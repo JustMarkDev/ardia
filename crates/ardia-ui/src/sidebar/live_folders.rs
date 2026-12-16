@@ -881,6 +881,7 @@ fn stack_block(x: &Ctx, id: &str, repo: &str, items: &[Item]) -> (AnyElement, f3
                 .child(header)
                 .into_any_element(),
             members,
+            flat: None,
             first_gap: [
                 sidebar::row_gap() + STACK_LIFT,
                 sidebar::row_gap() + STACK_LIFT,
@@ -1187,6 +1188,7 @@ pub fn live_folder_block(
         active_indicator: None,
         header: header(&x),
         members,
+        flat: None,
         first_gap: [0.0, 0.0],
         fold_sides: (BOX_PAD, BOX_PAD),
         pad_bottom: Some(PAD),

@@ -494,44 +494,53 @@ fn page_active(state: &BrowserState, window: &str, group: &TabGroup) -> Option<T
         })
 }
 
-pub fn kept_children(
-    state: &BrowserState,
-    window: &str,
-    group: &TabGroup,
-    children: &[Entry],
-) -> Vec<bool> {
-    let active = page_active(state, window, group);
-    children
-        .iter()
-        .map(|child| {
-            active
-                .iter()
-                .chain(group.shown_tab_ids.iter().flatten())
-                .any(|id| entry_holds(child, id))
-        })
-        .collect()
+pub(super) struct FoldedRows<'a> {
+    active: Option<TabId>,
+    shown: &'a [TabId],
 }
 
-pub fn shows_extra_tabs(
-    state: &BrowserState,
-    window: &str,
-    group: &TabGroup,
-    children: &[Entry],
-) -> bool {
-    let active = page_active(state, window, group);
-    let kept = kept_children(state, window, group, children);
-    children
-        .iter()
-        .zip(kept)
-        .filter(|(_, kept)| *kept)
-        .any(|(child, _)| match active.as_ref() {
-            Some(active) if entry_holds(child, active) => matches!(
-                child,
-                Entry::Group { group: inner, children: inner_children, .. }
-                    if inner.collapsed && shows_extra_tabs(state, window, inner, inner_children)
-            ),
-            _ => true,
-        })
+impl<'a> FoldedRows<'a> {
+    pub(super) fn new(state: &BrowserState, window: &str, group: &'a TabGroup) -> Self {
+        Self {
+            active: page_active(state, window, group),
+            shown: group.shown_tab_ids.as_deref().unwrap_or_default(),
+        }
+    }
+
+    pub(super) fn keeps(&self, child: &Entry) -> bool {
+        let held = |id: &TabId| self.active.as_ref() == Some(id) || self.shown.contains(id);
+        match child {
+            Entry::Tab { tab, .. } => held(&tab.id),
+            Entry::Split { tabs, .. } => tabs.iter().any(|t| held(&t.id)),
+            Entry::Group { group, .. } => group.tab_ids.iter().any(held),
+        }
+    }
+
+    pub(super) fn summary(&self, children: &[Entry]) -> (usize, bool) {
+        let mut count = 0;
+        let mut extra = false;
+        for child in children {
+            if let Entry::Group { children, .. } = child {
+                let (nested, more) = self.summary(children);
+                count += nested;
+                extra |= more;
+            } else if self.keeps(child) {
+                count += 1;
+                extra |= self
+                    .active
+                    .as_ref()
+                    .is_none_or(|id| !entry_holds(child, id));
+            }
+        }
+        (count, extra)
+    }
+}
+
+pub(super) fn folded_height(count: usize) -> f32 {
+    use ardia_theme::layout::sidebar;
+    sidebar::row_height() * count as f32
+        + sidebar::row_gap() * count.saturating_sub(1) as f32
+        + members_pad_bottom(count)
 }
 
 pub fn head_gap(first: Option<&Entry>) -> f32 {
@@ -572,19 +581,17 @@ pub fn entry_height(state: &BrowserState, window: &str, entry: &Entry) -> f32 {
         Entry::Group {
             group, children, ..
         } => {
-            let kept = group
-                .collapsed
-                .then(|| kept_children(state, window, group, children));
-            let mut shown = children
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| kept.as_ref().is_none_or(|held| held[*i]))
-                .map(|(_, child)| child)
-                .peekable();
-            let first = shown.peek().copied();
-            sidebar::GROUP_BORDER * 2.0
-                + sidebar::row_height()
-                + stack_metrics(shown.map(|child| entry_height(state, window, child)), first)
+            let body = if group.collapsed {
+                folded_height(FoldedRows::new(state, window, group).summary(children).0)
+            } else {
+                stack_metrics(
+                    children
+                        .iter()
+                        .map(|child| entry_height(state, window, child)),
+                    children.first(),
+                )
+            };
+            sidebar::GROUP_BORDER * 2.0 + sidebar::row_height() + body
         }
     }
 }

@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use ardia_state::GroupId;
@@ -108,7 +109,7 @@ struct KeptRows {
 #[derive(Default)]
 pub struct GroupUi {
     hovered: Vec<Hovered>,
-    folds: HashMap<GroupId, Transition>,
+    folds: Folds,
     kept_rows: HashMap<GroupId, KeptRows>,
     boxes: HashMap<GroupId, Transition>,
     timings: HashMap<GroupId, FoldTiming>,
@@ -139,8 +140,7 @@ impl GroupUi {
     }
 
     pub fn open(&mut self, group: &GroupId, open: bool) -> (f32, bool) {
-        let entry = self
-            .folds
+        let entry = Rc::make_mut(&mut self.folds)
             .entry(group.clone())
             .or_insert_with(|| Transition::settled(open));
         if entry.on != open {
@@ -266,6 +266,31 @@ impl GroupUis {
 pub fn group_ui<'a>(window: &Window, cx: &'a mut App) -> &'a mut GroupUi {
     cx.default_global::<GroupUis>()
         .scope(window.window_handle().window_id())
+}
+
+type Folds = Rc<HashMap<GroupId, Transition>>;
+
+thread_local! {
+    static DRAWING_FOLDS: std::cell::RefCell<Option<Folds>> = const { std::cell::RefCell::new(None) };
+}
+
+pub(crate) fn with_folds<R>(window: &Window, cx: &mut App, draw: impl FnOnce(&Window) -> R) -> R {
+    let folds = Rc::clone(&group_ui(window, cx).folds);
+    let previous = DRAWING_FOLDS.replace(Some(folds));
+    let result = draw(window);
+    DRAWING_FOLDS.replace(previous);
+    result
+}
+
+pub(super) fn expanding(group: &GroupId) -> bool {
+    DRAWING_FOLDS.with_borrow(|folds| {
+        folds.as_ref().is_none_or(|folds| {
+            folds.get(group).is_some_and(|fold| {
+                !fold.on
+                    || crate::sidebar::motion_clock::since(fold.at) < Duration::from_millis(FOLD_MS)
+            })
+        })
+    })
 }
 
 pub(crate) fn forget_window(window: WindowId, cx: &mut App) {

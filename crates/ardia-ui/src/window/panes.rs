@@ -511,13 +511,15 @@ pub fn draw_sidebar(
     c: &Chrome,
     spec: &SidebarSpec,
     window: &mut Window,
-    _: &mut App,
+    cx: &mut App,
 ) -> AnyElement {
-    if c.layout.sidebar.is_some() {
-        crate::sidebar::docked_sidebar(c, window, spec.rect)
-    } else {
-        crate::sidebar::sidebar_body(c, window)
-    }
+    crate::sidebar::group_list::motion::with_folds(window, cx, |window| {
+        if c.layout.sidebar.is_some() {
+            crate::sidebar::docked_sidebar(c, window, spec.rect)
+        } else {
+            crate::sidebar::sidebar_body(c, window)
+        }
+    })
 }
 
 #[derive(Clone, PartialEq)]

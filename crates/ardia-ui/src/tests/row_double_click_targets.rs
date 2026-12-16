@@ -309,3 +309,22 @@ fn a_click_on_the_next_bookmark_row_selects_it_and_only_its_own_double_click_ope
         "two clicks on the same bookmark row open it"
     );
 }
+
+#[gpui::test]
+fn a_flattened_descendant_renames_in_its_visible_row(cx: &mut TestAppContext) {
+    use super::nested_fold::{Active, Nested, nested, set_folded};
+    let _clock = super::support::SteppedClock::start();
+    let Nested { browser, outer, .. } = nested(cx, 20, Active::Inner);
+    set_folded(&browser, cx, &outer, true);
+    browser.redraw(cx);
+    crate::sidebar::motion_clock::advance(Duration::from_millis(200));
+    browser.redraw(cx);
+    let tab = browser.active();
+    let row = tab_row(&browser, cx, &tab);
+    hover(&browser, cx, row.center());
+    press(&browser, cx, row.center(), 1);
+    press(&browser, cx, row.center(), 2);
+    assert_eq!(renaming(&browser, cx), Some(RenameTarget::Tab(tab)));
+    let input = browser.bounds(cx, "rename-input").expect("rename field");
+    assert!(row.contains(&input.center()));
+}

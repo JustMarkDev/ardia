@@ -749,41 +749,24 @@ impl Tx<'_> {
         let g = self
             .group_mut(&group)
             .ok_or_else(|| ActionError::NoGroup(group.to_string()))?;
-        if let Some(id) = patch.chromium_group_id {
-            g.set_chromium_group_id(id);
-        }
-        if let Some(name) = patch.name {
-            g.name = name.trim().to_owned();
-        }
-        if let Some(icon) = patch.icon {
-            g.icon = icon;
-        }
-        if let Some(color) = patch.color {
-            g.color = color;
-        }
-        if let Some(collapsed) = patch.collapsed {
-            g.collapsed = collapsed;
-        }
-        if let Some(auto_ungroup) = patch.auto_ungroup {
-            g.auto_ungroup = auto_ungroup;
-        }
         let hides_shown = patch.shown_tab_ids.as_ref().is_some_and(Vec::is_empty);
-        if let Some(shown) = patch.shown_tab_ids {
-            g.shown_tab_ids = (!shown.is_empty()).then_some(shown);
-        }
+        let pinned = patch.pinned.filter(|_| g.parent_id.is_none());
+        patch.apply_to(g);
         let window = g.window_id.clone();
-        if hides_shown {
-            self.out.counts.push(("group_header_hides", 1));
-        }
-        let nested = self
-            .s
-            .groups
-            .get(&group)
-            .is_some_and(|g| g.parent_id.is_some());
         let tree: Vec<GroupId> = std::iter::once(group.clone())
             .chain(groups::descendants(&self.s.groups, group.as_str()))
             .collect();
-        if let Some(pinned) = patch.pinned.filter(|_| !nested) {
+        if hides_shown {
+            self.out.counts.push(("group_header_hides", 1));
+            for id in tree.iter().skip(1) {
+                if self.s.groups[id].shown_tab_ids.is_some()
+                    && let Some(child) = self.group_mut(id)
+                {
+                    child.shown_tab_ids = None;
+                }
+            }
+        }
+        if let Some(pinned) = pinned {
             for id in &tree {
                 if let Some(g) = self.group_mut(id) {
                     g.pinned = pinned;

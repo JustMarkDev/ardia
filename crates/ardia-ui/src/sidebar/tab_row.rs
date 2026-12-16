@@ -1010,7 +1010,9 @@ fn keyed_row_wrapper(
                 key,
                 &list_motion::origin_key(
                     tab.profile_id.as_str(),
-                    c.state.group_of(tab.id.as_str()).map(|g| g.id.as_str()),
+                    c.state
+                        .sidebar_group_of(tab.id.as_str())
+                        .map(|g| g.id.as_str()),
                 ),
                 !crate::sidebar::pager::paging(c.window.id.as_str()),
                 div()
@@ -1326,15 +1328,8 @@ pub fn split_row(
     let Some(lead) = tabs.first() else {
         return div().into_any_element();
     };
-    let drops = DropContext::new(c);
-    let row = attach_split_drag(
-        split_row_body(c, split, tabs, row_width, &key),
-        c,
-        &key,
-        tabs,
-        row_width,
-        &drops,
-    );
+    let row = split_row_body(c, split, tabs, row_width, &key);
+    let row = attach_split_drag(row, c, &key, tabs, row_width);
     keyed_row_wrapper(
         c,
         &key,
@@ -1344,13 +1339,18 @@ pub fn split_row(
     )
 }
 
+fn split_drag_width(window: &str, key: &TabId, fallback: f32) -> f32 {
+    list_motion::row_rect(window, key).map_or(fallback, |(_, _, width)| {
+        crate::scale::points(Pixels::from(width))
+    })
+}
+
 fn attach_split_drag(
     row: gpui::Stateful<gpui::Div>,
     c: &Chrome,
     key: &TabId,
     tabs: &[Arc<Tab>],
     row_width: f32,
-    drops: &DropContext,
 ) -> gpui::Stateful<gpui::Div> {
     let Some(lead) = tabs.first() else {
         return row;
@@ -1362,6 +1362,7 @@ fn attach_split_drag(
     let ids: Vec<TabId> = tabs.iter().map(|t| t.id.clone()).collect();
     let window = c.window.id.as_str().to_owned();
     let press_key = window.clone();
+    let drops = DropContext::new(c);
     let begin_drops = drops.clone();
     let id = key.clone();
     row.on_mouse_down(MouseButton::Left, move |event, _, _| {
@@ -1370,6 +1371,7 @@ fn attach_split_drag(
     .on_drag(payload, move |_, grab, window_ref, cx| {
         let props = source.snapshot();
         let c = props.chrome().ink();
+        let row_width = split_drag_width(&window, &id, row_width);
         let mut ghost = Ghost::new(&c, &lead, DragKind::Row, row_width, 0.0);
         ghost.count = ids.len();
         ghost.art = Some(crate::sidebar::split_rules::ghost_panes(&c, &ids));
@@ -1379,10 +1381,7 @@ fn attach_split_drag(
         ghost.card = ghost.card.snapped(window_ref);
         cx.new(|_| ghost.view())
     })
-    .on_drop({
-        let drops = drops.clone();
-        move |drag: &TabDrag, window, cx| drops.drop(drag, window, cx)
-    })
+    .on_drop(move |drag: &TabDrag, window, cx| drops.drop(drag, window, cx))
 }
 
 pub const PANE_CLOSE_INSET: f32 = 2.0;
@@ -1533,14 +1532,12 @@ fn attach_pane_drag(
     c: &Chrome,
     tab: &Arc<Tab>,
     grip: PaneGrip,
-    pane_width: f32,
 ) -> gpui::Stateful<gpui::Div> {
     let window = c.window.id.as_str().to_owned();
     let press_key = window.clone();
     let source = c.drag_source();
     let dragged = Arc::clone(tab);
     let id = tab.id.clone();
-    let offset = PANE_INSET + grip.index as f32 * (pane_width + PANE_GAP);
     let held = drag::press_picks_whole_split(&window);
     let mut payload = drag_payload(c, tab);
     payload.whole = Some(crate::window::chrome::WholeSplit {
@@ -1554,8 +1551,11 @@ fn attach_pane_drag(
     .on_drag(payload, move |drag, grab, window_ref, cx| {
         let props = source.snapshot();
         let c = props.chrome().ink();
+        let row_width = split_drag_width(&window, &grip.key, grip.row_width);
+        let pane_width = split_pane_width(row_width, grip.panes.len());
+        let offset = PANE_INSET + grip.index as f32 * (pane_width + PANE_GAP);
         let mut picked = if drag.dragged() == &grip.key {
-            let mut whole = Ghost::new(&c, &grip.first, DragKind::Row, grip.row_width, 0.0);
+            let mut whole = Ghost::new(&c, &grip.first, DragKind::Row, row_width, 0.0);
             whole.count = grip.panes.len();
             whole.art = Some(crate::sidebar::split_rules::ghost_panes(&c, &grip.panes));
             whole.lead = (-offset, -PANE_INSET);
@@ -1572,7 +1572,7 @@ fn attach_pane_drag(
                     panes: grip.panes.clone(),
                     from: grip.index,
                     lead: f32::from(px(PANE_INSET)),
-                    content: f32::from(px((grip.row_width - PANE_INSET * 2.0).max(0.0))),
+                    content: f32::from(px((row_width - PANE_INSET * 2.0).max(0.0))),
                 },
             );
             ghost
@@ -1777,7 +1777,7 @@ fn split_pane(
         })
         .child(title)
         .when(closes, |this| this.child(split_pane_close(c, tab, shape)));
-    attach_pane_drag(chip, c, tab, grip, pane_width).into_any_element()
+    attach_pane_drag(chip, c, tab, grip).into_any_element()
 }
 
 fn split_row_body(

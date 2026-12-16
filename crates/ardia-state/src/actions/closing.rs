@@ -77,7 +77,7 @@ impl Tx<'_> {
         let groups = &self.s.groups;
         let index = crate::groups::group_index_arc(groups);
         let mut ancestors = HashMap::new();
-        let mut at = Some(index.innermost.get(closed)?);
+        let mut at = Some(&self.s.sidebar_group_of(closed.as_str())?.id);
         while let Some(id) = at {
             let rank = ancestors.len();
             if ancestors.contains_key(id) {
@@ -1003,27 +1003,19 @@ impl Tx<'_> {
     }
 
     fn hidden_in_collapsed_group(&self, tab: &TabId) -> bool {
-        let mut at = groups::innermost_group_of(&self.s.groups, tab.as_str());
-        let mut hops = 0;
-        while let Some(id) = at {
-            let Some(group) = self.s.groups.get(&id) else {
-                break;
-            };
-            if group.collapsed
-                && !group
-                    .shown_tab_ids
-                    .as_ref()
-                    .is_some_and(|ids| ids.contains(tab))
-            {
-                return true;
-            }
-            hops += 1;
-            if hops > self.s.groups.len() {
-                break;
-            }
-            at = group.parent_id.clone();
+        let Some(group) = self
+            .s
+            .sidebar_group_of(tab.as_str())
+            .filter(|g| g.collapsed)
+        else {
+            return false;
+        };
+        let shown = group.shown_tab_ids.as_deref().unwrap_or_default();
+        if shown.contains(tab) {
+            return false;
         }
-        false
+        let panes = crate::tidy::split_row_panes(self.s, tab);
+        !panes.contains(tab) || !panes.iter().any(|pane| shown.contains(pane))
     }
 
     fn beside_live_pinned_tab(

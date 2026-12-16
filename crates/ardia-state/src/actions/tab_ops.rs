@@ -1067,7 +1067,9 @@ impl Tx<'_> {
             return Vec::new();
         };
         let mut child_of: HashMap<&TabId, &GroupId> = HashMap::new();
-        if let Some(children) = children_of.get(group) {
+        if !g.collapsed
+            && let Some(children) = children_of.get(group)
+        {
             for child in children {
                 for id in &child.tab_ids {
                     child_of.insert(id, &child.id);
@@ -1088,10 +1090,6 @@ impl Tx<'_> {
         out
     }
 
-    fn entry_holds(&self, entry: &NumberedEntry, tab: &TabId) -> bool {
-        self.entry_tabs(entry).contains(tab)
-    }
-
     fn entry_tabs(&self, entry: &NumberedEntry) -> Vec<TabId> {
         match entry {
             NumberedEntry::Group(g) => self
@@ -1104,7 +1102,7 @@ impl Tx<'_> {
                 .s
                 .splits
                 .get(split)
-                .map(|s| s.tab_ids())
+                .map(|s| crate::tidy::split_row_panes_of(self.s, s))
                 .unwrap_or_default(),
             NumberedEntry::Tab(id) => vec![id.clone()],
         }
@@ -1233,14 +1231,19 @@ impl Tx<'_> {
                     }
                     return;
                 }
-                let mut held: Vec<TabId> = active.cloned().into_iter().collect();
-                held.extend(group.shown_tab_ids.clone().unwrap_or_default());
-                let kept: Vec<&NumberedEntry> = entries
-                    .iter()
-                    .filter(|e| held.iter().any(|t| self.entry_holds(e, t)))
+                let held: HashSet<&TabId> = active
+                    .into_iter()
+                    .chain(group.shown_tab_ids.iter().flatten())
                     .collect();
-                let on_screen: HashSet<TabId> =
-                    kept.iter().flat_map(|e| self.entry_tabs(e)).collect();
+                let mut on_screen = HashSet::new();
+                let mut kept = Vec::new();
+                for entry in &entries {
+                    let tabs = self.entry_tabs(entry);
+                    if tabs.iter().any(|tab| held.contains(tab)) {
+                        on_screen.extend(tabs);
+                        kept.push(entry);
+                    }
+                }
                 let members: Vec<TabId> = group
                     .tab_ids
                     .iter()

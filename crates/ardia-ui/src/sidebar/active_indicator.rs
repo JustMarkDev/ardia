@@ -228,6 +228,11 @@ pub fn update_vertical(
             if state.group != group {
                 state.group = group;
                 state.same_group = false;
+                if state.owned {
+                    state.started = None;
+                    state.owned = false;
+                    state.settled_tab = Some(active.clone());
+                }
             }
             let scroll_shift = top - state.to_top;
             if scroll_shift.abs() > 0.1 {
@@ -540,6 +545,38 @@ mod tests {
 
         crate::window::forget::forget_registered(win);
         motion_clock::run_freely();
+    }
+
+    #[test]
+    fn folding_an_ancestor_returns_the_highlight_to_the_moving_row() {
+        let win = "fold-glide";
+        let row = TabId::from("row");
+        let rect = Some((120.0, 24.0, 180.0));
+        let update = |tab, group| {
+            update_vertical(
+                win,
+                "default",
+                tab,
+                Some(GroupId::new(group)),
+                rect,
+                true,
+                true,
+            )
+        };
+        update_vertical(
+            win,
+            "default",
+            &TabId::from("prev"),
+            None,
+            Some((40.0, 0.0, 204.0)),
+            true,
+            true,
+        );
+        assert!(update(&row, "inner").is_some());
+        assert!(update(&row, "outer").is_none());
+        assert!(!vertical_gliding_to(win, "default", &row));
+        assert!(take_vertical_settled(win, "default", &row));
+        crate::window::forget::forget_registered(win);
     }
 
     #[test]

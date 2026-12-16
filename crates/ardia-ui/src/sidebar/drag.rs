@@ -87,7 +87,9 @@ impl FoldedHead {
 }
 
 mod drop_hooks;
+mod row_spots;
 use drop_hooks::{drop_event, in_a_group};
+use row_spots::visible_group;
 
 pub type FoldedHeads = Rc<HashMap<TabId, FoldedHead>>;
 
@@ -1171,14 +1173,22 @@ pub fn row_snapshot(
             }
             let group_key = folded_group_id(&id);
             let open_group = folded_heads.get(&id).is_some_and(|head| !head.collapsed);
+            let (group, hidden_folder) = match groups.get(&lead) {
+                Some(id) => {
+                    let (visible, hidden) = visible_group(id, folded_heads);
+                    (Some(visible.clone()), hidden)
+                }
+                None => (
+                    folded_heads.get(&id).and_then(|head| head.parent.clone()),
+                    None,
+                ),
+            };
             Some(RowFrame {
                 lane: Lane {
                     pinned: matches!(pin, Some(TabPin::Row)),
-                    group: folded_heads
-                        .get(&id)
-                        .and_then(|head| head.parent.clone())
-                        .or_else(|| groups.get(&lead).cloned()),
+                    group,
                 },
+                hidden_folder,
                 pinned_section: matches!(pin, Some(TabPin::Row)),
                 splits: group_key.is_none(),
                 panes,
@@ -1649,8 +1659,7 @@ pub fn retarget(window: &str, win: &mut Window, cx: &mut App) -> bool {
                     }
                     (None, None) => aim_rows(&frames, source.as_ref(), s.aim.gap.as_ref(), y, m),
                 };
-                s.aim.gap = Some(spot.clone());
-                s.aim.spot = Some(spot);
+                s.aim_gap(spot);
             }
         }
         s.aim.over_tiles = over_tiles;
@@ -2664,21 +2673,6 @@ impl DropContext {
         vec![tab.clone()]
     }
 
-    pub fn row_spot(&self, spot: DropSpot) -> DropSpot {
-        let panes = |key: &TabId| self.splits.get(key).map(|split| &split.panes);
-        match spot {
-            DropSpot::BeforeRow(key) => match panes(&key).and_then(|p| p.first()) {
-                Some(first) => DropSpot::BeforeRow(first.clone()),
-                None => DropSpot::BeforeRow(key),
-            },
-            DropSpot::AfterRow(key) => match panes(&key).and_then(|p| p.last()) {
-                Some(last) => DropSpot::AfterRow(last.clone()),
-                None => DropSpot::AfterRow(key),
-            },
-            spot => spot,
-        }
-    }
-
     fn split_drop(&self, tab: &TabId, target: &TabId, half: SplitHalf) -> Vec<Msg> {
         let Some(split) = self.splits.get(target) else {
             let side = match half {
@@ -2806,7 +2800,7 @@ impl DropContext {
         if !self.pins.contains_key(lead) {
             return None;
         }
-        let before = match self.row_spot(state.aim.spot.clone()?) {
+        let before = match self.gap_spot(state, state.aim.spot.clone()?) {
             DropSpot::BeforeRow(target) => match self.folded.get(&target) {
                 Some(head) => head
                     .above(|t| panes.contains(t))
@@ -2891,7 +2885,7 @@ impl DropContext {
         if let DropSpot::Group(target) = &spot {
             return self.hold_group_messages(tab, target, state);
         }
-        self.placed_at(tab, state, self.row_spot(spot))
+        self.placed_at(tab, state, self.gap_spot(state, spot))
     }
 
     fn placed_at(&self, tab: &TabId, state: &ActiveDrag, spot: DropSpot) -> Vec<Msg> {
@@ -5104,6 +5098,7 @@ pub(super) mod tests {
     fn frame_at(tab: &str, top: f32, pinned: bool, group: Option<&str>) -> RowFrame {
         RowFrame {
             tab: id(tab),
+            hidden_folder: None,
             top,
             left: 9.0,
             width: 172.0,

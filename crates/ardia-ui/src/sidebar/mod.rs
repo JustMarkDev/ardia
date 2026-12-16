@@ -1349,7 +1349,7 @@ fn vertical_active_indicator(c: &Chrome, profile: &ProfileId) -> Option<AnyEleme
     let allow_start = allow_paint && !list_motion::in_motion(window);
     let active_group = c
         .state
-        .group_of(active_tab.id.as_str())
+        .sidebar_group_of(active_tab.id.as_str())
         .map(|g| g.id.clone());
     let rect = list_motion::row_rect(window, &active_key);
     let glide = active_indicator::update_vertical(
