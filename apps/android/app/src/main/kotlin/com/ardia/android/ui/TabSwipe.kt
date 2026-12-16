@@ -56,7 +56,6 @@ import com.ardia.mobile.barGestureIntent
 import com.ardia.design.ArdiaSpring
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -527,50 +526,49 @@ fun TabSwipeCard(
 
 suspend fun awaitWebViewDrawn(shownPage: StateFlow<Page?>, tabId: String) {
     withTimeoutOrNull(2500L) {
-        val page = shownPage.filterNotNull().first { it.id == tabId }
         while (true) {
+            val page = shownPage.filterNotNull().first { it.id == tabId }
+            val state = page.state.value
+            if (state.failure != null) break
             val web = page.view.value as? WebView
-            if (web == null || !web.isAttachedToWindow || web.width == 0 || web.height == 0) {
+            if (web == null || !web.canDrawPage(state.isLoading)) {
                 withFrameNanos {}
                 continue
             }
-            val state = page.state.value
-            if (web.contentHeight == 0 && state.isLoading && state.failure == null) {
-                delay(32)
-                continue
-            }
-            val visualReady = withTimeoutOrNull(600L) {
-                suspendCancellableCoroutine<Boolean> { cont ->
-                    val requestId = SystemClock.uptimeMillis()
-                    web.postVisualStateCallback(
-                        requestId,
-                        object : WebView.VisualStateCallback() {
-                            override fun onComplete(id: Long) {
-                                if (cont.isActive) cont.resume(true)
-                            }
-                        },
-                    )
-                }
-            } ?: false
-            if (!visualReady) return@withTimeoutOrNull
-            if (web.contentHeight == 0 && page.state.value.isLoading && page.state.value.failure == null) {
-                delay(32)
-                continue
-            }
-            withTimeoutOrNull(150L) {
-                suspendCancellableCoroutine<Unit> { cont ->
-                    val observer = web.viewTreeObserver
-                    if (observer.isAlive) {
-                        observer.registerFrameCommitCallback {
-                            if (cont.isActive) cont.resume(Unit)
-                        }
-                        web.invalidate()
-                    } else if (cont.isActive) {
-                        cont.resume(Unit)
-                    }
-                }
-            }
-            return@withTimeoutOrNull
+            fun stillCurrent() = shownPage.value === page && page.view.value === web &&
+                page.state.value.navigationGeneration == state.navigationGeneration &&
+                web.canDrawPage(page.state.value.isLoading)
+
+            if (web.awaitVisualState() && stillCurrent() && web.awaitFrameCommit() && stillCurrent()) break
         }
     }
+}
+
+private fun WebView.canDrawPage(isLoading: Boolean) =
+    isAttachedToWindow && isShown && width > 0 && height > 0 && (contentHeight > 0 || !isLoading)
+
+private suspend fun WebView.awaitVisualState(): Boolean = withTimeoutOrNull(600L) {
+    suspendCancellableCoroutine { cont ->
+        postVisualStateCallback(
+            SystemClock.uptimeMillis(),
+            object : WebView.VisualStateCallback() {
+                override fun onComplete(id: Long) {
+                    if (cont.isActive) cont.resume(true)
+                }
+            },
+        )
+    }
+} ?: false
+
+private suspend fun WebView.awaitFrameCommit(): Boolean {
+    val observer = viewTreeObserver
+    if (!observer.isAlive) return false
+    return withTimeoutOrNull(150L) {
+        suspendCancellableCoroutine { cont ->
+            observer.registerFrameCommitCallback {
+                if (cont.isActive) cont.resume(true)
+            }
+            invalidate()
+        }
+    } ?: false
 }

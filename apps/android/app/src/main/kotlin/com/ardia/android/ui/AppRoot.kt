@@ -52,6 +52,7 @@ import androidx.core.view.WindowCompat
 import com.ardia.android.ArdiaRustApp
 import com.ardia.android.Launch
 import com.ardia.android.browse.Browser
+import com.ardia.android.browse.selected
 import com.ardia.android.browse.Surface
 import com.ardia.android.browse.parseTone
 import com.ardia.android.reading.ReadingOverlays
@@ -119,14 +120,16 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
     val synced = syncedLook(browser)
     val surface by browser.surface.collectAsState()
     val incognito by browser.incognito.collectAsState()
-    val selected by browser.selectedTab.collectAsState()
+    val snapshot by browser.snapshot.collectAsState()
+    val selected = snapshot.selected()
     var previousSurface by remember(browser) { mutableStateOf(surface) }
     val deckTransition = rememberDeckTransitionController()
     var rootSize by remember { mutableStateOf(IntSize.Zero) }
     val density = LocalDensity.current
     val statusBarPx = WindowInsets.statusBars.getTop(density).toFloat()
     val navBarPx = WindowInsets.navigationBars.getBottom(density).toFloat()
-    val page by browser.shownPage.collectAsState()
+    val shownPage by browser.shownPage.collectAsState()
+    val page = shownPage?.takeIf { surface != Surface.Browsing || it.id == snapshot.selectedId }
     val search by browser.search.collectAsState()
     val searchProgress = remember(search?.serial) { Animatable(0f) }
     val library by browser.library.collectAsState()
