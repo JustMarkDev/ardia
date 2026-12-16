@@ -1599,7 +1599,7 @@ process.stdout.write(JSON.stringify(out));
      {
         let dir = tempfile::tempdir().expect("temp dir");
         let script = dir.path().join("world.js");
-        std::fs::write(&script, crate::services::WORLD_SCRIPT).expect("script");
+        std::fs::write(&script, crate::services::WORLD_SCRIPT.as_str()).expect("script");
         let output = std::process::Command::new("node")
             .args(["--input-type=module", "-e", PAGE_SCRIPT_HARNESS])
             .arg(&script)
@@ -1692,7 +1692,7 @@ process.stdout.write(JSON.stringify([
     fn the_largest_fetchable_session_artwork_wins_over_data_oversized_addresses_and_the_poster() {
         let dir = tempfile::tempdir().expect("temp dir");
         let script = dir.path().join("world.js");
-        std::fs::write(&script, crate::services::WORLD_SCRIPT).expect("script");
+        std::fs::write(&script, crate::services::WORLD_SCRIPT.as_str()).expect("script");
         let output = std::process::Command::new("node")
             .args(["--input-type=module", "-e", NOW_PLAYING_ARTWORK_HARNESS])
             .arg(&script)
@@ -1769,7 +1769,7 @@ process.stdout.write(JSON.stringify(out));
     fn the_world_script_reports_and_sets_the_playing_volume_without_undoing_the_tab_mute() {
         let dir = tempfile::tempdir().expect("temp dir");
         let script = dir.path().join("world.js");
-        std::fs::write(&script, crate::services::WORLD_SCRIPT).expect("script");
+        std::fs::write(&script, crate::services::WORLD_SCRIPT.as_str()).expect("script");
         let output = std::process::Command::new("node")
             .args(["--input-type=module", "-e", VOLUME_HARNESS])
             .arg(&script)

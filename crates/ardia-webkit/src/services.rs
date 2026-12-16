@@ -4,8 +4,54 @@ use serde_json::Value;
 #[cfg(target_os = "macos")]
 use super::WebKitEvent;
 
-pub const WORLD_SCRIPT: &str = include_str!("../assets/webkit/world.js");
-pub const PAGE_MEDIA_SCRIPT: &str = include_str!("../assets/webkit/page_media.js");
+const SHARED_PAGE_SCRIPT_BLOCKS: [(&str, &str, &str); 5] = [
+    (
+        "ARDIA_APP_BADGE",
+        "if (isTop && window.isSecureContext && window.Navigator) {",
+        "const PO = window.PerformanceObserver;",
+    ),
+    (
+        "ARDIA_CSS_COLOR_PARSE",
+        "const parse = (css) => {",
+        "const hex = (c) =>",
+    ),
+    (
+        "ARDIA_SCROLL_DIRECTION",
+        "const scrollDirection = () => {",
+        "direction = scrollDirection();",
+    ),
+    (
+        "ARDIA_SELECTION_POPOVER",
+        "let selectionShown = false;",
+        "if (isTop) try {",
+    ),
+    (
+        "ARDIA_FIELD_PROVIDER_KIT",
+        "const fieldProviderKit = (env) => {",
+        "const nativeMutationObserver",
+    ),
+];
+
+fn with_shared_page_script_blocks(script: &str) -> String {
+    script
+        .split_inclusive('\n')
+        .map(|line| {
+            SHARED_PAGE_SCRIPT_BLOCKS
+                .iter()
+                .find(|(placeholder, ..)| line.trim() == *placeholder)
+                .map_or(line, |(_, start, end)| {
+                    ardia_engine::page_script_block(start, end)
+                })
+        })
+        .collect()
+}
+
+pub static WORLD_SCRIPT: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    with_shared_page_script_blocks(include_str!("../assets/webkit/world.js"))
+});
+pub static PAGE_MEDIA_SCRIPT: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    with_shared_page_script_blocks(include_str!("../assets/webkit/page_media.js"))
+});
 pub const LOGINS_SCRIPT: &str = include_str!("../assets/webkit/logins.js");
 pub const AUTOFILL_SCRIPT: &str = include_str!("../assets/webkit/autofill.js");
 pub const NOTIFY_WORLD_SCRIPT: &str = include_str!("../assets/webkit/notify_world.js");
@@ -185,8 +231,8 @@ mod mac {
         };
         let ardia = world(mtm);
         let page = unsafe { WKContentWorld::pageWorld(mtm) };
-        add(controller, WORLD_SCRIPT, true, false, &ardia, mtm);
-        add(controller, PAGE_MEDIA_SCRIPT, true, false, &page, mtm);
+        add(controller, &WORLD_SCRIPT, true, false, &ardia, mtm);
+        add(controller, &PAGE_MEDIA_SCRIPT, true, false, &page, mtm);
         add(controller, LOGINS_SCRIPT, false, true, &ardia, mtm);
         add(controller, AUTOFILL_SCRIPT, false, false, &ardia, mtm);
         add(controller, NOTIFY_WORLD_SCRIPT, true, true, &ardia, mtm);
@@ -490,7 +536,7 @@ mod tests {
     #[test]
     fn the_page_scripts_streaming_list_matches_the_apps() {
         assert_eq!(
-            streaming_sites_in(super::WORLD_SCRIPT, "const mediaFaultSites = ["),
+            streaming_sites_in(&super::WORLD_SCRIPT, "const mediaFaultSites = ["),
             ardia_state::engines::PROTECTED_VIDEO_SITES
         );
     }
@@ -498,7 +544,7 @@ mod tests {
     #[test]
     fn the_page_media_scripts_streaming_list_matches_the_apps() {
         assert_eq!(
-            streaming_sites_in(super::PAGE_MEDIA_SCRIPT, "const sites = ["),
+            streaming_sites_in(&super::PAGE_MEDIA_SCRIPT, "const sites = ["),
             ardia_state::engines::PROTECTED_VIDEO_SITES
         );
     }
@@ -576,14 +622,30 @@ mod tests {
     #[test]
     fn scripts_are_bundled() {
         for script in [
-            WORLD_SCRIPT,
-            PAGE_MEDIA_SCRIPT,
+            WORLD_SCRIPT.as_str(),
+            PAGE_MEDIA_SCRIPT.as_str(),
             LOGINS_SCRIPT,
             AUTOFILL_SCRIPT,
             NOTIFY_WORLD_SCRIPT,
             NOTIFY_PAGE_SCRIPT,
         ] {
             assert!(script.trim_start().starts_with("(() =>"));
+        }
+        let raw = [
+            include_str!("../assets/webkit/world.js"),
+            include_str!("../assets/webkit/page_media.js"),
+        ]
+        .concat();
+        let expanded = [WORLD_SCRIPT.as_str(), PAGE_MEDIA_SCRIPT.as_str()].concat();
+        for (placeholder, start, end) in SHARED_PAGE_SCRIPT_BLOCKS {
+            let block = ardia_engine::page_script_block(start, end);
+            assert!(
+                block.contains(start) && !block.contains(end),
+                "{placeholder}"
+            );
+            assert_eq!(raw.matches(placeholder).count(), 1, "{placeholder}");
+            assert!(!expanded.contains(placeholder), "{placeholder}");
+            assert_eq!(expanded.matches(block).count(), 1, "{placeholder}");
         }
         assert!(LOGINS_SCRIPT.contains("__ardiaLogins"));
         assert!(AUTOFILL_SCRIPT.contains(AUTOFILL_HANDLER));
