@@ -37,7 +37,7 @@ image = { version = "0.25.1", default-features = false }
 libc = "0.2"
 log = { version = "0.4", default-features = false, features = ["std"] }
 mach2 = "0.6"
-objc2 = "0.6"
+objc2 = { version = "0.6", features = ["exception"] }
 objc2-core-foundation = { version = "=0.3.2", default-features = false, features = ["std", "CFData", "CFDictionary", "CFString", "CFNumber", "CFBase", "CFCGTypes"] }
 objc2-core-graphics = { version = "=0.3.2", default-features = false, features = ["CGDirectDisplay", "CGColorSpace"] }
 objc2-core-text = { version = "0.3.2", default-features = false, optional = true, features = ["std", "CTFont", "CTFontDescriptor"] }

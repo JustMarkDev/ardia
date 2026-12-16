@@ -1374,7 +1374,7 @@ impl MetalRenderer {
                 drawable
             }
             DisplayLinkMode::Detached => {
-                let Some(drawable) = layer.nextDrawable() else {
+                let Some(drawable) = crate::drawable::next_drawable(&layer) else {
                     log::error!(
                         "failed to retrieve next drawable, drawable size: {:?}",
                         layer.drawableSize()

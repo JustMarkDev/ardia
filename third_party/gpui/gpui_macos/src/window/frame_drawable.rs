@@ -6,10 +6,12 @@
 
 use super::{MacWindowState, renderer::Renderer};
 use dispatch2::{DispatchQoS, DispatchQueue, GlobalQueueIdentifier};
-use objc2::{Message, rc::Retained, runtime::ProtocolObject};
-use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
+use gpui_apple::display_link::is_bound_to_retiring_link;
+use objc2::{Message, rc::Retained};
+use objc2_quartz_core::CAMetalLayer;
 use parking_lot::Mutex;
 use std::{
+    panic::AssertUnwindSafe,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -18,7 +20,7 @@ use std::{
     time::Duration,
 };
 
-pub(super) type Drawable = Retained<ProtocolObject<dyn CAMetalDrawable>>;
+pub(super) use gpui_apple::drawable::Drawable;
 
 /// What a frame drawn outside a display link's update draws into.
 pub(super) enum FrameDrawable {
@@ -56,7 +58,15 @@ unsafe impl Send for Acquired {}
 
 impl LayerRequest {
     fn acquire(self) -> Acquired {
-        objc2::rc::autoreleasepool(|_| Acquired(self.0.nextDrawable()))
+        objc2::rc::autoreleasepool(|_| Acquired(gpui_apple::drawable::next_drawable(&self.0)))
+    }
+}
+
+struct ClearsPending(Arc<AtomicBool>);
+
+impl Drop for ClearsPending {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
     }
 }
 
@@ -82,15 +92,17 @@ impl Acquisition {
         if self.pending.swap(true, Ordering::AcqRel) {
             return None;
         }
-        let pending = self.pending.clone();
+        let pending = ClearsPending(self.pending.clone());
         let (sender, receiver) = mpsc::sync_channel(1);
         let queue = DispatchQueue::global_queue(GlobalQueueIdentifier::QualityOfService(
             DispatchQoS::UserInteractive,
         ));
         queue.exec_async(move || {
-            let result = acquire();
-            pending.store(false, Ordering::Release);
-            let _ = sender.send(result);
+            let result = std::panic::catch_unwind(AssertUnwindSafe(acquire));
+            drop(pending);
+            if let Ok(result) = result {
+                let _ = sender.send(result);
+            }
         });
         receiver.recv_timeout(wait).ok()
     }
@@ -107,10 +119,11 @@ pub(super) fn immediate(
             if !prepare(state) || state.deferred_presents.len() >= MAX_DEFERRED_DRAWABLES {
                 return None;
             }
-            Some((
-                state.drawable_acquisition.clone(),
-                state.renderer.layer()?.retain(),
-            ))
+            let layer = state.renderer.layer()?;
+            if is_bound_to_retiring_link(layer) {
+                return None;
+            }
+            Some((state.drawable_acquisition.clone(), layer.retain()))
         },
         |(acquisition, layer)| acquisition.acquire(layer, IMMEDIATE_DRAWABLE_WAIT),
     )
@@ -136,6 +149,7 @@ pub(super) fn next_drawable(window_state: &Mutex<MacWindowState>) -> FrameDrawab
             DrawableNeed::Unavailable
         } else {
             match state.renderer.layer() {
+                Some(layer) if is_bound_to_retiring_link(layer) => DrawableNeed::Unavailable,
                 Some(layer) => {
                     DrawableNeed::Acquire(state.drawable_acquisition.clone(), layer.retain())
                 }
@@ -273,6 +287,48 @@ mod tests {
         assert!(tick(), "the first free tick must present without new input");
         assert!(!tick(), "the restore is satisfied once");
         assert_eq!(failures, 0);
+    }
+
+    #[test]
+    fn a_layer_that_raises_in_next_drawable_leaves_the_acquisition_free() {
+        use objc2::AnyThread;
+        use objc2_quartz_core::CAMetalDisplayLink;
+
+        if !gpui_apple::display_link::MetalFrameSource::is_available() {
+            return;
+        }
+        let Some(device) = objc2_metal::MTLCreateSystemDefaultDevice() else {
+            return;
+        };
+        let layer = CAMetalLayer::new();
+        layer.setDevice(Some(&device));
+        layer.setDrawableSize(objc2_core_foundation::CGSize::new(16.0, 16.0));
+        let link = CAMetalDisplayLink::initWithMetalLayer(CAMetalDisplayLink::alloc(), &layer);
+        let acquisition = Acquisition::default();
+        let request = LayerRequest(layer.retain());
+        let raised = acquisition.run(Duration::from_secs(5), move || request.acquire());
+        assert!(
+            matches!(raised, Some(Acquired(None))),
+            "the worker must finish and return no drawable instead of timing out"
+        );
+        assert!(!acquisition.is_pending());
+        link.invalidate();
+        assert!(
+            acquisition
+                .acquire(layer.retain(), Duration::from_secs(5))
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn a_panicking_acquisition_returns_nothing_and_frees_the_next_one() {
+        let acquisition = Acquisition::default();
+        let panicked = acquisition.run(Duration::from_secs(5), || -> i32 {
+            panic!("the acquisition failed");
+        });
+        assert_eq!(panicked, None);
+        assert!(!acquisition.is_pending());
+        assert_eq!(acquisition.run(Duration::from_secs(5), || 2), Some(2));
     }
 
     #[test]

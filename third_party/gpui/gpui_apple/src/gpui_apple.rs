@@ -7,6 +7,7 @@
 
 mod dispatcher;
 pub mod display_link;
+pub mod drawable;
 mod fast;
 pub mod keychain;
 mod metal_atlas;

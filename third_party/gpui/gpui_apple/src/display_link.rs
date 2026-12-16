@@ -10,7 +10,10 @@ use objc2_foundation::{
 use objc2_quartz_core::{
     CAMetalDisplayLink, CAMetalDisplayLinkDelegate, CAMetalDisplayLinkUpdate, CAMetalLayer,
 };
-use std::{cell::Cell, sync::OnceLock};
+use std::{
+    cell::{Cell, RefCell},
+    sync::OnceLock,
+};
 
 const MIN_MACOS_MAJOR_FOR_METAL_DISPLAY_LINK: isize = 15;
 
@@ -89,6 +92,7 @@ pub struct MetalFrameSource {
     link: Retained<CAMetalDisplayLink>,
     // The link holds its delegate weakly.
     delegate: Retained<MetalDisplayLinkDelegate>,
+    layer: usize,
     _main_thread: MainThreadMarker,
 }
 
@@ -132,6 +136,7 @@ impl MetalFrameSource {
         Some(Self {
             link,
             delegate,
+            layer: layer_key(layer),
             _main_thread: main_thread,
         })
     }
@@ -152,14 +157,52 @@ impl MetalFrameSource {
 
 impl Drop for MetalFrameSource {
     fn drop(&mut self) {
+        let layer = self.layer;
         detach(
             &self.link,
             self.delegate.ivars().in_callback.get(),
             |link| {
-                let invalidate = RcBlock::new(move || invalidate_link(&link));
+                let retiring = Cell::new(Some(RetiringLink::new(link, layer)));
+                let invalidate = RcBlock::new(move || drop(retiring.take()));
                 unsafe { NSOperationQueue::mainQueue().addOperationWithBlock(&invalidate) };
             },
         );
+    }
+}
+
+thread_local! {
+    static RETIRING_LAYERS: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+}
+
+fn layer_key(layer: &CAMetalLayer) -> usize {
+    std::ptr::from_ref(layer) as usize
+}
+
+pub fn is_bound_to_retiring_link(layer: &CAMetalLayer) -> bool {
+    let layer = layer_key(layer);
+    RETIRING_LAYERS.with_borrow(|layers| layers.contains(&layer))
+}
+
+struct RetiringLink {
+    link: Retained<CAMetalDisplayLink>,
+    layer: usize,
+}
+
+impl RetiringLink {
+    fn new(link: Retained<CAMetalDisplayLink>, layer: usize) -> Self {
+        RETIRING_LAYERS.with_borrow_mut(|layers| layers.push(layer));
+        Self { link, layer }
+    }
+}
+
+impl Drop for RetiringLink {
+    fn drop(&mut self) {
+        invalidate_link(&self.link);
+        RETIRING_LAYERS.with_borrow_mut(|layers| {
+            if let Some(index) = layers.iter().position(|layer| *layer == self.layer) {
+                layers.swap_remove(index);
+            }
+        });
     }
 }
 
@@ -251,5 +294,30 @@ mod tests {
         detach(&link, false, |_| {
             panic!("teardown outside a callback must be immediate")
         });
+    }
+
+    #[test]
+    fn a_link_retired_inside_its_callback_keeps_the_layer_unavailable_until_invalidated() {
+        if !MetalFrameSource::is_available() {
+            return;
+        }
+        let Some(layer) = crate::drawable::tests::drawable_layer() else {
+            return;
+        };
+        let link = CAMetalDisplayLink::initWithMetalLayer(CAMetalDisplayLink::alloc(), &layer);
+        assert!(!is_bound_to_retiring_link(&layer));
+        let mut retiring = None;
+        detach(&link, true, |link| {
+            retiring = Some(RetiringLink::new(link, layer_key(&layer)));
+        });
+        drop(link);
+        assert!(is_bound_to_retiring_link(&layer));
+        assert!(
+            crate::drawable::tests::raised(&layer).is_some(),
+            "a paused link still owns the layer's drawables"
+        );
+        drop(retiring);
+        assert!(!is_bound_to_retiring_link(&layer));
+        assert!(crate::drawable::next_drawable(&layer).is_some());
     }
 }
