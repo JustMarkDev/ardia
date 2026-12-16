@@ -54,6 +54,7 @@ use zeroize::Zeroizing;
 use adapters::{AdapterMemory, CycleContext, CycleView, DeviceDetails};
 use commits::{Live, Step, Writer};
 use host::SyncHost;
+pub use host::device_name;
 use keys::{KeyState, KeyStore};
 use outside::EngineOutside;
 pub use store::Scopes;
@@ -223,26 +224,6 @@ pub use ardia_state::platform_copy::{COMPUTER, COMPUTER_TITLE, OS_NAME, SECRET_S
 
 fn now_ms() -> i64 {
     ardia_state::store::now_ms()
-}
-
-pub fn device_name() -> String {
-    #[cfg(target_os = "macos")]
-    {
-        use objc2::msg_send;
-        use objc2::rc::Retained;
-        use objc2::runtime::{AnyClass, AnyObject};
-        use objc2_foundation::NSString;
-        if let Some(class) = AnyClass::get(c"NSHost") {
-            let host: *mut AnyObject = unsafe { msg_send![class, currentHost] };
-            if !host.is_null() {
-                let name: Option<Retained<NSString>> = unsafe { msg_send![host, localizedName] };
-                if let Some(name) = name.map(|n| n.to_string()).filter(|n| !n.is_empty()) {
-                    return name;
-                }
-            }
-        }
-    }
-    format!("This {COMPUTER_TITLE}")
 }
 
 pub fn folder_answer_with(

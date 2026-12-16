@@ -7,6 +7,39 @@ use ardia_state::actions::{Action, ActionError, Outcome};
 use ardia_state::{BrowserState, BrowserStore, ProfileId};
 use serde_json::Value;
 
+use super::COMPUTER_TITLE;
+
+pub fn device_name() -> String {
+    #[cfg(target_os = "linux")]
+    {
+        let mut buffer = [0u8; 256];
+        if unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) } == 0
+            && let Ok(name) = std::ffi::CStr::from_bytes_until_nul(&buffer)
+            && let Ok(name) = name.to_str().map(str::trim)
+            && !name.is_empty()
+        {
+            return name.to_owned();
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use objc2::msg_send;
+        use objc2::rc::Retained;
+        use objc2::runtime::{AnyClass, AnyObject};
+        use objc2_foundation::NSString;
+        if let Some(class) = AnyClass::get(c"NSHost") {
+            let host: *mut AnyObject = unsafe { msg_send![class, currentHost] };
+            if !host.is_null() {
+                let name: Option<Retained<NSString>> = unsafe { msg_send![host, localizedName] };
+                if let Some(name) = name.map(|n| n.to_string()).filter(|n| !n.is_empty()) {
+                    return name;
+                }
+            }
+        }
+    }
+    format!("This {COMPUTER_TITLE}")
+}
+
 pub type MainJob = Box<dyn FnOnce(&dyn MainThread) + Send>;
 
 pub trait MainThread: Send + Sync {

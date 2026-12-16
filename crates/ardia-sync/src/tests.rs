@@ -30,6 +30,18 @@ use super::vault::Ubiquity;
 use super::vault::{PlainFolders, Vault};
 use super::{SyncEngine, TurnOnError};
 
+#[cfg(target_os = "linux")]
+#[test]
+fn device_name_uses_the_linux_hostname() {
+    let hostname = fs::read("/proc/sys/kernel/hostname").unwrap();
+    let expected = std::str::from_utf8(&hostname)
+        .ok()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or("This Computer");
+    assert_eq!(super::device_name(), expected);
+}
+
 pub(super) struct Mac {
     pub(super) engine: Arc<SyncEngine>,
     pub(super) store: Arc<BrowserStore>,
