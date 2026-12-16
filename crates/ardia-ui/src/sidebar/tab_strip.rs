@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use crate::scale::px;
 use crate::sidebar::motion_clock;
+use crate::window::place_at::PlaceAt;
 use ardia_state::actions::{Action, GroupPatch};
 use ardia_state::settings::ContainerIndicator;
 use ardia_state::tabs::Tab;
@@ -1306,11 +1307,7 @@ fn favicon_speaker_badge(
         .when(speaker_frame.swap < 0.999, |inner| {
             inner.child(
                 div()
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
+                    .centred_overlay()
                     .opacity(1.0 - speaker_frame.swap)
                     .scale(speaker_frame.outgoing_scale())
                     .child(badge_symbol(!speaker_frame.muted)),
@@ -4294,11 +4291,7 @@ pub fn tab_strip(c: &Chrome, rect: Rect) -> AnyElement {
     let right = strip_right(controls) + corner_room;
     div()
         .id("tab-strip-frame")
-        .absolute()
-        .left(px(rect.x))
-        .top(px(rect.y))
-        .w(px(rect.w))
-        .h(px(rect.h))
+        .place_at(rect)
         .on_mouse_down(MouseButton::Left, |event, window, _| {
             crate::sidebar::header::titlebar_press(event, window)
         })

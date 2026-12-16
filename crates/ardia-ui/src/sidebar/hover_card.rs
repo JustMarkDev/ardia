@@ -43,15 +43,15 @@ pub struct Shown {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Fade {
+pub(crate) struct Fade {
     from: f32,
     to: f32,
     started: Instant,
-    span: Duration,
+    pub(crate) span: Duration,
 }
 
 impl Fade {
-    fn alpha(&self, now: Instant, still: bool) -> f32 {
+    pub(crate) fn alpha(&self, now: Instant, still: bool) -> f32 {
         if still || self.span.is_zero() {
             return self.to;
         }
@@ -62,16 +62,20 @@ impl Fade {
         self.from + (self.to - self.from) * eased
     }
 
-    fn running(&self, now: Instant, still: bool) -> bool {
+    pub(crate) fn running(&self, now: Instant, still: bool) -> bool {
         !still && !self.span.is_zero() && now.saturating_duration_since(self.started) < self.span
     }
 
-    fn retarget(from: f32, to: f32, now: Instant, still: bool) -> Self {
+    pub(crate) fn retarget(from: f32, to: f32, now: Instant, still: bool) -> Self {
+        Self::over(from, to, now, still, HOVER_CARD_FADE_MS)
+    }
+
+    pub(crate) fn over(from: f32, to: f32, now: Instant, still: bool, full_ms: u64) -> Self {
         let distance = (to - from).abs();
         let ms = if still || distance < 1e-4 {
             0
         } else {
-            ((HOVER_CARD_FADE_MS as f32) * distance).round().max(1.0) as u64
+            ((full_ms as f32) * distance).round().max(1.0) as u64
         };
         Self {
             from,

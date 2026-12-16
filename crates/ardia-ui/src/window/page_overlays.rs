@@ -29,6 +29,7 @@ use crate::window::chrome::Chrome;
 use crate::window::control_pill_hide::{HideReveal, hide_button};
 use crate::window::layout::{ChromeLayout, Rect};
 use crate::window::motion::{Curve, Motion};
+use crate::window::place_at::PlaceAt;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PageOverlay {
@@ -1266,11 +1267,7 @@ fn crashed_page(c: &Chrome, page: Rect, tab: &TabId) -> AnyElement {
     let colors = window_colors(c.look.dark);
     pane_corners(
         div()
-            .absolute()
-            .left(px(page.x))
-            .top(px(page.y))
-            .w(px(page.w))
-            .h(px(page.h))
+            .place_at(page)
             .bg(colors.crashed_background)
             .flex()
             .flex_col()
@@ -1530,11 +1527,7 @@ pub fn pane_marks(c: &Chrome, page: Rect, tab: &TabId, overlay: &PageOverlay) ->
 fn agent_edge(c: &Chrome, page: Rect) -> AnyElement {
     div()
         .debug_selector(|| "agent-edge".into())
-        .absolute()
-        .left(px(page.x))
-        .top(px(page.y))
-        .w(px(page.w))
-        .h(px(page.h))
+        .place_at(page)
         .child(pane_corners(
             div()
                 .absolute()
@@ -1580,11 +1573,7 @@ fn unresponsive_dialog(c: &Chrome, page: Rect, tab: &TabId) -> AnyElement {
     div()
         .id("unresponsive")
         .debug_selector(|| "page-unresponsive".into())
-        .absolute()
-        .left(px(page.x))
-        .top(px(page.y))
-        .w(px(page.w))
-        .h(px(page.h))
+        .place_at(page)
         .occlude()
         .bg(p.scrim)
         .flex()
@@ -2568,22 +2557,9 @@ mod tests {
 
     fn layout_of(kind: EffectiveLayout, dock: f32, peek: f32) -> ChromeLayout {
         crate::window::layout::chrome_layout(crate::window::layout::LayoutInput {
-            width: 1200.0,
-            height: 800.0,
-            layout: kind,
-            inset: 9.0,
-            sidebar_width: 236.0,
-            trailing: false,
             dock,
             peek,
-            compact: false,
-            full_screen: false,
-            titled_by_desktop: false,
-            page_full_screen: false,
-            has_sidebar: true,
-            field_hidden: false,
-            window_radius: crate::window::layout::WINDOW_CORNER_RADIUS,
-            window_edge_radius: crate::window::layout::WINDOW_CORNER_RADIUS,
+            ..crate::window::layout::LayoutInput::for_tests(kind)
         })
     }
 

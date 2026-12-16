@@ -624,6 +624,17 @@ mod tests {
             self.now += 1_000;
             self.state.apply(action, self.now, &self.ids).expect("acts")
         }
+
+        fn window(&mut self, url: &str) -> ardia_state::WindowId {
+            self.act(Action::OpenWindow {
+                kind: WindowKind::Main,
+                profile: None,
+                url: Some(url.into()),
+                frame: None,
+            })
+            .window
+            .expect("a window")
+        }
     }
 
     fn tab(world: &mut World, window: &ardia_state::WindowId, url: &str) -> TabId {
@@ -642,19 +653,8 @@ mod tests {
     #[test]
     fn detail_changes_refresh_rows_without_rebuilding_other_windows_or_list_geometry() {
         let mut world = World::new();
-        let mut open = || {
-            world
-                .act(Action::OpenWindow {
-                    kind: WindowKind::Main,
-                    profile: None,
-                    url: Some("https://a.example".into()),
-                    frame: None,
-                })
-                .window
-                .expect("a window")
-        };
-        let first = open();
-        let second = open();
+        let first = world.window("https://a.example");
+        let second = world.window("https://a.example");
         let id = tab(&mut world, &first, "https://b.example");
         let before = shared_sections(&world.state, first.as_str());
         let other = shared_sections(&world.state, second.as_str());
@@ -688,15 +688,7 @@ mod tests {
     #[test]
     fn empty_cards_leave_the_sidebar_and_strip_when_new_tab_opens_the_bar() {
         let mut world = World::new();
-        let window = world
-            .act(Action::OpenWindow {
-                kind: WindowKind::Main,
-                profile: None,
-                url: Some("https://a.example".into()),
-                frame: None,
-            })
-            .window
-            .expect("a window");
+        let window = world.window("https://a.example");
         let card = tab(&mut world, &window, "");
         let listed = |w: &World| {
             let in_rows = shared_sections(&w.state, window.as_str())
@@ -734,15 +726,7 @@ mod tests {
     #[test]
     fn a_blank_tab_a_page_opened_stays_listed_when_new_tab_opens_the_bar() {
         let mut world = World::new();
-        let window = world
-            .act(Action::OpenWindow {
-                kind: WindowKind::Main,
-                profile: None,
-                url: Some("https://docs.example".into()),
-                frame: None,
-            })
-            .window
-            .expect("a window");
+        let window = world.window("https://docs.example");
         world.act(Action::UpdateSettings {
             patch: ardia_state::settings::SettingsPatch::new().set("newTabOpens", "commandBar"),
             from_sync: false,
@@ -784,15 +768,7 @@ mod tests {
     #[test]
     fn pinning_one_pane_of_a_split_pins_its_whole_row() {
         let mut world = World::new();
-        let window = world
-            .act(Action::OpenWindow {
-                kind: WindowKind::Main,
-                profile: None,
-                url: Some("https://a.example".into()),
-                frame: None,
-            })
-            .window
-            .expect("a window");
+        let window = world.window("https://a.example");
         let b = tab(&mut world, &window, "https://b.example");
         let c = tab(&mut world, &window, "https://c.example");
         let d = tab(&mut world, &window, "https://d.example");
@@ -834,15 +810,7 @@ mod tests {
     #[test]
     fn sections_split_tiles_pins_groups_and_rows() {
         let mut world = World::new();
-        let window = world
-            .act(Action::OpenWindow {
-                kind: WindowKind::Main,
-                profile: None,
-                url: Some("https://a.example".into()),
-                frame: None,
-            })
-            .window
-            .expect("a window");
+        let window = world.window("https://a.example");
         let b = tab(&mut world, &window, "https://b.example");
         let c = tab(&mut world, &window, "https://c.example");
         let d = tab(&mut world, &window, "https://d.example");
@@ -891,15 +859,7 @@ mod tests {
     #[test]
     fn an_open_live_folder_item_stays_out_of_the_tab_list() {
         let mut world = World::new();
-        let window = world
-            .act(Action::OpenWindow {
-                kind: WindowKind::Main,
-                profile: None,
-                url: Some("https://a.example".into()),
-                frame: None,
-            })
-            .window
-            .expect("a window");
+        let window = world.window("https://a.example");
         let item = tab(&mut world, &window, "https://github.com/o/r/pull/1");
         world.act(Action::SetTabLiveItem {
             tab: item.clone(),
@@ -918,15 +878,7 @@ mod tests {
     #[test]
     fn clearing_keeps_the_selected_and_audible_tabs() {
         let mut world = World::new();
-        let window = world
-            .act(Action::OpenWindow {
-                kind: WindowKind::Main,
-                profile: None,
-                url: Some("https://a.example".into()),
-                frame: None,
-            })
-            .window
-            .expect("a window");
+        let window = world.window("https://a.example");
         let b = tab(&mut world, &window, "https://b.example");
         let c = tab(&mut world, &window, "https://c.example");
         world.act(Action::UpdatePage {

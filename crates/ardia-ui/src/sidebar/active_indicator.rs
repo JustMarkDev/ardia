@@ -26,6 +26,26 @@ struct VerticalState {
     last_frame: Option<VerticalGlide>,
 }
 
+impl VerticalState {
+    fn resting(active: &TabId, group: Option<GroupId>, top: f32, left: f32, width: f32) -> Self {
+        Self {
+            active: active.clone(),
+            group,
+            same_group: false,
+            from_top: top,
+            from_left: left,
+            from_width: width,
+            to_top: top,
+            to_left: left,
+            to_width: width,
+            started: None,
+            owned: false,
+            settled_tab: None,
+            last_frame: None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct VerticalGlide {
     pub top: f32,
@@ -90,102 +110,41 @@ pub fn update_vertical(
         let mut windows = cell.borrow_mut();
         if cant_paint {
             if let Some((top, left, width)) = rect {
-                let profiles = if let Some(p) = windows.get_mut(window) {
-                    p
-                } else {
-                    windows.entry(window.to_owned()).or_default()
-                };
-                if let Some(state) = profiles.get_mut(profile) {
-                    let was_owned = state.owned;
-                    state.started = None;
-                    state.owned = false;
-                    state.last_frame = None;
-                    if was_owned && &state.active == active {
-                        state.settled_tab = Some(active.clone());
-                    } else if &state.active != active {
-                        state.settled_tab = None;
+                let profiles = windows.entry(window.to_owned()).or_default();
+                let resting = VerticalState::resting(active, group, top, left, width);
+                match profiles.get_mut(profile) {
+                    Some(state) => {
+                        let settled_tab = if state.owned && &state.active == active {
+                            Some(active.clone())
+                        } else if &state.active != active {
+                            None
+                        } else {
+                            state.settled_tab.take()
+                        };
+                        *state = VerticalState {
+                            settled_tab,
+                            ..resting
+                        };
                     }
-                    state.active = active.clone();
-                    state.group = group;
-                    state.same_group = false;
-                    state.from_top = top;
-                    state.from_left = left;
-                    state.from_width = width;
-                    state.to_top = top;
-                    state.to_left = left;
-                    state.to_width = width;
-                } else {
-                    profiles.insert(
-                        profile.to_owned(),
-                        VerticalState {
-                            active: active.clone(),
-                            group,
-                            same_group: false,
-                            from_top: top,
-                            from_left: left,
-                            from_width: width,
-                            to_top: top,
-                            to_left: left,
-                            to_width: width,
-                            started: None,
-                            owned: false,
-                            settled_tab: None,
-                            last_frame: None,
-                        },
-                    );
+                    None => {
+                        profiles.insert(profile.to_owned(), resting);
+                    }
                 }
             } else if let Some(profiles) = windows.get_mut(window) {
                 profiles.remove(profile);
             }
             return None;
         }
-        let profiles = if let Some(p) = windows.get_mut(window) {
-            p
-        } else {
+        if windows.get(window).is_none_or(|p| !p.contains_key(profile)) {
             let (top, left, width) = rect?;
-            let p = windows.entry(window.to_owned()).or_default();
-            p.insert(
+            windows.entry(window.to_owned()).or_default().insert(
                 profile.to_owned(),
-                VerticalState {
-                    active: active.clone(),
-                    group,
-                    same_group: false,
-                    from_top: top,
-                    from_left: left,
-                    from_width: width,
-                    to_top: top,
-                    to_left: left,
-                    to_width: width,
-                    started: None,
-                    owned: false,
-                    settled_tab: None,
-                    last_frame: None,
-                },
+                VerticalState::resting(active, group, top, left, width),
             );
             return None;
-        };
-        let Some(state) = profiles.get_mut(profile) else {
-            let (top, left, width) = rect?;
-            profiles.insert(
-                profile.to_owned(),
-                VerticalState {
-                    active: active.clone(),
-                    group,
-                    same_group: false,
-                    from_top: top,
-                    from_left: left,
-                    from_width: width,
-                    to_top: top,
-                    to_left: left,
-                    to_width: width,
-                    started: None,
-                    owned: false,
-                    settled_tab: None,
-                    last_frame: None,
-                },
-            );
-            return None;
-        };
+        }
+        let profiles = windows.get_mut(window)?;
+        let state = profiles.get_mut(profile)?;
         if &state.active != active {
             let Some((top, left, width)) = rect else {
                 profiles.remove(profile);
@@ -201,24 +160,13 @@ pub fn update_vertical(
                     )
                 });
             let was_cross = was_moving.is_some() && !state.same_group;
-            state.same_group = !was_cross && group.is_some() && state.group == group;
-            state.active = active.clone();
-            state.group = group;
-            state.to_top = top;
-            state.to_left = left;
-            state.to_width = width;
-            state.settled_tab = None;
+            let same_group = !was_cross && group.is_some() && state.group == group;
+            *state = VerticalState::resting(active, group, top, left, width);
             let moved = (cur_top - top).abs() > 1.0 || (cur_left - left).abs() > 1.0;
             if cant_start || !moved {
-                state.from_top = top;
-                state.from_left = left;
-                state.from_width = width;
-                state.started = None;
-                state.owned = false;
-                state.same_group = false;
-                state.last_frame = None;
                 return None;
             }
+            state.same_group = same_group;
             state.from_top = cur_top;
             state.from_left = cur_left;
             state.from_width = cur_width;
@@ -361,20 +309,18 @@ pub fn update_strip(
             map.remove(window);
             return None;
         };
+        let resting = StripState {
+            active: active.clone(),
+            group: group.clone(),
+            same_group: false,
+            from_x: x,
+            from_w: width,
+            to_x: x,
+            to_w: width,
+            started: None,
+        };
         let Some(state) = map.get_mut(window) else {
-            map.insert(
-                window.to_owned(),
-                StripState {
-                    active: active.clone(),
-                    group,
-                    same_group: false,
-                    from_x: x,
-                    from_w: width,
-                    to_x: x,
-                    to_w: width,
-                    started: None,
-                },
-            );
+            map.insert(window.to_owned(), resting);
             return None;
         };
         if &state.active != active {
@@ -386,19 +332,13 @@ pub fn update_strip(
                 )
             });
             let was_cross = was_moving.is_some() && !state.same_group;
-            state.same_group = !was_cross && group.is_some() && state.group == group;
-            state.active = active.clone();
-            state.group = group;
-            state.to_x = x;
-            state.to_w = width;
+            let same_group = !was_cross && group.is_some() && state.group == group;
+            *state = resting;
             let moved = (cur_x - x).abs() > 1.0 || (cur_w - width).abs() > 1.0;
             if still || !moved {
-                state.from_x = x;
-                state.from_w = width;
-                state.started = None;
-                state.same_group = false;
                 return None;
             }
+            state.same_group = same_group;
             state.from_x = cur_x;
             state.from_w = cur_w;
             state.started = Some(now);

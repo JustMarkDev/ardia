@@ -699,25 +699,46 @@ pub fn little_ardia_frame_drag_rects(
 }
 
 #[cfg(test)]
-pub(crate) fn floating_for_tests(trailing: bool, peek: f32) -> ChromeLayout {
-    chrome_layout(LayoutInput {
-        width: 1360.0,
-        height: 860.0,
-        layout: EffectiveLayout::ArcSidebar,
-        inset: 8.0,
-        sidebar_width: 190.0,
-        trailing,
-        dock: 0.0,
-        peek,
-        compact: false,
-        full_screen: false,
-        titled_by_desktop: false,
-        page_full_screen: false,
-        has_sidebar: true,
-        field_hidden: false,
-        window_radius: WINDOW_CORNER_RADIUS,
-        window_edge_radius: WINDOW_CORNER_RADIUS,
-    })
+pub(crate) use fixtures::floating_for_tests;
+
+#[cfg(test)]
+mod fixtures {
+    use super::*;
+
+    impl LayoutInput {
+        pub(crate) fn for_tests(layout: EffectiveLayout) -> LayoutInput {
+            LayoutInput {
+                width: 1200.0,
+                height: 800.0,
+                layout,
+                inset: 9.0,
+                sidebar_width: 236.0,
+                trailing: false,
+                dock: 0.0,
+                peek: 0.0,
+                compact: false,
+                full_screen: false,
+                titled_by_desktop: false,
+                page_full_screen: false,
+                has_sidebar: true,
+                field_hidden: false,
+                window_radius: WINDOW_CORNER_RADIUS,
+                window_edge_radius: WINDOW_CORNER_RADIUS,
+            }
+        }
+    }
+
+    pub(crate) fn floating_for_tests(trailing: bool, peek: f32) -> ChromeLayout {
+        chrome_layout(LayoutInput {
+            width: 1360.0,
+            height: 860.0,
+            inset: 8.0,
+            sidebar_width: 190.0,
+            trailing,
+            peek,
+            ..LayoutInput::for_tests(EffectiveLayout::ArcSidebar)
+        })
+    }
 }
 
 #[cfg(test)]
@@ -784,20 +805,10 @@ mod tests {
         LayoutInput {
             width: 1512.0,
             height: 949.0,
-            layout,
             inset,
             sidebar_width: 190.0,
-            trailing: false,
             dock: 1.0,
-            peek: 0.0,
-            compact: false,
-            full_screen: false,
-            titled_by_desktop: false,
-            page_full_screen: false,
-            has_sidebar: true,
-            field_hidden: false,
-            window_radius: WINDOW_CORNER_RADIUS,
-            window_edge_radius: WINDOW_CORNER_RADIUS,
+            ..LayoutInput::for_tests(layout)
         }
     }
 

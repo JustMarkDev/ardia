@@ -7,10 +7,10 @@ use gpui::{AnyElement, Image, ObjectFit, div, img, prelude::*};
 
 use crate::msg::Msg;
 use crate::primitives::a11y::Accessible;
-use crate::scale::px;
 use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
 use crate::window::page_overlays::window_colors;
+use crate::window::place_at::PlaceAt;
 
 pub const BRING_HERE_LABEL: &str = "Bring this tab to this window";
 
@@ -52,11 +52,7 @@ pub fn frozen_page(c: &Chrome, tab: &TabId, picture: Option<Arc<Image>>) -> AnyE
 pub fn bridge_layer(c: &Chrome, page: Rect, picture: Arc<Image>) -> AnyElement {
     let wash = window_colors(c.look.dark).frozen_wash;
     div()
-        .absolute()
-        .left(px(page.x))
-        .top(px(page.y))
-        .w(px(page.w))
-        .h(px(page.h))
+        .place_at(page)
         .overflow_hidden()
         .debug_selector(|| "frozen-bridge".into())
         .children(still(Some(picture)))

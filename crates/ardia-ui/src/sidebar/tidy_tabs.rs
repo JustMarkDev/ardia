@@ -143,33 +143,14 @@ mod tests {
     #[test]
     fn tidy_toasts_the_old_copy_and_undoes_from_its_record() {
         let store = BrowserStore::in_memory(BrowserState::default(), IdGen::with_launch("u"));
-        store
-            .dispatch(Action::OpenWindow {
-                kind: WindowKind::Main,
-                profile: None,
-                url: None,
-                frame: None,
-            })
-            .ok();
-        let window = store
-            .read(|s| s.windows.keys().next().cloned())
-            .expect("a window");
-        for url in [
-            "https://github.com/a",
-            "https://a.com/",
-            "https://github.com/b",
-        ] {
-            store
-                .dispatch(Action::NewTab {
-                    window: window.clone(),
-                    tab: NewTab {
-                        url: Some(url.to_owned()),
-                        background: true,
-                        ..NewTab::default()
-                    },
-                })
-                .ok();
-        }
+        let (window, _) = window_with(
+            &store,
+            &[
+                "https://github.com/a",
+                "https://a.com/",
+                "https://github.com/b",
+            ],
+        );
         let profile = store.read(|s| s.windows[&window].profile_id.clone());
         let before = store.read(|s| s.windows[&window].tab_ids.clone());
         let msgs = tidy_messages(&store.snapshot(), &window, &profile);

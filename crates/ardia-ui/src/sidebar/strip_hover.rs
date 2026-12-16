@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use crate::sidebar::hover_card::Fade;
 use ardia_state::TabId;
-use ardia_theme::motion::{CubicBezier, HOVER_CARD_FADE_MS};
 use gpui::{
     AnchoredPositionMode, AnyElement, App, Bounds, IntoElement, ParentElement, Pixels, RenderOnce,
     Styled, Window, anchored, canvas, deferred, div, point, prelude::*,
@@ -21,46 +21,6 @@ pub struct Card {
     pub tab: TabId,
     pub anchor: Bounds<Pixels>,
     pub generation: u64,
-}
-
-#[derive(Clone, Copy, Debug)]
-struct Fade {
-    from: f32,
-    to: f32,
-    started: Instant,
-    span: Duration,
-}
-
-impl Fade {
-    fn alpha(&self, now: Instant, still: bool) -> f32 {
-        if still || self.span.is_zero() {
-            return self.to;
-        }
-        let t = (now.saturating_duration_since(self.started).as_secs_f32()
-            / self.span.as_secs_f32())
-        .clamp(0.0, 1.0);
-        let eased = CubicBezier::HOVER_CARD.ease(f64::from(t)) as f32;
-        self.from + (self.to - self.from) * eased
-    }
-
-    fn running(&self, now: Instant, still: bool) -> bool {
-        !still && !self.span.is_zero() && now.saturating_duration_since(self.started) < self.span
-    }
-
-    fn retarget(from: f32, to: f32, now: Instant, still: bool) -> Self {
-        let distance = (to - from).abs();
-        let ms = if still || distance < 1e-4 {
-            0
-        } else {
-            ((HOVER_CARD_FADE_MS as f32) * distance).round().max(1.0) as u64
-        };
-        Self {
-            from,
-            to,
-            started: now,
-            span: Duration::from_millis(ms),
-        }
-    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -568,14 +528,19 @@ mod tests {
         s.anchors.insert(tab(id), bounds());
     }
 
+    fn waits(s: &mut StripHover, id: &str) -> u64 {
+        let Next::ShowAfter(ticket) = s.entered(&tab(id), true) else {
+            panic!("waits")
+        };
+        ticket
+    }
+
     #[test]
     fn a_card_waits_for_its_ticket_and_switches_at_once_when_one_is_shown() {
         let mut s = StripHover::default();
         ready(&mut s, "a");
         ready(&mut s, "b");
-        let Next::ShowAfter(ticket) = s.entered(&tab("a"), true) else {
-            panic!("waits")
-        };
+        let ticket = waits(&mut s, "a");
         assert!(s.show(Some(ticket), false));
         let generation = s.shown.as_ref().unwrap().generation;
         assert!(s.left(&tab("a")).is_some());
@@ -592,9 +557,7 @@ mod tests {
     fn a_stale_ticket_or_a_drag_never_shows_a_card() {
         let mut s = StripHover::default();
         ready(&mut s, "a");
-        let Next::ShowAfter(ticket) = s.entered(&tab("a"), true) else {
-            panic!("waits")
-        };
+        let ticket = waits(&mut s, "a");
         assert!(!s.show(Some(ticket), true));
         let _ = s.left(&tab("a"));
         assert!(!s.show(Some(ticket), false));
@@ -605,9 +568,7 @@ mod tests {
     fn pressing_a_chip_hides_its_card_until_the_pointer_leaves_it() {
         let mut s = StripHover::default();
         ready(&mut s, "a");
-        let Next::ShowAfter(ticket) = s.entered(&tab("a"), true) else {
-            panic!("waits")
-        };
+        let ticket = waits(&mut s, "a");
         assert!(s.show(Some(ticket), false));
         s.pressed(&tab("a"));
         assert!(s.shown.is_none());
@@ -621,9 +582,7 @@ mod tests {
     fn leaving_hides_after_the_leave_delay_unless_the_pointer_comes_back() {
         let mut s = StripHover::default();
         ready(&mut s, "a");
-        let Next::ShowAfter(ticket) = s.entered(&tab("a"), true) else {
-            panic!("waits")
-        };
+        let ticket = waits(&mut s, "a");
         assert!(s.show(Some(ticket), false));
         let leave = s.left(&tab("a")).unwrap();
         assert_eq!(s.entered(&tab("a"), true), Next::ShowNow);
@@ -638,9 +597,7 @@ mod tests {
     fn the_setting_off_hides_the_card() {
         let mut s = StripHover::default();
         ready(&mut s, "a");
-        let Next::ShowAfter(ticket) = s.entered(&tab("a"), true) else {
-            panic!("waits")
-        };
+        let ticket = waits(&mut s, "a");
         assert!(s.show(Some(ticket), false));
         assert_eq!(s.entered(&tab("a"), false), Next::Nothing);
         assert!(s.shown.is_none());
@@ -650,9 +607,7 @@ mod tests {
     fn a_switch_to_an_unplaced_chip_shows_once_it_is_placed() {
         let mut s = StripHover::default();
         ready(&mut s, "a");
-        let Next::ShowAfter(ticket) = s.entered(&tab("a"), true) else {
-            panic!("waits")
-        };
+        let ticket = waits(&mut s, "a");
         assert!(s.show(Some(ticket), false));
         let _ = s.left(&tab("a"));
         assert_eq!(s.entered(&tab("b"), true), Next::ShowNow);
@@ -665,9 +620,7 @@ mod tests {
         let key = "strip-interrupt-pressed";
         with(key, |s| {
             ready(s, "a");
-            let Next::ShowAfter(ticket) = s.entered(&tab("a"), true) else {
-                panic!("waits")
-            };
+            let ticket = waits(s, "a");
             assert!(s.show(Some(ticket), false));
             s.pressed(&tab("a"));
         });

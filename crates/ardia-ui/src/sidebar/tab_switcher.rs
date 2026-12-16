@@ -1286,58 +1286,7 @@ fn backdrop(c: &Chrome, tab: &Tab, colors: &SwitcherColors) -> (Hsla, Hsla) {
     }
 }
 
-pub(crate) fn render_tab_glyph(c: &Chrome, tab: &Tab, side: f32, color: Hsla) -> AnyElement {
-    tab_glyph(c, tab, side, color)
-}
-
-pub(crate) fn highlight_on_move_handler(
-    window_key: Arc<str>,
-    tab: TabId,
-) -> impl Fn(&MouseMoveEvent, &mut Window, &mut App) + 'static {
-    highlight_on_move(window_key, tab)
-}
-
-pub(crate) fn pick_on_click_handler(
-    window_key: Arc<str>,
-    tab: TabId,
-    overflows: bool,
-    emit: Emit,
-) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static {
-    pick_on_click(window_key, tab, overflows, emit)
-}
-
-pub(crate) fn deck_wheel_handler(
-    key: Arc<str>,
-    content: f32,
-    viewport: f32,
-) -> impl Fn(&ScrollEvent, &mut Window, &mut App) + 'static {
-    wheel(key, false, content, viewport)
-}
-
-pub(crate) fn render_pane_shot(
-    c: &Chrome,
-    tab: &Tab,
-    colors: &SwitcherColors,
-    picture: Option<std::sync::Arc<gpui::RenderImage>>,
-    radius: f32,
-) -> gpui::Div {
-    pane_shot(c, tab, colors, picture, radius)
-}
-
-pub(crate) fn pane_label_ink(tab: &Tab, entry: &TabId, colors: &SwitcherColors) -> Hsla {
-    pane_ink(tab, entry, colors)
-}
-
-pub(crate) fn render_pane_label(
-    c: &Chrome,
-    tab: &Tab,
-    ink: Hsla,
-    colors: &SwitcherColors,
-) -> AnyElement {
-    pane_label(c, tab, ink, colors)
-}
-
-fn tab_glyph(c: &Chrome, tab: &Tab, side: f32, color: Hsla) -> AnyElement {
+pub(crate) fn tab_glyph(c: &Chrome, tab: &Tab, side: f32, color: Hsla) -> AnyElement {
     if tab.url.is_empty() && tab.custom_icon.is_none() {
         return div()
             .size(px(side))
@@ -1350,7 +1299,7 @@ fn tab_glyph(c: &Chrome, tab: &Tab, side: f32, color: Hsla) -> AnyElement {
     crate::primitives::favicon::render_favicon(&c.favicon(tab), side, c.p)
 }
 
-fn highlight_on_move(
+pub(crate) fn highlight_on_move(
     window_key: Arc<str>,
     tab: TabId,
 ) -> impl Fn(&MouseMoveEvent, &mut Window, &mut App) + 'static {
@@ -1394,7 +1343,7 @@ fn highlight_on_move(
     }
 }
 
-fn pick_on_click(
+pub(crate) fn pick_on_click(
     window_key: Arc<str>,
     tab: TabId,
     overflows: bool,
@@ -1453,7 +1402,7 @@ fn note_pick(overflows: bool) {
     }
 }
 
-fn wheel(
+pub(crate) fn wheel(
     key: Arc<str>,
     list: bool,
     content: f32,
@@ -1529,7 +1478,7 @@ fn wheel(
     }
 }
 
-fn pane_shot(
+pub(crate) fn pane_shot(
     c: &Chrome,
     tab: &Tab,
     colors: &SwitcherColors,
@@ -1561,7 +1510,7 @@ fn pane_shot(
         })
 }
 
-fn pane_ink(tab: &Tab, entry: &TabId, colors: &SwitcherColors) -> Hsla {
+pub(crate) fn pane_ink(tab: &Tab, entry: &TabId, colors: &SwitcherColors) -> Hsla {
     rgba(if tab.id == *entry {
         colors.title
     } else {
@@ -1581,7 +1530,7 @@ fn pictured_panes(state: &BrowserState, window: &str, entry: &TabId) -> Vec<TabI
         .collect()
 }
 
-fn pane_label(c: &Chrome, tab: &Tab, ink: Hsla, colors: &SwitcherColors) -> AnyElement {
+pub(crate) fn pane_label(c: &Chrome, tab: &Tab, ink: Hsla, colors: &SwitcherColors) -> AnyElement {
     let debug_id = tab.id.clone();
     div()
         .debug_selector(move || format!("switcher-pane-label:{debug_id}"))

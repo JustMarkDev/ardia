@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use crate::scale::px;
+use crate::window::place_at::PlaceAt;
 use ardia_state::shortcuts::Platform;
 use ardia_state::windows::{Popover, WindowKind};
 use ardia_theme::layout::{lights, sidebar};
@@ -591,20 +592,12 @@ pub fn downloads_button(c: &Chrome) -> AnyElement {
             p.downloads_tint,
         ))
         .when_some(progress, |this, fraction| {
-            this.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(progress_ring(
-                        19.,
-                        fraction as f32,
-                        p.downloads_tint.opacity(0.2),
-                        p.form_accent,
-                    )),
-            )
+            this.child(div().centred_overlay().child(progress_ring(
+                19.,
+                fraction as f32,
+                p.downloads_tint.opacity(0.2),
+                p.form_accent,
+            )))
         })
         .into_any_element()
 }

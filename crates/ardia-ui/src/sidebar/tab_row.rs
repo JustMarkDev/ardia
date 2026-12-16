@@ -3,6 +3,7 @@ use std::sync::Arc;
 use crate::primitives::a11y::Accessible;
 use crate::scale::px;
 use crate::sidebar::motion_clock;
+use crate::window::place_at::PlaceAt;
 use ardia_state::TabId;
 use ardia_state::model::TabPin;
 use ardia_state::splits::SplitView;
@@ -513,11 +514,7 @@ fn icon_face(
         )
         .child(
             div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
+                .centred_overlay()
                 .opacity(0.)
                 .group_hover(group, |style| style.opacity(1.))
                 .child(icon(Icon::Undo, c.points(11.), ink)),
@@ -645,11 +642,7 @@ pub fn animated_speaker_glyph(
         .when(frame.swap < 0.999, |this| {
             this.child(
                 div()
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
+                    .centred_overlay()
                     .opacity(1.0 - frame.swap)
                     .scale(frame.outgoing_scale())
                     .child(icon(outgoing, size, color)),
@@ -2283,21 +2276,13 @@ pub fn new_tab_row(c: &Chrome, at_list_end: bool) -> AnyElement {
                                 .relative()
                                 .child(
                                     div()
-                                        .absolute()
-                                        .inset_0()
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
+                                        .centred_overlay()
                                         .group_hover("new-tab-row", |s| s.opacity(0.))
                                         .child(icon(Icon::Plus, plus, plus_ink)),
                                 )
                                 .child(
                                     div()
-                                        .absolute()
-                                        .inset_0()
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
+                                        .centred_overlay()
                                         .opacity(0.)
                                         .group_hover("new-tab-row", |s| s.opacity(1.))
                                         .child(icon(Icon::Plus, plus, plus_hover)),

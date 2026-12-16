@@ -12,6 +12,7 @@ use crate::primitives::theme_bridge::{
 use crate::scale::px;
 use crate::window::backdrop_fallback::{PanelFallback, panel_element};
 use crate::window::layout::Rect;
+use crate::window::place_at::PlaceAt;
 
 pub const PANEL_SHADOW_Y: f32 = 6.0;
 pub const PANEL_SHADOW_RADIUS: f32 = 20.0;
@@ -116,11 +117,7 @@ pub fn floating_card(
         painted,
     } = card;
     shell
-        .absolute()
-        .left(px(rect.x))
-        .top(px(rect.y))
-        .w(px(rect.w))
-        .h(px(rect.h))
+        .place_at(rect)
         .rounded(px(radius))
         .occlude()
         .child(crate::content::web_slot::page_hole(radius))

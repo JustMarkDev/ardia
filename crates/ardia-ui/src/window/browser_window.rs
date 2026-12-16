@@ -7,6 +7,7 @@ pub(super) use super::card_change::{shown_page_ids_in, shown_pages_unchanged};
 
 use crate::scale::px;
 use crate::sidebar::motion_clock;
+use crate::window::place_at::PlaceAt;
 use ardia_state::model::{EffectiveLayout, SidebarSide};
 use ardia_state::omnibox::url::resolve_input;
 use ardia_state::tabs::{FindState, Tab};
@@ -5256,11 +5257,7 @@ impl BrowserWindowView {
             return div()
                 .id("page")
                 .debug_selector(|| "page".into())
-                .absolute()
-                .left(px(page.x))
-                .top(px(page.y))
-                .w(px(page.w))
-                .h(px(page.h))
+                .place_at(page)
                 .child(stock(full, local, local))
                 .into_any_element();
         }
@@ -5297,11 +5294,7 @@ impl BrowserWindowView {
             None => div()
                 .id("page")
                 .debug_selector(|| "page".into())
-                .absolute()
-                .left(px(page.x))
-                .top(px(page.y))
-                .w(px(page.w))
-                .h(px(page.h))
+                .place_at(page)
                 .when_some(
                     self.new_tab_linger
                         .over(Some(&active.id))
@@ -6186,11 +6179,7 @@ impl BrowserWindowView {
             && crate::chrome_slots::active(SlotId::ContentOverlay))
         .then(|| {
             div()
-                .absolute()
-                .left(px(page.x))
-                .top(px(page.y))
-                .w(px(page.w))
-                .h(px(page.h))
+                .place_at(page)
                 .child(crate::chrome_slots::compose_covered(
                     SlotId::ContentOverlay,
                     self.window_id.as_str(),
@@ -6435,6 +6424,19 @@ impl BrowserWindowView {
             .when(!crate::window::viewports::idle(self.gpui_window), |this| {
                 this.child(crate::window::viewports::sweep())
             });
+        let site_layer = |popover: &Popover, exit: f32| {
+            active.as_ref().and_then(|tab| {
+                crate::site::render::popover_layer(
+                    &chrome,
+                    &self.site,
+                    page,
+                    tab,
+                    popover,
+                    sidebar_toggle,
+                    exit,
+                )
+            })
+        };
         let body = body
             .when_some(
                 active_id.as_ref().filter(|_| !root_replaced),
@@ -6589,47 +6591,17 @@ impl BrowserWindowView {
                 &self.downloads_motion,
                 downloads_now,
             ))
-            .when_some(site_panels.leaving, |this, (popover, progress)| {
-                this.children(active.as_ref().and_then(|tab| {
-                    crate::site::render::popover_layer(
-                        &chrome,
-                        &self.site,
-                        page,
-                        tab,
-                        &popover,
-                        sidebar_toggle,
-                        progress,
-                    )
-                }))
-            })
-            .when_some(site_panels.active, |this, (popover, progress)| {
-                this.children(active.as_ref().and_then(|tab| {
-                    crate::site::render::popover_layer(
-                        &chrome,
-                        &self.site,
-                        page,
-                        tab,
-                        &popover,
-                        sidebar_toggle,
-                        progress,
-                    )
-                }))
-            })
+            .children(
+                [site_panels.leaving, site_panels.active]
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|(popover, progress)| site_layer(&popover, progress)),
+            )
             .when_some(popover, |this, popover| match popover {
                 Popover::Downloads => this,
                 popover if crate::site::render::fades_when_closed(&popover) => this,
                 Popover::BlockedPopups | Popover::Custom(_) => {
-                    this.children(active.as_ref().and_then(|tab| {
-                        crate::site::render::popover_layer(
-                            &chrome,
-                            &self.site,
-                            page,
-                            tab,
-                            &popover,
-                            sidebar_toggle,
-                            1.0,
-                        )
-                    }))
+                    this.children(site_layer(&popover, 1.0))
                 }
                 Popover::Cast(tab, _)
                     if active

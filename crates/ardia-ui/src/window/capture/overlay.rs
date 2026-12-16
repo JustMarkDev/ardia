@@ -16,6 +16,7 @@ use crate::window::layout::Rect;
 use crate::window::page_overlays::{
     HAIRLINE, HudShape, NOTICE_HEIGHT, STATUS_HEIGHT, hud_plate, window_colors,
 };
+use crate::window::place_at::PlaceAt;
 
 use super::model::{CaptureMsg, CaptureRect};
 use super::pane_points;
@@ -87,11 +88,7 @@ impl BrowserWindowView {
         div()
             .id("capture-overlay")
             .debug_selector(|| "capture-overlay".into())
-            .absolute()
-            .left(px(pane.x))
-            .top(px(pane.y))
-            .w(px(pane.w))
-            .h(px(pane.h))
+            .place_at(pane)
             .overflow_hidden()
             .occlude()
             .cursor(CursorStyle::Crosshair)

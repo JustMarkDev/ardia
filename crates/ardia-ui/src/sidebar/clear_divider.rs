@@ -1,5 +1,6 @@
 use crate::primitives::a11y::Accessible;
 use crate::scale::px;
+use crate::window::place_at::PlaceAt;
 use gpui::{
     AnyElement, FontWeight, Hsla, IntoElement, MouseButton, ParentElement, Styled, div, prelude::*,
 };
@@ -133,21 +134,13 @@ pub fn hover_glyph(
         .relative()
         .child(
             div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
+                .centred_overlay()
                 .group_hover(group, |style| style.opacity(0.))
                 .child(icon(glyph, size, rest)),
         )
         .child(
             div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
+                .centred_overlay()
                 .opacity(0.)
                 .group_hover(group, |style| style.opacity(1.))
                 .child(icon(glyph, size, hover)),

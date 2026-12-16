@@ -754,6 +754,15 @@ mod tests {
         TabId::new(s)
     }
 
+    fn measures(needs: &dyn Fn(&TabId) -> bool) -> Measures<'_> {
+        Measures {
+            group_chip: &none,
+            folder_chip: &none,
+            needs_title: needs,
+            new_tab_room: NEW_TAB_ROOM,
+        }
+    }
+
     fn none(_: &GroupId) -> f32 {
         0.0
     }
@@ -763,12 +772,7 @@ mod tests {
     fn even(entries: &[Entry], active: &str, page: f32, folded: &[TabId]) -> StripLayout {
         let folded: HashSet<TabId> = folded.iter().cloned().collect();
         let needs = |t: &TabId| !folded.contains(t);
-        let m = Measures {
-            group_chip: &none,
-            folder_chip: &none,
-            needs_title: &needs,
-            new_tab_room: NEW_TAB_ROOM,
-        };
+        let m = measures(&needs);
         layout_strip(entries, &id(active), page, &m, EVEN_FIT, None)
     }
 
@@ -828,12 +832,7 @@ mod tests {
         let sleepers = vec![id("t7"), id("t3"), id("t5")];
         let page = 10.0 * (EVEN_CHIP_MIN + GAP) + NEW_TAB_ROOM - 40.0;
         let needs = all_titled();
-        let m = Measures {
-            group_chip: &none,
-            folder_chip: &none,
-            needs_title: &needs,
-            new_tab_room: NEW_TAB_ROOM,
-        };
+        let m = measures(&needs);
         let folded = folded_sleepers(&entries, &id("t0"), page, &m, &sleepers);
         assert_eq!(folded, vec![id("t7")]);
         let strip = even(&entries, "t0", page, &folded);
@@ -850,12 +849,7 @@ mod tests {
     #[test]
     fn the_active_tab_never_folds() {
         let needs = all_titled();
-        let m = Measures {
-            group_chip: &none,
-            folder_chip: &none,
-            needs_title: &needs,
-            new_tab_room: NEW_TAB_ROOM,
-        };
+        let m = measures(&needs);
         let folded = folded_sleepers(&tabs(30), &id("t7"), 1440.0, &m, &[id("t7"), id("t3")]);
         assert!(!folded.contains(&id("t7")));
         assert!(folded.contains(&id("t3")));
@@ -908,12 +902,7 @@ mod tests {
                 .collect();
             let folded: HashSet<TabId> = folded.iter().cloned().collect();
             let needs = |t: &TabId| !folded.contains(t);
-            let m = Measures {
-                group_chip: &none,
-                folder_chip: &none,
-                needs_title: &needs,
-                new_tab_room: NEW_TAB_ROOM,
-            };
+            let m = measures(&needs);
             layout_strip(&entries, &id("a"), 1000.0, &m, EVEN_FIT, Some(held))
         };
         let run = layout(&["a", "c", "d"], &after);
@@ -1130,12 +1119,7 @@ mod tests {
         let entries = tabs(20);
         let sleepers = vec![id("t5"), id("t9")];
         let needs = all_titled();
-        let m = Measures {
-            group_chip: &none,
-            folder_chip: &none,
-            needs_title: &needs,
-            new_tab_room: NEW_TAB_ROOM,
-        };
+        let m = measures(&needs);
         for page in 2540..=2600 {
             let page = page as f32;
             if 20.0 * EVEN_CHIP_MIN + 19.0 * GAP > strip_room(page, NEW_TAB_ROOM) {

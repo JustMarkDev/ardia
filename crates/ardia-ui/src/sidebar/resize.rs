@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::scale::px;
+use crate::window::place_at::PlaceAt;
 use gpui::{AnyElement, CursorStyle, IntoElement, MouseButton, Styled, div, prelude::*};
 
 use crate::msg::{Emit, Msg};
@@ -83,11 +83,7 @@ pub fn resize_handle(emit: &Emit, spec: HandleSpec) -> AnyElement {
     div()
         .id("sidebar-resize")
         .debug_selector(|| "sidebar-resize".into())
-        .absolute()
-        .left(px(rect.x))
-        .top(px(rect.y))
-        .w(px(rect.w))
-        .h(px(rect.h))
+        .place_at(rect)
         .cursor(CursorStyle::ResizeLeftRight)
         .on_mouse_down(MouseButton::Left, move |event, window, cx| {
             if crate::click_chain::down("sidebar-resize", event, window) >= 2 {

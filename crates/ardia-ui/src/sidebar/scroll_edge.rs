@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use crate::scale::px;
+use crate::sidebar::hover_card::Fade;
 use ardia_theme::layout::sidebar;
-use ardia_theme::motion::CubicBezier;
 use gpui::{
     AnyElement, App, ElementId, Hsla, IntoElement, RenderOnce, ScrollHandle, SharedString, Styled,
     Window, div, prelude::*,
@@ -63,10 +63,7 @@ pub fn span_of(handle: &ScrollHandle) -> Span {
 #[derive(Clone, Copy, Debug)]
 pub struct EdgeFade {
     shown: bool,
-    from: f32,
-    to: f32,
-    started: Instant,
-    span: Duration,
+    fade: Fade,
 }
 
 impl EdgeFade {
@@ -74,49 +71,37 @@ impl EdgeFade {
         let to = if shown { 1.0 } else { 0.0 };
         Self {
             shown,
-            from: 0.0,
-            to,
-            started: now,
-            span: if still || !shown {
-                Duration::ZERO
-            } else {
-                EDGE_FADE
-            },
+            fade: Fade::over(
+                0.0,
+                to,
+                now,
+                still,
+                ardia_theme::motion::SCROLL_EDGE_FADE_MS,
+            ),
         }
     }
 
     pub fn alpha(&self, now: Instant, still: bool) -> f32 {
-        if still || self.span.is_zero() {
-            return self.to;
-        }
-        let t = (now.saturating_duration_since(self.started).as_secs_f32()
-            / self.span.as_secs_f32())
-        .clamp(0.0, 1.0);
-        let eased = CubicBezier::HOVER_CARD.ease(f64::from(t)) as f32;
-        self.from + (self.to - self.from) * eased
+        self.fade.alpha(now, still)
     }
 
     pub fn running(&self, now: Instant, still: bool) -> bool {
-        !still && !self.span.is_zero() && now.saturating_duration_since(self.started) < self.span
+        self.fade.running(now, still)
     }
 
     pub fn set_shown(&mut self, shown: bool, now: Instant, still: bool) {
         if self.shown == shown {
             return;
         }
-        let from = self.alpha(now, still);
         let to = if shown { 1.0 } else { 0.0 };
-        let distance = (to - from).abs();
-        let ms = if still || distance < 1e-4 {
-            0
-        } else {
-            ((EDGE_FADE.as_millis() as f32) * distance).round().max(1.0) as u64
-        };
         self.shown = shown;
-        self.from = from;
-        self.to = to;
-        self.started = now;
-        self.span = Duration::from_millis(ms);
+        self.fade = Fade::over(
+            self.alpha(now, still),
+            to,
+            now,
+            still,
+            ardia_theme::motion::SCROLL_EDGE_FADE_MS,
+        );
     }
 }
 
