@@ -696,7 +696,7 @@ fn execute(
 mod tests {
     use super::*;
     use ardia_engine::{BrowserEngine, MockBrowserEngine};
-    use ardia_state::BrowserStore;
+
     use ardia_state::ids::IdGen;
     use ardia_state::persistence::session::{LoadOptions, SessionData};
     use futures::executor::block_on;
@@ -748,13 +748,9 @@ mod tests {
     ];
 
     fn app() -> (Arc<AppCoordinator>, Arc<MockBrowserEngine>, WindowId) {
-        let store = Arc::new(BrowserStore::in_memory(
-            BrowserState::from_session(
-                SessionData::fresh(LoadOptions::default()),
-                1_795_000_000_000,
-            ),
-            IdGen::with_launch("script"),
-        ));
+        let store = Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch(
+            "script",
+        )));
         let mock = Arc::new(MockBrowserEngine::started());
         let engine: Arc<dyn BrowserEngine> = mock.clone();
         let app = AppCoordinator::new(

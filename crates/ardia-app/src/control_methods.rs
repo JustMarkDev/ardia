@@ -22,7 +22,6 @@ const MAX_TOKEN_FILE: u64 = 64 * 1024;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Decision {
     Run,
-    EndsApp,
     ChangesEngine,
     LeftOutSetting,
     Control,
@@ -34,7 +33,6 @@ impl Decision {
     fn refusal(self) -> &'static str {
         match self {
             Decision::Run => "",
-            Decision::EndsApp => "ends the app",
             Decision::ChangesEngine => "changes which engine shows a page",
             Decision::LeftOutSetting => "changes a setting config files can't set",
             Decision::Control => "touches control itself",

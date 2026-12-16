@@ -1008,11 +1008,6 @@ pub fn install() {
     mac::install();
 }
 
-pub fn cancel_active() {
-    #[cfg(target_os = "macos")]
-    mac::cancel_active();
-}
-
 #[cfg(target_os = "macos")]
 pub fn cancel_for_window(window: &objc2::runtime::AnyObject) {
     mac::cancel_for_window(window);
@@ -1021,11 +1016,6 @@ pub fn cancel_for_window(window: &objc2::runtime::AnyObject) {
 #[cfg(target_os = "macos")]
 pub fn cancel_for_event_window(event: &objc2_app_kit::NSEvent) {
     mac::cancel_for_event_window(event);
-}
-
-#[cfg(target_os = "macos")]
-pub fn cancel_for_ancestor_view(ancestor: &objc2_app_kit::NSView) {
-    mac::cancel_for_ancestor_view(ancestor);
 }
 
 #[cfg(target_os = "macos")]

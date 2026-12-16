@@ -2766,16 +2766,11 @@ impl AppCoordinator {
 mod round_tests {
     use super::*;
     use ardia_state::ids::IdGen;
-    use ardia_state::persistence::session::{LoadOptions, SessionData};
 
     fn mac(launch: &str) -> (Arc<BrowserStore>, ardia_state::WindowId) {
-        let store = Arc::new(BrowserStore::in_memory(
-            BrowserState::from_session(
-                SessionData::fresh(LoadOptions::default()),
-                1_795_000_000_000,
-            ),
-            IdGen::with_launch(launch),
-        ));
+        let store = Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch(
+            launch,
+        )));
         let window = store
             .dispatch(Action::OpenWindow {
                 kind: WindowKind::Main,
@@ -3105,7 +3100,7 @@ mod guard_tests {
     use super::*;
     use ardia_engine::{BrowserEngine, MockBrowserEngine};
     use ardia_state::ids::IdGen;
-    use ardia_state::persistence::session::{LoadOptions, SessionData};
+
     use std::cell::Cell;
 
     pub struct Scripted {
@@ -3132,13 +3127,9 @@ mod guard_tests {
     fn mac(launch: &str, held_doc: bool) -> (Mac, Option<std::sync::mpsc::Sender<()>>) {
         let data = tempfile::tempdir().unwrap();
         let shared = tempfile::tempdir().unwrap();
-        let store = Arc::new(BrowserStore::in_memory(
-            BrowserState::from_session(
-                SessionData::fresh(LoadOptions::default()),
-                1_795_000_000_000,
-            ),
-            IdGen::with_launch(launch),
-        ));
+        let store = Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch(
+            launch,
+        )));
         let window = store
             .dispatch(Action::OpenWindow {
                 kind: WindowKind::Main,

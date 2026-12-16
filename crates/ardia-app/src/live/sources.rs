@@ -1296,18 +1296,6 @@ impl GithubClient {
         )
     }
 
-    pub fn resolve_gone(
-        &mut self,
-        net: &Net,
-        token: &str,
-        items: &[LiveItem],
-        interactive: bool,
-        now: i64,
-    ) -> Result<HashMap<String, CompletionState>, LiveError> {
-        self.adopt(token);
-        self.resolve_gone_inner(net, None, items, interactive, now)
-    }
-
     fn resolve_gone_inner(
         &mut self,
         net: &Net,

@@ -1132,27 +1132,13 @@ mod mac {
         }
     }
 
-    fn window_number(window: &gpui::Window) -> Option<isize> {
-        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        let handle = HasWindowHandle::window_handle(window).ok()?;
-        let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
-            return None;
-        };
-        let view = appkit.ns_view.as_ptr().cast::<AnyObject>();
-        let ns_window: *mut AnyObject = unsafe { msg_send![view, window] };
-        if ns_window.is_null() {
-            return None;
-        }
-        Some(unsafe { msg_send![ns_window, windowNumber] })
-    }
-
     pub fn watch(
         window: &gpui::Window,
         window_id: WindowId,
         watch: Option<(SidebarEdgeWatch, SidebarEdgeSink)>,
         background: bool,
     ) {
-        let number = window_number(window);
+        let number = crate::mouse_shortcuts::window_number_of(window);
         WATCHER.with(|cell| {
             let mut watcher = cell.borrow_mut();
             watcher.background = background;

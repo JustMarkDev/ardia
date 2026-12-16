@@ -420,13 +420,7 @@ mod tests {
     }
 
     fn test_coordinator() -> std::sync::Arc<AppCoordinator> {
-        let store = std::sync::Arc::new(ardia_state::BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(
-                    ardia_state::persistence::session::LoadOptions::default(),
-                ),
-                1_795_000_000_000,
-            ),
+        let store = std::sync::Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("syncstatus"),
         ));
         let engine: std::sync::Arc<dyn ardia_engine::BrowserEngine> =

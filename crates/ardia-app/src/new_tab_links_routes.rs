@@ -8,10 +8,9 @@ use ardia_engine::mock::MockCall;
 use ardia_engine::{BrowserEngine, EngineEvent, EngineTabId, MockBrowserEngine, WindowCommand};
 use ardia_state::actions::Action;
 use ardia_state::ids::IdGen;
-use ardia_state::persistence::session::{LoadOptions, SessionData};
 use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::WindowKind;
-use ardia_state::{BrowserState, TabId, WindowId};
+use ardia_state::{TabId, WindowId};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
@@ -78,13 +77,9 @@ impl Fixture {
             approvals.to_value().to_string(),
         )
         .expect("approvals");
-        let store = Arc::new(ardia_state::BrowserStore::in_memory(
-            BrowserState::from_session(
-                SessionData::fresh(LoadOptions::default()),
-                1_795_000_000_000,
-            ),
-            IdGen::with_launch("feng3"),
-        ));
+        let store = Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch(
+            "feng3",
+        )));
         let engine = Arc::new(MockBrowserEngine::started());
         let dyn_engine: Arc<dyn BrowserEngine> = engine.clone();
         let app = AppCoordinator::new(

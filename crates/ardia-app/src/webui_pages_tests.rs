@@ -1,10 +1,9 @@
 use std::sync::Arc;
 
 use ardia_engine::MockBrowserEngine;
+use ardia_state::Action;
 use ardia_state::ids::IdGen;
-use ardia_state::persistence::session::SessionData;
 use ardia_state::windows::WindowKind;
-use ardia_state::{Action, BrowserState, BrowserStore};
 use ardia_ui::UiHost;
 use ardia_ui::settings::SettingsWindowView;
 use ardia_ui::settings::rows::Pane;
@@ -16,10 +15,9 @@ use crate::{AppCoordinator, CoordinatorConfig, telemetry_events, webui_pages};
 fn the_active_settings_window_pane_reaches_native_crash_context(cx: &mut TestAppContext) {
     let started = crate::telemetry::test_client::start_isolated(true);
     let _counting = ardia_telemetry::counts::counting_scope(ardia_telemetry::consent_now());
-    let store = Arc::new(BrowserStore::in_memory(
-        BrowserState::from_session(SessionData::fresh(Default::default()), 1_795_000_000_000),
-        IdGen::with_launch("settings-crash-context"),
-    ));
+    let store = Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch(
+        "settings-crash-context",
+    )));
     let app = AppCoordinator::new(
         Arc::clone(&store),
         Arc::new(MockBrowserEngine::started()),

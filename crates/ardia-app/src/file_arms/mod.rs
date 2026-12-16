@@ -363,12 +363,6 @@ pub struct Settle {
     pub path: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Settled {
-    pub moved_to: Option<String>,
-    pub placed: Placed,
-}
-
 pub type Count = (&'static str, u64, Option<Consent>);
 
 pub struct Outcome<T> {

@@ -367,12 +367,7 @@ mod tests {
         std::sync::Arc<ardia_engine::MockBrowserEngine>,
         ardia_state::TabId,
     ) {
-        use ardia_state::persistence::session::{LoadOptions, SessionData};
-        let store = std::sync::Arc::new(ardia_state::BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                SessionData::fresh(LoadOptions::default()),
-                1_795_000_000_000,
-            ),
+        let store = std::sync::Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("menu-pick"),
         ));
         let mock = std::sync::Arc::new(ardia_engine::MockBrowserEngine::started());

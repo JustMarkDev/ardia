@@ -595,13 +595,7 @@ fn build_deep_safari_bookmarks_plist(depth: usize) -> Vec<u8> {
 fn coordinator_with_engine(
     setup: impl FnOnce(&ardia_engine::MockBrowserEngine),
 ) -> Arc<AppCoordinator> {
-    let store = Arc::new(ardia_state::BrowserStore::in_memory(
-        ardia_state::BrowserState::from_session(
-            ardia_state::persistence::session::SessionData::fresh(
-                ardia_state::persistence::session::LoadOptions::default(),
-            ),
-            1_795_000_000_000,
-        ),
+    let store = Arc::new(crate::test_fixtures::fresh_store(
         ardia_state::ids::IdGen::with_launch("adv"),
     ));
     let mock = Arc::new(ardia_engine::MockBrowserEngine::started());

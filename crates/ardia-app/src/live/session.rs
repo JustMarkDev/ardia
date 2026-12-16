@@ -262,7 +262,7 @@ mod tests {
     use ardia_engine::desktop::{DesktopEngine, DesktopTransport, Done, HostPayload, Sink};
     use ardia_engine::services::{SecretValue, ServiceArgs, ServiceName};
     use ardia_engine::{EngineBackend, EngineError, NativeWindowHandle, Reply};
-    use ardia_state::BrowserState;
+
     use serde_json::json;
 
     const LINUX_HIDDEN_PARENT: u64 = 1u64 << 62;
@@ -398,11 +398,7 @@ mod tests {
         let engine: Arc<dyn BrowserEngine> =
             Arc::new(DesktopEngine::new(SessionTransport(host.clone())).unwrap());
         engine.run_with_args(&[]).unwrap();
-        let store = Arc::new(ardia_state::BrowserStore::in_memory(
-            BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(Default::default()),
-                1_795_000_000_000,
-            ),
+        let store = Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("live-session"),
         ));
         let app = AppCoordinator::new(

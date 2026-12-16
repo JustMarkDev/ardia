@@ -13,13 +13,7 @@ use crate::coordinator::{AppCoordinator, CoordinatorConfig};
 use crate::ipc::ControlError;
 
 fn coordinator(setup: impl FnOnce(&MockBrowserEngine)) -> Arc<AppCoordinator> {
-    let store = Arc::new(ardia_state::BrowserStore::in_memory(
-        ardia_state::BrowserState::from_session(
-            ardia_state::persistence::session::SessionData::fresh(
-                ardia_state::persistence::session::LoadOptions::default(),
-            ),
-            1_795_000_000_000,
-        ),
+    let store = Arc::new(crate::test_fixtures::fresh_store(
         ardia_state::ids::IdGen::with_launch("clicounts"),
     ));
     let engine = Arc::new(MockBrowserEngine::started());

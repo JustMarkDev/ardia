@@ -8,9 +8,8 @@ use ardia_engine::{
 };
 use ardia_state::actions::{Action, NewTab, ProfilePatch};
 use ardia_state::ids::IdGen;
-use ardia_state::persistence::session::{LoadOptions, SessionData};
 use ardia_state::windows::WindowKind;
-use ardia_state::{BrowserState, BrowserStore, ProfileId, TabId};
+use ardia_state::{ProfileId, TabId};
 use serde_json::json;
 
 use crate::webkit::services::PageMessage;
@@ -36,13 +35,9 @@ pub(crate) fn settle(app: &AppCoordinator) {
 }
 
 pub(crate) fn bench(manager: Option<&str>) -> Bench {
-    let store = Arc::new(BrowserStore::in_memory(
-        BrowserState::from_session(
-            SessionData::fresh(LoadOptions::default()),
-            1_795_000_000_000,
-        ),
-        IdGen::with_launch(format!("pwsave{}", BENCHES.fetch_add(1, Ordering::Relaxed))),
-    ));
+    let store = Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch(
+        format!("pwsave{}", BENCHES.fetch_add(1, Ordering::Relaxed)),
+    )));
     let engine = Arc::new(MockBrowserEngine::started());
     let dyn_engine: Arc<dyn BrowserEngine> = engine.clone();
     let app = AppCoordinator::new(

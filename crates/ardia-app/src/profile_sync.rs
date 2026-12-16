@@ -111,13 +111,7 @@ mod tests {
     fn an_open_tabs_choice_moves_the_profile_the_cycle_reads_and_answers_from_its_commit() {
         let _quiet = crate::telemetry::test_client::quiet_unless_counting();
         let _scope = crate::control_scope::ControlScope::isolated();
-        let store = std::sync::Arc::new(ardia_state::BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(
-                    ardia_state::persistence::session::LoadOptions::default(),
-                ),
-                1_795_000_000_000,
-            ),
+        let store = std::sync::Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("open-tabs-refused"),
         ));
         let engine: std::sync::Arc<dyn ardia_engine::BrowserEngine> =

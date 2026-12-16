@@ -1470,10 +1470,6 @@ impl AppCoordinator {
         self.menu_revision.load(Ordering::Acquire)
     }
 
-    pub fn reconcile_runs(&self) -> u64 {
-        self.reconcile_runs.load(Ordering::Relaxed)
-    }
-
     pub(crate) fn note_menu_change(&self) {
         self.menu_revision.fetch_add(1, Ordering::AcqRel);
     }
@@ -5427,13 +5423,7 @@ mod tests {
         launch: &str,
         config: CoordinatorConfig,
     ) -> (Arc<AppCoordinator>, Arc<MockBrowserEngine>) {
-        let store = Arc::new(BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(
-                    ardia_state::persistence::session::LoadOptions::default(),
-                ),
-                1_795_000_000_000,
-            ),
+        let store = Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch(launch),
         ));
         let mock = Arc::new(MockBrowserEngine::started());

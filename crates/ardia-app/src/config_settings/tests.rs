@@ -6,13 +6,11 @@ use std::time::{Duration, Instant};
 #[cfg(target_os = "macos")]
 use ardia_engine::{BrowserEngine, MockBrowserEngine};
 #[cfg(target_os = "macos")]
+use ardia_state::Action;
+#[cfg(target_os = "macos")]
 use ardia_state::ids::IdGen;
 #[cfg(target_os = "macos")]
-use ardia_state::persistence::session::{LoadOptions, SessionData};
-#[cfg(target_os = "macos")]
 use ardia_state::settings::SettingsPatch;
-#[cfg(target_os = "macos")]
-use ardia_state::{Action, BrowserState};
 use serde_json::json;
 
 use super::*;
@@ -173,13 +171,9 @@ fn config_settings_apply_at_start_win_when_the_file_changes_and_report_problems(
     let write =
         |doc: Value| std::fs::write(data.join("config/config.json"), doc.to_string()).unwrap();
     write(json!({ "settings": { "warnBeforeQuitting": true, "nope": 1 } }));
-    let store = Arc::new(ardia_state::BrowserStore::in_memory(
-        BrowserState::from_session(
-            SessionData::fresh(LoadOptions::default()),
-            1_795_000_000_000,
-        ),
-        IdGen::with_launch("config-settings"),
-    ));
+    let store = Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch(
+        "config-settings",
+    )));
     let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
     let app = AppCoordinator::new(
         store,

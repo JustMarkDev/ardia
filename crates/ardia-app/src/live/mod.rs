@@ -394,11 +394,6 @@ impl LiveHub {
         self.sync_tabs();
     }
 
-    pub fn stop(&self) {
-        self.jobs.lock().take();
-        self.save_now();
-    }
-
     pub fn note_focus(&self) {
         self.send(Job::Focus);
     }

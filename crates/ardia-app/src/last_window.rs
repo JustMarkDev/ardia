@@ -158,13 +158,9 @@ mod tests {
     }
 
     fn windowed_app(background: bool) -> Arc<AppCoordinator> {
-        let store = Arc::new(BrowserStore::in_memory(
-            BrowserState::from_session(
-                SessionData::fresh(LoadOptions::default()),
-                1_795_000_000_000,
-            ),
-            IdGen::with_launch("w7140"),
-        ));
+        let store = Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch(
+            "w7140",
+        )));
         let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
         let config = crate::CoordinatorConfig {
             background,

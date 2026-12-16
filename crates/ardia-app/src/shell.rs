@@ -2235,13 +2235,7 @@ mod tests {
         use ardia_state::windows::WindowKind;
         use ardia_ui::host::UiHost;
 
-        let store = Arc::new(ardia_state::BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(
-                    ardia_state::persistence::session::LoadOptions::default(),
-                ),
-                1_795_000_000_000,
-            ),
+        let store = Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("launch-cards"),
         ));
         let open = |store: &Arc<ardia_state::BrowserStore>| {
@@ -2280,13 +2274,7 @@ mod tests {
         use ardia_engine::{BrowserEngine, MockBrowserEngine};
 
         let _started = crate::telemetry::test_client::start_isolated(true);
-        let store = Arc::new(ardia_state::BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(
-                    ardia_state::persistence::session::LoadOptions::default(),
-                ),
-                1_795_000_000_000,
-            ),
+        let store = Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("dock-floating"),
         ));
         let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
@@ -2308,13 +2296,7 @@ mod tests {
         use ardia_engine::{BrowserEngine, MockBrowserEngine};
         use ardia_state::actions::Action;
 
-        let store = Arc::new(ardia_state::BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(
-                    ardia_state::persistence::session::LoadOptions::default(),
-                ),
-                1_795_000_000_000,
-            ),
+        let store = Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("dock-minimized"),
         ));
         let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
@@ -2372,13 +2354,7 @@ mod tests {
             }
         }
 
-        let store = Arc::new(ardia_state::BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(
-                    ardia_state::persistence::session::LoadOptions::default(),
-                ),
-                1_795_000_000_000,
-            ),
+        let store = Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("dock-settings"),
         ));
         let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
@@ -2442,13 +2418,7 @@ mod tests {
         use ardia_state::actions::Action;
         use ardia_state::settings::SettingsPatch;
 
-        let store = Arc::new(ardia_state::BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(
-                    ardia_state::persistence::session::LoadOptions::default(),
-                ),
-                1_795_000_000_000,
-            ),
+        let store = Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("set-s17"),
         ));
         let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
@@ -2488,13 +2458,7 @@ mod tests {
             }
         }
 
-        let store = Arc::new(ardia_state::BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(
-                    ardia_state::persistence::session::LoadOptions::default(),
-                ),
-                1_795_000_000_000,
-            ),
+        let store = Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("w7140-race"),
         ));
         let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
@@ -2549,13 +2513,7 @@ mod tests {
 
         use crate::ShellEffect;
 
-        let store = Arc::new(ardia_state::BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(
-                    ardia_state::persistence::session::LoadOptions::default(),
-                ),
-                1_795_000_000_000,
-            ),
+        let store = Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("w7687-default"),
         ));
         let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
@@ -2589,13 +2547,7 @@ mod tests {
 
         use crate::ShellEffect;
 
-        let store = Arc::new(ardia_state::BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(
-                    ardia_state::persistence::session::LoadOptions::default(),
-                ),
-                1_795_000_000_000,
-            ),
+        let store = Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("w7687-relaunch"),
         ));
         let mock = Arc::new(MockBrowserEngine::started());
@@ -2641,13 +2593,7 @@ mod tests {
             }
         }
 
-        let store = Arc::new(ardia_state::BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(
-                    ardia_state::persistence::session::LoadOptions::default(),
-                ),
-                1_795_000_000_000,
-            ),
+        let store = Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("w90-focus"),
         ));
         let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
@@ -2685,7 +2631,7 @@ mod tests {
     #[gpui::test]
     fn a_focus_effect_activates_ardia_and_selects_its_destination(cx: &mut gpui::TestAppContext) {
         use ardia_engine::{BrowserEngine, MockBrowserEngine};
-        use ardia_state::{BrowserState, BrowserStore, ids::IdGen};
+        use ardia_state::ids::IdGen;
         use ardia_ui::UiHost;
         use std::sync::Arc;
 
@@ -2700,15 +2646,9 @@ mod tests {
             }
         }
 
-        let store = Arc::new(BrowserStore::in_memory(
-            BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(
-                    ardia_state::persistence::session::LoadOptions::default(),
-                ),
-                1_795_000_000_000,
-            ),
-            IdGen::with_launch("explicit-focus"),
-        ));
+        let store = Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch(
+            "explicit-focus",
+        )));
         let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
         let app = crate::AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
         let window = ardia_state::WindowId::new("target");
@@ -2733,7 +2673,7 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) {
         use ardia_engine::{BrowserEngine, MockBrowserEngine};
-        use ardia_state::{BrowserState, BrowserStore, ids::IdGen};
+        use ardia_state::ids::IdGen;
         use ardia_ui::UiHost;
         use std::sync::Arc;
 
@@ -2748,15 +2688,9 @@ mod tests {
             }
         }
 
-        let store = Arc::new(BrowserStore::in_memory(
-            BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(
-                    ardia_state::persistence::session::LoadOptions::default(),
-                ),
-                1_795_000_000_000,
-            ),
-            IdGen::with_launch("dock-reopened"),
-        ));
+        let store = Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch(
+            "dock-reopened",
+        )));
         let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
         let app = crate::AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
         app.dispatch_action(ardia_state::actions::Action::OpenWindow {
@@ -2803,7 +2737,7 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) {
         use ardia_engine::{BrowserEngine, MockBrowserEngine};
-        use ardia_state::{BrowserState, BrowserStore, ids::IdGen};
+        use ardia_state::ids::IdGen;
         use ardia_ui::UiHost;
         use ardia_ui::host::UtilityWindowKind;
         use std::sync::Arc;
@@ -2819,15 +2753,9 @@ mod tests {
             }
         }
 
-        let store = Arc::new(BrowserStore::in_memory(
-            BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(
-                    ardia_state::persistence::session::LoadOptions::default(),
-                ),
-                1_795_000_000_000,
-            ),
-            IdGen::with_launch("intro-handoff"),
-        ));
+        let store = Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch(
+            "intro-handoff",
+        )));
         let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
         let app = crate::AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
         assert!(!app.config().background);
@@ -2882,19 +2810,13 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) {
         use ardia_engine::{BrowserEngine, MockBrowserEngine};
-        use ardia_state::{BrowserState, BrowserStore, ids::IdGen};
+        use ardia_state::ids::IdGen;
         use ardia_ui::sidebar::strip_drag::{note_window_floating, window_floating};
         use std::sync::Arc;
 
-        let store = Arc::new(BrowserStore::in_memory(
-            BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(
-                    ardia_state::persistence::session::LoadOptions::default(),
-                ),
-                1_795_000_000_000,
-            ),
-            IdGen::with_launch("little-placeholder"),
-        ));
+        let store = Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch(
+            "little-placeholder",
+        )));
         let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
         let app = crate::AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
         let little = ardia_state::WindowId::new("little-placeholder");
@@ -3124,13 +3046,7 @@ mod tests {
         use ardia_state::settings::SettingsPatch;
 
         let _scope = crate::control_scope::ControlScope::isolated();
-        let store = Arc::new(ardia_state::BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(
-                    ardia_state::persistence::session::LoadOptions::default(),
-                ),
-                1_795_000_000_000,
-            ),
+        let store = Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("menu-gate"),
         ));
         let mock = Arc::new(MockBrowserEngine::started());
@@ -3488,13 +3404,7 @@ mod tests {
         }
 
         let _scope = crate::control_scope::ControlScope::isolated();
-        let store = Arc::new(ardia_state::BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(
-                    ardia_state::persistence::session::LoadOptions::default(),
-                ),
-                1_795_000_000_000,
-            ),
+        let store = Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("menu-tracking-defer"),
         ));
         let mock = Arc::new(MockBrowserEngine::started());

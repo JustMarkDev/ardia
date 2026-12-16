@@ -3244,11 +3244,7 @@ mod tests {
         Arc<ardia_engine::MockBrowserEngine>,
         SeenInstalls,
     ) {
-        let store = Arc::new(ardia_state::BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(Default::default()),
-                1_795_000_000_000,
-            ),
+        let store = Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("crx-staging"),
         ));
         let engine = Arc::new(ardia_engine::MockBrowserEngine::started());
@@ -3711,11 +3707,7 @@ mod tests {
     fn rapid_extension_action_bursts_coalesce_instead_of_refreshing_each_event() {
         let started = crate::telemetry::test_client::start_isolated(true);
         let consent = ardia_telemetry::consent_now();
-        let store = Arc::new(ardia_state::BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(Default::default()),
-                1_795_000_000_000,
-            ),
+        let store = Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("ext-coalesce"),
         ));
         let shared: Arc<dyn ardia_engine::BrowserEngine> =

@@ -53,13 +53,7 @@ fn hub_with(
 #[test]
 fn connect_create_refresh_and_open_an_item() {
     let dir = tempfile::tempdir().expect("dir");
-    let store = Arc::new(BrowserStore::in_memory(
-        ardia_state::BrowserState::from_session(
-            ardia_state::persistence::session::SessionData::fresh(
-                ardia_state::persistence::session::LoadOptions::default(),
-            ),
-            1_795_000_000_000,
-        ),
+    let store = Arc::new(crate::test_fixtures::fresh_store(
         ardia_state::ids::IdGen::with_launch("live"),
     ));
     let window = store
@@ -304,13 +298,7 @@ fn a_scheduled_save_runs_under_the_consent_of_the_change_that_scheduled_it() {
 #[test]
 fn the_google_sign_in_takes_its_code_from_the_loopback_listener_not_the_tab() {
     let dir = tempfile::tempdir().expect("dir");
-    let store = Arc::new(BrowserStore::in_memory(
-        ardia_state::BrowserState::from_session(
-            ardia_state::persistence::session::SessionData::fresh(
-                ardia_state::persistence::session::LoadOptions::default(),
-            ),
-            1_795_000_000_000,
-        ),
+    let store = Arc::new(crate::test_fixtures::fresh_store(
         ardia_state::ids::IdGen::with_launch("live"),
     ));
     let window = store

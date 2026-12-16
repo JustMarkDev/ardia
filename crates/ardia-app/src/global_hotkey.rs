@@ -938,13 +938,9 @@ mod tests {
         use ardia_state::windows::WindowKind;
 
         let _started = crate::telemetry::test_client::start(true);
-        let store = Arc::new(ardia_state::BrowserStore::in_memory(
-            BrowserState::from_session(
-                SessionData::fresh(LoadOptions::default()),
-                1_795_000_000_000,
-            ),
-            IdGen::with_launch("hotkey-press"),
-        ));
+        let store = Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch(
+            "hotkey-press",
+        )));
         let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
         let app = AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
         app.start();
@@ -988,13 +984,9 @@ mod tests {
         use ardia_engine::{BrowserEngine, MockBrowserEngine};
 
         let _started = crate::telemetry::test_client::start(true);
-        let store = Arc::new(ardia_state::BrowserStore::in_memory(
-            BrowserState::from_session(
-                SessionData::fresh(LoadOptions::default()),
-                1_795_000_000_000,
-            ),
-            IdGen::with_launch("hotkey-landing"),
-        ));
+        let store = Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch(
+            "hotkey-landing",
+        )));
         let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
         let app = AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
         app.start();

@@ -5,9 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use ardia_engine::{BrowserEngine, EngineError, EngineEvent, MockBrowserEngine, ServiceEvent};
 use ardia_state::actions::Action;
 use ardia_state::ids::IdGen;
-use ardia_state::persistence::session::{LoadOptions, SessionData};
 use ardia_state::settings::SettingsPatch;
-use ardia_state::{BrowserState, BrowserStore};
 use serde_json::{Value, json};
 
 use crate::coordinator::{AppCoordinator, CoordinatorConfig};
@@ -31,13 +29,9 @@ impl Drop for Launch {
 
 fn launch(data: &Path, telemetry: bool) -> Launch {
     let telemetry = telemetry.then(|| crate::telemetry::test_client::start_isolated(true));
-    let store = Arc::new(BrowserStore::in_memory(
-        BrowserState::from_session(
-            SessionData::fresh(LoadOptions::default()),
-            1_795_000_000_000,
-        ),
-        IdGen::with_launch("ctlrec"),
-    ));
+    let store = Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch(
+        "ctlrec",
+    )));
     let engine = Arc::new(MockBrowserEngine::started());
     let generation = Arc::new(AtomicU64::new(1));
     let counter = generation.clone();

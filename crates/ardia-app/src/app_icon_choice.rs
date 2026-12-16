@@ -118,10 +118,6 @@ pub const VARIANTS: [Variant; 14] = [
     },
 ];
 
-pub fn known(id: &str) -> bool {
-    VARIANTS.iter().any(|variant| variant.id == id)
-}
-
 pub fn checked(saved: Option<&str>) -> &'static str {
     saved
         .and_then(|id| VARIANTS.iter().find(|variant| variant.id == id))

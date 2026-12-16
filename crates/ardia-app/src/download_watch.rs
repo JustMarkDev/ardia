@@ -336,11 +336,7 @@ mod tests {
     use serde_json::json;
 
     fn panel_app() -> (std::sync::Arc<AppCoordinator>, WindowId, String) {
-        let store = std::sync::Arc::new(ardia_state::BrowserStore::in_memory(
-            BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(Default::default()),
-                1_795_000_000_000,
-            ),
+        let store = std::sync::Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("downloads-panel"),
         ));
         let engine: std::sync::Arc<dyn ardia_engine::BrowserEngine> =

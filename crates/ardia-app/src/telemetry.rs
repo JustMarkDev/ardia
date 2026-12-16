@@ -546,15 +546,8 @@ pub(crate) mod test_client {
             "watchEndedNotice".to_owned(),
             json!("FB-7"),
         )]));
-        let store = ardia_state::BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(
-                    ardia_state::persistence::session::LoadOptions::default(),
-                ),
-                1_795_000_000_000,
-            ),
-            ardia_state::ids::IdGen::with_launch("watch-notice"),
-        );
+        let store =
+            crate::test_fixtures::fresh_store(ardia_state::ids::IdGen::with_launch("watch-notice"));
         assert!(!super::show_watch_notice(&store));
         assert_eq!(
             started.client.saved_text("watchEndedNotice").as_deref(),
@@ -586,13 +579,7 @@ pub(crate) mod test_client {
     #[test]
     fn a_watch_that_ends_while_a_window_is_focused_shows_its_notice_and_clears_the_settings_row() {
         let started = start(false);
-        let store = Arc::new(ardia_state::BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(
-                    ardia_state::persistence::session::LoadOptions::default(),
-                ),
-                1_795_000_000_000,
-            ),
+        let store = Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("watch-focused"),
         ));
         let engine: Arc<dyn ardia_engine::BrowserEngine> =

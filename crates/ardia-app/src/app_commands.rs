@@ -843,18 +843,7 @@ pub mod native {
 
     pub use crate::window_roles::{FLOATING_LEVEL, NORMAL_LEVEL};
 
-    fn ns_window_of(window: &mut gpui::Window) -> Option<Retained<AnyObject>> {
-        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        let handle = HasWindowHandle::window_handle(window).ok()?;
-        let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
-            return None;
-        };
-        let view = appkit.ns_view.as_ptr().cast::<AnyObject>();
-        unsafe {
-            let ns_window: *mut AnyObject = msg_send![view, window];
-            Retained::retain(ns_window)
-        }
-    }
+    use crate::mouse_shortcuts::ns_window_of;
 
     pub fn toggle_keep_on_top(window: &mut gpui::Window) -> Option<bool> {
         let ns = ns_window_of(window)?;
@@ -1083,11 +1072,7 @@ mod tests {
 
         let launch =
             crate::ntp_extras::inspect_release_notes_for_launch(dir, version, has_saved_session);
-        let store = Arc::new(ardia_state::BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(Default::default()),
-                1_795_000_000_000,
-            ),
+        let store = Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("release-notes-test"),
         ));
         store
@@ -1141,6 +1126,17 @@ mod tests {
         }
     }
 
+    fn save_tracked_release_notes(data: &ardia_state::DataDir, last_version: &str) {
+        assert!(ardia_state::ntp_extras::save_release_notes(
+            data,
+            &ardia_state::ntp_extras::ReleaseNotesDoc {
+                last_version: last_version.into(),
+                pending: None,
+                version_tracked: true,
+            },
+        ));
+    }
+
     fn coordinator_for_release_notes(
         dir: &std::path::Path,
         version: &str,
@@ -1160,14 +1156,7 @@ mod tests {
         let _started = crate::telemetry::test_client::start_isolated(true);
         let dir = tempfile::tempdir().expect("dir");
         let data = ardia_state::DataDir::new(dir.path());
-        assert!(ardia_state::ntp_extras::save_release_notes(
-            &data,
-            &ardia_state::ntp_extras::ReleaseNotesDoc {
-                last_version: "0.2.50-nightly.2".into(),
-                pending: None,
-                version_tracked: true,
-            },
-        ));
+        save_tracked_release_notes(&data, "0.2.50-nightly.2");
         let _ = ardia_telemetry::counts::take(ardia_telemetry::consent_now().as_ref());
         let app = coordinator_for_release_notes(
             dir.path(),
@@ -1230,14 +1219,7 @@ mod tests {
     fn custom_release_notes_url_replaces_fragment_and_malformed_override_falls_back() {
         let dir = tempfile::tempdir().expect("dir");
         let data = ardia_state::DataDir::new(dir.path());
-        assert!(ardia_state::ntp_extras::save_release_notes(
-            &data,
-            &ardia_state::ntp_extras::ReleaseNotesDoc {
-                last_version: "0.2.50-nightly.2".into(),
-                pending: None,
-                version_tracked: true,
-            },
-        ));
+        save_tracked_release_notes(&data, "0.2.50-nightly.2");
         let app = coordinator_for_release_notes(
             dir.path(),
             "0.2.50-nightly.3",
@@ -1277,14 +1259,7 @@ mod tests {
 
         let fallback_dir = tempfile::tempdir().expect("dir");
         let fallback_data = ardia_state::DataDir::new(fallback_dir.path());
-        assert!(ardia_state::ntp_extras::save_release_notes(
-            &fallback_data,
-            &ardia_state::ntp_extras::ReleaseNotesDoc {
-                last_version: "0.2.50-nightly.2".into(),
-                pending: None,
-                version_tracked: true,
-            },
-        ));
+        save_tracked_release_notes(&fallback_data, "0.2.50-nightly.2");
         let fallback = coordinator_for_release_notes(
             fallback_dir.path(),
             "0.2.50-nightly.3",
@@ -1372,14 +1347,7 @@ mod tests {
     fn downgrade_does_not_open_release_notes() {
         let dir = tempfile::tempdir().expect("dir");
         let data = ardia_state::DataDir::new(dir.path());
-        assert!(ardia_state::ntp_extras::save_release_notes(
-            &data,
-            &ardia_state::ntp_extras::ReleaseNotesDoc {
-                last_version: "0.2.50-nightly.3".into(),
-                pending: None,
-                version_tracked: true,
-            },
-        ));
+        save_tracked_release_notes(&data, "0.2.50-nightly.3");
         let app = coordinator_for_release_notes(
             dir.path(),
             "0.2.50-nightly.2",
@@ -1437,14 +1405,7 @@ mod tests {
     fn background_or_interrupted_launch_and_closed_main_window_preserve_marker_for_next_launch() {
         let bg_dir = tempfile::tempdir().expect("dir");
         let bg_data = ardia_state::DataDir::new(bg_dir.path());
-        assert!(ardia_state::ntp_extras::save_release_notes(
-            &bg_data,
-            &ardia_state::ntp_extras::ReleaseNotesDoc {
-                last_version: "0.2.50-nightly.2".into(),
-                pending: None,
-                version_tracked: true,
-            },
-        ));
+        save_tracked_release_notes(&bg_data, "0.2.50-nightly.2");
         let bg = coordinator_for_release_notes(
             bg_dir.path(),
             "0.2.50-nightly.3",
@@ -1497,14 +1458,7 @@ mod tests {
 
         let closed_dir = tempfile::tempdir().expect("dir");
         let closed_data = ardia_state::DataDir::new(closed_dir.path());
-        assert!(ardia_state::ntp_extras::save_release_notes(
-            &closed_data,
-            &ardia_state::ntp_extras::ReleaseNotesDoc {
-                last_version: "0.2.50-nightly.2".into(),
-                pending: None,
-                version_tracked: true,
-            },
-        ));
+        save_tracked_release_notes(&closed_data, "0.2.50-nightly.2");
         let (interrupted, interrupted_wakes) = build_release_notes_coordinator(
             closed_dir.path(),
             "0.2.50-nightly.3",
@@ -1562,14 +1516,7 @@ mod tests {
         let _started = crate::telemetry::test_client::start_isolated(true);
         let dir = tempfile::tempdir().expect("dir");
         let data = ardia_state::DataDir::new(dir.path());
-        assert!(ardia_state::ntp_extras::save_release_notes(
-            &data,
-            &ardia_state::ntp_extras::ReleaseNotesDoc {
-                last_version: "0.2.50-nightly.2".into(),
-                pending: None,
-                version_tracked: true,
-            },
-        ));
+        save_tracked_release_notes(&data, "0.2.50-nightly.2");
         let _ = ardia_telemetry::counts::take(ardia_telemetry::consent_now().as_ref());
         let app = coordinator_for_release_notes(
             dir.path(),
@@ -1629,14 +1576,7 @@ mod tests {
         ] {
             let dir = tempfile::tempdir().expect("dir");
             let data = ardia_state::DataDir::new(dir.path());
-            assert!(ardia_state::ntp_extras::save_release_notes(
-                &data,
-                &ardia_state::ntp_extras::ReleaseNotesDoc {
-                    last_version: "0.2.50-nightly.2".into(),
-                    pending: None,
-                    version_tracked: true,
-                },
-            ));
+            save_tracked_release_notes(&data, "0.2.50-nightly.2");
             let app = coordinator_for_release_notes(
                 dir.path(),
                 "0.2.50-nightly.3",
@@ -1657,14 +1597,7 @@ mod tests {
 
         let dir = tempfile::tempdir().expect("dir");
         let data = ardia_state::DataDir::new(dir.path());
-        assert!(ardia_state::ntp_extras::save_release_notes(
-            &data,
-            &ardia_state::ntp_extras::ReleaseNotesDoc {
-                last_version: "0.2.50-nightly.2".into(),
-                pending: None,
-                version_tracked: true,
-            },
-        ));
+        save_tracked_release_notes(&data, "0.2.50-nightly.2");
         let forced = coordinator_for_release_notes(
             dir.path(),
             "0.2.50-nightly.3",
@@ -1755,14 +1688,7 @@ mod tests {
         let _started = crate::telemetry::test_client::start_isolated(true);
         let dir = tempfile::tempdir().expect("dir");
         let data = ardia_state::DataDir::new(dir.path());
-        assert!(ardia_state::ntp_extras::save_release_notes(
-            &data,
-            &ardia_state::ntp_extras::ReleaseNotesDoc {
-                last_version: "0.2.50-nightly.2".into(),
-                pending: None,
-                version_tracked: true,
-            },
-        ));
+        save_tracked_release_notes(&data, "0.2.50-nightly.2");
         write_approved_hooks(
             dir.path(),
             serde_json::json!({
@@ -1876,14 +1802,7 @@ mod tests {
     fn dev_launch_against_installed_profile_preserves_release_notes_marker_for_release_launch() {
         let dir = tempfile::tempdir().expect("dir");
         let data = ardia_state::DataDir::new(dir.path());
-        assert!(ardia_state::ntp_extras::save_release_notes(
-            &data,
-            &ardia_state::ntp_extras::ReleaseNotesDoc {
-                last_version: "0.2.50-nightly.2".into(),
-                pending: None,
-                version_tracked: true,
-            },
-        ));
+        save_tracked_release_notes(&data, "0.2.50-nightly.2");
         let dev = coordinator_for_release_notes(
             dir.path(),
             "0.2.50-nightly.3",
@@ -1970,19 +1889,8 @@ mod tests {
     fn background_release_notes_delivery_after_start_opens_release_notes_tab() {
         let dir = tempfile::tempdir().expect("dir");
         let data = ardia_state::DataDir::new(dir.path());
-        assert!(ardia_state::ntp_extras::save_release_notes(
-            &data,
-            &ardia_state::ntp_extras::ReleaseNotesDoc {
-                last_version: "0.2.50-nightly.2".into(),
-                pending: None,
-                version_tracked: true,
-            },
-        ));
-        let store = std::sync::Arc::new(ardia_state::BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(Default::default()),
-                1_795_000_000_000,
-            ),
+        save_tracked_release_notes(&data, "0.2.50-nightly.2");
+        let store = std::sync::Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("release-notes-async-test"),
         ));
         store
@@ -2035,14 +1943,7 @@ mod tests {
         let _started = crate::telemetry::test_client::start_isolated(true);
         let dir = tempfile::tempdir().expect("dir");
         let data = ardia_state::DataDir::new(dir.path());
-        assert!(ardia_state::ntp_extras::save_release_notes(
-            &data,
-            &ardia_state::ntp_extras::ReleaseNotesDoc {
-                last_version: "0.2.50-nightly.2".into(),
-                pending: None,
-                version_tracked: true,
-            },
-        ));
+        save_tracked_release_notes(&data, "0.2.50-nightly.2");
         let _ = ardia_telemetry::counts::take(ardia_telemetry::consent_now().as_ref());
         let app = coordinator_for_release_notes(
             dir.path(),
@@ -2086,14 +1987,7 @@ mod tests {
         let _started = crate::telemetry::test_client::start_isolated(true);
         let dir = tempfile::tempdir().expect("dir");
         let data = ardia_state::DataDir::new(dir.path());
-        assert!(ardia_state::ntp_extras::save_release_notes(
-            &data,
-            &ardia_state::ntp_extras::ReleaseNotesDoc {
-                last_version: "0.2.50-nightly.2".into(),
-                pending: None,
-                version_tracked: true,
-            },
-        ));
+        save_tracked_release_notes(&data, "0.2.50-nightly.2");
         let plan = crate::ntp_extras::inspect_release_notes_for_launch(
             dir.path(),
             "0.2.50-nightly.3",
@@ -2186,14 +2080,7 @@ mod tests {
         let started = crate::telemetry::test_client::start_isolated(false);
         let dir = tempfile::tempdir().expect("dir");
         let data = ardia_state::DataDir::new(dir.path());
-        assert!(ardia_state::ntp_extras::save_release_notes(
-            &data,
-            &ardia_state::ntp_extras::ReleaseNotesDoc {
-                last_version: "0.2.50-nightly.2".into(),
-                pending: None,
-                version_tracked: true,
-            },
-        ));
+        save_tracked_release_notes(&data, "0.2.50-nightly.2");
         let (app, wakes) = build_release_notes_coordinator(
             dir.path(),
             "0.2.50-nightly.3",
@@ -2270,11 +2157,7 @@ mod tests {
         use ardia_engine::mock::MockCall;
         use ardia_engine::{BrowserEngine, MockBrowserEngine};
 
-        let store = Arc::new(ardia_state::BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(Default::default()),
-                1_795_000_000_000,
-            ),
+        let store = Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("devtools-panels"),
         ));
         let engine = Arc::new(MockBrowserEngine::started());
@@ -2331,11 +2214,7 @@ mod tests {
             Arc<ardia_engine::MockBrowserEngine>,
         ) {
             cx.update(ardia_ui::bind_global_keybindings);
-            let store = Arc::new(ardia_state::BrowserStore::in_memory(
-                ardia_state::BrowserState::from_session(
-                    ardia_state::persistence::session::SessionData::fresh(Default::default()),
-                    1_795_000_000_000,
-                ),
+            let store = Arc::new(crate::test_fixtures::fresh_store(
                 ardia_state::ids::IdGen::with_launch("menu-window"),
             ));
             let mock = Arc::new(ardia_engine::MockBrowserEngine::started());

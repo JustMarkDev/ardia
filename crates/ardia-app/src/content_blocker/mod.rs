@@ -88,10 +88,6 @@ impl BlockerBook {
         Arc::clone(self.locks.entry(profile).or_default())
     }
 
-    pub fn view(&self) -> Option<&ContentBlockerView> {
-        self.view.as_ref()
-    }
-
     fn keys(&mut self) -> Arc<PickerKeys> {
         Arc::clone(self.keys.get_or_insert_with(|| Arc::new(PickerKeys::new())))
     }

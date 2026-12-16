@@ -355,7 +355,7 @@ mod tests {
     use std::sync::Arc;
 
     use ardia_engine::{BrowserEngine, MockBrowserEngine};
-    use ardia_state::BrowserStore;
+
     use ardia_state::settings::SettingsPatch;
     use ardia_state::windows::WindowKind;
     use serde_json::json;
@@ -363,13 +363,7 @@ mod tests {
     use crate::coordinator::{AppCoordinator, CoordinatorConfig};
 
     fn app(patch: SettingsPatch) -> Arc<AppCoordinator> {
-        let store = Arc::new(BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(
-                    ardia_state::persistence::session::LoadOptions::default(),
-                ),
-                1_795_000_000_000,
-            ),
+        let store = Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("launch-open"),
         ));
         let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
@@ -572,13 +566,7 @@ mod tests {
     fn a_relaunch_into_an_ardia_without_windows_brings_its_last_window_back_then_opens_new_ones() {
         let _scope = crate::control_scope::ControlScope::isolated();
         let mock = Arc::new(MockBrowserEngine::started());
-        let store = Arc::new(BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(
-                    ardia_state::persistence::session::LoadOptions::default(),
-                ),
-                1_795_000_000_000,
-            ),
+        let store = Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("relaunch-window"),
         ));
         let engine: Arc<dyn BrowserEngine> = mock.clone();
@@ -738,13 +726,7 @@ mod tests {
             approvals.to_value().to_string(),
         )
         .expect("approvals");
-        let store = Arc::new(BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(
-                    ardia_state::persistence::session::LoadOptions::default(),
-                ),
-                1_795_000_000_000,
-            ),
+        let store = Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("launch-hooks"),
         ));
         let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());

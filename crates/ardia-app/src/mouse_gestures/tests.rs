@@ -5,7 +5,7 @@ use ardia_engine::{BrowserEngine, MockBrowserEngine, TabCommand};
 use ardia_state::actions::{Action, NewTab};
 use ardia_state::model::Orientation;
 use ardia_state::windows::WindowKind;
-use ardia_state::{BrowserState, TabId, WindowId};
+use ardia_state::{TabId, WindowId};
 
 use super::*;
 use crate::coordinator::AppCoordinator;
@@ -269,13 +269,7 @@ fn a_release_that_never_arrives_is_dropped_once_the_button_is_up_half_a_second()
 }
 
 fn store() -> Arc<ardia_state::BrowserStore> {
-    Arc::new(ardia_state::BrowserStore::in_memory(
-        BrowserState::from_session(
-            ardia_state::persistence::session::SessionData::fresh(
-                ardia_state::persistence::session::LoadOptions::default(),
-            ),
-            1_795_000_000_000,
-        ),
+    Arc::new(crate::test_fixtures::fresh_store(
         ardia_state::ids::IdGen::with_launch("gestures"),
     ))
 }

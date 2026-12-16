@@ -2236,7 +2236,6 @@ mod tests {
     ) -> (Arc<AppCoordinator>, Arc<Mutex<Vec<u8>>>, std::path::PathBuf) {
         use ardia_engine::{BrowserEngine, MockBrowserEngine};
         use ardia_state::ids::IdGen;
-        use ardia_state::persistence::session::{LoadOptions, SessionData};
 
         let data = std::env::temp_dir().join(format!("w122-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&data);
@@ -2253,13 +2252,9 @@ mod tests {
             approvals.to_value().to_string(),
         )
         .expect("approvals");
-        let store = Arc::new(ardia_state::BrowserStore::in_memory(
-            BrowserState::from_session(
-                SessionData::fresh(LoadOptions::default()),
-                1_795_000_000_000,
-            ),
-            IdGen::with_launch("w122"),
-        ));
+        let store = Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch(
+            "w122",
+        )));
         let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
         let app = AppCoordinator::new(
             store,
@@ -2701,7 +2696,6 @@ mod tests {
         let _scope = crate::control_scope::ControlScope::isolated();
         use ardia_engine::{BrowserEngine, MockBrowserEngine};
         use ardia_state::ids::IdGen;
-        use ardia_state::persistence::session::{LoadOptions, SessionData};
 
         let data = std::env::temp_dir().join(format!("w122-batch-order-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&data);
@@ -2721,13 +2715,9 @@ mod tests {
             approvals.to_value().to_string(),
         )
         .expect("approvals");
-        let store = Arc::new(ardia_state::BrowserStore::in_memory(
-            BrowserState::from_session(
-                SessionData::fresh(LoadOptions::default()),
-                1_795_000_000_000,
-            ),
-            IdGen::with_launch("w122"),
-        ));
+        let store = Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch(
+            "w122",
+        )));
         let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
         let app = AppCoordinator::new(
             store,
@@ -2801,7 +2791,6 @@ mod tests {
         use ardia_engine::{BrowserEngine, EngineEvent, MockBrowserEngine, PasswordPrompt};
         use ardia_state::actions::{Action, NewTab};
         use ardia_state::ids::IdGen;
-        use ardia_state::persistence::session::{LoadOptions, SessionData};
 
         let data = std::env::temp_dir().join(format!("w49-control-events-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&data);
@@ -2822,13 +2811,7 @@ mod tests {
             approvals.to_value().to_string(),
         )
         .expect("approvals");
-        let store = Arc::new(ardia_state::BrowserStore::in_memory(
-            BrowserState::from_session(
-                SessionData::fresh(LoadOptions::default()),
-                1_795_000_000_000,
-            ),
-            IdGen::with_launch("w49"),
-        ));
+        let store = Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch("w49")));
         let engine = Arc::new(MockBrowserEngine::started());
         let dyn_engine: Arc<dyn BrowserEngine> = engine.clone();
         let app = AppCoordinator::new(

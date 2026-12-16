@@ -100,10 +100,6 @@ pub fn when_ready(
     }
 }
 
-pub fn choose(coordinator: &AppCoordinator, choice: SyncChoice) {
-    choose_then(coordinator, choice, None);
-}
-
 pub fn choose_then(coordinator: &AppCoordinator, choice: SyncChoice, ack: Option<ChoiceAck>) {
     let held = HeldChoice { choice, ack };
     let direct = {
@@ -379,14 +375,6 @@ fn install(
 
 pub fn running(coordinator: &AppCoordinator) -> Option<Arc<SyncEngine>> {
     coordinator.bridge.lock().sync_engine.clone()
-}
-
-pub fn shutdown(coordinator: &AppCoordinator) -> bool {
-    shutdown_within(coordinator, crate::sync_engine::QUIT_WAIT)
-}
-
-pub fn shutdown_within(coordinator: &AppCoordinator, wait: std::time::Duration) -> bool {
-    shutdown_by(coordinator, std::time::Instant::now() + wait).succeeded
 }
 
 pub fn shutdown_by(
@@ -735,13 +723,9 @@ mod deferred_choice_tests {
 
         let _scope = crate::control_scope::ControlScope::isolated();
         let data = tempfile::tempdir().unwrap();
-        let store = Arc::new(BrowserStore::in_memory(
-            BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(Default::default()),
-                1_795_000_000_000,
-            ),
-            IdGen::with_launch("history"),
-        ));
+        let store = Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch(
+            "history",
+        )));
         let engine = SyncEngine::with_parts(
             data.path(),
             true,

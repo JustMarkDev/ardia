@@ -154,10 +154,6 @@ pub mod mac {
         pub fn set_alpha(&self, alpha: f64) {
             let _: () = unsafe { msg_send![self.view, setAlphaValue: alpha] };
         }
-
-        pub fn loading(&self) -> bool {
-            unsafe { msg_send![self.view, isLoading] }
-        }
     }
 
     impl Drop for Meadow {

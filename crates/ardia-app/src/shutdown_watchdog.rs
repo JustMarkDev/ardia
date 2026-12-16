@@ -80,7 +80,3 @@ pub fn conclude(exit_code: i32) {
         }
     }
 }
-
-pub fn armed() -> bool {
-    STATE.load(Ordering::Acquire) != UNARMED
-}

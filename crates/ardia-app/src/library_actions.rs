@@ -1378,13 +1378,7 @@ mod tests {
 
     fn downloads_app(launch: &str) -> (Arc<AppCoordinator>, Arc<ardia_engine::MockBrowserEngine>) {
         use ardia_engine::BrowserEngine;
-        let store = Arc::new(ardia_state::BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(
-                    ardia_state::persistence::session::LoadOptions::default(),
-                ),
-                1_795_000_000_000,
-            ),
+        let store = Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch(launch),
         ));
         let engine = Arc::new(ardia_engine::MockBrowserEngine::started());

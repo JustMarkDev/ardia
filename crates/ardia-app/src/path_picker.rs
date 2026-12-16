@@ -205,17 +205,11 @@ mod tests {
         use super::*;
         use crate::coordinator::{CoordinatorConfig, ShellEffect};
         use ardia_engine::{BrowserEngine, MockBrowserEngine};
-        use ardia_state::{BrowserStore, WindowId};
+        use ardia_state::WindowId;
         use std::sync::Arc;
 
         fn app(background: bool) -> Arc<AppCoordinator> {
-            let store = Arc::new(BrowserStore::in_memory(
-                ardia_state::BrowserState::from_session(
-                    ardia_state::persistence::session::SessionData::fresh(
-                        ardia_state::persistence::session::LoadOptions::default(),
-                    ),
-                    1_795_000_000_000,
-                ),
+            let store = Arc::new(crate::test_fixtures::fresh_store(
                 ardia_state::ids::IdGen::with_launch("pickers"),
             ));
             let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());

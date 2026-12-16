@@ -508,11 +508,7 @@ mod tests {
         engine: Arc<ardia_engine::MockBrowserEngine>,
         launch: &str,
     ) -> (Arc<AppCoordinator>, WindowId) {
-        let store = Arc::new(ardia_state::BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(Default::default()),
-                1_795_000_000_000,
-            ),
+        let store = Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch(launch),
         ));
         let window_id = store

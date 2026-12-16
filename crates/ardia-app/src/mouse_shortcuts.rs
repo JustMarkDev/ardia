@@ -120,8 +120,9 @@ pub fn pick_window(
 }
 
 #[cfg(target_os = "macos")]
-pub fn window_number_of(window: &mut gpui::Window) -> Option<isize> {
-    use objc2::msg_send;
+pub(crate) fn ns_window_of(
+    window: &gpui::Window,
+) -> Option<objc2::rc::Retained<objc2::runtime::AnyObject>> {
     use objc2::runtime::AnyObject;
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     let handle = HasWindowHandle::window_handle(window).ok()?;
@@ -129,15 +130,20 @@ pub fn window_number_of(window: &mut gpui::Window) -> Option<isize> {
         return None;
     };
     let view = appkit.ns_view.as_ptr().cast::<AnyObject>();
-    let ns_window: *mut AnyObject = unsafe { msg_send![view, window] };
-    if ns_window.is_null() {
-        return None;
+    unsafe {
+        let ns_window: *mut AnyObject = objc2::msg_send![view, window];
+        objc2::rc::Retained::retain(ns_window)
     }
-    Some(unsafe { msg_send![ns_window, windowNumber] })
+}
+
+#[cfg(target_os = "macos")]
+pub fn window_number_of(window: &gpui::Window) -> Option<isize> {
+    let ns_window = ns_window_of(window)?;
+    Some(unsafe { objc2::msg_send![&*ns_window, windowNumber] })
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn window_number_of(_window: &mut gpui::Window) -> Option<isize> {
+pub fn window_number_of(_window: &gpui::Window) -> Option<isize> {
     None
 }
 

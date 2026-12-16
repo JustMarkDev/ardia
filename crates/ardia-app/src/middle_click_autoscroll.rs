@@ -151,11 +151,7 @@ mod tests {
     #[test]
     fn turning_the_setting_on_here_or_by_sync_keeps_it_for_the_next_launch() {
         let dir = tempfile::tempdir().expect("a folder");
-        let store = std::sync::Arc::new(ardia_state::BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(Default::default()),
-                1_795_000_000_000,
-            ),
+        let store = std::sync::Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("middle-click-autoscroll"),
         ));
         let engine: std::sync::Arc<dyn ardia_engine::BrowserEngine> =

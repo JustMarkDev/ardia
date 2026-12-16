@@ -577,13 +577,7 @@ mod tests {
 
         use ardia_engine::{BrowserEngine, MockBrowserEngine};
 
-        let store = Arc::new(ardia_state::BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(
-                    ardia_state::persistence::session::LoadOptions::default(),
-                ),
-                1_795_000_000_000,
-            ),
+        let store = Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("page-press-watch"),
         ));
         let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
@@ -663,13 +657,7 @@ mod tests {
         fn new(launch: &str) -> Self {
             use ardia_engine::MockBrowserEngine;
 
-            let store = std::sync::Arc::new(ardia_state::BrowserStore::in_memory(
-                BrowserState::from_session(
-                    ardia_state::persistence::session::SessionData::fresh(
-                        ardia_state::persistence::session::LoadOptions::default(),
-                    ),
-                    1_795_000_000_000,
-                ),
+            let store = std::sync::Arc::new(crate::test_fixtures::fresh_store(
                 ardia_state::ids::IdGen::with_launch(launch),
             ));
             let engine = std::sync::Arc::new(MockBrowserEngine::started());
@@ -981,13 +969,7 @@ mod tests {
         use ardia_engine::MockBrowserEngine;
         use ardia_engine::mock::MockCall;
 
-        let store = std::sync::Arc::new(ardia_state::BrowserStore::in_memory(
-            BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(
-                    ardia_state::persistence::session::LoadOptions::default(),
-                ),
-                1_795_000_000_000,
-            ),
+        let store = std::sync::Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("engine-keys-first"),
         ));
         store
