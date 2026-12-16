@@ -1563,6 +1563,15 @@ fn the_native_page_corner_nests_in_the_window_corner_at_every_page_frame(cx: &mu
         (same(16.0), 12, 4.0, 16.0),
         (same(26.0), 9, 17.0, 26.0),
         (same(26.0), 12, 14.0, 26.0),
+        (
+            Some(crate::WindowCorner {
+                current: 8.0,
+                windowed: 16.0,
+            }),
+            9,
+            7.0,
+            8.0,
+        ),
         (full_screen, 9, 7.0, 0.0),
         (full_screen, 0, 0.0, 0.0),
         (None, 9, 7.0, 16.0),

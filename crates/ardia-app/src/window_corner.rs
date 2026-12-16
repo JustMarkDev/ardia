@@ -35,8 +35,12 @@ fn corner_of(sample: Sample, windowed: &mut HashMap<usize, f32>) -> WindowCorner
         };
     }
     let radius = plausible(sample.radius).unwrap_or(DEFAULT_WINDOW_CORNER_RADIUS);
-    windowed.insert(sample.window, radius);
-    WindowCorner::same(radius)
+    let page = plausible(sample.windowed_radius).unwrap_or(radius);
+    windowed.insert(sample.window, page);
+    WindowCorner {
+        current: radius,
+        windowed: page,
+    }
 }
 
 pub fn corner(window: &gpui::Window) -> Option<WindowCorner> {
@@ -109,7 +113,7 @@ mod platform {
     use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
     use windows_sys::Win32::UI::WindowsAndMessaging::IsZoomed;
 
-    use super::Sample;
+    use super::{DEFAULT_WINDOW_CORNER_RADIUS, Sample};
 
     const FIRST_ROUNDED_BUILD: u32 = 22000;
     const ROUNDED_RADIUS: f64 = 8.0;
@@ -119,6 +123,14 @@ mod platform {
     pub(super) fn windowed_radius(build: u32) -> f64 {
         if build >= FIRST_ROUNDED_BUILD {
             ROUNDED_RADIUS
+        } else {
+            0.0
+        }
+    }
+
+    pub(super) fn page_radius(build: u32) -> f64 {
+        if build >= FIRST_ROUNDED_BUILD {
+            f64::from(DEFAULT_WINDOW_CORNER_RADIUS)
         } else {
             0.0
         }
@@ -161,7 +173,8 @@ mod platform {
                 RawWindowHandle::Win32(win32) => Some(win32.hwnd.get() as HWND),
                 _ => None,
             });
-        let windowed = windowed_radius(build());
+        let build = build();
+        let windowed = windowed_radius(build);
         let square_now = window.is_fullscreen()
             || window.is_maximized()
             || hwnd.is_some_and(snapped_or_maximized);
@@ -169,7 +182,7 @@ mod platform {
             window: hwnd.map_or(0, |hwnd| hwnd as usize),
             square_now,
             radius: Some(windowed),
-            windowed_radius: Some(windowed),
+            windowed_radius: Some(page_radius(build)),
         })
     }
 }
@@ -295,12 +308,59 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_outer_window_edge_and_the_nested_page_corner_keep_separate_radii() {
+        let mut windowed = HashMap::new();
+        let sample = Sample {
+            window: 11,
+            square_now: false,
+            radius: Some(8.0),
+            windowed_radius: Some(16.0),
+        };
+        assert_eq!(
+            corner_of(sample, &mut windowed),
+            WindowCorner {
+                current: 8.0,
+                windowed: 16.0
+            }
+        );
+        assert_eq!(
+            corner_of(
+                Sample {
+                    square_now: true,
+                    ..sample
+                },
+                &mut windowed
+            ),
+            WindowCorner {
+                current: 0.0,
+                windowed: 16.0
+            }
+        );
+        assert_eq!(
+            corner_of(sample, &mut windowed),
+            WindowCorner {
+                current: 8.0,
+                windowed: 16.0
+            }
+        );
+    }
+
     #[cfg(target_os = "windows")]
     #[test]
-    fn windows_11_rounds_8_points_and_windows_10_stays_square() {
+    fn windows_11_rounds_8_points_and_nests_16_point_pages_while_windows_10_stays_square() {
         assert_eq!(platform::windowed_radius(22000), 8.0);
         assert_eq!(platform::windowed_radius(26100), 8.0);
+        assert_eq!(
+            platform::page_radius(22000),
+            f64::from(DEFAULT_WINDOW_CORNER_RADIUS)
+        );
+        assert_eq!(
+            platform::page_radius(26100),
+            f64::from(DEFAULT_WINDOW_CORNER_RADIUS)
+        );
         assert_eq!(platform::windowed_radius(19045), 0.0);
+        assert_eq!(platform::page_radius(19045), 0.0);
         assert!(platform::build() > 0);
     }
 }

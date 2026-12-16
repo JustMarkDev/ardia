@@ -41,6 +41,17 @@ impl PageSlots {
         window: &Window,
         cx: &mut App,
     ) -> Option<Self> {
+        Self::collect_rounded(host, id, window, cx, 0.0, 0.0)
+    }
+
+    pub(crate) fn collect_rounded(
+        host: &Arc<dyn crate::UiHost>,
+        id: &WindowId,
+        window: &Window,
+        cx: &mut App,
+        radius: f32,
+        top_radius: f32,
+    ) -> Option<Self> {
         if !host.tracks_page_slots() {
             return None;
         }
@@ -64,7 +75,20 @@ impl PageSlots {
             if window.shades_foreign_windows() {
                 window.set_foreign_window_shades(page_shades(&measured));
             }
-            host.page_slots(id, measured.frames, holes);
+            let device = |points: f32| {
+                if points.is_finite() && points > 0.0 {
+                    f64::from(points * crate::scale::current() * window.scale_factor())
+                } else {
+                    0.0
+                }
+            };
+            host.page_slots_with_radius(
+                id,
+                measured.frames,
+                holes,
+                device(radius),
+                device(top_radius),
+            );
         });
         Some(slots)
     }
@@ -1150,6 +1174,86 @@ mod tests {
         let vertical = frames(cx);
         assert_eq!(vertical.len(), 2);
         assert_ne!(vertical[0].1.y, vertical[1].1.y);
+    }
+
+    #[gpui::test]
+    fn desktop_page_slots_send_the_app_computed_window_corner_radius(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::tests::support::Browser;
+        use ardia_state::Action;
+        let browser = Browser::open_with(cx, |host| host.enable_page_slots());
+        let visual = gpui::VisualTestContext::from_window(browser.handle.into(), cx);
+        visual.simulate_resize(gpui::size(gpui::px(1150.0), gpui::px(820.0)));
+        visual.simulate_scale_factor_change(1.0);
+        browser.act(
+            cx,
+            Action::UpdateSettings {
+                patch: ardia_state::settings::SettingsPatch::new().set("interfaceScale", 1.25),
+                from_sync: false,
+            },
+        );
+        browser.redraw(cx);
+        let layout_radius = browser.view(cx, |view| {
+            view.chrome_layout()
+                .expect("the layout is computed")
+                .frame
+                .radius
+        });
+        let ui = crate::scale::current();
+        let dpi = browser
+            .handle
+            .update(cx, |_, window, _| window.scale_factor())
+            .expect("the window is open");
+        let expected = f64::from(layout_radius * ui * dpi);
+        assert!(expected > 0.0);
+        assert!(
+            (browser.host.measured_page_radius() - expected).abs() < 0.01,
+            "the page receives the frame radius in physical pixels: {} vs {expected}",
+            browser.host.measured_page_radius()
+        );
+        assert_eq!(
+            browser.host.measured_page_top_radius(),
+            0.0,
+            "the page under the toolbar keeps its top corners square"
+        );
+
+        visual.simulate_scale_factor_change(2.0);
+        browser.redraw(cx);
+        let hidpi = f64::from(layout_radius * crate::scale::current() * 2.0);
+        assert!(
+            (browser.host.measured_page_radius() - hidpi).abs() < 0.01,
+            "the page radius follows the display scale: {} vs {hidpi}",
+            browser.host.measured_page_radius()
+        );
+
+        browser.act(
+            cx,
+            Action::UpdateSettings {
+                patch: ardia_state::settings::SettingsPatch::new().set("addressBar", "sidebar"),
+                from_sync: false,
+            },
+        );
+        browser.redraw(cx);
+        assert!(
+            browser.host.measured_page_top_radius() > 0.0,
+            "a page at the card's top follows the corner radius there too"
+        );
+        assert!(
+            (browser.host.measured_page_top_radius() - browser.host.measured_page_radius()).abs()
+                < 0.01,
+            "top and bottom corners share the same concentric radius"
+        );
+
+        crate::tests::support::page_full_screen(&browser, cx, &browser.active(), true);
+        browser.redraw(cx);
+        assert_eq!(
+            browser.host.measured_page_radius(),
+            0.0,
+            "a full-screen page has square corners"
+        );
+        assert_eq!(browser.host.measured_page_top_radius(), 0.0);
+        crate::scale::set(1.0);
     }
 
     #[test]

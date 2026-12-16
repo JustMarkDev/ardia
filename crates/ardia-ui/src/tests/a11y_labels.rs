@@ -439,7 +439,23 @@ fn onboarding_speaks_like_the_old_app(cx: &mut TestAppContext) {
 #[gpui::test]
 #[cfg(target_os = "windows")]
 fn assistive_tech_closes_the_window_with_its_close_caption_button(cx: &mut TestAppContext) {
+    let _clock = super::support::SteppedClock::start();
     let browser = Browser::open(cx);
+    browser.redraw(cx);
+    let viewport = browser
+        .handle
+        .update(cx, |_, window, _| window.viewport_size())
+        .expect("the window is open");
+    let mut visual = gpui::VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_mouse_move(
+        gpui::point(viewport.width - gpui::px(1.0), gpui::px(1.0)),
+        None,
+        gpui::Modifiers::none(),
+    );
+    visual.run_until_parked();
+    crate::sidebar::motion_clock::advance(
+        crate::window::caption_drawer::OPEN_DURATION + std::time::Duration::from_millis(20),
+    );
     browser.redraw(cx);
     let tree = spoken(cx, browser.handle.into());
     let close = find(&tree, Role::Button, "Close").node;

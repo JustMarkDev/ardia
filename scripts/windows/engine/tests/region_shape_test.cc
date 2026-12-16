@@ -103,6 +103,12 @@ void TestTheCardRadiusStillAppliesWhereTheWindowIsSquare() {
   assert((AtLeast(Corners{}, 0) == Corners{}));
 }
 
+void TestTopAndBottomRadiiFollowTheirOwnCorners() {
+  assert((AtLeast(Corners{}, 0, 4) == Corners{0, 0, 4, 4}));
+  assert((AtLeast(Corners{}, 4, 0) == Corners{4, 4, 0, 0}));
+  assert((AtLeast(Corners{0, 8, 8, 0}, 0, 4) == Corners{0, 8, 8, 4}));
+}
+
 void TestEvenCornersCoverTheSamePixelsAsTheEvenShape() {
   for (int radius = 0; radius <= 20; ++radius) {
     const std::vector<Row> even = RoundedRows(3, 5, 63, 45, radius);
@@ -176,6 +182,7 @@ int main() {
   TestAFramedPageFollowsTheWindowCornerConcentrically();
   TestASquareWindowLeavesThePageSquare();
   TestTheCardRadiusStillAppliesWhereTheWindowIsSquare();
+  TestTopAndBottomRadiiFollowTheirOwnCorners();
   TestEvenCornersCoverTheSamePixelsAsTheEvenShape();
   TestOnlyTheSharedCornersAreCut();
   TestCornersThatDoNotFitAreCapped();

@@ -121,6 +121,8 @@ fn is_still_opening(problem: &EngineError) -> bool {
 pub(crate) struct SlotTarget {
     pub(crate) frame: Rect,
     pub(crate) holes: Vec<ardia_engine::PageHole>,
+    pub(crate) radius: f64,
+    pub(crate) top_radius: f64,
 }
 
 impl From<Rect> for SlotTarget {
@@ -128,6 +130,8 @@ impl From<Rect> for SlotTarget {
         Self {
             frame,
             holes: Vec::new(),
+            radius: 0.0,
+            top_radius: 0.0,
         }
     }
 }
@@ -1035,12 +1039,13 @@ impl AppCoordinator {
         engine: &dyn BrowserEngine,
     ) {
         let now = self.clock_now();
-        let (frames, mut placed, holes) = {
+        let (frames, mut placed, holes, (radius, top_radius)) = {
             let bridge = self.bridge.lock();
             (
                 bridge.page_slots.get(window).cloned().unwrap_or_default(),
                 bridge.placed_slots.get(window).cloned().unwrap_or_default(),
                 bridge.page_holes.get(window).cloned().unwrap_or_default(),
+                bridge.page_radii.get(window).copied().unwrap_or((0.0, 0.0)),
             )
         };
         let wanted: HashMap<_, _> = frames
@@ -1094,9 +1099,18 @@ impl AppCoordinator {
             let target = SlotTarget {
                 frame,
                 holes: tab_holes.clone(),
+                radius,
+                top_radius,
             };
             match placement.try_update(Some(target), now, |frame| {
-                engine.set_tab_slot(engine_window, tab, frame, &tab_holes)
+                engine.set_tab_slot_rounded(
+                    engine_window,
+                    tab,
+                    frame,
+                    &tab_holes,
+                    radius,
+                    top_radius,
+                )
             }) {
                 Some(Ok(())) => {
                     if !was_visible {
@@ -1214,6 +1228,7 @@ impl AppCoordinator {
                 bridge.shown.remove(&window);
                 bridge.page_slots.remove(&window);
                 bridge.page_holes.remove(&window);
+                bridge.page_radii.remove(&window);
                 bridge.mounted_viewports.remove(&window);
                 bridge.chrome_recoverable.remove(&window);
                 bridge.placed_slots.remove(&window);
@@ -4837,18 +4852,38 @@ mod tests {
         let with_menu = SlotTarget {
             frame: small,
             holes: vec![menu],
+            radius: 0.0,
+            top_radius: 0.0,
         };
         let with_square = SlotTarget {
             frame: small,
             holes: vec![square],
+            radius: 0.0,
+            top_radius: 0.0,
+        };
+        let with_radius = SlotTarget {
+            frame: small,
+            holes: Vec::new(),
+            radius: 8.0,
+            top_radius: 0.0,
+        };
+        let with_top_radius = SlotTarget {
+            frame: small,
+            holes: Vec::new(),
+            radius: 0.0,
+            top_radius: 8.0,
         };
         assert_ne!(SlotTarget::from(small), with_menu);
         assert_ne!(with_menu, with_square);
+        assert_ne!(SlotTarget::from(small), with_radius);
+        assert_ne!(with_radius, with_top_radius);
         assert_eq!(
             SlotTarget::from(small),
             SlotTarget {
                 frame: small,
                 holes: Vec::new(),
+                radius: 0.0,
+                top_radius: 0.0,
             }
         );
     }
@@ -5088,6 +5123,20 @@ mod tests {
             let slots = frame.map_or_else(Vec::new, |r| vec![(self.tab.clone(), r)]);
             let holes = holes.into_iter().map(|h| (self.tab.clone(), h)).collect();
             self.app.page_slots(self.window.clone(), slots, holes);
+            self.pump_all();
+        }
+
+        fn slots_with_radius_at(
+            &self,
+            frame: Option<Rect>,
+            holes: Vec<PageHole>,
+            radius: f64,
+            top_radius: f64,
+        ) {
+            let slots = frame.map_or_else(Vec::new, |r| vec![(self.tab.clone(), r)]);
+            let holes = holes.into_iter().map(|h| (self.tab.clone(), h)).collect();
+            self.app
+                .page_slots_with_radius(self.window.clone(), slots, holes, radius, top_radius);
             self.pump_all();
         }
 
@@ -6913,6 +6962,34 @@ mod tests {
             h.app.bridge.lock().engine_active.get(&h.window).copied(),
             live_tab
         );
+    }
+
+    #[test]
+    fn desktop_page_slots_send_the_window_corner_radius() {
+        let h = SlotApp::build(EngineBackend::Windows, false);
+        h.slots_with_radius_at(Some(h.frame), Vec::new(), 18.0, 0.0);
+        let shows = h.show_calls();
+        assert_eq!(shows.len(), 1);
+        assert_eq!(shows[0]["radius"], json!(18.0));
+        assert_eq!(shows[0]["topRadius"], json!(0.0));
+        h.slots_with_radius_at(Some(h.frame), Vec::new(), 18.0, 0.0);
+        assert_eq!(
+            h.show_calls().len(),
+            1,
+            "the same frame and radii do not resend the page slot"
+        );
+        h.slots_with_radius_at(Some(h.frame), Vec::new(), 20.0, 0.0);
+        let shows = h.show_calls();
+        assert_eq!(shows.len(), 2, "a changed radius updates the page corners");
+        assert_eq!(shows[1]["radius"], json!(20.0));
+        h.slots_with_radius_at(Some(h.frame), Vec::new(), 20.0, 20.0);
+        let shows = h.show_calls();
+        assert_eq!(shows.len(), 3, "a changed top radius updates the page");
+        assert!(shows[2].get("topRadius").is_none());
+        h.slots_with_radius_at(Some(h.frame), Vec::new(), 0.0, 0.0);
+        let shows = h.show_calls();
+        assert_eq!(shows.len(), 4);
+        assert!(shows[3].get("radius").is_none() && shows[3].get("topRadius").is_none());
     }
 
     fn create_profile(world: &World, name: &str) -> ProfileId {

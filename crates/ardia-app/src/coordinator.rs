@@ -456,6 +456,7 @@ pub struct Bridge {
     pub shown: HashMap<WindowId, Vec<TabId>>,
     pub(crate) page_slots: HashMap<WindowId, Vec<(TabId, Rect)>>,
     pub(crate) page_holes: HashMap<WindowId, Vec<(TabId, ardia_engine::PageHole)>>,
+    pub(crate) page_radii: HashMap<WindowId, (f64, f64)>,
     pub(crate) mounted_viewports: HashMap<WindowId, Vec<TabId>>,
     pub resize_acks: crate::resize_acks::ResizeAcks,
     pub(crate) chrome_recoverable: HashSet<WindowId>,
@@ -3676,9 +3677,29 @@ impl UiHost for AppCoordinator {
         frames: Vec<(TabId, Rect)>,
         holes: Vec<(TabId, ardia_engine::PageHole)>,
     ) {
+        self.page_slots_with_radius(window, frames, holes, 0.0, 0.0);
+    }
+
+    fn page_slots_with_radius(
+        &self,
+        window: WindowId,
+        frames: Vec<(TabId, Rect)>,
+        holes: Vec<(TabId, ardia_engine::PageHole)>,
+        radius: f64,
+        top_radius: f64,
+    ) {
         if self.is_shutting_down() || self.store.snapshot().window(window.as_str()).is_none() {
             return;
         }
+        let clean = |value: f64| {
+            if value.is_finite() && value > 0.0 {
+                value
+            } else {
+                0.0
+            }
+        };
+        let radius = clean(radius);
+        let top_radius = clean(top_radius);
         let holes = if self.engine().is_some_and(|engine| {
             matches!(
                 engine.backend(),
@@ -3694,10 +3715,23 @@ impl UiHost for AppCoordinator {
             .page_holes
             .get(&window)
             .map_or(holes.is_empty(), |known| known == &holes);
-        if bridge.page_slots.get(&window) == Some(&frames) && same_holes {
+        let same_radius = bridge
+            .page_radii
+            .get(&window)
+            .copied()
+            .unwrap_or((0.0, 0.0))
+            == (radius, top_radius);
+        if bridge.page_slots.get(&window) == Some(&frames) && same_holes && same_radius {
             return;
         }
         bridge.page_slots.insert(window.clone(), frames);
+        if radius > 0.0 || top_radius > 0.0 {
+            bridge
+                .page_radii
+                .insert(window.clone(), (radius, top_radius));
+        } else {
+            bridge.page_radii.remove(&window);
+        }
         if holes.is_empty() {
             bridge.page_holes.remove(&window);
         } else {

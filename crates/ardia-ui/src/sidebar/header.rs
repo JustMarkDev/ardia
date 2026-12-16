@@ -148,12 +148,18 @@ fn arc_row_y(c: &Chrome) -> f32 {
     lights::ARC_CENTER[1] + caption_row(c)
 }
 
+fn windows_arc_header(c: &Chrome) -> bool {
+    crate::window::caption_buttons::platform() == Platform::Windows
+        && c.layout.sidebar_shows_address()
+}
+
 fn header_menu(c: &Chrome) -> bool {
-    crate::window::caption_buttons::header_menu(
-        c.layout,
-        crate::window::caption_buttons::platform(),
-        window_frame(c),
-    )
+    windows_arc_header(c)
+        || crate::window::caption_buttons::header_menu(
+            c.layout,
+            crate::window::caption_buttons::platform(),
+            window_frame(c),
+        )
 }
 
 fn window_frame(c: &Chrome) -> crate::window::caption_buttons::WindowFrame {
@@ -201,7 +207,11 @@ fn header_menu_button(c: &Chrome, center: [f32; 2]) -> Option<AnyElement> {
             emit: c.emit.clone(),
             p: *c.p,
             look: crate::window::caption_buttons::MenuLook {
-                icon: Icon::LineThree,
+                icon: if windows_arc_header(c) {
+                    Icon::Ellipsis
+                } else {
+                    Icon::LineThree
+                },
                 size: TOOLS_PLATE,
                 height: TOOLS_PLATE,
                 radius: TOOLS_RADIUS,
@@ -674,6 +684,9 @@ struct ArcNav {
     buttons: Vec<HeaderButton>,
     step: f32,
     plate: f32,
+    first_nav: f32,
+    menu_x: f32,
+    indicator: Option<(f32, f32)>,
 }
 
 fn arc_incognito_left(toggle: bool, at: f32) -> f32 {
@@ -710,6 +723,9 @@ fn nav_buttons_fitting_from(width: f32, left_bound: f32) -> (Vec<HeaderButton>, 
 }
 
 fn arc_nav_layout(c: &Chrome, show_incognito: bool) -> ArcNav {
+    if windows_arc_header(c) {
+        return windows_arc_nav_layout(c, show_incognito);
+    }
     let width = nav_width(c);
     let toggle = shows_arc_toggle(c);
     let clear = arc_lights_hidden(c);
@@ -736,18 +752,95 @@ fn arc_nav_layout(c: &Chrome, show_incognito: bool) -> ArcNav {
         let plate = nav_plate(step, first_from_toggle);
         (buttons, step, plate)
     };
-    ArcNav {
+    let last = nav_last_center(width);
+    let first_nav = if buttons.is_empty() {
+        last
+    } else {
+        last - (buttons.len() - 1) as f32 * step
+    };
+    let mut nav = ArcNav {
         toggle,
         at,
         plate,
         buttons,
         step,
+        first_nav,
+        menu_x: nav_last_center(c.layout.sidebar_width),
+        indicator: None,
+    };
+    if show_incognito {
+        let has_nav = has_arc_nav(c, &nav.buttons);
+        let left = arc_incognito_left(nav.toggle, nav.at);
+        let right_bound = if has_nav {
+            nav.first_nav - nav.plate / 2.0 - 6.0
+        } else {
+            nav_width(c) - HEADER_RIGHT
+        };
+        nav.indicator = Some((left, (right_bound - left).max(0.0)));
+    }
+    nav
+}
+
+fn has_arc_nav(c: &Chrome, buttons: &[HeaderButton]) -> bool {
+    c.active.is_some()
+        && !minimal_parts_hidden(c)
+        && !ardia_theme::theme_look::hides("navButtons")
+        && !buttons.is_empty()
+}
+
+fn windows_arc_nav_layout(c: &Chrome, show_incognito: bool) -> ArcNav {
+    let width = c.layout.sidebar_width;
+    let toggle = shows_arc_toggle(c);
+    let menu_x = TOOLS_EDGE + TOOLS_PLATE / 2.0;
+    let mut edge = TOOLS_EDGE + TOOLS_PLATE;
+    let at = if toggle {
+        let center = edge + (TOOLS_PITCH - TOOLS_PLATE) + TOOLS_PLATE / 2.0;
+        edge += TOOLS_PITCH;
+        center
+    } else {
+        menu_x
+    };
+    let indicator = show_incognito.then(|| (edge + 6.0, TOOLS_PLATE));
+    let first_nav = match indicator {
+        Some((left, reserve)) => left + reserve + 6.0 + TOOLS_PLATE / 2.0,
+        None => edge + (TOOLS_PITCH - TOOLS_PLATE) + TOOLS_PLATE / 2.0,
+    };
+    let nav_left = first_nav - TOOLS_PLATE / 2.0;
+    let gap = TOOLS_PITCH - TOOLS_PLATE;
+    let room = (width - TOOLS_EDGE - nav_left).max(0.0);
+    let count = if room + 0.001 >= 3.0 * TOOLS_PLATE + 2.0 * gap {
+        3
+    } else if room + 0.001 >= 2.0 * TOOLS_PLATE + gap {
+        2
+    } else if room + 0.001 >= TOOLS_PLATE {
+        1
+    } else {
+        0
+    };
+    let buttons = nav_buttons_for_count(count);
+    let has_nav = has_arc_nav(c, &buttons);
+    let indicator = indicator.map(|(left, reserve)| {
+        let room = if has_nav {
+            reserve
+        } else {
+            (width - HEADER_RIGHT - left).max(0.0)
+        };
+        (left, room)
+    });
+    ArcNav {
+        toggle,
+        at,
+        buttons,
+        step: TOOLS_PITCH,
+        plate: TOOLS_PLATE,
+        first_nav,
+        menu_x,
+        indicator,
     }
 }
 
 fn header_tools(c: &Chrome, show_incognito: bool) -> Vec<AnyElement> {
     let p = c.p;
-    let width = c.layout.sidebar_width;
     let minimal = minimal_parts_hidden(c);
     let ArcNav {
         toggle,
@@ -755,9 +848,11 @@ fn header_tools(c: &Chrome, show_incognito: bool) -> Vec<AnyElement> {
         buttons,
         step,
         plate,
+        first_nav,
+        menu_x,
+        ..
     } = arc_nav_layout(c, show_incognito);
     let right = c.layout.trailing;
-    let last = nav_last_center(nav_width(c));
     let y = arc_row_y(c);
     let place = |center, plate| NavPlace {
         left: center - plate / 2.0,
@@ -771,7 +866,7 @@ fn header_tools(c: &Chrome, show_incognito: bool) -> Vec<AnyElement> {
     } else {
         y
     };
-    let mut out: Vec<AnyElement> = header_menu_button(c, [nav_last_center(width), menu_y])
+    let mut out: Vec<AnyElement> = header_menu_button(c, [menu_x, menu_y])
         .into_iter()
         .collect();
     if toggle {
@@ -814,9 +909,8 @@ fn header_tools(c: &Chrome, show_incognito: bool) -> Vec<AnyElement> {
     let history = history_of(c.state, tab, c.host.as_ref());
     let back = back_msgs(c.state, tab, c.host.back_to_new_tab(&tab.id));
     let ink = crate::content::toolbar::ink_for(c, None);
-    let count = buttons.len();
     for (index, button) in buttons.into_iter().enumerate() {
-        let place = place(last - (count - 1 - index) as f32 * step, plate);
+        let place = place(first_nav + index as f32 * step, plate);
         let element = match button {
             HeaderButton::Back | HeaderButton::Forward => {
                 let (id, direction, command) = if button == HeaderButton::Back {
@@ -889,27 +983,10 @@ pub fn header(c: &Chrome) -> AnyElement {
     if arc {
         let show_incognito = crate::content::toolbar::incognito_cue_placement(c)
             == crate::content::toolbar::IncognitoCuePlacement::SidebarHeader;
-        let ArcNav {
-            toggle: has_toggle,
-            at,
-            buttons,
-            step,
-            plate,
-        } = arc_nav_layout(c, show_incognito);
-        let left = arc_incognito_left(has_toggle, at);
-        let has_nav = c.active.is_some()
-            && !minimal_parts_hidden(c)
-            && !ardia_theme::theme_look::hides("navButtons")
-            && !buttons.is_empty();
-        let right_bound = if has_nav {
-            nav_last_center(nav_width(c)) - (buttons.len() - 1) as f32 * step - plate / 2.0 - 6.0
-        } else {
-            nav_width(c) - HEADER_RIGHT
-        };
-        let room = (right_bound - left).max(0.0);
+        let nav = arc_nav_layout(c, show_incognito);
         return base
             .children(header_tools(c, show_incognito))
-            .when(show_incognito, |this| {
+            .when_some(nav.indicator, |this, (left, room)| {
                 this.child(
                     div()
                         .absolute()

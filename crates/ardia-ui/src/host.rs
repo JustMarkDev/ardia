@@ -292,6 +292,16 @@ pub trait UiHost: Send + Sync + 'static {
         _holes: Vec<(TabId, ardia_engine::PageHole)>,
     ) {
     }
+    fn page_slots_with_radius(
+        &self,
+        window: WindowId,
+        frames: Vec<(TabId, ardia_engine::Rect)>,
+        holes: Vec<(TabId, ardia_engine::PageHole)>,
+        _radius: f64,
+        _top_radius: f64,
+    ) {
+        self.page_slots(window, frames, holes);
+    }
     fn devtools_layout(
         &self,
         _tab_id: TabId,

@@ -166,6 +166,17 @@ pub trait BrowserEngine {
             "placing tabs in app-owned windows",
         ))
     }
+    fn set_tab_slot_rounded(
+        &self,
+        window: EngineWindowId,
+        tab: EngineTabId,
+        frame: Option<Rect>,
+        holes: &[PageHole],
+        _radius: f64,
+        _top_radius: f64,
+    ) -> EngineResult<()> {
+        self.set_tab_slot(window, tab, frame, holes)
+    }
     fn window_info(&self, window: EngineWindowId) -> EngineResult<WindowInfo>;
     fn native_window_handle(&self, window: EngineWindowId) -> EngineResult<NativeWindow>;
     fn window_host_view(&self, window: EngineWindowId) -> EngineResult<NativeView>;

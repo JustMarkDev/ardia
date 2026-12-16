@@ -221,6 +221,7 @@ pub struct BrowserWindowView {
     card_pane: PaneSlot<CardSpec>,
     overlay_state: OverlayState,
     pub(crate) pointer_exited: bool,
+    pub(crate) caption_drawer: crate::window::caption_drawer::CaptionDrawer,
     keeps_key_appearance: Option<bool>,
     pub(crate) extension_paste: crate::window::extension_new_tab_keys::ExtensionPaste,
     _store: StoreLink,
@@ -316,11 +317,12 @@ fn recover_chrome(
 }
 
 fn pointer_tracker(cx: &Context<BrowserWindowView>) -> AnyElement {
-    let moved = cx.listener(|view, event: &gpui::MouseMoveEvent, window, _| {
-        let inside = gpui::Bounds::new(gpui::Point::default(), window.viewport_size());
-        view.pointer_exited = !inside.contains(&event.position);
+    let moved = cx.listener(|view, event: &gpui::MouseMoveEvent, window, cx| {
+        view.pointer_moved(event.position, window, cx);
     });
-    let exited = cx.listener(|view, _: &gpui::MouseExitEvent, _, _| view.pointer_exited = true);
+    let exited = cx.listener(|view, _: &gpui::MouseExitEvent, _, cx| {
+        view.pointer_left_window(cx);
+    });
     gpui::canvas(
         |_, _, _| {},
         move |_, _, window: &mut Window, _: &mut App| {
@@ -361,6 +363,56 @@ fn backdrop_frame(window: &Window, layout: Option<&ChromeLayout>) -> [f32; 4] {
 }
 
 impl BrowserWindowView {
+    fn pointer_moved(
+        &mut self,
+        position: gpui::Point<gpui::Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let inside = gpui::Bounds::new(gpui::Point::default(), window.viewport_size());
+        self.pointer_exited = !inside.contains(&position);
+        let (x, y) = crate::scale::logical_point(position);
+        let (width, height) = crate::scale::logical_size(window.viewport_size());
+        let band =
+            self.layout
+                .as_ref()
+                .map_or(crate::window::caption_drawer::EDGE_BAND, |layout| {
+                    layout
+                        .frame
+                        .inset
+                        .max(crate::window::caption_drawer::EDGE_BAND)
+                });
+        let now = crate::sidebar::motion_clock::now();
+        let captions_auto_hide = self.layout.as_ref().is_none_or(|layout| {
+            layout.layout == EffectiveLayout::ArcSidebar && layout.toolbar <= 0.0
+        });
+        let (zone_left, drawer_right) = self.layout.as_ref().map_or((0.0, width), |layout| {
+            (layout.card.x, layout.caption_reveal_right())
+        });
+        let over = !self.pointer_exited
+            && captions_auto_hide
+            && (self
+                .caption_drawer
+                .in_zone(x, y, width, height, zone_left, drawer_right, band)
+                || (self.caption_drawer.showing(now)
+                    && self
+                        .caption_drawer
+                        .in_drawer(x, y, width, height, drawer_right)));
+        if self.caption_drawer.note_pointer(over, now) {
+            cx.notify();
+        }
+    }
+
+    fn pointer_left_window(&mut self, cx: &mut Context<Self>) {
+        self.pointer_exited = true;
+        if self
+            .caption_drawer
+            .note_pointer(false, crate::sidebar::motion_clock::now())
+        {
+            cx.notify();
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn pane_render_counts(&self, cx: &gpui::App) -> [(u64, u64); 3] {
         [
@@ -568,6 +620,7 @@ impl BrowserWindowView {
             peek_motion: Default::default(),
             capture: crate::window::capture::CaptureUi::new(cx.focus_handle()),
             sidebar_edge,
+            caption_drawer: Default::default(),
             profile_switch: None,
             shown_profile: profile,
             confirm_close: false,
@@ -5514,6 +5567,33 @@ impl BrowserWindowView {
         let page_full = self.full_screen_page().is_some();
         let menu_bar_shown = self.menu_bar_shown(window, page_full);
         let mut layout = self.compute_layout(window, now, menu_bar_shown);
+        let control_platform = crate::window::caption_buttons::platform();
+        let maximized = window.is_maximized();
+        let frame = layout.window_frame.with_full_screen(window_full);
+        let windows_captions = control_platform == ardia_state::shortcuts::Platform::Windows
+            && !window_full
+            && !page_full
+            && !frame.full_screen
+            && !crate::window::caption_buttons::captions(control_platform, maximized, frame)
+                .is_empty();
+        let arc_caption_drawer = windows_captions
+            && layout.layout == EffectiveLayout::ArcSidebar
+            && layout.toolbar <= 0.0;
+        let caption_progress = if arc_caption_drawer {
+            let wanted = self.caption_drawer.active(now);
+            let reduce = self.reduce_motion(cx);
+            let (progress, animating) = self.caption_drawer.sync(wanted, reduce, now);
+            if animating {
+                window.request_animation_frame();
+            }
+            progress
+        } else {
+            self.caption_drawer.reset();
+            0.0
+        };
+        if arc_caption_drawer && caption_progress > 0.0 {
+            layout.apply_caption_reveal(caption_progress);
+        }
         layout.collapse_empty_header(self, private);
         let (removed, kept_by_menu_bar) =
             self.remove_in_full_screen(window, page_full, menu_bar_shown);
@@ -5974,7 +6054,10 @@ impl BrowserWindowView {
             slide.finish();
         }
         let sidebar_toggle = layout.layout != EffectiveLayout::TopStrip && self.has_sidebar();
-        let page_slots = PageSlots::collect(&self.host, &self.window_id, window, cx);
+        let radius = layout.frame.radius;
+        let top_radius = if layout.toolbar > 0.0 { 0.0 } else { radius };
+        let page_slots =
+            PageSlots::collect_rounded(&self.host, &self.window_id, window, cx, radius, top_radius);
         let peek_scrim = crate::content::peek_overlay::PeekScrim::over_pages(
             page_slots.is_some(),
             window.shades_foreign_windows(),
@@ -6292,9 +6375,6 @@ impl BrowserWindowView {
         for _ in 0..window.take_native_view_waits_gave_up() {
             ardia_telemetry::counts::count("linux_wayland_page_resize_waits_gave_up");
         }
-        let control_platform = crate::window::caption_buttons::platform();
-        let maximized = window.is_maximized();
-        let frame = layout.window_frame.with_full_screen(window.is_fullscreen());
         let peek_controls = layout
             .peek
             .map(|rect| {
@@ -6330,6 +6410,28 @@ impl BrowserWindowView {
             window,
             cx,
         );
+        let caption_reveal = if arc_caption_drawer && caption_progress > 0.0 {
+            crate::window::caption_buttons::windows_caption_reveal(
+                &layout,
+                maximized,
+                frame,
+                crate::window::caption_buttons::CaptionInk::of_palette(&p),
+                crate::window::caption_buttons::closes_the_browser_window(&chrome),
+            )
+        } else {
+            None
+        };
+        let caption_toolbar = if windows_captions && !arc_caption_drawer {
+            crate::window::caption_buttons::windows_caption_toolbar(
+                &layout,
+                maximized,
+                frame,
+                crate::window::caption_buttons::CaptionInk::of_palette(&p),
+                crate::window::caption_buttons::closes_the_browser_window(&chrome),
+            )
+        } else {
+            None
+        };
         let strip_peek_controls = if strip_peek {
             crate::window::caption_buttons::strip_peek_window_controls(
                 &chrome,
@@ -6579,6 +6681,7 @@ impl BrowserWindowView {
                 ))
             })
             .children(window_controls)
+            .children(caption_toolbar)
             .children(floating_resize.map(&resize_handle))
             .when(strip_peek, |this| {
                 this.child(tab_strip::strip_peek(
@@ -6592,6 +6695,7 @@ impl BrowserWindowView {
                 ))
             })
             .children(corner_captions)
+            .children(caption_reveal)
             .when(downloads_open || downloads_appear > 0.0, |this| {
                 this.child(
                     deferred(downloads(&chrome, downloads_appear, downloads_press_away))

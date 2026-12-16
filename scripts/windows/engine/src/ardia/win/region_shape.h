@@ -73,11 +73,17 @@ struct Corners {
   }
 };
 
+inline Corners AtLeast(const Corners& corners,
+                       int top_radius,
+                       int bottom_radius) {
+  return {std::max(corners.top_left, top_radius),
+          std::max(corners.top_right, top_radius),
+          std::max(corners.bottom_right, bottom_radius),
+          std::max(corners.bottom_left, bottom_radius)};
+}
+
 inline Corners AtLeast(const Corners& corners, int radius) {
-  return {std::max(corners.top_left, radius),
-          std::max(corners.top_right, radius),
-          std::max(corners.bottom_right, radius),
-          std::max(corners.bottom_left, radius)};
+  return AtLeast(corners, radius, radius);
 }
 
 inline int ConcentricCorner(int window_radius, int from_side, int from_end) {

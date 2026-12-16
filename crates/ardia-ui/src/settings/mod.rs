@@ -48,10 +48,11 @@ use crate::host_data::{HostLink, HostTopics, SyncStatus};
 use crate::keybindings::{self, Dismiss, RunCommand, RunReservedCommand};
 use crate::look::{Look, ui_font};
 use crate::msg::{Emit, Msg};
+use crate::primitives::controls::IconButton;
 use crate::primitives::icons::{Icon, icon};
+use crate::primitives::list::ListRow;
 use crate::primitives::text_input::{InputEvent, InputStyle, TextInput};
 use crate::primitives::tokens::{radius, space, type_size};
-use crate::primitives::{controls::NavigationCapsule, list::ListRow};
 use crate::settings::rows::Pane;
 use crate::store_link::StoreLink;
 use crate::window::backdrop::BackdropDriver;
@@ -2574,8 +2575,28 @@ impl SettingsWindowView {
             .into_any_element()
     }
 
-    fn toolbar(&self) -> AnyElement {
+    fn toolbar(&self, window: &Window) -> AnyElement {
         let p = self.look.p;
+        let windows = crate::window::caption_buttons::platform() == Platform::Windows;
+        let frame = crate::window::caption_buttons::WindowFrame::of(window, window.is_fullscreen());
+        let corner =
+            crate::window::layout::window_corner_in(self.host.window_corner(window)).current;
+        let radius = if window.is_maximized() || window.is_fullscreen() {
+            0.0
+        } else {
+            corner
+        };
+        let controls = windows
+            .then(|| {
+                crate::window::caption_buttons::windows_caption_strip(
+                    window.is_maximized(),
+                    frame,
+                    crate::window::caption_buttons::CaptionInk::of_palette(&p),
+                    crate::window::caption_buttons::removes_the_window(),
+                    radius,
+                )
+            })
+            .flatten();
         div()
             .id("settings-toolbar")
             .debug_selector(|| "settings-toolbar".into())
@@ -2587,44 +2608,62 @@ impl SettingsWindowView {
             .flex_none()
             .h(px(TITLEBAR))
             .px(px(space::L))
+            .when(windows, |this| this.pr(px(0.)))
             .flex()
             .items_center()
             .gap(px(space::XXS))
             .on_mouse_down(MouseButton::Left, |event, window, _| {
+                if crate::window::caption_buttons::pointer_over_windows_controls(
+                    event.position,
+                    window,
+                ) {
+                    return;
+                }
                 crate::sidebar::header::titlebar_press(event, window)
             })
-            .child(NavigationCapsule {
-                id: "settings-navigation",
-                p,
-                labels: ["Back", "Forward"],
-                enabled: [self.can_go_back(), self.can_go_forward()],
-                on_navigate: std::rc::Rc::new({
-                    let emit = self.emit.clone();
-                    move |index, window, cx| {
-                        let command = if index == 0 {
-                            "settings:back"
-                        } else {
-                            "settings:forward"
-                        };
-                        emit.send(Msg::Command(SharedString::new_static(command)), window, cx);
-                    }
-                }),
-            })
+            .child(
+                div().debug_selector(|| "settings-back".into()).child(
+                    IconButton::new("settings-back", Icon::ChevronLeft, &p)
+                        .square(28., 6.)
+                        .glyph(14.)
+                        .disabled(!self.can_go_back())
+                        .tooltip("Back", &p)
+                        .on_click(
+                            self.emit
+                                .click(Msg::Command(SharedString::new_static("settings:back"))),
+                        ),
+                ),
+            )
+            .child(
+                div().debug_selector(|| "settings-forward".into()).child(
+                    IconButton::new("settings-forward", Icon::ChevronRight, &p)
+                        .square(28., 6.)
+                        .glyph(14.)
+                        .disabled(!self.can_go_forward())
+                        .tooltip("Forward", &p)
+                        .on_click(
+                            self.emit
+                                .click(Msg::Command(SharedString::new_static("settings:forward"))),
+                        ),
+                ),
+            )
             .child(
                 div()
                     .debug_selector(|| "settings-title".into())
-                    .absolute()
-                    .left(px(TITLEBAR * 2.))
-                    .right(px(TITLEBAR * 2.))
-                    .h_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
+                    .ml(px(8.))
                     .text_size(px(type_size::title()))
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .truncate()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(self.title()),
             )
+            .when_some(controls, |this, controls| {
+                this.child(
+                    div()
+                        .debug_selector(|| "settings-window-controls".into())
+                        .ml_auto()
+                        .flex_none()
+                        .child(controls),
+                )
+            })
             .into_any_element()
     }
 
@@ -2742,7 +2781,7 @@ impl SettingsWindowView {
                     .bg(p.canvas())
                     .relative()
                     .child(self.pane_content(blocks))
-                    .child(self.toolbar()),
+                    .child(self.toolbar(window)),
             )
             .when_some(self.clean_up_sheet, |this, (unit, invalid)| {
                 this.child(panes::clean_up_sheet(self, unit, invalid))
@@ -2756,14 +2795,23 @@ impl SettingsWindowView {
                 this.child(panes::rename_sheet(self))
             })
             .children(containers::sheet(self))
-            .children(crate::window::caption_buttons::caption_buttons(
-                ardia_theme::layout::lights::SETTINGS_CENTER,
-                &p,
-                crate::window::caption_buttons::platform(),
-                window.is_maximized(),
-                crate::window::caption_buttons::WindowFrame::of(window, window.is_fullscreen()),
-                crate::window::caption_buttons::removes_the_window(),
-            ))
+            .children(
+                if crate::window::caption_buttons::platform() == Platform::Windows {
+                    Vec::new()
+                } else {
+                    crate::window::caption_buttons::caption_buttons(
+                        ardia_theme::layout::lights::SETTINGS_CENTER,
+                        &p,
+                        crate::window::caption_buttons::platform(),
+                        window.is_maximized(),
+                        crate::window::caption_buttons::WindowFrame::of(
+                            window,
+                            window.is_fullscreen(),
+                        ),
+                        crate::window::caption_buttons::removes_the_window(),
+                    )
+                },
+            )
             .children(subpages::sheet(self, cx))
             .children(sync_sheets::sheet(self, cx))
             .child(self.people.clone())
