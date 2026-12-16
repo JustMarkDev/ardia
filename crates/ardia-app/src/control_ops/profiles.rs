@@ -49,6 +49,26 @@ fn list(c: &AppCoordinator, _: u64, _: &Value) -> Result<Value, ControlError> {
     Ok(Value::Array(rows(&now(c))))
 }
 
+fn containers(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
+    let s = now(c);
+    let profile = profile_arg(&s, p.get("profile"))?;
+    let listed = s.profiles.get(&profile).map_or_else(Vec::new, |owner| {
+        owner
+            .containers
+            .iter()
+            .map(|container| {
+                json!({
+                    "id": container.id.as_str(),
+                    "name": container.name,
+                    "color": serde_json::to_value(&container.color).unwrap_or(Value::Null),
+                    "icon": container.icon,
+                })
+            })
+            .collect()
+    });
+    Ok(json!({ "profile": profile.as_str(), "containers": listed }))
+}
+
 pub(super) fn is_name(value: Option<&Value>) -> bool {
     value
         .and_then(Value::as_str)
@@ -332,6 +352,11 @@ pub const METHODS: &[SocketMethod] = &[
         "profiles.list", false, Now(list), "[profile]",
         "Profiles (spaces) in sidebar order, with their look and what they share",
         schema::empty()
+    },
+    method! {
+        "profiles.containers", false, Now(containers), "{profile, containers: [{id, name, color, icon}]}",
+        "A profile's containers, the separate sign-ins its tabs can open in (windows.create and apply's open take one by id or name)",
+        schema::optional_profile()
     },
     method! {
         "profiles.create", true, Now(create), "profile",

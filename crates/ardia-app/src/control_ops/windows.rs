@@ -10,12 +10,17 @@ use serde_json::{Value, json};
 use super::kit::{bad, no_window, or_done, refused};
 use super::table::{Done, SocketMethod, method};
 use super::targets::{
-    ANY_WINDOW, LITTLE, NORMAL, Serving, expect, openable, profile_arg, timer, window_of,
+    ANY_WINDOW, LITTLE, NORMAL, Serving, container_arg, expect, openable, profile_arg, timer,
+    window_of,
 };
 use crate::control_methods::{eligible_kind, eligible_tab};
 use crate::control_scope::PerScope;
 use crate::coordinator::{AppCoordinator, ShellEffect};
 use crate::ipc::ControlError;
+
+mod private;
+
+pub use private::close_private_windows_of;
 
 const FULL_SCREEN_WAIT: Duration = Duration::from_millis(4000);
 const FULL_SCREEN_LIMIT: Duration = Duration::from_secs(6);
@@ -26,6 +31,7 @@ const UNSEEN: &str = "Ardia would have to ask first, and nobody can see that que
 
 static FULL_SCREEN_TURNS: PerScope<HashSet<String>> = PerScope::new();
 static CLOSING: PerScope<HashSet<String>> = PerScope::new();
+const CONTAINER_WINDOWS_OPENED: &str = "cli_container_windows_opened";
 
 fn window_tab_count(state: &BrowserState, window: &str) -> usize {
     state.window(window).map_or(0, |w| {
@@ -96,24 +102,45 @@ fn get(c: &AppCoordinator, _connection: u64, params: &Value) -> Result<Value, Co
     Ok(window_row(&state, w.as_str()))
 }
 
-fn create(c: &AppCoordinator, _connection: u64, params: &Value) -> Result<Value, ControlError> {
+fn create(c: &AppCoordinator, connection: u64, params: &Value) -> Result<Value, ControlError> {
+    if params.get("private").and_then(Value::as_bool) == Some(true) {
+        return private::create(c, connection, params);
+    }
     let state = c.store().snapshot();
     let profile = profile_arg(&state, params.get("profile"))?;
+    let container = container_arg(&state, &profile, params.get("container"))?;
     let url = openable(params.get("url"))?;
-    let outcome = c
-        .dispatch_action(Action::OpenWindow {
+    let action = match container {
+        Some(container) => Action::OpenInContainer {
+            profile,
+            container: Some(container),
+            window: None,
+            url,
+            new_window: true,
+        },
+        None => Action::OpenWindow {
             kind: WindowKind::Main,
             profile: Some(profile),
             url,
             frame: None,
-        })
-        .map_err(failed)?;
+        },
+    };
+    let in_container = matches!(action, Action::OpenInContainer { .. });
+    let outcome = c.dispatch_action(action).map_err(failed)?;
     let id = outcome.window;
     let opened = id
         .as_ref()
         .is_some_and(|id| c.store().snapshot().window(id.as_str()).is_some());
     expect(opened, "the window didn't open.")?;
+    if in_container {
+        ardia_telemetry::counts::count(CONTAINER_WINDOWS_OPENED);
+    }
     let id = id.unwrap_or_else(|| WindowId::new(""));
+    apply_layout(c, &id, params)?;
+    Ok(window_row(&c.store().snapshot(), id.as_str()))
+}
+
+fn apply_layout(c: &AppCoordinator, id: &WindowId, params: &Value) -> Result<(), ControlError> {
     if let Some(layout) = params.get("layout").and_then(Value::as_str)
         && layout_word(c.store().snapshot().tab_layout(id.as_str())) != layout
     {
@@ -123,7 +150,7 @@ fn create(c: &AppCoordinator, _connection: u64, params: &Value) -> Result<Value,
         })
         .map_err(failed)?;
     }
-    Ok(window_row(&c.store().snapshot(), id.as_str()))
+    Ok(())
 }
 
 fn focus(c: &AppCoordinator, _connection: u64, params: &Value) -> Result<Value, ControlError> {
@@ -272,6 +299,9 @@ fn little_to_main(
 }
 
 fn close_window(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
+    let Some(done) = private::close_owned(c, connection, &params, done) else {
+        return;
+    };
     close_in(c, connection, params, done, ANY_WINDOW, "windows.close");
 }
 
@@ -659,11 +689,13 @@ pub const METHODS: &[SocketMethod] = &[
     },
     method! {
         "windows.create", true, Now(create), "window",
-        "Open a new window",
+        "Open a new window, in a container or private when asked",
         json!({ "type": "object", "properties": {
             "profile": profile_param(),
             "url": { "type": "string", "description": "The first tab's URL; a New Tab when left out" },
-            "layout": layout_param()
+            "layout": layout_param(),
+            "container": { "type": "string", "minLength": 1, "maxLength": 200, "description": "A container of the profile, by id or name (profiles.containers); its first tab opens in it" },
+            "private": { "type": "boolean", "description": "Open a private window that only this connection can see and close, and that closes when it disconnects; needs Let it open private windows in Settings" }
         }, "required": [], "additionalProperties": false })
     },
     method! {

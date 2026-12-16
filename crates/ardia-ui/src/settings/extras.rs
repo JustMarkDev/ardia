@@ -1011,6 +1011,16 @@ pub fn plugin_page(view: &SettingsWindowView, name: &str) -> AnyElement {
                 .description(crate::settings::rows::CONTROL_PILL_LINE)
                 .child(crate::settings::panes::setting_toggle(view, "showCliPill")),
         ));
+        top.push(tagged(
+            "plugin-private-windows".into(),
+            row("plugin-private-windows", &p)
+                .title("Let it open private windows")
+                .description(crate::settings::rows::CLI_PRIVATE_WINDOWS_LINE)
+                .child(crate::settings::panes::setting_toggle(
+                    view,
+                    "cliPrivateWindows",
+                )),
+        ));
     }
     blocks.push(rows_group(&p, top));
     if !detail.problems.is_empty() {

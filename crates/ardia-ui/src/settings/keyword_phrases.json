@@ -165,6 +165,7 @@
   "advanced.enginesDiffer": ["cookies", "site data", "sign in", "logged out", "separate sign-ins", "extensions", "ad blocker", "ublock", "content blocker", "passkey", "webauthn", "icloud keychain", "passwords app", "security key", "passkeys", "widevine", "streaming", "webkit limitations", "limitations", "not supported", "unsupported", "passkeys", "security keys", "picture in picture", "client hints", "midi", "casting", "chromecast", "chrome.debugger", "webrequest", "removeparam", "about engines", "how automatic works"],
   "advanced.programControl": ["control", "cli", "automation", "agent", "stop", "turn control back on", "devtools", "remote debugging", "control pill", "let the ardia command control ardia", "programs you run", "open", "read", "logins", "ardia command"],
   "advanced.ardiaCommand": ["cli", "command line", "terminal", "shell", "install", "the ardia command", "devtools", "automation", "remote debugging", "let the ardia command control ardia"],
+  "advanced.cliPrivateWindows": ["private", "incognito", "window", "cli", "ardia command", "agent", "private browsing", "session", "open private windows", "programs"],
   "advanced.showCliPill": ["cli", "control pill", "is controlling", "agent", "claude code", "codex", "hide", "dismiss", "turn off", "banner", "indicator", "stop"],
   "advanced.automationRules": ["hooks", "hooks.json", "approve", "launchActions", "address bar providers", "rules"]
 }

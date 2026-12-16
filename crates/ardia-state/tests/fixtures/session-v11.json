@@ -726,6 +726,7 @@
   "busyTabWarnings": true,
   "cleanUpInactiveTabsAfterMinutes": null,
   "cliControl": true,
+  "cliPrivateWindows": false,
   "closedTopAppTiles": true,
   "cmdClickCreatesTabGroup": false,
   "commandBarHistory": true,

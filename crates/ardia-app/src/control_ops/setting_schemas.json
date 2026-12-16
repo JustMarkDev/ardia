@@ -1141,6 +1141,16 @@
   "synced": false
  },
  {
+  "key": "cliPrivateWindows",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": false,
+  "writable": false,
+  "why": "cliPrivateWindows is set with nothing: a program can't let itself into private windows",
+  "synced": false
+ },
+ {
   "key": "showCliPill",
   "schema": {
    "type": "boolean"
