@@ -543,6 +543,7 @@ impl Manager {
         if !effective.enabled {
             return Err("it's turned off or asks for new access".into());
         }
+        self.refresh_official_approval(id, &manifest, launch_pin.is_some());
         let storage_dir = host::storage::storage_dir(&self.config.data_dir, id);
         std::fs::create_dir_all(&storage_dir).map_err(|error| {
             format!("Couldn't create the plugin's storage folder. Check its permissions. {error}")

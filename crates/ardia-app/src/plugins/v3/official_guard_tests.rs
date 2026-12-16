@@ -475,3 +475,97 @@ fn settings_route_exposes_v3_programs_and_relinks_through_v3() {
     assert!(route.relink_programs("cli").is_ok());
     bench.manager.shutdown();
 }
+
+#[test]
+fn official_update_with_changed_manifest_relinks_instead_of_looping_on_unreviewed() {
+    let bench = bench();
+    let manager = manager_at(&bench);
+    let route = Route { v3: Some(&manager) };
+    let old = archive("0.9.0", "");
+    manager.set_official_catalog(vec![entry(&old, None)]);
+    manager
+        .install_official_archive("cli", &saved(&bench, &old))
+        .unwrap();
+    enable(&manager, "cli");
+    let updated = archive("0.11.0", r#","process":true"#);
+    let mut moved = entry(&updated, None);
+    moved.version = "0.11.0".into();
+    manager.set_official_catalog(vec![moved]);
+    let delivered = manager
+        .deliver_official("cli", &Served(updated))
+        .unwrap()
+        .unwrap();
+    assert_eq!(delivered.version, "0.11.0");
+    assert!(manager.is_running("cli"));
+    assert!(
+        matches!(
+            manager.programs().state("cli"),
+            Some(LinkState::Linked { ref linked, ref version, .. })
+                if linked == &["ardia"] && version.starts_with("0.11.0-")
+        ),
+        "unexpected state: {:?}",
+        manager.programs().state("cli")
+    );
+    let listed = route.plugin_programs();
+    assert_eq!(listed.len(), 1);
+    assert!(!listed[0].can_relink(), "{:?}", listed[0]);
+    assert!(route.relink_programs("cli").is_ok());
+    assert!(matches!(
+        manager.programs().state("cli"),
+        Some(LinkState::Linked { ref version, .. }) if version.starts_with("0.11.0-")
+    ));
+    let expected_hash = parse(&super::official::tests::cli_manifest(
+        "0.11.0",
+        r#","process":true"#,
+    ))
+    .unwrap()
+    .capability_hash();
+    assert_eq!(
+        GrantBook::load(&bench.data).get("cli").unwrap().approved,
+        expected_hash
+    );
+    manager.shutdown();
+}
+
+#[test]
+fn startup_heals_verified_official_plugin_with_stale_approved_hash() {
+    let bench = bench();
+    let first = manager_at(&bench);
+    let updated = archive("0.11.0", r#","process":true"#);
+    let mut moved = entry(&updated, None);
+    moved.version = "0.11.0".into();
+    first.set_official_catalog(vec![moved.clone()]);
+    first
+        .install_official_archive("cli", &saved(&bench, &updated))
+        .unwrap();
+    let old_manifest = parse(&super::official::tests::cli_manifest("0.9.0", "")).unwrap();
+    let mut book = GrantBook::load(&bench.data);
+    book.turn_on_with_access(&old_manifest).unwrap();
+    first.shutdown();
+    drop(first);
+
+    let second = manager_at(&bench);
+    second.set_official_catalog(vec![moved]);
+    second.start();
+    assert!(second.is_running("cli"));
+    assert!(
+        matches!(
+            second.programs().state("cli"),
+            Some(LinkState::Linked { ref linked, ref version, .. })
+                if linked == &["ardia"] && version.starts_with("0.11.0-")
+        ),
+        "unexpected state: {:?}",
+        second.programs().state("cli")
+    );
+    let expected_hash = parse(&super::official::tests::cli_manifest(
+        "0.11.0",
+        r#","process":true"#,
+    ))
+    .unwrap()
+    .capability_hash();
+    assert_eq!(
+        GrantBook::load(&bench.data).get("cli").unwrap().approved,
+        expected_hash
+    );
+    second.shutdown();
+}

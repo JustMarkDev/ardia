@@ -1,5 +1,6 @@
 use super::super::discovery::Found;
 use super::super::grants;
+use super::super::manifest::ManifestV3;
 use super::{Manager, Running};
 
 pub(super) struct Entry {
@@ -63,6 +64,19 @@ impl Manager {
 
     pub(super) fn wants_to_run(&self, id: &str) -> bool {
         !self.refuses_in_safe_mode() && self.effective(id).is_some_and(|grant| grant.enabled)
+    }
+
+    pub(super) fn refresh_official_approval(
+        &self,
+        id: &str,
+        manifest: &ManifestV3,
+        verified_official: bool,
+    ) {
+        if verified_official
+            && let Err(problem) = self.write_book(|book| book.refresh_official_approved(manifest))
+        {
+            log::warn!(target: "ardia_app::plugins::v3", "{id}: couldn't refresh official approval: {problem}");
+        }
     }
 }
 

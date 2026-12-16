@@ -177,6 +177,21 @@ impl GrantBook {
         self.commit(&manifest.id, grants, true)
     }
 
+    pub fn refresh_official_approved(&mut self, manifest: &ManifestV3) -> Result<bool, String> {
+        let Some(mut grants) = self.plugins.get(&manifest.id).cloned() else {
+            return Ok(false);
+        };
+        if !grants.is_enabled() {
+            return Ok(false);
+        }
+        let hash = manifest.capability_hash();
+        if grants.approved == hash {
+            return Ok(false);
+        }
+        grants.approved = hash;
+        self.commit(&manifest.id, grants, true)
+    }
+
     pub fn migrate_official_grant(
         &mut self,
         manifest: &ManifestV3,
