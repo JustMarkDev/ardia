@@ -81,6 +81,27 @@ impl Drop for DrawWindowGuard<'_> {
     }
 }
 
+fn should_suppress_syschar(wparam: WPARAM, is_iconic: bool) -> bool {
+    let ch = wparam.0;
+    if ch == VK_SPACE.0 as usize {
+        return false;
+    }
+    if ch == VK_RETURN.0 as usize && is_iconic {
+        return false;
+    }
+    true
+}
+
+fn should_suppress_syscommand(wparam: WPARAM, lparam: LPARAM) -> bool {
+    let cmd = (wparam.0 & 0xFFF0) as u32;
+    cmd == SC_KEYMENU && lparam.0 != VK_SPACE.0 as isize
+}
+
+fn should_suppress_syskeyup_menu(wparam: WPARAM) -> bool {
+    let virtual_key = VIRTUAL_KEY(wparam.loword());
+    matches!(virtual_key, VK_MENU | VK_LMENU | VK_RMENU | VK_F10)
+}
+
 impl WindowsWindowInner {
     pub(crate) fn handle_msg(
         self: &Rc<Self>,
@@ -88,8 +109,8 @@ impl WindowsWindowInner {
         msg: u32,
         wparam: WPARAM,
         lparam: LPARAM,
-    ) -> LRESULT {
-        let handled = match msg {
+    ) -> Option<isize> {
+        match msg {
             // `DefWindowProc` answers `MA_NOACTIVATE` for a left click on `HTCAPTION`.
             // The activation is only triggered when `DefWindowProc` handles the following `WM_NCLBUTTONDOWN`.
             // The GPUI event is dispatched in between, so a click handler runs while `active_window` is still
@@ -154,6 +175,8 @@ impl WindowsWindowInner {
             WM_SYSKEYUP => self.handle_syskeyup_msg(wparam, lparam),
             WM_KEYUP => self.handle_keyup_msg(wparam, lparam),
             WM_CHAR => self.handle_char_msg(wparam),
+            WM_SYSCHAR => self.handle_syschar_msg(handle, wparam),
+            WM_SYSCOMMAND => should_suppress_syscommand(wparam, lparam).then_some(0),
             WM_IME_STARTCOMPOSITION => self.handle_ime_position(handle),
             WM_IME_COMPOSITION => self.handle_ime_composition(handle, lparam),
             WM_SETCURSOR => self.handle_set_cursor(handle, lparam),
@@ -167,11 +190,6 @@ impl WindowsWindowInner {
             | WM_GPUI_FORCE_UPDATE_WINDOW
             | WM_GPUI_GPU_DEVICE_LOST => self.handle_gpui_events(handle, msg, wparam, lparam),
             _ => None,
-        };
-        if let Some(n) = handled {
-            LRESULT(n)
-        } else {
-            unsafe { DefWindowProcW(handle, msg, wparam, lparam) }
         }
     }
 
@@ -485,15 +503,20 @@ impl WindowsWindowInner {
     }
 
     fn handle_syskeyup_msg(&self, wparam: WPARAM, lparam: LPARAM) -> Option<isize> {
-        let input = handle_key_event(wparam, lparam, &self.state, |keystroke, _| {
+        let suppress_system_menu = should_suppress_syskeyup_menu(wparam);
+
+        let Some(input) = handle_key_event(wparam, lparam, &self.state, |keystroke, _| {
             PlatformInput::KeyUp(KeyUpEvent { keystroke })
-        })?;
-        let mut func = self.state.callbacks.input.take()?;
+        }) else {
+            return suppress_system_menu.then_some(0);
+        };
+        let Some(mut func) = self.state.callbacks.input.take() else {
+            return suppress_system_menu.then_some(0);
+        };
 
         func(input);
         self.state.callbacks.input.set(Some(func));
 
-        // Always return 0 to indicate that the message was handled, so we could properly handle `ModifiersChanged` event.
         Some(0)
     }
 
@@ -569,6 +592,11 @@ impl WindowsWindowInner {
         });
 
         Some(0)
+    }
+
+    fn handle_syschar_msg(&self, handle: HWND, wparam: WPARAM) -> Option<isize> {
+        let is_iconic = unsafe { IsIconic(handle).as_bool() };
+        should_suppress_syschar(wparam, is_iconic).then_some(0)
     }
 
     fn handle_mouse_down_msg(
@@ -1361,11 +1389,15 @@ impl WindowsWindowInner {
 
                 if new_appearance != self.state.appearance.get() {
                     self.state.appearance.set(new_appearance);
-                    let mut callback = self.state.callbacks.appearance_changed.take()?;
-
-                    callback();
-                    self.state.callbacks.appearance_changed.set(Some(callback));
-                    configure_dwm_dark_mode(handle, new_appearance);
+                    configure_dwm_dark_mode(
+                        handle,
+                        new_appearance,
+                        crate::window_frame::windows_build(),
+                    );
+                    if let Some(mut callback) = self.state.callbacks.appearance_changed.take() {
+                        callback();
+                        self.state.callbacks.appearance_changed.set(Some(callback));
+                    }
                 }
             }
         }
@@ -2066,17 +2098,19 @@ fn notify_frame_changed(handle: HWND) {
 mod tests {
     use super::{
         Leave, arms_leave_tracking, key_down_keystroke, leave_exits_window, leave_outcome,
-        message_time_since_boot,
+        message_time_since_boot, should_suppress_syschar, should_suppress_syscommand,
+        should_suppress_syskeyup_menu,
     };
     use std::time::Duration;
-    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
     use windows::Win32::UI::{
         Input::KeyboardAndMouse::{
             ACTIVATE_KEYBOARD_LAYOUT_FLAGS, ActivateKeyboardLayout, GetKeyboardState, HKL,
             KLF_NOTELLSHELL, LoadKeyboardLayoutW, SetKeyboardState, VIRTUAL_KEY, VK_CONTROL,
-            VK_LCONTROL, VK_MENU, VK_PROCESSKEY, VK_RMENU, VK_SHIFT,
+            VK_F10, VK_LCONTROL, VK_LMENU, VK_MENU, VK_PROCESSKEY, VK_RETURN, VK_RMENU, VK_SHIFT,
+            VK_SPACE,
         },
-        WindowsAndMessaging::{WM_CHAR, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN},
+        WindowsAndMessaging::{SC_CLOSE, SC_KEYMENU, WM_CHAR, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN},
     };
     use windows::core::PCWSTR;
 
@@ -2218,5 +2252,32 @@ mod tests {
             Duration::from_millis((1u64 << 32) + 3)
         );
         assert_eq!(message_time_since_boot(40, 20), Duration::ZERO);
+    }
+
+    #[test]
+    fn system_keys_only_forward_native_window_commands() {
+        assert!(should_suppress_syschar(WPARAM('v' as usize), false));
+        assert!(should_suppress_syschar(WPARAM(VK_RETURN.0 as usize), false));
+        assert!(!should_suppress_syschar(WPARAM(VK_RETURN.0 as usize), true));
+        assert!(!should_suppress_syschar(WPARAM(VK_SPACE.0 as usize), false));
+
+        assert!(should_suppress_syscommand(
+            WPARAM(SC_KEYMENU as usize),
+            LPARAM(0)
+        ));
+        assert!(!should_suppress_syscommand(
+            WPARAM(SC_KEYMENU as usize),
+            LPARAM(VK_SPACE.0 as isize)
+        ));
+        assert!(!should_suppress_syscommand(
+            WPARAM(SC_CLOSE as usize),
+            LPARAM(0)
+        ));
+
+        assert!(should_suppress_syskeyup_menu(WPARAM(VK_MENU.0 as usize)));
+        assert!(should_suppress_syskeyup_menu(WPARAM(VK_LMENU.0 as usize)));
+        assert!(should_suppress_syskeyup_menu(WPARAM(VK_RMENU.0 as usize)));
+        assert!(should_suppress_syskeyup_menu(WPARAM(VK_F10.0 as usize)));
+        assert!(!should_suppress_syskeyup_menu(WPARAM('v' as usize)));
     }
 }

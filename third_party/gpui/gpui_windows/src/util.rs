@@ -127,17 +127,37 @@ pub(crate) fn load_cursor(style: CursorStyle) -> Option<HCURSOR> {
 }
 
 /// This function is used to configure the dark mode for the window built-in title bar.
-pub(crate) fn configure_dwm_dark_mode(hwnd: HWND, appearance: WindowAppearance) {
-    let dark_mode_enabled: BOOL = crate::window_frame::chrome_is_dark(appearance).into();
-    unsafe {
-        DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_USE_IMMERSIVE_DARK_MODE,
-            &dark_mode_enabled as *const _ as _,
-            std::mem::size_of::<BOOL>() as u32,
-        )
-        .log_err();
-    }
+pub(crate) fn configure_dwm_dark_mode(
+    hwnd: HWND,
+    appearance: WindowAppearance,
+    windows_build_number: u32,
+) {
+    apply_dark_mode(
+        windows_build_number,
+        crate::window_frame::chrome_is_dark(appearance),
+        |attribute, enabled| unsafe {
+            DwmSetWindowAttribute(
+                hwnd,
+                attribute,
+                (&raw const enabled).cast(),
+                std::mem::size_of_val(&enabled) as u32,
+            )
+            .log_err();
+        },
+    );
+}
+
+fn apply_dark_mode(
+    windows_build_number: u32,
+    dark: bool,
+    set_attribute: impl FnOnce(DWMWINDOWATTRIBUTE, BOOL),
+) {
+    let attribute = match windows_build_number {
+        18985.. => DWMWA_USE_IMMERSIVE_DARK_MODE,
+        17763..18985 => DWMWINDOWATTRIBUTE(19),
+        _ => return,
+    };
+    set_attribute(attribute, dark.into());
 }
 
 #[inline]
@@ -165,4 +185,41 @@ pub(crate) fn system_appearance() -> Result<WindowAppearance> {
 #[inline(always)]
 fn is_color_light(color: &Color) -> bool {
     ((5 * color.G as u32) + (2 * color.R as u32) + color.B as u32) > (8 * 128)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::apply_dark_mode;
+    use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWINDOWATTRIBUTE};
+
+    #[test]
+    fn dark_mode_selects_attribute_for_windows_build() {
+        let mut called = false;
+        apply_dark_mode(17762, true, |_, _| called = true);
+        assert!(!called);
+
+        let mut seen = None;
+        apply_dark_mode(17763, true, |attr, enabled| {
+            seen = Some((attr, enabled.as_bool()));
+        });
+        assert_eq!(seen, Some((DWMWINDOWATTRIBUTE(19), true)));
+
+        let mut seen = None;
+        apply_dark_mode(18984, false, |attr, enabled| {
+            seen = Some((attr, enabled.as_bool()));
+        });
+        assert_eq!(seen, Some((DWMWINDOWATTRIBUTE(19), false)));
+
+        let mut seen = None;
+        apply_dark_mode(18985, true, |attr, enabled| {
+            seen = Some((attr, enabled.as_bool()));
+        });
+        assert_eq!(seen, Some((DWMWA_USE_IMMERSIVE_DARK_MODE, true)));
+
+        let mut seen = None;
+        apply_dark_mode(22621, false, |attr, enabled| {
+            seen = Some((attr, enabled.as_bool()));
+        });
+        assert_eq!(seen, Some((DWMWA_USE_IMMERSIVE_DARK_MODE, false)));
+    }
 }
