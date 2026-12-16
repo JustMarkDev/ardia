@@ -8,7 +8,16 @@ repo="uBlockOrigin/uBOL-home"
 current="$(sed -n 's/^UBOL_VERSION="\(.*\)"$/\1/p' "$pin")"
 [ -n "$current" ] || { echo "error: no UBOL_VERSION in $pin" >&2; exit 1; }
 
-release="$(curl -fsSL --proto '=https' --retry 3 -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$repo/releases/latest")"
+github_token="${GH_TOKEN:-${GITHUB_TOKEN:-}}"
+if [ -z "$github_token" ] && command -v gh >/dev/null 2>&1; then
+  github_token="$(gh auth token 2>/dev/null || true)"
+fi
+github_token="${github_token%%$'\n'*}"
+if [ -n "$github_token" ]; then
+  release="$(curl -fsSL --proto '=https' --retry 3 -H "Accept: application/vnd.github+json" -K - "https://api.github.com/repos/$repo/releases/latest" <<< "header = \"Authorization: Bearer $github_token\"")"
+else
+  release="$(curl -fsSL --proto '=https' --retry 3 -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$repo/releases/latest")"
+fi
 read -r latest url digest chromium_url chromium_digest < <(python3 -I -c '
 import json, sys
 r = json.load(sys.stdin)
