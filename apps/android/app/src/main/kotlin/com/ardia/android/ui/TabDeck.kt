@@ -135,7 +135,6 @@ data class DeckGeometry(
 
     companion object {
         private const val CARD_WIDTH = 306f / 440f
-        private const val FOCUS_LEADING = 66f / 440f
         private const val STEP = 218f / 440f
 
         private fun reach(peek: Float, spacing: Float): Float {
@@ -145,12 +144,14 @@ data class DeckGeometry(
             return value
         }
 
-        fun of(width: Float, height: Float, bandTop: Float, bandBottom: Float, screenAspect: Float): DeckGeometry {
-            val band = max(bandBottom - bandTop, 120f)
-            val cardWidth = min(width * CARD_WIDTH, band / screenAspect)
-            val focusLeading = width * FOCUS_LEADING
+        fun of(width: Float, height: Float, bandTop: Float, bandBottom: Float, statusHeight: Float, density: Float): DeckGeometry {
+            val viewportAspect = (height - statusHeight).coerceAtLeast(1f) / width.coerceAtLeast(1f)
+            val inset = min(24f * density, (bandBottom - bandTop).coerceAtLeast(0f) * 0.08f)
+            val band = max(bandBottom - bandTop - 2f * inset, 120f)
+            val cardWidth = min(width * CARD_WIDTH, band / viewportAspect)
+            val focusLeading = (width - cardWidth) / 2f
             val spacing = min(cardWidth, width * STEP)
-            val cardHeight = cardWidth * screenAspect
+            val cardHeight = cardWidth * viewportAspect
             return DeckGeometry(
                 width = width,
                 cardWidth = cardWidth,
@@ -158,7 +159,7 @@ data class DeckGeometry(
                 focusLeading = focusLeading,
                 spacing = spacing,
                 leftReach = reach(min(70f, focusLeading - 6f), spacing),
-                cardTop = bandTop + band / 2f - cardHeight / 2f,
+                cardTop = bandTop + inset + band / 2f - cardHeight / 2f,
             )
         }
     }
@@ -244,7 +245,7 @@ fun TabDeck(browser: Browser) {
             val height = with(density) { maxHeight.toPx() }
             val bandTop = with(density) { (status + Bar.topAppBar + 8.dp + 20.dp).toPx() }
             val bandBottom = height - with(density) { (navigation + Bar.inset + Bar.height + 16.dp).toPx() }
-            val geometry = remember(width, height, bandTop, bandBottom) { DeckGeometry.of(width, height, bandTop, bandBottom, height / width) }
+            val geometry = DeckGeometry.of(width, height, bandTop, bandBottom, with(density) { status.toPx() }, density.density)
             if (tabs.isEmpty()) {
                 DeckEmpty(
                     searching = query.isNotBlank(),

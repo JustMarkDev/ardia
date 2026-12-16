@@ -94,6 +94,10 @@ internal typealias SettingsBadgeTints = BadgePalette
 @Immutable
 private data class SegmentPosition(val index: Int, val count: Int)
 
+internal enum class SettingsPaneSide { Single, List, Detail }
+
+internal val LocalSettingsPaneSide = compositionLocalOf { SettingsPaneSide.Single }
+
 private val LocalSegmentPosition = compositionLocalOf { SegmentPosition(0, 1) }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -201,7 +205,11 @@ internal fun SettingsGroup(header: String? = null, footer: String? = null, conte
     val scheme = MaterialTheme.colorScheme
     val items = SettingsGroupScope().apply(content).items
     if (items.isEmpty()) return
-    Column(Modifier.fillMaxWidth().padding(top = 16.dp, start = 16.dp, end = 16.dp)) {
+    val side = LocalSettingsPaneSide.current
+    val margin = 16.dp
+    val start = if (side == SettingsPaneSide.Detail) margin / 2 else margin
+    val end = if (side == SettingsPaneSide.List) margin / 2 else margin
+    Column(Modifier.fillMaxWidth().padding(top = margin, start = start, end = end)) {
         if (header != null) {
             Text(
                 header,
@@ -335,6 +343,7 @@ internal fun SettingsNavRow(
     opensOutside: Boolean = false,
     enabled: Boolean = true,
     dot: Boolean = false,
+    isSelected: Boolean = false,
     onClick: (() -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -348,6 +357,7 @@ internal fun SettingsNavRow(
         title = title,
         onClick = onClick,
         supporting = supporting,
+        selected = isSelected,
         enabled = enabled,
         supportingColor = supportingColor,
         leading = leading,
