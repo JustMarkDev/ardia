@@ -18,6 +18,9 @@ use ardia_state::persistence::documents;
 use crate::bookmark_merge::{ImportedFolder, ImportedFolders, import_into_tree};
 use crate::coordinator::AppCoordinator;
 
+mod browsers;
+pub use browsers::{BROWSERS, windows_data_path, windows_roaming_path};
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ImportSource {
     ChromiumProfile { label: String, path: PathBuf },
@@ -230,297 +233,6 @@ pub fn user_data_of_profile<'a>(path: &'a Path, id: &str) -> Option<&'a Path> {
     (depth == 0 || path.ends_with(id))
         .then(|| path.ancestors().nth(depth))
         .flatten()
-}
-
-const fn chromium(
-    id: &'static str,
-    name: &'static str,
-    bundle_ids: &'static [&'static str],
-    data_path: &'static str,
-    keychain: (&'static str, &'static str),
-) -> BrowserDefinition {
-    BrowserDefinition {
-        id,
-        name,
-        family: Family::Chromium,
-        bundle_ids,
-        data_path: Some(data_path),
-        linux_path: None,
-        keychain: Some(keychain),
-        root_is_profile: false,
-        sidebar: ImportSidebar::None,
-    }
-}
-
-const fn linux(mut definition: BrowserDefinition, path: &'static str) -> BrowserDefinition {
-    definition.linux_path = Some(path);
-    definition
-}
-
-const fn root_profile(mut definition: BrowserDefinition) -> BrowserDefinition {
-    definition.root_is_profile = true;
-    definition
-}
-
-pub const BROWSERS: [BrowserDefinition; 28] = [
-    linux(
-        chromium(
-            "chrome",
-            "Google Chrome",
-            &["com.google.Chrome"],
-            "Google/Chrome",
-            ("Chrome Safe Storage", "Chrome"),
-        ),
-        ".config/google-chrome",
-    ),
-    BrowserDefinition {
-        id: "arc",
-        name: "Arc",
-        family: Family::Arc,
-        bundle_ids: &["company.thebrowser.Browser"],
-        data_path: Some("Arc/User Data"),
-        linux_path: Some(".config/arc"),
-        keychain: Some(("Arc Safe Storage", "Arc")),
-        root_is_profile: false,
-        sidebar: ImportSidebar::Arc,
-    },
-    linux(
-        chromium(
-            "dia",
-            "Dia",
-            &["company.thebrowser.dia"],
-            "Dia/User Data",
-            ("Dia Safe Storage", "Dia"),
-        ),
-        ".config/dia",
-    ),
-    BrowserDefinition {
-        id: "safari",
-        name: "Safari",
-        family: Family::Safari,
-        bundle_ids: &["com.apple.Safari"],
-        data_path: None,
-        linux_path: None,
-        keychain: None,
-        root_is_profile: false,
-        sidebar: ImportSidebar::None,
-    },
-    BrowserDefinition {
-        id: "firefox",
-        name: "Firefox",
-        family: Family::Firefox,
-        bundle_ids: &["org.mozilla.firefox"],
-        data_path: Some("Firefox"),
-        linux_path: Some(".mozilla/firefox"),
-        keychain: None,
-        root_is_profile: false,
-        sidebar: ImportSidebar::None,
-    },
-    BrowserDefinition {
-        id: "zen",
-        name: "Zen",
-        family: Family::Firefox,
-        bundle_ids: &["app.zen-browser.zen"],
-        data_path: Some("zen"),
-        linux_path: Some(".zen"),
-        keychain: None,
-        root_is_profile: false,
-        sidebar: ImportSidebar::Zen,
-    },
-    linux(
-        chromium(
-            "edge",
-            "Microsoft Edge",
-            &["com.microsoft.edgemac"],
-            "Microsoft Edge",
-            ("Microsoft Edge Safe Storage", "Microsoft Edge"),
-        ),
-        ".config/microsoft-edge",
-    ),
-    chromium(
-        "edgeBeta",
-        "Microsoft Edge Beta",
-        &["com.microsoft.edgemac.Beta"],
-        "Microsoft Edge Beta",
-        ("Microsoft Edge Safe Storage", "Microsoft Edge"),
-    ),
-    chromium(
-        "edgeDev",
-        "Microsoft Edge Dev",
-        &["com.microsoft.edgemac.Dev"],
-        "Microsoft Edge Dev",
-        ("Microsoft Edge Safe Storage", "Microsoft Edge"),
-    ),
-    chromium(
-        "edgeCanary",
-        "Microsoft Edge Canary",
-        &["com.microsoft.edgemac.Canary"],
-        "Microsoft Edge Canary",
-        ("Microsoft Edge Safe Storage", "Microsoft Edge"),
-    ),
-    linux(
-        chromium(
-            "brave",
-            "Brave",
-            &["com.brave.Browser"],
-            "BraveSoftware/Brave-Browser",
-            ("Brave Safe Storage", "Brave"),
-        ),
-        ".config/BraveSoftware/Brave-Browser",
-    ),
-    chromium(
-        "braveBeta",
-        "Brave Beta",
-        &["com.brave.Browser.beta"],
-        "BraveSoftware/Brave-Browser-Beta",
-        ("Brave Safe Storage", "Brave"),
-    ),
-    chromium(
-        "braveNightly",
-        "Brave Nightly",
-        &["com.brave.Browser.nightly"],
-        "BraveSoftware/Brave-Browser-Nightly",
-        ("Brave Safe Storage", "Brave"),
-    ),
-    chromium(
-        "braveDev",
-        "Brave Dev",
-        &["com.brave.Browser.dev"],
-        "BraveSoftware/Brave-Browser-Dev",
-        ("Brave Safe Storage", "Brave"),
-    ),
-    chromium(
-        "braveOrigin",
-        "Brave Origin",
-        &["com.brave.Browser.origin"],
-        "BraveSoftware/Brave-Origin",
-        ("Brave Safe Storage", "Brave"),
-    ),
-    chromium(
-        "braveOriginBeta",
-        "Brave Origin Beta",
-        &["com.brave.Browser.origin.beta"],
-        "BraveSoftware/Brave-Origin-Beta",
-        ("Brave Safe Storage", "Brave"),
-    ),
-    chromium(
-        "braveOriginNightly",
-        "Brave Origin Nightly",
-        &["com.brave.Browser.origin.nightly"],
-        "BraveSoftware/Brave-Origin-Nightly",
-        ("Brave Safe Storage", "Brave"),
-    ),
-    chromium(
-        "helium",
-        "Helium",
-        &["net.imput.helium"],
-        "net.imput.helium",
-        ("Helium Storage Key", "Helium"),
-    ),
-    chromium(
-        "aside",
-        "Aside",
-        &["at.studio.AsideBrowser"],
-        "Aside",
-        ("Aside Safe Storage", "Aside"),
-    ),
-    root_profile(chromium(
-        "opera",
-        "Opera",
-        &["com.operasoftware.Opera"],
-        "com.operasoftware.Opera",
-        ("Opera Safe Storage", "Opera"),
-    )),
-    root_profile(chromium(
-        "operaGX",
-        "Opera GX",
-        &["com.operasoftware.OperaGX"],
-        "com.operasoftware.OperaGX",
-        ("Opera Safe Storage", "Opera"),
-    )),
-    linux(
-        chromium(
-            "vivaldi",
-            "Vivaldi",
-            &["com.vivaldi.Vivaldi"],
-            "Vivaldi",
-            ("Vivaldi Safe Storage", "Vivaldi"),
-        ),
-        ".config/vivaldi",
-    ),
-    chromium(
-        "vivaldiSnapshot",
-        "Vivaldi Snapshot",
-        &["com.vivaldi.Vivaldi.snapshot"],
-        "Vivaldi Snapshot",
-        ("Vivaldi Safe Storage", "Vivaldi"),
-    ),
-    chromium(
-        "island",
-        "Island",
-        &["io.island.Island", "com.island.Island"],
-        "Island",
-        ("Island Safe Storage", "Island"),
-    ),
-    chromium(
-        "chromeBeta",
-        "Google Chrome Beta",
-        &["com.google.Chrome.beta"],
-        "Google/Chrome Beta",
-        ("Chrome Safe Storage", "Chrome"),
-    ),
-    chromium(
-        "chromeDev",
-        "Google Chrome Dev",
-        &["com.google.Chrome.dev"],
-        "Google/Chrome Dev",
-        ("Chrome Safe Storage", "Chrome"),
-    ),
-    chromium(
-        "chromeCanary",
-        "Google Chrome Canary",
-        &["com.google.Chrome.canary"],
-        "Google/Chrome Canary",
-        ("Chrome Safe Storage", "Chrome"),
-    ),
-    linux(
-        chromium(
-            "chromium",
-            "Chromium",
-            &["org.chromium.Chromium"],
-            "Chromium",
-            ("Chromium Safe Storage", "Chromium"),
-        ),
-        ".config/chromium",
-    ),
-];
-
-pub fn windows_data_path(id: &str) -> Option<&'static str> {
-    Some(match id {
-        "chrome" => "Google/Chrome/User Data",
-        "chromeBeta" => "Google/Chrome Beta/User Data",
-        "chromeDev" => "Google/Chrome Dev/User Data",
-        "chromeCanary" => "Google/Chrome SxS/User Data",
-        "chromium" => "Chromium/User Data",
-        "dia" => "Dia/User Data",
-        "edge" => "Microsoft/Edge/User Data",
-        "edgeBeta" => "Microsoft/Edge Beta/User Data",
-        "edgeDev" => "Microsoft/Edge Dev/User Data",
-        "edgeCanary" => "Microsoft/Edge SxS/User Data",
-        "brave" => "BraveSoftware/Brave-Browser/User Data",
-        "braveBeta" => "BraveSoftware/Brave-Browser-Beta/User Data",
-        "braveNightly" => "BraveSoftware/Brave-Browser-Nightly/User Data",
-        "vivaldi" => "Vivaldi/User Data",
-        _ => return None,
-    })
-}
-
-pub fn windows_roaming_path(id: &str) -> Option<&'static str> {
-    Some(match id {
-        "firefox" => "Mozilla/Firefox",
-        "zen" => "zen",
-        _ => return None,
-    })
 }
 
 fn configured_app_data(name: &str) -> Option<PathBuf> {
@@ -1966,6 +1678,52 @@ mod tests {
                 .iter()
                 .any(|p| p.kinds.iter().any(|k| k == "bookmarks"))
         );
+    }
+
+    #[test]
+    fn linux_discovery_finds_helium_and_every_channel_in_its_config_folder() {
+        use ardia_ui::onboarding::source::source_tiles_on;
+        let home = tempfile::tempdir().unwrap();
+        let folders = [
+            ("helium", "net.imput.helium"),
+            ("chromeBeta", "google-chrome-beta"),
+            ("chromeDev", "google-chrome-unstable"),
+            ("chromeCanary", "google-chrome-canary"),
+            ("edgeBeta", "microsoft-edge-beta"),
+            ("edgeDev", "microsoft-edge-dev"),
+            ("braveBeta", "BraveSoftware/Brave-Browser-Beta"),
+            ("braveNightly", "BraveSoftware/Brave-Browser-Nightly"),
+            ("vivaldiSnapshot", "vivaldi-snapshot"),
+        ];
+        for (_, folder) in folders {
+            let profile = home.path().join(".config").join(folder).join("Default");
+            std::fs::create_dir_all(&profile).unwrap();
+            std::fs::write(profile.join("Bookmarks"), "{}").unwrap();
+        }
+        let found = detect_browsers_at(&Places::on(Platform::Linux, home.path()), &|_| false);
+        let ids: Vec<String> = found.iter().map(|b| b.id.clone()).collect();
+        for (id, folder) in folders {
+            let browser = found
+                .iter()
+                .find(|b| b.id == id)
+                .unwrap_or_else(|| panic!("{id} in {ids:?}"));
+            let root = home.path().join(".config").join(folder);
+            assert!(
+                browser
+                    .profiles
+                    .iter()
+                    .any(|p| Path::new(&p.path).starts_with(&root)),
+                "{id} reads {}",
+                root.display()
+            );
+        }
+        let tiles = source_tiles_on(false, |_| false, &["helium".to_owned()]);
+        let helium = tiles
+            .iter()
+            .find(|t| t.found)
+            .expect("Helium found on Linux is offered in onboarding");
+        assert_eq!(helium.import_id.unwrap_or(helium.source.key()), "helium");
+        assert_eq!(helium.name, "Helium");
     }
 
     const WINDOWS_DIA_STORE_FOLDER: &str =

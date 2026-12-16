@@ -353,7 +353,7 @@ pub mod chromium {
             ("edge", "microsoft-edge", "Microsoft Edge"),
             ("vivaldi", "vivaldi", "Vivaldi"),
             ("opera", "opera", "Opera"),
-            ("helium", "helium", "Helium"),
+            ("helium", "chromium", "Chromium"),
         ];
         ENTRIES
             .iter()
@@ -857,6 +857,10 @@ mod tests {
         assert_eq!(
             chromium::safe_storage("edgeDev").unwrap().application,
             "microsoft-edge"
+        );
+        assert_eq!(
+            chromium::safe_storage("helium"),
+            chromium::safe_storage("chromium")
         );
         assert!(chromium::safe_storage("safari").is_none());
     }
