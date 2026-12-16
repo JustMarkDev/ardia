@@ -188,6 +188,123 @@ mod tests {
     use super::*;
     use crate::app_icon_choice::preview;
 
+    const NATIVE_BUNDLE_ICON_1024: &[u8] = include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/resources/AppIcon.appiconset/icon_512x512_2x.png"
+    ));
+
+    const SILHOUETTE_ALPHA: u8 = 128;
+
+    const TANGENT_ROWS: u32 = 4;
+
+    const CORNER_CURVE_TOLERANCE_PX: f64 = 2.5;
+
+    struct Silhouette {
+        left: u32,
+        top: u32,
+        right: u32,
+        bottom: u32,
+        diagonal_inset: [u32; 4],
+        corner_rows: Vec<f64>,
+    }
+
+    fn decode_png(bytes: &[u8]) -> image::RgbaImage {
+        image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
+            .expect("png decodes")
+            .to_rgba8()
+    }
+
+    fn silhouette(image: &image::RgbaImage) -> Silhouette {
+        let solid = |x: u32, y: u32| image.get_pixel(x, y)[3] >= SILHOUETTE_ALPHA;
+        let (width, height) = image.dimensions();
+        let rows: Vec<u32> = (0..height)
+            .filter(|&y| (0..width).any(|x| solid(x, y)))
+            .collect();
+        let cols: Vec<u32> = (0..width)
+            .filter(|&x| (0..height).any(|y| solid(x, y)))
+            .collect();
+        let (left, right) = (cols[0], *cols.last().unwrap());
+        let (top, bottom) = (rows[0], *rows.last().unwrap());
+        let diagonal = |dx: i64, dy: i64| -> u32 {
+            let start_x = if dx > 0 { left } else { right } as i64;
+            let start_y = if dy > 0 { top } else { bottom } as i64;
+            (0..)
+                .find(|&step: &i64| {
+                    solid((start_x + dx * step) as u32, (start_y + dy * step) as u32)
+                })
+                .unwrap() as u32
+        };
+        let side = right - left + 1;
+        let corner_rows = (top + TANGENT_ROWS..top + side * 2 / 5)
+            .map(|y| {
+                let alpha = |x: u32| f64::from(image.get_pixel(x, y)[3]);
+                let edge = (left..left + side / 2)
+                    .find(|&x| solid(x, y))
+                    .unwrap_or(left + side / 2);
+                let (before, after) = (alpha(edge.saturating_sub(1)), alpha(edge));
+                let crossing = (f64::from(SILHOUETTE_ALPHA) - before) / (after - before).max(1.0);
+                f64::from(edge) - 1.0 - f64::from(left) + crossing
+            })
+            .collect();
+        Silhouette {
+            left,
+            top,
+            right: width - 1 - right,
+            bottom: height - 1 - bottom,
+            diagonal_inset: [
+                diagonal(1, 1),
+                diagonal(-1, 1),
+                diagonal(-1, -1),
+                diagonal(1, -1),
+            ],
+            corner_rows,
+        }
+    }
+
+    #[test]
+    fn themed_dock_icon_matches_native_bundle_icon_silhouette() {
+        let native = silhouette(&decode_png(NATIVE_BUNDLE_ICON_1024));
+        assert_eq!(
+            (native.left, native.top, native.right, native.bottom),
+            (100, 100, 100, 100)
+        );
+        for (color, dark) in [
+            (ardia_theme::ProfileColor::Green.spec().swatch, false),
+            (ardia_theme::ProfileColor::Plum.spec().swatch, true),
+            (ardia_theme::ProfileColor::Blue.spec().swatch, false),
+        ] {
+            let png = ardia_ui::winter_icon::rasterize_themed_mac_icon_png(color, dark, 1024)
+                .expect("themed dock icon renders");
+            let themed = silhouette(&decode_png(&png));
+            assert_eq!(
+                (themed.left, themed.top, themed.right, themed.bottom),
+                (native.left, native.top, native.right, native.bottom),
+                "themed icon inset must match the native bundle icon grid"
+            );
+            for (corner, (themed_inset, native_inset)) in themed
+                .diagonal_inset
+                .iter()
+                .zip(native.diagonal_inset.iter())
+                .enumerate()
+            {
+                assert!(
+                    themed_inset.abs_diff(*native_inset) <= 1,
+                    "corner {corner} 45° inset {themed_inset}px differs from native {native_inset}px"
+                );
+            }
+            let worst = themed
+                .corner_rows
+                .iter()
+                .zip(native.corner_rows.iter())
+                .map(|(themed_edge, native_edge)| (themed_edge - native_edge).abs())
+                .fold(0.0_f64, f64::max);
+            assert!(
+                worst <= CORNER_CURVE_TOLERANCE_PX,
+                "themed corner curve strays {worst:.2}px from the native bundle icon"
+            );
+        }
+    }
+
     #[test]
     fn theme_override_activates_only_for_regular_default_icon_and_updates_preview() {
         static TEST_LOCK: Mutex<()> = Mutex::new(());
