@@ -2,17 +2,13 @@ use std::collections::{BTreeMap, HashSet};
 
 use serde_json::{Value, json};
 
-use super::source_maps::utf16_slice;
+use super::source_maps::text;
 
 pub const MAX_ISSUES: usize = 200;
 const MAX_TEXT: usize = 2048;
 
 fn field<'a>(value: Option<&'a Value>, key: &str) -> Option<&'a Value> {
     value.and_then(Value::as_object).and_then(|f| f.get(key))
-}
-
-fn text(value: Option<&Value>, max: usize) -> Option<String> {
-    value.and_then(Value::as_str).map(|s| utf16_slice(s, max))
 }
 
 fn num(value: Option<&Value>) -> Option<Value> {

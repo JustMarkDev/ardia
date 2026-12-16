@@ -6,11 +6,11 @@ use ardia_state::live::{
 use serde_json::{Map, Value, json};
 
 use super::kit::{
-    ANY_WINDOW, PAGE_BYTE_BUDGET, bad, didnt, expect, failed, now, page, profile_arg, refused,
-    shown, window_or_focused,
+    ANY_WINDOW, PAGE_BYTE_BUDGET, bad, didnt, expect, failed, no_window, now, or_done, page,
+    profile_arg, refused, shown, window_or_focused,
 };
 use super::schema;
-use super::table::{Done, Run, SocketMethod};
+use super::table::{Done, SocketMethod, method};
 use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;
 use crate::live::LiveHub;
@@ -43,12 +43,7 @@ fn folder_of(l: &LiveState, value: Option<&Value>) -> Result<LiveFolder, Control
         .and_then(|id| l.folders.get(id))
         .filter(|f| !ardia_state::ProfileId::new(f.profile_id.as_str()).is_incognito())
         .cloned()
-        .ok_or_else(|| {
-            ControlError::new(
-                "no_window",
-                format!("There's no live folder {}.", shown(value)),
-            )
-        })
+        .ok_or_else(|| no_window(format!("There's no live folder {}.", shown(value))))
 }
 
 fn state_name(state: FolderState) -> &'static str {
@@ -360,14 +355,8 @@ fn remove(_: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> 
 }
 
 fn refresh(c: &AppCoordinator, connection: u64, p: Value, done: Done) {
-    let hub = match hub() {
-        Ok(hub) => hub,
-        Err(e) => return done(Err(e)),
-    };
-    let f = match folder_of(&hub.snapshot(), p.get("folder")) {
-        Ok(f) => f,
-        Err(e) => return done(Err(e)),
-    };
+    let hub = or_done!(hub(), done);
+    let f = or_done!(folder_of(&hub.snapshot(), p.get("folder")), done);
     hub.command(LiveCommand::Refresh {
         folder: f.id.clone(),
         manual: true,
@@ -431,10 +420,10 @@ fn hide(_: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
         } else {
             "aren't"
         };
-        return Err(ControlError::new(
-            "no_window",
-            format!("{} {verb} shown in that folder.", missing.join(", ")),
-        ));
+        return Err(no_window(format!(
+            "{} {verb} shown in that folder.",
+            missing.join(", ")
+        )));
     }
     hub.command(LiveCommand::HideItems {
         folder: f.id.clone(),
@@ -508,10 +497,10 @@ fn open(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
             .get(&f.id)
             .is_some_and(|d| d.iter().any(|d| d.item.id == item_id))
     {
-        return Err(ControlError::new(
-            "no_window",
-            format!("There's no item {} in that folder.", shown(p.get("item"))),
-        ));
+        return Err(no_window(format!(
+            "There's no item {} in that folder.",
+            shown(p.get("item"))
+        )));
     }
     let s = now(c);
     let w = window_or_focused(&s, p.get("window"), ANY_WINDOW)?;
@@ -553,182 +542,98 @@ fn folder_params() -> Value {
 }
 
 pub const METHODS: &[SocketMethod] = &[
-    SocketMethod {
-        name: "live.list",
-        mutates: false,
-        description: "Live folders (pull requests, documents) with their status and counts, and the connected accounts",
-        params: || {
-            schema::obj(
-                json!({
-                    "profile": schema::text("Only this profile's folders; every profile's when left out")
-                }),
-                &[],
-            )
-        },
-        result: "{folders: [{id, profile, kind, name, sources, filters, status, items, unread, hidden, …}], accounts}",
-        run: Run::Now(list),
-        wait: None,
+    method! {
+        "live.list", false, Now(list), "{folders: [{id, profile, kind, name, sources, filters, status, items, unread, hidden, …}], accounts}",
+        "Live folders (pull requests, documents) with their status and counts, and the connected accounts",
+        schema::obj(json!({
+            "profile": schema::text("Only this profile's folders; every profile's when left out")
+        }), &[])
     },
-    SocketMethod {
-        name: "live.items",
-        mutates: false,
-        description: "A live folder's items, a page at a time: listed, then hidden, then recently completed, each with whether it's unread",
-        params: || {
-            schema::obj(
-                json!({
-                    "folder": schema::id("A live folder id from live.list"),
-                    "limit": schema::page_limit(),
-                    "offset": schema::page_offset()
-                }),
-                &["folder"],
-            )
-        },
-        result: "{items: [{item, shown, unread, completed}], total, nextOffset}",
-        run: Run::Now(items),
-        wait: None,
+    method! {
+        "live.items", false, Now(items), "{items: [{item, shown, unread, completed}], total, nextOffset}",
+        "A live folder's items, a page at a time: listed, then hidden, then recently completed, each with whether it's unread",
+        schema::obj(json!({
+            "folder": schema::id("A live folder id from live.list"),
+            "limit": schema::page_limit(),
+            "offset": schema::page_offset()
+        }), &["folder"])
     },
-    SocketMethod {
-        name: "live.create",
-        mutates: true,
-        description: "Make a live folder in a profile's sidebar; it fetches at once",
-        params: || {
-            schema::obj(
-                json!({
-                    "profile": schema::profile(),
-                    "kind": schema::one_of(&["pullRequests", "documents"], "pullRequests or documents"),
-                    "sources": sources_schema("Connected sources; all connected ones of its kind when left out, refused when none is"),
-                    "name": schema::text("Its name")
-                }),
-                &["kind"],
-            )
-        },
-        result: "{id, profile, kind, name, sources, filters, status, items, unread, hidden, …}",
-        run: Run::Now(create),
-        wait: None,
+    method! {
+        "live.create", true, Now(create), "{id, profile, kind, name, sources, filters, status, items, unread, hidden, …}",
+        "Make a live folder in a profile's sidebar; it fetches at once",
+        schema::obj(json!({
+            "profile": schema::profile(),
+            "kind": schema::one_of(&["pullRequests", "documents"], "pullRequests or documents"),
+            "sources": sources_schema("Connected sources; all connected ones of its kind when left out, refused when none is"),
+            "name": schema::text("Its name")
+        }), &["kind"])
     },
-    SocketMethod {
-        name: "live.update",
-        mutates: true,
-        description: "Rename a live folder or change its icon, colour, sources, filters and options",
-        params: || {
-            schema::obj(
-                json!({
-                    "folder": schema::id("A live folder id from live.list"),
-                    "name": schema::text("Its name"),
-                    "icon": {"type": ["string", "null"], "description": "An SF Symbol name or emoji; null for the default"},
-                    "color": {"type": ["string", "null"], "enum": ["none", "grey", "blue", "red", "yellow", "green", "pink", "purple", "cyan", "orange", null], "description": "Its colour; null for the default"},
-                    "collapsed": schema::bool("Folded in the sidebar"),
-                    "sources": sources_schema("Connected sources of its kind"),
-                    "filters": schema::obj(json!({
-                        "authored": schema::bool("Pull requests you opened"),
-                        "reviewRequests": schema::bool("Reviews asked of you")
-                    }), &[]),
-                    "groupStacks": schema::bool("Group stacked pull requests"),
-                    "showCompleted": schema::bool("Show merged, closed and reviewed items for a while")
-                }),
-                &["folder"],
-            )
-        },
-        result: "{id, profile, kind, name, sources, filters, status, items, unread, hidden, …}",
-        run: Run::Now(update),
-        wait: None,
+    method! {
+        "live.update", true, Now(update), "{id, profile, kind, name, sources, filters, status, items, unread, hidden, …}",
+        "Rename a live folder or change its icon, colour, sources, filters and options",
+        schema::obj(json!({
+            "folder": schema::id("A live folder id from live.list"),
+            "name": schema::text("Its name"),
+            "icon": {"type": ["string", "null"], "description": "An SF Symbol name or emoji; null for the default"},
+            "color": {"type": ["string", "null"], "enum": ["none", "grey", "blue", "red", "yellow", "green", "pink", "purple", "cyan", "orange", null], "description": "Its colour; null for the default"},
+            "collapsed": schema::bool("Folded in the sidebar"),
+            "sources": sources_schema("Connected sources of its kind"),
+            "filters": schema::obj(json!({
+                "authored": schema::bool("Pull requests you opened"),
+                "reviewRequests": schema::bool("Reviews asked of you")
+            }), &[]),
+            "groupStacks": schema::bool("Group stacked pull requests"),
+            "showCompleted": schema::bool("Show merged, closed and reviewed items for a while")
+        }), &["folder"])
     },
-    SocketMethod {
-        name: "live.remove",
-        mutates: true,
-        description: "Delete a live folder and close the tabs opened from it",
-        params: folder_params,
-        result: "{ok}",
-        run: Run::Now(remove),
-        wait: None,
+    method! {
+        "live.remove", true, Now(remove), "{ok}",
+        "Delete a live folder and close the tabs opened from it",
+        folder_params()
     },
-    SocketMethod {
-        name: "live.refresh",
-        mutates: true,
-        description: "Fetch a live folder now, bringing back the items hidden in it",
-        params: folder_params,
-        result: "{id, profile, kind, name, sources, filters, status, items, unread, hidden, …}",
-        run: Run::Later(refresh),
-        wait: None,
+    method! {
+        "live.refresh", true, Later(refresh), "{id, profile, kind, name, sources, filters, status, items, unread, hidden, …}",
+        "Fetch a live folder now, bringing back the items hidden in it",
+        folder_params()
     },
-    SocketMethod {
-        name: "live.hide",
-        mutates: true,
-        description: "Hide items from a live folder until it's refreshed by hand",
-        params: || {
-            schema::obj(
-                json!({
-                    "folder": schema::id("A live folder id from live.list"),
-                    "items": schema::ids("Item ids from live.items", 200)
-                }),
-                &["folder", "items"],
-            )
-        },
-        result: "{id, profile, kind, name, sources, filters, status, items, unread, hidden, …}",
-        run: Run::Now(hide),
-        wait: None,
+    method! {
+        "live.hide", true, Now(hide), "{id, profile, kind, name, sources, filters, status, items, unread, hidden, …}",
+        "Hide items from a live folder until it's refreshed by hand",
+        schema::obj(json!({
+            "folder": schema::id("A live folder id from live.list"),
+            "items": schema::ids("Item ids from live.items", 200)
+        }), &["folder", "items"])
     },
-    SocketMethod {
-        name: "live.unhide",
-        mutates: true,
-        description: "Show a live folder's hidden items again",
-        params: folder_params,
-        result: "{id, profile, kind, name, sources, filters, status, items, unread, hidden, …}",
-        run: Run::Now(unhide),
-        wait: None,
+    method! {
+        "live.unhide", true, Now(unhide), "{id, profile, kind, name, sources, filters, status, items, unread, hidden, …}",
+        "Show a live folder's hidden items again",
+        folder_params()
     },
-    SocketMethod {
-        name: "live.markRead",
-        mutates: true,
-        description: "Mark a live folder's items read; all of them when items is left out",
-        params: || {
-            schema::obj(
-                json!({
-                    "folder": schema::id("A live folder id from live.list"),
-                    "items": schema::ids("Item ids from live.items", 200)
-                }),
-                &["folder"],
-            )
-        },
-        result: "{id, profile, kind, name, sources, filters, status, items, unread, hidden, …}",
-        run: Run::Now(mark_read),
-        wait: None,
+    method! {
+        "live.markRead", true, Now(mark_read), "{id, profile, kind, name, sources, filters, status, items, unread, hidden, …}",
+        "Mark a live folder's items read; all of them when items is left out",
+        schema::obj(json!({
+            "folder": schema::id("A live folder id from live.list"),
+            "items": schema::ids("Item ids from live.items", 200)
+        }), &["folder"])
     },
-    SocketMethod {
-        name: "live.setRepoHidden",
-        mutates: true,
-        description: "Hide or show a repository's pull requests in a folder",
-        params: || {
-            schema::obj(
-                json!({
-                    "folder": schema::id("A live folder id from live.list"),
-                    "repo": schema::text("source:owner/name, like github:ardia-browser/ardia"),
-                    "hidden": schema::bool("Hidden")
-                }),
-                &["folder", "repo", "hidden"],
-            )
-        },
-        result: "{id, profile, kind, name, sources, filters, status, items, unread, hidden, …}",
-        run: Run::Now(set_repo_hidden),
-        wait: None,
+    method! {
+        "live.setRepoHidden", true, Now(set_repo_hidden), "{id, profile, kind, name, sources, filters, status, items, unread, hidden, …}",
+        "Hide or show a repository's pull requests in a folder",
+        schema::obj(json!({
+            "folder": schema::id("A live folder id from live.list"),
+            "repo": schema::text("source:owner/name, like github:ardia-browser/ardia"),
+            "hidden": schema::bool("Hidden")
+        }), &["folder", "repo", "hidden"])
     },
-    SocketMethod {
-        name: "live.open",
-        mutates: true,
-        description: "Open a live folder's item as a tab in a window showing its profile",
-        params: || {
-            schema::obj(
-                json!({
-                    "folder": schema::id("A live folder id from live.list"),
-                    "item": schema::id("An item id from live.items"),
-                    "window": schema::id("A window id from windows; the focused one when left out"),
-                    "background": schema::bool("Open without switching to it")
-                }),
-                &["folder", "item"],
-            )
-        },
-        result: "{tab, window}",
-        run: Run::Now(open),
-        wait: None,
+    method! {
+        "live.open", true, Now(open), "{tab, window}",
+        "Open a live folder's item as a tab in a window showing its profile",
+        schema::obj(json!({
+            "folder": schema::id("A live folder id from live.list"),
+            "item": schema::id("An item id from live.items"),
+            "window": schema::id("A window id from windows; the focused one when left out"),
+            "background": schema::bool("Open without switching to it")
+        }), &["folder", "item"])
     },
 ];

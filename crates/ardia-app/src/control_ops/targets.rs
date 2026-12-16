@@ -4,6 +4,7 @@ use std::time::Duration;
 use ardia_state::{BrowserState, ProfileId, TabId, WindowId};
 use serde_json::Value;
 
+use super::kit::{failed, no_window, refused};
 use crate::control_methods::{eligible_kind, eligible_tab, last_focused_eligible};
 use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;
@@ -27,10 +28,10 @@ fn shown_id(id: Option<&Value>) -> String {
 pub fn tab_of(state: &BrowserState, id: Option<&Value>) -> Result<TabId, ControlError> {
     match id.and_then(Value::as_str) {
         Some(found) if eligible_tab(state, found) => Ok(TabId::new(found)),
-        _ => Err(ControlError::new(
-            "no_window",
-            format!("There's no tab {} the ardia command can use.", shown_id(id)),
-        )),
+        _ => Err(no_window(format!(
+            "There's no tab {} the ardia command can use.",
+            shown_id(id)
+        ))),
     }
 }
 
@@ -43,13 +44,10 @@ pub fn window_of(
         Some(found) if eligible_kind(state, found).is_some_and(|kind| kinds.contains(&kind)) => {
             Ok(WindowId::new(found))
         }
-        _ => Err(ControlError::new(
-            "no_window",
-            format!(
-                "There's no window {} the ardia command can use.",
-                shown_id(id)
-            ),
-        )),
+        _ => Err(no_window(format!(
+            "There's no window {} the ardia command can use.",
+            shown_id(id)
+        ))),
     }
 }
 
@@ -70,9 +68,7 @@ pub fn window_or_focused(
         .iter()
         .find(|w| fits(w))
         .cloned()
-        .ok_or_else(|| {
-            ControlError::new("no_window", "No window the ardia command can use is open.")
-        })
+        .ok_or_else(|| no_window("No window the ardia command can use is open."))
 }
 
 pub fn profile_arg(state: &BrowserState, id: Option<&Value>) -> Result<ProfileId, ControlError> {
@@ -83,10 +79,10 @@ pub fn profile_arg(state: &BrowserState, id: Option<&Value>) -> Result<ProfileId
         {
             Ok(ProfileId::new(found))
         }
-        Some(other) => Err(ControlError::new(
-            "no_window",
-            format!("There's no profile {}.", shown_id(Some(other))),
-        )),
+        Some(other) => Err(no_window(format!(
+            "There's no profile {}.",
+            shown_id(Some(other))
+        ))),
     }
 }
 
@@ -94,10 +90,7 @@ pub fn expect(ok: bool, message: &str) -> Result<(), ControlError> {
     if ok {
         Ok(())
     } else {
-        Err(ControlError::new(
-            "failed",
-            format!("Ardia didn't do that: {message}"),
-        ))
+        Err(failed(format!("Ardia didn't do that: {message}")))
     }
 }
 
@@ -108,7 +101,7 @@ pub fn openable(value: Option<&Value>) -> Result<Option<String>, ControlError> {
     match super::openable_url(text) {
         Ok(url) if url.is_empty() => Ok(None),
         Ok(url) => Ok(Some(url)),
-        Err(problem) => Err(ControlError::new("refused", problem)),
+        Err(problem) => Err(refused(problem)),
     }
 }
 
@@ -145,7 +138,7 @@ impl Serving {
     pub fn still(&self) -> Result<std::sync::Arc<AppCoordinator>, ControlError> {
         match self.coordinator.upgrade() {
             Some(c) if c.control_admits(self.connection, self.method).is_ok() => Ok(c),
-            _ => Err(ControlError::new("failed", STOPPED)),
+            _ => Err(failed(STOPPED)),
         }
     }
 }

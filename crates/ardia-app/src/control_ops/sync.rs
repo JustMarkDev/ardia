@@ -4,9 +4,9 @@ use ardia_ui::host_data::SyncStatus;
 use ardia_ui::sync_api::{DeviceKind, RemoteProfile, SyncAction, SyncAnswer, SyncState};
 use serde_json::{Map, Value, json};
 
-use super::kit::{didnt, failed, later, now, profile_arg, refused, tab_of};
+use super::kit::{didnt, failed, later, no_window, now, or_done, profile_arg, refused, tab_of};
 use super::schema;
-use super::table::{Done, Run, SocketMethod};
+use super::table::{Done, SocketMethod, method};
 use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;
 use crate::sync_engine::ui_bridge;
@@ -280,10 +280,7 @@ fn link_of(c: &AppCoordinator, profile: &ardia_state::ProfileId) -> Result<bool,
 }
 
 fn set_profile(c: &AppCoordinator, _: u64, p: Value, done: Done) {
-    let profile = match profile_arg(&now(c), p.get("profile")) {
-        Ok(profile) => profile,
-        Err(e) => return done(Err(e)),
-    };
+    let profile = or_done!(profile_arg(&now(c), p.get("profile")), done);
     if let Err(e) = link_of(c, &profile) {
         return done(Err(e));
     }
@@ -299,10 +296,7 @@ fn set_profile(c: &AppCoordinator, _: u64, p: Value, done: Done) {
 }
 
 fn set_open_tabs(c: &AppCoordinator, _: u64, p: Value, done: Done) {
-    let profile = match profile_arg(&now(c), p.get("profile")) {
-        Ok(profile) => profile,
-        Err(e) => return done(Err(e)),
-    };
+    let profile = or_done!(profile_arg(&now(c), p.get("profile")), done);
     match link_of(c, &profile) {
         Ok(true) => {}
         Ok(false) => {
@@ -360,10 +354,7 @@ fn devices(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError>
 
 fn send_tab(c: &AppCoordinator, connection: u64, p: Value, done: Done) {
     let checked = sendable(c, &p);
-    let (tab, url, device) = match checked {
-        Ok(found) => found,
-        Err(e) => return done(Err(e)),
-    };
+    let (tab, url, device) = or_done!(checked, done);
     let device_id = device["id"].as_str().unwrap_or_default().to_owned();
     let queued = ui_bridge::send_tab(c, tab, device_id, url, still_wanted(c, connection));
     later(c, done, async move {
@@ -390,13 +381,10 @@ fn sendable(
         .into_iter()
         .find(|d| d.get("id") == p.get("device"));
     let Some(device) = device else {
-        return Err(ControlError::new(
-            "no_window",
-            format!(
-                "There's no device {} that takes tabs from this profile (sync.devices lists them).",
-                super::kit::shown(p.get("device"))
-            ),
-        ));
+        return Err(no_window(format!(
+            "There's no device {} that takes tabs from this profile (sync.devices lists them).",
+            super::kit::shown(p.get("device"))
+        )));
     };
     Ok((t.id.clone(), t.url.clone(), device))
 }
@@ -419,12 +407,9 @@ fn offered(s: &SyncStatus, sync_id: &str) -> Option<RemoteProfile> {
 }
 
 fn not_offered(sync_id: &str) -> ControlError {
-    ControlError::new(
-        "no_window",
-        format!(
-            "There's no profile {sync_id} on your other devices that isn't on this one (sync.status lists remoteProfiles)."
-        ),
-    )
+    no_window(format!(
+        "There's no profile {sync_id} on your other devices that isn't on this one (sync.status lists remoteProfiles)."
+    ))
 }
 
 fn addable(profile: &RemoteProfile) -> Result<(), ControlError> {
@@ -491,10 +476,7 @@ async fn settled(
 
 fn add_remote(c: &AppCoordinator, connection: u64, p: Value, done: Done) {
     let sync_id = sync_id_of(&p);
-    let profile = match offered_now(c, &sync_id, ADDING, addable) {
-        Ok(profile) => profile,
-        Err(e) => return done(Err(e)),
-    };
+    let profile = or_done!(offered_now(c, &sync_id, ADDING, addable), done);
     let added = ui_bridge::add_remote_profile(c, sync_id.clone(), still_wanted(c, connection));
     let weak = c.weak();
     later(c, done, async move {
@@ -520,10 +502,7 @@ fn add_remote(c: &AppCoordinator, connection: u64, p: Value, done: Done) {
 
 fn remove_remote(c: &AppCoordinator, connection: u64, p: Value, done: Done) {
     let sync_id = sync_id_of(&p);
-    let profile = match offered_now(c, &sync_id, REMOVING, removable) {
-        Ok(profile) => profile,
-        Err(e) => return done(Err(e)),
-    };
+    let profile = or_done!(offered_now(c, &sync_id, REMOVING, removable), done);
     let Some(window) = crate::ipc::control_window(&now(c)) else {
         return done(Err(refused(format!(
             "{} wasn't removed from sync: Ardia asks the user first, and no window is open to ask in.",
@@ -603,102 +582,56 @@ fn profile_toggle_params() -> Value {
 }
 
 pub const METHODS: &[SocketMethod] = &[
-    SocketMethod {
-        name: "sync.status",
-        mutates: false,
-        description: "Sync: on or off, its folder, what syncs, devices and their tabs",
-        params: schema::empty,
-        result: "{status, enabled, folder, types, profiles, devices, remoteTabs, …}",
-        run: Run::Now(status),
-        wait: None,
+    method! {
+        "sync.status", false, Now(status), "{status, enabled, folder, types, profiles, devices, remoteTabs, …}",
+        "Sync: on or off, its folder, what syncs, devices and their tabs",
+        schema::empty()
     },
-    SocketMethod {
-        name: "sync.now",
-        mutates: true,
-        description: "Sync now, as Settings › General › Advanced › Sync Now does; answers when the cycle ends",
-        params: schema::empty,
-        result: "{status, lastSyncedAt, pending, error, types, profiles}",
-        run: Run::Later(now_),
-        wait: None,
+    method! {
+        "sync.now", true, Later(now_), "{status, lastSyncedAt, pending, error, types, profiles}",
+        "Sync now, as Settings › General › Advanced › Sync Now does; answers when the cycle ends",
+        schema::empty()
     },
-    SocketMethod {
-        name: "sync.setType",
-        mutates: true,
-        description: "Choose whether a kind of data syncs, as the checklist in Settings › General does",
-        params: || {
-            schema::obj(
-                json!({
-                    "type": schema::one_of(&["bookmarks", "history", "tabs", "pinned", "passwords", "extensions", "settings"], "The kind of data"),
-                    "on": schema::bool("On or off")
-                }),
-                &["type", "on"],
-            )
-        },
-        result: "{status, types, profiles, …}",
-        run: Run::Later(set_type),
-        wait: Some(ACKNOWLEDGED_ANSWER),
+    method! {
+        "sync.setType", true, Later(set_type) wait Some(ACKNOWLEDGED_ANSWER), "{status, types, profiles, …}",
+        "Choose whether a kind of data syncs, as the checklist in Settings › General does",
+        schema::obj(json!({
+            "type": schema::one_of(&["bookmarks", "history", "tabs", "pinned", "passwords", "extensions", "settings"], "The kind of data"),
+            "on": schema::bool("On or off")
+        }), &["type", "on"])
     },
-    SocketMethod {
-        name: "sync.setProfile",
-        mutates: true,
-        description: "Choose whether a profile syncs, as Settings › Profiles › Sync This Profile does",
-        params: profile_toggle_params,
-        result: "{status, types, profiles, …}",
-        run: Run::Later(set_profile),
-        wait: Some(ACKNOWLEDGED_ANSWER),
+    method! {
+        "sync.setProfile", true, Later(set_profile) wait Some(ACKNOWLEDGED_ANSWER), "{status, types, profiles, …}",
+        "Choose whether a profile syncs, as Settings › Profiles › Sync This Profile does",
+        profile_toggle_params()
     },
-    SocketMethod {
-        name: "sync.setOpenTabs",
-        mutates: true,
-        description: "Sync every open tab of a profile, not just pinned ones",
-        params: profile_toggle_params,
-        result: "{status, types, profiles, …}",
-        run: Run::Later(set_open_tabs),
-        wait: Some(ACKNOWLEDGED_ANSWER),
+    method! {
+        "sync.setOpenTabs", true, Later(set_open_tabs) wait Some(ACKNOWLEDGED_ANSWER), "{status, types, profiles, …}",
+        "Sync every open tab of a profile, not just pinned ones",
+        profile_toggle_params()
     },
-    SocketMethod {
-        name: "sync.addRemoteProfile",
-        mutates: true,
-        description: "Add a profile from your other devices to this one, as Add beside it under Settings › General › Profiles on your other devices does",
-        params: sync_id_params,
-        result: "{profile, status, types, profiles, …}",
-        run: Run::Later(add_remote),
-        wait: Some(ACKNOWLEDGED_ANSWER),
+    method! {
+        "sync.addRemoteProfile", true, Later(add_remote) wait Some(ACKNOWLEDGED_ANSWER), "{profile, status, types, profiles, …}",
+        "Add a profile from your other devices to this one, as Add beside it under Settings › General › Profiles on your other devices does",
+        sync_id_params()
     },
-    SocketMethod {
-        name: "sync.removeRemoteProfile",
-        mutates: true,
-        description: "Remove a profile that's only on your other devices from sync, as Remove… beside it under Settings › General › Profiles on your other devices does; Ardia asks the user to confirm first",
-        params: sync_id_params,
-        result: "{removed, remoteProfiles}",
-        run: Run::Later(remove_remote),
-        wait: Some(super::table::A_PERSON_ANSWERS),
+    method! {
+        "sync.removeRemoteProfile", true, Later(remove_remote) wait Some(super::table::A_PERSON_ANSWERS), "{removed, remoteProfiles}",
+        "Remove a profile that's only on your other devices from sync, as Remove… beside it under Settings › General › Profiles on your other devices does; Ardia asks the user to confirm first",
+        sync_id_params()
     },
-    SocketMethod {
-        name: "sync.devices",
-        mutates: false,
-        description: "The devices a profile's tabs can be sent to",
-        params: schema::optional_profile,
-        result: "[{id, name, kind}]",
-        run: Run::Now(devices),
-        wait: None,
+    method! {
+        "sync.devices", false, Now(devices), "[{id, name, kind}]",
+        "The devices a profile's tabs can be sent to",
+        schema::optional_profile()
     },
-    SocketMethod {
-        name: "sync.sendTab",
-        mutates: true,
-        description: "Send a tab to another device, as the tab menu's Send to Device does",
-        params: || {
-            schema::obj(
-                json!({
-                    "tab": schema::tab(),
-                    "device": schema::id("A device id from sync.devices")
-                }),
-                &["tab", "device"],
-            )
-        },
-        result: "{ok, device}",
-        run: Run::Later(send_tab),
-        wait: Some(ACKNOWLEDGED_ANSWER),
+    method! {
+        "sync.sendTab", true, Later(send_tab) wait Some(ACKNOWLEDGED_ANSWER), "{ok, device}",
+        "Send a tab to another device, as the tab menu's Send to Device does",
+        schema::obj(json!({
+            "tab": schema::tab(),
+            "device": schema::id("A device id from sync.devices")
+        }), &["tab", "device"])
     },
 ];
 

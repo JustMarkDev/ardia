@@ -7,13 +7,12 @@ use futures::future::Either;
 use serde_json::{Value, json};
 
 use super::devtools::{forget_inspection, inspection_events, watch_inspection};
-use super::kit::{now, tab_of};
+use super::kit::{failed, now, tab_of};
 use super::tab_engine::engine_tab;
-use super::table::{Done, Run, SocketMethod};
+use super::table::{Done, SocketMethod, method};
 use super::targets::{STOPPED, Serving, timer};
 use crate::control_scope::PerScope;
 use crate::coordinator::AppCoordinator;
-use crate::ipc::ControlError;
 
 pub const BUDGET: Duration = Duration::from_millis(1400);
 pub const WATCH_EVERY: Duration = Duration::from_secs(2);
@@ -1316,7 +1315,7 @@ fn challenge(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
             return done(Err(problem));
         }
         let Some(coordinator) = weak.upgrade() else {
-            return done(Err(ControlError::new("failed", STOPPED)));
+            return done(Err(failed(STOPPED)));
         };
         let wanted = || serving.serving();
         let found = look_with(&coordinator, &tab, deadline, &wanted).await;
@@ -1332,18 +1331,12 @@ fn challenge(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
     });
 }
 
-pub const METHODS: &[SocketMethod] = &[SocketMethod {
-    name: "tabs.challenge",
-    mutates: false,
-    description: "Whether a known bot challenge is on a tab: reCAPTCHA, hCaptcha, Cloudflare Turnstile, Cloudflare's managed interstitial, GeeTest or Arkose, in the page or its iframes. Ardia looks in an isolated world the page can't see and changes nothing; it never solves one. present: false when none is known, with reason policy when an administrator turned DevTools off, webui for Ardia's own and chrome:// pages, nopage for a tab with no page, closed when the tab closed, timeout or failed. stale: true with reason navigated when the tab navigated while Ardia looked. state is open, or solved once the provider's answer token is filled. Hand an open one to the person with tabs.handoff",
-    params: || {
-        json!({ "type": "object", "properties": {
-            "tab": { "type": "string", "description": "A tab id from windows or tabs.list" }
-        }, "required": ["tab"], "additionalProperties": false })
-    },
-    result: "{tab, present, provider, kind, state, frame, box, frames, skipped, stale, reason, tookMs}",
-    run: Run::Later(challenge),
-    wait: Some(Duration::from_secs(10)),
+pub const METHODS: &[SocketMethod] = &[method! {
+    "tabs.challenge", false, Later(challenge) wait Some(Duration::from_secs(10)), "{tab, present, provider, kind, state, frame, box, frames, skipped, stale, reason, tookMs}",
+    "Whether a known bot challenge is on a tab: reCAPTCHA, hCaptcha, Cloudflare Turnstile, Cloudflare's managed interstitial, GeeTest or Arkose, in the page or its iframes. Ardia looks in an isolated world the page can't see and changes nothing; it never solves one. present: false when none is known, with reason policy when an administrator turned DevTools off, webui for Ardia's own and chrome:// pages, nopage for a tab with no page, closed when the tab closed, timeout or failed. stale: true with reason navigated when the tab navigated while Ardia looked. state is open, or solved once the provider's answer token is filled. Hand an open one to the person with tabs.handoff",
+    json!({ "type": "object", "properties": {
+        "tab": { "type": "string", "description": "A tab id from windows or tabs.list" }
+    }, "required": ["tab"], "additionalProperties": false })
 }];
 
 #[cfg(test)]

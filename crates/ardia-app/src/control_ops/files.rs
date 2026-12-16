@@ -7,9 +7,9 @@ use ardia_state::tabs::Tab;
 use ardia_state::{BrowserState, TabId, WindowId};
 use serde_json::{Value, json};
 
-use super::kit::{STOPPED, bad, failed, now, refused, tab_of};
+use super::kit::{STOPPED, bad, failed, no_window, now, or_done, refused, tab_of};
 use super::schema;
-use super::table::{Done, Run, SocketMethod};
+use super::table::{Done, SocketMethod, method};
 use crate::coordinator::AppCoordinator;
 use crate::file_arms::paths::{clipped, path_problem};
 use crate::file_arms::{
@@ -50,7 +50,7 @@ fn reason_text(reason: &str) -> Option<&'static str> {
 
 fn refusal(r: &Refusal) -> ControlError {
     match r.reason.as_str() {
-        "noTab" => ControlError::new("no_window", "That tab has no page loaded; wake it first."),
+        "noTab" => no_window("That tab has no page loaded; wake it first."),
         "tooMany" => refused(format!(
             "At most {MAX_ARMS} file arms wait at once; clear some with files.disarm."
         )),
@@ -96,10 +96,7 @@ fn id_list(p: &Value) -> Option<Vec<String>> {
 }
 
 fn arm_upload(c: &AppCoordinator, _: u64, p: Value, done: Done) {
-    let tab = match tab_of(&now(c), p.get("tab")) {
-        Ok(tab) => tab,
-        Err(e) => return done(Err(e)),
-    };
+    let tab = or_done!(tab_of(&now(c), p.get("tab")), done);
     let paths = p
         .get("paths")
         .and_then(Value::as_array)
@@ -219,24 +216,15 @@ fn arm(
                 let live = now(c);
                 let Some(live_tab) = live.tab(tab) else {
                     record(arms.drop_new(&id, now_seconds()).finish().1);
-                    return done(Err(ControlError::new(
-                        "no_window",
-                        "The tab closed while Ardia armed it, so nothing is armed.",
-                    )));
+                    return done(Err(no_window("The tab closed while Ardia armed it, so nothing is armed.")));
                 };
                 if expected_window.as_deref() != Some(live_tab.window_id.as_str()) {
                     record(arms.drop_new(&id, now_seconds()).finish().1);
-                    return done(Err(ControlError::new(
-                        "refused",
-                        "The tab moved to another window while Ardia armed it, so nothing is armed.",
-                    )));
+                    return done(Err(refused("The tab moved to another window while Ardia armed it, so nothing is armed.")));
                 }
                 if kind == Kind::Upload && c.tab_document(&TabId::new(tab)) != expected_document {
                     record(arms.drop_new(&id, now_seconds()).finish().1);
-                    return done(Err(ControlError::new(
-                        "refused",
-                        "The tab navigated while Ardia armed it, so nothing is armed.",
-                    )));
+                    return done(Err(refused("The tab navigated while Ardia armed it, so nothing is armed.")));
                 }
             }
             let field = match kind {
@@ -550,76 +538,46 @@ impl AppCoordinator {
 }
 
 pub const METHODS: &[SocketMethod] = &[
-    SocketMethod {
-        name: "files.armUpload",
-        mutates: true,
-        description: "Answer the next file chooser opened by this tab's current document (or a same-origin frame in it) with these files, without showing a panel or taking focus; one waiting upload arm per tab",
-        params: || {
-            schema::obj(
-                json!({
-                    "tab": schema::tab(),
-                    "paths": {
-                        "type": "array",
-                        "items": schema::text("An absolute path on this Mac, at most 1024 bytes"),
-                        "minItems": 1,
-                        "maxItems": 64,
-                        "description": "Regular files to choose (Ardia hands the page its own copy of each); more than one only for a chooser that takes several"
-                    },
-                    "once": schema::bool("Answer only the next one (default true); false keeps answering until the time runs out or files.disarm"),
-                    "seconds": schema::int("How long the arm waits, in seconds (default 120, at most 600)", Some(1), Some(600))
-                }),
-                &["tab", "paths"],
-            )
-        },
-        result: "{arm, kind, tab, paths | path, folder?, once, state, reason?, armedAt, expiresAt, answered, chosen?, downloads?}",
-        run: Run::Later(arm_upload),
-        wait: None,
+    method! {
+        "files.armUpload", true, Later(arm_upload), "{arm, kind, tab, paths | path, folder?, once, state, reason?, armedAt, expiresAt, answered, chosen?, downloads?}",
+        "Answer the next file chooser opened by this tab's current document (or a same-origin frame in it) with these files, without showing a panel or taking focus; one waiting upload arm per tab",
+        schema::obj(json!({
+            "tab": schema::tab(),
+            "paths": {
+                "type": "array",
+                "items": schema::text("An absolute path on this Mac, at most 1024 bytes"),
+                "minItems": 1,
+                "maxItems": 64,
+                "description": "Regular files to choose (Ardia hands the page its own copy of each); more than one only for a chooser that takes several"
+            },
+            "once": schema::bool("Answer only the next one (default true); false keeps answering until the time runs out or files.disarm"),
+            "seconds": schema::int("How long the arm waits, in seconds (default 120, at most 600)", Some(1), Some(600))
+        }), &["tab", "paths"])
     },
-    SocketMethod {
-        name: "files.armDownload",
-        mutates: true,
-        description: "Save the next download to this path without asking where, and report its id, path, size and state in files.arms",
-        params: || {
-            schema::obj(
-                json!({
-                    "tab": schema::text("Only a download started in this tab's profile; the next download in any regular profile when left out"),
-                    "path": schema::text("A file that doesn't exist yet, in a folder that does; or an existing folder, where each download keeps its own name"),
-                    "once": schema::bool("Answer only the next one (default true); false keeps answering until the time runs out or files.disarm"),
-                    "seconds": schema::int("How long the arm waits, in seconds (default 120, at most 600)", Some(1), Some(600))
-                }),
-                &["path"],
-            )
-        },
-        result: "{arm, kind, tab, paths | path, folder?, once, state, reason?, armedAt, expiresAt, answered, chosen?, downloads?}",
-        run: Run::Later(arm_download),
-        wait: None,
+    method! {
+        "files.armDownload", true, Later(arm_download), "{arm, kind, tab, paths | path, folder?, once, state, reason?, armedAt, expiresAt, answered, chosen?, downloads?}",
+        "Save the next download to this path without asking where, and report its id, path, size and state in files.arms",
+        schema::obj(json!({
+            "tab": schema::text("Only a download started in this tab's profile; the next download in any regular profile when left out"),
+            "path": schema::text("A file that doesn't exist yet, in a folder that does; or an existing folder, where each download keeps its own name"),
+            "once": schema::bool("Answer only the next one (default true); false keeps answering until the time runs out or files.disarm"),
+            "seconds": schema::int("How long the arm waits, in seconds (default 120, at most 600)", Some(1), Some(600))
+        }), &["path"])
     },
-    SocketMethod {
-        name: "files.arms",
-        mutates: false,
-        description: "Armed uploads and downloads from the last ten minutes and how each went: the files chosen, and each download's id, path, bytes and state",
-        params: || {
-            schema::obj(
-                json!({ "arms": schema::ids("Arm ids from files.armUpload or files.armDownload", 64) }),
-                &[],
-            )
-        },
-        result: "{items: [{arm, kind, tab, paths | path, folder?, once, state, reason?, armedAt, expiresAt, answered, chosen?, downloads?}]}",
-        run: Run::Now(arms),
-        wait: None,
+    method! {
+        "files.arms", false, Now(arms), "{items: [{arm, kind, tab, paths | path, folder?, once, state, reason?, armedAt, expiresAt, answered, chosen?, downloads?}]}",
+        "Armed uploads and downloads from the last ten minutes and how each went: the files chosen, and each download's id, path, bytes and state",
+        schema::obj(
+            json!({ "arms": schema::ids("Arm ids from files.armUpload or files.armDownload", 64) }),
+            &[],
+        )
     },
-    SocketMethod {
-        name: "files.disarm",
-        mutates: true,
-        description: "Stop armed uploads and downloads before they answer",
-        params: || {
-            schema::obj(
-                json!({ "arms": schema::ids("These arms; every waiting arm when left out", 64) }),
-                &[],
-            )
-        },
-        result: "{cleared}",
-        run: Run::Now(disarm),
-        wait: None,
+    method! {
+        "files.disarm", true, Now(disarm), "{cleared}",
+        "Stop armed uploads and downloads before they answer",
+        schema::obj(
+            json!({ "arms": schema::ids("These arms; every waiting arm when left out", 64) }),
+            &[],
+        )
     },
 ];

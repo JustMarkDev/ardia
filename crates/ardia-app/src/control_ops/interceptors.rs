@@ -1,8 +1,9 @@
 use ardia_state::TabId;
 use serde_json::{Map, Value, json};
 
+use super::kit::{bad, failed, or_done};
 use super::tab_engine::{call_engine, engine_tab};
-use super::table::{Done, Run, SocketMethod};
+use super::table::{Done, SocketMethod, method};
 use super::targets::{Serving, tab_of};
 use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;
@@ -40,8 +41,7 @@ pub fn validate_interceptor_args(params: &Value) -> Result<Map<String, Value>, C
         if let Some(timeout) = dialogs.get("timeoutMs").and_then(Value::as_i64)
             && !(100..=120_000).contains(&timeout)
         {
-            return Err(ControlError::new(
-                "bad_request",
+            return Err(bad(
                 "tabs.setInterceptors: dialogs.timeoutMs must be 100 to 120000",
             ));
         }
@@ -50,23 +50,16 @@ pub fn validate_interceptor_args(params: &Value) -> Result<Map<String, Value>, C
     if let Some(chooser) = params.get("fileChooser") {
         if let Some(files) = chooser.get("files").and_then(Value::as_array) {
             if files.len() > MAX_FILES {
-                return Err(ControlError::new(
-                    "bad_request",
-                    "tabs.setInterceptors: too many fileChooser.files",
-                ));
+                return Err(bad("tabs.setInterceptors: too many fileChooser.files"));
             }
             for entry in files {
                 let Some(path) = entry.as_str() else {
-                    return Err(ControlError::new(
-                        "bad_request",
+                    return Err(bad(
                         "tabs.setInterceptors: fileChooser.files entries must be strings",
                     ));
                 };
                 if let Err(problem) = is_safe_interceptor_path(path) {
-                    return Err(ControlError::new(
-                        "bad_request",
-                        format!("tabs.setInterceptors: {problem}"),
-                    ));
+                    return Err(bad(format!("tabs.setInterceptors: {problem}")));
                 }
             }
         }
@@ -76,10 +69,7 @@ pub fn validate_interceptor_args(params: &Value) -> Result<Map<String, Value>, C
         if let Some(dir) = downloads.get("directory").and_then(Value::as_str)
             && let Err(problem) = is_safe_interceptor_path(dir)
         {
-            return Err(ControlError::new(
-                "bad_request",
-                format!("tabs.setInterceptors: {problem}"),
-            ));
+            return Err(bad(format!("tabs.setInterceptors: {problem}")));
         }
         out.insert("downloads".into(), downloads.clone());
     }
@@ -90,8 +80,7 @@ pub fn validate_interceptor_args(params: &Value) -> Result<Map<String, Value>, C
                     .as_str()
                     .is_some_and(|kind| NON_SENSITIVE_PERMISSIONS.contains(&kind));
                 if !valid {
-                    return Err(ControlError::new(
-                        "bad_request",
+                    return Err(bad(
                         "tabs.setInterceptors: permissions.allow only accepts non-sensitive permission kinds",
                     ));
                 }
@@ -120,23 +109,17 @@ fn target_tab(
     let state = c.store().snapshot();
     let tab = tab_of(&state, params.get("tab"))?;
     let Some(target) = engine_tab(c, &tab) else {
-        return Err(ControlError::new(
-            "failed",
-            format!("Tab {tab} has no page open."),
-        ));
+        return Err(failed(format!("Tab {tab} has no page open.")));
     };
     Ok((target, Serving::new(c, connection, method)))
 }
 
 fn set_interceptors(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
-    let args = match validate_interceptor_args(&params) {
-        Ok(args) => args,
-        Err(problem) => return done(Err(problem)),
-    };
-    let (target, serving) = match target_tab(c, connection, &params, "tabs.setInterceptors") {
-        Ok(found) => found,
-        Err(problem) => return done(Err(problem)),
-    };
+    let args = or_done!(validate_interceptor_args(&params), done);
+    let (target, serving) = or_done!(
+        target_tab(c, connection, &params, "tabs.setInterceptors"),
+        done
+    );
     let tab = target.tab.clone();
     call_engine(
         c,
@@ -150,10 +133,10 @@ fn set_interceptors(c: &AppCoordinator, connection: u64, params: Value, done: Do
 }
 
 fn get_interceptors(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
-    let (target, serving) = match target_tab(c, connection, &params, "tabs.getInterceptors") {
-        Ok(found) => found,
-        Err(problem) => return done(Err(problem)),
-    };
+    let (target, serving) = or_done!(
+        target_tab(c, connection, &params, "tabs.getInterceptors"),
+        done
+    );
     let tab = target.tab.clone();
     call_engine(
         c,
@@ -167,10 +150,10 @@ fn get_interceptors(c: &AppCoordinator, connection: u64, params: Value, done: Do
 }
 
 fn answer_dialog(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
-    let (target, serving) = match target_tab(c, connection, &params, "tabs.answerDialog") {
-        Ok(found) => found,
-        Err(problem) => return done(Err(problem)),
-    };
+    let (target, serving) = or_done!(
+        target_tab(c, connection, &params, "tabs.answerDialog"),
+        done
+    );
     let mut args = Map::new();
     for key in ["id", "accept", "promptText"] {
         if let Some(value) = params.get(key) {
@@ -268,32 +251,20 @@ fn answer_dialog_schema() -> Value {
 }
 
 pub const METHODS: &[SocketMethod] = &[
-    SocketMethod {
-        name: "tabs.setInterceptors",
-        mutates: true,
-        description: "Configure deterministic JS dialog, file chooser, download, and permission interceptors for an eligible tab.",
-        params: set_interceptors_schema,
-        result: "Current interceptor policy and captured dialog/download state for the tab.",
-        run: Run::Later(set_interceptors),
-        wait: None,
+    method! {
+        "tabs.setInterceptors", true, Later(set_interceptors), "Current interceptor policy and captured dialog/download state for the tab.",
+        "Configure deterministic JS dialog, file chooser, download, and permission interceptors for an eligible tab.",
+        set_interceptors_schema()
     },
-    SocketMethod {
-        name: "tabs.getInterceptors",
-        mutates: false,
-        description: "Read the active interceptor policy and captured dialogs and downloads for an eligible tab.",
-        params: get_interceptors_schema,
-        result: "Current interceptor policy and captured dialog/download state for the tab.",
-        run: Run::Later(get_interceptors),
-        wait: None,
+    method! {
+        "tabs.getInterceptors", false, Later(get_interceptors), "Current interceptor policy and captured dialog/download state for the tab.",
+        "Read the active interceptor policy and captured dialogs and downloads for an eligible tab.",
+        get_interceptors_schema()
     },
-    SocketMethod {
-        name: "tabs.answerDialog",
-        mutates: true,
-        description: "Answer a queued JavaScript dialog on an eligible tab.",
-        params: answer_dialog_schema,
-        result: "Updated interceptor state for the tab.",
-        run: Run::Later(answer_dialog),
-        wait: None,
+    method! {
+        "tabs.answerDialog", true, Later(answer_dialog), "Updated interceptor state for the tab.",
+        "Answer a queued JavaScript dialog on an eligible tab.",
+        answer_dialog_schema()
     },
 ];
 

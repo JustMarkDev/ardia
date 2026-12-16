@@ -6,9 +6,9 @@ use ardia_state::actions::Action;
 use ardia_ui::host::ClearBrowsingData;
 use serde_json::{Value, json};
 
-use super::kit::{bad, didnt, failed, now, page, profile_arg};
+use super::kit::{bad, didnt, failed, now, or_done, page, profile_arg};
 use super::schema;
-use super::table::{Done, Run, SocketMethod};
+use super::table::{Done, SocketMethod, method};
 use crate::control_scope::PerScope;
 use crate::coordinator::AppCoordinator;
 
@@ -194,10 +194,7 @@ fn still_answering(c: &AppCoordinator, connection: u64) -> bool {
 
 fn search(c: &AppCoordinator, connection: u64, p: Value, done: Done) {
     let s = now(c);
-    let profile = match profile_arg(&s, p.get("profile")) {
-        Ok(profile) => profile,
-        Err(e) => return done(Err(e)),
-    };
+    let profile = or_done!(profile_arg(&s, p.get("profile")), done);
     let engine_name = s.engine_profile(&profile);
     let (Some(engine), Some(dir)) = (c.engine(), c.service_profile_dir(&profile)) else {
         return done(Err(failed(format!(
@@ -357,10 +354,7 @@ fn remove(c: &AppCoordinator, connection: u64, p: Value, done: Done) {
                 "A URL of {CLIPPED_STRING_CHARS} characters or more may be one history.search cut short, so it can't name a page; pass that row's id instead."
             ))));
         }
-        let profile = match profile_arg(&s, p.get("profile")) {
-            Ok(profile) => profile,
-            Err(e) => return done(Err(e)),
-        };
+        let profile = or_done!(profile_arg(&s, p.get("profile")), done);
         return delete_in_engine(c, vec![(profile, urls)], done);
     }
     let named = match p.get("profile") {
@@ -411,10 +405,7 @@ fn remove(c: &AppCoordinator, connection: u64, p: Value, done: Done) {
 
 fn clear(c: &AppCoordinator, _: u64, p: Value, done: Done) {
     let s = now(c);
-    let profile = match profile_arg(&s, p.get("profile")) {
-        Ok(profile) => profile,
-        Err(e) => return done(Err(e)),
-    };
+    let profile = or_done!(profile_arg(&s, p.get("profile")), done);
     let cleared = c.clear_browsing_data_for(
         profile,
         ClearBrowsingData {
@@ -433,61 +424,34 @@ fn clear(c: &AppCoordinator, _: u64, p: Value, done: Done) {
 }
 
 pub const METHODS: &[SocketMethod] = &[
-    SocketMethod {
-        name: "history.search",
-        mutates: false,
-        description: "Visited pages whose title or URL contains the query, newest first; ids are handles for this connection",
-        params: || {
-            schema::obj(
-                json!({
-                    "profile": schema::profile(),
-                    "query": schema::text("Text to look for"),
-                    "since": schema::int("Milliseconds since 1970", Some(0), None),
-                    "until": schema::int("Milliseconds since 1970", Some(0), None),
-                    "limit": schema::page_limit(),
-                    "offset": schema::page_offset()
-                }),
-                &[],
-            )
-        },
-        result: "{items: [{id, url, title, visits, lastVisit, clipped?}], total, nextOffset, truncated, reason?: window | scanLimit}",
-        run: Run::Later(search),
-        wait: None,
+    method! {
+        "history.search", false, Later(search), "{items: [{id, url, title, visits, lastVisit, clipped?}], total, nextOffset, truncated, reason?: window | scanLimit}",
+        "Visited pages whose title or URL contains the query, newest first; ids are handles for this connection",
+        schema::obj(json!({
+            "profile": schema::profile(),
+            "query": schema::text("Text to look for"),
+            "since": schema::int("Milliseconds since 1970", Some(0), None),
+            "until": schema::int("Milliseconds since 1970", Some(0), None),
+            "limit": schema::page_limit(),
+            "offset": schema::page_offset()
+        }), &[])
     },
-    SocketMethod {
-        name: "history.remove",
-        mutates: true,
-        description: "Remove pages from history: every visit to each exact URL, as the browser's own Remove from History does",
-        params: || {
-            schema::obj(
-                json!({
-                    "profile": schema::profile(),
-                    "ids": schema::ids("Ids from history.search on this connection", 1000),
-                    "urls": schema::ids("Exact URLs, none of them clipped (shorter than 32,768 characters)", 1000)
-                }),
-                &[],
-            )
-        },
-        result: "{ok}",
-        run: Run::Later(remove),
-        wait: None,
+    method! {
+        "history.remove", true, Later(remove), "{ok}",
+        "Remove pages from history: every visit to each exact URL, as the browser's own Remove from History does",
+        schema::obj(json!({
+            "profile": schema::profile(),
+            "ids": schema::ids("Ids from history.search on this connection", 1000),
+            "urls": schema::ids("Exact URLs, none of them clipped (shorter than 32,768 characters)", 1000)
+        }), &[])
     },
-    SocketMethod {
-        name: "history.clear",
-        mutates: true,
-        description: "Clear a profile's history, all of it or since a time, as Clear Browsing Data does",
-        params: || {
-            schema::obj(
-                json!({
-                    "profile": schema::profile(),
-                    "since": schema::int("Milliseconds since 1970", Some(0), None)
-                }),
-                &[],
-            )
-        },
-        result: "{ok}",
-        run: Run::Later(clear),
-        wait: None,
+    method! {
+        "history.clear", true, Later(clear), "{ok}",
+        "Clear a profile's history, all of it or since a time, as Clear Browsing Data does",
+        schema::obj(json!({
+            "profile": schema::profile(),
+            "since": schema::int("Milliseconds since 1970", Some(0), None)
+        }), &[])
     },
 ];
 

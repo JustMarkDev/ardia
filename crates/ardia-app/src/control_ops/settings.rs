@@ -7,9 +7,9 @@ use ardia_state::omnibox::engines::SearchEngine;
 use ardia_state::settings::{Settings, SettingsPatch};
 use serde_json::{Map, Value, json};
 
-use super::kit::{bad, didnt, expect, now, refused, shown};
+use super::kit::{bad, didnt, expect, no_window, now, refused, shown};
 use super::schema::{empty, id, ids, obj, text};
-use super::table::{Run, SocketMethod};
+use super::table::{SocketMethod, method};
 use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;
 use crate::plugins::defaults::{CONFIG_SETTING_KEYS, same_value};
@@ -490,12 +490,7 @@ fn engine_of(s: &BrowserState, value: Option<&Value>) -> Result<Value, ControlEr
     engine_rows(s)
         .into_iter()
         .find(|e| value.is_some_and(|v| e["id"] == *v))
-        .ok_or_else(|| {
-            ControlError::new(
-                "no_window",
-                format!("There's no search engine {}.", shown(value)),
-            )
-        })
+        .ok_or_else(|| no_window(format!("There's no search engine {}.", shown(value))))
 }
 
 fn engines(c: &AppCoordinator, _: u64, _: &Value) -> Result<Value, ControlError> {
@@ -663,12 +658,7 @@ fn site_of(s: &BrowserState, value: Option<&Value>) -> Result<Value, ControlErro
     site_rows(s)
         .into_iter()
         .find(|site| value.is_some_and(|v| site["id"] == *v))
-        .ok_or_else(|| {
-            ControlError::new(
-                "no_window",
-                format!("There's no site search {}.", shown(value)),
-            )
-        })
+        .ok_or_else(|| no_window(format!("There's no site search {}.", shown(value))))
 }
 
 fn sites(c: &AppCoordinator, _: u64, _: &Value) -> Result<Value, ControlError> {
@@ -741,189 +731,123 @@ fn remove_site(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlEr
 }
 
 pub const METHODS: &[SocketMethod] = &[
-    SocketMethod {
-        name: "settings.get",
-        mutates: false,
-        description: "Settings and their values: every one, or the keys given",
-        params: || obj(json!({ "keys": ids("Setting keys", 200) }), &[]),
-        result: "{key: value}",
-        run: Run::Now(get),
-        wait: None,
+    method! {
+        "settings.get", false, Now(get), "{key: value}",
+        "Settings and their values: every one, or the keys given",
+        obj(json!({ "keys": ids("Setting keys", 200) }), &[])
     },
-    SocketMethod {
-        name: "settings.schema",
-        mutates: false,
-        description: "Every setting: its JSON schema, default, whether the command can set it, and whether it syncs",
-        params: empty,
-        result: "[{key, schema, default, writable, why?, synced}]",
-        run: Run::Now(schema),
-        wait: None,
+    method! {
+        "settings.schema", false, Now(schema), "[{key, schema, default, writable, why?, synced}]",
+        "Every setting: its JSON schema, default, whether the command can set it, and whether it syncs",
+        empty()
     },
-    SocketMethod {
-        name: "settings.set",
-        mutates: true,
-        description: "Change settings, as the Settings window does; the keys and values config.json takes. Nothing changes unless every value is valid",
-        params: || {
-            obj(
-                json!({
-                    "values": {"type": "object", "description": "Setting key to new value (settings.schema lists them)"}
-                }),
-                &["values"],
-            )
-        },
-        result: "{changed, values}",
-        run: Run::Now(set),
-        wait: None,
-    },
-    SocketMethod {
-        name: "settings.reset",
-        mutates: true,
-        description: "Put settings back to their defaults",
-        params: || obj(json!({ "keys": ids("Setting keys", 200) }), &["keys"]),
-        result: "{changed, values}",
-        run: Run::Now(reset),
-        wait: None,
-    },
-    SocketMethod {
-        name: "search.engines",
-        mutates: false,
-        description: "Search engines: built in, added in Settings and from extensions; default marks the one searches use, and controlledBy names the extension that set it",
-        params: empty,
-        result: "[{id, name, keyword, url, custom, default, controlledBy?}]",
-        run: Run::Now(engines),
-        wait: None,
-    },
-    SocketMethod {
-        name: "search.setDefault",
-        mutates: true,
-        description: "Make a search engine the default; refused while an extension controls it, as Settings disables the picker",
-        params: || {
-            obj(
-                json!({ "id": id("An engine id from search.engines") }),
-                &["id"],
-            )
-        },
-        result: "engine",
-        run: Run::Now(set_default),
-        wait: None,
-    },
-    SocketMethod {
-        name: "search.add",
-        mutates: true,
-        description: "Add a search engine",
-        params: || {
-            obj(
-                json!({
-                    "name": text("Its name"),
-                    "keyword": text("The keyword that searches it from the address bar"),
-                    "url": text("Its search URL, with %s for the query"),
-                    "brandColor": text("Optional hex brand colour for Tab-to-search (for example #D97757)")
-                }),
-                &["name", "keyword", "url"],
-            )
-        },
-        result: "engine",
-        run: Run::Now(add),
-        wait: None,
-    },
-    SocketMethod {
-        name: "search.update",
-        mutates: true,
-        description: "Change a search engine added in Settings",
-        params: || {
-            obj(
-                json!({
-                    "id": text("An engine id"),
-                    "name": text("Its name"),
-                    "keyword": text("The keyword that searches it from the address bar"),
-                    "url": text("Its search URL, with %s for the query"),
-                    "brandColor": text("Optional hex brand colour for Tab-to-search, or empty string to clear")
-                }),
-                &["id"],
-            )
-        },
-        result: "engine",
-        run: Run::Now(update),
-        wait: None,
-    },
-    SocketMethod {
-        name: "search.remove",
-        mutates: true,
-        description: "Remove a search engine added in Settings",
-        params: || obj(json!({ "id": text("An engine id") }), &["id"]),
-        result: "{ok}",
-        run: Run::Now(remove),
-        wait: None,
-    },
-    SocketMethod {
-        name: "search.sites",
-        mutates: false,
-        description: "Custom Tab-to-search site shortcuts added in Settings",
-        params: || json!({ "type": "object", "properties": {}, "additionalProperties": false }),
-        result: "[{id, name, keyword, url, host, brandColor?}]",
-        run: Run::Now(sites),
-        wait: None,
-    },
-    SocketMethod {
-        name: "search.addSite",
-        mutates: true,
-        description: "Add a Tab-to-search site shortcut without changing the default search engine",
-        params: || {
+    method! {
+        "settings.set", true, Now(set), "{changed, values}",
+        "Change settings, as the Settings window does; the keys and values config.json takes. Nothing changes unless every value is valid",
+        obj(
             json!({
-                "type": "object",
-                "properties": {
-                    "name": { "type": "string", "description": "Its name" },
-                    "keyword": { "type": "string", "description": "The shortcut or host for Tab-to-search" },
-                    "url": { "type": "string", "description": "Its search URL, with %s for the query" },
-                    "brandColor": { "type": "string", "description": "Optional hex brand colour for the Tab-to-search pulse" }
-                },
-                "required": ["name", "keyword", "url"],
-                "additionalProperties": false
-            })
-        },
-        result: "site",
-        run: Run::Now(add_site),
-        wait: None,
+                "values": {"type": "object", "description": "Setting key to new value (settings.schema lists them)"}
+            }),
+            &["values"],
+        )
     },
-    SocketMethod {
-        name: "search.updateSite",
-        mutates: true,
-        description: "Change a custom Tab-to-search site shortcut",
-        params: || {
-            json!({
-                "type": "object",
-                "properties": {
-                    "id": { "type": "string", "description": "A site search id" },
-                    "name": { "type": "string", "description": "Its name" },
-                    "keyword": { "type": "string", "description": "The shortcut or host for Tab-to-search" },
-                    "url": { "type": "string", "description": "Its search URL, with %s for the query" },
-                    "brandColor": { "type": "string", "description": "Optional hex brand colour, or empty string to clear" }
-                },
-                "required": ["id"],
-                "additionalProperties": false
-            })
-        },
-        result: "site",
-        run: Run::Now(update_site),
-        wait: None,
+    method! {
+        "settings.reset", true, Now(reset), "{changed, values}",
+        "Put settings back to their defaults",
+        obj(json!({ "keys": ids("Setting keys", 200) }), &["keys"])
     },
-    SocketMethod {
-        name: "search.removeSite",
-        mutates: true,
-        description: "Remove a custom Tab-to-search site shortcut",
-        params: || {
+    method! {
+        "search.engines", false, Now(engines), "[{id, name, keyword, url, custom, default, controlledBy?}]",
+        "Search engines: built in, added in Settings and from extensions; default marks the one searches use, and controlledBy names the extension that set it",
+        empty()
+    },
+    method! {
+        "search.setDefault", true, Now(set_default), "engine",
+        "Make a search engine the default; refused while an extension controls it, as Settings disables the picker",
+        obj(
+            json!({ "id": id("An engine id from search.engines") }),
+            &["id"],
+        )
+    },
+    method! {
+        "search.add", true, Now(add), "engine",
+        "Add a search engine",
+        obj(
             json!({
-                "type": "object",
-                "properties": {
-                    "id": { "type": "string", "description": "A site search id" }
-                },
-                "required": ["id"],
-                "additionalProperties": false
-            })
-        },
-        result: "{ok}",
-        run: Run::Now(remove_site),
-        wait: None,
+                "name": text("Its name"),
+                "keyword": text("The keyword that searches it from the address bar"),
+                "url": text("Its search URL, with %s for the query"),
+                "brandColor": text("Optional hex brand colour for Tab-to-search (for example #D97757)")
+            }),
+            &["name", "keyword", "url"],
+        )
+    },
+    method! {
+        "search.update", true, Now(update), "engine",
+        "Change a search engine added in Settings",
+        obj(
+            json!({
+                "id": text("An engine id"),
+                "name": text("Its name"),
+                "keyword": text("The keyword that searches it from the address bar"),
+                "url": text("Its search URL, with %s for the query"),
+                "brandColor": text("Optional hex brand colour for Tab-to-search, or empty string to clear")
+            }),
+            &["id"],
+        )
+    },
+    method! {
+        "search.remove", true, Now(remove), "{ok}",
+        "Remove a search engine added in Settings",
+        obj(json!({ "id": text("An engine id") }), &["id"])
+    },
+    method! {
+        "search.sites", false, Now(sites), "[{id, name, keyword, url, host, brandColor?}]",
+        "Custom Tab-to-search site shortcuts added in Settings",
+        json!({ "type": "object", "properties": {}, "additionalProperties": false })
+    },
+    method! {
+        "search.addSite", true, Now(add_site), "site",
+        "Add a Tab-to-search site shortcut without changing the default search engine",
+        json!({
+            "type": "object",
+            "properties": {
+                "name": { "type": "string", "description": "Its name" },
+                "keyword": { "type": "string", "description": "The shortcut or host for Tab-to-search" },
+                "url": { "type": "string", "description": "Its search URL, with %s for the query" },
+                "brandColor": { "type": "string", "description": "Optional hex brand colour for the Tab-to-search pulse" }
+            },
+            "required": ["name", "keyword", "url"],
+            "additionalProperties": false
+        })
+    },
+    method! {
+        "search.updateSite", true, Now(update_site), "site",
+        "Change a custom Tab-to-search site shortcut",
+        json!({
+            "type": "object",
+            "properties": {
+                "id": { "type": "string", "description": "A site search id" },
+                "name": { "type": "string", "description": "Its name" },
+                "keyword": { "type": "string", "description": "The shortcut or host for Tab-to-search" },
+                "url": { "type": "string", "description": "Its search URL, with %s for the query" },
+                "brandColor": { "type": "string", "description": "Optional hex brand colour, or empty string to clear" }
+            },
+            "required": ["id"],
+            "additionalProperties": false
+        })
+    },
+    method! {
+        "search.removeSite", true, Now(remove_site), "{ok}",
+        "Remove a custom Tab-to-search site shortcut",
+        json!({
+            "type": "object",
+            "properties": {
+                "id": { "type": "string", "description": "A site search id" }
+            },
+            "required": ["id"],
+            "additionalProperties": false
+        })
     },
 ];
 

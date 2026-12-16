@@ -4,7 +4,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::{Map, Value, json};
 
-use super::source_maps::{safe_whole, utf16_slice};
+use super::source_maps::{safe_whole, text, utf16_slice};
 
 pub const MAX_PROPERTIES: usize = 64;
 const MAX_RULES: usize = 2000;
@@ -102,10 +102,6 @@ pub struct SheetHeader {
 
 fn field<'a>(value: Option<&'a Value>, key: &str) -> Option<&'a Value> {
     value.and_then(Value::as_object).and_then(|f| f.get(key))
-}
-
-fn text(value: Option<&Value>, max: usize) -> Option<String> {
-    value.and_then(Value::as_str).map(|s| utf16_slice(s, max))
 }
 
 fn list(value: Option<&Value>) -> &[Value] {

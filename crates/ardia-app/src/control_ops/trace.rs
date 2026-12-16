@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::{Map, Value, json};
 
-use super::source_maps::utf16_slice;
+use super::source_maps::text;
 
 pub const MAX_TRACE_EVENTS: usize = 1_000_000;
 const MAX_URL: usize = 2048;
@@ -58,10 +58,6 @@ fn field<'a>(value: Option<&'a Value>, key: &str) -> Option<&'a Value> {
 
 fn num(value: Option<&Value>) -> Option<f64> {
     value.and_then(Value::as_f64).filter(|v| v.is_finite())
-}
-
-fn text(value: Option<&Value>, max: usize) -> Option<String> {
-    value.and_then(Value::as_str).map(|s| utf16_slice(s, max))
 }
 
 fn truthy(value: &Option<String>) -> bool {

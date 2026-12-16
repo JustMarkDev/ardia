@@ -3,20 +3,16 @@ use ardia_ui::site::model::ContentBlockerView;
 use ardia_ui::sync_api::FolderInfo;
 use serde_json::{Value, json};
 
-use super::table::{Run, SocketMethod};
+use super::table::{SocketMethod, method};
 use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;
 
 pub const BLOCKER_UNAVAILABLE: &str = "unavailable";
 
-pub const METHODS: &[SocketMethod] = &[SocketMethod {
-    name: "features.status",
-    mutates: false,
-    description: "What Settings shows for the features a packaged build must ship working, read without changing anything from the same state and copy Settings renders: the platform, Updates (started, whether this platform starts it at launch, whether this instance is set up, whether this build carries update config, whether its updater backend loads and how its start went, and the not-set-up line Settings › Updates would show), the built-in ad blocker (loaded, ready, on, list and filter counts, whether Settings' Content Blocking toggles are available, and a fixed error code) and the Sync sentences Settings builds from its platform words",
-    params,
-    result: "{platform, updates: {started, startsOnLaunch, buildConfigured, backendAvailable, backendStart, configured?, notSetUp?, buildNotSetUp?, channel?, canCheck?, version?}, adBlocker: {loaded, ready, enabled, settingsAvailable, lists, enabledLists, failedLists, networkFilters, cosmeticFilters, error}, syncCopy}",
-    run: Run::Now(status),
-    wait: None,
+pub const METHODS: &[SocketMethod] = &[method! {
+    "features.status", false, Now(status), "{platform, updates: {started, startsOnLaunch, buildConfigured, backendAvailable, backendStart, configured?, notSetUp?, buildNotSetUp?, channel?, canCheck?, version?}, adBlocker: {loaded, ready, enabled, settingsAvailable, lists, enabledLists, failedLists, networkFilters, cosmeticFilters, error}, syncCopy}",
+    "What Settings shows for the features a packaged build must ship working, read without changing anything from the same state and copy Settings renders: the platform, Updates (started, whether this platform starts it at launch, whether this instance is set up, whether this build carries update config, whether its updater backend loads and how its start went, and the not-set-up line Settings › Updates would show), the built-in ad blocker (loaded, ready, on, list and filter counts, whether Settings' Content Blocking toggles are available, and a fixed error code) and the Sync sentences Settings builds from its platform words",
+    params()
 }];
 
 fn params() -> Value {

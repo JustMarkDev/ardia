@@ -6,9 +6,9 @@ use ardia_theme::ProfileColor;
 use ardia_theme::profile_theme::ProfileTheme;
 use serde_json::{Value, json};
 
-use super::kit::{bad, didnt, expect, failed, now, profile_arg, refused};
+use super::kit::{act, bad, didnt, expect, failed, now, or_done, profile_arg, refused};
 use super::schema;
-use super::table::{Done, Run, SocketMethod};
+use super::table::{Done, SocketMethod, method};
 use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;
 
@@ -59,12 +59,6 @@ fn color_param(p: &Value) -> Option<ProfileColor> {
     p.get("color")
         .and_then(Value::as_str)
         .and_then(ProfileColor::from_key)
-}
-
-fn act(c: &AppCoordinator, action: Action) -> Result<(), ControlError> {
-    c.dispatch_action(action)
-        .map(|_| ())
-        .map_err(|e| didnt(e.to_string()))
 }
 
 fn create(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
@@ -278,10 +272,7 @@ fn has_bound_folders(c: &AppCoordinator, id: &ProfileId) -> bool {
 
 fn delete(c: &AppCoordinator, connection: u64, p: Value, done: Done) {
     let s = now(c);
-    let id = match profile_arg(&s, p.get("profile")) {
-        Ok(id) => id,
-        Err(e) => return done(Err(e)),
-    };
+    let id = or_done!(profile_arg(&s, p.get("profile")), done);
     if s.profile_order.len() <= 1 {
         return done(Err(refused("That's the only profile.")));
     }
@@ -322,10 +313,7 @@ fn delete(c: &AppCoordinator, connection: u64, p: Value, done: Done) {
             ))));
         };
         if yes && !has_bound_folders(&c, &id) {
-            let _write = match crate::request_ticket::admit_write() {
-                Ok(write) => write,
-                Err(problem) => return done(Err(problem)),
-            };
+            let _write = or_done!(crate::request_ticket::admit_write(), done);
             let _ = c.dispatch_action(Action::DeleteProfile {
                 profile: id.clone(),
             });
@@ -340,104 +328,59 @@ fn profile_params() -> Value {
 }
 
 pub const METHODS: &[SocketMethod] = &[
-    SocketMethod {
-        name: "profiles.list",
-        mutates: false,
-        description: "Profiles (spaces) in sidebar order, with their look and what they share",
-        params: schema::empty,
-        result: "[profile]",
-        run: Run::Now(list),
-        wait: None,
+    method! {
+        "profiles.list", false, Now(list), "[profile]",
+        "Profiles (spaces) in sidebar order, with their look and what they share",
+        schema::empty()
     },
-    SocketMethod {
-        name: "profiles.create",
-        mutates: true,
-        description: "Make a profile (space)",
-        params: || {
-            schema::obj(
-                json!({
-                    "name": schema::text("Its name"),
-                    "color": schema::one_of(&["plum", "blue", "purple", "pink", "red", "orange", "yellow", "green", "neutral"], "Its colour"),
-                    "icon": schema::text("An emoji"),
-                    "shareDataWith": schema::text("A profile whose cookies, history and extensions it shares"),
-                    "shareTopApps": schema::bool("Share Top Apps with the default profile")
-                }),
-                &["name"],
-            )
-        },
-        result: "profile",
-        run: Run::Now(create),
-        wait: None,
+    method! {
+        "profiles.create", true, Now(create), "profile",
+        "Make a profile (space)",
+        schema::obj(json!({
+            "name": schema::text("Its name"),
+            "color": schema::one_of(&["plum", "blue", "purple", "pink", "red", "orange", "yellow", "green", "neutral"], "Its colour"),
+            "icon": schema::text("An emoji"),
+            "shareDataWith": schema::text("A profile whose cookies, history and extensions it shares"),
+            "shareTopApps": schema::bool("Share Top Apps with the default profile")
+        }), &["name"])
     },
-    SocketMethod {
-        name: "profiles.update",
-        mutates: true,
-        description: "Rename a profile or change its icon and switches",
-        params: || {
-            schema::obj(
-                json!({
-                    "profile": schema::profile(),
-                    "name": schema::text("Its name"),
-                    "icon": {"type": ["string", "null"], "description": "An emoji, or null for none"},
-                    "pinnedCollapsed": schema::bool("Fold its pinned area"),
-                    "shareTopApps": schema::bool("Share Top Apps"),
-                    "syncTabs": schema::bool("Sync its open tabs")
-                }),
-                &["profile"],
-            )
-        },
-        result: "profile",
-        run: Run::Now(update),
-        wait: None,
+    method! {
+        "profiles.update", true, Now(update), "profile",
+        "Rename a profile or change its icon and switches",
+        schema::obj(json!({
+            "profile": schema::profile(),
+            "name": schema::text("Its name"),
+            "icon": {"type": ["string", "null"], "description": "An emoji, or null for none"},
+            "pinnedCollapsed": schema::bool("Fold its pinned area"),
+            "shareTopApps": schema::bool("Share Top Apps"),
+            "syncTabs": schema::bool("Sync its open tabs")
+        }), &["profile"])
     },
-    SocketMethod {
-        name: "profiles.setLook",
-        mutates: true,
-        description: "Change a profile's colour and theme",
-        params: || {
-            schema::obj(
-                json!({
-                    "profile": schema::profile(),
-                    "color": schema::one_of(&["plum", "blue", "purple", "pink", "red", "orange", "yellow", "green", "neutral"], "Its theme colour; switching brings back the edits you made to that colour"),
-                    "theme": {"type": ["string", "object", "null"], "description": "An edit of the theme colour: a #rrggbb to start one from, a theme object as profiles.list shows, or null to reset the colour to its original"}
-                }),
-                &["profile"],
-            )
-        },
-        result: "profile",
-        run: Run::Now(set_look),
-        wait: None,
+    method! {
+        "profiles.setLook", true, Now(set_look), "profile",
+        "Change a profile's colour and theme",
+        schema::obj(json!({
+            "profile": schema::profile(),
+            "color": schema::one_of(&["plum", "blue", "purple", "pink", "red", "orange", "yellow", "green", "neutral"], "Its theme colour; switching brings back the edits you made to that colour"),
+            "theme": {"type": ["string", "object", "null"], "description": "An edit of the theme colour: a #rrggbb to start one from, a theme object as profiles.list shows, or null to reset the colour to its original"}
+        }), &["profile"])
     },
-    SocketMethod {
-        name: "profiles.reorder",
-        mutates: true,
-        description: "Put the profiles in this order",
-        params: || {
-            schema::obj(
-                json!({ "profiles": schema::ids("Every profile id, in the new order", 200) }),
-                &["profiles"],
-            )
-        },
-        result: "[profile]",
-        run: Run::Now(reorder),
-        wait: None,
+    method! {
+        "profiles.reorder", true, Now(reorder), "[profile]",
+        "Put the profiles in this order",
+        schema::obj(
+            json!({ "profiles": schema::ids("Every profile id, in the new order", 200) }),
+            &["profiles"],
+        )
     },
-    SocketMethod {
-        name: "profiles.setDefault",
-        mutates: true,
-        description: "Make a profile the one new windows and links open in",
-        params: profile_params,
-        result: "profile",
-        run: Run::Now(set_default),
-        wait: None,
+    method! {
+        "profiles.setDefault", true, Now(set_default), "profile",
+        "Make a profile the one new windows and links open in",
+        profile_params()
     },
-    SocketMethod {
-        name: "profiles.delete",
-        mutates: true,
-        description: "Delete a profile and its data; Ardia asks the user to confirm first",
-        params: profile_params,
-        result: "{deleted}",
-        run: Run::Later(delete),
-        wait: Some(super::table::A_PERSON_ANSWERS),
+    method! {
+        "profiles.delete", true, Later(delete) wait Some(super::table::A_PERSON_ANSWERS), "{deleted}",
+        "Delete a profile and its data; Ardia asks the user to confirm first",
+        profile_params()
     },
 ];

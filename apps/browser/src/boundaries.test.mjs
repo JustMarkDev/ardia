@@ -95,7 +95,8 @@ function analyzeRustFile(path, text) {
   return analysis;
 }
 const RUST_SOCKET_AREA = /^\s*area: "([^"\n]*)",/gm;
-const RUST_TABLE_METHOD = /(?:^|\bSocketMethod\s*\{)\s*name:\s*"([^".\n]*)\.[^"\n]*",/gm;
+const RUST_TABLE_METHOD = /(?:(?:^|\bSocketMethod\s*\{)\s*name:|\bmethod!\s*[{([])\s*"([^".\n]*)\.[^"\n]*",/gm;
+const RUST_TABLE_FILE = /\bSocketMethod\s*\{|\bmethod!\s*[{([]\s*"/;
 const RUST_TABLE_DIR = "crates/ardia-app/src/control_ops/";
 const ALL_RUST_FILES = walk(CRATES, (n) => n.endsWith(".rs"));
 const rustSources = (read) => {
@@ -134,7 +135,7 @@ function detectedEntries(read = readFromDisk) {
     if (drops) add("rust-external-drop", file, { count: drops });
     for (const name of adapters) add("rust-sync-adapter", `${file}#${name}`);
   }
-  const tables = rustFiles.filter((f) => f.startsWith(RUST_TABLE_DIR) && /SocketMethod\s*\{/.test(read(f)));
+  const tables = rustFiles.filter((f) => f.startsWith(RUST_TABLE_DIR) && RUST_TABLE_FILE.test(read(f)));
   const areas = [...matches(read(`${CRATES}/ardia-app/src/control_protocol.rs`), RUST_SOCKET_AREA), ...tables.flatMap((f) => matches(read(f), RUST_TABLE_METHOD))];
   for (const area of unique(areas)) {
     if (KIND.test(area)) add("rust-socket-area", area, { count: areas.filter((a) => a === area).length });
@@ -243,6 +244,8 @@ const PROMISED_FORMS = {
     { form: "a table method in an area with a row", file: "crates/ardia-app/src/control_ops/splits.rs", code: '    name: "splits.fixture",', changed: "rust-socket-area:splits" },
     { form: "a single inline table method", file: "crates/ardia-app/src/control_ops/favicons.rs", code: 'pub const MORE: &[SocketMethod] = &[SocketMethod { name: "favicons.fixture", ..BASE }];', changed: "rust-socket-area:favicons" },
     { form: "a table method in a new area", file: "crates/ardia-app/src/control_ops/splits.rs", code: '    name: "fixture.list",', missing: "rust-socket-area:fixture" },
+    { form: "a method! macro entry in an area with a row", file: "crates/ardia-app/src/control_ops/handoff.rs", code: 'pub const MORE: &[SocketMethod] = &[method! {\n    "tabs.fixture", false, Now(fixture), "{}", "Fixture", json!({}),\n}];', changed: "rust-socket-area:tabs" },
+    { form: "a method! macro entry in a new area", file: "crates/ardia-app/src/control_ops/downloads.rs", code: 'pub const MORE: &[SocketMethod] = &[method!("fixture.list", false, Now(fixture), "{}", "Fixture", json!({}))];', missing: "rust-socket-area:fixture" },
   ],
 };
 

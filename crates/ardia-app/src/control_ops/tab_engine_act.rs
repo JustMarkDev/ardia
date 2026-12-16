@@ -1,5 +1,6 @@
 use serde_json::{Map, Value, json};
 
+use super::kit::bad;
 use super::source_maps::safe_whole;
 use super::tab_engine::{MAX_COORDINATE, coord, flag, int, object, tab_param};
 use crate::ipc::ControlError;
@@ -60,10 +61,6 @@ pub const ACT_WHOLE_KEYS: &[&str] = &[
     "consoleLimit",
     "networkLimit",
 ];
-
-fn bad(message: impl Into<String>) -> ControlError {
-    ControlError::new("bad_request", message)
-}
 
 fn valid_act_coord(value: Option<&Value>) -> bool {
     value

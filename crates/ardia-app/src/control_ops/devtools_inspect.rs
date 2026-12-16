@@ -4,10 +4,11 @@ use serde_json::{Value, json};
 
 use super::devtools::{forget_inspection, inspect_owner, inspection_events, watch_inspection};
 use super::issues::{MAX_ISSUES, describe_issues};
+use super::kit::{bad, failed, or_done, refused};
 use super::source_maps::{MAX_MAPS_PER_CALL, Resolver};
 use super::stacks::{CAUSE_CHAIN_FUNCTION, chain_of, resolve_chain};
 use super::tab_engine::{engine_failure, engine_tab};
-use super::table::{Done, Run, SocketMethod};
+use super::table::{Done, SocketMethod, method};
 use super::targets::{Serving, tab_of, timer};
 use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;
@@ -22,8 +23,7 @@ fn count(field: &'static str, by: usize) {
 pub fn stack_trace(params: &Value) -> Result<Value, ControlError> {
     let chain = chain_of(params.get("error").unwrap_or(&Value::Null));
     if chain.is_empty() {
-        return Err(ControlError::new(
-            "bad_request",
+        return Err(bad(
             "error must be an error ({name, message, stack, cause}), a list of them, or {exceptionDetails}.",
         ));
     }
@@ -88,8 +88,7 @@ pub struct Inspection {
 impl Inspection {
     pub async fn open(c: &AppCoordinator, tab: &ardia_state::TabId) -> Result<Self, ControlError> {
         let (Some(engine), Some(target)) = (c.engine(), engine_tab(c, tab)) else {
-            return Err(ControlError::new(
-                "failed",
+            return Err(failed(
                 "This Ardia can't open a DevTools inspection session on a tab yet.",
             ));
         };
@@ -103,10 +102,7 @@ impl Inspection {
         let opened = match opened {
             futures::future::Either::Left((answer, _)) => answer.map_err(engine_failure)?,
             futures::future::Either::Right(_) => {
-                return Err(ControlError::new(
-                    "failed",
-                    "The tab didn't open an inspection session in time.",
-                ));
+                return Err(failed("The tab didn't open an inspection session in time."));
             }
         };
         let session = opened.get("session").and_then(Value::as_i64).unwrap_or(0);
@@ -119,10 +115,7 @@ impl Inspection {
         )
         .await
         {
-            return Err(ControlError::new(
-                "failed",
-                "The tab's inspection session ended as it opened.",
-            ));
+            return Err(failed("The tab's inspection session ended as it opened."));
         }
         watch_inspection(session, &target.profile, &owner);
         Ok(Self {
@@ -136,10 +129,9 @@ impl Inspection {
 
     pub async fn send(&self, method: &str, params: Value) -> Result<Value, ControlError> {
         let Some(&known) = INSPECTION_METHODS.iter().find(|m| **m == method) else {
-            return Err(ControlError::new(
-                "refused",
-                format!("An inspection session never sends {method}."),
-            ));
+            return Err(refused(format!(
+                "An inspection session never sends {method}."
+            )));
         };
         let args = json!({ "session": self.session, "owner": self.owner, "method": known, "params": params });
         let reply = self
@@ -154,7 +146,7 @@ impl Inspection {
     }
 
     pub fn events(&self) -> Result<Vec<(String, Value)>, ControlError> {
-        inspection_events(self.session).ok_or_else(|| ControlError::new("failed", SESSION_ENDED))
+        inspection_events(self.session).ok_or_else(|| failed(SESSION_ENDED))
     }
 
     pub fn session(&self) -> i64 {
@@ -190,15 +182,11 @@ impl Inspection {
 
 fn issues(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
     if params.get("tab").is_some() && params.get("issues").is_some() {
-        return done(Err(ControlError::new(
-            "bad_request",
-            "Give tab or issues, not both.",
-        )));
+        return done(Err(bad("Give tab or issues, not both.")));
     }
     let Some(tab_param) = params.get("tab") else {
         let Some(list) = params.get("issues").and_then(Value::as_array) else {
-            return done(Err(ControlError::new(
-                "bad_request",
+            return done(Err(bad(
                 "Give a tab to collect its issues, or issues to explain.",
             )));
         };
@@ -211,21 +199,15 @@ fn issues(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
         return done(Ok(described));
     };
     let state = c.store().snapshot();
-    let tab = match tab_of(&state, Some(tab_param)) {
-        Ok(tab) => tab,
-        Err(problem) => return done(Err(problem)),
-    };
+    let tab = or_done!(tab_of(&state, Some(tab_param)), done);
     let wait = Duration::from_millis(params.get("waitMs").and_then(Value::as_u64).unwrap_or(500));
     let serving = Serving::new(c, connection, "devtools.issues");
     let weak = c.weak();
     c.spawn(async move {
         let Some(coordinator) = weak.upgrade() else {
-            return done(Err(ControlError::new("failed", SESSION_ENDED)));
+            return done(Err(failed(SESSION_ENDED)));
         };
-        let inspection = match Inspection::open(&coordinator, &tab).await {
-            Ok(i) => i,
-            Err(problem) => return done(Err(problem)),
-        };
+        let inspection = or_done!(Inspection::open(&coordinator, &tab).await, done);
         drop(coordinator);
         let outcome = match inspection.send("Audits.enable", json!({})).await {
             Err(problem) => Err(problem),
@@ -238,10 +220,7 @@ fn issues(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
         if let Err(problem) = serving.still() {
             return done(Err(problem));
         }
-        let events = match outcome {
-            Ok(events) => events,
-            Err(problem) => return done(Err(problem)),
-        };
+        let events = or_done!(outcome, done);
         let raw: Vec<Value> = events
             .into_iter()
             .filter(|(method, _)| method == "Audits.issueAdded")
@@ -270,10 +249,7 @@ async fn styles_in(
         .await?;
     let Some(root) = super::source_maps::safe_whole(doc.get("root").and_then(|r| r.get("nodeId")))
     else {
-        return Err(ControlError::new(
-            "failed",
-            "The page has no document to inspect.",
-        ));
+        return Err(failed("The page has no document to inspect."));
     };
     let shown = super::source_maps::utf16_slice(selector, 120);
     let found = inspection
@@ -282,18 +258,10 @@ async fn styles_in(
             json!({ "nodeId": root, "selector": selector }),
         )
         .await
-        .map_err(|_| {
-            ControlError::new(
-                "bad_request",
-                format!("{shown} isn't a valid CSS selector."),
-            )
-        })?;
+        .map_err(|_| bad(format!("{shown} isn't a valid CSS selector.")))?;
     let node = super::source_maps::safe_whole(found.get("nodeId")).filter(|n| *n > 0);
     let Some(node) = node else {
-        return Err(ControlError::new(
-            "failed",
-            format!("Nothing on the page matches {shown}."),
-        ));
+        return Err(failed(format!("Nothing on the page matches {shown}.")));
     };
     let matched = inspection
         .send("CSS.getMatchedStylesForNode", json!({ "nodeId": node }))
@@ -321,10 +289,7 @@ async fn styles_in(
 
 fn styles(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
     let state = c.store().snapshot();
-    let tab = match tab_of(&state, params.get("tab")) {
-        Ok(tab) => tab,
-        Err(problem) => return done(Err(problem)),
-    };
+    let tab = or_done!(tab_of(&state, params.get("tab")), done);
     let selector = params
         .get("selector")
         .and_then(Value::as_str)
@@ -334,13 +299,10 @@ fn styles(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
         || selector.encode_utf16().count() > super::cascade::SELECTOR_LIMIT
         || selector.contains('\0')
     {
-        return done(Err(ControlError::new(
-            "bad_request",
-            format!(
-                "selector must be a CSS selector of at most {} characters.",
-                super::cascade::SELECTOR_LIMIT
-            ),
-        )));
+        return done(Err(bad(format!(
+            "selector must be a CSS selector of at most {} characters.",
+            super::cascade::SELECTOR_LIMIT
+        ))));
     }
     let properties: Option<Vec<String>> =
         params
@@ -357,12 +319,9 @@ fn styles(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
     let weak = c.weak();
     c.spawn(async move {
         let Some(coordinator) = weak.upgrade() else {
-            return done(Err(ControlError::new("failed", SESSION_ENDED)));
+            return done(Err(failed(SESSION_ENDED)));
         };
-        let inspection = match Inspection::open(&coordinator, &tab).await {
-            Ok(i) => i,
-            Err(problem) => return done(Err(problem)),
-        };
+        let inspection = or_done!(Inspection::open(&coordinator, &tab).await, done);
         drop(coordinator);
         let outcome = styles_in(&inspection, &selector, properties).await;
         inspection.close();
@@ -389,65 +348,43 @@ fn cause_chain(_: &AppCoordinator, _: u64, _: &Value) -> Result<Value, ControlEr
 }
 
 pub const METHODS: &[SocketMethod] = &[
-    SocketMethod {
-        name: "devtools.issues",
-        mutates: false,
-        description: "DevTools Issues for a tab (CORS, cookies and SameSite, Content Security Policy, mixed content, deprecations, …), each explained with a fix and the affected request, element, source line or cookie (never its value). Or explain Audits.issueAdded payloads you pass as issues",
-        params: || {
-            json!({ "type": "object", "properties": {
-                "tab": { "type": "string", "description": "A tab id from windows or tabs.list" },
-                "waitMs": { "type": "integer", "description": "How long to listen for new issues after the existing ones arrive, in milliseconds (default 500)", "minimum": 0, "maximum": 10000 },
-                "issues": { "type": "array", "maxItems": MAX_ISSUES * 4, "description": "Audits.issueAdded payloads (or their issue objects) to explain instead of reading a tab" }
-            }, "required": [], "additionalProperties": false })
-        },
-        result: "{tab, issues:[{code, kind, severity, title, explanation, fix, reasons, affected:{request, nodeId, frameId, source, cookie}}], dropped, byKind}",
-        run: Run::Later(issues),
-        wait: Some(Duration::from_secs(30)),
+    method! {
+        "devtools.issues", false, Later(issues) wait Some(Duration::from_secs(30)), "{tab, issues:[{code, kind, severity, title, explanation, fix, reasons, affected:{request, nodeId, frameId, source, cookie}}], dropped, byKind}",
+        "DevTools Issues for a tab (CORS, cookies and SameSite, Content Security Policy, mixed content, deprecations, …), each explained with a fix and the affected request, element, source line or cookie (never its value). Or explain Audits.issueAdded payloads you pass as issues",
+        json!({ "type": "object", "properties": {
+            "tab": { "type": "string", "description": "A tab id from windows or tabs.list" },
+            "waitMs": { "type": "integer", "description": "How long to listen for new issues after the existing ones arrive, in milliseconds (default 500)", "minimum": 0, "maximum": 10000 },
+            "issues": { "type": "array", "maxItems": MAX_ISSUES * 4, "description": "Audits.issueAdded payloads (or their issue objects) to explain instead of reading a tab" }
+        }, "required": [], "additionalProperties": false })
     },
-    SocketMethod {
-        name: "devtools.styles",
-        mutates: false,
-        description: "Which CSS rule wins for each property of the first element matching a selector: the winning declaration with its selector, specificity, origin and stylesheet line, every overridden one with why it lost, and the computed value. Without properties, the ones the page's own rules set",
-        params: || {
-            json!({ "type": "object", "properties": {
-                "tab": { "type": "string", "description": "A tab id from windows or tabs.list" },
-                "selector": { "type": "string", "description": "A CSS selector; the first match is inspected" },
-                "properties": { "type": "array", "items": { "type": "string", "pattern": "^(?:--[A-Za-z0-9_-]{1,200}|-?[a-zA-Z][a-zA-Z0-9-]{0,80})$" }, "maxItems": super::cascade::MAX_PROPERTIES, "description": "CSS property names to explain" }
-            }, "required": ["tab", "selector"], "additionalProperties": false })
-        },
-        result: "{tab, selector, properties:[{property, computed, winner:{value, important, origin, selector, specificity, source, inheritedFrom}, overridden:[{…, reason}]}]}",
-        run: Run::Later(styles),
-        wait: Some(Duration::from_secs(60)),
+    method! {
+        "devtools.styles", false, Later(styles) wait Some(Duration::from_secs(60)), "{tab, selector, properties:[{property, computed, winner:{value, important, origin, selector, specificity, source, inheritedFrom}, overridden:[{…, reason}]}]}",
+        "Which CSS rule wins for each property of the first element matching a selector: the winning declaration with its selector, specificity, origin and stylesheet line, every overridden one with why it lost, and the computed value. Without properties, the ones the page's own rules set",
+        json!({ "type": "object", "properties": {
+            "tab": { "type": "string", "description": "A tab id from windows or tabs.list" },
+            "selector": { "type": "string", "description": "A CSS selector; the first match is inspected" },
+            "properties": { "type": "array", "items": { "type": "string", "pattern": "^(?:--[A-Za-z0-9_-]{1,200}|-?[a-zA-Z][a-zA-Z0-9-]{0,80})$" }, "maxItems": super::cascade::MAX_PROPERTIES, "description": "CSS property names to explain" }
+        }, "required": ["tab", "selector"], "additionalProperties": false })
     },
-    SocketMethod {
-        name: "devtools.stackTrace",
-        mutates: false,
-        description: "Resolve an error's stack through source maps, keeping its whole Error.cause chain. error is {name, message, stack, cause}, a list of those (what Runtime.callFunctionOn on the error with devtools.causeChainFunction returns), or {exceptionDetails}. Maps come only from what you pass: sourceMaps (a map, its JSON, or a data: URL) or scripts (a script's text, whose inline data: map is read). Ardia fetches nothing",
-        params: || {
-            json!({ "type": "object", "properties": {
-                "error": { "type": ["object", "array"], "description": "The error, its cause chain, or {exceptionDetails, causes}" },
-                "sourceMaps": { "type": "object", "description": format!("Source maps by script address (a map, its JSON or a data: URL), at most {MAX_MAPS_PER_CALL}") },
-                "scripts": { "type": "object", "description": format!("Script text by script address, for scripts with an inline data: source map, at most {MAX_MAPS_PER_CALL}") }
-            }, "required": ["error"], "additionalProperties": false })
-        },
-        result: "{chain:[{name, message, frames:[{functionName, url, line, column, async, original:{source, line, column, name}}]}], sourceMaps:{resolved, failed:[{url, reason}]}}",
-        run: Run::Now(stack_trace_method),
-        wait: None,
+    method! {
+        "devtools.stackTrace", false, Now(stack_trace_method), "{chain:[{name, message, frames:[{functionName, url, line, column, async, original:{source, line, column, name}}]}], sourceMaps:{resolved, failed:[{url, reason}]}}",
+        "Resolve an error's stack through source maps, keeping its whole Error.cause chain. error is {name, message, stack, cause}, a list of those (what Runtime.callFunctionOn on the error with devtools.causeChainFunction returns), or {exceptionDetails}. Maps come only from what you pass: sourceMaps (a map, its JSON, or a data: URL) or scripts (a script's text, whose inline data: map is read). Ardia fetches nothing",
+        json!({ "type": "object", "properties": {
+            "error": { "type": ["object", "array"], "description": "The error, its cause chain, or {exceptionDetails, causes}" },
+            "sourceMaps": { "type": "object", "description": format!("Source maps by script address (a map, its JSON or a data: URL), at most {MAX_MAPS_PER_CALL}") },
+            "scripts": { "type": "object", "description": format!("Script text by script address, for scripts with an inline data: source map, at most {MAX_MAPS_PER_CALL}") }
+        }, "required": ["error"], "additionalProperties": false })
     },
-    SocketMethod {
-        name: "devtools.causeChainFunction",
-        mutates: false,
-        description: "A function declaration to pass to Runtime.callFunctionOn with an error as this: it answers the error and its Error.cause chain as [{name, message, stack}] for devtools.stackTrace",
-        params: || json!({ "type": "object", "properties": {}, "required": [], "additionalProperties": false }),
-        result: "{functionDeclaration}",
-        run: Run::Now(cause_chain),
-        wait: None,
+    method! {
+        "devtools.causeChainFunction", false, Now(cause_chain), "{functionDeclaration}",
+        "A function declaration to pass to Runtime.callFunctionOn with an error as this: it answers the error and its Error.cause chain as [{name, message, stack}] for devtools.stackTrace",
+        json!({ "type": "object", "properties": {}, "required": [], "additionalProperties": false })
     },
 ];
 
 fn inspection_reply(reply: &Value) -> Result<Value, ControlError> {
     if let Some(message) = super::devtools::size_refusal(reply) {
-        return Err(ControlError::new("failed", message));
+        return Err(failed(message));
     }
     Ok(reply.get("result").cloned().unwrap_or(json!({})))
 }

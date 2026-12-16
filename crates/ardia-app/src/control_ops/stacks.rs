@@ -3,7 +3,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::{Value, json};
 
-use super::source_maps::{Resolver, original_position_for, safe_whole, utf16_slice};
+use super::source_maps::{Resolver, original_position_for, safe_whole, text, utf16_slice};
 
 pub const MAX_CAUSE_DEPTH: usize = 16;
 pub const MAX_FRAMES: usize = 64;
@@ -34,10 +34,6 @@ static FRAME_PREFIX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\s*at (?:(async) )?").expect("prefix"));
 static MESSAGE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^([A-Za-z_$][A-Za-z0-9_$]*): ([\s\S]*)$").expect("message"));
-
-fn text(value: Option<&Value>, max: usize) -> Option<String> {
-    value.and_then(Value::as_str).map(|s| utf16_slice(s, max))
-}
 
 fn field<'a>(value: Option<&'a Value>, key: &str) -> Option<&'a Value> {
     value.and_then(Value::as_object).and_then(|f| f.get(key))

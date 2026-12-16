@@ -6,9 +6,9 @@ use ardia_ui::window::page_overlays::HandoffCard;
 use futures::channel::oneshot;
 use serde_json::{Value, json};
 
-use super::kit::{bad, now, refused};
+use super::kit::{bad, now, or_done, refused};
 use super::source_maps::safe_whole;
-use super::table::{Done, Run, SocketMethod};
+use super::table::{Done, SocketMethod, method};
 use super::targets::tab_of;
 use crate::coordinator::{AppCoordinator, ShellEffect};
 use crate::handoff::{DEFAULT_SECONDS, HANDOFF_WAIT, MAX_SECONDS, Outcome, Pending, site_of};
@@ -77,10 +77,7 @@ fn handoff(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
 
 fn hand_over(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
     let state = now(c);
-    let tab = match tab_of(&state, params.get("tab")) {
-        Ok(tab) => tab,
-        Err(problem) => return done(Err(problem)),
-    };
+    let tab = or_done!(tab_of(&state, params.get("tab")), done);
     if c.config.background && !c.control_policy().handoff_in_background {
         return done(Err(refused(
             "A handoff needs the person in front of Ardia, and a background instance has no window to show it in.",
@@ -214,22 +211,16 @@ fn hand_over(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
     });
 }
 
-pub const METHODS: &[SocketMethod] = &[SocketMethod {
-    name: "tabs.handoff",
-    mutates: true,
-    description: "Hand a tab to the person for a step only they can do (a CAPTCHA, a passkey, a one-time code, a site's sign-in approval), then wait: Ardia shows the tab, brings its window forward and puts a card over the page with the reason, Cancel and Done. Ardia asks the person to finish it; the reply comes when they press Done (done) or Cancel (cancelled), when seconds run out (timeout), or when the tab closes or the connection ends (closed). url and title are the tab's at the end, null when it closed",
-    params: || {
-        json!({ "type": "object", "properties": {
-            "tab": { "type": "string", "description": "A tab id from windows or tabs.list" },
-            "reason": { "type": "string", "description": "One short sentence on what the person needs to do, shown on the card" },
-            "doneHint": { "type": "string", "description": "When to hand back, such as when your inbox shows; shown under the reason" },
-            "seconds": { "type": "integer", "minimum": 1, "maximum": MAX_SECONDS, "description": "How long to wait for the person before answering timeout (default 300)" },
-            "focus": { "type": "boolean", "description": "false leaves the window where it is; the tab is shown either way (default true)" }
-        }, "required": ["tab", "reason"], "additionalProperties": false })
-    },
-    result: "{tab, outcome, waitedMs, url, title}",
-    run: Run::Later(handoff),
-    wait: Some(crate::handoff::HANDOFF_WAIT),
+pub const METHODS: &[SocketMethod] = &[method! {
+    "tabs.handoff", true, Later(handoff) wait Some(crate::handoff::HANDOFF_WAIT), "{tab, outcome, waitedMs, url, title}",
+    "Hand a tab to the person for a step only they can do (a CAPTCHA, a passkey, a one-time code, a site's sign-in approval), then wait: Ardia shows the tab, brings its window forward and puts a card over the page with the reason, Cancel and Done. Ardia asks the person to finish it; the reply comes when they press Done (done) or Cancel (cancelled), when seconds run out (timeout), or when the tab closes or the connection ends (closed). url and title are the tab's at the end, null when it closed",
+    json!({ "type": "object", "properties": {
+        "tab": { "type": "string", "description": "A tab id from windows or tabs.list" },
+        "reason": { "type": "string", "description": "One short sentence on what the person needs to do, shown on the card" },
+        "doneHint": { "type": "string", "description": "When to hand back, such as when your inbox shows; shown under the reason" },
+        "seconds": { "type": "integer", "minimum": 1, "maximum": MAX_SECONDS, "description": "How long to wait for the person before answering timeout (default 300)" },
+        "focus": { "type": "boolean", "description": "false leaves the window where it is; the tab is shown either way (default true)" }
+    }, "required": ["tab", "reason"], "additionalProperties": false })
 }];
 
 #[cfg(test)]

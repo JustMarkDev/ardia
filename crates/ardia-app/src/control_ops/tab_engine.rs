@@ -4,12 +4,14 @@ use crate::control_ops::interceptors::with_tab;
 use ardia_state::TabId;
 use serde_json::{Map, Value, json};
 
+use super::kit::{bad, failed, or_done};
 use super::redact::{redact_text, redact_url};
 use super::source_maps::safe_whole;
 pub use super::tab_engine_act::checked_act_params;
 use super::tab_engine_act::{ACT_KEYS, ACT_WHOLE_KEYS, act_params};
-use super::table::{Done, Run, SocketMethod};
+use super::table::{Done, SocketMethod, method};
 use super::targets::{Serving, tab_of};
+use super::trace::n as number;
 use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;
 
@@ -69,11 +71,11 @@ pub fn engine_tab(c: &AppCoordinator, tab: &TabId) -> Option<EngineTab> {
 }
 
 pub fn engine_failure(problem: impl std::fmt::Display) -> ControlError {
-    ControlError::new("failed", problem.to_string())
+    failed(problem.to_string())
 }
 
 fn no_page(tab: &TabId) -> ControlError {
-    ControlError::new("failed", format!("Tab {tab} has no page open."))
+    failed(format!("Tab {tab} has no page open."))
 }
 
 fn defined(params: &Value, keys: &[&str], into: &mut Map<String, Value>) {
@@ -184,10 +186,7 @@ fn forward_with_transform(
         engine_call,
         keys,
     } = route;
-    let (target, serving) = match target_tab(c, &params, method, connection) {
-        Ok(found) => found,
-        Err(problem) => return done(Err(problem)),
-    };
+    let (target, serving) = or_done!(target_tab(c, &params, method, connection), done);
     let mut args = Map::new();
     if reader == PageReader::Plugin {
         if plugin_refuses_tab(&c.store().snapshot(), &target.tab) {
@@ -225,12 +224,8 @@ fn point_problem(params: &Value) -> Option<ControlError> {
     let has_x = params.get("x").is_some();
     let has_y = params.get("y").is_some();
     let has_point = has_x || has_y;
-    (has_ref == has_point || (has_point && !(has_x && has_y))).then(|| {
-        ControlError::new(
-            "bad_request",
-            "Give a ref, or a point as x and y, not both.",
-        )
-    })
+    (has_ref == has_point || (has_point && !(has_x && has_y)))
+        .then(|| bad("Give a ref, or a point as x and y, not both."))
 }
 
 const SNAPSHOT: Forward = Forward {
@@ -445,10 +440,7 @@ fn click(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
     if let Some(problem) = point_problem(&params) {
         return done(Err(problem));
     }
-    let (target, serving) = match target_tab(c, &params, "tabs.click", connection) {
-        Ok(found) => found,
-        Err(problem) => return done(Err(problem)),
-    };
+    let (target, serving) = or_done!(target_tab(c, &params, "tabs.click", connection), done);
     let Some(engine) = c.engine() else {
         return done(Err(no_page(&target.tab)));
     };
@@ -510,10 +502,7 @@ fn click(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
 fn screenshot(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
     let mut params = params;
     if params.get("clip").is_some() && params.get("ref").is_some() {
-        return done(Err(ControlError::new(
-            "bad_request",
-            "Give clip or ref, not both.",
-        )));
+        return done(Err(bad("Give clip or ref, not both.")));
     }
     if let Some(clip) = params.get("clip").cloned() {
         params["clip"] = json!({
@@ -608,14 +597,6 @@ fn finite(value: Option<&Value>, fallback: f64) -> f64 {
         .and_then(Value::as_f64)
         .filter(|v| v.is_finite())
         .unwrap_or(fallback)
-}
-
-fn number(value: f64) -> Value {
-    if value.fract() == 0.0 && value.abs() < 9_007_199_254_740_992.0 {
-        json!(value as i64)
-    } else {
-        json!(value)
-    }
 }
 
 fn utf16_take(text: &str, units: usize) -> String {
@@ -802,13 +783,10 @@ fn count(consent: &Option<ardia_telemetry::consent::Consent>, field: &'static st
 
 fn diagnostics(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
     let consent = ardia_telemetry::counts::consent_in_scope();
-    let (target, serving) = match target_tab(c, &params, "tabs.diagnostics", connection) {
-        Ok(found) => found,
-        Err(problem) => return done(Err(problem)),
-    };
+    let (target, serving) = or_done!(target_tab(c, &params, "tabs.diagnostics", connection), done);
     let Some(engine) = c.engine() else {
         count(&consent, "cli_tab_tools_engine_missing");
-        return done(Err(ControlError::new("failed", MISSING)));
+        return done(Err(failed(MISSING)));
     };
     let since = params.get("since").and_then(Value::as_f64).unwrap_or(0.0);
     let kind = params
@@ -843,15 +821,12 @@ fn diagnostics(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
             Ok(read) if read.is_object() => read,
             Ok(_) => {
                 count(&consent, "cli_tab_tools_engine_missing");
-                return done(Err(ControlError::new("failed", MISSING)));
+                return done(Err(failed(MISSING)));
             }
             Err(problem) => {
                 count(&consent, "cli_tab_tools_engine_missing");
                 let text = problem.to_string();
-                return done(Err(ControlError::new(
-                    "failed",
-                    if text.is_empty() { MISSING.to_owned() } else { text },
-                )));
+                return done(Err(failed(if text.is_empty() { MISSING.to_owned() } else { text })));
             }
         };
         if is_refusal(&read) {
@@ -889,10 +864,6 @@ fn diagnostics(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
         }
         done(Ok(answer))
     });
-}
-
-fn bad(message: impl Into<String>) -> ControlError {
-    ControlError::new("bad_request", message)
 }
 
 fn coordinate(value: Option<&Value>, name: &str) -> Result<f64, ControlError> {
@@ -1130,10 +1101,7 @@ fn input_field(action: &str) -> &'static str {
 
 fn input(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
     let consent = ardia_telemetry::counts::consent_in_scope();
-    let (target, serving) = match target_tab(c, &params, "tabs.input", connection) {
-        Ok(found) => found,
-        Err(problem) => return done(Err(problem)),
-    };
+    let (target, serving) = or_done!(target_tab(c, &params, "tabs.input", connection), done);
     let checked = match checked_input(&params) {
         Ok(checked) => checked,
         Err(problem) => {
@@ -1144,7 +1112,7 @@ fn input(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
     let action = checked["action"].as_str().unwrap_or_default().to_owned();
     let Some(engine) = c.engine() else {
         count(&consent, "cli_tab_tools_engine_missing");
-        return done(Err(ControlError::new("failed", MISSING)));
+        return done(Err(failed(MISSING)));
     };
     let point = agent_point(&Value::Object(checked.clone()));
     let stamp = c.note_agent_input(connection, target.tab.clone());
@@ -1169,14 +1137,11 @@ fn input(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
         };
         let missing = |problem: String, consent: &Option<ardia_telemetry::consent::Consent>| {
             count(consent, "cli_tab_tools_engine_missing");
-            ControlError::new(
-                "failed",
-                if problem.is_empty() {
-                    MISSING.to_owned()
-                } else {
-                    problem
-                },
-            )
+            failed(if problem.is_empty() {
+                MISSING.to_owned()
+            } else {
+                problem
+            })
         };
         let first = primed.await;
         if let Err(problem) = serving.still() {
@@ -1221,7 +1186,7 @@ fn input(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
         if !is_refusal(&reply) && reply.get("painted").is_some() {
             clear();
             count(&consent, "cli_tab_input_refusals");
-            return done(Err(ControlError::new("failed", NOT_PAINTED)));
+            return done(Err(failed(NOT_PAINTED)));
         }
         if is_refusal(&reply) {
             clear();
@@ -1516,7 +1481,7 @@ fn diagnostics_params() -> Value {
 }
 
 fn number_param(description: &str, minimum: f64, maximum: f64) -> Value {
-    json!({ "type": "number", "minimum": super::trace::n(minimum), "maximum": super::trace::n(maximum), "description": description })
+    json!({ "type": "number", "minimum": number(minimum), "maximum": number(maximum), "description": description })
 }
 
 fn input_params() -> Value {
@@ -1592,95 +1557,55 @@ fn input_params() -> Value {
 const ENGINE_WAIT: Option<Duration> = Some(Duration::from_secs(70));
 
 pub const METHODS: &[SocketMethod] = &[
-    SocketMethod {
-        name: "tabs.snapshot",
-        mutates: false,
-        description: "The tab's page as a compact list of elements read from Chromium's accessibility tree across every frame (cross-site iframes and closed shadow roots included), each with a ref, role, accessible name, box in CSS pixels from the viewport's top left and a fingerprint of its role and name. When a modal dialog is open, only the topmost one is listed (scope: modal) unless wholePage. Interactive elements in view are hit-tested: one covered by something else says occludedBy with the covering element's ref. Refs stay the same for the same element; one whose element was replaced is found again by role and name when it's used",
-        params: snapshot_params,
-        result: "{tab, generation, snapshotGen, frameId?, mainNavSeq, viewport, scope, modal?, focused?, refs?, added?, removed?, changed?, unchanged?, fullRequired?, truncated?, counts?, occlusion?}",
-        run: Run::Later(snapshot),
-        wait: ENGINE_WAIT,
+    method! {
+        "tabs.snapshot", false, Later(snapshot) wait ENGINE_WAIT, "{tab, generation, snapshotGen, frameId?, mainNavSeq, viewport, scope, modal?, focused?, refs?, added?, removed?, changed?, unchanged?, fullRequired?, truncated?, counts?, occlusion?}",
+        "The tab's page as a compact list of elements read from Chromium's accessibility tree across every frame (cross-site iframes and closed shadow roots included), each with a ref, role, accessible name, box in CSS pixels from the viewport's top left and a fingerprint of its role and name. When a modal dialog is open, only the topmost one is listed (scope: modal) unless wholePage. Interactive elements in view are hit-tested: one covered by something else says occludedBy with the covering element's ref. Refs stay the same for the same element; one whose element was replaced is found again by role and name when it's used",
+        snapshot_params()
     },
-    SocketMethod {
-        name: "tabs.pageDelta",
-        mutates: false,
-        description: "Incremental accessibility-tree diff since an earlier snapshotGen on the exact same ref space, returning added, removed and changed elements or fullRequired: true when stale, navigated or oversized",
-        params: page_delta_params,
-        result: "{tab, snapshotGen, sinceGen?, frameId, mainNavSeq, generation, unchanged, fullRequired, reason?, url, title, modal?, focused?, scope, viewport, added, removed, changed}",
-        run: Run::Later(page_delta),
-        wait: ENGINE_WAIT,
+    method! {
+        "tabs.pageDelta", false, Later(page_delta) wait ENGINE_WAIT, "{tab, snapshotGen, sinceGen?, frameId, mainNavSeq, generation, unchanged, fullRequired, reason?, url, title, modal?, focused?, scope, viewport, added, removed, changed}",
+        "Incremental accessibility-tree diff since an earlier snapshotGen on the exact same ref space, returning added, removed and changed elements or fullRequired: true when stale, navigated or oversized",
+        page_delta_params()
     },
-    SocketMethod {
-        name: "tabs.networkDelta",
-        mutates: false,
-        description: "Failed (net error or HTTP 4xx/5xx) and slow (>= 2000 ms) network loads recorded in the tab's built-in ring buffer since a watermark, with URLs stripped of userinfo, query and fragment",
-        params: network_delta_params,
-        result: "{tab, entries, generation, reset, next, last, dropped, withheld, failed, slow, more}",
-        run: Run::Later(network_delta),
-        wait: ENGINE_WAIT,
+    method! {
+        "tabs.networkDelta", false, Later(network_delta) wait ENGINE_WAIT, "{tab, entries, generation, reset, next, last, dropped, withheld, failed, slow, more}",
+        "Failed (net error or HTTP 4xx/5xx) and slow (>= 2000 ms) network loads recorded in the tab's built-in ring buffer since a watermark, with URLs stripped of userinfo, query and fragment",
+        network_delta_params()
     },
-    SocketMethod {
-        name: "tabs.act",
-        mutates: true,
-        description: "Atomically run one action (click, clickBatch, type, press or navigate), wait for settle quiescence and presentation, and return consoleDelta, networkDelta, jsDialog and pageDelta captured from before-action watermarks in one round trip",
-        params: act_params,
-        result: "{tab, ok, action, inputDelivered, presented, url, title, navigated, navigatedUrl, jsDialog, details?, settle?, consoleDelta, networkDelta, pageDelta}",
-        run: Run::Later(act),
-        wait: ENGINE_WAIT,
+    method! {
+        "tabs.act", true, Later(act) wait ENGINE_WAIT, "{tab, ok, action, inputDelivered, presented, url, title, navigated, navigatedUrl, jsDialog, details?, settle?, consoleDelta, networkDelta, pageDelta}",
+        "Atomically run one action (click, clickBatch, type, press or navigate), wait for settle quiescence and presentation, and return consoleDelta, networkDelta, jsDialog and pageDelta captured from before-action watermarks in one round trip",
+        act_params()
     },
-    SocketMethod {
-        name: "tabs.waitSettled",
-        mutates: false,
-        description: "Wait until the tab's page has settled: no navigation in flight, the page done loading, no network request started since the wait began still running (requests longer than longRequestMs and event streams don't count) for quietMs, then the renderer's main thread idle and the next frame committed. Answers settled: false with waitingOn when timeoutMs passes; the wait ends early if the tab closes or this connection does",
-        params: wait_params,
-        result: "{tab, settled, waitedMs, timedOut?, waitingOn?, navigations, network, idle, frame, loops, quietAtMs?, idleMs, frameMs}",
-        run: Run::Later(wait_settled),
-        wait: ENGINE_WAIT,
+    method! {
+        "tabs.waitSettled", false, Later(wait_settled) wait ENGINE_WAIT, "{tab, settled, waitedMs, timedOut?, waitingOn?, navigations, network, idle, frame, loops, quietAtMs?, idleMs, frameMs}",
+        "Wait until the tab's page has settled: no navigation in flight, the page done loading, no network request started since the wait began still running (requests longer than longRequestMs and event streams don't count) for quietMs, then the renderer's main thread idle and the next frame committed. Answers settled: false with waitingOn when timeoutMs passes; the wait ends early if the tab closes or this connection does",
+        wait_params()
     },
-    SocketMethod {
-        name: "tabs.hitTest",
-        mutates: false,
-        description: "What a click at a ref's element, or at a point, would reach, across frames. When something else covers the element (a cookie banner, a dialog, an overlay), blocked is true and blocker names the covering layer with its box, and dismiss names the button inside it that most likely closes it (close, then reject, then accept), with up to 4 choices",
-        params: hit_params,
-        result: "{tab, point, verified, hit?, target?, rebound?, blocked, blocker?, dismiss?, choices?}",
-        run: Run::Later(hit_test),
-        wait: ENGINE_WAIT,
+    method! {
+        "tabs.hitTest", false, Later(hit_test) wait ENGINE_WAIT, "{tab, point, verified, hit?, target?, rebound?, blocked, blocker?, dismiss?, choices?}",
+        "What a click at a ref's element, or at a point, would reach, across frames. When something else covers the element (a cookie banner, a dialog, an overlay), blocked is true and blocker names the covering layer with its box, and dismiss names the button inside it that most likely closes it (close, then reject, then accept), with up to 4 choices",
+        hit_params()
     },
-    SocketMethod {
-        name: "tabs.click",
-        mutates: true,
-        description: "Click a ref's element, or a point, with trusted mouse input after the same hit test as tabs.hitTest: scrolls the element into view first, and when something covers it answers clicked: false with the blocker and the dismiss button instead of clicking it, unless force. It also refuses when the hit test can't confirm what the click reaches (reason: unverified) or when something moved over it after the pointer arrived (reason: moved)",
-        params: click_params,
-        result: "{tab, clicked, point, verified, hit?, target?, rebound?, blocked, blocker?, dismiss?, choices?}",
-        run: Run::Later(click),
-        wait: ENGINE_WAIT,
+    method! {
+        "tabs.click", true, Later(click) wait ENGINE_WAIT, "{tab, clicked, point, verified, hit?, target?, rebound?, blocked, blocker?, dismiss?, choices?}",
+        "Click a ref's element, or a point, with trusted mouse input after the same hit test as tabs.hitTest: scrolls the element into view first, and when something covers it answers clicked: false with the blocker and the dismiss button instead of clicking it, unless force. It also refuses when the hit test can't confirm what the click reaches (reason: unverified) or when something moved over it after the pointer arrived (reason: moved)",
+        click_params()
     },
-    SocketMethod {
-        name: "tabs.screenshot",
-        mutates: false,
-        description: "A screenshot of the tab's page copied from its compositor surface, which works when the tab isn't on screen, its window is minimized or covered or on another Space, or the screen is locked. By default it asks the page for a fresh frame first; pass freshFrame false to reuse the active surface on a visible tab whose frame tree has already committed, and maxEdge to downscale on the GPU. JPEG (quality 80) unless format is png or webp",
-        params: screenshot_params,
-        result: "{tab, data?, format?, unchanged?, bitmapHash?, hash?, boxes?, width, height, hidden, freshFrame}",
-        run: Run::Later(screenshot),
-        wait: ENGINE_WAIT,
+    method! {
+        "tabs.screenshot", false, Later(screenshot) wait ENGINE_WAIT, "{tab, data?, format?, unchanged?, bitmapHash?, hash?, boxes?, width, height, hidden, freshFrame}",
+        "A screenshot of the tab's page copied from its compositor surface, which works when the tab isn't on screen, its window is minimized or covered or on another Space, or the screen is locked. By default it asks the page for a fresh frame first; pass freshFrame false to reuse the active surface on a visible tab whose frame tree has already committed, and maxEdge to downscale on the GPU. JPEG (quality 80) unless format is png or webp",
+        screenshot_params()
     },
-    SocketMethod {
-        name: "tabs.diagnostics",
-        mutates: true,
-        description: "A tab's console messages (every level, with uncaught exceptions and unhandled promise rejections marked by kind) and its network requests (method, address without its query, status, type, error and time taken), kept by the engine from the moment the tab was created, without DevTools attached. Entries share one sequence: pass the reply's nextSeq as since on the next call to get only what came after. dropped counts entries in that range the tab's fixed ring had already overwritten. Addresses lose their user name, password, query and fragment, and tokens, keys and passwords in messages read [redacted]. Private tabs keep none",
-        params: diagnostics_params,
-        result: "{tab, nextSeq, cleared?, console: [{seq, time, level, kind, message, source, line, frame, clipped?}], network: [{seq, time, method, url, status, type, frame, durationMs?, error?, failed, cached?}], dropped, more, capacity}",
-        run: Run::Later(diagnostics),
-        wait: None,
+    method! {
+        "tabs.diagnostics", true, Later(diagnostics), "{tab, nextSeq, cleared?, console: [{seq, time, level, kind, message, source, line, frame, clipped?}], network: [{seq, time, method, url, status, type, frame, durationMs?, error?, failed, cached?}], dropped, more, capacity}",
+        "A tab's console messages (every level, with uncaught exceptions and unhandled promise rejections marked by kind) and its network requests (method, address without its query, status, type, error and time taken), kept by the engine from the moment the tab was created, without DevTools attached. Entries share one sequence: pass the reply's nextSeq as since on the next call to get only what came after. dropped counts entries in that range the tab's fixed ring had already overwritten. Addresses lose their user name, password, query and fragment, and tokens, keys and passwords in messages read [redacted]. Private tabs keep none",
+        diagnostics_params()
     },
-    SocketMethod {
-        name: "tabs.input",
-        mutates: true,
-        description: "Real input to a tab's page, as the renderer gets it from the mouse and keyboard, so the page sees event.isTrusted true. It works on a tab in the background or off-screen without showing it, focusing its window or taking focus from another app, and attaches no debugger. x and y are CSS pixels from the page viewport's top left and must fall inside it; key takes a key value (a character, Enter, Tab, Backspace, Escape, ArrowLeft…) and code a key code (KeyA, Digit1…); text is inserted where the page's caret is, as typing or pasting does. Keys never reach Ardia's own shortcuts. acked says the renderer answered the last event within 2 s; text, which has no event to answer, says sent instead",
-        params: input_params,
-        result: "{tab, action, acked, sent?, viewport: {width, height}}",
-        run: Run::Later(input),
-        wait: None,
+    method! {
+        "tabs.input", true, Later(input), "{tab, action, acked, sent?, viewport: {width, height}}",
+        "Real input to a tab's page, as the renderer gets it from the mouse and keyboard, so the page sees event.isTrusted true. It works on a tab in the background or off-screen without showing it, focusing its window or taking focus from another app, and attaches no debugger. x and y are CSS pixels from the page viewport's top left and must fall inside it; key takes a key value (a character, Enter, Tab, Backspace, Escape, ArrowLeft…) and code a key code (KeyA, Digit1…); text is inserted where the page's caret is, as typing or pasting does. Keys never reach Ardia's own shortcuts. acked says the renderer answered the last event within 2 s; text, which has no event to answer, says sent instead",
+        input_params()
     },
 ];
 

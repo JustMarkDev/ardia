@@ -3,10 +3,10 @@ use ardia_ui::site::model::ContentBlockerCommand;
 use serde_json::{Map, Value, json};
 
 use super::kit::{
-    EngineTarget, bad, didnt, engine_failed, engine_target, failed, later, refused, shown,
+    bad, didnt, engine_failed, engine_target, failed, later, or_done, refused, shown,
 };
 use super::schema;
-use super::table::{Done, Run, SocketMethod};
+use super::table::{Done, SocketMethod, method};
 use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;
 
@@ -78,20 +78,8 @@ fn zoom_factors(reply: &Value) -> Value {
     )
 }
 
-fn with_target(c: &AppCoordinator, p: &Value, done: Done) -> Option<(EngineTarget, Done)> {
-    match engine_target(c, p) {
-        Ok(target) => Some((target, done)),
-        Err(e) => {
-            done(Err(e));
-            None
-        }
-    }
-}
-
 fn origins(c: &AppCoordinator, _: u64, p: Value, done: Done) {
-    let Some((t, done)) = with_target(c, &p, done) else {
-        return;
-    };
+    let t = or_done!(engine_target(c, &p), done);
     let reply = Services::new(t.engine.as_ref(), &t.dir).sites().origins();
     later(c, done, async move {
         let reply = reply.await.map_err(engine_failed)?;
@@ -100,13 +88,8 @@ fn origins(c: &AppCoordinator, _: u64, p: Value, done: Done) {
 }
 
 fn get(c: &AppCoordinator, _: u64, p: Value, done: Done) {
-    let origin = match origin_of(p.get("origin")) {
-        Ok(origin) => origin,
-        Err(e) => return done(Err(e)),
-    };
-    let Some((t, done)) = with_target(c, &p, done) else {
-        return;
-    };
+    let origin = or_done!(origin_of(p.get("origin")), done);
+    let t = or_done!(engine_target(c, &p), done);
     let reply = Services::new(t.engine.as_ref(), &t.dir)
         .sites()
         .settings(&origin);
@@ -116,13 +99,8 @@ fn get(c: &AppCoordinator, _: u64, p: Value, done: Done) {
 }
 
 fn set(c: &AppCoordinator, _: u64, p: Value, done: Done) {
-    let origin = match origin_of(p.get("origin")) {
-        Ok(origin) => origin,
-        Err(e) => return done(Err(e)),
-    };
-    let Some((t, done)) = with_target(c, &p, done) else {
-        return;
-    };
+    let origin = or_done!(origin_of(p.get("origin")), done);
+    let t = or_done!(engine_target(c, &p), done);
     let kind = p["type"].as_str().unwrap_or_default().to_owned();
     let value = p["value"].as_str().unwrap_or_default().to_owned();
     let write = Services::new(t.engine.as_ref(), &t.dir)
@@ -153,13 +131,8 @@ fn set(c: &AppCoordinator, _: u64, p: Value, done: Done) {
 }
 
 fn reset(c: &AppCoordinator, _: u64, p: Value, done: Done) {
-    let origin = match origin_of(p.get("origin")) {
-        Ok(origin) => origin,
-        Err(e) => return done(Err(e)),
-    };
-    let Some((t, done)) = with_target(c, &p, done) else {
-        return;
-    };
+    let origin = or_done!(origin_of(p.get("origin")), done);
+    let t = or_done!(engine_target(c, &p), done);
     let reply = Services::new(t.engine.as_ref(), &t.dir)
         .sites()
         .reset(&origin);
@@ -170,13 +143,8 @@ fn reset(c: &AppCoordinator, _: u64, p: Value, done: Done) {
 }
 
 fn clear_data(c: &AppCoordinator, _: u64, p: Value, done: Done) {
-    let site = match site_of(p.get("site")) {
-        Ok(site) => site,
-        Err(e) => return done(Err(e)),
-    };
-    let Some((t, done)) = with_target(c, &p, done) else {
-        return;
-    };
+    let site = or_done!(site_of(p.get("site")), done);
+    let t = or_done!(engine_target(c, &p), done);
     let carry_profile = c.store().snapshot().engine_profile(&t.profile);
     let reply = c.clear_one_site(
         t.engine,
@@ -234,13 +202,8 @@ fn merged(base: Value, extra: Value) -> Value {
 }
 
 fn allow_ads(c: &AppCoordinator, _: u64, p: Value, done: Done) {
-    let site = match site_of(p.get("site")) {
-        Ok(site) => site,
-        Err(e) => return done(Err(e)),
-    };
-    let Some((t, done)) = with_target(c, &json!({}), done) else {
-        return;
-    };
+    let site = or_done!(site_of(p.get("site")), done);
+    let t = or_done!(engine_target(c, &json!({})), done);
     let probe = format!("ardia-probe.{site}");
     let check = Services::new(t.engine.as_ref(), &t.dir)
         .sites()
@@ -297,14 +260,8 @@ fn allow_ads(c: &AppCoordinator, _: u64, p: Value, done: Done) {
 }
 
 fn block_ads(c: &AppCoordinator, _: u64, p: Value, done: Done) {
-    let site = match site_of(p.get("site")) {
-        Ok(site) => site,
-        Err(e) => return done(Err(e)),
-    };
-    let (enabled, before) = match ad_blocker_now(c) {
-        Ok(state) => state,
-        Err(e) => return done(Err(e)),
-    };
+    let site = or_done!(site_of(p.get("site")), done);
+    let (enabled, before) = or_done!(ad_blocker_now(c), done);
     if !before.contains(&site) {
         let broader = before.iter().find(|e| site.ends_with(&format!(".{e}")));
         return done(Err(refused(match broader {
@@ -335,9 +292,7 @@ fn block_ads(c: &AppCoordinator, _: u64, p: Value, done: Done) {
 }
 
 fn zoom_levels(c: &AppCoordinator, _: u64, p: Value, done: Done) {
-    let Some((t, done)) = with_target(c, &p, done) else {
-        return;
-    };
+    let t = or_done!(engine_target(c, &p), done);
     let reply = Services::new(t.engine.as_ref(), &t.dir)
         .sites()
         .zoom_levels();
@@ -361,9 +316,7 @@ fn set_zoom(c: &AppCoordinator, _: u64, p: Value, done: Done) {
     if !host_shaped(&host) {
         return done(Err(bad("host is a host name like example.com.")));
     }
-    let Some((t, done)) = with_target(c, &p, done) else {
-        return;
-    };
+    let t = or_done!(engine_target(c, &p), done);
     let zoom = p["zoom"].as_f64().unwrap_or(1.0);
     let level = crate::page_zoom::zoom_level(zoom);
     let write = Services::new(t.engine.as_ref(), &t.dir)
@@ -400,121 +353,66 @@ fn site_params() -> Value {
 }
 
 pub const METHODS: &[SocketMethod] = &[
-    SocketMethod {
-        name: "sites.origins",
-        mutates: false,
-        description: "Origins with their own site settings",
-        params: schema::optional_profile,
-        result: "[origin]",
-        run: Run::Later(origins),
-        wait: None,
+    method! {
+        "sites.origins", false, Later(origins), "[origin]",
+        "Origins with their own site settings",
+        schema::optional_profile()
     },
-    SocketMethod {
-        name: "sites.get",
-        mutates: false,
-        description: "An origin's settings and permissions: camera, location, notifications, pop-ups, JavaScript, sound, …",
-        params: origin_params,
-        result: "{type: {value, isDefault}}",
-        run: Run::Later(get),
-        wait: None,
+    method! {
+        "sites.get", false, Later(get), "{type: {value, isDefault}}",
+        "An origin's settings and permissions: camera, location, notifications, pop-ups, JavaScript, sound, …",
+        origin_params()
     },
-    SocketMethod {
-        name: "sites.set",
-        mutates: true,
-        description: "Allow, block or ask for one permission on an origin, or put it back to the default",
-        params: || {
-            schema::obj(
-                json!({
-                    "profile": schema::profile(),
-                    "origin": {"type": "string", "pattern": "^https?://[^/?#\\s]+$", "description": "An origin like https://example.com"},
-                    "type": schema::one_of(&["popups", "camera", "microphone", "location", "notifications", "sound", "autoplay", "javascript", "images", "clipboard", "automaticDownloads", "cookies", "midi", "sensors", "windowManagement", "localFonts", "idleDetection", "storageAccess", "fileSystem", "keyboardLock", "pointerLock", "cameraPanTiltZoom"], "Which setting"),
-                    "value": schema::one_of(&["allow", "block", "ask", "default"], "allow, block, ask or default")
-                }),
-                &["origin", "type", "value"],
-            )
-        },
-        result: "{type: {value, isDefault}}",
-        run: Run::Later(set),
-        wait: None,
+    method! {
+        "sites.set", true, Later(set), "{type: {value, isDefault}}",
+        "Allow, block or ask for one permission on an origin, or put it back to the default",
+        schema::obj(json!({
+            "profile": schema::profile(),
+            "origin": {"type": "string", "pattern": "^https?://[^/?#\\s]+$", "description": "An origin like https://example.com"},
+            "type": schema::one_of(&["popups", "camera", "microphone", "location", "notifications", "sound", "autoplay", "javascript", "images", "clipboard", "automaticDownloads", "cookies", "midi", "sensors", "windowManagement", "localFonts", "idleDetection", "storageAccess", "fileSystem", "keyboardLock", "pointerLock", "cameraPanTiltZoom"], "Which setting"),
+            "value": schema::one_of(&["allow", "block", "ask", "default"], "allow, block, ask or default")
+        }), &["origin", "type", "value"])
     },
-    SocketMethod {
-        name: "sites.reset",
-        mutates: true,
-        description: "Put every setting of an origin back to the default",
-        params: origin_params,
-        result: "{ok}",
-        run: Run::Later(reset),
-        wait: None,
+    method! {
+        "sites.reset", true, Later(reset), "{ok}",
+        "Put every setting of an origin back to the default",
+        origin_params()
     },
-    SocketMethod {
-        name: "sites.clearData",
-        mutates: true,
-        description: "Delete a whole site's cookies and stored data: its registrable domain and every subdomain, over http and https (mail.example.com clears all of example.com)",
-        params: || {
-            schema::obj(
-                json!({
-                    "profile": schema::profile(),
-                    "site": schema::text("A host like example.com; the whole site it belongs to is cleared")
-                }),
-                &["site"],
-            )
-        },
-        result: "{site, cookies, storage}",
-        run: Run::Later(clear_data),
-        wait: None,
+    method! {
+        "sites.clearData", true, Later(clear_data), "{site, cookies, storage}",
+        "Delete a whole site's cookies and stored data: its registrable domain and every subdomain, over http and https (mail.example.com clears all of example.com)",
+        schema::obj(json!({
+            "profile": schema::profile(),
+            "site": schema::text("A host like example.com; the whole site it belongs to is cleared")
+        }), &["site"])
     },
-    SocketMethod {
-        name: "sites.adBlocker",
-        mutates: false,
-        description: "The built-in ad blocker (uBlock Origin): whether it's on and the sites it lets through",
-        params: schema::empty,
-        result: "{enabled, allowedSites}",
-        run: Run::Now(ad_blocker),
-        wait: None,
+    method! {
+        "sites.adBlocker", false, Now(ad_blocker), "{enabled, allowedSites}",
+        "The built-in ad blocker (uBlock Origin): whether it's on and the sites it lets through",
+        schema::empty()
     },
-    SocketMethod {
-        name: "sites.allowAds",
-        mutates: true,
-        description: "Add a site to the built-in ad blocker's trusted list, as turning off Block Ads & Trackers in Site Controls does: it covers the site's subdomains, in every profile, from the next page load. A public suffix or IP address is refused",
-        params: site_params,
-        result: "{site, trusted, covers, enabled, allowedSites}",
-        run: Run::Later(allow_ads),
-        wait: None,
+    method! {
+        "sites.allowAds", true, Later(allow_ads), "{site, trusted, covers, enabled, allowedSites}",
+        "Add a site to the built-in ad blocker's trusted list, as turning off Block Ads & Trackers in Site Controls does: it covers the site's subdomains, in every profile, from the next page load. A public suffix or IP address is refused",
+        site_params()
     },
-    SocketMethod {
-        name: "sites.blockAds",
-        mutates: true,
-        description: "Take a site out of the built-in ad blocker's trusted list. Only that entry goes: an entry sites.adBlocker lists, never a broader one or one uBlock ships with. trusted says whether a broader entry (coveredBy) still lets the site through",
-        params: site_params,
-        result: "{site, removed, trusted, coveredBy?, enabled, allowedSites}",
-        run: Run::Later(block_ads),
-        wait: None,
+    method! {
+        "sites.blockAds", true, Later(block_ads), "{site, removed, trusted, coveredBy?, enabled, allowedSites}",
+        "Take a site out of the built-in ad blocker's trusted list. Only that entry goes: an entry sites.adBlocker lists, never a broader one or one uBlock ships with. trusted says whether a broader entry (coveredBy) still lets the site through",
+        site_params()
     },
-    SocketMethod {
-        name: "sites.zoomLevels",
-        mutates: false,
-        description: "Zoom per host",
-        params: schema::optional_profile,
-        result: "{host: zoom}",
-        run: Run::Later(zoom_levels),
-        wait: None,
+    method! {
+        "sites.zoomLevels", false, Later(zoom_levels), "{host: zoom}",
+        "Zoom per host",
+        schema::optional_profile()
     },
-    SocketMethod {
-        name: "sites.setZoom",
-        mutates: true,
-        description: "Set a host's zoom (1 is 100%)",
-        params: || {
-            schema::obj(
-                json!({
-                    "profile": schema::profile(),
-                    "host": schema::text("A host like example.com"),
-                    "zoom": {"type": "number", "minimum": 0.25, "maximum": 5, "description": "1 is 100%"}
-                }),
-                &["host", "zoom"],
-            )
-        },
-        result: "{host: zoom}",
-        run: Run::Later(set_zoom),
-        wait: None,
+    method! {
+        "sites.setZoom", true, Later(set_zoom), "{host: zoom}",
+        "Set a host's zoom (1 is 100%)",
+        schema::obj(json!({
+            "profile": schema::profile(),
+            "host": schema::text("A host like example.com"),
+            "zoom": {"type": "number", "minimum": 0.25, "maximum": 5, "description": "1 is 100%"}
+        }), &["host", "zoom"])
     },
 ];

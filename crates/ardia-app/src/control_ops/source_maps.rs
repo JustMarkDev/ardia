@@ -44,6 +44,10 @@ impl Original {
     }
 }
 
+pub fn text(value: Option<&Value>, max: usize) -> Option<String> {
+    value.and_then(Value::as_str).map(|s| utf16_slice(s, max))
+}
+
 pub fn utf16_slice(text: &str, max: usize) -> String {
     let mut units = 0;
     let mut out = String::new();

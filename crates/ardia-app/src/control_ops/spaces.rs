@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use super::kit::{now, page, profile_arg};
 use super::schema;
-use super::table::{Run, SocketMethod};
+use super::table::{SocketMethod, method};
 use crate::control_methods::{eligible_kind, eligible_tab, last_focused_eligible, shown_page};
 use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;
@@ -177,39 +177,21 @@ fn tab_groups(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlErr
 }
 
 pub const METHODS: &[SocketMethod] = &[
-    SocketMethod {
-        name: "spaces.list",
-        mutates: false,
-        description: "Spaces: each profile's tabs, with how many tabs, pinned tabs and groups it holds and whether the last focused window shows it",
-        params: || {
-            schema::obj(
-                json!({
-                    "limit": schema::int("At most this many spaces (default 100)", Some(1), Some(1000)),
-                    "offset": schema::int("Skip this many spaces first (default 0)", Some(0), None)
-                }),
-                &[],
-            )
-        },
-        result: "{items: [{id, name, profileId, color, icon, active, default, windowIds, tabCount, pinnedCount, groupCount}], total, nextOffset}",
-        run: Run::Now(list),
-        wait: None,
+    method! {
+        "spaces.list", false, Now(list), "{items: [{id, name, profileId, color, icon, active, default, windowIds, tabCount, pinnedCount, groupCount}], total, nextOffset}",
+        "Spaces: each profile's tabs, with how many tabs, pinned tabs and groups it holds and whether the last focused window shows it",
+        schema::obj(json!({
+            "limit": schema::int("At most this many spaces (default 100)", Some(1), Some(1000)),
+            "offset": schema::int("Skip this many spaces first (default 0)", Some(0), None)
+        }), &[])
     },
-    SocketMethod {
-        name: "tabGroups.list",
-        mutates: false,
-        description: "Tab groups in regular windows, with their tabs in order (at most 200 per group and about 768 KiB of them, URLs cut at 2,048 characters and titles at 512, named in clipped; a group cut short says truncated and tabCount); private windows are left out",
-        params: || {
-            schema::obj(
-                json!({
-                    "space": schema::id("A space id from spaces.list (a profile id); every space when left out"),
-                    "limit": schema::int("At most this many groups (default 100)", Some(1), Some(1000)),
-                    "offset": schema::int("Skip this many groups first (default 0)", Some(0), None)
-                }),
-                &[],
-            )
-        },
-        result: "{items: [{id, title, color, icon, spaceId, windowId, collapsed, pinned, parentId, tabIds, tabs: [{id, url, title, active, clipped?}], truncated?}], total, nextOffset}",
-        run: Run::Now(tab_groups),
-        wait: None,
+    method! {
+        "tabGroups.list", false, Now(tab_groups), "{items: [{id, title, color, icon, spaceId, windowId, collapsed, pinned, parentId, tabIds, tabs: [{id, url, title, active, clipped?}], truncated?}], total, nextOffset}",
+        "Tab groups in regular windows, with their tabs in order (at most 200 per group and about 768 KiB of them, URLs cut at 2,048 characters and titles at 512, named in clipped; a group cut short says truncated and tabCount); private windows are left out",
+        schema::obj(json!({
+            "space": schema::id("A space id from spaces.list (a profile id); every space when left out"),
+            "limit": schema::int("At most this many groups (default 100)", Some(1), Some(1000)),
+            "offset": schema::int("Skip this many groups first (default 0)", Some(0), None)
+        }), &[])
     },
 ];

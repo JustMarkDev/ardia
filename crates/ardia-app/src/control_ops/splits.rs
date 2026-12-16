@@ -5,9 +5,9 @@ use ardia_state::splits::{SplitSlot, SplitView};
 use ardia_state::{SplitId, TabId};
 use serde_json::{Value, json};
 
-use super::kit::{ANY_WINDOW, bad, didnt, expect, now, shown, tab_of, window_of};
+use super::kit::{ANY_WINDOW, bad, didnt, expect, no_window, now, shown, tab_of, window_of};
 use super::schema;
-use super::table::{Run, SocketMethod};
+use super::table::{SocketMethod, method};
 use crate::control_methods::eligible_kind;
 use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;
@@ -48,9 +48,7 @@ fn split_arg(state: &BrowserState, value: Option<&Value>) -> Result<SplitView, C
         .and_then(|id| state.splits.get(&SplitId::new(id)))
         .filter(|v| eligible_kind(state, v.window_id.as_str()).is_some())
         .map(|v| (**v).clone())
-        .ok_or_else(|| {
-            ControlError::new("no_window", format!("There's no split {}.", shown(value)))
-        })
+        .ok_or_else(|| no_window(format!("There's no split {}.", shown(value))))
 }
 
 fn row_of(c: &AppCoordinator, split: &SplitId) -> Result<Value, ControlError> {
@@ -213,96 +211,51 @@ fn set_orientation(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, Contr
 }
 
 pub const METHODS: &[SocketMethod] = &[
-    SocketMethod {
-        name: "splits.list",
-        mutates: false,
-        description: "Split views and their panes",
-        params: || schema::obj(json!({ "window": schema::window() }), &[]),
-        result: "[split]",
-        run: Run::Now(list),
-        wait: None,
+    method! {
+        "splits.list", false, Now(list), "[split]",
+        "Split views and their panes",
+        schema::obj(json!({ "window": schema::window() }), &[])
     },
-    SocketMethod {
-        name: "splits.create",
-        mutates: true,
-        description: "Show tabs of one window side by side",
-        params: || {
-            schema::obj(
-                json!({
-                    "tabs": {"type": "array", "items": {"type": "string"}, "minItems": 2, "maxItems": 3, "description": "2 to 3 tab ids of one window"},
-                    "orientation": schema::one_of(&["horizontal", "vertical"], "Side by side (horizontal) or stacked (vertical)")
-                }),
-                &["tabs"],
-            )
-        },
-        result: "split",
-        run: Run::Now(create),
-        wait: None,
+    method! {
+        "splits.create", true, Now(create), "split",
+        "Show tabs of one window side by side",
+        schema::obj(json!({
+            "tabs": {"type": "array", "items": {"type": "string"}, "minItems": 2, "maxItems": 3, "description": "2 to 3 tab ids of one window"},
+            "orientation": schema::one_of(&["horizontal", "vertical"], "Side by side (horizontal) or stacked (vertical)")
+        }), &["tabs"])
     },
-    SocketMethod {
-        name: "splits.separate",
-        mutates: true,
-        description: "End a split view; its tabs stay open",
-        params: || {
-            schema::obj(
-                json!({ "split": schema::id("A split id from splits.list") }),
-                &["split"],
-            )
-        },
-        result: "{ok}",
-        run: Run::Now(separate),
-        wait: None,
+    method! {
+        "splits.separate", true, Now(separate), "{ok}",
+        "End a split view; its tabs stay open",
+        schema::obj(
+            json!({ "split": schema::id("A split id from splits.list") }),
+            &["split"],
+        )
     },
-    SocketMethod {
-        name: "splits.removeTab",
-        mutates: true,
-        description: "Take one tab out of its split view",
-        params: || schema::obj(json!({ "tab": schema::tab() }), &["tab"]),
-        result: "{ok}",
-        run: Run::Now(remove_tab),
-        wait: None,
+    method! {
+        "splits.removeTab", true, Now(remove_tab), "{ok}",
+        "Take one tab out of its split view",
+        schema::obj(json!({ "tab": schema::tab() }), &["tab"])
     },
-    SocketMethod {
-        name: "splits.resize",
-        mutates: true,
-        description: "Set the panes' sizes (any positive numbers; they're made proportional)",
-        params: || {
-            schema::obj(
-                json!({
-                    "split": schema::text("A split id"),
-                    "sizes": {"type": "array", "items": {"type": "number", "exclusiveMinimum": 0, "maximum": 1000000}, "minItems": 2, "maxItems": 4, "description": "One size per pane"}
-                }),
-                &["split", "sizes"],
-            )
-        },
-        result: "split",
-        run: Run::Now(resize),
-        wait: None,
+    method! {
+        "splits.resize", true, Now(resize), "split",
+        "Set the panes' sizes (any positive numbers; they're made proportional)",
+        schema::obj(json!({
+            "split": schema::text("A split id"),
+            "sizes": {"type": "array", "items": {"type": "number", "exclusiveMinimum": 0, "maximum": 1000000}, "minItems": 2, "maxItems": 4, "description": "One size per pane"}
+        }), &["split", "sizes"])
     },
-    SocketMethod {
-        name: "splits.flip",
-        mutates: true,
-        description: "Reverse the panes' order",
-        params: || schema::obj(json!({ "split": schema::text("A split id") }), &["split"]),
-        result: "split",
-        run: Run::Now(flip),
-        wait: None,
+    method! {
+        "splits.flip", true, Now(flip), "split",
+        "Reverse the panes' order",
+        schema::obj(json!({ "split": schema::text("A split id") }), &["split"])
     },
-    SocketMethod {
-        name: "splits.setOrientation",
-        mutates: true,
-        description: "Side by side or stacked",
-        params: || {
-            schema::obj(
-                json!({
-                    "split": schema::text("A split id"),
-                    "orientation": schema::one_of(&["horizontal", "vertical"], "horizontal or vertical")
-                }),
-                &["split", "orientation"],
-            )
-        },
-        result: "split",
-        run: Run::Now(set_orientation),
-        wait: None,
+    method! {
+        "splits.setOrientation", true, Now(set_orientation), "split",
+        "Side by side or stacked",
+        schema::obj(json!({
+            "split": schema::text("A split id"),
+            "orientation": schema::one_of(&["horizontal", "vertical"], "horizontal or vertical")
+        }), &["split", "orientation"])
     },
 ];
