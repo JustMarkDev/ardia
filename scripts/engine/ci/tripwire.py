@@ -23,56 +23,154 @@ import hmac
 import json
 import os
 import pathlib
+import shutil
 import stat
+import subprocess
 import sys
 
 SEAL_DIR = ".ardia-ci-seal"
 SKIP = {SEAL_DIR, "lost+found"}
+LARGE_FILE_BYTES = 1 << 20
+BATCH_MAX_FILES = 512
+BATCH_MAX_BYTES = 65536
+EMPTY_SHA256 = b"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+
+def walk_entries(root):
+    root_str = os.fspath(root)
+    root_st = os.stat(root_str)
+    stack = [(root_str, "", root_st.st_dev, root_st.st_ino)]
+    while stack:
+        dirpath, rel_prefix, parent_dev, parent_ino = stack.pop()
+        dirs = []
+        items = []
+        with os.scandir(dirpath) as entries:
+            for entry in entries:
+                if entry.is_dir(follow_symlinks=False):
+                    if not rel_prefix and entry.name in SKIP:
+                        continue
+                    dirs.append(entry)
+                else:
+                    items.append(entry)
+        dirs.sort(key=lambda e: e.name)
+        items.sort(key=lambda e: e.name)
+        for entry in dirs:
+            st = entry.stat(follow_symlinks=False)
+            if st.st_dev != parent_dev or st.st_ino == parent_ino:
+                sys.exit(f"tripwire: {entry.path} is a mount point; unmount it first (tree.sh release)")
+        for entry in items:
+            rel = f"{rel_prefix}/{entry.name}" if rel_prefix else entry.name
+            yield rel, entry.path, entry.stat(follow_symlinks=False)
+        for entry in reversed(dirs):
+            st = entry.stat(follow_symlinks=False)
+            child_rel = f"{rel_prefix}/{entry.name}" if rel_prefix else entry.name
+            stack.append((entry.path, child_rel, st.st_dev, st.st_ino))
 
 
 def walk(root):
-    for dirpath, dirnames, filenames in os.walk(root):
-        rel_dir = os.path.relpath(dirpath, root)
-        if rel_dir == ".":
-            dirnames[:] = [d for d in dirnames if d not in SKIP]
-        mounted = [d for d in dirnames if os.path.ismount(os.path.join(dirpath, d))]
-        if mounted:
-            sys.exit(f"tripwire: {os.path.join(dirpath, mounted[0])} is a mount point; unmount it first (tree.sh release)")
-        dirnames.sort()
-        links = [d for d in dirnames if os.path.islink(os.path.join(dirpath, d))]
-        for name in sorted(filenames + links):
-            full = os.path.join(dirpath, name)
-            yield os.path.relpath(full, root), full
+    for rel, full, _ in walk_entries(root):
+        yield rel, full
 
 
 def sha(full):
-    h = hashlib.sha256()
-    with open(full, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 22), b""):
+    fd = os.open(full, os.O_RDONLY)
+    try:
+        h = hashlib.sha256()
+        while True:
+            chunk = os.read(fd, 1 << 20)
+            if not chunk:
+                break
             h.update(chunk)
-    return h.hexdigest()
+        return h.hexdigest()
+    finally:
+        os.close(fd)
+
+
+def sha_batch_py(paths):
+    return [sha(path) for path in paths]
+
+
+def helper_env():
+    return {k: v for k, v in os.environ.items() if k != "TRIPWIRE_KEY"}
+
+
+def sha256sum_bin():
+    exe = shutil.which("sha256sum")
+    if not exe:
+        return None
+    try:
+        probe = subprocess.run([exe, "-z", "--", os.devnull], capture_output=True, env=helper_env())
+    except OSError:
+        return None
+    devnull = os.fsencode(os.devnull)
+    if probe.returncode == 0 and probe.stdout in (
+        EMPTY_SHA256 + b"  " + devnull + b"\0",
+        EMPTY_SHA256 + b" *" + devnull + b"\0",
+    ):
+        return exe
+    return None
+
+
+def sha_batch_cmd(exe, paths, env=None):
+    proc = subprocess.run([exe, "-z", "--", *paths], capture_output=True, check=True, env=helper_env() if env is None else env)
+    records = proc.stdout.split(b"\0")
+    if not records or records[-1] != b"" or len(records) - 1 != len(paths):
+        raise RuntimeError(f"tripwire: unexpected sha256sum record count ({len(records) - 1} != {len(paths)})")
+    digests = []
+    for path, rec in zip(paths, records[:-1]):
+        if len(rec) < 66 or rec[64:66] not in (b"  ", b" *") or rec[66:] != os.fsencode(path):
+            raise RuntimeError(f"tripwire: unexpected sha256sum output for {path!r}")
+        digests.append(rec[:64].decode("ascii"))
+    return digests
 
 
 def table(root, reuse=None):
-    rows, jobs = {}, []
-    for rel, full in walk(root):
-        st = os.lstat(full)
-        kind = stat.S_IFMT(st.st_mode)
-        meta = (kind, st.st_mode & 0o7777, st.st_size, st.st_mtime_ns)
-        if stat.S_ISLNK(st.st_mode):
-            rows[rel] = (*meta, "->" + os.readlink(full))
-        elif stat.S_ISREG(st.st_mode):
-            old = reuse.get(rel) if reuse else None
-            if old and tuple(old[:4]) == meta:
-                rows[rel] = tuple(old)
+    rows = {}
+    exe = sha256sum_bin()
+    if exe:
+        workers = max(4, os.cpu_count() or 8)
+        env = helper_env()
+        hash_batch = lambda paths: sha_batch_cmd(exe, paths, env)
+    else:
+        workers = min(16, max(4, os.cpu_count() or 8))
+        hash_batch = sha_batch_py
+    pending = []
+    batch_rels, batch_paths, batch_bytes = [], [], 0
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=workers)
+    try:
+        for rel, full, st in walk_entries(root):
+            kind = stat.S_IFMT(st.st_mode)
+            meta = (kind, st.st_mode & 0o7777, st.st_size, st.st_mtime_ns)
+            if stat.S_ISLNK(st.st_mode):
+                rows[rel] = (*meta, "->" + os.readlink(full))
+            elif stat.S_ISREG(st.st_mode):
+                old = reuse.get(rel) if reuse else None
+                if old and tuple(old[:4]) == meta:
+                    rows[rel] = tuple(old)
+                else:
+                    rows[rel] = meta
+                    if st.st_size >= LARGE_FILE_BYTES:
+                        pending.append(([rel], pool.submit(hash_batch, [full])))
+                    else:
+                        path_bytes = len(os.fsencode(full)) + 1
+                        if batch_paths and (len(batch_paths) >= BATCH_MAX_FILES or batch_bytes + path_bytes > BATCH_MAX_BYTES):
+                            pending.append((batch_rels, pool.submit(hash_batch, batch_paths)))
+                            batch_rels, batch_paths, batch_bytes = [], [], 0
+                        batch_rels.append(rel)
+                        batch_paths.append(full)
+                        batch_bytes += path_bytes
             else:
-                rows[rel] = meta
-                jobs.append((rel, full))
-        else:
-            rows[rel] = (*meta, "special")
-    with concurrent.futures.ThreadPoolExecutor(max_workers=(os.cpu_count() or 8) * 2) as pool:
-        for (rel, _), digest in zip(jobs, pool.map(sha, (f for _, f in jobs), chunksize=32)):
-            rows[rel] = (*rows[rel], digest)
+                rows[rel] = (*meta, "special")
+        if batch_paths:
+            pending.append((batch_rels, pool.submit(hash_batch, batch_paths)))
+        for rels, future in pending:
+            for rel, digest in zip(rels, future.result()):
+                rows[rel] = (*rows[rel], digest)
+    except BaseException:
+        pool.shutdown(wait=True, cancel_futures=True)
+        raise
+    else:
+        pool.shutdown(wait=True)
     return rows
 
 
@@ -129,7 +227,7 @@ def main():
             sys.exit(f"tripwire: {len(diff)} entries differ from main's run {seal.get('run')} (first: {diff[:5]}): "
                      "something other than a successful main job committed this disk. Reseed it and check "
                      "sticky-disk branch protection")
-        state.write_bytes(gzip.compress(encode(now), 1))
+        shutil.copyfile(seal_dir / "manifest.gz", state)
         print(f"tripwire: {len(now)} entries match main's run {seal.get('run')} ({seal.get('commit', '')[:12]})")
         return
 
@@ -140,7 +238,7 @@ def main():
     blob = encode(rows)
     manifest_sha = hashlib.sha256(blob).hexdigest()
     seal_dir.mkdir(exist_ok=True)
-    (seal_dir / "manifest.gz.tmp").write_bytes(gzip.compress(blob, 6))
+    (seal_dir / "manifest.gz.tmp").write_bytes(gzip.compress(blob, 1))
     body = {"format": 1, "platform": a.platform, "generation": a.generation, "commit": a.commit, "run": a.run,
             "mac": signature(key, manifest_sha, a.platform, a.generation, a.commit, a.run)}
     (seal_dir / "seal.json.tmp").write_text(json.dumps(body, sort_keys=True) + "\n")

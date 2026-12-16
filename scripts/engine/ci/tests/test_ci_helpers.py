@@ -109,6 +109,121 @@ class TripwireTest(Scratch):
                      "--state", self.tmp / "s", env={"TRIPWIRE_KEY": "short"}, check=False)
         self.assertNotEqual(result.returncode, 0)
 
+    def test_verify_copies_manifest_to_state_and_handles_edge_filenames_and_large_files(self):
+        from unittest import mock
+        import tripwire
+
+        root = self.tmp / "root"
+        write(root / "lost+found/ignored.txt", "skip")
+        write(root / "sub/lost+found/kept.txt", "keep")
+        write(root / "dir_target/inside.txt", "inside")
+        os.symlink("dir_target", root / "a_dir_link")
+        os.symlink("/nonexistent/target", root / "b_broken_link")
+        for name, text in (
+            ("-dash.txt", "dash"),
+            ("with space.txt", "space"),
+            ("back\\slash.txt", "slash"),
+            ("new\nline.txt", "newline"),
+            ("empty.txt", ""),
+        ):
+            write(root / "edge" / name, text)
+        large = root / "big.bin"
+        large.write_bytes(b"Z" * (tripwire.LARGE_FILE_BYTES + 17))
+        for i in range(6):
+            write(root / "many" / f"f{i}.txt", f"payload-{i}")
+
+        with mock.patch.object(tripwire, "BATCH_MAX_FILES", 2):
+            rows_default = tripwire.table(root)
+            with mock.patch.object(tripwire, "sha256sum_bin", return_value=None):
+                rows_py = tripwire.table(root)
+        self.assertEqual(rows_default, rows_py)
+        self.assertNotIn("lost+found/ignored.txt", rows_default)
+        self.assertIn("sub/lost+found/kept.txt", rows_default)
+        self.assertEqual(rows_default["a_dir_link"][4], "->dir_target")
+        self.assertEqual(rows_default["b_broken_link"][4], "->/nonexistent/target")
+        self.assertEqual(rows_default["big.bin"][4], hashlib.sha256(large.read_bytes()).hexdigest())
+
+        self.seal()
+        self.tripwire("verify", check=True)
+        self.assertEqual((self.tmp / "state").read_bytes(), (root / tripwire.SEAL_DIR / "manifest.gz").read_bytes())
+
+    def test_walk_entries_refuses_mount_points_in_sorted_order(self):
+        from unittest import mock
+        import tripwire
+
+        root = self.tmp / "mount-root"
+        (root / "z_mount").mkdir(parents=True)
+        (root / "a_mount").mkdir(parents=True)
+        real_scandir = os.scandir
+
+        class FakeDirEntry:
+            def __init__(self, entry, fake_dev=None):
+                self._entry = entry
+                self.name = entry.name
+                self.path = entry.path
+                self._fake_dev = fake_dev
+
+            def is_dir(self, follow_symlinks=True):
+                return self._entry.is_dir(follow_symlinks=follow_symlinks)
+
+            def stat(self, follow_symlinks=True):
+                st = self._entry.stat(follow_symlinks=follow_symlinks)
+                if self._fake_dev is None:
+                    return st
+                return mock.Mock(st_dev=self._fake_dev, st_ino=st.st_ino, st_mode=st.st_mode,
+                                 st_size=st.st_size, st_mtime_ns=st.st_mtime_ns)
+
+        class FakeScandir:
+            def __init__(self, path):
+                self._ctx = real_scandir(path)
+
+            def __enter__(self):
+                entries = list(self._ctx.__enter__())
+                out = []
+                for e in entries:
+                    if e.name in ("a_mount", "z_mount"):
+                        st = e.stat(follow_symlinks=False)
+                        out.append(FakeDirEntry(e, fake_dev=st.st_dev + 999))
+                    else:
+                        out.append(FakeDirEntry(e))
+                return out
+
+            def __exit__(self, *exc):
+                return self._ctx.__exit__(*exc)
+
+        with mock.patch.object(os, "scandir", side_effect=FakeScandir):
+            with self.assertRaises(SystemExit) as ctx:
+                list(tripwire.walk_entries(root))
+        self.assertIn("a_mount", str(ctx.exception))
+        self.assertIn("mount point", str(ctx.exception))
+
+    def test_symlink_root_uses_target_device_and_helper_env_drops_tripwire_key(self):
+        from unittest import mock
+        import tripwire
+
+        target = self.tmp / "target-root"
+        write(target / "sub/file.txt", "ok")
+        link_root = self.tmp / "link-root"
+        os.symlink(target, link_root)
+        real_stat = os.stat
+        real_lstat = os.lstat
+
+        def fake_lstat(path, *args, **kwargs):
+            st = real_lstat(path, *args, **kwargs)
+            if os.fspath(path) == os.fspath(link_root):
+                return mock.Mock(st_dev=st.st_dev + 777, st_ino=st.st_ino, st_mode=st.st_mode,
+                                 st_size=st.st_size, st_mtime_ns=st.st_mtime_ns)
+            return st
+
+        with mock.patch.object(os, "lstat", side_effect=fake_lstat), mock.patch.object(os, "stat", side_effect=real_stat):
+            entries = list(tripwire.walk_entries(link_root))
+        self.assertEqual([rel for rel, _, _ in entries], ["sub/file.txt"])
+
+        with mock.patch.dict(os.environ, {"TRIPWIRE_KEY": KEY, "OTHER_VAR": "1"}):
+            env = tripwire.helper_env()
+        self.assertNotIn("TRIPWIRE_KEY", env)
+        self.assertEqual(env.get("OTHER_VAR"), "1")
+
 
 @unittest.skipUnless(any(shutil.which(t) and b"GNU tar" in subprocess.run([shutil.which(t), "--version"], capture_output=True).stdout
                          for t in ("gtar", "tar")) and shutil.which("zstd"), "needs GNU tar and zstd")

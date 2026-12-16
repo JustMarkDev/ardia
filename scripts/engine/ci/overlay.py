@@ -40,10 +40,9 @@ def sealed_rows(root):
 
 
 def current(root):
-    for rel, full in tripwire.walk(root):
+    for rel, full, st in tripwire.walk_entries(root):
         if rel.split(os.sep, 1)[0] in SKIP_TOP:
             continue
-        st = os.lstat(full)
         meta = (stat.S_IFMT(st.st_mode), st.st_mode & 0o7777, st.st_size, st.st_mtime_ns)
         if stat.S_ISLNK(st.st_mode):
             yield rel, (*meta, "->" + os.readlink(full))
