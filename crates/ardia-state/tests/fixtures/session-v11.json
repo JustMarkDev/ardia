@@ -781,6 +781,7 @@
   "newTabUrl": "",
   "offerWebKitForProtectedVideo": true,
   "omniboxProviders": [],
+  "openLinksInApps": true,
   "openLinksInLittleArdia": true,
   "optShiftClickOpensInGroup": true,
   "pageEngine": "chromium",

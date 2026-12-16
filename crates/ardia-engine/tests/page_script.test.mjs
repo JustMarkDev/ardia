@@ -110,13 +110,17 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
     constructor(type, init = {}) {
       super(type, init);
       this._sourceCapabilities = init.sourceCapabilities ?? null;
+      this._detail = init.detail ?? 0;
+    }
+    get detail() {
+      return this._detail;
     }
     get sourceCapabilities() {
       return this._sourceCapabilities;
     }
   }
 
-  class MouseEvent extends Event {
+  class MouseEvent extends UIEvent {
     constructor(type, init = {}) {
       super(type, init);
       this._clientX = init.clientX ?? 20;

@@ -418,7 +418,7 @@ impl Row {
     }
 }
 
-use super::platform_rows::{ADDRESS_BAR_ACTION, AUTO_UPDATE_EXPLAINS, MIDDLE_CLICK_AUTOSCROLL};
+use super::platform_rows::{ADDRESS_BAR_ACTION, AUTO_UPDATE_EXPLAINS, MAC_ONLY};
 pub use super::platform_rows::{
     APP_ICON_PLACES, AUTO_UPDATE_TITLE, InputCapabilities, keys_for, shown_keys,
 };
@@ -982,8 +982,8 @@ pub const ROWS: &[Row] = &[
     row("tabs.afterClosingTab", Tabs, "Switching tabs", "After closing a tab", Control::Custom(C::AfterClosing))
         .says("Go back to the previously active tab, or to the tab above or below (to the left or right across the top).")
         .keys("close tab closing closing tab closing a tab tab closing tab close after closing after close close behavior close behaviour cmd w next tab previous tab tab above tab to the left tab below tab to the right neighbour neighbor adjacent adjacent tab last used previously active focus select activate mru arc chrome firefox"),
-    row("tabs.openLinksInLittleArdia", Tabs, "Links", "Open links from other apps in Little Ardia", Control::Custom(C::LinksInLittleArdia))
-        .keys("little ardia little arc arc little window small window mini window external links links from other apps open links discord slack mail messages"),
+    row("tabs.openLinksInLittleArdia", Tabs, "Links", "Open links from other apps in Little Ardia", Control::Custom(C::LinksInLittleArdia)).keys("little ardia little arc arc little window small window mini window external links links from other apps open links discord slack mail messages"),
+    row("tabs.openLinksInApps", Tabs, "Links", "Open links in installed apps", Toggle("openLinksInApps")).explains("Links to a site you installed as an app open in that app.").keys("installed app pwa web app open links target blank new tab external links site installed").when(MAC_ONLY, ""),
     row("tabs.littleArdiaOpensNewTabLinks", Tabs, "Links", "Keep new-tab links inside a Little Ardia window", Toggle("littleArdiaOpensNewTabLinks"))
         .explains("New-tab links load in place. ⌘-click still opens behind.")
         .keys("target blank new tab links inside little ardia load right there behind command click"),
@@ -1203,7 +1203,7 @@ pub const ROWS: &[Row] = &[
     row("shortcuts.middleClickAutoscroll", Shortcuts, "Clicks", "Middle-click autoscroll", Toggle("middleClickAutoscroll"))
         .explains("Press the middle button on a page, then move the pointer to scroll. Click to stop. Takes effect after you quit and reopen Ardia.")
         .keys("autoscroll auto scroll middle click middle button wheel click scroll pan panning windows linux firefox")
-        .when(MIDDLE_CLICK_AUTOSCROLL, ""),
+        .when(MAC_ONLY, ""),
     row("advanced.showFullUrl", Advanced, "Browsing", "Show full URL in the address bar", Toggle("showFullUrl"))
         .says("Instead of the site alone.")
         .keys("address url https"),

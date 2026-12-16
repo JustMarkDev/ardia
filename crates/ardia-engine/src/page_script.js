@@ -1700,6 +1700,8 @@
     const MAX_SITE_PEEK_URL = 8192;
     const namespace = getter(Element.prototype, "namespaceURI");
     const timeStamp = getter(Event.prototype, "timeStamp");
+    const clickCountGet = window.UIEvent && Object.getOwnPropertyDescriptor(UIEvent.prototype, "detail")?.get;
+    const clickCount = (e) => (clickCountGet ? apply(clickCountGet, e, []) : 0);
     const persisted = getter(PageTransitionEvent.prototype, "persisted");
     const pageOrigin = location.origin;
     const pageHost = location.hostname;
@@ -1879,9 +1881,9 @@
     const eventPhaseOf = getter(Event.prototype, "eventPhase");
     const weakHas = WeakSet.prototype.has;
     const weakAdd = WeakSet.prototype.add;
-    const noteOpening = (url, blankWindow) => {
+    const noteOpening = (url, blankWindow, mouse) => {
       openingsNoted++;
-      send("newTabLink", blankWindow ? { url, blankWindow: true } : { url });
+      send("newTabLink", blankWindow ? { url, blankWindow: true } : mouse ? { url, mouse: true } : { url });
     };
     const leftEmpty = (opened) => {
       if (!opened) return false;
@@ -1914,7 +1916,10 @@
       const cancelled = defaultPrevented(e);
       if (cancelled && !(leftEmpty(click.openedWindow) && openingsNoted === click.notedBefore)) return;
       const url = linkUrl(link);
-      if (url && apply(test, /^https?:/i, [url])) noteOpening(url, cancelled);
+      if (url && apply(test, /^https?:/i, [url])) {
+        const mouse = !cancelled && clickCount(e) > 0 && matches(/^_blank$/i, targetOf(link));
+        noteOpening(url, cancelled, mouse);
+      }
     };
     addEventListener(
       "click",

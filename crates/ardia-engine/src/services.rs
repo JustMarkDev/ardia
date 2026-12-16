@@ -236,6 +236,7 @@ domain!(Extensions, extensions);
 domain!(Search, search);
 domain!(Permissions, permissions);
 domain!(Sites, sites);
+domain!(WebApps, web_apps);
 domain!(Media, media);
 domain!(EngineServices, engine);
 
@@ -502,6 +503,13 @@ impl<E: BrowserEngine + ?Sized> Permissions<'_, E> {
             "ac_external_apps_remove",
             json!({ "origin": origin, "scheme": scheme }),
         )
+    }
+}
+
+impl<E: BrowserEngine + ?Sized> WebApps<'_, E> {
+    pub fn launch(&self, app_id: &str, url: &str) -> Reply<Value> {
+        self.0
+            .call("ac_web_apps_launch", json!({ "appId": app_id, "url": url }))
     }
 }
 

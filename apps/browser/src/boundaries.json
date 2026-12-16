@@ -560,6 +560,15 @@
       "detected": false
     },
     {
+      "id": "installed-app-launch:linkCaptured",
+      "source": "other-app",
+      "guard": "A captured link reaches the engine's app launch only after admit_incoming_url accepts it (external links) or as the page's committed link URL (new-tab clicks), both refused for anything but plain web addresses; the engine call refuses an invalid url and answers an error the app ignores when the app id is unknown",
+      "checks": [
+        "crates/ardia-app/src/links.rs#only_addresses_the_old_app_admitted_open_from_other_apps"
+      ],
+      "detected": false
+    },
+    {
       "id": "search-engine:customEngineFrom",
       "source": "sync",
       "guard": "Custom engines are rebuilt from their four declared fields; templates must be http(s) with %s; suggestion requests bound to the live extension registry",

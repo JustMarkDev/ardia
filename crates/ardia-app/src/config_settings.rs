@@ -157,6 +157,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("mouseGestures", "must be true or false"),
     ("middleClickAutoscroll", "must be true or false"),
     ("openLinksInLittleArdia", "must be true or false"),
+    ("openLinksInApps", "must be true or false"),
     ("littleArdiaOpensNewTabLinks", "must be true or false"),
     ("littleArdiaShortcutFromAnyApp", "must be true or false"),
     ("littleArdiaSize", "must be a list of 2 numbers above 0"),
@@ -337,10 +338,9 @@ fn keep_link_keys_apart(out: &mut ConfigSettings, settings: &Settings) {
     ));
     out.values
         .retain(|(k, _)| k != "peekModifier" && k != "splitLinkModifier");
+    out.values.push(("peekModifier".into(), "alt".into()));
     out.values
-        .push(("peekModifier".into(), Value::String("alt".into())));
-    out.values
-        .push(("splitLinkModifier".into(), Value::String("altShift".into())));
+        .push(("splitLinkModifier".into(), "altShift".into()));
 }
 
 pub fn changed(values: &[(String, Value)], settings: &Settings) -> Vec<(String, Value)> {

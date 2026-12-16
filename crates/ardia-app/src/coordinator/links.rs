@@ -2,6 +2,7 @@ use std::sync::atomic::Ordering;
 
 use ardia_state::TabId;
 use ardia_state::actions::{Action, ActionError, PageUpdate};
+use ardia_state::air_traffic::OpenAs;
 use ardia_state::windows::WindowKind;
 
 use super::{AppCoordinator, ShellEffect};
@@ -27,9 +28,31 @@ impl AppCoordinator {
     }
 
     fn settle_link(&self, batch: Batch, link: Option<crate::links::SettledLink>) {
-        let (due, opened) = self.link_batches.lock().settle(batch, link);
-        for link in due {
+        let (single, opened) = self.link_batches.lock().settle(batch, link);
+        if let Some(link) = single {
             link(self, &opened);
+        }
+        self.open_due_links(batch, &opened);
+        self.release_quit_for_a_decision();
+    }
+
+    fn open_due_links(&self, batch: Batch, opened: &crate::links::BatchOpened) {
+        loop {
+            let Some(link) = self.link_batches.lock().next_due(batch) else {
+                return;
+            };
+            link(self, opened);
+        }
+    }
+
+    pub(crate) fn hold_link_batch(&self, batch: Batch) {
+        self.link_batches.lock().hold(batch);
+    }
+
+    pub(crate) fn release_link_batch(&self, batch: Batch, open_due: bool) {
+        let opened = self.link_batches.lock().resume(batch);
+        if let Some(opened) = opened.filter(|_| open_due) {
+            self.open_due_links(batch, &opened);
         }
         self.release_quit_for_a_decision();
     }
@@ -186,18 +209,20 @@ impl AppCoordinator {
         front_incognito: Option<crate::links::FrontIncognito>,
     ) {
         let state = self.store.snapshot();
+        let decision = state.route_link(&url, &source);
         if matches!(
-            state.route_link(&url, &source).by,
+            decision.by,
             Some(ardia_state::air_traffic::RoutedBy::Rule(_))
         ) {
             let plan = plan_link(&state, &url, &source, batch, None);
-            return self.settle_planned_link(url, plan, batch, return_to);
+            let windowed = decision.open == OpenAs::Window;
+            return self.settle_planned_link(url, plan, batch, return_to, windowed);
         }
         let routed_source = source.clone();
         let link = url.clone();
         self.decide_link_then(link, routed_source, move |me, verdict| {
             let state = me.store.snapshot();
-            let plan = match verdict {
+            let (plan, windowed) = match verdict {
                 Some(crate::control_decide::LinkVerdict::Drop) => {
                     return me.settle_link(batch, None);
                 }
@@ -205,12 +230,16 @@ impl AppCoordinator {
                     profile,
                     open,
                     window,
-                }) => {
-                    crate::control_decide::plan_routed(&state, profile, open, window, &url, batch)
-                }
-                None => plan_link(&state, &url, &source, batch, front_incognito.as_ref()),
+                }) => (
+                    crate::control_decide::plan_routed(&state, profile, open, window, &url, batch),
+                    open == Some(OpenAs::Window),
+                ),
+                None => (
+                    plan_link(&state, &url, &source, batch, front_incognito.as_ref()),
+                    state.route_link(&url, &source).open == OpenAs::Window,
+                ),
             };
-            me.settle_planned_link(url, plan, batch, return_to);
+            me.settle_planned_link(url, plan, batch, return_to, windowed);
         });
     }
 
@@ -220,24 +249,26 @@ impl AppCoordinator {
         plan: LinkPlan,
         batch: Batch,
         return_to: Option<crate::little_handoff::LinkReturn>,
+        windowed: bool,
     ) {
         self.settle_link(
             batch,
             Some(Box::new(
                 move |me: &AppCoordinator, opened: &crate::links::BatchOpened| {
-                    me.open_planned_link(url, plan, batch.index, return_to, opened)
+                    me.open_planned_link(url, plan, batch, return_to, opened, windowed)
                 },
             )),
         );
     }
 
-    fn open_planned_link(
+    pub(crate) fn open_planned_link(
         &self,
         url: String,
         plan: LinkPlan,
-        batch_index: usize,
+        batch: Batch,
         return_to: Option<crate::little_handoff::LinkReturn>,
         opened: &crate::links::BatchOpened,
+        skip_capture: bool,
     ) {
         let state = self.store.snapshot();
         let private_window = match &plan {
@@ -250,6 +281,11 @@ impl AppCoordinator {
             log::info!("dropped a link for a private window whose profile is gone");
             return;
         };
+        let opened = opened.clone();
+        if !skip_capture && self.capture_external_link(&url, &plan, batch, &return_to, &opened) {
+            return;
+        }
+        let state = self.store.snapshot();
         match plan {
             LinkPlan::NewTab {
                 window,
@@ -258,7 +294,7 @@ impl AppCoordinator {
             } => {
                 let index = group
                     .is_none()
-                    .then(|| crate::links::app_link_index(&state, &window, &profile, batch_index))
+                    .then(|| crate::links::app_link_index(&state, &window, &profile, batch.index))
                     .flatten();
                 let after = (group.is_none() && index.is_none())
                     .then(|| opened.last(&window, &profile))

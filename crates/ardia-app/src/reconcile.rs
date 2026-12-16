@@ -2037,6 +2037,7 @@ impl AppCoordinator {
             let result = reply.await;
             if let Some(me) = me.upgrade() {
                 me.profile_ready(&wanted, wait_id, expected, result);
+                me.wake_profile_load_waiters(&wanted);
             }
         });
         self.engine_profile(profile)

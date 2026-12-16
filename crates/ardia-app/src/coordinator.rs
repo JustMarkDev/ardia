@@ -1,6 +1,5 @@
 use std::cell::RefCell;
-use std::collections::VecDeque;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -432,6 +431,7 @@ pub struct Bridge {
     pub profile_keys: HashMap<ProfileId, String>,
     pub profile_paths: HashMap<ProfileId, String>,
     pub profile_waits: HashMap<ProfileId, u64>,
+    pub(crate) profile_load_waiters: HashMap<ProfileId, Vec<crate::installed_apps::Deferred>>,
     pub next_profile_wait: u64,
     pub profile_generations: HashMap<ProfileId, u64>,
     pub stale_profile_recoveries: HashMap<ProfileId, u32>,
@@ -444,7 +444,7 @@ pub struct Bridge {
     pub(crate) stray_rewrites: HashMap<EngineTabId, crate::new_tab_links::StrayRewrite>,
     pub(crate) link_notes: HashMap<EngineTabId, crate::link_clicks::LinkNotes>,
     pub(crate) app_link_tabs: crate::app_link_tabs::AppLinkTabs,
-    pub(crate) link_clicks: HashMap<EngineTabId, bool>,
+    pub(crate) link_clicks: HashMap<EngineTabId, crate::link_clicks::LinkClick>,
     pub(crate) link_waits: HashSet<EngineTabId>,
     pub(crate) adopting_offers: HashSet<EngineTabId>,
     pub(crate) new_tab_offers: HashSet<EngineTabId>,

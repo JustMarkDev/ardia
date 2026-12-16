@@ -347,6 +347,11 @@ pub fn main() {
             "settings-auto-hide",
             settings::shoot_the_auto_hide_tabs_row_in_settings,
         ),
+        #[cfg(target_os = "macos")]
+        (
+            "settings-open-links-in-apps",
+            settings::shoot_the_open_links_in_apps_row_in_settings,
+        ),
         (
             "settings-save-passwords",
             settings::shoot_the_save_passwords_note_in_settings,

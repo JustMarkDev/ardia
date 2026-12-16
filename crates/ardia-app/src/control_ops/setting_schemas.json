@@ -1561,6 +1561,15 @@
   "synced": false
  },
  {
+  "key": "openLinksInApps",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": true,
+  "writable": true,
+  "synced": true
+ },
+ {
   "key": "littleArdiaOpensNewTabLinks",
   "schema": {
    "type": "boolean"

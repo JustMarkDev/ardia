@@ -61,6 +61,29 @@ fn gap(a: Instant, b: Instant) -> Duration {
 struct Note {
     url: String,
     at: Instant,
+    mouse: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NotedClick {
+    pub url: String,
+    pub mouse: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkClick {
+    Unmatched,
+    Matched,
+    PlainMouse,
+}
+
+impl Note {
+    fn into_click(self) -> NotedClick {
+        NotedClick {
+            url: self.url,
+            mouse: self.mouse,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -91,7 +114,11 @@ impl BlankWindowPairing {
 
     pub fn noted(&mut self, url: String, now: Instant) {
         self.expire(now);
-        self.notes.push_back(Note { url, at: now });
+        self.notes.push_back(Note {
+            url,
+            at: now,
+            mouse: false,
+        });
         while self.notes.len() > BLANK_NOTES_KEPT {
             self.notes.pop_front();
         }
@@ -170,6 +197,10 @@ pub struct LinkNotes {
 
 impl LinkNotes {
     pub fn note(&mut self, url: &str, blank_window: bool, now: Instant) {
+        self.note_click(url, blank_window, false, now);
+    }
+
+    pub fn note_click(&mut self, url: &str, blank_window: bool, mouse: bool, now: Instant) {
         if !is_web_address(url) {
             return;
         }
@@ -180,6 +211,7 @@ impl LinkNotes {
         self.notes.push_back(Note {
             url: url.to_owned(),
             at: now,
+            mouse,
         });
         while self.notes.len() > NOTES_KEPT {
             self.notes.pop_front();
@@ -195,24 +227,35 @@ impl LinkNotes {
     }
 
     pub fn take_for(&mut self, urls: &[&str], now: Instant) -> Option<String> {
+        self.take_click_for(urls, now).map(|click| click.url)
+    }
+
+    pub fn take_click_for(&mut self, urls: &[&str], now: Instant) -> Option<NotedClick> {
         self.drop_stale(now);
         let found = self
             .notes
             .iter()
-            .position(|n| urls.contains(&n.url.as_str()))?;
-        self.notes.remove(found).map(|n| n.url)
+            .rposition(|n| urls.contains(&n.url.as_str()))?;
+        self.notes.remove(found).map(Note::into_click)
     }
 
     pub fn take_hidden(&mut self, tab: EngineTabId, now: Instant) -> Option<String> {
+        self.take_hidden_click(tab, now).map(|click| click.url)
+    }
+
+    pub fn take_hidden_click(&mut self, tab: EngineTabId, now: Instant) -> Option<NotedClick> {
         if let Some(url) = self.blank.take(tab, now) {
-            return Some(url);
+            return Some(NotedClick { url, mouse: false });
         }
         self.drop_stale(now);
         let newest = self.notes.back()?;
         if now.saturating_duration_since(newest.at) > HIDDEN_NOTE_LIFETIME {
             return None;
         }
-        self.notes.pop_back().map(|n| n.url)
+        self.notes.pop_back().map(|note| NotedClick {
+            url: note.url,
+            mouse: false,
+        })
     }
 
     pub fn is_empty(&self) -> bool {
@@ -266,16 +309,14 @@ impl AppCoordinator {
         let Some(url) = data.get("url").and_then(Value::as_str) else {
             return;
         };
-        let blank_window = data
-            .get("blankWindow")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
+        let flag = |key: &str| data.get(key).and_then(Value::as_bool).unwrap_or(false);
+        let (blank_window, mouse) = (flag("blankWindow"), flag("mouse"));
         self.bridge
             .lock()
             .link_notes
             .entry(engine_tab)
             .or_default()
-            .note(url, blank_window, Instant::now());
+            .note_click(url, blank_window, mouse, Instant::now());
     }
 
     pub(crate) fn shelve_blocked_link_peek(&self, event: &ardia_engine::EngineEvent) {
@@ -358,14 +399,39 @@ impl AppCoordinator {
     }
 
     pub(crate) fn opened_by_click(&self, tab: EngineTabId, disposition: &str) -> bool {
-        !waits_for_click(disposition)
-            || self
-                .bridge
-                .lock()
-                .link_clicks
-                .get(&tab)
-                .copied()
-                .unwrap_or(false)
+        !waits_for_click(disposition) || self.link_click(tab) != LinkClick::Unmatched
+    }
+
+    pub(crate) fn opened_by_plain_mouse_click(&self, tab: EngineTabId) -> bool {
+        self.link_click(tab) == LinkClick::PlainMouse
+    }
+
+    pub(crate) fn plain_window_click_may_open_app(
+        &self,
+        pending: &crate::events_pump::PendingLink,
+    ) -> bool {
+        if !cfg!(target_os = "macos") || pending.disposition != "window" || self.config.background {
+            return false;
+        }
+        let state = self.store.snapshot();
+        state.settings.open_links_in_apps
+            && state
+                .window(pending.window.as_str())
+                .is_some_and(|window| window.kind == ardia_state::windows::WindowKind::Main)
+            && crate::new_tab_links::click_keys(
+                &crate::peek_links::last_mouse_up(),
+                self.clock_now(),
+                false,
+            ) == Some(0)
+    }
+
+    fn link_click(&self, tab: EngineTabId) -> LinkClick {
+        self.bridge
+            .lock()
+            .link_clicks
+            .get(&tab)
+            .copied()
+            .unwrap_or(LinkClick::Unmatched)
     }
 
     fn link_tab_open(&self, tab: EngineTabId) -> Option<String> {
@@ -411,8 +477,8 @@ impl AppCoordinator {
             let mut bridge = self.bridge.lock();
             let notes = bridge.link_notes.entry(opener).or_default();
             notes
-                .take_for(&[first_url.as_str(), current.as_str()], now)
-                .or_else(|| hidden.then(|| notes.take_hidden(tab, now)).flatten())
+                .take_click_for(&[first_url.as_str(), current.as_str()], now)
+                .or_else(|| hidden.then(|| notes.take_hidden_click(tab, now)).flatten())
         };
         let activated =
             tries > 0 || may_hold_activation(now) || crate::peek_links::peek_test_hooks();
@@ -451,7 +517,7 @@ impl AppCoordinator {
         &self,
         tab: EngineTabId,
         opener: EngineTabId,
-        clicked: Option<String>,
+        clicked: Option<NotedClick>,
         wait: LinkWait,
         tries: u32,
     ) {
@@ -463,7 +529,12 @@ impl AppCoordinator {
             {
                 notes.forget_blank(tab);
             }
-            bridge.link_clicks.insert(tab, clicked.is_some());
+            let click = match &clicked {
+                Some(click) if click.mouse => LinkClick::PlainMouse,
+                Some(_) => LinkClick::Matched,
+                None => LinkClick::Unmatched,
+            };
+            bridge.link_clicks.insert(tab, click);
         }
         log::debug!("{tab} from {opener}: link wait {wait:?} after {tries} tries");
         ardia_telemetry::counts::count(wait.field());

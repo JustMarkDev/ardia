@@ -1306,6 +1306,8 @@
  "Open in {app}": "在 {app} 中打开",
  "Open links and web pages in Ardia": "在 Ardia 中打开链接和网页",
  "Open links from other apps in Little Ardia": "在小窗 Ardia 中打开其他 App 的链接",
+ "Open links in installed apps": "在已安装的 App 中打开链接",
+ "Links to a site you installed as an app open in that app.": "已安装为 App 的网站链接会直接在该 App 中打开。",
  "Open pages in": "网页引擎",
  "Open pop-ups as tabs": "在标签页中打开弹出窗口",
  "Open tabs": "打开的标签页",

@@ -134,18 +134,19 @@ impl EngineFeed {
     }
 }
 
-struct LinkSpace {
-    profile: Option<ProfileId>,
-    container: Option<ardia_state::ContainerId>,
+pub(crate) struct LinkSpace {
+    pub(crate) profile: Option<ProfileId>,
+    pub(crate) container: Option<ardia_state::ContainerId>,
 }
 
+#[derive(Clone)]
 pub(crate) struct PendingLink {
-    window: WindowId,
-    opener: TabId,
-    opener_engine: Option<EngineTabId>,
-    profile: Option<ProfileId>,
-    container: Option<ardia_state::ContainerId>,
-    disposition: String,
+    pub(crate) window: WindowId,
+    pub(crate) opener: TabId,
+    pub(crate) opener_engine: Option<EngineTabId>,
+    pub(crate) profile: Option<ProfileId>,
+    pub(crate) container: Option<ardia_state::ContainerId>,
+    pub(crate) disposition: String,
 }
 
 impl PendingLink {
@@ -176,7 +177,7 @@ impl PendingLink {
 
 const LINK_URL_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
 
-fn is_blank_link(url: &str) -> bool {
+pub(crate) fn is_blank_link(url: &str) -> bool {
     url.is_empty() || url == "about:blank"
 }
 
@@ -207,7 +208,7 @@ fn opened_behind(disposition: &str) -> bool {
     matches!(disposition, "background_tab" | "background")
 }
 
-fn behind_if_blocked<'a>(disposition: &'a str, url: &str) -> &'a str {
+pub(crate) fn behind_if_blocked<'a>(disposition: &'a str, url: &str) -> &'a str {
     if crate::content_blocker::opens_behind(disposition, url) {
         ardia_telemetry::counts::count("content_blocker_pages_behind");
         "background_tab"
@@ -2482,7 +2483,8 @@ impl AppCoordinator {
         hidden: bool,
     ) {
         let opener = pending.opener_engine.filter(|_| {
-            crate::link_clicks::waits_for_click(&pending.disposition)
+            (crate::link_clicks::waits_for_click(&pending.disposition)
+                || self.plain_window_click_may_open_app(&pending))
                 && !self.link_click_decided(tab)
         });
         match opener {
@@ -2608,7 +2610,7 @@ impl AppCoordinator {
         }
     }
 
-    fn list_engine_tab(
+    pub(crate) fn list_engine_tab(
         &self,
         window: &WindowId,
         space: LinkSpace,
@@ -2697,26 +2699,19 @@ impl AppCoordinator {
         let opener_is_current = pending.current_opener(&state).is_some();
         let opener_is_showing = pending.opener_is_showing(&state);
         let PendingLink {
-            window,
-            opener,
-            profile,
-            container,
-            disposition,
+            ref window,
+            ref opener,
+            ref disposition,
             ..
         } = pending;
         let placement_opener =
-            opener_is_current && (opener_is_showing || opened_behind(&disposition));
-        let (window, opener) = (&window, placement_opener.then_some(opener));
-        let gone = state.window(window.as_str()).is_none()
-            || self.state_tab(tab).is_some()
-            || self.bridge.lock().closing_tabs.contains(&tab)
-            || self
-                .engine()
-                .is_none_or(|engine| engine.tab_info(tab).is_err());
-        if gone {
+            opener_is_current && (opener_is_showing || opened_behind(disposition));
+        let opener = placement_opener.then(|| opener.clone());
+        if self.link_tab_gone(tab, window) {
             return;
         }
-        let profile_gone = profile
+        let profile_gone = pending
+            .profile
             .as_ref()
             .is_some_and(|p| !state.profiles.contains_key(p));
         let disposition = if opener_is_showing {
@@ -2742,53 +2737,35 @@ impl AppCoordinator {
         };
         let original = std::mem::take(&mut info.url);
         info.url = rewrite.clone().unwrap_or_else(|| original.clone());
-        if opener_is_showing
-            && self.route_page_link(
-                tab,
-                window,
-                opener.as_ref(),
-                disposition,
-                &original,
-                rewrite.as_deref(),
-            )
-        {
-            if let Some(target) = &rewrite
-                && let Some(routed) = self.state_tab(tab)
-                && let Some(engine) = self.engine()
-            {
-                crate::control_events::skip_commit_of(&routed, &original);
-                let target = ardia_state::omnibox::url::to_engine_url(target);
-                let _ = engine.load_url(tab, &target, false);
-            }
-            return;
-        }
-        if !opener_is_current && profile.is_some() {
-            ardia_telemetry::counts::count("page_tabs_kept_in_their_space");
-        }
-        let Some(created) = self.list_engine_tab(
-            window,
-            LinkSpace { profile, container },
+        let page_route = opener_is_showing
+            .then(|| self.page_link_route(tab, window, opener.as_ref(), disposition, &original));
+        let profile = pending.profile.clone().or_else(|| {
+            state
+                .tab(pending.opener.as_str())
+                .map(|t| t.profile_id.clone())
+        });
+        let link = crate::new_tab_links::ClickedLink {
+            window: window.clone(),
             opener,
-            disposition,
-            Some(original.clone()),
-            true,
-        ) else {
-            log::warn!("{tab} couldn't be listed in {window}");
-            return;
+            profile,
+            opener_is_current,
+            disposition: disposition.to_owned(),
+            page_route,
+            original,
+            rewrite,
+            mouse_seq: crate::peek_links::last_mouse_up().seq,
+            peek: state
+                .window(window.as_str())
+                .and_then(|w| w.chrome.peek.as_ref())
+                .map(|peek| peek.tab_id.clone()),
         };
-        if let Some(target) = &rewrite
-            && let Some(engine) = self.engine()
-        {
-            let target = ardia_state::omnibox::url::to_engine_url(target);
-            let _ = engine.load_url(tab, &target, false);
+        if self.capture_link_in_installed_app(tab, &pending, &info, &link) {
+            return;
         }
-        if rewrite.is_some() {
-            crate::control_events::skip_commit_of(&created, &original);
-        }
-        self.bind_listed_tab(&created, tab, window, info);
+        self.place_link_tab(tab, pending, info, link, false);
     }
 
-    fn bind_listed_tab(
+    pub(crate) fn bind_listed_tab(
         &self,
         state_tab: &TabId,
         tab: EngineTabId,

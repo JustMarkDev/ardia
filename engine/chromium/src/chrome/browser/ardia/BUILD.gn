@@ -171,6 +171,7 @@ if (!is_win) {
     "ac_local_storage.cc",
     "ac_passwords_page.cc",
     "ac_registrable_domains.cc",
+    "ac_web_apps.cc",
   ]
 }
 
@@ -238,6 +239,7 @@ source_set("ardia") {
     "//chrome/browser/ui/tabs:tab_strip",
     "//chrome/browser/ui/views/overlay",
     "//chrome/browser/ui/zoom",
+    "//chrome/browser/web_applications",
     "//chrome/common",
     "//chrome/common/extensions/api",
     "//components/autofill/core/browser",

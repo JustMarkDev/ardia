@@ -19,7 +19,7 @@ pub(super) const AUTO_UPDATE_EXPLAINS: &str = if cfg!(target_os = "linux") {
     "Installs updates on the next restart."
 };
 
-pub(super) const MIDDLE_CLICK_AUTOSCROLL: When = if cfg!(target_os = "macos") {
+pub(super) const MAC_ONLY: When = if cfg!(target_os = "macos") {
     When::Always
 } else {
     When::Unavailable
