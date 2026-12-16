@@ -7,6 +7,7 @@ use super::github::{
     CheckTone, PrBadge, detail_nodes, listing_of, parse_rfc3339, pr_badge, pr_item, sectioned,
     summarize_checks, with_stacks,
 };
+use super::query::{PullRequestQuery, UnknownTerm};
 use super::*;
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/live/fixtures/");
@@ -442,4 +443,129 @@ fn github_counts_as_connected_without_a_token_when_the_session_is_on() {
         s.connected_sources(LiveFolderKind::PullRequests),
         vec![LiveSourceId::Github]
     );
+}
+
+fn authored_by(item: LiveItem, author: &str, draft: bool) -> LiveItem {
+    let mut item = item;
+    if let Some(pr) = item.pr.as_mut() {
+        pr.author = author.into();
+        pr.draft = draft;
+    }
+    item
+}
+
+#[test]
+fn a_query_lists_what_github_search_would() {
+    let mine = pr("mine", "acme/one", "a", "main", 1);
+    let draft = authored_by(pr("draft", "acme/two", "b", "main", 2), "me", true);
+    let review = LiveItem {
+        section: Some(PullRequestSection::Review),
+        ..authored_by(pr("review", "Other/three", "c", "main", 3), "Sam", false)
+    };
+    let items = [mine, draft, review];
+    let listed = |text: &str| -> Vec<&str> {
+        let query = PullRequestQuery::parse(text).expect(text);
+        items
+            .iter()
+            .filter(|it| query.lists(it))
+            .map(|it| it.id.as_str())
+            .collect()
+    };
+    assert_eq!(listed(""), ["mine", "draft", "review"]);
+    assert_eq!(listed("draft:false"), ["mine", "review"]);
+    assert_eq!(listed("-draft:true"), ["mine", "review"]);
+    assert_eq!(listed("draft:true"), ["draft"]);
+    assert_eq!(listed("org:ACME"), ["mine", "draft"]);
+    assert_eq!(listed("user:other"), ["review"]);
+    assert_eq!(
+        listed("repo:acme/two repo:other/three"),
+        ["draft", "review"]
+    );
+    assert_eq!(listed("org:other repo:acme/one"), ["mine", "review"]);
+    assert_eq!(listed("org:acme -repo:acme/two"), ["mine"]);
+    assert_eq!(listed("org:acme draft:false"), ["mine"]);
+    assert_eq!(listed("author:sam"), ["review"]);
+    assert_eq!(listed("-author:@me"), ["review"]);
+    assert_eq!(listed("org:nobody"), Vec::<&str>::new());
+}
+
+#[test]
+fn a_query_names_the_term_it_cannot_read() {
+    for (text, term) in [
+        ("draft:false label:bug", "label:bug"),
+        ("-label:bug", "-label:bug"),
+        ("crash", "crash"),
+        ("draft:maybe", "draft:maybe"),
+        ("org:", "org:"),
+        ("org:acme/one", "org:acme/one"),
+        ("repo:acme", "repo:acme"),
+        ("repo:/one", "repo:/one"),
+        ("-", "-"),
+    ] {
+        assert_eq!(
+            PullRequestQuery::parse(text),
+            Err(UnknownTerm(term.to_owned())),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn setting_a_query_takes_unlisted_items_out_without_completing_them() {
+    let mut s = LiveState::default();
+    let f = s.create_folder("lf".into(), "p", LiveFolderKind::PullRequests, None, 0);
+    let ready = pr("ready", "acme/one", "a", "main", 1);
+    let draft = authored_by(pr("draft", "acme/one", "b", "main", 2), "me", true);
+    let parked = authored_by(pr("parked", "acme/one", "c", "main", 3), "me", true);
+    s.items
+        .insert(f.clone(), vec![ready.clone(), draft, parked.clone()]);
+    s.unread
+        .insert(f.clone(), vec!["ready".into(), "draft".into()]);
+    s.hide_items(&f, vec![parked]);
+    s.set_query(&f, " draft:false ");
+    assert_eq!(s.folders[&f].query, "draft:false");
+    assert_eq!(s.items[&f], vec![ready.clone()]);
+    assert_eq!(s.unread[&f], vec!["ready".to_owned()]);
+    assert!(s.completed.get(&f).is_none_or(Vec::is_empty));
+    s.unhide(&f);
+    assert_eq!(s.items[&f], vec![ready]);
+}
+
+#[test]
+fn a_saved_query_loads_back_and_an_unreadable_one_hides_nothing() {
+    let load = |folder: Value| -> LiveFolder { serde_json::from_value(folder).expect("folder") };
+    let plain = json!({"id": "lf", "profileId": "p", "kind": "pullRequests", "name": "PRs"});
+    let without = load(plain.clone());
+    assert_eq!(without.query, "");
+    assert!(
+        serde_json::to_value(&without)
+            .expect("saved")
+            .get("query")
+            .is_none()
+    );
+    let mut asked = plain;
+    asked["query"] = json!("org:other");
+    let item = pr("a", "acme/one", "x", "main", 1);
+    let folder = load(asked.clone());
+    assert_eq!(
+        serde_json::to_value(&folder).expect("saved")["query"],
+        "org:other"
+    );
+    assert!(!folder.shown()(&item));
+    asked["query"] = json!("from-a-newer:version");
+    assert!(load(asked).shown()(&item));
+}
+
+#[test]
+fn a_long_query_checks_each_term_once() {
+    let text = (0..40_000)
+        .map(|n| format!("org:o{n}"))
+        .chain(["org:acme".to_owned(), "draft:false".to_owned()])
+        .collect::<Vec<_>>()
+        .join(" ");
+    let query = PullRequestQuery::parse(&text).expect("query");
+    let item = pr("a", "acme/one", "x", "main", 1);
+    let started = std::time::Instant::now();
+    assert!(query.lists(&item));
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
 }

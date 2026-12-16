@@ -111,6 +111,140 @@ fn connect_create_refresh_and_open_an_item() {
 }
 
 #[test]
+fn a_query_leaves_pull_requests_out_of_refreshes_until_it_matches_them() {
+    let dir = tempfile::tempdir().expect("dir");
+    let hub = hub_with(dir.path(), github_stub(), None);
+    hub.connect(LiveSourceId::Github, "tok", None, None)
+        .expect("connected");
+    let folder = hub.update(false, |s| {
+        s.create_folder(
+            "lf-query".into(),
+            "default",
+            LiveFolderKind::PullRequests,
+            Some(vec![LiveSourceId::Github]),
+            1,
+        )
+    });
+    let listed = || hub.snapshot().items.get(&folder).map_or(0, Vec::len);
+    let ask = |query: &str| {
+        hub.command(LiveCommand::SetQuery {
+            folder: folder.clone(),
+            query: query.into(),
+        });
+    };
+    hub.refresh_folder(&folder, true);
+    assert_eq!(listed(), 1);
+    ask("-org:a");
+    assert_eq!(listed(), 0);
+    hub.refresh_folder(&folder, true);
+    let live = hub.snapshot();
+    assert_eq!(listed(), 0);
+    assert!(live.unread.get(&folder).is_none_or(Vec::is_empty));
+    assert!(live.completed.get(&folder).is_none_or(Vec::is_empty));
+    ask("org:a draft:false");
+    hub.refresh_folder(&folder, true);
+    assert_eq!(listed(), 1);
+    assert!(hub.snapshot().unread.get(&folder).is_none_or(Vec::is_empty));
+}
+
+#[test]
+fn a_query_set_while_a_pull_request_resolves_keeps_its_tab_from_completing() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{OnceLock, Weak};
+
+    let dir = tempfile::tempdir().expect("dir");
+    let store = Arc::new(crate::test_fixtures::fresh_store(
+        ardia_state::ids::IdGen::with_launch("live"),
+    ));
+    let Some(window) = store
+        .dispatch(Action::OpenWindow {
+            kind: WindowKind::Main,
+            profile: None,
+            url: None,
+            frame: None,
+        })
+        .ok()
+        .and_then(|o| o.window)
+    else {
+        return;
+    };
+    let merged = Arc::new(AtomicBool::new(false));
+    let slot: Arc<OnceLock<Weak<LiveHub>>> = Arc::new(OnceLock::new());
+    let pr = |state: &str| json!({"id": "PR_1", "state": state, "number": 1, "title": "One", "url": "https://github.com/a/b/pull/1", "isDraft": false, "updatedAt": "2026-01-01T00:00:00Z", "headRefName": "h", "baseRefName": "main", "mergeable": "MERGEABLE", "repository": {"nameWithOwner": "a/b"}, "author": {"login": "me"}, "comments": {"totalCount": 0}, "commits": {"nodes": []}});
+    let transport = {
+        let merged = Arc::clone(&merged);
+        let slot = Arc::clone(&slot);
+        StubTransport::new(Box::new(move |_, _, body| {
+            let body: Value = serde_json::from_slice(body.unwrap_or_default()).unwrap_or_default();
+            let query = body["query"].as_str().unwrap_or_default();
+            let gone = merged.load(Ordering::Acquire);
+            if query.contains("viewer") {
+                reply(
+                    200,
+                    json!({"data": {"viewer": {"login": "octo", "name": "Octo", "avatarUrl": "a"}}}),
+                )
+            } else if query.contains("LiveFolderSearch") || query.contains("LiveFolderDirect") {
+                let q = body["variables"]["q"].as_str().unwrap_or_default();
+                let nodes = if !gone && q.contains("author:@me") {
+                    json!([{"id": "PR_1", "updatedAt": "t"}])
+                } else {
+                    json!([])
+                };
+                reply(200, json!({"data": {"search": {"nodes": nodes}}}))
+            } else if gone {
+                if let Some(hub) = slot.get().and_then(Weak::upgrade) {
+                    hub.update(true, |s| {
+                        let folders: Vec<String> = s.folders.keys().cloned().collect();
+                        for folder in folders {
+                            s.set_query(&folder, "-org:a");
+                        }
+                    });
+                }
+                reply(200, json!({"data": {"nodes": [pr("MERGED")]}}))
+            } else {
+                reply(200, json!({"data": {"nodes": [pr("OPEN")]}}))
+            }
+        }))
+    };
+    let hub = hub_with(dir.path(), transport, Some(Arc::clone(&store)));
+    let _ = slot.set(Arc::downgrade(&hub));
+    hub.connect(LiveSourceId::Github, "tok", None, None)
+        .expect("connected");
+    hub.command(LiveCommand::CreateFolder {
+        window: window.clone(),
+        kind: LiveFolderKind::PullRequests,
+        sources: None,
+        name: None,
+    });
+    let folder = hub.snapshot().folder_order[0].clone();
+    hub.refresh_folder(&folder, true);
+    hub.command(LiveCommand::OpenItem {
+        window,
+        folder: folder.clone(),
+        item: "github:PR_1".into(),
+        background: false,
+    });
+    let completed = || {
+        store
+            .snapshot()
+            .tabs
+            .values()
+            .find_map(|t| t.live_item.as_ref().map(|l| l.completed))
+    };
+    assert_eq!(completed(), Some(false));
+    merged.store(true, Ordering::Release);
+    hub.refresh_folder(&folder, true);
+    assert_eq!(hub.snapshot().folders[&folder].query, "-org:a");
+    assert!(
+        hub.snapshot()
+            .completed
+            .get(&folder)
+            .is_none_or(Vec::is_empty)
+    );
+    assert_eq!(completed(), Some(false));
+}
+
+#[test]
 fn state_saves_to_the_canonical_document_and_loads_back() {
     let dir = tempfile::tempdir().expect("dir");
     std::fs::write(
