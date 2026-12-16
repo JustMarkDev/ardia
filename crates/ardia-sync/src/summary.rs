@@ -104,6 +104,11 @@ pub fn send_targets(
                 .unwrap_or("Unknown Device")
                 .to_owned(),
             kind: device_kind_of(Some(&record)),
+            os: record
+                .get("os")
+                .and_then(Value::as_str)
+                .filter(|v| !v.is_empty())
+                .map(str::to_owned),
             id,
         })
         .collect()
@@ -344,6 +349,11 @@ fn summarize(
                             }
                         }),
                     kind: device_kind_of(kind_source),
+                    os: record
+                        .and_then(|r| r.get("os"))
+                        .and_then(Value::as_str)
+                        .filter(|v| !v.is_empty())
+                        .map(str::to_owned),
                     device_id: device,
                     tabs,
                 })

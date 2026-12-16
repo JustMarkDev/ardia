@@ -1,3 +1,4 @@
+#[cfg(target_os = "macos")]
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -25,11 +26,15 @@ pub fn background() -> bool {
 }
 
 pub fn confirm(reason: &str) -> bool {
+    confirm_with_evaluator(reason, evaluate)
+}
+
+pub fn confirm_with_evaluator(reason: &str, evaluator: impl FnOnce(&str) -> bool) -> bool {
     confirm_with(
         reason,
         background(),
         std::env::var("ARDIA_TEST").ok().as_deref(),
-        evaluate,
+        evaluator,
     )
 }
 
@@ -37,7 +42,7 @@ pub fn confirm_with(
     reason: &str,
     background: bool,
     test: Option<&str>,
-    evaluate: fn(&str) -> bool,
+    evaluate: impl FnOnce(&str) -> bool,
 ) -> bool {
     if GRANTED_AT.lock().is_some_and(|at| at.elapsed() < VALIDITY) {
         return true;
@@ -101,9 +106,13 @@ fn evaluate(reason: &str) -> bool {
     granted
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+fn evaluate(reason: &str) -> bool {
+    super::owner_check_windows::evaluate(reason)
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 fn evaluate(_reason: &str) -> bool {
-    let _ = mpsc::channel::<()>;
     false
 }
 

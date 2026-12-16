@@ -927,6 +927,7 @@ fn an_open_tab_menu_follows_new_send_targets(cx: &mut TestAppContext) {
             id: "P".into(),
             name: "Phone".into(),
             kind: DeviceKind::Phone,
+            os: None,
         }],
     );
     browser.host.set_sync_status(status);
@@ -961,6 +962,7 @@ fn a_recent_device_tab_opens_through_the_checked_sync_action(cx: &mut TestAppCon
             device_id: "D".into(),
             name: "Phone".into(),
             kind: DeviceKind::Phone,
+            os: None,
             tabs: vec![RemoteTab {
                 url: "file:///etc/hosts".into(),
                 title: "Hosts".into(),
@@ -1020,6 +1022,7 @@ fn a_recent_device_tab_asks_for_the_profile_its_menu_showed(cx: &mut TestAppCont
         device_id: "D".into(),
         name: "Phone".into(),
         kind: DeviceKind::Phone,
+        os: None,
         tabs: vec![RemoteTab {
             url: "https://example.com/synced".into(),
             title: "Synced".into(),

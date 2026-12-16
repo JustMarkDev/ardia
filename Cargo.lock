@@ -306,6 +306,7 @@ dependencies = [
  "oo7",
  "parking_lot",
  "proptest",
+ "qrcodegen",
  "raw-window-handle",
  "regex",
  "reqwest_client",
@@ -672,6 +673,11 @@ dependencies = [
  "tokio",
  "url",
  "uuid",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
+ "windows-future 0.3.2",
+ "windows-registry 0.6.1",
+ "windows-sys 0.61.2",
  "zed-reqwest",
  "zeroize",
 ]
@@ -5932,6 +5938,12 @@ name = "pxfm"
 version = "0.1.30"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea"
+
+[[package]]
+name = "qrcodegen"
+version = "1.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4339fc7a1021c9c1621d87f5e3505f2805c8c105420ba2f2a4df86814590c142"
 
 [[package]]
 name = "quick-error"

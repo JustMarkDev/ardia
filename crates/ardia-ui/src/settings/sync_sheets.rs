@@ -75,6 +75,7 @@ pub enum SyncSheet {
     RecoveryKit {
         preview: Option<Arc<Image>>,
         saved: Option<String>,
+        error: Option<String>,
     },
     Phrase {
         folder: Option<FolderInfo>,
@@ -95,6 +96,14 @@ pub enum SyncSheet {
 }
 
 impl SyncSheet {
+    fn recovery_kit() -> Self {
+        Self::RecoveryKit {
+            preview: None,
+            saved: None,
+            error: None,
+        }
+    }
+
     pub fn name(&self) -> &'static str {
         match self {
             SyncSheet::RecoveryKit { .. } => "recoveryKit",
@@ -324,50 +333,11 @@ fn show_menu(
     .detach();
 }
 
-pub fn more_menu_items(has_data: bool, no_icloud: bool) -> Vec<NativeMenuItem> {
-    let mut items = vec![
-        NativeMenuItem::new("folder", "Choose Sync Folder…", "folder"),
-        NativeMenuItem::separator(),
-    ];
-    if has_data {
-        items.push(
-            NativeMenuItem::new("new", "Set Up Without Another Device", "plus.app")
-                .enabled(!no_icloud && starts_folder_sync(PLATFORM)),
-        );
-    }
-    items.push(NativeMenuItem::new(
-        "phrase",
-        "Enter Recovery Phrase…",
-        "key",
-    ));
-    items
-}
+mod menus;
 
-pub fn advanced_menu_items(locked: bool, folder_exists: bool) -> Vec<NativeMenuItem> {
-    vec![
-        NativeMenuItem::new("kit", "Save Recovery Kit…", "arrow.down.doc").enabled(!locked),
-        NativeMenuItem::new("copy", "Copy Recovery Code", "doc.on.doc").enabled(!locked),
-        NativeMenuItem::separator(),
-        NativeMenuItem::new("now", "Sync Now", "arrow.triangle.2.circlepath"),
-        NativeMenuItem::new(
-            "reveal",
-            format!("Show Sync Folder in {FILE_MANAGER}"),
-            "folder",
-        )
-        .enabled(folder_exists),
-        NativeMenuItem::separator(),
-        NativeMenuItem::new("stop", "Stop Syncing…", "xmark.circle"),
-    ]
-}
-
-pub fn kit_menu_items() -> Vec<NativeMenuItem> {
-    vec![
-        NativeMenuItem::new("kitCopy", "Copy", "doc.on.doc"),
-        NativeMenuItem::new("kitShare", "Share…", "square.and.arrow.up"),
-        NativeMenuItem::separator(),
-        NativeMenuItem::new("kitText", "Save as Text…", "doc.plaintext"),
-    ]
-}
+pub use menus::{
+    advanced_menu_items, advanced_menu_items_on, kit_menu_items, kit_menu_items_on, more_menu_items,
+};
 
 pub fn no_icloud(info: Option<&FolderInfo>) -> bool {
     no_icloud_on(PLATFORM, info)
@@ -380,10 +350,6 @@ pub fn no_icloud_on(platform: Platform, info: Option<&FolderInfo>) -> bool {
 
 pub fn cloud_drive_off_on(platform: Platform, info: Option<&FolderInfo>) -> bool {
     platform.is_mac() && info.is_some_and(|i| i.in_icloud && !i.icloud_available)
-}
-
-pub fn starts_folder_sync(platform: Platform) -> bool {
-    !matches!(platform, Platform::Windows)
 }
 
 pub fn needs_folder(info: Option<&FolderInfo>) -> bool {
@@ -486,10 +452,7 @@ fn turn_on(
             match answer {
                 SyncAnswer::Failed(problem) => view.sync.failure = Some(problem),
                 _ => {
-                    view.sync.sheet = Some(SyncSheet::RecoveryKit {
-                        preview: None,
-                        saved: None,
-                    });
+                    view.sync.sheet = Some(SyncSheet::recovery_kit());
                     ask(
                         view,
                         SyncAction::RecoveryKitPreview {
@@ -621,15 +584,7 @@ pub fn run(
             }
         }
         "menu:new" => turn_on(view, None, cx),
-        "menu:kit" | "kit" => open(
-            view,
-            SyncSheet::RecoveryKit {
-                preview: None,
-                saved: None,
-            },
-            window,
-            cx,
-        ),
+        "menu:kit" | "kit" => open(view, SyncSheet::recovery_kit(), window, cx),
         "menu:copy" => ask(view, SyncAction::CopyRecoveryPhrase, cx, |_, _, _| {}),
         "menu:now" => ask(view, SyncAction::SyncNow, cx, |_, _, _| {}),
         "menu:reveal" => {
@@ -657,18 +612,35 @@ pub fn run(
                 SyncAction::SaveRecoveryKit { text },
                 cx,
                 |view, answer, _| {
-                    if let (
-                        SyncAnswer::Path(Some(path)),
-                        Some(SyncSheet::RecoveryKit { saved, .. }),
-                    ) = (answer, view.sync.sheet.as_mut())
+                    if let Some(SyncSheet::RecoveryKit { saved, error, .. }) =
+                        view.sync.sheet.as_mut()
                     {
-                        *saved = Some(path);
+                        match answer {
+                            SyncAnswer::Path(Some(path)) => {
+                                *saved = Some(path);
+                                *error = None;
+                            }
+                            SyncAnswer::Failed(problem) => {
+                                *saved = None;
+                                *error = Some(problem);
+                            }
+                            _ => (),
+                        }
                     }
                 },
             );
         }
         "kitMore" => show_menu(view, kit_menu_items(), window, cx),
-        "menu:kitCopy" => ask(view, SyncAction::CopyRecoveryKit, cx, |_, _, _| {}),
+        "menu:kitCopy" => ask(view, SyncAction::CopyRecoveryKit, cx, |view, answer, _| {
+            if let Some(SyncSheet::RecoveryKit { error, .. }) = view.sync.sheet.as_mut() {
+                *error = match answer {
+                    SyncAnswer::Flag(true) => None,
+                    SyncAnswer::Failed(problem) => Some(problem),
+                    SyncAnswer::Flag(false) => Some("Couldn't copy the recovery kit.".into()),
+                    _ => error.take(),
+                };
+            }
+        }),
         "menu:kitShare" => ask(view, SyncAction::ShareRecoveryKit, cx, |_, _, _| {}),
         "phraseChange" => match view.sync.sheet.clone() {
             Some(SyncSheet::Phrase {
@@ -756,15 +728,7 @@ pub fn run(
             window,
             cx,
         ),
-        "stopKit" => open(
-            view,
-            SyncSheet::RecoveryKit {
-                preview: None,
-                saved: None,
-            },
-            window,
-            cx,
-        ),
+        "stopKit" => open(view, SyncSheet::recovery_kit(), window, cx),
         "understood" => {
             if let Some(SyncSheet::DeleteData { understood, .. }) = view.sync.sheet.as_mut() {
                 *understood = !*understood;
@@ -1013,18 +977,21 @@ fn cmd(id: &str) -> String {
     format!("{PREFIX}{id}")
 }
 
-fn body(p: &Palette, text: impl Into<SharedString>) -> AnyElement {
+fn body(color: gpui::Hsla, text: impl Into<SharedString>) -> AnyElement {
     div()
         .mt(px(space::ML))
         .text_size(px(type_size::small()))
         .line_height(px(line_height::PROSE_SMALL))
-        .text_color(p.text_secondary)
+        .text_color(color)
         .child(text.into())
         .into_any_element()
 }
 
 pub fn home() -> Option<String> {
-    std::env::var("HOME").ok()
+    std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .ok()
+        .filter(|path| !path.is_empty())
 }
 
 pub fn label_of(info: &FolderInfo) -> String {
@@ -1040,19 +1007,20 @@ pub fn label_of_on(platform: Platform, info: &FolderInfo) -> String {
 }
 
 pub fn saved_label(path: &str) -> String {
-    let rest = path
+    if let Some(rest) = path
         .strip_prefix("/Users/")
-        .and_then(|r| r.find('/').map(|i| &r[i..]));
-    match rest {
-        Some(rest) => format!("~{rest}"),
-        None => path.to_owned(),
+        .and_then(|r| r.find('/').map(|i| &r[i..]))
+    {
+        return format!("~{rest}");
     }
+    folder_label_on(PLATFORM, path, home().as_deref())
 }
 
 fn recovery_kit_sheet(
     view: &SettingsWindowView,
     preview: Option<Arc<Image>>,
     saved: Option<String>,
+    error: Option<String>,
 ) -> AnyElement {
     let p = view.look.p;
     let warning = "Save a copy of your Recovery Kit to another device or to the cloud. You’ll need it if you lose access to this device.";
@@ -1065,6 +1033,17 @@ fn recovery_kit_sheet(
         }),
         ..HighlightStyle::default()
     };
+    let feedback = error
+        .map(|text| ("sync-kit-error", text, p.destructive))
+        .or_else(|| {
+            saved.map(|path| {
+                (
+                    "sync-kit-saved",
+                    format!("Saved to {}.", saved_label(&path)),
+                    p.text_secondary,
+                )
+            })
+        });
     let left = div()
         .flex_1()
         .min_w_0()
@@ -1094,7 +1073,13 @@ fn recovery_kit_sheet(
                         .child(StyledText::new(warning).with_highlights([(start..start + "another".len(), underline)])),
                 ),
         )
-        .when_some(saved, |this, saved| this.child(div().debug_selector(|| "sync-kit-saved".into()).child(body(&p, format!("Saved to {}.", saved_label(&saved))))));
+        .when_some(feedback, |this, (selector, text, color)| {
+            this.child(
+                div()
+                    .debug_selector(move || selector.into())
+                    .child(body(color, text)),
+            )
+        });
     let frame = div()
         .id("sync-kit-preview")
         .a11y(crate::primitives::a11y::Role::Group, "Recovery kit preview")
@@ -1574,7 +1559,7 @@ fn connect_sheet(
                         "sync-copy-words",
                         "Copy Words",
                         ButtonKind::Plain,
-                        false,
+                        matches!(PLATFORM, Platform::Linux),
                         cmd("copyWords"),
                     ))
                     .into_any_element(),
@@ -1598,13 +1583,8 @@ pub fn stop_subtitle() -> String {
 }
 
 pub fn stop_subtitle_on(platform: Platform) -> String {
-    let fresh_start = if starts_folder_sync(platform) {
-        "You can also set up sync from scratch in an empty folder."
-    } else {
-        "To start over, turn on sync on a Mac or Linux computer first, then choose the same folder here."
-    };
     format!(
-        "Syncing will stop on this device. To sync with your other devices again, you’ll need one that is still syncing, or the recovery phrase from your Recovery Kit. {fresh_start} Everything on this {} stays as it is.",
+        "Syncing will stop on this device. To sync with your other devices again, you’ll need one that is still syncing, or the recovery phrase from your Recovery Kit. You can also set up sync from scratch in an empty folder. Everything on this {} stays as it is.",
         crate::platform_copy::computer(platform)
     )
 }
@@ -1720,7 +1700,11 @@ fn delete_sheet(view: &SettingsWindowView, understood: bool, busy: bool) -> AnyE
 
 pub fn sheet(view: &SettingsWindowView, cx: &gpui::App) -> Option<AnyElement> {
     Some(match view.sync.sheet.clone()? {
-        SyncSheet::RecoveryKit { preview, saved } => recovery_kit_sheet(view, preview, saved),
+        SyncSheet::RecoveryKit {
+            preview,
+            saved,
+            error,
+        } => recovery_kit_sheet(view, preview, saved, error),
         SyncSheet::Phrase {
             folder,
             change,
@@ -1806,12 +1790,6 @@ pub fn off_detail(info: Option<&FolderInfo>) -> String {
 pub fn off_detail_on(platform: Platform, info: Option<&FolderInfo>) -> String {
     if info.is_some_and(|i| i.has_sync_data) {
         return "Synced data found. Enter your recovery phrase to join.".to_owned();
-    }
-    if !starts_folder_sync(platform) {
-        return format!(
-            "End-to-end encrypted through a synced folder. Turn on sync on a Mac or Linux computer first, then choose the same folder on this {}.",
-            crate::platform_copy::computer(platform)
-        );
     }
     match info.filter(|info| !needs_folder_on(platform, Some(info))) {
         Some(info) => format!(
@@ -1922,7 +1900,7 @@ pub fn section(view: &SettingsWindowView) -> AnyElement {
                 "sync-turn-on",
                 if busy { "Turning On…" } else { "Turn On" },
                 ButtonKind::Primary,
-                busy || no_icloud || needs_folder(info.as_ref()) || !starts_folder_sync(PLATFORM),
+                busy || no_icloud || needs_folder(info.as_ref()),
                 cmd("turnOn"),
             )
         };
@@ -2299,22 +2277,35 @@ mod tests {
             })
             .collect();
         assert_eq!(ids, ["folder", "-", "new!", "phrase"]);
-        let ids: Vec<String> = advanced_menu_items(true, false)
-            .into_iter()
-            .map(|i| {
-                if i.separator {
-                    "-".into()
-                } else {
-                    format!("{}{}", i.id, if i.enabled { "" } else { "!" })
-                }
-            })
-            .collect();
-        assert_eq!(ids, ["kit!", "copy!", "-", "now", "reveal!", "-", "stop"]);
+        let adv_ids = |platform| -> Vec<String> {
+            advanced_menu_items_on(platform, true, false)
+                .into_iter()
+                .map(|i| {
+                    if i.separator {
+                        "-".into()
+                    } else {
+                        format!("{}{}", i.id, if i.enabled { "" } else { "!" })
+                    }
+                })
+                .collect()
+        };
+        assert_eq!(
+            adv_ids(Platform::Mac),
+            ["kit!", "copy!", "-", "now", "reveal!", "-", "stop"]
+        );
+        assert_eq!(
+            adv_ids(Platform::Windows),
+            ["kit!", "copy!", "-", "now", "reveal!", "-", "stop"]
+        );
+        assert_eq!(
+            adv_ids(Platform::Linux),
+            ["kit!", "-", "now", "reveal!", "-", "stop"]
+        );
     }
 
     #[test]
     fn the_off_row_explains_the_folder() {
-        for platform in [Platform::Mac, Platform::Linux] {
+        for platform in [Platform::Mac, Platform::Windows, Platform::Linux] {
             assert_eq!(
                 off_detail_on(platform, None),
                 "End-to-end encrypted through a synced folder you choose."
@@ -2403,8 +2394,15 @@ mod tests {
                     .contains("OneDrive, Dropbox, Google Drive, or Syncthing")
             );
         }
-        assert!(!starts_folder_sync(Platform::Windows));
-        assert!(starts_folder_sync(Platform::Linux) && starts_folder_sync(Platform::Mac));
+        let ids = |platform| -> Vec<String> {
+            kit_menu_items_on(platform)
+                .into_iter()
+                .map(|i| if i.separator { "-".into() } else { i.id })
+                .collect()
+        };
+        assert_eq!(ids(Platform::Mac), ["kitCopy", "kitShare", "-", "kitText"]);
+        assert_eq!(ids(Platform::Windows), ["kitCopy", "-", "kitText"]);
+        assert_eq!(ids(Platform::Linux), ["kitText"]);
     }
 
     #[test]
@@ -2527,17 +2525,14 @@ mod tests {
     }
 
     #[test]
-    fn stopping_on_windows_points_a_fresh_start_at_a_mac_or_linux_computer() {
-        let windows = stop_subtitle_on(Platform::Windows);
-        assert!(
-            !windows.contains("from scratch in an empty folder"),
-            "{windows}"
-        );
-        assert!(
-            windows.contains("on a Mac or Linux computer first"),
-            "{windows}"
-        );
-        assert!(stop_subtitle_on(Platform::Linux).contains("from scratch in an empty folder"));
+    fn stopping_anywhere_offers_a_fresh_start_in_an_empty_folder() {
+        for platform in [Platform::Mac, Platform::Windows, Platform::Linux] {
+            let subtitle = stop_subtitle_on(platform);
+            assert!(
+                subtitle.contains("from scratch in an empty folder") && !subtitle.contains("first"),
+                "{subtitle}"
+            );
+        }
     }
 
     #[test]

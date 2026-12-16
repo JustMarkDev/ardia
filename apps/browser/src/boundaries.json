@@ -4004,6 +4004,19 @@
         "scripts/windows/engine/tests/test_profile_path_normalization.py#test_canonical_windows_profile_directory_encoding"
       ],
       "detected": false
+    },
+    {
+      "id": "sync-cloud-folders:discover",
+      "source": "other-app",
+      "guard": "Windows cloud-folder auto-discovery reads OneDrive, iCloud Drive, and Google DriveFS paths from Windows registry keys and Dropbox info.json under RoamingAppData and LocalAppData; read_dropbox_info_roots checks symlink_metadata for a regular file capped at 64 KiB (DROPBOX_INFO_LIMIT), and validated_cloud_root and google_drive_mount_candidates reject empty, >4096-byte, control-byte, relative, or parent-traversal (..) paths before probing only for existing directories or Ardia Sync vaults",
+      "checks": [
+        "crates/ardia-sync/src/cloud_folders.rs#read_dropbox_info_roots",
+        "crates/ardia-sync/src/cloud_folders.rs#parse_dropbox_info_roots",
+        "crates/ardia-sync/src/cloud_folders.rs#google_drive_mount_candidates",
+        "crates/ardia-sync/src/cloud_folders.rs#validated_cloud_root",
+        "crates/ardia-sync/src/cloud_folders.rs#dropbox_info_parser_bounds_size_and_rejects_traversal_and_control_bytes"
+      ],
+      "detected": false
     }
   ]
 }

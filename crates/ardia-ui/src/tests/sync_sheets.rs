@@ -105,6 +105,12 @@ fn turning_on_shows_the_recovery_kit(cx: &mut TestAppContext) {
     );
     assert!(shown(cx, handle, "sync-kit-preview"));
     assert!(shown(cx, handle, "sync-kit-warning"));
+    host.queue_sync_answer(SyncAnswer::Flag(false));
+    run(cx, handle, "menu:kitCopy");
+    assert!(shown(cx, handle, "sync-kit-error"));
+    host.queue_sync_answer(SyncAnswer::Flag(true));
+    run(cx, handle, "menu:kitCopy");
+    assert!(!shown(cx, handle, "sync-kit-error"));
     host.queue_sync_answer(SyncAnswer::Path(Some(
         "/Users/me/Desktop/Ardia Recovery Kit.pdf".into(),
     )));
@@ -832,11 +838,13 @@ fn send_tab_and_your_devices_menus_read_like_the_old_ones() {
         id: "P".into(),
         name: "Mantra’s iPhone".into(),
         kind: DeviceKind::Phone,
+        os: None,
     };
     let mac = SendTarget {
         id: "M".into(),
         name: "Studio".into(),
         kind: DeviceKind::Mac,
+        os: None,
     };
     assert!(send_tab_entry(&tab, &[]).is_none());
     let one = send_tab_entry(&tab, std::slice::from_ref(&phone)).expect("one");
@@ -858,6 +866,7 @@ fn send_tab_and_your_devices_menus_read_like_the_old_ones() {
             url: "https://a.com".into(),
             title: String::new(),
         }],
+        os: None,
     }];
     let menu = titles(&overflow_menu_with(&state, &window, &devices));
     let at = menu
@@ -875,12 +884,61 @@ fn send_tab_and_your_devices_menus_read_like_the_old_ones() {
             url: "https://b.com".into(),
             title: "B".into(),
         }],
+        os: None,
     });
     assert!(
         titles(&overflow_menu_with(&state, &window, &two))
             .iter()
             .any(|t| t == "Your Devices")
     );
+    let synced = |name: &str, kind: DeviceKind, os: &str| {
+        let only = [RemoteTabs {
+            device_id: "X".into(),
+            name: name.into(),
+            kind,
+            tabs: two[0].tabs.clone(),
+            os: Some(os.into()),
+        }];
+        match crate::popovers::context_menu::find(
+            &overflow_menu_with(&state, &window, &only),
+            &[&format!(
+                "Your {} Tabs",
+                crate::sync_api::device_label_for(kind, name, Some(os))
+            )],
+        ) {
+            Some(MenuEntry::Submenu(sub)) => (sub.title.to_string(), sub.icon),
+            other => panic!("{name}: {other:?}"),
+        }
+    };
+    use crate::primitives::icons::Icon;
+    assert_eq!(
+        synced("Ann’s Desktop", DeviceKind::Mac, "Windows 11"),
+        (
+            "Your Ann’s Desktop Tabs".into(),
+            Some(Icon::DesktopComputer)
+        )
+    );
+    assert_eq!(
+        synced("ThinkPad", DeviceKind::Mac, "Linux 6.8"),
+        ("Your ThinkPad Tabs".into(), Some(Icon::Laptop))
+    );
+    assert_eq!(
+        synced("Pixel 9", DeviceKind::Phone, "Android 15"),
+        ("Your Android Tabs".into(), Some(Icon::Iphone))
+    );
+    let pc = SendTarget {
+        id: "W".into(),
+        name: "Office PC".into(),
+        kind: DeviceKind::Mac,
+        os: Some("Windows 11".into()),
+    };
+    match send_tab_entry(&tab, &[pc]) {
+        Some(MenuEntry::Item(item)) => {
+            assert_eq!(item.title.as_ref(), "Send to Office PC");
+            assert_eq!(item.icon, Some(Icon::DesktopComputer));
+        }
+        other => panic!("{other:?}"),
+    }
 }
 
 #[gpui::test]

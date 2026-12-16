@@ -126,9 +126,25 @@ impl DeviceAdapter {
     }
 }
 
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for &byte in bytes {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
 impl Adapter for DeviceAdapter {
     fn prefix(&self) -> &str {
         DEVICE
+    }
+
+    fn extracts_only_from(&self) -> Option<u64> {
+        if self.retired || !self.removed.is_empty() {
+            return None;
+        }
+        Some(fnv1a_64(canonical(&self.record).as_bytes()))
     }
 
     fn extract(&mut self, _cx: &ExtractContext) -> Option<Extraction> {

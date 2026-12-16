@@ -97,6 +97,7 @@ gpui_platform = { workspace = true, features = ["test-support"] }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 notify = { version = "8", default-features = false }
+qrcodegen = "1.8"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd = { version = "0.13", default-features = false, features = ["async-io", "settings"] }

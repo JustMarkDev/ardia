@@ -464,9 +464,10 @@ pub fn send_tab_entry(tab: &Tab, targets: &[crate::sync_api::SendTarget]) -> Opt
     }
     let item = |key: String, title: String, target: &crate::sync_api::SendTarget| {
         MenuItem::new(key, title)
-            .icon(device_icon(crate::sync_api::device_symbol(
+            .icon(device_icon(crate::sync_api::device_symbol_for(
                 target.kind,
                 &target.name,
+                target.os.as_deref(),
             )))
             .msg(Msg::Command(SharedString::from(format!(
                 "{SEND_TAB}{}:{}",

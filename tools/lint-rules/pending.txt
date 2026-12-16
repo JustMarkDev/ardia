@@ -89,6 +89,7 @@ smol-timer crates/ardia-app/src/os_secrets/secret_service.rs bounds Secret Servi
 process-wide-mutable-static crates/ardia-app/src/system_setup.rs caches the operating system default browser state for all onboarding windows
 process-wide-mutable-static crates/ardia-app/src/notifications_freedesktop.rs shares the current app responder across D-Bus notification callbacks
 smol-timer crates/ardia-app/src/notifications_freedesktop.rs bounds D-Bus request time on the notification worker, outside GPUI
+smol-timer crates/ardia-app/src/sync_engine/actions/platform/linux_reauth.rs bounds Polkit D-Bus re-authentication on its blocking executor, outside GPUI
 silent-platform-answer crates/ardia-app/src/library_actions.rs text prompts (prompt_in) have no Windows or Linux dialog yet (#8231)
 silent-platform-answer crates/ardia-app/src/settings_services.rs Add Extension from a Link is a text prompt with no Windows or Linux dialog yet (#8231)
 no-pointer-address-map-key crates/ardia-webkit/src/page.rs the plain-Escape set moves off raw web view addresses to an id the view owns (#8631)
