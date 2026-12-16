@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
   name: "PhoneMotion",
-  platforms: [.iOS("26.0"), .macOS("27.0")],
+  platforms: [.iOS("26.0"), .macOS("26.0")],
   products: [
     .library(name: "PhoneMotion", targets: ["PhoneMotion"]),
     .library(name: "PhonePageVisuals", targets: ["PhonePageVisuals"]),

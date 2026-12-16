@@ -788,12 +788,20 @@ struct ShareRecentsTests {
 
     let fd = try lockShareRecents(in: directory)
     defer { Darwin.close(fd) }
-    #expect(await store.acknowledgeFailure(first.id, failure: .missingSpace))
+    let unlocked = AsyncStream<Void>.makeStream()
+    let stream = unlocked.stream
+    let acknowledged = await store.acknowledgeFailure(first.id, failure: .missingSpace) { _ in
+      var iterator = stream.makeAsyncIterator()
+      _ = await iterator.next()
+    }
+    #expect(acknowledged)
     #expect(store.pendingShareFailures().isEmpty)
     #expect(store.inboxItem(first.id)?.surfaced == true)
     #expect(try Data(contentsOf: store.shareRecentsURL) == stale)
 
     try #require(flock(fd, LOCK_UN) == 0)
+    unlocked.continuation.yield()
+    unlocked.continuation.finish()
     let deadline = ContinuousClock.now + .seconds(5)
     while store.contains(first.id) && ContinuousClock.now < deadline {
       try await Task.sleep(for: .milliseconds(10))

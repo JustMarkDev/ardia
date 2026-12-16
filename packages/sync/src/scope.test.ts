@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { canonical } from "./canon.ts";
 import { Clock } from "./hlc.ts";
 import { compact, restoreJournal, startRebase, syncScope } from "./scope.ts";
 import { emptyScope, type Adapter, type Listing, type LogFile, type ScopeOptions, type ScopeState, type Transport } from "./scopeState.ts";
@@ -23,9 +24,10 @@ class Folder {
       },
       read: async (scope, known): Promise<Listing> => {
         const listing: Listing = { files: [], pending: [], damaged: [], present: [] };
+        const knownSet = new Set(known);
         for (const [id, e] of this.scope(scope)) {
           listing.present.push(id);
-          if (known.includes(id)) continue;
+          if (knownSet.has(id)) continue;
           if (e.hiddenFrom.has(device)) listing.pending.push(id);
           else if (e.partialFor.has(device)) listing.damaged.push({ id, age: 0 });
           else listing.files.push({ id, payload: e.payload });
@@ -567,6 +569,23 @@ test("an apply held while quitting leaves what it pulled unapplied, and a joinin
 test("steady browsing doesn't rewrite a large snapshot every few minutes", async () => {
   const folder = new Folder();
   const a = new Device("devA", folder, { pruneGrace: 60 * 60_000 });
+  const cachedJson = new WeakMap<object, string>();
+  const baseAdapters = a.adapters();
+  a.adapters = () => [
+    {
+      ...baseAdapters[0]!,
+      extract: () => ({
+        values: a.store,
+        json: (_k, v) => {
+          if (v === null || typeof v !== "object") return undefined;
+          let hit = cachedJson.get(v);
+          if (hit === undefined) cachedJson.set(v, (hit = canonical(v)));
+          return hit;
+        },
+      }),
+    },
+    baseAdapters[1]!,
+  ];
   for (let i = 0; i < 3000; i++) a.store.set(`x:h${i}`, { t: `https://example.com/page/${i}`, n: 3, vt: Array.from({ length: 20 }, (_, j) => 1_790_000_000_000 + i * 1000 + j) });
   await a.sync();
   let snapshots = 0;

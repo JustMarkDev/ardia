@@ -13,6 +13,7 @@ const BLACKSMITH_ALLOWED = {
   "engine-ci.yml": {
     "pr-tree": "blacksmith-32vcpu-ubuntu-2404",
     "pr-mac": "blacksmith-12vcpu-macos-27",
+    keepalive: "blacksmith-2vcpu-ubuntu-2404",
     "main-tree": "blacksmith-32vcpu-ubuntu-2404",
     "main-mac": "blacksmith-12vcpu-macos-27",
   },
@@ -20,13 +21,13 @@ const BLACKSMITH_ALLOWED = {
   "engine-seed-tree.yml": { chunk: "blacksmith-32vcpu-ubuntu-2404" },
   "gpui.yml": {
     lint: "blacksmith-8vcpu-ubuntu-2404",
-    linux: "blacksmith-16vcpu-ubuntu-2404",
+    linux: "blacksmith-8vcpu-ubuntu-2404",
     macos: "blacksmith-12vcpu-macos-27",
     bundle: "blacksmith-6vcpu-macos-27",
     "windows-lint": "blacksmith-8vcpu-ubuntu-2404",
     "windows-build": "blacksmith-8vcpu-windows-2025",
   },
-  "ios.yml": { app: "blacksmith-6vcpu-macos-27", packages: "blacksmith-6vcpu-macos-27" },
+  "ios.yml": { app: "blacksmith-6vcpu-macos-27" },
   "mobile-core.yml": {
     rust: "blacksmith-8vcpu-ubuntu-2404",
     xcframework: "blacksmith-6vcpu-macos-27",
@@ -34,7 +35,7 @@ const BLACKSMITH_ALLOWED = {
   },
   "ios-release.yml": { release: "blacksmith-12vcpu-macos-27" },
   "linux.yml": { "gpui-x64": ["blacksmith-16vcpu-ubuntu-2404", "blacksmith-16vcpu-ubuntu-2404-arm"] },
-  "windows.yml": { "gpui-x64": "blacksmith-8vcpu-windows-2025", "gpui-arm64-build": "blacksmith-8vcpu-windows-2025" },
+  "windows.yml": { "gpui-x64-build": "blacksmith-8vcpu-windows-2025", "gpui-arm64-build": "blacksmith-8vcpu-windows-2025" },
   "release.yml": {
     "checks-macos": "blacksmith-6vcpu-macos-27",
     build: "blacksmith-12vcpu-macos-27",

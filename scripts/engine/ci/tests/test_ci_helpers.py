@@ -973,9 +973,13 @@ class PlanTest(Scratch):
 
     def test_only_a_schedule_mounts_trees_main_has_nothing_to_build_in(self):
         workflow = (CI.parents[2] / ".github/workflows/engine-ci.yml").read_text()
-        self.assertRegex(workflow, r'(?m)^    - cron: "[^"]+ \*/3 \* \*"$')
+        self.assertRegex(workflow, r'(?m)^    - cron: "[^"]+ \* \* 1,4"$')
+        keepalive = workflow.split("\n  keepalive:\n", 1)[1].split("\n\n  ", 1)[0]
+        self.assertIn("needs.plan.outputs.tree != '[]'", keepalive)
+        self.assertIn("github.event_name == 'schedule'", keepalive)
         main_tree = workflow.split("\n  main-tree:\n", 1)[1].split("\n\n  ", 1)[0]
         self.assertIn("needs.plan.outputs.tree != '[]'", main_tree)
+        self.assertIn("github.event_name != 'schedule'", main_tree)
 
     def test_each_cpu_is_published_by_its_own_table(self):
         import plan

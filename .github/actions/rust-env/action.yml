@@ -27,6 +27,8 @@ inputs:
     default: "false"
   metal:
     default: "false"
+  restore_cargo_cache:
+    default: "true"
   restore_times:
     default: "true"
   times_file:
@@ -76,11 +78,11 @@ runs:
           if [ "$RUNNER_ENVIRONMENT" = github-hosted ]; then
             echo "main_scope=main-$LOCK-$(date -u +%Y%m%d)"
           else
-            echo "main_scope=main-$LOCK-$GITHUB_SHA"
+            echo "main_scope=main-$LOCK-$(date -u +%Y%m%d)-$((10#$(date -u +%H) / 6))"
           fi
         } >> "$GITHUB_OUTPUT"
     - name: Exclude Rust and the workspace from Windows Defender
-      if: runner.os == 'Windows'
+      if: runner.os == 'Windows' && runner.environment == 'github-hosted'
       shell: pwsh
       run: |
         $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, $env:CARGO_HOME, $env:RUSTUP_HOME, $env:CARGO_TARGET_DIR, (Join-Path $env:USERPROFILE ".cargo"), (Join-Path $env:USERPROFILE ".rustup")) | Where-Object { $_ -and [System.IO.Path]::IsPathRooted($_) } | Select-Object -Unique
@@ -167,6 +169,7 @@ runs:
           mv "$2.part" "$2"
         ' metal-toolchain "$log" "$status" >/dev/null 2>&1 </dev/null &
     - id: cache
+      if: inputs.restore_cargo_cache == 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
         path: ${{ inputs.cache_path }}
@@ -184,10 +187,20 @@ runs:
         MATCHED: ${{ steps.cache.outputs.cache-matched-key }}
         EVENT: ${{ github.event_name }}
         SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+        RESTORE_CARGO_CACHE: ${{ inputs.restore_cargo_cache }}
       run: |
         set -euo pipefail
         save=false
         main_lock_hit=false
+        if [ "$RESTORE_CARGO_CACHE" != true ]; then
+          if [ -n "${CARGO_TARGET_DIR:-}" ] && [ -f "$CARGO_TARGET_DIR/gpui-lock-hash" ] && [ "$(cat "$CARGO_TARGET_DIR/gpui-lock-hash")" = "$LOCK" ]; then
+            main_lock_hit=true
+          fi
+          echo "Cargo cache: skipped (sticky disk); save=false, main_lock_hit=$main_lock_hit"
+          echo "save=false" >> "$GITHUB_OUTPUT"
+          echo "main_lock_hit=$main_lock_hit" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
         if [[ "$MATCHED" == "$BASE-main-$LOCK-"* ]]; then
           main_lock_hit=true
         fi
@@ -199,7 +212,7 @@ runs:
               if [ "$RUNNER_ENVIRONMENT" = github-hosted ]; then
                 why="no GitHub-hosted cache of this lockfile from today"
               else
-                why="Blacksmith keeps a cache for every main commit"
+                why="no Blacksmith cache of this lockfile from this 6-hour window"
               fi
               ;;
             pull_request)
@@ -264,6 +277,10 @@ runs:
         fi
         echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
         export PATH="$HOME/.cargo/bin:$PATH"
+        if [ -n "${CARGO_HOME:-}" ] && [ "$CARGO_HOME" != "$HOME/.cargo" ]; then
+          echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
+          export PATH="$CARGO_HOME/bin:$PATH"
+        fi
         linker=""
         if [ "$RUNNER_OS" = Linux ] && [ "$USE_MOLD" = true ]; then
           command -v mold >/dev/null || { echo "::error::use_mold is set but mold isn't installed; pass linux_packages: \"true\""; exit 1; }
