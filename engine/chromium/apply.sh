@@ -24,10 +24,19 @@ for dir in "${owned[@]}"; do
 done
 
 while IFS= read -r path; do
-  [[ -f "$src/$path" ]] || { echo "error: $path isn't in the tree: src/ replaces Chromium's files, it adds none" >&2; exit 1; }
-  if [[ "${1:-}" == --check ]]; then
-    cmp -s "$here/src/$path" "$src/$path" || { echo "drift: $path" >&2; exit 1; }
+  artwork="$here/src/$path"
+  if [[ "$path" == chrome/app/theme/default_*_percent/common/favicon_ntp.png ]]; then
+    if [[ "${1:-}" != --check ]]; then mkdir -p "$(dirname "$src/$path")"; fi
   else
-    cmp -s "$here/src/$path" "$src/$path" || cp "$here/src/$path" "$src/$path"
+    [[ -f "$src/$path" ]] || { echo "error: $path isn't in the tree: src/ replaces Chromium's files, it adds none" >&2; exit 1; }
+  fi
+  if [[ "$path" == components/resources/default_*_percent/chromium/favicon_product.png ]]; then
+    density=${path#components/resources/}
+    artwork="$here/src/chrome/app/theme/${density%%/*}/common/favicon_ntp.png"
+  fi
+  if [[ "${1:-}" == --check ]]; then
+    cmp -s "$artwork" "$src/$path" || { echo "drift: $path" >&2; exit 1; }
+  else
+    cmp -s "$artwork" "$src/$path" || cp "$artwork" "$src/$path"
   fi
 done < <(replaced)

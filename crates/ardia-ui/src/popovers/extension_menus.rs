@@ -106,10 +106,14 @@ pub fn extension_entries(c: &Chrome, extension: &str) -> Vec<MenuEntry> {
     };
     let mut first = Vec::new();
     if let Some(options) = item.options_url.clone().filter(|_| item.enabled) {
+        let open = match SettingsDestination::extension_options(&item.id) {
+            Some(destination) => Msg::SettingsTo(destination),
+            None => open_tab(c, &options),
+        };
         first.push(
             MenuItem::new("options", "Options")
                 .symbol("gearshape")
-                .msg(open_tab(c, &options))
+                .msg(open)
                 .entry(),
         );
     }

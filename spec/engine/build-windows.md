@@ -477,9 +477,10 @@ a Windows build needs.
 | `chromium-hidden-document-pip-focus.patch` | applies | OS-neutral | The shared navigator shows Document Picture-in-Picture from hidden tabs without activating its window on Windows too (#9219). |
 | `chromium-extension-tab-opener.patch` | applies | OS-neutral | Windows reads the opener from the same strip at insertion. |
 | `chromium-hidden-window-navigate.patch` | applies | OS-neutral | Shared; keeps external navigations out of hidden internal windows when `g_ardia_hidden_from_extensions` is set (#8906), and stays a no-op while both hooks are null on Windows. |
+| `chromium-hosted-link-preview.patch` | left out (`linux`) | OS-neutral | Linux only |
 
-The plan (`series_win.py`) is the 116 shared lines above marked "applies", in the series' order, then the 20
-Windows-only patches (`series-win`, [below](#windows-only-patches)): 136 in all. `test_patch_docs.py` fails when a
+The plan (`series_win.py`) applies the shared patches marked "applies" in series order, followed by the
+[Windows-only patches](#windows-only-patches) in `series-win`. `test_patch_docs.py` fails when a
 shared line has no row here or its row says otherwise than its platforms. The file classes come from paths, so a shared
 file can still call into code Windows doesn't build: `chromium-pip-overlay-window.patch` keeps Chrome's own window
 behind `#if BUILDFLAG(IS_WIN)`, and `chromium-extension-management-policy-hook.patch`'s call links against the Windows

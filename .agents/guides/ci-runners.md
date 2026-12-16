@@ -18,10 +18,10 @@ Linux jobs pin `ubuntu-24.04`, the release Blacksmith's `ubuntu-2404` image mirr
 26.04 now, whose system binaries link libraries the Linux packaging tests don't map (`libselinux.so.1`,
 `libsystemd.so.0`). `ubuntu-latest` and `macos-15` stay allowed for a job that has been checked on them.
 
-In `gpui.yml`, the scope job runs `gpui-tests.test.py` while rustup installs the workspace toolchain.
-The suite's Cargo cache probe builds an offline scratch workspace under the runner's temporary directory
-with the runner's default Cargo. Keep workspace Cargo commands after both tasks succeed, where
-`gpui-plan.py` reads metadata with the pinned toolchain.
+In `gpui.yml`, the scope job runs `gpui-tests.test.py` and then plans crates with `gpui-plan.py`, which parses the
+workspace `Cargo.toml` manifests directly via Python's `tomllib` so `plan` does not install the pinned Rust toolchain.
+The test suite's Cargo cache probe builds an offline scratch workspace under the runner's temporary directory with the
+runner's default Cargo.
 
 Android's Gradle runs use the runner's core count (no fixed `--max-workers`). In `android.yml`, only GitHub-hosted
 Ubuntu 24.04 runners run the shared tuning action and remove unused toolchains when free space falls below 25 GB.
@@ -39,12 +39,13 @@ runners with fewer than 6 cores `gpui-tests.py` builds the test binaries before 
 | Label | Jobs |
 | - | - |
 | `blacksmith-32vcpu-ubuntu-2404` | `engine-ci.yml` `pr-tree` and `main-tree`, `engine-seed-tree.yml` `chunk` |
-| `blacksmith-16vcpu-ubuntu-2404` | `gpui.yml` `linux`, `linux.yml` `gpui-x64` (x64) whenever it builds the packages (see below), `android-release.yml` `release` |
-| `blacksmith-16vcpu-ubuntu-2404-arm` | `linux.yml` `gpui-x64` (arm64) whenever it builds the packages (on `main`, releases, `full-ci`, and `prebuilt-engines-linux-arm64.tsv` changes) |
-| `blacksmith-8vcpu-ubuntu-2404` | `gpui.yml` `lint` and `windows-lint` (cross-compiled with `cargo-xwin`), `mobile-core.yml` `rust` and `android` (8-core builds with Blacksmith Cargo/Gradle caches instead of cold 4-core GitHub-hosted runs, keeping mobile target/Gradle caches out of GitHub's 10 GB budget) |
-| `blacksmith-8vcpu-windows-2025` | `gpui.yml` `windows-build` (compiles the Windows GPUI test binaries once and packs them for the free `windows-latest` shards, with Blacksmith per-commit Cargo caching), `windows.yml` `gpui-x64` whenever it builds the packages, and `windows.yml` `gpui-arm64-build` (cross-compiles `aarch64-pc-windows-msvc`, assembles, verifies PE imports, and builds the ARM64 installer with Blacksmith caching before `gpui-arm64` runs native installer checks on `windows-11-arm`) |
-| `blacksmith-12vcpu-macos-27` | `gpui.yml` `macos` (skipped on a draft pull request like `bundle`), `ios-release.yml` `release`, `engine-ci.yml` `pr-mac` and `main-mac`, `engine-seed-mac.yml` `chunk`, `release.yml` `build` and `intel-build` |
-| `blacksmith-6vcpu-macos-27` | `mobile-core.yml` `xcframework` (ArdiaUI tests require macOS 27 and the iPhone build uses Xcode 27.1), `gpui.yml` `bundle` (gated by `run_macos_bundle` on macOS packaging, resources, icons, Swift/ObjC++ bridges, build scripts, and manifest/lockfile paths, plus `main`, release tags, and pull requests labelled `full-ci`, rather than every Rust source edit; uploads a pull request's debug, mock-engine `Ardia-<head SHA>-macos-dmg` for 14 days, whose `README.txt` and job summary give the scratch-folder `open` command it needs to start; skipped with `macos` on a draft pull request unless it's labelled `full-ci` or `land`; `ready_for_review` runs them), `ios.yml` `app` and `packages` (on a pull request each only when `ios.yml`'s `changes` job, `scripts/ci/ios-changes.sh`, finds its inputs changed; pushes to `main` and pull requests labelled `full-ci` or `land` set `IOS_FULL=true` and run both), `release.yml` `checks-macos`, `sign`, `dmg` and `intel-sign` (package on Xcode 27), `port-sign` and `intel-port-sign` (isolated Developer ID signing for every Mac build), `intel-launch` (Rosetta launch in parallel with notarization) |
+| `blacksmith-16vcpu-ubuntu-2404` | `linux.yml` `gpui-x64` (x64) whenever it builds the packages (sticky disk + `ci-package` fast CI; verification offloaded to free `ubuntu-24.04`), `android-release.yml` `release` |
+| `blacksmith-16vcpu-ubuntu-2404-arm` | `linux.yml` `gpui-x64` (arm64) whenever it builds the packages (on arm64/engine/packaging `main` pushes, releases, `full-ci`, and `prebuilt-engines-linux-arm64.tsv` changes) |
+| `blacksmith-8vcpu-ubuntu-2404` | `gpui.yml` `linux` (build-only with sticky disk + `CARGO_INCREMENTAL=1`, fanning shards to free `ubuntu-24.04`), `lint` and `windows-lint` (sticky disks + `CARGO_INCREMENTAL=1`), `mobile-core.yml` `rust` and `android` (sticky disks + `mobile-ci` fast profile) |
+| `blacksmith-2vcpu-ubuntu-2404` | `engine-ci.yml` `keepalive` (Mon/Thu sticky-disk mount without repo checkout) |
+| `blacksmith-8vcpu-windows-2025` | `gpui.yml` `windows-build` (compiles Windows GPUI test binaries once for free `windows-latest` shards), `windows.yml` `gpui-x64-build` (build-only; smoke/packaging/install verification runs on free `windows-latest`), and `windows.yml` `gpui-arm64-build` (cross-compiles `aarch64-pc-windows-msvc` before `gpui-arm64` runs native verification on `windows-11-arm`) |
+| `blacksmith-12vcpu-macos-27` | `gpui.yml` `macos` (gated on PRs to macOS-native/gpui/workspace diffs or `land`/`full-ci`), `ios-release.yml` `release` (App Store Connect polling runs on free `ubuntu-24.04`), `engine-ci.yml` `pr-mac` and `main-mac`, `engine-seed-mac.yml` `chunk`, `release.yml` `build` and `intel-build` (unified compile, sign, ULFO DMG, single notarization, and Sparkle deltas) |
+| `blacksmith-6vcpu-macos-27` | `mobile-core.yml` `xcframework` (Simulator-only `mobile-ci` + Debug Xcode CAS), `gpui.yml` `bundle` (PR/tag DMG only; skipped on `main` pushes), `ios.yml` `app` (`packages` runs on free `macos-26`), `release.yml` `checks-macos` (runs on free `ubuntu-24.04` when `checks.yml` already covered `main`), `intel-launch` (Rosetta launch in parallel with notarization) |
 | `blacksmith-6vcpu-macos-26` | `release.yml` `gpui-smoke` and `gpui-update-smoke` (an unlocked desktop session for Accessibility and ScreenCaptureKit; Blacksmith's `macos-27` image boots with `CGSSessionScreenIsLocked=1`) |
 
 The GPUI Linux jobs moved back to Blacksmith for pull request wall-clock time (#8732). On `ubuntu-24.04` the two

@@ -13,6 +13,7 @@ use crate::primitives::favicon::render_favicon;
 use crate::primitives::icons::Icon;
 use crate::primitives::tokens::type_size;
 use crate::scale::px;
+use crate::settings::SettingsDestination;
 use crate::site::model::{
     self, CertificateView, SecurityLevel, SecurityView, SiteAnswer, SitePanel, SiteSound,
 };
@@ -318,7 +319,25 @@ pub fn site_controls_panel(
         })
         .collect();
     let columns = grid_columns(tiles.len());
-    let mut body: Vec<AnyElement> = vec![tile_row(tiles)];
+    let customize = div()
+        .pt(px(space::XS))
+        .child(setting_row(
+            c,
+            "site-customize-address-bar",
+            "pencil",
+            crate::i18n::t("Customize address bar"),
+            crate::i18n::t(crate::settings::rows::address_bar_choice(&c.state.settings).1),
+            false,
+            Some(emit_click(
+                c,
+                vec![
+                    Msg::CloseOverlays,
+                    Msg::SettingsTo(SettingsDestination::address_bar_action()),
+                ],
+            )),
+        ))
+        .into_any_element();
+    let mut body: Vec<AnyElement> = vec![tile_row(tiles), customize];
     body.extend(extensions_section(c, &spec, columns));
     if let Some(rows) = &spec.rows {
         body.push(section_label(

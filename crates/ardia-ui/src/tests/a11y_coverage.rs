@@ -722,7 +722,7 @@ const OLD: &[Old] = &[
         "{label}",
         S::AppearanceFull,
         Role::RadioButton,
-        Exactly("Midnight, flat"),
+        Exactly("Midnight, painted"),
     ),
     old(
         "settings/panes/Appearance.tsx",
@@ -849,6 +849,11 @@ const EXTRA: &[(Scene, Role, &str)] = &[
     (S::TelemetryAsk, Role::Link, "What's Sent"),
     (S::TelemetryAsk, Role::Button, "Dismiss"),
     (S::Appearance, Role::Switch, "Adaptive Dark Mode"),
+    (
+        S::SiteControls,
+        Role::Button,
+        "Customize address bar: Copy Link",
+    ),
 ];
 
 fn render(scene: Scene, cx: &mut TestAppContext) -> Vec<Node> {

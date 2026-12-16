@@ -1,0 +1,16 @@
+{
+  "canvas": { "width": 1920, "height": 1080, "fps": 60, "marginX": 64, "marginTop": 44 },
+  "radius": { "frame": 22, "pill": 999, "keycap": 10, "card": 16 },
+  "accent": {
+    "spruce": "#163846",
+    "glacier": "#A8C8E2",
+    "frost": "#C7DCF0",
+    "solstice": "#EEC15E",
+    "alert": "#C9453B",
+    "resolved": "#248A5C"
+  },
+  "faces": {
+    "sans": { "family": "Allo", "file": "fonts/allo-variable.woff2" },
+    "mono": { "family": "Martian Mono", "file": "fonts/martian-mono-variable.woff2" }
+  }
+}

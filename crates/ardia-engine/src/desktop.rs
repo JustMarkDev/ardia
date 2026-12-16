@@ -7218,6 +7218,7 @@ mod tests {
         );
         let good = table(ARDIA_ENGINE_API_VERSION, size, Some(table_host));
         let transport = unsafe { ApiTransport::new(good, EngineBackend::Windows) }.unwrap();
+        assert!(transport.speaks_v2());
         assert_eq!(transport.test_gate_refusal(), None);
         let engine = DesktopEngine::new(transport).unwrap();
         let second = unsafe { ApiTransport::new(good, EngineBackend::Windows) }.unwrap();

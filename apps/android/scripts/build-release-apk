@@ -43,7 +43,7 @@ fi
 build="$(umask 077 && mktemp -d "${TMPDIR:-/tmp}/ardia-android-release.XXXXXX")"
 trap 'rm -rf "$build"' EXIT
 echo "building $name (versionCode $code) for $abis from $commit"
-(cd "$root/apps/android" && ./gradlew --no-daemon --console=plain -q --max-workers="${ARDIA_GRADLE_WORKERS:-4}" \
+(cd "$root/apps/android" && ./gradlew --no-daemon --console=plain -q --build-cache --parallel --max-workers="${ARDIA_GRADLE_WORKERS:-4}" \
   -PardiaBuildRoot="$build" -PardiaUpgradeTarget=store -PardiaCommit="$commit" \
   -PardiaVersionName="$name" -PardiaVersionCode="$code" -PardiaPhononDir="$phonon" -Pardia.core.abis="$abis" \
   :app:assembleRelease)

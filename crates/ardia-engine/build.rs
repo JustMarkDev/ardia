@@ -60,10 +60,16 @@ fn write_service_registry(repo: &Path) {
         if !dir.is_dir() {
             panic!("engine service sources not found at {}", dir.display());
         }
-        println!("cargo:rerun-if-changed={}", dir.display());
         let mut files = Vec::new();
         source_files(&dir, &mut files);
+        files.sort();
         for file in files {
+            if let Ok(rel) = file.strip_prefix(repo) {
+                let rel_str = rel.to_string_lossy().replace('\\', "/");
+                println!("cargo:rerun-if-changed=../../{rel_str}");
+            } else {
+                println!("cargo:rerun-if-changed={}", file.display());
+            }
             if let Ok(text) = fs::read_to_string(&file) {
                 services.extend(registered_services(&text));
             }
@@ -85,12 +91,37 @@ fn write_service_registry(repo: &Path) {
     );
     let out =
         PathBuf::from(env::var("OUT_DIR").expect("cargo sets OUT_DIR")).join("engine_services.rs");
-    fs::write(out, registry).expect("OUT_DIR is writable");
+    if fs::read_to_string(&out).ok().as_deref() != Some(registry.as_str()) {
+        fs::write(out, registry).expect("OUT_DIR is writable");
+    }
+}
+
+fn emit_relative_dir_files(dir: &Path, rel_prefix: &str, extensions: &[&str]) -> Vec<PathBuf> {
+    let mut entries: Vec<PathBuf> = fs::read_dir(dir)
+        .map(|iter| {
+            iter.flatten()
+                .map(|entry| entry.path())
+                .filter(|path| {
+                    path.extension()
+                        .and_then(|ext| ext.to_str())
+                        .is_some_and(|ext| extensions.contains(&ext))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    entries.sort();
+    for path in &entries {
+        if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+            println!("cargo:rerun-if-changed={rel_prefix}/{name}");
+        }
+    }
+    entries
 }
 
 fn build_bridge(manifest: &Path, repo: &Path) {
-    let header_dir = env::var_os("ARDIACORE_HEADER_DIR")
-        .map(PathBuf::from)
+    let custom_header_dir = env::var_os("ARDIACORE_HEADER_DIR").map(PathBuf::from);
+    let header_dir = custom_header_dir
+        .clone()
         .unwrap_or_else(|| repo.join("engine/ardiacore/src/ardia/core/public"));
     let header = header_dir.join("ArdiaCore.h");
     if !header.is_file() {
@@ -101,24 +132,25 @@ fn build_bridge(manifest: &Path, repo: &Path) {
     }
     let bridge_dir = manifest.join("src/macos");
     for file in ["answers.h", "bridge.h", "bridge.mm", "code_range.h"] {
-        println!("cargo:rerun-if-changed={}", bridge_dir.join(file).display());
+        println!("cargo:rerun-if-changed=src/macos/{file}");
     }
     let pip_dir = bridge_dir.join("pip");
-    println!("cargo:rerun-if-changed={}", pip_dir.display());
-    let mut pip_sources: Vec<PathBuf> = fs::read_dir(&pip_dir)
-        .map(|entries| {
-            entries
-                .flatten()
-                .map(|entry| entry.path())
-                .filter(|path| path.extension().is_some_and(|ext| ext == "mm"))
-                .collect()
-        })
-        .unwrap_or_default();
-    pip_sources.sort();
+    let pip_sources: Vec<PathBuf> =
+        emit_relative_dir_files(&pip_dir, "src/macos/pip", &["h", "mm"])
+            .into_iter()
+            .filter(|path| path.extension().is_some_and(|ext| ext == "mm"))
+            .collect();
     let capture_dir = bridge_dir.join("capture");
-    println!("cargo:rerun-if-changed={}", capture_dir.display());
-    let capture_sources = [capture_dir.join("ACCapture.mm")];
-    println!("cargo:rerun-if-changed={}", header.display());
+    let capture_sources: Vec<PathBuf> =
+        emit_relative_dir_files(&capture_dir, "src/macos/capture", &["h", "mm"])
+            .into_iter()
+            .filter(|path| path.extension().is_some_and(|ext| ext == "mm"))
+            .collect();
+    if custom_header_dir.is_some() {
+        println!("cargo:rerun-if-changed={}", header.display());
+    } else {
+        println!("cargo:rerun-if-changed=../../engine/ardiacore/src/ardia/core/public/ArdiaCore.h");
+    }
     let mut bridge = cc::Build::new();
     bridge
         .cpp(true)

@@ -180,7 +180,7 @@ impl NativeWidget for PinnedTileWidget {
         };
         let face = TabFace::tile(cx.props);
         let width = face_width(&cx, pinned_grid::MIN_TILE);
-        let tile = tile_element(&face, &kit, cx.id.clone(), width, &cx)
+        let tile = tile_element(&face, &kit, cx.id.clone(), width, &cx, false)
             .debug_selector(|| "shell-pinned-tile".to_owned());
         styled(tile, cx.style).into_any_element()
     }
@@ -200,6 +200,7 @@ pub(super) fn tile_element(
     id: gpui::ElementId,
     width: f32,
     cx: &WidgetContext<'_>,
+    under_folder_badge: bool,
 ) -> gpui::Stateful<gpui::Div> {
     let look = kit.look.ink();
     let style = tile_style(kit);
@@ -243,7 +244,7 @@ pub(super) fn tile_element(
             active: face.active,
             selected: face.selected && !face.active,
             bare,
-            hover: if face.hoverable { None } else { Some(0.0) },
+            hover: if face.hoverable { None } else { Some(false) },
             selection,
             theme,
             glass_group: SHELL_TILE_GLASS_GROUP,
@@ -251,10 +252,15 @@ pub(super) fn tile_element(
         },
     )
     .child(glyph)
-    .children(tile_status(face, look, kit))
+    .children(tile_status(face, look, kit, under_folder_badge))
 }
 
-fn tile_status(face: &TabFace, look: &Look, kit: &ChromeLook) -> Option<AnyElement> {
+fn tile_status(
+    face: &TabFace,
+    look: &Look,
+    kit: &ChromeLook,
+    under_folder_badge: bool,
+) -> Option<AnyElement> {
     let speaker = face.speaker();
     let unread = face
         .shown_unread(&kit.settings)
@@ -263,17 +269,14 @@ fn tile_status(face: &TabFace, look: &Look, kit: &ChromeLook) -> Option<AnyEleme
         return None;
     }
     let (box_w, box_h) = row_look::TILE_STATUS_BOX;
-    let (inset_x, inset_y) = row_look::TILE_STATUS_INSET;
+    let corners = row_look::tile_status_corners(under_folder_badge);
     Some(
         div()
             .absolute()
             .inset_0()
             .when_some(speaker, |this, glyph| {
                 this.child(
-                    div()
-                        .absolute()
-                        .bottom(px(inset_y))
-                        .right(px(inset_x))
+                    row_look::at_tile_corner(div().absolute(), corners.speaker)
                         .w(px(box_w))
                         .h(px(box_h))
                         .flex()

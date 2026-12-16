@@ -619,7 +619,9 @@ are involved; the real identity and signature are what `gpui-smoke.sh`'s identit
 
 The framework and its helpers keep Chrome's names (`Chromium Framework`, `Chromium Helper (Renderer)`): they are
 compiled in from the branding file, so renaming them is a full engine rebuild. Their bundle ids and team are ours,
-and the keychain and macOS permissions belong to the app itself, so only Activity Monitor shows the names. Their
+and the keychain and most macOS permissions belong to the app itself, so only Activity Monitor shows the names. The
+Alerts helpers are the exception: macOS names them in the notification permission prompt, so `build-gpui-macos.sh`
+sets their `CFBundleName` and `CFBundleDisplayName` to the app's before signing and `verify.sh` checks it. Their
 icon is Ardia's (the Alerts helpers' shows on every notification): `engine/chromium` replaces Chromium's logo.
 
 ## The rename (0.2.32 → 0.2.33)

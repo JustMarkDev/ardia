@@ -328,6 +328,8 @@ jobs:
     concurrency:
       group: ios-release
       cancel-in-progress: false
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       ASC_KEY: ${{ github.workspace }}/.ci/asc/AuthKey.p8
@@ -352,12 +354,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - if: inputs.app != 'native'
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      - if: inputs.app != 'native'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 24
           cache: pnpm
           cache-dependency-path: apps/phone/pnpm-lock.yaml
+      - if: inputs.app == 'native'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+          package-manager-cache: false
       - name: Use the pinned iPhone version
         run: |
           set -euo pipefail
@@ -412,18 +421,13 @@ jobs:
           scripts/ci/pod-install.sh
           git diff --exit-code -- apps/phone/ios/Podfile.lock || { echo "::error::pod install changed apps/phone/ios/Podfile.lock: commit the lockfile pod install writes"; exit 1; }
           git diff --exit-code -- apps/phone/ios ':!apps/phone/ios/Pods' || { echo "::error::pod install rewrote the iPhone project (diff above): run pod install locally and commit what it writes"; exit 1; }
-      - if: inputs.app == 'native'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      - id: rust-env
+        if: inputs.app == 'native'
+        uses: ./.github/actions/rust-env
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            target
-          key: mobile-core-macos-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
-          restore-keys: mobile-core-macos-
-      - if: inputs.app == 'native'
-        name: The native app's Rust toolchain
-        run: scripts/ci/rustup.sh toolchain install && scripts/ci/rustup.sh target add aarch64-apple-ios aarch64-apple-ios-sim && rustc --version
+          cache_prefix: mobile-core-macos-v1
+          lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          target: aarch64-apple-ios
       - name: App Store Connect key
         env:
           ASC_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
@@ -495,21 +499,13 @@ jobs:
         with:
           path: .ci/cas
           key: ${{ steps.cas-key.outputs.prefix }}${{ github.sha }}
-      - if: inputs.mode == 'upload'
-        name: Wait for App Store Connect to process the build
-        env:
-          BUILD: ${{ steps.plan.outputs.build }}
-        run: |
-          set -euo pipefail
-          node apps/iphone/scripts/asc.mjs wait --build "$BUILD" --timeout 2400 | tee -a "$GITHUB_STEP_SUMMARY"
-      - if: inputs.mode == 'upload' && inputs.public_testers
-        name: Send the build to public testers
-        env:
-          BUILD: ${{ steps.plan.outputs.build }}
-        run: |
-          set -euo pipefail
-          node apps/iphone/scripts/asc.mjs public-link --build "$BUILD" \
-            --what-to-test apps/iphone/Config/TestFlight-WhatToTest.txt --privacy-policy https://ardia.dev/privacy | tee -a "$GITHUB_STEP_SUMMARY"
+      - if: ${{ !cancelled() && inputs.app == 'native' }}
+        uses: ./.github/actions/rust-cache-save
+        with:
+          key_prefix: ${{ steps.rust-env.outputs.key_prefix }}
+          lock: ${{ steps.rust-env.outputs.lock }}
+          save: ${{ steps.rust-env.outputs.save }}
+          main_scope: ${{ steps.rust-env.outputs.main_scope }}
       - if: always()
         name: No certificate was made
         run: |
@@ -540,3 +536,37 @@ jobs:
             ${{ github.workspace }}/.ci/ios-release/bundle/stamp.plist
           if-no-files-found: ignore
           retention-days: 14
+
+  wait-upload:
+    needs: release
+    if: ${{ !cancelled() && inputs.mode == 'upload' && needs.release.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            apps/iphone/scripts
+            apps/iphone/Config
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Wait for App Store Connect to process the build
+        env:
+          ASC_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          ASC_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+          BUILD: ${{ needs.release.outputs.build }}
+          PUBLIC_TESTERS: ${{ inputs.public_testers }}
+        run: |
+          set -euo pipefail
+          key="$RUNNER_TEMP/AuthKey.p8"
+          trap 'rm -f "$key"' EXIT
+          (umask 077 && printf '%s' "$ASC_KEY_P8" | base64 -d > "$key")
+          ASC_KEY="$key" node apps/iphone/scripts/asc.mjs wait --build "$BUILD" --timeout 2400 | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$PUBLIC_TESTERS" = true ]; then
+            ASC_KEY="$key" node apps/iphone/scripts/asc.mjs public-link --build "$BUILD" \
+              --what-to-test apps/iphone/Config/TestFlight-WhatToTest.txt --privacy-policy https://ardia.dev/privacy | tee -a "$GITHUB_STEP_SUMMARY"
+          fi

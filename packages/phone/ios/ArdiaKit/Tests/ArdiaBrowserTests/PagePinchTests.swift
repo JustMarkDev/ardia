@@ -16,7 +16,7 @@ import Testing
   }
 
   @Test func deliberateInwardPinchAtMinimumZoomFires() throws {
-    let pinch = try #require(pinch([0.98, 0.8, 0.6, 0.45]))
+    let pinch = try #require(self.pinch([0.98, 0.8, 0.6, 0.45]))
     #expect(pinch.fires(.ended, at: moment()))
   }
 
@@ -77,14 +77,14 @@ import Testing
   }
 
   @Test func onlyASuccessfulEndFires() throws {
-    let pinch = try #require(pinch([1, 0.4]))
+    let pinch = try #require(self.pinch([1, 0.4]))
     #expect(!pinch.fires(.cancelled, at: moment()))
     #expect(!pinch.fires(.failed, at: moment()))
     #expect(pinch.fires(.ended, at: moment()))
   }
 
   @Test func navigationReloadOrPageSwitchDuringThePinchDoesNotFire() throws {
-    let pinch = try #require(pinch([1, 0.4]))
+    let pinch = try #require(self.pinch([1, 0.4]))
     #expect(!pinch.fires(.ended, at: moment(navigation: 4)))
     #expect(!pinch.fires(.ended, at: moment(loading: true)))
     #expect(!pinch.fires(.ended, at: moment(page: UUID())))
@@ -92,13 +92,13 @@ import Testing
   }
 
   @Test func webKitZoomingDuringThePinchDoesNotFire() throws {
-    let pinch = try #require(pinch([1, 0.4]))
+    let pinch = try #require(self.pinch([1, 0.4]))
     #expect(!pinch.fires(.ended, at: moment(zoom: 1.4, minimum: 1)))
     #expect(pinch.fires(.ended, at: moment(zoom: 0.92, minimum: 1)))
   }
 
   @Test func ignoresNonsenseScales() throws {
-    var pinch = try #require(pinch([1, 0.4]))
+    var pinch = try #require(self.pinch([1, 0.4]))
     pinch.moved(to: .nan)
     pinch.moved(to: 0)
     pinch.moved(to: -1)

@@ -1,3 +1,4 @@
+import { after } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 import { memoryAdapter } from "better-auth/adapters/memory";
 import { createApp } from "../src/app.ts";
@@ -19,7 +20,7 @@ function commandOf(text: string): string {
   return /^\s*(\w+)/.exec(text)?.[1]?.toUpperCase() ?? "";
 }
 
-export function pglitePool(db: PGlite): SqlPool & { queries: string[] } {
+export function pglitePool(db: PGlite, onEnd: () => Promise<void> = () => db.close()): SqlPool & { queries: string[] } {
   let tail: Promise<void> = Promise.resolve();
   const queries: string[] = [];
   const acquire = async (): Promise<() => void> => {
@@ -64,7 +65,7 @@ export function pglitePool(db: PGlite): SqlPool & { queries: string[] } {
       }
     },
     async end() {
-      await db.close();
+      await onEnd();
     },
   };
 }
@@ -94,6 +95,33 @@ export type HarnessOptions = {
   sendVerificationEmail?: VerificationSender;
 };
 
+type PooledDb = { db: PGlite; truncateSql: string };
+const idleDbs: PooledDb[] = [];
+const allDbs = new Set<PGlite>();
+
+after(async () => {
+  idleDbs.length = 0;
+  await Promise.allSettled([...allDbs].map((db) => db.close()));
+  allDbs.clear();
+});
+
+async function acquireDb(): Promise<PooledDb> {
+  const existing = idleDbs.pop();
+  if (existing) {
+    if (existing.truncateSql) await existing.db.exec(existing.truncateSql);
+    return existing;
+  }
+  const db = new PGlite();
+  allDbs.add(db);
+  const boot = pglitePool(db);
+  await migrate(boot);
+  const { rows } = await boot.query<{ tablename: string }>(
+    "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> 'vault_migrations' ORDER BY tablename",
+  );
+  const tables = rows.map((row) => `"${row.tablename.replace(/"/g, '""')}"`).join(", ");
+  return { db, truncateSql: tables ? `TRUNCATE TABLE ${tables} RESTART IDENTITY CASCADE` : "" };
+}
+
 export async function harness(store: Store, options: HarnessOptions = {}): Promise<Harness> {
   const clock = { now: Date.parse("2026-12-07T12:00:00Z") };
   const now = () => clock.now;
@@ -101,8 +129,13 @@ export async function harness(store: Store, options: HarnessOptions = {}): Promi
   let repo: VaultRepository;
   let database: AuthOptions["database"];
   if (store === "postgres") {
-    pool = pglitePool(new PGlite());
-    await migrate(pool);
+    const pooled = await acquireDb();
+    let released = false;
+    pool = pglitePool(pooled.db, async () => {
+      if (released) return;
+      released = true;
+      idleDbs.push(pooled);
+    });
     database = pool;
     repo = new PostgresRepository(pool);
   } else {

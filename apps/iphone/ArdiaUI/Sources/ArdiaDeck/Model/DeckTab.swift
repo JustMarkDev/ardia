@@ -9,6 +9,8 @@ nonisolated public struct DeckTab: Identifiable, Hashable, Sendable {
   public var spaceId: String?
   public var receivedFrom: String?
   public var isPinned: Bool
+  public var groupID: String?
+  public var groupName: String?
 
   public init(
     id: String,
@@ -18,7 +20,9 @@ nonisolated public struct DeckTab: Identifiable, Hashable, Sendable {
     isPrivate: Bool,
     spaceId: String? = nil,
     receivedFrom: String? = nil,
-    isPinned: Bool = false
+    isPinned: Bool = false,
+    groupID: String? = nil,
+    groupName: String? = nil
   ) {
     self.id = id
     self.url = url
@@ -28,6 +32,8 @@ nonisolated public struct DeckTab: Identifiable, Hashable, Sendable {
     self.spaceId = spaceId
     self.receivedFrom = receivedFrom
     self.isPinned = isPinned
+    self.groupID = groupID
+    self.groupName = groupName
   }
 
   public static let newTabTitle = "New Tab"
@@ -46,7 +52,7 @@ nonisolated public struct DeckTab: Identifiable, Hashable, Sendable {
   public var webURL: URL? { isWeb ? URL(string: url) : nil }
 
   public var searchText: String {
-    let base = displayTitle + " " + url
+    let base = displayTitle + " " + url + (groupName.map { " " + $0 } ?? "")
     return isPrivate ? "Incognito " + base : base
   }
 

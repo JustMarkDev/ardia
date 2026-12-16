@@ -49,6 +49,10 @@ jobs:
       collector: ${{ steps.filter.outputs.collector }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: github.event_name == 'push'
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
       - id: filter
         if: github.event_name == 'push'
         uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d
@@ -87,7 +91,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
+      - name: Parallel checkout
+        run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
@@ -117,6 +125,9 @@ jobs:
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: infra
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: site-dist
@@ -124,7 +135,18 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 24
-      - run: npm ci --prefix infra/hexclave-cli --ignore-scripts --no-audit --no-fund
+      - id: hexclave-deps
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: infra/hexclave-cli/node_modules
+          key: deploy-hexclave-nm-${{ runner.os }}-node24-${{ hashFiles('infra/hexclave-cli/package-lock.json') }}
+      - if: steps.hexclave-deps.outputs.cache-hit != 'true'
+        run: npm ci --prefix infra/hexclave-cli --ignore-scripts --no-audit --no-fund
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.hexclave-deps.outputs.cache-hit != 'true' }}
+        with:
+          path: infra/hexclave-cli/node_modules
+          key: deploy-hexclave-nm-${{ runner.os }}-node24-${{ hashFiles('infra/hexclave-cli/package-lock.json') }}
       - run: infra/site/deploy.sh deploy
         env:
           HEXCLAVE_SECRET_SERVER_KEY: ${{ secrets.HEXCLAVE_SECRET_SERVER_KEY }}
@@ -139,10 +161,26 @@ jobs:
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            infra
+            apps/docs
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 24
-      - run: npm ci --prefix infra/hexclave-cli --ignore-scripts --no-audit --no-fund
+      - id: hexclave-deps
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: infra/hexclave-cli/node_modules
+          key: deploy-hexclave-nm-${{ runner.os }}-node24-${{ hashFiles('infra/hexclave-cli/package-lock.json') }}
+      - if: steps.hexclave-deps.outputs.cache-hit != 'true'
+        run: npm ci --prefix infra/hexclave-cli --ignore-scripts --no-audit --no-fund
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.hexclave-deps.outputs.cache-hit != 'true' }}
+        with:
+          path: infra/hexclave-cli/node_modules
+          key: deploy-hexclave-nm-${{ runner.os }}-node24-${{ hashFiles('infra/hexclave-cli/package-lock.json') }}
       - run: infra/docs/deploy.sh
         env:
           HEXCLAVE_SECRET_SERVER_KEY: ${{ secrets.HEXCLAVE_SECRET_SERVER_KEY }}
@@ -157,10 +195,28 @@ jobs:
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            infra
+            apps/dashboard
+            apps/site/src/data
+            packages/core/src
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 24
-      - run: npm ci --prefix infra/hexclave-cli --ignore-scripts --no-audit --no-fund
+      - id: hexclave-deps
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: infra/hexclave-cli/node_modules
+          key: deploy-hexclave-nm-${{ runner.os }}-node24-${{ hashFiles('infra/hexclave-cli/package-lock.json') }}
+      - if: steps.hexclave-deps.outputs.cache-hit != 'true'
+        run: npm ci --prefix infra/hexclave-cli --ignore-scripts --no-audit --no-fund
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.hexclave-deps.outputs.cache-hit != 'true' }}
+        with:
+          path: infra/hexclave-cli/node_modules
+          key: deploy-hexclave-nm-${{ runner.os }}-node24-${{ hashFiles('infra/hexclave-cli/package-lock.json') }}
       - run: infra/dashboard/deploy.sh
         env:
           HEXCLAVE_SECRET_SERVER_KEY: ${{ secrets.HEXCLAVE_SECRET_SERVER_KEY }}
@@ -175,10 +231,24 @@ jobs:
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: infra
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 24
-      - run: npm ci --prefix infra/hexclave-cli --ignore-scripts --no-audit --no-fund
+      - id: hexclave-deps
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: infra/hexclave-cli/node_modules
+          key: deploy-hexclave-nm-${{ runner.os }}-node24-${{ hashFiles('infra/hexclave-cli/package-lock.json') }}
+      - if: steps.hexclave-deps.outputs.cache-hit != 'true'
+        run: npm ci --prefix infra/hexclave-cli --ignore-scripts --no-audit --no-fund
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.hexclave-deps.outputs.cache-hit != 'true' }}
+        with:
+          path: infra/hexclave-cli/node_modules
+          key: deploy-hexclave-nm-${{ runner.os }}-node24-${{ hashFiles('infra/hexclave-cli/package-lock.json') }}
       - name: Deploy
         working-directory: infra/telemetry
         env:

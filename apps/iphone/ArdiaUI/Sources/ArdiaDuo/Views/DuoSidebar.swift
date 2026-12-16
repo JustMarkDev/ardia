@@ -15,12 +15,15 @@ struct DuoSidebar: View {
   @Environment(AppModel.self) private var model
   @Environment(\.spaceDirectory) private var spaces
   @Environment(\.tabCleanup) private var tabCleanup
+  @Environment(\.tabGrouping) private var tabGrouping
   @Environment(\.colorScheme) private var scheme
   @Environment(\.glassClarity) private var clarity
   @State private var pins: [OmniboxPin] = []
   @State private var loadedPinsSpaceID: String?
   @State private var chosenIncognito: Bool?
   @State private var sidebar = DuoSidebarState.shared
+  @State private var groupEditor: DuoGroupEditor?
+  @State private var groupName = ""
 
   private let session = WebSession.shared
 
@@ -41,8 +44,16 @@ struct DuoSidebar: View {
             .padding(.top, DuoMetrics.sidebarHeadingTop)
             .padding(.bottom, DuoMetrics.sidebarHeadingBottom)
             .accessibilityAddTraits(.isHeader)
-          ForEach(listedTabs) { tab in
-            row(tab)
+          let tabs = listedTabs
+          let byID = Dictionary(tabs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+          let groups = tabGrouping?.tabGroups(among: tabs.map(\.id)) ?? []
+          ForEach(TabGroupLayout.arranged(tabs.map(\.id), groups: groups), id: \.tabID) { slot in
+            if slot.startsGroup, let group = slot.group {
+              groupHeader(group)
+            }
+            if slot.group?.isCollapsed != true, let tab = byID[slot.tabID] {
+              row(tab, group: slot.group, groups: groups)
+            }
           }
           newTabRow
         }
@@ -61,6 +72,11 @@ struct DuoSidebar: View {
     }
     .accessibilityElement(children: .contain)
     .accessibilityLabel(variant == .overlay ? "Sidebar" : "Tabs")
+    .alert(groupEditor?.title ?? "", isPresented: groupEditorShown, presenting: groupEditor) { editor in
+      TextField(TabGroupCopy.name, text: $groupName)
+      Button(editor.confirm) { commit(editor) }
+      Button(TabGroupCopy.cancel, role: .cancel) { groupEditor = nil }
+    }
     .task(id: PinsLoad(spaceID: spaces?.currentSpaceID, opening: sidebar.openings)) { await loadPins() }
     .onChange(of: sidebar.openings) { resetIncognito() }
     .onChange(of: model.selectedTab?.id) { resetIncognito() }
@@ -190,10 +206,15 @@ struct DuoSidebar: View {
 
   private var moreMenu: some View {
     Menu {
+      Button("Spaces", systemImage: "laptopcomputer") { present(.spaces) }
       Button("History", systemImage: "clock") { present(.library(.history)) }
       Button("Bookmarks", systemImage: "book") { present(.library(.bookmarks)) }
       Button("Downloads", systemImage: "arrow.down.circle") { present(.library(.downloads)) }
       Button("Archive", systemImage: "archivebox") { present(.archive) }
+      if let tabGrouping, listedTabs.count > 1 {
+        Divider()
+        Button(TabGroupCopy.tidyTabs, systemImage: "sparkles") { tabGrouping.tidyTabs(listedTabs.map(\.id)) }
+      }
       let duplicates = incognito ? 0 : tabCleanup?.duplicateTabCount ?? 0
       if duplicates > 0, let tabCleanup {
         Divider()
@@ -265,7 +286,90 @@ struct DuoSidebar: View {
     .clarityGlass(GlassTokens.glass(clarity: clarity, interactive: true, tint: nil, incognito: incognito), clarity: clarity, in: .rect(cornerRadius: Radius.card, style: .continuous))
   }
 
-  private func row(_ tab: CoreTab) -> some View {
+  private var groupEditorShown: Binding<Bool> {
+    Binding(
+      get: { groupEditor != nil },
+      set: { if !$0 { groupEditor = nil } }
+    )
+  }
+
+  private func edit(_ editor: DuoGroupEditor) {
+    groupName = editor.initialName
+    groupEditor = editor
+  }
+
+  private func commit(_ editor: DuoGroupEditor) {
+    groupEditor = nil
+    let trimmed = groupName.trimmingCharacters(in: .whitespacesAndNewlines)
+    switch editor {
+    case .create(let tabID, let suggested):
+      tabGrouping?.createTabGroup(name: trimmed.isEmpty ? suggested : trimmed, tabIDs: [tabID])
+    case .rename(let id, _):
+      guard !trimmed.isEmpty else { return }
+      tabGrouping?.renameTabGroup(id: id, name: trimmed)
+    }
+  }
+
+  private func groupHeader(_ group: TabGroupEntry) -> some View {
+    Button {
+      tabGrouping?.setTabGroupCollapsed(id: group.id, collapsed: !group.isCollapsed)
+    } label: {
+      HStack(spacing: DuoMetrics.sidebarRowGap) {
+        Image(systemName: group.isCollapsed ? "chevron.right" : "chevron.down")
+          .font(.caption.weight(.semibold))
+          .frame(width: DuoMetrics.sidebarRowIcon)
+        Text(group.name)
+          .font(.subheadline.weight(.medium))
+          .lineLimit(1)
+          .frame(maxWidth: .infinity, alignment: .leading)
+        Text(TabGroupCopy.tabCount(group.tabIDs.count))
+          .font(.footnote)
+      }
+      .foregroundStyle(.secondary)
+      .padding(.leading, DuoMetrics.sidebarRowLead)
+      .padding(.trailing, DuoMetrics.sidebarRowLead)
+      .frame(height: DuoMetrics.sidebarRowPitch)
+      .contentShape(.rect)
+    }
+    .buttonStyle(.ardiaRow)
+    .contextMenu {
+      Button(TabGroupCopy.rename, systemImage: "pencil") { edit(.rename(id: group.id, current: group.name)) }
+      Button(group.isCollapsed ? TabGroupCopy.expand : TabGroupCopy.collapse, systemImage: group.isCollapsed ? "rectangle.expand.vertical" : "rectangle.compress.vertical") {
+        tabGrouping?.setTabGroupCollapsed(id: group.id, collapsed: !group.isCollapsed)
+      }
+      Button(TabGroupCopy.ungroup, systemImage: "rectangle.stack.badge.minus") { tabGrouping?.ungroupTabGroup(id: group.id) }
+    }
+    .accessibilityLabel(group.name)
+    .accessibilityValue(TabGroupCopy.tabCount(group.tabIDs.count))
+    .accessibilityHint(group.isCollapsed ? TabGroupCopy.expand : TabGroupCopy.collapse)
+    .accessibilityAddTraits(.isHeader)
+  }
+
+  @ViewBuilder
+  private func groupMenu(_ tab: CoreTab, group: TabGroupEntry?, groups: [TabGroupEntry]) -> some View {
+    if let tabGrouping {
+      Menu {
+        Button(TabGroupCopy.newGroup, systemImage: "plus") {
+          edit(.create(tabID: tab.id, suggested: TabGroupCopy.suggestedName(host: DuoTabTitle.host(tab.url) ?? "")))
+        }
+        let others = groups.filter { $0.id != group?.id }
+        if !others.isEmpty {
+          Divider()
+          ForEach(others) { other in
+            Button(other.name) { tabGrouping.addTabs([tab.id], toGroup: other.id) }
+          }
+        }
+      } label: {
+        Label(TabGroupCopy.addToGroup, systemImage: "rectangle.stack.badge.plus")
+      }
+      if group != nil {
+        Button(TabGroupCopy.removeFromGroup, systemImage: "rectangle.stack.badge.minus") { tabGrouping.removeTabsFromGroups([tab.id]) }
+      }
+      Divider()
+    }
+  }
+
+  private func row(_ tab: CoreTab, group: TabGroupEntry?, groups: [TabGroupEntry]) -> some View {
     let selected = tab.id == model.selectedTab?.id
     let title = DuoTabTitle.title(tab)
     return HStack(spacing: 0) {
@@ -288,7 +392,7 @@ struct DuoSidebar: View {
             .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.leading, DuoMetrics.sidebarRowLead)
+        .padding(.leading, DuoMetrics.sidebarRowLead + (group == nil ? 0 : Spacing.small))
         .frame(height: DuoMetrics.sidebarRowHeight)
         .contentShape(.rect)
       }
@@ -314,6 +418,7 @@ struct DuoSidebar: View {
     }
     .frame(height: DuoMetrics.sidebarRowPitch)
     .contextMenu {
+      groupMenu(tab, group: group, groups: groups)
       Button("Close Tab", systemImage: "xmark", role: .destructive) { model.closeTab(id: tab.id) }
     }
   }
@@ -372,6 +477,31 @@ struct DuoSidebar: View {
     guard !Task.isCancelled else { return }
     pins = idle.pins
     loadedPinsSpaceID = targetSpaceID
+  }
+}
+private enum DuoGroupEditor: Hashable {
+  case create(tabID: String, suggested: String)
+  case rename(id: String, current: String)
+
+  var title: String {
+    switch self {
+    case .create: TabGroupCopy.newGroupTitle
+    case .rename: TabGroupCopy.renameTitle
+    }
+  }
+
+  var initialName: String {
+    switch self {
+    case .create(_, let suggested): suggested
+    case .rename(_, let current): current
+    }
+  }
+
+  var confirm: String {
+    switch self {
+    case .create: TabGroupCopy.create
+    case .rename: TabGroupCopy.save
+    }
   }
 }
 #endif

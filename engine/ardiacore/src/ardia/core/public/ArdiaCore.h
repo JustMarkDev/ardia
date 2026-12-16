@@ -75,6 +75,7 @@ ARDIACORE_EXPORT
 + (void)terminateCastRoute:(NSString*)routeId;
 + (void)setAutoPictureInPicture:(BOOL)enabled;
 + (void)setPictureInPictureClosePausesVideo:(BOOL)pauses;
++ (void)setPictureInPictureGlass:(BOOL)glass;
 + (void)setVideoUpscaling:(BOOL)enabled;
 + (void)setVideoUpscalingTestConditions:(NSDictionary<NSString*, NSNumber*>*)conditions;
 @property(class, readonly) NSDictionary<NSString*, id>* videoUpscalingState;

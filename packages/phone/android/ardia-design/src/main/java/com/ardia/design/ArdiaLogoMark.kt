@@ -38,9 +38,9 @@ object LogoGeometry {
 
     val shapes: List<LogoShape> by lazy {
         listOf(
-            LogoShape(sun, ardiaColor(0xFFCB45), ardiaColor(0xF5A812)),
-            LogoShape(backHill, ardiaColor(0x8DAF63), ardiaColor(0x5E7D3E)),
-            LogoShape(frontHill, ardiaColor(0x17604B), ardiaColor(0x063528)),
+            LogoShape(sun, ardiaColor(0xFCE093), ardiaColor(0xEAB347)),
+            LogoShape(backHill, ardiaColor(0xDFEDFA), ardiaColor(0x91B9D9)),
+            LogoShape(frontHill, ardiaColor(0x225266), ardiaColor(0x0E2733)),
         )
     }
 

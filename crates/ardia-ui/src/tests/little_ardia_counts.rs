@@ -473,7 +473,7 @@ fn switching_little_ardia_tabs_restores_the_query_draft_and_scroll(cx: &mut Test
     let switch = |v: &mut gpui::VisualTestContext, url: &str| {
         v.simulate_keystrokes(&chord("cmd-l"));
         v.simulate_input(url);
-        v.simulate_keystrokes("down enter");
+        v.simulate_keystrokes("enter");
         let state = host.store().snapshot();
         let tab = state.active_tab(window.as_str()).expect("active tab");
         assert_eq!(tab.url, url);
@@ -577,7 +577,7 @@ fn each_little_ardia_tab_keeps_its_own_find_scroll(cx: &mut TestAppContext) {
     let switch = |v: &mut gpui::VisualTestContext, url: &str| {
         v.simulate_keystrokes(&chord("cmd-l"));
         v.simulate_input(url);
-        v.simulate_keystrokes("down enter");
+        v.simulate_keystrokes("enter");
         v.run_until_parked();
         let state = host.store().snapshot();
         state

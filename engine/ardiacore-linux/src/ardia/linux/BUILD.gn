@@ -133,8 +133,6 @@ source_set("linux") {
     "ac_linux_app_call.h",
     "ac_linux_app_core.cc",
     "ac_linux_app_core.h",
-    "ac_linux_app_extension_view.cc",
-    "ac_linux_app_extension_view.h",
     "ac_linux_app_host.cc",
     "ac_linux_app_host.h",
     "ac_linux_app_launch_policy.h",

@@ -696,7 +696,7 @@ const appIconElevation = { y: 4, blur: 20, light: "rgba(0,0,0,0.12)", dark: "rgb
 export const appIconLayout = {
   maxScale: 1.4,
   corner: 0.225,
-  fill: "#F8F3E1",
+  fill: "#E8F1FA",
   shadow: cssShadowOf(appIconElevation, false),
   about: 72,
   welcome: 104,
@@ -758,9 +758,9 @@ export const loadWashLayout = {
 } as const;
 
 export const logoInk = {
-  sun: ["#FFCB45", "#F5A812"],
-  backHill: ["#8DAF63", "#5E7D3E"],
-  frontHill: ["#17604B", "#063528"],
+  sun: ["#FCE093", "#EAB347"],
+  backHill: ["#DFEDFA", "#91B9D9"],
+  frontHill: ["#225266", "#0E2733"],
   outline: "#FFFFFF",
 } as const;
 

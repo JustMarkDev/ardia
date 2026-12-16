@@ -4,10 +4,11 @@ use crate::coordinator::AppCoordinator;
 
 const HIT_TEST: &str = include_str!("../assets/page-header-drag.js");
 
-pub(crate) fn hit_test_code(x: f64, y: f64) -> String {
+pub(crate) fn hit_test_code(x: f64, y: f64, any_site: bool) -> String {
     HIT_TEST
         .replace("__X__", &format!("{x:.8}"))
         .replace("__Y__", &format!("{y:.8}"))
+        .replace("__ANY_SITE__", if any_site { "true" } else { "false" })
 }
 
 #[cfg(target_os = "macos")]
@@ -220,7 +221,8 @@ mod mac {
         (active
             && web
             && !crate::webkit::page::has(&tab)
-            && state.page_frame_inset_in(window, false) == 0.0)
+            && (state.settings.drag_window_from_any_site
+                || state.page_frame_inset_in(window, false) == 0.0))
             .then(|| PageHit {
                 tab,
                 engine_tab,
@@ -427,7 +429,12 @@ mod mac {
             let consent = press.consent.clone();
             let point = press.hit.point;
             self.press.replace(Press::Checking(press, probe));
-            let code = super::hit_test_code(point.x, point.y);
+            let any_site = coordinator
+                .store
+                .snapshot()
+                .settings
+                .drag_window_from_any_site;
+            let code = super::hit_test_code(point.x, point.y, any_site);
             let input = self.clone();
             let app = app.clone();
             let engine = coordinator.engine();
@@ -572,6 +579,14 @@ mod mac {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn the_page_check_accepts_any_blank_element_only_when_any_site_is_on() {
+            let on = super::super::hit_test_code(0.5, 0.01, true);
+            let off = super::super::hit_test_code(0.5, 0.01, false);
+            assert!(on.ends_with("(0.50000000, 0.01000000, true)\n"));
+            assert!(off.ends_with("(0.50000000, 0.01000000, false)\n"));
+        }
 
         #[test]
         fn a_qualified_press_keeps_its_latest_drag_after_pointer_jitter() {

@@ -108,7 +108,7 @@ struct DeckTransitionTests {
     transition.beginPull(tabID: "a", pageFrame: CGRect(x: 0, y: 0, width: 402, height: 874), pageCorner: 62)
     let corner = transition.pose?.cardCorner ?? 0
     #expect(corner == DeckGeometry.Arc.cardCorner)
-    #expect(transition.pose?.corner(at: 0) == 62)
+    #expect(transition.pose?.corner(at: 0) == corner)
   }
 
   @Test func `the page follows the finger with a spring instead of jumping to it`() {

@@ -1045,10 +1045,7 @@ fn linux_narrow_sidebar_keeps_update_and_downloads_inside_beside_three_left_butt
         add_download(&browser, cx);
         browser
             .host
-            .set_pending_update(Some(crate::host::PendingUpdate {
-                version: "0.2.51 Nightly 2".into(),
-                downloaded: true,
-            }));
+            .set_pending_update(Some(crate::host::PendingUpdate::ready("0.2.51 Nightly 2")));
         let _desktop = DesktopLayout::of(&[B::Close, B::Minimize, B::Maximize], &[]);
         browser.redraw(cx);
         let case = format!("160 pt {side} sidebar, close,minimize,maximize:");
@@ -1696,6 +1693,51 @@ fn linux_traffic_light_marks_center_in_settings_and_little_ardia(cx: &mut TestAp
     cx.run_until_parked();
     assert_centered_light_marks(settings, cx, lights::SETTINGS_CENTER, "Settings");
     assert_centered_light_marks(little, cx, lights::LITTLE_ARDIA_CENTER, "Little Ardia");
+}
+
+#[gpui::test]
+fn settings_search_rises_into_the_toolbar_row_only_where_no_window_buttons_sit(
+    cx: &mut TestAppContext,
+) {
+    let sharing = super::usage_sharing::sharing_on("settings-search-row");
+    let _linux = DrawnAsLinux::on();
+    let (_host, settings) = super::support::open_settings(cx);
+    let window: gpui::AnyWindowHandle = settings.into();
+    let place = |cx: &mut TestAppContext| {
+        let mut visual = VisualTestContext::from_window(window, cx);
+        visual.run_until_parked();
+        let search = visual.debug_bounds("settings-search").expect("search");
+        let back = visual.debug_bounds("settings-back").expect("back");
+        (search, back)
+    };
+    let (search, _) = place(cx);
+    assert_eq!(caption_buttons_in(window, cx), 3);
+    assert!(search.top() >= gpui::px(crate::settings::TITLEBAR));
+
+    titled_by_desktop(window, cx, true);
+    assert_eq!(caption_buttons_in(window, cx), 0);
+    let (search, back) = place(cx);
+    assert_eq!(search.center().y, back.center().y);
+    let _ = sharing.taken();
+    let mut visual = VisualTestContext::from_window(window, cx);
+    visual.simulate_click(search.center(), gpui::Modifiers::none());
+    visual.run_until_parked();
+    assert!(!sharing.taken().contains_key("window_drags_native"));
+    assert!(
+        settings
+            .update(cx, |view, window, cx| view
+                .search
+                .read(cx)
+                .is_focused(window))
+            .expect("settings stays open")
+    );
+
+    draw_as(Some(Platform::Mac));
+    settings
+        .update(cx, |_, window, _| window.refresh())
+        .expect("settings stays open");
+    let (search, _) = place(cx);
+    assert!(search.top() >= gpui::px(crate::settings::TITLEBAR));
 }
 
 fn check_mac_header(

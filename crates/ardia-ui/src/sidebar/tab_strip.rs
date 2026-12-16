@@ -3175,39 +3175,6 @@ fn top_key(e: &Entry) -> Option<String> {
     }
 }
 
-fn ghost_chip(
-    c: &Chrome,
-    ghost: &crate::sidebar::strip_motion::Ghost,
-    now: std::time::Instant,
-) -> AnyElement {
-    let opacity = ghost.opacity(now);
-    div()
-        .absolute()
-        .left(px(ghost.x))
-        .top(px(ITEM_TOP))
-        .w(px(ghost.width))
-        .h(px(ITEM_HEIGHT))
-        .opacity(opacity)
-        .scale(0.95 + 0.05 * opacity)
-        .flex()
-        .items_center()
-        .pl(px(CHIP_PAD_LEFT))
-        .pr(px(CHIP_PAD_RIGHT))
-        .child(render_favicon(&ghost.favicon, FAVICON, c.p))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .ml(px(CHIP_LABEL_GAP))
-                .child(fade_label(
-                    SharedString::from(ghost.title.clone()),
-                    c.p.text_tab,
-                    12.,
-                )),
-        )
-        .into_any_element()
-}
-
 fn incoming_gap(width: f32) -> AnyElement {
     div()
         .flex_none()
@@ -3531,7 +3498,7 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
         && was_count == count
         && (was_width - page_width).abs() <= 0.5;
     let end = dock_span(dock) + layout.slots.last().map_or(0.0, |s| s.left + s.width);
-    let (offsets, shown, ghosts, structural_running) =
+    let (offsets, shown, structural_running) =
         crate::sidebar::strip_motion::with(&c.window.id, |m| {
             let mut landed_shown: Vec<(String, f32)> = Vec::new();
             if let Some(landed) = &landed {
@@ -3599,7 +3566,6 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
                     (scrolled, scrolled + page_width),
                     now,
                     still,
-                    |tab| c.favicon(tab),
                 );
 
                 m.layout = Some(key);
@@ -3639,7 +3605,7 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
                 .keys()
                 .map(|k| (k.clone(), m.shown(k, now)))
                 .collect();
-            (offsets, shown, m.ghosts.clone(), m.structural_running(now))
+            (offsets, shown, m.structural_running(now))
         });
     let strip_bottom = if frame.floating {
         c.layout.resting_strip_peek().bottom()
@@ -3825,7 +3791,8 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
             })
             .collect()
     };
-    let allow_strip_glide = !still
+    let allow_strip_glide = c.state.settings.sliding_tab_highlight
+        && !still
         && local_hidden.is_none()
         && dragging_in.is_none()
         && !structural_running
@@ -4215,17 +4182,6 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
                                 )
                             },
                         )
-                        .when(!ghosts.is_empty(), |this| {
-                            this.child(
-                                div()
-                                    .absolute()
-                                    .left(px(flare))
-                                    .top_0()
-                                    .w_0()
-                                    .h_0()
-                                    .children(ghosts.iter().map(|g| ghost_chip(c, g, now))),
-                            )
-                        })
                         .children(items)
                         .when(!pinned, |this| {
                             this.child(
@@ -4451,7 +4407,7 @@ impl PeekState {
         let Some(at) = self.moved_at else {
             return to;
         };
-        let (length, curve) = crate::window::motion::peek_move(self.out, false);
+        let (length, curve) = crate::window::motion::PEEK_MOVE;
         let t = now.saturating_duration_since(at).as_secs_f32() / length.as_secs_f32();
         self.from + (to - self.from) * curve.apply(t)
     }
@@ -4462,7 +4418,7 @@ impl PeekState {
 
     pub fn sliding(&self, now: std::time::Instant) -> bool {
         self.moved_at.is_some_and(|at| {
-            now.saturating_duration_since(at) < crate::window::motion::peek_move(self.out, false).0
+            now.saturating_duration_since(at) < crate::window::motion::PEEK_MOVE.0
         })
     }
 }

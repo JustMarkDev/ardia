@@ -110,14 +110,14 @@ const jsonLd = [
         {
           r.nightly && (
             <p class="nightly-note">
-              A nightly: one fix, shipped the day it was made.{" "}
+              Nightly builds preview changes before the next stable release.{" "}
               <a
                 class="link"
                 href={NIGHTLY}
                 data-track="download_clicked"
                 data-track-version="nightly"
                 data-track-channel="nightly"
-                data-track-location="release_notes">Get the nightly</a
+                data-track-location="release_notes">Get the latest Mac nightly</a
               >, or wait for the next stable, which rolls it in.
             </p>
           )
@@ -135,7 +135,7 @@ const jsonLd = [
             ) : (
               <span class="turn older first">
                 <span class="label">Older</span>
-                <span class="turn-headline">{r.nightly ? "The first nightly." : "Nothing. This is where it starts."}</span>
+                <span class="turn-headline">{r.nightly ? "The first nightly." : "The first release."}</span>
               </span>
             )
           }
@@ -158,10 +158,10 @@ const jsonLd = [
 
     <section class="end paint edge" data-paint="sundown" aria-labelledby="end-title">
       <div class="wrap end-inner">
-        <h2 class="poster end-title" id="end-title">{isCurrent ? "Latest release." : "It kept going."}</h2>
+        <h2 class="poster end-title" id="end-title">{isCurrent ? "Latest release" : "More from Ardia"}</h2>
         <p class="end-line">
-          Ardia is a free Mac browser with Arc’s sidebar and Dia’s look, built on Chromium.{" "}
-          <a class="link" href={`${base}/benchmarks/`}>See how fast</a>, or <a class="link" href={`${base}/try/`}>click around the demo</a> first.
+          Ardia is a free, open-source Chromium browser.{" "}
+          <a class="link" href={`${base}/benchmarks/`}>Compare performance</a>, or <a class="link" href={`${base}/try/`}>try the sidebar</a> first.
         </p>
         <DownloadButton location="release_notes" class="not-phone sun-btn" />
         <SendToMac location="release_notes" main />

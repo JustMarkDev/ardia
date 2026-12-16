@@ -78,6 +78,7 @@ typedef NS_ENUM(NSInteger, ArdiaPiPEdge) { ArdiaPiPEdgeNone = 0, ArdiaPiPEdgeLef
   BOOL _keepOnTop;
   NSMutableArray *_observers;
   id _spaceObserver;
+  id _contrastObserver;
   NSTimer *_slide;
   BOOL _animating;
   BOOL _sawDrag;
@@ -121,6 +122,7 @@ typedef NS_ENUM(NSInteger, ArdiaPiPEdge) { ArdiaPiPEdgeNone = 0, ArdiaPiPEdgeLef
 - (void)backToTabFromMenu:(id)sender;
 - (void)windowMoved;
 - (void)fitCorners:(BOOL)animated;
+- (void)restyleVideoClip;
 - (void)bendCornersTo:(CGFloat)radius animated:(BOOL)animated;
 - (void)screenChanged;
 - (NSScreen *)homeScreen;

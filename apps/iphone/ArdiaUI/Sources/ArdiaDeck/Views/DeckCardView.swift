@@ -52,6 +52,7 @@ struct DeckCardView: View {
           onCopy: { actions.copy(tab) },
           onPin: { actions.pin(tab) },
           onMove: { space in actions.move(tab, space) },
+          onGroup: { command in actions.group(tab, command) },
           onClose: { actions.close(tab) }
         )
       }
@@ -62,7 +63,7 @@ struct DeckCardView: View {
     .zIndex(placement.zIndex)
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(tab.isPrivate ? DeckCopy.incognitoTab : tab.displayTitle)
-    .accessibilityValue(tab.host)
+    .accessibilityValue(tab.groupName.map { tab.host.isEmpty ? $0 : tab.host + ", " + $0 } ?? tab.host)
     .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     .accessibilityAction { actions.open(tab, placement.frame) }
     .accessibilityAction(named: "Close Tab") { actions.close(tab) }
@@ -96,6 +97,11 @@ struct DeckCardContent: View, Equatable {
       .overlay(alignment: .topLeading) {
         if let device = tab.receivedFrom {
           ReceivedBadge(device: device)
+        }
+      }
+      .overlay(alignment: .bottomLeading) {
+        if let name = tab.groupName {
+          DeckGroupBadge(name: name)
         }
       }
       .background {
@@ -160,7 +166,25 @@ final class DeckCardActions {
   var copy: (DeckTab) -> Void = { _ in }
   var pin: (DeckTab) -> Void = { _ in }
   var move: (DeckTab, DeckSpace) -> Void = { _, _ in }
+  var group: (DeckTab, DeckGroupCommand) -> Void = { _, _ in }
   var beginDrag: (DeckTab) -> Void = { _ in }
+}
+
+struct DeckGroupBadge: View {
+  let name: String
+
+  var body: some View {
+    Label(name, systemImage: "rectangle.stack")
+      .font(.caption2.weight(.semibold))
+      .labelStyle(.titleAndIcon)
+      .lineLimit(1)
+      .padding(.horizontal, Spacing.tight)
+      .padding(.vertical, Spacing.hairline)
+      .foregroundStyle(.primary)
+      .background(.regularMaterial, in: .capsule)
+      .padding(10)
+      .accessibilityHidden(true)
+  }
 }
 
 struct ReceivedBadge: View {

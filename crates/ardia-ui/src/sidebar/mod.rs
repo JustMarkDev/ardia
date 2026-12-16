@@ -811,41 +811,15 @@ fn field_page(c: &Chrome, show_incognito: bool) -> Vec<AnyElement> {
     );
     let mut trailing = Vec::new();
     if shown.page {
-        let bookmarks = c.state.settings.show_bookmarks;
-        let bookmarked = bookmarks && crate::bookmarks_bar::tab_is_bookmarked(c.state, tab);
-        trailing.push(if bookmarks {
-            field_control(
-                c,
-                "field-bookmark",
-                if bookmarked {
-                    Icon::BookmarkFill
-                } else {
-                    Icon::Bookmark
-                },
-                false,
-                crate::content::find_bar::with_shortcut(
-                    if bookmarked {
-                        "Edit Bookmark"
-                    } else {
-                        "Bookmark This Page"
-                    },
-                    crate::keybindings::hint(c.state, "bookmarkPage"),
-                ),
-                Msg::command("bookmarkPage"),
-            )
-        } else {
-            field_control(
-                c,
-                "field-copy",
-                Icon::Link,
-                false,
-                crate::content::find_bar::with_shortcut(
-                    "Copy URL",
-                    crate::keybindings::hint(c.state, "copyUrl"),
-                ),
-                Msg::command("copyUrl"),
-            )
-        });
+        let action = crate::content::toolbar::page_action(c, tab);
+        trailing.push(field_control(
+            c,
+            action.field_id,
+            action.glyph,
+            false,
+            action.tip,
+            Msg::command(action.command),
+        ));
     }
     if shown.site_controls {
         trailing.push(
@@ -1365,7 +1339,8 @@ fn vertical_active_indicator(c: &Chrome, profile: &ProfileId) -> Option<AnyEleme
     } else {
         active_tab.id.clone()
     };
-    let allow_paint = !drag::active(c)
+    let allow_paint = c.state.settings.sliding_tab_highlight
+        && !drag::active(c)
         && !drag_motion::busy(window)
         && !pager::paging(window)
         && list_motion::offset(window, &active_key).is_none()

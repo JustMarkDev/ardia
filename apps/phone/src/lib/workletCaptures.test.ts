@@ -44,21 +44,43 @@ function localImports(file: string, source: string): Map<string, string> {
 
 const requireFromHere = createRequire(import.meta.url);
 const APP = resolve(SRC, "..");
-const compiledFiles = new Map<string, string>();
+const WORKLET_HINT = /["']worklet["']|react-native-reanimated|react-native-gesture-handler|react-native-worklets|\b(?:useAnimated\w*|useDerivedValue|useFrameCallback|useScrollOffset|useWorkletCallback|useEvent|useHandler|runOnUI|scheduleOnUI|createWorkletRuntime|runOnRuntime|withTiming|withSpring|withDecay|withDelay|withRepeat|withSequence|withClamp|Gesture\.)/;
+const sourceFiles = new Map<string, string>();
+type CompiledFile = { code: string; ast: unknown };
+const compiledFiles = new Map<string, CompiledFile>();
 
-function compiled(file: string): string {
+function sourceOf(file: string): string {
+  let text = sourceFiles.get(file);
+  if (text === undefined) {
+    text = readFileSync(file, "utf8");
+    sourceFiles.set(file, text);
+  }
+  return text;
+}
+
+function mightHaveWorklet(file: string): boolean {
+  return WORKLET_HINT.test(sourceOf(file));
+}
+
+function compiledEntry(file: string): CompiledFile {
   const known = compiledFiles.get(file);
   if (known !== undefined) return known;
-  const babel = requireFromHere("@babel/core") as { transformFileSync: (file: string, options: object) => { code: string } | null };
-  const code =
-    babel.transformFileSync(file, {
-      cwd: APP,
-      filename: file,
-      envName: "production",
-      caller: { name: "metro", bundler: "metro", platform: "android", isDev: false, isServer: false, engine: "hermes", supportsStaticESM: false },
-    })?.code ?? "";
-  compiledFiles.set(file, code);
-  return code;
+  const babel = requireFromHere("@babel/core") as { transformFileSync: (file: string, options: object) => { code?: string | null; ast?: unknown } | null };
+  const result = babel.transformFileSync(file, {
+    cwd: APP,
+    filename: file,
+    envName: "production",
+    ast: true,
+    code: true,
+    caller: { name: "metro", bundler: "metro", platform: "android", isDev: false, isServer: false, engine: "hermes", supportsStaticESM: false },
+  });
+  const entry = { code: result?.code ?? "", ast: result?.ast ?? null };
+  compiledFiles.set(file, entry);
+  return entry;
+}
+
+function compiled(file: string): string {
+  return compiledEntry(file).code;
 }
 
 type CompiledWorklet = { name: string; params: string; captures: string[]; code: string };
@@ -84,7 +106,7 @@ function exportIsWorklet(file: string, name: string, seen = new Set<string>()): 
   seen.add(`${file}#${name}`);
   const own = definesWorklet(compiled(file), name);
   if (own !== null) return own;
-  const source = readFileSync(file, "utf8");
+  const source = sourceOf(file);
   const reexport = new RegExp(`export \\{[^}]*\\b${name}\\b[^}]*\\} from "(\\.[^"]+)"`).exec(source);
   const target = reexport ? [`${resolve(dirname(file), reexport[1]!)}.ts`, `${resolve(dirname(file), reexport[1]!)}.tsx`].find(existsSync) : null;
   if (target) return exportIsWorklet(target, name, seen);
@@ -93,8 +115,10 @@ function exportIsWorklet(file: string, name: string, seen = new Set<string>()): 
 }
 
 export function workletProblems(file: string): string[] {
+  if (!mightHaveWorklet(file)) return [];
   const code = compiled(file);
-  const imports = localImports(file, readFileSync(file, "utf8"));
+  if (!code.includes("_init_data=")) return [];
+  const imports = localImports(file, sourceOf(file));
   const where = file.slice(SRC.length + 1);
   const problems: string[] = [];
   for (const worklet of compiledWorklets(code)) {
@@ -115,8 +139,11 @@ type BabelPath = { node: any; key: unknown; scope: any; parentPath: BabelPath | 
 const topLevel = (path: BabelPath) => path.findParent((parent) => parent.parentPath?.isProgram() === true) ?? path;
 
 export function capturedBeforeDefined(file: string): string[] {
+  if (!mightHaveWorklet(file)) return [];
+  const entry = compiledEntry(file);
+  if (!entry.code.includes("Factory(")) return [];
   const babel = requireFromHere("@babel/core") as { parseSync: (code: string, options: object) => unknown; traverse: (ast: unknown, visitor: object) => void };
-  const ast = babel.parseSync(compiled(file), { babelrc: false, configFile: false, sourceType: "script" });
+  const ast = entry.ast ?? babel.parseSync(entry.code, { babelrc: false, configFile: false, sourceType: "script" });
   const where = file.slice(SRC.length + 1);
   const problems: string[] = [];
   babel.traverse(ast, {
@@ -146,7 +173,7 @@ test("every worklet, as compiled, calls only worklets in its own file and across
 });
 
 test("the check reads the worklets as this Worklets plugin compiles them: every one has a name, and their captures are found", () => {
-  const worklets = files(SRC).flatMap((file) => compiledWorklets(compiled(file)));
+  const worklets = files(SRC).filter(mightHaveWorklet).flatMap((file) => compiledWorklets(compiled(file)));
   assert.ok(worklets.length > 100, `${worklets.length} worklets`);
   assert.deepEqual(worklets.filter((worklet) => worklet.name === "?").map((worklet) => worklet.code.slice(0, 80)), []);
   assert.ok(worklets.filter((worklet) => worklet.captures.length > 0).length > worklets.length / 2);
@@ -156,7 +183,7 @@ test("a worklet that runs during render reads only shared values already declare
   const RENDER_TIME = ["useAnimatedStyle(", "useDerivedValue(", "useAnimatedProps("];
   const problems: string[] = [];
   for (const file of files(SRC)) {
-    const source = readFileSync(file, "utf8");
+    const source = sourceOf(file);
     for (const opener of RENDER_TIME) {
       let at = source.indexOf(opener);
       while (at >= 0) {

@@ -38,6 +38,7 @@ public final class LiveDeckSource: DeckSource {
   struct SnapshotKey: Equatable {
     var revision: UInt64
     var spacesRevision: UInt64
+    var groupsRevision: UInt64
     var currentSpaceId: String?
     var syncOn: Bool
     var devices: [String]
@@ -63,7 +64,14 @@ public final class LiveDeckSource: DeckSource {
 
   public var snapshot: DeckSnapshot {
     guard let client = runtime.client else { return DeckSnapshot(syncOn: syncOn, devices: devices) }
-    let key = SnapshotKey(revision: client.tabs.revision(), spacesRevision: client.tabs.spacesRevision(), currentSpaceId: currentSpaceId, syncOn: syncOn, devices: devices)
+    let key = SnapshotKey(
+      revision: client.tabs.revision(),
+      spacesRevision: client.tabs.spacesRevision(),
+      groupsRevision: client.core.tabGroups().revision(),
+      currentSpaceId: currentSpaceId,
+      syncOn: syncOn,
+      devices: devices
+    )
     if let cached, cached.key == key { return cached.snapshot }
     let snapshot = makeSnapshot(client)
     cached = (key, snapshot)
@@ -93,8 +101,13 @@ public final class LiveDeckSource: DeckSource {
       canReopen: deck.canReopen,
       syncOn: syncOn,
       devices: devices,
-      canUnpin: false
+      canUnpin: false,
+      groups: client.core.tabGroups().list().map(Self.group)
     )
+  }
+
+  nonisolated static func group(_ group: TabGroup) -> TabGroupEntry {
+    TabGroupEntry(id: group.id, name: group.name, isCollapsed: group.collapsed, isPrivate: group.isPrivate, tabIDs: group.tabIds)
   }
 
   public func currentID(for id: String) -> String { id }
@@ -129,7 +142,9 @@ public final class LiveDeckSource: DeckSource {
     case .reopenLastClosed:
       return finish(run(.reopenLastClosed))
     case .moveToSpace(let id, let spaceId):
-      return finish(run(.moveToSpace(id: id, spaceId: spaceId)))
+      let moved = run(.moveToSpace(id: id, spaceId: spaceId))
+      if moved { _ = changeGroups { try $0.removeTabs(tabIds: [id]) } }
+      return finish(moved)
     case .move(let id, let before):
       return finish(run(.move(id: id, before: before)))
     case .selectSpace(let id):
@@ -140,7 +155,28 @@ public final class LiveDeckSource: DeckSource {
     case .setPinned(let id, let pinned):
       guard pinned, syncOn, let tab = model.tabs.tabs.first(where: { $0.id == id }), !tab.isPrivate else { return false }
       return pin(tab)
+    case .createGroup(let name, let tabIDs):
+      let now = wallClockMs()
+      return changeGroups { _ = try $0.create(name: name, tabIds: tabIDs, nowMs: now); return true }
+    case .renameGroup(let id, let name):
+      return changeGroups { try $0.rename(id: id, name: name) }
+    case .setGroupCollapsed(let id, let collapsed):
+      return changeGroups { try $0.setCollapsed(id: id, collapsed: collapsed) }
+    case .addToGroup(let id, let tabIDs):
+      return changeGroups { try $0.addTabs(id: id, tabIds: tabIDs) }
+    case .removeFromGroups(let tabIDs):
+      return changeGroups { try $0.removeTabs(tabIds: tabIDs) }
+    case .ungroup(let id):
+      return changeGroups { try $0.ungroup(id: id) }
+    case .tidy(let tabIDs):
+      let now = wallClockMs()
+      return changeGroups { try !$0.tidy(tabIds: tabIDs, nowMs: now).groupIds.isEmpty }
     }
+  }
+
+  private func changeGroups(_ change: (TabGroups) throws -> Bool) -> Bool {
+    guard let groups = runtime.client?.core.tabGroups() else { return false }
+    return (try? change(groups)) ?? false
   }
 
   private func pin(_ tab: CoreTab) -> Bool {

@@ -3274,11 +3274,12 @@ impl PlatformWindow for MacWindow {
         }
         key_appearance::set_keeps(window, keeps);
         let looks_key = backdrop_looks_key_window(window);
+        let fullscreen = this.uses_fullscreen_backdrop();
         if let Some(backdrop) = &this.backdrop {
             backdrop.set_keeps_key(keeps);
             backdrop.set_key(looks_key);
         }
-        sync_effect_backings(&mut this, looks_key);
+        sync_effect_backings(&mut this, looks_key, fullscreen);
     }
 
     fn set_traffic_light_origin(&self, origin: Point<Pixels>) {
@@ -3922,11 +3923,12 @@ fn backdrop_looks_key_window(window: &NSWindow) -> bool {
     window.isKeyWindow() || key_appearance::forces(window)
 }
 
-fn sync_effect_backings(state: &mut MacWindowState, looks_key: bool) {
+fn sync_effect_backings(state: &mut MacWindowState, looks_key: bool, fullscreen: bool) {
     visual_effect::EffectHost::sync_or_defer_backings(
         state.visual_effects.as_ref(),
         &mut state.effect_backings_stale,
         looks_key,
+        fullscreen,
     );
 }
 
@@ -3936,12 +3938,14 @@ fn restore_visual_effects(
 ) {
     let mut lock = window_state.lock();
     let looks_key = backdrop_looks_key_window(lock.native_window());
+    let fullscreen = lock.uses_fullscreen_backdrop();
     let state = &mut *lock;
     state.visual_effects = effects;
     visual_effect::EffectHost::flush_deferred_backings(
         state.visual_effects.as_ref(),
         &mut state.effect_backings_stale,
         looks_key,
+        fullscreen,
     );
 }
 
@@ -4098,10 +4102,13 @@ fn update_backdrop(window_state: &Rc<Mutex<MacWindowState>>) {
 
 fn sync_fullscreen_backdrop(window_state: &Rc<Mutex<MacWindowState>>) {
     let needs_update = {
-        let lock = window_state.lock();
+        let mut lock = window_state.lock();
+        let looks_key = backdrop_looks_key_window(lock.native_window());
+        let fullscreen = lock.uses_fullscreen_backdrop();
+        sync_effect_backings(&mut lock, looks_key, fullscreen);
         lock.backdrop
             .as_ref()
-            .is_some_and(|backdrop| backdrop.is_fullscreen() != lock.uses_fullscreen_backdrop())
+            .is_some_and(|backdrop| backdrop.is_fullscreen() != fullscreen)
     };
     if needs_update {
         update_backdrop(window_state);
@@ -5307,10 +5314,11 @@ extern "C" fn window_did_change_key_status(this: &AnyObject, selector: Sel, _: *
 
     let executor = lock.foreground_executor.clone();
     let looks_key = backdrop_looks_key_window(lock.native_window());
+    let fullscreen = lock.uses_fullscreen_backdrop();
     if let Some(backdrop) = &lock.backdrop {
         backdrop.set_key(looks_key);
     }
-    sync_effect_backings(&mut lock, looks_key);
+    sync_effect_backings(&mut lock, looks_key, fullscreen);
     drop(lock);
     crate::fast::composition::window_activation_changed(&window_state, is_active);
 
@@ -6199,10 +6207,11 @@ extern "C" fn view_did_change_effective_appearance(this: &AnyObject, _: Sel) {
                         return;
                     }
                     let looks_key = backdrop_looks_key_window(lock.native_window());
+                    let fullscreen = lock.uses_fullscreen_backdrop();
                     if let Some(backdrop) = &lock.backdrop {
                         backdrop.sync_backing(looks_key);
                     }
-                    sync_effect_backings(&mut lock, looks_key);
+                    sync_effect_backings(&mut lock, looks_key, fullscreen);
                     lock.move_traffic_light();
                 });
             })

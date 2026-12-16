@@ -154,9 +154,9 @@ class WindowsProfilePathNormalization(unittest.TestCase):
             function(api, 'std::optional<std::string> CanonicalProfileNameFromPath('),
             function(api, 'std::optional<std::string> ResolveEngineCallProfile('),
         ])
-        engine_call = function(api, 'void EngineCall(')
+        engine_call = function(api, 'void ARDIA_CALL EngineCall(')
         self.assertIn('ResolveEngineCallProfile(', engine_call)
-        self.assertIn('Error("unknown profile")', engine_call)
+        self.assertIn('app_reply->SendDict(Error("unknown profile"))', engine_call)
 
         with tempfile.TemporaryDirectory(prefix='ardia-windows-profile-path-') as directory:
             cpp = Path(directory) / 'fixture.cc'

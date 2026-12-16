@@ -32,6 +32,7 @@ mod core;
 mod delivery;
 mod error;
 mod events;
+mod groups;
 mod library;
 mod logging;
 mod omnibox;
@@ -70,6 +71,7 @@ pub use crate::core::{
 };
 pub use crate::error::{CoreError, CoreResult, InvalidReason, StorageCode, SyncCode};
 pub use crate::events::{CoreEvent, EventStream};
+pub use crate::groups::TabGroups;
 pub use crate::library::{BookmarkAdded, SettingEntry, Settings, Space};
 pub use crate::logging::{CoreLogger, LogLevel, clear_logger, set_logger};
 pub use crate::omnibox::{

@@ -1,8 +1,9 @@
+use ardia_state::model::TabPin;
 use ardia_state::windows::{CommandBarPlacementState, CommandBarState, NewTabTarget, WindowKind};
 use ardia_state::{Action, TabId, WindowId};
 use gpui::TestAppContext;
 
-use super::support::Browser;
+use super::support::{Browser, active_profile};
 use crate::mock::HostCall;
 
 fn other_window_with(browser: &Browser, cx: &mut TestAppContext, url: &str) -> (WindowId, TabId) {
@@ -60,7 +61,6 @@ fn switch_to_tab_in_another_window_brings_that_window_forward(cx: &mut TestAppCo
     let (other, x) = other_window_with(&browser, cx, "https://x.example/");
     let blank = bar_into_blank(&browser, cx);
     browser.typed(cx, "x.example");
-    browser.keys(cx, "down");
     browser.keys(cx, "enter");
     let state = browser.state();
     assert_eq!(
@@ -93,11 +93,59 @@ fn switch_to_tab_in_the_same_window_raises_nothing(cx: &mut TestAppContext) {
     let here = browser.new_tab(cx, "https://here.example/");
     bar_into_blank(&browser, cx);
     browser.typed(cx, "here.example");
-    browser.keys(cx, "down");
     browser.keys(cx, "enter");
     assert_eq!(browser.active(), here);
     assert_eq!(browser.state().focus_order.first(), Some(&browser.window));
     assert!(raised(&browser).is_empty());
+}
+
+#[gpui::test]
+fn return_switches_to_a_renamed_pinned_tab_instead_of_completing_its_site(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let profile = active_profile(&browser);
+    for _ in 0..5 {
+        browser.act(
+            cx,
+            Action::RecordVisit {
+                profile: profile.clone(),
+                url: "https://mail.example.com/".into(),
+                title: "Example Mail".into(),
+                favicon: None,
+            },
+        );
+    }
+    let pinned = browser.new_tab(cx, "https://mail.example.com/u/0/#inbox");
+    browser.act(
+        cx,
+        Action::RenameTab {
+            tab: pinned.clone(),
+            title: Some("Work mail".into()),
+        },
+    );
+    browser.act(
+        cx,
+        Action::SetPin {
+            tab: pinned.clone(),
+            pin: Some(TabPin::Row),
+        },
+    );
+    for typed in ["mail", "work"] {
+        let blank = bar_into_blank(&browser, cx);
+        let tabs = browser.tab_count();
+        browser.typed(cx, typed);
+        browser.keys(cx, "enter");
+        assert_eq!(browser.active(), pinned, "{typed}");
+        assert_eq!(browser.tab_count(), tabs, "{typed}");
+        let blank_url = browser
+            .state()
+            .tab(blank.as_str())
+            .map(|tab| tab.url.clone())
+            .unwrap_or_default();
+        assert!(
+            !blank_url.contains("mail.example.com"),
+            "{typed}: {blank_url}"
+        );
+    }
 }
 
 #[gpui::test]

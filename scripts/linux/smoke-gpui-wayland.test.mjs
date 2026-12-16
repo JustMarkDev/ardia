@@ -4,7 +4,7 @@ import { join } from "node:path";
 import vm from "node:vm";
 import { inflateSync } from "node:zlib";
 import { FIELD_BOX, FULL_SCREEN_KEYS, GRAIN_MIN_TEXTURE, NEW_TAB_KEYS, PAGE_COLOR, FIELD_COLOR, SMOKE_PAGE, TYPED_TEXT, VIRTUAL_POINTER_MANAGER, captureBacktrace, checkWaylandMappings, displayLaunch, encodePng, findPage, grainLook, pageBackAt, holdVirtualPointer, menuBoxOverPage, pageShare, ESCAPE_KEYS, latestViewport, fillsOutput, libwaylandPaths, parseArgs, sameViewport, parsePpm, runSmoke, sidebarGrainBox, startSway, swayConfig, swayEnv, texture } from "./smoke-gpui.mjs";
-import { test } from "node:test";
+import { describe, test } from "node:test";
 import { makeTempDir, alive, OUTPUT, PAGE_RECT, FIELD_RECT, script, fakeSway, fakeSwaymsg, fakeWtype, fakeGrim, waylandApp, waylandOptions, withEnv, failingWaylandSmoke } from "./smoke-gpui-fixtures.mjs";
 
 test("parseArgs takes --wayland", () => {
@@ -454,6 +454,7 @@ test("the Wayland smoke runs Ardia on sway with no X display, sees its page draw
   assert.ok(existsSync(join(out, "sway.log")));
 });
 
+describe("isolated wayland smoke scenarios", { concurrency: 2 }, () => {
 test("a page the compositor resizes after it reported ready is checked at its new size, not the frozen first one", async (t) => {
   const dir = makeTempDir(t);
   const out = join(dir, "out");
@@ -467,7 +468,7 @@ test("a page the compositor resizes after it reported ready is checked at its ne
 });
 
 test("a page that never draws fails the Wayland smoke and keeps the blank frame", async (t) => {
-  const { out } = await failingWaylandSmoke(t, (dir) => ({ grim: fakeGrim(dir, { blank: true }), frameTimeoutMs: 300 }), /grim: the 1280x1024 output shows none of the page's colour, so the page frame is blank/);
+  const { out } = await failingWaylandSmoke(t, (dir) => ({ grim: fakeGrim(dir, { blank: true }), frameTimeoutMs: 250 }), /grim: the 1280x1024 output shows none of the page's colour, so the page frame is blank/);
   assert.ok(existsSync(join(out, "wayland-page.png")));
 });
 
@@ -526,7 +527,7 @@ test("a page that reports its windowed viewport before the compositor shows it t
   const out = join(dir, "out");
   const procRoot = join(dir, "proc");
   writeFileSync(join(waylandApp(dir, procRoot), "libwayland-client.so.0"), "so");
-  const res = await runSmoke(waylandOptions(dir, out, procRoot, { wtype: fakeWtype(dir, { screenLagMs: 600 }) }));
+  const res = await runSmoke(waylandOptions(dir, out, procRoot, { wtype: fakeWtype(dir, { screenLagMs: 250 }) }));
   assert.equal(res.ok, true, res.results.join("\n"));
   const calls = readFileSync(join(dir, "swaymsg.log"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
   const menuAt = calls.find((call) => call.args.includes("set") && Number(call.args.at(-2)) === PAGE_RECT.x - 24);
@@ -574,6 +575,7 @@ test("the grain stage measures a box inside the sidebar and tells grain from a f
 });
 
 test("an app that hears no input while no web page is open fails the Wayland smoke before any page opens", async (t) => {
-  const { dir } = await failingWaylandSmoke(t, (dir) => ({ wtype: fakeWtype(dir, { deafChrome: true }) }), /chrome input: wtype typed Ctrl\+T into Ardia while no web page was open, but it still has 0 tab\(s\)/);
+  const { dir } = await failingWaylandSmoke(t, (dir) => ({ wtype: fakeWtype(dir, { deafChrome: true }), stageTimeoutMs: 250 }), /chrome input: wtype typed Ctrl\+T into Ardia while no web page was open, but it still has 0 tab\(s\)/);
   assert.equal(existsSync(join(dir, "page-origin")), false);
+});
 });

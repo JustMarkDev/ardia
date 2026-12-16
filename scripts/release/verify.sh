@@ -73,6 +73,11 @@ fi
 for helper in "$fwv"/Helpers/*"Renderer).app" "$fwv"/Helpers/*"GPU).app"; do
   [[ "$(entitlements "$helper")" == *cs.allow-jit* ]] || die "$(basename "$helper") lost allow-jit"
 done
+for helper in "$fwv"/Helpers/*"Alerts).app"; do
+  for key in CFBundleName CFBundleDisplayName; do
+    [[ "$(plutil -extract "$key" raw "$helper/Contents/Info.plist")" == Ardia ]] || die "$(basename "$helper") has $key $(plutil -extract "$key" raw "$helper/Contents/Info.plist" 2>&1), not Ardia: the notification prompt names it"
+  done
+done
 while IFS= read -r -d '' code; do
   details="$(codesign -dvv "$code" 2>&1)"
   [[ "$details" == *"TeamIdentifier=U5L5T3NGVV"* && "$details" == *"Authority=Developer ID Application"* \

@@ -9,11 +9,15 @@
 #include "base/memory/raw_ptr.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
+#include "build/build_config.h"
 #include "chrome/browser/ui/views/overlay/video_overlay_window_views.h"
 
 extern bool g_ardia_pip_close_pauses_video;
 
 class ArdiaProgressBar;
+#if BUILDFLAG(IS_MAC)
+class ArdiaPipGlass;
+#endif
 
 namespace content {
 class VideoPictureInPictureWindowController;
@@ -37,6 +41,7 @@ class ArdiaVideoOverlayWindow : public VideoOverlayWindowViews {
   void OnGestureEvent(ui::GestureEvent* event) override;
   void OnScrollEvent(ui::ScrollEvent* event) override;
   void SetMediaPosition(const media_session::MediaPosition& position) override;
+  void SetPlaybackState(PlaybackState playback_state) override;
   void OnNativeWidgetMove() override;
   void OnNativeWidgetDestroyed() override;
   void OnNativeWidgetSizeChanged(const gfx::Size& new_size) override;
@@ -54,6 +59,7 @@ class ArdiaVideoOverlayWindow : public VideoOverlayWindowViews {
   void MaybeSaveBounds();
   void SavePendingBounds();
   void FinishHide();
+  void PushGlassState();
 
   raw_ptr<ArdiaProgressBar> ac_progress_bar_ = nullptr;
   base::TimeDelta ac_hide_fade_;
@@ -61,6 +67,11 @@ class ArdiaVideoOverlayWindow : public VideoOverlayWindowViews {
   std::optional<gfx::Rect> ac_pending_bounds_;
   std::optional<gfx::Rect> ac_opening_work_area_;
   base::OneShotTimer ac_save_bounds_timer_;
+#if BUILDFLAG(IS_MAC)
+  std::unique_ptr<ArdiaPipGlass> ac_glass_;
+  bool ac_controls_shown_ = false;
+  bool ac_controls_animate_ = false;
+#endif
 };
 
 std::unique_ptr<VideoOverlayWindowViews> NewArdiaVideoOverlayWindow(

@@ -123,6 +123,29 @@ class InstallTestScriptTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertEqual(sorted(seen), sorted(expected), result.stdout + result.stderr)
 
+    @unittest.skipUnless(shutil.which('flatpak'), 'needs flatpak')
+    def test_release_bundles_the_exported_flatpak_and_writes_its_checksum(self):
+        workflow = (HERE.parents[1] / '.github/workflows/linux.yml').read_text()
+        start = workflow.index('flatpak_pkg=')
+        bundle = workflow[start:workflow.index('timed smoke-tar', start)]
+        arch = subprocess.check_output(['flatpak', '--default-arch'], text=True).strip()
+        cpu = {'x86_64': 'x64', 'aarch64': 'arm64'}[arch]
+        with tempfile.TemporaryDirectory() as scratch:
+            root = pathlib.Path(scratch)
+            build = root / 'build'
+            (build / 'files').mkdir(parents=True)
+            (build / 'export').mkdir()
+            (build / 'metadata').write_text(f'[Application]\nname=dev.ardia.Ardia\nruntime=org.freedesktop.Platform/{arch}/25.08\n')
+            repo = root / 'repo'
+            subprocess.run(['flatpak', 'build-export', repo, build, 'stable'], check=True, stdout=subprocess.DEVNULL)
+            env = dict(os.environ, CPU=cpu, VERSION='0.3.0', flatpak_repo=str(repo), out=scratch, logs=scratch)
+            result = subprocess.run(['bash', '-euo', 'pipefail', '-c', bundle + 'wait "$bundle_pid"'],
+                                    cwd=HERE.parents[1], env=env, timeout=30)
+            self.assertEqual(result.returncode, 0, (root / 'flatpak-bundle.log').read_text())
+            package = root / f'Ardia-0.3.0-linux-{cpu}.flatpak'
+            self.assertGreater(package.stat().st_size, 0)
+            subprocess.run(['sha256sum', '--check', package.name + '.sha256'], cwd=root, check=True)
+
     def test_the_flatpak_test_installs_a_bundle_or_an_exported_repo(self):
         for package, repo, guest, absent in (('ardia.flatpak', False, '/pkg/ardia.flatpak', '/pkg/ardia-repo'),
                                              ('flatpak-repo', True, '/pkg/ardia-repo', '/pkg/ardia.flatpak')):

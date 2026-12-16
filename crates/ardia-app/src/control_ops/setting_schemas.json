@@ -1174,6 +1174,16 @@
   "synced": false
  },
  {
+  "key": "copyUrlHintsShown",
+  "schema": {
+   "type": "integer",
+   "minimum": 0
+  },
+  "default": 0,
+  "writable": true,
+  "synced": false
+ },
+ {
   "key": "appearance",
   "schema": {
    "type": "string",
@@ -1257,6 +1267,21 @@
   "synced": true
  },
  {
+  "key": "addressBarAction",
+  "schema": {
+   "type": "string",
+   "enum": [
+    "copyLink",
+    "bookmark",
+    "share",
+    "findOnPage"
+   ]
+  },
+  "default": "copyLink",
+  "writable": true,
+  "synced": true
+ },
+ {
   "key": "pageFrame",
   "schema": {
    "type": "integer",
@@ -1323,6 +1348,24 @@
  },
  {
   "key": "pageFrameZeroWhenTabsHidden",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": false,
+  "writable": true,
+  "synced": true
+ },
+ {
+  "key": "dragWindowFromAnySite",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": false,
+  "writable": true,
+  "synced": true
+ },
+ {
+  "key": "slidingTabHighlight",
   "schema": {
    "type": "boolean"
   },

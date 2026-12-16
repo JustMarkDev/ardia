@@ -14,6 +14,8 @@ or base directory instead.
 Each `chromium` line must apply with `git apply` and its exact context: a hunk that would need fuzz fails, naming the
 patch, its series line, the file and the hunk. Each `layer` line runs its apply.sh on the scratch copy. A file a patch
 changes that the archive lacks means the archive predates that patch: re-run series-base-pack.py on the builder.
+When a step fails, each hunk is checked alone against the file before the step, at its header's old-file line, so the
+lines its earlier hunks add or remove never show as an offset; a hunk that lands elsewhere is listed as an offset.
 
 A hunk that lands at an offset from the line its header gives fails when it does so on every platform checked that
 applies the patch (a patch for both platforms can sit exactly on only one when platform-only steps shift its file).
@@ -81,14 +83,23 @@ def parse_offsets(output):
 split_hunks = series_base.split_hunks
 
 
+def alone(hunk):
+    head = re.match(r"^@@ -(\d+)(,\d+)? \+(\d+)(?:,\d+)? @@", hunk[0])
+    if not head:
+        return hunk
+    start = int(head.group(1)) + (1 if head.group(2) == ",0" else 0)
+    return [hunk[0][:head.start(3)] + str(start) + hunk[0][head.end(3):]] + hunk[1:]
+
+
 def failing_hunks(patch, tree):
     text = pathlib.Path(patch).read_text(encoding="utf-8", errors="surrogateescape")
-    out = []
+    out, offsets = [], []
     with tempfile.TemporaryDirectory(prefix="ac-hunk-") as scratch:
         for entry in split_hunks(text):
             for number, hunk in enumerate(entry["hunks"], 1):
                 single = os.path.join(scratch, "hunk.patch")
-                pathlib.Path(single).write_text("".join(entry["header"] + hunk), encoding="utf-8", errors="surrogateescape")
+                pathlib.Path(single).write_text("".join(entry["header"] + alone(hunk)), encoding="utf-8",
+                                                errors="surrogateescape")
                 result = run_git_apply(["--check", "--verbose"], single, tree)
                 start = re.match(r"^@@ -(\d+)", hunk[0])
                 where = f"{entry['path']} hunk #{number} (at line {start.group(1) if start else '?'})"
@@ -99,8 +110,8 @@ def failing_hunks(patch, tree):
                     out.append(f"{where}: doesn't apply without fuzz")
                 else:
                     for _, _, line, offset in parse_offsets(result.stderr + result.stdout):
-                        out.append(f"{where}: applies only at line {line}, offset {offset:+d}")
-    return out
+                        offsets.append((entry["path"], number, line, offset))
+    return out, offsets
 
 
 def apply_strict(patch, tree):
@@ -113,14 +124,14 @@ def apply_strict(patch, tree):
         for warning in re.findall(r"^warning: (.+)$", output, re.M):
             problems.append(f"git apply warned: {warning}")
         return problems, parse_offsets(output)
-    detail = failing_hunks(patch, tree)
+    detail, offsets = failing_hunks(patch, tree)
     problems.extend(detail or ["git apply: " + line for line in output.strip().splitlines() if line.startswith("error:")])
     lenient = run_git_apply(["--reject"], patch, tree)
     for rej in pathlib.Path(tree).rglob("*.rej"):
         rej.unlink()
     if lenient.returncode and not detail:
         problems.append("the step's other hunks could not be applied either; later steps may fail because of it")
-    return problems, []
+    return problems, offsets
 
 
 def refresh_offsets(patch, offsets):

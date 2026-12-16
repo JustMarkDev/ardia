@@ -1,4 +1,4 @@
-use super::rows::When;
+use super::rows::{Options, When};
 
 pub const APP_ICON_PLACES: &str = if cfg!(target_os = "macos") {
     "Shown in the Dock and the app switcher."
@@ -21,4 +21,19 @@ pub(super) const MIDDLE_CLICK_AUTOSCROLL: When = if cfg!(target_os = "macos") {
     When::Always
 } else {
     When::Unavailable
+};
+
+pub(super) const ADDRESS_BAR_ACTION: Options = if cfg!(target_os = "macos") {
+    &[
+        ("copyLink", "Copy Link"),
+        ("bookmark", "Bookmark"),
+        ("share", "Share"),
+        ("findOnPage", "Find on Page"),
+    ]
+} else {
+    &[
+        ("copyLink", "Copy Link"),
+        ("bookmark", "Bookmark"),
+        ("findOnPage", "Find on Page"),
+    ]
 };

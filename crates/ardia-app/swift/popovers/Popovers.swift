@@ -5,6 +5,7 @@ public typealias ArdiaPopoverEvent = @convention(c) (UnsafeMutableRawPointer?, U
 private struct Header: Decodable {
   let kind: String
   let dark: Bool
+  let glass: Bool
   let anchor: [Double]
   let edge: String
 }
@@ -39,7 +40,7 @@ final class PopoverHost: NSObject {
       let header = try? JSONDecoder().decode(Header.self, from: data),
       let anchorWindow = NSApp.keyWindow ?? NSApp.mainWindow,
       let view = anchorWindow.contentView,
-      let controller = makeController(kind: header.kind, data: data),
+      let controller = makeController(header, data: data),
       header.anchor.count == 4
     else {
       Self.send("closed", context: context, event: event)
@@ -73,8 +74,9 @@ final class PopoverHost: NSObject {
     {
       return
     }
-    if let controller = makeController(kind: kind, data: data) {
+    if let controller = makeController(header, data: data) {
       popover.contentViewController = controller
+      popover.contentSize = controller.preferredContentSize
     }
   }
 
@@ -97,16 +99,18 @@ final class PopoverHost: NSObject {
     if context != nil { Self.send("closed", context: context, event: event) }
   }
 
-  private func makeController(kind: String, data: Data) -> NSViewController? {
+  private func makeController(_ header: Header, data: Data) -> NSViewController? {
     let press: (String) -> Void = { [weak self] id in self?.emit("press:\(id)") }
     let secondary: (String) -> Void = { [weak self] id in self?.emit("menu:\(id)") }
-    switch kind {
+    switch header.kind {
     case "site":
       guard let envelope = try? JSONDecoder().decode(Envelope<SiteBody>.self, from: data) else {
         return nil
       }
       downloads = nil
-      return SitePanel(body: envelope.body, press: press, secondary: secondary).makeController()
+      return SitePanel(
+        body: envelope.body, glass: header.glass, press: press, secondary: secondary
+      ).makeController()
     case "downloads":
       guard let envelope = try? JSONDecoder().decode(Envelope<DownloadsBody>.self, from: data) else {
         return nil
@@ -188,6 +192,21 @@ public func ardiaPopoverShow(
 public func ardiaPopoverUpdate(_ json: UnsafePointer<CChar>?) {
   let text = json.map { String(cString: $0) } ?? ""
   onMain { PopoverHost.shared.update(json: text) }
+}
+
+@_cdecl("ardia_popover_downloads_size")
+public func ardiaPopoverDownloadsSize(
+  _ json: UnsafePointer<CChar>?, _ width: UnsafeMutablePointer<Double>?,
+  _ height: UnsafeMutablePointer<Double>?
+) {
+  let text = json.map { String(cString: $0) } ?? ""
+  guard let data = text.data(using: .utf8),
+    let envelope = try? JSONDecoder().decode(Envelope<DownloadsBody>.self, from: data)
+  else { return }
+  let size = DownloadsPanel(body: envelope.body, press: { _ in }, secondary: { _ in })
+    .makeController().preferredContentSize
+  width?.pointee = Double(size.width)
+  height?.pointee = Double(size.height)
 }
 
 @_cdecl("ardia_popover_close")

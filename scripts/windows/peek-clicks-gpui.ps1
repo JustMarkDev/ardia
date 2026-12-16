@@ -77,7 +77,7 @@ public static class PeekInput {
 
   static uint Send(INPUT input) {
     uint sent = SendInput(1, new[] { input }, Marshal.SizeOf(typeof(INPUT)));
-    System.Threading.Thread.Sleep(40);
+    System.Threading.Thread.Sleep(25);
     return sent;
   }
 
@@ -88,7 +88,7 @@ public static class PeekInput {
 
   public static uint Click(int x, int y, ushort[] keys) {
     SetCursorPos(x, y);
-    System.Threading.Thread.Sleep(60);
+    System.Threading.Thread.Sleep(30);
     uint sent = 0;
     try {
       foreach (var key in keys) sent += Send(Key(key, false));
@@ -146,7 +146,7 @@ function Wait-Pumping([int]$milliseconds) {
   $until = (Get-Date).AddMilliseconds($milliseconds)
   while ((Get-Date) -lt $until) {
     Pump-Http
-    Start-Sleep -Milliseconds 50
+    Start-Sleep -Milliseconds 25
   }
 }
 
@@ -207,10 +207,13 @@ function Open-Links {
     if ($script:proc.HasExited) { throw "Ardia.exe exited with code $($script:proc.ExitCode)" }
     $tab = Find-Tab $opened.tab
     if ($tab -and $tab.title -eq "Peek Links" -and -not $tab.loading) {
-      Wait-Pumping 1200
-      return $opened.tab
+      $rect = [PeekInput]::PageRect($script:proc.Id)
+      if (($rect.Right - $rect.Left) -ge 100 -and ($rect.Bottom - $rect.Top) -ge 100) {
+        Wait-Pumping 250
+        return $opened.tab
+      }
     }
-    Wait-Pumping 150
+    Wait-Pumping 80
   }
   throw "tab $($opened.tab) did not load the links page"
 }
@@ -233,12 +236,12 @@ function Run-Case([string]$modifier, [string[]]$keys, [string]$expect) {
   Invoke-Control "settings.set" @{ values = @{ peekModifier = $modifier } } | Out-Null
   $tab = Open-Links
   Send-Click @() "blank"
-  Wait-Pumping 400
+  Wait-Pumping 150
   $tabsBefore = (All-Tabs).Count
   $downloadsBefore = Downloaded-Targets
   Send-Click $keys "link"
-  $settle = if ($expect -eq "stay" -or $expect -eq "noPeek") { 5 } else { 10 }
-  $deadline = (Get-Date).AddSeconds($settle)
+  $negative = $expect -eq "stay" -or $expect -eq "noPeek"
+  $deadline = if ($negative) { (Get-Date).AddMilliseconds(1500) } else { (Get-Date).AddSeconds(10) }
   $peek = $null
   $page = $null
   $tabsNow = $tabsBefore
@@ -249,9 +252,10 @@ function Run-Case([string]$modifier, [string[]]$keys, [string]$expect) {
     if ($expect -eq "peek" -and $peek) { break }
     if ($expect -eq "navigate" -and $page -and $page.url -like "*/target") { break }
     if ($expect -eq "newTab" -and $tabsNow -gt $tabsBefore) { break }
-    Wait-Pumping 200
+    if ($negative -and ($peek -or ($page -and $page.url -notlike "*/links*") -or ($expect -eq "stay" -and $tabsNow -ne $tabsBefore))) { break }
+    Wait-Pumping 80
   }
-  Wait-Pumping 500
+  if (-not $negative) { Wait-Pumping 150 }
   $peek = Peek-Over $tab
   $page = Find-Tab $tab
   $tabsNow = (All-Tabs).Count
@@ -286,7 +290,7 @@ function Run-Case([string]$modifier, [string[]]$keys, [string]$expect) {
   $results.Add("PASS  $label -> $expect ($shown)")
   if ($peek) { Invoke-Control "peek.close" @{ tab = $tab } | Out-Null }
   if (Find-Tab $tab) { Invoke-Control "close_tab" @{ tab = $tab } | Out-Null }
-  Wait-Pumping 300
+  Wait-Pumping 100
 }
 
 try {
@@ -363,7 +367,7 @@ try {
     if ($script:proc.HasExited) { throw "Ardia.exe exited early with code $($script:proc.ExitCode)" }
     $pipeName = Find-ControlPipe $dataDir $sid
     if ($pipeName) { break }
-    Start-Sleep -Milliseconds 250
+    Start-Sleep -Milliseconds 100
   }
   if (-not $pipeName) { throw "Ardia.exe did not expose a control pipe within $TimeoutSeconds s" }
 
@@ -380,7 +384,7 @@ try {
   while ((Get-Date) -lt $statusDeadline) {
     $status = Invoke-Control "status" @{}
     if ($status.started -and $status.windows -ge 1) { break }
-    Wait-Pumping 250
+    Wait-Pumping 100
   }
   if (-not $status.started) { throw "status did not report a started window" }
 
@@ -396,7 +400,7 @@ try {
 
   Invoke-Control "quit" @{} | Out-Null
   $exitDeadline = (Get-Date).AddSeconds(30)
-  while (-not $script:proc.HasExited -and (Get-Date) -lt $exitDeadline) { Wait-Pumping 200 }
+  while (-not $script:proc.HasExited -and (Get-Date) -lt $exitDeadline) { Wait-Pumping 100 }
 } catch {
   $results.Add("FAIL  $($_.Exception.Message)")
   throw

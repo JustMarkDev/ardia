@@ -24,6 +24,7 @@
 #include "ardia/core/ac_launch_switches.h"
 #include "ardia/desktop/ac_desktop_engine_api.h"
 #include "ardia/desktop/ac_desktop_engine_ops.h"
+#include "ardia/desktop/ac_desktop_extension_view.h"
 #include "ardia/desktop/ac_desktop_host_core.h"
 #include "ardia/desktop/ac_desktop_profile_ops.h"
 #include "ardia/desktop/ac_desktop_tab_calls.h"
@@ -31,8 +32,8 @@
 #include "ardia/desktop/ac_desktop_window_ops.h"
 #include "ardia/linux/ac_linux_app_core.h"
 #include "ardia/linux/ac_linux_app_call.h"
-#include "ardia/linux/ac_linux_app_extension_view.h"
 #include "ardia/linux/ac_linux_app_launch_policy.h"
+#include "ardia/linux/ac_linux_auto_pip_service.h"
 #include "ardia/linux/ac_linux_component_extension_policy.h"
 #include "ardia/linux/ac_linux_extension_service.h"
 #include "ardia/linux/ac_linux_extensions.h"
@@ -42,6 +43,7 @@
 #include "ardia/linux/ac_linux_launch_urls.h"
 #include "ardia/linux/ac_linux_main_world_evaluation.h"
 #include "ardia/linux/ac_linux_page_holes.h"
+#include "ardia/linux/ac_linux_page_media.h"
 #include "ardia/linux/ac_linux_page_shortcuts.h"
 #include "ardia/linux/ac_linux_tab_sleep.h"
 #include "ardia/linux/ac_linux_wayland_host.h"
@@ -90,6 +92,7 @@
 #include "chrome/browser/lifetime/application_lifetime.h"
 #include "chrome/browser/lifetime/application_lifetime_desktop.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
+#include "chrome/browser/picture_in_picture/auto_picture_in_picture_tab_helper.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_destroyer.h"
 #include "chrome/browser/profiles/profile_manager.h"
@@ -185,6 +188,7 @@ extern void (*g_ardia_linux_before_shutdown)();
 extern bool (*g_ardia_linux_defer_quit)();
 extern const char* (*g_ardia_linux_window_class)(const BrowserWindowInterface*);
 extern bool (*g_ardia_linux_automation_window)(const BrowserWindowInterface*);
+extern int (*g_ardia_linux_tab_shown)(content::WebContents*);
 
 namespace ardiacore {
 
@@ -194,8 +198,37 @@ using AppTabObserver = ardia::desktop::DesktopTabObserver;
 
 namespace {
 
-using linux_app::AppExtensionView;
-using linux_app::AppExtensionViewKind;
+int AppTabShownForAutoPictureInPicture(content::WebContents* contents) {
+  const std::optional<bool> shown = ShownByHost(contents);
+  return shown ? (*shown ? 1 : 0) : -1;
+}
+
+void AppTabLeftForAutoPictureInPicture(base::WeakPtr<content::WebContents> contents) {
+  if (!contents || ShownByHost(contents.get()) != false) {
+    return;
+  }
+  if (auto* helper = AutoPictureInPictureTabHelper::FromWebContents(contents.get())) {
+    helper->OnTabActivatedChanged(false);
+  }
+}
+
+void NoteAppTabLeftForAutoPictureInPicture(content::WebContents* contents) {
+  DepartWhenLinuxPageHidden(
+      contents, base::BindOnce(&AppTabLeftForAutoPictureInPicture, contents->GetWeakPtr()));
+}
+
+void NoteAppTabReturnedForAutoPictureInPicture(content::WebContents* contents, bool was_left) {
+  ReturnBeforeLinuxPageHidden(contents);
+  if (!was_left) {
+    return;
+  }
+  if (auto* helper = AutoPictureInPictureTabHelper::FromWebContents(contents)) {
+    helper->OnTabActivatedChanged(true);
+  }
+}
+
+using AppExtensionView = ardia::desktop::DesktopExtensionView;
+using AppExtensionViewKind = ardia::desktop::DesktopExtensionViewKind;
 using linux_app::AppLifecycle;
 using linux_app::AppPhase;
 using linux_app::AsksAppForPageShortcut;
@@ -276,6 +309,15 @@ using ardia::desktop::OptionalIntArg;
 using ardia::desktop::RunEngineServiceCall;
 using ardia::desktop::SerializeJson;
 using ardia::desktop::StringArg;
+
+void RunLinuxTabMediaCommand(content::WebContents* contents,
+                             const base::DictValue& args,
+                             ardia::desktop::DesktopTabCallReply reply) {
+  ardia::desktop::RunDesktopMediaCommand(contents, StringArg(args, "action"),
+                                         args.FindDouble("seconds"),
+                                         LinuxReportedVideoFrame(contents));
+  std::move(reply).Run(base::Value(OkDict()));
+}
 
 std::string KeyboardText(
     const std::array<char16_t, blink::WebKeyboardEvent::kTextLengthCap>& text) {
@@ -563,6 +605,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     g_ardia_linux_automation_window = [](const BrowserWindowInterface* browser) {
       return TheHost().IsAutomationBrowser(browser);
     };
+    g_ardia_linux_tab_shown = &AppTabShownForAutoPictureInPicture;
   }
 
   bool StartLibrary(const base::FilePath& library_path) {
@@ -580,6 +623,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     g_ardia_linux_automation_window = [](const BrowserWindowInterface* browser) {
       return TheHost().IsAutomationBrowser(browser);
     };
+    g_ardia_linux_tab_shown = &AppTabShownForAutoPictureInPicture;
     g_ardia_keeps_window_without_tabs = [](const BrowserWindowInterface* browser) {
       return TheHost().KeepsBrowser(browser);
     };
@@ -713,6 +757,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     g_ardia_linux_defer_quit = nullptr;
     g_ardia_linux_before_shutdown = nullptr;
     g_ardia_linux_automation_window = nullptr;
+    g_ardia_linux_tab_shown = nullptr;
     ChromeDevToolsManagerDelegate::AllowBrowserToClose();
   }
 
@@ -1456,6 +1501,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     g_ardia_linux_defer_quit = nullptr;
     g_ardia_linux_before_shutdown = nullptr;
     g_ardia_linux_automation_window = nullptr;
+    g_ardia_linux_tab_shown = nullptr;
     ChromeDevToolsManagerDelegate::AllowBrowserToClose();
     if (!ui_task_runner_) {
       return;
@@ -2026,6 +2072,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     if (!args.FindBool("visible").value_or(true)) {
       if (found->second.shown == key) {
         HidePage(browser, found->second, false);
+        NoteAppTabLeftForAutoPictureInPicture(contents);
       }
       return OkDict();
     }
@@ -2105,13 +2152,16 @@ class LinuxAppHost : public BrowserCollectionObserver,
       content::WebContents* previous = FindTab(hosted.shown);
       if (previous && previous != contents && BrowserOf(previous) == browser) {
         NoteShownTabLeft(browser, previous);
+        NoteAppTabLeftForAutoPictureInPicture(previous);
       }
     }
     hosted.shown = key;
     performance_manager::PageLiveStateDecorator::SetIsActiveTab(contents, true);
     NoteTabInShownSlot(contents);
+    const bool was_left = ShownByHost(contents) == false;
     NoteTabShownByHost(contents, true);
     contents->UpdateWebContentsVisibility(content::Visibility::VISIBLE);
+    NoteAppTabReturnedForAutoPictureInPicture(contents, was_left);
     return OkDict();
   }
 
@@ -2418,7 +2468,6 @@ class LinuxAppHost : public BrowserCollectionObserver,
     const std::optional<int> which =
         args.contains("which") ? OptionalIntArg(args, "which")
                                 : std::optional<int>(0);
-    base::DictValue result;
     if (which && *which == 0) {
       Browser* browser = BrowserOf(contents);
       const uint64_t handle =
@@ -2430,14 +2479,13 @@ class LinuxAppHost : public BrowserCollectionObserver,
         if (auto found = hosted_.find(browser); found != hosted_.end()) {
           found->second.app_owned_placement = true;
         }
+        base::DictValue result;
         result.Set("handle", FormatDecimalUint64(handle));
-      } else {
-        result.Set("handle", base::Value());
+        std::move(reply).Run(base::Value(std::move(result)));
+        return;
       }
-    } else {
-      result.Set("handle", base::Value());
     }
-    std::move(reply).Run(base::Value(std::move(result)));
+    std::move(reply).Run(base::Value());
   }
 
   ardia::desktop::DesktopTabCallHooks TabCallHooks() {
@@ -2453,6 +2501,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
         });
     hooks.native_view = base::BindRepeating(&LinuxAppHost::NativeViewOp,
                                             weak_factory_.GetWeakPtr());
+    hooks.media_command = base::BindRepeating(&RunLinuxTabMediaCommand);
     hooks.execute_extension_action = base::BindRepeating(
         [](LinuxAppHost* host, content::WebContents* contents,
            const base::DictValue& args, DesktopTabCallReply reply) {
@@ -2826,13 +2875,24 @@ class LinuxAppHost : public BrowserCollectionObserver,
       reply.SendDict(base::DictValue().Set("tab", base::Value()));
       return;
     }
+    ardia::desktop::DesktopExtensionViewOptions options;
+    if (IsRunningOnWayland()) {
+      options.configure_params =
+          base::BindOnce([](views::Widget::InitParams* params) {
+            params->wayland_app_id = kHostedPageWindowClass;
+          });
+      options.before_widget_close =
+          base::BindOnce([](gfx::NativeWindow window) {
+            linux_app::DetachWaylandNative(window);
+          });
+    }
     std::unique_ptr<AppExtensionView> view = AppExtensionView::Open(
         browser, url, kind,
-        IsRunningOnWayland() ? kHostedPageWindowClass : nullptr,
         base::BindRepeating(&LinuxAppHost::ExtensionViewResized,
                             weak_factory_.GetWeakPtr(), key),
         base::BindOnce(&LinuxAppHost::ExtensionViewClosed,
-                       weak_factory_.GetWeakPtr(), key));
+                       weak_factory_.GetWeakPtr(), key),
+        std::move(options));
     if (!view) {
       reply.SendDict(base::DictValue().Set("tab", base::Value()));
       return;
@@ -2988,21 +3048,18 @@ class LinuxAppHost : public BrowserCollectionObserver,
                            WaylandSurfaceOfNative(native)))
                      : X11WindowOfNative(native))
               : 0;
-      base::DictValue result;
       if (handle != 0) {
+        base::DictValue result;
         result.Set("handle", FormatDecimalUint64(handle));
-      } else {
-        result.Set("handle", base::Value());
+        reply.SendDict(std::move(result));
+        return;
       }
-      reply.SendDict(std::move(result));
+      reply.SendValue(base::Value());
       return;
     }
     if (op == "hasLiveFrame") {
-      content::RenderFrameHost* frame =
-          hosted.view->contents()
-              ? hosted.view->contents()->GetPrimaryMainFrame()
-              : nullptr;
-      reply.SendValue(base::Value(frame && frame->IsRenderFrameLive()));
+      reply.SendValue(base::Value(
+          ardia::desktop::HasLiveDesktopFrame(hosted.view->contents(), args)));
       return;
     }
     reply.SendError("unsupported");

@@ -2,7 +2,8 @@ name: Android
 
 on:
   pull_request:
-    paths:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths: &android
       - "apps/phone/android/**"
       - "packages/phone/android/**"
       - "packages/phone/ios/ArdiaKit/Sources/ArdiaShared/Scripts/**"
@@ -20,22 +21,7 @@ on:
       - "packages/phone/ios/ArdiaTalk/Package.resolved"
   push:
     branches: [main]
-    paths:
-      - "apps/phone/android/**"
-      - "packages/phone/android/**"
-      - "packages/phone/ios/ArdiaKit/Sources/ArdiaShared/Scripts/**"
-      - "packages/sync/**"
-      - "apps/phone/package.json"
-      - "apps/phone/pnpm-lock.yaml"
-      - ".github/workflows/android.yml"
-      - "scripts/ci/rustup.sh"
-      - "scripts/ci/tune-runner.sh"
-      - ".github/actions/phonon-android/**"
-      - ".github/actions/tune-runner/**"
-      - "scripts/phonon/build-phonon-android"
-      - "scripts/phonon/phonon-notices.py"
-      - "scripts/phonon/phonon-check.py"
-      - "packages/phone/ios/ArdiaTalk/Package.resolved"
+    paths: *android
 
 permissions:
   contents: read
@@ -68,13 +54,73 @@ jobs:
             const vouch = require(`${process.env.GITHUB_WORKSPACE}/.github/vouch/vouch.cjs`);
             await vouch.gate({ github, context, core });
 
-  app:
+  changes:
     needs: gate
     if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.plan.outputs.run }}
+      scope: ${{ steps.plan.outputs.scope }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: github.event_name == 'pull_request'
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: |
+          set -euo pipefail
+          run=true
+          scope=all
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            git rev-parse --verify HEAD^2 >/dev/null
+            draft=$DRAFT
+            labels=$LABELS
+            if [ "$GITHUB_RUN_ATTEMPT" != 1 ]; then
+              draft=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .draft)
+              labels=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '[.labels[].name]')
+            fi
+            full=false
+            case "$labels" in *'"full-ci"'* | *'"land"'*) full=true ;; esac
+            if [ "$draft" = true ] && [ "$full" = false ]; then
+              echo "::notice::Android unit tests skip a draft pull request. Marking it ready for review runs them; on a draft, add full-ci and re-run."
+              run=false
+            elif [ "$full" = false ]; then
+              changed=$(git diff --name-only HEAD^1 HEAD)
+              if [ -n "$changed" ]; then
+                design_only=true
+                while IFS= read -r file; do
+                  case "$file" in
+                    packages/phone/android/ardia-design/*) ;;
+                    *) design_only=false; break ;;
+                  esac
+                done <<< "$changed"
+                if [ "$design_only" = true ]; then
+                  scope=design
+                fi
+              fi
+            fi
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "scope=$scope" >> "$GITHUB_OUTPUT"
+
+  app:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.run == 'true' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
-      ANDROID_SDK_PACKAGES: platforms;android-37.0 build-tools;37.0.0 ndk;27.1.12297006 cmake;3.22.1
+      ANDROID_SDK_PACKAGES: ${{ needs.changes.outputs.scope == 'design' && 'platforms;android-37.0 build-tools;37.0.0' || 'platforms;android-37.0 build-tools;37.0.0 ndk;27.1.12297006 cmake;3.22.1' }}
+      ANDROID_SCOPE: ${{ needs.changes.outputs.scope }}
     steps:
       - name: Prepare GitHub Ubuntu for Android
         id: prepare
@@ -151,7 +197,7 @@ jobs:
           cache-dependency-path: apps/phone/pnpm-lock.yaml
       - id: gradle-key
         run: |
-          echo "key=gradle-phone-${{ hashFiles('apps/phone/android/gradle/wrapper/gradle-wrapper.properties', 'apps/phone/android/**/*.gradle', 'packages/phone/android/build.gradle', 'apps/phone/pnpm-lock.yaml') }}" >> "$GITHUB_OUTPUT"
+          echo "key=gradle-phone-test-${{ hashFiles('apps/phone/android/gradle/wrapper/gradle-wrapper.properties', 'apps/phone/android/**/*.gradle', 'packages/phone/android/build.gradle', 'packages/phone/android/ardia-design/build.gradle', 'apps/phone/pnpm-lock.yaml') }}" >> "$GITHUB_OUTPUT"
           echo "day=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
       - id: gradle
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -163,8 +209,10 @@ jobs:
           restore-keys: |
             ${{ steps.gradle-key.outputs.key }}-main-
             ${{ steps.gradle-key.outputs.key }}-
+            gradle-phone-test-
             gradle-phone-
       - id: robolectric
+        if: needs.changes.outputs.scope != 'design'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.m2/repository/org/robolectric
@@ -184,6 +232,7 @@ jobs:
           code=$(cat "$status")
           [ "$code" = 0 ] || { echo "::error::sdkmanager failed installing $ANDROID_SDK_PACKAGES (exit $code)"; exit 1; }
       - name: Talk to Me's engine (Phonon, built from source or restored)
+        if: needs.changes.outputs.scope != 'design'
         uses: ./.github/actions/phonon-android
       - name: Kotlin unit tests (the native module, the app, the design module)
         working-directory: apps/phone/android
@@ -191,18 +240,23 @@ jobs:
           ARDIA_LAB: "1"
           EXPO_PUBLIC_ARDIA_LAB: "true"
           JAVA_TOOL_OPTIONS: -Drobolectric.dependency.repo.url=https://maven-central.storage-download.googleapis.com/maven2 -Drobolectric.dependency.repo.id=google-maven-central-mirror
-        run: ./gradlew -PardiaLab=true --no-daemon --build-cache --parallel :ardia-phone-native:testDebugUnitTest :app:testDebugUnitTest :ardia-design:testDebugUnitTest --continue --console=plain
+        run: |
+          if [ "$ANDROID_SCOPE" = design ]; then
+            ./gradlew -PardiaLab=true --no-daemon --build-cache --parallel :ardia-design:testDebugUnitTest --console=plain
+          else
+            ./gradlew -PardiaLab=true --no-daemon --build-cache --parallel :ardia-phone-native:testDebugUnitTest :app:testDebugUnitTest :ardia-design:testDebugUnitTest --continue --console=plain
+          fi
       - name: Trim volatile Gradle files before cache save
-        if: ${{ success() && steps.gradle.outputs.cache-hit != 'true' && github.event_name == 'push' }}
+        if: ${{ success() && steps.gradle.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         run: rm -rf ~/.gradle/caches/*/fileHashes ~/.gradle/caches/*/file-access.bin ~/.gradle/caches/journal-1 ~/.gradle/caches/modules-2/modules-2.lock ~/.gradle/caches/modules-2/gc.properties
-      - if: ${{ success() && steps.gradle.outputs.cache-hit != 'true' && github.event_name == 'push' }}
+      - if: ${{ success() && steps.gradle.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
           key: ${{ steps.gradle-key.outputs.key }}-main-${{ steps.gradle-key.outputs.day }}
-      - if: ${{ !cancelled() && steps.robolectric.outputs.cache-hit != 'true' && github.event_name == 'push' }}
+      - if: ${{ !cancelled() && needs.changes.outputs.scope != 'design' && steps.robolectric.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.m2/repository/org/robolectric

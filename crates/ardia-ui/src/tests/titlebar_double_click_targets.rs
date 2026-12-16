@@ -152,6 +152,7 @@ fn open_with_history(cx: &mut TestAppContext, layout: &Layout, history: bool) ->
     let mut patch = SettingsPatch::new()
         .set("windowButtons", "native")
         .set("addressBarButtons", "always")
+        .set("addressBarAction", "bookmark")
         .set("compactToolbar", layout.compact);
     for (key, value) in layout.settings {
         patch = patch.set(key, *value);

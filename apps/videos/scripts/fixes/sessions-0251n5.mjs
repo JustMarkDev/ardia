@@ -1,4 +1,4 @@
-import { DARK, PERSONAL, writeSession } from "./sessions-lib.mjs";
+import { DEMO_SETTINGS, PERSONAL, writeSession } from "./sessions-lib.mjs";
 import { titleOf, urlOf } from "./stand-ins.mjs";
 
 const NOW = Date.now();
@@ -6,7 +6,7 @@ const T = (id, site, extra = {}) => ({ id, profileId: "default", url: site ? url
 const tile = (id, site) => T(id, site, { pinned: true, pinnedUrl: urlOf(site) });
 const folder = (id, name, tabIds, extra = {}) => ({ id, windowId: "w1", profileId: "default", name, icon: null, color: null, collapsed: false, pinned: false, tabIds, createdAt: 1, ...extra });
 const FRAME = [40, 40, 1500, 960];
-const LOOK = { ...DARK, extendWebsiteColor: false, interfaceScale: 1.5, sidebarWidth: 250, cliControl: true, warnBeforeClosingWindow: false, warnBeforeClosingLastTab: false };
+const LOOK = { ...DEMO_SETTINGS, addressBar: "toolbar", newTabButtonPosition: "bottom", interfaceScale: 1.5, sidebarWidth: 250, cliControl: true, warnBeforeClosingWindow: false, warnBeforeClosingLastTab: false };
 const build = (file, { tabs, groups, active, frame = FRAME, settings = {} }) => writeSession(file, { profiles: [PERSONAL], tabs, groups, active, frame, settings: { ...LOOK, ...settings } });
 
 const TILES = [tile("p1", "mail"), tile("p2", "calendar"), tile("p3", "chat"), tile("p4", "notes")];

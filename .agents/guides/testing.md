@@ -228,8 +228,8 @@ High-value regression tests guard data loss, privacy, security boundaries and st
 
 | Suite | Covers |
 | --- | --- |
-| `crates/ardia-state/tests/session_compat.rs`, `crates/ardia-state/tests/react_native_rollback.rs`, `crates/ardia-state/tests/state_invariants.rs` | Session persistence, v11 rollback compatibility, store invariants, tabs, groups, splits and pinned-tab lifecycle |
-| `crates/ardia-state/tests/sync_parity.rs`, `crates/ardia-app/src/sync_engine/pinned_tests.rs`, `packages/sync` | Concurrent pinned-tab sync convergence, wire interop and vault encryption (`packages/sync/sync.md`) |
+| `crates/ardia-state/tests/integration/session_compat.rs`, `crates/ardia-state/tests/integration/react_native_rollback.rs`, `crates/ardia-state/tests/integration/state_invariants.rs` | Session persistence, v11 rollback compatibility, store invariants, tabs, groups, splits and pinned-tab lifecycle |
+| `crates/ardia-state/tests/integration/sync_parity.rs`, `crates/ardia-app/src/sync_engine/pinned_tests.rs`, `packages/sync` | Concurrent pinned-tab sync convergence, wire interop and vault encryption (`packages/sync/sync.md`) |
 | `crates/ardia-telemetry` | Consent-gated metrics with zero URLs, titles or free text |
 | `apps/browser/src/boundaries.test.mjs`, `packages/core/src/hostileInputs.test.ts` | Untrusted-input boundary table (`apps/browser/src/boundaries.json`) and shared hostile inputs (`scripts/security/security-testing.md`) |
 | `apps/browser/src/conventions.test.mjs`, `scripts/gpui-invariants.test.mjs` | Repository-wide conventions, agent-doc path check, dated skips and GPUI/Rust static invariants |

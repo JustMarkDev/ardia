@@ -1,10 +1,10 @@
 #!/bin/bash
 # Builds the Android Rust core into packages/mobile-core/android/core: libardia_mobile.so per ABI and the Kotlin bindings.
-# Usage: scripts/mobile/build-android-core.sh [--force] [--check] [--abi <abi>[,<abi>]]... [--host|--host-only] [--ndk <dir>]
+# Usage: scripts/mobile/build-android-core.sh [--force] [--check] [--abi <abi>[,<abi>]]... [--profile <name>] [--host|--host-only] [--ndk <dir>]
 # ABIs: arm64-v8a, x86_64, armeabi-v7a, x86 (default: the abis line of packages/mobile-core/android/core.properties).
 # --host also builds this machine's library into core/host for JVM unit tests; --host-only builds just that.
 # --check builds nothing and fails when an output is missing or older than the Rust inputs.
-# Honors CARGO_TARGET_DIR, ANDROID_NDK_HOME, ANDROID_HOME and TMPDIR. One build at a time per checkout.
+# Honors CARGO_TARGET_DIR, ARDIA_MOBILE_PROFILE, ANDROID_NDK_HOME, ANDROID_HOME and TMPDIR. One build at a time per checkout.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd -P)"
@@ -15,6 +15,7 @@ force=0
 check=0
 host=0
 host_only=0
+profile="${ARDIA_MOBILE_PROFILE:-mobile}"
 ndk="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}"
 requested=()
 
@@ -26,6 +27,8 @@ while (($#)); do
     --host-only) host=1; host_only=1 ;;
     --abi) shift; requested+=("${1:?--abi needs a value}") ;;
     --abi=*) requested+=("${1#--abi=}") ;;
+    --profile) shift; profile="${1:?--profile needs a value}" ;;
+    --profile=*) profile="${1#--profile=}" ;;
     --ndk) shift; ndk="${1:?--ndk needs a directory}" ;;
     --ndk=*) ndk="${1#--ndk=}" ;;
     -h|--help) sed -n '2,7p' "$0"; exit 0 ;;
@@ -33,6 +36,11 @@ while (($#)); do
   esac
   shift
 done
+
+case "$profile" in
+  dev) profile_dir=debug ;;
+  *) profile_dir="$profile" ;;
+esac
 
 property() {
   sed -n "s/^$1=//p" "$properties" | tail -1
@@ -106,9 +114,8 @@ fi
 
 target_dir="${CARGO_TARGET_DIR:-$root/target}"
 work="${TMPDIR:-/tmp}/ardia-android-core.$$"
-host_triple="$(rustc -vV | sed -n 's/^host: //p')"
-case "$host_triple" in
-  *-apple-darwin) host_lib=libardia_mobile.dylib ;;
+case "$(uname -s)" in
+  Darwin) host_lib=libardia_mobile.dylib ;;
   *) host_lib=libardia_mobile.so ;;
 esac
 lock="$module/.core.lock"
@@ -207,11 +214,27 @@ stamp_ok() {
 }
 
 kotlin_file="$out/kotlin/com/ardia/mobile/ardia_mobile.kt"
+if [[ $check -eq 1 && "${ARDIA_MOBILE_PREBUILT:-0}" == "1" ]]; then
+  stale=()
+  [[ -f "$kotlin_file" ]] || stale+=(kotlin)
+  for abi in ${abis[@]+"${abis[@]}"}; do
+    [[ -f "$out/jniLibs/$abi/libardia_mobile.so" ]] || stale+=("$abi")
+  done
+  if [[ $host -eq 1 ]]; then
+    [[ -f "$out/host/$host_lib" ]] || stale+=(host)
+  fi
+  if ((${#stale[@]})); then
+    echo "error: the prebuilt Android core is incomplete (${stale[*]-}). Run scripts/mobile/build-android-core.sh." >&2
+    exit 1
+  fi
+  echo "android core is prebuilt"
+  exit 0
+fi
 if [[ $check -eq 0 ]]; then
   acquire_lock
 fi
 wanted="$(source_hash)"
-ndk_stamp="$wanted ndk=$ndk_revision api=$min_sdk"
+ndk_stamp="$wanted ndk=$ndk_revision api=$min_sdk profile=$profile"
 
 if [[ $check -eq 1 ]]; then
   stale=()
@@ -253,7 +276,7 @@ fi
 
 cargo_home="${CARGO_HOME:-$HOME/.cargo}"
 export SOURCE_DATE_EPOCH=0
-export CARGO_INCREMENTAL=0
+export CARGO_INCREMENTAL="${CARGO_INCREMENTAL:-0}"
 export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$root=/ardia --remap-path-prefix=$cargo_home=/cargo"
 mkdir -p "$work" "$out/stamps"
 cd "$root"
@@ -275,18 +298,19 @@ for abi in ${todo[@]+"${todo[@]}"}; do
     "AR_${lower}=$toolchain/bin/llvm-ar" \
     "RANLIB_${lower}=$toolchain/bin/llvm-ranlib" \
     "CFLAGS_${lower}=-ffile-prefix-map=$ndk=/ndk -ffile-prefix-map=$cargo_home=/cargo -ffile-prefix-map=$target_dir=/target -ffile-prefix-map=$root=/ardia" \
-    cargo rustc --locked --profile mobile --target "$triple" -p ardia-mobile --lib --crate-type cdylib -- \
+    cargo rustc --locked --profile "$profile" --target "$triple" -p ardia-mobile --lib --crate-type cdylib -- \
       -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-soname,libardia_mobile.so
-  built="$target_dir/$triple/mobile/libardia_mobile.so"
+  built="$target_dir/$triple/$profile_dir/libardia_mobile.so"
   mkdir -p "$out/jniLibs/$abi"
   cp "$built" "$out/jniLibs/$abi/libardia_mobile.so.tmp"
   mv "$out/jniLibs/$abi/libardia_mobile.so.tmp" "$out/jniLibs/$abi/libardia_mobile.so"
-  depfiles+=("$target_dir/$triple/mobile/libardia_mobile.d")
+  depfiles+=("$target_dir/$triple/$profile_dir/libardia_mobile.d")
   stamped+=("$abi")
   echo "$abi libardia_mobile.so $(($(wc -c < "$built") / 1048576)) MiB"
 done
 
 if [[ $build_host -eq 1 ]]; then
+  host_triple="$(rustc -vV | sed -n 's/^host: //p')"
   cargo rustc --locked --target "$host_triple" -p ardia-mobile --lib --crate-type cdylib
   mkdir -p "$out/host"
   cp "$target_dir/$host_triple/debug/$host_lib" "$out/host/$host_lib.tmp"
@@ -321,7 +345,7 @@ fi
 if ((${#depfiles[@]})); then
   record_inputs ${depfiles[@]+"${depfiles[@]}"}
   wanted="$(source_hash)"
-  ndk_stamp="$wanted ndk=$ndk_revision api=$min_sdk"
+  ndk_stamp="$wanted ndk=$ndk_revision api=$min_sdk profile=$profile"
 fi
 for name in ${stamped[@]+"${stamped[@]}"}; do
   case "$name" in

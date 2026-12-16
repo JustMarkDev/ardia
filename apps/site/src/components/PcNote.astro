@@ -19,10 +19,10 @@ const windowsLink = (arch: "x64" | "arm64") => ({
 
 <div class="pc-note pc-only" data-meadow-keep-out="copy">
   <p class="windows-only">
-    A nightly, and not signed yet, so Windows asks first: <span class="path">More info › Run anyway</span>.
+    This nightly build is unsigned. Windows may ask you to confirm with <span class="path">More info › Run anyway</span>.
   </p>
   <p class="linux-only">
-    {LINUX_NIGHTLY ? "A nightly" : `Ardia ${LINUX_VERSION}`} for x86-64, Wayland or X11. Unpack it, then{" "}
+    {LINUX_NIGHTLY ? "Nightly build" : `Ardia ${LINUX_VERSION}`} for x86-64, Wayland or X11. Unpack the archive and run{" "}
     <code>sudo ardia/install.sh</code>.
   </p>
   <p class="how label bits">

@@ -66,7 +66,7 @@ permissions:
 
 concurrency:
   group: windows-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 jobs:
   gate:
@@ -130,16 +130,17 @@ jobs:
       - id: depth
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
+          BEFORE: ${{ github.event.before }}
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         with:
           retries: 3
           script: |
             const { execFileSync } = require("child_process");
-            let full = context.eventName !== "pull_request";
+            let full = context.eventName === "workflow_call" || context.eventName === "workflow_dispatch";
             let build = full;
             let arm64 = full;
             let draftSkipped = false;
-            if (!full) {
+            if (context.eventName === "pull_request") {
               const firstAttempt = Number(process.env.GITHUB_RUN_ATTEMPT || 1) === 1;
               const pr = firstAttempt
                 ? context.payload.pull_request
@@ -157,14 +158,42 @@ jobs:
                   full = build = arm64 = true;
                 }
               }
+            } else if (context.eventName === "push") {
+              const rawBefore = (process.env.BEFORE || "").trim();
+              let base = rawBefore && !/^0+$/.test(rawBefore) ? rawBefore : "";
+              if (base) {
+                try {
+                  execFileSync("git", ["cat-file", "-e", `${base}^{commit}`], { stdio: "ignore" });
+                } catch {
+                  base = "";
+                }
+              }
+              if (!base && !context.payload.forced) {
+                try {
+                  base = execFileSync("git", ["rev-parse", "--verify", "HEAD~1"], { encoding: "utf8" }).trim();
+                } catch {
+                  base = "";
+                }
+              }
+              if (base) {
+                try {
+                  ({ full, build } = JSON.parse(execFileSync("python3", ["-I", "scripts/ci/gpui-plan.py", "--package", "windows", "--base", base], { encoding: "utf8" })));
+                  arm64 = full;
+                } catch (error) {
+                  core.warning(`the push packaging diff failed, so this runs the full checks: ${error.message}`);
+                  full = build = arm64 = true;
+                }
+              } else {
+                full = build = arm64 = true;
+              }
             }
             core.setOutput("full", full ? "true" : "false");
             core.setOutput("package_build", build ? "true" : "false");
             core.setOutput("arm64_build", arm64 ? "true" : "false");
             core.info(draftSkipped ? "Draft pull request: Windows GPUI skips the release build, smoke test and installer until ready for review, full-ci or land."
               : full ? "Full run: build ArdiaApp.dll, package, smoke test and build installers."
-              : build ? "Fast run: build ArdiaApp.dll, assemble and smoke test."
-              : "Regular pull request: it changes no Windows packaging, platform, engine or dependency file, so Windows GPUI skips the release build, smoke test and installer. Main and the full-ci label run them.");
+              : build ? "Fast run: build ArdiaApp.dll with ci-package profile, assemble and smoke test."
+              : "No Windows packaging, platform, engine or dependency file changed, so Windows GPUI skips the build, smoke test and installer.");
 
   source:
     needs: identity
@@ -175,6 +204,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          filter: blob:none
           sparse-checkout: scripts/windows
       - name: Pack the engine source
         env:
@@ -195,45 +225,30 @@ jobs:
           compression-level: 0
           retention-days: 14
 
-  gpui-x64:
-    name: Windows GPUI (x64)
+  gpui-x64-build:
+    name: Windows GPUI (x64 build)
     needs: [gate, identity]
     if: ${{ !cancelled() && needs.identity.result == 'success' && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
     runs-on: ${{ needs.identity.outputs.package_build == 'true' && 'blacksmith-8vcpu-windows-2025' || 'ubuntu-24.04' }}
-    timeout-minutes: 90
+    timeout-minutes: 45
     permissions:
       contents: read
     env:
       SLUG: x64
       TARGET: x86_64-pc-windows-msvc
-      SMOKE: "true"
       FULL: ${{ needs.identity.outputs.full }}
       PACKAGE_BUILD: ${{ needs.identity.outputs.package_build }}
       VERSION: ${{ needs.identity.outputs.version }}
       BUILD: ${{ needs.identity.outputs.build }}
+      USE_RELEASE: ${{ (needs.identity.outputs.full == 'true' || inputs.version != '') && 'true' || 'false' }}
       CARGO_TERM_COLOR: never
       CARGO_INCREMENTAL: "0"
     steps:
-      - name: Skip the package build on a regular pull request
+      - name: Skip the build when no Windows package input changed
         if: env.PACKAGE_BUILD != 'true'
         shell: bash
         run: |
-          if [ "$SLUG" = arm64 ]; then
-            echo "::notice::Windows GPUI (arm64) skips pull requests without the full-ci label. Main, releases and the full-ci label build Windows Arm64."
-          else
-            echo "::notice::Windows GPUI skips the release build, smoke test and installer: this pull request changes no Windows packaging, platform, engine or dependency file. Main and the full-ci label run the full Windows build."
-          fi
-      - name: Exclude the workspace from Windows Defender
-        if: env.PACKAGE_BUILD == 'true'
-        shell: pwsh
-        run: |
-          $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, $env:CARGO_HOME, $env:RUSTUP_HOME, $env:CARGO_TARGET_DIR, (Join-Path $env:USERPROFILE ".cargo"), (Join-Path $env:USERPROFILE ".rustup")) | Where-Object { $_ -and [System.IO.Path]::IsPathRooted($_) } | Select-Object -Unique
-          $processes = @("git.exe", "tar.exe", "zstd.exe", "cargo.exe", "rustc.exe", "rustup.exe", "rustdoc.exe", "clippy-driver.exe", "build-script-build.exe", "lld-link.exe", "link.exe", "cl.exe")
-          try {
-            Add-MpPreference -ExclusionPath $paths -ExclusionProcess $processes -ErrorAction Stop
-          } catch {
-            Write-Host "Defender exclusions unavailable: $($_.Exception.Message)"
-          }
+          echo "::notice::Windows GPUI skips the build, smoke test and installer: this change touches no Windows packaging, platform, engine or dependency file."
       - name: Line endings as committed
         if: env.PACKAGE_BUILD == 'true'
         shell: bash
@@ -244,29 +259,7 @@ jobs:
         if: env.PACKAGE_BUILD == 'true'
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        if: env.PACKAGE_BUILD == 'true'
-        with:
-          node-version: 24
-      - name: Run Windows script tests
-        if: env.PACKAGE_BUILD == 'true'
-        shell: pwsh
-        run: |
-          foreach ($test in @(
-            "scripts/windows/gpui-layout.test.ps1",
-            "scripts/windows/pe-imports.test.ps1",
-            "scripts/windows/inno-compiler.test.ps1",
-            "scripts/windows/update-verify.test.ps1"
-          )) {
-            $global:LASTEXITCODE = 0
-            & $test
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
-      - id: ubo
-        if: env.PACKAGE_BUILD == 'true'
-        uses: ./.github/actions/ubo
-        with:
-          out_dir: ${{ runner.temp }}/gpui-ubo
+          filter: blob:none
       - id: env
         if: env.PACKAGE_BUILD == 'true'
         uses: ./.github/actions/rust-env
@@ -287,35 +280,29 @@ jobs:
           path: packages/core-rs/target
           key: gpui-win-verify-v1-${{ env.SLUG }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock') }}
           restore-keys: gpui-win-verify-v1-${{ env.SLUG }}-
-      - name: Build ArdiaApp.dll, update verifier and fetch engine
+      - name: Build ArdiaApp.dll and update verifier
         id: build
         if: env.PACKAGE_BUILD == 'true'
         shell: bash
         env:
           ARDIA_RELEASE_VERSION: ${{ env.VERSION }}
-          GH_TOKEN: ${{ github.token }}
-          FETCH_ENGINE: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'true' || 'false' }}
-          FAST_CODEGEN: ${{ github.event_name == 'pull_request' && env.FULL == 'false' && !inputs.version }}
         run: |
           set -euo pipefail
           work="$RUNNER_TEMP/win-build"
-          mkdir -p "$work"
-          profile=()
-          if [ "$FAST_CODEGEN" = true ]; then
-            for crate in ardia-theme ardia-state ardia-sync-merge ardia-omnibox ardia-content-rules ardia-engine ardia-import-readers ardia-fs ardia-sync ardia-webkit ardia-ui ardia-app ardia-app-host ardia-telemetry ardia-profile ardia-shell; do
-              profile+=(--config "profile.release.package.$crate.opt-level=0")
-            done
-            echo "Fast PR build: workspace ardia-* crates at opt-level 0, every dependency at the shipped release profile; label the PR full-ci to build and smoke test the shipped profile" >> "$GITHUB_STEP_SUMMARY"
+          bins="$RUNNER_TEMP/win-bins"
+          mkdir -p "$work" "$bins"
+          if [ "$USE_RELEASE" = true ]; then
+            cargo_args=(--release)
+            profile_dir=release
+          else
+            cargo_args=(--profile ci-package)
+            profile_dir=ci-package
+            echo "Fast CI build: compiling ardia-app-host with --profile ci-package (no ThinLTO)" >> "$GITHUB_STEP_SUMMARY"
           fi
-          cargo build --locked --release "${profile[@]}" -p ardia-app-host --target "$TARGET" >"$work/app.log" 2>&1 &
+          cargo build --locked "${cargo_args[@]}" -p ardia-app-host --target "$TARGET" >"$work/app.log" 2>&1 &
           app_pid=$!
-          pwsh -NoProfile -File scripts/windows/update-verify.ps1 -Cpu "$SLUG" -Out "$RUNNER_TEMP/update-verify" >"$work/verify.log" 2>&1 &
+          pwsh -NoProfile -File scripts/windows/update-verify.ps1 -Cpu "$SLUG" -Out "$bins" >"$work/verify.log" 2>&1 &
           verify_pid=$!
-          engine_pid=""
-          if [ "$FETCH_ENGINE" = true ]; then
-            pwsh -NoProfile -File scripts/windows/fetch-engine.ps1 -Cpu "$SLUG" -Out "$RUNNER_TEMP/engine" >"$work/engine.log" 2>&1 &
-            engine_pid=$!
-          fi
           failed=0
           for entry in "app:$app_pid" "verify:$verify_pid"; do
             name=${entry%%:*}
@@ -327,22 +314,149 @@ jobs:
             echo "::endgroup::"
             [ "$rc" = 0 ] || failed=1
           done
-          engine_ok=false
-          if [ -n "$engine_pid" ]; then
-            rc=0
-            wait "$engine_pid" || rc=$?
-            echo "::group::engine"
-            cat "$work/engine.log"
-            echo "::endgroup::"
-            if [ "$rc" = 0 ]; then engine_ok=true; else failed=1; fi
-          fi
-          echo "engine_ok=$engine_ok" >> "$GITHUB_OUTPUT"
-          [ "$failed" = 0 ]
+          [ "$failed" = 0 ] || exit 1
+          cp "target/$TARGET/$profile_dir/ardia_app_host.dll" "$bins/ardia_app_host.dll"
+      - uses: ./.github/actions/rust-cache-save
+        if: env.PACKAGE_BUILD == 'true'
+        with:
+          key_prefix: ${{ steps.env.outputs.key_prefix }}
+          lock: ${{ steps.env.outputs.lock }}
+          save: ${{ steps.env.outputs.save }}
+          main_scope: ${{ steps.env.outputs.main_scope }}
+          cache_path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+      - if: ${{ success() && env.PACKAGE_BUILD == 'true' && steps.verify-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: packages/core-rs/target
+          key: gpui-win-verify-v1-${{ env.SLUG }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock') }}
+      - if: ${{ success() && env.PACKAGE_BUILD == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-x64-bins
+          overwrite: true
+          path: ${{ runner.temp }}/win-bins
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  gpui-x64:
+    name: Windows GPUI (x64)
+    needs: [gate, identity, gpui-x64-build]
+    if: ${{ !cancelled() && needs.identity.result == 'success' && needs.gpui-x64-build.result == 'success' && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
+    runs-on: ${{ needs.identity.outputs.package_build == 'true' && 'windows-latest' || 'ubuntu-24.04' }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      SLUG: x64
+      SMOKE: "true"
+      FULL: ${{ needs.identity.outputs.full }}
+      PACKAGE_BUILD: ${{ needs.identity.outputs.package_build }}
+      VERSION: ${{ needs.identity.outputs.version }}
+      BUILD: ${{ needs.identity.outputs.build }}
+    steps:
+      - name: Skip the package verification when no Windows package input changed
+        if: env.PACKAGE_BUILD != 'true'
+        shell: bash
+        run: |
+          echo "::notice::Windows GPUI skips packaging, smoke test and installer: this change touches no Windows packaging, platform, engine or dependency file."
+      - name: Line endings as committed
+        if: env.PACKAGE_BUILD == 'true'
+        shell: bash
+        run: |
+          git config --global core.autocrlf false
+          git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: env.PACKAGE_BUILD == 'true'
+        with:
+          persist-credentials: false
+          filter: blob:none
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        if: env.PACKAGE_BUILD == 'true'
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - if: env.PACKAGE_BUILD == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: windows-x64-bins
+          path: ${{ runner.temp }}/win-bins
+      - name: Run Windows script tests
+        if: env.PACKAGE_BUILD == 'true'
+        shell: pwsh
+        run: |
+          foreach ($test in @(
+            "scripts/windows/gpui-layout.test.ps1",
+            "scripts/windows/pe-imports.test.ps1",
+            "scripts/windows/inno-compiler.test.ps1",
+            "scripts/windows/update-verify.test.ps1"
+          )) {
+            $global:LASTEXITCODE = 0
+            & $test
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - id: ubo
+        if: env.PACKAGE_BUILD == 'true'
+        uses: ./.github/actions/ubo
+        with:
+          out_dir: ${{ runner.temp }}/gpui-ubo
+      - id: engine-cache
+        if: env.PACKAGE_BUILD == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/engine
+          key: engine-win-${{ env.SLUG }}-v1-${{ hashFiles('scripts/windows/engine/prebuilt.json') }}
+      - id: inno-cache
+        if: env.PACKAGE_BUILD == 'true' && env.FULL == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/ardia-inno-6.7.4
+          key: inno-setup-6.7.4-v1
+      - name: Fetch Windows engine and prepare Inno Setup
+        id: prep
+        if: env.PACKAGE_BUILD == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FETCH_ENGINE: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'true' || 'false' }}
+        run: |
+          $engineDir = Join-Path $env:RUNNER_TEMP "engine"
+          $engineOk = $false
+          if ($env:FETCH_ENGINE -eq "true") {
+            if (Test-Path -LiteralPath (Join-Path $engineDir "chrome.exe") -PathType Leaf) {
+              Write-Host "Restored Windows $env:SLUG engine from cache at $engineDir"
+              $engineOk = $true
+            } else {
+              if (Test-Path -LiteralPath $engineDir) { Remove-Item -LiteralPath $engineDir -Recurse -Force }
+              & scripts/windows/fetch-engine.ps1 -Cpu $env:SLUG -Out $engineDir
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              $engineOk = $true
+            }
+          }
+          if ($env:FULL -eq "true") {
+            $innoDir = Join-Path $env:USERPROFILE ".cache\ardia-inno-6.7.4"
+            if (-not (Test-Path -LiteralPath (Join-Path $innoDir "ISCC.exe") -PathType Leaf)) {
+              $setup = Join-Path $env:RUNNER_TEMP "innosetup-6.7.4.exe"
+              Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe" -OutFile $setup
+              $hash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
+              if ($hash -ne "a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c") { throw "Inno Setup 6.7.4 SHA-256 mismatch: $hash" }
+              New-Item -ItemType Directory -Force -Path $innoDir | Out-Null
+              $run = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/NOICONS", "/PORTABLE=1", "/DIR=`"$innoDir`"" -Wait -PassThru
+              Remove-Item -LiteralPath $setup -Force -ErrorAction SilentlyContinue
+              if ($run.ExitCode -ne 0) { throw "Inno Setup installer exited with $($run.ExitCode)" }
+            }
+            "ARDIA_INNO_DIR=$innoDir" >> $env:GITHUB_ENV
+          }
+          "engine_ok=$($engineOk.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
       - name: Assemble the shippable GPUI Windows app
         id: assemble
-        if: ${{ !cancelled() && steps.build.outputs.engine_ok == 'true' }}
+        if: ${{ !cancelled() && steps.prep.outputs.engine_ok == 'true' }}
         shell: pwsh
-        run: scripts/windows/assemble-gpui.ps1 -Engine "${{ runner.temp }}/engine" -AppDll "target/$env:TARGET/release/ardia_app_host.dll" -UboDir "${{ steps.ubo.outputs.ext_dir }}" -UpdateVerify "${{ runner.temp }}/update-verify/ardia-update-verify.exe" -Out "${{ runner.temp }}/ArdiaGPUI" -Shippable -Version $env:VERSION -Build $env:BUILD
+        run: scripts/windows/assemble-gpui.ps1 -Engine "${{ runner.temp }}/engine" -AppDll "${{ runner.temp }}/win-bins/ardia_app_host.dll" -UboDir "${{ steps.ubo.outputs.ext_dir }}" -UpdateVerify "${{ runner.temp }}/win-bins/ardia-update-verify.exe" -Out "${{ runner.temp }}/ArdiaGPUI" -Shippable -Version $env:VERSION -Build $env:BUILD
       - name: Verify every DLL dependency
         if: ${{ !cancelled() && steps.assemble.outcome == 'success' }}
         shell: pwsh
@@ -406,23 +520,16 @@ jobs:
         if: ${{ success() && steps.installer-check.outcome == 'success' }}
         shell: pwsh
         run: scripts/windows/release-files.ps1 -Installer "${{ runner.temp }}/installer-gpui" -Identity "${{ runner.temp }}/ArdiaGPUI/Ardia.build.json" -Cpu $env:SLUG -Out "${{ runner.temp }}/release"
-      - uses: ./.github/actions/rust-cache-save
-        if: env.PACKAGE_BUILD == 'true'
-        with:
-          key_prefix: ${{ steps.env.outputs.key_prefix }}
-          lock: ${{ steps.env.outputs.lock }}
-          save: ${{ steps.env.outputs.save }}
-          main_scope: ${{ steps.env.outputs.main_scope }}
-          cache_path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-      - if: ${{ success() && steps.verify-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
+      - if: ${{ success() && env.PACKAGE_BUILD == 'true' && steps.prep.outputs.engine_ok == 'true' && steps.engine-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
-          path: packages/core-rs/target
-          key: gpui-win-verify-v1-${{ env.SLUG }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock') }}
+          path: ${{ runner.temp }}/engine
+          key: engine-win-${{ env.SLUG }}-v1-${{ hashFiles('scripts/windows/engine/prebuilt.json') }}
+      - if: ${{ success() && env.PACKAGE_BUILD == 'true' && env.FULL == 'true' && steps.inno-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/ardia-inno-6.7.4
+          key: inno-setup-6.7.4-v1
       - if: ${{ success() && steps.installer-check.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -469,11 +576,9 @@ jobs:
     needs: [gate, identity]
     if: ${{ !cancelled() && needs.identity.result == 'success' && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
     runs-on: ${{ needs.identity.outputs.arm64_build == 'true' && 'blacksmith-8vcpu-windows-2025' || 'ubuntu-24.04' }}
-    timeout-minutes: 90
+    timeout-minutes: 45
     permissions:
       contents: read
-    outputs:
-      staged: ${{ steps.installer.outcome == 'success' && 'true' || 'false' }}
     env:
       SLUG: arm64
       TARGET: aarch64-pc-windows-msvc
@@ -481,25 +586,15 @@ jobs:
       PACKAGE_BUILD: ${{ needs.identity.outputs.arm64_build }}
       VERSION: ${{ needs.identity.outputs.version }}
       BUILD: ${{ needs.identity.outputs.build }}
+      USE_RELEASE: ${{ (needs.identity.outputs.full == 'true' || inputs.version != '') && 'true' || 'false' }}
       CARGO_TERM_COLOR: never
       CARGO_INCREMENTAL: "0"
     steps:
-      - name: Skip the package build on a regular pull request
+      - name: Skip the build when Windows Arm64 is not in scope
         if: env.PACKAGE_BUILD != 'true'
         shell: bash
         run: |
-          echo "::notice::Windows GPUI (arm64) skips pull requests without the full-ci label. Main, releases and the full-ci label build Windows Arm64."
-      - name: Exclude the workspace from Windows Defender
-        if: env.PACKAGE_BUILD == 'true'
-        shell: pwsh
-        run: |
-          $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, $env:CARGO_HOME, $env:RUSTUP_HOME, $env:CARGO_TARGET_DIR, (Join-Path $env:USERPROFILE ".cargo"), (Join-Path $env:USERPROFILE ".rustup")) | Where-Object { $_ -and [System.IO.Path]::IsPathRooted($_) } | Select-Object -Unique
-          $processes = @("git.exe", "tar.exe", "zstd.exe", "cargo.exe", "rustc.exe", "rustup.exe", "rustdoc.exe", "clippy-driver.exe", "build-script-build.exe", "lld-link.exe", "link.exe", "cl.exe")
-          try {
-            Add-MpPreference -ExclusionPath $paths -ExclusionProcess $processes -ErrorAction Stop
-          } catch {
-            Write-Host "Defender exclusions unavailable: $($_.Exception.Message)"
-          }
+          echo "::notice::Windows GPUI (arm64) skips runs without full Windows scope. Releases, full Windows changes and the full-ci label build Windows Arm64."
       - name: Line endings as committed
         if: env.PACKAGE_BUILD == 'true'
         shell: bash
@@ -510,11 +605,7 @@ jobs:
         if: env.PACKAGE_BUILD == 'true'
         with:
           persist-credentials: false
-      - id: ubo
-        if: env.PACKAGE_BUILD == 'true'
-        uses: ./.github/actions/ubo
-        with:
-          out_dir: ${{ runner.temp }}/gpui-ubo
+          filter: blob:none
       - id: env
         if: env.PACKAGE_BUILD == 'true'
         uses: ./.github/actions/rust-env
@@ -551,27 +642,29 @@ jobs:
             if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 3010) { throw "vs_installer exited with $LASTEXITCODE" }
             $global:LASTEXITCODE = 0
           }
-      - name: Build ArdiaApp.dll, update verifier and fetch engine
+      - name: Build ArdiaApp.dll and update verifier
         id: build
         if: env.PACKAGE_BUILD == 'true'
         shell: bash
         env:
           ARDIA_RELEASE_VERSION: ${{ env.VERSION }}
-          GH_TOKEN: ${{ github.token }}
-          FETCH_ENGINE: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'true' || 'false' }}
         run: |
           set -euo pipefail
           work="$RUNNER_TEMP/win-build"
-          mkdir -p "$work"
-          cargo build --locked --release -p ardia-app-host --target "$TARGET" >"$work/app.log" 2>&1 &
-          app_pid=$!
-          pwsh -NoProfile -File scripts/windows/update-verify.ps1 -Cpu "$SLUG" -Out "$RUNNER_TEMP/update-verify" >"$work/verify.log" 2>&1 &
-          verify_pid=$!
-          engine_pid=""
-          if [ "$FETCH_ENGINE" = true ]; then
-            pwsh -NoProfile -File scripts/windows/fetch-engine.ps1 -Cpu "$SLUG" -Out "$RUNNER_TEMP/engine" >"$work/engine.log" 2>&1 &
-            engine_pid=$!
+          bins="$RUNNER_TEMP/win-bins"
+          mkdir -p "$work" "$bins"
+          if [ "$USE_RELEASE" = true ]; then
+            cargo_args=(--release)
+            profile_dir=release
+          else
+            cargo_args=(--profile ci-package)
+            profile_dir=ci-package
+            echo "Fast CI build: compiling ardia-app-host (arm64) with --profile ci-package (no ThinLTO)" >> "$GITHUB_STEP_SUMMARY"
           fi
+          cargo build --locked "${cargo_args[@]}" -p ardia-app-host --target "$TARGET" >"$work/app.log" 2>&1 &
+          app_pid=$!
+          pwsh -NoProfile -File scripts/windows/update-verify.ps1 -Cpu "$SLUG" -Out "$bins" >"$work/verify.log" 2>&1 &
+          verify_pid=$!
           failed=0
           for entry in "app:$app_pid" "verify:$verify_pid"; do
             name=${entry%%:*}
@@ -583,22 +676,140 @@ jobs:
             echo "::endgroup::"
             [ "$rc" = 0 ] || failed=1
           done
-          engine_ok=false
-          if [ -n "$engine_pid" ]; then
-            rc=0
-            wait "$engine_pid" || rc=$?
-            echo "::group::engine"
-            cat "$work/engine.log"
-            echo "::endgroup::"
-            if [ "$rc" = 0 ]; then engine_ok=true; else failed=1; fi
-          fi
-          echo "engine_ok=$engine_ok" >> "$GITHUB_OUTPUT"
-          [ "$failed" = 0 ]
+          [ "$failed" = 0 ] || exit 1
+          cp "target/$TARGET/$profile_dir/ardia_app_host.dll" "$bins/ardia_app_host.dll"
+      - name: Stage ARM64 Visual C++ runtime DLLs
+        if: ${{ success() && env.PACKAGE_BUILD == 'true' }}
+        shell: pwsh
+        run: |
+          . scripts/windows/vc-runtime.ps1
+          $redist = Find-VcRedist "arm64" ""
+          $dest = Join-Path $env:RUNNER_TEMP "win-bins\vc-redist"
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          foreach ($src in $redist.Files.Values) {
+            Copy-Item -LiteralPath $src -Destination $dest -Force
+          }
+      - uses: ./.github/actions/rust-cache-save
+        if: env.PACKAGE_BUILD == 'true'
+        with:
+          key_prefix: ${{ steps.env.outputs.key_prefix }}
+          lock: ${{ steps.env.outputs.lock }}
+          save: ${{ steps.env.outputs.save }}
+          main_scope: ${{ steps.env.outputs.main_scope }}
+          cache_path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+      - if: ${{ success() && env.PACKAGE_BUILD == 'true' && steps.verify-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: packages/core-rs/target
+          key: gpui-win-verify-v1-arm64-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock') }}
+      - if: ${{ success() && env.PACKAGE_BUILD == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-arm64-bins
+          overwrite: true
+          path: ${{ runner.temp }}/win-bins
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  gpui-arm64:
+    name: Windows GPUI (arm64)
+    needs: [gate, identity, gpui-arm64-build]
+    if: ${{ !cancelled() && needs.identity.result == 'success' && needs.gpui-arm64-build.result == 'success' && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
+    runs-on: ${{ needs.identity.outputs.arm64_build == 'true' && 'windows-11-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      SLUG: arm64
+      FULL: ${{ needs.identity.outputs.full }}
+      PACKAGE_BUILD: ${{ needs.identity.outputs.arm64_build }}
+      VERSION: ${{ needs.identity.outputs.version }}
+      BUILD: ${{ needs.identity.outputs.build }}
+    steps:
+      - name: Skip the package verification when Windows Arm64 is not in scope
+        if: env.PACKAGE_BUILD != 'true'
+        shell: bash
+        run: |
+          echo "::notice::Windows GPUI (arm64) skips runs without full Windows scope. Releases, full Windows changes and the full-ci label build Windows Arm64."
+      - name: Line endings as committed
+        if: env.PACKAGE_BUILD == 'true'
+        shell: bash
+        run: |
+          git config --global core.autocrlf false
+          git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: env.PACKAGE_BUILD == 'true'
+        with:
+          persist-credentials: false
+          filter: blob:none
+      - if: env.PACKAGE_BUILD == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: windows-arm64-bins
+          path: ${{ runner.temp }}/win-bins
+      - id: ubo
+        if: env.PACKAGE_BUILD == 'true'
+        uses: ./.github/actions/ubo
+        with:
+          out_dir: ${{ runner.temp }}/gpui-ubo
+      - id: engine-cache
+        if: env.PACKAGE_BUILD == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/engine
+          key: engine-win-${{ env.SLUG }}-v1-${{ hashFiles('scripts/windows/engine/prebuilt.json') }}
+      - id: inno-cache
+        if: env.PACKAGE_BUILD == 'true' && env.FULL == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/ardia-inno-6.7.4
+          key: inno-setup-6.7.4-v1
+      - name: Fetch Windows engine and prepare Inno Setup
+        id: prep
+        if: env.PACKAGE_BUILD == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FETCH_ENGINE: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'true' || 'false' }}
+        run: |
+          $engineDir = Join-Path $env:RUNNER_TEMP "engine"
+          $engineOk = $false
+          if ($env:FETCH_ENGINE -eq "true") {
+            if (Test-Path -LiteralPath (Join-Path $engineDir "chrome.exe") -PathType Leaf) {
+              Write-Host "Restored Windows $env:SLUG engine from cache at $engineDir"
+              $engineOk = $true
+            } else {
+              if (Test-Path -LiteralPath $engineDir) { Remove-Item -LiteralPath $engineDir -Recurse -Force }
+              & scripts/windows/fetch-engine.ps1 -Cpu $env:SLUG -Out $engineDir
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              $engineOk = $true
+            }
+          }
+          if ($env:FULL -eq "true") {
+            $innoDir = Join-Path $env:USERPROFILE ".cache\ardia-inno-6.7.4"
+            if (-not (Test-Path -LiteralPath (Join-Path $innoDir "ISCC.exe") -PathType Leaf)) {
+              $setup = Join-Path $env:RUNNER_TEMP "innosetup-6.7.4.exe"
+              Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe" -OutFile $setup
+              $hash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
+              if ($hash -ne "a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c") { throw "Inno Setup 6.7.4 SHA-256 mismatch: $hash" }
+              New-Item -ItemType Directory -Force -Path $innoDir | Out-Null
+              $run = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/NOICONS", "/PORTABLE=1", "/DIR=`"$innoDir`"" -Wait -PassThru
+              Remove-Item -LiteralPath $setup -Force -ErrorAction SilentlyContinue
+              if ($run.ExitCode -ne 0) { throw "Inno Setup installer exited with $($run.ExitCode)" }
+            }
+            "ARDIA_INNO_DIR=$innoDir" >> $env:GITHUB_ENV
+          }
+          "engine_ok=$($engineOk.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
       - name: Assemble the shippable GPUI Windows app
         id: assemble
-        if: ${{ !cancelled() && steps.build.outputs.engine_ok == 'true' }}
+        if: ${{ !cancelled() && steps.prep.outputs.engine_ok == 'true' }}
         shell: pwsh
-        run: scripts/windows/assemble-gpui.ps1 -Engine "${{ runner.temp }}/engine" -AppDll "target/$env:TARGET/release/ardia_app_host.dll" -UboDir "${{ steps.ubo.outputs.ext_dir }}" -UpdateVerify "${{ runner.temp }}/update-verify/ardia-update-verify.exe" -Out "${{ runner.temp }}/ArdiaGPUI" -Shippable -Version $env:VERSION -Build $env:BUILD
+        run: scripts/windows/assemble-gpui.ps1 -Engine "${{ runner.temp }}/engine" -AppDll "${{ runner.temp }}/win-bins/ardia_app_host.dll" -UboDir "${{ steps.ubo.outputs.ext_dir }}" -UpdateVerify "${{ runner.temp }}/win-bins/ardia-update-verify.exe" -VcRedist "${{ runner.temp }}/win-bins/vc-redist" -Out "${{ runner.temp }}/ArdiaGPUI" -Shippable -Version $env:VERSION -Build $env:BUILD
       - name: Verify every DLL dependency
         if: ${{ !cancelled() && steps.assemble.outcome == 'success' }}
         shell: pwsh
@@ -613,80 +824,31 @@ jobs:
           $installerParams = @{ Source = "${{ runner.temp }}/ArdiaGPUI"; Out = "${{ runner.temp }}/installer-gpui"; Cpu = $env:SLUG; Version = $env:VERSION }
           if (-not $env:RELEASE_VERSION) { $installerParams.FastCompression = $true }
           scripts/windows/make-installer.ps1 @installerParams
-      - uses: ./.github/actions/rust-cache-save
-        if: env.PACKAGE_BUILD == 'true'
-        with:
-          key_prefix: ${{ steps.env.outputs.key_prefix }}
-          lock: ${{ steps.env.outputs.lock }}
-          save: ${{ steps.env.outputs.save }}
-          main_scope: ${{ steps.env.outputs.main_scope }}
-          cache_path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-      - if: ${{ success() && steps.verify-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: packages/core-rs/target
-          key: gpui-win-verify-v1-arm64-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock') }}
-      - if: ${{ success() && steps.installer.outcome == 'success' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: windows-arm64-staged
-          path: |
-            ${{ runner.temp }}/installer-gpui/Ardia-Setup-arm64.exe
-            ${{ runner.temp }}/ArdiaGPUI/Ardia.build.json
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 1
-
-  gpui-arm64:
-    name: Windows GPUI (arm64)
-    needs: [gate, identity, gpui-arm64-build]
-    if: ${{ !cancelled() && needs.identity.result == 'success' && needs.gpui-arm64-build.result == 'success' && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
-    runs-on: ${{ needs.identity.outputs.arm64_build == 'true' && 'windows-11-arm' || 'ubuntu-24.04' }}
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    env:
-      SLUG: arm64
-      FULL: ${{ needs.identity.outputs.full }}
-      PACKAGE_BUILD: ${{ needs.identity.outputs.arm64_build }}
-      STAGED: ${{ needs.gpui-arm64-build.outputs.staged }}
-      VERSION: ${{ needs.identity.outputs.version }}
-      BUILD: ${{ needs.identity.outputs.build }}
-    steps:
-      - name: Skip the package build on a regular pull request
-        if: env.PACKAGE_BUILD != 'true'
-        shell: bash
-        run: |
-          echo "::notice::Windows GPUI (arm64) skips pull requests without the full-ci label. Main, releases and the full-ci label build Windows Arm64."
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        if: env.PACKAGE_BUILD == 'true' && env.STAGED == 'true'
-        with:
-          persist-credentials: false
-          sparse-checkout: scripts/windows
-      - if: env.PACKAGE_BUILD == 'true' && env.STAGED == 'true'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: windows-arm64-staged
-          path: ${{ runner.temp }}/arm64-staged
       - name: Install and uninstall the GPUI build
         id: installer-check
-        if: env.PACKAGE_BUILD == 'true' && env.STAGED == 'true'
+        if: ${{ !cancelled() && steps.installer.outcome == 'success' && env.FULL == 'true' }}
         shell: pwsh
-        run: scripts/windows/installer-check.ps1 -Setup "${{ runner.temp }}/arm64-staged/installer-gpui/Ardia-Setup-arm64.exe"
+        run: scripts/windows/installer-check.ps1 -Setup "${{ runner.temp }}/installer-gpui/Ardia-Setup-$env:SLUG.exe"
       - name: Name release files
         id: release-files
         if: ${{ success() && steps.installer-check.outcome == 'success' }}
         shell: pwsh
-        run: scripts/windows/release-files.ps1 -Installer "${{ runner.temp }}/arm64-staged/installer-gpui" -Identity "${{ runner.temp }}/arm64-staged/ArdiaGPUI/Ardia.build.json" -Cpu arm64 -Out "${{ runner.temp }}/release"
+        run: scripts/windows/release-files.ps1 -Installer "${{ runner.temp }}/installer-gpui" -Identity "${{ runner.temp }}/ArdiaGPUI/Ardia.build.json" -Cpu arm64 -Out "${{ runner.temp }}/release"
+      - if: ${{ success() && env.PACKAGE_BUILD == 'true' && steps.prep.outputs.engine_ok == 'true' && steps.engine-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/engine
+          key: engine-win-${{ env.SLUG }}-v1-${{ hashFiles('scripts/windows/engine/prebuilt.json') }}
+      - if: ${{ success() && env.PACKAGE_BUILD == 'true' && env.FULL == 'true' && steps.inno-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/ardia-inno-6.7.4
+          key: inno-setup-6.7.4-v1
       - if: ${{ success() && steps.installer-check.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: Ardia-Setup-arm64
-          path: ${{ runner.temp }}/arm64-staged/installer-gpui
+          path: ${{ runner.temp }}/installer-gpui
           if-no-files-found: ignore
           compression-level: 0
           retention-days: 14

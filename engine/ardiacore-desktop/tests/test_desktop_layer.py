@@ -13,7 +13,8 @@ DESKTOP = SOURCE / 'ardia' / 'desktop'
 LINUX = REPO / 'engine/ardiacore-linux/src/ardia/linux'
 WIN = REPO / 'scripts/windows/engine/src/ardia/win'
 CHROMIUM_HEADERS = ('ac_desktop_document_reducer.h', 'ac_desktop_engine_api.h',
-                    'ac_desktop_engine_ops.h', 'ac_desktop_host_core.h',
+                    'ac_desktop_engine_ops.h', 'ac_desktop_extension_view.h',
+                    'ac_desktop_host_core.h',
                     'ac_desktop_platform.h', 'ac_desktop_profile_ops.h',
                     'ac_desktop_sleep_core.h', 'ac_desktop_tab_observer.h',
                     'ac_desktop_tab_calls.h', 'ac_desktop_tab_policy.h',
@@ -1335,6 +1336,9 @@ class TabRevealTests(unittest.TestCase):
 class DesktopProfileOpsTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
     def test_profile_info_set_flag_warm_spare_load_and_fetch_icon_policy(self):
+        core = (DESKTOP / 'ac_desktop_host_core.cc').read_text()
+        create = core[core.index('Browser* DesktopHostCore::CreateHostedBrowser('):]
+        prepare = create[create.index('{') + 1:create.index('  Browser* browser = nullptr;')]
         source = (DESKTOP / 'ac_desktop_profile_ops.cc').read_text()
         helpers = source[source.index('bool BoolPref('):source.index('constexpr base::TimeDelta kIconFetchTimeout')]
         icon_helpers = source[source.index('base::DictValue NoIconDict('):source.index('class DesktopIconFetch')]
@@ -1469,6 +1473,10 @@ std::string Text(const base::FilePath& path) { return path.value; }
 
 namespace password_manager::prefs {
 constexpr char kCredentialsEnableService[] = "credentials_enable_service";
+}
+
+namespace prefs {
+constexpr char kDownloadBubblePartialViewEnabled[] = "download_bubble.partial_view_enabled";
 }
 
 namespace autofill::prefs {
@@ -1667,6 +1675,10 @@ constexpr uint64_t kMaxIconBytesArg = 1ULL << 40;
   std::move(done).Run(ErrorDict("unsupported"));
 }
 
+void PrepareHostedProfile([[maybe_unused]] Profile* profile) {
+""" + prepare + r"""
+}
+
 }
 
 int main() {
@@ -1674,6 +1686,14 @@ int main() {
   ProfileManager manager;
   BrowserProcess process{&manager};
   g_browser_process = &process;
+
+  for (bool private_window : {false, true}) {
+    Profile hosted;
+    hosted.off_the_record = private_window;
+    hosted.prefs.RegisterBool(prefs::kDownloadBubblePartialViewEnabled, true);
+    PrepareHostedProfile(&hosted);
+    assert(!BoolPref(&hosted, prefs::kDownloadBubblePartialViewEnabled));
+  }
 
   Profile regular;
   regular.path = base::FilePath("/data/Default");
@@ -1901,9 +1921,9 @@ int main() {
 
     def test_windows_profile_ops_forwards_shared_ops_and_normalizes_profile_paths(self):
         win_ops = (WIN / 'profile_ops.cc').read_text()
-        for op in ('loadComponentExtension', 'load', 'info', 'setFlag', 'warmSpareRenderer', 'fetchIcon'):
-            self.assertIn(f'op == "{op}"', win_ops)
-        self.assertIn('SupportedProfileOp(*op)', win_ops)
+        self.assertNotIn('SupportedProfileOp', win_ops)
+        self.assertIn('options.service_call =', win_ops)
+        self.assertIn('options.release_session =', win_ops)
         self.assertIn('ardia::desktop::DispatchDesktopProfileOp(', win_ops)
         win_api = (WIN / 'api.cc').read_text()
         self.assertIn('as_path.IsAbsolute()', win_api)
@@ -2767,6 +2787,341 @@ int main() {
             self.assertEqual(san_ran.returncode, 0, san_ran.stderr)
 
 
+MEDIA_ROUTING_PROGRAM = r"""
+#include <cassert>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+#include "ardia/desktop/ac_desktop_media_policy.h"
+
+namespace base {
+template <typename Function>
+Function* BindRepeating(Function* function) { return function; }
+struct DictValue {
+  std::string action;
+  std::optional<double> seconds;
+  void Set(std::string_view, std::string_view value) { action = value; }
+  void Set(std::string_view, double value) { seconds = value; }
+  std::optional<double> FindDouble(std::string_view) const { return seconds; }
+};
+using ListValue = DictValue;
+struct Value {
+  Value() = default;
+  explicit Value(const char*) {}
+  explicit Value(DictValue) {}
+};
+std::optional<std::string> WriteJson(const DictValue& args) { return args.action; }
+std::u16string UTF8ToUTF16(const std::string& text) { return {text.begin(), text.end()}; }
+int NullCallback() { return 0; }
+struct TimeDelta {
+  double seconds = 0;
+  bool is_zero() const { return seconds == 0; }
+};
+TimeDelta Seconds(double seconds) { return {seconds}; }
+}
+
+namespace media_session::mojom {
+struct MediaSession {
+  enum class SuspendType { kUI };
+};
+enum class MediaPlaybackState { kPaused, kPlaying };
+struct MediaSessionInfo {
+  enum class SessionState { kActive, kInactive };
+  SessionState state = SessionState::kInactive;
+  MediaPlaybackState playback_state = MediaPlaybackState::kPaused;
+};
+using MediaSessionInfoPtr = std::unique_ptr<MediaSessionInfo>;
+}
+
+namespace ardiacore {
+struct LinuxPageDocumentVideo;
+}
+
+constexpr int ISOLATED_WORLD_ID_CHROME_INTERNAL = 1;
+struct GURL {
+  bool web = true;
+  bool srcdoc = false;
+  bool blank = false;
+  bool IsAboutBlank() const { return blank; }
+  bool IsAboutSrcdoc() const { return srcdoc; }
+  bool SchemeIsHTTPOrHTTPS() const { return web; }
+  bool SchemeIsFile() const { return false; }
+};
+
+namespace content {
+struct RenderFrameHost {
+  int calls = 0;
+  GURL url;
+  RenderFrameHost* child = nullptr;
+  RenderFrameHost* parent = nullptr;
+  const ardiacore::LinuxPageDocumentVideo* video = nullptr;
+  RenderFrameHost* GetParent() { return parent; }
+  bool active = true;
+  bool IsPrimary() const { return true; }
+  bool IsRenderFrameLive() const { return true; }
+  bool IsActive() const { return active; }
+  RenderFrameHost& GetPage() { return *this; }
+  const GURL& GetLastCommittedURL() const { return url; }
+  void ExecuteJavaScriptInIsolatedWorld(std::u16string, int, int) { ++calls; }
+  void ForEachRenderFrameHost(auto run) {
+    run(this);
+    if (child) run(child);
+  }
+};
+struct WebContents;
+struct MediaSession {
+  RenderFrameHost* routed = nullptr;
+  int operations = 0;
+  bool active = false;
+  static MediaSession* GetIfExists(WebContents* tab);
+  RenderFrameHost* GetRoutedFrame() { return routed; }
+  media_session::mojom::MediaSessionInfoPtr GetMediaSessionInfoSync() {
+    auto info = std::make_unique<media_session::mojom::MediaSessionInfo>();
+    if (active) {
+      info->state = media_session::mojom::MediaSessionInfo::SessionState::kActive;
+    }
+    return info;
+  }
+  void Resume(media_session::mojom::MediaSession::SuspendType) { ++operations; }
+  void Suspend(media_session::mojom::MediaSession::SuspendType) { ++operations; }
+  void Stop(media_session::mojom::MediaSession::SuspendType) { ++operations; }
+  void NextTrack() { ++operations; }
+  void PreviousTrack() { ++operations; }
+  void Seek(base::TimeDelta) { ++operations; }
+  void SeekTo(base::TimeDelta) { ++operations; }
+};
+struct WebContents {
+  RenderFrameHost main;
+  MediaSession* session = nullptr;
+  RenderFrameHost* GetPrimaryMainFrame() { return &main; }
+};
+MediaSession* MediaSession::GetIfExists(WebContents* tab) { return tab->session; }
+}
+
+namespace ardia::desktop {
+void RunDesktopMediaCommand(content::WebContents* contents, std::string_view action,
+                            std::optional<double> seconds, content::RenderFrameHost* video_frame = nullptr);
+@SESSION_ACTIVE@
+@TRY_HANDLE@
+@DESKTOP@
+}
+
+namespace ardia_win {
+struct Reply { void Run(int) {} };
+int Ok() { return 0; }
+void ThawHiddenPage(content::WebContents*) {}
+std::string Text(const base::DictValue& data, std::string_view) { return data.action; }
+void RunMediaCommand(content::WebContents* tab, std::string) { ++tab->main.calls; }
+@WINDOWS@
+}
+
+namespace ardiacore {
+struct LinuxPageDocumentVideo {
+  bool has_video = false;
+  bool playing = false;
+  static const LinuxPageDocumentVideo* GetForCurrentDocument(content::RenderFrameHost* frame) { return frame->video; }
+};
+enum class LinuxMediaAction { kPlay, kRate };
+struct LinuxMediaCommand {
+  LinuxMediaAction action;
+  double seconds = 0;
+};
+std::optional<LinuxMediaCommand> ParseLinuxMediaCommand(const base::ListValue& args) {
+  return LinuxMediaCommand{args.action == "rate" ? LinuxMediaAction::kRate : LinuxMediaAction::kPlay,
+                           args.seconds.value_or(0)};
+}
+enum class LinuxSessionOperation { kResume, kSuspend, kNextTrack, kPreviousTrack, kSeek, kSeekTo, kStop, kRate };
+struct LinuxSessionCall {
+  LinuxSessionOperation operation;
+  double seconds = 0;
+};
+LinuxSessionCall ResolveLinuxMediaCommand(const LinuxMediaCommand& command, bool) {
+  return {command.action == LinuxMediaAction::kRate ? LinuxSessionOperation::kRate : LinuxSessionOperation::kResume,
+          command.seconds};
+}
+struct Done {
+  int* finished;
+  void Run(bool, base::Value) && { ++*finished; }
+};
+class LinuxPageMedia {
+ public:
+  explicit LinuxPageMedia(content::WebContents* contents) : contents_(contents) {}
+  content::WebContents* web_contents() const { return contents_; }
+  bool SessionPlaying() const { return false; }
+  void MediaCommand(const base::ListValue& args, Done done);
+
+ private:
+  content::WebContents* contents_;
+};
+@LINUX@
+}
+
+namespace ardia::desktop {
+struct DesktopTabCallReply {
+  int* replies;
+  void Run(base::Value) && { ++*replies; }
+};
+using DesktopTabPlatformOpFunction = void(content::WebContents*, const base::DictValue&, DesktopTabCallReply);
+struct DesktopTabPlatformOp {
+  DesktopTabPlatformOp() = default;
+  DesktopTabPlatformOp(DesktopTabPlatformOpFunction* function) : run(function) {}
+  DesktopTabPlatformOpFunction* run = nullptr;
+  explicit operator bool() const { return run != nullptr; }
+  void Run(content::WebContents* contents, const base::DictValue& args, DesktopTabCallReply reply) const {
+    run(contents, args, std::move(reply));
+  }
+};
+struct DesktopTabCallHooks {
+  DesktopTabPlatformOp media_command;
+};
+base::DictValue OkDict() { return {}; }
+std::string StringArg(const base::DictValue& args, std::string_view) { return args.action; }
+void ReplyOk(DesktopTabCallReply& reply) { std::move(reply).Run(base::Value(OkDict())); }
+bool DispatchMediaTabCall(content::WebContents* contents, std::string_view method, const base::DictValue& args,
+                          DesktopTabCallReply& reply, const DesktopTabCallHooks& hooks) {
+@DISPATCH@
+  return false;
+}
+}
+
+namespace ardiacore {
+using ardia::desktop::OkDict;
+using ardia::desktop::StringArg;
+@APP_HOST_MEDIA@
+ardia::desktop::DesktopTabCallHooks LinuxAppHostTabCallHooks() {
+  ardia::desktop::DesktopTabCallHooks hooks;
+@APP_HOST_HOOK@
+  return hooks;
+}
+}
+
+void RouteLinuxAppHostTabCallsThroughVideoReports() {
+  content::WebContents tab;
+  content::RenderFrameHost iframe;
+  tab.main.child = &iframe;
+  iframe.parent = &tab.main;
+  const ardiacore::LinuxPageDocumentVideo playing{true, true};
+  iframe.video = &playing;
+  const ardia::desktop::DesktopTabCallHooks hooks = ardiacore::LinuxAppHostTabCallHooks();
+  int replies = 0;
+  ardia::desktop::DesktopTabCallReply reply{&replies};
+  assert(ardia::desktop::DispatchMediaTabCall(&tab, "mediaCommand", {"rate", 2}, reply, hooks));
+  assert(replies == 1 && iframe.calls == 1 && tab.main.calls == 0);
+  iframe.video = nullptr;
+  ardia::desktop::DesktopTabCallReply fallback{&replies};
+  assert(ardia::desktop::DispatchMediaTabCall(&tab, "mediaCommand", {"rate", 1.5}, fallback, hooks));
+  assert(replies == 2 && iframe.calls == 1 && tab.main.calls == 1);
+  content::MediaSession session{&iframe};
+  tab.session = &session;
+  ardia::desktop::DesktopTabCallReply routed{&replies};
+  assert(ardia::desktop::DispatchMediaTabCall(&tab, "mediaCommand", {"seekBy", 15}, routed, hooks));
+  assert(replies == 3 && iframe.calls == 2 && tab.main.calls == 1);
+}
+
+void RouteThroughLinuxVideoReports() {
+  content::WebContents tab;
+  content::RenderFrameHost iframe;
+  tab.main.child = &iframe;
+  iframe.parent = &tab.main;
+  const ardiacore::LinuxPageDocumentVideo paused{true, false};
+  const ardiacore::LinuxPageDocumentVideo playing{true, true};
+  iframe.video = &playing;
+  ardiacore::LinuxPageMedia media(&tab);
+  int finished = 0;
+  media.MediaCommand({"rate", 2}, {&finished});
+  assert(finished == 1 && iframe.calls == 1 && tab.main.calls == 0);
+  tab.main.video = &paused;
+  media.MediaCommand({"rate", 1.5}, {&finished});
+  assert(finished == 2 && iframe.calls == 2 && tab.main.calls == 0);
+  iframe.video = nullptr;
+  media.MediaCommand({"rate", 1.25}, {&finished});
+  assert(finished == 3 && iframe.calls == 2 && tab.main.calls == 1);
+  tab.main.video = nullptr;
+  iframe.video = &paused;
+  media.MediaCommand({"rate", 0.5}, {&finished});
+  assert(finished == 4 && iframe.calls == 3 && tab.main.calls == 1);
+  content::MediaSession session{&tab.main};
+  tab.session = &session;
+  media.MediaCommand({"rate", 2}, {&finished});
+  assert(finished == 5 && iframe.calls == 3 && tab.main.calls == 2);
+  media.MediaCommand({"play", 0}, {&finished});
+  assert(finished == 6 && session.operations == 1 && iframe.calls == 3 && tab.main.calls == 2);
+}
+
+void KeepRoutedInlineFrames() {
+  using ardia::desktop::RunDesktopMediaCommand;
+  content::WebContents tab;
+  content::RenderFrameHost inline_frame;
+  tab.main.child = &inline_frame;
+  inline_frame.parent = &tab.main;
+  content::MediaSession session{&inline_frame};
+  tab.session = &session;
+  for (GURL url : {GURL{false, true, false}, GURL{false, false, true}}) {
+    inline_frame.url = url;
+    const int before = inline_frame.calls;
+    RunDesktopMediaCommand(&tab, "rate", 2);
+    RunDesktopMediaCommand(&tab, "seekBy", 15);
+    assert(inline_frame.calls == before + 2 && tab.main.calls == 0);
+  }
+  tab.main.url.web = false;
+  RunDesktopMediaCommand(&tab, "rate", 2);
+  assert(inline_frame.calls == 4 && tab.main.calls == 0);
+  tab.main.url.blank = true;
+  RunDesktopMediaCommand(&tab, "rate", 2);
+  assert(inline_frame.calls == 4 && tab.main.calls == 0);
+}
+
+int main(int argc, char** argv) {
+  assert(argc == 2);
+  content::WebContents tab;
+  content::RenderFrameHost child;
+  tab.main.child = &child;
+  content::MediaSession session{&child};
+  tab.session = &session;
+  const std::string_view platform = argv[1];
+  if (platform == "windows") {
+    ardia_win::MediaCommand(&tab, {"rate", 1.5}, {});
+    assert(child.calls == 1 && tab.main.calls == 0);
+    ardia_win::MediaCommand(&tab, {"rate", 17}, {});
+    assert(child.calls == 1 && tab.main.calls == 0);
+    ardia_win::MediaCommand(&tab, {"play", 0}, {});
+    assert(tab.main.calls == 1);
+  } else if (platform == "linux-video-reports") {
+    RouteThroughLinuxVideoReports();
+  } else if (platform == "inline-frames") {
+    KeepRoutedInlineFrames();
+  } else if (platform == "linux-app-host-tab-call") {
+    RouteLinuxAppHostTabCallsThroughVideoReports();
+  } else {
+    using ardia::desktop::RunDesktopMediaCommand;
+    RunDesktopMediaCommand(&tab, "seekBy", 15);
+    assert(child.calls == 1 && tab.main.calls == 0);
+    child.active = false;
+    RunDesktopMediaCommand(&tab, "rate", 2);
+    assert(child.calls == 1 && tab.main.calls == 0);
+    child.active = true;
+    tab.session = nullptr;
+    RunDesktopMediaCommand(&tab, "toggle", 0);
+    assert(tab.main.calls == 1 && child.calls == 1);
+    RunDesktopMediaCommand(&tab, "rate", 2, &child);
+    assert(tab.main.calls == 1 && child.calls == 2);
+    tab.session = &session;
+    session.active = true;
+    RunDesktopMediaCommand(&tab, "seekBy", 15);
+    assert(session.operations == 1 && tab.main.calls == 1 && child.calls == 2);
+    RunDesktopMediaCommand(&tab, "rate", 2);
+    assert(session.operations == 1 && tab.main.calls == 1 && child.calls == 3);
+    tab.session = nullptr;
+    tab.main.url.web = false;
+    RunDesktopMediaCommand(&tab, "rate", 2);
+    assert(tab.main.calls == 1);
+  }
+}
+"""
+
+
 MEDIA_POLICY_PROGRAM = r"""
 #include <cassert>
 #include <limits>
@@ -2797,6 +3152,44 @@ int main() {
 
 @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
 class MediaPolicyTests(unittest.TestCase):
+    def test_media_commands_run_once_in_the_routed_frame(self):
+        def function(path, signature):
+            source = path.read_text()
+            start = source.index(f'{signature}(')
+            return source[start:source.index('\n}', start) + 2]
+
+        def media_dispatch(path):
+            source = path.read_text()
+            start = source.index('  if (method == "mediaCommand") {')
+            return source[start:source.index('\n  }\n', start) + 4]
+
+        def app_host_media_hook(path):
+            source = path.read_text()
+            start = source.index('DesktopTabCallHooks TabCallHooks(')
+            hooks = source[start:source.index('\n  }\n', start)]
+            return '\n'.join(re.findall(r'^\s*hooks\.media_command = [^;]*;', hooks, re.M))
+
+        linux_media = LINUX / 'ac_linux_page_media.cc'
+        app_host = LINUX / 'ac_linux_app_host.cc'
+        program = MEDIA_ROUTING_PROGRAM.replace('@DESKTOP@', function(DESKTOP / 'ac_desktop_tab_calls.cc', 'void RunDesktopMediaCommand'))
+        program = program.replace('@SESSION_ACTIVE@', function(DESKTOP / 'ac_desktop_tab_calls.cc', 'bool SessionIsActive'))
+        program = program.replace('@TRY_HANDLE@', function(DESKTOP / 'ac_desktop_tab_calls.cc', 'bool TryHandleDesktopMediaCommand'))
+        program = program.replace('@WINDOWS@', function(WIN / 'tab_calls.cc', 'void MediaCommand'))
+        program = program.replace('@LINUX@', function(linux_media, 'content::RenderFrameHost* LinuxReportedVideoFrame')
+                                  + '\n' + function(linux_media, 'void LinuxPageMedia::MediaCommand'))
+        program = program.replace('@DISPATCH@', media_dispatch(DESKTOP / 'ac_desktop_tab_calls.cc'))
+        program = program.replace('@APP_HOST_MEDIA@', function(app_host, 'void RunLinuxTabMediaCommand'))
+        program = program.replace('@APP_HOST_HOOK@', app_host_media_hook(app_host))
+        with tempfile.TemporaryDirectory(prefix='ardia-media-routing-') as scratch:
+            unit = pathlib.Path(scratch, 'routing.cc')
+            unit.write_text(program)
+            binary = unit.with_suffix('')
+            subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-Wall', '-Wextra', '-Werror',
+                            '-I', str(SOURCE), str(unit), '-o', str(binary)], check=True, timeout=120)
+            for platform in ('linux', 'windows', 'linux-video-reports', 'inline-frames', 'linux-app-host-tab-call'):
+                with self.subTest(platform=platform):
+                    subprocess.run([str(binary), platform], check=True, timeout=60)
+
     def test_playback_rate_bounds_and_script_builder(self):
         compiler = os.environ.get('CXX', 'c++')
         with tempfile.TemporaryDirectory(prefix='ardia-desktop-media-') as scratch:
@@ -2804,6 +3197,213 @@ class MediaPolicyTests(unittest.TestCase):
             unit.write_text(MEDIA_POLICY_PROGRAM)
             binary = pathlib.Path(scratch, 'media_policy_test')
             built = subprocess.run([compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', '-I', str(SOURCE), str(unit),
+                                    '-o', str(binary)], capture_output=True, text=True, timeout=120)
+            self.assertEqual(built.returncode, 0, built.stderr)
+            ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60)
+            self.assertEqual(ran.returncode, 0, ran.stderr)
+
+
+@unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
+class TabCallDispatchTests(unittest.TestCase):
+    def test_has_live_frame_and_set_zoom_match_desktop_protocol(self):
+        tab_calls = (DESKTOP / 'ac_desktop_tab_calls.cc').read_text()
+        frame_helpers = tab_calls[tab_calls.index('std::string FrameIdOf('):tab_calls.index('\nbool WakeDesktopTabIfSleeping(')]
+        frame_helpers = frame_helpers.replace('\n}\n\nbool HasLiveDesktopFrame(', '\n\nbool HasLiveDesktopFrame(')
+        zoom_branch_start = tab_calls.index('  if (op == "setZoom") {')
+        zoom_branch = tab_calls[zoom_branch_start:tab_calls.index('\n  }\n', zoom_branch_start) + 4]
+        program = r"""
+#include <cassert>
+#include <cmath>
+#include <functional>
+#include <limits>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace base {
+std::string NumberToString(int value) { return std::to_string(value); }
+std::string StrCat(std::initializer_list<std::string_view> pieces) {
+  std::string out;
+  for (std::string_view piece : pieces) out.append(piece);
+  return out;
+}
+class DictValue {
+ public:
+  void SetString(std::string key, std::string value) { strings_[std::move(key)] = std::move(value); }
+  void SetDouble(std::string key, double value) { doubles_[std::move(key)] = value; }
+  const std::string* FindString(std::string_view key) const {
+    auto it = strings_.find(std::string(key));
+    return it == strings_.end() ? nullptr : &it->second;
+  }
+  std::optional<double> FindDouble(std::string_view key) const {
+    auto it = doubles_.find(std::string(key));
+    return it == doubles_.end() ? std::nullopt : std::optional<double>(it->second);
+  }
+ private:
+  std::map<std::string, std::string> strings_;
+  std::map<std::string, double> doubles_;
+};
+}
+
+namespace content {
+struct ChildId {
+  int value = 0;
+  int GetUnsafeValue() const { return value; }
+};
+struct GlobalRenderFrameHostId {
+  ChildId child_id;
+  int frame_routing_id = 0;
+};
+struct Page {
+  bool primary = true;
+  bool IsPrimary() const { return primary; }
+};
+class RenderFrameHost {
+ public:
+  GlobalRenderFrameHostId id;
+  bool live = false;
+  Page page;
+  std::vector<RenderFrameHost*> tree;
+  GlobalRenderFrameHostId GetGlobalId() const { return id; }
+  bool IsRenderFrameLive() const { return live; }
+  const Page& GetPage() const { return page; }
+  void ForEachRenderFrameHost(const std::function<void(RenderFrameHost*)>& fn) {
+    for (RenderFrameHost* frame : tree) fn(frame);
+  }
+};
+class WebContents {
+ public:
+  RenderFrameHost* main = nullptr;
+  RenderFrameHost* GetPrimaryMainFrame() const { return main; }
+};
+}
+
+namespace blink {
+double ZoomFactorToZoomLevel(double factor) { return factor * 10.0; }
+}
+
+namespace ardia {
+std::optional<double> last_zoom_level;
+void SetZoomInPage(content::WebContents*, double level) { last_zoom_level = level; }
+}
+
+struct DummyReply {
+  bool ok = false;
+  std::string error;
+};
+base::DictValue ErrorDict(std::string_view message) {
+  base::DictValue d;
+  d.SetString("error", std::string(message));
+  return d;
+}
+void ReplyOk(DummyReply& reply) { reply.ok = true; }
+void ReplyDict(DummyReply& reply, base::DictValue dict) {
+  if (const std::string* err = dict.FindString("error")) {
+    reply.error = *err;
+  }
+}
+
+""" + frame_helpers + r"""
+
+bool RunSetZoom(content::WebContents* contents,
+                const base::DictValue& args,
+                DummyReply& reply) {
+  std::string_view op = "setZoom";
+""" + zoom_branch + r"""
+  return false;
+}
+
+int main() {
+  content::RenderFrameHost main{{{1}, 2}, true, {true}, {}};
+  content::RenderFrameHost child_live{{{1}, 9}, true, {true}, {}};
+  content::RenderFrameHost child_dead{{{1}, 10}, false, {true}, {}};
+  content::RenderFrameHost non_primary{{{2}, 5}, true, {false}, {}};
+  main.tree = {&main, &child_live, &child_dead, &non_primary};
+  content::WebContents tab{&main};
+
+  base::DictValue empty;
+  assert(HasLiveDesktopFrame(&tab, empty));
+  assert(!HasLiveDesktopFrame(nullptr, empty));
+
+  base::DictValue ask_main;
+  ask_main.SetString("frame", "1:2");
+  assert(HasLiveDesktopFrame(&tab, ask_main));
+
+  base::DictValue ask_child_live;
+  ask_child_live.SetString("frame", "1:9");
+  assert(HasLiveDesktopFrame(&tab, ask_child_live));
+
+  base::DictValue ask_child_dead;
+  ask_child_dead.SetString("frame", "1:10");
+  assert(!HasLiveDesktopFrame(&tab, ask_child_dead));
+
+  base::DictValue ask_non_primary;
+  ask_non_primary.SetString("frame", "2:5");
+  assert(!HasLiveDesktopFrame(&tab, ask_non_primary));
+
+  base::DictValue ask_missing;
+  ask_missing.SetString("frame", "99:99");
+  assert(!HasLiveDesktopFrame(&tab, ask_missing));
+
+  base::DictValue ask_frame_id;
+  ask_frame_id.SetString("frameId", "1:9");
+  assert(HasLiveDesktopFrame(&tab, ask_frame_id));
+
+  main.live = false;
+  assert(!HasLiveDesktopFrame(&tab, empty));
+  assert(HasLiveDesktopFrame(&tab, ask_child_live));
+
+  base::DictValue factor_and_zoom;
+  factor_and_zoom.SetDouble("factor", 1.5);
+  factor_and_zoom.SetDouble("zoom", 2.0);
+  ardia::last_zoom_level.reset();
+  DummyReply ok_reply;
+  assert(RunSetZoom(&tab, factor_and_zoom, ok_reply));
+  assert(ok_reply.ok && ok_reply.error.empty());
+  assert(ardia::last_zoom_level && *ardia::last_zoom_level == 15.0);
+
+  base::DictValue zoom_only;
+  zoom_only.SetDouble("zoom", 1.25);
+  ardia::last_zoom_level.reset();
+  DummyReply zoom_reply;
+  assert(RunSetZoom(&tab, zoom_only, zoom_reply));
+  assert(zoom_reply.ok && zoom_reply.error.empty());
+  assert(ardia::last_zoom_level && *ardia::last_zoom_level == 12.5);
+
+  base::DictValue bad_factor;
+  bad_factor.SetDouble("factor", std::numeric_limits<double>::quiet_NaN());
+  ardia::last_zoom_level.reset();
+  DummyReply bad_reply;
+  assert(RunSetZoom(&tab, bad_factor, bad_reply));
+  assert(!bad_reply.ok && bad_reply.error == "bad arguments");
+  assert(!ardia::last_zoom_level);
+
+  base::DictValue zero_factor;
+  zero_factor.SetDouble("factor", 0.0);
+  ardia::last_zoom_level.reset();
+  DummyReply zero_reply;
+  assert(RunSetZoom(&tab, zero_factor, zero_reply));
+  assert(!zero_reply.ok && zero_reply.error == "bad arguments");
+  assert(!ardia::last_zoom_level);
+
+  base::DictValue missing_factor;
+  ardia::last_zoom_level.reset();
+  DummyReply missing_reply;
+  assert(RunSetZoom(&tab, missing_factor, missing_reply));
+  assert(!missing_reply.ok && missing_reply.error == "bad arguments");
+  assert(!ardia::last_zoom_level);
+
+  return 0;
+}
+"""
+        compiler = os.environ.get('CXX', 'c++')
+        with tempfile.TemporaryDirectory(prefix='ardia-desktop-tab-calls-') as scratch:
+            unit = pathlib.Path(scratch, 'tab_calls_test.cc')
+            unit.write_text(program)
+            binary = pathlib.Path(scratch, 'tab_calls_test')
+            built = subprocess.run([compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', str(unit),
                                     '-o', str(binary)], capture_output=True, text=True, timeout=120)
             self.assertEqual(built.returncode, 0, built.stderr)
             ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60)

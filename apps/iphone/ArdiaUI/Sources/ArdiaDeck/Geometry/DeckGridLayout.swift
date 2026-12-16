@@ -28,6 +28,7 @@ nonisolated public struct DeckGridLayout: Hashable, Sendable {
   public let columnWidth: CGFloat
   public let faceHeight: CGFloat
   public let corner: CGFloat
+  public let closeCenterInset: CGFloat
   public let side: CGFloat
   public let top: CGFloat
   public let bottom: CGFloat
@@ -37,13 +38,12 @@ nonisolated public struct DeckGridLayout: Hashable, Sendable {
     columns = max(1, Int(((available + Self.columnSpacing) / (Self.columnMin + Self.columnSpacing)).rounded(.down)))
     columnWidth = min(Self.columnMax, max(0, (available - Self.columnSpacing * CGFloat(columns - 1)) / CGFloat(columns)))
     faceHeight = columnWidth * g.height / g.width
-    corner = max(g.screenCorner - Self.edge, 0)
+    corner = g.cardCorner
+    closeCenterInset = max(g.screenCorner - Self.edge, Self.closeInsetLeast)
     side = g.safeSide + Self.edge
     top = g.safeTop + Self.topInset
     bottom = g.height - g.barCenterY + Self.bottomAboveBar
   }
-
-  public var closeCenterInset: CGFloat { max(corner, Self.closeInsetLeast) }
 
   public var cellHeight: CGFloat { Self.headerRow + Self.belowHeader + faceHeight }
 

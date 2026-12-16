@@ -1,14 +1,14 @@
-export type AppIconStyle = "paint" | "minimal";
+export type AppIconStyle = "glass" | "paint";
 
-export const APP_ICON_STYLES: readonly AppIconStyle[] = ["paint", "minimal"];
+export const APP_ICON_STYLES: readonly AppIconStyle[] = ["glass", "paint"];
 
-export const APP_ICON_STYLE_NAMES: Record<AppIconStyle, string> = { paint: "Paint", minimal: "Minimal" };
+export const APP_ICON_STYLE_NAMES: Record<AppIconStyle, string> = { glass: "Glass", paint: "Paint" };
 
 export const DEFAULT_APP_ICON = "default";
 
-const MINIMAL_SUFFIX = "-flat";
+const PAINT_SUFFIX = "-flat";
 
-const PAINT_ICONS = [
+const GLASS_ICONS = [
   { id: "default", name: "Default" },
   { id: "midnight", name: "Midnight" },
   { id: "daylight", name: "Daylight" },
@@ -21,8 +21,8 @@ const PAINT_ICONS = [
 export type AppIconChoice = { id: string; name: string; style: AppIconStyle };
 
 export const APP_ICONS: readonly AppIconChoice[] = [
-  ...PAINT_ICONS.map((icon) => ({ ...icon, style: "paint" as const })),
-  ...PAINT_ICONS.map((icon) => ({ id: `${icon.id}${MINIMAL_SUFFIX}`, name: icon.name, style: "minimal" as const })),
+  ...GLASS_ICONS.map((icon) => ({ ...icon, style: "glass" as const })),
+  ...GLASS_ICONS.map((icon) => ({ id: `${icon.id}${PAINT_SUFFIX}`, name: icon.name, style: "paint" as const })),
 ];
 
 export const APP_ICON_IDS = APP_ICONS.map((icon) => icon.id);
@@ -37,13 +37,13 @@ const iconOf = (id: string) => APP_ICONS.find((icon) => icon.id === id);
 
 export const isAppIcon = (id: string) => iconOf(id) !== undefined;
 
-export const styleOf = (id: string): AppIconStyle => iconOf(id)?.style ?? "paint";
+export const styleOf = (id: string): AppIconStyle => iconOf(id)?.style ?? "glass";
 
-export const nameOf = (id: string) => iconOf(id)?.name ?? PAINT_ICONS[0].name;
+export const nameOf = (id: string) => iconOf(id)?.name ?? GLASS_ICONS[0].name;
 
-export const appIconSummary = (id: string) => (styleOf(id) === "minimal" ? `${nameOf(id)}, ${APP_ICON_STYLE_NAMES.minimal}` : nameOf(id));
+export const appIconSummary = (id: string) => (styleOf(id) === "paint" ? `${nameOf(id)}, ${APP_ICON_STYLE_NAMES.paint}` : nameOf(id));
 
-export const appIconAccessibilityLabel = (id: string) => (styleOf(id) === "minimal" ? `${nameOf(id)}, ${APP_ICON_STYLE_NAMES.minimal.toLowerCase()}` : nameOf(id));
+export const appIconAccessibilityLabel = (id: string) => (styleOf(id) === "paint" ? `${nameOf(id)}, ${APP_ICON_STYLE_NAMES.paint.toLowerCase()}` : nameOf(id));
 
 export function offeredAppIcons(choices: readonly string[]): string[] {
   const given = new Set(choices);

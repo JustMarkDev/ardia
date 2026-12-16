@@ -111,10 +111,6 @@ struct DownloadQuitHold {
 
 static QUIT_ATTEMPTS: AtomicU64 = AtomicU64::new(0);
 
-pub(crate) fn quit_question_tag(attempt: u64) -> String {
-    format!("quit-question-{attempt}")
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HostedWindow {
     pub window: usize,
@@ -213,6 +209,7 @@ pub enum ShellEffect {
     ShowAbout,
     MinimizeAll,
     ArrangeInFront,
+    ToggleLittleSearch,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1331,6 +1328,7 @@ impl AppCoordinator {
 
     pub(crate) fn theme_stale(&self) {
         self.theme_bell.ring();
+        self.sync_app_icon_on_stale(self.side.is_owner());
     }
 
     pub fn set_waker(&self, waker: impl Fn() + Send + Sync + 'static) {
@@ -1545,25 +1543,21 @@ impl AppCoordinator {
         {
             self.post(|coordinator| coordinator.report_cli_active_tab());
         }
-        if update.changes.topics.intersects(Topics::SETTINGS) {
+        let topics = update.changes.topics;
+        if topics.intersects(Topics::SETTINGS) {
             self.post(|coordinator| coordinator.sync_control_server());
             self.post(|coordinator| coordinator.note_lifecycle_settings());
             let hides = update.state.settings.hide_toolbar_while_scrolling;
             self.post(move |coordinator| coordinator.sync_page_scroll_direction(hides));
         }
-        if update
-            .changes
-            .topics
-            .intersects(Topics::SETTINGS | Topics::PROFILES)
-        {
+        if topics.intersects(Topics::SETTINGS | Topics::PROFILES) {
             self.post(|coordinator| coordinator.sync_user_scripts());
         }
-        if update.changes.topics.intersects(Topics::BOOKMARKS)
-            && self.bookmarks_need_push(&update.state)
-        {
+        self.sync_app_icon_on_update(topics);
+        if topics.intersects(Topics::BOOKMARKS) && self.bookmarks_need_push(&update.state) {
             self.post(|coordinator| coordinator.push_engine_bookmarks());
         }
-        if update.changes.topics.intersects(Topics::TABS) {
+        if topics.intersects(Topics::TABS) {
             self.note_tabs_for_file_arms(&update.state);
             self.end_closed_handoffs();
         }
@@ -1605,7 +1599,7 @@ impl AppCoordinator {
                 }
             });
         }
-        self.after_first_windows(|_| crate::app_icon_choice::restore());
+        self.after_first_windows(AppCoordinator::restore_app_icon);
         crate::system_probe::prewarm_login_item();
         let launch_consent = crate::counted::token();
         crate::system_probe::prewarm_default_browser_then(move |is_default| {
@@ -2168,8 +2162,7 @@ impl AppCoordinator {
     }
 
     pub fn focus_platform_window(&self) {
-        let window = self.platform_window();
-        self.focus_browser_window(window.as_ref());
+        self.focus_browser_window(self.platform_window().as_ref());
     }
 
     pub fn command_window(&self, state: &ardia_state::BrowserState) -> Option<WindowId> {
@@ -2190,12 +2183,8 @@ impl AppCoordinator {
 
     #[cfg(target_os = "macos")]
     pub(crate) fn window_of_native(&self, native: usize) -> Option<WindowId> {
-        let engine_window = self.hosted_engine_window(native)?;
-        self.bridge
-            .try_lock()?
-            .windows
-            .by_right(&engine_window)
-            .cloned()
+        let id = self.hosted_engine_window(native)?;
+        self.bridge.try_lock()?.windows.by_right(&id).cloned()
     }
 
     #[cfg(target_os = "macos")]
@@ -3608,9 +3597,14 @@ impl UiHost for AppCoordinator {
     }
 
     fn run_app_command(&self, window: WindowId, command: &str) {
-        if let Err(problem) = self.run_command_at(command, None, Some(window), None) {
+        let target = Some(window).filter(|w| w.as_str() != ardia_ui::little_search::WINDOW_ID);
+        if let Err(problem) = self.run_command_at(command, None, target, None) {
             log::debug!("{command} didn't run: {problem}");
         }
+    }
+
+    fn open_in_little_ardia(&self, url: String) {
+        self.open_little_ardia_from_search(url);
     }
 
     fn page_engine_command(&self, command: ardia_ui::host::PageEngineCommand) {
@@ -4390,10 +4384,12 @@ impl UiHost for AppCoordinator {
 
     fn prompt_in_window(
         &self,
-        window: WindowId,
+        window_id: WindowId,
         prompt: ardia_ui::TextPrompt,
+        window: &mut gpui::Window,
+        cx: &mut gpui::App,
     ) -> Option<futures::channel::oneshot::Receiver<Option<String>>> {
-        Some(self.prompt_in(&window, prompt))
+        Some(self.prompt_in(&window_id, prompt, window, cx))
     }
 
     fn arc_themes(&self) -> futures::channel::oneshot::Receiver<Vec<ardia_ui::ArcThemeChoice>> {

@@ -11,12 +11,12 @@ export const OPERATING_SYSTEMS = [
 ].join(", ");
 
 export const FEATURE_LIST = [
-  "Arc-style vertical sidebar with pinned tabs, nested folders, spaces and favorites",
-  "Dia-inspired look with optional Arc layout mode",
-  "Built on real Chromium with full Chrome Web Store extension support and DevTools",
+  "Collapsible sidebar with pinned tabs, nested folders, spaces and favorites",
+  "Horizontal or vertical tabs and themes for each profile",
+  "Chromium with Chrome Web Store extensions and DevTools",
   "Full uBlock Origin built in with Google background services removed",
   "One-click Arc importer for spaces, pinned tabs, folders, splits, themes, passwords, cookies and Air Traffic Control rules",
-  "No built-in AI; bring your own Claude Code or Codex through the ardia CLI (ardia browse and ardia computer)",
+  "Optional Command Line plugin for scripts, Claude Code and Codex",
   "Split view up to three panes, Peek link previews, Little Ardia quick windows and auto Picture-in-Picture",
   "End-to-end encrypted sync through your own iCloud Drive or chosen folder",
 ];

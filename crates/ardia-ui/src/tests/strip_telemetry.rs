@@ -214,7 +214,7 @@ fn only_an_open_tab_picked_from_the_strip_overflow_menu_counts(cx: &mut TestAppC
 }
 
 #[gpui::test]
-fn sidebar_rows_that_fade_in_and_out_are_counted(cx: &mut TestAppContext) {
+fn sidebar_rows_that_fade_in_are_counted_and_closed_rows_start_no_motion(cx: &mut TestAppContext) {
     let sharing = crate::tests::sharing::on("strip-telemetry-sidebar");
     let browser = Browser::open(cx);
     browser.redraw(cx);
@@ -234,5 +234,5 @@ fn sidebar_rows_that_fade_in_and_out_are_counted(cx: &mut TestAppContext) {
     browser.redraw(cx);
     browser.redraw(cx);
     let counts = ardia_telemetry::counts::take(sharing.on.as_ref());
-    assert_eq!(field(&counts, "sidebar_tab_close_motions"), 1, "{counts:?}");
+    assert_eq!(field(&counts, "sidebar_tab_close_motions"), 0, "{counts:?}");
 }

@@ -5,6 +5,8 @@ use crate::settings::rows::Pane;
 use crate::settings::subpages::Detail;
 
 pub const EXTENSIONS_ROW: &str = "profiles.extensions";
+pub const ADDRESS_BAR_ACTION_ROW: &str = "appearance.addressBarAction";
+pub const BUNDLED_CONTENT_BLOCKER_ID: &str = "blockjmkbacgjkknlgpkjjiijinjdanf";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SettingsDestination {
@@ -45,6 +47,13 @@ impl SettingsDestination {
         match profile {
             Some(profile) => Self::profile(profile),
             None => Self::pane(Pane::Profiles),
+        }
+    }
+
+    pub fn address_bar_action() -> Self {
+        SettingsDestination {
+            reveal: Some(ADDRESS_BAR_ACTION_ROW),
+            ..Self::pane(Pane::Appearance)
         }
     }
 
@@ -111,6 +120,17 @@ impl SettingsDestination {
         }
     }
 
+    pub fn filter_lists() -> Self {
+        SettingsDestination {
+            detail: Some(Detail::FilterLists),
+            ..Self::pane(Pane::General)
+        }
+    }
+
+    pub fn extension_options(extension_id: &str) -> Option<Self> {
+        (extension_id == BUNDLED_CONTENT_BLOCKER_ID).then(Self::filter_lists)
+    }
+
     pub fn plugin(name: &str) -> Self {
         SettingsDestination {
             detail: Some(Detail::Plugin(name.to_owned())),
@@ -149,10 +169,7 @@ impl SettingsDestination {
                 detail: Some(Detail::SiteSearch),
                 ..Self::profiles_with(profile)
             },
-            "filterlists" => SettingsDestination {
-                detail: Some(Detail::FilterLists),
-                ..Self::pane(Pane::General)
-            },
+            "filterlists" => Self::filter_lists(),
             "crashdetails" => SettingsDestination {
                 detail: Some(Detail::CrashDetails),
                 ..Self::pane(Pane::Advanced)
@@ -222,6 +239,7 @@ impl SettingsDestination {
             (Some(Detail::SiteSearch), _) => "settings_opens_to_site_search",
             (Some(Detail::Plugin(_)), _) => "settings_opens_to_plugin",
             (_, Some(EXTENSIONS_ROW)) => "settings_opens_to_extensions",
+            (_, Some(ADDRESS_BAR_ACTION_ROW)) => "settings_opens_to_address_bar_action",
             (None, _) if self.profile.is_some() => "settings_opens_to_profile",
             _ => match self.pane {
                 Pane::General => "settings_opens_to_general",
@@ -313,6 +331,22 @@ mod tests {
     }
 
     #[test]
+    fn the_bundled_content_blocker_options_open_ardia_filter_lists() {
+        assert_eq!(
+            SettingsDestination::extension_options(BUNDLED_CONTENT_BLOCKER_ID),
+            Some(SettingsDestination::filter_lists())
+        );
+        assert_eq!(
+            SettingsDestination::from_section("filterlists", None),
+            SettingsDestination::extension_options(BUNDLED_CONTENT_BLOCKER_ID)
+        );
+        assert_eq!(
+            SettingsDestination::extension_options("cjpalhdlnbpafiamejdnhcphjbkeiagm"),
+            None
+        );
+    }
+
+    #[test]
     fn every_destination_counts_under_its_own_name() {
         let profile = ProfileId::new("p");
         let mut names: Vec<&str> = Pane::ALL
@@ -329,6 +363,7 @@ mod tests {
                 SettingsDestination::cards(profile.clone()).count_name(),
                 SettingsDestination::other_engines(profile).count_name(),
                 SettingsDestination::plugin("p").count_name(),
+                SettingsDestination::address_bar_action().count_name(),
             ])
             .collect();
         let all = names.len();

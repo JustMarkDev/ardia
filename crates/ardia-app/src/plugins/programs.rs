@@ -303,6 +303,9 @@ pub fn launcher_owner(target: &[u8], store: &Path) -> Option<String> {
         return None;
     }
     let parts: Vec<&[u8]> = target[base.len()..].split(|b| *b == b'/').collect();
+    if cfg!(target_os = "linux") && parts == [b"cli".as_slice(), launcher::BROWSER.as_bytes()] {
+        return Some("cli".to_owned());
+    }
     if parts.len() < 3
         || parts
             .iter()
@@ -534,23 +537,6 @@ impl Bin {
     }
 }
 
-pub fn link_target_path(program: &Program, plugin: &str, places: &Places) -> PathBuf {
-    places
-        .plugin_store(plugin)
-        .join(CURRENT)
-        .join(&program.path)
-}
-
-fn link_problem_adopting(
-    program: &Program,
-    plugin: &str,
-    places: &Places,
-    bin: &Result<Bin, Refusal>,
-    adoptable: Option<Adoptable<'_>>,
-) -> Option<Refusal> {
-    check_link(program, plugin, places, bin, adoptable).err()
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Seen {
     Absent,
@@ -578,7 +564,8 @@ fn check_link(
     if let Some(hidden) = places
         .shadowable
         .iter()
-        .find_map(|dir| os::shadowed(dir, &program.name))
+        .filter_map(|dir| os::shadowed(dir, &program.name))
+        .find(|hidden| !os::is_ardia_launcher(hidden))
     {
         return Err(refusal(
             format!(
@@ -599,7 +586,7 @@ fn check_link(
         ));
     }
     let path = places.bin_dir.join(&program.name);
-    let target = link_target_path(program, plugin, places);
+    let target = launcher::target(program, plugin, places);
     let Some(present) = bin.exists(&program.name) else {
         return Err(refusal(
             format!("{} couldn't be checked", path.display()),
@@ -658,8 +645,7 @@ fn link_one(
     let Ok(bin) = bin else {
         return Ok(LinkedOne::Kept);
     };
-    let target = os::path_bytes(&link_target_path(program, plugin, places));
-    commit_link(bin, &program.name, &places.bin_dir, &target, &seen)
+    launcher::commit(bin, program, plugin, places, &seen)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1349,7 +1335,8 @@ pub fn install_adopting(
         let held: BTreeMap<String, Refusal> = programs
             .iter()
             .filter_map(|p| {
-                link_problem_adopting(p, plugin, places, &bin, adoptable(p))
+                check_link(p, plugin, places, &bin, adoptable(p))
+                    .err()
                     .map(|r| (p.name.clone(), r))
             })
             .collect();
@@ -1469,6 +1456,10 @@ fn withdraw_locked(plugin: &str, places: &Places) {
     if !is_real_folder(&plugin_store) {
         return;
     }
+    #[cfg(target_os = "linux")]
+    if plugin == "cli" {
+        pointer::remove(&plugin_store, launcher::BROWSER);
+    }
     for link in [CURRENT, PREVIOUS] {
         pointer::remove(&plugin_store, link);
     }
@@ -1537,6 +1528,7 @@ pub fn withdraw_all_but(
     }
 }
 
+mod launcher;
 mod os;
 
 #[cfg(test)]

@@ -18,9 +18,7 @@ enum Corner : int { kNoCorner = -1, kTopLeft = 0, kTopRight = 1, kBottomLeft = 2
 
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kCornerInset = 10;
-constexpr double kBrowserCardInset = 9, kBrowserCardRadius = 10;
-constexpr double kFreeRadius = 6;
-constexpr double kSnappedRadius = kBrowserCardRadius - (kCornerInset - kBrowserCardInset);
+constexpr double kWindowRadius = 24;
 constexpr double kDragFlingSpeed = 350;
 constexpr double kSwipeSureFlingDelta = 10;
 constexpr double kTuckPastEdge = 0.5, kUntuckPull = 48, kCornerPull = 80;
@@ -61,14 +59,6 @@ inline Rect CornerFrame(Corner corner, double w, double h, Rect visible) {
   return {std::round(left ? inner.x : inner.maxX() - w), std::round(top ? inner.maxY() - h : inner.y), w, h};
 }
 
-inline Corner SnappedCorner(Rect frame, Rect visible) {
-  for (Corner corner : {kTopLeft, kTopRight, kBottomLeft, kBottomRight}) {
-    const Rect at = CornerFrame(corner, frame.w, frame.h, visible);
-    if (std::fabs(at.x - frame.x) <= 0.5 && std::fabs(at.y - frame.y) <= 0.5) return corner;
-  }
-  return kNoCorner;
-}
-
 inline Rect FlickLanding(Rect frame, Point velocity) {
   if (std::fabs(velocity.x) < kSidewaysFlick * std::fabs(velocity.y)) return frame;
   return {frame.x + velocity.x * kFlickReach, frame.y, frame.w, frame.h};
@@ -98,8 +88,6 @@ inline bool PulledPastHalf(Rect frame, Rect visible, bool tuckedRight) {
   const double middle = visible.x + visible.w / 2, centre = frame.x + frame.w / 2;
   return tuckedRight ? centre < middle : centre > middle;
 }
-
-inline double CornerRadius(Rect frame, Rect visible) { return SnappedCorner(frame, visible) == kNoCorner ? kFreeRadius : kSnappedRadius; }
 
 inline Point FingerDelta(double scrollingDeltaX, double scrollingDeltaY, bool inverted) {
   return {inverted ? scrollingDeltaX : -scrollingDeltaX, inverted ? -scrollingDeltaY : scrollingDeltaY};

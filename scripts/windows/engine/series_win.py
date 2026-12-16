@@ -283,13 +283,18 @@ def chromium_layer(tree):
     source_root = os.path.join(REPO, 'engine/chromium/src')
     owned = os.path.join('chrome', 'browser', 'ardia')
     changed = 0
+    favicons = {
+        os.path.join('components', 'resources', scale, 'chromium', 'favicon_product.png'):
+        os.path.join(source_root, 'chrome', 'app', 'theme', scale, 'common', 'favicon_ntp.png')
+        for scale in ('default_100_percent', 'default_200_percent')
+    }
     for rel, path in files_under(source_root).items():
         if rel == owned or rel.startswith(owned + os.sep):
             continue
         target = os.path.join(tree, rel)
         if not os.path.isfile(target):
             sys.exit(f'series_win.py: {rel} is not in the tree: engine/chromium/src replaces files, it adds none')
-        changed += copy_if_changed(path, target)
+        changed += copy_if_changed(favicons.get(rel, path), target)
     with tempfile.TemporaryDirectory() as scratch:
         work = os.path.join(scratch, 'ardia')
         prepare_layer(work)

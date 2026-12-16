@@ -65,6 +65,52 @@ nonisolated public struct SpaceFolder: Identifiable, Hashable, Sendable {
   }
 }
 
+nonisolated public struct SpaceNode: Identifiable, Hashable, Sendable {
+  public static let mostDepth = 16
+
+  public var id: String
+  public var title: String
+  public var link: SpaceLink?
+  public var children: [SpaceNode]
+
+  public init(link: SpaceLink) {
+    self.id = link.id
+    self.title = link.displayTitle
+    self.link = link
+    self.children = []
+  }
+
+  public init(id: String, title: String, children: [SpaceNode]) {
+    self.id = id
+    self.title = title
+    self.link = nil
+    self.children = children
+  }
+
+  public var isGroup: Bool { link == nil }
+
+  public var displayTitle: String { title.isEmpty && isGroup ? "Untitled Folder" : title }
+}
+
+nonisolated public struct SpaceTreeRow: Identifiable, Hashable, Sendable {
+  public var id: String
+  public var node: SpaceNode
+  public var depth: Int
+  public var isOpen: Bool
+
+  public static func rows(_ nodes: [SpaceNode], open: Set<String>, parent: String = "", depth: Int = 0) -> [SpaceTreeRow] {
+    guard depth < SpaceNode.mostDepth else { return [] }
+    var rows: [SpaceTreeRow] = []
+    for node in nodes {
+      let id = "\(parent)/\(node.id)"
+      let isOpen = node.isGroup && open.contains(id)
+      rows.append(SpaceTreeRow(id: id, node: node, depth: depth, isOpen: isOpen))
+      if isOpen { rows += Self.rows(node.children, open: open, parent: id, depth: depth + 1) }
+    }
+    return rows
+  }
+}
+
 nonisolated public struct SpacePage: Identifiable, Hashable, Sendable {
   public var id: String
   public var name: String
@@ -72,19 +118,37 @@ nonisolated public struct SpacePage: Identifiable, Hashable, Sendable {
   public var look: SpaceLook
   public var pinned: [SpaceLink]
   public var folders: [SpaceFolder]
+  public var pinnedTabs: [SpaceNode]
+  public var bookmarks: [SpaceNode]
   public var devices: [SpaceDevice]
 
-  public init(id: String, name: String, symbol: String? = nil, look: SpaceLook, pinned: [SpaceLink] = [], folders: [SpaceFolder] = [], devices: [SpaceDevice] = []) {
+  public init(
+    id: String, name: String, symbol: String? = nil, look: SpaceLook, pinned: [SpaceLink] = [], folders: [SpaceFolder] = [],
+    pinnedTabs: [SpaceNode] = [], bookmarks: [SpaceNode] = [], devices: [SpaceDevice] = []
+  ) {
     self.id = id
     self.name = name
     self.symbol = symbol
     self.look = look
     self.pinned = pinned
     self.folders = folders
+    self.pinnedTabs = pinnedTabs
+    self.bookmarks = bookmarks
     self.devices = devices
   }
 
-  public var isEmpty: Bool { pinned.isEmpty && folders.isEmpty && devices.allSatisfy(\.links.isEmpty) }
+  public func pinnedRows(open: Set<String>) -> [SpaceTreeRow] {
+    pinned.map { SpaceTreeRow(id: "tile/\($0.id)", node: SpaceNode(link: $0), depth: 0, isOpen: false) }
+      + SpaceTreeRow.rows(pinnedTabs, open: open, parent: "pinned")
+  }
+
+  public func bookmarkRows(open: Set<String>) -> [SpaceTreeRow] {
+    SpaceTreeRow.rows(bookmarks, open: open, parent: "bookmarks")
+  }
+
+  public var isEmpty: Bool {
+    pinned.isEmpty && folders.isEmpty && pinnedTabs.isEmpty && bookmarks.isEmpty && devices.allSatisfy(\.links.isEmpty)
+  }
 }
 
 nonisolated public enum SyncAttention: Hashable, Sendable {

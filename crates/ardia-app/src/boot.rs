@@ -657,7 +657,7 @@ pub fn hosted_coordinator(
     );
     engine.set_policy(Arc::new(AppPolicy::new(coordinator.weak(), reserved)));
     ardia_telemetry::counts::add("launch_command_line_links", config.open_urls.len() as u64);
-    coordinator.queue_urls(config.open_urls.clone());
+    coordinator.take_launch(&config.switches, config.open_urls.clone());
     let once_owned: Owned = {
         let coordinator = coordinator.clone();
         let config = config.clone();

@@ -844,8 +844,7 @@ pub mod native {
     use objc2::runtime::AnyObject;
     use objc2_foundation::{NSAttributedString, NSMutableAttributedString, NSString};
 
-    pub const NORMAL_LEVEL: isize = 0;
-    pub const FLOATING_LEVEL: isize = 3;
+    pub use crate::window_roles::{FLOATING_LEVEL, NORMAL_LEVEL};
 
     fn ns_window_of(window: &mut gpui::Window) -> Option<Retained<AnyObject>> {
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};

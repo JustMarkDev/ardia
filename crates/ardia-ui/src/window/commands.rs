@@ -1635,6 +1635,7 @@ impl BrowserWindowView {
             | Command::MinimizeAll
             | Command::CaptureVisiblePage
             | Command::CaptureFullPage
+            | Command::SearchWithLittleArdia
             | Command::ArrangeInFront => self.host.run_app_command(window_id, id),
             Command::Undo | Command::Redo
                 if crate::window::command_home::home(command)
@@ -1667,10 +1668,19 @@ impl BrowserWindowView {
         if tabs.is_empty() {
             tabs.extend(self.active_tab().map(|t| t.id.clone()));
         }
+        self.new_group_with_tabs(tabs, window, cx);
+    }
+
+    pub(crate) fn new_group_with_tabs(
+        &mut self,
+        mut tabs: Vec<TabId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         tabs.retain(|id| {
-            self.state
-                .tab(id.as_str())
-                .is_some_and(|t| !t.pin.as_ref().is_some_and(TabPin::is_tile))
+            self.state.tab(id.as_str()).is_some_and(|t| {
+                t.window_id == self.window_id && !t.pin.as_ref().is_some_and(TabPin::is_tile)
+            })
         });
         if tabs.is_empty() {
             return;

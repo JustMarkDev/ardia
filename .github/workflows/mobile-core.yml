@@ -86,8 +86,8 @@ jobs:
       pull-requests: read
     outputs:
       rust: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.rust == 'true' }}
-      xcframework: ${{ steps.draft.outputs.heavy == 'true' && (steps.filter.outcome != 'success' || steps.filter.outputs.xcframework == 'true') }}
-      android: ${{ steps.draft.outputs.heavy == 'true' && (steps.filter.outcome != 'success' || steps.filter.outputs.android == 'true') }}
+      xcframework: ${{ steps.draft.outputs.heavy == 'true' && (steps.filter.outcome != 'success' || steps.filter.outputs.ios_native == 'true' || (steps.draft.outputs.force_native == 'true' && steps.filter.outputs.rust == 'true')) }}
+      android: ${{ steps.draft.outputs.heavy == 'true' && (steps.filter.outcome != 'success' || steps.filter.outputs.android_native == 'true' || (steps.draft.outputs.force_native == 'true' && steps.filter.outputs.rust == 'true')) }}
     steps:
       - id: draft
         name: Resolve draft and full-ci overrides
@@ -99,6 +99,7 @@ jobs:
         run: |
           set -euo pipefail
           heavy=true
+          force_native=false
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             draft=$DRAFT
             labels=$LABELS
@@ -106,11 +107,15 @@ jobs:
               draft=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .draft)
               labels=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '[.labels[].name]')
             fi
-            if [ "$draft" = true ]; then
-              case "$labels" in *'"full-ci"'* | *'"land"'*) ;; *) heavy=false ;; esac
+            case "$labels" in *'"full-ci"'* | *'"land"'*) force_native=true ;; esac
+            if [ "$draft" = true ] && [ "$force_native" = false ]; then
+              heavy=false
             fi
+          else
+            force_native=true
           fi
           echo "heavy=$heavy" >> "$GITHUB_OUTPUT"
+          echo "force_native=$force_native" >> "$GITHUB_OUTPUT"
           if [ "$heavy" = false ]; then
             echo "::notice::Mobile XCFramework and Android builds skip a draft pull request. Marking it ready for review runs them; on a draft, add full-ci and re-run."
           fi
@@ -148,62 +153,25 @@ jobs:
               - "deny.toml"
               - "rust-toolchain.toml"
               - ".github/workflows/mobile-core.yml"
-            xcframework:
+            ios_native:
               - "apps/iphone/**"
-              - "packages/mobile-core/Package.swift"
-              - "packages/mobile-core/Package.resolved"
+              - "packages/mobile-core/Package*"
               - "packages/mobile-core/Sources/**"
               - "packages/mobile-core/Tests/**"
-              - "scripts/mobile/build-core.sh"
-              - "packages/core/src/tlds.ts"
-              - "packages/core/src/bangList.json"
               - "crates/ardia-mobile/**"
-              - "crates/ardia-mobile-store/**"
-              - "crates/ardia-mobile-sync/**"
-              - "crates/ardia-omnibox/**"
-              - "crates/ardia-theme/**"
-              - "crates/ardia-content-rules/**"
-              - "crates/ardia-sync-merge/**"
               - "crates/ardia-uniffi-bindgen/**"
-              - "packages/core-rs/Cargo.toml"
-              - "packages/core-rs/crates/ardia-ffi/**"
-              - "packages/core-rs/crates/ardia-import-ffi/**"
-              - "packages/core-rs/crates/ardia-import-core/**"
-              - "packages/core-rs/crates/ardia-sync-core/**"
-              - "packages/core-rs/crates/ardia-crypto/**"
-              - "scripts/security/hostile-inputs.mjs"
-              - "Cargo.toml"
-              - "Cargo.lock"
-              - "rust-toolchain.toml"
+              - "scripts/mobile/build-core.sh"
               - ".github/workflows/mobile-core.yml"
-            android:
+            android_native:
               - "apps/android/**"
+              - "packages/mobile-core/android/**"
               - "packages/phone/android/**"
               - "packages/phone/src/materialSchemes.ts"
-              - "packages/mobile-core/android/**"
               - "packages/core/src/androidRelease.ts"
               - "scripts/phonon/**"
-              - "scripts/mobile/build-android-core.sh"
-              - "packages/core/src/tlds.ts"
-              - "packages/core/src/bangList.json"
               - "crates/ardia-mobile/**"
-              - "crates/ardia-mobile-store/**"
-              - "crates/ardia-mobile-sync/**"
-              - "crates/ardia-omnibox/**"
-              - "crates/ardia-theme/**"
-              - "crates/ardia-content-rules/**"
-              - "crates/ardia-sync-merge/**"
               - "crates/ardia-uniffi-bindgen/**"
-              - "packages/core-rs/Cargo.toml"
-              - "packages/core-rs/crates/ardia-ffi/**"
-              - "packages/core-rs/crates/ardia-import-ffi/**"
-              - "packages/core-rs/crates/ardia-import-core/**"
-              - "packages/core-rs/crates/ardia-sync-core/**"
-              - "packages/core-rs/crates/ardia-crypto/**"
-              - "scripts/security/hostile-inputs.mjs"
-              - "Cargo.toml"
-              - "Cargo.lock"
-              - "rust-toolchain.toml"
+              - "scripts/mobile/build-android-core.sh"
               - ".github/workflows/mobile-core.yml"
 
   rust:
@@ -213,7 +181,8 @@ jobs:
     runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 30
     env:
-      CARGO_INCREMENTAL: "0"
+      CARGO_INCREMENTAL: "1"
+      CARGO_TARGET_DIR: /home/runner/mobile-core-rust-target
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
     defaults:
@@ -226,14 +195,33 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/tune-runner
+      - name: Mount Cargo target sticky disk (read-only)
+        if: github.event_name == 'pull_request'
+        uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26
+        with:
+          key: mobile-core-rust-target-v1-${{ hashFiles('rust-toolchain.toml') }}
+          path: /home/runner/mobile-core-rust-target
+          commit: "false"
+      - name: Mount Cargo target sticky disk (read-write)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26
+        with:
+          key: mobile-core-rust-target-v1-${{ hashFiles('rust-toolchain.toml') }}
+          path: /home/runner/mobile-core-rust-target
+          commit: "true"
       - id: env
         uses: ./.github/actions/rust-env
         with:
-          cache_prefix: mobile-core-linux-v1
+          cache_prefix: mobile-core-linux-v2
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          cache_path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
           components: clippy rustfmt
           nextest: "true"
           use_lld: "true"
+          times_file: /home/runner/mobile-core-rust-target/gpui-source-times.json
       - name: Format
         run: cargo fmt --check $MOBILE_CRATES
       - name: Clippy
@@ -260,12 +248,20 @@ jobs:
           for manifest in crates/ardia-mobile/Cargo.toml crates/ardia-uniffi-bindgen/Cargo.toml; do
             cargo deny --manifest-path "$manifest" --exclude-dev check advisories bans licenses sources
           done
+      - name: Record sticky disk source timestamps
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: python3 -I scripts/ci/gpui-cache-times.py record "$GITHUB_SHA" "$CARGO_TARGET_DIR/gpui-source-times.json"
       - uses: ./.github/actions/rust-cache-save
         with:
           key_prefix: ${{ steps.env.outputs.key_prefix }}
           lock: ${{ steps.env.outputs.lock }}
           save: ${{ steps.env.outputs.save }}
           main_scope: ${{ steps.env.outputs.main_scope }}
+          cache_path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          record_times: "false"
 
   xcframework:
     needs: changes
@@ -274,6 +270,9 @@ jobs:
     runs-on: blacksmith-6vcpu-macos-27
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+      SCRATCH: ${{ github.workspace }}/.ci
+      ARDIA_MOBILE_SIM_ONLY: "1"
+      ARDIA_MOBILE_PROFILE: mobile-ci
     timeout-minutes: 60
     defaults:
       run:
@@ -284,16 +283,57 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - id: prebuilt
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            packages/mobile-core/ArdiaMobileFFI.xcframework
+            packages/mobile-core/Sources/ArdiaMobile/ArdiaMobile.swift
+            packages/mobile-core/.inputs-hash
+          key: mobile-core-xcframework-sim-mobile-ci-v1-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'scripts/mobile/build-core.sh', 'crates/ardia-mobile/**', 'crates/ardia-mobile-store/**', 'crates/ardia-mobile-sync/**', 'crates/ardia-mobile-ux/**', 'crates/ardia-browsing-core/**', 'crates/ardia-omnibox/**', 'crates/ardia-content-rules/**', 'crates/ardia-theme/**', 'crates/ardia-sync-merge/**', 'crates/ardia-sync-protocol/**', 'crates/ardia-uniffi-bindgen/**', 'packages/core-rs/**', 'packages/core/src/tlds.ts', 'packages/core/src/bangList.json') }}
+      - id: cas-key
+        run: |
+          xcode="$(xcodebuild -version | awk '/Build version/ { print $3 }')"
+          {
+            echo "xcode=$xcode"
+            echo "prefix=xcode-cas-mobile-core-$xcode-$(date -u +%Y-%m)-"
+            echo "day=$(date -u +%d)"
+          } >> "$GITHUB_OUTPUT"
+      - id: cas
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: .ci/cas
+          key: ${{ steps.cas-key.outputs.prefix }}${{ steps.cas-key.outputs.day }}
+          restore-keys: ${{ steps.cas-key.outputs.prefix }}
+      - id: spm
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            .ci/ardia-ui
+            .ci/spm-runtime
+            .ci/spm-iphone
+          key: mobile-core-spm-${{ steps.cas-key.outputs.xcode }}-${{ hashFiles('apps/iphone/**/Package.swift', 'apps/iphone/**/Package.resolved', 'packages/mobile-core/Package.swift', 'packages/mobile-core/Package.resolved') }}-${{ steps.cas-key.outputs.day }}
+          restore-keys: |
+            mobile-core-spm-${{ steps.cas-key.outputs.xcode }}-${{ hashFiles('apps/iphone/**/Package.swift', 'apps/iphone/**/Package.resolved', 'packages/mobile-core/Package.swift', 'packages/mobile-core/Package.resolved') }}-
+            mobile-core-spm-${{ steps.cas-key.outputs.xcode }}-
       - id: env
+        if: steps.prebuilt.outputs.cache-hit != 'true'
         uses: ./.github/actions/rust-env
         with:
-          cache_prefix: mobile-core-macos-v1
+          cache_prefix: mobile-core-macos-v2
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
-          target: aarch64-apple-ios
-      - name: Simulator Rust target
-        run: scripts/ci/rustup.sh target add aarch64-apple-ios-sim
+          target: aarch64-apple-ios-sim
       - name: Build the XCFramework
-        run: scripts/mobile/build-core.sh --force
+        if: steps.prebuilt.outputs.cache-hit != 'true'
+        run: scripts/mobile/build-core.sh --force --sim-only --profile mobile-ci
+      - if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.prebuilt.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            packages/mobile-core/ArdiaMobileFFI.xcframework
+            packages/mobile-core/Sources/ArdiaMobile/ArdiaMobile.swift
+            packages/mobile-core/.inputs-hash
+          key: ${{ steps.prebuilt.outputs.cache-primary-key }}
       - name: The build leaves tracked files unchanged
         run: |
           git diff --exit-code -- packages/mobile-core ':!packages/mobile-core/Sources/ArdiaMobile/ArdiaMobile.swift'
@@ -302,14 +342,30 @@ jobs:
         run: |
           set -o pipefail
           device="$(xcrun simctl list devices available -j | python3 -I -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in d.items() if "iOS" in k for x in v if x["name"].startswith("iPhone")))')"
-          xcodebuild test -scheme ArdiaMobileCore -destination "id=$device" -derivedDataPath "$RUNNER_TEMP/dd" | tail -40
+          xcodebuild test -scheme ArdiaMobileCore -destination "id=$device" -derivedDataPath "$RUNNER_TEMP/dd" COMPILER_INDEX_STORE_ENABLE=NO COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$SCRATCH/cas" | tail -40
           cd ../../apps/iphone/ArdiaRuntime
-          xcodebuild test -scheme ArdiaRuntime SWIFT_SUPPRESS_WARNINGS=NO -destination "id=$device" -derivedDataPath "$RUNNER_TEMP/runtime" | tail -40
+          xcodebuild test -scheme ArdiaRuntime SWIFT_SUPPRESS_WARNINGS=NO -destination "id=$device" -clonedSourcePackagesDirPath "$SCRATCH/spm-runtime" -derivedDataPath "$RUNNER_TEMP/runtime" COMPILER_INDEX_STORE_ENABLE=NO COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$SCRATCH/cas" | tail -40
       - name: Test the iPhone UI and build the app
+        env:
+          ARDIA_MOBILE_PREBUILT: ${{ steps.prebuilt.outputs.cache-hit == 'true' && '1' || '0' }}
         run: |
-          swift test --package-path apps/iphone/ArdiaUI
-          xcodebuild build -project apps/iphone/Ardia.xcodeproj -scheme Ardia SWIFT_SUPPRESS_WARNINGS=NO -configuration Release -destination 'generic/platform=iOS Simulator' ARCHS=arm64 CODE_SIGNING_ALLOWED=NO -derivedDataPath "$RUNNER_TEMP/iphone" -quiet
-      - uses: ./.github/actions/rust-cache-save
+          swift test --package-path apps/iphone/ArdiaUI --scratch-path "$SCRATCH/ardia-ui"
+          xcodebuild build -project apps/iphone/Ardia.xcodeproj -scheme Ardia SWIFT_SUPPRESS_WARNINGS=NO -configuration Debug -destination 'generic/platform=iOS Simulator' ARCHS=arm64 CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$SCRATCH/cas" -clonedSourcePackagesDirPath "$SCRATCH/spm-iphone" -derivedDataPath "$RUNNER_TEMP/iphone" -quiet
+      - if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cas.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: .ci/cas
+          key: ${{ steps.cas.outputs.cache-primary-key }}
+      - if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.spm.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            .ci/ardia-ui
+            .ci/spm-runtime
+            .ci/spm-iphone
+          key: ${{ steps.spm.outputs.cache-primary-key }}
+      - if: steps.prebuilt.outputs.cache-hit != 'true'
+        uses: ./.github/actions/rust-cache-save
         with:
           key_prefix: ${{ steps.env.outputs.key_prefix }}
           lock: ${{ steps.env.outputs.lock }}
@@ -322,6 +378,10 @@ jobs:
     name: Android app and Rust bindings
     runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 40
+    env:
+      CARGO_INCREMENTAL: "1"
+      CARGO_TARGET_DIR: /home/runner/mobile-core-android-target
+      ARDIA_MOBILE_PROFILE: mobile-ci
     steps:
       - name: Parallel checkout
         run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
@@ -335,28 +395,49 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+      - id: prebuilt
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: packages/mobile-core/android/core
+          key: mobile-core-android-prebuilt-arm64-mobile-ci-v1-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'scripts/mobile/build-android-core.sh', 'packages/mobile-core/android/uniffi.toml', 'packages/mobile-core/android/core.properties', 'crates/ardia-mobile/**', 'crates/ardia-mobile-store/**', 'crates/ardia-mobile-sync/**', 'crates/ardia-mobile-ux/**', 'crates/ardia-browsing-core/**', 'crates/ardia-omnibox/**', 'crates/ardia-content-rules/**', 'crates/ardia-theme/**', 'crates/ardia-sync-merge/**', 'crates/ardia-sync-protocol/**', 'crates/ardia-uniffi-bindgen/**', 'packages/core-rs/**', 'packages/core/src/tlds.ts', 'packages/core/src/bangList.json') }}
+      - name: Mount Cargo target sticky disk (read-only)
+        if: github.event_name == 'pull_request' && steps.prebuilt.outputs.cache-hit != 'true'
+        uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26
+        with:
+          key: mobile-core-android-target-v1-${{ hashFiles('rust-toolchain.toml') }}
+          path: /home/runner/mobile-core-android-target
+          commit: "false"
+      - name: Mount Cargo target sticky disk (read-write)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.prebuilt.outputs.cache-hit != 'true'
+        uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26
+        with:
+          key: mobile-core-android-target-v1-${{ hashFiles('rust-toolchain.toml') }}
+          path: /home/runner/mobile-core-android-target
+          commit: "true"
       - id: env
+        if: steps.prebuilt.outputs.cache-hit != 'true'
         uses: ./.github/actions/rust-env
         with:
-          cache_prefix: mobile-core-android-v1
+          cache_prefix: mobile-core-android-v2
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          cache_path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
           target: aarch64-linux-android
+          times_file: /home/runner/mobile-core-android-target/gpui-source-times.json
       - id: gradle
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: mobile-core-gradle-v1-${{ hashFiles('apps/android/gradle/wrapper/gradle-wrapper.properties', 'apps/android/**/*.gradle*', 'packages/mobile-core/android/**/*.gradle*', 'packages/mobile-core/android/core.properties') }}-${{ github.sha }}
-          restore-keys: |
-            mobile-core-gradle-v1-${{ hashFiles('apps/android/gradle/wrapper/gradle-wrapper.properties', 'apps/android/**/*.gradle*', 'packages/mobile-core/android/**/*.gradle*', 'packages/mobile-core/android/core.properties') }}-
-            mobile-core-gradle-v1-
-      - name: Install the Android SDK and Rust Android targets
+          key: mobile-core-gradle-v2-${{ hashFiles('apps/android/gradle/wrapper/gradle-wrapper.properties', 'apps/android/build.gradle.kts', 'apps/android/settings.gradle.kts', 'apps/android/app/build.gradle.kts', 'apps/android/design/build.gradle.kts', 'apps/android/engine/build.gradle.kts', 'packages/mobile-core/android/build.gradle.kts', 'packages/mobile-core/android/core.properties') }}
+          restore-keys: mobile-core-gradle-v2-
+      - name: Install the Android SDK
         run: |
           set -euo pipefail
           ndk="$(sed -n 's/^ndkVersion=//p' packages/mobile-core/android/core.properties)"
-          scripts/ci/rustup.sh target add x86_64-linux-android &
-          rust_pid=$!
           sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
           missing=()
           for pkg in "platforms;android-36" "platforms;android-37.0" "build-tools;37.0.0" "ndk;$ndk"; do
@@ -367,7 +448,14 @@ jobs:
             { yes | "$sdk/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true; }
             "$sdk/cmdline-tools/latest/bin/sdkmanager" "${missing[@]}" >/dev/null
           fi
-          wait "$rust_pid"
+      - name: Build Android Rust core
+        if: steps.prebuilt.outputs.cache-hit != 'true'
+        run: scripts/mobile/build-android-core.sh --abi arm64-v8a --host --profile mobile-ci
+      - if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.prebuilt.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: packages/mobile-core/android/core
+          key: ${{ steps.prebuilt.outputs.cache-primary-key }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 24
@@ -377,17 +465,31 @@ jobs:
           python3 -I apps/android/scripts/check-release-apk.test.py
       - name: Build the app and test the bindings
         working-directory: apps/android
-        run: ./gradlew --no-daemon --build-cache --parallel -PardiaBuildRoot="$RUNNER_TEMP/android" :app:assembleDebug :app:testDebugUnitTest :ardia-mobile:testDebugUnitTest
-      - if: ${{ !cancelled() && steps.gradle.outputs.cache-hit != 'true' && github.event_name == 'push' }}
+        env:
+          ARDIA_MOBILE_PREBUILT: ${{ steps.prebuilt.outputs.cache-hit == 'true' && '1' || '0' }}
+        run: ./gradlew -Pardia.core.abis=arm64-v8a -Pardia.core.prebuilt=true --no-daemon --build-cache --parallel -PardiaBuildRoot="$RUNNER_TEMP/android" :app:assembleDebug :app:testDebugUnitTest :ardia-mobile:testDebugUnitTest
+      - name: Trim volatile Gradle files before cache save
+        if: ${{ !cancelled() && steps.gradle.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        run: rm -rf ~/.gradle/caches/*/fileHashes ~/.gradle/caches/*/file-access.bin ~/.gradle/caches/journal-1 ~/.gradle/caches/modules-2/modules-2.lock ~/.gradle/caches/modules-2/gc.properties
+      - if: ${{ !cancelled() && steps.gradle.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: mobile-core-gradle-v1-${{ hashFiles('apps/android/gradle/wrapper/gradle-wrapper.properties', 'apps/android/**/*.gradle*', 'packages/mobile-core/android/**/*.gradle*', 'packages/mobile-core/android/core.properties') }}-${{ github.sha }}
-      - uses: ./.github/actions/rust-cache-save
+          key: ${{ steps.gradle.outputs.cache-primary-key }}
+      - name: Record sticky disk source timestamps
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.prebuilt.outputs.cache-hit != 'true' }}
+        run: python3 -I scripts/ci/gpui-cache-times.py record "$GITHUB_SHA" "$CARGO_TARGET_DIR/gpui-source-times.json"
+      - if: steps.prebuilt.outputs.cache-hit != 'true'
+        uses: ./.github/actions/rust-cache-save
         with:
           key_prefix: ${{ steps.env.outputs.key_prefix }}
           lock: ${{ steps.env.outputs.lock }}
           save: ${{ steps.env.outputs.save }}
           main_scope: ${{ steps.env.outputs.main_scope }}
+          cache_path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          record_times: "false"

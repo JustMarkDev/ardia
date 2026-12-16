@@ -22,6 +22,25 @@ ACCEPTED = ('accepted-patches.txt', 'accepted-layer-sources.txt')
 
 
 class AcceptTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._template_scratch = tempfile.mkdtemp(prefix='check-inputs-template-')
+        cls.addClassCleanup(shutil.rmtree, cls._template_scratch, True)
+        cls._template_root = os.path.join(cls._template_scratch, 'repo')
+        shutil.copytree(os.path.join(REPO, 'engine'), os.path.join(cls._template_root, 'engine'), symlinks=True)
+        shutil.copytree(HERE, os.path.join(cls._template_root, 'scripts', 'windows', 'engine'), symlinks=True,
+                        ignore=shutil.ignore_patterns('__pycache__'))
+        for game in ('offline-game', 'offline-game-pipeline'):
+            shutil.copytree(os.path.join(REPO, 'apps', 'browser', 'assets', game),
+                            os.path.join(cls._template_root, 'apps', 'browser', 'assets', game))
+
+    def _copy_writable(self, rel):
+        src = os.path.join(self._template_root, rel)
+        dst = os.path.join(self.root, rel)
+        if os.path.exists(dst):
+            os.unlink(dst)
+            shutil.copy2(src, dst)
+
     def setUp(self):
         self.unclosed = []
         caught = warnings.catch_warnings()
@@ -32,12 +51,15 @@ class AcceptTest(unittest.TestCase):
         sys.unraisablehook = lambda unraisable: self.unclosed.append(repr(unraisable.exc_value))
         self.scratch = tempfile.mkdtemp(prefix='check-inputs-')
         self.root = os.path.join(self.scratch, 'repo')
-        shutil.copytree(os.path.join(REPO, 'engine'), os.path.join(self.root, 'engine'), symlinks=True)
-        shutil.copytree(HERE, os.path.join(self.root, 'scripts', 'windows', 'engine'), symlinks=True,
-                        ignore=shutil.ignore_patterns('__pycache__'))
-        for game in ('offline-game', 'offline-game-pipeline'):
-            shutil.copytree(os.path.join(REPO, 'apps', 'browser', 'assets', game),
-                            os.path.join(self.root, 'apps', 'browser', 'assets', game))
+        shutil.copytree(self._template_root, self.root, symlinks=True, copy_function=os.link)
+        for rel in (
+            'engine/engine-key.test-paths',
+            'scripts/windows/engine/accepted-patches.txt',
+            'scripts/windows/engine/accepted-layer-sources.txt',
+            'scripts/windows/engine/accepted-linux-sources.txt',
+            'scripts/windows/engine/key-inputs.json',
+        ):
+            self._copy_writable(rel)
         self.engine = os.path.join(self.root, 'scripts', 'windows', 'engine')
 
     def tearDown(self):
@@ -64,6 +86,7 @@ class AcceptTest(unittest.TestCase):
         with open(path, encoding='utf-8') as f:
             text = f.read()
         self.assertIn(old, text, rel)
+        os.unlink(path)
         with open(path, 'w', encoding='utf-8') as f:
             f.write(text.replace(old, new, 1))
 
@@ -113,6 +136,7 @@ class AcceptTest(unittest.TestCase):
         with open(path) as f:
             declared = json.load(f)
         edit(declared)
+        os.unlink(path)
         with open(path, 'w') as f:
             json.dump(declared, f)
 

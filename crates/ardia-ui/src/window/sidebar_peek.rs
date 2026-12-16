@@ -256,11 +256,11 @@ impl BrowserWindowView {
     ) {
         self.ui.peek_hover = hovered;
         let held = self.sidebar_peek_held(window);
-        let at = self
-            .sidebar_edge
-            .peek
-            .gate
-            .recheck(crate::sidebar::motion_clock::now(), held);
+        let at =
+            self.sidebar_edge
+                .peek
+                .gate
+                .recheck(crate::sidebar::motion_clock::now(), held, true);
         self.schedule_sidebar_close(at, window, cx);
     }
 
@@ -442,6 +442,8 @@ impl BrowserWindowView {
                 Some((native, Arc::clone(&self.sidebar_edge.sink))),
             );
         }
+        let on_screen = self.peek.value(crate::sidebar::motion_clock::now()) > 0.0;
+        self.sidebar_edge.peek.note_drawn(on_screen);
         let pointer = PointerWatch {
             holding,
             band: reveal_band(dragging),
@@ -458,11 +460,11 @@ impl BrowserWindowView {
             edge.arm = edge.arm.seen(EdgeSource::Strip, over);
         }
         let held = self.sidebar_peek_held(window);
-        if let Some(at) = self
-            .sidebar_edge
-            .peek
-            .gate
-            .recheck(crate::sidebar::motion_clock::now(), held)
+        if let Some(at) =
+            self.sidebar_edge
+                .peek
+                .gate
+                .recheck(crate::sidebar::motion_clock::now(), held, false)
         {
             self.schedule_sidebar_close(Some(at), window, cx);
         }
@@ -491,9 +493,7 @@ impl BrowserWindowView {
                 crate::sidebar::row_look::clear_hovered(self.window_id.as_str());
             }
             let reduce = self.reduce_motion(cx);
-            let arc =
-                self.state.effective_layout(self.window_id.as_str()) == EffectiveLayout::ArcSidebar;
-            let (duration, curve) = crate::window::motion::peek_move(wanted, arc);
+            let (duration, curve) = crate::window::motion::PEEK_MOVE;
             if !reduce {
                 window.hold_interactive_motion();
             }

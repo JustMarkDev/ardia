@@ -6,11 +6,11 @@ mod fast_rounded_clip_shader;
 mod fast_shader_build;
 
 fn main() {
-    crate::fast_rounded_clip_shader::stage();
-    #[cfg(not(all(target_os = "windows", not(debug_assertions))))]
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=src/fast/rounded_clip_shader_build.rs");
+    println!("cargo:rerun-if-changed=src/fast/shader_build.rs");
+    crate::fast_rounded_clip_shader::stage();
     if crate::fast_shader_build::compiles_release_shaders() {
-        // Compile HLSL shaders
         compile_shaders();
     }
 }
@@ -18,20 +18,17 @@ fn main() {
 mod shader_compilation {
     use std::{
         fs,
-        io::Write,
         path::Path,
         process::{self, Command},
+        thread,
     };
 
     pub fn compile_shaders() {
-        let shader_path =
-            crate::fast_rounded_clip_shader::generated_path(std::env::var("OUT_DIR").unwrap());
         let out_dir = std::env::var("OUT_DIR").unwrap();
-
-        // Check if fxc.exe is available
+        let shader_path = crate::fast_rounded_clip_shader::generated_path(&out_dir);
+        let shader_path = shader_path.to_str().unwrap();
         let fxc_path = find_fxc_compiler();
 
-        // Define all modules
         let modules = [
             "quad",
             "opaque_quad",
@@ -44,23 +41,67 @@ mod shader_compilation {
             "native_view",
         ];
 
-        let rust_binding_path = format!("{}/shaders_bytes.rs", out_dir);
-        if Path::new(&rust_binding_path).exists() {
-            fs::remove_file(&rust_binding_path)
-                .expect("Failed to remove existing Rust binding file");
+        let jobs: Vec<(String, String, String, &'static str)> = modules
+            .iter()
+            .flat_map(|module| {
+                let upper = module.to_uppercase();
+                [
+                    (
+                        format!("{upper}_VERTEX_BYTES"),
+                        format!("{module}_vertex"),
+                        format!("{out_dir}/{module}_vs.h"),
+                        "vs_4_1",
+                    ),
+                    (
+                        format!("{upper}_FRAGMENT_BYTES"),
+                        format!("{module}_fragment"),
+                        format!("{out_dir}/{module}_ps.h"),
+                        "ps_4_1",
+                    ),
+                ]
+            })
+            .collect();
+
+        let results: Vec<Result<String, String>> = thread::scope(|scope| {
+            let handles: Vec<_> = jobs
+                .iter()
+                .map(|(const_name, entry_point, output_file, target)| {
+                    scope.spawn(|| {
+                        compile_shader_impl(
+                            &fxc_path,
+                            entry_point,
+                            output_file,
+                            const_name,
+                            shader_path,
+                            target,
+                        )?;
+                        Ok(generate_rust_binding(const_name, output_file))
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().expect("shader compilation thread panicked"))
+                .collect()
+        });
+
+        let mut combined = String::new();
+        for result in results {
+            match result {
+                Ok(binding) => combined.push_str(&binding),
+                Err(error) => {
+                    println!("cargo::error={error}");
+                    process::exit(1);
+                }
+            }
         }
-        for module in modules {
-            compile_shader_for_module(
-                module,
-                &out_dir,
-                &fxc_path,
-                shader_path.to_str().unwrap(),
-                &rust_binding_path,
-            );
+
+        let rust_binding_path = format!("{out_dir}/shaders_bytes.rs");
+        if fs::read_to_string(&rust_binding_path).ok().as_deref() != Some(combined.as_str()) {
+            fs::write(&rust_binding_path, combined).expect("Failed to write Rust binding file");
         }
     }
 
-    /// Locate `binary` in the newest installed Windows SDK.
     #[cfg(windows)]
     pub fn find_latest_windows_sdk_binary(
         binary: &str,
@@ -68,7 +109,7 @@ mod shader_compilation {
         let key = windows_registry::LOCAL_MACHINE
             .open("SOFTWARE\\WOW6432Node\\Microsoft\\Microsoft SDKs\\Windows\\v10.0")?;
 
-        let install_folder: String = key.get_string("InstallationFolder")?; // "C:\Program Files (x86)\Windows Kits\10\"
+        let install_folder: String = key.get_string("InstallationFolder")?;
         let install_folder_bin = Path::new(&install_folder).join("bin");
 
         let mut versions: Vec<_> = std::fs::read_dir(&install_folder_bin)?
@@ -104,17 +145,13 @@ mod shader_compilation {
         Ok(None)
     }
 
-    /// You can set the `GPUI_FXC_PATH` environment variable to specify the path to the fxc.exe compiler.
     fn find_fxc_compiler() -> String {
-        // Check environment variable
         if let Ok(path) = std::env::var("GPUI_FXC_PATH")
             && Path::new(&path).exists()
         {
             return path;
         }
 
-        // Try to find in PATH
-        // NOTE: This has to be `where.exe` on Windows, not `where`, it must be ended with `.exe`
         if let Ok(output) = std::process::Command::new("where.exe")
             .arg("fxc.exe")
             .output()
@@ -132,40 +169,6 @@ mod shader_compilation {
         panic!("Failed to find fxc.exe");
     }
 
-    fn compile_shader_for_module(
-        module: &str,
-        out_dir: &str,
-        fxc_path: &str,
-        shader_path: &str,
-        rust_binding_path: &str,
-    ) {
-        // Compile vertex shader
-        let output_file = format!("{}/{}_vs.h", out_dir, module);
-        let const_name = format!("{}_VERTEX_BYTES", module.to_uppercase());
-        compile_shader_impl(
-            fxc_path,
-            &format!("{module}_vertex"),
-            &output_file,
-            &const_name,
-            shader_path,
-            "vs_4_1",
-        );
-        generate_rust_binding(&const_name, &output_file, rust_binding_path);
-
-        // Compile fragment shader
-        let output_file = format!("{}/{}_ps.h", out_dir, module);
-        let const_name = format!("{}_FRAGMENT_BYTES", module.to_uppercase());
-        compile_shader_impl(
-            fxc_path,
-            &format!("{module}_fragment"),
-            &output_file,
-            &const_name,
-            shader_path,
-            "ps_4_1",
-        );
-        generate_rust_binding(&const_name, &output_file, rust_binding_path);
-    }
-
     fn compile_shader_impl(
         fxc_path: &str,
         entry_point: &str,
@@ -173,7 +176,7 @@ mod shader_compilation {
         var_name: &str,
         shader_path: &str,
         target: &str,
-    ) {
+    ) -> Result<(), String> {
         let output = Command::new(fxc_path)
             .args([
                 "/T",
@@ -192,23 +195,20 @@ mod shader_compilation {
         match output {
             Ok(result) => {
                 if result.status.success() {
-                    return;
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "Shader compilation failed for {}:\n{}",
+                        entry_point,
+                        String::from_utf8_lossy(&result.stderr)
+                    ))
                 }
-                println!(
-                    "cargo::error=Shader compilation failed for {}:\n{}",
-                    entry_point,
-                    String::from_utf8_lossy(&result.stderr)
-                );
-                process::exit(1);
             }
-            Err(e) => {
-                println!("cargo::error=Failed to run fxc for {}: {}", entry_point, e);
-                process::exit(1);
-            }
+            Err(e) => Err(format!("Failed to run fxc for {}: {}", entry_point, e)),
         }
     }
 
-    fn generate_rust_binding(const_name: &str, head_file: &str, output_path: &str) {
+    fn generate_rust_binding(const_name: &str, head_file: &str) -> String {
         let header_content = fs::read_to_string(head_file).expect("Failed to read header file");
         let const_definition = {
             let global_var_start = header_content.find("const BYTE").unwrap();
@@ -216,19 +216,11 @@ mod shader_compilation {
             let equal = global_var.find('=').unwrap();
             global_var[equal + 1..].trim()
         };
-        let rust_binding = format!(
+        format!(
             "const {}: &[u8] = &{}\n",
             const_name,
             const_definition.replace('{', "[").replace('}', "]")
-        );
-        let mut options = fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(output_path)
-            .expect("Failed to open Rust binding file");
-        options
-            .write_all(rust_binding.as_bytes())
-            .expect("Failed to write Rust binding file");
+        )
     }
 }
 

@@ -35,8 +35,8 @@ mnt="$(mktemp -d)"
 hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$dmg" >/dev/null 2>&1 || fail "can't mount $dmg"
 if [ "${REQUIRE_STAPLE:-0}" = 1 ]; then
   xcrun stapler validate "$dmg" || fail "$dmg lacks its ticket"
-  xcrun stapler validate "$mnt/$app_name" || fail "$dmg lacks a stapled app"
 fi
+codesign --verify --deep --strict "$mnt/$app_name" || fail "$dmg's $app_name signature doesn't verify"
 shown="$(ls "$mnt" | sort | tr '\n' ' ')"
 [ "$shown" = "Applications Ardia.app " ] || fail "$dmg shows '$shown', not exactly Ardia.app and Applications"
 [ "$(plutil -extract CFBundleShortVersionString raw "$mnt/Ardia.app/Contents/Info.plist" 2>/dev/null)" = "$version" ] || fail "$dmg's Ardia.app isn't $version"

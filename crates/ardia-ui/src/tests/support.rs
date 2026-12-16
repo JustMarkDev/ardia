@@ -220,6 +220,21 @@ impl Browser {
         cx.run_until_parked();
     }
 
+    pub fn run(&self, cx: &mut TestAppContext, command: &'static str) {
+        self.handle
+            .update(cx, |_, window, cx| {
+                window.dispatch_action(
+                    Box::new(crate::keybindings::RunCommand {
+                        id: command.into(),
+                        shortcut_modifiers: None,
+                    }),
+                    cx,
+                )
+            })
+            .expect("the window is open");
+        cx.run_until_parked();
+    }
+
     pub fn typed(&self, cx: &mut TestAppContext, text: &str) {
         cx.simulate_input(self.handle.into(), text);
         cx.run_until_parked();
@@ -792,7 +807,11 @@ pub fn rebuilds_per_frame(browser: &Browser, cx: &mut TestAppContext, frames: us
     (0..frames)
         .map(|_| {
             let before = crate::sidebar::tab_row::rows_built();
-            std::thread::sleep(FRAME);
+            if crate::sidebar::motion_clock::stepped() {
+                crate::sidebar::motion_clock::advance(FRAME);
+            } else {
+                std::thread::sleep(FRAME);
+            }
             cx.executor().advance_clock(FRAME);
             cx.update_window(browser.handle.into(), |_, window, cx| {
                 window.simulate_next_frame(cx);

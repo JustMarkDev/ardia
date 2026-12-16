@@ -50,6 +50,7 @@ struct ArdiaProgressBar {
   } seek_;
   double FractionAt(int x) { return x / 100.0; }
   void SchedulePaint() {}
+  void Changed() { SchedulePaint(); }
   bool OnMousePressed(const ui::MouseEvent&);
   bool OnMouseDragged(const ui::MouseEvent&);
   void OnMouseReleased(const ui::MouseEvent&);

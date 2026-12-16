@@ -355,7 +355,18 @@ function extractRustRouting() {
       anyEngineProfileOps.add(camel(match[1]));
     }
   }
-  return { tabMethodMap, directTabCallMap, rustUnsupported, anyEngineProfileOps };
+  const linuxOnlyRustOps = new Set();
+  for (const fn of extractFnBlocks(desktopCode)) {
+    if (!/self\.backend\(\)\s*!=\s*EngineBackend::Linux[\s\S]*?EngineError::Unsupported/.test(fn.body)) {
+      continue;
+    }
+    const scope = inferRustScope(fn.body);
+    if (!scope) continue;
+    for (const match of fn.body.matchAll(/"op"\s*:\s*"([A-Za-z0-9_]+)"/g)) {
+      linuxOnlyRustOps.add(`${scope}.${match[1]}`);
+    }
+  }
+  return { tabMethodMap, directTabCallMap, rustUnsupported, anyEngineProfileOps, linuxOnlyRustOps };
 }
 
 function extractSharedDesktopCpp() {
@@ -568,7 +579,17 @@ function extractWindowsHandledOps(routing, shared) {
   ]);
   const callTabBody = braceBlock(host, /Host::CallTab\([^)]*\)\s*\{/, "Windows Host::CallTab");
   const callTabMethodBody = braceBlock(tabCalls, /bool CallTabMethod\([^)]*\)\s*\{/, "Windows CallTabMethod");
-  const hooks = new Set([...callTabMethodBody.matchAll(/\bhooks\.([a-z0-9_]+)\s*=/g)].map((m) => m[1]));
+  const buildHooksBody = /BuildTabCallHooks\([^)]*\)\s*\{/.test(tabCalls)
+    ? braceBlock(tabCalls, /BuildTabCallHooks\([^)]*\)\s*\{/, "Windows BuildTabCallHooks")
+    : "";
+  const hooksFrom = (body) =>
+    new Set([
+      ...[...body.matchAll(/\bhooks\.([a-z0-9_]+)\s*=/g)].map((m) => m[1]),
+      ...(body.includes("BuildTabCallHooks(")
+        ? [...buildHooksBody.matchAll(/\bhooks\.([a-z0-9_]+)\s*=/g)].map((m) => m[1])
+        : []),
+    ]);
+  const hooks = hooksFrom(callTabMethodBody);
   const kMethodsBlock = braceBlock(tabCalls, /constexpr NamedMethod kMethods\[\]\s*=\s*\{/, "Windows kMethods");
   const tabCallReachable = hasVerbCall("tab.call", "CallTab(");
   const callTabMethodReachable = hasVerbCall("tab.call", "CallTabMethod(");
@@ -596,9 +617,13 @@ function extractWindowsHandledOps(routing, shared) {
     if (hostInfoKeys.has("keepAlive")) handled.add("engine.keepAliveState");
   }
   if (speaksV2 && verbBlocks.has("engine.op")) {
-    const engineOpFn = /(?:void|bool)\s+(\w*EngineOp)\([^)]*\)\s*\{/.exec(allWinCpp);
+    const engineOpFn = /(?:void|bool)\s+(?:[A-Za-z0-9_]+::)?(\w*EngineOp)\([^)]*\)\s*\{/.exec(allWinCpp);
     if (engineOpFn && hasVerbCall("engine.op", `${engineOpFn[1]}(`)) {
-      const body = braceBlock(allWinCpp, /(?:void|bool)\s+\w*EngineOp\([^)]*\)\s*\{/, "Windows EngineOp");
+      const body = braceBlock(
+        allWinCpp,
+        new RegExp(`(?:void|bool)\\s+(?:[A-Za-z0-9_]+::)?${engineOpFn[1]}\\([^)]*\\)\\s*\\{`),
+        "Windows EngineOp",
+      );
       for (const op of parseIfOps(body, "op").keys()) {
         if (!HOST_INFO_ONLY_ENGINE_OPS.has(op)) handled.add(`engine.${op}`);
       }
@@ -637,9 +662,13 @@ function extractWindowsHandledOps(routing, shared) {
   for (const w of ["placeTab", "setActiveProfile", "prepareProfile", "close"]) handled.add(`window.${w}`);
   if (verbBlocks.has("tab.show")) handled.add("window.activateTab");
   if (speaksV2 && verbBlocks.has("window.op")) {
-    const windowOpFn = /(?:void|bool)\s+(\w*WindowOp)\([^)]*\)\s*\{/.exec(allWinCpp);
+    const windowOpFn = /(?:void|bool)\s+(?:[A-Za-z0-9_]+::)?(\w*WindowOp)\([^)]*\)\s*\{/.exec(allWinCpp);
     if (windowOpFn && hasVerbCall("window.op", `${windowOpFn[1]}(`)) {
-      const body = braceBlock(allWinCpp, /(?:void|bool)\s+\w*WindowOp\([^)]*\)\s*\{/, "Windows WindowOp");
+      const body = braceBlock(
+        allWinCpp,
+        new RegExp(`(?:void|bool)\\s+(?:[A-Za-z0-9_]+::)?${windowOpFn[1]}\\([^)]*\\)\\s*\\{`),
+        "Windows WindowOp",
+      );
       for (const op of parseIfOps(body, "op").keys()) handled.add(`window.${op}`);
       if (body.includes("DispatchDesktopWindowOp(")) {
         for (const op of shared.windowOps.keys()) handled.add(`window.${op}`);
@@ -674,21 +703,29 @@ function extractWindowsHandledOps(routing, shared) {
     }
   }
   if (speaksV2 && verbBlocks.has("tab.op")) {
-    const tabOpFn = /(?:void|bool)\s+(\w*TabOp)\([^)]*\)\s*\{/.exec(allWinCpp);
+    const tabOpFn = /(?:void|bool)\s+(?:[A-Za-z0-9_]+::)?(\w*TabOp)\([^)]*\)\s*\{/.exec(allWinCpp);
     if (tabOpFn && hasVerbCall("tab.op", `${tabOpFn[1]}(`)) {
-      const body = braceBlock(allWinCpp, /(?:void|bool)\s+\w*TabOp\([^)]*\)\s*\{/, "Windows TabOp");
+      const body = braceBlock(
+        allWinCpp,
+        new RegExp(`(?:void|bool)\\s+(?:[A-Za-z0-9_]+::)?${tabOpFn[1]}\\([^)]*\\)\\s*\\{`),
+        "Windows TabOp",
+      );
       const winTabOps = parseIfOps(body, "op");
       if (winTabOps.has("executeJavaScript")) handled.add("tab.executeJavaScriptInFrame");
       for (const op of winTabOps.keys()) {
         if (!isTabCallOnlyOp(op, routing)) handled.add(`tab.${op}`);
       }
-      if (body.includes("DispatchDesktopTabOp(")) {
+      const callTabOpBody = body.includes("CallTabOp(")
+        ? braceBlock(tabCalls, /bool CallTabOp\([^)]*\)\s*\{/, "Windows CallTabOp")
+        : "";
+      const tabOpHooks = callTabOpBody ? hooksFrom(callTabOpBody) : hooks;
+      if (body.includes("DispatchDesktopTabOp(") || callTabOpBody.includes("DispatchDesktopTabOp(")) {
         const execJsMeta = shared.tabOps.get("executeJavaScript");
-        if (execJsMeta && hooksSatisfied(execJsMeta.hookReqs, hooks)) {
+        if (execJsMeta && hooksSatisfied(execJsMeta.hookReqs, tabOpHooks)) {
           handled.add("tab.executeJavaScriptInFrame");
         }
         for (const [op, meta] of shared.tabOps) {
-          if (!isTabCallOnlyOp(op, routing) && hooksSatisfied(meta.hookReqs, hooks)) {
+          if (!isTabCallOnlyOp(op, routing) && hooksSatisfied(meta.hookReqs, tabOpHooks)) {
             handled.add(`tab.${op}`);
           }
         }
@@ -696,6 +733,7 @@ function extractWindowsHandledOps(routing, shared) {
     }
   }
   for (const op of routing.rustUnsupported) handled.delete(op);
+  for (const op of routing.linuxOnlyRustOps) handled.delete(op);
   return { apiVersion, handled };
 }
 
@@ -1489,7 +1527,7 @@ export function extractDesktopCppTabKeys(sources) {
   );
 
   const linuxHost = stripComments(sources.linuxHost);
-  const linuxHelpers = extractCppHelperBodies(linuxHost);
+  const linuxHelpers = new Map([...sharedHelpers, ...extractCppHelperBodies(linuxHost)]);
   const linuxHooks = extractHookBindings(
     braceBlock(linuxHost, /DesktopTabCallHooks TabCallHooks\(\)\s*\{/, "Linux TabCallHooks"),
     linuxHost,
@@ -1509,7 +1547,15 @@ export function extractDesktopCppTabKeys(sources) {
   const winTabCalls = stripComments(sources.winTabCalls);
   const winTabHelpers = extractCppHelperBodies(winTabCalls);
   const winCallTabMethodBody = braceBlock(winTabCalls, /bool CallTabMethod\([^)]*\)\s*\{/, "Windows CallTabMethod");
-  const winHooks = extractHookBindings(winCallTabMethodBody, winTabCalls, winTabHelpers);
+  const winCallTabOpBody = braceBlock(winTabCalls, /bool CallTabOp\([^)]*\)\s*\{/, "Windows CallTabOp");
+  const winBuildHooksBody = braceBlock(winTabCalls, /BuildTabCallHooks\([^)]*\)\s*\{/, "Windows BuildTabCallHooks");
+  const winHooks = new Map([
+    ...(winCallTabMethodBody.includes("BuildTabCallHooks(") || winCallTabOpBody.includes("BuildTabCallHooks(")
+      ? extractHookBindings(winBuildHooksBody, winTabCalls, winTabHelpers)
+      : []),
+    ...extractHookBindings(winCallTabMethodBody, winTabCalls, winTabHelpers),
+    ...extractHookBindings(winCallTabOpBody, winTabCalls, winTabHelpers),
+  ]);
   const winTabCallForwardedOps = new Set();
   const isTabOpMatch = winCallTabMethodBody.match(/\bis_tab_op\s*=\s*([^;]+);/);
   if (isTabOpMatch) {
@@ -1525,7 +1571,12 @@ export function extractDesktopCppTabKeys(sources) {
     winMethods.set(m[1], fnBody ? extractCppArgsKeys(fnBody, winTabHelpers) : []);
   }
   const winHost = stripComments(sources.winHost);
-  const winHostHelpers = extractCppHelperBodies(winHost);
+  const winHostHelpers = new Map([...sharedHelpers, ...extractCppHelperBodies(winHost)]);
+  const winExtensionViewOps = parseCppOpBlocks(
+    braceBlock(winHost, /Host::DispatchExtensionViewOp\([^)]*\)\s*\{/, "Windows Host::DispatchExtensionViewOp"),
+    "op",
+    winHostHelpers,
+  );
   const winCallTab = parseCppOpBlocks(
     braceBlock(winHost, /Host::CallTab\([^)]*\)\s*\{/, "Windows Host::CallTab"),
     "method",
@@ -1546,6 +1597,7 @@ export function extractDesktopCppTabKeys(sources) {
     winHooks,
     winTabCallForwardedOps,
     winMethods,
+    winExtensionViewOps,
     winCallTab,
     winHostVerbs,
   };
@@ -1943,6 +1995,16 @@ export function validateDesktopTabOpSchema({
     assertCppKeysMatch(`Linux DispatchExtensionViewOp("${wireOp}")`, cppMeta.keys, allowed, requiredForShared);
   }
 
+  for (const [wireOp, cppMeta] of cppTabKeys.winExtensionViewOps) {
+    const items = byDesktopRoute.get(`tab.op:${wireOp}`);
+    assert.ok(
+      items,
+      `Windows Host::DispatchExtensionViewOp handles "${wireOp}" which is not declared in spec/engine/desktop-tab-ops.json`,
+    );
+    const { allowed, requiredForShared } = routeKeySets(items);
+    assertCppKeysMatch(`Windows Host::DispatchExtensionViewOp("${wireOp}")`, cppMeta.keys, allowed, requiredForShared);
+  }
+
   for (const [wireMethod, cppMeta] of cppTabKeys.sharedTabCalls) {
     const items = byDesktopRoute.get(`tab.call:${wireMethod}`);
     if (!items) {
@@ -2088,9 +2150,9 @@ const syntheticSetZoomRatchet = {
   platform: "desktop",
   issue: 9781,
   pr: 9835,
-  rustPayloadKeys: ["factor"],
-  cppPayloadKeys: ["zoom"],
-  reason: "synthetic fixture ratchet for setZoom factor vs zoom wire key mismatch",
+  rustPayloadKeys: ["zoom"],
+  cppPayloadKeys: ["factor"],
+  reason: "synthetic fixture ratchet for setZoom zoom vs factor wire key mismatch",
 };
 
 const schemaWithSetZoomRatchet = () => {
@@ -2118,7 +2180,7 @@ test("desktop-tab-ops schema checker catches the setZoom wire key mismatch when 
     sources.desktopOps,
     /fn tab_op_command\b[^{]*\{/,
     `let payload = match command {
-            TabCommand::SetZoom { factor } => json!({ "op": "setZoom", "factor": factor }),
+            TabCommand::SetZoom { factor } => json!({ "op": "setZoom", "zoom": factor }),
             command => payload_of(&command)?,
         };
         self.now("tab.op", self.tab_target(tab, payload)).map(|_| ())`,
@@ -2131,20 +2193,17 @@ test("desktop-tab-ops schema checker catches the setZoom wire key mismatch when 
       validateDesktopTabOpSchema(
         buildValidationContext({ desktopOps: mismatchedDesktopOps }, schemaWithoutSetZoomRatchet()),
       ),
-    /setZoom: Rust desktop payload keys \[factor\] do not match canonical schema \[zoom\]/,
+    /setZoom: Rust desktop payload keys \[zoom\] do not match canonical schema \[factor\]/,
   );
 });
 
-test("desktop-tab-ops schema checker passes cleanly when Rust setZoom emits zoom and enforces removing the stale ratchet", () => {
+test("desktop-tab-ops schema checker passes cleanly when Rust setZoom emits factor and enforces removing the stale ratchet", () => {
   const sources = getBaseline().sources;
   const alignedDesktopOps = replaceRustFnBody(
     sources.desktopOps,
     /fn tab_op_command\b[^{]*\{/,
     `let payload = match command {
-            TabCommand::SetZoom { factor } if !self.transport.speaks_v2() => {
-                return self.set_zoom_by_tab_call(tab, factor);
-            }
-            TabCommand::SetZoom { factor } => json!({ "op": "setZoom", "zoom": factor }),
+            TabCommand::SetZoom { factor } => json!({ "op": "setZoom", "factor": factor }),
             command => payload_of(&command)?,
         };
         self.now("tab.op", self.tab_target(tab, payload)).map(|_| ())`,
@@ -2169,7 +2228,7 @@ test("desktop-tab-ops schema checker passes cleanly when Rust setZoom emits zoom
   );
   assert.throws(
     () => validateDesktopTabOpSchema(buildValidationContext({ desktopOps: wrongRustKey }, cleanSchema)),
-    /setZoom: Rust desktop payload keys \[level\] do not match canonical schema \[zoom\]/,
+    /setZoom: Rust desktop payload keys \[level\] do not match canonical schema \[factor\]/,
   );
 
   const wrongRustOpName = replaceRustFnBody(
@@ -2405,5 +2464,25 @@ test("desktop-tab-ops schema checker catches C++, Linux, Windows, and macOS brid
   assert.throws(
     () => validateDesktopTabOpSchema(buildValidationContext({ winHost: mutatedWinCallTabOrphan })),
     /Windows Host::CallTab handles "ghostWinHostOp" which is not declared in spec\/engine\/desktop-tab-ops\.json/,
+  );
+
+  const mutatedWinExtViewOrphan = sources.winHost.replace(
+    'if (op == "hasLiveFrame") {',
+    'if (op == "ghostWinExtOp") { std::move(reply).Run(base::Value(Ok())); return; }\n  if (op == "hasLiveFrame") {',
+  );
+  assert.notEqual(mutatedWinExtViewOrphan, sources.winHost);
+  assert.throws(
+    () => validateDesktopTabOpSchema(buildValidationContext({ winHost: mutatedWinExtViewOrphan })),
+    /Windows Host::DispatchExtensionViewOp handles "ghostWinExtOp" which is not declared in spec\/engine\/desktop-tab-ops\.json/,
+  );
+
+  const mutatedWinExtViewKey = sources.winHost.replace(
+    'args.contains("which") ? ardia::desktop::OptionalIntArg(args, "which")',
+    'args.contains("slot") ? ardia::desktop::OptionalIntArg(args, "slot")',
+  );
+  assert.notEqual(mutatedWinExtViewKey, sources.winHost);
+  assert.throws(
+    () => validateDesktopTabOpSchema(buildValidationContext({ winHost: mutatedWinExtViewKey })),
+    /Windows Host::DispatchExtensionViewOp\("nativeView"\) reads payload keys not declared in spec\/engine\/desktop-tab-ops\.json: slot/,
   );
 });

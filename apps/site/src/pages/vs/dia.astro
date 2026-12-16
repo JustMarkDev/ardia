@@ -21,8 +21,9 @@ const mem10 = pick("memory-10");
 const powerIdle = pick("power-idle-visible");
 const powerScroll = pick("power-scroll");
 
-const title = "Ardia vs Dia (2026) · Same polish, Arc’s sidebar, faster Chromium";
-const description = `Ardia vs Dia head-to-head on Mac (${cmp.date}): ${launchWin?.deltaText} cold launch (${launchWin?.ardiaText} vs ${launchWin?.rivalText}), ${mem10?.deltaText} at 10 tabs, ${powerIdle?.deltaText} idle power, Arc’s sidebar, full uBlock Origin, GPL-3.0 open source, and zero forced AI.`;
+const title = "Ardia vs Dia · Features and Mac benchmarks";
+const description =
+  "Compare Ardia and Dia on tabs, privacy, extensions and sync. See measured startup time, memory use and power consumption on the same Mac.";
 
 const highlights = [
   { figure: launchWin?.deltaText ?? "6.5× faster", label: `Cold launch to window (${launchWin?.ardiaText} vs ${launchWin?.rivalText})` },
@@ -32,10 +33,10 @@ const highlights = [
 ];
 
 const featureRows = [
-  { label: "Visual polish & feel", ardia: "Dia-inspired calm craft + optional Arc layout", dia: "Dia’s look" },
+  { label: "Layout", ardia: "Vertical or horizontal tabs and an optional Arc layout", dia: "Dia’s look" },
   { label: "Vertical sidebar & spaces", ardia: "Full Arc sidebar: spaces, pinned tabs, nested folders, favorites", dia: "Horizontal tabs" },
-  { label: "One-click Arc migration", ardia: "Spaces, pinned tabs, nested folders, splits, themes, passwords, cookies, ATC rules", dia: "Basic import" },
-  { label: "AI & agent workflow", ardia: "Zero built-in AI · bring your own Claude Code or Codex via ardia CLI", dia: "Built-in AI assistant" },
+  { label: "Import from Arc", ardia: "Spaces, pinned tabs, nested folders, splits, themes, passwords, cookies, ATC rules", dia: "Basic import" },
+  { label: "AI & agent workflow", ardia: "Optional CLI for Claude Code and Codex", dia: "Built-in AI assistant" },
   { label: "Ad & tracker blocking", ardia: "Full uBlock Origin built in + Google background services stripped", dia: "Requires extension" },
   { label: "Split view, Peek & mini window", ardia: "3-pane Split View, ⇧-click Peek, ⌥⌘N Little Ardia", dia: "Split view" },
   { label: "Sync & privacy", ardia: "End-to-end encrypted via your own iCloud Drive or chosen folder", dia: "Account-based cloud sync" },
@@ -51,7 +52,7 @@ const faq = [
   {
     question: "Does Ardia look like Dia while keeping Arc’s sidebar?",
     answer:
-      "Yes. Ardia defaults to Dia’s calm visual craft while giving you Arc’s full vertical sidebar, spaces, nested pinned folders, gradient themes, Split View, Peek, and Little Ardia — plus an Arc layout option in Settings.",
+      "Yes. Use the default layout with vertical tabs, or choose the classic Arc layout. Both support pinned folders, Split View and Peek.",
   },
   {
     question: "Can I use AI agents with Ardia without built-in browser AI?",
@@ -79,9 +80,7 @@ const jsonLd = [
       <div class="wrap">
         <h1 class="poster" id="vs-dia-title">Ardia vs Dia.</h1>
         <p class="lede">
-          Ardia pairs Dia’s calm visual craft with Arc’s vertical sidebar, full uBlock Origin, GPL-3.0 open-source code, and zero
-          forced built-in AI — winning {cmp.wins} of {cmp.total} interleaved Mac benchmarks against Dia on launch speed, memory,
-          idle CPU, and battery power.
+          Dia puts an AI assistant in the browser. Ardia gives you a collapsible sidebar, built-in ad blocking and an optional CLI. Ardia led in {cmp.wins} of {cmp.total} tests on the same Mac.
         </p>
         <div class="cta">
           <DownloadButton location="vs_dia" />
@@ -103,7 +102,7 @@ const jsonLd = [
 
     <section class="block" aria-labelledby="features-title">
       <div class="wrap">
-        <h2 class="poster" id="features-title">Features &amp; architecture</h2>
+        <h2 class="poster" id="features-title">How the browsers differ</h2>
         <div class="table-wrap">
           <table class="cmp">
             <colgroup>
@@ -136,7 +135,7 @@ const jsonLd = [
 
     <section class="block" aria-labelledby="bench-title">
       <div class="wrap">
-        <h2 class="poster" id="bench-title">All {cmp.total} measured benchmarks</h2>
+        <h2 class="poster" id="bench-title">Results from {cmp.total} tests</h2>
         <p class="note">
           Measured on {cmp.machine} ({cmp.date}). {cmp.ardiaVersion} vs {cmp.rivalVersion}. Interleaved cold runs, medians of
           repeated runs.{" "}

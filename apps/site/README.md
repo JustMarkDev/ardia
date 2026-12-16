@@ -56,7 +56,7 @@ pnpm preview    # serve dist/
   `impasto.webp` (strong, for small fills, plates and buttons), `impasto-soft.webp` (behind text), `grain.webp`
   (the canvas weave on the body), `edge-{a,b}.svg` (the brush edges), `grass.svg` (the plates' fringe), and
   `hills.png` / `sun.png`, the logo split in two so the closing's sun can set behind its hills.
-- **the logo:** `src/assets/ardia-mark.png` is the painted hills and sun (the brand's `mark-trim.png`, from
+- **the logo:** `src/assets/ardia-mark.png` is the winter hills and sun (the brand's `mark-trim.png`, from
   `output/brand/ardia/final/` in the main checkout), the source of `paint/hills.png` and `paint/sun.png`.
   `app-icon.png` (the header) is the macOS icon cropped close to its tile; `public/favicon.png` is
   the tile, rounded, at 64 px (and `favicon.ico`, the same at 16, 32 and 48 px, for clients that ask for `/favicon.ico`); `public/og.png` is the share card.

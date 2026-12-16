@@ -173,6 +173,14 @@ void ArdiaProgressBar::SetMediaPosition(
   }
 }
 
+void ArdiaProgressBar::SetChangedCallback(base::RepeatingClosure changed) {
+  changed_ = std::move(changed);
+}
+
+void ArdiaProgressBar::SetTrack(float left, float right) {
+  track_ = std::make_pair(left, right);
+}
+
 void ArdiaProgressBar::Place(const gfx::Size& window_size) {
   constexpr int kBottomMargin = 9;
   constexpr int kInset = kArdiaPipButtonMargin - kSlopX;
@@ -216,7 +224,7 @@ bool ArdiaProgressBar::OnMousePressed(const ui::MouseEvent& event) {
   }
   dragging_ = true;
   drag_fraction_ = FractionAt(event.x());
-  SchedulePaint();
+  Changed();
   return true;
 }
 
@@ -225,7 +233,7 @@ bool ArdiaProgressBar::OnMouseDragged(const ui::MouseEvent& event) {
     return false;
   }
   drag_fraction_ = FractionAt(event.x());
-  SchedulePaint();
+  Changed();
   return true;
 }
 
@@ -241,7 +249,7 @@ void ArdiaProgressBar::OnMouseReleased(const ui::MouseEvent& event) {
 void ArdiaProgressBar::OnMouseCaptureLost() {
   dragging_ = false;
   drag_fraction_.reset();
-  SchedulePaint();
+  Changed();
 }
 
 ui::Cursor ArdiaProgressBar::GetCursor(const ui::MouseEvent& event) {
@@ -249,8 +257,17 @@ ui::Cursor ArdiaProgressBar::GetCursor(const ui::MouseEvent& event) {
 }
 
 double ArdiaProgressBar::FractionAt(int x) const {
-  return std::clamp((x - kSlopX) / std::max(1.0, width() - 2.0 * kSlopX), 0.0,
+  const auto [left, right] = track_.value_or(
+      std::pair<float, float>(kSlopX, width() - kSlopX));
+  return std::clamp((x - left) / std::max(1.0, double{right} - left), 0.0,
                     1.0);
+}
+
+void ArdiaProgressBar::Changed() {
+  SchedulePaint();
+  if (changed_) {
+    changed_.Run();
+  }
 }
 
 BEGIN_METADATA(ArdiaProgressBar)

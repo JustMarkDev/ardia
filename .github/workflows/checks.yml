@@ -15,6 +15,7 @@ on:
       - "apps/android/scripts/android-version.ts"
       - "apps/cli/**"
       - "apps/docs/**"
+      - "apps/vault/**"
       - "packages/**"
       - "engine/**"
       - "scripts/**"
@@ -25,6 +26,7 @@ on:
       - "apps/site/src/content/release-notes/**"
       - "infra/site/**"
       - "infra/docs/**"
+      - "infra/vault/**"
       - "infra/hexclave-cli/**"
       - ".agents/**"
       - ".claude/**"
@@ -92,6 +94,9 @@ jobs:
       phone: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.phone == 'true' }}
       docs: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.docs == 'true' }}
       pin: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.pin == 'true' }}
+      vault: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.vault == 'true' }}
+      translate: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.translate == 'true' }}
+      repo_shards: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci') && '[1]' || '[1, 2]' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         if: github.event_name == 'push'
@@ -181,6 +186,14 @@ jobs:
               - "apps/browser/official-plugins.json"
               - "scripts/release/official-plugins.py"
               - ".github/workflows/checks.yml"
+            vault:
+              - "apps/vault/**"
+              - "extras/plugins/cloud-vault/**"
+              - "infra/vault/**"
+              - ".github/workflows/checks.yml"
+            translate:
+              - "crates/ardia-app/src/translate/**"
+              - ".github/workflows/checks.yml"
 
   check:
     name: typecheck and tests
@@ -205,6 +218,14 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
+      - id: turbo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: .turbo
+          key: checks-turbo-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'turbo.json', 'packages/*/package.json') }}-${{ github.sha }}
+          restore-keys: |
+            checks-turbo-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'turbo.json', 'packages/*/package.json') }}-
+            checks-turbo-${{ runner.os }}-
       - run: pnpm install --frozen-lockfile
       - name: Typecheck
         run: pnpm typecheck
@@ -214,9 +235,14 @@ jobs:
       - name: The packages' portable tests
         if: ${{ !cancelled() }}
         run: pnpm run test:portable:mac
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.turbo-cache.outputs.cache-hit != 'true' }}
+        with:
+          path: .turbo
+          key: checks-turbo-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'turbo.json', 'packages/*/package.json') }}-${{ github.sha }}
 
   repo:
-    name: repository, vouch and stale tests (${{ matrix.shard }}/3)
+    name: repository, vouch and stale tests (${{ matrix.shard }}/${{ strategy.job-total }})
     needs: [gate, changes]
     if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) && (needs.changes.result != 'success' || needs.changes.outputs.repo == 'true') }}
     concurrency:
@@ -227,34 +253,170 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: ${{ fromJSON(needs.changes.outputs.repo_shards) }}
     steps:
       - name: Parallel checkout
         run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
       - uses: ./.github/actions/tune-runner
         with:
           eatmydata: "true"
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      - id: root-deps
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: node_modules
+          key: checks-root-nm-${{ runner.os }}-node24-${{ hashFiles('pnpm-lock.yaml', 'package.json') }}
+      - if: steps.root-deps.outputs.cache-hit != 'true'
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - if: steps.root-deps.outputs.cache-hit != 'true'
+        run: pnpm install --frozen-lockfile --ignore-scripts --filter .
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.root-deps.outputs.cache-hit != 'true' }}
+        with:
+          path: node_modules
+          key: checks-root-nm-${{ runner.os }}-node24-${{ hashFiles('pnpm-lock.yaml', 'package.json') }}
       - name: Repository tests
         env:
-          SHARD: ${{ matrix.shard }}/3
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ strategy.job-total }}
+          EVENT_NAME: ${{ github.event_name }}
+          FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
         run: |
-          node -e '
+          node <<'EOF'
             const fs = require("fs");
             const { spawnSync } = require("child_process");
             const tokens = JSON.parse(fs.readFileSync("package.json", "utf8")).scripts["test:root"].trim().split(/\s+/);
-            const globs = tokens.slice(tokens.indexOf("--test") + 1).filter((t) => !t.startsWith("-")).map((t) => t.replace(/^"|"$/g, ""));
-            const result = spawnSync(process.execPath, ["--no-warnings", "--test", "--test-concurrency=4", `--test-shard=${process.env.SHARD}`, ...globs], { stdio: "inherit" });
+            const allGlobs = tokens.slice(tokens.indexOf("--test") + 1).filter((t) => !t.startsWith("-")).map((t) => t.replace(/^"|"$/g, ""));
+            const pickGlobs = () => {
+              if (process.env.EVENT_NAME !== "pull_request" || process.env.FULL_CI === "true") return allGlobs;
+              const diff = spawnSync("git", ["diff", "--name-only", "HEAD^1", "HEAD"], { encoding: "utf8" });
+              if (diff.status !== 0) return allGlobs;
+              const changed = diff.stdout.split("\n").map((s) => s.trim()).filter(Boolean);
+              if (!changed.length) return allGlobs;
+              const selected = new Set();
+              for (const file of changed) {
+                if (
+                  file === "package.json" ||
+                  file === "pnpm-lock.yaml" ||
+                  file === "pnpm-workspace.yaml" ||
+                  file === ".nvmrc" ||
+                  file === ".github/workflows/checks.yml" ||
+                  file.startsWith("scripts/lib/") ||
+                  file.startsWith("scripts/ci/")
+                ) return allGlobs;
+                if (/\.test\.[cm]?[jt]sx?$|(?:-test\.mjs|Tests\.swift|Test\.kt)$|(?:^|\/)test_[^/]+\.py$/.test(file)) {
+                  selected.add("scripts/ci/parity-tests.test.mjs");
+                  selected.add("scripts/ci/promises.test.mjs");
+                }
+                if (/^(?:crates|third_party\/gpui)\//.test(file) || file === "Cargo.toml" || file === "Cargo.lock" || file === "clippy.toml" || file === "version.env") {
+                  selected.add("scripts/gpui-invariants.test.mjs");
+                  selected.add("scripts/gpui-ux-invariants.test.mjs");
+                  selected.add("scripts/gpui-checks.test.mjs");
+                  selected.add("scripts/ci/workflow-paths.test.mjs");
+                  selected.add("scripts/ci/parity-tests.test.mjs");
+                  selected.add("scripts/ci/promises.test.mjs");
+                  selected.add("scripts/engine/op-coverage.test.mjs");
+                  selected.add("apps/browser/src/boundaries.test.mjs");
+                  if (/^crates\/(?:ardia-app\/resources\/ubo\.sh|ardia-app\/src\/content_blocker\/|ardia-ui\/src\/settings\/data\.rs)/.test(file)) {
+                    selected.add("packages/ardiacore/tests/ubo-*.test.mjs");
+                  }
+                } else if (file.startsWith("engine/") || file.startsWith("apps/browser/assets/offline-game") || file.startsWith("packages/ardiacore/")) {
+                  selected.add("engine/*.test.mjs");
+                  selected.add("packages/ardiacore/tests/*.test.mjs");
+                  selected.add("scripts/engine/*.test.mjs");
+                  selected.add("scripts/gpui-invariants.test.mjs");
+                  selected.add("scripts/ci/workflow-paths.test.mjs");
+                  selected.add("scripts/ci/engine-trust.test.mjs");
+                  selected.add("scripts/windows/engine/tests/*.test.mjs");
+                  selected.add("scripts/build-gpui-macos*.test.mjs");
+                  selected.add("scripts/release/engine-checks.test.mjs");
+                  selected.add("scripts/release/shipped-engine.test.mjs");
+                  selected.add("apps/browser/src/boundaries.test.mjs");
+                } else if (file.startsWith("packages/")) {
+                  selected.add("packages/ardiacore/tests/*.test.mjs");
+                  selected.add("scripts/gpui-invariants.test.mjs");
+                  selected.add("scripts/ci/workflow-paths.test.mjs");
+                  selected.add("scripts/ci/parity-tests.test.mjs");
+                  selected.add("scripts/ci/promises.test.mjs");
+                  selected.add("apps/browser/src/boundaries.test.mjs");
+                  selected.add("apps/site/src/**/*.test.ts");
+                } else if (file.startsWith("apps/site/") || file.startsWith("infra/site/") || file === "scripts/benchmarks/perf/vs-browsers.md") {
+                  selected.add("apps/site/src/**/*.test.ts");
+                  selected.add("scripts/release-notes-paths.test.mjs");
+                } else if (file.startsWith("apps/docs/") || file.startsWith("infra/docs/") || file.startsWith("infra/hexclave-cli/")) {
+                  selected.add("apps/docs/scripts/*.test.mjs");
+                } else if (file.startsWith("apps/vault/") || file.startsWith("infra/vault/")) {
+                  selected.add("scripts/ci/parity-tests.test.mjs");
+                  selected.add("scripts/ci/promises.test.mjs");
+                } else if (file.startsWith("apps/browser/")) {
+                  selected.add("apps/browser/src/boundaries.test.mjs");
+                  selected.add("packages/ardiacore/tests/*.test.mjs");
+                  selected.add("scripts/release/official-plugins.test.mjs");
+                  selected.add("scripts/release/official-signatures.test.mjs");
+                  selected.add("scripts/gpui-invariants.test.mjs");
+                  selected.add("scripts/ci/workflow-paths.test.mjs");
+                } else if (/^apps\/(?:phone|android|iphone|cli)\//.test(file)) {
+                  selected.add("scripts/ci/ios-changes.test.mjs");
+                  selected.add("scripts/ci/pod-install.test.mjs");
+                  selected.add("scripts/ci/voice-pack-android.test.mjs");
+                  selected.add("scripts/ci/parity-tests.test.mjs");
+                  selected.add("scripts/ci/promises.test.mjs");
+                  selected.add("scripts/ci/workflow-paths.test.mjs");
+                } else if (file.startsWith("extras/")) {
+                  selected.add("extras/raycast-ardia/src/scripts.test.ts");
+                  selected.add("scripts/gpui-invariants.test.mjs");
+                } else if (/^\.(?:github|agents|claude)\//.test(file)) {
+                  selected.add("scripts/ci/*.test.mjs");
+                  selected.add("scripts/gpui-invariants.test.mjs");
+                  selected.add("scripts/release/*.test.mjs");
+                  selected.add("engine/engine-key.test.mjs");
+                } else if (file.startsWith("scripts/agent/")) {
+                  selected.add("scripts/agent/*.test.mjs");
+                } else if (file.startsWith("scripts/benchmarks/")) {
+                  selected.add("scripts/benchmarks/**/*.test.mjs");
+                } else if (file.startsWith("scripts/linux/")) {
+                  selected.add("scripts/linux/*.test.mjs");
+                  selected.add("scripts/gpui-invariants.test.mjs");
+                } else if (file.startsWith("scripts/release/")) {
+                  selected.add("scripts/release/*.test.mjs");
+                  selected.add("scripts/release-notes-paths.test.mjs");
+                  selected.add("scripts/ci/workflow-paths.test.mjs");
+                } else if (file.startsWith("scripts/windows/")) {
+                  selected.add("scripts/windows/**/*.test.mjs");
+                  selected.add("engine/engine-key.test.mjs");
+                  selected.add("scripts/gpui-invariants.test.mjs");
+                } else if (file.startsWith("scripts/engine/")) {
+                  selected.add("scripts/engine/*.test.mjs");
+                } else if (file.startsWith("scripts/symbols/")) {
+                  selected.add("scripts/symbols/*.test.mjs");
+                  selected.add("scripts/symbolicate-crash.test.mjs");
+                } else if (file.startsWith("scripts/test-lab/")) {
+                  selected.add("scripts/test-lab/*.test.mjs");
+                } else if (file.startsWith("scripts/")) {
+                  selected.add("scripts/*.test.mjs");
+                  selected.add("scripts/ci/workflow-paths.test.mjs");
+                } else if (file.startsWith("spec/")) {
+                  selected.add("scripts/ci/parity-tests.test.mjs");
+                  selected.add("scripts/ci/promises.test.mjs");
+                  selected.add("apps/browser/src/boundaries.test.mjs");
+                } else {
+                  return allGlobs;
+                }
+              }
+              return [...selected];
+            };
+            const globs = pickGlobs();
+            const shardArgs = process.env.SHARDS === "1" ? [] : [`--test-shard=${process.env.SHARD}/${process.env.SHARDS}`];
+            console.log(`Running ${globs.length} test glob(s): ${globs.join(" ")}`);
+            const result = spawnSync(process.execPath, ["--no-warnings", "--test", "--test-concurrency=4", ...shardArgs, ...globs], { stdio: "inherit" });
             process.exit(result.status ?? 1);
-          '
+          EOF
       - name: Verify the Hexclave docs upload
         if: ${{ !cancelled() && matrix.shard == 1 && (needs.changes.result != 'success' || needs.changes.outputs.docs == 'true') }}
         run: |
@@ -311,3 +473,75 @@ jobs:
       - name: Node tests
         if: ${{ !cancelled() }}
         run: pnpm test
+
+  vault:
+    name: Cloud Vault plugin and service
+    needs: [gate, changes]
+    if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) && (needs.changes.result != 'success' || needs.changes.outputs.vault == 'true') }}
+    concurrency:
+      group: checks-vault-${{ github.ref }}
+      cancel-in-progress: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Parallel checkout
+        run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions/tune-runner
+            apps/vault
+            extras/plugins/cloud-vault
+            infra/vault
+            scripts/ci
+      - uses: ./.github/actions/tune-runner
+        with:
+          eatmydata: "true"
+      - id: vault-deps
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: apps/vault/node_modules
+          key: checks-vault-nm-${{ runner.os }}-node24-${{ hashFiles('apps/vault/pnpm-lock.yaml') }}
+      - if: steps.vault-deps.outputs.cache-hit != 'true'
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+      - name: Plugin crypto, TOTP, matching, sync, autofill and controller
+        run: node --test extras/plugins/cloud-vault/test/*.test.ts
+      - name: Service dependencies
+        if: steps.vault-deps.outputs.cache-hit != 'true'
+        run: pnpm -C apps/vault install --frozen-lockfile --ignore-workspace
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.vault-deps.outputs.cache-hit != 'true' }}
+        with:
+          path: apps/vault/node_modules
+          key: checks-vault-nm-${{ runner.os }}-node24-${{ hashFiles('apps/vault/pnpm-lock.yaml') }}
+      - name: Service routes, auth, schema and the plugin end to end on PGlite
+        working-directory: apps/vault
+        run: node --no-warnings --test "test/*.test.ts"
+      - name: Hexclave deploy config passes the service's config check
+        run: node --test infra/vault/test/*.test.mjs
+
+  translate:
+    name: Page translator tests
+    needs: [gate, changes]
+    if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) && (needs.changes.result != 'success' || needs.changes.outputs.translate == 'true') }}
+    concurrency:
+      group: checks-translate-${{ github.ref }}
+      cancel-in-progress: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Parallel checkout
+        run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: crates/ardia-app/src/translate
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+      - name: Page translator tests
+        run: node --test crates/ardia-app/src/translate/pageTranslator.test.mjs

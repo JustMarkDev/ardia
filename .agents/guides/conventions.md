@@ -74,7 +74,7 @@ Desktop persistence lives in `crates/ardia-state` (with schema-versioned JSON do
   `session-older-build-v<version>.json` instead (#3309). The GPUI app stamps `session.json` with
   `WRITTEN_SESSION_VERSION` (11, the newest version the legacy React Native app reads), keeping new fields additive so
   migrations above the written version are no-ops on documents this build wrote (#8689).
-  `crates/ardia-state/tests/react_native_rollback.rs` covers the round trip on every PR.
+  `crates/ardia-state/tests/integration/react_native_rollback.rs` covers the round trip on every PR.
 - **Sealed sync files**: `sync-state.nns` and `sync-journal-<n>.nns` carry their own internal `version` inside the
   sealed JSON, separate from `sync.json`'s `v`.
 - **Out of scope**: regenerated `config-schema/*.json` (`spec/config.md`), Keychain token JSON, logs, bench results,

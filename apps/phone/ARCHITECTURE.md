@@ -3275,14 +3275,15 @@ the whole page as a PDF, opened at the part that was on screen (#4706).
 ## App Icon
 
 Settings › Appearance › App Icon offers the Mac's fourteen icons (#5723) under the Mac's ids, so `setting_app_icon`
-reads the same on every platform: a Paint | Minimal switch, and under it that style's seven (Default, Midnight,
-Daylight, Plum, Ocean, Mono, Noir; the minimal ones are `<id>-flat`). The row and the page appear only where the
+reads the same on every platform: a Glass | Paint switch, and under it that style's seven (Default, Midnight,
+Daylight, Plum, Ocean, Mono, Noir; the painted ones keep `<id>-flat` ids for backwards compatibility). The row and the page appear only where the
 native side offers more than the default.
 
 - **One list, checked.** The Mac's `VARIANTS` (`crates/ardia-app/src/app_icon_choice.rs`) is the source, and
   `apps/phone/scripts/appIconSet.test.mjs` fails when the phone's catalog, the iPhone's alternates and build setting,
   Android's aliases and adaptive icons, or the Settings pictures list anything else.
-- **The artwork is generated** from the Mac's renders by `python3 assets/brand/ardia/phone_app_icons.py`, which prints
+- **The Mac and phone choices share palettes**: `python3 assets/brand/ardia/phone_app_icons.py` renders the seven
+  Liquid Glass choices while leaving the seven committed classic Painted (`*-flat`) assets intact, and prints
   how closely each icon matches (`assets/brand/ardia/README.md`).
 - **The system holds the icon in use.** `ArdiaPhoneAppIcon` (`choices`, `current`, `choose`) reads it from the
   system; the app stores only Android's wanted id. Settings moves the ring on the press and puts it back, with the
@@ -3292,8 +3293,8 @@ native side offers more than the default.
   the primary stays the Icon Composer `AppIcon.icon`. An alternate is one picture, so unlike the default it doesn't
   follow the Home Screen's dark and tinted looks.
 - **Android.** One launcher `activity-alias` per icon ("System entry points on Android"), each an adaptive icon: a
-  gradient plate, the hills and sun as a 432 px WebP, and a themed-icon layer the painted icons share and the minimal
-  ones share. Android's Default stays the launcher vector it was.
+  gradient plate, the hills and sun as a 432 px WebP, and the shared `@drawable/ic_launcher_monochrome` themed-icon
+  layer. Default also keeps a vector fallback.
   - **The switch waits until the app is left.** Android removes every task whose launch intent names a component
     that gets disabled (`RecentTasks.cleanupDisabledPackageTasksLocked`), `DONT_KILL_APP` or not, and a task opened
     from the launcher names the alias: switching on the tap closed Ardia on the POCO F4. So `choose` saves the id
@@ -3458,7 +3459,7 @@ Every count and timing the phone can send, for the owner to read as one set and 
 | `app_launched.glass_render` | Liquid Glass on Android (the owner, 2026-11-23) | The best glass each Android launch can draw, a capability, not what each surface drew: `lens` (Android 13+), `frost` (Android 12 or `ArdiaFlatGlass`), `solid` (below 12, over the look budget or the look off), and on iPhone `clear` when the lens's shader failed (#3950). A growing `solid` share among Android 13+ phones means the look budget is turning the glass down; `classic` counts Classic and Reduce Transparency, `native` iPhone and `none` Material You |
 | `app_launched.glass_clarity`, `glass_clarity_changed` | Glass Clarity in Appearance (#4946) | `glass_clarity` is the saved slider in tenths ("0" Frosted to "1" Clear) on every launch, so count launches, not people; "0.5" is the default and the look from before the slider. The share of launches away from "0.5" says whether anyone uses it, and which side they lean to says whether the standard is too frosted or too clear. `glass_clarity_changed` counts a slider move that ended on a new value, once per drag. Changes with no launch away from "0.5" later mean the value isn't kept |
 | `app_launched.page_border`, `app_launched.page_corner_radius` | Page Border and Corner Radius on the full-screen iPad (2026-11-27) | The fields report the saved preference on every launch and every layout, so count launches, not people: the share of launches with `page_border` saved as false, and the spread of `page_corner_radius` across launches, show whether anyone changes them (they can only be changed on a full-screen iPad), not whether that launch showed a borderless page. `duo_layout_shown` is a daily count that also includes the Duo, so it can't single out iPad launches; the app is iPhone-only since #4383, so expect the defaults everywhere until iPad support returns. A radius outside 0 to 24 means the clamp broke |
-| `app_launched.setting_app_icon`, `usage_counts.app_icons_changed`, `usage_counts.app_icon_changes_failed` | App Icon in Appearance (#5723) | `setting_app_icon` is the icon in use at each launch, with the Mac's ids (`default` … `noir`, `default-flat` … `noir-flat`), sent only where the phone offers a choice, so count launches, not people: the spread says which icons are worth keeping, and the share ending in `-flat` how many prefer Minimal. on iPhone `app_icons_changed` counts changes the system applied, so `app_icon_changes_failed` over it is a failure-to-success ratio (one of each reads 1, and half were refused). Android counts the choice when it is saved and the refusal when the app is left, so one choice can count in both and the same quotient is a share of choices; anything above a trace on one platform means that platform's switch is broken |
+| `app_launched.setting_app_icon`, `usage_counts.app_icons_changed`, `usage_counts.app_icon_changes_failed` | App Icon in Appearance (#5723) | `setting_app_icon` is the icon in use at each launch, with the Mac's ids (`default` … `noir`, `default-flat` … `noir-flat`), sent only where the phone offers a choice, so count launches, not people: the spread says which icons are worth keeping, and the share ending in `-flat` how many prefer Paint. on iPhone `app_icons_changed` counts changes the system applied, so `app_icon_changes_failed` over it is a failure-to-success ratio (one of each reads 1, and half were refused). Android counts the choice when it is saved and the refusal when the app is left, so one choice can count in both and the same quotient is a share of choices; anything above a trace on one platform means that platform's switch is broken |
 | `usage_counts.pages_added_to_home_screen` | Add to Home screen in Android's page menu (#5799) and in the iPhone page's Share sheet (#5784) | On Android, counted when the launcher accepted the pin request, before the person confirms its dialog: a rising count with no complaints says the row is found; a launcher that can't pin shows a toast and counts nothing. On iPhone, counted when Add to Home Screen finished from the page menu's Share, never for a private tab. iOS offers it only when Share is handed the page's web view, so zero across iPhone testers after a release that ships it means the item stopped showing. |
 | `usage_counts.data_cleared_on_leaving`, `usage_counts.data_cleared_at_launch` | Clear data on exit (#7229) | A rising launch count against leaving counts says Ardia is often killed before its clear finishes on leaving, so the launch fallback is doing the work. |
 | `card_close_tapped` | the × on a card in Android's Material deck | Whether people close tabs with the card's own button rather than a flick; zero across Android testers after a release means the × stopped closing cards, or its tap zone opens the card instead |

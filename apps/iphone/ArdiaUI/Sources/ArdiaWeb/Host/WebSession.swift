@@ -18,6 +18,7 @@ public final class WebSession {
   public private(set) var liveTabID: String?
   public private(set) var revision = 0
   public private(set) var mediaRevision = 0
+  public internal(set) var peek: PagePeek?
 
   @ObservationIgnored public let blocker: ContentBlocker
   @ObservationIgnored let sessions: SessionStateStore
@@ -114,12 +115,19 @@ public final class WebSession {
 
   public func existingTab(_ id: String) -> WebTab? { tabs[id] }
 
+  func adoptPeek(_ tab: WebTab, as id: String) {
+    tab.becomeTab(id: id)
+    tabs[id] = tab
+    if tab.state.media != nil { mediaChanged(tab) }
+  }
+
   fileprivate func tabs(_ id: String) -> WebTab? { tabs[id] }
 
   public var liveTab: WebTab? { liveTabID.flatMap { tabs[$0] } }
 
   @discardableResult
   public func show(_ core: CoreTab, owner: UUID? = nil) -> WebTab {
+    if let peek, peek.sourceID != core.id { closePeek() }
     let next = tab(for: core)
     if liveTabID != core.id {
       liveTab?.park()
@@ -154,6 +162,7 @@ public final class WebSession {
       sessions.remove(id)
       if liveTabID == id { liveTabID = nil }
     }
+    if let peek, !alive.contains(peek.sourceID) { closePeek() }
     if !snapshot.tabs.contains(where: \.isPrivate) { endPrivateSession() }
     guard snapshot.revision > 0 else { return }
     let kept = Set(snapshot.tabs.filter { !$0.isPrivate }.map(\.id))
@@ -191,7 +200,7 @@ public final class WebSession {
   }
 
   private func sendToMedia(_ command: MediaCommand) {
-    for tab in tabs.values where tab.state.media != nil {
+    for tab in Array(tabs.values) + [peek?.tab].compactMap(\.self) where tab.state.media != nil {
       tab.send(command)
     }
   }
@@ -344,6 +353,10 @@ public final class WebSession {
   }
 
   func closeRequested(_ tab: WebTab) {
+    if tab.isPeek {
+      if peek?.tab === tab { closePeek() }
+      return
+    }
     model?.closeTab(id: tab.id)
   }
 
@@ -378,7 +391,7 @@ extension WebSession {
   }
 
   func commitNavigation(_ tab: WebTab, navigationId: UInt64, transition: CoreTransition) {
-    guard let model, let navigation = model.core.navigation, let url = tab.state.url, NavigationPolicy.isWebPage(url) else { return }
+    guard !tab.isPeek, let model, let navigation = model.core.navigation, let url = tab.state.url, NavigationPolicy.isWebPage(url) else { return }
     let commit = CoreNavigationCommit(
       tabId: tab.id,
       navigationId: navigationId,

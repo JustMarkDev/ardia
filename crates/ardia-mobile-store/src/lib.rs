@@ -35,9 +35,11 @@ pub mod reading_list;
 pub mod rows;
 pub mod schema;
 pub mod settings;
+mod store_groups;
 mod store_library;
 mod store_sites;
 mod store_tabs;
+pub mod tab_groups;
 pub mod tabs;
 mod writer;
 
@@ -157,6 +159,8 @@ pub struct Store {
     db: Database,
     data_dir: PathBuf,
     tabs: RwLock<TabsData>,
+    groups: RwLock<tab_groups::GroupsData>,
+    groups_revision: AtomicU64,
     settings: RwLock<settings::Settings>,
     revision: AtomicU64,
     next_visit_id: AtomicI64,
@@ -191,6 +195,7 @@ impl Store {
                 });
             });
         let db = Database::open(&path, quick_check, on_error)?;
+        let groups = db.read(tab_groups::load)?;
         let (open, archived, received, max_visit_id, loaded) = db.read(|conn| {
             Ok((
                 rows::open_tabs(conn)?,
@@ -203,6 +208,7 @@ impl Store {
         let now = now_ms();
         db.writer().enqueue(move |tx| {
             downloads::interrupt_running(tx, now)?;
+            tab_groups::prune_stored(tx)?;
             Ok(())
         })?;
         let mut tabs_data = TabsData::launch(open, archived);
@@ -211,6 +217,8 @@ impl Store {
             db,
             data_dir: data_dir.to_path_buf(),
             tabs: RwLock::new(tabs_data),
+            groups: RwLock::new(groups),
+            groups_revision: AtomicU64::new(1),
             settings: RwLock::new(loaded),
             revision: AtomicU64::new(1),
             next_visit_id: AtomicI64::new(max_visit_id),

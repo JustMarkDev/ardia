@@ -100,6 +100,7 @@ impl NativePopovers {
 struct Envelope<'a, T: Serialize> {
     kind: &'a str,
     dark: bool,
+    glass: bool,
     anchor: [f32; 4],
     edge: Edge,
     body: &'a T,
@@ -116,6 +117,7 @@ pub fn envelope<T: Serialize>(
     serde_json::to_string(&Envelope {
         kind,
         dark: c.p.dark,
+        glass: c.look.glass,
         anchor: [
             scaled(anchor.x),
             scaled(anchor.y),

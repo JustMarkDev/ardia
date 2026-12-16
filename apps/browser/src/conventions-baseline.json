@@ -24,11 +24,6 @@
     "apps/browser/assets/offline-game-pipeline/tint_maps.py": 1,
     "apps/dashboard/pipeline/ch_sync.py": 3,
     "apps/dashboard/src/server/triage/replies.ts": 2,
-    "apps/videos/scripts/check-sync.py": 1,
-    "apps/videos/scripts/music/analyze.py": 4,
-    "apps/videos/scripts/music/score.py": 46,
-    "assets/brand/ardia/build.py": 6,
-    "assets/brand/ardia/hsv_np.py": 1,
     "packages/phone/ios/ArdiaKit/Tests/ArdiaBrowserTests/BlockingTests.swift": 2,
     "scripts/agent/cpu-cap": 3,
     "scripts/windows/engine/check_inputs_test.py": 1,
@@ -50,8 +45,7 @@
     "scripts/agent/cpu-cap": 3,
     "scripts/agent/locked": 1,
     "scripts/benchmarks/desktop/processes.test.mjs": 1,
-    "scripts/release/cli-bootstrap-smoke.sh": 5,
-    "scripts/release/launch-check.sh": 1
+    "scripts/release/cli-bootstrap-smoke.sh": 5
   },
   "expiring-skip": {}
 }

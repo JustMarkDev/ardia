@@ -1,310 +1,295 @@
 #!/usr/bin/env python3
-"""The phone's App Icon choices, derived from the Mac's. Run from the repo root (numpy, Pillow, SciPy):
-
-  python3 assets/brand/ardia/phone_app_icons.py            write every file
-  python3 assets/brand/ardia/phone_app_icons.py --report   only print how closely each icon matches the Mac's render
-
-Reads the Mac's finished 512 px choices (crates/ardia-app/resources/app-icons/<id>.png) and the
-iPhone icon's 1024 px painted layers (apps/phone/ios/App/AppIcon.icon/Assets). A painted choice is those layers with
-the colour map that turns the default painting into the Mac's render of that choice, on that render's plate gradient.
-A minimal choice is the Mac flat render's three shapes, traced at 1024 px, in that render's colours.
-
-Writes, for each id: the iPhone alternate icon and its Settings picture (apps/phone/ios/App/Assets.xcassets), the
-Android adaptive icon (packages/phone/android/res-launcher; the minimal ones share one themed-icon layer, and each
-takes its painted twin's plate, which the Mac's renders put within 2 of 255 of its own; Default has none to share) and
-the Settings picture React Native shows (apps/phone/assets/appIcons)."""
+import argparse
+import atexit
 import json
-import sys
+import plistlib
+import re
+import shutil
+import subprocess
+import tempfile
+import uuid
 from pathlib import Path
 
-import numpy as np
-from PIL import Image
-from scipy import ndimage
+from PIL import Image, ImageChops, ImageColor, ImageFilter, ImageOps, ImageStat
 
 ROOT = Path(__file__).resolve().parents[3]
-MAC_CHOICES = ROOT / "crates/ardia-app/resources/app-icons"
-MAC_DEFAULT = ROOT / "apps/browser/assets/app-icon.png"
-LAYERS = ROOT / "apps/phone/ios/App/AppIcon.icon/Assets"
-IOS_SETS = ROOT / "apps/phone/ios/App/Assets.xcassets"
-ANDROID_RES = ROOT / "packages/phone/android/res-launcher"
-PICTURES = ROOT / "apps/phone/assets/appIcons"
+MAC = ROOT / "crates/ardia-app/resources"
+PHONE = ROOT / "apps/phone"
+IOS = PHONE / "ios/App/Assets.xcassets"
+RES = ROOT / "packages/phone/android/res-launcher"
+SOURCE = Path(__file__).parent / "source"
+ICTOOL = Path("/Applications/Xcode.app/Contents/Applications/Icon Composer.app/Contents/Executables/ictool")
+PARTS = ("back", "front", "sun")
+SUN = "FCE08B DF9A26"
+LZ = Image.Resampling.LANCZOS
+PALETTES = {
+    "default": ("C5D9EA 9BB9D2", "F8FCFF 92BBE0", "2E6B80 0D2733", SUN),
+    "midnight": ("263B54 0B1425", "B2CFEC 628ABA", "5780A8 203C60", "FFDF9A F4AF4D"),
+    "daylight": ("F5E4D6 E4C7B2", "FFE1B7 DBAC98", "956478 4B3B55", "FFD681 F28747"),
+    "plum": ("EBCDDC A77499", "FFE5F0 C591BB", "804F79 392540", "FFE6AD F6B477"),
+    "ocean": ("A8D9EF 4478BA", "D0F4FF 7FB9DB", "235C92 102E58", "FFE8AC F4BD61"),
+    "mono": ("DFE3E8 BEC5CD", "D2D6D9 92999E", "4D5358 191C20", "D1D4D7 A6A9AE"),
+    "noir": ("333438 0D0F13", "EEEEEF ADAFB3", "83868B 43454A", "FFFFFF D9DCDE"),
+}
 
-COLOURS = ["default", "midnight", "daylight", "plum", "ocean", "mono", "noir"]
-PAINTED = COLOURS
-MINIMAL = [f"{colour}-flat" for colour in COLOURS]
-PARTS = ["back", "front", "sun"]
-
-CANVAS = 1024
-TILE = 412
-TILE_AT = 50
-PICTURE = 240
-ADAPTIVE = 432
-ADAPTIVE_ART = 260
-ADAPTIVE_ART_AT = 86
-ADAPTIVE_VISIBLE = (18, 90)
-TRACE = 4
-PAINTED_MONOCHROME = "ic_launcher_monochrome"
-MINIMAL_MONOCHROME = "ic_launcher_minimal_monochrome"
-SHARES_NO_PLATE = "default-flat"
-COMPARE_EDGE = 12
-COMPARE_CORNER = 110
+_TOOLS_CACHE = None
+_MARK_PATHS = None
 
 
-def rgba(path):
-    return np.asarray(Image.open(path).convert("RGBA")).astype(np.float64) / 255
-
-
-def resized(plane, size):
-    return np.asarray(Image.fromarray(plane.astype(np.float32), "F").resize((size, size), Image.LANCZOS)).astype(np.float64)
-
-
-def scaled(image, size):
-    premultiplied = image.copy()
-    premultiplied[..., :3] *= premultiplied[..., 3:]
-    planes = np.stack([resized(premultiplied[..., channel], size) for channel in range(4)], -1)
-    alpha = np.clip(planes[..., 3:], 0, 1)
-    colour = np.clip(planes[..., :3] / np.clip(alpha, 1e-6, 1), 0, 1)
-    return np.concatenate([colour, alpha], -1)
-
-
-def mac_tile(name):
-    path = MAC_DEFAULT if name == "default" else MAC_CHOICES / f"{name}.png"
-    return rgba(path)[TILE_AT : TILE_AT + TILE, TILE_AT : TILE_AT + TILE, :3]
-
-
-def terms(colour):
-    r, g, b = colour[..., 0], colour[..., 1], colour[..., 2]
-    return np.stack([np.ones_like(r), r, g, b, r * r, g * g, b * b, r * g, r * b, g * b], -1)
-
-
-def gradient_fit(tile, where):
-    rows = np.nonzero(where)[0] / (TILE - 1)
-    design = np.stack([np.ones_like(rows), rows], 1)
-    fit = np.linalg.lstsq(design, tile[where], rcond=None)[0]
-    return np.clip(fit[0], 0, 1), np.clip(fit[0] + fit[1], 0, 1)
-
-
-def plate(size, top, bottom):
-    ramp = np.linspace(0, 1, size)[:, None, None]
-    return np.broadcast_to(top * (1 - ramp) + bottom * ramp, (size, size, 3)).copy()
-
-
-def over(base, layer):
-    return base * (1 - layer[..., 3:]) + layer[..., :3] * layer[..., 3:]
-
-
-def stacked(layers):
-    size = layers[0].shape[0]
-    colour = np.zeros((size, size, 3))
-    alpha = np.zeros((size, size, 1))
-    for layer in layers:
-        colour = colour * (1 - layer[..., 3:]) + layer[..., :3] * layer[..., 3:]
-        alpha = alpha * (1 - layer[..., 3:]) + layer[..., 3:]
-    return np.concatenate([np.clip(colour / np.clip(alpha, 1e-6, 1), 0, 1), alpha], -1)
-
-
-def composed(top, bottom, layers):
-    picture = plate(CANVAS, top, bottom)
-    for layer in layers:
-        picture = over(picture, layer)
-    return picture
-
-
-def away_from_corners(rows, columns):
-    def near_edge(at):
-        return (at < COMPARE_CORNER) | (at > TILE - 1 - COMPARE_CORNER)
-
-    within = (rows > COMPARE_EDGE) & (rows < TILE - 1 - COMPARE_EDGE) & (columns > COMPARE_EDGE) & (columns < TILE - 1 - COMPARE_EDGE)
-    return within & ~(near_edge(rows) & near_edge(columns))
-
-
-def match(name, top, bottom, layers):
-    inside = away_from_corners(*np.mgrid[0:TILE, 0:TILE])
-    small = scaled(np.concatenate([composed(top, bottom, layers), np.ones((CANVAS, CANVAS, 1))], -1), TILE)[..., :3]
-    return float(np.sqrt(((small[inside] - mac_tile(name)[inside]) ** 2).mean()))
-
-
-class Painting:
-    def __init__(self):
-        self.full = {part: rgba(LAYERS / f"{part}-light.png") for part in PARTS}
-        self.small = {part: scaled(layer, TILE) for part, layer in self.full.items()}
-        back, front, sun = (self.small[part][..., 3] for part in PARTS)
-        rows, columns = np.mgrid[0:TILE, 0:TILE]
-        self.only = {
-            "sun": sun > 0.995,
-            "front": (front > 0.995) & (sun < 0.003),
-            "back": (back > 0.995) & (front < 0.003) & (sun < 0.003),
+def _mark_paths():
+    global _MARK_PATHS
+    if _MARK_PATHS is None:
+        svg = (ROOT / "apps/site/src/assets/ardia-mark.svg").read_text()
+        _MARK_PATHS = {
+            part: re.search(rf'<path id="{part}" d="([^"]+)"', svg).group(1)
+            for part in PARTS
         }
-        self.bare = (sun < 0.002) & (front < 0.002) & (back < 0.002) & (columns > 100) & (columns < 312) & (rows > 8) & (rows < 404)
-
-    def choice(self, name):
-        tile = mac_tile(name)
-        top, bottom = gradient_fit(tile, self.bare)
-        layers = []
-        for part in PARTS:
-            layer = self.full[part].copy()
-            if name != "default":
-                where = self.only[part]
-                recolour = np.linalg.lstsq(terms(self.small[part][where][:, :3]), tile[where], rcond=None)[0]
-                layer[..., :3] = np.clip(terms(layer[..., :3]) @ recolour, 0, 1)
-            layers.append(layer)
-        return top, bottom, layers
+    return _MARK_PATHS
 
 
-class Tracing:
-    def __init__(self):
-        tile = mac_tile("default-flat")
-        self.rows, self.columns = np.mgrid[0:TILE, 0:TILE]
-        self.bare = self.margins()
-        top, bottom = gradient_fit(tile, self.bare)
-        distance = np.abs(tile - plate(TILE, top, bottom)).max(-1)
-        inner = (self.rows > 14) & (self.rows < 398) & (self.columns > 14) & (self.columns < 398)
-        labels, count = ndimage.label((distance > 0.04) & inner)
-        sizes = ndimage.sum(np.ones_like(labels), labels, range(1, count + 1))
-        kept = [int(label) + 1 for label in np.argsort(sizes)[-3:]]
-        centres = {label: ndimage.center_of_mass(labels == label) for label in kept}
-        sun = min(kept, key=lambda label: centres[label][0])
-        back = min((label for label in kept if label != sun), key=lambda label: centres[label][1])
-        front = next(label for label in kept if label not in (sun, back))
-        self.region = {"sun": labels == sun, "back": labels == back, "front": labels == front}
-        self.core = {part: ndimage.binary_erosion(region, iterations=4) for part, region in self.region.items()}
-        self.mask = {}
-        for part in PARTS:
-            near = ndimage.binary_dilation(self.region[part], iterations=3)
-            colour = np.median(tile[self.core[part]], 0)
-            base = plate(TILE, top, bottom)
-            span = colour - base
-            cover = np.clip(((tile - base) * span).sum(-1) / np.clip((span * span).sum(-1), 1e-6, None), 0, 1)
-            self.mask[part] = self.traced(np.where(near, cover, 0))
-
-    def margins(self):
-        sides = ((self.columns > 10) & (self.columns < 34) | (self.columns > 378) & (self.columns < 402)) & (self.rows > 110) & (self.rows < 302)
-        ends = ((self.rows > 8) & (self.rows < 32) | (self.rows > 380) & (self.rows < 404)) & (self.columns > 110) & (self.columns < 302)
-        return sides | ends
-
-    def traced(self, cover):
-        fine = CANVAS * TRACE
-        image = Image.fromarray(cover.astype(np.float32), "F").resize((fine, fine), Image.BICUBIC)
-        smooth = ndimage.gaussian_filter(np.asarray(image).astype(np.float64), TRACE * 0.9)
-        hard = (smooth > 0.5).astype(np.float64)
-        return hard.reshape(CANVAS, TRACE, CANVAS, TRACE).mean((1, 3))
-
-    def choice(self, name):
-        tile = mac_tile(name)
-        top, bottom = gradient_fit(tile, self.bare)
-        layers = []
-        for part in PARTS:
-            colour = np.median(tile[self.core[part]], 0)
-            layer = np.empty((CANVAS, CANVAS, 4))
-            layer[..., :3] = colour
-            layer[..., 3] = self.mask[part]
-            layers.append(layer)
-        return top, bottom, layers
+def _vector_layer_svg(part, colors):
+    top, bottom = colors.split()
+    if part == "back":
+        stops = (
+            f'<stop offset="0%" stop-color="#{top}" stop-opacity="0.94"/>'
+            f'<stop offset="100%" stop-color="#{bottom}" stop-opacity="0.80"/>'
+        )
+    else:
+        stops = (
+            f'<stop offset="0%" stop-color="#{top}"/>'
+            f'<stop offset="100%" stop-color="#{bottom}"/>'
+        )
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" fill="none">'
+        f'<defs><linearGradient id="g" x1="0.5" y1="0" x2="0.5" y2="1">{stops}</linearGradient></defs>'
+        f'<path d="{_mark_paths()[part]}" fill="url(#g)"/>'
+        "</svg>\n"
+    )
 
 
-def bytes_of(colour):
-    return (np.clip(colour, 0, 1) * 255).round().astype(np.uint8)
+def _capture_tools():
+    global _TOOLS_CACHE
+    if _TOOLS_CACHE is not None:
+        return _TOOLS_CACHE
+    work = Path(tempfile.mkdtemp(prefix="ardia-icon-tools-"))
+    atexit.register(shutil.rmtree, work, True)
+    stub_src = work / "stub.c"
+    stub_src.write_text("int main(void){return 0;}\n")
+    stub_bin = work / "Stub"
+    subprocess.run(["clang", "-O0", "-o", str(stub_bin), str(stub_src)], check=True)
+    swift_src = work / "capture.swift"
+    swift_src.write_text(
+        "import AppKit\n"
+        "let appPath = CommandLine.arguments[1]\n"
+        "let outPath = CommandLine.arguments[2]\n"
+        "let icon = NSWorkspace.shared.icon(forFile: appPath)\n"
+        "icon.size = NSSize(width: 1024, height: 1024)\n"
+        "let rep = NSBitmapImageRep(\n"
+        "    bitmapDataPlanes: nil,\n"
+        "    pixelsWide: 2048, pixelsHigh: 2048,\n"
+        "    bitsPerSample: 8, samplesPerPixel: 4,\n"
+        "    hasAlpha: true, isPlanar: false,\n"
+        "    colorSpaceName: .calibratedRGB,\n"
+        "    bytesPerRow: 0, bitsPerPixel: 0\n"
+        ")!\n"
+        "rep.size = NSSize(width: 1024, height: 1024)\n"
+        "NSGraphicsContext.saveGraphicsState()\n"
+        "let ctx = NSGraphicsContext(bitmapImageRep: rep)!\n"
+        "NSGraphicsContext.current = ctx\n"
+        "ctx.imageInterpolation = .high\n"
+        "NSAppearance(named: .aqua)!.performAsCurrentDrawingAppearance {\n"
+        "    icon.draw(in: NSRect(x: 0, y: 0, width: 1024, height: 1024), from: .zero, operation: .sourceOver, fraction: 1.0)\n"
+        "}\n"
+        "NSGraphicsContext.restoreGraphicsState()\n"
+        "let png = rep.representation(using: .png, properties: [:])!\n"
+        "try png.write(to: URL(fileURLWithPath: outPath))\n"
+    )
+    cap_bin = work / "capture"
+    subprocess.run(["swiftc", "-O", "-o", str(cap_bin), str(swift_src)], check=True)
+    _TOOLS_CACHE = (stub_bin, cap_bin)
+    return _TOOLS_CACHE
 
 
-def hex_of(colour):
-    return "#FF%02X%02X%02X" % tuple(int(v) for v in bytes_of(colour))
+def capture_mac_icon(icon_dir):
+    icon_dir = Path(icon_dir).resolve()
+    stub_bin, cap_bin = _capture_tools()
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        tag = uuid.uuid4().hex[:10]
+        app = root / f"ArdiaCap-{tag}.app"
+        macos = app / "Contents/MacOS"
+        res = app / "Contents/Resources"
+        macos.mkdir(parents=True)
+        res.mkdir(parents=True)
+        shutil.copy2(stub_bin, macos / "Stub")
+        subprocess.run(
+            [
+                "xcrun", "actool",
+                "--compile", str(res),
+                "--app-icon", icon_dir.stem,
+                "--platform", "macosx",
+                "--minimum-deployment-target", "26.0",
+                "--output-partial-info-plist", str(root / "partial.plist"),
+                str(icon_dir),
+            ],
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
+        plist = {
+            "CFBundleExecutable": "Stub",
+            "CFBundleIdentifier": f"dev.ardia.iconcap.{tag}",
+            "CFBundleIconName": icon_dir.stem,
+            "CFBundleIconFile": icon_dir.stem,
+            "CFBundlePackageType": "APPL",
+            "CFBundleShortVersionString": "1.0",
+            "CFBundleVersion": "1",
+        }
+        (app / "Contents/Info.plist").write_bytes(plistlib.dumps(plist))
+        subprocess.run(["codesign", "--force", "--sign", "-", str(app)], check=True, stderr=subprocess.DEVNULL)
+        ns_path = root / "mac-2048.png"
+        subprocess.run([str(cap_bin), str(app), str(ns_path)], check=True)
+        ic_mask_path = root / "ic-mac.png"
+        subprocess.run(
+            [
+                ICTOOL, str(icon_dir),
+                "--export-image", "--output-file", str(ic_mask_path),
+                "--platform", "macOS", "--rendition", "Default",
+                "--width", "1024", "--height", "1024", "--scale", "1",
+                "--design-generation", "27",
+            ],
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
+        raw = Image.open(ns_path).convert("RGBA")
+        solid_box = raw.getchannel("A").point(lambda v: 255 if v >= 240 else 0).getbbox()
+        tile = raw.crop(solid_box).resize((1024, 1024), LZ)
+        tile.putalpha(Image.open(ic_mask_path).convert("RGBA").getchannel("A"))
+        return raw.copy(), tile.copy()
 
 
-def write_json(path, value):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value, separators=(",", ":")) + "\n")
+def gradient(colors, height=1024):
+    top, bottom = colors.split()
+    ramp = Image.linear_gradient("L").resize((1, height))
+    return ImageOps.colorize(ramp, "#" + top, "#" + bottom).resize((1024, height))
 
 
-def square(top, bottom, layers, size):
-    image = Image.fromarray(bytes_of(composed(top, bottom, layers)), "RGB")
-    return image if size == CANVAS else image.resize((size, size), Image.LANCZOS)
+def layer(part, colors):
+    mask = Image.open(MAC / f"AppIcon.icon/Assets/{part}-light.png").getchannel("A")
+    _, y, _, end = mask.getbbox()
+    fill = gradient(colors, end - y)
+    image = Image.new("RGBA", mask.size)
+    image.paste(fill, (0, y))
+    image.putalpha(mask)
+    return image
 
 
-def write_iphone(name, top, bottom, layers):
-    icon = IOS_SETS / f"AppIcon-{name}.appiconset"
-    write_json(icon / "Contents.json", {"images": [{"filename": "icon.png", "idiom": "universal", "platform": "ios", "size": "1024x1024"}], "info": {"author": "xcode", "version": 1}})
-    square(top, bottom, layers, CANVAS).save(icon / "icon.png", optimize=True)
-    picture = IOS_SETS / f"AppIconPreview-{name}.imageset"
-    write_json(picture / "Contents.json", {"images": [{"filename": f"AppIconPreview-{name}.png", "idiom": "universal"}], "info": {"author": "xcode", "version": 1}})
-    square(top, bottom, layers, PICTURE).save(picture / f"AppIconPreview-{name}.png", optimize=True)
+def glass(name, plate, colors):
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        if name == "default":
+            icon = MAC / "AppIcon.icon"
+        else:
+            icon = root / "Ardia.icon"
+            shutil.copytree(MAC / "AppIcon.icon", icon)
+            config = icon / "icon.json"
+            doc = json.loads(config.read_text())
+            doc["fill-specializations"][0]["value"]["linear-gradient"] = [
+                "srgb:" + ",".join(f"{v / 255:.5f}" for v in ImageColor.getrgb("#" + color)) + ",1.00000"
+                for color in plate.split()
+            ]
+            config.write_text(json.dumps(doc))
+            for part, color in zip(PARTS, colors):
+                (icon / f"Assets/{part}-light.svg").write_text(_vector_layer_svg(part, color))
+        mac_raw, mac_tile = capture_mac_icon(icon)
+        ios_path = root / "ios-tile.png"
+        subprocess.run(
+            [
+                ICTOOL, str(icon),
+                "--export-image", "--output-file", str(ios_path),
+                "--platform", "iOS", "--rendition", "Default",
+                "--width", "1024", "--height", "1024", "--scale", "1",
+                "--design-generation", "27",
+            ],
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
+        ios_tile = Image.open(ios_path).convert("RGBA").copy()
+        return mac_raw, mac_tile, ios_tile
 
 
-def write_picture(name, top, bottom, layers):
-    PICTURES.mkdir(parents=True, exist_ok=True)
-    square(top, bottom, layers, PICTURE).save(PICTURES / f"{name}.png", optimize=True)
+def silhouette(parts):
+    back, front, sun = [image.getchannel("A") for image in parts]
+    seam = front.filter(ImageFilter.MaxFilter(65))
+    glyph = Image.new("RGBA", back.size)
+    glyph.putalpha(ImageChops.lighter(ImageChops.subtract(back, seam), ImageChops.lighter(front, sun)))
+    return glyph
 
 
-BACKGROUND = """<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+def adaptive_layer(foreground):
+    image = Image.new("RGBA", (432, 432))
+    image.paste(foreground.resize((260, 260), LZ), (86, 86))
+    return image
+
+
+def android(name, plate, foreground):
+    resource = name.replace("-", "_")
+    bitmaps = RES / "drawable-xxxhdpi"
+    filename = "ic_launcher_foreground" if name == "default" else f"ic_launcher_{resource}_foreground"
+    adaptive_layer(foreground).save(bitmaps / f"{filename}.webp", lossless=True, method=6)
+    if name == "default":
+        return
+    top, bottom = plate.split()
+    (RES / f"drawable/ic_launcher_{resource}_background.xml").write_text(f'''<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
     <path android:pathData="M0,0 H108 V108 H0 Z">
-        <aapt:attr name="android:fillColor"><gradient android:type="linear" android:startX="0" android:startY="{start}" android:endX="0" android:endY="{end}" android:startColor="{top}" android:endColor="{bottom}" /></aapt:attr>
+        <aapt:attr name="android:fillColor"><gradient android:type="linear" android:startX="0" android:startY="18" android:endX="0" android:endY="90" android:startColor="#FF{top}" android:endColor="#FF{bottom}" /></aapt:attr>
     </path>
 </vector>
-"""
-
-ADAPTIVE_ICON = """<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-    <background android:drawable="@drawable/ic_launcher_{plate}_background" />
-    <foreground android:drawable="@drawable/ic_launcher_{resource}_foreground" />
-    <monochrome android:drawable="@drawable/{monochrome}" />
-</adaptive-icon>
-"""
+''')
 
 
-def adaptive_layer(layers):
-    art = scaled(stacked(layers), ADAPTIVE_ART)
-    layer = np.zeros((ADAPTIVE, ADAPTIVE, 4))
-    layer[ADAPTIVE_ART_AT : ADAPTIVE_ART_AT + ADAPTIVE_ART, ADAPTIVE_ART_AT : ADAPTIVE_ART_AT + ADAPTIVE_ART] = art
-    return Image.fromarray(bytes_of(layer), "RGBA")
+def write_choice(name, palette):
+    plate, *colors = palette
+    parts = [layer(part, color) for part, color in zip(PARTS, colors)]
+    foreground = Image.new("RGBA", (1024, 1024))
+    for part in parts:
+        foreground.alpha_composite(part)
+    square = gradient(plate)
+    mac_raw, mac_tile, ios_tile = glass(name, plate, colors)
+    if name == "default":
+        mac_tile.save(SOURCE / "app-icon.png")
+    mac_512 = mac_raw.resize((512, 512), LZ)
+    square.paste(ios_tile, mask=ios_tile)
+    mask = foreground.getchannel("A")
+    foreground = square.convert("RGBA")
+    foreground.putalpha(mask)
+    android(name, plate, foreground)
+    preview = square.resize((240, 240), LZ)
+    preview.save(PHONE / f"assets/appIcons/{name}.png")
+    if name == "default":
+        picture = square.resize((360, 360), LZ)
+        picture.save(PHONE / "assets/appIconPreview.png")
+        picture.save(IOS / "AppIconPreview.imageset/AppIconPreview.png")
+        return
+    mac_512.save(MAC / f"app-icons/{name}.png")
+    square.save(IOS / f"AppIcon-{name}.appiconset/icon.png")
+    preview.save(IOS / f"AppIconPreview-{name}.imageset/AppIconPreview-{name}.png")
 
 
-def write_minimal_monochrome(layers):
-    shapes = []
-    for layer in layers:
-        shape = layer.copy()
-        shape[..., :3] = 0
-        shapes.append(shape)
-    bitmaps = ANDROID_RES / "drawable-xxxhdpi"
-    bitmaps.mkdir(parents=True, exist_ok=True)
-    adaptive_layer(shapes).save(bitmaps / f"{MINIMAL_MONOCHROME}.webp", lossless=True, quality=100, method=6)
+def report(name):
+    path = MAC / ("AppIcon.appiconset/icon_512x512_1x.png" if name == "default" else f"app-icons/{name}.png")
+    tile = Image.open(path).convert("RGB").crop((50, 50, 462, 462)).resize((240, 240), LZ)
+    preview = Image.open(PHONE / f"assets/appIcons/{name}.png")
+    diff = ImageChops.difference(tile, preview).crop((24, 24, 216, 216))
+    print(f"{name:14s} maximum channel RMS {max(ImageStat.Stat(diff).rms):.2f} / 255")
 
 
-def write_android(name, top, bottom, layers, lossless):
-    resource = name.replace("-", "_")
-    bitmaps = ANDROID_RES / "drawable-xxxhdpi"
-    bitmaps.mkdir(parents=True, exist_ok=True)
-    image = adaptive_layer(layers)
-    if lossless:
-        image.save(bitmaps / f"ic_launcher_{resource}_foreground.webp", lossless=True, quality=100, method=6)
-    else:
-        image.save(bitmaps / f"ic_launcher_{resource}_foreground.webp", quality=92, alpha_quality=100, method=6)
-    start, end = ADAPTIVE_VISIBLE
-    plate_of = resource if resource in PAINTED or name == SHARES_NO_PLATE else resource.removesuffix("_flat")
-    if plate_of == resource:
-        (ANDROID_RES / "drawable" / f"ic_launcher_{resource}_background.xml").write_text(BACKGROUND.format(start=start, end=end, top=hex_of(top), bottom=hex_of(bottom)))
-    monochrome = MINIMAL_MONOCHROME if lossless else PAINTED_MONOCHROME
-    (ANDROID_RES / "mipmap-anydpi-v26" / f"ic_launcher_{resource}.xml").write_text(ADAPTIVE_ICON.format(resource=resource, plate=plate_of, monochrome=monochrome))
-
-
-def main():
-    if sys.argv[1:] not in ([], ["--report"]):
-        print(__doc__)
-        sys.exit(0 if sys.argv[1:] == ["--help"] else 2)
-    report_only = bool(sys.argv[1:])
-    painting = Painting()
-    tracing = Tracing()
-    for name in PAINTED + MINIMAL:
-        source = tracing if name in MINIMAL else painting
-        top, bottom, layers = source.choice(name)
-        print(f"{name:14s} matches the Mac's render within {match(name, top, bottom, layers) * 255:.1f} of 255 (rms, square picture)")
-        if report_only:
-            continue
-        write_picture(name, top, bottom, layers)
-        if name == "default-flat":
-            write_minimal_monochrome(layers)
-        if name == "default":
-            continue
-        write_iphone(name, top, bottom, layers)
-        write_android(name, top, bottom, layers, lossless=name in MINIMAL)
-    print("On Android a minimal icon other than Default then takes its painted twin's plate.")
-
-
-main()
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--report", action="store_true")
+    args = parser.parse_args()
+    for name, palette in PALETTES.items():
+        if not args.report:
+            write_choice(name, palette)
+        report(name)
+    for name in PALETTES:
+        report(f"{name}-flat")

@@ -2,6 +2,8 @@
 mod prompt;
 #[cfg(target_os = "linux")]
 pub use prompt::install_prompt_builder;
+mod text_prompt;
+pub use text_prompt::{TextPromptView, prompt_text};
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -326,6 +328,22 @@ impl Render for AlertView {
                 });
             })
             .child(column)
+    }
+}
+
+pub fn window_palette(window: &Window, cx: &App) -> Palette {
+    if let Some(Some(view)) = window.root::<crate::settings::SettingsWindowView>() {
+        view.read(cx).look.p
+    } else if let Some(Some(view)) = window.root::<crate::BrowserWindowView>() {
+        view.read(cx).look.p
+    } else if let Some(Some(view)) = window.root::<crate::little_ardia::LittleArdiaWindowView>() {
+        view.read(cx).look.p
+    } else if let Some(Some(view)) = window.root::<crate::import::ImportWindowView>() {
+        view.read(cx).look.p
+    } else if let Some(Some(view)) = window.root::<crate::onboarding::OnboardingWindowView>() {
+        view.read(cx).look.p
+    } else {
+        default_palette(window.appearance())
     }
 }
 

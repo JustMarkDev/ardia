@@ -382,7 +382,23 @@ fn presses<R>(f: impl FnOnce(&mut Option<Presses>) -> R) -> R {
     PRESSES.with(|store| store.with(f))
 }
 
+#[cfg(not(test))]
 static SWITCHER: Mutex<SwitchIntents> = Mutex::new(SwitchIntents::new());
+
+#[cfg(not(test))]
+fn switcher<R>(f: impl FnOnce(&mut SwitchIntents) -> R) -> R {
+    f(&mut SWITCHER.lock())
+}
+
+#[cfg(test)]
+thread_local! {
+    static SWITCHER: Mutex<SwitchIntents> = const { Mutex::new(SwitchIntents::new()) };
+}
+
+#[cfg(test)]
+fn switcher<R>(f: impl FnOnce(&mut SwitchIntents) -> R) -> R {
+    SWITCHER.with(|intents| f(&mut intents.lock()))
+}
 static WATCHING: AtomicBool = AtomicBool::new(false);
 
 fn sharing() -> Option<Consent> {
@@ -402,7 +418,7 @@ pub fn start() {
     }
     consent::on_period_change(|| {
         presses(|p| *p = None);
-        SWITCHER.lock().clear();
+        switcher(SwitchIntents::clear);
     });
 }
 
@@ -507,14 +523,9 @@ fn note_switch_intent(window: &str, profile: &str, via: SwitchVia, icons: bool) 
     if sharing().is_none() {
         return;
     }
-    remember_switch_intent(
-        &mut SWITCHER.lock(),
-        window,
-        profile,
-        via,
-        icons,
-        Instant::now(),
-    );
+    switcher(|intents| {
+        remember_switch_intent(intents, window, profile, via, icons, Instant::now())
+    });
 }
 
 fn remember_switch_intent(
@@ -594,12 +605,14 @@ pub fn profile_switched(browser: &BrowserWindow, profiles: usize, window: &mut g
     }
     let consent = sharing();
     let start = Instant::now();
-    let via = switch_properties(
-        &mut SWITCHER.lock(),
-        browser.id.as_str(),
-        browser.profile_id.as_str(),
-        start,
-    );
+    let via = switcher(|intents| {
+        switch_properties(
+            intents,
+            browser.id.as_str(),
+            browser.profile_id.as_str(),
+            start,
+        )
+    });
     window.on_next_frame(move |window, _| {
         window.on_next_frame(move |_, _| {
             let mut props = Map::new();

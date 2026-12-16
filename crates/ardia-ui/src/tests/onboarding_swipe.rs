@@ -461,3 +461,50 @@ fn onboarding_views_leave_native_actions_available(cx: &mut TestAppContext) {
     );
     onboarding.bounds("onboarding-sections");
 }
+
+#[gpui::test]
+fn moving_forward_from_the_pins_step_pins_the_chosen_apps(cx: &mut TestAppContext) {
+    use crate::onboarding::flow::SetupMode;
+
+    let mut onboarding = Onboarding::on_layout(cx);
+    let pinned = onboarding
+        .handle
+        .update(&mut onboarding.visual, |view, window, cx| {
+            view.flow.mode = SetupMode::Custom;
+            view.flow.go_to(Step::Pins, 0);
+            view.flow.extras.pins = Some(vec!["github".to_owned()]);
+            view.key_forward(window, cx);
+            view.host
+                .store()
+                .snapshot()
+                .tabs
+                .values()
+                .any(|tab| tab.pin.is_some() && tab.url.contains("github.com"))
+        })
+        .unwrap();
+    assert!(pinned);
+}
+
+#[gpui::test]
+fn the_pin_button_pins_the_chosen_apps_in_the_open_window(cx: &mut TestAppContext) {
+    use crate::onboarding::flow::SetupMode;
+
+    let mut onboarding = Onboarding::on_layout(cx);
+    let pinned = onboarding
+        .handle
+        .update(&mut onboarding.visual, |view, window, cx| {
+            view.flow.mode = SetupMode::Quick;
+            view.flow.go_to(Step::Pins, 0);
+            view.flow.extras.pins = Some(vec!["gmail".to_owned()]);
+            view.forward(window, cx);
+            let state = view.host.store().snapshot();
+            state
+                .tabs
+                .values()
+                .filter(|tab| tab.pin.is_some() && tab.url.contains("mail.google.com"))
+                .map(|tab| tab.window_id.clone())
+                .collect::<Vec<_>>()
+        })
+        .unwrap();
+    assert_eq!(pinned.len(), 1);
+}

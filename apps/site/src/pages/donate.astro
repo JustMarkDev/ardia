@@ -11,7 +11,7 @@ const home = homeUrl(Astro.site);
 const url = new URL("donate/", home).href;
 const title = "Donate to Ardia · support a free, open-source browser";
 const description =
-  "Chip in once or monthly to keep Ardia free, open source under GPL-3.0, and independent. Meet the companies and monthly sponsors funding the project.";
+  "Support the people who build Ardia with a one-time or monthly gift. See who sponsors the project and how contributions work.";
 const jsonLd = [aboutArdiaPage({ home, url, title, description }), breadcrumbs(home, ["Donate", url])];
 ---
 
@@ -23,14 +23,14 @@ const jsonLd = [aboutArdiaPage({ home, url, title, description }), breadcrumbs(h
     <section class="details paint edge edge-b dark" data-paint="latenight" aria-labelledby="details-title">
       <div class="wrap details-grid">
         <header class="details-head">
-          <h2 class="poster" id="details-title" data-reveal>No strings <br />attached.</h2>
-          <p class="sub">Every dollar goes to keeping Ardia free, fast and independent.</p>
+          <h2 class="poster" id="details-title" data-reveal>How gifts <br />work</h2>
+          <p class="sub">Choose a one-time gift or a monthly contribution.</p>
         </header>
         <dl class="facts">
           <div class="fact">
             <dt>Where it goes</dt>
             <dd>
-              Subscriptions and coffee for the maintainers, keeping Ardia independent and shipping.
+              Your gift helps pay for the tools and subscriptions the maintainers use to build Ardia.
             </dd>
           </div>
           <div class="fact">

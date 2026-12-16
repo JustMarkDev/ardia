@@ -390,7 +390,7 @@ impl BrowserWindowView {
                 let profile = self
                     .state
                     .window(self.window_id.as_str())
-                    .map(|w| w.profile_id.clone())
+                    .map(|w| w.profile_id.suggestion_source())
                     .unwrap_or_else(|| self.state.last_active_profile());
                 self.host.dispatch(Action::RemoveHistory { profile, url });
                 let state = self.host.store().snapshot();
@@ -411,12 +411,16 @@ impl BrowserWindowView {
                         }
                     }
                     ardia_state::omnibox::providers::ExtensionOpen::Options => {
-                        let options = self
+                        if let Some(destination) =
+                            crate::settings::SettingsDestination::extension_options(&id)
+                        {
+                            self.handle(Msg::SettingsTo(destination), window, cx);
+                        } else if let Some(url) = self
                             .host
                             .extensions(&self.window_id)
                             .find(&id)
-                            .and_then(|x| x.options_url.clone());
-                        if let Some(url) = options {
+                            .and_then(|x| x.options_url.clone())
+                        {
                             self.open_into(url, Destination::NewTab, window, cx);
                         }
                     }

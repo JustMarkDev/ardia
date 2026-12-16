@@ -3,7 +3,7 @@ use std::time::Duration;
 use ardia_state::{Action, GroupId, TabId};
 use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
 
-use super::support::{Browser, outlast_page_focus_wait, rebuilds_per_frame};
+use super::support::{Browser, SteppedClock, outlast_page_focus_wait, rebuilds_per_frame};
 
 fn pointer_on_the_page(browser: &Browser, cx: &mut TestAppContext) {
     let page = browser.bounds(cx, "sidebar").expect("the sidebar");
@@ -117,9 +117,9 @@ fn long_list_with_the_active_row_out_of_view(cx: &mut TestAppContext) -> (Browse
         });
         visual.run_until_parked();
     }
-    std::thread::sleep(Duration::from_millis(
-        crate::sidebar::selected_pill::SETTLE_MS + 50,
-    ));
+    let settle = Duration::from_millis(crate::sidebar::selected_pill::SETTLE_MS + 50);
+    crate::sidebar::motion_clock::advance(settle);
+    cx.executor().advance_clock(settle);
     rebuilds_per_frame(&browser, cx, 20);
     pointer_on_the_page(&browser, cx);
     outlast_page_focus_wait(cx);
@@ -129,6 +129,7 @@ fn long_list_with_the_active_row_out_of_view(cx: &mut TestAppContext) -> (Browse
 
 #[gpui::test]
 fn the_selected_pill_leaving_rebuilds_no_rows(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let (browser, tabs) = long_list_with_the_active_row_out_of_view(cx);
     assert!(
         browser.bounds(cx, "selected-row-pill").is_some(),

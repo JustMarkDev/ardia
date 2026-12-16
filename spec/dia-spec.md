@@ -281,7 +281,8 @@ Regular rows on the 37 pt pitch; the same for "+ New Tab" and ⌘T, and for the 
   1) over 0.10 s, opacity 1 → 0.
 - Ardia (`sidebar/ListMotion.tsx`): the same, for every top-level list entry (rows, splits, group blocks, the + row)
   and inside an expanded group, whose box grows or shrinks with its rows (a tab added as the group's last row: the box
-  takes its height at once and what is below the group slides instead); several closes at once fade together. The row
+  takes its height at once and what is below the group slides instead). Unlike Dia, a closed row leaves at once with
+  no fade, and the rows below slide up into its place (2026-12-16, #10230). The row
   just under a new one is clipped at the new row's bottom edge while it slides, which gives Dia's look over our
   translucent selected fill. Hover is checked again after every layout (react-native-macos patch, `RCTView.m`), so it
   follows the final layout during the slide. Collapsed groups, pins and moves between windows don't animate.
@@ -315,8 +316,8 @@ screen capture (frames 8–33 ms apart, most 17), so timings are ±1 frame. Edge
   rms 2.2 % of the travel; the best unconstrained fit, 0.185/0.77, overshoots 2.3 % where every trace peaks at 1.5 %):
   93 % in 66 ms, a 1.5 % (3.5 pt) overshoot at ~0.12 s, at rest by ~0.22 s. It leaves the same way, ease-in-out over
   ~150 ms (two, rms 3.7 %). The whole card overshoots, fill and contents together (owner's recording 2026-11-08).
-- Ours slides in on an ease-out cubic over 150 ms, as the peek does with Dia's layout, and leaves on Arc's ease-in-out
-  over 150 ms. The owner removed Arc's overshoot (#3631, 2026-11-22): in a 120 fps recording the panel's right edge ran
+- Ours slides in on an ease-out cubic over 150 ms, as the peek does with Dia's layout, and leaves on the same curve over
+  the same 150 ms, so both directions move at one speed (it left on Arc's ease-in-out until 2026-12-15). The owner removed Arc's overshoot (#3631, 2026-11-22): in a 120 fps recording the panel's right edge ran
   10 px (5 pt at 2x) past its final width and pulled back, and the peek is used all day, so the high-frequency motion
   rule keeps it plain. The ease-out never passes 1 and lands on it at 150 ms with no tail: 0.30 at 17 ms, 0.53 at
   33 ms, 0.70 at 50 ms, 0.83 at 67 ms, 0.91 at 83 ms, 0.96 at 100 ms, 0.99 at 117 ms, 0.999 at 133 ms, 1 at 150 ms.
@@ -331,7 +332,7 @@ screen capture (frames 8–33 ms apart, most 17), so timings are ±1 frame. Edge
   every step, much quicker than Dia: ease-out cubic, 100 ms (two hides, rms 1.3 %; Dia's spring misses it by 10 %).
 - Showing from hidden without the peek (⌘S) isn't in the recording: ours mirrors the hide, ease-out cubic over 100 ms
   (#3586, 2026-12-09: it was the toolbar layout's 200 ms ease-in-out, so the same key took twice as long one way).
-- Ours (`ardia_theme::motion`: `PEEK_IN_MS`, `ARC_PEEK_OUT_MS`, `ARC_DOCK_MS`; the legacy `dockMotion.test.mjs` holds
+- Ours (`ardia_theme::motion`: `PEEK_IN_MS`, `ARC_DOCK_MS`; the legacy `dockMotion.test.mjs` holds
   the traced points), behind `sidebarSlide`.
 
 #### Arc note: Clear above the unpinned tabs (Arc's bundle and a user's screenshot, 2026-10-16)

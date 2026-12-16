@@ -310,18 +310,9 @@ impl Backdrop {
 
     pub(super) fn sync_backing(&self, is_key: bool) {
         if let Some(overlay) = &self.overlay {
-            if self.fullscreen {
-                let appearance = if renders_dark(&self.blurs[0]) {
-                    BackdropAppearance::Dark
-                } else {
-                    BackdropAppearance::Light
-                };
-                overlay
-                    .layers
-                    .set_backing(Some(appearance.opaque_material()));
-            } else {
-                overlay.layers.sync_backing(&self.blurs[0], is_key);
-            }
+            overlay
+                .layers
+                .sync_effect_backing(&self.blurs[0], is_key, self.fullscreen);
         }
     }
 
@@ -504,6 +495,24 @@ impl LayerStack {
             last_scale: 0.,
             grain_key: None,
             backing_fill: Cell::new(None),
+        }
+    }
+
+    pub(super) fn sync_effect_backing(
+        &self,
+        effect: &NSVisualEffectView,
+        looks_key: bool,
+        fullscreen: bool,
+    ) {
+        if fullscreen && effect.blendingMode() == NSVisualEffectBlendingMode::BehindWindow {
+            let appearance = if renders_dark(effect) {
+                BackdropAppearance::Dark
+            } else {
+                BackdropAppearance::Light
+            };
+            self.set_backing(Some(appearance.opaque_material()));
+        } else {
+            self.sync_backing(effect, looks_key);
         }
     }
 

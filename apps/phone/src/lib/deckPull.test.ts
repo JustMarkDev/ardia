@@ -53,7 +53,7 @@ test("at the end of the pull the page is exactly its card: the card's width, cen
   near(pose.y, g.cardCenterY);
   assert.equal(pose.corner, DECK.cardRadius);
   const rest = pullPagePose(target, 0);
-  assert.deepEqual(rest, { x: g.width / 2, y: g.height / 2, scale: 1, corner: g.screenCorner });
+  assert.deepEqual(rest, { x: g.width / 2, y: g.height / 2, scale: 1, corner: DECK.cardRadius });
 });
 
 test("past the card the pull goes on with resistance, never jumps, and stops short of a limit", () => {

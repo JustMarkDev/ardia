@@ -1276,12 +1276,7 @@ pub fn watch(
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn flush(_window: &WindowId) -> bool {
-    false
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn flush_all() {}
+pub use ardia_ui::window::saved_frame::{flush, flush_all};
 
 #[cfg(test)]
 mod tests {

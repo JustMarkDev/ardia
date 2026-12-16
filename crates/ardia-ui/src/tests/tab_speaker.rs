@@ -1,4 +1,4 @@
-use ardia_state::model::TabPin;
+use ardia_state::model::{TabPin, TileFolder};
 use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, NewTab, PageUpdate, TabId};
 use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px};
@@ -673,4 +673,54 @@ fn a_hovered_rows_close_button_still_closes_a_playing_tab(cx: &mut TestAppContex
     browser.click(cx, "row-close");
     assert!(browser.state().tab(playing.as_str()).is_none());
     assert_eq!(browser.active(), shown);
+}
+
+#[gpui::test]
+fn a_top_app_folders_speaker_badge_clears_the_folder_badge_and_mutes(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let playing = browser.new_tab(cx, "https://music.example/");
+    let sibling = browser.new_tab(cx, "https://video.example/");
+    browser.act(
+        cx,
+        Action::PinTabs {
+            tabs: vec![playing.clone(), sibling],
+            pin: Some(TabPin::Tile {
+                folder: Some(TileFolder {
+                    id: "speaker-folder".into(),
+                    name: "Media".into(),
+                    renamed_at: None,
+                }),
+            }),
+        },
+    );
+    browser.act(
+        cx,
+        Action::ActivateTab {
+            tab: playing.clone(),
+        },
+    );
+    audible(&browser, cx, &playing);
+    let mute = selector("tile-mute", &playing);
+    let speaker = browser
+        .bounds(cx, mute)
+        .expect("the folder's stand-in tile shows its speaker");
+    let folder = browser
+        .bounds(cx, "folder-badge")
+        .expect("the folder's stand-in tile shows its folder badge");
+    assert!(
+        !speaker.intersects(&folder),
+        "speaker {speaker:?} overlaps folder badge {folder:?}"
+    );
+    press_twice_and_check(&browser, cx, mute, &playing, &playing);
+}
+
+#[test]
+fn tile_status_corners_leave_the_folder_badge_corner_free() {
+    use crate::sidebar::row_look::{TileCorner, tile_status_corners};
+    let folder = tile_status_corners(true);
+    assert_ne!(folder.speaker, TileCorner::BottomRight);
+    assert_ne!(folder.pip, TileCorner::BottomRight);
+    assert_ne!(folder.speaker, folder.pip);
+    let plain = tile_status_corners(false);
+    assert_ne!(plain.speaker, plain.pip);
 }

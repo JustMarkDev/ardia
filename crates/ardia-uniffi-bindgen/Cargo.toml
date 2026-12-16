@@ -8,10 +8,14 @@ publish.workspace = true
 [[bin]]
 name = "uniffi-bindgen-swift"
 path = "src/main.rs"
+test = false
+bench = false
 
 [[bin]]
 name = "uniffi-bindgen"
 path = "src/bin/uniffi-bindgen.rs"
+test = false
+bench = false
 
 [dependencies]
 uniffi = { version = "=0.33.0", default-features = false, features = ["cli"] }

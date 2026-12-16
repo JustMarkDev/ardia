@@ -46,6 +46,12 @@ const COMPATIBLE: &[&str] = &[
     "CREATE INDEX IF NOT EXISTS reading_list_added ON reading_list(added_ms)",
     "CREATE TABLE IF NOT EXISTS hidden_elements (host TEXT NOT NULL, selector TEXT NOT NULL, \
      added_ms INTEGER NOT NULL, PRIMARY KEY (host, selector)) STRICT",
+    "CREATE TABLE IF NOT EXISTS tab_groups (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, \
+     collapsed INTEGER NOT NULL, site TEXT, created_ms INTEGER NOT NULL) STRICT",
+    "CREATE TABLE IF NOT EXISTS tab_group_members (tab_id TEXT PRIMARY KEY NOT NULL \
+     REFERENCES tabs(id) ON DELETE CASCADE, group_id TEXT NOT NULL \
+     REFERENCES tab_groups(id) ON DELETE CASCADE) STRICT",
+    "CREATE INDEX IF NOT EXISTS tab_group_members_group ON tab_group_members(group_id)",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
