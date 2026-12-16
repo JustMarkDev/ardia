@@ -53,28 +53,42 @@ test("phone TypeScript the Debug simulator build never bundles runs nothing", (t
   assert.deepEqual(plan({ "apps/phone/src/probe.tsx": "x\n", "packages/phone/src/probe.ts": "x\n" }), { app: "false", packages: "false" });
 });
 
-test("native iPhone code and Pods inputs run the simulator build", (t) => {
+test("native iPhone code and Pods inputs run the simulator build on every PR push", (t) => {
   const { plan } = repo(t);
   assert.deepEqual(plan({ "apps/phone/ios/Probe.lock": "x\n" }), { app: "true", packages: "false" });
   assert.deepEqual(plan({ "apps/phone/patches/probe.patch": "x\n" }), { app: "true", packages: "false" });
+  assert.deepEqual(plan({ [join("apps", "phone", "package.json")]: "x\n" }), { app: "true", packages: "false" });
+  assert.deepEqual(plan({ [join("apps", "iphone", "scripts", "check-privacy-keys")]: "x\n" }), { app: "true", packages: "false" });
   assert.deepEqual(plan({ "apps/phone/ios/Ardia/Probe.swift": "x\n" }), { app: "true", packages: "true" });
   assert.deepEqual(plan({ "packages/phone/ios/ArdiaKit/Sources/Probe.swift": "x\n" }), { app: "true", packages: "true" });
-  assert.deepEqual(plan({ "packages/sync/ios/Core/Probe.swift": "x\n" }), { app: "true", packages: "true" });
+  assert.deepEqual(plan({ [join("packages", "phone", "package.json")]: "x\n" }), { app: "true", packages: "false" });
+  assert.deepEqual(plan({ [join("packages", "phone", "expo-module.config.json")]: "x\n" }), { app: "true", packages: "false" });
 });
 
-test("only the crates ArdiaCoreRS.xcframework links run the simulator build", (t) => {
+test("pure core-rs xcframework and packages/sync changes defer the simulator build until IOS_LAND=true", (t) => {
   const { plan } = repo(t);
-  assert.deepEqual(plan({ "packages/core-rs/crates/ardia-sync-core/src/probe.rs": "x\n" }), { app: "true", packages: "true" });
-  assert.deepEqual(plan({ "packages/core-rs/crates/ardia-sync-core/tests/probe.rs": "x\n" }), { app: "false", packages: "false" });
-  assert.deepEqual(plan({ "packages/core-rs/tests/probe.json": "x\n" }), { app: "false", packages: "true" });
-  assert.deepEqual(plan({ "packages/core-rs/probe.gn": "x\n" }), { app: "false", packages: "false" });
+  const deferred = [
+    "packages/core-rs/crates/ardia-sync-core/src/probe.rs",
+    "packages/sync/ios/Core/Probe.swift",
+    join("packages", "sync", "Package.swift"),
+    ".github/actions/core-rs-xcframework/action.yml",
+    "scripts/ci/rustup.sh",
+  ];
+  for (const file of deferred) {
+    assert.deepEqual(plan({ [file]: "x\n" }), { app: "false", packages: "true" }, `${file} defers app on intermediate PR pushes`);
+    assert.deepEqual(plan({ [file]: "x\n" }, { IOS_LAND: "false" }), { app: "false", packages: "true" }, `${file} defers app when IOS_LAND=false`);
+    assert.deepEqual(plan({ [file]: "x\n" }, { IOS_LAND: "true" }), { app: "true", packages: "true" }, `${file} runs app on IOS_LAND=true`);
+  }
+  assert.deepEqual(plan({ "packages/core-rs/crates/ardia-sync-core/tests/probe.rs": "x\n" }, { IOS_LAND: "true" }), { app: "false", packages: "false" });
+  assert.deepEqual(plan({ "packages/core-rs/tests/probe.json": "x\n" }, { IOS_LAND: "true" }), { app: "false", packages: "true" });
+  assert.deepEqual(plan({ "packages/core-rs/probe.gn": "x\n" }, { IOS_LAND: "true" }), { app: "false", packages: "false" });
 });
 
 test("the workflow itself and a full run run both", (t) => {
   const { plan } = repo(t);
   assert.deepEqual(plan({ ".github/workflows/ios.yml": "x\n" }), { app: "true", packages: "true" });
+  assert.deepEqual(plan({ "scripts/ci/ios-changes.sh": "x\n" }), { app: "true", packages: "true" });
   assert.deepEqual(plan({ "scripts/ci/pod-install.sh": "x\n" }), { app: "true", packages: "false" });
-  assert.deepEqual(plan({ "scripts/ci/rustup.sh": "x\n" }), { app: "true", packages: "true" }, "the xcframework build installs Rust through it");
   assert.deepEqual(plan({ "README.md": "y\n" }, { IOS_FULL: "true" }), { app: "true", packages: "true" });
 });
 
@@ -98,12 +112,16 @@ test("the macOS jobs run unless the plan says they needn't, so a failed plan nev
   const step = text.match(/\n      - id: plan\n((?: {8}[^\n]*\n)+)/)?.[1] ?? "";
   assert.match(step, /\n          set -o pipefail\n/, "a failing plan fails the step");
   assert.match(step, /\n          full=false\n/, "main pushes and land PRs scope by diff unless full-ci is set");
+  assert.match(step, /\n          land=true\n/, "main pushes run with IOS_LAND=true");
   assert.match(step, /\n            git rev-parse --verify HEAD\^2 >\/dev\/null\n/, "a pull request diffs its merge commit");
   assert.match(step, /\n            if \[ "\$GITHUB_RUN_ATTEMPT" != 1 \]; then\n              draft=\$\(gh api "repos\/\$GITHUB_REPOSITORY\/pulls\/\$PR" --jq \.draft\)\n              labels=\$\(gh api "repos\/\$GITHUB_REPOSITORY\/pulls\/\$PR" --jq '\[\.labels\[\]\.name\]'\)\n            fi\n/, "a rerun reads the draft state and labels the pull request has now");
+  assert.match(step, /\n            land=false\n/, "intermediate PR pushes default to IOS_LAND=false");
   assert.ok(step.includes(`case "$labels" in *'"full-ci"'*) full=true ;; esac`), "only full-ci forces both jobs");
+  assert.ok(step.includes(`case "$labels" in *'"full-ci"'* | *'"land"'*) land=true ;; esac`), "full-ci and land enable IOS_LAND");
   assert.ok(step.includes(`if [ "$draft" = true ]; then`), "draft pull requests skip macOS jobs unless labelled full-ci or land");
   assert.ok(step.includes(`*'"full-ci"'* | *'"land"'*) ;;`), "full-ci and land un-skip draft pull requests");
-  assert.match(step, /\n          IOS_FULL=\$full scripts\/ci\/ios-changes\.sh HEAD\^1 HEAD \| tee -a "\$GITHUB_OUTPUT"\n/);
+  assert.match(step, /\n          IOS_FULL=\$full IOS_LAND=\$land scripts\/ci\/ios-changes\.sh HEAD\^1 HEAD \| tee -a "\$GITHUB_OUTPUT"\n/);
+  assert.ok(text.includes("cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}\n"), "superseded PR and main pushes cancel in progress");
 });
 
 test("the Swift tests that read another repository file run when it changes", (t) => {

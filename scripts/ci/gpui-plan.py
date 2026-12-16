@@ -684,7 +684,7 @@ def plan(packages, paths, full=False, changes=None, land=False):
     workspace = full or any(matches(path, WORKSPACE) for path in shared)
     native = set(only.values()) | set().union(*changes.values())
     gpui = any(path.startswith(("third_party/gpui/gpui/", "third_party/gpui/gpui_platform/")) for path in shared)
-    gpui_macos = any(
+    gpui_macos = (full or land) and any(
         path.startswith(("third_party/gpui/gpui/", "third_party/gpui/gpui_platform/"))
         and impacts_platform(path, only, changes, "macos")
         for path in shared
@@ -696,13 +696,15 @@ def plan(packages, paths, full=False, changes=None, land=False):
     linux = full or bool(shared) or "linux" in native
     desktop_harness = any(path in ("crates/ardia-app/tests/refusal_dialog_attached.rs", "crates/ardia-app-host/tests/fake_engine.rs") for path in shared)
     linux_os = workspace or gpui or desktop_harness or "linux" in native
-    engine_macos = any(path.startswith("crates/ardia-engine/") and impacts_platform(path, only, changes, "macos") for path in shared)
-    webkit_macos = any(path.startswith("crates/ardia-webkit/") and impacts_platform(path, only, changes, "macos") for path in shared)
+    engine_macos = (full or land) and any(path.startswith("crates/ardia-engine/") and impacts_platform(path, only, changes, "macos") for path in shared)
+    webkit_macos = (full or land) and any(path.startswith("crates/ardia-webkit/") and impacts_platform(path, only, changes, "macos") for path in shared)
     ui_macos = (full or land) and any(path.startswith("crates/ardia-ui/") and impacts_platform(path, only, changes, "macos") for path in shared)
     macos = workspace or gpui_macos or "macos" in native or engine_macos or webkit_macos or ui_macos
-    bundle = full or any(
-        only[path] in (None, "macos") and not matches(path, ("*/tests/*",)) and matches(path, MAC_BUNDLE)
-        for path in paths
+    bundle = full or (
+        land and any(
+            only[path] in (None, "macos") and not matches(path, ("*/tests/*",)) and matches(path, MAC_BUNDLE)
+            for path in paths
+        )
     )
     windows_lint = workspace or gpui or desktop_harness or "windows" in native
     windows_tests_run = (

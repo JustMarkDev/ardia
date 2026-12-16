@@ -45,7 +45,7 @@ permissions:
 
 concurrency:
   group: mobile-core-${{ github.event_name == 'pull_request' && github.ref || github.event_name == 'push' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -178,11 +178,10 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.rust == 'true' }}
     name: Format, lint, test and deny
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
-      CARGO_INCREMENTAL: "1"
-      CARGO_TARGET_DIR: /home/runner/mobile-core-rust-target
+      CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
     defaults:
@@ -194,37 +193,26 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: |
+            .github/actions
+            crates
+            packages/core
+            packages/core-rs
+            scripts/ci
+            scripts/security
+            third_party
       - uses: ./.github/actions/tune-runner
         with:
           eatmydata: "true"
-      - name: Mount Cargo target sticky disk (read-only)
-        if: github.event_name == 'pull_request'
-        uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c
-        with:
-          key: mobile-core-rust-target-v1-${{ hashFiles('rust-toolchain.toml') }}
-          path: /home/runner/mobile-core-rust-target
-          commit: "false"
-      - name: Mount Cargo target sticky disk (read-write)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c
-        with:
-          key: mobile-core-rust-target-v1-${{ hashFiles('rust-toolchain.toml') }}
-          path: /home/runner/mobile-core-rust-target
-          commit: "true"
       - id: env
         uses: ./.github/actions/rust-env
         with:
           cache_prefix: mobile-core-linux-v2
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
-          cache_path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
           components: clippy rustfmt
           nextest: "true"
           use_lld: "true"
-          times_file: /home/runner/mobile-core-rust-target/gpui-source-times.json
       - name: Format
         run: cargo fmt --check $MOBILE_CRATES
       - name: Clippy
@@ -251,20 +239,12 @@ jobs:
           for manifest in crates/ardia-mobile/Cargo.toml crates/ardia-uniffi-bindgen/Cargo.toml; do
             cargo deny --manifest-path "$manifest" --exclude-dev check advisories bans licenses sources
           done
-      - name: Record sticky disk source timestamps
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: python3 -I scripts/ci/gpui-cache-times.py record "$GITHUB_SHA" "$CARGO_TARGET_DIR/gpui-source-times.json"
       - uses: ./.github/actions/rust-cache-save
         with:
           key_prefix: ${{ steps.env.outputs.key_prefix }}
           lock: ${{ steps.env.outputs.lock }}
           save: ${{ steps.env.outputs.save }}
           main_scope: ${{ steps.env.outputs.main_scope }}
-          cache_path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-          record_times: "false"
 
   xcframework:
     needs: changes
@@ -288,6 +268,18 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: |
+            .github/actions
+            apps/iphone
+            packages/mobile-core
+            packages/phone
+            packages/core-rs
+            packages/core
+            crates
+            third_party
+            scripts/mobile
+            scripts/ci
       - uses: ./.github/actions/tune-runner
       - name: Pre-boot iOS Simulator
         run: |
@@ -416,22 +408,35 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.android == 'true' }}
     name: Android app and Rust bindings
-    runs-on: blacksmith-8vcpu-ubuntu-2404
-    timeout-minutes: 40
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     env:
-      CARGO_INCREMENTAL: "1"
-      CARGO_TARGET_DIR: /home/runner/mobile-core-android-target
+      CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
       ARDIA_MOBILE_PROFILE: mobile-ci
       GRADLE_OPTS: -Xmx2g -XX:+UseParallelGC
-      GRADLE_DAEMON_JVMARGS: -Xmx8g -XX:MaxMetaspaceSize=1024m -XX:+UseParallelGC -Dfile.encoding=UTF-8
+      GRADLE_DAEMON_JVMARGS: -Xmx6g -XX:MaxMetaspaceSize=1024m -XX:+UseParallelGC -Dfile.encoding=UTF-8
     steps:
       - name: Parallel checkout
         run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: |
+            .github/actions
+            apps/android
+            apps/iphone
+            apps/phone
+            crates
+            packages/core
+            packages/core-rs
+            packages/mobile-core
+            packages/phone
+            scripts/ci
+            scripts/mobile
+            scripts/phonon
+            third_party
       - uses: ./.github/actions/tune-runner
         with:
           eatmydata: "true"
@@ -444,33 +449,14 @@ jobs:
         with:
           path: packages/mobile-core/android/core
           key: mobile-core-android-prebuilt-arm64-mobile-ci-v1-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'scripts/mobile/build-android-core.sh', 'packages/mobile-core/android/uniffi.toml', 'packages/mobile-core/android/core.properties', 'crates/ardia-mobile/**', 'crates/ardia-mobile-store/**', 'crates/ardia-mobile-sync/**', 'crates/ardia-mobile-ux/**', 'crates/ardia-browsing-core/**', 'crates/ardia-omnibox/**', 'crates/ardia-content-rules/**', 'crates/ardia-theme/**', 'crates/ardia-sync-merge/**', 'crates/ardia-sync-protocol/**', 'crates/ardia-uniffi-bindgen/**', 'packages/core-rs/**', 'packages/core/src/tlds.ts', 'packages/core/src/bangList.json') }}
-      - name: Mount Cargo target sticky disk (read-only)
-        if: github.event_name == 'pull_request' && steps.prebuilt.outputs.cache-hit != 'true'
-        uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c
-        with:
-          key: mobile-core-android-target-v1-${{ hashFiles('rust-toolchain.toml') }}
-          path: /home/runner/mobile-core-android-target
-          commit: "false"
-      - name: Mount Cargo target sticky disk (read-write)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.prebuilt.outputs.cache-hit != 'true'
-        uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c
-        with:
-          key: mobile-core-android-target-v1-${{ hashFiles('rust-toolchain.toml') }}
-          path: /home/runner/mobile-core-android-target
-          commit: "true"
       - id: env
         if: steps.prebuilt.outputs.cache-hit != 'true'
         uses: ./.github/actions/rust-env
         with:
           cache_prefix: mobile-core-android-v2
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
-          cache_path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
           target: aarch64-linux-android
           use_lld: "true"
-          times_file: /home/runner/mobile-core-android-target/gpui-source-times.json
       - id: gradle
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -557,9 +543,6 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
           key: ${{ steps.gradle.outputs.cache-primary-key }}
-      - name: Record sticky disk source timestamps
-        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.prebuilt.outputs.cache-hit != 'true' }}
-        run: python3 -I scripts/ci/gpui-cache-times.py record "$GITHUB_SHA" "$CARGO_TARGET_DIR/gpui-source-times.json"
       - if: steps.prebuilt.outputs.cache-hit != 'true'
         uses: ./.github/actions/rust-cache-save
         with:
@@ -567,8 +550,3 @@ jobs:
           lock: ${{ steps.env.outputs.lock }}
           save: ${{ steps.env.outputs.save }}
           main_scope: ${{ steps.env.outputs.main_scope }}
-          cache_path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-          record_times: "false"

@@ -299,7 +299,7 @@ test("gpui.yml builds GPUI Linux once on an 8-vCPU Blacksmith runner with mold a
   assert.match(linuxTest, /^    runs-on: ubuntu-24\.04$/m);
   assert.match(linuxTest, /^          name: gpui-report-linux-\$\{\{ matrix\.shard \}\}$/m);
   const lint = text.match(/^  lint:\n((?: {4}[^\n]*\n|\n)+)/m)?.[1];
-  assert.match(lint, /^    runs-on: blacksmith-8vcpu-ubuntu-2404$/m);
+  assert.match(lint, /^    runs-on: blacksmith-4vcpu-ubuntu-2404$/m);
   assert.match(lint, /^          use_mold: "true"$/m);
   assert.match(text, /^    name: GPUI Linux shards\n    needs: \[plan, linux, linux-test\]$/m);
   assert.match(text, /verify-linux "\$RUNNER_TEMP"\/gpui-linux-reports\/linux-\*\.json/);
@@ -485,7 +485,7 @@ test("GPUI aggregators allow planned skips and reject missing jobs and failed re
 
 test("linux.yml and windows.yml skip the package build of a regular pull request on a free runner and keep the job green", () => {
   for (const [name, jobs] of [
-    ["linux.yml", [["gpui-x64", "package_build", "blacksmith-16vcpu-ubuntu-2404"]]],
+    ["linux.yml", [["gpui-x64", "package_build", "blacksmith-8vcpu-ubuntu-2404"]]],
     ["windows.yml", [["gpui-x64-build", "package_build", "blacksmith-8vcpu-windows-2025"], ["gpui-x64", "package_build", "windows-latest"], ["gpui-arm64-build", "arm64_build", "blacksmith-8vcpu-windows-2025"], ["gpui-arm64", "arm64_build", "windows-11-arm"]]],
   ]) {
     const text = workflow(name);
@@ -498,9 +498,11 @@ test("linux.yml and windows.yml skip the package build of a regular pull request
     for (const [id, output, builder] of jobs) {
       const job = text.match(new RegExp(`^  ${id}:\\n((?: {4}[^\\n]*\\n|\\n)+)`, "m"))?.[1];
       assert.ok(job, `${name} has a ${id} job`);
-      const arm = name === "linux.yml" ? "matrix.cpu == 'arm64' && needs.identity.outputs.package_build == 'true' && 'blacksmith-16vcpu-ubuntu-2404-arm' || " : "";
-      assert.ok(job.includes(arm));
-      const runner = job.replace(arm, "").match(new RegExp(`^    runs-on: \\$\\{\\{ needs\\.identity\\.outputs\\.${output} == 'true' && '([^']+)' \\|\\| 'ubuntu-24\\.04' \\}\\}$`, "m"));
+      const prefix = name === "linux.yml"
+        ? "matrix.cpu == 'arm64' && needs.identity.outputs.package_build == 'true' && 'blacksmith-16vcpu-ubuntu-2404-arm' || needs.identity.outputs.package_build == 'true' && needs.identity.outputs.full == 'true' && 'blacksmith-16vcpu-ubuntu-2404' || needs.identity.outputs.package_build == 'true' && inputs.version != '' && 'blacksmith-16vcpu-ubuntu-2404' || "
+        : "";
+      assert.ok(job.includes(prefix));
+      const runner = job.replace(prefix, "").match(new RegExp(`^    runs-on: \\$\\{\\{ needs\\.identity\\.outputs\\.${output} == 'true' && '([^']+)' \\|\\| 'ubuntu-24\\.04' \\}\\}$`, "m"));
       assert.ok(runner, `${name} ${id} picks a free runner when it builds nothing`);
       assert.equal(runner[1], builder);
       assert.match(job, new RegExp(`^      PACKAGE_BUILD: \\$\\{\\{ needs\\.identity\\.outputs\\.${output} \\}\\}$`, "m"));

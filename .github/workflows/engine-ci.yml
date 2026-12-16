@@ -310,14 +310,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PREFIX: ${{ steps.prefix.outputs.prefix }}
         run: |
-          if python3 -I scripts/engine/ci/artifact_store.py --help 2>&1 | grep -qw fetch-tree; then
+          if python3 -I scripts/engine/ci/artifact_store.py --help 2>&1 | grep -w fetch-tree >/dev/null; then
             python3 -I scripts/engine/ci/artifact_store.py fetch-tree --prefix "$PREFIX" --dest "$MAC_INDEX" --parts "$MAC_PARTS" --require-complete
           else
             found=$(python3 -I scripts/engine/ci/artifact_store.py fetch-index --prefix "$PREFIX" --kind index --dest "$MAC_INDEX")
             echo "$found"
-            echo "$found" | grep -qx 'found=true' || { echo "::error::no tree for $PREFIX: a maintainer runs the Engine seed workflow"; exit 1; }
+            grep -qx 'found=true' <<<"$found" || { echo "::error::no tree for $PREFIX: a maintainer runs the Engine seed workflow"; exit 1; }
             mkdir -p "$MAC_PARTS" && cp "$MAC_INDEX/index.json" "$MAC_PARTS/index.json"
-            scripts/engine/ci/mac_tree.sh keys --parts "$MAC_PARTS" | grep -qx 'complete=true' || { echo "::error::the tree's seed hasn't finished"; exit 1; }
+            scripts/engine/ci/mac_tree.sh keys --parts "$MAC_PARTS" | grep -x 'complete=true' >/dev/null || { echo "::error::the tree's seed hasn't finished"; exit 1; }
             python3 -I scripts/engine/ci/artifact_store.py fetch-parts --index "$MAC_PARTS/index.json" --parts "$MAC_PARTS"
           fi
       - run: scripts/engine/ci/mac_tree.sh unpack --root "$TREE_ROOT_MAC" --parts "$MAC_PARTS"
@@ -513,18 +513,52 @@ jobs:
           ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
           fetch-depth: 0
+      - id: todo
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          git fetch -q origin main
+          python3 -I - <<'PY'
+          import json, os, pathlib, sys
+          sys.path.insert(0, str(pathlib.Path("scripts/engine/ci").resolve()))
+          import plan
+          name = os.environ["PLATFORM"]
+          platform = dict(plan.PLATFORMS)[name]
+          head = plan.git("rev-parse", "HEAD")
+          head_key = plan.key(platform, head)
+          if head_key is None:
+              sys.exit(f"plan: the {platform} engine key of main can't be computed (engine/engine-key.sh)")
+          def published_at(commit):
+              read = plan.reader(commit)
+              if name not in plan.TABLES:
+                  raw = read("scripts/windows/engine/prebuilt.json")
+                  return raw is not None and json.loads(raw.decode()).get("key") == head_key
+              raw = read(plan.TABLES[name])
+              return raw is not None and any(line.split("\t", 1)[0] == head_key for line in raw.decode().splitlines() if not line.startswith("#"))
+          already = plan.published(name, head_key) or published_at("origin/main")
+          if already:
+              print(f"::notice::Skipping {name}: engine key {head_key[:12]} is already published on origin/main")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"needed={'false' if already else 'true'}\n")
+          PY
       - name: zstd before any cache step, so saves and restores agree on the cache version
+        if: steps.todo.outputs.needed == 'true'
         run: command -v zstd >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install -q zstd
       - id: prefix
+        if: steps.todo.outputs.needed == 'true'
         run: scripts/engine/ci/mac_tree.sh prefix --platform "${{ matrix.platform }}" --generation "${{ needs.plan.outputs[format('generation-{0}', matrix.platform)] }}" >> "$GITHUB_OUTPUT"
       - id: restore
+        if: steps.todo.outputs.needed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           PREFIX: ${{ steps.prefix.outputs.prefix }}
         run: |
           python3 -I scripts/engine/ci/artifact_store.py fetch-tree --prefix "$PREFIX" --dest "$MAC_INDEX" --parts "$MAC_PARTS" --check-signature --require-complete
-      - run: scripts/engine/ci/mac_tree.sh unpack --platform "${{ matrix.platform }}" --root "$TREE_ROOT_MAC" --parts "$MAC_PARTS"
+      - if: steps.todo.outputs.needed == 'true'
+        run: scripts/engine/ci/mac_tree.sh unpack --platform "${{ matrix.platform }}" --root "$TREE_ROOT_MAC" --parts "$MAC_PARTS"
       - id: build
+        if: steps.todo.outputs.needed == 'true'
         run: |
           code=0
           scripts/engine/ci/tree.sh build --platform "${{ matrix.platform }}" --root "$TREE_ROOT_MAC" --budget-minutes 240 || code=$?
@@ -534,43 +568,44 @@ jobs:
             *) echo "result=failed" >> "$GITHUB_OUTPUT"; echo "::error::the build failed with exit $code; the tree keeps its work for the next main build" ;;
           esac
       - id: package
-        if: steps.build.outputs.result == 'built'
+        if: steps.todo.outputs.needed == 'true' && steps.build.outputs.result == 'built'
         continue-on-error: true
         run: scripts/engine/ci/tree.sh package --platform "${{ matrix.platform }}" --root "$TREE_ROOT_MAC" --dest "$RUNNER_TEMP/engine"
       - id: publish
-        if: steps.package.outcome == 'success'
+        if: steps.todo.outputs.needed == 'true' && steps.package.outcome == 'success'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: scripts/engine/ci/publish.sh --platform "${{ matrix.platform }}" --root "$TREE_ROOT_MAC" --dest "$RUNNER_TEMP/engine" >> "$GITHUB_OUTPUT"
       - id: pack
-        if: ${{ !cancelled() && (steps.build.outputs.status == 'complete' || steps.build.outputs.status == 'stopped') }}
+        if: ${{ !cancelled() && steps.todo.outputs.needed == 'true' && (steps.build.outputs.status == 'complete' || steps.build.outputs.status == 'stopped') }}
         run: |
           scripts/engine/ci/mac_tree.sh pack --platform "${{ matrix.platform }}" --root "$TREE_ROOT_MAC" --parts "$MAC_PARTS" --prefix "${{ steps.prefix.outputs.prefix }}" --run "${{ github.run_id }}-${{ github.run_attempt }}" --commit "$(git rev-parse HEAD)" --complete
           scripts/engine/ci/mac_tree.sh keys --parts "$MAC_PARTS" >> "$GITHUB_OUTPUT"
           rm -rf "$MAC_INDEX" && mkdir -p "$MAC_INDEX" && cp "$MAC_PARTS/index.json" "$MAC_INDEX/index.json"
       - id: upload-overlay
-        if: ${{ !cancelled() && steps.pack.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.todo.outputs.needed == 'true' && steps.pack.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with: { name: "${{ steps.pack.outputs.overlay }}", path: "${{ env.MAC_PARTS }}/overlay", retention-days: 30, compression-level: 0, if-no-files-found: error }
       - id: upload-out
-        if: ${{ !cancelled() && steps.pack.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.todo.outputs.needed == 'true' && steps.pack.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with: { name: "${{ steps.pack.outputs.out }}", path: "${{ env.MAC_PARTS }}/out", retention-days: 30, compression-level: 0, if-no-files-found: error }
       - id: upload-listing
-        if: ${{ !cancelled() && steps.pack.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.todo.outputs.needed == 'true' && steps.pack.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with: { name: "${{ steps.pack.outputs.listing }}", path: "${{ env.MAC_PARTS }}/listing", retention-days: 30, compression-level: 0, if-no-files-found: error }
-      - if: ${{ !cancelled() && steps.upload-overlay.outcome == 'success' && steps.upload-out.outcome == 'success' && steps.upload-listing.outcome == 'success' }}
+      - if: ${{ !cancelled() && steps.todo.outputs.needed == 'true' && steps.upload-overlay.outcome == 'success' && steps.upload-out.outcome == 'success' && steps.upload-listing.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with: { name: "${{ steps.prefix.outputs.prefix }}-index", path: "${{ env.MAC_INDEX }}", retention-days: 30, overwrite: true, if-no-files-found: error }
       - name: The build's verdict
         if: always()
         env:
+          NEEDED: ${{ steps.todo.outputs.needed }}
           RESULT: ${{ steps.build.outputs.result }}
           PACKAGE: ${{ steps.package.outcome }}
           PUBLISH: ${{ steps.publish.outcome }}
-        run: '[ "$RESULT" = built ] && [ "$PACKAGE" = success ] && [ "$PUBLISH" = success ] || { echo "::error::build ${RESULT:-not run}, package ${PACKAGE:-not run}, publish ${PUBLISH:-not run}"; exit 1; }'
+        run: '[ "$NEEDED" = false ] || { [ "$NEEDED" = true ] && [ "$RESULT" = built ] && [ "$PACKAGE" = success ] && [ "$PUBLISH" = success ]; } || { echo "::error::build ${RESULT:-not run}, package ${PACKAGE:-not run}, publish ${PUBLISH:-not run}"; exit 1; }'
 
   tables:
     needs: [main-tree, main-mac]

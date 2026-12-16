@@ -36,7 +36,7 @@ permissions:
 
 concurrency:
   group: ios-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 jobs:
   gate:
@@ -87,6 +87,7 @@ jobs:
         run: |
           set -o pipefail
           full=false
+          land=true
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             git rev-parse --verify HEAD^2 >/dev/null
             draft=$DRAFT
@@ -95,7 +96,9 @@ jobs:
               draft=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .draft)
               labels=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '[.labels[].name]')
             fi
+            land=false
             case "$labels" in *'"full-ci"'*) full=true ;; esac
+            case "$labels" in *'"full-ci"'* | *'"land"'*) land=true ;; esac
             if [ "$draft" = true ]; then
               case "$labels" in
                 *'"full-ci"'* | *'"land"'*) ;;
@@ -107,7 +110,7 @@ jobs:
               esac
             fi
           fi
-          IOS_FULL=$full scripts/ci/ios-changes.sh HEAD^1 HEAD | tee -a "$GITHUB_OUTPUT"
+          IOS_FULL=$full IOS_LAND=$land scripts/ci/ios-changes.sh HEAD^1 HEAD | tee -a "$GITHUB_OUTPUT"
 
   app:
     needs: changes
@@ -124,6 +127,16 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: |
+            .github/actions
+            apps/phone
+            apps/iphone/scripts
+            packages/phone
+            packages/sync
+            packages/core-rs
+            packages/core
+            scripts/ci
       - uses: ./.github/actions/tune-runner
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce

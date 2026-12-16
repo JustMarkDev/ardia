@@ -393,8 +393,8 @@ jobs:
   checks-macos:
     needs: preflight
     if: ${{ needs.preflight.outputs.promoted != 'true' }}
-    runs-on: ${{ needs.preflight.outputs.run_checks_macos == 'true' && 'blacksmith-6vcpu-macos-27' || 'ubuntu-24.04' }}
-    timeout-minutes: 20
+    runs-on: ${{ needs.preflight.outputs.run_checks_macos == 'true' && 'macos-26' || 'ubuntu-24.04' }}
+    timeout-minutes: 30
     steps:
       - name: Covered by main checks
         if: needs.preflight.outputs.run_checks_macos != 'true'
@@ -415,7 +415,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
         if: needs.preflight.outputs.run_checks_macos == 'true'
-      - name: timeout, which Blacksmith's macOS image leaves out
+      - name: Ensure timeout is available
         if: needs.preflight.outputs.run_checks_macos == 'true'
         run: scripts/ci/ensure-timeout.sh
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -425,8 +425,10 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             packages/core-rs/target
-          key: core-rs-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock') }}
-          restore-keys: core-rs-${{ runner.os }}-
+          key: core-rs-v2-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock') }}
+          restore-keys: |
+            core-rs-v2-${{ runner.os }}-
+            core-rs-${{ runner.os }}-
       - name: Sync and root tests in parallel
         if: needs.preflight.outputs.run_checks_macos == 'true'
         run: |
@@ -1220,7 +1222,7 @@ jobs:
   intel-launch:
     needs: [preflight, intel-build]
     if: ${{ needs.intel-build.outputs.engine == 'true' }}
-    runs-on: blacksmith-6vcpu-macos-27
+    runs-on: macos-26
     timeout-minutes: 45
     env:
       ARDIA_ARCH: x86_64

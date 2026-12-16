@@ -191,7 +191,7 @@ jobs:
     name: GPUI lint (Linux)
     needs: plan
     if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.plan.outputs.run_linux_portable == 'true' || needs.plan.outputs.run_windows_lint == 'true' || needs.plan.outputs.run_macos == 'true') }}
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 20
     env:
       CARGO_TERM_COLOR: never
@@ -576,12 +576,40 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          filter: blob:none
+          sparse-checkout: |
+            .github
+            apps/browser
+            assets
+            crates
+            engine/ardiacore
+            engine/chromium/src/chrome/browser/ardia
+            extras
+            packages/ardiacore
+            packages/core
+            packages/core-rs
+            packages/import
+            packages/sync
+            scripts
+            third_party
       - uses: ./.github/actions/tune-runner
+      - id: brew-meta
+        if: needs.plan.outputs.macos_attached == 'true'
+        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+      - id: brew-cache
+        if: needs.plan.outputs.macos_attached == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/Library/Caches/Homebrew
+          key: homebrew-ffmpeg-v1-macos-arm64-${{ steps.brew-meta.outputs.week }}
+          restore-keys: |
+            homebrew-ffmpeg-v1-macos-arm64-
       - name: Start film tools install
         if: needs.plan.outputs.macos_attached == 'true'
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
           HOMEBREW_NO_INSTALL_CLEANUP: "1"
+          HOMEBREW_NO_INSTALL_UPGRADE: "1"
           HOMEBREW_NO_ENV_HINTS: "1"
           HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
         run: |
@@ -631,6 +659,11 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 7
+      - if: ${{ needs.plan.outputs.macos_attached == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.brew-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/Library/Caches/Homebrew
+          key: homebrew-ffmpeg-v1-macos-arm64-${{ steps.brew-meta.outputs.week }}
       - uses: ./.github/actions/rust-cache-save
         with:
           key_prefix: ${{ steps.env.outputs.key_prefix }}
@@ -657,6 +690,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          filter: blob:none
+          sparse-checkout: |
+            .github
+            apps/browser
+            assets
+            crates
+            engine/ardiacore
+            engine/chromium/src/chrome/browser/ardia
+            extras
+            packages/ardiacore
+            packages/core
+            packages/core-rs
+            packages/import
+            packages/sync
+            scripts
+            third_party
       - uses: ./.github/actions/tune-runner
       - id: env
         uses: ./.github/actions/rust-env
@@ -734,7 +783,7 @@ jobs:
     name: GPUI lint (Windows)
     needs: plan
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_windows_lint == 'true' }}
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 25
     env:
       CARGO_TERM_COLOR: never

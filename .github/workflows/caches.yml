@@ -59,6 +59,7 @@ jobs:
           --newest-only xcode-cas-phone-release-
           --newest-only xcode-cas-iphone-native-release-
           --newest-only xcode-cas-mac-
+          --newest-only xcode-cas-mobile-core-
           --newest-only react-native-artifacts-v1-
           --newest-only core-rs-xcframework-v1-
           --drop-prefix windows-app-x64-
@@ -84,8 +85,15 @@ jobs:
           --drop-prefix mobile-core-linux-v1-
           --drop-prefix mobile-core-android-v1-
           --drop-prefix mobile-core-gradle-v1-
+          --newest-only mobile-core-linux-v2-
+          --newest-only mobile-core-android-v2-
+          --newest-only mobile-core-gradle-v2-
           --main-only mobile-core-macos-v1-
           --newest-only mobile-core-macos-v1-
+          --newest-only mobile-core-xcframework-sim-mobile-ci-v1-
+          --newest-only mobile-core-android-prebuilt-arm64-mobile-ci-v1-
+          --newest-only mobile-core-spm-
+          --newest-only homebrew-ffmpeg-v1-
           --main-only boringssl-build-v1-
           --newest-only boringssl-build-v1-
           --drop-prefix gpui-lint-linux-v1-
