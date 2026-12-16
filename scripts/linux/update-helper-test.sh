@@ -27,7 +27,10 @@ installs the AUR PKGBUILD built from the OLD tarball and checks kind is
 managed and that the update dialog is told pacman installed it. The deb
 upgrade and the pacman install also check that the package
 still owns lib/ardia/chrome, which is how a helper from before the binary
-was renamed ardia tells what kind of install it is updating.
+was renamed ardia tells what kind of install it is updating. Images are
+pulled in the background (up to 3 attempts each, skipping any listed in
+ARDIA_PREFETCHED_IMAGES) while the test releases are built, and all image
+containers run in parallel.
 
   --work DIR            build the releases and fixtures in DIR (default: a
                         temporary directory, removed afterwards)
@@ -58,17 +61,59 @@ for tool in python3 node openssl dpkg-deb readelf xz; do
 done
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd -P)
-if ((${#update_verify[@]} == 0)); then
-  echo "==> building ardia-update-verify"
-  update_verify=(--update-verify "$("$root/scripts/linux/update-verify.sh")")
-fi
+tag="ardia-update-test-$$"
+work_is_temp=0
 if [[ -z "$work" ]]; then
   work=$(mktemp -d)
-  trap 'rm -rf "$work"' EXIT
+  work_is_temp=1
 else
   mkdir -p "$work"
   work=$(CDPATH='' cd -- "$work" && pwd -P)
-  rm -rf "${work:?}/pkgs" "$work/cases" "$work/keys" "$work/arch" "$work/stub"
+  rm -rf "${work:?}/pkgs" "$work/cases" "$work/keys" "$work/arch" "$work/stub" "$work"/pull-*.log "$work"/check-*.log
+fi
+
+pull_pids=()
+run_pids=()
+# shellcheck disable=SC2329
+cleanup() {
+  local index pid
+  if ((${#run_pids[@]})); then
+    for index in "${!run_pids[@]}"; do
+      "$engine" rm -f "$tag-check-$index" >/dev/null 2>&1 || true
+    done
+  fi
+  for pid in ${pull_pids[@]+"${pull_pids[@]}"} ${run_pids[@]+"${run_pids[@]}"}; do
+    kill "$pid" 2>/dev/null || true
+  done
+  for pid in ${pull_pids[@]+"${pull_pids[@]}"} ${run_pids[@]+"${run_pids[@]}"}; do
+    wait "$pid" 2>/dev/null || true
+  done
+  if ((work_is_temp)); then
+    rm -rf "$work"
+  fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM HUP
+
+pull() {
+  local attempt
+  [[ " ${ARDIA_PREFETCHED_IMAGES:-} " != *" $1 "* ]] || return 0
+  for attempt in 1 2 3; do
+    if "$engine" pull -q "$1" >/dev/null; then return 0; fi
+    echo "pull $1 failed (attempt $attempt of 3)"
+    [ "$attempt" = 3 ] || sleep $((attempt * 10))
+  done
+  return 1
+}
+
+for index in "${!images[@]}"; do
+  pull "${images[$index]}" >"$work/pull-$index.log" 2>&1 &
+  pull_pids[index]=$!
+done
+
+if ((${#update_verify[@]} == 0)); then
+  echo "==> building ardia-update-verify"
+  update_verify=(--update-verify "$("$root/scripts/linux/update-verify.sh")")
 fi
 
 OLD=0.2.47-nightly.6
@@ -232,7 +277,9 @@ cp "$(old_pkg tar.xz)" "$work/arch/ardia-bin-${OLD/-nightly/nightly}.tar.xz"
 cat > "$work/check-debian.sh" <<'CHECK'
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
-echo 'Acquire::Retries "5";' > /etc/apt/apt.conf.d/80-retries
+printf 'Acquire::Retries "5";\nAcquire::Languages "none";\n' > /etc/apt/apt.conf.d/80-retries
+mkdir -p /etc/dpkg/dpkg.cfg.d
+echo force-unsafe-io > /etc/dpkg/dpkg.cfg.d/99-fast
 failures=0
 ok() { echo "ok   $*"; }
 bad() { echo "FAIL $*"; failures=$((failures + 1)); }
@@ -250,8 +297,9 @@ kind_of() { as_tester "$@" kind; }
 stage() {
   rm -rf "${cases:?}/$1"
   mkdir -p "$cases"
+  chown 1234:1234 "$cases"
   cp -a "/work/cases/$1" "$cases/$1"
-  chown -hR 1234:1234 "$cases"
+  chown -hR 1234:1234 "$cases/$1"
 }
 result_of() {
   local out status=0 line
@@ -501,7 +549,8 @@ CHECK
 
 cat > "$work/check-arch.sh" <<'CHECK'
 set -euo pipefail
-pacman -Syu --noconfirm --needed base-devel >/dev/null 2>&1
+sed -i 's/^#*ParallelDownloads.*/ParallelDownloads = 10/' /etc/pacman.conf
+pacman -Syu --noconfirm --needed fakeroot >/tmp/pacman.log 2>&1 || { cat /tmp/pacman.log; exit 1; }
 useradd -m builder
 cp -r /work/arch /home/builder/build
 chown -R builder:builder /home/builder/build
@@ -515,16 +564,45 @@ if [[ "$marker" == pacman ]]; then echo "ok   the update dialog is told pacman i
 echo "all checks passed"
 CHECK
 
-status=0
-for image in "${images[@]}"; do
-  echo "== $image"
+run_check() {
+  local index=$1 image=$2 script
   case "$image" in
     archlinux*) script=check-arch.sh ;;
     *) script=check-debian.sh ;;
   esac
-  if ! "$engine" run --rm -e OLD="$OLD" -e NEW="$NEW" -v "$work:/work:ro" "$image" bash /work/"$script"; then
+  if ! "$engine" run --rm --name "$tag-check-$index" -e OLD="$OLD" -e NEW="$NEW" -v "$work:/work:ro" "$image" bash /work/"$script"; then
     echo "FAIL $image"
+    return 1
+  fi
+}
+
+pull_ok=()
+for index in "${!images[@]}"; do
+  image=${images[$index]}
+  if wait "${pull_pids[$index]}"; then
+    unset 'pull_pids[index]'
+    pull_ok[index]=1
+    run_check "$index" "$image" >"$work/check-$index.log" 2>&1 &
+    run_pids[index]=$!
+  else
+    unset 'pull_pids[index]'
+    pull_ok[index]=0
+    {
+      cat "$work/pull-$index.log"
+      echo "FAIL $image: could not pull it"
+    } >"$work/check-$index.log"
+  fi
+done
+
+status=0
+for index in "${!images[@]}"; do
+  if ((pull_ok[index])); then
+    wait "${run_pids[$index]}" || status=1
+    unset 'run_pids[index]'
+  else
     status=1
   fi
+  echo "== ${images[$index]}"
+  cat "$work/check-$index.log"
 done
 exit $status

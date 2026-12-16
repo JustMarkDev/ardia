@@ -54,8 +54,8 @@ BACKENDS = {"linux": {"gpui_linux"}, "windows": {"gpui_windows"}, "macos": {"gpu
 MOBILE_ONLY = frozenset({"ardia-mobile", "ardia-mobile-store", "ardia-uniffi-bindgen"})
 MOBILE_ONLY_PATHS = ("crates/ardia-mobile/*", "crates/ardia-mobile-store/*", "crates/ardia-uniffi-bindgen/*")
 ALL_OS = frozenset(BACKENDS)
-LINUX_SHARDS = 8
-WINDOWS_SHARDS = 8
+LINUX_SHARDS = 16
+WINDOWS_SHARDS = 16
 BRACE_TOKEN = re.compile(r'''[{}"']|/[*/]|b?r#*"|b"''')
 CFG = re.compile(r'#(!?)\[cfg\(([^\]]+)\)\]|\bcfg(?:_attr)?!?\(|CARGO_CFG_TARGET_(?:OS|FAMILY)\b[^\n]*')
 CFG_TOKEN = re.compile(r'\w+|"(?:[^"\\]|\\.)*"|[(),=]')

@@ -43,16 +43,17 @@ else
   family=dnf
   cp /tls/ca.pem /etc/pki/ca-trust/source/anchors/ardia-rpm-test.pem
   update-ca-trust || fail "update-ca-trust"
-  echo "retries=5" >> /etc/dnf/dnf.conf
+  printf '%s\n' "retries=5" "max_parallel_downloads=10" "fastestmirror=True" >> /etc/dnf/dnf.conf
   install() { dnf install -y -q "$@"; }
   install_file() { dnf install -y -q "$@"; }
-  install_from_repository() { dnf -y --refresh install ardia; }
+  install_from_repository() { dnf -y --refresh --disablerepo='*' --enablerepo=ardia install ardia; }
   remove() { dnf remove -y -q "$@"; }
-  upgrade() { dnf -y --refresh upgrade ardia; }
+  upgrade() { dnf -y --refresh --disablerepo='*' --enablerepo=ardia upgrade ardia; }
   if command -v dnf5 >/dev/null; then
     install findutils diffutils desktop-file-utils which dnf5-plugins >/dev/null 2>&1
     add_repo_file() { dnf -q config-manager addrepo --from-repofile="$1"; }
   else
+    echo "deltarpm=False" >> /etc/dnf/dnf.conf
     install findutils diffutils desktop-file-utils which dnf-plugins-core >/dev/null 2>&1
     add_repo_file() { dnf -q config-manager --add-repo "$1"; }
   fi
@@ -95,16 +96,18 @@ if [ "$family" = zypper ]; then
   done
 fi
 install "${requires[@]}" >/tmp/deps.log 2>&1 || { cat /tmp/deps.log; fail "the dependencies do not resolve on $family"; }
-for rec in "${recommends[@]}"; do
-  if ! install "$rec" >/tmp/deps.log 2>&1; then
-    if [ "$family" = dnf ] && [ "$(uname -m)" = aarch64 ] && [ "$rec" = "(libvulkan_lvp or mesa-vulkan-drivers)" ]; then
-      echo "note $rec is unavailable on this aarch64 distro; continuing without optional Vulkan ICD"
-      continue
+if [ ${#recommends[@]} -gt 0 ] && ! install "${recommends[@]}" >/tmp/deps.log 2>&1; then
+  for rec in "${recommends[@]}"; do
+    if ! install "$rec" >/tmp/deps.log 2>&1; then
+      if [ "$family" = dnf ] && [ "$(uname -m)" = aarch64 ] && [ "$rec" = "(libvulkan_lvp or mesa-vulkan-drivers)" ]; then
+        echo "note $rec is unavailable on this aarch64 distro; continuing without optional Vulkan ICD"
+        continue
+      fi
+      cat /tmp/deps.log
+      fail "the recommended dependency $rec does not resolve on $family"
     fi
-    cat /tmp/deps.log
-    fail "the recommended dependency $rec does not resolve on $family"
-  fi
-done
+  done
+fi
 echo "ok   dependencies resolve ($family)"
 
 install_from_added_repository() {

@@ -1144,7 +1144,7 @@ jobs:
       fail-fast: false
       matrix:
         cpu: ${{ fromJSON(inputs.cpu == 'arm64' && '["arm64"]' || (inputs.cpu == '' && needs.identity.outputs.arm64_build == 'true' && '["x64","arm64"]' || '["x64"]')) }}
-        suite: [deb, rpm, flatpak]
+        suite: [deb, rpm-fedora, rpm-alma, rpm-opensuse, flatpak-ubuntu, flatpak-fedora]
     needs: [gate, identity, gpui-x64]
     if: ${{ !cancelled() && needs.identity.result == 'success' && needs.gpui-x64.result == 'success' && needs.identity.outputs.package_build == 'true' && needs.identity.outputs.full == 'true' && inputs.version == '' && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
     runs-on: ${{ matrix.cpu == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
@@ -1157,8 +1157,9 @@ jobs:
       ENGINE_ARCH: ${{ matrix.cpu == 'arm64' && 'linux-arm64' || 'linux-x86_64' }}
       SUFFIX: ${{ matrix.cpu == 'arm64' && '-arm64' || '' }}
       SUITE: ${{ matrix.suite }}
+      FAMILY: ${{ startsWith(matrix.suite, 'rpm-') && 'rpm' || startsWith(matrix.suite, 'flatpak-') && 'flatpak' || matrix.suite }}
       VERSION: ${{ needs.identity.outputs.version }}
-      DRM_CHECK: ${{ matrix.cpu == 'x64' && inputs.drm == true && 'true' || 'false' }}
+      DRM_CHECK: ${{ matrix.cpu == 'x64' && matrix.suite == 'flatpak-ubuntu' && inputs.drm == true && 'true' || 'false' }}
       ARDIACORE_PREBUILT_REPO: ${{ vars.ARDIACORE_PREBUILT_REPO || 'ardia-browser/ardia' }}
       FLATHUB_LINT: ghcr.io/flathub/flatpak-builder-lint@sha256:3b30c3271880f14c9ba2a057795861c9dcfcc3322ab6e45d4d491311b232d9e7
       XZ_OPT: -T0
@@ -1185,7 +1186,7 @@ jobs:
           out_dir: ${{ runner.temp }}/gpui-ubo
       - id: apt-meta
         run: |
-          echo "key=apt-v1-ubuntu-24.04-${{ env.MACHINE }}-linux-install-${{ matrix.suite }}-$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+          echo "key=apt-v1-ubuntu-24.04-${{ env.MACHINE }}-linux-install-${{ env.FAMILY }}-$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
           echo "ARDIA_APT_CACHE=$HOME/.cache/ardia-apt" >> "$GITHUB_ENV"
           echo "ARDIA_FLATPAK_STATE_DIR=$HOME/.cache/ardia-flatpak-state" >> "$GITHUB_ENV"
       - id: apt-cache
@@ -1193,9 +1194,9 @@ jobs:
         with:
           path: ~/.cache/ardia-apt
           key: ${{ steps.apt-meta.outputs.key }}
-          restore-keys: apt-v1-ubuntu-24.04-${{ env.MACHINE }}-linux-install-${{ matrix.suite }}-
+          restore-keys: apt-v1-ubuntu-24.04-${{ env.MACHINE }}-linux-install-${{ env.FAMILY }}-
       - id: tools-cache
-        if: matrix.suite == 'flatpak'
+        if: startsWith(matrix.suite, 'flatpak-')
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
@@ -1209,7 +1210,7 @@ jobs:
       - name: Packaging tools
         run: |
           set -euo pipefail
-          case "$SUITE" in
+          case "$FAMILY" in
             deb)
               scripts/linux/apt-install.sh binutils dpkg fakeroot xz-utils zstd curl
               ;;
@@ -1240,8 +1241,11 @@ jobs:
           pull_images=()
           case "$SUITE" in
             deb) pull_images=(debian:13 ubuntu:24.04) ;;
-            rpm) pull_images=(fedora:43 almalinux:9 opensuse/tumbleweed python:3.13-alpine) ;;
-            flatpak) pull_images=(ubuntu:24.04 fedora:43 "$FLATHUB_LINT") ;;
+            rpm-fedora) pull_images=(fedora:43 python:3.13-alpine) ;;
+            rpm-alma) pull_images=(almalinux:9 python:3.13-alpine) ;;
+            rpm-opensuse) pull_images=(opensuse/tumbleweed python:3.13-alpine) ;;
+            flatpak-ubuntu) pull_images=(ubuntu:24.04 "$FLATHUB_LINT") ;;
+            flatpak-fedora) pull_images=(fedora:43) ;;
           esac
           pull_pids=()
           for img in "${pull_images[@]}"; do
@@ -1268,15 +1272,20 @@ jobs:
             deb)
               timeout -k 1m 25m python3 scripts/linux/package.py --cpu "$CPU" "${base_args[@]}" --deb "$out/Ardia-$VERSION-linux-$CPU.deb"
               ;;
-            rpm)
+            rpm-*)
               timeout -k 1m 25m python3 scripts/linux/package.py --cpu "$CPU" "${base_args[@]}" --rpm "$out/Ardia-$VERSION-linux-$CPU.rpm"
               ;;
-            flatpak)
+            flatpak-ubuntu)
               flatpak_pkg_args=(--destination "$out/Ardia-$VERSION-linux-$CPU.tar.xz")
               if [ "$has_loader" = true ]; then
                 flatpak_pkg_args+=(--flatpak-repo "$out/flatpak-repo")
               fi
               timeout -k 1m 25m python3 scripts/linux/package.py --cpu "$CPU" "${base_args[@]}" "${flatpak_pkg_args[@]}"
+              ;;
+            flatpak-fedora)
+              if [ "$has_loader" = true ]; then
+                timeout -k 1m 25m python3 scripts/linux/package.py --cpu "$CPU" "${base_args[@]}" --flatpak-repo "$out/flatpak-repo"
+              fi
               ;;
           esac
           prefetched=()
@@ -1288,10 +1297,16 @@ jobs:
             deb)
               timeout -k 1m 15m scripts/linux/deb-install-test.sh "$out/Ardia-$VERSION-linux-$CPU.deb"
               ;;
-            rpm)
-              timeout -k 1m 25m scripts/linux/rpm-install-test.sh "$out/Ardia-$VERSION-linux-$CPU.rpm"
+            rpm-fedora)
+              timeout -k 1m 25m scripts/linux/rpm-install-test.sh "$out/Ardia-$VERSION-linux-$CPU.rpm" fedora:43
               ;;
-            flatpak)
+            rpm-alma)
+              timeout -k 1m 25m scripts/linux/rpm-install-test.sh "$out/Ardia-$VERSION-linux-$CPU.rpm" almalinux:9
+              ;;
+            rpm-opensuse)
+              timeout -k 1m 25m scripts/linux/rpm-install-test.sh "$out/Ardia-$VERSION-linux-$CPU.rpm" opensuse/tumbleweed
+              ;;
+            flatpak-ubuntu)
               logs="$RUNNER_TEMP/flatpak-logs"
               mkdir -p "$logs"
               sha=$(sha256sum "$out/Ardia-$VERSION-linux-$CPU.tar.xz" | cut -d" " -f1)
@@ -1312,7 +1327,7 @@ jobs:
               flatpak_pid=""
               if [ "$has_loader" = true ]; then
                 [ -d "$out/flatpak-repo" ] || { echo "::error::package.py --flatpak-repo left no Flatpak repository at $out/flatpak-repo"; exit 1; }
-                flatpak_args=(--cpu "$CPU" "$out/flatpak-repo")
+                flatpak_args=(--cpu "$CPU" "$out/flatpak-repo" ubuntu:24.04)
                 flatpak_limit=15m
                 if [ "$DRM_CHECK" = true ]; then
                   flatpak_args=(--drm "${flatpak_args[@]}")
@@ -1333,13 +1348,19 @@ jobs:
               fi
               [ "$flathub_rc" = 0 ] && [ "$flatpak_rc" = 0 ]
               ;;
+            flatpak-fedora)
+              if [ "$has_loader" = true ]; then
+                [ -d "$out/flatpak-repo" ] || { echo "::error::package.py --flatpak-repo left no Flatpak repository at $out/flatpak-repo"; exit 1; }
+                timeout -k 1m 15m scripts/linux/flatpak-install-test.sh --cpu "$CPU" "$out/flatpak-repo" fedora:43
+              fi
+              ;;
           esac
-      - if: ${{ success() && steps.apt-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
+      - if: ${{ success() && (matrix.suite == 'deb' || matrix.suite == 'rpm-fedora' || matrix.suite == 'flatpak-ubuntu') && steps.apt-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ardia-apt
           key: ${{ steps.apt-meta.outputs.key }}
-      - if: ${{ success() && matrix.suite == 'flatpak' && steps.tools-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
+      - if: ${{ success() && matrix.suite == 'flatpak-ubuntu' && steps.tools-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |

@@ -617,16 +617,17 @@ class RunnerTest(unittest.TestCase):
         return {pair: (Path(pair[1]), self.scratch) for pair in pairs}
 
     def test_libtest_chunks_spread_neighbouring_cases_and_keep_every_name_once(self):
+        self.assertEqual(gpui.LIBTEST_CHUNK_TESTS, 4)
         names = [f"tests::sweep::case_{i:03}" for i in range(100)]
-        chunks = gpui.libtest_chunks(names, 24)
-        self.assertEqual(len(chunks), 5)
+        chunks = gpui.libtest_chunks(names, gpui.LIBTEST_CHUNK_TESTS)
+        self.assertEqual(len(chunks), 25)
         self.assertEqual(sorted(n for chunk in chunks for n in chunk), sorted(names))
         self.assertTrue(all(names[i] not in chunk or names[i + 1] not in chunk
                             for chunk in chunks for i in range(len(names) - 1)))
         tight = gpui.libtest_chunks(names, 100, max_chars=300)
         self.assertTrue(all(sum(len(n) + 3 for n in chunk) <= 300 for chunk in tight))
         self.assertEqual(sorted(n for chunk in tight for n in chunk), sorted(names))
-        self.assertEqual(gpui.libtest_chunks([], 24), [])
+        self.assertEqual(gpui.libtest_chunks([], gpui.LIBTEST_CHUNK_TESTS), [])
 
     def test_windows_jobs_split_race_lab_skip_harnesses_and_count_ignored(self):
         app, ui = Path("ardia_app.exe"), Path("ardia_ui.exe")
@@ -698,6 +699,25 @@ class RunnerTest(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             gpui.run_libtest_jobs(list(reversed(jobs)), workers=1, race_limit=2, run_job=run)
         self.assertEqual(order, [True] * 6 + [False] * 8)
+
+    def test_libtest_jobs_schedule_heaviest_batches_first(self):
+        jobs = [
+            gpui.LibtestJob("p", "t", Path("x.exe"), self.scratch, ["n1"]),
+            gpui.LibtestJob("p", "t", Path("x.exe"), self.scratch, ["n2", "n3", "n4", "n5"]),
+            gpui.LibtestJob("p", "t", Path("x.exe"), self.scratch, ["n6", "n7"]),
+            gpui.LibtestJob("p", "t", Path("x.exe"), self.scratch, ["r1"], race=True),
+            gpui.LibtestJob("p", "t", Path("x.exe"), self.scratch, ["r2", "r3", "r4"], race=True),
+        ]
+        seen = []
+
+        def run(job):
+            seen.append((job.race, len(job.names)))
+            return {job.identity(name) for name in job.names}
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            passed = gpui.run_libtest_jobs(jobs, workers=1, race_limit=2, run_job=run)
+        self.assertEqual(len(passed), 11)
+        self.assertEqual(seen, [(True, 3), (True, 1), (False, 4), (False, 2), (False, 1)])
 
     def test_libtest_jobs_run_everything_before_reporting_every_failure(self):
         jobs = [gpui.LibtestJob("p", "t", Path("x.exe"), self.scratch, [name]) for name in ("a", "b", "c")]
@@ -1007,6 +1027,10 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(
             [gpui.windows_shard_harnesses(gpui.WINDOWS_HARNESSES, i, 8) for i in range(1, 9)],
             [[gpui.WINDOWS_HARNESSES[0]], [], [gpui.WINDOWS_HARNESSES[1]], [gpui.WINDOWS_HARNESSES[2]], [], [], [], []],
+        )
+        self.assertEqual(
+            [gpui.windows_shard_harnesses(gpui.WINDOWS_HARNESSES, i, 16) for i in range(1, 17)],
+            [[gpui.WINDOWS_HARNESSES[0]], [], [gpui.WINDOWS_HARNESSES[1]], [gpui.WINDOWS_HARNESSES[2]], *([] for _ in range(12))],
         )
         self.assertTrue(all(report["listed"] == sorted(every_test) for report in reports))
         paths = sorted(self.scratch.glob("windows-*.json"))
@@ -1685,14 +1709,14 @@ class ScopeTest(unittest.TestCase):
         self.assertTrue(all(full[f"run_{flag}"] for flag in flags))
         self.assertFalse(full["macos_all_tests"])
         self.assertEqual(full["windows_tests"], "all")
-        self.assertEqual(full["linux_shards"], list(range(1, 9)))
-        self.assertEqual(full["windows_shards"], list(range(1, 9)))
-        self.assertEqual(self.planner.shard_list({"a"}, 8), [1])
-        self.assertEqual(self.planner.shard_list({"a", "b"}, 8), [1])
-        self.assertEqual(self.planner.shard_list({"a", "b", "c"}, 8), [1, 2, 3])
-        self.assertEqual(self.planner.shard_list({"a", "b", "c", "d", "e"}, 8), [1, 2, 3, 4, 5])
-        self.assertEqual(self.planner.shard_list({"ardia-app"}, 8), list(range(1, 9)))
-        self.assertEqual(self.planner.shard_list({"ardia-ui"}, 8), list(range(1, 9)))
+        self.assertEqual(full["linux_shards"], list(range(1, 17)))
+        self.assertEqual(full["windows_shards"], list(range(1, 17)))
+        self.assertEqual(self.planner.shard_list({"a"}, 16), [1])
+        self.assertEqual(self.planner.shard_list({"a", "b"}, 16), [1])
+        self.assertEqual(self.planner.shard_list({"a", "b", "c"}, 16), [1, 2, 3])
+        self.assertEqual(self.planner.shard_list({"a", "b", "c", "d", "e"}, 16), [1, 2, 3, 4, 5])
+        self.assertEqual(self.planner.shard_list({"ardia-app"}, 16), list(range(1, 17)))
+        self.assertEqual(self.planner.shard_list({"ardia-ui"}, 16), list(range(1, 17)))
         self.assertIn("ardia-state", full["windows_test_crates_csv"])
         self.assertNotIn("gpui_macos", full["windows_test_crates_csv"])
 
@@ -1791,7 +1815,7 @@ class ScopeTest(unittest.TestCase):
             self.assertEqual(changes.get(path, set()), platforms, path)
             scope = self.planner.plan(self.packages, [path], changes={path: platforms})
             self.assertEqual(scope["windows_tests"], "all" if "windows" in platforms else "none")
-            self.assertEqual(scope["windows_shards"], list(range(1, 9)) if "windows" in platforms else [1])
+            self.assertEqual(scope["windows_shards"], list(range(1, 17)) if "windows" in platforms else [1])
             self.assertEqual(scope["run_macos"], "macos" in platforms)
             self.assertEqual(scope["run_linux_os"], "linux" in platforms)
 

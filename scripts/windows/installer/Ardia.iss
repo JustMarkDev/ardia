@@ -5,6 +5,9 @@
 #ifndef CompressionLevel
 #define CompressionLevel "lzma2/max"
 #endif
+#ifndef SolidCompressionMode
+#define SolidCompressionMode "yes"
+#endif
 
 [Setup]
 AppId={{47A92F18-32B0-4548-A1EF-72C217FE1836}
@@ -22,9 +25,11 @@ PrivilegesRequired=lowest
 OutputDir={#Out}
 OutputBaseFilename=Ardia-Setup-{#Cpu}
 Compression={#CompressionLevel}
+#ifndef NoLzmaThreads
 LZMANumBlockThreads=8
-SolidCompression=yes
 LZMAUseSeparateProcess=yes
+#endif
+SolidCompression={#SolidCompressionMode}
 ArchitecturesAllowed={#Allowed}
 ArchitecturesInstallIn64BitMode={#Allowed}
 SetupIconFile={#Icon}

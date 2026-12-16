@@ -256,7 +256,24 @@ jobs:
         shell: bash
         run: |
           git config --global core.autocrlf false
-          git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
+          git config --global core.fscache true
+          git config --global core.preloadindex true
+          git config --global checkout.workers 0
+          git config --system core.autocrlf false 2>/dev/null || true
+          git config --system core.fscache true 2>/dev/null || true
+          git config --system core.preloadindex true 2>/dev/null || true
+          git config --system checkout.workers 0 2>/dev/null || true
+          {
+            echo "GIT_CONFIG_COUNT=4"
+            echo "GIT_CONFIG_KEY_0=core.autocrlf"
+            echo "GIT_CONFIG_VALUE_0=false"
+            echo "GIT_CONFIG_KEY_1=core.fscache"
+            echo "GIT_CONFIG_VALUE_1=true"
+            echo "GIT_CONFIG_KEY_2=core.preloadindex"
+            echo "GIT_CONFIG_VALUE_2=true"
+            echo "GIT_CONFIG_KEY_3=checkout.workers"
+            echo "GIT_CONFIG_VALUE_3=0"
+          } >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         if: env.PACKAGE_BUILD == 'true'
         with:
@@ -357,7 +374,7 @@ jobs:
       contents: read
     env:
       SLUG: x64
-      SMOKE: "true"
+      SMOKE: ${{ needs.identity.outputs.full != 'true' && 'true' || 'false' }}
       FULL: ${{ needs.identity.outputs.full }}
       PACKAGE_BUILD: ${{ needs.identity.outputs.package_build }}
       VERSION: ${{ needs.identity.outputs.version }}
@@ -368,17 +385,51 @@ jobs:
         shell: bash
         run: |
           echo "::notice::Windows GPUI skips packaging, smoke test and installer: this change touches no Windows packaging, platform, engine or dependency file."
+      - name: Exclude workspace and temp from Windows Defender
+        if: env.PACKAGE_BUILD == 'true' && runner.environment == 'github-hosted'
+        shell: pwsh
+        run: |
+          $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, (Join-Path $env:LOCALAPPDATA "Programs\Ardia"), (Join-Path $env:USERPROFILE ".cache")) | Where-Object { $_ -and [System.IO.Path]::IsPathRooted($_) } | Select-Object -Unique
+          $processes = @("git.exe", "tar.exe", "zstd.exe", "ISCC.exe", "node.exe", "pwsh.exe", "gh.exe", "Ardia.exe", "Ardia-Setup-x64.exe", "unins000.exe")
+          try {
+            Add-MpPreference -ExclusionPath $paths -ExclusionProcess $processes -ErrorAction Stop
+            Write-Host "Defender skips $($paths -join ', ') and $($processes.Count) tools"
+          } catch {
+            Write-Host "Defender exclusions unavailable: $($_.Exception.Message)"
+          }
       - name: Line endings as committed
         if: env.PACKAGE_BUILD == 'true'
         shell: bash
         run: |
           git config --global core.autocrlf false
-          git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
+          git config --global core.fscache true
+          git config --global core.preloadindex true
+          git config --global checkout.workers 0
+          git config --system core.autocrlf false 2>/dev/null || true
+          git config --system core.fscache true 2>/dev/null || true
+          git config --system core.preloadindex true 2>/dev/null || true
+          git config --system checkout.workers 0 2>/dev/null || true
+          {
+            echo "GIT_CONFIG_COUNT=4"
+            echo "GIT_CONFIG_KEY_0=core.autocrlf"
+            echo "GIT_CONFIG_VALUE_0=false"
+            echo "GIT_CONFIG_KEY_1=core.fscache"
+            echo "GIT_CONFIG_VALUE_1=true"
+            echo "GIT_CONFIG_KEY_2=core.preloadindex"
+            echo "GIT_CONFIG_VALUE_2=true"
+            echo "GIT_CONFIG_KEY_3=checkout.workers"
+            echo "GIT_CONFIG_VALUE_3=0"
+          } >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         if: env.PACKAGE_BUILD == 'true'
         with:
           persist-credentials: false
           fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: |
+            .github/actions
+            scripts
+            crates/ardia-app/resources
       - uses: ./.github/actions/tune-runner
         if: env.PACKAGE_BUILD == 'true'
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
@@ -391,20 +442,6 @@ jobs:
         with:
           name: windows-x64-bins
           path: ${{ runner.temp }}/win-bins
-      - name: Run Windows script tests
-        if: env.PACKAGE_BUILD == 'true'
-        shell: pwsh
-        run: |
-          foreach ($test in @(
-            "scripts/windows/gpui-layout.test.ps1",
-            "scripts/windows/pe-imports.test.ps1",
-            "scripts/windows/inno-compiler.test.ps1",
-            "scripts/windows/update-verify.test.ps1"
-          )) {
-            $global:LASTEXITCODE = 0
-            & $test
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
       - id: ubo
         if: env.PACKAGE_BUILD == 'true'
         uses: ./.github/actions/ubo
@@ -422,7 +459,7 @@ jobs:
         with:
           path: ~/.cache/ardia-inno-6.7.4
           key: inno-setup-6.7.4-v1
-      - name: Fetch Windows engine and prepare Inno Setup
+      - name: Fetch Windows engine, prepare Inno Setup and run script tests
         id: prep
         if: env.PACKAGE_BUILD == 'true'
         shell: pwsh
@@ -431,30 +468,83 @@ jobs:
           FETCH_ENGINE: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'true' || 'false' }}
         run: |
           $engineDir = Join-Path $env:RUNNER_TEMP "engine"
+          $innoDir = Join-Path $env:USERPROFILE ".cache\ardia-inno-6.7.4"
           $engineOk = $false
-          if ($env:FETCH_ENGINE -eq "true") {
-            if (Test-Path -LiteralPath (Join-Path $engineDir "chrome.exe") -PathType Leaf) {
-              Write-Host "Restored Windows $env:SLUG engine from cache at $engineDir"
-              $engineOk = $true
-            } else {
-              if (Test-Path -LiteralPath $engineDir) { Remove-Item -LiteralPath $engineDir -Recurse -Force }
-              & scripts/windows/fetch-engine.ps1 -Cpu $env:SLUG -Out $engineDir
-              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-              $engineOk = $true
+          $testsProc = $null
+          $innoProc = $null
+          $testsOut = Join-Path $env:RUNNER_TEMP "win-tests.out.log"
+          $testsErr = Join-Path $env:RUNNER_TEMP "win-tests.err.log"
+          $innoOut = Join-Path $env:RUNNER_TEMP "inno-prep.out.log"
+          $innoErr = Join-Path $env:RUNNER_TEMP "inno-prep.err.log"
+          $testsScript = Join-Path $env:RUNNER_TEMP "run-win-tests.ps1"
+          $innoScript = Join-Path $env:RUNNER_TEMP "install-inno.ps1"
+          $testsCode = 0
+          $innoCode = 0
+          $engineCode = 0
+          Set-Content -LiteralPath $testsScript -Value @'
+          $ErrorActionPreference = "Stop"
+          foreach ($test in @(
+            "scripts/windows/gpui-layout.test.ps1",
+            "scripts/windows/pe-imports.test.ps1",
+            "scripts/windows/inno-compiler.test.ps1",
+            "scripts/windows/update-verify.test.ps1"
+          )) {
+            $global:LASTEXITCODE = 0
+            & $test
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          '@
+          $testsProc = Start-Process -FilePath "pwsh" -ArgumentList @("-NoProfile", "-File", $testsScript) -NoNewWindow -PassThru -RedirectStandardOutput $testsOut -RedirectStandardError $testsErr
+          if ($env:FULL -eq "true" -and -not (Test-Path -LiteralPath (Join-Path $innoDir "ISCC.exe") -PathType Leaf)) {
+            Set-Content -LiteralPath $innoScript -Value @'
+          $ErrorActionPreference = "Stop"
+          $innoDir = Join-Path $env:USERPROFILE ".cache\ardia-inno-6.7.4"
+          $setup = Join-Path $env:RUNNER_TEMP "innosetup-6.7.4.exe"
+          Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe" -OutFile $setup
+          $hash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne "a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c") { throw "Inno Setup 6.7.4 SHA-256 mismatch: $hash" }
+          New-Item -ItemType Directory -Force -Path $innoDir | Out-Null
+          $run = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/NOICONS", "/PORTABLE=1", "/DIR=`"$innoDir`"" -Wait -PassThru
+          Remove-Item -LiteralPath $setup -Force -ErrorAction SilentlyContinue
+          if ($run.ExitCode -ne 0) { throw "Inno Setup installer exited with $($run.ExitCode)" }
+          '@
+            $innoProc = Start-Process -FilePath "pwsh" -ArgumentList @("-NoProfile", "-File", $innoScript) -NoNewWindow -PassThru -RedirectStandardOutput $innoOut -RedirectStandardError $innoErr
+          }
+          try {
+            if ($env:FETCH_ENGINE -eq "true") {
+              if (Test-Path -LiteralPath (Join-Path $engineDir "chrome.exe") -PathType Leaf) {
+                Write-Host "Restored Windows $env:SLUG engine from cache at $engineDir"
+                $engineOk = $true
+              } else {
+                if (Test-Path -LiteralPath $engineDir) { Remove-Item -LiteralPath $engineDir -Recurse -Force }
+                $global:LASTEXITCODE = 0
+                & scripts/windows/fetch-engine.ps1 -Cpu $env:SLUG -Out $engineDir
+                $engineCode = $LASTEXITCODE
+                if ($engineCode -eq 0) { $engineOk = $true }
+              }
+            }
+          } finally {
+            if ($testsProc) {
+              $testsProc.WaitForExit()
+              $testsCode = $testsProc.ExitCode
+              Write-Host "::group::Windows script tests"
+              if (Test-Path $testsOut) { Get-Content $testsOut }
+              if (Test-Path $testsErr) { Get-Content $testsErr }
+              Write-Host "::endgroup::"
+            }
+            if ($innoProc) {
+              $innoProc.WaitForExit()
+              $innoCode = $innoProc.ExitCode
+              Write-Host "::group::Prepare Inno Setup"
+              if (Test-Path $innoOut) { Get-Content $innoOut }
+              if (Test-Path $innoErr) { Get-Content $innoErr }
+              Write-Host "::endgroup::"
             }
           }
+          if ($engineCode -ne 0) { exit $engineCode }
+          if ($testsCode -ne 0) { exit $testsCode }
+          if ($innoCode -ne 0) { exit $innoCode }
           if ($env:FULL -eq "true") {
-            $innoDir = Join-Path $env:USERPROFILE ".cache\ardia-inno-6.7.4"
-            if (-not (Test-Path -LiteralPath (Join-Path $innoDir "ISCC.exe") -PathType Leaf)) {
-              $setup = Join-Path $env:RUNNER_TEMP "innosetup-6.7.4.exe"
-              Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe" -OutFile $setup
-              $hash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
-              if ($hash -ne "a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c") { throw "Inno Setup 6.7.4 SHA-256 mismatch: $hash" }
-              New-Item -ItemType Directory -Force -Path $innoDir | Out-Null
-              $run = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/NOICONS", "/PORTABLE=1", "/DIR=`"$innoDir`"" -Wait -PassThru
-              Remove-Item -LiteralPath $setup -Force -ErrorAction SilentlyContinue
-              if ($run.ExitCode -ne 0) { throw "Inno Setup installer exited with $($run.ExitCode)" }
-            }
             "ARDIA_INNO_DIR=$innoDir" >> $env:GITHUB_ENV
           }
           "engine_ok=$($engineOk.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
@@ -467,55 +557,39 @@ jobs:
         if: ${{ !cancelled() && steps.assemble.outcome == 'success' }}
         shell: pwsh
         run: scripts/windows/dependency-check.ps1 -App "${{ runner.temp }}/ArdiaGPUI"
-      - name: Smoke test, Peek clicks and package GPUI installer
-        id: installer
-        if: ${{ !cancelled() && steps.assemble.outcome == 'success' && (env.SMOKE == 'true' || env.FULL == 'true') }}
+      - name: Smoke test and Peek clicks
+        if: ${{ !cancelled() && steps.assemble.outcome == 'success' && env.SMOKE == 'true' }}
         timeout-minutes: 30
         shell: pwsh
-        env:
-          RELEASE_VERSION: ${{ inputs.version }}
         run: |
-          $installerProc = $null
-          $installerOut = Join-Path $env:RUNNER_TEMP "installer-build.out.log"
-          $installerErr = Join-Path $env:RUNNER_TEMP "installer-build.err.log"
           $smokeCode = 0
           $peekCode = 0
-          $installerCode = 0
-          if ($env:FULL -eq "true") {
-            $installerArgs = @("-NoProfile", "-File", "scripts/windows/make-installer.ps1", "-Source", "${{ runner.temp }}/ArdiaGPUI", "-Out", "${{ runner.temp }}/installer-gpui", "-Cpu", $env:SLUG, "-Version", $env:VERSION)
-            if (-not $env:RELEASE_VERSION) { $installerArgs += "-FastCompression" }
-            $installerProc = Start-Process -FilePath "pwsh" -ArgumentList $installerArgs -NoNewWindow -PassThru -RedirectStandardOutput $installerOut -RedirectStandardError $installerErr
-          }
           try {
-            if ($env:SMOKE -eq "true") {
-              try {
-                scripts/windows/smoke-gpui.ps1 -App "${{ runner.temp }}/ArdiaGPUI" -Out "${{ runner.temp }}/smoke-gpui" -ExpectedVersion $env:VERSION
-                $smokeCode = $LASTEXITCODE
-              } finally {
-                if (Test-Path "${{ runner.temp }}/smoke-gpui/smoke-gpui.md") { Get-Content "${{ runner.temp }}/smoke-gpui/smoke-gpui.md" >> $env:GITHUB_STEP_SUMMARY }
-              }
-              if ($smokeCode -eq 0) {
-                try {
-                  scripts/windows/peek-clicks-gpui.ps1 -App "${{ runner.temp }}/ArdiaGPUI" -Out "${{ runner.temp }}/peek-clicks"
-                  $peekCode = $LASTEXITCODE
-                } finally {
-                  if (Test-Path "${{ runner.temp }}/peek-clicks/peek-clicks.md") { Get-Content "${{ runner.temp }}/peek-clicks/peek-clicks.md" >> $env:GITHUB_STEP_SUMMARY }
-                }
-              }
-            }
+            scripts/windows/smoke-gpui.ps1 -App "${{ runner.temp }}/ArdiaGPUI" -Out "${{ runner.temp }}/smoke-gpui" -ExpectedVersion $env:VERSION
+            $smokeCode = $LASTEXITCODE
           } finally {
-            if ($installerProc) {
-              $installerProc.WaitForExit()
-              $installerCode = $installerProc.ExitCode
-              Write-Host "::group::Make the GPUI installer"
-              if (Test-Path $installerOut) { Get-Content $installerOut }
-              if (Test-Path $installerErr) { Get-Content $installerErr }
-              Write-Host "::endgroup::"
+            if (Test-Path "${{ runner.temp }}/smoke-gpui/smoke-gpui.md") { Get-Content "${{ runner.temp }}/smoke-gpui/smoke-gpui.md" >> $env:GITHUB_STEP_SUMMARY }
+          }
+          if ($smokeCode -eq 0) {
+            try {
+              scripts/windows/peek-clicks-gpui.ps1 -App "${{ runner.temp }}/ArdiaGPUI" -Out "${{ runner.temp }}/peek-clicks"
+              $peekCode = $LASTEXITCODE
+            } finally {
+              if (Test-Path "${{ runner.temp }}/peek-clicks/peek-clicks.md") { Get-Content "${{ runner.temp }}/peek-clicks/peek-clicks.md" >> $env:GITHUB_STEP_SUMMARY }
             }
           }
           if ($smokeCode -ne 0) { exit $smokeCode }
           if ($peekCode -ne 0) { exit $peekCode }
-          if ($installerCode -ne 0) { exit $installerCode }
+      - name: Make the GPUI installer
+        id: installer
+        if: ${{ !cancelled() && steps.assemble.outcome == 'success' && env.FULL == 'true' }}
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          $installerParams = @{ Source = "${{ runner.temp }}/ArdiaGPUI"; Out = "${{ runner.temp }}/installer-gpui"; Cpu = $env:SLUG; Version = $env:VERSION }
+          if (-not $env:RELEASE_VERSION) { $installerParams.FastCompression = $true }
+          scripts/windows/make-installer.ps1 @installerParams
       - name: Install and uninstall the GPUI build
         id: installer-check
         if: ${{ !cancelled() && steps.installer.outcome == 'success' && env.FULL == 'true' }}
@@ -577,6 +651,154 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  gpui-x64-smoke:
+    name: Windows GPUI smoke (x64)
+    needs: [gate, identity, gpui-x64-build]
+    if: ${{ !cancelled() && needs.identity.result == 'success' && needs.gpui-x64-build.result == 'success' && needs.identity.outputs.package_build == 'true' && needs.identity.outputs.full == 'true' && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      SLUG: x64
+      VERSION: ${{ needs.identity.outputs.version }}
+      BUILD: ${{ needs.identity.outputs.build }}
+    steps:
+      - name: Exclude workspace and temp from Windows Defender
+        if: runner.environment == 'github-hosted'
+        shell: pwsh
+        run: |
+          $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, (Join-Path $env:USERPROFILE ".cache")) | Where-Object { $_ -and [System.IO.Path]::IsPathRooted($_) } | Select-Object -Unique
+          $processes = @("git.exe", "tar.exe", "zstd.exe", "node.exe", "pwsh.exe", "gh.exe", "Ardia.exe")
+          try {
+            Add-MpPreference -ExclusionPath $paths -ExclusionProcess $processes -ErrorAction Stop
+            Write-Host "Defender skips $($paths -join ', ') and $($processes.Count) tools"
+          } catch {
+            Write-Host "Defender exclusions unavailable: $($_.Exception.Message)"
+          }
+      - name: Line endings as committed
+        shell: bash
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.fscache true
+          git config --global core.preloadindex true
+          git config --global checkout.workers 0
+          git config --system core.autocrlf false 2>/dev/null || true
+          git config --system core.fscache true 2>/dev/null || true
+          git config --system core.preloadindex true 2>/dev/null || true
+          git config --system checkout.workers 0 2>/dev/null || true
+          {
+            echo "GIT_CONFIG_COUNT=4"
+            echo "GIT_CONFIG_KEY_0=core.autocrlf"
+            echo "GIT_CONFIG_VALUE_0=false"
+            echo "GIT_CONFIG_KEY_1=core.fscache"
+            echo "GIT_CONFIG_VALUE_1=true"
+            echo "GIT_CONFIG_KEY_2=core.preloadindex"
+            echo "GIT_CONFIG_VALUE_2=true"
+            echo "GIT_CONFIG_KEY_3=checkout.workers"
+            echo "GIT_CONFIG_VALUE_3=0"
+          } >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: |
+            .github/actions
+            scripts
+            crates/ardia-app/resources
+      - uses: ./.github/actions/tune-runner
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: windows-x64-bins
+          path: ${{ runner.temp }}/win-bins
+      - id: ubo
+        uses: ./.github/actions/ubo
+        with:
+          out_dir: ${{ runner.temp }}/gpui-ubo
+      - id: engine-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/engine
+          key: engine-win-${{ env.SLUG }}-v1-${{ hashFiles('scripts/windows/engine/prebuilt.json') }}
+      - name: Fetch Windows engine
+        id: prep
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FETCH_ENGINE: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'true' || 'false' }}
+        run: |
+          $engineDir = Join-Path $env:RUNNER_TEMP "engine"
+          $engineOk = $false
+          if ($env:FETCH_ENGINE -eq "true") {
+            if (Test-Path -LiteralPath (Join-Path $engineDir "chrome.exe") -PathType Leaf) {
+              Write-Host "Restored Windows $env:SLUG engine from cache at $engineDir"
+              $engineOk = $true
+            } else {
+              if (Test-Path -LiteralPath $engineDir) { Remove-Item -LiteralPath $engineDir -Recurse -Force }
+              & scripts/windows/fetch-engine.ps1 -Cpu $env:SLUG -Out $engineDir
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              $engineOk = $true
+            }
+          }
+          "engine_ok=$($engineOk.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+      - name: Assemble the shippable GPUI Windows app
+        id: assemble
+        if: ${{ !cancelled() && steps.prep.outputs.engine_ok == 'true' }}
+        shell: pwsh
+        run: scripts/windows/assemble-gpui.ps1 -Engine "${{ runner.temp }}/engine" -AppDll "${{ runner.temp }}/win-bins/ardia_app_host.dll" -UboDir "${{ steps.ubo.outputs.ext_dir }}" -UpdateVerify "${{ runner.temp }}/win-bins/ardia-update-verify.exe" -Out "${{ runner.temp }}/ArdiaGPUI" -Shippable -Version $env:VERSION -Build $env:BUILD
+      - name: Smoke test and Peek clicks
+        if: ${{ !cancelled() && steps.assemble.outcome == 'success' }}
+        timeout-minutes: 30
+        shell: pwsh
+        run: |
+          $smokeCode = 0
+          $peekCode = 0
+          try {
+            scripts/windows/smoke-gpui.ps1 -App "${{ runner.temp }}/ArdiaGPUI" -Out "${{ runner.temp }}/smoke-gpui" -ExpectedVersion $env:VERSION
+            $smokeCode = $LASTEXITCODE
+          } finally {
+            if (Test-Path "${{ runner.temp }}/smoke-gpui/smoke-gpui.md") { Get-Content "${{ runner.temp }}/smoke-gpui/smoke-gpui.md" >> $env:GITHUB_STEP_SUMMARY }
+          }
+          if ($smokeCode -eq 0) {
+            try {
+              scripts/windows/peek-clicks-gpui.ps1 -App "${{ runner.temp }}/ArdiaGPUI" -Out "${{ runner.temp }}/peek-clicks"
+              $peekCode = $LASTEXITCODE
+            } finally {
+              if (Test-Path "${{ runner.temp }}/peek-clicks/peek-clicks.md") { Get-Content "${{ runner.temp }}/peek-clicks/peek-clicks.md" >> $env:GITHUB_STEP_SUMMARY }
+            }
+          }
+          if ($smokeCode -ne 0) { exit $smokeCode }
+          if ($peekCode -ne 0) { exit $peekCode }
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: smoke-gpui-windows-${{ env.SLUG }}
+          path: |
+            ${{ runner.temp }}/smoke-gpui/smoke-gpui.md
+            ${{ runner.temp }}/smoke-gpui/features
+            ${{ runner.temp }}/smoke-gpui/stdout.log
+            ${{ runner.temp }}/smoke-gpui/stderr.log
+            ${{ runner.temp }}/smoke-gpui/scratch-data/logs
+            ${{ runner.temp }}/smoke-gpui/scratch-data/session.json
+          if-no-files-found: ignore
+          retention-days: 14
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: peek-clicks-windows-${{ env.SLUG }}
+          path: |
+            ${{ runner.temp }}/peek-clicks/peek-clicks.md
+            ${{ runner.temp }}/peek-clicks/stdout.log
+            ${{ runner.temp }}/peek-clicks/stderr.log
+            ${{ runner.temp }}/peek-clicks/launch.log
+          if-no-files-found: ignore
+          retention-days: 14
+
   gpui-arm64-build:
     name: Windows GPUI (arm64 build)
     needs: [gate, identity]
@@ -606,7 +828,24 @@ jobs:
         shell: bash
         run: |
           git config --global core.autocrlf false
-          git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
+          git config --global core.fscache true
+          git config --global core.preloadindex true
+          git config --global checkout.workers 0
+          git config --system core.autocrlf false 2>/dev/null || true
+          git config --system core.fscache true 2>/dev/null || true
+          git config --system core.preloadindex true 2>/dev/null || true
+          git config --system checkout.workers 0 2>/dev/null || true
+          {
+            echo "GIT_CONFIG_COUNT=4"
+            echo "GIT_CONFIG_KEY_0=core.autocrlf"
+            echo "GIT_CONFIG_VALUE_0=false"
+            echo "GIT_CONFIG_KEY_1=core.fscache"
+            echo "GIT_CONFIG_VALUE_1=true"
+            echo "GIT_CONFIG_KEY_2=core.preloadindex"
+            echo "GIT_CONFIG_VALUE_2=true"
+            echo "GIT_CONFIG_KEY_3=checkout.workers"
+            echo "GIT_CONFIG_VALUE_3=0"
+          } >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         if: env.PACKAGE_BUILD == 'true'
         with:
@@ -744,17 +983,51 @@ jobs:
         shell: bash
         run: |
           echo "::notice::Windows GPUI (arm64) skips runs without full Windows scope. Releases, full Windows changes and the full-ci label build Windows Arm64."
+      - name: Exclude workspace and temp from Windows Defender
+        if: env.PACKAGE_BUILD == 'true' && runner.environment == 'github-hosted'
+        shell: pwsh
+        run: |
+          $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, (Join-Path $env:LOCALAPPDATA "Programs\Ardia"), (Join-Path $env:USERPROFILE ".cache")) | Where-Object { $_ -and [System.IO.Path]::IsPathRooted($_) } | Select-Object -Unique
+          $processes = @("git.exe", "tar.exe", "zstd.exe", "ISCC.exe", "node.exe", "pwsh.exe", "gh.exe", "Ardia.exe", "Ardia-Setup-arm64.exe", "unins000.exe")
+          try {
+            Add-MpPreference -ExclusionPath $paths -ExclusionProcess $processes -ErrorAction Stop
+            Write-Host "Defender skips $($paths -join ', ') and $($processes.Count) tools"
+          } catch {
+            Write-Host "Defender exclusions unavailable: $($_.Exception.Message)"
+          }
       - name: Line endings as committed
         if: env.PACKAGE_BUILD == 'true'
         shell: bash
         run: |
           git config --global core.autocrlf false
-          git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
+          git config --global core.fscache true
+          git config --global core.preloadindex true
+          git config --global checkout.workers 0
+          git config --system core.autocrlf false 2>/dev/null || true
+          git config --system core.fscache true 2>/dev/null || true
+          git config --system core.preloadindex true 2>/dev/null || true
+          git config --system checkout.workers 0 2>/dev/null || true
+          {
+            echo "GIT_CONFIG_COUNT=4"
+            echo "GIT_CONFIG_KEY_0=core.autocrlf"
+            echo "GIT_CONFIG_VALUE_0=false"
+            echo "GIT_CONFIG_KEY_1=core.fscache"
+            echo "GIT_CONFIG_VALUE_1=true"
+            echo "GIT_CONFIG_KEY_2=core.preloadindex"
+            echo "GIT_CONFIG_VALUE_2=true"
+            echo "GIT_CONFIG_KEY_3=checkout.workers"
+            echo "GIT_CONFIG_VALUE_3=0"
+          } >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         if: env.PACKAGE_BUILD == 'true'
         with:
           persist-credentials: false
           fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: |
+            .github/actions
+            scripts
+            crates/ardia-app/resources
       - uses: ./.github/actions/tune-runner
         if: env.PACKAGE_BUILD == 'true'
       - if: env.PACKAGE_BUILD == 'true'
@@ -788,30 +1061,55 @@ jobs:
           FETCH_ENGINE: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'true' || 'false' }}
         run: |
           $engineDir = Join-Path $env:RUNNER_TEMP "engine"
+          $innoDir = Join-Path $env:USERPROFILE ".cache\ardia-inno-6.7.4"
           $engineOk = $false
-          if ($env:FETCH_ENGINE -eq "true") {
-            if (Test-Path -LiteralPath (Join-Path $engineDir "chrome.exe") -PathType Leaf) {
-              Write-Host "Restored Windows $env:SLUG engine from cache at $engineDir"
-              $engineOk = $true
-            } else {
-              if (Test-Path -LiteralPath $engineDir) { Remove-Item -LiteralPath $engineDir -Recurse -Force }
-              & scripts/windows/fetch-engine.ps1 -Cpu $env:SLUG -Out $engineDir
-              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-              $engineOk = $true
+          $innoProc = $null
+          $innoOut = Join-Path $env:RUNNER_TEMP "inno-prep.out.log"
+          $innoErr = Join-Path $env:RUNNER_TEMP "inno-prep.err.log"
+          $innoScript = Join-Path $env:RUNNER_TEMP "install-inno.ps1"
+          $innoCode = 0
+          $engineCode = 0
+          if ($env:FULL -eq "true" -and -not (Test-Path -LiteralPath (Join-Path $innoDir "ISCC.exe") -PathType Leaf)) {
+            Set-Content -LiteralPath $innoScript -Value @'
+          $ErrorActionPreference = "Stop"
+          $innoDir = Join-Path $env:USERPROFILE ".cache\ardia-inno-6.7.4"
+          $setup = Join-Path $env:RUNNER_TEMP "innosetup-6.7.4.exe"
+          Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe" -OutFile $setup
+          $hash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne "a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c") { throw "Inno Setup 6.7.4 SHA-256 mismatch: $hash" }
+          New-Item -ItemType Directory -Force -Path $innoDir | Out-Null
+          $run = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/NOICONS", "/PORTABLE=1", "/DIR=`"$innoDir`"" -Wait -PassThru
+          Remove-Item -LiteralPath $setup -Force -ErrorAction SilentlyContinue
+          if ($run.ExitCode -ne 0) { throw "Inno Setup installer exited with $($run.ExitCode)" }
+          '@
+            $innoProc = Start-Process -FilePath "pwsh" -ArgumentList @("-NoProfile", "-File", $innoScript) -NoNewWindow -PassThru -RedirectStandardOutput $innoOut -RedirectStandardError $innoErr
+          }
+          try {
+            if ($env:FETCH_ENGINE -eq "true") {
+              if (Test-Path -LiteralPath (Join-Path $engineDir "chrome.exe") -PathType Leaf) {
+                Write-Host "Restored Windows $env:SLUG engine from cache at $engineDir"
+                $engineOk = $true
+              } else {
+                if (Test-Path -LiteralPath $engineDir) { Remove-Item -LiteralPath $engineDir -Recurse -Force }
+                $global:LASTEXITCODE = 0
+                & scripts/windows/fetch-engine.ps1 -Cpu $env:SLUG -Out $engineDir
+                $engineCode = $LASTEXITCODE
+                if ($engineCode -eq 0) { $engineOk = $true }
+              }
+            }
+          } finally {
+            if ($innoProc) {
+              $innoProc.WaitForExit()
+              $innoCode = $innoProc.ExitCode
+              Write-Host "::group::Prepare Inno Setup"
+              if (Test-Path $innoOut) { Get-Content $innoOut }
+              if (Test-Path $innoErr) { Get-Content $innoErr }
+              Write-Host "::endgroup::"
             }
           }
+          if ($engineCode -ne 0) { exit $engineCode }
+          if ($innoCode -ne 0) { exit $innoCode }
           if ($env:FULL -eq "true") {
-            $innoDir = Join-Path $env:USERPROFILE ".cache\ardia-inno-6.7.4"
-            if (-not (Test-Path -LiteralPath (Join-Path $innoDir "ISCC.exe") -PathType Leaf)) {
-              $setup = Join-Path $env:RUNNER_TEMP "innosetup-6.7.4.exe"
-              Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe" -OutFile $setup
-              $hash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
-              if ($hash -ne "a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c") { throw "Inno Setup 6.7.4 SHA-256 mismatch: $hash" }
-              New-Item -ItemType Directory -Force -Path $innoDir | Out-Null
-              $run = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/NOICONS", "/PORTABLE=1", "/DIR=`"$innoDir`"" -Wait -PassThru
-              Remove-Item -LiteralPath $setup -Force -ErrorAction SilentlyContinue
-              if ($run.ExitCode -ne 0) { throw "Inno Setup installer exited with $($run.ExitCode)" }
-            }
             "ARDIA_INNO_DIR=$innoDir" >> $env:GITHUB_ENV
           }
           "engine_ok=$($engineOk.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT

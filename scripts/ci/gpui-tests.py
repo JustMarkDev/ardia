@@ -74,7 +74,7 @@ MACOS_OWN_LANE_HARNESSES = frozenset({("ardia-app", "webkit_native"), ("ardia-ap
 MACOS_SCALE_PARTS = ("owner", "auto-hiding-sidebar", "tabs-on-top")
 WINDOWS_RACE_LAB_PREFIX = "race_lab::"
 WINDOWS_RACE_LAB_THREADS = 2
-LIBTEST_CHUNK_TESTS = 24
+LIBTEST_CHUNK_TESTS = 4
 LIBTEST_RACE_CHUNK_TESTS = 4
 LIBTEST_CHUNK_CHARS = 12000
 LIBTEST_SLOW_SECONDS = 60
@@ -963,7 +963,7 @@ def run_libtest_job(job):
 
 def run_libtest_jobs(jobs, *, workers, race_limit, run_job=None):
     run_job = run_job or run_libtest_job
-    pending = sorted(jobs, key=lambda job: not job.race)
+    pending = sorted(jobs, key=lambda job: (not job.race, -len(job.names)))
     ready = threading.Condition()
     running_races = [0]
     passed, failures = set(), []

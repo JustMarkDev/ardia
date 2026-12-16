@@ -412,18 +412,27 @@ jobs:
             sudo mkdir -p "$(dirname "$build_root")"
             sudo ln -s "$GITHUB_WORKSPACE" "$build_root"
           fi
+      - id: apt-meta
+        run: |
+          echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+          echo "ARDIA_APT_CACHE=$HOME/.cache/ardia-apt" >> "$GITHUB_ENV"
       - id: packages
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
-          path: ${{ runner.temp }}/gpui-apt/*.deb
-          key: gpui-ubuntu-2404-dev-packages-${{ runner.arch }}-${{ hashFiles('scripts/ci/gpui-linux-dev-packages.sh') }}-main
+          path: ~/.cache/ardia-apt
+          key: apt-v1-ubuntu-24.04-x86_64-gpui-runtime-${{ steps.apt-meta.outputs.week }}
+          restore-keys: apt-v1-ubuntu-24.04-x86_64-gpui-runtime-
       - name: Linux runtime packages
-        run: scripts/ci/gpui-linux-dev-packages.sh "$RUNNER_TEMP/gpui-apt"
+        run: >-
+          scripts/linux/apt-install.sh
+          xvfb xauth libxcb1 libxcb-xkb1 libx11-6 libx11-xcb1 libxkbcommon0 libxkbcommon-x11-0
+          libwayland-client0 libwayland-cursor0 libwayland-egl1 libfontconfig1 libfreetype6
+          libvulkan1 mesa-vulkan-drivers libasound2t64 libssl3t64 dbus dbus-x11 gnome-keyring zstd
       - if: ${{ steps.packages.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.shard == 1 }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
-          path: ${{ runner.temp }}/gpui-apt/*.deb
-          key: gpui-ubuntu-2404-dev-packages-${{ runner.arch }}-${{ hashFiles('scripts/ci/gpui-linux-dev-packages.sh') }}-main
+          path: ~/.cache/ardia-apt
+          key: apt-v1-ubuntu-24.04-x86_64-gpui-runtime-${{ steps.apt-meta.outputs.week }}
       - name: Portable tests and harnesses
         env:
           REFUSAL_DIALOG_SHOT: ${{ runner.temp }}/refusal-dialog.png
@@ -830,10 +839,12 @@ jobs:
       run:
         shell: bash
     steps:
-      - name: Line endings as committed
+      - name: Fast Git checkout
         run: |
           git config --global core.autocrlf false
-          git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
+          git config --global core.fscache true
+          git config --global core.preloadindex true
+          git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
@@ -895,10 +906,12 @@ jobs:
           } catch {
             Write-Host "Defender exclusions unavailable: $($_.Exception.Message)"
           }
-      - name: Line endings as committed
+      - name: Fast Git checkout
         run: |
           git config --global core.autocrlf false
-          git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
+          git config --global core.fscache true
+          git config --global core.preloadindex true
+          git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false

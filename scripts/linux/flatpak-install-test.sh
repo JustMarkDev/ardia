@@ -74,7 +74,7 @@ if command -v apt-get >/dev/null; then
   apt-get update -qq >/dev/null
   apt-get install -y -qq flatpak dbus procps xvfb >/dev/null 2>&1
 else
-  echo "retries=5" >> /etc/dnf/dnf.conf
+  printf "%s\n" "retries=5" "max_parallel_downloads=10" "fastestmirror=True" >> /etc/dnf/dnf.conf
   dnf install -y -q flatpak dbus-daemon procps-ng util-linux shadow-utils xorg-x11-server-Xvfb >/dev/null 2>&1
 fi
 mkdir -p /run/dbus /tmp/.X11-unix
