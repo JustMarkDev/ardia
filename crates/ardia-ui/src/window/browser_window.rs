@@ -18,7 +18,7 @@ use ardia_state::{
 use ardia_theme::FieldSurface;
 use ardia_theme::motion::ARC_DOCK_MS;
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, MouseButton, NativeView,
+    AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, NativeView,
     ParentElement, Render, SharedString, Styled, Subscription, Task, Window, deferred, div,
     prelude::*,
 };
@@ -63,6 +63,7 @@ use crate::window::profile_pager::{PagerOutcome, ProfilePager, neighbour_backdro
 use crate::window::retiring_page::{RETIRING_SUFFIX, retiring_slot, retiring_swap, shows_retiring};
 
 mod menu_focus;
+mod overlay_catcher;
 mod switch_redraw;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -3111,6 +3112,9 @@ impl BrowserWindowView {
             return;
         }
         if self.panel.is_open() && !self.panel.is_hero() {
+            if overlay_catcher::pressing_outside() {
+                ardia_telemetry::counts::count("command_bar_outside_press_closes");
+            }
             self.close_panel(window, cx);
             return;
         }
@@ -6634,35 +6638,13 @@ impl BrowserWindowView {
                 )
             })
             .when(command_bar_open || catcher_occludes, |this| {
-                let emit = catcher_emit.clone();
                 this.child(
-                    deferred(
-                        div()
-                            .id("overlay-catcher")
-                            .absolute()
-                            .inset_0()
-                            .when(catcher_occludes, |this| this.occlude())
-                            .when(!catcher_occludes, |this| {
-                                this.block_mouse_except_scroll().on_scroll(|event, _, _| {
-                                    if event.gesture_phase == gpui::ScrollPhase::Began {
-                                        ardia_telemetry::counts::count(
-                                            "command_bar_swipes_through",
-                                        );
-                                    }
-                                })
-                            })
-                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                if catcher_closes_popover {
-                                    ardia_telemetry::counts::count("popover_press_closes");
-                                }
-                                emit.send(Msg::CloseOverlays, window, cx);
-                            })
-                            .on_mouse_down(MouseButton::Right, {
-                                let emit = catcher_emit.clone();
-                                move |_, window, cx| emit.send(Msg::CloseOverlays, window, cx)
-                            }),
-                    )
-                    .with_priority(1),
+                    overlay_catcher::OverlayCatcher {
+                        emit: catcher_emit,
+                        occludes: catcher_occludes,
+                        closes_popover: catcher_closes_popover,
+                    }
+                    .render(),
                 )
             })
             .when_some(

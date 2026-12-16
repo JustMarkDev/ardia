@@ -28,5 +28,24 @@ class ParseButtonTest(unittest.TestCase):
                 x11_click.parse_button(text)
 
 
+class ParseKeysTest(unittest.TestCase):
+    def test_reads_a_chord_with_its_modifiers_first(self):
+        self.assertEqual(x11_click.parse_keys('ctrl+t'), ['Control_L', 't'])
+        self.assertEqual(x11_click.parse_keys('Escape'), ['Escape'])
+        self.assertEqual(x11_click.parse_keys('ctrl+shift+Page_Down'), ['Control_L', 'Shift_L', 'Page_Down'])
+
+    def test_refuses_anything_else(self):
+        for text in ('', 'ctrl+', '+t', 'ctrl t', 'ctrl+t;'):
+            with self.subTest(text=text), self.assertRaises(argparse.ArgumentTypeError):
+                x11_click.parse_keys(text)
+
+
+class ArgumentsTest(unittest.TestCase):
+    def test_takes_a_point_or_a_chord_but_not_both(self):
+        for argv in (['--display', ':9'], ['--display', ':9', '--at', '1,2', '--keys', 'Escape']):
+            with self.subTest(argv=argv), self.assertRaises(SystemExit):
+                x11_click.main(argv)
+
+
 if __name__ == '__main__':
     unittest.main()

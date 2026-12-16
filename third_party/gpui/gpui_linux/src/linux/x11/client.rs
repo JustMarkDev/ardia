@@ -719,16 +719,21 @@ impl X11Client {
                     Ok(Some(event)) => {
                         match event {
                             Event::ButtonPress(press)
-                                if press.detail == u8::from(xproto::ButtonIndex::M3)
-                                    && press.response_type == xproto::BUTTON_PRESS_EVENT =>
+                                if press.response_type == xproto::BUTTON_PRESS_EVENT =>
                             {
-                                if let Some((window, _)) = self.native_view_owner(press.child) {
+                                if press.detail == u8::from(xproto::ButtonIndex::M3)
+                                    && let Some((window, _)) = self.native_view_owner(press.child)
+                                {
                                     window.native_views.focus_for_context_press(&press);
                                 }
                                 xcb_connection
                                     .allow_events(xproto::Allow::REPLAY_POINTER, press.time)
                                     .log_err();
                                 xcb_flush(xcb_connection);
+                                if let Some(release_event) = last_key_release.take() {
+                                    events.push(release_event);
+                                }
+                                events.push(Event::ButtonPress(press));
                             }
                             Event::Expose(expose_event) => {
                                 windows_to_refresh.insert(expose_event.window);
@@ -955,6 +960,47 @@ impl X11Client {
         })
     }
 
+    fn page_click_owner(
+        &self,
+        press: &xproto::ButtonPressEvent,
+    ) -> Option<(X11WindowStatePtr, Point<Pixels>)> {
+        let windows = self
+            .0
+            .borrow()
+            .windows
+            .values()
+            .map(|window_ref| window_ref.window.clone())
+            .collect::<Vec<_>>();
+        windows.into_iter().find_map(|window| {
+            let position = window.native_views.page_click_at(press)?;
+            Some((window, position))
+        })
+    }
+
+    fn replay_page_click(&self, press: &xproto::ButtonPressEvent) -> Option<()> {
+        let Some(ButtonOrScroll::Button(button)) =
+            button_or_scroll_from_event_detail(u32::from(press.detail))
+        else {
+            return None;
+        };
+        let (window, position) = self.page_click_owner(press)?;
+        let modifiers = modifiers_from_state(press.state);
+        window.handle_input(PlatformInput::MouseDown(gpui::MouseDownEvent {
+            button,
+            position,
+            modifiers,
+            click_count: 1,
+            first_mouse: false,
+        }));
+        window.handle_input(PlatformInput::MouseUp(gpui::MouseUpEvent {
+            button,
+            position,
+            modifiers,
+            click_count: 1,
+        }));
+        Some(())
+    }
+
     pub(crate) fn floating_parent_for(
         &self,
         floating: xproto::Window,
@@ -983,6 +1029,9 @@ impl X11Client {
                 if let Some((window, _)) = self.native_view_owner(event.window) {
                     window.native_views.view_destroyed(event.window);
                 }
+            }
+            Event::ButtonPress(press) if press.response_type == xproto::BUTTON_PRESS_EVENT => {
+                self.replay_page_click(&press)?;
             }
             Event::ShapeNotify(event) if event.shape_kind == shape::SK::BOUNDING => {
                 if let Some((window, _)) = self.native_view_owner(event.affected_window) {

@@ -297,6 +297,7 @@
     "usage_counts.close_tab_key_kept_window": "Close Tab from its shortcut on the last tab, when the window stays open on the new tab bar",
     "usage_counts.close_tab_menu_kept_window": "Close Tab from the menu bar on the last tab, when the window stays open on the new tab bar",
     "usage_counts.command_bar_closed_by_profile_switch": "Floating command bars closed because the window switched profile under them (a sidebar swipe, the profile menu or a shortcut), as 0.2.49 did",
+    "usage_counts.command_bar_outside_press_closes": "Floating command bars closed by a left or right press outside them, on the page, sidebar or toolbar",
     "usage_counts.command_bar_swipes_through": "Trackpad scroll gestures (any direction) that began over the window while the command bar was open and were let through to what is underneath, such as the sidebar or address field swipes",
     "usage_counts.config_settings_kept_your_choice": "Config folder changes that left a setting chosen in Settings alone because config.json's settings hadn't changed since they were last applied",
     "usage_counts.content_blocker_user_filters_save_failures": "Saves of My filters from Settings \u203a Filter lists that didn't reach uBlock Origin: the filters changed since Settings read them, the text was refused, or the blocker didn't answer",

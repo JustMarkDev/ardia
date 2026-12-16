@@ -14,11 +14,11 @@ fn main() {
 mod linux_host {
     use gpui::{
         AppContext as _, Bounds, ContentMask, Context, Corners, DispatchEventResult, FocusHandle,
-        Focusable as _, HitboxId, Hsla, InteractiveElement as _, IntoElement, NativeView,
-        NativeViewId, NativeViewInputStep, PaintNativeView, ParentElement as _, Platform,
-        PlatformInput, PlatformWindow, Render, ScaledPixels, Scene, Styled as _, Window,
-        WindowBounds, WindowHandle, WindowId, WindowKind, WindowOptions, WindowParams, div, point,
-        px, size,
+        Focusable as _, HitboxId, Hsla, InteractiveElement as _, IntoElement, MouseButton,
+        NativeView, NativeViewId, NativeViewInputStep, PaintNativeView, ParentElement as _, Pixels,
+        Platform, PlatformInput, PlatformWindow, Point, Render, ScaledPixels, Scene, Styled as _,
+        Window, WindowBounds, WindowHandle, WindowId, WindowKind, WindowOptions, WindowParams, div,
+        point, px, size,
     };
     use gpui_platform::{ATTACHED_NEEDS_X11, FdInterest, HostLoop, HostWatch};
     use raw_window_handle::RawWindowHandle;
@@ -996,6 +996,68 @@ mod linux_host {
             "the page under an outside-click catcher doesn't hear the click"
         );
 
+        present(&[
+            NativeViewInputStep::ToView(page_bounds),
+            NativeViewInputStep::ScrollThrough(whole_window),
+        ]);
+        host.pump_for(Duration::from_millis(20));
+        engine_events(engine);
+        inputs.borrow_mut().clear();
+        click_at(engine, xid, inside[0] as i16, inside[1] as i16);
+        let mut page_heard = false;
+        host.pump_until(
+            || {
+                page_heard |= page_pressed(&engine_events(engine));
+                page_heard && gpui_pressed(inputs)
+            },
+            "the page and GPUI both to hear a click on the page under a scroll-through catcher",
+        );
+        host.pump_for(Duration::from_millis(20));
+        let presses: Vec<(MouseButton, Point<Pixels>)> = inputs
+            .borrow()
+            .iter()
+            .filter_map(|input| match input {
+                PlatformInput::MouseDown(down) => Some((down.button, down.position)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            presses.len(),
+            1,
+            "GPUI hears the page click once: {presses:?}"
+        );
+        let (button, position) = presses[0];
+        assert_eq!(button, MouseButton::Left);
+        assert!(
+            (f32::from(position.x) - inside[0] as f32 / scale).abs() < 1.
+                && (f32::from(position.y) - inside[1] as f32 / scale).abs() < 1.,
+            "GPUI hears the page click where it landed: {position:?}"
+        );
+        assert!(
+            inputs
+                .borrow()
+                .iter()
+                .any(|input| matches!(input, PlatformInput::MouseUp(_))),
+            "and its release, so the click completes"
+        );
+        engine_events(engine);
+        inputs.borrow_mut().clear();
+        click_button_at(engine, xid, inside[0] as i16, inside[1] as i16, 4);
+        let mut page_scrolled = false;
+        host.pump_until(
+            || {
+                page_scrolled |= engine_events(engine).iter().any(|event| {
+                    matches!(event, Event::ButtonPress(press) if press.event == page && press.detail == 4)
+                });
+                page_scrolled
+            },
+            "a wheel turn on the page under a scroll-through catcher to scroll the page",
+        );
+        assert!(
+            !gpui_pressed(inputs),
+            "a wheel turn under a scroll-through catcher isn't a click"
+        );
+
         present(&[NativeViewInputStep::ToView(page_bounds)]);
         host.pump_for(Duration::from_millis(20));
         engine_events(engine);
@@ -1008,6 +1070,11 @@ mod linux_host {
                 heard
             },
             "the page to take clicks again once the catcher is gone",
+        );
+        host.pump_for(Duration::from_millis(20));
+        assert!(
+            !gpui_pressed(inputs),
+            "with no catcher over it a page click stays the page's own"
         );
         present(&[]);
         host.pump_for(Duration::from_millis(20));

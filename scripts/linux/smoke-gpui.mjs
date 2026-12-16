@@ -25,7 +25,9 @@ Verifies a packaged Linux GPUI Ardia build end to end under Xvfb, or natively on
      - the page painted: at least 40000 pixels of its rgb(255,0,255) background on the X screen (without --wayland)
        (scripts/linux/screen_color.py reads the root window Ardia runs on)
      - on X11, a right-click on the sidebar opens its context menu over the page and a click on the page closes it
-       again (x11-menu.png, x11-menu-page-click.png; scripts/linux/x11_click.py clicks through XTEST)
+       again (x11-menu.png, x11-menu-page-click.png; scripts/linux/x11_click.py clicks through XTEST), then with
+       New Tab set to the command bar Ctrl+T over the page shows the bar over it and a click on the page closes it
+       (x11-command-bar.png, x11-command-bar-page-click.png; x11_click.py --keys types the chord)
      - with --wayland, the page on screen: grim finds the smoke page's colour pattern filling its viewport
        (wayland-page.png beside smoke-gpui.md), swaymsg clicks its field through the seat's cursor and the
        page counts exactly one click, wtype types into it through a virtual keyboard and the page sees the
@@ -75,7 +77,7 @@ Options:
                          compositing desktop as on GNOME, KDE and XWayland and hosted pages take the frame-hint path;
                          the launch fails if no compositor comes up or the one it started goes away
   --no-features          skip the packaged feature checks (scripts/verify-packaged-features.mjs)
-  --no-menu              skip the X11 sidebar menu check
+  --no-menu              skip the X11 sidebar menu and command bar checks
   --features-known ID    report feature check ID as a known gap on top of its KNOWN_GAPS (repeatable)
   -h, --help             show this help`;
 
@@ -1915,6 +1917,10 @@ export function pagePressAway(page) {
   return { x: page.x + Math.floor((page.width * 3) / 4), y: page.y + Math.floor((page.height * 3) / 4) };
 }
 
+export function keysX11(display, chord) {
+  runX11Helper(X11_CLICK, ["--keys", chord], display);
+}
+
 export const X11_MENU_SHOTS = { page: "x11-menu-page.png", open: "x11-menu.png", pageClick: "x11-menu-page-click.png" };
 
 export async function verifyX11Menu({ display, server, outRoot, exited, results, tools = {} }) {
@@ -1969,6 +1975,59 @@ export async function verifyX11Menu({ display, server, outRoot, exited, results,
     const reached = server.events("click").length - clicksBefore;
     if (reached !== 0) throw new Error(`menu: a click on the page at (${press.x},${press.y}) closed the sidebar's menu, but the page took it too (${reached} more page clicks), so it would press whatever lay under the menu (${X11_MENU_SHOTS.pageClick})`);
     results.push(`PASS  menu: a click on the page at (${press.x},${press.y}) closed it and the page shows through the whole box again, without the page taking that click (${X11_MENU_SHOTS.pageClick})`);
+    return { page, scale: viewport.scale };
+  } finally {
+    rmSync(framePath, { force: true });
+  }
+}
+
+export const X11_COMMAND_BAR_SHOTS = { open: "x11-command-bar.png", pageClick: "x11-command-bar-page-click.png" };
+
+export async function verifyX11CommandBar({ display, server, outRoot, page, scale, results, setSettings, tools = {} }) {
+  const shoot = tools.capture ?? ((path) => captureX11Frame(display, path));
+  const click = tools.click ?? ((point, button) => clickX11(display, point, button));
+  const keys = tools.keys ?? ((chord) => keysX11(display, chord));
+  const stageMs = tools.stageTimeoutMs ?? 15_000;
+  const framePath = join(outRoot, "x11-frame.ppm");
+  const covered = async (name) => {
+    const shot = await shoot(framePath);
+    writeFileSync(join(outRoot, name), encodePng(shot));
+    return coveredPagePixels(shot, page);
+  };
+  try {
+    await setSettings({ newTabOpens: "commandBar" });
+    const inputsBefore = server.events("input").length;
+    await keys("ctrl+t");
+    const barMinimum = Math.round(COMMAND_BAR_MIN_POINTS * scale * scale);
+    let barPixels = 0;
+    const openDeadline = Date.now() + stageMs;
+    while (Date.now() < openDeadline) {
+      barPixels = await covered(X11_COMMAND_BAR_SHOTS.open);
+      if (barPixels >= barMinimum) break;
+      await waitTick(200);
+    }
+    if (barPixels < barMinimum) throw new Error(`command bar: Ctrl+T over the page with New Tab set to the command bar left only ${barPixels} of the page's pixels covered on X11, under the ${barMinimum} the bar draws (${X11_COMMAND_BAR_SHOTS.open})`);
+    results.push(`PASS  command bar: Ctrl+T over the page opened the command bar over it on X11, covering ${barPixels} of the page's pixels (${X11_COMMAND_BAR_SHOTS.open})`);
+    const clicksBefore = server.events("click").length;
+    const press = pagePressAway(page);
+    await click(press, 1);
+    const whole = page.width * page.height * 0.02;
+    let left = barPixels;
+    const closeDeadline = Date.now() + stageMs;
+    while (Date.now() < closeDeadline) {
+      left = await covered(X11_COMMAND_BAR_SHOTS.pageClick);
+      if (left <= whole) break;
+      await waitTick(200);
+    }
+    if (left > whole) throw new Error(`command bar: a click on the page at (${press.x},${press.y}) left the command bar open: ${left} of the page's pixels are still covered (${X11_COMMAND_BAR_SHOTS.pageClick}, #8942)`);
+    const reachedPage = () => server.events("click").length - clicksBefore;
+    const receiptDeadline = Date.now() + stageMs;
+    while (reachedPage() < 1 && Date.now() < receiptDeadline) await waitTick(100);
+    await waitTick(300);
+    const reached = reachedPage();
+    if (reached !== 1) throw new Error(`command bar: a click on the page at (${press.x},${press.y}) closed the command bar but reached the page ${reached} times, not once`);
+    if (server.events("input").length !== inputsBefore) throw new Error(`command bar: Ctrl+T and the click reached the page's field`);
+    results.push(`PASS  command bar: a click on the page at (${press.x},${press.y}) closed it and the page shows whole again, and the page took that click once (${X11_COMMAND_BAR_SHOTS.pageClick})`);
   } finally {
     rmSync(framePath, { force: true });
   }
@@ -2331,7 +2390,16 @@ export async function runSmoke(options) {
       if (exitInfo) throw new Error(`Ardia exited early (code=${exitInfo.code}, signal=${exitInfo.signal}) while the smoke checked its page painted`);
       results.push(paintVerdict(paint, options.allowUnpainted));
       if (options.menu && !paint.painted) results.push("SKIP  menu: the page never reached the screen, so there is no page to open the sidebar's menu over");
-      else if (options.menu) await verifyX11Menu({ display, server, outRoot, exited: () => exitInfo, results, tools: { capture: options.captureX11, click: options.clickX11, stageTimeoutMs: options.stageTimeoutMs, frameTimeoutMs: options.frameTimeoutMs } });
+      else if (options.menu) {
+        const tools = { capture: options.captureX11, click: options.clickX11, keys: options.keysX11, stageTimeoutMs: options.stageTimeoutMs, frameTimeoutMs: options.frameTimeoutMs };
+        const shown = await verifyX11Menu({ display, server, outRoot, exited: () => exitInfo, results, tools });
+        const setSettings = async (values) => {
+          const set = await client.request(reqId, "settings.set", { values });
+          reqId += 1;
+          return set;
+        };
+        await verifyX11CommandBar({ display, server, outRoot, page: shown.page, scale: shown.scale, results, setSettings, tools });
+      }
     }
 
     if (options.features) {
