@@ -890,6 +890,8 @@ fn launch_warms_the_first_frame_faces_and_leaves_bold_and_tabular_digits_for_lat
     assert_eq!(
         weights(&first),
         [
+            gpui::FontWeight::EXTRA_LIGHT,
+            gpui::FontWeight::LIGHT,
             gpui::FontWeight::NORMAL,
             gpui::FontWeight::MEDIUM,
             gpui::FontWeight::SEMIBOLD
