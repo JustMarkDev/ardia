@@ -78,6 +78,31 @@ fn fill_of(quads: &[Quad], row: Bounds<Pixels>, scale: f32) -> Option<Quad> {
 }
 
 #[gpui::test]
+fn a_press_lets_go_of_a_swipe_whose_lift_never_reached_the_window(cx: &mut TestAppContext) {
+    crate::sidebar::motion_clock::step_by_hand();
+    let _clock = SteppedClock;
+    let s = two_profiles(cx);
+    hold_mid_swipe(&s.browser, cx);
+    let window = s.browser.window.as_str().to_owned();
+    let page = s.browser.drawn(cx, "page").center();
+    s.browser.click_at(cx, page);
+    assert!(
+        !crate::sidebar::pager::with_pager(&window, |pager| pager.engaged()),
+        "a press ends a swipe whose lift went to another view"
+    );
+    s.browser.settle_rows(cx);
+    assert!(!crate::sidebar::pager::paging(&window));
+    assert_eq!(
+        crate::sidebar::pager::with_pager(&window, |pager| {
+            pager.position(crate::sidebar::motion_clock::now())
+        }),
+        0.0
+    );
+    s.browser.click(cx, row_selector(&s.home_idle));
+    assert_eq!(s.browser.active(), s.home_idle);
+}
+
+#[gpui::test]
 fn each_page_keeps_its_own_selected_row_lit_through_a_swipe(cx: &mut TestAppContext) {
     let s = two_profiles(cx);
     hold_mid_swipe(&s.browser, cx);

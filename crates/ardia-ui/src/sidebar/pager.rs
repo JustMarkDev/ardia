@@ -75,9 +75,8 @@ impl Pager {
         let Some(index) = index else {
             self.index = 0;
             self.profile = Some(profile.clone());
-            self.swipe.drop_gesture();
             self.pages = None;
-            self.swipe.place(0.0);
+            self.swipe.reset(0.0);
             return 0.0;
         };
         self.index = index;
@@ -86,9 +85,8 @@ impl Pager {
             self.own_switch = None;
             self.profile = Some(profile.clone());
             if !ours {
-                self.swipe.drop_gesture();
                 self.pages = None;
-                self.swipe.place(index as f32);
+                self.swipe.reset(index as f32);
             }
         }
         if self.swipe.idle() && (self.swipe.last_position() - index as f32).abs() > REST {
@@ -123,6 +121,15 @@ impl Pager {
 
     pub fn momentum_ended(&mut self) {
         self.swipe.momentum_ended();
+    }
+
+    pub fn release(&mut self, now: Instant) -> bool {
+        if !self.engaged() {
+            return false;
+        }
+        self.pages = None;
+        self.swipe.abandon(self.index as f32, now);
+        true
     }
 
     pub fn follow(&mut self, profile: &ProfileId, index: usize, now: Instant, animate: bool) {
@@ -510,6 +517,74 @@ mod tests {
         assert_eq!(pager.position(later + Duration::from_millis(100)), held);
         pager.swipe(Phase::Ended, 0.0, 0.0, 200.0, 3, later);
         assert_eq!(pager.position(later + Duration::from_millis(600)), 1.0);
+    }
+
+    #[test]
+    fn a_switch_while_a_finger_rests_slides_to_its_page_and_stops_paging() {
+        let (a, b) = (ProfileId::new("a"), ProfileId::new("b"));
+        let now = crate::sidebar::motion_clock::now();
+        let mut pager = Pager::default();
+        pager.sync(&a, Some(0), now);
+        pager.page_to(&b, 1, now, true);
+        pager.sync(&b, Some(1), now);
+        let rested = now + Duration::from_millis(40);
+        pager.swipe(Phase::Prepare, 0.0, 0.0, 200.0, 3, rested);
+        pager.follow(&a, 0, rested, true);
+        let later = rested + Duration::from_secs(1);
+        assert_eq!(pager.sync(&a, Some(0), later), 0.0);
+        assert!(!pager.moving());
+        assert!(!pager.engaged());
+    }
+
+    #[test]
+    fn a_profile_switched_elsewhere_lets_go_of_a_resting_finger() {
+        let (a, b, c) = (
+            ProfileId::new("a"),
+            ProfileId::new("b"),
+            ProfileId::new("c"),
+        );
+        let now = crate::sidebar::motion_clock::now();
+        let mut pager = Pager::default();
+        pager.sync(&a, Some(0), now);
+        pager.page_to(&b, 1, now, true);
+        pager.sync(&b, Some(1), now);
+        let rested = now + Duration::from_millis(40);
+        pager.swipe(Phase::Prepare, 0.0, 0.0, 200.0, 3, rested);
+        assert_eq!(pager.sync(&c, Some(2), rested), 2.0);
+        assert!(!pager.moving());
+        assert!(!pager.engaged());
+        pager.swipe(Phase::Prepare, 0.0, 0.0, 200.0, 3, rested);
+        assert_eq!(pager.sync(&c, None, rested), 0.0);
+        assert!(!pager.engaged());
+    }
+
+    #[test]
+    fn a_release_settles_a_swipe_whose_lift_never_arrived_back_on_its_page() {
+        let a = ProfileId::new("a");
+        let now = crate::sidebar::motion_clock::now();
+        let mut pager = Pager::default();
+        pager.sync(&a, Some(1), now);
+        assert!(!pager.release(now));
+        pager.swipe(Phase::Started, 0.0, 0.0, 200.0, 3, now);
+        pager.swipe(Phase::Moved, 60.0, 0.0, 200.0, 3, now);
+        let stuck = pager.sync(&a, Some(1), now + Duration::from_secs(5));
+        assert!((stuck - 1.0).abs() > 0.05, "{stuck}");
+        let pressed = now + Duration::from_secs(5);
+        assert!(pager.release(pressed));
+        assert!(!pager.engaged());
+        assert!(pager.animating());
+        assert_eq!(
+            pager.sync(&a, Some(1), pressed + Duration::from_secs(1)),
+            1.0
+        );
+        assert!(!pager.moving());
+        assert_eq!(
+            pager
+                .swipe(Phase::Moved, 60.0, 0.0, 200.0, 3, pressed)
+                .target,
+            None
+        );
+        assert_eq!(pager.position(pressed + Duration::from_secs(2)), 1.0);
     }
 
     #[test]

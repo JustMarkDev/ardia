@@ -2047,6 +2047,7 @@ pub(crate) fn swipe_handler(
 type SwipeHandler = std::rc::Rc<dyn Fn(&gpui::ScrollEvent, &mut Window, &mut App)>;
 
 fn stray_gestures(window_key: String, swipe: SwipeHandler) -> AnyElement {
+    let redraw = crate::window::panes::redraw_here();
     div()
         .absolute()
         .inset_0()
@@ -2054,6 +2055,13 @@ fn stray_gestures(window_key: String, swipe: SwipeHandler) -> AnyElement {
             gpui::canvas(
                 |_, _, _| (),
                 move |bounds, _, window, _| {
+                    let press_key = window_key.clone();
+                    window.on_mouse_event(move |_: &gpui::MouseDownEvent, phase, window, cx| {
+                        let now = crate::sidebar::motion_clock::now();
+                        if phase.capture() && with_pager(&press_key, |pager| pager.release(now)) {
+                            redraw.run(window, cx);
+                        }
+                    });
                     let window_key = window_key.clone();
                     let swipe = swipe.clone();
                     window.on_mouse_event(move |event: &gpui::ScrollEvent, phase, window, cx| {
