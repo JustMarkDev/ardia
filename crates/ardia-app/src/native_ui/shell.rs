@@ -17,18 +17,16 @@ pub fn open_file_path(path: &str) -> Opening {
     if !path.is_absolute() {
         return Box::pin(std::future::ready(false));
     }
-    opening(os::open(path))
+    #[cfg(target_os = "macos")]
+    return os::open(path);
+    #[cfg(not(target_os = "macos"))]
+    Box::pin(std::future::ready(os::open(path)))
 }
 
-#[cfg(target_os = "macos")]
-fn opening(opening: Opening) -> Opening {
-    opening
-}
-
+#[cfg(any(test, not(target_os = "macos")))]
+mod links;
 #[cfg(not(target_os = "macos"))]
-fn opening(opened: bool) -> Opening {
-    Box::pin(std::future::ready(opened))
-}
+pub use links::open_link;
 
 pub fn reveal_path(path: &str) -> bool {
     let path = Path::new(path);

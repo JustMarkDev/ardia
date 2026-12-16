@@ -807,10 +807,7 @@ fn open_external(url: &str, background: bool) {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn open_external(url: &str, background: bool) {
-    let _ = (url, background);
-    log::info!("external links open only on macOS here");
-}
+use crate::native_ui::shell::open_link as open_external;
 
 pub fn arrange_in_front(cx: &mut gpui::App) {
     #[cfg(target_os = "macos")]

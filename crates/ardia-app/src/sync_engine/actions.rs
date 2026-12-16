@@ -571,7 +571,9 @@ pub mod platform {
         }
     }
 
-    pub fn open_url(_url: &str) {}
+    pub fn open_url(url: &str) {
+        crate::native_ui::shell::open_link(url, super::owner_check::background());
+    }
 
     pub fn backing_scale() -> f64 {
         2.0
