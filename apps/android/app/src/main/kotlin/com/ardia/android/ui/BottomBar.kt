@@ -29,9 +29,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Surface
@@ -113,7 +110,7 @@ fun BarSurface(modifier: Modifier = Modifier, plain: Boolean = false, content: @
 fun barFill(): Color = MaterialTheme.colorScheme.surfaceContainer.let { fill -> LocalBarLook.current.tint?.compositeOver(fill) ?: fill }
 
 @Composable
-fun plusMenuFill(): Color = MenuDefaults.containerColor.let { fill -> LocalBarLook.current.menuTint?.compositeOver(fill) ?: fill }
+fun plusMenuFill(): Color = MenuDefaults.groupStandardContainerColor.let { fill -> LocalBarLook.current.menuTint?.compositeOver(fill) ?: fill }
 
 @Composable
 fun LoadWash(progress: Float, loading: Boolean, modifier: Modifier = Modifier) {
@@ -197,19 +194,19 @@ fun PageBar(
                     Text(tabCountLabel(model.tabCount), style = MaterialType.labelSmall, color = scheme.onSurfaceVariant)
                 }
             }
-            DropdownMenu(expanded = tabsMenu, onDismissRequest = { tabsMenu = false }, shape = Corners.field) {
+            ExpressiveMenu(expanded = tabsMenu, onDismissRequest = { tabsMenu = false }) {
                 recentTabs.forEach { (id, title) ->
-                    DropdownMenuItem(text = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) }, onClick = {
+                    menuItem(text = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) }, onClick = {
                         tabsMenu = false
                         onPickTab(id)
                     })
                 }
-                if (recentTabs.isNotEmpty()) HorizontalDivider()
-                DropdownMenuItem(text = { Text(if (model.isPrivate) "New Incognito Tab" else "New Tab") }, leadingIcon = { Symbol(ArdiaSymbols.plus) }, onClick = {
+                if (recentTabs.isNotEmpty()) nextGroup()
+                menuItem(text = { Text(if (model.isPrivate) "New Incognito Tab" else "New Tab") }, leadingIcon = { Symbol(ArdiaSymbols.plus) }, onClick = {
                     tabsMenu = false
                     onNewTab()
                 })
-                DropdownMenuItem(text = { Text("Close Tab") }, leadingIcon = { Symbol(ArdiaSymbols.xmark) }, onClick = {
+                menuItem(text = { Text("Close Tab") }, leadingIcon = { Symbol(ArdiaSymbols.xmark) }, onClick = {
                     tabsMenu = false
                     onCloseTab()
                 })
@@ -421,8 +418,8 @@ fun DeckBar(
             ) {
                 IncognitoMark(Bar.icon, if (incognito) scheme.primary else scheme.onSurfaceVariant, closed = incognito)
             }
-            DropdownMenu(expanded = incognitoMenu, onDismissRequest = { incognitoMenu = false }, shape = Corners.field) {
-                DropdownMenuItem(text = { Text("Close Incognito Tabs", color = scheme.error) }, leadingIcon = { Symbol(ArdiaSymbols.xmark, tint = scheme.error) }, onClick = {
+            ExpressiveMenu(expanded = incognitoMenu, onDismissRequest = { incognitoMenu = false }) {
+                menuItem(text = { Text("Close Incognito Tabs", color = scheme.error) }, leadingIcon = { Symbol(ArdiaSymbols.xmark, tint = scheme.error) }, onClick = {
                     incognitoMenu = false
                     onCloseIncognito()
                 })
@@ -470,19 +467,18 @@ fun DeckBar(
             ) {
                 Symbol(ArdiaSymbols.plus, tint = scheme.onSurfaceVariant)
             }
-            DropdownMenu(
+            ExpressiveMenu(
                 expanded = plusMenu,
                 onDismissRequest = { plusMenu = false },
-                shape = Corners.field,
                 containerColor = plusMenuFill(),
             ) {
                 if (incognito) {
-                    DropdownMenuItem(text = { Text("New Tab") }, leadingIcon = { Symbol(ArdiaSymbols.plus) }, onClick = { plusMenu = false; onNewTab() })
+                    menuItem(text = { Text("New Tab") }, leadingIcon = { Symbol(ArdiaSymbols.plus) }, onClick = { plusMenu = false; onNewTab() })
                 } else {
-                    DropdownMenuItem(text = { Text("New Incognito Tab") }, leadingIcon = { Symbol(ArdiaSymbols.eyes) }, onClick = { plusMenu = false; onNewIncognitoTab() })
+                    menuItem(text = { Text("New Incognito Tab") }, leadingIcon = { Symbol(ArdiaSymbols.eyes) }, onClick = { plusMenu = false; onNewIncognitoTab() })
                 }
-                if (canReopen && !incognito) DropdownMenuItem(text = { Text("Reopen Closed Tab") }, leadingIcon = { Symbol(ArdiaSymbols.arrowUturnBackward) }, onClick = { plusMenu = false; onReopen() })
-                DropdownMenuItem(text = { Text(if (incognito) "Close All Incognito Tabs" else "Close All Tabs", color = scheme.error) }, leadingIcon = { Symbol(ArdiaSymbols.xmark, tint = scheme.error) }, onClick = { plusMenu = false; onCloseAll() })
+                if (canReopen && !incognito) menuItem(text = { Text("Reopen Closed Tab") }, leadingIcon = { Symbol(ArdiaSymbols.arrowUturnBackward) }, onClick = { plusMenu = false; onReopen() })
+                menuItem(text = { Text(if (incognito) "Close All Incognito Tabs" else "Close All Tabs", color = scheme.error) }, leadingIcon = { Symbol(ArdiaSymbols.xmark, tint = scheme.error) }, onClick = { plusMenu = false; onCloseAll() })
             }
         }
     }

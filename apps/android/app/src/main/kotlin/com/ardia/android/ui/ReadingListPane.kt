@@ -12,8 +12,6 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -221,15 +219,15 @@ private fun ReadingRow(
                 )
             },
         )
-        DropdownMenu(expanded = menuOpen, onDismissRequest = { onMenu(false) }, shape = Corners.field) {
-            DropdownMenuItem(text = { Text("Open in New Tab") }, leadingIcon = { Symbol(ArdiaSymbols.plus) }, onClick = { onMenu(false); onOpenBehind() })
-            DropdownMenuItem(
+        ExpressiveMenu(expanded = menuOpen, onDismissRequest = { onMenu(false) }) {
+            menuItem(text = { Text("Open in New Tab") }, leadingIcon = { Symbol(ArdiaSymbols.plus) }, onClick = { onMenu(false); onOpenBehind() })
+            menuItem(
                 text = { Text(if (unread) "Mark as Read" else "Mark as Unread") },
                 leadingIcon = { Symbol(if (unread) ArdiaSymbols.checkmark else ArdiaSymbols.arrowUturnBackward) },
                 onClick = { onMenu(false); onToggleRead() },
             )
-            DropdownMenuItem(text = { Text("Copy Link") }, leadingIcon = { Symbol(ArdiaSymbols.docOnDoc) }, onClick = { onMenu(false); onCopy() })
-            DropdownMenuItem(
+            menuItem(text = { Text("Copy Link") }, leadingIcon = { Symbol(ArdiaSymbols.docOnDoc) }, onClick = { onMenu(false); onCopy() })
+            menuItem(
                 text = { Text("Remove", color = scheme.error) },
                 leadingIcon = { Symbol(ArdiaSymbols.trash, tint = scheme.error) },
                 onClick = { onMenu(false); onRemove() },

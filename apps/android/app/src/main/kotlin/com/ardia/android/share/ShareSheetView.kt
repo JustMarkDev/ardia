@@ -31,8 +31,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -59,6 +57,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.ardia.android.R
+import com.ardia.android.ui.ExpressiveMenu
 import com.ardia.android.system.SystemDevice
 import com.ardia.design.ArdiaLogoMark
 import com.ardia.design.ArdiaSymbols
@@ -276,11 +275,11 @@ private fun SharePicker(title: String, icon: ImageVector, tag: String, choices: 
     var expanded by remember { mutableStateOf(false) }
     Box {
         ShareRow(title = title, icon = icon, modifier = Modifier.testTag(tag)) { expanded = true }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        ExpressiveMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             choices.forEach { (id, name) ->
-                DropdownMenuItem(
+                menuItem(
                     text = { Text(name) },
-                    trailingIcon = if (id == selected) ({ Icon(ArdiaSymbols.checkmark, contentDescription = null, modifier = Modifier.size(15.dp)) }) else null,
+                    selected = selected?.let { id == it },
                     onClick = {
                         expanded = false
                         choose(id)

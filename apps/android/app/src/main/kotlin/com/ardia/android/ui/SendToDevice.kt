@@ -1,8 +1,6 @@
 package com.ardia.android.ui
 
 import androidx.compose.foundation.layout.Box
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -80,9 +78,9 @@ fun MenuGroupScope.sendToDeviceRows(browser: Browser, tab: Tab, url: String, tit
         var expanded by remember { mutableStateOf(false) }
         Box {
             MenuRow(ArdiaSymbols.paperplaneFill, "Send to Device") { expanded = true }
-            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            ExpressiveMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                 targets.devices.forEach { device ->
-                    DropdownMenuItem(
+                    menuItem(
                         text = { Text(device.name) },
                         leadingIcon = { Symbol(if (device.kind == DeviceKind.MAC) ArdiaSymbols.laptopcomputer else ArdiaSymbols.iphone) },
                         onClick = {
