@@ -85,6 +85,10 @@ pub fn open_browser_window(
         "window {} is not a browser window",
         target.window_id
     );
+    let mut browser = Arc::clone(browser);
+    if window::saved_frame::APP_SAVES_FRAMES {
+        window::saved_frame::place_like_last(&host, &state, &mut browser);
+    }
     let inset = state.page_frame_inset_in(target.window_id.as_str(), browser.is_full_screen());
     let lights = primitives::theme_bridge::traffic_light_origin(
         ardia_theme::layout::lights::center(inset, state.settings.compact_toolbar),
@@ -108,7 +112,7 @@ pub fn open_browser_window(
         state.settings.window_buttons,
     ));
     if window::saved_frame::APP_SAVES_FRAMES {
-        window::saved_frame::restore(&mut options, browser, cx);
+        window::saved_frame::restore(&mut options, &browser, cx);
     }
     let id = target.window_id.clone();
     let view_host = Arc::clone(&host);

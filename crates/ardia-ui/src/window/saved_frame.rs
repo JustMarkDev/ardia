@@ -3,8 +3,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ardia_state::model::Frame;
-use ardia_state::windows::BrowserWindow;
-use ardia_state::{Action, WindowId};
+use ardia_state::windows::{BrowserWindow, WindowKind};
+use ardia_state::{Action, BrowserState, WindowId};
 use gpui::{App, Context, Task, Window, WindowBounds, WindowOptions};
 
 use crate::host::UiHost;
@@ -17,6 +17,28 @@ type Unsaved = (Arc<dyn UiHost>, (Frame, bool));
 
 crate::window::forget::window_state! {
     static UNSAVED: HashMap<WindowId, Unsaved>;
+}
+
+pub fn place_like_last(
+    host: &Arc<dyn UiHost>,
+    state: &BrowserState,
+    window: &mut Arc<BrowserWindow>,
+) {
+    let only_main = window.kind == WindowKind::Main
+        && state
+            .windows
+            .values()
+            .all(|other| other.id == window.id || other.kind != WindowKind::Main);
+    if !only_main || window.frame.is_some() {
+        return;
+    }
+    let Some(last) = state.last_window_placement() else {
+        return;
+    };
+    let window = Arc::make_mut(window);
+    window.frame = Some(last.frame);
+    window.maximized = last.maximized;
+    note(host, &window.id, (last.frame, last.maximized));
 }
 
 pub fn restore(options: &mut WindowOptions, saved: &BrowserWindow, cx: &App) {
@@ -112,7 +134,6 @@ pub fn flush_all() {
 mod tests {
     use super::*;
     use ardia_state::ProfileId;
-    use ardia_state::windows::WindowKind;
     use gpui::{Bounds, TestAppContext, point, px, size};
 
     fn bounds() -> Bounds<gpui::Pixels> {
@@ -171,5 +192,38 @@ mod tests {
         let saved = state.window(browser.window.as_str()).expect("open");
         assert_eq!((saved.frame, saved.maximized), (Some(frame), true));
         assert!(!flush(&browser.window));
+    }
+
+    #[gpui::test]
+    fn a_fresh_window_opens_like_the_last_one_that_closed(cx: &mut TestAppContext) {
+        let browser = crate::tests::support::Browser::open(cx);
+        let host: Arc<dyn UiHost> = browser.host.clone();
+        let frame = Frame::new(40.0, 60.0, 1100.0, 700.0);
+        note(&host, &browser.window, (frame, true));
+        assert!(flush(&browser.window));
+        host.dispatch(Action::CloseWindow {
+            window: browser.window,
+        });
+        let open = || {
+            host.dispatch(Action::OpenWindow {
+                kind: WindowKind::Main,
+                profile: None,
+                url: None,
+                frame: None,
+            });
+            let state = host.store().snapshot();
+            let id = state.window_order.last().expect("open").clone();
+            let mut window = Arc::clone(state.window(id.as_str()).expect("open"));
+            place_like_last(&host, &state, &mut window);
+            window
+        };
+        let fresh = open();
+        assert_eq!((fresh.frame, fresh.maximized), (Some(frame), true));
+        assert!(flush(&fresh.id));
+        let state = host.store().snapshot();
+        let saved = state.window(fresh.id.as_str()).expect("open");
+        assert_eq!((saved.frame, saved.maximized), (Some(frame), true));
+        let second = open();
+        assert_eq!((second.frame, second.maximized), (None, false));
     }
 }
