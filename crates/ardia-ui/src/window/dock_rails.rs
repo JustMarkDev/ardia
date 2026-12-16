@@ -187,7 +187,7 @@ fn header(plan: &RailPlan, host: &Arc<dyn UiHost>, window: &WindowId, p: &Palett
         .items_center()
         .gap(px(space::XXS))
         .px(px(space::S))
-        .border_b(px(1.0))
+        .border_b(px(crate::primitives::tokens::THICK_HAIRLINE))
         .border_color(p.divider)
         .children(plan.panels.iter().enumerate().map(|(index, panel)| {
             let selected = index == plan.active;
@@ -207,7 +207,7 @@ fn header(plan: &RailPlan, host: &Arc<dyn UiHost>, window: &WindowId, p: &Palett
             .py(px(3.0))
             .rounded(px(ardia_theme::tokens::concentric(
                 ardia_theme::tokens::radius::control(),
-                2.0,
+                space::XXS,
             )))
             .text_size(px(crate::primitives::tokens::type_size::small()))
             .font_weight(if selected {

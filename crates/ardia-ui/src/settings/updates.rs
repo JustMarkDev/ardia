@@ -401,6 +401,7 @@ pub fn channel_picker(view: &SettingsWindowView) -> AnyElement {
         .debug_selector(|| "choice:updateChannel".into())
         .child(
             Segmented::new("choice:updateChannel", choice.selected, &view.look.p)
+                .label("Update channel")
                 .option("Stable", None)
                 .option("Nightly", None)
                 .disabled(choice.disabled)

@@ -35,7 +35,7 @@ use crate::primitives::glass_states::{
 };
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::theme_bridge::hsla;
-use crate::primitives::tokens::space;
+use crate::primitives::tokens::{space, type_size};
 use crate::sidebar::pinned_grid::click;
 use crate::sidebar::row_look;
 use crate::sidebar::strip_layout::*;
@@ -134,10 +134,10 @@ fn group_tint(c: &Chrome, id: &GroupId) -> (Option<Hsla>, bool) {
 }
 
 fn folder_chip_width(c: &Chrome, id: &GroupId) -> f32 {
-    let label = measured(&group_name(c.state, id), 12.0)
+    let label = measured(&group_name(c.state, id), type_size::small())
         .unwrap_or(0.0)
         .min(FOLDER_TITLE_MAX);
-    FOLDER_PAD_LEFT + GROUP_ICON + FOLDER_TITLE_GAP + label + 4.0 + 9.0 + FOLDER_PAD_RIGHT
+    FOLDER_PAD_LEFT + GROUP_ICON + FOLDER_TITLE_GAP + label + space::XS + 9.0 + FOLDER_PAD_RIGHT
 }
 
 fn strip_group_icon(c: &Chrome, id: &GroupId, open: bool, tint: Option<Hsla>) -> AnyElement {
@@ -1832,7 +1832,7 @@ fn folder_member(c: &Chrome, id: &GroupId, tabs: &[TabId], tab_width: f32) -> An
                 .ml(px(FOLDER_TITLE_GAP))
                 .max_w(px(FOLDER_TITLE_MAX))
                 .truncate()
-                .text_size(px(crate::primitives::tokens::type_size::small()))
+                .text_size(px(type_size::small()))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(ink)
                 .child(SharedString::from(label)),
@@ -2066,8 +2066,14 @@ fn strip_group(c: &Chrome, g: GroupView, ctx: &StripCtx, measures: &Measures) ->
     );
     let divider = p.group_border;
     let fill_group = SharedString::from(format!("strip-group-chip:{id}"));
-    let name = group_name(c.state, id);
-    let natural = measured(&name, 12.0);
+    let name = SharedString::from(group_name(c.state, id));
+    let header = TabControl::action(
+        SharedString::from(format!("strip-group:{id}")),
+        name.clone(),
+        ITEM_HEIGHT,
+        0.,
+    );
+    let natural = measured(&name, type_size::small());
     let name_width = natural.map_or(0.0, |n| n.min(GROUP_TITLE_MAX) + GROUP_NAME_INSET * 2.0);
     let toggle_emit = c.emit.clone();
     let toggle_id = id.clone();
@@ -2261,8 +2267,8 @@ fn strip_group(c: &Chrome, g: GroupView, ctx: &StripCtx, measures: &Measures) ->
         })
         .children(shown_members)
         .child(
-            div()
-                .id(SharedString::from(format!("strip-group:{id}")))
+            header
+                .aria_expanded(expanded)
                 .debug_selector({
                     let id = id.clone();
                     move || format!("strip-group:{id}")
@@ -2273,11 +2279,8 @@ fn strip_group(c: &Chrome, g: GroupView, ctx: &StripCtx, measures: &Measures) ->
                 .left_0()
                 .top(px(ITEM_TOP))
                 .w(px(chip))
-                .h(px(ITEM_HEIGHT))
                 .pl(px(GROUP_CHIP_PAD_LEFT))
                 .pr(px(GROUP_CHIP_PAD_RIGHT))
-                .flex()
-                .items_center()
                 .tooltip(tooltip(
                     if expanded {
                         "Collapse Group"
@@ -2316,11 +2319,11 @@ fn strip_group(c: &Chrome, g: GroupView, ctx: &StripCtx, measures: &Measures) ->
                         .ml(px(GROUP_TITLE_GAP - GROUP_NAME_INSET))
                         .w(px(name_width))
                         .px(px(GROUP_NAME_INSET))
-                        .text_size(px(crate::primitives::tokens::type_size::small()))
+                        .text_size(px(type_size::small()))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(if shown.is_some() { p.text } else { p.text_tab })
                         .truncate()
-                        .child(SharedString::from(name)),
+                        .child(name),
                 )
                 .when_some(
                     crate::sidebar::strip_drag::into_group_preview(
@@ -2412,7 +2415,7 @@ pub fn dock_face_glass(active: bool, outline: bool) -> GlassStates {
 }
 
 pub fn dock_letter_size() -> f32 {
-    crate::primitives::tokens::type_size::small()
+    type_size::small()
 }
 
 fn dock_face_glyph(c: &Chrome, tab: &Tab, active: bool) -> AnyElement {
@@ -3211,7 +3214,7 @@ pub(crate) fn slot_outer_span(entry: &Entry, slot: &Slot) -> (f32, f32) {
 fn strip_group_width(state: &ardia_state::BrowserState, id: &GroupId) -> f32 {
     group_chip_width(
         group_chip_frame(),
-        measured(&group_name(state, id), 12.0),
+        measured(&group_name(state, id), type_size::small()),
         GROUP_TITLE_MAX,
     )
 }
@@ -3258,10 +3261,10 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
     let mut probes: Vec<(String, f32)> = Vec::new();
     for e in entries {
         if let Entry::Group { id, members, .. } = e {
-            probes.push((group_name(c.state, id), 12.0));
+            probes.push((group_name(c.state, id), type_size::small()));
             for m in members {
                 if let Member::Folder { id, .. } = m {
-                    probes.push((group_name(c.state, id), 12.0));
+                    probes.push((group_name(c.state, id), type_size::small()));
                 }
             }
         }

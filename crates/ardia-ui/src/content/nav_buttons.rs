@@ -2,7 +2,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::primitives::a11y::Accessible;
 use crate::scale::px;
 use ardia_state::actions::{Action, NewTab};
 use ardia_state::tabs::Tab;
@@ -19,7 +18,7 @@ use crate::host::UiHost;
 use crate::look::Palette;
 use crate::msg::{Emit, Msg};
 use crate::pages::links::{OpenMode, open_mode_for, open_url};
-use crate::primitives::controls::tooltip;
+use crate::primitives::controls::{IconButton, tooltip};
 use crate::primitives::icons::Icon;
 use crate::window::layout::Rect;
 use crate::window::page_overlays::{HistoryDirection, PaneOverlayMsg, history_items};
@@ -255,20 +254,16 @@ fn frame(
     enabled: bool,
     label: SharedString,
 ) -> gpui::Stateful<gpui::Div> {
-    let (hover, pressed) = (ink.hover, ink.pressed);
-    div()
-        .id(id)
-        .a11y_button(label)
+    let fills = if enabled {
+        (ink.hover, ink.pressed)
+    } else {
+        (gpui::transparent_black(), gpui::transparent_black())
+    };
+    IconButton::toolbar_surface_on(div(), id, label, place.button, place.radius, false, fills)
         .aria_disabled(!enabled)
         .absolute()
         .left(px(place.left))
         .top(px(place.top))
-        .size(px(place.button))
-        .rounded(px(place.radius))
-        .when(enabled, |this| {
-            this.hover(move |style| style.bg(hover))
-                .active(move |style| style.bg(pressed))
-        })
 }
 
 fn inert_press(this: gpui::Stateful<gpui::Div>, target: &'static str) -> gpui::Stateful<gpui::Div> {

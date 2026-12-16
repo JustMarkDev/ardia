@@ -5,11 +5,10 @@ use std::time::Instant;
 use ardia_state::tabs::Tab;
 use ardia_state::{ProfileId, TabId};
 use ardia_theme::motion::CubicBezier;
-use ardia_theme::tokens::{radius, space};
+use ardia_theme::tokens::{IconButtonSize, TypeSize, icon_button, radius, space};
 use gpui::{
-    AnyElement, App, FontWeight, InteractiveElement, IntoElement, MouseButton, ObjectFit,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage, Window, div, img,
-    prelude::*,
+    AnyElement, App, FontWeight, InteractiveElement, IntoElement, ObjectFit, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, StyledImage, Window, div, img, prelude::*,
 };
 
 use crate::HostCommand;
@@ -26,7 +25,7 @@ use crate::media::volume::{
 };
 use crate::msg::Msg;
 use crate::primitives::a11y::Accessible;
-use crate::primitives::controls::{MediaButton, tooltip};
+use crate::primitives::controls::{MediaButton, PushButton, tooltip};
 use crate::primitives::favicon::render_favicon;
 use crate::primitives::{hover_fill::pressed_scale, tokens::press_scale};
 use crate::scale::px;
@@ -41,7 +40,7 @@ const ROW_INSET: f32 = space::S;
 const TRAILING_INSET: f32 = space::XS;
 const ART: f32 = 28.0;
 const LIVE_DOT: f32 = 6.0;
-const BUTTON: f32 = 24.0;
+const BUTTON: f32 = icon_button::M.box_size;
 
 pub fn close_corner_inset() -> f32 {
     (radius::card() - radius::badge()).max(TRAILING_INSET)
@@ -53,7 +52,7 @@ const SEEK_ROW: f32 = 18.0;
 const CONTROLS_ROW: f32 = 32.0;
 const CONTROLS_GAP: f32 = space::S;
 const CONTROLS_LIFT: f32 = space::S;
-const TRANSPORT_BUTTONS_WIDTH: f32 = 4.0 * BUTTON + 26.0;
+const TRANSPORT_BUTTONS_WIDTH: f32 = 4.0 * BUTTON + icon_button::L.box_size;
 const TRAILING_FADE_END: f32 = 0.45;
 const PIN_HANDOFF: f32 = 0.5;
 const EXPANDED_BOTTOM: f32 = space::XS;
@@ -707,6 +706,19 @@ fn art_tile(c: &Chrome, tab: &Tab, session: &Session, side: f32, corner: f32) ->
 
 type Player = (TabId, Arc<Tab>, Session);
 
+fn player_button(
+    id: gpui::ElementId,
+    label: String,
+    enabled: bool,
+    run: impl Fn(&mut Window, &mut App) + 'static,
+) -> gpui::Stateful<gpui::Div> {
+    if enabled {
+        PushButton::surface(id, label, move |_, window, cx| run(window, cx))
+    } else {
+        PushButton::target(id, label).aria_disabled(true)
+    }
+}
+
 fn chip(
     c: &Chrome,
     key: &str,
@@ -721,11 +733,8 @@ fn chip(
     let selector = format!("sidebar-player-chip-{index}");
     let run = switch_to(c, motion_key, profile, tab_id);
     let id = gpui::ElementId::from(SharedString::from(format!("{key}:chip:{index}")));
-    let element = div()
-        .id(id.clone())
+    let element = player_button(id.clone(), format!("Switch to {title}"), enabled, run)
         .debug_selector(move || selector)
-        .a11y_button(format!("Switch to {title}"))
-        .aria_disabled(!enabled)
         .relative()
         .flex_none()
         .size(px(CHIP))
@@ -748,14 +757,7 @@ fn chip(
                 })
                 .child(art_tile(c, tab, session, ART, ART / 2.0)),
         )
-        .when(enabled, |this| {
-            this.cursor_pointer()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(move |_, window, cx| {
-                    cx.stop_propagation();
-                    run(window, cx);
-                })
-        });
+        .when(enabled, |this| this.cursor_pointer());
     keyboard_switch(c, id, element, enabled, CHIP / 2.0, None)
 }
 
@@ -772,11 +774,9 @@ fn overflow_chip(
     let group = SharedString::from(format!("{key}:chip-more-press"));
     let run = switch_to(c, motion_key, profile, tab_id);
     let id = gpui::ElementId::from(SharedString::from(format!("{key}:chip-more")));
-    let element = div()
-        .id(id.clone())
+    let label = format!("{count} more playing, switch to {title}");
+    let element = player_button(id.clone(), label, enabled, run)
         .debug_selector(|| "sidebar-player-chip-more".into())
-        .a11y_button(format!("{count} more playing, switch to {title}"))
-        .aria_disabled(!enabled)
         .relative()
         .flex_none()
         .size(px(CHIP))
@@ -799,19 +799,11 @@ fn overflow_chip(
                 })
                 .child(tabular_label(
                     format!("+{count}"),
-                    11.0,
-                    14.0,
+                    TypeSize::Caption,
                     c.p.text_secondary,
                 )),
         )
-        .when(enabled, |this| {
-            this.cursor_pointer()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(move |_, window, cx| {
-                    cx.stop_propagation();
-                    run(window, cx);
-                })
-        });
+        .when(enabled, |this| this.cursor_pointer());
     keyboard_switch(c, id, element, enabled, CHIP / 2.0, None)
 }
 
@@ -849,11 +841,8 @@ fn stack_row(
     let selector = format!("sidebar-player-stack-{index}");
     let run = switch_to(c, motion_key, profile, tab_id);
     let id = gpui::ElementId::from(SharedString::from(format!("{key}:stack:{index}")));
-    let element = div()
-        .id(id.clone())
+    let element = player_button(id.clone(), format!("Switch to {title}"), enabled, run)
         .debug_selector(move || selector)
-        .a11y_button(format!("Switch to {title}"))
-        .aria_disabled(!enabled)
         .relative()
         .size_full()
         .group(group.clone())
@@ -913,14 +902,7 @@ fn stack_row(
                 )
                 .child(state_glyph(c, tab, session)),
         )
-        .when(enabled, |this| {
-            this.cursor_pointer()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(move |_, window, cx| {
-                    cx.stop_propagation();
-                    run(window, cx);
-                })
-        });
+        .when(enabled, |this| this.cursor_pointer());
     keyboard_switch(
         c,
         id,
@@ -936,8 +918,7 @@ fn icon_button(
     c: &Chrome,
     id: String,
     name: &'static str,
-    side: f32,
-    glyph: f32,
+    size: IconButtonSize,
     tip: &'static str,
     enabled: bool,
     holds: Option<(String, usize)>,
@@ -947,8 +928,8 @@ fn icon_button(
     let element = MediaButton {
         id,
         name,
-        side,
-        glyph,
+        side: size.box_size,
+        glyph: size.glyph,
         tip,
         enabled,
         glyph_selector: None,
@@ -972,13 +953,15 @@ fn play_button(
     enabled: bool,
     holds: Option<(String, usize)>,
 ) -> AnyElement {
-    let (side, glyph) = if large { (26.0, 12.0) } else { (BUTTON, 11.0) };
     icon_button(
         c,
         format!("{key}:play:{large}"),
         if playing { "pause.fill" } else { "play.fill" },
-        side,
-        glyph,
+        if large {
+            icon_button::L
+        } else {
+            icon_button::M
+        },
         if playing { "Pause" } else { "Play" },
         enabled,
         holds,
@@ -1004,8 +987,7 @@ fn mute_button(
         } else {
             "speaker.wave.2.fill"
         },
-        BUTTON,
-        11.0,
+        icon_button::M,
         mute_title(c, tab),
         enabled,
         None,
@@ -1073,8 +1055,7 @@ fn controls(
                                 c,
                                 format!("{key}:back"),
                                 icons.back,
-                                BUTTON,
-                                11.0,
+                                icon_button::M,
                                 icons.back_tip,
                                 live,
                                 hold(BACK_HOLD),
@@ -1093,8 +1074,7 @@ fn controls(
                                 c,
                                 format!("{key}:ahead"),
                                 icons.ahead,
-                                BUTTON,
-                                11.0,
+                                icon_button::M,
                                 icons.ahead_tip,
                                 live,
                                 hold(AHEAD_HOLD),
@@ -1109,8 +1089,7 @@ fn controls(
                             c,
                             format!("{key}:pip"),
                             pip_icon,
-                            BUTTON,
-                            11.0,
+                            icon_button::M,
                             pip_tip,
                             enabled && r.unpinned > 0.0,
                             hold(PIP_HOLD),
@@ -1147,7 +1126,7 @@ fn volume_pill(
         tokens: media_tokens(c),
         look: PillLook {
             side: BUTTON,
-            glyph: 11.0,
+            glyph: icon_button::M.glyph,
             icon: c.p.icon,
             rest_alpha: 1.0,
             surface: c.p.toolbar_hover,
@@ -1192,7 +1171,7 @@ fn row(
     let art = artwork(c, tab, session);
     let has_artist = !artist.is_empty();
     let id = gpui::ElementId::from(SharedString::from(format!("{key}:row")));
-    let opener = crate::primitives::controls::PushButton::surface(
+    let opener = PushButton::surface(
         id.clone(),
         "Back to Tab",
         c.emit.click(Msg::SwitchToTab(tab.id.clone())),
@@ -1333,11 +1312,9 @@ fn time_left(c: &Chrome, key: &str, tab: &TabId, session: &Session, enabled: boo
     let tokens = media_tokens(c);
     let left = format_time(session.now.duration.unwrap_or(0.0) - session.now.position_at(now_ms()));
     let id = gpui::ElementId::from(SharedString::from(format!("{key}:left")));
-    let element = div()
-        .id(id.clone())
+    let run = act(c, tab, MediaAction::Toggle);
+    let element = player_button(id.clone(), format!("{left} left"), enabled, run)
         .debug_selector(|| "sidebar-player-left".into())
-        .a11y_button(format!("{left} left"))
-        .aria_disabled(!enabled)
         .aria_description("Pause")
         .h(px(BUTTON))
         .min_w(px(BUTTON))
@@ -1347,18 +1324,9 @@ fn time_left(c: &Chrome, key: &str, tab: &TabId, session: &Session, enabled: boo
         .justify_end()
         .child(tabular_label(
             format!("-{left}"),
-            11.0,
-            14.0,
+            TypeSize::Caption,
             tokens.secondary,
-        ))
-        .when(enabled, |this| {
-            let run = act(c, tab, MediaAction::Toggle);
-            this.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(move |_, window, cx| {
-                    cx.stop_propagation();
-                    run(window, cx);
-                })
-        });
+        ));
     keyboard_switch(c, id, element, enabled, radius::badge(), None)
 }
 
@@ -1593,8 +1561,7 @@ fn card(
             .px(px(space::XS))
             .child(tabular_label(
                 format!("-{}", format_time(session.now.duration.unwrap_or(0.0))),
-                11.0,
-                14.0,
+                TypeSize::Caption,
                 gpui::transparent_black(),
             ))
             .into_any_element()
@@ -1669,8 +1636,7 @@ fn card(
                                             c,
                                             format!("{key}:close"),
                                             "xmark",
-                                            BUTTON,
-                                            11.0,
+                                            icon_button::M,
                                             "Close Player",
                                             settled,
                                             Some((motion_key.clone(), CLOSE_HOLD)),

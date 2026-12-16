@@ -1235,11 +1235,12 @@ impl RenderOnce for BarView {
                 .flex()
                 .items_center()
                 .child(
-                    div()
-                        .w(px(1.))
-                        .h(px(fit::DIVIDER_HEIGHT))
-                        .mx(px(space::S))
-                        .bg(ink.divider),
+                    div().mx(px(space::S)).child(
+                        crate::primitives::shapes::Divider::vertical(&p)
+                            .thick()
+                            .length(fit::DIVIDER_HEIGHT)
+                            .color(ink.divider),
+                    ),
                 )
                 .child(
                     div()

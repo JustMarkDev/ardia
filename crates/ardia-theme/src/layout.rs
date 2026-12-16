@@ -268,7 +268,8 @@ pub mod sidebar {
     pub const PINNED_TOP: f32 = 54.0;
     pub const PINNED_TILE_HEIGHT: f32 = 41.0;
     pub const PINNED_TILE_GAP: f32 = 6.0;
-    pub const PINNED_TILE_RADIUS: f32 = crate::tokens::radius::PINNED;
+    pub const ROW_RADIUS: f32 = 10.0;
+    pub const PINNED_TILE_RADIUS: f32 = ROW_RADIUS;
     pub const PINNED_RESTING_HAIRLINE: f32 = 0.5;
     pub const ROW_HEIGHT: f32 = 34.0;
     pub const ROW_GAP: f32 = 3.0;
@@ -381,7 +382,7 @@ pub mod sidebar {
     }
 
     pub fn row_radius(height: f32) -> f32 {
-        (height / 3.0).min(10.0)
+        (height / 3.0).min(ROW_RADIUS)
     }
 
     pub fn header_of(address_bar_in_sidebar: bool, lights_y: f32) -> f32 {

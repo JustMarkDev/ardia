@@ -488,6 +488,50 @@ fn a_swipe_over_a_strip_that_can_still_scroll_scrolls_it_first(cx: &mut TestAppC
     );
 }
 
+#[gpui::test]
+fn a_showing_selected_row_pill_slides_with_its_page_mid_swipe(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let home = browser.profile();
+    browser.create_profile(cx, "Work", Some(ardia_theme::ProfileColor::Green));
+    browser.switch_profile(cx, &home);
+    let tabs: Vec<TabId> = (0..40)
+        .map(|i| browser.new_tab(cx, &format!("https://long{i}.test/page")))
+        .collect();
+    browser.activate_tab(cx, &tabs[39]);
+    browser.redraw(cx);
+    browser.settle_rows(cx);
+    let list = browser.drawn(cx, "sidebar-list");
+    let mut visual = browser.visual(cx);
+    for _ in 0..4 {
+        visual.simulate_event(gpui::ScrollEvent {
+            position: list.center(),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(1500.))),
+            ..Default::default()
+        });
+        visual.run_until_parked();
+    }
+    std::thread::sleep(std::time::Duration::from_millis(
+        crate::sidebar::selected_pill::SETTLE_MS + 50,
+    ));
+    browser.redraw(cx);
+    assert!(
+        browser.bounds(cx, "selected-row-pill").is_some(),
+        "the pill shows before the swipe"
+    );
+    let row = |cx: &mut TestAppContext| browser.drawn(cx, row_selector(&tabs[0]));
+    let pill = |cx: &mut TestAppContext| browser.drawn(cx, "selected-row-pill");
+    let before = pill(cx).origin.x - row(cx).origin.x;
+    hold_mid_swipe(&browser, cx);
+    browser.redraw(cx);
+    let slid = row(cx).origin.x - list.origin.x;
+    assert!(slid.abs() > gpui::px(20.), "the page slid {slid:?}");
+    let during = pill(cx).origin.x - row(cx).origin.x;
+    assert!(
+        (during - before).abs() <= gpui::px(1.),
+        "the pill rides with its page: {before:?} from its row before, {during:?} mid-swipe"
+    );
+}
+
 fn space_switches() -> usize {
     crate::primitives::haptics::space_switch_ticks()
 }

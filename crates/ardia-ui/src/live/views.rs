@@ -3,6 +3,7 @@ use std::time::Duration;
 use ardia_state::live::LiveState;
 use ardia_state::tabs::Tab;
 use ardia_state::{Action, TabId, WindowId};
+use ardia_theme::tokens::{capsule, icon_button, pill_height};
 use chrono::{Local, TimeZone, Timelike};
 use gpui::{
     Animation, AnimationExt, AnyElement, FontWeight, Hsla, IntoElement, ParentElement,
@@ -13,7 +14,9 @@ use crate::host::UiHost;
 use crate::icon_picker::symbols::{SymbolWeight, symbol};
 use crate::look::Palette;
 use crate::msg::{Emit, Msg};
-use crate::primitives::controls::{ButtonKind, IconButton, PushButton, action_chip};
+use crate::primitives::controls::{
+    ButtonKind, IconButton, PushButton, action_chip, hover_card_surface,
+};
 use crate::primitives::icons::Icon;
 use crate::primitives::tokens::radius;
 use crate::scale::px;
@@ -226,7 +229,7 @@ pub fn calendar_preview(
         .flex()
         .items_center()
         .mb(px(space::M))
-        .mt(px(-2.))
+        .mt(px(-space::XXS))
         .child(
             div()
                 .text_size(px(crate::primitives::tokens::type_size::body()))
@@ -243,7 +246,7 @@ pub fn calendar_preview(
         )
         .child(div().flex_1())
         .when(connected, |d| {
-            let refresh = div().mr(px(-6.)).my(px(-4.)).child(
+            let refresh = div().mr(px(-space::S)).my(px(-space::XS)).child(
                 IconButton::new("calendar-refresh", Icon::Reload, p)
                     .size(ardia_theme::tokens::icon_button::S)
                     .weight(SymbolWeight::Semibold)
@@ -332,7 +335,7 @@ pub fn calendar_preview(
                     SharedString::from(format!("calendar-event:{}", e.occurrence)), p,
                 )
                     .label(super::alert_title(e).to_owned())
-                    .padding(4., 6.)
+                    .padding(space::XS, space::S)
                     .on_click(emit.click(Msg::Store(Action::ActivateTab { tab: tab.clone() })))
                     .child(div().w(px(EVENT_BAR)).self_stretch().rounded(px(EVENT_BAR / 2.)).bg(hex_color(&e.color)))
                     .child(
@@ -377,8 +380,8 @@ pub fn calendar_preview(
                                         open_all: false,
                                         window: Some(window.clone()),
                                     }),
-                                    24.,
-                                    ardia_theme::tokens::capsule(24.),
+                                    pill_height::CHIP,
+                                    capsule(pill_height::CHIP),
                                 )),
                         )
                     });
@@ -520,7 +523,7 @@ fn alert_dismiss_button(p: &Palette, emit: &Emit, dismiss: Msg, border: f32) -> 
             IconButton::new("meeting-alert-ignore", Icon::XMark, p)
                 .selector("meeting-alert-ignore")
                 .square(tokens::ALERT_CLOSE_SIZE, tokens::ALERT_CLOSE_RADIUS)
-                .glyph(9.)
+                .glyph(icon_button::XS.glyph)
                 .weight(SymbolWeight::Semibold)
                 .tooltip("Ignore", p)
                 .on_click(emit.click(dismiss)),
@@ -818,19 +821,10 @@ pub fn calendar_card(c: &crate::window::chrome::Chrome, tab: &Tab) -> Option<Any
         return None;
     }
     let view = c.host.calendar()?;
-    let theme = &c.look.theme;
     let now = chrono::Utc::now().timestamp_millis();
     Some(
-        div()
-            .p(px(space::L))
-            .rounded(px(radius::card()))
-            .bg(crate::primitives::theme_bridge::hsla(theme.roles.panel))
-            .border(px(0.5))
-            .border_color(crate::primitives::theme_bridge::hsla(
-                theme.roles.panel_border,
-            ))
-            .shadow(crate::primitives::controls::panel_shadows(c.p))
-            .child(calendar_preview(
+        hover_card_surface(c.p)
+            .child(div().p(px(space::L)).child(calendar_preview(
                 c.host.as_ref(),
                 c.p,
                 c.emit,
@@ -838,7 +832,7 @@ pub fn calendar_card(c: &crate::window::chrome::Chrome, tab: &Tab) -> Option<Any
                 &tab.id,
                 &view,
                 now,
-            ))
+            )))
             .into_any_element(),
     )
 }

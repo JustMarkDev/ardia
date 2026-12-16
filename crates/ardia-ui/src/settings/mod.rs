@@ -2729,7 +2729,7 @@ impl SettingsWindowView {
                     }),
             )
             .child(self.nav(window, cx))
-            .child(div().flex_none().w(px(1.)).h_full().bg(p.divider))
+            .child(crate::primitives::shapes::Divider::vertical(&p).thick())
             .child(
                 div()
                     .id("settings-card")

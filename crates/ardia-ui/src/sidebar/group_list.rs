@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use crate::chrome_slots::{self, SlotId};
 use crate::primitives::a11y::Accessible;
+use crate::primitives::controls::TabControl;
 use crate::scale::{px, snap_to_device};
 use crate::sidebar::motion_clock;
 use ardia_state::group_names::{Member, group_label};
@@ -38,6 +39,7 @@ use crate::primitives::fade_label::fade_label;
 use crate::primitives::favicon::favicon_of;
 use crate::primitives::icons::Icon;
 use crate::primitives::theme_bridge::hsla;
+use crate::primitives::tokens::{line_height, type_size};
 use crate::sidebar::list_motion;
 use crate::sidebar::model::{
     Entry, FoldedRows, entry_height, folded_height, head_gap, members_pad_bottom,
@@ -49,7 +51,7 @@ use motion::group_ui;
 pub const GROUP_HEADER: &str = "group-header";
 pub const GROUP_INNER_RADIUS: f32 = sidebar::GROUP_RADIUS - sidebar::GROUP_BORDER;
 pub const TITLE_GAP: f32 = sidebar::DIA_ROW_TITLE_GAP;
-pub const TITLE_TRAILING: f32 = 8.0;
+pub const TITLE_TRAILING: f32 = ardia_theme::tokens::space::M;
 pub const TITLE_BOX_GAP: f32 = sidebar::ROW_TITLE_GAP;
 pub const CHEVRON_BOX: f32 = 10.0;
 pub const SHARED_MARK_GAP: f32 = ardia_theme::tokens::space::XS;
@@ -230,7 +232,8 @@ pub(crate) fn group_title(label: SharedString, color: Hsla, size: f32, height: f
 fn title(c: &Chrome, group: &TabGroup, label: SharedString) -> AnyElement {
     let color = group_title_color(c.look.dark, c.look.high_contrast);
     let mark = shared_mark(c, group);
-    group_title(label, color, c.points(13.), c.points(18.))
+    let size = c.points(type_size::body());
+    group_title(label, color, size, c.points(line_height::body()))
         .when_some(mark, |this, mark| {
             let tint = if mark == SharedMark::Error {
                 c.p.destructive
@@ -441,17 +444,12 @@ impl RenderOnce for MeetingLabel {
 }
 
 pub(crate) fn group_header(id: gpui::ElementId) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
+    TabControl::frame(id, sidebar::row_height(), GROUP_INNER_RADIUS)
         .group(GROUP_HEADER)
         .relative()
         .flex_none()
-        .h(px(sidebar::row_height()))
         .pl(px(sidebar::ROW_CONTENT_LEFT))
         .pr(px(sidebar::ROW_TRAILING))
-        .rounded(px(GROUP_INNER_RADIUS))
-        .flex()
-        .items_center()
 }
 
 #[derive(Clone, Copy)]

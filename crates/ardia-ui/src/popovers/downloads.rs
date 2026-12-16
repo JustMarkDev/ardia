@@ -27,14 +27,14 @@ use crate::primitives::virtual_list::{self, VirtualItem, virtual_list};
 use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
 
-pub const WIDTH: f32 = 300.0;
+pub const WIDTH: f32 = ardia_theme::tokens::popover_width::S;
 
 pub const ROW: f32 = 40.0;
 pub const FILE_ICON: f32 = 24.0;
 pub const HEADER: f32 = 24.0;
 pub const VISIBLE_ROWS: usize = 8;
 pub(super) const PROGRESS_MIN: f32 = 0.03;
-const ROW_BUTTON: f32 = 24.0;
+const ROW_BUTTON: f32 = ardia_theme::tokens::icon_button::M.box_size;
 const INK_INSET: f32 = panel::INSET + 1.0;
 const PAD_TOP: f32 = INK_INSET - 7.5;
 const PAD_BOTTOM: f32 = INK_INSET - 12.0;
@@ -205,7 +205,7 @@ fn row_button(
     msg: Msg,
 ) -> impl IntoElement {
     IconButton::new(SharedString::from(id), glyph, c.p)
-        .square(ROW_BUTTON, 6.)
+        .square(ROW_BUTTON, panel::row_radius())
         .glyph(panel::ICON_SIZE)
         .tooltip(tooltip, c.p)
         .on_click(c.emit.click(msg))
@@ -278,7 +278,11 @@ fn row(c: &Chrome, download: &Download) -> AnyElement {
                 .flex()
                 .items_center()
                 .justify_center()
-                .opacity(if exists { 1.0 } else { 0.45 })
+                .opacity(if exists {
+                    1.0
+                } else {
+                    ardia_theme::tokens::DISABLED_OPACITY
+                })
                 .child(
                     match c.host.file_icon(
                         if !download.path.is_empty() {

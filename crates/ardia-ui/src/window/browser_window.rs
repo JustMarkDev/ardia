@@ -793,7 +793,8 @@ impl BrowserWindowView {
         } else {
             self.look.ink()
         };
-        let mut style = InputStyle::command(look, FieldSurface::Field, look.points(13.));
+        let size = look.points(crate::primitives::tokens::type_size::body());
+        let mut style = InputStyle::command(look, FieldSurface::Field, size);
         style.text = look.p.text;
         style
     }

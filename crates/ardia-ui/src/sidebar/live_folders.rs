@@ -26,7 +26,7 @@ use crate::primitives::fade_label::fade_label;
 use crate::primitives::favicon::{favicon_of, render_favicon};
 use crate::primitives::icons::Icon;
 use crate::primitives::theme_bridge::hsla;
-use crate::primitives::tokens::space;
+use crate::primitives::tokens::{line_height, space, type_size};
 use crate::scale::px;
 use crate::sidebar::group_list::motion::group_ui;
 use crate::sidebar::group_list::{
@@ -37,6 +37,7 @@ use crate::sidebar::motion_clock;
 use crate::sidebar::row_look;
 use crate::sidebar::tab_row::{row_id, tab_row};
 use crate::window::chrome::Chrome;
+use ardia_theme::tokens::icon_button;
 pub use glyphs::{
     Glyph, REFRESH_ARROW_RING_OFFSET, SPINNER_BOX, SPINNER_GLYPH, badge_look, completion_glyph,
     glyph, refresh_arrow_spinner, refresh_spinner, sf,
@@ -56,13 +57,13 @@ pub const STACK_HEIGHT: f32 = 26.0;
 pub const STACK_LIFT: f32 = 1.5;
 pub const TEXT_GAP: f32 = ardia_theme::tokens::space::S;
 pub const COMPLETED_HEIGHT: f32 = 24.0;
-pub const STACK_INDENT: f32 = 10.0;
+pub const STACK_INDENT: f32 = space::ML;
 pub const UNREAD_DOT_LEFT: f32 = 2.0;
-pub const SLOT: f32 = 22.0;
+pub const SLOT: f32 = icon_button::S.box_size;
 pub const SPINNER_PERIOD_MS: u64 = 900;
 pub const LIVE_FOLD_MS: u64 = 400;
 pub const ICON_POP_MS: u64 = 250;
-pub const CAPTION_LINE: f32 = 14.0;
+pub const CAPTION_LINE: f32 = ardia_theme::tokens::TypeSize::Caption.base_line_height();
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum LiveCommand {
@@ -353,7 +354,7 @@ fn trailing(x: &Ctx, item: &Item, completion: Option<Completion>) -> Option<AnyE
         return Some(
             div()
                 .mr(px(space::XS))
-                .text_size(px(x.c.points(11.)))
+                .text_size(px(x.c.points(type_size::caption())))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(color)
                 .child(state.label())
@@ -518,10 +519,7 @@ fn live_item_row(x: &Ctx, item: &Item, in_stack: bool) -> AnyElement {
         .filter(|_| completion.is_none())
         .map(|(glyph_icon, tip, press)| {
             IconButton::new(row_id("live-control", &hover_key), glyph_icon, c.p)
-                .glyph(10.)
-                .square(SLOT, 6.)
-                .color(p.icon)
-                .fills(p.toolbar_hover, p.toolbar_pressed)
+                .size(icon_button::S)
                 .tooltip(tip, c.p)
                 .on_click(move |e, w, cx| {
                     cx.stop_propagation();
@@ -653,9 +651,9 @@ fn section_title(c: &Chrome, title: &str) -> AnyElement {
         .flex_none()
         .h(px(SECTION_HEIGHT))
         .px(px(sidebar::ROW_CONTENT_LEFT))
-        .pt(px(SECTION_HEIGHT - 2. - CAPTION_LINE))
+        .pt(px(SECTION_HEIGHT - space::XXS - CAPTION_LINE))
         .pb(px(space::XXS))
-        .text_size(px(c.points(11.)))
+        .text_size(px(c.points(type_size::caption())))
         .line_height(px(CAPTION_LINE))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(c.p.text_secondary)
@@ -717,7 +715,7 @@ fn note_row(x: &Ctx, note: &Note) -> AnyElement {
         div()
             .flex_1()
             .min_w_0()
-            .text_size(px(c.points(12.)))
+            .text_size(px(c.points(type_size::small())))
             .text_color(p.text_secondary)
             .line_clamp(2)
             .child(note.text()),
@@ -750,7 +748,7 @@ fn more_row(x: &Ctx, section: rows::Section, count: usize) -> AnyElement {
     .child(
         div()
             .ml(px(TEXT_GAP))
-            .text_size(px(c.points(12.)))
+            .text_size(px(c.points(type_size::small())))
             .text_color(c.p.text_secondary)
             .child(format!("Show {count} More")),
     )
@@ -766,10 +764,7 @@ fn stack_block(x: &Ctx, id: &str, repo: &str, items: &[Item]) -> (AnyElement, f3
     let key = GroupId::new(format!("stack:{}:{id}", x.folder.id));
     let hide = (!tab_open).then(|| {
         IconButton::new(row_id("live-stack-hide", key.as_str()), Icon::XMark, c.p)
-            .glyph(10.)
-            .square(SLOT, 6.)
-            .color(p.icon)
-            .fills(p.toolbar_hover, p.toolbar_pressed)
+            .size(icon_button::S)
             .tooltip("Hide Stack Until Refresh", c.p)
             .on_click({
                 let sink = Rc::clone(x.sink);
@@ -832,7 +827,7 @@ fn stack_block(x: &Ctx, id: &str, repo: &str, items: &[Item]) -> (AnyElement, f3
             .flex_1()
             .min_w_0()
             .ml(px(TEXT_GAP))
-            .text_size(px(c.points(12.)))
+            .text_size(px(c.points(type_size::small())))
             .font_weight(FontWeight::MEDIUM)
             .text_color(p.text_secondary)
             .truncate()
@@ -980,10 +975,7 @@ fn header(x: &Ctx) -> AnyElement {
                 .into_any_element()
         });
         let over = IconButton::new(row_id("live-refresh", &folder.id), Icon::Reload, c.p)
-            .glyph(10.)
-            .square(SLOT, 6.)
-            .color(p.icon)
-            .fills(p.toolbar_hover, p.toolbar_pressed)
+            .size(icon_button::S)
             .tooltip(tip, c.p)
             .on_click(header_action(x.sink, refresh))
             .into_any_element();
@@ -1046,7 +1038,7 @@ fn header(x: &Ctx) -> AnyElement {
             div()
                 .flex_1()
                 .min_w_0()
-                .h(px(c.points(18.)))
+                .h(px(c.points(line_height::PROSE_BODY)))
                 .ml(px(TITLE_GAP))
                 .flex()
                 .items_center()
@@ -1059,10 +1051,10 @@ fn header(x: &Ctx) -> AnyElement {
                             fade_label(
                                 SharedString::from(folder.name.clone()),
                                 group_title_color(c.look.dark, c.look.high_contrast),
-                                c.points(13.),
+                                c.points(type_size::body()),
                             )
                             .weight(FontWeight::MEDIUM)
-                            .line_height(c.points(18.))
+                            .line_height(c.points(line_height::PROSE_BODY))
                             .hug(),
                         ),
                 ),

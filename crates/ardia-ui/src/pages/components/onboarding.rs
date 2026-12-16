@@ -67,33 +67,25 @@ impl Gallery {
                 &ink.actions,
                 None,
             ));
-        let mode = parts::SegmentSize::Regular.track(ink).flex().children(
-            ["Quick setup", "Custom setup"]
-                .into_iter()
-                .enumerate()
-                .map(|(i, label)| {
-                    let selected = self.onboarding.mode == i;
-                    parts::SegmentSize::Regular
-                        .indicator(ink, selected)
-                        .flex()
-                        .flex_1()
-                        .child(
-                            flow_buttons::radio_segment(
-                                label,
-                                label,
-                                selected,
-                                ink.title,
-                                ink.subtitle,
-                            )
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    this.onboarding.mode = i;
-                                    cx.notify();
-                                },
-                            )),
-                        )
-                }),
-        );
+        let mode = {
+            let view = cx.entity().downgrade();
+            crate::primitives::controls::Segmented::new(
+                "gallery-setup-mode",
+                self.onboarding.mode,
+                p,
+            )
+            .size(crate::primitives::controls::SegmentedSize::Large)
+            .fill(true)
+            .label("Setup mode")
+            .option("Quick setup", None)
+            .option("Custom setup", None)
+            .on_select(move |index, _, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    this.onboarding.mode = index;
+                    cx.notify();
+                });
+            })
+        };
         let links = row()
             .child(
                 flow_buttons::text_action("gallery-cancel", "Cancel", ink.subtitle)
@@ -166,10 +158,15 @@ impl Gallery {
                 title: title.to_owned(),
                 selected: self.onboarding.side == i,
                 image: None,
-                on_click: Box::new(cx.listener(move |this, _, _, cx| {
-                    this.onboarding.side = i;
-                    cx.notify();
-                })),
+                on_click: {
+                    let view = cx.entity().downgrade();
+                    std::rc::Rc::new(move |_: &mut Window, cx: &mut App| {
+                        let _ = view.update(cx, |this, cx| {
+                            this.onboarding.side = i;
+                            cx.notify();
+                        });
+                    })
+                },
             })
             .collect();
         let tiles = row()
@@ -260,6 +257,7 @@ impl Gallery {
                     "Sidebar position",
                     choices,
                     ink,
+                    p,
                 )),
             ))
             .child(group(

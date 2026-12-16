@@ -179,6 +179,15 @@ pub(crate) fn merging_glass(radius: f32, tint: gpui::Hsla, group: u64) -> gpui::
         .into_any_element()
 }
 
+pub fn regular_glass_fill(radius: f32) -> gpui::AnyElement {
+    liquid_glass()
+        .absolute()
+        .inset_0()
+        .rounded(px(radius))
+        .style(LiquidGlassStyle::Regular)
+        .into_any_element()
+}
+
 pub fn clear_glass_plate(
     id: Option<SharedString>,
     radius: f32,

@@ -15,9 +15,10 @@ use crate::icon_picker::{
 };
 use crate::look::{Look, Palette};
 use crate::primitives::controls::{
-    ButtonKind, PushButton, RadioLook, Toggle, profile_swatch, radio,
+    ButtonKind, PushButton, RadioLook, Toggle, profile_swatch, radio, text_field,
 };
 use crate::primitives::list::{ListRow, Row, group_frame};
+use crate::primitives::sheets::{dialog_actions, dialog_title};
 use crate::primitives::text_input::{InputEvent, TextInput, focus_input};
 use crate::profiles::create::{
     self, CreateForm, SHEET_WIDTH, SUBTITLE, TITLE, chosen_name, selected_group, share_description,
@@ -553,13 +554,13 @@ impl PeopleLayer {
                     .flex()
                     .flex_col()
                     .gap(px(space::XL))
-                    .child(create::title_block(TITLE, Some(SUBTITLE), p))
+                    .child(dialog_title(TITLE, Some(SUBTITLE.into()), None, p))
                     .child(
                         div()
                             .flex()
                             .flex_col()
                             .gap(px(space::L))
-                            .child(create::field(&sheet.input, p))
+                            .child(text_field(&sheet.input, p, false))
                             .child(swatches),
                     )
                     .child(group)
@@ -590,16 +591,17 @@ impl PeopleLayer {
                     .flex()
                     .flex_col()
                     .gap(px(space::L))
-                    .child(create::title_block(
+                    .child(dialog_title(
                         if sheet.live_folder.is_some() {
                             "Rename Live Folder"
                         } else {
                             "Rename Profile"
                         },
                         None,
+                        None,
                         p,
                     ))
-                    .child(create::field(&sheet.input, p))
+                    .child(text_field(&sheet.input, p, false))
                     .into_any_element(),
                 actions(
                     p,
@@ -613,8 +615,6 @@ impl PeopleLayer {
     }
 }
 
-type ClickHandler = Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static>;
-
 fn actions(
     p: &Palette,
     cancel: (&'static str, &'static str),
@@ -622,21 +622,21 @@ fn actions(
     on_cancel: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
     on_confirm: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> AnyElement {
-    let on_cancel: ClickHandler = Box::new(on_cancel);
-    let on_confirm: ClickHandler = Box::new(on_confirm);
-    div()
-        .mt(px(space::XL))
-        .flex()
-        .items_center()
-        .gap(px(space::M))
-        .child(div().flex_1())
-        .child(PushButton::new(cancel.0, cancel.1, p).on_click(on_cancel))
-        .child(
+    dialog_actions(
+        None,
+        None,
+        [
+            PushButton::new(cancel.0, cancel.1, p)
+                .on_click(on_cancel)
+                .into_any_element(),
             PushButton::new(confirm.0, confirm.1, p)
                 .kind(ButtonKind::Primary)
-                .on_click(on_confirm),
-        )
-        .into_any_element()
+                .on_click(on_confirm)
+                .into_any_element(),
+        ],
+        p,
+    )
+    .into_any_element()
 }
 
 fn sheet_frame(

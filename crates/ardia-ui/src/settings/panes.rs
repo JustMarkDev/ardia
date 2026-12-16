@@ -16,7 +16,8 @@ use serde_json::Value;
 use crate::look::Palette;
 use crate::msg::Msg;
 use crate::primitives::controls::{
-    ButtonKind, Checkbox, IconButton, PopUp, PushButton, Segmented, Select, Slider, Toggle,
+    ButtonKind, Checkbox, CloseButton, IconButton, PopUp, PushButton, Segmented, Select, Slider,
+    Toggle,
 };
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::list::{Row as FormRow, row_description, row_metrics};
@@ -44,7 +45,7 @@ pub const PANE_BOTTOM: f32 = 40.;
 pub const PICTURE_LARGE: f32 = 104.0;
 pub const PICTURE_MEDIUM: f32 = 84.0;
 pub const PICTURE_PRESS_SCALE: f32 = 0.985;
-pub const PILL_HEIGHT: f32 = 28.0;
+pub const PILL_HEIGHT: f32 = crate::primitives::controls::PUSH_HEIGHT;
 
 pub fn bool_value(settings: &Settings, key: &str) -> bool {
     settings.get(key).and_then(|v| v.as_bool()).unwrap_or(false)
@@ -2357,27 +2358,18 @@ fn clear_button(
     id: SharedString,
     label: &'static str,
     msg: Msg,
-) -> gpui::Stateful<gpui::Div> {
-    let p = view.look.p;
+) -> gpui::Div {
     let selector = id.clone();
-    let emit = view.emit.clone();
-    crate::primitives::controls::PushButton::surface(id, label, move |_, window, cx| {
-        cx.stop_propagation();
-        emit.send(msg.clone(), window, cx);
-    })
-    .debug_selector(move || selector.to_string())
-    .absolute()
-    .right(px(4.))
-    .top_0()
-    .bottom_0()
-    .flex()
-    .items_center()
-    .cursor_pointer()
-    .tooltip(crate::primitives::controls::tooltip(
-        SharedString::new_static(label),
-        &p,
-    ))
-    .child(icon(Icon::XMark, 11., p.text_tertiary))
+    div()
+        .debug_selector(move || selector.to_string())
+        .absolute()
+        .right_0()
+        .top_0()
+        .child(
+            CloseButton::new(id, &view.look.p)
+                .tooltip(label)
+                .on_click(view.emit.click(msg)),
+        )
 }
 
 pub(super) fn shortcut_override_count(settings: &Settings) -> usize {
@@ -2548,8 +2540,8 @@ fn app_icon_picker(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
     let grid = div()
         .flex()
         .flex_wrap()
-        .gap_x(px(6.))
-        .gap_y(px(10.))
+        .gap_x(px(space::S))
+        .gap_y(px(space::ML))
         .children(view.app_icons().iter().map(|choice| {
             let selected = current.as_deref() == Some(choice.id.as_str());
             let label = SharedString::from(if choice.flat {
@@ -3276,7 +3268,8 @@ fn inline_row(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
             let control = options
                 .iter()
                 .fold(
-                    Segmented::new(SharedString::from(format!("choice:{key}")), selected, p),
+                    Segmented::new(SharedString::from(format!("choice:{key}")), selected, p)
+                        .label(row.title),
                     |control, (_, label)| control.option(*label, None),
                 )
                 .on_select(move |index, window, cx| {

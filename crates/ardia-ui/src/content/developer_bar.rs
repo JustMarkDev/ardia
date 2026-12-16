@@ -301,13 +301,15 @@ pub fn tools_buttons(
         .collect()
 }
 
-fn divider(color: Hsla) -> AnyElement {
+fn divider(p: &Palette, color: Hsla) -> AnyElement {
     div()
         .flex_none()
         .mx(px(GROUP_GAP))
-        .w(px(0.5))
-        .h(px(DIVIDER_LENGTH))
-        .bg(color)
+        .child(
+            crate::primitives::shapes::Divider::vertical(p)
+                .length(DIVIDER_LENGTH)
+                .color(color),
+        )
         .into_any_element()
 }
 
@@ -450,9 +452,9 @@ pub fn developer_bar(c: &Chrome, tab: &Tab, width: f32) -> AnyElement {
                         Msg::command("copyUrl"),
                     ],
                 ))
-                .child(divider(ink.divider))
+                .child(divider(c.p, ink.divider))
                 .children(tools_buttons(c, tab, ink, BUTTON, BUTTON_RADIUS, GLYPH))
-                .child(divider(ink.divider))
+                .child(divider(c.p, ink.divider))
                 .child(button(
                     "extensions",
                     DevIcon::Extensions,

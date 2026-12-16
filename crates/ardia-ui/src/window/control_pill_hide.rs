@@ -4,8 +4,7 @@ use ardia_theme::tokens::{IconButtonSize, icon_button, space};
 use gpui::{AnyElement, IntoElement, ParentElement, Styled, div, prelude::*};
 
 use crate::msg::Msg;
-use crate::primitives::a11y::Accessible;
-use crate::primitives::controls::IconButton;
+use crate::primitives::controls::{IconButton, PushButton};
 use crate::primitives::icons::Icon;
 use crate::scale::px;
 use crate::window::chrome::Chrome;
@@ -42,9 +41,7 @@ pub(super) fn hide_button(c: &Chrome, live: bool, width: f32) -> AnyElement {
     let dismiss = Msg::PaneOverlay(PaneOverlayMsg::DismissControlPill);
     let button = if live && width <= 0.0 {
         let emit = c.emit.clone();
-        div()
-            .id("control-pill-hide")
-            .a11y_button("Hide control pill")
+        PushButton::target("control-pill-hide", "Hide control pill")
             .size(px(SIZE.box_size))
             .on_a11y_action(gpui::accesskit::Action::Click, move |_, window, cx| {
                 emit.send(dismiss.clone(), window, cx)

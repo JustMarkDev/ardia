@@ -24,7 +24,7 @@ use crate::window::chrome::Chrome;
 
 pub const WIDTH: f32 = 560.0;
 pub const TOP: f32 = 56.0;
-pub const EDGE: f32 = 12.0;
+pub const EDGE: f32 = space::L;
 pub const ROW: f32 = 36.0;
 pub const MAX_ROWS: f32 = 10.0;
 pub const FIELD_ROW: f32 = 50.0;
@@ -33,7 +33,7 @@ pub const SECTION_PAD: f32 = ardia_theme::tokens::space::S;
 pub const LABEL_INSET: f32 = ardia_theme::tokens::space::ML;
 pub const LABEL_PAD: f32 = ardia_theme::tokens::space::XS;
 pub const URL_GAP: f32 = ardia_theme::tokens::space::XS;
-pub const TITLE_LEAD: f32 = 2.0;
+pub const TITLE_LEAD: f32 = space::XXS;
 pub const CLOSED_SHOWN: usize = 8;
 pub const PANEL_RADIUS: f32 = ardia_theme::tokens::radius::PANEL;
 pub const ROW_RADIUS: f32 = ardia_theme::tokens::radius::CONTROL;
@@ -1015,7 +1015,7 @@ pub fn panel(c: &Chrome) -> Option<AnyElement> {
                             )
                             .child(div().flex_1().min_w_0().child(input)),
                     )
-                    .child(div().h(px(0.5)).bg(p.divider))
+                    .child(crate::primitives::list::divider(&p, false, space::NONE))
                     .child(
                         div()
                             .id("search-tabs-results")

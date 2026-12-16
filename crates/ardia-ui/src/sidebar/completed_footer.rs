@@ -12,6 +12,7 @@ use gpui::{
 use crate::icon_picker::symbols::SymbolWeight;
 use crate::primitives::fade_label::fade_label;
 use crate::primitives::icons::Icon;
+use crate::primitives::tokens::{space, type_size};
 use crate::sidebar::group_list::motion::group_ui;
 use crate::sidebar::live_folders::rows::Completion;
 use crate::sidebar::live_folders::{completion_glyph, glyph, live_colors, sf};
@@ -25,7 +26,7 @@ pub const MAX_SHOWN: usize = 8;
 pub const SHOWN_FOR: i64 = 24 * 3_600_000;
 pub const LEAVE_DELAY: Duration = Duration::from_millis(250);
 pub const DONE_OPACITY: f32 = 0.75;
-pub const ROW_PAD_RIGHT: f32 = 8.0;
+pub const ROW_PAD_RIGHT: f32 = space::M;
 pub const ROW_RADIUS: f32 = ardia_theme::tokens::radius::CONTROL;
 pub const TITLE_GAP: f32 = sidebar::DIA_ROW_TITLE_GAP;
 
@@ -128,7 +129,7 @@ pub fn footer(
                     .child(fade_label(
                         row.title.clone(),
                         p.text_secondary,
-                        c.points(12.0),
+                        c.points(type_size::small()),
                     )),
             )
             .into_any_element()
@@ -168,7 +169,7 @@ pub fn footer(
                     .child(
                         div()
                             .ml(px(crate::sidebar::live_folders::TEXT_GAP))
-                            .text_size(px(c.points(12.0)))
+                            .text_size(px(c.points(type_size::small())))
                             .text_color(p.text_secondary)
                             .child(SharedString::from(format!("{} Completed", rows.len()))),
                     ),

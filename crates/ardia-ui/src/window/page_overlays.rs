@@ -232,7 +232,7 @@ pub const LOADING_GLOW_HEIGHT: f32 = 48.0;
 pub const LOADING_GLOW_EDGE_SHARE: f32 = 0.4;
 pub const NOTICE_HEIGHT: f32 = 28.0;
 pub const TAB_SWIPE_DISTANCE: f32 = 16.0;
-pub const HAIRLINE: f32 = 0.5;
+pub use crate::primitives::tokens::HAIRLINE;
 const UNRESPONSIVE_WIDTH: f32 = 320.0;
 const HANDOFF_WIDTH: f32 = 320.0;
 const HANDOFF_PILL_WIDTH: f32 = 300.0;
@@ -1330,8 +1330,7 @@ fn handoff_card(c: &Chrome, page: Rect, tab: &TabId, card: &HandoffCard) -> AnyE
     let left = (page.x + page.w - width - space::L).max(page.x);
     let edge =
         crate::window::caption_buttons::page_top_clear_of_corner(c.layout, left, width, page.y);
-    div()
-        .id("handoff-card")
+    p.sheet_panel("handoff-card", radius::sheet())
         .debug_selector(|| "handoff-card".into())
         .a11y(
             Role::Alert,
@@ -1341,16 +1340,9 @@ fn handoff_card(c: &Chrome, page: Rect, tab: &TabId, card: &HandoffCard) -> AnyE
         .left(px(left))
         .top(px(edge + space::L))
         .w(px(width))
-        .occlude()
         .p(px(space::L))
-        .rounded(px(radius::sheet()))
-        .bg(p.popover_fill)
-        .border(px(HAIRLINE))
-        .border_color(p.popover_border)
-        .shadow(vec![shadow(p.shadow, 10.0, 48.0)])
         .flex()
         .flex_col()
-        .child(crate::content::web_slot::page_hole(radius::sheet()))
         .child(
             div()
                 .flex()
@@ -1439,8 +1431,7 @@ fn handoff_pill(c: &Chrome, page: Rect, tab: &TabId, card: &HandoffCard) -> AnyE
     let left = (page.x + page.w - width - space::L).max(page.x);
     let edge =
         crate::window::caption_buttons::page_top_clear_of_corner(c.layout, left, width, page.y);
-    div()
-        .id("handoff-pill")
+    p.control_panel("handoff-pill", capsule(CONTROL_PILL_HEIGHT))
         .debug_selector(|| "handoff-pill".into())
         .a11y(
             Role::Alert,
@@ -1451,20 +1442,11 @@ fn handoff_pill(c: &Chrome, page: Rect, tab: &TabId, card: &HandoffCard) -> AnyE
         .top(px(edge + space::L))
         .w(px(width))
         .h(px(CONTROL_PILL_HEIGHT))
-        .occlude()
         .pl(px(space::M))
         .pr(px(space::XS))
-        .rounded(px(CONTROL_PILL_HEIGHT / 2.0))
-        .bg(p.popover_fill)
-        .border(px(HAIRLINE))
-        .border_color(p.popover_border)
-        .shadow(vec![shadow(p.shadow, 6.0, 24.0)])
         .flex()
         .items_center()
         .gap(px(space::S))
-        .child(crate::content::web_slot::page_hole(
-            CONTROL_PILL_HEIGHT / 2.0,
-        ))
         .child(icon(Icon::Shield, 12.0, p.text_secondary))
         .child(
             div()

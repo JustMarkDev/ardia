@@ -9,7 +9,7 @@ use ardia_state::ntp_extras::{
     NtpExtrasChange, ReleaseNotes, WHATS_SENT,
 };
 use ardia_theme::RgbaColor;
-use ardia_theme::tokens::{icon_button, postcard, radius};
+use ardia_theme::tokens::{postcard, radius};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, ElementId, Entity, FontWeight, Hsla, IntoElement,
     MouseButton, ParentElement, RenderOnce, SharedString, Styled, Window, div, img,
@@ -21,7 +21,7 @@ use crate::look::Palette;
 use crate::msg::{Emit, Msg};
 use crate::ntp::motion::{Curve, SMOOTH, SNAPPY, Tween};
 use crate::primitives::controls::{
-    HoverCardLayout, IconButton, PillButton, animated_hover_card, shadow,
+    CloseButton, HoverCardLayout, IconButton, PillButton, animated_hover_card, shadow,
 };
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::theme_bridge::hsla;
@@ -301,9 +301,8 @@ fn close_button(
         .opacity(0.65)
         .group_hover(group, |style| style.opacity(1.))
         .child(
-            IconButton::new(id, Icon::XMark, p)
-                .size(icon_button::S)
-                .tooltip("Dismiss", p)
+            CloseButton::new(id, p)
+                .tooltip("Dismiss")
                 .on_click(move |_, window, cx| on_close(window, cx)),
         )
         .into_any_element()

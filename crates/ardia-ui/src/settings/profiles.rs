@@ -35,9 +35,8 @@ use crate::settings::SettingsWindowView;
 use crate::settings::panes::{ROW_MIN_HEIGHT, ROW_PAD_X, ROW_PAD_Y, selected_profile};
 use crate::sidebar::motion_clock;
 
-pub const PILL_HEIGHT: f32 = 28.0;
+pub const PILL_HEIGHT: f32 = ardia_theme::tokens::pill_height::PROMPT;
 pub const PILL_BADGE: f32 = 18.0;
-pub const PILL_PLUS_GLYPH: f32 = 13.0;
 pub const PILL_GAP: f32 = ardia_theme::tokens::space::XXS;
 pub const PILL_NAME_MAX: f32 = 160.0;
 pub const TRAY_PAD: f32 = ardia_theme::tokens::space::XXS;
@@ -886,7 +885,6 @@ pub fn profile_bar(view: &SettingsWindowView) -> AnyElement {
     };
     let create = IconButton::new("profile-create", Icon::Plus, &p)
         .square(PILL_HEIGHT, PILL_HEIGHT / 2.)
-        .glyph(PILL_PLUS_GLYPH)
         .tooltip("Create Profile", &p)
         .on_click({
             let create = view.emit.click(Msg::People(PeopleMsg::CreateProfile));

@@ -106,7 +106,6 @@ pub struct OnboardingWindowView {
     pub(crate) system: OnboardingSystem,
     pub(crate) tiles: Vec<source::SourceTile>,
     pub(crate) source_motion: source::SourceMotion,
-    setup_thumb: Option<crate::primitives::tokens::Tween>,
     pub(crate) selected_preview: Option<mock::PreviewId>,
     pub(crate) mock: mock::MockWindow,
     pub(crate) director: mock::SceneDirector,
@@ -208,7 +207,6 @@ impl OnboardingWindowView {
             system,
             tiles: Vec::new(),
             source_motion: source::SourceMotion::default(),
-            setup_thumb: None,
             selected_preview: None,
             mock: mock::MockWindow::new(),
             director: mock::SceneDirector::new(None),
@@ -923,6 +921,19 @@ impl OnboardingWindowView {
         run: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> Click {
         Box::new(cx.listener(move |this, _: &ClickEvent, window, cx| run(this, window, cx)))
+    }
+
+    pub(crate) fn choose(
+        &self,
+        cx: &mut Context<Self>,
+        run: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> parts::Pick {
+        let view = cx.entity().downgrade();
+        let run = std::rc::Rc::new(run);
+        std::rc::Rc::new(move |window, cx| {
+            let run = run.clone();
+            let _ = view.update(cx, |this, cx| run(this, window, cx));
+        })
     }
 
     fn on_run_command(&mut self, action: &RunCommand, window: &mut Window, cx: &mut Context<Self>) {

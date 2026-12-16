@@ -1,13 +1,13 @@
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, FontWeight, IntoElement, NativeView, ObjectFit, ParentElement, SharedString,
-    Styled, StyledImage, Window, div, img, prelude::*,
+    AnyElement, FontWeight, IntoElement, NativeView, ObjectFit, ParentElement, SharedString,
+    Styled, StyledImage, div, img, prelude::*,
 };
 
 use crate::host::UiHost;
 use crate::look::Palette;
-use crate::primitives::controls::{Checkbox, PushButton};
+use crate::primitives::controls::{ButtonKind, Checkbox, PushButton, inline_action};
 use crate::primitives::icons::Icon;
 use crate::primitives::tokens::radius;
 use crate::scale::px;
@@ -28,18 +28,6 @@ fn small(text: impl Into<SharedString>, color: gpui::Hsla) -> gpui::Div {
         .line_height(px(crate::primitives::tokens::line_height::body()))
         .text_color(color)
         .child(text.into())
-}
-
-fn link(
-    id: &'static str,
-    title: &'static str,
-    color: gpui::Hsla,
-    on_click: impl Fn(&mut Window, &mut App) + 'static,
-) -> gpui::Stateful<gpui::Div> {
-    crate::primitives::controls::inline_action(id, title, color, move |_, window, cx| {
-        on_click(window, cx)
-    })
-    .child(title)
 }
 
 pub fn record_section(
@@ -125,24 +113,31 @@ fn recorded_row(
             .flex()
             .items_center()
             .gap(px(space::L))
-            .child(link(
-                "report-watch-recording",
-                if watching { "Hide" } else { "Watch" },
-                p.accent,
-                move |_, _| watch.report_command(ReportCommand::SetWatching(!watching)),
-            ))
-            .child(link(
-                "report-record-again",
-                "Record again",
-                p.accent,
-                move |window, cx| again.report_record(window, cx),
-            ))
-            .child(link(
-                "report-remove-recording",
-                "Remove",
-                p.destructive,
-                move |_, _| remove.report_command(ReportCommand::DiscardRecording),
-            ))
+            .child(
+                PushButton::new(
+                    "report-watch-recording",
+                    if watching { "Hide" } else { "Watch" },
+                    p,
+                )
+                .kind(ButtonKind::Link)
+                .on_click(move |_, _, _| {
+                    watch.report_command(ReportCommand::SetWatching(!watching))
+                }),
+            )
+            .child(
+                PushButton::new("report-record-again", "Record again", p)
+                    .kind(ButtonKind::Link)
+                    .on_click(move |_, window, cx| again.report_record(window, cx)),
+            )
+            .child(
+                inline_action(
+                    "report-remove-recording",
+                    "Remove",
+                    p.destructive,
+                    move |_, _, _| remove.report_command(ReportCommand::DiscardRecording),
+                )
+                .child(crate::i18n::t("Remove")),
+            )
     };
     if watching {
         return div()
@@ -283,12 +278,11 @@ fn pages_choice(
                 p.text_tertiary,
             ))
             .child(small(LOCKED_NOTE, p.text_secondary))
-            .child(link(
-                "report-pages-record-again",
-                "Record again",
-                p.accent,
-                move |window, cx| again.report_record(window, cx),
-            ))
+            .child(
+                PushButton::new("report-pages-record-again", "Record again", p)
+                    .kind(ButtonKind::Link)
+                    .on_click(move |_, window, cx| again.report_record(window, cx)),
+            )
             .into_any_element()
     } else {
         small(PAGES_WARNING, p.text_secondary).into_any_element()

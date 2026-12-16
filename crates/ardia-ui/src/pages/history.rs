@@ -8,6 +8,7 @@ use crate::sidebar::motion_clock;
 use ardia_state::history::History;
 use ardia_state::{Action, ProfileId, TabId, WindowId};
 use ardia_theme::layout::panel;
+use ardia_theme::tokens::icon_button;
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, Context, ElementId, Entity, FocusHandle, FontWeight,
     InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement,
@@ -43,13 +44,13 @@ type OptionToggle = Box<dyn Fn(bool, &mut App)>;
 
 pub const MENU_WIDTH: f32 = 240.0;
 pub const SCROLL_SETTLE: Duration = Duration::from_millis(150);
-pub const ROW_INSET_X: f32 = 16.0;
-pub const ROW_PAD_X: f32 = 12.0;
-pub const ROW_GAP: f32 = ardia_theme::tokens::space::L;
+pub const ROW_INSET_X: f32 = space::XL;
+pub const ROW_PAD_X: f32 = space::L;
+pub const ROW_GAP: f32 = space::L;
 pub const TIME_WIDTH: f32 = 64.0;
 pub const HOST_MAX_WIDTH: f32 = 220.0;
 pub const CHECKBOX_SLOT: f32 = 14.0;
-pub const MENU_SLOT: f32 = 26.0;
+pub const MENU_SLOT: f32 = icon_button::L.box_size;
 pub const HEADER_INSET: f32 = ardia_theme::tokens::space::HUGE;
 pub const LIST_END_PAD: f32 = 40.0;
 pub const RANGE_MIN_WIDTH: f32 = 150.0;
@@ -996,8 +997,8 @@ fn history_row(ctx: &Ctx, layout: &HistoryLayout, at: usize, view: &RowView) -> 
                                 .when(show_controls, |this| {
                                     this.child(
                                         IconButton::new(("history-more", at), Icon::Ellipsis, &p)
-                                            .square(MENU_SLOT, 6.)
-                                            .glyph(13.)
+                                            .size(icon_button::L)
+                                            .glyph(crate::primitives::controls::ROW_GLYPH)
                                             .tooltip("More actions", &p)
                                             .on_click(move |event: &ClickEvent, window, cx| {
                                                 let at = event
@@ -1018,13 +1019,11 @@ fn history_row(ctx: &Ctx, layout: &HistoryLayout, at: usize, view: &RowView) -> 
                 )
                 .when(!row.last, |this| {
                     this.child(
-                        div()
+                        crate::primitives::list::divider(&p, true, ROW_INSET_X + ROW_PAD_X)
                             .absolute()
-                            .left(px(ROW_INSET_X + ROW_PAD_X))
-                            .right(px(ROW_INSET_X + ROW_PAD_X))
-                            .bottom_0()
-                            .h(px(1.))
-                            .bg(p.divider),
+                            .left_0()
+                            .right_0()
+                            .bottom_0(),
                     )
                 }),
         )

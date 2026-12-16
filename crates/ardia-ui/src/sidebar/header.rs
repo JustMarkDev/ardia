@@ -393,50 +393,47 @@ impl Element for ByFit {
 }
 
 fn indicator_plate(c: &Chrome, id: &'static str, incognito: bool) -> gpui::Stateful<gpui::Div> {
-    let p = *c.p;
+    if incognito {
+        return div()
+            .id(id)
+            .flex_none()
+            .h(px(INDICATOR_HEIGHT))
+            .flex()
+            .items_center()
+            .justify_center()
+            .a11y(crate::primitives::a11y::Role::Group, "Incognito")
+            .tooltip(tooltip("Incognito".into(), c.p))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation());
+    }
     let emit = c.emit.clone();
-    div()
-        .id(id)
-        .flex_none()
-        .h(px(INDICATOR_HEIGHT))
-        .rounded(px(INDICATOR_RADIUS))
-        .flex()
-        .items_center()
-        .justify_center()
-        .when(incognito, |this| {
-            this.a11y(crate::primitives::a11y::Role::Group, "Incognito")
-                .tooltip(tooltip("Incognito".into(), c.p))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-                .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
+    let tip = "Switch between profiles";
+    IconButton::toolbar_surface(id, tip, INDICATOR_HEIGHT, INDICATOR_RADIUS, false, c.p)
+        .w(gpui::auto())
+        .tooltip(tooltip(tip.into(), c.p))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down(MouseButton::Right, {
+            let emit = c.emit.clone();
+            let profile = c.window.profile_id.clone();
+            move |event, window, cx| {
+                cx.stop_propagation();
+                emit.send(
+                    Msg::Menu(Some((
+                        MenuTarget::ProfileItem(profile.clone()),
+                        event.position,
+                    ))),
+                    window,
+                    cx,
+                );
+            }
         })
-        .when(!incognito, |this| {
-            this.hover(move |style| style.bg(p.toolbar_hover))
-                .active(move |style| style.bg(p.toolbar_pressed))
-                .tooltip(tooltip("Switch between profiles".into(), c.p))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_mouse_down(MouseButton::Right, {
-                    let emit = c.emit.clone();
-                    let profile = c.window.profile_id.clone();
-                    move |event, window, cx| {
-                        cx.stop_propagation();
-                        emit.send(
-                            Msg::Menu(Some((
-                                MenuTarget::ProfileItem(profile.clone()),
-                                event.position,
-                            ))),
-                            window,
-                            cx,
-                        );
-                    }
-                })
-                .on_click(move |event, window, cx| {
-                    emit.send(
-                        Msg::Menu(Some((MenuTarget::Profile, event.position()))),
-                        window,
-                        cx,
-                    );
-                })
+        .on_click(move |event, window, cx| {
+            emit.send(
+                Msg::Menu(Some((MenuTarget::Profile, event.position()))),
+                window,
+                cx,
+            );
         })
 }
 
@@ -798,8 +795,7 @@ fn header_tools(c: &Chrome, show_incognito: bool) -> Vec<AnyElement> {
                         },
                         p,
                     )
-                    .square(TOOLS_PLATE, TOOLS_RADIUS)
-                    .glyph(TOOLS_GLYPH)
+                    .size(ardia_theme::tokens::icon_button::TOOLBAR)
                     .tooltip(
                         with_shortcut("Hide Tabs", hint(c.state, "toggleSidebar")),
                         p,

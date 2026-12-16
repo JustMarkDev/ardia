@@ -361,15 +361,12 @@ pub fn site_controls_panel(
     }
     let look = connection_look(spec.level, p.destructive);
     body.push(
-        div()
-            .mx(px(space::XL))
+        crate::primitives::list::divider(p, false, panel::INSET)
             .mt(px(if spec.rows.is_some() {
                 space::M
             } else {
                 space::XL
             }))
-            .h(px(0.5))
-            .bg(p.divider)
             .into_any_element(),
     );
     body.push(

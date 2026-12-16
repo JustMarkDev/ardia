@@ -9,7 +9,6 @@ use gpui::{
 };
 
 pub const BUTTON_HEIGHT: f32 = 36.;
-const DISABLED_FILL_ALPHA: f32 = 0.16;
 pub type Click = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
 #[derive(Clone, Copy, Debug)]
@@ -60,11 +59,16 @@ fn button(face: gpui::Div, id: SharedString, title: SharedString) -> gpui::State
         .debug_selector(move || selector)
 }
 
-fn glass_or_fill(face: gpui::Div, fill: Hsla, glass: bool) -> gpui::Div {
-    if glass {
-        face.glass_surface(crate::primitives::glass::GlassRole::Control.style(fill))
+fn button_glass() -> AnyElement {
+    crate::primitives::glass::regular_glass_fill(capsule(BUTTON_HEIGHT))
+}
+
+fn outlined(face: gpui::Div, ink: &Colors) -> gpui::Div {
+    if ink.glass {
+        face.child(button_glass())
     } else {
-        face.bg(fill)
+        face.border(px(THICK_HAIRLINE))
+            .border_color(ink.no_thanks_border)
     }
 }
 
@@ -94,34 +98,6 @@ pub fn text_link(
         .hover(move |s| s.text_color(hover))
 }
 
-pub fn radio_segment(
-    id: &'static str,
-    label: &'static str,
-    selected: bool,
-    active: Hsla,
-    inactive: Hsla,
-) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .a11y(crate::primitives::a11y::Role::RadioButton, label)
-        .a11y_toggled(selected)
-        .flex_1()
-        .h(px(BUTTON_HEIGHT))
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .text_size(px(crate::primitives::tokens::type_size::body()))
-        .font_weight(if selected {
-            FontWeight::SEMIBOLD
-        } else {
-            FontWeight::MEDIUM
-        })
-        .text_color(if selected { active } else { inactive })
-        .hover(move |s| s.text_color(active))
-        .child(label)
-}
-
 fn button_face() -> gpui::Div {
     div()
         .h(px(BUTTON_HEIGHT))
@@ -140,22 +116,18 @@ pub fn circle_button(
     on_click: Option<Click>,
 ) -> gpui::Stateful<gpui::Div> {
     let ink = *ink;
-    button(
-        glass_or_fill(button_face(), ink.button, ink.glass),
-        id.into(),
-        title.into(),
-    )
-    .aria_disabled(on_click.is_none())
-    .flex_none()
-    .w(px(BUTTON_HEIGHT))
-    .map(|this| match on_click {
-        Some(click) => this
-            .cursor_pointer()
-            .hover(move |s| s.bg(ink.button_hover))
-            .active(|s| pressed_scale(s, press_scale::ICON))
-            .on_click(click),
-        None => this.opacity(DISABLED_OPACITY),
-    })
+    button(outlined(button_face(), &ink), id.into(), title.into())
+        .aria_disabled(on_click.is_none())
+        .flex_none()
+        .w(px(BUTTON_HEIGHT))
+        .map(|this| match on_click {
+            Some(click) => this
+                .cursor_pointer()
+                .hover(move |s| s.bg(ink.outlined_hover))
+                .active(|s| pressed_scale(s, press_scale::ICON))
+                .on_click(click),
+            None => this.opacity(DISABLED_OPACITY),
+        })
 }
 
 pub fn primary_button(
@@ -168,20 +140,13 @@ pub fn primary_button(
 ) -> AnyElement {
     let ink = *ink;
     let title = title.into();
-    let label = if disabled {
-        ink.primary.opacity(DISABLED_OPACITY)
-    } else {
-        ink.primary_text
-    };
+    let label = ink.primary_text;
     button(button_face(), id.into(), title.clone())
         .aria_disabled(disabled)
         .px(px(space::XXL))
         .gap(px(space::S))
-        .bg(if disabled {
-            ink.primary.opacity(DISABLED_FILL_ALPHA)
-        } else {
-            ink.primary
-        })
+        .bg(ink.primary)
+        .when(disabled, |this| this.opacity(DISABLED_OPACITY))
         .when(!disabled, |this| {
             this.cursor_pointer()
                 .hover(move |s| s.bg(ink.primary_hover))
@@ -203,7 +168,7 @@ pub fn secondary_button(
     on_click: Click,
 ) -> AnyElement {
     let title = title.into();
-    let hover = if filled {
+    let hover = if filled && !ink.glass {
         ink.button_hover
     } else {
         ink.outlined_hover
@@ -222,17 +187,13 @@ pub fn secondary_button(
 
 pub fn secondary_button_face(title: SharedString, filled: bool, ink: &Colors) -> gpui::Div {
     let face = button_face().px(px(space::XL));
-    if ink.glass {
-        face.glass_surface(crate::primitives::glass::GlassRole::Control.style(ink.button))
+    if filled && !ink.glass {
+        face.bg(ink.button)
     } else {
-        face.when(filled, |this| this.bg(ink.button))
-            .when(!filled, |this| {
-                this.border(px(THICK_HAIRLINE))
-                    .border_color(ink.no_thanks_border)
-            })
+        outlined(face, ink)
     }
     .font_weight(FontWeight::MEDIUM)
-    .text_color(if filled || ink.glass {
+    .text_color(if filled {
         ink.button_text
     } else {
         ink.no_thanks_text
@@ -246,6 +207,6 @@ pub fn back_button(
     on_click: Option<Click>,
 ) -> AnyElement {
     circle_button(id, "Back", ink, on_click)
-        .child(icon(Icon::ChevronLeft, 12., ink.button_text))
+        .child(icon(Icon::ChevronLeft, 12., ink.no_thanks_text))
         .into_any_element()
 }

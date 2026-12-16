@@ -923,9 +923,24 @@ fn command(text: String) -> Msg {
     Msg::Command(SharedString::from(text))
 }
 
-fn selectable(selected: bool, p: &crate::look::Palette) -> gpui::Div {
-    let selected_fill = p.form_accent.opacity(0x26 as f32 / 255.0);
-    div()
+fn browser_row(view: &ImportWindowView, browser: &ImportBrowser) -> gpui::AnyElement {
+    let p = view.look.p;
+    let selected = view.source.as_deref() == Some(browser.id.as_str());
+    let detail = browser.detail();
+    let key = browser.id.clone();
+    let hover = p.row_hover;
+    let choice = PushButton::choice(
+        SharedString::from(format!("import-source:{}", browser.id)),
+        browser.name.clone(),
+        selected,
+    );
+    choice
+        .debug_selector(move || format!("import-source:{key}"))
+        .h(px(BROWSER_ROW))
+        .px(px(space::L))
+        .flex()
+        .items_center()
+        .gap(px(space::L))
         .rounded(px(radius::card()))
         .border(px(if selected { 2.0 } else { 1.0 }))
         .border_color(if selected {
@@ -933,24 +948,11 @@ fn selectable(selected: bool, p: &crate::look::Palette) -> gpui::Div {
         } else {
             p.group_stroke
         })
-        .bg(if selected { selected_fill } else { p.group_box })
-}
-
-fn browser_row(view: &ImportWindowView, browser: &ImportBrowser) -> gpui::AnyElement {
-    let p = view.look.p;
-    let selected = view.source.as_deref() == Some(browser.id.as_str());
-    let detail = browser.detail();
-    let key = browser.id.clone();
-    let hover = p.row_hover;
-    selectable(selected, &p)
-        .id(SharedString::from(format!("import-source:{}", browser.id)))
-        .debug_selector(move || format!("import-source:{key}"))
-        .h(px(BROWSER_ROW))
-        .px(px(space::L))
-        .flex()
-        .items_center()
-        .gap(px(space::L))
-        .cursor_pointer()
+        .bg(if selected {
+            p.form_accent.opacity(0x26 as f32 / 255.0)
+        } else {
+            p.group_box
+        })
         .when(!selected, |this| this.hover(move |style| style.bg(hover)))
         .on_click(
             view.emit
@@ -1015,6 +1017,8 @@ fn choose_body(view: &ImportWindowView) -> gpui::AnyElement {
                 .into_any_element()
         } else {
             div()
+                .id("import-sources")
+                .a11y(Role::RadioGroup, CHOOSE_TITLE)
                 .flex()
                 .flex_col()
                 .gap(px(space::S))

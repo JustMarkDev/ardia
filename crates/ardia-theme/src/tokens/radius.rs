@@ -2,7 +2,7 @@ pub const NONE: f32 = 0.;
 pub const BADGE: f32 = 4.;
 pub const CONTROL: f32 = 8.;
 pub const FIELD: f32 = CONTROL;
-pub const ROW: f32 = CONTROL;
+pub const ROW: f32 = crate::layout::sidebar::ROW_RADIUS;
 pub const CARD: f32 = 12.;
 pub const PANEL: f32 = 16.;
 pub const SHEET: f32 = PANEL;
@@ -12,7 +12,7 @@ pub const fn capsule(height: f32) -> f32 {
 }
 
 pub const TOOLBAR: f32 = CONTROL;
-pub const PINNED: f32 = CARD;
+pub const PINNED: f32 = crate::layout::sidebar::PINNED_TILE_RADIUS;
 
 fn themed(name: &str, base: f32) -> f32 {
     crate::theme_look::themed_radius(name).unwrap_or(base)

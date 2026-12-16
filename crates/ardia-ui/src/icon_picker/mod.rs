@@ -4,7 +4,7 @@ pub mod symbols;
 use std::sync::Arc;
 use std::time::Duration;
 
-use ardia_theme::tokens::{radius, space};
+use ardia_theme::tokens::{icon_button, radius, space};
 use gpui::{
     Animation, AnimationExt, App, Context, Entity, EventEmitter, FocusHandle, Focusable,
     FontWeight, Hsla, IntoElement, MouseButton, ParentElement, Render, ScrollHandle, SharedString,
@@ -13,8 +13,7 @@ use gpui::{
 
 use crate::host::UiHost;
 use crate::look::Palette;
-use crate::primitives::controls::tooltip;
-use crate::primitives::icons::{Icon, icon};
+use crate::primitives::controls::{search_field_box, tooltip};
 use crate::primitives::text_input::{InputEvent, InputStyle, TextInput, focus_input};
 use crate::scale::px;
 
@@ -37,9 +36,8 @@ pub mod tokens {
     pub const WIDTH: f32 = COLUMNS as f32 * CELL + PAD * 2.0 + HAIRLINE * 2.0;
     pub const GRID_WIDTH: f32 = COLUMNS as f32 * CELL;
     pub const GRID_HEIGHT: f32 = ROWS as f32 * CELL;
-    pub const TOP_ROW: f32 = 30.0;
-    pub const SEARCH_HEIGHT: f32 = 28.0;
-    pub const JUMP_BOX: f32 = 24.0;
+    pub const TOP_ROW: f32 = ardia_theme::tokens::icon_button::TOOLBAR.box_size;
+    pub const JUMP_BOX: f32 = ardia_theme::tokens::icon_button::M.box_size;
     pub const ACTION_HEIGHT: f32 = 24.0;
     pub const GAP: f32 = ardia_theme::tokens::space::M;
     pub const APPEAR_MS: u64 = 150;
@@ -592,7 +590,7 @@ impl IconPickerView {
                     .child(symbol(
                         self.host.as_ref(),
                         name,
-                        11.,
+                        icon_button::M.glyph,
                         tokens::JUMP_BOX,
                         SymbolWeight::Regular,
                         if active { p.text } else { p.icon },
@@ -687,25 +685,13 @@ impl Render for IconPickerView {
                     .flex()
                     .items_center()
                     .gap(px(space::S))
-                    .child(
-                        div()
-                            .flex_1()
-                            .h(px(tokens::SEARCH_HEIGHT))
-                            .rounded(px(radius::control()))
-                            .px(px(space::M))
-                            .bg(p.field)
-                            .flex()
-                            .items_center()
-                            .gap(px(space::XS))
-                            .child(icon(Icon::Search, 12., p.text_secondary))
-                            .child(div().flex_1().child(self.search.clone())),
-                    )
+                    .child(search_field_box(&self.search, &p).flex_1().min_w_0())
                     .children(PICKER_TABS.into_iter().map(|(tab, name, title)| {
                         let active = self.tab == tab;
                         crate::primitives::controls::IconButton::toolbar_surface(
                             SharedString::from(format!("icon-tab:{title}")),
                             title,
-                            30.,
+                            icon_button::TOOLBAR.box_size,
                             radius::toolbar(),
                             active,
                             &p,
@@ -716,8 +702,8 @@ impl Render for IconPickerView {
                         .child(symbol(
                             self.host.as_ref(),
                             name,
-                            15.,
-                            20.,
+                            icon_button::TOOLBAR.glyph,
+                            tokens::SYMBOL_BOX,
                             SymbolWeight::Regular,
                             p.icon,
                         ))

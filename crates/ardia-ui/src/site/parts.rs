@@ -9,12 +9,13 @@ use gpui::{
 };
 
 use crate::icon_picker::symbols::{SymbolWeight, symbol};
-use crate::primitives::a11y::{Accessible, Role};
+use crate::primitives::a11y::Accessible;
 use crate::primitives::appear::{OriginX, Rise, rise};
 use crate::primitives::controls::{
-    ButtonKind, Checkbox, CloseButton, PANEL_CLOSE_BOX, PANEL_CLOSE_GLYPH, PushButton, glass_panel,
-    tooltip,
+    ButtonKind, Checkbox, CloseButton, IconButton, PANEL_CLOSE_BOX, PANEL_CLOSE_GLYPH, PushButton,
+    glass_panel, tooltip,
 };
+use crate::primitives::list::ListRow;
 use crate::primitives::shapes::IconTile;
 use crate::primitives::tokens::{line_height, type_size};
 use crate::scale::px;
@@ -516,32 +517,37 @@ impl PanelRow {
         let double = self.double_click;
         let press_id = self.id.clone();
         let click = self.on_click.filter(|_| pressable);
-        div()
-            .id(ElementId::Name(self.id))
-            .when(pressable && self.selected.is_none(), |this| {
-                this.a11y_button(self.title.clone())
-            })
-            .when_some(self.selected, |this, selected| {
-                this.a11y(
-                    Role::ListBoxOption,
-                    self.accessible_name.unwrap_or_else(|| self.title.clone()),
+        let id = ElementId::Name(self.id);
+        let row = match self.selected {
+            Some(selected) => {
+                let name = self.accessible_name.unwrap_or_else(|| self.title.clone());
+                let hover = match (pressable, selected) {
+                    (true, _) => p.row_hover,
+                    (false, true) => p.row_selected,
+                    (false, false) => gpui::transparent_black(),
+                };
+                ListRow::option_surface(
+                    id,
+                    crate::i18n::shared(name),
+                    selected,
+                    p.row_selected,
+                    hover,
                 )
-                .aria_selected(selected)
-            })
-            .debug_selector(move || selector)
+                .rounded(px(panel::row_radius()))
+            }
+            None => ListRow::base(id, panel::row_radius()).when(pressable, |this| {
+                this.a11y_button(self.title.clone())
+                    .hover(move |s| s.bg(p.row_hover))
+            }),
+        };
+        row.debug_selector(move || selector)
             .min_h(px(panel::ROW_HEIGHT))
             .mx(px(panel::ROW_INSET))
             .px(px(panel::ROW_PADDING))
-            .rounded(px(panel::row_radius()))
-            .flex()
-            .flex_row()
-            .items_center()
             .gap(px(panel::ICON_GAP))
             .when(self.disabled, |this| this.opacity(UNAVAILABLE_OPACITY))
-            .when(self.selected == Some(true), |this| this.bg(p.row_selected))
             .when(pressable, |this| {
                 this.cursor_pointer()
-                    .hover(move |s| s.bg(p.row_hover))
                     .active(move |s| s.bg(p.popover_row_pressed))
             })
             .when_some(self.tooltip, |this, tip| this.tooltip(tooltip(tip, &p)))
@@ -589,12 +595,7 @@ impl PanelRow {
 }
 
 pub fn panel_separator(c: &Chrome) -> AnyElement {
-    div()
-        .mx(px(space::XL))
-        .my(px(panel::SEPARATOR_GAP))
-        .h(px(0.5))
-        .bg(c.p.divider)
-        .into_any_element()
+    crate::primitives::controls::separator(c.p).into_any_element()
 }
 
 pub fn section_label(
@@ -685,12 +686,6 @@ pub fn panel_header(
         .into_any_element()
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TileShape {
-    Tile,
-    Capsule,
-}
-
 fn tile_fill(t: SiteTokens, open: bool, quiet: bool) -> Option<Hsla> {
     match (open, quiet) {
         (true, _) => Some(t.tile_pressed),
@@ -701,7 +696,6 @@ fn tile_fill(t: SiteTokens, open: bool, quiet: bool) -> Option<Hsla> {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TileSpec {
-    pub shape: TileShape,
     pub height: f32,
     pub open: bool,
     pub quiet: bool,
@@ -711,7 +705,6 @@ pub struct TileSpec {
 impl TileSpec {
     pub fn tile(height: f32) -> Self {
         TileSpec {
-            shape: TileShape::Tile,
             height,
             open: false,
             quiet: false,
@@ -727,7 +720,6 @@ pub fn tile(
     on_click: Option<Click>,
 ) -> gpui::Stateful<gpui::Div> {
     let TileSpec {
-        shape,
         height,
         open,
         quiet,
@@ -737,10 +729,6 @@ pub fn tile(
     let t = site_tokens(p.dark);
     let id: SharedString = id.into();
     let selector = id.to_string();
-    let corner = match shape {
-        TileShape::Tile => radius::control(),
-        TileShape::Capsule => ardia_theme::tokens::capsule(height),
-    };
     let hover = if quiet { p.row_hover } else { t.tile_hover };
     let pressed = if quiet {
         p.popover_row_pressed
@@ -751,7 +739,7 @@ pub fn tile(
         .id(ElementId::Name(id))
         .debug_selector(move || selector)
         .h(px(height))
-        .rounded(px(corner))
+        .rounded(px(radius::control()))
         .when_some(tile_fill(t, open, quiet), |this, fill| this.bg(fill))
         .when(stroke, |this| {
             this.border(px(0.5)).border_color(t.tile_stroke)
@@ -906,32 +894,29 @@ pub fn setting_row(
     let t = site_tokens(p.dark);
     let id: SharedString = id.into();
     let selector = id.to_string();
-    let pressable = on_click.is_some();
     let title: SharedString = title.into();
     let value: SharedString = value.into();
-    div()
-        .id(ElementId::Name(id))
-        .when(pressable, |this| {
-            this.a11y_button(format!("{title}: {value}"))
-        })
-        .debug_selector(move || selector)
+    let id = ElementId::Name(id);
+    let row = match on_click {
+        Some(click) => ListRow::surface(
+            id,
+            format!("{title}: {value}"),
+            panel::row_radius(),
+            move |event, window, cx| {
+                cx.stop_propagation();
+                click(event, window, cx)
+            },
+        )
+        .cursor_pointer()
+        .hover(move |s| s.bg(p.row_hover))
+        .active(move |s| s.bg(p.popover_row_pressed)),
+        None => ListRow::base(id, panel::row_radius()).cursor_default(),
+    };
+    row.debug_selector(move || selector)
         .h(px(SETTING_HEIGHT))
         .mx(px(panel::ROW_INSET))
         .px(px(panel::ROW_PADDING))
-        .rounded(px(panel::row_radius()))
-        .flex()
-        .flex_row()
-        .items_center()
         .gap(px(panel::ICON_GAP))
-        .when_some(on_click, |this, click| {
-            this.cursor_pointer()
-                .hover(move |s| s.bg(p.row_hover))
-                .active(move |s| s.bg(p.popover_row_pressed))
-                .on_click(move |event, window, cx| {
-                    cx.stop_propagation();
-                    click(event, window, cx)
-                })
-        })
         .child(
             div()
                 .flex_none()
@@ -974,13 +959,6 @@ pub fn setting_row(
                         .child(value),
                 ),
         )
-        .map(|this| {
-            if pressable {
-                this
-            } else {
-                this.cursor_default()
-            }
-        })
         .into_any_element()
 }
 
@@ -1041,20 +1019,22 @@ pub fn chip_button(c: &Chrome, chip: Chip, on_click: Option<Click>) -> AnyElemen
 pub fn more_button(c: &Chrome, on_click: Click) -> AnyElement {
     let p = *c.p;
     let label = "More Site Controls";
-    tile(
-        c,
+    let t = site_tokens(p.dark);
+    IconButton::toolbar_surface_on(
+        div().bg(t.tile),
         "site-more",
-        TileSpec {
-            shape: TileShape::Capsule,
-            ..TileSpec::tile(FOOTER_CONTROL)
-        },
-        Some(on_click),
+        label,
+        FOOTER_CONTROL,
+        ardia_theme::tokens::capsule(FOOTER_CONTROL),
+        false,
+        (t.tile_hover, t.tile_pressed),
     )
-    .a11y_button(label)
-    .w(px(FOOTER_CONTROL))
-    .flex()
-    .items_center()
-    .justify_center()
+    .debug_selector(|| "site-more".into())
+    .cursor_pointer()
+    .on_click(move |event, window, cx| {
+        cx.stop_propagation();
+        on_click(event, window, cx)
+    })
     .tooltip(tooltip(label.into(), &p))
     .child(sym_weight(
         c,

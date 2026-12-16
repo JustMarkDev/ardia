@@ -12,14 +12,15 @@ use gpui::{
 };
 
 use crate::msg::{Emit, Msg};
-use crate::primitives::controls::{CloseButton, PillButton};
+use crate::primitives::controls::{ButtonKind, CloseButton, PillButton, PushButton};
 use crate::primitives::icons::{Icon, icon};
+use crate::primitives::tokens::{HAIRLINE, space};
 use crate::window::chrome::Chrome;
 
-pub const CARD_TOP: f32 = 10.0;
+pub const CARD_TOP: f32 = space::ML;
 pub const CARD_RADIUS: f32 = ardia_theme::tokens::radius::CARD;
-pub const CARD_PAD: f32 = ardia_theme::tokens::space::ML;
-pub const CARD_GAP: f32 = ardia_theme::tokens::space::S;
+pub const CARD_PAD: f32 = space::ML;
+pub const CARD_GAP: f32 = space::S;
 
 thread_local! {
     static DECLINED: Cell<bool> = const { Cell::new(false) };
@@ -207,7 +208,7 @@ pub fn upsell(c: &Chrome) -> Option<AnyElement> {
             .p(px(CARD_PAD))
             .rounded(px(CARD_RADIUS))
             .bg(fill)
-            .border(px(0.5))
+            .border(px(HAIRLINE))
             .border_color(stroke)
             .flex()
             .flex_col()
@@ -237,7 +238,7 @@ pub fn upsell(c: &Chrome) -> Option<AnyElement> {
                             .child(SharedString::from(format!("{count} unused tabs"))),
                     )
                     .child(
-                        div().my(px(-4.0)).mr(px(-4.0)).child(
+                        div().my(px(-space::XS)).mr(px(-space::XS)).child(
                             CloseButton::new("clean-up-not-now", c.p)
                                 .tooltip("Not Now")
                                 .on_click(|_, window, _| {
@@ -287,20 +288,13 @@ pub fn upsell(c: &Chrome) -> Option<AnyElement> {
                     ),
             )
             .child(
-                div().flex().justify_center().mt(px(-2.0)).child(
-                    crate::primitives::controls::PushButton::surface(
-                        "clean-up-never",
-                        crate::i18n::t("Don’t show again"),
-                        move |_, window, cx| {
+                div().flex().justify_center().mt(px(-space::XXS)).child(
+                    PushButton::new("clean-up-never", "Don’t show again", c.p)
+                        .kind(ButtonKind::Link)
+                        .on_click(move |_, window, cx| {
                             ardia_telemetry::counts::count("clean_up_suggestion_never_again");
                             send_all(&never_emit, vec![never.clone()], window, cx)
-                        },
-                    )
-                    .text_size(px(crate::primitives::tokens::type_size::small()))
-                    .text_color(p.text_tertiary)
-                    .hover(move |s| s.text_color(p.text_secondary))
-                    .cursor_pointer()
-                    .child(crate::i18n::t("Don’t show again")),
+                        }),
                 ),
             )
             .into_any_element(),

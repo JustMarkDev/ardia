@@ -1226,7 +1226,7 @@ fn list_card(
                 )
                 .children(open_all),
         )
-        .child(div().flex_none().h(px(1.)).bg(p.divider))
+        .child(crate::primitives::shapes::Divider::horizontal(&p).thick())
         .child(div().flex_1().min_h_0().child(body))
         .into_any_element()
 }
@@ -1376,12 +1376,11 @@ fn bookmark_row(
         index: row.index,
         folder: row.folder,
     };
-    let fill = if row.selected {
-        Some(p.row_selected)
-    } else if row.highlighted {
-        Some(drop_target(&p))
+    let drop_fill = (row.highlighted && !row.selected).then(|| drop_target(&p));
+    let hover = if row.selected {
+        p.row_selected
     } else {
-        None
+        drop_fill.unwrap_or(p.row_hover)
     };
     let click = ctx.clone();
     let middle = ctx.clone();
@@ -1404,7 +1403,16 @@ fn bookmark_row(
             .when(top, |this| this.top(px(-model::DROP_LINE / 2.)))
             .when(!top, |this| this.bottom(px(-model::DROP_LINE / 2.)))
     };
-    crate::primitives::list::ListRow::base(("bookmark-row", row.index), radius::control())
+    let option = crate::primitives::list::ListRow::option_surface(
+        ("bookmark-row", row.index),
+        row.title.clone(),
+        selected,
+        p.row_selected,
+        hover,
+    );
+    option
+        .flex_none()
+        .rounded(px(radius::control()))
         .debug_selector({
             let title = row.title.clone();
             move || format!("bookmark-row:{title}")
@@ -1414,10 +1422,7 @@ fn bookmark_row(
         .h(px(model::ROW))
         .px(px(space::ML))
         .gap(px(space::ML))
-        .when_some(fill, |this, fill| this.bg(fill))
-        .when(fill.is_none(), |this| {
-            this.hover(move |style| style.bg(p.row_hover))
-        })
+        .when_some(drop_fill, |this, fill| this.bg(fill))
         .on_click(move |event, window, cx| {
             let target = format!("bookmark-row:{}", id.as_str());
             if crate::click_chain::click(&target, event, window) >= 2 {

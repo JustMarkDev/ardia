@@ -4,7 +4,7 @@ use ardia_state::model::{SidebarSide, TabLayout};
 use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, ProfileId, ProfilePatch, WindowId};
 use ardia_theme::ProfileColor;
-use ardia_theme::tokens::{capsule, concentric, radius, swatch};
+use ardia_theme::tokens::{bar_button, capsule, concentric, icon_button, radius, swatch};
 use gpui::{
     AnyElement, App, ElementId, IntoElement, MouseButton, ParentElement, RenderOnce, SharedString,
     Styled, Window, div, prelude::*,
@@ -12,20 +12,20 @@ use gpui::{
 
 use crate::look::Palette;
 use crate::msg::{Emit, Msg};
-use crate::primitives::controls::{RadioLook, Segmented, radio, tooltip};
+use crate::primitives::controls::{IconButton, RadioLook, Segmented, radio, tooltip};
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::theme_bridge::hsla;
 use crate::primitives::tokens::space;
 use crate::window::chrome::Chrome;
 
 pub const INSET: f32 = ardia_theme::tokens::space::XL;
-pub const BUTTON: f32 = 30.0;
-pub const GLYPH: f32 = 14.0;
+pub const BUTTON: f32 = icon_button::TOOLBAR.box_size;
+pub const GLYPH: f32 = bar_button::ICON_GLYPH;
 pub const GLYPH_DROP: f32 = 1.5;
 pub const PANEL_WIDTH: f32 = 432.0;
 pub const PANEL_PRIORITY: usize = 3;
 pub const PANEL_RADIUS: f32 = ardia_theme::tokens::radius::CARD;
-pub const PANEL_GAP_ABOVE_BUTTON: f32 = 8.0;
+pub const PANEL_GAP_ABOVE_BUTTON: f32 = space::M;
 pub const PANEL_PAD: f32 = ardia_theme::tokens::space::XL;
 pub const SWATCH: f32 = 28.0;
 pub const SWATCH_GAP: f32 = ardia_theme::tokens::space::XS;
@@ -596,9 +596,9 @@ fn panel(
                                 .flex()
                                 .items_center()
                                 .justify_between()
-                                .when(!side_on, |this| this.opacity(OFF_OPACITY))
                                 .child(
                                     div()
+                                        .when(!side_on, |this| this.opacity(OFF_OPACITY))
                                         .text_size(
                                             px(crate::primitives::tokens::type_size::small()),
                                         )
@@ -611,6 +611,8 @@ fn panel(
                                         usize::from(corner.side == SidebarSide::Right),
                                         p,
                                     )
+                                    .label(SIDE)
+                                    .disabled(!side_on)
                                     .option("Left", None)
                                     .option("Right", None)
                                     .on_select(
@@ -664,8 +666,6 @@ impl RenderOnce for PersonalizeCorner {
         let toggle = state.clone();
         let close = state;
         let glyph = if open { p.icon } else { p.text_tertiary };
-        let hover = p.toolbar_hover;
-        let pressed = p.toolbar_pressed;
         div()
             .absolute()
             .inset_0()
@@ -687,30 +687,28 @@ impl RenderOnce for PersonalizeCorner {
                 )
             })
             .child(
-                crate::primitives::controls::PushButton::surface(
+                IconButton::toolbar_surface(
                     "ntp-customize",
                     "Personalize",
-                    move |_, _, cx| {
-                        toggle.update(cx, |open, cx| {
-                            open.open = !open.open;
-                            cx.notify();
-                        })
-                    },
+                    BUTTON,
+                    capsule(BUTTON),
+                    open,
+                    &p,
                 )
                 .aria_expanded(open)
                 .debug_selector(|| "ntp-customize".into())
                 .absolute()
                 .right(px(INSET))
                 .bottom(px(INSET - GLYPH_DROP))
-                .size(px(BUTTON))
-                .rounded_full()
-                .flex()
-                .items_center()
-                .justify_center()
                 .cursor_pointer()
-                .when(open, |this| this.bg(hover))
-                .hover(move |style| style.bg(hover))
-                .active(move |style| style.bg(pressed))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    toggle.update(cx, |open, cx| {
+                        open.open = !open.open;
+                        cx.notify();
+                    })
+                })
                 .tooltip(tooltip("Personalize".into(), &p))
                 .child(icon(Icon::Palette, GLYPH, glyph)),
             )

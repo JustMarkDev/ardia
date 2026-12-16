@@ -467,9 +467,18 @@ impl OnboardingWindowView {
     }
 
     pub(super) fn warm_desktop_icons(&self) {
-        for path in std::iter::once(FINDER).chain(DOCK_APPS) {
+        for path in std::iter::once(FINDER)
+            .chain(DOCK_APPS)
+            .chain(source::own_bundle())
+        {
             self.host.file_icon(path, 64.0);
         }
+    }
+
+    fn ardia_dock_icon(&self, size: f32) -> AnyElement {
+        img(source::system_app_icon(self.host.as_ref(), 64.0))
+            .size(px(size))
+            .into_any_element()
     }
 
     fn desktop_icon(&self, path: &'static str, size: f32) -> AnyElement {
@@ -578,7 +587,7 @@ impl OnboardingWindowView {
                                 cx.new(|_| crate::primitives::controls::EmptyDrag)
                             })
                         })
-                        .child(img(source::app_icon()).size(px(icon.side)))
+                        .child(self.ardia_dock_icon(icon.side))
                         .when(frame.open > 0.0, |el| {
                             el.child(
                                 at(icon.side * 0.5 - 2., icon.side - 1., 4., 4.)
