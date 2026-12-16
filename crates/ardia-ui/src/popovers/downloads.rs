@@ -240,11 +240,7 @@ fn row(c: &Chrome, download: &Download) -> AnyElement {
         0.0
     };
     let group = SharedString::from(format!("download-row:{id}"));
-    let reveal = if cfg!(target_os = "macos") {
-        "Show in Finder"
-    } else {
-        "Show in File Explorer"
-    };
+    let reveal = crate::platform_copy::SHOW_IN_FILE_MANAGER;
     div()
         .id(SharedString::from(format!("download:{id}")))
         .debug_selector({
@@ -1143,18 +1139,11 @@ pub fn download_menu(download: &Download, opens_when_done: bool) -> Vec<MenuEntr
                 .enabled(exists)
                 .msg(Msg::OpenDownload(download.path.clone()))
                 .entry(),
-            MenuItem::new(
-                "reveal",
-                if cfg!(target_os = "macos") {
-                    "Show in Finder"
-                } else {
-                    "Show in File Explorer"
-                },
-            )
-            .icon(Icon::Folder)
-            .enabled(exists)
-            .msg(Msg::Reveal(download.path.clone()))
-            .entry(),
+            MenuItem::new("reveal", crate::platform_copy::SHOW_IN_FILE_MANAGER)
+                .icon(Icon::Folder)
+                .enabled(exists)
+                .msg(Msg::Reveal(download.path.clone()))
+                .entry(),
         ]
     };
     sections(vec![
@@ -1280,14 +1269,7 @@ mod tests {
         assert_eq!(titles(&held)[..2], ["Keep", "Discard"]);
         assert_eq!(
             titles(&download(DownloadState::Finished))[..2],
-            [
-                "Open",
-                if cfg!(target_os = "macos") {
-                    "Show in Finder"
-                } else {
-                    "Show in File Explorer"
-                }
-            ]
+            ["Open", crate::platform_copy::SHOW_IN_FILE_MANAGER]
         );
     }
 

@@ -303,7 +303,7 @@ pub fn validate_site_search(
         return Err(error.into());
     }
     if too_long(brand_color.trim(), MAX_BRAND_COLOR_INPUT) {
-        return Err("Enter a hex colour like #D97757.".into());
+        return Err("Enter a hex color like #D97757.".into());
     }
     let brand_color = normalize_brand_color(brand_color)?;
     let key = keyword_key(&keyword);
@@ -1409,7 +1409,7 @@ mod tests {
         assert!(
             add(&[], "New", "new", ok_url, &long_color)
                 .unwrap_err()
-                .contains("colour")
+                .contains("color")
         );
         assert!(add(&[], &"n".repeat(MAX_SITE_SEARCH_NAME), "new", ok_url, "").is_ok());
 

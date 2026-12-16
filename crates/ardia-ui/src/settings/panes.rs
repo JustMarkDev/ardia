@@ -1743,9 +1743,9 @@ fn tab_strip_mode(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
 }
 
 pub const CONTAINER_INDICATORS: [(&str, &str, &str); 3] = [
-    ("tint", "Tint", "The tab takes on the container colour."),
-    ("lines", "Lines", "A coloured line marks the tab."),
-    ("glossy", "Glossy", "A colour sheen fades down the tab."),
+    ("tint", "Tint", "The tab takes on the container color."),
+    ("lines", "Lines", "A colored line marks the tab."),
+    ("glossy", "Glossy", "A color sheen fades down the tab."),
 ];
 
 fn tab_indicator(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
@@ -1813,7 +1813,7 @@ fn command_bar_placement(view: &SettingsWindowView, row: &'static Row) -> AnyEle
                     .text_center()
                     .text_size(px(crate::primitives::tokens::type_size::caption()))
                     .text_color(p.text_tertiary)
-                    .child(crate::i18n::t("Minimalism mode hides the address, so ⌘L opens in the center while it’s on.")),
+                    .child(rows::shown_keys("Minimalism mode hides the address, so ⌘L opens in the center while it’s on.")),
             )
         })
         .into_any_element()
@@ -2746,11 +2746,15 @@ fn plugin_list(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
                         ),
                 )
                 .child(
-                    PushButton::new("plugins-show-folder", "Show in Finder", &p)
-                        .disabled(view.host.plugin_folder().is_none())
-                        .on_click(view.emit.click(Msg::Command(SharedString::new_static(
-                            "settings:showPluginsFolder",
-                        )))),
+                    PushButton::new(
+                        "plugins-show-folder",
+                        crate::platform_copy::SHOW_IN_FILE_MANAGER,
+                        &p,
+                    )
+                    .disabled(view.host.plugin_folder().is_none())
+                    .on_click(view.emit.click(Msg::Command(
+                        SharedString::new_static("settings:showPluginsFolder"),
+                    ))),
                 ),
         )
         .child(group(&p, rows))

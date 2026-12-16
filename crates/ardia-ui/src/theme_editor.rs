@@ -661,7 +661,7 @@ impl ThemeEditor {
                     .text_size(px(crate::primitives::tokens::type_size::caption()))
                     .text_color(p.text_secondary)
                     .child(SharedString::from(format!(
-                        "{count} of {MAX_THEME_STOPS} colours"
+                        "{count} of {MAX_THEME_STOPS} colors"
                     ))),
             )
             .child(
@@ -686,14 +686,14 @@ impl ThemeEditor {
                     .child(stepper(
                         "remove",
                         crate::primitives::icons::Icon::Minus,
-                        "Remove Colour",
+                        "Remove Color",
                         count > 1,
                         remove,
                     ))
                     .child(stepper(
                         "add",
                         crate::primitives::icons::Icon::Plus,
-                        "Add Colour",
+                        "Add Color",
                         count < MAX_THEME_STOPS,
                         add,
                     )),

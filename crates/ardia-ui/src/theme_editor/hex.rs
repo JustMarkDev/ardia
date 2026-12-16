@@ -13,7 +13,7 @@ use crate::scale::px;
 pub type ApplyHex = Rc<dyn Fn(RgbaColor, bool, &mut Window, &mut App)>;
 
 pub const HEX_PLACEHOLDER: &str = "#RRGGBB";
-pub const HEX_LABEL: &str = "Hex colour";
+pub const HEX_LABEL: &str = "Hex color";
 
 pub fn typed_colour(text: &str) -> Option<RgbaColor> {
     RgbaColor::parse_hex_rgb(text)

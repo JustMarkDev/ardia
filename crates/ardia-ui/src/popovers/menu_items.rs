@@ -1462,7 +1462,7 @@ pub fn shared_folder_items(group: &GroupId, shared: &SharedFolderMenu) -> Vec<Me
                     .entry(),
                 MenuEntry::Separator,
                 share,
-                MenuItem::new("revealFolder", "Show in Finder")
+                MenuItem::new("revealFolder", crate::platform_copy::SHOW_IN_FILE_MANAGER)
                     .icon(Icon::Folder)
                     .msg(shared_command("reveal", group))
                     .entry(),

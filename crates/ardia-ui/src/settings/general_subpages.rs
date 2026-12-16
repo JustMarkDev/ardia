@@ -698,7 +698,7 @@ fn hidden_elements_section(view: &SettingsWindowView) -> Vec<AnyElement> {
     let mut out = vec![header(
         &p,
         "Hidden elements",
-        Some(SharedString::new_static(note)),
+        Some(crate::settings::rows::shown_keys(note)),
         picker,
     )];
     if !hosts.rows.is_empty() {

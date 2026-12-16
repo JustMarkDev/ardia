@@ -15,7 +15,8 @@ pub(super) use preview_frame::PreviewFrame;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ardia_state::settings::Settings;
+use ardia_state::settings::{Settings, WindowButtons};
+use ardia_state::shortcuts::Platform;
 use ardia_theme::layout::{CARD_INSET, DEFAULT_WINDOW_CORNER_RADIUS};
 use ardia_theme::tokens::{radius, site_toolbar_roles, space};
 use ardia_theme::{
@@ -1204,26 +1205,41 @@ pub(super) fn frame_lights(scale: f32) -> Div {
         .debug_selector(|| "onboarding-preview-lights".into())
 }
 
+fn preview_draws_traffic_lights(platform: Platform, style: WindowButtons) -> bool {
+    platform == Platform::Mac
+        || (platform == Platform::Linux && style == WindowButtons::TrafficLights)
+}
+
 fn lights_at(scale: f32, x: f32, y: f32) -> Div {
     use gpui::px;
     const COLORS: [u32; 3] = [0xFF5F57, 0xFEBC2E, 0x28C840];
+    let shown = preview_draws_traffic_lights(
+        crate::window::caption_buttons::platform(),
+        crate::window::caption_buttons::style(),
+    );
     div()
         .absolute()
         .left(px((x - 6.) * scale))
         .top(px((y - 6.) * scale))
         .w(px(52. * scale))
         .h(px(12. * scale))
-        .children(COLORS.into_iter().enumerate().map(|(i, color)| {
-            div()
-                .absolute()
-                .left(px(i as f32 * 20. * scale))
-                .top_0()
-                .size(px(12. * scale))
-                .rounded_full()
-                .bg(c(RgbaColor::hex(color)))
-                .border(px(0.5))
-                .border_color(c(RgbaColor::black(0.14)))
-        }))
+        .children(
+            COLORS
+                .into_iter()
+                .filter(|_| shown)
+                .enumerate()
+                .map(|(i, color)| {
+                    div()
+                        .absolute()
+                        .left(px(i as f32 * 20. * scale))
+                        .top_0()
+                        .size(px(12. * scale))
+                        .rounded_full()
+                        .bg(c(RgbaColor::hex(color)))
+                        .border(px(0.5))
+                        .border_color(c(RgbaColor::black(0.14)))
+                }),
+        )
 }
 
 fn favicon(k: Kit, t: Tab, size: f32) -> AnyElement {
@@ -3665,6 +3681,38 @@ fn links(k: Kit, phase: f32, opts: &SceneOpts, little: bool) -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn the_preview_draws_traffic_lights_only_where_the_window_wears_them(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::window::caption_buttons;
+        use gpui::{point, px, size};
+        use std::{cell::Cell, rc::Rc};
+
+        let visual = cx.add_empty_window();
+        let initial = caption_buttons::style();
+        for (platform, style, expected) in [
+            (Platform::Mac, WindowButtons::Native, 3),
+            (Platform::Windows, WindowButtons::Native, 0),
+            (Platform::Linux, WindowButtons::Native, 0),
+            (Platform::Linux, WindowButtons::Hidden, 0),
+            (Platform::Linux, WindowButtons::TrafficLights, 3),
+        ] {
+            caption_buttons::draw_as(Some(platform));
+            caption_buttons::set_style(style);
+            let dots = Rc::new(Cell::new(None));
+            let observed = dots.clone();
+            visual.draw(point(px(0.), px(0.)), size(px(100.), px(40.)), |_, _| {
+                frame_lights(1.).on_children_prepainted(move |children, _, _| {
+                    observed.set(Some(children.len()));
+                })
+            });
+            caption_buttons::set_style(initial);
+            caption_buttons::draw_as(None);
+            assert_eq!(dots.get(), Some(expected), "{platform:?} {style:?}");
+        }
+    }
 
     #[test]
     fn the_field_panel_grows_its_content_from_the_crumb() {

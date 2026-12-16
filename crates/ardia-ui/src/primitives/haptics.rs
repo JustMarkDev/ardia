@@ -17,6 +17,10 @@ pub fn install_performer(perform: fn()) {
     PERFORMER.with(|cell| cell.set(Some(perform)));
 }
 
+pub fn available() -> bool {
+    PERFORMER.with(|cell| cell.get().is_some())
+}
+
 pub fn set_reorder_haptics(on: bool) {
     REORDER_ON.with(|cell| cell.set(on));
 }

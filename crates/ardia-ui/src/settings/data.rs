@@ -963,7 +963,7 @@ pub fn appear_as(name: &str) -> String {
 
 pub fn id_detail(install_id: &str) -> String {
     let short: String = install_id.chars().take(8).collect();
-    format!("ID {short}…, shown as a name and colours made from it. Never stored or sent.")
+    format!("ID {short}…, shown as a name and colors made from it. Never stored or sent.")
 }
 
 pub fn reset_done(name: &str) -> String {

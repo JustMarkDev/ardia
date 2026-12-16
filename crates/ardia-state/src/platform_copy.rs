@@ -34,6 +34,14 @@ pub const fn file_manager(platform: Platform) -> &'static str {
     }
 }
 
+pub const fn show_in_file_manager(platform: Platform) -> &'static str {
+    match platform {
+        Platform::Mac => "Show in Finder",
+        Platform::Windows => "Show in File Explorer",
+        Platform::Linux => "Show in Files",
+    }
+}
+
 pub const fn os_name(platform: Platform) -> &'static str {
     match platform {
         Platform::Mac => "macOS",
@@ -61,6 +69,7 @@ pub const COMPUTER: &str = computer(PLATFORM);
 pub const COMPUTER_TITLE: &str = computer_title(PLATFORM);
 pub const SECRET_STORE: &str = secret_store(PLATFORM);
 pub const FILE_MANAGER: &str = file_manager(PLATFORM);
+pub const SHOW_IN_FILE_MANAGER: &str = show_in_file_manager(PLATFORM);
 pub const OS_NAME: &str = os_name(PLATFORM);
 
 pub const MAC_ONLY_WORDS: [&str; 7] = [

@@ -388,7 +388,7 @@ fn custom_site_searches_add_edit_delete_without_changing_default_engines(cx: &mu
         .expect("open");
     assert_eq!(
         color_err.as_deref(),
-        Some("Enter a hex colour like #D97757.")
+        Some("Enter a hex color like #D97757.")
     );
 
     cx.update(|cx| fields[3].update(cx, |input, cx| input.set_text("#6366f1", false, cx)));

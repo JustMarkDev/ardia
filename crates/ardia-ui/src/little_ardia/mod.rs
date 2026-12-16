@@ -1787,8 +1787,8 @@ fn little_bar(
     let height = LITTLE_ARDIA_BAR_HEIGHT;
     let button_top = (height - SMALL_BAR_BUTTON) / 2.0;
     let has_url = tab.is_some_and(|t| !t.url.is_empty());
-    let link = crate::keybindings::hint(c.state, "copyUrl").or_else(|| Some("⇧⌘C".to_owned()));
-    let open = crate::keybindings::hint(c.state, "openFile").or_else(|| Some("⌘O".to_owned()));
+    let link = crate::keybindings::hint(c.state, "copyUrl");
+    let open = crate::keybindings::hint(c.state, "openFile");
     let buttons = vec![
         SmallButton {
             id: "little-copy".into(),

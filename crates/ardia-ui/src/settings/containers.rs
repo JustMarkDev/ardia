@@ -234,12 +234,12 @@ pub fn sheet(view: &SettingsWindowView) -> Vec<AnyElement> {
                 .mt(px(12.))
                 .text_size(px(type_size::caption()))
                 .text_color(p.text_secondary)
-                .child("Colour"),
+                .child("Color"),
         )
         .child(
             div()
                 .id("container-colors")
-                .a11y(Role::RadioGroup, "Container colour")
+                .a11y(Role::RadioGroup, "Container color")
                 .mt(px(4.))
                 .flex()
                 .flex_wrap()

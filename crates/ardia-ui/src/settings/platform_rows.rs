@@ -1,3 +1,5 @@
+use ardia_state::shortcuts::{Platform, key_text};
+
 use super::rows::{Options, When};
 
 pub const APP_ICON_PLACES: &str = if cfg!(target_os = "macos") {
@@ -37,3 +39,24 @@ pub(super) const ADDRESS_BAR_ACTION: Options = if cfg!(target_os = "macos") {
         ("findOnPage", "Find on Page"),
     ]
 };
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InputCapabilities {
+    pub global_shortcut: bool,
+    pub haptics: bool,
+}
+
+pub fn keys_for(text: &str, platform: Platform) -> String {
+    if platform.is_mac() {
+        return text.to_owned();
+    }
+    let text = text
+        .replace("⌃Tab", "Ctrl+Tab")
+        .replace("⌃1–⌃9", "⌥1–⌥9")
+        .replace("⌘Q", "Ctrl+Shift+Q");
+    key_text(&text, platform).into_owned()
+}
+
+pub fn shown_keys(text: &str) -> gpui::SharedString {
+    keys_for(crate::i18n::tr(text), Platform::current()).into()
+}

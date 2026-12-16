@@ -113,11 +113,7 @@ fn action_title(toast: &Toast, action: &str) -> &'static str {
         return "Save";
     }
     if reveal_target(action).is_some() {
-        if cfg!(target_os = "macos") {
-            "Show in Finder"
-        } else {
-            "Show in File Explorer"
-        }
+        crate::platform_copy::SHOW_IN_FILE_MANAGER
     } else if action == OPEN_SETTINGS_ACTION
         || action == ENGINE_VIDEO_SETTINGS_ACTION
         || action.starts_with("openSettings:")
