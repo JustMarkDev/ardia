@@ -177,7 +177,7 @@ impl WaylandSurfaceState {
                 &surface,
                 target_output.as_ref(),
                 super::layer_shell::wayland_layer(options.layer),
-                options.namespace.clone(),
+                truncate_wayland_wire_string(&options.namespace),
                 &globals.qh,
                 surface.id(),
             );
@@ -603,11 +603,15 @@ impl WaylandWindowState {
 
         if let WaylandSurfaceState::Xdg(ref xdg_state) = surface_state {
             if let Some(title) = options.titlebar.and_then(|titlebar| titlebar.title) {
-                xdg_state.toplevel.set_title(title.to_string());
+                xdg_state
+                    .toplevel
+                    .set_title(truncate_wayland_wire_string(title.as_ref()));
             }
 
             if let Some(app_id) = options.app_id.as_ref() {
-                xdg_state.toplevel.set_app_id(app_id.clone());
+                xdg_state
+                    .toplevel
+                    .set_app_id(truncate_wayland_wire_string(app_id));
             }
 
             // Set max window size based on the GPU's maximum texture dimension.
@@ -2367,7 +2371,7 @@ impl PlatformWindow for WaylandWindow {
                 &state.globals.qh,
                 PendingActivation::Window(state.surface.id()),
             );
-            token.set_app_id(app_id);
+            token.set_app_id(truncate_wayland_wire_string(&app_id));
             // Without a recent press the compositor won't grant focus, but still request a
             // token: KWin and Mutter mark the window as demanding attention and end their
             // launch feedback once the token is passed to `activate`.
@@ -2404,14 +2408,14 @@ impl PlatformWindow for WaylandWindow {
 
     fn set_title(&mut self, title: &str) {
         if let Some(toplevel) = self.borrow().surface_state.toplevel() {
-            toplevel.set_title(title.to_string());
+            toplevel.set_title(truncate_wayland_wire_string(title));
         }
     }
 
     fn set_app_id(&mut self, app_id: &str) {
         let mut state = self.borrow_mut();
         if let Some(toplevel) = state.surface_state.toplevel() {
-            toplevel.set_app_id(app_id.to_owned());
+            toplevel.set_app_id(truncate_wayland_wire_string(app_id));
         }
         state.app_id = Some(app_id.to_owned());
     }
@@ -3456,4 +3460,69 @@ fn inset_by_tiling(mut bounds: Bounds<Pixels>, inset: Pixels, tiling: Tiling) ->
     }
 
     bounds
+}
+
+const MAX_WAYLAND_WIRE_STRING_BYTES: usize = 2048;
+
+fn truncate_wayland_wire_string(value: &str) -> String {
+    if value.len() <= MAX_WAYLAND_WIRE_STRING_BYTES {
+        return value.to_owned();
+    }
+    let mut end = MAX_WAYLAND_WIRE_STRING_BYTES;
+    while end > 0 && !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    value[..end].to_owned()
+}
+
+#[cfg(test)]
+mod wayland_wire_string_tests {
+    use super::{MAX_WAYLAND_WIRE_STRING_BYTES, truncate_wayland_wire_string};
+
+    const WAYLAND_MAX_MESSAGE_BYTES: usize = 4096;
+
+    fn wayland_string_message_bytes(value: &str) -> usize {
+        let payload_with_nul = value.len() + 1;
+        let padded_payload = (payload_with_nul + 3) & !3;
+        8 + 4 + padded_payload
+    }
+
+    #[test]
+    fn normal_title_is_untouched() {
+        let title = "Ardia — New Tab";
+        assert_eq!(truncate_wayland_wire_string(title), title);
+        assert!(
+            wayland_string_message_bytes(&truncate_wayland_wire_string(title))
+                <= WAYLAND_MAX_MESSAGE_BYTES
+        );
+    }
+
+    #[test]
+    fn ascii_title_over_4096_bytes_is_truncated_below_wire_limit() {
+        let title = "a".repeat(4096);
+        assert_eq!(wayland_string_message_bytes(&title), 4112);
+
+        let truncated = truncate_wayland_wire_string(&title);
+        assert_eq!(truncated.len(), MAX_WAYLAND_WIRE_STRING_BYTES);
+        assert!(wayland_string_message_bytes(&truncated) < WAYLAND_MAX_MESSAGE_BYTES);
+        assert!(title.starts_with(&truncated));
+    }
+
+    #[test]
+    fn multibyte_utf8_boundary_truncates_cleanly() {
+        let prefix = "x".repeat(MAX_WAYLAND_WIRE_STRING_BYTES - 1);
+        let title = format!("{prefix}🦀🎉");
+
+        let truncated = truncate_wayland_wire_string(&title);
+        assert_eq!(truncated, prefix);
+        assert!(truncated.len() <= MAX_WAYLAND_WIRE_STRING_BYTES);
+        assert!(wayland_string_message_bytes(&truncated) < WAYLAND_MAX_MESSAGE_BYTES);
+
+        let all_cjk = "漢".repeat(2000);
+        let truncated_cjk = truncate_wayland_wire_string(&all_cjk);
+        assert!(truncated_cjk.len() <= MAX_WAYLAND_WIRE_STRING_BYTES);
+        assert_eq!(truncated_cjk.len() % 3, 0);
+        assert!(all_cjk.starts_with(&truncated_cjk));
+        assert!(wayland_string_message_bytes(&truncated_cjk) < WAYLAND_MAX_MESSAGE_BYTES);
+    }
 }
