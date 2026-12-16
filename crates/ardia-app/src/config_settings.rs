@@ -8,6 +8,9 @@ use ardia_state::shortcuts::{Platform, Shortcut, default_sources};
 use serde_json::{Map, Value};
 
 use crate::plugins::defaults::{CONFIG_FILE, CONFIG_SETTING_KEYS, same_value};
+use excluded::EXCLUDED;
+
+mod excluded;
 
 const MAX_PROVIDERS: usize = 32;
 const MAX_PROVIDER_ROWS: usize = 200;
@@ -107,6 +110,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("windowButtons", "must be native, trafficLights or hidden"),
     ("glassTintWithTheme", "must be true or false"),
     ("glassTintAmount", "must be a number from 0 to 1"),
+    ("appIconTintWithTheme", "must be true or false"),
     ("fadeUnloadedTabs", "must be true or false"),
     ("strikeSleepingTabs", "must be true or false"),
     ("warnBeforeClosingTabGroup", "must be true or false"),
@@ -172,27 +176,6 @@ pub const DESCRIBED: &[(&str, &str)] = &[
         "must be small, medium, large, larger or largest",
     ),
     ("readerFont", "must be serif or sans"),
-];
-
-pub const EXCLUDED: &[&str] = &[
-    "customSearchUrl",
-    "newTabUrl",
-    "customSearchEngines",
-    "customSiteSearches",
-    "extensionSearchEngines",
-    "allowJavaScriptFromAppleEvents",
-    "cliControl",
-    "defaultProfileId",
-    "engineMode",
-    "pageEngine",
-    "websiteEngines",
-    "protectedVideoInWebKit",
-    "offerWebKitForProtectedVideo",
-    "engineSwitchKeepsPage",
-    "engineSwitchAsksAboutUnsavedWork",
-    "engineSwitchCarriesSiteData",
-    "showCliPill",
-    "webKitFraudWarnings",
 ];
 
 #[derive(Debug, Default, PartialEq)]

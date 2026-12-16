@@ -99,6 +99,7 @@
   "appearance.selectedTabGlow": ["glow", "shadow", "halo", "highlight", "selected tab", "active tab"],
   "appearance.selectedTopApp": ["ring", "outline", "outlined", "border", "fill", "filled", "top apps", "pinned tile", "pinned tab", "selected tile", "active tile", "white ring", "classic"],
   "appearance.appIcon": ["dock icon", "taskbar icon", "window icon", "logo"],
+  "appearance.appIconTintWithTheme": ["dock icon colour", "dock icon color", "tinted app icon", "profile colour icon", "neutral icon", "untinted icon"],
   "appearance.windowButtons": ["window controls", "title bar", "titlebar", "close button", "minimize", "maximize", "traffic lights", "gnome", "kde", "native", "decorations", "linux", "hidden", "none", "tiling", "i3", "sway", "hyprland", "button layout", "desktop", "top left", "mac", "full screen", "menu button", "header"],
   "appearance.interfaceScale": ["scale", "scaling", "ui scale", "ui size", "interface scale", "zoom", "zoom interface", "fractional scaling", "1440p", "4k", "high resolution", "retina", "bigger", "smaller", "larger", "display", "monitor", "density", "accessibility", "low vision"],
   "appearance.defaultPageZoom": ["page zoom", "default zoom", "zoom level", "web page size", "page size", "text size", "bigger", "smaller", "larger", "accessibility", "low vision"],

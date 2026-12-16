@@ -111,6 +111,7 @@ mod reduced_motion;
 mod report_sheet;
 mod row_double_click_targets;
 mod selected_glow;
+mod settings_app_icon_preview;
 mod settings_card_press;
 mod settings_chinese;
 mod settings_containers;

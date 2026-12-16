@@ -449,6 +449,7 @@ settings! {
     window_buttons: "windowButtons" => WindowButtons = WindowButtons::Native, any, false;
     glass_tint_with_theme: "glassTintWithTheme" => bool = false, any, true;
     glass_tint_amount: "glassTintAmount" => f64 = 0.8, fraction, true;
+    app_icon_tint_with_theme: "appIconTintWithTheme" => bool = true, any, false;
     fade_unloaded_tabs: "fadeUnloadedTabs" => bool = false, any, true;
     strike_sleeping_tabs: "strikeSleepingTabs" => bool = false, any, true;
     warn_before_closing_tab_group: "warnBeforeClosingTabGroup" => bool = true, any, true;
@@ -879,7 +880,7 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), SETTINGS.len());
         assert_eq!(Settings::from_value(Some(&Value::Object(fields))), defaults);
-        assert_eq!(SETTINGS.len(), 152);
+        assert_eq!(SETTINGS.len(), 153);
         assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 18);
     }
 

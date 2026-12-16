@@ -1035,6 +1035,10 @@ pub const ROWS: &[Row] = &[
         .says(APP_ICON_PLACES)
         .keys("dock icon taskbar icon window icon logo")
         .when(When::AppIcons, ""),
+    row("appearance.appIconTintWithTheme", Appearance, "Look", "Tint the Default icon with the profile color", Toggle("appIconTintWithTheme"))
+        .explains("Off keeps the Default icon as it ships, whichever profile is active.")
+        .keys("dock icon app icon tint colour color profile theme winter neutral untinted space")
+        .when(if cfg!(target_os = "macos") { When::AppIcons } else { When::Unavailable }, ""),
     row("appearance.interfaceScale", Appearance, "Size and text", "Interface size", Control::Custom(C::InterfaceSize))
         .says("Resizes Ardia, not web pages.")
         .keys("scale scaling ui scale ui size interface scale zoom zoom interface fractional scaling 1440p 4k high resolution retina bigger smaller larger display monitor density accessibility low vision"),
@@ -1980,6 +1984,37 @@ mod tests {
                     .all(|hit| hit.id != app_icon.id),
                 "{query}"
             );
+        }
+    }
+
+    #[test]
+    fn the_winter_icon_tint_toggle_sits_under_the_app_icon_and_only_where_the_dock_icon_tints() {
+        let settings = Settings::default();
+        let tint = row("appearance.appIconTintWithTheme");
+        assert_eq!(tint.control, Toggle("appIconTintWithTheme"));
+        let position = |id: &str| ROWS.iter().position(|row| row.id == id).unwrap();
+        assert_eq!(
+            position("appearance.appIconTintWithTheme"),
+            position("appearance.appIcon") + 1
+        );
+        assert_eq!(
+            tint.shown_in(&settings, &mac_system()),
+            cfg!(target_os = "macos")
+        );
+        let without_choices = System {
+            app_icons: false,
+            ..mac_system()
+        };
+        assert!(!tint.available_in(&without_choices));
+        if cfg!(target_os = "macos") {
+            for query in ["dock icon color", "winter", "tint app icon"] {
+                assert!(
+                    search_in(query, &settings, &mac_system())
+                        .iter()
+                        .any(|hit| hit.id == tint.id),
+                    "{query}"
+                );
+            }
         }
     }
 

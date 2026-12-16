@@ -967,6 +967,15 @@
   "synced": true
  },
  {
+  "key": "appIconTintWithTheme",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": true,
+  "writable": true,
+  "synced": false
+ },
+ {
   "key": "fadeUnloadedTabs",
   "schema": {
    "type": "boolean"

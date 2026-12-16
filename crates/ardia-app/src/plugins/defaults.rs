@@ -78,6 +78,7 @@ pub const CONFIG_SETTING_KEYS: &[&str] = &[
     "windowButtons",
     "glassTintWithTheme",
     "glassTintAmount",
+    "appIconTintWithTheme",
     "fadeUnloadedTabs",
     "strikeSleepingTabs",
     "warnBeforeClosingTabGroup",

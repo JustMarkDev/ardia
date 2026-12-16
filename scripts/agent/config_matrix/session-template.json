@@ -89,6 +89,7 @@
   "windowButtons": "native",
   "glassTintWithTheme": false,
   "glassTintAmount": 0.8,
+  "appIconTintWithTheme": true,
   "fadeUnloadedTabs": false,
   "strikeSleepingTabs": false,
   "warnBeforeClosingTabGroup": true,
