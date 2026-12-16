@@ -1,3 +1,5 @@
+use crate::primitives::theme_bridge::hsla;
+use ardia_theme::tokens::SPECULAR;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -32,25 +34,25 @@ pub const SHOW_AFTER: Duration = Duration::from_millis(140);
 pub const DECK_HOVER_SLOP: f32 = 24.0;
 pub const CARD: f32 = 168.0;
 pub const SHOT_ASPECT: f32 = 1.6;
-pub const GAP: f32 = 4.0;
-pub const PAD: f32 = 8.0;
+pub const GAP: f32 = ardia_theme::tokens::space::XS;
+pub const PAD: f32 = ardia_theme::tokens::space::M;
 pub const LABEL: f32 = 30.0;
-pub const LABEL_GAP: f32 = 6.0;
-pub const LABEL_INSET: f32 = 2.0;
-pub const CARD_INSET: f32 = 4.0;
+pub const LABEL_GAP: f32 = ardia_theme::tokens::space::S;
+pub const LABEL_INSET: f32 = ardia_theme::tokens::space::XXS;
+pub const CARD_INSET: f32 = ardia_theme::tokens::space::XS;
 pub const WINDOW_MARGIN: f32 = 80.0;
 pub const MAX_CARDS: usize = 7;
-pub const PANEL_RADIUS: f32 = 18.0;
-pub const CARD_RADIUS: f32 = 12.0;
-pub const PREVIEW_RADIUS: f32 = 8.0;
+pub const PANEL_RADIUS: f32 = ardia_theme::tokens::radius::PANEL;
+pub const CARD_RADIUS: f32 = ardia_theme::tokens::radius::CARD;
+pub const PREVIEW_RADIUS: f32 = ardia_theme::tokens::radius::CONTROL;
 pub const RING_FOCUSED: f32 = 2.0;
 pub const RING_REST: f32 = 1.0;
 pub const ICON_PREVIEW: f32 = 30.0;
 pub const ICON_LABEL: f32 = 13.0;
 pub const ICON_GLOBE: f32 = 12.0;
-pub const PANE_GAP: f32 = 2.0;
-pub const PANE_RADIUS: f32 = 4.0;
-pub const PANE_LABEL_GAP: f32 = 10.0;
+pub const PANE_GAP: f32 = ardia_theme::tokens::space::XXS;
+pub const PANE_RADIUS: f32 = ardia_theme::tokens::radius::BADGE;
+pub const PANE_LABEL_GAP: f32 = ardia_theme::tokens::space::ML;
 pub fn title_size() -> f32 {
     crate::primitives::tokens::type_size::small()
 }
@@ -58,8 +60,8 @@ pub const LIST_WIDTH: f32 = 380.0;
 pub const LIST_ROW: f32 = 40.0;
 pub const LIST_MAX_ROWS: usize = 8;
 pub const LIST_ICON: f32 = 16.0;
-pub const LIST_GAP: f32 = 10.0;
-pub const LIST_INSET: f32 = 10.0;
+pub const LIST_GAP: f32 = ardia_theme::tokens::space::ML;
+pub const LIST_INSET: f32 = ardia_theme::tokens::space::ML;
 pub const LIST_LINE_GAP: f32 = 1.0;
 pub const STALE_AFTER_MS: Millis = 12 * 60 * 60 * 1000;
 pub const PICTURE_LOOK_AHEAD: usize = 2;
@@ -141,7 +143,7 @@ pub fn revealed_offset(index: usize, offset: f32, viewport: f32, size: f32, stri
 }
 
 pub fn is_light(color: [f32; 3]) -> bool {
-    ardia_theme::RgbaColor::new(color[0], color[1], color[2], 1.0).is_light()
+    ardia_theme::RgbaColor::from(color).is_light()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1264,7 +1266,7 @@ fn backdrop(c: &Chrome, tab: &Tab, colors: &SwitcherColors) -> (Hsla, Hsla) {
         .filter(|_| !tab.url.is_empty());
     match theme {
         Some(color) => {
-            let fill = crate::primitives::theme_bridge::hsla(color).opacity(1.0);
+            let fill = hsla(color).opacity(1.0);
             let rgb = gpui::Rgba::from(fill);
             let icon = if is_light([rgb.r, rgb.g, rgb.b]) {
                 colors.on_page
@@ -1343,18 +1345,6 @@ pub(crate) fn highlight_on_move(
     }
 }
 
-pub(crate) fn pick_on_click(
-    window_key: Arc<str>,
-    tab: TabId,
-    overflows: bool,
-    emit: Emit,
-) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static {
-    move |_, window, cx| {
-        cx.stop_propagation();
-        pick_entry(&window_key, &tab, overflows, &emit, window, cx);
-    }
-}
-
 fn pick_entry(
     window_key: &str,
     tab: &TabId,
@@ -1381,13 +1371,13 @@ fn pick_entry(
     emit.send(Msg::command(COMMIT_ID), window, cx);
 }
 
-pub(crate) fn pick_on_press_handler(
+pub(crate) fn pick_on_press(
     window_key: Arc<str>,
     tab: TabId,
     overflows: bool,
     emit: Emit,
-) -> impl FnMut(Option<&gpui::accesskit::ActionData>, &mut Window, &mut App) + 'static {
-    move |_, window, cx| pick_entry(&window_key, &tab, overflows, &emit, window, cx)
+) -> impl Fn(&mut Window, &mut App) + 'static {
+    move |window, cx| pick_entry(&window_key, &tab, overflows, &emit, window, cx)
 }
 
 #[derive(Clone, Copy)]
@@ -1621,27 +1611,26 @@ fn list_row(
     let Pick { focused, overflows } = pick;
     let emit = c.emit.clone();
     let debug_id = entry.clone();
-    div()
-        .id(SharedString::from(format!("switcher-row:{entry}")))
-        .debug_selector(move || format!("switcher-row:{debug_id}"))
-        .h(px(LIST_ROW))
-        .px(px(LIST_INSET))
-        .rounded(px(CARD_RADIUS))
-        .flex()
-        .items_center()
-        .gap(px(LIST_GAP))
-        .when(focused, |this| this.bg(rgba(colors.focus_fill)))
-        .on_mouse_move(highlight_on_move(Arc::clone(window_key), entry.clone()))
-        .on_mouse_down(
-            MouseButton::Left,
-            pick_on_click(Arc::clone(window_key), entry.clone(), overflows, emit),
-        )
-        .children(
-            panes
-                .iter()
-                .map(|pane| list_pane(c, pane, focused, pane_ink(pane, entry, colors), colors)),
-        )
-        .into_any_element()
+    crate::primitives::controls::PushButton::on_press(
+        SharedString::from(format!("switcher-row:{entry}")),
+        SharedString::from(crate::window::chrome::display_title(panes[0])),
+        pick_on_press(Arc::clone(window_key), entry.clone(), overflows, emit),
+    )
+    .debug_selector(move || format!("switcher-row:{debug_id}"))
+    .h(px(LIST_ROW))
+    .px(px(LIST_INSET))
+    .rounded(px(CARD_RADIUS))
+    .flex()
+    .items_center()
+    .gap(px(LIST_GAP))
+    .when(focused, |this| this.bg(rgba(colors.focus_fill)))
+    .on_mouse_move(highlight_on_move(Arc::clone(window_key), entry.clone()))
+    .children(
+        panes
+            .iter()
+            .map(|pane| list_pane(c, pane, focused, pane_ink(pane, entry, colors), colors)),
+    )
+    .into_any_element()
 }
 
 fn deck_picture_range(
@@ -1755,8 +1744,8 @@ impl Element for SwitcherGlassLayer {
             corner_radii,
             gpui::linear_gradient(
                 180.0,
-                gpui::linear_color_stop(gpui::white().opacity(top_sheen), 0.0),
-                gpui::linear_color_stop(gpui::white().opacity(bottom_sheen), 1.0),
+                gpui::linear_color_stop(hsla(SPECULAR).opacity(top_sheen), 0.0),
+                gpui::linear_color_stop(hsla(SPECULAR).opacity(bottom_sheen), 1.0),
             ),
             gpui::Edges::default(),
             gpui::transparent_black(),
@@ -1791,8 +1780,8 @@ impl Element for SwitcherGlassLayer {
                 path,
                 gpui::linear_gradient(
                     135.0,
-                    gpui::linear_color_stop(gpui::white().opacity(rim_top), 0.0),
-                    gpui::linear_color_stop(gpui::white().opacity(rim_bottom), 1.0),
+                    gpui::linear_color_stop(hsla(SPECULAR).opacity(rim_top), 0.0),
+                    gpui::linear_color_stop(hsla(SPECULAR).opacity(rim_bottom), 1.0),
                 ),
             );
         }
@@ -1944,7 +1933,9 @@ fn switcher_panel(
                     crate::primitives::glass::PANEL_GLASS_ID,
                 )),
                 radius: px(PANEL_RADIUS),
-                tint: gpui::Rgba::from(c.p.glass_panel_tint),
+                tint: gpui::Rgba::from(
+                    crate::primitives::glass::GlassRole::Command.tint(c.p.glass_panel_tint),
+                ),
                 dark: c.look.dark,
             });
         return crate::content::web_slot::page_hole_shell(shell, PANEL_RADIUS);

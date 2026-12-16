@@ -42,6 +42,7 @@ pub mod control_holds;
 pub mod control_methods;
 pub mod control_ops;
 pub mod control_peer;
+pub mod control_profiles;
 pub mod control_protocol;
 pub mod control_scope;
 pub mod control_signals;

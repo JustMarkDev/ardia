@@ -457,6 +457,14 @@ impl FileIcons {
 
 impl AppCoordinator {
     pub fn native_menu(&self, items: Vec<NativeMenuItem>) -> oneshot::Receiver<Option<String>> {
+        self.native_menu_at(items, None)
+    }
+
+    pub(crate) fn native_menu_at(
+        &self,
+        items: Vec<NativeMenuItem>,
+        bounds: Option<gpui::Bounds<gpui::Pixels>>,
+    ) -> oneshot::Receiver<Option<String>> {
         let (answer, reply) = oneshot::channel();
         let test = std::env::var(crate::control_peer::TEST_ENV).ok();
         let test_file = crate::menu_test::test_file(
@@ -477,6 +485,7 @@ impl AppCoordinator {
         self.spawn_under(crate::counted::token(), async move {
             crate::native_ui::popup_menu(
                 &items,
+                bounds,
                 Box::new(move |chosen| {
                     let _ = answer.send(chosen);
                 }),

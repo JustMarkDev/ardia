@@ -10,6 +10,7 @@ use gpui::{
 use crate::UiHost;
 use crate::chrome_slots::{self, DockPanel, SlotId};
 use crate::look::Palette;
+use crate::primitives::tokens::space;
 use crate::scale::px;
 use crate::window::layout::{ChromeLayout, Rect};
 use crate::window::place_at::PlaceAt;
@@ -184,9 +185,9 @@ fn header(plan: &RailPlan, host: &Arc<dyn UiHost>, window: &WindowId, p: &Palett
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(2.0))
-        .px(px(6.0))
-        .border_b(px(1.0))
+        .gap(px(space::XXS))
+        .px(px(space::S))
+        .border_b(px(crate::primitives::tokens::THICK_HAIRLINE))
         .border_color(p.divider)
         .children(plan.panels.iter().enumerate().map(|(index, panel)| {
             let selected = index == plan.active;
@@ -194,33 +195,38 @@ fn header(plan: &RailPlan, host: &Arc<dyn UiHost>, window: &WindowId, p: &Palett
             let window = window.clone();
             let id = panel.id.clone();
             let selector = format!("dock-tab-{}-{}", edge.as_str(), panel.id);
-            div()
-                .id(SharedString::from(selector.clone()))
-                .debug_selector(move || selector)
-                .px(px(8.0))
-                .py(px(3.0))
-                .rounded(px(6.0))
-                .text_size(px(crate::primitives::tokens::type_size::small()))
-                .font_weight(if selected {
-                    FontWeight::SEMIBOLD
-                } else {
-                    FontWeight::NORMAL
-                })
-                .text_color(if selected { p.text } else { p.text_secondary })
-                .when(selected, |tab| tab.bg(p.row_selected))
-                .hover(|style| style.bg(p.row_hover))
-                .cursor_pointer()
-                .child(panel.title.clone())
-                .on_click(move |_, _, _| {
-                    dispatch(
-                        &host,
-                        &window,
-                        DockOp::Activate {
-                            edge,
-                            panel: id.to_string(),
-                        },
-                    )
-                })
+            crate::primitives::list::ListRow::option(
+                SharedString::from(selector.clone()),
+                panel.title.clone(),
+                selected,
+                p.row_selected,
+                p.row_hover,
+            )
+            .debug_selector(move || selector)
+            .px(px(space::M))
+            .py(px(3.0))
+            .rounded(px(ardia_theme::tokens::concentric(
+                ardia_theme::tokens::radius::control(),
+                space::XXS,
+            )))
+            .text_size(px(crate::primitives::tokens::type_size::small()))
+            .font_weight(if selected {
+                FontWeight::SEMIBOLD
+            } else {
+                FontWeight::NORMAL
+            })
+            .text_color(if selected { p.text } else { p.text_secondary })
+            .cursor_pointer()
+            .on_click(move |_, _, _| {
+                dispatch(
+                    &host,
+                    &window,
+                    DockOp::Activate {
+                        edge,
+                        panel: id.to_string(),
+                    },
+                )
+            })
         }))
         .into_any_element()
 }

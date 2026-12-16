@@ -8,6 +8,7 @@ use gpui::{
 
 use crate::look::Palette;
 use crate::primitives::text_input::{InputEvent, InputStyle, TextInput};
+use crate::primitives::tokens::space;
 use crate::scale::px;
 
 pub type ApplyHex = Rc<dyn Fn(RgbaColor, bool, &mut Window, &mut App)>;
@@ -197,7 +198,7 @@ impl RenderOnce for HexEntry {
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(8.))
+            .gap(px(space::M))
             .child(
                 div()
                     .flex_none()
@@ -212,12 +213,14 @@ impl RenderOnce for HexEntry {
                     .flex_1()
                     .min_w_0()
                     .h(px(24.))
-                    .rounded(px(6.))
-                    .font_family(crate::look::mono_font())
-                    .text_size(px(crate::primitives::tokens::type_size::small()))
-                    .text_color(p.text)
                     .cursor_text()
-                    .child(field),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .font_family(crate::look::mono_font())
+                            .child(field),
+                    ),
             )
     }
 }

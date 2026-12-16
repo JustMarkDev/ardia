@@ -136,7 +136,7 @@ pub const MOUSE_MODIFIER_FLAGS: [(&str, u64); 4] = [
 ];
 const MOUSE_MODIFIER_MASK: u64 = (1 << 17) | (1 << 18) | (1 << 19) | (1 << 20);
 
-fn mouse_chord(stored: &[String]) -> Option<(i64, u64)> {
+pub(crate) fn mouse_chord(stored: &[String]) -> Option<(i64, u64)> {
     let button = stored.first().and_then(|key| {
         MOUSE_BUTTON_KEYS
             .iter()

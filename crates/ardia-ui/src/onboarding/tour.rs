@@ -13,7 +13,6 @@ use gpui::{
 
 use crate::msg::{Emit, Msg};
 use crate::primitives::controls::{PillButton, panel_shadows};
-use crate::primitives::theme_bridge::hsla;
 use crate::scale::px;
 use crate::sidebar::motion_clock;
 use crate::window::chrome::Chrome;
@@ -124,7 +123,7 @@ fn mac_stops(sidebar_keys: Option<&str>) -> Vec<TourStop> {
             body: "Everything else is in the menu bar and in Settings (⌘,). You can take this tour again from the Help menu.".to_owned(),
             anchor: None,
             placement: Placement::Below,
-            radius: radius::tile(),
+            radius: radius::control(),
             pad: 4.0,
         },
     ]
@@ -522,12 +521,8 @@ pub fn overlay(c: &Chrome, emit: &Emit, window: &mut Window, cx: &mut App) -> Op
     let index = state.index;
     let last = index + 1 == count;
     let p = *c.p;
-    let scrim = hsla(if c.look.dark {
-        ardia_theme::RgbaColor::black(0.5)
-    } else {
-        ardia_theme::RgbaColor::black(0.3)
-    });
-    let ring = hsla(ardia_theme::RgbaColor::hexa(0xFFFFFFB3));
+    let scrim = super::parts::shade(if c.look.dark { 0.5 } else { 0.3 });
+    let ring = super::parts::highlight(0.7);
     let height_probe = {
         canvas(
             |bounds, _, cx: &mut App| {
@@ -548,51 +543,48 @@ pub fn overlay(c: &Chrome, emit: &Emit, window: &mut Window, cx: &mut App) -> Op
     let next = emit.clone();
     let video = emit.clone();
     let video_tour = last && c.host.video_tour();
-    let buttons = div()
-        .mt(px(space::M))
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(space::S))
-        .when(!last, |this| {
-            this.child(
-                div()
-                    .id("tour-skip")
-                    .debug_selector(|| "tour-skip".into())
-                    .cursor_pointer()
-                    .text_size(px(crate::primitives::tokens::type_size::body()))
-                    .text_color(p.text_tertiary)
-                    .on_click(move |_, window, cx| skip.send(Msg::command("tour:end"), window, cx))
-                    .child(crate::i18n::t("Skip Tour")),
-            )
-        })
-        .child(div().flex_1())
-        .when(video_tour, |this| {
-            this.child(div().debug_selector(|| "tour-video".into()).child(
-                PillButton::new("tour-video", "Watch Video Tour", &p).on_click(
-                    move |_, window, cx| {
-                        video.send(Msg::command("tour:close"), window, cx);
-                        video.send(Msg::command("videoTour"), window, cx);
-                    },
+    let buttons =
+        div()
+            .mt(px(space::M))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(space::S))
+            .when(!last, |this| {
+                this.child(
+                    crate::primitives::controls::flow_buttons::text_action(
+                        "tour-skip",
+                        crate::i18n::t("Skip Tour"),
+                        p.text_tertiary,
+                    )
+                    .on_click(move |_, window, cx| skip.send(Msg::command("tour:end"), window, cx)),
+                )
+            })
+            .child(div().flex_1())
+            .when(video_tour, |this| {
+                this.child(div().debug_selector(|| "tour-video".into()).child(
+                    PillButton::new("tour-video", "Watch Video Tour", &p).on_click(
+                        move |_, window, cx| {
+                            video.send(Msg::command("tour:close"), window, cx);
+                            video.send(Msg::command("videoTour"), window, cx);
+                        },
+                    ),
+                ))
+            })
+            .when(index > 0 && !last, |this| {
+                this.child(PillButton::new("tour-back", "Back", &p).on_click(
+                    move |_, window, cx| back.send(Msg::command("tour:back"), window, cx),
+                ))
+            })
+            .child(
+                div().debug_selector(|| "tour-next".into()).child(
+                    PillButton::new("tour-next", if last { "Done" } else { "Next" }, &p)
+                        .primary(true)
+                        .on_click(move |_, window, cx| {
+                            next.send(Msg::command("tour:next"), window, cx)
+                        }),
                 ),
-            ))
-        })
-        .when(index > 0 && !last, |this| {
-            this.child(
-                PillButton::new("tour-back", "Back", &p).on_click(move |_, window, cx| {
-                    back.send(Msg::command("tour:back"), window, cx)
-                }),
-            )
-        })
-        .child(
-            div().debug_selector(|| "tour-next".into()).child(
-                PillButton::new("tour-next", if last { "Done" } else { "Next" }, &p)
-                    .primary(true)
-                    .on_click(move |_, window, cx| {
-                        next.send(Msg::command("tour:next"), window, cx)
-                    }),
-            ),
-        );
+            );
     let coach = crate::content::web_slot::page_hole_shell(div().id("tour-card"), radius::sheet())
         .debug_selector(|| "tour-card".into())
         .absolute()
@@ -621,7 +613,7 @@ pub fn overlay(c: &Chrome, emit: &Emit, window: &mut Window, cx: &mut App) -> Op
         .child(
             div()
                 .text_size(px(crate::primitives::tokens::type_size::small()))
-                .line_height(px(17.))
+                .line_height(px(crate::primitives::tokens::line_height::PROSE_SMALL))
                 .text_color(p.text_secondary)
                 .child(SharedString::from(stop.body.clone())),
         )

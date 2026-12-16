@@ -63,6 +63,14 @@ impl<P: Pending, L: Supersedes> DeferredPresents<P, L> {
             || self.pending.iter().any(|(_, layout)| matches(layout))
     }
 
+    pub(super) fn invalidate_geometry(&mut self) {
+        while let Some((present, layout)) = self.pending.pop_front() {
+            drop(present);
+            self.carry(layout);
+            self.superseded += 1;
+        }
+    }
+
     pub(super) fn release_stale(&mut self) {
         while let Some(index) = self
             .pending
@@ -316,6 +324,24 @@ mod tests {
             })
             .collect();
         (frames, readies, presented)
+    }
+
+    #[test]
+    fn resize_supersedes_even_a_ready_drawable_but_preserves_pending_requests() {
+        let (frames, readies, _) = frames(2);
+        let mut queue = DeferredPresents::default();
+        for frame in frames {
+            let number = frame.number;
+            queue.push(frame, Placements(vec![number]));
+        }
+        readies[0].set(true);
+        queue.invalidate_geometry();
+        readies[1].set(true);
+        assert!(queue.take_ready().is_none());
+        assert_eq!(
+            queue.supersede_all(Placements(vec![3])),
+            Placements(vec![1, 2, 3])
+        );
     }
 
     #[test]

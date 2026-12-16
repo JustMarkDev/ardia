@@ -1342,8 +1342,7 @@ pub(crate) fn color_name(color: GroupColor) -> &'static str {
 }
 
 fn neutral_swatch(dark: bool) -> Hsla {
-    let white = if dark { 1.0 } else { 0.0 };
-    gpui::hsla(0.0, 0.0, white, 0.3)
+    crate::primitives::theme_bridge::neutral_ink(dark).opacity(0.3)
 }
 
 pub fn nearest_group_color(site: ardia_theme::color::RgbaColor) -> Option<GroupColor> {

@@ -5,8 +5,8 @@ use ardia_state::tabs::Tab;
 use ardia_state::windows::BrowserWindow;
 use ardia_state::{BrowserState, TabId};
 use gpui::{
-    Context, Entity, FontWeight, Hsla, IntoElement, ParentElement, Pixels, Point, Render,
-    SharedString, Styled, Window, div, prelude::*,
+    Context, Entity, FontWeight, IntoElement, ParentElement, Pixels, Point, Render, SharedString,
+    Styled, Window, div, prelude::*,
 };
 
 use crate::host::UiHost;
@@ -216,19 +216,19 @@ impl TabDragGhost {
     }
 }
 
-const TAB_DRAG_GHOST_RADIUS: f32 = 10.0;
 const TAB_DRAG_GHOST_BORDER: f32 = 0.5;
 
 impl Render for TabDragGhost {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let p = &self.drag.p;
+        let corner = ardia_theme::tokens::radius::chrome();
         div()
             .relative()
             .w(px(200.))
             .h(px(34.))
             .px(px(9.))
-            .rounded(px(TAB_DRAG_GHOST_RADIUS))
-            .bg(Hsla::white().opacity(0.15))
+            .rounded(px(corner))
+            .bg(crate::primitives::theme_bridge::hsla(ardia_theme::RgbaColor::WHITE).opacity(0.15))
             .border(px(TAB_DRAG_GHOST_BORDER))
             .border_color(p.tab_selected_border)
             .flex()
@@ -240,7 +240,7 @@ impl Render for TabDragGhost {
             .when_some(self.drag.container, |d, mark| {
                 d.child(crate::sidebar::row_look::container_wash_inside_border(
                     mark,
-                    TAB_DRAG_GHOST_RADIUS,
+                    corner,
                     TAB_DRAG_GHOST_BORDER,
                 ))
             })
@@ -333,6 +333,17 @@ impl TabHoverCard {
         use crate::sidebar::hover_card::{HEADER, PAD, WIDTH};
         use crate::sidebar::row_look::SPACE_XS;
         let p = &self.p;
+        let title_size = crate::primitives::tokens::type_size::body();
+        let address = if p.glass {
+            p.text.opacity(0.84)
+        } else {
+            p.text_secondary
+        };
+        let detail = if p.glass {
+            p.text.opacity(0.76)
+        } else {
+            p.text_tertiary
+        };
         let full_url = self.full_url;
         div()
             .w(px(WIDTH))
@@ -351,9 +362,9 @@ impl TabHoverCard {
                             away,
                             crate::sidebar::away_title::AwayLabel {
                                 color: p.text,
-                                size: 13.,
+                                size: title_size,
                                 weight: FontWeight::MEDIUM,
-                                height: 18.,
+                                height: crate::primitives::tokens::line_height::body(),
                                 dim_title: false,
                                 max_width: WIDTH - 2.0 * PAD - self.icon_side,
                             },
@@ -361,10 +372,10 @@ impl TabHoverCard {
                         None => crate::primitives::fade_label::fade_label(
                             self.title.clone(),
                             p.text,
-                            13.,
+                            title_size,
                         )
                         .weight(FontWeight::MEDIUM)
-                        .line_height(18.)
+                        .line_height(crate::primitives::tokens::line_height::body())
                         .into_any_element(),
                     }),
             )
@@ -374,7 +385,7 @@ impl TabHoverCard {
                         .mt(px(SPACE_XS))
                         .text_size(px(crate::primitives::tokens::type_size::caption()))
                         .line_height(px(crate::primitives::tokens::line_height::caption()))
-                        .text_color(p.text_secondary)
+                        .text_color(address)
                         .when(full_url, |d| d.line_clamp(2))
                         .when(!full_url, |d| d.truncate())
                         .child(self.address.clone()),
@@ -385,7 +396,7 @@ impl TabHoverCard {
                     div()
                         .mt(px(crate::sidebar::row_look::SPACE_XXS))
                         .text_size(px(crate::primitives::tokens::type_size::caption()))
-                        .text_color(p.text_tertiary)
+                        .text_color(detail)
                         .truncate()
                         .child(line),
                 )
@@ -411,13 +422,13 @@ impl TabHoverCard {
                                 .child(crate::primitives::icons::icon(
                                     crate::primitives::icons::Icon::MoonZzz,
                                     10.,
-                                    p.text_tertiary,
+                                    detail,
                                 )),
                         )
                         .child(
                             div()
                                 .text_size(px(crate::primitives::tokens::type_size::caption()))
-                                .text_color(p.text_tertiary)
+                                .text_color(detail)
                                 .child(crate::i18n::t("This tab needs to reload")),
                         ),
                 )

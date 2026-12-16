@@ -25,6 +25,7 @@ const SAMPLE_POINTS: [f64; 3] = [0.0, 0.5, 1.0];
 const MIN_BLACK_TEXT_CONTRAST: f64 = 3.0;
 const MIN_WHITE_TEXT_CONTRAST: f64 = 2.0;
 const SIDEBAR_TEXT_CONTRAST: f32 = 4.5;
+pub const NEW_TAB_FILL_OPACITY: f32 = 0.5;
 const MAX_FALLBACK_ALPHA: f32 = 0.5;
 const MAX_LINE_ALPHA: f32 = 0.3;
 const NEUTRAL_LOOK_CHROMA: f64 = 0.08;
@@ -1383,8 +1384,18 @@ impl Theme {
         if self.adaptive_ink && self.custom.is_some() {
             let readable = |ink, contrast| sidebar_ink_opacity(ink, &self.window_tint, contrast);
             let roles = &mut tinted.roles;
-            roles.text_tab = readable(roles.text_tab, SIDEBAR_TEXT_CONTRAST);
-            roles.text_secondary = readable(roles.text_secondary, SIDEBAR_TEXT_CONTRAST);
+            let fill = roles.pinned_resting;
+            let fill = fill.with_alpha(fill.a * NEW_TAB_FILL_OPACITY);
+            let rows = self.window_tint.map(|surface| fill.over(surface.opaque()));
+            let row_text = |ink| {
+                sidebar_ink_opacity(
+                    readable(ink, SIDEBAR_TEXT_CONTRAST),
+                    &rows,
+                    SIDEBAR_TEXT_CONTRAST,
+                )
+            };
+            roles.text_tab = row_text(roles.text_tab);
+            roles.text_secondary = row_text(roles.text_secondary);
             roles.text_tertiary = readable(roles.text_tertiary, MIN_INK_CONTRAST);
             roles.placeholder = readable(roles.placeholder, SIDEBAR_TEXT_CONTRAST);
             roles.icon = readable(roles.icon, MIN_INK_CONTRAST);
@@ -1539,19 +1550,6 @@ impl Theme {
             self.quiet_ink(),
             self.roles.ntp_bar_solid,
             self.stock_roles().ntp_bar_solid,
-        )
-    }
-
-    pub fn idle_go_fill(&self) -> RgbaColor {
-        backdrop_over(self.roles.go_button_idle, self.roles.ntp_bar_solid)
-    }
-
-    pub fn quiet_go_label(&self) -> RgbaColor {
-        let stock = self.stock_roles();
-        self.readable_ink(
-            self.quiet_ink(),
-            self.idle_go_fill(),
-            backdrop_over(stock.go_button_idle, stock.ntp_bar_solid),
         )
     }
 
@@ -1923,7 +1921,7 @@ mod tests {
 
     #[test]
     fn adaptive_sidebar_ink_uses_dark_labels_and_marks_across_mid_bright_tints() {
-        for rgb in [0x56a470, 0x4899a7, 0xb48640] {
+        for rgb in [0x56a470, 0x4899a7, 0xb48640, 0xff00ff] {
             let tint = RgbaColor::hex(rgb);
             assert!((3.0..4.5).contains(&RgbaColor::WHITE.contrast_ratio(tint)));
             for (mode, app_dark) in [
@@ -1965,7 +1963,13 @@ mod tests {
                     assert_eq!(sidebar.roles.mark, RgbaColor::BLACK);
                     assert_eq!(sidebar.pinned_divider.to_u8()[..3], [0, 0, 0]);
                     assert_eq!(sidebar.row_selected_text, RgbaColor::BLACK);
+                    let fill = sidebar.roles.pinned_resting;
+                    let row = fill.with_alpha(fill.a * NEW_TAB_FILL_OPACITY).over(tint);
                     for label in [sidebar.roles.text_tab, sidebar.roles.text_secondary] {
+                        assert!(
+                            shown_contrast(label, row) >= SIDEBAR_TEXT_CONTRAST,
+                            "{rgb:x} {mode:?} {label:?}"
+                        );
                         assert!(shown_contrast(label, tint) >= 4.5, "{rgb:x} {mode:?}");
                     }
                 }

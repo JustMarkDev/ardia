@@ -207,6 +207,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: ./.github/actions/tune-runner
         with:
           eatmydata: "true"
@@ -245,6 +246,7 @@ jobs:
         env:
           FULL: ${{ needs.plan.outputs.full }}
           RUN_CLIPPY: ${{ needs.plan.outputs.run_linux_portable }}
+          ARDIA_DESIGN_BASE: HEAD^1
         run: |
           set -euo pipefail
           logs=$(mktemp -d "$RUNNER_TEMP/gpui-lint.XXXXXX")

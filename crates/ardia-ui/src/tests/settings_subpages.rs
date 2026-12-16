@@ -21,6 +21,228 @@ fn detail(cx: &mut TestAppContext, handle: WindowHandle<SettingsWindowView>) -> 
 }
 
 #[gpui::test]
+fn settings_advanced_keeps_program_grants_accessible_without_the_cli(cx: &mut TestAppContext) {
+    let (host, handle) = settings(cx);
+    host.set_settings_value(
+        SettingsQuery::ControlApprovals,
+        json!({
+            "approvals": [{"key":"k1", "name":"Example", "signedBy":"Not signed"}],
+            "doorbell":true
+        }),
+    );
+    click(cx, handle.into(), "settings-pane:Advanced");
+    assert!(shown(cx, handle.into(), "approval:k1"));
+    send(cx, handle, "settings:sub:approval:revoke:k1");
+    assert!(
+        host.settings_calls()
+            .contains(&SettingsCall::RevokeApproval("k1".into()))
+    );
+    host.set_settings_value(
+        SettingsQuery::ControlApprovals,
+        json!({"problem":"Unreadable", "doorbell":true}),
+    );
+    handle.update(cx, |_, _, cx| cx.notify()).unwrap();
+    cx.run_until_parked();
+    assert!(shown(cx, handle.into(), "allowed-programs"));
+}
+
+#[gpui::test]
+fn settings_content_scrolls_under_a_fixed_toolbar(cx: &mut TestAppContext) {
+    let (_host, handle) = settings(cx);
+    let scroll = handle.read_with(cx, |view, _| view.scroll.clone()).unwrap();
+    let mut visual = gpui::VisualTestContext::from_window(handle.into(), cx);
+    let toolbar = visual.debug_bounds("settings-toolbar").unwrap();
+    let content = visual.debug_bounds("settings-content").unwrap();
+    assert_eq!(toolbar.top(), content.top());
+    scroll.set_offset(gpui::point(gpui::px(0.), -toolbar.size.height));
+    visual.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+    });
+    assert!(scroll.offset().y < gpui::px(0.));
+    assert_eq!(visual.debug_bounds("settings-toolbar"), Some(toolbar));
+}
+
+#[gpui::test]
+fn linked_rows_paint_their_own_inner_corners_on_hover(cx: &mut TestAppContext) {
+    use crate::primitives::tokens::{THICK_HAIRLINE, radius, space, spacing};
+    use crate::scale::px;
+
+    let _clock = super::support::SteppedClock::start();
+    let (_host, handle) = settings(cx);
+    click(cx, handle.into(), "settings-pane:Tabs");
+    let mut visual = gpui::VisualTestContext::from_window(handle.into(), cx);
+    for selector in ["settings-open:media", "settings-open:links"] {
+        let row = visual.debug_bounds(selector).expect("linked row");
+        visual.simulate_mouse_move(row.center(), None, gpui::Modifiers::none());
+        visual.run_until_parked();
+        crate::sidebar::motion_clock::advance(super::support::CLICK_REACH);
+        visual.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            let scale = window.scale_factor();
+            let inset = spacing(space::XS);
+            let expected = row.inset(px(inset)).scale(scale);
+            let scene = window.rendered_scene().flatten_groups();
+            let inner = px(radius::card() - THICK_HAIRLINE - inset).scale(scale);
+            let corners = expected.inset(gpui::ScaledPixels(1.));
+            let mut seen = [false; 4];
+            for fill in scene.quads.iter().filter(|q| q.bounds == expected) {
+                let radii = fill.corner_radii;
+                let samples = [
+                    (corners.origin, radii.top_left),
+                    (corners.top_right(), radii.top_right),
+                    (corners.bottom_left(), radii.bottom_left),
+                    (corners.bottom_right(), radii.bottom_right),
+                ];
+                for (index, (point, radius)) in samples.into_iter().enumerate() {
+                    if fill.content_mask.bounds.contains(&point) {
+                        assert_eq!(radius, inner, "{selector} at {point:?}");
+                        seen[index] = true;
+                    }
+                }
+            }
+            assert_eq!(seen, [true; 4], "{selector}");
+        });
+    }
+}
+
+fn click_collection_add(cx: &mut TestAppContext, handle: WindowHandle<SettingsWindowView>) {
+    let mut visual = gpui::VisualTestContext::from_window(handle.into(), cx);
+    visual.run_until_parked();
+    let card = visual
+        .debug_bounds("collection-card")
+        .expect("settings card");
+    let button = visual.debug_bounds("collection-add").expect("add action");
+    assert!(card.contains(&button.origin) && card.contains(&button.bottom_right()));
+    visual.simulate_click(button.center(), gpui::Modifiers::none());
+    visual.run_until_parked();
+}
+
+#[gpui::test]
+fn settings_nested_preferences_share_history_and_search_destinations(cx: &mut TestAppContext) {
+    use crate::settings::subpages::Preferences;
+    let (_host, handle) = settings(cx);
+    for (pane, link, page, row) in [
+        (
+            "settings-pane:Tabs",
+            "settings-open:media",
+            Preferences::Media,
+            "tabs.autoPictureInPicture",
+        ),
+        (
+            "settings-pane:Tabs",
+            "settings-open:links",
+            Preferences::Links,
+            "tabs.openLinksInLittleArdia",
+        ),
+        (
+            "settings-pane:Appearance",
+            "settings-open:toolbar",
+            Preferences::Toolbar,
+            "appearance.addressBar",
+        ),
+        (
+            "settings-pane:Shortcuts",
+            "settings-open:clicks",
+            Preferences::Clicks,
+            "shortcuts.peekModifier",
+        ),
+        (
+            "settings-pane:Tabs",
+            "settings-open:switchingTabs",
+            Preferences::SwitchingTabs,
+            "appearance.ctrlTab",
+        ),
+    ] {
+        click(cx, handle.into(), pane);
+        click(cx, handle.into(), link);
+        let expected = Some(Detail::Preferences(page));
+        assert_eq!(detail(cx, handle), expected);
+        click(cx, handle.into(), "settings-back");
+        assert_eq!(detail(cx, handle), None);
+        click(cx, handle.into(), "settings-forward");
+        assert_eq!(detail(cx, handle), expected);
+        click(cx, handle.into(), "settings-back");
+        handle
+            .update(cx, |view, _, cx| view.reveal(row, cx))
+            .expect("open");
+        cx.run_until_parked();
+        assert_eq!(detail(cx, handle), expected);
+    }
+}
+
+#[gpui::test]
+fn settings_native_menu_toggles_checked_and_unchecked_confirmations(cx: &mut TestAppContext) {
+    let (host, handle) = settings(cx);
+    let original = host.store().snapshot().settings.warn_before_quitting;
+    host.set_menu_pick(Some(Some("0".into())));
+    for checked in [original, !original] {
+        click(cx, handle.into(), "checklist:general.askBefore");
+        let items = host
+            .take_calls()
+            .into_iter()
+            .find_map(|call| match call {
+                crate::HostCall::ShowMenu(items) => Some(items),
+                _ => None,
+            })
+            .expect("native confirmation menu");
+        assert_eq!(items.len(), crate::settings::rows::ASK_BEFORE.len());
+        assert_eq!(items[0].checked, checked);
+        assert_eq!(
+            host.store().snapshot().settings.warn_before_quitting,
+            !checked
+        );
+        assert!(!shown(cx, handle.into(), "select-panel"));
+    }
+}
+
+#[gpui::test]
+fn settings_confirmations_toggle_independently_without_closing_the_menu(cx: &mut TestAppContext) {
+    let (host, handle) = settings(cx);
+    let original = host.store().snapshot().settings.clone();
+    click(cx, handle.into(), "checklist:general.askBefore");
+    {
+        use crate::primitives::tokens::{THICK_HAIRLINE, line_height, space, spacing};
+        let mut visual = gpui::VisualTestContext::from_window(handle.into(), cx);
+        let panel = visual.debug_bounds("select-panel").expect("open checklist");
+        let check = visual
+            .debug_bounds("select-choice-2:check")
+            .expect("leading check");
+        let text = visual
+            .debug_bounds("select-choice-2:title")
+            .expect("checked title");
+        let unchecked = visual
+            .debug_bounds("select-choice-0:title")
+            .expect("unchecked title");
+        assert!(check.right() <= text.left());
+        assert_eq!(text.left(), unchecked.left());
+        let row = line_height::body() + spacing(space::M);
+        let padding = spacing(space::XS) + THICK_HAIRLINE;
+        assert!(
+            panel.size.height <= crate::scale::px(row * 5. + padding * 2.),
+            "{panel:?}"
+        );
+    }
+    cx.simulate_keystrokes(handle.into(), "home enter");
+    cx.run_until_parked();
+    let changed = host.store().snapshot().settings.clone();
+    assert_ne!(changed.warn_before_quitting, original.warn_before_quitting);
+    assert_eq!(
+        changed.warn_before_closing_window,
+        original.warn_before_closing_window
+    );
+    assert!(shown(cx, handle.into(), "select-panel"));
+    cx.simulate_keystrokes(handle.into(), "home enter escape");
+    cx.run_until_parked();
+    assert_eq!(
+        host.store().snapshot().settings.warn_before_quitting,
+        original.warn_before_quitting
+    );
+    assert!(!shown(cx, handle.into(), "select-panel"));
+}
+
+#[gpui::test]
 fn the_passwords_row_opens_its_page_and_back_returns(cx: &mut TestAppContext) {
     let (_, handle) = settings(cx);
     click(cx, handle.into(), "settings-pane:Profiles");
@@ -296,10 +518,10 @@ fn site_pages_set_permissions_and_clear_data(cx: &mut TestAppContext) {
 #[gpui::test]
 fn custom_search_engines_add_validate_and_delete(cx: &mut TestAppContext) {
     let (host, handle) = settings(cx);
-    click(cx, handle.into(), "settings-pane:Profiles");
+    click(cx, handle.into(), "settings-open:search");
     send(cx, handle, crate::settings::subpages::OPEN_OTHER_ENGINES);
     assert_eq!(detail(cx, handle), Some(Detail::OtherEngines));
-    send(cx, handle, "settings:sub:engine:new");
+    click_collection_add(cx, handle);
     send(cx, handle, "settings:sub:sheetSave");
     let error = handle.read_view(cx, |view, _| match &view.sub.sheet {
         Some(Sheet::Engine { error, .. }) => error.clone(),
@@ -335,10 +557,10 @@ fn custom_search_engines_add_validate_and_delete(cx: &mut TestAppContext) {
 #[gpui::test]
 fn custom_site_searches_add_edit_delete_without_changing_default_engines(cx: &mut TestAppContext) {
     let (host, handle) = settings(cx);
-    click(cx, handle.into(), "settings-pane:Profiles");
+    click(cx, handle.into(), "settings-open:search");
     send(cx, handle, crate::settings::subpages::OPEN_SITE_SEARCH);
     assert_eq!(detail(cx, handle), Some(Detail::SiteSearch));
-    send(cx, handle, "settings:sub:siteSearch:new");
+    click_collection_add(cx, handle);
     send(cx, handle, "settings:sub:sheetSave");
     let error = handle.read_view(cx, |view, _| match &view.sub.sheet {
         Some(Sheet::SiteSearch { error, .. }) => error.clone(),
@@ -401,8 +623,10 @@ fn addresses_save_through_the_sheet(cx: &mut TestAppContext) {
     host.set_settings_value(SettingsQuery::Addresses(profile), json!({"addresses": []}));
     click(cx, handle.into(), "settings-pane:Profiles");
     send(cx, handle, crate::settings::subpages::OPEN_ADDRESSES);
-    send(cx, handle, "settings:sub:address:new");
-    let fields = handle.read_view(cx, |view, _| view.sub.fields.clone());
+    click_collection_add(cx, handle);
+    let fields = handle
+        .read_with(cx, |view, _| view.sub.fields.clone())
+        .expect("open");
     assert_eq!(fields.len(), 10);
     cx.update(|cx| fields[0].update(cx, |input, cx| input.set_text("Ada", false, cx)));
     cx.update(|cx| fields[2].update(cx, |input, cx| input.set_text("1 Main St", false, cx)));
@@ -708,12 +932,13 @@ fn crash_details_show_a_running_watch_and_stop_it(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn an_extension_search_engine_shows_the_controlling_row(cx: &mut TestAppContext) {
+fn search_controls_target_the_profile_that_owns_the_extension(cx: &mut TestAppContext) {
     let (host, handle) = settings(cx);
+    let (owner, _) = open_second_profile_window(&host, cx);
     host.dispatch(ardia_state::Action::UpdateSettings {
         patch: ardia_state::settings::SettingsPatch::new().set(
             "extensionSearchEngines",
-            json!([{"profile": "p", "extensionId": "ext1", "extensionName": "Bing Plus",
+            json!([{"profile": owner.as_str(), "extensionId": "ext1", "extensionName": "Bing Plus",
                 "name": "Bing", "keyword": "b", "url": "https://bing.com/?q=%s", "isDefault": true}]),
         ),
         from_sync: false,
@@ -721,13 +946,10 @@ fn an_extension_search_engine_shows_the_controlling_row(cx: &mut TestAppContext)
     click(cx, handle.into(), "settings-pane:Profiles");
     handle.with_view(cx, |view, _, cx| view.reveal("profiles.searchEngine", cx));
     cx.run_until_parked();
-    assert!(shown(
-        cx,
-        handle.into(),
-        "setting:profiles.searchControlled"
-    ));
-    send(cx, handle, "settings:sub:ext:enable:false:ext1");
-    let profile = profile(&host);
+    assert!(shown(cx, handle.into(), "setting:general.searchControlled"));
+    assert_ne!(profile(&host), owner);
+    send(cx, handle, "settings:sub:searchController:disable");
+    let profile = owner;
     assert!(
         host.settings_calls()
             .contains(&SettingsCall::SetExtensionEnabled {

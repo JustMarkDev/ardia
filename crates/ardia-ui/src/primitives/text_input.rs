@@ -426,11 +426,14 @@ impl InputStyle {
 
 impl Default for InputStyle {
     fn default() -> Self {
+        use crate::primitives::theme_bridge::hsla as ink;
+        use ardia_theme::tokens::{CARET_DARK, DIA_DARK, system::INPUT_SELECTION_HSLA};
+        let (h, s, l, a) = INPUT_SELECTION_HSLA;
         InputStyle {
-            text: hsla(0., 0., 1., 1.),
-            placeholder: hsla(0., 0., 1., 0.53),
-            caret: hsla(0., 0., 1., 1.),
-            selection: hsla(0.6, 0.04, 0.5, 0.7),
+            text: ink(DIA_DARK.command_bar_primary_text),
+            placeholder: ink(DIA_DARK.command_bar_placeholder),
+            caret: ink(CARET_DARK),
+            selection: hsla(h, s, l, a),
             font_size: crate::primitives::tokens::type_size::body(),
             weight: FontWeight::NORMAL,
         }
@@ -776,7 +779,7 @@ pub fn text_field_style(look: &Look) -> InputStyle {
 }
 
 pub fn multiline_text_field(input: &Entity<TextInput>, p: &Palette, invalid: bool) -> gpui::Div {
-    multiline_field_box(p, invalid).child(input.clone())
+    multiline_field_box(input, p, invalid).child(input.clone())
 }
 
 pub const SECURE_BULLET: char = '\u{2022}';

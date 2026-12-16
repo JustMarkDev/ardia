@@ -144,6 +144,7 @@ struct DeckPlusButton: View {
 
   @ViewBuilder
   private var menu: some View {
+    let animation = Motion.layout.animation(reduceMotion: reduceMotion)
     if incognito {
       Button("New Tab", systemImage: "plus") { onNewTab(false) }
       Button("New Incognito Tab", systemImage: "eyes") { onNewTab(true) }
@@ -157,7 +158,7 @@ struct DeckPlusButton: View {
       Menu {
         ForEach(deck.recentlyClosed) { tab in
           Button {
-            withAnimation(Motion.layout.animation(reduceMotion: reduceMotion)) { deck.reopenClosed(tab) }
+            withAnimation(animation) { deck.reopenClosed(tab) }
           } label: {
             Text(tab.displayTitle)
             if !tab.host.isEmpty, tab.host != tab.displayTitle { Text(tab.host) }
@@ -169,9 +170,23 @@ struct DeckPlusButton: View {
       }
     }
     Divider()
+    if deck.sideTabCount > 1 {
+      Button(TabGroupCopy.tidyTabs, systemImage: "sparkles") {
+        withAnimation(animation) { deck.tidy() }
+      }
+      .accessibilityHint(TabGroupCopy.tidyHint)
+    }
+    ForEach(deck.groups) { group in
+      DeckGroupMenuRow(
+        group: group,
+        onToggle: { withAnimation(animation) { deck.toggleCollapsed(group) } },
+        onRename: { deck.requestRename(group) },
+        onUngroup: { withAnimation(animation) { deck.ungroupTabGroup(id: group.id) } }
+      )
+    }
     if !incognito, deck.duplicateCount > 0 {
       Button(TabCleanupCopy.closeDuplicates(deck.duplicateCount), systemImage: "square.on.square") {
-        withAnimation(Motion.layout.animation(reduceMotion: reduceMotion)) { deck.closeDuplicates() }
+        withAnimation(animation) { deck.closeDuplicates() }
       }
     }
     if incognito {

@@ -190,7 +190,7 @@ impl NativeWidget for TabHoverCardWidget {
             .child(hover_card::bounds_probe(move |bounds| {
                 measured.replace(Some(bounds))
             }));
-        let card = hover_card::surface_in(
+        let card = crate::sidebar::peek_backdrop::hover_card_surface(
             panel,
             look,
             frame_window,

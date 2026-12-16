@@ -3,6 +3,7 @@ use std::time::Duration;
 use ardia_state::live::LiveState;
 use ardia_state::tabs::Tab;
 use ardia_state::{Action, TabId, WindowId};
+use ardia_theme::tokens::{capsule, icon_button, pill_height};
 use chrono::{Local, TimeZone, Timelike};
 use gpui::{
     Animation, AnimationExt, AnyElement, FontWeight, Hsla, IntoElement, ParentElement,
@@ -13,6 +14,11 @@ use crate::host::UiHost;
 use crate::icon_picker::symbols::{SymbolWeight, symbol};
 use crate::look::Palette;
 use crate::msg::{Emit, Msg};
+use crate::primitives::controls::{
+    ButtonKind, IconButton, PushButton, action_chip, hover_card_surface,
+};
+use crate::primitives::icons::Icon;
+use crate::primitives::tokens::radius;
 use crate::scale::px;
 use crate::window::layout::{ChromeLayout, Rect};
 
@@ -22,6 +28,7 @@ use super::{
     guests_label, is_calendar_url, is_meeting, join_link, join_title, meeting_countdown,
     related_links, related_links_tooltip, relative_time, tokens,
 };
+use crate::primitives::tokens::space;
 
 pub const PREVIEW_WIDTH: f32 = 300.0;
 pub const JOINABLE_BEFORE_MS: i64 = 10 * 60_000;
@@ -112,7 +119,11 @@ fn hex_color(text: &str) -> Hsla {
         .ok()
         .filter(|_| digits.len() == 6)
         .map_or_else(
-            || rgba(0x8E8E_93FF).into(),
+            || {
+                crate::primitives::theme_bridge::hsla(
+                    ardia_theme::tokens::ProfileColor::Neutral.spec().swatch,
+                )
+            },
             |v| rgba((v << 8) | 0xFF).into(),
         )
 }
@@ -166,7 +177,7 @@ pub fn overlapping_avatars(p: &Palette, people: &[&Participant]) -> AnyElement {
         .when(people.len() > shown, |d| {
             d.child(
                 div()
-                    .ml(px(4.))
+                    .ml(px(space::XS))
                     .text_size(px(crate::primitives::tokens::type_size::tiny()))
                     .text_color(p.text_secondary)
                     .child(format!("+{}", people.len() - shown)),
@@ -188,38 +199,19 @@ fn join_chip(
     height: f32,
     radius: f32,
 ) -> AnyElement {
-    let (fill, ink) = if primary {
-        (p.text, p.on_go)
-    } else {
-        (p.url_pill, p.text)
-    };
-    div()
-        .id(id)
-        .h(px(height))
-        .px(px(8.))
-        .rounded(px(radius))
-        .bg(fill)
-        .when(primary, |d| {
-            d.hover(|s| s.opacity(0.85)).active(|s| s.opacity(0.85))
-        })
-        .when(!primary, move |d| {
-            d.hover(move |s| s.bg(p.toolbar_hover))
-                .active(move |s| s.bg(p.toolbar_pressed))
-        })
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap(px(4.))
-        .on_click(emit.click(msg))
-        .child(symbol(host, icon, 10.5, 14., SymbolWeight::Semibold, ink))
-        .child(
-            div()
-                .text_size(px(crate::primitives::tokens::type_size::small()))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(ink)
-                .child(title.to_owned()),
-        )
-        .into_any_element()
+    let ink = if primary { p.on_go } else { p.text };
+    action_chip(
+        id,
+        title.to_owned(),
+        height,
+        radius,
+        primary,
+        p,
+        emit.click(msg),
+    )
+    .child(symbol(host, icon, 10.5, 14., SymbolWeight::Semibold, ink))
+    .child(title.to_owned())
+    .into_any_element()
 }
 
 pub fn calendar_preview(
@@ -236,8 +228,8 @@ pub fn calendar_preview(
     let header = div()
         .flex()
         .items_center()
-        .mb(px(8.))
-        .mt(px(-2.))
+        .mb(px(space::M))
+        .mt(px(-space::XXS))
         .child(
             div()
                 .text_size(px(crate::primitives::tokens::type_size::body()))
@@ -247,40 +239,26 @@ pub fn calendar_preview(
         )
         .child(
             div()
-                .ml(px(6.))
+                .ml(px(space::S))
                 .text_size(px(crate::primitives::tokens::type_size::small()))
                 .text_color(p.text_secondary)
                 .child(preview_date(now)),
         )
         .child(div().flex_1())
         .when(connected, |d| {
-            let refresh = div()
-                .id("calendar-refresh")
-                .size(px(22.))
-                .mr(px(-6.))
-                .my(px(-4.))
-                .rounded(px(4.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .hover(move |s| s.bg(p.toolbar_hover))
-                .active(move |s| s.bg(p.toolbar_pressed))
-                .tooltip(crate::primitives::controls::tooltip("Refresh".into(), p))
-                .on_click(emit.click(Msg::Calendar(CalendarCommand::Refresh)))
-                .child(symbol(
-                    host,
-                    "arrow.clockwise",
-                    10.,
-                    14.,
-                    SymbolWeight::Semibold,
-                    p.icon,
-                ));
+            let refresh = div().mr(px(-space::S)).my(px(-space::XS)).child(
+                IconButton::new("calendar-refresh", Icon::Reload, p)
+                    .size(ardia_theme::tokens::icon_button::S)
+                    .weight(SymbolWeight::Semibold)
+                    .tooltip("Refresh", p)
+                    .on_click(emit.click(Msg::Calendar(CalendarCommand::Refresh))),
+            );
             d.child(if view.loading {
                 refresh
                     .with_animation(
                         "calendar-refresh-spin",
                         Animation::new(Duration::from_millis(
-                            ardia_theme::motion::SPINNER_PERIOD_MS,
+                            ardia_theme::motion::CALENDAR_REFRESH_PERIOD_MS,
                         ))
                         .repeat(),
                         |d, t| d.opacity(0.6 + 0.4 * (1.0 - t)),
@@ -298,52 +276,53 @@ pub fn calendar_preview(
             .child(text)
     };
     let settings_link = || {
-        div()
-            .id("calendar-open-settings")
-            .text_size(px(crate::primitives::tokens::type_size::small()))
-            .text_color(p.accent)
-            .cursor_pointer()
+        PushButton::new("calendar-open-settings", "Open System Settings", p)
+            .kind(ButtonKind::Link)
             .on_click(emit.click(Msg::Calendar(CalendarCommand::OpenPrivacySettings)))
-            .child(crate::i18n::t("Open System Settings"))
     };
     let body: AnyElement = match preview_body(view, now) {
         PreviewBody::SignIn { blocked: true } => div()
-            .py(px(4.))
+            .py(px(space::XS))
             .child(note(view.request_error.clone().unwrap_or_else(|| "Allow Ardia in System Settings › Privacy & Security › Calendars to see your meetings here.".into())))
             .child(settings_link())
             .into_any_element(),
         PreviewBody::SignIn { blocked: false } => div()
-            .py(px(4.))
+            .py(px(space::XS))
             .child(
                 div()
                     .text_size(px(crate::primitives::tokens::type_size::small()))
                     .line_height(px(crate::primitives::tokens::line_height::body()))
                     .text_color(p.text_secondary)
-                    .child(
-                        div()
-                            .id("calendar-connect")
-                            .text_color(p.accent)
-                            .cursor_pointer()
-                            .when(!view.requesting, |d| d.hover(|s| s.underline()).on_click(emit.click(Msg::Calendar(CalendarCommand::Connect))))
-                            .child(if view.requesting { "Connecting…" } else { "Connect your calendar" }),
-                    )
+                    .child(if view.requesting {
+                        div().text_color(p.accent).child("Connecting…").into_any_element()
+                    } else {
+                        crate::primitives::controls::inline_action(
+                            "calendar-connect",
+                            "Connect your calendar",
+                            p.accent,
+                            emit.click(Msg::Calendar(CalendarCommand::Connect)),
+                        )
+                        .text_size(px(crate::primitives::tokens::type_size::small()))
+                        .child("Connect your calendar")
+                        .into_any_element()
+                    })
                     .child(" to see your meetings here and get alerts before they start."),
             )
             .when_some(view.request_error.clone(), |d, failure| d.child(note(failure)).child(settings_link()))
             .into_any_element(),
-        PreviewBody::Empty(text) => div().py(px(6.)).text_size(px(crate::primitives::tokens::type_size::small())).text_color(p.text_secondary).child(text).into_any_element(),
+        PreviewBody::Empty(text) => div().py(px(space::S)).text_size(px(crate::primitives::tokens::type_size::small())).text_color(p.text_secondary).child(text).into_any_element(),
         PreviewBody::Events { all_day, timed } => div()
             .flex()
             .flex_col()
-            .gap(px(2.))
+            .gap(px(space::XXS))
             .children(all_day.iter().map(|e| {
                 div()
                     .h(px(ALL_DAY_ROW))
-                    .px(px(4.))
+                    .px(px(space::XS))
                     .flex()
                     .items_center()
-                    .gap(px(8.))
-                    .child(div().size(px(7.)).rounded(px(2.)).bg(hex_color(&e.color)))
+                    .gap(px(space::M))
+                    .child(div().size(px(7.)).rounded(px(radius::badge() / 2.)).bg(hex_color(&e.color)))
                     .child(div().flex_1().min_w_0().truncate().text_size(px(crate::primitives::tokens::type_size::small())).text_color(p.text_secondary).child(super::alert_title(e).to_owned()))
                     .child(div().text_size(px(crate::primitives::tokens::type_size::caption())).text_color(p.text_tertiary).child(crate::i18n::t("All day")))
             }))
@@ -352,16 +331,11 @@ pub fn calendar_preview(
                 let running = e.start <= now;
                 let joinable = link.is_some() && is_meeting(e) && now >= e.start - JOINABLE_BEFORE_MS && now < e.end;
                 let others: Vec<&Participant> = e.attendees.iter().filter(|a| !a.me).collect();
-                div()
-                    .id(SharedString::from(format!("calendar-event:{}", e.occurrence)))
-                    .py(px(6.))
-                    .px(px(4.))
-                    .rounded(px(8.))
-                    .hover(move |s| s.bg(p.row_hover))
-                    .when(e.end <= now, |d| d.opacity(0.5))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
+                let row = crate::primitives::list::ListRow::new(
+                    SharedString::from(format!("calendar-event:{}", e.occurrence)), p,
+                )
+                    .label(super::alert_title(e).to_owned())
+                    .padding(space::XS, space::S)
                     .on_click(emit.click(Msg::Store(Action::ActivateTab { tab: tab.clone() })))
                     .child(div().w(px(EVENT_BAR)).self_stretch().rounded(px(EVENT_BAR / 2.)).bg(hex_color(&e.color)))
                     .child(
@@ -370,7 +344,7 @@ pub fn calendar_preview(
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .gap(px(2.))
+                            .gap(px(space::XXS))
                             .child(div().truncate().text_size(px(crate::primitives::tokens::type_size::body())).font_weight(FontWeight::MEDIUM).text_color(p.text).child(super::alert_title(e).to_owned()))
                             .child(
                                 div()
@@ -406,11 +380,12 @@ pub fn calendar_preview(
                                         open_all: false,
                                         window: Some(window.clone()),
                                     }),
-                                    24.,
-                                    ardia_theme::tokens::capsule(24.),
+                                    pill_height::CHIP,
+                                    capsule(pill_height::CHIP),
                                 )),
                         )
-                    })
+                    });
+                div().when(e.end <= now, |d| d.opacity(0.5)).child(row)
             }))
             .into_any_element(),
     };
@@ -446,7 +421,10 @@ pub fn next_meeting_text(
 
 fn next_meeting_colors(p: &Palette, text: &str) -> (Hsla, Hsla) {
     if text == "Now" {
-        (live_colors(p).now, gpui::white())
+        (
+            live_colors(p).now,
+            crate::primitives::theme_bridge::hsla(ardia_theme::tokens::DARK.on_accent),
+        )
     } else {
         (
             crate::sidebar::row_look::sidebar_tokens(p.dark, true).badge,
@@ -468,8 +446,8 @@ pub(crate) fn next_meeting_badge(p: &Palette, text: &str, key: &str) -> AnyEleme
         .child(
             div()
                 .h(px(14.))
-                .px(px(4.))
-                .rounded(px(7.))
+                .px(px(space::XS))
+                .rounded(px(ardia_theme::tokens::capsule(14.)))
                 .bg(fill)
                 .border(px(1.))
                 .border_color(colors.badge_ring)
@@ -503,7 +481,7 @@ pub fn meeting_time_label(
     let colors = live_colors(p);
     Some(
         div()
-            .mr(px(4.))
+            .mr(px(space::XS))
             .text_size(px(crate::primitives::tokens::type_size::caption()))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(if countdown.urgent {
@@ -535,38 +513,21 @@ pub fn alert_position(
     (left, edge + tokens::ALERT_EDGE)
 }
 
-fn alert_dismiss_button(
-    host: &dyn UiHost,
-    p: &Palette,
-    emit: &Emit,
-    dismiss: Msg,
-    border: f32,
-) -> AnyElement {
-    let (hover, pressed) = (p.toolbar_hover, p.toolbar_pressed);
+fn alert_dismiss_button(p: &Palette, emit: &Emit, dismiss: Msg, border: f32) -> AnyElement {
     let inset = tokens::ALERT_CLOSE_INSET - border;
     div()
-        .id("meeting-alert-ignore")
-        .debug_selector(|| "meeting-alert-ignore".into())
         .absolute()
         .top(px(inset))
         .right(px(inset))
-        .size(px(tokens::ALERT_CLOSE_SIZE))
-        .rounded(px(tokens::ALERT_CLOSE_RADIUS))
-        .hover(move |s| s.bg(hover))
-        .active(move |s| s.bg(pressed))
-        .flex()
-        .items_center()
-        .justify_center()
-        .tooltip(crate::primitives::controls::tooltip("Ignore".into(), p))
-        .on_click(emit.click(dismiss))
-        .child(symbol(
-            host,
-            "xmark",
-            9.,
-            14.,
-            SymbolWeight::Semibold,
-            p.icon,
-        ))
+        .child(
+            IconButton::new("meeting-alert-ignore", Icon::XMark, p)
+                .selector("meeting-alert-ignore")
+                .square(tokens::ALERT_CLOSE_SIZE, tokens::ALERT_CLOSE_RADIUS)
+                .glyph(icon_button::XS.glyph)
+                .weight(SymbolWeight::Semibold)
+                .tooltip("Ignore", p)
+                .on_click(emit.click(dismiss)),
+        )
         .into_any_element()
 }
 
@@ -609,10 +570,10 @@ pub fn meeting_alert(
         crate::primitives::controls::POPOVER_BORDER
     };
     let actions = div()
-        .mt(px(2.))
+        .mt(px(space::XXS))
         .flex()
         .flex_col()
-        .gap(px(6.))
+        .gap(px(space::S))
         .map(|d| match (&link, &calendar_tab) {
             (Some((_, provider)), _) => d.child(join_chip(
                 host,
@@ -669,7 +630,7 @@ pub fn meeting_alert(
             )
         });
     Some(
-        crate::primitives::controls::glass_panel("meeting-alert", p.glass, tokens::ALERT_RADIUS, p)
+        p.sheet_panel("meeting-alert", tokens::ALERT_RADIUS)
             .debug_selector(|| "meeting-alert".into())
             .absolute()
             .left(px(origin.0))
@@ -678,18 +639,18 @@ pub fn meeting_alert(
             .p(px(tokens::ALERT_PADDING - border))
             .flex()
             .flex_col()
-            .gap(px(8.))
-            .child(alert_dismiss_button(host, p, emit, dismiss, border))
+            .gap(px(space::M))
+            .child(alert_dismiss_button(p, emit, dismiss, border))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(6.))
+                    .gap(px(space::S))
                     .pr(px(tokens::ALERT_HEADER_RESERVE))
                     .child(
                         div()
                             .size(px(tokens::CALENDAR_DOT))
-                            .rounded(px(2.))
+                            .rounded(px(radius::badge() / 2.))
                             .bg(hex_color(&event.color)),
                     )
                     .child(
@@ -724,7 +685,7 @@ pub fn meeting_alert(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(2.))
+                    .gap(px(space::XXS))
                     .child(
                         div()
                             .text_size(px(crate::primitives::tokens::type_size::title()))
@@ -746,7 +707,7 @@ pub fn meeting_alert(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(8.))
+                        .gap(px(space::M))
                         .child(overlapping_avatars(p, &people))
                         .child(
                             div()
@@ -860,19 +821,10 @@ pub fn calendar_card(c: &crate::window::chrome::Chrome, tab: &Tab) -> Option<Any
         return None;
     }
     let view = c.host.calendar()?;
-    let theme = &c.look.theme;
     let now = chrono::Utc::now().timestamp_millis();
     Some(
-        div()
-            .p(px(12.))
-            .rounded(px(12.))
-            .bg(crate::primitives::theme_bridge::hsla(theme.roles.panel))
-            .border(px(0.5))
-            .border_color(crate::primitives::theme_bridge::hsla(
-                theme.roles.panel_border,
-            ))
-            .shadow(crate::primitives::controls::panel_shadows(c.p))
-            .child(calendar_preview(
+        hover_card_surface(c.p)
+            .child(div().p(px(space::L)).child(calendar_preview(
                 c.host.as_ref(),
                 c.p,
                 c.emit,
@@ -880,7 +832,7 @@ pub fn calendar_card(c: &crate::window::chrome::Chrome, tab: &Tab) -> Option<Any
                 &tab.id,
                 &view,
                 now,
-            ))
+            )))
             .into_any_element(),
     )
 }
@@ -994,7 +946,10 @@ mod tests {
         let state = crate::mock::fresh_state();
         for (appearance, expected) in [
             (gpui::WindowAppearance::Light, gpui::black()),
-            (gpui::WindowAppearance::Dark, gpui::white()),
+            (
+                gpui::WindowAppearance::Dark,
+                crate::primitives::theme_bridge::hsla(ardia_theme::tokens::DARK.on_accent),
+            ),
         ] {
             let p = crate::look::Look::new(&state, "w", appearance).p;
             assert_eq!(next_meeting_colors(&p, "48m"), (expected, p.on_go));

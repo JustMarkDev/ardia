@@ -1,7 +1,5 @@
 use super::*;
-use crate::primitives::glass::{
-    CONTROL_GLASS_STRENGTH, GlassState, control_glass_tint_of, surface_glass,
-};
+use crate::primitives::glass::{GlassState, control_glass_of, control_glass_tint_of};
 
 pub(super) fn glass_tint(settings: &Settings) -> Option<f32> {
     crate::look::glass_shown(settings, crate::look::liquid_glass_available()).then_some(
@@ -15,25 +13,34 @@ pub(super) fn glass_tint(settings: &Settings) -> Option<f32> {
 
 impl Kit<'_> {
     pub(super) fn surface(self, radius: f32) -> Div {
+        self.paint_surface(fill(), radius)
+    }
+
+    pub(super) fn paint_surface(self, el: Div, radius: f32) -> Div {
         let t = &self.look.t;
-        let radius = radius * self.g.s;
+        let el = el.rounded(px(radius * self.g.s));
         if let Some(amount) = self.glass_tint {
-            let fill = control_glass_tint_of(t.pinned_resting, t.accent, GlassState::Rest, amount);
-            surface_glass(
-                fill.with_alpha(fill.a * CONTROL_GLASS_STRENGTH),
+            let tint =
+                control_glass_tint_of(t.pinned_resting, self.look.hue, GlassState::Rest, amount);
+            el.child(control_glass_of(
+                tint,
                 self.look.dark,
-                radius,
-            )
+                radius * self.g.s,
+                None,
+            ))
             .debug_selector(|| "onboarding-preview-glass".into())
         } else {
-            fill()
-                .debug_selector(|| "onboarding-preview-classic".into())
-                .rounded(px(radius))
+            el.debug_selector(|| "onboarding-preview-classic".into())
                 .bg(c(t.pinned_resting))
                 .border(px(0.5))
                 .border_color(c(t.pinned_resting_stroke))
         }
     }
+}
+
+pub(super) fn sidebar_rows_offset(addr: f32) -> f32 {
+    let toolbar_top = ardia_theme::layout::sidebar::first_row_top(false, LIGHTS_STRIP);
+    toolbar_top + (ROW_TOP_WITH_FIELD - toolbar_top) * addr - ROW_TOP
 }
 
 pub(super) fn address_frame(card: Rect, v: &Values, scale: f32) -> Rect {
@@ -51,6 +58,12 @@ pub(super) fn address_frame(card: Rect, v: &Values, scale: f32) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn toolbar_sidebar_rows_match_the_preview_lights() {
+        assert_eq!(ROW_TOP + sidebar_rows_offset(0.0), 44.75);
+        assert_eq!(ROW_TOP + sidebar_rows_offset(1.0), ROW_TOP_WITH_FIELD);
+    }
 
     #[test]
     fn toolbar_controls_have_even_clearance_in_both_layouts() {

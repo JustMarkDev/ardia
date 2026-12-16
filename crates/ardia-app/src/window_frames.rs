@@ -1340,7 +1340,7 @@ mod tests {
         assert_eq!(aux_frame_key(UtilityWindowKind::Intro), None);
         assert!(aux_keeps_saved_size(UtilityWindowKind::Settings));
         assert!(!aux_keeps_saved_size(UtilityWindowKind::Import));
-        assert_eq!(ardia_ui::settings::SETTINGS_SIZE, [820.0, 640.0]);
+        assert_eq!(ardia_ui::settings::SETTINGS_SIZE, [900.0, 660.0]);
         assert_eq!(ardia_ui::settings::SETTINGS_MIN_SIZE, [720.0, 480.0]);
         assert_eq!(ardia_ui::import::IMPORT_SIZE, [640.0, 600.0]);
     }
@@ -1363,7 +1363,7 @@ mod tests {
     fn utility_windows_follow_interface_size_like_the_old_window_host() {
         assert_eq!(
             interface_size(ardia_ui::settings::SETTINGS_SIZE, 1.0, None),
-            [820.0, 640.0]
+            [900.0, 660.0]
         );
         assert_eq!(
             interface_size(ardia_ui::settings::SETTINGS_MIN_SIZE, 1.25, None),

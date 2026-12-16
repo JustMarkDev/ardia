@@ -1,7 +1,8 @@
+use crate::primitives::theme_bridge::hsla;
+use ardia_theme::tokens::SPECULAR;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use ardia_theme::RgbaColor;
 use gpui::{
     Div, Hsla, ParentElement, Rgba, SharedString, Styled, div, linear_color_stop, linear_gradient,
     prelude::*,
@@ -371,9 +372,9 @@ pub fn liquid_lens(
         0.30 + 0.10 * glint
     };
     let fill = if dark {
-        RgbaColor::new(1.0, 1.0, 1.0, 0.08 + 0.03 * glint)
+        SPECULAR.with_alpha(0.08 + 0.03 * glint)
     } else {
-        RgbaColor::new(1.0, 1.0, 1.0, 0.42 + 0.10 * glint)
+        SPECULAR.with_alpha(0.42 + 0.10 * glint)
     };
     let id_str = id.into();
     let mut layer = div().absolute().inset_0().rounded(px(radius));
@@ -388,7 +389,7 @@ pub fn liquid_lens(
                     r: tint.r,
                     g: tint.g,
                     b: tint.b,
-                    a: tint.a.max(0.14),
+                    a: glass::GlassRole::Control.opacity(),
                 },
             ))
             .child(gradient_rim(
@@ -396,8 +397,8 @@ pub fn liquid_lens(
                 gpui::px(0.75),
                 linear_gradient(
                     180.0,
-                    linear_color_stop(gpui::white().opacity(top_rim), 0.0),
-                    linear_color_stop(gpui::white().opacity(bottom_rim), 1.0),
+                    linear_color_stop(hsla(SPECULAR).opacity(top_rim), 0.0),
+                    linear_color_stop(hsla(SPECULAR).opacity(bottom_rim), 1.0),
                 ),
             ));
     } else {
@@ -420,10 +421,10 @@ pub fn liquid_lens(
                 .bg(linear_gradient(
                     180.0,
                     linear_color_stop(
-                        gpui::white().opacity((if dark { 0.08 } else { 0.24 }) * glint),
+                        hsla(SPECULAR).opacity((if dark { 0.08 } else { 0.24 }) * glint),
                         0.0,
                     ),
-                    linear_color_stop(gpui::white().opacity(0.0), 0.56),
+                    linear_color_stop(hsla(SPECULAR).opacity(0.0), 0.56),
                 )),
         )
     })

@@ -17,6 +17,10 @@
 #                                                                   SIGINT within 10 minutes) or killed
 #   tree.sh package --platform <p> --root <dir> --dest <dir>        packs as the publisher does, uploads nothing, and
 #                                                                   writes <dest>/engine-key
+#   tree.sh base --platform <p> --root <dir> --dest <dir>          a fresh mac or linux tree (never a seeded one):
+#                                                                   Helium at its pins, steps 1, 3, the capture and 4,
+#                                                                   then series-base-pack.py pack of its series base
+#                                                                   into <dest>, for the Engine series base workflow
 #   tree.sh release --root <dir>                                    unmounts the FUSE views the Windows build mounts
 #                                                                   under the tree (the ciopfs toolchain), so neither
 #                                                                   the seal nor the sticky disk's commit sees them
@@ -116,6 +120,17 @@ seed_step() {
   mkdir -p "$root/.ardia-ci-seed" && touch "$root/.ardia-ci-seed/$name"
 }
 
+fresh_series_tree() {
+  local pins=$repo/engine/patches/build/helium-pins.ini
+  clone_pinned "$pins" helium-chromium "$root/helium"
+  if [ "$os" = mac ]; then clone_pinned "$pins" helium-macos "$root/helium-macos"; else clone_pinned "$pins" helium-linux "$root/helium-linux"; fi
+  depot_tools
+  seed_step sync locked "$repo/engine/patches/build/01-sync.sh" --apply
+  seed_step helium locked python3 "$repo/scripts/engine/run-step3.py" --platform "$os" --apply
+  seed_step capture locked python3 "$repo/scripts/engine/run-capture.py" --platform "$os"
+  seed_step series locked "$repo/engine/patches/build/04-series.sh" --apply
+}
+
 sync_series() {
   if [ "$os" = win ]; then
     python3 -I "$here/sync_tree_win.py" --src "$CHROMIUM_SRC" --build-root "$root"
@@ -138,7 +153,7 @@ bounded() {
 metal_toolchain() {
   "$repo/scripts/ci/metal-toolchain.sh" || exit 1
 }
-[ "$os" != mac ] || case "$cmd" in seed | build | package) metal_toolchain ;; esac
+[ "$os" != mac ] || case "$cmd" in seed | base | build | package) metal_toolchain ;; esac
 
 win_packages() {
   local package missing=0
@@ -169,14 +184,7 @@ case "$cmd" in
     fi
     case "$os" in
       mac | linux)
-        pins=$repo/engine/patches/build/helium-pins.ini
-        clone_pinned "$pins" helium-chromium "$root/helium"
-        if [ "$os" = mac ]; then clone_pinned "$pins" helium-macos "$root/helium-macos"; else clone_pinned "$pins" helium-linux "$root/helium-linux"; fi
-        depot_tools
-        seed_step sync locked "$repo/engine/patches/build/01-sync.sh" --apply
-        seed_step helium locked python3 "$repo/scripts/engine/run-step3.py" --platform "$os" --apply
-        seed_step capture locked python3 "$repo/scripts/engine/run-capture.py" --platform "$os"
-        seed_step series locked "$repo/engine/patches/build/04-series.sh" --apply
+        fresh_series_tree
         sync_series
         locked "$repo/engine/patches/build/02-gn-args.sh" --apply
         ;;
@@ -199,6 +207,15 @@ case "$cmd" in
     esac
     python3 -I -c 'import json,sys; print(json.dumps({"platform": sys.argv[1], "generation": sys.argv[2]}))' \
       "$platform" "$generation" >"$root/.ardia-ci-tree.json"
+    ;;
+  base)
+    [ -n "$dest" ] || { echo "tree.sh: --dest is required" >&2; exit 64; }
+    case "$os" in mac | linux) ;; *) echo "tree.sh: base packs only mac and linux trees" >&2; exit 64 ;; esac
+    [ ! -e "$root/.ardia-ci-tree.json" ] || { echo "tree.sh: $root is a seeded tree; base needs a fresh one" >&2; exit 64; }
+    [ ! -e "$root/.ardia-ci-seed" ] || { echo "tree.sh: $root holds another run's steps; base needs a fresh one" >&2; exit 64; }
+    mkdir -p "$root" "$dest"
+    fresh_series_tree
+    locked python3 "$repo/scripts/engine/series-base-pack.py" pack --platform "$os" --cpu "$cpu" --base "$base" --src "$CHROMIUM_SRC" --dest "$dest"
     ;;
   warm)
     marker=$root/.ardia-ci-tree.json
@@ -246,5 +263,5 @@ case "$cmd" in
     left=$(awk -v r="$root/" 'index($2, r) == 1 { print $2 }' /proc/mounts)
     [ -z "$left" ] || { echo "::error::still mounted under the tree: $left"; exit 1; }
     ;;
-  *) echo "usage: tree.sh seed|warm|build|package|release (--help)" >&2; exit 64 ;;
+  *) echo "usage: tree.sh seed|base|warm|build|package|release (--help)" >&2; exit 64 ;;
 esac

@@ -1,3 +1,4 @@
+use ardia_theme::tokens::SPECULAR;
 pub(super) mod click;
 
 use std::sync::Arc;
@@ -24,7 +25,8 @@ use crate::look::Look;
 use crate::msg::{MenuTarget, Msg};
 use crate::primitives::controls::shadow;
 use crate::primitives::favicon::{Favicon, render_favicon};
-use crate::primitives::glass::{GlassState, grouped_control_glass, pinned_grid_glass_group};
+use crate::primitives::glass::{GlassState, pinned_grid_glass_group};
+use crate::primitives::glass_states::{GLASS_CONTROL_GROUP, grouped_tile_glass};
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::theme_bridge::hsla;
 use crate::primitives::unread::tile_unread;
@@ -270,7 +272,7 @@ pub fn glass_ring(look: TileLook, theme: IconTheme) -> TileLook {
                 match theme {
                     IconTheme::Blur { .. } => color,
                     IconTheme::Template { .. } | IconTheme::Default => {
-                        Hsla::white().opacity(SOFT_LIGHT_RING_ALPHA)
+                        hsla(SPECULAR).opacity(SOFT_LIGHT_RING_ALPHA)
                     }
                 },
                 GLASS_RING,
@@ -473,7 +475,7 @@ pub(crate) fn tile_glyph(
         let mut white = look.p;
         white.chip_fill = Hsla::transparent_black();
         white.favicon_tile = Hsla::transparent_black();
-        white.text_secondary = Hsla::white();
+        white.text_secondary = hsla(SPECULAR);
         return crate::primitives::favicon::letter_tile(*letter, 16., &white);
     }
     let side = look.icon_points(16.);
@@ -626,29 +628,27 @@ pub(crate) fn tile_face(
     } else {
         Some(ink.rest)
     };
+    let material = glass && !quiet && !joined && (!bare || active || selected);
     tile_frame(id, width, seat)
         .flex()
         .items_center()
         .justify_center()
-        .when(
-            glass && !quiet && !joined && !(bare && !active && !selected),
-            |this| {
-                this.child(grouped_control_glass(
-                    look,
-                    radius,
-                    if active && style.mode != SelectedTopApp::Outline {
-                        GlassState::Active
-                    } else if tile_lit || selected {
-                        GlassState::Lit
-                    } else {
-                        GlassState::Rest
-                    },
-                    state.glass_group,
-                ))
-            },
-        )
+        .when(material, |this| {
+            this.group(GLASS_CONTROL_GROUP).child(grouped_tile_glass(
+                look,
+                sidebar::PINNED_TILE_RADIUS,
+                if active && style.mode != SelectedTopApp::Outline {
+                    GlassState::Active
+                } else if tile_lit || selected {
+                    GlassState::Lit
+                } else {
+                    GlassState::Rest
+                },
+                state.glass_group,
+            ))
+        })
         .when_some(
-            if selection.is_none() && !frame_lit && !selected && tile_lit {
+            if !material && selection.is_none() && !frame_lit && !selected && tile_lit {
                 Some(hover)
             } else {
                 rest
@@ -726,12 +726,15 @@ pub(crate) fn tile_face(
                     }),
             )
         })
-        .when(selection.is_none() && !frame_lit && !selected, |this| {
+        .when(
+            !material && selection.is_none() && !frame_lit && !selected,
+            |this| this.active(move |style| style.bg(pressed)),
+        )
+        .when(!material && selected, |this| {
             this.active(move |style| style.bg(pressed))
         })
-        .when(selected, |this| this.active(move |style| style.bg(pressed)))
         .when(
-            state.hover.is_none() && selection.is_none() && !frame_lit && !selected,
+            !material && state.hover.is_none() && selection.is_none() && !frame_lit && !selected,
             |this| this.hover(move |style| style.bg(hover)),
         )
 }
@@ -1155,7 +1158,7 @@ pub(crate) fn folder_face(
     let lit = open || hovered == Some(true);
     tile_frame(id, width, None)
         .when(glass, |this| {
-            this.child(grouped_control_glass(
+            this.group(GLASS_CONTROL_GROUP).child(grouped_tile_glass(
                 look,
                 sidebar::PINNED_TILE_RADIUS,
                 if lit {
@@ -1176,8 +1179,8 @@ pub(crate) fn folder_face(
         .when(open, |this| {
             this.border(px(1.)).border_color(tokens.drag_border)
         })
-        .active(move |style| style.bg(pressed))
-        .when(hovered.is_none() && !open, |this| {
+        .when(!glass, |this| this.active(move |style| style.bg(pressed)))
+        .when(!glass && hovered.is_none() && !open, |this| {
             this.hover(move |style| style.bg(hover))
         })
 }

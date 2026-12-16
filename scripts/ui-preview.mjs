@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { watch } from "node:fs";
+import { mkdirSync, readdirSync, watch } from "node:fs";
 import { createInterface } from "node:readline";
 import { resolve } from "node:path";
 
@@ -40,6 +40,24 @@ export function rebuildLoop(build, launch) {
       await running;
     },
   };
+}
+
+async function buildPopovers(signal) {
+  if (process.platform !== "darwin") throw new Error("Native popovers require macOS");
+  const sources = "crates/ardia-app/swift/popovers";
+  const out = resolve(root, process.env.CARGO_TARGET_DIR || "target", "panel-preview");
+  mkdirSync(out, { recursive: true });
+  const executable = resolve(out, "ui-preview-popovers");
+  const files = readdirSync(resolve(root, sources)).filter((file) => file.endsWith(".swift"));
+  const child = spawn("xcrun", [
+    "swiftc", "-swift-version", "5", ...files.map((file) => resolve(root, sources, file)),
+    "scripts/ui-preview-popovers/main.swift", "-o", executable,
+  ], { cwd: root, signal, stdio: "inherit" });
+  const [code] = await once(child, "close").catch((error) => {
+    if (signal.aborted) return [1];
+    throw error;
+  });
+  return code === 0 ? executable : undefined;
 }
 
 async function build(signal) {
@@ -105,9 +123,11 @@ function launch(executable, args) {
 
 async function main(args) {
   if (args.includes("--help")) {
-    console.log(`Usage: scripts/ui-preview.mjs [--watch] [browser | settings | STEP [SOURCE]]
+    console.log(`Usage: scripts/ui-preview.mjs [--watch] [browser [hover-card | sidebar | tabs] | components [SECTION] [--scroll PIXELS] | switcher | report [sheet] | live [alert] | dialog | menu | history | find | glass | settings | bookmarks | popovers | ntp [ask | check-in | postcard | personalize] | STEP [SOURCE]]
 Steps: intro, source (default), layout, tabs, look, searchPrivacy, pins, home, outro
-Example: scripts/ui-preview.mjs --watch layout fresh`);
+Examples: scripts/ui-preview.mjs --watch layout fresh
+          scripts/ui-preview.mjs components buttons --scroll 1200
+          scripts/ui-preview.mjs live alert`);
     return;
   }
   const controller = new AbortController();
@@ -115,14 +135,16 @@ Example: scripts/ui-preview.mjs --watch layout fresh`);
   const stop = () => controller.abort();
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
+  const native = args[args[0] === "--watch" ? 1 : 0] === "popovers";
+  const compile = native ? buildPopovers : build;
   if (args[0] !== "--watch") {
-    const executable = await build(signal);
+    const executable = await compile(signal);
     if (!executable || signal.aborted) return 1;
     const preview = launch(executable, args);
     signal.addEventListener("abort", () => preview.stop(), { once: true });
     return await preview.done;
   }
-  const loop = rebuildLoop(() => build(signal), (exe) => launch(exe, args.slice(1)));
+  const loop = rebuildLoop(() => compile(signal), (exe) => launch(exe, args.slice(1)));
   let timer;
   const fail = (error) => {
     console.error(error);
@@ -130,15 +152,18 @@ Example: scripts/ui-preview.mjs --watch layout fresh`);
     stop();
   };
   const rebuild = () => loop.rebuild().catch(fail);
-  for (const dir of ["crates/ardia-ui", "crates/ardia-theme"]) {
+  const directories = native
+    ? ["crates/ardia-app/swift/popovers", "scripts/ui-preview-popovers"]
+    : ["crates/ardia-ui", "crates/ardia-theme"];
+  for (const dir of directories) {
     const watcher = watch(resolve(root, dir), { recursive: true, signal }, (_, file) => {
-      if (file && !/\.(rs|toml|json|svg|png|webp)$/.test(file)) return;
+      if (file && !/\.(swift|rs|toml|json|svg|png|webp)$/.test(file)) return;
       clearTimeout(timer);
       timer = setTimeout(rebuild, 80);
     });
     watcher.on("error", fail);
   }
-  console.error("Watching ardia-ui and ardia-theme. Press Ctrl-C to stop.");
+  console.error("Watching " + directories.join(" and ") + ". Press Ctrl-C to stop.");
   const stopped = once(signal, "abort");
   rebuild();
   await stopped;

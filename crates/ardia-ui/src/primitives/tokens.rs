@@ -10,6 +10,14 @@ pub use ardia_theme::tokens::{
     space, swatch, toast_layout,
 };
 
+pub mod typography;
+
+pub mod border {
+    pub const DIVIDER: f32 = super::hairline::PANEL;
+    pub const FIELD: f32 = super::THICK_HAIRLINE;
+    pub const FOCUS: f32 = 3.;
+}
+
 pub mod type_size {
     use ardia_theme::tokens::TypeSize;
 
@@ -81,6 +89,7 @@ pub mod line_height {
         TypeSize::Large.line_height()
     }
 
+    pub const CODE_LARGE: f32 = 25.0;
     pub const PROSE_SMALL: f32 = 17.0;
     pub const PROSE_BODY: f32 = 18.0;
 }
@@ -124,7 +133,6 @@ pub enum SheetSize {
     S,
     M,
     L,
-    Xl,
 }
 
 impl SheetSize {
@@ -134,7 +142,6 @@ impl SheetSize {
             SheetSize::S => sheet_width::S,
             SheetSize::M => sheet_width::M,
             SheetSize::L => sheet_width::L,
-            SheetSize::Xl => sheet_width::XL,
         }
     }
 }
@@ -303,19 +310,19 @@ mod tests {
     fn tokens_match_the_old_tokens_ts() {
         assert_eq!(space::ML, 10.0);
         assert_eq!(space::XXXL, 24.0);
-        assert_eq!(radius::control(), 4.0);
-        assert_eq!(radius::tile(), 8.0);
+        assert_eq!(radius::badge(), 4.0);
+        assert_eq!(radius::control(), 8.0);
         assert_eq!(radius::sheet(), 16.0);
         assert_eq!(SheetSize::Xs.width(), 320.0);
-        assert_eq!(SheetSize::Xl.width(), 560.0);
+        assert_eq!(SheetSize::L.width(), 480.0);
         assert_eq!(toast_layout::CAPSULE_HEIGHT, 32.0);
         assert_eq!(toast_layout::STACK_GAP, 6.0);
         assert_eq!(toast_layout::EDGE, 12.0);
         assert_eq!(concentric(4.0, 1.0), 3.0);
         assert_eq!(concentric(1.0, 4.0), 0.0);
         assert_eq!(capsule(18.0), 9.0);
-        assert!((shadow::CARD.opacity(true) - 0.4).abs() < 1e-6);
-        assert!((shadow::CARD.opacity(false) - 0.144).abs() < 1e-6);
+        assert!((shadow::CARD.opacity(true) - shadow::POPOVER.opacity(true)).abs() < 1e-6);
+        assert!((shadow::CARD.opacity(false) - shadow::POPOVER.opacity(false)).abs() < 1e-6);
         assert_eq!(box_shadow(&shadow::DIALOG, false).blur_radius, px(24.));
         assert_eq!(duration::BASE, Duration::from_millis(150));
     }

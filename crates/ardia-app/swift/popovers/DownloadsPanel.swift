@@ -39,8 +39,6 @@ final class DownloadRow {
 }
 
 final class DownloadsPanel {
-  static let width: CGFloat = 300
-  static let inset: CGFloat = 12
   static let listLimit: CGFloat = 368
 
   private(set) var body: DownloadsBody
@@ -70,7 +68,7 @@ final class DownloadsPanel {
     return true
   }
 
-  func makeController() -> NSViewController {
+  func makeController(glass: Bool) -> NSViewController {
     structure = Self.structure(of: body)
     rows = [:]
     let header = makeHeader()
@@ -79,21 +77,20 @@ final class DownloadsPanel {
     all.bezelStyle = .rounded
     all.controlSize = .large
     all.onPress = { [body = self.body, press = self.press] in press(body.all) }
-    let views: [NSView] = [header, list, all]
+    let views: [NSView] = [header, bleeding(list, by: 8), all]
     let stack = verticalStack(views, spacing: 12)
     views.forEach { fillWidth($0, of: stack) }
     stack.setCustomSpacing(6, after: header)
-    return PopoverContent.controller(body: stack, width: Self.width, inset: Self.inset)
+    return PopoverContent.controller(body: stack, glass: glass)
   }
 
   private func makeHeader() -> NSView {
     var views: [NSView] = [
-      makeLabel("Downloads", size: 11, weight: .semibold, color: .secondaryLabelColor),
+      PopoverContent.heading("Downloads"),
       spacerView(),
     ]
     if body.clearable { views.append(linkButton("Clear") { [body = self.body, press = self.press] in press(body.clear) }) }
     let header = horizontalStack(views)
-    header.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 8)
     return header
   }
 
@@ -152,12 +149,7 @@ final class DownloadsPanel {
   }
 
   private func textButton(_ title: String, id: String) -> ClosureButton {
-    let button = ClosureButton(title: title)
-    button.isBordered = false
-    button.font = .systemFont(ofSize: 12, weight: .medium)
-    button.contentTintColor = .controlAccentColor
-    button.onPress = { [press = self.press] in press(id) }
-    return button
+    linkButton(title) { [press = self.press] in press(id) }
   }
 
   private func makeRow(_ item: DownloadItem) -> (DownloadItem, DownloadRow) {
@@ -248,7 +240,7 @@ final class DownloadsPanel {
     reach.priority = .defaultHigh
     reach.isActive = true
     let row = HoverRow(
-      content: content, insets: NSEdgeInsets(top: 6, left: 8, bottom: 6, right: 8), radius: 10,
+      content: content, insets: NSEdgeInsets(top: 6, left: 8, bottom: 6, right: 8), radius: PopoverContent.rowRadius,
       highlights: true)
     row.onHover = { hovering in reveal?.animator().alphaValue = hovering ? 1 : 0 }
     if item.done { row.onClick = { [press = self.press] in press("open:\(item.id)") } }

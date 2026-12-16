@@ -4,17 +4,24 @@ use gpui::App;
 
 use crate::coordinator::{AppCoordinator, ShellEffect};
 
+fn display_options() -> ardia_ui::look::DisplayOptions {
+    ardia_ui::look::DisplayOptions {
+        increase_contrast: increase_contrast(),
+        reduce_transparency: reduce_transparency(),
+    }
+}
+
 pub fn install(cx: &mut App, coordinator: &Arc<AppCoordinator>) {
     #[cfg(target_os = "linux")]
     desktop::portal::follow(Arc::downgrade(coordinator));
     let weak = Arc::downgrade(coordinator);
     observe(move || {
         if let Some(coordinator) = weak.upgrade() {
-            coordinator.effect(ShellEffect::SystemContrast(increase_contrast()));
+            coordinator.effect(ShellEffect::DisplayOptions(display_options()));
             coordinator.effect(ShellEffect::SystemReduceMotion(reduce_motion()));
         }
     });
-    ardia_ui::look::set_system_increase_contrast(increase_contrast(), cx);
+    display_options().apply(cx);
     cx.set_reduce_motion(reduce_motion());
 }
 
@@ -28,6 +35,17 @@ fn increase_contrast() -> bool {
 
 #[cfg(not(target_os = "macos"))]
 fn increase_contrast() -> bool {
+    false
+}
+
+#[cfg(target_os = "macos")]
+fn reduce_transparency() -> bool {
+    let workspace = objc2_app_kit::NSWorkspace::sharedWorkspace();
+    unsafe { objc2::msg_send![&*workspace, accessibilityDisplayShouldReduceTransparency] }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn reduce_transparency() -> bool {
     false
 }
 
@@ -164,7 +182,12 @@ mod desktop {
             let Some(coordinator) = coordinator.upgrade() else {
                 return false;
             };
-            coordinator.effect(ShellEffect::SystemContrast(access.increase_contrast));
+            coordinator.effect(ShellEffect::DisplayOptions(
+                ardia_ui::look::DisplayOptions {
+                    increase_contrast: access.increase_contrast,
+                    reduce_transparency: crate::system_contrast::reduce_transparency(),
+                },
+            ));
             coordinator.effect(ShellEffect::SystemReduceMotion(access.reduce_motion));
             true
         }

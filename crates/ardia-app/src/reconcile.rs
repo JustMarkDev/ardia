@@ -230,15 +230,10 @@ pub(crate) fn contents_background(
     window: &WindowId,
     system_dark: bool,
 ) -> Rgba {
-    let treatment = state.theme(window.as_str(), system_dark, false).treatment();
-    let base = if treatment.dark {
-        ardia_theme::RgbaColor::rgb8(36, 36, 36)
-    } else {
-        ardia_theme::RgbaColor::WHITE
-    };
-    let color = treatment
-        .content_fill
-        .over(treatment.composite(0.5, 0.5, base));
+    let color = state
+        .theme(window.as_str(), system_dark, false)
+        .treatment()
+        .page_background();
     Rgba {
         r: f64::from(color.r),
         g: f64::from(color.g),

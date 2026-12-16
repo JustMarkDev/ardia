@@ -590,14 +590,6 @@ impl<'a> Runner<'a> {
         Ok(WindowId::new(id))
     }
 
-    fn profile_of(&self, id: &str) -> Done<ProfileId> {
-        let profile = ProfileId::new(id);
-        if self.s().profile(id).is_none() || profile.is_incognito() {
-            return Err(err("no_window", format!("There's no profile {id}.")));
-        }
-        Ok(profile)
-    }
-
     fn default_window(&self, profile: Option<&ProfileId>) -> Done<WindowId> {
         let state = self.s();
         let normal = |id: &WindowId| eligible_kind(&state, id.as_str()) == Some("normal");
@@ -636,7 +628,7 @@ impl<'a> Runner<'a> {
     }
 
     fn space(&self, op: &Op, fallback: Option<Space>) -> Done<Space> {
-        let profile = op.text("profile").map(|p| self.profile_of(p)).transpose()?;
+        let profile = op.text("profile").map(ProfileId::new);
         let window_profile = |w: &WindowId| {
             self.s()
                 .window(w.as_str())
@@ -1858,7 +1850,7 @@ impl<'a> Runner<'a> {
     fn move_group(&self, op: &Op) -> Done<OpResult> {
         let asked = self.group_ref(op.get("group").unwrap_or(&Value::Null), &Self::any_scope)?;
         let profile = match op.text("profile") {
-            Some(p) => self.profile_of(p)?,
+            Some(p) => ProfileId::new(p),
             None => asked.profile_id.clone(),
         };
         let window = match op.text("window") {
@@ -2362,7 +2354,14 @@ impl<'a> Runner<'a> {
         }
     }
 
-    pub fn run_op(&self, op: &Op) -> Done<OpResult> {
+    pub fn run_op(&self, op: &mut Op) -> Done<OpResult> {
+        if let Some(given) = op.text("profile") {
+            let profile = crate::control_profiles::control_profile(&self.s(), given)
+                .map_err(|error| err(error.code, error.message))?;
+            if profile.as_str() != given {
+                op.fields.insert("profile".into(), json!(profile.as_str()));
+            }
+        }
         if self.folders.is_some()
             && let Some(hit) = self.shared_touched(op)
         {
@@ -2477,7 +2476,7 @@ impl AppCoordinator {
                 ));
             }
         }
-        let ops = match crate::control_ops::parse_ops(params.get("ops")) {
+        let mut ops = match crate::control_ops::parse_ops(params.get("ops")) {
             Ok(ops) => ops,
             Err(problem) => {
                 ardia_telemetry::counts::count("cli_edit_failures");
@@ -2486,7 +2485,7 @@ impl AppCoordinator {
         };
         let mut runner = Runner::new(self);
         let mut error: Option<Value> = None;
-        for (index, op) in ops.iter().enumerate() {
+        for (index, op) in ops.iter_mut().enumerate() {
             if !self.program_control_on() {
                 error = Some(
                     json!({ "index": index, "code": "failed", "message": crate::ipc::CONTROL_OFF }),

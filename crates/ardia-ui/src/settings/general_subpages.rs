@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use crate::msg::Msg;
 use crate::primitives::controls::{
-    ButtonKind, Checkbox, IconButton, PushButton, Toggle, field_box,
+    ButtonKind, Checkbox, IconButton, PushButton, Toggle, text_field,
 };
 use crate::primitives::icons::Icon;
 use crate::primitives::list::group;
@@ -17,6 +17,7 @@ use crate::primitives::text_editing::Substitutions;
 use crate::primitives::text_input::{
     InputEvent, TextInput, multiline_text_field, text_field_style,
 };
+use crate::primitives::tokens::space;
 use crate::primitives::virtual_list::{VirtualItem, virtual_list};
 use crate::settings::SettingsWindowView;
 use crate::settings::data::{self, SettingsCall, SettingsQuery};
@@ -257,20 +258,25 @@ pub fn control_approvals(view: &SettingsWindowView) -> Option<data::ControlAppro
         .map(|value| data::control_approvals_of(&value))
 }
 
-pub fn allowed_programs_description(view: &SettingsWindowView) -> String {
-    control_approvals(view)
-        .and_then(|approvals| data::allowed_programs_note(&approvals))
-        .unwrap_or_else(|| data::ALLOWED_PROGRAMS_BASE.to_owned())
-}
-
 pub fn approval_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
+    let Some(approvals) = control_approvals(view) else {
+        return Vec::new();
+    };
+    if approvals.approvals.is_empty() && approvals.problem.is_none() {
+        return Vec::new();
+    }
     let p = view.look.p;
     let now = ardia_state::store::now_ms() as f64;
-    control_approvals(view)
-        .map(|approvals| approvals.approvals)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|approval| {
+    let description = data::allowed_programs_note(&approvals)
+        .unwrap_or_else(|| data::ALLOWED_PROGRAMS_BASE.to_owned());
+    let header = tagged(
+        "allowed-programs".into(),
+        row("allowed-programs", &p)
+            .title(crate::i18n::t("Programs you let in"))
+            .description(crate::i18n::tr(&description).to_owned()),
+    );
+    std::iter::once(header)
+        .chain(approvals.approvals.into_iter().map(|approval| {
             tagged(
                 format!("approval:{}", approval.key),
                 row(format!("approval:{}", approval.key), &p)
@@ -282,8 +288,7 @@ pub fn approval_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
                             Icon::Trash,
                             &p,
                         )
-                        .square(24., 5.)
-                        .glyph(13.)
+                        .size(ardia_theme::tokens::icon_button::M)
                         .tooltip("Remove", &p)
                         .on_click(
                             view.emit
@@ -291,7 +296,7 @@ pub fn approval_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
                         ),
                     ),
             )
-        })
+        }))
         .collect()
 }
 
@@ -305,9 +310,12 @@ pub fn search_controlled_row(view: &SettingsWindowView) -> AnyElement {
     } else {
         engine.extension_name.clone()
     };
-    let id = engine.extension_id.clone();
+    let title = match view.state.profile(&engine.profile) {
+        Some(owner) => format!("{name} in {} is controlling this setting", owner.name),
+        None => format!("{name} is controlling this setting"),
+    };
     tagged(
-        "setting:profiles.searchControlled".into(),
+        "setting:general.searchControlled".into(),
         row("search-controlled", &p)
             .icon(
                 div()
@@ -322,7 +330,7 @@ pub fn search_controlled_row(view: &SettingsWindowView) -> AnyElement {
                         p.form_accent,
                     )),
             )
-            .title_line(format!("{name} is controlling this setting"))
+            .title_line(title)
             .description(
                 "To change your default search engine, disable the extension or manage its settings.",
             )
@@ -330,13 +338,13 @@ pub fn search_controlled_row(view: &SettingsWindowView) -> AnyElement {
                 view,
                 "search-controlled-manage".into(),
                 "Manage",
-                sub(format_args!("open:extension:{id}")),
+                sub("searchController:manage"),
             ))
             .child(button(
                 view,
                 "search-controlled-disable".into(),
                 "Disable",
-                sub(format_args!("ext:enable:false:{id}")),
+                sub("searchController:disable"),
             )),
     )
 }
@@ -361,7 +369,6 @@ pub fn content_blocking_control(view: &SettingsWindowView, row_id: &'static str)
                 &view.look.p,
             )
             .label(crate::settings::rows::find(row_id).map_or("", |row| row.title))
-            .native(true)
             .disabled(available.is_none())
             .on_toggle(move |value, window, cx| {
                 emit.send(
@@ -422,15 +429,7 @@ pub fn filter_lists_page(view: &SettingsWindowView) -> AnyElement {
     let p = view.look.p;
     let blocker = frame_blocker(view);
     let available = blocker_available(blocker);
-    let mut out: Vec<AnyElement> = vec![
-        div()
-            .mt(px(16.))
-            .text_size(px(crate::primitives::tokens::type_size::small()))
-            .line_height(px(17.))
-            .text_color(p.text_secondary)
-            .child(crate::i18n::t("Extra filter lists for the blocker."))
-            .into_any_element(),
-    ];
+    let mut out: Vec<AnyElement> = Vec::new();
     if blocker.is_some() && available.is_none() {
         out.push(header(&p, "uBlock Origin", None, None));
         out.push(group(&p, [retry_row(view)]).into_any_element());
@@ -463,8 +462,7 @@ pub fn filter_lists_page(view: &SettingsWindowView) -> AnyElement {
                         Icon::Trash,
                         &p,
                     )
-                    .square(24., 5.)
-                    .glyph(13.)
+                    .size(ardia_theme::tokens::icon_button::M)
                     .tooltip("Remove", &p)
                     .on_click(
                         view.emit
@@ -479,16 +477,8 @@ pub fn filter_lists_page(view: &SettingsWindowView) -> AnyElement {
     custom_rows.push(
         row("custom-list-add", &p)
             .title_element(
-                field_box(&p)
-                    .debug_selector(|| "custom-list-field".into())
-                    .h(px(22.))
-                    .when(invalid, |this| this.border_color(p.destructive))
-                    .children(
-                        view.sub
-                            .list_input
-                            .clone()
-                            .map(|input| div().flex_1().min_w_0().child(input)),
-                    ),
+                text_field(view.sub.list_input.as_ref(), &p, invalid)
+                    .debug_selector(|| "custom-list-field".into()),
             )
             .child(
                 button(
@@ -505,7 +495,7 @@ pub fn filter_lists_page(view: &SettingsWindowView) -> AnyElement {
     if let Some((text, error)) = view.sub.list_note.clone() {
         out.push(
             div()
-                .mt(px(6.))
+                .mt(px(space::S))
                 .text_size(px(crate::primitives::tokens::type_size::caption()))
                 .text_color(if error {
                     p.destructive
@@ -588,7 +578,7 @@ pub fn filter_lists_page(view: &SettingsWindowView) -> AnyElement {
     if let Some(blocker) = available {
         out.push(
             div()
-                .mt(px(20.))
+                .mt(px(space::XXL))
                 .text_size(px(crate::primitives::tokens::type_size::caption()))
                 .line_height(px(crate::primitives::tokens::line_height::caption()))
                 .text_color(p.text_tertiary)
@@ -976,10 +966,10 @@ fn my_filters_section(view: &SettingsWindowView) -> Vec<AnyElement> {
     }
     out.push(
         div()
-            .mt(px(8.))
+            .mt(px(space::M))
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap(px(space::M))
             .child(
                 div()
                     .flex_1()
@@ -1238,8 +1228,8 @@ pub fn crash_details_page(view: &SettingsWindowView) -> AnyElement {
                 SentPiece::Title(title) => wrapped(
                     div().mt(px(14.)).child(
                         div()
-                            .mb(px(6.))
-                            .px(px(2.))
+                            .mb(px(space::S))
+                            .px(px(space::XXS))
                             .text_size(px(crate::primitives::tokens::type_size::small()))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(p.text_secondary)
@@ -1260,7 +1250,7 @@ pub fn crash_details_page(view: &SettingsWindowView) -> AnyElement {
                         .title_element(
                             div()
                                 .text_size(px(crate::primitives::tokens::type_size::small()))
-                                .line_height(px(17.))
+                                .line_height(px(crate::primitives::tokens::line_height::small()))
                                 .child(SharedString::new_static(text.as_str())),
                         )
                         .into_any_element(),

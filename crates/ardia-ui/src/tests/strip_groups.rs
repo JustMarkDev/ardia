@@ -148,6 +148,44 @@ fn folding_a_strip_group_carries_the_next_tabs_on_its_width_frame_by_frame(
 }
 
 #[gpui::test]
+fn a_strip_groups_close_is_a_tab_close_button_centred_where_dia_puts_it(cx: &mut TestAppContext) {
+    let w = world(cx);
+    let group_close = w
+        .browser
+        .bounds(cx, "strip-group-close")
+        .expect("the expanded group shows Close Group");
+    let chip = w
+        .browser
+        .bounds(cx, id_selector("strip-tab", w.tabs[4].as_str()))
+        .expect("the active tab's chip");
+    let mut visual = gpui::VisualTestContext::from_window(w.browser.handle.into(), cx);
+    visual.simulate_mouse_move(chip.center(), None, Modifiers::none());
+    visual.run_until_parked();
+    w.browser.redraw(cx);
+    let tab_close = w
+        .browser
+        .bounds(cx, id_selector("strip-close", w.tabs[4].as_str()))
+        .expect("the hovered chip shows its close");
+    assert_eq!(
+        group_close.size, tab_close.size,
+        "Close Group is the same size button as a tab's close"
+    );
+    let fill = w
+        .browser
+        .bounds(cx, id_selector("strip-group-fill", w.work.as_str()))
+        .expect("the group fill");
+    let centre_to_end = f32::from(fill.origin.x) + width(fill) - f32::from(group_close.center().x);
+    let dia = crate::sidebar::strip_layout::TAIL_EXPANDED
+        - 2.25
+        - crate::sidebar::strip_layout::GROUP_CLOSE_CENTRE;
+    assert!(
+        (centre_to_end - dia).abs() <= SLOP,
+        "Close Group's centre sits {centre_to_end} before the group's end, Dia's is {dia}"
+    );
+    motion_clock::run_freely();
+}
+
+#[gpui::test]
 fn folding_members_clip_at_the_groups_tail_not_its_edge(cx: &mut TestAppContext) {
     let w = world(cx);
     let fill = id_selector("strip-group-fill", w.work.as_str());

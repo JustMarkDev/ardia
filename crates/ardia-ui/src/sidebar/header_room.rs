@@ -86,7 +86,7 @@ mod tests {
     #[test]
     fn the_indicator_room_leaves_space_for_downloads_in_the_header() {
         assert_eq!(indicator_room(240.0, false), 148.0);
-        assert_eq!(indicator_room(240.0, true), 112.0);
+        assert_eq!(indicator_room(240.0, true), 114.0);
     }
 
     #[test]
@@ -109,7 +109,7 @@ mod tests {
     #[test]
     fn the_centred_name_keeps_the_header_buttons_room_on_both_sides() {
         assert_eq!(centred_indicator_room(240.0, false), 224.0);
-        assert_eq!(centred_indicator_room(240.0, true), 152.0);
+        assert_eq!(centred_indicator_room(240.0, true), 156.0);
         assert_eq!(trailing_width(0.0, true), DOWNLOADS_SIZE);
         assert_eq!(
             trailing_width(24.0, true),

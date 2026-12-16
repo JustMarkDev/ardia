@@ -997,19 +997,19 @@ pub fn whats_sent_intro() -> String {
 }
 
 pub fn whats_sent_groups() -> Vec<(&'static str, &'static [String])> {
-    let copy = sent_copy();
-    let mut out: Vec<(&'static str, &'static [String])> = Vec::new();
-    let Some((never, browser)) = copy.groups.split_last() else {
-        return out;
-    };
-    out.extend(
-        browser
-            .iter()
-            .map(|g| (g.title.as_str(), g.items.as_slice())),
-    );
-    out.push((KEPT_ON_THIS_MAC, copy.local.as_slice()));
-    out.push((never.title.as_str(), never.items.as_slice()));
-    out
+    let mut groups: Vec<_> = sent_copy()
+        .groups
+        .iter()
+        .map(|g| (g.title.as_str(), g.items.as_slice()))
+        .collect();
+    groups.push((KEPT_ON_THIS_MAC, sent_copy().local.as_slice()));
+    groups.sort_by_key(|(title, _)| match *title {
+        "Even with sharing off" => 0,
+        "Never" => 1,
+        "Usage" => 3,
+        _ => 2,
+    });
+    groups
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1319,13 +1319,13 @@ mod tests {
     }
 
     #[test]
-    fn whats_sent_keeps_the_old_group_order() {
+    fn whats_sent_puts_privacy_limits_before_the_usage_inventory() {
         let groups = whats_sent_groups();
         let titles: Vec<&str> = groups.iter().map(|(title, _)| *title).collect();
-        assert_eq!(titles.first(), Some(&"With everything"));
-        assert_eq!(titles.last(), Some(&"Never"));
-        assert_eq!(titles[titles.len() - 2], KEPT_ON_THIS_MAC);
-        assert!(titles.contains(&"Even with sharing off"));
+        assert_eq!(&titles[..2], &["Even with sharing off", "Never"]);
+        assert_eq!(titles.last(), Some(&"Usage"));
+        assert!(titles.contains(&KEPT_ON_THIS_MAC));
+        assert!(titles.contains(&"With everything"));
         assert!(groups.iter().all(|(_, items)| !items.is_empty()));
         assert_eq!(exported_lines(1234), "Saved 1,234 lines to Downloads");
         assert_eq!(exported_lines(1), "Saved 1 line to Downloads");

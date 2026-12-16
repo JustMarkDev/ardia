@@ -103,16 +103,7 @@ pub struct ProgressTrack {
     value: f32,
     height: f32,
     color: Hsla,
-    track: Option<Hsla>,
-}
-
-pub fn progress_track(value: f32, p: &Palette) -> ProgressTrack {
-    ProgressTrack {
-        value,
-        height: PROGRESS_TRACK_HEIGHT,
-        color: p.accent,
-        track: Some(p.progress_track),
-    }
+    track: Hsla,
 }
 
 pub fn progress_fraction(value: f32) -> f32 {
@@ -124,6 +115,15 @@ pub fn progress_fraction(value: f32) -> f32 {
 }
 
 impl ProgressTrack {
+    pub(crate) fn new(value: f32, track: Hsla, color: Hsla) -> Self {
+        Self {
+            value,
+            height: PROGRESS_TRACK_HEIGHT,
+            track,
+            color,
+        }
+    }
+
     pub fn height(mut self, height: f32) -> Self {
         self.height = height;
         self
@@ -144,7 +144,7 @@ impl RenderOnce for ProgressTrack {
             .h(px(self.height))
             .rounded(ends)
             .overflow_hidden()
-            .when_some(self.track, |this, track| this.bg(track))
+            .bg(self.track)
             .child(
                 div()
                     .h(px(self.height))
@@ -157,7 +157,6 @@ impl RenderOnce for ProgressTrack {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IconTileSize {
-    S,
     M,
     L,
 }
@@ -165,7 +164,6 @@ pub enum IconTileSize {
 impl IconTileSize {
     pub const fn metrics(self) -> (f32, f32) {
         match self {
-            IconTileSize::S => (26.0, 13.0),
             IconTileSize::M => (28.0, 13.0),
             IconTileSize::L => (36.0, 18.0),
         }
@@ -222,7 +220,7 @@ impl RenderOnce for IconTile {
         div()
             .flex_none()
             .size(px(side))
-            .rounded(px(radius::tile()))
+            .rounded(px(radius::control()))
             .bg(self.fill)
             .flex()
             .items_center()

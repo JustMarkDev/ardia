@@ -4473,7 +4473,7 @@ pub fn ghost_face(
                             } else {
                                 FontWeight::NORMAL
                             })
-                            .line_height(18.),
+                            .line_height(crate::primitives::tokens::line_height::PROSE_BODY),
                     )
                 }),
         )
@@ -4990,7 +4990,12 @@ pub fn pin_slot_overlay(c: &Chrome) -> Option<AnyElement> {
     let window = c.window.id.as_str().to_owned();
     let (gap, _) = pin_gap_now(&window, crate::sidebar::motion_clock::now());
     let lit = with_drag(&window, |s| s.aim.over_tiles && s.aim.tiles.pin_slot());
-    let first_row_top = c.layout.first_row_top;
+    let profile = &c.window.profile_id;
+    let first_row_top = if super::slots::has_pinned(c, profile) {
+        c.layout.first_row_top
+    } else {
+        c.layout.first_row_top - super::empty_divider_align(c, profile)
+    };
     let region_height = if lit {
         first_row_top + sidebar::pinned_tile_height()
     } else {

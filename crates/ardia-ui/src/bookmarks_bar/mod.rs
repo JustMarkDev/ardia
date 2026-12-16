@@ -33,6 +33,7 @@ use crate::pages::bookmarks::edits;
 use crate::pages::bookmarks::open::{self, OpenAll, OpenMode};
 use crate::primitives::controls::tooltip_raw;
 use crate::primitives::favicon::{Favicon, favicon_of, render_favicon, resolve_favicon};
+use crate::primitives::tokens::space;
 use crate::window::chrome::{Chrome, TabDrag};
 use crate::window::layout::{ChromeLayout, Rect};
 
@@ -775,7 +776,7 @@ impl Render for BarDrag {
             .w(px(self.width.max(fit::ITEM)))
             .h(px(fit::ITEM))
             .when(titled, |this| this.px(px(fit::PADDING)))
-            .rounded(px(fit::RADIUS))
+            .rounded(px(ardia_theme::tokens::radius::badge()))
             .bg(p.panel)
             .border(px(if to_sidebar { fit::DROP_RING } else { 0.5 }))
             .border_color(if to_sidebar {
@@ -939,7 +940,7 @@ fn text_width(text: &str, window: &mut Window) -> f32 {
     let run = gpui::TextRun {
         len: text.len(),
         font,
-        color: gpui::black(),
+        color: crate::primitives::theme_bridge::hsla(ardia_theme::RgbaColor::BLACK),
         background_color: None,
         underline: None,
         strikethrough: None,
@@ -1166,7 +1167,7 @@ impl RenderOnce for BarView {
         } else if children.is_empty() {
             row = row.child(
                 div()
-                    .ml(px(4.))
+                    .ml(px(space::XS))
                     .text_size(px(fit::text()))
                     .text_color(ink.secondary.opacity(0.75))
                     .child(BAR_HINT),
@@ -1234,11 +1235,12 @@ impl RenderOnce for BarView {
                 .flex()
                 .items_center()
                 .child(
-                    div()
-                        .w(px(1.))
-                        .h(px(fit::DIVIDER_HEIGHT))
-                        .mx(px(6.))
-                        .bg(ink.divider),
+                    div().mx(px(space::S)).child(
+                        crate::primitives::shapes::Divider::vertical(&p)
+                            .thick()
+                            .length(fit::DIVIDER_HEIGHT)
+                            .color(ink.divider),
+                    ),
                 )
                 .child(
                     div()
@@ -1343,7 +1345,7 @@ impl RenderOnce for BarView {
                                 .top(px(fit::DROP_LINE_INSET))
                                 .w(px(fit::DROP_LINE))
                                 .h(px(fit::ITEM - fit::DROP_LINE_INSET * 2.))
-                                .rounded(px(1.))
+                                .rounded(px(ardia_theme::tokens::capsule(fit::DROP_LINE)))
                                 .bg(ink_accent),
                         )
                     }),
@@ -1388,7 +1390,7 @@ fn chip(
         .h(px(fit::ITEM))
         .flex_none()
         .max_w(px(fit::ITEM_MAX_WIDTH))
-        .rounded(px(fit::RADIUS))
+        .rounded(px(ardia_theme::tokens::radius::badge()))
         .flex()
         .items_center()
         .justify_center()

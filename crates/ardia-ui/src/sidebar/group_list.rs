@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use crate::chrome_slots::{self, SlotId};
 use crate::primitives::a11y::Accessible;
+use crate::primitives::controls::TabControl;
 use crate::scale::{px, snap_to_device};
 use crate::sidebar::motion_clock;
 use ardia_state::group_names::{Member, group_label};
@@ -34,11 +35,11 @@ use folder_icon::ghost_folder_art;
 pub(crate) use folder_icon::{folder_or_icon, folder_or_icon_ajar, sidebar_folder};
 
 use crate::msg::{MenuTarget, Msg, RenameTarget};
-use crate::primitives::controls::IconButton;
 use crate::primitives::fade_label::fade_label;
 use crate::primitives::favicon::favicon_of;
 use crate::primitives::icons::Icon;
 use crate::primitives::theme_bridge::hsla;
+use crate::primitives::tokens::{line_height, type_size};
 use crate::sidebar::list_motion;
 use crate::sidebar::model::{
     Entry, FoldedRows, entry_height, folded_height, head_gap, members_pad_bottom,
@@ -50,11 +51,10 @@ use motion::group_ui;
 pub const GROUP_HEADER: &str = "group-header";
 pub const GROUP_INNER_RADIUS: f32 = sidebar::GROUP_RADIUS - sidebar::GROUP_BORDER;
 pub const TITLE_GAP: f32 = sidebar::DIA_ROW_TITLE_GAP;
-pub const TITLE_TRAILING: f32 = 8.0;
+pub const TITLE_TRAILING: f32 = ardia_theme::tokens::space::M;
 pub const TITLE_BOX_GAP: f32 = sidebar::ROW_TITLE_GAP;
-pub const HOVER_SLOT: f32 = 22.0;
 pub const CHEVRON_BOX: f32 = 10.0;
-pub const SHARED_MARK_GAP: f32 = 4.0;
+pub const SHARED_MARK_GAP: f32 = ardia_theme::tokens::space::XS;
 const MEMBER_SIDES: (f32, f32) = (sidebar::GROUP_INDENT, sidebar::GROUP_INSET);
 const NO_GROUP_ICON: &str = "symbol:square.stack.fill";
 
@@ -104,7 +104,7 @@ pub fn group_title_color(dark: bool, high_contrast: bool) -> Hsla {
     hsla(match (dark, high_contrast) {
         (true, _) => RgbaColor::WHITE,
         (false, true) => RgbaColor::BLACK,
-        (false, false) => RgbaColor::hexa(0x000000D9),
+        (false, false) => RgbaColor::black(217.0 / 255.0),
     })
 }
 
@@ -232,7 +232,8 @@ pub(crate) fn group_title(label: SharedString, color: Hsla, size: f32, height: f
 fn title(c: &Chrome, group: &TabGroup, label: SharedString) -> AnyElement {
     let color = group_title_color(c.look.dark, c.look.high_contrast);
     let mark = shared_mark(c, group);
-    group_title(label, color, c.points(13.), c.points(18.))
+    let size = c.points(type_size::body());
+    group_title(label, color, size, c.points(line_height::body()))
         .when_some(mark, |this, mark| {
             let tint = if mark == SharedMark::Error {
                 c.p.destructive
@@ -296,21 +297,21 @@ fn hover_slot(c: &Chrome, group: &TabGroup, renaming: bool) -> AnyElement {
                     )),
                 ),
             };
-            IconButton::new(row_id("group-close", group.id.as_str()), glyph, c.p)
-                .selector("group-close")
-                .glyph(10.)
-                .square(HOVER_SLOT, 6.)
-                .color(c.p.icon)
-                .fills(c.p.toolbar_hover, c.p.toolbar_pressed)
-                .tooltip(tip, c.p)
-                .on_click({
-                    let click = c.emit.click(msg);
-                    move |e, w, cx| {
-                        cx.stop_propagation();
-                        click(e, w, cx);
-                    }
-                })
-                .into_any_element()
+            crate::sidebar::row_look::close_button(
+                row_id("group-close", group.id.as_str()),
+                glyph,
+                tip,
+                c.p,
+            )
+            .selector("group-close")
+            .on_click({
+                let click = c.emit.click(msg);
+                move |e, w, cx| {
+                    cx.stop_propagation();
+                    click(e, w, cx);
+                }
+            })
+            .into_any_element()
         });
     let rest = (!renaming)
         .then(|| MeetingLabel {
@@ -443,17 +444,12 @@ impl RenderOnce for MeetingLabel {
 }
 
 pub(crate) fn group_header(id: gpui::ElementId) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
+    TabControl::frame(id, sidebar::row_height(), GROUP_INNER_RADIUS)
         .group(GROUP_HEADER)
         .relative()
         .flex_none()
-        .h(px(sidebar::row_height()))
         .pl(px(sidebar::ROW_CONTENT_LEFT))
         .pr(px(sidebar::ROW_TRAILING))
-        .rounded(px(GROUP_INNER_RADIUS))
-        .flex()
-        .items_center()
 }
 
 #[derive(Clone, Copy)]

@@ -985,7 +985,12 @@ fn a_ctrl_tab_taken_in_shortcuts_says_so_and_can_be_given_back(cx: &mut TestAppC
     let handle = settings(cx, host.clone());
     let window: gpui::AnyWindowHandle = handle.into();
     let switching_tabs = |cx: &mut TestAppContext| {
-        handle.with_view(cx, |view, _, cx| view.reveal("appearance.ctrlTab", cx));
+        handle
+            .update(cx, |view, _, cx| {
+                view.go_to(Pane::Appearance, cx);
+                view.reveal("tabs.ctrlTab", cx);
+            })
+            .expect("open");
         cx.run_until_parked();
         assert_eq!(
             handle.read_with(cx, |view, _| view.pane()).expect("open"),
@@ -995,8 +1000,11 @@ fn a_ctrl_tab_taken_in_shortcuts_says_so_and_can_be_given_back(cx: &mut TestAppC
     switching_tabs(cx);
     assert!(shown(cx, window, "card:tabs.ctrlTab:recent"));
     assert!(!shown(cx, window, "ctrl-tab-custom-note"));
-    handle.with_view(cx, |view, _, cx| view.reveal("appearance.addressBar", cx));
-    assert!(shown(cx, window, "address-bar-menu-note"));
+    handle
+        .update(cx, |view, _, cx| view.reveal("appearance.addressBar", cx))
+        .expect("open");
+    assert!(shown(cx, window, "card:appearance.addressBar:toolbar"));
+    assert!(!shown(cx, window, "address-bar-menu-note"));
     let description = |cx: &mut TestAppContext| {
         handle.read_view(cx, |view, _| {
             let row = crate::settings::rows::find("shortcuts.ctrlTab").expect("row");

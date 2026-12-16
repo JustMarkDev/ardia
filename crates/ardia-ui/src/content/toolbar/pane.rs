@@ -349,24 +349,22 @@ pub fn pane_controls(
     let split_selector = tab.id.clone();
     let close_selector = tab.id.clone();
     let (hover, pressed) = (ink.hover, ink.pressed);
-    let split = div()
-        .when(stale, |button| {
+    let button = crate::primitives::controls::IconButton::toolbar_surface_on(
+        div().when(stale, |button| {
             let emit = c.emit.clone();
             button.on_children_prepainted(move |_, window, cx| {
                 emit.defer(Msg::Menu(None), window, cx);
             })
-        })
-        .id(split_id)
+        }),
+        split_id,
+        title.clone(),
+        look.square,
+        look.radius,
+        false,
+        (hover, pressed),
+    );
+    let split = button
         .debug_selector(move || format!("{split_id}:{split_selector}"))
-        .a11y_button(title.clone())
-        .flex_none()
-        .size(px(look.square))
-        .rounded(px(look.radius))
-        .flex()
-        .items_center()
-        .justify_center()
-        .hover(move |s| s.bg(hover))
-        .active(move |s| s.bg(pressed))
         .tooltip(crate::primitives::controls::tooltip(title, c.p))
         .on_mouse_down(MouseButton::Left, {
             let drag_look = crate::content::pane_drag::PaneButtonLook {

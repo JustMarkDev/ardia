@@ -32,8 +32,8 @@ const SECTION_ALIASES: [(&str, Pane); 19] = [
     ("extensions", Pane::Profiles),
     ("sites", Pane::Profiles),
     ("sitesettings", Pane::Profiles),
-    ("search", Pane::Profiles),
-    ("searchengines", Pane::Profiles),
+    ("search", Pane::General),
+    ("searchengines", Pane::General),
     ("airtraffic", Pane::Automations),
     ("livefolders", Pane::Automations),
     ("calendar", Pane::Automations),
@@ -105,18 +105,6 @@ impl Pane {
             Pane::Plugins => Icon::Puzzle,
             Pane::Shortcuts => Icon::Keyboard,
             Pane::Advanced => Icon::Sliders,
-        }
-    }
-
-    pub const fn tint(self) -> u32 {
-        match self {
-            Pane::General | Pane::Advanced => 0x8E8E93,
-            Pane::Profiles => 0x0A84FF,
-            Pane::Tabs => 0xFF9500,
-            Pane::Appearance => 0x5856D6,
-            Pane::Automations => 0xAF52DE,
-            Pane::Plugins => 0x30B0C7,
-            Pane::Shortcuts => 0xFF2D55,
         }
     }
 
@@ -219,11 +207,14 @@ pub enum Control {
 pub enum When {
     Always,
     Unavailable,
+    MacOnly,
     Sidebar,
     TopTabs,
     GlassAvailable,
     Glass,
     Outlines,
+    StandardLayout,
+    SidebarAddress,
     ToolbarAddress,
     CentredCommandBar,
     Minimalism,
@@ -238,7 +229,7 @@ pub enum When {
     MemorySaver,
     CalendarSource,
     Calendar,
-    MeetingTabs,
+    TabHoverMenu,
     AppIcons,
     WindowButtons,
     SyncOn,
@@ -320,6 +311,7 @@ impl Row {
     pub fn available_in(&self, system: &System) -> bool {
         match self.when {
             When::Unavailable => false,
+            When::MacOnly => cfg!(target_os = "macos"),
             When::GlassAvailable | When::Glass => crate::look::liquid_glass_available(),
             When::WebKitOffered | When::AutomaticEngine | When::WebKitInUse => system.webkit,
             When::NotDefaultBrowser => system.default_browser.is_some(),
@@ -340,6 +332,8 @@ impl Row {
             | When::Sidebar
             | When::TopTabs
             | When::Outlines
+            | When::SidebarAddress
+            | When::StandardLayout
             | When::ToolbarAddress
             | When::CentredCommandBar
             | When::Minimalism
@@ -350,7 +344,7 @@ impl Row {
             | When::SeparateDownloads
             | When::KeptSites
             | When::MemorySaver
-            | When::MeetingTabs
+            | When::TabHoverMenu
             | When::SyncOn
             | When::ExtensionSearch => true,
         }
@@ -375,6 +369,7 @@ impl Row {
         match self.when {
             When::Always
             | When::Unavailable
+            | When::MacOnly
             | When::GlassAvailable
             | When::WebKitOffered
             | When::LoginItems
@@ -392,10 +387,17 @@ impl Row {
             When::TopTabs => top,
             When::Glass => settings.interface_style == InterfaceStyle::Glass,
             When::Outlines => settings.element_outlines,
-            When::ToolbarAddress => top || settings.address_bar == AddressBar::Toolbar,
-            When::CentredCommandBar => settings.command_bar_placement != CommandBarPlacement::Field,
+            When::SidebarAddress => !top && !settings.minimalism_mode,
+            When::StandardLayout => !settings.minimalism_mode,
+            When::ToolbarAddress => {
+                !settings.minimalism_mode && (top || settings.address_bar == AddressBar::Toolbar)
+            }
+            When::CentredCommandBar => {
+                !settings.minimalism_mode
+                    && settings.command_bar_placement != CommandBarPlacement::Field
+            }
             When::Minimalism => settings.minimalism_mode,
-            When::Framed => !settings.borderless_mode,
+            When::Framed => !settings.minimalism_mode && !settings.borderless_mode,
             When::NewTabPage => {
                 settings.new_tab_opens == NewTabOpens::Page && !settings.minimalism_mode
             }
@@ -410,7 +412,7 @@ impl Row {
                 .any(|e| e.is_default),
             When::SeparateDownloads => settings.separate_download_folders,
             When::Calendar => system.calendar,
-            When::MeetingTabs => !system.calendar_source || system.calendar,
+            When::TabHoverMenu => settings.show_tab_hover_menu,
             When::SyncOn => system.sync_on,
             When::AutomaticEngine => settings.engine_mode == EngineMode::Automatic,
             When::WebKitInUse => settings.engine_mode != EngineMode::Chromium,
@@ -534,10 +536,7 @@ pub const NEW_TABS_ACROSS: Options = &[
     ("nextToCurrent", "Next to the current tab"),
 ];
 pub const OTHER_SITE_LINKS: Options = &[("same", "Same tab"), ("peek", "Peek")];
-const TAB_HOLD: Options = &[
-    ("group", "Makes a group, hold longer for split view"),
-    ("split", "Opens split view"),
-];
+const TAB_HOLD: Options = &[("group", "Group, then split view"), ("split", "Split view")];
 const SLEEP_UNUSED: Options = &[
     ("never", "Never"),
     ("1h", "1 hour"),
@@ -659,18 +658,6 @@ pub const FULL_SCREEN_FRAME: Options = &[
     ("remove", "Remove"),
     ("tabsHidden", "Remove when tabs are hidden"),
 ];
-const SCROLL_TOOLBAR: Cards = &[
-    (
-        "false",
-        "Keep the toolbar",
-        "Stays put while the page scrolls.",
-    ),
-    (
-        "true",
-        "Shrink while scrolling",
-        "Shrinks to a strip as you scroll down.",
-    ),
-];
 const PEEK_WITH: Options = &[("shift", "⇧-click"), ("alt", "⌥-click"), ("off", "Off")];
 const SPLIT_WITH: Options = &[("altShift", "⌥⇧-click"), ("alt", "⌥-click")];
 pub const MEMORY_SAVER: &[(&str, &str, &str)] = &[
@@ -733,11 +720,29 @@ pub const ROWS: &[Row] = &[
         .says("What you see the next time you open it. Keep tabs unloaded opens a new tab and loads the others only when you click them. Closed windows stay in History › Recently Closed.")
         .keys("restore session reopen preserve tabs start fresh windows and tabs launch startup keep tabs unloaded asleep sleeping"),
     row("general.askBefore", General, "Startup and quitting", "Ask before", Checklist(ASK_BEFORE))
-        .explains("Ardia asks before doing any of these.")
+        .says("Ardia asks before doing any of these.")
         .keys("quit confirm cmd q last window exit warn before quitting close window warn before closing a window with multiple tabs close tab warn before closing last tab in a profile close group folder accidentally warn before closing a tab group warn before moving tabs between profiles warn last tab move tab"),
     row("general.engineMode", General, "Web engine", "Engine", Control::Custom(C::EngineMode))
         .keys("engine mode only just chromium only webkit only safari automatic always webkit limitations limitations not supported unsupported passkeys security keys picture in picture client hints midi casting chromecast chrome.debugger webrequest removeparam about engines how automatic works")
         .when(When::WebKitOffered, ""),
+    row("general.searchControlled", General, "Search", "An extension is controlling this setting", Control::Custom(C::SearchControlled))
+        .says("To change your default search engine, disable the extension or manage its settings.")
+        .when(When::ExtensionSearch, ""),
+    row("general.searchEngine", General, "Search", "Search engine", Control::Custom(C::SearchEngine))
+        .says("All profiles use these search settings.")
+        .keys("google duckduckgo bing kagi ecosia default search engine command bar new tab page"),
+    row("general.siteSearch", General, "Search", "Site search", Link(Act::Command(crate::settings::subpages::OPEN_SITE_SEARCH)))
+        .says("Type a site or shortcut and press Tab to search it directly.")
+        .keys("site search tab to search shortcut custom site keyword host brand color"),
+    row("general.otherEngines", General, "Search", "Other search engines", Link(Act::Command(crate::settings::subpages::OPEN_OTHER_ENGINES)))
+        .says("Additional search engines you can set as default or search with a shortcut.")
+        .keys("custom search site search keyword"),
+    row("general.suggestWhileTyping", General, "Search", "Suggest while typing", Checklist(SUGGEST))
+        .says("Searches and pages from your history.")
+        .keys("autocomplete show search suggestions history visited pages browsing history command bar omnibox search suggestions history suggestions"),
+    row("general.showSelectionSearch", General, "Search", "Search button on selected text", Toggle("showSelectionSearch"))
+        .says("Shows a Search button over text you select.")
+        .keys("selection selected text popover popup highlight show search button when selecting text"),
     row("general.downloadsFolder", General, "Downloads", "Downloads folder", Control::Custom(C::DownloadsFolder))
         .says("Where downloaded files are saved.")
         .keys("download location save to path folder")
@@ -753,8 +758,8 @@ pub const ROWS: &[Row] = &[
         .keys("tracking easyprivacy fingerprinting"),
     row("general.blockCookieBanners", General, "Content blocking", "Block cookie banners", Control::Custom(C::BlockCategory))
         .keys("cookies consent gdpr popups"),
-    row("general.filterLists", General, "Content blocking", "Filter lists", Link(Act::Command(crate::settings::general_subpages::OPEN_FILTER_LISTS)))
-        .explains("Extra filter lists for the blocker.")
+    row("general.filterLists", General, "Content blocking", "Filters and exceptions", Link(Act::Command(crate::settings::general_subpages::OPEN_FILTER_LISTS)))
+        .says("Extra filter lists for the blocker.")
         .keys("filter lists annoyances malware regional ad block settings custom filter list allowlist exceptions hidden elements"),
     row("general.sync", General, "Sync", "Sync", Control::Custom(C::SyncSection))
         .explains("Keep your profiles, tabs and settings the same on every Mac.")
@@ -775,24 +780,24 @@ pub const ROWS: &[Row] = &[
         .keys("update install sparkle check for updates automatically automatic updates")
         .when(When::Updater, ""),
     row("general.updateChannel", General, "Updates", "Update channel", Control::Custom(C::UpdateChannel))
-        .explains("Nightly gets fixes first.")
+        .says("Nightly gets fixes first.")
         .keys("nightly stable beta")
         .when(When::Updater, ""),
     row("general.version", General, "Updates", "Version", Control::Custom(C::Version))
         .keys("version update about check for updates now engine chromium license"),
-    row("general.shareDiagnostics", General, "Crash reports", "Share anonymous crash reports", Control::Custom(C::ShareDiagnostics))
+    row("general.shareDiagnostics", General, "Privacy", crate::settings::data::SHARING_TOGGLE, Control::Custom(C::ShareDiagnostics))
         .keys("telemetry analytics diagnostics crash share anonymous crash reports and usage stats"),
-    row("general.crashDetails", General, "Crash reports", "Details", Link(Act::Command(crate::settings::general_subpages::OPEN_CRASH_DETAILS)))
+    row("general.crashDetails", General, "Privacy", "What's sent", Link(Act::Command(crate::settings::general_subpages::OPEN_CRASH_DETAILS)))
         .says("What's sent and what's kept on this computer.")
         .keys("telemetry data collection analytics usage data what's sent"),
     row("general.importBrowser", General, "Import", "Import from another browser", Button("Import…", Act::Utility(UtilityWindowKind::Import)))
         .says("From Chrome, Arc, Safari, Firefox and more.")
         .keys("migrate switch transfer import from another browser setup code demo preset arc layout"),
     row("general.redoSetup", General, "Import", "Set up Ardia again", Button("Redo Setup…", Act::Utility(UtilityWindowKind::Onboarding)))
-        .explains("Run setup again, starting from your current settings.")
+        .says("Run setup again, starting from your current settings.")
         .keys("onboarding setup redo welcome start over walkthrough first run"),
     row("profiles.profiles", Profiles, "Profiles", "Profiles", Control::Custom(C::ProfileBar))
-        .explains("Pick one to edit it; drag to reorder. ⌃1–⌃9 switch.")
+        .says("Pick one to edit it; drag to reorder. ⌃1–⌃9 switch.")
         .keys("create profile new profile delete profile reorder work personal drag switch profiles profile settings"),
     row("profiles.name", Profiles, "This profile", "Name", Control::Custom(C::ProfileName))
         .keys("profile name rename"),
@@ -819,31 +824,13 @@ pub const ROWS: &[Row] = &[
     row("profiles.containerIndicator", Profiles, "Containers", "Tab indicator", Control::Custom(C::TabIndicator))
         .says("How a tab shows which container it belongs to.")
         .keys("tab indicator container indicator tint lines glossy container color isolated site data"),
-    row("profiles.searchControlled", Profiles, "Search", "An extension is controlling this setting", Control::Custom(C::SearchControlled))
-        .says("To change your default search engine, disable the extension or manage its settings.")
-        .when(When::ExtensionSearch, ""),
-    row("profiles.searchEngine", Profiles, "Search", "Search engine", Control::Custom(C::SearchEngine))
-        .says("Used by the command bar and the New Tab page.")
-        .keys("google duckduckgo bing kagi ecosia default search engine"),
-    row("profiles.siteSearch", Profiles, "Search", "Site search", Link(Act::Command(crate::settings::subpages::OPEN_SITE_SEARCH)))
-        .says("Type a site or shortcut and press Tab to search it directly.")
-        .keys("site search tab to search shortcut custom site keyword host brand color"),
-    row("profiles.otherEngines", Profiles, "Search", "Other search engines", Link(Act::Command(crate::settings::subpages::OPEN_OTHER_ENGINES)))
-        .says("Additional search engines you can set as default or search with a shortcut.")
-        .keys("custom search site search keyword"),
-    row("profiles.suggestWhileTyping", Profiles, "Search", "Suggest while typing", Checklist(SUGGEST))
-        .explains("Searches and pages from your history.")
-        .keys("autocomplete show search suggestions history visited pages browsing history command bar omnibox search suggestions history suggestions"),
-    row("profiles.showSelectionSearch", Profiles, "Search", "Search button on selected text", Toggle("showSelectionSearch"))
-        .says("Shows a Search button over text you select.")
-        .keys("selection selected text popover popup highlight show search button when selecting text"),
     row("profiles.passwordManager", Profiles, "Passwords and autofill", "Password manager", Control::Custom(C::PasswordManager))
         .says("Ardia's own, a plugin, or none for an extension.")
         .keys("password manager passwords app passkeys verification codes"),
     row("profiles.offerToSavePasswords", Profiles, "Passwords and autofill", "Save and fill passwords", Control::Custom(C::ProfileFlag(Flag::PasswordsOffered)))
         .says("Offers to save logins and fills saved ones.")
         .keys("password manager logins credentials keychain"),
-    row("profiles.passwords", Profiles, "Passwords and autofill", "Passwords", Link(Act::Command(crate::settings::subpages::OPEN_PASSWORDS)))
+    row("profiles.passwords", Profiles, "Passwords and autofill", "Saved passwords", Link(Act::Command(crate::settings::subpages::OPEN_PASSWORDS)))
         .says("Saved passwords, import and export.")
         .keys("csv logins import passwords backup export passwords saved passwords never saved 1password bitwarden password manager"),
     row("profiles.addresses", Profiles, "Passwords and autofill", "Save and fill addresses", Control::Custom(C::ProfileFlag(Flag::AddressesAutofilled)))
@@ -853,7 +840,7 @@ pub const ROWS: &[Row] = &[
         .says("Names, addresses, email addresses and phone numbers.")
         .keys("edit address add address contact phone email autofill"),
     row("profiles.cards", Profiles, "Passwords and autofill", "Save and fill cards", Control::Custom(C::ProfileFlag(Flag::CardsAutofilled)))
-        .explains("Showing or filling a card asks for Touch ID or your login password.")
+        .says("Verify your identity to show a saved card number.")
         .keys("payment debit card forms save and fill credit cards credit cards"),
     row("profiles.savedCards", Profiles, "Passwords and autofill", "Saved cards", Link(Act::Command(crate::settings::subpages::OPEN_CARDS)))
         .keys("edit card add card payment credit card debit card autofill"),
@@ -875,54 +862,51 @@ pub const ROWS: &[Row] = &[
         .says("Used for new windows.")
         .keys("new window"),
     row("profiles.showProfileDots", Profiles, "All profiles", "Show the profile switcher in the sidebar", Toggle("showProfileDots"))
-        .explains("A dot for each profile, or its icon if you gave it one.")
+        .says("A dot for each profile, or its icon if you gave it one.")
         .keys("dots pager profile switcher page dots sidebar footer hide show profile dots spaces space icons profile dots switcher emoji symbol arc profile icons"),
     row("profiles.mouseButtonsSwitchProfiles", Profiles, "All profiles", "Switch profiles with the mouse's back and forward buttons", Toggle("mouseButtonsSwitchProfiles"))
         .explains("Over the sidebar. Over the page they still go back and forward.")
         .keys("mouse mouse buttons side buttons back button forward button button 4 button 5 thumb buttons next profile previous profile spaces switch spaces arc logitech mx master"),
     row("profiles.shareTopApps", Profiles, "All profiles", "Share Top Apps", Note)
         .keys("pinned tabs favorites essentials spaces shared"),
-    row("profiles.spacesFollowAppearance", Profiles, "All profiles", "Profile colors follow the theme", Toggle("spacesFollowAppearance"))
-        .explains("Every profile follows this, whatever its theme says.")
+    row("profiles.spacesFollowAppearance", Profiles, "All profiles", "Use Ardia’s light or dark mode in every profile", Toggle("spacesFollowAppearance"))
+        .says("Every profile follows this, whatever its theme says.")
         .keys("space profile theme arc theme follow system profile themes follow this appearance"),
     row("tabs.layout", Tabs, "Layout", "Tab layout", Control::Custom(C::TabLayout))
         .says("In the sidebar or across the top.")
         .keys("vertical tabs horizontal tabs top tabs sidebar"),
     row("tabs.autoHideTabs", Tabs, "Layout", "Auto-hide tabs", Toggle("autoHideTabs"))
-        .explains("Tabs slide away until you point at the edge.")
+        .says("Tabs slide away until you point at the edge.")
         .keys("hide tabs hide sidebar show sidebar toggle sidebar sidebar shortcut cmd s hide tab bar tab strip top tabs focus mode full screen zen window edge slide"),
     row("tabs.sidebarSide", Tabs, "Layout", "Sidebar position", Segmented("sidebarSide", SIDEBAR_SIDES))
         .says("Left, like Dia, or right, like Arc.")
         .keys("right left side position flip mirror sidebar on the right right sidebar arc")
         .when(When::Sidebar, ""),
-    row("tabs.buttons", Tabs, "Layout", "Buttons", Control::Custom(C::Buttons))
-        .explains("Hide Tabs and Clear in the sidebar.")
+    row("tabs.buttons", Tabs, "Layout", "Show buttons", Control::Custom(C::Buttons))
+        .says("Hide Tabs and Clear in the sidebar.")
         .keys("toggle sidebar sidebar button hide tabs button show the hide tabs button clear unpinned tabs close all tabs clear today divider arc show clear button clear button"),
     row("tabs.tabStripMode", Tabs, "Layout", "Tabs across the top", Control::Custom(C::TabStripMode))
         .says("Simple gives every tab one width and a count that opens the list. Genius adds tabs beside their source, folded sleeping tabs and the playing tab at the edge.")
         .keys("simple genius classic tab width tab strip horizontal tabs top tabs too many tabs scroll tabs tab count fold playing same width overflow")
         .when(When::TopTabs, ""),
-    row("tabs.hideToolbarWhileScrolling", Tabs, "Layout", "Hide toolbar while scrolling", CardChoice("hideToolbarWhileScrolling", SCROLL_TOOLBAR))
-        .says("Scrolling down shrinks the toolbar to a thin strip.")
-        .keys("hide toolbar auto hide toolbar toolbar hides address bar hides collapse compact scroll shrink shrinking"),
-    row("tabs.badges", Tabs, "Tabs and Top Apps", "Badges", Control::Custom(C::Badges))
-        .explains("Unread counts on tabs, and playing or muted on Top Apps.")
-        .keys("unread badge badges bubble count notification notifications dot red gmail inbox messages arc show unread counts on tabs pinned tiles favorites indicators speaker audio muted playing tab status"),
+    row("tabs.badges", Tabs, "Tabs and Top Apps", "Unread badges", Control::Custom(C::Badges))
+        .says("Show unread counts on tabs and Top Apps.")
+        .keys("unread badge badges bubble count notification notifications dot red gmail inbox messages arc show unread counts on tabs pinned tiles favorites indicators"),
     row("tabs.sleepingTabs", Tabs, "Tabs and Top Apps", "Sleeping and unloaded tabs", Control::Custom(C::SleepingTabs))
         .says("How tabs whose page isn't loaded look.")
         .keys("unloaded asleep sleeping discarded dim grey gray inactive fade icons of unloaded tabs strikethrough strike line through crossed out memory saver strike through sleeping tabs fade faded title fade titles"),
     row("tabs.pinnedTabsReopenAtPinnedUrl", Tabs, "Tabs and Top Apps", "Reopen closed pinned tabs at their pinned URL", Toggle("pinnedTabsReopenAtPinnedUrl"))
-        .explains("Off, a pinned tab you close comes back on the last page it showed. A pinned tab's Customize menu changes it for that tab.")
+        .says("Off, a pinned tab you close comes back on the last page it showed. A pinned tab's Customize menu changes it for that tab.")
         .keys("pinned pinned url home reset reopen closed close cmd w last page last visited remember restore original url top apps arc dia"),
     row("tabs.closedTopAppTiles", Tabs, "Tabs and Top Apps", "Draw tiles for closed Top Apps", Toggle("closedTopAppTiles"))
-        .explains("Off, Top Apps that aren't open show a faded icon.")
+        .says("Off, Top Apps that aren't open show a faded icon.")
         .keys("pinned tiles favorites top apps tile tiles background closed open unloaded faded contrast"),
     row("tabs.balancedTopApps", Tabs, "Tabs and Top Apps", "Grow Top Apps as the sidebar widens", Toggle("balancedTopApps"))
-        .explains("Up to four per row, sized to the sidebar, like Arc.")
+        .says("Up to four per row, sized to the sidebar, like Arc.")
         .keys("pinned tiles favorites grid columns rows arc")
         .when(When::Sidebar, ""),
     row("tabs.topAppFolders", Tabs, "Tabs and Top Apps", "Make folders in Top Apps", Toggle("topAppFolders"))
-        .explains("Hold one Top App over another to make a folder.")
+        .says("Hold one Top App over another to make a folder.")
         .keys("folder folders top apps pinned tiles favorites group tile folder stack"),
     row("tabs.tabHold", Tabs, "Tabs and Top Apps", "Holding a tab over another tab", Popup("tabHold", TAB_HOLD))
         .says("Hold a dragged tab on another tab for a moment.")
@@ -939,24 +923,26 @@ pub const ROWS: &[Row] = &[
         .keys("hover hover card popup pop-up tooltip tab actions reset distracting dia"),
     row("tabs.showFullUrlInTabHoverMenu", Tabs, "Tabs and Top Apps", "Show full address in tab hover menu", Toggle("showFullUrlInTabHoverMenu"))
         .says("Off, it shows only the domain.")
-        .keys("hover hover card popup url address link domain full url path"),
-    row("tabs.autoPictureInPicture", Tabs, "Tabs and Top Apps", "Automatic Picture in Picture", Toggle("autoPictureInPicture"))
+        .keys("hover hover card popup url address link domain full url path")
+        .when(When::TabHoverMenu, "Turn on Show tab hover menu to use this"),
+    row("tabs.autoPictureInPicture", Tabs, "Media", "Automatic Picture in Picture", Toggle("autoPictureInPicture"))
         .says("Videos and calls pop out when you switch tabs or leave the window.")
         .keys("pip video floating mini player"),
-    row("tabs.pipClosePausesVideo", Tabs, "Tabs and Top Apps", "Close button pauses Picture in Picture video", Toggle("pipClosePausesVideo"))
+    row("tabs.pipClosePausesVideo", Tabs, "Media", "Close button pauses Picture in Picture video", Toggle("pipClosePausesVideo"))
         .says("The close button on a floating video also pauses it. Back to Tab keeps it playing.")
         .keys("pip picture in picture close button x stop pause playing background mini player arc"),
-    row("tabs.playingNowAcrossProfiles", Tabs, "Tabs and Top Apps", "Keep Playing now across profiles", Toggle("playingNowAcrossProfiles"))
-        .explains("Media playing in one profile shows in every profile's sidebar.")
+    row("tabs.playingNowAcrossProfiles", Tabs, "Media", "Keep Playing now across profiles", Toggle("playingNowAcrossProfiles"))
+        .says("Media playing in one profile shows in every profile's sidebar.")
         .keys("playing now now playing media card media controls sidebar player music spotify youtube spaces every profile"),
-    row("tabs.videoUpscaling", Tabs, "Tabs and Top Apps", "Video upscaling", Toggle("videoUpscaling"))
+    row("tabs.videoUpscaling", Tabs, "Media", "Video upscaling", Toggle("videoUpscaling"))
         .says("Sharpens low-resolution video in the tab you're watching, on Apple silicon.")
-        .keys("super resolution sharpen video quality"),
+        .keys("super resolution sharpen video quality")
+        .when(When::MacOnly, ""),
     row("tabs.newTabOpens", Tabs, "New tabs", "New tab opens", Control::Custom(C::NewTabOpens))
         .says("Command Bar opens over the page when you press ⌘T, like Arc.")
         .keys("new tab page command bar cmd t"),
     row("tabs.newTabUrl", Tabs, "New tabs", "Custom address", Control::Custom(C::NewTabUrl))
-        .explains("A page to open instead of the New Tab page: a web address or an extension's page. Leave empty for the default, or for the page a New Tab extension sets.")
+        .says("A page to open instead of the New Tab page: a web address or an extension's page. Leave empty for the default, or for the page a New Tab extension sets.")
         .keys("custom new tab new tab url home page homepage start page custom url cmd t new tab page address extension chrome-extension speed dial")
         .when(When::NewTabPage, "Set New tab opens to New Tab page"),
     row("tabs.newTabPosition", Tabs, "New tabs", "Add new tabs", Control::Custom(C::NewTabPosition))
@@ -965,11 +951,8 @@ pub const ROWS: &[Row] = &[
     row("tabs.showTabMenuButton", Tabs, "New tabs", "Show tab menu button", Toggle("showTabMenuButton"))
         .says("Use the chevron next to New Tab to see open tabs and reopen closed ones.")
         .keys("overflow menu hide chevron new tab arrow"),
-    row("tabs.appLinksFirst", Tabs, "New tabs", "Put links from other apps first", Toggle("appLinksFirst"))
-        .explains("They go to the top, just below your pinned tabs.")
-        .keys("external links other apps default browser top first left position"),
     row("tabs.shareTabsAcrossWindows", Tabs, "New tabs", "Share tabs across windows", Toggle("shareTabsAcrossWindows"))
-        .explains("Every window shows the same tabs, like Arc.")
+        .says("Every window shows the same tabs, like Arc.")
         .keys("arc multiple windows same tabs sync windows shared sidebar unpinned"),
     row("tabs.ctrlTab", Tabs, "Switching tabs", "⌃Tab goes to", CardChoice("tabSwitcherOrder", SWITCHER_ORDERS))
         .says("Your most recent tabs first, or the next tab down the list.")
@@ -982,26 +965,34 @@ pub const ROWS: &[Row] = &[
     row("tabs.afterClosingTab", Tabs, "Switching tabs", "After closing a tab", Control::Custom(C::AfterClosing))
         .says("Go back to the previously active tab, or to the tab above or below (to the left or right across the top).")
         .keys("close tab closing closing tab closing a tab tab closing tab close after closing after close close behavior close behaviour cmd w next tab previous tab tab above tab to the left tab below tab to the right neighbour neighbor adjacent adjacent tab last used previously active focus select activate mru arc chrome firefox"),
-    row("tabs.openLinksInLittleArdia", Tabs, "Links", "Open links from other apps in Little Ardia", Control::Custom(C::LinksInLittleArdia)).keys("little ardia little arc arc little window small window mini window external links links from other apps open links discord slack mail messages"),
-    row("tabs.openLinksInApps", Tabs, "Links", "Open links in installed apps", Toggle("openLinksInApps")).explains("Links to a site you installed as an app open in that app.").keys("installed app pwa web app open links target blank new tab external links site installed").when(MAC_ONLY, ""),
+    row("tabs.openLinksInLittleArdia", Tabs, "Links", "Open links from other apps in Little Ardia", Control::Custom(C::LinksInLittleArdia))
+        .says("⌘O moves the page to Ardia. Closing the window discards it.")
+        .keys("little ardia little arc arc little window small window mini window external links links from other apps open links discord slack mail messages"),
+    row("tabs.appLinksFirst", Tabs, "Links", "Put external links first when they open as tabs", Toggle("appLinksFirst"))
+        .says("They go to the top, just below your pinned tabs.")
+        .keys("external links other apps default browser top first left position"),
+    row("tabs.openLinksInApps", Tabs, "Links", "Open links in installed apps", Toggle("openLinksInApps"))
+        .says("Links to a site you installed as an app open in that app.")
+        .keys("installed app pwa web app open links target blank new tab external links site installed")
+        .when(MAC_ONLY, ""),
     row("tabs.littleArdiaOpensNewTabLinks", Tabs, "Links", "Keep new-tab links inside a Little Ardia window", Toggle("littleArdiaOpensNewTabLinks"))
-        .explains("New-tab links load in place. ⌘-click still opens behind.")
+        .says("New-tab links load in place. ⌘-click still opens behind.")
         .keys("target blank new tab links inside little ardia load right there behind command click"),
     row("tabs.littleArdiaShortcutFromAnyApp", Tabs, "Links", "Shortcut opens Little Ardia from other apps", Toggle("littleArdiaShortcutFromAnyApp"))
-        .explains("Its shortcut works while another app is in front.")
+        .says("Its shortcut works while another app is in front.")
         .keys("global shortcut global hotkey hotkey shortcut any app other apps system wide option command n new little ardia window in front")
         .when(When::GlobalShortcut, ""),
     row("tabs.peekLinksToOtherSites", Tabs, "Links", "Links to other sites open in", Control::Custom(C::PeekOtherSites))
         .explains("From Top Apps and pinned tabs.")
         .keys("peek preview external links other sites pinned pinned tabs top apps favorites glance arc zen gmail target blank"),
     row("tabs.newTabLinksOpenIn", Tabs, "Links", "Links that would open a new tab", Popup("newTabLinksOpenIn", NEW_TAB_LINKS))
-        .explains("When you click a link that would open a new tab.")
+        .says("When you click a link that would open a new tab.")
         .keys("peek new tab target blank links preview open links open new-tab links in"),
     row("tabs.popupsOpenAsTabs", Tabs, "Links", "Open pop-ups as tabs", Toggle("popupsOpenAsTabs"))
-        .explains("Pop-up windows from pages open as tabs instead.")
+        .says("Pop-up windows from pages open as tabs instead.")
         .keys("popup pop-up pop up window.open new window outlook sign in oauth as tab links"),
     row("tabs.peekButtons", Tabs, "Links", "Show Peek buttons", Popup("peekButtons", PEEK_BUTTONS))
-        .explains("Close, Open as Tab and Split View, in the title bar or beside it.")
+        .says("Close, Open as Tab and Split View, in the title bar or beside it.")
         .keys("peek buttons close expand split view left right side position arc zen glance open as tab title bar float beside"),
     row("tabs.cleanUp", Tabs, "Clean up", "Close unused tabs after", Control::Custom(C::CleanUp))
         .says("Closes tabs you haven't used in this long.")
@@ -1018,7 +1009,7 @@ pub const ROWS: &[Row] = &[
         .says("Incognito windows are always dark.")
         .keys("appearance dark mode light mode dark light automatic night system"),
     row("appearance.adaptiveDarkMode", Appearance, "Look", "Adaptive Dark Mode", Toggle("adaptiveDarkMode"))
-        .explains("Adapts light websites to dark when Ardia is in dark mode. Sites with their own dark mode or that ask to stay light stay untouched.")
+        .explains("Darkens light sites when Ardia is dark. Sites with their own color preferences stay unchanged.")
         .keys("adaptive dark mode dark websites dark pages force dark dark reader night mode invert darken web content safari color scheme"),
     row("appearance.interfaceStyle", Appearance, "Look", "Interface style", CardChoice("interfaceStyle", STYLES))
         .says("Glass uses Liquid Glass. Classic is flat, like Dia.")
@@ -1029,7 +1020,7 @@ pub const ROWS: &[Row] = &[
         .keys("liquid glass tint strength intensity colour color glossy tint amount profile colour theme tint glass with the profile colour")
         .when(When::Glass, "Choose the Glass style to use this"),
     row("appearance.elementOutlines", Appearance, "Look", "Outlines around tiles and fields", Toggle("elementOutlines"))
-        .explains("Off is flatter, like Arc.")
+        .says("Off is flatter, like Arc.")
         .keys("outline outlines border borders edge stroke ring flat arc pinned tiles top apps address field clean"),
     row("appearance.extendWebsiteColor", Appearance, "Look", "Extend website color into tab bar", Toggle("extendWebsiteColor"))
         .keys("theme color tint colour"),
@@ -1039,42 +1030,25 @@ pub const ROWS: &[Row] = &[
     row("appearance.selectedTopApp", Appearance, "Look", "Selected Top App", Popup("selectedTopApp", SELECTED_TOP_APP))
         .says("How the selected pinned tile looks.")
         .keys("ring outline outlined border fill filled top apps pinned tile pinned tab selected tile active tile white ring classic")
-        .when(When::Outlines, ""),
+        .when(When::Outlines, "Turn on Outlines around tiles and fields to use this"),
     row("appearance.appIcon", Appearance, "Look", "App Icon", Control::Custom(C::AppIcon))
         .says(APP_ICON_PLACES)
         .keys("dock icon taskbar icon window icon logo")
         .when(When::AppIcons, ""),
     row("appearance.interfaceScale", Appearance, "Size and text", "Interface size", Control::Custom(C::InterfaceSize))
-        .explains("Resizes Ardia, not web pages.")
+        .says("Resizes Ardia, not web pages.")
         .keys("scale scaling ui scale ui size interface scale zoom zoom interface fractional scaling 1440p 4k high resolution retina bigger smaller larger display monitor density accessibility low vision"),
     row("appearance.defaultPageZoom", Appearance, "Size and text", "Default page zoom", Control::Custom(C::DefaultPageZoom))
-        .explains("Sites you zoom yourself keep their own zoom.")
+        .says("Sites you zoom yourself keep their own zoom.")
         .keys("page zoom default zoom zoom level web page size page size text size bigger smaller larger accessibility low vision"),
     row("appearance.sidebarTextSize", Appearance, "Size and text", "Sidebar text size", Control::Custom(C::SidebarTextSize))
         .says("Titles and icons in the sidebar.")
         .keys("bigger text larger text large text text size small text readability readable low vision accessibility a11y tab titles arc")
         .when(When::Sidebar, NEEDS_SIDEBAR),
-    row("appearance.sidebarTextContrast", Appearance, "Size and text", "Higher contrast text", Control::Custom(C::HighContrast))
+    row("appearance.sidebarTextContrast", Appearance, "Size and text", "Higher contrast sidebar text", Control::Custom(C::HighContrast))
         .says("Stronger text and icons in the sidebar.")
         .keys("contrast high contrast increase contrast grey text gray text light text faint readability readable low vision accessibility a11y wcag bold")
         .when(When::Sidebar, NEEDS_SIDEBAR),
-    row("appearance.addressBar", Appearance, "Toolbar", "Address bar", CardChoice("addressBar", ADDRESS_BAR))
-        .says("In the toolbar or in the sidebar.")
-        .keys("url bar location bar toolbar address bar address field omnibox url field address bar in sidebar arc dia")
-        .when(When::Sidebar, NEEDS_SIDEBAR),
-    row("appearance.commandBarPlacement", Appearance, "Toolbar", "⌘L opens the command bar", Control::Custom(C::CommandBarPlacement))
-        .explains("Shows the address over the middle of the page, like Arc.")
-        .keys("cmd l command l ctrl l command bar command palette centred centered middle floating arc url bar location bar click click address click url"),
-    row("appearance.commandBarOnClick", Appearance, "Toolbar", "Clicking the address opens it in the center too", Control::Custom(C::CommandBarOnClick))
-        .keys("click address click url centred on click command bar on click")
-        .when(When::CentredCommandBar, "Choose In the center for ⌘L to use this"),
-    row("appearance.compactToolbar", Appearance, "Toolbar", "Compact toolbar", Toggle("compactToolbar"))
-        .explains("A shorter toolbar, so pages get more room.")
-        .keys("toolbar height smaller toolbar thin toolbar slim dense helium video 16:9 black bars url bar")
-        .when(When::ToolbarAddress, "Put the address bar in the toolbar to use this"),
-    row("appearance.addressBarButtons", Appearance, "Toolbar", "Address bar buttons", Popup("addressBarButtons", ADDRESS_BAR_BUTTONS))
-        .explains("Show on hover hides them until you point at the address bar.")
-        .keys("hover always show always visible site controls split view bookmark copy url buttons icons extensions pinned extensions clean arc url bar location bar"),
     row("appearance.addressBarAction", Appearance, "Toolbar", "Address bar quick action", Popup("addressBarAction", ADDRESS_BAR_ACTION))
         .explains("The button at the end of the address bar.")
         .keys("address bar quick action customize address bar address bar button page action bookmark copy url share find on page find in page star copy link pick choose picker arc url bar location bar"),
@@ -1082,19 +1056,46 @@ pub const ROWS: &[Row] = &[
         .explains("Just tabs and the page, no toolbar.")
         .keys("minimal minimalism minimalist clean compact zen simple distraction free no toolbar hide toolbar search browser quiet focus"),
     row("appearance.minimalismPinnedIcons", Appearance, "Toolbar", "Minimalism tiles", Popup("minimalismPinnedIcons", MINIMALISM_PINNED_ICONS))
-        .explains("Letters or each site’s logo on Top Apps. With Letters, right-click a tile to change its letters.")
+        .says("Letters or each site’s logo on Top Apps. With Letters, right-click a tile to change its letters.")
         .keys("minimalism minimal letters letter initials logos logo site logos favicons favicon site icons icons top apps tiles")
         .when(When::Minimalism, "Turn on Minimalism mode to use this"),
+    row("appearance.addressBar", Appearance, "Toolbar", "Address bar", CardChoice("addressBar", ADDRESS_BAR))
+        .says("In the toolbar or in the sidebar.")
+        .keys("url bar location bar toolbar address bar address field omnibox url field address bar in sidebar arc dia")
+        .when(When::SidebarAddress, "Use the sidebar and turn off Minimalism mode"),
+    row("appearance.commandBarPlacement", Appearance, "Toolbar", "⌘L opens the command bar", Control::Custom(C::CommandBarPlacement))
+        .says("Shows the address over the middle of the page, like Arc.")
+        .keys("cmd l command l ctrl l command bar command palette centred centered middle floating arc url bar location bar click click address click url"),
+    row("appearance.commandBarOnClick", Appearance, "Toolbar", "Also center when clicking the address", Control::Custom(C::CommandBarOnClick))
+        .keys("click address click url centred on click command bar on click")
+        .when(When::CentredCommandBar, "Choose In the center for ⌘L and turn off Minimalism mode"),
+    row("appearance.compactToolbar", Appearance, "Toolbar", "Compact toolbar", Toggle("compactToolbar"))
+        .says("A shorter toolbar, so pages get more room.")
+        .keys("toolbar height smaller toolbar thin toolbar slim dense helium video 16:9 black bars url bar")
+        .when(When::ToolbarAddress, "Put the address in the toolbar and turn off Minimalism mode"),
+    row("appearance.hideToolbarWhileScrolling", Appearance, "Toolbar", "Shrink toolbar while scrolling", Toggle("hideToolbarWhileScrolling"))
+        .says("Scrolling down shrinks the toolbar to a thin strip.")
+        .keys("hide toolbar auto hide toolbar toolbar hides address bar hides collapse compact scroll shrink shrinking")
+        .when(When::StandardLayout, "Turn off Minimalism mode to use this"),
+    row("appearance.showFullUrl", Appearance, "Toolbar", "Show full address", Toggle("showFullUrl"))
+        .says("Shows the path as well as the site. Point at the address to see it any time.")
+        .keys("address url https full url address bar path query")
+        .when(When::StandardLayout, "Turn off Minimalism mode to use this"),
+    row("appearance.addressBarButtons", Appearance, "Toolbar", "Address bar buttons", Popup("addressBarButtons", ADDRESS_BAR_BUTTONS))
+        .says("Show on hover hides them until you point at the address bar.")
+        .keys("hover always show always visible site controls split view bookmark copy url buttons icons extensions pinned extensions clean arc url bar location bar")
+        .when(When::StandardLayout, "Turn off Minimalism mode to use this"),
     row("appearance.bookmarksBar", Appearance, "Toolbar", "Bookmarks bar", Control::Custom(C::BookmarksBar))
         .says("Below the toolbar. ⇧⌘B toggles it.")
         .keys("bookmarks bar favorites bar favourites bar toolbar hide bookmarks show bookmarks show bookmarks bar bookmark button star bookmarks menu copy url arc no bookmarks"),
     row("appearance.pageFrame", Appearance, "Page frame", "Frame around the page", Control::Custom(C::PageFrame))
         .says("0 is borderless.")
-        .keys("border borderless edge to edge margin inset padding rounded corners corner radius frame gap full bleed arc compact no borders frameless borderless mode"),
+        .keys("border borderless edge to edge margin inset padding rounded corners corner radius frame gap full bleed arc compact no borders frameless borderless mode")
+        .when(When::StandardLayout, "Turn off Minimalism mode to use this"),
     row("appearance.fullScreenFrame", Appearance, "Page frame", "In full screen", Control::Custom(C::FullScreenFrame))
         .says("Keep the frame, or remove it.")
         .keys("fullscreen full screen borderless edge to edge zero none frame inset margin zero in full screen auto hide autohide sidebar tabs hidden")
-        .when(When::Framed, "Set Frame around the page above 0"),
+        .when(When::Framed, "Turn off Minimalism mode and set the page frame above 0"),
     row("appearance.dragWindowFromAnySite", Appearance, "Page frame", "Drag the window from the top of any site", Toggle("dragWindowFromAnySite"))
         .explains("Drag a blank part of a site's own toolbar to move the window. Links, buttons and text work as usual.")
         .keys("drag window move window website header site toolbar top of page title bar reposition")
@@ -1113,7 +1114,7 @@ pub const ROWS: &[Row] = &[
         .keys("reminder join popup show next meeting alert")
         .when(When::Calendar, NEEDS_CALENDAR),
     row("automations.meetingAlertCondition", Automations, "Calendar", "Show alerts", Note)
-        .explains("With Always, alerts also show while you're in another app.")
+        .says("With Always, alerts also show while you're in another app.")
         .keys("system alerts banner")
         .when(When::Calendar, NEEDS_CALENDAR),
     row("automations.calendarPreview", Automations, "Calendar", "Show calendar preview", Note)
@@ -1126,8 +1127,7 @@ pub const ROWS: &[Row] = &[
         .when(When::Calendar, NEEDS_CALENDAR),
     row("automations.groupMeetingTabs", Automations, "Calendar", "Group tabs for meetings", Toggle("autoGroupMeetingTabs"))
         .says("Joining a call puts its tabs in a group.")
-        .keys("zoom meet call tab groups automatically group tabs for meetings calendar")
-        .when(When::MeetingTabs, NEEDS_CALENDAR),
+        .keys("zoom meet call tab groups automatically group tabs for meetings calendar"),
     row("automations.liveFolders", Automations, "Live folders", "Live folders", Note)
         .explains("Right-click the sidebar and choose New Live Folder.")
         .keys("new live folder hidden refresh stack stacked pull requests group stacked pull requests completed merged closed show completed pull requests"),
@@ -1149,17 +1149,17 @@ pub const ROWS: &[Row] = &[
     row("automations.linkRules", Automations, "Link routing", "Rules", Note)
         .explains("The first rule that matches a link decides where it opens.")
         .keys("arc air traffic control atc links from other apps route links open links in profile default browser work profile rule add rule tab group group link rules hooks hooks.json link.opening automation link hooks from hooks.json"),
-    row("automations.testLink", Automations, "Link routing", "Test a link", Note)
-        .explains("See where a link would open, without opening it.")
-        .keys("air traffic control atc test preview check try a link"),
     row("automations.linkFallback", Automations, "Link routing", "Links no rule catches", Note)
-        .explains("Where links open when no rule decides.")
+        .says("Where links open when no rule decides.")
         .keys("everything else fallback otherwise air traffic control links from other apps"),
     row("automations.linkFallbackGroup", Automations, "Link routing", "Tab group", Note)
         .says("The group these links join.")
         .keys("everything else fallback tab group group"),
-    row("automations.appLinks", Automations, "Link routing", "Apps that open links", Note)
-        .explains("Sites that open another app without asking first.")
+    row("automations.testLink", Automations, "Link routing", "Test a link", Note)
+        .says("See where a link would open, without opening it.")
+        .keys("air traffic control atc test preview check try a link"),
+    row("automations.appLinks", Automations, "Link routing", "Sites allowed to open apps", Note)
+        .says("Sites that open another app without asking first.")
         .keys("external apps protocol handlers zoom links apps allowed to open links"),
     row("plugins.official", Plugins, "Official", "Official plugins", Control::Custom(C::OfficialPlugins))
         .keys("official plugins built in first party ardia plugins install")
@@ -1172,19 +1172,19 @@ pub const ROWS: &[Row] = &[
         .says("Chat that can use your tabs, on your Claude plan.")
         .keys("official plugin built in plugin ai")
         .when(When::OfficialAi, ""),
-    row("plugins.plugins", Plugins, "Plugins", "Plugins", Control::Custom(C::PluginList))
-        .explains("Yours stay off until you turn them on.")
+    row("plugins.plugins", Plugins, "Your plugins", "Plugins", Control::Custom(C::PluginList))
+        .says("Yours stay off until you turn them on.")
         .keys("plugin add-on addon install plugin ardia plugins"),
     row("shortcuts.ctrlTab", Shortcuts, "Keyboard", "⌃Tab goes to", Control::Custom(C::CtrlTab))
         .keys("ctrl tab control tab tab switcher"),
-    row("shortcuts.undoReopensClosedTab", Shortcuts, "Keyboard", "⌘Z reopens closed tabs", Toggle("undoReopensClosedTab"))
-        .explains("Outside text fields, ⌘Z also undoes moving, pinning and filing tabs, and ⇧⌘Z redoes. In a text field, ⌘Z still undoes typing.")
+    row("shortcuts.undoReopensClosedTab", Shortcuts, "Keyboard", "⌘Z undoes closing and moving tabs", Toggle("undoReopensClosedTab"))
+        .says("Outside text fields, ⌘Z also undoes moving, pinning and filing tabs, and ⇧⌘Z redoes. In a text field, ⌘Z still undoes typing.")
         .keys("undo undo close tab reopen restore tab arc cmd z"),
-    row("shortcuts.menuCommands", Shortcuts, "Keyboard", "Keyboard shortcuts", Control::Custom(C::ShortcutList))
-        .keys("shortcuts keyboard shortcuts hotkeys keybindings remap menu shortcuts customize keyboard shortcuts"),
     row("shortcuts.extensionShortcuts", Shortcuts, "Keyboard", "Extension commands", Button("Edit…", Act::Url("chrome://extensions/shortcuts")))
         .says("Shortcuts that extensions add.")
         .keys("hotkeys extension shortcuts"),
+    row("shortcuts.menuCommands", Shortcuts, "Keyboard", "Keyboard shortcuts", Control::Custom(C::ShortcutList))
+        .keys("shortcuts keyboard shortcuts hotkeys keybindings remap menu shortcuts customize keyboard shortcuts"),
     row("shortcuts.peekModifier", Shortcuts, "Clicks", "Peek a link with", Popup("peekModifier", PEEK_WITH))
         .says("Opens the link in a preview over the page.")
         .keys("peek preview shift click option click arc"),
@@ -1192,10 +1192,10 @@ pub const ROWS: &[Row] = &[
         .says("Opens the link in a pane beside the page.")
         .keys("split view split screen side by side option click alt click option shift click download dia"),
     row("shortcuts.cmdClickCreatesTabGroup", Shortcuts, "Clicks", "⌘-clicking links creates tab groups", Toggle("cmdClickCreatesTabGroup"))
-        .explains("Puts the link's background tab in a tab group with the page you clicked it on.")
+        .says("Puts the link's background tab in a tab group with the page you clicked it on.")
         .keys("command click cmd click control click ctrl click tab group auto group automatic grouping group tabs nested tabs background tab"),
-    row("shortcuts.optShiftClickOpensInGroup", Shortcuts, "Clicks", "⌥⇧-click opens tab in group", Toggle("optShiftClickOpensInGroup"))
-        .explains("Opens the tab in a group with the current tab.")
+    row("shortcuts.optShiftClickOpensInGroup", Shortcuts, "Clicks", "⌥⇧-click a tab to group it with the current tab", Toggle("optShiftClickOpensInGroup"))
+        .says("Opens the tab in a group with the current tab.")
         .keys("option shift click split"),
     row("shortcuts.mouseGestures", Shortcuts, "Clicks", "Mouse gestures", Toggle("mouseGestures"))
         .explains("Hold the right button and draw on a page: ← Back, → Forward, ↑↓ Reload, ↓→ Close Tab, ←↑ Reopen Closed Tab, →↑ New Tab, ↑← and ↑→ switch tabs. A right-click without drawing still opens the menu.")
@@ -1204,14 +1204,11 @@ pub const ROWS: &[Row] = &[
         .explains("Press the middle button on a page, then move the pointer to scroll. Click to stop. Takes effect after you quit and reopen Ardia.")
         .keys("autoscroll auto scroll middle click middle button wheel click scroll pan panning windows linux firefox")
         .when(MAC_ONLY, ""),
-    row("advanced.showFullUrl", Advanced, "Browsing", "Show full URL in the address bar", Toggle("showFullUrl"))
-        .says("Instead of the site alone.")
-        .keys("address url https"),
     row("advanced.commandScrollZoom", Advanced, "Browsing", "Zoom pages with ⌘-scroll", Toggle("commandScrollZoom"))
-        .explains("Sites that use ⌘-scroll themselves, like maps, still get it.")
+        .says("Sites that use ⌘-scroll themselves, like maps, still get it.")
         .keys("scroll wheel mouse wheel command scroll cmd scroll ctrl scroll mouse zoom wheel zoom accidental zoom page zoom pinch bettermouse"),
     row("advanced.chromeSettings", Advanced, "Browsing", "Chromium settings", Button("Open Chromium Settings", Act::Url("chrome://settings")))
-        .explains("Chrome's own settings, for fonts, languages and more.")
+        .says("Chrome's own settings, for fonts, languages and more.")
         .keys("chrome://settings font font size fonts accessibility languages chrome settings"),
     row("advanced.memorySaver", Advanced, "Performance", "Memory Saver", Control::Custom(C::MemorySaver))
         .explains("How hard Ardia works to free memory.")
@@ -1221,28 +1218,28 @@ pub const ROWS: &[Row] = &[
         .keys("sleep unload unused tabs inactive tabs pinned tabs idle tabs discard free memory ram timeout after hours suspend hibernate memory saver")
         .when(When::MemorySaver, "Turn on Memory Saver to use this"),
     row("advanced.keepActiveSites", Advanced, "Performance", "Keep these sites awake", Control::Custom(C::KeptSites))
-        .explains("These sites never go to sleep.")
+        .says("These sites stay awake and don’t trigger busy tab warnings.")
         .keys("sleep never sleep keep awake exceptions discard hibernate memory saver memory always keep these sites active")
-        .when(When::KeptSites, "Turn on Memory Saver to use this"),
+        .when(When::KeptSites, "Turn on Memory Saver or busy tab warnings to use this"),
     row("advanced.batterySaver", Advanced, "Performance", "Battery Saver", Control::Custom(C::BatterySaver))
         .keys("energy energy saver low power mode performance power"),
     row("advanced.busyTabWarnings", Advanced, "Performance", "Warn about busy background tabs", Toggle("busyTabWarnings"))
-        .explains("When a hidden tab keeps the processor busy for 2 minutes.")
+        .says("When a hidden tab keeps the processor busy for 2 minutes.")
         .keys("cpu processor energy power battery busy background tabs high cpu fan hot sleep tab keep running"),
-    row("advanced.pageEngine", Advanced, "Web engine", "Open pages in", Control::Custom(C::PageEngine))
-        .explains("Unless a website rule says otherwise.")
-        .keys("engine webkit chromium safari drm netflix fairplay widevine reset recommended use recommended default")
+    row("advanced.pageEngine", Advanced, "Web engine", "Default engine in Automatic mode", Control::Custom(C::PageEngine))
+        .says("Unless a website rule says otherwise.")
+        .keys("open pages in engine webkit chromium safari drm netflix fairplay widevine reset recommended use recommended default")
         .when(When::AutomaticEngine, NEEDS_AUTOMATIC),
     row("advanced.websiteEngines", Advanced, "Web engine", "Engine per site", Control::Custom(C::WebsiteEngines))
         .says("Sites that always open in a chosen engine.")
         .keys("opens in site engine rule webkit chromium website rules drm netflix disney hbo max prime video hulu spotify apple tv apple music fairplay widevine streaming tencent video v.qq.com audible audiobooks canal+ canalplus mycanal youtube tv tv.youtube.com osn+ osnplus anghami u-next unext open streaming sites in webkit")
         .when(When::AutomaticEngine, NEEDS_AUTOMATIC),
     row("advanced.offerWebKitForProtectedVideo", Advanced, "Web engine", "Offer WebKit when a video won't play", Toggle("offerWebKitForProtectedVideo"))
-        .explains("When a Chromium page can't play protected video, Ardia offers to open it in WebKit.")
+        .says("When a Chromium page can't play protected video, Ardia offers to open it in WebKit.")
         .keys("drm protected video prompt open in webkit fairplay streaming stay on page drm prompt")
         .when(When::AutomaticEngine, NEEDS_AUTOMATIC),
     row("advanced.engineSwitchKeepsPage", Advanced, "Switching engines", "Keep the page on screen while it switches", Toggle("engineSwitchKeepsPage"))
-        .explains("The old page stays up until the other engine draws it, up to 3 seconds.")
+        .says("The old page stays up until the other engine draws it, up to 3 seconds.")
         .keys("seamless swap flash blank reload scroll position same scroll position switch engine switching engines open in webkit open in chromium 3 seconds drawn")
         .when(When::WebKitOffered, ""),
     row("advanced.engineSwitchAsksAboutUnsavedWork", Advanced, "Switching engines", "Ask before reloading a page you've typed in", Toggle("engineSwitchAsksAboutUnsavedWork"))
@@ -1250,15 +1247,15 @@ pub const ROWS: &[Row] = &[
         .keys("unsaved form input confirm warn stay on page switch engine switching engines text you haven't sent lost")
         .when(When::WebKitOffered, ""),
     row("advanced.engineSwitchCarriesSiteData", Advanced, "Switching engines", "Bring sign-ins along", Toggle("engineSwitchCarriesSiteData"))
-        .explains("A switching page takes its cookies along, so you stay signed in.")
+        .explains("Copies cookies to the other engine when switching.")
         .keys("bring sign-ins cookies site data sign in logged out local storage session switch engine separate sign-ins saved data stay signed in")
         .when(When::WebKitOffered, ""),
     row("advanced.webKitFraudWarnings", Advanced, "WebKit pages", "Warn about fraudulent websites", Toggle("webKitFraudWarnings"))
-        .explains("WebKit pages warn before a deceptive site opens.")
+        .says("WebKit pages warn before a deceptive site opens.")
         .keys("safe browsing phishing malware fraud deceptive security warning google tencent safe browsing lists addresses")
         .when(When::WebKitInUse, NEEDS_WEBKIT),
     row("advanced.enginesDiffer", Advanced, "WebKit pages", "How engines differ", Link(Act::Command("settings:sub:engines:differ")))
-        .explains("Sign-ins, passkeys, and what WebKit pages can't do.")
+        .says("Sign-ins, passkeys, and what WebKit pages can't do.")
         .keys("cookies site data sign in logged out separate sign-ins extensions ad blocker ublock content blocker passkey webauthn icloud keychain passwords app security key passkeys widevine streaming webkit limitations limitations not supported unsupported passkeys security keys picture in picture client hints midi casting chromecast chrome.debugger webrequest removeparam about engines how automatic works")
         .when(When::WebKitInUse, NEEDS_WEBKIT),
     row("advanced.programControl", Advanced, "Automation", "Let programs control Ardia", Toggle("cliControl"))
@@ -1274,46 +1271,39 @@ pub const ROWS: &[Row] = &[
         .keys("hooks hooks.json approve launchactions address bar providers rules"),
 ];
 
-pub fn keep_active_site_of(typed: &str) -> String {
-    let text = typed.trim();
-    let (scheme, rest) = match text.find("://") {
-        Some(at)
-            if at > 0
-                && text[..at]
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c))
-                && text[..1].chars().all(|c| c.is_ascii_alphabetic()) =>
-        {
-            (text[..at + 3].to_lowercase(), &text[at + 3..])
-        }
-        _ => (String::new(), text),
-    };
-    let split = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let (host, tail) = rest.split_at(split);
-    let tail = if tail == "/" { "" } else { tail };
-    format!("{scheme}{}{tail}", host.to_lowercase())
-}
-
-pub fn keep_active_site_valid(site: &str) -> bool {
-    if site.is_empty() || site.chars().any(char::is_whitespace) {
-        return false;
-    }
-    let host = site.split("://").last().unwrap_or(site);
-    let host = host.split(['/', '?', '#', ':']).next().unwrap_or("");
-    let host = host.trim_start_matches("[*.]").trim_start_matches("*.");
-    !host.is_empty()
-        && (host.contains('.') || host == "localhost")
-        && host
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "-._".contains(c) || !c.is_ascii())
-}
-
-pub fn custom_new_tab_url(typed: &str) -> Option<String> {
-    ardia_state::new_tab_home::home_address(typed)
-}
+mod addresses;
+pub use addresses::*;
 
 pub fn rows_for(pane: Pane) -> impl Iterator<Item = &'static Row> {
     ROWS.iter().filter(move |row| row.pane == pane)
+}
+
+pub const SETTING_ALIASES: &[(&str, &str)] = &[
+    ("profiles.searchControlled", "general.searchControlled"),
+    ("profiles.searchEngine", "general.searchEngine"),
+    ("profiles.otherEngines", "general.otherEngines"),
+    ("profiles.siteSearch", "general.siteSearch"),
+    ("profiles.suggestWhileTyping", "general.suggestWhileTyping"),
+    (
+        "profiles.showSelectionSearch",
+        "general.showSelectionSearch",
+    ),
+    (
+        "tabs.hideToolbarWhileScrolling",
+        "appearance.hideToolbarWhileScrolling",
+    ),
+    ("advanced.showFullUrl", "appearance.showFullUrl"),
+    ("plugins.commandLine", "plugins.cli"),
+    ("appearance.ctrlTab", "tabs.ctrlTab"),
+    ("appearance.tabSwitcherView", "tabs.tabSwitcherView"),
+    ("appearance.afterClosingTab", "tabs.afterClosingTab"),
+];
+
+pub fn resolve_id(id: &str) -> &str {
+    SETTING_ALIASES
+        .iter()
+        .find(|(from, _)| *from == id)
+        .map_or(id, |(_, to)| *to)
 }
 
 pub fn address_bar_choice(settings: &Settings) -> (&'static str, &'static str) {
@@ -1337,13 +1327,7 @@ pub fn toggle_title(key: &str) -> Option<&'static str> {
 }
 
 pub fn find(id: &str) -> Option<&'static Row> {
-    let id = match id {
-        "plugins.commandLine" => "plugins.cli",
-        "appearance.ctrlTab" => "tabs.ctrlTab",
-        "appearance.tabSwitcherView" => "tabs.tabSwitcherView",
-        "appearance.afterClosingTab" => "tabs.afterClosingTab",
-        _ => id,
-    };
+    let id = resolve_id(id);
     ROWS.iter().find(|row| row.id == id)
 }
 
@@ -1558,6 +1542,20 @@ mod tests {
 
     fn row(id: &str) -> &'static Row {
         find(id).expect(id)
+    }
+
+    #[test]
+    fn hidden_helper_text_is_still_searchable() {
+        for (id, query) in [
+            ("tabs.balancedTopApps", "four"),
+            ("tabs.pinnedTabsReopenAtPinnedUrl", "customize"),
+            ("general.updateChannel", "nightly"),
+            ("advanced.pageEngine", "open pages in"),
+        ] {
+            let setting = row(id);
+            assert!(!setting.explained, "{id}");
+            assert!(matches(setting, query), "{query}");
+        }
     }
 
     #[test]
@@ -1929,7 +1927,7 @@ mod tests {
         assert!(alert.searchable_in(&settings, &no_access));
         let meeting_tabs = row("automations.groupMeetingTabs");
         assert!(meeting_tabs.shown_in(&settings, &mac));
-        assert!(!meeting_tabs.shown_in(&settings, &no_access));
+        assert!(meeting_tabs.shown_in(&settings, &no_access));
         assert!(meeting_tabs.searchable_in(&settings, &no_access));
         for other in [linux_system(), windows_system()] {
             assert!(meeting_tabs.shown_in(&settings, &other), "{other:?}");
@@ -2082,6 +2080,21 @@ mod tests {
         assert!(!found_by_title(cli, &settings, &windows));
         assert!(!cli.shown_in(&settings, &windows));
         assert!(found_by_title(ai, &settings, &windows));
+    }
+
+    #[test]
+    fn mac_only_tab_controls_are_available_and_searchable_together() {
+        let system = System::default();
+        let settings = Settings::default();
+        let upscaling = row("tabs.videoUpscaling");
+        assert_eq!(
+            upscaling.shown_in(&settings, &system),
+            cfg!(target_os = "macos")
+        );
+        assert_eq!(
+            found_by_title(upscaling, &settings, &system),
+            cfg!(target_os = "macos")
+        );
     }
 
     #[test]

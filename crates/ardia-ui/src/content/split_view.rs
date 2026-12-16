@@ -22,6 +22,7 @@ pub use crate::content::held_viewport::{
 use crate::msg::Msg;
 use crate::primitives::controls::EmptyDrag;
 use crate::primitives::icons::{Icon, icon};
+use crate::primitives::tokens::space;
 use crate::window::chrome::{Chrome, TabDrag};
 use crate::window::layout::Rect;
 
@@ -520,8 +521,8 @@ pub const EDGE_BAND_SHARE: f32 = 0.25;
 pub const EDGE_BAND_MIN: f32 = 48.0;
 pub const EDGE_BAND_MAX: f32 = 180.0;
 pub const HELD_SLACK: f32 = 16.0;
-pub const DROP_PREVIEW_INSET: f32 = 6.0;
-pub const DROP_PREVIEW_RADIUS: f32 = 20.0;
+pub const DROP_PREVIEW_INSET: f32 = ardia_theme::tokens::space::S;
+pub const DROP_PREVIEW_RADIUS: f32 = ardia_theme::tokens::radius::PANEL;
 pub const DROP_PREVIEW_FADE: Duration = Duration::from_millis(100);
 
 fn edge_band(length: f32) -> f32 {
@@ -1230,16 +1231,18 @@ pub fn drop_preview(rect: Rect, side: PaneDropSide, stacked: bool) -> gpui::Stat
             a: 0.58,
         })
         .border(px(1.5))
-        .border_color(gpui::white().opacity(0.85))
+        .border_color(
+            crate::primitives::theme_bridge::hsla(ardia_theme::tokens::SPECULAR).opacity(0.85),
+        )
         .shadow(vec![crate::primitives::controls::shadow(
-            gpui::black().opacity(0.3),
+            crate::primitives::theme_bridge::hsla(ardia_theme::tokens::SHADE).opacity(0.3),
             2.,
             12.,
         )])
         .flex()
         .items_center()
         .justify_center()
-        .px(px(12.))
+        .px(px(space::L))
         .child(
             div()
                 .w(px(22.))
@@ -1247,17 +1250,23 @@ pub fn drop_preview(rect: Rect, side: PaneDropSide, stacked: bool) -> gpui::Stat
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(icon(side.glyph(stacked), 16., gpui::white())),
+                .child(icon(
+                    side.glyph(stacked),
+                    16.,
+                    crate::primitives::theme_bridge::hsla(ardia_theme::tokens::SPECULAR),
+                )),
         )
         .when(labelled, |this| {
             this.child(
                 div()
-                    .ml(px(6.))
+                    .ml(px(space::S))
                     .min_w_0()
                     .truncate()
                     .text_size(px(crate::primitives::tokens::type_size::body()))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(gpui::white())
+                    .text_color(crate::primitives::theme_bridge::hsla(
+                        ardia_theme::tokens::SPECULAR,
+                    ))
                     .child(side.label(short)),
             )
         })
@@ -1533,11 +1542,7 @@ pub fn split_view(
     hovered: Option<&TabId>,
 ) -> AnyElement {
     let p = c.p;
-    let ring: Hsla = c
-        .look
-        .theme
-        .power_up_color
-        .map_or(p.accent, crate::primitives::theme_bridge::hsla);
+    let ring: Hsla = crate::primitives::theme_bridge::hsla(c.look.theme.power_up_hue());
     let toolbar = c.layout.toolbar.max(0.0);
     let framed = c.layout.frame.inset > 0.0;
     let window_size = [c.layout.width, c.layout.height];

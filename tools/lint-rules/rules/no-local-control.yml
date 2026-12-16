@@ -1,0 +1,67 @@
+id: no-local-control
+language: rust
+severity: warning
+message: "A styled clickable div recreates an interactive control"
+note: "Use PushButton, IconButton, PillButton, Select, Toggle or a shared row. Put a distinct reusable control in primitives and show it in Design System."
+files:
+  - crates/ardia-ui/src/**
+ignores:
+  - crates/ardia-ui/src/primitives/**
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - third_party/**
+utils:
+  div-root:
+    kind: call_expression
+    any:
+      - pattern: div()
+      - pattern: gpui::div()
+      - has:
+          field: function
+          kind: field_expression
+          has:
+            field: value
+            matches: div-root
+  control-style:
+    kind: call_expression
+    any:
+      - has:
+          field: function
+          kind: field_expression
+          has:
+            field: field
+            regex: '^(bg|rounded|rounded_full|hover|active|cursor_pointer|a11y_button|a11y_checkbox|a11y_switch)$'
+      - has:
+          field: function
+          kind: field_expression
+          has:
+            field: value
+            matches: control-style
+  activation:
+    kind: call_expression
+    any:
+      - all:
+          - has:
+              field: function
+              kind: field_expression
+              has:
+                field: field
+                regex: '^(on_click|on_mouse_up|on_mouse_down)$'
+                pattern: $ACTION
+          - not:
+              pattern: $E.on_mouse_down($BUTTON, |_, _, $CX| $CX.stop_propagation())
+      - has:
+          field: function
+          kind: field_expression
+          has:
+            field: value
+            matches: activation
+rule:
+  all:
+    - matches: chain-top
+    - matches: div-root
+    - matches: activation
+    - matches: control-style
+    - not:
+        matches: in-test-code

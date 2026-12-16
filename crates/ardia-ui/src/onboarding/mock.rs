@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 use ardia_state::settings::{Settings, WindowButtons};
 use ardia_state::shortcuts::Platform;
 use ardia_theme::layout::{CARD_INSET, DEFAULT_WINDOW_CORNER_RADIUS};
+use ardia_theme::tokens::illustration as art;
 use ardia_theme::tokens::{radius, site_toolbar_roles, space};
 use ardia_theme::{
     BackdropTint, ColorRoles, NEUTRAL_FILL, ProfileColor, ProfileTheme, RgbaColor, Theme,
@@ -48,7 +49,7 @@ pub const ROW_TOP_WITH_FIELD: f32 = 94.0;
 pub const FIELD: Rect = Rect::new(6.0, 46.0, 178.0, 34.0);
 pub const TOOLBAR_H: f32 = 41.0;
 const NAV_RADIUS: f32 = 15.0;
-const NAV_GAP: f32 = 6.0;
+const NAV_GAP: f32 = ardia_theme::tokens::space::S;
 const NAV_CENTER: f32 = TOOLBAR_H / 2.0;
 const ADDRESS_INSET: f32 = NAV_RADIUS + NAV_GAP + FIELD_CRUMB.x;
 const TOP_CRUMB_X: f32 = TOOLBAR_ICONS[2] + ADDRESS_INSET;
@@ -317,6 +318,7 @@ pub struct ToolbarInk {
 pub struct MockLook {
     pub dark: bool,
     pub t: ColorRoles,
+    pub hue: RgbaColor,
     pub tint: [RgbaColor; 2],
     pub card: RgbaColor,
     pub page: RgbaColor,
@@ -327,13 +329,7 @@ pub struct MockLook {
 }
 
 fn opaque_card(card: RgbaColor, tint: [RgbaColor; 2]) -> RgbaColor {
-    let mix = |v: f32, top: f32, bottom: f32| card.a * v + (1.0 - card.a) * (top + bottom) / 2.0;
-    RgbaColor::new(
-        mix(card.r, tint[0].r, tint[1].r),
-        mix(card.g, tint[0].g, tint[1].g),
-        mix(card.b, tint[0].b, tint[1].b),
-        1.0,
-    )
+    card.over(tint[0].mix(tint[1], 0.5).with_alpha(1.0))
 }
 
 impl MockLook {
@@ -343,28 +339,23 @@ impl MockLook {
             .find(|color| color.spec().swatch.to_hex_rgb() == accent.to_hex_rgb());
         let preset = exact.unwrap_or_else(|| nearest_preset(accent));
         let theme = Theme::preset(ThemeFamily::Preset(preset), dark);
-        let tint = if exact.is_some() {
-            theme.backdrop.tint.opaque(dark, NEUTRAL_FILL)
+        let (hue, tint) = if exact.is_some() || preset == ProfileColor::Neutral {
+            (theme.hue(), theme.backdrop.tint.opaque(dark, NEUTRAL_FILL))
         } else {
-            BackdropTint::new(tint_for_hue(accent, false), false).opaque(dark, NEUTRAL_FILL)
+            let custom = BackdropTint::new(tint_for_hue(accent, false), false);
+            (custom.color, custom.opaque(dark, NEUTRAL_FILL))
         };
         let t = theme.roles;
         let card = opaque_card(t.card, tint);
-        let (page, ink, ink_dim) = if dark {
-            (
-                RgbaColor::hex(0x161718),
-                RgbaColor::hex(0xECECEE),
-                RgbaColor::new(0.925490, 0.925490, 0.933333, 0.62),
-            )
+        let (page, ink) = if dark {
+            (art::PAGE_DARK, art::INK_DARK)
         } else {
-            (
-                RgbaColor::WHITE,
-                RgbaColor::hex(0x1D1D1F),
-                RgbaColor::new(0.113725, 0.113725, 0.121569, 0.62),
-            )
+            (RgbaColor::WHITE, art::INK_LIGHT)
         };
+        let ink_dim = ink.with_alpha(0.62);
         MockLook {
             dark,
+            hue,
             tint,
             card,
             page,
@@ -1062,7 +1053,7 @@ impl<'a> Kit<'a> {
         )
     }
 
-    fn turning_glyph(
+    fn drawn_glyph(
         &self,
         name: &str,
         size: f32,
@@ -1072,7 +1063,7 @@ impl<'a> Kit<'a> {
         degrees: f32,
     ) -> AnyElement {
         let name = crate::primitives::symbol_glyphs::drawn_symbol_name(name);
-        let point = size * self.g.s;
+        let point = size * self.g.s * crate::scale::current();
         let tint = c(color);
         let fallback = self.glyph(&name, size, color, weight, boxed);
         if !crate::primitives::symbol_glyphs::has_symbol_renderer() {
@@ -1092,14 +1083,15 @@ impl<'a> Kit<'a> {
                             weight,
                             scale: window.scale_factor(),
                         };
-                        if let Some(glyph) =
-                            crate::primitives::symbol_glyphs::symbol_glyph(&raster, gpui::white())
-                        {
+                        if let Some(glyph) = crate::primitives::symbol_glyphs::symbol_glyph(
+                            &raster,
+                            crate::onboarding::parts::highlight(1.),
+                        ) {
                             let placed = crate::primitives::symbol_glyphs::glyph_bounds(
                                 bounds,
                                 &glyph,
                                 window.scale_factor(),
-                                false,
+                                true,
                             );
                             let _ = window.paint_image_mask(
                                 placed,
@@ -1237,7 +1229,7 @@ fn lights_at(scale: f32, x: f32, y: f32) -> Div {
                         .rounded_full()
                         .bg(c(RgbaColor::hex(color)))
                         .border(px(0.5))
-                        .border_color(c(RgbaColor::black(0.14)))
+                        .border_color(super::parts::shade(0.14))
                 }),
         )
 }
@@ -1251,12 +1243,13 @@ fn favicon(k: Kit, t: Tab, size: f32) -> AnyElement {
             .flex()
             .items_center()
             .justify_center()
-            .child(k.glyph(
+            .child(k.drawn_glyph(
                 "plus",
                 size * 0.8,
                 RgbaColor::hex(t.color),
                 SymbolWeight::Regular,
                 size,
+                0.0,
             ))
             .into_any_element();
     }
@@ -1268,12 +1261,13 @@ fn favicon(k: Kit, t: Tab, size: f32) -> AnyElement {
         .flex()
         .items_center()
         .justify_center()
-        .child(k.glyph(
+        .child(k.drawn_glyph(
             t.icon,
             size * 0.58,
             RgbaColor::WHITE,
             SymbolWeight::Semibold,
             size,
+            0.0,
         ))
         .into_any_element()
 }
@@ -1608,10 +1602,7 @@ fn new_tab_page(k: Kit, top: f32, width: f32) -> AnyElement {
                 .flex_row()
                 .gap(px(space::XL * s))
                 .children(TABS.iter().take(6).map(|tb| {
-                    div()
-                        .size(px(46.0 * s))
-                        .rounded(px(radius::panel() * s))
-                        .bg(c(t.pinned_resting))
+                    k.paint_surface(div().size(px(46.0 * s)), radius::card())
                         .flex()
                         .items_center()
                         .justify_center()
@@ -1680,7 +1671,7 @@ fn window_state(k: Kit, v: &Values, frame: f32, slots: Slots) -> AnyElement {
                 )
                 .child(
                     fill()
-                        .top(px(lerp(v.addr, 0.0, ROW_TOP_WITH_FIELD - ROW_TOP) * s))
+                        .top(px(appearance::sidebar_rows_offset(v.addr) * s))
                         .child(rows_el),
                 )
                 .child(
@@ -1890,7 +1881,7 @@ fn keycap(k: Kit, x: f32, y: f32, label: &str, opacity: f32, scale: f32) -> AnyE
                 .min_w(px(38.0 * s))
                 .h(px(24.0 * s))
                 .px(px(space::M * s))
-                .rounded(px(radius::control() * s))
+                .rounded(px(radius::badge() * s))
                 .bg(c(t.control))
                 .border(px(1.0))
                 .border_color(c(t.control_border))
@@ -2085,7 +2076,7 @@ fn suggestion_row(k: Kit, sg: &Suggestion, sel: bool, opacity: f32, dy: f32) -> 
     div()
         .h(px(SUGGESTION_H * s))
         .mt(px(dy))
-        .rounded(px(radius::tile() * s))
+        .rounded(px(radius::control() * s))
         .px(px(SUGGESTION_PAD_X * s))
         .flex()
         .flex_row()
@@ -2143,7 +2134,7 @@ fn suggestion_list(k: Kit, t: &Tracker, rows: &[Suggestion], ms: f32) -> AnyElem
 fn selected_url(k: Kit) -> AnyElement {
     div()
         .flex_shrink(1.)
-        .rounded(px(radius::HAIR * k.g.s))
+        .rounded(px(radius::BADGE * k.g.s))
         .bg(c(k.look.t.selection))
         .child(k.label(
             TITLE,
@@ -2333,7 +2324,11 @@ fn cmdl_field(k: Kit, t: &Tracker, opts: &SceneOpts) -> AnyElement {
             k,
             trip.rect,
             trip.scale,
-            if field { radius::panel() } else { radius::HERO },
+            if field {
+                radius::card()
+            } else {
+                crate::omnibox::view::HERO_RADIUS
+            },
             vec![
                 input_row(k, if field { 40.0 } else { 52.0 }, vec![selected_url(k)]),
                 divider(k),
@@ -2380,7 +2375,7 @@ fn cmdl_centred(k: Kit, t: &Tracker, opts: &SceneOpts, fresh: bool) -> AnyElemen
         .child(panel(
             pk,
             rect,
-            radius::HERO,
+            crate::omnibox::view::HERO_RADIUS,
             vec![
                 input_row(pk, 52.0, field),
                 divider(pk),
@@ -2707,12 +2702,12 @@ fn switcher(k: Kit, accent: RgbaColor, opacity: f32) -> AnyElement {
             div()
                 .w(px(CARD * s))
                 .p(px(space::XS * s))
-                .rounded(px(radius::panel() * s))
+                .rounded(px(radius::card() * s))
                 .when(focused, |this| this.bg(c(k.look.t.command_bar_selected)))
                 .child(
                     div()
                         .h(px(SHOT * s))
-                        .rounded(px(radius::tile() * s))
+                        .rounded(px(radius::control() * s))
                         .bg(c(k.look.page))
                         .border(px(if focused { 2.0 * s } else { (1.0 * s).max(0.5) }))
                         .border_color(c(if focused { accent } else { k.look.t.divider }))
@@ -2841,7 +2836,7 @@ fn tidy(k: Kit, t: &Tracker, opts: &SceneOpts, auto: bool) -> AnyElement {
         t.pulse(120.0, back + 200.0, 220.0, 260.0),
         t.trip(-6.0 * s, 0.0, 120.0, back + 200.0, 280.0, 260.0),
         vec![
-            k.turning_glyph(
+            k.drawn_glyph(
                 "clock",
                 13.0,
                 k.look.t.text_primary,
@@ -2973,14 +2968,14 @@ fn away_to_desktop(
 fn app_window(k: Kit, rect: Rect, children: Vec<AnyElement>) -> AnyElement {
     let edge = RgbaColor::hexa(if k.look.dark { 0xFFFFFF26 } else { 0x0000001F });
     let s = k.g.s;
-    window_frame(k, edge, radius::panel())
+    window_frame(k, edge, radius::card())
         .left(px(rect.x * s))
         .top(px(rect.y * s))
         .w(px(rect.w * s))
         .h(px(rect.h * s))
         .child(
             fill()
-                .rounded(px(radius::panel() * s))
+                .rounded(px(radius::card() * s))
                 .overflow_hidden()
                 .children(children),
         )
@@ -3021,7 +3016,7 @@ fn mini_ardia(
         );
     let body = card_content.unwrap_or_else(|| page(ck, &NOTES, TOOLBAR_H, card.w, None));
     let mut children: Vec<AnyElement> = vec![
-        backdrop(k, radius::panel()).into_any_element(),
+        backdrop(k, radius::card()).into_any_element(),
         lights(k, 25.0, LIGHTS_TOOLBAR).into_any_element(),
     ];
     children.extend(extra);
@@ -3078,7 +3073,7 @@ fn cursor(k: Kit, x: f32, y: f32, opacity: f32, scale: f32) -> AnyElement {
         .child(div().absolute().left_0().top_0().child(ck.glyph(
             "cursorarrow",
             15.0,
-            RgbaColor::hex(0x111111),
+            art::POINTER,
             SymbolWeight::Regular,
             18.0,
         )))
@@ -3195,7 +3190,7 @@ fn appearance(k: Kit, t: &Tracker, opts: &SceneOpts, mode: Option<bool>) -> AnyE
             opacity,
             t.trip(6.0 * s, 0.0, 300.0, back + 300.0, 280.0, 240.0),
             vec![
-                pk.turning_glyph(
+                pk.drawn_glyph(
                     if l.dark { "moon.fill" } else { "sun.max.fill" },
                     14.0,
                     RgbaColor::hex(if l.dark { 0xC7CCE6 } else { 0xE3A21A }),
@@ -3309,7 +3304,7 @@ fn ad_box(k: Kit, h: f32, opacity: f32, scale: f32) -> Div {
     let l = k.look;
     div()
         .h(px(h * s * scale))
-        .rounded(px(radius::tile() * s))
+        .rounded(px(radius::control() * s))
         .bg(l.pick([0xF6F1DE, 0x2A2719]))
         .border(px(0.5))
         .border_color(l.pick([0xE2D6A8, 0x5A5130]))
@@ -3407,7 +3402,7 @@ fn block(k: Kit, t: &Tracker, opts: &SceneOpts, on: bool) -> AnyElement {
         .bottom(px(18.0 * s - banner_y))
         .opacity(banner_o.clamp(0.0, 1.0))
         .child(
-            mock_surface(k, radius::panel(), (0.5, 0.14), 16.0, 4.0, None, None)
+            mock_surface(k, radius::card(), (0.5, 0.14), 16.0, 4.0, None, None)
                 .h(px(52.0 * s))
                 .flex()
                 .flex_row()
@@ -3424,7 +3419,7 @@ fn block(k: Kit, t: &Tracker, opts: &SceneOpts, on: bool) -> AnyElement {
                     div()
                         .h(px(28.0 * s))
                         .px(px(space::L * s))
-                        .rounded(px(radius::tile() * s))
+                        .rounded(px(radius::control() * s))
                         .bg(c(k.look.t.go_button))
                         .flex()
                         .items_center()
@@ -3485,7 +3480,7 @@ fn bubble(k: Kit, mine: bool, text: &str) -> AnyElement {
                 .px(px(space::L * s))
                 .py(px(space::M * s))
                 .bg(if mine {
-                    c(RgbaColor::hex(0x2F7BF6))
+                    c(art::MESSAGE_BLUE)
                 } else {
                     l.pick([0xE9E9EB, 0x3A3A3C])
                 })
@@ -3583,7 +3578,7 @@ fn links(k: Kit, phase: f32, opts: &SceneOpts, little: bool) -> AnyElement {
         .child(
             fill()
                 .rounded(px(journal::corner(210.) * s))
-                .bg(c(RgbaColor::black(0.12)))
+                .bg(super::parts::shade(0.12))
                 .opacity(t.with(&[(470.0, 0.0), (510.0, 1.0), (700.0, 0.0)], linear)),
         );
     let chat_el = app_window(
@@ -3591,7 +3586,7 @@ fn links(k: Kit, phase: f32, opts: &SceneOpts, little: bool) -> AnyElement {
         chat,
         vec![
             fill()
-                .rounded(px((radius::panel() * s - FRAME_BORDER).max(0.)))
+                .rounded(px((radius::card() * s - FRAME_BORDER).max(0.)))
                 .bg(l.pick([0xFFFFFF, 0x1E1E1E]))
                 .into_any_element(),
             lights(k, 20.0, 20.0).into_any_element(),
@@ -3629,7 +3624,7 @@ fn links(k: Kit, phase: f32, opts: &SceneOpts, little: bool) -> AnyElement {
         let fh = float.h * scale;
         let fk = k.scaled(scale);
         let fck = Kit {
-            page_corners: gpui::Corners::all(radius::panel()),
+            page_corners: gpui::Corners::all(radius::card()),
             toolbar_height: 38.,
             g: Geo {
                 w: float.w,
@@ -3681,6 +3676,13 @@ fn links(k: Kit, phase: f32, opts: &SceneOpts, little: bool) -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_grey_custom_colour_keeps_the_preview_glass_neutral() {
+        let neutral = Theme::preset(ThemeFamily::Preset(ProfileColor::Neutral), true).hue();
+        let grey = MockLook::new(true, RgbaColor::hex(0x1D1D1E));
+        assert_eq!(grey.hue, neutral);
+    }
 
     #[gpui::test]
     fn the_preview_draws_traffic_lights_only_where_the_window_wears_them(

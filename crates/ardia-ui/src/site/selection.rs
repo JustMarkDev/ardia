@@ -23,7 +23,7 @@ pub fn search_label_width(window: &mut Window) -> f32 {
     let run = TextRun {
         len: text.len(),
         font: style,
-        color: gpui::black(),
+        color: crate::primitives::theme_bridge::hsla(ardia_theme::RgbaColor::BLACK),
         background_color: None,
         underline: None,
         strikethrough: None,

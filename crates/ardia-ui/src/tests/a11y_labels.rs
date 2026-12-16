@@ -21,6 +21,8 @@ struct Spoken {
     presses: bool,
     selected: Option<bool>,
     disabled: bool,
+    busy: bool,
+    bounds: Option<gpui::accesskit::Rect>,
 }
 
 fn spoken(cx: &mut TestAppContext, window: AnyWindowHandle) -> Vec<Spoken> {
@@ -43,6 +45,8 @@ fn spoken(cx: &mut TestAppContext, window: AnyWindowHandle) -> Vec<Spoken> {
             presses: data.supports_action(A11yAction::Click),
             selected: data.is_selected(),
             disabled: data.is_disabled(),
+            busy: data.is_busy(),
+            bounds: data.bounds(),
         })
         .collect()
 }
@@ -213,6 +217,26 @@ fn settings_slash_hint_focuses_search_on_accessibility_press(cx: &mut TestAppCon
 }
 
 #[gpui::test]
+fn settings_navigation_exposes_selection_and_accepts_accessibility_presses(
+    cx: &mut TestAppContext,
+) {
+    let window = settings(cx, |_| {}).into();
+    let tree = spoken(cx, window);
+    for pane in Pane::ALL {
+        let item = find(&tree, Role::ListBoxOption, pane.label());
+        assert!(item.presses);
+        assert_eq!(item.selected, Some(pane == Pane::General));
+    }
+    press(cx, window, find(&tree, Role::ListBoxOption, "Tabs").node);
+    let tree = spoken(cx, window);
+    assert_eq!(
+        find(&tree, Role::ListBoxOption, "Tabs").selected,
+        Some(true)
+    );
+    assert_spoken(&tree, &[(Role::Button, "Media"), (Role::Button, "Links")]);
+}
+
+#[gpui::test]
 fn general_settings_toggles_carry_their_row_titles(cx: &mut TestAppContext) {
     let tree = settings_pane(cx, Pane::General);
     assert_spoken(
@@ -227,30 +251,36 @@ fn general_settings_toggles_carry_their_row_titles(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn appearance_settings_speak_like_the_old_app(cx: &mut TestAppContext) {
-    let tree = settings_pane_with(cx, Pane::Appearance, |host| {
+    let handle = settings(cx, |host| {
         host.dispatch(Action::UpdateSettings {
             patch: ardia_state::settings::SettingsPatch::new()
                 .set("commandBarPlacement", "centredOnClick"),
             from_sync: false,
         });
     });
+    handle
+        .update(cx, |view, _, cx| view.select(Pane::Appearance, cx))
+        .expect("open");
+    cx.run_until_parked();
     assert_spoken(
-        &tree,
+        &spoken(cx, handle.into()),
         &[
             (Role::Switch, "Higher contrast sidebar text"),
-            (
-                Role::Switch,
-                "Clicking the address opens it in the center too",
-            ),
             (Role::Button, "Interface size"),
+            (Role::Button, "Toolbar"),
         ],
+    );
+    super::support::click_selector(cx, handle.into(), "settings-open:toolbar");
+    assert_spoken(
+        &spoken(cx, handle.into()),
+        &[(Role::Switch, "Also center when clicking the address")],
     );
 }
 
 #[gpui::test]
 fn tabs_settings_speak_like_the_old_app(cx: &mut TestAppContext) {
     let tree = settings_pane(cx, Pane::Tabs);
-    assert_spoken(&tree, &[(Role::Switch, "Badges")]);
+    assert_spoken(&tree, &[(Role::Switch, "Unread badges")]);
 }
 
 #[gpui::test]
@@ -653,4 +683,426 @@ fn hovering_a_row_after_another_took_focus_runs_the_hovered_row(cx: &mut TestApp
         0,
         "not Settings, the row that held focus before the hover: {calls:?}"
     );
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn component_gallery_uses_native_controls_without_touching_settings(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let tab = browser.new_tab(cx, "ardia://design-system");
+    let settings = browser.state().settings.clone();
+    let window = browser.handle.into();
+    let buttons = spoken(cx, window);
+    assert!(browser.bounds(cx, "component-gallery").is_some());
+    assert!(browser.bounds(cx, "web-placeholder").is_none());
+    assert!(find(&buttons, Role::Button, "Save").presses);
+    let labels = [
+        "Cancel",
+        "Save",
+        "Remove",
+        "View details",
+        "Later",
+        "Done",
+        "Add",
+    ];
+    for label in labels {
+        let item = find(&buttons, Role::Button, label);
+        assert!(item.presses && !item.disabled, "{label}");
+    }
+    press(cx, window, find(&buttons, Role::Button, "Save").node);
+    assert!(browser.bounds(cx, "gallery-activated").is_some());
+    let buttons = spoken(cx, window);
+    press(
+        cx,
+        window,
+        find(&buttons, Role::RadioButton, "Disabled").node,
+    );
+    let disabled = spoken(cx, window);
+    for label in labels {
+        assert!(find(&disabled, Role::Button, label).disabled, "{label}");
+    }
+    press(
+        cx,
+        window,
+        find(&disabled, Role::RadioButton, "Selection Controls").node,
+    );
+    assert!(browser.bounds(cx, "gallery-forms").is_some());
+    let forms = spoken(cx, window);
+    let target = if find(&forms, Role::RadioButton, "Dark").selected == Some(true) {
+        "Light"
+    } else {
+        "Dark"
+    };
+    press(cx, window, find(&forms, Role::RadioButton, target).node);
+    let changed = spoken(cx, window);
+    assert_eq!(
+        find(&changed, Role::RadioButton, target).selected,
+        Some(true)
+    );
+    press(
+        cx,
+        window,
+        find(&changed, Role::RadioButton, "Foundations").node,
+    );
+    assert!(browser.bounds(cx, "gallery-typography").is_some());
+    for (label, selector) in [
+        ("Colors", "gallery-colors"),
+        ("Shape", "gallery-radius"),
+        ("Spacing & Layout", "gallery-spacing"),
+        ("Elevation", "gallery-elevation"),
+        ("Materials", "gallery-materials"),
+        ("Motion", "gallery-motion"),
+        ("Iconography", "gallery-glyphs"),
+        ("Typography", "gallery-typography"),
+    ] {
+        let current = spoken(cx, window);
+        press(cx, window, find(&current, Role::RadioButton, label).node);
+        assert!(browser.bounds(cx, selector).is_some(), "{label}");
+        if label == "Colors" {
+            assert!(browser.bounds(cx, "gallery-inventory").is_none());
+            let colors = spoken(cx, window);
+            press(
+                cx,
+                window,
+                find(&colors, Role::Button, "Show all roles").node,
+            );
+            assert!(browser.bounds(cx, "gallery-inventory").is_some());
+        }
+        assert_eq!(
+            find(&spoken(cx, window), Role::RadioButton, target).selected,
+            Some(true)
+        );
+    }
+    let current = spoken(cx, window);
+    press(
+        cx,
+        window,
+        find(&current, Role::RadioButton, "Components").node,
+    );
+    assert!(browser.bounds(cx, "gallery-forms").is_some());
+    for (label, selector) in [
+        ("Icon Buttons", "gallery-icons"),
+        ("Inputs", "gallery-inputs"),
+        ("Menus", "gallery-menus"),
+        ("Lists", "gallery-lists"),
+        ("Overlays", "gallery-surfaces"),
+        ("Feedback", "gallery-feedback"),
+        ("Badges & Keycaps", "gallery-badges"),
+        ("Patterns", "gallery-sidebar"),
+    ] {
+        let current = spoken(cx, window);
+        press(cx, window, find(&current, Role::RadioButton, label).node);
+        assert!(browser.bounds(cx, selector).is_some(), "{label}");
+    }
+    assert!(browser.bounds(cx, "gallery-sidebar").is_some());
+    let sidebar = spoken(cx, window);
+    let up = "Scroll up to the selected tab";
+    let down = "Scroll down to the selected tab";
+    assert!(find(&sidebar, Role::Button, down).presses);
+    press(cx, window, find(&sidebar, Role::Button, up).node);
+    let sidebar = spoken(cx, window);
+    assert_eq!(sidebar.iter().filter(|item| item.label == down).count(), 2);
+    press(cx, window, find(&sidebar, Role::Button, "Pin example").node);
+    let pinned = spoken(cx, window);
+    assert!(find(&pinned, Role::Button, "Unpin example").presses);
+    assert!(browser.state().tab(tab.as_str()).unwrap().pin.is_none());
+    for (label, selector) in [
+        ("Site Controls", "gallery-site"),
+        ("Toolbar", "gallery-toolbar"),
+        ("Settings", "gallery-settings"),
+        ("Onboarding", "gallery-onboarding"),
+    ] {
+        let current = spoken(cx, window);
+        press(cx, window, find(&current, Role::RadioButton, label).node);
+        assert!(browser.bounds(cx, selector).is_some(), "{label}");
+        find(&spoken(cx, window), Role::CheckBox, "Liquid Glass");
+    }
+    let current = spoken(cx, window);
+    press(
+        cx,
+        window,
+        find(&current, Role::RadioButton, "Components").node,
+    );
+    let current = spoken(cx, window);
+    press(
+        cx,
+        window,
+        find(&current, Role::RadioButton, "Buttons").node,
+    );
+    let buttons = spoken(cx, window);
+    press(
+        cx,
+        window,
+        find(&buttons, Role::Button, "Reset examples").node,
+    );
+    assert!(browser.bounds(cx, "gallery-activated").is_none());
+    assert_eq!(browser.active(), tab);
+    assert!(Arc::ptr_eq(&settings, &browser.state().settings));
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn component_gallery_glass_is_a_global_preview_and_falls_back_in_high_contrast(
+    cx: &mut TestAppContext,
+) {
+    let browser = Browser::open(cx);
+    let tab = browser.new_tab(cx, "ardia://design-system#glass");
+    let settings = browser.state().settings.clone();
+    let window = browser.handle.into();
+    let tree = spoken(cx, window);
+    assert!(
+        !tree
+            .iter()
+            .any(|node| node.role == Role::Button && node.label == "Liquid Glass")
+    );
+    assert_eq!(
+        find(&tree, Role::RadioButton, "Toolbar").selected,
+        Some(true)
+    );
+    find(&tree, Role::CheckBox, "Liquid Glass");
+    press(cx, window, find(&tree, Role::RadioButton, "Sidebar").node);
+    let sidebar = spoken(cx, window);
+    press(cx, window, find(&sidebar, Role::Button, "Pin example").node);
+    let pinned = spoken(cx, window);
+    press(cx, window, find(&pinned, Role::RadioButton, "Toolbar").node);
+    let buttons = spoken(cx, window);
+    press(
+        cx,
+        window,
+        find(&buttons, Role::RadioButton, "Sidebar").node,
+    );
+    let sidebar = spoken(cx, window);
+    assert!(find(&sidebar, Role::Button, "Unpin example").presses);
+    press(
+        cx,
+        window,
+        find(&sidebar, Role::CheckBox, "High contrast").node,
+    );
+    let contrast = spoken(cx, window);
+    assert!(find(&contrast, Role::CheckBox, "Liquid Glass").disabled);
+    assert!(browser.bounds(cx, "gallery-glass-fallback").is_some());
+    assert!(browser.state().tab(tab.as_str()).unwrap().pin.is_none());
+    assert!(Arc::ptr_eq(&settings, &browser.state().settings));
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn component_gallery_site_panel_switches_material_and_keeps_actions_local(cx: &mut TestAppContext) {
+    use super::support::MacGlass;
+    let browser = Browser::open(cx);
+    let window = browser.handle.into();
+    gpui::VisualTestContext::from_window(window, cx).composite_mac_glass(true);
+    crate::look::note_liquid_glass_available(true);
+    let tab = browser.new_tab(cx, "ardia://design-system#glass");
+    let settings = browser.state().settings.clone();
+    let tree = spoken(cx, window);
+    press(
+        cx,
+        window,
+        find(&tree, Role::RadioButton, "Site Controls").node,
+    );
+    let site = spoken(cx, window);
+    let panel = browser.bounds(cx, "site-controls").unwrap();
+    let stage = browser.bounds(cx, "gallery-site-backdrop").unwrap();
+    assert!((panel.center().x - stage.center().x).abs() < gpui::px(1.));
+    let has_glass = |cx: &mut TestAppContext| {
+        window
+            .update(cx, |_, window, _| {
+                let scale = window.scale_factor();
+                window
+                    .rendered_scene()
+                    .liquid_glass_regions
+                    .iter()
+                    .any(|region| {
+                        (region.bounds.size.width.0 - f32::from(panel.size.width) * scale).abs()
+                            < 1.
+                            && (region.bounds.size.height.0 - f32::from(panel.size.height) * scale)
+                                .abs()
+                                < 1.
+                    })
+            })
+            .unwrap()
+    };
+    assert!(has_glass(cx));
+    press(cx, window, find(&site, Role::CheckBox, "Liquid Glass").node);
+    let classic = spoken(cx, window);
+    assert!(!has_glass(cx));
+    assert_eq!(browser.bounds(cx, "site-controls").unwrap(), panel);
+    press(cx, window, find(&classic, Role::Button, "Camera: Ask").node);
+    let choices = spoken(cx, window);
+    assert_spoken(
+        &choices,
+        &[(Role::MenuItem, "Allowed"), (Role::MenuItem, "Blocked")],
+    );
+    browser.click(cx, "menu-site-choice:camera:allow");
+    assert!(browser.bounds(cx, "context-menu").is_none());
+    let changed = spoken(cx, window);
+    find(&changed, Role::Button, "Camera: Allowed");
+    press(
+        cx,
+        window,
+        find(&changed, Role::Button, "More Site Controls").node,
+    );
+    assert!(browser.bounds(cx, "menu-site-zoom").is_some());
+    browser.keys(cx, "escape");
+    assert!(browser.bounds(cx, "context-menu").is_none());
+    assert_eq!(browser.active(), tab);
+    assert!(Arc::ptr_eq(&settings, &browser.state().settings));
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn component_gallery_loading_preserves_button_geometry_and_blocks_activation(
+    cx: &mut TestAppContext,
+) {
+    let browser = Browser::open(cx);
+    browser.new_tab(cx, "ardia://design-system#buttons");
+    let window: AnyWindowHandle = browser.handle.into();
+    let scale = window
+        .update(cx, |_, window, _| window.scale_factor())
+        .unwrap();
+    for (section, labels) in [
+        (
+            "Buttons",
+            &[
+                "Cancel",
+                "Save",
+                "Remove",
+                "View details",
+                "Later",
+                "Done",
+                "Add",
+                "Open a tab or file",
+                "Dictate",
+                "Go",
+            ][..],
+        ),
+        (
+            "Icon Buttons",
+            &["History", "Bookmark", "Pinned", "Play", "Preferences · XS"][..],
+        ),
+    ] {
+        let tree = spoken(cx, window);
+        press(cx, window, find(&tree, Role::RadioButton, section).node);
+        let rest = spoken(cx, window);
+        press(cx, window, find(&rest, Role::RadioButton, "Loading").node);
+        let loading = spoken(cx, window);
+        for label in labels {
+            let original = find(&rest, Role::Button, label);
+            let item = find(&loading, Role::Button, label);
+            assert!(
+                original.presses && !original.busy && !original.disabled,
+                "{label}"
+            );
+            assert!(item.busy && item.disabled && !item.presses, "{label}");
+            assert_eq!(item.bounds, original.bounds, "{label}");
+            let rect = item.bounds.unwrap();
+            let center = gpui::point(
+                gpui::px((rect.x0 + rect.x1) as f32 / (2. * scale)),
+                gpui::px((rect.y0 + rect.y1) as f32 / (2. * scale)),
+            );
+            browser.click_at(cx, center);
+            assert!(browser.bounds(cx, "gallery-activated").is_none(), "{label}");
+        }
+        press(
+            cx,
+            window,
+            find(&loading, Role::RadioButton, "Disabled").node,
+        );
+        let disabled = spoken(cx, window);
+        for label in labels {
+            let item = find(&disabled, Role::Button, label);
+            assert!(item.disabled && !item.busy, "{label}");
+        }
+        press(
+            cx,
+            window,
+            find(&disabled, Role::RadioButton, "Enabled").node,
+        );
+        let enabled = spoken(cx, window);
+        let item = find(&enabled, Role::Button, labels[0]);
+        press(cx, window, item.node);
+        assert!(browser.bounds(cx, "gallery-activated").is_some());
+    }
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn component_gallery_select_commits_and_cancels_without_reflow(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    browser.new_tab(cx, "ardia://design-system#menus");
+    let window = browser.handle.into();
+    let trigger = |cx: &mut TestAppContext| {
+        let tree = spoken(cx, window);
+        press(cx, window, find(&tree, Role::Button, "Standard").node);
+    };
+    let before = browser.bounds(cx, "gallery-menus").unwrap();
+    trigger(cx);
+    assert_eq!(browser.bounds(cx, "gallery-menus"), Some(before));
+    let menu = spoken(cx, window);
+    assert_eq!(
+        find(&menu, Role::MenuItem, "Automatic").selected,
+        Some(true)
+    );
+    browser.keys(cx, "down enter");
+    assert!(browser.bounds(cx, "select-panel").is_none());
+    trigger(cx);
+    assert_eq!(
+        find(&spoken(cx, window), Role::MenuItem, "Always").selected,
+        Some(true)
+    );
+    browser.keys(cx, "down escape");
+    assert!(browser.bounds(cx, "select-panel").is_none());
+    trigger(cx);
+    assert_eq!(
+        find(&spoken(cx, window), Role::MenuItem, "Always").selected,
+        Some(true)
+    );
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn component_gallery_multiple_select_keeps_the_menu_open(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    browser.new_tab(cx, "ardia://design-system#settings");
+    let window = browser.handle.into();
+    let tree = spoken(cx, window);
+    press(cx, window, find(&tree, Role::Button, "Notifications").node);
+    for label in ["Mentions", "Replies"] {
+        let menu = spoken(cx, window);
+        press(cx, window, find(&menu, Role::MenuItem, label).node);
+    }
+    let menu = spoken(cx, window);
+    for label in ["Mentions", "Replies"] {
+        assert_eq!(find(&menu, Role::MenuItem, label).selected, Some(true));
+    }
+    browser.keys(cx, "escape");
+    assert!(browser.bounds(cx, "select-panel").is_none());
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn component_gallery_navigation_disables_only_the_arrow_at_the_boundary(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let tab = browser.new_tab(cx, "ardia://design-system#glass");
+    let window = browser.handle.into();
+    let previous = "Previous page";
+    let next = "Next page";
+    for (label, disabled) in [
+        (previous, [true, false]),
+        (next, [false, false]),
+        (next, [false, true]),
+        (previous, [false, false]),
+    ] {
+        let tree = spoken(cx, window);
+        let arrow = find(&tree, Role::Button, label);
+        assert!(arrow.presses && !arrow.disabled);
+        press(cx, window, arrow.node);
+        let updated = spoken(cx, window);
+        assert_eq!(
+            [previous, next].map(|name| find(&updated, Role::Button, name).disabled),
+            disabled
+        );
+    }
+    assert_eq!(browser.active(), tab);
 }

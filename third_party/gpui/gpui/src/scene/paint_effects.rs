@@ -1098,7 +1098,7 @@ impl TileSlicer {
 }
 
 impl Primitive {
-    fn content_mask_mut(&mut self) -> &mut ContentMask<ScaledPixels> {
+    pub(super) fn content_mask_mut(&mut self) -> &mut ContentMask<ScaledPixels> {
         match self {
             Primitive::Shadow(shadow) => &mut shadow.content_mask,
             Primitive::Quad(quad) => &mut quad.content_mask,

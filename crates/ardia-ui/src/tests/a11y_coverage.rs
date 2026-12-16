@@ -52,6 +52,8 @@ enum Scene {
     ShortcutsHovered,
     AutomationsFull,
     AppearanceFull,
+    ToolbarSettings,
+    SearchSettings,
     GeneralFull,
     PluginsFull,
     PluginDetail,
@@ -133,7 +135,7 @@ const OLD: &[Old] = &[
         "media/SharePicker.tsx",
         "{card.title}",
         S::SharePicker,
-        Role::Button,
+        Role::RadioButton,
         Exactly("Entire Screen"),
     ),
     old(
@@ -230,9 +232,9 @@ const OLD: &[Old] = &[
     old(
         "settings/Form.tsx",
         "{setting(anchor).title}",
-        S::Advanced,
+        S::ToolbarSettings,
         Role::Switch,
-        Exactly("Show full URL in the address bar"),
+        Exactly("Show full address"),
     ),
     old(
         "settings/PictureChoice.tsx",
@@ -246,7 +248,7 @@ const OLD: &[Old] = &[
         "{text ? `Shortcut ${text}` : \"No shortcut\"}",
         S::Shortcuts,
         Role::Button,
-        Exactly("Shortcut ⌘T"),
+        Exactly("New Tab, Shortcut ⌘T"),
     ),
     old(
         "settings/ThemeControls.tsx",
@@ -307,7 +309,7 @@ const OLD: &[Old] = &[
     old(
         "settings/panes/ProfileSearch.tsx",
         "{setting(\"profiles.searchEngine\").title}",
-        S::Profiles,
+        S::SearchSettings,
         Role::Button,
         Exactly("Search engine"),
     ),
@@ -358,7 +360,7 @@ const OLD: &[Old] = &[
         "\"Badges\"",
         S::Tabs,
         Role::Switch,
-        Exactly("Badges"),
+        Exactly("Unread badges"),
     ),
     old(
         "settings/panes/WebKitLimitsSheet.tsx",
@@ -727,9 +729,9 @@ const OLD: &[Old] = &[
     old(
         "settings/panes/Appearance.tsx",
         "{setting(\"appearance.commandBarOnClick\").title}",
-        S::AppearanceFull,
+        S::ToolbarSettings,
         Role::Switch,
-        Exactly("Clicking the address opens it in the center too"),
+        Exactly("Also center when clicking the address"),
     ),
     old(
         "settings/panes/CalendarSection.tsx",
@@ -778,14 +780,14 @@ const OLD: &[Old] = &[
         "{`Turn on ${m?.title ?? name}`}",
         S::PluginsFull,
         Role::Switch,
-        Exactly("Turn on Demo"),
+        Exactly("Demo"),
     ),
     old(
         "settings/panes/Plugins.tsx",
         "{`Turn on ${m?.title ?? name}`}",
         S::PluginDetail,
         Role::Switch,
-        Exactly("Turn on Demo"),
+        Exactly("Demo"),
     ),
     old(
         "settings/panes/Profiles.tsx",
@@ -826,7 +828,7 @@ const OLD: &[Old] = &[
         "ui/Segmented.tsx",
         "{option.title}",
         S::GeneralFull,
-        Role::Button,
+        Role::RadioButton,
         Exactly("Stable"),
     ),
     old(
@@ -901,6 +903,8 @@ fn render(scene: Scene, cx: &mut TestAppContext) -> Vec<Node> {
         S::ShortcutsHovered => settings::shortcuts_hovered(cx),
         S::AutomationsFull => settings::automations_full(cx),
         S::AppearanceFull => settings::appearance_full(cx),
+        S::ToolbarSettings => settings::toolbar(cx),
+        S::SearchSettings => scenes::subpage(cx, "settings:reveal:general.searchEngine"),
         S::GeneralFull => settings::general_full(cx),
         S::PluginsFull => settings::plugins_full(cx),
         S::PluginDetail => settings::plugin_detail(cx),
@@ -1016,6 +1020,8 @@ scene_tests! {
     old_labels_on_a_hovered_shortcut => S::ShortcutsHovered,
     old_labels_in_automations => S::AutomationsFull,
     old_labels_with_app_icons => S::AppearanceFull,
+    old_labels_in_toolbar_settings => S::ToolbarSettings,
+    old_labels_in_search_settings => S::SearchSettings,
     old_labels_with_updates_and_login => S::GeneralFull,
     old_labels_in_the_plugins_pane => S::PluginsFull,
     old_labels_on_a_plugin_page => S::PluginDetail,

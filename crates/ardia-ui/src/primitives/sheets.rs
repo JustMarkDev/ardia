@@ -10,7 +10,7 @@ use smallvec::SmallVec;
 
 use crate::content::web_slot::{PageHoleShell, page_hole_shell};
 use crate::look::Palette;
-use crate::primitives::controls::{ClickHandler, material_layer};
+use crate::primitives::controls::{ClickHandler, theme_backdrop_layer};
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::tokens::{
     Curve, HAIRLINE, ShadowLevel, SheetSize, Tween, capsule, duration, line_height, radius, shadow,
@@ -18,7 +18,6 @@ use crate::primitives::tokens::{
 };
 
 pub const DIALOG_REST_SCALE: f32 = 0.96;
-pub const TOAST_MATERIAL: gpui::VisualEffectMaterial = gpui::VisualEffectMaterial::HudWindow;
 
 pub fn dialog_scale(appear: f32) -> f32 {
     DIALOG_REST_SCALE + (1.0 - DIALOG_REST_SCALE) * appear
@@ -27,14 +26,16 @@ pub fn dialog_scale(appear: f32) -> f32 {
 pub fn panel_surface(p: &Palette, corner: f32, level: ShadowLevel) -> PageHoleShell<gpui::Div> {
     page_hole_shell(
         if p.glass {
-            crate::primitives::glass::liquid_glass_shell(corner, p.glass_panel_tint)
+            crate::primitives::glass::sheet_shell(corner, p.glass_panel_tint)
         } else {
             div()
+                .relative()
                 .rounded(px(corner))
-                .bg(p.panel)
+                .bg(p.theme_panel)
                 .border(px(HAIRLINE))
                 .border_color(p.panel_border)
                 .shadow(shadows(&level, p.dark))
+                .child(theme_backdrop_layer(corner, HAIRLINE, p))
         },
         corner,
     )
@@ -215,6 +216,18 @@ pub struct Dialog {
 }
 
 impl Dialog {
+    pub(crate) fn backdrop(
+        id: impl Into<ElementId>,
+        fill: gpui::Hsla,
+    ) -> gpui::Stateful<gpui::Div> {
+        div()
+            .id(id)
+            .absolute()
+            .inset_0()
+            .bg(fill)
+            .child(crate::content::web_slot::page_cover())
+    }
+
     pub fn new(id: impl Into<ElementId>, width: SheetSize, p: &Palette) -> Self {
         Dialog {
             id: id.into(),
@@ -345,20 +358,9 @@ impl RenderOnce for Dialog {
                 }
             })
             .children(self.children);
-        div()
-            .id(self.id)
-            .absolute()
-            .inset_0()
-            .flex()
-            .items_center()
-            .justify_center()
+        Self::layer(self.id)
             .child(
-                div()
-                    .id("dialog-backdrop")
-                    .absolute()
-                    .inset_0()
-                    .bg(p.scrim.opacity(appear))
-                    .child(crate::content::web_slot::page_cover())
+                Self::backdrop("dialog-backdrop", p.scrim.opacity(appear))
                     .when_some(dismiss.filter(|_| closes), |this, dismiss| {
                         this.on_click(move |_, window, cx| dismiss(window, cx))
                     }),
@@ -468,7 +470,6 @@ pub fn toast_tint(p: &Palette, corner: f32) -> gpui::Div {
         .right(px(-HAIRLINE))
         .bottom(px(-HAIRLINE))
         .rounded(px(corner))
-        .bg(p.toast_fill)
         .border(px(HAIRLINE))
         .border_color(p.popover_border)
 }
@@ -480,16 +481,12 @@ pub fn toast_shell(p: &Palette, corner: f32) -> PageHoleShell<gpui::Div> {
         } else {
             div()
                 .rounded(px(corner))
+                .bg(p.theme_panel)
                 .border(px(HAIRLINE))
                 .border_color(gpui::transparent_black())
                 .shadow(shadows(&shadow::CARD, p.dark))
                 .relative()
-                .child(material_layer(
-                    TOAST_MATERIAL,
-                    corner,
-                    HAIRLINE,
-                    p.surface_dark,
-                ))
+                .child(theme_backdrop_layer(corner, HAIRLINE, p))
                 .child(toast_tint(p, corner))
         },
         corner,
@@ -582,7 +579,7 @@ pub fn toast_card_lines(
     title_lines: Option<usize>,
 ) -> PageHoleShell<gpui::Div> {
     let two_actions = actions.len() > 1;
-    toast_shell(p, radius::panel())
+    toast_shell(p, radius::card())
         .max_w(px(toast_width(room, two_actions)))
         .px(px(spacing(space::XL)))
         .py(px(spacing(space::ML)))
@@ -733,7 +730,7 @@ mod tests {
             let window = cx.add_window(move |_, _| ToastProbe { p });
             gpui::VisualTestContext::from_window(window.into(), cx)
                 .set_composites_visual_effects(true);
-            let (material, fill, border, edges) = cx
+            let (material, layers_match, border, edges) = cx
                 .update_window(window.into(), |_, window, cx| {
                     window.refresh();
                     window.draw(cx).clear(cx);
@@ -761,18 +758,13 @@ mod tests {
                     edges.dedup();
                     let edges: Vec<(f32, f32, f32)> =
                         edges.iter().map(|e| (e[0], e[1], e[2])).collect();
-                    let material = scene
+                    let region = scene
                         .visual_effect_regions
                         .first()
-                        .map(|region| region.order)
                         .expect("the toast's material");
-                    let fill = scene
-                        .quads
-                        .iter()
-                        .filter(|quad| quad.background.as_solid() == Some(p.toast_fill))
-                        .map(|quad| quad.order)
-                        .max()
-                        .expect("the toast's fill");
+                    let layers_match = region.material == p.theme_backdrop.material
+                        && region.layers.as_deref() == Some(&p.theme_backdrop.layers);
+                    let material = region.order;
                     let border = scene
                         .quads
                         .iter()
@@ -780,16 +772,16 @@ mod tests {
                         .map(|quad| quad.order)
                         .max()
                         .expect("the toast's border");
-                    (material, fill, border, edges)
+                    (material, layers_match, border, edges)
                 })
                 .expect("the probe window is open");
             assert!(
-                fill > material && border > material,
-                "{appearance:?}: the toast's tint and edge sit on its blur (material {material}, fill {fill}, border {border})"
+                layers_match && border > material,
+                "{appearance:?}: the toast uses the profile theme backdrop under its edge (layers_match {layers_match}, material {material}, border {border})"
             );
             assert_eq!(
                 edges,
-                vec![(HAIRLINE, HAIRLINE, radius::panel())],
+                vec![(HAIRLINE, HAIRLINE, radius::card())],
                 "{appearance:?}: one even hairline at the panel radius, as the old Panel drew it, never a second edge thickening the corners"
             );
 

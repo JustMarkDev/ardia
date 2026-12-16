@@ -13,15 +13,15 @@ use crate::host::{ArcThemeChoice, NativeMenuItem, UiHost};
 use crate::look::Palette;
 use crate::msg::{Emit, Msg};
 use crate::primitives::a11y::{Accessible, Role};
-use crate::primitives::controls::Segmented;
+use crate::primitives::controls::{PushButton, Segmented, color_swatch};
 use crate::primitives::icons::Icon;
 use crate::primitives::theme_bridge::hsla;
+use crate::primitives::tokens::space;
+use crate::primitives::tokens::{radius, swatch};
 use crate::scale::px;
 use crate::theme_editor::{self as shared, Change, ThemeEditor};
 
 pub const PREVIEW_HEIGHT: f32 = 58.0;
-pub const SWATCH: f32 = 20.0;
-pub const SWATCH_GAP: f32 = 8.0;
 pub const STOP_COMMAND: &str = "settings:themeStop:";
 pub const NO_ARC_THEMES: &str = "No Arc spaces with a theme found";
 const NO_ARC_THEMES_ID: &str = "none";
@@ -87,10 +87,14 @@ impl ThemeTarget {
 
     pub fn detail(&self) -> String {
         match self.stored.as_deref() {
-            Some(stored) if stored.dark.is_some() => format!(
-                "Separate light and dark looks. Editing keeps the {} one.",
-                if self.edits_dark() { "dark" } else { "light" }
-            ),
+            Some(stored) if stored.dark.is_some() => {
+                let detail = if self.edits_dark() {
+                    crate::i18n::t("Separate light and dark looks. You're editing the dark one.")
+                } else {
+                    crate::i18n::t("Separate light and dark looks. You're editing the light one.")
+                };
+                detail.to_owned()
+            }
             stored => preset_label(self.preset, stored.is_some()),
         }
     }
@@ -101,9 +105,9 @@ impl ThemeTarget {
 }
 
 pub fn preset_label(color: ProfileColor, edited: bool) -> String {
-    let name = color.spec().name;
+    let name = crate::i18n::t(color.spec().name);
     if edited {
-        format!("{name}, edited")
+        crate::i18n::tf("{color}, edited", &[("color", name)])
     } else {
         name.to_owned()
     }
@@ -121,7 +125,7 @@ pub fn store_theme(profile: &ProfileId, theme: Option<ProfileTheme>) -> Msg {
 
 pub const PREVIEW_WIDTH: f32 = 338.0;
 const PREVIEW_PIXELS_PER_POINT: usize = 2;
-const PREVIEW_RADIUS: f64 = 8.0;
+const PREVIEW_RADIUS: f64 = radius::CONTROL as f64;
 
 fn corner_coverage(x: f64, y: f64, width: f64, height: f64, radius: f64) -> f64 {
     let radius = radius.min(width / 2.0).min(height / 2.0).max(0.0);
@@ -204,7 +208,7 @@ fn preview(shown: &ShownLook) -> AnyElement {
         .debug_selector(|| "theme-preview".into())
         .relative()
         .h(px(PREVIEW_HEIGHT))
-        .rounded(px(8.))
+        .rounded(px(radius::CONTROL))
         .overflow_hidden()
         .child(
             gpui::img(backdrop)
@@ -216,18 +220,18 @@ fn preview(shown: &ShownLook) -> AnyElement {
             div()
                 .absolute()
                 .size_full()
-                .p(px(6.))
+                .p(px(space::S))
                 .flex()
-                .gap(px(6.))
+                .gap(px(space::S))
                 .child(
                     div()
                         .w(px(36.))
-                        .pt(px(4.))
+                        .pt(px(space::XS))
                         .flex()
                         .flex_col()
-                        .gap(px(4.))
+                        .gap(px(space::XS))
                         .children([1.0f32, 0.7, 0.85].into_iter().map(move |share| {
-                            div().w(relative(share)).h(px(4.)).rounded(px(2.)).bg(line)
+                            div().w(relative(share)).h(px(4.)).rounded_full().bg(line)
                         })),
                 )
                 .child(
@@ -235,18 +239,20 @@ fn preview(shown: &ShownLook) -> AnyElement {
                         .debug_selector(|| "theme-preview-page".into())
                         .flex_1()
                         .min_w_0()
-                        .rounded(px(4.))
+                        .rounded(px(radius::BADGE))
                         .bg(page),
                 ),
         )
         .into_any_element()
 }
 
-fn preview_page_fill(dark: bool) -> Hsla {
+pub(super) fn preview_page_fill(dark: bool) -> Hsla {
+    let roles = ardia_theme::tokens::roles(dark);
+    let panel = hsla(roles.panel);
     if dark {
-        gpui::rgb(0x181818).into()
+        panel.blend(hsla(ardia_theme::tokens::DESIGN_CANVAS_SHADE))
     } else {
-        gpui::rgb(0xf5f5f5).into()
+        panel.blend(hsla(roles.group_fill))
     }
 }
 
@@ -258,13 +264,10 @@ fn appearance_row(
     p: &Palette,
 ) -> AnyElement {
     let control = if target.follows_app {
-        div()
-            .flex_1()
-            .min_w_0()
-            .text_size(px(crate::primitives::tokens::type_size::caption()))
-            .line_height(px(crate::primitives::tokens::line_height::caption()))
-            .text_color(p.text_secondary)
-            .child(crate::i18n::t("Follows Settings › Appearance"))
+        PushButton::new("profile-appearance", "Open Appearance Settings", p)
+            .on_click(emit.click(Msg::Command(SharedString::new_static(
+                "settings:reveal:appearance.theme",
+            ))))
             .into_any_element()
     } else {
         let modes = [ThemeMode::Light, ThemeMode::Dark, ThemeMode::Auto];
@@ -277,9 +280,10 @@ fn appearance_row(
         let profile = target.profile.clone();
         let app_dark = target.app_dark;
         Segmented::new("theme-mode", index, p)
+            .label("Appearance")
             .option("Light", Some(Icon::Sun))
             .option("Dark", Some(Icon::Moon))
-            .option("Match System", Some(Icon::HalfCircle))
+            .option("Match Ardia", Some(Icon::HalfCircle))
             .on_select(move |picked, window, cx| {
                 if let Some(mode) = modes.get(picked) {
                     let next = ProfileTheme {
@@ -302,15 +306,16 @@ fn appearance_row(
             .text_size(px(crate::primitives::tokens::type_size::caption()))
             .line_height(px(crate::primitives::tokens::line_height::caption()))
             .text_color(p.text_secondary)
-            .child(format!(
-                "Kept {} so text stays readable",
-                if shown.dark { "dark" } else { "light" }
-            ))
+            .child(if shown.dark {
+                crate::i18n::t("Kept dark so text stays readable")
+            } else {
+                crate::i18n::t("Kept light so text stays readable")
+            })
     });
     div()
         .flex()
         .flex_col()
-        .gap(px(6.))
+        .gap(px(space::S))
         .child(
             div()
                 .flex()
@@ -468,58 +473,28 @@ pub fn swatches(
         .a11y(Role::RadioGroup, "Theme color")
         .flex()
         .flex_wrap()
-        .gap(px(SWATCH_GAP))
+        .gap(px(swatch::GAP))
         .children(ProfileColor::ALL.into_iter().map(|color| {
             let selected = chosen == Some(color);
-            let group = SharedString::new_static(color.key());
             let ring = match edited {
                 Some(accent) if selected => accent,
                 _ => hsla(color.spec().swatch),
             };
-            div()
-                .id(SharedString::from(format!("preset:{}", color.key())))
-                .group(group.clone())
-                .a11y(
-                    Role::RadioButton,
-                    preset_label(color, selected && edited.is_some()),
-                )
-                .a11y_toggled(selected)
-                .debug_selector(move || format!("preset:{}", color.key()))
-                .relative()
-                .size(px(SWATCH))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .when(selected, |this| {
-                    this.child(
-                        div()
-                            .absolute()
-                            .size_full()
-                            .rounded_full()
-                            .border(px(2.))
-                            .border_color(ring),
-                    )
-                })
-                .child(
-                    div()
-                        .id("disc")
-                        .size(px(if selected { SWATCH - 12. } else { SWATCH - 8. }))
-                        .rounded_full()
-                        .bg(ring)
-                        .when(!selected, |this| {
-                            this.opacity(0.85)
-                                .group_hover(group, |style| style.size(px(SWATCH - 6.)).opacity(1.))
-                        }),
-                )
-                .on_click(emit.click(Msg::Store(Action::UpdateProfile {
-                    profile: profile.clone(),
-                    patch: ProfilePatch {
-                        color: Some(color),
-                        theme: Some(None),
-                        ..ProfilePatch::default()
-                    },
-                })))
+            color_swatch(
+                format!("preset:{}", color.key()),
+                preset_label(color, selected && edited.is_some()),
+                ring,
+                selected,
+            )
+            .debug_selector(move || format!("preset:{}", color.key()))
+            .on_click(emit.click(Msg::Store(Action::UpdateProfile {
+                profile: profile.clone(),
+                patch: ProfilePatch {
+                    color: Some(color),
+                    theme: Some(None),
+                    ..ProfilePatch::default()
+                },
+            })))
         }))
         .into_any_element()
 }

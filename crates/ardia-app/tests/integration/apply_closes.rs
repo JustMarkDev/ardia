@@ -370,3 +370,68 @@ fn tab_sleep_of_a_pinned_tab_reports_asking_while_its_page_asks_before_leaving()
     let kept = state.tab(pinned.as_str()).expect("a pinned tab stays");
     assert!(!kept.page.has_page(), "{pinned} unloaded");
 }
+
+#[test]
+fn control_profile_name_opens_and_lists_the_same_tabs_as_the_id() {
+    let dir = tempfile::tempdir().expect("data dir");
+    let h = harness(dir.path());
+    let profile = work(&h);
+    let answer = apply(
+        &h,
+        json!([{"op": "open", "urls": ["https://example.org/"], "profile": "work", "activate": false}]),
+    );
+    assert_eq!(answer["ok"], true, "{answer}");
+    let tab = TabId::new(answer["results"][0]["tabs"][0].as_str().expect("a tab"));
+    assert_eq!(h.tab_profile(&tab), profile);
+    let list = |given: &str| {
+        h.app
+            .answer_control("tabs.list", &json!({"profile": given}))
+            .expect("tabs.list answers")
+    };
+    let rows = list("Work");
+    assert_eq!(rows, list(profile.as_str()));
+    assert!(
+        rows.as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == tab.as_str())
+    );
+    let group = apply(
+        &h,
+        json!([{"op":"group.create","name":"Reading","profile":"Work","tabs":[tab.as_str()]}]),
+    );
+    assert_eq!(group["ok"], true, "{group}");
+    let workspace = |given: &str| {
+        h.app
+            .answer_control("workspace", &json!({"profile": given}))
+            .expect("workspace answers")
+    };
+    let tree = workspace("work");
+    assert_eq!(tree, workspace(profile.as_str()));
+    assert_eq!(tree["windows"][0]["spaces"][0]["profile"], profile.as_str());
+}
+
+#[test]
+fn control_profile_name_rejects_private_ids_before_group_lookup() {
+    let dir = tempfile::tempdir().expect("data dir");
+    let h = harness(dir.path());
+    h.app.run_command("newIncognitoWindow", None).unwrap();
+    h.pump();
+    let window = &h.windows(ardia_state::windows::WindowKind::Incognito)[0];
+    let private = h.tab_profile(&h.active(window));
+    assert!(private.is_incognito());
+    let answer = apply(
+        &h,
+        json!([{"op":"open","urls":["https://example.org/"],"profile":private.as_str(),"group":"Reading"}]),
+    );
+    assert_eq!(answer["error"]["code"], "no_window", "{answer}");
+    assert_eq!(
+        answer["error"]["message"],
+        format!("Operation 0 (open): There's no profile {private}.")
+    );
+    let error = h
+        .app
+        .answer_control("workspace", &json!({"profile":private.as_str()}))
+        .unwrap_err();
+    assert_eq!(error.code, "no_window");
+}

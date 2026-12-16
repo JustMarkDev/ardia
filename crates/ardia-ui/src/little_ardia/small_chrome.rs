@@ -10,24 +10,25 @@ use crate::primitives::controls::IconButton;
 use crate::primitives::fade_label::fade_label;
 use crate::primitives::favicon::render_favicon;
 use crate::primitives::icons::{Icon, icon};
+use crate::primitives::tokens::space;
 use crate::window::chrome::Chrome;
 
 pub const SMALL_BAR_BUTTON: f32 = 28.0;
-pub const SMALL_BAR_GAP: f32 = 2.0;
-pub const SMALL_FIELD_GAP: f32 = 6.0;
-pub const SMALL_FIELD_HEIGHT: f32 = 28.0;
-pub const SMALL_BUTTON_RADIUS: f32 = 7.0;
-pub const SMALL_BUTTON_GLYPH: f32 = 13.0;
+pub const SMALL_BAR_GAP: f32 = ardia_theme::tokens::space::XXS;
+pub const SMALL_FIELD_GAP: f32 = ardia_theme::tokens::space::S;
+pub const SMALL_FIELD_HEIGHT: f32 = crate::primitives::controls::field_metrics::TEXT_HEIGHT;
+pub const SMALL_BUTTON_RADIUS: f32 = ardia_theme::tokens::radius::TOOLBAR;
+pub const SMALL_BUTTON_GLYPH: f32 = crate::primitives::controls::ROW_GLYPH;
 pub const SMALL_INSET: f32 = ardia_theme::layout::CARD_INSET;
 pub const SMALL_WINDOW_RADIUS: f32 = 16.0;
 pub const TRAFFIC_LIGHT_PITCH: f32 = 23.0;
 pub const NAV_CENTER_PAST_ZOOM: f32 = 27.0;
 pub const PAGE_ICON_BOX: f32 = 16.0;
 pub const PAGE_ICON_GLYPH: f32 = 12.0;
-pub const FIELD_RADIUS: f32 = 8.0;
+pub const FIELD_RADIUS: f32 = ardia_theme::tokens::radius::CONTROL;
 pub const HOST_MAX_SHARE: f32 = 0.6;
 pub const TITLE_FADE: f32 = 14.0;
-pub const TITLE_LEAD: f32 = 2.0;
+pub const TITLE_LEAD: f32 = space::XXS;
 pub const SEARCH_PLACEHOLDER: &str = "Search or enter address";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -187,8 +188,8 @@ pub fn page_label(c: &Chrome, tab: &Tab, hovered: bool) -> AnyElement {
         .size_full()
         .flex()
         .items_center()
-        .gap(px(8.))
-        .px(px(8.))
+        .gap(px(space::M))
+        .px(px(space::M))
         .rounded(px(FIELD_RADIUS))
         .when(hovered, |this| this.bg(p.toolbar_hover))
         .child(leading)

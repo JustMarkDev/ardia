@@ -5,12 +5,12 @@ use crate::scale::px;
 use ardia_state::tabs::Tab;
 use ardia_state::{BrowserState, TabId, WindowId};
 use gpui::{
-    AnyElement, FontWeight, IntoElement, MouseButton, ParentElement, SharedString, Styled, div,
-    prelude::*,
+    AnyElement, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, prelude::*,
 };
 
 use crate::content::toolbar::ink_for;
 use crate::host::UiHost;
+use crate::primitives::tokens::space;
 use crate::window::chrome::Chrome;
 use crate::window::layout::{ChromeLayout, Rect};
 
@@ -283,37 +283,38 @@ pub fn collapsed_bar(
                 .flex()
                 .items_center()
                 .justify_center()
-                .gap(px(4.))
+                .gap(px(space::XS))
                 .opacity(label_fade(p))
                 .child(
-                    div()
-                        .id("toolbar-collapsed-label")
-                        .absolute()
-                        .left_0()
-                        .top_0()
-                        .w_full()
-                        .h(px(STRIP_HEIGHT))
-                        .cursor_pointer()
-                        .on_hover(move |hovered, window, _| {
-                            with_motion(&enter, |m| {
-                                if *hovered && m.collapsed {
-                                    m.hover_since = Some(crate::sidebar::motion_clock::now());
-                                } else {
-                                    m.hover_since = None;
-                                }
-                            });
-                            window.refresh();
-                        })
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(move |_, window, _| {
+                    crate::primitives::controls::PushButton::surface(
+                        "toolbar-collapsed-label",
+                        "Show Toolbar",
+                        move |_, window, _| {
                             with_motion(&click_window, |m| m.hover_since = None);
                             host.reveal_toolbar(&reveal);
                             window.refresh();
-                        })
-                        .tooltip(crate::primitives::controls::tooltip(
-                            "Show Toolbar".into(),
-                            c.p,
-                        )),
+                        },
+                    )
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .w_full()
+                    .h(px(STRIP_HEIGHT))
+                    .cursor_pointer()
+                    .on_hover(move |hovered, window, _| {
+                        with_motion(&enter, |m| {
+                            if *hovered && m.collapsed {
+                                m.hover_since = Some(crate::sidebar::motion_clock::now());
+                            } else {
+                                m.hover_since = None;
+                            }
+                        });
+                        window.refresh();
+                    })
+                    .tooltip(crate::primitives::controls::tooltip(
+                        "Show Toolbar".into(),
+                        c.p,
+                    )),
                 )
                 .when(show_incognito, |this| {
                     use crate::primitives::a11y::Accessible;

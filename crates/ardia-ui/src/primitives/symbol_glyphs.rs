@@ -1,3 +1,5 @@
+use crate::primitives::theme_bridge::hsla;
+use ardia_theme::tokens::system::SYMBOL_MASK;
 use std::borrow::{Borrow, Cow};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -371,7 +373,7 @@ pub fn ink_gained_for(
             alpha: alpha.clone(),
             ..(*cover_mask).clone()
         };
-        tinted(&mask, packed_rgba(gpui::white())).map(|glyph| {
+        tinted(&mask, packed_rgba(hsla(SYMBOL_MASK))).map(|glyph| {
             Arc::new(InkGained {
                 image: glyph.image,
                 alpha,

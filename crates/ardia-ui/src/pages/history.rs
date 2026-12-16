@@ -8,11 +8,12 @@ use crate::sidebar::motion_clock;
 use ardia_state::history::History;
 use ardia_state::{Action, ProfileId, TabId, WindowId};
 use ardia_theme::layout::panel;
+use ardia_theme::tokens::icon_button;
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, Context, ElementId, Entity, FocusHandle, FontWeight,
-    Hsla, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    ParentElement, Pixels, Point, RenderOnce, ScrollHandle, SharedString, Styled, Task, Window,
-    anchored, deferred, div, prelude::*,
+    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement,
+    Pixels, Point, RenderOnce, ScrollHandle, SharedString, Styled, Task, Window, anchored,
+    deferred, div, prelude::*,
 };
 
 use super::history_model::{
@@ -26,12 +27,13 @@ use crate::host::{ClearBrowsingData, Confirmation, NativeMenuItem, UiHost};
 use crate::keybindings::Dismiss;
 use crate::look::Palette;
 
+use crate::primitives::a11y::{Accessible, Role};
 use crate::primitives::controls::{
     ButtonKind, Checkbox, IconButton, MenuRow, PopUp, PushButton, popover, separator,
 };
 use crate::primitives::favicon::{Favicon, favicon_of, render_favicon, resolve_favicon};
 use crate::primitives::icons::Icon;
-use crate::primitives::list::{Row, group};
+use crate::primitives::list::{ListRowState, Row, group};
 use crate::primitives::sheets::{dialog_actions, dialog_title, panel_surface};
 use crate::primitives::text_input::{InputEvent, InputStyle, TextInput};
 use crate::primitives::tokens::{SheetSize, radius, shadow, space, type_size};
@@ -42,14 +44,14 @@ type OptionToggle = Box<dyn Fn(bool, &mut App)>;
 
 pub const MENU_WIDTH: f32 = 240.0;
 pub const SCROLL_SETTLE: Duration = Duration::from_millis(150);
-pub const ROW_INSET_X: f32 = 16.0;
-pub const ROW_PAD_X: f32 = 12.0;
-pub const ROW_GAP: f32 = 12.0;
+pub const ROW_INSET_X: f32 = space::XL;
+pub const ROW_PAD_X: f32 = space::L;
+pub const ROW_GAP: f32 = space::L;
 pub const TIME_WIDTH: f32 = 64.0;
 pub const HOST_MAX_WIDTH: f32 = 220.0;
 pub const CHECKBOX_SLOT: f32 = 14.0;
-pub const MENU_SLOT: f32 = 26.0;
-pub const HEADER_INSET: f32 = 32.0;
+pub const MENU_SLOT: f32 = icon_button::L.box_size;
+pub const HEADER_INSET: f32 = ardia_theme::tokens::space::HUGE;
 pub const LIST_END_PAD: f32 = 40.0;
 pub const RANGE_MIN_WIDTH: f32 = 150.0;
 pub const MANY_PAGES: &str = "That's a lot of pages.";
@@ -106,14 +108,6 @@ fn take_clear_request(window: &WindowId) -> bool {
         let before = requests.len();
         requests.retain(|waiting| waiting != window);
         requests.len() != before
-    })
-}
-
-pub fn row_selected_fill(p: &Palette) -> Hsla {
-    p.form_accent.opacity(if p.dark {
-        0x59 as f32 / 255.0
-    } else {
-        0x33 as f32 / 255.0
     })
 }
 
@@ -574,7 +568,7 @@ impl RenderOnce for HistoryPage {
             div()
                 .flex()
                 .items_center()
-                .gap(px(8.))
+                .gap(px(space::M))
                 .child(
                     div()
                         .text_size(px(crate::primitives::tokens::type_size::small()))
@@ -652,7 +646,11 @@ impl RenderOnce for HistoryPage {
             .child(search.clone());
         let header = page_header(
             "History",
-            Some(header_search.into_any_element()),
+            Some(crate::primitives::controls::search_box(
+                &p,
+                None,
+                header_search,
+            )),
             Some(actions),
             &p,
         );
@@ -805,7 +803,7 @@ fn day_header(label: &str, p: &Palette) -> AnyElement {
                 .max_w_full()
                 .h(px(DAY_HEADER))
                 .px(px(HEADER_INSET))
-                .pb(px(8.))
+                .pb(px(space::M))
                 .flex()
                 .flex_col()
                 .justify_end()
@@ -846,13 +844,10 @@ fn history_row(ctx: &Ctx, layout: &HistoryLayout, at: usize, view: &RowView) -> 
             &ctx.profile,
         ),
     };
-    let radius = panel::RADIUS;
-    let fill = if selected {
-        row_selected_fill(&p)
-    } else if highlighted || hovered {
-        p.row_hover
-    } else {
-        p.group_box
+    let state = ListRowState {
+        selected,
+        hovered: highlighted || hovered,
+        pressed: false,
     };
     let toggle = ctx.clone();
     let toggle_url = row.url.clone();
@@ -895,16 +890,12 @@ fn history_row(ctx: &Ctx, layout: &HistoryLayout, at: usize, view: &RowView) -> 
                     });
                 })
                 .child(
-                    div()
+                    state
+                        .grouped(&p, row.first, row.last)
                         .id(("history-row", at))
                         .size_full()
-                        .flex()
-                        .items_center()
                         .px(px(ROW_PAD_X))
                         .gap(px(ROW_GAP))
-                        .bg(fill)
-                        .when(row.first, |this| this.rounded_t(px(radius)))
-                        .when(row.last, |this| this.rounded_b(px(radius)))
                         .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, _, cx| {
                             cx.stop_propagation();
                             open_row_menu(
@@ -944,50 +935,57 @@ fn history_row(ctx: &Ctx, layout: &HistoryLayout, at: usize, view: &RowView) -> 
                                 .child(time_label(row.last_visit)),
                         )
                         .child(
-                            div()
-                                .id(("history-link", at))
-                                .debug_selector(move || format!("history-link-{at}"))
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .items_center()
-                                .gap(px(10.))
-                                .cursor_pointer()
-                                .on_click(move |event: &ClickEvent, window, cx| {
-                                    let modifiers = event.modifiers();
-                                    if !open.ui.read(cx).selection.selected.is_empty() {
-                                        open.toggle(&open_url_of, modifiers.shift, window, cx);
-                                        return;
-                                    }
-                                    let mode = open_mode_for(
-                                        crate::keybindings::primary_held(&modifiers),
-                                        modifiers.shift,
-                                        modifiers.alt,
-                                        false,
-                                    );
-                                    open.open(&open_url_of, mode);
-                                })
-                                .child(render_favicon(&shown, 16., &p))
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .flex_shrink(1.)
-                                        .truncate()
-                                        .text_size(px(crate::primitives::tokens::type_size::body()))
-                                        .text_color(p.text)
-                                        .child(SharedString::from(title)),
-                                )
-                                .child(
-                                    div()
-                                        .flex_none()
-                                        .max_w(px(HOST_MAX_WIDTH))
-                                        .truncate()
-                                        .text_size(
-                                            px(crate::primitives::tokens::type_size::small()),
-                                        )
-                                        .text_color(p.text_tertiary)
-                                        .child(SharedString::from(label)),
-                                ),
+                            crate::primitives::list::ListRow::base(
+                                ("history-link", at),
+                                ardia_theme::tokens::radius::NONE,
+                            )
+                            .a11y_raw(
+                                if selecting {
+                                    Role::CheckBox
+                                } else {
+                                    Role::Link
+                                },
+                                SharedString::from(title.clone()),
+                            )
+                            .when(selecting, |link| link.a11y_toggled(selected))
+                            .debug_selector(move || format!("history-link-{at}"))
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(space::ML))
+                            .cursor_pointer()
+                            .on_click(move |event: &ClickEvent, window, cx| {
+                                let modifiers = event.modifiers();
+                                if !open.ui.read(cx).selection.selected.is_empty() {
+                                    open.toggle(&open_url_of, modifiers.shift, window, cx);
+                                    return;
+                                }
+                                let mode = open_mode_for(
+                                    crate::keybindings::primary_held(&modifiers),
+                                    modifiers.shift,
+                                    modifiers.alt,
+                                    false,
+                                );
+                                open.open(&open_url_of, mode);
+                            })
+                            .child(render_favicon(&shown, 16., &p))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .flex_shrink(1.)
+                                    .truncate()
+                                    .text_size(px(crate::primitives::tokens::type_size::body()))
+                                    .text_color(p.text)
+                                    .child(SharedString::from(title)),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .max_w(px(HOST_MAX_WIDTH))
+                                    .truncate()
+                                    .text_size(px(crate::primitives::tokens::type_size::small()))
+                                    .text_color(p.text_tertiary)
+                                    .child(SharedString::from(label)),
+                            ),
                         )
                         .child(
                             div()
@@ -999,8 +997,8 @@ fn history_row(ctx: &Ctx, layout: &HistoryLayout, at: usize, view: &RowView) -> 
                                 .when(show_controls, |this| {
                                     this.child(
                                         IconButton::new(("history-more", at), Icon::Ellipsis, &p)
-                                            .square(MENU_SLOT, 6.)
-                                            .glyph(13.)
+                                            .size(icon_button::L)
+                                            .glyph(crate::primitives::controls::ROW_GLYPH)
                                             .tooltip("More actions", &p)
                                             .on_click(move |event: &ClickEvent, window, cx| {
                                                 let at = event
@@ -1021,13 +1019,11 @@ fn history_row(ctx: &Ctx, layout: &HistoryLayout, at: usize, view: &RowView) -> 
                 )
                 .when(!row.last, |this| {
                     this.child(
-                        div()
+                        crate::primitives::list::divider(&p, true, ROW_INSET_X + ROW_PAD_X)
                             .absolute()
-                            .left(px(ROW_INSET_X + ROW_PAD_X))
-                            .right(px(ROW_INSET_X + ROW_PAD_X))
-                            .bottom_0()
-                            .h(px(1.))
-                            .bg(p.divider),
+                            .left_0()
+                            .right_0()
+                            .bottom_0(),
                     )
                 }),
         )
@@ -1432,10 +1428,10 @@ fn clear_dialog(
         ))
         .child(
             div()
-                .mt(px(16.))
+                .mt(px(space::XL))
                 .flex()
                 .items_center()
-                .gap(px(10.))
+                .gap(px(space::ML))
                 .child(
                     div()
                         .text_size(px(crate::primitives::tokens::type_size::body()))
@@ -1518,16 +1514,8 @@ fn clear_dialog(
                     ),
                 ),
         );
-    div()
-        .id("clear-data-scrim")
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
+    crate::primitives::sheets::Dialog::layer("clear-data-scrim")
         .bg(p.scrim)
-        .flex()
-        .items_center()
-        .justify_center()
         .on_mouse_down(MouseButton::Left, move |_, _, cx| close_clear(&leave, cx))
         .child(card)
         .into_any_element()

@@ -9,7 +9,8 @@ use ardia_theme::layout::sidebar;
 use gpui::{AnyElement, IntoElement, ParentElement, SharedString, Styled, div, prelude::*};
 
 use crate::primitives::controls::shadow;
-use crate::primitives::glass::{GlassState, grouped_control_glass};
+use crate::primitives::glass::GlassState;
+use crate::primitives::glass_states::GLASS_CONTROL_GROUP;
 use crate::scale::px;
 use crate::sidebar::pinned_grid::{
     glass_ring, glass_selection, selected_tile_look, sized_glass_hue, top_app_look,
@@ -166,16 +167,18 @@ pub fn split_frame(
         .w(px(width))
         .h(px(height))
         .when(glass && backed, |this| {
-            this.child(grouped_control_glass(
-                c.look,
-                radius,
-                if open && setting != SelectedTopApp::Outline {
-                    GlassState::Active
-                } else {
-                    GlassState::Rest
-                },
-                glass_group,
-            ))
+            this.group(GLASS_CONTROL_GROUP).child(
+                crate::primitives::glass_states::grouped_tile_glass(
+                    c.look,
+                    radius,
+                    if open && setting != SelectedTopApp::Outline {
+                        GlassState::Active
+                    } else {
+                        GlassState::Rest
+                    },
+                    glass_group,
+                ),
+            )
         })
         .when_some(rest, |this, fill| {
             this.child(backing().bg(fill).when(!quiet, |this| {

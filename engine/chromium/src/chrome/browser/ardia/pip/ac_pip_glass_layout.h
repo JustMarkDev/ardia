@@ -26,12 +26,29 @@ inline constexpr float kSmallestCentreScale = 0.6f;
 inline constexpr float kScrimAlpha = 0.4f;
 inline constexpr float kIncreasedContrastScrimAlpha = 0.55f;
 inline constexpr float kUnderGlassScrimAlpha = 0.25f;
-inline constexpr float kGlassTintAlpha = 0.4f;
 inline constexpr float kLabelPointSize = 11;
 inline constexpr float kDigitAdvance = 6.8f;
 inline constexpr float kColonAdvance = 3.3f;
 inline constexpr float kMinusAdvance = 6.8f;
 inline constexpr double kFadeSeconds = 0.2;
+
+enum class GlassStyle { kRegular = 0, kClear = 1 };
+
+struct GlassLook {
+  GlassStyle style = GlassStyle::kClear;
+  float scrim = kScrimAlpha;
+  float under_glass_scrim = kUnderGlassScrimAlpha;
+  bool hairline = false;
+};
+
+inline GlassLook LookFor(bool glass, bool increased_contrast) {
+  GlassLook look;
+  look.style = increased_contrast ? GlassStyle::kRegular : GlassStyle::kClear;
+  look.scrim = increased_contrast ? kIncreasedContrastScrimAlpha : kScrimAlpha;
+  look.under_glass_scrim = glass ? kUnderGlassScrimAlpha : look.scrim;
+  look.hairline = increased_contrast || !glass;
+  return look;
+}
 
 struct Box {
   float x = 0, y = 0, width = 0, height = 0;
@@ -98,6 +115,18 @@ inline float LabelWidth(double duration_seconds, bool remaining) {
     width += c == ':' ? kColonAdvance : kDigitAdvance;
   }
   return std::ceil(width);
+}
+
+inline float PlayedWidth(float track_width,
+                         float track_height,
+                         double fraction) {
+  const double clamped =
+      std::isfinite(fraction) ? std::clamp(fraction, 0.0, 1.0) : 0.0;
+  if (clamped <= 0 || track_width <= 0) {
+    return 0;
+  }
+  const float played = static_cast<float>(track_width * clamped);
+  return std::min(track_width, std::max(track_height, played));
 }
 
 inline Layout LayoutFor(float width,

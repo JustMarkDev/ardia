@@ -1,0 +1,8 @@
+id: no-raw-spacing
+valid:
+  - "fn f() -> Div { div().gap(px(space::M)) }"
+  - "fn f() -> Div { div().pl(px(3.0)) }"
+  - "fn f() -> Div { div().gap(px(ROW_GAP)) }"
+invalid:
+  - "fn f() -> Div { div().gap(px(8.0)) }"
+  - "fn f() -> Div { div().p(px(12.)) }"

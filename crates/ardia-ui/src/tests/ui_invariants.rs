@@ -16,7 +16,7 @@ use crate::host::UiHost;
 use crate::keybindings::{command_bindings, fixed_bindings};
 use crate::look::{Look, Palette};
 use crate::primitives::controls::{
-    Checkbox, IconButton, PillButton, PopUp, PushButton, StepperButton, TextButton, Toggle,
+    ButtonKind, Checkbox, IconButton, PillButton, PopUp, PushButton, StepperButton, Toggle,
 };
 use crate::primitives::icons::Icon;
 use crate::settings::SettingsDestination;
@@ -85,8 +85,9 @@ impl Render for DisabledButtonsHost {
                 ),
             )
             .child(
-                div().debug_selector(|| "disabled-text-btn".into()).child(
-                    TextButton::new("disabled-text-btn", "Action", &p)
+                div().debug_selector(|| "disabled-link-btn".into()).child(
+                    PushButton::new("disabled-link-btn", "Action", &p)
+                        .kind(ButtonKind::Link)
                         .disabled(true)
                         .on_click({
                             let cc = Arc::clone(&cc);
@@ -96,17 +97,18 @@ impl Render for DisabledButtonsHost {
                         }),
                 ),
             )
-            .child(
-                div().debug_selector(|| "disabled-pill-btn".into()).child(
-                    PillButton::new("disabled-pill-btn", "Pill", &p)
-                        .disabled(true)
-                        .on_click({
-                            let cc = Arc::clone(&cc);
-                            move |_, _, _| {
+            .children(
+                [("disabled-pill-btn", false), ("disabled-chip-btn", true)].map(|(id, chip)| {
+                    let cc = Arc::clone(&cc);
+                    div().debug_selector(move || id.into()).child(
+                        PillButton::new(id, "Pill", &p)
+                            .when(chip, PillButton::chip)
+                            .disabled(true)
+                            .on_click(move |_, _, _| {
                                 cc.fetch_add(1, Ordering::SeqCst);
-                            }
-                        }),
-                ),
+                            }),
+                    )
+                }),
             )
             .child(
                 div()
@@ -198,8 +200,9 @@ fn disabled_control_buttons_and_forms_block_left_right_and_middle_click_leaks(
 
     for selector in [
         "disabled-icon-btn",
-        "disabled-text-btn",
+        "disabled-link-btn",
         "disabled-pill-btn",
+        "disabled-chip-btn",
         "disabled-stepper-btn",
         "disabled-push-btn",
         "disabled-toggle-btn",
@@ -565,8 +568,8 @@ fn settings_sections_arrive_and_default_keybindings_build_cleanly(cx: &mut TestA
 
     for (section, expected_pane, expected_detail) in [
         ("filterlists", Pane::General, Some(Detail::FilterLists)),
-        ("crashdetails", Pane::Advanced, Some(Detail::CrashDetails)),
-        ("otherengines", Pane::Profiles, Some(Detail::OtherEngines)),
+        ("crashdetails", Pane::General, Some(Detail::CrashDetails)),
+        ("otherengines", Pane::General, Some(Detail::OtherEngines)),
     ] {
         let dest = SettingsDestination::from_section(section, None)
             .unwrap_or_else(|| panic!("{section} must resolve"));

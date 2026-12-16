@@ -155,8 +155,16 @@ test("launch-check.sh runs an Intel app under Rosetta, and without Rosetta check
   const events = join(fixture, "events.log");
   writeFileSync(events, "");
   writeFileSync(join(fixture, "scripts/lib/instance.mjs"), `
-import { appendFileSync } from "node:fs";
-export async function launch(app, opts) { appendFileSync(${JSON.stringify(events)}, "launch\\n"); return { pid: 1, port: 2, data: opts.data, log: "" }; }
+import { appendFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+export async function launch(app, opts) {
+  appendFileSync(${JSON.stringify(events)}, "launch:" + opts.startTimeout + "\\n");
+  if (process.env.FAKE_LAUNCH_FAIL === "1") {
+    writeFileSync(join(opts.data, "app.out.log"), "intel startup line one\\nintel startup fatal: dyld missing symbol\\n");
+    throw new Error("the app didn't listen on DevTools port 2 within " + opts.startTimeout / 1000 + " s");
+  }
+  return { pid: 1, port: 2, data: opts.data, log: "" };
+}
 export function attach() { return { async quit() { appendFileSync(${JSON.stringify(events)}, "quit\\n"); } }; }
 `);
   writeFileSync(join(fixture, "scripts/verify-packaged-features.mjs"), `
@@ -178,23 +186,37 @@ if (process.argv.includes("--timeout-seconds")) {
   stub("arch", `[ "$FAKE_ROSETTA" = 1 ]`);
   stub("lsregister", `printf "lsregister:%s\\n" "$*" >> ${JSON.stringify(events)}`);
   const app = join(fixture, "Ardia.app");
+  const scratch = join(fixture, "tmp");
+  mkdirSync(scratch, { recursive: true });
   const runCheck = (env) => {
     writeFileSync(events, "");
     const result = spawnSync("bash", [join(fixture, "scripts/release/launch-check.sh"), app], {
       encoding: "utf8",
-      env: { ...process.env, PATH: `${join(fixture, "bin")}:${process.env.PATH}`, ARDIA_LSREGISTER: join(fixture, "bin/lsregister"), ARDIA_INSTALLED_APP: join(fixture, "Installed/Ardia.app"), ARDIA_ARCH: "x86_64", LAUNCH_CHECK_HOST_ARCH: "arm64", ...env },
+      env: { ...process.env, PATH: `${join(fixture, "bin")}:${process.env.PATH}`, ARDIA_LSREGISTER: join(fixture, "bin/lsregister"), ARDIA_INSTALLED_APP: join(fixture, "Installed/Ardia.app"), ARDIA_ARCH: "x86_64", LAUNCH_CHECK_HOST_ARCH: "arm64", TMPDIR: scratch, ...env },
     });
     return { ...result, events: readFileSync(events, "utf8").trim().split("\n").filter(Boolean) };
   };
 
   const native = runCheck({ LAUNCH_CHECK_HOST_ARCH: "x86_64" });
   assert.equal(native.status, 0, native.stderr);
-  assert.deepEqual(native.events.slice(0, 3), ["launch", "timeout:90", "quit"]);
+  assert.deepEqual(native.events.slice(0, 3), ["launch:60000", "timeout:90", "quit"]);
 
   const rosetta = runCheck({ FAKE_SLICES: "x86_64", FAKE_ROSETTA: "1" });
   assert.equal(rosetta.status, 0, rosetta.stderr);
   assert.match(rosetta.stdout, /the x86_64 app runs under Rosetta 2 on this arm64 Mac/);
-  assert.deepEqual(rosetta.events.slice(0, 3), ["launch", "timeout:180", "quit"]);
+  assert.deepEqual(rosetta.events.slice(0, 3), ["launch:180000", "timeout:180", "quit"]);
+
+  const rosettaFail = runCheck({ FAKE_SLICES: "x86_64", FAKE_ROSETTA: "1", FAKE_LAUNCH_FAIL: "1" });
+  assert.notEqual(rosettaFail.status, 0);
+  assert.deepEqual(rosettaFail.events.slice(0, 1), ["launch:180000"]);
+  assert.match(rosettaFail.stderr, /intel startup line one\nintel startup fatal: dyld missing symbol\n[\s\S]*the app didn't start within 180 s/);
+  assert.deepEqual(readdirSync(scratch), []);
+
+  const nativeFail = runCheck({ LAUNCH_CHECK_HOST_ARCH: "x86_64", FAKE_LAUNCH_FAIL: "1" });
+  assert.notEqual(nativeFail.status, 0);
+  assert.deepEqual(nativeFail.events.slice(0, 1), ["launch:60000"]);
+  assert.match(nativeFail.stderr, /intel startup fatal: dyld missing symbol[\s\S]*the app didn't start within 60 s/);
+  assert.deepEqual(readdirSync(scratch), []);
 
   const none = runCheck({ FAKE_SLICES: "x86_64", FAKE_ROSETTA: "0" });
   assert.equal(none.status, 0, none.stderr);

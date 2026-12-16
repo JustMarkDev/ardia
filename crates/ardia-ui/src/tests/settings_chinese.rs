@@ -118,7 +118,8 @@ fn the_shortcuts_command_list_reads_in_simplified_chinese() {
             "新建标签页",
             "新建窗口",
             "重新打开关闭的标签页",
-            "无",
+            "打开命令栏",
+            "—",
             "切换到最近使用的标签页，并显示页面预览。",
         ],
         &[
@@ -154,7 +155,7 @@ fn the_automation_pane_reads_in_simplified_chinese() {
             "暂无实时文件夹",
             "已连接的账户",
             "链接路由",
-            "规则",
+            "暂无规则",
             "测试链接",
             "粘贴链接，例如 github.com/ardia",
         ],

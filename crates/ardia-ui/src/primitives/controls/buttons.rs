@@ -4,32 +4,30 @@ use std::time::Duration;
 
 use crate::scale::px;
 use ardia_theme::tokens::{
-    CLOSE_ON_ART, DISABLED_OPACITY, FontWeight as Weight, IconButtonSize, TypeSize, capsule,
+    DISABLED_OPACITY, FontWeight as Weight, IconButtonSize, TypeSize, bar_button, capsule,
     hairline, pill_height, radius, space,
 };
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, FontFeatures, FontWeight, Hsla, IntoElement,
-    MouseButton, ParentElement, RenderOnce, SharedString, Stateful, Styled, TextRun,
-    TimedTransformation, Transformation, Window, canvas, div, point, prelude::*, relative, svg,
+    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Hsla, IntoElement, MouseButton,
+    ParentElement, RenderOnce, SharedString, Stateful, Styled, TimedTransformation, Transformation,
+    Window, canvas, div, point, prelude::*, svg,
 };
 
 use crate::icon_picker::symbols::SymbolWeight;
-use crate::look::Palette;
+use crate::look::{Look, Palette};
 use crate::primitives::a11y::{Accessible, Role};
-use crate::primitives::hover_fill::{
-    Interaction, press_motion, press_state, resolve_interaction, track_press,
-};
+use crate::primitives::glass_states::GLASS_CONTROL_GROUP;
+use crate::primitives::hover_fill::{Interaction, press_state, resolve_interaction, track_press};
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::tokens::press_scale::{
     CONTROL as CONTROL_PRESS_SCALE, ICON as ICON_PRESS_SCALE,
 };
-use ardia_state::settings::PressMotion;
 
 use super::*;
 
 pub const BORDER_WIDTH: f32 = hairline::PANEL * 2.0;
 pub const ROW_GLYPH: f32 = 13.0;
-pub const PUSH_HEIGHT: f32 = 22.0;
+pub const PUSH_HEIGHT: f32 = 28.0;
 pub const PUSH_GLYPH: f32 = 11.0;
 pub const PUSH_GLYPH_BOX: f32 = 13.0;
 pub const STEPPER_WIDTH: f32 = 24.0;
@@ -37,16 +35,9 @@ pub const STEPPER_HEIGHT: f32 = 20.0;
 pub const STEPPER_GLYPH: f32 = 10.0;
 pub const STEPPER_GLYPH_BOX: f32 = 12.0;
 pub const CHIP_DIM: f32 = 0.85;
-pub const CHIP_GLYPH: f32 = 10.5;
-pub const CHIP_GLYPH_BOX: f32 = 14.0;
 pub const PANEL_CLOSE_BOX: f32 = 22.0;
-pub const PANEL_CLOSE_GLYPH: f32 = 9.0;
+pub const PANEL_CLOSE_GLYPH: f32 = PUSH_GLYPH;
 pub const PANEL_CLOSE_GLYPH_BOX: f32 = 14.0;
-pub const ART_CLOSE_BOX: f32 = 22.0;
-pub const ART_CLOSE_GLYPH: f32 = 11.0;
-pub const HUD_CLOSE_BOX: f32 = 23.0;
-pub const HUD_CLOSE_GLYPH: f32 = 10.0;
-
 fn weight(token: Weight) -> FontWeight {
     FontWeight(f32::from(token.value()))
 }
@@ -150,6 +141,27 @@ fn clicks(
         })
 }
 
+#[derive(Clone, Copy, Default)]
+struct ButtonActivity {
+    disabled: bool,
+    loading: bool,
+}
+
+impl ButtonActivity {
+    fn enabled(self) -> bool {
+        !self.disabled && !self.loading
+    }
+
+    fn accessibility(self, button: Stateful<Div>) -> Stateful<Div> {
+        button
+            .aria_disabled(!self.enabled())
+            .when(self.loading, |this| {
+                this.aria_busy(true)
+                    .aria_description(crate::i18n::t("Loading"))
+            })
+    }
+}
+
 #[derive(IntoElement)]
 pub struct IconButton {
     id: ElementId,
@@ -162,7 +174,7 @@ pub struct IconButton {
     hover: Hsla,
     pressed: Hsla,
     toggled: Option<Hsla>,
-    disabled: bool,
+    activity: ButtonActivity,
     disabled_color: Option<Hsla>,
     icon_disabled: Hsla,
     tip: Option<(SharedString, Palette)>,
@@ -174,9 +186,119 @@ pub struct IconButton {
     weight: SymbolWeight,
     centres_ink: bool,
     selector: Option<&'static str>,
+    bar: Option<Box<Look>>,
+}
+
+pub(crate) struct MediaButton {
+    pub id: String,
+    pub name: &'static str,
+    pub tip: &'static str,
+    pub side: f32,
+    pub glyph: f32,
+    pub enabled: bool,
+    pub glyph_selector: Option<String>,
+}
+
+impl MediaButton {
+    pub fn render(
+        self,
+        host: &dyn crate::host::UiHost,
+        p: &Palette,
+        run: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Stateful<Div> {
+        let Self {
+            id,
+            name,
+            tip,
+            side,
+            glyph,
+            enabled,
+            glyph_selector,
+        } = self;
+        let (hover, pressed) = (p.toolbar_hover, p.toolbar_pressed);
+        let optical_x = if name == "play.fill" { 1.0 } else { 0.0 };
+        let button = div()
+            .id(SharedString::from(id.clone()))
+            .debug_selector(move || id)
+            .flex_none()
+            .size(px(side))
+            .rounded(px(radius::badge()))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                div()
+                    .relative()
+                    .left(px(optical_x))
+                    .when_some(glyph_selector, |this, key| this.debug_selector(move || key))
+                    .child(crate::icon_picker::symbols::symbol(
+                        host,
+                        name,
+                        glyph,
+                        side,
+                        SymbolWeight::Regular,
+                        p.icon,
+                    )),
+            );
+        if !enabled {
+            return button.a11y_button(tip).aria_disabled(true);
+        }
+        clicks(
+            button,
+            Some(Rc::new(move |_, window, cx| run(window, cx))),
+            Some(tip.into()),
+        )
+        .hover(move |s| s.bg(hover))
+        .active(move |s| {
+            crate::primitives::hover_fill::pressed_scale(s.bg(pressed), ICON_PRESS_SCALE)
+        })
+        .tooltip(tooltip(tip.into(), p))
+    }
 }
 
 impl IconButton {
+    pub fn toolbar_surface(
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        side: f32,
+        corner: f32,
+        open: bool,
+        p: &Palette,
+    ) -> Stateful<Div> {
+        Self::toolbar_surface_on(
+            div(),
+            id,
+            label,
+            side,
+            corner,
+            open,
+            (p.toolbar_hover, p.toolbar_pressed),
+        )
+    }
+
+    pub(crate) fn toolbar_surface_on(
+        base: Div,
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        side: f32,
+        corner: f32,
+        open: bool,
+        (hover, pressed): (Hsla, Hsla),
+    ) -> Stateful<Div> {
+        base.id(id)
+            .a11y_button(label)
+            .flex_none()
+            .relative()
+            .size(px(side))
+            .rounded(px(corner))
+            .flex()
+            .items_center()
+            .justify_center()
+            .when(open, |this| this.bg(pressed))
+            .hover(move |style| style.bg(hover))
+            .active(move |style| style.bg(pressed))
+    }
+
     pub fn new(id: impl Into<ElementId>, icon: Icon, p: &Palette) -> Self {
         IconButton {
             id: id.into(),
@@ -189,7 +311,7 @@ impl IconButton {
             hover: p.toolbar_hover,
             pressed: p.toolbar_pressed,
             toggled: None,
-            disabled: false,
+            activity: ButtonActivity::default(),
             disabled_color: None,
             icon_disabled: p.icon_disabled,
             tip: None,
@@ -201,7 +323,18 @@ impl IconButton {
             weight: SymbolWeight::Regular,
             centres_ink: false,
             selector: None,
+            bar: None,
         }
+    }
+
+    pub fn bar(mut self, look: &Look) -> Self {
+        self.square = pill_height::BAR;
+        self.radius = capsule(pill_height::BAR);
+        self.glyph = bar_button::ICON_GLYPH;
+        self.color = look.p.chip_text;
+        self.custom_color = true;
+        self.bar = Some(Box::new(look.clone()));
+        self
     }
 
     pub fn selector(mut self, name: &'static str) -> Self {
@@ -229,7 +362,7 @@ impl IconButton {
         self.radius = if size == ardia_theme::tokens::icon_button::TOOLBAR {
             radius::toolbar()
         } else {
-            radius::control()
+            radius::badge()
         };
         self
     }
@@ -282,8 +415,13 @@ impl IconButton {
         self
     }
 
+    pub fn loading(mut self, loading: bool) -> Self {
+        self.activity.loading = loading;
+        self
+    }
+
     pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
+        self.activity.disabled = disabled;
         self
     }
 
@@ -314,7 +452,11 @@ impl IconButton {
     }
 
     pub fn ink(&self) -> Hsla {
-        match (self.disabled, self.disabled_color, self.custom_color) {
+        match (
+            self.activity.disabled,
+            self.disabled_color,
+            self.custom_color,
+        ) {
             (false, _, _) => self.color,
             (true, Some(dimmed), _) => dimmed,
             (true, None, false) => self.icon_disabled,
@@ -325,16 +467,16 @@ impl IconButton {
 
 impl IconButton {
     fn stock(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let enabled = !self.disabled;
+        let enabled = self.activity.enabled();
         let ink = self.ink();
-        let toggled = self.toggled.filter(|_| enabled);
+        let toggled = self.toggled.filter(|_| !self.activity.disabled);
         let (element, shown) = interactive(
             self.id,
             None,
             window,
             cx,
-            |hovered, pressed| enabled && (hovered || pressed || toggled.is_some()),
-            toggled.is_some(),
+            |hovered, pressed| (enabled && (hovered || pressed)) || toggled.is_some(),
+            self.bar.is_some() || toggled.is_some(),
         );
         let fill = match toggled {
             Some(fill) if !shown.pressed => fill,
@@ -342,23 +484,34 @@ impl IconButton {
             _ => self.hover,
         };
         let context_menu = self.on_context_menu.filter(|_| enabled);
-        let label = self
-            .label
-            .or_else(|| self.tip.as_ref().map(|(text, _)| text.clone()));
+        let tip = self.tip.as_ref().map(|(text, _)| text.clone());
+        let description = tip
+            .as_ref()
+            .filter(|text| self.label.as_ref().is_some_and(|label| label != *text))
+            .cloned();
+        let label = self.label.or(tip);
         let handler = self.on_click.filter(|_| enabled);
         let selector = self.selector;
         block_disabled_mouse(clicks(element, handler, label), enabled)
+            .when_some(description, |this, text| this.aria_description(text))
             .when_some(selector, |this, name| {
                 this.debug_selector(move || name.into())
             })
-            .aria_disabled(!enabled)
+            .map(|button| self.activity.accessibility(button))
             .relative()
             .flex_none()
             .size(px(self.square))
+            .rounded(px(self.radius))
             .flex()
             .items_center()
             .justify_center()
-            .children(hover_fill(shown, fill, self.radius))
+            .map(|this| match &self.bar {
+                Some(bar) => bar_surface(this, bar, self.radius, shown, enabled),
+                None => this.children(hover_fill(shown, fill, self.radius)),
+            })
+            .when(self.bar.as_ref().is_some_and(|bar| bar.glass), |this| {
+                this.group(GLASS_CONTROL_GROUP)
+            })
             .when_some(context_menu, |this, handler| {
                 this.on_mouse_down(MouseButton::Right, move |event, window, cx| {
                     cx.stop_propagation();
@@ -375,27 +528,31 @@ impl IconButton {
                 })
             })
             .when_some(self.tip, |this, (text, p)| this.tooltip(tooltip(text, &p)))
-            .child(match self.symbol {
-                Some((host, name)) => crate::icon_picker::symbols::symbol(
-                    host.as_ref(),
-                    &name,
-                    self.glyph,
-                    self.square,
-                    self.weight,
-                    ink,
-                ),
-                None => {
-                    let glyph = match self.symbol_name {
-                        Some(name) => {
-                            crate::primitives::icons::symbol_icon(name, self.icon, self.glyph, ink)
+            .child(if self.activity.loading {
+                spinner(self.glyph.min(self.square), ink).into_any_element()
+            } else {
+                match self.symbol {
+                    Some((host, name)) => crate::icon_picker::symbols::symbol(
+                        host.as_ref(),
+                        &name,
+                        self.glyph,
+                        self.square,
+                        self.weight,
+                        ink,
+                    ),
+                    None => {
+                        let glyph = match self.symbol_name {
+                            Some(name) => crate::primitives::icons::symbol_icon(
+                                name, self.icon, self.glyph, ink,
+                            ),
+                            None => icon(self.icon, self.glyph, ink),
                         }
-                        None => icon(self.icon, self.glyph, ink),
-                    }
-                    .weight(self.weight);
-                    if self.centres_ink {
-                        glyph.centres_ink().into_any_element()
-                    } else {
-                        glyph.into_any_element()
+                        .weight(self.weight);
+                        if self.centres_ink {
+                            glyph.centres_ink().into_any_element()
+                        } else {
+                            glyph.into_any_element()
+                        }
                     }
                 }
             })
@@ -403,218 +560,10 @@ impl IconButton {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TextLook {
-    Toolbar,
-    Panel,
-    Link,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TextPlate {
-    Toolbar,
-    Hover,
-    None,
-}
-
-#[derive(IntoElement)]
-pub struct TextButton {
-    id: ElementId,
-    title: SharedString,
-    plate: TextPlate,
-    height: Option<f32>,
-    pad: f32,
-    pad_y: Option<f32>,
-    size: TypeSize,
-    weight: Weight,
-    tone: Hsla,
-    hover_tone: Option<Hsla>,
-    underline_on_hover: bool,
-    disabled: bool,
-    p: Palette,
-    on_click: Option<ClickHandler>,
-}
-
-impl TextButton {
-    pub fn new(id: impl Into<ElementId>, title: impl Into<SharedString>, p: &Palette) -> Self {
-        TextButton {
-            id: id.into(),
-            title: crate::i18n::shared(title.into()),
-            plate: TextPlate::Toolbar,
-            height: None,
-            pad: space::M,
-            pad_y: None,
-            size: TypeSize::Small,
-            weight: Weight::Medium,
-            tone: p.text,
-            hover_tone: None,
-            underline_on_hover: false,
-            disabled: false,
-            p: *p,
-            on_click: None,
-        }
-    }
-
-    pub fn look(mut self, look: TextLook) -> Self {
-        let p = self.p;
-        match look {
-            TextLook::Toolbar => {
-                self.plate = TextPlate::Toolbar;
-                self.height = Some(26.0);
-                self.weight = Weight::Medium;
-                self.tone = p.text;
-            }
-            TextLook::Panel => {
-                self.plate = TextPlate::Hover;
-                self.height = Some(22.0);
-                self.weight = Weight::Regular;
-                self.tone = p.text_secondary;
-            }
-            TextLook::Link => {
-                self.plate = TextPlate::None;
-                self.height = None;
-                self.weight = Weight::Medium;
-                self.tone = p.accent;
-            }
-        }
-        self.underline_on_hover = look == TextLook::Link;
-        self.pad = space::M;
-        self.size = TypeSize::Small;
-        self
-    }
-
-    pub fn plate(mut self, plate: TextPlate) -> Self {
-        self.plate = plate;
-        self
-    }
-
-    pub fn height(mut self, height: f32) -> Self {
-        self.height = Some(height);
-        self
-    }
-
-    pub fn pad(mut self, pad: f32) -> Self {
-        self.pad = pad;
-        self
-    }
-
-    pub fn pad_y(mut self, pad_y: f32) -> Self {
-        self.pad_y = Some(pad_y);
-        self
-    }
-
-    pub fn text_size(mut self, size: TypeSize) -> Self {
-        self.size = size;
-        self
-    }
-
-    pub fn weight(mut self, weight: Weight) -> Self {
-        self.weight = weight;
-        self
-    }
-
-    pub fn tone(mut self, tone: Hsla) -> Self {
-        self.tone = tone;
-        self
-    }
-
-    pub fn hover_tone(mut self, tone: Hsla) -> Self {
-        self.hover_tone = Some(tone);
-        self
-    }
-
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
-        self
-    }
-
-    pub fn on_click(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_click = Some(Rc::new(handler));
-        self
-    }
-}
-
-impl TextButton {
-    fn stock(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let enabled = !self.disabled;
-        let plate = self.plate;
-        let bounce = press_motion(cx) == PressMotion::Bounce;
-        let (element, shown) = interactive(
-            self.id,
-            bounce.then_some(CONTROL_PRESS_SCALE),
-            window,
-            cx,
-            |hovered, pressed| {
-                enabled
-                    && plate != TextPlate::None
-                    && (hovered || (plate == TextPlate::Toolbar && pressed))
-            },
-            false,
-        );
-        let hovered_tone = self.hover_tone.filter(|_| shown.hovered);
-        let ink = match (plate, enabled) {
-            (TextPlate::None, _) | (_, true) => hovered_tone.unwrap_or(self.tone),
-            (_, false) => self.p.icon_disabled,
-        };
-        let fill = if plate == TextPlate::Toolbar && shown.pressed {
-            self.p.toolbar_pressed
-        } else {
-            self.p.toolbar_hover
-        };
-        let underline = self.underline_on_hover && shown.hovered;
-        let body = div()
-            .relative()
-            .flex()
-            .items_center()
-            .when(plate != TextPlate::None, |this| this.px(px(self.pad)))
-            .when_some(
-                self.height.filter(|_| plate != TextPlate::None),
-                |this, h| this.h(px(h)),
-            )
-            .when_some(
-                self.pad_y.filter(|_| plate == TextPlate::None),
-                |this, y| this.py(px(y)),
-            )
-            .children(hover_fill(shown, fill, radius::control()))
-            .text_size(px(self.size.points()))
-            .font_weight(weight(self.weight))
-            .text_color(ink)
-            .whitespace_nowrap()
-            .when(underline, |this| this.underline())
-            .child(div().relative().child(self.title.clone()));
-        block_disabled_mouse(
-            clicks(element, self.on_click.filter(|_| enabled), Some(self.title)),
-            enabled,
-        )
-        .aria_disabled(!enabled)
-        .flex_none()
-        .child(press_scaled(body, shown.scale))
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PillTone {
     Prompt,
     Chip,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PillSize {
-    M,
-    L,
-    Xl,
-}
-
-impl PillSize {
-    pub const fn height(self) -> f32 {
-        match self {
-            PillSize::M => pill_height::M,
-            PillSize::L => pill_height::L,
-            PillSize::Xl => pill_height::XL,
-        }
-    }
+    Bar,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -644,7 +593,8 @@ pub fn pill_look(
             p.text,
             false,
         ),
-        (PillTone::Prompt, true) => (
+        (PillTone::Bar, false) => (gpui::transparent_black(), p.chip_text, false),
+        (PillTone::Prompt | PillTone::Bar, true) => (
             if pressed {
                 p.go_pressed
             } else if hovered {
@@ -676,12 +626,15 @@ pub struct PillButton {
     title: SharedString,
     tone: PillTone,
     primary: bool,
-    size: Option<PillSize>,
-    height: Option<f32>,
-    glyph: Option<Icon>,
-    disabled: bool,
+    activity: ButtonActivity,
     keyboard: bool,
     p: Palette,
+    bar: Option<Box<Look>>,
+    leading: Option<Icon>,
+    trailing: Option<Icon>,
+    icon_only: bool,
+    min_width: f32,
+    selector: Option<&'static str>,
     on_click: Option<ClickHandler>,
 }
 
@@ -692,14 +645,50 @@ impl PillButton {
             title: crate::i18n::shared(title.into()),
             tone: PillTone::Prompt,
             primary: false,
-            size: None,
-            height: None,
-            glyph: None,
-            disabled: false,
+            activity: ButtonActivity::default(),
             keyboard: false,
             p: *p,
+            bar: None,
+            leading: None,
+            trailing: None,
+            icon_only: false,
+            min_width: 0.,
+            selector: None,
             on_click: None,
         }
+    }
+
+    pub fn bar(id: impl Into<ElementId>, title: impl Into<SharedString>, look: &Look) -> Self {
+        PillButton {
+            tone: PillTone::Bar,
+            bar: Some(Box::new(look.clone())),
+            ..PillButton::new(id, title, &look.p)
+        }
+    }
+
+    pub fn leading(mut self, glyph: Icon) -> Self {
+        self.leading = Some(glyph);
+        self
+    }
+
+    pub fn trailing(mut self, glyph: Icon) -> Self {
+        self.trailing = Some(glyph);
+        self
+    }
+
+    pub fn icon_only(mut self, icon_only: bool) -> Self {
+        self.icon_only = icon_only;
+        self
+    }
+
+    pub fn min_width(mut self, width: f32) -> Self {
+        self.min_width = width;
+        self
+    }
+
+    pub fn selector(mut self, name: &'static str) -> Self {
+        self.selector = Some(name);
+        self
     }
 
     pub fn keyboard(mut self) -> Self {
@@ -709,6 +698,7 @@ impl PillButton {
 
     pub fn chip(mut self) -> Self {
         self.tone = PillTone::Chip;
+        self.bar = None;
         self
     }
 
@@ -717,23 +707,13 @@ impl PillButton {
         self
     }
 
-    pub fn size(mut self, size: PillSize) -> Self {
-        self.size = Some(size);
-        self
-    }
-
-    pub fn height(mut self, height: f32) -> Self {
-        self.height = Some(height);
-        self
-    }
-
-    pub fn icon(mut self, glyph: Icon) -> Self {
-        self.glyph = Some(glyph);
+    pub fn loading(mut self, loading: bool) -> Self {
+        self.activity.loading = loading;
         self
     }
 
     pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
+        self.activity.disabled = disabled;
         self
     }
 
@@ -747,24 +727,17 @@ impl PillButton {
 
     pub fn metrics(&self) -> (f32, f32) {
         match self.tone {
-            PillTone::Chip => {
-                let height = self
-                    .height
-                    .unwrap_or(self.size.unwrap_or(PillSize::M).height());
-                (height, capsule(height))
-            }
-            PillTone::Prompt => match self.size {
-                Some(size) => (size.height(), capsule(size.height())),
-                None => (pill_height::PROMPT, radius::tile()),
-            },
+            PillTone::Bar => (pill_height::BAR, capsule(pill_height::BAR)),
+            PillTone::Chip => (pill_height::CHIP, capsule(pill_height::CHIP)),
+            PillTone::Prompt => (pill_height::PROMPT, radius::control()),
         }
     }
 }
 
 impl PillButton {
     fn stock(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let chip = self.tone == PillTone::Chip;
-        let enabled = chip || !self.disabled;
+        let tone = self.tone;
+        let enabled = self.activity.enabled();
         let (height, corner) = self.metrics();
         let focus = self
             .keyboard
@@ -772,15 +745,30 @@ impl PillButton {
         let ring = focus.as_ref().is_some_and(|focus| focus.is_focused(window));
         let (element, shown) = interactive(
             self.id,
-            Some(CONTROL_PRESS_SCALE),
+            (enabled && tone != PillTone::Bar).then_some(CONTROL_PRESS_SCALE),
             window,
             cx,
             |hovered, pressed| enabled && (hovered || pressed),
-            false,
+            tone == PillTone::Bar,
         );
         let (pressed, hovered) = (enabled && shown.pressed, enabled && shown.hovered);
-        let look = pill_look(&self.p, self.tone, self.primary, pressed, hovered);
-        let rest = pill_look(&self.p, self.tone, self.primary, false, false);
+        let quiet = self
+            .bar
+            .as_ref()
+            .filter(|_| self.activity.disabled)
+            .map(|bar| crate::primitives::theme_bridge::hsla(bar.theme.quiet_bar_glyph()));
+        let primary = self.primary && quiet.is_none();
+        let look = pill_look(&self.p, tone, primary, pressed, hovered);
+        let rest = pill_look(&self.p, tone, primary, false, false);
+        let ink = quiet.unwrap_or(look.text);
+        let secondary = self.bar.as_ref().filter(|_| !primary);
+        let selector = self.selector;
+        let part = move |slot: &str| selector.map(|name| format!("{name}-{slot}"));
+        let hint = if primary {
+            ink.opacity(bar_button::HINT_ALPHA)
+        } else {
+            ink
+        };
         let body = div()
             .relative()
             .h(px(height))
@@ -788,37 +776,72 @@ impl PillButton {
             .flex_row()
             .items_center()
             .justify_center()
-            .children(hover_swap(shown, rest.fill, look.fill, corner))
-            .text_color(look.text)
-            .whitespace_nowrap()
-            .map(|this| {
-                if chip {
-                    this.px(px(space::M))
-                        .gap(px(space::XS))
-                        .when(look.dim, |this| this.opacity(CHIP_DIM))
-                        .text_size(px(TypeSize::Small.points()))
-                        .font_weight(weight(Weight::Medium))
-                        .when_some(self.glyph, |this, glyph| {
-                            this.child(div().relative().child(scaled_glyph(
-                                glyph,
-                                CHIP_GLYPH,
-                                CHIP_GLYPH_BOX,
-                                look.text,
-                                1.0,
-                                SymbolWeight::Semibold,
-                            )))
-                        })
-                } else {
-                    this.px(px(space::L))
-                        .text_size(px(TypeSize::Body.points()))
-                        .font_weight(weight(Weight::Medium))
-                }
+            .map(|this| match secondary {
+                Some(bar) => bar_surface(this, bar, corner, shown, enabled),
+                None => this.children(hover_swap(shown, rest.fill, look.fill, corner)),
             })
-            .child(div().relative().child(self.title.clone()));
+            .text_color(ink)
+            .whitespace_nowrap()
+            .map(|this| match tone {
+                PillTone::Chip => this
+                    .px(px(space::M))
+                    .when(look.dim, |this| this.opacity(CHIP_DIM))
+                    .text_size(px(TypeSize::Small.points()))
+                    .font_weight(weight(Weight::Medium)),
+                PillTone::Prompt => this
+                    .px(px(space::L))
+                    .text_size(px(TypeSize::Body.points()))
+                    .font_weight(weight(Weight::Medium)),
+                PillTone::Bar => this
+                    .min_w(px(self.min_width.max(height)))
+                    .gap(px(space::S))
+                    .text_size(px(TypeSize::Body.points()))
+                    .font_weight(weight(if self.primary {
+                        Weight::Semibold
+                    } else {
+                        Weight::Regular
+                    }))
+                    .map(|this| {
+                        if self.icon_only {
+                            this.w(px(height))
+                        } else {
+                            this.pl(px(bar_edge(self.leading.is_some())))
+                                .pr(px(bar_edge(self.trailing.is_some())))
+                        }
+                    }),
+            })
+            .children(self.leading.map(|glyph| {
+                bar_glyph(glyph, ink, part("leading"))
+                    .when(self.activity.loading, |icon| icon.opacity(0.))
+            }))
+            .children((!self.icon_only).then(|| {
+                div()
+                    .when_some(part("label"), |this, name| {
+                        this.debug_selector(move || name)
+                    })
+                    .relative()
+                    .when(self.activity.loading, |label| label.opacity(0.))
+                    .child(self.title.clone())
+            }))
+            .children(self.trailing.map(|glyph| {
+                bar_glyph(glyph, hint, part("trailing"))
+                    .when(self.activity.loading, |icon| icon.opacity(0.))
+            }))
+            .when(self.activity.loading, |body| {
+                body.child(button_spinner(ink))
+            });
+        let tip = self.icon_only.then(|| self.title.clone());
         block_disabled_mouse(
             clicks(element, self.on_click.filter(|_| enabled), Some(self.title)),
             enabled,
         )
+        .when_some(selector, |this, name| {
+            this.debug_selector(move || name.into())
+        })
+        .when(secondary.is_some_and(|bar| bar.glass), |this| {
+            this.group(GLASS_CONTROL_GROUP)
+        })
+        .when_some(tip, |this, text| this.tooltip(tooltip(text, &self.p)))
         .when_some(focus, |this, focus| {
             this.track_focus(&focus)
                 .on_key_down(|event: &gpui::KeyDownEvent, _, cx| {
@@ -827,10 +850,12 @@ impl PillButton {
                     }
                 })
         })
-        .aria_disabled(!enabled)
+        .map(|button| self.activity.accessibility(button))
         .flex_none()
         .relative()
-        .when(!enabled, |this| this.opacity(DISABLED_OPACITY))
+        .when(self.activity.disabled && tone != PillTone::Bar, |this| {
+            this.opacity(DISABLED_OPACITY)
+        })
         .child(press_scaled(body, shown.scale))
         .when(ring, |this| {
             this.child(focus_ring(self.p.form_accent, corner, false))
@@ -924,7 +949,7 @@ impl StepperButton {
         .items_center()
         .justify_center()
         .when(!enabled, |this| this.opacity(DISABLED_OPACITY))
-        .children(hover_swap(shown, p.control, fill, radius::control()))
+        .children(hover_swap(shown, p.control, fill, radius::badge()))
         .child(div().relative().child(scaled_glyph(
             self.glyph,
             STEPPER_GLYPH,
@@ -936,42 +961,24 @@ impl StepperButton {
         .child(border_layer(
             p.control_border,
             BORDER_WIDTH,
-            radius::control(),
+            radius::badge(),
         ))
         .tooltip(tooltip(tip, &p))
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum CloseLook {
-    Hud,
-    Panel,
-    Art { side: f32, corner: f32 },
-}
-
-impl CloseLook {
-    pub fn art() -> Self {
-        CloseLook::Art {
-            side: ART_CLOSE_BOX,
-            corner: capsule(ART_CLOSE_BOX),
-        }
     }
 }
 
 #[derive(IntoElement)]
 pub struct CloseButton {
     id: ElementId,
-    look: CloseLook,
     tip: SharedString,
     p: Palette,
     on_click: Option<ClickHandler>,
 }
 
 impl CloseButton {
-    pub fn new(id: impl Into<ElementId>, look: CloseLook, p: &Palette) -> Self {
+    pub fn new(id: impl Into<ElementId>, p: &Palette) -> Self {
         CloseButton {
             id: id.into(),
-            look,
             tip: "Dismiss".into(),
             p: *p,
             on_click: None,
@@ -995,108 +1002,31 @@ impl CloseButton {
 impl CloseButton {
     fn stock(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = self.p;
-        let look = self.look;
         let (element, shown) = interactive(
             self.id,
             Some(ICON_PRESS_SCALE),
             window,
             cx,
-            move |hovered, pressed| match look {
-                CloseLook::Panel => hovered,
-                CloseLook::Art { .. } => hovered || pressed,
-                CloseLook::Hud => false,
-            },
-            matches!(look, CloseLook::Hud),
+            |hovered, _| hovered,
+            false,
         );
-        let element = clicks(element, self.on_click, Some(self.tip.clone()))
+        clicks(element, self.on_click, Some(self.tip.clone()))
             .relative()
             .flex_none()
             .flex()
             .items_center()
             .justify_center()
-            .tooltip(tooltip(self.tip, &p));
-        match look {
-            CloseLook::Panel => element
-                .size(px(PANEL_CLOSE_BOX))
-                .children(hover_fill(shown, p.toolbar_hover, radius::control()))
-                .child(div().relative().child(scaled_glyph(
-                    Icon::XMark,
-                    PANEL_CLOSE_GLYPH,
-                    PANEL_CLOSE_GLYPH_BOX,
-                    p.text_secondary,
-                    shown.scale,
-                    SymbolWeight::Semibold,
-                ))),
-            CloseLook::Art { side, corner } => {
-                let fill = if shown.pressed {
-                    CLOSE_ON_ART.pressed
-                } else {
-                    CLOSE_ON_ART.hover
-                };
-                element
-                    .size(px(side))
-                    .children(hover_swap(
-                        shown,
-                        crate::primitives::theme_bridge::hsla(CLOSE_ON_ART.rest),
-                        crate::primitives::theme_bridge::hsla(fill),
-                        corner,
-                    ))
-                    .child(div().relative().child(scaled_glyph(
-                        Icon::XMark,
-                        ART_CLOSE_GLYPH,
-                        side,
-                        crate::primitives::theme_bridge::hsla(CLOSE_ON_ART.glyph),
-                        shown.scale,
-                        SymbolWeight::Medium,
-                    )))
-            }
-            CloseLook::Hud => {
-                let corner = capsule(HUD_CLOSE_BOX);
-                let fill = if shown.hovered {
-                    p.hud_close_hover
-                } else {
-                    p.hud_close_fill
-                };
-                element
-                    .size(px(HUD_CLOSE_BOX))
-                    .rounded(px(corner))
-                    .overflow_hidden()
-                    .when(p.glass, |this| {
-                        this.child(
-                            gpui::liquid_glass()
-                                .id(crate::primitives::glass::PANEL_GLASS_ID)
-                                .absolute()
-                                .inset_0()
-                                .rounded(px(corner))
-                                .style(gpui::LiquidGlassStyle::Regular)
-                                .tint(gpui::Rgba::from(p.glass_panel_tint)),
-                        )
-                        .when(shown.hovered, |this| this.child(fill_layer(fill, corner)))
-                    })
-                    .when(!p.glass, |this| {
-                        this.child(material_layer(
-                            gpui::VisualEffectMaterial::HudWindow,
-                            corner,
-                            0.0,
-                            p.surface_dark,
-                        ))
-                        .child(fill_layer(fill, corner))
-                        .child(border_layer(
-                            p.hud_close_border,
-                            1.0,
-                            corner,
-                        ))
-                    })
-                    .child(div().relative().child(scaled_glyph(
-                        Icon::XMark,
-                        HUD_CLOSE_GLYPH,
-                        HUD_CLOSE_BOX,
-                        p.hud_close_glyph,
-                        shown.scale,
-                        SymbolWeight::Medium,
-                    )))
-            }
-        }
+            .tooltip(tooltip(self.tip, &p))
+            .size(px(PANEL_CLOSE_BOX))
+            .children(hover_fill(shown, p.toolbar_hover, radius::badge()))
+            .child(div().relative().child(scaled_glyph(
+                Icon::XMark,
+                PANEL_CLOSE_GLYPH,
+                PANEL_CLOSE_GLYPH_BOX,
+                p.text_secondary,
+                shown.scale,
+                SymbolWeight::Semibold,
+            )))
     }
 }
 
@@ -1105,7 +1035,6 @@ pub enum BadgeTone {
     Neutral,
     Accent,
     Chip,
-    Now,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1123,36 +1052,9 @@ impl BadgeSize {
     }
 }
 
-pub const BADGE_FITTED_MIN_SCALE: f32 = 0.6;
-const BADGE_SHRINK_SLACK: f32 = 1.0;
-
-pub fn badge_fit(
-    text_width: f32,
-    room: f32,
-    roomy_pad: f32,
-    tight_pad: f32,
-    min_scale: f32,
-) -> (f32, f32) {
-    if text_width + 2.0 * roomy_pad <= room {
-        return (roomy_pad, 1.0);
-    }
-    let tight_room = room - 2.0 * tight_pad;
-    if text_width <= tight_room {
-        return (tight_pad, 1.0);
-    }
-    if text_width <= 0.0 {
-        return (tight_pad, min_scale);
-    }
-    (
-        tight_pad,
-        ((tight_room - BADGE_SHRINK_SLACK) / text_width).max(min_scale),
-    )
-}
-
 pub fn badge_look(p: &Palette, tone: BadgeTone) -> (Hsla, Hsla) {
     match tone {
         BadgeTone::Accent => (p.accent, p.on_accent),
-        BadgeTone::Now => (p.destructive, p.on_accent),
         BadgeTone::Chip => (p.chip_fill, p.text_secondary),
         BadgeTone::Neutral => (p.badge_fill, p.text_tab),
     }
@@ -1163,11 +1065,6 @@ pub struct Badge {
     text: SharedString,
     tone: BadgeTone,
     size: BadgeSize,
-    outline: bool,
-    ring: Option<Hsla>,
-    fill: Option<Hsla>,
-    color: Option<Hsla>,
-    fit: Option<f32>,
     p: Palette,
 }
 
@@ -1177,11 +1074,6 @@ impl Badge {
             text: text.into(),
             tone: BadgeTone::Neutral,
             size: BadgeSize::M,
-            outline: false,
-            ring: None,
-            fill: None,
-            color: None,
-            fit: None,
             p: *p,
         }
     }
@@ -1195,34 +1087,14 @@ impl Badge {
         self.size = BadgeSize::S;
         self
     }
-
-    pub fn outline(mut self) -> Self {
-        self.outline = true;
-        self
-    }
-
-    pub fn ring(mut self, ring: Hsla) -> Self {
-        self.ring = Some(ring);
-        self
-    }
-
-    pub fn fill(mut self, fill: Hsla) -> Self {
-        self.fill = Some(fill);
-        self
-    }
-
-    pub fn color(mut self, color: Hsla) -> Self {
-        self.color = Some(color);
-        self
-    }
-
-    pub fn fit(mut self, room: f32) -> Self {
-        self.fit = Some(room);
-        self
-    }
 }
 
+mod badge_face;
+mod bar;
 mod slots;
+
+pub use bar::bar_pill_width;
+use bar::{bar_edge, bar_glyph, bar_surface};
 
 pub fn badge(text: impl Into<SharedString>, p: &Palette) -> Badge {
     Badge::new(text, p)
@@ -1230,12 +1102,18 @@ pub fn badge(text: impl Into<SharedString>, p: &Palette) -> Badge {
 
 const SPINNER_SVG: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 12 12\" fill=\"none\" stroke=\"#000\" stroke-width=\"1.5\"><circle cx=\"6\" cy=\"6\" r=\"4.75\" stroke-opacity=\"0.18\"/><circle cx=\"6\" cy=\"6\" r=\"4.75\" stroke-linecap=\"round\" stroke-dasharray=\"21.49 29.85\" transform=\"rotate(-90 6 6)\"/></svg>";
 
-pub fn spinner(side: f32, color: Hsla) -> impl IntoElement {
-    let period = Duration::from_millis(ardia_theme::motion::SPINNER_PERIOD_MS);
-    spinner_with_period(side, color, period)
+fn button_spinner(ink: Hsla) -> Div {
+    div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(spinner(PUSH_GLYPH_BOX, ink))
 }
 
-pub(crate) fn spinner_with_period(side: f32, color: Hsla, period: Duration) -> impl IntoElement {
+pub fn spinner(side: f32, color: Hsla) -> impl IntoElement {
+    let period = Duration::from_millis(ardia_theme::motion::SPINNER_PERIOD_MS);
     svg()
         .data(SPINNER_SVG.as_bytes())
         .flex_none()
@@ -1287,23 +1165,12 @@ pub fn progress_ring(side: f32, fraction: f32, track: Hsla, color: Hsla) -> impl
     .size(px(side))
 }
 
-pub fn progress_bar(fraction: f32, track: Hsla, color: Hsla) -> impl IntoElement {
-    div()
-        .relative()
-        .w_full()
-        .h(px(3.))
-        .rounded_full()
-        .bg(track)
-        .child(
-            div()
-                .absolute()
-                .left_0()
-                .top_0()
-                .h_full()
-                .w(relative(fraction.clamp(0.0, 1.0)))
-                .rounded_full()
-                .bg(color),
-        )
+pub fn progress_bar(
+    fraction: f32,
+    track: Hsla,
+    color: Hsla,
+) -> crate::primitives::shapes::ProgressTrack {
+    crate::primitives::shapes::ProgressTrack::new(fraction, track, color)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1320,35 +1187,31 @@ pub struct PushLook {
     pub hover: Option<Hsla>,
     pub pressed: Option<Hsla>,
     pub ink: Hsla,
-    pub border: bool,
 }
 
 pub fn push_look(p: &Palette, kind: ButtonKind) -> PushLook {
     match kind {
         ButtonKind::Plain | ButtonKind::Destructive => PushLook {
-            rest: Some(p.control),
-            hover: Some(p.control_hover),
-            pressed: Some(p.control_pressed),
+            rest: Some(p.prompt_fill),
+            hover: Some(p.prompt_fill_hover),
+            pressed: Some(p.prompt_fill_pressed),
             ink: if kind == ButtonKind::Destructive {
-                p.destructive
+                p.panel_text.destructive
             } else {
                 p.text
             },
-            border: true,
         },
         ButtonKind::Primary => PushLook {
-            rest: Some(p.form_accent),
-            hover: None,
-            pressed: Some(p.form_accent_pressed),
-            ink: p.on_accent,
-            border: false,
+            rest: Some(p.text.opacity(0.92)),
+            hover: Some(p.text),
+            pressed: Some(p.text.opacity(0.8)),
+            ink: p.on_go,
         },
         ButtonKind::Link => PushLook {
             rest: None,
             hover: None,
             pressed: None,
-            ink: p.form_accent,
-            border: false,
+            ink: p.panel_text.link,
         },
     }
 }
@@ -1360,12 +1223,69 @@ pub struct PushButton {
     kind: ButtonKind,
     glyph: Option<Icon>,
     height: f32,
-    disabled: bool,
+    activity: ButtonActivity,
     p: Palette,
     on_click: Option<ClickHandler>,
 }
 
 impl PushButton {
+    pub(crate) fn target(
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+    ) -> Stateful<Div> {
+        div().id(id).a11y_button(label)
+    }
+
+    pub fn on_press(
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        action: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Stateful<Div> {
+        let action = Rc::new(action);
+        let accessible = action.clone();
+        Self::target(id, label)
+            .on_a11y_action(gpui::accesskit::Action::Click, move |_, window, cx| {
+                accessible(window, cx)
+            })
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                cx.stop_propagation();
+                action(window, cx);
+            })
+    }
+
+    pub fn surface(
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Stateful<Div> {
+        clicks(div().id(id), Some(Rc::new(handler)), Some(label.into()))
+    }
+
+    pub fn tinted(
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        ink: Hsla,
+        fill: Option<Hsla>,
+        border: Option<Hsla>,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Stateful<Div> {
+        let label = label.into();
+        Self::surface(id, label.clone(), handler)
+            .px(gpui::px(space::L))
+            .py(gpui::px(space::S))
+            .rounded(gpui::px(radius::control()))
+            .when_some(border, |button, color| {
+                button.border_1().border_color(color)
+            })
+            .when_some(fill, |button, color| {
+                button.bg(color).font_weight(FontWeight::MEDIUM)
+            })
+            .text_size(gpui::px(TypeSize::Body.points()))
+            .text_color(ink)
+            .cursor_pointer()
+            .child(label)
+    }
+
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>, p: &Palette) -> Self {
         PushButton {
             id: id.into(),
@@ -1373,7 +1293,7 @@ impl PushButton {
             kind: ButtonKind::Plain,
             glyph: None,
             height: PUSH_HEIGHT,
-            disabled: false,
+            activity: ButtonActivity::default(),
             p: *p,
             on_click: None,
         }
@@ -1394,8 +1314,13 @@ impl PushButton {
         self
     }
 
+    pub fn loading(mut self, loading: bool) -> Self {
+        self.activity.loading = loading;
+        self
+    }
+
     pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
+        self.activity.disabled = disabled;
         self
     }
 
@@ -1410,11 +1335,11 @@ impl PushButton {
 
 impl PushButton {
     fn stock(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let enabled = !self.disabled;
+        let enabled = self.activity.enabled();
         let kind = self.kind;
         let look = push_look(&self.p, kind);
         let link = kind == ButtonKind::Link;
-        let swaps = look.border;
+        let swaps = look.hover.is_some();
         let focus = keyboard_focus(&self.id, enabled, window, cx);
         let ring = focus.is_focused(window);
         let (element, shown) = interactive(
@@ -1425,25 +1350,15 @@ impl PushButton {
             |hovered, pressed| enabled && swaps && (hovered || pressed),
             false,
         );
-        let corner = radius::control();
-        let layers: Vec<Div> = match (look.rest, kind) {
-            (Some(rest), ButtonKind::Primary) => {
-                let fill = match look.pressed {
-                    Some(pressed) if shown.pressed && enabled => pressed,
-                    _ => rest,
-                };
-                vec![fill_layer(fill, corner)]
-            }
-            (Some(rest), _) => {
-                let swap = if shown.pressed {
-                    look.pressed.unwrap_or(rest)
-                } else {
-                    look.hover.unwrap_or(rest)
-                };
-                hover_swap(shown, rest, swap, corner)
-            }
-            (None, _) => Vec::new(),
+        let corner = radius::control().min(capsule(self.height));
+        let swap = if shown.pressed {
+            look.pressed
+        } else {
+            look.hover
         };
+        let layers = look.rest.map_or_else(Vec::new, |rest| {
+            hover_swap(shown, rest, swap.unwrap_or(rest), corner)
+        });
         let underline = link && enabled && shown.hovered;
         let body = div()
             .relative()
@@ -1452,28 +1367,40 @@ impl PushButton {
             .items_center()
             .justify_center()
             .gap(px(space::XS))
-            .when(!link, |this| {
-                this.h(px(self.height))
-                    .px(px(space::ML + if look.border { BORDER_WIDTH } else { 0.0 }))
-            })
+            .when(!link, |this| this.h(px(self.height)).px(px(space::ML)))
             .children(layers)
-            .text_size(px(TypeSize::Body.points()))
+            .text_size(px(if link {
+                TypeSize::Small
+            } else {
+                TypeSize::Body
+            }
+            .points()))
             .text_color(look.ink)
             .whitespace_nowrap()
             .when(underline, |this| this.underline())
             .when_some(self.glyph, |this, glyph| {
-                this.child(div().relative().child(scaled_glyph(
-                    glyph,
-                    PUSH_GLYPH,
-                    PUSH_GLYPH_BOX,
-                    look.ink,
-                    1.0,
-                    SymbolWeight::Regular,
-                )))
+                this.child(
+                    div()
+                        .relative()
+                        .when(self.activity.loading, |glyph| glyph.opacity(0.))
+                        .child(scaled_glyph(
+                            glyph,
+                            PUSH_GLYPH,
+                            PUSH_GLYPH_BOX,
+                            look.ink,
+                            1.0,
+                            SymbolWeight::Regular,
+                        )),
+                )
             })
-            .child(div().relative().child(self.label.clone()))
-            .when(look.border, |this| {
-                this.child(border_layer(self.p.control_border, BORDER_WIDTH, corner))
+            .child(
+                div()
+                    .relative()
+                    .when(self.activity.loading, |label| label.opacity(0.))
+                    .child(self.label.clone()),
+            )
+            .when(self.activity.loading, |body| {
+                body.child(button_spinner(look.ink))
             });
         let on_click = self
             .on_click
@@ -1493,10 +1420,12 @@ impl PushButton {
                     cx.stop_propagation();
                 }
             })
-            .aria_disabled(!enabled)
+            .map(|button| self.activity.accessibility(button))
             .flex_none()
             .relative()
-            .when(!enabled, |this| this.opacity(DISABLED_OPACITY))
+            .when(self.activity.disabled, |this| {
+                this.opacity(DISABLED_OPACITY)
+            })
             .child(press_scaled(body, shown.scale))
             .when(ring, |this| {
                 this.child(focus_ring(self.p.form_accent, corner, link))
@@ -1504,7 +1433,7 @@ impl PushButton {
     }
 }
 
-pub const FOCUS_RING_WIDTH: f32 = 3.0;
+pub const FOCUS_RING_WIDTH: f32 = crate::primitives::tokens::border::FOCUS;
 pub const FOCUS_RING_ALPHA: f32 = 0.5;
 
 pub(crate) fn keyboard_focus(
@@ -1550,8 +1479,8 @@ pub(crate) fn focus_ring(accent: Hsla, corner: f32, link: bool) -> Div {
         .border_color(accent.opacity(FOCUS_RING_ALPHA))
 }
 
-pub const KEY_CAP_HEIGHT: f32 = 24.0;
-pub const KEY_CAP_MIN_WIDTH: f32 = 38.0;
+pub const KEY_CAP_HEIGHT: f32 = 22.0;
+pub const KEY_CAP_MIN_WIDTH: f32 = KEY_CAP_HEIGHT;
 pub const KEY_CAP_EDITING_RING: f32 = 1.5;
 pub const KEY_CAP_EDITING_FILL: f32 = 0.2;
 
@@ -1567,6 +1496,21 @@ pub struct KeyCap {
 }
 
 impl KeyCap {
+    pub fn hint(key: &'static str, p: &Palette) -> Div {
+        div()
+            .relative()
+            .size(px(space::XL))
+            .rounded(px(radius::badge()))
+            .bg(p.control)
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(px(TypeSize::Caption.points()))
+            .font_weight(weight(Weight::Medium))
+            .text_color(p.text_secondary)
+            .child(key)
+    }
+
     pub fn new(keys: impl Into<SharedString>, p: &Palette) -> Self {
         KeyCap {
             keys: keys.into(),
@@ -1610,53 +1554,85 @@ impl KeyCap {
             p.form_accent.opacity(KEY_CAP_EDITING_FILL)
         } else if self.hovered {
             p.control_hover
+        } else if self.empty {
+            p.row_hover.opacity(0.)
         } else {
-            p.control
+            p.row_hover
         };
         let (ring, ring_width) = if self.editing {
             (p.form_accent, KEY_CAP_EDITING_RING)
         } else {
-            (p.control_border, BORDER_WIDTH)
+            (p.control_border, 0.)
         };
         let ink = if self.editing {
             p.form_accent
         } else if self.empty {
-            p.text_tertiary
+            p.panel_text.supporting
         } else {
-            p.text
+            p.panel_text.label
         };
         (fill, ring, ring_width, ink)
     }
+}
+
+fn key_parts(mut chord: &str) -> Vec<&str> {
+    let mut keys = Vec::new();
+    while let Some(key) = chord.chars().next() {
+        if matches!(key, '⌃' | '⌥' | '⇧' | '⌘' | '🌐') {
+            let (modifier, rest) = chord.split_at(key.len_utf8());
+            keys.push(modifier);
+            chord = rest;
+        } else if let Some((modifier, rest)) = chord.split_once('+')
+            && matches!(modifier, "Ctrl" | "Super" | "Alt" | "Win" | "Shift")
+            && !rest.is_empty()
+        {
+            keys.push(modifier);
+            chord = rest;
+        } else {
+            keys.push(chord);
+            break;
+        }
+    }
+    keys
 }
 
 impl RenderOnce for KeyCap {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let (fill, ring, ring_width, ink) = self.colors();
         let scale = self.scale;
+        let keys = if self.editing || self.empty || self.keys.is_empty() {
+            vec![self.keys.as_ref()]
+        } else {
+            key_parts(&self.keys)
+        };
         div()
-            .flex_none()
-            .min_w(px(KEY_CAP_MIN_WIDTH * scale))
-            .h(px(KEY_CAP_HEIGHT * scale))
-            .px(px(space::M * scale))
-            .rounded(px(radius::control() * scale))
-            .bg(fill)
-            .border(px(ring_width))
-            .border_color(ring)
             .flex()
             .items_center()
-            .justify_center()
-            .text_size(px(TypeSize::Small.points() * scale))
-            .font_weight(weight(Weight::Medium))
-            .text_color(ink)
-            .whitespace_nowrap()
-            .child(self.keys)
-            .map(|cap| match self.hover_group {
-                Some(group) if !self.editing => cap
-                    .id("key-cap")
-                    .group_hover(group, |style| style.bg(self.p.control_hover))
-                    .into_any_element(),
-                _ => cap.into_any_element(),
-            })
+            .justify_end()
+            .gap(px(space::XS * scale))
+            .children(keys.into_iter().map(|key| {
+                div()
+                    .flex_none()
+                    .min_w(px(KEY_CAP_MIN_WIDTH * scale))
+                    .h(px(KEY_CAP_HEIGHT * scale))
+                    .px(px(if key.chars().count() == 1 {
+                        space::XXS
+                    } else {
+                        space::S
+                    } * scale))
+                    .rounded(px(radius::badge() * scale))
+                    .bg(fill)
+                    .border(px(ring_width * scale))
+                    .border_color(ring)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(TypeSize::Small.points() * scale))
+                    .font_weight(weight(Weight::Regular))
+                    .text_color(ink)
+                    .whitespace_nowrap()
+                    .child(SharedString::from(key.to_owned()))
+            }))
     }
 }
 
@@ -1681,25 +1657,27 @@ mod tests {
     }
 
     #[test]
-    fn push_buttons_follow_the_old_kinds() {
+    fn action_buttons_use_neutral_surfaces_and_distinct_interaction_states() {
         for p in palettes() {
             let plain = push_look(&p, ButtonKind::Plain);
-            assert_eq!(plain.rest, Some(p.control));
-            assert_eq!(plain.hover, Some(p.control_hover));
-            assert_eq!(plain.pressed, Some(p.control_pressed));
+            assert_eq!(plain.rest, Some(p.prompt_fill));
+            assert_eq!(plain.hover, Some(p.prompt_fill_hover));
+            assert_eq!(plain.pressed, Some(p.prompt_fill_pressed));
             assert_eq!(plain.ink, p.text);
-            assert!(plain.border);
-            assert_eq!(push_look(&p, ButtonKind::Destructive).ink, p.destructive);
+            assert_eq!(
+                push_look(&p, ButtonKind::Destructive).ink,
+                p.panel_text.destructive
+            );
             let primary = push_look(&p, ButtonKind::Primary);
-            assert_eq!(primary.rest, Some(p.form_accent));
-            assert_eq!(primary.hover, None);
-            assert_eq!(primary.pressed, Some(p.form_accent_pressed));
-            assert_eq!(primary.ink, p.on_accent);
+            assert_eq!(primary.rest, Some(p.text.opacity(0.92)));
+            assert_eq!(primary.hover, Some(p.text));
+            assert_eq!(primary.pressed, Some(p.text.opacity(0.8)));
+            assert_eq!(primary.ink, p.on_go);
             let link = push_look(&p, ButtonKind::Link);
             assert_eq!(link.rest, None);
-            assert_eq!(link.ink, p.form_accent);
+            assert_eq!(link.ink, p.panel_text.link);
         }
-        assert_eq!(PUSH_HEIGHT, 22.0);
+        assert_eq!(PUSH_HEIGHT, 28.0);
         assert_eq!(BORDER_WIDTH, 1.0);
     }
 
@@ -1739,24 +1717,33 @@ mod tests {
             assert!(primary_chip.dim);
             assert!(!pill_look(&p, PillTone::Chip, true, false, false).dim);
             let prompt = PillButton::new("pill", "Go", &p);
-            assert_eq!(prompt.metrics(), (28.0, radius::tile()));
-            assert_eq!(
-                PillButton::new("pill", "Go", &p)
-                    .size(PillSize::L)
-                    .metrics(),
-                (30.0, 15.0)
-            );
+            assert_eq!(prompt.metrics(), (28.0, radius::control()));
             assert_eq!(
                 PillButton::new("chip", "Go", &p).chip().metrics(),
                 (24.0, 12.0)
             );
-            assert_eq!(
-                PillButton::new("chip", "Go", &p)
-                    .chip()
-                    .height(20.0)
-                    .metrics(),
-                (20.0, 10.0)
-            );
+        }
+    }
+
+    #[test]
+    fn loading_does_not_replace_explicit_disablement() {
+        for p in palettes() {
+            let push = PushButton::new("save", "Save", &p)
+                .disabled(true)
+                .loading(true)
+                .loading(false);
+            let pill = PillButton::new("apply", "Apply", &p)
+                .loading(true)
+                .disabled(true)
+                .loading(false);
+            let icon = IconButton::new("close", Icon::XMark, &p)
+                .label("Close")
+                .disabled(true)
+                .loading(true)
+                .loading(false);
+            for activity in [push.activity, pill.activity, icon.activity] {
+                assert!(!activity.enabled() && !activity.loading);
+            }
         }
     }
 
@@ -1779,7 +1766,7 @@ mod tests {
         let small = IconButton::new("b", Icon::XMark, &p).size(ardia_theme::tokens::icon_button::S);
         assert_eq!(
             (small.square, small.glyph, small.radius),
-            (22.0, 10.0, radius::control())
+            (22.0, 10.0, radius::badge())
         );
         let toolbar =
             IconButton::new("b", Icon::XMark, &p).size(ardia_theme::tokens::icon_button::TOOLBAR);
@@ -1797,13 +1784,7 @@ mod tests {
     }
 
     #[test]
-    fn badges_fit_their_room_like_the_old_badge() {
-        assert_eq!(badge_fit(10.0, 30.0, 4.0, 2.0, 0.6), (4.0, 1.0));
-        assert_eq!(badge_fit(14.0, 20.0, 4.0, 2.0, 0.6), (2.0, 1.0));
-        let (pad, scale) = badge_fit(20.0, 20.0, 4.0, 2.0, 0.6);
-        assert_eq!(pad, 2.0);
-        assert!((scale - 15.0 / 20.0).abs() < 1e-6);
-        assert_eq!(badge_fit(100.0, 20.0, 4.0, 2.0, 0.6).1, 0.6);
+    fn badges_use_semantic_colors_and_sizes() {
         assert_eq!(
             BadgeSize::S.metrics(),
             (14.0, TypeSize::Badge, Weight::Bold)
@@ -1818,7 +1799,6 @@ mod tests {
                 (p.badge_fill, p.text_tab)
             );
             assert_eq!(badge_look(&p, BadgeTone::Accent), (p.accent, p.on_accent));
-            assert_eq!(badge_look(&p, BadgeTone::Now), (p.destructive, p.on_accent));
             assert_eq!(
                 badge_look(&p, BadgeTone::Chip),
                 (p.chip_fill, p.text_secondary)
@@ -1827,15 +1807,29 @@ mod tests {
     }
 
     #[test]
+    fn key_caps_keep_named_keys_and_literal_plus_intact() {
+        assert_eq!(key_parts("⌃⇧⇥"), ["⌃", "⇧", "⇥"]);
+        assert_eq!(key_parts("⌘Space"), ["⌘", "Space"]);
+        assert_eq!(key_parts("⌘+"), ["⌘", "+"]);
+        assert_eq!(key_parts("Ctrl+Shift++"), ["Ctrl", "Shift", "+"]);
+        assert_eq!(key_parts("Mouse 4"), ["Mouse 4"]);
+    }
+
+    #[test]
     fn key_caps_show_editing_hover_and_empty_states() {
         let p = palettes()[1];
         let rest = KeyCap::new("⌘K", &p).colors();
-        assert_eq!(rest, (p.control, p.control_border, 1.0, p.text));
+        assert_eq!(
+            rest,
+            (p.row_hover, p.control_border, 0., p.panel_text.label)
+        );
         assert_eq!(
             KeyCap::new("", &p).hovered(true).colors().0,
             p.control_hover
         );
-        assert_eq!(KeyCap::new("", &p).empty(true).colors().3, p.text_tertiary);
+        let empty = KeyCap::new("—", &p).empty(true).colors();
+        assert_eq!(empty.0.a, 0.);
+        assert_eq!(empty.3, p.panel_text.supporting);
         let editing = KeyCap::new("", &p).editing(true).empty(true).colors();
         assert_eq!(
             editing,

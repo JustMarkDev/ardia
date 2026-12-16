@@ -34,6 +34,30 @@ pub fn sidebar_path(places: &crate::import::Places) -> Option<PathBuf> {
         .map(|folder| folder.join(crate::import_readers::arc_sidebar::SIDEBAR_FILE))
 }
 
+pub(crate) fn choices() -> futures::channel::oneshot::Receiver<Vec<ardia_ui::ArcThemeChoice>> {
+    let (answer, reply) = futures::channel::oneshot::channel();
+    let home = crate::import::user_home();
+    let spawned = std::thread::Builder::new()
+        .name("arc-themes".into())
+        .spawn(move || {
+            let spaces = home.map(|home| read_spaces(&home)).unwrap_or_default();
+            let choices = spaces
+                .into_iter()
+                .map(|space| ardia_ui::ArcThemeChoice {
+                    title: space.title(),
+                    swatch: accent_rgb(&space.theme),
+                    id: space.id,
+                    theme: space.theme,
+                })
+                .collect();
+            let _ = answer.send(choices);
+        });
+    if let Err(error) = spawned {
+        log::warn!("couldn't start the Arc theme reader: {error}");
+    }
+    reply
+}
+
 pub fn read_spaces(home: &Path) -> Vec<ArcThemeSpace> {
     read_spaces_in(&crate::import::Places::current(home))
 }

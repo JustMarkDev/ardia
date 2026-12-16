@@ -35,6 +35,46 @@ fn a_press_outside_site_controls_closes_it_and_is_counted(cx: &mut TestAppContex
     assert_eq!(sharing.take_one("popover_press_closes"), 0);
 }
 
+fn command_bar_open(browser: &Browser, cx: &mut TestAppContext) -> bool {
+    browser
+        .handle
+        .read_with(cx, |view, _| view.panel().is_open())
+        .expect("the window is open")
+}
+
+#[gpui::test]
+fn a_press_outside_the_command_bar_closes_it_and_is_counted(cx: &mut TestAppContext) {
+    let sharing = sharing_on("command-bar-outside-press");
+    let browser = Browser::open(cx);
+    browser.keys(cx, "cmd-l");
+    assert!(command_bar_open(&browser, cx));
+    let _ = sharing.taken();
+    press_far_corner(&browser, cx);
+    assert!(!command_bar_open(&browser, cx));
+    assert_eq!(sharing.take_one("command_bar_outside_press_closes"), 1);
+
+    send(&browser, cx, Msg::TogglePopover(Popover::SiteControls));
+    browser.keys(cx, "cmd-l");
+    assert!(command_bar_open(&browser, cx));
+    assert_eq!(popover(&browser), Some(Popover::SiteControls));
+    let _ = sharing.taken();
+    press_far_corner(&browser, cx);
+    assert!(!command_bar_open(&browser, cx));
+    assert_eq!(
+        sharing.take_one("command_bar_outside_press_closes"),
+        1,
+        "a press that closes the bar over an occluding popover counts"
+    );
+
+    press_far_corner(&browser, cx);
+    assert_eq!(popover(&browser), None);
+    assert_eq!(
+        sharing.take_one("command_bar_outside_press_closes"),
+        0,
+        "a press that closes only the popover doesn't"
+    );
+}
+
 #[gpui::test]
 fn show_history_asks_the_history_page_to_focus_its_search_once(cx: &mut TestAppContext) {
     let sharing = sharing_on("history-search-focus");

@@ -15,6 +15,7 @@ use objc2_web_kit::{
 };
 use serde_json::{Value, json};
 
+use super::compile_guard::{self, CompileMarker};
 use super::extras::{CosmeticIndex, Extras, ScriptletSources, StrictBlock};
 use super::scripts::Scripts;
 use super::user_filters::{self, Bisect, RejectedUserFilters, UserFilters};
@@ -23,7 +24,9 @@ use super::{
     read_settings, stale, trusted, wanted_rulesets, write_settings,
 };
 
+mod isolation;
 mod submission;
+use isolation::isolate_uncompiled;
 use submission::Gather;
 
 type Job = Box<dyn FnOnce() + Send>;
@@ -130,12 +133,14 @@ struct Blocker {
     user_files: Option<UserFiles>,
     begin_waiting: bool,
     user_edited: bool,
+    compile_marker: Option<CompileMarker>,
 }
 
 #[derive(Default)]
 struct UserFiles {
     user: UserFilters,
     rejected: Option<RejectedUserFilters>,
+    compile_marker: Option<CompileMarker>,
 }
 
 fn read_user_files(base: &Path) -> UserFiles {
@@ -147,7 +152,11 @@ fn read_user_files(base: &Path) -> UserFiles {
         .ok()
         .and_then(|data| serde_json::from_slice(&data).ok());
     let _ = std::fs::create_dir_all(base.join("Store"));
-    UserFiles { user, rejected }
+    UserFiles {
+        user,
+        rejected,
+        compile_marker: compile_guard::read(base),
+    }
 }
 
 fn prefetch_user_files(base: Option<PathBuf>) {
@@ -251,6 +260,7 @@ fn begin() {
 
 fn finish_begin(b: &mut Blocker, files: UserFiles) {
     load_settings(b);
+    b.compile_marker = files.compile_marker;
     b.bundled = b.rules_directory.as_deref().and_then(Bundled::read);
     if b.base.is_some() {
         if !b.user_edited {
@@ -366,129 +376,6 @@ fn use_user_filters(parsed: UserFilters) {
         reselect();
         apply_all();
     }
-}
-
-fn reject_user(digest: String, error: String, rules: Vec<String>) {
-    let rejected = RejectedUserFilters {
-        digest,
-        error,
-        rules: Some(rules),
-    };
-    let base = with(|b| {
-        b.user_edited = true;
-        b.rejected_user = Some(rejected.clone());
-        b.base.clone()
-    });
-    if let Some(base) = base {
-        std::thread::spawn(move || {
-            let _ = std::fs::create_dir_all(&base);
-            if let Ok(data) = serde_json::to_vec(&rejected) {
-                let _ = std::fs::write(base.join("user-filters-rejected.json"), data);
-            }
-        });
-    }
-}
-
-fn isolate_uncompiled(rules: Vec<super::packer::NetworkRule>, error: String, wanted: String) {
-    let Some(store) = store() else {
-        finish_loading(wanted, None);
-        return;
-    };
-    let digest = with(|b| b.user.digest.clone());
-    let earlier: Vec<String> = with(|b| {
-        b.rejected_user
-            .as_ref()
-            .filter(|r| r.digest == digest)
-            .and_then(|r| r.rules.clone())
-            .unwrap_or_default()
-    });
-    let search = Rc::new(RefCell::new(Bisect::new(rules.len())));
-    let checks = Rc::new(RefCell::new(0usize));
-    let rules = Rc::new(rules);
-    fn step(
-        store: Retained<WKContentRuleListStore>,
-        search: Rc<RefCell<Bisect>>,
-        checks: Rc<RefCell<usize>>,
-        rules: Rc<Vec<super::packer::NetworkRule>>,
-        finish: Finish,
-    ) {
-        let Some(range) = search.borrow().next() else {
-            let done = search.borrow().clone();
-            let count = *checks.borrow();
-            return finish(&done, count);
-        };
-        *checks.borrow_mut() += 1;
-        let identifier = format!("{}{}", super::CHECK_PREFIX, checks.borrow());
-        let json = format!(
-            "[{}]",
-            rules[range.clone()]
-                .iter()
-                .map(|r| r.json.as_str())
-                .collect::<Vec<_>>()
-                .join(",")
-        );
-        let keep = store.clone();
-        let compiling = identifier.clone();
-        let next_checks = checks;
-        let handler = RcBlock::new(move |list: *mut WKContentRuleList, _: *mut NSError| {
-            let compiled = !list.is_null();
-            let done = RcBlock::new(|_: *mut NSError| {});
-            unsafe {
-                keep.removeContentRuleListForIdentifier_completionHandler(
-                    Some(&NSString::from_str(&identifier)),
-                    Some(&done),
-                )
-            };
-            search.borrow_mut().record(range.clone(), compiled);
-            step(
-                keep.clone(),
-                search.clone(),
-                next_checks.clone(),
-                rules.clone(),
-                finish.clone(),
-            );
-        });
-        unsafe {
-            store.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler(
-                Some(&NSString::from_str(&compiling)),
-                Some(&NSString::from_str(&json)),
-                Some(&handler),
-            )
-        };
-    }
-    let finish_rules = rules.clone();
-    let finish: Finish = Rc::new(move |search: &Bisect, checks: usize| {
-        let found: Vec<String> = search
-            .rejected()
-            .into_iter()
-            .filter_map(|i| finish_rules.get(i).map(|r| r.json.clone()))
-            .collect();
-        let dropped = if found.is_empty() {
-            finish_rules.iter().map(|r| r.json.clone()).collect()
-        } else {
-            found
-        };
-        log::info!(
-            "[blocker] {} of {} user filters didn't compile ({checks} checks)",
-            dropped.len(),
-            finish_rules.len()
-        );
-        if with(|b| b.user.digest != digest) {
-            finish_loading(wanted.clone(), None);
-            return;
-        }
-        let mut all = earlier.clone();
-        all.extend(dropped);
-        reject_user(digest.clone(), error.clone(), all);
-        with(|b| {
-            b.last_error = Some(
-                user_filters::rejection_message(&b.user, b.rejected_user.as_ref())
-                    .unwrap_or_else(|| error.clone()),
-            )
-        });
-        finish_loading(wanted.clone(), None);
-    });
-    step(store, search, checks, rules, finish);
 }
 
 pub fn pass_strict(url: &str, store: &str) {
@@ -917,14 +804,43 @@ fn compile(rulesets: Vec<String>, wanted: String) {
         finish_loading(wanted, None);
         return;
     };
+    let Some(attempt) = with(|b| compile_guard::next_attempt(b.compile_marker.as_ref(), &wanted))
+    else {
+        log::warn!("[blocker] skipping WebKit rules {wanted}: earlier compiles never finished");
+        with(|b| b.last_error = Some(compile_guard::GAVE_UP.into()));
+        finish_loading(wanted, None);
+        return;
+    };
+    let base = with(|b| {
+        b.compile_marker = Some(attempt.clone());
+        b.base.clone()
+    });
     let started = Instant::now();
     let user = with(|b| user_filters::user_key(&b.user, b.rejected_user.as_ref()).1);
     let carried = crate::counted::carried();
     std::thread::spawn(move || {
         let _counting = carried.enter();
+        if let Some(base) = base {
+            compile_guard::write(&base, &attempt);
+        }
         let encoded = assemble(&rulesets, &directory, &user);
         on_main(move || compile_lists(rulesets, wanted, encoded, started, user));
     });
+}
+
+fn compile_finished(wanted: &str) {
+    let base = with(|b| {
+        if b.compile_marker
+            .as_ref()
+            .is_some_and(|marker| marker.key == wanted)
+        {
+            b.compile_marker = None;
+        }
+        b.base.clone()
+    });
+    if let Some(base) = base {
+        compile_guard::clear(&base, wanted);
+    }
 }
 
 fn compile_lists(
@@ -936,9 +852,11 @@ fn compile_lists(
 ) {
     let user = Rc::new(user);
     let Some(store) = store() else {
+        compile_finished(&wanted);
         return;
     };
     if encoded.is_empty() {
+        compile_finished(&wanted);
         with(|b| b.last_error = Some(format!("no rules for {}", rulesets.join(","))));
         finish_loading(wanted, None);
         return;
@@ -946,13 +864,17 @@ fn compile_lists(
     let total = encoded.len();
     let names = Rc::new(identifiers(&wanted, total));
     let gather = Gather::new(total);
-    let submit = move |index: usize, json: &str| {
+    let submit = move |index: usize, json: &str, finished: submission::Submission| {
         let gather = gather.clone();
         let wanted = wanted.clone();
         let all_names = names.clone();
         let rulesets = rulesets.clone();
         let user = user.clone();
+        let finished = RefCell::new(Some(finished));
         let handler = RcBlock::new(move |list: *mut WKContentRuleList, error: *mut NSError| {
+            if let Some(finished) = finished.borrow_mut().take() {
+                finished();
+            }
             let done = {
                 let mut g = gather.borrow_mut();
                 match unsafe { Retained::retain(list) } {
@@ -974,6 +896,7 @@ fn compile_lists(
             if !done {
                 return;
             }
+            compile_finished(&wanted);
             let ms = started.elapsed().as_secs_f64() * 1000.0;
             with(|b| b.last_compile_ms = ms);
             let (failure, lists) = {

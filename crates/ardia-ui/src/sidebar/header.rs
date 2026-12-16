@@ -1,3 +1,5 @@
+use crate::primitives::theme_bridge::hsla;
+use ardia_theme::tokens::SHADE;
 use std::sync::Arc;
 
 use crate::scale::px;
@@ -28,28 +30,28 @@ use crate::sidebar::header_room::{centred_indicator_room, centred_leading};
 pub use press_to_drag::PressToDrag;
 
 pub const INDICATOR_X: f32 = 84.0;
-pub const INDICATOR_HEIGHT: f32 = 34.0;
+pub const INDICATOR_HEIGHT: f32 = ardia_theme::tokens::icon_button::TOOLBAR.box_size;
 pub const NAME_LIFT: f32 = 1.5;
 pub const INDICATOR_PAD: f32 = 9.0;
 pub const INDICATOR_ICON_WIDTH: f32 = 32.0;
 pub const INDICATOR_ICON_MIN_WIDTH: f32 = 26.0;
-pub const INDICATOR_RADIUS: f32 = 10.0;
+pub const INDICATOR_RADIUS: f32 = ardia_theme::tokens::radius::TOOLBAR;
 pub fn indicator_font() -> f32 {
     crate::primitives::tokens::type_size::body()
 }
 pub const HEADER_RIGHT: f32 = 8.0;
-pub const DOWNLOADS_SIZE: f32 = 34.0;
-pub const DOWNLOADS_GLYPH: f32 = 16.0;
-pub const DOWNLOADS_RADIUS: f32 = 10.0;
-pub const DOWNLOADS_GAP: f32 = 2.0;
+pub const DOWNLOADS_SIZE: f32 = ardia_theme::tokens::icon_button::TOOLBAR.box_size;
+pub const DOWNLOADS_GLYPH: f32 = ardia_theme::tokens::icon_button::TOOLBAR.glyph;
+pub const DOWNLOADS_RADIUS: f32 = ardia_theme::tokens::radius::TOOLBAR;
+pub const DOWNLOADS_GAP: f32 = ardia_theme::layout::toolbar::BUTTON_GAP;
 pub const FOOTER_BAND_BOTTOM: f32 = 3.0;
-pub const TOOLS_PITCH: f32 = 35.0;
-pub const TOOLS_PLATE: f32 = 32.0;
-pub const TOOLS_BUTTON: f32 = 30.0;
+pub const TOOLS_PITCH: f32 = ardia_theme::layout::toolbar::BUTTON_PITCH;
+pub const TOOLS_PLATE: f32 = ardia_theme::tokens::icon_button::TOOLBAR.box_size;
+pub const TOOLS_BUTTON: f32 = ardia_theme::tokens::icon_button::TOOLBAR.box_size;
 const TOOLS_MIN_PLATE: f32 = 28.0;
 const TOOLS_NAV_GAP: f32 = 0.5;
 const TOOLS_TOGGLE_GAP: f32 = 1.0;
-pub const TOOLS_GLYPH: f32 = 15.0;
+pub const TOOLS_GLYPH: f32 = ardia_theme::tokens::icon_button::TOOLBAR.glyph;
 pub const TOOLS_EDGE: f32 = sidebar::INSET + 1.0;
 pub const TOOLS_TOGGLE_X: f32 = 70.75 + 32.0;
 pub const NAV_LEFT_WITHOUT_TOGGLE: f32 = 70.75 + 27.0 - TOOLS_PITCH;
@@ -62,7 +64,7 @@ pub fn toggle_x(window_full_screen: bool) -> f32 {
         TOOLS_TOGGLE_X
     }
 }
-pub const TOOLS_RADIUS: f32 = 10.0;
+pub const TOOLS_RADIUS: f32 = ardia_theme::tokens::radius::TOOLBAR;
 
 pub fn footer_downloads_inset() -> f32 {
     FOOTER_BAND_BOTTOM + (sidebar::FOOTER_HEIGHT - FOOTER_BAND_BOTTOM - DOWNLOADS_SIZE) / 2.0
@@ -334,7 +336,7 @@ impl Element for ByFit {
         let run = TextRun {
             len: self.text.len(),
             font,
-            color: gpui::black(),
+            color: hsla(SHADE),
             background_color: None,
             underline: None,
             strikethrough: None,
@@ -391,50 +393,47 @@ impl Element for ByFit {
 }
 
 fn indicator_plate(c: &Chrome, id: &'static str, incognito: bool) -> gpui::Stateful<gpui::Div> {
-    let p = *c.p;
+    if incognito {
+        return div()
+            .id(id)
+            .flex_none()
+            .h(px(INDICATOR_HEIGHT))
+            .flex()
+            .items_center()
+            .justify_center()
+            .a11y(crate::primitives::a11y::Role::Group, "Incognito")
+            .tooltip(tooltip("Incognito".into(), c.p))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation());
+    }
     let emit = c.emit.clone();
-    div()
-        .id(id)
-        .flex_none()
-        .h(px(INDICATOR_HEIGHT))
-        .rounded(px(INDICATOR_RADIUS))
-        .flex()
-        .items_center()
-        .justify_center()
-        .when(incognito, |this| {
-            this.a11y(crate::primitives::a11y::Role::Group, "Incognito")
-                .tooltip(tooltip("Incognito".into(), c.p))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-                .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
+    let tip = "Switch between profiles";
+    IconButton::toolbar_surface(id, tip, INDICATOR_HEIGHT, INDICATOR_RADIUS, false, c.p)
+        .w(gpui::auto())
+        .tooltip(tooltip(tip.into(), c.p))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down(MouseButton::Right, {
+            let emit = c.emit.clone();
+            let profile = c.window.profile_id.clone();
+            move |event, window, cx| {
+                cx.stop_propagation();
+                emit.send(
+                    Msg::Menu(Some((
+                        MenuTarget::ProfileItem(profile.clone()),
+                        event.position,
+                    ))),
+                    window,
+                    cx,
+                );
+            }
         })
-        .when(!incognito, |this| {
-            this.hover(move |style| style.bg(p.tab_hover))
-                .active(move |style| style.bg(p.tab_pressed))
-                .tooltip(tooltip("Switch between profiles".into(), c.p))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_mouse_down(MouseButton::Right, {
-                    let emit = c.emit.clone();
-                    let profile = c.window.profile_id.clone();
-                    move |event, window, cx| {
-                        cx.stop_propagation();
-                        emit.send(
-                            Msg::Menu(Some((
-                                MenuTarget::ProfileItem(profile.clone()),
-                                event.position,
-                            ))),
-                            window,
-                            cx,
-                        );
-                    }
-                })
-                .on_click(move |event, window, cx| {
-                    emit.send(
-                        Msg::Menu(Some((MenuTarget::Profile, event.position()))),
-                        window,
-                        cx,
-                    );
-                })
+        .on_click(move |event, window, cx| {
+            emit.send(
+                Msg::Menu(Some((MenuTarget::Profile, event.position()))),
+                window,
+                cx,
+            );
         })
 }
 
@@ -524,82 +523,78 @@ pub fn downloads_button(c: &Chrome) -> AnyElement {
     let open = c.window.chrome.downloads_open
         || matches!(c.window.chrome.popover, Some(Popover::Downloads));
     let tip = with_shortcut("Downloads", hint(c.state, "downloads"));
-    div()
-        .id("downloads-button")
-        .debug_selector(|| "downloads-button".into())
-        .flex_none()
-        .relative()
-        .size(px(DOWNLOADS_SIZE))
-        .rounded(px(DOWNLOADS_RADIUS))
-        .flex()
-        .items_center()
-        .justify_center()
-        .when(open, |this| this.bg(p.toolbar_pressed))
-        .hover(move |style| style.bg(p.toolbar_hover))
-        .active(move |style| style.bg(p.toolbar_pressed))
-        .on_mouse_down(MouseButton::Left, {
-            let window_id = c.window.id.clone();
-            move |event, _, cx| {
-                crate::popovers::downloads::note_button_press(&window_id, event);
-                cx.stop_propagation();
-            }
-        })
-        .on_click({
-            let emit = c.emit.clone();
-            let window_id = c.window.id.clone();
-            move |event, window, cx| {
-                let pressed = matches!(event, gpui::ClickEvent::Mouse(_));
-                toggle_downloads_panel(&emit, &window_id, open, pressed, window, cx);
-            }
-        })
-        .on_mouse_down(MouseButton::Right, {
-            let emit = c.emit.clone();
-            move |event, window, cx| {
-                cx.stop_propagation();
-                emit.send(
-                    Msg::Menu(Some((MenuTarget::DownloadsButton, event.position))),
-                    window,
-                    cx,
-                );
-            }
-        })
-        .when(
-            !open && !matches!(c.ui.menu, Some((MenuTarget::DownloadsButton, _))),
-            |this| this.tooltip(tooltip(tip, c.p)),
-        )
-        .when_some(
-            crate::pages::downloads::newest_draggable_download(c.state, &c.window.id),
-            |this, newest| {
-                crate::primitives::file_drag::drags_file_privately(
-                    this,
-                    &newest.path,
-                    newest.file,
-                    c.host
-                        .file_icon(&newest.path, crate::primitives::file_drag::FILE_DRAG_ICON),
-                )
-            },
-        )
-        .on_drop({
-            let emit = c.emit.clone();
-            let window_id = c.window.id.clone();
-            move |_: &crate::primitives::file_drag::PrivateFileDrag, window, cx| {
-                toggle_downloads_panel(&emit, &window_id, open, true, window, cx);
-            }
-        })
-        .child(icon(
-            Icon::ArrowDownCircle,
-            DOWNLOADS_GLYPH,
-            p.downloads_tint,
-        ))
-        .when_some(progress, |this, fraction| {
-            this.child(div().centred_overlay().child(progress_ring(
-                19.,
-                fraction as f32,
-                p.downloads_tint.opacity(0.2),
-                p.form_accent,
-            )))
-        })
-        .into_any_element()
+    crate::primitives::controls::IconButton::toolbar_surface(
+        "downloads-button",
+        "Downloads",
+        DOWNLOADS_SIZE,
+        DOWNLOADS_RADIUS,
+        open,
+        &p,
+    )
+    .debug_selector(|| "downloads-button".into())
+    .on_mouse_down(MouseButton::Left, {
+        let window_id = c.window.id.clone();
+        move |event, _, cx| {
+            crate::popovers::downloads::note_button_press(&window_id, event);
+            cx.stop_propagation();
+        }
+    })
+    .on_click({
+        let emit = c.emit.clone();
+        let window_id = c.window.id.clone();
+        move |event, window, cx| {
+            let pressed = matches!(event, gpui::ClickEvent::Mouse(_));
+            toggle_downloads_panel(&emit, &window_id, open, pressed, window, cx);
+        }
+    })
+    .on_mouse_down(MouseButton::Right, {
+        let emit = c.emit.clone();
+        move |event, window, cx| {
+            cx.stop_propagation();
+            emit.send(
+                Msg::Menu(Some((MenuTarget::DownloadsButton, event.position))),
+                window,
+                cx,
+            );
+        }
+    })
+    .when(
+        !open && !matches!(c.ui.menu, Some((MenuTarget::DownloadsButton, _))),
+        |this| this.tooltip(tooltip(tip, c.p)),
+    )
+    .when_some(
+        crate::pages::downloads::newest_draggable_download(c.state, &c.window.id),
+        |this, newest| {
+            crate::primitives::file_drag::drags_file_privately(
+                this,
+                &newest.path,
+                newest.file,
+                c.host
+                    .file_icon(&newest.path, crate::primitives::file_drag::FILE_DRAG_ICON),
+            )
+        },
+    )
+    .on_drop({
+        let emit = c.emit.clone();
+        let window_id = c.window.id.clone();
+        move |_: &crate::primitives::file_drag::PrivateFileDrag, window, cx| {
+            toggle_downloads_panel(&emit, &window_id, open, true, window, cx);
+        }
+    })
+    .child(icon(
+        Icon::ArrowDownCircle,
+        DOWNLOADS_GLYPH,
+        p.downloads_tint,
+    ))
+    .when_some(progress, |this, fraction| {
+        this.child(div().centred_overlay().child(progress_ring(
+            19.,
+            fraction as f32,
+            p.downloads_tint.opacity(0.2),
+            p.form_accent,
+        )))
+    })
+    .into_any_element()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -800,8 +795,7 @@ fn header_tools(c: &Chrome, show_incognito: bool) -> Vec<AnyElement> {
                         },
                         p,
                     )
-                    .square(TOOLS_PLATE, TOOLS_RADIUS)
-                    .glyph(TOOLS_GLYPH)
+                    .size(ardia_theme::tokens::icon_button::TOOLBAR)
                     .tooltip(
                         with_shortcut("Hide Tabs", hint(c.state, "toggleSidebar")),
                         p,
@@ -1065,7 +1059,7 @@ mod tests {
 
     #[test]
     fn footer_downloads_sit_centred_on_the_band() {
-        assert_eq!(footer_downloads_inset(), 5.0);
+        assert_eq!(footer_downloads_inset(), 7.0);
     }
 
     #[test]
@@ -1079,7 +1073,7 @@ mod tests {
                 HeaderButton::Reload
             ]
         );
-        assert_eq!(step, 35.0);
+        assert_eq!(step, TOOLS_PITCH);
         let (default_width, _) = nav_buttons_fitting(190.0, true, false);
         assert_eq!(
             default_width,
@@ -1144,7 +1138,7 @@ mod tests {
         }
         let (_, step) = nav_buttons_fitting(190.0, true, false);
         let back = nav_last_center(190.0) - step;
-        assert_eq!(nav_plate(step, Some(back - TOOLS_TOGGLE_X)), 30.25);
+        assert_eq!(nav_plate(step, Some(back - TOOLS_TOGGLE_X)), TOOLS_PLATE);
     }
 
     #[test]

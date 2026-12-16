@@ -268,7 +268,8 @@ pub mod sidebar {
     pub const PINNED_TOP: f32 = 54.0;
     pub const PINNED_TILE_HEIGHT: f32 = 41.0;
     pub const PINNED_TILE_GAP: f32 = 6.0;
-    pub const PINNED_TILE_RADIUS: f32 = 10.0;
+    pub const ROW_RADIUS: f32 = 10.0;
+    pub const PINNED_TILE_RADIUS: f32 = ROW_RADIUS;
     pub const PINNED_RESTING_HAIRLINE: f32 = 0.5;
     pub const ROW_HEIGHT: f32 = 34.0;
     pub const ROW_GAP: f32 = 3.0;
@@ -281,7 +282,7 @@ pub mod sidebar {
     pub const ROW_SELECTED_HAIRLINE: f32 = 0.5;
     pub const GROUP_INDENT: f32 = 16.0;
     pub const GROUP_BORDER: f32 = 0.5;
-    pub const GROUP_RADIUS: f32 = 12.0;
+    pub const GROUP_RADIUS: f32 = crate::tokens::radius::CARD;
     pub const GROUP_INSET: f32 = 3.0;
     pub const SCROLL_EDGE_LINE: f32 = 1.0;
     pub const FOOTER_HEIGHT: f32 = 41.0;
@@ -381,7 +382,7 @@ pub mod sidebar {
     }
 
     pub fn row_radius(height: f32) -> f32 {
-        (height / 3.0).min(10.0)
+        (height / 3.0).min(ROW_RADIUS)
     }
 
     pub fn header_of(address_bar_in_sidebar: bool, lights_y: f32) -> f32 {
@@ -425,6 +426,9 @@ pub mod lights {
 }
 
 pub mod toolbar {
+    pub const BUTTON_GAP: f32 = crate::tokens::space::XS;
+    pub const BUTTON_PITCH: f32 = crate::tokens::icon_button::TOOLBAR.box_size + BUTTON_GAP;
+
     #[derive(Clone, Copy, Debug, PartialEq)]
     pub struct ToolbarRow {
         pub height: f32,
@@ -436,37 +440,41 @@ pub mod toolbar {
         pub field_button: f32,
         pub field_button_radius: f32,
         pub extension_button: f32,
+        pub item_gap: f32,
     }
 
     pub const REGULAR: ToolbarRow = ToolbarRow {
         height: 41.0,
         center: 21.2,
-        button: 30.0,
-        button_radius: 7.0,
+        button: crate::tokens::icon_button::TOOLBAR.box_size,
+        button_radius: crate::tokens::radius::TOOLBAR,
         field: 30.0,
-        field_radius: 8.0,
+        field_radius: crate::tokens::radius::CONTROL,
         field_button: 24.0,
-        field_button_radius: 5.0,
-        extension_button: 28.0,
+        field_button_radius: crate::tokens::concentric(crate::tokens::radius::CONTROL, 3.),
+        extension_button: crate::tokens::icon_button::TOOLBAR.box_size,
+        item_gap: BUTTON_GAP,
     };
 
     pub const COMPACT: ToolbarRow = ToolbarRow {
         height: 28.0,
         center: 14.0,
         button: 22.0,
-        button_radius: 4.0,
+        button_radius: crate::tokens::radius::BADGE,
         field: 22.0,
-        field_radius: 4.0,
+        field_radius: crate::tokens::radius::BADGE,
         field_button: 18.0,
-        field_button_radius: 2.0,
+        field_button_radius: crate::tokens::concentric(crate::tokens::radius::BADGE, 2.),
         extension_button: 22.0,
+        item_gap: crate::tokens::space::XXS,
     };
 
-    pub const ICON_CENTERS: [f32; 4] = [21.0, 56.0, 92.0, 127.0];
-    pub const GLYPH: f32 = 13.0;
-    pub const BREADCRUMB_X: f32 = 153.0;
+    const PITCH: f32 = BUTTON_PITCH;
+    pub const ICON_CENTERS: [f32; 4] = [21.0, 21.0 + PITCH, 21.0 + 2.0 * PITCH, 21.0 + 3.0 * PITCH];
+    pub const GLYPH: f32 = crate::tokens::icon_button::TOOLBAR.glyph;
+    pub const BREADCRUMB_X: f32 =
+        ICON_CENTERS[3] + crate::tokens::icon_button::TOOLBAR.box_size / 2.0 + BUTTON_GAP + 8.0;
     pub const EXTENSION_ICON: f32 = 16.0;
-    pub const ITEM_GAP: f32 = 2.0;
 
     pub const fn row(compact: bool) -> &'static ToolbarRow {
         if compact { &COMPACT } else { &REGULAR }
@@ -483,10 +491,12 @@ pub mod toolbar {
 
 pub mod panel {
     pub const INSET: f32 = 16.0;
-    pub const RADIUS: f32 = 12.0;
+    pub const RADIUS: f32 = crate::tokens::radius::CARD;
     pub const ROW_INSET: f32 = 6.0;
     pub const ROW_PADDING: f32 = INSET - ROW_INSET;
-    pub const ROW_RADIUS: f32 = RADIUS - ROW_INSET;
+    pub fn row_radius() -> f32 {
+        crate::tokens::concentric(crate::tokens::radius::card(), ROW_INSET)
+    }
     pub const ROW_HEIGHT: f32 = 32.0;
     pub const ICON_SLOT: f32 = 20.0;
     pub const ICON_SIZE: f32 = 13.0;
@@ -517,7 +527,7 @@ pub mod tab_strip {
 pub mod split_target {
     pub const REST: [f32; 2] = [0.132, 0.383];
     pub const HOVERED: [f32; 2] = [0.241, 0.69];
-    pub const RADIUS: f32 = 20.0;
+    pub const RADIUS: f32 = crate::tokens::radius::SHEET;
 }
 
 #[cfg(test)]
@@ -868,7 +878,7 @@ mod tests {
     fn panel_grid_lands_titles_on_one_column() {
         assert_eq!(panel::TEXT_COLUMN, 46.0);
         assert_eq!(panel::LIST_PADDING, 10.0);
-        assert_eq!(panel::ROW_RADIUS, 6.0);
+        assert_eq!(panel::row_radius(), 6.0);
         assert_eq!(panel::ROW_PADDING, 10.0);
     }
 

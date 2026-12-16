@@ -25,7 +25,7 @@ pub const TITLE_GAP: f32 = space::S;
 pub const PARAGRAPH_GAP: f32 = space::M;
 pub const BUTTONS_TOP: f32 = space::XL;
 pub const BUTTON_GAP: f32 = space::M;
-pub const BUTTON_HEIGHT: f32 = 28.0;
+pub use crate::primitives::controls::PUSH_HEIGHT as BUTTON_HEIGHT;
 pub const FOCUS_RING: f32 = 2.0;
 pub const FIRST_HEIGHT: f32 = 360.0;
 pub const TOP_FRACTION: f32 = 0.18;
@@ -219,7 +219,7 @@ impl Render for AlertView {
                 div()
                     .w_full()
                     .p(px(FOCUS_RING))
-                    .rounded(px(radius::control() + FOCUS_RING))
+                    .rounded(px(radius::badge() + FOCUS_RING))
                     .border(px(FOCUS_RING))
                     .border_color(if ring {
                         p.form_accent
@@ -230,7 +230,6 @@ impl Render for AlertView {
                         div().w_full().flex().flex_col().child(
                             PushButton::new(("alert-button", index), button.label.clone(), &p)
                                 .kind(button.kind)
-                                .height(BUTTON_HEIGHT)
                                 .on_click(cx.listener(move |view, _, window, cx| {
                                     view.choose(index, window, cx)
                                 })),

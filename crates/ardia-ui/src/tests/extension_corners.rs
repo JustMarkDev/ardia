@@ -275,18 +275,24 @@ fn open_side_panel(browser: &Browser, raw: usize) {
     );
 }
 
-fn page_background(browser: &Browser, cx: &mut TestAppContext, slot: &str) -> Hsla {
+fn assert_page_background(browser: &Browser, cx: &mut TestAppContext, slot: &str) {
     let page = hosted(browser, cx, slot);
-    cx.in_window(browser.handle.into(), |_, window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
-        window
-            .rendered_scene()
-            .attached_native_views()
-            .find(|painted| painted.id == page)
-            .map(|painted| painted.background)
-    })
-    .expect("the extension's page is painted")
+    let painted = cx
+        .update_window(browser.handle.into(), |_, window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            window
+                .rendered_scene()
+                .attached_native_views()
+                .find(|painted| painted.id == page)
+                .map(|painted| painted.background)
+        })
+        .expect("open")
+        .expect("the extension's page is painted");
+    assert_eq!(painted.a, 1.0);
+    let (expected, dark) = browser.view(cx, |view| (view.look.page_background(), view.look.p.dark));
+    assert_eq!(painted, expected);
+    assert_eq!(painted.l < 0.5, dark);
 }
 
 #[gpui::test]
@@ -322,11 +328,7 @@ fn a_dark_side_panel_never_shows_white_behind_its_page_as_it_slides(cx: &mut Tes
         "the body has the same single card layer as the header, so it is never darker or white"
     );
     settle(&browser, cx);
-    let behind_page = page_background(&browser, cx, "extension-side-panel");
-    assert_eq!(
-        behind_page, card,
-        "the colour shown where the page lags is the card colour"
-    );
+    assert_page_background(&browser, cx, "extension-side-panel");
     motion_clock::run_freely();
 }
 
@@ -342,11 +344,7 @@ fn an_open_side_panel_follows_the_appearance_behind_its_page(cx: &mut TestAppCon
         !same_colour_whatever_the_fade(light, dark),
         "the light and dark cards differ"
     );
-    let behind_page = page_background(&browser, cx, "extension-side-panel");
-    assert_eq!(
-        behind_page, light,
-        "after switching to light with the panel open, the colour where its page lags is the light card"
-    );
+    assert_page_background(&browser, cx, "extension-side-panel");
     motion_clock::run_freely();
 }
 
@@ -436,11 +434,7 @@ fn a_dark_extension_popup_never_shows_white_behind_its_page(cx: &mut TestAppCont
         fills.iter().all(|(fill, _)| *fill == card),
         "once shown, the popup paints the card itself, not {fills:?}"
     );
-    assert_eq!(
-        page_background(&browser, cx, "extension-popup"),
-        card,
-        "the colour shown where the popup's page lags is the card colour"
-    );
+    assert_page_background(&browser, cx, "extension-popup");
     motion_clock::run_freely();
 }
 
@@ -451,25 +445,17 @@ fn an_open_extension_popup_follows_the_appearance_behind_its_page(cx: &mut TestA
     let dark = set_appearance(&browser, cx, "dark");
     open_popup(&browser, 0xa000);
     settle(&browser, cx);
-    assert_eq!(page_background(&browser, cx, "extension-popup"), dark);
+    assert_page_background(&browser, cx, "extension-popup");
     let light = set_appearance(&browser, cx, "light");
     assert!(
         !same_colour_whatever_the_fade(light, dark),
         "the light and dark cards differ"
     );
     assert_one_card_layer(&popup_body_fills(&browser, cx), light, "light");
-    assert_eq!(
-        page_background(&browser, cx, "extension-popup"),
-        light,
-        "after switching to light with the popup open, the colour where its page lags is the light card"
-    );
+    assert_page_background(&browser, cx, "extension-popup");
     let dark_again = set_appearance(&browser, cx, "dark");
     assert_eq!(dark_again, dark);
     assert_one_card_layer(&popup_body_fills(&browser, cx), dark, "dark again");
-    assert_eq!(
-        page_background(&browser, cx, "extension-popup"),
-        dark,
-        "switching back to dark with the popup open brings the dark card back behind its page"
-    );
+    assert_page_background(&browser, cx, "extension-popup");
     motion_clock::run_freely();
 }

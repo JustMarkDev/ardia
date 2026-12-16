@@ -1,0 +1,10 @@
+id: no-raw-radius-const
+valid:
+  - "pub const ROW_RADIUS: f32 = ardia_theme::tokens::radius::CONTROL;"
+  - "pub const PILL_RADIUS: f32 = ardia_theme::tokens::radius::capsule(PILL_HEIGHT);"
+  - "pub const POPOVER_SHADOW_RADIUS: f32 = 18.;"
+  - "pub const CORNER_INSET: f32 = 8.0;"
+invalid:
+  - "pub const ROW_RADIUS: f32 = 6.0;"
+  - "const CORNER: f32 = 7.0;"
+  - "pub const CARD_RADIUS: f32 = 14;"

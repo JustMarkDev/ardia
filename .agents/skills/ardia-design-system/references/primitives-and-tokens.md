@@ -23,7 +23,7 @@ Use `space::*` for all padding, margins, and flex gaps:
 | `space::HUGE` | `32` | Large layout gutters |
 
 ### Radii (`radius::*()` — Role-Named, Never Raw `px(>=4)`)
-Always call the function forms (`radius::panel()`, etc.) so custom theme looks apply automatically. Enforced by `crates/ardia-ui/src/tests/ui_consistency.rs`.
+Always call the function forms (`radius::panel()`, etc.) so custom theme looks apply automatically.
 
 | Token | Base pt | Role |
 | --- | --- | --- |
@@ -65,7 +65,7 @@ Weights (`ardia_theme::tokens::FontWeight`): `Regular` (400), `Medium` (500), `S
 
 ### Containers & Elevation (`shadow::*`, `sheet_width::*`, `popover_width::*`)
 - **Popovers**: `popover_width::S` (`300`), `M` (`340`), `L` (`360`) + `shadow::POPOVER` (`y=8, blur=18`).
-- **Dialogs / Sheets**: `SheetSize::Xs` (`320`), `S` (`420`), `M` (`440`), `L` (`480`), `Xl` (`560`) + `shadow::DIALOG` (`y=10, blur=24`) or `shadow::SHEET` (`y=8, blur=20`).
+- **Dialogs / Sheets**: `SheetSize::Xs` (`320`), `S` (`420`), `M` (`440`), `L` (`480`) + `shadow::DIALOG` (`y=10, blur=24`) or `shadow::SHEET` (`y=8, blur=20`).
 - **Cards / Peek**: `shadow::CARD` (`y=6, blur=16`), `shadow::PEEK` (`y=6, blur=20`).
 - **Tooltips**: `shadow::TOOLTIP` (`y=1, blur=4`).
 - **Hairlines**: `hairline::PANEL` (`0.5`), `hairline::RING` (`0.5`), `THICK_HAIRLINE` (`1.0`).
@@ -89,9 +89,9 @@ Weights (`ardia_theme::tokens::FontWeight`): `Regular` (400), `Medium` (500), `S
 
 ### Buttons (Consolidate — Stop Mixing 4 Button Types)
 1. **`IconButton`** (`primitives/controls/buttons.rs`): all icon-only buttons. Always specify `.size(icon_button::*)`, `.tooltip(...)`, and accessible label.
-2. **`PushButton`** (`primitives/controls/buttons.rs`): all standard labeled buttons (`ButtonKind::Primary`, `Secondary`, `Quiet`, `Destructive`). Prefer `PushButton` over `PillButton` in dialogs, settings, and forms.
-3. **`TextButton`** (`primitives/controls/buttons.rs`): inline low-emphasis text links/actions (`Clear`, `Reset`, `Learn more`).
-4. **`CloseButton`** (`primitives/controls/buttons.rs`): `CloseLook::Panel` (panel/sheet corner `×`), `CloseLook::Art` (over media/artwork), `CloseLook::Hud` (floating HUD).
+2. **`PushButton`** (`primitives/controls/buttons.rs`): all standard labeled buttons via `PushButton::new(id, label, p).kind(kind)` with `ButtonKind::Plain`, `Primary`, `Destructive` or `Link`. Prefer `PushButton` over `PillButton` in dialogs, settings, and forms.
+3. **`PushButton` with `ButtonKind::Link`** (`primitives/controls/buttons.rs`): inline low-emphasis text links/actions (`Clear`, `Reset`, `Learn more`).
+4. **`CloseButton::new(id, p)`** supplies the shared dismiss control. Set its tooltip and wire the close action.
 5. **`StepperButton`**: paired `−`/`+` controls (zoom, font size).
 
 *Avoid adding new `PillButton` call sites* unless strictly matching a Dia capsule prompt pill (`pill_height::PROMPT`); consolidate pill/push variants over time instead of multiplying button structs.
@@ -103,7 +103,7 @@ Weights (`ardia_theme::tokens::FontWeight`): `Regular` (400), `Medium` (500), `S
 
 ### Forms & Indicators (`primitives/controls/forms.rs` & `buttons.rs`)
 - **`Toggle`**, **`Checkbox`**, **`radio()`**, **`Slider`**, **`Segmented`**, **`PopUp`**, **`Swatch`**
-- **`field_box(p)`**, **`text_field_box(p, invalid)`**, **`multiline_field_box(p, invalid)`**, **`search_field_box(p)`**, **`bare_search_field(p)`**
+- **`field_box(p)`**, **`text_field_box(&input, p, invalid)`**, **`multiline_text_field(&input, p, invalid)`**, **`search_field_box(&input, p)`**, **`bare_search_field(&input, p)`**
 - **`Badge` / `badge(text, p)`**, **`KeyCap` / `keycap(text, p)`**, **`spinner`**, **`progress_ring`**, **`progress_bar`**
 
 ---
@@ -127,15 +127,6 @@ Weights (`ardia_theme::tokens::FontWeight`): `Regular` (400), `Medium` (500), `S
 
 ## 4. Structural Consistency Guards
 
-Automated checks run via `scripts/lint-patterns.sh --test` (`tools/lint-rules/rules/*.yml`, ported from Outtrue / `interfaces.dev/magazine/lint-rules` for GPUI) and `crates/ardia-ui/src/tests/`:
-
-- **Accessibility (`tools/lint-rules/rules/`)**: `aria-label-needs-role`, `icon-button-label`, `reveal-on-focus`, `descriptive-link-text`.
-- **Layout & Typography**: `flex-text-without-min-width`, `complete-truncation`, `no-squashed-icons`, `smart-punctuation`.
-- **Tokens & Motion**: `no-raw-text-size`, `no-raw-rounded-literal` (warn), `no-raw-box-shadow`, `no-raw-color-literal` (warn), `spring-tokens`, `squared-alpha`.
-- **Liquid Glass & Primitives**: `no-glass-on-glass`, `no-hardcoded-glass`, `no-raw-glass-outside-primitives`, `one-way-primitive-imports`.
-- **Runtime & Visual Suites (`crates/ardia-ui/src/tests/`)**:
-  - `ui_consistency.rs`: forbids literal `.rounded(px(>=4))` and UK `'colour'` spelling in production `crates/ardia-ui/src/`.
-  - `visual_invariants.rs`: checks WCAG contrast (`>= 4.5:1` text, `>= 3.0:1` UI) across 10 extreme saturated themes + horizontal/viewport containment.
-  - `ui_invariants.rs` & `a11y_labels.rs`: checks AX roles, labels, and UI invariants.
-
-When fixing a class of UI drift, add a rule in `tools/lint-rules/rules/` (with valid/invalid tests in `tools/lint-rules/tests/`) or a guard in `ui_consistency.rs` in the same PR so the drift cannot return.
+- `scripts/lint-patterns.sh --test` runs the examples and scans source. Check `tools/lint-rules/design-system.cjs` and `tools/lint-rules/rules/` for the current rules and severity.
+- `scripts/gpui-invariants.test.mjs` checks shared control gallery coverage and design conventions.
+- Use `visual_invariants.rs` and `a11y_labels.rs` in `crates/ardia-ui/src/tests/` for contrast and accessibility coverage. Add a focused interaction test for changed behavior.

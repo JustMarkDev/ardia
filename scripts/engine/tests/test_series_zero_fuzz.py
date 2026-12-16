@@ -1,3 +1,4 @@
+import argparse
 import contextlib
 import hashlib
 import importlib.util
@@ -1195,6 +1196,74 @@ class Extend(unittest.TestCase):
         content = {"files": manifest["files"], "absent": manifest["absent"], "provenance": manifest["provenance"]}
         self.assertEqual(series_base.content_revision(manifest),
                          hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()[:12])
+
+    def extend_args(self, check_only, helium=None):
+        return argparse.Namespace(platform="linux", cpu="x64", src=os.path.join(self.dir, "no-tree"), archive=None,
+                                  cache=os.path.join(self.dir, "cache"), dest=None, check_only=check_only,
+                                  helium=helium or self.helium, helium_platform=self.helium)
+
+    def run_extend(self, args, required):
+        manifest, archive = self.base_archive()
+        steps = mock.Mock()
+        steps.read_series.return_value = []
+        with mock.patch.object(series_base, "identity", return_value=self.ident), \
+                mock.patch.object(packer, "pinned_archive", return_value=archive) as pinned, \
+                mock.patch.object(series_base, "load_series", return_value=steps), \
+                mock.patch.object(series_base, "base_paths", return_value=(required, {})), \
+                mock.patch.object(packer, "step3_named_files", return_value={"chrome/VERSION"}), \
+                mock.patch.object(packer, "tree_version", side_effect=AssertionError("read the tree")) as tree, \
+                mock.patch.object(packer, "helium_for_check", return_value=[(self.helium, self.pinned)]):
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                try:
+                    packer.cmd_extend(args)
+                    code = 0
+                except SystemExit as stop:
+                    code = stop.code
+                except series_base.Problem as problem:
+                    code, err = "problem", io.StringIO(str(problem))
+        return code, out.getvalue() + err.getvalue(), pinned, tree
+
+    def test_check_only_says_in_seconds_without_a_tree_that_a_helium_file_needs_a_repack(self):
+        code, text, pinned, tree = self.run_extend(self.extend_args(True), {
+            "components/store/helium.cc": "pr.patch", "components/store/new.cc": "pr.patch"})
+        self.assertEqual(code, 3)
+        self.assertIn("components/store/helium.cc: step 3 may change it (helium/patches/core/p.patch names it)", text)
+        self.assertNotIn("components/store/new.cc: ", text)
+        self.assertIn("Engine series base workflow", text)
+        self.assertTrue(pinned.call_args.kwargs["download"])
+        tree.assert_not_called()
+
+    def test_check_only_passes_without_a_tree_when_every_missing_file_can_come_from_the_tag(self):
+        code, text, _, tree = self.run_extend(self.extend_args(True), {"components/store/new.cc": "pr.patch"})
+        self.assertEqual(code, 0)
+        self.assertIn("extend can add all 1 files", text)
+        tree.assert_not_called()
+
+    def test_extend_refuses_a_helium_file_before_it_reads_the_tree(self):
+        code, text, pinned, tree = self.run_extend(self.extend_args(False), {"components/store/domsub.cc": "pr.patch"})
+        self.assertEqual(code, "problem")
+        self.assertIn("helium/domain_substitution.list names it", text)
+        self.assertFalse(pinned.call_args.kwargs["download"])
+        tree.assert_not_called()
+
+    def test_step3_blockers_read_only_the_name_the_archive_and_helium(self):
+        blocked = packer.step3_blockers(["components/store/new.cc", "components/store/helium.cc", "chrome/app/x.grdp",
+                                         "ardia/layer.cc"], self.checkouts, absent=["ardia/layer.cc"], named=set())
+        self.assertEqual(sorted(blocked), ["ardia/layer.cc", "chrome/app/x.grdp", "components/store/helium.cc"])
+
+    def test_a_helium_checkout_without_the_pinned_commit_is_fetched_at_depth_one_into_the_cache(self):
+        cache = os.path.join(self.dir, "cache", "series-base")
+        with mock.patch.object(packer, "helium_url", return_value="file://" + self.helium):
+            got = packer.helium_checkout("helium", "helium-chromium", self.pinned, beside=os.path.join(self.dir, "none"),
+                                         cache=cache)
+            self.assertEqual(got, os.path.join(self.dir, "cache", "helium", f"helium-{self.pinned[:12]}"))
+            self.assertEqual(packer.helium_mentions([(got, self.pinned)], "components/store/helium.cc"),
+                             [f"helium-{self.pinned[:12]}/patches/core/p.patch"])
+        self.assertEqual(packer.helium_checkout("helium", "helium-chromium", self.pinned, beside=self.dir, cache=cache),
+                         self.helium)
+        with self.assertRaises(series_base.Problem):
+            packer.helium_checkout("helium", "helium-chromium", "f" * 40, given=self.helium, cache=cache)
 
 
 if __name__ == "__main__":

@@ -655,22 +655,22 @@ mod tests {
         use crate::tokens::radius;
         assert_eq!(
             [
+                radius::badge(),
                 radius::control(),
-                radius::tile(),
-                radius::panel(),
+                radius::card(),
                 radius::sheet(),
                 radius::toolbar(),
                 radius::chrome(),
                 radius::pinned(),
             ],
-            [4.0, 8.0, 12.0, 16.0, 7.0, 10.0, 10.0]
+            [4.0, 8.0, 12.0, 16.0, 8.0, 10.0, 10.0]
         );
         let (look, _) = parsed(json!({"metrics": {"radius": {"panel": 20, "row": 4}}}));
         assert!(set_active_look(look));
-        let themed = (radius::panel(), radius::chrome(), radius::tile());
+        let themed = (radius::card(), radius::chrome(), radius::control());
         set_active_look(None);
         assert_eq!(themed, (20.0, 4.0, 8.0));
-        assert_eq!(radius::panel(), 12.0);
+        assert_eq!(radius::card(), 12.0);
     }
 
     #[test]

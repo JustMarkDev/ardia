@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
 import net from "node:net";
 import { join } from "node:path";
-import { FIELD_COLOR, PAGE_COLOR, X11_MENU_SHOTS, backtraceCommand, displayLaunch, isTransientStartupTimeout, menuBoxOverPage, pagePressAway, verifyX11Menu, captureBacktrace, checkLayout, crashedBeforeSocket, PAINT_MIN_PIXELS, paintVerdict, parseArgs, parseProcStat, quitOnceReady, resolveAppLayout, RPM_REPOSITORY_FILES, runSmoke, sampleScreenWithX11, statusReady, tabLoaded, tryConnectUnix, waitForPaint, watchProcessFamily, xDisplayOf, COMPOSITED_START, launchCommand } from "./smoke-gpui.mjs";
+import { FIELD_COLOR, PAGE_COLOR, X11_COMMAND_BAR_SHOTS, X11_MENU_SHOTS, verifyX11CommandBar, backtraceCommand, displayLaunch, isTransientStartupTimeout, menuBoxOverPage, pagePressAway, verifyX11Menu, captureBacktrace, checkLayout, crashedBeforeSocket, PAINT_MIN_PIXELS, paintVerdict, parseArgs, parseProcStat, quitOnceReady, resolveAppLayout, RPM_REPOSITORY_FILES, runSmoke, sampleScreenWithX11, statusReady, tabLoaded, tryConnectUnix, waitForPaint, watchProcessFamily, xDisplayOf, COMPOSITED_START, launchCommand } from "./smoke-gpui.mjs";
 import { test } from "node:test";
 import { paintedScreen, blankScreen, makeTempDir, killRecorded, fakeApp, alive, OUTPUT, PAGE_RECT, FIELD_RECT } from "./smoke-gpui-fixtures.mjs";
 
@@ -1019,6 +1019,69 @@ test("the X11 menu check fails when the click that closes the menu also reaches 
   const { run, results } = x11MenuRun(t, { pageClickClosesMenu: true, pageTakesClick: true });
   await assert.rejects(run, /menu: a click on the page at \(990,775\) closed the sidebar's menu, but the page took it too \(1 more page clicks\), so it would press whatever lay under the menu \(x11-menu-page-click\.png\)/);
   assert.equal(results.length, 1);
+});
+
+function x11CommandBarRun(t, { pageClickClosesBar, pageClicks = 1, chordReachesField = false }) {
+  const outRoot = makeTempDir(t);
+  const presses = [];
+  const chords = [];
+  const settings = [];
+  let bar = false;
+  const events = [];
+  const server = { events: (type) => events.filter((event) => event.type === type) };
+  const click = (point, button) => {
+    presses.push({ ...point, button });
+    if (pageClickClosesBar) bar = false;
+    for (let i = 0; i < pageClicks; i += 1) events.push({ type: "click", seq: events.length });
+  };
+  const keys = (chord) => {
+    chords.push(chord);
+    bar = settings.some((values) => values.newTabOpens === "commandBar");
+    if (chordReachesField) events.push({ type: "input", seq: events.length });
+  };
+  const setSettings = async (values) => {
+    settings.push(values);
+    return { ok: true };
+  };
+  const capture = () => {
+    const screen = x11Screen({ menu: false });
+    if (bar) {
+      for (let y = PAGE_RECT.y + 40; y < PAGE_RECT.y + 140; y += 1) {
+        for (let x = PAGE_RECT.x + 100; x < PAGE_RECT.x + 500; x += 1) screen.pixels.set([250, 250, 250], (y * OUTPUT.width + x) * 3);
+      }
+    }
+    return screen;
+  };
+  const results = [];
+  const run = verifyX11CommandBar({ display: { DISPLAY: ":99" }, server, outRoot, page: PAGE_RECT, scale: 1, results, setSettings, tools: { capture, click, keys, stageTimeoutMs: 600 } });
+  return { run, results, presses, chords, settings, outRoot };
+}
+
+test("the X11 command bar check opens the bar with Ctrl+T and passes once a click on the page closes it", async (t) => {
+  const { run, results, presses, chords, settings, outRoot } = x11CommandBarRun(t, { pageClickClosesBar: true });
+  await run;
+  assert.deepEqual(settings, [{ newTabOpens: "commandBar" }]);
+  assert.deepEqual(chords, ["ctrl+t"]);
+  assert.deepEqual(presses, [{ ...pagePressAway(PAGE_RECT), button: 1 }]);
+  assert.match(results[0], /^PASS {2}command bar: Ctrl\+T over the page opened the command bar over it on X11, covering 40000 of the page's pixels/);
+  assert.match(results[1], /^PASS {2}command bar: a click on the page at \(990,775\) closed it and the page shows whole again, and the page took that click once/);
+  assert.ok(existsSync(join(outRoot, X11_COMMAND_BAR_SHOTS.open)) && existsSync(join(outRoot, X11_COMMAND_BAR_SHOTS.pageClick)));
+  assert.equal(existsSync(join(outRoot, "x11-frame.ppm")), false, "the raw frame is cleaned up");
+});
+
+test("the X11 command bar check fails when a click on the page leaves the command bar open (#8942)", async (t) => {
+  const { run, results } = x11CommandBarRun(t, { pageClickClosesBar: false });
+  await assert.rejects(run, /command bar: a click on the page at \(990,775\) left the command bar open: 40000 of the page's pixels are still covered \(x11-command-bar-page-click\.png, #8942\)/);
+  assert.equal(results.length, 1);
+});
+
+test("the X11 command bar check fails when the click reaches the page other than once or the chord reaches its field", async (t) => {
+  const twice = x11CommandBarRun(t, { pageClickClosesBar: true, pageClicks: 2 });
+  await assert.rejects(twice.run, /command bar: a click on the page at \(990,775\) closed the command bar but reached the page 2 times, not once/);
+  const never = x11CommandBarRun(t, { pageClickClosesBar: true, pageClicks: 0 });
+  await assert.rejects(never.run, /command bar: a click on the page at \(990,775\) closed the command bar but reached the page 0 times, not once/);
+  const typed = x11CommandBarRun(t, { pageClickClosesBar: true, chordReachesField: true });
+  await assert.rejects(typed.run, /command bar: Ctrl\+T and the click reached the page's field/);
 });
 
 test("runSmoke retries hello and status when Ardia transiently times out during cold startup", async (t) => {

@@ -154,7 +154,7 @@ pub fn marquee(
         iterations,
         line,
         text: single_line(text.into()),
-        color: gpui::black(),
+        color: crate::primitives::theme_bridge::hsla(ardia_theme::tokens::media::BACKDROP),
         font_size: crate::primitives::tokens::type_size::body(),
         line_height: 16.0,
         weight: FontWeight::NORMAL,

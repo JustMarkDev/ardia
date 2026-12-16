@@ -208,6 +208,7 @@ impl NativeViews {
         }
         match existing {
             Some((owner, view)) if owner == me => {
+                view.set_background(background, cx);
                 self.slots.insert(slot, pointer);
                 return Some(view);
             }

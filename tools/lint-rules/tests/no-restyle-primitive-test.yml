@@ -1,0 +1,13 @@
+id: no-restyle-primitive
+valid:
+  - "fn example() { PushButton::new(id, title, p).kind(ButtonKind::Primary).on_click(run); }"
+  - "fn example() { IconButton::new(id, icon, p).size(icon_button::M).ml(px(space::S)).flex_none(); }"
+  - "fn example() { div().bg(p.panel).rounded(px(radius::panel())).child(MenuRow::new(id, title, p)); }"
+  - "fn example() { field_box(p).w_full().mt(px(space::M)); }"
+invalid:
+  - "fn example() { field_box(p).bg(p.panel).rounded(px(radius::tile())); }"
+  - "fn example() { crate::primitives::list::row_description(text, p).text_color(p.accent); }"
+  - "fn example() { PushButton::new(id, title, p).bg(p.accent).on_click(run); }"
+  - "fn example() { IconButton::new(id, icon, p).rounded(px(radius::tile())); }"
+  - "fn example() { crate::primitives::controls::MenuRow::new(id, title, p).text_color(p.text_secondary); }"
+  - "fn example() { ListRow::new(id, p).px(px(space::L)).hover(|s| s.bg(p.row_hover)); }"

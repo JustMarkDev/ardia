@@ -47,6 +47,8 @@ impl SidebarEdge {
         let activation = cx.observe_window_activation(window, |view, window, cx| {
             if window.is_window_active() {
                 view.sidebar_edge_focus_gained(window, cx);
+            } else {
+                view.sidebar_edge_focus_lost(window, cx);
             }
         });
         SidebarEdge {
@@ -248,6 +250,19 @@ impl BrowserWindowView {
         self.apply_sidebar_edge(outcome, window, cx);
     }
 
+    pub(crate) fn sidebar_edge_left_outer_edge(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ui.edge = false;
+        let outcome = self
+            .sidebar_edge
+            .peek
+            .left_past_outer_edge(crate::sidebar::motion_clock::now());
+        self.apply_sidebar_edge(outcome, window, cx);
+    }
+
     pub(crate) fn sidebar_peek_hover(
         &mut self,
         hovered: bool,
@@ -326,6 +341,14 @@ impl BrowserWindowView {
         if self.sidebar_edge.peek.gate.focus_gained(enabled) {
             self.update_peek(window, cx);
         }
+    }
+
+    fn sidebar_edge_focus_lost(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let at = self
+            .sidebar_edge
+            .peek
+            .focus_lost(crate::sidebar::motion_clock::now());
+        self.schedule_sidebar_close(at, window, cx);
     }
 
     fn apply_sidebar_edge(
@@ -476,7 +499,7 @@ impl BrowserWindowView {
             &self.emit,
             pointer,
             self.sidebar_edge.peek.strip_over,
-            !self.sidebar_edge.peek.arm.armed,
+            !self.sidebar_edge.peek.arm.armed || self.sidebar_edge.peek.dwelling(),
             cover_page,
         ))
     }

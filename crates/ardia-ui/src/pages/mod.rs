@@ -1,4 +1,14 @@
 pub mod bookmarks;
+#[cfg(any(debug_assertions, feature = "preview"))]
+mod components;
+#[cfg(feature = "preview")]
+pub struct PreviewScroll(pub gpui::ScrollHandle);
+#[cfg(feature = "preview")]
+impl gpui::Global for PreviewScroll {}
+#[cfg(feature = "preview")]
+pub fn preview_section(name: &str) -> Option<&'static str> {
+    components::section_anchor(&format!("ardia://design-system#{name}"))
+}
 pub mod downloads;
 pub mod history;
 pub mod history_model;
@@ -20,20 +30,23 @@ pub const MAX_QUERY: usize = 512;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InternalPage {
     NewTab,
-    History { query: String },
-    Bookmarks { query: String },
+    History {
+        query: String,
+    },
+    Bookmarks {
+        query: String,
+    },
     Downloads,
-    Plugin { key: Option<String> },
+    #[cfg(any(debug_assertions, feature = "preview"))]
+    Components {
+        section: Option<&'static str>,
+    },
+    Plugin {
+        key: Option<String>,
+    },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum PageKind {
-    NewTab,
-    History,
-    Bookmarks,
-    Downloads,
-    Plugin,
-}
+pub use crate::primitives::favicon::PageKind;
 
 fn percent_decode(text: &str) -> String {
     let bytes = text.as_bytes();
@@ -73,13 +86,17 @@ fn clean(text: String, limit: usize) -> String {
         .collect()
 }
 
+fn after_scheme(url: &str) -> Option<&str> {
+    url.get(SCHEME.len()..).filter(|_| {
+        url.get(..SCHEME.len())
+            .is_some_and(|scheme| scheme.eq_ignore_ascii_case(SCHEME))
+    })
+}
+
 impl InternalPage {
     pub fn of(url: &str) -> Option<Self> {
         let url = ardia_state::tabs::app_new_tab_address(url.trim().to_owned());
-        let rest = url.get(SCHEME.len()..).filter(|_| {
-            url.get(..SCHEME.len())
-                .is_some_and(|scheme| scheme.eq_ignore_ascii_case(SCHEME))
-        })?;
+        let rest = after_scheme(&url)?;
         let host_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
         let host = rest[..host_end].to_ascii_lowercase();
         let query = rest[host_end..]
@@ -92,6 +109,10 @@ impl InternalPage {
             "history" => InternalPage::History { query: text("q") },
             "bookmarks" => InternalPage::Bookmarks { query: text("q") },
             "downloads" => InternalPage::Downloads,
+            #[cfg(any(debug_assertions, feature = "preview"))]
+            "design-system" => InternalPage::Components {
+                section: components::section_anchor(rest),
+            },
             "plugin" => InternalPage::Plugin {
                 key: rest[host_end..]
                     .strip_prefix('/')
@@ -108,6 +129,8 @@ impl InternalPage {
             InternalPage::History { .. } => PageKind::History,
             InternalPage::Bookmarks { .. } => PageKind::Bookmarks,
             InternalPage::Downloads => PageKind::Downloads,
+            #[cfg(any(debug_assertions, feature = "preview"))]
+            InternalPage::Components { .. } => PageKind::Components,
             InternalPage::Plugin { .. } => PageKind::Plugin,
         }
     }
@@ -132,6 +155,11 @@ impl InternalPage {
                 format!("ardia://bookmarks?q={}", encode_uri_component(query))
             }
             InternalPage::Downloads => "ardia://downloads".into(),
+            #[cfg(any(debug_assertions, feature = "preview"))]
+            InternalPage::Components { section } => match section {
+                Some(anchor) => format!("ardia://design-system#{anchor}"),
+                None => "ardia://design-system".into(),
+            },
             InternalPage::Plugin { key: Some(key) } => format!("ardia://plugin/{key}"),
             InternalPage::Plugin { key: None } => "ardia://plugin".into(),
         }
@@ -145,17 +173,9 @@ impl PageKind {
             PageKind::History => "History",
             PageKind::Bookmarks => "Bookmarks",
             PageKind::Downloads => "Downloads",
+            #[cfg(any(debug_assertions, feature = "preview"))]
+            PageKind::Components => "Design System",
             PageKind::Plugin => "Plugin page",
-        }
-    }
-
-    pub fn icon(self) -> Icon {
-        match self {
-            PageKind::NewTab => Icon::ArdiaMark,
-            PageKind::History => Icon::History,
-            PageKind::Bookmarks => Icon::Bookmark,
-            PageKind::Downloads => Icon::ArrowDownCircle,
-            PageKind::Plugin => Icon::Puzzle,
         }
     }
 
@@ -169,6 +189,8 @@ impl PageKind {
                 query: String::new(),
             },
             PageKind::Downloads => InternalPage::Downloads,
+            #[cfg(any(debug_assertions, feature = "preview"))]
+            PageKind::Components => InternalPage::Components { section: None },
             PageKind::Plugin => InternalPage::Plugin { key: None },
         }
     }
@@ -234,12 +256,37 @@ pub fn internal_page(
             chrome_slots::compose(SlotId::PageRoot, window, Some(key), unavailable)
         }
         InternalPage::Plugin { key: None } => unavailable(),
+        #[cfg(any(debug_assertions, feature = "preview"))]
+        InternalPage::Components { .. } => components::GalleryPage::new(c, tab).into_any_element(),
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn component_gallery_leaves_chromium_components_alone() {
+        assert_eq!(InternalPage::of("ardia://components"), None);
+        #[cfg(any(debug_assertions, feature = "preview"))]
+        {
+            let page = PageKind::Components.page();
+            assert_eq!(page.title(), "Design System");
+            assert_eq!(InternalPage::of(&page.url()), Some(page));
+            assert_eq!(
+                InternalPage::of("ardia://design-system#unknown"),
+                Some(PageKind::Components.page())
+            );
+            assert_eq!(
+                InternalPage::of("ardia://design-system#glass")
+                    .unwrap()
+                    .url(),
+                "ardia://design-system#glass"
+            );
+        }
+        #[cfg(not(any(debug_assertions, feature = "preview")))]
+        assert_eq!(InternalPage::of("ardia://design-system"), None);
+    }
 
     #[test]
     fn internal_urls_parse_and_round_trip() {

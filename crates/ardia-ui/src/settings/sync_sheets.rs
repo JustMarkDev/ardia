@@ -7,8 +7,8 @@ use ardia_state::ProfileId;
 use ardia_state::profiles::Profile;
 use ardia_theme::ProfileColor;
 use gpui::{
-    AnyElement, Context, Entity, FontWeight, HighlightStyle, Image, IntoElement, ParentElement,
-    SharedString, Styled, StyledText, UnderlineStyle, Window, div, prelude::*,
+    AnyElement, Context, Entity, HighlightStyle, Image, IntoElement, ParentElement, SharedString,
+    Styled, StyledText, UnderlineStyle, Window, div, prelude::*,
 };
 
 use crate::host::{Confirmation, NativeMenuItem};
@@ -1049,14 +1049,6 @@ pub fn saved_label(path: &str) -> String {
     }
 }
 
-fn warning_fill(dark: bool) -> gpui::Hsla {
-    if dark {
-        gpui::rgba(0xff9f0a1f).into()
-    } else {
-        gpui::rgba(0xff95001a).into()
-    }
-}
-
 fn recovery_kit_sheet(
     view: &SettingsWindowView,
     preview: Option<Arc<Image>>,
@@ -1087,8 +1079,8 @@ fn recovery_kit_sheet(
                 .debug_selector(|| "sync-kit-warning".into())
                 .mt(px(space::XL))
                 .p(px(space::ML))
-                .rounded(px(radius::panel()))
-                .bg(warning_fill(view.look.dark))
+                .rounded(px(radius::card()))
+                .bg(p.warning.opacity(if p.dark { 0.12 } else { 0.1 }))
                 .flex()
                 .gap(px(space::M))
                 .child(div().flex_none().size(px(16.)).flex().items_center().justify_center().child(icon(Icon::from_symbol("exclamationmark.triangle.fill").unwrap_or(Icon::ExclamationCircleFill), 12., p.warning)))
@@ -1110,11 +1102,13 @@ fn recovery_kit_sheet(
         .flex_none()
         .w(px(PREVIEW_WIDTH))
         .h(px(PREVIEW_HEIGHT))
-        .rounded(px(radius::control()))
+        .rounded(px(radius::badge()))
         .overflow_hidden()
         .border_1()
         .border_color(p.group_border)
-        .bg(gpui::white())
+        .bg(crate::primitives::theme_bridge::hsla(
+            ardia_theme::RgbaColor::WHITE,
+        ))
         .children(preview.map(|image| gpui::img(image).w(px(PREVIEW_WIDTH)).h(px(PREVIEW_HEIGHT))));
     Dialog::sheet("sync-kit-sheet", SheetSize::L, &p)
         .on_dismiss(view.emit.dismiss(command("close")))
@@ -1482,10 +1476,14 @@ fn connect_sheet(
         .debug_selector(|| "sync-code".into())
         .flex_none()
         .size(px(frame))
-        .rounded(px(radius::tile()))
+        .rounded(px(radius::control()))
         .border_1()
         .border_color(p.group_border)
-        .bg(if shown { gpui::white() } else { p.group_fill })
+        .bg(if shown {
+            crate::primitives::theme_bridge::hsla(ardia_theme::RgbaColor::WHITE)
+        } else {
+            p.group_fill
+        })
         .flex()
         .items_center()
         .justify_center()
@@ -1512,7 +1510,7 @@ fn connect_sheet(
             .debug_selector(|| "sync-words".into())
             .mt(px(space::XL))
             .p(px(space::ML))
-            .rounded(px(radius::tile()))
+            .rounded(px(radius::control()))
             .bg(p.group_fill)
             .flex()
             .flex_wrap()
@@ -1749,7 +1747,7 @@ pub fn row(
         .py(px(crate::settings::panes::ROW_PAD_Y))
         .flex()
         .items_center()
-        .gap(px(12.))
+        .gap(px(space::L))
         .children(glyph)
         .child(
             div()
@@ -1763,7 +1761,7 @@ pub fn row(
                 .when_some(detail, |this, detail| {
                     this.child(
                         div()
-                            .mt(px(2.))
+                            .mt(px(space::XXS))
                             .text_size(px(crate::primitives::tokens::type_size::caption()))
                             .line_height(px(crate::primitives::tokens::line_height::caption()))
                             .text_color(p.text_secondary)
@@ -1830,33 +1828,7 @@ fn header(
     detail: Option<String>,
     action: Option<AnyElement>,
 ) -> AnyElement {
-    div()
-        .mt(px(crate::settings::panes::SECTION_TOP))
-        .mb(px(6.))
-        .px(px(6.))
-        .flex()
-        .items_end()
-        .child(
-            div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .child(
-                    crate::settings::panes::body_text()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(title),
-                )
-                .when_some(detail, |this, detail| {
-                    this.child(
-                        div()
-                            .mt(px(4.))
-                            .text_size(px(crate::primitives::tokens::type_size::small()))
-                            .line_height(px(crate::primitives::tokens::line_height::body()))
-                            .text_color(p.text_secondary)
-                            .child(SharedString::from(detail)),
-                    )
-                }),
-        )
+    crate::primitives::list::group_header(p, title, detail.map(Into::into))
         .children(action)
         .into_any_element()
 }

@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use ardia_theme::tokens::space;
 use gpui::{
-    AnyElement, App, Context, CursorStyle, DispatchPhase, FontWeight, Hsla, ImageSource,
-    KeyDownEvent, MouseButton, MouseExitEvent, MouseMoveEvent, MouseUpEvent, ObjectFit,
-    RenderImage, ScrollEvent, SharedString, Window, canvas, div, img, prelude::*,
+    AnyElement, App, Context, CursorStyle, DispatchPhase, FontWeight, ImageSource, KeyDownEvent,
+    MouseButton, MouseExitEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, RenderImage, ScrollEvent,
+    SharedString, Window, canvas, div, img, prelude::*,
 };
 
 use crate::keybindings::Dismiss;
@@ -33,13 +33,12 @@ pub fn capture_block_hint_on(platform: ardia_state::shortcuts::Platform) -> &'st
     }
 }
 pub(super) const RING: f32 = 4.0;
-pub(super) const LENS_PADDING: f32 = 6.0;
+pub(super) const LENS_PADDING: f32 = ardia_theme::tokens::space::S;
 const HINT_TOP: f32 = 12.0;
-const BADGE_GAP: f32 = 6.0;
+const BADGE_GAP: f32 = ardia_theme::tokens::space::S;
 const BADGE_EDGE_ROOM: f32 = 60.0;
-const CORNER: f32 = 7.0;
+const CORNER: f32 = ardia_theme::tokens::radius::CONTROL;
 const WASH: f32 = 0.25;
-const DARK_RING: u32 = 0x151C30;
 
 pub struct LensScene {
     pub outer: CaptureRect,
@@ -56,14 +55,6 @@ pub struct CaptureScene {
 
 fn page_px(points: f32) -> gpui::Pixels {
     gpui::px(points)
-}
-
-fn ring_color(dark: bool) -> Hsla {
-    if dark {
-        gpui::rgb(DARK_RING).into()
-    } else {
-        gpui::white()
-    }
 }
 
 fn pane_corners<E: Styled>(element: E, c: &Chrome) -> E {
@@ -126,7 +117,13 @@ impl BrowserWindowView {
                 c,
             ))
             .child(pane_corners(
-                div().absolute().inset_0().bg(gpui::black().opacity(WASH)),
+                div()
+                    .absolute()
+                    .inset_0()
+                    .bg(crate::primitives::theme_bridge::hsla(
+                        ardia_theme::tokens::media::BACKDROP,
+                    )
+                    .opacity(WASH)),
                 c,
             ))
             .children(scene.lens.map(|shown| lens(c, &scene.picture, shown, size)))
@@ -177,7 +174,7 @@ fn lens(c: &Chrome, picture: &Arc<RenderImage>, shown: LensScene, pane: (f32, f3
                 .h(page_px(outer.h))
                 .debug_selector(|| "capture-lens".into())
                 .border(px(RING))
-                .border_color(ring_color(c.look.dark))
+                .border_color(c.p.panel)
                 .rounded(fits(CORNER + RING, outer)),
         )
         .children(shown.label.map(|label| size_badge(c, inner, pane, label)))

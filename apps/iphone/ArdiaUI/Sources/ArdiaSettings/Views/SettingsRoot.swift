@@ -7,13 +7,11 @@ public struct SettingsRoot: View {
   let route: SheetRoute
   @Environment(AppModel.self) private var model
   @Environment(\.settingsServices) private var injected
-  @State private var demo: DemoSettingsServices
+  @State private var demo = DemoSettingsServices.forLaunch()
   @State private var path: [SettingsPage]
 
   public init(route: SheetRoute) {
     self.route = route
-    let name = SettingsDemo.argument("ArdiaSettingsDemo") ?? "default"
-    _demo = State(initialValue: DemoSettingsServices.named(name))
     _path = State(initialValue: SettingsDemo.argument("ArdiaSettingsPush").flatMap(SettingsPage.init(name:)).map { [$0] } ?? [])
   }
 

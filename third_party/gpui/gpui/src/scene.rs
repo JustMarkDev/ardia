@@ -19,7 +19,9 @@ mod paint_effects;
 mod underlay;
 mod visual_effect;
 
-pub use group::{CompositedGroup, LiftedGlassBacking, PaintGroup, SceneBatch};
+pub use group::{
+    CompositedGroup, LiftedGlassBacking, NativeGlassSurface, PaintGroup, SceneBatch, ScrollBlur,
+};
 pub use paint_effects::{FadeEdge, FadeMask};
 pub(crate) use paint_effects::{FadeRamp, PaintTransform};
 
@@ -91,6 +93,7 @@ pub(crate) struct SceneMark {
     fallbacks: usize,
     group_frosts: usize,
     liquid_glass_paints: usize,
+    glass_surface_paints: usize,
     capture: Option<usize>,
     paint_transform: Option<PaintTransform>,
     fade_ramps: usize,
@@ -231,6 +234,7 @@ pub struct Scene {
     fallbacks: Vec<(usize, Vec<Primitive>)>,
     group_frosts: Vec<(usize, Vec<Primitive>)>,
     liquid_glass_paints: usize,
+    glass_surface_paints: usize,
     capture: Option<Vec<Primitive>>,
     pub(crate) sort_scratch: crate::fast::scene::SortScratch,
     pub(crate) fast_rounded_clip: crate::fast::rounded_clip::SceneClips,
@@ -372,6 +376,7 @@ impl Scene {
         self.fallbacks.clear();
         self.group_frosts.clear();
         self.liquid_glass_paints = 0;
+        self.glass_surface_paints = 0;
         self.capture = None;
 
         if self.trim_tracker.clears >= SCENE_TRIM_WINDOW {
@@ -516,6 +521,7 @@ impl Scene {
             fallbacks: self.fallbacks.len(),
             group_frosts: self.group_frosts.len(),
             liquid_glass_paints: self.liquid_glass_paints,
+            glass_surface_paints: self.glass_surface_paints,
             capture: self.capture.as_ref().map(Vec::len),
             paint_transform: self.paint_transform,
             fade_ramps: self.fade_ramps.len(),
@@ -575,6 +581,7 @@ impl Scene {
         self.fallbacks.truncate(mark.fallbacks);
         self.group_frosts.truncate(mark.group_frosts);
         self.liquid_glass_paints = mark.liquid_glass_paints;
+        self.glass_surface_paints = mark.glass_surface_paints;
         match mark.capture {
             Some(captured) => {
                 if let Some(capture) = self.capture.as_mut() {
@@ -1379,7 +1386,7 @@ impl Scene {
             quads.flush(self);
             match operation {
                 PaintOperation::Primitive(Primitive::Group(_)) => {}
-                PaintOperation::StartGroup(alpha) => self.push_group(*alpha),
+                PaintOperation::StartGroup(style) => self.push_styled_group(*style),
                 PaintOperation::EndGroup => self.pop_group(),
                 PaintOperation::Primitive(primitive) => {
                     // Animation ids index the scene they were inserted into.
@@ -1470,7 +1477,20 @@ impl Scene {
         for (index, operation) in snapshot.paint_operations.iter().enumerate() {
             match operation {
                 PaintOperation::Primitive(Primitive::Group(_)) => {}
-                PaintOperation::StartGroup(alpha) => self.push_group(*alpha),
+                PaintOperation::StartGroup(style) => {
+                    let mut style = *style;
+                    if let Some(blur) = &mut style.blur {
+                        blur.bounds = transform.bounds(blur.bounds);
+                        blur.top = transform.length(blur.top);
+                        blur.bottom = transform.length(blur.bottom);
+                        blur.radius = transform.length(blur.radius);
+                    }
+                    if let Some(surface) = &mut style.surface {
+                        surface.bounds = transform.bounds(surface.bounds);
+                        surface.corner_radius = transform.length(surface.corner_radius);
+                    }
+                    self.push_styled_group(style);
+                }
                 PaintOperation::EndGroup => self.pop_group(),
                 PaintOperation::Primitive(primitive) => {
                     if let Primitive::MonochromeSprite(sprite) = primitive
@@ -1529,6 +1549,7 @@ impl Scene {
         sort_small_by_order(&mut self.adopted_native_views, |native_view| {
             native_view.order
         });
+        self.lift_paint_over_glass();
         self.order_attached_native_views();
 
         // Sorting moved the sprites, so animations learn where theirs ended up.
@@ -1672,7 +1693,7 @@ pub(crate) enum PaintOperation {
     VisualEffect(VisualEffectRegion),
     StartLayer(Bounds<ScaledPixels>),
     EndLayer,
-    StartGroup(f32),
+    StartGroup(group::GroupStyle),
     EndGroup,
     FastRoundedClip(crate::fast::rounded_clip::ClipOperation),
 }
@@ -2650,6 +2671,8 @@ pub enum LiquidGlassStyle {
     #[default]
     Regular,
     Clear,
+    InteractiveRegular,
+    InteractiveClear,
 }
 
 #[allow(missing_docs)]

@@ -734,6 +734,14 @@ pub trait UiHost: Send + Sync + 'static {
         None
     }
 
+    fn show_popup_menu(
+        &self,
+        items: Vec<NativeMenuItem>,
+        _bounds: gpui::Bounds<gpui::Pixels>,
+    ) -> Option<futures::channel::oneshot::Receiver<Option<String>>> {
+        self.show_menu(items)
+    }
+
     fn native_menus(&self) -> bool {
         false
     }

@@ -28,6 +28,7 @@ struct ArdiaApp: App {
   private let launch: LaunchOptions
   private let systemScreen: AnyView?
   private let live: LiveServices?
+  private let settings: any SettingsServices
   private let tracing: Bool
 
   init() {
@@ -52,8 +53,13 @@ struct ArdiaApp: App {
         : DeckController(app: model, thumbnails: snapshots.thumbnails))
     let library = live.map { LibraryStore(source: $0.library) } ?? (BuildFlags.isTestBuild ? LibraryDemo.store(arguments: arguments) : LibraryStore(source: PreviewLibrarySource()))
     if let live {
+      settings = live.settings
       model.isSyncEnabled = { [weak sync = live.sync] in sync?.isEnabled ?? false }
       model.restoreArchivedTab = { [weak source = live.deckSource] id in source?.restoreClosed(id: id) ?? false }
+    } else {
+      let demo = DemoSettingsServices.forLaunch()
+      demo.setBool(.deckGrid, deck.deck.layout == .grid)
+      settings = demo
     }
     model.canSearchByVoice = { VoiceAvailability.isAvailable }
     model.airTraffic = AirTrafficStore(matcher: LiveAirTrafficMatcher())
@@ -134,7 +140,7 @@ struct ArdiaApp: App {
             .environment(\.searchGlassClarity, live?.settings.number(.glassClarity) ?? 0.5)
             .chromeGlassClarity(live?.settings.number(.glassClarity) ?? 0.5)
             .environment(\.deckTransition, deck.transition)
-            .environment(\.settingsServices, live?.settings)
+            .environment(\.settingsServices, settings)
             .environment(\.mediaPreferences, mediaPreferences)
             .environment(\.onboardingSettings, live?.onboarding)
             .environment(\.pageMenuSource, live?.pageMenu)
@@ -163,6 +169,7 @@ struct ArdiaApp: App {
         DispatchQueue.main.async { LaunchTrace.mark("first-frame", printing: tracing) }
       }
       .onChange(of: scenePhase, initial: true) { _, phase in live?.scenePhaseChanged(phase) }
+      .onChange(of: settings.bool(.deckGrid), initial: true) { _, grid in deck.deck.layout = grid ? .grid : .stack }
       .onChange(of: mediaPreferences, initial: true) { _, preferences in WebSession.shared.mediaPreferences = preferences }
       .onChange(of: live?.settings.bool(.miniPlayerEverySpace) ?? false, initial: true) { _, everySpace in model.miniPlayerEverySpace = everySpace }
     }

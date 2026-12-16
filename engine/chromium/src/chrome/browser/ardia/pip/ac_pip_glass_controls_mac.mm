@@ -36,17 +36,17 @@ constexpr CGFloat kUnplayedAlpha = 0.3;
 constexpr CGFloat kHairlineAlpha = 0.16;
 constexpr CGFloat kContrastHairlineAlpha = 0.5;
 
-NSView* MakeMaterial(Material material, CGFloat radius) {
+NSView* MakeMaterial(Material material,
+                     const ardia_pip_glass::GlassLook& look,
+                     CGFloat radius) {
   if (material == Material::kGlass) {
     NSView* glass = [[NSClassFromString(@"NSGlassEffectView") alloc]
         initWithFrame:NSZeroRect];
+    if ([glass respondsToSelector:@selector(setStyle:)]) {
+      [glass setValue:@(static_cast<NSInteger>(look.style)) forKey:@"style"];
+    }
     if ([glass respondsToSelector:@selector(setCornerRadius:)]) {
       [(id)glass setCornerRadius:radius];
-    }
-    if ([glass respondsToSelector:@selector(setTintColor:)]) {
-      [(id)glass
-          setTintColor:[NSColor colorWithWhite:1
-                                         alpha:ardia_pip_glass::kGlassTintAlpha]];
     }
     return glass;
   }
@@ -122,14 +122,16 @@ NSView* MakeMaterial(Material material, CGFloat radius) {
     return;
   }
   [_material removeFromSuperview];
-  _material = MakeMaterial(material, NSHeight(self.bounds) / 2);
+  const ardia_pip_glass::GlassLook look =
+      ardia_pip_glass::LookFor(material == Material::kGlass, contrast);
+  _material = MakeMaterial(material, look, NSHeight(self.bounds) / 2);
   _material.frame = self.bounds;
   _material.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   [self addSubview:_material positioned:NSWindowBelow relativeTo:nil];
   _materialKind = material;
   _hasMaterial = YES;
   _contrast = contrast;
-  _hairline.hidden = material == Material::kGlass && !contrast;
+  _hairline.hidden = !look.hairline;
   _hairline.layer.borderWidth = contrast ? 1 : 0.5;
   _hairline.layer.borderColor =
       [NSColor colorWithWhite:1
@@ -251,11 +253,11 @@ NSView* MakeMaterial(Material material, CGFloat radius) {
   const CGFloat width = NSWidth(_trackRect);
   const CGFloat height = NSHeight(_trackRect);
   const CGFloat played =
-      _fraction > 0 ? std::max<CGFloat>(height, width * _fraction) : 0;
+      ardia_pip_glass::PlayedWidth(width, height, _fraction);
   DisableActions(^{
     self->_unplayed.frame = NSMakeRect(0, 0, width, height);
     self->_unplayed.cornerRadius = height / 2;
-    self->_played.frame = NSMakeRect(0, 0, std::min(played, width), height);
+    self->_played.frame = NSMakeRect(0, 0, played, height);
     self->_played.cornerRadius = height / 2;
   });
 }

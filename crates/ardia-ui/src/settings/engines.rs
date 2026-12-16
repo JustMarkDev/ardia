@@ -22,7 +22,6 @@ use crate::settings::subpages::{self, COMMAND, Sheet};
 
 pub const PREFIX: &str = "engines:";
 pub const ABOUT_ENGINES_TITLE: &str = "About Engines";
-pub const AUTOMATIC: &str = "Automatic opens most sites in Chromium, where every extension and the full ad blocker run. Netflix and other sites whose video needs FairPlay (Apple's DRM) open in WebKit.";
 pub const PASSKEYS_WAITING: &str = "WebKit pages can't use passkeys until Apple grants Ardia its browser passkey entitlement. Sign in with a passkey in Chromium meanwhile.";
 pub const PASSKEYS_AUTHORIZED: &str =
     "Websites can use the passkeys saved on this Mac, in WebKit and Chromium pages.";
@@ -229,11 +228,14 @@ pub fn mode_footer(view: &SettingsWindowView) -> String {
     )
 }
 
+mod help;
+pub use help::*;
+
 fn icon_button(
     view: &SettingsWindowView,
     id: impl Into<SharedString>,
     glyph: Icon,
-    tooltip: &'static str,
+    tooltip: impl Into<SharedString>,
     on: Msg,
 ) -> AnyElement {
     let p = view.look.p;
@@ -243,8 +245,7 @@ fn icon_button(
         .debug_selector(move || selector.to_string())
         .child(
             IconButton::new(gpui::ElementId::Name(id), glyph, &p)
-                .square(22., 5.)
-                .glyph(12.)
+                .size(ardia_theme::tokens::icon_button::S)
                 .tooltip(tooltip, &p)
                 .on_click(view.emit.click(on)),
         )
@@ -262,6 +263,7 @@ fn tagged(id: impl Into<SharedString>, child: impl IntoElement) -> AnyElement {
 fn engine_popup(
     view: &SettingsWindowView,
     id: SharedString,
+    name: impl Into<SharedString>,
     current: PageEngine,
     options: Vec<(PageEngine, String)>,
     min_width: f32,
@@ -282,7 +284,7 @@ fn engine_popup(
             msgs: vec![pick(*engine)],
         })
         .collect();
-    panes::popup(view, &id, label, min_width, false, items)
+    panes::popup_sized(view, (&id, name), label, min_width, false, items, false)
 }
 
 fn controls(children: Vec<AnyElement>) -> AnyElement {
@@ -307,7 +309,9 @@ pub fn engine_mode_control(view: &SettingsWindowView) -> AnyElement {
     let segmented = MODES
         .iter()
         .fold(
-            Segmented::new("choice:engineMode", selected, &p),
+            Segmented::new("choice:engineMode", selected, &p)
+                .label("Engine")
+                .disabled(switching),
             |control, (_, label)| control.option(*label, None),
         )
         .on_select(move |index, window, cx| {
@@ -320,13 +324,13 @@ pub fn engine_mode_control(view: &SettingsWindowView) -> AnyElement {
         });
     controls(vec![
         tagged("engine-mode", segmented),
-        icon_button(
-            view,
-            "engine-mode-about",
-            Icon::Info,
-            ABOUT_ENGINES_TITLE,
-            msg("limits"),
-        ),
+        IconButton::new("engine-mode-about", Icon::Info, &p)
+            .selector("engine-mode-about")
+            .size(ardia_theme::tokens::icon_button::S)
+            .label(ABOUT_ENGINES_TITLE)
+            .tooltip(mode_footer(view), &p)
+            .on_click(view.emit.click(msg("limits")))
+            .into_any_element(),
     ])
 }
 
@@ -335,6 +339,7 @@ pub fn page_engine_control(view: &SettingsWindowView) -> AnyElement {
     engine_popup(
         view,
         SharedString::new_static("pageEngine"),
+        "Default engine in Automatic mode",
         current,
         engine_options(true),
         PAGE_ENGINE_MIN_WIDTH,
@@ -371,7 +376,6 @@ pub fn extra_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
     if settings.protected_video_in_webkit {
         rows.push(
             Row::new("engine-streaming-sites", &p)
-                .native(true)
                 .icon(
                     div()
                         .flex_none()
@@ -393,7 +397,7 @@ pub fn extra_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
                     view,
                     "engine-streaming-remove",
                     Icon::Trash,
-                    "Remove",
+                    crate::i18n::t("Remove streaming sites"),
                     panes::set("protectedVideoInWebKit", false),
                 ))
                 .into_any_element(),
@@ -401,14 +405,15 @@ pub fn extra_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
     }
     for (site, engine) in sorted_sites(settings) {
         let popup_site = site.clone();
+        let named = [("site", site_label(&site))];
         rows.push(
             Row::new(SharedString::from(format!("engine-rule:{site}")), &p)
-                .native(true)
                 .icon(site_icon(view, &site))
                 .title(site_label(&site).to_owned())
                 .child(engine_popup(
                     view,
                     SharedString::from(format!("engineRule:{site}")),
+                    crate::i18n::tf("Engine for {site}", &named),
                     engine,
                     engine_options(false),
                     RULE_ENGINE_MIN_WIDTH,
@@ -418,14 +423,14 @@ pub fn extra_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
                     view,
                     format!("engine-rule-edit:{site}"),
                     Icon::Pencil,
-                    "Edit",
+                    crate::i18n::tf("Edit rule for {site}", &named),
                     msg(format!("ruleEdit:{site}")),
                 ))
                 .child(icon_button(
                     view,
                     format!("engine-rule-remove:{site}"),
                     Icon::Trash,
-                    "Remove",
+                    crate::i18n::tf("Remove rule for {site}", &named),
                     msg(format!("siteRemove:{site}")),
                 ))
                 .into_any_element(),
@@ -603,13 +608,16 @@ pub fn rule_sheet(
     use crate::primitives::sheets::{Dialog, dialog_actions, dialog_title};
     use crate::primitives::tokens::SheetSize;
     let p = view.look.p;
-    let field = view.sub.fields.first().cloned();
     let remove = site.map(|_| {
         tagged(
             "engine-rule-sheet-remove",
-            PushButton::new("engine-rule-sheet-remove", "Remove", &p)
-                .kind(ButtonKind::Destructive)
-                .on_click(view.emit.click(msg("ruleRemove"))),
+            PushButton::new(
+                "engine-rule-sheet-remove",
+                crate::i18n::t("Remove Rule"),
+                &p,
+            )
+            .kind(ButtonKind::Destructive)
+            .on_click(view.emit.click(msg("ruleRemove"))),
         )
     });
     Dialog::sheet("engine-rule-sheet", SheetSize::M, &p)
@@ -636,10 +644,8 @@ pub fn rule_sheet(
                         .child(crate::i18n::t("Website")),
                 )
                 .child(
-                    crate::primitives::controls::field_box(&p)
-                        .debug_selector(|| "engine-rule-field".into())
-                        .h(px(22.))
-                        .child(div().flex_1().min_w_0().children(field)),
+                    crate::primitives::controls::text_field(view.sub.fields.first(), &p, false)
+                        .debug_selector(|| "engine-rule-field".into()),
                 ),
         )
         .child(
@@ -657,6 +663,7 @@ pub fn rule_sheet(
                 .child(engine_popup(
                     view,
                     SharedString::new_static("engineRuleSheet"),
+                    "Opens in",
                     engine,
                     engine_options(false),
                     SHEET_POPUP_MIN_WIDTH,
@@ -671,7 +678,7 @@ pub fn rule_sheet(
                     .text_size(px(type_size::caption()))
                     .line_height(px(line_height::caption()))
                     .text_color(p.destructive)
-                    .child(error),
+                    .child(crate::i18n::t(error)),
             )
         })
         .child(dialog_actions(
@@ -774,7 +781,6 @@ pub fn passkey_row(
     let p = view.look.p;
     let access = view.host.webkit_passkey_access();
     let mut row = Row::new(id, &p)
-        .native(true)
         .title(title)
         .description(passkey_status_description(access, waiting));
     if let Some(label) = passkey_button(access) {
@@ -791,136 +797,6 @@ pub fn passkey_row(
         ));
     }
     row.into_any_element()
-}
-
-pub fn differ_sheet(view: &SettingsWindowView) -> AnyElement {
-    use crate::primitives::sheets::{Dialog, dialog_actions, dialog_title};
-    use crate::primitives::tokens::SheetSize;
-    let p = view.look.p;
-    let rows =
-        vec![
-        Row::new("engines-differ-sign-ins", &p)
-            .native(true)
-            .title("Separate sign-ins")
-            .description(
-                "Each engine keeps its own cookies; Bring sign-ins along copies them on switch.",
-            )
-            .into_any_element(),
-        passkey_row(view, "engines-differ-passkeys", "Passkeys", PASSKEYS_WAITING),
-        tagged(
-            "engines-differ-about",
-            Row::new("engines-differ-about", &p)
-                .native(true)
-                .title(ABOUT_ENGINES_TITLE)
-                .description("How Automatic picks an engine, and what WebKit pages can't do.")
-                .on_click(view.emit.click(msg("limitsPane"))),
-        ),
-    ];
-    Dialog::sheet("engines-differ-sheet", SheetSize::L, &p)
-        .on_dismiss(view.emit.dismiss(close_msg()))
-        .child(dialog_title(
-            "How engines differ",
-            Some(SharedString::new_static(
-                "Every page opens in Chromium or WebKit. Here's what changes between them.",
-            )),
-            None,
-            &p,
-        ))
-        .child(div().mt(px(space::M)).child(group(&p, rows)))
-        .child(dialog_actions(
-            None,
-            None,
-            [done_button(view, "engines-differ-done")],
-            &p,
-        ))
-        .into_any_element()
-}
-
-pub fn blocking_off(view: &SettingsWindowView) -> bool {
-    view.host
-        .content_blocker()
-        .is_some_and(|blocker| !blocker.enabled)
-}
-
-pub fn limits_sheet(view: &SettingsWindowView) -> AnyElement {
-    use crate::primitives::sheets::{Dialog, dialog_actions, dialog_title};
-    use crate::primitives::tokens::SheetSize;
-    let p = view.look.p;
-    let groups = shown_limits(
-        view.host.webkit_passkey_access().entitled,
-        blocking_off(view),
-    );
-    let sections = groups.into_iter().map(|(title, limits)| {
-        div()
-            .debug_selector(move || format!("webkit-limits:{title}"))
-            .child(
-                div()
-                    .mb(px(space::S))
-                    .text_size(px(type_size::small()))
-                    .line_height(px(line_height::small()))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.text_secondary)
-                    .child(title),
-            )
-            .children(limits.into_iter().map(|limit| {
-                div()
-                    .id(SharedString::from(format!("webkit-limit:{}", limit.label)))
-                    .a11y(
-                        crate::primitives::a11y::Role::Group,
-                        format!("{}. {}.", limit.label, limit.detail),
-                    )
-                    .flex()
-                    .flex_row()
-                    .py(px(space::XS))
-                    .child(
-                        div()
-                            .flex_none()
-                            .w(px(LIMIT_LABEL_WIDTH))
-                            .text_size(px(type_size::body()))
-                            .line_height(px(line_height::body()))
-                            .text_color(p.text)
-                            .child(limit.label),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(px(type_size::body()))
-                            .line_height(px(line_height::body()))
-                            .text_color(p.text_secondary)
-                            .child(limit.detail),
-                    )
-            }))
-    });
-    Dialog::sheet("webkit-limits-sheet", SheetSize::L, &p)
-        .on_dismiss(view.emit.dismiss(close_msg()))
-        .child(dialog_title(ABOUT_ENGINES_TITLE, None, None, &p))
-        .child(
-            div()
-                .id("webkit-limits-list")
-                .mt(px(space::L))
-                .flex_shrink(1.)
-                .overflow_y_scroll()
-                .flex()
-                .flex_col()
-                .gap(px(space::XXL))
-                .pb(px(space::XS))
-                .child(
-                    div()
-                        .text_size(px(type_size::body()))
-                        .line_height(px(line_height::PROSE_BODY))
-                        .text_color(p.text)
-                        .child(AUTOMATIC),
-                )
-                .children(sections),
-        )
-        .child(dialog_actions(
-            None,
-            None,
-            [done_button(view, "webkit-limits-done")],
-            &p,
-        ))
-        .into_any_element()
 }
 
 #[cfg(test)]
@@ -941,6 +817,37 @@ mod tests {
         let off = shown_limits(false, true);
         assert_eq!(off.len(), 2);
         assert!(off.iter().all(|(title, _)| *title != "WebKit Ad Blocking"));
+    }
+
+    #[test]
+    fn about_engines_explains_the_chosen_mode_and_the_rules_that_outrank_it() {
+        let mut settings = Settings::default();
+        assert_eq!(
+            mode_explanation(EngineMode::Automatic, &settings),
+            "Most pages open in Chromium. Streaming sites open in WebKit to play protected video. Rules you add for a site come first."
+        );
+        settings.engine_mode = EngineMode::Chromium;
+        settings.page_engine = PageEngine::Webkit;
+        assert_eq!(
+            mode_explanation(EngineMode::Automatic, &settings),
+            "Most pages open in WebKit. Rules you add for a site come first.",
+            "a switch to Automatic still in flight names the engine Automatic will use"
+        );
+        assert_eq!(
+            mode_explanation(EngineMode::Webkit, &settings),
+            "Opens pages in WebKit (no extensions).",
+            "site rules only apply in Automatic"
+        );
+        assert!(about_engines_description(EngineMode::Automatic).contains("Automatic"));
+        assert!(!about_engines_description(EngineMode::Webkit).contains("Automatic"));
+    }
+
+    #[test]
+    fn separate_sign_ins_follow_the_bring_sign_ins_along_switch() {
+        let carried = sign_ins_description(true);
+        assert!(carried.contains("is on") && !carried.contains("sign in again"));
+        let left = sign_ins_description(false);
+        assert!(left.contains("is off") && left.contains("sign in again"));
     }
 
     #[test]

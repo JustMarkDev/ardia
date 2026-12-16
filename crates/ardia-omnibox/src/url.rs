@@ -1,3 +1,6 @@
+mod app_route;
+
+pub use app_route::{AppRoute, app_url_route};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use std::collections::HashSet;
 use std::sync::OnceLock;
@@ -134,7 +137,6 @@ const HIDDEN_CHARS: [(char, char); 12] = [
     ('\u{e0100}', '\u{e01ef}'),
 ];
 pub const APP_SCHEME: &str = "ardia";
-const APP_PAGES: [&str; 4] = ["history", "bookmarks", "downloads", "plugin"];
 
 const URI_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'-')
@@ -666,37 +668,6 @@ pub fn to_engine_url(url: &str) -> String {
 pub fn app_url_origin(url: &str) -> Option<String> {
     let (view_source, host, _) = split_webui(url)?;
     Some(format!("{view_source}{APP_SCHEME}://{host}"))
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum AppRoute {
-    Page(&'static str),
-    Settings(Option<String>),
-    NewTab,
-    Engine(String),
-}
-
-pub fn app_url_route(url: &str) -> Option<AppRoute> {
-    let url = &crate::new_tab::app_new_tab_address(url.to_owned());
-    let rest = url
-        .strip_prefix("ardia://")
-        .filter(|r| !r.is_empty() && !r.starts_with(['/', '?', '#']))?;
-    let host_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let host = rest[..host_end].to_lowercase();
-    if let Some(page) = APP_PAGES.iter().find(|p| **p == host) {
-        return Some(AppRoute::Page(page));
-    }
-    match host.as_str() {
-        "newtab" => Some(AppRoute::NewTab),
-        "settings" => {
-            let path = &rest[host_end..];
-            let path = &path[..path.find(['?', '#']).unwrap_or(path.len())];
-            Some(AppRoute::Settings(
-                path.split('/').find(|s| !s.is_empty()).map(str::to_owned),
-            ))
-        }
-        _ => Some(AppRoute::Engine(to_engine_url(url))),
-    }
 }
 
 pub fn host_of(url: &str) -> String {

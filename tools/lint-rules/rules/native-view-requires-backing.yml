@@ -1,0 +1,18 @@
+id: native-view-requires-backing
+language: rust
+severity: error
+message: "Direct NativeView::new skips opaque page backing and can expose behind-window apps through transparent frames."
+note: "Attach native views through NativeViews::attach with an opaque page_background, or add an explicit exception only for intentionally transparent surfaces."
+ignores:
+  - third_party/**
+  - crates/**/tests/**
+  - crates/ardia-ui/src/window/native_views.rs
+  - crates/ardia-ui/src/onboarding/intro_window.rs
+  - crates/ardia-ui/src/report/sheet.rs
+rule:
+  all:
+    - any:
+        - pattern: NativeView::new($$$)
+        - pattern: gpui::NativeView::new($$$)
+    - not:
+        matches: in-test-code

@@ -1,23 +1,22 @@
 use ardia_state::{Action, TabId};
 use ardia_theme::layout::panel;
-use ardia_theme::tokens::{TypeSize, space};
+use ardia_theme::tokens::{TypeSize, popover_width, space};
 use gpui::{
-    AnyElement, FontWeight, Hsla, IntoElement, ParentElement, Pixels, Point, SharedString, Styled,
-    div, prelude::*, rgba,
+    AnyElement, IntoElement, ParentElement, Pixels, Point, SharedString, Styled, div, prelude::*,
 };
 
 use crate::host_data::{CastDevice, CastDeviceKind, CastPanel};
 use crate::msg::{MenuTarget, Msg};
-use crate::popovers::panel::{
-    PILL_HEIGHT, VALUE_HEIGHT, header, icon_tile, pill, surface, value_button,
-};
-use crate::primitives::controls::spinner;
+use crate::popovers::panel::{PILL_HEIGHT, VALUE_HEIGHT, header, pill, surface, value_button};
+use crate::primitives::controls::{ButtonKind, MenuRow, PushButton, spinner};
 use crate::primitives::icons::{Icon, icon};
+use crate::primitives::list::ListRow;
+use crate::primitives::shapes::IconTile;
 use crate::scale::px;
 use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
 
-pub const WIDTH: f32 = 340.0;
+pub const WIDTH: f32 = popover_width::M;
 pub const LIST_MAX_HEIGHT: f32 = 280.0;
 pub const ROW_MIN_HEIGHT: f32 = 42.0;
 pub const LOCAL_NETWORK_SETTINGS: &str =
@@ -33,14 +32,6 @@ pub fn device_icon(kind: CastDeviceKind) -> Icon {
         CastDeviceKind::Display => Icon::Display,
         CastDeviceKind::SpeakerGroup => Icon::HifiSpeakers,
         CastDeviceKind::Speaker => Icon::HifiSpeaker,
-    }
-}
-
-fn tile_fill(c: &Chrome) -> Hsla {
-    if c.look.dark {
-        rgba(0xFFFFFF14).into()
-    } else {
-        rgba(0x0000000D).into()
     }
 }
 
@@ -74,34 +65,29 @@ fn device_row(c: &Chrome, tab: &TabId, device: &CastDevice) -> AnyElement {
     let detail = device.detail().to_owned();
     let alarming = !device.issue.is_empty();
     let id = device.id.clone();
-    let hover = p.row_hover;
-    div()
-        .id(SharedString::from(format!("cast-device:{id}")))
-        .debug_selector({
-            let id = id.clone();
-            move || format!("cast-device:{id}")
-        })
+    let row_id = SharedString::from(format!("cast-device:{id}"));
+    let row = if active || busy {
+        ListRow::base(row_id, panel::row_radius())
+    } else {
+        MenuRow::interactive(row_id, device.name.clone(), false, false, p).on_click(c.emit.click(
+            Msg::Cast(crate::host::CastCommand::Start {
+                tab: tab.clone(),
+                device: id.clone(),
+            }),
+        ))
+    };
+    let selector = id.clone();
+    row.flex_none()
+        .debug_selector(move || format!("cast-device:{selector}"))
         .min_h(px(ROW_MIN_HEIGHT))
-        .rounded(px(panel::ROW_RADIUS))
-        .flex()
-        .items_center()
         .gap(px(panel::ICON_GAP))
         .px(px(panel::ROW_PADDING))
         .py(px(space::XS))
-        .when(!active, |this| this.hover(move |style| style.bg(hover)))
-        .when(!active && !busy, |this| {
-            this.cursor_pointer().on_click(c.emit.click(Msg::Cast(
-                crate::host::CastCommand::Start {
-                    tab: tab.clone(),
-                    device: id.clone(),
-                },
-            )))
-        })
-        .child(icon_tile(
-            device_icon(device.kind),
-            if active { p.accent } else { tile_fill(c) },
-            if active { gpui::white() } else { p.icon },
-        ))
+        .child(
+            IconTile::new(device_icon(device.kind), p)
+                .fill(if active { p.accent } else { p.chip_fill })
+                .glyph(if active { p.on_accent } else { p.icon }),
+        )
         .child(
             div()
                 .flex_1()
@@ -158,7 +144,6 @@ fn device_row(c: &Chrome, tab: &TabId, device: &CastDevice) -> AnyElement {
 
 fn permission_message(c: &Chrome) -> AnyElement {
     let p = c.p;
-    let accent = p.accent;
     div()
         .px(px(panel::INSET))
         .pt(px(space::XS))
@@ -172,16 +157,15 @@ fn permission_message(c: &Chrome) -> AnyElement {
                 .child(LOCAL_NETWORK_MESSAGE),
         )
         .child(
-            div()
-                .id("cast-network-settings")
-                .debug_selector(|| "cast-network-settings".into())
-                .text_size(px(TypeSize::Small.points()))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(accent)
-                .cursor_pointer()
-                .hover(|style| style.underline())
-                .on_click(|_, _, cx| cx.open_url(LOCAL_NETWORK_SETTINGS))
-                .child(LOCAL_NETWORK_LINK),
+            div().flex().child(
+                div()
+                    .debug_selector(|| "cast-network-settings".into())
+                    .child(
+                        PushButton::new("cast-network-settings", LOCAL_NETWORK_LINK, p)
+                            .kind(ButtonKind::Link)
+                            .on_click(|_, _, cx| cx.open_url(LOCAL_NETWORK_SETTINGS)),
+                    ),
+            ),
         )
         .into_any_element()
 }

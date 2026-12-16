@@ -780,6 +780,12 @@ pub trait Styled: Sized {
     }
 
     #[allow(missing_docs)]
+    fn glass_surface(mut self, surface: crate::GlassSurfaceStyle) -> Self {
+        self.style_with_mask(STYLE_BIT_OPACITY).glass_surface = Some(surface);
+        self
+    }
+
+    #[allow(missing_docs)]
     fn shadow_outside_only(mut self) -> Self {
         self.style_with_mask(STYLE_BIT_SHADOW).shadow_outside_only = Some(true);
         self

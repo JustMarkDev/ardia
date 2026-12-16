@@ -1,3 +1,4 @@
+use crate::primitives::controls::flow_buttons;
 mod picker;
 mod transfer;
 
@@ -362,6 +363,25 @@ pub fn app_icon() -> Arc<Image> {
     }))
 }
 
+pub fn own_bundle() -> Option<&'static str> {
+    static BUNDLE: OnceLock<Option<String>> = OnceLock::new();
+    BUNDLE
+        .get_or_init(|| {
+            let exe = std::env::current_exe().ok()?;
+            let bundle = exe
+                .ancestors()
+                .find(|dir| dir.extension().is_some_and(|ext| ext == "app"))?;
+            Some(bundle.to_str()?.to_owned())
+        })
+        .as_deref()
+}
+
+pub fn system_app_icon(host: &dyn crate::host::UiHost, points: f32) -> Arc<Image> {
+    own_bundle()
+        .and_then(|path| host.file_icon(path, points))
+        .unwrap_or_else(app_icon)
+}
+
 pub fn glide(motion: &mut Motion, to: f32, now: Instant) {
     if (motion.target() - to).abs() > f32::EPSILON {
         motion.go(to, LAYOUT_SHIFT, Curve::EaseOut, now);
@@ -597,7 +617,7 @@ impl OnboardingWindowView {
             None => div()
                 .flex_none()
                 .size(px(side))
-                .rounded(px(radius::HERO))
+                .rounded(px(radius::SHEET))
                 .bg(ink.icon_container)
                 .flex()
                 .items_center()
@@ -954,7 +974,7 @@ impl OnboardingWindowView {
             .absolute()
             .left(px(ardia_x))
             .top(px(row_y))
-            .child(img(app_icon()).size(px(FLOW_ICON)));
+            .child(img(system_app_icon(self.host.as_ref(), FLOW_ICON)).size(px(FLOW_ICON)));
         let captions_el: Vec<AnyElement> = captions
             .into_iter()
             .map(|(caption, opacity, live)| {
@@ -1007,17 +1027,18 @@ impl OnboardingWindowView {
                                 && interactive
                                 && let Some(source) = selected
                             {
-                                parts::secondary_button(
+                                flow_buttons::secondary_button(
                                     "onboarding-import",
                                     title,
                                     true,
-                                    &ink,
+                                    &ink.actions,
                                     self.listen(cx, move |this, _, cx| {
                                         this.open_import(source, cx)
                                     }),
                                 )
                             } else {
-                                parts::secondary_button_face(title, true, &ink).into_any_element()
+                                flow_buttons::secondary_button_face(title, true, &ink.actions)
+                                    .into_any_element()
                             };
                             div()
                                 .absolute()

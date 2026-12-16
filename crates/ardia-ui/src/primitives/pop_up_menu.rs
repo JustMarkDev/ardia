@@ -100,6 +100,7 @@ pub fn picked_index(id: &str, ids: &[String]) -> Option<usize> {
 }
 
 pub fn show_native(
+    bounds: Option<gpui::Bounds<gpui::Pixels>>,
     host: &Arc<dyn UiHost>,
     choices: &[PopUpChoice],
     window: &mut Window,
@@ -108,7 +109,12 @@ pub fn show_native(
 ) -> bool {
     let items = native_items(choices);
     let ids = menu_ids(choices);
-    let Some(reply) = host.show_menu(items) else {
+    let reply = match bounds {
+        Some(bounds) if host.native_menus() => host.show_popup_menu(items, bounds),
+        Some(_) => None,
+        None => host.show_menu(items),
+    };
+    let Some(reply) = reply else {
         return false;
     };
     window
@@ -132,16 +138,49 @@ pub fn show_choices(
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
+    show_choices_at(None, host, emit, choices, window, cx)
+}
+
+pub(crate) fn show_choices_at(
+    bounds: Option<gpui::Bounds<gpui::Pixels>>,
+    host: &Arc<dyn UiHost>,
+    emit: &Emit,
+    choices: &[PopUpChoice],
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
     let picks: Vec<Option<Vec<Msg>>> = choices
         .iter()
         .map(|choice| (!choice.checked && choice.enabled).then(|| choice.msgs.clone()))
         .collect();
     let emit = emit.clone();
-    show_native(host, choices, window, cx, move |index, window, cx| {
-        for msg in picks.into_iter().nth(index).flatten().unwrap_or_default() {
-            emit.send(msg, window, cx);
+    show_native(
+        bounds,
+        host,
+        choices,
+        window,
+        cx,
+        move |index, window, cx| {
+            for msg in picks.into_iter().nth(index).flatten().unwrap_or_default() {
+                emit.send(msg, window, cx);
+            }
+        },
+    )
+}
+
+pub fn popup_opener(
+    host: &Arc<dyn UiHost>,
+    emit: &Emit,
+    choices: Vec<PopUpChoice>,
+    fallback: Msg,
+) -> impl Fn(gpui::Bounds<gpui::Pixels>, &mut Window, &mut App) + 'static {
+    let host = Arc::clone(host);
+    let emit = emit.clone();
+    move |bounds, window, cx| {
+        if !show_choices_at(Some(bounds), &host, &emit, &choices, window, cx) {
+            emit.send(fallback.clone(), window, cx);
         }
-    })
+    }
 }
 
 pub fn opener(

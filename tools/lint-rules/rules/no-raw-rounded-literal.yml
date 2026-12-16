@@ -1,31 +1,47 @@
 id: no-raw-rounded-literal
 language: rust
-severity: warning
-message: "raw numeric rounded(px(>=4)) bypasses Ardia's role-named radius tokens"
-note: "Use ardia_theme::tokens::radius::{control,toolbar,tile,chrome,pinned,panel,sheet}(), capsule(h), or concentric(outer, inset)."
+severity: error
+message: "raw numeric corner radius bypasses Ardia's role-named radius tokens"
+note: "Use ardia_theme::tokens::radius::{badge,control,field,card,panel,sheet,toolbar,chrome,pinned}(), capsule(h), or concentric(outer, inset)."
 files:
   - crates/ardia-ui/src/**
 ignores:
-  - crates/ardia-ui/src/primitives/**
-  - crates/ardia-ui/src/onboarding/mock.rs
   - crates/**/tests/**
   - crates/**/tests.rs
   - crates/**/*_tests.rs
   - third_party/**
 rule:
   all:
-    - pattern: $E.rounded(px($N))
-    - has:
-        field: arguments
-        has:
-          kind: call_expression
-          has:
-            field: arguments
-            has:
-              any:
-                - kind: float_literal
-                  regex: ^([4-9]|[1-9][0-9]+)(\.[0-9]*)?$
-                - kind: integer_literal
-                  regex: ^([4-9]|[1-9][0-9]+)$
+    - any:
+        - all:
+            - kind: arguments
+            - inside:
+                kind: call_expression
+                has:
+                  field: function
+                  kind: field_expression
+                  has:
+                    field: field
+                    regex: '^rounded(_(t|b|l|r|tl|tr|bl|br))?$'
+            - has:
+                any:
+                  - kind: float_literal
+                  - kind: integer_literal
+                  - all:
+                      - any:
+                          - pattern: px($N)
+                          - pattern: gpui::px($N)
+                          - pattern: rems($N)
+                      - has:
+                          field: arguments
+                          has:
+                            any:
+                              - kind: float_literal
+                              - kind: integer_literal
+        - all:
+            - kind: field_identifier
+            - regex: '^rounded(_(t|b|l|r|tl|tr|bl|br))?_(xs|sm|md|lg|xl|[2-9]xl)$'
+            - inside:
+                kind: field_expression
     - not:
         matches: in-test-code

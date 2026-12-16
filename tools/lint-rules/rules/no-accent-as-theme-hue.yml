@@ -1,0 +1,20 @@
+id: no-accent-as-theme-hue
+language: rust
+severity: error
+message: "A profile color falls back to a color other than the theme hue"
+note: "Use theme.power_up_hue() or theme.hue(). roles.accent can be the contrast fallback blue, so glass, washes, rings and art that fall back to it lose the theme's color."
+files:
+  - crates/ardia-ui/src/**
+ignores:
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - third_party/**
+rule:
+  all:
+    - kind: call_expression
+    - has:
+        field: function
+        regex: '(?s)power_up_color\s*\.\s*(unwrap_or|unwrap_or_else|map_or|map_or_else)$'
+    - not:
+        matches: in-test-code

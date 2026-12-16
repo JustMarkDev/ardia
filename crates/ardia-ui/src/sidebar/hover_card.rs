@@ -24,14 +24,14 @@ use crate::window::backdrop_fallback::PanelFallback;
 use crate::window::chrome::Chrome;
 
 pub const WIDTH: f32 = 264.0;
-pub const GAP: f32 = 8.0;
-pub const PAD: f32 = 10.0;
+pub const GAP: f32 = ardia_theme::tokens::space::M;
+pub const PAD: f32 = ardia_theme::tokens::space::ML;
 pub const HEADER: f32 = 18.0;
-pub const WINDOW_MARGIN: f32 = 8.0;
+pub const WINDOW_MARGIN: f32 = ardia_theme::tokens::space::M;
 pub const LEAVE_TOWARD_MS: u64 = ardia_theme::motion::HOVER_CARD_LEAVE_TOWARD_MS;
 pub const ACTION_HEIGHT: f32 = 44.0;
-pub const ACTION_GAP: f32 = 4.0;
-pub const PANEL_RADIUS: f32 = 12.0;
+pub const ACTION_GAP: f32 = ardia_theme::tokens::space::XS;
+pub const PANEL_RADIUS: f32 = ardia_theme::tokens::radius::CARD;
 pub const CAPTION_RISE: f32 = 1.0;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -825,7 +825,7 @@ pub fn sidebar_surface(
     frame: crate::window::layout::Rect,
     body: impl IntoElement,
 ) -> gpui::Stateful<gpui::Div> {
-    surface_in(
+    crate::sidebar::peek_backdrop::hover_card_surface(
         panel,
         c.look,
         [c.layout.width, c.layout.height],
@@ -833,28 +833,6 @@ pub fn sidebar_surface(
         painted_backdrop(c.window.id.as_str()),
         body,
     )
-}
-
-pub(crate) fn surface_in(
-    panel: gpui::Stateful<gpui::Div>,
-    look: &crate::look::Look,
-    window: [f32; 2],
-    frame: crate::window::layout::Rect,
-    painted: Option<PanelFallback>,
-    body: impl IntoElement,
-) -> gpui::Stateful<gpui::Div> {
-    use crate::sidebar::peek_backdrop::{SidebarBackdrop, panel_rim, panel_shadow};
-    panel
-        .relative()
-        .w(px(frame.w))
-        .rounded(px(PANEL_RADIUS))
-        .shadow(panel_shadow(look))
-        .child(
-            SidebarBackdrop::new("hover-card-backdrop", look, window, frame, PANEL_RADIUS)
-                .painted(painted),
-        )
-        .child(body)
-        .child(panel_rim(look, PANEL_RADIUS))
 }
 
 fn note_anchor(key: &str, tab: &TabId, bounds: Bounds<Pixels>) {
@@ -869,11 +847,38 @@ fn note_anchor(key: &str, tab: &TabId, bounds: Bounds<Pixels>) {
     });
 }
 
+struct ShowOnLaunch;
+
+impl gpui::Global for ShowOnLaunch {}
+
+pub fn show_on_launch(cx: &mut App) {
+    cx.set_global(ShowOnLaunch);
+}
+
+fn show_at_rest(key: &str, tab: &TabId, anchor: Bounds<Pixels>) {
+    with_state(key, |s| {
+        s.generation += 1;
+        s.fade = None;
+        s.anchors.insert(tab.clone(), anchor);
+        s.shown = Some(Shown {
+            tab: tab.clone(),
+            anchor,
+            generation: s.generation,
+            calendar_preview: false,
+        });
+    });
+}
+
 pub fn anchor_probe(window_key: &str, tab: &TabId) -> AnyElement {
     let key = window_key.to_owned();
     let tab = tab.clone();
     canvas(
-        move |bounds, _, _| {
+        move |bounds, window, cx| {
+            if cx.has_global::<ShowOnLaunch>() {
+                cx.remove_global::<ShowOnLaunch>();
+                show_at_rest(&key, &tab, bounds);
+                window.refresh();
+            }
             note_anchor(&key, &tab, bounds);
             crate::window::parts::on_reuse(|| {
                 let key = key.clone();
@@ -1154,6 +1159,10 @@ fn tile_fill(
         .active(move |style| style.bg(ink.pressed))
 }
 
+fn action_label_color(p: &crate::look::Palette, glass: bool) -> gpui::Hsla {
+    if glass { p.text } else { p.text_secondary }
+}
+
 pub(crate) fn action_face(
     id: impl Into<gpui::ElementId>,
     look: &crate::look::Look,
@@ -1189,7 +1198,7 @@ pub(crate) fn action_face(
                 .line_height(px(crate::primitives::tokens::line_height::tiny()))
                 .relative()
                 .top(px(-CAPTION_RISE))
-                .text_color(look.p.text_secondary)
+                .text_color(action_label_color(&look.p, glass))
                 .whitespace_nowrap()
                 .child(label.into()),
         )
@@ -1231,22 +1240,17 @@ fn action_tile(
 ) -> AnyElement {
     let emit: Emit = c.emit.clone();
     let window_key = c.window.id.as_str().to_owned();
-    chrome_action_face(
-        c,
-        key,
-        glyph,
-        if active { c.p.accent } else { c.p.icon },
-        label,
-    )
-    .debug_selector(move || format!("hover-card-{key}"))
-    .on_click(move |_, window, cx| {
-        crate::press_telemetry::note_hover_card_press(key == "reset");
-        for msg in &msgs {
-            emit.send(msg.clone(), window, cx);
-        }
-        dismiss(&window_key, window, cx);
-    })
-    .into_any_element()
+    let color = if active { c.p.accent } else { c.p.icon };
+    chrome_action_face(c, key, glyph, color, label)
+        .debug_selector(move || format!("hover-card-{key}"))
+        .on_click(move |_, window, cx| {
+            crate::press_telemetry::note_hover_card_press(key == "reset");
+            for msg in &msgs {
+                emit.send(msg.clone(), window, cx);
+            }
+            dismiss(&window_key, window, cx);
+        })
+        .into_any_element()
 }
 
 fn pip_tile(c: &Chrome, tab: &ardia_state::TabId, pip: bool) -> AnyElement {
@@ -1388,6 +1392,23 @@ mod tests {
             side,
             window_width: 1200.,
             sidebar_edge,
+        }
+    }
+
+    #[test]
+    fn hover_card_glass_labels_contrast_with_sampled_plum_tiles() {
+        use ardia_theme::{ProfileColor, RgbaColor, Theme, ThemeFamily};
+
+        for (dark, tile) in [
+            (false, RgbaColor::rgb8(240, 217, 221)),
+            (true, RgbaColor::rgb8(83, 68, 71)),
+        ] {
+            let theme = Theme::preset(ThemeFamily::Preset(ProfileColor::Plum), dark);
+            let p = crate::look::Palette::new(&theme, &theme.treatment(), theme.roles.text_primary);
+            let ink = gpui::Rgba::from(action_label_color(&p, true));
+            let label = RgbaColor::new(ink.r, ink.g, ink.b, ink.a).over(tile);
+            assert!(label.contrast_ratio(tile) >= 4.5);
+            assert_eq!(action_label_color(&p, false), p.text_secondary);
         }
     }
 

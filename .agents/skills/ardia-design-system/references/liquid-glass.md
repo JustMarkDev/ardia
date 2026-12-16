@@ -42,19 +42,14 @@ Three principles govern Ardia's glass balance (synthesized from Apple HIG Liquid
 2. **Always pair translucent glass with `.shadow_outside_only()`.** GPUI paints `BoxShadow` underneath its own quad; under `0.5` translucent glass (`Underlay::view_alpha`), an unmasked shadow darkens the glass interior by `~shadow_alpha / 2` and can invert light tiles.
 3. **Never place a blur behind the opaque web page card.** Like Search's `GlassPanes`, avoid forcing WindowServer to re-blur the full webpage rect on every scroll frame behind an opaque page card.
 4. **Never mount multiple `liquid_glass()` views per control for hover/press states.** `stateful_glass_in` toggling `opacity(0.)`/`opacity(1.)` across `glass-rest`, `glass-lit`, and `glass-pressed` allocates up to 3 `NSGlassEffectView`s per widget. Use one glass backing at most (only where allowed) and drive hover/press via a plain painted wash child on top.
-5. **Respect `Reduce Transparency`, `Increase Contrast`, and `window.liquid_glass_available()`.** Never hardcode `true` for glass (see `bookmarks_bar/dialog.rs:615` bug). Route every glass check through `look.glass` / `p.glass` which must factor in `liquid_glass_available() && settings.liquid_glass_enabled() && !reduce_transparency`.
+5. **Respect `Reduce Transparency`, `Increase Contrast`, and `window.liquid_glass_available()`.** Never hardcode `true` for glass. Route every glass check through `look.glass` / `p.glass` which must factor in `liquid_glass_available() && settings.liquid_glass_enabled() && !reduce_transparency`.
 6. **Keep foreground text vibrant and readable over glass.** Never drop text below 4.5:1 (3.0:1 for large UI icons) on glass; tint the glass underlay (`panel_glass_tint`), never wash out foreground text.
 
 ---
 
-## Known Glass Imbalances in Ardia Today (Fix When Touching)
+## Verify the active material
 
-- `crates/ardia-ui/src/bookmarks_bar/dialog.rs:615`: passes hardcoded `true` to `glass_panel("bookmark-prompt", true, ...)` — ignores Glass OFF.
-- `crates/ardia-ui/src/popovers/downloads.rs:273, 1031`: puts `GlassBacking::Native` on rows *inside* a glass popover (glass-on-glass).
-- `crates/ardia-ui/src/site/parts.rs:751, 945`: puts `GlassBacking::Native` on tiles and rows *inside* `site-controls` glass popover (glass-on-glass).
-- `crates/ardia-ui/src/sidebar/group_list/panel.rs:526` & `crates/ardia-ui/src/window/page_overlays.rs:1532, 1610`: put painted `GlassBacking::Surface` on `MenuRow`s inside `glass_panel` (faux glass on real glass).
-- `crates/ardia-ui/src/primitives/controls/surfaces.rs:166`: puts `LiquidGlassStyle::Regular` on 20px `TooltipView` while `tooltip_above_plate` is solid.
-- `crates/ardia-ui/src/primitives/controls/buttons.rs:1043`: puts `LiquidGlassStyle::Regular` on 23px `CloseLook::Hud`.
-- `crates/ardia-ui/src/sidebar/tab_switcher/{variant_loupe,variant_deck,motion}.rs` & `onboarding/parts.rs`: call raw `liquid_glass()` directly with hand-rolled `surface_glass()` fallbacks instead of a shared surface primitive.
-- `crates/ardia-ui/src/bookmarks_bar/menus.rs:379`: uses raw `gpui::visual_effect(VisualEffectMaterial::Menu)` bypassing `glass_panel`.
-- `crates/ardia-ui/src/primitives/glass.rs:44`: `GlassLook::of()` sets `controls = glass` and `panes = glass` from one boolean with no separation between floating overlays and chrome controls.
+- For [Site Controls and Downloads](refactor-playbook.md#site-controls-and-downloads), inspect both the AppKit host and the GPUI fallback. The matrix describes the intended appearance. A native `NSPopover` owns its own window and does not need a GPUI page cutout.
+- Trace the resolved glass preference to the visible backing. A flag, tinted fill, blur, or glass on a child tile alone cannot establish that the panel uses native Liquid Glass. Check for an existing system effect before adding one.
+- In GPUI, inspect `panel_shell` in `primitives/controls/surfaces.rs`. The `popover` and `surface_popover` variants use different backings. Preserve the appropriate one and test glass-off behavior. Keep the shell attached to the same bounds during motion.
+- For tiny controls and dense rows, inspect hover and press states as well as idle rendering. Keep these states on the existing surface and respect Reduce Motion.

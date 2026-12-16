@@ -146,11 +146,10 @@ fn the_hover_card_fades_in_and_out_as_one_layer(cx: &mut TestAppContext) {
 
 #[derive(Debug)]
 struct CardGlass {
-    native: Vec<f32>,
-    on_material: usize,
-    plate: Option<gpui::Rgba>,
+    surface_alpha: Option<f32>,
+    tiles: Vec<f32>,
+    under_metal: usize,
     on_tiles: usize,
-    group_alpha: Option<f32>,
 }
 
 fn card_glass(browser: &Browser, cx: &mut TestAppContext, card: Bounds<Pixels>) -> CardGlass {
@@ -162,39 +161,34 @@ fn card_glass(browser: &Browser, cx: &mut TestAppContext, card: Bounds<Pixels>) 
         let on_card = |bounds: Bounds<ScaledPixels>| {
             encloses(card_scaled(card, scale), 1.0, pixel_bounds(bounds))
         };
-        let group = scene
+        let surface = scene
             .groups
             .iter()
-            .find(|group| encloses(group.bounds, scale, card));
-        let plate = match group {
-            Some(group) => plate_color(&group.content.borrow(), scale, card),
-            None => plate_color(scene, scale, card),
-        };
-        let tiles = scene
-            .liquid_glass_regions
-            .iter()
-            .filter(|region| on_card(region.bounds))
-            .collect::<Vec<_>>();
-        let card_material = scene
-            .visual_effect_regions
-            .iter()
-            .filter(|effect| same_frame(effect.bounds, scale, card))
-            .map(|effect| effect.order)
-            .min();
-        CardGlass {
-            group_alpha: group.map(|group| group.alpha),
-            native: tiles.iter().map(|region| region.alpha).collect(),
-            on_material: tiles
+            .find(|group| group.surface.is_some() && same_frame(group.bounds, scale, card));
+        let tiles = surface.map_or_else(Vec::new, |group| {
+            group
+                .surface_glass
                 .iter()
-                .filter(|region| card_material.is_some_and(|order| order < region.order))
+                .filter(|region| {
+                    on_card(region.bounds)
+                        && region.style == gpui::LiquidGlassStyle::InteractiveClear
+                })
+                .copied()
+                .collect::<Vec<_>>()
+        });
+        CardGlass {
+            surface_alpha: surface.map(|group| group.alpha),
+            tiles: tiles.iter().map(|region| region.alpha).collect(),
+            under_metal: scene
+                .liquid_glass_regions
+                .iter()
+                .filter(|region| on_card(region.bounds))
                 .count(),
-            plate,
-            on_tiles: {
-                let content = group.map(|group| group.content.borrow());
-                let quads = content
-                    .as_ref()
-                    .map_or(&scene.quads, |content| &content.quads);
-                quads
+            on_tiles: surface.map_or(0, |group| {
+                group
+                    .content
+                    .borrow()
+                    .quads
                     .iter()
                     .filter(|quad| quad.background.as_solid().is_some_and(|fill| fill.a > 0.0))
                     .filter(|quad| {
@@ -203,19 +197,9 @@ fn card_glass(browser: &Browser, cx: &mut TestAppContext, card: Bounds<Pixels>) 
                             .any(|tile| encloses(tile.bounds, 1.0, pixel_bounds(quad.bounds)))
                     })
                     .count()
-            },
+            }),
         }
     })
-}
-
-fn plate_color(scene: &gpui::Scene, scale: f32, card: Bounds<Pixels>) -> Option<gpui::Rgba> {
-    scene
-        .quads
-        .iter()
-        .filter(|quad| same_frame(quad.bounds, scale, card))
-        .filter_map(|quad| quad.background.as_solid())
-        .find(|fill| fill.a >= 1.0)
-        .map(gpui::Rgba::from)
 }
 
 fn card_scaled(card: Bounds<Pixels>, scale: f32) -> Bounds<ScaledPixels> {
@@ -229,20 +213,14 @@ fn pixel_bounds(bounds: Bounds<ScaledPixels>) -> Bounds<Pixels> {
     }
 }
 
-fn assert_native_tiles_on_the_card_material(glass: &CardGlass, rest: &CardGlass, phase: &str) {
-    let tiles = rest.native.len();
+fn assert_tiles_ride_on_the_card_glass(glass: &CardGlass, rest: &CardGlass, phase: &str) {
     assert_eq!(
-        glass.native.len(),
-        tiles,
-        "{phase}: every action tile stays native glass: {glass:?}"
-    );
-    assert!(
-        glass.plate.is_some(),
-        "{phase}: the card keeps its plate under its material: {glass:?}"
+        glass.tiles, rest.tiles,
+        "{phase}: every action tile stays native glass on the card's own glass, at its resting alpha, since the card's layer fades it: {glass:?}"
     );
     assert_eq!(
-        glass.on_material, tiles,
-        "{phase}: each tile refracts the card's own material, never the page: {glass:?}"
+        glass.under_metal, 0,
+        "{phase}: no glass on the card sits under GPUI's Metal layer: {glass:?}"
     );
     assert_eq!(
         glass.on_tiles, rest.on_tiles,
@@ -251,7 +229,7 @@ fn assert_native_tiles_on_the_card_material(glass: &CardGlass, rest: &CardGlass,
 }
 
 #[gpui::test]
-fn the_hover_cards_tiles_stay_native_glass_on_the_card_through_the_whole_fade(
+fn the_hover_card_is_one_native_glass_surface_above_the_page_through_the_whole_fade(
     cx: &mut TestAppContext,
 ) {
     let browser = Browser::open(cx);
@@ -292,10 +270,10 @@ fn the_hover_cards_tiles_stay_native_glass_on_the_card_through_the_whole_fade(
     let mut waited = 0;
     loop {
         let glass = card_glass(&browser, cx, card);
-        match glass.group_alpha {
-            None => break,
-            Some(alpha) if alpha > 0.0 => fading_in.push(glass),
-            Some(_) => {}
+        match glass.surface_alpha {
+            Some(alpha) if alpha >= 1.0 => break,
+            Some(_) => fading_in.push(glass),
+            None => {}
         }
         step(cx, &browser, 15);
         waited += 15;
@@ -304,32 +282,32 @@ fn the_hover_cards_tiles_stay_native_glass_on_the_card_through_the_whole_fade(
     step(cx, &browser, 400);
     let rest = card_glass(&browser, cx, card);
     let strength = crate::primitives::glass::CONTROL_GLASS_STRENGTH;
-    let tiles = rest.native.len();
+    assert_eq!(rest.surface_alpha, Some(1.0), "{rest:?}");
     assert_eq!(
-        tiles, 3,
-        "each of the three action tiles is native glass: {rest:?}"
+        rest.tiles.len(),
+        3,
+        "each of the three action tiles is native glass on the card: {rest:?}"
     );
     assert!(
-        rest.native
+        rest.tiles
             .iter()
             .all(|alpha| (alpha - strength).abs() < 1e-5),
         "{rest:?}"
     );
-    assert_native_tiles_on_the_card_material(&rest, &rest, "rest");
+    assert_tiles_ride_on_the_card_glass(&rest, &rest, "rest");
     assert!(
         fading_in.len() >= 3,
         "the fade in spans several frames: {fading_in:?}"
     );
-    let mut last_shown = vec![0.0; tiles];
+    let mut last_alpha = 0.0;
     for glass in &fading_in {
-        assert_native_tiles_on_the_card_material(glass, &rest, "fade in");
-        for (shown, last) in glass.native.iter().zip(&last_shown) {
-            assert!(
-                *shown > 0.0 && *shown < strength && shown > last,
-                "fade in: every native tile brightens with the card on every frame: {fading_in:?}"
-            );
-        }
-        last_shown = glass.native.clone();
+        assert_tiles_ride_on_the_card_glass(glass, &rest, "fade in");
+        let alpha = glass.surface_alpha.expect("the card is a glass surface");
+        assert!(
+            alpha > last_alpha && alpha < 1.0,
+            "fade in: the card's glass brightens on every frame: {fading_in:?}"
+        );
+        last_alpha = alpha;
     }
 
     let mut visual = browser.visual(cx);
@@ -340,37 +318,30 @@ fn the_hover_cards_tiles_stay_native_glass_on_the_card_through_the_whole_fade(
     );
     visual.run_until_parked();
     let mut fading_out = Vec::new();
-    let mut leaving = false;
     let mut waited = 0;
     loop {
         let glass = card_glass(&browser, cx, card);
-        match glass.group_alpha {
-            Some(alpha) => {
-                leaving = true;
-                if alpha > 0.0 {
-                    fading_out.push(glass);
-                }
-            }
-            None if leaving => break,
-            None => {}
+        match glass.surface_alpha {
+            Some(alpha) if alpha < 1.0 => fading_out.push(glass),
+            None if !fading_out.is_empty() => break,
+            _ => {}
         }
         step(cx, &browser, 15);
         waited += 15;
         assert!(waited < 1500, "the card leaves once the pointer is gone");
     }
-    let mut last_shown = vec![strength; tiles];
+    let mut last_alpha = 1.0;
     for glass in &fading_out {
-        assert_native_tiles_on_the_card_material(glass, &rest, "fade out");
-        for (shown, last) in glass.native.iter().zip(&last_shown) {
-            assert!(
-                *shown > 0.0 && shown < last,
-                "fade out: every native tile dims with the card on every frame: {fading_out:?}"
-            );
-        }
-        last_shown = glass.native.clone();
+        assert_tiles_ride_on_the_card_glass(glass, &rest, "fade out");
+        let alpha = glass.surface_alpha.expect("the card is a glass surface");
+        assert!(
+            alpha > 0.0 && alpha < last_alpha,
+            "fade out: the card's glass dims on every frame: {fading_out:?}"
+        );
+        last_alpha = alpha;
     }
     assert!(
         fading_out.len() >= 2,
-        "fade out: the tiles leave as native glass over several frames: {fading_out:?}"
+        "fade out: the card leaves as native glass over several frames: {fading_out:?}"
     );
 }

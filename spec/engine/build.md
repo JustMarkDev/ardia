@@ -572,6 +572,14 @@ layer copies files from `packages/`), run:
     python3 scripts/engine/series-base-pack.py pack --platform mac --dest <scratch dir>
     scripts/agent/locked chromium --release <you>
 
+Without a builder's tree, the Engine series base workflow (`.github/workflows/engine-series-base.yml`, dispatched on
+main, optionally with `pr=<number>`) does the same on fresh CI trees: `scripts/engine/ci/tree.sh base` runs steps 1, 3,
+the capture and 4, then `pack`, for linux-x64 and mac-arm64. With `pr`, `scripts/engine/ci/series_overlay.py` first
+takes only `engine/patches/series` and the `*.patch` files from the pull request (every script stays main's, and a
+pull request that changes a step-3 input is refused). The pack jobs hold no secret or write permission; a publish job
+in the `engine-publish` environment runs `series-base-pack.py publish` for each archive and puts the
+`series-bases.tsv` rows to commit in its summary.
+
 **A patch for a file the base lacks doesn't need a re-pack** when step 3 can't have changed that file: the base then
 holds Chromium's own file from the pinned tag. On each builder, from a checkout with the new series (the patch not
 applied to the tree):
@@ -579,6 +587,12 @@ applied to the tree):
     scripts/agent/locked chromium --take <you>
     python3 scripts/engine/series-base-pack.py extend --platform mac --dest <scratch dir>
     scripts/agent/locked chromium --release <you>
+
+`extend --check-only` answers in seconds whether `extend` can work, with no tree: it fetches the pinned archive when
+it isn't cached, reads Helium from `--helium` and `--helium-platform`, else the checkouts beside the tree, else a
+depth-1 fetch of the pinned commits cached beside the archives, and applies every rule below that needs no tree. It
+exits 0 when every missing file can come from the tag and 3 when one needs a re-pack. A plain `extend` runs the
+same check before it reads the tree.
 
 `extend` starts from a private copy of the pinned archive (`--archive`, or the one `series-zero-fuzz.py` cached; either
 way the copy's sha256 must be the one `series-bases.tsv` pins) and adds each file the series changes that the archive lacks. It takes a file

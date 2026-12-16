@@ -1287,9 +1287,9 @@ mod tests {
                     ShellEffect::OpenSettings(Some(ardia_ui::settings::SettingsDestination::pane(
                         Pane::Appearance
                     ))),
-                    ShellEffect::OpenSettings(Some(ardia_ui::settings::SettingsDestination::pane(
-                        Pane::Advanced
-                    ))),
+                    ShellEffect::OpenSettings(
+                        ardia_ui::settings::SettingsDestination::from_section("webEngine", None)
+                    ),
                 ]
             );
         }

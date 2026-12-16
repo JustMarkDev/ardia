@@ -2,7 +2,7 @@ use ardia_state::Action;
 use ardia_state::ProfileId;
 use ardia_state::air_traffic::{AirTrafficConfig, LinkSource, OpenAs, Target};
 use ardia_state::link_routing::{
-    OPEN_CHOICES, open_from_key, pickable_apps, preview_link, route_group_name, source_app_key,
+    OPEN_CHOICES, open_from_key, pickable_apps, routable_profiles, route_group_name, source_app_key,
 };
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, div, prelude::*,
@@ -14,16 +14,20 @@ use crate::scale::px;
 use crate::settings::SettingsWindowView;
 use crate::settings::panes::Block;
 
+use super::LinkHookRow;
+use super::landing;
 use super::parts::{
     Choice, RowSpec, block, command, field, group, popup, section_header, section_header_with,
 };
 use super::rules::{ANY_APP, app_choices, group_choices, profile_choices, rule_row};
+use crate::primitives::tokens::space;
 
 pub const USUAL: &str = "usual";
 pub const FALLBACK_GROUP_CLOSED: &str =
     "That tab group isn't open, so these links open as a plain tab in this profile. Pick another.";
-pub const NO_FALLBACK: &str =
-    "They open as Settings \u{203a} Tabs says, in the profile you used last.";
+pub const FALLBACK_PROFILE_GONE: &str =
+    "Its profile is gone, so these links use Ardia's usual routing. Pick another.";
+pub const NO_FALLBACK: &str = "Uses Tabs › Links in the last profile you used.";
 
 pub fn pick_test_app(
     view: &mut SettingsWindowView,
@@ -150,20 +154,22 @@ pub fn remove_app_link(view: &SettingsWindowView, argument: &str) {
     );
 }
 
-fn rules_group(view: &SettingsWindowView) -> AnyElement {
+fn rules_group(view: &SettingsWindowView, hooks: &[LinkHookRow]) -> AnyElement {
     let p = view.look.p;
     let rules = &view.state.air_traffic.rules;
-    let hooks = view.host.automation_rules().link_hooks;
+    let empty = rules.is_empty() && hooks.is_empty();
     let mut header = RowSpec::new("setting:automations.linkRules")
         .anchor("automations.linkRules")
-        .title(crate::i18n::t("Rules"))
-        .description(Some(crate::i18n::t(
-            "The first rule that matches a link decides where it opens.",
-        )));
+        .title(if empty { "No rules yet" } else { "Rules" })
+        .description(match rules.len() + hooks.len() {
+            0 => Some("Add one to send links from an app, or links to a site, to a profile."),
+            1 => None,
+            _ => Some("The first rule that matches a link decides where it opens."),
+        });
     if !hooks.is_empty() {
         header = header.control(
             div().debug_selector(|| "automation-pane".into()).child(
-                PushButton::new("automation-pane", "Automation\u{2026}", &p)
+                PushButton::new("automation-pane", "Review rules…", &p)
                     .on_click(view.emit.click(command("automationPane", ""))),
             ),
         );
@@ -179,10 +185,17 @@ fn rules_group(view: &SettingsWindowView) -> AnyElement {
             )
             .render(view),
     ];
-    rows.extend(hooks.into_iter().map(|hook| {
+    let count = rules.len();
+    rows.extend(
+        rules
+            .iter()
+            .enumerate()
+            .map(|(index, rule)| rule_row(view, rule, index, index + 1 == count)),
+    );
+    rows.extend(hooks.iter().map(|hook| {
         RowSpec::new(SharedString::from(format!("link-hook:{}", hook.name)))
             .icon(symbol_icon("lock.fill", Icon::LockFill, 13., p.icon))
-            .title(hook.name.clone())
+            .title_verbatim(hook.name.clone())
             .description(Some(hook.summary()))
             .control(
                 div()
@@ -192,28 +205,10 @@ fn rules_group(view: &SettingsWindowView) -> AnyElement {
             )
             .render(view)
     }));
-    if rules.is_empty() {
-        rows.push(
-            RowSpec::new("rules-none")
-                .title(crate::i18n::t("No rules yet"))
-                .description(Some(crate::i18n::t(
-                    "Add one to send links from an app, or links to a site, to a profile.",
-                )))
-                .render(view),
-        );
-    } else {
-        let count = rules.len();
-        rows.extend(
-            rules
-                .iter()
-                .enumerate()
-                .map(|(index, rule)| rule_row(view, rule, index, index + 1 == count)),
-        );
-    }
     group(&p, rows)
 }
 
-fn test_group(view: &SettingsWindowView) -> AnyElement {
+fn test_group(view: &SettingsWindowView, hooks: &[LinkHookRow]) -> AnyElement {
     let p = view.look.p;
     let extras: Vec<_> = view
         .state
@@ -236,25 +231,31 @@ fn test_group(view: &SettingsWindowView) -> AnyElement {
         bundle_id: app.bundle_id,
         app_name: Some(app.name),
     });
-    let preview = (!typed.is_empty()).then(|| preview_link(&view.state, &typed, &source));
-    let result = preview.clone().flatten();
-    let title = match (&result, &preview) {
-        (Some(result), _) => result.title.clone(),
-        (None, Some(_)) => crate::i18n::t("That isn't a link Ardia can open.").into(),
-        (None, None) => crate::i18n::t("Type a link to see where it lands.").into(),
-    };
+    let result = landing::preview(&view.state, hooks, &typed, &source);
     let icon = if result.is_some() {
         symbol_icon("airplane", Icon::ArrowUpRight, 13., p.icon)
     } else {
         symbol_icon("link", Icon::Link, 13., p.icon)
     };
+    let shown = RowSpec::new("test-link-result").icon(
+        div()
+            .size(px(20.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(icon),
+    );
+    let shown = match result {
+        Some(result) => shown
+            .title_verbatim(result.title)
+            .description(Some(result.detail)),
+        None if typed.is_empty() => shown.title("Type a link to see where it lands."),
+        None => shown.title("Enter a web address to test link routing."),
+    };
     let rows = vec![
         RowSpec::new("setting:automations.testLink")
             .anchor("automations.testLink")
-            .title(crate::i18n::t("Test a link"))
-            .description(Some(crate::i18n::t(
-                "See where a link would open, without opening it.",
-            )))
+            .title("Test a link")
             .control(popup(view, "auto:testApp", 180., false, items))
             .render(view),
         RowSpec::new("test-link-row")
@@ -264,18 +265,7 @@ fn test_group(view: &SettingsWindowView) -> AnyElement {
                 "test-link-field",
             ))
             .render(view),
-        RowSpec::new("test-link-result")
-            .icon(
-                div()
-                    .size(px(20.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(icon),
-            )
-            .title(title)
-            .description(result.map(|r| r.detail))
-            .render(view),
+        shown.render(view),
     ];
     group(&p, rows)
 }
@@ -308,14 +298,18 @@ fn fallback_group(view: &SettingsWindowView) -> AnyElement {
         }
     }
     items.extend(profiles);
+    let profile_gone = fallback
+        .as_ref()
+        .and_then(|f| f.profile_id.as_ref())
+        .is_some_and(|id| !routable_profiles(&view.state).iter().any(|(p, _)| p == id));
     let mut fallback_row = RowSpec::new("setting:automations.linkFallback")
         .anchor("automations.linkFallback")
-        .title(crate::i18n::t("Links no rule catches"))
-        .description(Some(if fallback.is_some() {
-            crate::i18n::t("Where links open when no rule decides.")
+        .title("Links no rule catches")
+        .description(if profile_gone {
+            Some(FALLBACK_PROFILE_GONE)
         } else {
-            crate::i18n::t(NO_FALLBACK)
-        }))
+            fallback.is_none().then_some(NO_FALLBACK)
+        })
         .control(popup(view, "auto:fallback", 180., false, items));
     if let Some(current) = &fallback {
         let open_items = OPEN_CHOICES
@@ -352,7 +346,7 @@ fn fallback_group(view: &SettingsWindowView) -> AnyElement {
                     "auto:fallbackGroup",
                     180.,
                     false,
-                    group_choices(view, profile, group_key.as_deref(), "fallbackGroup"),
+                    group_choices(&view.state, profile, group_key.as_deref(), "fallbackGroup"),
                 ))
                 .render(view),
         );
@@ -387,18 +381,18 @@ fn app_links(view: &SettingsWindowView) -> AnyElement {
     let header = section_header_with(
         view,
         Some("automations.appLinks"),
-        "Apps that open links",
-        Some("Sites that open another app without asking first."),
+        "Sites allowed to open apps",
+        None,
         picker,
     );
     let rows: Vec<AnyElement> = match view.host.app_links(&profile) {
         None => vec![RowSpec::new("app-links-loading").title(" ").description(Some(" ")).render(view)],
         Some(links) if links.is_empty() => vec![
             RowSpec::new("app-links-none")
-                .title(crate::i18n::t("No apps yet"))
-                .description(Some(crate::i18n::t(
+                .title("No sites yet")
+                .description(Some(
                     "Check \u{201c}Always allow\u{201d} when a site opens an app, and it shows up here.",
-                )))
+                ))
                 .render(view),
         ],
         Some(links) => links
@@ -425,7 +419,7 @@ fn app_links(view: &SettingsWindowView) -> AnyElement {
                     .to_owned();
                 RowSpec::new(SharedString::from(format!("app-link:{key}")))
                     .icon(icon)
-                    .title(shown)
+                    .title_verbatim(shown)
                     .description(Some(crate::i18n::tf(
                         "Opens {scheme}: links in {app}",
                         &[
@@ -453,26 +447,22 @@ fn app_links(view: &SettingsWindowView) -> AnyElement {
 }
 
 pub fn blocks(view: &SettingsWindowView) -> Vec<Block> {
+    let hooks = view.host.automation_rules().link_hooks;
     vec![
-        block(
-            vec![],
-            section_header(
-                view,
-                None,
-                "Link routing",
-                Some("Choose where links from other apps open."),
-            ),
-        ),
-        block(vec!["automations.linkRules"], rules_group(view)),
-        block(
-            vec!["automations.testLink"],
-            div().mt(px(16.)).child(test_group(view)).into_any_element(),
-        ),
+        block(vec![], section_header(view, None, "Link routing", None)),
+        block(vec!["automations.linkRules"], rules_group(view, &hooks)),
         block(
             vec!["automations.linkFallback", "automations.linkFallbackGroup"],
             div()
-                .mt(px(16.))
+                .mt(px(space::XL))
                 .child(fallback_group(view))
+                .into_any_element(),
+        ),
+        block(
+            vec!["automations.testLink"],
+            div()
+                .mt(px(space::XL))
+                .child(test_group(view, &hooks))
                 .into_any_element(),
         ),
         block(vec!["automations.appLinks"], app_links(view)),

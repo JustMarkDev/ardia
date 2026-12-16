@@ -1,4 +1,3 @@
-use crate::primitives::a11y::Accessible;
 use crate::primitives::symbol_glyphs::tinted_png_mask;
 use crate::scale::px;
 use ardia_state::BrowserState;
@@ -11,20 +10,20 @@ use gpui::{
 use crate::content::toolbar::{ToolbarInk, ink_for};
 use crate::look::Palette;
 use crate::msg::{Emit, Msg};
-use crate::primitives::controls::tooltip;
+use crate::primitives::controls::{PushButton, tooltip};
 use crate::window::chrome::Chrome;
 
 pub const HEIGHT: f32 = 34.0;
 pub const BUTTON: f32 = 24.0;
-pub const BUTTON_RADIUS: f32 = 6.0;
+pub const BUTTON_RADIUS: f32 = ardia_theme::tokens::radius::TOOLBAR;
 pub fn url_size() -> f32 {
     crate::primitives::tokens::type_size::caption()
 }
 pub const DIVIDER_LENGTH: f32 = 14.0;
 pub const LEADING_EDGE: f32 = 7.0;
 pub const TRAILING_EDGE: f32 = 5.0;
-pub const URL_GAP: f32 = 6.0;
-pub const GROUP_GAP: f32 = 7.5;
+pub const URL_GAP: f32 = ardia_theme::tokens::space::S;
+pub const GROUP_GAP: f32 = ardia_theme::tokens::space::M;
 pub const GLYPH: f32 = 15.0;
 pub const EXTENSIONS_GLYPH: f32 = 14.0;
 pub const FIELD_GLYPH: f32 = 13.0;
@@ -200,28 +199,25 @@ impl DevButton {
         let (hover, pressed) = (self.ink.hover, self.ink.pressed);
         let emit = self.emit;
         let msgs = self.msgs;
-        div()
-            .id(self.id)
-            .a11y_button(self.tip.clone())
-            .flex_none()
-            .size(px(self.square))
-            .rounded(px(self.radius))
-            .flex()
-            .items_center()
-            .justify_center()
-            .when(self.toggled, move |this| this.bg(pressed))
-            .hover(move |style| style.bg(hover))
-            .active(move |style| style.bg(pressed))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(move |_, window, cx| {
-                cx.stop_propagation();
-                for msg in msgs.clone() {
-                    emit.send(msg, window, cx);
-                }
-            })
-            .tooltip(tooltip(self.tip, &self.p))
-            .child(tinted_png_mask(png(self.icon), self.glyph, self.ink.icon))
-            .into_any_element()
+        crate::primitives::controls::IconButton::toolbar_surface_on(
+            div(),
+            self.id,
+            self.tip.clone(),
+            self.square,
+            self.radius,
+            self.toggled,
+            (hover, pressed),
+        )
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            for msg in msgs.clone() {
+                emit.send(msg, window, cx);
+            }
+        })
+        .tooltip(tooltip(self.tip, &self.p))
+        .child(tinted_png_mask(png(self.icon), self.glyph, self.ink.icon))
+        .into_any_element()
     }
 }
 
@@ -305,13 +301,15 @@ pub fn tools_buttons(
         .collect()
 }
 
-fn divider(color: Hsla) -> AnyElement {
+fn divider(p: &Palette, color: Hsla) -> AnyElement {
     div()
         .flex_none()
         .mx(px(GROUP_GAP))
-        .w(px(0.5))
-        .h(px(DIVIDER_LENGTH))
-        .bg(color)
+        .child(
+            crate::primitives::shapes::Divider::vertical(p)
+                .length(DIVIDER_LENGTH)
+                .color(color),
+        )
         .into_any_element()
 }
 
@@ -395,9 +393,7 @@ pub fn developer_bar(c: &Chrome, tab: &Tab, width: f32) -> AnyElement {
                     ],
                 ))
                 .child(
-                    div()
-                        .id("developer-bar-url")
-                        .a11y_button("Edit Address")
+                    PushButton::target("developer-bar-url", "Edit Address")
                         .flex_1()
                         .min_w_0()
                         .h(px(BUTTON))
@@ -456,9 +452,9 @@ pub fn developer_bar(c: &Chrome, tab: &Tab, width: f32) -> AnyElement {
                         Msg::command("copyUrl"),
                     ],
                 ))
-                .child(divider(ink.divider))
+                .child(divider(c.p, ink.divider))
                 .children(tools_buttons(c, tab, ink, BUTTON, BUTTON_RADIUS, GLYPH))
-                .child(divider(ink.divider))
+                .child(divider(c.p, ink.divider))
                 .child(button(
                     "extensions",
                     DevIcon::Extensions,

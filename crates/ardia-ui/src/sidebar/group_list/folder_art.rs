@@ -80,8 +80,7 @@ fn of(color: RgbaColor) -> Rgb {
 }
 
 fn color(rgb: Rgb) -> RgbaColor {
-    let [r, g, b] = quantize(rgb);
-    RgbaColor::new(r as f32, g as f32, b as f32, 1.0)
+    RgbaColor::from(quantize(rgb).map(|channel| channel as f32))
 }
 
 fn mix(a: Rgb, b: Rgb, t: f64) -> Rgb {

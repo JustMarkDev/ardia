@@ -1,3 +1,4 @@
+use crate::primitives::controls::flow_buttons;
 pub mod copy;
 mod entry;
 pub mod flow;
@@ -105,7 +106,6 @@ pub struct OnboardingWindowView {
     pub(crate) system: OnboardingSystem,
     pub(crate) tiles: Vec<source::SourceTile>,
     pub(crate) source_motion: source::SourceMotion,
-    setup_thumb: Option<crate::primitives::tokens::Tween>,
     pub(crate) selected_preview: Option<mock::PreviewId>,
     pub(crate) mock: mock::MockWindow,
     pub(crate) director: mock::SceneDirector,
@@ -137,6 +137,8 @@ pub struct OnboardingWindowView {
     focus: FocusHandle,
     backdrop: BackdropDriver,
     _focus_lost: gpui::Subscription,
+    _appearance: gpui::Subscription,
+    app_appearance: Option<ardia_state::settings::Appearance>,
     _store: StoreLink,
     _plugins: crate::host_data::HostLink,
 }
@@ -205,7 +207,6 @@ impl OnboardingWindowView {
             system,
             tiles: Vec::new(),
             source_motion: source::SourceMotion::default(),
-            setup_thumb: None,
             selected_preview: None,
             mock: mock::MockWindow::new(),
             director: mock::SceneDirector::new(None),
@@ -246,9 +247,14 @@ impl OnboardingWindowView {
                     window.focus(&target, cx);
                 }
             }),
+            _appearance: cx.observe_window_appearance(window, |this, window, cx| {
+                this.sync(Topics::SETTINGS, window, cx)
+            }),
+            app_appearance: None,
             _store: store,
             _plugins: plugins_link,
         };
+        view.sync_app_appearance(cx);
         view.refresh_tiles();
         if view.flow.step != Step::Intro {
             let flow_cx = view.context();
@@ -266,6 +272,14 @@ impl OnboardingWindowView {
         view.backdrop.apply(window, now);
         window.focus(&view.focus, cx);
         view
+    }
+
+    fn sync_app_appearance(&mut self, cx: &mut App) {
+        let setting = self.state.settings.appearance;
+        if self.app_appearance != Some(setting) {
+            self.app_appearance = Some(setting);
+            cx.set_window_appearance(crate::look::app_appearance(setting));
+        }
     }
 
     pub fn step(&self) -> Step {
@@ -312,6 +326,7 @@ impl OnboardingWindowView {
         }
         self.refresh_state();
         crate::scale::sync(&self.state, cx);
+        self.sync_app_appearance(cx);
         if self.look.refresh(&self.state, "", window.appearance()) {
             self.backdrop.aim(
                 self.look.backdrop(crate::window::looks_active(window)),
@@ -577,7 +592,6 @@ impl OnboardingWindowView {
                 parts::panel(&ink)
                     .id("onboarding-theme-card")
                     .p(px(ardia_theme::tokens::space::XL)),
-                "onboarding-theme-card-face".into(),
                 parts::CardState::Editor,
                 &ink,
             )
@@ -909,6 +923,19 @@ impl OnboardingWindowView {
         Box::new(cx.listener(move |this, _: &ClickEvent, window, cx| run(this, window, cx)))
     }
 
+    pub(crate) fn choose(
+        &self,
+        cx: &mut Context<Self>,
+        run: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> parts::Pick {
+        let view = cx.entity().downgrade();
+        let run = std::rc::Rc::new(run);
+        std::rc::Rc::new(move |window, cx| {
+            let run = run.clone();
+            let _ = view.update(cx, |this, cx| run(this, window, cx));
+        })
+    }
+
     fn on_run_command(&mut self, action: &RunCommand, window: &mut Window, cx: &mut Context<Self>) {
         self.command(action.id.as_ref(), window, cx);
     }
@@ -1099,24 +1126,28 @@ impl OnboardingWindowView {
         } else {
             "Mute intro music"
         };
-        let mute_button =
-            parts::circle_button("onboarding-intro-mute", mute_label, &ink, Some(mute))
-                .tooltip(crate::primitives::controls::tooltip(
-                    mute_label.into(),
-                    &self.look.p,
-                ))
-                .child(crate::icon_picker::symbols::symbol(
-                    self.host.as_ref(),
-                    if muted {
-                        "speaker.slash.fill"
-                    } else {
-                        "speaker.wave.3.fill"
-                    },
-                    13.,
-                    20.,
-                    crate::icon_picker::symbols::SymbolWeight::Medium,
-                    ink.no_thanks_text,
-                ));
+        let mute_button = flow_buttons::circle_button(
+            "onboarding-intro-mute",
+            mute_label,
+            &ink.actions,
+            Some(mute),
+        )
+        .tooltip(crate::primitives::controls::tooltip(
+            mute_label.into(),
+            &self.look.p,
+        ))
+        .child(crate::icon_picker::symbols::symbol(
+            self.host.as_ref(),
+            if muted {
+                "speaker.slash.fill"
+            } else {
+                "speaker.wave.3.fill"
+            },
+            13.,
+            20.,
+            crate::icon_picker::symbols::SymbolWeight::Medium,
+            ink.actions.no_thanks_text,
+        ));
         let skip = self.listen(cx, |this, _, cx| this.skip_intro(cx));
         div()
             .id("onboarding-intro")
@@ -1124,9 +1155,9 @@ impl OnboardingWindowView {
             .absolute()
             .inset_0()
             .bg(if ink.dark {
-                gpui::black()
+                crate::onboarding::parts::shade(1.)
             } else {
-                gpui::white()
+                crate::onboarding::parts::highlight(1.)
             })
             .opacity(opacity)
             .flex()
@@ -1184,11 +1215,11 @@ impl OnboardingWindowView {
                     .absolute()
                     .right(px(intro::INSET))
                     .bottom(px(intro::INSET))
-                    .child(parts::secondary_button(
+                    .child(flow_buttons::secondary_button(
                         "onboarding-intro-skip",
                         "Skip",
                         false,
-                        &ink,
+                        &ink.actions,
                         skip,
                     )),
             )

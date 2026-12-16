@@ -17,8 +17,7 @@ use crate::media::mini_player::MediaTokens;
 use crate::media::session::{
     MediaAction, VOLUME_STEP, keyed_volume, shown_volume, volume_level, volume_step,
 };
-use crate::primitives::a11y::{Accessible, Role};
-use crate::primitives::controls::{focus_ring, keyboard_focus, tooltip};
+use crate::primitives::controls::{IconButton, Slider, focus_ring, keyboard_focus, tooltip};
 use crate::scale::px;
 
 const BAR: f32 = 6.0;
@@ -343,8 +342,8 @@ impl RenderOnce for VolumePill {
         let host = &self.host;
         let key = self.key;
         let look = self.look;
-        let id = gpui::ElementId::from(gpui::SharedString::from(format!("{key}:volume")));
-        let focus = keyboard_focus(&id, true, window, cx);
+        let id = gpui::SharedString::from(format!("{key}:volume"));
+        let focus = keyboard_focus(&id.clone().into(), true, window, cx);
         let focused = focus.is_focused(window);
         if (self.hold)(focused) {
             window.request_animation_frame();
@@ -506,16 +505,12 @@ impl RenderOnce for VolumePill {
                             .bg(fill),
                     ),
             );
-        let slider = div()
-            .id(id)
+        let slider = Slider::custom_track(id, "Volume", format!("{percent}%"))
             .debug_selector(move || format!("{selector}-volume"))
-            .a11y(Role::Slider, "Volume")
             .aria_numeric_value(percent)
             .aria_min_numeric_value(0.0)
             .aria_max_numeric_value(100.0)
             .aria_numeric_value_step(VOLUME_STEP * 100.0)
-            .aria_value(format!("{percent}%"))
-            .relative()
             .flex_1()
             .min_w_0()
             .h(px(side))
@@ -549,28 +544,28 @@ impl RenderOnce for VolumePill {
                 this.child(focus_ring(look.ring, side / 2.0, false))
             })
             .when(!self.enabled, |this| {
-                this.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                this.cursor_default()
+                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             })
             .when(self.enabled, |this| {
-                this.cursor_pointer()
-                    .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                        cx.stop_propagation();
-                        window.prevent_default();
-                        let bounds = state_of(&press_key).bounds;
-                        let level = level_at(bounds, event.position.x);
-                        update(&press_key, |s| {
-                            s.drag = Some(level);
-                            s.tab = Some(press_tab.clone());
-                            s.restore = page_volume.and_then(volume_level);
-                        });
-                        DRAG_HOSTS.with(|hosts| {
-                            hosts
-                                .borrow_mut()
-                                .insert(press_key.clone(), Arc::clone(&press_host))
-                        });
-                        set_volume(&press_host, &press_tab, level, false, page_volume);
-                        window.refresh();
-                    })
+                this.on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                    cx.stop_propagation();
+                    window.prevent_default();
+                    let bounds = state_of(&press_key).bounds;
+                    let level = level_at(bounds, event.position.x);
+                    update(&press_key, |s| {
+                        s.drag = Some(level);
+                        s.tab = Some(press_tab.clone());
+                        s.restore = page_volume.and_then(volume_level);
+                    });
+                    DRAG_HOSTS.with(|hosts| {
+                        hosts
+                            .borrow_mut()
+                            .insert(press_key.clone(), Arc::clone(&press_host))
+                    });
+                    set_volume(&press_host, &press_tab, level, false, page_volume);
+                    window.refresh();
+                })
             });
         let on_mute = self.on_mute;
         let mute_selector = self.mute_id.clone();
@@ -579,29 +574,27 @@ impl RenderOnce for VolumePill {
         } else {
             look.rest_alpha + (1.0 - look.rest_alpha) * open
         };
-        let pressed = look.pressed;
-        let mute = div()
-            .id(gpui::SharedString::from(self.mute_id))
-            .a11y_button(self.mute_tip)
-            .aria_disabled(!self.enabled)
-            .debug_selector(move || mute_selector)
-            .flex_none()
-            .size(px(side))
-            .rounded(px(side / 2.0))
-            .flex()
-            .items_center()
-            .justify_center()
+        let clear = gpui::transparent_black();
+        let mute = IconButton::toolbar_surface_on(
+            div(),
+            gpui::SharedString::from(self.mute_id),
+            self.mute_tip,
+            side,
+            ardia_theme::tokens::capsule(side),
+            false,
+            (clear, if self.enabled { look.pressed } else { clear }),
+        )
+        .aria_disabled(!self.enabled)
+        .debug_selector(move || mute_selector);
+        let mute = mute
             .when(self.enabled, |this| {
-                this.active(move |s| s.bg(pressed))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                this.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(move |_, window, cx| {
                         cx.stop_propagation();
                         on_mute(window, cx);
                         window.refresh();
                     })
-            })
-            .when(self.enabled, |this| {
-                this.tooltip(tooltip(self.mute_tip.into(), &self.palette))
+                    .tooltip(tooltip(self.mute_tip.into(), &self.palette))
             })
             .child(div().opacity(glyph_alpha).child(symbol(
                 host.as_ref(),

@@ -14,16 +14,20 @@ use crate::host::UiHost;
 use crate::icon_picker::symbols::{SymbolWeight, symbol};
 use crate::look::Palette;
 use crate::msg::{Emit, Msg};
+use crate::primitives::controls::{ButtonKind, PushButton, action_chip, inline_action};
+use crate::primitives::tokens::radius;
 use crate::scale::px;
+use ardia_theme::tokens::pill_height;
 
 use super::{ago, tokens};
+use crate::primitives::tokens::space;
 
 pub const PR_WIDTH: f32 = 300.0;
 pub const DOC_WIDTH: f32 = 280.0;
-pub const PREVIEW_GAP: f32 = 8.0;
+pub const PREVIEW_GAP: f32 = ardia_theme::tokens::space::M;
 pub const CI_BAR: f32 = 6.0;
 pub const CHECK_ROW: f32 = 24.0;
-pub const CHECK_PAD: f32 = 4.0;
+pub const CHECK_PAD: f32 = ardia_theme::tokens::space::XS;
 pub const AVATAR_SIZE: f32 = 20.0;
 pub const FAILURES_SHOWN: usize = 3;
 pub const CI_PULSE_MS: u64 = 1100;
@@ -232,7 +236,7 @@ fn status_line(
     div()
         .flex()
         .items_center()
-        .gap(px(6.))
+        .gap(px(space::S))
         .child(symbol(
             ctx.host,
             name,
@@ -319,7 +323,7 @@ fn ci_bar(checks: &[PullRequestCheck], colors: &LiveColors) -> AnyElement {
         .rounded(px(CI_BAR / 2.))
         .overflow_hidden()
         .flex()
-        .gap(px(2.))
+        .gap(px(space::XXS))
         .bg(colors.ci_track)
         .when(success > 0, |this| {
             this.child(part(0, success, colors.success))
@@ -362,7 +366,7 @@ fn pr_preview(ctx: &CardContext, folder: &str, item: &LiveItem) -> AnyElement {
     let header = div()
         .flex()
         .items_center()
-        .gap(px(8.))
+        .gap(px(space::M))
         .child(avatar(
             ctx,
             pr.author_avatar.as_deref(),
@@ -393,7 +397,7 @@ fn pr_preview(ctx: &CardContext, folder: &str, item: &LiveItem) -> AnyElement {
             this.child(
                 div()
                     .px(px(5.))
-                    .rounded(px(4.))
+                    .rounded(px(radius::badge()))
                     .border(px(1.))
                     .border_color(colors.draft)
                     .text_size(px(crate::primitives::tokens::type_size::tiny()))
@@ -411,72 +415,68 @@ fn pr_preview(ctx: &CardContext, folder: &str, item: &LiveItem) -> AnyElement {
         div()
             .flex()
             .flex_col()
-            .gap(px(6.))
+            .gap(px(space::S))
             .child(ci_bar(&pr.checks, &colors))
             .child(status_line(ctx, name, color, summary.text))
             .children(failing.iter().take(shown).map(|check| {
                 let url = check.url.clone();
-                div()
-                    .id(SharedString::from(format!("failing:{}", check.name)))
-                    .h(px(CHECK_ROW))
-                    .px(px(CHECK_PAD))
-                    .rounded(px(4.))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .group("failing-check")
-                    .hover(|s| s.bg(p.row_hover))
-                    .when_some(url, |this, url| {
-                        this.on_click(ctx.emit.click(open_url(ctx, url)))
-                    })
-                    .child(symbol(
-                        ctx.host,
-                        "xmark",
-                        9.,
-                        12.,
-                        SymbolWeight::Bold,
-                        colors.failure,
-                    ))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(crate::primitives::tokens::type_size::small()))
-                            .line_height(px(crate::primitives::tokens::line_height::small()))
-                            .text_color(p.text)
-                            .child(check.name.clone()),
-                    )
-                    .child(
-                        div()
-                            .opacity(0.)
-                            .group_hover("failing-check", |s| s.opacity(1.))
-                            .child(symbol(
-                                ctx.host,
-                                "arrow.up.forward",
-                                9.,
-                                12.,
-                                SymbolWeight::Regular,
-                                p.text_secondary,
-                            )),
-                    )
+                let arrow = symbol(
+                    ctx.host,
+                    "arrow.up.forward",
+                    9.,
+                    12.,
+                    SymbolWeight::Regular,
+                    p.text_secondary,
+                );
+                crate::primitives::list::ListRow::new(
+                    SharedString::from(format!("failing:{}", check.name)),
+                    p,
+                )
+                .height(CHECK_ROW)
+                .padding(CHECK_PAD, 0.)
+                .when_some(url, |this, url| {
+                    this.on_click(ctx.emit.click(open_url(ctx, url)))
+                })
+                .child(symbol(
+                    ctx.host,
+                    "xmark",
+                    9.,
+                    12.,
+                    SymbolWeight::Bold,
+                    colors.failure,
+                ))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(crate::primitives::tokens::type_size::small()))
+                        .line_height(px(crate::primitives::tokens::line_height::small()))
+                        .text_color(p.text)
+                        .child(check.name.clone()),
+                )
+                .with_state(move |state| {
+                    div()
+                        .opacity(if state.hovered { 1. } else { 0. })
+                        .child(arrow)
+                        .into_any_element()
+                })
             }))
             .when(failing.len() > FAILURES_SHOWN && !all, |this| {
                 this.child(
-                    div()
-                        .id("show-all-failures")
-                        .text_size(px(crate::primitives::tokens::type_size::small()))
-                        .line_height(px(crate::primitives::tokens::line_height::small()))
-                        .text_color(p.accent)
-                        .cursor_pointer()
-                        .on_click({
-                            let id = item.id.clone();
-                            move |_, window, _| {
-                                show_all_failures(&id);
-                                window.refresh();
-                            }
-                        })
-                        .child(format!("Show all {} failures", failing.len())),
+                    PushButton::new(
+                        "show-all-failures",
+                        format!("Show all {} failures", failing.len()),
+                        p,
+                    )
+                    .kind(ButtonKind::Link)
+                    .on_click({
+                        let id = item.id.clone();
+                        move |_, window, _| {
+                            show_all_failures(&id);
+                            window.refresh();
+                        }
+                    }),
                 )
             })
     });
@@ -484,7 +484,7 @@ fn pr_preview(ctx: &CardContext, folder: &str, item: &LiveItem) -> AnyElement {
         div()
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap(px(space::M))
             .child(div().flex_1().child(status_line(
                 ctx,
                 "exclamationmark.triangle.fill",
@@ -492,25 +492,17 @@ fn pr_preview(ctx: &CardContext, folder: &str, item: &LiveItem) -> AnyElement {
                 "This branch has conflicts",
             )))
             .child(
-                div()
-                    .id("resolve-conflicts")
-                    .h(px(24.))
-                    .px(px(8.))
-                    .rounded(px(12.))
-                    .bg(p.url_pill)
-                    .hover(move |s| s.bg(p.toolbar_hover))
-                    .active(move |s| s.bg(p.toolbar_pressed))
-                    .flex()
-                    .items_center()
-                    .text_size(px(crate::primitives::tokens::type_size::small()))
-                    .line_height(px(crate::primitives::tokens::line_height::small()))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(p.text)
-                    .on_click(
-                        ctx.emit
-                            .click(open_url(ctx, format!("{}/conflicts", item.url))),
-                    )
-                    .child(crate::i18n::t("Resolve Conflicts")),
+                action_chip(
+                    "resolve-conflicts",
+                    "Resolve Conflicts",
+                    pill_height::CHIP,
+                    ardia_theme::tokens::capsule(pill_height::CHIP),
+                    false,
+                    p,
+                    ctx.emit
+                        .click(open_url(ctx, format!("{}/conflicts", item.url))),
+                )
+                .child(crate::i18n::t("Resolve Conflicts")),
             )
     });
     let review = pr.review.map(|review| {
@@ -546,7 +538,7 @@ fn pr_preview(ctx: &CardContext, folder: &str, item: &LiveItem) -> AnyElement {
             .flex()
             .flex_wrap()
             .items_center()
-            .gap(px(4.))
+            .gap(px(space::XS))
             .children(pr.labels.iter().take(3).map(|label| {
                 let parsed = parse_hex_color(&label.color);
                 let fill = parsed
@@ -555,7 +547,7 @@ fn pr_preview(ctx: &CardContext, folder: &str, item: &LiveItem) -> AnyElement {
                 let border = parsed.map(|c| c.opacity(0.45)).unwrap_or(colors.badge_ring);
                 div()
                     .px(px(5.))
-                    .rounded(px(4.))
+                    .rounded(px(radius::badge()))
                     .border(px(1.))
                     .border_color(border)
                     .bg(fill)
@@ -568,7 +560,7 @@ fn pr_preview(ctx: &CardContext, folder: &str, item: &LiveItem) -> AnyElement {
                 this.child(
                     div()
                         .px(px(5.))
-                        .rounded(px(4.))
+                        .rounded(px(radius::badge()))
                         .border(px(1.))
                         .border_color(colors.badge_ring)
                         .bg(colors.chip)
@@ -595,7 +587,7 @@ fn pr_preview(ctx: &CardContext, folder: &str, item: &LiveItem) -> AnyElement {
         .child(
             div()
                 .text_size(px(crate::primitives::tokens::type_size::body()))
-                .line_height(px(18.))
+                .line_height(px(crate::primitives::tokens::line_height::PROSE_BODY))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.text)
                 .line_clamp(3)
@@ -605,46 +597,43 @@ fn pr_preview(ctx: &CardContext, folder: &str, item: &LiveItem) -> AnyElement {
         .children(checks)
         .children(conflict)
         .children(review)
-        .child(div().h(px(1.)).bg(p.divider))
+        .child(crate::primitives::list::divider(p, true, space::NONE))
         .child(
             div()
                 .flex()
                 .flex_wrap()
                 .items_center()
                 .justify_between()
-                .gap(px(10.))
+                .gap(px(space::ML))
                 .child(
-                    div()
-                        .id("live-comments")
-                        .flex()
-                        .items_center()
-                        .gap(px(4.))
-                        .cursor_pointer()
-                        .on_click(ctx.emit.click(Msg::Live(LiveCommand::OpenItem {
+                    inline_action(
+                        "live-comments",
+                        "Open comments",
+                        p.text_secondary,
+                        ctx.emit.click(Msg::Live(LiveCommand::OpenItem {
                             window: ctx.window.clone(),
                             folder: folder.to_owned(),
                             item: item.id.clone(),
                             background: false,
-                        })))
-                        .child(symbol(
-                            ctx.host,
-                            "bubble.left",
-                            10.5,
-                            14.,
-                            SymbolWeight::Regular,
-                            p.text_secondary,
-                        ))
-                        .when(show_comments, |this| {
-                            this.child(
-                                div()
-                                    .text_size(px(crate::primitives::tokens::type_size::caption()))
-                                    .line_height(px(
-                                        crate::primitives::tokens::line_height::caption(),
-                                    ))
-                                    .text_color(p.text_secondary)
-                                    .child(comments_text(pr.comments, pr.unresolved_threads)),
-                            )
-                        }),
+                        })),
+                    )
+                    .child(symbol(
+                        ctx.host,
+                        "bubble.left",
+                        10.5,
+                        14.,
+                        SymbolWeight::Regular,
+                        p.text_secondary,
+                    ))
+                    .when(show_comments, |this| {
+                        this.child(
+                            div()
+                                .text_size(px(crate::primitives::tokens::type_size::caption()))
+                                .line_height(px(crate::primitives::tokens::line_height::caption()))
+                                .text_color(p.text_secondary)
+                                .child(comments_text(pr.comments, pr.unresolved_threads)),
+                        )
+                    }),
                 )
                 .children(updated)
                 .children(diff),
@@ -697,12 +686,12 @@ fn doc_preview(ctx: &CardContext, item: &LiveItem) -> AnyElement {
     div()
         .flex()
         .flex_col()
-        .gap(px(6.))
+        .gap(px(space::S))
         .child(
             div()
                 .flex()
                 .items_center()
-                .gap(px(8.))
+                .gap(px(space::M))
                 .child(
                     div()
                         .flex_none()
@@ -717,7 +706,7 @@ fn doc_preview(ctx: &CardContext, item: &LiveItem) -> AnyElement {
                         .flex_1()
                         .min_w_0()
                         .text_size(px(crate::primitives::tokens::type_size::body()))
-                        .line_height(px(18.))
+                        .line_height(px(crate::primitives::tokens::line_height::PROSE_BODY))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.text)
                         .line_clamp(2)

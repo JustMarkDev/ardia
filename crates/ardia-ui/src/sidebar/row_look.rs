@@ -17,39 +17,30 @@ use crate::scale::px;
 use crate::window::chrome::Chrome;
 
 mod tile_corners;
+pub use ardia_theme::tokens::concentric;
 pub use tile_corners::*;
 
 pub const CONTAINER_TINT_ALPHA: f32 = 0.14;
 pub const CONTAINER_GLOSS_ALPHA: f32 = 0.26;
 pub const CONTAINER_LINE_WIDTH: f32 = 3.0;
-pub const CONTAINER_LINE_INSET: f32 = 6.0;
+pub const CONTAINER_LINE_INSET: f32 = ardia_theme::tokens::space::S;
 
 pub const SLEEPING_ICON_OPACITY: f32 = 0.45;
 pub const SLEEPING_TITLE_OPACITY: f32 = 0.6;
-pub const CLOSE_BOX: f32 = 22.0;
-pub const CLOSE_GLYPH: f32 = 13.0;
-pub const SPACE_XXS: f32 = 2.0;
-pub const SPACE_XS: f32 = 4.0;
-pub const SPACE_M: f32 = 8.0;
+pub const CLOSE_BOX: f32 = ardia_theme::tokens::icon_button::S.box_size;
+pub const CLOSE_GLYPH: f32 = crate::primitives::controls::ROW_GLYPH;
+pub const SPACE_XXS: f32 = ardia_theme::tokens::space::XXS;
+pub const SPACE_XS: f32 = ardia_theme::tokens::space::XS;
+pub const SPACE_M: f32 = ardia_theme::tokens::space::M;
 pub const TILE_SELECTION_STROKE: f32 = 3.0;
 pub const SELECTED_ROW_SHADOW_Y: f32 = 0.5;
 
-fn rgba(r: u8, g: u8, b: u8, a: f32) -> Hsla {
-    Rgba {
-        r: f32::from(r) / 255.0,
-        g: f32::from(g) / 255.0,
-        b: f32::from(b) / 255.0,
-        a,
-    }
-    .into()
-}
-
 fn white(a: f32) -> Hsla {
-    rgba(255, 255, 255, a)
+    hsla(ardia_theme::tokens::SPECULAR).opacity(a)
 }
 
 fn black(a: f32) -> Hsla {
-    rgba(0, 0, 0, a)
+    hsla(ardia_theme::tokens::SHADE).opacity(a)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -82,7 +73,7 @@ pub fn sidebar_tokens(dark: bool, high_contrast: bool) -> SidebarTokens {
             multi_selected: white(0.1),
             multi_selected_stroke: white(0.14),
             drag_border: white(0.33),
-            drag_silhouette: rgba(0x0F, 0x0F, 0x14, 1.0),
+            drag_silhouette: hsla(ardia_theme::tokens::DRAG_SILHOUETTE_DARK),
             drop_mark: white(0.93),
             edge_glow: white(0.105),
             folder_drop_fill: white(0.08),
@@ -144,7 +135,7 @@ pub fn tokens_of(c: &Chrome) -> SidebarTokens {
 
 pub fn tokens_for(look: &Look) -> SidebarTokens {
     let mut tokens = sidebar_tokens(look.p.dark, look.theme.high_contrast_text);
-    if look.theme.adaptive_ink && look.theme.custom.is_some() {
+    if !look.theme.high_contrast_text || (look.theme.adaptive_ink && look.theme.custom.is_some()) {
         tokens.new_tab_label = look.p.text_secondary;
         tokens.new_tab_icon = look.p.icon;
     }
@@ -155,7 +146,7 @@ pub fn quiet(c: &Chrome) -> bool {
     c.state.minimalism_in(c.window.id.as_str())
 }
 
-pub const MINIMALISM_CHROME_RADIUS: f32 = 9.0;
+pub const MINIMALISM_CHROME_RADIUS: f32 = ardia_theme::tokens::radius::CONTROL;
 
 thread_local! {
     static CHROME_RADIUS: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
@@ -181,12 +172,23 @@ pub fn chrome_radius() -> f32 {
         .unwrap_or_else(|| sidebar::row_radius(sidebar::ROW_HEIGHT))
 }
 
-pub fn concentric(outer: f32, inset: f32) -> f32 {
-    (outer - inset).max(0.0)
-}
-
 pub fn close_radius() -> f32 {
     concentric(chrome_radius(), (sidebar::row_height() - CLOSE_BOX) / 2.0)
+}
+
+pub fn close_button(
+    id: impl Into<gpui::ElementId>,
+    glyph: crate::primitives::icons::Icon,
+    tip: impl Into<gpui::SharedString>,
+    p: &crate::look::Palette,
+) -> crate::primitives::controls::IconButton {
+    crate::primitives::controls::IconButton::new(id, glyph, p)
+        .glyph(CLOSE_GLYPH)
+        .square(CLOSE_BOX, close_radius())
+        .centres_ink()
+        .color(p.icon)
+        .fills(p.toolbar_hover, p.toolbar_pressed)
+        .tooltip(tip, p)
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -600,9 +602,9 @@ pub const ENGINE_MARK_MIN_ICON: f32 = 14.0;
 
 pub fn engine_mark_plate(dark: bool) -> Hsla {
     if dark {
-        gpui::rgb(0x2C2C2E).into()
+        hsla(ardia_theme::tokens::ICON_PLATE_DARK)
     } else {
-        gpui::rgb(0xFFFFFF).into()
+        hsla(ardia_theme::RgbaColor::WHITE)
     }
 }
 
@@ -712,7 +714,12 @@ mod tests {
         let favicon = Favicon::Image(image);
         let grey_sidebar = [ardia_theme::RgbaColor::hex(0x606060); 2];
         assert_eq!(favicon_lift_on(&look, &favicon, grey_sidebar).chip, None);
-        let pill = surfaces_under(&look, &[gpui::rgb(0x141617).into()]);
+        let pill = surfaces_under(
+            &look,
+            &[crate::primitives::theme_bridge::hsla(
+                ardia_theme::tokens::selected_pill(true).0,
+            )],
+        );
         assert_eq!(
             pill.map(|surface| surface.to_u8()),
             [[0x14, 0x16, 0x17, 255]; 2]

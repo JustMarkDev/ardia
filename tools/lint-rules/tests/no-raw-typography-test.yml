@@ -1,0 +1,9 @@
+id: no-raw-typography
+valid:
+  - "fn example() { div().text_size(px(type_size::body())).font_weight(FontWeight::MEDIUM).line_height(px(line_height::BODY)); }"
+  - "fn example() { div().line_height(px(leading)); }"
+invalid:
+  - "fn example() { div().text_size(rems(0.75)); }"
+  - "fn example() { div().line_height(px(15.)); }"
+  - "fn example() { div().font_weight(FontWeight(444.)); }"
+  - "fn example() { div().text_sm(); }"

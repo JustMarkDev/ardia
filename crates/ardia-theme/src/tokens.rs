@@ -113,93 +113,123 @@ pub struct ColorRoles {
     pub toast_fill: RgbaColor,
 }
 
+struct Neutral {
+    text: RgbaColor,
+    subtle: RgbaColor,
+    fill: RgbaColor,
+    hover: RgbaColor,
+    pressed: RgbaColor,
+    border: RgbaColor,
+    selected: RgbaColor,
+}
+
+const DARK_BASE: Neutral = Neutral {
+    text: RgbaColor::WHITE,
+    subtle: white(0.07),
+    fill: white(0.1),
+    hover: white(0.14),
+    pressed: white(0.18),
+    border: white(0.12),
+    selected: white(0.22),
+};
+
+const LIGHT_BASE: Neutral = Neutral {
+    text: RgbaColor::BLACK,
+    subtle: black(0.05),
+    fill: black(0.06),
+    hover: black(0.09),
+    pressed: black(0.12),
+    border: black(0.14),
+    selected: rgba(15, 24, 44, 0.08),
+};
+
 pub const DARK: ColorRoles = ColorRoles {
     dark: true,
     grain: 0.006,
     card: rgba(18, 18, 18, 0.5),
     card_edge: black(0.35),
     divider: white(0.09),
-    text_primary: RgbaColor::WHITE,
+    text_primary: DARK_BASE.text,
     text_tab: hexa(0xFFFFFFC7),
     text_secondary: hexa(0xFFFFFF80),
     text_tertiary: hexa(0xFFFFFF59),
     icon: hexa(0xF7F5FFC6),
     icon_disabled: hexa(0xF7F5FF4D),
-    mark: RgbaColor::WHITE,
+    mark: DARK_BASE.text,
     tab_hover: white(0.16),
     tab_pressed: white(0.31),
     tab_selected: rgba(18, 18, 18, 0.5),
-    tab_selected_text: RgbaColor::WHITE,
+    tab_selected_text: DARK_BASE.text,
     tab_selected_border: [white(0.15), white(0.15)],
     tab_selected_shadow: white(0.15),
     tab_selected_shadow_radius: 15.0,
-    pinned_resting: white(0.1),
-    pinned_resting_stroke: white(0.14),
+    pinned_resting: DARK_BASE.fill,
+    pinned_resting_stroke: DARK_BASE.hover,
     pinned_selected_fill: white(0.25),
     pinned_selected_rim: black(0.85),
     pinned_selected_outline: white(0.2),
-    toolbar_hover: white(0.1),
-    toolbar_pressed: white(0.18),
-    url_pill: white(0.07),
+    toolbar_hover: DARK_BASE.fill,
+    toolbar_pressed: DARK_BASE.pressed,
+    url_pill: DARK_BASE.subtle,
     panel: hex(0x2A2A2A),
-    panel_border: white(0.1),
+    panel_border: DARK_BASE.fill,
     panel_shadow_opacity: 0.5,
     scrim: black(0.35),
-    row_selected: white(0.22),
-    row_hover: white(0.07),
-    command_bar_selected: white(0.145),
+    row_selected: DARK_BASE.selected,
+    row_hover: DARK_BASE.subtle,
+    command_bar_selected: DARK_BASE.selected,
     command_bar_hover: rgba(120, 125, 134, 0.32),
     selection: rgba(120, 125, 134, 0.7),
     placeholder: hexa(0xFFFFFF87),
-    chip_border: white(0.15),
+    chip_border: DARK_BASE.border,
     chip_text: hexa(0xFFFFFF99),
     go_button: hex(0xDCCBD8),
     go_button_hover: hex(0xE6D8E2),
     go_button_pressed: hex(0xC9B8C5),
-    go_button_idle: white(0.08),
+    go_button_idle: DARK_BASE.fill,
     ntp_bar_solid: hex(0x2D2D2D),
     ntp_bar_border: rgba(120, 125, 134, 0.32),
     accent: hex(0x4A77D4),
     favicon_tile: rgba(247, 245, 255, 0.2),
-    drop_zone_fill: white(0.06),
+    drop_zone_fill: DARK_BASE.subtle,
     popover_fill: rgba(38, 38, 38, 0.94),
     popover_tint: rgba(38, 38, 38, 0.72),
-    popover_border: white(0.14),
-    popover_row_pressed: white(0.12),
-    prompt_fill: white(0.1),
-    prompt_fill_hover: white(0.14),
-    prompt_fill_pressed: white(0.18),
-    toggle_off: white(0.16),
+    popover_border: DARK_BASE.border,
+    popover_row_pressed: DARK_BASE.border,
+    prompt_fill: DARK_BASE.fill,
+    prompt_fill_hover: DARK_BASE.hover,
+    prompt_fill_pressed: DARK_BASE.pressed,
+    toggle_off: DARK_BASE.hover,
     tooltip_fill: hex(0x262626),
     tooltip_ring: black(0.4),
     tooltip_text: white(0.85),
     on_primary: RgbaColor::BLACK,
-    ring_radio_fill: white(0.1),
+    ring_radio_fill: DARK_BASE.fill,
     ring_radio_border: white(0.25),
-    ring_radio_on: RgbaColor::WHITE,
+    ring_radio_on: DARK_BASE.text,
     hud_close_fill: hexa(0xFFFFFF14),
     hud_close_hover: hexa(0xFFFFFF4D),
     hud_close_border: hexa(0xFFFFFF1F),
     hud_close_glyph: hexa(0xFFFFFFE6),
-    group_fill: white(0.045),
-    group_border: white(0.07),
-    control: white(0.1),
-    control_hover: white(0.14),
-    control_pressed: white(0.2),
-    control_border: white(0.08),
+    group_fill: white(0.06),
+    group_border: white(0.045),
+    control: DARK_BASE.fill,
+    control_hover: DARK_BASE.hover,
+    control_pressed: DARK_BASE.pressed,
+    control_border: DARK_BASE.border,
     field: black(0.25),
-    field_border: white(0.12),
-    switch_off: white(0.14),
+    field_border: DARK_BASE.border,
+    switch_off: DARK_BASE.hover,
     knob_border: black(0.12),
     form_accent: hex(0x0A84FF),
     form_accent_pressed: hex(0x0060D0),
-    on_accent: RgbaColor::WHITE,
+    on_accent: DARK_BASE.text,
     destructive: hex(0xFF453A),
     warning: hex(0xFF9F0A),
     success: hex(0x30D158),
     search_flash: rgba(10, 132, 255, 0.22),
-    badge_fill: white(0.15),
-    chip_fill: white(0.1),
+    badge_fill: DARK_BASE.hover,
+    chip_fill: DARK_BASE.fill,
     progress_track: hex(0x717782),
     toast_fill: rgba(44, 42, 43, 0.9),
 };
@@ -210,56 +240,56 @@ pub const LIGHT: ColorRoles = ColorRoles {
     card: white(0.7),
     card_edge: black(0.08),
     divider: black(0.09),
-    text_primary: RgbaColor::BLACK,
+    text_primary: LIGHT_BASE.text,
     text_tab: hexa(0x000000AD),
     text_secondary: hexa(0x00000080),
     text_tertiary: hexa(0x00000059),
     icon: hexa(0x000000C6),
     icon_disabled: hexa(0x0000004D),
-    mark: RgbaColor::BLACK,
+    mark: LIGHT_BASE.text,
     tab_hover: white(0.55),
     tab_pressed: white(0.7),
     tab_selected: white(0.7),
-    tab_selected_text: RgbaColor::BLACK,
+    tab_selected_text: LIGHT_BASE.text,
     tab_selected_border: [white(0.98), black(0.06)],
     tab_selected_shadow: black(0.12),
     tab_selected_shadow_radius: 12.5,
-    pinned_resting: black(0.05),
+    pinned_resting: LIGHT_BASE.fill,
     pinned_resting_stroke: black(0.2),
     pinned_selected_fill: white(0.7),
     pinned_selected_rim: black(0.12),
     pinned_selected_outline: white(0.98),
-    toolbar_hover: black(0.06),
-    toolbar_pressed: black(0.1),
-    url_pill: black(0.05),
+    toolbar_hover: LIGHT_BASE.fill,
+    toolbar_pressed: LIGHT_BASE.pressed,
+    url_pill: LIGHT_BASE.subtle,
     panel: RgbaColor::WHITE,
     panel_border: black(0.1),
     panel_shadow_opacity: 0.18,
     scrim: black(0.15),
-    row_selected: rgba(15, 24, 44, 0.08),
-    row_hover: black(0.07),
-    command_bar_selected: rgba(15, 24, 44, 0.08),
+    row_selected: LIGHT_BASE.selected,
+    row_hover: LIGHT_BASE.subtle,
+    command_bar_selected: LIGHT_BASE.selected,
     command_bar_hover: rgba(15, 24, 44, 0.05),
     selection: rgba(120, 125, 134, 0.4),
     placeholder: hexa(0x00000066),
-    chip_border: black(0.12),
+    chip_border: LIGHT_BASE.border,
     chip_text: hexa(0x00000099),
     go_button: hex(0x0F182C),
     go_button_hover: hex(0x1B2640),
     go_button_pressed: hex(0x26314A),
-    go_button_idle: black(0.06),
+    go_button_idle: LIGHT_BASE.fill,
     ntp_bar_solid: hex(0xFEFFFF),
     ntp_bar_border: black(0.07),
     accent: hex(0x6395FC),
     favicon_tile: black(0.13),
-    drop_zone_fill: black(0.04),
+    drop_zone_fill: LIGHT_BASE.subtle,
     popover_fill: white(0.96),
     popover_tint: white(0.7),
-    popover_border: black(0.12),
+    popover_border: LIGHT_BASE.border,
     popover_row_pressed: black(0.1),
-    prompt_fill: black(0.06),
-    prompt_fill_hover: black(0.09),
-    prompt_fill_pressed: black(0.12),
+    prompt_fill: LIGHT_BASE.fill,
+    prompt_fill_hover: LIGHT_BASE.hover,
+    prompt_fill_pressed: LIGHT_BASE.pressed,
     toggle_off: black(0.12),
     tooltip_fill: RgbaColor::WHITE,
     tooltip_ring: black(0.12),
@@ -267,19 +297,19 @@ pub const LIGHT: ColorRoles = ColorRoles {
     on_primary: RgbaColor::WHITE,
     ring_radio_fill: RgbaColor::WHITE,
     ring_radio_border: black(0.2),
-    ring_radio_on: RgbaColor::BLACK,
+    ring_radio_on: LIGHT_BASE.text,
     hud_close_fill: hexa(0x00000033),
     hud_close_hover: hexa(0x0000004D),
     hud_close_border: hexa(0x00000014),
     hud_close_glyph: hexa(0xFFFFFFE6),
     group_fill: black(0.028),
-    group_border: black(0.07),
+    group_border: LIGHT_BASE.subtle,
     control: RgbaColor::WHITE,
     control_hover: hex(0xF7F7F7),
     control_pressed: hex(0xEBEBEB),
-    control_border: black(0.14),
+    control_border: LIGHT_BASE.border,
     field: RgbaColor::WHITE,
-    field_border: black(0.14),
+    field_border: LIGHT_BASE.border,
     switch_off: black(0.1),
     knob_border: black(0.12),
     form_accent: hex(0x007AFF),
@@ -290,7 +320,7 @@ pub const LIGHT: ColorRoles = ColorRoles {
     success: hex(0x34C759),
     search_flash: rgba(0, 122, 255, 0.16),
     badge_fill: black(0.15),
-    chip_fill: black(0.06),
+    chip_fill: LIGHT_BASE.fill,
     progress_track: hex(0xCED7E7),
     toast_fill: white(0.92),
 };
@@ -430,6 +460,22 @@ pub const DIA_LIGHT: DiaTokens = DiaTokens {
 
 pub const fn dia(dark: bool) -> &'static DiaTokens {
     if dark { &DIA_DARK } else { &DIA_LIGHT }
+}
+
+pub const ONBOARDING_CARD_DARK: RgbaColor = hex(0x161616);
+pub use system::{SHADE, SPECULAR};
+pub const DRAG_SILHOUETTE_DARK: RgbaColor = hex(0x0F0F14);
+pub const ICON_PLATE_DARK: RgbaColor = hex(0x2C2C2E);
+pub const PREVIEW_HAZE_LIGHT: RgbaColor = hex(0xDCE3F0);
+
+pub const DESIGN_CANVAS_SHADE: RgbaColor = black(0.57);
+
+pub const fn selected_pill(dark: bool) -> (RgbaColor, RgbaColor) {
+    if dark {
+        (hex(0x141617), white(0.1))
+    } else {
+        (RgbaColor::WHITE, black(0.1))
+    }
 }
 
 pub const NEUTRAL_GREY: RgbaColor = hexa(0x808080A6);
@@ -782,21 +828,6 @@ pub const POPOVER_MENU_MATERIAL_DARK: RgbaColor = rgba(40, 40, 42, 0.72);
 pub const ARC_SELECTED_FILL_DARK: RgbaColor = white(0.24);
 pub const ARC_SELECTED_FILL_LIGHT: RgbaColor = white(0.8);
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct CloseOnArt {
-    pub rest: RgbaColor,
-    pub hover: RgbaColor,
-    pub pressed: RgbaColor,
-    pub glyph: RgbaColor,
-}
-
-pub const CLOSE_ON_ART: CloseOnArt = CloseOnArt {
-    rest: white(0.1),
-    hover: white(0.2),
-    pressed: white(0.3),
-    glyph: hexa(0xFFFFFF8C),
-};
-
 pub mod space {
     pub const NONE: f32 = 0.0;
     pub const XXS: f32 = 2.0;
@@ -811,50 +842,12 @@ pub mod space {
     pub const HUGE: f32 = 32.0;
 }
 
-pub mod radius {
-    pub const NONE: f32 = 0.0;
-    pub const HAIR: f32 = 2.0;
-    pub const CONTROL: f32 = 4.0;
-    pub const TILE: f32 = 8.0;
-    pub const PANEL: f32 = 12.0;
-    pub const SHEET: f32 = 16.0;
-    pub const HERO: f32 = 20.0;
-    pub const CHROME: f32 = 10.0;
-    pub const TOOLBAR: f32 = 7.0;
-    pub const PINNED: f32 = 10.0;
+pub mod illustration;
+pub mod media;
+pub mod radius;
+pub mod system;
 
-    fn themed(name: &str, base: f32) -> f32 {
-        crate::theme_look::themed_radius(name).unwrap_or(base)
-    }
-
-    pub fn control() -> f32 {
-        themed("control", CONTROL)
-    }
-
-    pub fn tile() -> f32 {
-        themed("tile", TILE)
-    }
-
-    pub fn panel() -> f32 {
-        themed("panel", PANEL)
-    }
-
-    pub fn sheet() -> f32 {
-        themed("sheet", SHEET)
-    }
-
-    pub fn toolbar() -> f32 {
-        themed("toolbar", TOOLBAR)
-    }
-
-    pub fn chrome() -> f32 {
-        themed("row", CHROME)
-    }
-
-    pub fn pinned() -> f32 {
-        themed("pinned", PINNED)
-    }
-}
+pub mod postcard;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TypeSize {
@@ -963,8 +956,8 @@ pub mod shadow {
         offset: [0.0, 8.0],
     };
     pub const DIALOG: ShadowLevel = panel_share(1.0, 24.0, [0.0, 10.0]);
-    pub const CARD: ShadowLevel = panel_share(0.8, 16.0, [0.0, 6.0]);
-    pub const SHEET: ShadowLevel = panel_share(1.0, 20.0, [0.0, 8.0]);
+    pub const CARD: ShadowLevel = POPOVER;
+    pub const SHEET: ShadowLevel = DIALOG;
 }
 
 pub mod hairline {
@@ -1011,11 +1004,17 @@ pub mod icon_button {
     };
 }
 
+pub mod bar_button {
+    pub const GLYPH: f32 = 11.0;
+    pub const GLYPH_BOX: f32 = 14.0;
+    pub const ICON_GLYPH: f32 = 14.0;
+    pub const HINT_ALPHA: f32 = 0.6;
+}
+
 pub mod pill_height {
+    pub const BAR: f32 = 32.0;
     pub const PROMPT: f32 = 28.0;
-    pub const M: f32 = 24.0;
-    pub const L: f32 = 30.0;
-    pub const XL: f32 = 36.0;
+    pub const CHIP: f32 = 24.0;
 }
 
 pub mod sheet_width {
@@ -1023,7 +1022,6 @@ pub mod sheet_width {
     pub const S: f32 = 420.0;
     pub const M: f32 = 440.0;
     pub const L: f32 = 480.0;
-    pub const XL: f32 = 560.0;
 }
 
 pub mod popover_width {
@@ -1045,7 +1043,7 @@ pub mod toast_layout {
 
 pub mod tooltip {
     pub const PAD_X: f32 = 6.5;
-    pub const RADIUS: f32 = super::radius::CONTROL;
+    pub const RADIUS: f32 = super::radius::BADGE;
 }
 
 pub const fn concentric(outer: f32, inset: f32) -> f32 {
@@ -1072,6 +1070,19 @@ mod tests {
         const { assert!(DARK.dark && !LIGHT.dark) };
         assert_eq!(roles(true), &DARK);
         assert_eq!(roles(false), &LIGHT);
+    }
+
+    #[test]
+    fn neutral_controls_share_a_small_interaction_scale() {
+        for roles in [LIGHT, DARK] {
+            assert_eq!(roles.toolbar_hover, roles.prompt_fill);
+            assert_eq!(roles.toolbar_pressed, roles.prompt_fill_pressed);
+            assert_eq!(roles.chip_fill, roles.prompt_fill);
+            assert_eq!(roles.control_border, roles.field_border);
+            assert_eq!(roles.mark, roles.text_primary);
+            assert!(roles.prompt_fill.a < roles.prompt_fill_hover.a);
+            assert!(roles.prompt_fill_hover.a < roles.prompt_fill_pressed.a);
+        }
     }
 
     #[test]
@@ -1137,7 +1148,7 @@ mod tests {
 
     #[test]
     fn shadows_follow_the_panel_share() {
-        assert!((shadow::CARD.opacity(true) - 0.4).abs() < 1e-6);
+        assert!((shadow::CARD.opacity(true) - shadow::POPOVER.opacity(true)).abs() < 1e-6);
         assert!((shadow::DIALOG.opacity(false) - 0.18).abs() < 1e-6);
         assert_eq!(concentric(12.0, 6.0), 6.0);
         assert_eq!(concentric(4.0, 6.0), 0.0);

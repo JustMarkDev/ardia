@@ -49,7 +49,7 @@ fn list(c: &AppCoordinator, _: u64, _: &Value) -> Result<Value, ControlError> {
     Ok(Value::Array(rows(&now(c))))
 }
 
-fn is_name(value: Option<&Value>) -> bool {
+pub(super) fn is_name(value: Option<&Value>) -> bool {
     value
         .and_then(Value::as_str)
         .is_some_and(|n| !n.trim().is_empty() && n.encode_utf16().count() <= 200)

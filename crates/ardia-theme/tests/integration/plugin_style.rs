@@ -60,7 +60,7 @@ fn global_tokens_compose_and_clear_to_the_latest_user_theme() {
     assert_eq!(look.metrics.pinned_height, 50.);
     assert_eq!(TypeSize::Body.points(), 16.);
     assert_eq!(TypeSize::Caption.points(), 12.);
-    assert_eq!(radius::control(), 7.);
+    assert_eq!(radius::badge(), 7.);
     assert!(theme_look::hides("downloads"));
     assert!(theme_look::address_field_bottom());
     assert_eq!(theme_look::new_tab_at_top(), Some(true));
@@ -72,11 +72,11 @@ fn global_tokens_compose_and_clear_to_the_latest_user_theme() {
     base.radii.insert("control".into(), 9.);
     set_active_look(Some(base.clone()));
     assert_eq!(theme_look::themed_metrics().unwrap().row_gap, 1.);
-    assert_eq!(radius::control(), 7.);
+    assert_eq!(radius::badge(), 7.);
     assert!(set_overlay(None));
     assert_eq!(theme_look::active_look(), Some(base));
     assert_eq!(TypeSize::Body.points(), 14.);
-    assert_eq!(radius::control(), 9.);
+    assert_eq!(radius::badge(), 9.);
     assert_eq!(plugin_style::spacing(8.), 8.);
     assert_eq!(plugin_style::transition(duration), duration);
     assert_eq!(Spring::SNAPPY.angular_frequency(), native_frequency);

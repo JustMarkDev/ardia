@@ -12,6 +12,7 @@ use gpui::{
 use crate::icon_picker::symbols::SymbolWeight;
 use crate::primitives::fade_label::fade_label;
 use crate::primitives::icons::Icon;
+use crate::primitives::tokens::{space, type_size};
 use crate::sidebar::group_list::motion::group_ui;
 use crate::sidebar::live_folders::rows::Completion;
 use crate::sidebar::live_folders::{completion_glyph, glyph, live_colors, sf};
@@ -25,8 +26,8 @@ pub const MAX_SHOWN: usize = 8;
 pub const SHOWN_FOR: i64 = 24 * 3_600_000;
 pub const LEAVE_DELAY: Duration = Duration::from_millis(250);
 pub const DONE_OPACITY: f32 = 0.75;
-pub const ROW_PAD_RIGHT: f32 = 8.0;
-pub const ROW_RADIUS: f32 = 8.0;
+pub const ROW_PAD_RIGHT: f32 = space::M;
+pub const ROW_RADIUS: f32 = ardia_theme::tokens::radius::CONTROL;
 pub const TITLE_GAP: f32 = sidebar::DIA_ROW_TITLE_GAP;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -107,35 +108,31 @@ pub fn footer(
             let (data, color) = completion_glyph(row.state, &colors);
             let item = row.item.clone();
             let open_item = Rc::clone(&open_item);
-            div()
-                .id(SharedString::from(format!(
-                    "completed:{folder}:{}",
-                    row.item
-                )))
-                .flex_none()
-                .h(px(ROW_HEIGHT))
-                .pl(px(sidebar::ROW_CONTENT_LEFT))
-                .pr(px(ROW_PAD_RIGHT))
-                .rounded(px(ROW_RADIUS))
-                .flex()
-                .items_center()
-                .opacity(DONE_OPACITY)
-                .active(move |s| s.bg(p.tab_pressed))
-                .on_click(move |_, window, cx| open_item(&item, window, cx))
-                .child(glyph(data, 12.0, 16.0, color, SymbolWeight::Regular))
-                .child(
-                    div()
-                        .ml(px(TITLE_GAP))
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .child(fade_label(
-                            row.title.clone(),
-                            p.text_secondary,
-                            c.points(12.0),
-                        )),
-                )
-                .into_any_element()
+            crate::primitives::list::ListRow::surface(
+                SharedString::from(format!("completed:{folder}:{}", row.item)),
+                row.title.clone(),
+                ROW_RADIUS,
+                move |_, window, cx| open_item(&item, window, cx),
+            )
+            .h(px(ROW_HEIGHT))
+            .pl(px(sidebar::ROW_CONTENT_LEFT))
+            .pr(px(ROW_PAD_RIGHT))
+            .opacity(DONE_OPACITY)
+            .active(move |s| s.bg(p.tab_pressed))
+            .child(glyph(data, 12.0, 16.0, color, SymbolWeight::Regular))
+            .child(
+                div()
+                    .ml(px(TITLE_GAP))
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .child(fade_label(
+                        row.title.clone(),
+                        p.text_secondary,
+                        c.points(type_size::small()),
+                    )),
+            )
+            .into_any_element()
         })
         .collect();
     let fold_height = sidebar::row_gap()
@@ -172,7 +169,7 @@ pub fn footer(
                     .child(
                         div()
                             .ml(px(crate::sidebar::live_folders::TEXT_GAP))
-                            .text_size(px(c.points(12.0)))
+                            .text_size(px(c.points(type_size::small())))
                             .text_color(p.text_secondary)
                             .child(SharedString::from(format!("{} Completed", rows.len()))),
                     ),

@@ -1,5 +1,6 @@
 use super::*;
 use crate::omnibox::frame::WINDOW_MARGIN;
+use crate::primitives::controls::bar_pill_width;
 use crate::window::caption_buttons::page_top_clear_of_corner;
 
 fn device_scale(c: &Chrome) -> f32 {
@@ -24,13 +25,8 @@ pub fn list_room(c: &Chrome, variant: Variant) -> f32 {
     (snap(c, c.layout.height) - top - panel_height(c, variant, 0.0)).max(0.0)
 }
 
-fn mic_width(look: &Look) -> f32 {
-    if look.glass { GO_HEIGHT } else { MIC_BOX }
-}
-
 pub(super) fn fit_toolbar(c: &Chrome, mut frame: Frame, reach: f32) -> Frame {
-    let minimum =
-        CHIP_HEIGHT + GO_HEIGHT + mic_width(c.look) + 4. * COMPACT_PAD + 2. * border_width(c);
+    let minimum = 3. * pill_height::BAR + 4. * COMPACT_PAD + 2. * border_width(c);
     if reach < minimum + 2. * WINDOW_MARGIN {
         let page = c.layout.page();
         let rightmost = c.layout.width - WINDOW_MARGIN - minimum;
@@ -79,21 +75,20 @@ impl gpui::RenderOnce for Footer {
                 .layout_line(text, px(size), &[run], None);
             crate::scale::points(line.width).ceil()
         };
-        let mut padding = if self.hero {
-            [BOTTOM_HERO_LEFT, BOTTOM_HERO_RIGHT]
-        } else {
-            [BOTTOM_LEFT, BOTTOM_RIGHT]
-        };
+        let mut padding = [footer_edge(self.hero); 2];
         let text = crate::i18n::t("Open a tab or file");
-        let border = if self.look.glass { 0. } else { 2. };
-        let chip = CHIP_LEFT + CHIP_RIGHT + CHIP_GAP + CHIP_GLYPH_BOX + border;
-        let add = chip + measure(text.into(), font_panel(), FontWeight::NORMAL);
-        let label = measure(self.label.clone(), font_title(), FontWeight::SEMIBOLD);
-        let go = GO_MIN_WIDTH.max(label + 2. * GO_PAD_X + GO_GAP + GO_GLYPH_BOX);
-        let room = self.width - mic_width(&self.look) - COMPACT_PAD - 2.;
+        let add = bar_pill_width(
+            measure(text.into(), font_panel(), FontWeight::NORMAL),
+            true,
+            false,
+        );
+        let label = measure(self.label.clone(), font_panel(), FontWeight::SEMIBOLD);
+        let go = GO_MIN_WIDTH.max(bar_pill_width(label, false, true));
+        let room = self.width - pill_height::BAR - COMPACT_PAD - 2.;
         let add_room = room - padding.iter().sum::<f32>() - GO_BEFORE - go;
-        let compact_go = add_room < CHIP_HEIGHT;
-        let icon_only = compact_go && label + CHIP_HEIGHT + 5. * COMPACT_PAD > room;
+        let compact_go = add_room < pill_height::BAR;
+        let icon_only = compact_go
+            && bar_pill_width(label, false, false) + pill_height::BAR + 3. * COMPACT_PAD > room;
         if compact_go {
             padding.fill(COMPACT_PAD);
         }

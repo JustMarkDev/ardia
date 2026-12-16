@@ -42,18 +42,17 @@ pub fn parse_color(text: &str) -> Option<Hsla> {
 pub fn badge_fill(color: Option<&str>) -> Hsla {
     color
         .and_then(parse_color)
-        .filter(|fill| *fill != Hsla::from(rgb(0x000000)))
+        .filter(|fill| *fill != crate::primitives::theme_bridge::hsla(ardia_theme::tokens::SHADE))
         .unwrap_or_else(|| rgb(BADGE_FALLBACK_FILL).into())
 }
 
 pub fn badge_ink(color: Option<&str>, fill: Hsla) -> Hsla {
     color.and_then(parse_color).unwrap_or_else(|| {
-        let rgba = fill.to_rgb();
-        if ardia_theme::RgbaColor::new(rgba.r, rgba.g, rgba.b, 1.0).is_light() {
-            gpui::black()
-        } else {
-            gpui::white()
-        }
+        crate::primitives::theme_bridge::neutral_ink(
+            !crate::primitives::theme_bridge::theme_color(fill)
+                .opaque()
+                .is_light(),
+        )
     })
 }
 

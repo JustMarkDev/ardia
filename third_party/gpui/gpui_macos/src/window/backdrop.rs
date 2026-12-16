@@ -242,6 +242,34 @@ impl Backdrop {
             host.addSubview_positioned_relativeTo(&blur, NSWindowOrderingMode::Above, Some(last));
             self.blurs.push(blur);
         }
+        self.place_blurs(&frames);
+    }
+
+    pub(super) fn resize_blurs(&mut self, size: NSSize) {
+        if self.last_host_size == [size.width, size.height] {
+            return;
+        }
+        let dy = size.height - self.last_host_size[1];
+        for [_, bottom, _, _] in &mut self.holes {
+            *bottom += dy;
+        }
+        self.last_host_size = [size.width, size.height];
+        if self.fullscreen {
+            return;
+        }
+        with_disabled_actions(|| {
+            if !self.holes.is_empty() {
+                let frames = blur_frames(self.last_host_size, &self.holes);
+                if frames.len() <= self.blurs.len() {
+                    return self.place_blurs(&frames);
+                }
+                self.holes.clear();
+            }
+            self.place_blurs(&[NSRect::new(NSPoint::ZERO, size)]);
+        });
+    }
+
+    fn place_blurs(&self, frames: &[NSRect]) {
         for (index, blur) in self.blurs.iter().enumerate() {
             let frame = frames.get(index);
             if let Some(frame) = frame
@@ -1003,6 +1031,51 @@ mod tests {
         assert_eq!(blur_frames(size, &holes[..7]).len(), MAX_BLURS);
         assert_eq!(blur_frames(size, &holes), [full]);
         assert!(blur_frames(size, &[[0., 0., 200., 100.]]).is_empty());
+    }
+
+    #[test]
+    fn resizing_tracks_top_anchored_pages_until_the_next_scene() {
+        let frame = NSRect::new(NSPoint::new(0., 0.), NSSize::new(800., 600.));
+        let host: Retained<NSView> =
+            unsafe { msg_send![msg_send![class!(NSView), alloc], initWithFrame: frame] };
+        let mut backdrop = Backdrop::new(&host);
+        backdrop.set_holes(&host, vec![[200., 20., 580., 520.]], true);
+        let shown = |backdrop: &Backdrop| {
+            backdrop
+                .blurs
+                .iter()
+                .filter(|blur| !blur.isHidden())
+                .map(|blur| blur.frame())
+                .collect::<Vec<_>>()
+        };
+        for (width, height) in [(900., 625.), (720., 555.), (800., 600.)] {
+            host.setFrameSize(NSSize::new(width, height));
+            backdrop.resize_blurs(host.bounds().size);
+            assert_eq!(
+                shown(&backdrop),
+                blur_frames([width, height], &[[200., height - 580., 580., 520.]])
+            );
+        }
+        backdrop.remove();
+    }
+
+    #[test]
+    fn growing_a_covered_window_reuses_one_blur_until_layout_can_add_more() {
+        let frame = NSRect::new(NSPoint::ZERO, NSSize::new(800., 600.));
+        let host: Retained<NSView> =
+            unsafe { msg_send![msg_send![class!(NSView), alloc], initWithFrame: frame] };
+        let mut backdrop = Backdrop::new(&host);
+        backdrop.set_holes(&host, vec![[0., 0., 800., 600.]], true);
+        assert!(backdrop.blurs[0].isHidden());
+        host.setFrameSize(NSSize::new(880., 625.));
+        backdrop.resize_blurs(host.bounds().size);
+        assert_eq!(backdrop.blurs.len(), 1);
+        assert!(!backdrop.blurs[0].isHidden());
+        assert_eq!(backdrop.blurs[0].frame(), host.bounds());
+        backdrop.set_holes(&host, vec![[0., 25., 800., 600.]], true);
+        assert_eq!(backdrop.blurs.len(), 2);
+        assert!(backdrop.blurs.iter().all(|blur| !blur.isHidden()));
+        backdrop.remove();
     }
 
     #[test]

@@ -1,0 +1,13 @@
+id: no-accent-as-theme-hue
+valid:
+  - "fn f(t: &Theme) -> RgbaColor { t.power_up_hue() }"
+  - "fn f(t: &Theme) -> Option<RgbaColor> { t.power_up_color }"
+invalid:
+  - "fn f(t: &Theme) -> RgbaColor { t.power_up_color.unwrap_or(t.roles.accent) }"
+  - |
+    fn f(c: &Chrome) -> Hsla {
+        c.look
+            .theme
+            .power_up_color
+            .map_or(c.p.accent, hsla)
+    }

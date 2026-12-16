@@ -854,8 +854,8 @@ fn site_controls_stay_reachable_as_a_translated_pane_expands_and_folds(cx: &mut 
     update_page(&b, cx, &tabs[0], |page| page.security = Some(Secure));
     focus_first_page(&b, cx, &tabs);
     for (compact, tab, folded, full, middle, wide) in [
-        (false, &tabs[1], 943., 946., 967., 1018.),
-        (true, &tabs[0], 952., 955., 979., 1009.),
+        (false, &tabs[1], 961., 964., 985., 1036.),
+        (true, &tabs[0], 943., 946., 970., 1000.),
     ] {
         setting(&b, cx, "compactToolbar", compact);
         b.host.set_site_panel(tab.clone(), translation(true));
@@ -965,8 +965,8 @@ fn blocked_popups_follow_the_capturing_pane_through_resize(cx: &mut TestAppConte
     let camera = capture(true, false);
     b.host.set_media_access(tab, camera);
     let menu = selector("toolbar-pane-split", tab);
-    resize(&b, cx, 943., 600.);
-    for width in [967., 1018., 967., 943., 500., 943., 967.] {
+    resize(&b, cx, 961., 600.);
+    for width in [985., 1036., 985., 961., 500., 961., 985.] {
         select_pane(&b, cx, &tabs[0]);
         b.click(cx, menu);
         b.keys(cx, "down");
@@ -976,7 +976,7 @@ fn blocked_popups_follow_the_capturing_pane_through_resize(cx: &mut TestAppConte
         assert!(page_holds_focus(&b, cx, &tabs[0]));
         check_toolbar(&b, cx);
         let inline = pane_button(&b, cx, tab, "Pop-ups blocked on this page");
-        assert_eq!(inline.is_some(), width == 1018. || width == 943.);
+        assert_eq!(inline.is_some(), width == 1036. || width == 961.);
         let capture = if width == 500. {
             CAMERA_MENU
         } else {
@@ -1192,7 +1192,7 @@ fn dragging_the_first_divider_keeps_the_last_pane_and_its_controls_still(cx: &mu
             page.security = Some(Insecure);
         });
     }
-    resize_across_boundary(&b, cx, &tabs, 1006., 792., true);
+    resize_across_boundary(&b, cx, &tabs, 1024., 792., true);
     let menu = selector("toolbar-pane-split", &tabs[2]);
     let close = selector("toolbar-pane-close", &tabs[2]);
     let coral = |cx: &mut TestAppContext| {
@@ -1363,8 +1363,8 @@ fn a_stacked_pane_gives_the_empty_toolbar_row_back_to_the_page(cx: &mut TestAppC
 #[gpui::test]
 fn pane_controls_fit_through_resize_and_hover(cx: &mut TestAppContext) {
     let (_scene, b, tabs) = three_panes(cx, true);
-    resize_across_boundary(&b, cx, &tabs, 943., 820., true);
-    for width in [500., 735., 841., 943., 946., 1111., 1114., 1280., 500.] {
+    resize_across_boundary(&b, cx, &tabs, 961., 820., true);
+    for width in [500., 735., 841., 961., 964., 1111., 1114., 1280., 500.] {
         resize(&b, cx, width, 500.);
         check_toolbar(&b, cx);
         if let Some(field) = b.bounds(cx, "url-field") {

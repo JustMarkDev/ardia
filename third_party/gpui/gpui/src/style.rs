@@ -174,6 +174,13 @@ pub struct GridTemplate {
     pub min_size: GridTemplateMinSize,
 }
 
+#[allow(missing_docs)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct GlassSurfaceStyle {
+    pub tint: Option<Hsla>,
+    pub style: crate::LiquidGlassStyle,
+}
+
 /// The CSS styling that can be applied to an element via the `Styled` trait
 #[derive(Clone, Debug)]
 pub struct Style {
@@ -291,6 +298,9 @@ pub struct Style {
 
     #[allow(missing_docs)]
     pub opacity_group: bool,
+
+    #[allow(missing_docs)]
+    pub glass_surface: Option<GlassSurfaceStyle>,
 
     #[allow(missing_docs)]
     pub shadow_outside_only: bool,
@@ -1003,6 +1013,8 @@ pub struct StyleRefinement {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opacity: Option<f32>,
     #[allow(missing_docs)]
+    pub glass_surface: Option<GlassSurfaceStyle>,
+    #[allow(missing_docs)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opacity_group: Option<bool>,
     #[allow(missing_docs)]
@@ -1081,6 +1093,7 @@ impl StyleRefinement {
             text: Default::default(),
             mouse_cursor: None,
             opacity: None,
+            glass_surface: None,
             opacity_group: None,
             shadow_outside_only: None,
             scale: None,
@@ -1172,6 +1185,7 @@ impl StyleRefinement {
         }
         if mask & STYLE_BIT_OPACITY != 0 {
             self.opacity = None;
+            self.glass_surface = None;
             self.opacity_group = None;
         }
         if mask & STYLE_BIT_TRANSFORM != 0 {
@@ -1301,6 +1315,7 @@ impl Clone for StyleRefinement {
         }
         if mask & STYLE_BIT_OPACITY != 0 {
             out.opacity = self.opacity;
+            out.glass_surface = self.glass_surface;
             out.opacity_group = self.opacity_group;
         }
         if mask & STYLE_BIT_TRANSFORM != 0 {
@@ -1410,7 +1425,9 @@ impl PartialEq for StyleRefinement {
             return false;
         }
         if mask & STYLE_BIT_OPACITY != 0
-            && (self.opacity != other.opacity || self.opacity_group != other.opacity_group)
+            && (self.glass_surface != other.glass_surface
+                || self.opacity != other.opacity
+                || self.opacity_group != other.opacity_group)
         {
             return false;
         }
@@ -1484,6 +1501,7 @@ impl std::fmt::Debug for StyleRefinement {
         dbg_field!(text);
         dbg_field!(mouse_cursor);
         dbg_field!(opacity);
+        dbg_field!(glass_surface);
         dbg_field!(opacity_group);
         dbg_field!(shadow_outside_only);
         dbg_field!(scale);
@@ -1589,7 +1607,10 @@ impl refineable::IsEmpty for StyleRefinement {
         if mask & STYLE_BIT_CURSOR != 0 && self.mouse_cursor.is_some() {
             return false;
         }
-        if mask & STYLE_BIT_OPACITY != 0 && (self.opacity.is_some() || self.opacity_group.is_some())
+        if mask & STYLE_BIT_OPACITY != 0
+            && (self.glass_surface.is_some()
+                || self.opacity.is_some()
+                || self.opacity_group.is_some())
         {
             return false;
         }
@@ -1736,6 +1757,9 @@ impl Refineable for Style {
         if mask & STYLE_BIT_OPACITY != 0 {
             if let Some(v) = refinement.opacity {
                 self.opacity = Some(v);
+            }
+            if let Some(v) = refinement.glass_surface {
+                self.glass_surface = Some(v);
             }
             if let Some(v) = refinement.opacity_group {
                 self.opacity_group = v;
@@ -1942,6 +1966,10 @@ impl Refineable for Style {
             if refinement.opacity.is_some() && self.opacity != refinement.opacity {
                 return false;
             }
+            if refinement.glass_surface.is_some() && self.glass_surface != refinement.glass_surface
+            {
+                return false;
+            }
             if let Some(v) = &refinement.opacity_group
                 && &self.opacity_group != v
             {
@@ -2044,6 +2072,7 @@ impl Refineable for Style {
             text: self.text.subtract(&refinement.text),
             mouse_cursor: sub_opt!(mouse_cursor),
             opacity: sub_opt!(opacity),
+            glass_surface: sub_opt!(glass_surface),
             opacity_group: sub_val!(opacity_group),
             shadow_outside_only: sub_val!(shadow_outside_only),
             scale: sub_opt!(scale),
@@ -2186,6 +2215,9 @@ impl Refineable for StyleRefinement {
             if let Some(v) = refinement.opacity {
                 self.opacity = Some(v);
             }
+            if let Some(v) = refinement.glass_surface {
+                self.glass_surface = Some(v);
+            }
             if let Some(v) = refinement.opacity_group {
                 self.opacity_group = Some(v);
             }
@@ -2321,6 +2353,7 @@ impl Refineable for StyleRefinement {
         }
         if mask & STYLE_BIT_OPACITY != 0 {
             sup_opt!(opacity);
+            sup_opt!(glass_surface);
             sup_opt!(opacity_group);
         }
         if mask & STYLE_BIT_TRANSFORM != 0 {
@@ -2385,6 +2418,7 @@ impl Refineable for StyleRefinement {
             text: self.text.subtract(&refinement.text),
             mouse_cursor: sub_opt!(mouse_cursor),
             opacity: sub_opt!(opacity),
+            glass_surface: sub_opt!(glass_surface),
             opacity_group: sub_opt!(opacity_group),
             shadow_outside_only: sub_opt!(shadow_outside_only),
             scale: sub_opt!(scale),
@@ -2438,6 +2472,7 @@ impl From<StyleRefinement> for Style {
             text: value.text,
             mouse_cursor: value.mouse_cursor,
             opacity: value.opacity,
+            glass_surface: value.glass_surface,
             opacity_group: value.opacity_group.unwrap_or_default(),
             shadow_outside_only: value.shadow_outside_only.unwrap_or_default(),
             scale: value.scale,
@@ -3180,6 +3215,7 @@ impl Default for Style {
             mouse_cursor: None,
             opacity: None,
             opacity_group: false,
+            glass_surface: None,
             shadow_outside_only: false,
             scale: None,
             scale_xy: None,

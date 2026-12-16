@@ -40,6 +40,7 @@ const EXPECTED_SCENARIOS = [
   "omnibox",
   "sidebar",
   "sidebar-peek",
+  "sidebar-outer-edge",
   "settings-updates",
   "settings-general",
   "split-view",

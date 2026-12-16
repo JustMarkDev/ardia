@@ -24,7 +24,6 @@ use crate::look::Look;
 use crate::mock::MockUiHost;
 use crate::onboarding::flow::QuestionId;
 use crate::settings::SettingsWindowView;
-use crate::settings::panes as settings_panes;
 use crate::settings::rows::Pane;
 use crate::{UiHost, bind_global_keybindings};
 
@@ -480,12 +479,23 @@ fn settings_panes_fit_without_clipping_or_overflow_across_widths_and_themes(
         let (_host, handle) = open_settings_at(cx, width, height, appearance, theme);
         let viewport = size(px(width), px(height));
 
-        for pane in Pane::ALL {
-            handle.with_view(cx, |view, window, cx| {
-                view.select(pane, cx);
-                window.refresh();
-                cx.notify();
-            });
+        use crate::settings::subpages::{Detail, Preferences};
+        let roots = Pane::ALL.into_iter().map(|pane| (pane, None));
+        let nested = Preferences::ALL
+            .into_iter()
+            .map(|page| (page.pane(), Some(page)));
+        for (pane, page) in roots.chain(nested) {
+            let case_name = format!("{case_name}/{}", page.map_or("root", Preferences::key));
+            handle
+                .update(cx, |view, window, cx| {
+                    view.select(pane, cx);
+                    if let Some(page) = page {
+                        view.visit_detail(Some(Detail::Preferences(page)), cx);
+                    }
+                    window.refresh();
+                    cx.notify();
+                })
+                .expect("open");
             cx.run_until_parked();
             let mut visual = VisualTestContext::from_window(handle.into(), cx);
             visual.run_until_parked();
@@ -990,7 +1000,7 @@ fn wcag_contrast_holds_across_light_dark_and_saturated_themes(cx: &mut TestAppCo
         });
         let state = host.store().snapshot();
         let look = Look::new(&state, "", window_app);
-        let bg = hsla_to_rgba(settings_panes::window_fill(look.p.dark));
+        let bg = hsla_to_rgba(look.p.canvas());
         for (name, fg, min) in [
             (
                 "settings.text",

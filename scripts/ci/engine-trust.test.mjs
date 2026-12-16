@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
 const WORKFLOWS = join(REPO, ".github/workflows");
-const ENGINE = ["engine-ci.yml", "engine-seed.yml", "engine-seed-mac.yml", "engine-seed-tree.yml", "engine-store.yml"];
+const ENGINE = ["engine-ci.yml", "engine-seed.yml", "engine-seed-mac.yml", "engine-seed-tree.yml", "engine-store.yml", "engine-series-base.yml"];
 
 function read(name) {
   return readFileSync(join(WORKFLOWS, name), "utf8").replace(/\r\n/g, "\n");
@@ -141,7 +141,7 @@ test("the Mac tree is fetched only from trusted runs", () => {
 });
 
 test("only main's engine jobs publish, each in the main-only engine-publish environment", () => {
-  const PUBLISHERS = /scripts\/engine\/ci\/(publish|commit-tables)\.sh|gh release (create|upload)|scripts\/(linux\/)?publish-engine\.sh/;
+  const PUBLISHERS = /scripts\/engine\/ci\/(publish|commit-tables)\.sh|gh release (create|upload)|scripts\/(linux\/)?publish-engine\.sh|series-base-pack\.py publish/;
   let publishers = 0;
   for (const name of ENGINE) {
     const text = read(name);
@@ -150,8 +150,8 @@ test("only main's engine jobs publish, each in the main-only engine-publish envi
       publishers++;
       const condition = jobIf(body);
       assert.ok(conjuncts(condition).includes("github.event_name != 'pull_request'"), `${name} ${job} publishes without excluding pull requests`);
-      assert.ok(name === "engine-ci.yml" || name === "engine-store.yml", `${name} ${job} publishes outside Engine CI`);
-      if (name === "engine-ci.yml") {
+      assert.ok(["engine-ci.yml", "engine-store.yml", "engine-series-base.yml"].includes(name), `${name} ${job} publishes outside Engine CI`);
+      if (name === "engine-ci.yml" || name === "engine-series-base.yml") {
         assert.match(body, /^    environment: engine-publish$/m, `${name} ${job} publishes outside the engine-publish environment`);
         assert.ok(job === "tables" || conjuncts(condition).includes("github.ref == 'refs/heads/main'"), `${name} ${job} publishes from a ref other than main`);
       }
@@ -178,4 +178,34 @@ test("main's engine runs start only from main or a dispatch", () => {
   const events = [...on.matchAll(/^  ([a-z_]+):/gm)].map((m) => m[1]).sort();
   assert.deepEqual(events, ["pull_request", "push", "schedule", "workflow_dispatch"], "Engine CI's triggers");
   assert.match(text, /vars\.ENGINE_MAIN_PUBLISH == 'true'/);
+});
+
+test("the series base dispatch packs with read-only credentials and takes only patch data from a pull request", () => {
+  const text = read("engine-series-base.yml");
+  const on = text.slice(text.indexOf("\non:"), text.indexOf("\npermissions:"));
+  assert.deepEqual([...on.matchAll(/^  ([a-z_]+):/gm)].map((m) => m[1]), ["workflow_dispatch"]);
+  assert.match(text.slice(0, text.indexOf("\njobs:")), /\npermissions:\n  contents: read\n/);
+  const all = jobs(text);
+  assert.deepEqual([...all.keys()].sort(), ["pack-linux", "pack-mac", "publish"]);
+  for (const job of ["pack-linux", "pack-mac"]) {
+    const body = all.get(job);
+    assert.ok(conjuncts(jobIf(body)).includes("github.ref == 'refs/heads/main'"), `${job} runs off main`);
+    assert.equal(permissionsBlock(body, "    "), null, `${job} widens its permissions`);
+    for (const [pattern, what] of WRITE_CREDENTIALS) assert.doesNotMatch(body, pattern, `${job} holds ${what}`);
+    assert.doesNotMatch(body, /GH_TOKEN|github\.token/, `${job} holds a token`);
+    const steps = body.split(/\n      - /);
+    const guard = steps.findIndex((step) => step.includes('[[ "$PR" =~ ^[1-9][0-9]*$ ]]'));
+    const pr = steps.findIndex((step) => step.includes("ref: refs/pull/${{ inputs.pr }}/head"));
+    assert.ok(guard >= 0 && pr > guard, `${job} checks the pull request number before it checks the pull request out`);
+    assert.match(steps[pr], /persist-credentials: false/);
+    assert.match(steps[pr], /sparse-checkout: engine\/patches$/);
+    assert.match(steps[pr + 1], /scripts\/engine\/ci\/series_overlay\.py --from pr-series --to \. && rm -rf pr-series/);
+    assert.ok(steps.slice(pr + 2).every((step) => !step.includes("pr-series")), `${job} runs something from the pull request`);
+    assert.doesNotMatch(body, /run:[^\n]*\$\{\{ inputs\./, `${job} interpolates an input into a script`);
+  }
+  const publish = all.get("publish");
+  assert.match(publish, /^    environment: engine-publish$/m);
+  assert.match(effectivePermissions(text, publish), /^      contents: write$/m);
+  assert.doesNotMatch(publish, /ref: /, "publish checks out the dispatched main commit");
+  assert.doesNotMatch(publish, /run:[^\n]*\$\{\{ inputs\./, "publish interpolates an input into a script");
 });

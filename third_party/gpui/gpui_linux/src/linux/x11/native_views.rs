@@ -316,6 +316,37 @@ fn host_input(steps: &[NativeViewInputStep], container: [i32; 4], scale: f32) ->
         .collect()
 }
 
+const PAGE_CLICK_BUTTONS: [xproto::ButtonIndex; 2] =
+    [xproto::ButtonIndex::M1, xproto::ButtonIndex::M2];
+
+fn catches_page_clicks(steps: &[NativeViewInputStep]) -> bool {
+    steps
+        .iter()
+        .any(|step| matches!(step, NativeViewInputStep::ScrollThrough(_)))
+}
+
+fn caught_page_click(
+    steps: &[NativeViewInputStep],
+    container: [i32; 4],
+    at: [i16; 2],
+    scale: f32,
+) -> Option<Point<Pixels>> {
+    let device = [
+        container[0] + i32::from(at[0]),
+        container[1] + i32::from(at[1]),
+    ];
+    let position = Point::new(
+        gpui::px(device[0] as f32 / scale),
+        gpui::px(device[1] as f32 / scale),
+    );
+    steps
+        .iter()
+        .any(|step| {
+            matches!(step, NativeViewInputStep::ScrollThrough(bounds) if bounds.contains(&position))
+        })
+        .then_some(position)
+}
+
 fn without([x, y, width, height]: [i32; 4], cut: [i32; 4]) -> Vec<[i32; 4]> {
     let [right, bottom] = [x + width, y + height];
     let [cut_left, cut_top] = [cut[0].max(x), cut[1].max(y)];
@@ -373,6 +404,7 @@ struct AttachedView {
     radii: Corners<Pixels>,
     applied_shape: ContainerShape,
     applied_input: Option<Vec<HostInput>>,
+    catches_clicks: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -660,6 +692,7 @@ impl X11NativeViews {
             radii: Corners::default(),
             applied_shape: ContainerShape::default(),
             applied_input: None,
+            catches_clicks: false,
         });
         Some(Box::new(X11NativeViewAttachment {
             views: Rc::downgrade(self),
@@ -1085,6 +1118,57 @@ impl X11NativeViews {
         true
     }
 
+    fn apply_click_catch(&self, attached: &mut AttachedView) -> bool {
+        let wanted = attached.view_alive
+            && attached.placement.is_some()
+            && self
+                .input
+                .borrow()
+                .as_deref()
+                .is_some_and(catches_page_clicks);
+        if wanted == attached.catches_clicks {
+            return false;
+        }
+        for button in PAGE_CLICK_BUTTONS {
+            if wanted {
+                self.xcb
+                    .grab_button(
+                        false,
+                        attached.container,
+                        xproto::EventMask::BUTTON_PRESS,
+                        xproto::GrabMode::SYNC,
+                        xproto::GrabMode::ASYNC,
+                        x11rb::NONE,
+                        x11rb::NONE,
+                        button,
+                        xproto::ModMask::ANY,
+                    )
+                    .log_err();
+            } else {
+                self.xcb
+                    .ungrab_button(button, attached.container, xproto::ModMask::ANY)
+                    .log_err();
+            }
+        }
+        attached.catches_clicks = wanted;
+        true
+    }
+
+    pub(crate) fn page_click_at(&self, press: &xproto::ButtonPressEvent) -> Option<Point<Pixels>> {
+        let container = self.views.borrow().iter().find_map(|attached| {
+            (attached.container == press.event && attached.view_alive)
+                .then_some(attached.placement)
+                .flatten()
+                .map(|placement| placement.container)
+        })?;
+        caught_page_click(
+            self.input.borrow().as_deref()?,
+            container,
+            [press.event_x, press.event_y],
+            self.scale.get(),
+        )
+    }
+
     pub(crate) fn scene_drawn(&self, scene: &Scene, scale: f32) {
         if self.views.borrow().is_empty() {
             return;
@@ -1131,6 +1215,7 @@ impl X11NativeViews {
                     changed |= self.apply_container_shape(attached, false);
                 }
                 input_changed |= self.apply_host_input(attached);
+                input_changed |= self.apply_click_catch(attached);
             }
         }
         if *self.stacked.borrow() != shown_order {
@@ -1768,6 +1853,39 @@ mod tests {
             "a catcher's step lands in the host's own pixels, and nothing outside the host is sent"
         );
         assert!(host_input(&[], [200, 160, 800, 600], 2.).is_empty());
+    }
+
+    #[test]
+    fn a_page_click_under_a_scroll_through_catcher_is_caught_where_gpui_draws_it() {
+        let logical = |x: f32, y: f32, width: f32, height: f32| {
+            Bounds::new(gpui::point(px(x), px(y)), gpui::size(px(width), px(height)))
+        };
+        let page = NativeViewInputStep::ToView(logical(100., 80., 400., 300.));
+        let catcher = NativeViewInputStep::ScrollThrough(logical(0., 0., 800., 600.));
+        let menu = NativeViewInputStep::ToWindow(logical(0., 0., 800., 600.));
+        assert!(catches_page_clicks(&[page, catcher]));
+        assert!(!catches_page_clicks(&[page]));
+        assert!(!catches_page_clicks(&[page, menu]));
+        assert_eq!(
+            caught_page_click(&[page, catcher], [200, 160, 800, 600], [100, 40], 2.),
+            Some(gpui::point(px(150.), px(100.))),
+            "a press in the host's device pixels lands on GPUI's logical point over the page"
+        );
+        assert_eq!(
+            caught_page_click(&[page, catcher], [125, 100, 500, 375], [3, 1], 1.25),
+            Some(gpui::point(px(102.4), px(80.8))),
+        );
+        assert_eq!(
+            caught_page_click(&[page], [200, 160, 800, 600], [100, 40], 2.),
+            None,
+            "with no scroll-through catcher a page click stays the page's own"
+        );
+        let bar_only = NativeViewInputStep::ScrollThrough(logical(0., 0., 120., 600.));
+        assert_eq!(
+            caught_page_click(&[page, bar_only], [200, 160, 800, 600], [100, 40], 2.),
+            None,
+            "a click outside the catcher's bounds isn't caught"
+        );
     }
 
     #[test]

@@ -14,9 +14,8 @@ use gpui::{
 
 use crate::host::UiHost;
 use crate::icon_picker::symbols::{SymbolWeight, symbol};
-use crate::popovers::panel::{header, pill, pill_with, surface};
-use crate::primitives::a11y::Accessible;
-use crate::primitives::controls::{BadgeTone, Checkbox, Segmented, badge};
+use crate::popovers::panel::{header, pill, primary_pill, surface};
+use crate::primitives::controls::{BadgeTone, ButtonKind, Checkbox, PushButton, Segmented, badge};
 use crate::primitives::favicon::render_favicon;
 use crate::scale::px;
 use crate::window::chrome::Chrome;
@@ -287,13 +286,7 @@ fn card_glyph(c: &Chrome, card: &Card, size: f32, frame: f32) -> AnyElement {
 }
 
 fn preview_tokens(c: &Chrome) -> (Hsla, Hsla, Hsla) {
-    let shade = |a: f32| {
-        if c.p.dark {
-            Hsla::white().opacity(a)
-        } else {
-            Hsla::black().opacity(a)
-        }
-    };
+    let shade = |a: f32| crate::primitives::theme_bridge::neutral_ink(c.p.dark).opacity(a);
     if c.p.dark {
         (shade(0.15), shade(0.05), shade(0.14))
     } else {
@@ -323,23 +316,10 @@ fn source_card(
     let share_id = card.id.clone();
     let share_host = Arc::clone(c.host);
     let kind = card.kind;
-    div()
-        .id(SharedString::from(format!("share-card:{}", card.id)))
-        .a11y_button(card.title.clone())
-        .aria_selected(selected)
-        .debug_selector({
-            let id = card.id.clone();
-            move || format!("share-card:{id}")
-        })
-        .w(px(width))
-        .p(px(space::M - ring))
-        .rounded(px(radius::tile()))
-        .border(px(ring))
-        .border_color(c.p.form_accent)
-        .when(selected, |this| this.bg(picked_fill))
-        .when(!selected, |this| this.hover(move |s| s.bg(hover)))
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(move |event, window, _| {
+    let button = PushButton::surface(
+        SharedString::from(format!("share-card:{}", card.id)),
+        card.title.clone(),
+        move |event, window, _| {
             let target = share_card_chain(&request_select, &share_id);
             if crate::click_chain::click(&target, event, window) >= 2 {
                 share(
@@ -355,12 +335,26 @@ fn source_card(
                 });
             }
             window.refresh();
+        },
+    );
+    button
+        .aria_selected(selected)
+        .debug_selector({
+            let id = card.id.clone();
+            move || format!("share-card:{id}")
         })
+        .w(px(width))
+        .p(px(space::M - ring))
+        .rounded(px(radius::control()))
+        .border(px(ring))
+        .border_color(c.p.form_accent)
+        .when(selected, |this| this.bg(picked_fill))
+        .when(!selected, |this| this.hover(move |s| s.bg(hover)))
         .child(
             div()
                 .w(px(preview_width))
                 .h(px(preview_height))
-                .rounded(px(radius::control()))
+                .rounded(px(radius::badge()))
                 .border(px(0.5))
                 .border_color(border)
                 .bg(fill)
@@ -373,7 +367,7 @@ fn source_card(
                         img(image)
                             .w(px(preview_width))
                             .h(px(preview_height))
-                            .rounded(px(radius::control()))
+                            .rounded(px(radius::badge()))
                             .object_fit(ObjectFit::Cover),
                     ),
                     None => this.child(card_glyph(c, &card, 32.0, 28.0)),
@@ -603,20 +597,16 @@ pub fn share_picker(c: &Chrome, tab: &TabId) -> Option<AnyElement> {
                     .child(crate::i18n::t("To share a window or your entire screen, turn on Ardia in System Settings › Privacy & Security › Screen Recording, then quit and reopen Ardia.")),
             )
             .child(
-                div()
-                    .id("share-open-settings")
-                    .debug_selector(|| "share-open-settings".into())
-                    .a11y_button("Open System Settings")
-                    .text_size(px(TypeSize::Small.points()))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(p.accent)
-                    .cursor_pointer()
-                    .hover(|s| s.underline())
-                    .on_click(move |_, _, _| {
-                        ardia_telemetry::counts::count("share_picker_screen_recording_asked");
-                        host.screen_share_command(crate::host::ScreenShareCommand::RequestRecording)
-                    })
-                    .child(crate::i18n::t("Open System Settings")),
+                div().flex().child(
+                    div().debug_selector(|| "share-open-settings".into()).child(
+                        PushButton::new("share-open-settings", "Open System Settings", p)
+                            .kind(ButtonKind::Link)
+                            .on_click(move |_, _, _| {
+                                ardia_telemetry::counts::count("share_picker_screen_recording_asked");
+                                host.screen_share_command(crate::host::ScreenShareCommand::RequestRecording)
+                            }),
+                    ),
+                ),
             )
             .into_any_element()
     } else if cards.is_empty() {
@@ -709,7 +699,8 @@ pub fn share_picker(c: &Chrome, tab: &TabId) -> Option<AnyElement> {
                                 "share-segments",
                                 Segment::ALL.iter().position(|s| *s == segment).unwrap_or(0),
                                 p,
-                            ),
+                            )
+                            .label("Share"),
                             |seg, s| seg.option(s.title(), None),
                         )
                         .fill(true)
@@ -754,18 +745,14 @@ pub fn share_picker(c: &Chrome, tab: &TabId) -> Option<AnyElement> {
                     },
                 )))
                 .child(
-                    div()
-                        .debug_selector(|| "share-confirm".into())
-                        .when(share_pick.is_none(), |this| this.opacity(0.4))
-                        .child(pill_with(
-                            true,
-                            "share-confirm",
-                            "Share",
-                            p,
-                            move |_, _, _| {
+                    div().debug_selector(|| "share-confirm".into()).child(
+                        PushButton::new("share-confirm", "Share", p)
+                            .kind(ButtonKind::Primary)
+                            .disabled(share_pick.is_none())
+                            .on_click(move |_, _, _| {
                                 share(&share_host, &share_tab, &share_request, share_pick.clone())
-                            },
-                        )),
+                            }),
+                    ),
                 ),
         );
     let left = page.x + (page.w - width) / 2.0;
@@ -843,11 +830,7 @@ pub fn share_bar(c: &Chrome, tab: &TabId) -> Option<AnyElement> {
     let p = c.p;
     let is_shared = share.captured == *tab;
     let host = display_host(&share.origin);
-    let border = if p.dark {
-        Hsla::white().opacity(0.1)
-    } else {
-        Hsla::black().opacity(0.08)
-    };
+    let border = p.panel_border;
     let action = {
         let host_ref = Arc::clone(c.host);
         let capturer = capturer.clone();
@@ -863,8 +846,7 @@ pub fn share_bar(c: &Chrome, tab: &TabId) -> Option<AnyElement> {
         } else if share.switchable {
             div()
                 .debug_selector(|| "share-instead".into())
-                .child(pill_with(
-                    true,
+                .child(primary_pill(
                     "share-instead",
                     "Share This Tab Instead",
                     p,
@@ -912,7 +894,9 @@ pub fn share_bar(c: &Chrome, tab: &TabId) -> Option<AnyElement> {
                         9.0,
                         14.0,
                         SymbolWeight::Bold,
-                        gpui::white(),
+                        crate::primitives::theme_bridge::hsla(
+                            ardia_theme::tokens::media::FOREGROUND,
+                        ),
                     )),
             )
             .child(

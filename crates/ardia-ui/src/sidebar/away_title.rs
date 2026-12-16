@@ -6,7 +6,7 @@ use gpui::{AnyElement, FontWeight, Hsla, IntoElement, ParentElement, Styled, div
 use crate::primitives::fade_label::fade_label;
 
 pub const SLASH_ALPHA: f32 = 0.45;
-pub const SLASH_GAP: f32 = 4.0;
+pub const SLASH_GAP: f32 = ardia_theme::tokens::space::XS;
 pub const PINNED_MAX_SHARE: f32 = 0.45;
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -40,17 +40,14 @@ struct SiteBody: Decodable {
 }
 
 struct SitePanel {
-  static let width: CGFloat = 300
-  static let inset: CGFloat = 14
   static let columns = 4
   static let gap: CGFloat = 8
 
   let body: SiteBody
-  let glass: Bool
   let press: (String) -> Void
   let secondary: (String) -> Void
 
-  func makeController() -> NSViewController {
+  func makeController(glass: Bool) -> NSViewController {
     let top = actionRow()
     let extensionsHeader = sectionHeader()
     let grid = extensionGrid()
@@ -58,7 +55,7 @@ struct SitePanel {
     var settingsView: NSView?
     var settingsHeader: NSView?
     if let rows = body.rows {
-      let header = makeLabel("Settings", size: 13, weight: .semibold)
+      let header = PopoverContent.heading("Settings")
       let list = verticalStack(rows.map(settingRow), spacing: 2)
       list.arrangedSubviews.forEach { fillWidth($0, of: list) }
       let bled = bleeding(list, by: 6)
@@ -78,14 +75,14 @@ struct SitePanel {
       stack.setCustomSpacing(4, after: settingsHeader)
       stack.setCustomSpacing(10, after: settingsView)
     }
-    return PopoverContent.controller(body: stack, width: Self.width, inset: Self.inset)
+    return PopoverContent.controller(body: stack, glass: glass)
   }
 
   private func actionRow() -> NSView {
     let tiles = body.actions.map { action in
       pinned(
         makeActionTile(
-          symbolName: action.symbol, tip: action.title, on: action.on, glass: glass
+          symbolName: action.symbol, tip: action.title, on: action.on
         ) {
           press(action.id)
         }, height: 34)
@@ -96,7 +93,7 @@ struct SitePanel {
   }
 
   private func sectionHeader() -> NSView {
-    let title = makeLabel("Extensions", size: 13, weight: .semibold)
+    let title = PopoverContent.heading("Extensions")
     let manage = linkButton("Manage") { press(body.manage) }
     manage.alphaValue = 0
     let header = RevealHeader(views: [title, spacerView(), manage])
@@ -109,7 +106,7 @@ struct SitePanel {
   }
 
   private func extensionGrid() -> NSView {
-    let available = Self.width - Self.inset * 2
+    let available = PopoverContent.width - PopoverContent.inset * 2
     let column = (available - Self.gap * CGFloat(Self.columns - 1)) / CGFloat(Self.columns)
     let tiles = body.extensions.map { item -> NSView in
       let icon = decodedImage(item.icon)
@@ -164,8 +161,8 @@ struct SitePanel {
       ], spacing: 0)
     let content = horizontalStack([disc(row.symbol, on: row.on), text], spacing: 10)
     let hover = HoverRow(
-      content: content, insets: NSEdgeInsets(top: 4, left: 6, bottom: 4, right: 6), radius: 8,
-      highlights: false)
+      content: content, insets: NSEdgeInsets(top: 4, left: 6, bottom: 4, right: 6), radius: PopoverContent.rowRadius,
+      highlights: row.clickable)
     if row.clickable { hover.onClick = { press(row.id) } }
     hover.setAccessibilityElement(true)
     hover.setAccessibilityLabel("\(row.title): \(row.value)")
@@ -193,27 +190,5 @@ struct SitePanel {
     more.widthAnchor.constraint(equalToConstant: 32).isActive = true
     more.heightAnchor.constraint(equalToConstant: 32).isActive = true
     return horizontalStack([secure, spacerView(), more])
-  }
-}
-
-enum PopoverContent {
-  static func controller(body: NSView, width: CGFloat, inset: CGFloat) -> NSViewController {
-    let controller = NSViewController()
-    let host = NSView()
-    body.translatesAutoresizingMaskIntoConstraints = false
-    host.addSubview(body)
-    NSLayoutConstraint.activate([
-      host.widthAnchor.constraint(equalToConstant: width),
-      body.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: inset),
-      body.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -inset),
-      body.topAnchor.constraint(equalTo: host.topAnchor, constant: inset),
-      body.bottomAnchor.constraint(equalTo: host.bottomAnchor, constant: -inset),
-    ])
-    controller.view = host
-    host.layoutSubtreeIfNeeded()
-    let size = NSSize(width: width, height: ceil(host.fittingSize.height))
-    host.setFrameSize(size)
-    controller.preferredContentSize = size
-    return controller
   }
 }

@@ -318,7 +318,7 @@ pub fn workspace_ask(state: &BrowserState, params: &Value) -> Result<WorkspaceAs
     else {
         return Err(ControlError::new(
             "bad_request",
-            "window and profile are ids.",
+            "window takes an ID and profile takes an ID or name.",
         ));
     };
     if let Some(fields) = params.as_object() {
@@ -352,17 +352,12 @@ pub fn workspace_ask(state: &BrowserState, params: &Value) -> Result<WorkspaceAs
             format!("There's no window {window} the ardia command can use."),
         ));
     }
-    if let Some(profile) = profile
-        && (state.profile(profile).is_none() || ProfileId::new(profile).is_incognito())
-    {
-        return Err(ControlError::new(
-            "no_window",
-            format!("There's no profile {profile}."),
-        ));
-    }
+    let profile = profile
+        .map(|given| crate::control_profiles::control_profile(state, given))
+        .transpose()?;
     Ok(WorkspaceAsk {
         window: window.map(str::to_owned),
-        profile: profile.map(str::to_owned),
+        profile: profile.map(|id| id.to_string()),
         usage,
     })
 }
@@ -537,7 +532,7 @@ mod tests {
         let err = |params: Value| workspace_ask(&state, &params).err().expect("refused");
         assert_eq!(
             err(json!({"window": 3})).message,
-            "window and profile are ids."
+            "window takes an ID and profile takes an ID or name."
         );
         assert_eq!(
             err(json!({"x": 1})).message,

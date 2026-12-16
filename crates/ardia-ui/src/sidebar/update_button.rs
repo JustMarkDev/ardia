@@ -3,13 +3,12 @@ use std::time::Duration;
 use crate::scale::px;
 use ardia_theme::SelectedTabGlow;
 use gpui::{
-    Animation, AnimationExt, AnyElement, ElementId, FontWeight, IntoElement, MouseButton,
-    ParentElement, SharedString, Styled, div, prelude::*,
+    Animation, AnimationExt, AnyElement, ElementId, FontWeight, IntoElement, ParentElement,
+    SharedString, Styled, div, prelude::*,
 };
 
 use crate::content::load_fill::{FLOOR as LOAD_FILL_FLOOR, FieldLoadFill, filled_at};
 use crate::host::{PendingUpdate, UpdateStage};
-use crate::primitives::a11y::Accessible;
 use crate::primitives::controls::tooltip;
 use crate::primitives::glass::{GlassLook, GlassState};
 use crate::primitives::glass_states::{
@@ -17,18 +16,18 @@ use crate::primitives::glass_states::{
 };
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::outer_glow::outer_glow;
+use crate::primitives::tokens::type_size;
 use crate::settings::updates::{format_update_bytes, format_update_transfer};
 use crate::sidebar::row_look;
 use crate::window::chrome::Chrome;
 
-pub const HEIGHT: f32 = 28.0;
+pub const HEIGHT: f32 = crate::primitives::controls::PUSH_HEIGHT;
 pub const PAD_X: f32 = 11.0;
 pub const LABEL: &str = "Update";
-pub const LABEL_SIZE: f32 = 12.0;
-pub const GAP: f32 = 4.0;
+pub const GAP: f32 = ardia_theme::tokens::space::XS;
 pub const APPEAR: Duration = Duration::from_millis(240);
 
-pub const GLYPH: f32 = 13.0;
+pub const GLYPH: f32 = crate::primitives::controls::ROW_GLYPH;
 const DOWNLOAD_FILL_SHARE: f32 = 0.85;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,7 +46,7 @@ pub fn fit_for(room: f32, label_slot: f32, keep: f32) -> Fit {
 
 pub fn width(c: &Chrome, fit: Fit) -> f32 {
     pending(c).map_or(0.0, |_| match fit {
-        Fit::Label => c.points(LABEL_SIZE) * 3.5 + 2.0 * PAD_X,
+        Fit::Label => c.points(type_size::small()) * 3.5 + 2.0 * PAD_X,
         Fit::Icon => HEIGHT,
     })
 }
@@ -173,85 +172,85 @@ pub fn update_button(c: &Chrome, fit: Fit) -> Option<AnyElement> {
             radius,
         });
     Some(
-        div()
-            .id("update-button")
-            .debug_selector(|| "update-button".into())
-            .a11y_button(tip(&update))
-            .flex_none()
-            .relative()
-            .h(px(HEIGHT))
-            .when(fit == Fit::Label, |this| {
-                this.min_w(px(button_width)).px(px(PAD_X))
-            })
-            .when(fit == Fit::Icon, |this| this.w(px(HEIGHT)))
-            .rounded(px(radius))
-            .when(glass, |this| {
-                this.group(GLASS_CONTROL_GROUP).child(stateful_glass(
-                    c.look,
-                    radius,
-                    glass_states(in_progress),
-                    GlassBacking::Native,
-                ))
-            })
-            .when(!glass, |this| {
-                this.bg(if in_progress {
-                    p.control
-                } else {
-                    p.tab_selected
-                })
-                .active(|style| style.opacity(0.78))
-            })
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .child(load_fill)
-            .when(!glass, |this| {
-                this.child(crate::sidebar::tab_row::row_hairline(hairline))
-                    .when(!in_progress, |this| {
-                        this.child(outer_glow(px(radius), glow))
-                    })
-            })
-            .when(fit == Fit::Label, |this| {
-                this.child(
-                    div()
-                        .relative()
-                        .text_size(px(c.points(LABEL_SIZE)))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(label_color)
-                        .whitespace_nowrap()
-                        .child(label_text(&update)),
-                )
-            })
-            .when(fit == Fit::Icon, |this| {
-                this.child(div().relative().child(icon(
-                    if in_progress {
-                        Icon::ArrowDown
-                    } else {
-                        Icon::ArrowUp
-                    },
-                    GLYPH,
-                    label_color,
-                )))
-            })
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(move |_, _, _| {
+        crate::primitives::controls::PushButton::surface(
+            "update-button",
+            tip(&update),
+            move |_, _, _| {
                 host.update_command(crate::host::UpdateCommand::Install);
+            },
+        )
+        .debug_selector(|| "update-button".into())
+        .flex_none()
+        .relative()
+        .h(px(HEIGHT))
+        .when(fit == Fit::Label, |this| {
+            this.min_w(px(button_width)).px(px(PAD_X))
+        })
+        .when(fit == Fit::Icon, |this| this.w(px(HEIGHT)))
+        .rounded(px(radius))
+        .when(glass, |this| {
+            this.group(GLASS_CONTROL_GROUP).child(stateful_glass(
+                c.look,
+                radius,
+                glass_states(in_progress),
+                GlassBacking::Native,
+            ))
+        })
+        .when(!glass, |this| {
+            this.bg(if in_progress {
+                p.control
+            } else {
+                p.tab_selected
             })
-            .tooltip(tooltip(SharedString::from(tip(&update)), c.p))
-            .with_animation(
-                ElementId::Name(key),
-                Animation::new(APPEAR),
-                |button, delta| {
-                    let level = appear_level(delta);
-                    if level < 1.0 {
-                        button.opacity(level)
-                    } else {
-                        button
-                    }
-                },
+            .active(|style| style.opacity(0.78))
+        })
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .child(load_fill)
+        .when(!glass, |this| {
+            this.child(crate::sidebar::tab_row::row_hairline(hairline))
+                .when(!in_progress, |this| {
+                    this.child(outer_glow(px(radius), glow))
+                })
+        })
+        .when(fit == Fit::Label, |this| {
+            this.child(
+                div()
+                    .relative()
+                    .text_size(px(c.points(type_size::small())))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(label_color)
+                    .whitespace_nowrap()
+                    .child(label_text(&update)),
             )
-            .into_any_element(),
+        })
+        .when(fit == Fit::Icon, |this| {
+            this.child(div().relative().child(icon(
+                if in_progress {
+                    Icon::ArrowDown
+                } else {
+                    Icon::ArrowUp
+                },
+                GLYPH,
+                label_color,
+            )))
+        })
+        .tooltip(tooltip(SharedString::from(tip(&update)), c.p))
+        .with_animation(
+            ElementId::Name(key),
+            Animation::new(APPEAR),
+            |button, delta| {
+                let level = appear_level(delta);
+                if level < 1.0 {
+                    button.opacity(level)
+                } else {
+                    button
+                }
+            },
+        )
+        .into_any_element(),
     )
 }
 

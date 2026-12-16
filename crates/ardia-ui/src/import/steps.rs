@@ -179,7 +179,7 @@ fn file_drop(view: &ImportWindowView) -> gpui::AnyElement {
             }
         })
         .h(px(DROP_HEIGHT))
-        .rounded(px(radius::panel()))
+        .rounded(px(radius::card()))
         .border(px(1.))
         .border_dashed()
         .border_color(p.group_stroke)
@@ -407,7 +407,7 @@ pub fn unlock_body(
                         .max_w(px(TEXT_MAX))
                         .text_center()
                         .text_size(px(TypeSize::Body.points()))
-                        .line_height(px(18.))
+                        .line_height(px(crate::primitives::tokens::line_height::PROSE_BODY))
                         .child(SharedString::from(lead)),
                 )
                 .child(
@@ -415,7 +415,7 @@ pub fn unlock_body(
                         .max_w(px(TEXT_MAX))
                         .text_center()
                         .text_size(px(TypeSize::Small.points()))
-                        .line_height(px(17.))
+                        .line_height(px(crate::primitives::tokens::line_height::PROSE_SMALL))
                         .text_color(p.text_secondary)
                         .child(SharedString::from(detail)),
                 ),
@@ -512,12 +512,10 @@ pub fn listing_body(view: &ImportWindowView, listing: &ExtensionListing) -> gpui
                                     ),
                             )
                             .child(
-                                div()
-                                    .id(SharedString::from(format!("import-store:{}", extension.id)))
-                                    .text_size(px(TypeSize::Small.points()))
-                                    .text_color(p.accent)
-                                    .cursor_pointer()
-                                    .on_click(move |_, _, _| {
+                                crate::primitives::controls::PushButton::link(
+                                    SharedString::from(format!("import-store:{}", extension.id)),
+                                    crate::i18n::t("Store Page"),
+                                    move |_, _, _| {
                                         host.import_command(
                                             crate::host::ImportCommand::OpenExtensionStorePages {
                                                 profile: profile.clone(),
@@ -525,7 +523,8 @@ pub fn listing_body(view: &ImportWindowView, listing: &ExtensionListing) -> gpui
                                             },
                                         );
                                     })
-                                    .child(crate::i18n::t("Store Page")),
+                                    .text_size(px(TypeSize::Small.points()))
+                                    .text_color(p.accent),
                             )
                     }))
             }))

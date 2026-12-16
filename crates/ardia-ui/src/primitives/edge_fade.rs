@@ -86,6 +86,114 @@ pub fn ramp_mask(
     })
 }
 
+pub struct ScrollEdges {
+    child: AnyElement,
+    scroll: gpui::ScrollHandle,
+    top: Pixels,
+    bottom: Pixels,
+    canvas: gpui::Hsla,
+    high_contrast: bool,
+}
+
+pub fn scroll_edges(
+    child: impl IntoElement,
+    scroll: &gpui::ScrollHandle,
+    top: Pixels,
+    bottom: Pixels,
+    canvas: gpui::Hsla,
+    high_contrast: bool,
+) -> ScrollEdges {
+    ScrollEdges {
+        child: child.into_any_element(),
+        scroll: scroll.clone(),
+        top,
+        bottom,
+        canvas,
+        high_contrast,
+    }
+}
+
+fn edge_depths(offset: Pixels, max: Pixels, top: Pixels, bottom: Pixels) -> (Pixels, Pixels) {
+    let scrolled = (-offset).clamp(Pixels::ZERO, max.max(Pixels::ZERO));
+    (
+        scrolled.min(top),
+        (max - scrolled).max(Pixels::ZERO).min(bottom),
+    )
+}
+
+impl Element for ScrollEdges {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let (top, bottom) = edge_depths(
+            self.scroll.offset().y,
+            self.scroll.max_offset().y,
+            self.top,
+            self.bottom,
+        );
+        let radius = if self.high_contrast {
+            Pixels::ZERO
+        } else {
+            px(super::tokens::space::XS)
+        };
+        window.with_scroll_blur(bounds, top, bottom, radius, |window| {
+            self.child.paint(window, cx)
+        });
+        for (origin, depth, angle) in [
+            (bounds.top(), top, 180.),
+            (bounds.bottom() - bottom, bottom, 0.),
+        ] {
+            if depth <= Pixels::ZERO {
+                continue;
+            }
+            let area = Bounds::new(point(bounds.left(), origin), size(bounds.size.width, depth));
+            let color = self.canvas;
+            let strength = if self.high_contrast { 1. } else { 0.94 };
+            let fill = gpui::linear_gradient(
+                angle,
+                gpui::linear_color_stop(
+                    color.opacity(strength),
+                    if angle == 180. { 0.25 } else { 0. },
+                ),
+                gpui::linear_color_stop(color.opacity(0.), 1.),
+            );
+            window.paint_quad(gpui::fill(area, fill));
+        }
+    }
+}
+
 pub struct EdgeFade {
     child: AnyElement,
     look: EdgeFadeLook,
@@ -178,6 +286,17 @@ impl Element for EdgeFade {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scroll_edges_follow_the_current_viewport_in_both_directions() {
+        let depths = |offset, max| edge_depths(px(offset), px(max), px(52.), px(40.));
+        assert_eq!(depths(0., 0.), (px(0.), px(0.)));
+        assert_eq!(depths(0., 250.), (px(0.), px(40.)));
+        assert_eq!(depths(-100., 250.), (px(52.), px(40.)));
+        assert_eq!(depths(-230., 250.), (px(52.), px(20.)));
+        assert_eq!(depths(-250., 250.), (px(52.), px(0.)));
+        assert_eq!(depths(-300., 0.), (px(0.), px(0.)));
+    }
 
     fn ramp_alpha(mask: &FadeMask, x: f32) -> f32 {
         let end = f32::from(match mask.edge {

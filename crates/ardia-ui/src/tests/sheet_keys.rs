@@ -58,6 +58,15 @@ fn site_sheet_open(cx: &mut TestAppContext, handle: WindowHandle<SettingsWindowV
     visual.debug_bounds("kept-site-field").is_some()
 }
 
+fn site_field_has_ring(cx: &mut TestAppContext, window: AnyWindowHandle) -> bool {
+    let mut visual = VisualTestContext::from_window(window, cx);
+    visual.run_until_parked();
+    let field = visual.debug_bounds("kept-site-field").expect("site field");
+    visual
+        .debug_bounds("focus-ring")
+        .is_some_and(|ring| ring.contains(&field.center()) && ring.size.width >= field.size.width)
+}
+
 fn kept(host: &Arc<MockUiHost>) -> Vec<String> {
     host.store().snapshot().settings.keep_active_sites.clone()
 }
@@ -71,11 +80,12 @@ fn tab_reaches_a_settings_sheets_buttons_and_space_presses_the_focused_one(
     let window: AnyWindowHandle = handle.into();
     cx.simulate_input(window, "youtube.com");
     assert!(
-        ring(cx, window).is_none(),
-        "the field has the keyboard, no button ring yet"
+        site_field_has_ring(cx, window),
+        "the keyboard focus ring starts on the site field"
     );
     cx.simulate_keystrokes(window, "tab");
     let on_cancel = ring(cx, window).expect("Tab puts a focus ring on Cancel");
+    assert!(!site_field_has_ring(cx, window));
     cx.simulate_keystrokes(window, "tab");
     let on_add = ring(cx, window).expect("a second Tab moves the ring to Add");
     assert!(
@@ -107,7 +117,7 @@ fn tab_stays_inside_a_settings_sheet_and_return_presses_the_focused_button(
     let window: AnyWindowHandle = handle.into();
     cx.simulate_keystrokes(window, "tab tab");
     assert!(
-        ring(cx, window).is_none(),
+        site_field_has_ring(cx, window),
         "Add is off while the field is empty, so the second Tab wraps back to the field"
     );
     cx.simulate_input(window, "news.example");

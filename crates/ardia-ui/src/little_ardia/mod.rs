@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use crate::primitives::a11y::Accessible;
+use crate::primitives::controls::PushButton;
 use crate::scale::px;
 use crate::sidebar::motion_clock;
 use ardia_state::windows::{CommandBarPlacementState, CommandBarState};
@@ -12,7 +12,7 @@ use gpui::{
     ParentElement, Render, SharedString, Styled, Subscription, Window, deferred, div, prelude::*,
 };
 
-use crate::content::toolbar::{FIELD_MIN_WIDTH, LittleExtensions, is_new_tab_page};
+use crate::content::toolbar::is_new_tab_page;
 use crate::content::web_slot::{PageSlots, SlotCorners, web_slot};
 use crate::host::{HostCommand, UiHost};
 use crate::keybindings::{Dismiss, RunCommand, RunReservedCommand};
@@ -29,15 +29,17 @@ use crate::window::layout::{ChromeLayout, LayoutInput, chrome_layout, little_ard
 use crate::window::native_views::NativeViews;
 use crate::window::page_overlays::{PaneOverlayMsg, PaneOverlays};
 
+mod extensions;
 pub mod find;
 pub mod gestures;
 mod page_focus;
 mod panel;
 pub mod small_chrome;
 
+use extensions::field_trailing;
 use small_chrome::{
     NAV_CENTER_PAST_ZOOM, SMALL_BAR_BUTTON, SMALL_BAR_GAP, SMALL_FIELD_GAP, SMALL_FIELD_HEIGHT,
-    SMALL_INSET, SmallButton, TRAFFIC_LIGHT_PITCH, buttons_width, page_label, small_button,
+    SMALL_INSET, SmallButton, TRAFFIC_LIGHT_PITCH, page_label, small_button,
 };
 
 pub(crate) const WINDOW_TITLE: &str = "Little Ardia";
@@ -1206,17 +1208,6 @@ impl LittleArdiaWindowView {
             .is_none_or(|tab| tab.url.is_empty())
     }
 
-    fn close_extension_popup(&self) -> bool {
-        if self.host.extension_popup(&self.window_id).is_none() {
-            return false;
-        }
-        self.host
-            .extension_command(crate::host::ExtensionCommand::ClosePopup(
-                self.window_id.clone(),
-            ));
-        true
-    }
-
     fn on_dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
         if self.history_menu.close_history() {
             cx.notify();
@@ -1401,7 +1392,10 @@ impl LittleArdiaWindowView {
         }
         self.history_menu
             .close_history_of(active.as_ref().map(|tab| &tab.id));
-        let background = self.look.p.card;
+        let background = match &active {
+            Some(tab) if tab.live.loading => self.look.p.card,
+            _ => self.look.page_background(),
+        };
         let page_had_focus = self.natives.page_holds_focus(window, cx);
         let (page, devtools, dt_layout) = match &active {
             Some(tab) => {
@@ -1589,7 +1583,7 @@ impl LittleArdiaWindowView {
         let body = crate::popovers::extensions::popup_body(
             &mut self.popup_natives,
             popup.as_ref(),
-            p.card,
+            self.look.page_background(),
             window,
             cx,
         );
@@ -1798,18 +1792,6 @@ fn bar_profile(c: &Chrome) -> Option<Arc<ardia_state::profiles::Profile>> {
         .flatten()
 }
 
-fn field_trailing(c: &Chrome) -> (f32, Option<LittleExtensions>) {
-    let count = BAR_BUTTONS + usize::from(bar_profile(c).is_some());
-    let right = SMALL_INSET + buttons_width(count) + SMALL_FIELD_GAP;
-    let available = c.layout.width - field_left(c.layout.window_frame) - right - SMALL_BAR_GAP;
-    let room = (available - FIELD_MIN_WIDTH).max(available.min(SMALL_BAR_BUTTON));
-    let extensions = LittleExtensions::new(c, room);
-    let extra = extensions
-        .as_ref()
-        .map_or(0., |row| row.width() + SMALL_BAR_GAP);
-    (right + extra, extensions)
-}
-
 pub fn field_anchor(c: &Chrome) -> crate::omnibox::frame::UrlAnchor {
     crate::omnibox::frame::UrlAnchor {
         left: field_left(c.layout.window_frame),
@@ -1868,10 +1850,9 @@ fn little_bar(
             crate::sidebar::header::titlebar_press(event, window)
         })
         .when_some(tab, |this, tab| {
+            let label = crate::content::toolbar::page_host_label(&tab.url);
             this.children(nav_buttons(c, tab, button_top)).child(
-                div()
-                    .id("little-ardia-address")
-                    .a11y_button(crate::content::toolbar::page_host_label(&tab.url))
+                PushButton::target("little-ardia-address", label)
                     .debug_selector(|| "little-ardia-address".into())
                     .group("little-ardia-address")
                     .absolute()
@@ -1910,38 +1891,37 @@ fn little_bar(
                 .when_some(profile, |this, profile| {
                     let emit = c.emit.clone();
                     this.child(
-                        div()
-                            .id("little-profile")
-                            .debug_selector(|| "little-profile".into())
-                            .size(px(SMALL_BAR_BUTTON))
-                            .rounded(px(small_chrome::SMALL_BUTTON_RADIUS))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .hover(move |style| style.bg(p.toolbar_hover))
-                            .active(move |style| style.bg(p.toolbar_pressed))
-                            .tooltip(crate::primitives::controls::tooltip(
-                                SharedString::from(format!("Profile: {}", profile.name)),
-                                &p,
-                            ))
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .on_click(move |event, window, cx| {
-                                emit.send(
-                                    Msg::Menu(Some((
-                                        crate::msg::MenuTarget::LittleProfile,
-                                        event.position(),
-                                    ))),
-                                    window,
-                                    cx,
-                                );
-                            })
-                            .child({
-                                let mut shown = profile.as_ref().clone();
-                                if shown.switcher_dot {
-                                    shown.icon = None;
-                                }
-                                crate::profiles::profile_badge(c.host.as_ref(), &shown, 16.)
-                            }),
+                        crate::primitives::controls::IconButton::toolbar_surface(
+                            "little-profile",
+                            format!("Profile: {}", profile.name),
+                            SMALL_BAR_BUTTON,
+                            small_chrome::SMALL_BUTTON_RADIUS,
+                            false,
+                            &p,
+                        )
+                        .debug_selector(|| "little-profile".into())
+                        .tooltip(crate::primitives::controls::tooltip(
+                            SharedString::from(format!("Profile: {}", profile.name)),
+                            &p,
+                        ))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(move |event, window, cx| {
+                            emit.send(
+                                Msg::Menu(Some((
+                                    crate::msg::MenuTarget::LittleProfile,
+                                    event.position(),
+                                ))),
+                                window,
+                                cx,
+                            );
+                        })
+                        .child({
+                            let mut shown = profile.as_ref().clone();
+                            if shown.switcher_dot {
+                                shown.icon = None;
+                            }
+                            crate::profiles::profile_badge(c.host.as_ref(), &shown, 16.)
+                        }),
                     )
                 }),
         )

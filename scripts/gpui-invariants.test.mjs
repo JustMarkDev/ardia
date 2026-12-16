@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import land from "../.github/land/gate.cjs";
+import design from "../tools/lint-rules/design-system.cjs";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, posix } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -104,12 +107,40 @@ test("macOS frames leave the display cycle to AppKit and use guarded subtree lay
   }
 });
 
+test("Settings uses shared Design System controls and themed values", () => {
+  const source = (path) => maskLiterals(production(read(`${ui}/${path}.rs`)));
+  const requireCalls = (path, name, ...calls) => {
+    const fn = rustFns(source(path)).find((item) => item.name === name);
+    assert.ok(fn, name);
+    for (const call of calls) assert.ok(fn.body.includes(call), `${path} ${name} must use ${call}`);
+  };
+  requireCalls("settings/mod", "pane_list", "ListRow::new");
+  requireCalls("primitives/controls/forms/fields", "search_field_box", "search_box(");
+  requireCalls("settings/search_field", "search_field", "search_field_box(", "KeyCap::hint(");
+  requireCalls("settings/panes", "row_shell", "FormRow::new", "row_description(");
+  requireCalls("settings/panes/shortcut_fields", "shortcut_row", "FormRow::new");
+  requireCalls("settings/panes", "section_header", "list::group_header(");
+  for (const file of ["subpages", "sync_sheets"]) requireCalls(`settings/${file}`, "header", "list::group_header(");
+  requireCalls("settings/memo", "group_piece", "list::group_frame(");
+  requireCalls("settings/panes", "inline_row", "PushButton::new");
+  requireCalls("settings/panes", "checklist", "Select::new", ".multiple(");
+  requireCalls("settings/automations/parts", "render", "Row::new");
+  requireCalls("pages/components/surfaces", "settings", "list::group_header(", "Row::new", "PushButton::new", "KeyCap::new");
+  for (const path of rust(`${ui}/settings`)) {
+    const code = maskLiterals(production(read(path)));
+    assert.doesNotMatch(code, /\b0x[\da-f_]{6,8}\b|\b(?:rgb|rgba|hsla)\(\s*[\d.]/i, path);
+    assert.doesNotMatch(code, /\.(?:rounded(?:_\w+)?|text_size|line_height)\(\s*px\(\s*\d|\.square\([^,()]+,\s*\d/, path);
+  }
+});
+
 const settingsTargets = () => {
   const rows = read(`${ui}/settings/rows.rs`);
+  const navigation = read(`${ui}/settings/navigation.rs`);
   const detail = read(`${ui}/settings/destination.rs`);
   return new Set([
     ...matches(block(rows, /(?:const fn meta|pub const fn title)[\s\S]*?match self \{([\s\S]*?)\n        \}/, "GPUI pane titles"), /=>\s*\(?\s*"([^"]+)"/g),
     ...matches(block(rows, /const SECTION_ALIASES[^=]+=[^\[]*\[([\s\S]*?)\];/, "GPUI pane aliases"), /\("([^"]+)", Pane::/g),
+    ...matches(block(navigation, /pub fn key\(self\)[^{]+\{\s*match self \{([\s\S]*?)\n        \}/, "Settings subpages"), /=> "([a-zA-Z]+)"/g),
     ...matches(block(detail, /pub fn from_section[\s\S]*?match lower\.as_str\(\) \{([\s\S]*?)\n            _ =>/, "GPUI Settings destinations"), /"([a-z]+)"(?=[ |])/g),
   ].map((name) => name.toLowerCase()));
 };
@@ -120,11 +151,125 @@ const isDestination = (route, native, sections) => {
   return native.has(host) && (host !== "settings" || !section || sections.has(section));
 };
 
+test("Design System lint blocks new violations even when an old one disappears", (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "ardia-design-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+  const git = (...args) => execFileSync("git", args, { cwd, env, encoding: "utf8" }).trim();
+  git("init", "--quiet");
+  mkdirSync(join(cwd, ui), { recursive: true });
+  const file = ui + "/panel.rs";
+  writeFileSync(join(cwd, file), "old\nstable\nother\nremoved\n");
+  git("add", "--", file);
+  const base = git("write-tree");
+  writeFileSync(join(cwd, file), "old\nstable\nother\nnew\n");
+  writeFileSync(join(cwd, ui, "new.rs"), "new\n");
+  const changes = design.changedLines(cwd, base, env);
+  const match = (line, ruleId, path = file) => design.regression({
+    ruleId, file: path, range: { start: { line }, end: { line } },
+  }, changes);
+  for (const rule of ["no-raw-color-literal", "no-raw-rounded-literal", "no-raw-typography", "no-local-control"]) {
+    assert.equal(match(0, rule), false, rule);
+    assert.equal(match(3, rule), true, rule);
+    assert.equal(match(0, rule, ui + "/new.rs"), true, rule);
+  }
+  assert.equal(match(3, "unrelated-warning"), false);
+});
+
+test("all production desktop surfaces require before and after proof at the Land gate", () => {
+  for (const file of [...rust(ui), ...rust("crates/ardia-theme/src")]) {
+    const facts = land.visualFacts({ bodyHTML: "<p>Verified manually</p>", files: { nodes: [{ path: file }], totalCount: 1 } });
+    assert.equal(facts.state, "none", file);
+  }
+});
+
+const controlFunctions = (source) => matches(maskLiterals(production(source)),
+  /^pub(?:\(crate\))?\s+fn\s+(\w+)\b[^{}]*?\)\s*->\s*(?:impl\s+)?(?:\w+::)*(?:Div|AnyElement|IntoElement|PagePanel|Stateful<[^>]*Div>|ProgressTrack|Badge)(?=\s*[{+])/gm);
+
+test("shared control functions require a rendered gallery example", () => {
+  const code = (dir) => rust(ui + "/" + dir).map((path) => read(path)).join("\n");
+  const gallery = maskLiterals(production(code("pages/components")));
+  const names = new Set(controlFunctions(code("primitives/controls")));
+  assert.ok(names.has("primary_button") && names.has("progress_bar") && names.has("radio"));
+  const via = new Map([
+    ["circle_button", "back_button("], ["secondary_button_face", "secondary_button("],
+    ["color_swatch", "profile_swatch("], ["mark", "Checkbox::new("],
+    ["search_box", "search_field_box("],
+    ["multiline_field_box", "multiline_text_field("], ["keyboard_only", "Segmented::new("],
+    ["keycap", "KeyCap::new("], ["badge", "Badge::new("],
+    ["surface", "glass_panel("], ["hover_card", "hover_card_surface("],
+    ["panel_triangle_glass", "site_controls_panel("],
+  ]);
+  for (const [name, parent] of via) {
+    assert.ok(names.has(name), "remove stale gallery mapping for " + name);
+    assert.ok(gallery.includes(parent), "missing " + name + " example via " + parent);
+  }
+  for (const name of names) {
+    if (!via.has(name)) assert.match(gallery, new RegExp("\\b" + name + "\\s*\\("), "missing Design System example for " + name);
+  }
+  assert.equal(matches(gallery, /\b(progress_bar)\s*\(/g).length, 1, "show one horizontal progress example");
+});
+
+test("the Dev gallery references each shared control variant and color role", () => {
+  const gallery = rust(`${ui}/pages/components`).map((path) => maskLiterals(production(read(path)))).join("\n");
+  const primitives = rust(`${ui}/primitives`).map((path) => maskLiterals(production(read(path)))).join("\n");
+  const exported = new Set(matches(primitives, /pub(?:\(crate\))? struct (\w+)/g));
+  const renderers = matches(primitives, /impl(?:<[^{}]*?>)?\s+(?:gpui::)?RenderOnce\s+for\s+(\w+)/g).filter((name) => exported.has(name));
+  assert.ok(renderers.includes("PushButton") && renderers.includes("Segmented"));
+  const examples = new Map([
+    ["Dialog", ["panel_surface", "dialog_title", "dialog_actions"]],
+    ["ProgressTrack", ["progress_bar"]],
+  ]);
+  for (const name of renderers) {
+    if (name === "SheetFocus") continue;
+    if (examples.has(name)) {
+      for (const part of examples.get(name)) assert.ok(gallery.includes(`${part}(`), `missing ${name} example using ${part}`);
+    } else {
+      assert.match(gallery, new RegExp(`\\b${name}(?:::|\\s*\\{)`), `missing ${name} example`);
+    }
+  }
+  for (const part of [
+    "selected_pill::pill_face", "hover_card::action_face", "controls::site_controls_panel",
+    "flow_buttons::back_button", "flow_buttons::primary_button", "flow_buttons::secondary_button",
+    "parts::option_radio", "parts::option_check", "parts::check_tile", "parts::select_tile", "parts::option_row",
+    "Divider::horizontal", "Divider::vertical", "progress_ring", "progress_bar", "text_field_box",
+    "multiline_text_field", "radio", "tooltip_above_plate_raw", "toast_card", "toast_capsule",
+  ]) {
+    assert.ok(gallery.includes(`${part}(`), `missing ${part} example`);
+  }
+  const variants = [
+    ["controls/buttons", ["ButtonKind", "BadgeTone", "BadgeSize"]],
+    ["controls/forms", ["ToggleLook", "RadioLook"]],
+    ["shapes", ["IconTileSize"]],
+    ["tokens", ["SheetSize"]],
+  ];
+  const missing = [];
+  for (const [file, names] of variants) {
+    const source = read(`${ui}/primitives/${file}.rs`);
+    for (const name of names) {
+      const body = block(source, new RegExp(`pub enum ${name} [{]([\\s\\S]+?)^}`, "m"), name);
+      const cases = matches(body, /^    ([A-Z]\w*)\b/gm);
+      assert.ok(cases.length, `no variants parsed for ${name}`);
+      for (const variant of cases) {
+        if (!new RegExp(`\\b${name}::${variant}\\b`).test(gallery)) missing.push(`${name}::${variant}`);
+      }
+    }
+  }
+  const tokens = read("crates/ardia-theme/src/tokens.rs");
+  const colors = block(tokens, /pub struct ColorRoles \{([^}]+)\}/, "ColorRoles");
+  const roles = matches(colors, /pub (\w+): (?:\[)?RgbaColor/g);
+  assert.ok(roles.length, "no named color roles parsed");
+  for (const role of roles) {
+    if (!new RegExp(`\\.${role}\\b`).test(gallery)) missing.push(`ColorRoles.${role}`);
+  }
+  assert.deepEqual(missing, [], "add examples to the native component gallery");
+});
+
 test("desktop internal URLs are routed and native routes render through the GPUI page dispatcher", () => {
   const core = read("packages/core/src/appUrls.ts");
   const appPages = quoted(block(core, /APP_PAGE_HOSTS\s*=\s*\[([^\]]+)\]/, "desktop app URL hosts"));
-  const router = read("crates/ardia-omnibox/src/url.rs");
-  const appHosts = quoted(block(router, /const APP_PAGES[^=]+=[^\[]*\[([^\]]+)\]/, "GPUI app URL hosts"));
+  const router = read("crates/ardia-omnibox/src/url/app_route.rs");
+  const appHosts = quoted(block(router, /const APP_PAGES[^=]+=[^\[]*\[([\s\S]+?)\];/, "GPUI app URL hosts"));
   const renderHosts = matches(block(read(`${ui}/pages/mod.rs`), /pub fn of\([\s\S]*?match [^\n]+\.as_str\(\) \{([\s\S]*?)\n        \}\)?/, "GPUI page dispatcher"), /"([a-z-]+)"\s*=>/g);
   const destinations = settingsTargets();
   const native = new Set([...appHosts.filter((host) => renderHosts.includes(host)), ...renderHosts.filter((host) => host === "newtab"), "settings"]);
@@ -152,7 +297,13 @@ test("desktop settings panes, sections and deep-link targets have a native count
   const sections = new Set(matches(rows, /\brow\(\s*"([a-z]+)\.[^"]+"\s*,\s*\w+\s*,\s*"[^"]+"/g));
   requireParity(baseline.settingsPanes, sections);
   const nativeSections = new Set([...rows.matchAll(/\brow\(\s*"([a-z]+)\.[^"]+"\s*,\s*\w+\s*,\s*"([^"]+)"/g)].map(([, pane, title]) => `${pane}/${title}`));
-  requireParity(baseline.settingsSections, nativeSections, {
+  const movedSections = new Map([
+    ["appearance/Switching tabs", "tabs/Switching tabs"],
+    ["profiles/Search", "general/Search"],
+    ["general/Crash reports", "general/Privacy"],
+    ["plugins/Plugins", "plugins/Your plugins"],
+  ]);
+  requireParity(baseline.settingsSections.map(section => movedSections.get(section) ?? section), nativeSections, {
     "profiles/For all profiles": "GPUI places the shared profile controls in their feature sections",
   });
   for (const section of baseline.settingsLinks) assert.ok(settingsTargets().has(section.toLowerCase()), `Settings destination ${section}`);
@@ -680,7 +831,7 @@ test("sidebar and toolbar rows reserve width or clip horizontal overflow", () =>
   assert.deepEqual(violations, []);
 });
 
-const opaqueWhite = new RegExp(String.raw`^(?:(?:::)?gpui::)?(?:(?:Hsla::)?white\(\)|rgb\(\s*0x[fF]{6}\s*\)|rgba\(\s*0x[fF]{8}\s*\))(?:\.into\(\))?$`);
+const opaqueWhite = new RegExp(String.raw`^(?:(?:(?:::)?gpui::)?(?:(?:Hsla::)?white\(\)|rgb\(\s*0x[fF]{6}\s*\)|rgba\(\s*0x[fF]{8}\s*\))|(?:(?:crate::primitives::theme_bridge::)?hsla\(\s*)?(?:(?:ardia_theme::)?RgbaColor::WHITE)(?:\s*,?\s*\))?)(?:\.into\(\))?$`);
 const surfaceCalls = /\.(?:bg|attach|set_background)\s*\(/g;
 const rustLiterals = /\bb?r(#*)"[\s\S]*?"\1|b?"(?:\\.|[^"\\])*"|b?'(?:\\.|[^'\\\n])'/g;
 const letHeads = /\blet\s+(?:mut\s+)?(\w+)\s*(?::[^=;]*)?=(?![=>])/g;
@@ -805,8 +956,6 @@ const paperSurfaces = {
   [`${ui}/ntp/extras.rs::postage_stamp`]: { hits: 1, why: "a stamp printed on the release notes page, which is light paper in both appearances" },
   [`${ui}/settings/sync_sheets.rs::recovery_kit_sheet`]: { hits: 1, why: "the recovery kit preview is a picture of a printed white page" },
   [`${ui}/settings/sync_sheets.rs::connect_sheet`]: { hits: 1, why: "a QR code needs a light quiet zone to scan in either appearance" },
-  [`${ui}/import/mod.rs::radio`]: { hits: 1, why: "the dot of a selected radio button sits on the accent fill, as in AppKit" },
-  [`${ui}/theme_editor.rs::track`]: { hits: 1, why: "a slider thumb with no colour sample is a white knob, as in AppKit" },
 };
 
 test("UI surfaces paint the theme, never a hard-coded white", () => {
@@ -831,6 +980,7 @@ test("hard-coded white surfaces are caught however they reach the paint call", (
   assert.deepEqual(unthemedSurfaces("let fill: Hsla = white();\nview.set_background(fill, cx);"), [2]);
   assert.deepEqual(unthemedSurfaces("div().bg(Hsla::white())\ndiv().bg(gpui::Hsla::white().into())\nview.set_background(rgb(0xffffff).into(), cx);"), [1, 2, 3]);
   assert.deepEqual(unthemedSurfaces("div().bg(Hsla::white().opacity(0.15))"), []);
+  assert.deepEqual(unthemedSurfaces("div().bg(hsla(RgbaColor::WHITE))\ndiv().bg(crate::primitives::theme_bridge::hsla(\n    ardia_theme::RgbaColor::WHITE,\n))"), [1, 2]);
   assert.deepEqual(unthemedSurfaces("div().bg(rgba(0xFFFFFF))\ndiv().bg(rgb(0xffffff))\ndiv().bg(rgba(0xFFFFFFFF))"), [2, 3]);
   assert.deepEqual(unthemedSurfaces("let bg = gpui::white();\n{\n    let bg = p.card;\n    view.set_background(bg, cx);\n}\nview.set_background(bg, cx);"), [6]);
   assert.deepEqual(unthemedSurfaces("let sample = r#\"div().bg(gpui::white())\"#;\nlet note = \"natives.attach(&s, false, h, gpui::white(), w, cx)\";\ndiv().bg(p.card)"), []);
@@ -1971,6 +2121,9 @@ test("hover card bodies never occlude the hover_card shell that dismisses them o
   for (const { path, fn } of bodies) {
     const body = fnBodies(maskLiterals(production(read(path)))).find(({ name }) => name === fn)?.body;
     assert.ok(body, `expected ${fn} in ${path}`);
+    if (fn === "hover_player") {
+      assert.match(body, /\bhover_glass_panel\s*\(/, "The mini player shares the hover panel material and fallback");
+    }
     assert.deepEqual(
       occludingHoverCardBodies(body),
       [],

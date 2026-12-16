@@ -390,7 +390,7 @@ mod tests {
     fn the_surface_behind_the_icon_decides_its_chip() {
         let icon = flat(0x303030);
         let sidebar = [RgbaColor::hex(0x606060); 2];
-        let pill = [RgbaColor::hex(0x141617); 2];
+        let pill = [crate::tokens::selected_pill(true).0; 2];
         assert_eq!(favicon_lift(icon, &sidebar, SLEEPING).chip, None);
         let lift = favicon_lift(icon, &pill, SLEEPING);
         let chip = lift

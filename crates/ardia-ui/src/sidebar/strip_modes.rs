@@ -10,8 +10,7 @@ use gpui::{
 };
 
 use crate::msg::Msg;
-use crate::primitives::a11y::Accessible;
-use crate::primitives::controls::{IconButton, tooltip};
+use crate::primitives::controls::{IconButton, TabControl, tooltip};
 use crate::primitives::icons::Icon;
 use crate::primitives::theme_bridge::hsla;
 use crate::scale::px;
@@ -22,9 +21,9 @@ use crate::window::chrome::{Chrome, tab_title};
 pub const EVEN_CHIP_MAX: f32 = 200.0;
 pub const EVEN_CHIP_MIN: f32 = 120.0;
 pub const STRIP_COUNT_BOX: f32 = 36.0;
-pub const EDGE_PLAYING_BOX: f32 = 22.0;
+pub const EDGE_PLAYING_BOX: f32 = ardia_theme::tokens::icon_button::S.box_size;
 pub const COUNT_HEIGHT: f32 = 22.0;
-pub const COUNT_PAD: f32 = 4.0;
+pub const COUNT_PAD: f32 = ardia_theme::tokens::space::XS;
 pub const SNAP_QUIET: Duration = Duration::from_millis(260);
 pub const STRIP_LIST_COMMAND: &str = "ardia.stripListFromCount";
 
@@ -604,16 +603,12 @@ pub fn strip_count(c: &Chrome, left: usize, right: usize) -> AnyElement {
     );
     let emit = c.emit.clone();
     let radius = concentric(tab_radius(), (ITEM_HEIGHT - COUNT_HEIGHT) / 2.0);
-    div()
-        .id("strip-tab-count")
-        .a11y_button(format!("{hidden} tabs out of view"))
+    let label = format!("{hidden} tabs out of view");
+    TabControl::action("strip-tab-count", label, ITEM_HEIGHT, 0.)
         .debug_selector(|| "strip-tab-count".into())
         .flex_none()
         .ml(px(GAP))
         .w(px(STRIP_COUNT_BOX))
-        .h(px(ITEM_HEIGHT))
-        .flex()
-        .items_center()
         .justify_center()
         .opacity(if hidden > 0 { 1.0 } else { 0.0 })
         .group("strip-tab-count")

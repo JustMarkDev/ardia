@@ -1,3 +1,4 @@
+pub mod compile_guard;
 pub mod packer;
 pub mod phone;
 pub mod user_filters;
