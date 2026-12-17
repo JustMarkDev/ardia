@@ -534,9 +534,9 @@ jobs:
           fi
           ./gradlew -Pardia.core.abis=arm64-v8a -Pardia.core.prebuilt=true "$daemon_flag" --build-cache --parallel --max-workers="$(nproc)" "-Dorg.gradle.jvmargs=$GRADLE_DAEMON_JVMARGS" -PardiaBuildRoot="$RUNNER_TEMP/android" :app:assembleDebug :app:testDebugUnitTest :ardia-mobile:testDebugUnitTest
       - name: Trim volatile Gradle files before cache save
-        if: ${{ !cancelled() && steps.gradle.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        if: ${{ success() && steps.gradle.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         run: rm -rf ~/.gradle/caches/*/fileHashes ~/.gradle/caches/*/file-access.bin ~/.gradle/caches/journal-1 ~/.gradle/caches/modules-2/modules-2.lock ~/.gradle/caches/modules-2/gc.properties
-      - if: ${{ !cancelled() && steps.gradle.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      - if: ${{ success() && steps.gradle.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
