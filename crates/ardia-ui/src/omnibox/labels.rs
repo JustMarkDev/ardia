@@ -139,6 +139,20 @@ mod tests {
     }
 
     #[test]
+    fn page_detail_trims_only_a_final_path_slash() {
+        let mut suggestion = page("Example", None, true);
+        for trail in ["/x?q=/", "/x#/foo/"] {
+            if let Suggestion::Page { url, .. } = &mut suggestion {
+                *url = format!("https://a.example{trail}");
+            }
+            assert_eq!(
+                suggestion_labels(&suggestion).1,
+                Some(format!("a.example{trail}"))
+            );
+        }
+    }
+
+    #[test]
     fn rows_read_like_the_old_command_bar() {
         assert_eq!(
             suggestion_labels(&page("Ardia", Some("t1"), false)),

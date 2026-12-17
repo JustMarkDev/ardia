@@ -729,9 +729,16 @@ pub fn url_for_display(url: &str) -> String {
     }
 }
 
+pub fn strip_trailing_path_slash(url: &str) -> &str {
+    url.strip_suffix('/')
+        .filter(|rest| !rest.contains(['?', '#']))
+        .unwrap_or(url)
+}
+
 pub fn display_url(url: &str) -> String {
-    let shown = url_for_display(url);
-    shown.strip_suffix('/').map(str::to_owned).unwrap_or(shown)
+    let mut shown = url_for_display(url);
+    shown.truncate(strip_trailing_path_slash(&shown).len());
+    shown
 }
 
 pub fn breadcrumb_host(url: &str) -> String {
@@ -1281,6 +1288,21 @@ mod tests {
         assert_eq!(display_url("ardia://settings/"), "ardia://settings");
         assert_eq!(breadcrumb_host("https://www.github.com/x"), "github.com");
         assert_eq!(breadcrumb_host("http://localhost:3000/"), "localhost:3000");
+    }
+
+    #[test]
+    fn display_url_trims_only_a_final_path_slash() {
+        for (url, expected) in [
+            ("https://a.example/", "a.example"),
+            ("https://a.example/x/", "a.example/x"),
+            ("https://a.example/x//", "a.example/x/"),
+            ("https://a.example/?q=/", "a.example/?q=/"),
+            ("https://a.example/x?q=/", "a.example/x?q=/"),
+            ("https://a.example/x?q=", "a.example/x?q="),
+            ("https://a.example/x#/foo/", "a.example/x#/foo/"),
+        ] {
+            assert_eq!(display_url(url), expected, "{url}");
+        }
     }
 
     #[test]

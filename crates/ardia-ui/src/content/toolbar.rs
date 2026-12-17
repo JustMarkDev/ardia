@@ -5,7 +5,7 @@ use crate::primitives::a11y::Accessible;
 use crate::scale::px;
 use crate::sidebar::header::window_menu;
 use crate::sidebar::motion_clock;
-use ardia_state::omnibox::url::{breadcrumb_host, display_url};
+use ardia_state::omnibox::url::{breadcrumb_host, display_url, strip_trailing_path_slash};
 use ardia_state::settings::AddressBarButtons;
 use ardia_state::tabs::{SecurityState, Tab};
 use ardia_state::windows::Popover;
@@ -727,23 +727,24 @@ fn is_web_url(url: &str) -> bool {
 }
 
 pub fn url_trail(url: &str, title: &str, hovered: bool, show_full_url: bool) -> String {
-    let file = url.starts_with("file:");
-    let host = page_host_label(url);
-    let full = if file {
-        let raw = url.strip_prefix("file://").unwrap_or(&url["file:".len()..]);
-        format!(" {}", percent_decoded(raw))
-    } else {
-        ardia_state::omnibox::url::url_for_display(url)
-    };
-    let path = match full.strip_prefix(host.as_str()) {
-        Some(rest) if !file => rest.to_owned(),
-        _ => full,
-    };
-    if hovered {
-        return path;
-    }
-    if show_full_url {
-        return path.strip_suffix('/').map(str::to_owned).unwrap_or(path);
+    if hovered || show_full_url {
+        if let Some(file) = url.strip_prefix("file:") {
+            let raw = file.strip_prefix("//").unwrap_or(file);
+            let path = if hovered {
+                raw
+            } else {
+                strip_trailing_path_slash(raw)
+            };
+            return format!(" {}", percent_decoded(path));
+        }
+        let host = page_host_label(url);
+        let full = ardia_state::omnibox::url::url_for_display(url);
+        let trail = full.strip_prefix(host.as_str()).unwrap_or(&full);
+        return if hovered {
+            trail.to_owned()
+        } else {
+            strip_trailing_path_slash(trail).to_owned()
+        };
     }
     let shows_title = !is_web_url(url)
         && ardia_state::omnibox::url::app_url_origin(url).is_some()
@@ -2240,6 +2241,30 @@ mod tests {
             split_url("https://news.ycombinator.com/"),
             ("news.ycombinator.com".to_owned(), String::new())
         );
+    }
+
+    #[test]
+    fn full_url_does_not_repeat_an_unparseable_host_label() {
+        let url = "bad host/";
+        assert_eq!(page_host_label(url), url);
+        assert_eq!(url_trail(url, "", false, true), "");
+        assert_eq!(url_trail(url, "", true, true), "");
+    }
+
+    #[test]
+    fn full_url_trims_only_a_final_path_slash() {
+        for (url, trail) in [
+            ("https://a.example/", ""),
+            ("https://a.example/x/", "/x"),
+            ("https://a.example/x#/foo/", "/x#/foo/"),
+            ("https://a.example/x?q=/", "/x?q=/"),
+            ("https://a.example/?q=/", "/?q=/"),
+        ] {
+            assert_eq!(url_trail(url, "", false, true), trail, "{url}");
+            assert_eq!(split_url(url), ("a.example".into(), trail.into()));
+        }
+        assert_eq!(url_trail("file:///x?q=/", "", false, true), " /x?q=/");
+        assert_eq!(url_trail("file:///x%3Fy/", "", false, true), " /x?y");
     }
 
     #[test]
