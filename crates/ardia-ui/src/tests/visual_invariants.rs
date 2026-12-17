@@ -17,7 +17,7 @@ use gpui::{
 
 use super::a11y_scenes_onboarding as onboarding_scenes;
 use super::support::settings_window;
-use super::support::{Browser, FRAME, InWindow, OpenWindow, tab_row_selector};
+use super::support::{Browser, FRAME, InWindow, OpenWindow, dot_selector, tab_row_selector};
 use crate::host::{AppIconChoice, LoginItemState, UpdateChannel, UpdaterState};
 use crate::host_data::{SyncStatus, SyncedProfile};
 use crate::look::Look;
@@ -613,6 +613,66 @@ fn settings_panes_fit_without_clipping_or_overflow_across_widths_and_themes(
     );
 }
 
+fn add_switcher_icons(host: &MockUiHost, names: &[&str]) {
+    let first_profile = host.store().snapshot().profile_order[0].clone();
+    host.dispatch(Action::UpdateProfile {
+        profile: first_profile,
+        patch: ProfilePatch {
+            icon: Some(Some("⭐".into())),
+            ..ProfilePatch::default()
+        },
+    });
+    for &name in names {
+        host.dispatch(Action::CreateProfile {
+            name: name.into(),
+            color: Some(ProfileColor::Blue),
+            icon: Some("🏠".into()),
+        });
+    }
+}
+
+#[gpui::test]
+fn profile_icons_stay_put_when_only_one_profile_has_downloads(cx: &mut TestAppContext) {
+    let browser = Browser::open_with(cx, |host| {
+        seed_downloads_for_all_profiles(host);
+        add_switcher_icons(host, &["Work", "Home", "Gym", "Music", "Travel"]);
+    });
+    browser.patch(
+        cx,
+        SettingsPatch::new()
+            .set("sidebarWidth", 230.0)
+            .set("addressBar", "sidebar"),
+    );
+    let order = browser.state().profile_order.clone();
+    let cells = |cx: &mut TestAppContext| {
+        order
+            .iter()
+            .map(|id| browser.drawn(cx, dot_selector(id)))
+            .collect::<Vec<_>>()
+    };
+    let downloads = browser.drawn(cx, "downloads-button");
+    let original = cells(cx);
+    assert!(original[0].left() >= downloads.right());
+    for cell in &original {
+        assert_eq!(
+            cell.size.width,
+            px(crate::sidebar::footer::SWITCHER_ICON_CELL)
+        );
+    }
+    browser.click(cx, dot_selector(&order[1]));
+    assert_eq!(browser.profile(), order[1]);
+    assert!(browser.bounds(cx, "downloads-button").is_none());
+    assert_eq!(cells(cx), original);
+
+    browser.act(cx, Action::ClearDownloads { window: None });
+    let centered = cells(cx);
+    assert!(centered[0].left() < original[0].left());
+    assert_eq!(
+        centered[0].left() + centered[5].right(),
+        browser.drawn(cx, "sidebar").center().x * 2.0
+    );
+}
+
 #[gpui::test]
 fn chrome_surfaces_and_narrow_sidebar_never_overflow_or_clip(cx: &mut TestAppContext) {
     let mut violations = Vec::new();
@@ -630,21 +690,10 @@ fn chrome_surfaces_and_narrow_sidebar_never_overflow_or_clip(cx: &mut TestAppCon
                         .set("interfaceStyle", "classic"),
                     from_sync: false,
                 });
-                let first_profile = host.store().snapshot().profile_order[0].clone();
-                host.dispatch(Action::UpdateProfile {
-                    profile: first_profile,
-                    patch: ProfilePatch {
-                        icon: Some(Some("⭐".into())),
-                        ..ProfilePatch::default()
-                    },
-                });
-                for name in ["Work", "Home", "Gym", "Music", "Travel", "Games", "Study"] {
-                    host.dispatch(Action::CreateProfile {
-                        name: name.into(),
-                        color: Some(ProfileColor::Blue),
-                        icon: Some("🏠".into()),
-                    });
-                }
+                add_switcher_icons(
+                    host,
+                    &["Work", "Home", "Gym", "Music", "Travel", "Games", "Study"],
+                );
                 seed_downloads_for_all_profiles(host);
             });
             let visual = browser.visual(cx);
@@ -702,12 +751,11 @@ fn chrome_surfaces_and_narrow_sidebar_never_overflow_or_clip(cx: &mut TestAppCon
                 }
 
                 let downloads_in_footer = placement == "sidebar";
-                let side_room = if downloads_in_footer {
-                    crate::sidebar::footer::side_room_beside_downloads()
+                let room = if downloads_in_footer {
+                    sidebar_w - crate::sidebar::footer::side_room_beside_downloads()
                 } else {
-                    ardia_theme::layout::sidebar::INSET
+                    sidebar_w - 2.0 * ardia_theme::layout::sidebar::INSET
                 };
-                let room = sidebar_w - 2.0 * side_room;
                 if let Err(err) = check_active_switcher_icon(
                     f32::from(active_bounds.size.width),
                     &inactive_widths,

@@ -16,7 +16,7 @@ use crate::msg::{MenuTarget, Msg};
 use crate::primitives::controls::EmptyDrag;
 use crate::sidebar::header::{
     DOWNLOADS_SIZE, downloads_button, downloads_in_footer, footer_downloads_inset, has_downloads,
-    window_drag,
+    reserve_downloads_space, window_drag,
 };
 use crate::sidebar::pager::with_pager;
 use crate::window::chrome::Chrome;
@@ -388,7 +388,7 @@ pub fn footer_side_room(c: &Chrome) -> f32 {
 }
 
 fn footer_side_room_for(c: &Chrome, fit: crate::sidebar::update_button::Fit) -> f32 {
-    let downloads = has_downloads(c) && downloads_in_footer(c);
+    let downloads = downloads_in_footer(c) && reserve_downloads_space(c);
     let update = if in_footer_update(c) {
         crate::sidebar::update_button::slot(c, fit)
     } else {
@@ -422,8 +422,9 @@ fn dots(c: &Chrome, side_room: f32, position: f32) -> AnyElement {
         .collect();
     let pixel = 1.0 / crate::scale::current();
     let active = ids.iter().position(|id| *id == c.window.profile_id);
-    let icons = switcher_icons(saved, active, width - 2.0 * side_room, pixel);
-    let Some(widths) = fitted_cells(&icons, dots_row_room(width, side_room), pixel) else {
+    let room = dots_row_room(width, side_room);
+    let icons = switcher_icons(saved, active, room, pixel);
+    let Some(widths) = fitted_cells(&icons, room, pixel) else {
         with_footer(&key, |s| s.reorder = None);
         crate::sidebar::drag::with_drag(&key, |s| {
             s.profiles.dot = None;
@@ -940,10 +941,17 @@ mod tests {
                 );
             }
         }
-        let beside_downloads = 104.0;
+        let beside_downloads = dots_row_room(
+            ardia_theme::layout::DEFAULT_SIDEBAR_WIDTH,
+            side_room_beside_downloads(),
+        );
         assert_eq!(
             switcher_icons(emoji(5), Some(2), beside_downloads, 1.0),
-            only_icon_at(5, 2)
+            emoji(5)
+        );
+        assert_eq!(
+            switcher_icons(emoji(6), Some(2), beside_downloads, 1.0),
+            only_icon_at(6, 2)
         );
     }
 

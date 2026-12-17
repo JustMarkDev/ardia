@@ -110,7 +110,7 @@ fn header_actions_crowded(c: &Chrome) -> bool {
         return false;
     }
     let update = crate::sidebar::update_button::width(c, crate::sidebar::update_button::Fit::Icon);
-    let downloads = if has_downloads(c) {
+    let downloads = if reserve_downloads_space(c) {
         DOWNLOADS_SIZE
     } else {
         0.0
@@ -134,6 +134,14 @@ pub fn has_downloads(c: &Chrome) -> bool {
         && !crate::pages::downloads::shown_downloads(c.state, &c.window.id)
             .items
             .is_empty()
+}
+
+pub(super) fn reserve_downloads_space(c: &Chrome) -> bool {
+    if !crate::sidebar::footer::dots_shown(c) {
+        return has_downloads(c);
+    }
+    !ardia_theme::theme_look::hides("downloads")
+        && c.state.downloads.items().iter().any(|d| !d.is_private())
 }
 
 fn caption_row(c: &Chrome) -> f32 {
