@@ -7,6 +7,8 @@ use serde_json::{Map, Value};
 use std::f64::consts::PI;
 use std::sync::Arc;
 
+mod selection;
+
 pub const MAX_THEME_STOPS: usize = 3;
 pub const PAD_LIGHTNESS: f64 = 0.6;
 pub const DEFAULT_THEME_ANGLE: f64 = 135.0;
@@ -1226,15 +1228,7 @@ impl Theme {
         };
         let mut roles = preset.roles;
         look_go_button(&mut roles, &look_inks(accent, &power_up_palette));
-        let tab_selected = if base.dark {
-            tokens::ARC_SELECTED_FILL_DARK
-        } else {
-            visible_selection(
-                tokens::ARC_SELECTED_FILL_LIGHT,
-                RgbaColor::BLACK,
-                &window_tint,
-            )
-        };
+        let tab_selected = selection::tab_selected(base.dark, adaptive_ink, &window_tint);
         let ink_over = |fill: RgbaColor, floor| {
             if adaptive_ink {
                 let rows = window_tint.map(|tint| backdrop_over(fill, tint));
