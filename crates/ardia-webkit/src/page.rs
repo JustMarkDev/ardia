@@ -416,10 +416,10 @@ mod mac {
     use objc2_web_kit::{
         WKAudiovisualMediaTypes, WKContentMode, WKContentWorld, WKFindConfiguration, WKFindResult,
         WKFrameInfo, WKNavigation, WKNavigationAction, WKNavigationActionPolicy,
-        WKNavigationDelegate, WKNavigationType, WKPreferences, WKScriptMessage,
-        WKScriptMessageHandler, WKSnapshotConfiguration, WKUIDelegate, WKUserContentController,
-        WKUserScript, WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration,
-        WKWebpagePreferences, WKWebsiteDataStore, WKWindowFeatures,
+        WKNavigationDelegate, WKNavigationResponsePolicy, WKNavigationType, WKPreferences,
+        WKScriptMessage, WKScriptMessageHandler, WKSnapshotConfiguration, WKUIDelegate,
+        WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView,
+        WKWebViewConfiguration, WKWebpagePreferences, WKWebsiteDataStore, WKWindowFeatures,
     };
 
     use super::super::{WebKitEvent, WebKitNavigation, WebKitSink, next_zoom};
@@ -899,13 +899,12 @@ mod mac {
                     &self,
                     _web: &WKWebView,
                     response: &AnyObject,
-                    handler: &block2::DynBlock<dyn Fn(isize)>,
+                    handler: &block2::DynBlock<dyn Fn(WKNavigationResponsePolicy)>,
                 ) {
-                    let main: bool = unsafe { msg_send![response, isForMainFrame] };
-                    let can_show: bool = unsafe { msg_send![response, canShowMIMEType] };
-                    let inner: Retained<AnyObject> = unsafe { msg_send![response, response] };
-                    note_response(self, &inner, main);
-                    handler.call((response_policy(&inner, main, can_show),));
+                    let policy = response_policy(response, |hsts| {
+                        with_safety(self, |s| s.pending_hsts = hsts);
+                    });
+                    handler.call((policy,));
                 }
 
                 #[unsafe(method(webView:navigationAction:didBecomeDownload:))]

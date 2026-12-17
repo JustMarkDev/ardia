@@ -2,6 +2,7 @@ use std::collections::{HashSet, VecDeque};
 
 use ardia_import_readers::{beneath::Folder, opened_file};
 use objc2::Message as _;
+use objc2_foundation::{NSHTTPURLResponse, NSURLResponse};
 use std::path::PathBuf;
 use std::sync::{Mutex as SafetyMutex, OnceLock as SafetyOnce};
 
@@ -1937,39 +1938,14 @@ fn committed(delegate: &PageDelegate, web: &WKWebView) {
     schedule_history_save(delegate);
 }
 
-fn note_response(delegate: &PageDelegate, response: &AnyObject, main: bool) {
-    if !main {
-        return;
+fn response_hsts(response: &NSHTTPURLResponse) -> Option<(String, String)> {
+    let url = response.URL()?;
+    if !url.scheme()?.to_string().eq_ignore_ascii_case("https") {
+        return None;
     }
-    with_safety(delegate, |s| s.pending_hsts = None);
-    unsafe {
-        let http: bool = msg_send![response, isKindOfClass: objc2::class!(NSHTTPURLResponse)];
-        if !http {
-            return;
-        }
-        let url: Option<Retained<NSURL>> = msg_send![response, URL];
-        let Some(url) = url else {
-            return;
-        };
-        if url
-            .scheme()
-            .map(|s| s.to_string().to_lowercase())
-            .as_deref()
-            != Some("https")
-        {
-            return;
-        }
-        let Some(host) = url.host().map(|h| h.to_string()) else {
-            return;
-        };
-        let header: Option<Retained<NSString>> =
-            msg_send![response, valueForHTTPHeaderField: &*ns("Strict-Transport-Security")];
-        if let Some(header) = header {
-            with_safety(delegate, |s| {
-                s.pending_hsts = Some((host, header.to_string()))
-            });
-        }
-    }
+    let host = url.host()?;
+    let header = response.valueForHTTPHeaderField(&ns("Strict-Transport-Security"))?;
+    Some((host.to_string(), header.to_string()))
 }
 
 #[repr(C)]
@@ -2234,22 +2210,29 @@ fn adopt_download(delegate: &PageDelegate, web: &WKWebView, download: &AnyObject
     downloads::adopt(download, &profile, private, web);
 }
 
-fn response_policy(response: &AnyObject, main: bool, can_show: bool) -> isize {
-    let disposition: Option<String> = unsafe {
-        let http: bool = msg_send![response, isKindOfClass: objc2::class!(NSHTTPURLResponse)];
-        if http {
-            let value: Option<Retained<NSString>> =
-                msg_send![response, valueForHTTPHeaderField: &*ns("Content-Disposition")];
-            value.map(|v| v.to_string())
-        } else {
-            None
-        }
-    };
-    let attachment = text::content_disposition_attachment(disposition.as_deref());
-    if !can_show || (attachment && main) {
-        2
+fn response_policy(
+    navigation: &AnyObject,
+    set_pending_hsts: impl FnOnce(Option<(String, String)>),
+) -> WKNavigationResponsePolicy {
+    let main: bool = unsafe { msg_send![navigation, isForMainFrame] };
+    let inner: Option<Retained<NSURLResponse>> = unsafe { msg_send![navigation, response] };
+    let http = inner
+        .as_deref()
+        .and_then(|response| response.downcast_ref::<NSHTTPURLResponse>());
+    if main {
+        set_pending_hsts(http.and_then(response_hsts));
+    }
+    if inner.is_none() {
+        return WKNavigationResponsePolicy::Cancel;
+    }
+    let can_show: bool = unsafe { msg_send![navigation, canShowMIMEType] };
+    let disposition = http
+        .and_then(|response| response.valueForHTTPHeaderField(&ns("Content-Disposition")))
+        .map(|value| value.to_string());
+    if !can_show || (main && text::content_disposition_attachment(disposition.as_deref())) {
+        WKNavigationResponsePolicy::Download
     } else {
-        1
+        WKNavigationResponsePolicy::Allow
     }
 }
 
@@ -4499,6 +4482,99 @@ mod history_tests {
             linked_folder_kept,
             "a clear followed a linked profile history folder"
         );
+    }
+}
+
+#[cfg(test)]
+mod response_tests {
+    use super::*;
+    use objc2_web_kit::WKNavigationResponsePolicy as Policy;
+
+    struct Response {
+        main: bool,
+        can_show: bool,
+        inner: Option<Retained<NSURLResponse>>,
+    }
+
+    define_class!(
+        #[unsafe(super(NSObject))]
+        #[name = "ArdiaTestNavigationResponse"]
+        #[ivars = Response]
+        struct Navigation;
+
+        impl Navigation {
+            #[unsafe(method(isForMainFrame))]
+            fn main(&self) -> Bool {
+                Bool::new(self.ivars().main)
+            }
+
+            #[unsafe(method(canShowMIMEType))]
+            fn can_show(&self) -> Bool {
+                Bool::new(self.ivars().can_show)
+            }
+
+            #[unsafe(method_id(response))]
+            fn response(&self) -> Option<Retained<NSURLResponse>> {
+                self.ivars().inner.clone()
+            }
+        }
+    );
+
+    fn decide(main: bool, can_show: bool, inner: Option<Retained<NSURLResponse>>) -> Policy {
+        let is_http = inner
+            .as_deref()
+            .is_some_and(|r| r.downcast_ref::<NSHTTPURLResponse>().is_some());
+        let allocated = Navigation::alloc().set_ivars(Response {
+            main,
+            can_show,
+            inner,
+        });
+        let navigation: Retained<Navigation> = unsafe { msg_send![super(allocated), init] };
+        let mut noted = None;
+        let policy = response_policy(&navigation, |hsts| noted = Some(hsts));
+        let expected = is_http.then(|| ("example.com".to_string(), "max-age=60".to_string()));
+        assert_eq!(noted, main.then_some(expected));
+        policy
+    }
+
+    #[test]
+    fn a_missing_url_response_cancels_navigation_even_for_unsupported_content() {
+        assert_eq!(decide(true, true, None), Policy::Cancel);
+        assert_eq!(decide(false, false, None), Policy::Cancel);
+    }
+
+    #[test]
+    fn a_present_response_keeps_the_download_and_display_policies() {
+        let url = NSURL::URLWithString(&ns("https://example.com/")).unwrap();
+        let response = |disposition| {
+            let headers = NSDictionary::from_retained_objects(
+                &[
+                    &*ns("Content-Disposition"),
+                    &*ns("Strict-Transport-Security"),
+                ],
+                &[ns(disposition), ns("max-age=60")],
+            );
+            NSHTTPURLResponse::initWithURL_statusCode_HTTPVersion_headerFields(
+                NSHTTPURLResponse::alloc(),
+                &url,
+                200,
+                None,
+                Some(&headers),
+            )
+            .map(Retained::into_super)
+        };
+        assert_eq!(decide(true, true, response("inline")), Policy::Allow);
+        assert_eq!(decide(true, false, response("inline")), Policy::Download);
+        assert_eq!(decide(true, true, response("attachment")), Policy::Download);
+        assert_eq!(decide(false, true, response("attachment")), Policy::Allow);
+        let plain = NSURLResponse::initWithURL_MIMEType_expectedContentLength_textEncodingName(
+            NSURLResponse::alloc(),
+            &url,
+            Some(&ns("text/html")),
+            0,
+            None,
+        );
+        assert_eq!(decide(true, true, Some(plain)), Policy::Allow);
     }
 }
 
