@@ -178,7 +178,6 @@
     "crates/ardia-sync/src/links.rs": 1010,
     "crates/ardia-sync/src/store/migrate.rs": 1988,
     "crates/ardia-sync/src/store/writer.rs": 1292,
-    "crates/ardia-sync/src/vault.rs": 1115,
     "crates/ardia-telemetry/src/client.rs": 1730,
     "crates/ardia-telemetry/src/native_crash.rs": 1145,
     "crates/ardia-theme/src/profile_theme.rs": 1466,
