@@ -229,6 +229,7 @@ impl WindowsPlatform {
     }
 
     pub fn new(headless: bool) -> Result<Self> {
+        crate::fast::winrt_factory::keep_factories_loaded();
         unsafe {
             OleInitialize(None).context("unable to initialize Windows OLE")?;
         }

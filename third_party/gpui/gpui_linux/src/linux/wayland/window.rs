@@ -268,6 +268,18 @@ impl WaylandSurfaceState {
             .get_xdg_surface(&surface, &globals.qh, surface.id());
 
         let toplevel = xdg_surface.get_toplevel(&globals.qh, surface.id());
+
+        if let Some(title) = params
+            .titlebar
+            .as_ref()
+            .and_then(|titlebar| titlebar.title.as_ref())
+        {
+            toplevel.set_title(truncate_wayland_wire_string(title.as_ref()));
+        }
+        if let Some(app_id) = params.app_id.as_ref() {
+            toplevel.set_app_id(truncate_wayland_wire_string(app_id));
+        }
+
         let xdg_parent = parent.as_ref().and_then(|w| w.toplevel());
 
         let role = crate::linux::toplevel_role::ToplevelRole::of(&params.kind);
@@ -602,18 +614,6 @@ impl WaylandWindowState {
         };
 
         if let WaylandSurfaceState::Xdg(ref xdg_state) = surface_state {
-            if let Some(title) = options.titlebar.and_then(|titlebar| titlebar.title) {
-                xdg_state
-                    .toplevel
-                    .set_title(truncate_wayland_wire_string(title.as_ref()));
-            }
-
-            if let Some(app_id) = options.app_id.as_ref() {
-                xdg_state
-                    .toplevel
-                    .set_app_id(truncate_wayland_wire_string(app_id));
-            }
-
             // Set max window size based on the GPU's maximum texture dimension.
             // This prevents the window from being resized larger than what the GPU can render.
             let max_texture_size = renderer.max_texture_size() as i32;
