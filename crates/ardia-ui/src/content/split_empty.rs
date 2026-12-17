@@ -139,13 +139,14 @@ pub fn split_suggestions(state: &BrowserState, tab: &TabId) -> Vec<TabId> {
         .collect()
 }
 
-fn trimmed(url: &str) -> &str {
-    url.strip_suffix('/').unwrap_or(url)
+fn pane_url_key(url: &str) -> (&str, &str) {
+    let (path, suffix) = url.split_at(url.find(['?', '#']).unwrap_or(url.len()));
+    (path.strip_suffix('/').unwrap_or(path), suffix)
 }
 
 pub fn ranked(items: &[Suggestion], pane_ids: &[TabId], typed: &str) -> Vec<Suggestion> {
-    let typed_url =
-        ardia_state::omnibox::url::fixup_url(typed.trim()).map(|u| trimmed(&u).to_owned());
+    let typed_url = ardia_state::omnibox::url::fixup_url(typed.trim());
+    let typed_key = typed_url.as_deref().map(pane_url_key);
     let mut seen = HashSet::new();
     items
         .iter()
@@ -156,7 +157,7 @@ pub fn ranked(items: &[Suggestion], pane_ids: &[TabId], typed: &str) -> Vec<Sugg
                     tab_id: Some(id),
                     ..
                 } if pane_ids.contains(id) => {
-                    if typed_url.as_deref() == Some(trimmed(url)) {
+                    if typed_key == Some(pane_url_key(url)) {
                         let mut copy = s.clone();
                         if let Suggestion::Page { tab_id, .. } = &mut copy {
                             *tab_id = None;
@@ -804,16 +805,41 @@ mod tests {
         assert_eq!(tall, ((600.0 - 52.0 - HEADER_HEIGHT - 6.0) / 36.0) as usize);
     }
 
-    #[test]
-    fn panes_already_split_drop_out_unless_typed_exactly() {
-        let page = |url: &str, tab: Option<&str>| Suggestion::Page {
+    fn page(url: &str, tab: Option<&str>) -> Suggestion {
+        Suggestion::Page {
             url: url.into(),
             title: String::new(),
             favicon: None,
             tab_id: tab.map(TabId::new),
             bookmarked: false,
             visited: false,
-        };
+        }
+    }
+
+    #[test]
+    fn exact_pane_match_preserves_query_and_fragment_slashes() {
+        let panes = [TabId::new("a")];
+        for typed in ["https://a.example/x?q=", "https://a.example/x#section"] {
+            let url = format!("{typed}/");
+            let items = [page(&url, Some("a"))];
+            assert!(ranked(&items, &panes, typed).is_empty(), "{typed}");
+            assert_eq!(ranked(&items, &panes, &url), [page(&url, None)]);
+        }
+    }
+
+    #[test]
+    fn exact_pane_match_ignores_a_trailing_path_slash() {
+        let panes = [TabId::new("a")];
+        for suffix in ["", "?q=/", "#section"] {
+            let url = format!("https://a.example/x/{suffix}");
+            let typed = format!("https://a.example/x{suffix}");
+            let items = [page(&url, Some("a"))];
+            assert_eq!(ranked(&items, &panes, &typed), [page(&url, None)]);
+        }
+    }
+
+    #[test]
+    fn panes_already_split_drop_out_unless_typed_exactly() {
         let items = vec![
             page("https://a.test/", Some("a")),
             page("https://b.test/", Some("b")),
