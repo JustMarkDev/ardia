@@ -9,7 +9,7 @@ mod display_link;
 mod events;
 mod fast;
 mod keyboard;
-mod metal_prewarm;
+pub mod metal_prewarm;
 mod pasteboard;
 mod system_notifications;
 #[cfg(any(test, feature = "font-kit"))]

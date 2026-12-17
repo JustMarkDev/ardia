@@ -435,9 +435,10 @@ impl Overlay {
             }
         }
         self.spec = spec;
-        self.size = [size.width, size.height];
+        if std::mem::replace(&mut self.size, [size.width, size.height]) != self.size {
+            self.layers.set_size(size);
+        }
         self.scale_factor = scale_factor;
-        self.layers.set_size(size);
         let Some(spec) = spec else { return };
         let (start, end) = gradient_points(spec.gradient_angle, size.width, size.height);
         let base = self.gradients.base.unwrap_or_else(|| {
@@ -598,19 +599,33 @@ impl LayerStack {
         }
         self.last_scale = scale_factor;
         if changed {
-            self.last_content = Some(*content);
+            let previous = self.last_content.replace(*content);
+            let gradient_changed = |gradient: fn(&LayerContent) -> Option<BackdropGradient>| {
+                previous.is_none_or(|previous| {
+                    previous.display_p3 != content.display_p3
+                        || gradient(&previous) != gradient(content)
+                })
+            };
             unsafe {
-                let _: () = msg_send![&*self.gradient_group, setOpacity: content.group_opacity];
-                set_layer_color(
-                    &self.base,
-                    content.tint.map(|tint| ns_color(tint, false)).as_deref(),
-                );
-                set_gradient(&self.gradient, content.base.as_ref(), content.display_p3);
-                set_gradient(
-                    &self.overlay_gradient,
-                    content.overlay.as_ref(),
-                    content.display_p3,
-                );
+                if previous.is_none_or(|previous| previous.group_opacity != content.group_opacity) {
+                    let _: () = msg_send![&*self.gradient_group, setOpacity: content.group_opacity];
+                }
+                if previous.is_none_or(|previous| previous.tint != content.tint) {
+                    set_layer_color(
+                        &self.base,
+                        content.tint.map(|tint| ns_color(tint, false)).as_deref(),
+                    );
+                }
+                if gradient_changed(|content| content.base) {
+                    set_gradient(&self.gradient, content.base.as_ref(), content.display_p3);
+                }
+                if gradient_changed(|content| content.overlay) {
+                    set_gradient(
+                        &self.overlay_gradient,
+                        content.overlay.as_ref(),
+                        content.display_p3,
+                    );
+                }
             }
         }
         let grain = content.grain;
@@ -1406,6 +1421,43 @@ mod tests {
             3_169_252_038_952_092_685,
             "{output}"
         );
+    }
+
+    #[test]
+    fn an_unchanged_size_and_gradient_write_no_layer_frames_or_stops() {
+        let frame = NSRect::new(NSPoint::new(0., 0.), NSSize::new(320., 180.));
+        let host: Retained<NSView> =
+            unsafe { msg_send![msg_send![class!(NSView), alloc], initWithFrame: frame] };
+        let blur: Retained<NSView> =
+            unsafe { msg_send![msg_send![class!(NSView), alloc], initWithFrame: frame] };
+        host.addSubview(&blur);
+        let spec = BackdropLayerSpec::treatment(BackdropAppearance::Light, gpui::rgba(0xb25b6b5c));
+        let stops = [gpui::rgba(0xff0000ff), gpui::rgba(0x0000ffff)];
+        let mut overlay = Overlay::new(&host, &blur);
+        overlay.gradients = BackdropGradients::arc(200., &stops, [320., 180.]);
+        overlay.apply(Some(spec), frame.size, 2., true);
+        let marker = NSRect::new(NSPoint::new(3., 4.), NSSize::new(5., 6.));
+        let marked = NSPoint::new(0.25, 0.75);
+        unsafe {
+            let _: () = msg_send![&*overlay.layers.grain, setFrame: marker];
+            let _: () = msg_send![&*overlay.layers.gradient, setStartPoint: marked];
+        }
+        let frame_of = |layer: &AnyObject| -> NSRect { unsafe { msg_send![layer, frame] } };
+        let start_of = |layer: &AnyObject| -> NSPoint { unsafe { msg_send![layer, startPoint] } };
+
+        overlay.gradients = overlay.gradients.opacity(0.5);
+        overlay.apply(Some(spec), frame.size, 2., true);
+        assert_eq!(frame_of(&overlay.layers.grain), marker);
+        assert_eq!(start_of(&overlay.layers.gradient), marked);
+        let group_opacity: f32 = unsafe { msg_send![&*overlay.layers.gradient_group, opacity] };
+        assert_eq!(group_opacity, 0.5);
+
+        overlay.apply(Some(spec), NSSize::new(640., 90.), 2., true);
+        assert_eq!(frame_of(&overlay.layers.grain).size, NSSize::new(640., 90.));
+
+        overlay.gradients = BackdropGradients::arc(90., &stops, [640., 90.]);
+        overlay.apply(Some(spec), NSSize::new(640., 90.), 2., true);
+        assert_ne!(start_of(&overlay.layers.gradient), marked);
     }
 
     #[test]

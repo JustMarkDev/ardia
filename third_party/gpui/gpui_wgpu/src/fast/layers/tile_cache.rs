@@ -2,6 +2,8 @@ use gpui::{LayerKey, LayerTileCache, LayerTileTexture, SceneLayers, TileCoord};
 
 use crate::fast::frame::FrameTarget;
 
+const TILE_BUDGET_BYTES: u64 = 16 * 1024 * 1024;
+
 pub(crate) struct TileTexture {
     size: u32,
     #[cfg_attr(not(test), allow(dead_code))]
@@ -65,6 +67,7 @@ impl TileCache {
         layers: &SceneLayers,
         planned: &[(usize, TileCoord)],
     ) {
+        self.core.evict_to_budget(TILE_BUDGET_BYTES);
         let Ok(()) = self.core.prepare(layers, planned, |size| {
             Ok::<_, std::convert::Infallible>(Some(create_tile_texture(
                 target.device,

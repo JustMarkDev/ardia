@@ -427,6 +427,7 @@ extern "C" fn window_will_close(this: &AnyObject, _: Sel, _: *mut AnyObject) {
         lock.stop_deferred_presents();
         lock.close_callback.take()
     };
+    super::native_views::cancel_pending(&window_state);
     if let Some(callback) = close_callback {
         callback();
     }

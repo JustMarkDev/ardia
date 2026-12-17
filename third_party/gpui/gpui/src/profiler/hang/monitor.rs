@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 
@@ -5,6 +6,7 @@ use futures::channel::oneshot;
 use scheduler::Instant;
 
 use super::{HangDetector, HangIncident};
+use crate::profiler::journal::MonitorRegistration;
 
 /// Detection thresholds and polling cadence for
 /// [`crate::App::start_hang_monitor`].
@@ -59,6 +61,8 @@ pub struct HangMonitorPoll {
 
 enum Request {
     Flush { done: oneshot::Sender<()> },
+    Wake,
+    Stop,
 }
 
 /// Polls a [`HangDetector`] on a dedicated OS thread.
@@ -69,6 +73,14 @@ enum Request {
 /// the monitor stops the thread.
 pub(crate) struct HangMonitor {
     requests: mpsc::Sender<Request>,
+    registration: Arc<MonitorRegistration>,
+}
+
+impl Drop for HangMonitor {
+    fn drop(&mut self) {
+        self.registration.unregister();
+        self.requests.send(Request::Stop).ok();
+    }
 }
 
 impl HangMonitor {
@@ -87,15 +99,30 @@ impl HangMonitor {
         F: FnMut(HangMonitorPoll) + Send + 'static,
     {
         let (requests, receiver) = mpsc::channel();
+        let wake = requests.clone();
+        let registration = Arc::new(detector.register_waker(move || {
+            wake.send(Request::Wake).ok();
+        }));
+        let thread_registration = Arc::clone(&registration);
         std::thread::Builder::new()
             .name("HangDetection".to_string())
             .spawn(move || {
+                let mut parked = false;
                 loop {
-                    let (reason, done) = match receiver.recv_timeout(interval) {
-                        Ok(Request::Flush { done }) => (HangMonitorPollReason::Flush, Some(done)),
-                        Err(RecvTimeoutError::Timeout) => (HangMonitorPollReason::Interval, None),
-                        Err(RecvTimeoutError::Disconnected) => break,
+                    let request = if parked {
+                        receiver.recv().map_err(|_| RecvTimeoutError::Disconnected)
+                    } else {
+                        receiver.recv_timeout(interval)
                     };
+                    let (reason, done) = match request {
+                        Ok(Request::Flush { done }) => (HangMonitorPollReason::Flush, Some(done)),
+                        Ok(Request::Wake) | Err(RecvTimeoutError::Timeout) => {
+                            (HangMonitorPollReason::Interval, None)
+                        }
+                        Ok(Request::Stop) | Err(RecvTimeoutError::Disconnected) => break,
+                    };
+                    thread_registration.unpark();
+                    parked = false;
                     let incidents = detector.poll();
                     let active_time = detector.take_active_time(Instant::now(), interval * 2);
                     on_poll(HangMonitorPoll {
@@ -107,9 +134,21 @@ impl HangMonitor {
                     if let Some(done) = done {
                         done.send(()).ok();
                     }
+                    if detector.is_quiescent(Instant::now()) {
+                        thread_registration.park();
+                        if detector.is_quiescent(Instant::now()) {
+                            parked = true;
+                        } else {
+                            thread_registration.unpark();
+                        }
+                    }
                 }
+                thread_registration.unregister();
             })?;
-        Ok(Self { requests })
+        Ok(Self {
+            requests,
+            registration,
+        })
     }
 
     /// Asks the monitor thread to poll now with [`HangMonitorPollReason::Flush`]

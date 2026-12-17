@@ -513,7 +513,7 @@ fn a_tile_the_cache_lacks_draws_nothing() {
 }
 
 #[test]
-fn resize_releases_every_tile() {
+fn parking_releases_every_tile_until_the_next_frame() {
     let Some(mut harness) = Harness::new() else {
         return;
     };
@@ -523,8 +523,23 @@ fn resize_releases_every_tile() {
     assert!(harness.cache().holds(LayerKey(5), coord(0, 0)));
 
     harness.renderer.set_drawable_size(device_size(1, 1), false);
-    assert!(harness.cache().holds(LayerKey(5), coord(0, 0)));
+    assert!(harness.cache().is_empty());
     harness.renderer.set_drawable_size(window.size, false);
+    assert!(harness.cache().is_empty());
+
+    let rasterized = harness.cache().rasterized;
+    composite_and_compare(&mut harness, &window, (0., 0.), (37., -91.), &tiles, false);
+    assert!(harness.cache().rasterized > rasterized);
+}
+
+#[test]
+fn resize_releases_every_tile() {
+    let Some(mut harness) = Harness::new() else {
+        return;
+    };
+    let window = scrolled_window();
+    let tiles = [coord(0, 0), coord(1, 0), coord(0, 1), coord(1, 1)];
+    composite_and_compare(&mut harness, &window, (0., 0.), (37., -91.), &tiles, false);
     assert!(harness.cache().holds(LayerKey(5), coord(0, 0)));
 
     harness.renderer.update_drawable_size(window.size);

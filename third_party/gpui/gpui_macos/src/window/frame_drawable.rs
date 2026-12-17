@@ -44,6 +44,15 @@ fn with_unlocked<S, L, R>(
 }
 
 pub(super) const IMMEDIATE_DRAWABLE_WAIT: Duration = Duration::from_millis(17);
+pub(super) const FRAME_DRAWABLE_WAIT: Duration = Duration::from_millis(4);
+
+fn frame_drawable_wait(in_live_resize: bool, has_frame_driver: bool) -> Duration {
+    if in_live_resize || !has_frame_driver {
+        IMMEDIATE_DRAWABLE_WAIT
+    } else {
+        FRAME_DRAWABLE_WAIT
+    }
+}
 
 #[derive(Clone, Default)]
 pub(super) struct Acquisition {
@@ -134,7 +143,7 @@ const MAX_DEFERRED_DRAWABLES: usize = 3;
 enum DrawableNeed {
     Supplied,
     Unavailable,
-    Acquire(Acquisition, Retained<CAMetalLayer>),
+    Acquire(Acquisition, Retained<CAMetalLayer>, Duration),
 }
 
 pub(super) fn next_drawable(window_state: &Mutex<MacWindowState>) -> FrameDrawable {
@@ -150,9 +159,16 @@ pub(super) fn next_drawable(window_state: &Mutex<MacWindowState>) -> FrameDrawab
         } else {
             match state.renderer.layer() {
                 Some(layer) if is_bound_to_retiring_link(layer) => DrawableNeed::Unavailable,
-                Some(layer) => {
-                    DrawableNeed::Acquire(state.drawable_acquisition.clone(), layer.retain())
-                }
+                Some(layer) => DrawableNeed::Acquire(
+                    state.drawable_acquisition.clone(),
+                    layer.retain(),
+                    frame_drawable_wait(
+                        state.native_window().inLiveResize(),
+                        state.request_frame_callback.is_some()
+                            || state.in_frame_callback
+                            || state.in_commit_frame,
+                    ),
+                ),
                 None => DrawableNeed::Supplied,
             }
         }
@@ -164,12 +180,10 @@ fn resolve(need: DrawableNeed) -> FrameDrawable {
     match need {
         DrawableNeed::Supplied => FrameDrawable::Supplied,
         DrawableNeed::Unavailable => FrameDrawable::Unavailable,
-        DrawableNeed::Acquire(acquisition, layer) => {
-            match acquisition.acquire(layer, IMMEDIATE_DRAWABLE_WAIT) {
-                Some(drawable) => FrameDrawable::Acquired(drawable),
-                None => FrameDrawable::Unavailable,
-            }
-        }
+        DrawableNeed::Acquire(acquisition, layer, wait) => match acquisition.acquire(layer, wait) {
+            Some(drawable) => FrameDrawable::Acquired(drawable),
+            None => FrameDrawable::Unavailable,
+        },
     }
 }
 
@@ -215,16 +229,28 @@ mod tests {
         let held = STALL.lock();
         let acquisition = Acquisition::default();
         let started = std::time::Instant::now();
-        let frame = resolve(DrawableNeed::Acquire(acquisition.clone(), layer));
+        let frame = resolve(DrawableNeed::Acquire(
+            acquisition.clone(),
+            layer,
+            FRAME_DRAWABLE_WAIT,
+        ));
         let elapsed = started.elapsed();
         assert!(matches!(frame, FrameDrawable::Unavailable));
         assert!(
             acquisition.is_pending(),
             "waited for the layer: {elapsed:?}"
         );
-        assert!(elapsed >= IMMEDIATE_DRAWABLE_WAIT);
+        assert!(elapsed >= FRAME_DRAWABLE_WAIT);
         eprintln!("stalled drawable returned in {elapsed:?}");
         drop(held);
+    }
+
+    #[test]
+    fn only_frames_with_a_retry_driver_outside_live_resize_use_the_short_wait() {
+        assert_eq!(frame_drawable_wait(false, true), Duration::from_millis(4));
+        assert!(frame_drawable_wait(false, true) < Duration::from_secs_f64(1.0 / 120.0));
+        assert_eq!(frame_drawable_wait(true, true), IMMEDIATE_DRAWABLE_WAIT);
+        assert_eq!(frame_drawable_wait(false, false), IMMEDIATE_DRAWABLE_WAIT);
     }
 
     #[test]

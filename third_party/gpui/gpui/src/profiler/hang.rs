@@ -98,6 +98,12 @@ impl ActiveUse {
             .any(|input| *input >= since && *input <= end)
     }
 
+    fn is_quiescent(&self, now: Instant) -> bool {
+        self.first_input_since_accounted.is_none()
+            && self.last_input_since_accounted.is_none()
+            && self.active_until.is_none_or(|until| until <= now)
+    }
+
     fn take(&mut self, now: Instant, max_elapsed: Duration) -> Duration {
         // Incidents are judged soon after they end; inputs older than this
         // can't be within the active window of anything still being sealed.
@@ -205,6 +211,17 @@ impl HangDetector {
     /// isn't counted.
     pub fn take_active_time(&mut self, now: Instant, max_elapsed: Duration) -> Duration {
         self.activity.take(now, max_elapsed)
+    }
+
+    pub(crate) fn is_quiescent(&self, now: Instant) -> bool {
+        self.collector.caught_up() && self.activity.is_quiescent(now)
+    }
+
+    pub(crate) fn register_waker(
+        &self,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> super::journal::MonitorRegistration {
+        self.collector.register_waker(wake)
     }
 
     /// When the first newly drawn frame observed by this detector finished

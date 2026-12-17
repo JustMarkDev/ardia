@@ -9,7 +9,7 @@ use crate::{
 
 const DEFAULT_BUDGET_BYTES: u64 = 64 * 1024 * 1024;
 const LAYER_KEEP_FRAMES: u64 = 120;
-const POOL_LIMIT: usize = 8;
+const POOL_LIMIT: usize = 2;
 const ROUNDED_CLIP_TEXTURE_BASE: u32 = 0xF100_0000;
 const ROUNDED_CLIP_KEY_OFFSET: u32 = 0xF000_0000;
 
@@ -44,6 +44,7 @@ pub struct LayerTileCache<T> {
     indices: FxHashMap<LayerKey, usize>,
     dirty: FxHashSet<TileCoord>,
     frame: u64,
+    composition_start: Option<u64>,
     budget_bytes: u64,
 }
 
@@ -57,6 +58,7 @@ impl<T> Default for LayerTileCache<T> {
             indices: FxHashMap::default(),
             dirty: FxHashSet::default(),
             frame: 0,
+            composition_start: None,
             budget_bytes: DEFAULT_BUDGET_BYTES,
         }
     }
@@ -82,6 +84,10 @@ impl<T: LayerTileTexture> LayerTileCache<T> {
 
     pub fn is_empty(&self) -> bool {
         self.tiles.is_empty() && self.layers.is_empty() && self.pool.is_empty()
+    }
+
+    pub fn begin_composition(&mut self) {
+        self.composition_start = Some(self.frame + 1);
     }
 
     pub fn begin_frame(
@@ -216,10 +222,11 @@ impl<T: LayerTileTexture> LayerTileCache<T> {
         if bytes <= budget_bytes {
             return;
         }
+        let protected_from = self.composition_start.unwrap_or(self.frame);
         let mut candidates: Vec<(u64, LayerKey, TileCoord)> = self
             .tiles
             .iter()
-            .filter(|(_, tile)| tile.last_used != self.frame)
+            .filter(|(_, tile)| tile.last_used < protected_from)
             .map(|((key, coord), tile)| (tile.last_used, *key, *coord))
             .collect();
         candidates.sort_by_key(|&(last_used, key, coord)| (last_used, key.0, coord));
@@ -361,4 +368,65 @@ pub fn layer_tile_runs(
         start = end;
         Some(run)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct TestTexture(u32);
+
+    impl LayerTileTexture for TestTexture {
+        fn tile_size(&self) -> u32 {
+            self.0
+        }
+    }
+
+    const SIDE: u32 = 16;
+
+    fn layers(key: LayerKey) -> SceneLayers {
+        SceneLayers {
+            frames: vec![LayerFrame {
+                key,
+                generation: 1,
+                background: crate::rgba(0x336699ff),
+                tile_size: SIDE,
+                content: Scene::default().into(),
+                dirty_tiles: Vec::new(),
+            }],
+        }
+    }
+
+    fn create(size: u32) -> Result<Option<TestTexture>, ()> {
+        Ok(Some(TestTexture(size)))
+    }
+
+    #[test]
+    fn a_child_scene_tile_survives_its_parents_eviction_within_one_composition() {
+        let mut cache = LayerTileCache::<TestTexture>::default();
+        let tile = TileCoord { x: 0, y: 0 };
+        let (child_key, parent_key) = (LayerKey(1), LayerKey(2));
+        let (child, parent) = (layers(child_key), layers(parent_key));
+
+        cache.begin_composition();
+        let planned = cache.begin_frame(&child, std::iter::once((child_key, tile)), true);
+        cache.prepare(&child, &planned, create).unwrap();
+        let planned = cache.begin_frame(&parent, std::iter::once((parent_key, tile)), true);
+        cache.evict_to_budget(tile_bytes(SIDE));
+        cache.prepare(&parent, &planned, create).unwrap();
+        assert!(
+            cache.texture(child_key, tile).is_some(),
+            "the child scene's tile is still composited this frame"
+        );
+        assert!(cache.texture(parent_key, tile).is_some());
+
+        cache.begin_composition();
+        cache.begin_frame(&parent, std::iter::once((parent_key, tile)), true);
+        cache.evict_to_budget(tile_bytes(SIDE));
+        assert!(
+            !cache.holds(child_key, tile),
+            "a later composition that no longer shows the child tile evicts it"
+        );
+        assert!(cache.holds(parent_key, tile));
+    }
 }

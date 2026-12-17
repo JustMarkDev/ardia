@@ -2585,11 +2585,28 @@ mod macos {
         }
     }
 
+    fn start_link_burst(window: &dyn PlatformWindow) {
+        if window.debug_state()["frame_source"]["attached"] == true {
+            return;
+        }
+        let wake = window.frame_waker().unwrap();
+        window.on_request_frame(Box::new(move |options| {
+            if options.target_presented_at.is_none() {
+                wake();
+            }
+        }));
+        window.schedule_frame();
+        assert!(run_main_queue_until(
+            || window.debug_state()["frame_source"]["attached"] == true
+        ));
+    }
+
     fn hosted_window_will_close_stops_display_link_immediately() {
         let platform = MacPlatform::new_attached();
         let host = display_link_host();
         let (window, _) = open_hosted(&platform, 110, &host, None);
         set_host_visible(&host, true);
+        start_link_burst(&*window);
         assert_eq!(window.debug_state()["frame_source"]["attached"], true);
         let _: () = unsafe { msg_send![&*host, close] };
         let state = window.debug_state();
@@ -4997,6 +5014,7 @@ mod macos {
             "a fade drawn outside the display link sits in its own layer: {}",
             window.debug_state()
         );
+        start_link_burst(&*window);
         let fading = Rc::new(Cell::new(false));
         let link_frames = Rc::new(Cell::new(0usize));
         let moved_on_link = Rc::new(Cell::new(0usize));
@@ -5066,6 +5084,7 @@ mod macos {
         }
         window.set_background_appearance(WindowBackgroundAppearance::LiquidGlass);
         set_host_visible(&host, true);
+        start_link_burst(&*window);
         let onset = Rc::new(Cell::new(None));
         window.on_request_frame(Box::new({
             let window = Rc::downgrade(&window);
@@ -5107,7 +5126,11 @@ mod macos {
             false
         );
         assert!(run_main_queue_until(|| !in_gesture_mode(&*window)));
-        assert_eq!(window.debug_state()["frame_source"]["attached"], true);
+        let state = window.debug_state();
+        assert_eq!(
+            state["frame_source"]["attached"],
+            state["present_mode"]["direct_present"] != true
+        );
         set_host_visible(&host, false);
     }
 
@@ -5121,6 +5144,7 @@ mod macos {
         }
         window.set_background_appearance(WindowBackgroundAppearance::LiquidGlass);
         set_host_visible(&host, true);
+        start_link_burst(&*window);
         let occluded_after_onset = Rc::new(Cell::new(None));
         window.on_request_frame(Box::new({
             let window = Rc::downgrade(&window);
@@ -5159,6 +5183,7 @@ mod macos {
             window.debug_state()
         );
         set_host_visible(&host, true);
+        start_link_burst(&*window);
         assert!(run_main_queue_until(|| {
             let state = window.debug_state();
             state["frame_source"]["attached"] == true

@@ -1423,9 +1423,9 @@ impl App {
 
                 #[cfg(any(test, feature = "test-support", debug_assertions))]
                 name: None,
-                element_arena: Rc::new(RefCell::new(Arena::new(1024 * 1024))),
+                element_arena: Rc::new(RefCell::new(Arena::new(256 * 1024))),
                 frame_demand_listener: FrameDemandListener::default(),
-                event_arena: Arena::new(1024 * 1024),
+                event_arena: Arena::new(64 * 1024),
                 event_arena_dirty: false,
 
                 #[cfg(any(test, gpui_leak_detection))]
@@ -3603,21 +3603,25 @@ impl App {
     /// The entity drawing the active drag. A new one is made for each drag gesture, so it tells
     /// one gesture from the next even when both drag the same kind of value.
     pub fn active_drag_view_id(&self) -> Option<EntityId> {
+        crate::fast::dependencies::read_active_drag(self);
         self.active_drag.as_ref().map(|drag| drag.view.entity_id())
     }
 
     /// Is there currently something being dragged?
     pub fn has_active_drag(&self) -> bool {
+        crate::fast::dependencies::read_active_drag(self);
         self.active_drag.is_some()
     }
 
     #[allow(missing_docs)]
     pub fn active_drag_value<T: 'static>(&self) -> Option<&T> {
+        crate::fast::dependencies::read_active_drag(self);
         self.active_drag.as_ref()?.value.downcast_ref::<T>()
     }
 
     /// Gets the cursor style of the currently active drag operation.
     pub fn active_drag_cursor_style(&self) -> Option<CursorStyle> {
+        crate::fast::dependencies::read_active_drag(self);
         self.active_drag.as_ref().and_then(|drag| drag.cursor_style)
     }
 
@@ -3631,7 +3635,8 @@ impl App {
             }) {
                 self.platform_owned_drag = None;
             }
-            window.refresh();
+            self.ambient_changed::<crate::fast::dependencies::ambient::ActiveDrag>();
+            window.request_redraw();
             true
         } else {
             false
@@ -3890,6 +3895,7 @@ impl App {
         if !dropped.as_ref().is_some_and(|ids| ids.is_empty()) {
             for window in self.windows.values_mut().flatten() {
                 window.note_atlas_drops(dropped.as_deref());
+                window.sweep_atlas_images_outside_draw(true);
             }
         }
         if let Some(window) = current_window {

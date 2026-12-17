@@ -131,6 +131,10 @@ impl Arena {
         self.chunks.iter().map(Chunk::capacity).sum()
     }
 
+    pub(crate) fn generation(&self) -> u64 {
+        self.current_generation
+    }
+
     /// Marks the start of a scope (e.g. a window draw) whose allocations must stay
     /// live until the scope ends, even if `clear` is called by a nested scope in
     /// the meantime.
@@ -274,7 +278,9 @@ impl Arena {
         let needed = layout
             .size()
             .saturating_add(layout.align().saturating_sub(1));
-        let size = if max_chunk <= INITIAL_CHUNK_SIZE {
+        let size = if layout.size() > max_chunk {
+            needed
+        } else if max_chunk <= INITIAL_CHUNK_SIZE {
             max_chunk
         } else {
             let cap = max_chunk.min(REGULAR_CHUNK_CAP);
@@ -291,13 +297,6 @@ impl Arena {
 
     #[inline(never)]
     fn allocate_next_chunk(&mut self, layout: alloc::Layout) -> *mut u8 {
-        if layout.size() > self.chunk_size.get() {
-            panic!(
-                "Arena chunk_size of {} is too small to allocate {} bytes",
-                self.chunk_size,
-                layout.size()
-            );
-        }
         if !self.chunks.is_empty() {
             self.current_chunk_index += 1;
             while self.current_chunk_index < self.chunks.len() {
@@ -527,6 +526,16 @@ mod tests {
         arena.begin_scope();
         arena.end_scope();
         arena.end_scope();
+    }
+
+    #[test]
+    fn oversized_allocations_get_a_chunk_of_their_own() {
+        let mut arena = Arena::new(64);
+        let big = arena.alloc(|| [7u8; 1000]);
+        assert_eq!(big[999], 7);
+        let small = arena.alloc(|| 3u64);
+        assert_eq!(*small, 3);
+        assert!(arena.capacity() >= 1000 + 64);
     }
 
     #[test]

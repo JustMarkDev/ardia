@@ -1,6 +1,7 @@
 use super::*;
 
 thread_local! {
+    static TRANSITIONS: Cell<[usize; 3]> = const { Cell::new([0; 3]) };
     static DELIVERIES: Cell<usize> = const { Cell::new(0) };
 }
 
@@ -18,6 +19,24 @@ extern "C" fn forward(this: &AnyObject, selector: Sel, event: *mut AnyObject) {
     }
 }
 
+extern "C" fn transition(this: &AnyObject, selector: Sel) {
+    let mut counts = TRANSITIONS.get();
+    unsafe {
+        if selector == sel!(viewDidMoveToWindow) {
+            let _: () = msg_send![super(this, class!(NSView)), viewDidMoveToWindow];
+            let window: *mut AnyObject = msg_send![this, window];
+            counts[0] += usize::from(window.is_null());
+        } else if selector == sel!(viewDidMoveToSuperview) {
+            let _: () = msg_send![super(this, class!(NSView)), viewDidMoveToSuperview];
+            counts[1] += 1;
+        } else {
+            let _: () = msg_send![super(this, class!(NSView)), viewDidHide];
+            counts[2] += 1;
+        }
+    }
+    TRANSITIONS.set(counts);
+}
+
 fn page_class() -> &'static AnyClass {
     static CLASS: OnceLock<&'static AnyClass> = OnceLock::new();
     CLASS.get_or_init(|| {
@@ -25,6 +44,15 @@ fn page_class() -> &'static AnyClass {
         for selector in [sel!(cursorUpdate:), sel!(otherMouseDown:)] {
             unsafe {
                 builder.add_method(selector, forward as extern "C" fn(_, Sel, *mut AnyObject));
+            }
+        }
+        for selector in [
+            sel!(viewDidMoveToWindow),
+            sel!(viewDidMoveToSuperview),
+            sel!(viewDidHide),
+        ] {
+            unsafe {
+                builder.add_method(selector, transition as extern "C" fn(_, Sel));
             }
         }
         builder.register()
@@ -55,6 +83,82 @@ fn deliveries(window: &AnyObject, page: &AnyObject, at: Point) -> [usize; 2] {
     }
 }
 
+fn adopt(
+    window: &dyn PlatformWindow,
+    host: &AnyObject,
+    page: &AnyObject,
+    id: NativeViewId,
+) -> Box<dyn std::any::Any> {
+    let class = AnyClass::get(c"GPUINativeViewContainer").unwrap();
+    let frame = Rect {
+        x: 0.,
+        y: 0.,
+        width: 200.,
+        height: 500.,
+    };
+    unsafe {
+        let first: Retained<AnyObject> = msg_send![class!(NSObject), new];
+        let second: Retained<AnyObject> = msg_send![class!(NSObject), new];
+        let third: Retained<AnyObject> = msg_send![class!(NSObject), new];
+        let stage = |token: &AnyObject| -> Retained<AnyObject> {
+            msg_send![class, gpui_v1_pendingContainerForPage: page, host: host, frame: frame, token: token]
+        };
+        let cancel = |parent: &AnyObject, token: &AnyObject| -> Bool {
+            msg_send![class, gpui_v1_cancelIfPending: parent, token: token]
+        };
+        let pending = |parent: &AnyObject| -> Bool { msg_send![class, gpui_v1_isPending: parent] };
+        let parent = || -> *mut AnyObject { msg_send![page, superview] };
+        let first_parent = stage(&first);
+        assert_eq!(pending(&first_parent), Bool::YES);
+        assert_eq!(cancel(&first_parent, &second), Bool::NO);
+        assert_eq!(cancel(&first_parent, &first), Bool::YES);
+        assert!(parent().is_null());
+        assert!(TRANSITIONS.get()[0] > 0);
+        let abandoned = stage(&third);
+        assert_eq!(pending(&abandoned), Bool::YES);
+        let _: () = msg_send![page, removeFromSuperview];
+        assert!(parent().is_null());
+        let staged = stage(&second);
+        assert_eq!(pending(&staged), Bool::YES);
+        let pointer = Retained::as_ptr(&staged).cast_mut();
+        assert_eq!(parent(), pointer);
+        let host_window: *mut AnyObject = msg_send![host, window];
+        assert!(!host_window.is_null());
+        let ax_hidden = || -> Bool { msg_send![&*staged, isAccessibilityHidden] };
+        assert_eq!(ax_hidden(), Bool::YES);
+        let hit: *mut AnyObject = msg_send![&*staged, hitTest: Point { x: 30., y: 80. }];
+        assert!(hit.is_null());
+        TRANSITIONS.take();
+        let wrong_host: Bool =
+            msg_send![class, gpui_v1_claim: &*staged, page: page, host: &*first_parent];
+        assert_eq!(wrong_host, Bool::NO);
+        let raw = NonNull::from(page).cast();
+        let attachment = window
+            .try_adopt_staged_native_view(id, raw)
+            .unwrap()
+            .unwrap();
+        assert_eq!(pending(&staged), Bool::NO);
+        assert!(
+            window
+                .try_adopt_staged_native_view(id, raw)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(cancel(&staged, &second), Bool::NO);
+        assert_eq!(cancel(&first_parent, &first), Bool::NO);
+        assert_eq!(cancel(&abandoned, &third), Bool::YES);
+        assert_eq!(pending(&abandoned), Bool::NO);
+        assert_eq!(parent(), pointer);
+        let page_window: *mut AnyObject = msg_send![page, window];
+        assert_eq!(page_window, host_window);
+        let hidden: Bool = msg_send![page, isHiddenOrHasHiddenAncestor];
+        assert_eq!(hidden, Bool::NO);
+        assert_eq!(ax_hidden(), Bool::YES);
+        assert_eq!(TRANSITIONS.get(), [0; 3]);
+        attachment
+    }
+}
+
 pub(super) fn run() {
     let platform = MacPlatform::new_attached();
     let host = plain_host_window();
@@ -75,9 +179,13 @@ pub(super) fn run() {
         let pages = [0, 1, 2].map(|i| {
             let id = NativeViewId::for_test(i);
             let page: Retained<AnyObject> = msg_send![page_class(), new];
-            let attachment = window
-                .attach_native_view(id, NonNull::from(&*page).cast())
-                .unwrap();
+            let attachment = if i == 0 {
+                adopt(&*window, &embedded, &page, id)
+            } else {
+                window
+                    .attach_native_view(id, NonNull::from(&*page).cast())
+                    .unwrap()
+            };
             let mut paint = page_view(
                 i,
                 scaled(i as f32 * 200. * scale, 0., 200. * scale, 500. * scale),
@@ -109,6 +217,8 @@ pub(super) fn run() {
         };
         for (i, (page, _)) in pages.iter().enumerate() {
             let container: *mut AnyObject = msg_send![&**page, superview];
+            let ax_hidden: Bool = msg_send![container, isAccessibilityHidden];
+            assert_eq!(ax_hidden, Bool::NO);
             let promoted = i < 2;
             assert_eq!(index(container) > index(gpui), promoted);
             let point = Point {
@@ -171,7 +281,17 @@ pub(super) fn run() {
         assert!(ptr::eq(hit(content, at), page));
         assert_eq!(deliveries(&host, page, at), [1, 1]);
         drop(pages);
-        drop(window);
+        let class = AnyClass::get(c"GPUINativeViewContainer").unwrap();
+        let pending_page: Retained<AnyObject> = msg_send![page_class(), new];
+        let token: Retained<AnyObject> = msg_send![class!(NSObject), new];
+        let pending: Retained<AnyObject> = msg_send![class, gpui_v1_pendingContainerForPage: &*pending_page, host: &*embedded, frame: frame, token: &*token];
         let _: () = msg_send![&*host, close];
+        let still_pending: Bool = msg_send![class, gpui_v1_isPending: &*pending];
+        let cancelled: Bool = msg_send![class, gpui_v1_cancelIfPending: &*pending, token: &*token];
+        let parent: *mut AnyObject = msg_send![&*pending_page, superview];
+        assert_eq!(still_pending, Bool::NO);
+        assert_eq!(cancelled, Bool::NO);
+        assert!(parent.is_null());
+        drop(window);
     }
 }

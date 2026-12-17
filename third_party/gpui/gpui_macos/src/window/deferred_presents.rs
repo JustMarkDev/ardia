@@ -156,6 +156,15 @@ impl<P: Pending, L: Supersedes> DeferredPresents<P, L> {
     }
 }
 
+impl DeferredPresents<DeferredPresent, native_views::Layout> {
+    pub(super) fn oldest_input(&self) -> Option<crate::PendingInput> {
+        self.carried
+            .iter()
+            .chain(self.pending.iter().map(|(_, layout)| layout))
+            .find_map(|layout| layout.deferred_input.and_then(|deferred| deferred.input))
+    }
+}
+
 pub(super) struct DeferredPresentDelivery {
     source: DispatchRetained<DispatchSource>,
 }
@@ -209,10 +218,19 @@ fn present_ready(window_state: &Rc<Mutex<MacWindowState>>) {
         return;
     }
     let mut lock = window_state.lock();
-    let Some((present, layout)) = lock.deferred_presents.take_ready() else {
+    let Some((present, mut layout)) = lock.deferred_presents.take_ready() else {
         return;
     };
-    let gesture_started = layout.gesture_started;
+    if let Some(crate::DeferredInput {
+        input: Some(input),
+        frame,
+    }) = layout.deferred_input
+        && let FrameSource::Metal(frames) = &lock.frame_source
+        && let Some(log) = &*frames.latency_log()
+    {
+        log.watch_input(present.drawable(), input, frame);
+    }
+    let deferred_gesture = layout.deferred_gesture.take();
     let presented_with_transaction = lock.renderer.presents_with_transaction();
     lock.renderer.set_presents_with_transaction(true);
     drop(lock);
@@ -241,8 +259,8 @@ fn present_ready(window_state: &Rc<Mutex<MacWindowState>>) {
         }
         (metal_frames, in_gesture, wake_non_gesture)
     };
-    if let (Some(metal_frames), Some(started)) = (&metal_frames, gesture_started) {
-        metal_frames.record_deferred_gesture_present(started);
+    if let (Some(metal_frames), Some(frame)) = (&metal_frames, deferred_gesture) {
+        metal_frames.record_deferred_gesture_present(frame);
     }
     if in_gesture && let Some(metal_frames) = &metal_frames {
         gesture_present::present_if_due(window_state, metal_frames);

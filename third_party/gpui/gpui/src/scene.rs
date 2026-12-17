@@ -384,6 +384,16 @@ impl Scene {
         }
     }
 
+    pub(crate) fn trim_idle_memory(&mut self) {
+        self.trim_tracker = Default::default();
+        self.trim_buffers();
+        self.release_sort_scratch();
+    }
+
+    pub(crate) fn release_sort_scratch(&mut self) {
+        self.sort_scratch = Default::default();
+    }
+
     #[cold]
     #[inline(never)]
     fn trim_buffers(&mut self) {
@@ -1493,6 +1503,11 @@ impl Scene {
                     }
                     if let Some(surface) = &mut style.surface {
                         surface.bounds = transform.bounds(surface.bounds);
+                        surface.content_mask = transform
+                            .content_mask(ContentMask {
+                                bounds: surface.content_mask,
+                            })
+                            .bounds;
                         surface.corner_radius = transform.length(surface.corner_radius);
                     }
                     self.push_styled_group(style);

@@ -375,7 +375,7 @@ pub struct PressMark {
 thread_local! {
     /// Fallback arena used when no app-specific arena is active.
     /// In production, each window draw sets CURRENT_ELEMENT_ARENA to the app's arena.
-    pub(crate) static ELEMENT_ARENA: RefCell<Arena> = RefCell::new(Arena::new(1024 * 1024));
+    pub(crate) static ELEMENT_ARENA: RefCell<Arena> = RefCell::new(Arena::new(256 * 1024));
 
     /// Points to the current App's element arena during draw operations.
     /// This allows multiple test Apps to have isolated arenas, preventing
@@ -616,6 +616,7 @@ pub(crate) struct FocusRef {
 impl FocusId {
     /// Obtains whether the element associated with this handle is currently focused.
     pub fn is_focused(&self, window: &Window) -> bool {
+        crate::fast::dependencies::read_focus(window);
         window.focus == Some(*self)
     }
 
@@ -1992,6 +1993,21 @@ impl Frame {
         }
     }
 
+    fn trim_idle_memory(&mut self) {
+        self.element_states.shrink_to_fit();
+        self.accessed_element_states.shrink_to_fit();
+        self.mouse_listeners.shrink_to_fit();
+        self.hitboxes.shrink_to_fit();
+        self.window_control_hitboxes.shrink_to_fit();
+        self.deferred_draws.shrink_to_fit();
+        self.input_handlers.shrink_to_fit();
+        self.tooltip_requests.shrink_to_fit();
+        self.cursor_styles.shrink_to_fit();
+        self.direct_ascii_layouts.shrink_to_fit();
+        self.caught_prepaints.shrink_to_fit();
+        self.scene.trim_idle_memory();
+    }
+
     pub(crate) fn cursor_style(&self, window: &Window) -> Option<CursorStyle> {
         self.cursor_styles
             .iter()
@@ -2450,7 +2466,7 @@ impl Frame {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Ord, PartialOrd)]
-enum InputModality {
+pub(crate) enum InputModality {
     Mouse,
     Keyboard,
     Touch,
@@ -2596,7 +2612,7 @@ pub struct Window {
     pub(crate) input_rate_tracker: Rc<RefCell<InputRateTracker>>,
     #[cfg(feature = "profiler")]
     pub(crate) window_profiler: profiler::WindowProfiler,
-    last_input_modality: InputModality,
+    pub(crate) last_input_modality: InputModality,
     touch_gestures: TouchGestureRecognizer,
     touch_prediction_enabled: bool,
     long_press_timer: Option<Task<()>>,
@@ -3663,16 +3679,20 @@ impl Window {
                 handle
                     .update(&mut cx, |_, window, cx| {
                         window.active.set(active);
+                        let keys = crate::fast::dependencies::AmbientInput::of(window);
                         window.modifiers = window.platform_window.modifiers();
                         window.capslock = window.platform_window.capslock();
+                        keys.stamp_changes(window, cx);
                         window.hand_drag_to_platform_on_activation_change(active, cx);
                         window
                             .activation_observers
                             .clone()
                             .retain(|callback| callback(window, cx));
 
+                        cx.ambient_changed::<crate::fast::dependencies::ambient::WindowActive>();
+                        cx.ambient_changed::<crate::fast::dependencies::ambient::WindowHovered>();
                         window.bounds_changed(cx);
-                        window.refresh();
+                        window.request_redraw();
 
                         SystemWindowTabController::update_last_active(cx, window.handle.id);
                     })
@@ -3701,13 +3721,22 @@ impl Window {
                     .log_err();
             }
         }));
+        platform_window.on_idle_park(Box::new({
+            let mut cx = cx.to_async();
+            move || {
+                handle
+                    .update(&mut cx, |_, window, cx| window.trim_idle_memory_now(cx))
+                    .log_err();
+            }
+        }));
         platform_window.on_hover_status_change(Box::new({
             let mut cx = cx.to_async();
             move |active| {
                 handle
-                    .update(&mut cx, |_, window, _| {
+                    .update(&mut cx, |_, window, cx| {
                         window.hovered.set(active);
-                        window.refresh();
+                        cx.ambient_changed::<crate::fast::dependencies::ambient::WindowHovered>();
+                        window.request_redraw();
                     })
                     .with_context(|| {
                         format!(
@@ -3731,9 +3760,9 @@ impl Window {
                     let mut result = dispatch(event);
                     if !result.invalidated && invalidator.frame_demand() != frame_demand_before {
                         result.invalidated = true;
-                        let mut tracker = input_rate_tracker.borrow_mut();
-                        tracker.record_input();
                         if interactive_input {
+                            let mut tracker = input_rate_tracker.borrow_mut();
+                            tracker.record_input();
                             tracker.hold_interactive_for(INTERACTIVE_INPUT_HOLD);
                         }
                     }
@@ -4302,6 +4331,32 @@ impl Window {
         self.invalidator.set_dirty(true);
     }
 
+    #[allow(missing_docs)]
+    pub fn request_redraw(&mut self) {
+        if self.invalidator.not_drawing() {
+            self.invalidator.set_dirty(true);
+        }
+    }
+
+    fn trim_idle_memory_now(&mut self, cx: &mut App) {
+        cx.sweep_unused_images(None);
+        self.sweep_atlas_images_outside_draw(false);
+        self.trim_idle_memory();
+    }
+
+    #[allow(missing_docs)]
+    pub fn trim_idle_memory(&mut self) {
+        if !self.invalidator.not_drawing() {
+            return;
+        }
+        self.next_frame.trim_idle_memory();
+        self.rendered_frame.scene.release_sort_scratch();
+        self.text_system.trim_idle_memory();
+        if let Some(layout_engine) = self.layout_engine.as_mut() {
+            crate::fast::layout::release_lingering_nodes(layout_engine);
+        }
+    }
+
     /// Close this window.
     pub fn remove_window(&mut self) {
         self.removed = true;
@@ -4309,6 +4364,7 @@ impl Window {
 
     /// Obtain the currently focused [`FocusHandle`]. If no elements are focused, returns `None`.
     pub fn focused(&self, cx: &App) -> Option<FocusHandle> {
+        crate::fast::dependencies::read_focus(self);
         self.focus
             .and_then(|id| FocusHandle::for_id(id, &cx.focus_handles))
     }
@@ -4336,7 +4392,8 @@ impl Window {
         self.focus_generation = self.focus_generation.wrapping_add(1);
         self.clear_pending_keystrokes(cx);
 
-        self.refresh();
+        cx.ambient_changed::<crate::fast::dependencies::ambient::Focus>();
+        self.request_redraw();
     }
 
     /// Remove focus from all elements within this context's window.
@@ -4352,7 +4409,8 @@ impl Window {
         }
         self.focus = None;
         self.sync_native_view_focus();
-        self.refresh();
+        cx.ambient_changed::<crate::fast::dependencies::ambient::Focus>();
+        self.request_redraw();
     }
 
     /// Blur the window and don't allow anything in it to be focused again.
@@ -4695,6 +4753,12 @@ impl Window {
     }
 
     #[allow(missing_docs)]
+    pub fn redraw_this_turn(&mut self) {
+        self.request_redraw();
+        self.platform_window.draw_with_next_commit();
+    }
+
+    #[allow(missing_docs)]
     pub fn native_view_placements_shown(&self) -> bool {
         self.platform_window.native_view_placements_shown()
     }
@@ -4729,6 +4793,11 @@ impl Window {
             .wake_native_view_behind(view.id(), behind.id())
     }
 
+    #[allow(missing_docs)]
+    pub fn reveal_native_view_immediately(&self, view: &NativeView) -> bool {
+        view.window_handle() == self.handle && self.platform_window.reveal_native_view(view.id())
+    }
+
     /// Schedule a frame to be drawn on the next animation frame.
     ///
     /// This is useful for elements that need to animate continuously, such as a video player or an animated GIF.
@@ -4746,6 +4815,11 @@ impl Window {
         let entity = self.current_view();
         crate::fast::layers::invalidate::note_animation_frame(self, entity);
         self.on_next_frame(move |_, cx| cx.notify(entity));
+    }
+
+    #[allow(missing_docs)]
+    pub fn begin_material_motion(&self) {
+        self.platform_window.begin_material_motion();
     }
 
     #[allow(missing_docs)]
@@ -4840,18 +4914,32 @@ impl Window {
     /// by the platform's resize callback, but exposed publicly for test infrastructure.
     pub fn bounds_changed(&mut self, cx: &mut App) {
         let scale_factor = self.platform_window.scale_factor();
+        let mut geometry_changed = false;
         if self.scale_factor != scale_factor {
             self.scale_factor = scale_factor;
+            geometry_changed = true;
             if let Some(layout_engine) = self.layout_engine.as_mut() {
                 layout_engine.clear_layout_cache();
             }
         }
-        self.viewport_size = self.platform_window.content_size();
-        self.last_window_bounds = self.platform_window.window_bounds();
+        let viewport_size = self.platform_window.content_size();
+        let window_bounds = self.platform_window.window_bounds();
+        geometry_changed |=
+            self.viewport_size != viewport_size || self.last_window_bounds != window_bounds;
+        self.viewport_size = viewport_size;
+        self.last_window_bounds = window_bounds;
         cx.sync_window_update_entry(self);
-        self.mouse_position = self.platform_window.mouse_position();
+        let mouse_position = self.platform_window.mouse_position();
+        if self.mouse_position != mouse_position {
+            self.mouse_position = mouse_position;
+            cx.ambient_changed::<crate::fast::dependencies::ambient::Pointer>();
+        }
 
-        self.refresh();
+        if geometry_changed {
+            self.refresh();
+        } else {
+            self.request_redraw();
+        }
 
         self.bounds_observers
             .clone()
@@ -5096,6 +5184,7 @@ impl Window {
 
     /// Returns whether this window is focused by the operating system (receiving key events).
     pub fn is_window_active(&self) -> bool {
+        crate::fast::dependencies::read_window_active(self);
         self.active.get()
     }
 
@@ -5103,6 +5192,7 @@ impl Window {
     /// that currently owns the mouse cursor.
     /// On mac, this is equivalent to `is_window_active`.
     pub fn is_window_hovered(&self) -> bool {
+        crate::fast::dependencies::read_window_hovered(self);
         if cfg!(any(
             target_os = "windows",
             target_os = "linux",
@@ -5214,6 +5304,18 @@ impl Window {
     pub fn set_backdrop_gradients(&self, gradients: crate::BackdropGradients) {
         self.platform_window
             .set_backdrop_gradients(gradients.sanitized());
+    }
+
+    #[allow(missing_docs)]
+    pub fn set_backdrop_with_gradients(
+        &self,
+        spec: Option<BackdropLayerSpec>,
+        gradients: crate::BackdropGradients,
+    ) {
+        self.platform_window.set_backdrop_layer_and_gradients(
+            spec.map(BackdropLayerSpec::sanitized),
+            gradients.sanitized(),
+        );
     }
 
     /// Keeps the window's key appearance (active traffic lights and vibrancy)
@@ -5494,7 +5596,7 @@ impl Window {
 
     /// Floors the near edge and ceils the far edge, producing a strict superset of the raw region.
     #[inline]
-    fn cover_bounds(&self, bounds: Bounds<Pixels>) -> Bounds<ScaledPixels> {
+    pub(crate) fn cover_bounds(&self, bounds: Bounds<Pixels>) -> Bounds<ScaledPixels> {
         let scale_factor = self.scale_factor();
         let left = floor_to_device_pixel(bounds.left().0, scale_factor);
         let top = floor_to_device_pixel(bounds.top().0, scale_factor);
@@ -5692,11 +5794,13 @@ impl Window {
     /// Returns true if the last input event was keyboard-based (key press, tab navigation, etc.)
     /// This is used for focus-visible styling to show focus indicators only for keyboard navigation.
     pub fn last_input_was_keyboard(&self) -> bool {
+        crate::fast::dependencies::read_input_modality(self);
         self.last_input_modality == InputModality::Keyboard
     }
 
     /// Returns whether the last input event came from a touch screen.
     pub fn last_input_was_touch(&self) -> bool {
+        crate::fast::dependencies::read_input_modality(self);
         self.last_input_modality == InputModality::Touch
     }
 
@@ -5892,7 +5996,7 @@ impl Window {
         // schedule another frame here to render the new focus state and dispatch the
         // resulting focus events.
         if self.focus != focus_before_listeners {
-            self.refresh();
+            self.request_redraw();
         }
         self.record_clean_frame(cx);
         self.finish_draw(
@@ -7368,6 +7472,17 @@ impl Window {
     }
 
     pub(crate) fn reuse_paint(&mut self, range: Range<PaintIndex>) {
+        let operations = range.start.scene_index..range.end.scene_index;
+        self.reuse_paint_metadata(range);
+        self.scene_replay_drift.clear();
+        self.next_frame.scene.replay_tracking_drift(
+            operations,
+            &self.rendered_frame.scene,
+            &mut self.scene_replay_drift,
+        );
+    }
+
+    pub(crate) fn reuse_paint_metadata(&mut self, range: Range<PaintIndex>) {
         crate::fast::retained::reuse_paint_records(self, &range);
         crate::fast::composition::reuse_starts(self, &range);
         // Cached elements still exist in the frame even when their paint methods don't run.
@@ -7409,12 +7524,6 @@ impl Window {
 
         self.text_system
             .reuse_layouts(range.start.line_layout_index..range.end.line_layout_index);
-        self.scene_replay_drift.clear();
-        self.next_frame.scene.replay_tracking_drift(
-            range.start.scene_index..range.end.scene_index,
-            &self.rendered_frame.scene,
-            &mut self.scene_replay_drift,
-        );
     }
 
     /// Push a text style onto the stack, and call a function with that style active.
@@ -9411,17 +9520,31 @@ impl Window {
         self.pending_atlas_sweep = false;
         self.atlas_sweep.skipped_draws = 0;
         self.atlas_sweep.layer_count = self.fast_layers.layers.len();
-        if self.uploaded_images.is_empty() {
-            self.has_deferred_atlas_drops = false;
+        self.has_deferred_atlas_drops = self.release_dead_atlas_uploads();
+    }
+
+    pub(crate) fn sweep_atlas_images_outside_draw(&mut self, only_if_pending: bool) {
+        if only_if_pending && !self.pending_atlas_sweep {
             return;
+        }
+        if self.release_dead_atlas_uploads() {
+            self.pending_atlas_sweep = true;
+        } else {
+            self.pending_atlas_sweep = false;
+            self.has_deferred_atlas_drops = false;
+        }
+    }
+
+    fn release_dead_atlas_uploads(&mut self) -> bool {
+        if self.uploaded_images.is_empty() {
+            return false;
         }
         let has_dead = self
             .uploaded_images
             .values()
             .any(|entry| entry.image.strong_count() == 0);
         if !has_dead {
-            self.has_deferred_atlas_drops = false;
-            return;
+            return false;
         }
         #[cfg(test)]
         {
@@ -9454,7 +9577,7 @@ impl Window {
             }
             false
         });
-        self.has_deferred_atlas_drops = deferred;
+        deferred
     }
 
     /// Removes an image from the sprite atlas.
@@ -10033,7 +10156,8 @@ impl Window {
         #[cfg(feature = "profiler")]
         self.window_profiler.begin_input(event.kind_name());
         let frame_demand_before = self.invalidator.frame_demand();
-        let interactive_input = drives_interactive_motion(&event);
+        let interactive_input = drives_interactive_motion(&event)
+            || (cx.active_drag.is_some() && matches!(event, PlatformInput::MouseMove(_)));
         // Track input modality for focus-visible styling and hover suppression.
         // Hover is suppressed during keyboard modality so that keyboard navigation
         // doesn't show hover highlights on the item under the mouse cursor.
@@ -10047,7 +10171,8 @@ impl Window {
             _ => self.last_input_modality,
         };
         if self.last_input_modality != old_modality {
-            self.refresh();
+            cx.ambient_changed::<crate::fast::dependencies::ambient::InputModality>();
+            self.request_redraw();
         }
 
         let ambient = crate::fast::dependencies::AmbientInput::of(self);
@@ -10236,12 +10361,10 @@ impl Window {
         self.promote_external_drag_to_platform(&event, cx);
 
         let caused_invalidation = self.invalidator.frame_demand() != frame_demand_before;
-        if caused_invalidation {
+        if caused_invalidation && interactive_input {
             let mut tracker = self.input_rate_tracker.borrow_mut();
             tracker.record_input();
-            if interactive_input {
-                tracker.hold_interactive_for(INTERACTIVE_INPUT_HOLD);
-            }
+            tracker.hold_interactive_for(INTERACTIVE_INPUT_HOLD);
         }
         #[cfg(feature = "profiler")]
         self.window_profiler.end_input(caused_invalidation);
@@ -10553,16 +10676,13 @@ impl Window {
 
         self.rendered_frame.mouse_listeners = mouse_listeners;
 
-        if cx.has_active_drag() {
+        if cx.active_drag.is_some() {
             if event.is::<MouseMoveEvent>() {
-                // If this was a mouse move event, redraw the window so that the
-                // active drag can follow the mouse cursor.
-                self.refresh();
+                self.request_redraw();
             } else if event.is::<MouseUpEvent>() {
-                // If this was a mouse up event, cancel the active drag and redraw
-                // the window.
                 cx.active_drag = None;
-                self.refresh();
+                cx.ambient_changed::<crate::fast::dependencies::ambient::ActiveDrag>();
+                self.request_redraw();
             }
         }
 
@@ -13521,6 +13641,39 @@ mod tests {
     /// Visibility transitions reach observers exactly once each, with the new
     /// state already stored on the window, and never wake the platform for a
     /// frame: the platform requests one itself when it resumes presenting.
+    #[gpui::test]
+    fn redraw_this_turn_draws_with_the_next_commit_and_keeps_retained_views(
+        cx: &mut TestAppContext,
+    ) {
+        let window = cx.add_window(|_, _| EmptyView);
+        let any: AnyWindowHandle = window.into();
+        cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        cx.test_window(any).take_commit_draw_requests();
+
+        let (dirty, refreshing) = cx
+            .update_window(any, |_, window, _| {
+                window.redraw_this_turn();
+                (window.invalidator.is_dirty(), window.refreshing)
+            })
+            .unwrap();
+        assert!(dirty, "the window is marked for a draw");
+        assert!(!refreshing, "retained views stay drawable from last frame");
+        let test_window = cx.test_window(any);
+        assert_eq!(test_window.take_commit_draw_requests(), 1);
+        assert!(test_window.frame_scheduled());
+
+        cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        let refreshing = cx
+            .update_window(any, |_, window, _| {
+                window.draw_this_turn();
+                window.refreshing
+            })
+            .unwrap();
+        assert!(refreshing, "draw_this_turn still refreshes every view");
+    }
+
     #[gpui::test]
     fn test_window_visibility(cx: &mut TestAppContext) {
         use crate::WindowVisibility;

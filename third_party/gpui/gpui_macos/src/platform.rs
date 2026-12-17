@@ -63,6 +63,7 @@ fn ensure_classes() {
     static REGISTERED: Once = Once::new();
     REGISTERED.call_once(|| unsafe { build_classes() });
     crate::window::ensure_classes();
+    crate::window::native_views::container_class();
 }
 
 unsafe fn build_classes() {

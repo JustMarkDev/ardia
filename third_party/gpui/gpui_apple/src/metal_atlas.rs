@@ -947,6 +947,53 @@ mod tests {
     }
 
     #[test]
+    fn emptying_a_page_releases_its_metal_texture() {
+        let Some(atlas) = create_atlas() else {
+            return;
+        };
+        let small = size(DevicePixels(64), DevicePixels(64));
+        let first_key = make_image_key(1, 0);
+        let second_key = make_image_key(2, 0);
+        let first = insert_tile(&atlas, first_key.clone(), small);
+        let second = insert_tile(&atlas, second_key.clone(), small);
+        assert_eq!(first.texture_id, second.texture_id);
+        assert_eq!(atlas.flags.poly_textures.load(Ordering::Acquire), 1);
+        let page = objc2::rc::autoreleasepool(|_| {
+            objc2::rc::Weak::from_retained(&atlas.metal_texture(first.texture_id).unwrap())
+        });
+
+        atlas.remove(&first_key);
+        assert!(objc2::rc::autoreleasepool(|_| page.load().is_some()));
+        assert!(atlas.has_polychrome_textures());
+
+        atlas.remove(&second_key);
+        assert!(objc2::rc::autoreleasepool(|_| page.load().is_none()));
+        assert_eq!(atlas.flags.poly_textures.load(Ordering::Acquire), 0);
+        assert!(!atlas.has_polychrome_textures());
+
+        let big_key = make_image_key(3, 0);
+        let big = insert_tile(
+            &atlas,
+            big_key.clone(),
+            size(DevicePixels(350), DevicePixels(350)),
+        );
+        let dedicated = objc2::rc::autoreleasepool(|_| {
+            objc2::rc::Weak::from_retained(&atlas.metal_texture(big.texture_id).unwrap())
+        });
+        let gpu_reads = atlas.gpu_reads();
+        let in_flight = gpu_reads.begin();
+        atlas.remove(&big_key);
+        assert!(objc2::rc::autoreleasepool(|_| dedicated.load().is_some()));
+        assert_eq!(atlas.flags.poly_textures.load(Ordering::Acquire), 1);
+
+        gpu_reads.finish(in_flight);
+        atlas.reclaim_finished_tiles();
+        assert_eq!(atlas.retired_tile_count(), 0);
+        assert!(objc2::rc::autoreleasepool(|_| dedicated.load().is_none()));
+        assert_eq!(atlas.flags.poly_textures.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
     fn small_tiles_reuse_space_on_the_oldest_page() {
         let Some(atlas) = create_atlas() else { return };
         let square = size(DevicePixels(256), DevicePixels(256));

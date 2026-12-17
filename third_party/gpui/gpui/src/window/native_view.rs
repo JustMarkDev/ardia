@@ -191,6 +191,28 @@ impl NativeView {
         // SAFETY: The caller upholds the platform's requirements for `view`.
         let attachment = unsafe { window.platform_window.attach_native_view(id, view) }
             .context("this platform cannot show native views")?;
+        Ok(Self::from_attachment(id, attachment, window, cx))
+    }
+
+    #[allow(missing_docs)]
+    pub fn try_adopt_staged(
+        view: NonNull<c_void>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Result<Option<Self>> {
+        let id = NativeViewId(window.next_native_view_id);
+        let attachment = window
+            .platform_window
+            .try_adopt_staged_native_view(id, view)?;
+        Ok(attachment.map(|attachment| Self::from_attachment(id, attachment, window, cx)))
+    }
+
+    fn from_attachment(
+        id: NativeViewId,
+        attachment: Box<dyn Any>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
         window.next_native_view_id += 1;
         let state = Rc::new(NativeViewState {
             id,
@@ -208,7 +230,7 @@ impl NativeView {
             _attachment: attachment,
         });
         window.native_views.push(Rc::downgrade(&state));
-        Ok(Self(state))
+        Self(state)
     }
 }
 
@@ -216,6 +238,10 @@ impl NativeView {
     #[allow(missing_docs)]
     pub fn id(&self) -> NativeViewId {
         self.0.id
+    }
+
+    pub(crate) fn window_handle(&self) -> AnyWindowHandle {
+        self.0.window
     }
 
     /// Sets the color shown where the view has not caught up with its element.
@@ -3449,5 +3475,27 @@ mod tests {
             vec!["hello".to_owned()]
         );
         assert!(!still_dragging_inside(cx, window));
+    }
+
+    #[gpui::test]
+    fn a_window_reveals_only_its_own_native_views(cx: &mut TestAppContext) {
+        let first = open_window(cx);
+        let second = open_window(cx);
+        let platform_window = cx.test_window(second.into());
+        platform_window.set_reveals_native_views(true);
+        let foreign = first
+            .update(cx, |view, _, _| view.native_view.clone())
+            .unwrap();
+        let own = second
+            .update(cx, |view, _, _| view.native_view.clone())
+            .unwrap();
+        assert_eq!(foreign.id(), own.id());
+        second
+            .update(cx, |_, window, _| {
+                assert!(!window.reveal_native_view_immediately(&foreign));
+                assert!(window.reveal_native_view_immediately(&own));
+            })
+            .unwrap();
+        assert_eq!(platform_window.revealed_native_views(), vec![own.id()]);
     }
 }

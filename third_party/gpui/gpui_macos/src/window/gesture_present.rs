@@ -37,6 +37,8 @@ pub(super) fn dispatch_event(
     let mut callback = lock.event_callback.take()?;
     let metal_frames = metal_frames(&lock);
     if let Some(metal_frames) = &metal_frames {
+        lock.dispatching_movement =
+            gesture_phase == Some(GesturePhase::Moving) && metal_frames.supports_gesture_present();
         metal_frames.begin_dispatch();
         record_latency_input(metal_frames, native_event, Some(&event));
     }
@@ -44,6 +46,9 @@ pub(super) fn dispatch_event(
     let result = callback(event);
     crate::fast::composition::complete_event(window_state, native_event, callback, result.clone());
     if let Some(metal_frames) = &metal_frames {
+        if gesture_phase == Some(GesturePhase::Moving) {
+            window_state.lock().dispatching_movement = false;
+        }
         metal_frames.end_dispatch(result.invalidated);
     }
     if let Some(phase) = gesture_phase {
@@ -58,6 +63,14 @@ fn after_dispatch(window_state: &Rc<Mutex<MacWindowState>>, phase: GesturePhase)
     };
     if metal_frames.gesture_after_event(phase) == GestureTransition::Enter {
         let mut lock = window_state.lock();
+        if lock.closed.load(Ordering::Acquire)
+            || lock.in_frame_callback
+            || lock.in_commit_frame
+            || lock.keeps_drawables_parked()
+        {
+            metal_frames.abandon_gesture_mode();
+            return;
+        }
         lock.stop_display_link();
         let refresh_interval = refresh_interval(&lock);
         metal_frames.enter_gesture_mode(&mut lock.renderer, refresh_interval);
@@ -138,7 +151,7 @@ fn draw(window_state: &Rc<Mutex<MacWindowState>>, metal_frames: &MetalFrames) {
     let Some(drawable) = frame_drawable::immediate(window_state, |state| {
         !state.closed.load(Ordering::Acquire)
             && !state.keeps_drawables_parked()
-            && state.deferred_presents.is_empty()
+            && state.deferred_presents.len() < 2
     }) else {
         return;
     };
@@ -186,6 +199,10 @@ fn draw(window_state: &Rc<Mutex<MacWindowState>>, metal_frames: &MetalFrames) {
         lock.renderer.set_display_link_attached(false);
         !discarded && unused.is_none()
     };
+    if discarded && !lock.closed.load(Ordering::Acquire) {
+        lock.commit_request.require_next_frame();
+        metal_frames.mark_gesture_wanted();
+    }
     drop(lock);
     metal_frames.end_gesture_frame(used_drawable, deferred);
     native_views::check_pointer_after_frame(window_state);
@@ -227,7 +244,19 @@ fn tick(window_state: &Rc<Mutex<MacWindowState>>) {
     if metal_frames.gesture_tick() == GestureTransition::Exit {
         let mut lock = window_state.lock();
         metal_frames.exit_gesture_mode(&mut lock.renderer);
-        lock.start_display_link(window_state);
+        let has_work = lock.frame_demand.pending()
+            || lock.commit_request.is_pending()
+            || lock.commit_request.requested()
+            || lock.unpresented_frames > 0
+            || lock.pending_material_motion
+            || lock.drawable_acquisition.is_pending()
+            || !lock.deferred_presents.is_empty()
+            || lock.native_window().inLiveResize();
+        if lock.present_mode.finish_gesture(has_work) {
+            lock.start_display_link(window_state);
+        } else {
+            lock.link_detach_task.take();
+        }
         return;
     }
     present_if_due(window_state, &metal_frames);

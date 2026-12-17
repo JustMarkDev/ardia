@@ -277,12 +277,14 @@ impl X11ClientStatePtr {
         };
         let mut state = client.0.borrow_mut();
 
-        if let Some(window_ref) = state.windows.remove(&x_window)
-            && let Some(RefreshState::PeriodicRefresh {
+        if let Some(window_ref) = state.windows.remove(&x_window) {
+            window_ref.frame_demand.detach();
+            if let Some(RefreshState::PeriodicRefresh {
                 event_loop_token, ..
             }) = window_ref.refresh_state
-        {
-            state.loop_handle.remove(event_loop_token);
+            {
+                state.loop_handle.remove(event_loop_token);
+            }
         }
         if state.mouse_focused_window == Some(x_window) {
             state.mouse_focused_window = None;
@@ -369,11 +371,14 @@ impl Drop for X11Connection {
         let refresh_tokens = state
             .windows
             .values_mut()
-            .filter_map(|window| match window.refresh_state.take() {
-                Some(RefreshState::PeriodicRefresh {
-                    event_loop_token, ..
-                }) => Some(event_loop_token),
-                _ => None,
+            .filter_map(|window| {
+                window.frame_demand.detach();
+                match window.refresh_state.take() {
+                    Some(RefreshState::PeriodicRefresh {
+                        event_loop_token, ..
+                    }) => Some(event_loop_token),
+                    _ => None,
+                }
             })
             .collect::<Vec<_>>();
         for token in refresh_tokens {
@@ -2358,6 +2363,7 @@ impl X11ClientState {
                     event_loop_token,
                 }),
             ) => {
+                window_ref.frame_demand.detach();
                 self.loop_handle.remove(event_loop_token);
                 window_ref.refresh_state = Some(RefreshState::Hidden { refresh_rate });
             }
@@ -2426,11 +2432,9 @@ impl X11ClientState {
         x_window: xproto::Window,
         refresh_rate: Duration,
     ) -> RegistrationToken {
-        if self.common.borrow().host_driven {
-            match self.start_host_driven_refresh_loop(x_window, refresh_rate) {
-                Ok(token) => return token,
-                Err(error) => log::error!("X11 frame timer for a host-driven loop: {error:#}"),
-            }
+        match self.start_demand_driven_refresh_loop(x_window, refresh_rate) {
+            Ok(token) => return token,
+            Err(error) => log::error!("X11 frame timer: {error:#}"),
         }
         self.loop_handle
             .insert_source(calloop::timer::Timer::immediate(), {
@@ -2468,46 +2472,57 @@ impl X11ClientState {
             .expect("Failed to initialize window refresh timer")
     }
 
-    fn start_host_driven_refresh_loop(
+    fn start_demand_driven_refresh_loop(
         &self,
         x_window: xproto::Window,
         refresh_rate: Duration,
     ) -> anyhow::Result<RegistrationToken> {
+        let demand = self
+            .windows
+            .get(&x_window)
+            .map(|window| window.frame_demand.clone())
+            .context("starting a frame timer for an unknown X11 window")?;
         let timer = super::frame_timer::FrameTimer::new(refresh_rate)?;
         let this = self.this.clone();
-        self.loop_handle
+        let token = self
+            .loop_handle
             .insert_source(
-                Generic::new(timer, calloop::Interest::READ, calloop::Mode::Level),
+                Generic::new(timer.clone(), calloop::Interest::READ, calloop::Mode::Level),
                 move |_, timer, ()| {
                     let Some(client) = this.get_client() else {
                         return Ok(calloop::PostAction::Remove);
                     };
                     timer.acknowledge();
                     let instant = Instant::now();
-                    let xcb_connection = {
+                    let (xcb_connection, window) = {
                         let state = client.0.borrow();
                         let xcb_connection = state.xcb_connection.clone();
                         let window = state
                             .windows
                             .get(&x_window)
                             .map(|window| window.window.clone());
-                        drop(state);
-                        if let Some(window) = window {
-                            window.refresh(RequestFrameOptions {
-                                require_presentation: false,
-                                force_render: false,
-                                signal_at: PlatformFrameSignal::capture(|| instant),
-                                signal_source: FrameRequestSource::LocalSchedule,
-                                target_presented_at: None,
-                            });
-                        }
-                        xcb_connection
+                        (xcb_connection, window)
                     };
+                    if let Some(window) = &window {
+                        window.frame_demand.begin_frame();
+                        window.refresh(RequestFrameOptions {
+                            require_presentation: false,
+                            force_render: false,
+                            signal_at: PlatformFrameSignal::capture(|| instant),
+                            signal_source: FrameRequestSource::LocalSchedule,
+                            target_presented_at: None,
+                        });
+                    }
                     client.process_x11_events(&xcb_connection).log_err();
+                    if let Some(window) = &window {
+                        window.frame_demand.settle();
+                    }
                     Ok(calloop::PostAction::Continue)
                 },
             )
-            .map_err(|error| anyhow!("registering the X11 frame timer: {error}"))
+            .map_err(|error| anyhow!("registering the X11 frame timer: {error}"))?;
+        demand.attach(timer);
+        Ok(token)
     }
 
     fn get_cursor_icon(&mut self, style: CursorStyle) -> Option<xproto::Cursor> {

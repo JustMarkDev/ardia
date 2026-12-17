@@ -11,6 +11,7 @@ use super::vsync_clock::VsyncClock;
 const IDLE_TIMEOUT: f64 = 0.1;
 const ENDING_GRACE: f64 = 0.05;
 const REFRESH_SLACK: f64 = 0.001;
+const MATERIAL_MEMORY: f64 = 1.0;
 
 /// Where a trackpad gesture is, from an `NSEvent`'s `phase` and `momentumPhase`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,9 +65,25 @@ pub struct GesturePresenter {
     last_commit: Option<f64>,
     finished_at: Option<f64>,
     clock: VsyncClock,
+    defers_to_material_motion: bool,
+    last_material_motion: Option<f64>,
 }
 
 impl GesturePresenter {
+    pub(crate) fn deferring_to_material_motion() -> Self {
+        Self {
+            defers_to_material_motion: true,
+            ..Self::default()
+        }
+    }
+
+    fn enters_on_gesture(&self, now: f64) -> bool {
+        !self.defers_to_material_motion
+            || self
+                .last_material_motion
+                .is_some_and(|moved| now - moved < MATERIAL_MEMORY)
+    }
+
     /// Whether the window is in gesture mode.
     pub fn is_active(&self) -> bool {
         self.active
@@ -85,7 +102,7 @@ impl GesturePresenter {
                 if self.active {
                     self.last_event = now;
                     GestureTransition::Stay
-                } else if dirtied {
+                } else if dirtied && self.enters_on_gesture(now) {
                     self.active = true;
                     self.last_event = now;
                     self.last_present = None;
@@ -164,6 +181,7 @@ impl GesturePresenter {
     }
 
     pub fn note_material_motion(&mut self, now: f64) {
+        self.last_material_motion = Some(now);
         if !self.active {
             return;
         }
@@ -174,6 +192,7 @@ impl GesturePresenter {
     }
 
     pub fn enter_for_material_motion(&mut self, now: f64) -> GestureTransition {
+        self.last_material_motion = Some(now);
         if self.active {
             self.note_material_motion(now);
             return GestureTransition::Stay;
@@ -345,6 +364,31 @@ mod tests {
         assert_eq!(presenter.tick(1.12), GestureTransition::Stay);
         assert_eq!(presenter.tick(1.131), GestureTransition::Exit);
         assert!(!presenter.is_active());
+    }
+
+    #[test]
+    fn a_deferring_presenter_keeps_pure_gpui_scrolls_on_the_display_link() {
+        let mut presenter = GesturePresenter::deferring_to_material_motion();
+        assert_eq!(
+            presenter.after_event(1.0, GesturePhase::Moving, true),
+            GestureTransition::Stay
+        );
+        assert!(!presenter.is_active());
+        assert_eq!(
+            presenter.enter_for_material_motion(1.1),
+            GestureTransition::Enter
+        );
+        assert_eq!(presenter.tick(1.2), GestureTransition::Exit);
+        assert_eq!(
+            presenter.after_event(1.5, GesturePhase::Moving, true),
+            GestureTransition::Enter,
+            "a gesture soon after native views moved enters eagerly"
+        );
+        presenter.abandon();
+        assert_eq!(
+            presenter.after_event(1.2 + MATERIAL_MEMORY, GesturePhase::Moving, true),
+            GestureTransition::Stay
+        );
     }
 
     #[test]

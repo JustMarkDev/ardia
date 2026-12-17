@@ -265,7 +265,7 @@ const LIST_ROW_NODE_LINGER_FRAMES: u64 = 240;
 /// tree's storage grows to hold, each doubling a reallocation inside one
 /// frame's layout. The rows last laid out, those a layer shows and those
 /// around them, are the ones a repaint or a scroll back asks for again.
-pub(crate) const LIST_ROW_NODE_LINGER_MAX: usize = 8192;
+pub(crate) const LIST_ROW_NODE_LINGER_MAX: usize = 1024;
 
 /// The age below which unclaimed row nodes are kept in `frame`: at most
 /// [`LIST_ROW_NODE_LINGER_FRAMES`], and less while keeping every node that
@@ -2027,6 +2027,25 @@ pub(crate) fn release_unclaimed_nodes(engine: &mut TaffyLayoutEngine) {
     retention.claimed_this_frame = 0;
     retention.carried_leaves.clear();
     retention.frame += 1;
+}
+
+pub(crate) fn release_lingering_nodes(engine: &mut TaffyLayoutEngine) {
+    let retention = &mut engine.retention;
+    let last_frame = retention.frame.saturating_sub(1);
+    let taffy = &mut engine.taffy;
+    let unstretched_styles = &mut retention.unstretched_styles;
+    let robbed_parents = &mut retention.robbed_parents;
+    let freed = &mut retention.stats.nodes_freed;
+    retention.retained.retain(|_, node| {
+        if !node.lingers || node.claimed_in_frame >= last_frame {
+            return true;
+        }
+        unstretched_styles.remove(&node.id);
+        robbed_parents.remove(&node.id);
+        taffy.remove(node.id.into());
+        *freed += 1;
+        false
+    });
 }
 
 /// [`Window::request_layout`] for a style the caller keeps, and children it

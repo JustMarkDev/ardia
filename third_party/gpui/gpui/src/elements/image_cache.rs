@@ -217,12 +217,41 @@ impl<T: ImageCache> ImageCacheProvider for Entity<T> {
 }
 
 /// An implementation of ImageCache, that uses an LRU caching strategy to unload images when the cache is full
-pub struct RetainAllImageCache(FxHashMap<u64, ImageCacheItem>);
+pub struct RetainAllImageCache {
+    entries: FxHashMap<u64, RetainedImage>,
+    uses: u64,
+    max_entries: usize,
+    max_decoded_bytes: usize,
+}
+
+struct RetainedImage {
+    item: ImageCacheItem,
+    last_use: u64,
+    last_draw: u64,
+}
+
+#[allow(missing_docs)]
+pub const DEFAULT_IMAGE_CACHE_MAX_ENTRIES: usize = 256;
+
+#[allow(missing_docs)]
+pub const DEFAULT_IMAGE_CACHE_MAX_DECODED_BYTES: usize = 16 * 1024 * 1024;
+
+fn decoded_bytes(item: &ImageCacheItem) -> usize {
+    let Some(Ok(image)) = item.get() else {
+        return 0;
+    };
+    (0..image.frame_count())
+        .map(|frame| {
+            let size = image.size(frame);
+            size.width.0.max(0) as usize * size.height.0.max(0) as usize * 4
+        })
+        .sum()
+}
 
 impl fmt::Debug for RetainAllImageCache {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("HashMapImageCache")
-            .field("num_images", &self.0.len())
+            .field("num_images", &self.entries.len())
             .finish()
     }
 }
@@ -231,7 +260,21 @@ impl RetainAllImageCache {
     /// Create a new image cache.
     #[inline]
     pub fn new(cx: &mut App) -> Entity<Self> {
-        let e = cx.new(|_cx| RetainAllImageCache(FxHashMap::default()));
+        Self::with_limits(
+            DEFAULT_IMAGE_CACHE_MAX_ENTRIES,
+            DEFAULT_IMAGE_CACHE_MAX_DECODED_BYTES,
+            cx,
+        )
+    }
+
+    #[allow(missing_docs)]
+    pub fn with_limits(max_entries: usize, max_decoded_bytes: usize, cx: &mut App) -> Entity<Self> {
+        let e = cx.new(|_cx| RetainAllImageCache {
+            entries: FxHashMap::default(),
+            uses: 0,
+            max_entries: max_entries.max(1),
+            max_decoded_bytes,
+        });
         cx.observe_release(&e, |image_cache, cx| {
             image_cache.clear_entries(None, cx);
         })
@@ -249,13 +292,49 @@ impl RetainAllImageCache {
         cx: &mut App,
     ) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
         let hash = hash(source);
-        if let Some(item) = self.0.get(&hash) {
-            return item.use_image(window);
+        self.uses += 1;
+        let draw = cx.element_arena.borrow().generation();
+        if let Some(entry) = self.entries.get_mut(&hash) {
+            entry.last_use = self.uses;
+            entry.last_draw = draw;
+            return entry.item.use_image(window);
         }
-        self.0
-            .entry(hash)
-            .or_insert_with(|| ImageCacheItem::new(source, cx))
-            .use_image(window)
+        self.evict_to_fit(self.max_entries - 1, draw, window, cx);
+        let item = ImageCacheItem::new(source, cx);
+        let result = item.use_image(window);
+        self.entries.insert(
+            hash,
+            RetainedImage {
+                item,
+                last_use: self.uses,
+                last_draw: draw,
+            },
+        );
+        result
+    }
+
+    fn evict_to_fit(&mut self, max_entries: usize, draw: u64, window: &mut Window, cx: &mut App) {
+        let mut decoded: usize = self
+            .entries
+            .values()
+            .map(|entry| decoded_bytes(&entry.item))
+            .sum();
+        while self.entries.len() > max_entries || decoded > self.max_decoded_bytes {
+            let Some((&hash, _)) = self
+                .entries
+                .iter()
+                .filter(|(_, entry)| entry.last_draw != draw)
+                .min_by_key(|(_, entry)| entry.last_use)
+            else {
+                return;
+            };
+            if let Some(entry) = self.entries.remove(&hash) {
+                decoded = decoded.saturating_sub(decoded_bytes(&entry.item));
+                if let Some(Ok(image)) = entry.item.get() {
+                    cx.drop_image(image, Some(window));
+                }
+            }
+        }
     }
 
     /// Clear the image cache.
@@ -264,8 +343,8 @@ impl RetainAllImageCache {
     }
 
     fn clear_entries(&mut self, mut window: Option<&mut Window>, cx: &mut App) {
-        for item in std::mem::take(&mut self.0).into_values() {
-            if let Some(Ok(image)) = item.get() {
+        for entry in std::mem::take(&mut self.entries).into_values() {
+            if let Some(Ok(image)) = entry.item.get() {
                 cx.drop_image(image, window.as_deref_mut());
             }
         }
@@ -274,8 +353,8 @@ impl RetainAllImageCache {
     /// Remove the image from the cache by the given source.
     pub fn remove(&mut self, source: &Resource, window: &mut Window, cx: &mut App) {
         let hash = hash(source);
-        if let Some(item) = self.0.remove(&hash)
-            && let Some(Ok(image)) = item.get()
+        if let Some(entry) = self.entries.remove(&hash)
+            && let Some(Ok(image)) = entry.item.get()
         {
             cx.drop_image(image, Some(window));
         }
@@ -283,12 +362,12 @@ impl RetainAllImageCache {
 
     /// Returns the number of images in the cache.
     pub fn len(&self) -> usize {
-        self.0.len()
+        self.entries.len()
     }
 
     /// Returns true if the cache is empty.
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.entries.is_empty()
     }
 }
 

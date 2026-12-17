@@ -710,6 +710,25 @@ impl LineLayoutCache {
         crate::fast::text::carry_over_line_layouts(previous_frame, current_frame, &self.shaping);
     }
 
+    pub(crate) fn trim_idle_memory(&self) {
+        let mut state = self.state.borrow_mut();
+        let LineLayoutCacheState {
+            previous_frame,
+            current_frame,
+        } = &mut *state;
+        previous_frame.lines.shrink_to_fit();
+        previous_frame.wrapped_lines.shrink_to_fit();
+        previous_frame.used_lines.shrink_to_fit();
+        previous_frame.used_wrapped_lines.shrink_to_fit();
+        current_frame.lines.shrink_to_fit();
+        current_frame.wrapped_lines.shrink_to_fit();
+        current_frame.used_lines.shrink_to_fit();
+        current_frame.used_wrapped_lines.shrink_to_fit();
+        let scratch = &mut *self.wrap_scratch.borrow_mut();
+        scratch.glyph_indices = FxHashSet::default();
+        scratch.break_indices = Vec::new();
+    }
+
     pub fn layout_wrapped_line<Text>(
         &self,
         text: Text,

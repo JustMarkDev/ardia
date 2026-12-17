@@ -571,6 +571,15 @@ impl CompositedHost {
         self.torn_down
     }
 
+    pub(super) fn park_drawables(&self) {
+        let parked = NSSize::new(1., 1.);
+        for layer in &self.layers {
+            if layer.layer.drawableSize() != parked {
+                layer.layer.setDrawableSize(parked);
+            }
+        }
+    }
+
     pub(super) fn layers_for(
         &mut self,
         groups: &[CompositedGroup],

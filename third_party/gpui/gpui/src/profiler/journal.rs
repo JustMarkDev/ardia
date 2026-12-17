@@ -17,7 +17,7 @@ use std::collections::{HashMap, VecDeque};
 use std::mem::MaybeUninit;
 use std::sync::{
     Arc, OnceLock,
-    atomic::{AtomicU64, AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
 };
 use std::time::Duration;
 
@@ -1212,6 +1212,47 @@ struct JournalRing {
     slots: OnceLock<Box<[JournalSlot]>>,
     finalized: AtomicU64,
     offered: AtomicU64,
+    wakers: MonitorWakers,
+}
+
+#[derive(Default)]
+struct MonitorWakers {
+    parked: AtomicUsize,
+    registered: parking_lot::Mutex<Vec<Arc<MonitorWaker>>>,
+}
+
+struct MonitorWaker {
+    parked: AtomicBool,
+    wake: Box<dyn Fn() + Send + Sync>,
+}
+
+pub(crate) struct MonitorRegistration {
+    ring: Arc<JournalRing>,
+    waker: Arc<MonitorWaker>,
+}
+
+impl MonitorRegistration {
+    pub(crate) fn park(&self) {
+        if !self.waker.parked.swap(true, Ordering::SeqCst) {
+            self.ring.wakers.parked.fetch_add(1, Ordering::SeqCst);
+        }
+        std::sync::atomic::fence(Ordering::SeqCst);
+    }
+
+    pub(crate) fn unpark(&self) {
+        if self.waker.parked.swap(false, Ordering::SeqCst) {
+            self.ring.wakers.parked.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
+    pub(crate) fn unregister(&self) {
+        self.unpark();
+        self.ring
+            .wakers
+            .registered
+            .lock()
+            .retain(|waker| !Arc::ptr_eq(waker, &self.waker));
+    }
 }
 
 impl JournalRing {
@@ -1231,6 +1272,21 @@ impl JournalRing {
             slots: OnceLock::new(),
             finalized: AtomicU64::new(0),
             offered: AtomicU64::new(0),
+            wakers: MonitorWakers::default(),
+        }
+    }
+
+    fn wake_parked_monitors(&self) {
+        std::sync::atomic::fence(Ordering::SeqCst);
+        if self.wakers.parked.load(Ordering::Relaxed) == 0 {
+            return;
+        }
+        let registered = self.wakers.registered.lock().clone();
+        for waker in registered {
+            if waker.parked.swap(false, Ordering::SeqCst) {
+                self.wakers.parked.fetch_sub(1, Ordering::SeqCst);
+                (waker.wake)();
+            }
         }
     }
 
@@ -1303,6 +1359,7 @@ impl JournalPublisher {
             self.publish_one(entry);
         }
         self.flush_pending();
+        self.ring.wake_parked_monitors();
     }
 
     fn publish_one(&mut self, entry: ForegroundJournalEntry) {
@@ -1438,6 +1495,25 @@ pub struct ForegroundJournalCollector {
 }
 
 impl ForegroundJournalCollector {
+    pub(crate) fn caught_up(&self) -> bool {
+        self.cursor >= self.ring.finalized.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn register_waker(
+        &self,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> MonitorRegistration {
+        let waker = Arc::new(MonitorWaker {
+            parked: AtomicBool::new(false),
+            wake: Box::new(wake),
+        });
+        self.ring.wakers.registered.lock().push(Arc::clone(&waker));
+        MonitorRegistration {
+            ring: Arc::clone(&self.ring),
+            waker,
+        }
+    }
+
     /// Returns entries recorded since the previous call (or since the
     /// collector was created), reporting how many were unavailable before this
     /// drain observed them.

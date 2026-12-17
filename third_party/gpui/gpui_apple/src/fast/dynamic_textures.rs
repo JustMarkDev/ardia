@@ -47,6 +47,7 @@ type Buffer = Retained<ProtocolObject<dyn MTLBuffer>>;
 
 const STAGING_CHUNK: usize = 256 * 1024;
 const MAX_POOLED_CHUNKS: usize = 4;
+const MAX_COMMAND_BUFFERS: usize = 64;
 
 static METAL_TEXTURES: RwLock<Option<Arc<MetalDynamicTextures>>> = RwLock::new(None);
 static METAL_TEXTURES_INITIALIZED: AtomicBool = AtomicBool::new(false);
@@ -96,7 +97,7 @@ pub(crate) fn command_queue(device: &ProtocolObject<dyn MTLDevice>) -> Result<Co
         return Ok(queue.clone());
     }
     let queue = device
-        .newCommandQueueWithMaxCommandBufferCount(256)
+        .newCommandQueueWithMaxCommandBufferCount(MAX_COMMAND_BUFFERS)
         .or_else(|| device.newCommandQueue())
         .context("creating command queue")?;
     *shared = Some((registry_id, queue.clone()));

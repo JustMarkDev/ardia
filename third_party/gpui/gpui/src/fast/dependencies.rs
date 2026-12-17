@@ -235,6 +235,11 @@ pub(crate) mod ambient {
     /// The modifier keys and caps lock: [`crate::Window::modifiers`] and
     /// [`crate::Window::capslock`].
     pub(crate) struct Keys;
+    pub(crate) struct Focus;
+    pub(crate) struct WindowActive;
+    pub(crate) struct WindowHovered;
+    pub(crate) struct ActiveDrag;
+    pub(crate) struct InputModality;
 }
 
 /// A window's handle on the app's dependency recording, so that reading the
@@ -272,6 +277,89 @@ pub(crate) fn read_pointer(window: &crate::Window) {
 #[inline(always)]
 pub(crate) fn read_keys(window: &crate::Window) {
     window.retained_state.ambient_reads.note::<ambient::Keys>();
+}
+
+#[inline(always)]
+pub(crate) fn read_focus(window: &crate::Window) {
+    window.retained_state.ambient_reads.note::<ambient::Focus>();
+}
+
+#[inline(always)]
+pub(crate) fn read_window_active(window: &crate::Window) {
+    window
+        .retained_state
+        .ambient_reads
+        .note::<ambient::WindowActive>();
+}
+
+#[inline(always)]
+pub(crate) fn read_window_hovered(window: &crate::Window) {
+    window
+        .retained_state
+        .ambient_reads
+        .note::<ambient::WindowHovered>();
+}
+
+#[inline(always)]
+pub(crate) fn read_input_modality(window: &crate::Window) {
+    window
+        .retained_state
+        .ambient_reads
+        .note::<ambient::InputModality>();
+}
+
+#[inline(always)]
+pub(crate) fn read_active_drag(cx: &App) {
+    note_global_read(cx, TypeId::of::<ambient::ActiveDrag>());
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct AmbientWindowState {
+    focus: Option<crate::FocusId>,
+    focus_generation: u64,
+    active: bool,
+    hovered: bool,
+    drag: Option<crate::EntityId>,
+    keyboard_modality: bool,
+    touch_modality: bool,
+}
+
+impl AmbientWindowState {
+    pub(crate) fn of(window: &crate::Window, cx: &App) -> Self {
+        AmbientWindowState {
+            focus: window.focus,
+            focus_generation: window.focus_generation,
+            active: window.active.get(),
+            hovered: window.hovered.get(),
+            drag: cx.active_drag.as_ref().map(|drag| drag.view.entity_id()),
+            keyboard_modality: window.last_input_modality == crate::window::InputModality::Keyboard,
+            touch_modality: window.last_input_modality == crate::window::InputModality::Touch,
+        }
+    }
+
+    pub(crate) fn stamp_changes_since(self, previous: Option<Self>, cx: &mut App) {
+        let Some(previous) = previous else {
+            return;
+        };
+        if self.focus != previous.focus || self.focus_generation != previous.focus_generation {
+            cx.ambient_changed::<ambient::Focus>();
+        }
+        if self.active != previous.active {
+            cx.ambient_changed::<ambient::WindowActive>();
+            cx.ambient_changed::<ambient::WindowHovered>();
+        }
+        if self.hovered != previous.hovered {
+            cx.ambient_changed::<ambient::WindowHovered>();
+        }
+        if self.drag != previous.drag {
+            cx.ambient_changed::<ambient::ActiveDrag>();
+        }
+        if self.keyboard_modality != previous.keyboard_modality
+            || self.touch_modality != previous.touch_modality
+        {
+            cx.ambient_changed::<ambient::InputModality>();
+        }
+    }
 }
 
 /// The pointer and modifier keys before a window handled an input event, to
@@ -315,6 +403,10 @@ impl App {
     /// Stamps a change to the ambient state `T`, as a write to a global.
     pub(crate) fn ambient_changed<T: 'static>(&mut self) {
         self.dependencies.global_changed(TypeId::of::<T>());
+    }
+
+    pub(crate) fn global_generation(&self) -> u64 {
+        self.dependencies.global_generation
     }
 
     pub(crate) fn begin_recording_dependencies(&mut self) -> DependencyRecording {

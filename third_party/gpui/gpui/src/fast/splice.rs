@@ -361,7 +361,6 @@ impl Window {
 
     pub(crate) fn splice_layout(&mut self, id: &GlobalElementId, cx: &mut App) -> Option<Splice> {
         if self.refreshing
-            || cx.has_active_drag()
             || crate::fast::a11y::stale(&self.a11y)
             || self.fonts_stale()
             || self.is_inspector_picking(cx)
@@ -627,7 +626,6 @@ impl Window {
         cx: &mut App,
     ) -> Option<Splice> {
         if self.refreshing
-            || cx.has_active_drag()
             || crate::fast::a11y::stale(&self.a11y)
             || self.fonts_stale()
             || self.is_inspector_picking(cx)
@@ -1084,6 +1082,7 @@ impl Window {
             deps
         };
         dependencies.updates = entity_updates;
+        dependencies.generation = self.retained_state.globals_at_frame_start;
         for gap in &gaps {
             let gap_id = &self.rendered_frame.retained.records[gap.record].id;
             if let Some(&gap_index) = target.by_id.get(gap_id) {
@@ -1347,6 +1346,7 @@ impl Window {
             deps
         };
         dependencies.updates = *entity_updates;
+        dependencies.generation = self.retained_state.globals_at_frame_start;
         for gap in gaps.iter() {
             let gap_id = &self.rendered_frame.retained.records[gap.record].id;
             if let Some(&gap_index) = self.next_frame.retained.by_id.get(gap_id) {

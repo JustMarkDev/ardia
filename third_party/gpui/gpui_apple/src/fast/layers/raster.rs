@@ -55,6 +55,27 @@ pub(crate) fn rasterize_tiles(
     surface_textures: &mut Vec<CFRetained<CVMetalTexture>>,
     owned_textures: &mut SmallVec<[Retained<ProtocolObject<dyn MTLTexture>>; 4]>,
 ) -> Result<()> {
+    renderer.fast_layers.begin_composition();
+    rasterize_scene_tiles(
+        renderer,
+        scene,
+        format,
+        command_buffer,
+        writer,
+        surface_textures,
+        owned_textures,
+    )
+}
+
+fn rasterize_scene_tiles(
+    renderer: &mut MetalRenderer,
+    scene: &Scene,
+    format: MTLPixelFormat,
+    command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
+    writer: &mut InstanceBufferWriter,
+    surface_textures: &mut Vec<CFRetained<CVMetalTexture>>,
+    owned_textures: &mut SmallVec<[Retained<ProtocolObject<dyn MTLTexture>>; 4]>,
+) -> Result<()> {
     if scene.layers.frames.is_empty()
         && renderer.fast_layers.is_empty()
         && !renderer.fast_layers.has_failure()
@@ -63,7 +84,7 @@ pub(crate) fn rasterize_tiles(
     }
     if !scene.polychrome_sprites.is_empty() && !scene.layers.frames.is_empty() {
         for child in crate::fast::rounded_clip::child_scenes(scene) {
-            rasterize_tiles(
+            rasterize_scene_tiles(
                 renderer,
                 child,
                 format,
@@ -159,11 +180,10 @@ mod tests {
         AtlasTile, Bounds, ContentMask, LayerFrame, LayerKey, PolychromeSprite, ScaledPixels,
         TileCoord, layer_tile_id, layer_tile_texture_id, rgba,
     };
-    use objc2_metal::{MTLPurgeableState, MTLResource as _};
     use std::rc::Rc;
 
     #[test]
-    fn a_purged_parked_tile_is_rasterized_before_reuse() -> Result<()> {
+    fn a_parked_renderer_releases_its_tiles_and_rasterizes_them_again() -> Result<()> {
         let mut renderer = MetalRenderer::new_headless(Default::default())?;
         let key = LayerKey(1);
         let tile = TileCoord { x: 0, y: 0 };
@@ -202,13 +222,10 @@ mod tests {
         scene.finish();
         let expected = renderer.render_scene_to_image(&scene, extent)?;
         assert_eq!(expected.get_pixel(8, 8).0, [51, 102, 153, 255]);
+        assert!(renderer.fast_layers.texture(key, tile).is_some());
         renderer.set_drawable_size(size(DevicePixels(1), DevicePixels(1)), false);
-        let texture = renderer.fast_layers.texture(key, tile).unwrap();
-        texture.setPurgeableState(MTLPurgeableState::Empty);
-        assert_eq!(
-            texture.setPurgeableState(MTLPurgeableState::KeepCurrent),
-            MTLPurgeableState::Empty
-        );
+        assert!(renderer.fast_layers.texture(key, tile).is_none());
+        assert!(renderer.fast_layers.is_empty());
         renderer.set_drawable_size(extent, false);
         let restored = renderer.render_scene_to_image(&scene, extent)?;
         assert_eq!(renderer.fast_layers.rasterized, 2);

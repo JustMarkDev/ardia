@@ -334,6 +334,7 @@ pub(crate) struct X11WindowStatePtr {
     pub(crate) xcb: Rc<XCBConnection>,
     pub(crate) x_window: xproto::Window,
     pub(crate) native_views: Rc<super::X11NativeViews>,
+    pub(crate) frame_demand: Rc<super::frame_timer::FrameDemand>,
 }
 
 impl rwh::HasWindowHandle for RawWindow {
@@ -1045,6 +1046,7 @@ impl X11Window {
             xcb: xcb.clone(),
             x_window,
             native_views: super::X11NativeViews::new(xcb.clone(), x_window),
+            frame_demand: Rc::default(),
         };
 
         let state = ptr.state.borrow_mut();
@@ -1617,6 +1619,7 @@ impl X11Window {
             }
 
             inner.force_render_after_recovery = true;
+            self.0.frame_demand.request();
             return false;
         }
 
@@ -1628,6 +1631,7 @@ impl X11Window {
 
         if renderer.needs_redraw() {
             inner.force_render_after_recovery = true;
+            self.0.frame_demand.request();
         }
         drew
     }
@@ -2026,6 +2030,15 @@ impl PlatformWindow for X11Window {
 
     fn on_request_frame(&self, callback: Box<dyn FnMut(RequestFrameOptions)>) {
         self.0.callbacks.borrow_mut().request_frame = Some(callback);
+    }
+
+    fn frame_waker(&self) -> Option<Rc<dyn Fn()>> {
+        let demand = self.0.frame_demand.clone();
+        Some(Rc::new(move || demand.request()))
+    }
+
+    fn schedule_frame(&self) {
+        self.0.frame_demand.request();
     }
 
     fn on_input(&self, callback: Box<dyn FnMut(PlatformInput) -> gpui::DispatchEventResult>) {

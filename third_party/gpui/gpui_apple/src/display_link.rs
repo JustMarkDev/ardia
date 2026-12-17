@@ -146,6 +146,10 @@ impl MetalFrameSource {
         self.link.setPaused(paused);
     }
 
+    pub fn set_frame_latency(&self, latency: f32) {
+        self.link.setPreferredFrameLatency(latency);
+    }
+
     pub fn frame_latency(&self) -> f32 {
         self.link.preferredFrameLatency()
     }

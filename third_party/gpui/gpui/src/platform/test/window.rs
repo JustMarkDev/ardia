@@ -40,6 +40,8 @@ pub(crate) struct TestWindowState {
     hit_test_window_control_callback: Option<Box<dyn FnMut() -> Option<WindowControlArea>>>,
     attached_native_views: Rc<Cell<usize>>,
     focused_native_view: Option<NativeViewId>,
+    revealed_native_views: Vec<NativeViewId>,
+    reveals_native_views: bool,
     woken_native_views: Vec<(NativeViewId, NativeViewId)>,
     refuses_native_view_wakes: bool,
     native_view_placements_shown: Option<bool>,
@@ -179,6 +181,8 @@ impl TestWindow {
             appearance_change_callback: None,
             attached_native_views: Rc::new(Cell::new(0)),
             focused_native_view: None,
+            revealed_native_views: Vec::new(),
+            reveals_native_views: false,
             woken_native_views: Vec::new(),
             refuses_native_view_wakes: false,
             native_view_placements_shown: None,
@@ -409,6 +413,16 @@ impl TestWindow {
     /// The native view the window last gave keyboard input to.
     pub fn focused_native_view(&self) -> Option<NativeViewId> {
         self.0.lock().focused_native_view
+    }
+
+    #[allow(missing_docs)]
+    pub fn revealed_native_views(&self) -> Vec<NativeViewId> {
+        self.0.lock().revealed_native_views.clone()
+    }
+
+    #[allow(missing_docs)]
+    pub fn set_reveals_native_views(&self, reveals: bool) {
+        self.0.lock().reveals_native_views = reveals;
     }
 
     /// Asks the window which native view a mouse event at `position` reaches.
@@ -942,6 +956,12 @@ impl PlatformWindow for TestWindow {
 
     fn set_focused_native_view(&self, id: Option<NativeViewId>) {
         self.0.lock().focused_native_view = id;
+    }
+
+    fn reveal_native_view(&self, id: NativeViewId) -> bool {
+        let mut lock = self.0.lock();
+        lock.revealed_native_views.push(id);
+        lock.reveals_native_views
     }
 
     fn on_key_down_before_native_view(&self, callback: Box<dyn FnMut(KeyDownEvent) -> bool>) {

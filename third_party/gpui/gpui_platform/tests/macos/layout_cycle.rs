@@ -42,6 +42,7 @@ pub(super) fn run() {
     check_host_resize();
     check_deferred_mutations_in_layout_and_constraints();
     check_hosted_chrome_replacement_in_layout();
+    check_cancel_in_layout_outranks_a_later_claim();
     check_setter_order_across_callback_boundary();
     check_layout(window_params(None));
     let host = offscreen_host_window();
@@ -123,8 +124,11 @@ fn check_resize_before_present() {
     ));
     scene.finish();
     let draw = || {
-        assert!(window.draw(&scene));
+        assert!(window.draw(&scene), "{}", window.debug_state());
         gpui_macos::wait_for_last_frame(&*window).unwrap();
+        assert!(run_main_queue_until(|| {
+            window.debug_state()["renderer"]["deferred_presents_pending"] == 0
+        }));
         assert_eq!(
             shown_classes(content)
                 .iter()
@@ -190,6 +194,7 @@ fn check_resize_before_present() {
             );
         }
     }
+    assert!(run_main_queue_until(|| !in_gesture_mode(&*window)));
     draw();
 }
 
@@ -298,6 +303,65 @@ fn check_deferred_mutations_in_layout_and_constraints() {
     }));
     drop(attachment_b);
     let _: () = unsafe { msg_send![&*host, close] };
+}
+
+fn check_cancel_in_layout_outranks_a_later_claim() {
+    let platform = MacPlatform::new_attached();
+    let host = offscreen_host_window();
+    let content: *mut AnyObject = unsafe { msg_send![&*host, contentView] };
+    let bounds: Rect = unsafe { msg_send![content, bounds] };
+    let slot: Retained<AnyObject> =
+        unsafe { msg_send![msg_send![class!(NSView), alloc], initWithFrame: bounds] };
+    let probe = layout_probe();
+    unsafe {
+        let _: () = msg_send![content, addSubview: &*slot];
+        let _: () = msg_send![content, addSubview: &*probe];
+    }
+    let (window, _) = open_hosted(&platform, 97, &host, Some(&slot));
+    let _: () = unsafe { msg_send![&*host, layoutIfNeeded] };
+    let class = AnyClass::get(c"GPUINativeViewContainer").unwrap();
+    let page: Retained<AnyObject> = unsafe { msg_send![class!(NSView), new] };
+    let token: Retained<AnyObject> = unsafe { msg_send![class!(NSObject), new] };
+    let staged: Retained<AnyObject> = unsafe {
+        msg_send![class, gpui_v1_pendingContainerForPage: &*page, host: &*slot, frame: bounds, token: &*token]
+    };
+    assert!(!Retained::as_ptr(&staged).is_null());
+    let during = Rc::new(Cell::new(None));
+    ON_LAYOUT.set(Some(Box::new({
+        let (page, slot, staged, token, during) = (
+            page.clone(),
+            slot.clone(),
+            staged.clone(),
+            token.clone(),
+            during.clone(),
+        );
+        move || unsafe {
+            let cancelled: Bool =
+                msg_send![class, gpui_v1_cancelIfPending: &*staged, token: &*token];
+            let claimed: Bool =
+                msg_send![class, gpui_v1_claim: &*staged, page: &*page, host: &*slot];
+            let parent: *mut AnyObject = msg_send![&*page, superview];
+            during.set(Some((
+                cancelled.as_bool(),
+                claimed.as_bool(),
+                ptr::eq(parent, &*staged),
+            )));
+        }
+    })));
+    unsafe {
+        let _: () = msg_send![&*probe, setNeedsLayout: Bool::YES];
+        let _: () = msg_send![&*host, layoutIfNeeded];
+    }
+    assert_eq!(
+        during.get(),
+        Some((true, false, true)),
+        "a cancel accepted during layout leaves nothing to claim and defers only the teardown"
+    );
+    assert!(run_main_queue_until(|| unsafe {
+        let parent: *mut AnyObject = msg_send![&*page, superview];
+        parent.is_null()
+    }));
+    drop(window);
 }
 
 fn check_hosted_chrome_replacement_in_layout() {

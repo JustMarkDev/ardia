@@ -43,6 +43,10 @@ use std::{
     sync::OnceLock,
 };
 
+mod staging;
+
+pub(super) use staging::{cancel_pending, try_adopt};
+
 type HitTestCallback = Box<dyn FnMut(Point<Pixels>) -> Option<NativeViewId>>;
 type NativeViewInputObserver = fn(Option<&NSView>, &AnyObject);
 type NativeViewHidingObserver = fn(&NSView);
@@ -683,12 +687,29 @@ fn mount_attached_container(
     mount_container(&container, gpui_view, &placeholders, held_elsewhere);
 }
 
+fn new_container() -> Retained<NSView> {
+    let container: Retained<NSView> = unsafe { msg_send![container_class(), new] };
+    unsafe {
+        let _: () = msg_send![&*container, setClipsToBounds: true];
+        let _: () = msg_send![&*container, setAutoresizesSubviews: Bool::NO];
+    }
+    CornerShape::Square.apply(&container);
+    anchor_to_metal(&container, true);
+    container
+}
+
 pub(super) unsafe fn attach(
     window_state: &Rc<Mutex<MacWindowState>>,
     id: NativeViewId,
     view: NonNull<c_void>,
 ) -> Option<Box<dyn Any>> {
     let view = unsafe { Retained::retain(view.as_ptr().cast::<NSView>()) }?;
+    if unsafe { view.superview() }.is_some_and(|parent| ptr::eq(parent.class(), container_class()))
+    {
+        return try_adopt(window_state, id, NonNull::from(&*view).cast())
+            .ok()
+            .flatten();
+    }
     let placeholders = take_held_placeholders(&view);
     let held_elsewhere = !placeholders.is_empty() && unsafe { view.superview() }.is_some();
     let defer_mount = layout_writes::in_layout_or_display_callback();
@@ -699,12 +720,8 @@ pub(super) unsafe fn attach(
         }
         lock.native_view.as_ptr()
     };
-    let container = unsafe {
-        let container: Retained<NSView> = msg_send![container_class(), new];
-        let _: () = msg_send![&*container, setClipsToBounds: true];
-        let _: () = msg_send![&*container, setAutoresizesSubviews: Bool::NO];
-        CornerShape::Square.apply(&container);
-        anchor_to_metal(&container, true);
+    let container = {
+        let container = new_container();
         container.setHidden(true);
         if held_elsewhere {
             for placeholder in &placeholders {
@@ -719,32 +736,46 @@ pub(super) unsafe fn attach(
         }
         container
     };
-    window_state.lock().native_views.views.push(AttachedView {
+    let attachment = register_attachment(window_state, id, view, container, false);
+    if defer_mount {
+        super::after_window_callbacks(window_state, move |state| {
+            mount_attached_container(state, id, placeholders, held_elsewhere);
+        });
+    }
+    Some(attachment)
+}
+
+fn register_attachment(
+    window_state: &Rc<Mutex<MacWindowState>>,
+    id: NativeViewId,
+    view: Retained<NSView>,
+    container: Retained<NSView>,
+    warming: bool,
+) -> Box<dyn Any> {
+    let attached = AttachedView {
         id,
         view,
         container,
         placement: None,
         background: None,
         placed_while_away: false,
-        warming: false,
+        warming,
         corner_radii: [0.; 4],
         corners: CornerShape::Square,
         responder: None,
         _gesture_monitor: GestureMonitor::acquire(),
-    });
-    if defer_mount {
-        super::after_window_callbacks(window_state, move |state| {
-            mount_attached_container(state, id, placeholders, held_elsewhere);
-        });
-    }
-    Some(Box::new(Attachment {
+    };
+    let mut lock = window_state.lock();
+    lock.native_views.stacked.clear();
+    lock.native_views.views.push(attached);
+    Box::new(Attachment {
         window_state: Rc::downgrade(window_state),
         id,
-    }))
+    })
 }
 
 /// The class of the view each native view is put inside.
-fn container_class() -> &'static AnyClass {
+pub(crate) fn container_class() -> &'static AnyClass {
     static CONTAINER_CLASS: OnceLock<&'static AnyClass> = OnceLock::new();
     CONTAINER_CLASS.get_or_init(|| {
         super::ensure_classes();
@@ -764,6 +795,7 @@ fn container_class() -> &'static AnyClass {
                 container_perform_key_equivalent as extern "C" fn(_, Sel, *mut AnyObject) -> Bool,
             );
         }
+        staging::register(&mut decl);
         decl.register()
     })
 }
@@ -900,7 +932,8 @@ pub(super) struct Layout {
     has_groups: bool,
     scale_factor: f64,
     gpui_frame: [f64; 4],
-    pub(super) gesture_started: Option<f64>,
+    pub(super) deferred_gesture: Option<crate::DeferredGesture>,
+    pub(super) deferred_input: Option<crate::DeferredInput>,
     pub(super) traffic_light: Option<TrafficLightRequest>,
     idle: bool,
 }
@@ -1033,7 +1066,7 @@ impl super::deferred_presents::Supersedes for Layout {
         placements.append(&mut self.placements);
         Layout {
             placements,
-            gesture_started: self.gesture_started.or(older.gesture_started),
+            deferred_input: crate::DeferredInput::merge(self.deferred_input, older.deferred_input),
             traffic_light: TrafficLightRequest::newer(self.traffic_light, older.traffic_light),
             idle: self.idle && older.idle,
             ..self
@@ -1239,7 +1272,8 @@ pub(super) fn plan_layout(
         surfaces: ShownSurfaces::default(),
         scale_factor,
         gpui_frame,
-        gesture_started: None,
+        deferred_gesture: None,
+        deferred_input: None,
         traffic_light: None,
         idle: false,
     }
@@ -1663,6 +1697,86 @@ pub(super) fn wake_behind(
         with_disabled_actions(|| corners.apply(&container));
     }
     set_accessibility_hidden(&container, true);
+    container.setHidden(false);
+    true
+}
+
+pub(super) fn reveal(window_state: &Rc<Mutex<MacWindowState>>, id: NativeViewId) -> bool {
+    if layout_writes::in_layout_or_display_callback() {
+        return false;
+    }
+    let prepared = {
+        let mut lock = window_state.lock();
+        if lock.closed.load(std::sync::atomic::Ordering::Acquire)
+            || !lock.deferred_presents.is_empty()
+        {
+            return false;
+        }
+        let siblings: Vec<*const NSView> = lock
+            .native_views
+            .views
+            .iter()
+            .filter(|attached| attached.id != id)
+            .map(|attached| Retained::as_ptr(&attached.container))
+            .collect();
+        let Some(target) = lock
+            .native_views
+            .views
+            .iter_mut()
+            .find(|attached| attached.id == id)
+            .filter(|attached| attached.is_in_container())
+        else {
+            return false;
+        };
+        let Some(mut placement) = target
+            .placement
+            .filter(|placement| placement.layer.is_none())
+        else {
+            return false;
+        };
+        placement.alpha = 1.0;
+        target.placement = Some(placement);
+        target.warming = false;
+        let view = target.view.clone();
+        let container = target.container.clone();
+        let gpui_view = lock.native_view.as_ptr();
+        lock.native_views.stacked.clear();
+        lock.native_views.drew_since_pointer_check = true;
+        (gpui_view, view, container, siblings, placement)
+    };
+    let (gpui_view, view, container, siblings, placement) = prepared;
+    unsafe {
+        let content_view: *mut NSView = msg_send![gpui_view, superview];
+        if let Some(content_view) = content_view.as_ref() {
+            let current: Vec<*const NSView> = content_view
+                .subviews()
+                .iter()
+                .map(|subview| Retained::as_ptr(&subview))
+                .collect();
+            let target_ptr = Retained::as_ptr(&container);
+            let top_sibling = current.iter().rposition(|view| siblings.contains(view));
+            if let (Some(target_pos), Some(top_pos)) = (
+                current.iter().position(|view| *view == target_ptr),
+                top_sibling,
+            ) && target_pos < top_pos
+            {
+                let mut order = PlaceBehind {
+                    target: target_ptr,
+                    behind_pos: top_pos + 1,
+                    current,
+                };
+                content_view.sortSubviewsUsingFunction_context(
+                    compare_place_behind,
+                    (&raw mut order).cast(),
+                );
+            }
+        }
+    }
+    with_disabled_actions(|| {
+        place_view(&view, &container, &placement);
+        container.setAlphaValue(1.0);
+    });
+    set_accessibility_hidden(&container, false);
     container.setHidden(false);
     true
 }
@@ -2300,7 +2414,9 @@ impl AttachedView {
     }
 
     fn needs_placement(&self, placement: Option<Placement>) -> bool {
-        self.placement != placement || (self.placed_while_away && self.is_in_container())
+        self.placement != placement
+            || (self.warming && placement.is_none())
+            || (self.placed_while_away && self.is_in_container())
     }
 
     fn covers(&self, position_in_window: NSPoint) -> bool {

@@ -6072,7 +6072,7 @@ impl Interactivity {
 
         if self.hover_style.is_some()
             || self.base_style.mouse_cursor.is_some()
-            || cx.active_drag.is_some() && !self.drag_over_styles.is_empty()
+            || !self.drag_over_styles.is_empty() && cx.has_active_drag()
         {
             let hitbox = hitbox.clone();
             let hover_state = self.hover_style.as_ref().and_then(|_| {
@@ -6134,7 +6134,7 @@ impl Interactivity {
         if let Some(drag_over_state) = element_state
             .as_ref()
             .and_then(|state| state.drag_over_state.clone())
-            .filter(|_| cx.active_drag.is_some())
+            .filter(|_| cx.has_active_drag())
         {
             let hitbox = hitbox.clone();
             let element_types = self
@@ -6293,7 +6293,8 @@ impl Interactivity {
                                 source_window: Some(window.window_handle().window_id()),
                             });
                             pending_mouse_down.take();
-                            window.refresh();
+                            cx.ambient_changed::<crate::fast::dependencies::ambient::ActiveDrag>();
+                            window.request_redraw();
                             cx.stop_propagation();
                         }
                     }
