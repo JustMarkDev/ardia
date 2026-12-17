@@ -22,6 +22,7 @@ string_enum!(ContainerIndicator { Tint = "tint", Lines = "lines", Glossy = "glos
 string_enum!(NewTabOpens { Page = "page", CommandBar = "commandBar" } default Page);
 string_enum!(AfterClosingTab { PreviouslyActive = "previouslyActive", TabAbove = "tabAbove", TabBelow = "tabBelow" } default PreviouslyActive);
 string_enum!(TabSwitcherOrder { Recent = "recent", InOrder = "inOrder" } default Recent);
+string_enum!(TabSwitcherProfiles { Current = "current", All = "all" } default Current);
 string_enum!(TabSwitcherView { Thumbnails = "thumbnails", CompactList = "compactList", None = "none" } default Thumbnails);
 string_enum!(PeekModifier { Alt = "alt", Shift = "shift", Off = "off" } default Shift);
 string_enum!(NewTabLinksOpenIn { Tab = "tab", Peek = "peek", LittleArdia = "littleArdia" } default Peek);
@@ -395,6 +396,7 @@ settings! {
     warn_before_closing_last_tab: "warnBeforeClosingLastTab" => bool = true, any, true;
     after_closing_tab: "afterClosingTab" => AfterClosingTab = AfterClosingTab::PreviouslyActive, any, true;
     tab_switcher_order: "tabSwitcherOrder" => TabSwitcherOrder = TabSwitcherOrder::Recent, any, true;
+    tab_switcher_profiles: "tabSwitcherProfiles" => TabSwitcherProfiles = TabSwitcherProfiles::Current, any, true;
     tab_switcher_view: "tabSwitcherView" => TabSwitcherView = TabSwitcherView::Thumbnails, any, true;
     pinned_tabs_reopen_at_pinned_url: "pinnedTabsReopenAtPinnedUrl" => bool = true, any, true;
     tab_reorder_haptics: "tabReorderHaptics" => bool = true, any, true;
@@ -882,7 +884,7 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), SETTINGS.len());
         assert_eq!(Settings::from_value(Some(&Value::Object(fields))), defaults);
-        assert_eq!(SETTINGS.len(), 154);
+        assert_eq!(SETTINGS.len(), 155);
         assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 19);
     }
 

@@ -46,6 +46,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
         "must be previouslyActive, tabAbove or tabBelow",
     ),
     ("tabSwitcherOrder", "must be recent or inOrder"),
+    ("tabSwitcherProfiles", "must be current or all"),
     ("tabSwitcherView", "must be thumbnails, compactList or none"),
     ("undoReopensClosedTab", "must be true or false"),
     ("warnBeforeMovingTabsToProfile", "must be true or false"),

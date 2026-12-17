@@ -838,6 +838,7 @@
   "tabLayout": "sidebar",
   "tabReorderHaptics": true,
   "tabSwitcherOrder": "recent",
+  "tabSwitcherProfiles": "current",
   "tabSwitcherView": "thumbnails",
   "tidyTabs": false,
   "topAppFolders": true,

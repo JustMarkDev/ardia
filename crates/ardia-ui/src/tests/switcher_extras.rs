@@ -1236,3 +1236,135 @@ fn a_split_draws_as_one_switcher_entry_showing_every_pane(cx: &mut TestAppContex
         }
     }
 }
+
+struct AcrossProfiles {
+    browser: Browser,
+    home: ardia_state::TabId,
+    earlier: ardia_state::TabId,
+    work: ardia_state::TabId,
+}
+
+fn across_profiles(cx: &mut TestAppContext, view: &str) -> AcrossProfiles {
+    let browser = switching(cx, "recent", view);
+    let clock = Clock::new();
+    let home_profile = browser.profile();
+    let earlier = browser.active();
+    let home = browser.new_tab(cx, "https://home.example/");
+    browser.create_profile(cx, "Work", None);
+    let work_profile = browser
+        .state()
+        .profile_order
+        .last()
+        .cloned()
+        .expect("the new profile");
+    browser.switch_profile(cx, &work_profile);
+    let work = browser.new_tab(cx, "https://work.example/");
+    browser.switch_profile(cx, &home_profile);
+    for tab in [&earlier, &work, &home] {
+        clock.focus(&browser, cx, tab);
+    }
+    AcrossProfiles {
+        browser,
+        home,
+        earlier,
+        work,
+    }
+}
+
+#[gpui::test]
+#[cfg(target_os = "macos")]
+fn deck_names_the_profile_of_each_card_once_tabs_come_from_every_profile(cx: &mut TestAppContext) {
+    let sharing = sharing_on("switcher-across-profiles");
+    let AcrossProfiles {
+        browser,
+        home,
+        earlier,
+        work,
+    } = across_profiles(cx, "thumbnails");
+    show(&browser, cx);
+    for tab in [&home, &earlier] {
+        assert!(drawn(&browser, cx, "switcher-profile-badge", tab).is_none());
+    }
+    assert!(browser.bounds(cx, "switcher-pill-profile").is_none());
+    browser.keys(cx, "escape");
+
+    setting(&browser, cx, "tabSwitcherProfiles", "all");
+    show(&browser, cx);
+    assert_eq!(open_now(&browser).expect("open").chosen(), Some(&work));
+    assert!(
+        drawn(&browser, cx, "switcher-profile-badge", &work).is_none(),
+        "the pill names the picked card's profile"
+    );
+    for tab in [&home, &earlier] {
+        let card = drawn(&browser, cx, "switcher-card", tab).expect("the card");
+        let badge = drawn(&browser, cx, "switcher-profile-badge", tab).expect("the badge");
+        assert!(inside(card, badge));
+        assert!(
+            badge.center().y > card.center().y,
+            "the badge sits in the card's lower half"
+        );
+    }
+    assert!(inside(
+        browser.drawn(cx, "switcher-pill"),
+        browser.drawn(cx, "switcher-pill-profile")
+    ));
+
+    browser.act(
+        cx,
+        ardia_state::Action::CloseTabs {
+            tabs: vec![earlier],
+            last_closes_window: false,
+        },
+    );
+    browser.redraw(cx);
+    assert_eq!(
+        open_now(&browser).expect("still open").ids,
+        [home.clone(), work.clone()],
+        "a change while open keeps the other profile's card"
+    );
+    browser.keys(cx, "escape");
+
+    let _ = sharing.taken();
+    assert_eq!(ctrl_tab_once(&browser, cx), Some(vec![home, work.clone()]));
+    assert_eq!(browser.active(), work);
+    assert_eq!(sharing.take_one("tab_switcher_profile_switches"), 1);
+}
+
+#[gpui::test]
+#[cfg(target_os = "macos")]
+fn compact_list_rows_end_with_their_profile_in_one_lane(cx: &mut TestAppContext) {
+    let AcrossProfiles {
+        browser,
+        home,
+        earlier,
+        work,
+    } = across_profiles(cx, "compactList");
+    setting(&browser, cx, "tabSwitcherProfiles", "all");
+    show(&browser, cx);
+    let lanes: Vec<_> = [&home, &work, &earlier]
+        .into_iter()
+        .map(|tab| {
+            let row = drawn(&browser, cx, "switcher-row", tab).expect("the row");
+            let title = drawn(&browser, cx, "switcher-pane-label", tab).expect("the title");
+            let profile = drawn(&browser, cx, "switcher-row-profile", tab).expect("the profile");
+            assert!(title.right() <= profile.left());
+            assert!(profile.right() <= row.right());
+            profile.right()
+        })
+        .collect();
+    assert!(lanes.windows(2).all(|pair| pair[0] == pair[1]), "{lanes:?}");
+
+    browser.keys(cx, "escape");
+    browser.act(
+        cx,
+        ardia_state::Action::CloseTabs {
+            tabs: vec![work],
+            last_closes_window: false,
+        },
+    );
+    show(&browser, cx);
+    assert!(
+        drawn(&browser, cx, "switcher-row-profile", &earlier).is_none(),
+        "one profile's tabs need no names"
+    );
+}

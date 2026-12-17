@@ -371,6 +371,19 @@
   "synced": true
  },
  {
+  "key": "tabSwitcherProfiles",
+  "schema": {
+   "type": "string",
+   "enum": [
+    "current",
+    "all"
+   ]
+  },
+  "default": "current",
+  "writable": true,
+  "synced": true
+ },
+ {
   "key": "tabSwitcherView",
   "schema": {
    "type": "string",

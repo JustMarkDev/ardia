@@ -101,6 +101,11 @@ pub fn note_settings_picks(patch: &SettingsPatch) {
                 "recent" => "tab_switcher_order_picks_recent",
                 _ => "tab_switcher_order_picks_in_order",
             },
+            "tabSwitcherProfiles" => match text(key)? {
+                "current" => "tab_switcher_profiles_picks_current",
+                "all" => "tab_switcher_profiles_picks_all",
+                _ => return None,
+            },
             "tabSwitcherView" => match text(key)? {
                 "thumbnails" => "tab_switcher_view_picks_thumbnails",
                 "compactList" => "tab_switcher_view_picks_compact_list",
