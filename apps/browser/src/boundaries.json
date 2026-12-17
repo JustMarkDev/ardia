@@ -3210,7 +3210,8 @@
       "checks": [
         "crates/ardia-shell/src/loader.rs#pub fn normalize",
         "crates/ardia-shell/src/loader.rs#fn open_contained",
-        "crates/ardia-shell/src/loader.rs#fn open_beneath",
+        "crates/ardia-shell/src/loader/unix.rs#fn open_beneath",
+        "crates/ardia-shell/src/loader/windows.rs#fn open_beneath",
         "crates/ardia-shell/src/loader.rs#directory_source_refuses_escapes",
         "crates/ardia-shell/src/loader.rs#directory_source_refuses_every_symlink_and_special_file_under_the_root",
         "crates/ardia-shell/src/quickjs.rs#fn resolve_module",

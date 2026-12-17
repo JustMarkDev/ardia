@@ -107,7 +107,6 @@
     "crates/ardia-omnibox/src/site_search.rs": 706,
     "crates/ardia-omnibox/src/suggest.rs": 1574,
     "crates/ardia-omnibox/src/url.rs": 964,
-    "crates/ardia-profile/src/record.rs": 1323,
     "crates/ardia-shell/src/quickjs.rs": 717,
     "crates/ardia-shell/src/runtime.rs": 1440,
     "crates/ardia-shell/src/style.rs": 1221,
