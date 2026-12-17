@@ -545,9 +545,13 @@ pub(crate) fn button_rect_in(
             size,
         ));
     }
-    let centre = ardia_theme::layout::lights::center(layout.frame.inset, compact)[1];
+    let [corner_room, centre] = crate::sidebar::header_room::corner_over_peek(layout)
+        .unwrap_or_else(|| {
+            let [_, y] = ardia_theme::layout::lights::center(layout.frame.inset, compact);
+            [0.0, y]
+        });
     Some(Rect::new(
-        sidebar.x + sidebar.w - HEADER_RIGHT - size,
+        sidebar.x + sidebar.w - HEADER_RIGHT - corner_room - size,
         sidebar.y + centre - size / 2.0,
         size,
         size,

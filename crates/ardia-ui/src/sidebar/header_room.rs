@@ -2,7 +2,13 @@ use super::{
     FIELD_BORDER, FIELD_CONTROL_BOX, FIELD_CONTROL_INSET, FIELD_EMPTY_LEFT, FIELD_INCOGNITO_ICON,
     FIELD_INCOGNITO_MARGIN, FIELD_TEXT_ALONE, FIELD_TEXT_GAP, FieldButtons, field_load_width,
 };
-use crate::sidebar::header::{DOWNLOADS_GAP, DOWNLOADS_SIZE, HEADER_RIGHT, INDICATOR_X};
+use crate::sidebar::header::{
+    DOWNLOADS_GAP, DOWNLOADS_SIZE, HEADER_RIGHT, INDICATOR_ICON_WIDTH, INDICATOR_X,
+    indicator_wanted,
+};
+use crate::window::caption_buttons::{CORNER_INSET, Spot, corner_room, placement, platform};
+use crate::window::chrome::Chrome;
+use crate::window::layout::ChromeLayout;
 
 fn downloads_room(downloads_in_header: bool) -> f32 {
     if downloads_in_header {
@@ -31,6 +37,27 @@ pub fn trailing_width(update_width: f32, downloads_in_header: bool) -> f32 {
 
 pub fn centred_leading(update_width: f32, downloads_in_header: bool) -> f32 {
     HEADER_RIGHT + trailing_width(update_width, downloads_in_header)
+}
+
+pub fn corner_over_peek(layout: &ChromeLayout) -> Option<[f32; 2]> {
+    if !layout.trailing || layout.sidebar.is_some() || layout.peek.is_none() {
+        return None;
+    }
+    let settled = placement(platform(), Spot::DiaSidebar, false, layout.window_frame).corner;
+    let [right, y] = layout.caption_corner?;
+    let peek = layout.resting_peek();
+    let covers_name = right - CORNER_INSET > peek.x + INDICATOR_X;
+    let room = peek.right() - right + corner_room(settled.len());
+    (covers_name && !settled.is_empty()).then_some([room, y - peek.y])
+}
+
+pub fn corner_claim(c: &Chrome) -> f32 {
+    let icon = if indicator_wanted(c) {
+        INDICATOR_ICON_WIDTH + DOWNLOADS_GAP
+    } else {
+        0.0
+    };
+    corner_over_peek(c.layout).map_or(0.0, |[room, _]| room + icon)
 }
 
 const FIELD_ADDRESS_MIN: f32 = 26.0;

@@ -993,6 +993,76 @@ fn linux_profile_name_keeps_its_place_after_the_left_buttons_while_the_sidebar_s
 }
 
 #[gpui::test]
+fn linux_profile_name_clears_the_window_buttons_over_a_peeking_right_sidebar(
+    cx: &mut TestAppContext,
+) {
+    use gpui::WindowButton as B;
+    let _linux = DrawnAsLinux::on();
+    let browser = two_profiles(cx, "Personal");
+    browser.new_tab(cx, "https://example.com/");
+    for (key, value) in [
+        ("addressBar", "toolbar"),
+        ("windowButtons", "native"),
+        ("sidebarSide", "right"),
+    ] {
+        set(&browser, cx, key, value);
+    }
+    super::support::float_the_sidebar(&browser, cx);
+    for downloads in [false, true] {
+        if downloads {
+            add_download(&browser, cx);
+        }
+        for (left, right) in [
+            (&[][..], &[B::Minimize, B::Maximize, B::Close][..]),
+            (&[B::Close][..], &[B::Minimize, B::Maximize][..]),
+        ] {
+            let _desktop = DesktopLayout::of(left, right);
+            for width in [160.0, 190.0, 240.0, 400.0] {
+                browser.patch(cx, SettingsPatch::new().set("sidebarWidth", width));
+                browser.redraw(cx);
+                let row = Row {
+                    browser: &browser,
+                    case: format!("{left:?}:{right:?}, {width} pt, downloads {downloads}"),
+                };
+                let sidebar = row.at(cx, "peek-sidebar");
+                assert_eq!(sidebar.size.width, crate::scale::px(width), "{}", row.case);
+                let corner = row.at(cx, "caption-corner");
+                for selector in [
+                    "profile-indicator",
+                    "profile-indicator-icon",
+                    "downloads-button",
+                ] {
+                    let Some(drawn) = browser.bounds(cx, selector) else {
+                        continue;
+                    };
+                    if drawn.center().y > sidebar.center().y {
+                        continue;
+                    }
+                    assert!(
+                        drawn.left() >= sidebar.left() && drawn.right() <= corner.left(),
+                        "{}: {selector} {drawn:?} between {sidebar:?} and {corner:?}",
+                        row.case
+                    );
+                    assert!(
+                        f32::from(drawn.center().y - corner.center().y).abs() < 0.5,
+                        "{}: {selector} {drawn:?} level with {corner:?}",
+                        row.case
+                    );
+                }
+                if downloads {
+                    row.at(cx, "downloads-button");
+                }
+                if width >= 400.0 || (width >= 240.0 && left.is_empty() && !downloads) {
+                    row.at(cx, "profile-indicator");
+                } else if width >= 240.0 || (width >= 190.0 && left.is_empty()) {
+                    row.at(cx, "profile-indicator-icon");
+                }
+            }
+        }
+    }
+}
+
+#[gpui::test]
 fn linux_narrow_sidebar_keeps_update_and_downloads_inside_beside_three_left_buttons(
     cx: &mut TestAppContext,
 ) {
