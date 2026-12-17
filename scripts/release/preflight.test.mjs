@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -311,7 +311,7 @@ function preflightStep() {
   return body.split("\n").map((line) => line.slice(10)).join("\n");
 }
 
-function runPreflightStep({ dryRun, published, alreadyReleased, version = "1.2.3-nightly.2", latest = "v1.2.2", outage = "", fullGpui = true, releaseRuns = "", scheduledRuns = "", shepherdRuns = "", runId = "", checkRuns = "1\tcompleted\tsuccess\tGPUI crates", history = () => ({ head: "0".repeat(40), tested: "" }), mainPages = (tested) => [tested] }) {
+function runPreflightStep({ ghStub, dryRun, published, alreadyReleased, version = "1.2.3-nightly.2", latest = "v1.2.2", outage = "", fullGpui = true, releaseRuns = "", scheduledRuns = "", shepherdRuns = "", runId = "", checkRuns = "1\tcompleted\tsuccess\tGPUI crates", history = () => ({ head: "0".repeat(40), tested: "" }), mainPages = (tested) => [tested] }) {
   const dir = mkdtempSync(join(tmpdir(), "ac-preflight-step-"));
   const { head: sha, tested: testedMain } = history(dir);
   const bin = join(dir, "bin");
@@ -323,15 +323,31 @@ function runPreflightStep({ dryRun, published, alreadyReleased, version = "1.2.3
   stub(join(dir, "engine/engine-key.sh"), "echo 0123456789abcdef0123");
   const checkRunsFile = join(dir, "check-runs.tsv");
   writeFileSync(checkRunsFile, `${checkRuns}\n`);
-  stub(join(bin, "gh"), `case "$*" in ${mainPages(testedMain).map((page, index) => `*workflows/gpui.yml/runs?branch=main*page=${index + 1}" "*) echo "${page}"; exit 0 ;; `).join("")}*workflows/gpui.yml/runs?branch=main*) exit 0 ;; *workflows/gpui.yml/runs*event=push*) echo ${fullGpui ? 1 : 0}; exit 0 ;; *workflows/gpui.yml/runs*) echo 1; exit 0 ;; *workflows/release.yml/runs*) echo "${releaseRuns}"; exit 0 ;; *workflows/pr-shepherd.yml/runs*) printf '%s\\n' ${shepherdRuns}; exit 0 ;; *actions/runs?head_sha=*event=schedule*) printf '%s\\n' ${scheduledRuns}; exit 0 ;; *check-runs*) cat "${checkRunsFile}"; exit 0 ;; esac\ncase "$*" in ${outage || "never-matches"}) echo "HTTP 503: Service Unavailable (https://api.github.com/repos/ardia-browser/ardia/releases)" >&2; exit 1 ;; esac\ncase "$*" in *--json*) echo "${latest}"; exit 0 ;; esac\n${published ? "exit 0" : 'echo "release not found" >&2; exit 1'}`);
+  stub(join(bin, "gh"), ghStub ?? `case "$*" in ${mainPages(testedMain).map((page, index) => `*workflows/gpui.yml/runs?branch=main*page=${index + 1}" "*) echo "${page}"; exit 0 ;; `).join("")}*workflows/gpui.yml/runs?branch=main*) exit 0 ;; *workflows/gpui.yml/runs*event=push*) echo ${fullGpui ? 1 : 0}; exit 0 ;; *workflows/gpui.yml/runs*) echo 1; exit 0 ;; *workflows/release.yml/runs*) echo "${releaseRuns}"; exit 0 ;; *workflows/pr-shepherd.yml/runs*) printf '%s\\n' ${shepherdRuns}; exit 0 ;; *actions/runs?head_sha=*event=schedule*) printf '%s\\n' ${scheduledRuns}; exit 0 ;; *check-runs*) cat "${checkRunsFile}"; exit 0 ;; esac\ncase "$*" in ${outage || "never-matches"}) echo "HTTP 503: Service Unavailable (https://api.github.com/repos/ardia-browser/ardia/releases)" >&2; exit 1 ;; esac\ncase "$*" in *--json*) echo "${latest}"; exit 0 ;; esac\n${published ? "exit 0" : 'echo "release not found" >&2; exit 1'}`);
   stub(join(bin, "node"), `out=""; while [ $# -gt 0 ]; do [ "$1" = --values-out ] && out="$2"; shift; done; printf 'release_build=41\\nalready_released=${alreadyReleased}\\n' > "$out"`);
   const result = spawnSync("bash", ["-c", preflightStep()], {
     cwd: dir,
+    timeout: 15_000,
     encoding: "utf8",
     env: { ...withoutReleaseInputs(process.env), PATH: `${bin}:${process.env.PATH}`, VERSION: version, DRY_RUN: String(dryRun), IPHONE: "false", RUNNER_TEMP: dir, GITHUB_OUTPUT: join(dir, "out"), GITHUB_STEP_SUMMARY: join(dir, "summary"), GITHUB_REPOSITORY: "ardia-browser/ardia", GITHUB_SHA: sha, ...(runId ? { GITHUB_RUN_ID: runId } : {}) },
   });
-  return { status: result.status, output: result.stdout + result.stderr };
+  if (result.error) throw result.error;
+  return { status: result.status, output: result.stdout + result.stderr, stderr: result.stderr, dir };
 }
+
+test("release preflight waits for pending API calls before cleanup when the GPUI lookup fails", () => {
+  const result = runPreflightStep({
+    dryRun: true,
+    ghStub: `case "$*" in
+  *workflows/gpui.yml/runs*) echo "API rate limit exceeded for installation." >&2; exit 1 ;;
+  api*) sleep 0.2 ;;
+esac`,
+  });
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /::error::couldn't read the gpui\.yml runs of the port commit [a-f0-9]{40}: API rate limit exceeded for installation\./);
+  assert.equal(result.stderr, "");
+  assert.deepEqual(readdirSync(result.dir).filter((name) => name.startsWith("preflight-api.")), []);
+});
 
 test("release preflight requires a successful full GPUI run even if scoped PR checks passed", () => {
   const onlyPr = runPreflightStep({ dryRun: true, published: false, alreadyReleased: "none", fullGpui: false });

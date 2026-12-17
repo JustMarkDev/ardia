@@ -171,7 +171,7 @@ jobs:
           GPUI_REF="${GPUI_REF:-$tag_sha}"
           [[ "$GPUI_REF" =~ ^[0-9a-f]{40}$ ]] || fail "gpui_ref is '$GPUI_REF': give the port's full 40-character commit SHA, so the dry run and the release build the same code"
           pf=$(mktemp -d "$RUNNER_TEMP/preflight-api.XXXXXX")
-          trap 'rm -rf "$pf"' EXIT
+          trap 'wait || true; rm -rf "$pf"' EXIT
           if [ "$DRY_RUN" = true ]; then mode=dry-run; else mode=release; fi
           values="$RUNNER_TEMP/preflight-values"
           (rc=0; gh api "repos/$GITHUB_REPOSITORY/actions/workflows/gpui.yml/runs?head_sha=$GPUI_REF&event=push&status=success&per_page=50" \

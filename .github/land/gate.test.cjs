@@ -246,9 +246,9 @@ test("the Land workflow never checks out or runs pull request code", () => {
   assert.equal(workflowName(land), gate.GATE_WORKFLOW);
 });
 
-test("the gate re-runs when a check starts or restarts, not only when it finishes", () => {
+test("the gate runs on workflow requests, external check starts and restarts, and completions", () => {
   const land = fs.readFileSync(path.join(WORKFLOWS, "land.yml"), "utf8");
-  assert.match(land, /workflow_run:\n {4}types: \[requested, in_progress, completed\]/);
+  assert.match(land, /workflow_run:\n {4}types: \[in_progress, completed\]/);
   assert.match(land, /check_run:\n {4}types: \[created, rerequested, completed\]/);
 });
 

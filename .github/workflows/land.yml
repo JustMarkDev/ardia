@@ -4,7 +4,7 @@ on:
   pull_request_target:
     types: [opened, edited, reopened, synchronize, ready_for_review, converted_to_draft, labeled, unlabeled]
   workflow_run:
-    types: [requested, in_progress, completed]
+    types: [in_progress, completed]
     workflows:
       - Android
       - Arch repository
