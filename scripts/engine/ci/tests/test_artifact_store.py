@@ -26,11 +26,11 @@ import artifact_store  # noqa: E402
 import snapshot_index  # noqa: E402
 
 
-def http_error(code, headers=None, url="https://blob.example/part.zip"):
+def http_error(code, headers=None, url="https://blob.example/part.zip", body=b""):
     message = email.message.Message()
     for key, value in (headers or {}).items():
         message[key] = value
-    return urllib.error.HTTPError(url, code, f"HTTP {code}", message, io.BytesIO(b""))
+    return urllib.error.HTTPError(url, code, f"HTTP {code}", message, io.BytesIO(body))
 
 
 class FakeResponse:
@@ -412,6 +412,7 @@ class SiblingHelpersRetryTest(ArtifactStoreTestBase):
             ConnectionResetError(errno.ECONNRESET, "reset"),
             http.client.RemoteDisconnected("closed"),
             http_error(502),
+            http_error(403, headers={"Retry-After": "6"}),
             http_error(302, headers={"Location": "https://blob.example/signed"}),
         ]
 
@@ -426,7 +427,7 @@ class SiblingHelpersRetryTest(ArtifactStoreTestBase):
                                                             sleep=self.sleeps.append, uniform=self.uniform)
 
         self.assertEqual(location, "https://blob.example/signed")
-        self.assertEqual(self.sleeps, [0.5, 1.0, 2.0])
+        self.assertEqual(self.sleeps, [0.5, 1.0, 2.0, 6.0])
 
         self.sleeps.clear()
 
@@ -475,6 +476,82 @@ class SiblingHelpersRetryTest(ArtifactStoreTestBase):
 
         self.assertEqual(ctx.exception.code, 404)
         self.assertEqual(self.sleeps, [])
+
+
+class GitHubApiTest(ArtifactStoreTestBase):
+    PATH = "/repos/o/r/actions/runs/1"
+
+    def request(self, *outcomes):
+        with mock.patch.dict(os.environ, {"GH_TOKEN": "test-token"}), \
+                mock.patch.object(artifact_store.urllib.request, "urlopen", side_effect=outcomes) as urlopen:
+            self.urlopen = urlopen
+            return artifact_store.api(self.PATH, sleep=self.sleeps.append, uniform=self.uniform)
+
+    def test_api_identifies_engine_ci(self):
+        self.request(io.BytesIO(b"{}"))
+        request = self.urlopen.call_args.args[0]
+        self.assertEqual(request.get_header("User-agent"), f"ardia-engine-ci ({artifact_store.REPO})")
+
+    def test_api_waits_for_primary_limit_reset_with_a_cap(self):
+        for reset, delay in (("1012", 12), ("9000", artifact_store.BACKOFF_CAP), ("invalid", 0.5)):
+            with self.subTest(reset=reset), mock.patch.object(artifact_store, "NOW", return_value=1000, create=True):
+                self.sleeps.clear()
+                error = http_error(403, {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": reset})
+                self.assertEqual(self.request(error, io.BytesIO(b'{"id":1}')), {"id": 1})
+                self.assertEqual(self.sleeps, [delay])
+                self.assertTrue(error.closed)
+
+    def test_api_retries_secondary_limits_by_header_or_body(self):
+        for headers, body, delay in (({"Retry-After": "4"}, b"", 4),
+                                     ({}, b'{"message":"Secondary RATE LIMIT"}', 0.5)):
+            with self.subTest(headers=headers):
+                self.sleeps.clear()
+                self.assertEqual(self.request(http_error(403, headers, body=body), io.BytesIO(b"{}")), {})
+                self.assertEqual(self.sleeps, [delay])
+
+    def test_exhausted_body_only_limit_is_recoverable_after_close(self):
+        errors = [http_error(403, url=artifact_store.API + self.PATH, body=b"API rate limit exceeded")
+                  for _ in range(artifact_store.API_ATTEMPTS)]
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self.request(*errors)
+        self.assertIs(ctx.exception, errors[-1])
+        self.assertTrue(ctx.exception.closed)
+        self.assertTrue(artifact_store.is_recoverable_artifact_error(ctx.exception))
+        self.assertIn("API rate limit exceeded", sys.stderr.getvalue())
+
+    def test_api_logs_permission_errors_without_retrying(self):
+        for code in (401, 403):
+            with self.subTest(code=code), mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
+                headers = {"X-RateLimit-Remaining": "10", "X-RateLimit-Reset": "1234"}
+                body = b'{"message":"Resource not accessible by integration\\ntest-token","other":"ignored"}'
+                error = http_error(code, headers, artifact_store.API + self.PATH, body)
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    self.request(error)
+                self.assertIs(ctx.exception, error)
+                self.assertFalse(artifact_store.is_recoverable_artifact_error(error))
+                self.assertEqual(self.sleeps, [])
+                log = stderr.getvalue()
+                self.assertEqual(len(log.splitlines()), 1)
+                for detail in (f"HTTP {code}", self.PATH, "Resource not accessible by integration [redacted]",
+                               "X-RateLimit-Remaining=10", "X-RateLimit-Reset=1234", "Retry-After="):
+                    self.assertIn(detail, log)
+                self.assertNotIn("ignored", log)
+                self.assertNotIn("test-token", log)
+
+    def test_usable_skips_run_lookup_for_wrong_branch_or_fork(self):
+        for metadata in ({"head_branch": "feature"}, {"repository_id": 1, "head_repository_id": 2}):
+            with self.subTest(metadata=metadata), mock.patch.object(artifact_store, "trusted_run") as check:
+                artifact = {"workflow_run": {"id": 42, **metadata}}
+                self.assertFalse(artifact_store.usable(artifact, "main"))
+                check.assert_not_called()
+
+    def test_usable_still_requires_trusted_run_for_matching_or_partial_metadata(self):
+        for metadata in ({}, {"repository_id": 1}, {"head_repository_id": 1},
+                         {"head_branch": "main", "repository_id": 1, "head_repository_id": 1}):
+            with self.subTest(metadata=metadata), mock.patch.object(artifact_store, "trusted_run") as check:
+                check.return_value = False
+                self.assertFalse(artifact_store.usable({"workflow_run": {"id": 42, **metadata}}, "main"))
+                check.assert_called_once_with(42, "main")
 
 
 class ParallelSocketResetTest(ArtifactStoreTestBase):

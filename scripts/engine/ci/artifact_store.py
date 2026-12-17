@@ -65,6 +65,7 @@ RETRYABLE_HTTP_CODES = {408, 429}
 LOCAL_FS_ERRNOS = {errno.ENOSPC, errno.EBADF, errno.EROFS, errno.EACCES, errno.EPERM, errno.EFBIG}
 TRANSIENT_ERRORS = (urllib.error.URLError, http.client.HTTPException, OSError, TimeoutError)
 SLEEP = time.sleep
+NOW = time.time
 UNIFORM = random.uniform
 _runs = {}
 PART_DIRS = {"overlay": "overlay", "out": "out", "listing": "listing"}
@@ -103,11 +104,28 @@ class SnapshotFetchError(RuntimeError):
         super().__init__(summary)
 
 
+def api_error_body(error):
+    if not hasattr(error, "github_body"):
+        try:
+            error.github_body = error.read(4096).decode("utf-8", errors="replace")
+        except (OSError, http.client.HTTPException, ValueError):
+            error.github_body = ""
+    return error.github_body
+
+
+def is_github_rate_limit(error):
+    headers = error.headers or {}
+    return error.code == 403 and (
+        headers.get("X-RateLimit-Remaining") == "0" or headers.get("Retry-After") is not None
+        or "rate limit" in api_error_body(error).lower()
+    )
+
+
 def is_github_api_auth_error(error):
     if not isinstance(error, urllib.error.HTTPError) or error.code not in (401, 403):
         return False
     url = getattr(error, "url", None) or (error.geturl() if hasattr(error, "geturl") else "")
-    return bool(url) and url.startswith(f"{API}/")
+    return bool(url) and url.startswith(f"{API}/") and not is_github_rate_limit(error)
 
 
 def is_recoverable_artifact_error(error):
@@ -156,14 +174,45 @@ def log_retry(label, attempt, max_attempts, reason, delay):
           file=sys.stderr)
 
 
-def classify_api_error(error, attempt, max_attempts):
+def log_api_failure(path, error):
+    headers = error.headers or {}
+    body = api_error_body(error)
+    try:
+        payload = json.loads(body)
+    except (ValueError, RecursionError):
+        payload = None
+    message = payload.get("message") if isinstance(payload, dict) else None
+    snippet = " ".join((message if isinstance(message, str) else body).split())
+    secret = os.environ.get("GH_TOKEN")
+    if secret:
+        snippet = snippet.replace(secret, "[redacted]")
+    fields = ("X-RateLimit-Remaining", "X-RateLimit-Reset", "Retry-After")
+    limits = " ".join(f"{key}={headers.get(key, '-')}" for key in fields)
+    print(f"artifact_store: HTTP {error.code} for {path} {limits} message={json.dumps(snippet[:240])}",
+          file=sys.stderr)
+
+
+def api_retry_delay(error):
+    headers = error.headers or {}
+    delay = retry_after_seconds(headers)
+    if delay is not None or error.code != 403 or headers.get("X-RateLimit-Remaining") != "0":
+        return delay
+    try:
+        reset = float(headers.get("X-RateLimit-Reset"))
+    except (TypeError, ValueError):
+        return None
+    return min(BACKOFF_CAP, max(0, reset - NOW()))
+
+
+def classify_api_error(error, attempt, max_attempts, path):
     if isinstance(error, urllib.error.HTTPError):
-        headers = error.headers
-        code = error.code
-        close_quietly(error)
-        if not is_retryable_http(code) or attempt == max_attempts - 1:
-            return None
-        return f"HTTP {code}", retry_after_seconds(headers)
+        try:
+            if attempt == max_attempts - 1 or not (is_retryable_http(error.code) or is_github_rate_limit(error)):
+                log_api_failure(path, error)
+                return None
+            return f"HTTP {error.code}", api_retry_delay(error)
+        finally:
+            close_quietly(error)
     if is_local_fs_error(error) or attempt == max_attempts - 1:
         return None
     return type(error).__name__, None
@@ -201,17 +250,21 @@ def token():
     return value
 
 
+def api_request(path):
+    return urllib.request.Request(f"{API}{path}", headers={
+        "Authorization": f"Bearer {token()}", "Accept": "application/vnd.github+json",
+        "User-Agent": f"ardia-engine-ci ({REPO})", "X-GitHub-Api-Version": "2022-11-28"})
+
+
 def api(path, sleep=None, uniform=None):
     wait = SLEEP if sleep is None else sleep
-    request = urllib.request.Request(f"{API}{path}", headers={
-        "Authorization": f"Bearer {token()}", "Accept": "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28"})
+    request = api_request(path)
     for attempt in range(API_ATTEMPTS):
         try:
             with urllib.request.urlopen(request, timeout=60) as response:
                 return json.load(response)
         except TRANSIENT_ERRORS as error:
-            outcome = classify_api_error(error, attempt, API_ATTEMPTS)
+            outcome = classify_api_error(error, attempt, API_ATTEMPTS, path)
             if outcome is None:
                 raise
             reason, retry_after = outcome
@@ -234,7 +287,14 @@ def trusted_run(run_id, branch):
 
 def usable(artifact, branch):
     run = artifact.get("workflow_run") or {}
-    return not artifact.get("expired") and run.get("id") is not None and trusted_run(run["id"], branch)
+    if artifact.get("expired") or run.get("id") is None:
+        return False
+    if run.get("head_branch") is not None and run["head_branch"] != branch:
+        return False
+    if run.get("repository_id") is not None and run.get("head_repository_id") is not None:
+        if run["repository_id"] != run["head_repository_id"]:
+            return False
+    return trusted_run(run["id"], branch)
 
 
 def iter_named_candidates(name, branch, limit=MAX_CANDIDATES):
@@ -290,8 +350,8 @@ class SignedUrl:
 def redirect_location(artifact, sleep=None, uniform=None):
     wait = SLEEP if sleep is None else sleep
     opener = urllib.request.build_opener(NoRedirect)
-    request = urllib.request.Request(f"{API}/repos/{REPO}/actions/artifacts/{artifact['id']}/zip", headers={
-        "Authorization": f"Bearer {token()}", "Accept": "application/vnd.github+json"})
+    path = f"/repos/{REPO}/actions/artifacts/{artifact['id']}/zip"
+    request = api_request(path)
     for attempt in range(API_ATTEMPTS):
         try:
             response = opener.open(request, timeout=60)
@@ -304,7 +364,7 @@ def redirect_location(artifact, sleep=None, uniform=None):
                 if not location:
                     sys.exit(f"artifact_store: {artifact['name']} redirected without a Location header")
                 return location
-            outcome = classify_api_error(error, attempt, API_ATTEMPTS)
+            outcome = classify_api_error(error, attempt, API_ATTEMPTS, path)
             if outcome is None:
                 raise
             reason, retry_after = outcome
