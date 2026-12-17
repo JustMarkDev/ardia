@@ -676,6 +676,7 @@ fn closing_a_shared_folder_tab_or_group_from_the_ardia_command_is_refused() {
     assert!(state.groups.contains_key(&group));
 }
 
+mod app_link_openings;
 mod home_openings;
 
 #[test]

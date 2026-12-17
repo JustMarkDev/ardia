@@ -151,6 +151,7 @@ pub(crate) struct PendingLink {
     pub(crate) profile: Option<ProfileId>,
     pub(crate) container: Option<ardia_state::ContainerId>,
     pub(crate) disposition: String,
+    pub(crate) app_link: bool,
 }
 
 impl PendingLink {
@@ -2160,6 +2161,7 @@ impl AppCoordinator {
                     _ => None,
                 };
                 if let Some(opener) = opener.clone().filter(|_| link_opening_gated(disposition)) {
+                    let app_link = crate::app_link_tabs::opens_in_another_app(&info.url);
                     let pending = PendingLink {
                         window: state_window.clone(),
                         opener,
@@ -2167,11 +2169,12 @@ impl AppCoordinator {
                         profile: profile.clone(),
                         container: container.clone(),
                         disposition: disposition.to_owned(),
+                        app_link,
                     };
                     if crate::control_decide::is_gated_url(&info.url) {
                         return self.gate_link_tab_after_click(tab, pending, info, false);
                     }
-                    if is_blank_link(&info.url) {
+                    if is_blank_link(&info.url) || app_link {
                         if let Some(engine) = opener_engine
                             .filter(|_| crate::link_clicks::waits_for_click(disposition))
                         {
@@ -2350,6 +2353,10 @@ impl AppCoordinator {
                 self.forget_unbound_commits(*tab);
                 return;
             }
+            EngineEvent::ExternalAppRequest { tab, .. } => {
+                self.list_pending_link(*tab, "link_tabs_listed_for_app_asks");
+                return;
+            }
             _ => return,
         };
         if !self.bridge.lock().pending_links.contains_key(&tab) {
@@ -2364,6 +2371,9 @@ impl AppCoordinator {
         }
         if is_blank_link(&info.url) {
             ardia_telemetry::counts::count("link_tabs_blank_commits_waited");
+            return;
+        }
+        if self.hold_app_link_tab(tab, &info.url) {
             return;
         }
         let Some(pending) = self.bridge.lock().pending_links.remove(&tab) else {
@@ -2480,6 +2490,12 @@ impl AppCoordinator {
     }
 
     fn settle_late_link(&self, tab: EngineTabId) {
+        if !self.waits_on_app_link(tab) {
+            self.list_pending_link(tab, "link_tabs_listed_blank");
+        }
+    }
+
+    pub(crate) fn list_pending_link(&self, tab: EngineTabId, counter: &'static str) {
         let Some(pending) = self.bridge.lock().pending_links.remove(&tab) else {
             return;
         };
@@ -2487,7 +2503,7 @@ impl AppCoordinator {
             return;
         };
         pending.run(|pending| {
-            ardia_telemetry::counts::count("link_tabs_listed_blank");
+            ardia_telemetry::counts::count(counter);
             self.gate_link_tab_after_click(tab, pending, info, true);
         });
     }

@@ -1050,6 +1050,7 @@ mod tests {
             profile: profile.map(ardia_state::ProfileId::new),
             container: None,
             disposition: "foreground_tab".into(),
+            app_link: false,
         }
     }
 

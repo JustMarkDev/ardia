@@ -10,6 +10,7 @@ use serde_json::Value;
 use crate::coordinator::AppCoordinator;
 
 const PAIR_WITHIN: Duration = Duration::from_millis(500);
+const APP_LINK_WAIT: Duration = Duration::from_secs(10);
 const KEPT_FOR: Duration = Duration::from_secs(2);
 const MAX_URL: usize = 8192;
 const MARKS_KEPT: usize = 256;
@@ -23,6 +24,24 @@ const PAGE_SCHEMES: [&str; 8] = [
     "file",
     "filesystem",
 ];
+
+const BROWSER_SCHEMES: [&str; 10] = [
+    "chrome",
+    "chrome-extension",
+    "chrome-untrusted",
+    "chrome-search",
+    "devtools",
+    "view-source",
+    "isolated-app",
+    "ardia",
+    "ws",
+    "wss",
+];
+
+pub fn opens_in_another_app(url: &str) -> bool {
+    is_app_address(url)
+        && url::Url::parse(url).is_ok_and(|parsed| !BROWSER_SCHEMES.contains(&parsed.scheme()))
+}
 
 pub fn is_app_address(url: &str) -> bool {
     if url.is_empty() || url.len() > MAX_URL || !url.bytes().all(|b| b.is_ascii_graphic()) {
@@ -197,6 +216,40 @@ impl AppCoordinator {
             .opened(tab, opener, Instant::now());
     }
 
+    pub(crate) fn hold_app_link_tab(&self, tab: EngineTabId, url: &str) -> bool {
+        if !opens_in_another_app(url) {
+            return false;
+        }
+        let mut bridge = self.bridge.lock();
+        let Some(pending) = bridge.pending_links.get_mut(&tab) else {
+            return false;
+        };
+        pending.get_mut().app_link = true;
+        true
+    }
+
+    pub(crate) fn waits_on_app_link(&self, tab: EngineTabId) -> bool {
+        let waits = {
+            let bridge = self.bridge.lock();
+            bridge.pending_links.get(&tab).is_some_and(|pending| {
+                pending.get().app_link || bridge.app_link_tabs.marked_url(tab).is_some()
+            })
+        };
+        if !waits {
+            return false;
+        }
+        let started = self.later_under(
+            "ardia-app-link-wait",
+            crate::counted::token(),
+            APP_LINK_WAIT,
+            move |me| me.list_pending_link(tab, "link_tabs_listed_after_app_link_wait"),
+        );
+        if started {
+            ardia_telemetry::counts::count("link_tabs_held_for_app_links");
+        }
+        started
+    }
+
     pub(crate) fn forget_app_link_tab(&self, tab: EngineTabId) {
         self.bridge.lock().app_link_tabs.forget(tab);
     }
@@ -295,6 +348,33 @@ mod tests {
                     .to_owned();
                 assert!(!PAGE_SCHEMES.contains(&scheme.as_str()), "{marked:?}");
             }
+        }
+    }
+
+    #[test]
+    fn only_links_chromium_hands_to_another_app_hold_their_tab() {
+        for app in [
+            "mailto:a@b.test",
+            "tel:+15550100",
+            "zoommtg://zoom.us/join?confno=1",
+            "slack://open",
+            "vscode://file/a",
+            MUSIC,
+        ] {
+            assert!(opens_in_another_app(app), "{app}");
+        }
+        for browser in [
+            "chrome://newtab/",
+            "CHROME://NEWTAB",
+            "chrome-extension://abc/page.html",
+            "devtools://devtools/bundled/inspector.html",
+            "view-source:https://a.test/",
+            "ardia://settings",
+            "https://a.test/",
+            "about:blank",
+            "",
+        ] {
+            assert!(!opens_in_another_app(browser), "{browser}");
         }
     }
 
