@@ -1408,6 +1408,11 @@ impl UiHost for AppCoordinator {
         self.agent_marks(tab_id)
     }
 
+    #[cfg(windows)]
+    fn take_keyboard_from_page(&self, window: AnyWindowHandle) {
+        crate::page_keys::take_keyboard_from_page(window);
+    }
+
     fn focus_page(&self, tab_id: TabId) -> Option<bool> {
         log::debug!("focusing the page of {tab_id}");
         if crate::webkit::page::has(&tab_id) {

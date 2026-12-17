@@ -1079,6 +1079,8 @@ pub trait UiHost: Send + Sync + 'static {
         false
     }
 
+    fn take_keyboard_from_page(&self, _window: AnyWindowHandle) {}
+
     fn focus_page(&self, tab_id: TabId) -> Option<bool> {
         let _ = tab_id;
         None

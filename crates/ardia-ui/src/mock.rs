@@ -291,6 +291,7 @@ pub enum HostCall {
         tab: TabId,
         id: String,
     },
+    TakeKeyboardFromPage(gpui::WindowId),
     FocusPage {
         tab: TabId,
     },
@@ -2079,6 +2080,10 @@ impl UiHost for MockUiHost {
         #[cfg(test)]
         self.recorded.lock().devtools_sizes.push(_size);
         self.recorded.lock().devtools_layouts.get(&tab_id).copied()
+    }
+
+    fn take_keyboard_from_page(&self, window: AnyWindowHandle) {
+        self.record(HostCall::TakeKeyboardFromPage(window.window_id()));
     }
 
     fn focus_page(&self, tab_id: TabId) -> Option<bool> {

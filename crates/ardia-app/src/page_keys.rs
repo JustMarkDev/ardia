@@ -239,6 +239,21 @@ pub fn watches(window: AnyWindowHandle) -> bool {
     PAGE_KEYS.with_borrow(|keys| keys.watched.iter().any(|watched| watched.window == window))
 }
 
+pub(crate) fn take_keyboard_from_page(window: AnyWindowHandle) {
+    let keyboard = KEYBOARD.get();
+    let Some(owner) = hosted_page_owner((keyboard.holder)()) else {
+        return;
+    };
+    let matches = PAGE_KEYS.with_borrow(|keys| {
+        keys.watched
+            .iter()
+            .any(|watched| watched.window == window && watched.owner == owner)
+    });
+    if matches {
+        (keyboard.give)(owner as HWND);
+    }
+}
+
 fn class_of(window: HWND) -> String {
     let mut name = [0u16; 64];
     let length = unsafe { GetClassNameW(window, name.as_mut_ptr(), name.len() as i32) };
@@ -655,6 +670,26 @@ mod tests {
 
     const T: u16 = 0x54;
     const C: u16 = 0x43;
+
+    #[gpui::test]
+    fn taking_the_keyboard_for_find_only_moves_it_from_this_windows_page(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let handle = browser(cx);
+        let ardia = hosted();
+        let other = hosted();
+        watch(ardia.owner as isize, handle, cx.to_async());
+        keyboard_moves(true);
+        for page in [ardia.page, ardia.page_window] {
+            FAKE_FOCUS.set(page as isize);
+            take_keyboard_from_page(handle);
+            assert_eq!(FAKE_FOCUS.get(), ardia.owner as isize);
+        }
+        FAKE_FOCUS.set(other.page as isize);
+        take_keyboard_from_page(handle);
+        assert_eq!(FAKE_FOCUS.get(), other.page as isize);
+        forget(handle);
+    }
 
     #[gpui::test]
     fn a_reserved_shortcut_pressed_in_a_hosted_page_goes_to_its_ardia_window(

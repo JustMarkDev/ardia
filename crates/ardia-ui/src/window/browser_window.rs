@@ -2577,6 +2577,9 @@ impl BrowserWindowView {
                     input.set_style(style, cx);
                     input.set_text(query, true, cx);
                 });
+                if crate::platform::current(cx) == crate::platform::Platform::Windows {
+                    self.host.take_keyboard_from_page(window.window_handle());
+                }
                 crate::primitives::text_input::focus_input(&self.find_input, window, cx);
             }
             FindMsg::Close => {
