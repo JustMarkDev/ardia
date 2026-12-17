@@ -267,13 +267,16 @@ class DiscoveryTest(unittest.TestCase):
     def test_discovers_macos_modules_and_direct_tests(self):
         ui_selectors = gpui.discover_selectors("ardia-ui")
         self.assertTrue(gpui.is_selected(
-            ui_selectors, "ardia_ui", "tests::shortcut_rebinds::cmd_d_duplicates_once_bookmark_lets_it_go",
+            ui_selectors, "ardia_ui", "tests::native_menus::the_overflow_menu_matches_the_old_one",
         ))
         self.assertTrue(gpui.is_selected(
             ui_selectors, "ardia_ui", "primitives::web_image::platform::tests::a_null_from_image_io_is_never_released",
         ))
         self.assertTrue(gpui.is_selected(
             ui_selectors, "ardia_ui", "tests::a11y_coverage::old_labels_in_peek",
+        ))
+        self.assertFalse(gpui.is_selected(
+            ui_selectors, "ardia_ui", "tests::shortcut_rebinds::cmd_d_duplicates_once_bookmark_lets_it_go",
         ))
         self.assertFalse(gpui.is_selected(
             ui_selectors, "ardia_ui", "tests::strip_reveal::opening_a_wide_group_reveals_the_selected_member_not_the_group_start",

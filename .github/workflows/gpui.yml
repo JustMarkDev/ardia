@@ -173,7 +173,7 @@ jobs:
         run: |
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             git rev-parse --verify HEAD^2 >/dev/null
-            if git diff --name-only HEAD^1 HEAD | grep -E '^(scripts/ci/gpui-|\.github/workflows/gpui\.yml$)' >/dev/null; then
+            if git diff --name-only HEAD^1 HEAD | grep -E '^(crates/|scripts/ci/gpui-|\.github/workflows/gpui\.yml$)' >/dev/null; then
               python3 -IB scripts/ci/gpui-tests.test.py
             fi
           else
