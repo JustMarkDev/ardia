@@ -333,7 +333,7 @@ impl ExtractThrottle {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[cfg(any(target_os = "linux", target_os = "windows", test))]
 pub(crate) fn later_on(
     coordinator: &std::sync::Weak<crate::coordinator::AppCoordinator>,
     after: Duration,
@@ -350,14 +350,14 @@ pub(crate) fn later_on(
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[cfg(any(target_os = "linux", target_os = "windows", test))]
 pub(crate) fn now_secs() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_secs() as i64)
 }
 
-#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[cfg(any(target_os = "linux", target_os = "windows", test))]
 pub(crate) fn pending_offer(version: String, downloaded: bool) -> ardia_ui::host::PendingUpdate {
     if downloaded {
         ardia_ui::host::PendingUpdate::ready(version)
@@ -392,7 +392,7 @@ pub(crate) fn deliver_desktop_progress(
     crate::updater::notify_updates();
 }
 
-#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[cfg(any(target_os = "linux", target_os = "windows", test))]
 pub(crate) fn desktop_progress_reporter(
     coordinator: std::sync::Weak<crate::coordinator::AppCoordinator>,
     channel: UpdateChannel,
@@ -412,7 +412,7 @@ pub(crate) fn desktop_progress_reporter(
         if let Some((got, exp)) = throttle.record_total(received, expected, Instant::now()) {
             let version = version.to_owned();
             let active_session = active_session.clone();
-            crate::updater::platform::later_on(&coordinator, Duration::ZERO, move || {
+            later_on(&coordinator, Duration::ZERO, move || {
                 deliver_desktop_progress(
                     active_session(),
                     id,
@@ -426,13 +426,13 @@ pub(crate) fn desktop_progress_reporter(
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[cfg(any(target_os = "linux", target_os = "windows", test))]
 pub(crate) fn note_desktop_up_to_date(newer_than_latest: bool, session: u64) {
     crate::updater::note_later(SwitchEvent::NotFound { newer_than_latest });
     crate::updater::note_later(SwitchEvent::finished(false, Some(session)));
 }
 
-#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[cfg(any(target_os = "linux", target_os = "windows", test))]
 pub(crate) fn note_desktop_ready(channel: UpdateChannel, version: &str, session: u64) {
     crate::updater::note_later(SwitchEvent::Ready {
         channel,
@@ -441,41 +441,38 @@ pub(crate) fn note_desktop_ready(channel: UpdateChannel, version: &str, session:
     crate::updater::note_later(SwitchEvent::finished(false, Some(session)));
 }
 
-#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[cfg(any(target_os = "linux", target_os = "windows", test))]
 pub(crate) fn retire_desktop_ready() {
     crate::updater::note_later(SwitchEvent::RetireReady);
     crate::updater::settle_now();
     crate::updater::notify_updates();
 }
 
-#[cfg(target_os = "linux")]
-pub(crate) const DESKTOP_LABELS: (&str, &str, &str, &str, &str) = (
-    "Linux",
-    "linux_update_downloads",
-    "linux_update_download_failures",
-    "linux_update_check_failures",
-    "linux_update_checks",
-);
+#[cfg(any(target_os = "linux", target_os = "windows", test))]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DesktopLabels {
+    pub platform: &'static str,
+    pub downloads: &'static str,
+    pub download_failures: &'static str,
+    pub check_failures: &'static str,
+    pub checks: &'static str,
+}
 
-#[cfg(windows)]
-pub(crate) const DESKTOP_LABELS: (&str, &str, &str, &str, &str) = (
-    "Windows",
-    "windows_update_downloads",
-    "windows_update_download_failures",
-    "windows_update_check_failures",
-    "windows_update_checks",
-);
-
-#[cfg(any(target_os = "linux", target_os = "windows"))]
-pub(crate) fn note_desktop_failed(downloading: bool, description: String, session: u64) {
+#[cfg(any(target_os = "linux", target_os = "windows", test))]
+pub(crate) fn note_desktop_failed(
+    labels: DesktopLabels,
+    downloading: bool,
+    description: String,
+    session: u64,
+) {
     ardia_telemetry::counts::count(if downloading {
-        DESKTOP_LABELS.2
+        labels.download_failures
     } else {
-        DESKTOP_LABELS.3
+        labels.check_failures
     });
     log::warn!(
         "[updater] the {} update check failed: {description}",
-        DESKTOP_LABELS.0
+        labels.platform
     );
     if crate::updater::pending_update().is_some_and(|pending| pending.in_progress()) {
         crate::updater::set_pending(None);

@@ -1788,9 +1788,12 @@ pub(crate) mod platform;
 #[path = "updater_mac_driver.rs"]
 pub(crate) mod driver;
 
+#[cfg(any(target_os = "linux", target_os = "windows", test))]
+#[path = "updater_desktop/mod.rs"]
+pub(crate) mod updater_desktop;
+
 #[cfg(any(target_os = "linux", target_os = "windows"))]
-#[path = "updater_desktop.rs"]
-pub(crate) mod platform;
+pub(crate) use updater_desktop as platform;
 
 #[cfg(target_os = "linux")]
 pub(crate) use crate::linux_update_kind::{present_notice, relaunch_into_update};
