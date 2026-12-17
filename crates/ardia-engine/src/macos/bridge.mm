@@ -1421,6 +1421,16 @@ bool Listening() {
 - (ArdiaCoreWindow *)engineWindowForNewBrowserOfProfile:(ArdiaCoreProfile *)profile type:(NSString *)type {
   const uint64_t profileId = ProfileIdent(profile);
   const uint64_t answer = Hosted() && gHost.new_window ? gHost.new_window(gHost.context, profileId, type.UTF8String ?: "") : 0;
+  if (!answer && [type isEqualToString:@"app"] && Hosted()) {
+    NSWindow *opener = nil;
+    for (ArdiaCoreWindow *core in [Windows() liveObjects]) {
+      if (core.window.isKeyWindow && core.activeProfile == profile) {
+        opener = core.window;
+        break;
+      }
+    }
+    ardia_host::ChromeAppWindowFrom(opener);
+  }
   if (!answer) return nil;
   if (answer != ARDIA_BRIDGE_CREATE_WINDOW) {
     ArdiaCoreWindow *existing = [Windows() objectFor:answer];

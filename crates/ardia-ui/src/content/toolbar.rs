@@ -25,12 +25,14 @@ use crate::primitives::theme_bridge::hsla;
 use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
 
+mod little_extensions;
 mod pane;
 mod trailing;
 
 use crate::chrome_slots::{self, SlotId};
 use trailing::{leading_width, slot_needed, trailing, trailing_row};
 
+pub(crate) use little_extensions::LittleExtensions;
 use pane::pane_buttons;
 pub use pane::{
     PaneBadges, PaneControlLook, PaneOverflow, empty_pane_height, has_lower_row, lower_pane_bar,
