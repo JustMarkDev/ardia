@@ -2344,6 +2344,54 @@ class ScopeTest(unittest.TestCase):
             self.assertEqual(scope["run_windows_lint"], "windows" in platforms, path)
             self.assertEqual(scope["windows_tests"], "focused" if "windows" in platforms else "none", path)
 
+    def test_portable_tests_keep_the_production_platform_of_child_modules(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(self.planner, "ROOT", Path(directory)):
+            root = Path(directory)
+            def git(*args):
+                subprocess.run(["git", "-c", "user.email=test@example.org", "-c", "user.name=test", "-c", "commit.gpgsign=false", *args], cwd=root, check=True)
+            git("init", "-q")
+            src = "crates/ardia-app/src"
+            (root / src).mkdir(parents=True)
+            (root / src / "lib.rs").write_text(
+                '#[cfg(any(test, target_os = "macos"))] mod platform;\n'
+                '#[cfg(any(test, windows))] mod toast;\n'
+                '#[cfg(any(test, target_os = "linux"))] mod login;\n'
+                '#[cfg_attr(any(test, windows), path = "native.rs")] mod backend;\n'
+                '#[cfg(all(test, windows))] mod checks;\n'
+                '#[cfg(any(test, windows))] #[path = "shared.rs"] mod alias;\n'
+                'mod shared;\n'
+            )
+            all_os = self.planner.ALL_OS
+            expected = {
+                f"{src}/platform.rs": (all_os, {"macos"}),
+                f"{src}/toast.rs": (all_os, {"windows"}),
+                f"{src}/login.rs": (all_os, {"linux"}),
+                f"{src}/native.rs": (all_os, {"windows"}),
+                f"{src}/backend.rs": ({"linux", "macos"}, {"linux", "macos"}),
+                f"{src}/checks.rs": ({"windows"}, {"windows"}),
+                f"{src}/shared.rs": (all_os, set()),
+            }
+            for value in (1, 2):
+                for path in expected:
+                    (root / path).write_text(f"pub fn value() -> u32 {{ {value} }}\n")
+                git("add", "-A")
+                git("commit", "-qm", str(value))
+            tree = set(expected) | {f"{src}/lib.rs"}
+            reached = self.planner.module_allowed_os("HEAD", "crates/ardia-app", tree, self.planner.brace_end)
+            changes = self.planner.code_changes("HEAD^", expected)
+        for path, (reachable, platforms) in expected.items():
+            with self.subTest(path=path, check="reachability"):
+                self.assertEqual(reached[path], reachable)
+            with self.subTest(path=path, check="changes"):
+                self.assertEqual(changes.get(path), platforms or None)
+            with self.subTest(path=path, check="plan"):
+                scope = self.planner.plan(self.packages, [path], changes={path: changes[path]} if path in changes else {})
+                self.assertTrue(scope["run_linux_portable"])
+                self.assertEqual(scope["run_macos"], "macos" in platforms)
+                self.assertEqual(scope["run_linux_os"], "linux" in platforms)
+                self.assertEqual(scope["run_windows_lint"], "windows" in platforms)
+                self.assertEqual(scope["run_windows_tests"], "windows" in platforms)
+
     def test_body_only_edit_in_cfg_gated_child_module_schedules_parent_platform(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(self.planner, "ROOT", Path(directory)):
             root = Path(directory)

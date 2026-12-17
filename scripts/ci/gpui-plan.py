@@ -54,6 +54,7 @@ BACKENDS = {"linux": {"gpui_linux"}, "windows": {"gpui_windows"}, "macos": {"gpu
 MOBILE_ONLY = frozenset({"ardia-mobile", "ardia-mobile-store", "ardia-uniffi-bindgen"})
 MOBILE_ONLY_PATHS = ("crates/ardia-mobile/*", "crates/ardia-mobile-store/*", "crates/ardia-uniffi-bindgen/*")
 ALL_OS = frozenset(BACKENDS)
+ALL_BUILDS = frozenset((os_name, test) for os_name in ALL_OS for test in (False, True))
 LINUX_SHARDS = 5
 WINDOWS_SHARDS = 5
 BRACE_TOKEN = re.compile(r'''[{}"']|/[*/]|b?r#*"|b"''')
@@ -235,9 +236,11 @@ def parse_cfg(tokens, at=0):
     return ("?", name), at + 1
 
 
-def eval_cfg(predicate, os_name):
+def eval_cfg(predicate, os_name, test=None):
     kind = predicate[0]
     if kind == "?":
+        if predicate[1] == "test" and test is not None:
+            return test, not test
         if predicate[1] == "unix":
             hit = os_name in ("linux", "macos")
             return hit, not hit
@@ -257,28 +260,40 @@ def eval_cfg(predicate, os_name):
     if kind == "not":
         if len(predicate[1]) != 1:
             return True, True
-        can_true, can_false = eval_cfg(predicate[1][0], os_name)
+        can_true, can_false = eval_cfg(predicate[1][0], os_name, test)
         return can_false, can_true
     if kind == "all":
-        results = [eval_cfg(child, os_name) for child in predicate[1]]
+        results = [eval_cfg(child, os_name, test) for child in predicate[1]]
         return all(r[0] for r in results), any(r[1] for r in results)
     if kind == "any":
-        results = [eval_cfg(child, os_name) for child in predicate[1]]
+        results = [eval_cfg(child, os_name, test) for child in predicate[1]]
         return any(r[0] for r in results), all(r[1] for r in results)
     return True, True
 
 
-def cfg_allowed_os(condition):
+def cfg_builds(condition):
     tokens = CFG_TOKEN.findall(condition)
     if not tokens:
-        return ALL_OS
+        return ALL_BUILDS
     try:
         predicate, at = parse_cfg(tokens)
     except IndexError:
-        return ALL_OS
+        return ALL_BUILDS
     if at != len(tokens):
-        return ALL_OS
-    return frozenset(os_name for os_name in ALL_OS if eval_cfg(predicate, os_name)[0])
+        return ALL_BUILDS
+    return frozenset((os_name, test) for os_name, test in ALL_BUILDS if eval_cfg(predicate, os_name, test)[0])
+
+
+def build_platforms(builds, *, prefer_production=False):
+    allowed = frozenset(os_name for os_name, _ in builds)
+    if prefer_production and allowed == ALL_OS:
+        production = frozenset(os_name for os_name, test in builds if not test)
+        return production or allowed
+    return allowed
+
+
+def cfg_allowed_os(condition):
+    return build_platforms(cfg_builds(condition))
 
 
 def cfg_platforms(condition):
@@ -395,15 +410,19 @@ def attributes_before(text, offset):
     return "\n".join(lines)
 
 
-def attr_allowed_os(attributes):
-    allowed = ALL_OS
+def attr_builds(attributes):
+    allowed = ALL_BUILDS
     for condition in OUTER_CFG.findall(attributes):
-        allowed = allowed & cfg_allowed_os(condition)
+        allowed = allowed & cfg_builds(condition)
     return allowed
 
 
-def module_paths(attributes):
-    allowed = attr_allowed_os(attributes)
+def attr_allowed_os(attributes):
+    return build_platforms(attr_builds(attributes))
+
+
+def module_path_builds(attributes):
+    allowed = attr_builds(attributes)
     named = re.search(r'#\[path\s*=\s*"([^"]+)"\s*\]', attributes)
     if named:
         yield named.group(1), allowed
@@ -415,17 +434,26 @@ def module_paths(attributes):
         for item in items:
             path = re.fullmatch(r'path\s*=\s*"([^"]+)"', item)
             if path:
-                yield path.group(1), allowed & cfg_allowed_os(condition)
-                remaining &= cfg_allowed_os(f"not({condition})")
+                yield path.group(1), allowed & cfg_builds(condition)
+                remaining &= cfg_builds(f"not({condition})")
     if remaining:
         yield None, remaining
 
 
-def file_inner_allowed_os(text):
-    allowed = ALL_OS
+def module_paths(attributes):
+    for path, builds in module_path_builds(attributes):
+        yield path, build_platforms(builds)
+
+
+def file_inner_builds(text):
+    allowed = ALL_BUILDS
     for condition in INNER_CFG.findall(text):
-        allowed = allowed & cfg_allowed_os(condition)
+        allowed = allowed & cfg_builds(condition)
     return allowed
+
+
+def file_inner_allowed_os(text):
+    return build_platforms(file_inner_builds(text))
 
 
 def git_read_files(revision, paths):
@@ -458,7 +486,7 @@ def crate_dir_for(path, tree_files):
     return "/".join(parts[:-1])
 
 
-def module_allowed_os(revision, crate_dir, tree_files, brace_end):
+def module_allowed_os(revision, crate_dir, tree_files, brace_end, *, prefer_production=False):
     prefix = f"{crate_dir}/" if crate_dir else ""
     rs_files = sorted(path for path in tree_files if path.startswith(prefix) and path.endswith(".rs"))
     if not rs_files:
@@ -496,7 +524,7 @@ def module_allowed_os(revision, crate_dir, tree_files, brace_end):
         if path not in contents or not allowed:
             return
         text = contents[path]
-        effective = allowed & file_inner_allowed_os(text)
+        effective = allowed & file_inner_builds(text)
         if not effective:
             return
         previous = reached.get(path, frozenset())
@@ -506,7 +534,7 @@ def module_allowed_os(revision, crate_dir, tree_files, brace_end):
         reached[path] = combined
         modules = [(found, attributes_before(text, found.start())) for found in MODULE.finditer(text)]
         inline = [
-            (found.end() - 1, brace_end(text, found.end() - 1), found.group(1), attr_allowed_os(attributes))
+            (found.end() - 1, brace_end(text, found.end() - 1), found.group(1), attr_builds(attributes))
             for found, attributes in modules if found.group(2) == "{"
         ]
         for found, attributes in modules:
@@ -519,8 +547,8 @@ def module_allowed_os(revision, crate_dir, tree_files, brace_end):
             for m in enclosing:
                 child_allowed = child_allowed & m[3]
             base = scope if enclosing else os.path.dirname(path)
-            for rel, platforms in module_paths(attributes):
-                path_allowed = child_allowed & platforms
+            for rel, builds in module_path_builds(attributes):
+                path_allowed = child_allowed & builds
                 if rel:
                     child = os.path.normpath(f"{base}/{rel}" if base else rel).replace("\\", "/")
                     walk(child, path_allowed, os.path.dirname(child))
@@ -532,11 +560,11 @@ def module_allowed_os(revision, crate_dir, tree_files, brace_end):
             parent_dir = os.path.dirname(path)
             inc = os.path.normpath(f"{parent_dir}/{found.group(1)}" if parent_dir else found.group(1)).replace("\\", "/")
             if inc in contents:
-                walk(inc, effective & attr_allowed_os(attributes_before(text, found.start())), folder)
+                walk(inc, effective & attr_builds(attributes_before(text, found.start())), folder)
 
     for start in sorted(roots):
-        walk(start, ALL_OS, os.path.dirname(start))
-    return reached
+        walk(start, ALL_BUILDS, os.path.dirname(start))
+    return {path: build_platforms(builds, prefer_production=prefer_production) for path, builds in reached.items()}
 
 
 def skip_rust_non_code(text, idx):
@@ -633,7 +661,7 @@ def code_changes(base, paths):
         crate_dir = crate_dir_for(path, tree_files)
         key = (revision, crate_dir)
         if key not in gates:
-            gates[key] = module_allowed_os(revision, crate_dir, tree_files, brace_end)
+            gates[key] = module_allowed_os(revision, crate_dir, tree_files, brace_end, prefer_production=True)
         allowed = gates[key].get(path)
         return set(allowed) if allowed and allowed != ALL_OS else set()
 
