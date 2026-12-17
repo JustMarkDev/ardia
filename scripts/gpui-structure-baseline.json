@@ -37,7 +37,6 @@
     "crates/ardia-app/src/hidden_windows.rs": 752,
     "crates/ardia-app/src/idle_profiles.rs": 912,
     "crates/ardia-app/src/import_apply.rs": 700,
-    "crates/ardia-app/src/import.rs": 1376,
     "crates/ardia-app/src/instance.rs": 1158,
     "crates/ardia-app/src/link_activation.rs": 966,
     "crates/ardia-app/src/linux_updates.rs": 778,

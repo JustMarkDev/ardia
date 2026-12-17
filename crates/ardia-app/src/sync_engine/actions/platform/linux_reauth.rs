@@ -122,6 +122,10 @@ async fn check_polkit() -> bool {
     }
 }
 
+pub(in crate::sync_engine::actions) fn confirm_disclosure(reason: &str) -> bool {
+    crate::sync_engine::owner_check::confirm_with_evaluator(reason, confirm_owner)
+}
+
 pub fn confirm_owner(_reason: &str) -> bool {
     async_io::block_on(check_polkit())
 }

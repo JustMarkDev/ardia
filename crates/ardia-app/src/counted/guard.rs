@@ -10,9 +10,12 @@ const REASONS: &[&str] = &[
 ];
 
 const REVIEWED: &[(&str, &str)] = &[
-    ("acted_full_screen.rs later dispatch", "token-captured"),
-    ("acted_full_screen.rs watch block", "per-event"),
-    ("acted_full_screen.rs watch block", "per-event"),
+    (
+        "acted_full_screen/macos.rs later dispatch",
+        "token-captured",
+    ),
+    ("acted_full_screen/macos.rs watch block", "per-event"),
+    ("acted_full_screen/macos.rs watch block", "per-event"),
     ("adopt/refusal.rs ask_in_window executor", "token-captured"),
     ("arc_themes.rs choices thread", "no-telemetry"),
     ("boot/macos.rs schedule dispatch", "per-event"),
@@ -64,7 +67,10 @@ const REVIEWED: &[(&str, &str)] = &[
     ("held_keys.rs install block", "no-telemetry"),
     ("hidden_frames.rs nudge_on_demand executor", "per-event"),
     ("import.rs save_imported_folders thread", "no-telemetry"),
-    ("import_readers/dia_tabs.rs drain thread", "no-telemetry"),
+    (
+        "import_readers/dia_tabs/macos.rs drain thread",
+        "no-telemetry",
+    ),
     ("import_run/mod.rs run_locked thread", "token-captured"),
     ("import_run/unlock.rs unlock_browser thread", "no-telemetry"),
     ("intro_music.rs play thread", "no-telemetry"),
@@ -167,8 +173,14 @@ const REVIEWED: &[(&str, &str)] = &[
     ("sidebar_edge.rs start block", "per-event"),
     ("sidebar_edge.rs update_global block", "per-event"),
     ("symbols.rs warm_from_last_launch thread", "no-telemetry"),
-    ("sync_engine/actions.rs pick_folder block", "no-telemetry"),
-    ("sync_engine/actions.rs save_panel block", "no-telemetry"),
+    (
+        "sync_engine/actions/macos.rs pick_folder block",
+        "no-telemetry",
+    ),
+    (
+        "sync_engine/actions/macos.rs save_panel block",
+        "no-telemetry",
+    ),
     (
         "sync_engine/recovery_kit.rs remove_temporary_kits_in_background thread",
         "token-captured",
