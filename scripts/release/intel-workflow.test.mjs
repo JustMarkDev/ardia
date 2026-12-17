@@ -77,7 +77,7 @@ test("each identity is removed even on failure before any signed artifact upload
 test("arm64 smoke jobs run in parallel directly after unified build without downloading symbols", () => {
   assert.equal(jobs["gpui-smoke"].env.GPUI_SMOKE_SCOPE, "carryover");
   assert.equal(jobs["gpui-update-smoke"].env.GPUI_SMOKE_SCOPE, "updates");
-  for (const name of ["gpui-smoke", "gpui-update-smoke"]) {
+  for (const name of ["gpui-invariants", "gpui-smoke", "gpui-update-smoke"]) {
     assert.deepEqual(jobs[name].needs, ["preflight", "build"]);
     assert.ok(jobs[name].steps.some((s) => s.uses?.includes("download-artifact") && s.with.name === "release-zip"));
     assert.ok(!jobs[name].steps.some((s) => s.with?.name === "release-symbols"));
@@ -90,7 +90,7 @@ test("arm64 smoke jobs run in parallel directly after unified build without down
 test("publish requires every primary gate or promotion, folds Intel in without blocking Apple Silicon, and downloads in parallel", () => {
   const { publish } = jobs;
   assert.equal(jobs["intel-publish"], undefined);
-  const gates = ["checks", "checks-macos", "build", "gpui-smoke", "gpui-update-smoke"];
+  const gates = ["checks", "checks-macos", "build", "gpui-invariants", "gpui-smoke", "gpui-update-smoke"];
   for (const id of ["preflight", ...gates, "intel-build", "intel-launch"]) assert.ok(publish.needs.includes(id));
   const required = gates.map((id) => "needs." + id + ".result == 'success'").join(" && ");
   assert.equal(publish.if, "${{ !cancelled() && needs.preflight.result == 'success' && ((" + required + ") || needs.preflight.outputs.promoted == 'true') }}");

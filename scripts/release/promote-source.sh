@@ -52,6 +52,7 @@ fi
 source_has_linux=false
 source_has_linux_rpm=false
 source_has_linux_arm64=false
+source_has_linux_arm64_flatpak=false
 if [ "${LINUX_REQUESTED:-false}" = true ]; then
   for required in linux linux-update; do
     has_artifact "$required" || fail "linux=true was requested, but source run $FROM_RUN lacks an unexpired $required artifact"
@@ -60,6 +61,14 @@ if [ "${LINUX_REQUESTED:-false}" = true ]; then
   source_has_linux=true
   source_has_linux_rpm=$(flag linux-rpm)
   source_has_linux_arm64=$(flag linux-arm64-signed)
+  if [ "$source_has_linux_arm64" = true ]; then
+    if job_passed linux-arm64-flatpak; then
+      has_artifact linux-arm64-flatpak || fail "source run $FROM_RUN's linux-arm64-flatpak job passed, but it lacks an unexpired linux-arm64-flatpak artifact"
+      source_has_linux_arm64_flatpak=true
+    else
+      source_has_linux_arm64_flatpak=$(flag linux-arm64-flatpak)
+    fi
+  fi
 fi
 source_has_windows=false
 if [ "${WINDOWS_REQUESTED:-false}" = true ]; then
@@ -81,6 +90,7 @@ fi
   echo "source_has_linux=$source_has_linux"
   echo "source_has_linux_rpm=$source_has_linux_rpm"
   echo "source_has_linux_arm64=$source_has_linux_arm64"
+  echo "source_has_linux_arm64_flatpak=$source_has_linux_arm64_flatpak"
   echo "source_has_windows=$source_has_windows"
 } > "$out"
 echo "Promoting dry run $FROM_RUN, built from $run_sha as $VERSION"

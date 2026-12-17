@@ -272,22 +272,48 @@ sha256_of() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{ print $1 }'; else shasum -a 256 "$1" | awk '{ print $1 }'; fi
 }
 upload_parallel() {
-  local tag="$1" clobber="$2" pids=() failed=0 file rc flag=()
+  local tag="$1" clobber="$2" pids=() failed=0 file rc flag=() ordered=() max_jobs=10 use_wait_np=0 done_pid next_pids=() p
   shift 2
   [ "$clobber" = 1 ] && flag=(--clobber)
-  for file in "$@"; do
+  if [ "${BASH_VERSINFO[0]:-0}" -gt 5 ] || { [ "${BASH_VERSINFO[0]:-0}" -eq 5 ] && [ "${BASH_VERSINFO[1]:-0}" -ge 1 ]; }; then
+    use_wait_np=1
+  fi
+  if [ "$#" -gt 1 ]; then
+    while IFS= read -r file; do
+      [ -n "$file" ] && ordered+=("$file")
+    done < <(
+      for file in "$@"; do
+        printf '%s\t%s\n' "$(wc -c < "$file" | tr -d ' ')" "$file"
+      done | sort -rn -k1,1 | cut -f2-
+    )
+  else
+    ordered=("$@")
+  fi
+  for file in "${ordered[@]}"; do
     gh release upload "$tag" -R "$REPO" ${flag[@]+"${flag[@]}"} "$file" &
     pids+=("$!")
-    if [ "${#pids[@]}" -ge 6 ]; then
-      rc=0
-      wait "${pids[0]}" || rc=$?
-      [ "$rc" = 0 ] || failed=1
-      pids=("${pids[@]:1}")
+    if [ "${#pids[@]}" -ge "$max_jobs" ]; then
+      if [ "$use_wait_np" = 1 ]; then
+        rc=0
+        done_pid=""
+        wait -n -p done_pid "${pids[@]}" || rc=$?
+        [ "$rc" = 0 ] || failed=1
+        next_pids=()
+        for p in "${pids[@]}"; do
+          [ "$p" = "$done_pid" ] || next_pids+=("$p")
+        done
+        pids=("${next_pids[@]}")
+      else
+        rc=0
+        wait "${pids[0]}" || rc=$?
+        [ "$rc" = 0 ] || failed=1
+        pids=("${pids[@]:1}")
+      fi
     fi
   done
-  for pid in "${pids[@]+"${pids[@]}"}"; do
+  for p in "${pids[@]+"${pids[@]}"}"; do
     rc=0
-    wait "$pid" || rc=$?
+    wait "$p" || rc=$?
     [ "$rc" = 0 ] || failed=1
   done
   [ "$failed" = 0 ]

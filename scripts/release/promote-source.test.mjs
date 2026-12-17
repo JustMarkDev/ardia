@@ -122,6 +122,7 @@ test("a passing dry run on an earlier commit of the same version is promoted and
     source_has_linux: "false",
     source_has_linux_rpm: "false",
     source_has_linux_arm64: "false",
+    source_has_linux_arm64_flatpak: "false",
     source_has_windows: "false",
   });
   assert.match(result.calls, new RegExp(`compare/${SOURCE}\\.\\.\\.${HEAD}`));
@@ -179,12 +180,14 @@ test("Intel ships only when its artifacts are there and its launch check passed"
 });
 
 test("requested Linux and Windows packages must come from the source run, signed", () => {
-  const linuxArtifacts = [...macArtifacts, "linux", "linux-update", "linux-rpm", "linux-arm64-signed"];
+  const linuxArtifacts = [...macArtifacts, "linux", "linux-update", "linux-rpm", "linux-arm64-signed", "linux-arm64-flatpak"];
   const linux = promote({ linux: "true", artifacts: linuxArtifacts, jobsPassed: [...passedJobs, "linux-sign"] });
   assert.equal(linux.status, 0, linux.stdout);
   assert.equal(linux.values.source_has_linux, "true");
   assert.equal(linux.values.source_has_linux_rpm, "true");
   assert.equal(linux.values.source_has_linux_arm64, "true");
+  assert.equal(linux.values.source_has_linux_arm64_flatpak, "true");
+  refused({ linux: "true", artifacts: linuxArtifacts.filter((a) => a !== "linux-arm64-flatpak"), jobsPassed: [...passedJobs, "linux-sign", "linux-arm64-flatpak"] }, /lacks an unexpired linux-arm64-flatpak artifact/);
   assert.equal(promote({ artifacts: linuxArtifacts, jobsPassed: [...passedJobs, "linux-sign"] }).values.source_has_linux, "false");
   refused({ linux: "true", artifacts: [...macArtifacts, "linux"], jobsPassed: [...passedJobs, "linux-sign"] }, /lacks an unexpired linux-update artifact/);
   refused({ linux: "true", artifacts: linuxArtifacts, jobsFailed: ["linux-sign"] }, /linux-sign job didn't pass/);
@@ -238,6 +241,7 @@ const promotedOutputs = {
   source_has_intel: "true",
   source_has_linux: "true",
   source_has_linux_arm64: "true",
+  source_has_linux_arm64_flatpak: "true",
   source_has_windows: "true",
 };
 const promotedInputs = { version: "0.2.52", dry_run: false, linux: true, windows: true, iphone: true, from_run: "4242" };
@@ -253,7 +257,7 @@ test("promoting skips every build, sign and smoke job and still runs publish, ar
   const results = simulate(promotedInputs, promotedOutputs);
   const ran = Object.keys(results).filter((name) => results[name] === "success").sort();
   assert.deepEqual(ran, ["arch", "aur", "iphone", "preflight", "publish"]);
-  for (const name of ["checks", "checks-macos", "build", "gpui-smoke", "gpui-update-smoke", "intel-build", "intel-launch", "linux", "linux-arm64", "linux-arm64-sign", "linux-sign", "linux-rpm-sign", "windows", "windows-sign"]) {
+  for (const name of ["checks", "checks-macos", "build", "gpui-invariants", "gpui-smoke", "gpui-update-smoke", "intel-build", "intel-launch", "linux", "linux-arm64", "linux-arm64-flatpak", "linux-arm64-sign", "linux-sign", "linux-rpm-sign", "windows", "windows-sign"]) {
     assert.equal(results[name], "skipped", name);
   }
   const nightly = simulate({ ...promotedInputs, version: "0.2.52-nightly.4" }, promotedOutputs);
@@ -267,7 +271,7 @@ test("promoting skips every build, sign and smoke job and still runs publish, ar
 test("without from_run every build, sign and smoke job runs and publish waits for them", () => {
   const plain = { promoted: "false", source_run_id: "", tag_sha: HEAD };
   const results = simulate({ ...promotedInputs, from_run: "" }, plain);
-  for (const name of ["checks", "checks-macos", "build", "gpui-smoke", "gpui-update-smoke", "intel-build", "linux", "linux-sign", "windows", "windows-sign", "publish", "arch", "aur"]) {
+  for (const name of ["checks", "checks-macos", "build", "gpui-invariants", "gpui-smoke", "gpui-update-smoke", "intel-build", "linux", "linux-arm64-flatpak", "linux-sign", "windows", "windows-sign", "publish", "arch", "aur"]) {
     assert.equal(results[name], "success", name);
   }
   const dry = simulate({ ...promotedInputs, from_run: "", dry_run: true }, plain);

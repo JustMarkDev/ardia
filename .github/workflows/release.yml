@@ -75,6 +75,7 @@ jobs:
       source_has_linux: ${{ steps.plan.outputs.source_has_linux }}
       source_has_linux_rpm: ${{ steps.plan.outputs.source_has_linux_rpm }}
       source_has_linux_arm64: ${{ steps.plan.outputs.source_has_linux_arm64 }}
+      source_has_linux_arm64_flatpak: ${{ steps.plan.outputs.source_has_linux_arm64_flatpak }}
       source_has_windows: ${{ steps.plan.outputs.source_has_windows }}
       run_checks_macos: ${{ steps.macos-coverage.outputs.run }}
     steps:
@@ -853,6 +854,49 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  gpui-invariants:
+    needs: [preflight, build]
+    runs-on: macos-26
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Parallel checkout
+        run: git config --global checkout.workers 0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: release-zip
+          path: ${{ runner.temp }}/release
+      - name: GPUI UI, navigation and idle invariants
+        run: |
+          set -eo pipefail
+          (
+            set -e
+            unpacked=$(mktemp -d "$RUNNER_TEMP/gpui-ux-app.XXXXXX")
+            data=
+            trap 'rm -rf "$unpacked" "${data:-$unpacked}"' EXIT
+            data=$(mktemp -d "$HOME/.gpui-ux.XXXXXX")
+            ditto -x -k "$RUNNER_TEMP/release/Ardia-$VERSION.zip" "$unpacked"
+            scripts/release/launch-check.sh "$unpacked/Ardia.app"
+            node scripts/gpui-ux-invariants.mjs "$unpacked/Ardia.app" "$data"
+          ) 2>&1 | tee "$RUNNER_TEMP/gpui-ux.log"
+      - name: GPUI UX report
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: gpui-ux-report
+          path: ${{ runner.temp }}/gpui-ux.log
+          if-no-files-found: ignore
+          retention-days: 14
+
   gpui-smoke:
     env:
       GPUI_SMOKE_SCOPE: carryover
@@ -889,27 +933,6 @@ jobs:
         with:
           path: ~/.cache/ardia/sparkle-2.9.6
           key: sparkle-sdk-v1-${{ hashFiles('scripts/release/sparkle.sh') }}
-      - name: GPUI UI, navigation and idle invariants
-        run: |
-          set -eo pipefail
-          (
-            set -e
-            unpacked=$(mktemp -d "$RUNNER_TEMP/gpui-ux-app.XXXXXX")
-            data=
-            trap 'rm -rf "$unpacked" "${data:-$unpacked}"' EXIT
-            data=$(mktemp -d "$HOME/.gpui-ux.XXXXXX")
-            ditto -x -k "$RUNNER_TEMP/release/Ardia-$VERSION.zip" "$unpacked"
-            scripts/release/launch-check.sh "$unpacked/Ardia.app"
-            node scripts/gpui-ux-invariants.mjs "$unpacked/Ardia.app" "$data"
-          ) 2>&1 | tee "$RUNNER_TEMP/gpui-ux.log"
-      - name: GPUI UX report
-        if: ${{ always() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: gpui-ux-report
-          path: ${{ runner.temp }}/gpui-ux.log
-          if-no-files-found: ignore
-          retention-days: 14
       - &timeout
         name: timeout, which Blacksmith's macOS image leaves out
         run: scripts/ci/ensure-timeout.sh
@@ -944,7 +967,7 @@ jobs:
           . scripts/release/keychains.sh
           restore_keychains "$RUNNER_TEMP/keychains.restore"
       - *remove-signing
-      - if: ${{ !cancelled() && steps.smoke-zips.outputs.cache-hit != 'true' }}
+      - if: ${{ success() && steps.smoke-zips.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ runner.temp }}/smoke-zips
@@ -1296,6 +1319,81 @@ jobs:
     with:
       version: ${{ inputs.version }}
       cpu: arm64
+      defer_flatpak: true
+
+  linux-arm64-flatpak:
+    needs: linux-arm64
+    if: ${{ !cancelled() && needs.linux-arm64.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/linux
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: linux-arm64-flatpak-repo
+          path: ${{ runner.temp }}/linux
+      - name: Bundle arm64 Flatpak on x64
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/linux"
+          repo_tar="$out/flatpak-repo.tar"
+          flatpak_pkg="$out/Ardia-$VERSION-linux-arm64.flatpak"
+          if [ ! -f "$repo_tar" ]; then
+            exit 0
+          fi
+          repo="$RUNNER_TEMP/flatpak-repo"
+          mkdir -p "$repo"
+          started=$SECONDS
+          bundle_rc=0
+          {
+            scripts/linux/apt-install.sh flatpak \
+              && tar -xf "$repo_tar" -C "$repo" \
+              && timeout -k 1m 20m python3 scripts/linux/linux_formats.py bundle-flatpak --cpu arm64 --repo "$repo" --destination "$flatpak_pkg" \
+              && [ -s "$flatpak_pkg" ] \
+              && (cd "$(dirname "$flatpak_pkg")" && sha256sum "$(basename "$flatpak_pkg")" > "$(basename "$flatpak_pkg").sha256")
+          } || bundle_rc=$?
+          rm -f "$repo_tar"
+          elapsed=$((SECONDS - started))
+          echo "flatpak-bundle (arm64 on x64): $elapsed s (exit $bundle_rc)"
+          if [ "$bundle_rc" = 0 ]; then
+            flatpak_sha=$(cut -d' ' -f1 "$flatpak_pkg.sha256")
+            echo "flatpak $flatpak_sha  $(basename "$flatpak_pkg")" >"$out/flatpak-provenance.txt"
+            grep -v '^flatpak deferred:' "$out/provenance.txt" >"$out/provenance.tmp" || true
+            cat "$out/flatpak-provenance.txt" >>"$out/provenance.tmp"
+            mv "$out/provenance.tmp" "$out/provenance.txt"
+          else
+            rm -f "$flatpak_pkg" "$flatpak_pkg.sha256"
+            echo "flatpak dropped: flatpak build-bundle failed in run $GITHUB_RUN_ID" >"$out/flatpak-provenance.txt"
+            grep -v '^flatpak deferred:' "$out/provenance.txt" >"$out/provenance.tmp" || true
+            cat "$out/flatpak-provenance.txt" >>"$out/provenance.tmp"
+            mv "$out/provenance.tmp" "$out/provenance.txt"
+            echo "::error::flatpak build-bundle failed (above), so the release ships without the Flatpak"
+            echo "- Linux: the Flatpak failed to bundle and is left out" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: linux-arm64-flatpak
+          overwrite: true
+          path: |
+            ${{ runner.temp }}/linux/Ardia-${{ inputs.version }}-linux-arm64.flatpak
+            ${{ runner.temp }}/linux/Ardia-${{ inputs.version }}-linux-arm64.flatpak.sha256
+            ${{ runner.temp }}/linux/flatpak-provenance.txt
+            ${{ runner.temp }}/linux/provenance.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: linux-manifest-arm64
+          overwrite: true
+          path: |
+            ${{ runner.temp }}/linux/*.sha256
+            ${{ runner.temp }}/linux/provenance.txt
+          if-no-files-found: error
+          retention-days: 14
 
   linux-arm64-sign:
     needs: linux-arm64
@@ -1315,12 +1413,6 @@ jobs:
         with:
           name: linux-arm64
           path: ${{ runner.temp }}/linux-arm64
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: linux-arm64-flatpak
-          path: ${{ runner.temp }}/linux-arm64-flatpak
-      - name: Merge arm64 Flatpak bundle
-        run: cp -f "$RUNNER_TEMP/linux-arm64-flatpak/"* "$RUNNER_TEMP/linux-arm64/"
       - name: Verify Linux arm64 packages
         working-directory: ${{ runner.temp }}/linux-arm64
         run: sha256sum -c --quiet ./*.sha256
@@ -1357,7 +1449,6 @@ jobs:
           fi
       - if: always()
         run: rm -f "$RUNNER_TEMP/linux-update-key.pem" "$RUNNER_TEMP/linux-rpm-key.asc"
-      - run: scripts/linux/release-assets.sh "$RUNNER_TEMP/linux-arm64" "$VERSION" --cpu arm64
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: linux-arm64-signed
@@ -1430,7 +1521,7 @@ jobs:
           sparse-checkout: scripts/linux
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: linux
+          name: linux-rpm-unsigned
           path: ${{ runner.temp }}/linux
       - name: Sign the .rpm and build its dnf and zypper repository
         id: sign
@@ -1561,6 +1652,7 @@ jobs:
       - checks
       - checks-macos
       - build
+      - gpui-invariants
       - gpui-smoke
       - gpui-update-smoke
       - intel-build
@@ -1568,10 +1660,11 @@ jobs:
       - linux
       - linux-sign
       - linux-rpm-sign
+      - linux-arm64-flatpak
       - linux-arm64-sign
       - windows
       - windows-sign
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && ((needs.checks.result == 'success' && needs.checks-macos.result == 'success' && needs.build.result == 'success' && needs.gpui-smoke.result == 'success' && needs.gpui-update-smoke.result == 'success') || needs.preflight.outputs.promoted == 'true') }}
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && ((needs.checks.result == 'success' && needs.checks-macos.result == 'success' && needs.build.result == 'success' && needs.gpui-invariants.result == 'success' && needs.gpui-smoke.result == 'success' && needs.gpui-update-smoke.result == 'success') || needs.preflight.outputs.promoted == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     permissions:
@@ -1598,6 +1691,7 @@ jobs:
           HAS_LINUX_UPDATE: ${{ (needs.linux.result == 'success' && needs.linux-sign.result == 'success') || needs.preflight.outputs.source_has_linux == 'true' }}
           HAS_LINUX_RPM: ${{ (needs.linux.result == 'success' && needs.linux-rpm-sign.result == 'success' && needs.linux-rpm-sign.outputs.signed == 'true') || needs.preflight.outputs.source_has_linux_rpm == 'true' }}
           HAS_LINUX_ARM64: ${{ needs.linux-arm64-sign.result == 'success' || needs.preflight.outputs.source_has_linux_arm64 == 'true' }}
+          HAS_LINUX_ARM64_FLATPAK: ${{ (needs.linux-arm64-sign.result == 'success' && needs.linux-arm64-flatpak.result == 'success') || (needs.preflight.outputs.promoted == 'true' && needs.preflight.outputs.source_has_linux_arm64 == 'true' && needs.preflight.outputs.source_has_linux_arm64_flatpak == 'true') }}
           HAS_WINDOWS: ${{ needs.windows.result == 'success' || needs.preflight.outputs.source_has_windows == 'true' }}
           HAS_WINDOWS_UPDATE: ${{ (needs.windows.result == 'success' && needs.windows-sign.result == 'success') || needs.preflight.outputs.source_has_windows == 'true' }}
         run: |
@@ -1624,6 +1718,7 @@ jobs:
           [ "$HAS_LINUX" != true ] || fetch linux "dist/$VERSION/linux" 1
           [ "$HAS_LINUX_UPDATE" != true ] || fetch linux-update "dist/$VERSION/linux" 1
           [ "$HAS_LINUX_ARM64" != true ] || fetch linux-arm64-signed "dist/$VERSION/linux-arm64" 1
+          [ "$HAS_LINUX_ARM64_FLATPAK" != true ] || fetch linux-arm64-flatpak "$RUNNER_TEMP/linux-arm64-flatpak" 1
           [ "$HAS_LINUX_RPM" != true ] || fetch linux-rpm "$RUNNER_TEMP/linux-rpm" 0
           if [ "$HAS_WINDOWS" = true ]; then
             for w in windows-release-x64 windows-release-arm64 windows-release-source; do
@@ -1640,7 +1735,7 @@ jobs:
             if [ "$name" = linux-rpm ]; then
               if [ "$rc" = 0 ]; then
                 rpm_status=success
-                cp -af "$dl/out/$name/." "$dest/"
+                cp -alf "$dl/out/$name/." "$dest/" 2>/dev/null || cp -af "$dl/out/$name/." "$dest/"
               else
                 rpm_status=failure
               fi
@@ -1649,7 +1744,7 @@ jobs:
               cat "$dl/$name.log"
               failed=1
             elif [ "$rc" = 0 ]; then
-              cp -af "$dl/out/$name/." "$dest/"
+              cp -alf "$dl/out/$name/." "$dest/" 2>/dev/null || cp -af "$dl/out/$name/." "$dest/"
             fi
           done
           echo "linux_rpm_outcome=$rpm_status" >> "$GITHUB_OUTPUT"
@@ -1726,6 +1821,27 @@ jobs:
       - name: gpg, to check a carried rpm repository's signature
         continue-on-error: true
         run: command -v gpg >/dev/null || { sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends gnupg; }
+      - name: Merge Linux arm64 Flatpak bundle
+        if: needs.linux-arm64-sign.result == 'success' || needs.preflight.outputs.source_has_linux_arm64 == 'true'
+        run: |
+          set -euo pipefail
+          arm_dir="dist/$VERSION/linux-arm64"
+          fp_dir="$RUNNER_TEMP/linux-arm64-flatpak"
+          if [ -d "$fp_dir" ]; then
+            for f in "$fp_dir"/Ardia-"$VERSION"-linux-arm64.flatpak "$fp_dir"/Ardia-"$VERSION"-linux-arm64.flatpak.sha256; do
+              [ -f "$f" ] && { cp -lf "$f" "$arm_dir/" 2>/dev/null || cp -f "$f" "$arm_dir/"; }
+            done
+            if [ -f "$fp_dir/flatpak-provenance.txt" ]; then
+              grep -v '^flatpak deferred:' "$arm_dir/provenance.txt" >"$arm_dir/provenance.tmp" || true
+              cat "$fp_dir/flatpak-provenance.txt" >>"$arm_dir/provenance.tmp"
+              mv "$arm_dir/provenance.tmp" "$arm_dir/provenance.txt"
+            fi
+          fi
+          if grep -q '^flatpak deferred:' "$arm_dir/provenance.txt"; then
+            grep -v '^flatpak deferred:' "$arm_dir/provenance.txt" >"$arm_dir/provenance.tmp" || true
+            echo "flatpak dropped: linux-arm64-flatpak did not finish" >>"$arm_dir/provenance.tmp"
+            mv "$arm_dir/provenance.tmp" "$arm_dir/provenance.txt"
+          fi
       - name: Linux arm64 assets complete
         if: needs.linux-arm64-sign.result == 'success' || needs.preflight.outputs.source_has_linux_arm64 == 'true'
         run: scripts/linux/release-assets.sh "dist/$VERSION/linux-arm64" "$VERSION" --cpu arm64 >/dev/null

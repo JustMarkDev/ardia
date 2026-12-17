@@ -70,6 +70,10 @@ on:
         description: Release version the Linux packages are named for
         type: string
         required: true
+      defer_flatpak:
+        description: When true, leave arm64 Flatpak bundling to the caller via linux-arm64-flatpak-repo
+        type: boolean
+        default: false
     outputs:
       version:
         description: The version stamped in lib/ardia/VERSION
@@ -789,6 +793,18 @@ jobs:
             ${{ runner.temp }}/linux/provenance.txt
           if-no-files-found: error
           retention-days: 14
+      - if: ${{ env.RELEASE_MODE == 'true' && matrix.cpu != 'arm64' && steps.release-build.outcome == 'success' && steps.release-build.outputs.wayland == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: linux-rpm-unsigned
+          overwrite: true
+          path: |
+            ${{ runner.temp }}/linux/Ardia-${{ inputs.version }}-linux-x64.rpm
+            ${{ runner.temp }}/linux/Ardia-${{ inputs.version }}-linux-x64.rpm.sha256
+            ${{ runner.temp }}/linux/provenance.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
       - if: ${{ env.RELEASE_MODE == 'true' && matrix.cpu == 'arm64' && steps.release-build.outcome == 'success' && steps.release-build.outputs.wayland == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -1436,7 +1452,7 @@ jobs:
   release-flatpak-arm64:
     name: Linux GPUI release bundle (arm64)
     needs: [identity, gpui-x64]
-    if: ${{ !cancelled() && inputs.version != '' && (inputs.cpu == 'arm64' || (inputs.cpu == '' && needs.identity.outputs.arm64_build == 'true')) && needs.gpui-x64.result == 'success' }}
+    if: ${{ !cancelled() && !inputs.defer_flatpak && inputs.version != '' && (inputs.cpu == 'arm64' || (inputs.cpu == '' && needs.identity.outputs.arm64_build == 'true')) && needs.gpui-x64.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
