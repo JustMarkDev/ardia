@@ -128,7 +128,7 @@ Run the same pass on the before and the after capture, read both the sheet and t
 
 ## Launch Variables Quick Reference
 
-The GPUI app (`crates/ardia-app/src/cli.rs`) and engine (`ac_launch_switches.cc`, `scripts/lib/instance.mjs`) share this launch contract (`ARDIA_TEST` and `ARDIA_TRACE` apply only to non-distribution builds on a scratch `ARDIA_DATA_DIR` with `--use-mock-keychain`):
+The GPUI app (`crates/ardia-app/src/cli/mod.rs`) and engine (`ac_launch_switches.cc`, `scripts/lib/instance.mjs`) share this launch contract (`ARDIA_TEST` and `ARDIA_TRACE` apply only to non-distribution builds on a scratch `ARDIA_DATA_DIR` with `--use-mock-keychain`):
 
 - `ARDIA_DATA_DIR=<dir>`: isolated profile, documents, defaults, mock keychain, Sparkle state (Debug builds require it). Legacy and WebUI Linux builds (0.2.50 and earlier) ignore it and take the profile from `--user-data-dir` and XDG, so run them under `env -i` with a scratch `HOME` and XDG dirs plus `--user-data-dir` (see [Never Steal Focus](#never-steal-focus-hidden-instances)).
 - `ARDIA_BACKGROUND=1`: hidden test instance (background-only, layer `-1000000`, logged menus/panels).

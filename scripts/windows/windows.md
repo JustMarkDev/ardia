@@ -29,7 +29,7 @@ keeps. `scripts/windows/engine/inputs` contains the icon and `EngineApi.h` used 
 
 ## Data from the 0.2.47 app (GPUI)
 
-The GPUI app opens the folder the 0.2.47 app used, `%LOCALAPPDATA%\Ardia` (`cli.rs` `default_data_dir`), with the engine
+The GPUI app opens the folder the 0.2.47 app used, `%LOCALAPPDATA%\Ardia` (`cli/windows.rs` `default_data_dir`), with the engine
 profile in `User Data`, so profiles, tabs and `sync.json` carry over in place. The sync key does not move by itself:
 0.2.47 sealed it with DPAPI as `Sync\sync-key-<device>.dpapi` (a name of 1 to 64 letters, digits, `-` or `_`), and the
 GPUI key store (`sync_engine/keys/windows.rs` `SealedKeyStore`) names the same sealed key `Sync\sync-key-x<hex of device>.dpapi`

@@ -109,7 +109,8 @@ pub fn open_store(config: &LaunchConfig) -> anyhow::Result<(Arc<BrowserStore>, b
     crate::private_folder::ensure(&config.data_dir)?;
     let dir = DataDir::new(&config.data_dir);
     let saved = documents::load_onboarding(&dir);
-    let mut onboarding = config.onboarding && saved.as_ref().is_none_or(|doc| !doc.completed());
+    let mut onboarding =
+        config.startup.onboarding && saved.as_ref().is_none_or(|doc| !doc.completed());
     let (store, report) = {
         let _span = ardia_profile::span(ardia_profile::Span::SessionRestore);
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
@@ -525,15 +526,13 @@ fn download_history_counts(
 
 #[cfg(any(unix, windows))]
 fn start_ipc(config: &LaunchConfig, coordinator: &Arc<AppCoordinator>) {
-    coordinator.configure_control_socket(
-        config.data_dir.clone(),
-        config.ipc.then(|| config.socket_path()),
-    );
+    let socket = config.startup.ipc.then(|| config.socket_path());
+    coordinator.configure_control_socket(config.data_dir.clone(), socket);
 }
 
 #[cfg(not(any(unix, windows)))]
 fn start_ipc(config: &LaunchConfig, _: &Arc<AppCoordinator>) {
-    if config.ipc {
+    if config.startup.ipc {
         log::warn!("the ardia command's control socket needs Ardia on macOS or Linux for now");
     }
 }
@@ -646,12 +645,12 @@ pub fn hosted_coordinator(
             data_dir: Some(config.data_dir.clone()),
             scratch: config.scratch,
             data_dir_from_env: config.data_dir_from_env,
-            force_low_power: config.force_low_power,
+            force_low_power: config.overrides.force_low_power,
             favicon_dir: Some(config.data_dir.join("Favicons")),
             delays_new_tab_pages: true,
             reads_config_at_launch: true,
-            force_release_notes: config.force_release_notes,
-            safe_mode: config.safe_mode,
+            force_release_notes: config.overrides.force_release_notes,
+            safe_mode: config.startup.safe_mode,
             ..CoordinatorConfig::default()
         },
     );
@@ -728,12 +727,12 @@ fn run_standalone(
             data_dir: Some(config.data_dir.clone()),
             scratch: config.scratch,
             data_dir_from_env: config.data_dir_from_env,
-            force_low_power: config.force_low_power,
+            force_low_power: config.overrides.force_low_power,
             favicon_dir: Some(config.data_dir.join("Favicons")),
             delays_new_tab_pages: true,
             reads_config_at_launch: true,
-            force_release_notes: config.force_release_notes,
-            safe_mode: config.safe_mode,
+            force_release_notes: config.overrides.force_release_notes,
+            safe_mode: config.startup.safe_mode,
             ..CoordinatorConfig::default()
         },
     );
@@ -1154,22 +1153,28 @@ mod launch_session_counts {
             program: "ardia".into(),
             data_dir: data_dir.to_path_buf(),
             scratch: true,
-            force_low_power: false,
             data_dir_from_env: false,
             engine: crate::cli::EngineChoice::Mock,
             background: true,
-            allow_audio: false,
-            allow_occlusion: false,
+            startup: crate::cli::StartupOptions {
+                onboarding: false,
+                ipc: false,
+                safe_mode: false,
+            },
+            overrides: crate::cli::LaunchOverrides {
+                force_low_power: false,
+                force_release_notes: false,
+            },
+            engine_flags: crate::cli::EngineFlags {
+                allow_audio: false,
+                allow_occlusion: false,
+                tab_freezing: true,
+            },
             remote_debugging_port: None,
             open_urls: Vec::new(),
             switches: Vec::new(),
             framework: None,
-            onboarding: false,
-            ipc: false,
-            force_release_notes: false,
             kept_engine_dir: None,
-            tab_freezing: true,
-            safe_mode: false,
         }
     }
 

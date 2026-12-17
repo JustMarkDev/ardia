@@ -157,7 +157,7 @@ pub fn hand_off_with(
         |pid| format!("Another Ardia (pid {pid})"),
     );
     let folder = config.data_dir.display();
-    if config.ipc {
+    if config.startup.ipc {
         let asked = config.open_urls.len();
         let mut deliveries = vec![LinkDelivery::Pending; asked];
         let result = platform::forward_recording(

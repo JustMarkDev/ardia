@@ -634,7 +634,7 @@ mod tests {
         let crate::cli::CliOutcome::Run(mut config) = parsed else {
             panic!("no launch config");
         };
-        assert!(config.ipc);
+        assert!(config.startup.ipc);
         let code = hand_off_with(
             &mut config,
             Some(1),
@@ -840,22 +840,28 @@ mod tests {
             program: "ardia".into(),
             data_dir: data.path().to_path_buf(),
             scratch: true,
-            force_low_power: false,
             data_dir_from_env: false,
             engine: crate::cli::EngineChoice::Mock,
             background: true,
-            allow_audio: false,
-            allow_occlusion: false,
+            startup: crate::cli::StartupOptions {
+                onboarding: false,
+                ipc: true,
+                safe_mode: false,
+            },
+            overrides: crate::cli::LaunchOverrides {
+                force_low_power: false,
+                force_release_notes: false,
+            },
+            engine_flags: crate::cli::EngineFlags {
+                allow_audio: false,
+                allow_occlusion: false,
+                tab_freezing: true,
+            },
             remote_debugging_port: None,
             open_urls: urls.iter().map(|url| (*url).to_owned()).collect(),
             switches: Vec::new(),
             framework: None,
-            onboarding: false,
-            ipc: true,
-            force_release_notes: false,
             kept_engine_dir: None,
-            tab_freezing: true,
-            safe_mode: false,
         };
         assert_eq!(
             leave_for_later(&config(&["https://example.com/a"]), Some(&queue), "Ardia"),
