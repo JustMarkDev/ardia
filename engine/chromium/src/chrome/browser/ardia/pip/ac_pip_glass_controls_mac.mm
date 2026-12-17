@@ -32,7 +32,7 @@ constexpr CGFloat kHoveredWashAlpha = 0.1;
 constexpr NSTimeInterval kHoverSeconds = 0.12;
 constexpr NSTimeInterval kReleaseSeconds = 0.15;
 constexpr CGFloat kLabelSlack = 6;
-constexpr CGFloat kLabelAlpha = 0.5;
+constexpr CGFloat kLabelAlpha = 0.95;
 constexpr CGFloat kPlayedAlpha = 0.95;
 constexpr CGFloat kUnplayedAlpha = 0.3;
 constexpr CGFloat kHairlineAlpha = 0.16;
@@ -251,6 +251,8 @@ NSView* MakeMaterial(Material material,
 
 - (instancetype)initWithFrame:(NSRect)frame {
   if ((self = [super initWithFrame:frame])) {
+    self.wantsLayer = YES;
+    self.accessibilityElement = NO;
     _track = [[NSView alloc] initWithFrame:NSZeroRect];
     _track.wantsLayer = YES;
     _track.accessibilityElement = NO;
@@ -267,6 +269,10 @@ NSView* MakeMaterial(Material material,
     _remaining = [self label:NSTextAlignmentRight];
   }
   return self;
+}
+
+- (BOOL)isFlipped {
+  return YES;
 }
 
 - (void)placeTrack:(NSRect)track
@@ -289,17 +295,22 @@ NSView* MakeMaterial(Material material,
   [self drawTrack];
 }
 
-- (void)showFraction:(double)fraction
-         elapsedText:(NSString*)elapsedText
-       remainingText:(NSString*)remainingText {
+- (void)showFraction:(double)fraction duration:(double)duration {
   _fraction = std::clamp(fraction, 0.0, 1.0);
+  [self drawTrack];
+  if (_elapsed.hidden) {
+    return;
+  }
+  const double position = _fraction * duration;
+  NSString* elapsedText = @(ardia_pip_glass::FormatTime(position).c_str());
+  NSString* remainingText =
+      @(ardia_pip_glass::FormatRemaining(duration - position).c_str());
   if (![_elapsed.stringValue isEqualToString:elapsedText]) {
     _elapsed.stringValue = elapsedText;
   }
   if (![_remaining.stringValue isEqualToString:remainingText]) {
     _remaining.stringValue = remainingText;
   }
-  [self drawTrack];
 }
 
 - (void)drawTrack {

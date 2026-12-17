@@ -22,14 +22,12 @@ void DisableActions(void (^changes)(void));
 - (void)useMaterial:(ardia_pip_glass::Material)material contrast:(BOOL)contrast;
 @end
 
-@interface ArdiaPipGlassTimeline : ArdiaPipGlassControl
+@interface ArdiaPipGlassTimeline : NSView
 - (void)placeTrack:(NSRect)track
            elapsed:(NSRect)elapsed
          remaining:(NSRect)remaining
         showLabels:(BOOL)showLabels;
-- (void)showFraction:(double)fraction
-         elapsedText:(NSString*)elapsedText
-       remainingText:(NSString*)remainingText;
+- (void)showFraction:(double)fraction duration:(double)duration;
 @end
 
 #endif

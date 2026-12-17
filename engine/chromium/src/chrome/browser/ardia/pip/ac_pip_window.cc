@@ -9,7 +9,6 @@
 
 #include "base/functional/bind.h"
 #include "chrome/browser/ardia/pip/ac_pip_controls.h"
-#include "chrome/browser/ardia/pip/ac_pip_glass_layout.h"
 #include "chrome/browser/ardia/pip/ac_pip_mac.h"
 #include "chrome/browser/picture_in_picture/picture_in_picture_widget_fade_animator.h"
 #include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
@@ -33,6 +32,7 @@
 
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/ardia/pip/ac_pip_glass_mac.h"
+#include "components/vector_icons/vector_icons.h"
 #include "ui/gfx/geometry/rect_conversions.h"
 #endif
 
@@ -45,6 +45,11 @@ constexpr base::TimeDelta kHideFade = base::Milliseconds(70);
 constexpr base::TimeDelta kSaveBoundsAfterMoves = base::Milliseconds(250);
 constexpr int kSeekButtonSize = 40;
 constexpr int kSeekButtonCenterOffset = 76;
+
+gfx::Point PointerInWindow(const gfx::Rect& bounds) {
+  return display::Screen::Get()->GetCursorScreenPoint() -
+         bounds.OffsetFromOrigin();
+}
 
 void StyleSeekButton(SimpleOverlayWindowImageButton* button) {
   views::InkDrop::Get(button)->SetMode(views::InkDropHost::InkDropMode::OFF);
@@ -129,6 +134,21 @@ void ArdiaVideoOverlayWindow::SetUpViews() {
   play_pause->SetSize({kCenterButtonSize, kCenterButtonSize});
   play_pause_controls_view_ =
       ReplaceView(play_pause_controls_view_, std::move(play_pause));
+#if BUILDFLAG(IS_MAC)
+  auto replace_seek_button = [this](auto& button, auto action,
+                                    const gfx::VectorIcon& icon) {
+    auto replacement = std::make_unique<ArdiaSeekButton>(
+        base::BindRepeating(action, base::Unretained(this)), icon,
+        button->GetTooltipText());
+    button = ReplaceView(button, std::move(replacement));
+  };
+  replace_seek_button(replay_10_seconds_button_,
+                      &VideoOverlayWindowViews::Replay10Seconds,
+                      vector_icons::kReplay10Icon);
+  replace_seek_button(forward_10_seconds_button_,
+                      &VideoOverlayWindowViews::Forward10Seconds,
+                      vector_icons::kForward10Icon);
+#endif
   StyleSeekButton(replay_10_seconds_button_.get());
   StyleSeekButton(forward_10_seconds_button_.get());
 
@@ -170,9 +190,10 @@ void ArdiaVideoOverlayWindow::OnUpdateControlsBounds() {
 
   minimize_button_->SetVisible(false);
 #if BUILDFLAG(IS_MAC)
-  const ardia_pip_glass::Layout layout = ardia_pip_glass::LayoutFor(
+  ac_glass_layout_ = ardia_pip_glass::LayoutFor(
       size.width(), size.height(), is_live_,
       position_.duration().is_max() ? 0 : position_.duration().InSecondsF());
+  const auto& layout = ac_glass_layout_;
   origin_->SetVisible(false);
   close_controls_view_->SetBoundsRect(ToRect(layout.close));
   back_to_tab_button_->SetBoundsRect(ToRect(layout.back_to_tab));
@@ -189,15 +210,12 @@ void ArdiaVideoOverlayWindow::OnUpdateControlsBounds() {
 
 #if BUILDFLAG(IS_MAC)
   play_pause_controls_view_->SetBoundsRect(ToRect(layout.play_pause));
-  replay_10_seconds_button_->SetBoundsRect(ToRect(layout.replay));
-  forward_10_seconds_button_->SetBoundsRect(ToRect(layout.forward));
   if (!layout.shows_skip) {
     replay_10_seconds_button_->SetVisible(false);
     forward_10_seconds_button_->SetVisible(false);
   }
-  ac_progress_bar_->SetBoundsRect(ToRect(layout.timeline));
-  ac_progress_bar_->SetTrack(layout.track.x - layout.timeline.x,
-                             layout.track.right() - layout.timeline.x);
+  ac_progress_bar_->SetBoundsRect(ToRect(layout.scrub));
+  ac_progress_bar_->SetTrack(0, layout.track.width);
   ac_progress_bar_->SetVisible(layout.shows_timeline);
 #else
   const gfx::Point center(size.width() / 2, (size.height() + 1) / 2);
@@ -295,17 +313,15 @@ void ArdiaVideoOverlayWindow::PushGlassState() {
       return;
     }
   }
-  const gfx::Size size = GetBounds().size();
+  const gfx::Rect bounds = GetBounds();
   ArdiaPipGlassState state;
-  state.width = size.width();
-  state.height = size.height();
+  state.width = bounds.width();
+  state.height = bounds.height();
   state.shown = ac_controls_shown_;
   state.animate = ac_controls_animate_;
   state.centre_controls = !vc_controls_container_view_->GetVisible() &&
                           playback_controls_container_view_->GetVisible();
   state.play_pause = play_pause_controls_view_->GetVisible();
-  state.replay = replay_10_seconds_button_->GetVisible();
-  state.forward = forward_10_seconds_button_->GetVisible();
   state.timeline = ac_progress_bar_->GetVisible();
   state.live = is_live_;
   const PlaybackState playback =
@@ -322,6 +338,24 @@ void ArdiaVideoOverlayWindow::PushGlassState() {
     state.rate = position_.playback_rate();
   }
   state.scrub_fraction = ac_progress_bar_->drag_fraction();
+  const gfx::Point pointer = PointerInWindow(bounds);
+  state.expand_track =
+      state.shown && state.centre_controls && state.timeline &&
+      (ac_progress_bar_->dragging() ||
+       ac_glass_layout_.scrub.Contains(pointer.x(), pointer.y()));
+  state.show_details = state.shown && state.centre_controls &&
+                       (state.scrub_fraction ||
+                        ac_glass_layout_.DetailsAt(pointer.x(), pointer.y()) ||
+                        replay_10_seconds_button_->HasFocus() ||
+                        forward_10_seconds_button_->HasFocus());
+  state.replay = replay_10_seconds_button_->GetVisible();
+  state.forward = forward_10_seconds_button_->GetVisible();
+  replay_10_seconds_button_->SetBoundsRect(
+      state.show_details && state.replay ? ToRect(ac_glass_layout_.replay)
+                                         : gfx::Rect());
+  forward_10_seconds_button_->SetBoundsRect(
+      state.show_details && state.forward ? ToRect(ac_glass_layout_.forward)
+                                          : gfx::Rect());
   ac_glass_->Update(state);
 #endif
 }
@@ -488,8 +522,7 @@ void ArdiaVideoOverlayWindow::OnCloseButtonPressed() {
 }
 
 void ArdiaVideoOverlayWindow::HideIdleControlsUnlessPointerOnControl() {
-  const gfx::Point pointer = display::Screen::Get()->GetCursorScreenPoint() -
-                             GetBounds().OffsetFromOrigin();
+  const gfx::Point pointer = PointerInWindow(GetBounds());
   const views::View* controls[] = {
       back_to_tab_button_.get(),        close_controls_view_.get(),
       play_pause_controls_view_.get(),  replay_10_seconds_button_.get(),

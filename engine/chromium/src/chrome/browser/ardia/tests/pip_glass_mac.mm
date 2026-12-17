@@ -133,14 +133,14 @@ int main() {
         !workspace.accessibilityDisplayShouldReduceTransparency;
     const NSInteger style =
         workspace.accessibilityDisplayShouldIncreaseContrast ? 0 : 1;
-    Expect(!glass_expected || views.count == 6, "every control sits on glass");
+    Expect(!glass_expected || views.count == 5, "only the five buttons sit on glass");
     for (NSView* view in views) {
       Expect([[view valueForKey:@"style"] integerValue] == style, "controls use Clear Liquid Glass");
       Expect([view valueForKey:@"tintColor"] == nil, "the glass is not washed with a tint");
     }
     const NSPoint play = NSMakePoint(218, 122);
-    const NSPoint close = NSMakePoint(24, 221);
-    const NSPoint replay = NSMakePoint(142, 122);
+    const NSPoint close = NSMakePoint(414, 222);
+    const NSPoint replay = NSMakePoint(170, 122);
     const NSPoint video = NSMakePoint(110, 60);
     Hover(pip, play);
     Expect(Marked(pip, @"hovered") == 1, "only the button under the pointer lights up");
@@ -169,6 +169,9 @@ int main() {
     glass->Update(state);
     Expect(Marked(pip, @"hovered") == 1, "a button that moves under a still pointer lights up");
     Hover(pip, replay);
+    Expect(Marked(pip, @"hovered") == 0, "the hidden skip stays unlit until details appear");
+    state.show_details = true;
+    glass->Update(state);
     Expect(Marked(pip, @"hovered") == 1, "the skip button under the pointer lights up");
     state.replay = false;
     glass->Update(state);
