@@ -15,7 +15,7 @@ const REVIEWED: &[(&str, &str)] = &[
     ("acted_full_screen.rs watch block", "per-event"),
     ("adopt/refusal.rs ask_in_window executor", "token-captured"),
     ("arc_themes.rs choices thread", "no-telemetry"),
-    ("boot.rs schedule dispatch", "per-event"),
+    ("boot/macos.rs schedule dispatch", "per-event"),
     ("calendar.rs on_change block", "per-event"),
     ("calendar.rs start thread", "per-event"),
     (
@@ -140,7 +140,7 @@ const REVIEWED: &[(&str, &str)] = &[
     ("scroll_phase.rs install block", "per-event"),
     ("scroll_phase.rs install block", "per-event"),
     ("scroll_phase.rs install block", "per-event"),
-    ("scroll_zoom.rs install block", "per-event"),
+    ("scroll_zoom/macos.rs install block", "per-event"),
     (
         "settings_services.rs choose_unpacked_extension thread",
         "no-telemetry",
@@ -174,7 +174,7 @@ const REVIEWED: &[(&str, &str)] = &[
         "token-captured",
     ),
     ("sync_engine/ui_bridge.rs warm thread", "token-captured"),
-    ("system_contrast.rs observe block", "per-event"),
+    ("system_contrast/macos.rs observe block", "per-event"),
     (
         "system_permissions.rs ask_for_notifications block",
         "no-telemetry",

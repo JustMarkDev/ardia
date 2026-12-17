@@ -16,7 +16,7 @@ Issue: #5076. Engine-side C++ for the new parts lands later, built against CI en
 
 Chromium owns the process and its UI-thread loop. The app is a library the engine loads and starts on that thread;
 GPUI runs attached to Chromium's message pump instead of running its own loop (on the Mac:
-`crates/ardia-app/src/boot.rs`, `mod chromium`, `attached_macos_application().run_embedded`).
+`crates/ardia-app/src/boot/macos.rs`, `attached_macos_application().run_embedded`).
 
 | | Windows | Linux |
 |---|---|---|

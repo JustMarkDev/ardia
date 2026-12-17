@@ -1,3 +1,18 @@
+#[cfg(target_os = "linux")]
+#[path = "premain/linux.rs"]
+mod platform;
+#[cfg(target_os = "macos")]
+#[path = "premain/macos.rs"]
+mod platform;
+#[cfg(target_os = "windows")]
+#[path = "premain/windows.rs"]
+mod platform;
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+#[path = "premain/fallback.rs"]
+mod platform;
+
+pub use platform::*;
+
 const MAX_PREMAIN_MS: i64 = 10 * 60_000;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -57,86 +72,6 @@ fn unix_now_us() -> Option<i64> {
     i64::try_from(now.as_micros()).ok()
 }
 
-#[cfg(target_os = "macos")]
-pub fn process_start_us() -> Option<i64> {
-    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
-    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
-    let read = unsafe {
-        libc::proc_pidinfo(
-            libc::getpid(),
-            libc::PROC_PIDTBSDINFO,
-            0,
-            (&mut info as *mut libc::proc_bsdinfo).cast(),
-            size,
-        )
-    };
-    (read == size && info.pbi_start_tvsec > 0)
-        .then(|| info.pbi_start_tvsec as i64 * 1_000_000 + info.pbi_start_tvusec as i64)
-}
-
-#[cfg(target_os = "macos")]
-pub fn sample(cpu_ms: Option<i64>) -> Option<Premain> {
-    let wall_ms = elapsed_ms(process_start_us()?, unix_now_us()?)?;
-    Some(Premain { wall_ms, cpu_ms })
-}
-
-#[cfg(target_os = "linux")]
-fn linux_process_times_us() -> Option<(i64, i64)> {
-    let stat = crate::posix::read_lossy("/proc/self/stat")?;
-    let per_second = u64::try_from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) }).ok()?;
-    let started_us = ticks_to_us(stat_start_ticks(&stat)?, per_second)?;
-    let mut now = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: 0,
-    };
-    if unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &mut now) } != 0 {
-        return None;
-    }
-    #[allow(clippy::useless_conversion)]
-    let now_us = i64::from(now.tv_sec) * 1_000_000 + i64::from(now.tv_nsec) / 1000;
-    Some((started_us, now_us))
-}
-
-#[cfg(target_os = "linux")]
-pub fn sample(cpu_ms: Option<i64>) -> Option<Premain> {
-    let (started_us, now_us) = linux_process_times_us()?;
-    let wall_ms = elapsed_ms(started_us, now_us)?;
-    Some(Premain { wall_ms, cpu_ms })
-}
-
-#[cfg(target_os = "windows")]
-fn windows_process_times() -> Option<(i64, Option<i64>)> {
-    use windows_sys::Win32::Foundation::FILETIME;
-    use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
-    let empty = FILETIME {
-        dwLowDateTime: 0,
-        dwHighDateTime: 0,
-    };
-    let (mut created, mut exited, mut kernel, mut user) = (empty, empty, empty, empty);
-    let read = unsafe {
-        GetProcessTimes(
-            GetCurrentProcess(),
-            &mut created,
-            &mut exited,
-            &mut kernel,
-            &mut user,
-        )
-    } != 0;
-    if !read {
-        return None;
-    }
-    let ticks = |t: FILETIME| (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime);
-    let cpu_ms = i64::try_from(ticks(kernel).saturating_add(ticks(user)) / 10_000).ok();
-    Some((filetime_to_unix_us(ticks(created))?, cpu_ms))
-}
-
-#[cfg(target_os = "windows")]
-pub fn sample(_cpu_ms: Option<i64>) -> Option<Premain> {
-    let (started_us, cpu_ms) = windows_process_times()?;
-    let wall_ms = elapsed_ms(started_us, unix_now_us()?)?;
-    Some(Premain { wall_ms, cpu_ms })
-}
-
 #[cfg(any(target_os = "linux", test))]
 fn unix_start_us(started_us: i64, boottime_us: i64, unix_us: i64) -> Option<i64> {
     if started_us <= 0 || started_us > boottime_us {
@@ -147,29 +82,8 @@ fn unix_start_us(started_us: i64, boottime_us: i64, unix_us: i64) -> Option<i64>
         .filter(|us| *us > 0)
 }
 
-#[cfg(target_os = "linux")]
-fn process_start_us() -> Option<i64> {
-    let (started_us, now_us) = linux_process_times_us()?;
-    unix_start_us(started_us, now_us, unix_now_us()?)
-}
-
-#[cfg(target_os = "windows")]
-fn process_start_us() -> Option<i64> {
-    Some(windows_process_times()?.0)
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-fn process_start_us() -> Option<i64> {
-    None
-}
-
 pub fn process_start_ms() -> Option<i64> {
-    process_start_us().map(|us| us / 1000)
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-pub fn sample(_cpu_ms: Option<i64>) -> Option<Premain> {
-    None
+    platform::process_start_us().map(|us| us / 1000)
 }
 
 #[cfg(test)]

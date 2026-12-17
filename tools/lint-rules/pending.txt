@@ -54,6 +54,7 @@ process-wide-mutable-static crates/ardia-app/src/power_up.rs the power-up sound 
 process-wide-mutable-static crates/ardia-app/src/screen_capture/macos.rs screen-capture sources cached from the system
 process-wide-mutable-static crates/ardia-app/src/scripting/mac.rs the Apple Event command queue, one handler per process
 process-wide-mutable-static crates/ardia-app/src/scroll_zoom.rs the ⌘-scroll zoom in flight and tabs the user zoomed; input state, candidate for control_scope::PerScope
+process-wide-mutable-static crates/ardia-app/src/scroll_zoom/macos.rs trackpad classification cached by system-wide HID sender ID across windows
 process-wide-mutable-static crates/ardia-app/src/shutdown_watchdog.rs the quit deadline of this process
 process-wide-mutable-static crates/ardia-app/src/symbols.rs rendered SF Symbol images, a read-only render cache for the process
 process-wide-mutable-static crates/ardia-sync/src/owner_check.rs when the keychain granted sync ownership this run, process-wide by nature
