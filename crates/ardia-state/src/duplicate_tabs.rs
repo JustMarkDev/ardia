@@ -3,7 +3,7 @@ use ardia_browsing_core::duplicates::{DuplicateCandidate, duplicate_ids};
 use crate::TabId;
 use crate::state::BrowserState;
 
-pub use ardia_browsing_core::duplicates::same_page_key;
+pub use ardia_browsing_core::duplicates::{PageKey, same_page_key};
 
 pub fn duplicate_tab_ids(state: &BrowserState, window: &str) -> Vec<TabId> {
     let tabs = state.view_tabs(window, None);
@@ -77,9 +77,12 @@ mod tests {
     fn page_keys_keep_the_fragment_and_ignore_a_trailing_slash() {
         assert_eq!(
             same_page_key("https://a.test/x/#top"),
-            ("https://a.test/x", "top")
+            same_page_key("https://a.test/x#top")
         );
-        assert_eq!(same_page_key("https://a.test/"), ("https://a.test", ""));
+        assert_eq!(
+            same_page_key("https://a.test/"),
+            same_page_key("https://a.test")
+        );
         assert_ne!(
             same_page_key("https://a.test/#/inbox"),
             same_page_key("https://a.test/#/settings")

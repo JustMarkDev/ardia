@@ -17,13 +17,16 @@ nonisolated public enum DeckDuplicates {
 
   public static func samePageKey(_ url: String) -> String {
     let parts = url.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)
-    let document = withoutTrailingSlash(parts[0])
-    let fragment = parts.count > 1 ? withoutTrailingSlash(parts[1]) : ""
-    return fragment.isEmpty ? String(document) : "\(document)#\(fragment)"
+    let document = withoutTrailingPathSlash(parts[0])
+    let fragment = parts.count > 1 ? withoutTrailingPathSlash(parts[1]) : ""
+    return fragment.isEmpty ? document : "\(document)#\(fragment)"
   }
 
-  static func withoutTrailingSlash(_ part: Substring) -> Substring {
-    part.hasSuffix("/") ? part.dropLast() : part
+  static func withoutTrailingPathSlash(_ part: Substring) -> String {
+    let end = part.firstIndex(of: "?") ?? part.endIndex
+    let path = part[..<end]
+    guard path.hasSuffix("/") else { return String(part) }
+    return String(path.dropLast() + part[end...])
   }
 
   public static func ids(in candidates: [Candidate], selected: String?) -> [String] {

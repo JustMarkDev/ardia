@@ -1,12 +1,23 @@
 use std::collections::{HashMap, HashSet};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PageKey<'a> {
+    document: (&'a str, &'a str),
+    fragment: (&'a str, &'a str),
+}
+
+fn path_and_query(part: &str) -> (&str, &str) {
+    let (path, query) = part.split_at(part.find('?').unwrap_or(part.len()));
+    (path.strip_suffix('/').unwrap_or(path), query)
+}
+
 #[must_use]
-pub fn same_page_key(url: &str) -> (&str, &str) {
+pub fn same_page_key(url: &str) -> PageKey<'_> {
     let (document, fragment) = url.split_once('#').unwrap_or((url, ""));
-    (
-        document.strip_suffix('/').unwrap_or(document),
-        fragment.strip_suffix('/').unwrap_or(fragment),
-    )
+    PageKey {
+        document: path_and_query(document),
+        fragment: path_and_query(fragment),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,7 +57,7 @@ pub fn duplicate_ids<'a>(
     candidates: &[DuplicateCandidate<'a>],
     selected: Option<&str>,
 ) -> Vec<&'a str> {
-    let mut pages: HashMap<(&str, &str), SamePage<'a>> = HashMap::new();
+    let mut pages: HashMap<PageKey<'_>, SamePage<'a>> = HashMap::new();
     for tab in candidates.iter().filter(|tab| !tab.url.is_empty()) {
         let page = pages.entry(same_page_key(tab.url)).or_default();
         if tab.held {
@@ -92,13 +103,19 @@ mod tests {
     fn page_keys_keep_the_fragment_and_ignore_a_trailing_slash() {
         assert_eq!(
             same_page_key("https://a.test/x/#top"),
-            ("https://a.test/x", "top")
+            same_page_key("https://a.test/x#top")
         );
-        assert_eq!(same_page_key("https://a.test/"), ("https://a.test", ""));
-        assert_eq!(same_page_key("https://a.test/#"), ("https://a.test", ""));
         assert_eq!(
+            same_page_key("https://a.test/"),
+            same_page_key("https://a.test")
+        );
+        assert_eq!(
+            same_page_key("https://a.test/#"),
+            same_page_key("https://a.test")
+        );
+        assert_ne!(
             same_page_key("https://a.test/x?y=1"),
-            ("https://a.test/x?y=1", "")
+            same_page_key("https://a.test/x?y=2")
         );
         assert_eq!(
             same_page_key("https://a.test/#/inbox/"),
@@ -115,6 +132,25 @@ mod tests {
         assert_ne!(
             same_page_key("https://a.test/x#top"),
             same_page_key("https://a.test/x")
+        );
+    }
+
+    #[test]
+    fn only_trailing_path_slashes_make_duplicates() {
+        let tabs = [
+            tab("slash", "https://a.test/x?q=/", 1),
+            tab("empty", "https://a.test/x?q=", 2),
+            tab("route-slash", "https://a.test/#/search?q=/", 3),
+            tab("route-empty", "https://a.test/#/search?q=", 4),
+            tab("path", "https://a.test/x", 5),
+            tab("path-copy", "https://a.test/x/", 1),
+            tab("query", "https://a.test/x?q=1", 6),
+            tab("query-copy", "https://a.test/x/?q=1", 1),
+            tab("route-copy", "https://a.test/#/search/?q=/", 0),
+        ];
+        assert_eq!(
+            duplicate_ids(&tabs, None),
+            vec!["path-copy", "query-copy", "route-copy"]
         );
     }
 

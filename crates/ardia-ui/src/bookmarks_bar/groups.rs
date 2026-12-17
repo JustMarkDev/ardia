@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use ardia_state::GroupId;
 use ardia_state::bookmarks::{BookmarkNode, BookmarkTree};
+use ardia_state::duplicate_tabs::{PageKey, same_page_key as page_key};
 use ardia_state::groups::FolderLook;
 use ardia_state::tabs::TabSnapshot;
 use ardia_state::windows::WindowKind;
@@ -19,15 +20,6 @@ pub const MAX_DRAFT_LINKS: usize = 5000;
 fn opens(url: &str) -> bool {
     let lower = url.get(..8).unwrap_or(url).to_ascii_lowercase();
     lower.starts_with("https://") || lower.starts_with("http://")
-}
-
-fn page_key(url: &str) -> (String, String) {
-    let (document, fragment) = url.split_once('#').unwrap_or((url, ""));
-    let (path, query) = document.split_at(document.find('?').unwrap_or(document.len()));
-    (
-        format!("{}{query}", path.strip_suffix('/').unwrap_or(path)),
-        fragment.strip_suffix('/').unwrap_or(fragment).to_owned(),
-    )
 }
 
 pub fn makes_group(tree: &BookmarkTree, folder: &BookmarkId) -> bool {
@@ -54,7 +46,7 @@ pub fn restorable_arc_holder(tree: &BookmarkTree, folder: &BookmarkId) -> bool {
         })
 }
 
-fn pinned_pages(state: &BrowserState, profile: &ProfileId) -> HashSet<(String, String)> {
+fn pinned_pages<'a>(state: &'a BrowserState, profile: &ProfileId) -> HashSet<PageKey<'a>> {
     let grouped: HashSet<&TabId> = state
         .groups
         .values()
@@ -161,7 +153,7 @@ struct Planner<'a> {
     tree: &'a BookmarkTree,
     window: &'a WindowId,
     profile: &'a ProfileId,
-    seen: HashSet<(String, String)>,
+    seen: HashSet<PageKey<'a>>,
     taken: usize,
     made: &'a mut Made,
 }
@@ -191,7 +183,8 @@ impl Planner<'_> {
                     }
                 }
                 Some(BookmarkNode::Url { url, title, .. }) => {
-                    if !opens(url) || self.seen.contains(&page_key(url)) {
+                    let key = page_key(url);
+                    if !opens(url) || self.seen.contains(&key) {
                         continue;
                     }
                     if self.taken >= MAX_DRAFT_LINKS {
@@ -199,7 +192,7 @@ impl Planner<'_> {
                         continue;
                     }
                     self.taken += 1;
-                    self.seen.insert(page_key(url));
+                    self.seen.insert(key);
                     if let Some(tab) = new_tab_in(self.host, self.window, url, title, self.profile)
                     {
                         planned.tabs.push(tab);
@@ -435,7 +428,15 @@ mod tests {
             page_key("https://a.example/x?q=/#top"),
             page_key("https://a.example/x?q=#top")
         );
+        assert_ne!(
+            page_key("https://a.example/#/search?q=/"),
+            page_key("https://a.example/#/search?q=")
+        );
         for (a, b) in [
+            (
+                "https://a.example/#/search?q=/",
+                "https://a.example/#/search/?q=/",
+            ),
             ("https://a.example/x", "https://a.example/x/"),
             ("https://a.example/x?q=1", "https://a.example/x/?q=1"),
             ("https://a.example/x?q=/", "https://a.example/x/?q=/#"),

@@ -88,6 +88,14 @@ struct DeckTabCleanupTests {
     #expect(DeckDuplicates.samePageKey("") == "")
   }
 
+  @Test func `page keys drop path slashes and preserve query slashes`() {
+    for path in ["https://a.example/x", "https://a.example#/search"] {
+      #expect(DeckDuplicates.samePageKey(path + "?q=/") != DeckDuplicates.samePageKey(path + "?q="))
+      #expect(DeckDuplicates.samePageKey(path + "/?q=1") == DeckDuplicates.samePageKey(path + "?q=1"))
+      #expect(DeckDuplicates.samePageKey(path + "/?q=/") == path + "?q=/")
+    }
+  }
+
   @Test func `duplicates keep the selected tab, else the most recent one, and list the rest in tab order`() {
     let candidates = [
       DeckDuplicates.Candidate(id: "a", url: "https://x.example/", lastActiveMs: 5),

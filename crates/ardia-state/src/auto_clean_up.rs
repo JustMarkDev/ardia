@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::duplicate_tabs::same_page_key;
+use crate::duplicate_tabs::{PageKey, same_page_key};
 use crate::groups::pinned_group_members;
 use crate::model::Millis;
 use crate::state::BrowserState;
@@ -349,7 +349,7 @@ fn candidates_with(
         .collect();
     let mut out: HashSet<TabId> = HashSet::new();
     if include_duplicates {
-        let mut by_page: Vec<((&str, &str), Vec<&Tab>)> = Vec::new();
+        let mut by_page: Vec<(PageKey<'_>, Vec<&Tab>)> = Vec::new();
         for t in &tabs {
             if t.url.is_empty() {
                 continue;
@@ -749,6 +749,25 @@ mod tests {
             closed.cleaned_tabs_for(main.as_str()).len(),
             from_main.len()
         );
+    }
+
+    #[test]
+    fn manual_clean_up_keeps_distinct_query_slashes() {
+        let store = BrowserStore::in_memory(BrowserState::default(), IdGen::with_launch("queries"));
+        let (window, tabs) = window_with(
+            &store,
+            WindowKind::Main,
+            &[
+                "https://app.test/x?q=/",
+                "https://app.test/x?q=",
+                "https://app.test/#/search?q=/",
+                "https://app.test/#/search?q=",
+                "https://app.test/x/?q=1",
+                "https://app.test/x?q=1",
+            ],
+        );
+        let manual = store.read(|s| clean_up_candidates(s, window.as_str(), 24 * HOUR, T0 + HOUR));
+        assert_eq!(manual, vec![tabs[4].clone()]);
     }
 
     #[test]
