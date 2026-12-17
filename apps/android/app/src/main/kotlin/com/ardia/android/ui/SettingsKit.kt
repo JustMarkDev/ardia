@@ -1,6 +1,7 @@
 package com.ardia.android.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -29,7 +30,6 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.ListItemShapes
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MediumTopAppBar
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedListItem
@@ -56,6 +56,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
@@ -74,6 +75,8 @@ import com.ardia.design.BadgePalette
 import com.ardia.design.BadgeTone
 import com.ardia.design.Corners
 import com.ardia.design.Radius
+import com.ardia.design.SemanticColors
+import com.ardia.design.Spacing
 
 internal object SettingsLayout {
     val rowInset = 16.dp
@@ -142,11 +145,12 @@ internal fun SettingsFrame(
     title: String,
     back: (() -> Unit)?,
     close: (() -> Unit)?,
-    mediumAppBar: Boolean = false,
+    bottomBar: (@Composable () -> Unit)? = null,
+    scrollState: ScrollState = rememberScrollState(),
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val scrollBehavior = if (mediumAppBar) TopAppBarDefaults.exitUntilCollapsedScrollBehavior() else TopAppBarDefaults.pinnedScrollBehavior()
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val topColors = TopAppBarDefaults.topAppBarColors(
         containerColor = scheme.surfaceContainer,
         scrolledContainerColor = scheme.surfaceContainer,
@@ -159,29 +163,23 @@ internal fun SettingsFrame(
         modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = scheme.surfaceContainer,
         topBar = {
-            if (mediumAppBar) {
-                MediumTopAppBar(
-                    title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    navigationIcon = navIcon,
-                    colors = topColors,
-                    scrollBehavior = scrollBehavior,
-                )
-            } else {
-                TopAppBar(
-                    title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    navigationIcon = navIcon,
-                    colors = topColors,
-                    scrollBehavior = scrollBehavior,
-                )
-            }
+            TopAppBar(
+                title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                navigationIcon = navIcon,
+                colors = topColors,
+                scrollBehavior = scrollBehavior,
+            )
         },
+        bottomBar = { bottomBar?.invoke() },
     ) { innerPadding ->
+        val body = Modifier.fillMaxSize()
+        val scrollable = if (bottomBar == null) {
+            body.verticalScroll(scrollState).padding(innerPadding)
+        } else {
+            body.padding(innerPadding).verticalScroll(scrollState)
+        }
         Column(
-            Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(innerPadding)
-                .padding(bottom = 32.dp),
+            scrollable.padding(bottom = Spacing.section),
             content = content,
         )
     }
@@ -201,15 +199,24 @@ private fun SettingsBarBackButton(onClick: () -> Unit) {
 private fun hairline(): Dp = with(LocalDensity.current) { 1f.toDp() }
 
 @Composable
-internal fun SettingsGroup(header: String? = null, footer: String? = null, content: SettingsGroupScope.() -> Unit) {
+internal fun Modifier.settingsMargins(): Modifier {
+    val side = LocalSettingsPaneSide.current
+    return padding(
+        start = if (side == SettingsPaneSide.Detail) Spacing.page / 2 else Spacing.page,
+        end = if (side == SettingsPaneSide.List) Spacing.page / 2 else Spacing.page,
+    )
+}
+
+@Composable
+internal fun SettingsGroup(
+    header: String? = null,
+    footer: String? = null,
+    content: SettingsGroupScope.() -> Unit,
+) {
     val scheme = MaterialTheme.colorScheme
     val items = SettingsGroupScope().apply(content).items
     if (items.isEmpty()) return
-    val side = LocalSettingsPaneSide.current
-    val margin = 16.dp
-    val start = if (side == SettingsPaneSide.Detail) margin / 2 else margin
-    val end = if (side == SettingsPaneSide.List) margin / 2 else margin
-    Column(Modifier.fillMaxWidth().padding(top = margin, start = start, end = end)) {
+    Column(Modifier.fillMaxWidth().settingsMargins().padding(top = Spacing.page)) {
         if (header != null) {
             Text(
                 header,
@@ -250,12 +257,14 @@ internal fun SettingsGroup(header: String? = null, footer: String? = null, conte
 }
 
 @Composable
-internal fun SettingsIconBadge(tint: SettingsBadgeTint, content: @Composable (Color) -> Unit) {
-    Box(
-        Modifier.size(SettingsLayout.badge).clip(CircleShape).background(tint.container),
-        contentAlignment = Alignment.Center,
-    ) {
-        content(tint.content)
+internal fun SettingsIconBadge(tint: SettingsBadgeTint, tonal: Boolean = false, content: @Composable (Color) -> Unit) {
+    val colors = SemanticColors.current
+    val side = if (tonal) Spacing.section else SettingsLayout.badge
+    val shape = if (tonal) Corners.tile else CircleShape
+    val fill = if (tonal) lerp(colors.panel, tint.container, 0.32f) else tint.container
+    val ink = if (tonal) lerp(tint.container, colors.text, 0.65f) else tint.content
+    Box(Modifier.size(side).clip(shape).background(fill), contentAlignment = Alignment.Center) {
+        content(ink)
     }
 }
 
@@ -314,13 +323,17 @@ private fun SettingsSegmentedRow(
             disabledContentColor = if (dim) scheme.onSurface.copy(alpha = 0.38f) else scheme.onSurface,
             disabledSupportingContentColor = if (dim) scheme.onSurfaceVariant.copy(alpha = 0.38f) else scheme.onSurfaceVariant,
         ),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(Spacing.page),
         content = {
             Text(title, style = MaterialType.bodyLarge, color = titleColor?.copy(alpha = alpha) ?: Color.Unspecified)
         },
         supportingContent = supporting?.let {
             {
-                Text(it, style = MaterialType.bodyMedium, color = supportingColor?.copy(alpha = alpha) ?: Color.Unspecified)
+                Text(
+                    it,
+                    style = MaterialType.bodyMedium,
+                    color = supportingColor?.copy(alpha = alpha) ?: Color.Unspecified,
+                )
             }
         },
         leadingContent = leading?.let {
@@ -338,26 +351,19 @@ internal fun SettingsNavRow(
     detail: String? = null,
     value: String? = null,
     valueActs: Boolean = false,
-    valueWarning: Boolean = false,
     leading: (@Composable () -> Unit)? = null,
     opensOutside: Boolean = false,
     enabled: Boolean = true,
     dot: Boolean = false,
-    isSelected: Boolean = false,
     onClick: (() -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val supporting = value ?: detail
-    val supportingColor = when {
-        valueWarning -> scheme.error
-        valueActs && value != null -> scheme.primary
-        else -> null
-    }
+    val supportingColor = if (valueActs && value != null) scheme.primary else null
     SettingsSegmentedRow(
         title = title,
         onClick = onClick,
         supporting = supporting,
-        selected = isSelected,
         enabled = enabled,
         supportingColor = supportingColor,
         leading = leading,

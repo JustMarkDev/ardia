@@ -30,7 +30,7 @@ struct TileLabel: View {
   var body: some View {
     if typeSize.isAccessibilitySize {
       VStack(alignment: .leading, spacing: Spacing.tight) {
-        SettingsIconTile(systemImage: systemImage, tint: tint)
+        SettingsIconTile(systemImage: systemImage, tint: tint, tonal: true)
         Text(title)
       }
       .accessibilityElement(children: .combine)
@@ -38,7 +38,7 @@ struct TileLabel: View {
       Label {
         Text(title)
       } icon: {
-        SettingsIconTile(systemImage: systemImage, tint: tint)
+        SettingsIconTile(systemImage: systemImage, tint: tint, tonal: true)
       }
     }
   }

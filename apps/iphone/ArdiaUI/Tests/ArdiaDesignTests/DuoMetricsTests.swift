@@ -56,15 +56,25 @@ struct DuoMetricsTests {
     #expect(DuoMetrics.toolbarLayout(width: 200).addressMaxWidth == 0)
   }
 
-  @Test func `the command bar starts 127 under the card top, 35 in, and stops 24 over the keyboard or at 484`() {
+  @Test func `the command bar spans the Duo cover below its status strip`() {
+    let insets = EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84)
+    let cover = ScreenSpace(size: CGSize(width: 382, height: 644), safeInsets: insets, hinge: .closed)
+    #expect(DuoMetrics.commandBarIgnoredEdges(in: cover) == [.top, .trailing])
+    let bar = DuoMetrics.commandBarPlacement(availableWidth: cover.screen.width, safeTop: insets.top, keyboardTop: 374)
+    #expect(bar == .init(top: 160, left: 16, width: 434, maxHeight: 190))
+  }
+
+  @Test func `the command bar starts 127 under the card top and stops 24 over the keyboard or at 484`() {
     let (screen, insets) = Self.portrait
-    let upright = DuoMetrics.commandBarPlacement(width: screen.width, insets: insets, keyboardTop: DuoMetrics.commandBarKeyboardTop(height: screen.height, lift: 336))
-    #expect(upright == .init(top: 190, left: 35, width: 599, maxHeight: 401))
-    let tall = DuoMetrics.commandBarPlacement(width: screen.width, insets: insets, keyboardTop: DuoMetrics.commandBarKeyboardTop(height: screen.height, lift: 34))
+    let upright = DuoMetrics.commandBarPlacement(availableWidth: screen.width, safeTop: insets.top, keyboardTop: DuoMetrics.commandBarKeyboardTop(height: screen.height, lift: 336))
+    #expect(upright == .init(top: 190, left: 16, width: 637, maxHeight: 401))
+    let tall = DuoMetrics.commandBarPlacement(availableWidth: screen.width, safeTop: insets.top, keyboardTop: DuoMetrics.commandBarKeyboardTop(height: screen.height, lift: 34))
     #expect(tall.maxHeight == 484)
-    let side = DuoMetrics.commandBarPlacement(width: Self.landscape.screen.width, insets: Self.landscape.insets, keyboardTop: DuoMetrics.commandBarKeyboardTop(height: Self.landscape.screen.height, lift: 21))
-    #expect(side == .init(top: 160, left: 94, width: 763, maxHeight: 464))
-    #expect(DuoMetrics.commandBarPlacement(width: Self.landscape.screen.width, insets: Self.landscape.insets, keyboardTop: 100).maxHeight == 0)
+    #expect(DuoMetrics.commandBarIgnoredEdges(in: ScreenSpace(safeInsets: Self.landscape.insets)) == .top)
+    let safeWidth = Self.landscape.screen.width - Self.landscape.insets.leading - Self.landscape.insets.trailing
+    let side = DuoMetrics.commandBarPlacement(availableWidth: safeWidth, safeTop: Self.landscape.insets.top, keyboardTop: DuoMetrics.commandBarKeyboardTop(height: Self.landscape.screen.height, lift: 21))
+    #expect(side == .init(top: 160, left: 16, width: 801, maxHeight: 464))
+    #expect(DuoMetrics.commandBarPlacement(availableWidth: safeWidth, safeTop: Self.landscape.insets.top, keyboardTop: 100).maxHeight == 0)
   }
 
   @Test func `with the keyboard up, the command bar stays at the same screen spot inside the lifted search stage`() {
@@ -73,10 +83,10 @@ struct DuoMetricsTests {
     let stage = screen.height - insets.bottom
     let stageTop = DuoMetrics.commandBarKeyboardTop(height: screen.height, lift: lift) - stage
     #expect(stageTop == -302)
-    let riding = DuoMetrics.commandBarPlacement(width: screen.width, insets: insets, keyboardTop: stage, stageTop: stageTop)
-    #expect(riding == .init(top: 492, left: 35, width: 599, maxHeight: 401))
+    let riding = DuoMetrics.commandBarPlacement(availableWidth: screen.width, safeTop: insets.top, keyboardTop: stage, stageTop: stageTop)
+    #expect(riding == .init(top: 492, left: 16, width: 637, maxHeight: 401))
     #expect(riding.top + stageTop == 190)
-    let resting = DuoMetrics.commandBarPlacement(width: screen.width, insets: insets, keyboardTop: stage, stageTop: 0)
+    let resting = DuoMetrics.commandBarPlacement(availableWidth: screen.width, safeTop: insets.top, keyboardTop: stage, stageTop: 0)
     #expect(resting.top == 190)
   }
 

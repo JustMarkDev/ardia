@@ -48,16 +48,36 @@ import Testing
 }
 
 @Suite struct SettingsRoutesTests {
-  @Test func rootRowsFollowOffersInThreeGroups() {
-    let all = SettingsRootRow.groups(SettingsOffers(experimental: true)).map { $0.map(\.page) }
-    #expect(all == [[.general, .passwords, .tabs], [.appearance, .search, .pictureInPicture], [.siteSettings, .airTraffic, .experimental]])
-    #expect(SettingsRootRow.rows(SettingsOffers(experimental: true)).map(\.page) == all.flatMap(\.self))
-    let bare = SettingsRootRow.groups(SettingsOffers(sync: false, pictureInPicture: false)).map { $0.map(\.page) }
-    #expect(bare == [[.general, .tabs], [.appearance, .search], [.siteSettings, .airTraffic]])
+  @Test func rootRowsFollowOffersInOneList() {
+    let all = SettingsRootRow.rows(SettingsOffers(experimental: true)).map(\.page)
+    #expect(all == [.sync, .general, .passwords, .tabs, .appearance, .search, .pictureInPicture, .siteSettings, .airTraffic, .experimental])
+    let bare = SettingsRootRow.rows(SettingsOffers(sync: false, pictureInPicture: false)).map(\.page)
+    #expect(bare == [.general, .tabs, .appearance, .search, .siteSettings, .airTraffic])
     #expect(SettingsPage.siteSettings.title == "Site Settings")
     #expect(SettingsPage(name: "notifications") == .notifications)
     #expect(NotificationsState().kinds(SettingsOffers(sync: false)) == [.downloads])
     #expect(NotificationsState().kinds(SettingsOffers()) == [.downloads, .macTabs])
+  }
+
+  @Test func searchFindsOfferedPagesAndPrefersTitleMatches() {
+    let services = DemoSettingsServices()
+    func results(_ query: String) -> [SettingsPage] {
+      SettingsRootRow.rows(matching: query, in: services).map(\.page)
+    }
+    #expect(results("  ") == SettingsRootRow.rows(services.offers).map(\.page))
+    #expect(results("  ENGINE  search ") == [.searchEngine, .search])
+    #expect(results("google") == [.searchEngine])
+    #expect(results("site searches") == [.siteSearches])
+    #expect(results("clear history") == [.clearData])
+    #expect(results("glass clarity") == [.appearance])
+    #expect(results("recovery phrase") == [.sync])
+    #expect(results("theme").isEmpty)
+    services.themes = FakeThemes()
+    #expect(results("theme") == [.theme])
+    services.offers = SettingsOffers(sync: false, pictureInPicture: false, defaultBrowser: false, appIcons: false)
+    for query in ["sync", "password", "pip", "default browser", "app icon", "summarize"] {
+      #expect(results(query).isEmpty)
+    }
   }
 
   @Test func pageNamesRoundTrip() {

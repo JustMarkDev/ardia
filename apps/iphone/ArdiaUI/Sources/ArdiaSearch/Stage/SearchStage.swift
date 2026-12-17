@@ -91,7 +91,7 @@ struct SearchStage: View {
         .incognitoGlassScheme(incognito)
       }
     }
-    .ignoresSafeArea(.container, edges: .top)
+    .ignoresSafeArea(.container, edges: commandBar ? DuoMetrics.commandBarIgnoredEdges(in: screenSpace) : .top)
     .ignoresSafeArea(.keyboard)
     .accessibilityAddTraits(.isModal)
     .accessibilityAction(.escape) { close(fromDrag: false) }
@@ -121,8 +121,12 @@ struct SearchStage: View {
 
   private func commandBarPlacement(container proxy: GeometryProxy) -> DuoMetrics.CommandBarPlacement? {
     guard commandBar else { return nil }
-    let insets = EdgeInsets(top: screenSpace.safeInsets.top, leading: proxy.safeAreaInsets.leading, bottom: 0, trailing: proxy.safeAreaInsets.trailing)
-    return DuoMetrics.commandBarPlacement(width: proxy.size.width, insets: insets, keyboardTop: proxy.size.height, stageTop: proxy.frame(in: .global).minY)
+    return DuoMetrics.commandBarPlacement(
+      availableWidth: proxy.size.width,
+      safeTop: screenSpace.safeInsets.top,
+      keyboardTop: proxy.size.height,
+      stageTop: proxy.frame(in: .global).minY
+    )
   }
 
   private var hasPhonePanel: Bool {
