@@ -8,6 +8,8 @@ mod tests {
         "control_events/regressions.rs NEXT",
         "control_ops/logpoints.rs NEXT_ID",
         "control_ops/logpoints.rs RETAINED_MAP_BYTES",
+        "control_peer/linux.rs RUNNER_SCANS",
+        "control_peer/macos.rs NULL_RELEASES",
         "control_scope.rs NEXT_SCOPE",
         "control_signals.rs APP_ACTIVE",
         "control_signals.rs ASLEEP",

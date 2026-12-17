@@ -30,7 +30,6 @@
     "crates/ardia-app/src/control_ops/tab_engine.rs": 1822,
     "crates/ardia-app/src/control_ops/trace.rs": 1178,
     "crates/ardia-app/src/control_ops/windows.rs": 1062,
-    "crates/ardia-app/src/control_peer.rs": 990,
     "crates/ardia-app/src/control_protocol.rs": 670,
     "crates/ardia-app/src/control_tabs.rs": 973,
     "crates/ardia-app/src/coordinator.rs": 4923,
