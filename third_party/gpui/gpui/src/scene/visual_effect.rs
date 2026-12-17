@@ -1,7 +1,7 @@
 use super::{DrawOrder, PaintNativeView, PaintOperation, Primitive, Scene};
 use crate::{
-    BackdropAppearance, BackdropGradients, Bounds, ContentMask, Corners, GrainTexture, Point, Rgba,
-    ScaledPixels, point,
+    BackdropAppearance, BackdropGradients, BorderStyle, Bounds, ContentMask, Corners, GrainTexture,
+    Point, Rgba, ScaledPixels, point,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -144,6 +144,8 @@ pub struct VisualEffectRegion {
     pub content_mask: Bounds<ScaledPixels>,
     /// The radius of each corner, clamped to fit the bounds.
     pub corner_radii: Corners<ScaledPixels>,
+    /// Whether the corners follow the platform's continuous curve.
+    pub continuous: bool,
     /// The material shown.
     pub material: VisualEffectMaterial,
     /// What the material blurs.
@@ -245,7 +247,7 @@ impl Scene {
         };
         let cutouts = match region.triangle {
             Some(corners) => triangle_cutouts(region.bounds, corners, region.visible_bounds()),
-            None => rounded_cutouts(region.bounds, region.corner_radii),
+            None => rounded_cutouts(region.bounds, region.corner_radii, region.continuous),
         };
         for bounds in cutouts {
             if bounds.intersects(&region.content_mask) {
@@ -266,6 +268,7 @@ impl Scene {
 fn rounded_cutouts(
     bounds: Bounds<ScaledPixels>,
     corner_radii: Corners<ScaledPixels>,
+    continuous: bool,
 ) -> SmallVec<[Bounds<ScaledPixels>; 32]> {
     let mut cutouts = SmallVec::new();
     if bounds.is_empty() {
@@ -274,25 +277,40 @@ fn rounded_cutouts(
     let (left, top) = (bounds.left().0, bounds.top().0);
     let (right, bottom) = (bounds.right().0, bounds.bottom().0);
     let limit = (right - left).min(bottom - top) / 2.;
-    let radius = |corner: ScaledPixels| {
+    let clamped = [
+        corner_radii.top_left,
+        corner_radii.top_right,
+        corner_radii.bottom_right,
+        corner_radii.bottom_left,
+    ]
+    .map(|corner| {
         if corner.0.is_nan() || corner.0 < 1. {
             0.
         } else {
             corner.0.min(limit)
         }
+    });
+    let largest = clamped.into_iter().fold(0., f32::max);
+    let uniform = clamped
+        .iter()
+        .all(|corner| *corner == 0. || *corner == largest);
+    let (extent, exponent) = if continuous && uniform {
+        (
+            BorderStyle::CONTINUOUS_EXTENT,
+            BorderStyle::CONTINUOUS_EXPONENT,
+        )
+    } else {
+        (1., 2.)
     };
-    let [top_left, top_right, bottom_right, bottom_left] = [
-        radius(corner_radii.top_left),
-        radius(corner_radii.top_right),
-        radius(corner_radii.bottom_right),
-        radius(corner_radii.bottom_left),
-    ];
+    let [top_left, top_right, bottom_right, bottom_left] =
+        clamped.map(|radius| (radius * extent).min(limit));
     let inset = |radius: f32, row: f32| {
         if row >= radius {
             0.
         } else {
-            let distance = radius - row;
-            (radius - (radius * radius - distance * distance).max(0.).sqrt()).ceil()
+            let distance = (radius - row) / radius;
+            let reach = (1. - distance.powf(exponent)).max(0.).powf(1. / exponent);
+            (radius - radius * reach).ceil()
         }
     };
     let bands = |first: f32, second: f32| {
@@ -468,6 +486,7 @@ mod tests {
             order: 0,
             bounds: bounds(x, 0., 10., 10.),
             content_mask: bounds(-100., -100., 400., 400.),
+            continuous: false,
             corner_radii: Corners::default(),
             material: VisualEffectMaterial::Sidebar,
             blending: VisualEffectBlending::BehindWindow,
@@ -586,7 +605,7 @@ mod tests {
     fn rounded_cutouts_cover_each_corner_from_inside() {
         let frame = bounds(10., 20., 120., 80.);
         let radii = corners(24., 0., 8., 40.);
-        let cutouts = rounded_cutouts(frame, radii);
+        let cutouts = rounded_cutouts(frame, radii, false);
         let inside = |x: f32, y: f32| {
             let (left, top, right, bottom) = (10., 20., 130., 100.);
             let corner = |radius: f32, cx: f32, cy: f32, in_x: bool, in_y: bool| {
@@ -625,14 +644,50 @@ mod tests {
         assert!(area <= shape + 1e-3);
 
         assert_eq!(
-            rounded_cutouts(frame, Corners::default()).as_slice(),
+            rounded_cutouts(frame, Corners::default(), false).as_slice(),
             [frame]
         );
         assert_eq!(
-            rounded_cutouts(frame, corners(f32::NAN, 0.5, 0., 0.)).as_slice(),
+            rounded_cutouts(frame, corners(f32::NAN, 0.5, 0., 0.), false).as_slice(),
             [frame]
         );
-        assert!(rounded_cutouts(bounds(0., 0., 0., 10.), radii).is_empty());
+        assert!(rounded_cutouts(bounds(0., 0., 0., 10.), radii, false).is_empty());
+    }
+
+    #[test]
+    fn unequal_continuous_corners_cut_like_the_circular_mask_they_get() {
+        let frame = bounds(0., 0., 200., 120.);
+        let radii = corners(20., 8., 20., 0.);
+        assert_eq!(
+            rounded_cutouts(frame, radii, true),
+            rounded_cutouts(frame, radii, false)
+        );
+    }
+
+    #[test]
+    fn continuous_cutouts_stay_inside_the_continuous_curve() {
+        let frame = bounds(0., 0., 200., 120.);
+        let radius = 20.;
+        let reach = radius * BorderStyle::CONTINUOUS_EXTENT;
+        let exponent = BorderStyle::CONTINUOUS_EXPONENT;
+        let cutouts = rounded_cutouts(frame, corners(radius, radius, radius, radius), true);
+        for cutout in &cutouts {
+            for (x, y) in [
+                (cutout.left().0, cutout.top().0),
+                (200. - cutout.right().0, 120. - cutout.bottom().0),
+            ] {
+                let past = |edge: f32| ((reach - edge) / reach).max(0.).powf(exponent);
+                assert!(
+                    past(x) + past(y) <= 1. + 1e-3,
+                    "{cutout:?} leaves the curve"
+                );
+            }
+        }
+        let area: f32 = cutouts
+            .iter()
+            .map(|cutout| cutout.size.width.0 * cutout.size.height.0)
+            .sum();
+        assert!(area > 200. * 120. * 0.97);
     }
 
     #[test]

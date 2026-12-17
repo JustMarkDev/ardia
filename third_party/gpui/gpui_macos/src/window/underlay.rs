@@ -321,6 +321,7 @@ mod tests {
                         order: 0,
                         bounds: at,
                         content_mask: everywhere().bounds,
+                        continuous: false,
                         corner_radii: Corners::default(),
                         material: VisualEffectMaterial::Sidebar,
                         blending: VisualEffectBlending::WithinWindow,

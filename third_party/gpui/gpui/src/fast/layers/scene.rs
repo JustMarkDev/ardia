@@ -800,6 +800,7 @@ mod tests {
             order: 0,
             bounds: rect(10., 30., 80., 60.),
             content_mask: rect(0., 0., 200., 200.),
+            continuous: false,
             corner_radii: Corners::default(),
             material: VisualEffectMaterial::Sidebar,
             blending: VisualEffectBlending::WithinWindow,

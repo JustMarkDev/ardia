@@ -1375,6 +1375,7 @@ mod tests {
             order: 0,
             bounds: square(x, 10.),
             content_mask: square(x, 10.),
+            continuous: false,
             corner_radii: crate::Corners::default(),
             material: crate::VisualEffectMaterial::Sidebar,
             blending: crate::VisualEffectBlending::BehindWindow,

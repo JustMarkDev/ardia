@@ -107,6 +107,7 @@ fn raised_rim(look: &Look, radius: f32, elevation: f32) -> Div {
         .absolute()
         .inset_0()
         .rounded(px(radius))
+        .continuous_corners()
         .border(px(PANEL_RIM))
         .border_color(colour)
 }
