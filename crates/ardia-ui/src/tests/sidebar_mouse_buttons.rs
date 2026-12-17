@@ -379,13 +379,14 @@ fn escape_cancels_sidebar_resize_and_cross_window_strip_drag(cx: &mut TestAppCon
     let restored_handle = browser.drawn(cx, "sidebar-resize");
     assert_eq!(restored_handle.origin.x, handle.origin.x);
 
+    let _clock = super::support::SteppedClock::start();
     let second = browser.new_tab(cx, "https://b.test/");
     browser.split_tabs(
         cx,
         vec![tab.clone(), second],
         ardia_state::model::Orientation::Horizontal,
     );
-    browser.redraw(cx);
+    browser.settle_split_motion(cx);
     let initial_split_slots = browser
         .state()
         .split_of(tab.as_str())

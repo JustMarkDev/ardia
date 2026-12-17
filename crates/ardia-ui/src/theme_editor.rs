@@ -274,68 +274,72 @@ fn track(
     let down_bounds = Rc::clone(&bounds);
     let up_bounds = Rc::clone(&bounds);
     let debug_id = id.clone();
-    crate::primitives::controls::Slider::custom_track(id, title, format!("{:.0}%", value * 100.0))
-        .debug_selector(move || debug_id.to_string())
-        .px(px(THUMB / 2.))
-        .child(
-            div()
-                .relative()
-                .h(px(20.))
-                .flex()
-                .items_center()
-                .child(
-                    canvas(move |b, _, _| recorded.set(b), |_, _, _, _| {})
-                        .absolute()
-                        .size_full(),
-                )
-                .child(div().w_full().child(bar))
-                .child(
-                    div()
-                        .absolute()
-                        .left(gpui::relative(value))
-                        .ml(px(-THUMB / 2.))
-                        .size(px(THUMB))
-                        .rounded_full()
-                        .bg(thumb.unwrap_or(hsla(ardia_theme::tokens::system::KNOB_FILL)))
-                        .border(px(if thumb.is_some() { 2.0 } else { 1.0 }))
-                        .border_color(if thumb.is_some() {
-                            hsla(ardia_theme::tokens::system::KNOB_FILL)
-                        } else {
-                            hsla(ardia_theme::tokens::system::THUMB_BORDER)
-                        })
-                        .when(thumb.is_some(), |this| {
-                            this.child(
-                                div()
-                                    .absolute()
-                                    .inset(px(-5.))
-                                    .rounded_full()
-                                    .border(px(1.))
-                                    .border_color(hsla(ardia_theme::tokens::system::KNOB_OUTLINE)),
-                            )
-                        }),
-                ),
-        )
-        .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, window, cx| {
-            cx.stop_propagation();
-            if let Some(v) = value_at(e.position.x, down_bounds.get()) {
-                down(v, false, window, cx);
-            }
-        })
-        .on_mouse_up(MouseButton::Left, move |e: &MouseUpEvent, window, cx| {
-            if let Some(v) = value_at(e.position.x, up_bounds.get()) {
-                up(v, true, window, cx);
-            }
-        })
-        .on_drag(TrackDrag(drag_key), |_, _, _, cx| cx.new(|_| EmptyDrag))
-        .on_drag_move(move |e: &DragMoveEvent<TrackDrag>, window, cx| {
-            if e.drag(cx).0 != drag_key {
-                return;
-            }
-            if let Some(v) = value_at(e.event.position.x, bounds.get()) {
-                moved(v, false, window, cx);
-            }
-        })
-        .into_any_element()
+    crate::primitives::controls::Slider::inset_track(
+        id,
+        title,
+        format!("{:.0}%", value * 100.0),
+        THUMB,
+    )
+    .debug_selector(move || debug_id.to_string())
+    .child(
+        div()
+            .relative()
+            .h(px(20.))
+            .flex()
+            .items_center()
+            .child(
+                canvas(move |b, _, _| recorded.set(b), |_, _, _, _| {})
+                    .absolute()
+                    .size_full(),
+            )
+            .child(div().w_full().child(bar))
+            .child(
+                div()
+                    .absolute()
+                    .left(gpui::relative(value))
+                    .ml(px(-THUMB / 2.))
+                    .size(px(THUMB))
+                    .rounded_full()
+                    .bg(thumb.unwrap_or(hsla(ardia_theme::tokens::system::KNOB_FILL)))
+                    .border(px(if thumb.is_some() { 2.0 } else { 1.0 }))
+                    .border_color(if thumb.is_some() {
+                        hsla(ardia_theme::tokens::system::KNOB_FILL)
+                    } else {
+                        hsla(ardia_theme::tokens::system::THUMB_BORDER)
+                    })
+                    .when(thumb.is_some(), |this| {
+                        this.child(
+                            div()
+                                .absolute()
+                                .inset(px(-5.))
+                                .rounded_full()
+                                .border(px(1.))
+                                .border_color(hsla(ardia_theme::tokens::system::KNOB_OUTLINE)),
+                        )
+                    }),
+            ),
+    )
+    .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, window, cx| {
+        cx.stop_propagation();
+        if let Some(v) = value_at(e.position.x, down_bounds.get()) {
+            down(v, false, window, cx);
+        }
+    })
+    .on_mouse_up(MouseButton::Left, move |e: &MouseUpEvent, window, cx| {
+        if let Some(v) = value_at(e.position.x, up_bounds.get()) {
+            up(v, true, window, cx);
+        }
+    })
+    .on_drag(TrackDrag(drag_key), |_, _, _, cx| cx.new(|_| EmptyDrag))
+    .on_drag_move(move |e: &DragMoveEvent<TrackDrag>, window, cx| {
+        if e.drag(cx).0 != drag_key {
+            return;
+        }
+        if let Some(v) = value_at(e.event.position.x, bounds.get()) {
+            moved(v, false, window, cx);
+        }
+    })
+    .into_any_element()
 }
 
 fn amount_bar(value: f32, p: &Palette) -> AnyElement {

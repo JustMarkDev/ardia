@@ -146,6 +146,7 @@ fn auto_hidden_top_strip_reveals_above_toolbar_and_sidebar_location_moves_tabs(
     assert!(browser.bounds(cx, "strip-peek-edge").is_some());
     assert!(browser.bounds(cx, "strip-peek").is_none());
     let toolbar = browser.drawn(cx, "toolbar");
+    let page = browser.drawn(cx, "page");
 
     let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(point(px(200.0), px(2.0)), None, Modifiers::none());
@@ -158,77 +159,70 @@ fn auto_hidden_top_strip_reveals_above_toolbar_and_sidebar_location_moves_tabs(
     });
     browser.redraw(cx);
 
+    let card_top = px(ardia_theme::layout::tab_strip::CARD_TOP);
     let peek = browser.drawn(cx, "strip-peek");
-    let overlap = point(
-        toolbar.origin.x + px(40.0),
-        (peek.bottom().min(toolbar.bottom()) + peek.top().max(toolbar.top())) / 2.0,
+    assert_eq!(
+        (peek.top(), peek.bottom()),
+        (px(0.0), card_top),
+        "the peek uncovers the whole strip band above the card"
     );
+    assert_eq!(browser.drawn(cx, "tab-strip").origin.y, px(0.0));
+    let slid = browser.drawn(cx, "toolbar");
+    assert_eq!(
+        (slid.top(), slid.size),
+        (card_top, toolbar.size),
+        "the toolbar slides down to uncover the strip, as when the strip is shown"
+    );
+    assert_eq!(
+        browser.drawn(cx, "page"),
+        page,
+        "the page holds still under the peeked toolbar instead of resizing"
+    );
+    let over_page = point(page.left() + px(40.0), slid.bottom() - px(2.0));
+    assert!(over_page.y > page.top());
     cx.in_window(browser.handle.into(), |_, window, _| {
         let scene = window.rendered_scene().flatten_groups();
-        let at = overlap.scale(window.scale_factor());
-        let peek_scaled = peek.scale(window.scale_factor());
-        let toolbar_scaled = toolbar.scale(window.scale_factor());
+        let at = over_page.scale(window.scale_factor());
+        let slid_scaled = slid.scale(window.scale_factor());
         let top_quad = scene
             .quads
             .iter()
             .filter(|q| q.bounds.contains(&at) && q.content_mask.bounds.contains(&at))
             .max_by_key(|q| q.order)
-            .expect("a top quad at the overlap");
-        let peek_bg_order = scene
-            .quads
-            .iter()
-            .filter(|q| {
-                q.bounds.contains(&at)
-                    && q.content_mask.bounds.contains(&at)
-                    && (q.bounds.origin.y - peek_scaled.origin.y).0.abs() <= 1.0
-                    && (q.bounds.bottom() - peek_scaled.bottom()).0.abs() <= 1.0
-                    && q.background
-                        .as_solid()
-                        .is_some_and(|color| color.is_opaque())
-            })
-            .map(|q| q.order)
-            .max()
-            .expect("an opaque strip-peek background quad");
-        let toolbar_max_order = scene
-            .quads
-            .iter()
-            .filter(|q| {
-                q.bounds.contains(&at)
-                    && q.content_mask.bounds.contains(&at)
-                    && (q.bounds.origin.y - toolbar_scaled.origin.y).0.abs() <= 1.0
-                    && (q.bounds.bottom() - toolbar_scaled.bottom()).0.abs() <= 1.0
-            })
-            .map(|q| q.order)
-            .max()
-            .unwrap_or(0);
+            .expect("a quad where the toolbar covers the page");
         assert!(
-            peek_bg_order > toolbar_max_order,
-            "strip-peek background ({peek_bg_order}) must paint above toolbar ({toolbar_max_order})"
-        );
-        assert!(
-            top_quad.order >= peek_bg_order,
-            "the top quad at {at:?} should belong to strip-peek, not the toolbar"
+            top_quad.bounds.origin.y >= slid_scaled.origin.y - gpui::ScaledPixels(1.0),
+            "the slid toolbar paints over the top of the page, found {top_quad:?}"
         );
     });
-    let page = browser.drawn(cx, "page");
-    let peek_only = point(peek.left() + px(40.0), peek.bottom() - px(1.0));
     assert!(
-        peek_only.y >= toolbar.bottom() && peek_only.y >= page.top(),
-        "the peeked strip {peek:?} reaches over the page {page:?} below the toolbar {toolbar:?}"
-    );
-    assert!(
-        cx.hit_test_native_view(browser.handle.into(), peek_only)
+        cx.hit_test_native_view(browser.handle.into(), over_page)
             .is_none(),
-        "the peeked strip keeps the page beneath it from taking the click"
+        "the page under the peeked toolbar does not take the click"
     );
+    let card_fill = browser.view(cx, |view| view.look().p.card);
+    let under_page = point(page.left() + px(40.0), slid.bottom() + px(40.0));
+    cx.in_window(browser.handle.into(), |_, window, _| {
+        let scene = window.rendered_scene().flatten_groups();
+        let at = under_page.scale(window.scale_factor());
+        assert!(
+            scene.quads.iter().any(|q| {
+                q.bounds.contains(&at)
+                    && q.content_mask.bounds.contains(&at)
+                    && q.background.as_solid() == Some(card_fill)
+            }),
+            "the page keeps its card fill beneath it while the toolbar is peeked over it"
+        );
+    });
     crate::sidebar::tab_strip::reset_peek(&browser.window);
     browser
         .visual(cx)
         .simulate_mouse_move(point(px(400.0), px(300.0)), None, Modifiers::none());
     browser.redraw(cx);
     assert!(browser.bounds(cx, "strip-peek").is_none());
+    assert_eq!(browser.drawn(cx, "toolbar"), toolbar);
     assert!(
-        cx.hit_test_native_view(browser.handle.into(), peek_only)
+        cx.hit_test_native_view(browser.handle.into(), over_page)
             .is_some(),
         "with the strip closed the page takes the click there"
     );
@@ -297,7 +291,7 @@ fn leaving_the_window_through_the_top_edge_starts_closing_the_peeked_strip(
             "leaving the window through the top edge starts the strip's close delay"
         );
         peek.leave_at =
-            Some(std::time::Instant::now() - crate::sidebar::tab_strip::PEEK_CLOSE_DELAY);
+            Some(std::time::Instant::now() - crate::sidebar::tab_strip::PEEK_CLOSE_DEBOUNCE);
     });
     browser.redraw(cx);
     crate::sidebar::tab_strip::with_peek(&browser.window, |peek| {
@@ -367,12 +361,11 @@ fn reduce_motion_shows_the_peeked_strip_in_place_without_sliding(cx: &mut TestAp
         .visual(cx)
         .simulate_mouse_move(point(px(200.0), px(2.0)), None, Modifiers::none());
     browser.redraw(cx);
-    let rest = browser
-        .view(cx, |view| view.chrome_layout())
-        .expect("a layout")
-        .resting_strip_peek();
     let peek = browser.drawn(cx, "strip-peek");
-    assert_eq!((peek.origin.x, peek.origin.y), (px(rest.x), px(rest.y)));
+    assert_eq!(
+        (peek.top(), peek.bottom()),
+        (px(0.0), px(ardia_theme::layout::tab_strip::CARD_TOP))
+    );
 }
 
 #[gpui::test]
@@ -398,55 +391,40 @@ fn a_drag_moving_over_a_closing_strip_does_not_reopen_it(cx: &mut TestAppContext
 }
 
 #[gpui::test]
-fn leaving_the_top_edge_into_the_margin_beside_the_strip_starts_closing_it(
+fn the_window_controls_and_the_toolbar_keep_the_peeked_strip_open_until_the_page(
     cx: &mut TestAppContext,
 ) {
     use gpui::{Modifiers, point, px};
 
     let browser = auto_hidden_top_strip_with_open_peek(cx);
+    let toolbar = browser.drawn(cx, "toolbar");
     let width = browser.update(cx, |_, window, _| window.viewport_size().width);
     let mut visual = browser.visual(cx);
-    visual.simulate_mouse_move(point(width - px(2.0), px(2.0)), None, Modifiers::none());
-    visual.simulate_mouse_move(
-        point(
-            width - px(2.0),
-            px(crate::sidebar::tab_strip::PEEK_HOVER_HEIGHT + 4.0),
+    for (spot, at) in [
+        ("the window controls", point(px(20.0), px(20.0))),
+        (
+            "the margin beside the tabs",
+            point(width - px(2.0), px(20.0)),
         ),
+        ("the slid toolbar", toolbar.center()),
+    ] {
+        visual.simulate_mouse_move(at, None, Modifiers::none());
+        crate::sidebar::tab_strip::with_peek(&browser.window, |peek| {
+            assert!(
+                peek.out && peek.leave_at.is_none(),
+                "the pointer on {spot} keeps the strip open"
+            );
+        });
+    }
+    visual.simulate_mouse_move(
+        point(toolbar.center().x, toolbar.bottom() + px(24.0)),
         None,
         Modifiers::none(),
     );
     crate::sidebar::tab_strip::with_peek(&browser.window, |peek| {
         assert!(
             peek.leave_at.is_some(),
-            "a pointer that leaves the top edge into the margin beside the strip starts its close delay"
-        );
-    });
-}
-
-#[gpui::test]
-fn leaving_the_strip_up_into_the_traffic_lights_starts_closing_it(cx: &mut TestAppContext) {
-    use gpui::{Modifiers, point, px};
-
-    let browser = auto_hidden_top_strip_with_open_peek(cx);
-    let panel = browser.drawn(cx, "strip-peek");
-    let mut visual = browser.visual(cx);
-    visual.simulate_mouse_move(
-        point(panel.left() + px(20.0), panel.center().y),
-        None,
-        Modifiers::none(),
-    );
-    crate::sidebar::tab_strip::with_peek(&browser.window, |peek| {
-        assert!(peek.leave_at.is_none(), "the pointer is on the strip");
-    });
-    visual.simulate_mouse_move(
-        point(panel.left() + px(20.0), px(2.0)),
-        None,
-        Modifiers::none(),
-    );
-    crate::sidebar::tab_strip::with_peek(&browser.window, |peek| {
-        assert!(
-            peek.leave_at.is_some(),
-            "leaving the strip up into the traffic-light corner starts its close delay"
+            "moving down onto the page starts the strip's close delay"
         );
     });
 }
@@ -547,7 +525,7 @@ fn a_drag_inside_the_open_strip_keeps_it_open_until_the_drag_leaves_it(cx: &mut 
             peek.leave_at.is_none(),
             "a drag that comes back before the delay ends keeps the strip open"
         );
-        peek.tick(std::time::Instant::now() + crate::sidebar::tab_strip::PEEK_CLOSE_DELAY * 2);
+        peek.tick(std::time::Instant::now() + crate::sidebar::tab_strip::PEEK_CLOSE_DEBOUNCE * 2);
         assert!(peek.out, "the strip stays open under the returned drag");
     });
     cx.in_window(browser.handle.into(), |_, window, cx| {
@@ -567,7 +545,7 @@ fn a_drag_inside_the_open_strip_keeps_it_open_until_the_drag_leaves_it(cx: &mut 
             peek.leave_at.is_some(),
             "releasing the drag outside the strip starts its close delay"
         );
-        peek.tick(std::time::Instant::now() + crate::sidebar::tab_strip::PEEK_CLOSE_DELAY * 2);
+        peek.tick(std::time::Instant::now() + crate::sidebar::tab_strip::PEEK_CLOSE_DEBOUNCE * 2);
         assert!(
             !peek.out,
             "the strip closes once the delay after the release passes"

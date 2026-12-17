@@ -30,7 +30,7 @@ fn drag_to_split(browser: &Browser, cx: &mut TestAppContext, from_tab: &TabId, o
         visual.run_until_parked();
     }
     std::thread::sleep(Duration::from_millis(
-        crate::sidebar::drag::SPLIT_HOLD_MS + 40,
+        crate::sidebar::drag::SPLIT_HOLD_DEBOUNCE_MS + 40,
     ));
     let drop_at = target + point(px(1.), px(0.));
     visual.simulate_mouse_move(drop_at, MouseButton::Left, Modifiers::none());

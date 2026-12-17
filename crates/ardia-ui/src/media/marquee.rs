@@ -33,12 +33,20 @@ fn max_overflow(overflows: &HashMap<&'static str, f32>) -> f32 {
     overflows.values().copied().fold(0.0, f32::max)
 }
 
+fn travel_ms(overflow: f32) -> f64 {
+    f64::from(overflow) / SPEED * 1000.0
+}
+
+fn cycle_ms(overflow: f32) -> f64 {
+    2.0 * (PAUSE_MS + travel_ms(overflow))
+}
+
 pub fn progress_at(elapsed_ms: f64, max_overflow: f32, iterations: i32) -> (f32, bool) {
     if max_overflow < 1.0 || iterations == 0 {
         return (0.0, false);
     }
-    let travel = f64::from(max_overflow) / SPEED * 1000.0;
-    let cycle = 2.0 * (PAUSE_MS + travel);
+    let travel = travel_ms(max_overflow);
+    let cycle = cycle_ms(max_overflow);
     if iterations > 0 && elapsed_ms >= cycle * f64::from(iterations) {
         return (0.0, false);
     }
@@ -53,6 +61,34 @@ pub fn progress_at(elapsed_ms: f64, max_overflow: f32, iterations: i32) -> (f32,
         1.0 - (t - 2.0 * PAUSE_MS - travel) / travel
     };
     (p as f32, true)
+}
+
+pub fn carried_elapsed(elapsed_ms: f64, from: f32, to: f32, iterations: i32) -> Option<f64> {
+    if from < 1.0 || to < 1.0 {
+        return None;
+    }
+    let elapsed = elapsed_ms.max(0.0);
+    let (old_travel, old_cycle) = (travel_ms(from), cycle_ms(from));
+    let (new_travel, new_cycle) = (travel_ms(to), cycle_ms(to));
+    let runs = f64::from(iterations);
+    if iterations > 0 && elapsed >= old_cycle * runs {
+        return Some(new_cycle * runs + (elapsed - old_cycle * runs));
+    }
+    let laps = (elapsed / old_cycle).floor();
+    let t = elapsed - laps * old_cycle;
+    let kept =
+        |gone: f64| travel_ms(((gone / old_travel) * f64::from(from)).min(f64::from(to)) as f32);
+    let within = if t < PAUSE_MS {
+        t
+    } else if t < PAUSE_MS + old_travel {
+        PAUSE_MS + kept(t - PAUSE_MS)
+    } else if t < 2.0 * PAUSE_MS + old_travel {
+        PAUSE_MS + new_travel + (t - PAUSE_MS - old_travel)
+    } else {
+        let back = old_travel - (t - 2.0 * PAUSE_MS - old_travel);
+        2.0 * PAUSE_MS + new_travel + (new_travel - kept(back))
+    };
+    Some(laps * new_cycle + within)
 }
 
 fn sync_group(key: &str, reset: &str, iterations: i32) {
@@ -81,8 +117,18 @@ fn report(key: &str, line: &'static str, overflow: f32) {
             }
             let before = max_overflow(&group.overflows);
             group.overflows.insert(line, overflow);
-            if (max_overflow(&group.overflows) - before).abs() > f32::EPSILON {
-                group.started = motion_clock::now();
+            let after = max_overflow(&group.overflows);
+            if (after - before).abs() > f32::EPSILON {
+                let now = motion_clock::now();
+                let elapsed = now.saturating_duration_since(group.started);
+                group.started = carried_elapsed(
+                    elapsed.as_secs_f64() * 1000.0,
+                    before,
+                    after,
+                    group.iterations,
+                )
+                .and_then(|ms| now.checked_sub(std::time::Duration::from_secs_f64(ms / 1000.0)))
+                .unwrap_or(now);
             }
         }
     });
@@ -370,6 +416,59 @@ mod tests {
         assert!((glyph_alpha(1.0, 100.0, 1.0, 1.0) - 0.5 / 6.0).abs() < 1e-6);
         assert_eq!(glyph_alpha(1.0, 100.0, 0.0, 1.0), 1.0);
         assert!((glyph_alpha(99.0, 100.0, 1.0, 1.0) - 0.5 / 6.0).abs() < 1e-6);
+    }
+
+    fn offset_of(group: &str) -> f32 {
+        let (progress, _) = group_progress(group);
+        let overflow = GROUPS.with(|groups| {
+            groups
+                .borrow()
+                .get(group)
+                .map_or(0.0, |g| max_overflow(&g.overflows))
+        });
+        overflow * progress
+    }
+
+    #[test]
+    fn resizing_mid_scroll_keeps_the_title_where_it_is() {
+        let group = "resize-mid-scroll-marquee-test";
+        motion_clock::step_by_hand();
+        sync_group(group, "track-1", -1);
+        report(group, "title", 80.0);
+        motion_clock::advance(std::time::Duration::from_millis(2500));
+        let before = offset_of(group);
+        assert!(before > 20.0, "not scrolling yet: {before}");
+        let frame = std::time::Duration::from_micros(16_667);
+        let mut last = before;
+        for n in 1..=30 {
+            motion_clock::advance(frame);
+            report(group, "title", 80.0 - 20.0 * n as f32 / 30.0);
+            let now = offset_of(group);
+            assert!(
+                (now - last).abs() <= 1.0,
+                "frame {n} jumped from {last} to {now}"
+            );
+            last = now;
+        }
+        assert!(last > before, "the scroll stalled at {last}");
+        motion_clock::run_freely();
+        forget_group(group);
+    }
+
+    #[test]
+    fn a_finished_marquee_stays_at_rest_through_a_resize_and_new_text_restarts_it() {
+        let group = "finished-marquee-resize-test";
+        motion_clock::step_by_hand();
+        sync_group(group, "track-1", 1);
+        report(group, "title", 30.0);
+        motion_clock::advance(std::time::Duration::from_millis(6000));
+        assert_eq!(group_progress(group), (0.0, false));
+        report(group, "title", 50.0);
+        assert_eq!(group_progress(group), (0.0, false));
+        sync_group(group, "track-2", 1);
+        assert_eq!(group_progress(group), (0.0, true));
+        motion_clock::run_freely();
+        forget_group(group);
     }
 
     #[test]

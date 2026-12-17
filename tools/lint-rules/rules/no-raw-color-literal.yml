@@ -2,13 +2,22 @@ id: no-raw-color-literal
 language: rust
 severity: error
 message: "Raw color bypasses the shared palette"
-note: "Use semantic roles from Palette (p.text, p.panel, p.control, p.accent, etc.) so light/dark, High Contrast, and custom profile themes stay consistent."
+note: "Use semantic roles from Palette (p.text, p.panel, p.control, p.accent, etc.), or ardia_theme::tokens::roles(dark) in ardia-shell, so light/dark, High Contrast, and custom profile themes stay consistent."
 files:
   - crates/ardia-ui/src/**
+  - crates/ardia-shell/src/**
+  - crates/ardia-app/src/**
 ignores:
   - crates/**/tests/**
   - crates/**/tests.rs
   - crates/**/*_tests.rs
+  - crates/ardia-app/src/capture/**
+  - crates/ardia-app/src/recorder.rs
+  - crates/ardia-app/src/synthetic_input.rs
+  - crates/ardia-app/src/synthetic_input/**
+  - crates/ardia-app/src/race_lab/**
+  - crates/ardia-app/src/menu_test.rs
+  - crates/ardia-app/src/test_fixtures.rs
   - third_party/**
 rule:
   all:
@@ -17,6 +26,24 @@ rule:
         - has:
             field: function
             regex: '^(gpui::(Hsla::|Rgba::)?|Hsla::|Rgba::)(white|black)$'
+        - all:
+            - has:
+                field: function
+                regex: '^((gpui::)?(rgb|rgba)|(?:ardia_theme::)?RgbaColor::(hex|hexa))$'
+            - has:
+                field: arguments
+                has:
+                  stopBy: end
+                  kind: integer_literal
+                  not:
+                    inside:
+                      any:
+                        - kind: index_expression
+                        - all:
+                            - kind: binary_expression
+                            - has:
+                                field: operator
+                                regex: '^(&|\||\^|<<|>>)$'
         - all:
             - has:
                 field: function

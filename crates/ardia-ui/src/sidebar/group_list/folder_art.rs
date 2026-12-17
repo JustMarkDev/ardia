@@ -2,11 +2,17 @@ use ardia_state::groups::GroupColor;
 use ardia_state::settings::FolderStyle;
 use ardia_theme::RgbaColor;
 use ardia_theme::color::{from_oklab, oklab};
+use ardia_theme::motion::{duration, ease::smoothstep};
+use ardia_theme::tokens::SPECULAR;
+use ardia_theme::tokens::group_palette::{
+    self, FOLDER_FACE_DARK, FOLDER_INSIDE_DARK, FOLDER_NEUTRAL_LIGHT,
+};
 use gpui::{
     App, Bounds, Element, ElementId, GlobalElementId, Hsla, InspectorElementId, LayoutId, LineJoin,
     PathBuilder, PathStyle, Pixels, Point, StrokeOptions, Style, Window, linear_color_stop,
     linear_gradient, point, size,
 };
+use std::time::Duration;
 
 use super::folder_motion::FolderState;
 use crate::primitives::theme_bridge::hsla;
@@ -14,8 +20,6 @@ use crate::scale::px;
 
 type Rgb = [f64; 3];
 
-const NEUTRAL_DARK: Rgb = [1.0, 1.0, 1.0];
-const NEUTRAL_LIGHT: Rgb = [110.0 / 255.0, 110.0 / 255.0, 115.0 / 255.0];
 pub const FOLDER_OUTLINE_CONTRAST: f64 = 3.3;
 const OUTLINE_STEP: f64 = 0.01;
 
@@ -267,22 +271,22 @@ fn legible_outline(tint: Rgb, dark: bool, backdrops: &[Rgb]) -> Outline {
 }
 
 fn neutral_palette(dark: bool) -> FolderPalette {
-    let hex = |v: u32| of(RgbaColor::hex(v));
+    let white = of(SPECULAR);
     let palette = if dark {
-        let tint = NEUTRAL_DARK;
+        let tint = white;
         [
-            mix(hex(0xFFFFFF), tint, 0.64),
-            mix(hex(0x211E29), tint, 0.12),
-            mix(hex(0x211E29), tint, 0.4),
-            mix(hex(0x15121E), tint, 0.24),
+            mix(white, tint, 0.64),
+            mix(of(FOLDER_FACE_DARK), tint, 0.12),
+            mix(of(FOLDER_FACE_DARK), tint, 0.4),
+            mix(of(FOLDER_INSIDE_DARK), tint, 0.24),
         ]
     } else {
-        let tint = NEUTRAL_LIGHT;
+        let tint = of(FOLDER_NEUTRAL_LIGHT);
         [
             tint,
-            mix(hex(0xFFFFFF), tint, 0.06),
-            mix(hex(0xFFFFFF), tint, 0.34),
-            mix(hex(0xFFFFFF), tint, 0.64),
+            mix(white, tint, 0.06),
+            mix(white, tint, 0.34),
+            mix(white, tint, 0.64),
         ]
     };
     FolderPalette {
@@ -357,18 +361,7 @@ pub fn cached_palette(
 }
 
 pub fn group_tint(color: Option<GroupColor>) -> Option<RgbaColor> {
-    Some(RgbaColor::hex(match color? {
-        GroupColor::Grey => 0x8E8E93,
-        GroupColor::Blue => 0x4C8DF6,
-        GroupColor::Red => 0xE5534B,
-        GroupColor::Yellow => 0xE3B341,
-        GroupColor::Green => 0x3FB06C,
-        GroupColor::Pink => 0xDB61A2,
-        GroupColor::Purple => 0x9B6CF0,
-        GroupColor::Cyan => 0x35B8C6,
-        GroupColor::Orange => 0xEE8434,
-        GroupColor::NoColor => return None,
-    }))
+    group_palette::for_key(color?.key())
 }
 
 type Polygon = [(f32, f32)];
@@ -400,13 +393,8 @@ const FRONT_CORNER_RADIUS: f32 = 9.;
 const STROKE_WIDTH: f32 = 8.;
 const CLOSED_CENTER: (f32, f32) = (61., 53.);
 const UNITS_PER_SIDE: f32 = 81.;
-pub const FOLDER_OPEN_MS: u64 = 200;
+pub const FOLDER_OPEN: Duration = duration::MEDIUM;
 pub const FOLDER_AJAR: f32 = 0.3;
-
-pub fn smoothstep(p: f32) -> f32 {
-    let p = p.clamp(0.0, 1.0);
-    p * p * (3.0 - 2.0 * p)
-}
 
 pub fn blend<const N: usize>(a: &[(f32, f32); N], b: &[(f32, f32); N], u: f32) -> [(f32, f32); N] {
     std::array::from_fn(|i| {

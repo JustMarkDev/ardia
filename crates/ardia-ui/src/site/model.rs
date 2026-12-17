@@ -1261,9 +1261,9 @@ pub fn quoted_selection(text: &str) -> String {
     }
 }
 
-pub const SELECTION_BAR_HEIGHT: f32 = 26.0 + 2.0 * 4.0;
+pub const SELECTION_BAR_HEIGHT: f32 = crate::primitives::controls::PUSH_HEIGHT + 2.0 * 4.0;
 pub const SELECTION_GAP: f32 = ardia_theme::tokens::space::S;
-pub const SELECTION_SHOW_DELAY_MS: u64 = 150;
+pub const SELECTION_SETTLE_MS: u64 = 150;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SelectionPlace {
@@ -1321,7 +1321,7 @@ pub fn selection_place_clear_of(
     })
 }
 
-pub const PROMPT_INPUT_DELAY_MS: u64 = 500;
+pub const PROMPT_INPUT_GUARD_MS: u64 = 500;
 
 pub fn prompt_input_allowed(
     visible_at_ms: u64,
@@ -1329,11 +1329,11 @@ pub fn prompt_input_allowed(
     previous_input_ms: u64,
     now_ms: u64,
 ) -> bool {
-    let settled = visible_at_ms.max(activated_at_ms) + PROMPT_INPUT_DELAY_MS;
-    now_ms >= settled && now_ms.saturating_sub(previous_input_ms) >= PROMPT_INPUT_DELAY_MS
+    let settled = visible_at_ms.max(activated_at_ms) + PROMPT_INPUT_GUARD_MS;
+    now_ms >= settled && now_ms.saturating_sub(previous_input_ms) >= PROMPT_INPUT_GUARD_MS
 }
 
-pub const ZOOM_BUBBLE_CLOSE_MS: u64 = 1500;
+pub const ZOOM_BUBBLE_TIMEOUT_MS: u64 = 1500;
 
 pub fn zoom_percent(zoom: f64) -> String {
     format!("{}%", (zoom * 100.0).round() as i64)

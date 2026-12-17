@@ -326,7 +326,7 @@ impl Default for PeekMotion {
             reduce: false,
             animated_entrance: true,
             geometry: None,
-            m: PeekSpring::new(0.0, 0.2),
+            m: PeekSpring::new(0.0, SETTLE_RESPONSE),
             presence: PeekSpring::new(1.0, SCRIM_RESPONSE),
             fade: Fade {
                 from: 1.0,

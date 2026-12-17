@@ -4,7 +4,7 @@ use super::model::{CaptureLookup, CaptureRect};
 
 pub const LOOKUP_TIMEOUT: Duration = Duration::from_secs(1);
 pub const SWIPE_STEP: f32 = 32.0;
-pub const SWIPE_PAUSE: Duration = Duration::from_millis(300);
+pub const SWIPE_QUIET: Duration = Duration::from_millis(300);
 
 pub type Viewport = (f32, f32, f32, f32);
 
@@ -205,7 +205,7 @@ impl Blocks {
         if began
             || self
                 .wheel_at
-                .is_none_or(|then| at.saturating_sub(then) > SWIPE_PAUSE)
+                .is_none_or(|then| at.saturating_sub(then) > SWIPE_QUIET)
         {
             self.wheel = 0.0;
         }
@@ -427,7 +427,7 @@ mod tests {
         assert!(blocks.wheel(Wheel::Precise(20.0), false, at));
         assert_eq!(blocks.lens(), Some(nested()[1]));
         assert!(!blocks.wheel(Wheel::Precise(20.0), false, at));
-        let later = at + SWIPE_PAUSE + Duration::from_millis(1);
+        let later = at + SWIPE_QUIET + Duration::from_millis(1);
         assert!(!blocks.wheel(Wheel::Precise(20.0), false, later));
         assert!(blocks.wheel(Wheel::Notch(-1.0), false, later));
         assert_eq!(blocks.lens(), Some(nested()[0]));

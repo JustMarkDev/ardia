@@ -9,12 +9,21 @@ pub enum Curve {
     EaseInQuad,
     EaseInOutQuad,
     DockSlide,
+    StripSettle,
     Linear,
 }
 
-pub const DOCK_SLIDE_MS: u64 = 200;
 pub const PEEK_IN: Duration = Duration::from_millis(PEEK_IN_MS);
 pub const PEEK_MOVE: (Duration, Curve) = (PEEK_IN, Curve::EaseOut);
+pub const STRIP_PEEK_MOVE: (Duration, Curve) = (PEEK_IN, Curve::StripSettle);
+
+const STRIP_SETTLE_SPAN: f32 = std::f32::consts::TAU
+    / ardia_theme::motion::Spring::STRIP_DOCK.response as f32
+    * PEEK_IN.as_secs_f32();
+
+fn critically_damped(span: f32) -> f32 {
+    1.0 - (1.0 + span) * (-span).exp()
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DockMove {
@@ -55,6 +64,9 @@ impl Curve {
                 }
             }
             Curve::DockSlide => CubicBezier::EASE_IN_OUT.ease(f64::from(t)) as f32,
+            Curve::StripSettle => {
+                critically_damped(STRIP_SETTLE_SPAN * t) / critically_damped(STRIP_SETTLE_SPAN)
+            }
             Curve::Linear => t,
         }
     }

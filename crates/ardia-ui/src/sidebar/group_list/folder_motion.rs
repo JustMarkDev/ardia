@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use super::folder_art::FOLDER_OPEN_MS;
+use super::folder_art::FOLDER_OPEN;
 use crate::sidebar::motion_clock;
 
 #[derive(Clone, Copy)]
@@ -44,13 +44,13 @@ impl FolderState {
             }
             Some(was) if was != to => {
                 let from = self.now();
-                let ms = FOLDER_OPEN_MS as f32 * (to - from).abs();
+                let duration = FOLDER_OPEN.mul_f32((to - from).abs());
                 self.progress = to;
-                self.motion = (ms > 0.0).then(|| FolderMotion {
+                self.motion = (!duration.is_zero()).then(|| FolderMotion {
                     from,
                     to,
                     start: motion_clock::now(),
-                    duration: Duration::from_secs_f32(ms / 1000.0),
+                    duration,
                 });
             }
             Some(_) => {

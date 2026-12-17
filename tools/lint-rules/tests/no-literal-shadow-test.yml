@@ -1,0 +1,13 @@
+id: no-literal-shadow
+valid:
+  - "fn panel(dark: bool) -> Div { div().shadow(shadows(&shadow::POPOVER, dark)) }"
+  - "fn glow(p: &Palette) -> Vec<BoxShadow> { vec![shadow(p.mark.opacity(0.15), LIFT, BLUR)] }"
+  - "fn glow(p: &Palette) -> BoxShadow { controls::shadow(p.mark.opacity(0.15), level.y, level.blur) }"
+  - "fn card(glow: Vec<BoxShadow>) -> Div { div().shadow(glow) }"
+  - "#[cfg(test)] mod tests { fn t() { let s = shadow(c, 1., 2.); } }"
+invalid:
+  - "fn glow(p: &Palette) -> Vec<BoxShadow> { vec![shadow(p.mark.opacity(if p.dark { 0.15 } else { 0.12 }), 0.5, 3.)] }"
+  - "fn deck(dark: bool) -> Vec<BoxShadow> { vec![crate::primitives::controls::shadow(hsla(SHADE).opacity(primary), 10.0, 24.0)] }"
+  - "fn postcard() -> Div { div().shadow(vec![shadow(hsla(postcard::SHADOW), -6., 20.)]) }"
+  - "fn card(ink: &Ink) -> BoxShadow { shadow(ink.tile_shadow, 3., 10.) }"
+  - "fn card(ink: &Ink) -> BoxShadow { controls::shadow(ink.tile_shadow, LIFT, 10.) }"

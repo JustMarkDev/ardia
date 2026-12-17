@@ -400,9 +400,11 @@ fn member_row(c: &Chrome, tab: &Arc<Tab>) -> AnyElement {
             move || format!("folder-member:{}", id.as_str())
         })
         .flex_none()
-        .px(px(sidebar::ROW_CONTENT_LEFT))
+        .map(|this| {
+            TabControl::content_inset(this, sidebar::ROW_CONTENT_LEFT, sidebar::ROW_CONTENT_LEFT)
+        })
         .gap(px(sidebar::DIA_ROW_TITLE_GAP))
-        .when(active, |this| this.bg(p.pinned_selected_fill))
+        .map(|this| TabControl::selected_fill(this, active, &p))
         .when(!active, |this| TabControl::interactive(this, &p))
         .on_hover(move |hovered, window, cx| {
             row_look::set_hovered(&hover_key, &hover_item, *hovered, redraw, window, cx)
@@ -465,11 +467,9 @@ fn panel_body(
     let menu_emit = c.emit.clone();
     let menu_folder = folder.id.clone();
     let handle = crate::sidebar::scroll_edge::handle(&panel_scroll_key(&c.window.id));
-    crate::primitives::controls::glass_panel(
+    p.popover_panel(
         SharedString::from(format!("folder-panel-body:{}", folder.id)),
-        p.glass,
         radius::card(),
-        &p,
     )
     .w(px(width))
     .p(px(PANEL_PAD))

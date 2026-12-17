@@ -3,6 +3,8 @@ valid:
   - "fn f() -> Div { div().gap(px(space::M)) }"
   - "fn f() -> Div { div().pl(px(3.0)) }"
   - "fn f() -> Div { div().gap(px(ROW_GAP)) }"
+  - "fn placeholder() -> Div { div().px(px(space::S)).py(px(space::XXS)) }"
 invalid:
   - "fn f() -> Div { div().gap(px(8.0)) }"
   - "fn f() -> Div { div().p(px(12.)) }"
+  - "fn placeholder() -> Div { div().px(px(6.0)).py(px(2.0)) }"

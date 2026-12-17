@@ -161,6 +161,11 @@ impl Little {
         visual.simulate_click(bounds.center(), gpui::Modifiers::none());
         visual.run_until_parked();
         settle(&self.app, cx);
+        let fade = ardia_ui::primitives::tokens::duration::slow();
+        motion_clock::advance(fade);
+        cx.executor().advance_clock(fade);
+        visual.update(|window, _| window.refresh());
+        visual.run_until_parked();
     }
 
     fn resolved(&self, id: &str) -> Option<(bool, bool)> {

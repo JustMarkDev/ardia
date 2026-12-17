@@ -3,20 +3,17 @@ use std::time::{Duration, Instant};
 use ardia_state::{BrowserState, TabId, WindowId};
 use ardia_theme::motion::Spring;
 use ardia_theme::tokens::{radius, space};
-use gpui::{AnyElement, FontWeight, Hsla, SharedString, div, prelude::*};
+use gpui::Hsla;
 
 use crate::content::nav_buttons::{back_msgs, history_of};
 use crate::host::UiHost;
-use crate::icon_picker::symbols::SymbolWeight;
 use crate::msg::Msg;
-use crate::primitives::favicon::{favicon_of, render_favicon};
-use crate::primitives::icons::{Icon, icon};
 use crate::primitives::tokens::{Curve, Tween, duration};
-use crate::scale::px;
-use crate::window::chrome::Chrome;
+use crate::sidebar::motion_clock;
 use crate::window::layout::Rect;
 use crate::window::page_overlays::{HistoryDirection, HistoryItem, NavigationStep, history_items};
-use crate::window::place_at::PlaceAt;
+
+mod render;
 
 pub const SWIPE_UNIT: f32 = 75.0;
 pub const CAPSULE_SIZE: f32 = 72.0;
@@ -29,8 +26,9 @@ pub const ICON: f32 = 28.0;
 pub const ICON_CONFIRMED: f32 = 34.0;
 pub const LIST_WIDTH: f32 = 200.0;
 pub const LIST_PAD: f32 = space::M;
-pub const LIST_IDLE: Duration = Duration::from_millis(300);
-pub const SWIPE_DISMISS_DELAY: Duration = Duration::from_millis(120);
+pub const LIST_FAVICON: f32 = ardia_theme::layout::sidebar::ROW_FAVICON;
+pub const LIST_IDLE: Duration = duration::SLOWER;
+pub const SWIPE_DISMISS_SETTLE: Duration = Duration::from_millis(120);
 pub const LIST_MAX: usize = 15;
 pub const SNAPPY: Spring = Spring::SPLIT_SIZE;
 pub const PILL_SPRING: Spring = Spring::PILL;
@@ -81,25 +79,8 @@ pub struct SwipeEffects {
     pub list_open: Option<bool>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SwipeColors {
-    pub chevron: Hsla,
-    pub rim: Hsla,
-    pub selection: Hsla,
-    pub confirmed_wash: Hsla,
-    pub shadow: Hsla,
-}
-
-pub fn swipe_colors(dark: bool) -> SwipeColors {
-    use crate::primitives::theme_bridge::hsla;
-    let p = ardia_theme::tokens::roles(dark);
-    SwipeColors {
-        chevron: hsla(p.tooltip_text),
-        rim: hsla(p.tooltip_text.with_alpha(if dark { 0.15 } else { 0.125 })),
-        selection: hsla(p.tooltip_text.with_alpha(0.1)),
-        confirmed_wash: hsla(ardia_theme::RgbaColor::WHITE.with_alpha(0.4)),
-        shadow: hsla(p.scrim.with_alpha(if dark { 0.25 } else { 0.2 })),
-    }
+pub fn confirmed_wash() -> Hsla {
+    crate::primitives::theme_bridge::hsla(ardia_theme::tokens::SWIPE_CONFIRMED_WASH)
 }
 
 fn rubber_band(value: f32, limit: f32, dimension: f32) -> f32 {
@@ -241,6 +222,20 @@ fn delayed(from: f32, to: f32, delay: Duration, now: Instant) -> Tween {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CapsuleFrame<'a> {
+    pub back: bool,
+    pub left: f32,
+    pub top: f32,
+    pub w: f32,
+    pub h: f32,
+    pub fade: f32,
+    pub scale: f32,
+    pub confirm: f32,
+    pub list: f32,
+    pub rows: Option<(&'a [SwipeItem], usize)>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Shown {
     pub tab: TabId,
@@ -262,7 +257,9 @@ pub struct SwipeOverlay {
     last_dy: f32,
     idle_at: Option<Instant>,
     gone_at: Option<Instant>,
-    x: f32,
+    leaving: Vec<SwipeOverlay>,
+    folding: Option<(Vec<SwipeItem>, usize)>,
+    x: Tween,
     w: Sprung,
     h: Sprung,
     top: Sprung,
@@ -289,7 +286,9 @@ impl Default for SwipeOverlay {
             last_dy: 0.0,
             idle_at: None,
             gone_at: None,
-            x: -CAPSULE_SIZE,
+            leaving: Vec::new(),
+            folding: None,
+            x: Tween::at(-CAPSULE_SIZE),
             w: Sprung::at(CAPSULE_SIZE),
             h: Sprung::at(CAPSULE_SIZE),
             top: Sprung::at(0.0),
@@ -322,13 +321,29 @@ impl SwipeOverlay {
         self.shown.as_ref().is_some_and(|s| s.list.is_some())
     }
 
-    fn reset(&mut self, tab: &TabId, direction: HistoryDirection, items: Vec<SwipeItem>) {
+    fn reset(
+        &mut self,
+        tab: &TabId,
+        direction: HistoryDirection,
+        items: Vec<SwipeItem>,
+        now: Instant,
+    ) {
         let height = self.height;
         let pane_height = self.pane_height;
+        let mut previous = std::mem::take(self);
+        let mut leaving = std::mem::take(&mut previous.leaving);
+        if previous.shown.is_some() && !motion_clock::still() {
+            if previous.active {
+                previous.dismiss(Duration::ZERO, &mut SwipeEffects::default(), now);
+            }
+            leaving.push(previous);
+        }
+        leaving.retain(|layer| layer.still_leaving(now));
         *self = SwipeOverlay {
             height,
             pane_height,
             items,
+            leaving,
             active: true,
             top: Sprung::at(height / 2.0 - CAPSULE_SIZE / 2.0),
             shown: Some(Shown {
@@ -340,6 +355,18 @@ impl SwipeOverlay {
             }),
             ..SwipeOverlay::default()
         };
+    }
+
+    fn still_leaving(&self, now: Instant) -> bool {
+        self.gone_at.is_some_and(|at| now < at)
+    }
+
+    fn slide_in(&mut self, to: f32, now: Instant) {
+        if motion_clock::still() {
+            self.x.jump(to);
+        } else {
+            self.x.retarget(to, duration::fast(), Curve::Enter, now);
+        }
     }
 
     fn confirmed(&self) -> bool {
@@ -406,6 +433,7 @@ impl SwipeOverlay {
             now,
         );
         self.list.retarget(1.0, duration::slow(), Curve::Fade, now);
+        self.folding = None;
         if let Some(shown) = self.shown.as_mut() {
             shown.list = Some(list);
             shown.selected = 0;
@@ -416,9 +444,15 @@ impl SwipeOverlay {
 
     fn fold_list(&mut self, out: &mut SwipeEffects, now: Instant) {
         self.nudge = 0.0;
-        self.list.retarget(0.0, duration::slow(), Curve::Fade, now);
+        let still = motion_clock::still();
+        if still {
+            self.list.jump(0.0);
+        } else {
+            self.list.retarget(0.0, duration::base(), Curve::Exit, now);
+        }
         if let Some(shown) = self.shown.as_mut() {
-            shown.list = None;
+            let folded = shown.list.take().map(|list| (list, shown.selected));
+            self.folding = folded.filter(|_| !still);
             shown.selected = 0;
         }
         ardia_telemetry::counts::count("swipe_history_list_folds");
@@ -485,7 +519,7 @@ impl SwipeOverlay {
         self.last_dy = event.dy;
         if matches!(event.phase, SwipePhase::Began | SwipePhase::Swipe) {
             let was_open = self.list_open();
-            self.reset(&event.tab, event.direction, items_for(event.direction));
+            self.reset(&event.tab, event.direction, items_for(event.direction), now);
             if was_open {
                 out.list_open = Some(false);
             }
@@ -496,10 +530,10 @@ impl SwipeOverlay {
         let direction = event.direction;
         match event.phase {
             SwipePhase::Swipe => {
-                self.x = CAPSULE_INSET;
                 self.set_confirmed(true, &mut out, now);
+                self.slide_in(CAPSULE_INSET, now);
                 out.commit = Some(self.commit(&event.tab, direction, None));
-                self.dismiss(SWIPE_DISMISS_DELAY, &mut out, now);
+                self.dismiss(SWIPE_DISMISS_SETTLE, &mut out, now);
                 return out;
             }
             SwipePhase::Cancelled => {
@@ -529,7 +563,7 @@ impl SwipeOverlay {
         } else {
             self.set_confirmed(progress >= 1.0, &mut out, now);
         }
-        self.x = capsule_offset(progress, self.width);
+        self.x.jump(capsule_offset(progress, self.width));
         self.idle_at = (self.confirmed() && !self.list_open()).then(|| now + LIST_IDLE);
         out
     }
@@ -544,217 +578,74 @@ impl SwipeOverlay {
             self.gone_at = None;
             self.shown = None;
         }
+        if self.folding.is_some() && !self.list.running(now) {
+            self.folding = None;
+        }
+        self.leaving.retain(|layer| layer.still_leaving(now));
         out
     }
 
     pub fn animating(&self, now: Instant) -> bool {
-        self.shown.is_some()
-            && (self.idle_at.is_some()
-                || self.gone_at.is_some()
-                || self.w.running(now)
-                || self.h.running(now)
-                || self.top.running(now)
-                || self.corner.running(now)
-                || self.icon.running(now)
-                || self.pill.running(now)
-                || self.confirm.running(now)
-                || self.list.running(now)
-                || self.fade.running(now)
-                || self.scale.running(now))
+        !self.leaving.is_empty()
+            || (self.shown.is_some()
+                && (self.idle_at.is_some()
+                    || self.gone_at.is_some()
+                    || self.x.running(now)
+                    || self.w.running(now)
+                    || self.h.running(now)
+                    || self.top.running(now)
+                    || self.corner.running(now)
+                    || self.icon.running(now)
+                    || self.pill.running(now)
+                    || self.confirm.running(now)
+                    || self.list.running(now)
+                    || self.fade.running(now)
+                    || self.scale.running(now)))
     }
 
-    pub fn render(
-        &self,
-        c: &Chrome,
-        pane: Rect,
-        back_closes: bool,
-        now: Instant,
-    ) -> Option<AnyElement> {
+    fn layers(&self) -> impl Iterator<Item = &SwipeOverlay> {
+        self.leaving.iter().chain(std::iter::once(self))
+    }
+
+    fn frame(&self, pane_w: f32, now: Instant) -> Option<CapsuleFrame<'_>> {
         let shown = self.shown.as_ref()?;
-        let colors = swipe_colors(c.look.dark);
         let back = shown.direction != HistoryDirection::Forward;
-        let glyph = match (back, back_closes) {
-            (true, true) => Icon::XMark,
-            (true, false) => Icon::ChevronLeft,
-            (false, _) => Icon::ChevronRight,
-        };
         let w = self.w.value(now);
-        let h = self.h.value(now);
-        let top = self.top.value(now) + self.nudge;
-        let confirm = self.confirm.value(now);
+        let x = self.x.value(now);
         let list = self.list.value(now);
-        let fade = self.fade.value(now).clamp(0.0, 1.0);
-        let scale = self.scale.value(now).max(0.0);
-        let corner = px(self.corner.value(now) * scale);
-        let left = if back { self.x } else { pane.w - self.x - w };
-        let (sw, sh) = (w * scale, h * scale);
-        let icon_opacity = (0.5 + 0.5 * confirm) * (1.0 - list);
-        let icon_side = ICON * self.icon.value(now) * scale;
-        let p = *c.p;
-        let surface = div()
-            .absolute()
-            .left(px((w - sw) / 2.0))
-            .top(px((h - sh) / 2.0))
-            .w(px(sw))
-            .h(px(sh))
-            .opacity(fade)
-            .rounded(corner)
-            .bg(p.popover_fill)
-            .shadow(vec![crate::primitives::controls::shadow(
-                colors.shadow,
-                SHADOW_OFFSET_Y,
-                SHADOW_BLUR,
-            )])
-            .overflow_hidden()
-            .when(!c.look.dark && confirm > 0.0, |this| {
-                this.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .rounded(corner)
-                        .bg(colors.confirmed_wash)
-                        .opacity(confirm),
-                )
-            })
-            .child(
-                div().centred_overlay().opacity(icon_opacity).child(
-                    div()
-                        .size(px(icon_side + 6.0 * scale))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(icon(glyph, icon_side, colors.chevron).weight(SymbolWeight::Bold)),
-                ),
-            )
-            .when_some(shown.list.as_ref(), |this, items| {
-                this.child(self.destination_list(c, items, shown.selected, list, scale, now))
-            })
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .rounded(corner)
-                    .border(px(1.0))
-                    .border_color(colors.rim),
-            );
-        let clip = shadow_clip(left, top, w, h, pane.w, pane.h)?;
-        Some(
-            div()
-                .absolute()
-                .left(px(pane.x + clip.x))
-                .top(px(pane.y + clip.y))
-                .w(px(clip.w))
-                .h(px(clip.h))
-                .overflow_hidden()
-                .debug_selector(|| "swipe-capsule".into())
-                .child(
-                    div()
-                        .absolute()
-                        .left(px(left - clip.x))
-                        .top(px(top - clip.y))
-                        .w(px(w))
-                        .h(px(h))
-                        .child(surface),
-                )
-                .into_any_element(),
-        )
+        let rows = shown
+            .list
+            .as_deref()
+            .map(|items| (items, shown.selected))
+            .or_else(|| {
+                self.folding
+                    .as_ref()
+                    .filter(|_| list > 0.0)
+                    .map(|(items, selected)| (items.as_slice(), *selected))
+            });
+        Some(CapsuleFrame {
+            back,
+            left: if back { x } else { pane_w - x - w },
+            top: self.top.value(now) + self.nudge,
+            w,
+            h: self.h.value(now),
+            fade: self.fade.value(now).clamp(0.0, 1.0),
+            scale: self.scale.value(now).max(0.0),
+            confirm: self.confirm.value(now),
+            list,
+            rows,
+        })
     }
 
-    fn destination_list(
-        &self,
-        c: &Chrome,
-        items: &[SwipeItem],
-        selected: usize,
-        appear: f32,
-        outer: f32,
-        now: Instant,
-    ) -> AnyElement {
-        let colors = swipe_colors(c.look.dark);
-        let p = *c.p;
-        let k = (0.9 + 0.1 * appear) * outer;
-        let count = items.len();
-        let full_h = count as f32 * LIST_ROW + LIST_PAD * 2.0;
-        let profile = c.window.profile_id.clone();
-        let history = c.state.history_of(&profile).cloned();
-        let rows = items.iter().enumerate().rev().map(|(i, item)| {
-            let favicon_url = history
-                .as_ref()
-                .and_then(|h| h.get(&item.url))
-                .and_then(|entry| entry.favicon.clone());
-            let favicon = crate::primitives::favicon::resolve_page_favicon(
-                favicon_of(&item.url, favicon_url.as_deref(), None, &item.title),
-                &item.url,
-                c.host.as_ref(),
-                &profile,
-            );
-            div()
-                .h(px(LIST_ROW * k))
-                .flex()
-                .flex_row()
-                .items_center()
-                .px(px(space::XL * k))
-                .gap(px(space::ML * k))
-                .child(
-                    div()
-                        .size(px(16.0 * k))
-                        .flex_none()
-                        .rounded(px(radius::badge() * k))
-                        .overflow_hidden()
-                        .child(render_favicon(&favicon, 16.0 * k, &p)),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(crate::primitives::tokens::type_size::body() * k))
-                        .font_weight(FontWeight::NORMAL)
-                        .text_color(if i == selected {
-                            p.text
-                        } else {
-                            p.text_secondary
-                        })
-                        .child(SharedString::from(item.title.clone())),
-                )
-        });
-        let width = LIST_WIDTH * k;
-        let height = full_h * k;
-        div()
-            .absolute()
-            .left(px((LIST_WIDTH * outer - width) / 2.0))
-            .top(px((full_h * outer - height) / 2.0))
-            .w(px(width))
-            .h(px(height))
-            .opacity(appear)
-            .child(
-                div()
-                    .absolute()
-                    .left(px(space::M * k))
-                    .right(px(space::M * k))
-                    .top(px((LIST_PAD + self.pill.value(now)) * k))
-                    .h(px(LIST_ROW * k))
-                    .rounded(px(ardia_theme::tokens::concentric(
-                        radius::sheet(),
-                        space::M,
-                    ) * k))
-                    .bg(colors.selection),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .top(px(LIST_PAD * k))
-                    .w(px(width))
-                    .flex()
-                    .flex_col()
-                    .children(rows),
-            )
-            .into_any_element()
+    pub fn frames(&self, pane_w: f32, now: Instant) -> Vec<CapsuleFrame<'_>> {
+        self.layers()
+            .filter_map(|layer| layer.frame(pane_w, now))
+            .collect()
     }
 }
 
-pub const SHADOW_BLUR: f32 = 8.0;
-pub const SHADOW_OFFSET_Y: f32 = 2.0;
+pub const SHADOW_BLUR: f32 = ardia_theme::tokens::shadow::POPOVER.radius;
+pub const SHADOW_OFFSET_Y: f32 = ardia_theme::tokens::shadow::POPOVER.offset[1];
 pub const SHADOW_ROOM: f32 = 3.0 * SHADOW_BLUR + SHADOW_OFFSET_Y;
 
 pub fn shadow_clip(left: f32, top: f32, w: f32, h: f32, pane_w: f32, pane_h: f32) -> Option<Rect> {
@@ -968,6 +859,154 @@ mod tests {
         assert!(o.animating(now));
     }
 
+    const FRAME: Duration = Duration::from_micros(16_667);
+    const PANE_W: f32 = 800.0;
+
+    fn frame_at(start: Instant, frame: u32) -> Instant {
+        start + FRAME * frame
+    }
+
+    fn lefts(o: &SwipeOverlay, now: Instant) -> Vec<(f32, f32)> {
+        o.frames(PANE_W, now)
+            .iter()
+            .map(|f| (f.left, f.fade))
+            .collect()
+    }
+
+    #[test]
+    fn a_discrete_swipe_slides_the_capsule_in_from_the_edge_without_passing_its_inset() {
+        let start = Instant::now();
+        let mut o = SwipeOverlay::default();
+        step(&mut o, SwipePhase::Swipe, 0.0, 2, start);
+        let first = o.frames(PANE_W, start)[0];
+        assert!(
+            first.left + first.w <= 0.0,
+            "the capsule starts off the pane, not at {}",
+            first.left
+        );
+        let mut last = first.left;
+        let mut between = 0;
+        for n in 1..=8 {
+            let now = frame_at(start, n);
+            if now >= start + SWIPE_DISMISS_SETTLE {
+                break;
+            }
+            let f = o.frames(PANE_W, now)[0];
+            assert!(f.left >= last - 1e-3, "frame {n} moved back");
+            assert!(
+                f.left <= CAPSULE_INSET + 1e-3,
+                "frame {n} overshot to {}",
+                f.left
+            );
+            assert_eq!(f.fade, 1.0);
+            if f.left > first.left && f.left < CAPSULE_INSET - 0.5 {
+                between += 1;
+            }
+            last = f.left;
+        }
+        assert!(between >= 2, "only {between} frames between edge and inset");
+        let settled = o.frames(PANE_W, start + SWIPE_DISMISS_SETTLE)[0];
+        assert!((settled.left - CAPSULE_INSET).abs() < 1e-3);
+    }
+
+    #[test]
+    fn reduce_motion_puts_a_discrete_swipe_capsule_straight_at_its_inset() {
+        let start = Instant::now();
+        crate::sidebar::motion_clock::note_still(true);
+        let mut o = SwipeOverlay::default();
+        step(&mut o, SwipePhase::Swipe, 0.0, 2, start);
+        let first = o.frames(PANE_W, start)[0];
+        crate::sidebar::motion_clock::note_still(false);
+        assert!((first.left - CAPSULE_INSET).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_new_swipe_during_the_fade_lets_the_old_capsule_finish_leaving() {
+        let start = Instant::now();
+        let mut o = SwipeOverlay::default();
+        step(&mut o, SwipePhase::Began, 5.0, 2, start);
+        step(&mut o, SwipePhase::Changed, 90.0, 2, start);
+        step(&mut o, SwipePhase::Ended, 90.0, 2, start);
+        let regrab = frame_at(start, 4);
+        let before = lefts(&o, regrab);
+        assert_eq!(before.len(), 1);
+        let (old_left, old_fade) = before[0];
+        assert!(old_fade > 0.0 && old_fade < 1.0);
+        step(&mut o, SwipePhase::Began, 2.0, 2, regrab);
+        let after = lefts(&o, regrab);
+        assert!(
+            after
+                .iter()
+                .any(|(l, f)| (l - old_left).abs() < 1e-3 && (f - old_fade).abs() < 1e-3),
+            "the leaving capsule vanished: {before:?} -> {after:?}"
+        );
+        let mut fade = old_fade;
+        for n in 5..=12 {
+            let now = frame_at(start, n);
+            step(
+                &mut o,
+                SwipePhase::Changed,
+                2.0 + 3.0 * (n - 4) as f32,
+                2,
+                now,
+            );
+            o.tick(now);
+            let frames = lefts(&o, now);
+            let live = frames.last().copied().unwrap();
+            let expected = capsule_offset(swipe_progress(2.0 + 3.0 * (n - 4) as f32), CAPSULE_SIZE);
+            assert!(
+                (live.0 - expected).abs() < 1e-3,
+                "the new capsule lags the finger"
+            );
+            if let Some((left, f)) = frames.iter().rev().nth(1).copied() {
+                assert!((left - old_left).abs() < 1e-3);
+                assert!(f <= fade + 1e-4, "the leaving fade went back up");
+                fade = f;
+            }
+        }
+        let gone = start + duration::BASE + FRAME;
+        o.tick(gone);
+        assert_eq!(o.frames(PANE_W, gone).len(), 1);
+    }
+
+    #[test]
+    fn folding_the_list_lets_its_rows_fade_out_on_the_exit_curve() {
+        let start = Instant::now();
+        let mut o = SwipeOverlay::default();
+        step(&mut o, SwipePhase::Began, 5.0, 4, start);
+        step(&mut o, SwipePhase::Changed, 90.0, 4, start);
+        o.tick(start + LIST_IDLE);
+        let open = start + LIST_IDLE + Duration::from_millis(400);
+        let shown = o.frames(PANE_W, open)[0];
+        assert_eq!(shown.rows.map(|(rows, _)| rows.len()), Some(4));
+        assert_eq!(shown.list, 1.0);
+        step(&mut o, SwipePhase::Changed, 40.0, 4, open);
+        assert!(!o.list_open());
+        let folding = o.frames(PANE_W, open)[0];
+        assert_eq!(
+            folding.rows.map(|(rows, _)| rows.len()),
+            Some(4),
+            "the rows dropped in one frame"
+        );
+        assert!((folding.list - 1.0).abs() < 1e-3);
+        let mut last = folding.list;
+        let mut fading = 0;
+        for n in 1..=20 {
+            let now = frame_at(open, n);
+            let f = o.frames(PANE_W, now)[0];
+            assert!(f.list <= last + 1e-4);
+            if f.list > 0.0 {
+                assert!(f.rows.is_some(), "rows gone at list {}", f.list);
+                fading += 1;
+            }
+            last = f.list;
+        }
+        assert!(fading >= 3, "the rows faded over only {fading} frames");
+        assert_eq!(last, 0.0);
+        let rest = o.frames(PANE_W, frame_at(open, 30))[0];
+        assert!(rest.rows.is_none());
+    }
+
     #[test]
     fn history_rows_end_with_the_new_tab_behind() {
         let steps = vec![
@@ -1027,18 +1066,12 @@ mod tests {
     }
 
     #[test]
-    fn swipe_uses_tooltip_ink_and_keeps_the_rim_and_shadow_contrast() {
-        for dark in [true, false] {
-            assert_eq!(
-                swipe_colors(dark).chevron,
-                crate::primitives::theme_bridge::hsla(
-                    ardia_theme::tokens::roles(dark).tooltip_text
-                )
-            );
-        }
-        let dark = swipe_colors(true);
-        assert!((dark.rim.a - 0.15).abs() < 1e-4);
-        assert!((swipe_colors(false).rim.a - 0.125).abs() < 1e-4);
-        assert!((swipe_colors(false).shadow.a - 0.2).abs() < 1e-4);
+    fn swipe_uses_tooltip_ink_on_the_shared_control_surface() {
+        assert!((confirmed_wash().a - ardia_theme::tokens::SWIPE_CONFIRMED_WASH.a).abs() < 1e-4);
+        assert_eq!(SHADOW_BLUR, ardia_theme::tokens::shadow::POPOVER.radius);
+        assert_eq!(
+            SHADOW_OFFSET_Y,
+            ardia_theme::tokens::shadow::POPOVER.offset[1]
+        );
     }
 }

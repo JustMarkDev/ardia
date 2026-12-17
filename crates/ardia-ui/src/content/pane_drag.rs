@@ -19,7 +19,7 @@ use crate::primitives::icons::{Icon, icon};
 use crate::window::layout::Rect;
 
 pub const PANE_DRAG_SLOP: f32 = 10.0;
-pub const CLICK_AFTER_DRAG: Duration = Duration::from_millis(300);
+pub const CLICK_AFTER_DRAG_GUARD: Duration = Duration::from_millis(300);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PaneButtonLook {
@@ -131,9 +131,10 @@ pub fn cancel(window: &mut Window, cx: &mut App) -> bool {
     drags.pictures.remove(&key);
     let was_moving = drags.drags.remove(&key).is_some_and(|drag| drag.moving);
     if was_moving {
-        drags
-            .clicks_ignored_until
-            .insert(key, crate::sidebar::motion_clock::now() + CLICK_AFTER_DRAG);
+        drags.clicks_ignored_until.insert(
+            key,
+            crate::sidebar::motion_clock::now() + CLICK_AFTER_DRAG_GUARD,
+        );
     }
     window.refresh();
     true
@@ -355,7 +356,10 @@ impl RenderOnce for PaneDragLayer {
                     if drag.moving {
                         cx.default_global::<PaneDrags>()
                             .clicks_ignored_until
-                            .insert(key, crate::sidebar::motion_clock::now() + CLICK_AFTER_DRAG);
+                            .insert(
+                                key,
+                                crate::sidebar::motion_clock::now() + CLICK_AFTER_DRAG_GUARD,
+                            );
                         if let Some(target) = landing(&ctx, &panes, page, &drag) {
                             super::split_view::note_drop(&drag.tab, &target, &panes);
                             let actions = drop_actions(&drag.tab, &target);

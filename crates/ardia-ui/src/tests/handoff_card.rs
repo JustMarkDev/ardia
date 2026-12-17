@@ -311,6 +311,7 @@ fn handoff_and_agent_overlays_cut_holes_in_a_native_page(cx: &mut TestAppContext
 #[gpui::test]
 fn the_pane_beside_the_active_one_shows_its_own_agent_marks(cx: &mut TestAppContext) {
     use ardia_state::model::Orientation;
+    let _clock = super::support::SteppedClock::start();
     let browser = Browser::open(cx);
     let left = browser.active();
     let right = browser.new_tab(cx, "https://right.example/");
@@ -319,6 +320,7 @@ fn the_pane_beside_the_active_one_shows_its_own_agent_marks(cx: &mut TestAppCont
         vec![left.clone(), right.clone()],
         Orientation::Horizontal,
     );
+    browser.settle_split_motion(cx);
     browser.activate_tab(cx, &left);
     browser.host.set_page_overlay(
         right.clone(),

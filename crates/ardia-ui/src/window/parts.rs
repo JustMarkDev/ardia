@@ -49,7 +49,7 @@ thread_local! {
         RefCell::new(std::collections::HashSet::new());
 }
 
-const ACTIVE_FOR: Duration = Duration::from_millis(1000);
+const ACTIVE_WINDOW: Duration = Duration::from_millis(1000);
 
 impl PaneParts {
     #[cfg(test)]
@@ -69,7 +69,7 @@ impl PaneParts {
         live && self
             .active
             .get()
-            .is_some_and(|at| crate::sidebar::motion_clock::since(at) < ACTIVE_FOR)
+            .is_some_and(|at| crate::sidebar::motion_clock::since(at) < ACTIVE_WINDOW)
     }
 
     fn prune(&self, stamp: u64) {
@@ -536,10 +536,10 @@ mod hole_tests {
         let _clock = crate::tests::support::SteppedClock::start();
         let parts = PaneParts::default();
         parts.note_activity();
-        crate::sidebar::motion_clock::advance(ACTIVE_FOR / 2);
+        crate::sidebar::motion_clock::advance(ACTIVE_WINDOW / 2);
         assert!(parts.is_live(true));
         assert!(!parts.is_live(false));
-        crate::sidebar::motion_clock::advance(ACTIVE_FOR / 2);
+        crate::sidebar::motion_clock::advance(ACTIVE_WINDOW / 2);
         assert!(!parts.is_live(true));
     }
 

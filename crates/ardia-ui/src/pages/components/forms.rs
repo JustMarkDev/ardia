@@ -1,8 +1,9 @@
 use super::*;
 use crate::primitives::a11y::{Accessible, Role};
 use crate::primitives::controls::{
-    Checkbox, PopUp, RadioLook, Segmented, Select, Slider, Toggle, ToggleLook, field_metrics,
-    pop_up_metrics, radio, search_field_box, text_field, text_field_box,
+    Checkbox, PopUp, RadioLook, ReadOnlyFace, ReadOnlyText, Segmented, Select, Slider, Toggle,
+    ToggleLook, field_metrics, pop_up_metrics, radio, read_only_field, search_field_box,
+    text_field, text_field_box,
 };
 use crate::primitives::text_input::{InputStyle, TextInput, multiline_text_field};
 use gpui::Entity;
@@ -49,6 +50,7 @@ impl Gallery {
             .child(self.checkboxes(p, cx))
             .child(self.radios(p, cx))
             .child(self.segments(p, cx))
+            .child(reveals(p))
     }
 
     pub(super) fn inputs(&mut self, p: &Palette, cx: &mut Context<Self>) -> Div {
@@ -309,7 +311,8 @@ impl Gallery {
                 let slider = if i == 0 { slider } else { slider.steps(10) };
                 row()
                     .child(div().min_w(px(pop_up_metrics::MIN_WIDTH)).child(label))
-                    .child(div().flex_1().min_w_0().child(slider))
+                    .child(crate::primitives::controls::slider_well(label).child(slider))
+                    .child(div().flex_1())
                     .child(
                         div()
                             .w(px(space::HUGE + space::L))
@@ -330,6 +333,47 @@ enum FieldMode {
     Plain,
     Secure,
     Multiline,
+}
+
+fn reveals(p: &Palette) -> Div {
+    use crate::primitives::list::{Row as ListItem, group as card_group, row_metrics};
+    use crate::primitives::reveal_highlight::{RevealFit, reveal_highlight};
+    let card = card_group(
+        p,
+        [
+            ListItem::new("gallery-reveal-row", p)
+                .title("Revealed row")
+                .description("Tints inside its own card")
+                .reveal(1.0)
+                .into_any_element(),
+            ListItem::new("gallery-reveal-plain", p)
+                .title("Plain row")
+                .into_any_element(),
+        ],
+    );
+    let field = reveal_highlight(
+        stack().child(caption(p, "Revealed field")).child(
+            div()
+                .h(px(row_metrics::MIN_HEIGHT))
+                .rounded(px(radius::card()))
+                .bg(p.group_fill),
+        ),
+        RevealFit::Around {
+            corner: radius::card(),
+        },
+        1.0,
+        p,
+    );
+    group(
+        p,
+        "Reveal highlight",
+        "Search results light the setting they open",
+        stack()
+            .debug_selector(|| "gallery-reveal".into())
+            .gap(px(space::XXL))
+            .child(card)
+            .child(field),
+    )
 }
 
 impl Fields {
@@ -416,7 +460,34 @@ impl Fields {
                     .child(secure)
                     .into_any_element(),
             ));
-        let extras = row().child(cell("Search", search_box.into_any_element()));
+        let extras = row()
+            .child(cell("Search", search_box.into_any_element()))
+            .child(cell(
+                "Read only",
+                read_only_field(
+                    "gallery-read-only",
+                    "Edit Address",
+                    "ardia.dev/docs",
+                    ReadOnlyFace::Boxed,
+                    ReadOnlyText::Body,
+                    p,
+                )
+                .into_any_element(),
+            ))
+            .child(cell(
+                "Read only, bare mono",
+                read_only_field(
+                    "gallery-read-only-bare",
+                    "Edit Address",
+                    "https://ardia.dev/docs/cli",
+                    ReadOnlyFace::Bare {
+                        ink: p.text_secondary,
+                    },
+                    ReadOnlyText::Mono,
+                    p,
+                )
+                .into_any_element(),
+            ));
         group(
             p,
             "Text inputs",

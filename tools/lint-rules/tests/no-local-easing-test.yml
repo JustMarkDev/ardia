@@ -1,0 +1,15 @@
+id: no-local-easing
+valid:
+  - "fn appear(t: f32) -> f32 { ardia_theme::motion::ease_out_cubic(t) }"
+  - "const FOLD: CubicBezier = ardia_theme::motion::CubicBezier::FOLD;"
+  - "fn presence() -> PeekSpring { PeekSpring::new(1.0, SCRIM_RESPONSE) }"
+  - "fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 { x }"
+  - "#[cfg(test)] mod tests { fn ease_out_cubic(t: f32) -> f32 { t } }"
+invalid:
+  - "fn ease_out_quart(t: f32) -> f32 { 1.0 - (1.0 - t).powi(4) }"
+  - "pub fn ease_in_out_quad(t: f32) -> f32 { t }"
+  - "pub fn ease_enter(t: f32) -> f32 { t }"
+  - "fn ease_out(t: f32) -> f32 { t }"
+  - "pub const FOLD_CURVE: CubicBezier = CubicBezier::new(0.33, 1.0, 0.68, 1.0);"
+  - "fn intro(t: f32) -> f32 { ardia_theme::motion::CubicBezier::new(0.37, 0.0, 0.63, 1.0).ease(f64::from(t)) as f32 }"
+  - "fn scrim() -> PeekSpring { PeekSpring::new(0.0, 0.2) }"

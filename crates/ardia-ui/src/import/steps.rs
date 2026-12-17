@@ -1,5 +1,6 @@
-use ardia_theme::tokens::{TypeSize, radius, space};
-use gpui::{FontWeight, IntoElement, ParentElement, SharedString, Styled, div, prelude::*};
+use crate::primitives::tokens::typography::TextRole;
+use ardia_theme::tokens::{TypeSize, space};
+use gpui::{IntoElement, ParentElement, SharedString, Styled, div, prelude::*};
 
 use crate::host_data::{ExtensionListing, source_notes};
 use crate::icon_picker::symbols::{SymbolWeight, symbol};
@@ -69,18 +70,18 @@ fn button(
 }
 
 fn section(text: &str, p: &crate::look::Palette) -> gpui::AnyElement {
-    div()
+    TextRole::SupportingStrong
+        .apply(div())
         .mt(px(space::XL))
         .mb(px(space::M))
-        .text_size(px(TypeSize::Small.points()))
-        .font_weight(FontWeight::SEMIBOLD)
         .text_color(p.text_secondary)
         .child(SharedString::from(text.to_owned()))
         .into_any_element()
 }
 
 fn step_badge(n: usize, p: &crate::look::Palette) -> gpui::AnyElement {
-    div()
+    TextRole::CaptionStrong
+        .apply(div())
         .flex_none()
         .size(px(STEP_BADGE))
         .rounded_full()
@@ -88,8 +89,6 @@ fn step_badge(n: usize, p: &crate::look::Palette) -> gpui::AnyElement {
         .flex()
         .items_center()
         .justify_center()
-        .text_size(px(TypeSize::Caption.points()))
-        .font_weight(FontWeight::SEMIBOLD)
         .text_color(p.text_secondary)
         .child(SharedString::from(n.to_string()))
         .into_any_element()
@@ -158,9 +157,9 @@ fn access_steps(view: &ImportWindowView) -> gpui::AnyElement {
 fn file_drop(view: &ImportWindowView) -> gpui::AnyElement {
     let p = view.look.p;
     let emit = view.emit.clone();
-    let selected = p.form_accent.opacity(0x26 as f32 / 255.0);
+    let selected = PushButton::card_fill(true, &p);
     let accent = p.form_accent;
-    div()
+    PushButton::card_face(div(), false, &p)
         .id("import-drop")
         .debug_selector(|| "import-drop".into())
         .drag_over::<gpui::ExternalPaths>(move |style, _, _, _| {
@@ -179,11 +178,7 @@ fn file_drop(view: &ImportWindowView) -> gpui::AnyElement {
             }
         })
         .h(px(DROP_HEIGHT))
-        .rounded(px(radius::card()))
-        .border(px(1.))
         .border_dashed()
-        .border_color(p.group_stroke)
-        .bg(p.group_box)
         .flex()
         .flex_col()
         .items_center()
@@ -270,9 +265,8 @@ pub fn safari_body(view: &ImportWindowView, access: bool, error: Option<&str>) -
                         div()
                             .flex_1()
                             .child(
-                                div()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_size(px(TypeSize::Body.points()))
+                                TextRole::Label
+                                    .apply(div())
                                     .child(crate::i18n::t("Bookmarks, history, Reading List and tabs")),
                             )
                             .child(
@@ -456,9 +450,8 @@ pub fn listing_body(view: &ImportWindowView, listing: &ExtensionListing) -> gpui
                     .flex_col()
                     .gap(px(space::XS))
                     .child(
-                        div()
-                            .text_size(px(TypeSize::Small.points()))
-                            .font_weight(FontWeight::SEMIBOLD)
+                        TextRole::SupportingStrong
+                            .apply(div())
                             .child(SharedString::from(format!(
                                 "For {}:",
                                 if target.profile_name.is_empty() { "this profile" } else { target.profile_name.as_str() }
@@ -491,9 +484,12 @@ pub fn listing_body(view: &ImportWindowView, listing: &ExtensionListing) -> gpui
                                     ),
                             )
                             .child(
-                                crate::primitives::controls::PushButton::link(
+                                crate::primitives::controls::PushButton::sized_link(
                                     SharedString::from(format!("import-store:{}", extension.id)),
                                     crate::i18n::t("Store Page"),
+                                    TypeSize::Small,
+                                    crate::primitives::controls::LinkTone::Accent,
+                                    &p,
                                     move |_, _, _| {
                                         host.import_command(
                                             crate::host::ImportCommand::OpenExtensionStorePages {
@@ -501,9 +497,7 @@ pub fn listing_body(view: &ImportWindowView, listing: &ExtensionListing) -> gpui
                                                 urls: vec![url.clone()],
                                             },
                                         );
-                                    })
-                                    .text_size(px(TypeSize::Small.points()))
-                                    .text_color(p.accent),
+                                    }),
                             )
                     }))
             }))

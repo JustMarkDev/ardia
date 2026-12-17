@@ -1,5 +1,6 @@
 use super::*;
 use crate::primitives::a11y::Accessible;
+use crate::primitives::tokens::typography::TextRole;
 
 use crate::primitives::glass::{self, GlassState};
 use crate::primitives::glass_states::{
@@ -183,14 +184,13 @@ impl Gallery {
                     .bg(cool.opacity(0.75)),
             )
             .child(
-                div()
+                TextRole::Hero
+                    .apply(div())
                     .absolute()
                     .inset_0()
                     .flex()
                     .items_center()
                     .justify_around()
-                    .text_size(px(type_size::hero()))
-                    .font_weight(FontWeight::BOLD)
                     .text_color(p.on_accent.opacity(0.35))
                     .child("Aa")
                     .child("01"),

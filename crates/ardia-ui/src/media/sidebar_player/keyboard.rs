@@ -8,7 +8,9 @@ use gpui::{
 };
 
 use super::{OPENER_HOLD, Player, session_title, with_motion};
-use crate::primitives::controls::{focus_ring, keyboard_focus, keyboard_only};
+use crate::primitives::controls::{
+    ArtworkButton, IconButton, focus_ring, keyboard_focus, keyboard_only,
+};
 use crate::scale::px;
 use crate::window::chrome::Chrome;
 
@@ -35,11 +37,18 @@ pub(super) fn switch_to(
 #[derive(IntoElement)]
 struct KeyboardSwitch {
     id: gpui::ElementId,
-    element: gpui::Stateful<gpui::Div>,
+    target: SwitchTarget,
     enabled: bool,
-    corner: f32,
-    ring: Hsla,
     holds: Option<(String, usize)>,
+}
+
+enum SwitchTarget {
+    Artwork(Box<ArtworkButton>),
+    Plain {
+        element: gpui::Stateful<gpui::Div>,
+        corner: f32,
+        ring: Hsla,
+    },
 }
 
 impl RenderOnce for KeyboardSwitch {
@@ -51,13 +60,35 @@ impl RenderOnce for KeyboardSwitch {
         {
             window.request_animation_frame();
         }
-        keyboard_only(self.element, &focus).when(focused, |this| {
-            this.child(focus_ring(self.ring, self.corner, false))
-        })
+        match self.target {
+            SwitchTarget::Artwork(button) => button.keyboard(focus).into_any_element(),
+            SwitchTarget::Plain {
+                element,
+                corner,
+                ring,
+            } => keyboard_only(element, &focus)
+                .when(focused, |this| this.child(focus_ring(ring, corner, false)))
+                .into_any_element(),
+        }
     }
 }
 
 pub(super) fn keyboard_switch(
+    id: gpui::ElementId,
+    button: ArtworkButton,
+    enabled: bool,
+    holds: Option<(String, usize)>,
+) -> AnyElement {
+    KeyboardSwitch {
+        id,
+        target: SwitchTarget::Artwork(Box::new(button)),
+        enabled,
+        holds,
+    }
+    .into_any_element()
+}
+
+pub(super) fn keyboard_target(
     c: &Chrome,
     id: gpui::ElementId,
     element: gpui::Stateful<gpui::Div>,
@@ -67,10 +98,51 @@ pub(super) fn keyboard_switch(
 ) -> AnyElement {
     KeyboardSwitch {
         id,
-        element,
+        target: SwitchTarget::Plain {
+            element,
+            corner,
+            ring: c.p.form_accent,
+        },
         enabled,
-        corner,
-        ring: c.p.form_accent,
+        holds,
+    }
+    .into_any_element()
+}
+
+#[derive(IntoElement)]
+struct KeyboardButton {
+    id: gpui::ElementId,
+    button: IconButton,
+    palette: crate::look::Palette,
+    enabled: bool,
+    holds: Option<(String, usize)>,
+}
+
+impl RenderOnce for KeyboardButton {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let focus = keyboard_focus(&self.id, self.enabled, window, cx);
+        let focused = self.enabled && focus.is_focused(window);
+        if let Some((motion_key, index)) = &self.holds
+            && with_motion(motion_key, |m| m.hold_row(*index, focused))
+        {
+            window.request_animation_frame();
+        }
+        self.button.keyboard(focus, &self.palette)
+    }
+}
+
+pub(super) fn keyboard_button(
+    c: &Chrome,
+    id: gpui::ElementId,
+    button: IconButton,
+    enabled: bool,
+    holds: Option<(String, usize)>,
+) -> AnyElement {
+    KeyboardButton {
+        id,
+        button,
+        palette: *c.p,
+        enabled,
         holds,
     }
     .into_any_element()

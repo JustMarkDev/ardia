@@ -5,28 +5,25 @@ use std::time::{Duration, Instant};
 use crate::scale::px;
 use ardia_state::state::TabMap;
 use ardia_state::{TabId, WindowId};
-use ardia_theme::motion::CubicBezier;
-use gpui::{AnyElement, IntoElement, Styled, canvas};
+use gpui::{AnyElement, IntoElement, ScrollHandle, Styled, canvas, point};
 
 use crate::sidebar::strip_layout::TabWidths;
 
-pub const SLIDE: Duration = Duration::from_millis(200);
-pub const APPEAR: Duration = Duration::from_millis(170);
-pub const TOGGLE: Duration = Duration::from_millis(180);
+pub const SLIDE: Duration = ardia_theme::motion::STRIP_REFLOW;
+pub const APPEAR: Duration = ardia_theme::motion::STRIP_REFLOW;
+pub const TOGGLE: Duration = ardia_theme::motion::STRIP_TOGGLE;
 pub const EDGE_FADE_ONSET: f32 = 24.0;
 
 pub fn slide_ease(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    1.0 - (1.0 - t) * (1.0 - t)
+    ardia_theme::motion::strip_ease(f64::from(t)) as f32
 }
 
 pub fn appear_ease(t: f32) -> f32 {
-    CubicBezier::EMIL_EASE_OUT.ease(f64::from(t.clamp(0.0, 1.0))) as f32
+    slide_ease(t)
 }
 
 pub fn toggle_ease(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    1.0 - (1.0 - t).powi(3)
+    ardia_theme::motion::ease_out_cubic(f64::from(t)) as f32
 }
 
 fn progress(start: Instant, now: Instant, length: Duration) -> f32 {
@@ -39,12 +36,17 @@ fn progress(start: Instant, now: Instant, length: Duration) -> f32 {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Slide {
     pub from: f32,
+    pub from_width: f32,
     pub start: Instant,
 }
 
 impl Slide {
-    pub fn offset(&self, now: Instant) -> f32 {
-        self.from * (1.0 - slide_ease(progress(self.start, now, SLIDE)))
+    pub fn at(&self, to: (f32, f32), now: Instant) -> (f32, f32) {
+        let eased = slide_ease(progress(self.start, now, SLIDE));
+        (
+            self.from + (to.0 - self.from) * eased,
+            self.from_width + (to.1 - self.from_width) * eased,
+        )
     }
 
     pub fn done(&self, now: Instant) -> bool {
@@ -93,7 +95,6 @@ pub struct StripMotion {
     pub tabs: std::sync::Arc<TabMap>,
     pub placed: HashMap<String, HashMap<String, (f32, f32)>>,
     pub chip_widths: HashMap<String, Toggle>,
-    pub slid_at: Option<Instant>,
     pub drawn_bounds: Vec<(f32, f32)>,
     pub slides: HashMap<String, Slide>,
     pub appears: HashMap<String, Instant>,
@@ -105,6 +106,67 @@ pub struct StripMotion {
     pub page_width: f32,
     pub seeded: bool,
     pub layout: Option<LayoutKey>,
+    pub scroll: Option<ScrollGlide>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScrollGlide {
+    pub from: f32,
+    pub to: f32,
+    pub start: Instant,
+}
+
+impl ScrollGlide {
+    pub fn at(&self, now: Instant) -> f32 {
+        let t = progress(self.start, now, ardia_theme::motion::STRIP_SCROLL);
+        self.from + (self.to - self.from) * slide_ease(t)
+    }
+
+    pub fn done(&self, now: Instant) -> bool {
+        progress(self.start, now, ardia_theme::motion::STRIP_SCROLL) >= 1.0
+    }
+}
+
+fn scrolled(scroll: &ScrollHandle) -> f32 {
+    -crate::scale::points(scroll.offset().x)
+}
+
+fn scroll_to(scroll: &ScrollHandle, x: f32) {
+    let x = x.clamp(0.0, crate::sidebar::strip_modes::max_scroll(scroll));
+    scroll.set_offset(point(px(-x), px(0.)));
+}
+
+pub fn glide_scroll(window: &WindowId, scroll: &ScrollHandle, to: f32, now: Instant, still: bool) {
+    with(window, |m| {
+        if still {
+            m.scroll = None;
+            scroll_to(scroll, to);
+        } else if m.scroll.is_none_or(|g| (g.to - to).abs() >= 0.5) {
+            let from = m.scroll.map_or_else(|| scrolled(scroll), |g| g.at(now));
+            m.scroll = Some(ScrollGlide {
+                from,
+                to,
+                start: now,
+            });
+        }
+    });
+}
+
+pub fn step_scroll(window: &WindowId, scroll: &ScrollHandle, now: Instant) -> bool {
+    with(window, |m| {
+        let Some(glide) = m.scroll else {
+            return false;
+        };
+        scroll_to(scroll, glide.at(now));
+        if glide.done(now) {
+            m.scroll = None;
+        }
+        m.scroll.is_some()
+    })
+}
+
+pub fn stop_scroll(window: &WindowId) {
+    with(window, |m| m.scroll = None);
 }
 
 thread_local! {
@@ -126,6 +188,7 @@ pub struct Shot {
     pub tabs: Vec<TabId>,
     pub shown: Vec<TabId>,
     pub group: bool,
+    pub sized: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -196,7 +259,8 @@ fn plan(
             .filter(|s| !s.group)
             .filter(|s| {
                 before.xs.get(&s.key).is_some_and(|(x, w)| {
-                    (x - s.x).abs() >= 0.5 && (seen(s.x, s.width) || seen(*x, *w))
+                    let resized = s.sized && (w - s.width).abs() >= 0.5;
+                    ((x - s.x).abs() >= 0.5 || resized) && (seen(s.x, s.width) || seen(*x, *w))
                 })
             })
             .map(|s| s.key.clone())
@@ -221,23 +285,37 @@ fn plan(
 
 impl StripMotion {
     fn shown_bounds(&self, key: &str, now: Instant) -> (f32, f32) {
-        let (x, width) = self
-            .drawn_bounds
+        self.drawn_bounds
             .get(self.was[key].index)
             .copied()
-            .unwrap_or(self.xs[key]);
-        (x + self.offset(key, now), width)
+            .unwrap_or_else(|| self.reflow(key, now).unwrap_or(self.xs[key]))
     }
 
     pub fn land(&mut self, key: &str, delta: f32, now: Instant) -> Option<f32> {
         let index = self.was.get(key)?.index;
-        let x = if let Some(bounds) = self.drawn_bounds.get_mut(index) {
+        if let Some(bounds) = self.drawn_bounds.get_mut(index) {
             bounds.0 += delta;
-            bounds.0
-        } else {
-            self.xs[key].0 + delta
-        };
-        Some(x + self.offset(key, now))
+            return Some(bounds.0);
+        }
+        Some(self.shown_bounds(key, now).0 + delta)
+    }
+
+    pub fn settle_landed(&mut self, landed: Vec<(String, f32)>, now: Instant) {
+        for (key, shown_x) in landed {
+            if self.slides.contains_key(&key) {
+                continue;
+            }
+            if let Some(&(x, width)) = self.xs.get(&key)
+                && (shown_x - x).abs() >= 0.5
+            {
+                let from = Slide {
+                    from: shown_x,
+                    from_width: width,
+                    start: now,
+                };
+                self.slides.insert(key, from);
+            }
+        }
     }
 
     pub fn advance(
@@ -267,23 +345,47 @@ impl StripMotion {
             if plan.stepped {
                 self.slides.clear();
             }
-            if !plan.moved.is_empty() {
-                self.slid_at = Some(now);
+            let mut starts = HashMap::new();
+            for key in &plan.moved {
+                let (shown, shown_width) = self.shown_bounds(key, now);
+                let sized = shots.iter().any(|s| &s.key == key && s.sized);
+                let from_width = if sized { shown_width } else { xs[key].1 };
+                starts.insert(key.clone(), (shown, from_width));
             }
-            for key in plan.moved {
-                let new_x = xs[&key].0;
-                let (shown, _) = self.shown_bounds(&key, now);
-                self.slides.insert(
-                    key,
-                    Slide {
-                        from: shown - new_x,
-                        start: now,
-                    },
-                );
-            }
-            for key in plan.appeared.into_iter().filter(|k| !k.starts_with('~')) {
+            for key in plan.appeared.iter().filter(|k| !k.starts_with('~')) {
                 ardia_telemetry::counts::count("tab_strip_open_motions");
-                self.appears.insert(key, now);
+                self.appears.insert(key.clone(), now);
+            }
+            let mut edge: Option<(f32, f32)> = None;
+            let mut upstream_reflows = false;
+            for (index, shot) in shots.iter().enumerate() {
+                if shot.sized && plan.appeared.contains(&shot.key) {
+                    let after = shots
+                        .get(index + 1)
+                        .map_or(0.0, |n| n.x - shot.x - shot.width);
+                    let from = edge.map_or(shot.x, |(drawn, laid)| drawn + shot.x - laid);
+                    starts.insert(shot.key.clone(), (from, -after));
+                }
+                let seen = shot.x + shot.width > viewport.0 - 48.0 && shot.x < viewport.1 + 48.0;
+                if upstream_reflows && seen && !shot.group {
+                    starts
+                        .entry(shot.key.clone())
+                        .or_insert((shot.x, shot.width));
+                }
+                upstream_reflows |= starts.contains_key(&shot.key);
+                let drawn = match starts.get(&shot.key) {
+                    Some(&(x, width)) => x + width,
+                    None => shot.x + shot.width,
+                };
+                edge = Some((drawn, shot.x + shot.width));
+            }
+            for (key, (from, from_width)) in starts {
+                let slide = Slide {
+                    from,
+                    from_width,
+                    start: now,
+                };
+                self.slides.insert(key, slide);
             }
         }
         self.slides.retain(|_, s| !s.done(now));
@@ -307,8 +409,38 @@ impl StripMotion {
             }));
     }
 
+    pub fn reflow(&self, key: &str, now: Instant) -> Option<(f32, f32)> {
+        let slide = self.slides.get(key)?;
+        Some(slide.at(*self.xs.get(key)?, now))
+    }
+
+    pub fn place(
+        &mut self,
+        drawn: Vec<(f32, f32)>,
+        keys: &[Option<String>],
+        now: Instant,
+    ) -> HashMap<String, f32> {
+        let mut offsets = HashMap::new();
+        let placed = drawn
+            .into_iter()
+            .zip(keys)
+            .map(|((at, width), key)| {
+                let Some((key, (x, _))) =
+                    key.as_deref().and_then(|k| Some((k, self.reflow(k, now)?)))
+                else {
+                    return (at, width);
+                };
+                offsets.insert(key.to_owned(), x - at);
+                (x, width)
+            })
+            .collect();
+        self.drawn_bounds = placed;
+        offsets
+    }
+
     pub fn offset(&self, key: &str, now: Instant) -> f32 {
-        self.slides.get(key).map_or(0.0, |s| s.offset(now))
+        self.reflow(key, now)
+            .map_or(0.0, |(x, _)| x - self.xs[key].0)
     }
 
     pub fn shown(&self, key: &str, now: Instant) -> f32 {
@@ -476,12 +608,14 @@ mod tests {
         let now = Instant::now();
         let slide = Slide {
             from: -177.0,
+            from_width: 120.0,
             start: now,
         };
-        assert_eq!(slide.offset(now), -177.0);
-        let mid = slide.offset(now + SLIDE / 2);
-        assert!(mid > -177.0 && mid < 0.0);
-        assert_eq!(slide.offset(now + SLIDE), 0.0);
+        assert_eq!(slide.at((0.0, 173.0), now), (-177.0, 120.0));
+        let (x, width) = slide.at((0.0, 173.0), now + SLIDE / 2);
+        assert!(x > -177.0 && x < 0.0 && width > 120.0 && width < 173.0);
+        assert!(((x + 177.0) / 177.0 - (width - 120.0) / 53.0).abs() < 1e-5);
+        assert_eq!(slide.at((0.0, 173.0), now + SLIDE), (0.0, 173.0));
         assert!(slide.done(now + SLIDE));
     }
 
@@ -510,6 +644,7 @@ mod tests {
             tabs: vec![TabId::new(k)],
             shown: vec![TabId::new(k)],
             group: false,
+            sized: true,
         }
     }
 
@@ -521,6 +656,7 @@ mod tests {
             tabs: members.iter().map(|t| TabId::new(*t)).collect(),
             shown: shown.iter().map(|t| TabId::new(*t)).collect(),
             group: true,
+            sized: false,
         }
     }
 
@@ -595,7 +731,7 @@ mod tests {
             now,
             false,
         );
-        assert_eq!(m.offset("c", now + SLIDE / 2), 44.25);
+        assert_eq!(m.offset("c", now + SLIDE / 2), 22.125);
         assert_eq!(m.offset("c", now + SLIDE), 0.);
     }
 

@@ -303,6 +303,7 @@ fn dock_slide_holds_split_viewports_and_follows_live_window_resize(cx: &mut Test
         );
     }
     browser.split_tabs(cx, vec![first, second], Orientation::Horizontal);
+    browser.settle_split_motion(cx);
     let visual = browser.visual(cx);
     visual.simulate_resize(gpui::size(px(1150.0), px(820.0)));
     visual.simulate_scale_factor_change(1.5);
@@ -488,6 +489,7 @@ fn dock_slide_holds_slow_split_panes_at_their_undocked_widths(cx: &mut TestAppCo
         .host
         .set_resize_ack_latency(second.clone(), Some(Duration::from_millis(600)));
     browser.split_tabs(cx, vec![first, second], Orientation::Horizontal);
+    browser.settle_split_motion(cx);
     let widths = |cx: &mut TestAppContext| {
         browser.redraw(cx);
         let pages = browser.update(cx, |_, window, _| {
@@ -754,6 +756,7 @@ pub(crate) fn with_split_browser(
     }
     let dock = rail.map(|s| open_dock(&b, DockEdge::Left, "t.split", s, cx));
     set_win(&b, Some(win_w), Some(sc), cx);
+    b.settle_split_motion(cx);
     body(&b, &t0, &t1, cx);
     if let Some(h) = dock {
         cx.update(|cx| h.dispose(cx));

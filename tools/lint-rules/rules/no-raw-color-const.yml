@@ -1,0 +1,25 @@
+id: no-raw-color-const
+language: rust
+severity: error
+message: "a u32 constant holds a raw hex colour that rgb()/rgba() turns into paint outside the shared palette"
+note: "Use a semantic role from Palette (p.text, p.panel, p.control, p.accent, ...) or a token in ardia_theme::tokens. A colour that must stay fixed (a platform caption button, a brand mark) gets one line in tools/lint-rules/allow.txt with its reason."
+files:
+  - crates/ardia-ui/src/**
+ignores:
+  - crates/ardia-ui/src/primitives/**
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - third_party/**
+rule:
+  kind: const_item
+  all:
+    - has:
+        field: type
+        regex: '^u32$'
+    - has:
+        field: value
+        kind: integer_literal
+        regex: '^0[xX](?:[0-9a-fA-F]_?){5}[0-9a-fA-F](?:_?[0-9a-fA-F]{2})?$'
+    - not:
+        matches: in-test-code

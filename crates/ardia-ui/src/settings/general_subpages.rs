@@ -1,9 +1,10 @@
+use crate::primitives::tokens::typography::TextRole;
 use crate::scale::px;
 use crate::settings::data::grouped_thousands;
 use crate::settings::subpages::{row, tagged};
 use gpui::{
-    AnyElement, Context, Entity, FontWeight, Hsla, IntoElement, ParentElement, SharedString,
-    Styled, Window, div, linear_color_stop, linear_gradient, prelude::*,
+    AnyElement, Context, Entity, Hsla, IntoElement, ParentElement, SharedString, Styled, Window,
+    div, linear_color_stop, linear_gradient, prelude::*,
 };
 use serde_json::Value;
 
@@ -448,7 +449,7 @@ pub fn filter_lists_page(view: &SettingsWindowView) -> AnyElement {
         .iter()
         .map(|list| {
             row(format!("custom-list:{}", list.id), &p)
-                .title_element(checkbox_title(
+                .check_title(checkbox_title(
                     view,
                     format!("check:list:{}", list.id),
                     list.enabled,
@@ -522,7 +523,7 @@ pub fn filter_lists_page(view: &SettingsWindowView) -> AnyElement {
                         filters_text(list.filters)
                     };
                     row(format!("list:{}", list.id), &p)
-                        .title_element(checkbox_title(
+                        .check_title(checkbox_title(
                             view,
                             format!("check:list:{}", list.id),
                             list.enabled,
@@ -577,10 +578,9 @@ pub fn filter_lists_page(view: &SettingsWindowView) -> AnyElement {
     out.extend(my_filters_section(view));
     if let Some(blocker) = available {
         out.push(
-            div()
+            TextRole::Caption
+                .apply(div())
                 .mt(px(space::XXL))
-                .text_size(px(crate::primitives::tokens::type_size::caption()))
-                .line_height(px(crate::primitives::tokens::line_height::caption()))
                 .text_color(p.text_tertiary)
                 .child(rules_footnote(blocker))
                 .into_any_element(),
@@ -1226,12 +1226,11 @@ pub fn crash_details_page(view: &SettingsWindowView) -> AnyElement {
             .items_with(sent.revision, sent.items.len(), |ix| sent.items[ix].clone())
             .render(|ix, _| match sent.rows[ix] {
                 SentPiece::Title(title) => wrapped(
-                    div().mt(px(14.)).child(
-                        div()
+                    div().mt(px(space::XL)).child(
+                        TextRole::SupportingEmphasis
+                            .apply(div())
                             .mb(px(space::S))
                             .px(px(space::XXS))
-                            .text_size(px(crate::primitives::tokens::type_size::small()))
-                            .font_weight(FontWeight::MEDIUM)
                             .text_color(p.text_secondary)
                             .child(title),
                     ),
@@ -1248,9 +1247,8 @@ pub fn crash_details_page(view: &SettingsWindowView) -> AnyElement {
                     last,
                     row(format!("sent:{title}:{index}"), &p)
                         .title_element(
-                            div()
-                                .text_size(px(crate::primitives::tokens::type_size::small()))
-                                .line_height(px(crate::primitives::tokens::line_height::small()))
+                            TextRole::Supporting
+                                .apply(div())
                                 .child(SharedString::new_static(text.as_str())),
                         )
                         .into_any_element(),
@@ -1258,10 +1256,9 @@ pub fn crash_details_page(view: &SettingsWindowView) -> AnyElement {
             }),
     );
     out.push(
-        div()
-            .mt(px(14.))
-            .text_size(px(crate::primitives::tokens::type_size::caption()))
-            .line_height(px(crate::primitives::tokens::line_height::caption()))
+        TextRole::Caption
+            .apply(div())
+            .mt(px(space::XL))
             .text_color(p.text_tertiary)
             .child(data::SHARING_FOOTNOTE)
             .into_any_element(),

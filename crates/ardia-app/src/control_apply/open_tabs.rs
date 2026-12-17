@@ -35,7 +35,7 @@ impl Runner<'_> {
                 return Err(err(
                     "refused",
                     format!(
-                        "{shown} didn't open: a tab.opening rule cancelled it, or Ardia refused it."
+                        "{shown} didn't open: a tab.opening rule canceled it, or Ardia refused it."
                     ),
                 ));
             };

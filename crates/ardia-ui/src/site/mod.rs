@@ -382,9 +382,10 @@ impl BrowserWindowView {
             self.site.zoom_timer = None;
             return;
         }
+        let close_at = crate::sidebar::motion_clock::now()
+            + Duration::from_millis(model::ZOOM_BUBBLE_TIMEOUT_MS);
         self.site.zoom_timer = Some(cx.spawn_in(_window, async move |view, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(model::ZOOM_BUBBLE_CLOSE_MS))
+            crate::sidebar::motion_clock::sleep_until(cx.background_executor().clone(), close_at)
                 .await;
             let _ = view.update_in(cx, |view, window, cx| {
                 view.site.zoom_timer = None;
@@ -435,7 +436,7 @@ impl BrowserWindowView {
         }
         self.site.selection_timer = Some(cx.spawn(async move |view, cx| {
             cx.background_executor()
-                .timer(Duration::from_millis(model::SELECTION_SHOW_DELAY_MS))
+                .timer(Duration::from_millis(model::SELECTION_SETTLE_MS))
                 .await;
             let _ = view.update(cx, |view, cx| {
                 view.site.selection_timer = None;

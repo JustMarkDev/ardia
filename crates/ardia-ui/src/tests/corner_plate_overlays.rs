@@ -511,7 +511,7 @@ fn toast_with(action: Option<&str>) -> ardia_state::windows::Toast {
 #[test]
 fn a_two_button_toast_and_its_entrance_stay_clear_of_the_corner_plate() {
     use crate::popovers::toast::{PASSWORD_APP_COPY, has_two_buttons, placement};
-    use crate::primitives::sheets::toast_width;
+    use crate::primitives::toasts::toast_width;
     use crate::window::caption_buttons::page_corner_plate;
     use crate::window::layout::Rect;
     use ardia_theme::layout::panel::POPOVER_MARGIN;
@@ -613,7 +613,7 @@ fn the_downloads_popover_without_its_sidebar_button_opens_below_the_corner_plate
             let case = format!("{desktop}, sidebar on the right {trailing}");
             let plate = page_corner_plate(&layout).unwrap_or_else(|| panic!("{case}: a plate"));
             let fallback = place((layout.width, layout.height), None, false, trailing, false);
-            let placed = clear_of_corner_plate(fallback, Some(plate));
+            let placed = clear_of_corner_plate(fallback, Some(plate), 0.0);
             let top = placed.top.expect("the fallback opens downward");
             let opening = Rect::new(placed.left, top - MARGIN / 2.0, placed.width, 120.0);
             assert!(

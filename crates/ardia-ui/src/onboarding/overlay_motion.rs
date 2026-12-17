@@ -1,9 +1,9 @@
 use std::time::{Duration, Instant};
 
-use ardia_theme::motion::Spring;
+use ardia_theme::motion::{Spring, duration, ease};
 
-pub const OVERLAY_IN: Duration = Duration::from_millis(250);
-pub const OVERLAY_OUT: Duration = Duration::from_millis(400);
+pub const OVERLAY_IN: Duration = duration::SLOW;
+pub const OVERLAY_OUT: Duration = duration::LONG;
 pub const CARD_SPRING: Spring = Spring::SMOOTH;
 pub const CARD_RISE: f32 = 24.0;
 pub const CARD_FROM_SCALE: f32 = 0.97;
@@ -24,14 +24,6 @@ pub struct OverlayMotion {
     shown_at: Option<Instant>,
     card_from: Option<Instant>,
     leaving_from: Option<(Instant, f32, f32)>,
-}
-
-fn ease_out_cubic(t: f32) -> f32 {
-    1.0 - (1.0 - t).powi(3)
-}
-
-fn ease_in_quad(t: f32) -> f32 {
-    t * t
 }
 
 fn progress(elapsed: Duration, span: Duration) -> f32 {
@@ -106,14 +98,14 @@ impl OverlayMotion {
     }
 
     fn raw(&self, now: Instant) -> (f32, f32) {
-        let presence = ease_out_cubic(progress(self.shown(now), OVERLAY_IN));
+        let presence = ease::out_cubic(progress(self.shown(now), OVERLAY_IN));
         (presence, self.card_value(now).0)
     }
 
     pub fn frame(&self, now: Instant) -> OverlayFrame {
         let (presence, card, moving) = match self.leaving_from {
             Some((at, presence, card)) => {
-                let eased = ease_in_quad(progress(now.saturating_duration_since(at), OVERLAY_OUT));
+                let eased = ease::in_quad(progress(now.saturating_duration_since(at), OVERLAY_OUT));
                 (
                     presence * (1.0 - eased),
                     card + (2.0 - card) * eased,
@@ -122,7 +114,7 @@ impl OverlayMotion {
             }
             None => {
                 let shown = self.shown(now);
-                let presence = ease_out_cubic(progress(shown, OVERLAY_IN));
+                let presence = ease::out_cubic(progress(shown, OVERLAY_IN));
                 let (card, springing) = self.card_value(now);
                 (presence, card, shown < OVERLAY_IN || springing)
             }

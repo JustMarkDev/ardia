@@ -1,9 +1,12 @@
+use crate::primitives::tokens::typography::TextRole;
+use ardia_theme::motion::{duration, ease::lerp};
+use ardia_theme::tokens::opacity;
 use std::cell::Cell;
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, FontWeight, Hsla, IntoElement, ParentElement, Styled,
-    canvas, div, prelude::*,
+    Animation, AnimationExt, AnyElement, Hsla, IntoElement, ParentElement, Styled, canvas, div,
+    prelude::*,
 };
 
 use crate::look::Palette;
@@ -18,17 +21,15 @@ pub const HEIGHT: f32 = 9.0;
 pub const GAP: f32 = ardia_theme::tokens::space::XXS;
 pub const TAB: f32 = 30.0;
 pub const FOLDED: f32 = 9.0;
-pub const FAINT_ALPHA: f32 = 0x66 as f32 / 255.0;
-pub const EDGE_FADE: f32 = 0.4;
 pub const SPEAKER: f32 = 8.0;
 pub const SIMPLE_TABS: usize = 7;
 pub const SIMPLE_COUNT: &str = "12";
 pub const GENIUS_COUNT: &str = "4";
-pub const GENIUS_LOOP: Duration = Duration::from_millis(4200);
+pub const GENIUS_LOOP: Duration = duration::SCENE.saturating_mul(6);
 pub const GENIUS_PHASES: [(f32, f32); 3] = [(0.15, 0.22), (0.32, 0.39), (0.5, 0.56)];
 pub const RESET_AT: f32 = 0.94;
 pub const CLASSIC_WIDTHS: [f32; 7] = [18.0, 44.0, 18.0, 18.0, 30.0, 18.0, 18.0];
-pub const SWITCH: Duration = Duration::from_millis(900);
+pub const SWITCH: Duration = duration::SLOWER.saturating_mul(3);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -76,10 +77,6 @@ pub fn simple_active(t: f32) -> usize {
     1 + ((t * steps as f32) as usize).min(steps - 1)
 }
 
-fn lerp(from: f32, to: f32, t: f32) -> f32 {
-    from + (to - from) * t
-}
-
 fn capsule(width: f32, color: Hsla) -> gpui::Div {
     div()
         .flex_none()
@@ -113,7 +110,8 @@ fn strip(
         )
         .child(capsule(HEIGHT, colors.bar))
         .children(count.map(|count| {
-            div()
+            TextRole::CaptionStrong
+                .apply(div())
                 .flex_none()
                 .h(px(HEIGHT + 2.0))
                 .px(px(space::XXS))
@@ -121,8 +119,6 @@ fn strip(
                 .bg(colors.faint)
                 .flex()
                 .items_center()
-                .text_size(px(crate::primitives::tokens::type_size::caption()))
-                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(colors.ink)
                 .child(count)
         }))
@@ -149,7 +145,11 @@ fn simple_strip(colors: Colors, active: usize) -> gpui::Div {
                     colors.bar
                 },
             )
-            .opacity(if i == SIMPLE_TABS - 1 { EDGE_FADE } else { 1.0 })
+            .opacity(if i == SIMPLE_TABS - 1 {
+                opacity::DIMMED
+            } else {
+                1.0
+            })
             .into_any_element()
         })
         .collect();
@@ -211,7 +211,7 @@ pub fn preview(p: &Palette, mode: &str) -> AnyElement {
     let colors = Colors {
         bar: look.bar,
         accent: p.form_accent,
-        faint: look.bar.opacity(FAINT_ALPHA),
+        faint: look.bar.opacity(opacity::DIMMED),
         ink: p.text_secondary,
     };
     let still = STILL.with(Cell::get);

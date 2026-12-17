@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use crate::primitives::controls::MenuRow;
 use crate::primitives::cover_probe::CoverProbe;
+use crate::primitives::presence::Showing;
 use crate::scale::px;
 use crate::sidebar::motion_clock;
 use ardia_state::BookmarkId;
@@ -71,7 +72,7 @@ fn inside_any_panel(ctx: &BarCtx, cx: &App, at: gpui::Point<gpui::Pixels>) -> bo
     })
 }
 
-const SUBMENU_AIM_HOLD: Duration = Duration::from_millis(300);
+const SUBMENU_AIM_TIMEOUT: Duration = Duration::from_millis(300);
 
 fn submenu_aim_remaining(
     aim_hold: Option<(usize, gpui::Point<gpui::Pixels>, std::time::Instant)>,
@@ -84,7 +85,7 @@ fn submenu_aim_remaining(
         return None;
     };
     let elapsed = now.saturating_duration_since(at);
-    if held_level != level || elapsed >= SUBMENU_AIM_HOLD {
+    if held_level != level || elapsed >= SUBMENU_AIM_TIMEOUT {
         return None;
     }
     matches!(
@@ -92,7 +93,7 @@ fn submenu_aim_remaining(
         crate::sidebar::hover_card::CardReach::Aiming
             | crate::sidebar::hover_card::CardReach::Covered
     )
-    .then(|| SUBMENU_AIM_HOLD.saturating_sub(elapsed))
+    .then(|| SUBMENU_AIM_TIMEOUT.saturating_sub(elapsed))
 }
 
 fn plan_hover_delay(
@@ -137,7 +138,7 @@ fn should_release_aim_hold(
     let Some((held_level, _, at)) = ui.aim_hold else {
         return false;
     };
-    if held_level == level && now.saturating_duration_since(at) >= SUBMENU_AIM_HOLD {
+    if held_level == level && now.saturating_duration_since(at) >= SUBMENU_AIM_TIMEOUT {
         return false;
     }
     let child_bounds = open_child_bounds(ui, level);
@@ -328,17 +329,13 @@ fn menu_row(
     let selector = format!("bookmark-folder-row:{title}");
     let tip = url;
     let row_id = SharedString::from(key.clone());
-    let row = MenuRow::interactive(row_id, title.clone(), open || ring, false, &p)
+    let row = MenuRow::droppable(row_id, title.clone(), open, ring, false, &p)
         .relative()
         .h(px(fit::MENU_ROW))
         .top(px(motion.offset))
         .when(motion.hidden, |this| this.opacity(0.))
-        .px(px(fit::ROW_PADDING))
         .gap(px(fit::ICON_GAP))
         .debug_selector(move || selector)
-        .when(ring, |this| {
-            this.border(px(fit::DROP_RING)).border_color(p.accent)
-        })
         .on_hover({
             let hover = hover.clone();
             let hover_id = hover_id.clone();
@@ -507,10 +504,9 @@ fn action_row(
     let p = ctx.p;
     let closer = ctx.clone();
     let selector = format!("bookmark-folder-action:{title}");
-    MenuRow::interactive(id, title.clone(), false, disabled, &p)
+    MenuRow::droppable(id, title.clone(), false, false, disabled, &p)
         .h(px(fit::MENU_ROW))
         .mx(px(fit::ROW_INSET))
-        .px(px(fit::ROW_PADDING))
         .gap(px(fit::ICON_GAP))
         .debug_selector(move || selector)
         .when(!disabled, |this| {
@@ -556,48 +552,35 @@ pub fn render_panels(
     cx: &mut App,
 ) -> Vec<AnyElement> {
     let now = motion_clock::now();
-    let close_ms = crate::primitives::tokens::duration::fast();
-    let open_ms = crate::primitives::tokens::duration::base();
-    ctx.ui.update(cx, |ui, _| {
-        ui.closing
-            .retain(|(_, since)| now.saturating_duration_since(*since) < close_ms)
+    let still = motion_clock::still();
+    let (shown, mut animating) = ctx.ui.update(cx, |ui, _| {
+        let wanted: Vec<(String, Panel)> = ui
+            .panels
+            .iter()
+            .map(|panel| (super::appear_key(panel), panel.clone()))
+            .collect();
+        let shown: Vec<(Panel, Showing)> = ui
+            .menus_shown
+            .update(wanted, now, still)
+            .into_iter()
+            .map(|(_, present)| (present.item, present.showing))
+            .collect();
+        ui.closing = shown
+            .iter()
+            .filter(|(_, showing)| showing.leaving)
+            .map(|(panel, _)| panel.clone())
+            .collect();
+        (shown, ui.menus_shown.running(now))
     });
     let ui = ctx.ui.read(cx);
     let panels = ui.panels.clone();
     let appear = ui.appear.clone();
-    let closing = ui.closing.clone();
     let spot = ui.spot.clone();
     let p = ctx.p;
     let mut out = Vec::new();
-    let mut animating = !closing.is_empty();
-    let shown: Vec<(Panel, bool)> = closing
-        .iter()
-        .map(|(panel, _)| (panel.clone(), true))
-        .chain(panels.iter().map(|panel| (panel.clone(), false)))
-        .collect();
-    for (panel, fading) in &shown {
-        let progress = if *fading {
-            let since = closing
-                .iter()
-                .find(|(p, _)| super::appear_key(p) == super::appear_key(panel))
-                .map(|(_, at)| *at)
-                .unwrap_or(now);
-            1.0 - crate::primitives::tokens::Curve::Exit.ease(
-                (now.saturating_duration_since(since).as_secs_f32() / close_ms.as_secs_f32())
-                    .min(1.0),
-            )
-        } else {
-            let since = appear
-                .get(&super::appear_key(panel))
-                .copied()
-                .unwrap_or(now - open_ms);
-            let t = (now.saturating_duration_since(since).as_secs_f32() / open_ms.as_secs_f32())
-                .min(1.0);
-            if t < 1.0 {
-                animating = true;
-            }
-            crate::primitives::tokens::Curve::Enter.ease(t)
-        };
+    for (panel, showing) in &shown {
+        let progress = showing.shown;
+        let fading = &showing.leaving;
         let scroll_key = format!(
             "bookmark-folder:{}:{}",
             ctx.window,
@@ -731,17 +714,9 @@ pub fn render_panels(
                 )
                 .unwrap_or_else(|| div().flex_none().h(px(fit::MENU_ROW)).into_any_element())
             });
-        let empty = ids.is_empty().then(|| {
-            div()
-                .h(px(fit::MENU_ROW))
-                .mx(px(fit::ROW_INSET))
-                .px(px(fit::ROW_PADDING))
-                .flex()
-                .items_center()
-                .text_size(px(crate::primitives::tokens::type_size::body()))
-                .text_color(p.text_tertiary)
-                .child(crate::i18n::t("Empty"))
-        });
+        let empty = ids
+            .is_empty()
+            .then(|| crate::primitives::list::empty_line("Empty", &p).h(px(fit::MENU_ROW)));
         let footer = has_links.then(|| {
             let makes = super::groups::makes_group(tree, &panel.parent);
             let mut items = Vec::new();
@@ -1003,7 +978,7 @@ mod tests {
                 0,
                 Some(child),
                 point(px(185.0), px(92.0)),
-                now + SUBMENU_AIM_HOLD,
+                now + SUBMENU_AIM_TIMEOUT,
             ),
             None,
         );
@@ -1088,11 +1063,11 @@ mod tests {
         );
         assert_eq!(
             plan_hover_delay(&mut ui, 0, &row_b, in_corridor, now),
-            SUBMENU_AIM_HOLD,
+            SUBMENU_AIM_TIMEOUT,
         );
         assert_eq!(ui.aim_from, None);
         assert!(
-            !should_release_aim_hold(&mut ui, 0, in_corridor, now + SUBMENU_AIM_HOLD),
+            !should_release_aim_hold(&mut ui, 0, in_corridor, now + SUBMENU_AIM_TIMEOUT),
             "expired hold must not cancel the already-due callback on mouse move"
         );
         assert_eq!(
@@ -1101,7 +1076,7 @@ mod tests {
                 0,
                 &row_c,
                 in_corridor,
-                now + SUBMENU_AIM_HOLD + Duration::from_millis(10),
+                now + SUBMENU_AIM_TIMEOUT + Duration::from_millis(10),
             ),
             Duration::from_millis(fit::HOVER_OPEN_MS),
         );
@@ -1111,7 +1086,7 @@ mod tests {
                 0,
                 &row_d,
                 in_corridor,
-                now + SUBMENU_AIM_HOLD + Duration::from_millis(50),
+                now + SUBMENU_AIM_TIMEOUT + Duration::from_millis(50),
             ),
             Duration::from_millis(fit::HOVER_OPEN_MS),
         );
@@ -1121,7 +1096,7 @@ mod tests {
                 0,
                 &open_folder,
                 exit,
-                now + SUBMENU_AIM_HOLD + Duration::from_millis(80),
+                now + SUBMENU_AIM_TIMEOUT + Duration::from_millis(80),
             ),
             Duration::from_millis(fit::HOVER_OPEN_MS),
         );
@@ -1131,9 +1106,9 @@ mod tests {
                 0,
                 &row_b,
                 in_corridor,
-                now + SUBMENU_AIM_HOLD + Duration::from_millis(90),
+                now + SUBMENU_AIM_TIMEOUT + Duration::from_millis(90),
             ),
-            SUBMENU_AIM_HOLD,
+            SUBMENU_AIM_TIMEOUT,
         );
     }
 }

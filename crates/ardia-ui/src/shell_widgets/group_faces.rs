@@ -185,7 +185,7 @@ impl NativeWidget for TabGroupWidget {
 
     fn doc(&self) -> Option<&str> {
         Some(
-            "Draws a sidebar tab group exactly as the vertical tab list does, in the window's current theme: the coloured box, the folder or icon, the title and the disclosure chevron. Children are the group's member rows, drawn inside the box in the order given; pass `TabRow`s at depth 0, since the group indents them, or nest another `TabGroup`. The group draws whatever children it is given, so a closed group passes none, or only its active tab as the sidebar does. Clicking the header emits `toggle` with the open state it asks for. An empty title reads as \"New Group\"; `color` takes the same keys as `ardia/tabs` groups, `\"none\"` draws no box and leaving it out draws the neutral box on hover. Without `width` the group fills its container.",
+            "Draws a sidebar tab group exactly as the vertical tab list does, in the window's current theme: the colored box, the folder or icon, the title and the disclosure chevron. Children are the group's member rows, drawn inside the box in the order given; pass `TabRow`s at depth 0, since the group indents them, or nest another `TabGroup`. The group draws whatever children it is given, so a closed group passes none, or only its active tab as the sidebar does. Clicking the header emits `toggle` with the open state it asks for. An empty title reads as \"New Group\"; `color` takes the same keys as `ardia/tabs` groups, `\"none\"` draws no box and leaving it out draws the neutral box on hover. Without `width` the group fills its container.",
         )
     }
 

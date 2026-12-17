@@ -15,6 +15,7 @@ pub(super) fn header(c: &Chrome) -> AnyElement {
 
 pub(super) fn page_requires_live_render(window: &str) -> bool {
     tile_transition::in_motion(window)
+        || pinned_grid::glide::in_motion(window)
         || [
             SlotId::SidebarTabRow,
             SlotId::SidebarGroupRow,

@@ -30,7 +30,7 @@ fn strip(cx: &mut TestAppContext, mode: &str, extra: usize) -> (Browser, Vec<Tab
         tabs.push(out.tab.expect("a tab id"));
     }
     cx.run_until_parked();
-    browser.redraw(cx);
+    browser.rest_strip(cx);
     (browser, tabs)
 }
 

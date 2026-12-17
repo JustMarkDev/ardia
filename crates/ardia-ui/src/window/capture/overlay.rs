@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use ardia_theme::tokens::space;
 use gpui::{
-    AnyElement, App, Context, CursorStyle, DispatchPhase, FontWeight, ImageSource, KeyDownEvent,
-    MouseButton, MouseExitEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, RenderImage, ScrollEvent,
+    AnyElement, App, Context, CursorStyle, DispatchPhase, ImageSource, KeyDownEvent, MouseButton,
+    MouseExitEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, RenderImage, ScrollEvent,
     SharedString, Window, canvas, div, img, prelude::*,
 };
 
@@ -38,7 +38,6 @@ const HINT_TOP: f32 = 12.0;
 const BADGE_GAP: f32 = ardia_theme::tokens::space::S;
 const BADGE_EDGE_ROOM: f32 = 60.0;
 const CORNER: f32 = ardia_theme::tokens::radius::CONTROL;
-const WASH: f32 = 0.25;
 
 pub struct LensScene {
     pub outer: CaptureRect,
@@ -123,7 +122,7 @@ impl BrowserWindowView {
                     .bg(crate::primitives::theme_bridge::hsla(
                         ardia_theme::tokens::media::BACKDROP,
                     )
-                    .opacity(WASH)),
+                    .opacity(crate::primitives::tokens::opacity::MARKER)),
                 c,
             ))
             .children(scene.lens.map(|shown| lens(c, &scene.picture, shown, size)))
@@ -243,14 +242,13 @@ fn hint(c: &Chrome, blocks: bool) -> AnyElement {
         })
         .child(
             hud_plate(HudShape::Capsule, NOTICE_HEIGHT, c.look.dark).child(
-                div()
+                crate::primitives::tokens::typography::TextRole::SupportingStrong
+                    .apply(div())
                     .debug_selector(|| "capture-hint".into())
                     .h(px(NOTICE_HEIGHT))
                     .px(px(space::L))
                     .flex()
                     .items_center()
-                    .text_size(px(type_size::small()))
-                    .font_weight(FontWeight::SEMIBOLD)
                     .text_color(c.p.text)
                     .whitespace_nowrap()
                     .child(if blocks {

@@ -573,14 +573,21 @@ fn replace_feedback_wraps_then_leaves_the_controls_in_place(cx: &mut TestAppCont
         (1140., 620., false),
     ] {
         cx.update(|cx| cx.set_reduce_motion(still));
+        let _clock = super::support::SteppedClock::start();
         let (mut h, _, _) = split_two(cx);
+        h.b.settle_split_motion(h.cx);
         let tab = h.active();
         h.visual()
             .simulate_resize(gpui::size(gpui::px(width), gpui::px(height)));
+        let _clock = super::support::SteppedClock::start();
         h.keys("alt-cmd-f");
         h.typed("section 6");
         h.click("find-replace-input");
         h.typed("part");
+        let entrance = crate::primitives::tokens::duration::base() * 2;
+        motion_clock::advance(entrance);
+        h.cx.executor().advance_clock(entrance);
+        h.b.redraw(h.cx);
         let bar = h.bounds("find-bar").expect("bar");
         let button = h.bounds("find-replace-one").expect("replace");
         h.click("find-replace-one");
@@ -591,7 +598,6 @@ fn replace_feedback_wraps_then_leaves_the_controls_in_place(cx: &mut TestAppCont
             all,
         };
         assert!(h.host.calls().contains(&request(false)));
-        let _clock = super::support::SteppedClock::start();
         let note =
             ReplaceNote::of(false, 0, false, motion_clock::now_ms()).expect("non-editable page");
         h.host.set_replace_note(tab.clone(), note);

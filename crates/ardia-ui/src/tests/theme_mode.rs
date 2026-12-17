@@ -272,6 +272,7 @@ fn cached_sidebar_rows_paint_with_the_sidebar_ink(cx: &mut TestAppContext) {
 fn an_active_strip_chip_and_split_chip_keep_readable_titles_on_a_bright_dark_theme(
     cx: &mut TestAppContext,
 ) {
+    let _clock = super::support::SteppedClock::start();
     let browser = Browser::open_with(cx, |host| {
         seed(host, "dark", "dark");
         host.dispatch(Action::UpdateSettings {
@@ -280,7 +281,7 @@ fn an_active_strip_chip_and_split_chip_keep_readable_titles_on_a_bright_dark_the
         });
     });
     let first = browser.new_tab(cx, "https://example.org/");
-    settle(&browser, cx);
+    browser.settle_strip(cx);
     let chip_selector: &'static str =
         Box::leak(format!("strip-title:{}", first.as_str()).into_boxed_str());
     let chip_colors = painted_text_colors(&browser, cx, chip_selector);
@@ -295,7 +296,8 @@ fn an_active_strip_chip_and_split_chip_keep_readable_titles_on_a_bright_dark_the
         ardia_state::model::Orientation::Horizontal,
     );
     browser.activate_tab(cx, &first);
-    settle(&browser, cx);
+    browser.settle_split_motion(cx);
+    browser.settle_strip(cx);
     let split_selector: &'static str =
         Box::leak(format!("strip-split-title:{}", first.as_str()).into_boxed_str());
     let split_colors = painted_text_colors(&browser, cx, split_selector);

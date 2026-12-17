@@ -2,6 +2,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::primitives::tokens::duration;
+use crate::sidebar::motion_clock;
+
 use crate::scale::px;
 use ardia_state::actions::{Action, NewTab};
 use ardia_state::tabs::Tab;
@@ -12,7 +15,6 @@ use gpui::{
     SharedString, Styled, Transformation, Window, canvas, div, prelude::*, radians, size, svg,
 };
 
-use crate::content::load_fill::ease_enter;
 use crate::content::toolbar::{ToolbarInk, reload_enabled};
 use crate::host::UiHost;
 use crate::look::Palette;
@@ -20,20 +22,21 @@ use crate::msg::{Emit, Msg};
 use crate::pages::links::{OpenMode, open_mode_for, open_url};
 use crate::primitives::controls::{IconButton, tooltip};
 use crate::primitives::icons::Icon;
+use crate::primitives::tokens::ease;
 use crate::window::layout::Rect;
 use crate::window::page_overlays::{HistoryDirection, PaneOverlayMsg, history_items};
 
-pub const STATE_IN: Duration = Duration::from_millis(150);
-pub const STATE_OUT: Duration = Duration::from_millis(250);
-pub const BREATHE_CYCLE: Duration = Duration::from_millis(1420);
+pub const STATE_IN: Duration = duration::BASE;
+pub const STATE_OUT: Duration = duration::SLOW;
+pub const BREATHE_PERIOD: Duration = Duration::from_millis(1420);
 pub const HIDDEN_SCALE: f32 = 0.72;
 pub const BREATHE_SCALE: (f32, f32) = (0.96, 1.06);
 pub const BREATHE_OPACITY: (f32, f32) = (0.86, 1.0);
 pub const RETURN_ROTATION: f32 = 28.0;
-pub const HANDOFF: Duration = Duration::from_millis(300);
+pub const HANDOFF: Duration = duration::SLOWER;
 pub const HANDOFF_INCOMING_DELAY: f32 = 35.0;
 pub const HANDOFF_TRAVEL: f32 = 4.0;
-pub const LONG_PRESS: Duration = Duration::from_millis(450);
+pub const LONG_PRESS_TIMEOUT: Duration = Duration::from_millis(450);
 
 pub fn back_closes_tab(state: &BrowserState, tab: &Tab) -> bool {
     let Some(opener) = tab.opener_id.as_ref() else {
@@ -121,11 +124,12 @@ impl Pose {
 
 pub fn reload_poses(loading: bool, since: Option<Duration>) -> (Pose, Pose) {
     let (state, back) = match (loading, since) {
-        (true, Some(t)) if t < STATE_IN => {
-            (ease_enter(t.as_secs_f32() / STATE_IN.as_secs_f32()), 0.0)
-        }
+        (true, Some(t)) if t < STATE_IN => (
+            ease::out_cubic(t.as_secs_f32() / STATE_IN.as_secs_f32()),
+            0.0,
+        ),
         (false, Some(t)) if t < STATE_OUT => {
-            let left = 1.0 - ease_enter(t.as_secs_f32() / STATE_OUT.as_secs_f32());
+            let left = 1.0 - ease::out_cubic(t.as_secs_f32() / STATE_OUT.as_secs_f32());
             (left, left)
         }
         (true, _) => (1.0, 0.0),
@@ -148,7 +152,7 @@ pub fn reload_poses(loading: bool, since: Option<Duration>) -> (Pose, Pose) {
 
 pub fn handoff_poses(direction: i32, elapsed: Duration) -> (Pose, Pose) {
     let total = HANDOFF.as_secs_f32() * 1000.0;
-    let v = total * ease_enter(elapsed.as_secs_f32() * 1000.0 / total);
+    let v = total * ease::out_cubic(elapsed.as_secs_f32() * 1000.0 / total);
     let d = direction as f32;
     let outgoing = Pose {
         opacity: 1.0 - v / total,
@@ -206,7 +210,7 @@ fn breathing_stop(side: f32, color: Hsla, morph: Pose) -> impl IntoElement {
                 .flex_none()
                 .text_color(ink)
                 .with_timed_transformation(
-                    gpui::TimedTransformation::new(BREATHE_CYCLE)
+                    gpui::TimedTransformation::new(BREATHE_PERIOD)
                         .from(
                             Transformation::scale(size(
                                 morph.scale * low_scale,
@@ -362,7 +366,7 @@ fn open_history(
 
 impl RenderOnce for HistoryButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let now = cx.background_executor().now();
+        let now = motion_clock::now_in(cx);
         let enabled = self.enabled();
         let tip = self.tip();
         let state = window.use_keyed_state(
@@ -469,7 +473,7 @@ impl HistoryGesture {
                     emit.send(focus, window, cx);
                 }
                 if !reduce {
-                    let now = cx.background_executor().now();
+                    let now = motion_clock::now_in(cx);
                     state.update(cx, |state, cx| {
                         state.handoff = Some(now);
                         cx.notify();
@@ -511,7 +515,7 @@ impl HistoryGesture {
             let fire = Rc::clone(&long_menu);
             window
                 .spawn(cx, async move |cx| {
-                    cx.background_executor().timer(LONG_PRESS).await;
+                    cx.background_executor().timer(LONG_PRESS_TIMEOUT).await;
                     let _ = cx.update(|window, cx| {
                         let still = watch.read(cx).pressed == token;
                         if still {
@@ -632,7 +636,7 @@ pub fn reload_tip(loading: bool, hint: Option<String>) -> SharedString {
 
 impl RenderOnce for ReloadButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let now = cx.background_executor().now();
+        let now = motion_clock::now_in(cx);
         let reduce = cx.reduce_motion();
         let loading = self.loading;
         let state = window.use_keyed_state(

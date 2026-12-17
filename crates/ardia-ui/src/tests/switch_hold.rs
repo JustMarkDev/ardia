@@ -298,7 +298,7 @@ fn a_stalled_switch_finishes_a_glide_that_starts_as_the_page_hold_ends(cx: &mut 
     browser.redraw(cx);
     browser.host.set_page_frame(second.clone(), cold(24));
     browser.activate_tab(cx, &second);
-    let late_start = Duration::from_millis(300);
+    let late_start = SWITCH_HOLD_MAX - Duration::from_millis(GLIDE_MS + 35);
     elapse_without_frame(cx, late_start);
     browser.host.set_page_frame(second, drawn(25));
     browser.redraw(cx);

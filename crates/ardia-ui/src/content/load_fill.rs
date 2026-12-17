@@ -1,11 +1,19 @@
 use std::time::{Duration, Instant};
 
 use crate::primitives::gradient_fill::gradient_fill;
+use crate::primitives::tokens::{duration, ease};
 use crate::scale::px;
 use crate::sidebar::motion_clock;
 use gpui::{
     App, ElementId, Hsla, IntoElement, ParentElement, RenderOnce, Styled, Window, div,
     prelude::FluentBuilder,
+};
+
+mod pulse;
+
+pub use pulse::{
+    PULSE_CALM, PULSE_LOW, PULSE_PERIOD, PULSE_QUIET, PULSE_STEP, Pulse, pulse_brightness,
+    pulse_since,
 };
 
 pub const FLOOR: f32 = 0.1;
@@ -27,16 +35,12 @@ pub const GLOW: [(f32, f32); 8] = [
     (1.0, 0.7),
 ];
 pub const CORNER_TAPER: [f32; 5] = [0.09, 0.28, 0.52, 0.76, 0.96];
-pub const LASTING_AFTER: Duration = Duration::from_millis(150);
-pub const PULSE_WAIT: Duration = Duration::from_millis(1000);
-pub const PULSE_STEP: f32 = 0.025;
-pub const PULSE_PERIOD: Duration = Duration::from_millis(1800);
-pub const PULSE_LOW: f32 = 0.87;
-pub const SHOW: Duration = Duration::from_millis(200);
-pub const PROGRESS: Duration = Duration::from_millis(250);
-pub const FINISH: Duration = Duration::from_millis(300);
-pub const HOLD: Duration = Duration::from_millis(200);
-pub const HIDE: Duration = Duration::from_millis(250);
+pub const LASTING_AFTER: Duration = duration::BASE;
+pub const SHOW: Duration = duration::MEDIUM;
+pub const PROGRESS: Duration = duration::SLOW;
+pub const FINISH: Duration = duration::SLOWER;
+pub const HOLD: Duration = duration::MEDIUM;
+pub const HIDE: Duration = duration::SLOW;
 
 pub type Stop = (f32, f32);
 
@@ -119,19 +123,6 @@ pub fn centred_fade(edge_share: f32) -> Vec<Stop> {
         (1.0 - edge * inward, edge_side_falloff(inward))
     });
     rising.chain(falling).collect()
-}
-
-pub fn pulse_since(since: Instant, now: Instant) -> f32 {
-    let start = since + PULSE_WAIT;
-    if now < start {
-        return 0.0;
-    }
-    let t = now.saturating_duration_since(start).as_secs_f32() / PULSE_PERIOD.as_secs_f32();
-    (1.0 - (std::f32::consts::TAU * t.fract()).cos()) / 2.0
-}
-
-pub fn pulse_brightness(pulse: f32) -> f32 {
-    1.0 - (1.0 - PULSE_LOW) * pulse
 }
 
 fn lined(glow: &[Stop], height: f32) -> Vec<Stop> {
@@ -246,16 +237,6 @@ pub fn stop_at(stops: &[Stop], at: f32) -> f32 {
     stops.last().map_or(0.0, |last| last.1)
 }
 
-pub fn ease_enter(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    1.0 - (1.0 - t).powi(3)
-}
-
-pub fn ease_exit(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    t * t
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Glide {
     from: f32,
@@ -288,9 +269,9 @@ impl Glide {
         }
         let t = (elapsed - self.delay).as_secs_f32() / self.duration.as_secs_f32();
         let eased = if self.exit {
-            ease_exit(t)
+            ease::in_quad(t)
         } else {
-            ease_enter(t)
+            ease::out_cubic(t)
         };
         self.from + (self.to - self.from) * eased
     }
@@ -336,7 +317,7 @@ pub struct LoadFill {
     comet: Glide,
     anchor: f32,
     progress: Option<f32>,
-    waiting_since: Option<Instant>,
+    waiting: Pulse,
     width: f32,
     shows: &'static str,
 }
@@ -362,7 +343,7 @@ impl LoadFill {
             comet: Glide::rest(0.0, now),
             anchor: 0.0,
             progress: None,
-            waiting_since: None,
+            waiting: Pulse::rest(now),
             width: 0.0,
             shows,
         }
@@ -370,12 +351,15 @@ impl LoadFill {
 
     fn show(&mut self, progress: f32, now: Instant, still: bool) {
         ardia_telemetry::counts::count(self.shows);
+        if still || self.opacity.value(now) <= 0.0 {
+            self.filled.set(0.0, now);
+            self.comet.set(0.0, now);
+        }
+        self.comet.go(0.0, PROGRESS, Duration::ZERO, false, now);
         self.phase = Phase::Loading;
-        self.filled.set(0.0, now);
-        self.comet.set(0.0, now);
         self.opacity.go(1.0, SHOW, Duration::ZERO, false, now);
         self.anchor = progress;
-        self.waiting_since = (!still).then_some(now);
+        self.waiting.wait_from((!still).then_some(now), now);
         self.progress = None;
         self.refit(progress, now, still);
     }
@@ -398,7 +382,7 @@ impl LoadFill {
 
     fn finish(&mut self, now: Instant, still: bool) {
         self.phase = Phase::Finishing;
-        self.waiting_since = None;
+        self.waiting.wait_from(None, now);
         self.progress = None;
         if still {
             self.filled.set(1.0, now);
@@ -423,7 +407,7 @@ impl LoadFill {
                 if self.progress != Some(progress) {
                     if progress < self.anchor || progress - self.anchor >= PULSE_STEP {
                         self.anchor = progress;
-                        self.waiting_since = (!still).then_some(now);
+                        self.waiting.wait_from((!still).then_some(now), now);
                     }
                     self.refit(progress, now, still);
                 } else if resized {
@@ -431,7 +415,7 @@ impl LoadFill {
                     self.refit(progress, now, still);
                 }
                 if still {
-                    self.waiting_since = None;
+                    self.waiting = Pulse::rest(now);
                 }
             }
         } else {
@@ -446,10 +430,7 @@ impl LoadFill {
     }
 
     pub fn pulse(&self, now: Instant) -> f32 {
-        let Some(since) = self.waiting_since.filter(|_| self.phase == Phase::Loading) else {
-            return 0.0;
-        };
-        pulse_since(since, now)
+        self.waiting.value(now)
     }
 
     pub fn frame(&self, now: Instant) -> LoadFrame {
@@ -798,17 +779,68 @@ mod tests {
         let mut fill = LoadFill::new(t0);
         fill.sync(true, 0.4, 500.0, t0, false);
         fill.sync(true, 0.4, 500.0, t0 + LASTING_AFTER, false);
-        let quiet = t0 + LASTING_AFTER + PULSE_WAIT;
+        let quiet = t0 + LASTING_AFTER + PULSE_QUIET;
         assert_eq!(fill.pulse(quiet), 0.0);
         let peak = quiet + PULSE_PERIOD / 2;
         assert!((fill.pulse(peak) - 1.0).abs() < 1e-3);
         assert!((fill.frame(peak).opacity - PULSE_LOW).abs() < 1e-3);
         fill.sync(true, 0.5, 500.0, peak, false);
-        assert_eq!(fill.pulse(peak + Duration::from_millis(10)), 0.0);
+        let step = Duration::from_millis(8);
+        let calming: Vec<f32> = (0..=40).map(|i| fill.pulse(peak + step * i)).collect();
+        assert!((calming[0] - 1.0).abs() < 1e-3, "{calming:?}");
+        assert!(
+            calming
+                .windows(2)
+                .all(|w| w[1] <= w[0] + 1e-6 && w[0] - w[1] < 0.12),
+            "new progress eases the pulse out from where it was, {calming:?}"
+        );
+        assert_eq!(fill.pulse(peak + PULSE_CALM), 0.0);
         let mut still = LoadFill::new(t0);
         still.sync(true, 0.4, 500.0, t0, true);
         still.sync(true, 0.4, 500.0, t0 + LASTING_AFTER, true);
         assert_eq!(still.pulse(t0 + Duration::from_secs(5)), 0.0);
+    }
+
+    #[test]
+    fn a_load_that_starts_while_the_bar_still_shows_glides_back_from_where_it_is() {
+        let t0 = Instant::now();
+        let mut fill = LoadFill::new(t0);
+        fill.sync(true, 0.3, 500.0, t0, false);
+        fill.sync(true, 0.3, 500.0, t0 + LASTING_AFTER, false);
+        let done = t0 + LASTING_AFTER + SHOW + PROGRESS;
+        fill.sync(false, 1.0, 500.0, done, false);
+        let again = done + FINISH + HOLD / 2;
+        let full = fill.frame(again);
+        assert!(
+            full.opacity > 0.99 && (full.filled - 1.0).abs() < 1e-3,
+            "{full:?}"
+        );
+        let step = Duration::from_millis(8);
+        let frames: Vec<LoadFrame> = (0..=80)
+            .map(|i| {
+                let now = again + step * i;
+                fill.sync(true, 0.1, 500.0, now, false);
+                fill.frame(now)
+            })
+            .collect();
+        assert_eq!(fill.phase, Phase::Loading);
+        let largest = |pick: fn(&LoadFrame) -> f32| {
+            frames
+                .windows(2)
+                .map(|w| (pick(&w[1]) - pick(&w[0])).abs())
+                .fold(0.0, f32::max)
+        };
+        assert!(
+            largest(|f| f.filled) < 0.1 && largest(|f| f.comet) < 0.1,
+            "the bar glides from full back to the new load, {frames:?}"
+        );
+        assert!(largest(|f| f.opacity) < 0.1, "{frames:?}");
+        let end = frames.last().expect("frames");
+        assert!(
+            (end.filled - 0.1).abs() < 1e-3 && end.comet == 0.0,
+            "{end:?}"
+        );
+        assert!((end.opacity - 1.0).abs() < 1e-3, "{end:?}");
     }
 
     #[test]

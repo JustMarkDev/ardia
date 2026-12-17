@@ -402,8 +402,10 @@ fn a_folder_taller_than_the_window_unfolds_at_the_old_apps_pace(cx: &mut TestApp
         crate::scale::points(window.viewport_size().height)
     });
     let travel_now = |t: f32| {
-        crate::sidebar::group_list::motion::FOLD_CURVE
-            .ease((t / crate::sidebar::group_list::motion::FOLD_MS as f32) as f64) as f32
+        crate::sidebar::group_list::motion::FOLD_CURVE.ease(
+            (t / ardia_theme::motion::duration::ms(crate::sidebar::group_list::motion::FOLD))
+                as f64,
+        ) as f32
     };
     let film = nested_film(cx, "big unfold", world, Folds::Outer, false);
     let frame_ms = 1000.0 / 60.0;

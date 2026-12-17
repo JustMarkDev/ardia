@@ -673,7 +673,7 @@ pub fn answer(connection: u64, params: &Value) -> Result<Value, ControlError> {
             }
             ardia_telemetry::counts::count("cli_decide_answers_refused");
             return Err(bad(format!(
-                "{id} isn't waiting for an answer from this connection (late, answered, cancelled or someone else's)"
+                "{id} isn't waiting for an answer from this connection (late, answered, canceled or someone else's)"
             )));
         }
     };
@@ -1936,7 +1936,7 @@ mod tests {
         assert!(
             wrong
                 .message
-                .ends_with("(late, answered, cancelled or someone else's)")
+                .ends_with("(late, answered, canceled or someone else's)")
         );
         assert_eq!(
             answer(

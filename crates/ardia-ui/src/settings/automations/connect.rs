@@ -1,3 +1,4 @@
+use crate::primitives::tokens::typography::TextRole;
 use ardia_state::live::LiveSourceId;
 use futures::StreamExt;
 use gpui::{
@@ -312,9 +313,8 @@ pub fn submit(
 }
 
 fn help(view: &SettingsWindowView, text: &'static str) -> AnyElement {
-    div()
-        .text_size(px(crate::primitives::tokens::type_size::small()))
-        .line_height(px(crate::primitives::tokens::line_height::small()))
+    TextRole::Supporting
+        .apply(div())
         .text_color(view.look.p.text_secondary)
         .child(crate::i18n::t(text))
         .into_any_element()
@@ -397,13 +397,12 @@ fn body(view: &SettingsWindowView, sheet: &ConnectSheet, cx: &gpui::App) -> Vec<
             if let Some(device) = &sheet.device {
                 return vec![
                     help(view, DEVICE_HELP),
-                    div()
+                    TextRole::Display
+                        .apply(div())
                         .debug_selector(|| "device-code".into())
                         .mt(px(space::XL))
                         .text_center()
                         .font_family(crate::look::mono_font())
-                        .text_size(px(crate::primitives::tokens::type_size::display()))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
                         .child(SharedString::from(device.user_code.clone()))
                         .into_any_element(),
                     dialog_actions(

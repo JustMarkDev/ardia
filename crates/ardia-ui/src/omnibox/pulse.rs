@@ -1,6 +1,7 @@
 use ardia_state::omnibox::site_search::SearchScope;
 use ardia_theme::RgbaColor;
 use ardia_theme::color::{Hsl, rgb_to_hsl};
+use ardia_theme::motion::duration;
 
 pub const FILL_DARK: f32 = 0.28;
 pub const FILL_LIGHT: f32 = 0.2;
@@ -8,8 +9,8 @@ pub const RING_DARK: f32 = 0.55;
 pub const RING_LIGHT: f32 = 0.45;
 pub const RING_WIDTH: f32 = 1.0;
 pub const REST: f32 = 0.25;
-pub const RISE_MS: u64 = 100;
-pub const SETTLE_MS: u64 = 400;
+pub const RISE_MS: u64 = duration::FAST.as_millis() as u64;
+pub const SETTLE_MS: u64 = duration::LONG.as_millis() as u64;
 pub const NEUTRAL_BELOW_SATURATION: f64 = 0.16;
 const LUMINANCE_DARK: (f32, f32) = (0.16, 0.6);
 const LUMINANCE_LIGHT: (f32, f32) = (0.06, 0.3);

@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use ardia_state::{Action, ProfileId, ProfilePatch, WindowId};
 use ardia_theme::ProfileColor;
-use ardia_theme::tokens::{radius, space, swatch};
+use ardia_theme::tokens::{space, swatch};
 use gpui::{
     AnyElement, Context, Entity, IntoElement, MouseButton, ParentElement, Render, SharedString,
     Styled, Subscription, Window, deferred, div, prelude::*,
@@ -20,9 +20,9 @@ use crate::primitives::controls::{
 use crate::primitives::list::{ListRow, Row, group_frame};
 use crate::primitives::sheets::{dialog_actions, dialog_title};
 use crate::primitives::text_input::{InputEvent, TextInput, focus_input};
+use crate::primitives::tokens::SheetSize;
 use crate::profiles::create::{
-    self, CreateForm, SHEET_WIDTH, SUBTITLE, TITLE, chosen_name, selected_group, share_description,
-    share_title,
+    self, CreateForm, SUBTITLE, TITLE, chosen_name, selected_group, share_description, share_title,
 };
 use crate::profiles::{PROFILE_SYMBOLS, tokens, unused_profile_color};
 use crate::scale::px;
@@ -658,35 +658,18 @@ fn sheet_frame(
     cx: &mut Context<PeopleLayer>,
     body: Vec<AnyElement>,
 ) -> AnyElement {
-    crate::primitives::sheets::Dialog::layer(SharedString::new_static(id))
-        .bg(p.scrim)
-        .occlude()
-        .child(crate::content::web_slot::page_cover())
-        .on_click(cx.listener(|layer, _, _, cx| layer.close(cx)))
-        .child(
-            crate::primitives::sheets::SheetFocus::new(
-                SharedString::from(format!("{id}-sheet")),
-                crate::primitives::sheets::panel_surface(
-                    p,
-                    radius::sheet(),
-                    crate::primitives::tokens::shadow::DIALOG,
-                )
-                .id(SharedString::from(format!("{id}-sheet")))
-                .debug_selector(move || id.into())
-                .w(px(SHEET_WIDTH))
-                .max_h(gpui::relative(0.9))
-                .p(px(space::XXL))
-                .on_click(|_, _, cx| cx.stop_propagation())
-                .children(body),
-            )
-            .on_dismiss({
-                let layer = cx.entity().downgrade();
-                move |_, cx| {
-                    let _ = layer.update(cx, |layer, cx| layer.close(cx));
-                }
-            }),
-        )
-        .into_any_element()
+    let layer = cx.entity().downgrade();
+    crate::primitives::sheets::Dialog::sheet(
+        SharedString::from(format!("{id}-sheet")),
+        SheetSize::S,
+        p,
+    )
+    .selector(id)
+    .on_dismiss(move |_, cx| {
+        let _ = layer.update(cx, |layer, cx| layer.close(cx));
+    })
+    .children(body)
+    .into_any_element()
 }
 
 impl Render for PeopleLayer {

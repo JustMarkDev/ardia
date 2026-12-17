@@ -1,6 +1,10 @@
 id: no-raw-color-literal
 valid:
   - "fn panel(p: &Palette) -> Div { div().bg(p.panel) }"
+  - "fn opaque(v: u32) -> Rgba { gpui::rgba((v << 8) | 0xFF) }"
+  - "fn pick(pair: [u32; 2], dark: bool) -> RgbaColor { RgbaColor::hex(if dark { pair[1] } else { pair[0] }) }"
+  - "fn ink(c: u32) -> Rgba { rgba(c) }"
+  - "fn panel(window: &Window) -> Div { let roles = tokens::roles(system_dark(window.appearance())); div().bg(hsla(roles.panel)).text_color(hsla(roles.text_primary)) }"
 invalid:
   - "fn panel() -> Div { div().bg(gpui::rgb(0x112233)) }"
   - "fn panel() -> Div { div().bg(rgba(0x112233ff)) }"
@@ -8,3 +12,7 @@ invalid:
   - "fn ink() -> RgbaColor { RgbaColor::hex(0x111111) }"
   - "fn ink() -> Hsla { gpui::white() }"
   - "fn ink() -> RgbaColor { RgbaColor::new(0., 0., 0., 1.) }"
+  - "fn plate(dark: bool) -> Rgba { rgba(if dark { 0xFFFFFF12 } else { 0x00000010 }) }"
+  - "fn tint(c: GroupColor) -> RgbaColor { RgbaColor::hex(match c { GroupColor::Grey => 0x8E8E93, _ => 0x4C8DF6 }) }"
+  - "fn rule(dark: bool) -> RgbaColor { RgbaColor::hexa(if dark { 0xFFFFFF26 } else { 0x0000001F }) }"
+  - "fn placeholder() -> Div { div().bg(rgb(0x1a1a1f)).text_color(rgb(0xe9e9ef)) }"

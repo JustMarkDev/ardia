@@ -459,23 +459,15 @@ fn linux_keyboard_opens_the_header_menu_under_its_button(cx: &mut TestAppContext
             let button = browser.drawn(cx, "app-menu");
             browser.update(cx, |view, window, cx| window.focus(&view.focus, cx));
             cx.run_until_parked();
-            let mut anchor = None;
-            for _ in 0..40 {
-                browser.keys(cx, "tab");
-                browser.keys(cx, "enter");
-                let menu = browser.view(cx, |view| view.ui.menu.clone());
-                if let Some((MenuTarget::App, at)) = menu {
-                    anchor = Some(at);
-                    break;
-                }
-                if menu.is_some() {
-                    browser.update(cx, |view, window, cx| {
-                        view.handle(Msg::Menu(None), window, cx)
-                    });
-                    browser.redraw(cx);
-                }
-            }
-            let anchor = anchor.unwrap_or_else(|| panic!("{side} {style}: Tab reaches the menu"));
+            assert!(
+                browser.tab_to_app_menu(cx, "tab"),
+                "{side} {style}: Tab reaches the menu"
+            );
+            browser.press_and_release(cx, "enter");
+            let Some((MenuTarget::App, anchor)) = browser.view(cx, |view| view.ui.menu.clone())
+            else {
+                panic!("{side} {style}: Enter opens the menu");
+            };
             assert!(
                 (anchor.x - button.left()).abs() < gpui::px(1.0)
                     && (anchor.y - button.bottom()).abs() < gpui::px(1.0),
@@ -1398,6 +1390,7 @@ fn linux_native_content_clears_the_outer_curve_without_changing_the_page_frame(
 #[gpui::test]
 fn linux_frame_keeps_the_split_seam_and_tiled_edges_flush(cx: &mut TestAppContext) {
     let _linux = DrawnAsLinux::on();
+    let _clock = super::support::SteppedClock::start();
     let browser = Browser::open(cx);
     let first = browser.active();
     let second = browser.new_tab(cx, "https://second.example");
@@ -1431,7 +1424,7 @@ fn linux_frame_keeps_the_split_seam_and_tiled_edges_flush(cx: &mut TestAppContex
             },
         },
     );
-    browser.redraw(cx);
+    browser.settle_split_motion(cx);
     browser.update(cx, |view, window, _| {
         let mut panes = window
             .rendered_scene()

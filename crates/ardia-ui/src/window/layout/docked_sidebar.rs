@@ -41,16 +41,7 @@ pub(super) fn place(
             Rect::new(rect.x, 0.0, shown, height)
         }
     });
-    let light_spot = clip.map(|clip| {
-        let x = if input.trailing {
-            let lead = crate::sidebar::header::mac_lights_lead();
-            (docked.x + lights_center[0]).max(clip.x + lead)
-        } else {
-            let room = crate::sidebar::header::mac_lights_end() - lights_center[0];
-            lights_center[0].min(clip.right() - room)
-        };
-        [x, lights_center[1]]
-    });
+    let light_spot = clip.map(|_| [docked.x.max(0.0) + lights_center[0], lights_center[1]]);
     let peek_at = |shown: f32| {
         let rest = resting_peek(frame, width, height, sidebar_width, input.trailing);
         let shift = (1.0 - shown) * (sidebar_width + PEEK_OVERRUN);

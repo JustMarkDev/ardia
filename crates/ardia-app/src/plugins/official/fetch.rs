@@ -36,7 +36,7 @@ impl FetchCode {
             FetchCode::Verify => {
                 "The download didn't match the copy this version of Ardia trusts, so it wasn't installed."
             }
-            FetchCode::Cancelled => "Cancelled.",
+            FetchCode::Cancelled => "Canceled.",
             FetchCode::Unsupported => "Not available in this version of Ardia.",
         }
     }
@@ -183,11 +183,7 @@ pub fn fetch(
     };
     let outcome = fetched.and_then(|()| {
         if cancel.load(Ordering::SeqCst) {
-            return Err(failed(
-                FetchCode::Cancelled,
-                FetchCause::Other,
-                "Cancelled.",
-            ));
+            return Err(failed(FetchCode::Cancelled, FetchCause::Other, "Canceled."));
         }
         verify_and_publish(entry, pin, &archive, &scratch, store)
     });
@@ -364,11 +360,7 @@ impl Download for HttpDownload {
                     }
                     let idle = started.elapsed().as_millis() as u64 - last.load(Ordering::SeqCst);
                     let reason = if cancel.load(Ordering::SeqCst) {
-                        Some(failed(
-                            FetchCode::Cancelled,
-                            FetchCause::Other,
-                            "Cancelled.",
-                        ))
+                        Some(failed(FetchCode::Cancelled, FetchCause::Other, "Canceled."))
                     } else if started.elapsed() > DEADLINE + Duration::from_secs(30)
                         || Duration::from_millis(idle) > IDLE_TIMEOUT
                     {

@@ -3,6 +3,7 @@ pub mod steps;
 
 pub use engine_offer::{OfferedEngine, offered_engine};
 
+use crate::primitives::tokens::typography::TextRole;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -25,14 +26,16 @@ use crate::look::{Look, ui_font};
 use crate::msg::{Emit, Msg};
 use crate::primitives::a11y::{Accessible, Role};
 use crate::primitives::controls::{
-    ButtonKind, Checkbox, MenuRow, PopUp, PushButton, RadioLook, popover, radio, spinner,
+    ButtonKind, Checkbox, MenuRow, Notice, NoticeTone, PopUp, PushButton, RadioLook, popover,
+    radio, spinner,
 };
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::pop_up_menu::{self, PopUpChoice};
+use crate::primitives::shapes::Avatar;
 use crate::primitives::theme_bridge::traffic_light_origin;
 use crate::store_link::StoreLink;
 use crate::window::backdrop::BackdropDriver;
-use ardia_theme::tokens::{TypeSize, radius, space};
+use ardia_theme::tokens::{TypeSize, space};
 
 pub const IMPORT_SIZE: [f32; 2] = [640.0, 600.0];
 pub const BROWSER_ROW: f32 = 52.0;
@@ -862,30 +865,14 @@ pub fn missing_note(name: &str) -> String {
 }
 
 fn missing_notice(name: &str, p: &crate::look::Palette) -> gpui::AnyElement {
-    let note = missing_note(name);
     div()
-        .id("import-missing-source")
-        .a11y_raw(Role::Status, note.clone())
-        .debug_selector(|| "import-missing-source".to_owned())
         .mb(px(space::L))
-        .px(px(space::L))
-        .py(px(space::M))
-        .rounded(px(radius::card()))
-        .border(px(1.))
-        .border_color(p.group_stroke)
-        .bg(p.group_box)
-        .flex()
-        .items_center()
-        .gap(px(space::M))
-        .child(icon(Icon::Info, 16., p.text_secondary))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_size(px(TypeSize::Body.points()))
-                .text_color(p.text_secondary)
-                .child(SharedString::from(note)),
-        )
+        .child(Notice::new(
+            "import-missing-source",
+            NoticeTone::Info,
+            missing_note(name),
+            p,
+        ))
         .into_any_element()
 }
 
@@ -928,7 +915,7 @@ fn browser_row(view: &ImportWindowView, browser: &ImportBrowser) -> gpui::AnyEle
     let selected = view.source.as_deref() == Some(browser.id.as_str());
     let detail = browser.detail();
     let key = browser.id.clone();
-    PushButton::card(
+    PushButton::card_row(
         SharedString::from(format!("import-source:{}", browser.id)),
         browser.name.clone(),
         selected,
@@ -936,7 +923,6 @@ fn browser_row(view: &ImportWindowView, browser: &ImportBrowser) -> gpui::AnyEle
     )
     .debug_selector(move || format!("import-source:{key}"))
     .h(px(BROWSER_ROW))
-    .px(px(space::L))
     .flex()
     .items_center()
     .gap(px(space::L))
@@ -1018,10 +1004,9 @@ fn choose_body(view: &ImportWindowView) -> gpui::AnyElement {
                     div()
                         .mt(px(space::XXL))
                         .child(
-                            div()
+                            TextRole::Label
+                                .apply(div())
                                 .mb(px(space::M))
-                                .text_size(px(TypeSize::Body.points()))
-                                .font_weight(FontWeight::SEMIBOLD)
                                 .child(crate::i18n::t("What to import")),
                         )
                         .child(div().flex().flex_wrap().gap(px(space::XL)).children(
@@ -1088,23 +1073,14 @@ fn monogram(name: &str, p: &crate::look::Palette) -> gpui::AnyElement {
         .chars()
         .next()
         .map_or_else(|| "?".to_owned(), |c| c.to_uppercase().collect());
-    let _ = p;
-    div()
-        .flex_none()
-        .size(px(AVATAR))
-        .rounded_full()
-        .bg(crate::primitives::theme_bridge::hsla(
+    Avatar::new(letter, p)
+        .side(AVATAR)
+        .fill(crate::primitives::theme_bridge::hsla(
             ardia_theme::ProfileColor::Neutral.spec().swatch,
         ))
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_size(px(TypeSize::Body.points()))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(crate::primitives::theme_bridge::hsla(
+        .ink(crate::primitives::theme_bridge::hsla(
             ardia_theme::RgbaColor::WHITE,
         ))
-        .child(letter)
         .into_any_element()
 }
 
@@ -1162,46 +1138,45 @@ fn select_row(
 ) -> gpui::AnyElement {
     let p = view.look.p;
     let selector = key.clone();
-    crate::primitives::controls::Checkbox::row(SharedString::from(key.clone()), title.clone(), on)
-        .debug_selector(move || selector)
-        .min_h(px(46.))
-        .px(px(14.))
-        .py(px(space::M))
-        .items_center()
-        .gap(px(space::ML))
-        .border_b(px(0.5))
-        .border_color(p.divider)
-        .on_click(view.emit.click(toggle))
-        .child({
-            let boxed = format!("{key}-box");
-            div().debug_selector(move || boxed).child(Checkbox::new(
-                SharedString::from(format!("{key}-box")),
-                on,
-                "",
-                &p,
-            ))
-        })
-        .child(leading)
-        .child(
-            div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .child(
+    crate::primitives::controls::Checkbox::list_row(
+        SharedString::from(key.clone()),
+        title.clone(),
+        on,
+    )
+    .debug_selector(move || selector)
+    .items_center()
+    .gap(px(space::L))
+    .on_click(view.emit.click(toggle))
+    .child({
+        let boxed = format!("{key}-box");
+        div().debug_selector(move || boxed).child(Checkbox::new(
+            SharedString::from(format!("{key}-box")),
+            on,
+            "",
+            &p,
+        ))
+    })
+    .child(leading)
+    .child(
+        div()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .text_size(px(TypeSize::Body.points()))
+                    .child(SharedString::from(title)),
+            )
+            .when_some(subtitle, |this, subtitle| {
+                this.child(
                     div()
-                        .text_size(px(TypeSize::Body.points()))
-                        .child(SharedString::from(title)),
+                        .text_size(px(TypeSize::Caption.points()))
+                        .text_color(p.text_secondary)
+                        .child(SharedString::from(subtitle)),
                 )
-                .when_some(subtitle, |this, subtitle| {
-                    this.child(
-                        div()
-                            .text_size(px(TypeSize::Caption.points()))
-                            .text_color(p.text_secondary)
-                            .child(SharedString::from(subtitle)),
-                    )
-                }),
-        )
-        .into_any_element()
+            }),
+    )
+    .into_any_element()
 }
 
 fn space_icon(space: &crate::host_data::ImportSpace, p: &crate::look::Palette) -> gpui::AnyElement {
@@ -1285,18 +1260,7 @@ fn profiles_body(view: &ImportWindowView) -> gpui::AnyElement {
                     .text_color(p.text_secondary)
                     .child(spaces_note(&browser.name, zen)),
             )
-            .child(
-                div()
-                    .rounded(px(ardia_theme::tokens::concentric(
-                        ardia_theme::tokens::radius::card(),
-                        ardia_theme::tokens::space::XXS,
-                    )))
-                    .bg(p.group_box)
-                    .border(px(0.5))
-                    .border_color(p.group_stroke)
-                    .overflow_hidden()
-                    .children(rows),
-            )
+            .child(crate::primitives::list::group(&p, rows))
             .into_any_element();
     }
     div()
@@ -1313,31 +1277,23 @@ fn profiles_body(view: &ImportWindowView) -> gpui::AnyElement {
                 .text_color(p.text_secondary)
                 .child(PROFILES_NOTE),
         )
-        .child(
-            div()
-                .rounded(px(ardia_theme::tokens::concentric(
-                    ardia_theme::tokens::radius::card(),
-                    ardia_theme::tokens::space::XXS,
-                )))
-                .bg(p.group_box)
-                .border(px(0.5))
-                .border_color(p.group_stroke)
-                .overflow_hidden()
-                .children(browser.profiles.iter().map(|profile| {
-                    select_row(
-                        view,
-                        format!("import-profile:{}", profile.id),
-                        view.source_profiles.contains(&profile.id),
-                        monogram(&profile.name, &p),
-                        profile.name.clone(),
-                        profile
-                            .email
-                            .clone()
-                            .or_else(|| profile.is_default.then(|| "Default profile".to_owned())),
-                        command(format!("import:profile:{}", profile.id)),
-                    )
-                })),
-        )
+        .child(crate::primitives::list::group(
+            &p,
+            browser.profiles.iter().map(|profile| {
+                select_row(
+                    view,
+                    format!("import-profile:{}", profile.id),
+                    view.source_profiles.contains(&profile.id),
+                    monogram(&profile.name, &p),
+                    profile.name.clone(),
+                    profile
+                        .email
+                        .clone()
+                        .or_else(|| profile.is_default.then(|| "Default profile".to_owned())),
+                    command(format!("import:profile:{}", profile.id)),
+                )
+            }),
+        ))
         .into_any_element()
 }
 
@@ -1415,7 +1371,7 @@ fn target_picker(view: &ImportWindowView) -> gpui::AnyElement {
         .into_any_element()
 }
 
-pub const DONE_DELAY: Duration = Duration::from_millis(700);
+pub const DONE_DELAY: Duration = ardia_theme::motion::duration::SCENE;
 pub const PAD_X: f32 = 32.0;
 pub const PAD_TOP: f32 = 46.0;
 pub const DRAG_REGION: f32 = 40.0;
@@ -1543,22 +1499,12 @@ fn category_row(stage: &ImportStage, p: &crate::look::Palette) -> gpui::AnyEleme
     let pending = stage.state == StageState::Waiting;
     let active = stage.state == StageState::Running;
     let key = stage.key.clone();
-    let selected_fill = p.form_accent.opacity(0x26 as f32 / 255.0);
-    div()
+    PushButton::card_row_face(div(), active, p)
         .debug_selector(move || format!("import-stage:{key}"))
         .h(px(CATEGORY_ROW))
-        .px(px(space::L))
         .flex()
         .items_center()
         .gap(px(space::L))
-        .rounded(px(radius::card()))
-        .border(px(if active { 2.0 } else { 1.0 }))
-        .border_color(if active {
-            p.form_accent
-        } else {
-            p.group_stroke
-        })
-        .bg(if active { selected_fill } else { p.group_box })
         .child(
             div()
                 .size(px(20.))
@@ -1593,7 +1539,7 @@ fn category_row(stage: &ImportStage, p: &crate::look::Palette) -> gpui::AnyEleme
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(icon(Icon::WarningFill, 15., p.warning))
+                .child(icon(Icon::WarningFill, 15., p.panel_text.warning_glyph))
                 .into_any_element(),
         })
         .into_any_element()
@@ -1727,10 +1673,9 @@ fn done_body(
                 p,
             ))
             .child(
-                div()
+                TextRole::Label
+                    .apply(div())
                     .mb(px(space::S))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(px(TypeSize::Body.points()))
                     .child(crate::i18n::t("Some import steps failed:")),
             )
             .children(failed.into_iter().map(|line| {
@@ -1787,9 +1732,8 @@ fn done_body(
                 .child(icon(Icon::CheckCircleFill, 46., p.success)),
         )
         .child(
-            div()
-                .text_size(px(DISPLAY_TITLE))
-                .font_weight(FontWeight::SEMIBOLD)
+            TextRole::Display
+                .apply(div())
                 .child(crate::i18n::t("You're all set")),
         )
         .child(
@@ -2052,7 +1996,7 @@ impl Render for ImportWindowView {
                     .items_center()
                     .px(px(space::XXL))
                     .gap(px(space::M))
-                    .border_t(px(1.))
+                    .border_t(px(crate::primitives::tokens::border::DIVIDER))
                     .border_color(p.divider)
                     .children(footer),
             )

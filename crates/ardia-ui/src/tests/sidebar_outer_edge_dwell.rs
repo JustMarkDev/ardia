@@ -5,7 +5,7 @@ use ardia_state::settings::SettingsPatch;
 use gpui::{Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point, px};
 
 use super::support::{Browser, SteppedClock, peeking};
-use crate::sidebar::edge_peek::OUTER_EDGE_DWELL;
+use crate::sidebar::edge_peek::OUTER_EDGE_DWELL_DEBOUNCE;
 use crate::sidebar::motion_clock;
 
 const STEP: Duration = Duration::from_millis(20);
@@ -160,7 +160,7 @@ fn drifting_past_the_outer_edge_keeps_the_sidebar_for_the_dwell(cx: &mut TestApp
     for setup in SETUPS {
         let peeked = peek_out(cx, setup);
         peeked.leave_past_outer_edge(cx);
-        peeked.wait(cx, OUTER_EDGE_DWELL - STEP * 5);
+        peeked.wait(cx, OUTER_EDGE_DWELL_DEBOUNCE - STEP * 5);
         assert!(
             peeked.peeking(),
             "{}: the sidebar stays out while the pointer drifts past its outer edge",
@@ -181,9 +181,9 @@ fn coming_back_from_past_the_outer_edge_keeps_the_sidebar(cx: &mut TestAppContex
     for setup in SETUPS {
         let peeked = peek_out(cx, setup);
         peeked.leave_past_outer_edge(cx);
-        peeked.wait(cx, OUTER_EDGE_DWELL / 2);
+        peeked.wait(cx, OUTER_EDGE_DWELL_DEBOUNCE / 2);
         peeked.move_to(cx, peeked.in_sidebar);
-        peeked.wait(cx, OUTER_EDGE_DWELL * 2);
+        peeked.wait(cx, OUTER_EDGE_DWELL_DEBOUNCE * 2);
         assert!(
             peeked.peeking(),
             "{}: returning to the sidebar cancels the close",
@@ -241,6 +241,34 @@ fn leaving_through_the_page_side_still_closes_at_once(cx: &mut TestAppContext) {
         assert!(
             !peeked.peeking(),
             "{}: leaving the window anywhere but the outer edge closes at once",
+            label(setup)
+        );
+    }
+}
+
+#[gpui::test]
+fn the_dwell_close_waits_for_the_motion_clock_not_the_executor(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    for setup in SETUPS {
+        let peeked = peek_out(cx, setup);
+        peeked.leave_past_outer_edge(cx);
+        cx.executor().advance_clock(OUTER_EDGE_DWELL_DEBOUNCE * 3);
+        peeked.browser.redraw(cx);
+        assert!(
+            peeked.peeking(),
+            "{}: the executor passing the dwell alone keeps the sidebar out while the motion clock holds",
+            label(setup)
+        );
+        peeked.wait(cx, OUTER_EDGE_DWELL_DEBOUNCE - STEP);
+        assert!(
+            peeked.peeking(),
+            "{}: the sidebar stays out until the motion clock reaches the dwell",
+            label(setup)
+        );
+        peeked.wait(cx, STEP * 2);
+        assert!(
+            !peeked.peeking(),
+            "{}: the sidebar closes once the motion clock reaches the dwell",
             label(setup)
         );
     }

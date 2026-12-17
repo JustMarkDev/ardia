@@ -100,11 +100,9 @@ pub fn limits_sheet(view: &SettingsWindowView) -> AnyElement {
         div()
             .debug_selector(move || format!("webkit-limits:{title}"))
             .child(
-                div()
+                TextRole::SupportingStrong
+                    .apply(div())
                     .mb(px(space::S))
-                    .text_size(px(type_size::small()))
-                    .line_height(px(line_height::small()))
-                    .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.text_secondary)
                     .child(crate::i18n::t(title)),
             )
@@ -121,20 +119,18 @@ pub fn limits_sheet(view: &SettingsWindowView) -> AnyElement {
                     .flex_row()
                     .py(px(space::XS))
                     .child(
-                        div()
+                        TextRole::Body
+                            .apply(div())
                             .flex_none()
                             .w(px(LIMIT_LABEL_WIDTH))
-                            .text_size(px(type_size::body()))
-                            .line_height(px(line_height::body()))
                             .text_color(p.text)
                             .child(label),
                     )
                     .child(
-                        div()
+                        TextRole::Body
+                            .apply(div())
                             .flex_1()
                             .min_w_0()
-                            .text_size(px(type_size::body()))
-                            .line_height(px(line_height::body()))
                             .text_color(p.text_secondary)
                             .child(detail),
                     )

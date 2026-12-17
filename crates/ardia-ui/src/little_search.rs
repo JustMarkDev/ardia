@@ -30,6 +30,7 @@ pub const BAR_WIDTH: f32 = 640.0;
 pub const FIELD_HEIGHT: f32 = 52.0;
 pub const ROW_HEIGHT: f32 = 40.0;
 pub const LIST_PADDING: f32 = ardia_theme::tokens::space::S;
+pub const FIELD_INSET: f32 = LIST_PADDING + ardia_theme::tokens::space::L;
 pub const RADIUS: f32 = ardia_theme::tokens::radius::PANEL;
 pub const SHADOW_ROOM: f32 = 28.0;
 pub const FROM_TOP: f32 = 0.22;
@@ -463,23 +464,14 @@ impl LittleSearchView {
             _ => Icon::Globe,
         };
         let spoken = subtitle.iter().fold(title.clone(), |a, b| a + " — " + b);
-        crate::primitives::list::ListRow::option_surface(
+        crate::primitives::list::ListRow::command_option(
             ("little-search-row", index),
             crate::i18n::shared(spoken.into()),
             selected,
-            p.command_selected,
-            if selected {
-                p.command_selected
-            } else {
-                p.command_hover
-            },
+            &p,
         )
         .h(px(ROW_HEIGHT))
         .mx(px(LIST_PADDING))
-        .px(px(ardia_theme::tokens::space::L))
-        .gap(px(ardia_theme::tokens::space::ML))
-        .rounded(px(crate::omnibox::view::ROW_RADIUS))
-        .cursor_pointer()
         .on_click(cx.listener(move |this, _, window, cx| this.pick(index, window, cx)))
         .child(
             div()
@@ -587,7 +579,7 @@ impl Render for LittleSearchView {
                     .child(
                         div()
                             .h(px(FIELD_HEIGHT))
-                            .px(px(18.0))
+                            .px(px(FIELD_INSET))
                             .flex()
                             .items_center()
                             .gap(px(ardia_theme::tokens::space::L))

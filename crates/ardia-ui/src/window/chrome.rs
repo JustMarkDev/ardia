@@ -5,8 +5,8 @@ use ardia_state::tabs::Tab;
 use ardia_state::windows::BrowserWindow;
 use ardia_state::{BrowserState, TabId};
 use gpui::{
-    Context, Entity, FontWeight, IntoElement, ParentElement, Pixels, Point, Render, SharedString,
-    Styled, Window, div, prelude::*,
+    Context, Entity, FontWeight, Hsla, IntoElement, ParentElement, Pixels, Point, Render,
+    SharedString, Styled, Window, div, prelude::*,
 };
 
 use crate::host::UiHost;
@@ -194,6 +194,7 @@ pub struct TabDrag {
     pub title: SharedString,
     pub favicon: Favicon,
     pub p: Palette,
+    pub fill: Hsla,
     pub whole: Option<WholeSplit>,
     pub container: Option<crate::sidebar::row_look::ContainerMark>,
 }
@@ -229,20 +230,19 @@ impl Render for TabDragGhost {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let p = &self.drag.p;
         let corner = ardia_theme::tokens::radius::chrome();
-        div()
+        crate::primitives::tokens::typography::TextRole::BodyEmphasis
+            .apply(div())
             .relative()
             .w(px(200.))
-            .h(px(34.))
-            .px(px(9.))
+            .h(px(ardia_theme::layout::sidebar::ROW_HEIGHT))
+            .px(px(ardia_theme::layout::sidebar::ROW_CONTENT_LEFT))
             .rounded(px(corner))
-            .bg(crate::primitives::theme_bridge::hsla(ardia_theme::RgbaColor::WHITE).opacity(0.15))
+            .bg(self.drag.fill)
             .border(px(TAB_DRAG_GHOST_BORDER))
             .border_color(p.tab_selected_border)
             .flex()
             .items_center()
-            .gap(px(7.))
-            .text_size(px(crate::primitives::tokens::type_size::body()))
-            .font_weight(FontWeight::MEDIUM)
+            .gap(px(ardia_theme::layout::sidebar::DIA_ROW_TITLE_GAP))
             .text_color(p.text)
             .when_some(self.drag.container, |d, mark| {
                 d.child(crate::sidebar::row_look::container_wash_inside_border(
@@ -251,7 +251,11 @@ impl Render for TabDragGhost {
                     TAB_DRAG_GHOST_BORDER,
                 ))
             })
-            .child(render_favicon(&self.drag.favicon, 16., p))
+            .child(render_favicon(
+                &self.drag.favicon,
+                ardia_theme::layout::sidebar::ROW_FAVICON,
+                p,
+            ))
             .child(
                 div()
                     .flex_1()
@@ -342,12 +346,13 @@ impl TabHoverCard {
         let p = &self.p;
         let title_size = crate::primitives::tokens::type_size::body();
         let address = if p.glass {
-            p.text.opacity(0.84)
+            p.text
+                .opacity(crate::primitives::tokens::opacity::NEAR_OPAQUE)
         } else {
             p.text_secondary
         };
         let detail = if p.glass {
-            p.text.opacity(0.76)
+            p.text.opacity(crate::primitives::tokens::opacity::STRONG)
         } else {
             p.text_tertiary
         };
@@ -388,10 +393,9 @@ impl TabHoverCard {
             )
             .when(!self.address.is_empty(), |this| {
                 this.child(
-                    div()
+                    crate::primitives::tokens::typography::TextRole::Caption
+                        .apply(div())
                         .mt(px(SPACE_XS))
-                        .text_size(px(crate::primitives::tokens::type_size::caption()))
-                        .line_height(px(crate::primitives::tokens::line_height::caption()))
                         .text_color(address)
                         .when(full_url, |d| d.line_clamp(2))
                         .when(!full_url, |d| d.truncate())

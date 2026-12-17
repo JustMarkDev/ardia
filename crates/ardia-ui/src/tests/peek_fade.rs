@@ -199,6 +199,7 @@ fn the_hover_sidebars_pinned_tiles_stay_native_glass_while_it_fades(cx: &mut Tes
             },
         );
     }
+    browser.settle_rows(cx);
     browser.keys(cx, "cmd-s");
     browser.update(cx, |view, _, _| view.snap_dock(0.0));
     browser.redraw(cx);

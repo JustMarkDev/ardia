@@ -59,8 +59,6 @@ pub struct TooltipView {
     text: SharedString,
     fill: Hsla,
     color: Hsla,
-    glass: bool,
-    glass_tint: Hsla,
     theme_backdrop: Option<crate::sidebar::peek_backdrop::PeekBackdrop>,
     theme_panel: Hsla,
     reveal_at: Instant,
@@ -70,11 +68,7 @@ pub struct TooltipView {
 
 impl TooltipView {
     pub fn new(text: SharedString, dark: bool) -> Self {
-        Self::with_glass(text, dark, false, gpui::transparent_black())
-    }
-
-    pub fn with_glass(text: SharedString, dark: bool, glass: bool, glass_tint: Hsla) -> Self {
-        Self::with_glass_raw(crate::i18n::shared(text), dark, glass, glass_tint)
+        Self::new_raw(crate::i18n::shared(text), dark)
     }
 
     #[cfg(any(debug_assertions, feature = "preview"))]
@@ -85,14 +79,14 @@ impl TooltipView {
     }
 
     fn with_palette(text: SharedString, p: &Palette) -> Self {
-        let mut tip = Self::with_glass_raw(text, p.surface_dark, p.glass, p.glass_panel_tint);
+        let mut tip = Self::new_raw(text, p.surface_dark);
         tip.theme_backdrop = Some(p.theme_backdrop);
         tip.theme_panel = p.theme_panel;
         tip.color = p.text;
         tip
     }
 
-    pub fn with_glass_raw(text: SharedString, dark: bool, glass: bool, glass_tint: Hsla) -> Self {
+    pub fn new_raw(text: SharedString, dark: bool) -> Self {
         let now = motion_clock::now();
         let (fill, color) = native_tooltip_colors(dark);
         let warm_stamp = if ACTIVE_TOOLTIPS.with(Cell::get) > 0 {
@@ -105,8 +99,6 @@ impl TooltipView {
             text,
             fill,
             color,
-            glass,
-            glass_tint,
             theme_backdrop: None,
             theme_panel: fill,
             reveal_at: now + wait,
@@ -161,35 +153,22 @@ impl Render for TooltipView {
                     .when(shown, |this| {
                         this.child(crate::content::web_slot::page_hole(NATIVE_TOOLTIP_RADIUS))
                     })
-                    .when_else(
-                        self.glass && shown,
-                        |this| {
-                            this.child(
-                                crate::primitives::glass::liquid_glass_shell(
-                                    NATIVE_TOOLTIP_RADIUS,
-                                    self.glass_tint,
-                                )
+                    .map(|this| match self.theme_backdrop {
+                        Some(backdrop) => this.bg(self.theme_panel).child(
+                            visual_effect(backdrop.material)
+                                .id("tooltip-backdrop")
+                                .blending(VisualEffectBlending::WithinWindow)
+                                .state(VisualEffectState::Active)
+                                .emphasized(true)
+                                .appearance(backdrop.appearance)
+                                .layers(backdrop.layers)
+                                .bg(self.theme_panel)
                                 .absolute()
-                                .inset_0(),
-                            )
-                        },
-                        |this| match self.theme_backdrop {
-                            Some(backdrop) => this.bg(self.theme_panel).child(
-                                visual_effect(backdrop.material)
-                                    .id("tooltip-backdrop")
-                                    .blending(VisualEffectBlending::WithinWindow)
-                                    .state(VisualEffectState::Active)
-                                    .emphasized(true)
-                                    .appearance(backdrop.appearance)
-                                    .layers(backdrop.layers)
-                                    .bg(self.theme_panel)
-                                    .absolute()
-                                    .inset_0()
-                                    .rounded(px(NATIVE_TOOLTIP_RADIUS)),
-                            ),
-                            None => this.bg(self.fill),
-                        },
-                    )
+                                .inset_0()
+                                .rounded(px(NATIVE_TOOLTIP_RADIUS)),
+                        ),
+                        None => this.bg(self.fill),
+                    })
                     .text_size(px(NATIVE_TOOLTIP_TEXT))
                     .text_color(self.color)
                     .child(
@@ -257,8 +236,6 @@ mod tests {
                 text: "One".into(),
                 fill: gpui::black(),
                 color: gpui::white(),
-                glass: false,
-                glass_tint: gpui::transparent_black(),
                 theme_backdrop: None,
                 theme_panel: gpui::black(),
                 reveal_at: Instant::now() + Duration::from_secs(1),
@@ -272,8 +249,6 @@ mod tests {
                 text: "Two".into(),
                 fill: gpui::black(),
                 color: gpui::white(),
-                glass: false,
-                glass_tint: gpui::transparent_black(),
                 theme_backdrop: None,
                 theme_panel: gpui::black(),
                 reveal_at: Instant::now(),

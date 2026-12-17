@@ -69,3 +69,83 @@ fn the_default_icon_preview_follows_the_tint_both_ways_without_reopening_setting
         "turning it back on shows the tinted preview again"
     );
 }
+
+fn both_styles() -> Vec<AppIconChoice> {
+    ["Default", "Midnight", "Mono"]
+        .into_iter()
+        .flat_map(|name| {
+            [false, true].map(|flat| AppIconChoice {
+                id: format!("{}{}", name.to_lowercase(), if flat { "-flat" } else { "" }),
+                name: name.into(),
+                flat,
+                preview: None,
+            })
+        })
+        .collect()
+}
+
+#[gpui::test]
+fn each_app_icon_style_gets_its_own_labelled_row(cx: &mut TestAppContext) {
+    let (host, handle) = open_settings(cx);
+    host.stage(|staged| staged.app_icons = both_styles());
+    handle
+        .update(cx, |view, _, cx| {
+            view.refresh_system();
+            view.go_to(Pane::Appearance, cx)
+        })
+        .expect("settings window");
+    cx.run_until_parked();
+    let mut visual = gpui::VisualTestContext::from_window(handle.into(), cx);
+    visual.run_until_parked();
+    let glass = visual
+        .debug_bounds("app-icon-style:glass")
+        .expect("a Liquid Glass row");
+    let painted = visual
+        .debug_bounds("app-icon-style:painted")
+        .expect("a Painted row");
+    assert!(painted.top() >= glass.bottom(), "{glass:?} {painted:?}");
+    let first_glass = visual.debug_bounds("app-icon:default").expect("glass icon");
+    let first_painted = visual
+        .debug_bounds("app-icon:default-flat")
+        .expect("painted icon");
+    assert!(glass.contains(&first_glass.center()));
+    assert!(painted.contains(&first_painted.center()));
+    assert!(
+        first_glass.top() > glass.top(),
+        "the glass row has no label above it"
+    );
+    assert!(
+        first_painted.top() > painted.top(),
+        "the painted row has no label above it"
+    );
+}
+
+#[test]
+fn a_white_icon_under_the_header_keeps_the_dark_title_readable() {
+    use crate::primitives::edge_fade::scrim_alpha_at;
+    use crate::primitives::tokens::line_height;
+    use ardia_theme::color::RgbaColor;
+    let p = crate::look::Look::new(
+        &ardia_state::BrowserState::default(),
+        "settings",
+        gpui::WindowAppearance::Dark,
+    )
+    .p;
+    let rgba = |color: gpui::Hsla, alpha: f32| {
+        let c = color.to_rgb();
+        RgbaColor::new(c.r, c.g, c.b, alpha)
+    };
+    let titlebar = crate::settings::TITLEBAR;
+    let half = line_height::title() / 2. / titlebar;
+    for step in 0..=10 {
+        let fraction = 0.5 - half + 2. * half * step as f32 / 10.;
+        let scrim = rgba(p.canvas(), scrim_alpha_at(fraction, false));
+        let behind = scrim.over(RgbaColor::WHITE);
+        let ratio = rgba(p.text, 1.).over(behind).contrast_ratio(behind);
+        assert!(
+            ratio >= 4.5,
+            "title at {:.0} of {titlebar} reads at {ratio:.2}:1 over a white icon",
+            fraction * titlebar
+        );
+    }
+}

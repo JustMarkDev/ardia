@@ -1,9 +1,10 @@
 use super::*;
 use crate::primitives::controls::{
-    Badge, BadgeSize, BadgeTone, ButtonKind, CloseButton, IconButton, KEY_CAP_HEIGHT, KeyCap,
-    PUSH_HEIGHT, PillButton, PushButton, STEPPER_HEIGHT, STEPPER_WIDTH, StepperButton,
+    ActionTile, ActionTileSize, Badge, BadgeShape, BadgeSize, BadgeTone, ButtonKind, CloseButton,
+    IconButton, KEY_CAP_HEIGHT, KeyCap, Notice, NoticeTone, PUSH_HEIGHT, PillButton, PushButton,
+    STEPPER_HEIGHT, STEPPER_WIDTH, StepperButton, floating_plate,
 };
-use crate::primitives::shapes::{Divider, HoverSlot, IconTile, IconTileSize};
+use crate::primitives::shapes::{Avatar, Divider, HoverSlot, IconTile, IconTileSize, avatar};
 use ardia_theme::tokens::{icon_button, pill_height};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -20,6 +21,7 @@ fn push_examples(state: ButtonState, p: &Palette, cx: &Context<Gallery>) -> Div 
         ("Destructive", "Remove", ButtonKind::Destructive),
         ("Link", "View details", ButtonKind::Link),
         ("Destructive link", "Delete", ButtonKind::DestructiveLink),
+        ("Quiet link", "Show site details", ButtonKind::QuietLink),
     ];
     let controls = row()
         .justify_around()
@@ -106,7 +108,6 @@ fn pill_examples(state: ButtonState, p: &Palette, cx: &Context<Gallery>) -> Div 
             "Compact chip",
             PillButton::new("Later", "Later", p)
                 .chip()
-                .keyboard()
                 .disabled(state == ButtonState::Disabled)
                 .loading(state == ButtonState::Loading)
                 .on_click(Gallery::activate(cx, "Later")),
@@ -117,7 +118,6 @@ fn pill_examples(state: ButtonState, p: &Palette, cx: &Context<Gallery>) -> Div 
             PillButton::new("Done", "Done", p)
                 .chip()
                 .primary(true)
-                .keyboard()
                 .disabled(state == ButtonState::Disabled)
                 .loading(state == ButtonState::Loading)
                 .on_click(Gallery::activate(cx, "Done")),
@@ -254,12 +254,25 @@ fn close_example(p: &Palette, cx: &Context<Gallery>) -> Div {
     button_group(
         p,
         "Close button",
-        "Dismiss a panel",
-        row().justify_center().child(
-            CloseButton::new("gallery-close", p)
-                .tooltip("Dismiss panel")
-                .on_click(Gallery::activate(cx, "Dismiss panel")),
-        ),
+        "Dismiss a panel, or float over a page on a round plate",
+        row()
+            .justify_around()
+            .child(sample(
+                "Plain",
+                CloseButton::new("gallery-close", p)
+                    .tooltip("Dismiss panel")
+                    .on_click(Gallery::activate(cx, "Dismiss panel")),
+                p,
+            ))
+            .child(sample(
+                "Floating plate",
+                floating_plate(icon_button::M.box_size, p).child(
+                    CloseButton::new("gallery-close-plate", p)
+                        .tooltip("Dismiss card")
+                        .on_click(Gallery::activate(cx, "Dismiss card")),
+                ),
+                p,
+            )),
     )
 }
 
@@ -279,16 +292,146 @@ fn badge_examples(p: &Palette) -> Div {
             p,
         )
     }));
+    let custom = BadgeTone::Custom {
+        fill: p.success.opacity(ardia_theme::tokens::opacity::TINT_WASH),
+        ink: p.text,
+    };
+    let tags = row()
+        .justify_around()
+        .child(sample(
+            "Scrim tag",
+            Badge::new("0:42", p)
+                .tone(BadgeTone::Scrim)
+                .size(BadgeSize::Xs)
+                .tag(),
+            p,
+        ))
+        .child(sample(
+            "Custom ringed tag",
+            Badge::new("bug", p)
+                .tone(custom)
+                .size(BadgeSize::Xs)
+                .tag()
+                .ring(p.success.opacity(ardia_theme::tokens::opacity::RING)),
+            p,
+        ))
+        .child(sample(
+            "Capsule",
+            Badge::new("New", p).tone(BadgeTone::Accent).capsule(),
+            p,
+        ))
+        .child(sample(
+            "Large with icon",
+            Badge::new("Incognito", p)
+                .tone(BadgeTone::Chip)
+                .size(BadgeSize::L)
+                .icon(Icon::Incognito),
+            p,
+        ));
     group(
         p,
         "Badges",
         format!(
-            "Small {} pt  ·  Medium {} pt",
+            "Extra small {} pt  ·  Small {} pt  ·  Medium {} pt  ·  Large {} pt  ·  {:?} and {:?} corners",
+            BadgeSize::Xs.metrics().0,
             BadgeSize::S.metrics().0,
-            BadgeSize::M.metrics().0
+            BadgeSize::M.metrics().0,
+            BadgeSize::L.metrics().0,
+            BadgeShape::Capsule,
+            BadgeShape::Tag
         ),
-        controls,
+        stack().gap(px(space::L)).child(controls).child(tags),
     )
+}
+
+fn action_tile_examples(p: &Palette) -> Div {
+    let tile = |id: &'static str, label: &'static str, glyph: Icon| {
+        ActionTile::new(id, label, p)
+            .icon(glyph)
+            .on_click(|_, _, _| {})
+    };
+    let slot = |tile: ActionTile| {
+        div()
+            .w(px(space::HUGE * 2.0))
+            .child(tile)
+            .into_any_element()
+    };
+    let compact = ActionTileSize::Compact;
+    let samples: [(&'static str, gpui::AnyElement); 6] = [
+        (
+            "Action",
+            slot(tile("tile-action", "Copy link", Icon::Copy).outlined()),
+        ),
+        (
+            "Selected",
+            slot(
+                tile("tile-selected", "Bookmark", Icon::BookmarkFill)
+                    .outlined()
+                    .selected(true),
+            ),
+        ),
+        (
+            "Compact",
+            slot(tile("tile-compact", "Extension", Icon::Globe).size(compact)),
+        ),
+        (
+            "Inline",
+            tile("tile-inline", "Secure", Icon::Lock)
+                .inline()
+                .size(compact)
+                .into_any_element(),
+        ),
+        (
+            "Open",
+            tile("tile-open", "Secure", Icon::Lock)
+                .inline()
+                .size(compact)
+                .open(true)
+                .into_any_element(),
+        ),
+        (
+            "Stacked",
+            slot(tile("tile-stacked", "Pin", Icon::Pin).stacked()),
+        ),
+    ];
+    let tiles = row()
+        .justify_around()
+        .children(samples.map(|(name, tile)| sample(name, tile, p)));
+    group(
+        p,
+        "Action tiles",
+        format!(
+            "Action {} pt  ·  Compact {} pt  ·  Stacked {} pt",
+            ActionTileSize::Action.height(),
+            ActionTileSize::Compact.height(),
+            ActionTileSize::Stacked.height()
+        ),
+        tiles,
+    )
+}
+
+fn notice_examples(p: &Palette) -> Div {
+    let notices = stack().gap(px(space::M)).children([
+        Notice::new(
+            "gallery-notice-info",
+            NoticeTone::Info,
+            "Safari has no data to import yet: open it once, or pick another browser.",
+            p,
+        ),
+        Notice::new(
+            "gallery-notice-warning",
+            NoticeTone::Warning,
+            "Save a copy of your Recovery Kit to another device.",
+            p,
+        ),
+        Notice::new(
+            "gallery-notice-error",
+            NoticeTone::Error,
+            "Sync stopped: sign in again to keep this device up to date.",
+            p,
+        ),
+    ]);
+    group(p, "Notices", "Info  ·  Warning  ·  Error", notices)
 }
 
 fn key_examples(p: &Palette) -> Div {
@@ -386,9 +529,13 @@ impl Gallery {
             .gap(px(space::XXL))
             .child(self.button_states(p, cx))
             .child(push_examples(self.button_state, p, cx))
+            .child(super::links::caption_link_examples(p, cx))
+            .child(super::links::quiet_and_tinted_examples(look, cx))
             .child(pill_examples(self.button_state, p, cx))
             .child(bar_examples(self.button_state, look, cx))
             .child(compact_examples(self.button_state, p, cx))
+            .child(action_tile_examples(p))
+            .child(super::artwork::examples(p))
     }
 
     pub(super) fn icons(&self, p: &Palette, cx: &Context<Self>) -> Div {
@@ -408,6 +555,15 @@ impl Gallery {
                     .children(
                         [IconTileSize::M, IconTileSize::L]
                             .map(|size| IconTile::new(Icon::Globe, p).size(size)),
+                    )
+                    .child(Divider::vertical(p).length(space::HUGE))
+                    .child(Avatar::new("OD", p))
+                    .child(
+                        Avatar::new("W", p)
+                            .side(IconTileSize::L.metrics().0)
+                            .fill(p.accent)
+                            .ink(p.on_accent)
+                            .ring(avatar::STACK_RING, p.panel),
                     )
                     .child(Divider::vertical(p).length(space::HUGE))
                     .child(
@@ -432,6 +588,7 @@ impl Gallery {
             .debug_selector(|| "gallery-badges".into())
             .gap(px(space::XXL))
             .child(badge_examples(p))
+            .child(notice_examples(p))
             .child(key_examples(p))
     }
 }

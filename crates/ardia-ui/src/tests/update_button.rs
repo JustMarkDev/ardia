@@ -96,7 +96,6 @@ fn settled(browser: &Browser, cx: &mut TestAppContext) -> Option<Bounds<Pixels>>
     let mut last = None;
     for _ in 0..90 {
         crate::sidebar::motion_clock::advance(frame);
-        std::thread::sleep(frame);
         cx.executor().advance_clock(frame);
         browser.redraw(cx);
         let now = browser.bounds(cx, "update-button");
@@ -122,9 +121,10 @@ fn chrome_hidden(browser: &Browser, cx: &mut TestAppContext) -> bool {
 fn check(browser: &Browser, cx: &mut TestAppContext, label: &str) {
     browser.update(cx, |view, _, _| view.snap_dock(view.dock.target()));
     browser.redraw(cx);
+    crate::sidebar::motion_clock::advance(crate::primitives::tokens::duration::LONG);
+    browser.redraw(cx);
     browser.settle_rows(cx);
-    let at_rest = browser.bounds(cx, "update-button");
-    let button = match at_rest {
+    let button = match browser.bounds(cx, "update-button") {
         Some(button) => button,
         None => {
             assert!(
@@ -132,6 +132,7 @@ fn check(browser: &Browser, cx: &mut TestAppContext, label: &str) {
                 "{label}: the Update button is missing although tabs or a toolbar are shown"
             );
             reveal(browser, cx);
+            browser.land_downloads(cx);
             let shown = settled(browser, cx);
             conceal(browser, cx);
             shown.unwrap_or_else(|| {
@@ -388,6 +389,7 @@ fn the_update_button_runs_field_load_fill_and_sweeps_cleanly_into_ready(cx: &mut
 
 #[gpui::test]
 fn the_update_button_fits_every_layout(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let browser = Browser::open(cx);
     browser.host.set_pending_update(ready());
     for downloads in [false, true] {
@@ -430,6 +432,7 @@ fn the_update_button_fits_every_layout(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_update_button_stays_in_a_narrow_window(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let browser = Browser::open(cx);
     browser.host.set_pending_update(ready());
     with_download(&browser, cx);
@@ -446,6 +449,7 @@ fn the_update_button_stays_in_a_narrow_window(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_update_button_shares_a_narrow_sidebar_with_downloads(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let browser = Browser::open(cx);
     browser.host.set_pending_update(ready());
     with_download(&browser, cx);

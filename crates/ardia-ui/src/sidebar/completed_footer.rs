@@ -16,6 +16,7 @@ use crate::primitives::tokens::{space, type_size};
 use crate::sidebar::group_list::motion::group_ui;
 use crate::sidebar::live_folders::rows::Completion;
 use crate::sidebar::live_folders::{completion_glyph, glyph, live_colors, sf};
+use crate::sidebar::row_look;
 use crate::window::chrome::Chrome;
 use ardia_state::GroupId;
 use gpui::RenderOnce;
@@ -24,10 +25,9 @@ pub const HEADER_HEIGHT: f32 = 24.0;
 pub const ROW_HEIGHT: f32 = 28.0;
 pub const MAX_SHOWN: usize = 8;
 pub const SHOWN_FOR: i64 = 24 * 3_600_000;
-pub const LEAVE_DELAY: Duration = Duration::from_millis(250);
-pub const DONE_OPACITY: f32 = 0.75;
+pub const LEAVE_DEBOUNCE: Duration = Duration::from_millis(250);
+pub const DONE_OPACITY: f32 = ardia_theme::tokens::opacity::STRONG;
 pub const ROW_PAD_RIGHT: f32 = space::M;
-pub const ROW_RADIUS: f32 = ardia_theme::tokens::radius::CONTROL;
 pub const TITLE_GAP: f32 = sidebar::DIA_ROW_TITLE_GAP;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -64,7 +64,7 @@ pub fn is_open(key: &str, now: Instant) -> bool {
             return false;
         };
         if let Some(left) = state.left_at
-            && now.saturating_duration_since(left) >= LEAVE_DELAY
+            && now.saturating_duration_since(left) >= LEAVE_DEBOUNCE
         {
             state.open = false;
             state.left_at = None;
@@ -100,6 +100,7 @@ pub fn footer(
     let open = is_open(&key, motion_clock::now());
     let leaving = HOVER.with(|h| h.borrow().get(&key).and_then(|s| s.left_at).is_some());
     let colors = live_colors(c);
+    let row_fill = row_look::row_fill(c, false, false);
     let hover_key = key.clone();
     let shown: Vec<&CompletedRow> = rows.iter().take(MAX_SHOWN).collect();
     let items: Vec<AnyElement> = shown
@@ -108,17 +109,22 @@ pub fn footer(
             let (data, color) = completion_glyph(row.state, &colors);
             let item = row.item.clone();
             let open_item = Rc::clone(&open_item);
-            crate::primitives::list::ListRow::surface(
-                SharedString::from(format!("completed:{folder}:{}", row.item)),
-                row.title.clone(),
-                ROW_RADIUS,
-                move |_, window, cx| open_item(&item, window, cx),
+            crate::sidebar::tab_row::paint_row(
+                crate::primitives::list::ListRow::surface(
+                    SharedString::from(format!("completed:{folder}:{}", row.item)),
+                    row.title.clone(),
+                    row_look::chrome_radius(),
+                    move |_, window, cx| open_item(&item, window, cx),
+                ),
+                row_fill,
+                Vec::new(),
+                true,
+                None,
             )
             .h(px(ROW_HEIGHT))
             .pl(px(sidebar::ROW_CONTENT_LEFT))
             .pr(px(ROW_PAD_RIGHT))
             .opacity(DONE_OPACITY)
-            .active(move |s| s.bg(p.tab_pressed))
             .child(glyph(data, 12.0, 16.0, color, SymbolWeight::Regular))
             .child(
                 div()
@@ -155,10 +161,10 @@ pub fn footer(
                 div()
                     .h(px(HEADER_HEIGHT))
                     .pl(px(sidebar::ROW_CONTENT_LEFT))
-                    .rounded(px(ROW_RADIUS))
+                    .rounded(px(row_look::chrome_radius()))
                     .flex()
                     .items_center()
-                    .when(open, |this| this.bg(p.row_hover))
+                    .when_some(row_fill.hover.filter(|_| open), |this, fill| this.bg(fill))
                     .child(glyph(
                         sf("checkmark.circle", Icon::CheckCircleFill),
                         11.0,
@@ -250,6 +256,6 @@ mod tests {
         assert!(is_open(key, Instant::now()));
         set_hover(key, false);
         assert!(is_open(key, Instant::now()));
-        assert!(!is_open(key, Instant::now() + LEAVE_DELAY));
+        assert!(!is_open(key, Instant::now() + LEAVE_DEBOUNCE));
     }
 }

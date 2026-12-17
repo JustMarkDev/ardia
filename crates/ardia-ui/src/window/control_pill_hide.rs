@@ -11,7 +11,7 @@ use crate::window::chrome::Chrome;
 use crate::window::motion::{Curve, Motion};
 use crate::window::page_overlays::{CONTROL_PILL_MOTION, PaneOverlayMsg};
 
-const SIZE: IconButtonSize = icon_button::M;
+const SIZE: IconButtonSize = icon_button::L;
 const SLOT: f32 = space::XS + SIZE.box_size;
 
 #[derive(Clone, Copy, Debug, Default)]

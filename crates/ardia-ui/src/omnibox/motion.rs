@@ -28,6 +28,10 @@ impl Drive {
         Drive { ms, spring: None }
     }
 
+    pub const fn over(span: Duration) -> Drive {
+        Drive::timed(span.as_millis() as u64)
+    }
+
     pub const fn spring(response: f32) -> Drive {
         Drive {
             ms: 0,
@@ -66,9 +70,10 @@ pub const CURRENT: Spec = Spec {
 };
 
 pub const MORPH: Spec = Spec {
-    open: Drive::timed(140),
-    close: Drive::timed(100),
+    open: Drive::timed(ardia_theme::motion::COMMAND_BAR_OPEN_MS),
+    close: Drive::timed(ardia_theme::motion::FAST_MS),
     from_field: true,
+    resize: Drive::timed(ardia_theme::motion::FAST_MS),
     ..CURRENT
 };
 
@@ -215,6 +220,7 @@ impl Follow {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pose {
     pub opacity: f32,
+    pub radius: f32,
     pub scale: f32,
     pub dx: f32,
     pub dy: f32,
@@ -310,20 +316,28 @@ fn ghost_of(snapshot: Snapshot, cx: &mut App) -> CommandPanel {
     ghost
 }
 
-fn field_source(c: &Chrome, variant: Variant, frame: Frame) -> Rect {
-    match (variant, view::dropdown_anchor(c)) {
-        (Variant::Dropdown, Some(anchor)) => Rect::new(
-            anchor.left,
-            anchor.top,
-            anchor.width,
-            view::dropdown_field_row(c),
-        ),
-        _ => Rect::new(
-            frame.left,
-            frame.top,
-            frame.width,
-            view::field_height(c, variant),
-        ),
+fn field_source(c: &Chrome, variant: Variant, frame: Frame) -> (Rect, f32) {
+    let resting = view::panel_radius(variant);
+    let strip = Rect::new(
+        frame.left,
+        frame.top,
+        frame.width,
+        view::field_height(c, variant),
+    );
+    match variant {
+        Variant::Dropdown => view::dropdown_anchor(c).map_or((strip, resting), |anchor| {
+            (
+                Rect::new(
+                    anchor.left,
+                    anchor.top,
+                    anchor.width,
+                    view::dropdown_field_row(c),
+                ),
+                resting,
+            )
+        }),
+        Variant::Panel => view::url_field_shape(c).unwrap_or((strip, resting)),
+        Variant::Floating | Variant::Hero => (strip, resting),
     }
 }
 
@@ -348,14 +362,16 @@ pub fn pose(
         _ if trailing => frame.width,
         _ => 0.0,
     };
+    let resting = view::panel_radius(variant);
     let source = if spec.from_field {
         Some(field_source(c, variant, frame))
     } else if spec.from_edge {
-        Some(Rect::new(frame.left, frame.top, frame.width, 0.0))
+        Some((Rect::new(frame.left, frame.top, frame.width, 0.0), resting))
     } else {
         None
     };
-    let clip = source.filter(|_| shown < 1.0).map(|from| {
+    let morph = source.filter(|_| shown < 1.0);
+    let clip = morph.map(|(from, _)| {
         Rect::new(
             lerp(from.x, full.x, shown),
             lerp(from.y, full.y, shown),
@@ -363,10 +379,11 @@ pub fn pose(
             lerp(from.h, full.h, shown),
         )
     });
+    let radius = morph.map_or(resting, |(_, from)| lerp(from, resting, shown));
     let opacity = if spec.fades {
         shown
-    } else if spec.from_field && !opening {
-        (shown / 0.4).min(1.0)
+    } else if spec.from_field {
+        if opening { 1.0 } else { (shown / 0.4).min(1.0) }
     } else if shown > 0.0 {
         1.0
     } else {
@@ -374,6 +391,7 @@ pub fn pose(
     };
     Pose {
         opacity,
+        radius,
         scale,
         dx: (1.0 - scale) * (origin_x - frame.width / 2.0),
         dy: -(1.0 - scale) * height / 2.0,
@@ -417,7 +435,11 @@ pub(crate) fn panel_layer_with_owner(
     } else {
         PANELS.with(|p| p.borrow().get(&key).map(|m| m.variant))?
     };
-    let spec = spec_of(variant);
+    let spec = if motion_clock::still() {
+        CURRENT
+    } else {
+        spec_of(variant)
+    };
     if spec == CURRENT {
         PANELS.with(|panels| panels.borrow_mut().remove(&key));
         return open.then(|| view::command_panel(c, panel));
@@ -461,7 +483,7 @@ pub(crate) fn panel_layer_with_owner(
                 if n > m.rows && spec.rows_in_ms > 0 && !spec.resize.instant() {
                     m.rows_in = Some((m.rows, now));
                 }
-                if n < m.rows && !spec.resize.instant() {
+                if n < m.rows && spec.rows_out_ms > 0 && !spec.resize.instant() {
                     m.rows_out = Some((m.items[n..m.rows.min(m.items.len())].to_vec(), now));
                     if m.rows_in.is_some_and(|(from, _)| from >= n) {
                         m.rows_in = None;

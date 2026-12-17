@@ -186,7 +186,6 @@ impl Gallery {
                         parts::select_tile(
                             title,
                             title,
-                            parts::TILE_WIDTH,
                             space::HUGE * 2.,
                             self.onboarding.tile == i,
                             content,
@@ -215,7 +214,6 @@ impl Gallery {
                         parts::check_tile(
                             title,
                             title,
-                            parts::TILE_WIDTH,
                             space::HUGE * 2.,
                             self.onboarding.selected[i],
                             content,

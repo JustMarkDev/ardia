@@ -10,15 +10,11 @@ use gpui::{
 use crate::content::toolbar::{ToolbarInk, ink_for};
 use crate::look::Palette;
 use crate::msg::{Emit, Msg};
-use crate::primitives::controls::{PushButton, tooltip};
+use crate::primitives::controls::{ReadOnlyFace, ReadOnlyText, read_only_field, tooltip};
 use crate::window::chrome::Chrome;
 
 pub const HEIGHT: f32 = 34.0;
 pub const BUTTON: f32 = 24.0;
-pub const BUTTON_RADIUS: f32 = ardia_theme::tokens::radius::TOOLBAR;
-pub fn url_size() -> f32 {
-    crate::primitives::tokens::type_size::caption()
-}
 pub const DIVIDER_LENGTH: f32 = 14.0;
 pub const LEADING_EDGE: f32 = 7.0;
 pub const TRAILING_EDGE: f32 = 5.0;
@@ -338,7 +334,7 @@ pub fn developer_bar(c: &Chrome, tab: &Tab, width: f32) -> AnyElement {
                 icon,
                 glyph,
                 square: BUTTON,
-                radius: BUTTON_RADIUS,
+                radius: ardia_theme::tokens::radius::toolbar(),
                 ink,
                 toggled,
                 tip,
@@ -393,32 +389,29 @@ pub fn developer_bar(c: &Chrome, tab: &Tab, width: f32) -> AnyElement {
                     ],
                 ))
                 .child(
-                    PushButton::target("developer-bar-url", "Edit Address")
-                        .flex_1()
-                        .min_w_0()
-                        .h(px(BUTTON))
-                        .pl(px(URL_GAP))
-                        .pr(px(GROUP_GAP))
-                        .flex()
-                        .items_center()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .font_family(crate::look::mono_font())
-                        .text_size(px(url_size()))
-                        .text_color(ink.text)
-                        .map(|field| {
-                            let emit = c.emit.clone();
-                            c.ui.address_press
-                                .drags_window(field, move |_, window, cx| {
-                                    emit.send(
-                                        Msg::Count("developer_bar_address_opens"),
-                                        window,
-                                        cx,
-                                    );
-                                    emit.send(Msg::OPEN_COMMAND_BAR, window, cx);
-                                })
-                        })
-                        .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                    read_only_field(
+                        "developer-bar-url",
+                        "Edit Address",
+                        without_user_info(&tab.url),
+                        ReadOnlyFace::Bare { ink: ink.text },
+                        ReadOnlyText::Mono,
+                        &p,
+                    )
+                    .flex_1()
+                    .min_w_0()
+                    .h(px(BUTTON))
+                    .mr(px(GROUP_GAP - URL_GAP))
+                    .map(|field| {
+                        let emit = c.emit.clone();
+                        c.ui.address_press
+                            .drags_window(field, move |_, window, cx| {
+                                emit.send(Msg::Count("developer_bar_address_opens"), window, cx);
+                                emit.send(Msg::OPEN_COMMAND_BAR, window, cx);
+                            })
+                    })
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        move |event, window, cx| {
                             cx.stop_propagation();
                             menu_emit.open_url_bar_menu(
                                 menu_tab.clone(),
@@ -426,12 +419,8 @@ pub fn developer_bar(c: &Chrome, tab: &Tab, width: f32) -> AnyElement {
                                 window,
                                 cx,
                             );
-                        })
-                        .child(
-                            div()
-                                .truncate()
-                                .child(SharedString::from(without_user_info(&tab.url))),
-                        ),
+                        },
+                    ),
                 )
                 .when(
                     crate::content::toolbar::incognito_cue_placement(c)
@@ -453,7 +442,14 @@ pub fn developer_bar(c: &Chrome, tab: &Tab, width: f32) -> AnyElement {
                     ],
                 ))
                 .child(divider(c.p, ink.divider))
-                .children(tools_buttons(c, tab, ink, BUTTON, BUTTON_RADIUS, GLYPH))
+                .children(tools_buttons(
+                    c,
+                    tab,
+                    ink,
+                    BUTTON,
+                    ardia_theme::tokens::radius::toolbar(),
+                    GLYPH,
+                ))
                 .child(divider(c.p, ink.divider))
                 .child(button(
                     "extensions",

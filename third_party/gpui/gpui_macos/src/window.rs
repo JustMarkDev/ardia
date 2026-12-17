@@ -778,6 +778,7 @@ pub(crate) struct MacWindowState {
     pub(crate) window_move_serial: u64,
     pub(crate) synthetic_drag_counter: usize,
     traffic_light_position: Option<Point<Pixels>>,
+    traffic_light_alpha: f64,
     native_titlebar_visible: bool,
     traffic_light_frames: Option<TrafficLightFrames>,
     traffic_lights_await_sheet_end: bool,
@@ -1004,7 +1005,19 @@ impl MacWindowState {
         self.traffic_lights_await_sheet_end
     }
 
+    fn fade_traffic_lights(&self) {
+        let Some(buttons) = self.traffic_light_buttons() else {
+            return;
+        };
+        for button in [&buttons.close, &buttons.minimize, &buttons.zoom] {
+            if button.alphaValue() != self.traffic_light_alpha {
+                button.setAlphaValue(self.traffic_light_alpha);
+            }
+        }
+    }
+
     pub(super) fn move_traffic_light(&mut self) {
+        self.fade_traffic_lights();
         if self.traffic_light_position.is_none()
             && self.traffic_light_frames.is_none()
             && !self.pending_titlebar_visibility
@@ -1950,6 +1963,7 @@ impl MacWindow {
                 pending_appearance_change: false,
                 delivered_appearance: None,
                 pending_traffic_light_layout: false,
+                traffic_light_alpha: 1.0,
                 title_generation: 0,
                 edited_generation: 0,
                 document_path_generation: 0,
@@ -3564,6 +3578,21 @@ impl PlatformWindow for MacWindow {
 
     fn set_traffic_light_origin(&self, origin: Point<Pixels>) {
         self.set_traffic_light_position(origin);
+    }
+
+    fn set_traffic_light_alpha(&self, alpha: f32) {
+        let mut state = self.0.lock();
+        let alpha = f64::from(alpha.clamp(0.0, 1.0));
+        if state.traffic_light_alpha == alpha {
+            return;
+        }
+        state.traffic_light_alpha = alpha;
+        if layout_writes::in_layout_or_display_callback() {
+            drop(state);
+            schedule_traffic_light_layout(&self.0);
+            return;
+        }
+        state.fade_traffic_lights();
     }
 
     fn set_native_view_corner_radius(&self, id: gpui::NativeViewId, radii: gpui::Corners<Pixels>) {

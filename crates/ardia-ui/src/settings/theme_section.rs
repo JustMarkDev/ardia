@@ -1,3 +1,4 @@
+use crate::primitives::tokens::typography::TextRole;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -201,7 +202,9 @@ fn backdrop_image(theme: &ProfileTheme, dark: bool) -> Arc<gpui::Image> {
 fn preview(shown: &ShownLook) -> AnyElement {
     let theme = &shown.look;
     let dark = shown.dark;
-    let line = hsla(ink_on(&theme.look.opaque_tint(dark), dark).with_alpha(0.45));
+    let line = hsla(
+        ink_on(&theme.look.opaque_tint(dark), dark).with_alpha(ardia_theme::tokens::opacity::RING),
+    );
     let page = preview_page_fill(dark);
     let backdrop = backdrop_image(theme, dark);
     div()
@@ -300,11 +303,10 @@ fn appearance_row(
             .into_any_element()
     };
     let kept = (shown.dark != shown.requested_dark).then(|| {
-        div()
+        TextRole::Caption
+            .apply(div())
             .debug_selector(|| "theme-mode-note".into())
             .max_w_full()
-            .text_size(px(crate::primitives::tokens::type_size::caption()))
-            .line_height(px(crate::primitives::tokens::line_height::caption()))
             .text_color(p.text_secondary)
             .child(if shown.dark {
                 crate::i18n::t("Kept dark so text stays readable")

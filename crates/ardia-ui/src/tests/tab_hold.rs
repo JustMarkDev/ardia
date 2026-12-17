@@ -12,11 +12,11 @@ use gpui::{
 use super::support::{Browser, CLICK_REACH, SteppedClock, creep, dot_selector, release, tab_row};
 use crate::host::UiHost as _;
 use crate::sidebar::drag::{
-    DropSpot, SPLIT_HOLD_MS, SPLIT_STAGE_MS, live_drag, split_row_key, with_drag,
+    DropSpot, SPLIT_HOLD_DEBOUNCE_MS, SPLIT_STAGE_DEBOUNCE_MS, live_drag, split_row_key, with_drag,
 };
-use crate::sidebar::drag_profiles::PROFILE_HOLD_MS;
+use crate::sidebar::drag_profiles::PROFILE_HOLD_DEBOUNCE_MS;
 
-const STAGE_DELTA_MS: u64 = SPLIT_STAGE_MS - SPLIT_HOLD_MS;
+const STAGE_DELTA_MS: u64 = SPLIT_STAGE_DEBOUNCE_MS - SPLIT_HOLD_DEBOUNCE_MS;
 const WANDER_STEP_MS: u64 = 40;
 
 fn sel(prefix: &str, id: &str) -> &'static str {
@@ -78,7 +78,7 @@ impl Drag {
 
     fn rest(&mut self, on: Point<Pixels>) {
         self.glide(on);
-        self.wait(on, SPLIT_HOLD_MS + 40, 1.0);
+        self.wait(on, SPLIT_HOLD_DEBOUNCE_MS + 40, 1.0);
     }
 
     fn hold_split(&mut self, on: Point<Pixels>) {
@@ -287,7 +287,7 @@ impl<'a> Hold<'a> {
     }
 
     fn advance_to_split(&mut self, target: &TabId) {
-        self.step_frame(SPLIT_HOLD_MS + 10);
+        self.step_frame(SPLIT_HOLD_DEBOUNCE_MS + 10);
         self.step_frame(STAGE_DELTA_MS + 10);
         assert!(with_drag(self.window.as_str(), |s| {
             matches!(&s.aim.spot, Some(DropSpot::Split(id, _)) if id == target)
@@ -639,7 +639,7 @@ fn holding_past_the_group_stage_hands_over_to_a_split_and_leaving_disarms_it(
     let (mut h, t) = Hold::open(cx, 3);
     let onto = h.row(&t[0]);
     let (mut d, center) = h.start_hold(&t[2], &t[0]);
-    d.wait(center, SPLIT_HOLD_MS + 40, 1.0);
+    d.wait(center, SPLIT_HOLD_DEBOUNCE_MS + 40, 1.0);
     d.hold_split(center);
     assert!(h.splits());
     let off = point(onto.center().x, onto.origin.y + px(3.));
@@ -787,14 +787,14 @@ fn holding_on_a_row_reaches_group_then_split_across_pointer_behaviors(cx: &mut T
         let (mut h, t) = Hold::open(cx, 3);
         let (mut d, on) = h.start_hold(&t[2], &t[0]);
         match mode {
-            "moving" => d.wander(on, SPLIT_HOLD_MS + 60),
-            "still" => d.wait(on, SPLIT_HOLD_MS + 40, 1.0),
-            "idle" => d.idle(SPLIT_HOLD_MS + 40),
+            "moving" => d.wander(on, SPLIT_HOLD_DEBOUNCE_MS + 60),
+            "still" => d.wait(on, SPLIT_HOLD_DEBOUNCE_MS + 40, 1.0),
+            "idle" => d.idle(SPLIT_HOLD_DEBOUNCE_MS + 40),
             _ => unreachable!(),
         }
         assert!(h.groups(), "{mode}: {:?}", h.spot());
         match mode {
-            "moving" => d.wander(on, SPLIT_STAGE_MS),
+            "moving" => d.wander(on, SPLIT_STAGE_DEBOUNCE_MS),
             "still" => d.hold_split(on),
             "idle" => d.idle(STAGE_DELTA_MS + 40),
             _ => unreachable!(),
@@ -808,7 +808,7 @@ fn holding_on_a_row_reaches_group_then_split_across_pointer_behaviors(cx: &mut T
 
     let (mut h, t) = Hold::open(cx, 3);
     let (mut d, on) = h.start_hold(&t[2], &t[0]);
-    d.wander(on, SPLIT_STAGE_MS + 60);
+    d.wander(on, SPLIT_STAGE_DEBOUNCE_MS + 60);
     assert!(h.splits());
     for step in 0..6 {
         d.wait(on, 250, 1.0 + (step % 2) as f32);
@@ -823,13 +823,13 @@ fn holding_on_a_row_reaches_group_then_split_across_pointer_behaviors(cx: &mut T
     let away = h.row(&t[2]);
     let away = point(away.center().x, away.origin.y + px(2.));
     let (mut d, on) = h.start_hold(&t[3], &t[0]);
-    d.wander(on, SPLIT_STAGE_MS + 60);
+    d.wander(on, SPLIT_STAGE_DEBOUNCE_MS + 60);
     assert!(h.splits());
     d.glide(away);
     assert!(!h.splits() && !h.groups());
     d.glide(on);
     assert!(!h.splits() && !h.groups());
-    d.wait(on, SPLIT_HOLD_MS + 40, 1.0);
+    d.wait(on, SPLIT_HOLD_DEBOUNCE_MS + 40, 1.0);
     assert!(h.groups());
     d.drop_at(on);
 }
@@ -843,7 +843,7 @@ fn split_drag_aim_preview_and_drag_out_preserve_first_row_geometry(cx: &mut Test
     let new_tab = h.bounds("new-tab-row").expect("New Tab").center();
     let at = h.row(&target).center();
     d.glide(new_tab);
-    h.step_frame(SPLIT_STAGE_MS + 10);
+    h.step_frame(SPLIT_STAGE_DEBOUNCE_MS + 10);
     assert!(!h.groups() && !h.splits());
     let at = point(at.x, h.row(&target).center().y);
     d.glide(at);
@@ -924,7 +924,7 @@ fn a_tab_held_on_a_profile_dot_switches_once_the_motion_clock_catches_up(cx: &mu
         .expect("the work dot")
         .center();
     let from = h.row(&t[1]).center();
-    let hold = Duration::from_millis(PROFILE_HOLD_MS + 40);
+    let hold = Duration::from_millis(PROFILE_HOLD_DEBOUNCE_MS + 40);
     let haptics = || {
         host.calls()
             .iter()
@@ -944,7 +944,7 @@ fn a_tab_held_on_a_profile_dot_switches_once_the_motion_clock_catches_up(cx: &mu
         "the hold's timer firing before the motion clock moves leaves the profile alone"
     );
     let mut d = h.drag();
-    d.pass(PROFILE_HOLD_MS + 40);
+    d.pass(PROFILE_HOLD_DEBOUNCE_MS + 40);
     assert_eq!(
         shown(),
         work,

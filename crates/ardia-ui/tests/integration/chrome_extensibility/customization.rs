@@ -3,6 +3,7 @@ use chrome_slots::inspection::{self, Inspection};
 
 #[gpui::test]
 fn picking_a_group_captures_its_key_without_collapsing_it(cx: &mut TestAppContext) {
+    let _clock = crate::common::SteppedClock::start();
     let opened = Opened::open(cx, |_| {});
     let first = opened.active();
     let second = opened.new_tab(cx, "https://example.com/b");
@@ -148,6 +149,7 @@ fn pick(opened: &Opened, cx: &mut TestAppContext, selector: &str) -> inspection:
 
 #[gpui::test]
 fn picking_stock_tab_and_split_divider_needs_no_plugin(cx: &mut TestAppContext) {
+    let _clock = crate::common::SteppedClock::start();
     let opened = Opened::open(cx, |_| {});
     let tab = opened.active();
     opened.act(

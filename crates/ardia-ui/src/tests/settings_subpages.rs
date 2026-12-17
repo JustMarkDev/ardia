@@ -1330,3 +1330,45 @@ fn a_site_zoom_reset_asks_for_the_default_instead_of_sending_a_level(cx: &mut Te
         host: "maps.example".into(),
     }));
 }
+
+#[gpui::test]
+fn a_checkbox_row_caption_lines_up_with_the_checkbox_label(cx: &mut TestAppContext) {
+    use crate::site::model::{BlockerList, BlockerStats, ContentBlockerView};
+    let (host, handle) = settings(cx);
+    host.set_content_blocker(Some(ContentBlockerView {
+        enabled: true,
+        version: "1.60".into(),
+        lists: vec![BlockerList {
+            id: "easylist".into(),
+            title: "EasyList".into(),
+            category: "ads".into(),
+            enabled: true,
+            default_on: true,
+            filters: 70,
+            failed: false,
+        }],
+        stats: BlockerStats {
+            ready: true,
+            enabled: true,
+            ..BlockerStats::default()
+        },
+        ..ContentBlockerView::default()
+    }));
+    send(
+        cx,
+        handle,
+        crate::settings::general_subpages::OPEN_FILTER_LISTS,
+    );
+    let mut visual = gpui::VisualTestContext::from_window(handle.into(), cx);
+    visual.run_until_parked();
+    let check = visual
+        .debug_bounds("check:list:easylist")
+        .expect("the list's checkbox");
+    let caption = visual
+        .debug_bounds("list:easylist:detail")
+        .expect("the list's caption");
+    assert_eq!(
+        f32::from(caption.left() - check.left()),
+        crate::primitives::controls::check_label_inset()
+    );
+}

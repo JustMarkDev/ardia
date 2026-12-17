@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
-# Usage: scripts/lint-patterns.sh [--test] [paths...]
+# Usage: scripts/lint-patterns.sh [--test] [--update-ratchet] [paths...]
 # Runs the ast-grep rules in tools/lint-rules over crates/ (third_party is ignored) and exits 1 on any error-level finding.
 # Warnings are printed and counted but do not fail. Findings listed in tools/lint-rules/pending.txt ("<rule> <path> <reason>")
 # are reported as pending, for code another change is replacing. Statics and consts listed in tools/lint-rules/allow.txt
-# ("<rule> <path>::<NAME> <reason>") are accepted, and an entry no finding matches is an error, so the list stays current.
-# --test also runs each rule's valid/invalid snippets first.
+# ("<rule> <path>::<NAME> <reason>") are accepted; NAME is the static or const a finding sits on, else its enclosing fn.
+# tools/lint-rules/ratchet.txt ("<rule> <path> <count> <reason>") holds a file at most <count> findings of a rule; more is an
+# error, and on a full scan fewer is an error until --update-ratchet lowers the count. On a full scan an entry in any list
+# that no finding matches is an error. Findings on lines changed since ARDIA_DESIGN_BASE for the rules in
+# tools/lint-rules/design-system.cjs are errors whatever the lists say.
+# --test also runs each rule's valid/invalid snippets first. --update-ratchet lowers ratchet.txt to the current counts.
 # Install ast-grep with `brew install ast-grep` (or `cargo install ast-grep --locked`).
 set -euo pipefail
 
@@ -17,11 +21,13 @@ if ! command -v ast-grep >/dev/null 2>&1; then
 fi
 
 run_tests=0
+update_ratchet=0
 paths=()
 for arg in "$@"; do
   case "$arg" in
     --test) run_tests=1 ;;
-    -h|--help) sed -n '2,8s/^# \{0,1\}//p' "$0"; exit 0 ;;
+    --update-ratchet) update_ratchet=1 ;;
+    -h|--help) sed -n '2,13s/^# \{0,1\}//p' "$0"; exit 0 ;;
     *) paths+=("$arg") ;;
   esac
 done
@@ -47,7 +53,7 @@ const pending = new Map();
 try {
   for (const line of fs.readFileSync("tools/lint-rules/pending.txt", "utf8").split("\n")) {
     const [rule, path, ...reason] = line.trim().split(/\s+/);
-    if (rule && path) pending.set(`${rule} ${path}`, reason.join(" "));
+    if (rule && path) pending.set(`${rule} ${path}`, { reason: reason.join(" "), used: false });
   }
 } catch {}
 const allowed = new Map();
@@ -57,6 +63,25 @@ try {
     if (rule && spot) allowed.set(`${rule} ${spot}`, { reason: reason.join(" "), used: false });
   }
 } catch {}
+const ratchetPath = "tools/lint-rules/ratchet.txt";
+const ratchet = new Map();
+try {
+  for (const line of fs.readFileSync(ratchetPath, "utf8").split("\n")) {
+    const [rule, path, count, ...reason] = line.trim().split(/\s+/);
+    if (rule && path) ratchet.set(`${rule} ${path}`, { limit: Number(count), reason: reason.join(" "), found: [] });
+  }
+} catch {}
+const sources = new Map();
+const fnHeader = /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:(?:const|async|unsafe|extern\s+"[^"]*")\s+)*fn\s+([A-Za-z_]\w*)/;
+function enclosingFn(file, line) {
+  if (!sources.has(file)) sources.set(file, fs.readFileSync(file, "utf8").split("\n"));
+  const text = sources.get(file);
+  for (let at = line; at >= 0; at--) {
+    const header = fnHeader.exec(text[at]);
+    if (header) return header[1];
+  }
+  return undefined;
+}
 const lines = fs.readFileSync(0, "utf8").split("\n").filter(Boolean);
 const design = require("./tools/lint-rules/design-system.cjs");
 const changed = design.changedLines();
@@ -68,15 +93,19 @@ for (const line of lines) {
   const first = m.lines.split("\n")[0].trim().slice(0, 120);
   const key = `${m.ruleId} ${m.file}`;
   counts[m.ruleId] = (counts[m.ruleId] || 0) + 1;
-  const name = (m.lines.match(/\b(?:static\s+(?:mut\s+)?|const\s+)([A-Za-z_][A-Za-z0-9_]*)/) || [])[1];
+  const constant = (m.lines.match(/\b(?:static\s+(?:mut\s+)?|const\s+)([A-Za-z_][A-Za-z0-9_]*)/) || [])[1];
+  const name = constant || enclosingFn(m.file, m.range.start.line);
   const allow = name && allowed.get(`${m.ruleId} ${m.file}::${name}`);
   const regression = design.regression(m, changed);
+  if (pending.has(key)) pending.get(key).used = true;
   if (!regression && allow) {
     allow.used = true;
     allowedCount += 1;
+  } else if (!regression && ratchet.has(key)) {
+    ratchet.get(key).found.push(where);
   } else if (!regression && pending.has(key)) {
     held += 1;
-    console.log(`pending[${m.ruleId}]: ${where}  ${first}\n  (${pending.get(key)})`);
+    console.log(`pending[${m.ruleId}]: ${where}  ${first}\n  (${pending.get(key).reason})`);
   } else if (regression || m.severity === "error") {
     errors += 1;
     console.log(`error[${m.ruleId}]: ${m.message}\n  --> ${where}  ${first}\n  = ${m.note || ""}\n`);
@@ -86,13 +115,46 @@ for (const line of lines) {
   }
 }
 const scanned = process.argv[1] === "full";
+let ratcheted = 0;
+for (const [spot, entry] of ratchet) {
+  const count = entry.found.length;
+  ratcheted += Math.min(count, entry.limit);
+  if (count > entry.limit) {
+    errors += count - entry.limit;
+    console.log(`error[ratchet]: ${spot} has ${count} findings, ${ratchetPath} allows ${entry.limit} (${entry.reason})\n  --> ${entry.found.join("\n  --> ")}\n`);
+  } else if (scanned && count < entry.limit && process.argv[2] !== "update") {
+    errors += 1;
+    console.log(`error[ratchet]: ${spot} dropped to ${count} from ${entry.limit}; lower it with scripts/lint-patterns.sh --update-ratchet\n`);
+  }
+}
+if (process.argv[2] === "update") {
+  if (!scanned) {
+    console.log("lint-patterns: --update-ratchet needs a full scan; drop the paths");
+    process.exit(2);
+  }
+  const kept = [];
+  for (const line of fs.readFileSync(ratchetPath, "utf8").split("\n")) {
+    const [rule, path, count, ...reason] = line.trim().split(/\s+/);
+    if (!rule || !path) continue;
+    const now = Math.min(ratchet.get(`${rule} ${path}`).found.length, Number(count));
+    if (now > 0) kept.push([rule, path, now, ...reason].join(" "));
+  }
+  fs.writeFileSync(ratchetPath, kept.length ? `${kept.join("\n")}\n` : "");
+  console.log(`lint-patterns: wrote ${ratchetPath} (${kept.length} entries)`);
+}
 for (const [spot, allow] of allowed) {
   if (scanned && !allow.used) {
     errors += 1;
     console.log(`error[allow-list]: tools/lint-rules/allow.txt names ${spot}, which no finding matches; remove the entry\n`);
   }
 }
+for (const [spot, entry] of pending) {
+  if (scanned && !entry.used) {
+    errors += 1;
+    console.log(`error[pending-list]: tools/lint-rules/pending.txt names ${spot}, which no finding matches; remove the entry\n`);
+  }
+}
 const summary = Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([rule, n]) => `${rule}=${n}`).join(" ");
-console.log(`lint-patterns: ${errors} error(s), ${warnings} warning(s), ${held} pending, ${allowedCount} allowed${summary ? " [" + summary + "]" : ""}`);
+console.log(`lint-patterns: ${errors} error(s), ${warnings} warning(s), ${held} pending, ${ratcheted} ratcheted, ${allowedCount} allowed${summary ? " [" + summary + "]" : ""}`);
 process.exit(errors > 0 ? 1 : 0);
-' "$scope" <"$scan_out"
+' "$scope" "$([ "$update_ratchet" -eq 1 ] && echo update || echo check)" <"$scan_out"

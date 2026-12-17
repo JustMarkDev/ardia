@@ -560,13 +560,13 @@ fn the_downloads_question_names_what_cancels_them() {
     assert_eq!(
         quitting.detail,
         format!(
-            "You have 3 downloads in progress. If you {verb} now, these downloads will be cancelled."
+            "You have 3 downloads in progress. If you {verb} now, these downloads will be canceled."
         )
     );
     assert_eq!(
         DownloadsQuestion::new(1, true).detail,
         format!(
-            "You have 1 download in progress. If you {verb} now, this download will be cancelled."
+            "You have 1 download in progress. If you {verb} now, this download will be canceled."
         )
     );
 }

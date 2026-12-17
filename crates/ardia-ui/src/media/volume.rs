@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use ardia_state::TabId;
-use ardia_theme::motion::CubicBezier;
+use ardia_theme::motion::{CubicBezier, duration, ease};
 use gpui::{
     App, Bounds, Hsla, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent,
     ParentElement, Pixels, StatefulInteractiveElement, Styled, Window, canvas, div, prelude::*,
@@ -13,7 +13,6 @@ use gpui::{
 use crate::host::UiHost;
 use crate::icon_picker::symbols::{SymbolWeight, symbol};
 use crate::look::Palette;
-use crate::media::mini_player::MediaTokens;
 use crate::media::session::{
     MediaAction, VOLUME_STEP, keyed_volume, shown_volume, volume_level, volume_step,
 };
@@ -165,8 +164,8 @@ fn unsilence(host: &Arc<dyn UiHost>, tab: &TabId) {
     }
 }
 
-pub const PILL_OPEN_MS: f32 = 160.0;
-pub const PILL_CLOSE_MS: f32 = 140.0;
+pub const PILL_OPEN_MS: f32 = duration::ms(duration::BASE);
+pub const PILL_CLOSE_MS: f32 = duration::ms(duration::BASE);
 const PILL_SURFACE_FADE: f32 = 0.35;
 const PILL_SLIDER_FROM: f32 = 0.25;
 
@@ -185,10 +184,6 @@ fn elapsed_ms(since: Instant, now: Instant) -> f32 {
     now.saturating_duration_since(since).as_secs_f32() * 1000.0
 }
 
-fn pill_ease(t: f32) -> f32 {
-    CubicBezier::EASE_OUT_CUBIC.ease(f64::from(t.clamp(0.0, 1.0))) as f32
-}
-
 impl PillMotion {
     pub fn openness(&self, now: Instant) -> f32 {
         let Some(started) = self.started else {
@@ -198,7 +193,7 @@ impl PillMotion {
             return self.to;
         }
         let t = elapsed_ms(started, now) / self.span_ms;
-        self.from + (self.to - self.from) * pill_ease(t)
+        self.from + (self.to - self.from) * ease::bezier(CubicBezier::EASE_OUT_CUBIC, t)
     }
 
     pub fn moving(&self, now: Instant) -> bool {
@@ -327,7 +322,6 @@ pub struct VolumePill {
     pub page_volume: Option<f64>,
     pub silenced: bool,
     pub enabled: bool,
-    pub tokens: MediaTokens,
     pub look: PillLook,
     pub palette: Palette,
     pub mute_id: String,
@@ -381,9 +375,9 @@ impl RenderOnce for VolumePill {
         let percent = (shown * 100.0).round();
         let lit = dragging_here || (self.enabled && hovered) || focused;
         let fill = if lit {
-            self.tokens.hover_fill
+            self.palette.text
         } else {
-            self.tokens.fill
+            self.palette.text_secondary
         };
         let surface_alpha = if lit {
             1.0
@@ -492,14 +486,14 @@ impl RenderOnce for VolumePill {
                     .child(
                         crate::primitives::shapes::ProgressTrack::new(
                             shown as f32,
-                            self.tokens.track,
+                            self.palette.control_border,
                             fill,
                         )
                         .height(bar)
                         .fill_selector(format!("{selector}-volume-fill")),
                     ),
             );
-        let slider = Slider::custom_track(id, "Volume", format!("{percent}%"))
+        let slider = Slider::revealed_track(id, "Volume", format!("{percent}%"), slider_alpha)
             .debug_selector(move || format!("{selector}-volume"))
             .aria_numeric_value(percent)
             .aria_min_numeric_value(0.0)
@@ -512,7 +506,6 @@ impl RenderOnce for VolumePill {
             .flex()
             .flex_row()
             .items_center()
-            .opacity(slider_alpha)
             .track_focus(&focus)
             .on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
                 if event.keystroke.modifiers.modified() {

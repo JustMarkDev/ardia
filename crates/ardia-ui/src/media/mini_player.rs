@@ -5,25 +5,25 @@ use std::time::{Duration, Instant};
 
 use ardia_state::TabId;
 use ardia_state::tabs::Tab;
+use ardia_theme::motion::duration;
 use ardia_theme::tokens::{TypeSize, icon_button, radius};
 use gpui::{
     AnyElement, App, Bounds, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton,
-    MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement, Pixels, StatefulInteractiveElement,
-    Styled, StyledImage, Window, canvas, div, img, prelude::*, relative, rgba,
+    MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, StatefulInteractiveElement, Styled,
+    Window, canvas, div, prelude::*, relative,
 };
 
 use crate::host::{HostCommand, UiHost};
 use crate::icon_picker::symbols::{SymbolWeight, symbol};
+use crate::look::Palette;
 use crate::media::marquee::marquee;
 use crate::media::session::{MediaAction, Session, format_time, transport_icons};
 use crate::media::volume::{PillLook, VolumePill, pill_openness, prune_pills};
-use crate::primitives::controls::{
-    IconButton, MediaButton, Slider, hover_glass_panel, progress_bar, tooltip,
-};
+use crate::primitives::controls::{ArtworkButton, ArtworkTile, IconButton, Slider, progress_bar};
 use crate::primitives::favicon::render_favicon;
+use crate::primitives::icons::Icon;
 
 use crate::primitives::tokens::space;
-use crate::primitives::{hover_fill::pressed_scale, tokens::press_scale};
 use crate::scale::px;
 use crate::sidebar::motion_clock;
 use crate::window::chrome::Chrome;
@@ -35,38 +35,14 @@ const ART: f32 = 56.0;
 const TEXT_X: f32 = INSET + ART + space::L;
 const CONTROLS_WIDTH: f32 = 88.0;
 const HOVER_SEGMENTS: f32 = 40.0;
-const ART_FADE_MS: f32 = 150.0;
+const ART_FADE_MS: f32 = duration::ms(duration::BASE);
 const MIN_SECOND_TICK_MS: u64 = 100;
 const MAX_SECOND_TICK_MS: u64 = 1000;
-const SECOND_BOUNDARY_MARGIN_MS: u64 = 15;
-pub const ART_HOVER_SCRIM: u32 = 0x0000_0080;
+const SECOND_BOUNDARY_GUARD_MS: u64 = 15;
 const SEEK_TOP: f32 = 49.0;
 const SEEK_GAP: f32 = ardia_theme::tokens::space::XS;
 const SMALL_BUTTON: f32 = icon_button::XS.box_size;
 const SMALL_GLYPH: f32 = icon_button::M.glyph;
-
-#[derive(Clone, Copy, Debug)]
-pub struct MediaTokens {
-    pub label: Hsla,
-    pub secondary: Hsla,
-    pub track: Hsla,
-    pub fill: Hsla,
-    pub hover_fill: Hsla,
-    pub art_placeholder: Hsla,
-    pub background: Hsla,
-}
-
-pub fn media_tokens(c: &Chrome) -> MediaTokens {
-    MediaTokens {
-        label: c.p.text,
-        secondary: c.p.text_secondary,
-        track: c.p.control_border,
-        fill: c.p.text_secondary,
-        hover_fill: c.p.text,
-        art_placeholder: c.p.control,
-        background: c.p.panel,
-    }
-}
 
 pub fn now_ms() -> f64 {
     motion_clock::now_ms() as f64
@@ -105,7 +81,7 @@ fn tick_after(media_seconds: f64, rate: f64) -> u64 {
         .ceil()
         .clamp(0.0, MAX_SECOND_TICK_MS as f64) as u64;
     wall_ms
-        .saturating_add(SECOND_BOUNDARY_MARGIN_MS)
+        .saturating_add(SECOND_BOUNDARY_GUARD_MS)
         .max(MIN_SECOND_TICK_MS)
 }
 
@@ -298,7 +274,7 @@ fn seek_bar(
     key: String,
     tab: &TabId,
     duration: f64,
-    tokens: MediaTokens,
+    palette: &Palette,
     position: f64,
 ) -> AnyElement {
     let state = seek_for_tab(&key, tab);
@@ -380,7 +356,10 @@ fn seek_bar(
                 .right_0()
                 .top(px((height - bar) / 2.0))
                 .h(px(bar))
-                .child(progress_bar(progress, tokens.track, tokens.fill).height(bar))
+                .child(
+                    progress_bar(progress, palette.control_border, palette.text_secondary)
+                        .height(bar),
+                )
                 .when_some(
                     state.hover.filter(|_| state.drag.is_none()),
                     |this, hover| {
@@ -392,7 +371,7 @@ fn seek_bar(
                                 .bottom_0()
                                 .w(relative(hover))
                                 .rounded(px(bar / 2.0))
-                                .bg(tokens.hover_fill),
+                                .bg(palette.text),
                         )
                     },
                 ),
@@ -444,7 +423,7 @@ pub fn time_bar(
     key: String,
     tab: &TabId,
     session: &Session,
-    tokens: MediaTokens,
+    palette: &Palette,
     total: bool,
 ) -> AnyElement {
     let now = now_ms();
@@ -454,7 +433,7 @@ pub fn time_bar(
         (Some(p), Some(d)) => f64::from(p) * d,
         _ => session.now.position_at(now),
     };
-    let tiny = |text: String| tabular_label(text, TypeSize::Tiny, tokens.secondary);
+    let tiny = |text: String| tabular_label(text, TypeSize::Tiny, palette.text_secondary);
     div()
         .flex_1()
         .min_w_0()
@@ -465,7 +444,7 @@ pub fn time_bar(
         .child(tiny(format_time(shown)))
         .map(|this| match duration {
             Some(d) => this
-                .child(seek_bar(host, key, tab, d, tokens, shown))
+                .child(seek_bar(host, key, tab, d, palette, shown))
                 .child(tiny(if total {
                     format_time(d)
                 } else {
@@ -521,21 +500,25 @@ fn transport(
     run: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let side = width.max(size + 4.0);
-    MediaButton {
-        id,
-        name,
-        side,
-        glyph: size,
-        tip,
-        enabled: true,
-        glyph_selector: None,
-    }
-    .render(c.host.as_ref(), c.p, run)
-    .absolute()
-    .left(px(left - (side - width) / 2.0))
-    .top(px(9.0))
-    .h(px(38.0))
-    .into_any_element()
+    let host = Arc::clone(c.host);
+    div()
+        .absolute()
+        .left(px(left - (side - width) / 2.0))
+        .top(px(9.0))
+        .h(px(38.0))
+        .flex()
+        .items_center()
+        .child(
+            IconButton::new(gpui::SharedString::from(id.clone()), Icon::Play, c.p)
+                .symbol(host, name)
+                .square(side, radius::control())
+                .glyph(size)
+                .shrinks_on_press()
+                .selector(id)
+                .tooltip(tip, c.p)
+                .on_click(move |_, window, cx| run(window, cx)),
+        )
+        .into_any_element()
 }
 
 pub fn pip_control(open: bool) -> (&'static str, &'static str) {
@@ -552,24 +535,30 @@ fn pip_button(c: &Chrome, key: &str, tab: &TabId) -> AnyElement {
     let id = format!("{key}:pip");
     let host = Arc::clone(c.host);
     let pip_tab = tab.clone();
-    MediaButton {
-        id,
-        name: icon,
-        side: SMALL_BUTTON,
-        glyph: SMALL_GLYPH,
-        tip,
-        enabled: true,
-        glyph_selector: Some(glyph_selector),
-    }
-    .render(c.host.as_ref(), c.p, move |window, _| {
-        host.send(HostCommand::ToggleMediaPip(pip_tab.clone()));
-        window.refresh();
-    })
-    .into_any_element()
+    div()
+        .flex_none()
+        .debug_selector(move || glyph_selector)
+        .child(
+            IconButton::new(
+                gpui::SharedString::from(id.clone()),
+                Icon::PictureInPicture,
+                c.p,
+            )
+            .symbol(Arc::clone(c.host), icon)
+            .size(icon_button::XS)
+            .glyph(SMALL_GLYPH)
+            .shrinks_on_press()
+            .selector(id)
+            .tooltip(tip, c.p)
+            .on_click(move |_, window, _| {
+                host.send(HostCommand::ToggleMediaPip(pip_tab.clone()));
+                window.refresh();
+            }),
+        )
+        .into_any_element()
 }
 
 fn volume_pill(c: &Chrome, key: &str, tab: &Tab, session: &Session) -> AnyElement {
-    let tokens = media_tokens(c);
     let window_key = c.window.id.as_str().to_owned();
     let focus_key = key.to_owned();
     let hold_window = c.window.id.as_str().to_owned();
@@ -584,11 +573,10 @@ fn volume_pill(c: &Chrome, key: &str, tab: &Tab, session: &Session) -> AnyElemen
         page_volume: session.now.volume,
         silenced: muted(c, tab),
         enabled: true,
-        tokens,
         look: PillLook {
             side: SMALL_BUTTON,
             glyph: SMALL_GLYPH,
-            icon: tokens.label,
+            icon: c.p.text,
             rest_alpha: 0.6,
             surface: c.p.toolbar_hover,
             pressed: c.p.toolbar_pressed,
@@ -629,7 +617,6 @@ pub fn mini_player(
         prune_pills(&key, |_| false);
         return None;
     };
-    let tokens = media_tokens(c);
     let playing = session.now.is_playing();
     let text_width = WIDTH - TEXT_X - CONTROLS_WIDTH - 8.0 - INSET;
     let controls_x = WIDTH - INSET - CONTROLS_WIDTH;
@@ -694,7 +681,7 @@ pub fn mini_player(
             .when_some(tick_ms, |this, every| {
                 this.child(ticker(key.clone(), every))
             })
-            .child(album_art(c, tab, &session, tokens, on_back))
+            .child(album_art(c, tab, &session, on_back))
             .child(
                 div()
                     .absolute()
@@ -706,7 +693,7 @@ pub fn mini_player(
                         marquee(&key, &reset, -1, "title", title)
                             .size(13.0, 18.0)
                             .weight(FontWeight::SEMIBOLD)
-                            .color(tokens.label),
+                            .color(c.p.text),
                     ),
             )
             .child(
@@ -719,7 +706,7 @@ pub fn mini_player(
                     .child(
                         marquee(&key, &reset, -1, "artist", artist)
                             .size(11.0, 14.0)
-                            .color(tokens.secondary),
+                            .color(c.p.text_secondary),
                     ),
             )
             .map(|this| {
@@ -802,7 +789,7 @@ pub fn mini_player(
                                 format!("{key}:seek"),
                                 &tab.id,
                                 &session,
-                                tokens,
+                                c.p,
                                 false,
                             )),
                     )
@@ -832,7 +819,7 @@ pub fn hover_player(c: &Chrome, tab: &Tab) -> Option<AnyElement> {
         emit.send(crate::msg::Msg::SwitchToTab(id.clone()), window, cx);
     })?;
     Some(
-        hover_glass_panel("mini-player-panel", c.p.glass, radius::card(), c.p)
+        c.p.hover_panel("mini-player-panel", radius::card())
             .w(px(WIDTH))
             .h(px(HEIGHT))
             .child(body)
@@ -844,7 +831,6 @@ fn album_art(
     c: &Chrome,
     tab: &Tab,
     session: &Session,
-    tokens: MediaTokens,
     on_back: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let art = artwork(c, tab, session);
@@ -854,81 +840,53 @@ fn album_art(
         .as_deref()
         .filter(|_| art.is_some())
         .map(art_fade);
-    let group = gpui::SharedString::from(format!("mini-art:{}", tab.id));
     let is_muted = muted(c, tab);
     let unmute_host = Arc::clone(c.host);
     let unmute_tab = tab.clone();
-    let artwork_button = crate::primitives::controls::PushButton::surface(
-        gpui::SharedString::from(format!("mini-art-button:{}", tab.id)),
-        "Back to Tab",
-        move |_, window, cx| {
-            on_back(window, cx);
-        },
+    let face = ArtworkTile::new(
+        gpui::SharedString::from(format!("mini-art-face:{}", tab.id)),
+        ART,
+        radius::control(),
+        c.p,
     );
+    let face = match art {
+        Some(image) => face
+            .image(image)
+            .image_opacity(fade.unwrap_or(1.0))
+            .overlay(animating(fade.is_some_and(|f| f < 1.0))),
+        None => face
+            .fallback(render_favicon(&c.favicon(tab), 24.0, c.p))
+            .dim_fallback(),
+    };
     div()
         .absolute()
         .left(px(INSET))
         .top(px(INSET))
         .size(px(ART))
         .child(
-            artwork_button
-                .debug_selector(|| "mini-player-art".into())
-                .group(group.clone())
-                .size(px(ART))
-                .rounded(px(radius::control()))
-                .overflow_hidden()
-                .bg(tokens.art_placeholder)
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .active(|s| pressed_scale(s, press_scale::CONTROL))
-                .tooltip(tooltip("Back to Tab".into(), c.p))
-                .map(|this| match art {
-                    Some(image) => this.child(animating(fade.is_some_and(|f| f < 1.0))).child(
-                        img(image)
-                            .absolute()
-                            .left_0()
-                            .top_0()
-                            .size(px(ART))
-                            .rounded(px(radius::control()))
-                            .object_fit(ObjectFit::Cover)
-                            .opacity(fade.unwrap_or(1.0)),
-                    ),
-                    None => this.child(div().opacity(0.5).child(render_favicon(
-                        &c.favicon(tab),
-                        24.0,
-                        c.p,
-                    ))),
-                })
-                .child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .top_0()
-                        .size(px(ART))
-                        .rounded(px(radius::control()))
-                        .bg(rgba(ART_HOVER_SCRIM))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .opacity(0.0)
-                        .group_hover(group, |s| s.opacity(1.0))
-                        .child(symbol(
-                            c.host.as_ref(),
-                            "arrow.up.left",
-                            16.0,
-                            22.0,
-                            SymbolWeight::Semibold,
-                            crate::primitives::theme_bridge::hsla(
-                                ardia_theme::tokens::media::FOREGROUND,
-                            ),
-                        )),
-                ),
+            ArtworkButton::tile(
+                gpui::SharedString::from(format!("mini-art-button:{}", tab.id)),
+                "Back to Tab",
+                ART,
+                radius::control(),
+                c.p,
+            )
+            .selector("mini-player-art")
+            .tooltip("Back to Tab")
+            .child(face)
+            .reveal(symbol(
+                c.host.as_ref(),
+                "arrow.up.left",
+                16.0,
+                22.0,
+                SymbolWeight::Semibold,
+                crate::primitives::theme_bridge::hsla(ardia_theme::tokens::media::FOREGROUND),
+            ))
+            .on_click(move |_, window, cx| on_back(window, cx)),
         )
         .when(is_muted, |this| {
             this.child(
-                crate::primitives::shapes::dot(SMALL_BUTTON, tokens.background)
+                crate::primitives::shapes::dot(SMALL_BUTTON, c.p.panel)
                     .absolute()
                     .right(px(-5.0))
                     .bottom(px(-5.0))
@@ -942,7 +900,7 @@ fn album_art(
                         .size(icon_button::XS)
                         .glyph(icon_button::S.glyph)
                         .capsule()
-                        .color(tokens.label)
+                        .color(c.p.text)
                         .tooltip("Unmute Site", c.p)
                         .on_click(move |_, _, _| toggle_mute(&unmute_host, &unmute_tab)),
                     ),

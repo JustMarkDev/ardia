@@ -41,6 +41,6 @@ The browser layers each plugin’s matching declarations in order, then its matc
 | `icons` | Map SF Symbol names to replacement names using lowercase letters, digits and dots. |
 | `motion.durationScale` | 0–3 times the duration of newly targeted shared tweens. Zero makes those transitions immediate. |
 | `motion.responseScale` | 0.5–2 times the response time of shared springs, Peek and the tab switcher. Lower values respond faster. |
-| `motion.dampingScale` | 0.75–1.5 times the damping ratio of shared springs and the tab switcher. Higher values reduce oscillation. Tab-switcher focus stops at the target even if damping is low or the selection changes mid-flight. |
+| `motion.dampingScale` | Accepts 0.75–1.5 for shared springs and the tab switcher. A theme can raise damping, but the minimum is the spring’s own damping ratio capped at 1.0. Tab-switcher focus stops at the target even if damping is low or the selection changes mid-flight. |
 
 Selection thumbs, button presses and swipe overlays retain the response and damping from the start of each transition. Each multiplier defaults to 1. The motion controls leave input timeouts and existing reduced-motion decisions alone. Invalid values reject the rule before it changes the running theme.

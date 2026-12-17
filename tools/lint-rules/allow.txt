@@ -38,7 +38,6 @@ no-raw-radius-const crates/ardia-ui/src/sidebar/group_list/folder_art.rs::REAR_C
 no-raw-radius-const crates/ardia-ui/src/sidebar/group_list/folder_art.rs::FRONT_CORNER_RADIUS the folder illustration's front sheet
 no-raw-spacing-const crates/ardia-ui/src/onboarding/parts.rs::SECTION_GAP an onboarding page distance, beyond the spacing scale
 no-raw-spacing-const crates/ardia-ui/src/onboarding/parts.rs::PANE_PAD an onboarding page distance, beyond the spacing scale
-no-raw-spacing-const crates/ardia-ui/src/omnibox/view.rs::PANEL_GAP the command panel's Dia-measured geometry (spec/dia-spec.md)
 no-raw-spacing-const crates/ardia-ui/src/omnibox/view.rs::DROPDOWN_GAP the command panel's Dia-measured geometry (spec/dia-spec.md)
 no-raw-spacing-const crates/ardia-ui/src/omnibox/view.rs::COMPACT_PAD the command panel's Dia-measured geometry (spec/dia-spec.md)
 no-raw-spacing-const crates/ardia-ui/src/omnibox/view.rs::ROW_GAP the command panel's Dia-measured geometry (spec/dia-spec.md)
@@ -75,3 +74,28 @@ no-raw-spacing-const crates/ardia-ui/src/sidebar/strip_layout.rs::GROUP_TITLE_GA
 no-raw-spacing-const crates/ardia-ui/src/sidebar/strip_layout.rs::MEMBERS_INSET the sidebar strip's Dia-measured geometry
 no-raw-spacing-const crates/ardia-ui/src/sidebar/drag.rs::SPLIT_GAP the split drop target's distance, not a spacing step
 no-raw-spacing-const crates/ardia-ui/src/onboarding/tour.rs::GAP the coach card's gap from its target, kept where the old tour put it
+no-instant-now-in-ui crates/ardia-ui/src/launch_frames.rs::watch_first_window launch frame timings measure real time for telemetry, not motion
+no-instant-now-in-ui crates/ardia-ui/src/press_telemetry.rs::note_press_started press telemetry measures real time, not motion
+no-instant-now-in-ui crates/ardia-ui/src/press_telemetry.rs::note_press_released press telemetry measures real time, not motion
+no-instant-now-in-ui crates/ardia-ui/src/press_telemetry.rs::note_drag_ended press telemetry measures real time, not motion
+no-instant-now-in-ui crates/ardia-ui/src/press_telemetry.rs::note_page_press press telemetry measures real time, not motion
+no-instant-now-in-ui crates/ardia-ui/src/press_telemetry.rs::note_switch_intent press telemetry measures real time, not motion
+no-instant-now-in-ui crates/ardia-ui/src/press_telemetry.rs::profile_switched press telemetry measures real time, not motion
+no-instant-now-in-ui crates/ardia-ui/src/content/stop_breathing.rs::began the stop-breathing telemetry clock measures real time, not motion
+no-instant-now-in-ui crates/ardia-ui/src/content/stop_breathing.rs::drop the stop-breathing telemetry clock measures real time, not motion
+no-instant-now-in-ui crates/ardia-ui/src/content/stop_breathing.rs::take_stop_breathing_s the stop-breathing telemetry clock measures real time, not motion
+no-instant-now-in-ui crates/ardia-ui/src/content/stop_breathing.rs::drop_stop_breathing the stop-breathing telemetry clock measures real time, not motion
+no-instant-now-in-ui crates/ardia-ui/src/settings/section_telemetry.rs::note_open_asked settings section telemetry measures real time, not motion
+no-instant-now-in-ui crates/ardia-ui/src/settings/updates.rs::follow polls update progress for a wall-clock span, not motion
+no-raw-duration crates/ardia-ui/src/launch_frames.rs::USABLE_GAP a launch telemetry threshold, not motion
+no-raw-duration crates/ardia-ui/src/press_telemetry.rs::SWITCH_MATCH a press telemetry matching span, not motion
+no-raw-duration crates/ardia-ui/src/settings/section_telemetry.rs::OPEN_CLAIM a settings telemetry matching span, not motion
+no-raw-duration crates/ardia-ui/src/settings/section_telemetry.rs::MAX_OPEN a settings telemetry cap, not motion
+no-raw-duration crates/ardia-ui/src/settings/updates.rs::FOLLOW_FOR how long update progress is polled, not motion
+no-raw-duration crates/ardia-ui/src/sidebar/strip_counts.rs::NEW_SCROLL_GAP a scroll telemetry threshold, not motion
+no-raw-duration crates/ardia-ui/src/sidebar/strip_counts.rs::PICK_AFTER_SCROLL a scroll telemetry matching span, not motion
+no-raw-duration crates/ardia-ui/src/sidebar/group_list/motion.rs::FOLD_STUTTER_GAP a fold telemetry stutter threshold, not motion
+no-raw-duration crates/ardia-ui/src/sidebar/group_list/motion.rs::FOLD_TIMED_FOR a fold telemetry timing cap, not motion
+no-raw-duration crates/ardia-ui/src/sidebar/mod.rs::STALL_GAP_MS a scroll telemetry stall threshold, not motion
+no-raw-duration crates/ardia-ui/src/window/page_full_screen.rs::SLOW_PAGE_FULL_SCREEN_START a full-screen telemetry slow-start threshold, not motion
+no-raw-alpha-const crates/ardia-ui/src/content/peek_overlay.rs::LEAST_SHOWN_OPACITY the alpha below which the peek counts as hidden, a threshold rather than a wash

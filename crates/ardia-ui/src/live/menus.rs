@@ -49,7 +49,7 @@ fn color_items(folder: &str, current: Option<GroupColor>, dark: bool) -> Vec<Men
     let neutral: Hsla = hsla(
         ardia_theme::tokens::roles(dark)
             .text_primary
-            .with_alpha(0.3),
+            .with_alpha(ardia_theme::tokens::opacity::TINT_HOVER),
     );
     let mut out = vec![
         MenuItem::new("live-color:none", "None")

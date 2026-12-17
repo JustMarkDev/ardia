@@ -22,22 +22,23 @@ Use `space::*` for all padding, margins, and flex gaps:
 | `space::XXXL` | `24` | Page section breaks |
 | `space::HUGE` | `32` | Large layout gutters |
 
-### Radii (`radius::*()` — Role-Named, Never Raw `px(>=4)`)
-Always call the function forms (`radius::panel()`, etc.) so custom theme looks apply automatically.
+### Radii (`radius::*` — Role-Named, Never Raw `px(>=4)`)
+Values live in `crates/ardia-theme/src/tokens/radius.rs`. Call the function forms where one exists so a custom theme look (`metrics.radius` in a theme file) applies automatically; the constants are the unthemed bases, for `const` contexts only.
 
-| Token | Base pt | Role |
-| --- | --- | --- |
-| `radius::HAIR` | `2` | Hairline accents, micro-bars |
-| `radius::control()` | `4` | Small buttons, tooltips, checkboxes, badges |
-| `radius::toolbar()` | `7` | Toolbar icon buttons (`icon_button::TOOLBAR`) |
-| `radius::tile()` | `8` | Tiles, fields, small cards |
-| `radius::chrome()` | `10` | Sidebar tab rows, chrome cards |
-| `radius::pinned()` | `10` | Pinned favorite tiles |
-| `radius::panel()` | `12` | Popovers, floating menus, hover cards (`panel::RADIUS`) |
-| `radius::sheet()` | `16` | Dialogs, modal sheets |
-| `radius::HERO` | `20` | Hero / onboarding / large floating cards |
-| `capsule(h)` | `h / 2` | Pills, toasts, circular icon buttons |
-| `concentric(outer, inset)` | `max(0, outer - inset)` | **Mandatory** for any nested card, row, or button inside a rounded container |
+| Token | Base pt | Theme key | Role |
+| --- | --- | --- | --- |
+| `radius::badge()` / `BADGE` | `4` | `control` | Marks, chips, keycaps, preview panes, tooltips |
+| `radius::control()` / `CONTROL` | `8` | `tile` | Buttons, list and menu rows, fields (`field()` returns `control()`) |
+| `radius::toolbar()` / `TOOLBAR` | `8` | `toolbar` | Toolbar button plates (`icon_button::TOOLBAR`) |
+| `radius::chrome()` | `10` | `row` | Sidebar tab rows, the sidebar address field, top-strip tabs (`layout::sidebar::ROW_RADIUS`) |
+| `radius::pinned()` | `10` | `pinned` | Pinned favorite tiles (`layout::sidebar::PINNED_TILE_RADIUS`) |
+| `radius::card()` / `CARD` | `12` | `panel` | Cards, tiles, popovers, menus |
+| `radius::PANEL` | `16` | none | Large floating panels: tab search, tab switcher, Little Search, alerts |
+| `radius::sheet()` / `SHEET` | `16` | `sheet` | Dialogs, modal sheets |
+| `capsule(h)` | `h / 2` | none | Pills, toasts, circular icon buttons |
+| `concentric(outer, inset)` | `max(0, outer - inset)` | none | **Mandatory** for any nested card, row, or button inside a rounded container |
+
+`TOOLBAR` and `SHEET` equal `CONTROL` and `PANEL` today but stay separate tokens because themes override them through their own keys. The theme key defaults in `theme_look.rs` read these constants, so a change here reaches theme files too.
 
 ### Typography (`type_size::*()` + `line_height::*()`)
 System font via `crate::look::ui_font()` (`.SystemUIFont` / SF Pro on macOS) and `mono_font()` for URLs/codes/shortcuts only.
@@ -52,7 +53,7 @@ System font via `crate::look::ui_font()` (`.SystemUIFont` / SF Pro on macOS) and
 | `type_size::title()` | `15` | `20` | Panel titles, section headings |
 | `type_size::large()` | `17` | `22` | Page headers, dialog titles |
 
-Weights (`ardia_theme::tokens::FontWeight`): `Regular` (400), `Medium` (500), `Semibold` (600), `Bold` (700). Never bold secondary/muted text; selection should not shift font weight (causes horizontal jitter).
+Prefer `TextRole` (`primitives/tokens/typography.rs`), which pairs each size with its weight. Raw weights use `gpui::FontWeight` (`NORMAL` 400, `MEDIUM` 500, `SEMIBOLD` 600, `BOLD` 700); theme files name them `regular`, `medium`, `semibold` and `bold`. Never bold secondary/muted text; selection should not shift font weight (causes horizontal jitter).
 
 ### Icon Button Sizes (`icon_button::*`)
 | Token | Box pt | Glyph pt | Role |
@@ -64,11 +65,14 @@ Weights (`ardia_theme::tokens::FontWeight`): `Regular` (400), `Medium` (500), `S
 | `icon_button::TOOLBAR` | `30` | `15` | Main browser toolbar buttons (`radius::toolbar()`) |
 
 ### Containers & Elevation (`shadow::*`, `sheet_width::*`, `popover_width::*`)
-- **Popovers**: `popover_width::S` (`300`), `M` (`340`), `L` (`360`) + `shadow::POPOVER` (`y=8, blur=18`).
-- **Dialogs / Sheets**: `SheetSize::Xs` (`320`), `S` (`420`), `M` (`440`), `L` (`480`) + `shadow::DIALOG` (`y=10, blur=24`) or `shadow::SHEET` (`y=8, blur=20`).
-- **Cards / Peek**: `shadow::CARD` (`y=6, blur=16`), `shadow::PEEK` (`y=6, blur=20`).
-- **Tooltips**: `shadow::TOOLTIP` (`y=1, blur=4`).
-- **Hairlines**: `hairline::PANEL` (`0.5`), `hairline::RING` (`0.5`), `THICK_HAIRLINE` (`1.0`).
+- **Popovers, menus, hover cards, toasts**: `popover_width::S` (`300`), `M` (`340`), `L` (`360`) + `shadow::POPOVER` (`y=8, blur=18`, opacity `0.45` dark / `0.16` light).
+- **Dialogs / Sheets**: `SheetSize::Xs` (`320`), `S` (`420`), `M` (`440`), `L` (`480`), `Xl` (`560`, long forms such as Report a Problem) + `shadow::DIALOG` (`y=10, blur=24`, the theme's `panel_shadow_opacity`). `shadow::SHEET` is the same level today, kept as the sheet role.
+- **Floating sidebar**: `shadow::FLOATING_SIDEBAR` (`y=6, blur=20`, the theme's `panel_shadow_opacity` via `p.panel_shadow`).
+- **HUDs** (status bubble, capture HUD, split drop preview): `shadow::HUD` (`y=2, blur=12`, `0.3` dark / `0.1` light) through `page_overlays::hud_shadows`.
+- **Contact lift** (tooltips, small round buttons on a page): `shadow::CONTACT` (`y=1, blur=4`, `0.15` / `0.08`) through `contact_shadows(p)`.
+- **Resting lift** (the New Tab hero bar): `shadow::RESTING_LIFT`, two layers, through `layered_shadows`.
+- **Cards**: `card_shadows(p)` (`shadow::POPOVER` geometry at `p.card_shadow`).
+- **Hairlines**: `HAIRLINE` (`0.5`, from `ardia_theme::tokens::hairline::PANEL`) and `THICK_HAIRLINE` (`1.0`). Border roles build on them: `border::DIVIDER` (`HAIRLINE`), `border::FIELD` (`THICK_HAIRLINE`), `border::FOCUS` (`3`).
 - **Disabled opacity**: `DISABLED_OPACITY` (`0.45`).
 
 ---
@@ -101,9 +105,9 @@ Weights (`ardia_theme::tokens::FontWeight`): `Regular` (400), `Medium` (500), `S
 2. **`ListRow`** (`primitives/list.rs`): selectable rows in Settings, History, Bookmarks, Downloads, and side panels. **Adopt `ListRow` instead of writing bespoke `.on_click()` row `div()`s.**
 3. **`virtual_list`** (`primitives/virtual_list.rs`): any list that can exceed ~50 items (tabs, history, bookmarks, downloads, search results).
 
-### Forms & Indicators (`primitives/controls/forms.rs` & `buttons.rs`)
-- **`Toggle`**, **`Checkbox`**, **`radio()`**, **`Slider`**, **`Segmented`**, **`PopUp`**, **`Swatch`**
-- **`field_box(p)`**, **`text_field_box(&input, p, invalid)`**, **`multiline_text_field(&input, p, invalid)`**, **`search_field_box(&input, p)`**, **`bare_search_field(&input, p)`**
+### Forms & Indicators (`primitives/controls/forms.rs`, `forms/` & `buttons.rs`)
+- **`Toggle`**, **`Checkbox`**, **`radio()`**, **`Slider`**, **`Segmented`**, **`Select`**, **`PopUp`**. Color swatches have no shared primitive yet; size them with `swatch::SIZE`, `INSET`, `RING` and `GAP`.
+- **`field_box(p)`**, **`text_field_box(&input, p, invalid)`**, **`text_field(...)`**, **`multiline_field_box(&input, p, invalid)`**, **`multiline_text_field(...)`**, **`search_field_box(&input, p)`** (`primitives/controls/forms/fields.rs`, `primitives/text_input.rs`)
 - **`Badge` / `badge(text, p)`**, **`KeyCap` / `keycap(text, p)`**, **`spinner`**, **`progress_ring`**, **`progress_bar`**
 
 ---

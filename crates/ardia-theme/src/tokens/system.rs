@@ -9,6 +9,9 @@ pub const WINDOW_GROUND_LIGHT: RgbaColor = RgbaColor::hex(0xF4F4F4);
 pub const CAUTION_AMBER: RgbaColor = RgbaColor::hex(0xF2B33D);
 pub const MASTERCARD_RED: RgbaColor = RgbaColor::hex(0xEB001B);
 pub const MASTERCARD_ORANGE: RgbaColor = RgbaColor::hex(0xF79E1B);
+pub const WINDOWS_CLOSE_HOVER: RgbaColor = RgbaColor::hex(0xC42B1C);
+pub const WINDOWS_CLOSE_PRESSED: RgbaColor = RgbaColor::hex(0xA8251A);
+pub const EXTENSION_BADGE_FALLBACK: RgbaColor = RgbaColor::hex(0x5F6368);
 
 pub const KNOB_OUTLINE: RgbaColor = RgbaColor::hexa(0x0000_0040);
 pub const THUMB_BORDER: RgbaColor = RgbaColor::hexa(0x0000_0033);

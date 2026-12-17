@@ -153,6 +153,11 @@ pub struct HeldSplit {
 }
 
 pub fn held_split_geometry(s: &Split, pg: Rect, h: Option<Rect>, g: f32, r: Raster) -> HeldSplit {
+    let rest = held_split_at(s, pg, h, g, r);
+    crate::content::split_view::settle(s, pg, h.map_or(pg.x, |n| n.x), rest)
+}
+
+pub(crate) fn held_split_at(s: &Split, pg: Rect, h: Option<Rect>, g: f32, r: Raster) -> HeldSplit {
     let ((panes, dividers), viewports) = match h {
         None => (split_geometry(s, pg.w, pg.h, g), Vec::new()),
         Some(nat) => (
@@ -214,14 +219,19 @@ pub fn wrap_clipped_slot(el: El, x: f32, r: Rect, hx: f32, v: Rect, window: &Win
         };
         let left = screen.device_dots(area.left().into());
         let right = screen.device_dots(area.right().into());
-        let width = ((p.vp_left + p.vp_width).min(right) - p.vp_left.max(left)).max(0.0);
+        let width = p.vp_width.min((right - left).max(0.0));
         (p.placed_left.clamp(left, (right - width).max(left)), width)
     } else {
         (p.placed_left, p.vp_width)
     };
     let dx = gpui::px((placed - p.vis_left) / sc);
     let w = gpui::px(width / sc);
-    let inner = div().absolute().top_0().h_full().left(dx).w(w).child(el);
+    let inner = div().absolute().top_0().left(dx).w(w).child(el);
+    let inner = if v.h > r.h + 0.5 {
+        inner.h(gpui::px(v.h))
+    } else {
+        inner.h_full()
+    };
     let outer = div().relative().size_full().overflow_hidden();
     outer.child(inner).into_any_element()
 }
@@ -318,6 +328,9 @@ impl BrowserWindowView {
     ) -> Option<Rect> {
         let nat = layout.native_page(dock, panel);
         let held = (nat.w > layout.page().w).then_some(nat);
+        if let Some(tab) = active.filter(|t| self.state.split_of(t.as_str()).is_none()) {
+            crate::content::split_view::note_whole(&self.window_id, tab);
+        }
         let sc = window.scale_factor();
         (self.ui.scale_bits, self.ui.native_page) = (sc.to_bits(), held);
         if let Some(h) = held {

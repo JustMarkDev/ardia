@@ -1,0 +1,8 @@
+id: no-instant-now-in-ui
+valid:
+  - "fn tick() -> Instant { crate::sidebar::motion_clock::now() }"
+  - "#[cfg(test)] mod tests { fn t() { let at = Instant::now(); } }"
+  - "#[test] fn glides() { let at = std::time::Instant::now(); }"
+invalid:
+  - "fn start(&mut self) { self.start = Some(Instant::now()); }"
+  - "fn step(&mut self) { let now = std::time::Instant::now(); }"

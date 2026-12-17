@@ -171,7 +171,7 @@ fn process_row(
     let process = row.id;
     let tail = row.tail.iter().rev().take(TAIL_SHOWN).rev().map(|tail| {
         let color = if tail.stream == super::model::Stream::Stderr {
-            p.warning
+            p.panel_text.warning
         } else {
             p.text_secondary
         };
@@ -210,12 +210,7 @@ fn process_row(
         .into_any_element()
 }
 
-fn slot_row(
-    row: &SlotRow,
-    hovered: bool,
-    p: &Palette,
-    cx: &mut Context<PluginInspectorView>,
-) -> AnyElement {
+fn slot_row(row: &SlotRow, p: &Palette, cx: &mut Context<PluginInspectorView>) -> AnyElement {
     let contribution = row.contribution;
     let state = if row.muted {
         "muted"
@@ -226,20 +221,14 @@ fn slot_row(
     };
     let label = format!("{}  {}  {}  {state}", row.place, row.mode, row.priority);
     let hover_id = SharedString::from(format!("inspector-slot:{contribution}"));
-    div()
-        .id(hover_id.clone())
+    let on_hover = cx.listener(move |view, entered: &bool, _, cx| {
+        view.hover(entered.then_some(contribution), cx)
+    });
+    crate::primitives::list::ListRow::new(hover_id.clone(), p)
         .debug_selector(move || hover_id.to_string())
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(space::M))
-        .mx(px(-4.0))
-        .px(px(space::XS))
-        .rounded(px(ardia_theme::tokens::radius::badge()))
-        .when_hovered(hovered, p.divider)
-        .on_hover(cx.listener(move |view, entered: &bool, _, cx| {
-            view.hover(entered.then_some(contribution), cx)
-        }))
+        .padding(space::XS, 0.)
+        .mx(px(-space::XS))
+        .on_hover(move |entered, window, cx| on_hover(&entered, window, cx))
         .child(div().flex_1().min_w_0().child(line(
             label,
             if row.muted { p.text_secondary } else { p.text },
@@ -255,19 +244,8 @@ fn slot_row(
         .into_any_element()
 }
 
-trait HoverFill {
-    fn when_hovered(self, hovered: bool, fill: Hsla) -> Self;
-}
-
-impl HoverFill for gpui::Stateful<gpui::Div> {
-    fn when_hovered(self, hovered: bool, fill: Hsla) -> Self {
-        if hovered { self.bg(fill) } else { self }
-    }
-}
-
 fn plugin_card(
     section: &PluginSection,
-    hovered: Option<u64>,
     p: &Palette,
     cx: &mut Context<PluginInspectorView>,
 ) -> AnyElement {
@@ -334,7 +312,7 @@ fn plugin_card(
         p,
     ));
     for row in &section.slots {
-        body.push(slot_row(row, hovered == Some(row.contribution), p, cx));
+        body.push(slot_row(row, p, cx));
     }
     body.push(heading(
         format!(
@@ -397,7 +375,7 @@ fn plugin_card(
     for row in report.console.iter().rev().take(CONSOLE_SHOWN).rev() {
         let color = match row.level {
             ConsoleLevel::Error => p.destructive,
-            ConsoleLevel::Warn => p.warning,
+            ConsoleLevel::Warn => p.panel_text.warning,
             ConsoleLevel::Debug => p.text_secondary,
             ConsoleLevel::Log => p.text,
         };
@@ -479,13 +457,12 @@ impl Render for PluginInspectorView {
                     |view, cx| view.act(InspectorAction::EnterSafeMode, cx),
                 )
             });
-        let hovered = self.hovered;
         let cards: Vec<AnyElement> = self
             .snapshot
             .plugins
             .clone()
             .iter()
-            .map(|section| plugin_card(section, hovered, p, cx))
+            .map(|section| plugin_card(section, p, cx))
             .collect();
         let empty = cards.is_empty();
         div()
@@ -565,15 +542,12 @@ impl Render for PluginInspectorView {
                     ))
             }))
             .children(banner.map(|banner| {
-                div()
-                    .id("inspector-safe-mode-banner")
-                    .debug_selector(|| "inspector-safe-mode-banner".into())
-                    .p(px(space::ML))
-                    .rounded(px(ardia_theme::tokens::radius::control()))
-                    .bg(p.warning.opacity(0.15))
-                    .text_color(p.text)
-                    .text_size(px(crate::primitives::tokens::type_size::small()))
-                    .child(banner)
+                crate::primitives::controls::Notice::new(
+                    "inspector-safe-mode-banner",
+                    crate::primitives::controls::NoticeTone::Warning,
+                    banner,
+                    p,
+                )
             }))
             .children(empty.then(|| line("No Plugins v3 plugins are installed.", p.text_secondary)))
             .children(cards)

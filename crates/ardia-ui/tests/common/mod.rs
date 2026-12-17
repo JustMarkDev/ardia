@@ -5,6 +5,7 @@ use std::sync::Arc;
 use ardia_engine::NativeViewHandle;
 use ardia_state::windows::WindowKind;
 use ardia_state::{Action, BrowserState, NewTab, TabId, WindowId};
+use ardia_ui::sidebar::motion_clock;
 use ardia_ui::window::native_views::NativeViews;
 use ardia_ui::window::viewports::ViewportReport;
 use ardia_ui::{
@@ -12,6 +13,21 @@ use ardia_ui::{
     open_browser_window,
 };
 use gpui::{Bounds, Pixels, TestAppContext, VisualTestContext, WindowHandle};
+
+pub struct SteppedClock;
+
+impl SteppedClock {
+    pub fn start() -> Self {
+        motion_clock::step_by_hand();
+        Self
+    }
+}
+
+impl Drop for SteppedClock {
+    fn drop(&mut self) {
+        motion_clock::run_freely();
+    }
+}
 
 pub struct Opened {
     pub host: Arc<MockUiHost>,
@@ -104,6 +120,7 @@ impl Opened {
 
     pub fn settle(&self, cx: &mut TestAppContext) {
         for _ in 0..3 {
+            motion_clock::advance(ardia_theme::motion::duration::LONG);
             self.redraw(cx);
         }
     }

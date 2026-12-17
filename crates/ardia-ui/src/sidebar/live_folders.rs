@@ -10,9 +10,8 @@ use std::time::{Duration, Instant};
 use ardia_state::settings::LiveFolderIcon;
 use ardia_state::tabs::Tab;
 use ardia_state::{Action, GroupId, TabId};
-use ardia_theme::RgbaColor;
 use ardia_theme::layout::sidebar;
-use ardia_theme::motion::{CubicBezier, ease_out_cubic};
+use ardia_theme::motion::{CubicBezier, duration, ease_out_cubic};
 use gpui::{
     AnyElement, App, FontWeight, Global, Hsla, IntoElement, MouseButton, ParentElement, Pixels,
     Point, RenderOnce, SharedString, Styled, Window, div, prelude::*,
@@ -25,7 +24,6 @@ use crate::primitives::controls::{IconButton, badge};
 use crate::primitives::fade_label::fade_label;
 use crate::primitives::favicon::{favicon_of, render_favicon};
 use crate::primitives::icons::Icon;
-use crate::primitives::theme_bridge::hsla;
 use crate::primitives::tokens::{line_height, space, type_size};
 use crate::scale::px;
 use crate::sidebar::group_list::motion::group_ui;
@@ -61,8 +59,9 @@ pub const STACK_INDENT: f32 = space::ML;
 pub const UNREAD_DOT_LEFT: f32 = 2.0;
 pub const SLOT: f32 = icon_button::S.box_size;
 pub const SPINNER_PERIOD_MS: u64 = 900;
-pub const LIVE_FOLD_MS: u64 = 400;
-pub const ICON_POP_MS: u64 = 250;
+pub const LIVE_FOLD: Duration = duration::LONG;
+pub const ICON_POP: Duration = duration::SLOW;
+const LIVE_FOLD_FINISH_GUARD: Duration = Duration::from_millis(20);
 pub const CAPTION_LINE: f32 = ardia_theme::tokens::TypeSize::Caption.base_line_height();
 
 #[derive(Clone, Debug, PartialEq)]
@@ -113,29 +112,10 @@ pub type LiveSink = Rc<dyn Fn(LiveCommand, &mut Window, &mut App)>;
 
 type ClickFn = Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut App)>;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct LiveColors {
-    pub pending: Hsla,
-    pub merged: Hsla,
-    pub draft: Hsla,
-    pub conflict: Hsla,
-    pub badge_ring: Hsla,
-    pub success: Hsla,
-    pub failure: Hsla,
-}
+pub use crate::live::card::LiveColors;
 
 pub fn live_colors(c: &Chrome) -> LiveColors {
-    let dark = c.look.dark;
-    let pick = |d: u32, l: u32| hsla(RgbaColor::hexa(if dark { d } else { l }));
-    LiveColors {
-        pending: pick(0xD29922FF, 0x9A6700FF),
-        merged: pick(0xA371F7FF, 0x8250DFFF),
-        draft: pick(0x8B949EFF, 0x6E7781FF),
-        conflict: pick(0xDB6D28FF, 0xBC4C00FF),
-        badge_ring: pick(0x00000059, 0xFFFFFFCC),
-        success: c.p.success,
-        failure: c.p.destructive,
-    }
+    crate::live::card::live_colors(c.p)
 }
 
 fn dot(size: f32, color: Hsla) -> AnyElement {
@@ -225,12 +205,12 @@ impl RenderOnce for CompletingRow {
             .first_seen
             .entry(self.key)
             .or_insert_with(motion_clock::now);
-        let delay = Duration::from_millis(rows::COMPLETION_MS - 420);
+        let delay = rows::COMPLETION_WINDOW.saturating_sub(LIVE_FOLD + LIVE_FOLD_FINISH_GUARD);
         let elapsed = motion_clock::since(start);
         let fold = if elapsed <= delay {
             1.0
         } else {
-            let t = (elapsed - delay).as_secs_f64() / (LIVE_FOLD_MS as f64 / 1000.0);
+            let t = (elapsed - delay).as_secs_f64() / LIVE_FOLD.as_secs_f64();
             1.0 - ease_out_cubic(t) as f32
         };
         if fold > 0.0 {
@@ -258,7 +238,7 @@ impl RenderOnce for PoppingIcon {
             .first_seen
             .entry((format!("pop:{}", self.key.0), self.key.1))
             .or_insert_with(motion_clock::now);
-        let t = motion_clock::since(start).as_secs_f64() / (ICON_POP_MS as f64 / 1000.0);
+        let t = motion_clock::since(start).as_secs_f64() / ICON_POP.as_secs_f64();
         if t < 1.0 {
             window.request_animation_frame();
         }
@@ -518,9 +498,7 @@ fn live_item_row(x: &Ctx, item: &Item, in_stack: bool) -> AnyElement {
     let slot_over = control
         .filter(|_| completion.is_none())
         .map(|(glyph_icon, tip, press)| {
-            IconButton::new(row_id("live-control", &hover_key), glyph_icon, c.p)
-                .size(icon_button::S)
-                .tooltip(tip, c.p)
+            row_look::close_button(row_id("live-control", &hover_key), glyph_icon, tip, c.p)
                 .on_click(move |e, w, cx| {
                     cx.stop_propagation();
                     press(e, w, cx);
@@ -624,7 +602,8 @@ fn live_item_row(x: &Ctx, item: &Item, in_stack: bool) -> AnyElement {
             let emit = c.emit.clone();
             let window_id = c.window.id.clone();
             crate::sidebar::hover_card::attach_card(row, c, &card_key, width, hover, move || {
-                crate::primitives::controls::hover_card(width, &p)
+                crate::primitives::controls::hover_card(&p)
+                    .w(px(width))
                     .child(div().p(px(ardia_theme::tokens::space::L)).child(
                         crate::live::card::live_item_card(
                             &crate::live::card::CardContext {
@@ -662,12 +641,25 @@ fn section_title(c: &Chrome, title: &str) -> AnyElement {
         .into_any_element()
 }
 
-fn list_row(c: &Chrome, id: String, height: f32, clickable: bool) -> gpui::Stateful<gpui::Div> {
-    let p = *c.p;
-    TabControl::frame(SharedString::from(id), height, row_look::chrome_radius())
-        .flex_none()
-        .pl(px(sidebar::ROW_CONTENT_LEFT))
-        .when(clickable, |this| this.hover(move |s| s.bg(p.row_hover)))
+fn list_row(
+    c: &Chrome,
+    id: String,
+    height: f32,
+    trailing: f32,
+    clickable: bool,
+) -> gpui::Stateful<gpui::Div> {
+    crate::sidebar::tab_row::paint_row(
+        TabControl::content_inset(
+            TabControl::frame(SharedString::from(id), height, row_look::chrome_radius()),
+            sidebar::ROW_CONTENT_LEFT,
+            trailing,
+        )
+        .flex_none(),
+        row_look::row_fill(c, false, false),
+        Vec::new(),
+        clickable,
+        None,
+    )
 }
 
 fn note_row(x: &Ctx, note: &Note) -> AnyElement {
@@ -683,9 +675,9 @@ fn note_row(x: &Ctx, note: &Note) -> AnyElement {
         c,
         format!("live-note:{}", x.folder.id),
         NOTE_HEIGHT,
+        sidebar::ROW_TRAILING,
         press.is_some(),
     )
-    .pr(px(sidebar::ROW_TRAILING))
     .gap(px(space::S))
     .when_some(press, |this, press| this.on_click(send(x.sink, press)))
     .map(|this| match note {
@@ -729,6 +721,7 @@ fn more_row(x: &Ctx, section: rows::Section, count: usize) -> AnyElement {
         c,
         format!("live-more:{}:{}", x.folder.id, section.key()),
         MORE_HEIGHT,
+        0.0,
         true,
     )
     .on_click(send(
@@ -763,31 +756,35 @@ fn stack_block(x: &Ctx, id: &str, repo: &str, items: &[Item]) -> (AnyElement, f3
     let short = repo.split('/').nth(1).unwrap_or(repo).to_owned();
     let key = GroupId::new(format!("stack:{}:{id}", x.folder.id));
     let hide = (!tab_open).then(|| {
-        IconButton::new(row_id("live-stack-hide", key.as_str()), Icon::XMark, c.p)
-            .size(icon_button::S)
-            .tooltip("Hide Stack Until Refresh", c.p)
-            .on_click({
-                let sink = Rc::clone(x.sink);
-                let folder = x.folder.id.clone();
-                let stack = id.to_owned();
-                move |_, w, cx| {
-                    cx.stop_propagation();
-                    sink(
-                        LiveCommand::HideStack {
-                            folder: folder.clone(),
-                            stack: stack.clone(),
-                        },
-                        w,
-                        cx,
-                    );
-                }
-            })
-            .into_any_element()
+        row_look::close_button(
+            row_id("live-stack-hide", key.as_str()),
+            Icon::XMark,
+            "Hide Stack Until Refresh",
+            c.p,
+        )
+        .on_click({
+            let sink = Rc::clone(x.sink);
+            let folder = x.folder.id.clone();
+            let stack = id.to_owned();
+            move |_, w, cx| {
+                cx.stop_propagation();
+                sink(
+                    LiveCommand::HideStack {
+                        folder: folder.clone(),
+                        stack: stack.clone(),
+                    },
+                    w,
+                    cx,
+                );
+            }
+        })
+        .into_any_element()
     });
     let header = list_row(
         c,
         format!("live-stack:{}", key.as_str()),
         STACK_HEIGHT,
+        space::M,
         true,
     )
     .a11y_button(if collapsed {
@@ -796,7 +793,6 @@ fn stack_block(x: &Ctx, id: &str, repo: &str, items: &[Item]) -> (AnyElement, f3
         "Collapse pull request stack"
     })
     .aria_expanded(!collapsed)
-    .pr(px(space::M))
     .on_click(send(
         x.sink,
         LiveCommand::ToggleStack {
@@ -1001,19 +997,21 @@ fn header(x: &Ctx) -> AnyElement {
             );
         }
     };
-    let header = TabControl::action(
-        row_id("live-header", &folder.id),
-        folder.name.clone(),
-        sidebar::row_height(),
-        GROUP_INNER_RADIUS,
+    let header = TabControl::content_inset(
+        TabControl::action(
+            row_id("live-header", &folder.id),
+            folder.name.clone(),
+            sidebar::row_height(),
+            GROUP_INNER_RADIUS,
+        ),
+        sidebar::ROW_CONTENT_LEFT,
+        sidebar::ROW_TRAILING,
     );
     header
         .aria_expanded(!collapsed)
         .debug_selector(|| "live-folder-header".into())
         .relative()
         .flex_none()
-        .pl(px(sidebar::ROW_CONTENT_LEFT))
-        .pr(px(sidebar::ROW_TRAILING))
         .on_hover({
             let redraw = crate::window::panes::redraw_part();
             crate::sidebar::scroll_hold::held_hover(
@@ -1363,7 +1361,9 @@ mod ui_tests {
             merged: Hsla::blue(),
             draft: Hsla::black(),
             conflict: Hsla::green(),
+            ci_track: Hsla::white(),
             badge_ring: Hsla::white(),
+            avatar_fill: Hsla::white(),
             success: Hsla::white(),
             failure: Hsla::red(),
         };

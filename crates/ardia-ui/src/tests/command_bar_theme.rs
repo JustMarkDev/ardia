@@ -107,6 +107,7 @@ fn show_results(browser: &Browser, query: &str, cx: &mut TestAppContext) {
     browser.keys(cx, "cmd-t");
     browser.typed(cx, query);
     for _ in 0..20 {
+        crate::sidebar::motion_clock::advance(FRAME);
         cx.executor().advance_clock(FRAME);
         cx.run_until_parked();
         browser.redraw(cx);
@@ -259,6 +260,7 @@ fn selection_highlight_follows_the_keyboard_without_moving_results_or_rendering_
     cx: &mut TestAppContext,
 ) {
     let _theme = base_theme_here(None);
+    let _clock = super::support::SteppedClock::start();
     let browser = Browser::open(cx);
     show_results(&browser, "example.com", cx);
     let first = browser.bounds(cx, "suggestion-0").unwrap();

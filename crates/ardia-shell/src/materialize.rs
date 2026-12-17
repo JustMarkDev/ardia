@@ -2,6 +2,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use ardia_theme::tokens::{TypeSize, radius, space};
 use gpui::{
     AnyElement, App, ClickEvent, Element, ElementId, Image, ImageFormat, InteractiveElement,
     IntoElement, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
@@ -179,7 +180,11 @@ impl Materializer<'_> {
     }
 
     fn placeholder(&self, message: String) -> AnyElement {
-        let mut element = div().px(px(6.0)).py(px(2.0)).rounded(px(4.0)).text_xs();
+        let mut element = div()
+            .px(px(space::S))
+            .py(px(space::XXS))
+            .rounded(px(radius::badge()))
+            .text_size(px(TypeSize::Small.points()));
         if let Some(color) = self.palette.get("danger") {
             element = element.text_color(color).border_1().border_color(color);
         }

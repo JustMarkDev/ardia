@@ -420,6 +420,13 @@ impl Browser {
     pub fn upsert_download(&self, cx: &mut TestAppContext, download: Download) {
         let download = Box::new(download);
         self.act(cx, Action::UpsertDownload { download });
+        self.land_downloads(cx);
+    }
+
+    pub fn land_downloads(&self, cx: &mut TestAppContext) {
+        self.redraw(cx);
+        crate::sidebar::header_room::land_downloads(&self.window);
+        self.redraw(cx);
     }
 
     pub fn profile(&self) -> ProfileId {
@@ -474,6 +481,24 @@ impl Browser {
             "cmd-h"
         };
         self.keys(cx, keys);
+    }
+
+    pub fn tab_to_app_menu(&self, cx: &mut TestAppContext, keys: &str) -> bool {
+        let button = self.drawn(cx, "app-menu");
+        (0..40).any(|_| {
+            self.keys(cx, keys);
+            self.bounds(cx, "focus-ring")
+                .is_some_and(|ring| button.contains(&ring.center()))
+        })
+    }
+
+    pub fn press_and_release(&self, cx: &mut TestAppContext, key: &'static str) {
+        self.keys(cx, key);
+        let mut visual = self.visual(cx);
+        visual.simulate_event(gpui::KeyUpEvent {
+            keystroke: gpui::Keystroke::parse(key).expect("an activation key"),
+        });
+        visual.run_until_parked();
     }
 
     pub fn keys(&self, cx: &mut TestAppContext, keys: &str) {
@@ -567,7 +592,8 @@ impl Browser {
             let now = self.bounds(cx, "new-tab-row");
             let moving = crate::sidebar::list_motion::in_motion(&window)
                 || crate::sidebar::drag_motion::busy(&window)
-                || crate::sidebar::pager::paging(&window);
+                || crate::sidebar::pager::paging(&window)
+                || crate::sidebar::pinned_grid::glide::in_motion(&window);
             still = if now == last && !moving { still + 1 } else { 0 };
             last = now;
         }
@@ -608,6 +634,44 @@ impl Browser {
             crate::sidebar::motion_clock::advance(FRAME);
             self.redraw(cx);
             frames += 1;
+        }
+    }
+
+    pub fn settle_split_motion(&self, cx: &mut TestAppContext) {
+        assert!(
+            crate::sidebar::motion_clock::stepped(),
+            "settle_split_motion steps the motion clock; hold a SteppedClock first"
+        );
+        let rest = ardia_theme::motion::split_move()
+            .max(crate::primitives::tokens::hover_fade::show())
+            .max(crate::primitives::tokens::hover_fade::hide());
+        self.redraw(cx);
+        let mut waited = Duration::ZERO;
+        while waited <= rest {
+            crate::sidebar::motion_clock::advance(FRAME);
+            self.redraw(cx);
+            waited += FRAME;
+        }
+        assert!(
+            !crate::content::split_view::split_moving(&self.window),
+            "the split never came to rest"
+        );
+    }
+
+    pub fn rest_strip(&self, cx: &mut TestAppContext) {
+        if crate::sidebar::motion_clock::stepped() {
+            self.settle_strip(cx);
+            return;
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        self.redraw(cx);
+        while self.strip_moving() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the top strip never came to rest"
+            );
+            std::thread::sleep(FRAME);
+            self.redraw(cx);
         }
     }
 
@@ -838,6 +902,14 @@ pub fn hover(visual: &mut VisualTestContext, at: Point<Pixels>) {
     }
 }
 
+pub fn settle_motion(visual: &mut VisualTestContext) {
+    crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(
+        crate::sidebar::drag_motion::SETTLE_TIMEOUT_MS,
+    ));
+    visual.update(|window, _| window.refresh());
+    visual.run_until_parked();
+}
+
 pub fn id_selector(prefix: &str, id: &str) -> &'static str {
     Box::leak(format!("{prefix}:{id}").into_boxed_str())
 }
@@ -926,7 +998,7 @@ pub fn page_full_screen(browser: &Browser, cx: &mut TestAppContext, tab: &TabId,
     for _ in 0..3 {
         browser.redraw(cx);
         cx.executor()
-            .advance_clock(crate::window::page_full_screen::DRAW_WAIT);
+            .advance_clock(crate::window::page_full_screen::DRAW_TIMEOUT);
     }
     cx.run_until_parked();
     browser.redraw(cx);

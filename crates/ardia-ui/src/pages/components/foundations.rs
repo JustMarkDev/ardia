@@ -1,10 +1,10 @@
 use super::*;
 use crate::icon_picker::symbols::SymbolWeight;
-use crate::primitives::controls::{glass_panel, hover_glass_panel};
 use crate::primitives::glass::{GlassState, control_glass_on_surface};
 use crate::primitives::glass_states::{
     GLASS_CONTROL_GROUP, GlassBacking, GlassStates, stateful_glass,
 };
+use crate::primitives::tokens::icon_size;
 
 impl Gallery {
     pub(super) fn profile_swatches(&self, cx: &Context<Self>) -> Div {
@@ -28,8 +28,13 @@ impl Gallery {
                 TextRole::Heading => "Privacy and security",
                 TextRole::Title => "Site permissions",
                 TextRole::Label => "Location",
+                TextRole::BodyEmphasis => "Open links in new tabs",
                 TextRole::Body => "Ask before sharing your location",
+                TextRole::SupportingStrong => "Recently closed",
+                TextRole::SupportingEmphasis => "Vertical tabs",
                 TextRole::Supporting => "Change this for individual sites.",
+                TextRole::CaptionStrong => "PINNED",
+                TextRole::CaptionEmphasis => "Show all downloads",
                 TextRole::Caption => "Updated 2 minutes ago",
                 TextRole::Tiny => "⌘ K",
                 TextRole::Badge => "12",
@@ -138,6 +143,19 @@ impl Gallery {
             ))
             .child(group(
                 p,
+                "Glyph sizes",
+                "icon_size tokens for glyphs inside rows, badges and quiet links",
+                row()
+                    .justify_around()
+                    .children(icon_size::ALL.map(|(name, size)| {
+                        stack()
+                            .items_center()
+                            .child(icon(Icon::Bookmark, size, p.icon))
+                            .child(metric(p, format!("{name}  {size} pt")))
+                    })),
+            ))
+            .child(group(
+                p,
                 "Icon library",
                 format!("{} built-in glyphs", Icon::ALL.len()),
                 glyphs,
@@ -182,18 +200,18 @@ impl Gallery {
                 "Panel Glass",
                 panel_fallback,
                 "panel-glass-material",
-                glass_panel("gallery-panel-glass", p.glass, radius::card(), p)
+                p.popover_panel("gallery-panel-glass", radius::card())
                     .w_full()
                     .child(card("Floating panel", "glass_panel · Regular"))
                     .into_any_element(),
             ),
             (
                 "Hover Panel",
-                "Tab group hover panels · hover_glass_panel",
+                "Tab hover cards and group panels · hover_panel",
                 "hover-glass-material",
-                hover_glass_panel("gallery-hover-glass", p.glass, radius::card(), p)
+                p.hover_panel("gallery-hover-glass", radius::card())
                     .w_full()
-                    .child(card("Hover card", "hover_glass_panel · Clear"))
+                    .child(card("Hover card", "hover_panel · Popover"))
                     .into_any_element(),
             ),
             (
@@ -242,7 +260,7 @@ impl Gallery {
                 "Theme Backdrop",
                 "Glass-off fallback · Profile sidebar gradient & vibrancy",
                 "theme-backdrop-material",
-                glass_panel("gallery-theme-backdrop", false, radius::card(), p)
+                p.solid_panel("gallery-theme-backdrop", radius::card())
                     .w_full()
                     .child(card("Profile theme", "Matches sidebar gradient"))
                     .into_any_element(),

@@ -1,0 +1,15 @@
+no-raw-alpha-const crates/ardia-ui/src/sidebar/row_look.rs 3 S3a moves these onto the opacity scale and wash roles added by S0
+no-raw-duration crates/ardia-ui/src/content/drag_card.rs 1 CARD_MORPH is the Dia-measured 60 ms pill-to-card morph (spec/dia-spec.md, pinned by the_pill_holds_thirty_ms_then_grows_into_the_card_in_sixty), off the duration scale
+no-raw-duration crates/ardia-ui/src/media/marquee.rs 1 S7 moves these onto the ardia_theme::motion::duration scale added by S0
+no-raw-duration crates/ardia-ui/src/settings/extras.rs 1 S5 moves these onto the ardia_theme::motion::duration scale added by S0
+no-raw-duration crates/ardia-ui/src/settings/mod.rs 1 S5 moves these onto the ardia_theme::motion::duration scale added by S0
+no-raw-duration crates/ardia-ui/src/sidebar/strip_counts.rs 1 S3b moves these onto the ardia_theme::motion::duration scale added by S0
+no-raw-duration crates/ardia-ui/src/sidebar/tab_switcher.rs 1 S1 moves these onto the ardia_theme::motion::duration scale added by S0
+no-raw-duration crates/ardia-ui/src/window/switch_hold.rs 2 SWITCH_HOLD_MAX and SWITCH_ACTIVATE_AFTER are tab-switch timeouts, not motion; ardia-app (webkit/page.rs, reconcile.rs) imports them, so the *_TIMEOUT rename waits for a change that may edit ardia-app
+no-raw-duration crates/ardia-ui/src/window/motion.rs 1 S6 moves these onto the ardia_theme::motion::duration scale added by S0
+no-restyle-shell crates/ardia-ui/src/sidebar/tab_switcher/deck.rs 1 the switcher deck card is a PushButton::on_press carrying its rounded plate; it waits for a switcher card component built from tokens
+no-restyle-shell crates/ardia-ui/src/sidebar/tab_switcher.rs 1 the switcher list row is a PushButton::on_press with its own corner, inset and focus fill; it moves onto ListRow
+no-restyle-shell crates/ardia-ui/src/pages/components/glass.rs 2 the glass gallery builds control-glass samples on PushButton::surface to show the merge; they move onto a glass control variant
+no-local-control crates/ardia-ui/src/onboarding/parts.rs 2 option_radio and role_tile build radio and tile choices from option_panel; they move onto ChoiceCard::ink(ChoiceInk) (file under active edit elsewhere)
+no-local-control crates/ardia-ui/src/sidebar/pinned_grid.rs 1 folder_face is a drag-surface face helper the pinned grid paints itself; the rule stays clean only with this hold (file under active edit elsewhere)
+no-local-control crates/ardia-ui/src/pages/components/sidebar.rs 1 the gallery shows pinned_grid::tile_face, a drag-surface face helper; the rule stays clean only with this hold

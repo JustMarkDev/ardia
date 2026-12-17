@@ -1,4 +1,5 @@
 use crate::primitives::a11y::Accessible;
+use crate::primitives::tokens::typography::TextRole;
 use crate::scale::px;
 use ardia_state::engines::{
     RECOMMENDED_ENGINE, default_engine, engine_mode_footer, engine_name, rule_site_from_input,
@@ -7,8 +8,7 @@ use ardia_state::engines::{
 use ardia_state::model::PageEngine;
 use ardia_state::settings::{EngineMode, Settings, SettingsPatch};
 use gpui::{
-    AnyElement, Context, FontWeight, IntoElement, ParentElement, SharedString, Styled, Window, div,
-    prelude::*,
+    AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::*,
 };
 
 use crate::msg::Msg;
@@ -245,7 +245,7 @@ fn icon_button(
         .debug_selector(move || selector.to_string())
         .child(
             IconButton::new(gpui::ElementId::Name(id), glyph, &p)
-                .size(ardia_theme::tokens::icon_button::S)
+                .size(ardia_theme::tokens::icon_button::M)
                 .tooltip(tooltip, &p)
                 .on_click(view.emit.click(on)),
         )
@@ -636,10 +636,9 @@ pub fn rule_sheet(
             div()
                 .mt(px(space::L))
                 .child(
-                    div()
+                    TextRole::Caption
+                        .apply(div())
                         .mb(px(space::XS))
-                        .text_size(px(type_size::caption()))
-                        .line_height(px(line_height::caption()))
                         .text_color(p.text_secondary)
                         .child(crate::i18n::t("Website")),
                 )
@@ -672,11 +671,10 @@ pub fn rule_sheet(
         )
         .when_some(error, |this, error| {
             this.child(
-                div()
+                TextRole::Caption
+                    .apply(div())
                     .debug_selector(|| "engine-rule-error".into())
                     .mt(px(space::ML))
-                    .text_size(px(type_size::caption()))
-                    .line_height(px(line_height::caption()))
                     .text_color(p.destructive)
                     .child(crate::i18n::t(error)),
             )

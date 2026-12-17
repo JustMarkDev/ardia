@@ -1,0 +1,14 @@
+id: no-restyle-shell
+valid:
+  - "fn example() { PushButton::surface(id, label, run).flex().items_center().size(px(20.)).cursor_pointer().tooltip(tip).child(face); }"
+  - "fn example() { PushButton::target(id, label).aria_disabled(true).w_full().child(KeyCap::new(key, p)); }"
+  - "fn example() { PushButton::surface(id, label, close).absolute().inset_0().bg(p.scrim).opacity(0.5).occlude(); }"
+  - "fn example() { Dialog::layer(id).bg(p.scrim); }"
+  - "fn example() { PushButton::new(id, title, p).kind(ButtonKind::Primary).on_click(run); }"
+invalid:
+  - "fn example() { PushButton::surface(id, label, run).rounded(px(radius::control())).bg(p.control); }"
+  - "fn example() { crate::primitives::controls::PushButton::target(id, label).flex_1().font_family(mono_font()).text_size(px(type_size::small())); }"
+  - "fn example() { PushButton::on_press(id, label, pick).h(px(ROW)).px(px(INSET)).rounded(px(RADIUS)); }"
+  - "fn example() { PushButton::choice(id, label, run).border(px(1.)).border_color(p.accent); }"
+  - "fn example() { ListRow::surface(id).hover(|s| s.bg(p.row_hover)); }"
+  - "fn example() { PushButton::surface(id, label, close).absolute().inset_0().occlude().bg(p.scrim).rounded(px(radius::card())); }"

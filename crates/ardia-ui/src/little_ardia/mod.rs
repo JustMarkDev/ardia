@@ -46,7 +46,7 @@ use small_chrome::{
 };
 
 pub(crate) const WINDOW_TITLE: &str = "Little Ardia";
-pub const COPIED_FOR: std::time::Duration = std::time::Duration::from_millis(1400);
+pub const COPIED_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(1400);
 pub const LITTLE_ARDIA_TOP_RADIUS: f32 = 6.0;
 
 pub struct LittleBarState {
@@ -1024,7 +1024,7 @@ impl LittleArdiaWindowView {
         }
         self.copy_url(cx);
         self.copied = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(COPIED_FOR).await;
+            cx.background_executor().timer(COPIED_TIMEOUT).await;
             let _ = this.update(cx, |view, cx| {
                 view.copied = None;
                 cx.notify();
@@ -1770,7 +1770,7 @@ fn nav_buttons(
             left: nav_left(c.layout.window_frame) + slot * nav_pitch(),
             top,
             button: SMALL_BAR_BUTTON,
-            radius: small_chrome::SMALL_BUTTON_RADIUS,
+            radius: ardia_theme::tokens::radius::toolbar(),
             glyph: small_chrome::SMALL_BUTTON_GLYPH,
         },
         ink,
@@ -1851,7 +1851,7 @@ fn little_bar(
         .when_some(tab, |this, tab| {
             let label = crate::content::toolbar::page_host_label(&tab.url);
             this.children(nav_buttons(c, tab, button_top)).child(
-                PushButton::target("little-ardia-address", label)
+                PushButton::field_target("little-ardia-address", label, &p)
                     .debug_selector(|| "little-ardia-address".into())
                     .group("little-ardia-address")
                     .absolute()
@@ -1859,9 +1859,7 @@ fn little_bar(
                     .right(px(field_right))
                     .top(px((height - SMALL_FIELD_HEIGHT) / 2.0))
                     .h(px(SMALL_FIELD_HEIGHT))
-                    .rounded(px(small_chrome::FIELD_RADIUS))
                     .when(bar.panel_open, |this| this.opacity(0.0))
-                    .hover(move |style| style.bg(p.toolbar_hover))
                     .map(|field| {
                         let open = c.emit.click(Msg::OPEN_COMMAND_BAR);
                         c.ui.address_press.drags_window(field, open)
@@ -1894,7 +1892,7 @@ fn little_bar(
                             "little-profile",
                             format!("Profile: {}", profile.name),
                             SMALL_BAR_BUTTON,
-                            small_chrome::SMALL_BUTTON_RADIUS,
+                            ardia_theme::tokens::radius::toolbar(),
                             false,
                             &p,
                         )

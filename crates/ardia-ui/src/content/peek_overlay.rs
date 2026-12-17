@@ -20,7 +20,7 @@ use crate::little_ardia::small_chrome::{
     small_window_frame,
 };
 use crate::msg::Msg;
-use crate::primitives::controls::shadow;
+use crate::primitives::controls::{PushButton, shadow};
 use crate::primitives::icons::Icon;
 use crate::primitives::theme_bridge::{ThemedFill, hsla, rgba, themed_fill, vibrancy_under};
 use crate::window::chrome::Chrome;
@@ -419,13 +419,7 @@ pub fn peek_overlay(
                 this.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             })
             .children(list.into_iter().rev().map(|button| {
-                div()
-                    .size(px(SMALL_BAR_BUTTON))
-                    .rounded_full()
-                    .bg(p.popover_fill)
-                    .border(px(0.5))
-                    .border_color(p.popover_border)
-                    .shadow(vec![shadow(p.shadow.opacity(0.5), 1., 4.)])
+                crate::primitives::controls::floating_plate(SMALL_BAR_BUTTON, p)
                     .child(shaped_small_button(c, button, SMALL_BAR_BUTTON / 2.0))
                     .when(scrim_shown && page_above, |this| {
                         this.child(crate::content::web_slot::page_hole(SMALL_BAR_BUTTON / 2.0))
@@ -478,7 +472,6 @@ pub fn peek_overlay(
         .child(
             div()
                 .id("peek-scrim")
-                .a11y_button("Close Peek")
                 .debug_selector(|| "peek-scrim".into())
                 .absolute()
                 .inset_0()
@@ -493,9 +486,13 @@ pub fn peek_overlay(
                     PeekScrim::LeavesPage => this,
                 })
                 .when(scrim_shown, |this| {
-                    this.on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                        emit.send(dismiss.clone(), window, cx);
-                    })
+                    this.child(
+                        PushButton::on_press("dismiss-peek", "Close Peek", move |window, cx| {
+                            emit.send(dismiss.clone(), window, cx);
+                        })
+                        .absolute()
+                        .inset_0(),
+                    )
                 }),
         )
         .map(|shell| crate::chrome_surfaces::peek(c, &tab.id, shell, side, chrome, page_layer))

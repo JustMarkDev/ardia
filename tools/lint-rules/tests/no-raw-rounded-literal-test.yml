@@ -1,10 +1,17 @@
 id: no-raw-rounded-literal
 valid:
-  - "fn box_view() -> Div { div().rounded(px(radius::panel())) }"
+  - "fn box_view() -> Div { div().rounded(px(radius::card())) }"
   - "fn box_view() -> Div { div().rounded(px(capsule(height))) }"
+  - "fn box_view() -> Div { div().rounded(px(tab_radius() + 0.5)) }"
+  - "fn box_view(h: f32) -> Div { div().rounded(px(h / 2.0)) }"
+  - "fn box_view() -> Div { div().rounded(px(concentric(radius::card(), 4.))) }"
+  - "fn quad() -> Corners<Pixels> { Corners::all(px(radius::control())) }"
 invalid:
   - "fn box_view() -> Div { div().rounded(px(2.)) }"
   - "fn box_view() -> Div { div().rounded_tl(px(3.5)) }"
   - "fn box_view() -> Div { div().rounded(px(8.)) }"
   - "fn box_view() -> Div { div().rounded(px(12)) }"
   - "fn panel() -> Div { div().rounded_lg() }"
+  - "fn box_view(s: f32) -> Div { div().rounded(px(6. * s)) }"
+  - "fn box_view(big: bool) -> Div { div().rounded_t(px(if big { 10. } else { radius::control() })) }"
+  - "fn quad() -> Corners<Pixels> { gpui::Corners::all(px(6.)) }"

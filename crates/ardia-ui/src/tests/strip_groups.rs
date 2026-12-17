@@ -875,8 +875,14 @@ fn a_reorder_that_also_changes_widths_moves_each_chip_one_way(cx: &mut TestAppCo
     }
     motion_clock::run_freely();
     let mut wrong = Vec::new();
+    let dragged = 1;
     for (k, sel) in keys.iter().enumerate() {
-        let xs: Vec<f32> = seen.iter().filter_map(|f| f[k]).collect();
+        let from_the_drop = usize::from(k == dragged);
+        let xs: Vec<f32> = seen
+            .iter()
+            .skip(from_the_drop)
+            .filter_map(|f| f[k])
+            .collect();
         let (Some(&from), Some(&to)) = (xs.first(), xs.last()) else {
             continue;
         };

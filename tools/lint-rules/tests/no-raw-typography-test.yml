@@ -2,8 +2,17 @@ id: no-raw-typography
 valid:
   - "fn example() { div().text_size(px(type_size::body())).font_weight(FontWeight::MEDIUM).line_height(px(line_height::BODY)); }"
   - "fn example() { div().line_height(px(leading)); }"
+  - "fn example() { div().child(fade_label(title, ink, c.points(type_size::small()))); }"
+  - "fn example() { div().child(fade_label(title, ink, row_look::title_size_for(look, quiet))); }"
+  - "fn example() { look.points(role.metrics().0); }"
+  - "fn example() { c.points(if shown { CLOSE_BOX } else { w }); }"
+  - "fn example() { points(px(12.)); }"
 invalid:
   - "fn example() { div().text_size(rems(0.75)); }"
   - "fn example() { div().line_height(px(15.)); }"
   - "fn example() { div().font_weight(FontWeight(444.)); }"
   - "fn example() { div().text_sm(); }"
+  - "fn example() { div().child(fade_label(title, ink, 12.)); }"
+  - "fn example() { crate::primitives::fade_label::fade_label(trail, p.text_secondary, 13.0); }"
+  - "fn example() { icon(Icon::Undo, c.points(11.), ink); }"
+  - "fn example() { look.points(if quiet { 17.0 } else { 18.0 }); }"

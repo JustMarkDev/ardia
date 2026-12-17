@@ -6,16 +6,25 @@ use crate::primitives::controls::{
 };
 use crate::primitives::list::{self, ListRow, Row, row_metrics};
 use crate::primitives::sheets::{
-    TOAST_ICON, chip_button, dialog_actions, dialog_title, panel_surface, sheet_label, sheet_note,
-    toast_capsule, toast_card, toast_glyph,
+    dialog_actions, dialog_title, panel_surface, sheet_label, sheet_note,
 };
+use crate::primitives::toasts::{TOAST_ICON, chip_button, toast_capsule, toast_card, toast_glyph};
 use crate::primitives::tokens::{SheetSize, empty_state, shadow};
 use ardia_theme::layout::{panel, sidebar};
 use ardia_theme::tokens::{icon_button, popover_width};
 use gpui::ClickEvent;
 
+#[path = "choices.rs"]
+mod choices;
+
 const WIDTHS: [f32; 3] = [popover_width::S, popover_width::M, popover_width::L];
-const SIZES: [SheetSize; 4] = [SheetSize::Xs, SheetSize::S, SheetSize::M, SheetSize::L];
+const SIZES: [SheetSize; 5] = [
+    SheetSize::Xs,
+    SheetSize::S,
+    SheetSize::M,
+    SheetSize::L,
+    SheetSize::Xl,
+];
 
 #[derive(Default)]
 pub(super) struct SurfaceState {
@@ -185,6 +194,7 @@ impl Gallery {
             .gap(px(space::XXL))
             .debug_selector(|| "gallery-lists".into())
             .child(group(p, "List rows", "Select a folder", list))
+            .child(choices::examples(p, state.folder, cx))
             .child(group(
                 p,
                 "Dividers",
@@ -293,7 +303,7 @@ impl Gallery {
     pub(super) fn surfaces(&self, p: &Palette, cx: &Context<Self>) -> Div {
         let state = &self.surface;
         let width = SIZES[state.sheet].width();
-        let sizes = ["XS", "S", "M", "L"]
+        let sizes = ["XS", "S", "M", "L", "XL"]
             .into_iter()
             .fold(
                 Segmented::new("gallery-sheet-size", state.sheet, p),

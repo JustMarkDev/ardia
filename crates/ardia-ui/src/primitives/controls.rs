@@ -1,11 +1,18 @@
 mod buttons;
+mod choice_card;
+pub use choice_card::{CHOICE_CARD_GAP, CHOICE_CARD_MARK_GAP, ChoiceCard, ChoiceInk};
 mod compact;
+pub use compact::CommandOptionLook;
 pub(crate) use compact::{action_chip, compact_action, inline_action, media_action};
 pub(crate) mod flow_buttons;
 mod forms;
 mod menu;
 mod native_tooltip;
 mod navigation;
+mod notice;
+#[cfg(test)]
+mod notice_tests;
+mod page_variants;
 mod popup_width;
 mod surfaces;
 mod tabs;
@@ -20,6 +27,8 @@ pub use forms::*;
 pub use menu::*;
 pub use native_tooltip::*;
 pub(crate) use navigation::NavigationCapsule;
+pub use notice::*;
+pub use page_variants::{LinkTone, SWATCH_PRESS_OPACITY, choice_fill, group_choice_fill};
 pub use surfaces::*;
 
 pub type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;

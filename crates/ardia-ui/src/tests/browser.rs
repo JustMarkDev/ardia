@@ -343,6 +343,7 @@ impl H {
             extra: Default::default(),
         });
         self.act(cx, Action::UpsertDownload { download });
+        self.land_downloads(cx);
     }
 }
 
@@ -1110,9 +1111,7 @@ fn a_calendar_alert_sits_beside_the_tile_then_in_the_page_corner_once_the_sideba
     browser.activate_tab(cx, &page);
     assert_eq!(browser.active(), page);
     cx.executor()
-        .advance_clock(std::time::Duration::from_millis(
-            crate::live::views::ALERT_APPEAR_MS + 1,
-        ));
+        .advance_clock(crate::live::views::ALERT_APPEAR + std::time::Duration::from_millis(1));
     browser.redraw(cx);
     browser.redraw(cx);
 
@@ -1180,9 +1179,7 @@ fn with_top_tabs_and_no_calendar_tile_the_alert_sits_below_the_toolbar_in_the_pa
     });
     browser.keys(cx, "shift-cmd-s");
     cx.executor()
-        .advance_clock(std::time::Duration::from_millis(
-            crate::live::views::ALERT_APPEAR_MS + 1,
-        ));
+        .advance_clock(crate::live::views::ALERT_APPEAR + std::time::Duration::from_millis(1));
     browser.redraw(cx);
     browser.redraw(cx);
     assert!(browser.bounds(cx, "tab-strip").is_some());

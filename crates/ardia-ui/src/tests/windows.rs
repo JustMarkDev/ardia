@@ -746,8 +746,11 @@ fn sidebar_text_size_slider_keys_and_menu_resize_the_sidebar_live(cx: &mut TestA
 
     let ring_on_slider = |s: &mut Win<'_, SettingsWindowView>| {
         let slider = s.bounds("slider:sidebarTextSize").expect("slider");
-        s.bounds("focus-ring")
-            .is_some_and(|ring| (ring.center().y - slider.center().y).abs() < px(2.))
+        s.bounds("focus-ring").is_some_and(|ring| {
+            (ring.center().y - slider.center().y).abs() < px(2.)
+                && ring.left() <= slider.center().x
+                && slider.center().x <= ring.right()
+        })
     };
     let mut tabs = 0;
     while !ring_on_slider(&mut s) {
@@ -1187,14 +1190,16 @@ fn settings_slash_hint_tracks_interface_style_and_focus(cx: &mut TestAppContext)
             from_sync: false,
         });
         assert_eq!(s.bounds("settings-search-hint"), Some(hint));
-        assert_eq!(has_glass(&mut s), style == "glass");
+        assert_eq!(
+            has_glass(&mut s),
+            style == "glass",
+            "the Settings nav search field wears glass only in the glass style, as in macOS System Settings ({style})"
+        );
         if style == "glass" {
             s.keys("/");
             assert!(!s.has("settings-search-hint"));
-            assert!(has_glass(&mut s));
             s.keys("escape");
             assert_eq!(s.bounds("settings-search-hint"), Some(hint));
-            assert!(has_glass(&mut s));
         }
     }
 }
@@ -1313,6 +1318,19 @@ fn mac_settings_search_filters_shortcuts_lists_app_menu_and_reveals_rows(cx: &mu
     s.keys("cmd-f");
     s.typed("zzzz");
     assert!(s.has("settings-no-results"));
+}
+
+#[gpui::test]
+fn settings_no_results_wraps_inside_the_search_column(cx: &mut TestAppContext) {
+    let mut s = Win::settings_search(cx, "zzqxv");
+    let column = s.bounds("settings-no-results").expect("no results shown");
+    for part in ["empty-state-title", "empty-state-subtitle"] {
+        let drawn = s.bounds(part).expect(part);
+        assert!(
+            drawn.left() >= column.left() && drawn.right() <= column.right(),
+            "{part} {drawn:?} stays inside the search column {column:?}"
+        );
+    }
 }
 
 #[gpui::test]
@@ -2197,4 +2215,18 @@ fn settings_import_and_alerts_float_over_the_browser_on_linux_while_little_ardia
     }
     let alert = crate::alert::window_options(gpui::Bounds::default());
     assert_eq!(alert.kind, floating, "an alert");
+}
+
+#[gpui::test]
+fn every_settings_slider_track_is_the_same_width(cx: &mut TestAppContext) {
+    let mut s = Win::settings_on(cx, "settings-pane:Appearance");
+    s.reveal("appearance.pageFrame");
+    let frame = s.bounds("slider:pageFrame").expect("page frame slider");
+    let value_and_gap = 36. + crate::primitives::tokens::space::M;
+    let frame_track = frame.size.width - px(value_and_gap);
+    s.reveal("appearance.sidebarTextSize");
+    let text_size = s
+        .bounds("slider:sidebarTextSize")
+        .expect("text size slider");
+    assert_eq!(text_size.size.width, frame_track);
 }

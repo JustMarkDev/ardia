@@ -430,7 +430,7 @@ pub fn rule_row(view: &SettingsWindowView, rule: &Rule, index: usize, last: bool
                 Icon::Ellipsis,
                 &p,
             )
-            .symbol(view.host.clone(), "ellipsis.circle")
+            .size(ardia_theme::tokens::icon_button::M)
             .tooltip("Edit, Move or Delete", &p)
             .on_click(crate::primitives::pop_up_menu::opener(
                 &view.host,
@@ -789,6 +789,7 @@ pub fn approvals(view: &SettingsWindowView) -> Vec<AnyElement> {
                 })
                 .child(
                     IconButton::new(SharedString::from(format!("revoke:{key}")), Icon::Trash, &p)
+                        .size(ardia_theme::tokens::icon_button::M)
                         .tooltip(if pending { "Remove" } else { "Revoke" }, &p)
                         .on_click(view.emit.click(command("revokeRule", &key))),
                 ),

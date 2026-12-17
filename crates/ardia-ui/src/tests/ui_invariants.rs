@@ -995,22 +995,28 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
 
     for side in ["left", "right"] {
         browser.patch(cx, SettingsPatch::new().set("sidebarSide", side));
-        browser.update(cx, |view, _, _| view.snap_dock(0.75));
-        let (selectors, ax_count) = cues(cx);
-        assert_eq!(
-            selectors,
-            vec!["arc-hidden-incognito"],
-            "intermediate {side} Arc dock slide must keep floating incognito cue on screen while sidebar edge is offscreen"
-        );
-        assert_eq!(ax_count, 1, "intermediate {side} Arc dock slide AX count");
-        browser.update(cx, |view, _, _| view.snap_dock(1.0));
-        let (selectors, ax_count) = cues(cx);
-        assert_eq!(
-            selectors,
-            vec!["arc-address-incognito"],
-            "fully docked {side} Arc sidebar hands incognito cue to sidebar address field"
-        );
-        assert_eq!(ax_count, 1, "full {side} Arc dock AX count");
+        for dock in [1.0, 0.75] {
+            browser.update(cx, |view, _, _| view.snap_dock(dock));
+            let (selectors, ax_count) = cues(cx);
+            assert_eq!(
+                selectors,
+                vec!["arc-hidden-incognito"],
+                "a {side} Arc sidebar sliding away at {dock} hands the incognito cue to the floating pill from the slide's first frame"
+            );
+            assert_eq!(ax_count, 1, "{side} Arc sidebar sliding away AX count");
+        }
+        browser.toggle_sidebar(cx);
+        for dock in [0.75, 1.0] {
+            browser.update(cx, |view, _, _| view.snap_dock(dock));
+            let (selectors, ax_count) = cues(cx);
+            assert_eq!(
+                selectors,
+                vec!["arc-address-incognito"],
+                "a {side} Arc sidebar docking at {dock} carries the incognito cue in its address field"
+            );
+            assert_eq!(ax_count, 1, "{side} Arc sidebar docking AX count");
+        }
+        browser.toggle_sidebar(cx);
         browser.update(cx, |view, _, _| view.snap_dock(0.0));
     }
     browser.patch(cx, SettingsPatch::new().set("sidebarSide", "left"));
@@ -1068,7 +1074,7 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
     for _ in 0..3 {
         browser.redraw(cx);
         cx.executor()
-            .advance_clock(crate::window::page_full_screen::DRAW_WAIT);
+            .advance_clock(crate::window::page_full_screen::DRAW_TIMEOUT);
     }
     cx.run_until_parked();
     let (selectors, ax_count) = cues(cx);

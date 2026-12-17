@@ -103,7 +103,7 @@ fn a_card_stays_while_the_pointer_heads_for_it_through_the_row_below(cx: &mut Te
         "the 160 ms leave grace doesn't end an aim hold early"
     );
     visual.executor().advance_clock(Duration::from_millis(
-        crate::sidebar::hover_card::AIM_HOLD_MS,
+        crate::sidebar::hover_card::AIM_HOLD_DEBOUNCE_MS,
     ));
     visual.run_until_parked();
     assert_ne!(
@@ -163,7 +163,7 @@ fn a_hold_that_is_overtaken_never_cancels_the_next_rows_hover(cx: &mut TestAppCo
     visual.simulate_mouse_move(away, None, Modifiers::none());
     visual.run_until_parked();
     visual.executor().advance_clock(Duration::from_millis(
-        crate::sidebar::hover_card::AIM_HOLD_MS + 20,
+        crate::sidebar::hover_card::AIM_HOLD_DEBOUNCE_MS + 20,
     ));
     visual.run_until_parked();
     assert!(

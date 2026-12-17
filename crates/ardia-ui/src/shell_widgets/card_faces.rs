@@ -3,13 +3,12 @@ use std::rc::Rc;
 
 use ardia_shell::{NativeWidget, WidgetContext};
 use gpui::{
-    AnyElement, App, Bounds, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels,
-    SharedString, StatefulInteractiveElement, Window, div, prelude::FluentBuilder,
+    AnyElement, App, Bounds, InteractiveElement, IntoElement, ParentElement, Pixels, SharedString,
+    Styled, Window, div, prelude::FluentBuilder,
 };
 use serde_json::json;
 
 use crate::look::Look;
-use crate::primitives::icons::{Icon, icon, symbol_icon};
 use crate::scale::points;
 use crate::sidebar::{hover_card, peek_backdrop};
 use crate::window::chrome::{CardPage, TabHoverCard};
@@ -17,13 +16,12 @@ use crate::window::chrome::{CardPage, TabHoverCard};
 use super::clip;
 use super::favicon_element;
 use super::styled;
-use super::tab_faces::{MAX_FACE_URL_BYTES, TabFace, named, tile_style, unstyled, window_look};
+use super::tab_faces::{MAX_FACE_URL_BYTES, TabFace, named, unstyled, window_look};
 
 pub const MAX_CARD_ACTIONS: usize = 8;
 pub const MAX_ACTION_ID_BYTES: usize = 256;
 pub const MAX_ACTION_LABEL_BYTES: usize = 64;
 pub const MAX_ACTION_ICON_BYTES: usize = 128;
-const ACTION_GLYPH: f32 = 13.0;
 
 #[derive(Debug, PartialEq)]
 struct CardAction {
@@ -73,16 +71,6 @@ impl CardAction {
     }
 }
 
-fn action_glyph(name: Option<&SharedString>, color: Hsla) -> AnyElement {
-    match name.map(|name| (name, Icon::from_symbol(name))) {
-        Some((_, Some(glyph))) => icon(glyph, ACTION_GLYPH, color).into_any_element(),
-        Some((name, None)) => {
-            symbol_icon(name.clone(), Icon::Globe, ACTION_GLYPH, color).into_any_element()
-        }
-        None => div().into_any_element(),
-    }
-}
-
 fn home_url(props: &serde_json::Value) -> Option<&str> {
     props
         .get("homeUrl")
@@ -114,7 +102,7 @@ impl NativeWidget for TabHoverCardWidget {
 
     fn doc(&self) -> Option<&str> {
         Some(
-            "Draws the tab hover card exactly as the sidebar shows it, in the window's current theme: the sidebar's backdrop, the title and address, the pinned line and the sleeping note. Pass a tab from `ardia/tabs` straight in; a `homeUrl` the tab has moved away from adds the pinned line as it does for pinned tabs. `actions` adds a row of buttons drawn like the stock card's pinned-tile buttons; `icon` takes an SF Symbol name such as `\"pin\"` or `\"bookmark.fill\"`, `active` tints it, and pressing a button emits `action` with its `id`. The card does not position, show or hide itself: put it where it belongs and show it on hover from your own layout.",
+            "Draws the tab hover card exactly as the sidebar shows it, in the window's current theme: the sidebar's backdrop, the title and address, the pinned line and the sleeping note. Pass a tab from `ardia/tabs` straight in; a `homeUrl` the tab has moved away from adds the pinned line as it does for pinned tabs. `actions` adds a row of buttons drawn like the stock card's action tiles; `icon` takes an SF Symbol name such as `\"pin\"` or `\"bookmark.fill\"`, `active` tints it, and pressing a button emits `action` with its `id`. The card does not position, show or hide itself: put it where it belongs and show it on hover from your own layout.",
         )
     }
 
@@ -136,36 +124,32 @@ impl NativeWidget for TabHoverCardWidget {
             kit.settings.show_full_url_in_tab_hover_menu,
             &look.p,
         );
-        let style = tile_style(&kit);
-        let (glass, ink) = (style.glass(look), style.ink(&look.p));
         let listens = cx.emitter.listens("action");
         let actions: Vec<AnyElement> = CardAction::all(cx.props)
             .into_iter()
             .enumerate()
             .map(|(at, action)| {
-                let color = if action.active {
-                    look.p.accent
-                } else {
-                    look.p.icon
-                };
                 let emitter = cx.emitter.clone();
-                let id = action.id.clone();
-                hover_card::action_face(
+                let tile = hover_card::action_face(
                     named(&cx.id, &format!("action-{at}")),
-                    look,
-                    glass,
-                    ink,
-                    action_glyph(action.icon.as_ref(), color),
+                    &look.p,
                     action.label,
                 )
-                .debug_selector(move || format!("shell-tab-hover-card-action:{id}"))
-                .when(listens, |this| {
+                .selected(action.active)
+                .selector(format!("shell-tab-hover-card-action:{}", action.id));
+                let tile = match action.icon {
+                    Some(name) => tile.symbol_name(name),
+                    None => tile,
+                };
+                let tile = if listens {
                     let id = action.id.clone();
-                    this.on_click(move |_, _, _| {
+                    tile.on_click(move |_, _, _| {
                         emitter.emit("action", &json!(id.as_ref()));
                     })
-                })
-                .into_any_element()
+                } else {
+                    tile
+                };
+                div().flex_1().min_w_0().child(tile).into_any_element()
             })
             .collect();
         let favicon = favicon_element(
@@ -205,6 +189,7 @@ impl NativeWidget for TabHoverCardWidget {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::primitives::icons::Icon;
 
     #[test]
     fn a_card_reads_its_buttons_from_plain_data_and_skips_the_ones_it_cannot_name() {

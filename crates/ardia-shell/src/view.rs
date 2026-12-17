@@ -1,10 +1,14 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use ardia_theme::RgbaColor;
+use ardia_theme::tokens::{self, ColorRoles, TypeSize, capsule, push_button, radius, space};
 use futures::StreamExt;
+use gpui::accesskit::Role;
 use gpui::{
-    AnyElement, Context, FocusHandle, Hsla, InteractiveElement, IntoElement, KeyDownEvent,
-    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Task, Window, div, px,
+    AnyElement, Context, Div, FocusHandle, Hsla, InteractiveElement, IntoElement, KeyDownEvent,
+    ParentElement, Render, SharedString, Stateful, StatefulInteractiveElement, Styled, Task,
+    Window, div, px,
 };
 use serde_json::json;
 
@@ -12,6 +16,7 @@ use crate::engine::{ErrorKind, ViewId};
 use crate::materialize::{MaterializeStats, Materializer, modifiers_payload};
 use crate::runtime::{Mailbox, MountSpec, ShellRuntime, ViewFailure, ViewUpdate};
 use crate::snapshot::Snapshot;
+use crate::style::ThemePalette;
 
 #[derive(Clone, Debug)]
 pub enum ViewState {
@@ -194,12 +199,8 @@ impl ShellView {
 
     fn render_failure(&self, failure: &ViewFailure, cx: &mut Context<Self>) -> AnyElement {
         let palette = self.runtime.palette();
-        let color = |name: &str, fallback: Hsla| palette.get(name).unwrap_or(fallback);
-        let danger = color("danger", gpui::red());
-        let surface = color("surface", gpui::black());
-        let foreground = color("foreground", gpui::white());
-        let muted = color("muted", gpui::white().opacity(0.6));
-        let border = color("border", gpui::white().opacity(0.2));
+        let roles = failure_roles(&palette);
+        let inks = FailureInks::new(&palette, roles);
         let error = &failure.error;
         let mut details = error.message.clone();
         if let Some(stack) = error
@@ -229,62 +230,120 @@ impl ShellView {
         };
         div()
             .size_full()
-            .p(px(12.0))
+            .p(px(space::L))
             .child(
                 div()
                     .id(SharedString::from(format!("shell-error-{}", self.view)))
                     .flex()
                     .flex_col()
-                    .gap(px(8.0))
-                    .p(px(12.0))
-                    .rounded(px(8.0))
-                    .bg(surface)
+                    .gap(px(space::M))
+                    .p(px(space::L))
+                    .rounded(px(radius::control()))
+                    .bg(inks.surface)
                     .border_1()
-                    .border_color(danger)
-                    .text_color(foreground)
+                    .border_color(inks.danger)
+                    .text_color(inks.foreground)
                     .overflow_y_scroll()
                     .max_h_full()
                     .child(
                         div()
-                            .text_sm()
+                            .text_size(px(TypeSize::Body.points()))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(danger)
+                            .text_color(inks.danger)
                             .child(SharedString::new_static(error.kind.title())),
                     )
                     .child(
                         div()
-                            .text_xs()
-                            .text_color(muted)
+                            .text_size(px(TypeSize::Small.points()))
+                            .text_color(inks.muted)
                             .child(SharedString::new_static(hint)),
                     )
                     .child(
                         div()
-                            .text_xs()
-                            .p(px(8.0))
-                            .rounded(px(6.0))
+                            .text_size(px(TypeSize::Small.points()))
+                            .p(px(space::M))
+                            .rounded(px(radius::badge()))
                             .border_1()
-                            .border_color(border)
+                            .border_color(inks.border)
                             .child(SharedString::from(details)),
                     )
                     .child(
-                        div()
-                            .id(SharedString::from(format!("shell-reload-{}", self.view)))
-                            .debug_selector(|| "shell-reload".to_owned())
-                            .flex()
-                            .justify_center()
-                            .px(px(10.0))
-                            .py(px(4.0))
-                            .rounded(px(6.0))
-                            .bg(danger)
-                            .text_color(surface)
-                            .text_xs()
-                            .cursor_pointer()
-                            .child(SharedString::new_static(label))
-                            .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
+                        shell_destructive_push_button(
+                            SharedString::from(format!("shell-reload-{}", self.view)),
+                            SharedString::new_static(label),
+                            roles,
+                        )
+                        .debug_selector(|| "shell-reload".to_owned())
+                        .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
                     ),
             )
             .into_any_element()
     }
+}
+
+fn failure_roles(palette: &ThemePalette) -> &'static ColorRoles {
+    let dark = palette.get("surface").is_none_or(|surface| surface.l < 0.5);
+    tokens::roles(dark)
+}
+
+struct FailureInks {
+    surface: Hsla,
+    danger: Hsla,
+    foreground: Hsla,
+    muted: Hsla,
+    border: Hsla,
+}
+
+impl FailureInks {
+    fn new(palette: &ThemePalette, roles: &ColorRoles) -> Self {
+        let pick = |name: &str, role: RgbaColor| palette.get(name).unwrap_or_else(|| color(role));
+        Self {
+            surface: pick("surface", roles.panel),
+            danger: pick("danger", roles.destructive),
+            foreground: pick("foreground", roles.text_primary),
+            muted: pick("muted", roles.text_secondary),
+            border: pick("border", roles.divider),
+        }
+    }
+}
+
+fn color(role: RgbaColor) -> Hsla {
+    Hsla::from(gpui::Rgba {
+        r: role.r,
+        g: role.g,
+        b: role.b,
+        a: role.a,
+    })
+}
+
+fn shell_destructive_push_button(
+    id: SharedString,
+    label: SharedString,
+    roles: &ColorRoles,
+) -> Stateful<Div> {
+    let corner = radius::control().min(capsule(push_button::HEIGHT));
+    let pressed = color(roles.prompt_fill_pressed);
+    let hovered = color(roles.prompt_fill_hover);
+    div()
+        .id(id)
+        .role(Role::Button)
+        .aria_pressable()
+        .aria_label(label.clone())
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .h(px(push_button::HEIGHT))
+        .px(px(space::ML))
+        .rounded(px(corner))
+        .bg(color(roles.prompt_fill))
+        .hover(move |style| style.bg(hovered))
+        .active(move |style| style.bg(pressed))
+        .text_size(px(TypeSize::Body.points()))
+        .text_color(color(roles.destructive))
+        .whitespace_nowrap()
+        .cursor_pointer()
+        .child(label)
 }
 
 impl Drop for ShellView {
@@ -301,5 +360,29 @@ impl Render for ShellView {
             ViewState::Live(snapshot) => self.render_live(&snapshot, window, cx),
             ViewState::Failed(failure) => self.render_failure(&failure, cx),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_failure_panel_follows_the_host_palette_appearance() {
+        assert!(failure_roles(&ThemePalette::dark()).dark);
+        assert!(!failure_roles(&ThemePalette::light()).dark);
+        assert!(failure_roles(&ThemePalette::empty()).dark);
+    }
+
+    #[test]
+    fn the_failure_panel_keeps_the_host_themes_colours_and_falls_back_to_stock_roles() {
+        let host = ThemePalette::dark();
+        let roles = failure_roles(&host);
+        let inks = FailureInks::new(&host, roles);
+        assert_eq!(Some(inks.surface), host.get("surface"));
+        assert_eq!(Some(inks.danger), host.get("danger"));
+        let bare = FailureInks::new(&ThemePalette::empty(), roles);
+        assert_eq!(bare.surface, color(roles.panel));
+        assert_eq!(bare.danger, color(roles.destructive));
     }
 }

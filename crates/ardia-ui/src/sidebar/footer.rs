@@ -13,22 +13,23 @@ use gpui::{
 
 use crate::chrome_slots::SlotId;
 use crate::msg::{MenuTarget, Msg};
+use crate::popovers::downloads::ButtonSpot;
 use crate::primitives::controls::EmptyDrag;
 use crate::sidebar::header::{
     DOWNLOADS_SIZE, downloads_button, downloads_in_footer, footer_downloads_inset, has_downloads,
     reserve_downloads_space, window_drag,
 };
 use crate::sidebar::pager::with_pager;
+use crate::sidebar::update_button;
 use crate::window::chrome::Chrome;
 
 pub const SWITCHER_ICON_CELL: f32 = 26.0;
 pub const SWITCHER_ICON: f32 = 11.0;
 pub const FOOTER_BOTTOM_GAP: f32 = 3.0;
 pub const DOT_TOOLTIP_LIFT: f32 = 18.25;
-pub const TOOLTIP_DELAY: Duration = Duration::from_millis(500);
-pub const TOOLTIP_FADE: Duration = Duration::from_millis(100);
+pub const TOOLTIP_DEBOUNCE: Duration = Duration::from_millis(500);
 pub const DOT_DRAG_START: f32 = 4.0;
-pub const DOT_SETTLE: Duration = Duration::from_millis(150);
+pub const DOT_SETTLE: Duration = ardia_theme::motion::duration::BASE;
 pub const SQUEEZED_DOT_GAP: f32 = ardia_theme::tokens::space::XXS;
 pub const SQUEEZED_CELL_MIN: f32 = 4.0;
 
@@ -289,8 +290,6 @@ fn shifted(state: &mut FooterState, id: &ProfileId, target: f32, now: Instant) -
 
 fn tooltip_above(c: &Chrome, name: SharedString, cell: f32, key: String) -> AnyElement {
     let p = *c.surface().p;
-    let delay = TOOLTIP_DELAY.as_secs_f32();
-    let total = delay + TOOLTIP_FADE.as_secs_f32();
     deferred(
         div()
             .absolute()
@@ -315,11 +314,8 @@ fn tooltip_above(c: &Chrome, name: SharedString, cell: f32, key: String) -> AnyE
             )
             .with_animation(
                 ElementId::Name(SharedString::from(key)),
-                Animation::new(Duration::from_secs_f32(total)),
-                move |this, delta| {
-                    let at = delta * total;
-                    this.opacity(((at - delay) / (total - delay)).clamp(0.0, 1.0))
-                },
+                Animation::new(TOOLTIP_DEBOUNCE),
+                |this, delta| this.opacity(if delta < 1.0 { 0.0 } else { 1.0 }),
             ),
     )
     .into_any_element()
@@ -372,8 +368,8 @@ pub fn dots_shown(c: &Chrome) -> bool {
         && c.window.kind != WindowKind::Incognito
 }
 
-pub fn footer_update_fit(c: &Chrome) -> crate::sidebar::update_button::Fit {
-    use crate::sidebar::update_button::Fit;
+pub fn footer_update_fit(c: &Chrome) -> update_button::Fit {
+    use update_button::Fit;
     let dots = if dots_shown(c) {
         c.state.profile_order.len() as f32 * switcher_cell(false)
     } else {
@@ -387,10 +383,10 @@ pub fn footer_side_room(c: &Chrome) -> f32 {
     footer_side_room_for(c, footer_update_fit(c))
 }
 
-fn footer_side_room_for(c: &Chrome, fit: crate::sidebar::update_button::Fit) -> f32 {
+fn footer_side_room_for(c: &Chrome, fit: update_button::Fit) -> f32 {
     let downloads = downloads_in_footer(c) && reserve_downloads_space(c);
     let update = if in_footer_update(c) {
-        crate::sidebar::update_button::slot(c, fit)
+        update_button::slot(c, fit)
     } else {
         0.0
     };
@@ -403,7 +399,7 @@ fn footer_side_room_for(c: &Chrome, fit: crate::sidebar::update_button::Fit) -> 
 }
 
 fn in_footer_update(c: &Chrome) -> bool {
-    downloads_in_footer(c) && crate::sidebar::update_button::pending(c).is_some()
+    downloads_in_footer(c) && update_button::pending(c).is_some()
 }
 
 fn dots(c: &Chrome, side_room: f32, position: f32) -> AnyElement {
@@ -831,13 +827,12 @@ fn stock_footer(c: &Chrome, position: f32) -> Option<AnyElement> {
                         .h(px(DOWNLOADS_SIZE))
                         .flex()
                         .items_center()
-                        .gap(px(crate::sidebar::update_button::GAP))
-                        .when(footer_downloads, |this| this.child(downloads_button(c)))
+                        .gap(px(update_button::GAP))
+                        .when(footer_downloads, |this| {
+                            this.child(downloads_button(c, ButtonSpot::Footer))
+                        })
                         .when(footer_update, |this| {
-                            this.children(crate::sidebar::update_button::update_button(
-                                c,
-                                footer_update_fit(c),
-                            ))
+                            this.children(update_button::update_button(c, footer_update_fit(c)))
                         }),
                 )
             })
@@ -1011,5 +1006,64 @@ mod tests {
         let ids: Vec<ProfileId> = ["a", "b", "c"].into_iter().map(ProfileId::new).collect();
         let moved = moved_order(&ids, 0, 2);
         assert_eq!(moved, vec![ids[1].clone(), ids[2].clone(), ids[0].clone()]);
+    }
+
+    #[gpui::test]
+    fn the_profile_tooltip_appears_whole_once_its_delay_passes(cx: &mut gpui::TestAppContext) {
+        use crate::sidebar::paint_log::{self, Mark};
+        use crate::tests::support::{Browser, InWindow, hover, leak};
+        let browser = Browser::open(cx);
+        browser.act(
+            cx,
+            ardia_state::Action::CreateProfile {
+                name: "Work".into(),
+                color: None,
+                icon: None,
+            },
+        );
+        browser.redraw(cx);
+        let other = browser
+            .state()
+            .profile_order
+            .last()
+            .cloned()
+            .expect("two profiles");
+        let dot = browser.drawn(cx, leak(format!("profile-dot:{other}")));
+        paint_log::record(true);
+        hover(&mut browser.visual(cx), dot.center());
+        let ink = |cx: &mut gpui::TestAppContext| {
+            browser.redraw(cx);
+            let tip = paint_log::take()
+                .into_iter()
+                .rfind(|painted| painted.mark == Mark::ProfileTooltip)
+                .expect("the tooltip is drawn")
+                .bounds;
+            cx.in_window(browser.handle.into(), |_, window, _| {
+                let scale = window.scale_factor();
+                let scaled = |x: gpui::Pixels| gpui::ScaledPixels(f32::from(x) * scale);
+                let near = gpui::Bounds::from_corners(
+                    gpui::point(scaled(tip.left()), scaled(tip.top())),
+                    gpui::point(scaled(tip.right()), scaled(tip.bottom())),
+                );
+                window
+                    .rendered_scene()
+                    .quads
+                    .iter()
+                    .filter(|quad| quad.bounds.intersects(&near))
+                    .map(|quad| quad.border_color.a)
+                    .sum::<f32>()
+            })
+        };
+        cx.executor()
+            .advance_clock(TOOLTIP_DEBOUNCE + Duration::from_millis(8));
+        let first = ink(cx);
+        cx.executor().advance_clock(Duration::from_secs(1));
+        let settled = ink(cx);
+        paint_log::record(false);
+        assert!(settled > 0.0, "the tooltip has a ring");
+        assert!(
+            (first - settled).abs() < 1e-3,
+            "the tooltip fades in: {first} of {settled}"
+        );
     }
 }

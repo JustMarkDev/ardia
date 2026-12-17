@@ -13,7 +13,7 @@ pub(crate) struct Placement {
 pub(crate) fn stack(layout: &ChromeLayout, page: Rect, shown: &[&Toast]) -> Placement {
     let widest = shown
         .iter()
-        .map(|toast| crate::primitives::sheets::toast_width(Some(page.w), has_two_buttons(toast)))
+        .map(|toast| crate::primitives::toasts::toast_width(Some(page.w), has_two_buttons(toast)))
         .fold(0.0, f32::max);
     let (lean_left, lean_right) = crate::window::overlay_stage::centring_insets(
         layout,

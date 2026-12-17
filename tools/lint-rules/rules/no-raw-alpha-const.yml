@@ -1,0 +1,26 @@
+id: no-raw-alpha-const
+language: rust
+severity: error
+message: "an alpha constant holds a raw number instead of an opacity token"
+note: "Use DISABLED_OPACITY or the opacity scale in crate::primitives::tokens, or a semantic wash role on Palette. An alpha that must stay off the scale gets one line in tools/lint-rules/allow.txt with its reason."
+files:
+  - crates/ardia-ui/src/**
+ignores:
+  - crates/ardia-ui/src/primitives/**
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - third_party/**
+rule:
+  any:
+    - kind: const_item
+    - kind: static_item
+  all:
+    - has:
+        field: name
+        regex: '(ALPHA|OPACITY|WASH|DIM|SCRIM)$'
+    - has:
+        field: value
+        kind: float_literal
+    - not:
+        matches: in-test-code

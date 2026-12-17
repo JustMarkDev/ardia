@@ -1,0 +1,17 @@
+id: no-hex-literal
+valid:
+  - "fn plate(p: &Palette) -> Hsla { p.panel }"
+  - "pub const CLOSE_HOVER: u32 = 0xC42B1C;"
+  - "fn checksum(body: &str) -> u32 { let mut hash: u32 = 0x811c_9dc5; hash }"
+  - "fn next(&mut self) -> u32 { self.0 = self.0.wrapping_add(0x9e37_79b9); self.0 }"
+  - "fn opaque(v: u32) -> Rgba { rgba((v << 8) | 0xFF) }"
+  - "fn tile() -> TileState { TileState { glass_group: 0x67616c6c, backdrop: None } }"
+  - "const FLAGS: u32 = 0x1;"
+  - "fn mask(v: u32) -> u32 { v & 0xFFFF }"
+  - "#[cfg(test)] mod tests { fn t() { let c = rgba(0x16161ACC); } }"
+invalid:
+  - "fn badge(dark: bool) -> Rgba { let badge_bg = if dark { 0x16161ACC } else { 0xF2F2F7E6 }; rgba(badge_bg) }"
+  - "fn tint(c: GroupColor) -> RgbaColor { RgbaColor::hex(match c { GroupColor::Grey => 0x8E8E93, GroupColor::Blue => 0x4C8DF6 }) }"
+  - "const BRANDS: [u32; 2] = [0xEB001B, 0xF79E1B];"
+  - "fn card() -> Hsla { let hex = |v: u32| hsla(RgbaColor::hex(v)); hex(0x1A1F71) }"
+  - "pub const PENDING: u64 = 0xD299_22FF;"

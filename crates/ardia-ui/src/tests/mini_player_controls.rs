@@ -5,9 +5,10 @@ use ardia_state::model::TabPin;
 use gpui::{Bounds, Modifiers, Pixels, Point, ScaledPixels, TestAppContext, point, px};
 
 use super::support::{Browser, InWindow, SteppedClock, leak};
-use crate::media::mini_player::{ART_HOVER_SCRIM, now_ms, pip_control};
+use crate::media::mini_player::{now_ms, pip_control};
 use crate::media::session::NowPlaying;
 use crate::mock::HostCall;
+use crate::primitives::controls::ARTWORK_SCRIM;
 use crate::scale::points;
 
 fn report(video: bool, volume: f64) -> NowPlaying {
@@ -85,7 +86,7 @@ fn scrims(browser: &Browser, cx: &mut TestAppContext) -> (Vec<gpui::Quad>, f32) 
         window.refresh();
         window.draw(cx).clear(cx);
         let scale = window.scale_factor();
-        let scrim = gpui::Hsla::from(gpui::rgba(ART_HOVER_SCRIM));
+        let scrim = crate::primitives::theme_bridge::hsla(ARTWORK_SCRIM);
         let side = 56.0 * scale;
         let quads = window
             .painted_quads()
@@ -158,12 +159,19 @@ fn the_hovered_artwork_scrim_keeps_the_thumbnails_rounded_corners(cx: &mut TestA
     let (quads, scale) = scrims(&browser, cx);
     let scrim = quads.first().expect("hovering the artwork shows its scrim");
     let tile = ardia_theme::tokens::radius::control() * scale;
-    for corner in [
-        &scrim.corner_radii.top_left,
-        &scrim.corner_radii.top_right,
-        &scrim.corner_radii.bottom_left,
-        &scrim.corner_radii.bottom_right,
-    ] {
+    let edges: Vec<_> = quads
+        .iter()
+        .filter(|piece| piece.corner_radii != gpui::Corners::default())
+        .collect();
+    assert!(!edges.is_empty(), "the scrim paints rounded edges");
+    for corner in edges.iter().flat_map(|piece| {
+        [
+            piece.corner_radii.top_left,
+            piece.corner_radii.top_right,
+            piece.corner_radii.bottom_left,
+            piece.corner_radii.bottom_right,
+        ]
+    }) {
         assert!(
             (corner.0 - tile).abs() < 0.5,
             "the scrim rounds with the tile"
@@ -207,7 +215,7 @@ fn the_corner_sampler_sees_a_square_scrim() {
                 gpui::size(ScaledPixels(112.0), ScaledPixels(112.0)),
             ),
         },
-        background: gpui::Hsla::from(gpui::rgba(ART_HOVER_SCRIM)).into(),
+        background: crate::primitives::theme_bridge::hsla(ARTWORK_SCRIM).into(),
         border_color: gpui::Hsla::default(),
         corner_radii: gpui::Corners::default(),
         border_widths: gpui::Edges::default(),

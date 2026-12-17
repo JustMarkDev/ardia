@@ -4,8 +4,8 @@ use ardia_state::model::PageEngine;
 use ardia_state::windows::WindowKind;
 use ardia_state::{BrowserState, TabId, WindowId};
 
-pub const LINGER: Duration = Duration::from_millis(400);
-pub const LATE: Duration = Duration::from_millis(100);
+pub const LINGER: Duration = crate::primitives::tokens::duration::LONG;
+pub const LATE_WINDOW: Duration = Duration::from_millis(100);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Leave {
@@ -120,7 +120,7 @@ impl NewTabLinger {
             return false;
         }
         self.lingering = None;
-        if now.saturating_duration_since(lingering.due) > LATE {
+        if now.saturating_duration_since(lingering.due) > LATE_WINDOW {
             ardia_telemetry::counts::count("new_tab_lingers_late");
         }
         true

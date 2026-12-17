@@ -42,12 +42,9 @@ impl OnboardingWindowView {
             .justify_center()
             .rounded_t(px(WINDOW_RADIUS - WINDOW_BORDER))
             .bg(hsla(art::TERMINAL_BAR))
-            .child(
-                at(13., 12., 54., 12.).flex().gap(px(7.)).children(
-                    [0xff5f57, 0xffbd2e, 0x28c840]
-                        .map(|color| div().size(px(12.)).rounded_full().bg(gpui::rgb(color))),
-                ),
-            )
+            .child(at(13., 12., 54., 12.).flex().gap(px(space::M)).children(
+                art::TRAFFIC_LIGHTS.map(|color| div().size(px(12.)).rounded_full().bg(hsla(color))),
+            ))
             .child(
                 text("Terminal — zsh", 14., FontWeight::SEMIBOLD)
                     .text_color(hsla(art::TERMINAL_TITLE)),
@@ -55,7 +52,7 @@ impl OnboardingWindowView {
         let lines = self.terminal_commands();
         let last = lines.len().saturating_sub(1);
         let shell = div()
-            .p(px(18.))
+            .p(px(space::XL))
             .font_family(crate::look::mono_font())
             .text_size(px(crate::primitives::tokens::type_size::large()))
             .line_height(px(crate::primitives::tokens::line_height::CODE_LARGE))
@@ -93,7 +90,7 @@ impl OnboardingWindowView {
         .bg(hsla(art::TERMINAL_BASE))
         .border(px(WINDOW_BORDER))
         .border_color(highlight(56. / 255.))
-        .shadow(vec![shadow(shade(103. / 255.), 10., 30.)])
+        .shadow(drawn_shadows(&art::TERMINAL_SHADOW, false, 1.))
         .child(bar)
         .child(shell)
     }
@@ -129,7 +126,7 @@ impl OnboardingWindowView {
         let menu = at(16., 0., WIDTH - 32., 30.)
             .flex()
             .items_center()
-            .gap(px(18.))
+            .gap(px(space::XL))
             .child(text("", 16., FontWeight::MEDIUM))
             .child(text(app, 13., FontWeight::BOLD))
             .children(

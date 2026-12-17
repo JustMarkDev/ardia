@@ -106,7 +106,7 @@ impl PreviewFrame {
     }
 
     pub(super) fn compose(self, k: Kit, browser: Div) -> AnyElement {
-        let edge = RgbaColor::hexa(if k.look.dark { 0xFFFFFF2E } else { 0x0000002A });
+        let edge = k.look.pick_rgba(art::MOCK_WINDOW_EDGE);
         let radius = px((DEFAULT_WINDOW_CORNER_RADIUS * k.g.s - FRAME_BORDER).max(0.0));
         let source = self.source.map(
             |SourcePage {

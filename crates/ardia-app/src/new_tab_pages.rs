@@ -161,7 +161,7 @@ impl NewTabPages {
     }
 }
 
-fn store_folder(profile_dir: &Path, id: &str, version: Option<&str>) -> Option<PathBuf> {
+pub(crate) fn store_folder(profile_dir: &Path, id: &str, version: Option<&str>) -> Option<PathBuf> {
     let version = version.filter(|v| !v.is_empty())?;
     if !is_extension_id(id) {
         return None;

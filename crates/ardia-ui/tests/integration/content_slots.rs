@@ -91,6 +91,7 @@ fn new_tab_replacement_can_be_muted_to_restore_the_native_page(cx: &mut TestAppC
 
 #[gpui::test]
 fn split_slots_identify_each_pane_and_keep_the_resize_target(cx: &mut TestAppContext) {
+    let _clock = crate::common::SteppedClock::start();
     let opened = Opened::launch(cx, WindowKind::Main, "https://example.org/", |_| {});
     let first = opened.active();
     let second = opened.new_tab(cx, "https://example.org/second");

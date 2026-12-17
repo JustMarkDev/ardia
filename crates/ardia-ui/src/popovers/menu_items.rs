@@ -1331,7 +1331,7 @@ const GROUP_COLOR_ORDER: [GroupColor; 9] = [
 
 pub(crate) fn color_name(color: GroupColor) -> &'static str {
     match color {
-        GroupColor::Grey => "Grey",
+        GroupColor::Grey => "Gray",
         GroupColor::Blue => "Blue",
         GroupColor::Red => "Red",
         GroupColor::Yellow => "Yellow",
@@ -1345,7 +1345,8 @@ pub(crate) fn color_name(color: GroupColor) -> &'static str {
 }
 
 fn neutral_swatch(dark: bool) -> Hsla {
-    crate::primitives::theme_bridge::neutral_ink(dark).opacity(0.3)
+    crate::primitives::theme_bridge::neutral_ink(dark)
+        .opacity(crate::primitives::tokens::opacity::TINT_HOVER)
 }
 
 pub fn nearest_group_color(site: ardia_theme::color::RgbaColor) -> Option<GroupColor> {

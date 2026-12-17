@@ -202,9 +202,7 @@ impl FoldedPins {
             },
         );
         self.browser.redraw(cx);
-        crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(
-            crate::sidebar::group_list::motion::FOLD_MS * 2,
-        ));
+        crate::sidebar::motion_clock::advance(crate::sidebar::group_list::motion::FOLD * 2);
         self.browser.redraw(cx);
         self.browser.settle_rows(cx);
     }

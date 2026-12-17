@@ -335,7 +335,7 @@ Sizes and corner radii, in points.
 | `radius.pinned` | 0–24 | 10 | pinned tiles |
 | `radius.tile` | 0–24 | 8 | list and menu rows, fields, cards, icon tiles |
 | `radius.control` | 0–12 | 4 | small controls: steppers, chips, keys |
-| `radius.toolbar` | 0–24 | 7 | toolbar button plates |
+| `radius.toolbar` | 0–24 | 8 | toolbar button plates |
 | `radius.panel` | 0–28 | 12 | popovers, menus and panels |
 | `radius.sheet` | 0–32 | 16 | sheets, the tab switcher, search and other large panels |
 

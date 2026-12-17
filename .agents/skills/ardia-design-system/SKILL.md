@@ -26,7 +26,7 @@ A call site may add only layout to a shared primitive: size, flex, margin and po
 3. **Feature looks stay in the feature.** A look only one feature uses lives in that feature's own component, built from tokens and roles.
 4. **Layout goes on the parent.** Wrap the primitive in a `div()` for spacing or placement instead of chaining style onto it.
 
-The `no-restyle-primitive` lint rule enforces this. Exceptions are listed one by one in `tools/lint-rules/allow.txt`, each with a written reason.
+The `no-restyle-primitive` lint rule enforces this as an error, after `::new` and every other associated constructor of a primitive, and on the styled `base` passed to `IconButton::toolbar_surface_on`. Behavior-only shells (`PushButton::target`, `press_target`, `on_press`, `surface`, `choice`, `Dialog::layer`) carry no look and are exempt. The changed-line check rejects new restyles even in files listed in `tools/lint-rules/pending.txt`. Pick an existing variant or add the missing one.
 
 ## Migrate a user-facing flow
 
@@ -59,13 +59,15 @@ Use this hard pass/fail test whenever `p.glass` / `look.glass` is true:
 
 - **YES — Use Liquid Glass (`Regular`):**
   - Top-level floating surfaces over the page: popovers (`glass_panel` / `popover`), command bar, find bar, sheets/dialogs (`panel_surface`), toasts, detached mini-player shell, AI plugin composer & user message bubbles.
+  - The search field at the top of a window's navigation sidebar (the Settings nav search, matching macOS System Settings): `GlassRole::Command` through `glass_surface_styled`, solid `search_field_box` when glass is off. The nav rows under it and the content pane stay solid.
 - **YES — Use Liquid Glass (`Clear`, grouped):**
   - *Only* discrete, coarse top-level chrome objects sitting directly on Layer 0 window frame (e.g., pinned favorite tiles grouped in `PINNED_GRID_GLASS_GROUP`, floating URL/omnibox capsule).
+  - The sidebar tab hover card's action tiles (Pin, Bookmark, Split, PiP): `ActionTile::glass(look)` with `GlassStates::TILE`, so they match the pinned tiles they act on. Off in minimalism and when glass is off. This is the one sanctioned glass-on-glass case: two or three coarse tiles on a short-lived card. Site Controls tiles, menu rows and dialog buttons stay solid.
 - **NO — NEVER Use Liquid Glass (Use Solid/Wash Tokens Instead):**
-  - **Anything inside a glass panel or popover** (menu rows, downloads rows, site-controls tiles/rows, buttons inside dialogs/sheets). Stacking `NSGlassEffectView` or faux `surface_glass` inside a `glass_panel` destroys contrast, muddies refraction, and hurts GPU cost.
+  - **Anything inside a glass panel or popover** (menu rows, downloads rows, site-controls tiles/rows, buttons inside dialogs/sheets). The tab hover card's action tiles above are the one exception. Stacking `NSGlassEffectView` or faux `surface_glass` inside a `glass_panel` destroys contrast, muddies refraction, and hurts GPU cost.
   - **High-density scrolling lists & tab rows** (vertical sidebar tab rows, history/bookmarks/downloads rows, settings lists). Use crisp washes (`tab_hover`, `tab_selected`, `row_hover`, `row_selected`).
   - **Tiny controls (`<= 24px`) and micro-overlays**: tooltips (`TooltipView`), `CloseButton`, badges, keycaps, checkboxes, toggles, steppers, resize handles.
-  - **Web content & internal pages**: page card, Settings/History/Bookmarks/Downloads content bodies, Reader view.
+  - **Web content & internal pages**: page card, Settings/History/Bookmarks/Downloads content bodies, Reader view. The nav-sidebar search field above is the one exception.
   - **Full-screen window ground** (nothing sits behind the window to refract) and **Reduce Transparency / Increase Contrast / non-macOS** (automatic solid/vibrancy fallback).
   - **Sliding/floating sidebar over a webpage**: prefer **frosted blur + strong tint cover** rather than raw refractive Liquid Glass so page text underneath does not distort behind tab titles.
 
@@ -82,11 +84,11 @@ Pick the single blessed primitive from `crates/ardia-ui/src/primitives/` before 
 | Inline link / subtle text action | `PushButton::new(id, label, p).kind(ButtonKind::Link)` | Unstyled clickable text `div()` |
 | Close / dismiss `×` button | `CloseButton::new(id, p)` (solid/scrim, no glass on tiny `×`) | Inline `Icon::XMark` click handler |
 | Floating menu / popover container | `popover(id, p.glass, popover_width::*, p)` or `glass_panel(id, p.glass, radius::card(), p)` | Raw `liquid_glass()`, raw `visual_effect()`, or hardcoded `glass = true` |
-| Modal dialog / sheet | `Dialog::new` / `Dialog::sheet` + `panel_surface` (`SheetSize::Xs..L`) | Custom centered overlay card with bespoke scrim |
+| Modal dialog / sheet | `Dialog::new` / `Dialog::sheet` + `panel_surface` (`SheetSize::Xs..Xl`) | Custom centered overlay card with bespoke scrim |
 | Menu item inside a popover | `MenuRow::new(id, title, p)` (plain hover/selected wash — **no** `.glass_fill()`) | Custom flex row inside popover or glass-on-glass row |
 | Selectable list item (pages/panels) | `ListRow::new(id, p)` | Bespoke hover-tracked `div()` per page |
-| Form controls | `Toggle`, `Slider`, `Segmented`, `Checkbox`, `radio()`, `Select`, `PopUp`, `Swatch`, `field_box` / `text_field_box` / `search_field_box` | Custom switches, selects, or input borders |
-| Tooltip | One unified `tooltip(text, p)` (solid high-contrast plate, never Liquid Glass) | Mixing `TooltipView` glass vs `tooltip_above_plate` |
+| Form controls | `Toggle`, `Slider`, `Segmented`, `Checkbox`, `radio()`, `Select`, `PopUp`, `field_box` / `text_field_box` / `search_field_box` | Custom switches, selects, or input borders |
+| Tooltip | `tooltip(text, p)` (a `TooltipView` on a solid high-contrast plate, never Liquid Glass); `tooltip_above_plate_raw(text, p)` only where a GPUI tooltip cannot attach | A hand-built tooltip plate |
 | Context / native popup menu | Native `NSMenu` via `primitives/pop_up_menu.rs` | Custom GPUI fake menu when native macOS menu belongs |
 | Dividers & section headers | `separator(p)`, `section_label(text, p)`, `edge_fade` for scroll boundaries | Raw `h(px(1.)).bg(...)` lines between unrelated sections |
 
@@ -95,9 +97,9 @@ For full token values, sizes, and component APIs, read [references/primitives-an
 ### Gate 4: Are All Tokens & Geometry Exact?
 
 - **Spacing**: `space::XXS` (2), `XS` (4), `S` (6), `M` (8), `ML` (10), `L` (12), `XL` (16), `XXL` (20), `XXXL` (24), `HUGE` (32).
-- **Radii (5 roles, named like the iPhone's `CornerTier`)**: `radius::badge()` 4 (marks, chips, preview panes), `radius::control()` 8 (buttons, fields, toolbar; `field()` aliases it), `radius::card()` 12 (cards, tiles, popovers, menus), `radius::panel()` 16 (large floating panels: tab search, tab switcher, Little Search, alerts), `radius::sheet()` 16 (modal dialogs and sheets), and `capsule(h)` for pills. Values are plain `f32`s in `ardia_theme::tokens::radius` with no GPUI types. Nested elements **must** use `concentric(outer, inset)`. Never invent intermediate radii; a surface that needs one (a Dia-measured shape, a window corner) names it in `ardia_theme::layout`, as `layout::sidebar::ROW_RADIUS` (10, Dia's tab rows, pinned tiles and `radius::chrome()`) does. Never leave internal page roots with square `.bg(...)` over rounded `PageFrame` bottom corners (GPUI's `overflow_hidden()` is a rectangular `ContentMask`, not a rounded clip).
+- **Radii (5 roles, named like the iPhone's `CornerTier`)**: `radius::badge()` 4 (marks, chips, preview panes), `radius::control()` 8 (buttons, fields; `field()` returns it), `radius::card()` 12 (cards, tiles, popovers, menus), `radius::PANEL` 16 (large floating panels: tab search, tab switcher, Little Search, alerts; a constant with no theme key), `radius::sheet()` 16 (modal dialogs and sheets), and `capsule(h)` for pills. `radius::toolbar()` 8 is the toolbar plate role. Values are plain `f32`s in `ardia_theme::tokens::radius` with no GPUI types; the function forms follow a custom theme look. Nested elements **must** use `concentric(outer, inset)`. Never invent intermediate radii; a surface that needs one (a Dia-measured shape, a window corner) names it in `ardia_theme::layout`, as `layout::sidebar::ROW_RADIUS` (10, Dia's tab rows, pinned tiles and `radius::chrome()`) does. Never leave internal page roots with square `.bg(...)` over rounded `PageFrame` bottom corners (GPUI's `overflow_hidden()` is a rectangular `ContentMask`, not a rounded clip).
 - **Typography**: `TextRole` (`primitives/tokens/typography.rs`) and `type_size::badge()` (9), `tiny()` (10), `caption()` (11), `small()` (12), `body()` (13), `title()` (15), `large()` (17), `display()` (22), `hero()` (26), with matching `line_height::*()`. Never invent intermediate point sizes (`12.5`, `13.5`, `14`).
-- **Elevation (3 shadcn-style tiers)**: Flat (hairline border only, no shadow: cards, grouped sections, inputs), Floating (`shadow::POPOVER`: menus, popovers, hover cards, tooltips), Overlay (`shadow::DIALOG`: modal dialogs, sheets, command bar). Remember GPUI's `BoxShadow.blur_radius` equals `CALayer.shadowRadius` 1:1 (never double), and glass elements must use `.shadow_outside_only()`.
+- **Elevation (3 shadcn-style tiers)**: Flat (hairline border only, no shadow: cards, grouped sections, inputs), Floating (`shadow::POPOVER`: menus, popovers, hover cards, toasts; tooltips and small page buttons use `shadow::CONTACT`, HUDs `shadow::HUD`, the floating sidebar `shadow::FLOATING_SIDEBAR`), Overlay (`shadow::DIALOG`: modal dialogs, sheets, command bar). Remember GPUI's `BoxShadow.blur_radius` equals `CALayer.shadowRadius` 1:1 (never double), and glass elements must use `.shadow_outside_only()`.
 - **Accessibility & Contrast**: Every interactive element has an ID + `Role` (and `.aria_pressable()` if driven by `on_mouse_down`). Text >= 4.5:1, UI controls >= 3.0:1 across **all 10 saturated themes** in `visual_invariants.rs` plus `Increase Contrast` and `Reduce Transparency`.
 - **US English Copy**: Always `"color"`, `"behavior"`, `"center"`.
 

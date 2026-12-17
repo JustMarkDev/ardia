@@ -380,7 +380,7 @@ fn split_rows_over_top_apps_full_split_limit_and_scrolled_selected_pill(cx: &mut
     let target = point(onto.origin.x + onto.size.width * 0.25, onto.center().y);
     let mut v = b.start_drag(cx, from, point(px(0.), px(12.)));
     drag_over(&mut v, target, 2);
-    let hold = Duration::from_millis(drag::SPLIT_HOLD_MS + 40);
+    let hold = Duration::from_millis(drag::SPLIT_HOLD_DEBOUNCE_MS + 40);
     motion_clock::advance(hold);
     v.executor().advance_clock(hold);
     drag_over(&mut v, target + point(px(1.), px(0.)), 1);
@@ -494,7 +494,7 @@ fn sidebar_edge_arming_paging_and_top_apps_drop_across_profiles(cx: &mut TestApp
         let at_edge = edge_pt(b.row(cx, &e));
         let _v = b.drag_row_to(cx, &d, at_edge);
         assert_eq!(b.drag_state().profiles.edge.edge(), Some(Edge::Right));
-        b.next_frames(cx, drag::EDGE_HOLD_MS + 200);
+        b.next_frames(cx, drag::EDGE_HOLD_DEBOUNCE_MS + 200);
         assert_eq!(b.profile(), work);
         release(&mut b.visual(cx), at_edge);
 
@@ -535,7 +535,7 @@ fn sidebar_edge_arming_paging_and_top_apps_drop_across_profiles(cx: &mut TestApp
         b.wait_paging(cx);
         let ds = b.drag_state();
         assert_eq!((ds.profiles.edge.edge(), ds.aim.over_tiles), (None, true));
-        b.next_frames(cx, drag::EDGE_HOLD_MS + 200);
+        b.next_frames(cx, drag::EDGE_HOLD_DEBOUNCE_MS + 200);
         assert_eq!(b.profile(), work);
         release(&mut b.visual(cx), resting);
         b.assert_tile_in(&d, &work);

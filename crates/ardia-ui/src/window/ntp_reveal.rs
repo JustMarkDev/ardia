@@ -7,7 +7,7 @@ use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Task, div};
 
 use crate::sidebar::motion_clock;
 
-pub const MAX_HOLD: Duration = Duration::from_millis(650);
+pub const HOLD_TIMEOUT: Duration = Duration::from_millis(650);
 const READY_PROGRESS: f32 = 0.5;
 
 pub fn page_attach_background(loading: bool, look: &crate::look::Look) -> gpui::Hsla {
@@ -73,7 +73,7 @@ impl NtpReveal {
                 saw_loading: tab.live.loading,
             });
             self.task = Some(cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(MAX_HOLD).await;
+                cx.background_executor().timer(HOLD_TIMEOUT).await;
                 let _ = this.update(cx, |view, cx| {
                     if field(view).expire(&target) {
                         cx.notify();
@@ -93,7 +93,7 @@ impl NtpReveal {
         }
         let ready = (hold.saw_loading && !tab.live.loading)
             || (!tab.title.is_empty() && tab.live.progress >= READY_PROGRESS)
-            || now.saturating_duration_since(hold.started) >= MAX_HOLD;
+            || now.saturating_duration_since(hold.started) >= HOLD_TIMEOUT;
         if ready {
             return self.clear();
         }

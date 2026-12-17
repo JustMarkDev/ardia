@@ -1,0 +1,53 @@
+id: no-literal-shadow
+language: rust
+severity: error
+message: "a shadow with a hand-picked offset or blur bypasses the shadow levels"
+note: "Use shadows(&shadow::LEVEL, dark), level_shadow(..), glass_shadow(..) or contact_shadows(p) from crate::primitives, or add a named level to primitives::tokens::shadow."
+files:
+  - crates/ardia-ui/src/**
+ignores:
+  - crates/ardia-ui/src/primitives/**
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - third_party/**
+utils:
+  number:
+    any:
+      - kind: float_literal
+      - kind: integer_literal
+rule:
+  all:
+    - any:
+        - all:
+            - any:
+                - matches: number
+                - all:
+                    - kind: unary_expression
+                    - has:
+                        matches: number
+            - follows:
+                stopBy: end
+                regex: '^,$'
+            - inside:
+                kind: arguments
+                inside:
+                  kind: call_expression
+                  has:
+                    field: function
+                    regex: '^(\w+::)*shadow$'
+        - all:
+            - matches: number
+            - follows:
+                stopBy: end
+                regex: '^,$'
+            - inside:
+                kind: token_tree
+                follows:
+                  kind: identifier
+                  regex: '^shadow$'
+                  not:
+                    follows:
+                      regex: '^\.$'
+    - not:
+        matches: in-test-code

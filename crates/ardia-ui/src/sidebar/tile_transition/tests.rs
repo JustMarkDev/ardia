@@ -466,9 +466,10 @@ fn swatches_follow_every_selected_top_app_mode() {
     };
     for appearance in [gpui::WindowAppearance::Dark, gpui::WindowAppearance::Light] {
         let mut look = crate::look::Look::new(&state, "missing", appearance);
+        let tokens = row_look::tokens_for(&look);
         let style = |quiet: bool, mode: SelectedTopApp| TileStyle {
             quiet,
-            tokens: row_look::sidebar_tokens(look.dark, false),
+            tokens,
             mode,
         };
         look.glass = false;
@@ -481,10 +482,7 @@ fn swatches_follow_every_selected_top_app_mode() {
         assert_eq!(outline.wash.a, 0.0);
         assert!(outline.look.ring.is_some());
         let quiet = TileSwatch::of(template, &look, style(true, SelectedTopApp::Ring));
-        assert_eq!(
-            quiet.wash,
-            row_look::sidebar_tokens(look.dark, false).quiet_tile_live
-        );
+        assert_eq!(quiet.wash, tokens.quiet_tile_live);
         look.glass = true;
         let glass = TileSwatch::of(template, &look, style(false, SelectedTopApp::Ring));
         assert_eq!(glass.settle, Settle::Glass(template));

@@ -1,10 +1,9 @@
 use std::time::Instant;
 
-use ardia_theme::motion::Spring;
+use ardia_theme::motion::{Spring, ease};
 
 use crate::sidebar::motion_clock;
 
-pub const SNAPPY: Spring = Spring::SPLIT_SIZE;
 pub const SMOOTH: Spring = Spring::SMOOTH;
 pub const SETTLE_EPSILON: f64 = 0.001;
 
@@ -19,14 +18,8 @@ impl Curve {
     fn progress(self, seconds: f32) -> f32 {
         match self {
             Curve::Spring(spring) => spring.value(f64::from(seconds), 0.0) as f32,
-            Curve::EaseOut(length) => {
-                let x = (seconds / length.max(f32::EPSILON)).clamp(0.0, 1.0);
-                1.0 - (1.0 - x).powi(3)
-            }
-            Curve::EaseIn(length) => {
-                let x = (seconds / length.max(f32::EPSILON)).clamp(0.0, 1.0);
-                x * x
-            }
+            Curve::EaseOut(length) => ease::out_cubic(seconds / length.max(f32::EPSILON)),
+            Curve::EaseIn(length) => ease::in_quad(seconds / length.max(f32::EPSILON)),
         }
     }
 
@@ -97,14 +90,14 @@ mod tests {
     #[test]
     fn tweens_run_from_start_to_target_and_retarget_from_where_they_are() {
         let start = Instant::now();
-        let mut tween = Tween::starting(1.0, 1.02, Curve::Spring(SNAPPY), start);
+        let mut tween = Tween::starting(1.0, 1.02, Curve::Spring(Spring::SPLIT_SIZE), start);
         assert!((tween.value(start) - 1.0).abs() < 1e-6);
         let later = start + Duration::from_secs(2);
         assert!((tween.value(later) - 1.02).abs() < 1e-6);
         assert!(tween.done(later));
         let mid = start + Duration::from_millis(50);
         let at = tween.value(mid);
-        tween.retarget(0.98, Curve::Spring(SNAPPY), mid);
+        tween.retarget(0.98, Curve::Spring(Spring::SPLIT_SIZE), mid);
         assert!((tween.value(mid) - at).abs() < 1e-6);
         let ease = Tween::starting(0.0, 1.0, Curve::EaseOut(0.25), start);
         assert!(ease.value(start + Duration::from_millis(125)) > 0.5);

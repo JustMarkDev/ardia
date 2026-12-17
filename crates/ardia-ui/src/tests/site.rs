@@ -6,13 +6,15 @@ use gpui::{TestAppContext, point, px, size};
 use super::support::send_and_park as send;
 use crate::mock::HostCall;
 use crate::msg::Msg;
+use crate::sidebar::motion_clock;
+use crate::site::model::ZOOM_BUBBLE_TIMEOUT_MS;
 use crate::site::model::{
     AutofillAsk, BlockedPopupItem, DeviceAsk, DeviceOptionView, EngineOfferAsk, ExternalAppAsk,
     HiddenElement, HiddenList, PageSelection, PasswordAsk, PermissionAsk, PopupsAnswer,
     SelectionRect, SettingValue, SiteBlocker, SiteSettings,
 };
 use crate::site::{SiteAnswer, SiteMsg, SitePage, SitePanel};
-use crate::tests::support::Browser;
+use crate::tests::support::{Browser, SteppedClock};
 
 fn web_browser(cx: &mut TestAppContext) -> (Browser, ardia_state::TabId) {
     let browser = Browser::open(cx);
@@ -522,22 +524,57 @@ fn blocked_popups_and_hidden_elements_panels(cx: &mut TestAppContext) {
     ])));
 }
 
+fn open_popover(browser: &Browser) -> Option<Popover> {
+    browser
+        .state()
+        .window(browser.window.as_str())
+        .and_then(|w| w.chrome.popover.clone())
+}
+
 #[gpui::test]
 fn zoom_bubble_opens_on_keyboard_zoom_and_closes_itself(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let (browser, _tab) = web_browser(cx);
     send(&browser, cx, Msg::command("zoomIn"));
-    let open = |browser: &Browser| {
-        browser
-            .state()
-            .window(browser.window.as_str())
-            .and_then(|w| w.chrome.popover.clone())
-    };
-    assert_eq!(open(&browser), Some(Popover::Zoom));
+    assert_eq!(open_popover(&browser), Some(Popover::Zoom));
     assert!(browser.bounds(cx, "site-zoom-panel").is_some());
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(1600));
+    let past_close = std::time::Duration::from_millis(ZOOM_BUBBLE_TIMEOUT_MS + 100);
+    motion_clock::advance(past_close);
+    cx.executor().advance_clock(past_close);
     cx.run_until_parked();
-    assert_eq!(open(&browser), None);
+    assert_eq!(open_popover(&browser), None);
+}
+
+#[gpui::test]
+fn zoom_bubble_closes_on_the_motion_clock_not_the_executor(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let (browser, _tab) = web_browser(cx);
+    send(&browser, cx, Msg::command("zoomIn"));
+    assert_eq!(open_popover(&browser), Some(Popover::Zoom));
+    let close = std::time::Duration::from_millis(ZOOM_BUBBLE_TIMEOUT_MS);
+    cx.executor().advance_clock(close * 2);
+    cx.run_until_parked();
+    assert_eq!(
+        open_popover(&browser),
+        Some(Popover::Zoom),
+        "the executor passing the close delay alone keeps the bubble while the motion clock holds"
+    );
+    motion_clock::advance(close - std::time::Duration::from_millis(1));
+    cx.executor().advance_clock(close);
+    cx.run_until_parked();
+    assert_eq!(
+        open_popover(&browser),
+        Some(Popover::Zoom),
+        "the bubble stays until the motion clock reaches the close delay"
+    );
+    motion_clock::advance(std::time::Duration::from_millis(1));
+    cx.executor().advance_clock(close);
+    cx.run_until_parked();
+    assert_eq!(
+        open_popover(&browser),
+        None,
+        "the bubble closes once the motion clock reaches the close delay"
+    );
 }
 
 #[gpui::test]
@@ -573,22 +610,18 @@ fn clicking_the_zoom_indicator_under_the_bubble_keeps_the_popover_open(cx: &mut 
 
 #[gpui::test]
 fn command_scroll_zoom_shows_the_zoom_bubble(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let (browser, tab) = web_browser(cx);
-    let open = |browser: &Browser| {
-        browser
-            .state()
-            .window(browser.window.as_str())
-            .and_then(|w| w.chrome.popover.clone())
-    };
-    assert_eq!(open(&browser), None);
+    assert_eq!(open_popover(&browser), None);
     browser.host.zoom_by_user(browser.window.clone(), tab);
     cx.run_until_parked();
-    assert_eq!(open(&browser), Some(Popover::Zoom));
+    assert_eq!(open_popover(&browser), Some(Popover::Zoom));
     assert!(browser.view(cx, |view| view.site.zoom_bubble));
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(1600));
+    let past_close = std::time::Duration::from_millis(ZOOM_BUBBLE_TIMEOUT_MS + 100);
+    motion_clock::advance(past_close);
+    cx.executor().advance_clock(past_close);
     cx.run_until_parked();
-    assert_eq!(open(&browser), None);
+    assert_eq!(open_popover(&browser), None);
 }
 
 #[gpui::test]

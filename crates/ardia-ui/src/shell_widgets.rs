@@ -16,10 +16,10 @@ use serde_json::json;
 
 use crate::chrome_slots::{SlotId, native_slot};
 use crate::plugins::markdown::{Block, Span, parse_markdown};
-use crate::primitives::controls::{PushButton, field_metrics};
+use crate::primitives::controls::{ButtonKind, PushButton, field_metrics};
 use crate::primitives::text_input::{InputEvent, InputStyle, TextInput};
 use crate::primitives::theme_bridge::hsla;
-use crate::primitives::tokens::space;
+use crate::primitives::tokens::{SheetSize, space};
 use crate::primitives::virtual_list::{self, VirtualItem};
 use crate::sidebar::motion_clock;
 use ardia_theme::tokens::{DARK, concentric, radius};
@@ -534,16 +534,15 @@ impl NativeWidget for VirtualListWidget {
             })
             .render(|index, _| {
                 let emitter = emitter.clone();
-                crate::primitives::list::ListRow::option(
+                crate::primitives::list::ListRow::compact_option(
                     index,
                     items[index].clone(),
                     selected == Some(index),
                     chosen,
                     hover,
+                    text,
                 )
                 .h(px(row))
-                .px(px(space::M))
-                .text_color(text)
                 .on_click(move |_, _, _| {
                     emitter.emit("select", &json!(index));
                 })
@@ -572,15 +571,20 @@ fn spans_text(spans: &[Span]) -> SharedString {
     SharedString::from(out)
 }
 
+pub(crate) fn markdown_heading_size(level: u8) -> f32 {
+    use crate::primitives::tokens::type_size;
+    match level {
+        1 => type_size::display(),
+        2 => type_size::large(),
+        3 => type_size::title(),
+        _ => type_size::body(),
+    }
+}
+
 fn block(block: &Block, text: Hsla, muted: Hsla, code: Hsla, depth: usize) -> AnyElement {
     match block {
         Block::Heading { level, spans } => div()
-            .text_size(px(match level {
-                1 => 20.0,
-                2 => 17.0,
-                3 => 15.0,
-                _ => 13.0,
-            }))
+            .text_size(px(markdown_heading_size(*level)))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(text)
             .child(spans_text(spans))
@@ -1230,95 +1234,75 @@ impl NativeWidget for ModalWidget {
         true
     }
 
-    fn render(&self, cx: WidgetContext<'_>, _: &mut Window, _: &mut App) -> AnyElement {
+    fn render(&self, cx: WidgetContext<'_>, window: &mut Window, app: &mut App) -> AnyElement {
         if cx.prop_bool("open") == Some(false) {
             return div().into_any_element();
         }
+        let p = crate::alert::window_palette(window, app);
         let title = clip(cx.prop_str("title").unwrap_or(""), 256).to_owned();
         let message = clip(cx.prop_str("message").unwrap_or(""), 4096).to_owned();
         let confirm_label = clip(cx.prop_str("confirmLabel").unwrap_or("OK"), 64).to_owned();
         let cancel_label = cx
             .prop_str("cancelLabel")
             .map(|label| clip(label, 64).to_owned());
-        let destructive = cx.prop_bool("destructive").unwrap_or(false);
-        let body_size = px(crate::primitives::tokens::type_size::body());
-        let text = color(&cx, "foreground", hsla(DARK.text_primary));
-        let muted = color(&cx, "muted", text.opacity(0.65));
-        let card_bg = color(&cx, "elevated", hsla(DARK.popover_fill));
-        let border = color(&cx, "border", text.opacity(0.18));
-        let confirm_bg = if destructive {
-            color(&cx, "danger", hsla(DARK.destructive))
+        let confirm_kind = if cx.prop_bool("destructive").unwrap_or(false) {
+            ButtonKind::Destructive
         } else {
-            color(&cx, "accent", hsla(DARK.accent))
+            ButtonKind::Primary
         };
-        let confirm_fg = color(&cx, "accent-foreground", hsla(DARK.on_accent));
         let dismiss_emitter = cx.emitter.clone();
         let confirm_emitter = cx.emitter.clone();
         let cancel_emitter = cx.emitter;
-        let mut actions = div()
-            .flex()
-            .flex_row()
-            .justify_end()
-            .gap(px(space::M))
-            .pt(px(space::M));
-        if let Some(cancel) = cancel_label {
-            actions = actions.child(PushButton::tinted(
-                SharedString::from(format!("{:?}-cancel", cx.id)),
-                cancel,
-                text,
-                None,
-                Some(border),
-                move |_, _, _| {
+        let cancel = cancel_label.map(|label| {
+            PushButton::new(tab_faces::named(&cx.id, "cancel"), label, &p)
+                .on_click(move |_, _, _| {
                     cancel_emitter.emit("cancel", &json!(null));
-                },
-            ));
-        }
-        actions = actions.child(PushButton::tinted(
-            SharedString::from(format!("{:?}-confirm", cx.id)),
-            confirm_label,
-            confirm_fg,
-            Some(confirm_bg),
-            None,
-            move |_, _, _| {
-                confirm_emitter.emit("confirm", &json!(null));
-            },
-        ));
-        let card = div()
-            .id(SharedString::from(format!("{:?}-card", cx.id)))
-            .w(px(360.0))
-            .max_w_full()
-            .p(px(18.0))
-            .rounded(px(radius::sheet()))
-            .bg(card_bg)
-            .border_1()
-            .border_color(border)
-            .flex()
-            .flex_col()
-            .gap(px(space::M))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .when(!title.is_empty(), |this| {
-                this.child(
-                    div()
-                        .text_size(px(crate::primitives::tokens::type_size::title()))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(text)
-                        .child(title),
-                )
-            })
-            .when(!message.is_empty(), |this| {
-                this.child(div().text_size(body_size).text_color(muted).child(message))
-            })
-            .children(cx.children)
-            .child(actions);
-        styled(
-            crate::primitives::sheets::Dialog::layer(cx.id.clone())
-                .debug_selector(|| "shell-modal".to_owned())
-                .occlude()
-                .bg(hsla(DARK.scrim.with_alpha(0.45)))
-                .on_mouse_down(MouseButton::Left, move |_, _, _| {
-                    dismiss_emitter.emit("dismiss", &json!(null));
                 })
-                .child(card),
+                .into_any_element()
+        });
+        let confirm = PushButton::new(tab_faces::named(&cx.id, "confirm"), confirm_label, &p)
+            .kind(confirm_kind)
+            .on_click(move |_, _, _| {
+                confirm_emitter.emit("confirm", &json!(null));
+            })
+            .into_any_element();
+        let dialog = crate::primitives::sheets::Dialog::sheet(
+            tab_faces::named(&cx.id, "dialog"),
+            SheetSize::S,
+            &p,
+        )
+        .selector("shell-modal-dialog")
+        .on_dismiss(move |_, _| {
+            dismiss_emitter.emit("dismiss", &json!(null));
+        })
+        .when(!title.is_empty(), |dialog| {
+            dialog.child(crate::primitives::sheets::dialog_title(
+                title, None, None, &p,
+            ))
+        })
+        .when(!message.is_empty(), |dialog| {
+            dialog.child(
+                div()
+                    .mt(px(space::M))
+                    .whitespace_normal()
+                    .text_color(p.text_secondary)
+                    .child(message),
+            )
+        })
+        .children(cx.children)
+        .child(crate::primitives::sheets::dialog_actions(
+            None,
+            None,
+            cancel.into_iter().chain([confirm]),
+            &p,
+        ));
+        styled(
+            div()
+                .id(cx.id.clone())
+                .debug_selector(|| "shell-modal".to_owned())
+                .absolute()
+                .inset_0()
+                .child(dialog),
             cx.style,
         )
         .into_any_element()

@@ -91,6 +91,15 @@ pub fn pose(rise: Rise, t: f32, size: Option<(f32, f32)>) -> Pose {
     }
 }
 
+pub fn rise_pose(rise: Rise, t: f32, size: Option<(f32, f32)>) -> Pose {
+    let t = if crate::sidebar::motion_clock::still() {
+        1.0
+    } else {
+        t
+    };
+    pose(rise, t, size)
+}
+
 thread_local! {
     static SIZES: RefCell<HashMap<ElementId, (f32, f32)>> = RefCell::new(HashMap::new());
 }
@@ -142,7 +151,7 @@ pub fn rise_over(
             id,
             Animation::new(length).with_easing(move |t| curve.ease(t)),
             move |el, t| {
-                let pose = pose(rise, t, measured(&key));
+                let pose = rise_pose(rise, t, measured(&key));
                 el.opacity(pose.opacity)
                     .when(rise.scaled, |el| el.scale(pose.scale))
                     .left(px(pose.dx))
@@ -152,16 +161,33 @@ pub fn rise_over(
         .into_any_element()
 }
 
-pub fn fall(element: impl IntoElement, rise: Rise, t: f32, size: Option<(f32, f32)>) -> AnyElement {
-    let pose = pose(rise, t, size);
-    div()
-        .relative()
-        .opacity(pose.opacity)
+fn styled(el: gpui::Div, rise: Rise, pose: Pose) -> gpui::Div {
+    el.opacity(pose.opacity)
         .opacity_group()
         .when(rise.scaled, |el| el.scale(pose.scale))
         .left(px(pose.dx))
         .top(px(pose.dy))
+}
+
+pub fn fall(element: impl IntoElement, rise: Rise, t: f32, size: Option<(f32, f32)>) -> AnyElement {
+    styled(div().relative(), rise, pose(rise, t, size))
         .child(element)
+        .into_any_element()
+}
+
+pub fn posed(
+    id: impl Into<ElementId>,
+    element: impl IntoElement,
+    rise: Rise,
+    shown: f32,
+) -> AnyElement {
+    let id: ElementId = id.into();
+    let pose = pose(rise, shown, measured(&id));
+    div()
+        .relative()
+        .when(shown < 1.0, |el| styled(el, rise, pose))
+        .child(element)
+        .child(measure(id))
         .into_any_element()
 }
 
@@ -214,6 +240,20 @@ mod tests {
         assert!((timing_default(0.5) - 0.5).abs() < 1e-4);
         assert!(timing_default(0.25) < 0.25);
         assert!((timing_default(0.25) + timing_default(0.75) - 1.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn reduced_motion_lands_a_rise_on_its_first_frame() {
+        let rise = Rise::popover(OriginX::Right, false);
+        crate::sidebar::motion_clock::note_still(true);
+        let first = rise_pose(rise, 0.0, Some((300.0, 200.0)));
+        crate::sidebar::motion_clock::note_still(false);
+        assert_eq!(first, pose(rise, 1.0, Some((300.0, 200.0))));
+        assert_eq!(first.opacity, 1.0);
+        assert_eq!(
+            rise_pose(rise, 0.0, Some((300.0, 200.0))),
+            pose(rise, 0.0, Some((300.0, 200.0)))
+        );
     }
 
     #[test]

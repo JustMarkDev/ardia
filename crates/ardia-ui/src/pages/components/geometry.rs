@@ -1,6 +1,6 @@
 use super::foundations::metric;
 use super::*;
-use crate::primitives::controls::{POPOVER_BORDER, field_box, focus_ring};
+use crate::primitives::controls::{POPOVER_BORDER, field_box, focus_ring, tinted_shadows};
 use crate::primitives::tokens::{border, shadow, shadows, sheet_width};
 use ardia_theme::layout::{panel, sidebar};
 use ardia_theme::tokens::popover_width;
@@ -284,6 +284,16 @@ impl Gallery {
                 "Elevation",
                 "Three tiers  ·  Flat border, floating popover, modal overlay",
                 row().gap(px(space::XXXL)).children(tiles),
+            ))
+            .child(titled(
+                p,
+                "Tile glow",
+                "A tinted contact glow under a ringed pinned tile",
+                div()
+                    .size(px(space::HUGE))
+                    .rounded(px(radius::control()))
+                    .bg(p.panel)
+                    .shadow(tinted_shadows(p.mark, &shadow::TILE_GLOW, p.dark)),
             ))
     }
 

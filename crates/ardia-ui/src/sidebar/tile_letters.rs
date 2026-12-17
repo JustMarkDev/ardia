@@ -1,3 +1,4 @@
+use crate::primitives::tokens::typography::TextRole;
 use std::collections::HashMap;
 
 use crate::scale::px;
@@ -5,14 +6,13 @@ use ardia_state::tabs::Tab;
 pub use ardia_state::tile_letters::{MAX, MAX_LENGTH, clean_tile_letters};
 use ardia_state::{BrowserState, TabId};
 use gpui::{
-    AnchoredPositionMode, AnyElement, App, Bounds, Context, Entity, FontWeight, IntoElement,
-    ParentElement, Pixels, Render, RenderOnce, Styled, Window, anchored, canvas, deferred, div,
-    point, prelude::*,
+    AnchoredPositionMode, AnyElement, App, Bounds, Context, Entity, IntoElement, ParentElement,
+    Pixels, Render, RenderOnce, Styled, Window, anchored, canvas, deferred, div, point, prelude::*,
 };
 
 use crate::look::Palette;
 use crate::msg::{Emit, Msg};
-use crate::primitives::controls::{ButtonKind, PushButton, glass_panel, text_field_box};
+use crate::primitives::controls::{ButtonKind, PushButton, text_field_box};
 use crate::primitives::text_input::{InputEvent, InputStyle, TextInput};
 use crate::primitives::tokens::space;
 use crate::window::chrome::Chrome;
@@ -250,7 +250,7 @@ impl Render for LettersView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.p;
         let draft = self.input.read(cx).text().to_owned();
-        glass_panel("tile-letters", p.glass, RADIUS, &p)
+        p.popover_panel("tile-letters", RADIUS)
             .debug_selector(|| "tile-letters".into())
             .w(px(WIDTH))
             .p(px(PAD))
@@ -258,9 +258,8 @@ impl Render for LettersView {
             .flex_col()
             .gap(px(GAP))
             .child(
-                div()
-                    .text_size(px(crate::primitives::tokens::type_size::small()))
-                    .font_weight(FontWeight::SEMIBOLD)
+                TextRole::SupportingStrong
+                    .apply(div())
                     .text_color(p.text)
                     .child(crate::i18n::t("Tile Letters")),
             )

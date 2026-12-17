@@ -1,8 +1,9 @@
+use crate::primitives::tokens::typography::TextRole;
 use crate::scale::px;
 use ardia_state::{ProfileId, extension_rules};
 use gpui::{
-    AnyElement, ClipboardItem, Context, Entity, FontWeight, IntoElement, ParentElement,
-    SharedString, Styled, Subscription, Window, div, prelude::*,
+    AnyElement, ClipboardItem, Context, Entity, IntoElement, ParentElement, SharedString, Styled,
+    Subscription, Window, div, prelude::*,
 };
 use serde_json::Value;
 
@@ -33,7 +34,7 @@ pub const OPEN_SITES: &str = "settings:sub:open:sites";
 pub const OPEN_SITE_SEARCH: &str = "settings:sub:open:siteSearch";
 pub const OPEN_OTHER_ENGINES: &str = "settings:sub:open:otherEngines";
 pub const EXPORT_BOOKMARKS: &str = "settings:sub:exportBookmarks";
-pub const SECTION_TOP: f32 = 20.0;
+pub const SECTION_TOP: f32 = space::XXL;
 pub const SUBPAGE_TOP: f32 = 35.0;
 pub const FIELD_WIDTH: f32 = 250.0;
 pub const SEARCH_WIDTH: f32 = 200.0;
@@ -319,13 +320,8 @@ pub(crate) trait TitleLine {
 impl TitleLine for Row {
     fn title_line(self, title: impl Into<SharedString>) -> Self {
         let title: SharedString = title.into();
-        self.title_element(
-            div()
-                .text_size(px(crate::primitives::tokens::type_size::body()))
-                .line_height(px(crate::primitives::tokens::line_height::body()))
-                .child(title.clone()),
-        )
-        .label(title)
+        self.title_element(TextRole::Body.apply(div()).child(title.clone()))
+            .label(title)
     }
 }
 
@@ -547,29 +543,22 @@ fn passwords_page(view: &SettingsWindowView, profile: &ProfileId) -> AnyElement 
                 .debug_selector(|| "passwords-locked".into())
                 .mt(px(EMPTY_TOP))
                 .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(space::M))
-                .child(icon(Icon::LockFill, 26., p.text_tertiary))
                 .child(
-                    div()
-                        .text_size(px(crate::primitives::tokens::type_size::title()))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(crate::i18n::t("Passwords are locked")),
+                    crate::primitives::list::empty_state(
+                        Icon::LockFill,
+                        crate::i18n::t("Passwords are locked"),
+                        Some(
+                            crate::i18n::t(passwords_locked_detail(crate::platform_copy::PLATFORM))
+                                .into(),
+                        ),
+                        &p,
+                    )
+                    .child(tagged(
+                        "passwords-unlock".into(),
+                        button(view, "passwords-unlock", "Unlock", sub("unlock"))
+                            .kind(ButtonKind::Primary),
+                    )),
                 )
-                .child(
-                    div()
-                        .text_size(px(crate::primitives::tokens::type_size::small()))
-                        .text_color(p.text_secondary)
-                        .child(crate::i18n::t(passwords_locked_detail(
-                            crate::platform_copy::PLATFORM,
-                        ))),
-                )
-                .child(tagged(
-                    "passwords-unlock".into(),
-                    button(view, "passwords-unlock", "Unlock", sub("unlock"))
-                        .kind(ButtonKind::Primary),
-                ))
                 .into_any_element(),
         );
         return div().children(out).into_any_element();
@@ -1334,11 +1323,11 @@ fn extension_image(
     let frame = div().flex_none().size(px(side));
     match image {
         Some(image) => frame
-            .child(
-                gpui::img(image)
-                    .size(px(side))
-                    .opacity(if ext.enabled { 1. } else { 0.5 }),
-            )
+            .child(gpui::img(image).size(px(side)).opacity(if ext.enabled {
+                1.
+            } else {
+                ardia_theme::tokens::opacity::HALF
+            }))
             .into_any_element(),
         None => frame
             .flex()
@@ -1670,12 +1659,7 @@ fn extension_page(view: &SettingsWindowView, profile: &ProfileId, id: &str) -> A
     );
     let header_row = row("ext-head", &p)
         .icon(extension_icon(&ext, DETAILS_ICON))
-        .title_element(
-            div()
-                .text_size(px(crate::primitives::tokens::type_size::title()))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(ext.name.clone()),
-        )
+        .title_element(TextRole::Title.apply(div()).child(ext.name.clone()))
         .description(ext.version_line())
         .child(toggle_control(
             view,
@@ -1690,10 +1674,9 @@ fn extension_page(view: &SettingsWindowView, profile: &ProfileId, id: &str) -> A
         .child(group(&p, [header_row]))
         .when(!ext.description.is_empty(), |this| {
             this.child(
-                div()
-                    .mt(px(14.))
-                    .text_size(px(crate::primitives::tokens::type_size::body()))
-                    .line_height(px(crate::primitives::tokens::line_height::body()))
+                TextRole::Body
+                    .apply(div())
+                    .mt(px(space::XL))
                     .text_color(p.text_secondary)
                     .child(ext.description.clone()),
             )
@@ -3405,9 +3388,39 @@ fn sheet_row(p: &Palette, id: String, title: &str, control: AnyElement) -> AnyEl
         .into_any_element()
 }
 
+thread_local! {
+    static INSTALL_SHEET: std::cell::RefCell<crate::primitives::presence::Presence<Sheet>> =
+        std::cell::RefCell::new(Default::default());
+}
+
+fn install_sheet(view: &SettingsWindowView, cx: &gpui::App) -> Option<AnyElement> {
+    let installing = view
+        .sub
+        .sheet
+        .as_ref()
+        .filter(|sheet| matches!(sheet, Sheet::ExtensionInstall { .. }));
+    let now = crate::sidebar::motion_clock::now_in(cx);
+    let still = crate::sidebar::motion_clock::still();
+    let (present, running) = INSTALL_SHEET.with_borrow_mut(|presence| {
+        let present = presence.update(installing, now, still);
+        (present, presence.running(now))
+    });
+    let present = present.filter(|_| installing.is_some() || view.sub.sheet.is_none())?;
+    Some(
+        div()
+            .size_full()
+            .child(install_dialog(view, present)?)
+            .child(crate::primitives::presence::ticking(running))
+            .into_any_element(),
+    )
+}
+
 pub fn sheet(view: &SettingsWindowView, cx: &gpui::App) -> Option<AnyElement> {
     use crate::primitives::sheets::{Dialog, dialog_actions, dialog_title};
     use crate::primitives::tokens::SheetSize;
+    if let Some(install) = install_sheet(view, cx) {
+        return Some(install);
+    }
     let sheet = view.sub.sheet.clone()?;
     let p = view.look.p;
     let profile = profile_of(view)?;
@@ -3428,14 +3441,7 @@ pub fn sheet(view: &SettingsWindowView, cx: &gpui::App) -> Option<AnyElement> {
     let cancel = button(view, "sub-sheet-cancel", "Cancel", sub("sheetClose")).into_any_element();
     let element = match sheet {
         Sheet::ResetId { done } => crate::settings::general_subpages::reset_sheet(view, done),
-        Sheet::ExtensionInstall {
-            name,
-            icon,
-            warnings,
-            path,
-            error,
-            busy,
-        } => install_dialog(view, &name, icon, &warnings, &path, error, busy),
+        Sheet::ExtensionInstall { .. } => return None,
         Sheet::AddSite {
             name,
             error,
@@ -3902,13 +3908,20 @@ pub fn sheet(view: &SettingsWindowView, cx: &gpui::App) -> Option<AnyElement> {
 
 fn install_dialog(
     view: &SettingsWindowView,
-    name: &str,
-    icon: Option<String>,
-    warnings: &[String],
-    path: &str,
-    error: Option<String>,
-    busy: bool,
-) -> AnyElement {
+    install: crate::primitives::presence::Present<Sheet>,
+) -> Option<AnyElement> {
+    let showing = install.showing;
+    let Sheet::ExtensionInstall {
+        name,
+        icon,
+        warnings,
+        path,
+        error,
+        busy,
+    } = install.item
+    else {
+        return None;
+    };
     use crate::popovers::extension_dialogs::{
         EXTENSION_ICON, NO_PERMISSIONS, PERMISSIONS_MAX_HEIGHT,
     };
@@ -3926,7 +3939,7 @@ fn install_dialog(
     };
     let close_emit = view.emit.clone();
     let dialog = Dialog::new("extension-install-sheet", SheetSize::S, &p)
-        .animated(true)
+        .showing(showing)
         .on_dismiss(move |window, cx| {
             if !busy {
                 close_emit.send(sub("sheetClose"), window, cx)
@@ -3949,7 +3962,8 @@ fn install_dialog(
                 [primary_pill("install-ok", "OK", &p, send("sheetClose"))],
                 &p,
             ))
-            .into_any_element();
+            .into_any_element()
+            .into();
     }
     let glyph = icon
         .as_deref()
@@ -4032,4 +4046,5 @@ fn install_dialog(
         )
         .child(dialog_actions(None, None, [cancel, add], &p))
         .into_any_element()
+        .into()
 }

@@ -1,14 +1,16 @@
+use crate::primitives::tokens::typography::TextRole;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, FontWeight, IntoElement, NativeView, ObjectFit, ParentElement, SharedString,
-    Styled, StyledImage, div, img, prelude::*,
+    AnyElement, IntoElement, NativeView, ObjectFit, ParentElement, SharedString, Styled,
+    StyledImage, div, img, prelude::*,
 };
 
 use crate::host::UiHost;
 use crate::look::Palette;
-use crate::primitives::controls::{ButtonKind, Checkbox, PushButton};
+use crate::primitives::controls::{Badge, BadgeSize, BadgeTone, ButtonKind, Checkbox, PushButton};
 use crate::primitives::icons::Icon;
+use crate::primitives::list::group_box;
 use crate::primitives::tokens::radius;
 use crate::scale::px;
 
@@ -78,12 +80,8 @@ pub fn record_section(
                 .into_any_element()
         }
     };
-    div()
+    group_box(p)
         .mt(px(space::L))
-        .rounded(px(radius::card()))
-        .bg(p.group_box)
-        .border(px(1.))
-        .border_color(p.group_stroke)
         .p(px(SECTION_PAD))
         .flex()
         .flex_col()
@@ -158,11 +156,10 @@ fn recorded_row(
                     .items_center()
                     .gap(px(space::M))
                     .child(
-                        div()
+                        TextRole::Label
+                            .apply(div())
                             .flex_1()
                             .min_w_0()
-                            .text_size(px(crate::primitives::tokens::type_size::body()))
-                            .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.text)
                             .child(summary),
                     )
@@ -189,18 +186,14 @@ fn recorded_row(
         .child(
             div()
                 .absolute()
-                .top(px(4.))
-                .right(px(4.))
-                .px(px(space::XS))
-                .rounded(px(radius::badge()))
-                .bg(p.scrim)
-                .text_size(px(crate::primitives::tokens::type_size::tiny()))
-                .line_height(px(crate::primitives::tokens::line_height::tiny()))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(crate::primitives::theme_bridge::hsla(
-                    ardia_theme::tokens::media::FOREGROUND,
-                ))
-                .child(format_duration(recording.seconds)),
+                .top(px(space::XS))
+                .right(px(space::XS))
+                .child(
+                    Badge::new(format_duration(recording.seconds), p)
+                        .tone(BadgeTone::Scrim)
+                        .size(BadgeSize::Xs)
+                        .tag(),
+                ),
         );
     div()
         .flex()
@@ -214,9 +207,8 @@ fn recorded_row(
                 .flex()
                 .flex_col()
                 .child(
-                    div()
-                        .text_size(px(crate::primitives::tokens::type_size::body()))
-                        .font_weight(FontWeight::SEMIBOLD)
+                    TextRole::Label
+                        .apply(div())
                         .text_color(p.text)
                         .child(summary),
                 )

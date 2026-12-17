@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::scale::px;
 use ardia_state::windows::{BrowserWindow, Toast, ToastKind};
@@ -17,17 +17,20 @@ use crate::popovers::toast_keys::{self, keycap_chars};
 use crate::popovers::toast_motion::{self, IconMotion, Pose};
 use crate::primitives::a11y::{Accessible, Role};
 use crate::primitives::icons::{Icon, IconElement, symbol_icon};
-use crate::primitives::sheets::{
+use crate::primitives::presence::inert;
+use crate::primitives::toasts::{
     TOAST_ICON, TOAST_ICON_BOX, chip_button, chip_button_focusable, toast_capsule,
     toast_card_lines as sheet_toast, toast_glyph,
 };
-use crate::primitives::tokens::{Curve, duration, space, toast_layout};
+use crate::primitives::tokens::{duration, opacity, space, toast_layout};
 use crate::sidebar::motion_clock;
 use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
-use crate::window::page_overlays::window_colors;
+
+mod stack;
 
 pub use ardia_state::windows::{TOAST_ACTION_MS, next_toast_id};
+pub use stack::{MAX_FRAME_STEP_MS, ToastStack};
 pub const TOAST_MS: i64 = 2_600;
 
 pub const NEW_TAB_ACTION: &str = ardia_state::windows::NEW_TAB_TOAST_ACTION;
@@ -36,11 +39,11 @@ pub const NEW_TAB_LABEL: &str = "New tab opened. Go to the new tab.";
 pub const NEW_TAB_ICON: &str = "plus.square.on.square";
 pub const NEW_TAB_MS: i64 = 3_500;
 pub const COPIED_ICON: &str = "checkmark.circle.fill";
-pub const PRESSED_OPACITY: f32 = 0.7;
+pub const PRESSED_OPACITY: f32 = opacity::STRONG;
 pub const STACK_SLIDE: Duration = duration::BASE;
 pub const CAPSULE_MAX_CHARS: usize = 44;
 pub const CAPSULE_CHAR_WIDTH: f32 = 8.45;
-pub const TOAST_PRESS_GROUP: &str = crate::primitives::sheets::TOAST_PRESS_GROUP;
+pub const TOAST_PRESS_GROUP: &str = crate::primitives::toasts::TOAST_PRESS_GROUP;
 pub const REVEAL_ACTION: &str = "reveal:";
 pub const SHOW_SYNCED_TAB: &str = "showSyncedTab:";
 pub const OPEN_SETTINGS_ACTION: &str = "openSettings";
@@ -643,18 +646,19 @@ pub fn toast_pose_now(
     still: bool,
     leave_start: Option<i64>,
 ) -> Pose {
-    toast_pose_late(toast, 0, hold, now, still, leave_start)
+    toast_pose_late(toast, 0, 0, hold, now, still, leave_start)
 }
 
 pub fn toast_pose_late(
     toast: &Toast,
     late: i64,
+    arrived: i64,
     hold: &ToastHold,
     now: i64,
     still: bool,
     leave_start: Option<i64>,
 ) -> Pose {
-    let age = (now - toast.created_at - late).max(0) as f32;
+    let age = (now - toast.created_at - late + arrived).max(0) as f32;
     let arriving = if still {
         Pose::REST
     } else {
@@ -676,6 +680,13 @@ pub fn toast_pose_late(
     }
 }
 
+pub fn with_recovery(pose: Pose, recovery: Pose) -> Pose {
+    Pose {
+        opacity: pose.opacity.min(recovery.opacity).clamp(0.0, 1.0),
+        dy: pose.dy + recovery.dy,
+    }
+}
+
 pub fn toast_opacity_now(
     toast: &Toast,
     hold: &ToastHold,
@@ -685,14 +696,14 @@ pub fn toast_opacity_now(
     toast_pose_now(toast, hold, now, false, leave_start).opacity
 }
 
-pub fn toast_moving_late(toast: &Toast, late: i64, now: i64, leave_start: Option<i64>) -> bool {
+fn toast_moving_late(toast: &Toast, late: i64, now: i64, leave_start: Option<i64>) -> bool {
     let age = (now - toast.created_at - late) as f32;
     age < toast_motion::ARRIVE_MS
         || icon_motion(toast).is_some_and(|motion| motion.running(age))
         || leave_start.is_some_and(|start| now < start + toast_motion::LEAVE_MS)
 }
 
-pub fn motion_span_ms(toast: &Toast) -> i64 {
+fn motion_span_ms(toast: &Toast) -> i64 {
     let arrive = toast_motion::ARRIVE_MS as i64;
     icon_motion(toast).map_or(arrive, |motion| (motion.settled_ms() as i64).max(arrive))
 }
@@ -766,7 +777,7 @@ fn chips(c: &Chrome, toast: &Toast, focusable: bool) -> Vec<AnyElement> {
 }
 
 pub fn capsule_chars(room: Option<f32>) -> usize {
-    let text = crate::primitives::sheets::toast_width(room, false)
+    let text = crate::primitives::toasts::toast_width(room, false)
         - toast_layout::CAPSULE_ICON_INSET
         - TOAST_ICON_BOX
         - toast_layout::CAPSULE_GAP
@@ -912,10 +923,12 @@ fn new_tab_layers(symbol: SharedString, fallback: Icon, color: Hsla, age: f32) -
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct CardMotion {
     late: i64,
+    arrived: i64,
     now: i64,
     still: bool,
     leave_start: Option<i64>,
     recovery: Pose,
+    departing: Option<Pose>,
 }
 
 fn toast_card(
@@ -927,20 +940,21 @@ fn toast_card(
 ) -> AnyElement {
     let CardMotion {
         late,
+        arrived,
         now,
         still,
         leave_start,
         recovery,
+        departing,
     } = motion;
     let p = *c.p;
     let actions = chips(c, toast, focusable);
     let hold = c.ui.toast_hold;
-    let base_pose = toast_pose_late(toast, late, &hold, now, still, leave_start);
-    let pose = Pose {
-        opacity: base_pose.opacity.min(recovery.opacity).clamp(0.0, 1.0),
-        dy: base_pose.dy + recovery.dy,
-    };
-    let hoverable = holds_on_hover(toast) && leave_start.is_none();
+    let pose = departing.unwrap_or_else(|| {
+        let base = toast_pose_late(toast, late, arrived, &hold, now, still, leave_start);
+        with_recovery(base, recovery)
+    });
+    let hoverable = holds_on_hover(toast) && leave_start.is_none() && departing.is_none();
     let lines = title_lines(toast);
     let (title, detail) = match toast.message.split_once('\n') {
         Some((title, detail)) => (
@@ -952,7 +966,7 @@ fn toast_card(
     let id = toast.id;
     let glyph = toast_glyph_of(c, toast, late, still, now);
     let opened = opened_tab(toast).map(str::to_owned);
-    let pressed_hover = window_colors(c.look.dark).notice_hover;
+    let pressed_hover = c.p.row_hover;
     let keys = hinted_keys(toast);
     let mut keycap = keys.map(|keys| {
         div()
@@ -1043,301 +1057,37 @@ fn measure(id: u64) -> impl IntoElement {
     .inset_0()
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Shift {
-    from: f32,
-    at: Instant,
-}
-
-impl Shift {
-    fn offset(&self, now: Instant) -> f32 {
-        let t = now.saturating_duration_since(self.at).as_secs_f32() / STACK_SLIDE.as_secs_f32();
-        self.from * (1.0 - Curve::Enter.ease(t))
-    }
-
-    fn running(&self, now: Instant) -> bool {
-        now < self.at + STACK_SLIDE
-    }
-}
-
-#[derive(Debug, Default)]
-pub struct ToastStack {
-    shown: Vec<u64>,
-    shifts: HashMap<u64, Shift>,
-    clocks: HashMap<u64, MotionClock>,
-    leaving: HashMap<u64, Leave>,
-    recovering: HashMap<u64, Recover>,
-    frame_ms: i64,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Leave {
-    started: i64,
-    created_at: i64,
-    deadline: i64,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Recover {
-    from: Pose,
-    started: i64,
-    created_at: i64,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct MotionClock {
-    created_at: i64,
-    painted_at: i64,
-    age: i64,
-}
-
-pub const MAX_FRAME_STEP_MS: i64 = 34;
-
-impl ToastStack {
-    pub fn note_painted(&mut self, shown: &[&Toast], now_ms: i64, still: bool) -> Vec<u64> {
-        self.frame_ms = now_ms;
-        self.clocks.retain(|id, clock| {
-            shown
-                .iter()
-                .any(|toast| toast.id == *id && toast.created_at == clock.created_at)
-        });
-        self.leaving.retain(|id, leave| {
-            shown
-                .iter()
-                .any(|toast| toast.id == *id && toast.created_at == leave.created_at)
-        });
-        self.recovering.retain(|id, recover| {
-            !still
-                && now_ms < recover.started + toast_motion::LEAVE_MS
-                && shown
-                    .iter()
-                    .any(|toast| toast.id == *id && toast.created_at == recover.created_at)
-        });
-        let mut fresh = Vec::new();
-        for toast in shown {
-            match self.clocks.get_mut(&toast.id) {
-                Some(clock) => {
-                    let step = (now_ms - clock.painted_at).max(0);
-                    let paced = !still && clock.age < motion_span_ms(toast);
-                    clock.age += if paced {
-                        step.min(MAX_FRAME_STEP_MS)
-                    } else {
-                        step
-                    };
-                    clock.painted_at = now_ms;
-                }
-                None => {
-                    self.clocks.insert(
-                        toast.id,
-                        MotionClock {
-                            created_at: toast.created_at,
-                            painted_at: now_ms,
-                            age: 0,
-                        },
-                    );
-                    fresh.push(toast.id);
-                }
-            }
-        }
-        fresh
-    }
-
-    pub fn frame_ms(&self) -> i64 {
-        self.frame_ms
-    }
-
-    pub fn start_leaving(&mut self, toast: &Toast, deadline: i64, now_ms: i64) {
-        self.recovering.remove(&toast.id);
-        self.leaving.insert(
-            toast.id,
-            Leave {
-                started: now_ms,
-                created_at: toast.created_at,
-                deadline,
-            },
-        );
-    }
-
-    pub fn painted(&self, toast: &Toast) -> bool {
-        self.clocks
-            .get(&toast.id)
-            .is_some_and(|clock| clock.created_at == toast.created_at)
-    }
-
-    pub fn stop_leaving(&mut self, id: u64) {
-        if let Some(leave) = self.leaving.remove(&id) {
-            let now_ms = self.frame_ms.max(leave.started);
-            let from = toast_motion::leave((now_ms - leave.started) as f32);
-            if from.opacity < 1.0 - 1e-4 || from.dy.abs() > 0.01 {
-                self.recovering.insert(
-                    id,
-                    Recover {
-                        from,
-                        started: now_ms,
-                        created_at: leave.created_at,
-                    },
-                );
-            }
-        }
-    }
-
-    pub fn recovery_pose(&self, toast: &Toast, now_ms: i64, still: bool) -> Pose {
-        if still {
-            return Pose::REST;
-        }
-        let Some(recover) = self
-            .recovering
-            .get(&toast.id)
-            .filter(|recover| recover.created_at == toast.created_at)
-        else {
-            return Pose::REST;
-        };
-        let elapsed = (now_ms - recover.started).max(0) as f32;
-        let t = (elapsed / toast_motion::LEAVE_MS as f32).clamp(0.0, 1.0);
-        let eased = Curve::Enter.ease(t);
-        Pose {
-            opacity: recover.from.opacity + (1.0 - recover.from.opacity) * eased,
-            dy: recover.from.dy * (1.0 - eased),
-        }
-    }
-
-    pub fn leaving_since(&self, id: u64) -> Option<i64> {
-        self.leaving.get(&id).map(|leave| leave.started)
-    }
-
-    pub fn lateness(&self, toast: &Toast) -> i64 {
-        self.clocks
-            .get(&toast.id)
-            .filter(|clock| clock.created_at == toast.created_at)
-            .map_or(0, |clock| {
-                (clock.painted_at - clock.age - toast.created_at).max(0)
-            })
-    }
-
-    pub fn leaving_still_matches(&self, toast: &Toast, deadline: Option<i64>) -> bool {
-        self.leaving.get(&toast.id).is_some_and(|leave| {
-            leave.created_at == toast.created_at && Some(leave.deadline) == deadline
-        })
-    }
-
-    pub fn leave_still_due(&self, toast: &Toast, hold: &ToastHold) -> bool {
-        self.leaving_still_matches(toast, hold.deadline(&self.as_shown(toast)))
-    }
-
-    pub fn leave_start_for(&self, toast: &Toast, hold: &ToastHold) -> Option<i64> {
-        self.leaving_since(toast.id)
-            .filter(|_| self.leave_still_due(toast, hold))
-    }
-
-    pub fn finished_leaving(&self, shown: &[&Toast], hold: &ToastHold, now_ms: i64) -> Vec<u64> {
-        shown
-            .iter()
-            .filter(|toast| {
-                self.leave_still_due(toast, hold)
-                    && self
-                        .leaving_since(toast.id)
-                        .is_some_and(|start| now_ms >= start + toast_motion::LEAVE_MS)
-            })
-            .map(|toast| toast.id)
-            .collect()
-    }
-
-    pub fn as_shown(&self, toast: &Toast) -> Toast {
-        let late = self.lateness(toast);
-        Toast {
-            created_at: toast.created_at + late,
-            expires_at: toast.expires_at.map(|expires| expires + late),
-            ..toast.clone()
-        }
-    }
-
-    pub fn moving(&self, shown: &[&Toast], now_ms: i64, still: bool, sliding: bool) -> bool {
-        !still
-            && (sliding
-                || shown.iter().any(|toast| {
-                    toast_moving_late(
-                        toast,
-                        self.lateness(toast),
-                        now_ms,
-                        self.leaving_since(toast.id),
-                    ) || self.recovering.get(&toast.id).is_some_and(|recover| {
-                        recover.created_at == toast.created_at
-                            && now_ms < recover.started + toast_motion::LEAVE_MS
-                    })
-                }))
-    }
-
-    pub fn sync(&mut self, ids: &[u64], still: bool, now: Instant) -> bool {
-        let moving = self.sync_with(ids, still, now, measured_height);
-        HEIGHTS.with(|heights| heights.borrow_mut().retain(|id, _| ids.contains(id)));
-        moving
-    }
-
-    pub fn sync_with(
-        &mut self,
-        ids: &[u64],
-        still: bool,
-        now: Instant,
-        height: impl Fn(u64) -> Option<f32>,
-    ) -> bool {
-        if ids != self.shown.as_slice() {
-            let mut lifts = Vec::new();
-            let mut lift = 0.0;
-            for id in &self.shown {
-                if ids.contains(id) {
-                    if lift > 0.0 {
-                        lifts.push((*id, lift));
-                    }
-                } else {
-                    lift += height(*id).map_or(0.0, |h| h + toast_layout::STACK_GAP);
-                }
-            }
-            if !still {
-                for (id, delta) in lifts {
-                    let from = self.offset(id, now) + delta;
-                    self.shifts.insert(id, Shift { from, at: now });
-                }
-                let sliding = ids
-                    .iter()
-                    .rev()
-                    .find(|id| self.shown.contains(id))
-                    .and_then(|id| self.shifts.get(id))
-                    .filter(|shift| shift.running(now))
-                    .copied();
-                if let Some(shift) = sliding {
-                    for id in ids.iter().filter(|id| !self.shown.contains(id)) {
-                        self.shifts.insert(*id, shift);
-                    }
-                }
-            }
-            self.shown = ids.to_vec();
-        }
-        self.shifts
-            .retain(|id, shift| ids.contains(id) && shift.running(now) && !still);
-        !self.shifts.is_empty()
-    }
-
-    pub fn offset(&self, id: u64, now: Instant) -> f32 {
-        self.shifts.get(&id).map_or(0.0, |shift| shift.offset(now))
-    }
-}
-
 pub(crate) mod placement;
 
 pub fn toasts(c: &Chrome, page: Rect, stack: &ToastStack) -> Option<gpui::Stateful<gpui::Div>> {
     let shown: Vec<&Toast> = shown_toasts(c.state, c.window).collect();
-    if shown.is_empty() {
+    let departures = stack.departures();
+    if shown.is_empty() && departures.is_empty() {
         return None;
     }
     let focus_owner = focus_owner(shown.iter().copied(), &c.ui.toast_hold);
     let still = motion_clock::still();
     let now = motion_clock::now();
     let now_ms = stack.frame_ms();
+    let placed: Vec<&Toast> = shown
+        .iter()
+        .copied()
+        .chain(departures.iter().map(|departure| &departure.toast))
+        .collect();
     let placement::Placement {
         top,
         lean_left,
         lean_right,
-    } = placement::stack(c.layout, page, &shown);
+    } = placement::stack(c.layout, page, &placed);
+    let motion = |late, arrived, leave_start, recovery, departing| CardMotion {
+        late,
+        arrived,
+        now: now_ms,
+        still,
+        leave_start,
+        recovery,
+        departing,
+    };
     Some(
         div()
             .id("toasts")
@@ -1363,22 +1113,43 @@ pub fn toasts(c: &Chrome, page: Rect, stack: &ToastStack) -> Option<gpui::Statef
                         toast,
                         page.w,
                         focus_owner == Some(toast.id),
-                        CardMotion {
+                        motion(
                             late,
-                            now: now_ms,
-                            still,
-                            leave_start: stack.leave_start_for(toast, &c.ui.toast_hold),
-                            recovery: stack.recovery_pose(toast, now_ms, still),
-                        },
+                            stack.carried(toast),
+                            stack.leave_start_for(toast, &c.ui.toast_hold),
+                            stack.recovery_pose(toast, now_ms, still),
+                            None,
+                        ),
                     ))
                     .child(measure(toast.id))
                     .into_any_element()
+            }))
+            .children(departures.iter().map(|departure| {
+                let pose = departure.pose(now_ms);
+                let faded = Pose { dy: 0.0, ..pose };
+                div()
+                    .debug_selector(|| "toast-leaving".into())
+                    .absolute()
+                    .left(px(lean_left))
+                    .right(px(lean_right))
+                    .top(px(departure.top + pose.dy))
+                    .flex()
+                    .justify_center()
+                    .child(inert(toast_card(
+                        c,
+                        &departure.toast,
+                        page.w,
+                        false,
+                        motion(0, 0, None, Pose::REST, Some(faded)),
+                    )))
             })),
     )
 }
 
 #[cfg(test)]
 mod tests {
+    use std::time::Instant;
+
     use super::*;
 
     impl ToastTimers {

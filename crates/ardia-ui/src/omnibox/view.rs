@@ -35,7 +35,7 @@ use crate::omnibox::pulse::{
 };
 use crate::omnibox::{CommandPanel, PanelKey, PanelMsg, other_open_tabs};
 use crate::popovers::context_menu::{MenuEntry, MenuItem, entries_menu, sections};
-use crate::primitives::controls::{IconButton, PillButton, shadow, tooltip};
+use crate::primitives::controls::{CommandOptionLook, IconButton, PillButton, level_shadow};
 use crate::primitives::favicon::{favicon_of, render_favicon};
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::list::ListRow;
@@ -43,7 +43,7 @@ use crate::primitives::text_input::{
     AcceptCompletion, Backspace, Copy, InputStyle, NextLine, PreviousLine,
 };
 use crate::primitives::theme_bridge::hsla;
-use crate::primitives::tokens::space;
+use crate::primitives::tokens::{ease, space};
 use crate::window::chrome::Chrome;
 use crate::window::layout::{ARC_FIELD_GAP, ARC_FIELD_ROW, Rect};
 
@@ -51,11 +51,11 @@ pub const ICON_SLOT: f32 = 18.0;
 pub const LEADING_ICON: f32 = 18.0;
 pub const PANEL_ROW: f32 = 55.0;
 pub const HERO_ROW: f32 = 60.0;
-pub const PANEL_ICON_LEFT: f32 = 21.0;
-pub const HERO_ICON_LEFT: f32 = 18.0;
+pub const ROW_ICON_CENTER: f32 = LIST_X + ROW_PAD_X + ROW_ICON_BOX / 2.0;
+pub const ROW_TEXT_LEFT: f32 = LIST_X + ROW_PAD_X + ROW_ICON_BOX + ROW_GAP;
+pub const PANEL_ICON_LEFT: f32 = ROW_ICON_CENTER - ICON_SLOT / 2.0;
 pub const FIELD_RIGHT: f32 = 18.0;
-pub const PANEL_GAP: f32 = 6.5;
-pub const HERO_GAP: f32 = ardia_theme::tokens::space::M;
+pub const PANEL_GAP: f32 = ROW_TEXT_LEFT - PANEL_ICON_LEFT - ICON_SLOT;
 pub const DROPDOWN_ROW: f32 = 44.0;
 pub const DROPDOWN_LEFT: f32 = 13.0;
 pub const DROPDOWN_RIGHT: f32 = 9.0;
@@ -75,29 +75,21 @@ pub const DROPDOWN_LIST_BELOW: f32 = 6.0;
 pub const ROW_HEIGHT: f32 = 36.0;
 pub const ROW_GAP_Y: f32 = space::XXS;
 const ROW_PITCH: f32 = ROW_HEIGHT + 2.0 * ROW_GAP_Y;
-pub const ROW_RADIUS: f32 = ardia_theme::tokens::radius::CONTROL;
 pub const ROW_PAD_X: f32 = 13.0;
 pub const ROW_GAP: f32 = 11.0;
 pub const ROW_ICON: f32 = 13.0;
 pub const ROW_CALC_ICON: f32 = 14.0;
 pub const ROW_ICON_BOX: f32 = 16.0;
-pub const REMOVE_BOX: f32 = icon_button::S.box_size;
-pub const REMOVE_GLYPH: f32 = icon_button::S.glyph;
-pub const REMOVE_RADIUS: f32 = ardia_theme::tokens::radius::TOOLBAR;
 pub const SCOPE_HEIGHT: f32 = 26.0;
 pub const SCOPE_HERO_HEIGHT: f32 = 28.0;
-pub const SCOPE_RADIUS: f32 = ardia_theme::tokens::radius::CONTROL;
 pub const SCOPE_LEFT: f32 = 7.0;
 pub const SCOPE_RIGHT: f32 = 9.0;
 pub const SCOPE_GAP: f32 = ardia_theme::tokens::space::S;
 pub const SCOPE_FAVICON: f32 = 14.0;
 pub const SCOPE_MAX_WIDTH: f32 = 220.0;
 pub const HERO_RADIUS: f32 = ardia_theme::layout::command_bar::NTP_RADIUS;
-pub const DROPDOWN_RADIUS: f32 = ardia_theme::tokens::radius::CARD;
-pub const HAIRLINE: f32 = 0.5;
+pub const HAIRLINE: f32 = crate::primitives::tokens::HAIRLINE;
 pub const HERO_INSET: f32 = 0.5;
-pub const DIALOG_SHADOW_Y: f32 = 10.0;
-pub const DIALOG_SHADOW_BLUR: f32 = 24.0;
 pub fn font_panel() -> f32 {
     crate::primitives::tokens::type_size::body()
 }
@@ -193,6 +185,30 @@ pub fn url_anchor(c: &Chrome) -> UrlAnchor {
         left: card.x + plan.field_left,
         top: card.y,
         width: plan.field_width,
+    }
+}
+
+pub fn url_field_shape(c: &Chrome) -> Option<(Rect, f32)> {
+    let anchor = url_anchor(c);
+    let row = toolbar::row(c.state.settings.compact_toolbar);
+    (anchor.width > 0.0).then(|| {
+        (
+            Rect::new(
+                anchor.left,
+                anchor.top + toolbar::url_field_top(row),
+                anchor.width,
+                row.field,
+            ),
+            row.field_radius,
+        )
+    })
+}
+
+pub fn panel_radius(variant: Variant) -> f32 {
+    if variant == Variant::Dropdown {
+        ardia_theme::tokens::radius::card()
+    } else {
+        HERO_RADIUS
     }
 }
 
@@ -339,6 +355,7 @@ fn leading_icon(c: &Chrome, variant: Variant, panel: Option<&CommandPanel>) -> A
     let current = panel.and_then(|p| p.chosen());
     let typed = panel.is_some_and(|p| !p.typed().is_empty() || p.scope.is_some());
     let slot = div()
+        .debug_selector(|| "command-leading-icon".into())
         .flex_none()
         .w(px(ICON_SLOT))
         .flex()
@@ -396,7 +413,7 @@ fn scope_chip(c: &Chrome, scope: &SearchScope, large: bool) -> AnyElement {
         } else {
             SCOPE_HEIGHT
         }))
-        .rounded(px(SCOPE_RADIUS))
+        .rounded(px(ardia_theme::tokens::radius::control()))
         .pl(px(SCOPE_LEFT))
         .pr(px(SCOPE_RIGHT))
         .gap(px(SCOPE_GAP))
@@ -448,15 +465,9 @@ fn scope_pulse(c: &Chrome, scope: &SearchScope, radius: f32) -> AnyElement {
             Animation::new(Duration::from_millis(total)),
             move |pulse, t| {
                 let glow = if t < rise_share {
-                    let x = t / rise_share;
-                    1.0 - (1.0 - x).powi(3)
+                    ease::out_cubic(t / rise_share)
                 } else {
-                    let x = (t - rise_share) / (1.0 - rise_share);
-                    let eased = if x < 0.5 {
-                        2.0 * x * x
-                    } else {
-                        1.0 - (-2.0 * x + 2.0).powi(2) / 2.0
-                    };
+                    let eased = ease::in_out_quad((t - rise_share) / (1.0 - rise_share));
                     1.0 + (REST - 1.0) * eased
                 };
                 pulse.opacity(glow)
@@ -482,9 +493,10 @@ fn static_field(c: &Chrome, variant: Variant) -> AnyElement {
         .into_any_element()
 }
 
-fn row_title(c: &Chrome, s: &Suggestion) -> AnyElement {
+fn row_title(c: &Chrome, index: usize, s: &Suggestion) -> AnyElement {
     let (title, accessory) = suggestion_labels(s);
     div()
+        .debug_selector(move || format!("suggestion-title-{index}"))
         .flex_shrink(1.)
         .min_w_0()
         .overflow_hidden()
@@ -546,86 +558,81 @@ fn suggestion_row(
         Some((label, false)) => format!("{spoken} \u{2014} {label}"),
         None => spoken,
     };
-    let row = ListRow::option_surface(
+    ListRow::command_option_with(
         ("suggestion", index),
         crate::i18n::shared(spoken.into()),
         selected,
-        selected_fill,
-        if selected {
-            selected_fill
-        } else {
-            c.p.command_hover
+        CommandOptionLook {
+            fill: selected_fill,
+            hover: c.p.command_hover,
+            inset: ROW_PAD_X,
+            gap: ROW_GAP,
         },
-    );
-    row.debug_selector(move || format!("suggestion-{index}"))
-        .group(group.clone())
-        .h(px(ROW_HEIGHT))
-        .my(px(ROW_GAP_Y))
-        .rounded(px(ROW_RADIUS))
-        .px(px(ROW_PAD_X))
-        .gap(px(ROW_GAP))
-        .when(live, |this| {
-            this.on_click(move |_, window, cx| {
-                pick.send(Msg::Panel(PanelMsg::Pick(index)), window, cx)
-            })
-        })
-        .child(suggestion_icon(c, s, c.p.text_secondary))
-        .child(row_title(c, s))
-        .child(div().flex_1())
-        .when_some(parsed_hint, |this, (label, has_tab)| {
-            this.child(
-                div()
-                    .debug_selector(move || format!("suggestion-hint-{index}"))
-                    .flex()
-                    .items_center()
-                    .gap(px(space::XS))
-                    .flex_shrink(1.0)
-                    .min_w_0()
-                    .max_w(px(180.))
-                    .text_size(px(font_small()))
-                    .text_color(c.p.text_tertiary)
-                    .child(
-                        crate::primitives::fade_label::fade_label(
-                            label,
-                            c.p.text_tertiary,
-                            font_small(),
-                        )
-                        .hug(),
+    )
+    .debug_selector(move || format!("suggestion-{index}"))
+    .group(group.clone())
+    .h(px(ROW_HEIGHT))
+    .my(px(ROW_GAP_Y))
+    .when(live, |this| {
+        this.on_click(move |_, window, cx| pick.send(Msg::Panel(PanelMsg::Pick(index)), window, cx))
+    })
+    .child(
+        div()
+            .flex_none()
+            .debug_selector(move || format!("suggestion-icon-{index}"))
+            .child(suggestion_icon(c, s, c.p.text_secondary)),
+    )
+    .child(row_title(c, index, s))
+    .child(div().flex_1())
+    .when_some(parsed_hint, |this, (label, has_tab)| {
+        this.child(
+            div()
+                .debug_selector(move || format!("suggestion-hint-{index}"))
+                .flex()
+                .items_center()
+                .gap(px(space::XS))
+                .flex_shrink(1.0)
+                .min_w_0()
+                .max_w(px(180.))
+                .text_size(px(font_small()))
+                .text_color(c.p.text_tertiary)
+                .child(
+                    crate::primitives::fade_label::fade_label(
+                        label,
+                        c.p.text_tertiary,
+                        font_small(),
                     )
-                    .when(has_tab, |this| {
-                        this.child(
-                            div()
-                                .flex_none()
-                                .child(SharedString::new_static("\u{21e5}")),
-                        )
-                    }),
-            )
-        })
-        .when(remove_shown, |this| {
-            this.child(
-                crate::primitives::controls::IconButton::toolbar_surface(
-                    ("suggestion-remove", index),
-                    "Remove from History",
-                    REMOVE_BOX,
-                    REMOVE_RADIUS,
-                    false,
-                    c.p,
+                    .hug(),
                 )
+                .when(has_tab, |this| {
+                    this.child(
+                        div()
+                            .flex_none()
+                            .child(SharedString::new_static("\u{21e5}")),
+                    )
+                }),
+        )
+    })
+    .when(remove_shown, |this| {
+        this.child(
+            div()
                 .debug_selector(move || format!("suggestion-remove-{index}"))
+                .flex_none()
                 .when(!selected, |this| {
                     this.opacity(0.)
                         .group_hover(group.clone(), |style| style.opacity(1.))
                 })
-                .tooltip(tooltip("Remove from History".into(), c.p))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_mouse_up(MouseButton::Left, move |_, window, cx| {
-                    cx.stop_propagation();
-                    remove.send(Msg::Panel(PanelMsg::Remove(index)), window, cx);
-                })
-                .child(icon(Icon::XMark, REMOVE_GLYPH, c.p.text_secondary)),
-            )
-        })
-        .into_any_element()
+                .child(
+                    IconButton::new(("suggestion-remove", index), Icon::XMark, c.p)
+                        .size(icon_button::S)
+                        .tooltip("Remove from History", c.p)
+                        .on_click(move |_, window, cx| {
+                            remove.send(Msg::Panel(PanelMsg::Remove(index)), window, cx);
+                        }),
+                ),
+        )
+    })
+    .into_any_element()
 }
 
 pub fn list_below(variant: Variant) -> f32 {
@@ -754,7 +761,6 @@ fn body(
     let scope = panel.and_then(|p| p.scope.as_ref());
     let (left, right, gap) = match variant {
         Variant::Dropdown => (DROPDOWN_LEFT, DROPDOWN_RIGHT, DROPDOWN_GAP),
-        Variant::Hero => (HERO_ICON_LEFT, FIELD_RIGHT, HERO_GAP),
         _ => (PANEL_ICON_LEFT, FIELD_RIGHT, PANEL_GAP),
     };
     let field_row = div()
@@ -794,30 +800,31 @@ fn body(
     div().flex().flex_col().child(field_row).child(rows)
 }
 
-fn surface(c: &Chrome, variant: Variant) -> gpui::Div {
-    let p = c.p;
-    let black = crate::primitives::theme_bridge::hsla(ardia_theme::RgbaColor::BLACK);
-    let radius = if variant == Variant::Dropdown {
-        DROPDOWN_RADIUS
+pub fn surface_shadows(p: &crate::look::Palette, variant: Variant) -> Vec<gpui::BoxShadow> {
+    if variant.hero() {
+        crate::primitives::tokens::layered_shadows(
+            &ardia_theme::tokens::shadow::RESTING_LIFT,
+            p.dark,
+        )
     } else {
-        HERO_RADIUS
-    };
+        vec![level_shadow(
+            p.panel_shadow,
+            &ardia_theme::tokens::shadow::DIALOG,
+        )]
+    }
+}
+
+fn surface(c: &Chrome, variant: Variant, radius: f32) -> gpui::Div {
+    let p = c.p;
     let base = div()
         .rounded(px(radius))
         .bg(p.ntp_bar)
         .border(px(HAIRLINE))
         .border_color(p.ntp_bar_border);
     if variant.hero() {
-        base.p(px(HERO_INSET)).shadow(vec![
-            shadow(black.opacity(0.08), 0.5, 2.),
-            shadow(black.opacity(0.04), 2., 1.),
-        ])
+        base.p(px(HERO_INSET)).shadow(surface_shadows(p, variant))
     } else {
-        base.shadow(vec![shadow(
-            black.opacity(c.look.theme.roles.panel_shadow_opacity),
-            DIALOG_SHADOW_Y,
-            DIALOG_SHADOW_BLUR,
-        )])
+        base.shadow(surface_shadows(p, variant))
     }
 }
 
@@ -825,7 +832,7 @@ pub fn hero_bar(c: &Chrome, bar: Rect, covered: bool) -> AnyElement {
     let shell = if covered {
         div().h(px(bar.h))
     } else {
-        surface(c, Variant::Hero)
+        surface(c, Variant::Hero, panel_radius(Variant::Hero))
     };
     shell
         .id("ntp-bar")
@@ -852,11 +859,7 @@ pub fn hero_bar(c: &Chrome, bar: Rect, covered: bool) -> AnyElement {
 pub fn command_panel(c: &Chrome, panel: &CommandPanel) -> AnyElement {
     let variant = panel.variant;
     let frame = panel_frame(c, variant, panel.list_shown());
-    let radius = if variant == Variant::Dropdown {
-        DROPDOWN_RADIUS
-    } else {
-        HERO_RADIUS
-    };
+    let radius = panel_radius(variant);
     let keys = c.emit.clone();
     let tab_emit = c.emit.clone();
     let leave_emit = c.emit.clone();
@@ -876,10 +879,14 @@ pub fn command_panel(c: &Chrome, panel: &CommandPanel) -> AnyElement {
         None => (frame.left, frame.top, frame.width),
     };
     let clip = pose.as_ref().and_then(|pose| pose.clip);
+    let outline = pose.as_ref().map_or(radius, |pose| pose.radius);
     let shell = if c.p.glass {
-        c.p.passive_command_panel("command-panel", radius)
+        c.p.passive_command_panel("command-panel", outline)
     } else {
-        crate::content::web_slot::page_hole_shell(surface(c, variant).id("command-panel"), radius)
+        crate::content::web_slot::page_hole_shell(
+            surface(c, variant, outline).id("command-panel"),
+            outline,
+        )
     };
     shell
         .debug_selector(|| "command-panel".into())
@@ -1025,6 +1032,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn bar_shadows_come_from_the_dialog_and_resting_lift_tokens() {
+        use ardia_theme::tokens::shadow;
+        use ardia_theme::{ProfileColor, Theme, ThemeFamily};
+        for dark in [false, true] {
+            let theme = Theme::preset(ThemeFamily::Preset(ProfileColor::Neutral), dark);
+            let p = crate::look::Palette::new(&theme, &theme.treatment(), theme.roles.text_primary);
+            let dropdown = surface_shadows(&p, Variant::Dropdown);
+            assert_eq!(dropdown.len(), 1);
+            assert_eq!(dropdown[0].blur_radius, px(shadow::DIALOG.radius));
+            assert_eq!(dropdown[0].offset.y, px(shadow::DIALOG.offset[1]));
+            assert!((dropdown[0].color.a - theme.roles.panel_shadow_opacity).abs() < 1e-4);
+            let hero = surface_shadows(&p, Variant::Hero);
+            assert_eq!(
+                hero,
+                crate::primitives::tokens::layered_shadows(&shadow::RESTING_LIFT, dark)
+            );
+            assert_eq!(hero[0].blur_radius, px(2.0));
+            assert!((hero[1].color.a - 0.04).abs() < 1e-4);
+        }
+    }
+
+    #[test]
     fn field_rows_and_fonts_follow_the_old_tokens() {
         assert_eq!(field_row_height(Variant::Panel, false), 55.0);
         assert_eq!(field_row_height(Variant::Panel, true), 55.0 - 2.0 * 7.0);
@@ -1033,7 +1062,8 @@ mod tests {
         assert_eq!(field_font(Variant::Panel), 13.0);
         assert_eq!(field_font(Variant::Floating), 15.0);
         assert_eq!(field_font(Variant::Hero), 17.0);
-        assert!((PANEL_ICON_LEFT + ICON_SLOT + PANEL_GAP + 2.5 - 48.0).abs() < 1e-4);
+        assert!((PANEL_ICON_LEFT + ICON_SLOT + PANEL_GAP - ROW_TEXT_LEFT).abs() < 1e-4);
+        assert_eq!((ROW_ICON_CENTER, ROW_TEXT_LEFT), (29.0, 48.0));
         assert!((HERO_INSET * 2.0 + HERO_ROW + footer_height(true) - 112.0).abs() < 1e-4);
     }
 }

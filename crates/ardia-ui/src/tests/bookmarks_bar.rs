@@ -6,7 +6,9 @@ use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, BookmarkId, GroupPatch};
 use gpui::TestAppContext;
 
-use super::support::{AnyWindow, Browser, InWindow, active_profile as profile, bar_titles};
+use super::support::{
+    AnyWindow, Browser, InWindow, SteppedClock, active_profile as profile, bar_titles,
+};
 use crate::UiHost;
 use crate::pages::bookmarks::edits;
 
@@ -403,6 +405,7 @@ fn star_pane_left_of_middle(browser: &Browser, cx: &mut TestAppContext) -> bool 
 
 #[gpui::test]
 fn the_star_on_an_inactive_split_pane_bookmarks_that_pane(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     const LEFT: &str = "https://left.example/";
     const RIGHT: &str = "https://right.example/";
     let browser = Browser::open(cx);
@@ -419,7 +422,7 @@ fn the_star_on_an_inactive_split_pane_bookmarks_that_pane(cx: &mut TestAppContex
         vec![left.clone(), right.clone()],
         ardia_state::model::Orientation::Horizontal,
     );
-    browser.redraw(cx);
+    browser.settle_split_motion(cx);
     let window: gpui::AnyWindowHandle = browser.handle.into();
     let stars = window.with_view(cx, |_, window, _| window.debug_bounds_count("url-bookmark"));
     assert_eq!(stars, 2, "each split pane shows its own star");
@@ -474,7 +477,7 @@ fn split_two(
             orientation,
         },
     );
-    browser.redraw(cx);
+    browser.settle_split_motion(cx);
     (browser, [first, second])
 }
 
@@ -527,6 +530,7 @@ fn close_dialog(browser: &Browser, cx: &mut TestAppContext) {
 
 fn bookmark_from_each_pane(cx: &mut TestAppContext, orientation: ardia_state::model::Orientation) {
     use crate::bookmarks_bar::dialog::RIGHT_INSET;
+    let _clock = SteppedClock::start();
     let (browser, tabs) = split_two(cx, orientation, toolbar_star());
     let split = browser.drawn(cx, "split-view");
     let mut rings = Vec::new();
@@ -573,6 +577,7 @@ fn the_bookmark_dialog_hangs_from_the_active_stacked_pane(cx: &mut TestAppContex
 fn bookmark_all_tabs_stays_at_the_window_corner_from_a_lower_split_pane(cx: &mut TestAppContext) {
     use crate::bookmarks_bar::dialog::RIGHT_INSET;
     let case = "Bookmark All Tabs from the lower pane";
+    let _clock = SteppedClock::start();
     let (browser, [_, lower]) = split_two(
         cx,
         ardia_state::model::Orientation::Vertical,
@@ -602,6 +607,7 @@ fn bookmark_all_tabs_stays_at_the_window_corner_from_a_lower_split_pane(cx: &mut
 
 #[gpui::test]
 fn a_narrow_split_window_without_a_sidebar_keeps_the_dialog_on_screen(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let (browser, tabs) = split_two(
         cx,
         ardia_state::model::Orientation::Horizontal,
@@ -688,6 +694,7 @@ fn minimalism_split_panes_hang_the_dialog_from_their_own_top_with_no_toolbar(
 ) {
     use crate::bookmarks_bar::dialog::{BELOW_TOOLBAR, RIGHT_INSET};
     use crate::scale::points;
+    let _clock = SteppedClock::start();
     let (browser, placed) = bookmark_each_stacked_pane(
         cx,
         SettingsPatch::new().set("minimalismMode", true),
@@ -720,6 +727,7 @@ fn minimalism_split_panes_hang_the_dialog_from_their_own_top_with_no_toolbar(
 
 #[gpui::test]
 fn a_sidebar_field_split_hangs_the_dialog_under_the_field_for_every_pane(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let (browser, placed) = bookmark_each_stacked_pane(
         cx,
         SettingsPatch::new()

@@ -3,6 +3,7 @@ pub use prompt::install_prompt_builder;
 mod text_prompt;
 pub use text_prompt::{TextPromptView, prompt_text};
 
+use crate::primitives::tokens::typography::TextRole;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -272,7 +273,8 @@ impl Render for AlertView {
                 }
             })
             .child(
-                div()
+                TextRole::Caption
+                    .apply(div())
                     .id("alert-detail")
                     .w_full()
                     .overflow_y_scroll()
@@ -283,8 +285,6 @@ impl Render for AlertView {
                     .flex_col()
                     .gap(px(PARAGRAPH_GAP))
                     .text_center()
-                    .text_size(px(type_size::caption()))
-                    .line_height(px(line_height::caption()))
                     .text_color(p.text)
                     .children(
                         paragraphs

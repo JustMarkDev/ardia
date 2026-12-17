@@ -35,19 +35,24 @@ pub fn section_header_with(
     description: Option<&'static str>,
     action: Option<AnyElement>,
 ) -> AnyElement {
+    use crate::primitives::list::{group_header_gap, group_header_title};
+    use crate::primitives::reveal_highlight::{RevealFit, reveal_highlight};
     let p = view.look.p;
-    let flashing = anchor.is_some_and(|id| view.flashing(id));
     let glow = anchor.map_or(0.0, |id| view.flash_glow(id));
-    crate::primitives::list::group_header(&p, title, description.map(Into::into))
+    let header = group_header_title(&p, title, description.map(Into::into))
         .when_some(anchor, |this, id| {
             this.debug_selector(move || format!("setting:{id}"))
         })
-        .rounded(px(crate::primitives::tokens::radius::card()))
-        .when(flashing, |this| {
-            this.bg(crate::settings::panes::search_flash(&p).opacity(glow))
-        })
-        .children(action)
-        .into_any_element()
+        .children(action);
+    group_header_gap(div().child(reveal_highlight(
+        header,
+        RevealFit::Around {
+            corner: crate::primitives::tokens::radius::card(),
+        },
+        glow,
+        &p,
+    )))
+    .into_any_element()
 }
 
 pub struct RowSpec {
@@ -112,13 +117,10 @@ impl RowSpec {
 
     pub fn render(self, view: &SettingsWindowView) -> AnyElement {
         let p = view.look.p;
-        let flashing = self.anchor.is_some_and(|id| view.flashing(id));
         let glow = self.anchor.map_or(0.0, |id| view.flash_glow(id));
         let selector = self.id.clone();
         let row = crate::primitives::list::Row::new(self.id, &p)
-            .when(flashing, |this| {
-                this.highlight(crate::settings::panes::search_flash(&p).opacity(glow))
-            })
+            .reveal(glow)
             .when_some(self.icon, |this, icon| this.icon(icon))
             .when_some(self.title, |this, title| this.title_element(title))
             .when_some(self.description, |this, text| this.description(text))

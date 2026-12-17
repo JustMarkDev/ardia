@@ -1,0 +1,21 @@
+id: no-raw-duration
+valid:
+  - "const FADE: Duration = tokens::duration::BASE;"
+  - "const FADE_MS: u64 = ardia_theme::motion::duration::BASE_MS;"
+  - "const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);"
+  - "const SEARCH_SETTLE_MS: u64 = 600;"
+  - "const WHEEL_COOLDOWN: Duration = Duration::from_millis(250);"
+  - "const REOPEN_GUARD: Duration = Duration::from_millis(400);"
+  - "pub const FRESH_TAB_MS: i64 = 2_000;"
+  - "fn tick(at: Instant) -> bool { at.elapsed() < Duration::from_millis(500) }"
+  - "fn later(now: Instant) -> Instant { now + Duration::from_secs(5) }"
+  - "fn spin() -> Animation { Animation::new(Duration::from_millis(SPINNER_PERIOD_MS)) }"
+  - "#[cfg(test)] mod tests { const GLIDE: Duration = Duration::from_millis(180); }"
+invalid:
+  - "pub const GLIDE: Duration = Duration::from_millis(180);"
+  - "const DOCK_MOVE: std::time::Duration = std::time::Duration::from_millis(560);"
+  - "pub const HOVER_OPEN_MS: u64 = 160;"
+  - "const FADE_MS: f32 = 150.0;"
+  - "static SLIDE: Duration = Duration::from_secs_f32(0.25);"
+  - "fn glow() -> Animation { gpui::Animation::new(Duration::from_millis(180)) }"
+  - "async fn frame(executor: Executor) { executor.timer(std::time::Duration::from_millis(16)).await; }"

@@ -46,7 +46,7 @@ pub const LIST_SLIDE: Timing = Timing {
 };
 
 pub const GROUP_FOLD: Timing = Timing {
-    ms: group_list::motion::FOLD_MS,
+    ms: group_list::motion::FOLD.as_millis() as u64,
     curve: group_list::motion::FOLD_CURVE,
 };
 
@@ -1514,10 +1514,10 @@ impl Act {
                 drag_move(&mut v, from + point(px(0.), px(-12.)));
                 drag_move(&mut v, on);
                 drag_move(&mut v, on);
-                std::thread::sleep(Duration::from_millis(drag::SPLIT_HOLD_MS + 40));
+                std::thread::sleep(Duration::from_millis(drag::SPLIT_HOLD_DEBOUNCE_MS + 40));
                 drag_move(&mut v, on + point(px(1.), px(0.)));
                 if split {
-                    let ms = drag::SPLIT_STAGE_MS - drag::SPLIT_HOLD_MS + 40;
+                    let ms = drag::SPLIT_STAGE_DEBOUNCE_MS - drag::SPLIT_HOLD_DEBOUNCE_MS + 40;
                     std::thread::sleep(Duration::from_millis(ms));
                     v.simulate_mouse_move(on + point(px(2.), px(0.)), LEFT, NO_MODS);
                 } else {

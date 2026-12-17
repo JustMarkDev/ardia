@@ -5,25 +5,25 @@ pub(super) struct Article {
     site: &'static str,
     pub title: &'static str,
     summary: &'static str,
-    sky: u32,
+    sky: RgbaColor,
 }
 
 pub(super) const NOTES: Article = Article {
     site: "Field Notes",
     title: "Along the Pacific Coast",
     summary: "Two days on the trail between Big Sur and the sea.",
-    sky: 0x6D76BD,
+    sky: art::ARTICLE_SKY_COAST,
 };
 
 pub(super) const TRIP: Article = Article {
     site: "Wanderlog",
     title: "Three days in Lisbon",
     summary: "From the bakeries of Alfama to the hills above the Tagus.",
-    sky: 0xE5845C,
+    sky: art::ARTICLE_SKY_CITY,
 };
 
 pub(super) fn toolbar(dark: bool, tint: [RgbaColor; 2]) -> ToolbarInk {
-    let base = RgbaColor::hex(if dark { 0x19191D } else { 0xFAFAFD });
+    let base = art::MOCK_SITE_HEADER[usize::from(dark)];
     let color = base.mix(tint[0], 0.45);
     let roles = site_toolbar_roles(color);
     ToolbarInk {
@@ -47,7 +47,7 @@ pub(super) fn landscape(k: Kit, width: f32, article: &Article) -> Div {
             include_bytes!("../../../assets/onboarding/coast.svg").to_vec(),
         ))
     });
-    let sky = RgbaColor::hex(article.sky);
+    let sky = article.sky;
     let [top, bottom] = k.look.tint;
     let radius = px(corner(width) * k.g.s);
     div()

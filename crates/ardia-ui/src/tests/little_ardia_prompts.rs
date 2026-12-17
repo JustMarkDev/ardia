@@ -171,6 +171,16 @@ impl Little {
         cx.run_until_parked();
     }
 
+    fn settle_motion(&self, cx: &mut TestAppContext) {
+        let past = crate::primitives::tokens::duration::slow();
+        crate::sidebar::motion_clock::advance(past);
+        cx.executor().advance_clock(past);
+        self.handle
+            .update(cx, |_, window, _| window.refresh())
+            .expect("little ardia is open");
+        cx.run_until_parked();
+    }
+
     fn visual(&self, cx: &mut TestAppContext) -> VisualTestContext {
         VisualTestContext::from_window(self.handle.into(), cx)
     }
@@ -262,6 +272,7 @@ fn little_ardia_shows_the_open_in_app_prompt_below_its_bar_and_answers_it(cx: &m
 fn escape_leaves_little_ardia_open_while_a_prompt_waits_and_closes_it_after(
     cx: &mut TestAppContext,
 ) {
+    let _clock = crate::tests::support::SteppedClock::start();
     let little = Little::open(cx);
     let closes = |little: &Little| {
         little
@@ -287,6 +298,7 @@ fn escape_leaves_little_ardia_open_while_a_prompt_waits_and_closes_it_after(
     little.host.set_site_page(little.tab.clone(), None);
     little.host.signal().emit(HostTopics::SITE);
     cx.run_until_parked();
+    little.settle_motion(cx);
     assert!(little.bounds(cx, "site-external-app-prompt").is_none());
     cx.simulate_keystrokes(little.handle.into(), "escape");
     cx.run_until_parked();

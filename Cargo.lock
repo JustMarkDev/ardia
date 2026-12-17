@@ -634,6 +634,7 @@ name = "ardia-shell"
 version = "0.3.0"
 dependencies = [
  "anyhow",
+ "ardia-theme",
  "futures",
  "gpui",
  "libc",

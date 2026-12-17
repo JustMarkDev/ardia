@@ -1,7 +1,6 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
 
 use crate::scale::px;
 use crate::sidebar::motion_clock;
@@ -10,9 +9,9 @@ use ardia_state::splits::{SplitSide, SplitSlot, SplitView};
 use ardia_state::windows::BrowserWindow;
 use ardia_state::{Action, BrowserState, SplitId, TabId};
 use gpui::{
-    AnyElement, App, CursorStyle, DispatchPhase, DragMoveEvent, FontWeight, Hsla, IntoElement,
-    MouseButton, MouseDownEvent, MouseUpEvent, ParentElement, RenderOnce, SharedString, Styled,
-    Window, div, prelude::*,
+    AnyElement, App, CursorStyle, DispatchPhase, DragMoveEvent, Hsla, IntoElement, MouseButton,
+    MouseDownEvent, MouseUpEvent, ParentElement, RenderOnce, SharedString, Styled, Window, div,
+    prelude::*,
 };
 
 pub use crate::content::held_viewport::{
@@ -26,13 +25,17 @@ use crate::primitives::tokens::space;
 use crate::window::chrome::{Chrome, TabDrag};
 use crate::window::layout::Rect;
 
+mod motion;
+#[cfg(test)]
+pub(crate) use motion::moving as split_moving;
+pub use motion::{DROP_PREVIEW_FADE, LandingPresence};
+pub(crate) use motion::{animates, note_whole, settle};
+
 pub const MIN_PANE: f64 = 0.12;
 pub const MIN_PANE_POINTS: f32 = 220.0;
 pub const HANDLE_SLOP: f32 = 2.0;
 pub const HANDLE_THICKNESS: f32 = 4.0;
 pub const HANDLE_LENGTH: f32 = 36.0;
-pub const HANDLE_HOVER_OPACITY: f32 = 0.32;
-pub const HANDLE_DRAG_OPACITY: f32 = 0.55;
 pub const FOCUS_RING_WIDTH: f32 = 2.0;
 pub const FOCUS_RING_GAP: f32 = 1.0;
 pub const SEPARATOR_THICKNESS: f32 = 1.0;
@@ -523,7 +526,6 @@ pub const EDGE_BAND_MAX: f32 = 180.0;
 pub const HELD_SLACK: f32 = 16.0;
 pub const DROP_PREVIEW_INSET: f32 = ardia_theme::tokens::space::S;
 pub const DROP_PREVIEW_RADIUS: f32 = ardia_theme::tokens::radius::PANEL;
-pub const DROP_PREVIEW_FADE: Duration = Duration::from_millis(100);
 
 fn edge_band(length: f32) -> f32 {
     (length * EDGE_BAND_SHARE)
@@ -793,56 +795,6 @@ impl HeldDrop {
 }
 
 pub type Landing = (Rect, PaneDropSide, bool);
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct LandingPresence {
-    shown: Option<Landing>,
-    showing: bool,
-    from: f32,
-    since: Option<std::time::Instant>,
-}
-
-impl LandingPresence {
-    pub fn aim(&mut self, landing: Option<Landing>, now: std::time::Instant) {
-        let showing = landing.is_some();
-        if showing != self.showing || self.since.is_none() && showing {
-            self.from = self.appear(now);
-            self.since = Some(now);
-            self.showing = showing;
-        }
-        if let Some(landing) = landing {
-            self.shown = Some(landing);
-        }
-    }
-
-    pub fn appear(&self, now: std::time::Instant) -> f32 {
-        let Some(since) = self.since else {
-            return 0.0;
-        };
-        let t = (now.saturating_duration_since(since).as_secs_f32()
-            / DROP_PREVIEW_FADE.as_secs_f32())
-        .clamp(0.0, 1.0);
-        let (to, eased) = if self.showing {
-            (1.0, 1.0 - (1.0 - t).powi(3))
-        } else {
-            (0.0, t * t)
-        };
-        self.from + (to - self.from) * eased
-    }
-
-    pub fn visible(&self, now: std::time::Instant) -> Option<(Landing, f32)> {
-        let appear = self.appear(now);
-        if !self.showing && appear <= 0.0 {
-            return None;
-        }
-        self.shown.map(|landing| (landing, appear))
-    }
-
-    pub fn moving(&self, now: std::time::Instant) -> bool {
-        self.since
-            .is_some_and(|since| now.saturating_duration_since(since) < DROP_PREVIEW_FADE)
-    }
-}
 
 #[derive(IntoElement)]
 struct PaneDropTargets {
@@ -1232,13 +1184,10 @@ pub fn drop_preview(rect: Rect, side: PaneDropSide, stacked: bool) -> gpui::Stat
         })
         .border(px(1.5))
         .border_color(
-            crate::primitives::theme_bridge::hsla(ardia_theme::tokens::SPECULAR).opacity(0.85),
+            crate::primitives::theme_bridge::hsla(ardia_theme::tokens::SPECULAR)
+                .opacity(crate::primitives::tokens::opacity::NEAR_OPAQUE),
         )
-        .shadow(vec![crate::primitives::controls::shadow(
-            crate::primitives::theme_bridge::hsla(ardia_theme::tokens::SHADE).opacity(0.3),
-            2.,
-            12.,
-        )])
+        .shadow(crate::window::page_overlays::hud_shadows(true))
         .flex()
         .items_center()
         .justify_center()
@@ -1258,12 +1207,11 @@ pub fn drop_preview(rect: Rect, side: PaneDropSide, stacked: bool) -> gpui::Stat
         )
         .when(labelled, |this| {
             this.child(
-                div()
+                crate::primitives::tokens::typography::TextRole::Label
+                    .apply(div())
                     .ml(px(space::S))
                     .min_w_0()
                     .truncate()
-                    .text_size(px(crate::primitives::tokens::type_size::body()))
-                    .font_weight(FontWeight::SEMIBOLD)
                     .text_color(crate::primitives::theme_bridge::hsla(
                         ardia_theme::tokens::SPECULAR,
                     ))
@@ -1527,6 +1475,7 @@ fn divider_handle(
             let (x, y) = crate::scale::logical_point(event.event.position);
             let delta = if vertical { x } else { y } - pointer;
             if let Some(action) = dragged(&drag.split, kind, &sizes, delta, total, gap) {
+                motion::follow_pointer(&action);
                 emit.send(Msg::Store(action), window, cx);
             }
         })
@@ -1600,7 +1549,8 @@ pub fn split_view(
         )
         .when_some(active_rect, |this, rect| {
             let pane = card_panes(vec![(TabId::new(""), rect)], toolbar)[0].1;
-            let pane = Rect::new(pane.x, pane.y - toolbar, pane.w, pane.h);
+            let drop = crate::sidebar::tab_strip::peek_drop(&c.window.id, c.layout);
+            let pane = Rect::new(pane.x, pane.y - toolbar + drop, pane.w, pane.h - drop);
             let ring_box = Rect::new(
                 pane.x - outset,
                 pane.y - outset,
@@ -1640,6 +1590,7 @@ pub fn split_view(
         .children(crate::content::pane_handle::pane_handles(
             c, &rects, page, hovered,
         ))
+        .child(motion::frames(&split.window_id))
         .child(page_drop_targets(c, rects.clone()))
         .child(crate::content::pane_drag::pane_drag_layer(
             rects,
@@ -1652,6 +1603,9 @@ pub fn split_view(
         ))
         .into_any_element()
 }
+
+#[cfg(test)]
+mod motion_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1987,7 +1941,13 @@ mod tests {
                     assert!(p.vp_width == nw_d && p.vis_right - p.vis_left <= p.vp_width);
                     for split in &splits {
                         let pg = quantize_held_card(raw, nat, Some(split), gap, ras);
-                        let held = held_split_geometry(split, pg, Some(nat), gap, ras);
+                        let held = crate::content::held_viewport::held_split_at(
+                            split,
+                            pg,
+                            Some(nat),
+                            gap,
+                            ras,
+                        );
                         assert_eq!(held.panes.len(), held.viewports.len());
                         for ((id, pane), (vid, vp)) in held.panes.iter().zip(&held.viewports) {
                             let p = place_held_pane(pg.x, *pane, nat.x, *vp, ras);
@@ -2136,21 +2096,19 @@ mod tests {
     #[test]
     fn the_landing_fades_in_fast_and_out_on_its_own_curve() {
         let now = std::time::Instant::now();
+        let fade = ardia_theme::motion::live::fast();
         let mut presence = LandingPresence::default();
         let landing = (Rect::new(6.0, 6.0, 100.0, 100.0), PaneDropSide::Left, false);
         presence.aim(Some(landing), now);
         assert_eq!(presence.visible(now).map(|(_, a)| a), Some(0.0));
-        let half = now + DROP_PREVIEW_FADE / 2;
+        let half = now + fade / 2;
         let rising = presence.visible(half).expect("shown").1;
         assert!(rising > 0.8 && rising < 1.0, "{rising}");
-        let shown = now + DROP_PREVIEW_FADE;
+        let shown = now + fade;
         presence.aim(None, shown);
-        let falling = presence
-            .visible(shown + DROP_PREVIEW_FADE / 2)
-            .expect("fading")
-            .1;
+        let falling = presence.visible(shown + fade / 2).expect("fading").1;
         assert!((falling - 0.75).abs() < 0.01, "{falling}");
-        assert!(presence.visible(shown + DROP_PREVIEW_FADE).is_none());
+        assert!(presence.visible(shown + fade).is_none());
     }
 
     #[test]

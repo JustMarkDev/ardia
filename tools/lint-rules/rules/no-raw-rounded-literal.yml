@@ -1,7 +1,7 @@
 id: no-raw-rounded-literal
 language: rust
 severity: error
-message: "raw numeric corner radius bypasses Ardia's role-named radius tokens"
+message: "a raw numeric corner radius (any literal radius, or a literal of 4 or more inside its arithmetic) bypasses Ardia's role-named radius tokens"
 note: "Use ardia_theme::tokens::radius::{badge,control,field,card,panel,sheet,toolbar,chrome,pinned}(), capsule(h), or concentric(outer, inset)."
 files:
   - crates/ardia-ui/src/**
@@ -17,12 +17,16 @@ rule:
             - kind: arguments
             - inside:
                 kind: call_expression
-                has:
-                  field: function
-                  kind: field_expression
-                  has:
-                    field: field
-                    regex: '^rounded(_(t|b|l|r|tl|tr|bl|br))?$'
+                any:
+                  - has:
+                      field: function
+                      kind: field_expression
+                      has:
+                        field: field
+                        regex: '^rounded(_(t|b|l|r|tl|tr|bl|br))?$'
+                  - has:
+                      field: function
+                      regex: '^(gpui::)?Corners::all$'
             - has:
                 any:
                   - kind: float_literal
@@ -38,6 +42,26 @@ rule:
                             any:
                               - kind: float_literal
                               - kind: integer_literal
+                  - all:
+                      - kind: call_expression
+                      - has:
+                          field: function
+                          regex: '^(gpui::)?(px|rems)$'
+                      - has:
+                          field: arguments
+                          has:
+                            stopBy: end
+                            any:
+                              - kind: float_literal
+                              - kind: integer_literal
+                            regex: '^(?:[4-9]|[1-9][0-9_]+)(?:\.[0-9_]*)?(?:_?f(?:32|64))?$'
+                            inside:
+                              stopBy:
+                                kind: call_expression
+                              kind: call_expression
+                              has:
+                                field: function
+                                regex: '^(gpui::)?(px|rems)$'
         - all:
             - kind: field_identifier
             - regex: '^rounded(_(t|b|l|r|tl|tr|bl|br))?_(xs|sm|md|lg|xl|[2-9]xl)$'

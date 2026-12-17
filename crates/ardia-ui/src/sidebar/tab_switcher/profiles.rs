@@ -3,12 +3,11 @@ use ardia_state::settings::{TabSwitcherOrder, TabSwitcherProfiles};
 use ardia_state::tabs::Tab;
 use ardia_state::windows::BrowserWindow;
 use ardia_state::{BrowserState, TabId};
-use gpui::{
-    AnyElement, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, rgba,
-};
+use gpui::{AnyElement, IntoElement, ParentElement, SharedString, Styled, div, prelude::*};
 
 use crate::primitives::theme_bridge::hsla;
-use crate::primitives::tokens::{line_height, type_size};
+use crate::primitives::tokens::type_size;
+use crate::primitives::tokens::typography::TextRole;
 use crate::scale::px;
 use crate::sidebar::tab_switcher::deck::{SHOULDER_BADGE_INSET, SHOULDER_BADGE_SIDE};
 use crate::sidebar::tab_switcher::{LIST_ICON, SwitcherColors};
@@ -78,7 +77,7 @@ pub(super) fn list_profile(
                 .max_w(px(LIST_PROFILE_NAME_WIDTH))
                 .truncate()
                 .text_size(px(type_size::caption()))
-                .text_color(rgba(colors.on_panel))
+                .text_color(colors.on_panel)
                 .child(SharedString::from(profile.name.clone())),
         )
         .child(crate::profiles::profile_badge(
@@ -97,7 +96,7 @@ pub(super) fn card_badge(
     leading: bool,
 ) -> impl IntoElement {
     let badge_id = entry.clone();
-    let ring = if dark { 0x1A1B20FF } else { 0xFFFFFFFF };
+    let ring = hsla(ardia_theme::tokens::switcher_roles(dark).card_receded);
     div()
         .debug_selector(move || format!("switcher-profile-badge:{badge_id}"))
         .absolute()
@@ -106,7 +105,7 @@ pub(super) fn card_badge(
         .when(!leading, |this| this.right(px(SHOULDER_BADGE_INSET)))
         .size(px(SHOULDER_BADGE_SIDE))
         .rounded_full()
-        .bg(rgba(ring))
+        .bg(ring)
         .flex()
         .items_center()
         .justify_center()
@@ -131,13 +130,9 @@ pub(super) fn pill_profile(profile: &Profile, colors: &SwitcherColors) -> impl I
                 .bg(hsla(ardia_theme::profile_accent(profile.look()))),
         )
         .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .text_size(px(type_size::tiny()))
-                .line_height(px(line_height::tiny()))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(rgba(colors.on_panel))
+            TextRole::Tiny
+                .apply(div().min_w_0().truncate())
+                .text_color(colors.on_panel)
                 .child(SharedString::from(profile.name.clone())),
         )
 }

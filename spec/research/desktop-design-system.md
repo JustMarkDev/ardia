@@ -17,17 +17,18 @@ One example worth preserving is `push_look`. Primary buttons keep their rest fil
 
 ## Enforcement today
 
-The checkout at `e4fbe4f5c3` predates the [design rules in f5e9a60433](https://github.com/mantrakp04/ardia/commit/f5e9a60433) and the [isolated GPUI preview in e597190f6f](https://github.com/mantrakp04/ardia/blob/e597190f6f/crates/ardia-ui/preview.rs). The latter supports browser, settings and onboarding. It has no component gallery mode at this revision.
-
-The UI-only scan used the CI version of ast-grep (0.51.3) and `scripts/lint-patterns.sh --test crates/ardia-ui/src` against an export of `e597190f6f`. It reported zero errors, 160 warnings, zero pending findings and 28 allowed findings. The [lint runner](../../scripts/lint-patterns.sh) reports warnings without failing the run.
+At `0f011a9b10` (17 December 2026), `scripts/lint-patterns.sh --test` with the CI version of ast-grep (0.51.3) reports 0 errors across `crates/`. The design rules are errors, so any new finding fails the run.
 
 | Rule | Level | Findings |
 | --- | --- | ---: |
-| `no-raw-color-literal` | Warning | 82 across 25 files |
-| `no-raw-rounded-literal` | Warning | 55 across 26 files |
-| `no-raw-text-size`, `no-raw-box-shadow`, `no-raw-glass-outside-primitives` | Error | 0 |
+| `no-raw-color-literal`, `no-raw-rounded-literal`, `no-raw-text-size`, `no-raw-typography`, `no-raw-spacing` | Error | 0 |
+| `no-raw-box-shadow`, `no-raw-glass-outside-primitives`, `no-restyle-primitive` | Error | 0 |
+| `no-raw-radius-const`, `no-raw-spacing-const` | Error | 0 open, 11 and 39 named consts in `tools/lint-rules/allow.txt` |
+| `no-local-control` | Warning | 0 |
 
-The 137 color and radius findings touch 43 distinct files. Settings accounts for 42 findings, including 20 in `settings/mini_window.rs`. New Tab accounts for 18, including 16 in `ntp/extras.rs`. Some literals paint miniature previews or illustrations. Review those separately from actual controls. The [white surface invariant](../../scripts/gpui-invariants.test.mjs) already records the owning function, reason and exact count of intentional exceptions.
+`tools/lint-rules/allow.txt` excuses only named statics and consts, each with a reason, and an entry no finding matches is itself an error. `tools/lint-rules/design-system.cjs` fails color, radius, typography and local-control findings on lines a branch changes even when the file is held in `tools/lint-rules/pending.txt`. The remaining warnings come from non-design rules such as nested options and I/O unwraps.
+
+The original scan, at `e597190f6f` on 13 December 2026, found `no-raw-color-literal` (82 findings in 25 files) and `no-raw-rounded-literal` (55 in 26 files) as warnings. Those literals have since moved behind roles and tokens, and both rules were promoted to errors. The [white surface invariant](../../scripts/gpui-invariants.test.mjs) still records the owning function, reason and exact count of intentional exceptions.
 
 ## What other browsers enforce
 
@@ -49,7 +50,7 @@ Reviewed [Yab at 92d965a](https://github.com/yetanotherbrowser/yab/tree/92d965a1
 The most useful example is [Yab’s link routing dialog](https://github.com/yetanotherbrowser/yab/blob/92d965a18c05bf2ee3f4bb9bf9aa92922a539c1f/Sources/Fast/LinkRouteSettings.swift#L430-L463). Remove, Cancel and Save use the same `CardFrame.button` size. They differ in emphasis, destructive intent and shortcut. The surrounding card owns the gap above that row. This keeps a developer adding an action from having to choose its measurements again.
 
 - [ButtonSize and YabButtonStyle](https://github.com/yetanotherbrowser/yab/blob/92d965a18c05bf2ee3f4bb9bf9aa92922a539c1f/Sources/YabDesign/Buttons.swift#L16-L161) tie height, padding, type, shortcut insets and press feedback together. The implementation defines four heights (24, 28, 36 and 48 pt) and six kinds. The introductory comment still says three sizes and five kinds. Derive gallery rows and labels from the supported Rust variants and their metrics.
-- [Radius, CardFrame and MenuMetrics](https://github.com/yetanotherbrowser/yab/blob/92d965a18c05bf2ee3f4bb9bf9aa92922a539c1f/Sources/YabDesign/Design.swift#L340-L412) encode relationships. A card’s 20 pt corner follows from its 12 pt inset plus its 8 pt control corner. Ardia already has [concentric](../../crates/ardia-theme/src/tokens.rs#L1051). Use it where the enclosing surface determines an inner corner.
+- [Radius, CardFrame and MenuMetrics](https://github.com/yetanotherbrowser/yab/blob/92d965a18c05bf2ee3f4bb9bf9aa92922a539c1f/Sources/YabDesign/Design.swift#L340-L412) encode relationships. A card’s 20 pt corner follows from its 12 pt inset plus its 8 pt control corner. Ardia already has [concentric](../../crates/ardia-theme/src/tokens.rs#L1023). Use it where the enclosing surface determines an inner corner.
 - [Design check](https://github.com/yetanotherbrowser/yab/blob/92d965a18c05bf2ee3f4bb9bf9aa92922a539c1f/design-check#L101-L153) runs on [staged changes](https://github.com/yetanotherbrowser/yab/blob/92d965a18c05bf2ee3f4bb9bf9aa92922a539c1f/.githooks/pre-commit#L24) and [added lines in CI](https://github.com/yetanotherbrowser/yab/blob/92d965a18c05bf2ee3f4bb9bf9aa92922a539c1f/.github/workflows/ci.yml#L51-L78). Running `python3 design-check --all` reported 102 findings in 22 files. Confirming visual defects would require inspecting the rendered controls. Calling its `judge` function on a rounded rectangle with a 9 pt radius and 7 pt padding flagged both. A plain Save button with a 29 pt frame passed. The checker catches specific patterns and leaves button adoption to contributors.
 
 ### Proposed Ardia pilot

@@ -1,0 +1,76 @@
+id: no-restyle-shell
+language: rust
+severity: error
+message: "A behavior-only shell must not carry a look"
+note: "PushButton::target, press_target, on_press, surface and choice and ListRow::surface carry behavior only. Add layout, a11y, tooltip, group, cursor and listeners after them; take the fill, corner, padding, type and state looks from a PushButton or IconButton variant, or build the feature component from tokens. A full-cover scrim (absolute, inset_0, occlude) may set its own fill and opacity."
+files:
+  - crates/ardia-ui/src/**
+ignores:
+  - crates/ardia-ui/src/primitives/**
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - third_party/**
+utils:
+  shell-root:
+    kind: call_expression
+    any:
+      - has:
+          field: function
+          kind: scoped_identifier
+          regex: '^(?:[a-z_]+::)*(PushButton::(target|press_target|on_press|surface|choice)|ListRow::surface)$'
+      - has:
+          field: function
+          kind: field_expression
+          has:
+            field: value
+            matches: shell-root
+  shell-look:
+    kind: call_expression
+    any:
+      - has:
+          field: function
+          kind: field_expression
+          has:
+            field: field
+            regex: '^(bg|opacity|rounded|rounded_[a-z_]+|text_color|text_size|text_xs|text_sm|text_base|text_lg|font_weight|font_family|line_height|border|border_[a-z_]+|shadow|shadow_[a-z_]+|hover|active|group_hover|group_active|p|px|py|pt|pb|pl|pr)$'
+      - has:
+          field: function
+          kind: field_expression
+          has:
+            field: value
+            matches: shell-look
+  shell-shape:
+    kind: call_expression
+    any:
+      - has:
+          field: function
+          kind: field_expression
+          has:
+            field: field
+            regex: '^(rounded|rounded_[a-z_]+|text_color|text_size|text_xs|text_sm|text_base|text_lg|font_weight|font_family|line_height|border|border_[a-z_]+|shadow|shadow_[a-z_]+|hover|active|group_hover|group_active|p|px|py|pt|pb|pl|pr)$'
+      - has:
+          field: function
+          kind: field_expression
+          has:
+            field: value
+            matches: shell-shape
+  scrim:
+    all:
+      - matches: spine-occlude
+      - matches: spine-inset_0
+      - matches: spine-absolute
+rule:
+  all:
+    - not:
+        matches: in-test-code
+    - matches: chain-top
+    - matches: shell-root
+    - any:
+        - all:
+            - not:
+                matches: scrim
+            - matches: shell-look
+        - all:
+            - matches: scrim
+            - matches: shell-shape

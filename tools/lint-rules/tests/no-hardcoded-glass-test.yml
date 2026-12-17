@@ -1,6 +1,6 @@
 id: no-hardcoded-glass
 valid:
-  - "fn panel(p: &Palette) -> Stateful<Div> { glass_panel(\"p\", p.glass, radius::panel(), p) }"
+  - "fn panel(p: &Palette) -> Stateful<Div> { glass_panel(\"p\", p.glass, radius::card(), p) }"
 invalid:
-  - "fn panel(p: &Palette) -> Stateful<Div> { glass_panel(\"p\", true, radius::panel(), p) }"
+  - "fn panel(p: &Palette) -> Stateful<Div> { glass_panel(\"p\", true, radius::card(), p) }"
   - "fn menu(p: &Palette) -> Stateful<Div> { popover(\"m\", true, 300., p) }"

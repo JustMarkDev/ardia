@@ -5,12 +5,12 @@ use ardia_state::TabId;
 use ardia_theme::layout::panel;
 use gpui::{IntoElement, Styled, canvas};
 
-use crate::primitives::tokens::Curve;
+use crate::primitives::tokens::{Curve, duration};
 use crate::window::layout::{ChromeLayout, Rect};
 
-pub const APPEAR: Duration = Duration::from_millis(150);
+pub const APPEAR: Duration = duration::BASE;
 pub const APPEAR_RISE: f32 = 6.0;
-pub const RESTACK: Duration = Duration::from_millis(200);
+pub const RESTACK: Duration = duration::MEDIUM;
 pub const STACK_GAP: f32 = panel::POPOVER_MARGIN;
 pub const CENTRE_MARGIN: f32 = panel::POPOVER_MARGIN;
 

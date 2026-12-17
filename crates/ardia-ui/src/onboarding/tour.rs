@@ -1,18 +1,19 @@
+use crate::primitives::tokens::typography::TextRole;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use ardia_state::WindowId;
 use ardia_state::model::{EffectiveLayout, TabLayout};
 use ardia_state::shortcuts::{Platform, key_text};
-use ardia_theme::motion::Spring;
+use ardia_theme::motion::{Spring, duration, ease};
 use ardia_theme::tokens::{radius, space};
 use gpui::{
-    AnyElement, App, Bounds, FontWeight, Global, IntoElement, ParentElement, Pixels, SharedString,
-    Styled, Window, canvas, div, prelude::*,
+    AnyElement, App, Bounds, Global, IntoElement, ParentElement, Pixels, SharedString, Styled,
+    Window, canvas, div, prelude::*,
 };
 
 use crate::msg::{Emit, Msg};
-use crate::primitives::controls::{PillButton, panel_shadows};
+use crate::primitives::controls::PillButton;
 use crate::scale::px;
 use crate::sidebar::motion_clock;
 use crate::window::chrome::Chrome;
@@ -23,9 +24,9 @@ pub const MARGIN: f32 = space::L;
 pub const SCRIM_REACH: f32 = 6000.0;
 pub const RING_OUT: f32 = 3.0;
 pub const RING_WIDTH: f32 = 1.5;
-pub const TOUR_IN: Duration = Duration::from_millis(250);
-pub const TOUR_OUT: Duration = Duration::from_millis(150);
-pub const PULSE_MS: f32 = 1100.0;
+pub const TOUR_IN: Duration = duration::SLOW;
+pub const TOUR_OUT: Duration = duration::BASE;
+pub const PULSE_PERIOD_MS: f32 = 1100.0;
 pub const SMOOTH: Spring = Spring::SMOOTH;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -439,14 +440,6 @@ pub fn active_for(window: &WindowId, cx: &App) -> bool {
         .is_some_and(|s| s.window.as_ref() == Some(window))
 }
 
-fn ease_out(t: f32) -> f32 {
-    1.0 - (1.0 - t).powi(3)
-}
-
-fn ease_in_quad(t: f32) -> f32 {
-    t * t
-}
-
 pub fn overlay(c: &Chrome, emit: &Emit, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let id = c.window.id.clone();
     if !active_for(&id, cx) {
@@ -477,9 +470,9 @@ pub fn overlay(c: &Chrome, emit: &Emit, window: &mut Window, cx: &mut App) -> Op
                 state.leaving = None;
                 return None;
             }
-            1.0 - ease_in_quad(t)
+            1.0 - ease::in_quad(t)
         }
-        (Some(at), None) => ease_out(
+        (Some(at), None) => ease::out_cubic(
             (now.saturating_duration_since(at).as_secs_f32() / TOUR_IN.as_secs_f32()).min(1.0),
         ),
         (None, None) => return None,
@@ -509,7 +502,7 @@ pub fn overlay(c: &Chrome, emit: &Emit, window: &mut Window, cx: &mut App) -> Op
         .saturating_duration_since(state.pulse_start)
         .as_secs_f32()
         * 1000.0
-        / PULSE_MS)
+        / PULSE_PERIOD_MS)
         .rem_euclid(2.0);
     let sine = |t: f32| -(std::f32::consts::PI * t).cos() / 2.0 + 0.5;
     let pulse = if pulse_t < 1.0 {
@@ -585,18 +578,13 @@ pub fn overlay(c: &Chrome, emit: &Emit, window: &mut Window, cx: &mut App) -> Op
                         }),
                 ),
             );
-    let coach = crate::content::web_slot::page_hole_shell(div().id("tour-card"), radius::sheet())
+    let coach = p
+        .popover_panel("tour-card", radius::sheet())
         .debug_selector(|| "tour-card".into())
         .absolute()
         .left(px(cx_))
         .top(px(cy_))
         .w(px(CARD_WIDTH))
-        .occlude()
-        .rounded(px(radius::sheet()))
-        .bg(p.popover_fill)
-        .border(px(0.5))
-        .border_color(p.popover_border)
-        .shadow(panel_shadows(&p))
         .px(px(space::XL))
         .py(px(space::XL))
         .flex()
@@ -604,9 +592,8 @@ pub fn overlay(c: &Chrome, emit: &Emit, window: &mut Window, cx: &mut App) -> Op
         .gap(px(space::M))
         .child(height_probe)
         .child(
-            div()
-                .text_size(px(crate::primitives::tokens::type_size::title()))
-                .font_weight(FontWeight::SEMIBOLD)
+            TextRole::Title
+                .apply(div())
                 .text_color(p.text)
                 .child(stop.title),
         )

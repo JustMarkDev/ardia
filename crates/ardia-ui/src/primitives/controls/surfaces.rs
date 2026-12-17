@@ -1,6 +1,6 @@
 use crate::scale::px;
 use ardia_theme::layout::panel;
-use ardia_theme::tokens::{concentric, radius};
+use ardia_theme::tokens::{ShadowLevel, concentric, radius, shadow};
 use gpui::{
     AnyElement, BoxShadow, Context, ElementId, FontWeight, Hsla, IntoElement, LiquidGlassStyle,
     MouseButton, ParentElement, Render, SharedString, Styled, VisualEffect, VisualEffectBlending,
@@ -8,6 +8,7 @@ use gpui::{
 };
 
 use crate::look::Palette;
+use crate::primitives::glass::GlassRole;
 
 pub fn shadow(color: Hsla, y: f32, blur: f32) -> BoxShadow {
     BoxShadow {
@@ -19,15 +20,44 @@ pub fn shadow(color: Hsla, y: f32, blur: f32) -> BoxShadow {
     }
 }
 
-pub const POPOVER_SHADOW_Y: f32 = 8.;
-pub const POPOVER_SHADOW_RADIUS: f32 = 18.;
+pub fn level_shadow(color: Hsla, level: &ShadowLevel) -> BoxShadow {
+    BoxShadow {
+        color,
+        offset: point(px(level.offset[0]), px(level.offset[1])),
+        blur_radius: px(level.radius),
+        spread_radius: px(0.),
+        inset: false,
+    }
+}
+
+pub fn tinted_shadows(color: Hsla, level: &ShadowLevel, dark: bool) -> Vec<BoxShadow> {
+    vec![level_shadow(color.opacity(level.opacity(dark)), level)]
+}
 
 pub fn panel_shadows(p: &Palette) -> Vec<BoxShadow> {
-    vec![shadow(
-        p.popover_shadow,
-        POPOVER_SHADOW_Y,
-        POPOVER_SHADOW_RADIUS,
-    )]
+    vec![level_shadow(p.popover_shadow, &shadow::POPOVER)]
+}
+
+pub fn card_shadows(p: &Palette) -> Vec<BoxShadow> {
+    vec![level_shadow(p.card_shadow, &shadow::POPOVER)]
+}
+
+pub fn contact_shadows(p: &Palette) -> Vec<BoxShadow> {
+    crate::primitives::tokens::shadows(&shadow::CONTACT, p.dark)
+}
+
+pub fn floating_plate(side: f32, p: &Palette) -> gpui::Div {
+    div()
+        .flex_none()
+        .size(px(side))
+        .rounded_full()
+        .bg(p.popover_fill)
+        .border(px(crate::primitives::tokens::HAIRLINE))
+        .border_color(p.popover_border)
+        .shadow(contact_shadows(p))
+        .flex()
+        .items_center()
+        .justify_center()
 }
 
 pub struct EmptyDrag;
@@ -104,6 +134,26 @@ pub fn surface(glass: bool, radius: f32, p: &Palette) -> gpui::Div {
     }
 }
 
+pub fn pill_surface(
+    id: impl Into<ElementId>,
+    glass: bool,
+    height: f32,
+    leading: f32,
+    trailing: f32,
+    p: &Palette,
+) -> gpui::Stateful<gpui::Div> {
+    let (hover, pressed) = (p.row_hover, p.toolbar_pressed);
+    surface(glass, ardia_theme::tokens::capsule(height), p)
+        .id(id)
+        .h(px(height))
+        .pl(px(leading))
+        .pr(px(trailing))
+        .when(!glass, |this| {
+            this.hover(move |style| style.bg(hover))
+                .active(move |style| style.bg(pressed))
+        })
+}
+
 pub type PagePanel = crate::content::web_slot::PageHoleShell<gpui::Stateful<gpui::Div>>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -137,38 +187,55 @@ fn panel_shell(
                 .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
         });
     let shell = if glass {
-        let shell = shell
-            .shadow(crate::primitives::glass::glass_shadow(
-                crate::primitives::glass::GlassShadowSize::Panel,
-            ))
-            .shadow_outside_only();
-        match backing {
-            PanelGlass::Surface => shell.glass_surface(gpui::GlassSurfaceStyle {
-                tint: Some(p.glass_panel_tint),
-                ..Default::default()
-            }),
-            PanelGlass::Underlay => shell.child(
-                liquid_glass()
-                    .id(crate::primitives::glass::PANEL_GLASS_ID)
-                    .absolute()
-                    .inset_0()
-                    .rounded(px(radius))
-                    .style(LiquidGlassStyle::Regular)
-                    .tint(gpui::Rgba::from(p.glass_panel_tint)),
-            ),
-        }
+        glass_backing(shell, radius, p, backing)
     } else {
-        shell
-            .bg(p.theme_panel)
-            .border(px(POPOVER_BORDER))
-            .border_color(p.popover_border)
-            .shadow(panel_shadows(p))
-            .children(popover_material(radius, p))
+        solid_backing(shell, radius, p)
     };
     crate::content::web_slot::page_hole_shell(shell, radius)
 }
 
-pub fn glass_panel(id: impl Into<ElementId>, glass: bool, radius: f32, p: &Palette) -> PagePanel {
+fn glass_backing(
+    shell: gpui::Stateful<gpui::Div>,
+    radius: f32,
+    p: &Palette,
+    backing: PanelGlass,
+) -> gpui::Stateful<gpui::Div> {
+    let shell = shell
+        .shadow(crate::primitives::glass::glass_shadow(
+            crate::primitives::glass::GlassShadowSize::Panel,
+        ))
+        .shadow_outside_only();
+    match backing {
+        PanelGlass::Surface => shell.glass_surface(gpui::GlassSurfaceStyle {
+            tint: Some(p.glass_panel_tint),
+            ..Default::default()
+        }),
+        PanelGlass::Underlay => shell.child(
+            liquid_glass()
+                .id(crate::primitives::glass::PANEL_GLASS_ID)
+                .absolute()
+                .inset_0()
+                .rounded(px(radius))
+                .style(LiquidGlassStyle::Regular)
+                .tint(gpui::Rgba::from(p.glass_panel_tint)),
+        ),
+    }
+}
+
+fn solid_backing(
+    shell: gpui::Stateful<gpui::Div>,
+    radius: f32,
+    p: &Palette,
+) -> gpui::Stateful<gpui::Div> {
+    shell
+        .bg(p.theme_panel)
+        .border(px(POPOVER_BORDER))
+        .border_color(p.popover_border)
+        .shadow(panel_shadows(p))
+        .children(popover_material(radius, p))
+}
+
+fn glass_panel(id: impl Into<ElementId>, glass: bool, radius: f32, p: &Palette) -> PagePanel {
     panel_shell(
         id,
         glass,
@@ -183,48 +250,67 @@ impl Palette {
     fn role_panel(
         &self,
         id: impl Into<ElementId>,
-        role: crate::primitives::glass::GlassRole,
+        role: GlassRole,
         radius: f32,
+        hits: PanelHits,
     ) -> PagePanel {
         let mut palette = *self;
         palette.glass_panel_tint = role.tint(self.glass_panel_tint);
-        glass_panel(id, self.glass, radius, &palette)
+        panel_shell(id, self.glass, radius, &palette, hits, PanelGlass::Underlay)
+    }
+
+    pub(crate) fn popover_panel(&self, id: impl Into<ElementId>, radius: f32) -> PagePanel {
+        glass_panel(id, self.glass, radius, self)
+    }
+
+    pub(crate) fn solid_panel(&self, id: impl Into<ElementId>, radius: f32) -> PagePanel {
+        glass_panel(id, false, radius, self)
     }
 
     pub(crate) fn sheet_panel(&self, id: impl Into<ElementId>, radius: f32) -> PagePanel {
-        self.role_panel(id, crate::primitives::glass::GlassRole::Sheet, radius)
+        self.role_panel(id, GlassRole::Sheet, radius, PanelHits::Occlude)
     }
 
     pub(crate) fn passive_command_panel(&self, id: impl Into<ElementId>, radius: f32) -> PagePanel {
-        let mut palette = *self;
-        palette.glass_panel_tint =
-            crate::primitives::glass::GlassRole::Command.tint(self.glass_panel_tint);
+        self.role_panel(id, GlassRole::Command, radius, PanelHits::PassThrough)
+    }
+
+    pub(crate) fn passive_control_panel(&self, id: impl Into<ElementId>, radius: f32) -> PagePanel {
+        self.role_panel(id, GlassRole::Control, radius, PanelHits::PassThrough)
+    }
+
+    pub(crate) fn command_panel(&self, id: impl Into<ElementId>, radius: f32) -> PagePanel {
+        self.role_panel(id, GlassRole::Command, radius, PanelHits::Occlude)
+    }
+
+    pub(crate) fn control_panel(&self, id: impl Into<ElementId>, radius: f32) -> PagePanel {
+        self.role_panel(id, GlassRole::Control, radius, PanelHits::Occlude)
+    }
+
+    pub(crate) fn hover_panel(&self, id: impl Into<ElementId>, radius: f32) -> PagePanel {
         panel_shell(
             id,
             self.glass,
             radius,
-            &palette,
-            PanelHits::PassThrough,
+            self,
+            PanelHits::Hover,
             PanelGlass::Underlay,
         )
     }
 
-    pub(crate) fn command_panel(&self, id: impl Into<ElementId>, radius: f32) -> PagePanel {
-        self.role_panel(id, crate::primitives::glass::GlassRole::Command, radius)
+    pub(crate) fn sidebar_hover_panel(
+        &self,
+        shell: gpui::Stateful<gpui::Div>,
+        radius: f32,
+        sidebar_backdrop: impl FnOnce(gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let shell = shell.relative().rounded(px(radius));
+        if self.glass {
+            glass_backing(shell, radius, self, PanelGlass::Surface)
+        } else {
+            sidebar_backdrop(shell)
+        }
     }
-
-    pub(crate) fn control_panel(&self, id: impl Into<ElementId>, radius: f32) -> PagePanel {
-        self.role_panel(id, crate::primitives::glass::GlassRole::Control, radius)
-    }
-}
-
-pub fn hover_glass_panel(
-    id: impl Into<ElementId>,
-    glass: bool,
-    radius: f32,
-    p: &Palette,
-) -> PagePanel {
-    panel_shell(id, glass, radius, p, PanelHits::Hover, PanelGlass::Underlay)
 }
 
 pub fn popover(id: impl Into<ElementId>, glass: bool, width: f32, p: &Palette) -> PagePanel {
@@ -338,8 +424,6 @@ pub const TOOLTIP_RING: f32 = 0.5;
 pub fn tooltip_text() -> f32 {
     crate::primitives::tokens::type_size::small()
 }
-pub const TOOLTIP_SHADOW_Y: f32 = 1.;
-pub const TOOLTIP_SHADOW_RADIUS: f32 = 4.;
 
 pub fn tooltip_above_plate_raw(text: impl Into<SharedString>, p: &Palette) -> gpui::Div {
     let radius = ardia_theme::tokens::radius::badge();
@@ -348,11 +432,7 @@ pub fn tooltip_above_plate_raw(text: impl Into<SharedString>, p: &Palette) -> gp
         .rounded(px(radius + TOOLTIP_RING))
         .border(px(TOOLTIP_RING))
         .border_color(p.tooltip_ring)
-        .shadow(vec![shadow(
-            p.tooltip_shadow,
-            TOOLTIP_SHADOW_Y,
-            TOOLTIP_SHADOW_RADIUS,
-        )])
+        .shadow(contact_shadows(p))
         .child(
             div()
                 .px(px(TOOLTIP_PAD_X))
@@ -367,13 +447,6 @@ pub fn tooltip_above_plate_raw(text: impl Into<SharedString>, p: &Palette) -> gp
                 .whitespace_nowrap()
                 .child(text.into()),
         )
-}
-
-pub const CARD_SHADOW_Y: f32 = POPOVER_SHADOW_Y;
-pub const CARD_SHADOW_RADIUS: f32 = POPOVER_SHADOW_RADIUS;
-
-pub fn hover_card(width: f32, p: &Palette) -> gpui::Div {
-    hover_card_surface(p).w(px(width))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -393,13 +466,10 @@ pub fn card_surface<E: Styled>(element: E, tone: CardTone, p: &Palette) -> E {
         .bg(fill)
         .border(px(0.5))
         .border_color(p.panel_border)
-        .shadow(vec![shadow(
-            p.card_shadow,
-            CARD_SHADOW_Y,
-            CARD_SHADOW_RADIUS,
-        )])
+        .shadow(card_shadows(p))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HoverCardLayout {
     Row,
     Column,
@@ -411,8 +481,18 @@ pub fn animated_hover_card(
     scale: f32,
     opacity: f32,
 ) -> gpui::Div {
+    hover_card_frame(div(), p, layout, scale, opacity)
+}
+
+pub fn hover_card_frame<E: Styled>(
+    element: E,
+    p: &Palette,
+    layout: HoverCardLayout,
+    scale: f32,
+    opacity: f32,
+) -> E {
     use ardia_theme::tokens::space;
-    let card = hover_card_surface(p)
+    let card = card_surface(element.rounded(px(radius::card())), CardTone::Neutral, p)
         .relative()
         .scale(scale)
         .opacity(opacity)
@@ -423,7 +503,7 @@ pub fn animated_hover_card(
     }
 }
 
-pub fn hover_card_surface(p: &Palette) -> gpui::Div {
+pub fn hover_card(p: &Palette) -> gpui::Div {
     card_surface(div().rounded(px(radius::card())), CardTone::Neutral, p)
 }
 
@@ -436,4 +516,34 @@ pub(crate) fn theme_panel_fill(treatment: &ardia_theme::WindowTreatment) -> gpui
     }
     .color_at([size[0] / 2.0, size[1] / 2.0], size)
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tinted_shadows_scale_the_tint_by_the_level_for_each_appearance() {
+        let state = crate::mock::fresh_state();
+        for appearance in [gpui::WindowAppearance::Dark, gpui::WindowAppearance::Light] {
+            let p = crate::look::Look::new(&state, "missing", appearance).p;
+            let glow = tinted_shadows(p.mark, &shadow::TILE_GLOW, p.dark);
+            assert_eq!(glow.len(), 1);
+            assert_eq!(
+                glow[0].color,
+                p.mark.opacity(shadow::TILE_GLOW.opacity(p.dark))
+            );
+            assert_eq!(
+                glow[0].offset,
+                point(px(0.), px(shadow::TILE_GLOW.offset[1]))
+            );
+            assert_eq!(glow[0].blur_radius, px(shadow::TILE_GLOW.radius));
+        }
+        assert_eq!(shadow::TILE_GLOW.opacity(true), 0.15);
+        assert_eq!(shadow::TILE_GLOW.opacity(false), 0.12);
+        assert_eq!(
+            (shadow::TILE_GLOW.radius, shadow::TILE_GLOW.offset),
+            (3.0, [0.0, 0.5])
+        );
+    }
 }

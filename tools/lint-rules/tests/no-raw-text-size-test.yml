@@ -2,6 +2,11 @@ id: no-raw-text-size
 valid:
   - "fn label() -> Div { div().text_size(px(type_size::body())) }"
   - "fn label(sz: f32) -> Div { div().text_size(px(sz)) }"
+  - "fn label(scale: f32) -> Div { div().text_size(px(type_size::title() * scale)) }"
+  - "fn hint() -> Div { div().text_size(px(TypeSize::Small.points())) }"
 invalid:
   - "fn label() -> Div { div().text_size(px(14.)) }"
   - "fn label() -> Div { div().text_size(px(11.0)) }"
+  - "fn label(scale: f32) -> Div { div().text_size(px(9. * scale)) }"
+  - "fn label(big: bool) -> Div { div().text_size(px(if big { 17. } else { type_size::body() })) }"
+  - "fn hint() -> Div { div().text_size(px(12.0)) }"

@@ -1,14 +1,14 @@
 pub mod emoji;
 pub mod symbols;
 
+use crate::primitives::tokens::typography::TextRole;
 use std::sync::Arc;
-use std::time::Duration;
 
 use ardia_theme::tokens::{icon_button, radius, space};
 use gpui::{
-    Animation, AnimationExt, App, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    FontWeight, Hsla, IntoElement, MouseButton, ParentElement, Render, ScrollHandle, SharedString,
-    Styled, Subscription, Window, div, point, prelude::*,
+    Animation, AnimationExt, App, Context, Entity, EventEmitter, FocusHandle, Focusable, Hsla,
+    IntoElement, MouseButton, ParentElement, Render, ScrollHandle, SharedString, Styled,
+    Subscription, Window, div, point, prelude::*,
 };
 
 use crate::host::UiHost;
@@ -32,7 +32,7 @@ pub mod tokens {
     pub const ANCHOR_GAP: f32 = ardia_theme::tokens::space::S;
     pub const WINDOW_MARGIN: f32 = ardia_theme::tokens::space::M;
     pub const SIDEBAR_GAP: f32 = ardia_theme::tokens::space::S;
-    pub const HAIRLINE: f32 = 0.5;
+    pub const HAIRLINE: f32 = crate::primitives::tokens::HAIRLINE;
     pub const WIDTH: f32 = COLUMNS as f32 * CELL + PAD * 2.0 + HAIRLINE * 2.0;
     pub const GRID_WIDTH: f32 = COLUMNS as f32 * CELL;
     pub const GRID_HEIGHT: f32 = ROWS as f32 * CELL;
@@ -40,7 +40,7 @@ pub mod tokens {
     pub const JUMP_BOX: f32 = ardia_theme::tokens::icon_button::M.box_size;
     pub const ACTION_HEIGHT: f32 = 24.0;
     pub const GAP: f32 = ardia_theme::tokens::space::M;
-    pub const APPEAR_MS: u64 = 150;
+    pub const APPEAR: std::time::Duration = ardia_theme::motion::duration::BASE;
 
     pub const fn height(with_actions: bool) -> f32 {
         let actions = if with_actions {
@@ -509,13 +509,11 @@ impl IconPickerView {
                     .top(px(*top))
                     .w(px(tokens::GRID_WIDTH));
                 match row {
-                    GridRow::Title(title) => placed
+                    GridRow::Title(title) => TextRole::CaptionStrong
+                        .apply(placed)
                         .h(px(tokens::HEADER))
                         .pt(px(space::ML))
                         .pl(px(space::XS))
-                        .text_size(px(crate::primitives::tokens::type_size::caption()))
-                        .line_height(px(crate::primitives::tokens::line_height::caption()))
-                        .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.text_secondary)
                         .child(*title)
                         .into_any_element(),
@@ -544,13 +542,7 @@ impl IconPickerView {
                     .h(px(total.max(height)))
                     .children(visible)
                     .when(empty, |this| {
-                        this.child(
-                            div()
-                                .p(px(space::M))
-                                .text_size(px(crate::primitives::tokens::type_size::small()))
-                                .text_color(p.text_tertiary)
-                                .child(crate::i18n::t("No matches")),
-                        )
+                        this.child(crate::primitives::list::empty_line("No matches", &p))
                     }),
             )
             .into_any_element()
@@ -571,30 +563,22 @@ impl IconPickerView {
                     let offset = self.headers.get(i).copied().unwrap_or(0.0);
                     let name = section.symbol.unwrap_or("circle.fill");
                     let active = i == at;
-                    crate::primitives::controls::IconButton::toolbar_surface(
+                    let title = section.title.unwrap_or_default();
+                    crate::primitives::controls::IconButton::new(
                         SharedString::from(format!("icon-jump:{i}")),
-                        section.title.unwrap_or_default(),
-                        tokens::JUMP_BOX,
-                        radius::badge(),
-                        active,
+                        crate::primitives::icons::Icon::HalfCircle,
                         &p,
                     )
-                    .tooltip(tooltip(
-                        SharedString::from(section.title.unwrap_or_default()),
-                        &p,
-                    ))
+                    .symbol(self.host.clone(), name)
+                    .size(icon_button::M)
+                    .label(title)
+                    .tooltip(title, &p)
+                    .toggled(active.then_some(p.toolbar_pressed))
+                    .when(active, |button| button.color(p.text))
                     .on_click(cx.listener(move |view, _, _, cx| {
                         view.scroll.set_offset(point(px(0.), px(-offset)));
                         cx.notify();
                     }))
-                    .child(symbol(
-                        self.host.as_ref(),
-                        name,
-                        icon_button::M.glyph,
-                        tokens::JUMP_BOX,
-                        SymbolWeight::Regular,
-                        if active { p.text } else { p.icon },
-                    ))
                 }))
                 .into_any_element(),
         )
@@ -715,8 +699,7 @@ impl Render for IconPickerView {
             .opacity_group()
             .with_animation(
                 "icon-picker-appear",
-                Animation::new(Duration::from_millis(tokens::APPEAR_MS))
-                    .with_easing(|t| ardia_theme::motion::ease_out_cubic(f64::from(t)) as f32),
+                Animation::new(tokens::APPEAR).with_easing(ardia_theme::motion::ease::out_cubic),
                 move |panel, t| {
                     let rise = if place.upward { 4.0 } else { -4.0 };
                     panel.opacity(t).top(px(place.top + rise * (1.0 - t)))

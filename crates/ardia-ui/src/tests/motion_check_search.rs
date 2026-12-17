@@ -810,6 +810,13 @@ fn short_command_bars_keep_the_field_selection_and_actions_in_view(cx: &mut Test
     }
 }
 
+fn settle_panel(browser: &Browser, cx: &mut TestAppContext) {
+    for _ in 0..budget(MORPH.resize).max(budget(MORPH.open)) {
+        step(cx);
+    }
+    browser.redraw(cx);
+}
+
 fn resize(browser: &Browser, cx: &mut TestAppContext, width: f32, height: f32) {
     cx.simulate_window_resize(browser.handle.into(), size(px(width), px(height)));
     cx.run_until_parked();
@@ -930,6 +937,7 @@ fn short_command_bar_keeps_incognito_text_readable_and_scrollable(cx: &mut TestA
         read_to_end(cx);
         assert_eq!(bounds(cx, "command-panel"), bar);
         browser.typed(cx, "site");
+        settle_panel(&browser, cx);
         if bookmarks_shown {
             assert!(browser.bounds(cx, "ntp-incognito-heading").is_none());
             assert_eq!(bounds(cx, "command-panel").top(), page_top);
@@ -940,6 +948,7 @@ fn short_command_bar_keeps_incognito_text_readable_and_scrollable(cx: &mut TestA
         visible_row(&browser, cx, "suggestion-0");
         footer_targets(&browser, cx);
         browser.keys(cx, "cmd-a backspace");
+        settle_panel(&browser, cx);
         assert_eq!(bounds(cx, "command-panel"), bar);
         assert_eq!(bounds(cx, "ntp-incognito-heading"), heading);
         wheel(&browser, cx, "ntp-incognito-heading", 400.);
@@ -951,6 +960,7 @@ fn short_command_bar_keeps_incognito_text_readable_and_scrollable(cx: &mut TestA
 
 #[gpui::test]
 fn short_command_bar_on_a_scaled_new_tab_has_room_for_a_result(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let browser = stage(cx, Opener::NewTabHero);
     setting(&browser, cx, "interfaceScale", 1.5);
     resize(&browser, cx, 500., 400.);
@@ -961,6 +971,7 @@ fn short_command_bar_on_a_scaled_new_tab_has_room_for_a_result(cx: &mut TestAppC
     assert!(empty.bottom() <= px(400.));
     assert!(!browser.view(cx, |v| v.panel.go_enabled()));
     browser.typed(cx, "site");
+    settle_panel(&browser, cx);
     browser.keys(cx, "pagedown");
     visible_row(&browser, cx, "suggestion-7");
     assert!(browser.view(cx, |v| v.panel.go_enabled()));

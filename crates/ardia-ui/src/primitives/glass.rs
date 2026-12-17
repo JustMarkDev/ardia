@@ -174,42 +174,11 @@ pub fn liquid_glass_shell(corner: f32, tint: gpui::Hsla) -> Div {
         )
 }
 
-pub fn glass_surface_on(
-    el: gpui::Stateful<gpui::Div>,
-    role: GlassRole,
-    tint: gpui::Hsla,
-) -> gpui::Stateful<gpui::Div> {
-    el.glass_surface(role.style(tint))
-}
-
 pub fn glass_surface_styled(
     el: gpui::Stateful<gpui::Div>,
     style: gpui::GlassSurfaceStyle,
 ) -> gpui::Stateful<gpui::Div> {
     el.glass_surface(style)
-}
-
-pub fn paint_regular_glass_plate(
-    id: Option<&gpui::GlobalElementId>,
-    bounds: gpui::Bounds<gpui::Pixels>,
-    corner_radius: gpui::Pixels,
-    tint: Rgba,
-    window: &mut gpui::Window,
-) -> bool {
-    if !window.composites_liquid_glass() {
-        return false;
-    }
-    window.paint_liquid_glass(gpui::PaintLiquidGlass {
-        id: crate::primitives::glass_states::glass_id(id),
-        bounds,
-        corner_radius,
-        tint: Some(tint),
-        style: LiquidGlassStyle::Regular,
-        group_id: None,
-        alpha: 1.0,
-        triangle: None,
-    });
-    true
 }
 
 pub fn paint_theme_backdrop(

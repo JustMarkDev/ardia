@@ -2,7 +2,7 @@ id: no-raw-glass-outside-primitives
 language: rust
 severity: error
 message: "raw liquid_glass(), visual_effect(), glass_surface(), or paint_liquid_glass()/paint_visual_effect() outside primitives bypasses keyed glass IDs, fallbacks, and page_hole"
-note: "Use primitives::glass::{glass_surface_on, glass_surface_styled, paint_regular_glass_plate, paint_theme_backdrop}, primitives::controls::glass_panel, popover, or primitives::sheets::panel_surface."
+note: "Use primitives::glass::{glass_surface_styled, paint_theme_backdrop}, Palette::popover_panel, primitives::controls::popover, or primitives::sheets::panel_surface."
 files:
   - crates/ardia-ui/src/**
 ignores:

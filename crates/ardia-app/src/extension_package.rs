@@ -350,6 +350,51 @@ pub fn inspect_unpacked(path: &Path) -> Value {
     })
 }
 
+fn is_placeholder(value: Option<&Value>) -> bool {
+    value
+        .and_then(Value::as_str)
+        .is_some_and(|text| text.starts_with("__MSG_") && text.ends_with("__"))
+}
+
+pub fn localized_listing(mut listed: Value, profile_dir: &Path) -> Value {
+    let rows = listed
+        .get_mut("extensions")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_object_mut);
+    for row in rows {
+        if !LISTED_TEXT.iter().any(|key| is_placeholder(row.get(*key))) {
+            continue;
+        }
+        let text = |key: &str| row.get(key).and_then(Value::as_str).unwrap_or_default();
+        let folder = Some(text("path"))
+            .filter(|path| !path.is_empty())
+            .map(std::path::PathBuf::from)
+            .or_else(|| {
+                crate::new_tab_pages::store_folder(profile_dir, text("id"), Some(text("version")))
+            });
+        let Some(found) = folder
+            .as_deref()
+            .and_then(PackageFolder::open)
+            .and_then(|folder| {
+                let manifest = load_object(&folder, "manifest.json")?;
+                messages(&folder, &manifest).ok()
+            })
+        else {
+            continue;
+        };
+        for key in LISTED_TEXT {
+            if let Some(shown) = localize(row.get(key), &found) {
+                row.insert(key.to_owned(), Value::String(shown));
+            }
+        }
+    }
+    listed
+}
+
+const LISTED_TEXT: [&str; 2] = ["name", "description"];
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
@@ -383,6 +428,41 @@ mod tests {
             .unwrap();
         let shown = image::load_from_memory_with_format(&png, image::ImageFormat::Png).unwrap();
         (shown.width(), shown.height())
+    }
+
+    fn localized_package(dir: &Path) {
+        std::fs::create_dir_all(dir.join("_locales/en")).unwrap();
+        std::fs::write(
+            dir.join("_locales/en/messages.json"),
+            r#"{ "extName": { "message": "uBlock Origin" }, "extShortDesc": { "message": "Finally, an efficient blocker." } }"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("manifest.json"),
+            r#"{ "name": "__MSG_extName__", "description": "__MSG_extShortDesc__", "default_locale": "en", "version": "1.60.0" }"#,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_listed_extension_shows_its_description_in_words_like_its_name() {
+        let profile = folder("listing");
+        let id = "c".repeat(32);
+        let store = profile.join("Extensions").join(&id).join("1.60.0_0");
+        localized_package(&store);
+        let unpacked = folder("listing-unpacked");
+        localized_package(&unpacked);
+        let listed = json!({"extensions": [
+            {"id": id, "version": "1.60.0", "name": "uBlock Origin", "description": "__MSG_extShortDesc__"},
+            {"id": "d".repeat(32), "path": unpacked.to_string_lossy(), "name": "__MSG_extName__", "description": "__MSG_extShortDesc__"},
+            {"id": "e".repeat(32), "version": "1.0", "name": "Plain", "description": "__MSG_gone__"},
+        ]});
+        let shown = localized_listing(listed, &profile);
+        for row in &shown["extensions"].as_array().unwrap()[..2] {
+            assert_eq!(row["name"], "uBlock Origin");
+            assert_eq!(row["description"], "Finally, an efficient blocker.");
+        }
+        assert_eq!(shown["extensions"][2]["description"], "__MSG_gone__");
     }
 
     #[test]

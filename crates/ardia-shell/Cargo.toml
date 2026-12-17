@@ -9,6 +9,7 @@ publish.workspace = true
 doctest = false
 
 [dependencies]
+ardia-theme.workspace = true
 gpui.workspace = true
 anyhow.workspace = true
 thiserror.workspace = true

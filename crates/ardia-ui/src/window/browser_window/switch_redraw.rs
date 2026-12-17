@@ -7,7 +7,7 @@ use crate::sidebar::active_indicator::{GLIDE_MS, glide_deadline};
 use crate::sidebar::motion_clock;
 use crate::window::switch_hold::{SWITCH_ACTIVATE_AFTER, SWITCH_HOLD_MAX};
 
-pub(super) const MOTION_END_SLACK: Duration = Duration::from_millis(50);
+pub(super) const MOTION_END_GUARD: Duration = Duration::from_millis(50);
 
 #[derive(Default)]
 pub(super) struct SwitchRedraw {
@@ -17,13 +17,13 @@ pub(super) struct SwitchRedraw {
 }
 
 fn glide_limit(hold_limit: Instant) -> Instant {
-    hold_limit + Duration::from_millis(GLIDE_MS) + MOTION_END_SLACK
+    hold_limit + Duration::from_millis(GLIDE_MS) + MOTION_END_GUARD
 }
 
 impl SwitchRedraw {
     fn open_glide_end(&self, window_id: &str) -> Option<Instant> {
         glide_deadline(window_id)
-            .map(|end| end + MOTION_END_SLACK)
+            .map(|end| end + MOTION_END_GUARD)
             .filter(|end| self.glide_closed.is_none_or(|closed| *end > closed))
     }
 }
@@ -31,7 +31,7 @@ impl SwitchRedraw {
 impl BrowserWindowView {
     pub(super) fn schedule_switch_redraw(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let start = motion_clock::now();
-        self.switch_redraw.glide_closed = Some(start + MOTION_END_SLACK);
+        self.switch_redraw.glide_closed = Some(start + MOTION_END_GUARD);
         self.run_switch_redraw(
             start + SWITCH_ACTIVATE_AFTER,
             start + SWITCH_HOLD_MAX,

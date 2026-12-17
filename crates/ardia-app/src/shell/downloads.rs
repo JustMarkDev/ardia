@@ -30,11 +30,11 @@ impl DownloadsQuestion {
         let (leave, verb) = Shell::QUIT_WORDS;
         let detail = if count == 1 {
             format!(
-                "You have 1 download in progress. If you {verb} now, this download will be cancelled."
+                "You have 1 download in progress. If you {verb} now, this download will be canceled."
             )
         } else {
             format!(
-                "You have {count} downloads in progress. If you {verb} now, these downloads will be cancelled."
+                "You have {count} downloads in progress. If you {verb} now, these downloads will be canceled."
             )
         };
         Self {

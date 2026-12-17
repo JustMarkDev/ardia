@@ -1,0 +1,40 @@
+id: no-local-easing
+language: rust
+severity: error
+message: "a local easing curve copies one the motion tokens already own"
+note: "A PeekSpring takes its response from a named constant, like spring-tokens. Use ardia_theme::motion (ease_out_cubic, Spring::*) or primitives::tokens::Curve; a new curve gets a named constant in ardia_theme::motion, the bezier twin of spring-tokens."
+files:
+  - crates/ardia-ui/src/**
+ignores:
+  - crates/ardia-ui/src/primitives/**
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - third_party/**
+rule:
+  all:
+    - any:
+        - all:
+            - kind: function_item
+            - has:
+                field: name
+                regex: '^(ease_(in|out|in_out)_(quad|cubic|quart|quint|sine|expo|back)|ease_(enter|exit|in|out|in_out))$'
+        - all:
+            - kind: call_expression
+            - has:
+                field: function
+                regex: '^(\w+::)*CubicBezier::new$'
+        - all:
+            - kind: call_expression
+            - has:
+                field: function
+                regex: '^(\w+::)*PeekSpring::new$'
+            - has:
+                field: arguments
+                has:
+                  kind: float_literal
+                  follows:
+                    stopBy: end
+                    regex: '^,$'
+    - not:
+        matches: in-test-code

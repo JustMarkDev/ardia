@@ -3,8 +3,8 @@ use std::time::{Duration, Instant};
 
 use ardia_state::{BrowserState, WindowId};
 
-pub const OPEN_WAIT: Duration = Duration::from_secs(5);
-pub const ENTER_WAIT: Duration = Duration::from_secs(3);
+pub const OPEN_TIMEOUT: Duration = Duration::from_secs(5);
+pub const ENTER_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Turn {
@@ -97,7 +97,7 @@ impl FullScreenRestore {
                     self.toggled = true;
                     Turn::Enter
                 }
-                Some(at) if now.saturating_duration_since(at) >= ENTER_WAIT => {
+                Some(at) if now.saturating_duration_since(at) >= ENTER_TIMEOUT => {
                     self.next_turn(now);
                     Turn::GiveUp(front)
                 }
@@ -106,7 +106,7 @@ impl FullScreenRestore {
         }
         let waited = self
             .turn_since
-            .is_some_and(|since| now.saturating_duration_since(since) >= OPEN_WAIT);
+            .is_some_and(|since| now.saturating_duration_since(since) >= OPEN_TIMEOUT);
         if self.entering.is_none() && waited {
             self.next_turn(now);
             return Turn::GiveUp(front);
@@ -163,12 +163,12 @@ mod tests {
         let mut restore = FullScreenRestore::default();
         restore.arm(vec![id("stuck"), id("gone"), id("other")], None, now);
         assert_eq!(restore.step(&id("stuck"), false, now), Turn::Enter);
-        let later = now + ENTER_WAIT;
+        let later = now + ENTER_TIMEOUT;
         assert_eq!(
             restore.step(&id("stuck"), false, later),
             Turn::GiveUp(id("stuck"))
         );
-        let much_later = later + OPEN_WAIT;
+        let much_later = later + OPEN_TIMEOUT;
         assert_eq!(
             restore.step(&id("other"), false, much_later),
             Turn::GiveUp(id("gone"))

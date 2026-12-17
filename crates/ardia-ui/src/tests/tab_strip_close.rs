@@ -69,6 +69,7 @@ fn a_hovered_strip_tab_clips_its_title_before_the_close_button(cx: &mut TestAppC
         "https://example.org/a-page-with-a-title-long-enough-to-clip",
     );
     let other = browser.new_tab(cx, "https://example.net/");
+    browser.rest_strip(cx);
     for shown in [tab, other] {
         let chip = browser.drawn(cx, selector("strip-tab", &shown));
         let (resting, resting_close) = title_and_close(&browser, cx, &shown);

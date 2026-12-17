@@ -248,6 +248,8 @@ pub(crate) mod ambient {
 #[derive(Clone)]
 pub(crate) struct AmbientReads {
     globals: Rc<RefCell<Vec<TypeId>>>,
+    states: Rc<RefCell<Vec<(StateVersion, u64)>>>,
+    focus: RefCell<slotmap::SecondaryMap<crate::FocusId, StateVersion>>,
     recordings: Rc<Cell<usize>>,
 }
 
@@ -258,6 +260,24 @@ impl AmbientReads {
     pub(crate) fn note<T: 'static>(&self) {
         if self.recordings.get() > 0 {
             self.globals.borrow_mut().push(TypeId::of::<T>());
+        }
+    }
+
+    pub(crate) fn note_focus(&self, id: crate::FocusId) {
+        if self.recordings.get() == 0 {
+            return;
+        }
+        if let Some(entry) = self.focus.borrow_mut().entry(id) {
+            let version = entry.or_default();
+            self.states
+                .borrow_mut()
+                .push((version.clone(), version.get()));
+        }
+    }
+
+    pub(crate) fn focus_changed(&self, id: crate::FocusId) {
+        if let Some(version) = self.focus.borrow().get(id) {
+            version.bump();
         }
     }
 }
@@ -396,6 +416,8 @@ impl App {
     pub(crate) fn ambient_reads(&self) -> AmbientReads {
         AmbientReads {
             globals: self.dependencies.global_read_log.clone(),
+            states: self.dependencies.state_read_log.clone(),
+            focus: RefCell::default(),
             recordings: self.entities.access_log.recordings.clone(),
         }
     }
@@ -628,6 +650,14 @@ impl App {
     }
 
     pub(crate) fn replay_dependencies(&mut self, dependencies: &RenderDependencies) {
+        self.replay_with_states(dependencies, &dependencies.states);
+    }
+
+    pub(crate) fn replay_with_states(
+        &mut self,
+        dependencies: &RenderDependencies,
+        states: &[(StateVersion, u64)],
+    ) {
         let start = LogRanges {
             entities: self.entities.access_log.len()..0,
             globals: self.dependencies.global_read_log.borrow_mut().len()..0,
@@ -646,7 +676,7 @@ impl App {
             self.dependencies
                 .state_read_log
                 .borrow_mut()
-                .extend(dependencies.states.iter().cloned());
+                .extend_from_slice(states);
             let offset_reads =
                 crate::fast::layers::invalidate::replay_offset_reads(&dependencies.offset_reads);
             let ranges = LogRanges {
@@ -728,10 +758,7 @@ impl App {
                 .global_changed_at
                 .get(global)
                 .is_some_and(|changed_at| *changed_at > dependencies.generation)
-        }) || dependencies
-            .states
-            .iter()
-            .any(|(version, read_at)| version.get() != *read_at)
+        }) || dependencies.states_changed()
     }
 }
 
@@ -1459,6 +1486,21 @@ impl RenderDependencies {
             },
             ..self.clone()
         }
+    }
+
+    fn states_changed(&self) -> bool {
+        self.states.iter().any(|(state, at)| state.get() != *at)
+    }
+
+    pub(crate) fn unchanged_states(&self) -> Rc<[(StateVersion, u64)]> {
+        if !self.states_changed() {
+            return self.states.clone();
+        }
+        self.states
+            .iter()
+            .filter(|(state, at)| state.get() == *at)
+            .cloned()
+            .collect()
     }
 
     pub(crate) fn replace_writes(&mut self, writes: Writes) {

@@ -121,3 +121,64 @@ fn the_selected_settings_card_presses_like_the_others_and_rests_under_reduce_mot
         "Reduce Motion keeps the held card at {rest}, got {still}"
     );
 }
+
+#[gpui::test]
+fn settings_picture_cards_stay_solid_when_liquid_glass_is_on(cx: &mut TestAppContext) {
+    use super::support::MacGlass;
+    use ardia_state::Action;
+    use ardia_state::settings::SettingsPatch;
+
+    cx.update(bind_global_keybindings);
+    let host = MockUiHost::fresh();
+    host.open_window(WindowKind::Main, Some("https://example.com"))
+        .expect("a main window");
+    let shared: Arc<dyn UiHost> = host.clone();
+    let handle: WindowHandle<SettingsWindowView> = cx
+        .update(|cx| open_settings_window(shared, cx))
+        .expect("settings open")
+        .downcast()
+        .expect("a settings window");
+    let window: AnyWindowHandle = handle.into();
+    VisualTestContext::from_window(window, cx).composite_mac_glass(true);
+    crate::look::note_liquid_glass_available(true);
+    host.dispatch(Action::UpdateSettings {
+        patch: SettingsPatch::new()
+            .set("tabLayout", "top")
+            .set("interfaceStyle", "glass"),
+        from_sync: false,
+    });
+    cx.run_until_parked();
+    let pane = rows::find("tabs.layout").expect("the tab layout row").pane;
+    handle.with_view(cx, |view, _, cx| view.go_to(pane, cx));
+    cx.run_until_parked();
+    assert!(
+        handle.with_view(cx, |view, _, _| view.look.glass),
+        "the settings window draws with Liquid Glass on"
+    );
+
+    for selector in [
+        "card:tabs.layout:top:picture",
+        "card:tabs.layout:sidebar:picture",
+        "card:tabs.tabStripMode:simple:picture",
+        "card:tabs.tabStripMode:genius:picture",
+    ] {
+        let picture = picture_bounds(cx, window, selector);
+        let glassy = cx.in_window(window, |_, window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            let inside = picture.inset(gpui::px(1.)).scale(window.scale_factor());
+            let scene = window.rendered_scene();
+            scene
+                .liquid_glass_regions
+                .iter()
+                .filter(|region| region.bounds.intersects(&inside))
+                .count()
+                + scene
+                    .groups
+                    .iter()
+                    .filter(|group| group.surface.is_some() && group.bounds.intersects(&inside))
+                    .count()
+        });
+        assert_eq!(glassy, 0, "{selector} is a solid content card, not glass");
+    }
+}

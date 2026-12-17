@@ -35,7 +35,7 @@ impl Holders {
     }
 }
 
-pub const PEEK_ARRIVAL_MS: u64 = 400;
+pub const PEEK_ARRIVAL: Duration = crate::primitives::tokens::duration::LONG;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Slides {
@@ -48,9 +48,9 @@ impl Slides {
     pub fn sliding(&self, now: Instant) -> bool {
         self.dock_until.is_some_and(|until| now < until)
             || self.peek_leaving_until.is_some_and(|until| now < until)
-            || self.peek_arrived_at.is_some_and(|at| {
-                now.saturating_duration_since(at) < Duration::from_millis(PEEK_ARRIVAL_MS)
-            })
+            || self
+                .peek_arrived_at
+                .is_some_and(|at| now.saturating_duration_since(at) < PEEK_ARRIVAL)
     }
 }
 

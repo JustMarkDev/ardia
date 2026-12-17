@@ -1,11 +1,11 @@
+use crate::primitives::tokens::typography::TextRole;
 use crate::scale::px;
 use gpui::{
-    AnyElement, App, ElementId, Entity, FontWeight, IntoElement, ParentElement, SharedString,
-    Styled, Window, div, prelude::*,
+    AnyElement, App, ElementId, Entity, IntoElement, ParentElement, SharedString, Styled, Window,
+    div, prelude::*,
 };
 
 use crate::look::Palette;
-use crate::primitives::icons::{Icon, icon};
 use crate::primitives::text_input::{InputStyle, TextInput};
 use crate::primitives::tokens::space;
 
@@ -32,43 +32,11 @@ pub fn search_field(
     })
 }
 
-pub const EMPTY_ICON: f32 = 30.0;
-pub const EMPTY_ICON_BOX: f32 = 40.0;
-pub const EMPTY_LIFT: f32 = 80.0;
-
-pub fn empty_state(glyph: Icon, title: impl Into<SharedString>, p: &Palette) -> AnyElement {
-    div()
-        .size_full()
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .gap(px(space::M))
-        .pb(px(EMPTY_LIFT))
-        .child(
-            div()
-                .size(px(EMPTY_ICON_BOX))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(icon(glyph, EMPTY_ICON, p.text_tertiary)),
-        )
-        .child(
-            div()
-                .text_size(px(crate::primitives::tokens::type_size::title()))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(p.text_secondary)
-                .child(title.into()),
-        )
-        .into_any_element()
-}
-
 pub const PAGE_WIDTH: f32 = 880.0;
 pub const PAGE_TOOLBAR_HEIGHT: f32 = 64.0;
-pub const PAGE_TOOLBAR_PAD_X: f32 = 24.0;
+pub const PAGE_TOOLBAR_PAD_X: f32 = ardia_theme::tokens::space::XXXL;
 pub const PAGE_TOOLBAR_GAP: f32 = ardia_theme::tokens::space::XL;
 pub const PAGE_SIDE_WIDTH: f32 = 200.0;
-pub const PAGE_TITLE_SIZE: f32 = 22.0;
 pub const PAGE_TITLE_NUDGE: f32 = -2.0;
 
 pub fn page_header(
@@ -85,13 +53,12 @@ pub fn page_header(
         .items_center()
         .gap(px(PAGE_TOOLBAR_GAP))
         .child(
-            div()
+            TextRole::Display
+                .apply(div())
                 .w(px(PAGE_SIDE_WIDTH))
                 .whitespace_nowrap()
                 .relative()
                 .top(px(PAGE_TITLE_NUDGE))
-                .text_size(px(PAGE_TITLE_SIZE))
-                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.text)
                 .child(crate::i18n::t(title)),
         )

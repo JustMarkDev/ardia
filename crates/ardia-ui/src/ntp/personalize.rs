@@ -1,10 +1,11 @@
 use crate::primitives::a11y::Accessible;
+use crate::primitives::tokens::typography::TextRole;
 use crate::scale::px;
 use ardia_state::model::{SidebarSide, TabLayout};
 use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, ProfileId, ProfilePatch, WindowId};
 use ardia_theme::ProfileColor;
-use ardia_theme::tokens::{bar_button, capsule, concentric, icon_button, radius, swatch};
+use ardia_theme::tokens::{bar_button, capsule, concentric, icon_button, radius};
 use gpui::{
     AnyElement, App, ElementId, IntoElement, MouseButton, ParentElement, RenderOnce, SharedString,
     Styled, Window, div, prelude::*,
@@ -24,15 +25,11 @@ pub const GLYPH: f32 = bar_button::ICON_GLYPH;
 pub const GLYPH_DROP: f32 = 1.5;
 pub const PANEL_WIDTH: f32 = 432.0;
 pub const PANEL_PRIORITY: usize = 3;
-pub const PANEL_RADIUS: f32 = ardia_theme::tokens::radius::CARD;
 pub const PANEL_GAP_ABOVE_BUTTON: f32 = space::M;
 pub const PANEL_PAD: f32 = ardia_theme::tokens::space::XL;
 pub const SWATCH: f32 = 28.0;
 pub const SWATCH_GAP: f32 = ardia_theme::tokens::space::XS;
-pub const SWATCH_RING: f32 = swatch::RING;
-pub const SWATCH_INSET: f32 = swatch::INSET;
 pub const LAYOUT_PREVIEW: f32 = 64.0;
-pub const OFF_OPACITY: f32 = 0.4;
 pub const TITLE: &str = "Make it yours";
 pub const SUBTITLE: &str = "Pick the theme color and layout that feel right for you.";
 pub const LAYOUTS: &str = "Choose how you would like to view your tabs:";
@@ -104,7 +101,7 @@ fn swatch(
 ) -> AnyElement {
     let fill = hsla(color.spec().swatch);
     let emit = emit.clone();
-    crate::primitives::controls::PushButton::swatch(
+    crate::primitives::controls::PushButton::solid_swatch(
         SharedString::from(format!("personalize-color:{}", color.key())),
         color.spec().name,
         fill,
@@ -113,16 +110,6 @@ fn swatch(
     )
     .debug_selector(move || format!("personalize-color:{}", color.key()))
     .tooltip(tooltip(color.spec().name.into(), p))
-    .active(|style| style.opacity(0.9))
-    .when(selected, |this| {
-        this.child(
-            div()
-                .size(px(SWATCH - 2.0 * (SWATCH_RING + SWATCH_INSET)))
-                .rounded_full()
-                .bg(fill),
-        )
-    })
-    .when(!selected, |this| this.bg(fill))
     .on_click(move |_, window, cx| {
         if let Some(profile) = profile.clone() {
             emit.send(
@@ -151,7 +138,7 @@ fn mini_window(kind: TabLayout, side: SidebarSide, p: &Palette) -> AnyElement {
         .flex_none()
         .w(px(30.))
         .h_full()
-        .p(px(5.))
+        .p(px(space::XS))
         .flex()
         .flex_col()
         .gap(px(space::XS))
@@ -166,7 +153,7 @@ fn mini_window(kind: TabLayout, side: SidebarSide, p: &Palette) -> AnyElement {
         .flex_none()
         .h(px(12.))
         .w_full()
-        .px(px(5.))
+        .px(px(space::XS))
         .flex()
         .items_center()
         .gap(px(space::XS))
@@ -218,10 +205,9 @@ fn layout_card(
     p: &Palette,
 ) -> AnyElement {
     let emit = emit.clone();
-    crate::primitives::controls::PushButton::card(id, title, selected, p)
+    crate::primitives::controls::PushButton::card_tile(id, title, selected, p)
         .debug_selector(move || id.into())
         .flex_1()
-        .p(px(space::ML))
         .gap(px(space::ML))
         .flex()
         .flex_col()
@@ -250,9 +236,8 @@ fn layout_card(
                         .flex()
                         .flex_col()
                         .child(
-                            div()
-                                .text_size(px(crate::primitives::tokens::type_size::small()))
-                                .font_weight(gpui::FontWeight::MEDIUM)
+                            TextRole::SupportingEmphasis
+                                .apply(div())
                                 .text_color(p.text)
                                 .child(title),
                         )
@@ -467,29 +452,8 @@ fn panel(
     .absolute()
     .inset_0()
     .occlude();
-    let sheet = div()
-        .id("personalize-panel")
-        .relative()
-        .rounded(px(PANEL_RADIUS));
-    let sheet = if p.glass {
-        crate::primitives::glass::glass_surface_on(
-            sheet,
-            crate::primitives::glass::GlassRole::Sheet,
-            p.glass_panel_tint,
-        )
-    } else {
-        crate::primitives::controls::card_surface(
-            sheet,
-            crate::primitives::controls::CardTone::Theme,
-            p,
-        )
-        .child(crate::primitives::controls::theme_backdrop_layer(
-            PANEL_RADIUS,
-            0.5,
-            p,
-        ))
-    };
-    let sheet = crate::content::web_slot::page_hole_shell(sheet, PANEL_RADIUS)
+    let sheet = p
+        .popover_panel("personalize-panel", radius::card())
         .debug_selector(|| "personalize-panel".into())
         .absolute()
         .right(px(INSET))
@@ -512,17 +476,10 @@ fn panel(
                 .flex()
                 .flex_col()
                 .gap(px(space::XS))
+                .child(TextRole::Title.apply(div()).text_color(p.text).child(TITLE))
                 .child(
-                    div()
-                        .text_size(px(crate::primitives::tokens::type_size::title()))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(p.text)
-                        .child(TITLE),
-                )
-                .child(
-                    div()
-                        .text_size(px(crate::primitives::tokens::type_size::small()))
-                        .line_height(px(crate::primitives::tokens::line_height::small()))
+                    TextRole::Supporting
+                        .apply(div())
                         .text_color(p.text_secondary)
                         .child(SUBTITLE),
                 ),
@@ -586,13 +543,14 @@ fn panel(
                         )
                         .child(
                             div()
-                                .px(px(space::XS))
                                 .flex()
                                 .items_center()
                                 .justify_between()
                                 .child(
                                     div()
-                                        .when(!side_on, |this| this.opacity(OFF_OPACITY))
+                                        .when(!side_on, |this| {
+                                            this.opacity(ardia_theme::tokens::opacity::DIMMED)
+                                        })
                                         .text_size(
                                             px(crate::primitives::tokens::type_size::small()),
                                         )
@@ -606,6 +564,7 @@ fn panel(
                                         p,
                                     )
                                     .label(SIDE)
+                                    .selector("personalize-side")
                                     .disabled(!side_on)
                                     .option("Left", None)
                                     .option("Right", None)

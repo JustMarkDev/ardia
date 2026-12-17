@@ -23,12 +23,13 @@ crate::window::forget::window_state! {
     static ANCHORS: HashMap<(WindowId, String), Bounds<Pixels>>;
 }
 
-pub fn record_anchor(window: &WindowId, slot: &str, bounds: Bounds<Pixels>) {
+pub fn record_anchor(window: &WindowId, slot: &str, bounds: Bounds<Pixels>) -> bool {
     ANCHORS.with(|anchors| {
         anchors
             .borrow_mut()
-            .insert((window.clone(), slot.to_owned()), bounds);
-    });
+            .insert((window.clone(), slot.to_owned()), bounds)
+            != Some(bounds)
+    })
 }
 
 pub fn anchor_of(window: &WindowId, slot: &str) -> Option<Bounds<Pixels>> {
@@ -45,7 +46,11 @@ pub fn anchor_probe(window: &WindowId, slot: &str) -> AnyElement {
     let window = window.clone();
     let slot = slot.to_owned();
     canvas(
-        move |bounds, _, _| record_anchor(&window, &slot, bounds),
+        move |bounds, frame, _| {
+            if record_anchor(&window, &slot, bounds) {
+                frame.request_animation_frame();
+            }
+        },
         |_, _, _, _| {},
     )
     .absolute()

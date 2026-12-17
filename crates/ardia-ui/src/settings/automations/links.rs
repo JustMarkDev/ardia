@@ -270,6 +270,17 @@ fn test_group(view: &SettingsWindowView, hooks: &[LinkHookRow]) -> AnyElement {
     group(&p, rows)
 }
 
+pub fn fallback_group_shown(state: &ardia_state::BrowserState) -> bool {
+    matches!(
+        &state.air_traffic.fallback,
+        Some(Target {
+            profile_id: Some(profile),
+            open: OpenAs::Tab,
+            ..
+        }) if state.profiles.contains_key(profile)
+    )
+}
+
 fn fallback_group(view: &SettingsWindowView) -> AnyElement {
     let p = view.look.p;
     let fallback = view.state.air_traffic.fallback.clone();
@@ -326,12 +337,12 @@ fn fallback_group(view: &SettingsWindowView) -> AnyElement {
             fallback_row.control(popup(view, "auto:fallbackOpen", 120., false, open_items));
     }
     let mut rows = vec![fallback_row.render(view)];
-    if let Some(Target {
-        profile_id: Some(profile),
-        open: OpenAs::Tab,
-        group_key,
-    }) = &fallback
-        && view.state.profiles.contains_key(profile)
+    if fallback_group_shown(&view.state)
+        && let Some(Target {
+            profile_id: Some(profile),
+            group_key,
+            ..
+        }) = &fallback
     {
         let gone = group_key
             .as_deref()

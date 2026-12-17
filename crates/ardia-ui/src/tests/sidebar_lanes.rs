@@ -85,7 +85,7 @@ fn move_to(visual: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>, times:
 fn rest_on(visual: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>) {
     move_to(visual, at, 2);
     std::thread::sleep(Duration::from_millis(
-        crate::sidebar::drag::SPLIT_HOLD_MS + 40,
+        crate::sidebar::drag::SPLIT_HOLD_DEBOUNCE_MS + 40,
     ));
     visual.simulate_mouse_move(
         at + point(px(1.), px(0.)),

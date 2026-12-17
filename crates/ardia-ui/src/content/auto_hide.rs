@@ -4,9 +4,7 @@ use std::sync::Arc;
 use crate::scale::px;
 use ardia_state::tabs::Tab;
 use ardia_state::{BrowserState, TabId, WindowId};
-use gpui::{
-    AnyElement, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, prelude::*,
-};
+use gpui::{AnyElement, IntoElement, ParentElement, SharedString, Styled, div, prelude::*};
 
 use crate::content::toolbar::ink_for;
 use crate::host::UiHost;
@@ -37,9 +35,9 @@ pub fn toolbar_mode(input: &ModeInput) -> ToolbarMode {
     }
 }
 
-pub const GLIDE: std::time::Duration = std::time::Duration::from_millis(150);
-pub const PEEK_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
-pub const UNPEEK_DELAY: std::time::Duration = std::time::Duration::from_millis(250);
+pub const GLIDE: std::time::Duration = crate::primitives::tokens::duration::BASE;
+pub const PEEK_DELAY: std::time::Duration = crate::primitives::tokens::duration::BASE;
+pub const UNPEEK_DELAY: std::time::Duration = crate::primitives::tokens::duration::SLOW;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct HideMotion {
@@ -59,7 +57,7 @@ impl HideMotion {
         match self.start {
             Some(at) => {
                 let t = now.saturating_duration_since(at).as_secs_f32() / GLIDE.as_secs_f32();
-                self.from + (to - self.from) * crate::content::load_fill::ease_enter(t)
+                self.from + (to - self.from) * crate::primitives::tokens::ease::out_cubic(t)
             }
             None => to,
         }
@@ -339,11 +337,10 @@ pub fn collapsed_bar(
                     )
                 })
                 .child(
-                    div()
+                    crate::primitives::tokens::typography::TextRole::CaptionEmphasis
+                        .apply(div())
                         .min_w_0()
                         .truncate()
-                        .text_size(px(crate::primitives::tokens::type_size::caption()))
-                        .font_weight(FontWeight::MEDIUM)
                         .text_color(ink.secondary)
                         .child(SharedString::from(label)),
                 )

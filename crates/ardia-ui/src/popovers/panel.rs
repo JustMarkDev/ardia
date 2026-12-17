@@ -1,25 +1,25 @@
 use ardia_theme::layout::panel;
-use ardia_theme::tokens::{TypeSize, radius, space};
+use ardia_theme::tokens::radius;
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, FontWeight, Hsla, IntoElement, ParentElement,
-    SharedString, Styled, Window, div, prelude::*,
+    AnyElement, App, ClickEvent, ElementId, Hsla, IntoElement, ParentElement, SharedString, Styled,
+    Window, div,
 };
 
 use crate::look::Palette;
-use crate::primitives::controls::{ButtonKind, PUSH_HEIGHT, PushButton, glass_panel, shadow};
+use crate::primitives::controls::{ButtonKind, PUSH_HEIGHT, PopUp, PushButton};
 use crate::primitives::icons::{Icon, icon};
+use crate::primitives::tokens::typography::TextRole;
 use crate::scale::px;
 
 pub const PILL_HEIGHT: f32 = PUSH_HEIGHT;
-pub const VALUE_HEIGHT: f32 = 22.0;
-pub const VALUE_PAD: f32 = space::S;
+pub const VALUE_HEIGHT: f32 = crate::primitives::controls::pop_up_metrics::HEIGHT;
 
 pub fn surface(
     id: impl Into<ElementId>,
     width: f32,
     p: &Palette,
 ) -> crate::primitives::controls::PagePanel {
-    glass_panel(id, p.glass, radius::card(), p)
+    p.popover_panel(id, radius::card())
         .w(px(width))
         .flex()
         .flex_col()
@@ -49,13 +49,11 @@ pub fn header(
                 .child(glyph),
         )
         .child(
-            div()
+            TextRole::Label
+                .apply(div())
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_size(px(TypeSize::Body.points()))
-                .line_height(px(TypeSize::Body.line_height()))
-                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.text)
                 .child(title.into()),
         )
@@ -89,31 +87,15 @@ pub fn primary_pill(
 pub fn value_button(
     id: impl Into<ElementId>,
     title: impl Into<SharedString>,
-    chevron: Icon,
+    _chevron: Icon,
     p: &Palette,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let hover = p.toolbar_hover;
-    let title: SharedString = title.into();
-    PushButton::surface(id, title.clone(), on_click)
-        .flex_none()
-        .mr(px(-VALUE_PAD))
-        .h(px(VALUE_HEIGHT))
-        .pl(px(space::M))
-        .pr(px(VALUE_PAD))
-        .rounded(px(radius::badge()))
-        .flex()
-        .items_center()
-        .gap(px(space::XS))
-        .hover(move |style| style.bg(hover))
-        .cursor_pointer()
-        .child(
-            div()
-                .text_size(px(TypeSize::Small.points()))
-                .text_color(p.text_secondary)
-                .child(title),
-        )
-        .child(icon(chevron, 9., p.text_secondary))
+    let title = crate::i18n::shared(title.into());
+    PopUp::raw(id, title.clone(), p)
+        .native(true)
+        .label(title)
+        .on_click(on_click)
         .into_any_element()
 }
 
@@ -129,8 +111,4 @@ pub fn icon_tile(glyph: Icon, fill: Hsla, ink: Hsla) -> AnyElement {
         .justify_center()
         .child(icon(glyph, size, ink))
         .into_any_element()
-}
-
-pub fn card_shadow(p: &Palette) -> Vec<gpui::BoxShadow> {
-    vec![shadow(p.shadow.opacity(0.8), 6., 16.)]
 }

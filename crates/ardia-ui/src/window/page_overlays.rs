@@ -7,8 +7,8 @@ use ardia_state::{Action, BrowserState, TabId, WindowId};
 use ardia_theme::layout::panel;
 use ardia_theme::tokens::{radius, space};
 use gpui::{
-    AnimationExt, AnyElement, App, ClickEvent, FontWeight, Hsla, IntoElement, ParentElement,
-    ScrollDelta, ScrollEvent, SharedString, Styled, TouchPhase, Window, div, prelude::*,
+    AnimationExt, AnyElement, App, ClickEvent, Hsla, IntoElement, ParentElement, ScrollDelta,
+    ScrollEvent, SharedString, Styled, TouchPhase, Window, div, prelude::*,
 };
 
 use crate::content::load_fill::{LoadFill, LoadFrame};
@@ -18,7 +18,7 @@ use crate::msg::{Emit, Msg};
 use crate::pages::links::{OpenMode, open_mode_for, open_url};
 use crate::primitives::a11y::{Accessible, Role};
 use crate::primitives::controls::{
-    ButtonKind, MenuRow, PillButton, PushButton, popover, separator, shadow, tooltip,
+    ButtonKind, MenuRow, PillButton, PushButton, popover, separator, tooltip,
 };
 use crate::primitives::favicon::{favicon_of, render_favicon};
 use crate::primitives::icons::{Icon, icon};
@@ -83,7 +83,7 @@ pub fn control_line(caller: Option<&ControlCaller>) -> (String, String, String) 
     }
 }
 
-pub const CONTROL_HOLD: Duration = Duration::from_millis(3000);
+pub const CONTROL_HOLD_TIMEOUT: Duration = Duration::from_millis(3000);
 pub const CONTROL_PILL_MOTION: Duration = crate::window::overlay_stage::APPEAR;
 pub const CONTROL_PILL_HEIGHT: f32 = 32.0;
 pub const CONTROL_PILL_BOTTOM: f32 = 12.0;
@@ -223,11 +223,11 @@ pub const STATUS_FLIP_BAND: f64 = 48.0;
 pub fn status_at_top(from_bottom: Option<f64>) -> bool {
     from_bottom.is_some_and(|distance| distance < STATUS_FLIP_BAND)
 }
-pub const STATUS_SHOW: Duration = Duration::from_millis(100);
-pub const STATUS_HIDE: Duration = Duration::from_millis(250);
-pub const STATUS_HIDE_DELAY: Duration = Duration::from_millis(180);
+pub const STATUS_SHOW: Duration = crate::primitives::tokens::duration::FAST;
+pub const STATUS_HIDE: Duration = crate::primitives::tokens::duration::SLOW;
+pub const STATUS_HIDE_DEBOUNCE: Duration = Duration::from_millis(180);
 pub const LOADING_SHOW_AFTER: Duration = crate::content::load_fill::LASTING_AFTER;
-pub const LOADING_LONG_SHOW: Duration = Duration::from_secs(10);
+pub const LOADING_LONG_DEADLINE: Duration = Duration::from_secs(10);
 pub const LOADING_GLOW_WIDTH: f32 = 280.0;
 pub const LOADING_GLOW_PAGE_SHARE: f32 = 0.8;
 pub const LOADING_GLOW_HEIGHT: f32 = 48.0;
@@ -251,17 +251,12 @@ pub struct WindowColors {
     pub status_fill: Hsla,
     pub status_border: Hsla,
     pub status_text: Hsla,
-    pub notice_hover: Hsla,
-    pub crashed_background: Hsla,
     pub frozen_wash: Hsla,
-    pub status_shadow: Hsla,
 }
 
 pub fn window_colors(dark: bool) -> WindowColors {
     use crate::primitives::theme_bridge::hsla;
-    use ardia_theme::tokens::{DESIGN_CANVAS_SHADE, roles};
-    let p = roles(dark);
-    let canvas = hsla(p.panel);
+    let p = ardia_theme::tokens::roles(dark);
     WindowColors {
         status_fill: hsla(p.popover_fill.with_alpha(if dark { 0.96 } else { 0.97 })),
         status_border: hsla(p.tooltip_text.with_alpha(0.12)),
@@ -269,14 +264,11 @@ pub fn window_colors(dark: bool) -> WindowColors {
             p.tooltip_text
                 .with_alpha(if dark { 217.0 } else { 199.0 } / 255.0),
         ),
-        notice_hover: hsla(p.row_hover),
-        crashed_background: if dark {
-            canvas.blend(hsla(DESIGN_CANVAS_SHADE))
+        frozen_wash: hsla(p.on_primary.with_alpha(if dark {
+            ardia_theme::tokens::opacity::MARKER
         } else {
-            canvas
-        },
-        frozen_wash: hsla(p.on_primary.with_alpha(if dark { 0.25 } else { 0.4 })),
-        status_shadow: hsla(p.scrim.with_alpha(if dark { 0.3 } else { 0.1 })),
+            ardia_theme::tokens::opacity::DIMMED
+        })),
     }
 }
 
@@ -293,6 +285,10 @@ pub fn hud_radius(shape: HudShape, height: f32) -> f32 {
     }
 }
 
+pub fn hud_shadows(dark: bool) -> Vec<gpui::BoxShadow> {
+    crate::primitives::tokens::shadows(&ardia_theme::tokens::shadow::HUD, dark)
+}
+
 pub fn hud_plate(shape: HudShape, height: f32, dark: bool) -> gpui::Div {
     let colors = window_colors(dark);
     div()
@@ -300,7 +296,7 @@ pub fn hud_plate(shape: HudShape, height: f32, dark: bool) -> gpui::Div {
         .bg(colors.status_fill)
         .border(px(HAIRLINE))
         .border_color(colors.status_border)
-        .shadow(vec![shadow(colors.status_shadow, 2.0, 12.0)])
+        .shadow(hud_shadows(dark))
 }
 
 pub fn hud(shape: HudShape, height: f32, dark: bool) -> gpui::Div {
@@ -702,7 +698,7 @@ impl StatusPresence {
             }
             None if self.text.is_some() => {
                 if appear.target() > 0.0 {
-                    let hide_at = *self.hide_at.get_or_insert(now + STATUS_HIDE_DELAY);
+                    let hide_at = *self.hide_at.get_or_insert(now + STATUS_HIDE_DEBOUNCE);
                     if now >= hide_at {
                         appear.go(0.0, STATUS_HIDE, Curve::EaseInQuad, now);
                         self.hide_at = None;
@@ -749,7 +745,8 @@ impl LoadingPresence {
         if load.loading {
             let since = *self.loading_since.get_or_insert(now);
             if !self.long_counted
-                && now.saturating_duration_since(since) >= LOADING_LONG_SHOW + LOADING_SHOW_AFTER
+                && now.saturating_duration_since(since)
+                    >= LOADING_LONG_DEADLINE + LOADING_SHOW_AFTER
             {
                 self.long_counted = true;
                 ardia_telemetry::counts::count("loading_pill_long_shows");
@@ -808,7 +805,7 @@ impl ControlPresence {
         let ran = self.seen_runs.is_some_and(|seen| seen != control.runs);
         self.seen_runs = Some(control.runs);
         if control.connected || ran {
-            self.hide_at = (!control.connected).then_some(now + CONTROL_HOLD);
+            self.hide_at = (!control.connected).then_some(now + CONTROL_HOLD_TIMEOUT);
             self.live = true;
             let keep_caller = self
                 .shown
@@ -820,7 +817,7 @@ impl ControlPresence {
                 ..control.clone()
             });
         } else if self.live {
-            let hide_at = *self.hide_at.get_or_insert(now + CONTROL_HOLD);
+            let hide_at = *self.hide_at.get_or_insert(now + CONTROL_HOLD_TIMEOUT);
             if now >= hide_at {
                 self.live = false;
                 self.hide_at = None;
@@ -1262,11 +1259,10 @@ fn pane_corners(div: gpui::Div, c: &Chrome) -> gpui::Div {
 
 fn crashed_page(c: &Chrome, page: Rect, tab: &TabId) -> AnyElement {
     let p = c.p;
-    let colors = window_colors(c.look.dark);
     pane_corners(
         div()
             .place_at(page)
-            .bg(colors.crashed_background)
+            .bg(p.canvas())
             .flex()
             .flex_col()
             .items_center()
@@ -1286,10 +1282,9 @@ fn crashed_page(c: &Chrome, page: Rect, tab: &TabId) -> AnyElement {
             .child(icon(Icon::Warning, 30.0, p.text_secondary)),
     )
     .child(
-        div()
+        crate::primitives::tokens::typography::TextRole::Heading
+            .apply(div())
             .mb(px(space::S))
-            .text_size(px(crate::primitives::tokens::type_size::large()))
-            .font_weight(FontWeight::SEMIBOLD)
             .text_color(p.text)
             .child(crate::i18n::t("This tab needs to reload")),
     )
@@ -1397,14 +1392,13 @@ fn handoff_card(
                 .gap(px(space::S))
                 .child(icon(Icon::Shield, 14.0, p.text_secondary))
                 .child(
-                    div()
+                    crate::primitives::tokens::typography::TextRole::Title
+                        .apply(div())
                         .debug_selector(|| "handoff-site".into())
                         .min_w_0()
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
-                        .text_size(px(crate::primitives::tokens::type_size::title()))
-                        .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.text)
                         .child(SharedString::from(format!("Your turn in {}", card.site))),
                 ),
@@ -1477,11 +1471,9 @@ fn handoff_pill(
     };
     let cancel = PillButton::new("handoff-pill-cancel", "Cancel", p)
         .chip()
-        .keyboard()
         .on_click(c.emit.click(answer(false)));
     let done = PillButton::new("handoff-pill-done", "Done", p)
         .chip()
-        .keyboard()
         .on_click(c.emit.click(answer(true)));
     let key = crate::window::overlay_stage::StageKey::Handoff(tab.clone());
     let rect = handoff_rect(c.layout, page, card, None);
@@ -1563,7 +1555,7 @@ fn agent_edge(c: &Chrome, page: Rect) -> AnyElement {
                 .absolute()
                 .inset_0()
                 .border(px(AGENT_EDGE))
-                .border_color(c.p.accent.opacity(0.45)),
+                .border_color(c.p.accent.opacity(ardia_theme::tokens::agent::RING_ALPHA)),
             c,
         ))
         .child(edge_hole().top_0().left_0().w_full().h(px(AGENT_EDGE)))
@@ -1592,7 +1584,10 @@ fn agent_cursor(c: &Chrome, page: Rect, point: (i32, i32)) -> AnyElement {
             .rounded_full()
             .border(px(AGENT_EDGE))
             .border_color(c.p.accent)
-            .bg(c.p.accent.opacity(0.25)),
+            .bg(c
+                .p
+                .accent
+                .opacity(ardia_theme::tokens::agent::CURSOR_FILL_ALPHA)),
         AGENT_CURSOR / 2.0,
     )
     .into_any_element()
@@ -1616,9 +1611,8 @@ fn unresponsive_dialog(c: &Chrome, page: Rect, tab: &TabId) -> AnyElement {
                 .flex()
                 .flex_col()
                 .child(
-                    div()
-                        .text_size(px(crate::primitives::tokens::type_size::title()))
-                        .font_weight(FontWeight::SEMIBOLD)
+                    crate::primitives::tokens::typography::TextRole::Title
+                        .apply(div())
                         .text_color(p.text)
                         .child(crate::i18n::t("Page Unresponsive")),
                 )
@@ -2039,7 +2033,7 @@ mod tests {
         let gone = start + Duration::from_secs(1);
         assert!(status.sync(None, None, false, gone));
         assert_eq!(status.opacity(gone), 1.0);
-        let fading = gone + STATUS_HIDE_DELAY;
+        let fading = gone + STATUS_HIDE_DEBOUNCE;
         status.sync(None, None, false, fading);
         assert!(status.opacity(fading + STATUS_HIDE / 2) < 1.0);
         let done = fading + STATUS_HIDE;
@@ -2238,7 +2232,11 @@ mod tests {
         pill.sync(&off, false, start + Duration::from_secs(1));
         assert!(pill.live);
         assert_eq!(pill.shown.as_ref().map(|s| s.connected), Some(false));
-        pill.sync(&off, false, start + Duration::from_secs(1) + CONTROL_HOLD);
+        pill.sync(
+            &off,
+            false,
+            start + Duration::from_secs(1) + CONTROL_HOLD_TIMEOUT,
+        );
         assert!(!pill.live);
         assert_eq!(
             pill.shown
@@ -2556,10 +2554,6 @@ mod tests {
             let roles = ardia_theme::tokens::roles(dark);
             let colors = window_colors(dark);
             assert_eq!(
-                colors.notice_hover,
-                crate::primitives::theme_bridge::hsla(roles.row_hover)
-            );
-            assert_eq!(
                 colors.status_fill,
                 crate::primitives::theme_bridge::hsla(
                     roles.popover_fill.with_alpha(colors.status_fill.a)
@@ -2573,6 +2567,15 @@ mod tests {
         let light = window_colors(false);
         assert!((light.status_fill.a - 0.97).abs() < 1e-4);
         assert!((light.status_text.a - 0xC7 as f32 / 255.0).abs() < 1e-4);
+        let hud = hud_shadows(true);
+        assert_eq!(hud.len(), 1);
+        assert_eq!(
+            hud[0].blur_radius,
+            px(ardia_theme::tokens::shadow::HUD.radius)
+        );
+        assert_eq!(hud[0].offset.y, px(2.0));
+        assert!((hud[0].color.a - 0.3).abs() < 1e-4);
+        assert!((hud_shadows(false)[0].color.a - 0.1).abs() < 1e-4);
         assert_eq!(hud_radius(HudShape::Capsule, 28.0), 14.0);
         assert_eq!(hud_radius(HudShape::Tile, 22.0), radius::control());
     }

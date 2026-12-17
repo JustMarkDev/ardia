@@ -4,7 +4,7 @@ use ardia_state::TabId;
 
 use crate::sidebar::motion_clock;
 
-const ASK_LIMIT: Duration = Duration::from_secs(3);
+const ASK_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Step {
@@ -53,7 +53,7 @@ impl PageFullScreen {
             self.leaving = None;
         }
         if let Some((target, at)) = self.asked {
-            if window_full != target && now.saturating_duration_since(at) < ASK_LIMIT {
+            if window_full != target && now.saturating_duration_since(at) < ASK_TIMEOUT {
                 return Step::Stay;
             }
             self.asked = None;
@@ -142,9 +142,9 @@ impl EntryCounts {
     }
 }
 
-pub const DRAW_WAIT: Duration = Duration::from_millis(400);
-pub const COVER_LIMIT: Duration = Duration::from_secs(4);
-pub const UNCOVER_AFTER_DRAW: Duration = Duration::from_millis(34);
+pub const DRAW_TIMEOUT: Duration = Duration::from_millis(400);
+pub const COVER_TIMEOUT: Duration = Duration::from_secs(4);
+pub const UNCOVER_SETTLE: Duration = Duration::from_millis(34);
 
 pub fn page_drew(
     drawn: Option<crate::host::PageDrawState>,
@@ -171,7 +171,8 @@ pub struct Covers {
 
 impl Covers {
     pub fn lifts(&self, transitions: u64, now: Instant) -> bool {
-        transitions != self.transitions || now.saturating_duration_since(self.since) >= COVER_LIMIT
+        transitions != self.transitions
+            || now.saturating_duration_since(self.since) >= COVER_TIMEOUT
     }
 }
 
@@ -434,7 +435,7 @@ mod tests {
         };
         assert!(!covers.lifts(3, now));
         assert!(covers.lifts(4, now));
-        assert!(covers.lifts(3, now + COVER_LIMIT));
+        assert!(covers.lifts(3, now + COVER_TIMEOUT));
     }
 
     #[test]
@@ -442,7 +443,7 @@ mod tests {
         let now = Instant::now();
         let mut fs = PageFullScreen::default();
         assert_eq!(fs.step(Some(&tab()), true, false, now), Step::EnterWindow);
-        let later = now + ASK_LIMIT + Duration::from_millis(1);
+        let later = now + ASK_TIMEOUT + Duration::from_millis(1);
         assert_eq!(fs.step(Some(&tab()), true, false, later), Step::EnterWindow);
     }
 

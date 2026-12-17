@@ -230,10 +230,10 @@ thread_local! {
     static LIST_CADENCE: RefCell<ScrollCadence> = RefCell::new(ScrollCadence::default());
 }
 
-const NEW_SCROLL_GAP_MS: f32 = 250.0;
+const NEW_SCROLL_WINDOW_MS: f32 = 250.0;
 const STALL_GAP_MS: f32 = 34.0;
-const FRAME_PACED_GAP_MS: f32 = 24.0;
-const STEADY_PT_PER_MS: f32 = 0.2;
+const FRAME_PACED_WINDOW_MS: f32 = 24.0;
+const STEADY_PT_PER_MS_FLOOR: f32 = 0.2;
 
 #[derive(Debug, Default)]
 pub struct ScrollCadence {
@@ -252,10 +252,12 @@ impl ScrollCadence {
             None => (f32::INFINITY, 0.0, false),
         };
         let was_steady = same_list && self.steady;
-        self.steady =
-            same_list && gap > 0.0 && gap <= FRAME_PACED_GAP_MS && moved / gap >= STEADY_PT_PER_MS;
+        self.steady = same_list
+            && gap > 0.0
+            && gap <= FRAME_PACED_WINDOW_MS
+            && moved / gap >= STEADY_PT_PER_MS_FLOOR;
         self.last = Some((at, y, list.to_owned()));
-        if gap > NEW_SCROLL_GAP_MS {
+        if gap > NEW_SCROLL_WINDOW_MS {
             Some("sidebar_scrolls")
         } else if gap > STALL_GAP_MS && was_steady {
             Some("sidebar_scroll_stalls")
@@ -406,14 +408,16 @@ fn address_field(c: &Chrome) -> AnyElement {
                         crate::primitives::glass_states::GlassBacking::Native,
                     ))
             } else {
-                this.bg(if field_hovered {
-                    p.tab_hover
-                } else {
-                    p.pinned_resting
-                })
-                .border(px(FIELD_BORDER))
-                .border_color(p.pinned_resting_stroke)
-                .hover(move |style| style.bg(p.tab_hover))
+                crate::primitives::controls::TabControl::hover_wash(
+                    this.bg(if field_hovered {
+                        p.tab_hover
+                    } else {
+                        p.pinned_resting
+                    })
+                    .border(px(FIELD_BORDER))
+                    .border_color(p.pinned_resting_stroke),
+                    p.tab_hover,
+                )
             }
         })
         .when_some(c.active.filter(|_| !empty), |this, tab| {
@@ -489,7 +493,7 @@ fn address_field(c: &Chrome) -> AnyElement {
                 if !has_accessories {
                     crate::window::hover_hold::clear_sidebar_field_actions(c.window.id.as_str());
                 }
-                this.when(!show_incognito, |this| this.pl(px(FIELD_EMPTY_LEFT)))
+                this.when(!show_incognito, |this| this.pl(px(FIELD_TEXT_ALONE)))
                     .when(!has_accessories, |this| this.pr(px(FIELD_CONTROL_INSET)))
                     .on_hover({
                         let emit = c.emit.clone();
@@ -497,11 +501,7 @@ fn address_field(c: &Chrome) -> AnyElement {
                     })
                     .child(
                         div()
-                            .when_else(
-                                show_incognito,
-                                |this| this.pl(px(FIELD_TEXT_GAP)),
-                                |this| this.ml(px(-2.0)),
-                            )
+                            .when(show_incognito, |this| this.pl(px(FIELD_TEXT_GAP)))
                             .flex_1()
                             .min_w_0()
                             .truncate()
@@ -577,7 +577,6 @@ fn field_actions_container(
     right_inset: f32,
     actions: Vec<AnyElement>,
 ) -> AnyElement {
-    let p = *c.p;
     let probe =
         crate::window::hover_hold::sidebar_field_actions_probe(c.window.id.as_str().to_owned());
     let hover = {
@@ -601,7 +600,6 @@ fn field_actions_container(
             .children(actions)
             .into_any_element()
     } else if !always && field_hovered {
-        let trigger_radius = row_look::concentric(row_look::chrome_radius(), FIELD_CONTROL_INSET);
         base.relative()
             .flex_none()
             .h_full()
@@ -609,23 +607,14 @@ fn field_actions_container(
             .flex()
             .items_center()
             .child(
-                crate::primitives::controls::PushButton::surface(
+                field_control_button(
+                    c,
                     "field-actions-hint",
-                    "Address Bar Actions",
-                    c.emit.click(Msg::UrlButtonsHover(true)),
-                )
-                .debug_selector(|| "field-actions-hint".into())
-                .size(px(FIELD_CONTROL_BOX))
-                .rounded(px(trigger_radius))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .child(crate::primitives::icons::icon(
                     Icon::Ellipsis,
-                    13.0,
-                    p.text_secondary.opacity(0.65),
-                )),
+                    false,
+                    "Address Bar Actions".into(),
+                )
+                .on_click(c.emit.click(Msg::UrlButtonsHover(true))),
             )
             .into_any_element()
     } else {
@@ -775,12 +764,11 @@ fn field_page(c: &Chrome, show_incognito: bool) -> Vec<AnyElement> {
             .flex()
             .items_center()
             .child(
-                div()
+                crate::primitives::tokens::typography::TextRole::BodyEmphasis
+                    .apply(div())
                     .flex_shrink(1.0)
                     .min_w_0()
                     .truncate()
-                    .text_size(px(crate::primitives::tokens::type_size::body()))
-                    .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(p.text)
                     .child(SharedString::from(host)),
             )
@@ -794,8 +782,12 @@ fn field_page(c: &Chrome, show_incognito: bool) -> Vec<AnyElement> {
                         this.debug_selector(|| "url-trail-shown".into())
                     })
                     .child(
-                        crate::primitives::fade_label::fade_label(trail, p.text_secondary, 13.0)
-                            .fade_width(FIELD_TRAIL_FADE),
+                        crate::primitives::fade_label::fade_label(
+                            trail,
+                            p.text_secondary,
+                            crate::primitives::tokens::type_size::body(),
+                        )
+                        .fade_width(FIELD_TRAIL_FADE),
                     ),
             )
             .into_any_element(),
@@ -904,7 +896,7 @@ fn native_rows(
         .flex()
         .flex_col()
         .relative()
-        .child(list_motion::origin_probe(
+        .child(list_motion::root_probe(
             c.window.id.as_str(),
             profile.as_str(),
         ))
@@ -961,6 +953,7 @@ fn native_rows(
                 .then(|| tab_row::list_end_gap(c))
                 .flatten(),
         )
+        .child(list_motion::closing_gap(c.window.id.as_str()))
         .into_any_element()
 }
 
@@ -1382,22 +1375,18 @@ fn vertical_active_indicator(c: &Chrome, profile: &ProfileId) -> Option<AnyEleme
         && !drag::active(c)
         && !drag_motion::busy(window)
         && !pager::paging(window)
-        && list_motion::offset(window, &active_key).is_none()
-        && list_motion::appearing(window, &active_key).is_none()
         && !c.renaming_tab(&active_tab.id);
-    let allow_start = allow_paint && !list_motion::in_motion(window);
     let active_group = c
         .state
         .sidebar_group_of(active_tab.id.as_str())
         .map(|g| g.id.clone());
-    let rect = list_motion::row_rect(window, &active_key);
-    let glide = active_indicator::update_vertical(
+    let glide = active_indicator::update_vertical_to(
         window,
         profile_key,
         &active_key,
         active_group.clone(),
-        rect,
-        allow_start,
+        active_indicator::VerticalTarget::of_row(window, &active_key),
+        allow_paint,
         allow_paint,
     )?;
     if glide.in_group

@@ -323,26 +323,22 @@ impl Gallery {
                 .collect(),
         );
         let chips = row().justify_around().children(
-            [
-                ("Standard", "globe", false, false),
-                ("Open", "bookmark", true, false),
-                ("Quiet", "pin", false, true),
-            ]
-            .map(|(title, icon, open, quiet)| {
-                parts::chip_button(
-                    c,
-                    parts::Chip {
-                        id: title,
-                        icon,
-                        title: title.into(),
-                        color: None,
-                        open,
-                        quiet,
-                        tooltip: None,
-                    },
-                    Some(click(title)),
-                )
-            }),
+            [("Standard", "globe", false), ("Open", "bookmark", true)].map(
+                |(title, icon, open)| {
+                    parts::chip_button(
+                        c,
+                        parts::Chip {
+                            id: title,
+                            icon,
+                            title: title.into(),
+                            color: None,
+                            open,
+                            tooltip: None,
+                        },
+                        Some(click(title)),
+                    )
+                },
+            ),
         );
         let settings = stack()
             .flex_1()
@@ -438,7 +434,7 @@ impl Gallery {
                     .child(div().w(px(parts::SITE_PANEL_WIDTH)).child(actions))
                     .child(div().w(px(parts::SITE_PANEL_WIDTH)).child(extensions)),
             ))
-            .child(group(p, "Footer chips", "Standard, open and quiet", chips))
+            .child(group(p, "Footer chips", "Standard and open", chips))
             .child(group(
                 p,
                 "Site rows",

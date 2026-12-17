@@ -1,3 +1,4 @@
+use crate::primitives::tokens::typography::TextRole;
 use std::cell::Cell;
 
 use crate::scale::px;
@@ -7,8 +8,7 @@ use ardia_state::clean_up::{
 };
 use ardia_state::settings::SettingsPatch;
 use gpui::{
-    AnyElement, FontWeight, IntoElement, MouseButton, ParentElement, SharedString, Styled, div,
-    prelude::*,
+    AnyElement, IntoElement, MouseButton, ParentElement, SharedString, Styled, div, prelude::*,
 };
 
 use crate::msg::{Emit, Msg};
@@ -229,11 +229,10 @@ pub fn upsell(c: &Chrome) -> Option<AnyElement> {
                             .child(icon(Icon::Wand, 12.0, p.icon)),
                     )
                     .child(
-                        div()
+                        TextRole::SupportingStrong
+                            .apply(div())
                             .flex_1()
                             .min_w_0()
-                            .text_size(px(crate::primitives::tokens::type_size::small()))
-                            .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.text)
                             .child(SharedString::from(format!("{count} unused tabs"))),
                     )

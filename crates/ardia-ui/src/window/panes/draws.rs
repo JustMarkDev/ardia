@@ -6,13 +6,16 @@ use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
 use crate::window::place_at::PlaceAt;
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct TabStripSpec {
     pub rect: Rect,
+    pub sink: f32,
 }
 
 pub fn draw_tab_strip(c: &Chrome, spec: &TabStripSpec, _: &mut Window, _: &mut App) -> AnyElement {
-    gpui::hot_call!(crate::sidebar::tab_strip::tab_strip, &c.ink(), spec.rect)
+    crate::sidebar::tab_strip::with_selected_sink(spec.sink, || {
+        gpui::hot_call!(crate::sidebar::tab_strip::tab_strip, &c.ink(), spec.rect)
+    })
 }
 
 pub(super) fn stationary(view: gpui::AnyView, clip: Rect, fresh: bool) -> AnyElement {

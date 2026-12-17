@@ -1,6 +1,7 @@
 use gpui::{AnyElement, App, Context, IntoElement, ParentElement, Styled, Window, prelude::*};
 
 use super::SettingsWindowView;
+use crate::primitives::glass::{GlassRole, glass_surface_styled};
 
 use crate::primitives::controls::{KeyCap, field_metrics, search_field_box};
 use crate::primitives::text_input;
@@ -80,20 +81,20 @@ impl SettingsWindowView {
                 .cursor_text()
                 .child(KeyCap::hint("/", &p))
             });
-        search_field_box(&self.search, &p)
+        let field = search_field_box(&self.search, &p)
             .id("settings-search")
-            .when(self.look.glass, |field| {
-                crate::primitives::glass::glass_surface_on(
-                    field
-                        .bg(gpui::transparent_black())
-                        .border_color(gpui::transparent_black()),
-                    crate::primitives::glass::GlassRole::Command,
-                    p.glass_panel_tint,
-                )
-            })
             .occlude()
             .debug_selector(|| "settings-search".into())
-            .children(hint)
-            .into_any_element()
+            .children(hint);
+        if !self.look.glass {
+            return field.into_any_element();
+        }
+        glass_surface_styled(
+            field
+                .bg(gpui::transparent_black())
+                .border_color(gpui::transparent_black()),
+            GlassRole::Command.style(p.glass_panel_tint),
+        )
+        .into_any_element()
     }
 }

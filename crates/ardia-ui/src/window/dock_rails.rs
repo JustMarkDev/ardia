@@ -3,8 +3,8 @@ use std::sync::Arc;
 use ardia_state::docks::{DockEdge, DockOp, Docks};
 use ardia_state::{Action, WindowId};
 use gpui::{
-    AnyElement, App, Context, DragMoveEvent, FontWeight, IntoElement, ParentElement, Render,
-    SharedString, Styled, Window, div, prelude::*,
+    AnyElement, App, Context, DragMoveEvent, IntoElement, ParentElement, Render, SharedString,
+    Styled, Window, div, prelude::*,
 };
 
 use crate::UiHost;
@@ -138,14 +138,12 @@ fn dragged_size(edge: DockEdge, event: &DragMoveEvent<DockDrag>) -> f32 {
 
 fn splitter(edge: DockEdge, p: &Palette) -> AnyElement {
     let thin = px(SPLITTER);
-    let base = div()
-        .id(SharedString::from(format!(
-            "dock-splitter-{}",
-            edge.as_str()
-        )))
-        .debug_selector(move || format!("dock-splitter-{}", edge.as_str()))
-        .absolute()
-        .hover(|style| style.bg(p.divider));
+    let base = crate::primitives::shapes::Divider::resize_handle(
+        SharedString::from(format!("dock-splitter-{}", edge.as_str())),
+        p,
+    )
+    .debug_selector(move || format!("dock-splitter-{}", edge.as_str()))
+    .absolute();
     let placed = match edge {
         DockEdge::Left => base
             .top_0()
@@ -195,28 +193,13 @@ fn header(plan: &RailPlan, host: &Arc<dyn UiHost>, window: &WindowId, p: &Palett
             let window = window.clone();
             let id = panel.id.clone();
             let selector = format!("dock-tab-{}-{}", edge.as_str(), panel.id);
-            crate::primitives::list::ListRow::option(
+            crate::primitives::list::ListRow::compact_tab(
                 SharedString::from(selector.clone()),
                 panel.title.clone(),
                 selected,
-                p.row_selected,
-                p.row_hover,
+                p,
             )
             .debug_selector(move || selector)
-            .px(px(space::M))
-            .py(px(3.0))
-            .rounded(px(ardia_theme::tokens::concentric(
-                ardia_theme::tokens::radius::control(),
-                space::XXS,
-            )))
-            .text_size(px(crate::primitives::tokens::type_size::small()))
-            .font_weight(if selected {
-                FontWeight::SEMIBOLD
-            } else {
-                FontWeight::NORMAL
-            })
-            .text_color(if selected { p.text } else { p.text_secondary })
-            .cursor_pointer()
             .on_click(move |_, _, _| {
                 dispatch(
                     &host,

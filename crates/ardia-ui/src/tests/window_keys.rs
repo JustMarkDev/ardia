@@ -786,9 +786,10 @@ fn empty_pane_and_pinned_folder_panel_keys(cx: &mut TestAppContext) {
                 url: None,
             },
         );
-        b.redraw(cx);
+        b.settle_split_motion(cx);
         b.active()
     };
+    let _clock = super::support::SteppedClock::start();
     let b = Browser::open(cx);
     let empty = open_empty(&b, cx, SplitSide::Right);
     b.typed(cx, "abc");
@@ -913,7 +914,7 @@ fn pane_drag_ends_when_released_outside_or_hidden(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn page_full_screen_covers_draw_probes_and_private_windows(cx: &mut TestAppContext) {
-    let draw_wait = crate::window::page_full_screen::DRAW_WAIT;
+    let draw_wait = crate::window::page_full_screen::DRAW_TIMEOUT;
     let (b, tab) = open_tab(cx);
     b.host.hold_covers();
     page_fs(&b, cx, &tab, true);

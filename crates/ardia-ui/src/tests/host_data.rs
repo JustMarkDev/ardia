@@ -1095,3 +1095,36 @@ fn a_recent_device_tab_asks_for_the_profile_its_menu_showed(cx: &mut TestAppCont
         "the click asks for the profile whose devices the menu listed, not the one the window shows now"
     );
 }
+
+#[gpui::test]
+fn the_cast_sources_menu_hangs_below_its_button(cx: &mut TestAppContext) {
+    for (width, layout) in [(1280.0, "sidebar"), (700.0, "sidebar"), (1280.0, "top")] {
+        let browser = Browser::open(cx);
+        browser.patch(cx, SettingsPatch::new().set("tabLayout", layout));
+        cx.simulate_window_resize(
+            browser.handle.into(),
+            gpui::size(gpui::px(width), gpui::px(800.0)),
+        );
+        let tab = browser.active();
+        browser
+            .host
+            .set_cast_panel(tab.clone(), Some(cast_panel(&tab, vec![sink("tv", 2 | 4)])));
+        show(&browser, cx, Some(Popover::Cast(tab, 7)));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(400));
+        browser.redraw(cx);
+        let button = browser.drawn(cx, "cast-sources");
+        browser.click(cx, "cast-sources");
+        browser.redraw(cx);
+        let menu = browser.drawn(cx, "context-menu");
+        let case = format!("{width} pt window, {layout} tabs");
+        assert!(
+            menu.top() >= button.bottom() && menu.top() <= button.bottom() + gpui::px(8.),
+            "{case}: the Sources menu {menu:?} hangs below its button {button:?}"
+        );
+        assert!(
+            menu.left() < button.right() && menu.right() > button.left(),
+            "{case}: the Sources menu {menu:?} sits under its button {button:?}"
+        );
+    }
+}

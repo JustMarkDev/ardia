@@ -5,12 +5,16 @@ use std::sync::Arc;
 
 use ardia_state::WindowId;
 use ardia_state::windows::WindowKind;
+use ardia_theme::tokens::{self, space};
+use ardia_ui::look::system_dark;
+use ardia_ui::primitives::theme_bridge::hsla;
+use ardia_ui::primitives::tokens::typography::TextRole;
 use ardia_ui::{OpenWindowTarget, UiHost, UtilityWindowKind};
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, ExternalWindowHandle, IntoElement,
     ParentElement, Render, SharedString, Styled, TitlebarOptions, Window, WindowBounds,
-    WindowOptions, div, px, rgb, size,
+    WindowOptions, div, px, size,
 };
 
 use crate::coordinator::{AppCoordinator, HostedWindow, ShellEffect};
@@ -61,18 +65,21 @@ pub struct PlaceholderView {
 }
 
 impl Render for PlaceholderView {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let state = self.coordinator.store().snapshot();
-        let mut column = div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .p_4()
-            .bg(rgb(0x1a1a1f))
-            .text_color(rgb(0xe9e9ef))
-            .text_sm()
-            .child(div().text_lg().child(self.title.clone()));
+        let roles = tokens::roles(system_dark(window.appearance()));
+        let mut column = TextRole::Body
+            .apply(
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(space::XS))
+                    .p(px(space::XL))
+                    .bg(hsla(roles.panel))
+                    .text_color(hsla(roles.text_primary)),
+            )
+            .child(TextRole::Heading.apply(div()).child(self.title.clone()));
         if let Some(window) = self
             .window
             .as_ref()

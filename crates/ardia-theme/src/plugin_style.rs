@@ -42,7 +42,7 @@ pub fn response(seconds: f64) -> f64 {
 }
 
 pub fn damping(ratio: f64) -> f64 {
-    ratio * f64::from(scale(2))
+    crate::motion::scaled_damping_ratio(ratio, f64::from(scale(2)))
 }
 
 fn merge(target: &mut Map<String, Value>, source: &Map<String, Value>) {

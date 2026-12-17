@@ -1059,7 +1059,7 @@ fn open_keys(entries: &[MenuEntry], path: &[usize]) -> Vec<SharedString> {
     keys
 }
 
-const SUBMENU_AIM_HOLD: Duration = Duration::from_millis(250);
+const SUBMENU_AIM_TIMEOUT: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Copy, Debug)]
 struct AimHold {
@@ -1078,7 +1078,7 @@ fn submenu_aim_holds(
     let Some(hold) = aim else {
         return false;
     };
-    if hold.depth != depth || now.saturating_duration_since(hold.at) >= SUBMENU_AIM_HOLD {
+    if hold.depth != depth || now.saturating_duration_since(hold.at) >= SUBMENU_AIM_TIMEOUT {
         return false;
     }
     matches!(
@@ -1992,7 +1992,7 @@ fn hover_closes(
                 && submenu_aim_holds(aim, depth, window.mouse_position(), now)
             {
                 let remaining =
-                    SUBMENU_AIM_HOLD.saturating_sub(now.saturating_duration_since(hold.at));
+                    SUBMENU_AIM_TIMEOUT.saturating_sub(now.saturating_duration_since(hold.at));
                 schedule_pending_hover(
                     &open,
                     &keys,
@@ -2207,7 +2207,7 @@ fn submenu_row(
                     && submenu_aim_holds(aim, depth, window.mouse_position(), now)
                 {
                     let remaining =
-                        SUBMENU_AIM_HOLD.saturating_sub(now.saturating_duration_since(hold.at));
+                        SUBMENU_AIM_TIMEOUT.saturating_sub(now.saturating_duration_since(hold.at));
                     schedule_pending_hover(
                         &open,
                         &keys,
@@ -2252,7 +2252,8 @@ fn submenu_row(
                 if enabled {
                     p.text_tertiary
                 } else {
-                    p.text_tertiary.opacity(0.4)
+                    p.text_tertiary
+                        .opacity(crate::primitives::tokens::opacity::DIMMED)
                 },
             )),
     )
@@ -3054,7 +3055,7 @@ mod menu_window_tests {
             );
 
             cx.background_executor
-                .advance_clock(SUBMENU_AIM_HOLD + Duration::from_millis(40));
+                .advance_clock(SUBMENU_AIM_TIMEOUT + Duration::from_millis(40));
             cx.run_until_parked();
             browser.redraw(cx);
             assert!(

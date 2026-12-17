@@ -8,7 +8,7 @@ use crate::sidebar::drag::{self, ActiveDrag, DragKind, with_drag};
 use crate::sidebar::motion_clock;
 use crate::window::chrome::TabDrag;
 
-pub const PROFILE_HOLD_MS: u64 = 500;
+pub const PROFILE_HOLD_DEBOUNCE_MS: u64 = 500;
 const HOLD_RECHECK: Duration = Duration::from_millis(16);
 pub const GHOST_OVER_PROFILES: f32 = 0.3;
 
@@ -70,7 +70,7 @@ pub fn hold_ripe(s: &mut ActiveDrag, profile: &ProfileId, now: Instant) -> bool 
         return false;
     };
     if !dot.hold_since.is_some_and(|since| {
-        now.saturating_duration_since(since) >= Duration::from_millis(PROFILE_HOLD_MS)
+        now.saturating_duration_since(since) >= Duration::from_millis(PROFILE_HOLD_DEBOUNCE_MS)
     }) {
         return false;
     }
@@ -82,7 +82,8 @@ pub fn hold_ripe(s: &mut ActiveDrag, profile: &ProfileId, now: Instant) -> bool 
 pub fn hold_left(s: &ActiveDrag, profile: &ProfileId, now: Instant) -> Option<Duration> {
     let since = s.profiles.held_since(profile)?;
     Some(
-        Duration::from_millis(PROFILE_HOLD_MS).saturating_sub(now.saturating_duration_since(since)),
+        Duration::from_millis(PROFILE_HOLD_DEBOUNCE_MS)
+            .saturating_sub(now.saturating_duration_since(since)),
     )
 }
 
@@ -131,7 +132,7 @@ impl DotTarget {
     fn switch_after_hold(&self, win: &mut Window, cx: &mut App) {
         let target = self.clone();
         win.spawn(cx, async move |cx| {
-            let mut wait = Duration::from_millis(PROFILE_HOLD_MS);
+            let mut wait = Duration::from_millis(PROFILE_HOLD_DEBOUNCE_MS);
             loop {
                 cx.background_executor().timer(wait).await;
                 let left = cx.update(|window, cx| {

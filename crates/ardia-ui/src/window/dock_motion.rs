@@ -1,9 +1,13 @@
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
+use ardia_state::model::EffectiveLayout;
 use ardia_theme::motion::Spring;
 
+use crate::content::auto_hide::{PageGlide, ToolbarHeight};
+use crate::sidebar::tab_strip::{PeekReveal, PeekSurface, cover_page, hold_peek, peek_reveal};
 use crate::window::browser_window::BrowserWindowView;
-use crate::window::motion::{Curve, DOCK_SLIDE_MS, DockMove, PEEK_MOVE};
+use crate::window::layout::ChromeLayout;
+use crate::window::motion::{DockMove, PEEK_MOVE};
 
 impl BrowserWindowView {
     pub(super) fn move_dock(
@@ -21,12 +25,7 @@ impl BrowserWindowView {
                 self.float_peek.snap(0.0);
             }
             DockMove::Slide => {
-                self.dock.go(
-                    target,
-                    Duration::from_millis(DOCK_SLIDE_MS),
-                    Curve::DockSlide,
-                    now,
-                );
+                self.dock.go_spring(target, Spring::STRIP_DOCK, now);
             }
             DockMove::HoverToDock if !floating => {
                 self.float_peek.snap(peek_out);
@@ -67,6 +66,62 @@ impl BrowserWindowView {
         self.dock.snap(value);
         self.float_morph.snap(0.0);
         self.float_peek.snap(0.0);
+    }
+
+    pub(super) fn strip_peek_reveal(
+        &self,
+        shown: bool,
+        layout: &ChromeLayout,
+        window: &gpui::Window,
+        cx: &gpui::App,
+        now: Instant,
+    ) -> PeekReveal {
+        if shown {
+            let held = self.peek_holders().downloads;
+            hold_peek(&self.window_id, held, window.mouse_position(), layout, now);
+        }
+        peek_reveal(&self.window_id, shown, self.reduce_motion(cx), now)
+    }
+
+    pub(super) fn page_glide(
+        &self,
+        toolbar: Option<&ToolbarHeight>,
+        layout: &ChromeLayout,
+        now: Instant,
+    ) -> PageGlide {
+        PageGlide {
+            overhang: toolbar
+                .map_or(0.0, |height| height.page.overhang)
+                .max(self.strip_slide_overhang(layout, now)),
+        }
+    }
+
+    pub(super) fn cover_page(
+        &self,
+        card_view: gpui::AnyElement,
+        chrome: &crate::window::chrome::Chrome,
+        page: crate::window::layout::Rect,
+        cover: f32,
+        window: &gpui::Window,
+        cx: &gpui::App,
+    ) -> [Option<gpui::AnyElement>; 2] {
+        let surface = PeekSurface {
+            keep_active: self.holds_key_appearance(cx),
+            painted: self.backdrop.panel_fallback(window),
+        };
+        cover_page(card_view, chrome, page, cover, surface)
+    }
+
+    fn strip_slide_overhang(&self, layout: &ChromeLayout, now: Instant) -> f32 {
+        let web_page = self
+            .state
+            .active_tab(self.window_id.as_str())
+            .is_some_and(|tab| !tab.url.is_empty());
+        if layout.layout == EffectiveLayout::TopStrip && web_page && self.dock.running(now) {
+            (layout.card.y - layout.frame.inset).max(0.0)
+        } else {
+            0.0
+        }
     }
 
     pub(crate) fn dock_moving(&self, now: Instant) -> bool {

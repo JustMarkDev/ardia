@@ -182,7 +182,7 @@ impl Element for Probe {
         if selected {
             window.paint_quad(gpui::outline(
                 bounds,
-                gpui::rgb(HIGHLIGHT_OUTLINE),
+                highlight_outline(),
                 gpui::BorderStyle::default(),
             ));
         }

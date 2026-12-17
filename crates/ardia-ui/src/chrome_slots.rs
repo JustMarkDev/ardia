@@ -1036,7 +1036,9 @@ pub fn shown_dock_handles_in(
     .unwrap_or_default()
 }
 
-pub const HIGHLIGHT_OUTLINE: u32 = 0x3a86ff;
+pub fn highlight_outline() -> gpui::Hsla {
+    crate::primitives::theme_bridge::hsla(ardia_theme::tokens::DARK.form_accent)
+}
 
 pub(crate) fn outlined(id: u64, fills: bool, element: AnyElement) -> AnyElement {
     let selector = format!("slot-highlight:{id}");
@@ -1051,7 +1053,7 @@ pub(crate) fn outlined(id: u64, fills: bool, element: AnyElement) -> AnyElement 
                 .absolute()
                 .inset_0()
                 .border_2()
-                .border_color(gpui::rgb(HIGHLIGHT_OUTLINE)),
+                .border_color(highlight_outline()),
         )
         .into_any_element()
 }

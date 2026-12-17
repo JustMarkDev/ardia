@@ -1,16 +1,25 @@
 id: no-raw-text-size
 language: rust
 severity: error
-message: "raw numeric text_size(px(...)) bypasses Ardia's typography scale"
+message: "a number inside text_size(px(...)) bypasses Ardia's typography scale"
 note: "Use primitives::tokens::type_size::{badge,tiny,caption,small,body,title,large}() (or TypeSize::*.points()) so custom font sizing and themes stay consistent."
 files:
   - crates/ardia-ui/src/**
+  - crates/ardia-shell/src/**
+  - crates/ardia-app/src/**
 ignores:
   - crates/ardia-ui/src/primitives/**
   - crates/ardia-ui/src/onboarding/mock.rs
   - crates/**/tests/**
   - crates/**/tests.rs
   - crates/**/*_tests.rs
+  - crates/ardia-app/src/capture/**
+  - crates/ardia-app/src/recorder.rs
+  - crates/ardia-app/src/synthetic_input.rs
+  - crates/ardia-app/src/synthetic_input/**
+  - crates/ardia-app/src/race_lab/**
+  - crates/ardia-app/src/menu_test.rs
+  - crates/ardia-app/src/test_fixtures.rs
   - third_party/**
 rule:
   all:
@@ -22,6 +31,7 @@ rule:
           has:
             field: arguments
             has:
+              stopBy: end
               any:
                 - kind: float_literal
                 - kind: integer_literal

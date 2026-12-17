@@ -1,5 +1,8 @@
 use ardia_state::GroupId;
-use gpui::{AnyElement, App, Hsla, IntoElement, RenderOnce, Window};
+use gpui::{
+    AnyElement, App, Hsla, InteractiveElement, IntoElement, ParentElement, RenderOnce, Styled,
+    Window,
+};
 
 use super::motion::group_ui;
 use super::{CHEVRON_BOX, glyphs};
@@ -35,6 +38,10 @@ impl RenderOnce for Chevron {
         }
         #[cfg(test)]
         CHEVRON_DRAWN.with(|drawn| drawn.borrow_mut().insert(self.group.clone(), open));
-        disclosure(self.color, open)
+        let group = self.group;
+        gpui::div()
+            .flex_none()
+            .debug_selector(move || format!("group-chevron:{group}"))
+            .child(disclosure(self.color, open))
     }
 }

@@ -2,7 +2,7 @@ id: no-restyle-primitive
 language: rust
 severity: error
 message: "A call site restyles a shared primitive"
-note: "Call sites add layout only (size, flex, margin, position). Pick a variant or size; a generic look becomes a new variant in primitives; a look only one feature uses stays in that feature's own component."
+note: "Call sites add layout only (size, flex, margin, position), after any constructor and in the base a toolbar surface is built on. Behavior-only shells (target, press_target, on_press, surface, choice, Dialog::layer) are judged by no-restyle-shell instead. Pick a variant or size; a generic look becomes a new variant in primitives; a look only one feature uses stays in that feature's own component."
 files:
   - crates/ardia-ui/src/**
 ignores:
@@ -18,10 +18,12 @@ utils:
       - has:
           field: function
           kind: scoped_identifier
-          regex: '^(?:[a-z_]+::)*(PushButton|IconButton|CloseButton|PillButton|MenuRow|ListRow|Select|PopUp|Toggle|Segmented|Checkbox|Slider|Swatch|TextField|SearchField|Dialog)::new$'
+          regex: '^(?:[a-z_]+::)*(PushButton|IconButton|CloseButton|PillButton|MenuRow|ListRow|Select|PopUp|Toggle|Segmented|Checkbox|Slider|Dialog)::[a-z][a-z0-9_]*$'
+          not:
+            regex: '::(target|press_target|on_press|surface|choice|layer)$'
       - has:
           field: function
-          regex: '^(?:[a-z_]+::)*(field_box|text_field_box|search_field_box|multiline_field_box|multiline_text_field|hover_card|hover_card_surface|row_description|divider|group_frame|sheet_label|sheet_note|toast_tint|toast_glyph|tooltip_above_plate_raw|secondary_button_face|liquid_glass_shell|panel_glass|control_glass|control_glass_on_surface|surface_glass|widget_glass|stateful_glass|glass_layer|focus_ring)$'
+          regex: '^(?:[a-z_]+::)*(field_box|read_only_field|text_field_box|search_field_box|multiline_field_box|multiline_text_field|hover_card|hover_card_surface|row_description|divider|group_frame|sheet_label|sheet_note|toast_tint|toast_glyph|tooltip_above_plate_raw|secondary_button_face|liquid_glass_shell|panel_glass|control_glass|control_glass_on_surface|surface_glass|widget_glass|stateful_glass|glass_layer|focus_ring)$'
       - has:
           field: function
           regex: '^(?:[a-z_]+::)*(list::group|controls::surface|shapes::dot)$'
@@ -46,10 +48,24 @@ utils:
           has:
             field: value
             matches: restyle
+  styled-base:
+    kind: call_expression
+    all:
+      - has:
+          field: function
+          regex: '^(?:[a-z_]+::)*IconButton::toolbar_(surface|chip)_on$'
+      - has:
+          field: arguments
+          has:
+            nthChild: 1
+            matches: restyle
 rule:
   all:
-    - matches: chain-top
-    - matches: primitive-root
-    - matches: restyle
     - not:
         matches: in-test-code
+    - any:
+        - all:
+            - matches: chain-top
+            - matches: primitive-root
+            - matches: restyle
+        - matches: styled-base

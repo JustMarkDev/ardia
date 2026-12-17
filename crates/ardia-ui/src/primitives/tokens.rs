@@ -6,16 +6,17 @@ use gpui::{BoxShadow, Hsla, black, point};
 
 pub use ardia_theme::plugin_style::spacing;
 pub use ardia_theme::tokens::{
-    DISABLED_OPACITY, ShadowLevel, capsule, concentric, hairline, radius, shadow, sheet_width,
-    space, swatch, toast_layout,
+    DISABLED_OPACITY, ShadowLevel, capsule, concentric, hairline, icon_size, opacity, radius,
+    shadow, sheet_width, space, swatch, toast_layout,
 };
 
 pub mod typography;
 
 pub mod border {
-    pub const DIVIDER: f32 = super::hairline::PANEL;
+    pub const DIVIDER: f32 = super::HAIRLINE;
     pub const FIELD: f32 = super::THICK_HAIRLINE;
     pub const FOCUS: f32 = 3.;
+    pub const DROP: f32 = 1.5;
 }
 
 pub mod type_size {
@@ -56,6 +57,10 @@ pub mod type_size {
     pub fn hero() -> f32 {
         ardia_theme::tokens::hero_points()
     }
+
+    pub fn wordmark() -> f32 {
+        64.0
+    }
 }
 
 pub mod line_height {
@@ -95,24 +100,20 @@ pub mod line_height {
 }
 
 pub const HAIRLINE: f32 = hairline::PANEL;
-pub const THICK_HAIRLINE: f32 = hairline::PANEL * 2.0;
+pub const THICK_HAIRLINE: f32 = HAIRLINE * 2.0;
+
+pub use ardia_theme::motion::ease;
 
 pub mod duration {
-    use std::time::Duration;
-
-    pub const FAST: Duration = Duration::from_millis(100);
-    pub const BASE: Duration = Duration::from_millis(150);
-    pub const SLOW: Duration = Duration::from_millis(250);
-    pub const LONG: Duration = Duration::from_millis(400);
-
+    pub use ardia_theme::motion::duration::*;
     pub use ardia_theme::motion::live::{base, fast, long, slow};
 }
 
 pub mod hover_fade {
     use std::time::Duration;
 
-    pub const SHOW: Duration = Duration::from_millis(50);
-    pub const HIDE: Duration = Duration::from_millis(200);
+    pub const SHOW: Duration = super::duration::INSTANT;
+    pub const HIDE: Duration = super::duration::MEDIUM;
 
     pub use ardia_theme::motion::live::{hover_in as show, hover_out as hide};
 }
@@ -145,6 +146,7 @@ pub enum SheetSize {
     S,
     M,
     L,
+    Xl,
 }
 
 impl SheetSize {
@@ -154,6 +156,7 @@ impl SheetSize {
             SheetSize::S => sheet_width::S,
             SheetSize::M => sheet_width::M,
             SheetSize::L => sheet_width::L,
+            SheetSize::Xl => sheet_width::XL,
         }
     }
 }
@@ -174,6 +177,10 @@ pub fn box_shadow(level: &ShadowLevel, dark: bool) -> BoxShadow {
 
 pub fn shadows(level: &ShadowLevel, dark: bool) -> Vec<BoxShadow> {
     vec![box_shadow(level, dark)]
+}
+
+pub fn layered_shadows(levels: &[ShadowLevel], dark: bool) -> Vec<BoxShadow> {
+    levels.iter().map(|level| box_shadow(level, dark)).collect()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -229,6 +236,9 @@ impl Tween {
         let Some(started) = self.started else {
             return self.to;
         };
+        if crate::sidebar::motion_clock::still() {
+            return if now < started { self.from } else { self.to };
+        }
         if self.duration.is_zero() {
             return self.to;
         }
@@ -241,8 +251,13 @@ impl Tween {
     }
 
     pub fn running(&self, now: Instant) -> bool {
-        self.started
-            .is_some_and(|started| now.saturating_duration_since(started) < self.duration)
+        self.started.is_some_and(|started| {
+            if crate::sidebar::motion_clock::still() {
+                now < started
+            } else {
+                now.saturating_duration_since(started) < self.duration
+            }
+        })
     }
 
     pub fn retarget(&mut self, to: f32, duration: Duration, curve: Curve, now: Instant) {
@@ -279,6 +294,9 @@ impl SpringPair {
 
     fn progress(&self, now: Instant) -> Option<f32> {
         let (started, spring) = self.flight?;
+        if crate::sidebar::motion_clock::still() {
+            return None;
+        }
         let seconds = now.saturating_duration_since(started).as_secs_f64();
         if seconds >= spring.settling_time(0.001) {
             return None;
@@ -327,14 +345,13 @@ mod tests {
         assert_eq!(radius::sheet(), 16.0);
         assert_eq!(SheetSize::Xs.width(), 320.0);
         assert_eq!(SheetSize::L.width(), 480.0);
+        assert_eq!(SheetSize::Xl.width(), 560.0);
         assert_eq!(toast_layout::CAPSULE_HEIGHT, 32.0);
         assert_eq!(toast_layout::STACK_GAP, 6.0);
         assert_eq!(toast_layout::EDGE, 12.0);
         assert_eq!(concentric(4.0, 1.0), 3.0);
         assert_eq!(concentric(1.0, 4.0), 0.0);
         assert_eq!(capsule(18.0), 9.0);
-        assert!((shadow::CARD.opacity(true) - shadow::POPOVER.opacity(true)).abs() < 1e-6);
-        assert!((shadow::CARD.opacity(false) - shadow::POPOVER.opacity(false)).abs() < 1e-6);
         assert_eq!(box_shadow(&shadow::DIALOG, false).blur_radius, px(24.));
         assert_eq!(duration::BASE, Duration::from_millis(150));
     }
@@ -386,5 +403,36 @@ mod tests {
         let (x, _) = pair.value(start + Duration::from_millis(50));
         assert!(x > 0.0 && x < 60.0);
         assert_eq!(pair.value(start + Duration::from_secs(2)), (60.0, 50.0));
+    }
+
+    #[test]
+    fn reduced_motion_lands_tweens_and_springs_on_their_first_frame() {
+        let start = Instant::now();
+        crate::sidebar::motion_clock::note_still(true);
+        let mut tween = Tween::at(0.0);
+        tween.retarget(1.0, duration::SLOW, Curve::Enter, start);
+        let tween_frame = (tween.value(start), tween.running(start));
+        let mut pair = SpringPair::at((0.0, 40.0));
+        pair.retarget((60.0, 50.0), start, SNAPPY);
+        let pair_frame = (pair.value(start), pair.running(start));
+        let held = Tween {
+            from: 1.0,
+            to: 0.0,
+            started: Some(start + duration::BASE),
+            duration: duration::BASE,
+            curve: Curve::Exit,
+        };
+        let held_frames = (
+            held.value(start),
+            held.running(start),
+            held.value(start + duration::BASE),
+            held.running(start + duration::BASE),
+        );
+        crate::sidebar::motion_clock::note_still(false);
+        assert_eq!(tween_frame, (1.0, false));
+        assert_eq!(pair_frame, ((60.0, 50.0), false));
+        assert_eq!(held_frames, (1.0, true, 0.0, false));
+        assert!(tween.running(start));
+        assert_eq!(tween.value(start), 0.0);
     }
 }

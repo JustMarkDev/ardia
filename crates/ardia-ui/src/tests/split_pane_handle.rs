@@ -40,7 +40,7 @@ fn split_pair(browser: &Browser, cx: &mut TestAppContext) -> (TabId, TabId) {
         Orientation::Horizontal,
     );
     browser.activate_tab(cx, &first);
-    browser.redraw(cx);
+    browser.settle_split_motion(cx);
     (first, second)
 }
 
@@ -83,6 +83,7 @@ fn move_to(
 fn hover_pane(browser: &Browser, cx: &mut TestAppContext, index: usize) {
     let at = pane_centre(browser, cx, index);
     move_to(browser, cx, at, None);
+    browser.settle_split_motion(cx);
 }
 
 fn press_label(nodes: &[super::a11y_scenes::Node], label: &str) -> usize {
@@ -97,6 +98,7 @@ fn the_hovered_pane_alone_shows_its_handle(
     key: &str,
     value: impl Into<serde_json::Value>,
 ) {
+    let _clock = SteppedClock::start();
     let (browser, first, second) = toolbarless_split(cx, key, value);
     assert!(!on_screen(&browser, cx, "toolbar-pane-split", &first));
     assert!(!on_screen(&browser, cx, "pane-handle", &first));
@@ -142,6 +144,7 @@ fn with_minimalism_on_a_hovered_split_pane_shows_its_handle(cx: &mut TestAppCont
 
 #[gpui::test]
 fn split_panes_with_a_toolbar_keep_their_buttons_there_and_show_no_handle(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let browser = Browser::open(cx);
     assert_ne!(
         browser.state().effective_layout(browser.window.as_str()),
@@ -1388,6 +1391,7 @@ fn pane_controls_fit_through_resize_and_hover(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_handle_opens_the_split_menu_and_closes_its_pane(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let sharing = sharing_on("split-pane-handle-menu");
     let (browser, first, second) = toolbarless_split(cx, "addressBar", "sidebar");
     let _ = sharing.taken();
@@ -1414,6 +1418,7 @@ fn the_handle_opens_the_split_menu_and_closes_its_pane(cx: &mut TestAppContext) 
 
 #[gpui::test]
 fn a_drag_from_the_handle_keeps_it_and_hides_the_other_panes_handle(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let sharing = sharing_on("split-pane-handle-drag");
     let (browser, first, second) = toolbarless_split(cx, "minimalismMode", true);
     let _ = sharing.taken();
@@ -1435,7 +1440,7 @@ fn a_drag_from_the_handle_keeps_it_and_hides_the_other_panes_handle(cx: &mut Tes
     let mut visual = browser.visual(cx);
     visual.simulate_mouse_up(far, MouseButton::Left, Modifiers::none());
     visual.run_until_parked();
-    browser.redraw(cx);
+    browser.settle_split_motion(cx);
     assert!(browser.bounds(cx, "pane-drag-ghost").is_none());
     assert!(!on_screen(&browser, cx, "pane-handle", &first));
     assert!(on_screen(&browser, cx, "pane-handle", &second));

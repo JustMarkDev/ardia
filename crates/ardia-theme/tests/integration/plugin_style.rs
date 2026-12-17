@@ -67,7 +67,7 @@ fn global_tokens_compose_and_clear_to_the_latest_user_theme() {
     assert_eq!(plugin_style::spacing(8.), 10.);
     assert_eq!(plugin_style::transition(duration), duration / 2);
     assert_eq!(Spring::SNAPPY.angular_frequency(), native_frequency / 2.);
-    assert!((Spring::SNAPPY.damping() - native_damping * 0.375).abs() < 1e-9);
+    assert!((Spring::SNAPPY.damping() - native_damping / 2.0).abs() < 1e-9);
     base.metrics.row_gap = 1.;
     base.radii.insert("control".into(), 9.);
     set_active_look(Some(base.clone()));

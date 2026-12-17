@@ -2,14 +2,23 @@ id: no-raw-spacing
 language: rust
 severity: error
 message: "Padding, margin or gap uses a raw number that the spacing scale already names"
-note: "Use space::XXS..HUGE from crate::primitives::tokens so spacing stays on the design system scale."
+note: "Use space::XXS..HUGE from crate::primitives::tokens (ardia_theme::tokens::space in ardia-shell) so spacing stays on the design system scale."
 files:
   - crates/ardia-ui/src/**
+  - crates/ardia-shell/src/**
+  - crates/ardia-app/src/**
 ignores:
   - crates/ardia-ui/src/primitives/**
   - crates/**/tests/**
   - crates/**/tests.rs
   - crates/**/*_tests.rs
+  - crates/ardia-app/src/capture/**
+  - crates/ardia-app/src/recorder.rs
+  - crates/ardia-app/src/synthetic_input.rs
+  - crates/ardia-app/src/synthetic_input/**
+  - crates/ardia-app/src/race_lab/**
+  - crates/ardia-app/src/menu_test.rs
+  - crates/ardia-app/src/test_fixtures.rs
   - third_party/**
 rule:
   all:

@@ -1,5 +1,6 @@
 mod docked_sidebar;
 mod traffic_lights;
+pub use traffic_lights::STRIP_LANDING_FADE;
 
 pub use docked_sidebar::FloatMorph;
 
@@ -327,14 +328,8 @@ fn strip_card_top(inset: f32, dock: f32) -> f32 {
     on_whole_points_between(inset, tab_strip::CARD_TOP, dock)
 }
 
-fn strip_rect(width: f32, dock: f32) -> Rect {
-    let height = tab_strip::CARD_TOP;
-    Rect::new(
-        0.0,
-        on_whole_points_between(-height, 0.0, dock),
-        width,
-        height,
-    )
+pub fn strip_rect(width: f32) -> Rect {
+    Rect::new(0.0, 0.0, width, tab_strip::CARD_TOP)
 }
 
 pub fn strip_peek_rect(frame: PageFrame, width: f32, slide: f32) -> Rect {
@@ -422,7 +417,7 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
         };
         let top = strip_card_top(inset, strip_dock);
         let card = Rect::new(inset, top, width - 2.0 * inset, height - top - inset);
-        let strip = (strip_dock > 0.0).then(|| strip_rect(width, strip_dock));
+        let strip = (strip_dock > 0.0).then(|| strip_rect(width));
         let strip_spot = strip.map(|rect| {
             [
                 lights::TOP_STRIP_CENTER[0],
@@ -1056,14 +1051,7 @@ mod tests {
         let clip = sliding.sidebar_clip.expect("a sliding sidebar is clipped");
         assert_eq!(clip.x, 1322.0 + 95.0);
         assert!(clip.x >= sliding.card.right());
-        assert_eq!(sliding.controls, Some([clip.x + lead(), 30.0]));
-        trailing.dock = 0.97;
-        let touching = chrome_layout(trailing);
-        assert_eq!(touching.controls, Some([1322.0 + 25.0, 30.0]));
-    }
-
-    fn lead() -> f32 {
-        crate::sidebar::header::mac_lights_lead()
+        assert_eq!(sliding.controls, Some([1322.0 + 25.0, 30.0]));
     }
 
     #[test]
@@ -1113,30 +1101,45 @@ mod tests {
     }
 
     #[test]
-    fn the_lights_hold_still_until_the_card_reaches_them() {
-        let mut sliding = input(EffectiveLayout::ArcSidebar, 9.0);
-        let rest = chrome_layout(sliding).lights.expect("lights");
-        let room = crate::sidebar::header::mac_lights_end() - rest[0];
-        let mut last = rest[0];
-        for step in (0..20).rev() {
-            sliding.dock = step as f32 / 20.0;
-            let out = chrome_layout(sliding);
-            let Some(clip) = out.sidebar_clip else {
-                break;
-            };
-            let Some(lights) = out.lights else {
-                continue;
-            };
-            assert_eq!(lights[1], rest[1]);
-            assert!(lights[0] <= last);
-            if clip.right() - room >= rest[0] {
-                assert_eq!(lights[0], rest[0]);
-            } else {
-                assert!((lights[0] - (clip.right() - room)).abs() < 0.01);
+    fn the_lights_hold_still_and_fade_as_the_card_covers_them() {
+        for (layout, trailing) in [
+            (EffectiveLayout::ArcSidebar, false),
+            (EffectiveLayout::Sidebar, false),
+            (EffectiveLayout::ArcSidebar, true),
+        ] {
+            let mut sliding = input(layout, 9.0);
+            sliding.trailing = trailing;
+            let resting = chrome_layout(sliding);
+            let rest = resting.lights.expect("lights");
+            assert_eq!(resting.lights_alpha(resting.card.y), 1.0);
+            let mut last = 1.0;
+            let mut faded = false;
+            for step in (0..20).rev() {
+                sliding.dock = step as f32 / 20.0;
+                let out = chrome_layout(sliding);
+                if out.sidebar_clip.is_none() {
+                    break;
+                }
+                let Some(lights) = out.lights else {
+                    continue;
+                };
+                assert_eq!(
+                    lights, rest,
+                    "{layout:?} trailing={trailing}: the lights moved"
+                );
+                let alpha = out.lights_alpha(out.card.y);
+                assert!(
+                    alpha <= last,
+                    "{layout:?} trailing={trailing}: the lights flickered"
+                );
+                faded |= alpha < 1.0;
+                last = alpha;
             }
-            last = lights[0];
+            assert!(
+                faded,
+                "{layout:?} trailing={trailing}: the card covered the lights without fading them"
+            );
         }
-        assert!(last < rest[0]);
     }
 
     #[test]

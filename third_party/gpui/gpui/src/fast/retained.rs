@@ -1066,6 +1066,19 @@ impl Window {
         anchor
     }
 
+    fn keep_cached_layout_states(&mut self, previous: usize, index: usize) {
+        let source = &self.rendered_frame.retained.records[previous];
+        let record = &mut self.next_frame.retained.records[index];
+        if !source.cached
+            && let Some(layout) = &source.layout
+        {
+            let states = &mut self.next_frame.accessed_element_states;
+            states.extend_from_slice(&layout.element_states);
+            record.prepaint_range.end.accessed_element_states_index = states.len();
+        }
+        record.cached = true;
+    }
+
     /// Draws the subtree whose prepaint [`Window::reuse_retained_prepaint`]
     /// drew again as far as its paint goes.
     pub(crate) fn reuse_retained_paint(&mut self, index: usize) {
@@ -2282,8 +2295,10 @@ impl<V: View> ViewElement<V> {
                             self.cached_style.as_ref(),
                             layout.as_ref().and_then(|layout| layout.parent_layout_key),
                         );
+                        let previous = splice.previous();
                         let prepaint = window.splice_prepaint(global_id, splice, cx);
                         if let ViewPrepaint::Spliced(spliced) = &prepaint {
+                            window.keep_cached_layout_states(previous, spliced.index());
                             window.next_frame.retained.records[spliced.index()].rebuild =
                                 rebuild.map(Rc::new);
                         }
@@ -2299,6 +2314,7 @@ impl<V: View> ViewElement<V> {
                             layout.as_ref().and_then(|layout| layout.parent_layout_key),
                         );
                         let index = window.reuse_retained_prepaint(previous, false, cx);
+                        window.keep_cached_layout_states(previous, index);
                         note_view_cache_hit(window, entity_id);
                         // Cached paint can survive a changed element path, but
                         // its style node was requested again at the new path.

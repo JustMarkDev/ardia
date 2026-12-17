@@ -368,7 +368,11 @@ impl NativeWidget for TabRowWidget {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(icon(glyph, look.points(12.), look.p.text_tab))
+                .child(icon(
+                    glyph,
+                    look.points(crate::primitives::tokens::icon_size::L),
+                    look.p.text_tab,
+                ))
         }))
         .child(tab_row::row_title_label(
             face.title.clone(),

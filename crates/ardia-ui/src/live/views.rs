@@ -1,9 +1,11 @@
+use crate::primitives::tokens::typography::TextRole;
 use std::time::Duration;
 
 use ardia_state::live::LiveState;
 use ardia_state::tabs::Tab;
 use ardia_state::{Action, TabId, WindowId};
-use ardia_theme::tokens::{capsule, icon_button, pill_height};
+use ardia_theme::motion::{duration, ease};
+use ardia_theme::tokens::{capsule, opacity, pill_height};
 use chrono::{Local, TimeZone, Timelike};
 use gpui::{
     Animation, AnimationExt, AnyElement, FontWeight, Hsla, IntoElement, ParentElement,
@@ -15,9 +17,10 @@ use crate::icon_picker::symbols::{SymbolWeight, symbol};
 use crate::look::Palette;
 use crate::msg::{Emit, Msg};
 use crate::primitives::controls::{
-    ButtonKind, IconButton, PushButton, action_chip, hover_card_surface,
+    Badge, BadgeTone, ButtonKind, CloseButton, IconButton, PushButton, action_chip,
 };
 use crate::primitives::icons::Icon;
+use crate::primitives::shapes::{Avatar, avatar};
 use crate::primitives::tokens::radius;
 use crate::scale::px;
 use crate::window::layout::{ChromeLayout, Rect};
@@ -35,8 +38,8 @@ pub const JOINABLE_BEFORE_MS: i64 = 10 * 60_000;
 pub const ALL_DAY_ROW: f32 = 22.0;
 pub const EVENT_BAR: f32 = 3.0;
 pub const BADGE_BOTTOM: f32 = -5.0;
-pub const BADGE_SPRING_MS: u64 = 300;
-pub const ALERT_APPEAR_MS: u64 = crate::window::overlay_stage::APPEAR.as_millis() as u64;
+pub const BADGE_SPRING: Duration = duration::SLOWER;
+pub const ALERT_APPEAR: Duration = crate::window::overlay_stage::APPEAR;
 pub const ALERT_HEIGHT_ESTIMATE: f32 = 120.0;
 
 pub fn clock_time(ms: i64) -> String {
@@ -143,21 +146,11 @@ fn person(
     div()
         .flex_none()
         .when(!first, |d| d.ml(px(-AVATAR_SIZE * 0.35)))
-        .rounded_full()
-        .border(px(1.5))
-        .border_color(p.popover_fill)
         .child(
-            div()
-                .size(px(AVATAR_SIZE))
-                .rounded_full()
-                .bg(colors.avatar_fill)
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(px(AVATAR_SIZE * tokens::AVATAR_SCALE))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(p.text)
-                .child(initials(name)),
+            Avatar::new(initials(name), p)
+                .side(AVATAR_SIZE + 2.0 * avatar::STACK_RING)
+                .fill(colors.avatar_fill)
+                .ring(avatar::STACK_RING, p.popover_fill),
         )
         .into_any_element()
 }
@@ -196,11 +189,12 @@ fn join_chip(
     title: &str,
     icon: &str,
     primary: bool,
-    msg: Msg,
+    msgs: Vec<Msg>,
     height: f32,
     radius: f32,
 ) -> AnyElement {
     let ink = if primary { p.on_go } else { p.text };
+    let emit = emit.clone();
     action_chip(
         id,
         title.to_owned(),
@@ -208,7 +202,11 @@ fn join_chip(
         radius,
         primary,
         p,
-        emit.click(msg),
+        move |_, window, cx| {
+            for msg in &msgs {
+                emit.send(msg.clone(), window, cx);
+            }
+        },
     )
     .child(symbol(host, icon, 10.5, 14., SymbolWeight::Semibold, ink))
     .child(title.to_owned())
@@ -224,7 +222,6 @@ pub fn calendar_preview(
     view: &CalendarView,
     now: i64,
 ) -> AnyElement {
-    let colors = live_colors(p);
     let connected = view.access.connected();
     let header = div()
         .flex()
@@ -232,9 +229,8 @@ pub fn calendar_preview(
         .mb(px(space::M))
         .mt(px(-space::XXS))
         .child(
-            div()
-                .text_size(px(crate::primitives::tokens::type_size::body()))
-                .font_weight(FontWeight::SEMIBOLD)
+            TextRole::Label
+                .apply(div())
                 .text_color(p.text)
                 .child(crate::i18n::t("Today")),
         )
@@ -262,7 +258,7 @@ pub fn calendar_preview(
                             ardia_theme::motion::CALENDAR_REFRESH_PERIOD_MS,
                         ))
                         .repeat(),
-                        |d, t| d.opacity(0.6 + 0.4 * (1.0 - t)),
+                        |d, t| d.opacity(1.0 - opacity::DIMMED * t),
                     )
                     .into_any_element()
             } else {
@@ -270,8 +266,8 @@ pub fn calendar_preview(
             })
         });
     let note = |text: String| {
-        div()
-            .text_size(px(crate::primitives::tokens::type_size::small()))
+        TextRole::Supporting
+            .apply(div())
             .line_height(px(crate::primitives::tokens::line_height::body()))
             .text_color(p.text_secondary)
             .child(text)
@@ -290,8 +286,8 @@ pub fn calendar_preview(
         PreviewBody::SignIn { blocked: false } => div()
             .py(px(space::XS))
             .child(
-                div()
-                    .text_size(px(crate::primitives::tokens::type_size::small()))
+                TextRole::Supporting
+                    .apply(div())
                     .line_height(px(crate::primitives::tokens::line_height::body()))
                     .text_color(p.text_secondary)
                     .child(if view.requesting {
@@ -346,7 +342,7 @@ pub fn calendar_preview(
                             .flex()
                             .flex_col()
                             .gap(px(space::XXS))
-                            .child(div().truncate().text_size(px(crate::primitives::tokens::type_size::body())).font_weight(FontWeight::MEDIUM).text_color(p.text).child(super::alert_title(e).to_owned()))
+                            .child(TextRole::BodyEmphasis.apply(div()).truncate().text_color(p.text).child(super::alert_title(e).to_owned()))
                             .child(
                                 div()
                                     .truncate()
@@ -357,7 +353,7 @@ pub fn calendar_preview(
                                     .child(
                                         div()
                                             .font_weight(FontWeight::MEDIUM)
-                                            .text_color(if running { colors.now } else { p.text_secondary })
+                                            .text_color(if running { p.destructive } else { p.text_secondary })
                                             .child(format!(" · {}", if running { "Now".to_owned() } else { relative_time(e.start, now) })),
                                     ),
                             ),
@@ -376,17 +372,17 @@ pub fn calendar_preview(
                                     "Join",
                                     "video.fill",
                                     true,
-                                    Msg::Calendar(CalendarCommand::Join {
+                                    vec![Msg::Calendar(CalendarCommand::Join {
                                         occurrence: e.occurrence.clone(),
                                         open_all: false,
                                         window: Some(window.clone()),
-                                    }),
+                                    })],
                                     pill_height::CHIP,
                                     capsule(pill_height::CHIP),
                                 )),
                         )
                     });
-                div().when(e.end <= now, |d| d.opacity(0.5)).child(row)
+                div().when(e.end <= now, |d| d.opacity(opacity::HALF)).child(row)
             }))
             .into_any_element(),
     };
@@ -423,12 +419,14 @@ pub fn next_meeting_text(
 fn next_meeting_colors(p: &Palette, text: &str) -> (Hsla, Hsla) {
     if text == "Now" {
         (
-            live_colors(p).now,
+            p.destructive,
             crate::primitives::theme_bridge::hsla(ardia_theme::tokens::DARK.on_accent),
         )
     } else {
         (
-            crate::sidebar::row_look::sidebar_tokens(p.dark, true).badge,
+            crate::primitives::theme_bridge::hsla(
+                ardia_theme::tokens::sidebar_roles(p.dark, true).badge,
+            ),
             p.on_go,
         )
     }
@@ -445,25 +443,15 @@ pub(crate) fn next_meeting_badge(p: &Palette, text: &str, key: &str) -> AnyEleme
         .flex()
         .justify_center()
         .child(
-            div()
-                .h(px(14.))
-                .px(px(space::XS))
-                .rounded(px(ardia_theme::tokens::capsule(14.)))
-                .bg(fill)
-                .border(px(1.))
-                .border_color(colors.badge_ring)
-                .flex()
-                .items_center()
-                .text_size(px(crate::primitives::tokens::type_size::badge()))
-                .font_weight(FontWeight::BOLD)
-                .text_color(ink)
-                .child(text.to_owned()),
+            Badge::new(text.to_owned(), p)
+                .small()
+                .tone(BadgeTone::Custom { fill, ink })
+                .ring(colors.badge_ring),
         )
         .opacity_group()
         .with_animation(
             SharedString::from(format!("meeting-badge:{key}")),
-            Animation::new(Duration::from_millis(BADGE_SPRING_MS))
-                .with_easing(|t| ardia_theme::motion::ease_out_cubic(f64::from(t)) as f32),
+            Animation::new(BADGE_SPRING).with_easing(ease::out_cubic),
             |d, t| d.opacity(t),
         )
         .into_any_element()
@@ -479,14 +467,12 @@ pub fn meeting_time_label(
     let end = meeting.end.filter(|_| meeting.ended_at.is_none());
     let countdown = meeting_countdown(end, now);
     let label = countdown.label?;
-    let colors = live_colors(p);
     Some(
-        div()
+        TextRole::CaptionStrong
+            .apply(div())
             .mr(px(space::XS))
-            .text_size(px(crate::primitives::tokens::type_size::caption()))
-            .font_weight(FontWeight::SEMIBOLD)
             .text_color(if countdown.urgent {
-                colors.now
+                p.destructive
             } else {
                 p.text_secondary
             })
@@ -520,13 +506,10 @@ fn alert_dismiss_button(p: &Palette, emit: &Emit, dismiss: Msg, border: f32) -> 
         .absolute()
         .top(px(inset))
         .right(px(inset))
+        .debug_selector(|| "meeting-alert-ignore".into())
         .child(
-            IconButton::new("meeting-alert-ignore", Icon::XMark, p)
-                .selector("meeting-alert-ignore")
-                .square(tokens::ALERT_CLOSE_SIZE, tokens::ALERT_CLOSE_RADIUS)
-                .glyph(icon_button::XS.glyph)
-                .weight(SymbolWeight::Semibold)
-                .tooltip("Ignore", p)
+            CloseButton::new("meeting-alert-ignore", p)
+                .tooltip("Ignore")
                 .on_click(emit.click(dismiss)),
         )
         .into_any_element()
@@ -544,7 +527,6 @@ pub fn meeting_alert(
     now: i64,
 ) -> Option<AnyElement> {
     let event = view.alert.clone()?;
-    let colors = live_colors(p);
     let running = event.start <= now;
     let calendar_name = view
         .calendars
@@ -584,7 +566,7 @@ pub fn meeting_alert(
                 join_title(Some(*provider)),
                 "video.fill",
                 true,
-                join(false),
+                vec![join(false)],
                 tokens::ALERT_ACTION_HEIGHT,
                 tokens::ALERT_ACTION_RADIUS,
             )),
@@ -592,7 +574,6 @@ pub fn meeting_alert(
                 div()
                     .id("meeting-alert-view")
                     .debug_selector(|| "meeting-alert-view".into())
-                    .on_click(emit.click(Msg::Store(Action::ActivateTab { tab: tab.clone() })))
                     .child(join_chip(
                         host,
                         p,
@@ -601,7 +582,10 @@ pub fn meeting_alert(
                         "View Event",
                         "calendar",
                         false,
-                        dismiss.clone(),
+                        vec![
+                            Msg::Store(Action::ActivateTab { tab: tab.clone() }),
+                            dismiss.clone(),
+                        ],
                         tokens::ALERT_ACTION_HEIGHT,
                         tokens::ALERT_ACTION_RADIUS,
                     )),
@@ -624,7 +608,7 @@ pub fn meeting_alert(
                         "Open All and Join",
                         "square.stack",
                         false,
-                        join(true),
+                        vec![join(true)],
                         tokens::ALERT_ACTION_HEIGHT,
                         tokens::ALERT_ACTION_RADIUS,
                     )),
@@ -655,15 +639,14 @@ pub fn meeting_alert(
                             .bg(hex_color(&event.color)),
                     )
                     .child(
-                        div()
+                        TextRole::CaptionEmphasis
+                            .apply(div())
                             .flex_1()
                             .min_w_0()
                             .truncate()
                             .flex()
-                            .text_size(px(crate::primitives::tokens::type_size::caption()))
-                            .font_weight(FontWeight::MEDIUM)
                             .text_color(if running {
-                                colors.now
+                                p.destructive
                             } else {
                                 p.text_secondary
                             })
@@ -688,10 +671,8 @@ pub fn meeting_alert(
                     .flex_col()
                     .gap(px(space::XXS))
                     .child(
-                        div()
-                            .text_size(px(crate::primitives::tokens::type_size::title()))
-                            .line_height(px(crate::primitives::tokens::line_height::title()))
-                            .font_weight(FontWeight::SEMIBOLD)
+                        TextRole::Title
+                            .apply(div())
                             .text_color(p.text)
                             .line_clamp(2)
                             .child(super::alert_title(&event).to_owned()),
@@ -729,8 +710,7 @@ pub fn meeting_alert(
             .opacity_group()
             .with_animation(
                 SharedString::from(format!("meeting-alert:{}", event.occurrence)),
-                Animation::new(Duration::from_millis(ALERT_APPEAR_MS))
-                    .with_easing(crate::window::overlay_stage::appear_ease),
+                Animation::new(ALERT_APPEAR).with_easing(crate::window::overlay_stage::appear_ease),
                 move |d, t| {
                     d.opacity(t)
                         .top(px(origin.1 - crate::window::overlay_stage::appear_travel(t)))
@@ -827,7 +807,7 @@ pub fn calendar_card(c: &crate::window::chrome::Chrome, tab: &Tab) -> Option<Any
     let view = c.host.calendar()?;
     let now = chrono::Utc::now().timestamp_millis();
     Some(
-        hover_card_surface(c.p)
+        c.p.hover_panel("calendar-hover-card", radius::card())
             .child(div().p(px(space::L)).child(calendar_preview(
                 c.host.as_ref(),
                 c.p,
@@ -982,7 +962,7 @@ mod tests {
         ] {
             let p = crate::look::Look::new(&state, "w", appearance).p;
             assert_eq!(next_meeting_colors(&p, "48m"), (expected, p.on_go));
-            assert_eq!(next_meeting_colors(&p, "Now").0, live_colors(&p).now);
+            assert_eq!(next_meeting_colors(&p, "Now").0, p.destructive);
         }
     }
 

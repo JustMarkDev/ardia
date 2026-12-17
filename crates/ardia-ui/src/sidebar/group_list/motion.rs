@@ -3,13 +3,13 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use ardia_state::GroupId;
-use ardia_theme::motion::{CubicBezier, HOVER_CARD_FADE_MS};
+use ardia_theme::motion::{CubicBezier, HOVER_CARD_FADE_MS, duration, millis};
 use gpui::{App, Global, SharedString, Window, WindowId};
 
-pub const FOLD_MS: u64 = 150;
-pub const FOLD_CURVE: CubicBezier = CubicBezier::new(0.33, 1.0, 0.68, 1.0);
+pub const FOLD: Duration = duration::BASE;
+pub const FOLD_CURVE: CubicBezier = CubicBezier::EASE_OUT_STRONG;
 pub const FOLD_STUTTER_GAP: Duration = Duration::from_millis(34);
-pub const FOLD_OVERRUN: Duration = Duration::from_millis(50);
+pub const FOLD_OVERRUN_GUARD: Duration = Duration::from_millis(50);
 pub const FOLD_TIMED_FOR: Duration = Duration::from_millis(1000);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -26,13 +26,12 @@ impl Transition {
         }
     }
 
-    pub fn progress(&mut self, ms: u64, curve: CubicBezier) -> (f32, bool) {
+    pub fn progress(&mut self, span: Duration, curve: CubicBezier) -> (f32, bool) {
         if crate::sidebar::motion_clock::still() {
-            self.at = crate::sidebar::motion_clock::now() - Duration::from_millis(ms);
+            self.at = crate::sidebar::motion_clock::now() - span;
             return (if self.on { 1.0 } else { 0.0 }, false);
         }
-        let t = crate::sidebar::motion_clock::since(self.at).as_secs_f64()
-            / Duration::from_millis(ms).as_secs_f64();
+        let t = crate::sidebar::motion_clock::since(self.at).as_secs_f64() / span.as_secs_f64();
         let moving = t < 1.0;
         let eased = curve.ease(t.clamp(0.0, 1.0)) as f32;
         (if self.on { eased } else { 1.0 - eased }, moving)
@@ -85,7 +84,7 @@ impl FoldTiming {
         if timed && self.worst > FOLD_STUTTER_GAP {
             ardia_telemetry::counts::add_for(consent, "sidebar_fold_stutters", 1);
         }
-        if timed && took > Duration::from_millis(FOLD_MS) + FOLD_OVERRUN {
+        if timed && took > FOLD + FOLD_OVERRUN_GUARD {
             ardia_telemetry::counts::add_for(consent, "sidebar_fold_overruns", 1);
         }
         if self.kept {
@@ -144,10 +143,10 @@ impl GroupUi {
             .entry(group.clone())
             .or_insert_with(|| Transition::settled(open));
         if entry.on != open {
-            let (now, moving) = entry.progress(FOLD_MS, FOLD_CURVE);
+            let (now, moving) = entry.progress(FOLD, FOLD_CURVE);
             let elapsed = if moving {
                 let target = if open { now } else { 1.0 - now };
-                Duration::from_millis(FOLD_MS).mul_f32(FOLD_CURVE.invert(f64::from(target)) as f32)
+                FOLD.mul_f32(FOLD_CURVE.invert(f64::from(target)) as f32)
             } else {
                 Duration::ZERO
             };
@@ -157,7 +156,7 @@ impl GroupUi {
             };
             self.timings.insert(group.clone(), FoldTiming::start());
         }
-        let (now, moving) = entry.progress(FOLD_MS, FOLD_CURVE);
+        let (now, moving) = entry.progress(FOLD, FOLD_CURVE);
         if moving {
             if let Some(timing) = self.timings.get_mut(group) {
                 timing.frame();
@@ -205,7 +204,7 @@ impl GroupUi {
                 at: crate::sidebar::motion_clock::now(),
             };
         }
-        let (share, moving) = rows.fade.progress(FOLD_MS, FOLD_CURVE);
+        let (share, moving) = rows.fade.progress(FOLD, FOLD_CURVE);
         if moving {
             Some((rows.flags.clone(), share))
         } else {
@@ -240,10 +239,10 @@ impl GroupUi {
             .entry(group.clone())
             .or_insert_with(|| Transition::settled(shown));
         if entry.on != shown {
-            let (now, moving) = entry.progress(HOVER_CARD_FADE_MS, CubicBezier::HOVER_CARD);
+            let (now, moving) = entry.progress(millis(HOVER_CARD_FADE_MS), CubicBezier::HOVER_CARD);
             let elapsed = if moving {
                 let target = if shown { now } else { 1.0 - now };
-                Duration::from_millis(HOVER_CARD_FADE_MS)
+                millis(HOVER_CARD_FADE_MS)
                     .mul_f32(CubicBezier::HOVER_CARD.invert(f64::from(target)) as f32)
             } else {
                 Duration::ZERO
@@ -253,7 +252,7 @@ impl GroupUi {
                 at: crate::sidebar::motion_clock::now() - elapsed,
             };
         }
-        entry.progress(HOVER_CARD_FADE_MS, CubicBezier::HOVER_CARD)
+        entry.progress(millis(HOVER_CARD_FADE_MS), CubicBezier::HOVER_CARD)
     }
 }
 
@@ -285,10 +284,9 @@ pub(crate) fn with_folds<R>(window: &Window, cx: &mut App, draw: impl FnOnce(&Wi
 pub(super) fn expanding(group: &GroupId) -> bool {
     DRAWING_FOLDS.with_borrow(|folds| {
         folds.as_ref().is_none_or(|folds| {
-            folds.get(group).is_some_and(|fold| {
-                !fold.on
-                    || crate::sidebar::motion_clock::since(fold.at) < Duration::from_millis(FOLD_MS)
-            })
+            folds
+                .get(group)
+                .is_some_and(|fold| !fold.on || crate::sidebar::motion_clock::since(fold.at) < FOLD)
         })
     })
 }

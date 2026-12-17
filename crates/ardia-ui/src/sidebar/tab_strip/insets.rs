@@ -20,3 +20,12 @@ pub fn full_screen_menu_right(frame: WindowFrame) -> f32 {
 pub fn strip_right(controls: f32) -> f32 {
     84.0f32.max(controls + 8.0 + 6.0)
 }
+
+pub fn peek_controls_right(frame: WindowFrame, count: usize) -> f32 {
+    use crate::window::caption_buttons::{control_center, spot_metrics};
+    count.checked_sub(1).map_or(0.0, |last| {
+        control_center(ardia_theme::layout::lights::TOP_STRIP_CENTER, last, frame)[0]
+            + spot_metrics(frame).button / 2.0
+            + LIGHTS_GAP
+    })
+}

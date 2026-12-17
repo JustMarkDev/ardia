@@ -3434,12 +3434,14 @@ impl Render for FocusBlind {
 }
 
 struct FocusPair {
+    builds: Rc<Cell<usize>>,
     reader: Entity<FocusReader>,
     blind: Entity<FocusBlind>,
 }
 
 impl Render for FocusPair {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        self.builds.set(self.builds.get() + 1);
         div()
             .child(
                 self.reader
@@ -3457,11 +3459,14 @@ impl Render for FocusPair {
 #[test]
 fn moving_focus_rebuilds_only_the_views_that_read_it() {
     let mut cx = TestAppContext::single();
+    let parent_builds = Rc::new(Cell::new(0));
     let reader_builds = Rc::new(Cell::new(0));
     let blind_builds = Rc::new(Cell::new(0));
     let window = cx.add_window({
+        let builds = parent_builds.clone();
         let (reader_builds, blind_builds) = (reader_builds.clone(), blind_builds.clone());
         move |_, cx| FocusPair {
+            builds,
             reader: cx.new(|cx| FocusReader {
                 focus: cx.focus_handle(),
                 builds: reader_builds,
@@ -3486,6 +3491,12 @@ fn moving_focus_rebuilds_only_the_views_that_read_it() {
     draw(&mut cx);
     assert_eq!(builds(), (1, 1));
 
+    let other = cx.update(|cx| cx.focus_handle());
+    cx.update_window(window.into(), |_, window, cx| window.focus(&other, cx))
+        .unwrap();
+    draw(&mut cx);
+    assert_eq!(builds(), (1, 1), "the reader's handle is still blurred");
+
     let refreshing = cx
         .update_window(window.into(), |_, window, cx| {
             window.focus(&handle, cx);
@@ -3503,10 +3514,24 @@ fn moving_focus_rebuilds_only_the_views_that_read_it() {
         "the view that read the focus is built again, the other is reused"
     );
 
+    draw(&mut cx);
+    assert_eq!(
+        parent_builds.get(),
+        1,
+        "the frame after focus reuses the parent"
+    );
+
     cx.update_window(window.into(), |_, window, cx| window.blur(cx))
         .unwrap();
     draw(&mut cx);
     assert_eq!(builds(), (3, 1), "blurring rebuilds only the reader too");
+
+    draw(&mut cx);
+    assert_eq!(
+        parent_builds.get(),
+        1,
+        "the frame after blur reuses the parent"
+    );
 
     window.update(&mut cx, |_, _, cx| cx.notify()).unwrap();
     draw(&mut cx);

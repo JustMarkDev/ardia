@@ -1,3 +1,4 @@
+use crate::primitives::tokens::typography::TextRole;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -16,15 +17,15 @@ use crate::host_data::{SyncStatus, ago, folder_label_on};
 use crate::look::Palette;
 use crate::msg::Msg;
 use crate::platform_copy::{PLATFORM, Platform};
-use crate::primitives::controls::{ButtonKind, Checkbox, PushButton};
+use crate::primitives::controls::{ButtonKind, Checkbox, Notice, NoticeTone, PushButton};
 use crate::primitives::icons::{Icon, icon, symbol_icon};
 use crate::primitives::sheets::{Dialog, dialog_actions};
 use crate::primitives::text_input::{InputEvent, TextInput, multiline_text_field};
 use crate::primitives::tokens::{SheetSize, line_height, radius, space, type_size};
 use crate::settings::SettingsWindowView;
 use crate::sync_api::{
-    FolderInfo, PhraseText, RemoteProfile, SyncAction, SyncAnswer, SyncState, WORDS, device_detail,
-    joined_message, looking_for_profiles, phrase_problem_text, phrase_word_count,
+    FolderInfo, PhraseText, RemoteProfile, SyncAction, SyncAnswer, SyncState, SyncedDevice, WORDS,
+    device_detail, joined_message, looking_for_profiles, phrase_problem_text, phrase_word_count,
     remote_profile_description,
 };
 
@@ -1054,24 +1055,10 @@ fn recovery_kit_sheet(
             &p,
         ))
         .child(
-            div()
-                .debug_selector(|| "sync-kit-warning".into())
-                .mt(px(space::XL))
-                .p(px(space::ML))
-                .rounded(px(radius::card()))
-                .bg(p.warning.opacity(if p.dark { 0.12 } else { 0.1 }))
-                .flex()
-                .gap(px(space::M))
-                .child(div().flex_none().size(px(16.)).flex().items_center().justify_center().child(icon(Icon::from_symbol("exclamationmark.triangle.fill").unwrap_or(Icon::ExclamationCircleFill), 12., p.warning)))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_size(px(type_size::small()))
-                        .line_height(px(line_height::body()))
-                        .text_color(p.text)
-                        .child(StyledText::new(warning).with_highlights([(start..start + "another".len(), underline)])),
-                ),
+            div().mt(px(space::XL)).child(
+                Notice::new("sync-kit-warning", NoticeTone::Warning, warning, &p)
+                    .body(StyledText::new(warning).with_highlights([(start..start + "another".len(), underline)])),
+            ),
         )
         .when_some(feedback, |this, (selector, text, color)| {
             this.child(
@@ -1157,11 +1144,9 @@ fn sheet_title(
         .flex_col()
         .debug_selector(|| "sync-sheet-title".into())
         .child(
-            div()
+            TextRole::Title
+                .apply(div())
                 .mt(px(-TITLE_LIFT))
-                .text_size(px(type_size::title()))
-                .line_height(px(line_height::title()))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(p.text)
                 .child(title.into()),
         )
@@ -1204,12 +1189,11 @@ fn phrase_sheet(
         .mt(px(space::S - PHRASE_COUNT_LIFT))
         .flex()
         .child(
-            div()
+            TextRole::Caption
+                .apply(div())
                 .debug_selector(|| "sync-phrase-error".into())
                 .flex_1()
                 .min_w_0()
-                .text_size(px(type_size::caption()))
-                .line_height(px(line_height::caption()))
                 .text_color(if error.is_some() {
                     p.destructive
                 } else {
@@ -1324,7 +1308,8 @@ pub fn remote_profile_row(view: &SettingsWindowView, profile: &RemoteProfile) ->
     );
     shown.icon = profile.icon.clone();
     let id = profile.sync_id.clone();
-    row(
+    keyed_row(
+        remote_profile_row_id(profile),
         &p,
         Some(crate::profiles::profile_badge(
             view.host.as_ref(),
@@ -1500,12 +1485,11 @@ fn connect_sheet(
             .flex()
             .flex_wrap()
             .children(words.iter().enumerate().map(|(i, word)| {
-                div()
+                TextRole::Supporting
+                    .apply(div())
                     .w(gpui::relative(0.25))
                     .py(px(space::XS))
                     .font_family(crate::look::mono_font())
-                    .text_size(px(type_size::small()))
-                    .line_height(px(line_height::small()))
                     .flex()
                     .child(
                         div()
@@ -1725,34 +1709,35 @@ pub fn row(
     detail: Option<String>,
     buttons: Vec<AnyElement>,
 ) -> AnyElement {
-    div()
-        .min_h(px(crate::settings::panes::ROW_MIN_HEIGHT))
-        .px(px(crate::settings::panes::ROW_PAD_X))
-        .py(px(crate::settings::panes::ROW_PAD_Y))
-        .flex()
-        .items_center()
-        .gap(px(space::L))
-        .children(glyph)
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .when_some(title, |this, title| {
-                    this.child(crate::settings::panes::body_text().child(SharedString::from(title)))
-                })
-                .when_some(detail, |this, detail| {
-                    this.child(
-                        div()
-                            .mt(px(space::XXS))
-                            .text_size(px(crate::primitives::tokens::type_size::caption()))
-                            .line_height(px(crate::primitives::tokens::line_height::caption()))
-                            .text_color(p.text_secondary)
-                            .child(SharedString::from(detail)),
-                    )
-                }),
-        )
+    let id = SharedString::from(format!(
+        "sync-row:{}",
+        title.as_deref().or(detail.as_deref()).unwrap_or_default()
+    ));
+    keyed_row(id, p, glyph, title, detail, buttons)
+}
+
+fn remote_profile_row_id(profile: &RemoteProfile) -> SharedString {
+    format!("sync-remote-row:{}", profile.sync_id).into()
+}
+
+fn device_row_id(device: &SyncedDevice) -> SharedString {
+    format!("sync-device-row:{}", device.id).into()
+}
+
+pub fn keyed_row(
+    id: SharedString,
+    p: &Palette,
+    glyph: Option<AnyElement>,
+    title: Option<String>,
+    detail: Option<String>,
+    buttons: Vec<AnyElement>,
+) -> AnyElement {
+    crate::primitives::list::Row::new(id, p)
+        .when_some(glyph, |row, glyph| row.icon(glyph))
+        .when_some(title, |row, title| {
+            row.title_element(crate::settings::panes::body_text().child(SharedString::from(title)))
+        })
+        .when_some(detail, |row, detail| row.description(detail))
         .children(buttons)
         .into_any_element()
 }
@@ -1771,7 +1756,8 @@ pub fn sync_icon(on: bool, p: &Palette) -> AnyElement {
         .rounded_full()
         .bg(if on { p.form_accent } else { p.control })
         .when(!on, |this| {
-            this.border(px(0.5)).border_color(p.control_border)
+            this.border(px(crate::primitives::tokens::HAIRLINE))
+                .border_color(p.control_border)
         })
         .flex()
         .items_center()
@@ -1800,6 +1786,22 @@ pub fn off_detail_on(platform: Platform, info: Option<&FolderInfo>) -> String {
     }
 }
 
+fn lit(view: &SettingsWindowView, rows: Vec<AnyElement>) -> Vec<AnyElement> {
+    let parts = [
+        "general.sync",
+        "general.syncFolder",
+        "general.whatSyncs",
+        "general.syncDevices",
+    ];
+    let glow = |index: usize| parts.get(index).map_or(0.0, |id| view.flash_glow(id));
+    rows.into_iter()
+        .enumerate()
+        .map(|(index, row)| {
+            crate::primitives::list::revealed_row(row, glow(index), &view.look.p).into_any_element()
+        })
+        .collect()
+}
+
 fn header(
     p: &Palette,
     title: &'static str,
@@ -1812,11 +1814,10 @@ fn header(
 }
 
 fn caption(p: &Palette, text: String, destructive: bool) -> AnyElement {
-    div()
+    TextRole::Caption
+        .apply(div())
         .debug_selector(|| "sync-failure".into())
         .mt(px(space::M))
-        .text_size(px(type_size::caption()))
-        .line_height(px(line_height::caption()))
         .text_color(if destructive {
             p.destructive
         } else {
@@ -1844,12 +1845,11 @@ fn error_row(p: &Palette, error: String) -> AnyElement {
                 .child(icon(Icon::ExclamationCircleFill, 11., p.destructive)),
         )
         .child(
-            div()
+            TextRole::Caption
+                .apply(div())
                 .debug_selector(|| "sync-error-text".into())
                 .flex_1()
                 .min_w_0()
-                .text_size(px(type_size::caption()))
-                .line_height(px(line_height::caption()))
                 .text_color(p.text_secondary)
                 .child(SharedString::from(error)),
         )
@@ -1871,13 +1871,16 @@ pub fn section(view: &SettingsWindowView) -> AnyElement {
         return out
             .child(crate::primitives::list::group(
                 &p,
-                vec![row(
-                    &p,
-                    None,
-                    Some("Sync".into()),
-                    Some("Sync isn’t available in this build.".into()),
-                    Vec::new(),
-                )],
+                lit(
+                    view,
+                    vec![row(
+                        &p,
+                        None,
+                        Some("Sync".into()),
+                        Some("Sync isn’t available in this build.".into()),
+                        Vec::new(),
+                    )],
+                ),
             ))
             .into_any_element();
     }
@@ -1989,7 +1992,7 @@ pub fn section(view: &SettingsWindowView) -> AnyElement {
                             "exclamationmark.icloud",
                             Icon::ExclamationCircleFill,
                             14.,
-                            p.warning,
+                            p.panel_text.warning_glyph,
                         ))
                         .into_any_element(),
                 ),
@@ -2032,7 +2035,7 @@ pub fn section(view: &SettingsWindowView) -> AnyElement {
                 )],
             ));
         }
-        out = out.child(crate::primitives::list::group(&p, rows));
+        out = out.child(crate::primitives::list::group(&p, lit(view, rows)));
         if let Some(failure) = view.sync.failure.clone() {
             out = out.child(caption(&p, failure, true));
         }
@@ -2172,7 +2175,8 @@ pub fn section(view: &SettingsWindowView) -> AnyElement {
                 cmd(&format!("removeDevice:{}", device.id)),
             )
         });
-        rows.push(row(
+        rows.push(keyed_row(
+            device_row_id(device),
             &p,
             None,
             Some(title),
@@ -2180,7 +2184,7 @@ pub fn section(view: &SettingsWindowView) -> AnyElement {
             remove.into_iter().collect(),
         ));
     }
-    out = out.child(crate::primitives::list::group(&p, rows));
+    out = out.child(crate::primitives::list::group(&p, lit(view, rows)));
     if let Some(failure) = view.sync.failure.clone() {
         out = out.child(caption(&p, failure, true));
     }
@@ -2300,6 +2304,29 @@ mod tests {
         assert_eq!(
             adv_ids(Platform::Linux),
             ["kit!", "-", "now", "reveal!", "-", "stop"]
+        );
+    }
+
+    #[test]
+    fn same_named_profiles_and_devices_keep_distinct_row_ids() {
+        let profile = |sync_id: &str| RemoteProfile {
+            sync_id: sync_id.into(),
+            name: "Personal".into(),
+            ..RemoteProfile::default()
+        };
+        assert_ne!(
+            remote_profile_row_id(&profile("a")),
+            remote_profile_row_id(&profile("b"))
+        );
+        let device = |id: &str| SyncedDevice {
+            id: id.into(),
+            name: "MacBook".into(),
+            ..SyncedDevice::default()
+        };
+        assert_ne!(device_row_id(&device("a")), device_row_id(&device("b")));
+        assert_ne!(
+            remote_profile_row_id(&profile("a")),
+            device_row_id(&device("a"))
         );
     }
 

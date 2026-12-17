@@ -2,6 +2,7 @@ use super::{
     FIELD_BORDER, FIELD_CONTROL_BOX, FIELD_CONTROL_INSET, FIELD_EMPTY_LEFT, FIELD_INCOGNITO_ICON,
     FIELD_INCOGNITO_MARGIN, FIELD_TEXT_ALONE, FIELD_TEXT_GAP, FieldButtons, field_load_width,
 };
+use crate::primitives::tokens::{Curve, Tween, duration};
 use crate::sidebar::header::{
     DOWNLOADS_GAP, DOWNLOADS_SIZE, HEADER_RIGHT, INDICATOR_ICON_WIDTH, INDICATOR_X,
     indicator_wanted,
@@ -104,6 +105,91 @@ pub(super) fn field_accessory_room(
     } else {
         room
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DownloadsHome {
+    Header,
+    Strip,
+}
+
+type DownloadsKey = (ardia_state::WindowId, DownloadsHome);
+
+thread_local! {
+    static DOWNLOADS_SHOWN: std::cell::RefCell<std::collections::HashMap<DownloadsKey, Tween>> =
+        std::cell::RefCell::default();
+}
+
+pub fn downloads_presence(
+    window: &ardia_state::WindowId,
+    home: DownloadsHome,
+    shown: bool,
+    still: bool,
+) -> (f32, bool) {
+    let now = crate::sidebar::motion_clock::now();
+    let to = if shown { 1.0 } else { 0.0 };
+    DOWNLOADS_SHOWN.with_borrow_mut(|all| {
+        let tween = all
+            .entry((window.clone(), home))
+            .or_insert_with(|| Tween::at(to));
+        if still {
+            tween.jump(to);
+        } else {
+            let curve = if shown { Curve::Enter } else { Curve::Exit };
+            tween.retarget(to, duration::BASE, curve, now);
+        }
+        (tween.value(now), tween.running(now))
+    })
+}
+
+#[cfg(test)]
+pub fn land_downloads(window: &ardia_state::WindowId) {
+    DOWNLOADS_SHOWN.with_borrow_mut(|all| {
+        for (_, tween) in all.iter_mut().filter(|((w, _), _)| w == window) {
+            tween.jump(tween.to);
+        }
+    });
+}
+
+pub fn forget_downloads(window: &ardia_state::WindowId) {
+    DOWNLOADS_SHOWN.with_borrow_mut(|all| all.retain(|(w, _), _| w != window));
+}
+
+pub fn header_downloads(
+    c: &crate::window::chrome::Chrome,
+    here: bool,
+    after_update: bool,
+) -> [Option<gpui::AnyElement>; 2] {
+    use gpui::IntoElement;
+    let still = crate::sidebar::motion_clock::still();
+    let (shown, showing) = downloads_presence(&c.window.id, DownloadsHome::Header, here, still);
+    let lead = if after_update {
+        crate::sidebar::update_button::GAP
+    } else {
+        0.0
+    };
+    let button = (shown > 0.0).then(|| {
+        let button = crate::sidebar::header::downloads_button(
+            c,
+            crate::popovers::downloads::ButtonSpot::Header,
+        );
+        downloads_slot(button, shown, lead + DOWNLOADS_SIZE).into_any_element()
+    });
+    let driver = crate::sidebar::strip_motion::frame_driver(showing).into_any_element();
+    [button, Some(driver)]
+}
+
+pub fn downloads_slot(button: gpui::AnyElement, shown: f32, room: f32) -> gpui::Div {
+    use gpui::{ParentElement, Styled};
+    gpui::div()
+        .flex_none()
+        .w(crate::scale::px(room * shown))
+        .h(crate::scale::px(DOWNLOADS_SIZE))
+        .overflow_hidden()
+        .flex()
+        .justify_end()
+        .opacity(shown)
+        .child(button)
 }
 
 #[cfg(test)]

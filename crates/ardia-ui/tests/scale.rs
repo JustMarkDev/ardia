@@ -661,7 +661,9 @@ mod mac {
 
     fn peek_strip(run: &mut Run, out: &mut Vec<Interaction>, suffix: &str) {
         for n in 0..2 {
-            use ardia_ui::sidebar::tab_strip::{PEEK_CLOSE_DELAY, PEEK_HEIGHT, PEEK_IN, PEEK_OUT};
+            use ardia_ui::sidebar::tab_strip::{
+                PEEK_CLOSE_DEBOUNCE, PEEK_HEIGHT, PEEK_IN, PEEK_OUT,
+            };
             let at_least = |motion: Duration| (motion.as_micros() / FRAME.as_micros()) as usize;
             let closed = run.demand().layout_nodes_last_frame;
             let reveal = run.point_at_top(STRIP_PEEK_EDGE_Y, Duration::from_secs(2));
@@ -688,10 +690,10 @@ mod mac {
                 "strip peek hide {n}{suffix} left {left} layout nodes on screen, as many as the open peek's {open}; the peek is still drawn"
             );
             assert!(
-                hide.drawn >= at_least(PEEK_CLOSE_DELAY + PEEK_OUT),
+                hide.drawn >= at_least(PEEK_CLOSE_DEBOUNCE + PEEK_OUT),
                 "strip peek hide {n}{suffix} drew {} frames, fewer than its {} ms delay and slide; the open peek didn't close from there or skipped ahead",
                 hide.drawn,
-                (PEEK_CLOSE_DELAY + PEEK_OUT).as_millis()
+                (PEEK_CLOSE_DEBOUNCE + PEEK_OUT).as_millis()
             );
             for (name, frames) in [("strip peek reveal", reveal), ("strip peek hide", hide)] {
                 out.push(Interaction {

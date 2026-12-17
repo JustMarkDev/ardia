@@ -107,6 +107,33 @@ test("macOS frames leave the display cycle to AppKit and use guarded subtree lay
   }
 });
 
+test("dialogs, empty states and page rows draw through their shared primitives", () => {
+  const source = (path) => maskLiterals(production(read(`${ui}/${path}.rs`)));
+  const requireCalls = (path, name, ...calls) => {
+    const fn = rustFns(source(path)).find((item) => item.name === name);
+    assert.ok(fn, `${path} ${name}`);
+    for (const call of calls) assert.ok(fn.body.includes(call), `${path} ${name} must use ${call}`);
+  };
+  requireCalls("pages/history", "clear_dialog", "Dialog::sheet(", "PushButton::new");
+  requireCalls("profiles/layer", "sheet_frame", "Dialog::sheet(");
+  requireCalls("bookmarks_bar/dialog", "render_prompt", "Dialog::sheet(", "PushButton::new");
+  requireCalls("bookmarks_bar/dialog", "render", "Dialog::sheet(", "dialog_actions(");
+  for (const path of ["report/sheet", "shell_widgets"]) {
+    assert.match(source(path), /Dialog::sheet\(/, `${path} draws its modal with Dialog::sheet`);
+  }
+  for (const path of ["pages/history", "report/sheet", "profiles/layer", "bookmarks_bar/dialog", "shell_widgets"]) {
+    assert.doesNotMatch(source(path), /Dialog::layer\(/, `${path} builds its own scrim instead of using Dialog`);
+  }
+  requireCalls("pages/downloads", "download_card", "ListRow::new", "group_frame(");
+  requireCalls("settings/mod", "results", "list::empty_state(");
+  requireCalls("settings/panes", "shortcut_list", "list::empty_state(");
+  requireCalls("settings/subpages", "passwords_page", "list::empty_state(");
+  requireCalls("settings/automations/calendar", "blocks", "list::empty_state_with(");
+  for (const path of [...rust(`${ui}/pages`), ...rust(`${ui}/report`)]) {
+    assert.doesNotMatch(maskLiterals(production(read(path))), /\bp\.group_(?:box|stroke)\b/, `${path} paints a page card with the sidebar tab-group colors; use group_fill and group_border`);
+  }
+});
+
 test("Settings uses shared Design System controls and themed values", () => {
   const source = (path) => maskLiterals(production(read(`${ui}/${path}.rs`)));
   const requireCalls = (path, name, ...calls) => {
@@ -168,7 +195,7 @@ test("Design System lint blocks new violations even when an old one disappears",
   const match = (line, ruleId, path = file) => design.regression({
     ruleId, file: path, range: { start: { line }, end: { line } },
   }, changes);
-  for (const rule of ["no-raw-color-literal", "no-raw-rounded-literal", "no-raw-typography", "no-local-control"]) {
+  for (const rule of ["no-raw-color-literal", "no-raw-rounded-literal", "no-raw-typography", "no-raw-text-size", "no-restyle-primitive", "no-local-control", "no-restyle-shell", "restyled-primitive", "hand-text-style", "hand-text-pair", "hand-built-card-or-pill"]) {
     assert.equal(match(0, rule), false, rule);
     assert.equal(match(3, rule), true, rule);
     assert.equal(match(0, rule, ui + "/new.rs"), true, rule);
@@ -195,9 +222,10 @@ test("shared control functions require a rendered gallery example", () => {
     ["circle_button", "back_button("], ["secondary_button_face", "secondary_button("],
     ["color_swatch", "profile_swatch("], ["mark", "Checkbox::new("],
     ["search_box", "search_field_box("],
+    ["pill_surface", "pill_face("],
     ["multiline_field_box", "multiline_text_field("], ["keyboard_only", "Segmented::new("],
     ["keycap", "KeyCap::new("], ["badge", "Badge::new("],
-    ["surface", "glass_panel("], ["hover_card", "hover_card_surface("],
+    ["surface", "popover_panel("], ["hover_card", "hover_card_surface("],
     ["panel_triangle_glass", "site_controls_panel("],
   ]);
   for (const [name, parent] of via) {
@@ -1066,7 +1094,7 @@ function functionBody(code, name) {
   return null;
 }
 
-const floatingCards = { [`${ui}/sidebar/mod.rs`]: "floating_sidebar", [`${ui}/sidebar/tab_strip.rs`]: "strip_peek" };
+const floatingCards = { [`${ui}/sidebar/mod.rs`]: "floating_sidebar" };
 
 function driftingFloatingCard(source, name) {
   const body = functionBody(blankLiterals(withoutComments(source)), name);
@@ -2099,7 +2127,7 @@ test("the window app id rule rejects a hardcoded, missing or bundle app id", () 
 
 function occludingHoverCardBodies(source) {
   const code = maskLiterals(production(source));
-  return [...code.matchAll(/\b(?:glass_panel|popover)\s*\(|\.\s*occlude\s*\(/g)].map((m) => m[0].replace(/\s+/g, ""));
+  return [...code.matchAll(/\b(?:glass_panel|popover|(?:popover|command|control|sheet|solid)_panel)\s*\(|\.\s*occlude\s*\(/g)].map((m) => m[0].replace(/\s+/g, ""));
 }
 
 test("hover card bodies never occlude the hover_card shell that dismisses them on leave", () => {
@@ -2107,12 +2135,12 @@ test("hover card bodies never occlude the hover_card shell that dismisses them o
   assert.deepEqual(
     occludingHoverCardBodies(groupPanel),
     [],
-    "GroupPanel renders inside hover_card::card_shell, so an inner .occlude() or glass_panel() blocks card_hover and leaves the collapsed folder preview stuck on screen (#9302); use hover_glass_panel",
+    "GroupPanel renders inside hover_card::card_shell, so an inner .occlude() or glass_panel() blocks card_hover and leaves the collapsed folder preview stuck on screen (#9302); use Palette::hover_panel",
   );
   assert.match(
     production(groupPanel),
-    /\bhover_glass_panel\s*\(/,
-    "GroupPanel renders its glass/fallback shell through hover_glass_panel",
+    /\.hover_panel\s*\(/,
+    "GroupPanel renders its glass/fallback shell through Palette::hover_panel",
   );
   const bodies = [
     { path: `${ui}/media/mini_player.rs`, fn: "hover_player" },
@@ -2121,9 +2149,7 @@ test("hover card bodies never occlude the hover_card shell that dismisses them o
   for (const { path, fn } of bodies) {
     const body = fnBodies(maskLiterals(production(read(path)))).find(({ name }) => name === fn)?.body;
     assert.ok(body, `expected ${fn} in ${path}`);
-    if (fn === "hover_player") {
-      assert.match(body, /\bhover_glass_panel\s*\(/, "The mini player shares the hover panel material and fallback");
-    }
+    assert.match(body, /\.hover_panel\s*\(/, `${path}#${fn} shares the tab hover card's Palette::hover_panel material and fallback`);
     assert.deepEqual(
       occludingHoverCardBodies(body),
       [],
@@ -2136,5 +2162,463 @@ test("the hover card occlusion rule rejects glass_panel, popover and .occlude in
   assert.deepEqual(occludingHoverCardBodies('glass_panel("group-panel", p.glass, r, &p)'), ["glass_panel("]);
   assert.deepEqual(occludingHoverCardBodies('popover("p", p.glass, w, &p)'), ["popover("]);
   assert.deepEqual(occludingHoverCardBodies('div().occlude()'), [".occlude("]);
-  assert.deepEqual(occludingHoverCardBodies('hover_glass_panel("group-panel", p.glass, r, &p)'), []);
+  assert.deepEqual(occludingHoverCardBodies('p.popover_panel("p", r)'), ["popover_panel("]);
+  assert.deepEqual(occludingHoverCardBodies('p.hover_panel("group-panel", r)'), []);
 });
+
+const designBaselinePath = "scripts/gpui-design-baseline.json";
+const designNumber = String.raw`-?\d[\d_]*(?:\.\d*)?(?:_?f(?:32|64))?`;
+const designLength = String.raw`(?:gpui::)?(?:px|rems)\(\s*${designNumber}\s*\)`;
+const rawRadius = new RegExp(String.raw`\.rounded(?:_(?:t|b|l|r|tl|tr|bl|br))?\(\s*${designLength}\s*\)|\.rounded_(?:xs|sm|md|lg|xl|[2-9]xl)\(\)`, "g");
+const spacingCall = String.raw`\.(?:gap(?:_x|_y)?|p[xytblr]?|m[xytblr]?)`;
+const rawSpacing = new RegExp(String.raw`${spacingCall}\(\s*(?:gpui::)?(?:px|rems)\(\s*(${designNumber})\s*\)\s*\)|${spacingCall}_(?!0\(\))\d+(?:p5)?\(\)`, "g");
+const badgeCorner = /\.rounded(?:_\w+)?\(\s*(?:gpui::)?px\(\s*(?:(?:crate|ardia_theme|tokens|primitives|::)\s*::\s*)*(?:\w+\s*::\s*)*radius\s*::\s*badge\(\)\s*\)\s*\)/g;
+const stateFillCall = /\.(?:hover|active|group_hover|group_active)\s*\(/g;
+const washCall = /\.(?:opacity|with_alpha)\s*\(|(?<![.\w])(?:white|black)\s*\(/g;
+const washNumber = String.raw`-?\d[\d_]*(?:\.\d*)?(?:_?f(?:32|64))?`;
+const washLiteral = new RegExp(String.raw`^(?:(${washNumber})|if\s[^{}]+\{\s*(${washNumber})\s*\}\s*else\s*\{\s*(${washNumber})\s*\})$`);
+function activates({ name, args }) {
+  return /^(?:on_click|on_mouse_down|on_mouse_up|cursor_pointer|a11y_button)$/.test(name) ||
+    (/^a11y(?:_raw)?$/.test(name) && /^\s*Role::(?:Button|MenuItem|Tab|Link|Checkbox|Switch)\b/.test(args));
+}
+
+const designRules = {
+  "raw-radius": "a raw corner radius; use a role radius from crate::primitives::tokens (radius::control(), radius::field(), radius::card(), radius::sheet(), capsule(h), concentric(outer, inset)) or the control primitive that owns the corner",
+  "badge-radius-on-control": "a clickable element with radius::badge(); a pressable control gets its corner from PushButton, IconButton, PillButton, ListRow or radius::control(), radius::badge() is for static badges",
+  "hand-state-fill": "a hand-written hover or press fill (.hover/.active/.group_hover with .bg); use ListRow, IconButton (.fills), PushButton, PillButton, or hover_fill_layer(p.row_hover, ..) so the fill, motion and press state stay shared",
+  "raw-spacing": "a raw padding, margin or gap; use px(spacing(space::XXS..HUGE)) from crate::primitives::tokens or the primitive's own padding",
+  "literal-wash": "a literal alpha (.opacity(0.4), .with_alpha(0.3), white(0.1)); use DISABLED_OPACITY or the opacity scale in crate::primitives::tokens, or a semantic wash role on Palette, so washes stay shared across light, dark and High Contrast",
+  "restyled-primitive": "a shared primitive restyled through a variable, a helper that returns it, or a .when/.when_some/.map closure (|t| t.bg(..)); pick a variant or size, or add the look to the primitive as a variant, so one fix reaches every caller",
+  "hand-text-style": "a text_size chain whose size and weight (or size and line height) equal a TextRole; use TextRole::<Role>.apply(el) from crate::primitives::tokens::typography",
+  "hand-text-pair": "a text_size and font_weight pair built by hand; use a TextRole, or add the role to TextRole when no role fits",
+  "hand-built-card-or-pill": "a hand-built group card, pill or empty line (warning-level heuristic); use list::group_box (or group_well) for a bordered group card, Badge for a text pill, list::empty_line for a quiet empty message",
+};
+
+function washSpans(code) {
+  const spans = [];
+  for (const match of code.matchAll(/\.(?:with_animation|when)\s*\(/g)) {
+    const open = match.index + match[0].length - 1;
+    const close = closingParen(code, open);
+    const args = code.slice(open + 1, close);
+    if (match[0].includes("when") && !/^[^,]*\bhidden\b/.test(args)) continue;
+    spans.push([open, close]);
+  }
+  return spans;
+}
+
+function literalWash(code, open) {
+  const literal = washLiteral.exec(code.slice(open + 1, closingParen(code, open)).trim());
+  if (!literal) return false;
+  return literal.slice(1).some((value) => value !== undefined && ![0, 1].includes(Number(value.replace(/_?f(?:32|64)$|_/g, ""))));
+}
+
+function chainAround(code, start, end) {
+  const [from, to] = chainBounds(code, start, end);
+  return code.slice(from, to);
+}
+
+function chainBounds(code, start, end) {
+  let from = start - 1;
+  for (let depth = 0; from >= 0; from--) {
+    const c = code[from];
+    if (")]}".includes(c)) depth++;
+    else if ("([{".includes(c)) {
+      if (depth === 0) break;
+      depth--;
+    } else if (depth === 0 && (c === ";" || c === "," || (c === "=" && !"=!<>".includes(code[from - 1]) && code[from + 1] !== "="))) {
+      if (code[from + 1] === ">") from++;
+      break;
+    }
+  }
+  let to = end;
+  for (let depth = 0; to < code.length; to++) {
+    const c = code[to];
+    if ("([{".includes(c)) depth++;
+    else if (")]}".includes(c)) {
+      if (depth === 0) break;
+      depth--;
+    } else if (depth === 0 && (c === ";" || c === ",")) break;
+  }
+  return [from + 1, to];
+}
+
+function closingParen(code, open) {
+  for (let depth = 0, at = open; at < code.length; at++) {
+    if (code[at] === "(") depth++;
+    else if (code[at] === ")" && --depth === 0) return at;
+  }
+  return code.length;
+}
+
+const primitiveType = String.raw`(?:PushButton|IconButton|CloseButton|PillButton|MenuRow|ListRow|Select|PopUp|Toggle|Segmented|Checkbox|Slider|StepperButton|TabControl|ActionTile)`;
+const primitiveCtor = String.raw`(?:\w+::)*${primitiveType}::(?!layer\b)[a-z]\w*`;
+const restyleMethod = /^(?:bg|rounded\w*|text_color|text_size|font_weight|line_height|border\w*|shadow\w*|hover|active|p|px|py|pt|pb|pl|pr)$/;
+const branchMethod = /^(?:when|when_some|when_none|when_else|map)$/;
+const chainLead = /^(?:(?:move\s+)?\|[^|]*\|\s*)?(?:return\s+|break\s+)?$/;
+const primitiveHelper = new RegExp(String.raw`->\s*(?:\w+::)*${primitiveType}\s*$`);
+
+function chainCalls(chain) {
+  const calls = [];
+  for (let at = 0, depth = 0; at < chain.length; at++) {
+    const c = chain[at];
+    if ("([{".includes(c)) depth++;
+    else if (")]}".includes(c)) depth--;
+    else if (depth === 0 && c === ".") {
+      const call = /^\.\s*(\w+)\s*(?:::\s*<[^()]*>\s*)?\(/.exec(chain.slice(at));
+      if (!call) continue;
+      const open = at + call[0].length - 1;
+      const close = closingParen(chain, open);
+      calls.push({ name: call[1], at, argsAt: open + 1, args: chain.slice(open + 1, close) });
+      at = close;
+    }
+  }
+  return calls;
+}
+
+function closureCalls(calls, base = 0) {
+  const hits = [];
+  for (const call of calls) {
+    if (!branchMethod.test(call.name)) continue;
+    let end = 0;
+    for (const head of call.args.matchAll(/\|\s*(?:mut\s+)?(\w+)\s*(?::[^|,]*)?(?:,[^|]*)?\|\s*\{?\s*/g)) {
+      if (head.index < end) continue;
+      const from = head.index + head[0].length;
+      const [, to] = chainBounds(call.args, from, from + head[1].length);
+      end = to;
+      if (!new RegExp(String.raw`^${head[1]}\b`).test(call.args.slice(from))) continue;
+      const inner = chainCalls(call.args.slice(from, to));
+      const at = base + call.argsAt + from;
+      hits.push(...inner.map((hit) => ({ ...hit, at: at + hit.at })));
+      hits.push(...closureCalls(inner, at));
+    }
+  }
+  return hits;
+}
+
+function primitiveHelpers(code) {
+  return fnBodies(code).filter(({ signature }) => primitiveHelper.test(signature.trim())).map(({ name }) => name);
+}
+
+function restyledPrimitives(code, helpers = primitiveHelpers(code)) {
+  const helper = helpers.length ? `|${helpers.join("|")}` : "";
+  const root = new RegExp(String.raw`(?<![\w:.])(?:(${primitiveCtor})${helper})\s*\(`, "g");
+  const hits = new Set();
+  const restyles = (from, to, ownChain) => {
+    const calls = chainCalls(code.slice(from, to));
+    if (!ownChain) calls.filter(({ name }) => restyleMethod.test(name)).forEach((call) => hits.add(from + call.at));
+    for (const call of closureCalls(calls, from)) {
+      if (restyleMethod.test(call.name)) hits.add(call.at);
+    }
+  };
+  const fns = fnBodies(code);
+  for (const match of code.matchAll(root)) {
+    if (/\bfn\s+$/.test(code.slice(Math.max(0, match.index - 8), match.index))) continue;
+    const [from, to] = chainBounds(code, match.index, closingParen(code, match.index + match[0].length - 1) + 1);
+    if (!chainLead.test(code.slice(from, match.index).trim())) continue;
+    restyles(match.index, to, match[1] !== undefined);
+    const bound = /\blet\s+(?:mut\s+)?(\w+)\s*(?::[^=;]*)?=\s*$/.exec(code.slice(Math.max(0, from - 120), from + 1).replace(/\s+$/, " "));
+    if (!bound) continue;
+    const name = bound[1];
+    const scope = innermostFn(fns, match.index);
+    const end = scope ? scope.end : code.length;
+    const rebound = new RegExp(String.raw`\blet\s+(?:mut\s+)?${name}\b`, "g");
+    rebound.lastIndex = to;
+    const until = Math.min(end, rebound.exec(code)?.index ?? end);
+    const use = new RegExp(String.raw`(?<![\w.:])${name}\b(?=\s*\.)`, "g");
+    use.lastIndex = to;
+    for (let at = use.exec(code); at && at.index < until; at = use.exec(code)) {
+      const [start, stop] = chainBounds(code, at.index, at.index + name.length);
+      if (chainLead.test(code.slice(start, at.index).trim())) restyles(at.index, stop, false);
+    }
+  }
+  return [...hits].sort((a, b) => a - b);
+}
+
+const sizeToken = /^px\(\s*(?:(?:crate|ardia_theme|primitives|tokens|::)\s*::\s*)*(?:type_size\s*::\s*(\w+)\s*\(\s*\)|TypeSize\s*::\s*(\w+)\s*\.\s*points\s*\(\s*\))\s*\)$/;
+const heightToken = /^px\(\s*(?:(?:crate|ardia_theme|primitives|tokens|::)\s*::\s*)*(?:line_height\s*::\s*(\w+)\s*\(\s*\)|TypeSize\s*::\s*(\w+)\s*\.\s*line_height\s*\(\s*\)|(DISPLAY_LINE_HEIGHT))\s*\)$/;
+const weightToken = /^(?:(?:gpui|crate)\s*::\s*)*FontWeight\s*::\s*(\w+)$/;
+const textRoles = {
+  "large SEMIBOLD": "Heading", "title SEMIBOLD": "Title",
+  "body SEMIBOLD": "Label", "body MEDIUM": "BodyEmphasis", "body NORMAL": "Body",
+  "small SEMIBOLD": "SupportingStrong", "small MEDIUM": "SupportingEmphasis", "small NORMAL": "Supporting",
+  "caption SEMIBOLD": "CaptionStrong", "caption MEDIUM": "CaptionEmphasis", "caption NORMAL": "Caption",
+  "tiny MEDIUM": "Tiny", "badge SEMIBOLD": "Badge", "display SEMIBOLD": "Display", "hero BOLD": "Hero",
+};
+const roleHeight = { display: "display", hero: "display" };
+
+function handTextStyles(code) {
+  const role = [];
+  const pair = [];
+  const seen = new Set();
+  for (const match of code.matchAll(/\.\s*text_size\s*\(/g)) {
+    const [from, to] = chainBounds(code, match.index, closingParen(code, match.index + match[0].length - 1) + 1);
+    if (seen.has(from)) continue;
+    seen.add(from);
+    const calls = chainCalls(code.slice(from, to));
+    const arg = (name) => calls.filter((call) => call.name === name).map((call) => call.args.trim());
+    const sizes = arg("text_size");
+    if (sizes.length !== 1 || arg("font_family").some((family) => /mono/.test(family))) continue;
+    const size = sizeToken.exec(sizes[0]);
+    if (!size) continue;
+    const scale = (size[1] ?? size[2]).toLowerCase();
+    const weights = arg("font_weight");
+    const heights = arg("line_height");
+    if (weights.length > 1 || heights.length > 1 || (!weights.length && !heights.length)) continue;
+    const weight = weights.length ? weightToken.exec(weights[0])?.[1] : "NORMAL";
+    if (!weight) continue;
+    const height = heights.length ? heightToken.exec(heights[0]) : undefined;
+    const heightScale = height && (height[3] ? "display" : (height[1] ?? height[2]).toLowerCase());
+    const matchingHeight = !heights.length || heightScale === (roleHeight[scale] ?? scale);
+    const at = from + calls.find((call) => call.name === "text_size").at;
+    if (textRoles[`${scale} ${weight}`] && matchingHeight && (weights.length || heights.length)) role.push(at);
+    else if (weights.length) pair.push(at);
+  }
+  return { role, pair };
+}
+
+const groupCorner = /^px\(\s*(?:\w+\s*::\s*)*radius\s*::\s*(?:card|control)\s*\(\s*\)\s*\)$/;
+const quietInk = /\btext_(?:secondary|tertiary)$/;
+const quietSize = /^px\(\s*(?:\w+\s*::\s*)*(?:type_size\s*::\s*(?:body|small)\s*\(\s*\)|TypeSize\s*::\s*(?:Body|Small)\s*\.\s*points\s*\(\s*\))\s*\)$/;
+const emptyCopy = /^(?:(?:crate\s*::\s*)?i18n\s*::\s*)?(?:t|shared)\s*\(\s*"(?:No |Empty|Nothing )/;
+const textChild = /^(?:"|(?:(?:crate\s*::\s*)?i18n\s*::\s*)?(?:t|shared|tr)\s*\(|format!\s*\(|SharedString\s*::\s*from\s*\(|(?:title|label|text|name)\w*(?:\.clone\(\))?(?:\.into\(\))?$)/;
+
+function handBuiltCardsAndPills(code, prose) {
+  const hits = [];
+  const seen = new Set();
+  for (const match of code.matchAll(/(?<![\w:.])(?:TextRole\s*::\s*(\w+)\s*\.\s*apply\s*\(\s*(?:gpui\s*::\s*)?(?:div|h_flex|v_flex)\s*\(\s*\)\s*\)|(?<!apply\s*\(\s*)(?:gpui\s*::\s*)?(?:div|h_flex|v_flex)\s*\(\s*\))/g)) {
+    const [from, to] = chainBounds(code, match.index, match.index + match[0].length);
+    if (seen.has(from) || !chainLead.test(code.slice(from, match.index).trim())) continue;
+    seen.add(from);
+    const calls = chainCalls(code.slice(match.index, to));
+    const names = new Set(calls.map((call) => call.name));
+    if (["on_click", "on_mouse_down", "on_mouse_up", "absolute"].some((name) => names.has(name))) continue;
+    const args = (name) => calls.filter((call) => call.name === name).map((call) => call.args.trim());
+    const children = calls.filter((call) => call.name === "child").map((call) => prose.slice(match.index + call.argsAt, match.index + call.argsAt + call.args.length).trim());
+    const role = match[1];
+    const sized = role !== undefined || names.has("text_size");
+    const card = args("rounded").some((corner) => groupCorner.test(corner)) &&
+      args("bg").some((fill) => /\bgroup_fill$/.test(fill)) && args("border_color").some((edge) => /\bgroup_border$/.test(edge));
+    const pill = (names.has("rounded_full") || args("rounded").some((corner) => /\bcapsule\s*\(|\bradius\s*::\s*badge\s*\(/.test(corner))) &&
+      names.has("bg") && sized && children.some((child) => textChild.test(child));
+    const empty = (/^(?:Body|BodyEmphasis|Supporting|SupportingEmphasis)$/.test(role ?? "") || args("text_size").some((size) => quietSize.test(size))) &&
+      args("text_color").some((ink) => quietInk.test(ink)) && children.some((child) => emptyCopy.test(child));
+    if (card || pill || empty) hits.push(match.index);
+  }
+  return hits;
+}
+
+function designFindings(source) {
+  const prose = production(source);
+  const code = maskLiterals(prose);
+  const line = (at) => code.slice(0, at).split("\n").length;
+  const found = Object.fromEntries(Object.keys(designRules).map((rule) => [rule, []]));
+  for (const match of code.matchAll(rawRadius)) found["raw-radius"].push(line(match.index));
+  for (const match of code.matchAll(rawSpacing)) {
+    if (match[1] === undefined || Number(match[1].replace(/_?f(?:32|64)$|_/g, "")) !== 0) found["raw-spacing"].push(line(match.index));
+  }
+  for (const match of code.matchAll(badgeCorner)) {
+    const chain = chainAround(code, match.index, match.index + match[0].length);
+    const calls = chainCalls(chain);
+    if (calls.some(activates) || closureCalls(calls).some(activates)) found["badge-radius-on-control"].push(line(match.index));
+  }
+  for (const match of code.matchAll(stateFillCall)) {
+    const open = match.index + match[0].length - 1;
+    if (/\.bg\s*\(/.test(code.slice(open, closingParen(code, open) + 1))) found["hand-state-fill"].push(line(match.index));
+  }
+  const animated = washSpans(code);
+  for (const match of code.matchAll(washCall)) {
+    const open = match.index + match[0].length - 1;
+    if (animated.some(([from, to]) => from < match.index && match.index < to)) continue;
+    if (literalWash(code, open)) found["literal-wash"].push(line(match.index));
+  }
+  found["restyled-primitive"] = restyledPrimitives(code).map(line);
+  const text = handTextStyles(code);
+  found["hand-text-style"] = text.role.map(line);
+  found["hand-text-pair"] = text.pair.map(line);
+  found["hand-built-card-or-pill"] = handBuiltCardsAndPills(code, prose).map(line);
+  return found;
+}
+
+function designCounts(paths = rust(ui).filter((path) => !path.startsWith(`${ui}/primitives/`)), source = read) {
+  const counts = Object.fromEntries(Object.keys(designRules).map((rule) => [rule, {}]));
+  const lines = Object.fromEntries(Object.keys(designRules).map((rule) => [rule, {}]));
+  for (const path of paths) {
+    const text = source(path);
+    if (/^\s*#!\[cfg\(test\)\]/.test(text)) continue;
+    for (const [rule, at] of Object.entries(designFindings(text))) {
+      if (!at.length) continue;
+      counts[rule][path] = at.length;
+      lines[rule][path] = at;
+    }
+  }
+  return { counts, lines };
+}
+
+function designDrift(current, ceilings) {
+  const problems = [];
+  for (const [rule, why] of Object.entries(designRules)) {
+    const now = current.counts[rule];
+    const allowed = ceilings[rule] ?? {};
+    for (const path of new Set([...Object.keys(now), ...Object.keys(allowed)])) {
+      const count = now[path] ?? 0;
+      const limit = allowed[path] ?? 0;
+      if (count > limit) {
+        problems.push(`${rule}: ${path} has ${count}, the baseline allows ${limit} (lines ${current.lines[rule][path].join(", ")}): ${why}`);
+      } else if (count < limit) {
+        problems.push(`${rule}: ${path} dropped to ${count} from ${limit}; lower the baseline with node scripts/gpui-invariants.test.mjs --update-design-baseline`);
+      }
+    }
+  }
+  return problems;
+}
+
+function sortedBaseline(counts) {
+  return Object.fromEntries(Object.entries(counts).map(([rule, files]) =>
+    [rule, Object.fromEntries(Object.entries(files).sort(([a], [b]) => a.localeCompare(b)))]));
+}
+
+const heldTextRoleFiles = /^crates\/ardia-ui\/src\/(?:sidebar\/(?:tab_strip|header|tab_row|mod)\.rs|sidebar\/drag|sidebar\/pinned_grid|content\/|window\/|popovers\/|omnibox\/|site\/|report\/sheet\.rs)/;
+
+function designRegressions(current, changes) {
+  const problems = [];
+  for (const [rule, files] of Object.entries(current.lines)) {
+    if (!design.rules.has(rule)) continue;
+    for (const [path, lines] of Object.entries(files)) {
+      const fresh = lines.filter((line) => design.regression({ ruleId: rule, file: path, range: { start: { line: line - 1 }, end: { line: line - 1 } } }, changes));
+      if (fresh.length) problems.push(`${rule}: ${path} lines ${fresh.join(", ")} changed since ARDIA_DESIGN_BASE: ${designRules[rule]}`);
+    }
+  }
+  return problems;
+}
+
+test("badge corners count conditional activation on the same element only", () => {
+  const found = designFindings([
+    "div().rounded(px(radius::badge())).when(enabled, |this| this.on_click(handler));",
+    "div().rounded(px(radius::badge())).when_some(action, |row, act| { row.id(id).on_click(act) });",
+    "div().rounded(px(radius::badge())).when(ready, |el| el.when(active, |e| e.a11y(Role::Button)));",
+    "div().rounded(px(radius::badge())).when(enabled, |el| el.child(div().on_click(handler)));",
+    "div().rounded(px(radius::badge())).when(enabled, |el| other.on_click(handler));",
+    "div().rounded(px(radius::badge())).child(div().when(enabled, |el| el.on_click(handler)));",
+    "div().rounded(px(radius::badge())).when(show, |el| el.child(div().when(enabled, |child| child.on_click(handler))));",
+  ].join("\n"));
+  assert.deepEqual(found["badge-radius-on-control"], [1, 2, 3]);
+});
+
+test("UI controls take radius, spacing and state fills from the design system, ratcheted by scripts/gpui-design-baseline.json", () => {
+  const ceilings = JSON.parse(read(designBaselinePath));
+  assert.deepEqual(Object.keys(ceilings).sort(), Object.keys(designRules).sort(), "the design baseline names every rule");
+  assert.deepEqual(
+    Object.keys(ceilings["hand-text-style"]).filter((path) => !heldTextRoleFiles.test(path)),
+    [],
+    "a chain that equals a TextRole is an error; the baseline holds only files other branches are editing, so apply TextRole::<Role>.apply(el) everywhere else",
+  );
+  const current = designCounts();
+  assert.deepEqual(designDrift(current, ceilings), [], "keep hand-built styling out of ardia-ui; when a count drops, run node scripts/gpui-invariants.test.mjs --update-design-baseline");
+  if (process.env.ARDIA_DESIGN_BASE) {
+    assert.deepEqual(designRegressions(current, design.changedLines(root)), [], "findings on changed lines fail even under the baseline");
+  }
+});
+
+test("the design ratchet catches hand-built controls and ignores tokens, primitives and tests", () => {
+  const sample = [
+    "fn chip() -> Div {",
+    "    let base = div().rounded(px(radius::badge())).gap(px(0.)).cursor_pointer();",
+    "    let tag = div().rounded(px(ardia_theme::tokens::radius::badge())).bg(fill);",
+    "    div().rounded(px(6.)).rounded_t(px(4)).rounded_md()",
+    "        .gap(px(3.)).px(px(spacing(space::M))).py(px(5_f32)).gap_2().p_0()",
+    "        .hover(|s| s.bg(ink.hover)).active(|s| s.opacity(0.5)).group_hover(\"g\", |s| s.bg(x))",
+    "        .rounded(px(radius::control()))",
+    "        .on_click(|_, _, _| {})",
+    "        .border_color(c.p.accent.opacity(0.45)).bg(white(0.1)).opacity(1.0).opacity(0.)",
+    "        .bg(SPECULAR.with_alpha(if dark { 0.06 } else { 0.24 })).opacity(0.2 * fade).bg(Hsla::white())",
+    "        .with_animation(\"a\", anim, |d, t| d.opacity(0.4)).when(self.hidden, |t| t.opacity(0.3))",
+    "        .when(open, |t| t.opacity(0.5))",
+    "}",
+    "#[cfg(test)]",
+    "mod tests {",
+    "    fn t() { div().rounded(px(9.)).hover(|s| s.bg(x)); }",
+    "}",
+  ].join("\n");
+  const found = designFindings(sample);
+  assert.deepEqual(found["raw-radius"], [4, 4, 4]);
+  assert.deepEqual(found["raw-spacing"], [5, 5, 5]);
+  assert.deepEqual(found["hand-state-fill"], [6, 6]);
+  assert.deepEqual(found["badge-radius-on-control"], [2]);
+  assert.deepEqual(found["literal-wash"], [6, 9, 9, 10, 12]);
+  const files = { "a.rs": sample, "b.rs": "fn ok() { div().rounded(px(radius::control())); }" };
+  const current = designCounts(Object.keys(files), (path) => files[path]);
+  assert.deepEqual(current.counts["raw-radius"], { "a.rs": 3 });
+  const grown = designDrift(current, { "raw-radius": { "a.rs": 2 }, "raw-spacing": { "a.rs": 3 }, "hand-state-fill": { "a.rs": 2 }, "badge-radius-on-control": { "a.rs": 1 }, "literal-wash": { "a.rs": 5 } });
+  assert.equal(grown.length, 1);
+  assert.match(grown[0], /raw-radius: a\.rs has 3, the baseline allows 2 \(lines 4, 4, 4\): .*radius::control\(\)/);
+  const shrunk = designDrift(current, { "raw-radius": { "a.rs": 4 }, "raw-spacing": { "a.rs": 3 }, "hand-state-fill": { "a.rs": 2, "gone.rs": 1 }, "badge-radius-on-control": { "a.rs": 1 }, "literal-wash": { "a.rs": 5 } });
+  assert.deepEqual(shrunk.map((problem) => problem.split(" dropped")[0]), ["raw-radius: a.rs", "hand-state-fill: gone.rs"]);
+  assert.match(shrunk[0], /--update-design-baseline/);
+  const washed = designDrift(current, { "raw-radius": { "a.rs": 3 }, "raw-spacing": { "a.rs": 3 }, "hand-state-fill": { "a.rs": 2 }, "badge-radius-on-control": { "a.rs": 1 }, "literal-wash": { "a.rs": 4 } });
+  assert.equal(washed.length, 1);
+  assert.match(washed[0], /literal-wash: a\.rs has 5, the baseline allows 4 \(lines 6, 9, 9, 10, 12\): .*opacity scale/);
+});
+
+test("the design ratchet catches restyled primitives, hand-built text styles, cards, pills and empty lines", () => {
+  const sample = [
+    "fn chip(c: &Chrome) -> IconButton {",
+    "    IconButton::new(id, icon, p)",
+    "}",
+    "fn rows(p: &Palette, hovered: bool, busy: bool) -> Div {",
+    "    let option = ListRow::option_surface(id, label, selected, fill, hover);",
+    "    let quiet = ListRow::new(id, p).px(px(space::M));",
+    "    option.rounded(px(radius::control())).px(px(space::ML)).flex_none();",
+    "    chip(c).bg(p.control).size(px(20.));",
+    "    TabControl::action(id, title, h, r).w(px(w)).when_some(fill, |this, fill| this.bg(fill)).when(busy, |t| t.opacity(0.5).child(spinner()));",
+    "    IconButton::toolbar_chip_on(div(), id, label).when(ring, |this| this.border(px(1.)).when(hovered, |t| t.bg(p.hover)));",
+    "    div().child(TextRole::Label.apply(div()).text_color(p.text).child(title));",
+    "    div().text_size(px(type_size::body())).font_weight(FontWeight::SEMIBOLD).child(title);",
+    "    div().text_size(px(crate::primitives::tokens::type_size::small())).line_height(px(crate::primitives::tokens::line_height::small())).child(note);",
+    "    div().text_size(px(TypeSize::Caption.points())).line_height(px(line_height::body())).font_weight(FontWeight::MEDIUM).child(note);",
+    "    div().text_size(px(type_size::title())).font_weight(gpui::FontWeight::MEDIUM).child(name);",
+    "    div().font_family(mono_font()).text_size(px(type_size::small())).font_weight(FontWeight::SEMIBOLD).child(code);",
+    "    div().text_size(px(c.points(type_size::body()))).font_weight(FontWeight::SEMIBOLD).child(title);",
+    "    match row { Row::Title(t) => placed.text_size(px(type_size::caption())).font_weight(FontWeight::SEMIBOLD).child(t), _ => placed };",
+    "    div().mt(px(space::L)).rounded(px(radius::card())).bg(p.group_fill).border(px(THICK_HAIRLINE)).border_color(p.group_border).child(rows);",
+    "    div().rounded(px(radius::card())).bg(p.group_fill).border_color(p.group_border).on_click(open);",
+    "    div().h(px(20.)).px(px(space::M)).rounded_full().bg(p.toolbar_hover).text_size(px(type_size::caption())).child(i18n::t(\"Incognito\"));",
+    "    TextRole::CaptionStrong.apply(div()).rounded(px(capsule(20.))).bg(ink.fill).child(title.into());",
+    "    div().rounded_full().bg(p.accent).size(px(8.));",
+    "    div().text_size(px(type_size::body())).text_color(p.text_secondary).child(crate::i18n::t(\"No downloads yet\"));",
+    "    TextRole::Body.apply(div()).text_color(p.text_tertiary).child(i18n::t(\"Empty\"));",
+    "    div().text_size(px(type_size::body())).text_color(p.text_secondary).child(i18n::t(\"Downloads\"));",
+    "}",
+    "#[cfg(test)]",
+    "mod tests {",
+    "    fn t() { let row = ListRow::new(id, p); row.bg(x); div().text_size(px(type_size::body())).font_weight(FontWeight::SEMIBOLD); }",
+    "}",
+  ].join("\n");
+  const found = designFindings(sample);
+  assert.deepEqual(found["restyled-primitive"], [7, 7, 8, 9, 10, 10]);
+  assert.deepEqual(found["hand-text-style"], [12, 13, 18]);
+  assert.deepEqual(found["hand-text-pair"], [14, 15]);
+  assert.deepEqual(found["hand-built-card-or-pill"], [19, 21, 22, 24, 25]);
+  const files = { "crates/ardia-ui/src/a.rs": sample };
+  const current = designCounts(Object.keys(files), (path) => files[path]);
+  const ceilings = Object.fromEntries(Object.keys(designRules).map((rule) => [rule, { ...current.counts[rule] }]));
+  assert.deepEqual(designDrift(current, ceilings), []);
+  ceilings["hand-text-style"]["crates/ardia-ui/src/a.rs"] = 2;
+  assert.match(designDrift(current, ceilings)[0], /hand-text-style: crates\/ardia-ui\/src\/a\.rs has 3, the baseline allows 2 \(lines 12, 13, 18\): .*TextRole::<Role>\.apply/);
+  assert.ok(!heldTextRoleFiles.test("crates/ardia-ui/src/live/card.rs"));
+  assert.ok(heldTextRoleFiles.test("crates/ardia-ui/src/sidebar/tab_row.rs") && heldTextRoleFiles.test("crates/ardia-ui/src/content/toolbar/pane.rs"));
+  const changes = new Map([["crates/ardia-ui/src/a.rs", [[11, 12]]]]);
+  assert.deepEqual(designRegressions(current, changes), [
+    "hand-text-style: crates/ardia-ui/src/a.rs lines 12 changed since ARDIA_DESIGN_BASE: " + designRules["hand-text-style"],
+  ]);
+});
+
+if (process.argv.includes("--update-design-baseline")) {
+  const { counts } = designCounts();
+  writeFileSync(join(root, designBaselinePath), `${JSON.stringify(sortedBaseline(counts), null, 2)}\n`);
+  for (const [rule, files] of Object.entries(counts)) {
+    const total = Object.values(files).reduce((sum, count) => sum + count, 0);
+    console.log(`${rule}: ${total} in ${Object.keys(files).length} files`);
+  }
+  console.log(`wrote ${designBaselinePath}`);
+  process.exit(0);
+}

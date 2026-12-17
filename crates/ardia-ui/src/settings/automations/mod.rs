@@ -18,6 +18,7 @@ use crate::settings::SettingsWindowView;
 use crate::settings::panes::Block;
 
 pub use connect::ConnectSheet;
+pub use links::fallback_group_shown;
 pub use rules::RuleSheet;
 
 pub const COMMAND: &str = "automations:";

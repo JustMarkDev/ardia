@@ -10,11 +10,10 @@ use crate::host_data::CaptureBadge;
 use crate::primitives::favicon::Favicon;
 use crate::sidebar::motion_clock;
 
-pub const BADGE_MS: u64 = 170;
-pub const MUTE_SWAP_MS: u64 = 170;
+pub const BADGE_MS: u64 = ardia_theme::motion::duration::BASE.as_millis() as u64;
+pub const MUTE_SWAP_MS: u64 = BADGE_MS;
 pub const BADGE_SCALE_FROM: f32 = 0.72;
 pub const SWAP_SCALE_FROM: f32 = 0.76;
-pub const MUTE_PULSE_DEPTH: f32 = 0.12;
 pub const BADGE_CURVE: CubicBezier = CubicBezier::EMIL_EASE_OUT;
 
 #[derive(Clone, Copy, Debug)]
@@ -171,13 +170,7 @@ impl SpeakerFrame {
     }
 
     pub fn scale(self) -> f32 {
-        let base = BADGE_SCALE_FROM + (1.0 - BADGE_SCALE_FROM) * self.presence;
-        let pulse = if self.swap < 1.0 {
-            1.0 - MUTE_PULSE_DEPTH * (self.swap * std::f32::consts::PI).sin()
-        } else {
-            1.0
-        };
-        base * pulse
+        BADGE_SCALE_FROM + (1.0 - BADGE_SCALE_FROM) * self.presence
     }
 
     pub fn incoming_scale(self) -> f32 {
@@ -694,6 +687,42 @@ mod tests {
         assert!(!gone.visible());
         assert!(!gone.moving);
         assert!(!in_motion(win));
+
+        crate::window::forget::forget_registered(win);
+        motion_clock::run_freely();
+    }
+
+    #[test]
+    fn a_mute_toggle_cross_fades_the_glyphs_at_full_badge_size() {
+        motion_clock::step_by_hand();
+        let win = "badge-test-mute-size";
+        let tab = TabId::from("tab-1");
+        crate::window::forget::forget_registered(win);
+
+        let _ = speaker(win, &tab, true, false);
+        motion_clock::advance(Duration::from_millis(BADGE_MS * 2));
+        assert_eq!(speaker(win, &tab, true, false).scale(), 1.0);
+
+        let mut swaps = Vec::new();
+        let mut frame = speaker(win, &tab, true, true);
+        while frame.moving {
+            assert_eq!(
+                frame.scale(),
+                1.0,
+                "the badge keeps its size through the swap at {}",
+                frame.swap
+            );
+            swaps.push(frame.swap);
+            motion_clock::advance(Duration::from_millis(8));
+            frame = speaker(win, &tab, true, true);
+        }
+        assert!(swaps.len() > 4, "the swap animates: {swaps:?}");
+        assert!(
+            swaps.windows(2).all(|pair| pair[1] >= pair[0]),
+            "the incoming glyph only fades in: {swaps:?}"
+        );
+        assert_eq!(frame.swap, 1.0);
+        assert_eq!(frame.scale(), 1.0);
 
         crate::window::forget::forget_registered(win);
         motion_clock::run_freely();

@@ -106,6 +106,7 @@ pub struct ColorRoles {
     pub destructive: RgbaColor,
     pub warning: RgbaColor,
     pub success: RgbaColor,
+    pub done: RgbaColor,
     pub search_flash: RgbaColor,
     pub badge_fill: RgbaColor,
     pub chip_fill: RgbaColor,
@@ -227,6 +228,7 @@ pub const DARK: ColorRoles = ColorRoles {
     destructive: hex(0xFF453A),
     warning: hex(0xFF9F0A),
     success: hex(0x30D158),
+    done: hex(0xA371F7),
     search_flash: rgba(10, 132, 255, 0.22),
     badge_fill: DARK_BASE.hover,
     chip_fill: DARK_BASE.fill,
@@ -271,7 +273,7 @@ pub const LIGHT: ColorRoles = ColorRoles {
     command_bar_selected: LIGHT_BASE.selected,
     command_bar_hover: rgba(15, 24, 44, 0.05),
     selection: rgba(120, 125, 134, 0.4),
-    placeholder: hexa(0x00000066),
+    placeholder: hexa(0x00000073),
     chip_border: LIGHT_BASE.border,
     chip_text: hexa(0x00000099),
     go_button: hex(0x0F182C),
@@ -318,6 +320,7 @@ pub const LIGHT: ColorRoles = ColorRoles {
     destructive: hex(0xFF3B30),
     warning: hex(0xFF9500),
     success: hex(0x34C759),
+    done: hex(0x8250DF),
     search_flash: rgba(0, 122, 255, 0.16),
     badge_fill: black(0.15),
     chip_fill: LIGHT_BASE.fill,
@@ -742,7 +745,7 @@ pub struct SiteToolbarRoles {
 
 pub const SITE_TOOLBAR_ON_LIGHT: SiteToolbarRoles = SiteToolbarRoles {
     text: black(0.8),
-    secondary: black(0.3),
+    secondary: black(0.55),
     icon: black(0.8),
     icon_disabled: black(0.4),
     hover: black(0.05),
@@ -753,7 +756,7 @@ pub const SITE_TOOLBAR_ON_LIGHT: SiteToolbarRoles = SiteToolbarRoles {
 
 pub const SITE_TOOLBAR_ON_DARK: SiteToolbarRoles = SiteToolbarRoles {
     text: white(0.8),
-    secondary: white(0.3),
+    secondary: white(0.5),
     icon: white(0.8),
     icon_disabled: white(0.4),
     hover: white(0.1),
@@ -785,6 +788,18 @@ pub const SITE_TINTED_LIGHTNESS: std::ops::RangeInclusive<f32> = 0.05..=0.97;
 pub const SITE_INK_LIGHTNESS_SHIFT: f32 = 0.75;
 pub const SITE_EDGE_LIGHTNESS_SHIFT: f32 = 0.1;
 pub const SITE_DARK_CONTRAST_HEADROOM: f32 = 10.5;
+pub const SITE_SECONDARY_CONTRAST: f32 = 4.5;
+pub const SITE_SECONDARY_BELOW_PRIMARY: f32 = 0.1;
+
+fn site_secondary(ink: RgbaColor, site: RgbaColor, alphas: SiteInkAlphas) -> RgbaColor {
+    let most = alphas.primary - SITE_SECONDARY_BELOW_PRIMARY;
+    (0..=32)
+        .map(|step| {
+            ink.with_alpha(alphas.secondary + (most - alphas.secondary) * step as f32 / 32.0)
+        })
+        .find(|shown| shown.over(site).contrast_ratio(site) >= SITE_SECONDARY_CONTRAST)
+        .unwrap_or(ink.with_alpha(most))
+}
 
 pub fn site_toolbar_is_dark(site_color: RgbaColor) -> bool {
     let site = site_color.opaque();
@@ -808,7 +823,7 @@ pub fn site_toolbar_roles(site_color: RgbaColor) -> SiteToolbarRoles {
     let alphas = SITE_TINTED_ALPHAS;
     SiteToolbarRoles {
         text: ink.with_alpha(alphas.primary),
-        secondary: ink.with_alpha(alphas.secondary),
+        secondary: site_secondary(ink, site, alphas),
         icon: ink.with_alpha(alphas.primary),
         icon_disabled: ink.with_alpha(alphas.disabled),
         hover: edge.with_alpha(alphas.hover),
@@ -817,6 +832,8 @@ pub fn site_toolbar_roles(site_color: RgbaColor) -> SiteToolbarRoles {
         divider: edge.with_alpha(alphas.divider),
     }
 }
+
+pub const SWIPE_CONFIRMED_WASH: RgbaColor = SPECULAR.with_alpha(0.4);
 
 pub const COMMAND_BAR_POWER_UP_ALPHA_DARK: f32 = 0.56;
 pub const COMMAND_BAR_POWER_UP_ALPHA_LIGHT: f32 = 0.3;
@@ -828,15 +845,16 @@ pub const POPOVER_MENU_MATERIAL_DARK: RgbaColor = rgba(40, 40, 42, 0.72);
 pub const ARC_SELECTED_FILL_DARK: RgbaColor = white(0.24);
 pub const ARC_SELECTED_FILL_LIGHT: RgbaColor = white(0.8);
 
-pub mod illustration;
+mod glyphs;
+mod groups;
 pub mod media;
 pub mod radius;
 pub mod space;
 mod type_scale;
 pub use type_scale::{DISPLAY_POINTS, HERO_POINTS, display_points, hero_points};
 pub mod system;
-
-pub mod postcard;
+pub use glyphs::{IconButtonSize, icon_button, icon_size};
+pub use groups::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TypeSize {
@@ -889,25 +907,6 @@ impl TypeSize {
 
 pub const DISPLAY_LINE_HEIGHT: f32 = 32.0;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum FontWeight {
-    Regular,
-    Medium,
-    Semibold,
-    Bold,
-}
-
-impl FontWeight {
-    pub const fn value(self) -> u16 {
-        match self {
-            FontWeight::Regular => 400,
-            FontWeight::Medium => 500,
-            FontWeight::Semibold => 600,
-            FontWeight::Bold => 700,
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ShadowLevel {
     pub opacity_dark: f32,
@@ -938,20 +937,28 @@ pub mod shadow {
         }
     }
 
-    pub const POPOVER: ShadowLevel = ShadowLevel {
-        opacity_dark: 0.45,
-        opacity_light: 0.16,
-        radius: 18.0,
-        offset: [0.0, 8.0],
-    };
+    const fn level(opacity_dark: f32, opacity_light: f32, radius: f32, y: f32) -> ShadowLevel {
+        ShadowLevel {
+            opacity_dark,
+            opacity_light,
+            radius,
+            offset: [0.0, y],
+        }
+    }
+
+    pub const POPOVER: ShadowLevel = level(0.45, 0.16, 18.0, 8.0);
     pub const DIALOG: ShadowLevel = panel_share(1.0, 24.0, [0.0, 10.0]);
-    pub const CARD: ShadowLevel = POPOVER;
     pub const SHEET: ShadowLevel = DIALOG;
+    pub const FLOATING_SIDEBAR: ShadowLevel = panel_share(1.0, 20.0, [0.0, 6.0]);
+    pub const HUD: ShadowLevel = level(0.3, 0.1, 12.0, 2.0);
+    pub const CONTACT: ShadowLevel = level(0.15, 0.08, 4.0, 1.0);
+    pub const TILE_GLOW: ShadowLevel = level(0.15, 0.12, 3.0, 0.5);
+    pub const RESTING_LIFT: [ShadowLevel; 2] =
+        [level(0.08, 0.08, 2.0, 0.5), level(0.04, 0.04, 1.0, 2.0)];
 }
 
 pub mod hairline {
     pub const PANEL: f32 = 0.5;
-    pub const RING: f32 = 0.5;
 }
 
 pub mod swatch {
@@ -963,38 +970,8 @@ pub mod swatch {
 
 pub const DISABLED_OPACITY: f32 = 0.45;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct IconButtonSize {
-    pub box_size: f32,
-    pub glyph: f32,
-}
-
-pub mod icon_button {
-    use super::IconButtonSize;
-    pub const XS: IconButtonSize = IconButtonSize {
-        box_size: 20.0,
-        glyph: 9.0,
-    };
-    pub const S: IconButtonSize = IconButtonSize {
-        box_size: 22.0,
-        glyph: 10.0,
-    };
-    pub const M: IconButtonSize = IconButtonSize {
-        box_size: 24.0,
-        glyph: 11.0,
-    };
-    pub const L: IconButtonSize = IconButtonSize {
-        box_size: 26.0,
-        glyph: 12.0,
-    };
-    pub const TOOLBAR: IconButtonSize = IconButtonSize {
-        box_size: 30.0,
-        glyph: 15.0,
-    };
-}
-
 pub mod bar_button {
-    pub const GLYPH: f32 = 11.0;
+    pub const GLYPH: f32 = super::icon_size::M;
     pub const GLYPH_BOX: f32 = 14.0;
     pub const ICON_GLYPH: f32 = 14.0;
     pub const HINT_ALPHA: f32 = 0.6;
@@ -1011,6 +988,7 @@ pub mod sheet_width {
     pub const S: f32 = 420.0;
     pub const M: f32 = 440.0;
     pub const L: f32 = 480.0;
+    pub const XL: f32 = 560.0;
 }
 
 pub mod popover_width {
@@ -1028,11 +1006,6 @@ pub mod toast_layout {
     pub const STACK_GAP: f32 = super::space::S;
     pub const MAX_WIDTH: f32 = 420.0;
     pub const TWO_ACTION_MAX_WIDTH: f32 = 600.0;
-}
-
-pub mod tooltip {
-    pub const PAD_X: f32 = 6.5;
-    pub const RADIUS: f32 = super::radius::BADGE;
 }
 
 pub const fn concentric(outer: f32, inset: f32) -> f32 {
@@ -1059,6 +1032,15 @@ mod tests {
         const { assert!(DARK.dark && !LIGHT.dark) };
         assert_eq!(roles(true), &DARK);
         assert_eq!(roles(false), &LIGHT);
+    }
+
+    #[test]
+    fn icon_buttons_and_bar_buttons_draw_their_glyphs_from_icon_size() {
+        assert_eq!(icon_button::XS.glyph, icon_size::XS);
+        assert_eq!(icon_button::S.glyph, icon_size::S);
+        assert_eq!(icon_button::M.glyph, icon_size::M);
+        assert_eq!(icon_button::L.glyph, icon_size::L);
+        assert_eq!(icon_size::M, bar_button::GLYPH);
     }
 
     #[test]
@@ -1118,7 +1100,7 @@ mod tests {
     fn a_tinted_site_takes_ink_of_its_own_hue_as_dia_draws_it() {
         let lavender = site_toolbar_roles(RgbaColor::hex(0xDDDDFA));
         assert_eq!(over(lavender.text, 0xDDDDFA), "#4A4A81");
-        assert_eq!(over(lavender.secondary, 0xDDDDFA), "#A9A9CF");
+        assert_eq!(over(lavender.secondary, 0xDDDDFA), "#5F5F92");
         assert_eq!(lavender.icon, lavender.text);
         let github_body = site_toolbar_roles(RgbaColor::hex(0x0D1117));
         assert_eq!(github_body.text.with_alpha(1.0).to_hex_rgb(), "#C5CFDE");
@@ -1137,7 +1119,6 @@ mod tests {
 
     #[test]
     fn shadows_follow_the_panel_share() {
-        assert!((shadow::CARD.opacity(true) - shadow::POPOVER.opacity(true)).abs() < 1e-6);
         assert!((shadow::DIALOG.opacity(false) - 0.18).abs() < 1e-6);
         assert_eq!(concentric(12.0, 6.0), 6.0);
         assert_eq!(concentric(4.0, 6.0), 0.0);

@@ -17,7 +17,7 @@ pub const MORPH_OMEGA: f32 = std::f32::consts::TAU / 0.1;
 pub const REST_PROGRESS: f32 = 0.998;
 pub const LIFT_SLOP: f32 = 10.0;
 pub const AWAY_SLOP: f32 = 40.0;
-pub const SETTLE_LIMIT_MS: u64 = 600;
+pub const SETTLE_TIMEOUT_MS: u64 = 600;
 pub const PANE_INSET: f32 = ardia_theme::tokens::space::XS;
 pub const PANE_GAP: f32 = ardia_theme::tokens::space::XS;
 pub const SCROLL_EDGE: f32 = 28.0;
@@ -520,6 +520,7 @@ pub struct RowRoom {
 #[derive(Clone)]
 pub struct Landing {
     pub ghost: Rc<crate::sidebar::drag::Ghost>,
+    pub face: Option<crate::sidebar::drag::GhostFace>,
     pub from: Point<f32>,
     pub to: Point<f32>,
     pub since: Instant,
@@ -618,7 +619,7 @@ fn with_settle<R>(window: &str, f: impl FnOnce(&mut Settle, Instant) -> R) -> Op
     SETTLES.with(|cell| {
         let mut map = cell.borrow_mut();
         let settle = map.get_mut(window)?;
-        if now.saturating_duration_since(settle.since) >= Duration::from_millis(SETTLE_LIMIT_MS) {
+        if now.saturating_duration_since(settle.since) >= Duration::from_millis(SETTLE_TIMEOUT_MS) {
             settle.released = true;
         }
         let landed = settle
@@ -822,6 +823,7 @@ pub fn landing_ghost(window: &str) -> Option<AnyElement> {
     })
     .flatten()?;
     let at = landing.at(p);
+    let shape = crate::sidebar::drag::GhostFace::landing(landing.face, &landing.ghost, p);
     Some(
         deferred(
             anchored()
@@ -831,11 +833,12 @@ pub fn landing_ghost(window: &str) -> Option<AnyElement> {
                     div()
                         .child(crate::sidebar::drag::ghost_face(
                             &landing.ghost,
-                            landing.ghost.row_width,
-                            sidebar::row_height(),
-                            crate::sidebar::row_look::chrome_radius(),
-                            false,
+                            shape.w,
+                            shape.h,
+                            shape.corner,
+                            shape.tile > 0.5,
                             1.0,
+                            p,
                         ))
                         .child(crate::sidebar::tab_row::frame_pump()),
                 ),

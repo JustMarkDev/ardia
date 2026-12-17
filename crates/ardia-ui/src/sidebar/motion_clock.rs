@@ -221,10 +221,13 @@ pub(crate) fn production_code(text: &str) -> String {
             kept.push('\n');
             continue;
         }
+        kept.push('\n');
         while lines
             .next_if(|next| next.trim_start().starts_with("#["))
             .is_some()
-        {}
+        {
+            kept.push('\n');
+        }
         let mut state = Lexed::Code;
         let mut depth = 0i32;
         let mut opened = false;
@@ -239,6 +242,7 @@ pub(crate) fn production_code(text: &str) -> String {
                 kept.push('\n');
                 break;
             }
+            kept.push('\n');
             let end = item.trim_end();
             if state == Lexed::Code
                 && depth <= 0

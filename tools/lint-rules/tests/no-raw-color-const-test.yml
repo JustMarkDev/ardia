@@ -1,0 +1,12 @@
+id: no-raw-color-const
+valid:
+  - "pub const CLOSE_HOVER: Hsla = Palette::DANGER;"
+  - "const FLAGS: u32 = 0x1;"
+  - "const MASK: u32 = 0xFFFF;"
+  - "const LIMIT: u32 = 120000;"
+  - "const FILL: u64 = 0x3A3A3C;"
+invalid:
+  - "pub const CLOSE_HOVER: u32 = 0xC42B1C;"
+  - "const BLANK_FILL_DARK: u32 = 0x3a3a3c;"
+  - "pub const PENDING_DARK: u32 = 0xD299_22FF;"
+  - "const RIM: u32 = 0xFFFFFFE6;"

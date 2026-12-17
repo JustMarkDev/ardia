@@ -57,7 +57,7 @@ fn enter_page_full_screen(browser: &Browser, cx: &mut TestAppContext) {
     for _ in 0..3 {
         browser.redraw(cx);
         cx.executor()
-            .advance_clock(crate::window::page_full_screen::DRAW_WAIT);
+            .advance_clock(crate::window::page_full_screen::DRAW_TIMEOUT);
     }
     browser.redraw(cx);
     assert!(page_full_screen(browser));

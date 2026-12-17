@@ -1,9 +1,8 @@
 use crate::content::toolbar::page_host_label;
+use crate::primitives::tokens::typography::TextRole;
 use crate::scale::px;
 use ardia_state::tabs::{SecurityState, Tab};
-use gpui::{
-    AnyElement, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, prelude::*,
-};
+use gpui::{AnyElement, IntoElement, ParentElement, SharedString, Styled, div, prelude::*};
 
 use crate::look::Palette;
 use crate::primitives::controls::IconButton;
@@ -17,7 +16,6 @@ pub const SMALL_BAR_BUTTON: f32 = 28.0;
 pub const SMALL_BAR_GAP: f32 = ardia_theme::tokens::space::XXS;
 pub const SMALL_FIELD_GAP: f32 = ardia_theme::tokens::space::S;
 pub const SMALL_FIELD_HEIGHT: f32 = crate::primitives::controls::field_metrics::TEXT_HEIGHT;
-pub const SMALL_BUTTON_RADIUS: f32 = ardia_theme::tokens::radius::TOOLBAR;
 pub const SMALL_BUTTON_GLYPH: f32 = crate::primitives::controls::ROW_GLYPH;
 pub const SMALL_INSET: f32 = ardia_theme::layout::CARD_INSET;
 pub const SMALL_WINDOW_RADIUS: f32 = 16.0;
@@ -25,7 +23,6 @@ pub const TRAFFIC_LIGHT_PITCH: f32 = 23.0;
 pub const NAV_CENTER_PAST_ZOOM: f32 = 27.0;
 pub const PAGE_ICON_BOX: f32 = 16.0;
 pub const PAGE_ICON_GLYPH: f32 = 12.0;
-pub const FIELD_RADIUS: f32 = ardia_theme::tokens::radius::CONTROL;
 pub const HOST_MAX_SHARE: f32 = 0.6;
 pub const TITLE_FADE: f32 = 14.0;
 pub const TITLE_LEAD: f32 = space::XXS;
@@ -73,7 +70,7 @@ pub struct SmallButton {
 }
 
 pub fn small_button(c: &Chrome, button: SmallButton) -> AnyElement {
-    shaped_small_button(c, button, SMALL_BUTTON_RADIUS)
+    shaped_small_button(c, button, ardia_theme::tokens::radius::toolbar())
 }
 
 pub fn shaped_small_button(c: &Chrome, button: SmallButton, radius: f32) -> AnyElement {
@@ -160,12 +157,11 @@ pub fn page_label(c: &Chrome, tab: &Tab, hovered: bool) -> AnyElement {
             .items_center()
             .overflow_hidden()
             .child(
-                div()
+                TextRole::BodyEmphasis
+                    .apply(div())
                     .flex_none()
                     .max_w(gpui::relative(HOST_MAX_SHARE))
                     .truncate()
-                    .text_size(px(crate::primitives::tokens::type_size::body()))
-                    .font_weight(FontWeight::MEDIUM)
                     .text_color(p.text)
                     .child(SharedString::from(host.clone())),
             )
@@ -177,8 +173,12 @@ pub fn page_label(c: &Chrome, tab: &Tab, hovered: bool) -> AnyElement {
                         .pl(px(TITLE_LEAD))
                         .h(px(18.))
                         .child(
-                            fade_label(format!("\u{a0}\u{a0}{title}"), p.text_secondary, 13.)
-                                .fade_width(TITLE_FADE),
+                            fade_label(
+                                format!("\u{a0}\u{a0}{title}"),
+                                p.text_secondary,
+                                crate::primitives::tokens::type_size::body(),
+                            )
+                            .fade_width(TITLE_FADE),
                         ),
                 )
             })
@@ -190,7 +190,7 @@ pub fn page_label(c: &Chrome, tab: &Tab, hovered: bool) -> AnyElement {
         .items_center()
         .gap(px(space::M))
         .px(px(space::M))
-        .rounded(px(FIELD_RADIUS))
+        .rounded(px(ardia_theme::tokens::radius::field()))
         .when(hovered, |this| this.bg(p.toolbar_hover))
         .child(leading)
         .child(body)

@@ -3,6 +3,7 @@ pub mod motion;
 pub mod personalize;
 pub mod power_up;
 
+use crate::primitives::tokens::typography::TextRole;
 use std::sync::{Arc, OnceLock};
 
 use crate::omnibox::CommandPanel;
@@ -32,17 +33,15 @@ pub const DIA_OFFSET: f32 = 1.0;
 pub const CENTRE_LIFT: f32 = 158.0;
 pub const MIN_CENTRED_TOP: f32 = 100.0;
 pub const BAR_DROP: f32 = 38.0;
-pub const HEADING_GAP_ABOVE_MARK: f32 = 12.0;
-pub const HEADING_EDGE: f32 = 16.0;
+pub const HEADING_GAP_ABOVE_MARK: f32 = ardia_theme::tokens::space::L;
+pub const HEADING_EDGE: f32 = ardia_theme::tokens::space::XL;
 pub const HEADING_HEIGHT: f32 = 74.0;
 pub const HEADING_GAP: f32 = ardia_theme::tokens::space::S;
 pub const HEADING_ROW_GAP: f32 = ardia_theme::tokens::space::ML;
 pub const HEADING_ICON: f32 = 24.0;
 pub const HEADING_ICON_WIDTH: f32 = 32.0;
 pub const HEADING_ICON_HEIGHT: f32 = 28.0;
-pub const HEADING_TITLE: f32 = 26.0;
 pub const HEADING_BLURB_WIDTH: f32 = 460.0;
-pub const HEADING_BLURB_LINE: f32 = 18.0;
 pub const INCOGNITO_BLURB: &str = "Pages you visit here aren't saved to your history. Cookies and site data are deleted when you close all Incognito windows.";
 
 pub fn mark_image() -> Arc<Image> {
@@ -386,30 +385,28 @@ fn incognito_heading(c: &Chrome, bar: Rect) -> AnyElement {
                         .child(icon(Icon::Incognito, HEADING_ICON, c.p.text)),
                 )
                 .child(
-                    div()
+                    TextRole::Hero
+                        .apply(div())
                         .id("ntp-incognito-title")
                         .debug_selector(|| "ntp-incognito-title".into())
                         .a11y(crate::primitives::a11y::Role::Heading, "Incognito")
-                        .text_size(px(HEADING_TITLE))
-                        .line_height(px(ardia_theme::tokens::DISPLAY_LINE_HEIGHT))
                         .when(compact, |this| {
                             this.text_size(px(crate::primitives::tokens::type_size::large()))
                                 .line_height(px(HEADING_ICON_HEIGHT))
                         })
-                        .font_weight(gpui::FontWeight::BOLD)
                         .text_color(c.p.text)
                         .child(crate::i18n::t("Incognito")),
                 ),
         )
         .child(
-            div()
+            TextRole::Body
+                .apply(div())
                 .debug_selector(|| "ntp-incognito-blurb".into())
                 .flex_none()
                 .w_full()
                 .max_w(px(HEADING_BLURB_WIDTH))
                 .text_center()
-                .text_size(px(crate::primitives::tokens::type_size::body()))
-                .line_height(px(HEADING_BLURB_LINE))
+                .line_height(px(crate::primitives::tokens::line_height::PROSE_BODY))
                 .text_color(c.p.text_secondary)
                 .child(INCOGNITO_BLURB),
         )

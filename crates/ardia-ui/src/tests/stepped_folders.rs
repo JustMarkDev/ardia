@@ -69,9 +69,7 @@ fn a_folder_icon_morph_moves_only_when_the_motion_clock_does(cx: &mut TestAppCon
     let midway = folder_paths(cx, window);
     std::thread::sleep(WALL_CLOCK_STALL);
     let after_a_stall = folder_paths(cx, window);
-    motion_clock::advance(Duration::from_millis(
-        crate::sidebar::group_list::folder_art::FOLDER_OPEN_MS,
-    ));
+    motion_clock::advance(crate::sidebar::group_list::folder_art::FOLDER_OPEN);
     let opened = folder_paths(cx, window);
     motion_clock::run_freely();
     assert_eq!(started, closed, "the morph starts from the closed folder");

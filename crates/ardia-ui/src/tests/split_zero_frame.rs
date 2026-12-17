@@ -3,7 +3,7 @@ use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, TabId};
 use gpui::{Bounds, Hsla, Modifiers, MouseButton, Pixels, Point, TestAppContext, point};
 
-use super::support::{Browser, leak, page_full_screen};
+use super::support::{Browser, SteppedClock, leak, page_full_screen};
 use crate::content::split_view::HANDLE_SLOP;
 
 const SEPARATOR: &str = "split-separator-0";
@@ -138,8 +138,10 @@ fn assert_light_hairline(painted: &Painted) {
 }
 
 fn the_separator_sits_in_the_gap(cx: &mut TestAppContext, orientation: Orientation) {
+    let _clock = SteppedClock::start();
     let browser = frameless(cx);
     split(&browser, cx, orientation);
+    browser.settle_split_motion(cx);
     let vertical = orientation == Orientation::Horizontal;
     let line = browser.drawn(cx, SEPARATOR);
     let handle = browser.drawn(cx, "split-handle-0");
@@ -198,8 +200,10 @@ fn a_dark_frameless_split_paints_a_faint_light_hairline(cx: &mut TestAppContext)
 
 #[gpui::test]
 fn the_hairline_keeps_one_steady_device_width_at_every_interface_size(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let browser = frameless(cx);
     split(&browser, cx, Orientation::Horizontal);
+    browser.settle_split_motion(cx);
     for interface in INTERFACE_SIZES {
         setting(&browser, cx, "interfaceScale", serde_json::json!(interface));
         assert!(
@@ -220,6 +224,7 @@ fn the_hairline_keeps_one_steady_device_width_at_every_interface_size(cx: &mut T
 
 #[gpui::test]
 fn three_panes_keep_their_hairlines_clear_at_110_percent_on_a_125_display(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let browser = frameless(cx);
     let first = browser.active();
     let tabs = [
@@ -248,7 +253,7 @@ fn three_panes_keep_their_hairlines_clear_at_110_percent_on_a_125_display(cx: &m
                 sizes: vec![lead, middle, 1.0 - lead - middle],
             },
         );
-        browser.redraw(cx);
+        browser.settle_split_motion(cx);
         let mut panes: Vec<[f32; 4]> = tabs
             .iter()
             .map(|tab| {
@@ -315,8 +320,10 @@ fn first_share(browser: &Browser, tab: &TabId) -> f64 {
 fn dragging_the_divider_over_the_hairline_resizes_the_split_and_moves_the_hairline(
     cx: &mut TestAppContext,
 ) {
+    let _clock = SteppedClock::start();
     let browser = frameless(cx);
     let first = split(&browser, cx, Orientation::Horizontal);
+    browser.settle_split_motion(cx);
     let before = first_share(&browser, &first);
     let line = browser.drawn(cx, SEPARATOR);
     let handle = browser.drawn(cx, "split-handle-0");

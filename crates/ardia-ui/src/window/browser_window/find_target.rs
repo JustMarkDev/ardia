@@ -29,7 +29,11 @@ impl BrowserWindowView {
         }
         panes
             .into_iter()
-            .filter(|tab| tab.live.find.open && !tab.url.is_empty() && !is_new_tab_page(Some(tab)))
+            .filter(|tab| {
+                (tab.live.find.open || self.find_memory.leaving(&tab.id))
+                    && !tab.url.is_empty()
+                    && !is_new_tab_page(Some(tab))
+            })
             .collect()
     }
 

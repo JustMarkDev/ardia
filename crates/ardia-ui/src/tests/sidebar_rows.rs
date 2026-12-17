@@ -223,7 +223,7 @@ fn drag_to(v: &mut VisualTestContext, at: Point<Pixels>, steps: usize) {
 
 fn rest_on(v: &mut VisualTestContext, at: Point<Pixels>) {
     drag_to(v, at, 2);
-    std::thread::sleep(Duration::from_millis(drag::SPLIT_HOLD_MS + 40));
+    std::thread::sleep(Duration::from_millis(drag::SPLIT_HOLD_DEBOUNCE_MS + 40));
     mv(v, at + point(px(1.), px(0.)), Some(MouseButton::Left));
 }
 
@@ -349,7 +349,7 @@ fn the_hover_card_waits_for_the_pointer_to_rest(cx: &mut TestAppContext) {
     advance(&mut v, 400);
     assert!(v.debug_bounds("tab-hover-card").expect("card").origin.x >= row.right());
     v.simulate_mouse_move(other.center(), None, Modifiers::none());
-    advance(&mut v, hover_card::AIM_HOLD_MS + 10);
+    advance(&mut v, hover_card::AIM_HOLD_DEBOUNCE_MS + 10);
     advance(&mut v, ardia_theme::motion::HOVER_CARD_FADE_MS + 40);
     assert!(v.debug_bounds("tab-hover-card").is_none());
 }

@@ -6,7 +6,7 @@ use ardia_theme::motion::CubicBezier;
 
 use crate::sidebar::motion_clock;
 
-pub const GLIDE_MS: u64 = 165;
+pub const GLIDE_MS: u64 = ardia_theme::motion::duration::BASE.as_millis() as u64;
 pub const GLIDE_CURVE: CubicBezier = CubicBezier::EMIL_EASE_OUT;
 
 #[derive(Clone, Debug)]
@@ -94,6 +94,35 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VerticalTarget {
+    pub drawn: Option<(f32, f32, f32)>,
+    pub rest: Option<(f32, f32, f32)>,
+    pub row_moving: bool,
+    pub list_changing: bool,
+}
+
+impl VerticalTarget {
+    pub fn of_row(window: &str, row: &TabId) -> Self {
+        use crate::sidebar::list_motion;
+        Self {
+            drawn: list_motion::row_rect(window, row),
+            rest: list_motion::row_rest(window, row),
+            row_moving: list_motion::shift(window, row).is_some()
+                || list_motion::appearing(window, row).is_some(),
+            list_changing: list_motion::list_changed(window),
+        }
+    }
+
+    pub fn resting(rect: Option<(f32, f32, f32)>) -> Self {
+        Self {
+            drawn: rect,
+            rest: rect,
+            ..Self::default()
+        }
+    }
+}
+
 pub fn update_vertical(
     window: &str,
     profile: &str,
@@ -103,8 +132,53 @@ pub fn update_vertical(
     allow_start: bool,
     allow_paint: bool,
 ) -> Option<VerticalGlide> {
+    update_vertical_to(
+        window,
+        profile,
+        active,
+        group,
+        VerticalTarget::resting(rect),
+        allow_start,
+        allow_paint,
+    )
+}
+
+fn glide_state(window: &str, profile: &str, active: &TabId, now: Instant) -> (bool, bool) {
+    VERTICAL.with(|cell| {
+        cell.borrow()
+            .get(window)
+            .and_then(|profiles| profiles.get(profile))
+            .map_or((false, false), |state| {
+                (
+                    &state.active != active,
+                    state.started.and_then(|at| progress(at, now)).is_some(),
+                )
+            })
+    })
+}
+
+fn glide_at(state: &VerticalState, t: f32) -> (f32, f32, f32) {
+    (
+        lerp(state.from_top, state.to_top, t),
+        lerp(state.from_left, state.to_left, t),
+        lerp(state.from_width, state.to_width, t),
+    )
+}
+
+pub fn update_vertical_to(
+    window: &str,
+    profile: &str,
+    active: &TabId,
+    group: Option<GroupId>,
+    target: VerticalTarget,
+    allow_start: bool,
+    allow_paint: bool,
+) -> Option<VerticalGlide> {
     let now = motion_clock::now();
-    let cant_paint = motion_clock::still() || !allow_paint;
+    let rect = target.drawn;
+    let (changing, gliding) = glide_state(window, profile, active, now);
+    let rides_with_row = target.row_moving && !changing && !gliding;
+    let cant_paint = motion_clock::still() || !allow_paint || rides_with_row;
     let cant_start = cant_paint || !allow_start;
     VERTICAL.with(|cell| {
         let mut windows = cell.borrow_mut();
@@ -146,18 +220,14 @@ pub fn update_vertical(
         let profiles = windows.get_mut(window)?;
         let state = profiles.get_mut(profile)?;
         if &state.active != active {
-            let Some((top, left, width)) = rect else {
+            let Some((top, left, width)) = target.rest.or(rect) else {
                 profiles.remove(profile);
                 return None;
             };
             let was_moving = state.started.and_then(|at| progress(at, now));
-            let (cur_top, cur_left, cur_width) =
-                was_moving.map_or((state.to_top, state.to_left, state.to_width), |t| {
-                    (
-                        lerp(state.from_top, state.to_top, t),
-                        lerp(state.from_left, state.to_left, t),
-                        lerp(state.from_width, state.to_width, t),
-                    )
+            let (cur_top, cur_left, cur_width) = was_moving
+                .map_or((state.to_top, state.to_left, state.to_width), |t| {
+                    glide_at(state, t)
                 });
             let was_cross = was_moving.is_some() && !state.same_group;
             let same_group = !was_cross && group.is_some() && state.group == group;
@@ -172,7 +242,7 @@ pub fn update_vertical(
             state.from_width = cur_width;
             state.started = Some(now);
             state.owned = true;
-        } else if let Some((top, left, width)) = rect {
+        } else if let Some((top, left, width)) = if gliding { target.rest.or(rect) } else { rect } {
             if state.group != group {
                 state.group = group;
                 state.same_group = false;
@@ -183,7 +253,22 @@ pub fn update_vertical(
                 }
             }
             let scroll_shift = top - state.to_top;
-            if scroll_shift.abs() > 0.1 {
+            let retarget = gliding
+                && target.list_changing
+                && (scroll_shift.abs() > 0.1 || (left - state.to_left).abs() > 0.1);
+            if let Some(t) = state
+                .started
+                .and_then(|at| progress(at, now))
+                .filter(|_| retarget)
+            {
+                let (cur_top, cur_left, cur_width) = glide_at(state, t);
+                state.from_top = cur_top;
+                state.from_left = cur_left;
+                state.from_width = cur_width;
+                state.to_top = top;
+                state.to_left = left;
+                state.started = Some(now);
+            } else if scroll_shift.abs() > 0.1 {
                 state.from_top += scroll_shift;
                 state.to_top = top;
             }

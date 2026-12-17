@@ -4,7 +4,7 @@ use crate::swipe_pager::{Phase, Release, SwipePager, Track, WheelBurst, release_
 
 pub const TRACKING_SCALE: f32 = crate::swipe_pager::TRACKING_SCALE;
 pub const LINE: f32 = 40.0;
-pub const EDGE_REST: Duration = Duration::from_millis(300);
+pub const EDGE_REST: Duration = ardia_theme::motion::duration::SLOWER;
 pub const AT_EDGE: f32 = 0.5;
 const WHEEL_THRESHOLD: f32 = 0.0;
 const UNIT: f32 = 1.0;

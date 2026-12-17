@@ -4,6 +4,7 @@ use ardia_state::settings::ContainerIndicator;
 use ardia_state::tabs::Tab;
 use ardia_theme::FaviconLift;
 use ardia_theme::layout::sidebar;
+use ardia_theme::tokens::{SidebarRoles, sidebar_roles};
 use gpui::{
     AnyElement, BoxShadow, Div, Hsla, Rgba, div, linear_color_stop, linear_gradient, prelude::*,
 };
@@ -13,6 +14,8 @@ use crate::primitives::a11y::Accessible;
 use crate::primitives::controls::shadow;
 use crate::primitives::favicon::Favicon;
 use crate::primitives::theme_bridge::hsla;
+use crate::primitives::tokens::line_height;
+use crate::primitives::tokens::typography::TextRole;
 use crate::scale::px;
 use crate::window::chrome::Chrome;
 
@@ -25,7 +28,7 @@ pub const CONTAINER_GLOSS_ALPHA: f32 = 0.26;
 pub const CONTAINER_LINE_WIDTH: f32 = 3.0;
 pub const CONTAINER_LINE_INSET: f32 = ardia_theme::tokens::space::S;
 
-pub const SLEEPING_ICON_OPACITY: f32 = 0.45;
+pub const SLEEPING_ICON_OPACITY: f32 = ardia_theme::tokens::opacity::RING;
 pub const SLEEPING_TITLE_OPACITY: f32 = 0.6;
 pub const CLOSE_BOX: f32 = ardia_theme::tokens::icon_button::S.box_size;
 pub const CLOSE_GLYPH: f32 = crate::primitives::controls::ROW_GLYPH;
@@ -34,14 +37,6 @@ pub const SPACE_XS: f32 = ardia_theme::tokens::space::XS;
 pub const SPACE_M: f32 = ardia_theme::tokens::space::M;
 pub const TILE_SELECTION_STROKE: f32 = 3.0;
 pub const SELECTED_ROW_SHADOW_Y: f32 = 0.5;
-
-fn white(a: f32) -> Hsla {
-    hsla(ardia_theme::tokens::SPECULAR).opacity(a)
-}
-
-fn black(a: f32) -> Hsla {
-    hsla(ardia_theme::tokens::SHADE).opacity(a)
-}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SidebarTokens {
@@ -56,7 +51,6 @@ pub struct SidebarTokens {
     pub new_tab_label: Hsla,
     pub new_tab_icon: Hsla,
     pub badge: Hsla,
-    pub tile_glow: Hsla,
     pub quiet_wash: Hsla,
     pub quiet_hover: Hsla,
     pub quiet_pressed: Hsla,
@@ -67,66 +61,30 @@ pub struct SidebarTokens {
     pub quiet_faint_text: f32,
 }
 
-pub fn sidebar_tokens(dark: bool, high_contrast: bool) -> SidebarTokens {
-    let mut tokens = if dark {
-        SidebarTokens {
-            multi_selected: white(0.1),
-            multi_selected_stroke: white(0.14),
-            drag_border: white(0.33),
-            drag_silhouette: hsla(ardia_theme::tokens::DRAG_SILHOUETTE_DARK),
-            drop_mark: white(0.93),
-            edge_glow: white(0.105),
-            folder_drop_fill: white(0.08),
-            split_drop_fill: white(0.42),
-            new_tab_label: white(0x8C as f32 / 255.0),
-            new_tab_icon: white(0x40 as f32 / 255.0),
-            badge: white(0.9),
-            tile_glow: white(1.0),
-            quiet_wash: white(0.073),
-            quiet_hover: white(0.045),
-            quiet_pressed: white(0.1),
-            quiet_tile: white(0.04),
-            quiet_tile_live: white(0.112),
-            quiet_active_text: 0.92,
-            quiet_text: 0.53,
-            quiet_faint_text: 0.24,
-        }
-    } else {
-        SidebarTokens {
-            multi_selected: black(0.1),
-            multi_selected_stroke: black(0.08),
-            drag_border: black(0.28),
-            drag_silhouette: white(1.0),
-            drop_mark: black(0.8),
-            edge_glow: black(0.1),
-            folder_drop_fill: black(0.05),
-            split_drop_fill: black(0.08),
-            new_tab_label: black(0x80 as f32 / 255.0),
-            new_tab_icon: black(0x42 as f32 / 255.0),
-            badge: black(0.75),
-            tile_glow: black(1.0),
-            quiet_wash: black(0.063),
-            quiet_hover: black(0.035),
-            quiet_pressed: black(0.09),
-            quiet_tile: black(0.035),
-            quiet_tile_live: black(0.1),
-            quiet_active_text: 0.9,
-            quiet_text: 0.45,
-            quiet_faint_text: 0.2,
-        }
-    };
-    if high_contrast {
-        if dark {
-            tokens.new_tab_label = white(0xD1 as f32 / 255.0);
-            tokens.new_tab_icon = white(0xB3 as f32 / 255.0);
-            tokens.badge = white(1.0);
-        } else {
-            tokens.new_tab_label = black(0xD1 as f32 / 255.0);
-            tokens.new_tab_icon = black(0xB3 as f32 / 255.0);
-            tokens.badge = black(1.0);
+impl From<&SidebarRoles> for SidebarTokens {
+    fn from(roles: &SidebarRoles) -> Self {
+        Self {
+            multi_selected: hsla(roles.multi_selected),
+            multi_selected_stroke: hsla(roles.multi_selected_stroke),
+            drag_border: hsla(roles.drag_border),
+            drag_silhouette: hsla(roles.drag_silhouette),
+            drop_mark: hsla(roles.drop_mark),
+            edge_glow: hsla(roles.edge_glow),
+            folder_drop_fill: hsla(roles.folder_drop_fill),
+            split_drop_fill: hsla(roles.split_drop_fill),
+            new_tab_label: hsla(roles.new_tab_label),
+            new_tab_icon: hsla(roles.new_tab_icon),
+            badge: hsla(roles.badge),
+            quiet_wash: hsla(roles.quiet_wash),
+            quiet_hover: hsla(roles.quiet_hover),
+            quiet_pressed: hsla(roles.quiet_pressed),
+            quiet_tile: hsla(roles.quiet_tile),
+            quiet_tile_live: hsla(roles.quiet_tile_live),
+            quiet_active_text: roles.quiet_active_text,
+            quiet_text: roles.quiet_text,
+            quiet_faint_text: roles.quiet_faint_text,
         }
     }
-    tokens
 }
 
 pub fn tokens_of(c: &Chrome) -> SidebarTokens {
@@ -134,7 +92,7 @@ pub fn tokens_of(c: &Chrome) -> SidebarTokens {
 }
 
 pub fn tokens_for(look: &Look) -> SidebarTokens {
-    let mut tokens = sidebar_tokens(look.p.dark, look.theme.high_contrast_text);
+    let mut tokens = SidebarTokens::from(sidebar_roles(look.p.dark, look.theme.high_contrast_text));
     if !look.theme.high_contrast_text || (look.theme.adaptive_ink && look.theme.custom.is_some()) {
         tokens.new_tab_label = look.p.text_secondary;
         tokens.new_tab_icon = look.p.icon;
@@ -523,11 +481,20 @@ pub fn title_size(c: &Chrome) -> f32 {
 }
 
 pub fn title_size_for(look: &Look, quiet: bool) -> f32 {
-    look.points(if quiet { 12.0 } else { 13.0 })
+    let role = if quiet {
+        TextRole::Supporting
+    } else {
+        TextRole::Body
+    };
+    look.points(role.metrics().0)
 }
 
 pub fn title_line_height_for(look: &Look, quiet: bool) -> f32 {
-    look.points(if quiet { 17.0 } else { 18.0 })
+    look.points(if quiet {
+        line_height::PROSE_SMALL
+    } else {
+        line_height::PROSE_BODY
+    })
 }
 
 pub fn icon_size(c: &Chrome) -> f32 {
@@ -776,8 +743,8 @@ mod tests {
 
     #[test]
     fn high_contrast_strengthens_the_new_tab_row_only() {
-        let base = sidebar_tokens(true, false);
-        let strong = sidebar_tokens(true, true);
+        let base = sidebar_roles(true, false);
+        let strong = sidebar_roles(true, true);
         assert!(strong.new_tab_label.a > base.new_tab_label.a);
         assert!(strong.new_tab_icon.a > base.new_tab_icon.a);
         assert_eq!(strong.multi_selected, base.multi_selected);
@@ -822,7 +789,7 @@ mod tests {
 
     #[test]
     fn multi_selection_uses_its_own_wash_in_both_appearances() {
-        assert!((sidebar_tokens(true, false).multi_selected.a - 0.1).abs() < 1e-4);
-        assert!((sidebar_tokens(false, false).multi_selected_stroke.a - 0.08).abs() < 1e-4);
+        assert!((sidebar_roles(true, false).multi_selected.a - 0.1).abs() < 1e-4);
+        assert!((sidebar_roles(false, false).multi_selected_stroke.a - 0.08).abs() < 1e-4);
     }
 }

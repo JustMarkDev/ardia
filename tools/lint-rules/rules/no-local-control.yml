@@ -1,15 +1,24 @@
 id: no-local-control
 language: rust
-severity: warning
+severity: error
 message: "A styled clickable div recreates an interactive control"
-note: "Use PushButton, IconButton, PillButton, Select, Toggle or a shared row. Put a distinct reusable control in primitives and show it in Design System."
+note: "Use PushButton, IconButton, PillButton, Select, Toggle or a shared row. A div, h_flex or v_flex with a look and a click is a local control, and so is any closure- or helper-built face made clickable with a11y_button or cursor_pointer (drag surfaces and full-cover scrims excepted). Put a distinct reusable control in primitives and show it in Design System."
 files:
   - crates/ardia-ui/src/**
+  - crates/ardia-shell/src/**
+  - crates/ardia-app/src/**
 ignores:
   - crates/ardia-ui/src/primitives/**
   - crates/**/tests/**
   - crates/**/tests.rs
   - crates/**/*_tests.rs
+  - crates/ardia-app/src/capture/**
+  - crates/ardia-app/src/recorder.rs
+  - crates/ardia-app/src/synthetic_input.rs
+  - crates/ardia-app/src/synthetic_input/**
+  - crates/ardia-app/src/race_lab/**
+  - crates/ardia-app/src/menu_test.rs
+  - crates/ardia-app/src/test_fixtures.rs
   - third_party/**
 utils:
   div-root:
@@ -17,6 +26,11 @@ utils:
     any:
       - pattern: div()
       - pattern: gpui::div()
+      - pattern: h_flex()
+      - pattern: v_flex()
+      - has:
+          field: function
+          regex: '^(?:[a-z_]+::)*[hv]_flex$'
       - has:
           field: function
           kind: field_expression
@@ -38,6 +52,21 @@ utils:
           has:
             field: value
             matches: control-style
+  receiver-chain:
+    any:
+      - kind: identifier
+        pattern: $RECEIVER
+      - kind: call_expression
+        has:
+          field: function
+          kind: field_expression
+          has:
+            field: value
+            matches: receiver-chain
+  activated-receiver:
+    all:
+      - matches: receiver-chain
+      - matches: activation
   activation:
     kind: call_expression
     any:
@@ -51,17 +80,102 @@ utils:
                 pattern: $ACTION
           - not:
               pattern: $E.on_mouse_down($BUTTON, |_, _, $CX| $CX.stop_propagation())
+      - all:
+          - has:
+              field: function
+              kind: field_expression
+              has:
+                field: field
+                regex: '^(when|when_some|when_none|when_else|map)$'
+          - has:
+              field: arguments
+              has:
+                kind: closure_expression
+                all:
+                  - has:
+                      field: parameters
+                      has:
+                        nthChild: 1
+                        kind: identifier
+                        pattern: $RECEIVER
+                  - has:
+                      field: body
+                      any:
+                        - matches: activated-receiver
+                        - kind: block
+                          has:
+                            matches: activated-receiver
       - has:
           field: function
           kind: field_expression
           has:
             field: value
             matches: activation
+  control-marker:
+    kind: call_expression
+    any:
+      - has:
+          field: function
+          kind: field_expression
+          has:
+            field: field
+            regex: '^(cursor_pointer|a11y_button|a11y_checkbox|a11y_switch)$'
+      - has:
+          field: function
+          kind: field_expression
+          has:
+            field: value
+            matches: control-marker
+  called-root:
+    kind: call_expression
+    any:
+      - all:
+          - has:
+              field: function
+              any:
+                - kind: identifier
+                - kind: scoped_identifier
+                - kind: parenthesized_expression
+          - not:
+              has:
+                field: function
+                regex: '^(?:[a-z_]+::)*([A-Z]\w*::\w+|div|[hv]_flex|Self::\w+|list_row|paint_row)$'
+      - has:
+          field: function
+          kind: field_expression
+          has:
+            field: value
+            matches: called-root
+  drag-or-scrim:
+    kind: call_expression
+    any:
+      - has:
+          field: function
+          kind: field_expression
+          has:
+            field: field
+            regex: '^(on_drag|on_drag_move|window_drag|on_drop)$'
+      - all:
+          - matches: spine-occlude
+          - matches: spine-inset_0
+      - has:
+          field: function
+          kind: field_expression
+          has:
+            field: value
+            matches: drag-or-scrim
 rule:
   all:
     - matches: chain-top
-    - matches: div-root
     - matches: activation
-    - matches: control-style
+    - any:
+        - all:
+            - matches: div-root
+            - matches: control-style
+        - all:
+            - matches: called-root
+            - matches: control-marker
+            - not:
+                matches: drag-or-scrim
     - not:
         matches: in-test-code

@@ -89,6 +89,7 @@ fn color_roles(theme: &Theme) -> Vec<Swatch> {
         ("destructive", r.destructive),
         ("warning", r.warning),
         ("success", r.success),
+        ("done", r.done),
         ("search_flash", r.search_flash),
         ("badge_fill", r.badge_fill),
         ("chip_fill", r.chip_fill),
@@ -385,7 +386,7 @@ mod tests {
                     assert!(roles.insert(name));
                 }
             }
-            assert_eq!(roles.len(), 85);
+            assert_eq!(roles.len(), 86);
             assert!(values.len() < roles.len());
         }
     }

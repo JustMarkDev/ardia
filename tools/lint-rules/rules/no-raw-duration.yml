@@ -1,0 +1,69 @@
+id: no-raw-duration
+language: rust
+severity: error
+message: "a motion duration holds a raw number instead of a duration token"
+note: "A literal Duration passed straight to Animation::new, a timer or a motion call counts too. Use the duration scale in crate::primitives::tokens::duration (FAST, BASE, SLOW, LONG) or a named token in ardia_theme::motion. Timeouts, debounces and ticks are not motion: name them *_TIMEOUT, *_DEBOUNCE, *_DEADLINE, *_WINDOW, *_GIVE_UP or *_TICK."
+files:
+  - crates/ardia-ui/src/**
+ignores:
+  - crates/ardia-ui/src/primitives/**
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - third_party/**
+utils:
+  literal-duration:
+    kind: call_expression
+    all:
+      - has:
+          field: function
+          regex: '^(std::time::)?Duration::(from_millis|from_secs|from_secs_f32|from_secs_f64|from_micros)$'
+      - has:
+          field: arguments
+          has:
+            any:
+              - kind: integer_literal
+              - kind: float_literal
+rule:
+  all:
+    - any:
+        - all:
+            - any:
+                - kind: const_item
+                - kind: static_item
+            - not:
+                has:
+                  field: name
+                  regex: '(TIMEOUT|DEADLINE|DEBOUNCE|WINDOW|GIVE_UP|TICK|GUARD|SETTLE|COOLDOWN|QUIET|REFRESH|RETRY|RECHECK|EVERY|PERIOD|POLL|INTERVAL|BURST|STALL)S?(_MS)?$'
+            - any:
+                - all:
+                    - has:
+                        field: type
+                        regex: '^(std::time::)?Duration$'
+                    - has:
+                        field: value
+                        matches: literal-duration
+                - all:
+                    - has:
+                        field: name
+                        regex: '_MS$'
+                    - has:
+                        field: type
+                        regex: '^(u32|u64|f32|f64)$'
+                    - has:
+                        field: value
+                        any:
+                          - kind: integer_literal
+                          - kind: float_literal
+        - all:
+            - matches: literal-duration
+            - inside:
+                kind: arguments
+            - not:
+                inside:
+                  stopBy: end
+                  any:
+                    - kind: const_item
+                    - kind: static_item
+    - not:
+        matches: in-test-code

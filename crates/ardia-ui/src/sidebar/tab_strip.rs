@@ -2,11 +2,14 @@ use crate::primitives::controls::TabControl;
 use ardia_theme::tokens::SHADE;
 mod drag_snapshot;
 mod insets;
+mod peek;
 mod slots;
 use drag_snapshot::DragGeometry;
+use peek::disarm_peek_at_edge;
+pub use peek::*;
 use slots::{strip_body, tab_chip_tucked};
 
-pub use insets::{full_screen_menu_right, strip_left, strip_right};
+pub use insets::{full_screen_menu_right, peek_controls_right, strip_left, strip_right};
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -21,8 +24,7 @@ use ardia_state::tabs::Tab;
 use ardia_state::{GroupId, TabId, WindowId};
 use gpui::{
     AnyElement, FontWeight, Hsla, IntoElement, MouseButton, ParentElement, ScrollHandle,
-    SharedString, Styled, TextRun, canvas, div, linear_color_stop, linear_gradient, point,
-    prelude::*,
+    SharedString, Styled, TextRun, canvas, div, linear_color_stop, linear_gradient, prelude::*,
 };
 
 use crate::msg::{MenuTarget, Msg};
@@ -35,7 +37,8 @@ use crate::primitives::glass_states::{
 };
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::theme_bridge::hsla;
-use crate::primitives::tokens::{space, type_size};
+use crate::primitives::tokens::typography::TextRole;
+use crate::primitives::tokens::{opacity, space, type_size};
 use crate::sidebar::pinned_grid::click;
 use crate::sidebar::row_look;
 use crate::sidebar::strip_layout::*;
@@ -64,7 +67,7 @@ struct Revealed {
     keep_until: Option<std::time::Instant>,
 }
 
-const KEEP_REVEALING: std::time::Duration = std::time::Duration::from_millis(400);
+const KEEP_REVEALING_WINDOW: std::time::Duration = std::time::Duration::from_millis(400);
 
 type ScrollMemo = (ScrollHandle, Option<Revealed>);
 
@@ -238,6 +241,7 @@ pub(crate) fn selected_chip_shape(
         band,
         container,
         floating: floating(),
+        sink: selected_sink(),
     }
     .into_any_element()
 }
@@ -256,7 +260,7 @@ pub(crate) fn chip_title(title: SharedString, ink: Hsla, width: f32) -> gpui::Di
         .flex_1()
         .min_w_0()
         .ml(px(CHIP_LABEL_GAP))
-        .child(fade_label(title, ink, 12.).fade_width(title_fade(width)))
+        .child(fade_label(title, ink, type_size::small()).fade_width(title_fade(width)))
 }
 
 pub(crate) fn chip_compact(active: bool, width: f32) -> bool {
@@ -278,11 +282,13 @@ struct SelectedShape {
     band: Option<Hsla>,
     container: Option<row_look::ContainerMark>,
     floating: bool,
+    sink: f32,
 }
 
 impl RenderOnce for SelectedShape {
     fn render(self, window: &mut gpui::Window, _: &mut gpui::App) -> impl IntoElement {
         let device = crate::scale::current() * window.scale_factor();
+        let drop = crate::scale::snap_to_device(self.sink * SELECTED_SINK, device);
         selected_shape_on(
             &self.p,
             self.width,
@@ -290,6 +296,7 @@ impl RenderOnce for SelectedShape {
             self.container,
             self.floating,
             device,
+            drop,
         )
     }
 }
@@ -382,6 +389,7 @@ fn selected_shape_on(
     container: Option<row_look::ContainerMark>,
     floating: bool,
     device: f32,
+    drop: f32,
 ) -> AnyElement {
     if floating {
         return div()
@@ -397,7 +405,10 @@ fn selected_shape_on(
             .into_any_element();
     }
     let fills = selected_fills(p, band, container, false);
-    let grid = selected_grid(width, device);
+    let grid = SelectedGrid {
+        top: selected_grid(width, device).top + drop,
+        ..selected_grid(width, device)
+    };
     let container_wash = container.and_then(|mark| selected_container_wash(mark, &grid));
     let rim = p.tab_selected_border;
     let flare = |x: f32, right: bool, color: Hsla| {
@@ -425,7 +436,7 @@ fn selected_shape_on(
                     .border_color(color),
             )
     };
-    let rim_top = TAB_TOP - 0.5;
+    let rim_top = TAB_TOP - 0.5 + drop;
     let side_top = rim_top + tab_radius();
     let side_end = rim_top + RIM_HEIGHT;
     let side_alpha = 1.0 - tab_radius() / RIM_HEIGHT;
@@ -517,7 +528,7 @@ pub(crate) fn chip_row(
         .when(hoverable, |row| TabControl::interactive(row, p))
 }
 
-pub const CLOSE_AFTER_SELECT: std::time::Duration = std::time::Duration::from_millis(500);
+pub const CLOSE_AFTER_SELECT_GUARD: std::time::Duration = std::time::Duration::from_millis(500);
 pub const TAB_CLICK_SLOP: f32 = 10.0;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -722,7 +733,7 @@ fn press_handlers_in(
         );
     })
     .when(!in_folder, |this| {
-        this.on_drag(payload, move |drag, _, window, cx| {
+        this.on_drag(payload, move |drag, grab, window, cx| {
             crate::content::split_view::note_strip_drag(&strip_key, &drag.tab);
             let drag = drag.clone();
             let pointer = crate::scale::logical_point(window.mouse_position());
@@ -740,6 +751,7 @@ fn press_handlers_in(
                     &drag.tab,
                     drag_split_members.clone(),
                     pointer,
+                    crate::scale::points(grab.x),
                 );
             }
             let inner = cx.new(|_| TabDragGhost::new(drag));
@@ -1001,23 +1013,13 @@ fn local_commit(
 
 fn strip_group_drop_ring(c: &Chrome, shown: f32) -> AnyElement {
     let tokens = crate::sidebar::row_look::tokens_of(c);
-    let (alpha, y, blur) = crate::sidebar::tab_row::GROUP_LIFT;
-    div()
+    crate::sidebar::tab_row::group_drop_surface(c, tab_radius())
         .absolute()
         .left_0()
         .right_0()
         .top(px(ITEM_TOP))
         .h(px(ITEM_HEIGHT))
         .debug_selector(|| "strip-group-drop-ring".into())
-        .rounded(px(tab_radius()))
-        .border(px(crate::sidebar::tab_row::GROUP_RING_WIDTH))
-        .border_color(tokens.drop_mark)
-        .bg(tokens.folder_drop_fill)
-        .shadow(vec![crate::primitives::controls::shadow(
-            hsla(SHADE).opacity(alpha),
-            y,
-            blur,
-        )])
         .opacity(shown)
         .flex()
         .items_center()
@@ -1057,12 +1059,11 @@ fn strip_split_preview(
         .gap(px(space::XS))
         .child(render_favicon(&c.favicon(tab), 14.0, c.p))
         .when(!compact, |d| {
-            d.child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(fade_label(tab_title(tab), c.p.text_tab, 11.0)),
-            )
+            d.child(div().flex_1().min_w_0().child(fade_label(
+                tab_title(tab),
+                c.p.text_tab,
+                type_size::caption(),
+            )))
         });
     let dragged = crate::sidebar::strip_drag::local_dragged(&c.window.id)
         .and_then(|id| c.state.tab(id.as_str()).cloned());
@@ -1081,7 +1082,7 @@ fn strip_split_preview(
                     d.child(div().flex_1().min_w_0().child(fade_label(
                         tab_title(&moving),
                         c.p.text_selected,
-                        11.0,
+                        type_size::caption(),
                     )))
                 })
         });
@@ -1239,6 +1240,18 @@ fn tuck_target(c: &Chrome, group: &GroupId) -> Option<TabId> {
 
 thread_local! {
     static FLOATING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static SINK_SHARE: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
+}
+
+pub fn with_selected_sink<R>(sink: f32, draw: impl FnOnce() -> R) -> R {
+    let before = SINK_SHARE.with(|cell| cell.replace(sink.clamp(0.0, 1.0)));
+    let drawn = draw();
+    SINK_SHARE.with(|cell| cell.set(before));
+    drawn
+}
+
+fn selected_sink() -> f32 {
+    SINK_SHARE.with(std::cell::Cell::get)
 }
 
 pub(crate) fn floating() -> bool {
@@ -1561,7 +1574,7 @@ fn native_tab_chip(c: &Chrome, tab: &Tab, width: f32, tuck: Option<TabId>) -> An
                             if switched_by_press_within(
                                 &window_key,
                                 &closed,
-                                CLOSE_AFTER_SELECT,
+                                CLOSE_AFTER_SELECT_GUARD,
                                 event.position(),
                             ) {
                                 ardia_telemetry::counts::count(
@@ -1708,7 +1721,7 @@ fn split_chip(c: &Chrome, tabs: &[TabId], width: f32) -> AnyElement {
                             let id = id.clone();
                             move || format!("strip-split-title:{id}")
                         })
-                        .child(fade_label(tab_title(tab), color, 12.)),
+                        .child(fade_label(tab_title(tab), color, type_size::small())),
                 );
             Some(slots::split_part(
                 c,
@@ -1770,9 +1783,9 @@ fn folder_member(c: &Chrome, id: &GroupId, tabs: &[TabId], tab_width: f32) -> An
         } else {
             p.pinned_resting
         },
-        |t| t.opacity(0.22),
+        |t| t.opacity(opacity::TINT_BLEND),
     );
-    let hover = tint.map_or(p.tab_hover, |t| t.opacity(0.3));
+    let hover = tint.map_or(p.tab_hover, |t| t.opacity(opacity::TINT_HOVER));
     let menu_emit = c.emit.clone();
     let menu_group = id.clone();
     let actions_emit = c.emit.clone();
@@ -1791,17 +1804,20 @@ fn folder_member(c: &Chrome, id: &GroupId, tabs: &[TabId], tab_width: f32) -> An
         .absolute()
         .left_0()
         .top(px(MID - FOLDER_HEIGHT / 2.0))
-        .pl(px(FOLDER_PAD_LEFT))
-        .pr(px(FOLDER_PAD_RIGHT))
-        .border(px(CHIP_HAIRLINE))
-        .border_color(if bare {
-            gpui::transparent_black()
-        } else {
-            p.pinned_resting_stroke
+        .map(|this| TabControl::content_inset(this, FOLDER_PAD_LEFT, FOLDER_PAD_RIGHT))
+        .map(|this| {
+            TabControl::outline(
+                this,
+                CHIP_HAIRLINE,
+                if bare {
+                    gpui::transparent_black()
+                } else {
+                    p.pinned_resting_stroke
+                },
+            )
         })
-        .bg(rest)
-        .hover(move |s| s.bg(hover))
-        .active(move |s| s.bg(p.tab_pressed))
+        .map(|this| TabControl::backing(this, rest))
+        .map(|this| TabControl::interactive_with(this, hover, &p))
         .tooltip(tooltip(format!("{label}\nShow Folder").into(), c.p))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |event, window, cx| {
@@ -1829,20 +1845,19 @@ fn folder_member(c: &Chrome, id: &GroupId, tabs: &[TabId], tab_width: f32) -> An
         })
         .child(strip_group_icon(c, id, false, tint))
         .child(
-            div()
+            TextRole::SupportingStrong
+                .apply(div())
                 .ml(px(FOLDER_TITLE_GAP))
                 .max_w(px(FOLDER_TITLE_MAX))
                 .truncate()
-                .text_size(px(type_size::small()))
-                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(ink)
                 .child(SharedString::from(label)),
         )
-        .child(
-            div()
-                .ml(px(space::XS))
-                .child(icon(Icon::ChevronDown, 8., ink.alpha(0.6))),
-        );
+        .child(div().ml(px(space::XS)).child(icon(
+            Icon::ChevronDown,
+            crate::primitives::tokens::icon_size::XXS,
+            ink.alpha(opacity::MUTED),
+        )));
     let chip = folder_chip_width(c, id);
     let held = holding.and_then(|t| c.state.tab(t.as_str()).cloned());
     div()
@@ -2199,7 +2214,7 @@ fn strip_group(c: &Chrome, g: GroupView, ctx: &StripCtx, measures: &Measures) ->
                     p.pinned_resting_stroke
                 })
                 .bg(rest)
-                .group_hover(fill_group.clone(), move |s| s.bg(hover)),
+                .map(|this| TabControl::group_hover_wash(this, fill_group.clone(), hover)),
         )
         .when(open > 0.0 && !members.is_empty(), |this| {
             this.child(
@@ -2280,8 +2295,9 @@ fn strip_group(c: &Chrome, g: GroupView, ctx: &StripCtx, measures: &Measures) ->
                 .left_0()
                 .top(px(ITEM_TOP))
                 .w(px(chip))
-                .pl(px(GROUP_CHIP_PAD_LEFT))
-                .pr(px(GROUP_CHIP_PAD_RIGHT))
+                .map(|this| {
+                    TabControl::content_inset(this, GROUP_CHIP_PAD_LEFT, GROUP_CHIP_PAD_RIGHT)
+                })
                 .tooltip(tooltip(
                     if expanded {
                         "Collapse Group"
@@ -2316,12 +2332,11 @@ fn strip_group(c: &Chrome, g: GroupView, ctx: &StripCtx, measures: &Measures) ->
                 })
                 .child(strip_group_icon(c, id, expanded, tint))
                 .child(
-                    div()
+                    TextRole::SupportingStrong
+                        .apply(div())
                         .ml(px(GROUP_TITLE_GAP - GROUP_NAME_INSET))
                         .w(px(name_width))
                         .px(px(GROUP_NAME_INSET))
-                        .text_size(px(type_size::small()))
-                        .font_weight(FontWeight::SEMIBOLD)
                         .text_color(if shown.is_some() { p.text } else { p.text_tab })
                         .truncate()
                         .child(name),
@@ -2333,22 +2348,11 @@ fn strip_group(c: &Chrome, g: GroupView, ctx: &StripCtx, measures: &Measures) ->
                         crate::sidebar::motion_clock::now(),
                     ),
                     |this, (shown_ring, _)| {
-                        let tokens = crate::sidebar::row_look::tokens_of(c);
-                        let (alpha, y, blur) = crate::sidebar::tab_row::GROUP_LIFT;
                         this.child(
-                            div()
+                            crate::sidebar::tab_row::group_drop_surface(c, tab_radius())
                                 .absolute()
                                 .inset_0()
                                 .debug_selector(|| "strip-into-group-ring".into())
-                                .rounded(px(tab_radius()))
-                                .border(px(crate::sidebar::tab_row::GROUP_RING_WIDTH))
-                                .border_color(tokens.drop_mark)
-                                .bg(tokens.folder_drop_fill)
-                                .shadow(vec![crate::primitives::controls::shadow(
-                                    hsla(SHADE).opacity(alpha),
-                                    y,
-                                    blur,
-                                )])
                                 .opacity(shown_ring),
                         )
                     },
@@ -2640,10 +2644,7 @@ fn pinned_dock(c: &Chrome, ids: &[TabId]) -> AnyElement {
                         None,
                     ))
                 })
-                .when(!glass && !active, |this| {
-                    this.hover(move |s| s.bg(p.tab_hover))
-                        .active(move |s| s.bg(p.tab_pressed))
-                })
+                .when(!glass && !active, |this| TabControl::interactive(this, &p))
                 .child(
                     div()
                         .relative()
@@ -2961,10 +2962,7 @@ fn dock_folder_cell(
                 GlassBacking::Native,
             ))
         })
-        .when(!glass, |this| {
-            this.hover(move |s| s.bg(p.tab_hover))
-                .active(move |s| s.bg(p.tab_pressed))
-        })
+        .when(!glass, |this| TabControl::interactive(this, &p))
         .tooltip(tooltip(format!("{label}\nShow Folder").into(), c.p))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |event, window, cx| {
@@ -3150,6 +3148,7 @@ fn reveal_reason(
 }
 
 fn user_took_the_strip(window: &WindowId) {
+    crate::sidebar::strip_motion::stop_scroll(window);
     SCROLLS.with(|s| {
         let mut scrolls = s.borrow_mut();
         if let Some(revealed) = scrolls.get_mut(window).and_then(|entry| entry.1.as_mut()) {
@@ -3408,6 +3407,7 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
         .unwrap_or(0);
     tile_transition::strip_composed(c, dock > 0);
     let (scroll, revealed) = scroll_of(&c.window.id);
+    let scroll_gliding = crate::sidebar::strip_motion::step_scroll(&c.window.id, &scroll, now);
     let scrolled = -crate::scale::points(scroll.offset().x);
     let max_scroll = crate::sidebar::strip_modes::max_scroll(&scroll);
     let home = crate::sidebar::strip_modes::with(&c.window.id, |s| {
@@ -3461,13 +3461,19 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
     };
     let mut keep_until = None;
     let mut aimed = None;
-    if let Some(x) = home {
+    let glide = |to: f32, track: bool| {
         crate::sidebar::strip_modes::cancel_snap(&c.window.id);
-        scroll.set_offset(point(px(-x), px(0.)));
+        let still = strip_still() || (track && !scroll_gliding);
+        crate::sidebar::strip_motion::glide_scroll(&c.window.id, &scroll, to, now, still);
+    };
+    if let Some(x) = home {
+        glide(x, false);
     } else {
         let reason = reveal_reason(revealed.as_ref(), &active, span, viewport, now);
         keep_until = match reason {
-            Some(RevealReason::Selected | RevealReason::LayoutMoved) => Some(now + KEEP_REVEALING),
+            Some(RevealReason::Selected | RevealReason::LayoutMoved) => {
+                Some(now + KEEP_REVEALING_WINDOW)
+            }
             _ => revealed
                 .as_ref()
                 .and_then(|r| r.keep_until)
@@ -3476,8 +3482,7 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
         if keep_until.is_some()
             && let Some(to) = target(scrolled)
         {
-            crate::sidebar::strip_modes::cancel_snap(&c.window.id);
-            scroll.set_offset(point(px(-to), px(0.)));
+            glide(to, reason != Some(RevealReason::Selected));
             aimed = Some(to);
             if reason == Some(RevealReason::LayoutMoved) {
                 ardia_telemetry::counts::count("strip_selected_kept_in_view");
@@ -3509,7 +3514,7 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
         && was_count == count
         && (was_width - page_width).abs() <= 0.5;
     let end = dock_span(dock) + layout.slots.last().map_or(0.0, |s| s.left + s.width);
-    let (offsets, shown, structural_running) =
+    let (reflows, shown, structural_running) =
         crate::sidebar::strip_motion::with(&c.window.id, |m| {
             let mut landed_shown: Vec<(String, f32)> = Vec::new();
             if let Some(landed) = &landed {
@@ -3558,6 +3563,7 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
                             tabs: slot.tabs.clone(),
                             shown,
                             group,
+                            sized: matches!(e, Entry::Member(Member::Tab(_))),
                         })
                     })
                     .collect();
@@ -3569,6 +3575,7 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
                         tabs: Vec::new(),
                         shown: Vec::new(),
                         group: false,
+                        sized: false,
                     });
                 }
                 m.advance(
@@ -3587,36 +3594,20 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
                 });
             }
             if !still {
-                for (key, shown_x) in landed_shown {
-                    if !m.slides.contains_key(&key)
-                        && let Some((new_x, _)) = m.xs.get(&key)
-                        && (shown_x - *new_x).abs() >= 0.5
-                    {
-                        m.slides.insert(
-                            key,
-                            crate::sidebar::strip_motion::Slide {
-                                from: shown_x - *new_x,
-                                start: now,
-                            },
-                        );
-                    }
-                }
-            }
-            if let Some(dragged) = landed.as_ref().and_then(|l| l.dragged.as_ref()) {
-                m.slides.remove(dragged);
+                m.settle_landed(landed_shown, now);
             }
             m.remember(layout.widths, end);
-            let offsets: HashMap<String, f32> = m
+            let reflows: HashMap<String, (f32, f32)> = m
                 .slides
                 .keys()
-                .map(|k| (k.clone(), m.offset(k, now)))
+                .filter_map(|k| Some((k.clone(), m.reflow(k, now)?)))
                 .collect();
             let shown: HashMap<String, f32> = m
                 .appears
                 .keys()
                 .map(|k| (k.clone(), m.shown(k, now)))
                 .collect();
-            (offsets, shown, m.structural_running(now))
+            (reflows, shown, m.structural_running(now))
         });
     let strip_bottom = if frame.floating {
         c.layout.resting_strip_peek().bottom()
@@ -3727,14 +3718,16 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
         }),
     );
     let (gliding, resizing) = crate::sidebar::strip_motion::with(&c.window.id, |m| {
-        let glide_widths = glide_widths && m.slid_at != Some(now);
         let widths = entries
             .iter()
             .filter(|e| !matches!(e, Entry::Dock(_)))
             .zip(layout.slots.iter())
             .map(|(e, slot)| match e {
                 Entry::Member(Member::Tab(id)) => {
-                    m.chip_width(id.as_str(), ctx.width_of(id), now, glide_widths)
+                    let reflow = reflows.get(id.as_str());
+                    let glide = glide_widths && reflow.is_none();
+                    let glided = m.chip_width(id.as_str(), ctx.width_of(id), now, glide);
+                    reflow.map_or(glided, |reflow| reflow.1.max(0.0))
                 }
                 Entry::Group {
                     id,
@@ -3755,7 +3748,7 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
     let active_tab_id = c.active.map(|t| &t.id);
     let mut active_strip_span: Option<(f32, f32, Option<GroupId>)> = None;
     let mut active_group_at: Option<f32> = None;
-    let drawn_bounds = {
+    let drawn_bounds: Vec<(f32, f32)> = {
         let mut shift = 0.0;
         entries
             .iter()
@@ -3838,7 +3831,15 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
         }
         (None, _) => None,
     };
-    crate::sidebar::strip_motion::with(&c.window.id, |m| m.drawn_bounds = drawn_bounds);
+    let mut keys: Vec<Option<String>> = entries.iter().map(top_key).collect();
+    keys.retain(Option::is_some);
+    let mut placed = drawn_bounds;
+    if !pinned {
+        let at = placed.last().map_or(dock_span(dock), |(x, w)| x + w + GAP);
+        placed.push((at, room_for_new_tab));
+        keys.push(Some(NEW_TAB_SLOT.to_owned()));
+    }
+    let offsets = crate::sidebar::strip_motion::with(&c.window.id, |m| m.place(placed, &keys, now));
     let mut items: Vec<AnyElement> = Vec::new();
     let mut slot_index = 0usize;
     let reach = crate::primitives::virtual_list::OVERSCAN;
@@ -4116,6 +4117,7 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
         ))
         .child(crate::sidebar::strip_motion::frame_driver(
             running
+                || scroll_gliding
                 || revealing
                 || local_moving
                 || strip_glide.is_some()
@@ -4180,6 +4182,7 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
                         }),
                     strength.0,
                     strength.1,
+                    clip_shown,
                 ))
                 .when(pinned, |this| {
                     this.child(
@@ -4258,20 +4261,36 @@ pub fn tab_strip(c: &Chrome, rect: Rect) -> AnyElement {
             frame,
         )
     }
-    .max(first_tab_clear_of_card(c.layout, rect));
-    let downloads = crate::sidebar::header::has_downloads(c);
+    .max(first_tab_clear_of_card(c.layout, rect))
+    .max(if c.layout.strip.is_none() {
+        peek_controls_right(
+            frame,
+            crate::window::caption_buttons::strip_peek_controls(
+                platform,
+                false,
+                frame,
+                c.layout.caption_corner.is_some(),
+            )
+            .len(),
+        )
+    } else {
+        0.0
+    });
+    let (downloads, presence_running) = crate::sidebar::header_room::downloads_presence(
+        &c.window.id,
+        crate::sidebar::header_room::DownloadsHome::Strip,
+        crate::sidebar::header::has_downloads(c),
+        strip_still(),
+    );
     let fit = if rect.w < STRIP_LABEL_FROM {
         crate::sidebar::update_button::Fit::Icon
     } else {
         crate::sidebar::update_button::Fit::Label
     };
     let update = crate::sidebar::update_button::update_button(c, fit);
-    let controls =
-        96.0 + if downloads {
-            CONTROLS_GAP + DOWNLOADS_BOX
-        } else {
-            0.0
-        } + if update.is_some() {
+    let controls = 96.0
+        + downloads * (CONTROLS_GAP + DOWNLOADS_BOX)
+        + if update.is_some() {
             CONTROLS_GAP + crate::sidebar::update_button::width(c, fit)
         } else {
             0.0
@@ -4284,6 +4303,8 @@ pub fn tab_strip(c: &Chrome, rect: Rect) -> AnyElement {
         .on_mouse_down(MouseButton::Left, |event, window, _| {
             crate::sidebar::header::titlebar_press(event, window)
         })
+        .child(disarm_peek_at_edge(c.window.id.clone(), c.layout.width))
+        .child(crate::sidebar::strip_motion::frame_driver(presence_running))
         .child(strip_body(
             c,
             StripFrame {
@@ -4296,6 +4317,7 @@ pub fn tab_strip(c: &Chrome, rect: Rect) -> AnyElement {
             Some(
                 div()
                     .id("tab-strip-controls")
+                    .debug_selector(|| "tab-strip-controls".into())
                     .absolute()
                     .right(px(8. + corner_room))
                     .top(px(MID - 17.0))
@@ -4305,8 +4327,16 @@ pub fn tab_strip(c: &Chrome, rect: Rect) -> AnyElement {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(crate::sidebar::header::profile_indicator(c, PROFILE_ROOM))
                     .children(update)
-                    .when(downloads, |this| {
-                        this.child(crate::sidebar::header::downloads_button(c))
+                    .when(downloads > 0.0, |this| {
+                        let button = crate::sidebar::header::downloads_button(
+                            c,
+                            crate::popovers::downloads::ButtonSpot::Strip,
+                        );
+                        let room = CONTROLS_GAP + DOWNLOADS_BOX;
+                        this.child(
+                            crate::sidebar::header_room::downloads_slot(button, downloads, room)
+                                .ml(px(-CONTROLS_GAP)),
+                        )
                     })
                     .into_any_element(),
             ),
@@ -4314,326 +4344,13 @@ pub fn tab_strip(c: &Chrome, rect: Rect) -> AnyElement {
         .into_any_element()
 }
 
-pub const PEEK_PAD: f32 = crate::window::layout::STRIP_PEEK_PAD;
-pub const PEEK_HEIGHT: f32 = crate::window::layout::STRIP_PEEK_HEIGHT;
-pub const PEEK_HOVER_HEIGHT: f32 = 6.0;
-pub const PEEK_IN: std::time::Duration = crate::window::motion::PEEK_IN;
-pub const PEEK_OUT: std::time::Duration = crate::window::motion::PEEK_IN;
-pub const PEEK_CLOSE_DELAY: std::time::Duration = std::time::Duration::from_millis(200);
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct PeekState {
-    pub out: bool,
-    pub leave_at: Option<std::time::Instant>,
-    pub moved_at: Option<std::time::Instant>,
-    pub from: f32,
-    pub leave_by_drag: bool,
-}
-
-impl PeekState {
-    pub fn show(&mut self, now: std::time::Instant) {
-        self.leave_at = None;
-        self.leave_by_drag = false;
-        if !self.out {
-            self.from = self.value(now);
-            self.out = true;
-            self.moved_at = Some(now);
-        }
-    }
-
-    pub fn leave(&mut self, now: std::time::Instant) {
-        self.leave_from(now, false);
-    }
-
-    pub fn leave_from(&mut self, now: std::time::Instant, dragging: bool) {
-        if self.out && self.leave_at.is_none() {
-            self.leave_at = Some(now);
-            self.leave_by_drag = dragging;
-        }
-    }
-
-    pub fn pointer_moved(&mut self, inside: bool, dragging: bool, now: std::time::Instant) -> bool {
-        if !self.out {
-            return false;
-        }
-        if !inside {
-            let starts = self.leave_at.is_none();
-            self.leave_from(now, dragging);
-            return starts;
-        }
-        let keeps = self.leave_at.is_some() && (!dragging || self.leave_by_drag);
-        if keeps {
-            self.leave_at = None;
-            self.leave_by_drag = false;
-        }
-        keeps
-    }
-
-    pub fn tick(&mut self, now: std::time::Instant) {
-        if let Some(at) = self.leave_at
-            && now.saturating_duration_since(at) >= PEEK_CLOSE_DELAY
-        {
-            self.from = self.value(now);
-            self.out = false;
-            self.leave_at = None;
-            self.moved_at = Some(now);
-        }
-    }
-
-    pub fn target(&self) -> f32 {
-        if self.out { 1.0 } else { 0.0 }
-    }
-
-    pub fn value(&self, now: std::time::Instant) -> f32 {
-        let to = self.target();
-        let Some(at) = self.moved_at else {
-            return to;
-        };
-        let (length, curve) = crate::window::motion::PEEK_MOVE;
-        let t = now.saturating_duration_since(at).as_secs_f32() / length.as_secs_f32();
-        self.from + (to - self.from) * curve.apply(t)
-    }
-
-    pub fn running(&self, now: std::time::Instant) -> bool {
-        self.leave_at.is_some() || self.sliding(now)
-    }
-
-    pub fn sliding(&self, now: std::time::Instant) -> bool {
-        self.moved_at.is_some_and(|at| {
-            now.saturating_duration_since(at) < crate::window::motion::PEEK_MOVE.0
-        })
-    }
-}
-
-thread_local! {
-    static PEEKS: RefCell<HashMap<WindowId, PeekState>> = RefCell::new(HashMap::new());
-}
-
 pub fn forget_window(window: &WindowId) {
     SCROLLS.with(|s| s.borrow_mut().remove(window));
-    PEEKS.with(|p| p.borrow_mut().remove(window));
+    peek::forget(window);
     crate::sidebar::strip_motion::forget(window);
     crate::sidebar::strip_modes::forget(window);
     crate::sidebar::strip_counts::forget(window);
-}
-
-pub fn over_peek_edge(x: f32, y: f32, window_width: f32) -> bool {
-    (TRAFFIC_LIGHTS_WIDTH..window_width).contains(&x) && (0.0..PEEK_HOVER_HEIGHT).contains(&y)
-}
-
-fn over_peek(position: gpui::Point<gpui::Pixels>, rest: Rect, window_width: f32) -> bool {
-    let x = crate::scale::points(position.x);
-    let y = crate::scale::points(position.y);
-    over_peek_edge(x, y, window_width) || over_peek_panel(x, y, rest)
-}
-
-pub fn over_peek_panel(x: f32, y: f32, rest: Rect) -> bool {
-    let on_panel = (rest.x..=rest.right()).contains(&x) && (rest.y..rest.bottom()).contains(&y);
-    let bridging_from_the_edge = (TRAFFIC_LIGHTS_WIDTH.max(rest.x)..=rest.right()).contains(&x)
-        && (0.0..rest.y).contains(&y);
-    on_panel || bridging_from_the_edge
-}
-
-pub fn reset_peek(window: &WindowId) {
-    PEEKS.with(|p| {
-        p.borrow_mut().remove(window);
-    });
-}
-
-pub(crate) fn with_peek<R>(window: &WindowId, f: impl FnOnce(&mut PeekState) -> R) -> R {
-    PEEKS.with(|p| f(p.borrow_mut().entry(window.clone()).or_default()))
-}
-
-fn reveal_peek(window: &WindowId) -> (bool, bool) {
-    with_peek(window, |p| {
-        let was_out = p.out;
-        let changed = !was_out || p.leave_at.is_some();
-        if changed {
-            p.show(crate::sidebar::motion_clock::now());
-        }
-        (changed, !was_out)
-    })
-}
-
-pub fn peek_controls_first(frame: crate::window::caption_buttons::WindowFrame) -> [f32; 2] {
-    let row = crate::window::caption_buttons::spot_metrics(frame);
-    [
-        PEEK_CONTROLS_LEFT + row.lead + row.button / 2.0,
-        PEEK_HEIGHT / 2.0,
-    ]
-}
-
-pub const PEEK_CONTROLS_LEFT: f32 = 8.0;
-
-pub fn peek_controls_room(count: usize, frame: crate::window::caption_buttons::WindowFrame) -> f32 {
-    if count == 0 {
-        0.0
-    } else {
-        count as f32 * crate::window::caption_buttons::spot_metrics(frame).pitch + 4.0
-    }
-}
-
-pub struct StripPeekSurface {
-    pub keep_active: bool,
-    pub painted: Option<crate::window::backdrop_fallback::PanelFallback>,
-    pub reduce_motion: bool,
-}
-
-pub fn strip_peek(c: &Chrome, controls: Vec<AnyElement>, surface: StripPeekSurface) -> AnyElement {
-    let window_width = c.layout.width;
-    let rest = c.layout.resting_strip_peek();
-    let radius = c.layout.frame.peek.radius;
-    let controls_room = peek_controls_room(controls.len(), c.layout.window_frame);
-    let now = crate::sidebar::motion_clock::now();
-    let (slide, running, sliding) = with_peek(&c.window.id, |p| {
-        p.tick(now);
-        if surface.reduce_motion {
-            (p.target(), p.leave_at.is_some(), false)
-        } else {
-            (p.value(now), p.running(now), p.sliding(now))
-        }
-    });
-    let rect = c.layout.strip_peek_at(slide);
-    let enter_window = c.window.id.clone();
-    let auto_hide_tabs = c.state.settings.auto_hide_tabs;
-    let hold_window = c.window.id.clone();
-    let panel_window = c.window.id.clone();
-    let exit_window = c.window.id.clone();
-    let pointer_window = c.window.id.clone();
-    let release_window = c.window.id.clone();
-    div()
-        .absolute()
-        .inset_0()
-        .child(crate::sidebar::strip_motion::frame_driver(
-            running && !sliding,
-        ))
-        .child(crate::sidebar::strip_motion::interactive_frame_driver(
-            sliding,
-        ))
-        .child(
-            canvas(
-                |_, _, _| {},
-                move |_, _, window, _| {
-                    window.on_mouse_event(move |_: &gpui::MouseExitEvent, phase, w, cx| {
-                        if phase == gpui::DispatchPhase::Capture {
-                            let dragging = cx.has_active_drag();
-                            with_peek(&exit_window, |p| {
-                                p.leave_from(crate::sidebar::motion_clock::now(), dragging)
-                            });
-                            w.refresh();
-                        }
-                    });
-                    window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, w, cx| {
-                        if phase != gpui::DispatchPhase::Capture {
-                            return;
-                        }
-                        let inside = over_peek(event.position, rest, window_width);
-                        let dragging = event.pressed_button.is_some() || cx.has_active_drag();
-                        let changed = with_peek(&pointer_window, |p| {
-                            p.pointer_moved(inside, dragging, crate::sidebar::motion_clock::now())
-                        });
-                        if changed {
-                            w.refresh();
-                        }
-                    });
-                    window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, w, _| {
-                        if phase != gpui::DispatchPhase::Capture {
-                            return;
-                        }
-                        let inside = over_peek(event.position, rest, window_width);
-                        let changed = with_peek(&release_window, |p| {
-                            p.pointer_moved(inside, false, crate::sidebar::motion_clock::now())
-                        });
-                        if changed {
-                            w.refresh();
-                        }
-                    });
-                },
-            )
-            .absolute()
-            .size_0(),
-        )
-        .child(
-            div()
-                .id("strip-peek-edge")
-                .debug_selector(|| "strip-peek-edge".into())
-                .absolute()
-                .left(px(TRAFFIC_LIGHTS_WIDTH))
-                .right_0()
-                .top_0()
-                .h(px(PEEK_HOVER_HEIGHT))
-                .on_mouse_move(move |event, w, cx| {
-                    if event.pressed_button.is_some() || cx.has_active_drag() {
-                        return;
-                    }
-                    let (changed, opened) = reveal_peek(&enter_window);
-                    if opened {
-                        w.hold_interactive_motion();
-                        ardia_telemetry::counts::count("tab_strip_peeks");
-                        if !auto_hide_tabs {
-                            ardia_telemetry::counts::count("tab_peeks_with_auto_hide_off");
-                        }
-                    }
-                    if changed {
-                        w.refresh();
-                    }
-                }),
-        )
-        .when(slide > 0.0, |this| {
-            this.child(
-                crate::sidebar::peek_backdrop::floating_card(
-                    div()
-                        .id("strip-peek")
-                        .debug_selector(|| "strip-peek".into()),
-                    c.look,
-                    crate::sidebar::peek_backdrop::FloatingCard {
-                        backdrop_id: "strip-peek-backdrop",
-                        window: [c.layout.width, c.layout.height],
-                        rect,
-                        radius,
-                        keep_active: surface.keep_active,
-                        painted: surface.painted,
-                        elevation: 1.0,
-                    },
-                    div()
-                        .absolute()
-                        .left_0()
-                        .right_0()
-                        .top(px(PEEK_PAD - ITEM_TOP))
-                        .h(px(STRIP_HEIGHT))
-                        .child(strip_body(
-                            c,
-                            StripFrame {
-                                origin: rect.x,
-                                width: rect.w,
-                                left: PEEK_CONTROLS_LEFT + controls_room,
-                                right: crate::window::caption_buttons::strip_body_right(
-                                    c.layout,
-                                    crate::window::caption_buttons::platform(),
-                                    rect.right(),
-                                    8.0,
-                                ),
-                                floating: true,
-                            },
-                            None,
-                        )),
-                )
-                .on_mouse_move(move |event, w, cx| {
-                    if event.pressed_button.is_some() || cx.has_active_drag() {
-                        return;
-                    }
-                    if reveal_peek(&hold_window).0 {
-                        w.refresh();
-                    }
-                })
-                .on_mouse_down(MouseButton::Left, move |_, _, _| {
-                    with_peek(&panel_window, |p| p.leave_at = None);
-                })
-                .overflow_hidden()
-                .children(controls),
-            )
-        })
-        .into_any_element()
+    crate::sidebar::header_room::forget_downloads(window);
 }
 
 #[cfg(test)]
@@ -4792,52 +4509,6 @@ mod tests {
         assert_eq!(strip_minimum(true, true), 128.0);
         assert_eq!(strip_minimum(false, true), 32.0);
         assert_eq!(strip_minimum(false, false), 64.0);
-    }
-
-    #[test]
-    fn the_peek_slides_in_and_leaves_after_a_short_delay() {
-        let now = std::time::Instant::now();
-        let mut peek = PeekState::default();
-        assert_eq!(peek.value(now), 0.0);
-        peek.show(now);
-        assert_eq!(peek.value(now), 0.0);
-        assert_eq!(peek.value(now + PEEK_IN), 1.0);
-        peek.leave(now + PEEK_IN);
-        peek.tick(now + PEEK_IN + PEEK_CLOSE_DELAY / 2);
-        assert!(peek.out);
-        peek.tick(now + PEEK_IN + PEEK_CLOSE_DELAY);
-        assert!(!peek.out);
-        assert_eq!(peek.value(now + PEEK_IN + PEEK_CLOSE_DELAY + PEEK_OUT), 0.0);
-    }
-
-    #[test]
-    fn a_slow_pointer_from_the_top_edge_down_to_the_peeked_strip_never_leaves_it() {
-        let width = 1200.0;
-        for inset in 0u8..=12 {
-            let frame = ardia_theme::layout::PageFrame::default_window(f32::from(inset));
-            let rest = crate::window::layout::strip_peek_rect(frame, width, 1.0);
-            for x in [TRAFFIC_LIGHTS_WIDTH, width / 2.0, rest.right()] {
-                let mut y = 0.0;
-                while y < rest.bottom() {
-                    assert!(
-                        over_peek_edge(x, y, width) || over_peek_panel(x, y, rest),
-                        "inset {inset}: ({x}, {y}) between the top edge and the strip starts its close delay"
-                    );
-                    y += 0.25;
-                }
-            }
-            let beside = [width - 2.0, PEEK_HOVER_HEIGHT + 4.0];
-            let lights = [rest.x + 20.0, 2.0];
-            if beside[0] <= rest.right() || lights[1] >= rest.y {
-                continue;
-            }
-            for [x, y] in [beside, lights] {
-                assert!(
-                    !over_peek_edge(x, y, width) && !over_peek_panel(x, y, rest),
-                    "inset {inset}: ({x}, {y}) beside the strip or over the window buttons holds it open"
-                );
-            }
-        }
     }
 
     #[test]

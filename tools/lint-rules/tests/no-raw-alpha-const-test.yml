@@ -1,0 +1,14 @@
+id: no-raw-alpha-const
+valid:
+  - "const OFF_OPACITY: f32 = DISABLED_OPACITY;"
+  - "const RING_ALPHA: f32 = tokens::opacity::DIM;"
+  - "const ROW_HEIGHT: f32 = 0.4;"
+  - "const DIM_COLOR: Hsla = Palette::SHADE;"
+  - "#[cfg(test)] mod tests { const TEST_ALPHA: f32 = 0.4; }"
+invalid:
+  - "const OFF_OPACITY: f32 = 0.4;"
+  - "pub const SLEEPING_ICON_OPACITY: f32 = 0.45;"
+  - "const HOVER_WASH: f32 = 0.08;"
+  - "pub(crate) const BACKDROP_SCRIM: f32 = 0.3;"
+  - "const RIM_ALPHA: f32 = 1.;"
+  - "static PILL_DIM: f32 = 0.6;"

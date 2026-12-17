@@ -1,14 +1,16 @@
+use crate::primitives::tokens::typography::TextRole;
 use ardia_theme::tokens::{SHADE, SPECULAR};
-use ardia_theme::tokens::{concentric, radius, space};
+use ardia_theme::tokens::{ShadowLevel, concentric, onboarding, radius, space};
 use gpui::{
     AnyElement, FontWeight, Hsla, IntoElement, ParentElement, SharedString, Styled, div, prelude::*,
 };
 
 use crate::look::Look;
 use crate::primitives::a11y::{Accessible, Role};
-use crate::primitives::controls::shadow;
+use crate::primitives::controls::{Badge, BadgeTone, level_shadow};
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::theme_bridge::hsla;
+use crate::primitives::tokens::{shadow_color, shadows};
 use crate::scale::px;
 
 pub const COLUMN: f32 = 432.0;
@@ -16,7 +18,7 @@ pub const COLUMN_PAD: f32 = ardia_theme::tokens::space::HUGE;
 pub const TITLE_BAR: f32 = 46.0;
 pub const PREVIEW_BELOW: f32 = 880.0;
 pub const SECTION_GAP: f32 = 64.0;
-pub const PEEK_OPACITY: f32 = 0.28;
+pub const PEEK_OPACITY: f32 = ardia_theme::tokens::opacity::TINT_HOVER;
 pub const PANE_MARGIN: f32 = ardia_theme::tokens::space::XL;
 pub const PANE_PAD: f32 = 40.0;
 pub const MOCK_ASPECT: f32 = 1.42;
@@ -24,12 +26,15 @@ pub const MOCK_MAX_WIDTH: f32 = 760.0;
 pub const BAR_HEIGHT: f32 = 84.0;
 pub const PANEL_BORDER: f32 = 0.5;
 pub const CONTENT_WIDTH: f32 = 368.0;
-pub const TILE_WIDTH: f32 = (CONTENT_WIDTH - space::M * 3.0) / 4.0;
+pub const TILE_GAP: f32 = space::M;
+pub const TILE_COLUMNS: f32 = 4.0;
+pub const TILE_WIDTH: f32 = (CONTENT_WIDTH - TILE_GAP * (TILE_COLUMNS - 1.0)) / TILE_COLUMNS;
 use crate::primitives::tokens::DISABLED_OPACITY;
-pub const SECTION_SCROLL_MS: f32 = 600.0;
+pub const SECTION_SCROLL_SETTLE_MS: u64 = 600;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Ink {
+    pub p: crate::look::Palette,
     pub dark: bool,
     pub glass: bool,
     pub title: Hsla,
@@ -52,9 +57,6 @@ pub struct Ink {
     pub glass_rest: Hsla,
     pub glass_active: Hsla,
     pub card: Hsla,
-    pub tile_shadow: Hsla,
-    pub selected_shadow: Hsla,
-    pub pane_shadow: Hsla,
     pub steps: Hsla,
     pub flow_glyph: Hsla,
 }
@@ -81,6 +83,7 @@ impl Ink {
             ))
         };
         Ink {
+            p: *p,
             dark,
             glass: look.glass,
             actions: crate::primitives::controls::flow_buttons::Colors::over_backdrop(
@@ -99,7 +102,11 @@ impl Ink {
             },
             tile_lit: wash(if dark { 0.1 } else { 0.035 }),
             tile_border: wash(if dark { 0.07 } else { 0.06 }),
-            tile_border_selected: p.text.opacity(if look.high_contrast { 1. } else { 0.34 }),
+            tile_border_selected: p.text.opacity(if look.high_contrast {
+                1.
+            } else {
+                ardia_theme::tokens::opacity::TINT_HOVER
+            }),
             progress_track: wash(if dark { 0.12 } else { 0.08 }),
             separator: hsla(roles.divider),
             ring_fill: hsla(roles.ring_radio_fill),
@@ -113,9 +120,6 @@ impl Ink {
             } else {
                 highlight(1.)
             },
-            tile_shadow: shade(if dark { 0.3 } else { 0.06 }),
-            selected_shadow: shade(if dark { 0.4 } else { 0.1 }),
-            pane_shadow: shade(if dark { 0.35 } else { 0.08 }),
             steps: p.text_tertiary,
             flow_glyph: p.icon,
         }
@@ -139,32 +143,21 @@ pub fn step_title(title: &str, ink: &Ink) -> AnyElement {
 }
 
 pub fn tag(title: impl Into<SharedString>, ink: &Ink) -> AnyElement {
-    let height = 20.;
     div()
         .flex()
-        .child(
-            div()
-                .h(px(height))
-                .px(px(space::M))
-                .rounded(px(ardia_theme::tokens::capsule(height)))
-                .bg(ink.actions.button)
-                .flex()
-                .items_center()
-                .text_size(px(crate::primitives::tokens::type_size::caption()))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(ink.title)
-                .child(title.into()),
-        )
+        .child(Badge::new(title, &ink.p).tone(BadgeTone::Custom {
+            fill: ink.actions.button,
+            ink: ink.title,
+        }))
         .into_any_element()
 }
 
 pub fn section_label(title: impl Into<SharedString>, ink: &Ink) -> AnyElement {
-    div()
+    TextRole::SupportingEmphasis
+        .apply(div())
         .h(px(18.))
         .flex()
         .items_center()
-        .text_size(px(crate::primitives::tokens::type_size::small()))
-        .font_weight(FontWeight::MEDIUM)
         .text_color(ink.subtitle)
         .child(title.into())
         .into_any_element()
@@ -207,11 +200,25 @@ pub fn check_ring(on: bool, small: bool, ink: &Ink) -> AnyElement {
 }
 
 fn card_shadows(selected: bool, ink: &Ink) -> Vec<gpui::BoxShadow> {
-    if selected {
-        vec![shadow(ink.selected_shadow, 5., 14.)]
-    } else {
-        vec![shadow(ink.tile_shadow, 3., 10.)]
-    }
+    shadows(
+        if selected {
+            &onboarding::TILE_RAISED_SHADOW
+        } else {
+            &onboarding::TILE_SHADOW
+        },
+        ink.dark,
+    )
+}
+
+pub fn drawn_shadows(level: &ShadowLevel, dark: bool, scale: f32) -> Vec<gpui::BoxShadow> {
+    vec![level_shadow(
+        shadow_color(level, dark),
+        &ShadowLevel {
+            radius: level.radius * scale,
+            offset: level.offset.map(|offset| offset * scale),
+            ..*level
+        },
+    )]
 }
 
 pub fn panel(ink: &Ink) -> gpui::Div {
@@ -276,11 +283,10 @@ pub fn option_radio(
 }
 
 fn option_title(title: &str, ink: &Ink) -> gpui::Div {
-    div()
+    TextRole::BodyEmphasis
+        .apply(div())
         .flex_1()
         .min_w_0()
-        .text_size(px(crate::primitives::tokens::type_size::body()))
-        .font_weight(FontWeight::MEDIUM)
         .text_color(ink.title)
         .child(crate::settings::rows::shown_keys(title))
 }
@@ -334,27 +340,25 @@ pub struct TileRing {
     pub fill: Hsla,
 }
 
-#[allow(clippy::too_many_arguments)]
+pub fn tile_grid() -> gpui::Div {
+    div().flex().flex_row().flex_wrap().gap(px(TILE_GAP))
+}
+
 pub fn select_tile(
     id: impl Into<SharedString>,
     title: &str,
-    width: f32,
     height: f32,
     selected: bool,
     content: AnyElement,
     ink: &Ink,
     on_click: Click,
 ) -> AnyElement {
-    ringed_tile(
-        id, title, width, height, selected, None, content, ink, on_click,
-    )
+    ringed_tile(id, title, height, selected, None, content, ink, on_click)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn check_tile(
     id: impl Into<SharedString>,
     title: &str,
-    width: f32,
     height: f32,
     selected: bool,
     content: AnyElement,
@@ -365,7 +369,6 @@ pub fn check_tile(
         Role::CheckBox,
         id,
         title,
-        width,
         height,
         selected,
         None,
@@ -379,7 +382,6 @@ pub fn check_tile(
 pub fn ringed_tile(
     id: impl Into<SharedString>,
     title: &str,
-    width: f32,
     height: f32,
     selected: bool,
     ring: Option<TileRing>,
@@ -391,7 +393,6 @@ pub fn ringed_tile(
         Role::RadioButton,
         id,
         title,
-        width,
         height,
         selected,
         ring,
@@ -406,7 +407,6 @@ fn role_tile(
     role: Role,
     id: impl Into<SharedString>,
     title: &str,
-    width: f32,
     height: f32,
     selected: bool,
     ring: Option<TileRing>,
@@ -425,7 +425,7 @@ fn role_tile(
         .debug_selector(move || face)
         .relative()
         .flex_none()
-        .w(px(width))
+        .w(px(TILE_WIDTH))
         .h(px(height))
         .flex()
         .flex_col()
@@ -458,13 +458,12 @@ fn role_tile(
     })
     .child(content)
     .child(
-        div()
-            .max_w(px(width - space::XS * 2.))
+        TextRole::CaptionEmphasis
+            .apply(div())
+            .max_w(px(TILE_WIDTH - space::XS * 2.))
             .overflow_hidden()
             .whitespace_nowrap()
             .text_ellipsis()
-            .text_size(px(crate::primitives::tokens::type_size::caption()))
-            .font_weight(FontWeight::MEDIUM)
             .text_color(if selected { ink.title } else { ink.subtitle })
             .child(SharedString::from(title.to_owned())),
     )
@@ -542,11 +541,10 @@ pub fn option_row(
         .bg(ink.tile)
         .shadow(card_shadows(false, &ink))
         .child(
-            div()
+            TextRole::BodyEmphasis
+                .apply(div())
                 .debug_selector(move || heading)
                 .when(!stacked, |this| this.flex_1().min_w_0())
-                .text_size(px(crate::primitives::tokens::type_size::body()))
-                .font_weight(FontWeight::MEDIUM)
                 .text_color(ink.title)
                 .child(SharedString::from(title.to_owned())),
         )
@@ -586,11 +584,13 @@ pub fn card_face(
     if ink.glass {
         let raised = lit || state == CardState::Editor;
         let group = SharedString::new_static("onboarding-card");
-        let overlay = panel_overlay()
-            .when(lit, |this| this.bg(ink.actions.outlined_hover))
-            .when(interactive, |el| {
-                el.group_hover(group.clone(), move |s| s.bg(ink.actions.outlined_hover))
-            });
+        let overlay = crate::primitives::controls::group_choice_fill(
+            panel_overlay(),
+            group.clone(),
+            ink.actions.outlined_hover,
+            lit,
+            interactive,
+        );
         return crate::primitives::glass::glass_surface_styled(
             el.relative().group(group),
             gpui::GlassSurfaceStyle {
@@ -605,7 +605,6 @@ pub fn card_face(
         .child(overlay);
     }
     let raised = lit || state == CardState::Editor;
-    el.bg(if lit { ink.tile_lit } else { ink.tile })
+    crate::primitives::controls::choice_fill(el, ink.tile, ink.tile_lit, lit, interactive)
         .shadow(card_shadows(raised, &ink))
-        .when(interactive, |el| el.hover(move |s| s.bg(ink.tile_lit)))
 }

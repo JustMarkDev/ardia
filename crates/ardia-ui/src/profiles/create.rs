@@ -8,7 +8,6 @@ use crate::primitives::theme_bridge::hsla;
 use crate::profiles::{DataGroup, data_groups, profile_names, tokens};
 use crate::scale::px;
 
-pub const SHEET_WIDTH: f32 = ardia_theme::tokens::sheet_width::S;
 pub const STACK_DOT: f32 = 12.0;
 pub const TITLE: &str = "Create a Profile";
 pub const SUBTITLE: &str =

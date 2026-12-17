@@ -90,37 +90,27 @@ impl SidebarState {
             Action::Reset => ("Reset", Icon::Undo, false),
         };
         let p = &look.p;
-        let ink = pinned_grid::tile_ink_of(p, &row_look::tokens_for(look), false);
         let name = match index {
             0 => format!("{label} example"),
             1 => format!("{label} video example"),
             _ => format!("{label} pinned example"),
         };
-        hover_card::action_face(
-            (label, index),
-            look,
-            look.glass,
-            ink,
-            icon(
-                glyph,
-                type_size::body(),
-                if active { p.accent } else { p.icon },
-            ),
-            label,
-        )
-        .a11y_button(name)
-        .on_click(cx.listener(move |this, _, _, cx| {
-            let state = &mut this.sidebar;
-            match action {
-                Action::Pin => state.toggle_pin(index),
-                Action::Bookmark => state.toggle_bookmark(index),
-                Action::Split => state.split ^= true,
-                Action::Pip => state.video ^= true,
-                Action::Reset => state.returned = true,
-            }
-            cx.notify();
-        }))
-        .into_any_element()
+        let tile = hover_card::action_face((label, index), p, label)
+            .icon(glyph)
+            .selected(active)
+            .accessible_name(name)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let state = &mut this.sidebar;
+                match action {
+                    Action::Pin => state.toggle_pin(index),
+                    Action::Bookmark => state.toggle_bookmark(index),
+                    Action::Split => state.split ^= true,
+                    Action::Pip => state.video ^= true,
+                    Action::Reset => state.returned = true,
+                }
+                cx.notify();
+            }));
+        div().flex_1().min_w_0().child(tile).into_any_element()
     }
 
     fn card(&self, index: usize, look: &Look, window: &Window, cx: &Context<Gallery>) -> Div {
@@ -388,7 +378,7 @@ impl Gallery {
         let folders = row().justify_around().children(
             [
                 ("Neutral", None),
-                ("Grey", Some(GroupColor::Grey)),
+                ("Gray", Some(GroupColor::Grey)),
                 ("Blue", Some(GroupColor::Blue)),
                 ("Red", Some(GroupColor::Red)),
                 ("Yellow", Some(GroupColor::Yellow)),

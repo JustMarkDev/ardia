@@ -1,0 +1,51 @@
+id: no-hex-literal
+language: rust
+severity: error
+message: "a hex colour literal paints outside the shared palette"
+note: "Hash seeds, masks, ids and wrapping arithmetic are not colours and are skipped. Use a semantic role from Palette (p.text, p.panel, p.accent, ...) or a token in ardia_theme::tokens. A u32 const of a colour is no-raw-color-const's finding; a fixed brand or platform colour lives in ardia_theme::tokens beside MASTERCARD_*."
+files:
+  - crates/ardia-ui/src/**
+ignores:
+  - crates/ardia-ui/src/primitives/**
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - third_party/**
+rule:
+  kind: integer_literal
+  regex: '^0[xX](?:[0-9a-fA-F]_?){5}[0-9a-fA-F](?:_?[0-9a-fA-F]{2})?$'
+  all:
+    - not:
+        inside:
+          kind: const_item
+          has:
+            field: type
+            regex: '^u32$'
+    - not:
+        inside:
+          kind: arguments
+          inside:
+            kind: call_expression
+            has:
+              field: function
+              regex: 'wrapping_\w+$'
+    - not:
+        inside:
+          kind: binary_expression
+          has:
+            field: operator
+            regex: '^(&|\||\^|<<|>>)$'
+    - not:
+        inside:
+          kind: field_initializer
+          has:
+            field: field
+            regex: '(?i)(group|id|seed|hash|mask|key)$'
+    - not:
+        inside:
+          kind: let_declaration
+          has:
+            field: pattern
+            regex: '(?i)(hash|seed|mask)'
+    - not:
+        matches: in-test-code

@@ -1,9 +1,9 @@
+use crate::primitives::tokens::typography::TextRole;
 use std::fmt::Write as _;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, FontWeight, IntoElement, ParentElement, SharedString, Styled, Window, div,
-    prelude::*,
+    AnyElement, App, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::*,
 };
 
 use crate::look::Palette;
@@ -418,9 +418,8 @@ pub fn card(disclosure: &AccessDisclosure, p: &Palette, on_toggle: OnToggle) -> 
                 .flex_col()
                 .gap(px(space::XXS))
                 .child(
-                    div()
-                        .text_size(px(type_size::body()))
-                        .font_weight(FontWeight::SEMIBOLD)
+                    TextRole::Label
+                        .apply(div())
                         .text_color(p.text)
                         .child(heading),
                 )

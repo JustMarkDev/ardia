@@ -107,11 +107,7 @@ pub fn liquid_glass_available() -> bool {
 pub fn glass_shown(settings: &Settings, available: bool) -> bool {
     available && settings.liquid_glass_enabled()
 }
-pub const POPOVER_SHADOW_DARK: f32 = 0.45;
-pub const POPOVER_SHADOW_LIGHT: f32 = 0.16;
 pub const CARD_SHADOW_SHARE: f32 = 0.8;
-pub const TOOLTIP_SHADOW_DARK: f32 = 0.15;
-pub const TOOLTIP_SHADOW_LIGHT: f32 = 0.08;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
@@ -174,6 +170,7 @@ pub struct Palette {
     pub panel: Hsla,
     pub panel_border: Hsla,
     pub card_shadow: Hsla,
+    pub panel_shadow: Hsla,
     pub form_accent_pressed: Hsla,
     pub hud_close_fill: Hsla,
     pub hud_close_hover: Hsla,
@@ -194,6 +191,7 @@ pub struct Palette {
     pub destructive: Hsla,
     pub warning: Hsla,
     pub success: Hsla,
+    pub done: Hsla,
     pub toast_fill: Hsla,
     pub badge_fill: Hsla,
     pub progress_track: Hsla,
@@ -213,7 +211,6 @@ pub struct Palette {
     pub shadow: Hsla,
     pub profile_name: Hsla,
     pub popover_shadow: Hsla,
-    pub tooltip_shadow: Hsla,
     pub glass_panel_tint: Hsla,
     pub glass: bool,
     pub theme_panel: Hsla,
@@ -242,6 +239,7 @@ impl Palette {
                 role(roles)
             }
         };
+        let theme_panel = crate::primitives::controls::theme_panel_fill(treatment);
         Palette {
             page_css: register_page_css(roles),
             text: c(roles.text_primary),
@@ -249,7 +247,12 @@ impl Palette {
             text_selected: c(theme.row_selected_text),
             tab_selected_text: c(roles.tab_selected_text),
             text_secondary: c(roles.text_secondary),
-            panel_text: PanelText::resolve(roles, theme.high_contrast_text),
+            panel_text: PanelText::resolve(
+                roles,
+                theme.high_contrast_text,
+                theme_panel,
+                c(treatment.content_fill),
+            ),
             text_tertiary: c(roles.text_tertiary),
             placeholder: c(roles.placeholder),
             icon: c(roles.icon),
@@ -304,6 +307,7 @@ impl Palette {
             card_shadow: c(RgbaColor::black(
                 roles.panel_shadow_opacity * CARD_SHADOW_SHARE,
             )),
+            panel_shadow: c(RgbaColor::black(roles.panel_shadow_opacity)),
             form_accent_pressed: c(roles.form_accent_pressed),
             hud_close_fill: c(roles.hud_close_fill),
             hud_close_hover: c(roles.hud_close_hover),
@@ -324,6 +328,7 @@ impl Palette {
             destructive: c(roles.destructive),
             warning: c(roles.warning),
             success: c(roles.success),
+            done: c(roles.done),
             toast_fill: c(roles.toast_fill),
             badge_fill: c(roles.badge_fill),
             progress_track: c(roles.progress_track),
@@ -342,14 +347,12 @@ impl Palette {
             mark: c(roles.mark),
             shadow: c(RgbaColor::black(if roles.dark { 0.35 } else { 0.12 })),
             profile_name: c(profile_name),
-            popover_shadow: c(RgbaColor::black(if roles.dark {
-                POPOVER_SHADOW_DARK
-            } else {
-                POPOVER_SHADOW_LIGHT
-            })),
+            popover_shadow: c(RgbaColor::black(
+                ardia_theme::tokens::shadow::POPOVER.opacity(roles.dark),
+            )),
             glass_panel_tint: c(panel_glass_tint(theme, roles.panel, 0.0)),
             glass: false,
-            theme_panel: crate::primitives::controls::theme_panel_fill(treatment),
+            theme_panel,
             theme_backdrop: {
                 let nominal = crate::primitives::theme_bridge::NOMINAL_BACKDROP_SIZE;
                 crate::sidebar::peek_backdrop::peek_backdrop(
@@ -359,11 +362,6 @@ impl Palette {
                     crate::window::layout::Rect::new(0.0, 0.0, nominal[0], nominal[1]),
                 )
             },
-            tooltip_shadow: c(RgbaColor::black(if roles.dark {
-                TOOLTIP_SHADOW_DARK
-            } else {
-                TOOLTIP_SHADOW_LIGHT
-            })),
         }
     }
 }

@@ -1418,3 +1418,322 @@ fn hover_sweeps_trigger_zero_repeated_image_decodes_and_bounded_primitives(
     browser.update(cx, |_, window, _| window.remove_window());
     cx.run_until_parked();
 }
+
+#[test]
+fn tab_switcher_inks_keep_text_contrast_on_both_panels() {
+    for dark in [false, true] {
+        let colors = crate::sidebar::tab_switcher::switcher_colors(dark);
+        let roles = ardia_theme::tokens::roles(dark);
+        for panel in [roles.panel, roles.popover_fill.over(roles.panel)] {
+            for (label, ink) in [("title", colors.title), ("on_panel", colors.on_panel)] {
+                if let Err(err) = check_wcag_contrast(
+                    &format!("tab switcher {label} dark={dark}"),
+                    hsla_to_rgba(ink),
+                    panel,
+                    4.5,
+                ) {
+                    panic!("{err}");
+                }
+            }
+            let focused = hsla_to_rgba(colors.focus_fill).over(panel);
+            if let Err(err) = check_wcag_contrast(
+                &format!("tab switcher focused title dark={dark}"),
+                hsla_to_rgba(colors.title),
+                focused,
+                4.5,
+            ) {
+                panic!("{err}");
+            }
+        }
+        for page in [RgbaColor::WHITE, RgbaColor::BLACK] {
+            let ink = if page.is_light() {
+                colors.on_page
+            } else {
+                colors.on_dark
+            };
+            if let Err(err) =
+                check_wcag_contrast("tab switcher page glyph", hsla_to_rgba(ink), page, 3.0)
+            {
+                panic!("{err}");
+            }
+        }
+    }
+}
+
+const SITE_GROUNDS: [u32; 16] = [
+    0xFFFFFF, 0xFBFBFB, 0xF7F7F7, 0xEEEEEE, 0xE8E8E8, 0xDDDDFA, 0xF0E6FF, 0xC8C8C8, 0xFFEB3B,
+    0x444444, 0x222222, 0x1E3A8A, 0x0D1117, 0x0A0A0A, 0x050505, 0x000000,
+];
+
+#[test]
+fn the_url_path_stays_readable_one_step_below_the_host_on_any_site_color() {
+    let mut violations = Vec::new();
+    for ground in SITE_GROUNDS {
+        let site = RgbaColor::hex(ground);
+        let ink = crate::content::toolbar::site_ink(site);
+        let host = effective_contrast(hsla_to_rgba(ink.text), site);
+        let path = effective_contrast(hsla_to_rgba(ink.secondary), site);
+        let floor = if host >= 6.5 {
+            NORMAL_TEXT_CONTRAST
+        } else if host >= NORMAL_TEXT_CONTRAST {
+            LARGE_UI_CONTRAST
+        } else {
+            continue;
+        };
+        if path + 0.01 < floor {
+            violations.push(format!(
+                "#{ground:06X}: path {path:.2}:1 is below {floor:.1}:1 (host {host:.2}:1)"
+            ));
+        }
+        if path >= host {
+            violations.push(format!(
+                "#{ground:06X}: path {path:.2}:1 no longer reads below the host {host:.2}:1"
+            ));
+        }
+    }
+    assert!(violations.is_empty(), "{}", violations.join("\n"));
+}
+
+#[test]
+fn the_find_bars_no_results_text_reads_on_its_tinted_bar() {
+    let mut violations = Vec::new();
+    for dark in [false, true] {
+        for color in ProfileColor::ALL {
+            let theme = Theme::preset(ardia_theme::ThemeFamily::Preset(color), dark);
+            for (contrast, theme) in [
+                ("", theme.clone()),
+                (" increased contrast", theme.high_contrast()),
+            ] {
+                let p =
+                    crate::look::Palette::new(&theme, &theme.treatment(), theme.roles.text_primary);
+                let ink = crate::content::find_bar::no_results_ink(&p);
+                if let Err(err) = check_wcag_contrast(
+                    &format!("{color:?} dark={dark}{contrast}: No results"),
+                    hsla_to_rgba(ink),
+                    hsla_to_rgba(p.theme_panel),
+                    NORMAL_TEXT_CONTRAST,
+                ) {
+                    violations.push(err);
+                }
+            }
+        }
+    }
+    assert!(violations.is_empty(), "{}", violations.join("\n"));
+}
+
+fn warning_ink_palettes() -> Vec<(String, crate::look::Palette)> {
+    let mut themes = Vec::new();
+    for dark in [false, true] {
+        for color in ProfileColor::ALL {
+            themes.push((
+                format!("{color:?} dark={dark}"),
+                Theme::preset(ardia_theme::ThemeFamily::Preset(color), dark),
+            ));
+        }
+        for (name, hex, mode) in SATURATED_THEMES {
+            themes.push((
+                format!("custom-{name} dark={dark}"),
+                Theme::custom(
+                    &custom_theme(hex, mode),
+                    ProfileColor::Neutral,
+                    dark,
+                    LookSource::Own,
+                    true,
+                ),
+            ));
+        }
+    }
+    themes
+        .into_iter()
+        .flat_map(|(name, theme)| {
+            [
+                (name.clone(), theme.clone()),
+                (format!("{name} increased contrast"), theme.high_contrast()),
+            ]
+        })
+        .map(|(name, theme)| {
+            let p = crate::look::Palette::new(&theme, &theme.treatment(), theme.roles.text_primary);
+            (name, p)
+        })
+        .collect()
+}
+
+#[test]
+fn warning_text_and_glyphs_read_on_every_ground_they_draw_on() {
+    use crate::primitives::controls::{NoticeTone, notice_look};
+    let mut violations = Vec::new();
+    for (name, p) in warning_ink_palettes() {
+        let base = hsla_to_rgba(p.theme_panel).opaque();
+        let panel = hsla_to_rgba(p.panel).over(base);
+        let group = hsla_to_rgba(p.group_fill).over(panel);
+        let card = hsla_to_rgba(p.card).over(panel);
+        let window = if p.dark {
+            ardia_theme::tokens::system::WINDOW_GROUND_DARK
+        } else {
+            ardia_theme::tokens::system::WINDOW_GROUND_LIGHT
+        };
+        let notice = notice_look(&p, NoticeTone::Warning);
+        let notice_fill = hsla_to_rgba(notice.fill);
+        let live = crate::live::card::live_colors(&p);
+        let ink = hsla_to_rgba(p.panel_text.warning);
+        let glyph = hsla_to_rgba(p.panel_text.warning_glyph);
+        let uses = [
+            (
+                "notice glyph on group",
+                hsla_to_rgba(notice.ink),
+                notice_fill.over(group),
+                LARGE_UI_CONTRAST,
+            ),
+            (
+                "notice glyph on panel",
+                hsla_to_rgba(notice.ink),
+                notice_fill.over(panel),
+                LARGE_UI_CONTRAST,
+            ),
+            (
+                "live pending clock",
+                hsla_to_rgba(live.pending),
+                panel,
+                LARGE_UI_CONTRAST,
+            ),
+            (
+                "live conflict glyph",
+                hsla_to_rgba(live.conflict),
+                panel,
+                LARGE_UI_CONTRAST,
+            ),
+            ("settings warning note", ink, group, NORMAL_TEXT_CONTRAST),
+            (
+                "inspector stderr and warn lines",
+                ink,
+                card,
+                NORMAL_TEXT_CONTRAST,
+            ),
+            ("sync iCloud glyph", glyph, group, LARGE_UI_CONTRAST),
+            (
+                "import failed stage glyph",
+                glyph,
+                window,
+                LARGE_UI_CONTRAST,
+            ),
+        ];
+        for (site, fg, ground, minimum) in uses {
+            if let Err(err) = check_wcag_contrast(&format!("{name}: {site}"), fg, ground, minimum) {
+                violations.push(err);
+            }
+        }
+        for (role, color) in [("text", ink), ("glyph", glyph)] {
+            let hue = color.to_hsl();
+            if !(20.0 / 360.0..=50.0 / 360.0).contains(&hue.h) || hue.s < 0.6 {
+                violations.push(format!(
+                    "{name}: warning {role} ink {color:?} no longer reads as amber ({hue:?})"
+                ));
+            }
+        }
+        if !p.dark && glyph.to_hsl().l < ink.to_hsl().l {
+            violations.push(format!(
+                "{name}: the warning glyph {glyph:?} is darker than its text ink {ink:?}"
+            ));
+        }
+    }
+    assert!(violations.is_empty(), "{}", violations.join("\n"));
+}
+
+fn field_looks() -> Vec<(String, Look)> {
+    let mut looks = Vec::new();
+    for dark in [false, true] {
+        for preset in ProfileColor::ALL {
+            let theme = Theme::preset(ardia_theme::ThemeFamily::Preset(preset), dark);
+            looks.push((
+                format!("preset-{preset:?}/dark={dark}"),
+                Look::gallery(theme, None),
+            ));
+        }
+        for (name, hex, mode) in SATURATED_THEMES {
+            let theme = Theme::custom(
+                &custom_theme(hex, mode),
+                ProfileColor::Neutral,
+                dark,
+                LookSource::Own,
+                true,
+            );
+            looks.push((
+                format!("custom-{name}/dark={dark}"),
+                Look::gallery(theme, None),
+            ));
+        }
+    }
+    looks
+}
+
+#[test]
+fn field_placeholders_read_against_the_field_fill_in_every_theme() {
+    let mut violations = Vec::new();
+    for (name, look) in field_looks() {
+        let p = &look.p;
+        let fill = hsla_to_rgba(p.field).over(hsla_to_rgba(p.canvas()).opaque());
+        let ink = crate::primitives::controls::field_inks(p);
+        for (role, fg, min) in [
+            ("placeholder", ink.placeholder, LARGE_UI_CONTRAST),
+            ("text", ink.text, NORMAL_TEXT_CONTRAST),
+        ] {
+            if let Err(err) =
+                check_wcag_contrast(&format!("{name}/field {role}"), hsla_to_rgba(fg), fill, min)
+            {
+                violations.push(err);
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "field ink violations:\n{}",
+        violations.join("\n")
+    );
+}
+
+struct FramedField {
+    input: gpui::Entity<crate::primitives::text_input::TextInput>,
+    p: crate::look::Palette,
+}
+
+impl gpui::Render for FramedField {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        _: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::ParentElement as _;
+        crate::primitives::controls::search_field_box(&self.input, &self.p)
+            .child(self.input.clone())
+    }
+}
+
+#[gpui::test]
+fn a_framed_field_repaints_its_inks_when_the_palette_changes(cx: &mut TestAppContext) {
+    use crate::primitives::text_input::{InputStyle, TextInput};
+    let theme = |dark| {
+        Theme::preset(
+            ardia_theme::ThemeFamily::Preset(ProfileColor::Neutral),
+            dark,
+        )
+    };
+    let light = Look::gallery(theme(false), None).p;
+    let dark = Look::gallery(theme(true), None).p;
+    let (view, cx) = cx.add_window_view(|_, cx| {
+        let input = cx.new(|cx| {
+            let mut input = TextInput::new("Search history", cx);
+            input.set_style(InputStyle::palette(&light), cx);
+            input
+        });
+        FramedField { input, p: light }
+    });
+    cx.run_until_parked();
+    view.update(cx, |field, cx| {
+        field.p = dark;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let style = view.read_with(cx, |field, cx| *field.input.read(cx).style());
+    let ink = crate::primitives::controls::field_inks(&dark);
+    assert_eq!([style.text, style.placeholder], [ink.text, ink.placeholder]);
+}

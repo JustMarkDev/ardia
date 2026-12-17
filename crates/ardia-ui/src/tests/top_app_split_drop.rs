@@ -184,7 +184,7 @@ fn hold_where_offered(
         visual.simulate_mouse_move(at, MouseButton::Left, Modifiers::none());
         visual.run_until_parked();
         std::thread::sleep(std::time::Duration::from_millis(
-            crate::sidebar::drag::SPLIT_HOLD_MS + 40,
+            crate::sidebar::drag::SPLIT_HOLD_DEBOUNCE_MS + 40,
         ));
         last = at + point(px(1.), px(0.));
         visual.simulate_mouse_move(last, MouseButton::Left, Modifiers::none());

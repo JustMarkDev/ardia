@@ -33,13 +33,13 @@ const FONT_WEIGHTS: [&str; 9] = [
     "100", "200", "300", "400", "500", "600", "700", "800", "900",
 ];
 const RADII: [(&str, f32, f32); 7] = [
-    ("row", 10.0, 24.0),
-    ("pinned", 10.0, 24.0),
-    ("tile", 8.0, 24.0),
-    ("control", 4.0, 12.0),
-    ("toolbar", 7.0, 24.0),
-    ("panel", 12.0, 28.0),
-    ("sheet", 16.0, 32.0),
+    ("row", crate::layout::sidebar::ROW_RADIUS, 24.0),
+    ("pinned", crate::layout::sidebar::PINNED_TILE_RADIUS, 24.0),
+    ("tile", crate::tokens::radius::CONTROL, 24.0),
+    ("control", crate::tokens::radius::BADGE, 12.0),
+    ("toolbar", crate::tokens::radius::TOOLBAR, 24.0),
+    ("panel", crate::tokens::radius::CARD, 28.0),
+    ("sheet", crate::tokens::radius::SHEET, 32.0),
 ];
 pub const CHROME_PARTS: [&str; 7] = [
     "pinned",

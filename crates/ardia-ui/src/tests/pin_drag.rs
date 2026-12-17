@@ -4,7 +4,9 @@ use ardia_state::model::TabPin;
 use ardia_state::{Action, TabId};
 use gpui::{Bounds, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px};
 
-use super::support::{Browser, hover, pin_of, tab_selector as selector};
+use super::support::{
+    Browser, SteppedClock, hover, pin_of, settle_motion, tab_selector as selector,
+};
 
 fn tiles(browser: &Browser) -> Vec<TabId> {
     let state = browser.state();
@@ -237,6 +239,7 @@ fn a_row_dropped_after_the_last_tile_pins_it_last(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_row_dropped_between_two_tiles_lands_between_them(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let browser = Browser::open(cx);
     let pinned = docked(&browser, cx, &["https://one.test/", "https://two.test/"]);
     let tab = browser.new_tab(cx, "https://row.test/");
@@ -246,6 +249,7 @@ fn a_row_dropped_between_two_tiles_lands_between_them(cx: &mut TestAppContext) {
     press_and_lift(&mut visual, row.center());
     let area = grid(&browser, &mut visual);
     hover(&mut visual, point(area.right() - px(3.), area.center().y));
+    settle_motion(&mut visual);
     let second = visual
         .debug_bounds(selector("tile", &pinned[1]))
         .expect("the second tile");
@@ -258,8 +262,23 @@ fn a_row_dropped_between_two_tiles_lands_between_them(cx: &mut TestAppContext) {
     );
 }
 
-#[gpui::test]
-fn a_row_held_on_a_tile_makes_a_folder_with_it(cx: &mut TestAppContext) {
+struct HeldOnTile {
+    browser: Browser,
+    pinned: Vec<TabId>,
+    tab: TabId,
+}
+
+impl HeldOnTile {
+    fn folder_of(&self, t: &TabId) -> Option<String> {
+        pin_of(&self.browser, t).and_then(|p| p.folder().map(|f| f.id.clone()))
+    }
+}
+
+fn hold_a_row_on_a_tile(
+    cx: &mut TestAppContext,
+    motion: Duration,
+    executor: Duration,
+) -> HeldOnTile {
     let browser = Browser::open(cx);
     let pinned = docked(&browser, cx, &["https://one.test/", "https://two.test/"]);
     let tab = browser.new_tab(cx, "https://row.test/");
@@ -273,20 +292,47 @@ fn a_row_held_on_a_tile_makes_a_folder_with_it(cx: &mut TestAppContext) {
         .debug_bounds(selector("tile", &pinned[0]))
         .expect("the first tile");
     hover(&mut visual, first.center());
-    visual.executor().advance_clock(Duration::from_millis(
-        crate::sidebar::drag::FOLDER_HOLD_MS + 50,
-    ));
+    crate::sidebar::motion_clock::advance(motion);
+    visual.executor().advance_clock(executor);
     visual.run_until_parked();
     hover(&mut visual, first.center() + point(px(1.), px(0.)));
     release(&mut visual, first.center() + point(px(1.), px(0.)));
-    let folder = |t: &TabId| pin_of(&browser, t).and_then(|p| p.folder().map(|f| f.id.clone()));
+    HeldOnTile {
+        browser,
+        pinned,
+        tab,
+    }
+}
+
+#[gpui::test]
+fn a_row_held_on_a_tile_makes_a_folder_with_it(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let hold = Duration::from_millis(crate::sidebar::drag::FOLDER_HOLD_DEBOUNCE_MS);
+    let held = hold_a_row_on_a_tile(cx, hold, hold);
     assert!(
-        folder(&tab).is_some(),
+        held.folder_of(&held.tab).is_some(),
         "the dropped tab is in a folder: {:?}",
-        pin_of(&browser, &tab)
+        pin_of(&held.browser, &held.tab)
     );
-    assert_eq!(folder(&tab), folder(&pinned[0]));
-    assert_eq!(folder(&pinned[1]), None);
+    assert_eq!(held.folder_of(&held.tab), held.folder_of(&held.pinned[0]));
+    assert_eq!(held.folder_of(&held.pinned[1]), None);
+}
+
+#[gpui::test]
+fn the_folder_hold_waits_for_the_motion_clock_not_the_executor(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let hold = Duration::from_millis(crate::sidebar::drag::FOLDER_HOLD_DEBOUNCE_MS);
+    let held = hold_a_row_on_a_tile(cx, hold - Duration::from_millis(1), hold * 3);
+    assert_eq!(
+        held.folder_of(&held.tab),
+        None,
+        "the executor passing the hold alone must not arm the folder while the motion clock is short of it: {:?}",
+        pin_of(&held.browser, &held.tab)
+    );
+    assert!(
+        tiles(&held.browser).contains(&held.tab),
+        "the unarmed drop still pins the row as a tile"
+    );
 }
 
 #[gpui::test]

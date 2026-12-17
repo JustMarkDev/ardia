@@ -612,7 +612,7 @@ fn a_strip_tab_clicked_beside_a_split_counts_its_pick_and_guards_its_close(
         crate::sidebar::tab_strip::switched_by_press_within(
             browser.window.as_str(),
             &loose,
-            crate::sidebar::tab_strip::CLOSE_AFTER_SELECT,
+            crate::sidebar::tab_strip::CLOSE_AFTER_SELECT_GUARD,
             chip,
         ),
         "a close click right after the pick is ignored"

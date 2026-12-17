@@ -421,3 +421,25 @@ fn a_hex_draft_never_lands_on_another_profile_with_the_same_colour(cx: &mut Test
         "the abandoned draft never writes the profile it was typed for either"
     );
 }
+
+#[gpui::test]
+fn personalize_side_row_shares_the_panel_content_edges(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let mut visual = open_personalize(&browser, cx);
+    let side = visual
+        .debug_bounds("personalize-side")
+        .expect("the sidebar side control");
+    let sidebar_card = visual
+        .debug_bounds("personalize-layout-sidebar")
+        .expect("the sidebar layout card");
+    let top_card = visual
+        .debug_bounds("personalize-layout-top")
+        .expect("the classic layout card");
+    assert!(
+        (f32::from(side.right()) - f32::from(top_card.right())).abs() < 0.5,
+        "the Left/Right control ends on the cards' right edge ({:?} vs {:?})",
+        side.right(),
+        top_card.right()
+    );
+    assert!(sidebar_card.left() <= side.left());
+}

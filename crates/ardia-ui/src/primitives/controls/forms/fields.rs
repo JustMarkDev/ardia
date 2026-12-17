@@ -1,5 +1,6 @@
 use super::*;
-use crate::primitives::text_input::{TextInput, focus_input};
+use crate::primitives::text_input::{InputStyle, TextInput, focus_input};
+use crate::primitives::tokens::typography::TextRole;
 use gpui::Entity;
 
 pub mod field_metrics {
@@ -7,12 +8,29 @@ pub mod field_metrics {
     pub const MULTILINE_HEIGHT: f32 = 96.;
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FieldInk {
+    pub text: Hsla,
+    pub placeholder: Hsla,
+}
+
+pub fn field_inks(p: &Palette) -> FieldInk {
+    FieldInk {
+        text: p.text,
+        placeholder: p.placeholder,
+    }
+}
+
 pub fn field_box(p: &Palette) -> gpui::Div {
     field_frame(p, radius::field())
 }
 
 fn field_frame(p: &Palette, corner: f32) -> gpui::Div {
-    div()
+    field_face(div(), p, corner)
+}
+
+fn field_face<E: Styled>(element: E, p: &Palette, corner: f32) -> E {
+    element
         .relative()
         .h(px(field_metrics::TEXT_HEIGHT))
         .px(px(space::ML))
@@ -27,17 +45,27 @@ fn field_frame(p: &Palette, corner: f32) -> gpui::Div {
 #[derive(IntoElement)]
 struct FieldFocus {
     input: Entity<TextInput>,
-    ink: Hsla,
+    ring: Hsla,
+    ink: FieldInk,
     corner: f32,
 }
 
 impl RenderOnce for FieldFocus {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let FieldInk { text, placeholder } = self.ink;
+        self.input.update(cx, |input, cx| {
+            let style = InputStyle {
+                text,
+                placeholder,
+                ..*input.style()
+            };
+            input.set_style(style, cx);
+        });
         div()
             .absolute()
             .inset_0()
             .when(self.input.read(cx).is_focused(window), |this| {
-                this.child(focus_ring(self.ink, self.corner, false))
+                this.child(focus_ring(self.ring, self.corner, false))
             })
     }
 }
@@ -93,12 +121,61 @@ fn input_box(input: &Entity<TextInput>, p: &Palette, invalid: bool, corner: f32)
         .child(FieldFocus {
             input: input.clone(),
             corner,
-            ink: if invalid {
+            ink: field_inks(p),
+            ring: if invalid {
                 p.destructive
             } else {
                 p.form_accent
             },
         })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ReadOnlyFace {
+    Boxed,
+    Bare { ink: Hsla },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadOnlyText {
+    Body,
+    Mono,
+}
+
+impl ReadOnlyText {
+    pub const fn role(self) -> TextRole {
+        match self {
+            ReadOnlyText::Body => TextRole::Body,
+            ReadOnlyText::Mono => TextRole::Caption,
+        }
+    }
+}
+
+pub fn read_only_field(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    value: impl Into<SharedString>,
+    face: ReadOnlyFace,
+    text: ReadOnlyText,
+    p: &Palette,
+) -> gpui::Stateful<gpui::Div> {
+    let target = PushButton::target(id, label);
+    let target = match face {
+        ReadOnlyFace::Boxed => field_face(target, p, radius::field()).text_color(p.text),
+        ReadOnlyFace::Bare { ink } => target
+            .px(px(space::S))
+            .flex()
+            .items_center()
+            .text_color(ink),
+    };
+    text.role()
+        .apply(target)
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .when(text == ReadOnlyText::Mono, |field| {
+            field.font_family(crate::look::mono_font())
+        })
+        .child(div().truncate().child(value.into()))
 }
 
 pub fn multiline_field_box(input: &Entity<TextInput>, p: &Palette, invalid: bool) -> gpui::Div {
@@ -107,4 +184,52 @@ pub fn multiline_field_box(input: &Entity<TextInput>, p: &Palette, invalid: bool
         .py(px(space::M))
         .items_start()
         .line_height(px(line_height::PROSE_BODY))
+}
+
+#[cfg(test)]
+mod read_only_tests {
+    use super::*;
+
+    #[test]
+    fn read_only_fields_take_the_field_face_or_sit_bare_on_their_bar() {
+        let state = crate::mock::fresh_state();
+        for appearance in [gpui::WindowAppearance::Dark, gpui::WindowAppearance::Light] {
+            let p = crate::look::Look::new(&state, "missing", appearance).p;
+            let mut boxed = read_only_field(
+                "address",
+                "Edit Address",
+                "ardia.dev",
+                ReadOnlyFace::Boxed,
+                ReadOnlyText::Body,
+                &p,
+            );
+            let style = boxed.style();
+            assert_eq!(style.background, Some(p.field.into()));
+            assert_eq!(style.border_color, Some(p.field_border));
+            assert_eq!(
+                style.size.height,
+                Some(px(field_metrics::TEXT_HEIGHT).into())
+            );
+            assert_eq!(style.text.color, Some(p.text));
+            assert_eq!(style.text.font_size, Some(px(type_size::body()).into()));
+            let ink = p.accent;
+            let mut bare = read_only_field(
+                "address",
+                "Edit Address",
+                "ardia.dev",
+                ReadOnlyFace::Bare { ink },
+                ReadOnlyText::Mono,
+                &p,
+            );
+            let style = bare.style();
+            assert_eq!(style.background, None);
+            assert_eq!(style.border_color, None);
+            assert_eq!(style.padding.left, Some(px(space::S).into()));
+            assert_eq!(style.text.color, Some(ink));
+            assert_eq!(style.text.font_size, Some(px(type_size::caption()).into()));
+            assert_eq!(style.text.font_family, Some(crate::look::mono_font()));
+        }
+        assert_eq!(ReadOnlyText::Mono.role(), TextRole::Caption);
+        assert_eq!(ReadOnlyText::Body.role(), TextRole::Body);
+    }
 }

@@ -37,6 +37,7 @@ pub struct FadeLabel {
     fade: Pixels,
     hug_trailing: Option<Pixels>,
     text_inset: Pixels,
+    bold: Vec<std::ops::Range<usize>>,
 }
 
 pub fn fade_label(
@@ -53,6 +54,7 @@ pub fn fade_label(
         fade: px(TITLE_FADE),
         hug_trailing: None,
         text_inset: gpui::px(0.),
+        bold: Vec::new(),
     }
 }
 
@@ -69,6 +71,12 @@ impl FadeLabel {
 
     pub fn fade_width(mut self, fade: f32) -> Self {
         self.fade = px(fade.max(1.0));
+        self
+    }
+
+    pub fn bold(mut self, ranges: impl IntoIterator<Item = std::ops::Range<usize>>) -> Self {
+        self.bold = ranges.into_iter().collect();
+        self.bold.sort_by_key(|range| range.start);
         self
     }
 
@@ -101,6 +109,13 @@ pub fn single_line(text: SharedString) -> SharedString {
         .filter(|part| !part.is_empty())
         .collect();
     SharedString::from(parts.join(" "))
+}
+
+pub fn without_orphan(text: &str) -> String {
+    match text.trim_end().rsplit_once(' ') {
+        Some((head, last)) if head.contains(' ') => format!("{head}\u{a0}{last}"),
+        _ => text.to_owned(),
+    }
 }
 
 pub fn ceil_to_pixel_grid(width: Pixels, scale: f32) -> Pixels {
@@ -232,10 +247,33 @@ impl FadeLabel {
         Some(window.text_system().shape_line(
             self.text.clone(),
             self.font_size,
-            std::slice::from_ref(&template),
+            &bold_runs(&template, &self.bold),
             None,
         ))
     }
+}
+
+pub fn bold_runs(template: &TextRun, bold: &[std::ops::Range<usize>]) -> Vec<TextRun> {
+    let len = template.len;
+    let mut runs = Vec::new();
+    let mut at = 0;
+    let push = |runs: &mut Vec<TextRun>, from: usize, to: usize, weight: FontWeight| {
+        if to > from {
+            let mut run = template.clone();
+            run.len = to - from;
+            run.font.weight = weight;
+            runs.push(run);
+        }
+    };
+    for range in bold {
+        let start = range.start.clamp(at, len);
+        let end = range.end.clamp(start, len);
+        push(&mut runs, at, start, template.font.weight);
+        push(&mut runs, start, end, FontWeight::BOLD);
+        at = end;
+    }
+    push(&mut runs, at, len, template.font.weight);
+    runs
 }
 
 #[cfg(test)]
@@ -269,6 +307,16 @@ mod tests {
         assert_eq!(fade_length(200.0, TITLE_FADE), 24.0);
         assert_eq!(fade_length(10.0, TITLE_FADE), 10.0);
         assert_eq!(fade_length(-4.0, TITLE_FADE), 0.0);
+    }
+
+    #[test]
+    fn a_wrapped_hint_never_leaves_its_last_word_alone() {
+        assert_eq!(
+            without_orphan("Choose the Glass style to use this"),
+            "Choose the Glass style to use\u{a0}this"
+        );
+        assert_eq!(without_orphan("Two words"), "Two words");
+        assert_eq!(without_orphan("使用此项"), "使用此项");
     }
 
     #[test]
