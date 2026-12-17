@@ -339,6 +339,29 @@ fn unsplitting_pinned_row_and_unpinned_tab_restores_pin_states() {
 }
 
 #[test]
+fn moving_a_group_to_another_window_does_not_restore_the_old_row_pin() {
+    let mut w = World::new();
+    let source = w.open();
+    let lead = open_bg(&mut w, &source, "https://lead.test/");
+    let row = open_bg(&mut w, &source, "https://row.test/");
+    w.set_pin(&row, Some(TabPin::Row));
+    let group = make_folder(&mut w, &[&lead], "Docs", false, None, None);
+    w.act(Action::SplitTabs {
+        tabs: vec![lead.clone(), row.clone()],
+        orientation: Orientation::Horizontal,
+    });
+    check_invariants(&w.state);
+    let target = w.open();
+    w.act(Action::MoveGroupToWindow {
+        group: group.clone(),
+        window: target.clone(),
+    });
+    check_invariants(&w.state);
+    assert_eq!(w.state.groups[&group].window_id, target);
+    assert_eq!(w.state.groups[&group].tab_ids, [lead, row]);
+}
+
+#[test]
 fn origins_survive_session_reload_before_unsplit() {
     let mut w = World::new();
     let win = window_at(&mut w, "https://home.test/");
