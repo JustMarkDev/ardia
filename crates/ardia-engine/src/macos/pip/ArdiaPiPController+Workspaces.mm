@@ -68,17 +68,23 @@ void FloatWithOpener(NSWindow *popup, NSWindow *opener) {
   if (opener.level >= NSFloatingWindowLevel && popup.level < opener.level) popup.level = opener.level;
 }
 
-void SettleWhenOpenerCloses(NSWindow *popup, NSWindow *opener) {
+void SettleWhenOpenerCloses(NSWindow *popup, NSWindow *opener, NSAccessibilitySubrole subrole = nil) {
   if (popup.level < NSFloatingWindowLevel) return;
-  __weak NSWindow *floating = popup;
-  __block id token = [NSNotificationCenter.defaultCenter addObserverForName:NSWindowWillCloseNotification
-                                                                     object:opener
-                                                                      queue:nil
-                                                                 usingBlock:^(NSNotification *) {
-                                                                   floating.level = NSNormalWindowLevel;
-                                                                   [NSNotificationCenter.defaultCenter removeObserver:token];
-                                                                   token = nil;
-                                                                 }];
+  NSAccessibilitySubrole original = subrole ? popup.accessibilitySubrole : nil;
+  if (subrole) popup.accessibilitySubrole = subrole;
+  __weak NSWindow *floating = popup, *parent = opener;
+  __block id token = [NSNotificationCenter.defaultCenter
+      addObserverForName:NSWindowWillCloseNotification
+                  object:nil
+                   queue:nil
+              usingBlock:^(NSNotification *note) {
+                if (note.object != parent && note.object != floating) return;
+                [NSNotificationCenter.defaultCenter removeObserver:token];
+                token = nil;
+                if (note.object != parent) return;
+                floating.level = NSNormalWindowLevel;
+                if (subrole) floating.accessibilitySubrole = original;
+              }];
 }
 
 void FollowLittleWindow(Class windowClass) {
@@ -147,6 +153,14 @@ extern "C" void ardia_bridge_prepare_little_link_window(void *window) {
     preview.collectionBehavior = LittleWindowBehavior(preview, preview.collectionBehavior);
     return;
   }
+}
+
+void ardia_host::PreparePagePopup(NSWindow *popup, NSWindow *opener) {
+  if (!opener) return;
+  if (FollowsToActiveSpace(opener)) popup.collectionBehavior = LittleWindowBehavior(popup, popup.collectionBehavior);
+  if (opener.level < NSFloatingWindowLevel) return;
+  FloatWithOpener(popup, opener);
+  SettleWhenOpenerCloses(popup, opener, NSAccessibilityFloatingWindowSubrole);
 }
 
 void ardia_host::ChromeAppWindowFrom(NSWindow *opener) {

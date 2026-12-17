@@ -2392,8 +2392,15 @@ NSMutableSet<ABPopupWindow *> *PopupWindows() {
   NSWindow *parent = _home.window;
   if (parent && ((parent.styleMask & NSWindowStyleMaskFullScreen) || _home.actedFullScreen))
     window.collectionBehavior = (window.collectionBehavior & ~NSWindowCollectionBehaviorFullScreenPrimary) | NSWindowCollectionBehaviorFullScreenAuxiliary;
-  if (ardia_host::Background() || _showInactive) [_coreWindow showInactive];
-  else [window makeKeyAndOrderFront:nil];
+  NSWindow *opener = _opener.view.window ?: parent;
+  ardia_host::PreparePagePopup(window, opener);
+  if (ardia_host::Background() || _showInactive) {
+    [_coreWindow showInactive];
+    if (opener.visible && opener.level >= NSFloatingWindowLevel)
+      [window orderWindow:NSWindowAbove relativeTo:opener.windowNumber];
+  } else {
+    [window makeKeyAndOrderFront:nil];
+  }
   [_tab focus];
   for (NSDictionary *request in early) [self askExternalApp:request];
 }

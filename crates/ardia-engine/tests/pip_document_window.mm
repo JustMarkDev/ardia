@@ -101,6 +101,27 @@ static void CheckLittleLinkWindow() {
   DrainMainQueue();
   NSWindow *little = popout();
   little.level = NSFloatingWindowLevel;
+  NSWindow *chooser = popout();
+  NSAccessibilitySubrole originalSubrole = chooser.accessibilitySubrole;
+  ardia_host::PreparePagePopup(chooser, little);
+  Expect(chooser.level == little.level && [chooser.accessibilitySubrole isEqualToString:NSAccessibilityFloatingWindowSubrole],
+         "the account chooser floats with Little Ardia before it is shown");
+  Expect(!ardia_pip::PreventsActivation(chooser), "a page popup can accept sign-in input");
+  NSWindow *cancelled = popout();
+  ardia_host::PreparePagePopup(cancelled, little);
+  [cancelled close];
+  Expect(little.level == NSFloatingWindowLevel, "cancelling sign-in leaves Little Ardia floating");
+  NSWindow *desktop = popout();
+  ardia_host::PreparePagePopup(desktop, ordinary);
+  Expect(desktop.level == NSNormalWindowLevel && desktop.collectionBehavior == ordinary.collectionBehavior,
+         "a normal browser's page popup keeps its level and Space behavior");
+  NSWindow *provider = popout();
+  ardia_host::PreparePagePopup(provider, preview);
+  Expect((provider.collectionBehavior & NSWindowCollectionBehaviorMoveToActiveSpace) &&
+             (provider.collectionBehavior & NSWindowCollectionBehaviorFullScreenAuxiliary),
+         "a page popup follows a link preview onto its active Space");
+  [provider close];
+  [desktop close];
   ardia_host::ChromeAppWindowFrom(little);
   NSWindow *floated = popout();
   Expect(floated.level == NSFloatingWindowLevel, "a popup from a floating window opens at its level");
@@ -123,6 +144,9 @@ static void CheckLittleLinkWindow() {
   NSWindow *later = popout();
   Expect(later.level == NSNormalWindowLevel, "a window opened afterwards stays at the normal level");
   [little close];
+  Expect(chooser.level == NSNormalWindowLevel, "a sign-in popup left open stops floating when Little Ardia closes");
+  Expect([chooser.accessibilitySubrole isEqualToString:originalSubrole], "the surviving popup regains its original accessibility subrole");
+  [chooser close];
   Expect(floated.level == NSNormalWindowLevel, "the popup stops floating once its opener closes");
   Expect(second.level == NSNormalWindowLevel, "the second popup stops floating when its own opener closes");
   [second close];
