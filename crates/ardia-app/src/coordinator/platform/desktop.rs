@@ -1,0 +1,134 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use ardia_engine::{NativeView, NativeWindow};
+use ardia_state::WindowId;
+use ardia_ui::{UiHost, UtilityWindowKind};
+use parking_lot::Mutex;
+
+use super::{AppCoordinator, ShellEffect};
+
+type SyncFolderReply = crate::counted::Counted<std::sync::mpsc::SyncSender<Option<String>>>;
+
+#[derive(Default)]
+pub(super) struct State {
+    sync_pickers: Mutex<HashMap<uuid::Uuid, SyncFolderReply>>,
+}
+
+impl AppCoordinator {
+    pub(crate) fn choose_sync_folder(
+        &self,
+        prompt: &'static str,
+    ) -> Option<(uuid::Uuid, std::sync::mpsc::Receiver<Option<String>>)> {
+        if self.config.background || self.is_shutting_down() {
+            return None;
+        }
+        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+        let id = uuid::Uuid::new_v4();
+        let mut pickers = self.platform.sync_pickers.lock();
+        if !pickers.is_empty() {
+            return None;
+        }
+        pickers.insert(id, crate::counted::Counted::new(sender));
+        drop(pickers);
+        self.effect(ShellEffect::ChooseSyncFolder { id, prompt });
+        Some((id, receiver))
+    }
+
+    pub(crate) fn pending_sync_picker(&self, id: uuid::Uuid) -> bool {
+        self.platform.sync_pickers.lock().contains_key(&id)
+    }
+
+    pub(crate) fn answer_sync_picker(&self, id: uuid::Uuid, folder: Option<String>) {
+        let waiter = self.platform.sync_pickers.lock().remove(&id);
+        if let Some(waiter) = waiter {
+            let _ = waiter.run(|sender| sender.try_send(folder));
+        }
+    }
+
+    pub fn settings_is_key(&self) -> bool {
+        *self.key_utility.lock() == Some(UtilityWindowKind::Settings)
+    }
+
+    pub fn platform_window(&self) -> Option<WindowId> {
+        self.platform_focus_window()
+    }
+
+    pub(super) fn load_app_icon(&self) {
+        let me = self.weak();
+        crate::app_icon_choice::load(self.config.data_dir.clone(), move |changed| {
+            if changed && let Some(coordinator) = me.upgrade() {
+                coordinator.effect(ShellEffect::ApplyAppIcon);
+                coordinator
+                    .signal
+                    .emit(ardia_ui::host_data::HostTopics::SYNC);
+            }
+        });
+    }
+
+    pub(super) fn apply_app_icon(&self) {
+        self.effect(ShellEffect::ApplyAppIcon);
+    }
+
+    pub(super) fn open_meadow_view(
+        &self,
+        _: bool,
+        _: bool,
+    ) -> Option<ardia_engine::NativeViewHandle> {
+        None
+    }
+}
+
+pub(super) fn forget_replaced_host(
+    _: *mut std::ffi::c_void,
+    _: Option<(NativeWindow, NativeView)>,
+) {
+}
+
+pub(super) fn report_record(
+    _: &Arc<crate::report::ReportHub>,
+    _: Arc<dyn UiHost>,
+    _: &mut gpui::Window,
+    _: &mut gpui::App,
+) {
+}
+
+pub(super) fn report_player(_: Option<&str>) -> Option<ardia_engine::NativeViewHandle> {
+    None
+}
+
+pub(super) fn pip_window_is_key() -> bool {
+    false
+}
+
+pub(super) fn set_meadow_alpha(_: f64) {}
+
+pub(super) fn close_meadow() {}
+
+pub(super) fn cover_screen(_: &gpui::Window) {}
+
+pub(super) fn app_active() -> bool {
+    true
+}
+
+#[cfg(any(target_os = "linux", windows))]
+pub(super) use crate::system_setup::background::{
+    apply as apply_onboarding_system, probed as onboarding_system,
+};
+
+#[cfg(not(any(target_os = "linux", windows)))]
+pub(super) fn onboarding_system() -> ardia_ui::OnboardingSystem {
+    ardia_ui::OnboardingSystem::default()
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+pub(super) fn apply_onboarding_system(
+    _: ardia_ui::OnboardingSystemChoice,
+    _: bool,
+    _: Option<std::path::PathBuf>,
+) {
+}
+
+pub(super) fn safari_access() -> bool {
+    false
+}

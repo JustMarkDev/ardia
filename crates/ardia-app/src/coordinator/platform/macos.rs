@@ -1,0 +1,168 @@
+use ardia_engine::{EngineBackend, EngineWindowId, NativeView, NativeWindow};
+use ardia_state::WindowId;
+use ardia_ui::UtilityWindowKind;
+use parking_lot::Mutex;
+
+use super::{AppCoordinator, EngineSide};
+pub(super) use crate::main_thread::mac::app_active;
+pub(super) use crate::meadow::mac::cover_screen;
+pub(super) use crate::recorder::start as report_record;
+
+impl Drop for EngineSide {
+    fn drop(&mut self) {
+        for (_, view) in self.hosted.values() {
+            crate::hidden_pages::mac::forget_host(view.handle().as_ptr());
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct State {
+    settings_window: Mutex<Option<(gpui::WindowId, isize)>>,
+}
+
+impl AppCoordinator {
+    pub fn settings_is_key(&self) -> bool {
+        if self.backend() == EngineBackend::Mac {
+            use objc2::runtime::AnyObject;
+            use objc2::{class, msg_send};
+            if objc2_foundation::MainThreadMarker::new().is_some() {
+                let Some((_, number)) = *self.platform.settings_window.lock() else {
+                    return false;
+                };
+                return unsafe {
+                    let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+                    let key: *mut AnyObject = msg_send![app, keyWindow];
+                    if key.is_null() {
+                        return false;
+                    }
+                    let key_number: isize = msg_send![key, windowNumber];
+                    key_number == number
+                };
+            }
+        }
+        *self.key_utility.lock() == Some(UtilityWindowKind::Settings)
+    }
+
+    pub(crate) fn register_settings_window(
+        &self,
+        id: gpui::WindowId,
+        handle: ardia_engine::NativeWindowHandle,
+    ) {
+        let native = handle.0.cast::<objc2::runtime::AnyObject>();
+        let number: isize = unsafe { objc2::msg_send![native, windowNumber] };
+        *self.platform.settings_window.lock() = Some((id, number));
+    }
+
+    pub(crate) fn unregister_settings_window(&self, id: gpui::WindowId) {
+        let mut settings = self.platform.settings_window.lock();
+        if settings.is_some_and(|(window, _)| window == id) {
+            *settings = None;
+            self.follow_key_utility(None);
+        }
+    }
+
+    pub fn platform_window(&self) -> Option<WindowId> {
+        if self.config.hosts_native_windows {
+            return self.app_main_window();
+        }
+        self.platform_focus_window()
+    }
+
+    fn app_main_window(&self) -> Option<WindowId> {
+        let engine_window = self.hosted_engine_window(crate::hosted_input::main_window()?)?;
+        self.bridge.lock().windows.by_right(&engine_window).cloned()
+    }
+
+    pub(crate) fn window_of_native(&self, native: usize) -> Option<WindowId> {
+        let id = self.hosted_engine_window(native)?;
+        self.bridge.try_lock()?.windows.by_right(&id).cloned()
+    }
+
+    fn hosted_engine_window(&self, native: usize) -> Option<EngineWindowId> {
+        let side = self.side.get()?.try_borrow().ok()?;
+        side.hosted
+            .iter()
+            .find(|(_, (window, _))| window.handle().as_ptr() as usize == native)
+            .map(|(engine_window, _)| *engine_window)
+    }
+
+    pub(super) fn load_app_icon(&self) {}
+
+    pub(super) fn apply_app_icon(&self) {}
+
+    pub(super) fn open_meadow_view(
+        &self,
+        night: bool,
+        creeper: bool,
+    ) -> Option<ardia_engine::NativeViewHandle> {
+        let page = crate::meadow::write_page(self.config.data_dir.as_deref()?)?;
+        let meadow = crate::meadow::mac::create(&page, night, creeper)?;
+        let handle = ardia_engine::NativeViewHandle(meadow.view_ptr());
+        *crate::meadow::shown().lock() = Some(crate::meadow::Shown(meadow));
+        Some(handle)
+    }
+}
+
+pub(super) fn forget_replaced_host(
+    new_ptr: *mut std::ffi::c_void,
+    replaced: Option<(NativeWindow, NativeView)>,
+) {
+    if let Some((_, old_view)) = replaced
+        && old_view.handle().as_ptr() != new_ptr
+    {
+        crate::hidden_pages::mac::forget_host(old_view.handle().as_ptr());
+    }
+}
+
+pub(super) fn report_player(path: Option<&str>) -> Option<ardia_engine::NativeViewHandle> {
+    match path {
+        Some(path) => crate::recorder::open_player(path),
+        None => {
+            crate::recorder::close_player();
+            None
+        }
+    }
+}
+
+pub(super) fn pip_window_is_key() -> bool {
+    unsafe extern "C" {
+        fn ardia_pip_window_is_key() -> bool;
+    }
+    unsafe { ardia_pip_window_is_key() }
+}
+
+pub(super) fn set_meadow_alpha(alpha: f64) {
+    if let Some(shown) = crate::meadow::shown().lock().as_ref() {
+        shown.0.set_alpha(alpha);
+    }
+}
+
+pub(super) fn close_meadow() {
+    crate::meadow::shown().lock().take();
+}
+
+pub(super) fn onboarding_system() -> ardia_ui::OnboardingSystem {
+    crate::system_setup::probe(&crate::system_setup::PlatformSystem)
+}
+
+pub(super) fn apply_onboarding_system(
+    choice: ardia_ui::OnboardingSystemChoice,
+    allowed: bool,
+    dir: Option<std::path::PathBuf>,
+) {
+    let calls = crate::system_setup::PlatformSystem;
+    let before = crate::system_setup::probe(&calls);
+    let applied = crate::system_setup::apply(&calls, choice, before, allowed);
+    if applied.became_default
+        && choice.trial
+        && let Some(dir) = dir
+    {
+        crate::onboarding_doc::record_trial(&dir, ardia_state::store::now_ms());
+    }
+}
+
+pub(super) fn safari_access() -> bool {
+    std::env::var_os("HOME")
+        .is_some_and(|home| crate::import_readers::safari_has_access(std::path::Path::new(&home)))
+}

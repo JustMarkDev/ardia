@@ -40,8 +40,11 @@ const REVIEWED: &[(&str, &str)] = &[
     ),
     ("control_signals.rs add_observer block", "per-event"),
     ("control_signals.rs watch_user_idle thread", "per-event"),
-    ("coordinator.rs intro_music thread", "no-telemetry"),
-    ("coordinator.rs save_onboarding thread", "no-telemetry"),
+    ("coordinator/ui_host.rs intro_music thread", "no-telemetry"),
+    (
+        "coordinator/ui_host.rs save_onboarding thread",
+        "no-telemetry",
+    ),
     ("dev_hot_tokens.rs start_relay executor", "token-captured"),
     ("dev_hot_tokens/kqueue.rs start block", "no-telemetry"),
     (
@@ -299,7 +302,7 @@ const REVIEWED_QUEUES: &[(&str, &str)] = &[
     ("control_ops/logpoints.rs HELD", "data"),
     ("coordinator.rs events_ahead", "data"),
     ("coordinator.rs jobs", "token-captured"),
-    ("coordinator.rs page_icon_queue", "no-telemetry"),
+    ("coordinator/bridge.rs page_icon_queue", "no-telemetry"),
     ("download_hooks.rs order", "data"),
     ("download_mover.rs record_order", "data"),
     ("events_pump.rs outer", "data"),

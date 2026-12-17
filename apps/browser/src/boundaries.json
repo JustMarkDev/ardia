@@ -771,6 +771,8 @@
         "crates/ardia-app/src/windows_updates.rs#pub fn allowed_redirect(",
         "crates/ardia-app/src/windows_updates.rs#pub fn download(",
         "crates/ardia-app/src/windows_updates.rs#pub fn hold(",
+        "crates/ardia-app/src/coordinator/quit/windows.rs#pub(crate) fn hold_update_for_quit(",
+        "crates/ardia-app/src/coordinator/quit.rs#pub(crate) fn take_update_for_committed_quit(",
         "crates/ardia-app/src/windows_updates.rs#pub fn install_at_quit(",
         "crates/ardia-app/src/windows_updates.rs#pub fn reopen_waiter(",
         "crates/ardia-app/src/windows_updates.rs#fn the_reopen_waiter_hands_its_inputs_over_in_its_own_environment",
@@ -3446,6 +3448,7 @@
         "crates/ardia-ui/src/window/viewports.rs#MAX_VIEWPORTS_PER_WINDOW",
         "crates/ardia-ui/src/window/viewports.rs#pub fn on_screen(",
         "crates/ardia-ui/src/shell_widgets.rs#pub fn plugin_widgets(",
+        "crates/ardia-app/src/coordinator/ui_host.rs#fn set_mounted_viewports(",
         "crates/ardia-app/src/tab_lifecycle.rs#MAX_VIEWPORTS_PER_WINDOW"
       ],
       "detected": false
