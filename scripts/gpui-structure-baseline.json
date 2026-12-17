@@ -58,7 +58,6 @@
     "crates/ardia-app/src/plugins/v3/manager_catalog.rs": 639,
     "crates/ardia-app/src/plugins/v3/manager.rs": 696,
     "crates/ardia-app/src/policy.rs": 715,
-    "crates/ardia-app/src/power_up.rs": 636,
     "crates/ardia-app/src/program_control.rs": 784,
     "crates/ardia-app/src/reconcile.rs": 3149,
     "crates/ardia-app/src/recorder.rs": 1346,
