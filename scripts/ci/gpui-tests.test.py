@@ -1883,9 +1883,9 @@ class ScopeTest(unittest.TestCase):
         full = self.plan(full=True)
         self.assertTrue(all(full[f"run_{flag}"] for flag in flags))
         self.assertFalse(full["macos_all_tests"])
-        self.assertEqual(full["windows_tests"], "all")
+        self.assertEqual(full["windows_tests"], "focused")
         self.assertEqual(full["linux_shards"], list(range(1, 6)))
-        self.assertEqual(full["windows_shards"], list(range(1, 6)))
+        self.assertEqual(full["windows_shards"], [1])
         self.assertEqual(self.planner.shard_list({"a"}, 5), [1])
         self.assertEqual(self.planner.shard_list({"a", "b"}, 5), [1])
         self.assertEqual(self.planner.shard_list({"a", "b", "c"}, 5), [1, 2, 3])
@@ -1934,7 +1934,12 @@ class ScopeTest(unittest.TestCase):
         self.assertEqual(scope["windows_tests"], "focused")
         scope = self.plan("crates/ardia-state/src/lib.rs", "crates/ardia-app/src/probe_windows.rs")
         self.assertEqual(scope["windows_test_crates_csv"], "ardia-app")
+        self.assertEqual(scope["windows_tests"], "focused")
         self.assertFalse(scope["run_macos_bundle"])
+        self.packages["crates/ardia-fs"] = {"name": "ardia-fs", "dependencies": []}
+        mixed_uncovered = self.plan("crates/ardia-app/src/lib.rs", "crates/ardia-fs/src/beneath_windows.rs")
+        self.assertTrue(mixed_uncovered["run_linux_portable"])
+        self.assertEqual(mixed_uncovered["windows_tests"], "all")
 
     def test_mobile_only_crates_are_excluded_from_desktop_gpui_plans(self):
         self.packages["crates/ardia-mobile"] = {"name": "ardia-mobile", "dependencies": []}
@@ -1996,8 +2001,9 @@ class ScopeTest(unittest.TestCase):
         for path, (_, _, platforms) in zip(paths, cases):
             self.assertEqual(changes.get(path, set()), platforms, path)
             scope = self.planner.plan(self.packages, [path], changes={path: platforms})
-            self.assertEqual(scope["windows_tests"], "all" if "windows" in platforms else "none")
-            self.assertEqual(scope["windows_shards"], list(range(1, 6)) if "windows" in platforms else [1])
+            expected_win = "focused" if "windows" in platforms else "none"
+            self.assertEqual(scope["windows_tests"], expected_win)
+            self.assertEqual(scope["windows_shards"], [1])
             self.assertEqual(scope["run_macos"], "macos" in platforms)
             self.assertEqual(scope["run_linux_os"], "linux" in platforms)
 
@@ -2037,7 +2043,7 @@ class ScopeTest(unittest.TestCase):
             self.assertEqual(changes["crates/ardia-app/src/posix_child.rs"], {"linux", "macos"})
             toast_scope = self.planner.plan(self.packages, ["crates/ardia-app/src/notifications_toast.rs"], changes={"crates/ardia-app/src/notifications_toast.rs": changes["crates/ardia-app/src/notifications_toast.rs"]})
             self.assertTrue(toast_scope["run_windows_lint"] and toast_scope["run_windows_tests"])
-            self.assertEqual(toast_scope["windows_tests"], "all")
+            self.assertEqual(toast_scope["windows_tests"], "focused")
             self.assertFalse(toast_scope["run_macos"])
 
     def test_build_script_target_branches_and_not_unix_focused_windows_tests(self):
@@ -2087,7 +2093,7 @@ class ScopeTest(unittest.TestCase):
             self.assertIn(("adopt", "not_linux_test"), direct)
             self.assertNotIn(("adopt", "unix_only_attr_test"), direct)
             self.assertNotIn(("adopt", "portable_only"), direct)
-            self.assertEqual(self.planner.plan(self.packages, ["crates/ardia-app/src/import_run.rs"], changes=changes)["windows_tests"], "all")
+            self.assertEqual(self.planner.plan(self.packages, ["crates/ardia-app/src/import_run.rs"], changes=changes)["windows_tests"], "focused")
             gpui_pr = self.plan("third_party/gpui/gpui/src/lib.rs")
             self.assertTrue(gpui_pr["run_windows_lint"])
             self.assertFalse(gpui_pr["run_windows_tests"])
