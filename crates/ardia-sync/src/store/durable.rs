@@ -1,6 +1,30 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+#[cfg(unix)]
+#[path = "durable/unix.rs"]
+mod platform;
+#[cfg(not(unix))]
+#[path = "durable/non_unix.rs"]
+mod platform;
+
+#[cfg(windows)]
+#[path = "durable/windows.rs"]
+mod flush;
+#[cfg(not(windows))]
+#[path = "durable/flush_folder.rs"]
+mod flush;
+
+#[cfg(target_os = "macos")]
+#[path = "durable/macos.rs"]
+mod sync;
+#[cfg(not(target_os = "macos"))]
+#[path = "durable/sync_all.rs"]
+mod sync;
+
+use flush::{flush_dir, open_to_flush};
+use sync::full_fsync;
+
 pub trait Durable: Send + Sync {
     fn read(&self, path: &Path) -> io::Result<Option<Vec<u8>>>;
     fn read_regular(&self, path: &Path) -> io::Result<Option<Vec<u8>>> {
@@ -126,26 +150,9 @@ fn open_any(path: &Path) -> io::Result<Option<(std::fs::File, u64)>> {
 }
 
 fn open_regular(path: &Path) -> io::Result<Option<(std::fs::File, u64)>> {
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    #[cfg(not(unix))]
-    match std::fs::symlink_metadata(path) {
-        Ok(meta) if !meta.file_type().is_file() => return Err(not_a_file(path)),
-        Err(problem) if problem.kind() == io::ErrorKind::NotFound => return Ok(None),
-        _ => {}
-    }
-    let file = match options.open(path) {
+    let file = match platform::open_without_following(path) {
         Ok(file) => file,
         Err(problem) if problem.kind() == io::ErrorKind::NotFound => return Ok(None),
-        #[cfg(unix)]
-        Err(problem) if problem.raw_os_error() == Some(libc::ELOOP) => {
-            return Err(not_a_file(path));
-        }
         Err(problem) => return Err(problem),
     };
     let meta = file.metadata()?;
@@ -204,70 +211,6 @@ pub fn full_flush_may_fall_back(errno: i32) -> bool {
 
 fn not_supported() -> io::Error {
     io::Error::new(io::ErrorKind::Unsupported, "this disk can't flush that")
-}
-
-#[cfg(target_os = "macos")]
-fn full_fsync(file: &std::fs::File) -> io::Result<()> {
-    use std::os::fd::AsRawFd;
-    let done = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_FULLFSYNC) };
-    if done != -1 {
-        return Ok(());
-    }
-    let problem = io::Error::last_os_error();
-    match problem.raw_os_error() {
-        Some(errno) if full_flush_may_fall_back(errno) => file.sync_all(),
-        _ => Err(problem),
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-fn full_fsync(file: &std::fs::File) -> io::Result<()> {
-    file.sync_all()
-}
-
-#[cfg(windows)]
-fn flush_dir(dir: &Path) -> io::Result<()> {
-    use std::os::windows::fs::OpenOptionsExt as _;
-    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
-    const ACCESS_DENIED: i32 = 5;
-    const INVALID_FUNCTION: i32 = 1;
-    const INVALID_PARAMETER: i32 = 87;
-    let flushed = std::fs::OpenOptions::new()
-        .write(true)
-        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
-        .open(dir)
-        .and_then(|folder| folder.sync_all());
-    match flushed {
-        Err(problem)
-            if matches!(
-                problem.raw_os_error(),
-                Some(ACCESS_DENIED | INVALID_FUNCTION | INVALID_PARAMETER)
-            ) =>
-        {
-            Err(not_supported())
-        }
-        other => other,
-    }
-}
-
-#[cfg(windows)]
-fn open_to_flush(path: &Path) -> io::Result<std::fs::File> {
-    std::fs::OpenOptions::new().write(true).open(path)
-}
-
-#[cfg(not(windows))]
-fn open_to_flush(path: &Path) -> io::Result<std::fs::File> {
-    std::fs::File::open(path)
-}
-
-#[cfg(not(windows))]
-fn flush_dir(dir: &Path) -> io::Result<()> {
-    match std::fs::File::open(dir).and_then(|d| full_fsync(&d)) {
-        Err(problem) if problem.raw_os_error().is_some_and(full_flush_may_fall_back) => {
-            Err(not_supported())
-        }
-        other => other,
-    }
 }
 
 struct FileLock {

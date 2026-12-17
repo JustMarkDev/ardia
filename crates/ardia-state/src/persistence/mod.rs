@@ -4,8 +4,32 @@ pub mod migrations;
 pub mod pin_guard;
 pub mod session;
 
+#[cfg(unix)]
+#[path = "unix.rs"]
+mod platform;
+#[cfg(not(unix))]
+#[path = "non_unix.rs"]
+mod platform;
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[path = "rename_exclusive.rs"]
+mod rename;
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[path = "rename_unsupported.rs"]
+mod rename;
+
+#[cfg(windows)]
+#[path = "windows.rs"]
+mod directory_sync;
+#[cfg(not(windows))]
+#[path = "sync_folder.rs"]
+mod directory_sync;
+
+use directory_sync::sync_dir;
+use platform::private_new_file;
+use rename::rename_no_replace;
 use serde_json::Value;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -139,14 +163,7 @@ fn not_regular() -> io::Error {
 }
 
 fn open_regular(path: &Path) -> io::Result<Option<File>> {
-    let mut options = OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NONBLOCK);
-    }
-    match options.open(path) {
+    match platform::read_options().open(path) {
         Ok(file) if file.metadata()?.is_file() => Ok(Some(file)),
         Ok(_) => Err(not_regular()),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -161,17 +178,6 @@ pub fn aside_name(name: &str, now: i64, n: u64) -> String {
     )
 }
 
-fn private_new_file() -> OpenOptions {
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(PRIVATE_FILE_MODE);
-    }
-    options
-}
-
 fn create_private_root(root: &Path) -> io::Result<()> {
     if root.is_dir() {
         return Ok(());
@@ -180,25 +186,11 @@ fn create_private_root(root: &Path) -> io::Result<()> {
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
     {
-        let mut parents = fs::DirBuilder::new();
-        parents.recursive(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::DirBuilderExt;
-            parents.mode(SHARED_PARENT_MODE);
-        }
-        parents.create(parent)?;
+        platform::directory(SHARED_PARENT_MODE)
+            .recursive(true)
+            .create(parent)?;
     }
-    #[cfg(unix)]
-    let builder = {
-        use std::os::unix::fs::DirBuilderExt;
-        let mut builder = fs::DirBuilder::new();
-        builder.mode(PRIVATE_FOLDER_MODE);
-        builder
-    };
-    #[cfg(not(unix))]
-    let builder = fs::DirBuilder::new();
-    match builder.create(root) {
+    match platform::directory(PRIVATE_FOLDER_MODE).create(root) {
         Err(problem) if problem.kind() != io::ErrorKind::AlreadyExists => Err(problem),
         _ => Ok(()),
     }
@@ -219,26 +211,6 @@ fn plain_name(name: &str) -> Result<&str, PersistError> {
 
 fn keep_aside_link(from: &Path, to: &Path) -> io::Result<()> {
     fs::hard_link(from, to)
-}
-
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
-    rustix::fs::renameat_with(
-        rustix::fs::CWD,
-        from,
-        rustix::fs::CWD,
-        to,
-        rustix::fs::RenameFlags::NOREPLACE,
-    )
-    .map_err(io::Error::from)
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
-fn rename_no_replace(_from: &Path, _to: &Path) -> io::Result<()> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "atomic no-replace rename unsupported on this platform",
-    ))
 }
 
 impl DataDir {
@@ -543,30 +515,6 @@ impl DataDir {
             .collect();
         names.sort();
         names
-    }
-}
-
-fn sync_dir(root: &Path) -> io::Result<()> {
-    #[cfg(windows)]
-    {
-        let _ = root;
-        Ok(())
-    }
-    #[cfg(not(windows))]
-    {
-        let dir = File::open(root)?;
-        match dir.sync_all() {
-            Ok(()) => Ok(()),
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    io::ErrorKind::InvalidInput | io::ErrorKind::Unsupported
-                ) =>
-            {
-                Ok(())
-            }
-            Err(e) => Err(e),
-        }
     }
 }
 
