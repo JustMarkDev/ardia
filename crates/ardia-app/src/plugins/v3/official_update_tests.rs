@@ -5,6 +5,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use ardia_ui::host::{OfficialPlugin, OfficialPluginState};
 
+use super::fake_engine::WAIT;
+use super::hot_reload::HotReloader;
 use super::manager::Manager;
 use super::official::read_receipts;
 use super::official::tests::{archive, entry, saved};
@@ -175,6 +177,34 @@ fn an_enabled_official_plugin_updates_at_start_and_runs_the_new_version_with_its
     assert!(bench.manager.official_updates_due().is_empty());
     assert!(!bench.manager.installing_official("cli"));
     bench.manager.shutdown();
+}
+
+#[test]
+fn a_late_folder_event_after_a_manual_update_does_not_restart_the_new_copy() {
+    let bench = bench();
+    installed_at(&bench, "1.0.0");
+    let manager = &bench.manager;
+    enable(manager, "cli");
+    let hot = HotReloader::new(manager);
+    manager.install_hot(Arc::clone(&hot));
+    hot.track(manager.hot_targets());
+    assert!(hot.idle(WAIT));
+
+    let newer = archive("1.1.0", "");
+    manager.set_official_catalog(vec![pinned(&newer, "1.1.0")]);
+    let shelf = Shelf::holding(&[(CLI_URL, &newer)]);
+    manager
+        .update_official("cli", shelf.as_ref())
+        .unwrap()
+        .unwrap();
+    let running = manager.running("cli").unwrap();
+    assert_eq!(running.manifest.version, "1.1.0");
+    assert!(hot.idle(WAIT));
+    assert_eq!(hot.rescan("cli"), None);
+
+    std::fs::write(running.dir.join("main.js"), "export default {};").unwrap();
+    assert!(hot.rescan("cli").unwrap().restarts_runtime());
+    manager.shutdown();
 }
 
 #[test]

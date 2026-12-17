@@ -137,6 +137,10 @@ impl HotReloader {
     }
 
     pub fn track(self: &Arc<Self>, running: Vec<Tracked>) {
+        self.track_replacing(running, None);
+    }
+
+    pub(super) fn track_replacing(self: &Arc<Self>, running: Vec<Tracked>, replaced: Option<&str>) {
         if self.stopped() {
             return;
         }
@@ -145,10 +149,9 @@ impl HotReloader {
             let before: Vec<String> = state.watched.keys().cloned().collect();
             let mut next = BTreeMap::new();
             for tracked in running {
-                let known = state
-                    .watched
-                    .remove(&tracked.id)
-                    .filter(|known| known.dir == tracked.dir);
+                let known = state.watched.remove(&tracked.id).filter(|known| {
+                    known.dir == tracked.dir && replaced != Some(tracked.id.as_str())
+                });
                 let watched = match known {
                     Some(known) => Watched {
                         manifest: tracked.manifest,
@@ -262,7 +265,15 @@ impl HotReloader {
     }
 
     pub fn rescan(&self, id: &str) -> Option<Plan> {
-        let dir = self.state.lock().watched.get(id)?.dir.clone();
+        self.rescan_with_epoch(id).map(|(_, plan)| plan)
+    }
+
+    fn rescan_with_epoch(&self, id: &str) -> Option<(u64, Plan)> {
+        let (dir, epoch) = {
+            let state = self.state.lock();
+            let watched = state.watched.get(id)?;
+            (watched.dir.clone(), watched.epoch)
+        };
         let fresh = (self.scanner)(dir.as_path());
         if self.stopped() {
             return None;
@@ -271,14 +282,14 @@ impl HotReloader {
         let watched = state
             .watched
             .get_mut(id)
-            .filter(|watched| watched.dir == dir)?;
+            .filter(|watched| watched.epoch == epoch)?;
         let older = watched.prints.replace(fresh)?;
         let changed = watched.prints.as_ref()?.changed_since(&older);
         let plan = match &watched.manifest {
             Some(manifest) => plan::plan(manifest, &changed),
             None => plan::unparsed(&changed),
         };
-        (!plan.is_empty()).then_some(plan)
+        (!plan.is_empty()).then_some((epoch, plan))
     }
 
     fn baseline(&self, id: &str, dir: &Path, epoch: u64) {
@@ -395,19 +406,28 @@ impl HotReloader {
                 Job::Baseline { id, dir, epoch } => self.baseline(&id, &dir, epoch),
                 Job::Rewatch => self.rewatch(),
                 Job::Rescan(id) => {
-                    if let Some(plan) = self.rescan(&id) {
-                        self.dispatch(&id, &plan);
+                    if let Some((epoch, plan)) = self.rescan_with_epoch(&id) {
+                        self.dispatch(&id, epoch, &plan);
                     }
                 }
             }
         }
     }
 
-    fn dispatch(&self, id: &str, plan: &Plan) {
+    fn dispatch(&self, id: &str, epoch: u64, plan: &Plan) {
         let Some(manager) = self.manager.upgrade().filter(|_| !self.stopped()) else {
             return;
         };
-        match apply(&manager, id, plan) {
+        let Some(outcome) = manager.apply_hot_reload_if(id, plan, || {
+            self.state
+                .lock()
+                .watched
+                .get(id)
+                .is_some_and(|watched| watched.epoch == epoch)
+        }) else {
+            return;
+        };
+        match outcome {
             Ok(()) => {
                 log::info!(target: "ardia_app::plugins::v3", "{id} hot-reloaded {} file(s)", plan.files.len())
             }

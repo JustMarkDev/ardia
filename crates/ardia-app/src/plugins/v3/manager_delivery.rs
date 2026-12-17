@@ -105,6 +105,12 @@ impl Manager {
             ardia_telemetry::counts::count("plugin_v3_official_cancelled");
         }
         self.discover_locked();
+        let hot = self.hot.lock().clone();
+        if installed.is_ok()
+            && let Some(hot) = hot
+        {
+            hot.track_replacing(self.hot_targets(), Some(name));
+        }
         let wanted = self
             .effective(name)
             .is_some_and(|effective| effective.enabled);

@@ -7,7 +7,7 @@ use super::{BUDGET, NOT_RUNNING};
 
 fn run(manager: &Arc<Manager>, id: &str, plan: &Plan) -> Result<(), String> {
     if plan.restarts_runtime() {
-        return manager.reload(id);
+        return manager.reload_locked(id);
     }
     let Some(pillars) = manager.pillars(id) else {
         return if plan.is_empty() {
@@ -15,7 +15,7 @@ fn run(manager: &Arc<Manager>, id: &str, plan: &Plan) -> Result<(), String> {
         } else if manager.is_running(id) {
             Err(format!("{id}: {NOT_RUNNING}"))
         } else {
-            manager.reload(id)
+            manager.reload_locked(id)
         };
     };
     let assets = if plan.page_assets {
@@ -42,6 +42,16 @@ fn record(manager: &Manager, id: &str, took: Duration, outcome: &Result<(), Stri
 }
 
 pub fn apply(manager: &Arc<Manager>, id: &str, plan: &Plan) -> Result<(), String> {
+    manager
+        .apply_hot_reload_if(id, plan, || true)
+        .expect("unconditional reload")
+}
+
+pub(in super::super) fn apply_locked(
+    manager: &Arc<Manager>,
+    id: &str,
+    plan: &Plan,
+) -> Result<(), String> {
     let started = Instant::now();
     let outcome = run(manager, id, plan);
     record(manager, id, started.elapsed(), &outcome);
