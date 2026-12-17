@@ -314,9 +314,9 @@ NSImage* Symbol(NSArray<NSString*>* names,
     _layout = ardia_pip_glass::LayoutFor(state.width, state.height, state.live,
                                          state.duration);
     [self place];
-    [self hoverButtonUnderPointer];
   }
   [self showGlyphs];
+  [self hoverButtonUnderPointer];
   [self showProgress];
   [self showShown:state.shown animated:state.animate];
   [self scheduleTick];
