@@ -71,13 +71,13 @@ impl SettingsWindowView {
             )
             || !chrome_slots::shown_for(SlotId::SettingsRoot, "settings", key)
         {
-            return stock(super::TITLEBAR);
+            return stock(super::titlebar_height());
         }
         div()
             .flex_1()
             .min_h_0()
             .w_full()
-            .pt(px(super::TITLEBAR))
+            .pt(px(super::titlebar_height()))
             .overflow_hidden()
             .flex()
             .flex_col()

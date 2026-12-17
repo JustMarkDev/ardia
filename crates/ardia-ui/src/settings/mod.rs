@@ -48,17 +48,24 @@ use crate::host_data::{HostLink, HostTopics, SyncStatus};
 use crate::keybindings::{self, Dismiss, RunCommand, RunReservedCommand};
 use crate::look::{Look, ui_font};
 use crate::msg::{Emit, Msg};
-use crate::primitives::controls::IconButton;
 use crate::primitives::icons::{Icon, icon};
-use crate::primitives::list::ListRow;
 use crate::primitives::text_input::{InputEvent, InputStyle, TextInput};
 use crate::primitives::tokens::{radius, space, type_size};
+use crate::primitives::{controls::NavigationCapsule, list::ListRow};
 use crate::settings::rows::Pane;
 use crate::store_link::StoreLink;
 use crate::window::backdrop::BackdropDriver;
 
 pub const TITLEBAR: f32 = 52.0;
 pub const NAV_WIDTH: f32 = 208.;
+
+pub fn titlebar_height() -> f32 {
+    if crate::window::caption_buttons::platform() == Platform::Windows {
+        crate::window::caption_buttons::WINDOWS_BUTTON_HEIGHT
+    } else {
+        TITLEBAR
+    }
+}
 pub const PANE_ROW_HEIGHT: f32 = 32.;
 pub const PANE_TILE: f32 = 20.0;
 pub const PANE_SYMBOL: f32 = 11.0;
@@ -868,8 +875,11 @@ impl SettingsWindowView {
         if let Some(index) =
             panes::block_index(&self.state.settings, &self.system, row.pane, row.id)
         {
-            self.scroll
-                .scroll_to_item_with_insets(index, px(TITLEBAR), px(panes::PANE_BOTTOM));
+            self.scroll.scroll_to_item_with_insets(
+                index,
+                px(titlebar_height()),
+                px(panes::PANE_BOTTOM),
+            );
         } else {
             ardia_telemetry::counts::count("settings_reveal_misses");
         }
@@ -2609,7 +2619,7 @@ impl SettingsWindowView {
             .right_0()
             .block_mouse_except_scroll()
             .flex_none()
-            .h(px(TITLEBAR))
+            .h(px(titlebar_height()))
             .px(px(space::L))
             .when(windows, |this| this.pr(px(0.)))
             .flex()
@@ -2624,38 +2634,36 @@ impl SettingsWindowView {
                 }
                 crate::sidebar::header::titlebar_press(event, window)
             })
-            .child(
-                div().debug_selector(|| "settings-back".into()).child(
-                    IconButton::new("settings-back", Icon::ChevronLeft, &p)
-                        .square(28., 6.)
-                        .glyph(14.)
-                        .disabled(!self.can_go_back())
-                        .tooltip("Back", &p)
-                        .on_click(
-                            self.emit
-                                .click(Msg::Command(SharedString::new_static("settings:back"))),
-                        ),
-                ),
-            )
-            .child(
-                div().debug_selector(|| "settings-forward".into()).child(
-                    IconButton::new("settings-forward", Icon::ChevronRight, &p)
-                        .square(28., 6.)
-                        .glyph(14.)
-                        .disabled(!self.can_go_forward())
-                        .tooltip("Forward", &p)
-                        .on_click(
-                            self.emit
-                                .click(Msg::Command(SharedString::new_static("settings:forward"))),
-                        ),
-                ),
-            )
+            .child(NavigationCapsule {
+                id: "settings-navigation",
+                p,
+                labels: ["Back", "Forward"],
+                enabled: [self.can_go_back(), self.can_go_forward()],
+                on_navigate: std::rc::Rc::new({
+                    let emit = self.emit.clone();
+                    move |index, window, cx| {
+                        let command = if index == 0 {
+                            "settings:back"
+                        } else {
+                            "settings:forward"
+                        };
+                        emit.send(Msg::Command(SharedString::new_static(command)), window, cx);
+                    }
+                }),
+            })
             .child(
                 div()
                     .debug_selector(|| "settings-title".into())
-                    .ml(px(8.))
+                    .absolute()
+                    .left(px(TITLEBAR * 2.))
+                    .right(px(TITLEBAR * 2.))
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .text_size(px(type_size::title()))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .truncate()
                     .child(self.title()),
             )
             .when_some(controls, |this, controls| {
@@ -2765,7 +2773,7 @@ impl SettingsWindowView {
                     .left_0()
                     .top_0()
                     .w(px(NAV_WIDTH))
-                    .h(px(TITLEBAR))
+                    .h(px(titlebar_height()))
                     .on_mouse_down(MouseButton::Left, |event, window, _| {
                         crate::sidebar::header::titlebar_press(event, window)
                     }),
