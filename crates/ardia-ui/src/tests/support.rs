@@ -232,10 +232,7 @@ impl Browser {
             ardia_state::persistence::session::LoadOptions::default(),
         );
         assert_eq!(dropped, 0, "the saved session dropped rows on reopening");
-        self.handle
-            .update(cx, |_, window, _| window.remove_window())
-            .expect("the window is open");
-        cx.run_until_parked();
+        self.remove_window(cx);
         cx.update(bind_global_keybindings);
         let restored = BrowserState::from_session(data, ardia_state::store::now_ms());
         assert!(
@@ -433,7 +430,18 @@ impl Browser {
             .clone()
     }
 
+    pub fn remove_window(&self, cx: &mut TestAppContext) {
+        self.update(cx, |_, window, _| window.remove_window());
+        cx.run_until_parked();
+    }
+
     pub fn new_tab(&self, cx: &mut TestAppContext, url: &str) -> TabId {
+        let tab = self.dispatch_new_tab(url);
+        cx.run_until_parked();
+        tab
+    }
+
+    pub fn dispatch_new_tab(&self, url: &str) -> TabId {
         let outcome = self
             .host
             .store()
@@ -445,7 +453,6 @@ impl Browser {
                 },
             })
             .expect("a new tab");
-        cx.run_until_parked();
         outcome.tab.expect("a tab id")
     }
 

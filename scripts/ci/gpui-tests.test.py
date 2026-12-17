@@ -938,10 +938,10 @@ class RunnerTest(unittest.TestCase):
 
     def test_linux_starts_expensive_ui_sweeps_on_separate_shards_before_ordinary_batches(self):
         heavy = {
-            "tests::titlebar_double_click_targets::double_clicking_any_top_bar_control_high_or_centred_never_zooms": 600,
-            "tests::config_matrix::the_fast_matrix_matches_its_baseline_for_folds_in_the_sidebar": 350,
-            "tests::top_apps_boundary::a_row_swept_across_six_top_apps_and_collapsed_pinned_folders_never_flips_back": 250,
-            "tests::top_apps_boundary::a_row_swept_across_nine_top_apps_and_collapsed_pinned_folders_never_flips_back": 250,
+            "tests::titlebar_double_click_targets::double_clicking_any_top_bar_control_high_or_centred_never_zooms": 1000,
+            "tests::config_matrix::the_fast_matrix_matches_its_baseline_for_folds_in_the_sidebar": 700,
+            "tests::top_apps_boundary::a_row_swept_across_six_top_apps_and_collapsed_pinned_folders_never_flips_back": 1000,
+            "tests::top_apps_boundary::a_row_swept_across_nine_top_apps_and_collapsed_pinned_folders_never_flips_back": 1000,
             "tests::nested_fold::nested_folds_of_400_tabs_with_the_active_tab_outside_stay_inside_the_frame_budget": 150,
         }
         ordinary = [
@@ -960,6 +960,61 @@ class RunnerTest(unittest.TestCase):
         )
         self.assertEqual([job.names for shard in shards for job in shard[1:]], [ordinary])
         self.assertCountEqual((job.identity(n) for shard in shards for job in shard for n in job.names), expected)
+
+    def test_linux_balances_full_sweeps_and_starts_state_outliers_before_batches(self):
+        sweeps = [
+            f"tests::top_apps_boundary::a_row_swept_across_{layout}_top_apps_and_collapsed_pinned_folders_never_flips_back"
+            for layout in ("three", "six", "nine", "balanced")
+        ]
+        titlebar = "tests::titlebar_double_click_targets::double_clicking_any_top_bar_control_high_or_centred_never_zooms"
+        ui = [
+            *sweeps, titlebar,
+            "tests::top_apps_boundary::a_row_held_at_the_edge_of_six_top_apps_settles_from_above",
+            "tests::top_apps_boundary::a_row_held_at_the_edge_of_six_top_apps_settles_from_below",
+            "tests::top_apps_scale::top_apps_keep_their_columns_on_1x_and_3x_displays",
+            "tests::top_apps_scale::top_apps_keep_their_columns_at_every_fractional_scale",
+            "tests::config_matrix::the_fast_matrix_matches_its_baseline_for_folds_in_the_sidebar",
+            *(f"tests::nested_fold::nested_folds_of_400_tabs_with_the_active_tab_{active}_stay_inside_the_frame_budget"
+              for active in ("inner", "outer", "outside")),
+        ]
+        state = [
+            "store::a_stale_base_is_refused_so_a_dispatch_in_between_is_never_lost",
+            "groups_placement_io_scale::scale_benchmarks_groups_placement_cycle_pin_unload_and_bookmarks",
+            "reduce_scale::a_page_update_and_a_tab_switch_cost_at_scale",
+            "action_sequences::any_sequence_of_actions_keeps_the_state_consistent",
+        ]
+        app = [
+            "race_lab::control_writes::class6_a_reply_only_writes_while_its_request_is_still_the_latest",
+            "adopt::tests::backup_manifest_scan_and_partial_limits_are_enforced",
+            "os_secrets::secret_service::test",
+        ]
+        standard = [
+            ("ardia-app", "ardia_app", ("lib",), Path("app"), self.scratch),
+            ("ardia-state", "integration", ("test",), Path("state"), self.scratch),
+            ("ardia-ui", "ardia_ui", ("lib",), Path("ui"), self.scratch),
+        ]
+        ordinary = [f"store::fast_{n}" for n in range(800)]
+        with patch.object(gpui, "list_libtests", side_effect=[[], app, [], state + ordinary, [], ui]):
+            jobs, expected, _ = gpui.linux_libtest_jobs(standard, [row[0] for row in standard])
+        shards = [gpui.shard_libtest_jobs(jobs, i, 5) for i in range(1, 6)]
+        self.assertCountEqual((j.identity(n) for shard in shards for j in shard for n in j.names), expected)
+        weights = [sum(j.weight for j in shard) for shard in shards]
+        self.assertLessEqual(max(weights) - min(weights), 4)
+        leaders = set(sweeps + [titlebar])
+        outliers = set(ui + state)
+        for shard in shards:
+            started = []
+            with contextlib.redirect_stdout(io.StringIO()):
+                gpui.run_libtest_jobs(
+                    shard[::-1], workers=1, race_limit=1, race_first=False,
+                    run_job=lambda job: started.append(job) or set(job.names),
+                )
+            self.assertIn(started[0].names[0], leaders)
+            self.assertEqual([j.weight for j in started], sorted((j.weight for j in shard), reverse=True))
+            for job in started:
+                if outliers.intersection(job.names):
+                    self.assertEqual(len(job.names), 1)
+                    self.assertGreater(job.weight, gpui.LIBTEST_SECRET_SERVICE_WEIGHT)
 
     def test_shard_libtest_jobs_spreads_heavy_singletons_and_race_jobs_evenly(self):
         app, integ, ui = Path("a.exe"), Path("i.exe"), Path("u.exe")
@@ -1403,11 +1458,11 @@ class RunnerTest(unittest.TestCase):
 
     def test_slow_libtest_chunks_name_their_tests(self):
         jobs = [gpui.LibtestJob("ardia-app", "ardia_app", Path("a.exe"), self.scratch, ["slow_one", "slow_two"])]
-        clock = itertools.count(0.0, gpui.LIBTEST_SLOW_SECONDS + 1.0)
+        clock = itertools.count(0.0, 25.3)
         out = io.StringIO()
         with patch.object(gpui.time, "monotonic", side_effect=lambda: next(clock)), contextlib.redirect_stdout(out):
             gpui.run_libtest_jobs(jobs, workers=1, race_limit=1, run_job=lambda job: set(job.names))
-        self.assertRegex(out.getvalue(), r"2 test\(s\) in \d+\.\ds: slow_one slow_two")
+        self.assertIn("2 test(s) in 25.3s: slow_one slow_two", out.getvalue())
         fast = itertools.count(0.0, 1.0)
         out = io.StringIO()
         with patch.object(gpui.time, "monotonic", side_effect=lambda: next(fast)), contextlib.redirect_stdout(out):
@@ -3355,7 +3410,8 @@ class WindowsArchiveTest(unittest.TestCase):
                 return ["secret_service::roundtrip"]
             return ["t1"]
 
-        def fake_run_jobs(jobs, *, workers, race_limit):
+        def fake_run_jobs(jobs, *, workers, race_limit, race_first):
+            self.assertFalse(race_first)
             self.assertEqual(race_limit, 1)
             passed = set()
             for job in jobs:

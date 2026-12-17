@@ -577,10 +577,11 @@ fn a_stale_base_is_refused_so_a_dispatch_in_between_is_never_lost() {
         let done = Arc::clone(&done);
         std::thread::spawn(move || {
             start.wait();
-            for i in 0..tabs {
-                new_tab(&store, &window, &format!("https://n{i}.test/"));
-            }
+            let opened: Vec<_> = (0..tabs)
+                .map(|i| new_tab(&store, &window, &format!("https://n{i}.test/")))
+                .collect();
             done.store(true, Ordering::SeqCst);
+            opened
         })
     };
     start.wait();
@@ -606,18 +607,15 @@ fn a_stale_base_is_refused_so_a_dispatch_in_between_is_never_lost() {
             Err(Mismatch) => refused += 1,
         }
     }
-    writer.join().unwrap();
+    let opened = writer.join().unwrap();
     let state = store.snapshot();
-    let opened = (0..tabs)
-        .filter(|i| {
-            let url = format!("https://n{i}.test/");
-            state.tabs.values().any(|t| t.url == url)
-        })
-        .count();
-    assert_eq!(
-        opened, tabs,
-        "every dispatched tab survives ({installed} installed, {refused} refused)"
-    );
+    for (i, id) in opened.iter().enumerate() {
+        assert_eq!(
+            state.tabs[id].url,
+            format!("https://n{i}.test/"),
+            "dispatched tab {id} survives ({installed} installed, {refused} refused)"
+        );
+    }
     assert_eq!(
         state.profiles[&ardia_state::ProfileId::default_profile()].name,
         format!("P{}", installed - 1)

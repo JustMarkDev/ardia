@@ -76,11 +76,26 @@ WINDOWS_RACE_LAB_THREADS = 2
 LIBTEST_CHUNK_TESTS = 4
 LIBTEST_RACE_CHUNK_TESTS = 1
 LIBTEST_SINGLETON_WEIGHTS = (
+    ("tests::titlebar_double_click_targets::double_clicking_any_top_bar_control_high_or_centred_never_zooms", 1000),
+    ("tests::top_apps_boundary::a_row_swept_across_", 1000),
     ("race_lab::control_writes::class6_a_reply_only_writes_while_its_request_is_still_the_latest", 900),
-    ("tests::titlebar_double_click_targets::double_clicking_any_top_bar_control_high_or_centred_never_zooms", 600),
+    ("tests::config_matrix::the_fast_matrix_matches_its_baseline_for_folds_in_the_sidebar", 700),
+    ("gpui_chaos_isolation::seeded_shared_top_apps_and_link_isolation", 520),
     ("adopt::tests::backup_manifest_scan_and_partial_limits_are_enforced", 500),
-    ("tests::config_matrix::the_fast_matrix_matches_its_baseline_for_folds_in_the_sidebar", 350),
-    ("tests::top_apps_boundary::a_row_swept_across_", 250),
+    ("store::a_stale_base_is_refused_so_a_dispatch_in_between_is_never_lost", 500),
+    ("tests::top_apps_boundary::a_row_held_at_the_edge_of_six_top_apps_", 480),
+    ("groups_placement_io_scale::scale_benchmarks_groups_placement_cycle_pin_unload_and_bookmarks", 440),
+    ("store::harness::scenarios::the_store_keeps_every_invariant_at_every_crash_point_and_failed_write", 400),
+    ("reduce_scale::a_page_update_and_a_tab_switch_cost_at_scale", 340),
+    ("store::harness::scenarios::migrating_each_legacy_shape_keeps_the_safety_invariants_at_every_crash_point", 300),
+    ("tests::config_matrix::the_fast_matrix_matches_its_baseline_for_", 250),
+    ("tests::top_apps_scale::top_apps_keep_their_columns_", 240),
+    ("fast::tests::layers_oracle::frames_drawn_through_scroll_layers_", 220),
+    ("fast::tests::layers_oracle::list_frames_drawn_through_scroll_layers_", 220),
+    ("fast::tests::layers_oracle::accessibility_trees_built_through_scroll_layers_", 220),
+    ("tests::titlebar_double_click_targets::right_clicking_top_bar_controls_does_not_open_the_window_menu", 200),
+    ("action_sequences::any_sequence_of_actions_keeps_the_state_consistent", 200),
+    ("fast::tests::oracle::incremental_", 150),
     ("tests::nested_fold::nested_folds_of_400_tabs_", 150),
     ("race_lab::control_writes::", 120),
     ("race_lab::", 40),
@@ -95,7 +110,7 @@ WINDOWS_HARNESS_WEIGHTS = {
 WINDOWS_CHECKS_WEIGHT = 360
 LIBTEST_SECRET_SERVICE_WEIGHT = 8
 LIBTEST_CHUNK_CHARS = 12000
-LIBTEST_SLOW_SECONDS = 60
+LIBTEST_SLOW_SECONDS = 5
 LIBTEST_STARTED = re.compile(r"^test (\S+)(?: - [a-z ]+)? \.\.\. ", re.MULTILINE)
 LIBTEST_OUTCOME = re.compile(r"^test (\S+)(?: - [a-z ]+)? \.\.\. (ok|FAILED|ignored)\b", re.MULTILINE)
 UTF8_OUTPUT = {"encoding": "utf-8", "errors": "replace"}
@@ -1085,9 +1100,9 @@ def run_libtest_job(job):
     )
 
 
-def run_libtest_jobs(jobs, *, workers, race_limit, run_job=None):
+def run_libtest_jobs(jobs, *, workers, race_limit, race_first=True, run_job=None):
     run_job = run_job or run_libtest_job
-    pending = sorted(jobs, key=lambda job: (not job.race, -job.weight, -len(job.names)))
+    pending = sorted(jobs, key=lambda job: (race_first and not job.race, -job.weight, -len(job.names)))
     ready = threading.Condition()
     running_races = [0]
     passed, failures = set(), []
@@ -1291,7 +1306,7 @@ def run_linux(
             f"in {len(jobs)} of {len(every_job)} libtest chunks on {workers} workers",
             flush=True,
         )
-        passed = run_libtest_jobs(jobs, workers=workers, race_limit=1) if jobs else set()
+        passed = run_libtest_jobs(jobs, workers=workers, race_limit=1, race_first=False) if jobs else set()
         if passed != expected:
             raise ValueError(f"linux: missing {sorted(expected - passed)}, unexpected {sorted(passed - expected)}")
         run_here = harnesses if last else []

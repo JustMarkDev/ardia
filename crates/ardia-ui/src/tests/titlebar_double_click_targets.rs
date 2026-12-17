@@ -372,8 +372,12 @@ fn double_clicking_any_top_bar_control_high_or_centred_never_zooms(cx: &mut Test
                     layout.name,
                     target.label
                 );
+                if !outcome.closed {
+                    fresh.remove_window(cx);
+                }
             }
         }
+        browser.remove_window(cx);
     }
 }
 
@@ -765,6 +769,8 @@ fn right_clicking_top_bar_controls_does_not_open_the_window_menu(cx: &mut TestAp
                 layout.name,
                 target.label
             );
+            browser.remove_window(cx);
         }
+        browser.remove_window(cx);
     }
 }
