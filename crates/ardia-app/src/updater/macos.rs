@@ -15,6 +15,21 @@ pub const CHOICE_SKIP: isize = 0;
 pub const CHOICE_INSTALL: isize = 1;
 pub const CHOICE_DISMISS: isize = 2;
 
+pub(super) use crate::update_prewarm::{reject as reject_prewarm, stop as stop_prewarm};
+pub(super) fn can_offer_restart(backend: Option<&Sparkle>) -> bool {
+    super::staged().is_some() || backend.is_some_and(Sparkle::has_ready_reply)
+}
+
+pub(super) fn clear_staged_for_skip(build: String) {
+    super::set_install_when_ready(false);
+    super::staging::STAGED.with(|staged| *staged.borrow_mut() = None);
+    super::staging::STAGED_ACTION.with(|action| *action.borrow_mut() = None);
+    if !build.is_empty() {
+        super::skip::mark_skip_sent(build);
+    }
+    set_pending(None);
+}
+
 pub fn attach(_coordinator: &std::sync::Arc<crate::coordinator::AppCoordinator>) {}
 pub fn held_update_dropped() {}
 pub fn remember_install_failure(_build: u64) {}

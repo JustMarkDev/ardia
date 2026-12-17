@@ -550,6 +550,12 @@ mod active {
 
     pub(crate) type Sparkle = super::DesktopSparkle<ActiveDriver>;
 
+    pub fn reject_prewarm() {}
+    pub fn stop_prewarm() {}
+    pub fn can_offer_restart(_backend: Option<&Sparkle>) -> bool {
+        crate::updater::pending_update().is_some_and(|pending| pending.downloaded)
+    }
+
     pub fn attach(coordinator: &Arc<AppCoordinator>) {
         super::attach_with::<ActiveDriver>(coordinator);
     }

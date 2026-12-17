@@ -1,6 +1,6 @@
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool, NSObject};
-use objc2::{AnyThread, DefinedClass, define_class, msg_send};
+use objc2::{DefinedClass, define_class, msg_send};
 use objc2_foundation::NSError;
 
 use super::platform::{
@@ -11,6 +11,8 @@ use super::{
     PendingUpdate, StagedAnswer, SwitchEvent, answer_for_staged, current_channel, note_later,
     pending_update, set_pending,
 };
+
+mod session;
 
 pub(crate) struct SendChoiceReply(pub(crate) block2::RcBlock<dyn Fn(isize)>);
 
@@ -130,7 +132,7 @@ define_class!(
                     }
                     StagedAnswer::Keep => {
                         crate::update_prewarm::warm(&build);
-                        if !super::dropping(&build) {
+                        if !super::staging::dropping(&build) {
                             set_pending(Some(PendingUpdate::ready(version)));
                         }
                         return reply.call((CHOICE_DISMISS,));
@@ -367,7 +369,7 @@ define_class!(
                 }
                 self.ivars().pending_install.reject();
                 crate::update_prewarm::reject();
-                super::clear_staged_for_skip(build.unwrap_or_default());
+                super::platform::clear_staged_for_skip(build.unwrap_or_default());
                 skip_keeping_skips(reply);
                 super::settle_now();
                 super::notify_updates();
@@ -500,96 +502,3 @@ define_class!(
         }
     }
 );
-
-impl QuietDriver {
-    pub(crate) fn new(standard: Retained<AnyObject>) -> Retained<QuietDriver> {
-        let this = QuietDriver::alloc().set_ivars(DriverIvars {
-            standard,
-            shown_build: std::cell::RefCell::new(None),
-            shown_version: std::cell::RefCell::new(None),
-            shown_channel: std::cell::RefCell::new(None),
-            check_cancel: std::cell::RefCell::new(None),
-            download_cancel: std::cell::RefCell::new(None),
-            ready_reply: std::cell::RefCell::new(None),
-            retry_termination: std::cell::RefCell::new(None),
-            superseded: std::cell::Cell::new(false),
-            download: std::cell::RefCell::new(crate::updater_progress::DownloadThrottle::default()),
-            extract: std::cell::RefCell::new(crate::updater_progress::ExtractThrottle::default()),
-            showing_standard: std::cell::Cell::new(false),
-            pending_install: crate::update_prewarm::PendingInstall::default(),
-        });
-        unsafe { msg_send![super(this), init] }
-    }
-
-    pub(crate) fn has_ready_or_retry(&self) -> bool {
-        self.ivars().ready_reply.borrow().is_some()
-            || self.ivars().retry_termination.borrow().is_some()
-    }
-
-    pub(crate) fn retry_termination(&self) -> bool {
-        let Some(retry) = self.ivars().retry_termination.borrow_mut().take() else {
-            return false;
-        };
-        let version = self.active_version();
-        note_later(SwitchEvent::Installing {
-            channel: current_channel(),
-            version: (!version.is_empty()).then_some(version),
-        });
-        super::settle_now();
-        super::notify_updates();
-        retry.call(());
-        true
-    }
-
-    pub(crate) fn dismiss_for_channel_switch(&self, next_channel: super::UpdateChannel) {
-        let ready = self.ivars().ready_reply.borrow_mut().take();
-        if let Some(ready) = ready {
-            if !super::on_channel(ready.channel.as_deref(), next_channel) {
-                self.ivars().superseded.set(true);
-                self.ivars().pending_install.reject();
-                crate::update_prewarm::reject();
-                *self.ivars().retry_termination.borrow_mut() = None;
-                super::clear_staged_for_skip(ready.build);
-                ready.reply.skip_keeping_skips();
-            } else {
-                ready.reply.call(CHOICE_DISMISS);
-            }
-            return;
-        }
-        if !self.active_on_channel(next_channel) {
-            self.ivars().superseded.set(true);
-            self.ivars().pending_install.reject();
-            crate::update_prewarm::reject();
-            *self.ivars().retry_termination.borrow_mut() = None;
-            if pending_update().is_some() {
-                set_pending(None);
-            }
-        }
-    }
-
-    fn active_channel(&self) -> Option<String> {
-        self.ivars()
-            .shown_channel
-            .borrow()
-            .clone()
-            .or_else(|| super::staged().and_then(|staged| staged.channel))
-    }
-
-    fn active_on_channel(&self, channel: super::UpdateChannel) -> bool {
-        super::on_channel(self.active_channel().as_deref(), channel)
-    }
-
-    fn session_compatible(&self) -> bool {
-        !self.ivars().superseded.get() && self.active_on_channel(current_channel())
-    }
-
-    fn active_version(&self) -> String {
-        self.ivars()
-            .shown_version
-            .borrow()
-            .clone()
-            .or_else(|| super::staged().map(|staged| staged.shown))
-            .or_else(|| pending_update().map(|pending| pending.version))
-            .unwrap_or_default()
-    }
-}
