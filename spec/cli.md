@@ -43,8 +43,11 @@ the signed digest), and runs its after-update actions once per version (`ardia s
 **Program control is on by default**, even before you install the command. Use Settings › Advanced › Let programs
 control Ardia, or Settings › Plugins › Command Line once installed. Turning it off there or choosing Stop on the
 control pill keeps it off across launches, installs and updates. Closing the pill only hides it.
+Older versions saved Off as the default. When a verified, approved Command Line starts with that old default
+and no recorded choice, Ardia saves On. A legacy approval without control does not restore it.
 If the engine fails to start or stops listening, Ardia records its own Off separately. Installing Command Line,
-updating an approved copy or migrating a legacy approval that included control restores that automatic Off to On.
+updating an approved copy (automatically or in Settings) or migrating a legacy approval that included control
+restores that automatic Off to On.
 Ardia counts the cause in `usage_counts.cli_control_self_stop_<cause>` (`policy`, `listen`, `deadline`, `stopped`, `other`).
 
 An install you approved moves to the version this Ardia pins by itself when the new version asks
