@@ -116,6 +116,7 @@ jobs:
       macos_crates_csv: ${{ steps.scope.outputs.macos_crates_csv }}
       macos_unify_crates_csv: ${{ steps.scope.outputs.macos_unify_crates_csv }}
       full: ${{ steps.scope.outputs.full }}
+      run_planner_tests: ${{ steps.scope.outputs.run_planner_tests }}
       run_linux_portable: ${{ steps.scope.outputs.run_linux_portable }}
       run_linux_os: ${{ steps.scope.outputs.run_linux_os }}
       run_macos: ${{ steps.draft.outputs.macos == 'true' && steps.scope.outputs.run_macos == 'true' }}
@@ -171,14 +172,15 @@ jobs:
           FULL_CI: ${{ steps.draft.outputs.full_ci }}
           LAND: ${{ steps.draft.outputs.land }}
         run: |
+          run_planner_tests=true
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             git rev-parse --verify HEAD^2 >/dev/null
-            if git diff --name-only HEAD^1 HEAD | grep -E '^(crates/|scripts/ci/gpui-|\.github/workflows/gpui\.yml$)' >/dev/null; then
-              python3 -IB scripts/ci/gpui-tests.test.py
+            changed=$(git diff --name-only HEAD^1 HEAD)
+            if ! grep -Eq '^(crates/|scripts/ci/gpui-|\.github/workflows/gpui\.yml$)' <<< "$changed"; then
+              run_planner_tests=false
             fi
-          else
-            python3 -IB scripts/ci/gpui-tests.test.py
           fi
+          echo "run_planner_tests=$run_planner_tests" >> "$GITHUB_OUTPUT"
           if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$FULL_CI" != true ]; then
             extra=()
             [ "$LAND" = true ] && extra+=(--land)
@@ -186,6 +188,20 @@ jobs:
           else
             python3 -I scripts/ci/gpui-plan.py --full
           fi
+
+  planner-tests:
+    name: GPUI planner tests
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_planner_tests == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Parallel checkout
+        run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: python3 -IB scripts/ci/gpui-tests.test.py
 
   lint:
     name: GPUI lint (Linux)
@@ -1178,13 +1194,14 @@ jobs:
 
   coverage:
     name: GPUI crates
-    needs: [plan, lint, linux, linux-shards, macos, bundle, windows-lint, windows-shards]
+    needs: [plan, planner-tests, lint, linux, linux-shards, macos, bundle, windows-lint, windows-shards]
     if: ${{ always() && !cancelled() && needs.plan.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Upstream GPUI jobs succeeded
         env:
+          PLANNER_TESTS_RESULT: ${{ needs.planner-tests.result }}
           LINT_RESULT: ${{ needs.lint.result }}
           MACOS_RESULT: ${{ needs.macos.result }}
           LINUX_RESULT: ${{ needs.linux.result }}
@@ -1192,6 +1209,7 @@ jobs:
           BUNDLE_RESULT: ${{ needs.bundle.result }}
           WINDOWS_LINT_RESULT: ${{ needs.windows-lint.result }}
           WINDOWS_SHARDS_RESULT: ${{ needs.windows-shards.result }}
+          NEED_PLANNER_TESTS: ${{ needs.plan.outputs.run_planner_tests }}
           NEED_LINUX: ${{ needs.plan.outputs.run_linux_portable }}
           NEED_MACOS: ${{ needs.plan.outputs.run_macos }}
           NEED_BUNDLE: ${{ needs.plan.outputs.run_macos_bundle == 'true' && (github.event_name != 'push' || github.ref_type == 'tag') }}
@@ -1211,6 +1229,7 @@ jobs:
           if [ "$NEED_LINUX" = true ] || [ "$NEED_WINDOWS_LINT" = true ] || [ "$NEED_MACOS" = true ]; then
             need_lint=true
           fi
+          check_job "GPUI planner tests" "$NEED_PLANNER_TESTS" "$PLANNER_TESTS_RESULT"
           check_job "GPUI lint (Linux)" "$need_lint" "$LINT_RESULT"
           check_job "GPUI Linux (x64)" "$NEED_LINUX" "$LINUX_RESULT"
           check_job "GPUI Linux shards" true "$LINUX_SHARDS_RESULT"
