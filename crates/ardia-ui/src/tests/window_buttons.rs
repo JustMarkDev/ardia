@@ -2679,13 +2679,19 @@ fn windows_settings_puts_native_caption_buttons_in_the_top_right_toolbar(cx: &mu
     );
     assert!(back.right() <= forward.left());
     assert!(forward.right() <= title.left());
+    let pad = crate::settings::WINDOWS_TOOLBAR_PAD;
+    let row_center = WINDOWS_BUTTON_HEIGHT / 2.0 + pad;
     assert!(
-        (f32::from(back.center().y) - 16.0).abs() < 0.5,
-        "back centers in the 32px Windows title bar: {back:?}"
+        (f32::from(back.center().y) - row_center).abs() < 0.5,
+        "back centers in the padded Windows Settings toolbar row: {back:?}"
     );
     assert!(
-        (f32::from(controls.center().y) - f32::from(back.center().y)).abs() < 0.5,
-        "caption buttons center in the toolbar row: {controls:?} vs {back:?}"
+        (f32::from(title.center().y) - row_center).abs() <= 1.0,
+        "the pane title centers in the padded Windows Settings toolbar row: {title:?}"
+    );
+    assert!(
+        (f32::from(controls.center().y) - WINDOWS_BUTTON_HEIGHT / 2.0).abs() < 0.5,
+        "caption buttons stay centered in the 32px caption row at the top edge: {controls:?}"
     );
 
     assert!(
@@ -2693,8 +2699,8 @@ fn windows_settings_puts_native_caption_buttons_in_the_top_right_toolbar(cx: &mu
         "search stays in the left column: {search:?} vs {card:?}"
     );
     assert!(
-        (f32::from(search.top()) - 2.0).abs() <= 0.5,
-        "search rises into the freed top-left space: {search:?}"
+        (f32::from(search.top()) - (pad + 2.5)).abs() <= 0.5,
+        "search sits inside the padded top row: {search:?}"
     );
     assert!(
         (f32::from(search.center().y) - f32::from(title.center().y)).abs() <= 1.0,
@@ -2721,6 +2727,8 @@ fn windows_settings_puts_native_caption_buttons_in_the_top_right_toolbar(cx: &mu
     let title_hi = bounds(&mut visual, "settings-title");
     let search_hi = bounds(&mut visual, "settings-search");
     let viewport_hi = visual.update(|window, _| window.viewport_size());
+    assert_eq!(controls_hi.top(), gpui::px(0.0));
+    assert_eq!(strip_hi.top(), gpui::px(0.0));
     assert_eq!(controls_hi.right(), gpui::px(f32::from(viewport_hi.width)));
     assert_eq!(strip_hi.right(), controls_hi.right());
     assert_eq!(close_hi.right(), controls_hi.right());
