@@ -1267,10 +1267,9 @@ caller: sync keys, sealing and opening files and passwords, and the recovery phr
   - **Install kind.** It runs `<lib dir>/ardia-update kind` itself, the way the engine's `installKind` does (clean
     environment with `PATH`, `LC_ALL`, an absolute `APPIMAGE`/`APPDIR` and `FLATPAK_ID`, 10 s, cached unless it
     fails). For `managed` it reads `<lib dir>/package-manager`, a one-line marker beside `libardia_app.so` that the
-    `.rpm` build (`rpm`), the release's Flatpak bundle (`flatpak`) and the Arch `PKGBUILD` (`pacman`) write; the
-    tarball, `.deb`, AppImage and the Flathub manifest ship none, and the `.rpm` and bundle builds fail without
-    `libardia_app.so` rather than ship unmarked. Only those three exact names count; anything else, or no file, reads
-    as another package manager.
+    `.rpm` build (`rpm`), the release's Flatpak bundle (`flatpak`), the Arch `PKGBUILD` (`pacman`) and the Nix flake
+    (`nix`) write. The tarball, `.deb`, AppImage and the Flathub manifest ship none. The `.rpm` and bundle builds fail
+    without `libardia_app.so`. An unknown or missing marker gets generic package manager instructions.
   - **`.deb`, tarball and AppImage: like the Mac.** With "Download updates automatically" on (the default), a
     scheduled check downloads the package the manifest names for this kind into `<data folder>/Updates/<V>/` beside
     the manifest and its signature (a 0700 folder, files streamed to a `.partial` with create_new and mode 0600,
@@ -1292,7 +1291,10 @@ caller: sync keys, sealing and opening files and passwords, and the recovery phr
     failed newer download leaves the ready one installable. Nothing installs on
     quit: the password prompt needs the click.
   - **Package-manager installs.** A newer release lights the Update button; clicking it opens the alert with that
-    install's steps and Later. Arch gets View Update Instructions. Other packages get Open Release Page.
+    install's steps and Later. Arch and Nix get View Update Instructions. Other packages get Open Release Page.
+    - The [Nix flake](../../nix/README.md#updates-and-checks) packages Stable by default and Nightly through
+      `#nightly`. The alert names the output for the offered version. The helper reports
+      `managed` for `kind` and refuses installation. Update the flake input and rebuild once the pin advances.
     - Arch opens the [pacman guide](https://ardia.dev/docs/linux#arch-linux). Both repository and manual
       `ardia-bin` installs have the same marker, so the guide covers setup, system updates and manual builds.
       On aarch64 the alert points straight to manual builds because the repositories serve only x86_64.
@@ -1306,8 +1308,9 @@ caller: sync keys, sealing and opening files and passwords, and the recovery phr
   - **Telemetry.** `linux_update_checks`, `linux_update_check_failures`, `linux_update_downloads`,
     `linux_update_download_failures`, `linux_update_installs`, `linux_update_install_failures`,
     `linux_update_install_password_failures`, `linux_update_install_cancels`, `linux_update_relaunches`,
-    `linux_update_offers_<pacman|rpm|flatpak|package>` (counted once the alert with that install's steps has opened,
-    under the consent its check began with), `linux_update_arch_instructions_opens`, `linux_update_release_page_opens`
+    `linux_update_offers_<pacman|rpm|flatpak|nix|package>` (counted once the alert with that install's steps has opened,
+    under the consent its check began with), `linux_update_arch_instructions_opens`,
+    `linux_update_nix_instructions_opens`, `linux_update_release_page_opens`
     and `linux_update_notices_dismissed`,
     plus the Mac's `update_checks_scheduled_*`, `update_button_shown` and `update_button_clicks`. Watch installs against
     downloads, the password failures, and `linux_update_offers_package` for managed installs with no marker.

@@ -96,6 +96,9 @@ Not WebKit. Not Electron. Every window is Chrome’s own, so sites, extensions a
 
 ## Install on Linux
 
+On [NixOS](nix/README.md) (x86-64), run `nix run github:ardia-browser/ardia` for Stable or
+`nix run github:ardia-browser/ardia#nightly` for Nightly.
+
 On [Arch Linux and Omarchy](https://ardia.dev/docs/linux#arch-linux) (x86-64), add Ardia's signed Stable or Nightly
 repository to get `ardia-bin` with your system updates. See the [Linux install guide](https://ardia.dev/docs/linux)
 for Debian, Ubuntu, Fedora, openSUSE, Flatpak, AppImage and the tarball.

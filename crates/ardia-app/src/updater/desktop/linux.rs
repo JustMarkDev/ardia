@@ -240,6 +240,7 @@ mod tests {
                 (PackageManager::Rpm, 1),
                 (PackageManager::Pacman, 0),
                 (PackageManager::Pacman, 1),
+                (PackageManager::Nix, 0),
             ] {
                 let opened = opened.clone();
                 assert!(present_with(
@@ -268,7 +269,8 @@ mod tests {
             *opened.borrow(),
             [
                 kind::release_page("0.2.99"),
-                kind::ARCH_INSTRUCTIONS.to_owned()
+                kind::ARCH_INSTRUCTIONS.to_owned(),
+                kind::NIX_INSTRUCTIONS.to_owned()
             ]
         );
         let counts = ardia_telemetry::counts::take(consent.as_ref());
@@ -283,6 +285,12 @@ mod tests {
         assert_eq!(field("linux_update_offers_pacman"), 2, "{counts:?}");
         assert_eq!(
             field("linux_update_arch_instructions_opens"),
+            1,
+            "{counts:?}"
+        );
+        assert_eq!(field("linux_update_offers_nix"), 1, "{counts:?}");
+        assert_eq!(
+            field("linux_update_nix_instructions_opens"),
             1,
             "{counts:?}"
         );
