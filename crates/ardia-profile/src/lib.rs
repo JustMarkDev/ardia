@@ -4,7 +4,6 @@ mod names;
 mod record;
 pub mod report;
 mod runloop;
-mod sampler;
 pub mod strict;
 pub mod trace;
 
@@ -129,7 +128,7 @@ pub fn start(mode: Mode, data_dir: Option<&Path>) -> bool {
         log::info!(target: "ardia::strict", "strict mode on: main-thread blocking, frames over {} ms and allocation-heavy frames are logged (ARDIA_STRICT=0 silences)", strict::FRAME_LIMIT_US / 1_000);
     }
     let watching = runloop::install();
-    let sampling = watching && sampler::start();
+    let sampling = watching && freeze::start();
     let _ = report_wake();
     let spawned = std::thread::Builder::new()
         .name("ardia-profile".into())
