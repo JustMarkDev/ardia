@@ -228,6 +228,7 @@ pub fn paint_theme_backdrop(
         id: crate::primitives::glass_states::glass_id(id),
         bounds,
         corner_radii,
+        continuous: false,
         material,
         blending: gpui::VisualEffectBlending::WithinWindow,
         state: gpui::VisualEffectState::Active,
@@ -306,6 +307,7 @@ pub fn vibrancy_backdrop(
         .absolute()
         .inset_0()
         .rounded(px(radius))
+        .continuous_corners()
         .state(if keep_active {
             gpui::VisualEffectState::Active
         } else {

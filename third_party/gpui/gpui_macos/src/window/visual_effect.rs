@@ -116,11 +116,13 @@ pub(super) enum EffectMask {
     Rounded {
         radius: f64,
         corners: usize,
+        continuous: bool,
     },
     Shaped {
         clip: [f64; 4],
         size: [f64; 2],
         radii: [f64; 4],
+        continuous: bool,
         triangle: Option<[[f64; 2]; 3]>,
     },
 }
@@ -130,6 +132,7 @@ impl EffectMask {
         size: [f64; 2],
         clip: Option<[f64; 4]>,
         radii: [f64; 4],
+        continuous: bool,
         triangle: Option<[[f32; 2]; 3]>,
     ) -> Self {
         let [width, height] = size;
@@ -138,6 +141,7 @@ impl EffectMask {
                 clip: clip.unwrap_or([0., 0., width, height]),
                 size,
                 radii: [0.; 4],
+                continuous: false,
                 triangle: Some(
                     corners.map(|[x, y]| [width * f64::from(x), height * (1. - f64::from(y))]),
                 ),
@@ -159,16 +163,14 @@ impl EffectMask {
             None if radius == 0. => Self::Square,
             None if uniform => Self::Rounded {
                 radius,
-                corners: radii
-                    .into_iter()
-                    .zip([4, 8, 2, 1])
-                    .filter(|(corner, _)| *corner > 0.)
-                    .fold(0, |corners, (_, corner)| corners | corner),
+                corners: rounded_corners(radii),
+                continuous,
             },
             clip => Self::Shaped {
                 clip: clip.unwrap_or([0., 0., width, height]),
                 size,
                 radii,
+                continuous: continuous && uniform,
                 triangle: None,
             },
         }
@@ -188,7 +190,6 @@ impl EffectMask {
         let Some(layer) = layer else {
             return;
         };
-        let circular = objc2_foundation::ns_string!("circular");
         let cut = (!holes.is_empty()).then(|| {
             let pieces = pieces_around(self.shown(size), holes.iter().copied());
             let [width, height] = size;
@@ -208,15 +209,18 @@ impl EffectMask {
             }
         });
         unsafe {
-            let (radius, corners, mask) = match self {
-                Self::Square => (0., 15, cut.map(|cut| cut([0., 0.]))),
-                Self::Rounded { radius, corners } => {
-                    (radius, corners, cut.map(|cut| cut([0., 0.])))
-                }
+            let (radius, corners, curve, mask) = match self {
+                Self::Square => (0., 15, false, cut.map(|cut| cut([0., 0.]))),
+                Self::Rounded {
+                    radius,
+                    corners,
+                    continuous,
+                } => (radius, corners, continuous, cut.map(|cut| cut([0., 0.]))),
                 Self::Shaped {
                     clip,
                     size,
                     radii,
+                    continuous,
                     triangle,
                 } => {
                     let mask = new_layer();
@@ -231,7 +235,11 @@ impl EffectMask {
                             None => set_layer_color(&mask, Some(&NSColor::blackColor())),
                         }
                     } else {
-                        let shape: Retained<AnyObject> = msg_send![class!(CAShapeLayer), layer];
+                        let shape: Retained<AnyObject> = if continuous {
+                            new_layer()
+                        } else {
+                            msg_send![class!(CAShapeLayer), layer]
+                        };
                         let [width, height] = size;
                         let _: () = msg_send![
                             &*shape,
@@ -239,6 +247,14 @@ impl EffectMask {
                         ];
                         match triangle {
                             Some(corners) => set_triangle_path(&shape, corners),
+                            None if continuous => {
+                                set_layer_color(&shape, Some(&NSColor::blackColor()));
+                                let radius = radii.into_iter().fold(0., f64::max);
+                                let _: () = msg_send![&*shape, setCornerRadius: radius];
+                                let _: () = msg_send![&*shape, setCornerCurve: corner_curve(true)];
+                                let _: () =
+                                    msg_send![&*shape, setMaskedCorners: rounded_corners(radii)];
+                            }
                             None => set_rounded_path(&shape, [0., 0., width, height], radii),
                         }
                         if let Some(cut) = &cut {
@@ -246,15 +262,31 @@ impl EffectMask {
                         }
                         let _: () = msg_send![&*mask, addSublayer: &*shape];
                     }
-                    (0., 15, Some(mask))
+                    (0., 15, false, Some(mask))
                 }
             };
             let _: () = msg_send![&*layer, setCornerRadius: radius];
-            let _: () = msg_send![&*layer, setCornerCurve: circular];
+            let _: () = msg_send![&*layer, setCornerCurve: corner_curve(curve)];
             let _: () = msg_send![&*layer, setMaskedCorners: corners];
             let _: () = msg_send![&*layer, setMasksToBounds: Bool::new(radius > 0.)];
             let _: () = msg_send![&*layer, setMask: mask.as_deref()];
         }
+    }
+}
+
+fn rounded_corners(radii: [f64; 4]) -> usize {
+    radii
+        .into_iter()
+        .zip([4, 8, 2, 1])
+        .filter(|(corner, _)| *corner > 0.)
+        .fold(0, |corners, (_, corner)| corners | corner)
+}
+
+fn corner_curve(continuous: bool) -> &'static objc2_foundation::NSString {
+    if continuous {
+        objc2_foundation::ns_string!("continuous")
+    } else {
+        objc2_foundation::ns_string!("circular")
     }
 }
 
@@ -339,7 +371,13 @@ impl EffectPlacement {
         .map(points);
         Some(Self {
             frame,
-            mask: EffectMask::new([width, height], clip, radii, region.triangle),
+            mask: EffectMask::new(
+                [width, height],
+                clip,
+                radii,
+                region.continuous,
+                region.triangle,
+            ),
             material: region.material,
             blending: region.blending,
             state: region.state,
@@ -821,6 +859,7 @@ mod tests {
                 origin: point(ScaledPixels(0.), ScaledPixels(0.)),
                 size: size(ScaledPixels(800.), ScaledPixels(600.)),
             },
+            continuous: false,
             corner_radii: Corners {
                 top_left: ScaledPixels(radii[0]),
                 top_right: ScaledPixels(radii[1]),
@@ -873,7 +912,8 @@ mod tests {
             rounded.mask,
             EffectMask::Rounded {
                 radius: 10.,
-                corners: 4 | 8
+                corners: 4 | 8,
+                continuous: false,
             }
         );
 
@@ -884,6 +924,7 @@ mod tests {
                 clip: [0., 0., 50., 30.],
                 size: [50., 30.],
                 radii: [10., 4., 15., 0.],
+                continuous: false,
                 triangle: None,
             }
         );
@@ -900,12 +941,13 @@ mod tests {
                 clip: [10., 0., 40., 20.],
                 size: [50., 30.],
                 radii: [10.; 4],
+                continuous: false,
                 triangle: None,
             }
         );
 
         assert_eq!(
-            EffectMask::new([50., 30.], None, [f64::NAN, -3., 0., 0.], None),
+            EffectMask::new([50., 30.], None, [f64::NAN, -3., 0., 0.], false, None),
             EffectMask::Square
         );
     }
@@ -1066,6 +1108,7 @@ mod tests {
         placement.mask = EffectMask::Rounded {
             radius: 10.,
             corners: 15,
+            continuous: false,
         };
         harness.apply(placement);
         let layer: Option<Retained<AnyObject>> = unsafe { msg_send![&*harness.view.view, layer] };
@@ -1078,6 +1121,36 @@ mod tests {
             "circular",
             "GPUI's rounded rects and the cutout above the material are circular arcs; a continuous \
              curve leaves slivers at each corner where the window's grey shows"
+        );
+    }
+
+    #[test]
+    fn a_continuous_material_keeps_its_curve_whole_and_while_it_slides_past_the_edge() {
+        let curve_of = |layer: &AnyObject| -> (String, f64) {
+            let curve: Retained<NSString> = unsafe { msg_send![layer, cornerCurve] };
+            (curve.to_string(), unsafe { msg_send![layer, cornerRadius] })
+        };
+        let mut whole = region(0., [20.; 4]);
+        whole.continuous = true;
+        let mut harness = Harness::new();
+        harness.apply(EffectPlacement::new(&whole, 2., [0., 0., 400., 300.]).unwrap());
+        let layer: Retained<AnyObject> = unsafe { msg_send![&*harness.view.view, layer] };
+        assert_eq!(curve_of(&layer), ("continuous".to_string(), 10.));
+
+        let mut sliding = region(60., [20.; 4]);
+        sliding.continuous = true;
+        sliding.content_mask = Bounds {
+            origin: point(ScaledPixels(80.), ScaledPixels(0.)),
+            size: size(ScaledPixels(800.), ScaledPixels(600.)),
+        };
+        harness.apply(EffectPlacement::new(&sliding, 2., [0., 0., 400., 300.]).unwrap());
+        let layer: Retained<AnyObject> = unsafe { msg_send![&*harness.view.view, layer] };
+        let mask: Option<Retained<AnyObject>> = unsafe { msg_send![&*layer, mask] };
+        let mask = mask.expect("a clipped mask");
+        let shapes: Retained<NSArray<AnyObject>> = unsafe { msg_send![&*mask, sublayers] };
+        assert_eq!(
+            curve_of(&shapes.objectAtIndex(0)),
+            ("continuous".to_string(), 10.)
         );
     }
 
@@ -1270,7 +1343,7 @@ mod tests {
         };
 
         placement.frame = [10., 20., 90., 70.];
-        placement.mask = EffectMask::new([90., 70.], None, [0.; 4], None);
+        placement.mask = EffectMask::new([90., 70.], None, [0.; 4], false, None);
         harness.apply(placement.clone());
         {
             let stack = harness.view.layers.borrow();
@@ -1511,7 +1584,8 @@ mod tests {
             placement.mask,
             EffectMask::Rounded {
                 radius: 10.,
-                corners: 15
+                corners: 15,
+                continuous: false,
             }
         );
         assert_eq!(placement.holes, vec![[0., 0., 20., 30.]]);
@@ -1617,6 +1691,7 @@ mod tests {
                 clip: [0., 0., 50., 30.],
                 size: [50., 30.],
                 radii: [0.; 4],
+                continuous: false,
                 triangle: Some([[0., 30.], [25., 0.], [50., 30.]]),
             }
         );

@@ -17,6 +17,8 @@ pub struct PaintVisualEffect {
     pub bounds: Bounds<Pixels>,
     /// The radius of each corner.
     pub corner_radii: Corners<Pixels>,
+    /// Whether the corners follow the platform's continuous curve.
+    pub continuous: bool,
     /// The material shown.
     pub material: VisualEffectMaterial,
     /// What the material blurs.
@@ -40,6 +42,7 @@ impl Default for PaintVisualEffect {
             id: None,
             bounds: Bounds::default(),
             corner_radii: Corners::default(),
+            continuous: false,
             material: VisualEffectMaterial::default(),
             blending: VisualEffectBlending::default(),
             state: VisualEffectState::default(),
@@ -103,6 +106,7 @@ impl Window {
             bounds,
             content_mask,
             corner_radii,
+            continuous: effect.continuous,
             material: effect.material,
             blending: effect.blending,
             state: effect.state,

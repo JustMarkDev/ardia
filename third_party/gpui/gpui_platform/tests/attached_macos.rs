@@ -932,6 +932,7 @@ mod macos {
             order: 0,
             bounds,
             content_mask: scaled(0., 0., 1600., 1200.),
+            continuous: false,
             corner_radii: gpui::Corners::all(ScaledPixels(24.)),
             material: VisualEffectMaterial::Raw(29),
             blending: VisualEffectBlending::BehindWindow,
