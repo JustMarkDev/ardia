@@ -1,5 +1,6 @@
 import pathlib
 import shutil
+import tempfile
 import unittest
 
 from sanitized_scenarios import build_and_run
@@ -40,6 +41,56 @@ class CliTrackCTests(unittest.TestCase):
             [TRACK_C_STUBS, FASTPATHS_STUBS, ARDIACORE, ROOT.parents[2]],
             "track c interceptor scenarios passed",
         )
+
+    def test_mac_close_uses_the_browser_dialog_until_the_user_answers(self):
+        delegate = (ARDIACORE / "ardia/core/ac_web_contents_delegate.mm").read_text()
+        signature = "ACWebContentsDelegate::GetJavaScriptDialogManager("
+        method = ""
+        if signature in delegate:
+            start = delegate.index(signature)
+            method = delegate[start:delegate.index("\n}", start) + 2].replace("ACWebContentsDelegate::", "")
+            method = "content::JavaScriptDialogManager* " + method
+        with tempfile.TemporaryDirectory() as directory:
+            scenario = pathlib.Path(directory) / "close.cc"
+            scenario.write_text("""
+#include <cassert>
+#include <iostream>
+namespace content {
+struct JavaScriptDialogManager {} agent, browser;
+struct WebContents;
+}
+struct TabBridge {
+  bool asking = false;
+  bool asking_before_leaving() const { return asking; }
+  static TabBridge* FromWebContents(content::WebContents* tab);
+};
+struct content::WebContents { TabBridge bridge; };
+TabBridge* TabBridge::FromWebContents(content::WebContents* tab) { return &tab->bridge; }
+namespace javascript_dialogs {
+struct TabModalDialogManager {
+  static auto* FromWebContents(content::WebContents*) { return &content::browser; }
+};
+}
+struct BrowserWebContentsDelegate {
+  auto* GetJavaScriptDialogManager(content::WebContents*) { return &content::agent; }
+};
+struct ACWebContentsDelegate : BrowserWebContentsDelegate {
+""" + method + """
+};
+int main() {
+  ACWebContentsDelegate delegate;
+  content::WebContents tab, other;
+  auto manager = [&] { return delegate.GetJavaScriptDialogManager(&tab); };
+  assert(manager() == &content::agent);
+  tab.bridge.asking = true;
+  assert(manager() == &content::browser);
+  assert(delegate.GetJavaScriptDialogManager(&other) == &content::agent);
+  tab.bridge.asking = false;
+  assert(manager() == &content::agent);
+  std::cout << "close passed";
+}
+""")
+            self.run_binary([scenario], [], "close passed")
 
     def test_cross_platform_wiring_and_native_hooks(self):
         signals = (ROOT / "ac_cli_page_signals.cc").read_text()

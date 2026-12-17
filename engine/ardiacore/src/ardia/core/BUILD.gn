@@ -204,6 +204,7 @@ source_set("core") {
     "//crypto",
     "//chrome/common/profiler",
     "//components/component_updater",
+    "//components/javascript_dialogs",
     "//components/keep_alive_registry",
     "//components/favicon/content",
     "//components/find_in_page",

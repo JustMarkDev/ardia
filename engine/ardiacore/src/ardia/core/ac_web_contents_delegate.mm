@@ -14,6 +14,7 @@
 #include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/unload_controller.h"
+#include "components/javascript_dialogs/tab_modal_dialog_manager.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/web_contents.h"
 #include "ardia/core/ac_browser_window.h"
@@ -258,6 +259,15 @@ void ACWebContentsDelegate::RendererResponsive(
     content::WebContents* source,
     content::RenderWidgetHost* render_widget_host) {
   TabBridge::GetOrCreate(source)->SetResponsive(render_widget_host);
+}
+
+content::JavaScriptDialogManager*
+ACWebContentsDelegate::GetJavaScriptDialogManager(content::WebContents* source) {
+  TabBridge* bridge = source ? TabBridge::FromWebContents(source) : nullptr;
+  if (bridge && bridge->asking_before_leaving()) {
+    return javascript_dialogs::TabModalDialogManager::FromWebContents(source);
+  }
+  return BrowserWebContentsDelegate::GetJavaScriptDialogManager(source);
 }
 
 void ACWebContentsDelegate::BeforeUnloadFired(content::WebContents* source,

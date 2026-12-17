@@ -276,6 +276,8 @@ class ACWebContentsDelegate : public BrowserWebContentsDelegate {
                             base::RepeatingClosure hang_monitor_restarter) override;
   void RendererResponsive(content::WebContents* source,
                           content::RenderWidgetHost* render_widget_host) override;
+  content::JavaScriptDialogManager* GetJavaScriptDialogManager(
+      content::WebContents* source) override;
   void CloseContents(content::WebContents* source) override;
   void BeforeUnloadFired(content::WebContents* source,
                          bool proceed,
