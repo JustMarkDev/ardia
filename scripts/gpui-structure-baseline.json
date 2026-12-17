@@ -15,7 +15,7 @@
     "crates/ardia-app/src/content_blocker/mod.rs": 1690,
     "crates/ardia-app/src/control_apply.rs": 2440,
     "crates/ardia-app/src/control_decide.rs": 1585,
-    "crates/ardia-app/src/control_doorbell.rs": 1772,
+    "crates/ardia-app/src/control_doorbell.rs": 1549,
     "crates/ardia-app/src/control_events.rs": 1960,
     "crates/ardia-app/src/control_methods.rs": 741,
     "crates/ardia-app/src/control_ops/air_traffic.rs": 616,
@@ -300,7 +300,6 @@
   },
   "structBools": {
     "crates/ardia-app/src/bookmark_engine.rs::EngineState": 6,
-    "crates/ardia-app/src/control_doorbell.rs::LiveConnection": 4,
     "crates/ardia-app/src/control_ops/cascade.rs::Candidate": 6,
     "crates/ardia-app/src/control_ops/windows.rs::Geometry": 5,
     "crates/ardia-app/src/coordinator.rs::CoordinatorConfig": 11,

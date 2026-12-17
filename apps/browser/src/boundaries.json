@@ -2981,7 +2981,7 @@
         "crates/ardia-app/src/ipc_pipe_io.rs#pub(crate) fn peer_left",
         "crates/ardia-app/src/ipc_wire.rs#pub(crate) fn read_line",
         "crates/ardia-app/src/ipc_pipe.rs#pub fn client_is_ardia",
-        "crates/ardia-app/src/control_doorbell.rs#pub(crate) fn admit_same_user_peer"
+        "crates/ardia-app/src/control_doorbell/transport/windows.rs#pub(crate) fn admit_same_user_peer"
       ],
       "findings": [
         "D3"
