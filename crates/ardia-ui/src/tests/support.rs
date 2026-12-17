@@ -766,7 +766,7 @@ pub fn float_the_sidebar(browser: &Browser, cx: &mut TestAppContext) {
     browser
         .handle
         .update(cx, |view, window, cx| {
-            view.dock.snap(0.0);
+            view.snap_dock(0.0);
             view.handle(crate::msg::Msg::EdgeHover(true), window, cx);
             view.peek.snap(1.0);
         })

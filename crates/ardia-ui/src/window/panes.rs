@@ -116,6 +116,13 @@ impl DragSource {
             && self.ui == *c.ui
             && self.look.same(c.look)
     }
+
+    fn matches_beside_a_moving_card(&self, c: &Chrome) -> bool {
+        Arc::ptr_eq(&self.window, c.window)
+            && self.layout.same_beside_a_moving_card(c.layout)
+            && self.ui.same_beside_a_moving_card(c.ui)
+            && self.look.same(c.look)
+    }
 }
 
 impl ChromeProps {
@@ -141,6 +148,17 @@ impl ChromeProps {
 
     fn matches(&self, c: &Chrome) -> bool {
         Arc::ptr_eq(&self.state, c.state) && self.same_chrome(c)
+    }
+
+    fn matches_beside_a_moving_card(&self, c: &Chrome) -> bool {
+        Arc::ptr_eq(&self.state, c.state)
+            && Rc::ptr_eq(&self.sections, c.sections)
+            && match (&self.active, c.active) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
+            && self.source.matches_beside_a_moving_card(c)
     }
 
     pub(crate) fn same_for_parts(&self, other: &Self) -> bool {
@@ -228,11 +246,17 @@ impl<S: PaneSpec> Pane<S> {
         }
     }
 
-    fn accept(&mut self, source: &Chrome, spec: &S, keep_background: bool) -> bool {
+    fn accept(&mut self, source: &Chrome, spec: &S, keep: Keep) -> bool {
         let previous = self.props.as_ref().filter(|(_, old)| old == spec);
         if previous.is_some_and(|(props, _)| props.matches(source)) {
             return false;
         }
+        if keep == Keep::BesideMovingCard
+            && previous.is_some_and(|(props, _)| props.matches_beside_a_moving_card(source))
+        {
+            return false;
+        }
+        let keep_background = keep == Keep::Background;
         let reusable = keep_background
             && previous.is_some_and(|(props, _)| {
                 props.source.matches(source)
@@ -378,19 +402,13 @@ impl<S: PaneSpec> PaneSlot<S> {
     }
 
     pub fn place(&mut self, source: &Chrome, spec: &S, cx: &mut App) -> AnyElement {
-        self.place_inner(source, spec, false, cx)
+        self.place_inner(source, spec, Keep::Nothing, cx)
     }
 
-    fn place_inner(
-        &mut self,
-        source: &Chrome,
-        spec: &S,
-        keep_background: bool,
-        cx: &mut App,
-    ) -> AnyElement {
+    fn place_inner(&mut self, source: &Chrome, spec: &S, keep: Keep, cx: &mut App) -> AnyElement {
         let changed = self
             .entity
-            .update(cx, |pane, _| pane.accept(source, spec, keep_background));
+            .update(cx, |pane, _| pane.accept(source, spec, keep));
         let notified = std::mem::take(&mut self.notified);
         let live = self.parts.is_live(self.live);
         let stirred = self.parts.stirred.take();
@@ -503,9 +521,33 @@ impl Redraw {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Keep {
+    Nothing,
+    Background,
+    BesideMovingCard,
+}
+
 #[derive(Clone, PartialEq)]
 pub struct SidebarSpec {
     pub rect: Rect,
+}
+
+impl PaneSlot<SidebarSpec> {
+    pub(super) fn place_sidebar(
+        &mut self,
+        source: &Chrome,
+        spec: &SidebarSpec,
+        card_moving: bool,
+        cx: &mut App,
+    ) -> AnyElement {
+        let keep = if card_moving {
+            Keep::BesideMovingCard
+        } else {
+            Keep::Nothing
+        };
+        self.place_inner(source, spec, keep, cx)
+    }
 }
 
 pub fn draw_sidebar(
@@ -550,7 +592,7 @@ impl PaneSlot<CardSpec> {
         spec: &CardSpec,
         cx: &mut App,
     ) -> AnyElement {
-        self.place_inner(source, spec, true, cx)
+        self.place_inner(source, spec, Keep::Background, cx)
     }
 }
 

@@ -448,7 +448,7 @@ fn a_pin_follows_the_address_bar_and_remains_in_site_controls_in_minimalism(
     assert!(browser.bounds(cx, "toolbar-action:fixture").is_some());
     browser.keys(cx, "cmd-s");
     browser.update(cx, |view, window, cx| {
-        view.dock.snap(0.0);
+        view.snap_dock(0.0);
         view.handle(Msg::EdgeHover(true), window, cx);
         view.peek.snap(1.0);
     });

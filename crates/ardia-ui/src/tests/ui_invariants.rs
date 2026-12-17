@@ -995,7 +995,7 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
 
     for side in ["left", "right"] {
         browser.patch(cx, SettingsPatch::new().set("sidebarSide", side));
-        browser.update(cx, |view, _, _| view.dock.snap(0.75));
+        browser.update(cx, |view, _, _| view.snap_dock(0.75));
         let (selectors, ax_count) = cues(cx);
         assert_eq!(
             selectors,
@@ -1003,7 +1003,7 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
             "intermediate {side} Arc dock slide must keep floating incognito cue on screen while sidebar edge is offscreen"
         );
         assert_eq!(ax_count, 1, "intermediate {side} Arc dock slide AX count");
-        browser.update(cx, |view, _, _| view.dock.snap(1.0));
+        browser.update(cx, |view, _, _| view.snap_dock(1.0));
         let (selectors, ax_count) = cues(cx);
         assert_eq!(
             selectors,
@@ -1011,7 +1011,7 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
             "fully docked {side} Arc sidebar hands incognito cue to sidebar address field"
         );
         assert_eq!(ax_count, 1, "full {side} Arc dock AX count");
-        browser.update(cx, |view, _, _| view.dock.snap(0.0));
+        browser.update(cx, |view, _, _| view.snap_dock(0.0));
     }
     browser.patch(cx, SettingsPatch::new().set("sidebarSide", "left"));
 
@@ -1360,7 +1360,7 @@ fn reload_stays_visible_and_clickable_at_minimum_sidebar_width(cx: &mut TestAppC
             .set("sidebarVisible", false),
     );
     browser.update(cx, |view, _, _| {
-        view.dock.snap(0.0);
+        view.snap_dock(0.0);
         view.peek.snap(1.0);
     });
     browser.redraw(cx);
@@ -1381,7 +1381,7 @@ fn reload_stays_visible_and_clickable_at_minimum_sidebar_width(cx: &mut TestAppC
             .set("showSidebarButton", true),
     );
     browser.update(cx, |view, _, _| {
-        view.dock.snap(1.0);
+        view.snap_dock(1.0);
         view.peek.snap(0.0);
     });
 

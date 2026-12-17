@@ -1074,7 +1074,7 @@ mod tests {
         );
         browser
             .handle
-            .update(cx, |view, _, _| view.dock.snap(0.0))
+            .update(cx, |view, _, _| view.snap_dock(0.0))
             .unwrap();
         let closed = frames(cx);
         assert!(closed[0].1.width > open[0].1.width);
@@ -1112,7 +1112,7 @@ mod tests {
         );
         browser
             .handle
-            .update(cx, |view, _, _| view.dock.snap(view.dock.target()))
+            .update(cx, |view, _, _| view.snap_dock(view.dock.target()))
             .expect("the window is open");
         let top = frames(cx);
         assert_ne!(top, resized);

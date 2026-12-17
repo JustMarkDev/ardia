@@ -620,7 +620,7 @@ fn the_history_menu_holds_a_floating_sidebar_and_closes_when_it_moves(cx: &mut T
         "the open menu holds the floating sidebar out"
     );
     browser.keys(cx, "cmd-s");
-    browser.update(cx, |view, _, _| view.dock.snap(1.0));
+    browser.update(cx, |view, _, _| view.snap_dock(1.0));
     browser.redraw(cx);
     browser.redraw(cx);
     assert!(
@@ -642,7 +642,7 @@ fn holding_a_sidebar_history_button_opens_the_menu_under_it(cx: &mut TestAppCont
 fn a_toolbar_history_menu_stays_open_while_a_floating_sidebar_slides_out(cx: &mut TestAppContext) {
     let browser = with_history_both_ways(cx, &[]);
     browser.keys(cx, "cmd-s");
-    browser.update(cx, |view, _, _| view.dock.snap(0.0));
+    browser.update(cx, |view, _, _| view.snap_dock(0.0));
     browser.redraw(cx);
     right_click(&browser, cx, "toolbar-back");
     assert!(browser.bounds(cx, "history-menu").is_some());

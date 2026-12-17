@@ -327,7 +327,7 @@ fn quick_drop_on_floating_sidebar_does_not_split_the_page_underneath(cx: &mut Te
     let other = browser.new_tab(cx, "https://other.test/");
     browser.act(cx, ardia_state::Action::ActivateTab { tab: first });
     browser.keys(cx, "cmd-s");
-    browser.update(cx, |view, _, _| view.dock.snap(0.0));
+    browser.update(cx, |view, _, _| view.snap_dock(0.0));
     browser.redraw(cx);
     browser.update(cx, |view, window, cx| {
         view.handle(crate::msg::Msg::EdgeHover(true), window, cx);
@@ -724,7 +724,7 @@ fn floating_sidebar(cx: &mut TestAppContext) -> (Browser, TabId, TabId) {
     let other = browser.new_tab(cx, "https://other.test/");
     browser.act(cx, ardia_state::Action::ActivateTab { tab: first.clone() });
     browser.keys(cx, "cmd-s");
-    browser.update(cx, |view, _, _| view.dock.snap(0.0));
+    browser.update(cx, |view, _, _| view.snap_dock(0.0));
     browser.redraw(cx);
     browser.update(cx, |view, window, cx| {
         view.handle(crate::msg::Msg::EdgeHover(true), window, cx);

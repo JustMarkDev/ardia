@@ -16,7 +16,7 @@ fn peeking_sidebar(cx: &mut TestAppContext) -> (Browser, Vec<TabId>) {
 fn reveal_floating_sidebar(browser: &Browser, cx: &mut TestAppContext) {
     browser.settle_rows(cx);
     browser.keys(cx, "cmd-s");
-    browser.update(cx, |view, _, _| view.dock.snap(0.0));
+    browser.update(cx, |view, _, _| view.snap_dock(0.0));
     browser.redraw(cx);
     browser.update(cx, |view, window, cx| {
         view.handle(Msg::EdgeHover(true), window, cx);

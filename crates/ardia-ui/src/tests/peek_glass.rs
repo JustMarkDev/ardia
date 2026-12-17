@@ -86,7 +86,7 @@ fn pinned_tiles_on_the_hover_sidebar_are_the_same_native_glass_as_when_docked(
     assert_eq!(docked.frost, 0, "{docked:?}");
 
     browser.keys(cx, "cmd-s");
-    browser.update(cx, |view, _, _| view.dock.snap(0.0));
+    browser.update(cx, |view, _, _| view.snap_dock(0.0));
     browser.redraw(cx);
     browser.update(cx, |view, window, cx| {
         view.handle(crate::msg::Msg::EdgeHover(true), window, cx);
@@ -235,12 +235,18 @@ fn drawn_frame(browser: &Browser, cx: &mut TestAppContext, draw: bool) -> (f32, 
         let knockouts = scene
             .shadows
             .iter()
-            .filter_map(|shadow| shadow.knocked_out_box())
+            .filter_map(|shadow| {
+                let shown = shadow
+                    .knocked_out_box()?
+                    .intersect(&shadow.content_mask.bounds);
+                (!shown.is_empty()).then_some(shown)
+            })
             .collect();
         let glass = scene
             .liquid_glass_regions
             .iter()
-            .map(|region| region.bounds)
+            .map(|region| region.bounds.intersect(&region.content_mask))
+            .filter(|shown| !shown.is_empty())
             .collect();
         (window.scale_factor(), (knockouts, glass))
     })

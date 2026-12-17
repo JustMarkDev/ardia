@@ -580,7 +580,7 @@ fn open_floating_sidebar(browser: &Browser, cx: &mut TestAppContext) {
     let visual = browser.visual(cx);
     visual.simulate_resize(gpui::size(px(1150.0), px(820.0)));
     browser.keys(cx, "cmd-s");
-    browser.update(cx, |view, _, _| view.dock.snap(0.0));
+    browser.update(cx, |view, _, _| view.snap_dock(0.0));
     browser.redraw(cx);
     let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(point(px(300.), px(400.)), None, gpui::Modifiers::none());

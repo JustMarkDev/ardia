@@ -57,12 +57,15 @@ impl PlacedSpan {
     }
 }
 
+pub(crate) const HELD_PAGES_FOLLOW_THE_CARD: bool =
+    !cfg!(any(target_os = "linux", target_os = "freebsd"));
+
 pub fn place_held_pane(px: f32, vis: Rect, hx: f32, vp: Rect, r: Raster) -> PlacedSpan {
     let (vis_left, vis_right) = r.snap_pane(px, vis.x, vis.w);
     let (vp_left, vp_right) = r.snap_pane(hx, vp.x, vp.w);
     let vp_width = vp_right - vp_left;
     let clipped = vp_width > vis_right - vis_left;
-    let placed_left = if clipped {
+    let placed_left = if clipped && !HELD_PAGES_FOLLOW_THE_CARD {
         vp_left.clamp(vis_right - vp_width, vis_left)
     } else {
         vis_left

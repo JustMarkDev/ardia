@@ -608,7 +608,7 @@ fn a_narrow_split_window_without_a_sidebar_keeps_the_dialog_on_screen(cx: &mut T
     );
     browser.update(cx, |view, window, cx| {
         view.handle(crate::msg::Msg::command("toggleSidebar"), window, cx);
-        view.dock.snap(0.0);
+        view.snap_dock(0.0);
     });
     let visual = browser.visual(cx);
     visual.simulate_resize(gpui::size(gpui::px(500.0), gpui::px(640.0)));
@@ -856,7 +856,7 @@ fn the_dialog_hangs_under_the_sidebar_field_docked_and_floating(cx: &mut TestApp
     assert!(browser.bounds(cx, "bookmark-dialog").is_none());
 
     browser.keys(cx, "cmd-s");
-    browser.update(cx, |view, _, _| view.dock.snap(0.0));
+    browser.update(cx, |view, _, _| view.snap_dock(0.0));
     browser.update(cx, |view, window, cx| {
         view.handle(crate::msg::Msg::EdgeHover(true), window, cx);
         view.peek.snap(1.0);
@@ -875,6 +875,9 @@ fn the_dialog_hangs_under_the_sidebar_field_docked_and_floating(cx: &mut TestApp
         motion_clock::advance(step);
         cx.executor().advance_clock(step);
         browser.redraw(cx);
+        if browser.bounds(cx, "peek-sidebar").is_none() {
+            continue;
+        }
         assert_eq!(
             browser.bounds(cx, "bookmark-dialog"),
             Some(opened),

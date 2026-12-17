@@ -84,20 +84,31 @@ impl RenderOnce for SidebarBackdrop {
 }
 
 pub fn panel_shadow(look: &Look) -> Vec<BoxShadow> {
+    raised_shadow(look, 1.0)
+}
+
+fn raised_shadow(look: &Look, elevation: f32) -> Vec<BoxShadow> {
+    let opacity = look.surface().theme.roles.panel_shadow_opacity * elevation.clamp(0.0, 1.0);
     vec![crate::primitives::controls::shadow(
-        gpui::black().opacity(look.surface().theme.roles.panel_shadow_opacity),
+        gpui::black().opacity(opacity),
         PANEL_SHADOW_Y,
         PANEL_SHADOW_RADIUS,
     )]
 }
 
 pub fn panel_rim(look: &Look, radius: f32) -> Div {
+    raised_rim(look, radius, 1.0)
+}
+
+fn raised_rim(look: &Look, radius: f32, elevation: f32) -> Div {
+    let mut colour = hsla(look.surface().theme.roles.panel_border);
+    colour.a *= elevation.clamp(0.0, 1.0);
     div()
         .absolute()
         .inset_0()
         .rounded(px(radius))
         .border(px(PANEL_RIM))
-        .border_color(hsla(look.surface().theme.roles.panel_border))
+        .border_color(colour)
 }
 
 pub(crate) fn hover_card_surface(
@@ -135,6 +146,7 @@ pub struct FloatingCard {
     pub radius: f32,
     pub keep_active: bool,
     pub painted: Option<PanelFallback>,
+    pub elevation: f32,
 }
 
 pub fn floating_card(
@@ -150,13 +162,15 @@ pub fn floating_card(
         radius,
         keep_active,
         painted,
+        elevation,
     } = card;
+    let radius = radius * elevation.clamp(0.0, 1.0);
     shell
         .place_at(rect)
         .rounded(px(radius))
         .occlude()
         .child(crate::content::web_slot::page_hole(radius))
-        .shadow(panel_shadow(look))
+        .shadow(raised_shadow(look, elevation))
         .child(
             SidebarBackdrop::new(backdrop_id, look, window, rect, radius)
                 .sidebar_tint(look.glass)
@@ -164,7 +178,7 @@ pub fn floating_card(
                 .painted(painted),
         )
         .child(body)
-        .child(panel_rim(look, radius))
+        .child(raised_rim(look, radius, elevation))
 }
 
 pub const UNMEASURED_HEIGHT: f32 = 120.0;

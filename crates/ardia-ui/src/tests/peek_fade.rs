@@ -103,7 +103,7 @@ fn the_hover_sidebar_fades_as_native_glass_and_rests_on_it(cx: &mut TestAppConte
     crate::look::note_liquid_glass_available(true);
     browser.patch(cx, SettingsPatch::new().set("glassTintAmount", 0.5));
     browser.keys(cx, "cmd-s");
-    browser.update(cx, |view, _, _| view.dock.snap(0.0));
+    browser.update(cx, |view, _, _| view.snap_dock(0.0));
     browser.redraw(cx);
 
     let rest = peek_at(&browser, cx, 1.0);
@@ -200,7 +200,7 @@ fn the_hover_sidebars_pinned_tiles_stay_native_glass_while_it_fades(cx: &mut Tes
         );
     }
     browser.keys(cx, "cmd-s");
-    browser.update(cx, |view, _, _| view.dock.snap(0.0));
+    browser.update(cx, |view, _, _| view.snap_dock(0.0));
     browser.redraw(cx);
 
     let rest = pinned_glass_at(&browser, cx, 1.0);

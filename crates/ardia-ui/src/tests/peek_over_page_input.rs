@@ -79,7 +79,7 @@ fn compact_over_a_page(
     );
     browser.redraw(cx);
     browser.keys(cx, "cmd-s");
-    browser.update(cx, |view, _, _| view.dock.snap(0.0));
+    browser.update(cx, |view, _, _| view.snap_dock(0.0));
     browser.redraw(cx);
     assert!(
         browser.bounds(cx, "sidebar").is_none(),

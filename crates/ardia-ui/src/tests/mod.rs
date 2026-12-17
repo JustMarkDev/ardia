@@ -156,6 +156,7 @@ mod split_pane_handle;
 mod split_pane_replace;
 mod split_unsplit_origins;
 mod split_zero_frame;
+mod stationary_dock;
 mod stepped_folders;
 mod strip_groups;
 mod strip_modes;

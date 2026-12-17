@@ -276,7 +276,7 @@ impl H {
 
     fn hide_sidebar(&self, cx: &mut TestAppContext) {
         self.keys(cx, "cmd-s");
-        self.update(cx, |v, _, _| v.dock.snap(0.0));
+        self.update(cx, |v, _, _| v.snap_dock(0.0));
         self.redraw(cx);
     }
 

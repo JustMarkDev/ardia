@@ -2181,6 +2181,11 @@ pub fn floating_sidebar(
             radius,
             keep_active: keep_vibrancy_active,
             painted: painted_backdrop,
+            elevation: if c.layout.float_morph > 0.0 {
+                c.layout.float_morph
+            } else {
+                1.0
+            },
         },
         body.unwrap_or_else(|| sidebar_body(c, window)),
     )

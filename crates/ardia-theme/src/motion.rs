@@ -2,7 +2,6 @@ use std::f64::consts::TAU;
 use std::time::Duration;
 
 pub const PEEK_IN_MS: u64 = 150;
-pub const ARC_DOCK_MS: u64 = 100;
 pub const HOVER_CARD_FADE_MS: u64 = 100;
 pub const HOVER_CARD_DELAY_MS: u64 = 800;
 pub const HOVER_CARD_LEAVE_TOWARD_MS: u64 = 160;
@@ -135,6 +134,7 @@ pub struct Spring {
 
 impl Spring {
     pub const SIDEBAR_SHOW: Self = Self::new(0.215, 0.79);
+    pub const SIDEBAR_DOCK: Self = Self::new(0.215, 1.0);
     pub const REORDER: Self = Self::new(TAU / 90.0, 1.0);
     pub const PROFILE_SETTLE: Self = Self::new(0.25, 1.0);
     pub const SPLIT_SIZE: Self = Self::new(0.2, 0.9);

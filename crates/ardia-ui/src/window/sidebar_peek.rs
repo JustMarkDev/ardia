@@ -65,7 +65,7 @@ impl SidebarEdge {
 }
 
 fn watches_edge(layout: &ChromeLayout) -> bool {
-    layout.sidebar.is_none() && layout.strip.is_none()
+    layout.sidebar.is_none() && layout.strip.is_none() && layout.float_morph <= 0.0
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

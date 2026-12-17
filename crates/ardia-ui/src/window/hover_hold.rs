@@ -375,6 +375,19 @@ pub fn sidebar_sliding(window: &str) -> bool {
     })
 }
 
+pub fn dock_slides_left() -> Option<Duration> {
+    let now = crate::sidebar::motion_clock::now();
+    SLIDES.with(|slides| {
+        slides
+            .borrow()
+            .values()
+            .filter_map(|slides| slides.dock_until)
+            .map(|until| until.saturating_duration_since(now))
+            .filter(|left| !left.is_zero())
+            .max()
+    })
+}
+
 pub fn hover_held(window: &str) -> bool {
     native_menu_shown() || HELD.with(|h| h.borrow().get(window).copied().unwrap_or(false))
 }
@@ -426,6 +439,23 @@ mod tests {
         ] {
             assert!(holders.hold_hover());
         }
+    }
+
+    #[test]
+    fn the_menu_bar_knows_how_long_the_dock_still_slides() {
+        use crate::window::motion::Motion;
+        let _clock = crate::tests::support::SteppedClock::start();
+        let start = crate::sidebar::motion_clock::now();
+        let peek = Motion::rest(0.0);
+        let mut dock = Motion::rest(1.0);
+        dock.go_spring(0.0, ardia_theme::motion::Spring::SIDEBAR_DOCK, start);
+        note_slides("w-menu-slide-test", &dock, &peek, start);
+        let left = dock_slides_left().expect("the dock is sliding");
+        let end = dock.ends_at().expect("a spring ends");
+        assert_eq!(left, end.duration_since(start));
+        crate::sidebar::motion_clock::advance(left);
+        assert_eq!(dock_slides_left(), None);
+        crate::window::forget::forget_registered("w-menu-slide-test");
     }
 
     #[test]

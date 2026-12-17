@@ -139,7 +139,7 @@ impl Scene {
         if sidebar_hidden {
             browser.update(cx, |view, window, cx| {
                 view.handle(crate::msg::Msg::command("toggleSidebar"), window, cx);
-                view.dock.snap(0.0);
+                view.snap_dock(0.0);
             });
         }
         for tab in &tabs {
@@ -323,7 +323,7 @@ fn with_the_sidebar_hidden_the_cast_picker_and_handoff_card_clear_the_corner_pla
         set(&browser, cx, "addressBar", "sidebar");
         browser.update(cx, |view, window, cx| {
             view.handle(crate::msg::Msg::command("toggleSidebar"), window, cx);
-            view.dock.snap(0.0);
+            view.snap_dock(0.0);
         });
         let tab = browser.active();
         browser.host.set_cast_panel(

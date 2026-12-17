@@ -1042,7 +1042,7 @@ fn floating_sidebar_holds_active_vibrancy_during_theme_key_look_hold(cx: &mut Te
     });
     browser.visual(cx).set_composites_visual_effects(true);
     browser.keys(cx, "cmd-s");
-    browser.update(cx, |v, _, _| v.dock.snap(0.0));
+    browser.update(cx, |v, _, _| v.snap_dock(0.0));
     browser.redraw(cx);
     let mut bv = browser.visual(cx);
     for x in [300., 1.] {

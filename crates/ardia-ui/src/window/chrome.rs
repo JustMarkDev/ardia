@@ -48,6 +48,14 @@ impl ChromeUi {
         self.scale_bits = window.scale_factor().to_bits();
         self
     }
+
+    pub fn same_beside_a_moving_card(&self, other: &Self) -> bool {
+        let without_page = |ui: &Self| Self {
+            native_page: None,
+            ..ui.clone()
+        };
+        without_page(self) == without_page(other)
+    }
 }
 
 pub struct Chrome<'a> {

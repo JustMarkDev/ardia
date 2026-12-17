@@ -10,8 +10,18 @@ pub(super) struct PendingMenu {
 
 impl Shell {
     pub(super) fn menu_idle(&mut self, key: &MenuSyncKey, cx: &App) -> bool {
-        let switching = match &self.pending_menu {
-            Some(pending) if pending.tab == key.active_tab => return pending.timer.is_terminated(),
+        let switching = match &mut self.pending_menu {
+            Some(pending) if pending.tab == key.active_tab => {
+                if !pending.timer.is_terminated() {
+                    return false;
+                }
+                let Some(left) = ardia_ui::window::hover_hold::dock_slides_left() else {
+                    return true;
+                };
+                ardia_telemetry::counts::count("menu_syncs_held_for_sidebar_slides");
+                pending.timer = cx.background_executor().timer(left).fuse();
+                return false;
+            }
             Some(_) => true,
             None => self
                 .menu_sync_key

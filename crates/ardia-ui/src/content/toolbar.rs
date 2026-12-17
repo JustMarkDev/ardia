@@ -75,7 +75,8 @@ pub fn incognito_cue_placement(c: &Chrome) -> IncognitoCuePlacement {
         return IncognitoCuePlacement::TabStrip;
     }
     let has_toolbar_row = c.layout.toolbar_row > 0.0;
-    let docked_sidebar = rect_on_screen(c.layout.sidebar, c.layout.width);
+    let docked_sidebar =
+        c.layout.sidebar_uncovered() && rect_on_screen(c.layout.sidebar, c.layout.width);
     let peek_sidebar = rect_on_screen(c.layout.peek, c.layout.width);
     let sidebar_shows_field = c.layout.sidebar_field || crate::sidebar::footer::bottom_field(c);
     let sidebar_header_can_show =

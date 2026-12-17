@@ -37,7 +37,7 @@ fn move_to(browser: &Browser, cx: &mut TestAppContext, at: Point<Pixels>) {
 
 fn hide_sidebar(browser: &Browser, cx: &mut TestAppContext) {
     browser.keys(cx, "cmd-s");
-    browser.update(cx, |view, _, _| view.dock.snap(0.0));
+    browser.update(cx, |view, _, _| view.snap_dock(0.0));
     browser.redraw(cx);
     assert!(auto_hides(browser));
 }
@@ -296,7 +296,7 @@ fn command_s_on_a_slid_out_sidebar_outside_full_screen_still_docks_it(cx: &mut T
     hide_sidebar(&browser, cx);
     reveal_at_edge(&browser, cx);
     browser.keys(cx, "cmd-s");
-    browser.update(cx, |view, _, _| view.dock.snap(1.0));
+    browser.update(cx, |view, _, _| view.snap_dock(1.0));
     browser.redraw(cx);
     assert!(!auto_hides(&browser));
     assert!(browser.bounds(cx, "sidebar").is_some());

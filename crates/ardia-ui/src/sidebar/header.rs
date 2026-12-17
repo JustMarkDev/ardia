@@ -167,6 +167,11 @@ pub(crate) fn mac_lights_end() -> f32 {
     lights::X + (2.0 * LIGHT_PITCH + LIGHT / 2.0 + 6.0) / crate::scale::current()
 }
 
+pub(crate) fn mac_lights_lead() -> f32 {
+    use crate::window::caption_buttons::LIGHT;
+    (LIGHT / 2.0 + 6.0) / crate::scale::current()
+}
+
 fn mac_toggle_x() -> f32 {
     TOOLS_TOGGLE_X.max(mac_lights_end() + TOOLS_PLATE / 2.0)
 }
