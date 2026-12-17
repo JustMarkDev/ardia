@@ -12,7 +12,7 @@ const SCRIPTS = {
   ardiacore: new URL("../scripts/ubo.sh", import.meta.url),
   gpui: new URL("../../../crates/ardia-app/resources/ubo.sh", import.meta.url),
 };
-const UBO_PATCHES = { ardiacore: "43", gpui: "43" };
+const UBO_PATCHES = { ardiacore: "43", gpui: "44" };
 const BAIT_CLASSES = ["advert-sidebar", "adrectangle"];
 const BAIT_STYLE = "display:block;position:absolute;left:-9999px;top:-9999px;width:300px;height:250px;visibility:visible";
 

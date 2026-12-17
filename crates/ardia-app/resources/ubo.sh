@@ -7,7 +7,7 @@ UBO_REPO="imputnet/uBlock"
 UBO_VERSION="1.77.4-4"
 UBO_SHA256="f09711455a572af42c925cb38746a4c6f001472b9d95d81edd15d5601ac9fe6d"
 UBO_KEY="MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyqQYDhKkM6NlQjOgb11DpHQHsqvK4IMPDIDhvmR47JDGOrf/UyI6+wmx9MfMuqzUBFigip+57UUr+mWoWtI4eNga1zKb8wEphTDmm0Oo0NHInSlN5t8FmUEPjJ0WVf+CiwA3ucf32OAe+1akOLtMAgHqe4jax7k/b69miKDz3gvi7lEPmP+H4XDoQ3dOSgEHyjyP4Nf7QgPPrvK2zkB+8q17T0w2bTApETDDkr45K563pxBqb7i9JmYPP+sXQEB8qDevA5BlPAYBAINFZPOO+SOPpMUguOSA/eb1mjNcfLMGwJs1Zn5ejxqT3RgceqjrN86AgpQvCVeqFtcal/LZFwIDAQAB"
-UBO_PATCH="43"
+UBO_PATCH="44"
 ubo="$vendor/ubo"
 stamp="$UBO_VERSION-$UBO_PATCH"
 installed() { [ -f "$ubo/.version" ] && [ "$(cat "$ubo/.version")" = "$stamp" ]; }
@@ -124,6 +124,43 @@ def patch(rel, old, new):
         sys.exit(f"ubo.sh: {rel} no longer has exactly one {old.strip().splitlines()[0]!r}")
     with open(path, "w", encoding="utf-8", newline="\n") as handle:
         handle.write(source.replace(old, new))
+patch("js/cachestorage.js",
+      """            const results = await Promise.all([
+                cacheAPIs[fastCache].keys(regex),
+                extensionStorage.get(null).catch(( ) => {}),
+            ]);
+            const keys = new Set(results[0]);
+            const bin = results[1] || {};
+            for ( const key of Object.keys(bin) ) {""",
+      """            const localKeys = () => extensionStorage.get(null).then(Object.keys);
+            const local = globalThis.chrome?.storage?.local;
+            const results = await Promise.all([
+                cacheAPIs[fastCache].keys(regex),
+                (typeof local?.getKeys === 'function'
+                    ? local.getKeys().catch(localKeys)
+                    : localKeys()).catch(() => []),
+            ]);
+            const keys = new Set(results[0]);
+            for ( const key of results[1] ) {""")
+patch("js/cachestorage.js",
+      """            const req = table.openCursor();
+            req.onsuccess = ev => {
+                const cursor = ev.target && ev.target.result;
+                if ( !cursor ) { return; }
+                if ( regex && regex.test(cursor.key) === false ) { return; }
+                keys.push(cursor.key);
+                cursor.continue();""",
+      """            const req = table.openKeyCursor();
+            req.onsuccess = ev => {
+                const cursor = ev.target && ev.target.result;
+                if ( !cursor ) { return; }
+                if ( !regex || regex.test(cursor.key) ) { keys.push(cursor.key); }
+                cursor.continue();""")
+patch("js/static-net-filtering.js",
+      """    const newLen = roundToFilterDataPageSize(len);""",
+      """    const extra = Math.min(filterData.length >>> 1, FILTER_DATA_PAGE_SIZE * 16);
+    const capacity = len + extra < 0x7fff0000 ? Math.max(len, filterData.length + extra) : len;
+    const newLen = roundToFilterDataPageSize(capacity);""")
 patch("js/about.js",
       "    dom.text('#aboutNameVer', `${appData.name} ${appData.version} (Helium)`);\n",
       "    dom.text('#aboutNameVer', appData.name + ' ' + appData.version);\n")
