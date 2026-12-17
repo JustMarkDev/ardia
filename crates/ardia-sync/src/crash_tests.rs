@@ -490,7 +490,6 @@ fn for_each_crash_doc(
 }
 
 #[test]
-#[cfg(unix)]
 fn cycle_pin_apply_and_session_mark_survive_every_crash_and_write_failure() {
     let _quiet = ardia_telemetry::test_client::quiet_unless_counting();
     let (dirs, live, _) = building(false);
@@ -526,7 +525,6 @@ fn cycle_pin_apply_and_session_mark_survive_every_crash_and_write_failure() {
 }
 
 #[test]
-#[cfg(unix)]
 fn readding_dormant_profile_survives_every_crash_and_write_failure() {
     let _quiet = ardia_telemetry::test_client::quiet_unless_counting();
     let (dirs, mut live, work) = building(true);
@@ -587,7 +585,6 @@ fn readding_dormant_profile_survives_every_crash_and_write_failure() {
 }
 
 #[test]
-#[cfg(unix)]
 fn stopping_sync_and_profile_deletion_survive_every_crash_and_write_failure() {
     let _quiet = ardia_telemetry::test_client::quiet_unless_counting();
     let (dirs, live, _) = building(false);
@@ -635,7 +632,6 @@ fn stopping_sync_and_profile_deletion_survive_every_crash_and_write_failure() {
 }
 
 #[test]
-#[cfg(unix)]
 fn deleting_a_profile_mid_cycle_publishes_no_pin_deletions() {
     let _quiet = ardia_telemetry::test_client::quiet_unless_counting();
     for during_apply in [false, true] {
@@ -864,7 +860,6 @@ fn waiting_chain_cleanups_protect_active_data_and_clean_old_setups() {
 }
 
 #[test]
-#[cfg(unix)]
 fn replayed_choices_stale_reloads_and_profile_effects() {
     let off = Value::Bool(false);
     let disable_history = |d: &Path| {

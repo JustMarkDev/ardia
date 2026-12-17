@@ -22,7 +22,11 @@ pub fn icloud_drive(home: &Path) -> PathBuf {
 }
 
 pub fn icloud_default_folder(home: &Path) -> Option<PathBuf> {
-    if !cfg!(target_os = "macos") || home.as_os_str().is_empty() {
+    icloud_default_folder_for(home, crate::SyncPlatformPolicy::current().icloud_supported)
+}
+
+pub fn icloud_default_folder_for(home: &Path, icloud_supported: bool) -> Option<PathBuf> {
+    if !icloud_supported || home.as_os_str().is_empty() {
         return None;
     }
     let drive = icloud_drive(home);
@@ -233,11 +237,6 @@ thread_local! {
     pub static BEFORE_PLACE: std::cell::RefCell<Option<BeforePlace>> =
         const { std::cell::RefCell::new(None) };
     pub static FAIL_WRITES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-#[cfg(all(test, not(windows)))]
-fn in_place_step(step: &str) -> Result<(), NewFolderError> {
-    IN_PLACE_STEP.with(|hook| hook.borrow().as_ref().map_or(Ok(()), |hook| hook(step)))
 }
 
 pub trait Ubiquity: Send + Sync {
@@ -466,7 +465,7 @@ impl Vault {
             Err(problem) => return Err(NewFolderError::Failed(problem.to_string())),
         }
         #[cfg(test)]
-        in_place_step("made")?;
+        IN_PLACE_STEP.with(|hook| hook.borrow().as_ref().map_or(Ok(()), |hook| hook("made")))?;
         let path = std::ffi::CString::new(self.folder.as_os_str().as_bytes())
             .map_err(|_| NewFolderError::Exists)?;
         let tag =
@@ -477,7 +476,7 @@ impl Vault {
             return Err(NewFolderError::Exists);
         }
         #[cfg(test)]
-        in_place_step("opened")?;
+        IN_PLACE_STEP.with(|hook| hook.borrow().as_ref().map_or(Ok(()), |hook| hook("opened")))?;
         if unsafe { libc::mkdirat(opened.0, tag.as_ptr(), 0o777) } != 0 {
             let code = std::io::Error::last_os_error()
                 .raw_os_error()
@@ -645,6 +644,10 @@ impl Vault {
             .map_err(|e| TransportError::Failed(e.code().into()))?;
         if let Some(drive) = &self.drive {
             return self.write_to_drive(drive, &tag, id, &sealed);
+        }
+        #[cfg(test)]
+        if FAIL_WRITES.with(std::cell::Cell::get) {
+            return Err(TransportError::Failed("vault write refused".into()));
         }
         let chain = self.open_chain().map_err(|e| {
             if missing(&e) {

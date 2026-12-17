@@ -31,9 +31,59 @@ pub(crate) fn configured() -> bool {
 type Registry = Mutex<BTreeMap<(String, String), Arc<Credentials>>>;
 static SESSIONS: LazyLock<Registry> = LazyLock::new(Registry::default);
 
+pub(crate) trait RefreshTokenStore: Send + Sync {
+    fn load(&self, service: &str, account: &str) -> Option<Zeroizing<Vec<u8>>>;
+    fn save(&self, service: &str, account: &str, value: &[u8]) -> bool;
+    fn delete(&self, service: &str, account: &str) -> bool;
+}
+
+struct PlatformRefreshTokenStore;
+
+#[cfg(target_os = "macos")]
+impl RefreshTokenStore for PlatformRefreshTokenStore {
+    fn load(&self, service: &str, account: &str) -> Option<Zeroizing<Vec<u8>>> {
+        security_framework::passwords::get_generic_password(service, account)
+            .ok()
+            .map(Zeroizing::new)
+    }
+
+    fn save(&self, service: &str, account: &str, value: &[u8]) -> bool {
+        security_framework::passwords::set_generic_password(service, account, value).is_ok()
+    }
+
+    fn delete(&self, service: &str, account: &str) -> bool {
+        match security_framework::passwords::delete_generic_password(service, account) {
+            Ok(()) => true,
+            Err(error) => error.code() == -25300,
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+impl RefreshTokenStore for PlatformRefreshTokenStore {
+    fn load(&self, _: &str, _: &str) -> Option<Zeroizing<Vec<u8>>> {
+        None
+    }
+
+    fn save(&self, _: &str, _: &str, _: &[u8]) -> bool {
+        false
+    }
+
+    fn delete(&self, _: &str, _: &str) -> bool {
+        false
+    }
+}
+
+pub(super) fn service_for_directory(directory: &Path) -> String {
+    let hash = Sha256::digest(directory.as_os_str().as_encoded_bytes());
+    format!("Ardia Sync Google Drive {hash:x}")
+}
+
 pub(crate) struct Credentials {
     service: String,
     account: String,
+    tokens: Arc<dyn RefreshTokenStore>,
+    custom_tokens: bool,
     state: Mutex<State>,
     pub(super) backoff: Mutex<Backoff>,
     pub(super) last_read: Mutex<BTreeMap<String, String>>,
@@ -55,8 +105,7 @@ struct AccessToken {
 
 impl Credentials {
     pub fn for_directory(directory: &Path, account: &str) -> Arc<Self> {
-        let hash = Sha256::digest(directory.as_os_str().as_encoded_bytes());
-        let service = format!("Ardia Sync Google Drive {hash:x}");
+        let service = service_for_directory(directory);
         let key = (service.clone(), account.to_owned());
         SESSIONS
             .lock()
@@ -65,6 +114,8 @@ impl Credentials {
                 Arc::new(Self {
                     service,
                     account: account.to_owned(),
+                    tokens: Arc::new(PlatformRefreshTokenStore),
+                    custom_tokens: false,
                     state: Mutex::default(),
                     backoff: Mutex::default(),
                     last_read: Mutex::default(),
@@ -75,8 +126,27 @@ impl Credentials {
             .clone()
     }
 
+    #[cfg(test)]
+    pub(super) fn with_store(
+        directory: &Path,
+        account: &str,
+        tokens: Arc<dyn RefreshTokenStore>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            service: service_for_directory(directory),
+            account: account.to_owned(),
+            tokens,
+            custom_tokens: true,
+            state: Mutex::default(),
+            backoff: Mutex::default(),
+            last_read: Mutex::default(),
+            waiting_scopes: Mutex::default(),
+            rejected_copies: Mutex::default(),
+        })
+    }
+
     pub fn needs_access(&self) -> bool {
-        !configured() || self.state.lock().reconnect
+        (!self.custom_tokens && !configured()) || self.state.lock().reconnect
     }
 
     pub fn authorize(
@@ -148,20 +218,20 @@ impl Credentials {
 
     pub fn token(&self, at: Instant) -> Result<Zeroizing<String>, Problem> {
         #[cfg(test)]
-        if super::tests::active() {
+        if super::tests::active() && !self.custom_tokens {
             return self.token_from(
                 at,
                 || Some(Zeroizing::new(b"refresh-test".to_vec())),
                 |_| true,
             );
         }
-        if !configured() {
+        if !self.custom_tokens && !configured() {
             return Err(Problem::Access);
         }
         self.token_from(
             at,
-            || read_refresh(&self.service, &self.account),
-            |bytes| write_refresh(&self.service, &self.account, bytes),
+            || self.tokens.load(&self.service, &self.account),
+            |bytes| self.tokens.save(&self.service, &self.account, bytes),
         )
     }
 
@@ -246,7 +316,7 @@ impl Credentials {
     pub fn forget(&self) -> bool {
         *self.state.lock() = State::default();
         *self.backoff.lock() = Backoff::default();
-        delete_refresh(&self.service, &self.account)
+        self.tokens.delete(&self.service, &self.account)
     }
 }
 
@@ -260,7 +330,7 @@ pub(crate) struct Grant {
 impl Grant {
     pub fn save(self) -> Result<(), String> {
         let mut state = self.session.state.lock();
-        if !write_refresh(
+        if !self.session.tokens.save(
             &self.session.service,
             &self.account,
             self.refresh.as_bytes(),
@@ -356,79 +426,6 @@ fn exchange(at: Instant, fields: &[(&str, &str)], require_scope: bool) -> Result
         return Err(Problem::Access);
     }
     Ok(tokens)
-}
-
-#[cfg(test)]
-#[test]
-fn callback_rejects_wrong_state_and_accepts_the_browser_redirect() {
-    use std::io::{BufRead, BufReader, Write};
-
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-    let address = listener.local_addr().unwrap();
-    listener.set_nonblocking(true).unwrap();
-    let browser = std::thread::spawn(move || {
-        for (state, status) in [("wrong", "400"), ("expected", "200")] {
-            let mut stream = TcpStream::connect(address).unwrap();
-            stream
-                .set_read_timeout(Some(Duration::from_secs(2)))
-                .unwrap();
-            write!(
-                stream,
-                "GET /ardia-drive?state={state}&code=a%2Bb HTTP/1.1\r\nHost: {address}\r\n\r\n"
-            )
-            .unwrap();
-            let mut reply = String::new();
-            BufReader::new(stream).read_line(&mut reply).unwrap();
-            assert!(reply.starts_with(&format!("HTTP/1.1 {status} ")));
-        }
-    });
-    assert_eq!(
-        receive(
-            &listener,
-            address.port(),
-            "expected",
-            Duration::from_secs(3)
-        )
-        .unwrap()
-        .as_str(),
-        "a+b"
-    );
-    browser.join().unwrap();
-}
-
-#[cfg(test)]
-#[test]
-fn a_redirect_accepted_from_the_polling_listener_reads_in_blocking_mode() {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-    listener.set_nonblocking(true).unwrap();
-    let _browser = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let stream = loop {
-        match listener.accept() {
-            Ok((stream, _)) => break stream,
-            Err(error)
-                if error.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline =>
-            {
-                std::thread::yield_now();
-            }
-            Err(error) => panic!("the browser connection never arrived: {error}"),
-        }
-    };
-    stream.set_nonblocking(true).unwrap();
-    ready_for_redirect(&stream).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::fd::AsRawFd;
-        let flags = unsafe { libc::fcntl(stream.as_raw_fd(), libc::F_GETFL) };
-        assert!(flags >= 0);
-        assert_eq!(flags & libc::O_NONBLOCK, 0);
-    }
-    #[cfg(not(unix))]
-    {
-        use std::io::Read;
-        let error = (&stream).read(&mut [0]).unwrap_err();
-        assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
-    }
 }
 
 fn read_account(at: Instant, token: &str) -> Result<String, Problem> {
@@ -574,34 +571,190 @@ fn callback(
     })
 }
 
-#[cfg(target_os = "macos")]
-fn read_refresh(service: &str, account: &str) -> Option<Zeroizing<Vec<u8>>> {
-    security_framework::passwords::get_generic_password(service, account)
-        .ok()
-        .map(Zeroizing::new)
-}
-#[cfg(not(target_os = "macos"))]
-fn read_refresh(_: &str, _: &str) -> Option<Zeroizing<Vec<u8>>> {
-    None
-}
+#[cfg(test)]
+pub(super) mod tests {
+    use super::*;
 
-#[cfg(target_os = "macos")]
-fn write_refresh(service: &str, account: &str, value: &[u8]) -> bool {
-    security_framework::passwords::set_generic_password(service, account, value).is_ok()
-}
-#[cfg(not(target_os = "macos"))]
-fn write_refresh(_: &str, _: &str, _: &[u8]) -> bool {
-    false
-}
-
-#[cfg(target_os = "macos")]
-fn delete_refresh(service: &str, account: &str) -> bool {
-    match security_framework::passwords::delete_generic_password(service, account) {
-        Ok(()) => true,
-        Err(error) => error.code() == -25300,
+    #[derive(Default)]
+    pub(crate) struct MemoryRefreshTokenStore {
+        entries: Mutex<BTreeMap<(String, String), Vec<u8>>>,
+        fail_save: Mutex<bool>,
+        fail_delete: Mutex<bool>,
     }
-}
-#[cfg(not(target_os = "macos"))]
-fn delete_refresh(_: &str, _: &str) -> bool {
-    false
+
+    impl MemoryRefreshTokenStore {
+        pub(crate) fn set_fail_save(&self, fail: bool) {
+            *self.fail_save.lock() = fail;
+        }
+
+        pub(crate) fn set_fail_delete(&self, fail: bool) {
+            *self.fail_delete.lock() = fail;
+        }
+
+        pub(crate) fn snapshot(&self, service: &str, account: &str) -> Option<Vec<u8>> {
+            self.entries
+                .lock()
+                .get(&(service.to_owned(), account.to_owned()))
+                .cloned()
+        }
+    }
+
+    impl RefreshTokenStore for MemoryRefreshTokenStore {
+        fn load(&self, service: &str, account: &str) -> Option<Zeroizing<Vec<u8>>> {
+            self.entries
+                .lock()
+                .get(&(service.to_owned(), account.to_owned()))
+                .cloned()
+                .map(Zeroizing::new)
+        }
+
+        fn save(&self, service: &str, account: &str, value: &[u8]) -> bool {
+            if *self.fail_save.lock() {
+                return false;
+            }
+            self.entries
+                .lock()
+                .insert((service.to_owned(), account.to_owned()), value.to_vec());
+            true
+        }
+
+        fn delete(&self, service: &str, account: &str) -> bool {
+            if *self.fail_delete.lock() {
+                return false;
+            }
+            self.entries
+                .lock()
+                .remove(&(service.to_owned(), account.to_owned()));
+            true
+        }
+    }
+
+    #[test]
+    fn callback_rejects_wrong_state_and_accepts_the_browser_redirect() {
+        use std::io::{BufRead, BufReader, Write};
+
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let browser = std::thread::spawn(move || {
+            for (state, status) in [("wrong", "400"), ("expected", "200")] {
+                let mut stream = TcpStream::connect(address).unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(2)))
+                    .unwrap();
+                write!(
+                    stream,
+                    "GET /ardia-drive?state={state}&code=a%2Bb HTTP/1.1\r\nHost: {address}\r\n\r\n"
+                )
+                .unwrap();
+                let mut reply = String::new();
+                BufReader::new(stream).read_line(&mut reply).unwrap();
+                assert!(reply.starts_with(&format!("HTTP/1.1 {status} ")));
+            }
+        });
+        assert_eq!(
+            receive(
+                &listener,
+                address.port(),
+                "expected",
+                Duration::from_secs(3)
+            )
+            .unwrap()
+            .as_str(),
+            "a+b"
+        );
+        browser.join().unwrap();
+    }
+
+    #[test]
+    fn a_redirect_accepted_from_the_polling_listener_reads_in_blocking_mode() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let _browser = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let stream = loop {
+            match listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::WouldBlock
+                        && Instant::now() < deadline =>
+                {
+                    std::thread::yield_now();
+                }
+                Err(error) => panic!("the browser connection never arrived: {error}"),
+            }
+        };
+        stream.set_nonblocking(true).unwrap();
+        ready_for_redirect(&stream).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsRawFd;
+            let flags = unsafe { libc::fcntl(stream.as_raw_fd(), libc::F_GETFL) };
+            assert!(flags >= 0);
+            assert_eq!(flags & libc::O_NONBLOCK, 0);
+        }
+        #[cfg(not(unix))]
+        {
+            use std::io::Read;
+            let error = (&stream).read(&mut [0]).unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+        }
+    }
+
+    #[test]
+    fn grant_save_and_forget_route_through_injected_refresh_store() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Arc::new(MemoryRefreshTokenStore::default());
+        let service = service_for_directory(directory.path());
+        assert!(service.starts_with("Ardia Sync Google Drive "));
+        let session = Credentials::with_store(directory.path(), "acct-1", store.clone());
+
+        store.set_fail_save(true);
+        let failed = Grant {
+            session: session.clone(),
+            token: AccessToken {
+                value: Zeroizing::new("access-1".into()),
+                until: Instant::now() + Duration::from_secs(300),
+            },
+            refresh: Zeroizing::new("refresh-1".into()),
+            account: "acct-1".into(),
+        };
+        assert!(failed.save().is_err());
+        assert_eq!(store.snapshot(&service, "acct-1"), None);
+
+        store.set_fail_save(false);
+        let grant = Grant {
+            session: session.clone(),
+            token: AccessToken {
+                value: Zeroizing::new("access-1".into()),
+                until: Instant::now() + Duration::from_secs(300),
+            },
+            refresh: Zeroizing::new("refresh-1".into()),
+            account: "acct-1".into(),
+        };
+        grant.save().unwrap();
+        assert_eq!(
+            store.snapshot(&service, "acct-1").as_deref(),
+            Some(b"refresh-1".as_slice())
+        );
+        assert_eq!(
+            session
+                .token(Instant::now() + Duration::from_secs(5))
+                .unwrap()
+                .as_str(),
+            "access-1"
+        );
+        assert!(!session.needs_access());
+
+        store.set_fail_delete(true);
+        assert!(!session.forget());
+        assert_eq!(
+            store.snapshot(&service, "acct-1").as_deref(),
+            Some(b"refresh-1".as_slice())
+        );
+
+        store.set_fail_delete(false);
+        assert!(session.forget());
+        assert_eq!(store.snapshot(&service, "acct-1"), None);
+    }
 }

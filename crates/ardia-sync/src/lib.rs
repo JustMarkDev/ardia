@@ -13,6 +13,7 @@ pub mod owner_check;
 #[cfg(windows)]
 mod owner_check_windows;
 pub mod pin_choices;
+pub mod policy;
 pub mod profile_sync;
 pub mod remote_tab;
 pub mod session_marks;
@@ -23,15 +24,15 @@ pub mod vault;
 mod vault_cloud;
 mod vault_parallel;
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod crash_tests;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod growth_invariants;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod phone_interop_tests;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod rebase_tests;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod settings_commit_tests;
 #[cfg(test)]
 mod tests;
@@ -76,6 +77,9 @@ pub const RESEED_SCOPES: &str = "reseedScopes";
 pub const RESEED_CYCLE_OWED: &str = "reseedCycleOwed";
 pub const APP_SCOPE: &str = "app";
 pub const SETTING_EDITS_REFUSED: &str = "sync_setting_edits_refused";
+pub const SYNC_FOLDERS_UNSUPPORTED: &str = "Sync folders need Ardia on macOS or Linux for now.";
+
+pub use policy::SyncPlatformPolicy;
 
 pub fn profile_scope(sync_id: &str) -> String {
     format!("p:{sync_id}")
@@ -122,6 +126,7 @@ pub struct SyncEngine {
     store: Option<StoreHandle>,
     data_dir: PathBuf,
     local_folders: bool,
+    policy: Mutex<SyncPlatformPolicy>,
     host: SyncHost,
     ubiquity: Arc<dyn Ubiquity>,
     schedule: Arc<Mutex<Schedule>>,
@@ -421,6 +426,7 @@ impl SyncEngine {
             store: handle,
             data_dir: data_dir.to_path_buf(),
             local_folders,
+            policy: Mutex::new(SyncPlatformPolicy::current()),
             host,
             ubiquity,
             schedule: Arc::new(Mutex::new(Schedule::default())),
@@ -463,6 +469,19 @@ impl SyncEngine {
         &self.data_dir
     }
 
+    pub fn policy(&self) -> SyncPlatformPolicy {
+        *self.policy.lock()
+    }
+
+    pub fn set_policy(&self, policy: SyncPlatformPolicy) {
+        *self.policy.lock() = policy;
+    }
+
+    pub fn with_policy(self: Arc<Self>, policy: SyncPlatformPolicy) -> Arc<Self> {
+        self.set_policy(policy);
+        self
+    }
+
     pub fn default_folder(&self) -> Option<PathBuf> {
         if self.local_folders {
             return Some(self.data_dir.join(vault::FOLDER_NAME));
@@ -479,7 +498,7 @@ impl SyncEngine {
         if self.local_folders {
             return true;
         }
-        if !cfg!(target_os = "macos") {
+        if !self.policy().icloud_supported {
             return false;
         }
         let home = std::env::var_os("HOME")
@@ -507,7 +526,7 @@ impl SyncEngine {
             };
         }
         let chosen = path.map(PathBuf::from).unwrap_or_else(|| default.clone());
-        let icloud_drive_exists_here = cfg!(target_os = "macos");
+        let icloud_drive_exists_here = self.policy().icloud_supported;
         let exists = vault::is_dir(&chosen);
         let home = std::env::var_os("HOME")
             .map(PathBuf::from)
@@ -533,7 +552,7 @@ impl SyncEngine {
             doc.enabled.then(|| doc.folder.clone()).flatten()
         };
         let chosen = answer_folder_path(
-            ardia_state::platform_copy::PLATFORM,
+            self.policy().platform,
             path,
             enabled_folder.as_deref(),
             |path| vault::has_sync_data(Path::new(path)),
@@ -2101,6 +2120,9 @@ impl SyncEngine {
     }
 
     pub fn turn_on(&self, folder: &str) -> Result<(), TurnOnError> {
+        if !self.policy().folder_sync_supported && google_drive_account(folder).is_none() {
+            return Err(TurnOnError::Folder(SYNC_FOLDERS_UNSUPPORTED.to_owned()));
+        }
         let device = ardia_state::sync_engine::sync_core::new_file_id()
             .map_err(|_| TurnOnError::Unavailable)?;
         let entropy = ardia_state::sync_engine::sync_core::phrase::generate_entropy()

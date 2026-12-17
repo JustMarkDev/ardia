@@ -40,7 +40,7 @@ pub struct WriteChoices {
     pub processed: usize,
 }
 
-#[cfg(all(test, not(windows)))]
+#[cfg(test)]
 pub(super) fn write_choices_on(
     browser: &Arc<ardia_state::BrowserStore>,
     key_store: Arc<dyn super::keys::KeyStore>,
