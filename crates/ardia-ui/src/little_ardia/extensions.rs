@@ -1,9 +1,9 @@
 use super::small_chrome::{
-    SMALL_BAR_BUTTON, SMALL_BAR_GAP, SMALL_FIELD_GAP, SMALL_FIELD_HEIGHT, bar_trailing,
-    buttons_width,
+    SMALL_BAR_BUTTON, SMALL_BAR_GAP, SMALL_FIELD_GAP, SMALL_FIELD_HEIGHT, buttons_width,
 };
 use super::{
-    BAR_BUTTONS, KeepOnTopButton, LittleArdiaWindowView, field_left, profile_button_shown,
+    BAR_BUTTONS, KeepOnTopButton, LittleArdiaWindowView, bar_buttons_right, field_left,
+    profile_button_shown,
 };
 use crate::content::toolbar::{FIELD_MIN_WIDTH, LittleExtensions};
 use crate::window::chrome::Chrome;
@@ -26,7 +26,9 @@ pub(super) fn field_trailing(c: &Chrome) -> (f32, Option<LittleExtensions>) {
     let count = BAR_BUTTONS
         + usize::from(c.ui.keep_on_top != KeepOnTopButton::Hidden)
         + usize::from(bar_profile(c).is_some());
-    let right = bar_trailing(c.layout.window_edge_radius) + buttons_width(count) + SMALL_FIELD_GAP;
+    let right = bar_buttons_right(c.layout.window_frame, c.layout.window_edge_radius)
+        + buttons_width(count)
+        + SMALL_FIELD_GAP;
     let available = c.layout.width - field_left(c.layout.window_frame) - right - SMALL_BAR_GAP;
     let room = (available - FIELD_MIN_WIDTH).max(available.min(SMALL_BAR_BUTTON));
     let extensions = LittleExtensions::new(c, room);
