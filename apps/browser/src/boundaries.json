@@ -380,6 +380,17 @@
       ]
     },
     {
+      "id": "gpui-web-image:site-icons",
+      "source": "page",
+      "guard": "Ardia caps site icons at 512 KiB. On Linux and Windows, web_image checks ICO offsets and lengths and applies the directory dimensions and allocation budget before decoding embedded PNGs. Lossy WebP frame dimensions must match the canvas or the bounded animation frame before pixel decoding.",
+      "detected": false,
+      "checks": [
+        "crates/ardia-ui/src/primitives/web_image.rs#fn embedded_png_must_fit_the_ico_directory_entry",
+        "crates/ardia-ui/src/primitives/web_image.rs#fn lossy_webp_headers_must_fit_their_canvas_and_animation_frame",
+        "crates/ardia-app/src/favicons.rs#fn garbage_svg_and_bombs_fall_back_to_the_default_look"
+      ]
+    },
+    {
       "id": "gpui-media:artwork",
       "source": "page",
       "guard": "crates/ardia-app/src/media_artwork.rs: a page's Media Session artwork or video poster address is only fetched when it is plain http(s) under 2048 bytes (favicons::is_remote), through the engine's credential-less image fetch capped at 2 MiB; decode_artwork refuses empty, oversized and SVG bytes and decodes only through web_image::thumbnail (4096 px source limit, 256 px out) on a worker thread; at most 4 fetches run, at most 32 images are kept in all (keyed by profile and address, oldest dropped first), and a failed address waits 2 minutes before another try",
