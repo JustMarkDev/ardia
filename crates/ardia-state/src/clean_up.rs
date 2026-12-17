@@ -68,21 +68,44 @@ mod tests {
     }
 
     #[test]
-    fn fragments_do_not_make_pages_different() {
-        assert_eq!(
-            crate::auto_clean_up::without_fragment("https://a.test/x#y"),
-            "https://a.test/x"
+    fn tabs_on_different_screens_of_one_web_app_are_not_duplicates() {
+        let (store, window) = store_with(&[
+            "https://mail.test/mail/u/0/#inbox",
+            "https://mail.test/mail/u/0/#spam",
+            "https://mail.test/mail/u/0/#inbox/FMfcgz",
+            "https://a.test/",
+            "https://a.test/#",
+            "https://b.test/x/",
+            "https://b.test/x",
+            "https://c.test/",
+        ]);
+        let state = store.snapshot();
+        let fresh = clean_up_candidates(&state, &window, CLEAN_UP_AFTER_MS, 0);
+        let closing: Vec<&str> = fresh
+            .iter()
+            .filter_map(|id| state.tabs.get(id).map(|t| t.url.as_str()))
+            .collect();
+        assert!(
+            !closing
+                .iter()
+                .any(|url| url.starts_with("https://mail.test/")),
+            "different screens of one web app must stay open: {closing:?}"
         );
-        assert_eq!(
-            crate::auto_clean_up::without_fragment("https://a.test/x"),
-            "https://a.test/x"
-        );
+        let copies = |page: &str| {
+            closing
+                .iter()
+                .filter(|url| url.trim_end_matches(['#', '/']) == page)
+                .count()
+        };
+        assert_eq!(copies("https://a.test"), 1, "{closing:?}");
+        assert_eq!(copies("https://b.test/x"), 1, "{closing:?}");
+        assert_eq!(closing.len(), 2, "{closing:?}");
     }
 
     #[test]
     fn old_unused_tabs_and_duplicates_are_candidates_but_the_active_tab_is_not() {
         let (store, window) =
-            store_with(&["https://a.test/", "https://a.test/#2", "https://b.test/"]);
+            store_with(&["https://a.test/", "https://a.test/#", "https://b.test/"]);
         assert!(!window.is_empty());
         let state = store.snapshot();
         let active = state.active_tab(&window).map(|t| t.id.clone());
@@ -107,7 +130,7 @@ mod tests {
     #[test]
     fn cleaning_up_moves_tabs_to_the_cleaned_list_and_undo_brings_them_back() {
         let (store, window) =
-            store_with(&["https://a.test/", "https://a.test/#2", "https://b.test/"]);
+            store_with(&["https://a.test/", "https://a.test/#", "https://b.test/"]);
         let before = store.read(|s| s.view_tabs(&window, None).len());
         let tabs = store.read(|s| clean_up_candidates(s, &window, CLEAN_UP_AFTER_MS, 0));
         assert_eq!(tabs.len(), 1);

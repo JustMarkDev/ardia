@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
+use crate::duplicate_tabs::same_page_key;
 use crate::groups::pinned_group_members;
 use crate::model::Millis;
 use crate::state::BrowserState;
@@ -322,14 +323,6 @@ fn swept_view(s: &BrowserState, window: &WindowId, profile: Option<&ProfileId>) 
         .collect()
 }
 
-pub(crate) fn without_fragment(url: &str) -> &str {
-    match url.split_once('#') {
-        Some((_, fragment)) if fragment.starts_with('/') || fragment.starts_with("!/") => url,
-        Some((page, _)) => page,
-        None => url,
-    }
-}
-
 pub fn candidates(
     s: &BrowserState,
     window: &WindowId,
@@ -356,12 +349,12 @@ fn candidates_with(
         .collect();
     let mut out: HashSet<TabId> = HashSet::new();
     if include_duplicates {
-        let mut by_page: Vec<(&str, Vec<&Tab>)> = Vec::new();
+        let mut by_page: Vec<((&str, &str), Vec<&Tab>)> = Vec::new();
         for t in &tabs {
             if t.url.is_empty() {
                 continue;
             }
-            let key = without_fragment(&t.url);
+            let key = same_page_key(&t.url);
             match by_page.iter_mut().find(|(k, _)| *k == key) {
                 Some((_, same)) => same.push(t),
                 None => by_page.push((key, vec![t])),
@@ -768,7 +761,7 @@ mod tests {
                 "https://app.test/#/inbox",
                 "https://app.test/#/settings",
                 "https://app.test/doc",
-                "https://app.test/doc#section",
+                "https://app.test/doc/#",
             ],
         );
         let thirty_days = 30 * 24 * HOUR;
