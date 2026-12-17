@@ -553,14 +553,12 @@ impl EffectHost {
         host: &NSView,
         gpui_view: &NSView,
         containers: &[Container<'_>],
-        fullscreen: bool,
     ) -> Vec<(DrawOrder, Retained<NSView>)> {
         let wanted = layout.wanted_views();
         let mut ops = EffectOps {
             host,
             gpui_view,
             containers,
-            fullscreen,
             changed: Vec::new(),
         };
         let views = self.views.sync(&wanted, &mut ops);
@@ -588,10 +586,9 @@ impl EffectHost {
         effects: Option<&Self>,
         stale: &mut bool,
         looks_key: bool,
-        fullscreen: bool,
     ) {
         match effects {
-            Some(effects) => effects.sync_backings(looks_key, fullscreen),
+            Some(effects) => effects.sync_backings(looks_key),
             None => *stale = true,
         }
     }
@@ -600,21 +597,20 @@ impl EffectHost {
         effects: Option<&Self>,
         stale: &mut bool,
         looks_key: bool,
-        fullscreen: bool,
     ) {
         if let Some(effects) = effects.filter(|_| *stale) {
             *stale = false;
-            effects.sync_backings(looks_key, fullscreen);
+            effects.sync_backings(looks_key);
         }
     }
 
-    pub(super) fn sync_backings(&self, looks_key: bool, fullscreen: bool) {
+    pub(super) fn sync_backings(&self, looks_key: bool) {
         for view in self.views.views() {
             if let (Some(effect), Some(stack)) = (
                 view.view.downcast_ref::<NSVisualEffectView>(),
                 view.layers.borrow().as_ref(),
             ) {
-                stack.sync_effect_backing(effect, looks_key, fullscreen);
+                stack.sync_effect_backing(effect, looks_key, true);
             }
         }
     }
@@ -634,7 +630,6 @@ struct EffectOps<'a> {
     host: &'a NSView,
     gpui_view: &'a NSView,
     containers: &'a [Container<'a>],
-    fullscreen: bool,
     changed: Vec<Retained<NSView>>,
 }
 
@@ -662,7 +657,7 @@ impl EffectOps<'_> {
                     .view
                     .window()
                     .is_some_and(|window| super::backdrop_looks_key_window(&window)),
-                self.fullscreen,
+                true,
             );
         }
     }
@@ -971,7 +966,6 @@ mod tests {
         gpui_view: Retained<NSView>,
         view: EffectView,
         applied: Option<EffectPlacement>,
-        fullscreen: bool,
     }
 
     impl Harness {
@@ -983,7 +977,6 @@ mod tests {
                 host: &host,
                 gpui_view: &gpui_view,
                 containers: &[],
-                fullscreen: false,
                 changed: Vec::new(),
             }
             .create();
@@ -992,7 +985,6 @@ mod tests {
                 gpui_view,
                 view,
                 applied: None,
-                fullscreen: false,
             }
         }
 
@@ -1001,7 +993,6 @@ mod tests {
                 host: &self.host,
                 gpui_view: &self.gpui_view,
                 containers: &[],
-                fullscreen: self.fullscreen,
                 changed: Vec::new(),
             }
             .apply(&self.view, &placement, self.applied.as_ref());
@@ -1427,15 +1418,15 @@ mod tests {
     fn a_backing_sync_waits_for_a_checked_out_pool() {
         let mut stale = false;
         let effects = EffectHost::default();
-        EffectHost::flush_deferred_backings(Some(&effects), &mut stale, false, false);
+        EffectHost::flush_deferred_backings(Some(&effects), &mut stale, false);
         assert!(!stale);
-        EffectHost::sync_or_defer_backings(None, &mut stale, false, true);
+        EffectHost::sync_or_defer_backings(None, &mut stale, false);
         assert!(stale, "a sync while the pool is out is kept for later");
-        EffectHost::flush_deferred_backings(None, &mut stale, false, true);
+        EffectHost::flush_deferred_backings(None, &mut stale, false);
         assert!(stale, "it waits until the pool is back");
-        EffectHost::flush_deferred_backings(Some(&effects), &mut stale, true, true);
+        EffectHost::flush_deferred_backings(Some(&effects), &mut stale, true);
         assert!(!stale, "restoring the pool runs it");
-        EffectHost::sync_or_defer_backings(Some(&effects), &mut stale, false, false);
+        EffectHost::sync_or_defer_backings(Some(&effects), &mut stale, false);
         assert!(!stale);
     }
 
@@ -1462,13 +1453,12 @@ mod tests {
     }
 
     #[test]
-    fn behind_window_effect_keeps_opaque_backing_in_fullscreen() {
+    fn behind_window_effect_keeps_opaque_backing_over_window_content() {
         for (appearance_side, material) in [
             (BackdropAppearance::Dark, VisualEffectMaterial::Raw(29)),
             (BackdropAppearance::Light, VisualEffectMaterial::Raw(13)),
         ] {
             let mut harness = Harness::new();
-            harness.fullscreen = true;
             let mut placement = panel(material);
             placement.blending = VisualEffectBlending::BehindWindow;
             placement.state = VisualEffectState::FollowsWindowActiveState;
@@ -1496,9 +1486,8 @@ mod tests {
     }
 
     #[test]
-    fn within_window_effect_keeps_vibrancy_in_fullscreen() {
+    fn within_window_effect_keeps_vibrancy() {
         let mut harness = Harness::new();
-        harness.fullscreen = true;
         let mut placement = panel(VisualEffectMaterial::Raw(29));
         placement.blending = VisualEffectBlending::WithinWindow;
         placement.state = VisualEffectState::FollowsWindowActiveState;
@@ -1517,7 +1506,7 @@ mod tests {
     }
 
     #[test]
-    fn effect_host_sync_applies_fullscreen_backing_on_first_frame_and_reuse() {
+    fn effect_host_keeps_behind_window_backing_opaque_on_first_frame_reuse_and_key_change() {
         let host = new_view([0., 0., 800., 600.]);
         let gpui_view = new_view([0., 0., 800., 600.]);
         host.addSubview(&gpui_view);
@@ -1531,7 +1520,7 @@ mod tests {
         let layout = EffectLayout::new(&[item], 2., [0., 0., 800., 600.]);
         let empty = EffectLayout::default();
 
-        effects.sync(&layout, &host, &gpui_view, &[], false);
+        let opaque = Some(rgba_bytes(BackdropAppearance::Light.opaque_material()));
         let current_backing = |effects: &EffectHost| {
             effects
                 .views
@@ -1539,17 +1528,18 @@ mod tests {
                 .next()
                 .and_then(|view| view.layers.borrow().as_ref().and_then(backing_rgba))
         };
-        assert_eq!(current_backing(&effects), None);
 
-        effects.sync(&empty, &host, &gpui_view, &[], false);
-        effects.sync(&layout, &host, &gpui_view, &[], true);
-        assert_eq!(
-            current_backing(&effects),
-            Some(rgba_bytes(BackdropAppearance::Light.opaque_material())),
-        );
+        effects.sync(&layout, &host, &gpui_view, &[]);
+        assert_eq!(current_backing(&effects), opaque);
 
-        effects.sync_backings(true, false);
-        assert_eq!(current_backing(&effects), None);
+        effects.sync(&empty, &host, &gpui_view, &[]);
+        effects.sync(&layout, &host, &gpui_view, &[]);
+        assert_eq!(current_backing(&effects), opaque);
+
+        for looks_key in [true, false, true] {
+            effects.sync_backings(looks_key);
+            assert_eq!(current_backing(&effects), opaque);
+        }
     }
 
     fn path_shows(layer: &AnyObject) -> impl Fn(f64, f64) -> bool {

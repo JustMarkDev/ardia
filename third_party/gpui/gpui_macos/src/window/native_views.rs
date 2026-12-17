@@ -1321,7 +1321,7 @@ fn apply_frame_layout(window_state: &Rc<Mutex<MacWindowState>>, mut layout: Layo
         .material_order
         .take()
         .unwrap_or_else(|| layout.material_order());
-    let (native_window, gpui_view, placements, shown, glass, effects, fullscreen) = {
+    let (native_window, gpui_view, placements, shown, glass, effects) = {
         let mut lock = window_state.lock();
         if !layout.placements.is_empty() {
             lock.native_views.drew_since_pointer_check = true;
@@ -1375,7 +1375,6 @@ fn apply_frame_layout(window_state: &Rc<Mutex<MacWindowState>>, mut layout: Layo
             shown,
             lock.liquid_glass.take(),
             lock.visual_effects.take(),
-            lock.uses_fullscreen_backdrop(),
         )
     };
     let placed_any = !placements.is_empty();
@@ -1443,16 +1442,10 @@ fn apply_frame_layout(window_state: &Rc<Mutex<MacWindowState>>, mut layout: Layo
         {
             let units = with_disabled_actions(|| {
                 if layout.reuse_surfaces {
-                    return effects.sync(&layout.effects, &host, gpui_ns_view, &[], fullscreen);
+                    return effects.sync(&layout.effects, &host, gpui_ns_view, &[]);
                 }
                 let containers = composited.place(&layout.composited, &host, gpui_ns_view);
-                let units = effects.sync(
-                    &layout.effects,
-                    &host,
-                    gpui_ns_view,
-                    &containers,
-                    fullscreen,
-                );
+                let units = effects.sync(&layout.effects, &host, gpui_ns_view, &containers);
                 drop(containers);
                 composited.retire_unplaced(&layout.composited);
                 composited.surfaces = layout.surfaces;

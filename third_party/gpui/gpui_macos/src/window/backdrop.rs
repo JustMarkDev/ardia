@@ -530,9 +530,10 @@ impl LayerStack {
         &self,
         effect: &NSVisualEffectView,
         looks_key: bool,
-        fullscreen: bool,
+        opaque_behind_window: bool,
     ) {
-        if fullscreen && effect.blendingMode() == NSVisualEffectBlendingMode::BehindWindow {
+        if opaque_behind_window && effect.blendingMode() == NSVisualEffectBlendingMode::BehindWindow
+        {
             let appearance = if renders_dark(effect) {
                 BackdropAppearance::Dark
             } else {

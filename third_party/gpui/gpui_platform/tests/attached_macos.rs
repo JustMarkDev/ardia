@@ -4126,9 +4126,9 @@ mod macos {
             "the host's exit restores the blur without a backdrop update"
         );
         assert_eq!(
-            effect_backing(),
-            None,
-            "the host's exit clears the visual-effect backing without a redraw"
+            effect_backing().as_deref(),
+            Some([41, 41, 41, 255].as_slice()),
+            "the host's exit keeps BehindWindow visual effects backed over window content"
         );
         TEST_FULLSCREEN.set(true);
         notify(c"NSWindowDidEnterFullScreenNotification");
@@ -4136,12 +4136,15 @@ mod macos {
         assert_eq!(
             effect_backing().as_deref(),
             Some([41, 41, 41, 255].as_slice()),
-            "the host's next entry restores the visual-effect backing"
+            "the host's next entry keeps the visual-effect backing"
         );
         TEST_FULLSCREEN.set(false);
         notify(c"NSWindowDidExitFullScreenNotification");
         assert!(blur_shown(), "the host's next exit restores the blur");
-        assert_eq!(effect_backing(), None);
+        assert_eq!(
+            effect_backing().as_deref(),
+            Some([41, 41, 41, 255].as_slice())
+        );
 
         drop(window);
         run_main_queue(0.05);
@@ -4266,13 +4269,24 @@ mod macos {
                 235u8,
             ),
         ] {
+            let expected = Some(vec![grey, grey, grey, 255]);
             draw_effects(appearance, material);
-            assert_eq!(sample(), (None, None), "windowed key keeps live vibrancy");
+            assert_eq!(
+                sample(),
+                (expected.clone(), None),
+                "a windowed key window backs BehindWindow over window content and keeps WithinWindow vibrancy live"
+            );
+            window.set_keeps_key_appearance(false);
+            assert_eq!(
+                sample().0,
+                expected,
+                "resigning key while windowed keeps identical backing"
+            );
+            window.set_keeps_key_appearance(true);
 
             notify(sel!(windowWillEnterFullScreen:));
             TEST_FULLSCREEN.set(true);
             notify(sel!(windowDidEnterFullScreen:));
-            let expected = Some(vec![grey, grey, grey, 255]);
             assert_eq!(
                 sample(),
                 (expected.clone(), None),
@@ -4291,7 +4305,7 @@ mod macos {
             draw_effects(appearance, material);
             assert_eq!(
                 sample(),
-                (expected, None),
+                (expected.clone(), None),
                 "redrawing in fullscreen preserves the opaque backing on frame 1"
             );
 
@@ -4300,8 +4314,8 @@ mod macos {
             notify(sel!(windowDidExitFullScreen:));
             assert_eq!(
                 sample(),
-                (None, None),
-                "exiting fullscreen restores live blur"
+                (expected, None),
+                "exiting fullscreen keeps BehindWindow backed and WithinWindow vibrancy live"
             );
         }
         drop(window);
@@ -4522,20 +4536,16 @@ mod macos {
                     sidebar >= 0.999,
                     "{look}: the sidebar covers what is behind it without a blur: alpha {sidebar}"
                 );
-                assert!(
-                    center >= 0.999,
-                    "{look}: the floating sidebar on its own covers what is behind it: alpha {center}"
-                );
             } else {
                 assert!(
                     sidebar < 0.99,
                     "{look}: the sidebar is left to the live blur: alpha {sidebar}"
                 );
-                assert!(
-                    center < 0.99,
-                    "{look}: the floating sidebar is left to the live blur: alpha {center}"
-                );
             }
+            assert!(
+                center >= 0.999,
+                "{look}: the floating sidebar covers the window content under it: alpha {center}"
+            );
             assert!(
                 corner <= 0.01,
                 "{look}: the floating sidebar's rounded corner stays clear: alpha {corner}"
