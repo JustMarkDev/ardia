@@ -74,25 +74,49 @@ mod tests {
     }
 
     #[test]
-    fn page_keys_ignore_the_fragment_and_a_trailing_slash() {
-        assert_eq!(same_page_key("https://a.test/x/#top"), "https://a.test/x");
-        assert_eq!(same_page_key("https://a.test/"), "https://a.test");
+    fn page_keys_keep_the_fragment_and_ignore_a_trailing_slash() {
         assert_eq!(
-            same_page_key("https://a.test/x?y=1"),
-            "https://a.test/x?y=1"
+            same_page_key("https://a.test/x/#top"),
+            ("https://a.test/x", "top")
         );
-        assert_eq!(
-            same_page_key("https://a.test/#/inbox"),
-            "https://a.test/#/inbox"
-        );
-        assert_eq!(
-            same_page_key("https://a.test/#!/settings"),
-            "https://a.test/#!/settings"
-        );
+        assert_eq!(same_page_key("https://a.test/"), ("https://a.test", ""));
         assert_ne!(
             same_page_key("https://a.test/#/inbox"),
             same_page_key("https://a.test/#/settings")
         );
+        assert_ne!(
+            same_page_key("https://mail.test/mail/u/0/#inbox"),
+            same_page_key("https://mail.test/mail/u/0/#spam")
+        );
+    }
+
+    #[test]
+    fn tabs_on_different_screens_of_one_web_app_stay_open() {
+        let (store, window, ids) = store_with(&[
+            "https://mail.test/mail/u/0/#inbox",
+            "https://mail.test/mail/u/0/#spam",
+            "https://mail.test/mail/u/0/#inbox/FMfcgz",
+            "https://mail.test/mail/u/0/#inbox",
+        ]);
+        store
+            .dispatch(Action::ActivateTab {
+                tab: ids[0].clone(),
+            })
+            .expect("activate");
+        let state = store.snapshot();
+        assert_eq!(
+            duplicate_tab_ids(&state, window.as_str()),
+            vec![ids[3].clone()]
+        );
+        store
+            .dispatch(Action::CloseDuplicateTabs {
+                window: window.clone(),
+            })
+            .expect("close duplicates");
+        let state = store.snapshot();
+        assert!(ids[..3].iter().all(|id| state.tab(id.as_str()).is_some()));
+        assert!(state.tab(ids[3].as_str()).is_none());
+        assert!(!has_duplicate_tabs(&state, window.as_str()));
     }
 
     #[test]
@@ -113,7 +137,7 @@ mod tests {
         let (store, window, ids) = store_with(&[
             "https://a.test/",
             "https://b.test/",
-            "https://a.test/#2",
+            "https://a.test/#",
             "https://a.test",
         ]);
         store

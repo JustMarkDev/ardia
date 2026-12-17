@@ -173,7 +173,8 @@ fn the_overflow_menu_matches_the_old_one(cx: &mut TestAppContext) {
 #[gpui::test]
 fn duplicate_pages_can_be_closed_from_the_overflow_menu(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    browser.new_tab(cx, "https://example.org/same#one");
+    browser.new_tab(cx, "https://example.org/same#");
+    browser.new_tab(cx, "https://example.org/same#two");
     browser.new_tab(cx, "https://example.org/same/");
     let state = browser.state();
     let window = window_of(&browser, &state);
