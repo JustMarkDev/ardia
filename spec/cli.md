@@ -241,8 +241,11 @@ While `cliControl` is on, `ardia` reaches Ardia two ways (`spec/automation.md`, 
   window is for pages the person finishes. The flags themselves live in the command (`plugins/cli`).
 - **Release smoke.** `scripts/release/cli-bootstrap-smoke.sh` checks that a fresh profile gets no `ardia` until it installs
   Command Line, and that an installed one gets `ardia` from the signed copy at the pinned version with `ardia tabs`
-  answering. `scripts/release/token-smoke.sh` runs `ardia browse` over the real token connection with the app's built-in
-  `ardia`. The React Native release smoke (`smoke.sh`, now on `release/legacy-desktop`) ran both; the GPUI release
+  answering. Run `scripts/release/token-smoke.sh <scratch Ardia.app> <pinned cli/bin/ardia>` on macOS to check the
+  real token connection. It snapshots a local page with 1,000 buttons, clicks one and closes the tab with
+  `ardia repl --close`. After three seconds to settle, the session daemon must average under 3% CPU for six seconds
+  with no commands running (#10923). The same session then handles the `ardia browse` checks.
+  The React Native release smoke (`smoke.sh`, now on `release/legacy-desktop`) ran both. The GPUI release
   smoke (`gpui-smoke.sh`) doesn't run them yet, so run them by hand on a candidate until it does.
 - **Telemetry.** The command's events go to the same service under `source = 'ardia-cli'` (the dashboard's CLI health
   page reads them); the What's Sent copy in the app lists them, since the consent is the app's. A new CLI event needs
