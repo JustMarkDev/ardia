@@ -1044,6 +1044,7 @@ fn header(x: &Ctx) -> AnyElement {
                     div()
                         .flex_shrink(1.)
                         .min_w_0()
+                        .flex()
                         .pr(px(TITLE_TRAILING))
                         .child(
                             fade_label(
@@ -1060,6 +1061,7 @@ fn header(x: &Ctx) -> AnyElement {
         .child(
             div()
                 .flex_none()
+                .debug_selector(|| "live-folder-controls".into())
                 .self_stretch()
                 .flex()
                 .items_center()
@@ -1377,6 +1379,36 @@ mod ui_tests {
             completion_glyph(Completion::Closed, &colors).0.symbol,
             "xmark.circle.fill"
         );
+    }
+
+    #[gpui::test]
+    fn a_narrow_live_folder_title_stops_before_the_unread_dot_and_count(cx: &mut TestAppContext) {
+        use crate::primitives::fade_label::take_painted_labels;
+        use ardia_state::settings::SettingsPatch;
+
+        let mut f = folder(FolderKind::PullRequests);
+        f.name = "Pull Requests".into();
+        f.collapsed = true;
+        let data = FolderData {
+            items: vec![pr("1", Section::Review, None)],
+            unread: HashSet::from(["1".into()]),
+            ..Default::default()
+        };
+        let browser = Browser::open_with(cx, |host| host.set_live_folder(f, data));
+        browser.patch(
+            cx,
+            SettingsPatch::new().set("sidebarWidth", ardia_theme::layout::SIDEBAR_MIN_WIDTH),
+        );
+        let _ = take_painted_labels();
+        browser.redraw(cx);
+        let header = browser.drawn(cx, "live-folder-header");
+        let controls = browser.drawn(cx, "live-folder-controls");
+        let (title, _) = take_painted_labels()
+            .into_iter()
+            .find(|(bounds, _)| header.contains(&bounds.center()))
+            .expect("live folder title");
+        assert!(title.size.width > px(0.));
+        assert!(title.right() + px(TITLE_TRAILING) <= controls.left());
     }
 
     #[gpui::test]
