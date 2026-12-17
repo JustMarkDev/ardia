@@ -1,13 +1,58 @@
+use std::path::Path;
 use std::sync::Arc;
 
 use super::bundle;
 
-#[test]
-fn the_decoder_keeps_a_real_icns_and_rejects_a_bare_header() {
-    let real = std::fs::read(
+fn generic_application_icon() -> Vec<u8> {
+    std::fs::read(
         "/System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/GenericApplicationIcon.icns",
     )
-    .unwrap();
+    .unwrap()
+}
+
+fn install_finder_icon(bundle: &Path) -> crate::bundle_icon::IconProbe {
+    use crate::bundle_icon::{IconProbe, custom_icon_path, set_custom_icon_flag};
+    const FINDER_ICON_ID: i16 = -16455;
+    const DATA_OFFSET: u32 = 256;
+    const MAP_LEN: u16 = 50;
+    const TYPE_LIST_OFFSET: u16 = 28;
+    const REFERENCE_LIST_OFFSET: u16 = 10;
+
+    let icns = generic_application_icon();
+    let icon_len = u32::try_from(icns.len()).unwrap();
+    let data_len = 4 + icon_len;
+    let mut fork = vec![0u8; DATA_OFFSET as usize];
+    fork[0..4].copy_from_slice(&DATA_OFFSET.to_be_bytes());
+    fork[4..8].copy_from_slice(&(DATA_OFFSET + data_len).to_be_bytes());
+    fork[8..12].copy_from_slice(&data_len.to_be_bytes());
+    fork[12..16].copy_from_slice(&u32::from(MAP_LEN).to_be_bytes());
+    fork.extend(icon_len.to_be_bytes());
+    fork.extend(icns);
+
+    let mut map = [0u8; MAP_LEN as usize];
+    map[..16].copy_from_slice(&fork[..16]);
+    map[24..26].copy_from_slice(&TYPE_LIST_OFFSET.to_be_bytes());
+    map[26..28].copy_from_slice(&MAP_LEN.to_be_bytes());
+    map[30..34].copy_from_slice(b"icns");
+    map[36..38].copy_from_slice(&REFERENCE_LIST_OFFSET.to_be_bytes());
+    map[38..40].copy_from_slice(&FINDER_ICON_ID.to_be_bytes());
+    map[40..42].copy_from_slice(&(-1i16).to_be_bytes());
+    fork.extend(map);
+
+    let icon = custom_icon_path(bundle);
+    std::fs::write(&icon, []).unwrap();
+    let mut resource = icon.into_os_string();
+    resource.push("/..namedfork/rsrc");
+    std::fs::write(resource, fork).unwrap();
+    set_custom_icon_flag(bundle);
+    let probe = bundle::probe(bundle);
+    assert!(matches!(probe, IconProbe::Valid(_)), "{probe:?}");
+    probe
+}
+
+#[test]
+fn the_decoder_keeps_a_real_icns_and_rejects_a_bare_header() {
+    let real = generic_application_icon();
     assert!(bundle::icns_decodes(&real));
     assert!(!bundle::icns_decodes(b"icns\0\0\0\x08"));
     assert!(!bundle::icns_decodes(b"icnsGOOD but not an icon"));
@@ -80,26 +125,16 @@ fn forget_defaults(keys: &[String]) {
 
 #[test]
 fn a_pick_made_under_tinted_replaces_a_finder_icon_after_a_relaunch() {
-    use crate::bundle_icon::{IconProbe, pick_key};
+    use crate::bundle_icon::pick_key;
     let dir = tempfile::tempdir().unwrap();
     let bundle = dir.path().join("Picked.app");
     std::fs::create_dir_all(&bundle).unwrap();
     let pid = std::process::id();
-    let users_key = format!("ACAppIconWritten.TestUsersIcon.{pid}");
     let ours_key = format!("ACAppIconWritten.TestPickedUnderTinted.{pid}");
-    let keys = [users_key.clone(), ours_key.clone(), pick_key(&bundle)];
+    let keys = [ours_key.clone(), pick_key(&bundle)];
     forget_defaults(&keys);
 
-    let users = bundle::test_writer(bundle.clone(), users_key);
-    users
-        .sync("noir", Some("noir"))
-        .expect("sync starts")
-        .join()
-        .unwrap();
-    let IconProbe::Valid(users_icon) = bundle::probe(&bundle) else {
-        panic!("the stand-in for the user's Finder icon was written");
-    };
-
+    let users_icon = install_finder_icon(&bundle);
     let picked = bundle::test_writer(bundle.clone(), ours_key.clone());
     let worker = picked.sync("default", Some("plum")).expect("sync starts");
     assert_eq!(
@@ -115,7 +150,7 @@ fn a_pick_made_under_tinted_replaces_a_finder_icon_after_a_relaunch() {
         Some("plum".into())
     );
     assert_eq!(picked.state_now("default"), "other");
-    assert_eq!(bundle::probe(&bundle), IconProbe::Valid(users_icon.clone()));
+    assert_eq!(bundle::probe(&bundle), users_icon);
     drop(picked);
 
     let relaunched = bundle::test_writer(bundle.clone(), ours_key.clone());
@@ -132,7 +167,7 @@ fn a_pick_made_under_tinted_replaces_a_finder_icon_after_a_relaunch() {
     let left = bundle::test_writer(bundle.clone(), ours_key).waiting_pick();
     forget_defaults(&keys);
     assert_eq!(state, "picked");
-    assert_ne!(bundle::probe(&bundle), IconProbe::Valid(users_icon));
+    assert_ne!(bundle::probe(&bundle), users_icon);
     assert_eq!(left, None);
 }
 
@@ -148,21 +183,11 @@ fn a_repair_never_clears_a_finder_icon_set_after_the_probe() {
         identity: crate::bundle_icon::icon_identity(&bundle),
     };
     assert_eq!(planned.probe, IconProbe::BareFlag);
-    let pid = std::process::id();
-    let users_key = format!("ACAppIconWritten.TestRacedUsers.{pid}");
-    let ours_key = format!("ACAppIconWritten.TestRacedOurs.{pid}");
-    let users = bundle::test_writer(bundle.clone(), users_key.clone());
-    users
-        .sync("noir", Some("noir"))
-        .expect("sync starts")
-        .join()
-        .unwrap();
-    let users_icon = bundle::probe(&bundle);
-    let ours = bundle::test_disk(bundle.clone(), ours_key.clone());
-    let refused = ours.set_icon(&ours.exclusive(), None, &planned);
-    forget_defaults(&[users_key, ours_key, crate::bundle_icon::pick_key(&bundle)]);
-    assert!(matches!(users_icon, IconProbe::Valid(_)));
-    assert!(!refused);
+    let users_icon = install_finder_icon(&bundle);
+    let key = format!("ACAppIconWritten.TestRacedOurs.{}", std::process::id());
+    let ours = bundle::test_disk(bundle.clone(), key);
+    assert!(!ours.set_icon(&ours.exclusive(), None, &planned));
+    assert!(crate::bundle_icon::has_custom_icon_flag(&bundle));
     assert_eq!(bundle::probe(&bundle), users_icon);
 }
 
@@ -216,18 +241,13 @@ fn a_launch_on_default_leaves_the_users_finder_icon_and_takes_back_only_ardias()
     let bundle = dir.path().join("Customised.app");
     std::fs::create_dir_all(&bundle).unwrap();
     let pid = std::process::id();
-    let users_key = format!("ACAppIconWritten.TestCustomisedUsers.{pid}");
     let ours_key = format!("ACAppIconWritten.TestCustomisedOurs.{pid}");
-    let keys = [users_key.clone(), ours_key.clone(), pick_key(&bundle)];
+    let keys = [ours_key.clone(), pick_key(&bundle)];
     forget_defaults(&keys);
     let ours = bundle::test_disk(bundle.clone(), ours_key.clone());
     let before = DefaultDock::of_bundle(&bundle, &ours.written(), bundle::icns_decodes);
 
-    bundle::test_writer(bundle.clone(), users_key)
-        .sync("noir", Some("noir"))
-        .expect("sync starts")
-        .join()
-        .unwrap();
+    install_finder_icon(&bundle);
     let users = DefaultDock::of_bundle(&bundle, &ours.written(), bundle::icns_decodes);
 
     bundle::test_writer(bundle.clone(), ours_key)
