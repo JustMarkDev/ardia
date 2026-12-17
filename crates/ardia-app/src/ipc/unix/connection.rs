@@ -10,7 +10,7 @@ use super::{IDLE_TIMEOUT, Open};
 use crate::control_doorbell::{Grant, refusal_line};
 use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;
-use crate::ipc::wire::{self, REQUESTS, answer_wire_line_with, read_line, reply};
+use crate::ipc::wire::{self, REQUESTS, answer_wire_parsed_with, read_line, reply};
 
 pub(super) fn serve(
     stream: UnixStream,
@@ -106,10 +106,17 @@ fn write_permit(
     })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AppliedTimeout {
+    Unset,
+    Set(Option<Duration>),
+}
+
 pub struct ExpiringWriter {
     stream: UnixStream,
     grant: SharedGrant,
     coordinator: Weak<AppCoordinator>,
+    last_timeout: AppliedTimeout,
 }
 
 impl ExpiringWriter {
@@ -118,6 +125,7 @@ impl ExpiringWriter {
             stream,
             grant: Arc::new(parking_lot::Mutex::new(grant)),
             coordinator,
+            last_timeout: AppliedTimeout::Unset,
         }
     }
 
@@ -135,7 +143,10 @@ impl Write for ExpiringWriter {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         loop {
             let timeout = read_timeout(&self.grant.lock(), now_seconds());
-            self.stream.set_write_timeout(timeout)?;
+            if self.last_timeout != AppliedTimeout::Set(timeout) {
+                self.stream.set_write_timeout(timeout)?;
+                self.last_timeout = AppliedTimeout::Set(timeout);
+            }
             match self.stream.write(bytes) {
                 Err(problem)
                     if matches!(
@@ -203,6 +214,7 @@ fn serial_method(method: &str) -> bool {
         )
 }
 
+#[cfg(test)]
 pub(super) fn serial_request(line: &[u8]) -> bool {
     crate::control_protocol::parse_request(line)
         .map_or(true, |request| serial_method(&request.method))
@@ -225,7 +237,12 @@ impl Replier {
             && still_approved_shared(&self.coordinator, &self.grant)
     }
 
-    fn answer(&self, request: u64, line: &[u8], peer: Option<&UnixStream>) -> bool {
+    fn answer_parsed(
+        &self,
+        request: u64,
+        parsed: Result<crate::control_protocol::Request, (Value, ControlError)>,
+        peer: Option<&UnixStream>,
+    ) -> bool {
         let _counting = crate::counted::carried().enter();
         let peer_state = || match peer {
             Some(stream) if crate::control_doorbell::peer_left(stream) => {
@@ -237,10 +254,10 @@ impl Replier {
             }
             _ => wire::Peer::Here,
         };
-        let answer = answer_wire_line_with(
+        let answer = answer_wire_parsed_with(
             self.connection,
             request,
-            line,
+            parsed,
             &self.coordinator,
             Some(&peer_state),
         );
@@ -354,7 +371,7 @@ fn serve_connection(
             }
         }
         let raw = std::mem::take(&mut line);
-        let payload = raw.trim_ascii().to_vec();
+        let payload = raw.trim_ascii();
         if payload.is_empty() {
             continue;
         }
@@ -362,8 +379,13 @@ fn serve_connection(
             return;
         }
         let request = REQUESTS.fetch_add(1, Ordering::Relaxed);
-        if serial_request(&payload) {
-            if !gate.wait_until_at_most(0) || !replier.answer(request, &payload, timeouts.as_ref())
+        let parsed = crate::control_protocol::parse_request(payload);
+        let is_serial = parsed
+            .as_ref()
+            .map_or(true, |req| serial_method(&req.method));
+        if is_serial {
+            if !gate.wait_until_at_most(0)
+                || !replier.answer_parsed(request, parsed, timeouts.as_ref())
             {
                 return;
             }
@@ -376,23 +398,37 @@ fn serve_connection(
         let worker = replier.clone();
         let worker_broken = broken.clone();
         let worker_peer = timeouts.as_ref().and_then(|s| s.try_clone().ok());
-        let worker_payload = payload.clone();
         let carried = crate::counted::carried();
         let scope = crate::control_scope::ControlScope::current();
-        let spawned = std::thread::Builder::new()
-            .name("ardia-ipc-req".into())
-            .spawn(move || {
-                let _counting = carried.enter();
-                let _slot = slot;
-                let _scope = scope.enter();
-                if !worker.answer(request, &worker_payload, worker_peer.as_ref()) {
-                    worker_broken.store(true, Ordering::Release);
-                    if let Some(stream) = worker_peer {
-                        let _ = stream.shutdown(std::net::Shutdown::Both);
+        let mut fallback = Some(parsed);
+        let spawned = if let Some(worker_parsed) = fallback.take() {
+            let result = std::thread::Builder::new()
+                .name("ardia-ipc-req".into())
+                .spawn(move || {
+                    let _counting = carried.enter();
+                    let _slot = slot;
+                    let _scope = scope.enter();
+                    if !worker.answer_parsed(request, worker_parsed, worker_peer.as_ref()) {
+                        worker_broken.store(true, Ordering::Release);
+                        if let Some(stream) = worker_peer {
+                            let _ = stream.shutdown(std::net::Shutdown::Both);
+                        }
                     }
-                }
-            });
-        if spawned.is_err() && !replier.answer(request, &payload, timeouts.as_ref()) {
+                });
+            if result.is_err() {
+                fallback = Some(crate::control_protocol::parse_request(payload));
+            }
+            result
+        } else {
+            unreachable!()
+        };
+        if spawned.is_err()
+            && !replier.answer_parsed(
+                request,
+                fallback.expect("parsed fallback"),
+                timeouts.as_ref(),
+            )
+        {
             return;
         }
     }

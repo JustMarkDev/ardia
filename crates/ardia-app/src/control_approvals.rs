@@ -1,8 +1,15 @@
+#[cfg(unix)]
+use std::collections::HashMap;
 use std::io::Write as _;
 use std::path::Path;
+#[cfg(unix)]
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+
+#[cfg(unix)]
+use crate::control_scope::PerScope;
 
 pub const FILE_NAME: &str = "ArdiaControlApprovals.json";
 pub const MAX_ENTRIES: usize = 64;
@@ -48,17 +55,117 @@ pub struct Loaded {
     pub problem: Option<String>,
 }
 
+#[cfg(unix)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+    device: u64,
+    inode: u64,
+    size: u64,
+    modified: (i64, i64),
+    changed: (i64, i64),
+    uid: u32,
+    mode: u32,
+}
+
+#[cfg(unix)]
+impl FileStamp {
+    fn of(meta: &std::fs::Metadata) -> Self {
+        use std::os::unix::fs::MetadataExt;
+        Self {
+            device: meta.dev(),
+            inode: meta.ino(),
+            size: meta.size(),
+            modified: (meta.mtime(), meta.mtime_nsec()),
+            changed: (meta.ctime(), meta.ctime_nsec()),
+            uid: meta.uid(),
+            mode: meta.mode(),
+        }
+    }
+}
+
+#[cfg(unix)]
+struct CachedApprovals {
+    stamp: FileStamp,
+    entries: Vec<StoredApproval>,
+}
+
+#[cfg(unix)]
+const APPROVALS_CACHE_LIMIT: usize = 32;
+
+#[cfg(unix)]
+static APPROVALS_CACHE: PerScope<HashMap<PathBuf, CachedApprovals>> = PerScope::new();
+
+#[cfg(unix)]
+fn evict_cache(path: &Path) {
+    APPROVALS_CACHE.with(|cache| {
+        cache.remove(path);
+    });
+}
+
+#[cfg(not(unix))]
+fn evict_cache(_path: &Path) {}
+
+#[cfg(unix)]
+fn cached_entries(path: &Path, meta: &std::fs::Metadata) -> Option<Vec<StoredApproval>> {
+    let stamp = FileStamp::of(meta);
+    APPROVALS_CACHE.with(|cache| {
+        cache
+            .get(path)
+            .filter(|cached| cached.stamp == stamp)
+            .map(|cached| cached.entries.clone())
+    })
+}
+
+#[cfg(not(unix))]
+fn cached_entries(_path: &Path, _meta: &std::fs::Metadata) -> Option<Vec<StoredApproval>> {
+    None
+}
+
+#[cfg(unix)]
+fn remember_entries(path: &Path, meta: &std::fs::Metadata, entries: &[StoredApproval]) {
+    let stamp = FileStamp::of(meta);
+    APPROVALS_CACHE.with(|cache| {
+        if cache.len() >= APPROVALS_CACHE_LIMIT {
+            cache.clear();
+        }
+        cache.insert(
+            path.to_path_buf(),
+            CachedApprovals {
+                stamp,
+                entries: entries.to_vec(),
+            },
+        );
+    });
+}
+
+#[cfg(not(unix))]
+fn remember_entries(_path: &Path, _meta: &std::fs::Metadata, _entries: &[StoredApproval]) {}
+
+fn filter_live(entries: Vec<StoredApproval>, now_seconds: f64) -> Loaded {
+    let live: Vec<StoredApproval> = entries
+        .into_iter()
+        .filter(|entry| entry.live(now_seconds))
+        .collect();
+    let skip = live.len().saturating_sub(MAX_ENTRIES);
+    Loaded {
+        entries: live.into_iter().skip(skip).collect(),
+        problem: None,
+    }
+}
+
 pub fn load(dir: &Path, now_seconds: f64) -> Loaded {
     let path = dir.join(FILE_NAME);
     let (file, meta) = match crate::opened_file::open(&path, crate::opened_file::Links::Refuse) {
         crate::opened_file::Opened::File(file, meta) => (file, meta),
         crate::opened_file::Opened::Missing => {
+            evict_cache(&path);
             return Loaded {
                 entries: Vec::new(),
                 problem: None,
             };
         }
         crate::opened_file::Opened::Failed(error) if crate::opened_file::is_link_error(&error) => {
+            evict_cache(&path);
             return Loaded {
                 entries: Vec::new(),
                 problem: Some(format!(
@@ -67,6 +174,7 @@ pub fn load(dir: &Path, now_seconds: f64) -> Loaded {
             };
         }
         crate::opened_file::Opened::Failed(error) => {
+            evict_cache(&path);
             return Loaded {
                 entries: Vec::new(),
                 problem: Some(format!("Couldn't read {FILE_NAME} ({error}).")),
@@ -74,6 +182,7 @@ pub fn load(dir: &Path, now_seconds: f64) -> Loaded {
         }
     };
     if !private_file(&meta) || meta.len() > MAX_BYTES {
+        evict_cache(&path);
         return Loaded {
             entries: Vec::new(),
             problem: Some(format!(
@@ -81,24 +190,23 @@ pub fn load(dir: &Path, now_seconds: f64) -> Loaded {
             )),
         };
     }
+    if let Some(entries) = cached_entries(&path, &meta) {
+        return filter_live(entries, now_seconds);
+    }
     let parsed = crate::opened_file::read_limited(file, MAX_BYTES)
         .and_then(|bytes| serde_json::from_slice::<Vec<StoredApproval>>(&bytes).ok());
     match parsed {
         Some(entries) => {
-            let live: Vec<StoredApproval> = entries
-                .into_iter()
-                .filter(|entry| entry.live(now_seconds))
-                .collect();
-            let skip = live.len().saturating_sub(MAX_ENTRIES);
+            remember_entries(&path, &meta, &entries);
+            filter_live(entries, now_seconds)
+        }
+        None => {
+            evict_cache(&path);
             Loaded {
-                entries: live.into_iter().skip(skip).collect(),
-                problem: None,
+                entries: Vec::new(),
+                problem: Some(format!("{FILE_NAME} is damaged, so Ardia ignores it.")),
             }
         }
-        None => Loaded {
-            entries: Vec::new(),
-            problem: Some(format!("{FILE_NAME} is damaged, so Ardia ignores it.")),
-        },
     }
 }
 
@@ -179,6 +287,7 @@ fn save(dir: &Path, entries: &[StoredApproval]) -> Result<(), String> {
         let _ = std::fs::remove_file(&temporary);
         return Err(error.to_string());
     }
+    evict_cache(&dir.join(FILE_NAME));
     Ok(())
 }
 

@@ -359,6 +359,25 @@ struct BatchBudget {
     exhausted: bool,
 }
 
+struct ByteCounter(usize);
+
+impl std::io::Write for ByteCounter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 += buf.len();
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn json_byte_len(value: &Value) -> usize {
+    let mut counter = ByteCounter(0);
+    let _ = serde_json::to_writer(&mut counter, value);
+    counter.0
+}
+
 impl BatchBudget {
     fn new() -> Self {
         Self {
@@ -371,7 +390,7 @@ impl BatchBudget {
         if entry["error"]["code"] == "over_budget" {
             self.exhausted = true;
         }
-        let size = entry.to_string().len() + 1;
+        let size = json_byte_len(&entry) + 1;
         if size <= self.left {
             self.left -= size;
             return entry;

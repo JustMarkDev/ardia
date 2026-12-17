@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -8,6 +9,7 @@ use sha2::{Digest, Sha256};
 use super::{
     BROWSER_EXECUTABLES, ControlPeer, PeerToken, start_time_in_stat, started_of, token_for,
 };
+use crate::control_scope::PerScope;
 
 const UNHASHED_PEERS: &str = "control_linux_peer_unhashed";
 const READ_CHUNK: usize = 64 * 1024;
@@ -95,7 +97,7 @@ fn named_path(link: &str) -> Option<String> {
         .filter(|path| path.starts_with('/') && !path.ends_with(" (deleted)"))
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, Copy, Hash, PartialEq, Eq)]
 struct FileVersion {
     device: u64,
     inode: u64,
@@ -116,10 +118,18 @@ impl FileVersion {
     }
 }
 
+const DIGEST_CACHE_LIMIT: usize = 256;
+
+static DIGEST_CACHE: PerScope<HashMap<FileVersion, String>> = PerScope::new();
+
 pub(super) fn executable_digest(file: &mut std::fs::File, limit: u64) -> Option<String> {
     let before = file.metadata().ok()?;
     if !before.file_type().is_file() || before.nlink() == 0 || before.len() > limit {
         return None;
+    }
+    let version = FileVersion::of(&before);
+    if let Some(cached) = DIGEST_CACHE.with(|cache| cache.get(&version).cloned()) {
+        return Some(cached);
     }
     let mut hasher = Sha256::new();
     let mut chunk = vec![0u8; READ_CHUNK];
@@ -138,10 +148,15 @@ pub(super) fn executable_digest(file: &mut std::fs::File, limit: u64) -> Option<
         hasher.update(&chunk[..got]);
     }
     let after = file.metadata().ok()?;
-    (read == before.len()
-        && after.nlink() > 0
-        && FileVersion::of(&after) == FileVersion::of(&before))
-    .then(|| format!("{:x}", hasher.finalize()))
+    let digest = (read == before.len() && after.nlink() > 0 && FileVersion::of(&after) == version)
+        .then(|| format!("{:x}", hasher.finalize()))?;
+    DIGEST_CACHE.with(|cache| {
+        if cache.len() >= DIGEST_CACHE_LIMIT {
+            cache.clear();
+        }
+        cache.insert(version, digest.clone());
+    });
+    Some(digest)
 }
 
 fn same_file(running: &std::fs::File, path: &str) -> bool {

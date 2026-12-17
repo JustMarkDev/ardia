@@ -78,6 +78,28 @@ pub(crate) fn answer_wire_line_with(
     crate::control_protocol::fitted_reply(&answer, mutating)
 }
 
+#[cfg(unix)]
+pub(crate) fn answer_wire_parsed_with(
+    connection: u64,
+    request: u64,
+    parsed: Result<crate::control_protocol::Request, (Value, ControlError)>,
+    coordinator: &Weak<AppCoordinator>,
+    peer: Option<&dyn Fn() -> Peer>,
+) -> String {
+    let _counting = crate::counted::carried().enter();
+    let (answer, mutating) = match parsed {
+        Ok(crate::control_protocol::Request { id, method, params }) => {
+            let mutating = crate::control_protocol::mutates(&method);
+            (
+                answer_parsed(connection, request, id, method, params, coordinator, peer),
+                mutating,
+            )
+        }
+        Err((id, problem)) => (reply(id, Err(problem)), false),
+    };
+    crate::control_protocol::fitted_reply(&answer, mutating)
+}
+
 fn answer_request(
     connection: u64,
     request: u64,
@@ -138,6 +160,19 @@ fn answer_parsed(
         let answer = coordinator
             .control_admits(connection, &method)
             .and_then(|()| coordinator.open_queued(&params));
+        note_socket_call(socket_family, &answer);
+        return reply(id, answer);
+    }
+    if (method == "methods" || (method == "status" && !crate::synthetic_input::enabled()))
+        && (params.is_null() || params.is_object())
+    {
+        let answer = coordinator.control_admits(connection, &method).map(|()| {
+            if method == "methods" {
+                crate::control_protocol::catalog()
+            } else {
+                coordinator.control_status()
+            }
+        });
         note_socket_call(socket_family, &answer);
         return reply(id, answer);
     }

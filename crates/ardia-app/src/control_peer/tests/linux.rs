@@ -480,3 +480,39 @@ fn hashing_refuses_special_unlinked_and_oversized_files() {
     std::fs::remove_file(&path).expect("remove");
     assert_eq!(linux::executable_digest(&mut unlinked, 8 << 20), None);
 }
+
+#[test]
+fn repeated_linux_peer_resolution_hits_digest_cache() {
+    use std::io::Write;
+    use std::time::Instant;
+
+    let dir = tempfile::tempdir().expect("dir");
+    let path = programs::install(dir.path());
+    let mut padded = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .expect("open");
+    let block = vec![0x90u8; 1024 * 1024];
+    for _ in 0..32 {
+        padded.write_all(&block).expect("pad");
+    }
+    drop(padded);
+
+    let running = programs::run(&path);
+    let cold_start = Instant::now();
+    let first = linux::resolve_checking(&running.token, &|_, _| Some(false));
+    let cold_us = cold_start.elapsed().as_micros();
+
+    let warm_start = Instant::now();
+    let iters = 200u128;
+    for _ in 0..iters {
+        let again = linux::resolve_checking(&running.token, &|_, _| Some(false));
+        assert_eq!(again, first);
+    }
+    let warm_us = warm_start.elapsed().as_micros() as f64 / iters as f64;
+    assert!(first.cdhash.is_some());
+    assert!(
+        warm_us < cold_us as f64 / 10.0,
+        "expected warm resolve ({warm_us:.1}us) to be >10x faster than cold ({cold_us}us)"
+    );
+}

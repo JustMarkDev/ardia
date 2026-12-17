@@ -1,5 +1,6 @@
 mod own_code;
 
+use std::collections::HashMap;
 use std::ffi::c_void;
 
 use objc2::msg_send;
@@ -8,6 +9,7 @@ use objc2::runtime::AnyObject;
 use objc2_foundation::{NSData, NSNumber, NSString, NSURL};
 
 use super::{ControlPeer, PeerToken, Signer, developer_name};
+use crate::control_scope::PerScope;
 pub use own_code::{resolve_self, signed_for_distribution};
 
 type OSStatus = i32;
@@ -137,11 +139,51 @@ pub fn alive(token: &PeerToken) -> bool {
     guest(token).is_some()
 }
 
+const PEER_CACHE_LIMIT: usize = 128;
+
+static PEER_CACHE: PerScope<HashMap<PeerToken, ControlPeer>> = PerScope::new();
+
+fn cached_peer_valid(code: &Owned, peer: &ControlPeer) -> bool {
+    let signer_ok = match &peer.signer {
+        Signer::Team(team) => satisfies(
+            code,
+            &format!("anchor apple generic and certificate leaf[subject.OU] = \"{team}\""),
+        ),
+        Signer::Apple => satisfies(code, "anchor apple"),
+        Signer::Other => true,
+    };
+    signer_ok
+        && peer
+            .cdhash
+            .as_deref()
+            .is_none_or(|hash| satisfies(code, &format!("cdhash H\"{hash}\"")))
+}
+
 pub fn resolve(token: &PeerToken) -> ControlPeer {
-    match guest(token) {
-        Some(code) => resolve_code(&code, token.pid()),
-        None => ControlPeer::unknown(token.pid()),
+    let Some(code) = guest(token) else {
+        PEER_CACHE.with(|cache| {
+            cache.remove(token);
+        });
+        return ControlPeer::unknown(token.pid());
+    };
+    if let Some(cached) = PEER_CACHE.with(|cache| cache.get(token).cloned()) {
+        if cached_peer_valid(&code, &cached) {
+            return cached;
+        }
+        PEER_CACHE.with(|cache| {
+            cache.remove(token);
+        });
     }
+    let (resolved, complete) = resolve_code_checked(&code, token.pid());
+    if complete {
+        PEER_CACHE.with(|cache| {
+            if cache.len() >= PEER_CACHE_LIMIT {
+                cache.clear();
+            }
+            cache.insert(*token, resolved.clone());
+        });
+    }
+    resolved
 }
 
 fn requirement(text: &str) -> Option<Owned> {
@@ -188,10 +230,14 @@ fn static_path(code: &Owned) -> Option<String> {
 }
 
 fn resolve_code(code: &Owned, pid: i32) -> ControlPeer {
+    resolve_code_checked(code, pid).0
+}
+
+fn resolve_code_checked(code: &Owned, pid: i32) -> (ControlPeer, bool) {
     let mut fixed: CFTypeRef = std::ptr::null();
     let status = unsafe { SecCodeCopyStaticCode(code.0, 0, &mut fixed) };
     let Some(fixed) = Owned::take(status, fixed) else {
-        return ControlPeer::unknown(pid);
+        return (ControlPeer::unknown(pid), false);
     };
     let mut info: CFTypeRef = std::ptr::null();
     let status = unsafe {
@@ -202,6 +248,7 @@ fn resolve_code(code: &Owned, pid: i32) -> ControlPeer {
         )
     };
     let info = Owned::take(status, info);
+    let complete = info.is_some();
     let dict = info
         .as_ref()
         .and_then(|info| unsafe { (info.0 as *const AnyObject).as_ref() });
@@ -256,14 +303,17 @@ fn resolve_code(code: &Owned, pid: i32) -> ControlPeer {
             .map(|summary| developer_name(&summary.to_string())),
         _ => None,
     };
-    ControlPeer {
-        pid,
-        path,
-        identifier,
-        signer,
-        developer,
-        cdhash,
-        hardened: flags & CODE_SIGNING_RUNTIME != 0,
-        bundle_name,
-    }
+    (
+        ControlPeer {
+            pid,
+            path,
+            identifier,
+            signer,
+            developer,
+            cdhash,
+            hardened: flags & CODE_SIGNING_RUNTIME != 0,
+            bundle_name,
+        },
+        complete,
+    )
 }

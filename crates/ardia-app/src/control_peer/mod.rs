@@ -279,7 +279,7 @@ pub fn test_value(text: &str, wanted: &str) -> Option<String> {
     })
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PeerToken(pub [u32; 8]);
 
 impl PeerToken {

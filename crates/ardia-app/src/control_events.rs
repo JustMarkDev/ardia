@@ -205,12 +205,16 @@ pub fn write_permitted(
     permit: &(dyn Fn() -> bool + Send + Sync),
     line: &str,
 ) -> bool {
+    let mut framed = Vec::with_capacity(line.len() + 1);
+    framed.extend_from_slice(line.as_bytes());
+    framed.push(b'\n');
     let mut stream = writer.lock();
     if !permit() {
         ardia_telemetry::counts::count("cli_socket_lines_withheld");
         return false;
     }
-    writeln!(stream, "{line}")
+    stream
+        .write_all(&framed)
         .and_then(|()| stream.flush())
         .is_ok()
 }

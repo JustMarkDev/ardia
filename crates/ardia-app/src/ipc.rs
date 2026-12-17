@@ -402,7 +402,7 @@ impl AppCoordinator {
         Ok(tab.id.clone())
     }
 
-    fn control_status(&self) -> Value {
+    pub(crate) fn control_status(&self) -> Value {
         let state = self.store().snapshot();
         let focused = control_window(&state);
         let active = focused
