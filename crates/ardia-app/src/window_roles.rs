@@ -1,26 +1,13 @@
 use std::cell::RefCell;
 
 use ardia_engine::NativeWindowHandle;
+use ardia_platform::HostWindowHandle;
+pub use ardia_platform::WindowRole;
 use ardia_state::WindowId;
 use ardia_state::windows::WindowKind;
 use ardia_ui::host::UtilityWindowKind;
 
 use crate::AppCoordinator;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WindowRole {
-    Dialog,
-    Floating,
-}
-
-impl WindowRole {
-    pub const fn subrole(self) -> &'static str {
-        match self {
-            WindowRole::Dialog => "AXDialog",
-            WindowRole::Floating => "AXFloatingWindow",
-        }
-    }
-}
 
 pub const STANDARD_SUBROLE: &str = "AXStandardWindow";
 
@@ -73,20 +60,11 @@ pub fn utility_layer(floating_window_open: bool) -> WindowLayer {
 }
 
 pub fn keep_above_other_apps(window: &mut gpui::Window) -> bool {
-    #[cfg(target_os = "macos")]
-    if let Some(native) = crate::window_frames::utility_native(window) {
-        return mac::keep_above_other_apps(native.0.cast());
-    }
-    window.set_keep_on_top(true)
+    crate::host_window::keep_above_other_apps(window)
 }
 
 pub fn toggle_keep_on_top(window: &mut gpui::Window) -> Option<bool> {
-    #[cfg(target_os = "macos")]
-    if crate::window_frames::utility_native(window).is_some() {
-        return crate::app_commands::native::toggle_keep_on_top(window);
-    }
-    let on = !window.is_kept_on_top();
-    window.set_keep_on_top(on).then_some(on)
+    crate::host_window::toggle_keep_on_top(window)
 }
 
 pub fn utility_keeps_on_top(
@@ -114,22 +92,11 @@ pub fn utility_level(
 }
 
 fn floats_above_other_apps(window: &mut gpui::Window) -> bool {
-    #[cfg(target_os = "macos")]
-    if let Some(native) = crate::window_frames::utility_native(window) {
-        return mac::floats_above_other_apps(native.0.cast());
-    }
-    window.is_kept_on_top()
+    crate::host_window::floats_above_other_apps(window)
 }
 
 fn settle_utility_level(window: &mut gpui::Window, kind: UtilityWindowKind, floating: bool) {
-    #[cfg(target_os = "macos")]
-    if let Some(native) = crate::window_frames::utility_native(window) {
-        mac::settle_utility_level(native.0.cast(), kind, floating);
-        return;
-    }
-    if let Some(on) = utility_keeps_on_top(kind, window.is_kept_on_top(), floating) {
-        window.set_keep_on_top(on);
-    }
+    crate::host_window::settle_utility_level(window, kind, floating);
 }
 
 thread_local! {
@@ -219,46 +186,30 @@ pub fn bring_app_forward(activate: bool, cx: &mut gpui::App) {
 }
 
 pub fn float_for_window_managers(window: NativeWindowHandle, role: WindowRole) {
-    #[cfg(target_os = "macos")]
-    mac::mark(window.0.cast(), role);
-    #[cfg(not(target_os = "macos"))]
-    let _ = (window, role);
+    if let Some(handle) = HostWindowHandle::from_ptr(window.0) {
+        crate::host_window::set_window_role(handle, role);
+    }
 }
 
 pub fn describe_browser_window(window: NativeWindowHandle, kind: WindowKind) {
-    #[cfg(target_os = "macos")]
-    mac::answer_own_title(window.0.cast());
-    if let Some(role) = browser_role(kind) {
-        float_for_window_managers(window, role);
+    if let Some(handle) = HostWindowHandle::from_ptr(window.0) {
+        crate::host_window::set_window_accessibility_title(handle);
+        if let Some(role) = browser_role(kind) {
+            crate::host_window::set_window_role(handle, role);
+        }
     }
 }
 
 pub fn accessibility_title_of(window: NativeWindowHandle) -> Option<String> {
-    #[cfg(target_os = "macos")]
-    {
-        mac::accessibility_title(window.0.cast())
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = window;
-        None
-    }
+    HostWindowHandle::from_ptr(window.0).and_then(crate::host_window::accessibility_title)
 }
 
 pub fn subrole_of(window: NativeWindowHandle) -> Option<String> {
-    #[cfg(target_os = "macos")]
-    {
-        mac::subrole(window.0.cast())
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = window;
-        None
-    }
+    HostWindowHandle::from_ptr(window.0).and_then(crate::host_window::accessibility_subrole)
 }
 
 #[cfg(target_os = "macos")]
-mod mac {
+pub(crate) mod mac {
     use std::ffi::c_void;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicPtr, Ordering};
@@ -271,9 +222,7 @@ mod mac {
     use objc2_foundation::NSString;
     use parking_lot::Mutex;
 
-    use ardia_ui::host::UtilityWindowKind;
-
-    use super::{FLOATING_LEVEL, WindowRole};
+    use super::WindowRole;
 
     static ROLE_KEY: u8 = 0;
     static TITLE_KEY: u8 = 0;
@@ -395,40 +344,6 @@ mod mac {
             sel!(accessibilityTitle),
             marked_title,
         );
-    }
-
-    pub fn keep_above_other_apps(window: *mut AnyObject) -> bool {
-        if window.is_null() {
-            return false;
-        }
-        unsafe {
-            let _: () = msg_send![window, setHidesOnDeactivate: false];
-            let _: () = msg_send![window, setLevel: FLOATING_LEVEL];
-        }
-        true
-    }
-
-    pub fn floats_above_other_apps(window: *mut AnyObject) -> bool {
-        if window.is_null() {
-            return false;
-        }
-        unsafe {
-            let visible: bool = msg_send![window, isVisible];
-            let level: isize = msg_send![window, level];
-            visible && level == FLOATING_LEVEL
-        }
-    }
-
-    pub fn settle_utility_level(window: *mut AnyObject, kind: UtilityWindowKind, floating: bool) {
-        if window.is_null() {
-            return;
-        }
-        let current: isize = unsafe { msg_send![window, level] };
-        if let Some(level) = super::utility_level(kind, current, floating) {
-            unsafe {
-                let _: () = msg_send![window, setLevel: level];
-            }
-        }
     }
 
     pub fn subrole(window: *mut AnyObject) -> Option<String> {

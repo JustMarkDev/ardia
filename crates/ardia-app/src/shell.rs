@@ -919,6 +919,8 @@ impl Shell {
         crate::window_roles::mark_browser_window(handle, &window, kind, cx);
         self.coordinator
             .register_gpui_window(window.clone(), handle);
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        crate::host_window::linux::observe(&self.coordinator, &window, handle, cx);
         #[cfg(target_os = "macos")]
         if kind == WindowKind::LittleArdia {
             let _ = handle.update(cx, |_, native_window, _| {

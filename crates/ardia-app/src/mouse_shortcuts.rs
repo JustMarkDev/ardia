@@ -120,21 +120,7 @@ pub fn pick_window(
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn ns_window_of(
-    window: &gpui::Window,
-) -> Option<objc2::rc::Retained<objc2::runtime::AnyObject>> {
-    use objc2::runtime::AnyObject;
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    let handle = HasWindowHandle::window_handle(window).ok()?;
-    let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
-        return None;
-    };
-    let view = appkit.ns_view.as_ptr().cast::<AnyObject>();
-    unsafe {
-        let ns_window: *mut AnyObject = objc2::msg_send![view, window];
-        objc2::rc::Retained::retain(ns_window)
-    }
-}
+pub(crate) use crate::host_window::macos::ns_window_of;
 
 #[cfg(target_os = "macos")]
 pub fn window_number_of(window: &gpui::Window) -> Option<isize> {

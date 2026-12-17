@@ -522,6 +522,9 @@ pub struct Bridge {
     pub leave_states: HashMap<EngineTabId, LeaveState>,
     pub strays: HashMap<WindowId, EngineTabId>,
     pub gpui: HashMap<WindowId, AnyWindowHandle>,
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    pub(crate) gpui_geometry: HashMap<WindowId, ardia_platform::WindowGeometry>,
+    pub(crate) app_windows: HashMap<WindowId, ardia_platform::HostWindowHandle>,
     pub gpui_requested: HashSet<WindowId>,
     pub cast_routes: Vec<CastRoute>,
     pub extension_lists: HashMap<ProfileId, Vec<(ExtensionItem, bool)>>,
@@ -2347,10 +2350,6 @@ impl AppCoordinator {
             .tab(tab.as_str())
             .map(|t| t.profile_id.clone())?;
         self.engine_profile(&profile)
-    }
-
-    pub fn gpui_window(&self, window: &WindowId) -> Option<AnyWindowHandle> {
-        self.bridge.lock().gpui.get(window).copied()
     }
 
     pub fn cast_routes(&self) -> Vec<CastRoute> {
@@ -5384,13 +5383,12 @@ impl UiHost for AppCoordinator {
         {
             self.bridge.lock().page_inert_wanted.remove(&window_id);
             crate::page_inert::forget(&window_id);
-            let handle = self.bridge.lock().gpui.get(&window_id).copied();
-            if let Some(handle) = handle {
+            if let Some(handle) = self.gpui_window(&window_id) {
                 crate::page_keys::forget(handle);
             }
         }
         self.end_capture_in(&window_id);
-        let removed = self.bridge.lock().gpui.remove(&window_id).is_some();
+        let removed = self.unregister_gpui_bridge(&window_id);
         if !removed || self.config.hosts_native_windows || self.is_shutting_down() {
             return;
         }

@@ -264,6 +264,7 @@ dependencies = [
  "ardia-fs",
  "ardia-import-core",
  "ardia-import-readers",
+ "ardia-platform",
  "ardia-profile",
  "ardia-shell",
  "ardia-state",

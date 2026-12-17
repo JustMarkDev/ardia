@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
+use ardia_platform::{FrameOpError, WindowGeometry};
 use ardia_state::actions::Action;
 use ardia_state::model::TabLayout;
 use ardia_state::windows::WindowKind;
@@ -486,17 +487,17 @@ fn geometry_window(
     window_of(state, params.get("window"), kinds)
 }
 
-fn on_screen(c: &AppCoordinator, w: &WindowId) -> Result<native::Geometry, ControlError> {
+fn on_screen(c: &AppCoordinator, w: &WindowId) -> Result<WindowGeometry, ControlError> {
     native::geometry(c, w).ok_or_else(|| no_window(format!("Window {w} isn't on screen.")))
 }
 
-fn answered(c: &AppCoordinator, w: &WindowId, geometry: &native::Geometry) -> Value {
+fn answered(c: &AppCoordinator, w: &WindowId, geometry: &WindowGeometry) -> Value {
     let mut row = window_row(&c.store().snapshot(), w.as_str());
     if let Some(fields) = row.as_object_mut() {
-        fields.insert("frame".into(), json!(geometry.frame));
-        fields.insert("maximized".into(), json!(geometry.zoomed));
-        fields.insert("fullScreen".into(), json!(geometry.full_screen));
-        fields.insert("geometry".into(), geometry.to_json());
+        fields.insert("frame".into(), json!(geometry.frame.to_array()));
+        fields.insert("maximized".into(), json!(geometry.is_zoomed()));
+        fields.insert("fullScreen".into(), json!(geometry.is_full_screen()));
+        fields.insert("geometry".into(), native::geometry_json(geometry));
     }
     row
 }
@@ -516,7 +517,7 @@ fn full_screen_refusal(state: &BrowserState, w: &WindowId) -> Result<(), Control
 fn geometry(c: &AppCoordinator, _connection: u64, params: &Value) -> Result<Value, ControlError> {
     let state = c.store().snapshot();
     let w = geometry_window(&state, params, ANY_WINDOW)?;
-    Ok(on_screen(c, &w)?.to_json())
+    Ok(native::geometry_json(&on_screen(c, &w)?))
 }
 
 fn set_frame(c: &AppCoordinator, _connection: u64, params: &Value) -> Result<Value, ControlError> {
@@ -533,22 +534,33 @@ fn set_frame(c: &AppCoordinator, _connection: u64, params: &Value) -> Result<Val
             "Window {w} didn't move: a frame is finite numbers with a positive width and height."
         )));
     };
-    let geometry = native::set_frame(c, &w, [x, y, width, height])
-        .ok_or_else(|| no_window(format!("Window {w} isn't on screen.")))?;
-    match geometry.refused {
-        Some("invalid") => {
+    let geometry = match native::set_frame(c, &w, [x, y, width, height]) {
+        Ok(geometry) => geometry,
+        Err(FrameOpError::NotOnScreen) => {
+            return Err(no_window(format!("Window {w} isn't on screen.")));
+        }
+        Err(FrameOpError::FullScreen) => {
+            expect(false, "the window is full screen.")?;
+            unreachable!()
+        }
+        Err(FrameOpError::HasParent) => on_screen(c, &w)?,
+        Err(FrameOpError::InvalidFrame) => {
             return Err(bad(format!(
                 "Window {w} didn't move: a frame is finite numbers with a positive width and height."
             )));
         }
-        Some(_) => {
+        Err(FrameOpError::Offscreen) => {
             return Err(refused(format!(
                 "Window {w} didn't move: that frame isn't on any display."
             )));
         }
-        None => {}
-    }
-    expect(!geometry.full_screen, "the window is full screen.")?;
+        Err(FrameOpError::Unsupported) => {
+            return Err(refused(format!(
+                "Window {w} didn't move: this desktop does not allow apps to position windows."
+            )));
+        }
+    };
+    expect(!geometry.is_full_screen(), "the window is full screen.")?;
     Ok(answered(c, &w, &geometry))
 }
 
@@ -561,11 +573,27 @@ fn set_maximized(
     let w = geometry_window(&state, params, ANY_WINDOW)?;
     full_screen_refusal(&state, &w)?;
     let on = params.get("on").and_then(Value::as_bool).unwrap_or(false);
-    let geometry = native::set_zoomed(c, &w, on)
-        .ok_or_else(|| no_window(format!("Window {w} isn't on screen.")))?;
-    expect(!geometry.full_screen, "the window is full screen.")?;
+    let geometry = match native::set_zoomed(c, &w, on) {
+        Ok(geometry) => geometry,
+        Err(FrameOpError::NotOnScreen) => {
+            return Err(no_window(format!("Window {w} isn't on screen.")));
+        }
+        Err(FrameOpError::FullScreen) => {
+            expect(false, "the window is full screen.")?;
+            unreachable!()
+        }
+        Err(FrameOpError::Unsupported) => {
+            return Err(refused(format!(
+                "Window {w} didn't change zoom: this desktop does not support changing zoom programmatically."
+            )));
+        }
+        Err(other) => {
+            return Err(refused(format!("Window {w} didn't change zoom: {other}.")));
+        }
+    };
+    expect(!geometry.is_full_screen(), "the window is full screen.")?;
     expect(
-        geometry.zoomed == on,
+        geometry.is_zoomed() == on,
         if on {
             "the window isn't zoomed."
         } else {
@@ -581,7 +609,7 @@ fn set_full_screen(c: &AppCoordinator, connection: u64, params: Value, done: Don
     let on = params.get("on").and_then(Value::as_bool).unwrap_or(false);
     let serving = Serving::new(c, connection, "windows.setFullScreen");
     let before = or_done!(on_screen(c, &w), done);
-    if !before.visible || before.miniaturized {
+    if !before.is_visible() || before.is_miniaturized() {
         return done(Err(refused(format!(
             "Window {w} is hidden or in the Dock; show it first (windows.focus)."
         ))));
@@ -591,7 +619,7 @@ fn set_full_screen(c: &AppCoordinator, connection: u64, params: Value, done: Don
             "A page in window {w} is full screen; the page leaves it first (Escape)."
         ))
     };
-    if before.page_full_screen {
+    if before.is_page_full_screen() {
         return done(Err(page_refusal()));
     }
     if !claim(&FULL_SCREEN_TURNS, w.as_str()) {
@@ -604,7 +632,7 @@ fn set_full_screen(c: &AppCoordinator, connection: u64, params: Value, done: Don
         release(&FULL_SCREEN_TURNS, &id);
         done(answer)
     });
-    if before.full_screen != on
+    if before.is_full_screen() != on
         && let Err(problem) = c.run_command_at("std:toggleFullScreen:", None, Some(w.clone()), None)
     {
         return done(Err(ControlError::new("failed", problem)));
@@ -616,7 +644,7 @@ fn set_full_screen(c: &AppCoordinator, connection: u64, params: Value, done: Don
             let Some(now) = native::geometry(&coordinator, &w) else {
                 return done(Err(no_window(format!("Window {w} isn't on screen."))));
             };
-            if now.full_screen == on {
+            if now.is_full_screen() == on {
                 break;
             }
             if started.elapsed() > FULL_SCREEN_LIMIT {
@@ -760,7 +788,11 @@ pub const METHODS: &[SocketMethod] = &[
             "window": { "type": "string", "description": "A window id from windows" },
             "frame": {
                 "type": "array",
-                "description": "[x, y, width, height] in screen points, from the bottom-left of the main display, as windows reports it; it has to overlap a display",
+                "description": if ardia_platform::OsKind::current().is_windows() {
+                    "[x, y, width, height] in logical pixels from the top-left of the primary display. The frame must overlap a display."
+                } else {
+                    "[x, y, width, height] in screen points, from the bottom-left of the main display, as windows reports it; it has to overlap a display"
+                },
                 "prefixItems": [coordinate(-(COORDINATE as i64)), coordinate(-(COORDINATE as i64)), coordinate(1), coordinate(1)],
                 "minItems": 4,
                 "maxItems": 4
@@ -786,253 +818,150 @@ pub const METHODS: &[SocketMethod] = &[
 ];
 
 pub mod native {
+    use ardia_platform::{FrameOpError, LogicalRect, WindowGeometry};
     use ardia_state::WindowId;
     use serde_json::{Value, json};
 
     use crate::control_ops::trace::n as js_number;
     use crate::coordinator::AppCoordinator;
 
-    #[derive(Clone, Debug, Default, PartialEq)]
-    pub struct Geometry {
-        pub frame: [f64; 4],
-        pub zoomed: bool,
-        pub full_screen: bool,
-        pub page_full_screen: bool,
-        pub miniaturized: bool,
-        pub visible: bool,
-        pub display: Option<String>,
-        pub refused: Option<&'static str>,
-    }
-
-    impl Geometry {
-        pub fn to_json(&self) -> Value {
-            let mut out = json!({
-                "frame": self.frame.iter().map(|v| js_number(*v)).collect::<Vec<_>>(),
-                "zoomed": self.zoomed,
-                "fullScreen": self.full_screen,
-                "pageFullScreen": self.page_full_screen,
-                "miniaturized": self.miniaturized,
-                "visible": self.visible,
-                "display": self.display,
-            });
-            if let Some(refused) = self.refused {
-                out["refused"] = json!(refused);
-            }
-            out
-        }
+    pub fn geometry_json(geometry: &WindowGeometry) -> Value {
+        json!({
+            "frame": geometry.frame.to_array().iter().map(|v| js_number(*v)).collect::<Vec<_>>(),
+            "zoomed": geometry.is_zoomed(),
+            "fullScreen": geometry.is_full_screen(),
+            "pageFullScreen": geometry.is_page_full_screen(),
+            "miniaturized": geometry.is_miniaturized(),
+            "visible": geometry.is_visible(),
+            "display": geometry.display,
+        })
     }
 
     pub fn usable(frame: [f64; 4]) -> bool {
-        frame
-            .iter()
-            .all(|v| v.is_finite() && v.abs() <= super::COORDINATE)
-            && frame[2] > 0.0
-            && frame[3] > 0.0
+        LogicalRect::from_array(frame).is_usable(super::COORDINATE)
     }
 
-    #[cfg(target_os = "macos")]
-    fn page_full_screen(c: &AppCoordinator, w: &WindowId) -> bool {
-        c.store().snapshot().fullscreen_tab(w.as_str()).is_some()
+    pub fn geometry(c: &AppCoordinator, w: &WindowId) -> Option<WindowGeometry> {
+        crate::host_window::geometry(c, w)
     }
 
-    #[cfg(target_os = "macos")]
-    fn stored_full_screen(c: &AppCoordinator, w: &WindowId) -> bool {
-        c.store()
-            .snapshot()
-            .window(w.as_str())
-            .is_some_and(|win| win.full_screen.is_some())
+    pub fn visible(c: &AppCoordinator, w: &WindowId) -> bool {
+        crate::host_window::is_visible(c, w)
     }
 
-    #[cfg(target_os = "macos")]
-    mod mac {
-        use objc2::msg_send;
-        use objc2::runtime::AnyObject;
-        use objc2_foundation::{NSPoint, NSRect, NSSize};
-
-        const FULL_SCREEN_MASK: usize = 1 << 14;
-
-        pub unsafe fn frame(w: *mut AnyObject) -> [f64; 4] {
-            let f: NSRect = unsafe { msg_send![w, frame] };
-            [f.origin.x, f.origin.y, f.size.width, f.size.height]
-        }
-
-        pub unsafe fn full_screen(w: *mut AnyObject) -> bool {
-            let style: usize = unsafe { msg_send![w, styleMask] };
-            style & FULL_SCREEN_MASK != 0
-        }
-
-        pub unsafe fn flag(w: *mut AnyObject, name: &str) -> bool {
-            unsafe {
-                match name {
-                    "zoomed" => msg_send![w, isZoomed],
-                    "miniaturized" => msg_send![w, isMiniaturized],
-                    _ => msg_send![w, isVisible],
-                }
-            }
-        }
-
-        pub unsafe fn display(w: *mut AnyObject) -> Option<String> {
-            let screen: *mut AnyObject = unsafe { msg_send![w, screen] };
-            unsafe { crate::acted_full_screen::screen_identifier(screen) }
-        }
-
-        fn overlap(a: NSRect, b: NSRect) -> f64 {
-            let left = a.origin.x.max(b.origin.x);
-            let right = (a.origin.x + a.size.width).min(b.origin.x + b.size.width);
-            let bottom = a.origin.y.max(b.origin.y);
-            let top = (a.origin.y + a.size.height).min(b.origin.y + b.size.height);
-            if right <= left || top <= bottom {
-                0.0
-            } else {
-                (right - left) * (top - bottom)
-            }
-        }
-
-        pub unsafe fn screen_holding(frame: NSRect) -> Option<*mut AnyObject> {
-            unsafe {
-                let class = objc2::runtime::AnyClass::get(c"NSScreen")?;
-                let screens: *mut AnyObject = msg_send![class, screens];
-                let count: usize = msg_send![screens, count];
-                let mut best: Option<(*mut AnyObject, f64)> = None;
-                for index in 0..count {
-                    let screen: *mut AnyObject = msg_send![screens, objectAtIndex: index];
-                    let shared = overlap(msg_send![screen, frame], frame);
-                    if shared > 0.0 && best.is_none_or(|(_, area)| shared > area) {
-                        best = Some((screen, shared));
-                    }
-                }
-                best.map(|(screen, _)| screen)
-            }
-        }
-
-        pub unsafe fn place(w: *mut AnyObject, wanted: [f64; 4]) -> bool {
-            unsafe {
-                let asked = NSRect::new(
-                    NSPoint::new(wanted[0], wanted[1]),
-                    NSSize::new(wanted[2], wanted[3]),
-                );
-                let Some(screen) = screen_holding(asked) else {
-                    return false;
-                };
-                let room: NSRect = msg_send![screen, visibleFrame];
-                let min: NSSize = msg_send![w, minSize];
-                let size = NSSize::new(
-                    wanted[2].max(min.width).min(room.size.width.max(min.width)),
-                    wanted[3]
-                        .max(min.height)
-                        .min(room.size.height.max(min.height)),
-                );
-                let rect = NSRect::new(asked.origin, size);
-                let fitted: NSRect = msg_send![w, constrainFrameRect: rect, toScreen: screen];
-                let visible: bool = msg_send![w, isVisible];
-                let _: () = msg_send![w, setFrame: fitted, display: visible];
-                true
-            }
-        }
-
-        pub unsafe fn has_parent(w: *mut AnyObject) -> bool {
-            let parent: *mut AnyObject = unsafe { msg_send![w, parentWindow] };
-            !parent.is_null()
-        }
-
-        pub unsafe fn zoom(w: *mut AnyObject) {
-            let nobody: *mut AnyObject = std::ptr::null_mut();
-            let _: () = unsafe { msg_send![w, zoom: nobody] };
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    fn with_native<T>(
+    pub fn set_frame(
         c: &AppCoordinator,
         w: &WindowId,
-        act: impl FnOnce(*mut objc2::runtime::AnyObject) -> T,
-    ) -> Option<T> {
-        let engine_window = c.engine_window(w)?;
-        let native = c.hosted_native_window(engine_window)?;
-        let pointer = native.handle().as_ptr().cast::<objc2::runtime::AnyObject>();
-        (!pointer.is_null()).then(|| act(pointer))
+        frame: [f64; 4],
+    ) -> Result<WindowGeometry, FrameOpError> {
+        crate::host_window::set_frame(c, w, LogicalRect::from_array(frame))
     }
 
-    #[cfg(target_os = "macos")]
-    pub fn geometry(c: &AppCoordinator, w: &WindowId) -> Option<Geometry> {
-        let page = page_full_screen(c, w);
-        let stored = stored_full_screen(c, w);
-        with_native(c, w, |n| unsafe {
-            let full_screen = stored || mac::full_screen(n);
-            Geometry {
-                frame: mac::frame(n),
-                zoomed: !full_screen && mac::flag(n, "zoomed"),
-                full_screen,
-                page_full_screen: page,
-                miniaturized: mac::flag(n, "miniaturized"),
-                visible: mac::flag(n, "visible"),
-                display: mac::display(n),
-                refused: None,
-            }
-        })
+    pub fn set_zoomed(
+        c: &AppCoordinator,
+        w: &WindowId,
+        on: bool,
+    ) -> Result<WindowGeometry, FrameOpError> {
+        crate::host_window::set_zoomed(c, w, on)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use ardia_engine::{BrowserEngine, MockBrowserEngine};
+    use ardia_platform::{LogicalRect, WindowStateFlag};
+    use ardia_state::ids::IdGen;
+    use serde_json::json;
+
+    use super::*;
+    use crate::coordinator::CoordinatorConfig;
+    use crate::host_window::fake::{DesktopProfile, FakeHostWindowBridge, FakeWindowEntry};
+
+    fn app(tag: &str) -> Arc<AppCoordinator> {
+        let store = Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch(tag)));
+        let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
+        let coordinator = AppCoordinator::new(store, engine, CoordinatorConfig::default());
+        coordinator.start();
+        coordinator.pump();
+        coordinator
     }
 
-    #[cfg(target_os = "macos")]
-    pub fn visible(c: &AppCoordinator, w: &WindowId) -> bool {
-        with_native(c, w, |n| unsafe {
-            mac::flag(n, "visible") && !mac::flag(n, "miniaturized")
-        })
-        .unwrap_or(false)
-    }
+    #[test]
+    fn windows_and_linux_visible_windows_report_visible_instead_of_unseen() {
+        let c = app("ctrl-win-vis");
+        let w = c.focused_window().expect("initial window");
 
-    #[cfg(target_os = "macos")]
-    pub fn set_frame(c: &AppCoordinator, w: &WindowId, frame: [f64; 4]) -> Option<Geometry> {
-        let blocked = stored_full_screen(c, w)
-            || with_native(c, w, |n| unsafe {
-                mac::full_screen(n) || mac::has_parent(n)
-            })?;
-        if blocked {
-            return geometry(c, w);
+        for profile in [
+            DesktopProfile::Windows,
+            DesktopProfile::LinuxX11,
+            DesktopProfile::LinuxWayland,
+        ] {
+            let bridge = FakeHostWindowBridge::for_profile(profile);
+            bridge.set_window(
+                w.clone(),
+                FakeWindowEntry::visible(1, LogicalRect::new(10.0, 20.0, 1000.0, 700.0)),
+            );
+            let _guard = crate::host_window::install_test_bridge(bridge.clone());
+            assert!(
+                native::visible(&c, &w),
+                "{profile:?} visible window must be seen"
+            );
+
+            let mut minimized =
+                FakeWindowEntry::visible(1, LogicalRect::new(10.0, 20.0, 1000.0, 700.0));
+            minimized.geometry.flags = minimized
+                .geometry
+                .flags
+                .with(WindowStateFlag::Miniaturized, true);
+            bridge.set_window(w.clone(), minimized);
+            assert!(!native::visible(&c, &w), "{profile:?} minimized is unseen");
         }
-        if !usable(frame) {
-            return geometry(c, w).map(|g| Geometry {
-                refused: Some("invalid"),
-                ..g
-            });
+    }
+
+    #[test]
+    fn set_frame_and_set_maximized_return_capability_aware_refusals_on_wayland_and_tiling() {
+        let c = app("ctrl-win-caps");
+        let w = c.focused_window().expect("initial window");
+        let frame_params = json!({ "window": w.as_str(), "frame": [100, 80, 900, 640] });
+        let zoom_params = json!({ "window": w.as_str(), "on": true });
+
+        let wayland = FakeHostWindowBridge::for_profile(DesktopProfile::LinuxWayland);
+        wayland.set_window(
+            w.clone(),
+            FakeWindowEntry::visible(2, LogicalRect::new(0.0, 0.0, 800.0, 600.0)),
+        );
+        {
+            let _guard = crate::host_window::install_test_bridge(wayland);
+            let err = set_frame(&c, 1, &frame_params).expect_err("Wayland refuses origin move");
+            assert_eq!(err.code, "refused");
+            assert!(err.message.contains("desktop"), "{}", err.message);
+            let zoomed = set_maximized(&c, 1, &zoom_params).expect("Wayland supports zoom");
+            assert_eq!(zoomed["maximized"], json!(true));
         }
-        let placed = with_native(c, w, |n| unsafe { mac::place(n, frame) })?;
-        let after = geometry(c, w)?;
-        Some(if placed {
-            after
-        } else {
-            Geometry {
-                refused: Some("offscreen"),
-                ..after
-            }
-        })
-    }
 
-    #[cfg(target_os = "macos")]
-    pub fn set_zoomed(c: &AppCoordinator, w: &WindowId, on: bool) -> Option<Geometry> {
-        let before = geometry(c, w)?;
-        if !before.full_screen && before.zoomed != on {
-            with_native(c, w, |n| unsafe { mac::zoom(n) })?;
+        let tiling = FakeHostWindowBridge::for_profile(DesktopProfile::LinuxTilingWm);
+        tiling.set_window(
+            w.clone(),
+            FakeWindowEntry::visible(3, LogicalRect::new(0.0, 0.0, 800.0, 600.0)),
+        );
+        {
+            let _guard = crate::host_window::install_test_bridge(tiling);
+            let err = set_maximized(&c, 1, &zoom_params).expect_err("tiling WM refuses zoom");
+            assert_eq!(err.code, "refused");
+            assert!(err.message.contains("desktop"), "{}", err.message);
         }
-        geometry(c, w)
-    }
 
-    #[cfg(not(target_os = "macos"))]
-    pub fn geometry(_: &AppCoordinator, _: &WindowId) -> Option<Geometry> {
-        None
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    pub fn visible(_: &AppCoordinator, _: &WindowId) -> bool {
-        false
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    pub fn set_frame(_: &AppCoordinator, _: &WindowId, _: [f64; 4]) -> Option<Geometry> {
-        None
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    pub fn set_zoomed(_: &AppCoordinator, _: &WindowId, _: bool) -> Option<Geometry> {
-        None
+        let win = FakeHostWindowBridge::for_profile(DesktopProfile::Windows);
+        win.set_window(
+            w,
+            FakeWindowEntry::visible(4, LogicalRect::new(0.0, 0.0, 800.0, 600.0)),
+        );
+        {
+            let _guard = crate::host_window::install_test_bridge(win);
+            let moved = set_frame(&c, 1, &frame_params).expect("Windows moves frame");
+            assert_eq!(moved["frame"], json!([100.0, 80.0, 900.0, 640.0]));
+        }
     }
 }

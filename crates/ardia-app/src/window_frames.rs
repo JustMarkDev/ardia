@@ -184,7 +184,7 @@ mod mac {
 
     use super::{FrameChange, FrameSink, Placement, Rect};
 
-    const FULL_SCREEN_MASK: usize = 1 << 14;
+    use crate::host_window::macos::FULL_SCREEN_MASK;
 
     #[repr(C)]
     struct DispatchQueue {
@@ -1204,16 +1204,8 @@ pub fn rescale_utility(handle: NativeWindowHandle, kind: UtilityWindowKind, was:
 pub fn utility_native(window: &mut gpui::Window) -> Option<NativeWindowHandle> {
     #[cfg(target_os = "macos")]
     {
-        use objc2::msg_send;
-        use objc2::runtime::AnyObject;
-        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        let handle = HasWindowHandle::window_handle(window).ok()?;
-        let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
-            return None;
-        };
-        let view = appkit.ns_view.as_ptr().cast::<AnyObject>();
-        let native: *mut AnyObject = unsafe { msg_send![view, window] };
-        (!native.is_null()).then(|| NativeWindowHandle(native.cast()))
+        crate::host_window::macos::ns_window_ptr(window)
+            .map(|native| NativeWindowHandle(native.cast()))
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -1234,18 +1226,7 @@ pub fn restore_minimized(window: NativeWindowHandle) {
 
 pub fn remember_utility_frame(window: &mut gpui::Window, kind: UtilityWindowKind) {
     #[cfg(target_os = "macos")]
-    {
-        use objc2::msg_send;
-        use objc2::runtime::AnyObject;
-        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        let Ok(handle) = HasWindowHandle::window_handle(window) else {
-            return;
-        };
-        let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
-            return;
-        };
-        let view = appkit.ns_view.as_ptr().cast::<AnyObject>();
-        let native: *mut AnyObject = unsafe { msg_send![view, window] };
+    if let Some(native) = crate::host_window::macos::ns_window_ptr(window) {
         mac::restore_and_watch_aux(native, kind);
     }
     #[cfg(not(target_os = "macos"))]

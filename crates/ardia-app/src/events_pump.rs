@@ -2901,6 +2901,7 @@ impl AppCoordinator {
             let closing = bridge.closing_windows.remove(&window);
             let state_window = bridge.windows.remove_right(&window);
             if let Some(gone) = state_window.as_ref() {
+                bridge.app_windows.remove(gone);
                 bridge.engine_made_unshown.remove(gone);
                 bridge.engine_popups.remove(gone);
             }

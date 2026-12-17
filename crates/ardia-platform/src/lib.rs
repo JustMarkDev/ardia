@@ -9,6 +9,12 @@ mod windows;
 pub mod conformance;
 #[cfg(any(test, feature = "test-hooks"))]
 pub mod mock;
+pub mod window;
+
+pub use window::{
+    CallerApp, FrameOpError, HostWindowHandle, LogicalRect, WindowGeometry, WindowRole,
+    WindowStateFlag, WindowStateFlags,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum OsKind {

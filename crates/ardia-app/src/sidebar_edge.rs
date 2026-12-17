@@ -316,7 +316,7 @@ mod mac {
 
     use super::*;
 
-    const FULL_SCREEN_MASK: u64 = 1 << 14;
+    const FULL_SCREEN_MASK: u64 = crate::host_window::macos::FULL_SCREEN_MASK as u64;
     const DOCK_WINDOW_LEVEL_KEY: i32 = 10;
     const POP_UP_MENU_WINDOW_LEVEL_KEY: i32 = 11;
     const POP_UP_MENU_WINDOW_LEVEL: isize = 101;

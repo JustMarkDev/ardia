@@ -849,15 +849,8 @@ pub mod native {
 
     pub use crate::window_roles::{FLOATING_LEVEL, NORMAL_LEVEL};
 
-    use crate::mouse_shortcuts::ns_window_of;
-
     pub fn toggle_keep_on_top(window: &mut gpui::Window) -> Option<bool> {
-        let ns = ns_window_of(window)?;
-        let level: isize = unsafe { msg_send![&*ns, level] };
-        let on = level != FLOATING_LEVEL;
-        let next = if on { FLOATING_LEVEL } else { NORMAL_LEVEL };
-        let _: () = unsafe { msg_send![&*ns, setLevel: next] };
-        Some(on)
+        crate::host_window::macos::toggle_keep_on_top(window)
     }
 
     pub fn check_command(bar: &mut ardia_engine::macos::menu::MenuBar, id: &str, on: bool) {
