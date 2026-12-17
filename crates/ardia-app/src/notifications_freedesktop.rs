@@ -2398,7 +2398,9 @@ mod tests {
                 Some("RemoveNotification") => {
                     let (id,): (String,) = message.body().deserialize()?;
                     let _ = heard.send(Heard::RemovePortal(id));
-                    if std::mem::take(&mut hold_next_close) {
+                    if hold_all_closes {
+                        held_closes.push_back(message.clone());
+                    } else if std::mem::take(&mut hold_next_close) {
                         deferred_close = Some(message.clone());
                     } else if failed_closes > 0 {
                         failed_closes -= 1;
@@ -2420,6 +2422,11 @@ mod tests {
                         "SlowNextPortalRemoval" => slow_portal_remove = true,
                         "FinishOneClose" => {
                             if let Some(msg) = held_closes.pop_front() {
+                                conn.reply(&msg.header(), &()).await?;
+                            }
+                        }
+                        "FinishHeldCloses" => {
+                            while let Some(msg) = held_closes.pop_front() {
                                 conn.reply(&msg.header(), &()).await?;
                             }
                         }
@@ -3078,26 +3085,42 @@ mod tests {
                 .tracked(inactive)
                 .replacement_needs_withdrawal_slot("replace");
             assert!(needs);
-            if inactive == Portal {
-                env.call(Portal, "SlowNextPortalRemoval");
-            }
+            env.call(inactive, "HoldAllCloses");
             let report = env.report(&note("replace"));
-            match (inactive, env.heard.recv()) {
-                (Desktop, Heard::Close(s)) if s >= 2000 => {}
-                (Portal, Heard::RemovePortal(_)) => {}
-                other => panic!("unexpected withdrawal event: {other:?}"),
+            for _ in 0..MAX_TRACKED {
+                match (inactive, env.heard.recv()) {
+                    (Desktop, Heard::Close(s)) if s >= 2000 => {}
+                    (Portal, Heard::RemovePortal(id)) if id != portal_id(1200) => {}
+                    other => panic!("unexpected withdrawal event: {other:?}"),
+                }
             }
+            assert_eq!(env.tracked(inactive).server_of("replace"), Some(1200));
+            assert!(env.heard.empty());
+            env.call(inactive, "FinishOneClose");
             assert!(!recv(&report).failed);
             let server = env.tracked(active).server_of("replace");
-            let replaced = if active == Desktop {
-                server == Some(42)
-            } else {
-                server.is_some()
-            };
-            assert!(replaced);
-            let t = env.tracked(inactive);
-            assert!(t.withdrawals.len() < MAX_TRACKED);
-            assert_eq!(t.server_of("replace"), None);
+            match active {
+                Desktop => {
+                    env.heard.notify();
+                    assert_eq!(server, Some(42));
+                }
+                Portal => assert_eq!(server.map(portal_id), Some(env.heard.portal())),
+            }
+            {
+                let t = env.tracked(inactive);
+                assert_eq!(t.server_of("replace"), None);
+                assert_eq!(t.withdrawals.len(), MAX_TRACKED);
+                assert_eq!(
+                    t.withdrawals.get(&1200).map(String::as_str),
+                    Some("replace")
+                );
+            }
+            env.call(inactive, "FinishHeldCloses");
+            match inactive {
+                Desktop => env.heard.close(1200),
+                Portal => env.heard.remove_portal(&portal_id(1200)),
+            }
+            assert_eq!(env.tracked(inactive).closing_servers(None), [1200]);
         }
     }
 
