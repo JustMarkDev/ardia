@@ -2,7 +2,6 @@
   "productionLines": {
     "crates/ardia-app/src/adopt.rs": 1792,
     "crates/ardia-app/src/app_commands.rs": 894,
-    "crates/ardia-app/src/app_icon_choice.rs": 1365,
     "crates/ardia-app/src/backdrop.rs": 606,
     "crates/ardia-app/src/bookmark_engine.rs": 3752,
     "crates/ardia-app/src/bookmark_merge.rs": 916,

@@ -9,7 +9,7 @@ const phone = join(dirname(fileURLToPath(import.meta.url)), "..");
 const root = join(phone, "../..");
 const read = (path) => readFileSync(join(root, path), "utf8");
 
-const macIds = [...read("crates/ardia-app/src/app_icon_choice.rs").matchAll(/Variant \{\s+id: "([^"]+)"/g)].map((match) => match[1]);
+const macIds = [...read("crates/ardia-app/src/app_icon_choice/mod.rs").matchAll(/Variant \{\s+id: "([^"]+)"/g)].map((match) => match[1]);
 const alternates = macIds.filter((id) => id !== "default");
 const sorted = (list) => [...list].sort();
 
