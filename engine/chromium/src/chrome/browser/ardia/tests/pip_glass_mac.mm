@@ -11,7 +11,12 @@
 @interface PipTestWindow : NSWindow
 @end
 
+NSPoint pointer = NSZeroPoint;
+
 @implementation PipTestWindow
+- (NSPoint)mouseLocationOutsideOfEventStream {
+  return pointer;
+}
 @end
 
 @interface ClaimsClicks : NSView
@@ -63,6 +68,7 @@ NSView* Overlay(NSWindow* window) {
 }
 
 void Hover(NSWindow* window, NSPoint point) {
+  pointer = point;
   [Overlay(window) mouseMoved:[NSEvent mouseEventWithType:NSEventTypeMouseMoved
                                                  location:point
                                             modifierFlags:0
@@ -153,6 +159,14 @@ int main() {
     Expect(!answers_presses || AnsweringPresses(views) == 0, "a press on the video leaves every button's glass still");
     Send(pip, NSEventTypeLeftMouseUp, video);
     Hover(pip, play);
+    state.width = 874;
+    state.height = 490;
+    glass->Update(state);
+    Expect(Marked(pip, @"hovered") == 0, "a button that moves away from a still pointer loses its light");
+    state.width = 437;
+    state.height = 245;
+    glass->Update(state);
+    Expect(Marked(pip, @"hovered") == 1, "a button that moves under a still pointer lights up");
     state.shown = false;
     glass->Update(state);
     Expect(Marked(pip, @"hovered") == 0, "hidden controls are not hovered");
