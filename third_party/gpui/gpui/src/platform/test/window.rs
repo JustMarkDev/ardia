@@ -90,6 +90,7 @@ pub(crate) struct TestWindowState {
     awaits_skipped_frames: bool,
     skipped_awaited_frame: bool,
     films_while_hidden: bool,
+    films_while_hidden_queries: usize,
     background_appearance: WindowBackgroundAppearance,
     composites_liquid_glass: bool,
     liquid_glass: Vec<LiquidGlassRegion>,
@@ -210,6 +211,7 @@ impl TestWindow {
             awaits_skipped_frames: false,
             skipped_awaited_frame: false,
             films_while_hidden: false,
+            films_while_hidden_queries: 0,
             background_appearance: WindowBackgroundAppearance::Opaque,
             composites_liquid_glass: false,
             liquid_glass: Vec::new(),
@@ -547,6 +549,11 @@ impl TestWindow {
 
     pub fn set_films_while_hidden(&self, films: bool) {
         self.0.lock().films_while_hidden = films;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn films_while_hidden_queries(&self) -> usize {
+        self.0.lock().films_while_hidden_queries
     }
 
     pub fn set_composites_liquid_glass(&self, composites: bool) {
@@ -995,7 +1002,9 @@ impl PlatformWindow for TestWindow {
     }
 
     fn films_while_hidden(&self) -> bool {
-        self.0.lock().films_while_hidden
+        let mut state = self.0.lock();
+        state.films_while_hidden_queries += 1;
+        state.films_while_hidden
     }
 
     fn sprite_atlas(&self) -> sync::Arc<dyn crate::PlatformAtlas> {

@@ -266,7 +266,6 @@ unsafe fn attach(panel: &mut Panel, parent: *mut AnyObject, attach_to: *mut AnyO
             addChildWindow: &*panel.panel,
             ordered: NSWindowOrderingMode::Above
         ];
-        let _: () = msg_send![&*panel.panel, orderFront: ptr::null_mut::<AnyObject>()];
     }
     panel.attached_to = attach_to;
 }

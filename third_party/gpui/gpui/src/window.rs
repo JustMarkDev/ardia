@@ -3374,22 +3374,6 @@ impl Window {
                 let force_render =
                     mem::take(&mut deferred_force_render) || request_frame_options.force_render;
 
-                let power_state = handle
-                    .update(&mut cx, |_, window, cx| {
-                        (
-                            cx.cached_thermal_state(),
-                            cx.power_mode(),
-                            window.platform_window.films_while_hidden(),
-                        )
-                    })
-                    .with_context(|| {
-                        format!(
-                            "reading power state for frame request for window {:?}",
-                            handle.window_id()
-                        )
-                    })
-                    .log_err();
-
                 // Keep presenting briefly after high-rate input to prevent display
                 // underclocking, but subject to the same power limits as redraws.
                 let (high_rate_input, interactive_motion) = {
@@ -3405,6 +3389,12 @@ impl Window {
                     || high_rate_input;
                 let has_frame_demand =
                     has_demand_besides_animation || scene_animation_interval.get().is_some();
+
+                let power_state = crate::fast::misc::idle_frame_power::power_state(
+                    has_frame_demand,
+                    handle,
+                    &mut cx,
+                );
 
                 let should_throttle = !request_frame_options.require_presentation;
                 let (thermal_state, power_mode, films_while_hidden) = power_state.unwrap_or((
@@ -9122,29 +9112,44 @@ impl Window {
             return Ok(());
         }
 
+        let visible_bounds_snapped = self.snap_bounds(visible_bounds);
+        let content_mask = self.snapped_content_mask();
+        let (effective_bounds, effective_mask) = match self.next_frame.scene.paint_transform() {
+            Some(transform) => (
+                if transform.rotates() {
+                    transform.upright_bounds(visible_bounds_snapped)
+                } else {
+                    transform.bounds(visible_bounds_snapped)
+                },
+                transform.content_mask(content_mask).bounds,
+            ),
+            None => (visible_bounds_snapped, content_mask.bounds),
+        };
+        if effective_bounds.intersect(&effective_mask).is_empty() {
+            return Ok(());
+        }
+
         let accepts_half_floats = self.sprite_atlas.accepts_half_float_images();
         let params = image_atlas_params(&data, frame_index, accepts_half_floats);
         let atlas_key: crate::AtlasKey = params.into();
-        let tile = data
-            .clone()
-            .with_gpu_upload(|image| {
-                self.sprite_atlas
-                    .get_or_insert_with(atlas_key.clone(), &mut || {
-                        let bytes = if accepts_half_floats {
-                            image.as_bytes(frame_index).map(Cow::Borrowed)
-                        } else {
-                            image.bgra8_bytes(frame_index)
-                        };
-                        Ok(Some((
-                            image.size(frame_index),
-                            bytes.expect("It's the caller's job to pass a valid frame index"),
-                        )))
-                    })
-            })?
-            .expect("Callback above only returns Some");
+        let tile = data.clone().with_gpu_upload(|image| {
+            self.sprite_atlas
+                .get_or_insert_with(atlas_key.clone(), &mut || {
+                    let bytes = if accepts_half_floats {
+                        image.as_bytes(frame_index).map(Cow::Borrowed)
+                    } else {
+                        image.bgra8_bytes(frame_index)
+                    };
+                    Ok(Some((
+                        image.size(frame_index),
+                        bytes.expect("It's the caller's job to pass a valid frame index"),
+                    )))
+                })
+        })?;
+        let Some(tile) = tile else {
+            return Ok(());
+        };
         self.record_uploaded_image(&data, atlas_key, tile.texture_id, tile.tile_id);
-
-        let visible_bounds_snapped = self.snap_bounds(visible_bounds);
 
         let sub_tile = if visible_bounds == image_bounds {
             tile
@@ -9186,7 +9191,6 @@ impl Window {
             }
         };
 
-        let content_mask = self.snapped_content_mask();
         let corner_radii = corner_radii
             .clamp_radii_for_quad_size(visible_bounds.size)
             .scale(self.scale_factor());

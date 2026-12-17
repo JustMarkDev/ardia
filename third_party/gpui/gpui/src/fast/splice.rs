@@ -21,6 +21,7 @@
 //! was placed as an entity or an `AnyView`, and [`Rebuild`] what it inherited.
 
 use crate::fast::dependencies::RenderDependencies;
+use crate::fast::layers::invalidate::read_an_offset;
 use crate::fast::retained::{EnclosingRetained, OpenPaint};
 use crate::fast::retained::{
     PaintStatus, RetainedLayout, RetainedSubtree, ViewLayoutState, ViewPrepaint, ViewPrepaintState,
@@ -378,10 +379,10 @@ impl Window {
         let records = &self.rendered_frame.retained.records;
         let record = &records[previous];
         let layout = record.layout.as_ref()?;
-        if layout.rem_size != self.current_rem_size()
+        if read_an_offset(&record.dependencies)
+            || layout.rem_size != self.current_rem_size()
             || layout.text_style != self.text_style()
             || cx.dependencies_changed(&record.own_dependencies, self.inside_notified_view())
-            || crate::fast::layers::invalidate::offset_read_changed(self, &record.own_dependencies)
             || !self.hovers_unchanged(&record.own_hovers)
         {
             return None;
@@ -391,7 +392,7 @@ impl Window {
         let mut index = previous + 1;
         while index <= previous + record.nested {
             let nested = &records[index];
-            if view_entity(&nested.id).is_some_and(|entity| self.dirty_views.contains(&entity)) {
+            if self.nested_record_needs_rebuild(nested, false, cx) {
                 if nested.rebuild.is_none()
                     || nested.layout.is_none()
                     || !matches!(nested.paint, PaintStatus::Painted { .. })
@@ -646,10 +647,11 @@ impl Window {
         }
         let records = &self.rendered_frame.retained.records;
         let record = &records[previous];
-        if cx.notified_dependencies_changed(
-            &record.own_dependencies,
-            self.retained_state.updates_at_frame_start,
-        ) || crate::fast::layers::invalidate::offset_read_changed(self, &record.own_dependencies)
+        if read_an_offset(&record.dependencies)
+            || cx.notified_dependencies_changed(
+                &record.own_dependencies,
+                self.retained_state.updates_at_frame_start,
+            )
             || !self.hovers_unchanged(&record.own_hovers)
         {
             return None;
@@ -659,7 +661,7 @@ impl Window {
         let mut index = previous + 1;
         while index <= previous + record.nested {
             let nested = &records[index];
-            if view_entity(&nested.id).is_some_and(|entity| self.dirty_views.contains(&entity)) {
+            if self.nested_record_needs_rebuild(nested, true, cx) {
                 if !nested
                     .rebuild
                     .as_ref()
@@ -695,6 +697,7 @@ impl Window {
             .into_iter()
             .map(|gap| self.cached_gap(gap, cx))
             .collect::<Option<Vec<_>>>()?;
+        cx.replay_dependencies(&self.rendered_frame.retained.records[previous].dependencies);
         Some(Splice {
             previous,
             entity_updates,
@@ -703,6 +706,29 @@ impl Window {
             layout,
             held: Vec::new(),
         })
+    }
+
+    fn nested_record_needs_rebuild(
+        &self,
+        nested: &RetainedSubtree,
+        cached: bool,
+        cx: &App,
+    ) -> bool {
+        if view_entity(&nested.id).is_some_and(|entity| self.dirty_views.contains(&entity))
+            || self.retained_state.dirty_subtrees.contains(&nested.id)
+            || crate::fast::layers::invalidate::offset_read_changed(self, &nested.dependencies)
+            || !self.hovers_unchanged(&nested.hover_dependencies)
+        {
+            return true;
+        }
+        if cached {
+            cx.notified_dependencies_changed(
+                &nested.dependencies,
+                self.retained_state.updates_at_frame_start,
+            )
+        } else {
+            cx.dependencies_changed(&nested.dependencies, self.inside_notified_view())
+        }
     }
 
     /// The cached view last frame's record `record` stands for, to be built
