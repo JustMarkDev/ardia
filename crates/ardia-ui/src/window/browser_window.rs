@@ -417,13 +417,16 @@ impl BrowserWindowView {
         });
         let over = !self.pointer_exited
             && captions_auto_hide
-            && (self
-                .caption_drawer
-                .in_zone(x, y, width, height, zone_left, drawer_right, band)
-                || (self.caption_drawer.showing(now)
-                    && self
-                        .caption_drawer
-                        .in_drawer(x, y, width, height, drawer_right)));
+            && (self.caption_drawer.in_zone(
+                (x, y),
+                (width, height),
+                zone_left,
+                drawer_right,
+                band,
+            ) || (self.caption_drawer.showing(now)
+                && self
+                    .caption_drawer
+                    .in_drawer(x, y, width, height, drawer_right)));
         if self.caption_drawer.note_pointer(over, now) {
             cx.notify();
         }

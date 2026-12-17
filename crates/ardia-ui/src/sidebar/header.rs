@@ -752,7 +752,7 @@ fn windows_arc_nav_layout(c: &Chrome, show_incognito: bool) -> ArcNav {
     } else {
         menu_x
     };
-    let indicator = show_incognito.then(|| (edge + 6.0, TOOLS_PLATE));
+    let indicator = show_incognito.then_some((edge + 6.0, TOOLS_PLATE));
     let first_nav = match indicator {
         Some((left, reserve)) => left + reserve + 6.0 + TOOLS_PLATE / 2.0,
         None => edge + (TOOLS_PITCH - TOOLS_PLATE) + TOOLS_PLATE / 2.0,
