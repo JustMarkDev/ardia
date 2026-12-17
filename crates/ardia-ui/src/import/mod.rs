@@ -45,11 +45,11 @@ pub const PROFILES_SUBTITLE: &str = "Select the profiles you want to import.";
 pub const PROFILES_NOTE: &str = "Customize which profiles to bring over to Ardia. The first goes into your selected profile; the others become new profiles.";
 
 pub fn no_browsers_note() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "No other browsers with data to import were found on this Mac."
-    } else {
-        "No other browsers with data to import were found on this computer."
-    }
+    no_browsers_note_on(crate::platform_copy::PLATFORM)
+}
+
+pub fn no_browsers_note_on(platform: crate::platform_copy::Platform) -> &'static str {
+    crate::platform_copy::no_browsers_to_import(platform)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -1,6 +1,4 @@
-#[cfg(target_os = "linux")]
 mod prompt;
-#[cfg(target_os = "linux")]
 pub use prompt::install_prompt_builder;
 mod text_prompt;
 pub use text_prompt::{TextPromptView, prompt_text};
@@ -404,8 +402,9 @@ pub fn open_alert_with(
     on_choice: impl FnMut(usize, &mut App) -> AfterChoice + 'static,
     on_closed: impl FnOnce(&mut App) + 'static,
 ) -> anyhow::Result<WindowHandle<AlertView>> {
-    #[cfg(target_os = "linux")]
-    anyhow::ensure!(!cx.displays().is_empty(), "an alert needs a display");
+    if crate::platform::profile(cx).chrome.alert_requires_display {
+        anyhow::ensure!(!cx.displays().is_empty(), "an alert needs a display");
+    }
     anyhow::ensure!(!spec.buttons.is_empty(), "an alert needs a button");
     anyhow::ensure!(
         spec.default < spec.buttons.len() && spec.cancel < spec.buttons.len(),

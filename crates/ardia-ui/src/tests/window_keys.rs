@@ -97,7 +97,6 @@ fn count_quit(calls: &[HostCall]) -> usize {
         .count()
 }
 
-#[cfg(not(target_os = "macos"))]
 fn count_settings(calls: &[HostCall]) -> usize {
     calls
         .iter()
@@ -124,9 +123,14 @@ fn patch_setting(host: &MockUiHost, key: &str, value: impl Into<serde_json::Valu
     });
 }
 
-#[cfg(not(target_os = "macos"))]
-fn with_shortcuts(cx: &mut TestAppContext, shortcuts: serde_json::Value) -> Browser {
-    Browser::open_with(cx, |host| patch_setting(host, "shortcuts", shortcuts))
+fn with_shortcuts_on(
+    cx: &mut TestAppContext,
+    platform: ardia_state::platform::Platform,
+    shortcuts: serde_json::Value,
+) -> Browser {
+    Browser::open_on_with(cx, platform, |host| {
+        patch_setting(host, "shortcuts", shortcuts)
+    })
 }
 
 fn set_setting(
@@ -222,83 +226,103 @@ fn window_full(b: &Browser, cx: &mut TestAppContext) -> bool {
 
 #[gpui::test]
 fn the_quit_shortcut_dispatches_through_the_browser_window(cx: &mut TestAppContext) {
-    let b = Browser::open(cx);
-    b.host.take_calls();
-    let key = if cfg!(target_os = "macos") {
-        "cmd-q"
-    } else {
-        "ctrl-shift-q"
-    };
-    b.keys(cx, key);
-    assert_eq!(
-        count_quit(&b.host.take_calls()),
-        usize::from(!cfg!(target_os = "macos"))
-    );
+    use ardia_state::platform::Platform;
+    for platform in Platform::ALL {
+        let b = Browser::open_on(cx, platform);
+        b.host.take_calls();
+        let key = if platform.is_mac() {
+            "cmd-q"
+        } else {
+            "ctrl-shift-q"
+        };
+        b.keys(cx, key);
+        assert_eq!(
+            count_quit(&b.host.take_calls()),
+            usize::from(!platform.is_mac()),
+            "{platform:?}"
+        );
+    }
 }
 
 #[gpui::test]
-#[cfg(not(target_os = "macos"))]
 fn desktop_quit_settings_and_command_bar_shortcuts_on_windows_and_linux(cx: &mut TestAppContext) {
-    let b = with_shortcuts(
-        cx,
-        serde_json::json!({"std:quit:": ["q", "command", "option"]}),
-    );
-    b.host.take_calls();
-    b.keys(cx, "ctrl-shift-q");
-    assert_eq!(count_quit(&b.host.take_calls()), 0);
-    b.keys(cx, "ctrl-alt-q");
-    assert_eq!(count_quit(&b.host.take_calls()), 1);
+    use ardia_state::platform::Platform;
+    for platform in [Platform::Windows, Platform::Linux] {
+        let b = with_shortcuts_on(
+            cx,
+            platform,
+            serde_json::json!({"std:quit:": ["q", "command", "option"]}),
+        );
+        b.host.take_calls();
+        b.keys(cx, "ctrl-shift-q");
+        assert_eq!(count_quit(&b.host.take_calls()), 0, "{platform:?}");
+        b.keys(cx, "ctrl-alt-q");
+        assert_eq!(count_quit(&b.host.take_calls()), 1, "{platform:?}");
 
-    let b = with_shortcuts(
-        cx,
-        serde_json::json!({"openSettings": ["q", "command", "shift"]}),
-    );
-    b.host.take_calls();
-    b.keys(cx, "ctrl-shift-q");
-    let calls = b.host.take_calls();
-    assert_eq!((count_quit(&calls), count_settings(&calls)), (0, 1));
+        let b = with_shortcuts_on(
+            cx,
+            platform,
+            serde_json::json!({"openSettings": ["q", "command", "shift"]}),
+        );
+        b.host.take_calls();
+        b.keys(cx, "ctrl-shift-q");
+        let calls = b.host.take_calls();
+        assert_eq!(
+            (count_quit(&calls), count_settings(&calls)),
+            (0, 1),
+            "{platform:?}"
+        );
 
-    let b = Browser::open(cx);
-    b.host.take_calls();
-    b.keys(cx, "ctrl-,");
-    assert!(count_settings(&b.host.take_calls()) == 1 && !b.view(cx, |v| v.panel().is_open()));
-    b.keys(cx, "ctrl-t");
-    assert!(b.view(cx, |v| v.panel().is_open()));
-    b.keys(cx, "escape");
-    b.keys(cx, "ctrl-l");
-    assert!(b.view(cx, |v| v.panel().is_open()));
-    let before = b.state().window_order.len();
-    b.keys(cx, "ctrl-n");
-    assert_eq!(b.state().window_order.len(), before + 1);
+        let b = Browser::open_on(cx, platform);
+        b.host.take_calls();
+        b.keys(cx, "ctrl-,");
+        assert!(
+            count_settings(&b.host.take_calls()) == 1 && !b.view(cx, |v| v.panel().is_open()),
+            "{platform:?}"
+        );
+        b.keys(cx, "ctrl-t");
+        assert!(b.view(cx, |v| v.panel().is_open()), "{platform:?}");
+        b.keys(cx, "escape");
+        b.keys(cx, "ctrl-l");
+        assert!(b.view(cx, |v| v.panel().is_open()), "{platform:?}");
+        let before = b.state().window_order.len();
+        b.keys(cx, "ctrl-n");
+        assert_eq!(b.state().window_order.len(), before + 1, "{platform:?}");
+    }
 }
 
 #[gpui::test]
-#[cfg(not(target_os = "macos"))]
 fn the_ctrl_tab_switcher_stays_open_through_shift_and_commits_when_ctrl_goes_up(
     cx: &mut TestAppContext,
 ) {
-    let b = Browser::open(cx);
-    set_setting(&b, cx, "tabSwitcherOrder", "inOrder");
-    let first = b.active();
-    for i in 0..3 {
-        b.new_tab(cx, &format!("https://switch{i}.example/"));
+    use ardia_state::platform::Platform;
+    for platform in [Platform::Windows, Platform::Linux] {
+        let b = Browser::open_on(cx, platform);
+        set_setting(&b, cx, "tabSwitcherOrder", "inOrder");
+        let first = b.active();
+        for i in 0..3 {
+            b.new_tab(cx, &format!("https://switch{i}.example/"));
+        }
+        b.activate_tab(cx, &first);
+        let set_mods = |cx: &mut TestAppContext, mods: Modifiers| {
+            let mut v = b.visual(cx);
+            v.simulate_modifiers_change(mods);
+            v.run_until_parked();
+        };
+        let win = b.window.as_str().to_owned();
+        let mut mods = Modifiers::control();
+        set_mods(cx, mods);
+        b.keys(cx, "ctrl-tab");
+        assert!(crate::sidebar::tab_switcher::is_open(&win), "{platform:?}");
+        mods.shift = true;
+        set_mods(cx, mods);
+        assert!(crate::sidebar::tab_switcher::is_open(&win), "{platform:?}");
+        set_mods(cx, Modifiers::none());
+        assert!(
+            !crate::sidebar::tab_switcher::is_open(&win) && b.active() != first,
+            "{platform:?}"
+        );
     }
-    b.activate_tab(cx, &first);
-    let set_mods = |cx: &mut TestAppContext, mods: Modifiers| {
-        let mut v = b.visual(cx);
-        v.simulate_modifiers_change(mods);
-        v.run_until_parked();
-    };
-    let win = b.window.as_str().to_owned();
-    let mut mods = Modifiers::control();
-    set_mods(cx, mods);
-    b.keys(cx, "ctrl-tab");
-    assert!(crate::sidebar::tab_switcher::is_open(&win));
-    mods.shift = true;
-    set_mods(cx, mods);
-    assert!(crate::sidebar::tab_switcher::is_open(&win));
-    set_mods(cx, Modifiers::none());
-    assert!(!crate::sidebar::tab_switcher::is_open(&win) && b.active() != first);
 }
 
 #[gpui::test]

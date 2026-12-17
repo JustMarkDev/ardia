@@ -150,7 +150,6 @@ fn settings_follow_the_app_appearance_whatever_the_profile_theme(cx: &mut TestAp
     }
 }
 
-#[cfg(target_os = "linux")]
 #[gpui::test]
 fn delete_profile_wraps_inside_the_settings_palette_and_keeps_both_actions_visible(
     cx: &mut TestAppContext,
@@ -544,7 +543,6 @@ fn settings_and_people_inputs_restyle_when_appearance_changes(cx: &mut TestAppCo
     );
 }
 
-#[cfg(target_os = "linux")]
 #[gpui::test]
 fn close_tabs_wraps_the_warning_in_the_browser_palette(cx: &mut TestAppContext) {
     cx.update(crate::alert::install_prompt_builder);

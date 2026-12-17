@@ -73,7 +73,7 @@ impl Stroke {
                 "cmd" | "command" | "super" | "meta" | "win" | "platform" => mods.command = true,
                 "fn" | "function" => mods.function = true,
                 "mod" | "secondary" => {
-                    if cfg!(target_os = "macos") {
+                    if ardia_state::platform::Platform::current().is_mac() {
                         mods.command = true
                     } else {
                         mods.control = true

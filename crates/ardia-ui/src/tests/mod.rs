@@ -130,7 +130,6 @@ mod settings_sync_platform_copy;
 pub(crate) mod sharing;
 mod sheet_keys;
 mod shortcut_keywords;
-#[cfg(target_os = "macos")]
 mod shortcut_rebinds;
 mod sidebar_edges;
 mod sidebar_field_corners;

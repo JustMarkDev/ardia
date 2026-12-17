@@ -13,7 +13,9 @@ use crate::primitives::theme_bridge::hsla;
 use crate::settings::automations::calendar::ALERT_LEADS;
 use crate::settings::rows::Pane;
 
-pub const TAB_CONTAINERS: bool = !cfg!(target_os = "windows");
+pub const TAB_CONTAINERS: bool = ardia_state::platform::PlatformProfile::current()
+    .capabilities
+    .tab_containers();
 pub const ALL_UNREAD_TITLE: &str = "Show Unread Counts";
 pub const DISMISS_NOW: &str = "cal:dismissNow:";
 

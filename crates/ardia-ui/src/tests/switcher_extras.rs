@@ -1,5 +1,3 @@
-#![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
-
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -242,10 +240,9 @@ fn wheel(browser: &Browser, cx: &mut TestAppContext, dx: f32, dy: f32) {
 }
 
 #[gpui::test]
-#[cfg(target_os = "macos")]
 fn the_wheel_scrolls_an_overflowing_row_and_counts_once(cx: &mut TestAppContext) {
     let sharing = sharing_on("switcher-wheel");
-    let browser = Browser::open(cx);
+    let browser = Browser::open_on(cx, ardia_state::platform::Platform::Mac);
     tabs(&browser, cx, 14);
     show(&browser, cx);
     let before = open_now(&browser).expect("open").offset;
@@ -269,10 +266,9 @@ fn the_wheel_scrolls_an_overflowing_row_and_counts_once(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
-#[cfg(target_os = "macos")]
 fn a_switcher_that_fits_does_not_scroll(cx: &mut TestAppContext) {
     let sharing = sharing_on("switcher-wheel-fits");
-    let browser = Browser::open(cx);
+    let browser = Browser::open_on(cx, ardia_state::platform::Platform::Mac);
     tabs(&browser, cx, 2);
     show(&browser, cx);
     let _ = sharing.taken();
@@ -282,10 +278,9 @@ fn a_switcher_that_fits_does_not_scroll(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-#[cfg(target_os = "macos")]
 fn the_close_key_closes_the_focused_row_not_the_active_tab(cx: &mut TestAppContext) {
     let sharing = sharing_on("switcher-close-row");
-    let browser = Browser::open(cx);
+    let browser = Browser::open_on(cx, ardia_state::platform::Platform::Mac);
     tabs(&browser, cx, 3);
     let active = browser.active();
     show(&browser, cx);
@@ -332,10 +327,9 @@ fn the_close_key_closes_the_focused_row_not_the_active_tab(cx: &mut TestAppConte
 }
 
 #[gpui::test]
-#[cfg(target_os = "macos")]
 fn letting_go_of_the_keys_under_a_menu_commits_when_the_menu_closes(cx: &mut TestAppContext) {
     let sharing = sharing_on("switcher-menu-release");
-    let browser = Browser::open(cx);
+    let browser = Browser::open_on(cx, ardia_state::platform::Platform::Mac);
     tabs(&browser, cx, 2);
     let active = browser.active();
     show(&browser, cx);
@@ -372,8 +366,8 @@ fn a_switcher_opened_with_no_keys_held_switches_at_once(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
-#[cfg(target_os = "macos")]
 fn cards_show_page_pictures_and_count_ones_that_come_late(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::platform::set(ardia_state::platform::Platform::Mac, cx));
     let sharing = sharing_on("switcher-pictures");
     let browser = Browser::open(cx);
     let opened = tabs(&browser, cx, 3);
@@ -409,8 +403,8 @@ fn in_atlas(browser: &Browser, cx: &mut TestAppContext, image: &gpui::RenderImag
 }
 
 #[gpui::test]
-#[cfg(target_os = "macos")]
 fn a_replaced_or_closed_cards_picture_leaves_the_atlas(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::platform::set(ardia_state::platform::Platform::Mac, cx));
     let browser = Browser::open(cx);
     let opened = tabs(&browser, cx, 3);
     let first = picture();
@@ -450,8 +444,8 @@ fn a_replaced_or_closed_cards_picture_leaves_the_atlas(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
-#[cfg(target_os = "macos")]
 fn a_picture_retired_after_the_switcher_closes_still_leaves_the_atlas(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::platform::set(ardia_state::platform::Platform::Mac, cx));
     let browser = Browser::open(cx);
     let opened = tabs(&browser, cx, 3);
     let painted = picture();
@@ -474,8 +468,8 @@ fn a_picture_retired_after_the_switcher_closes_still_leaves_the_atlas(cx: &mut T
 }
 
 #[gpui::test]
-#[cfg(target_os = "macos")]
 fn only_the_shown_cards_and_a_few_beside_them_ask_for_pictures(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::platform::set(ardia_state::platform::Platform::Mac, cx));
     let browser = Browser::open(cx);
     tabs(&browser, cx, 15);
     show(&browser, cx);
@@ -555,8 +549,8 @@ fn reenabling_thumbnails_restarts_the_settle_delay_for_the_same_page(cx: &mut Te
 }
 
 #[gpui::test]
-#[cfg(target_os = "macos")]
 fn the_arrow_keys_move_the_focus_like_the_old_switcher(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::platform::set(ardia_state::platform::Platform::Mac, cx));
     let browser = Browser::open(cx);
     tabs(&browser, cx, 3);
     show(&browser, cx);
@@ -1054,11 +1048,11 @@ fn a_listed_tab_split_with_a_new_tab_while_the_switcher_is_open_hands_its_entry_
     assert_eq!(open.index, 1);
 }
 
-#[cfg(target_os = "macos")]
 fn close_a_pinned_pane(
     cx: &mut TestAppContext,
     from_switcher: bool,
 ) -> Vec<Option<(bool, Option<usize>)>> {
+    cx.update(|cx| crate::platform::set(ardia_state::platform::Platform::Mac, cx));
     let browser = switching(cx, "recent", "thumbnails");
     let clock = Clock::new();
     let outside = browser.active();
@@ -1112,7 +1106,6 @@ fn close_a_pinned_pane(
 }
 
 #[gpui::test]
-#[cfg(target_os = "macos")]
 fn closing_a_pinned_pane_from_the_switcher_matches_closing_it_from_the_sidebar(
     cx: &mut TestAppContext,
 ) {
@@ -1245,6 +1238,7 @@ struct AcrossProfiles {
 }
 
 fn across_profiles(cx: &mut TestAppContext, view: &str) -> AcrossProfiles {
+    cx.update(|cx| crate::platform::set(ardia_state::platform::Platform::Mac, cx));
     let browser = switching(cx, "recent", view);
     let clock = Clock::new();
     let home_profile = browser.profile();
@@ -1272,7 +1266,6 @@ fn across_profiles(cx: &mut TestAppContext, view: &str) -> AcrossProfiles {
 }
 
 #[gpui::test]
-#[cfg(target_os = "macos")]
 fn deck_names_the_profile_of_each_card_once_tabs_come_from_every_profile(cx: &mut TestAppContext) {
     let sharing = sharing_on("switcher-across-profiles");
     let AcrossProfiles {
@@ -1331,7 +1324,6 @@ fn deck_names_the_profile_of_each_card_once_tabs_come_from_every_profile(cx: &mu
 }
 
 #[gpui::test]
-#[cfg(target_os = "macos")]
 fn compact_list_rows_end_with_their_profile_in_one_lane(cx: &mut TestAppContext) {
     let AcrossProfiles {
         browser,

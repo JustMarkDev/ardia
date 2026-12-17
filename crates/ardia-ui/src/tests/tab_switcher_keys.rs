@@ -362,7 +362,7 @@ fn a_switcher_bound_to_option_stays_up_while_option_is_held_and_commits_on_relea
     bind_switcher(&browser, cx, "⌥›", "›");
     let before = browser.active();
     let window = browser.window.as_str();
-    let keys = if cfg!(target_os = "macos") {
+    let keys = if cx.read(crate::platform::current).is_mac() {
         "alt-$->›"
     } else {
         "alt-›"
@@ -405,9 +405,9 @@ fn a_switcher_bound_to_option_stays_up_while_option_is_held_and_commits_on_relea
     assert_ne!(browser.active(), before, "and takes the pick");
 }
 
-#[cfg(target_os = "macos")]
 #[gpui::test]
 fn a_plain_binding_gives_the_focused_page_first_refusal(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::platform::set(ardia_state::platform::Platform::Mac, cx));
     let browser = browser_with_tabs(cx);
     bind_switcher(&browser, cx, "⌥›", "ß");
     cx.update(|app| {
@@ -440,9 +440,9 @@ fn a_plain_binding_gives_the_focused_page_first_refusal(cx: &mut TestAppContext)
     });
 }
 
-#[cfg(target_os = "macos")]
 #[gpui::test]
 fn an_exact_chord_wins_over_the_glyph_it_types(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::platform::set(ardia_state::platform::Platform::Mac, cx));
     let browser = browser_with_tabs(cx);
     bind_switcher(&browser, cx, "⌥›", "⌥$");
     let window = browser.window.as_str();
@@ -455,9 +455,9 @@ fn an_exact_chord_wins_over_the_glyph_it_types(cx: &mut TestAppContext) {
     assert_eq!(translated.index, exact.index);
 }
 
-#[cfg(target_os = "macos")]
 #[gpui::test]
 fn an_uppercase_option_glyph_matches_its_normalized_binding(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::platform::set(ardia_state::platform::Platform::Mac, cx));
     let browser = browser_with_tabs(cx);
     bind_switcher(&browser, cx, "⌥⇧Ø", "⌃⇧⇥");
     let window = browser.window.as_str();
@@ -467,9 +467,9 @@ fn an_uppercase_option_glyph_matches_its_normalized_binding(cx: &mut TestAppCont
     assert!(browser.view(cx, |view| view.switcher_modifiers.option));
 }
 
-#[cfg(target_os = "macos")]
 #[gpui::test]
 fn a_shifted_glyph_matches_when_macos_folds_shift_into_punctuation(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::platform::set(ardia_state::platform::Platform::Mac, cx));
     let browser = browser_with_tabs(cx);
     bind_switcher(&browser, cx, "⌥›", "⌥⇧‹");
     let window = browser.window.as_str();

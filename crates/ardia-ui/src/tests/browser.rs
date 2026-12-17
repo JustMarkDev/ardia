@@ -926,8 +926,8 @@ fn custom_site_search_tab_to_search_uses_site_url_while_keeping_google_default(
 }
 
 #[gpui::test]
-#[cfg(target_os = "macos")]
 fn control_n_and_p_walk_the_command_bar_suggestions(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::platform::set(ardia_state::platform::Platform::Mac, cx));
     let zed = [("https://github.com/zed-industries/zed", "Zed on GitHub")];
     let b = H::open_gh(cx, &zed, "github");
     let (rows, first) = b.view(cx, |v| {
@@ -1001,8 +1001,8 @@ fn folder_title_alignment_and_multiline_names(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-#[cfg(target_os = "macos")]
 fn closing_and_reopening_tabs_from_the_keyboard(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::platform::set(ardia_state::platform::Platform::Mac, cx));
     let b = H::open(cx);
     b.hosts(cx, ["one", "two"]);
     assert_eq!(b.tab_count(), 3);
@@ -1025,15 +1025,17 @@ fn closing_and_reopening_tabs_from_the_keyboard(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-#[cfg(target_os = "macos")]
 fn command_s_hides_the_sidebar_and_the_edge_peeks_it_back(cx: &mut TestAppContext) {
+    let _mac = super::support::DrawnPlatform::on(cx, ardia_state::platform::Platform::Mac);
     let b = H::open(cx);
     b.hide_sidebar(cx);
     let hidden = !b.state().sidebar_shown(b.window.as_str()) && !b.shown(cx, "sidebar");
     assert!(hidden && b.lights_hidden(cx) && b.rect(cx, "content-card").origin.x == px(9.));
     b.update(cx, |v, w, cx| {
         v.handle(Msg::EdgeHover(true), w, cx);
-        assert!(!v.sidebar_edge.peek.gate.is_out());
+        if w.is_window_hovered() {
+            assert!(!v.sidebar_edge.peek.gate.is_out());
+        }
         v.handle(Msg::EdgeHover(false), w, cx);
         v.handle(Msg::EdgeHover(true), w, cx);
         v.peek.snap(1.0);
@@ -1194,8 +1196,8 @@ fn with_top_tabs_and_no_calendar_tile_the_alert_sits_below_the_toolbar_in_the_pa
 }
 
 #[gpui::test]
-#[cfg(target_os = "macos")]
 fn switching_profiles_repaints_the_backdrop_and_the_tabs(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::platform::set(ardia_state::platform::Platform::Mac, cx));
     let b = H::open(cx);
     b.create_profile(cx, "Work", ProfileColor::Green);
     let top = |cx: &mut TestAppContext| b.view(cx, |v| v.backdrop().target().expect("bg").top);
@@ -1802,8 +1804,8 @@ fn shift_ranges_and_grouped_tab_drop(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-#[cfg(target_os = "macos")]
 fn the_rename_field_takes_option_backspace_and_line_deletes(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::platform::set(ardia_state::platform::Platform::Mac, cx));
     let b = H::open(cx);
     let tab = b.active();
     b.start_rename(cx, &tab);

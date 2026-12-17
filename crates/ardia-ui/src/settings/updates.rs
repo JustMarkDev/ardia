@@ -19,7 +19,9 @@ pub const FOLLOW_FOR: Duration = Duration::from_secs(120);
 pub const FOLLOW_UPDATE_EVERY: Duration = Duration::from_millis(2_000);
 pub const FOLLOW_UPDATE_FOR: Duration = Duration::from_secs(75 * 60);
 const CHECK_SPINNER: f32 = 14.0;
-pub const EXPLAINS_NOT_SET_UP: bool = cfg!(target_os = "macos");
+pub const EXPLAINS_NOT_SET_UP: bool = ardia_state::platform::PlatformProfile::current()
+    .capabilities
+    .updater_explains_not_set_up();
 const PROGRESS_BAR_HEIGHT: f32 = 4.0;
 const PROGRESS_BAR_WIDTH: f32 = 220.0;
 

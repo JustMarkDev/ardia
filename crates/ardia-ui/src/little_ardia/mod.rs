@@ -55,6 +55,11 @@ pub struct LittleBarState {
 }
 
 pub fn handles_command(id: &str) -> bool {
+    handles_command_on(crate::platform::Platform::current(), id)
+}
+
+pub(crate) fn handles_command_on(platform: crate::platform::Platform, id: &str) -> bool {
+    use crate::window::command_home::{CommandHome, home_of_on};
     matches!(
         id,
         "closeTab"
@@ -83,16 +88,11 @@ pub fn handles_command(id: &str) -> bool {
             | "searchWithLittleArdia"
             | "toggleKeepOnTop"
     ) || id.starts_with("switchProfile:")
-        || runs_in_the_app(id)
+        || (matches!(id, "std:undo:" | "std:redo:")
+            && home_of_on(platform, id) == Some(CommandHome::App))
         || ardia_state::commands::Command::parse_id(id).is_some_and(|(command, arg)| {
             crate::settings::SettingsDestination::from_command(command, arg, None).is_some()
         })
-}
-
-fn runs_in_the_app(id: &str) -> bool {
-    matches!(id, "std:undo:" | "std:redo:")
-        && crate::window::command_home::home_of(id)
-            == Some(crate::window::command_home::CommandHome::App)
 }
 
 pub struct LittleArdiaWindowView {
@@ -809,7 +809,7 @@ impl LittleArdiaWindowView {
             crate::plugins::commands::run_action(id, private, cx);
             return;
         }
-        if !handles_command(id) {
+        if !handles_command_on(crate::platform::current(cx), id) {
             log::debug!("{id} does nothing in Little Ardia");
             return;
         }

@@ -1959,11 +1959,7 @@ fn new_tab_tooltip(c: &Chrome) -> String {
     };
     format!(
         "{title} — {}-click to open in Split View",
-        if cfg!(target_os = "macos") {
-            "⌥"
-        } else {
-            "Alt"
-        }
+        crate::platform_copy::ALT_KEY_LABEL
     )
 }
 

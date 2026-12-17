@@ -1034,11 +1034,10 @@ fn blocked_popups_follow_the_capturing_pane_through_resize(cx: &mut TestAppConte
     b.keys(cx, "escape");
 }
 
-#[cfg(target_os = "linux")]
 #[gpui::test]
 fn right_clicking_a_badge_in_the_address_field_opens_the_url_menu(cx: &mut TestAppContext) {
+    let _linux = super::support::DrawnPlatform::on(cx, Platform::Linux);
     let (_scene, b, tabs) = toolbar_scene(cx, true, WindowKind::Main);
-    draw_as(Some(Platform::Linux));
     resize(&b, cx, 1600., 600.);
     let at = b.drawn(cx, "url-lock").center();
     let mut window = visual(&b, cx);
@@ -1049,11 +1048,10 @@ fn right_clicking_a_badge_in_the_address_field_opens_the_url_menu(cx: &mut TestA
     assert!(matches!(menu, Some((MenuTarget::UrlBar(tab, _), _)) if tab == tabs[0]));
 }
 
-#[cfg(target_os = "linux")]
 #[gpui::test]
 fn right_clicking_narrow_pane_badges_does_not_open_the_window_menu(cx: &mut TestAppContext) {
+    let _linux = super::support::DrawnPlatform::on(cx, Platform::Linux);
     let (_scene, b, tabs) = toolbar_scene(cx, true, WindowKind::Incognito);
-    draw_as(Some(Platform::Linux));
     b.toggle_sidebar(cx);
     set_shares(&b, cx, &tabs[0], vec![0.205, 0.4, 0.395]);
     resize(&b, cx, 500., 400.);

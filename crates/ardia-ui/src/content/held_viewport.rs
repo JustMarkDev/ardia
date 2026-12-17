@@ -58,7 +58,9 @@ impl PlacedSpan {
 }
 
 pub(crate) const HELD_PAGES_FOLLOW_THE_CARD: bool =
-    !cfg!(any(target_os = "linux", target_os = "freebsd"));
+    ardia_state::platform::PlatformProfile::current()
+        .capabilities
+        .held_pages_follow_the_card();
 
 pub fn place_held_pane(px: f32, vis: Rect, hx: f32, vp: Rect, r: Raster) -> PlacedSpan {
     let (vis_left, vis_right) = r.snap_pane(px, vis.x, vis.w);

@@ -701,8 +701,8 @@ fn a_top_strip_swipe_ticks_once(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-#[cfg(target_os = "macos")]
 fn the_space_shortcut_ticks_once_per_switch(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::platform::set(ardia_state::platform::Platform::Mac, cx));
     let s = two_profiles(cx);
     let browser = s.browser;
     let order = browser.state().profile_order.clone();

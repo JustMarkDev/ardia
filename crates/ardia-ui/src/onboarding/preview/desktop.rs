@@ -624,12 +624,14 @@ mod tests {
         login: false,
     };
 
-    #[cfg(target_os = "macos")]
     #[gpui::test]
     fn desktop_buttons_follow_tab_order_and_activate_on_key_up(cx: &mut gpui::TestAppContext) {
         use crate::onboarding::Step;
 
-        cx.update(crate::bind_global_keybindings);
+        cx.update(|cx| {
+            crate::platform::set(ardia_state::platform::Platform::Mac, cx);
+            crate::bind_global_keybindings(cx);
+        });
         let host = crate::mock::MockUiHost::fresh();
         let handle = cx.add_window(|window, cx| {
             cx.set_reduce_motion(true);

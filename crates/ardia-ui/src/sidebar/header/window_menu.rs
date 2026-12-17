@@ -10,9 +10,9 @@ pub fn desktop_owns_titlebar_menu(
     platform == Platform::Linux && supports_menu && !titled_by_desktop && !full_screen
 }
 
-fn available(window: &Window) -> bool {
+fn available(window: &Window, cx: &App) -> bool {
     desktop_owns_titlebar_menu(
-        Platform::current(),
+        crate::platform::current(cx),
         crate::window::caption_buttons::titled_by_desktop(window),
         window.is_fullscreen(),
         window.window_controls().window_menu,
@@ -25,13 +25,13 @@ pub fn guard(button: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
 }
 
 pub fn control_press(_: &MouseDownEvent, window: &mut Window, cx: &mut App) {
-    if available(window) {
+    if available(window, cx) {
         cx.stop_propagation();
     }
 }
 
 pub fn show(event: &MouseDownEvent, window: &mut Window, cx: &mut App) -> bool {
-    if window.default_prevented() || !available(window) {
+    if window.default_prevented() || !available(window, cx) {
         return false;
     }
     cx.stop_propagation();

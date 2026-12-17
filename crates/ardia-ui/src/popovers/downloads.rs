@@ -1168,17 +1168,10 @@ pub fn download_menu(download: &Download, opens_when_done: bool) -> Vec<MenuEntr
         ]
         .into_iter()
         .chain(trash.map(|request| {
-            MenuItem::new(
-                "trash",
-                if cfg!(target_os = "macos") {
-                    "Move to Trash"
-                } else {
-                    "Move to Recycle Bin"
-                },
-            )
-            .icon(Icon::Trash)
-            .msg(Msg::TrashDownload(Box::new(request)))
-            .entry()
+            MenuItem::new("trash", crate::platform_copy::MOVE_TO_TRASH)
+                .icon(Icon::Trash)
+                .msg(Msg::TrashDownload(Box::new(request)))
+                .entry()
         }))
         .collect(),
     ])

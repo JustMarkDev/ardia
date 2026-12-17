@@ -10,7 +10,9 @@ use gpui::{App, Context, Task, Window, WindowBounds, WindowOptions};
 use crate::host::UiHost;
 use crate::window::browser_window::BrowserWindowView;
 
-pub const APP_SAVES_FRAMES: bool = cfg!(target_os = "windows");
+pub const APP_SAVES_FRAMES: bool = ardia_state::platform::PlatformProfile::current()
+    .capabilities
+    .app_saves_frames();
 const SAVE_DELAY: Duration = Duration::from_millis(250);
 
 type Unsaved = (Arc<dyn UiHost>, (Frame, bool));

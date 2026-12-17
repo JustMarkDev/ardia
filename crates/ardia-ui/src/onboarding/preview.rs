@@ -28,9 +28,19 @@ pub enum Overlay {
 
 impl Overlay {
     pub fn of(question: Option<QuestionId>) -> Option<Overlay> {
+        Self::of_on(ardia_state::platform::Platform::current(), question)
+    }
+
+    pub fn of_on(
+        platform: ardia_state::platform::Platform,
+        question: Option<QuestionId>,
+    ) -> Option<Overlay> {
+        let native_desktop = ardia_state::platform::PlatformProfile::for_os(platform)
+            .capabilities
+            .native_onboarding_desktop();
         Some(match question? {
-            QuestionId::Default if !cfg!(target_os = "macos") => Overlay::Default,
-            QuestionId::Plugins if !cfg!(target_os = "macos") => Overlay::Plugins,
+            QuestionId::Default if !native_desktop => Overlay::Default,
+            QuestionId::Plugins if !native_desktop => Overlay::Plugins,
             _ => return None,
         })
     }
@@ -187,7 +197,7 @@ impl OnboardingWindowView {
             (Some(QuestionId::Source), Some(super::setup_screen::SetupCode::Applied(_))) => {
                 Some(Overlay::SetupApplied)
             }
-            _ => Overlay::of(current),
+            _ => Overlay::of_on(crate::platform::current(cx), current),
         };
         let special = matches!(
             current,
@@ -244,7 +254,7 @@ impl OnboardingWindowView {
             let host = self.host.clone();
             viewport.new_tab = self.stage.new_tab.value(now);
             viewport.dim = desktop.terminal * 0.14;
-            if cfg!(target_os = "macos")
+            if crate::platform::capabilities(cx).native_onboarding_desktop()
                 && !self.stage.dock_icons_requested
                 && !matches!(current, None | Some(QuestionId::Source | QuestionId::Outro))
             {

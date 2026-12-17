@@ -200,17 +200,21 @@ pub fn macos_only(source: Source) -> bool {
 }
 
 pub fn source_tiles(exists: impl Fn(&str) -> bool, detected: &[String]) -> Vec<SourceTile> {
-    source_tiles_on(cfg!(target_os = "macos"), exists, detected)
+    source_tiles_on(
+        ardia_state::platform::PlatformProfile::current()
+            .capabilities
+            .safari_import_tile(),
+        exists,
+        detected,
+    )
 }
 
 pub fn found_label() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "Found on this Mac"
-    } else if cfg!(windows) {
-        "Found on this PC"
-    } else {
-        "Found on this computer"
-    }
+    found_label_on(crate::platform_copy::PLATFORM)
+}
+
+pub fn found_label_on(platform: crate::platform_copy::Platform) -> &'static str {
+    crate::platform_copy::found_on_this_computer(platform)
 }
 
 pub fn source_tiles_on(
@@ -1147,7 +1151,9 @@ mod tests {
             source_tiles(|_| false, &[])
                 .iter()
                 .any(|t| t.source == Source::Safari),
-            cfg!(target_os = "macos")
+            ardia_state::platform::PlatformProfile::current()
+                .capabilities
+                .safari_import_tile()
         );
         let safari = |path: &str| path.contains("Safari.app");
         assert!(

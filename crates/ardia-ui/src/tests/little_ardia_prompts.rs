@@ -400,7 +400,6 @@ fn every_page_prompt_and_its_buttons_fit_a_little_ardia_at_the_largest_interface
     }
 }
 
-#[cfg(target_os = "linux")]
 #[gpui::test]
 fn window_prompt_actions_fit_a_narrow_window_at_maximum_scale(cx: &mut TestAppContext) {
     cx.update(crate::alert::install_prompt_builder);

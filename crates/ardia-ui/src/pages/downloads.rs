@@ -42,11 +42,7 @@ pub const MENU_WIDTH: f32 = 220.0;
 pub const FILE_ICON_GLYPH_SHARE: f32 = 0.62;
 pub const CARD_HEIGHT: f32 = 86.0;
 
-pub const TRASH: &str = if cfg!(target_os = "windows") {
-    "Recycle Bin"
-} else {
-    "Trash"
-};
+pub const TRASH: &str = crate::platform_copy::TRASH_NOUN;
 
 pub const FILE_MANAGER: &str = crate::platform_copy::FILE_MANAGER;
 
@@ -1037,11 +1033,7 @@ mod tests {
         let kept = download_menu(&done, true, false);
         assert_eq!(
             kept.last().unwrap().title,
-            if cfg!(target_os = "windows") {
-                "Move to Recycle Bin"
-            } else {
-                "Move to Trash"
-            }
+            crate::platform_copy::MOVE_TO_TRASH
         );
     }
 

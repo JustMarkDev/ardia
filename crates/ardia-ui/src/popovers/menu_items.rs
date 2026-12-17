@@ -931,9 +931,11 @@ fn customize(state: &BrowserState, tab: &Tab, housed: bool, unread: Vec<MenuEntr
         );
     }
     let mut others = Vec::new();
-    if let Some(title) =
-        ardia_state::engines::tab_menu_engine_item(state, tab).filter(|_| cfg!(target_os = "macos"))
-    {
+    if let Some(title) = ardia_state::engines::tab_menu_engine_item(state, tab).filter(|_| {
+        ardia_state::platform::PlatformProfile::current()
+            .capabilities
+            .webkit_engine_option()
+    }) {
         others.push(
             MenuItem::new("engine", title)
                 .icon(Icon::Globe)

@@ -207,11 +207,7 @@ pub fn looks_active_in(window: &gpui::Window, cx: &App) -> bool {
 }
 
 pub const fn chrome_background() -> WindowBackgroundAppearance {
-    if cfg!(target_os = "macos") {
-        WindowBackgroundAppearance::LiquidGlass
-    } else {
-        WindowBackgroundAppearance::Opaque
-    }
+    crate::platform::chrome_background_for(ardia_state::platform::Platform::current())
 }
 
 pub const fn floating_kind() -> gpui::WindowKind {
@@ -219,19 +215,14 @@ pub const fn floating_kind() -> gpui::WindowKind {
 }
 
 pub const fn floating_kind_on(platform: ardia_state::shortcuts::Platform) -> gpui::WindowKind {
-    match platform {
-        ardia_state::shortcuts::Platform::Linux => gpui::WindowKind::Floating,
-        ardia_state::shortcuts::Platform::Mac | ardia_state::shortcuts::Platform::Windows => {
-            gpui::WindowKind::Normal
-        }
-    }
+    crate::platform::floating_kind_for(platform)
 }
 
 pub const WAYLAND_COMPOSITOR: &str = "Wayland";
 
 pub fn little_ardia_kind(child_popup: bool, cx: &App) -> gpui::WindowKind {
     little_ardia_kind_on(
-        ardia_state::shortcuts::Platform::current(),
+        crate::platform::current(cx),
         cx.compositor_name() == WAYLAND_COMPOSITOR,
         child_popup,
     )

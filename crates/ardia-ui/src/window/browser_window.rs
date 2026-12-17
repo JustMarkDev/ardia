@@ -1491,7 +1491,7 @@ impl BrowserWindowView {
             .is_none_or(|focused| focused == self.focus);
         if self.shown_two_button_toast().is_none() || !(on_toast || on_root) {
             let on_chrome_stop = window.focused(cx).is_some_and(|focused| focused.tab_stop);
-            if crate::sidebar::app_menu::shown_on(ardia_state::shortcuts::Platform::current())
+            if crate::sidebar::app_menu::shown_on(crate::platform::current(cx))
                 && (on_root || on_chrome_stop)
             {
                 cx.stop_propagation();
@@ -6399,7 +6399,7 @@ impl BrowserWindowView {
                 |view, event: &gpui::ModifiersChangedEvent, window, cx| {
                     let modifiers = event.modifiers;
                     let held = crate::sidebar::tab_switcher::keys_held_in(
-                        ardia_state::shortcuts::Platform::current(),
+                        crate::platform::current(cx),
                         view.switcher_modifiers,
                         &modifiers,
                     );

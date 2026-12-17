@@ -716,7 +716,7 @@ fn an_empty_clipboard_and_the_wrong_platform_chord_do_not_open_the_bar(cx: &mut 
     cx.write_to_clipboard(ClipboardItem::new_string(
         "https://example.com/from-clipboard".to_owned(),
     ));
-    let modifiers = if cfg!(target_os = "macos") {
+    let modifiers = if cx.read(crate::platform::current).is_mac() {
         gpui::Modifiers {
             control: true,
             ..gpui::Modifiers::default()

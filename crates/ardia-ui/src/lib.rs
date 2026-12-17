@@ -26,6 +26,7 @@ pub mod ntp;
 pub mod omnibox;
 pub mod onboarding;
 pub mod pages;
+pub mod platform;
 pub use ardia_state::platform_copy;
 pub mod plugins;
 pub mod popovers;
@@ -269,7 +270,7 @@ fn open_settings(
         cx,
     );
     options.show = show;
-    options.kind = window::floating_kind();
+    options.kind = window::floating_kind_on(crate::platform::current(cx));
     options.window_decorations = Some(window::client_frame::wanted_decorations(
         host.store().snapshot().settings.window_buttons,
     ));
@@ -341,7 +342,7 @@ fn open_import(
         cx,
     );
     options.show = show;
-    options.kind = window::floating_kind();
+    options.kind = window::floating_kind_on(crate::platform::current(cx));
     let handle = cx.open_window(options, move |window, cx| {
         cx.new(|cx| import::ImportWindowView::new(host, window, cx))
     })?;

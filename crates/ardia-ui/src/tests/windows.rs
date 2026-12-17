@@ -154,7 +154,7 @@ impl<'a, V: gpui::Render + 'static> Win<'a, V> {
     }
 
     fn keys(&mut self, keys: &str) {
-        let k = chord(keys);
+        let k = super::support::chord_on(self.cx.read(crate::platform::current), keys);
         self.cx.simulate_keystrokes(self.handle.into(), &k);
         self.cx.run_until_parked();
     }
@@ -164,7 +164,6 @@ impl<'a, V: gpui::Render + 'static> Win<'a, V> {
         self.cx.run_until_parked();
     }
 
-    #[cfg(target_os = "macos")]
     fn replace_field(&mut self, sel: &'static str, text: &str) {
         self.click(sel);
         self.keys("cmd-a");
@@ -268,7 +267,6 @@ impl<'a> Win<'a, SettingsWindowView> {
         self.dispatch(Action::UpdateProfile { profile, patch });
     }
 
-    #[cfg(target_os = "macos")]
     fn type_profile_name(&mut self, name: &str) {
         self.click("settings-pane:Profiles");
         self.replace_field("profile-name", name);
@@ -459,7 +457,6 @@ fn settings_reset_requires_consent_and_clears_keyboard_and_mouse_together(cx: &m
     assert!(s.cfg().shortcuts.is_empty() && s.cfg().mouse_shortcuts.is_empty());
 }
 
-#[cfg(target_os = "macos")]
 #[gpui::test]
 fn settings_invalid_address_keeps_the_last_valid_page(cx: &mut TestAppContext) {
     let mut s = Win::settings_on(cx, "settings-pane:Tabs");
@@ -899,7 +896,6 @@ fn linux_settings_choose_native_buttons_traffic_lights_or_none(cx: &mut TestAppC
 }
 
 #[gpui::test]
-#[cfg(target_os = "macos")]
 fn the_custom_clean_up_sheet_checks_and_saves_its_time(cx: &mut TestAppContext) {
     let mut s = Win::settings(cx);
     s.update(|v, w, cx| v.open_clean_up_sheet(w, cx));
@@ -925,7 +921,6 @@ fn the_custom_clean_up_sheet_checks_and_saves_its_time(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
-#[cfg(target_os = "macos")]
 fn the_profile_name_field_saves_on_enter_blur_close_and_trims_padding(cx: &mut TestAppContext) {
     let mut s = Win::settings_on(cx, "settings-pane:Profiles");
     assert_eq!(s.profile_field(), s.first_profile().name);
@@ -2171,11 +2166,7 @@ fn opened_kind<V: 'static>(w: &mut Win<'_, V>) -> gpui::WindowKind {
 fn settings_import_and_alerts_float_over_the_browser_on_linux_while_little_ardia_stays_regular(
     cx: &mut TestAppContext,
 ) {
-    let floating = if cfg!(target_os = "linux") {
-        gpui::WindowKind::Floating
-    } else {
-        gpui::WindowKind::Normal
-    };
+    let floating = crate::window::floating_kind_on(cx.read(crate::platform::current));
     {
         let mut settings = Win::settings(cx);
         assert_eq!(opened_kind(&mut settings), floating, "Settings");

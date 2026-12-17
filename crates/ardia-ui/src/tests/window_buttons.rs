@@ -447,11 +447,10 @@ fn linux_header_menu_keeps_inside_the_sidebar_beside_profile_and_downloads(
 }
 
 #[gpui::test]
-#[cfg(not(target_os = "macos"))]
 fn linux_keyboard_opens_the_header_menu_under_its_button(cx: &mut TestAppContext) {
     use crate::msg::{MenuTarget, Msg};
     let _linux = DrawnAsLinux::on();
-    let browser = Browser::open(cx);
+    let browser = Browser::open_on(cx, Platform::Linux);
     set(&browser, cx, "addressBar", "toolbar");
     for side in ["right", "left"] {
         set(&browser, cx, "sidebarSide", side);

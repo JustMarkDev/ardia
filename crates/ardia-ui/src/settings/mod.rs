@@ -159,7 +159,7 @@ pub fn shortcut_of_on(platform: Platform, keystroke: &Keystroke) -> Option<Short
     ))
 }
 
-pub use delete_profile::delete_profile_question;
+pub use delete_profile::{delete_profile_question, delete_profile_question_on};
 pub use destination::{SettingsDestination, request};
 
 pub fn request_pane(pane: Pane, cx: &mut App) {

@@ -304,13 +304,22 @@ fn chrome_windows_ask_for_glass_only_where_the_platform_draws_it() {
         resizable: true,
         deep_color: false,
     });
-    let expected = if cfg!(target_os = "macos") {
-        WindowBackgroundAppearance::LiquidGlass
-    } else {
-        WindowBackgroundAppearance::Opaque
-    };
+    let expected =
+        crate::platform::chrome_background_for(ardia_state::platform::Platform::current());
     assert_eq!(options.window_background, expected);
     assert_eq!(crate::window::chrome_background(), expected);
+    assert_eq!(
+        crate::platform::chrome_background_for(ardia_state::platform::Platform::Mac),
+        WindowBackgroundAppearance::LiquidGlass
+    );
+    assert_eq!(
+        crate::platform::chrome_background_for(ardia_state::platform::Platform::Windows),
+        WindowBackgroundAppearance::Opaque
+    );
+    assert_eq!(
+        crate::platform::chrome_background_for(ardia_state::platform::Platform::Linux),
+        WindowBackgroundAppearance::Opaque
+    );
 }
 
 #[gpui::test]

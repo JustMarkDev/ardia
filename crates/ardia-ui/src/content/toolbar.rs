@@ -654,7 +654,12 @@ pub fn page_action(c: &Chrome, tab: &Tab) -> PageAction {
                 "bookmarkPage",
             )
         }
-        AddressBarAction::Share if cfg!(target_os = "macos") && on_site() => {
+        AddressBarAction::Share
+            if ardia_state::platform::PlatformProfile::current()
+                .capabilities
+                .address_bar_share()
+                && on_site() =>
+        {
             action("url-share", "field-share", Icon::Share, "Share…", "share")
         }
         AddressBarAction::FindOnPage if on_site() => action(
@@ -1721,7 +1726,12 @@ fn pane_bar(c: &Chrome, pane: PaneBar, feed: &ToolbarFeed) -> AnyElement {
             window,
             key,
             || {
-                let right = (cfg!(target_os = "linux") && pane.upper)
+                let right = (ardia_state::platform::PlatformProfile::for_os(
+                    crate::window::caption_buttons::platform(),
+                )
+                .capabilities
+                .toolbar_right_menu()
+                    && pane.upper)
                     .then(window_menu::ToolbarRight::default);
                 div()
                     .relative()

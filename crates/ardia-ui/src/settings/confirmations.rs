@@ -40,9 +40,8 @@ impl SettingsWindowView {
         if self.state.profile_order.len() <= 1 {
             return;
         }
-        let answer = self
-            .host
-            .confirm_attached(window, cx, delete_profile_question(&name));
+        let question = delete_profile_question_on(crate::platform::current(cx), &name);
+        let answer = self.host.confirm_attached(window, cx, question);
         let host = self.host.clone();
         cx.spawn(async move |_, _| {
             if answer.await.unwrap_or(false) {

@@ -437,8 +437,8 @@ fn onboarding_speaks_like_the_old_app(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-#[cfg(target_os = "windows")]
 fn assistive_tech_closes_the_window_with_its_close_caption_button(cx: &mut TestAppContext) {
+    let _win = super::support::DrawnPlatform::on(cx, ardia_state::platform::Platform::Windows);
     let browser = Browser::open(cx);
     browser.redraw(cx);
     let tree = spoken(cx, browser.handle.into());
@@ -455,8 +455,8 @@ fn assistive_tech_closes_the_window_with_its_close_caption_button(cx: &mut TestA
 }
 
 #[gpui::test]
-#[cfg(target_os = "windows")]
 fn assistive_tech_close_on_little_ardia_asks_before_the_window_goes(cx: &mut TestAppContext) {
+    let _win = super::support::DrawnPlatform::on(cx, ardia_state::platform::Platform::Windows);
     cx.update(bind_global_keybindings);
     let host = MockUiHost::fresh();
     let id = host

@@ -164,6 +164,22 @@ impl Drop for SteppedClock {
 
 pub const CLICK_REACH: std::time::Duration = std::time::Duration::from_millis(200);
 
+pub struct DrawnPlatform;
+
+impl DrawnPlatform {
+    pub fn on(cx: &mut TestAppContext, platform: ardia_state::platform::Platform) -> Self {
+        cx.update(|cx| crate::platform::set(platform, cx));
+        crate::window::caption_buttons::draw_as(Some(platform));
+        Self
+    }
+}
+
+impl Drop for DrawnPlatform {
+    fn drop(&mut self) {
+        crate::window::caption_buttons::draw_as(None);
+    }
+}
+
 pub struct Browser {
     pub host: Arc<MockUiHost>,
     pub window: WindowId,
@@ -173,6 +189,19 @@ pub struct Browser {
 impl Browser {
     pub fn open(cx: &mut TestAppContext) -> Browser {
         Self::open_with(cx, |_| {})
+    }
+
+    pub fn open_on(cx: &mut TestAppContext, platform: ardia_state::platform::Platform) -> Browser {
+        Self::open_on_with(cx, platform, |_| {})
+    }
+
+    pub fn open_on_with(
+        cx: &mut TestAppContext,
+        platform: ardia_state::platform::Platform,
+        prepare: impl FnOnce(&MockUiHost),
+    ) -> Browser {
+        cx.update(|cx| crate::platform::set(platform, cx));
+        Self::open_with(cx, prepare)
     }
 
     pub fn open_with(cx: &mut TestAppContext, prepare: impl FnOnce(&MockUiHost)) -> Browser {
@@ -193,7 +222,6 @@ impl Browser {
         Self::show(cx, host, window)
     }
 
-    #[cfg(target_os = "macos")]
     pub fn reopened(self, cx: &mut TestAppContext) -> Browser {
         let doc = match self.state().to_session_value() {
             serde_json::Value::Object(doc) => doc,
@@ -433,7 +461,7 @@ impl Browser {
     }
 
     pub fn open_history_by_keyboard(&self, cx: &mut TestAppContext) {
-        let keys = if ardia_state::shortcuts::Platform::current().is_mac() {
+        let keys = if cx.read(crate::platform::current).is_mac() {
             "cmd-y"
         } else {
             "cmd-h"
@@ -442,7 +470,8 @@ impl Browser {
     }
 
     pub fn keys(&self, cx: &mut TestAppContext, keys: &str) {
-        cx.simulate_keystrokes(self.handle.into(), &chord(keys));
+        let platform = cx.read(crate::platform::current);
+        cx.simulate_keystrokes(self.handle.into(), &chord_on(platform, keys));
         cx.run_until_parked();
     }
 

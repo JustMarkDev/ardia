@@ -2538,7 +2538,7 @@ mod tests {
     #[test]
     fn the_mac_keeps_its_icloud_drive_copy() {
         let copy = cloud_drive_off_copy();
-        if cfg!(target_os = "macos") {
+        if Platform::current().is_mac() {
             assert_eq!(copy.title, "iCloud Drive is off on this Mac");
         }
         assert_eq!(copy.button, "Open iCloud Settings");
