@@ -532,6 +532,40 @@ fn search_engines_answer_like_the_old_socket() {
 }
 
 #[test]
+fn first_bookmark_folder_reply_can_parent_a_link() {
+    let mut rig = Rig::new();
+    rig.engine.gate().hold_services(&["ac_bookmarks_tree"]);
+    let profile = rig.result("profiles.create", json!({ "name": "Work" }));
+    let folder = rig.result(
+        "bookmarks.addFolder",
+        json!({ "profile": profile["id"], "title": "Gmail" }),
+    );
+    assert_eq!(folder["title"], "Gmail");
+    let link = rig.result(
+        "bookmarks.add",
+        json!({ "parent": folder["id"], "url": "https://mail.example/" }),
+    );
+    let tree = rig.result("bookmarks.tree", json!({ "profile": profile["id"] }));
+    assert_eq!(folder["parent"], tree["bar"]["id"]);
+    let stored = &tree["bar"]["children"][0];
+    assert_eq!(folder["id"], stored["id"]);
+    assert_eq!(link, stored["children"][0]);
+}
+
+#[test]
+fn first_bookmark_link_reply_is_the_stored_link() {
+    let mut rig = Rig::new();
+    rig.engine.gate().hold_services(&["ac_bookmarks_tree"]);
+    let profile = rig.result("profiles.create", json!({ "name": "Work" }));
+    let link = rig.result(
+        "bookmarks.add",
+        json!({ "profile": profile["id"], "url": "https://mail.example/" }),
+    );
+    let tree = rig.result("bookmarks.tree", json!({ "profile": profile["id"] }));
+    assert_eq!(link, tree["bar"]["children"][0]);
+}
+
+#[test]
 fn bookmarks_answer_like_the_old_socket() {
     let mut rig = Rig::new();
     let made = rig.result(

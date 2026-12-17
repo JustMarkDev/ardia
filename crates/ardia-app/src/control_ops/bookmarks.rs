@@ -317,28 +317,21 @@ fn link_title(value: Option<&Value>, url: &str) -> String {
         .map_or_else(|| url.to_owned(), |title| title.trim().to_owned())
 }
 
-fn ids_in(s: &BrowserState) -> HashSet<BookmarkId> {
-    s.bookmarks
-        .values()
-        .flat_map(|t| t.nodes().map(|n| n.id().clone()))
-        .collect()
-}
-
-fn added_row(
+fn add_row(
     c: &AppCoordinator,
-    before: &HashSet<BookmarkId>,
+    profile: &ProfileId,
+    action: Action,
     what: &str,
 ) -> Result<Value, ControlError> {
+    let outcome = c
+        .dispatch_action(action)
+        .map_err(|e| didnt(e.to_string()))?;
     let after = now(c);
-    let made = after.bookmarks.values().find_map(|t| {
-        t.nodes()
-            .find(|n| !before.contains(n.id()))
-            .map(|n| (t.clone(), n.clone()))
-    });
-    let Some((tree, node)) = made else {
-        return Err(didnt(format!("the {what} wasn't added.")));
-    };
-    Ok(row(&tree, &node, 0, &mut Budget::unbounded()))
+    let missing = || didnt(format!("the {what} wasn't added."));
+    let id = outcome.bookmark.ok_or_else(missing)?;
+    let tree = after.bookmarks_of(profile).ok_or_else(missing)?;
+    let node = tree.get(id.as_str()).ok_or_else(missing)?;
+    Ok(row(tree, node, 0, &mut Budget::unbounded()))
 }
 
 fn index_param(p: &Value) -> Option<usize> {
@@ -346,39 +339,37 @@ fn index_param(p: &Value) -> Option<usize> {
 }
 
 fn add(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
-    let s = now(c);
-    let (profile, parent) = place_of(&s, p)?;
+    let (profile, parent) = place_of(&now(c), p)?;
     let url = link_url(p.get("url"))?;
     let title = link_title(p.get("title"), &url);
-    let before = ids_in(&s);
-    act(
+    add_row(
         c,
+        &profile,
         Action::AddBookmarkAt {
-            profile,
+            profile: profile.clone(),
             parent,
             index: index_param(p),
             title,
             url,
         },
-    )?;
-    added_row(c, &before, "bookmark")
+        "bookmark",
+    )
 }
 
 fn add_folder(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
-    let s = now(c);
-    let (profile, parent) = place_of(&s, p)?;
+    let (profile, parent) = place_of(&now(c), p)?;
     let title = folder_title(p.get("title"))?;
-    let before = ids_in(&s);
-    act(
+    add_row(
         c,
+        &profile,
         Action::AddBookmarkFolder {
-            profile,
+            profile: profile.clone(),
             parent,
             title,
             index: index_param(p),
         },
-    )?;
-    added_row(c, &before, "folder")
+        "folder",
+    )
 }
 
 fn update(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
