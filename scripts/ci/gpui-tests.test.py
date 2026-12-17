@@ -136,14 +136,15 @@ class CoverageTest(unittest.TestCase):
         return path
 
     def test_focused_macos_reuses_exact_build_flags_and_verifies_both_batches(self):
-        packages = ["ardia-state", "ardia-shell", "ardia-hotpatch", "ardia-theme", "ardia-browsing-core"]
+        packages = ["ardia-ui", "ardia-shell", "ardia-hotpatch", "ardia-theme", "ardia-browsing-core"]
         harness = ("gpui_platform", "attached_macos")
         macos = self.reports / "macos.json"
         builds, lists, runs = [], [], []
-        portable = "ardia-state/ardia_state/portable"
-        native = "persistence::tests::special_files_are_refused_without_blocking"
-        selected = {f"ardia-state/ardia_state/{native}", "ardia-hotpatch/ardia-hotpatch/hotpatch"}
+        portable = "ardia-ui/ardia_ui/primitives::file_drag::tests::a_symlink_in_place_of_the_download_never_leaves_the_window"
+        native = "tests::native_menus::the_overflow_menu_matches_the_old_one"
+        selected = {f"ardia-ui/ardia_ui/{native}", "ardia-hotpatch/ardia-hotpatch/hotpatch"}
         active = set()
+        overlap = threading.Barrier(2, timeout=10)
 
         def build(flags, expected, *, target_flags=("--lib", "--bins", "--tests"), active_executables, **options):
             self.assertNotIn("--tests", target_flags)
@@ -157,7 +158,7 @@ class CoverageTest(unittest.TestCase):
             self.assertEqual(command[:3], ["cargo", "nextest", "list"])
             lists.append(command[command.index("--locked"):command.index("--message-format")])
             if "--lib" in command:
-                package, target, names = "ardia-state", "ardia_state", [native, "portable", "ignored"]
+                package, target, names = "ardia-ui", "ardia_ui", [native, portable.split("/")[-1], "ignored"]
             else:
                 package, target, names = "ardia-hotpatch", "ardia-hotpatch", ["hotpatch"]
             return json.dumps({"rust-suites": {package: {
@@ -170,10 +171,11 @@ class CoverageTest(unittest.TestCase):
             runs.append(command[command.index("--locked"):command.index("--config-file")])
             config = Path(command[command.index("--config-file") + 1])
             self.assertIn("serial-bundle-script", config.read_text())
+            overlap.wait()
             if "--lib" in command:
                 self.assertIn(f"test(={native})", command[-1])
-                self.assertNotIn("portable", command[-1])
-                package, test = "ardia-state", native
+                self.assertNotIn(portable.split("/")[-1], command[-1])
+                package, test = "ardia-ui", native
             else:
                 package, test = "ardia-hotpatch", "hotpatch"
             config.with_name("junit.xml").write_text(f'<testcase classname="{package}" name="{test}" />')
@@ -188,25 +190,35 @@ class CoverageTest(unittest.TestCase):
             harness_run = stack.enter_context(patch.object(gpui, "run_harness_binary"))
             prune = stack.enter_context(patch.object(gpui, "prune_stale_executables"))
             gpui.run_macos(packages, macos, run_attached=True, prune_stale=True)
+            incomplete = self.write("linux", [], [], shard=(1, 1))
+            with self.assertRaisesRegex(ValueError, portable):
+                gpui.verify(macos, [incomplete])
             linux = self.write("linux", [portable], [portable], shard=(1, 1))
             gpui.verify(macos, [linux])
             with self.assertRaisesRegex(ValueError, "uncovered test"):
                 gpui.verify(macos)
         libs, named = builds
-        self.assertEqual(libs, ["--locked", *gpui.package_flags(["ardia-state", "ardia-shell", "ardia-hotpatch"]), "--lib"])
+        self.assertEqual(libs, ["--locked", *gpui.package_flags(["ardia-ui", "ardia-hotpatch"]), "--lib"])
         self.assertEqual(named, [
-            "--locked", *gpui.package_flags(["ardia-state", "ardia-hotpatch"], [harness]),
+            "--locked", *gpui.package_flags(["ardia-ui", "ardia-hotpatch"], [harness]),
             "--bin", "ardia-hotpatch", "--test", "attached_macos", "--test", "integration",
         ])
         self.assertEqual(lists, builds)
-        self.assertEqual(runs, builds)
+        self.assertCountEqual(runs, builds)
         prune.assert_called_once_with(active)
         self.assertEqual(len(active), 2)
         harness_run.assert_called_once()
         selected.add("gpui_platform/attached_macos/@harness")
         self.assertEqual(json.loads(macos.read_text()), gpui.report(
-            selected | {portable}, {"ardia-state/ardia_state/ignored"}, selected,
+            selected | {portable}, {"ardia-ui/ardia_ui/ignored"}, selected,
         ))
+
+    def test_macos_batches_sharing_a_serial_group_cannot_overlap(self):
+        for pattern in ("bundle_script::", "secret_service"):
+            library = {f"demo/demo/tests::{pattern}one"}
+            integration = {f"demo/integration/{pattern}two"}
+            self.assertEqual(gpui.macos_batch_workers([library, integration]), 1)
+            self.assertEqual(gpui.macos_batch_workers([{"demo/demo/ordinary"}, integration]), 2)
 
     def test_macos_empty_focus_never_falls_back_to_workspace_tests(self):
         empty = ({"rust-suites": {}}, set(), set(), {}, [])
@@ -327,8 +339,58 @@ class DiscoveryTest(unittest.TestCase):
             prefixes = gpui.resolve_mod_prefixes(root, list(root.glob("*.rs")))
             for backend in ("posix.rs", "other.rs"):
                 self.assertEqual(prefixes[(root / backend).resolve()], {"desktop"})
-            for platform in ("macos", "windows"):
-                self.assertIn("desktop::", gpui.scan_source_tree(root, platform)[0])
+            self.assertNotIn("desktop::", gpui.scan_source_tree(root, "macos")[0])
+            self.assertIn("desktop::", gpui.scan_source_tree(root, "windows")[0])
+            (root / "lib.rs").write_text('#[cfg_attr(target_os = "linux", path = "posix.rs")] mod desktop;')
+            self.assertIn("desktop::", gpui.scan_source_tree(root, "macos")[0])
+
+    def test_focused_macos_selects_only_gates_and_branches_that_differ_from_linux(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "lib.rs"
+            for condition, mac, win in (
+                ("unix", False, False),
+                ("not(windows)", False, False),
+                ('any(target_os = "macos", target_os = "linux")', False, False),
+                ('target_os = "macos"', True, False),
+                ('not(any(target_os = "linux", windows))', True, False),
+                ("windows", False, True),
+                ("not(unix)", False, True),
+            ):
+                with self.subTest(condition=condition):
+                    source.write_text(
+                        f'#[cfg({condition})] mod gated {{ #[test] fn nested() {{}} }}\n'
+                        f'#[cfg({condition})] #[test] fn direct() {{}}\n'
+                        f'#[cfg_attr({condition}, allow(dead_code))] #[test] fn attr() {{}}\n'
+                        f'#[test] fn body() {{ #[cfg({condition})] work(); }}\n'
+                    )
+                    for platform, selected in (("macos", mac), ("windows", win)):
+                        prefixes, direct = gpui.scan_source_tree(source, platform)
+                        self.assertEqual(prefixes, {"gated::"} if selected else set())
+                        self.assertEqual(direct, {("", fn) for fn in ("direct", "attr", "body")} if selected else set())
+                    source.write_text(f'#![cfg({condition})]\n#[test] fn inner() {{}}')
+                    self.assertEqual(gpui.scan_source_tree(source, "macos")[0], {""} if mac else set())
+            source.write_text(
+                '#[cfg_attr(unix, allow(dead_code))] mod shared {}\n'
+                '#[cfg_attr(target_os = "macos", allow(dead_code))] mod native {}\n'
+                '#[cfg(unix)] mod posix {\n'
+                '    #[test] fn shared() { if cfg!(unix) {} }\n'
+                '    #[test] fn darwin() { if cfg!(target_os = "macos") {} }\n'
+                '    #[test] fn fallback() { if cfg!(target_os = "linux") {} }\n'
+                '}\n'
+            )
+            self.assertEqual(gpui.scan_source_tree(source, "macos"), (
+                {"native::"}, {("posix", "darwin"), ("posix", "fallback")},
+            ))
+
+    def test_darwin_filesystem_and_vault_calls_keep_native_coverage(self):
+        fs = gpui.discover_selectors("ardia-fs")
+        for module in ("posix", "beneath", "opened_file", "atomic", "file_coordination"):
+            self.assertTrue(gpui.is_selected(fs, "ardia_fs", f"{module}::tests::example"))
+        sync = gpui.discover_selectors("ardia-sync")
+        self.assertTrue(gpui.is_selected(sync, "ardia_sync", "tests::vault_creation_write_and_read_safety_guards"))
+        self.assertFalse(gpui.is_selected(
+            sync, "ardia_sync", "store::migrate::tests::discarding_never_follows_a_linked_legacy_copy",
+        ))
 
     def test_focused_windows_includes_tests_that_read_windows_release_inputs(self):
         selectors = gpui.discover_selectors("ardia-app", platform="windows")

@@ -564,6 +564,10 @@ def planner_cfg_helpers():
     return _PLANNER_CFG
 
 
+def selects_platform(platforms, platform):
+    return platform in platforms and (platform != "macos" or "linux" not in platforms)
+
+
 def text_has_platform_cfg(text, platform):
     planner = planner_cfg_helpers()
     for match in re.finditer(r'#!?\[cfg\(([^\]]+)\)\]|\bcfg(?:_attr)?!?\(', text):
@@ -575,7 +579,7 @@ def text_has_platform_cfg(text, platform):
             inner = text[match.end():close]
             cond = planner.first_arg(inner) if raw.startswith("cfg_attr") else inner
         platforms = planner.cfg_platforms(cond)
-        if platform in platforms:
+        if selects_platform(platforms, platform):
             return True
         if raw.startswith("cfg!") and platforms and ("linux" in platforms) != (platform in platforms):
             return True
@@ -584,7 +588,7 @@ def text_has_platform_cfg(text, platform):
 
 def scan_source_tree(root, platform):
     planner = planner_cfg_helpers()
-    cfg_attr = re.compile(r'#(!?)\[cfg\(([^\]]+)\)\]')
+    cfg_attr = re.compile(r'#(!?)\[cfg(_attr)?\(([^\]]+)\)\]')
     mod_after = re.compile(r'\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*[;{]')
     prefixes = set()
     direct_tests = set()
@@ -609,12 +613,17 @@ def scan_source_tree(root, platform):
                 attrs, name = match.groups()
                 if "cfg_attr" not in attrs:
                     continue
-                if any(targets != planner.ALL_OS and platform in targets for _, targets in planner.module_paths(attrs)):
+                if any(targets != planner.ALL_OS and selects_platform(targets, platform) for _, targets in planner.module_paths(attrs)):
                     prefixes.update(f"{owner}::" for owner in owners(match.start(), name))
         for match in cfg_attr.finditer(text):
-            if platform not in planner.cfg_platforms(match.group(2)):
+            inner, conditional, condition = match.groups()
+            if conditional:
+                if platform != "macos":
+                    continue
+                condition = planner.first_arg(condition)
+            if not selects_platform(planner.cfg_platforms(condition), platform):
                 continue
-            if match.group(1) == "!":
+            if inner:
                 prefixes.update(f"{base}::" if base else "" for base in bases)
                 break
             followed = mod_after.match(text, match.end())
@@ -639,6 +648,10 @@ def scan_source_tree(root, platform):
 def discover_selectors(package, root=REPO, *, platform="macos"):
     crate_dir = package_dir(package, root)
     src_prefixes, src_tests = scan_source_tree(crate_dir / "src", platform)
+    if platform == "macos" and package == "ardia-fs":
+        src_prefixes.update({"atomic::", "beneath::", "file_coordination::", "opened_file::", "posix::"})
+    if platform == "macos" and package == "ardia-sync":
+        src_tests.add(("tests", "vault_creation_write_and_read_safety_guards"))
     targets = {package.replace("-", "_"): (src_prefixes, src_tests)}
     tests_dir = crate_dir / "tests"
     if tests_dir.exists():
@@ -718,15 +731,20 @@ def list_nextest(flags, allowed_packages=None, custom_harnesses=(), filter_expr=
     return data, expected, ignored, identities, sorted(allowed_binaries)
 
 
-def nextest_config(junit, *, serial_bundle_script=False):
-    serial = {"serial-secret-service": "test(secret_service)"}
+def nextest_serial_groups(serial_bundle_script):
+    serial = {"serial-secret-service": "secret_service"}
     if serial_bundle_script:
-        serial["serial-bundle-script"] = "test(bundle_script::)"
+        serial["serial-bundle-script"] = "bundle_script::"
+    return serial
+
+
+def nextest_config(junit, *, serial_bundle_script=False):
+    serial = nextest_serial_groups(serial_bundle_script)
     parts = [f"[profile.ci.junit]\npath = {json.dumps(str(junit))}\n"]
     parts += [f"[test-groups.{group}]\nmax-threads = 1\n" for group in serial]
     parts += [
-        f"[[profile.ci.overrides]]\nfilter = {json.dumps(expr)}\ntest-group = {json.dumps(group)}\n"
-        for group, expr in serial.items()
+        f'[[profile.ci.overrides]]\nfilter = "test({pattern})"\ntest-group = {json.dumps(group)}\n'
+        for group, pattern in serial.items()
     ]
     return "\n".join(parts)
 
@@ -1814,6 +1832,13 @@ def build_macos_tests(packages, harnesses, all_tests, unify_packages, active):
     return executables, batches, selectors
 
 
+def macos_batch_workers(selections):
+    for pattern in nextest_serial_groups(serial_bundle_script=True).values():
+        if sum(any(pattern in name for name in selected) for selected in selections) > 1:
+            return 1
+    return 2
+
+
 def run_macos(
     packages,
     output,
@@ -1882,15 +1907,20 @@ def run_macos(
 
     headless, own_lane, serial, attached = split_macos_harnesses(harnesses)
 
+    def run_batch(batch):
+        flags, identities, expr, selected = batch
+        with tempfile.TemporaryDirectory(prefix="gpui-macos-") as tmp:
+            actual = run_nextest(flags, identities, Path(tmp), expr=expr, serial_bundle_script=True)
+        if actual != selected:
+            raise ValueError(f"macos: missing {sorted(selected - actual)}, unexpected {sorted(actual - selected)}")
+        return actual
+
     def run_selected():
-        passed = set()
-        for flags, identities, expr, selected in runs:
-            with tempfile.TemporaryDirectory(prefix="gpui-macos-") as tmp:
-                actual = run_nextest(flags, identities, Path(tmp), expr=expr, serial_bundle_script=True)
-            if actual != selected:
-                raise ValueError(f"macos: missing {sorted(selected - actual)}, unexpected {sorted(actual - selected)}")
-            passed.update(actual)
-        return passed
+        if len(runs) < 2:
+            return run_batch(runs[0]) if runs else set()
+        workers = macos_batch_workers([selected for _, _, _, selected in runs])
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            return set().union(*pool.map(run_batch, runs))
 
     lanes = [*headless_lanes(executables, headless), *([harness_job(executables, pair)] for pair in own_lane)]
     passed = run_lanes(lanes, beside=run_selected)
