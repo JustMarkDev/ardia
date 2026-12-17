@@ -218,23 +218,13 @@ fn layout_card(
     p: &Palette,
 ) -> AnyElement {
     let emit = emit.clone();
-    let lit = p.control_hover;
-    crate::primitives::controls::PushButton::choice(id, title, selected)
+    crate::primitives::controls::PushButton::card(id, title, selected, p)
         .debug_selector(move || id.into())
         .flex_1()
         .p(px(space::ML))
         .gap(px(space::ML))
         .flex()
         .flex_col()
-        .rounded(px(radius::card()))
-        .border(px(1.))
-        .border_color(if selected {
-            p.ring_radio_border
-        } else {
-            p.control_border
-        })
-        .bg(if selected { lit } else { p.control })
-        .hover(move |style| style.bg(lit))
         .on_click(move |_, w, cx| {
             if !selected {
                 emit.send(
@@ -482,7 +472,11 @@ fn panel(
         .relative()
         .rounded(px(PANEL_RADIUS));
     let sheet = if p.glass {
-        sheet.glass_surface(crate::primitives::glass::GlassRole::Sheet.style(p.glass_panel_tint))
+        crate::primitives::glass::glass_surface_on(
+            sheet,
+            crate::primitives::glass::GlassRole::Sheet,
+            p.glass_panel_tint,
+        )
     } else {
         crate::primitives::controls::card_surface(
             sheet,

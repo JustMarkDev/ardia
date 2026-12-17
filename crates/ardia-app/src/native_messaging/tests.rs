@@ -1,5 +1,10 @@
 use std::os::unix::fs::PermissionsExt;
 
+use super::linux::{linux_config_root, open_private_folder, sync_linux_hosts};
+#[cfg(target_os = "macos")]
+use super::macos::sync_at_launch_with;
+use super::stamp::warm::{LaunchSyncOutcome, sync_hosts_if_stale, warm_launch_probe};
+use super::system::{app_bundle_of, known};
 use super::*;
 
 struct Scratch {

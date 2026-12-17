@@ -40,6 +40,7 @@ use crate::sidebar::pinned_grid::click;
 use crate::sidebar::row_look;
 use crate::sidebar::strip_layout::*;
 use crate::sidebar::tab_row::{drag_payload, plain_press, row_id, tab_press_target};
+use crate::sidebar::tile_transition::{self, Surface};
 use crate::window::chrome::{Chrome, TabDrag, TabDragGhost, tab_title};
 use crate::window::layout::Rect;
 
@@ -2526,6 +2527,8 @@ fn pinned_dock(c: &Chrome, ids: &[TabId]) -> AnyElement {
         c.state.settings.shown_selected_top_app() == ardia_state::settings::SelectedTopApp::Outline;
     let width = dock_width(ids.len());
     let all_cells = dock_cells(c, ids);
+    let ring = strip_ring_width(c.state.settings.shown_selected_top_app());
+    let sweeping = tile_transition::strip_step(c, ids, &all_cells, ring);
     div()
         .flex_none()
         .mt(px(ITEM_TOP))
@@ -2569,6 +2572,9 @@ fn pinned_dock(c: &Chrome, ids: &[TabId]) -> AnyElement {
             ),
             |this| this.child(crate::sidebar::tab_row::frame_pump()),
         )
+        .when(sweeping, |this| {
+            this.child(crate::sidebar::tab_row::frame_pump())
+        })
         .children(ids.iter().enumerate().filter_map(|(index, id)| {
             let tab = c.state.tab(id.as_str())?;
             let (offset, lifted, _) = crate::sidebar::dock_drag::cell_offset(
@@ -2589,6 +2595,12 @@ fn pinned_dock(c: &Chrome, ids: &[TabId]) -> AnyElement {
                 ));
             }
             let active = c.is_active(id);
+            let fx = tile_transition::effect(
+                c.window.id.as_str(),
+                Surface::Strip,
+                c.window.profile_id.as_str(),
+                id.as_str(),
+            );
             let capture = crate::media::tab_badges::capture_frame(c, tab);
             let face = div()
                 .id(row_id("strip-pin", id.as_str()))
@@ -2614,10 +2626,20 @@ fn pinned_dock(c: &Chrome, ids: &[TabId]) -> AnyElement {
                         GlassBacking::Native,
                     ))
                 })
-                .when(glass && active, |this| {
+                .when(glass && active && fx.is_none(), |this| {
                     this.children(strip_glass_ring(c, tab, outline))
                 })
-                .when(!glass && active, |this| this.bg(p.pinned_selected_fill))
+                .when(!glass && active && fx.is_none(), |this| {
+                    this.bg(p.pinned_selected_fill)
+                })
+                .when_some(fx, |this, fx| {
+                    this.child(tile_transition::tile_layers(
+                        &fx,
+                        tile_transition::strip_frame(),
+                        p.dark,
+                        None,
+                    ))
+                })
                 .when(!glass && !active, |this| {
                     this.hover(move |s| s.bg(p.tab_hover))
                         .active(move |s| s.bg(p.tab_pressed))
@@ -3384,6 +3406,7 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
             _ => None,
         })
         .unwrap_or(0);
+    tile_transition::strip_composed(c, dock > 0);
     let (scroll, revealed) = scroll_of(&c.window.id);
     let scrolled = -crate::scale::points(scroll.offset().x);
     let max_scroll = crate::sidebar::strip_modes::max_scroll(&scroll);
@@ -3966,29 +3989,6 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
     let end_out_emit = c.emit.clone();
     let end_store = c.host.store().clone();
     let end_out_store = end_store.clone();
-    let land = |window: &WindowId,
-                store: &ardia_state::BrowserStore,
-                emit: &crate::msg::Emit,
-                w: &mut gpui::Window,
-                cx: &mut gpui::App| {
-        let msg = match crate::sidebar::strip_drag::release(window, &store.snapshot().focus_order) {
-            Some(crate::sidebar::strip_drag::Release::Across(landing)) => Msg::Stores(vec![
-                Action::MoveTab {
-                    tab: landing.tab.clone(),
-                    window: landing.window,
-                    index: landing.index.unwrap_or(usize::MAX),
-                },
-                Action::ActivateTab { tab: landing.tab },
-            ]),
-            Some(crate::sidebar::strip_drag::Release::Outside { tab, at }) => Msg::TearOff {
-                tabs: vec![tab],
-                at,
-            },
-            None => return,
-        };
-        emit.send(msg, w, cx);
-        cx.refresh_windows();
-    };
     let p = *c.p;
     let ring = (left - 4.0, frame.right - 4.0);
     let swipe: crate::sidebar::SwipeHandler =
@@ -4071,12 +4071,6 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
             }
         })
         .on_drag_move(move |event: &gpui::DragMoveEvent<TabDrag>, w, cx| {
-            let b = w.bounds();
-            let at = (
-                crate::scale::points(b.origin.x + event.event.position.x),
-                crate::scale::points(b.origin.y + event.event.position.y),
-            );
-            let tab = event.drag(cx).tab.clone();
             let local_at = crate::scale::logical_point(event.event.position);
             let (local_changed, hold) = crate::sidebar::strip_drag::local_moved(
                 &move_window,
@@ -4089,9 +4083,7 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
             if let Some(after) = hold {
                 retarget_local_later(move_window.clone(), after, w, cx);
             }
-            if crate::sidebar::strip_drag::moved(&move_window, &tab, at) {
-                cx.refresh_windows();
-            }
+            crate::sidebar::drag::note_cross_move(&move_window, event, w, cx);
         })
         .on_drop({
             let drop_window = c.window.id.clone();
@@ -4101,10 +4093,10 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
             }
         })
         .on_mouse_up(MouseButton::Left, move |_, w, cx| {
-            land(&end_window, &end_store, &end_emit, w, cx)
+            crate::sidebar::drag::land_cross(&end_window, &end_store, &end_emit, w, cx)
         })
         .on_mouse_up_out(MouseButton::Left, move |_, w, cx| {
-            land(&end_out_window, &end_out_store, &end_out_emit, w, cx)
+            crate::sidebar::drag::land_cross(&end_out_window, &end_out_store, &end_out_emit, w, cx)
         })
         .on_mouse_down(MouseButton::Right, move |event, window, cx| {
             menu_emit.send(
@@ -4601,6 +4593,7 @@ pub fn strip_peek(c: &Chrome, controls: Vec<AnyElement>, surface: StripPeekSurfa
                         radius,
                         keep_active: surface.keep_active,
                         painted: surface.painted,
+                        elevation: 1.0,
                     },
                     div()
                         .absolute()

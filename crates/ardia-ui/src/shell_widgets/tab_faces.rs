@@ -249,6 +249,7 @@ pub(super) fn tile_element(
             theme,
             glass_group: SHELL_TILE_GLASS_GROUP,
             backdrop: None,
+            transition: None,
         },
     )
     .child(glyph)

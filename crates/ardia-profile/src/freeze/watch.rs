@@ -1,0 +1,387 @@
+#[cfg(test)]
+mod tests;
+#[cfg(target_os = "macos")]
+pub(super) mod worker;
+
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering, fence};
+use std::sync::{Arc, OnceLock};
+use std::thread::Thread;
+
+use super::{
+    Captured, MAX_SAMPLES, Pending, RawStack, SAMPLING, Stack, app_active, images, pending,
+};
+use crate::record::{BUSY_SINCE_NS, HANG_EVENT_FLOOR_US};
+
+pub(super) const MARK_NS: u64 = HANG_EVENT_FLOOR_US * 1_000;
+const GAP_NS: u64 = 100_000_000;
+const LIVE_HANG_NS: u64 = 10_000_000_000;
+const FALLBACK_REST_NS: u64 = GAP_NS;
+
+fn fallback_rest(delay_ns: u64) -> std::time::Duration {
+    std::time::Duration::from_nanos(delay_ns.min(FALLBACK_REST_NS))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Taken {
+    Stack,
+    Missed,
+    Declined,
+}
+
+pub(super) trait Sampler {
+    fn take(&mut self, out: &mut RawStack) -> Taken;
+}
+
+pub(super) struct Progress {
+    attempts: u8,
+    last_ns: u64,
+    live_settled: bool,
+}
+
+impl Progress {
+    pub(super) const EMPTY: Self = Self {
+        attempts: 0,
+        last_ns: 0,
+        live_settled: false,
+    };
+}
+
+impl Pending {
+    fn at_mark(since_ns: u64) -> Self {
+        Pending {
+            since_ns,
+            active: app_active(),
+            ..Self::EMPTY
+        }
+    }
+}
+
+const STATE_IDLE: u8 = 0;
+const STATE_ARMED: u8 = 1;
+const STATE_AWAKE: u8 = 2;
+
+pub(super) trait WatchBackend: Send + Sync {
+    fn arm_timer(&self, delay_ns: u64) -> bool;
+    fn disarm_timer(&self) -> bool;
+    fn wake(&self);
+}
+
+pub(super) struct WatchCore {
+    state: AtomicU8,
+}
+
+impl WatchCore {
+    pub(super) const fn new() -> Self {
+        Self {
+            state: AtomicU8::new(STATE_IDLE),
+        }
+    }
+
+    #[cfg(test)]
+    fn reset(&self) {
+        self.state.store(STATE_IDLE, Ordering::SeqCst);
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_armed(&self) -> bool {
+        self.state.load(Ordering::SeqCst) != STATE_IDLE
+    }
+
+    fn mark_awake(&self) {
+        self.state.store(STATE_AWAKE, Ordering::SeqCst);
+    }
+
+    pub(super) fn busy_began(
+        &self,
+        start_ns: u64,
+        now_ns: u64,
+        stopping: &AtomicBool,
+        backend: Option<&dyn WatchBackend>,
+        fallback: Option<&Thread>,
+    ) {
+        if stopping.load(Ordering::SeqCst) {
+            return;
+        }
+        fence(Ordering::SeqCst);
+        if self.state.load(Ordering::SeqCst) != STATE_IDLE {
+            return;
+        }
+        let remaining_ns = MARK_NS.saturating_sub(now_ns.saturating_sub(start_ns));
+        let next_state = if remaining_ns == 0 {
+            STATE_AWAKE
+        } else {
+            STATE_ARMED
+        };
+        if self
+            .state
+            .compare_exchange(STATE_IDLE, next_state, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return;
+        }
+        if let Some(backend) = backend {
+            if remaining_ns == 0 {
+                backend.wake();
+                return;
+            }
+            if !backend.arm_timer(remaining_ns) {
+                let _ = self.state.compare_exchange(
+                    STATE_ARMED,
+                    STATE_AWAKE,
+                    Ordering::SeqCst,
+                    Ordering::SeqCst,
+                );
+                backend.wake();
+                return;
+            }
+            if stopping.load(Ordering::SeqCst) && backend.disarm_timer() {
+                let _ = self.state.compare_exchange(
+                    STATE_ARMED,
+                    STATE_IDLE,
+                    Ordering::SeqCst,
+                    Ordering::SeqCst,
+                );
+            }
+        } else if let Some(watchdog) = fallback {
+            watchdog.unpark();
+        }
+    }
+
+    pub(super) fn busy_ended(&self, backend: Option<&dyn WatchBackend>) {
+        fence(Ordering::SeqCst);
+        let Some(backend) = backend else {
+            return;
+        };
+        if self.state.load(Ordering::SeqCst) == STATE_ARMED && backend.disarm_timer() {
+            let _ = self.state.compare_exchange(
+                STATE_ARMED,
+                STATE_IDLE,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            );
+        }
+    }
+
+    fn arm_wait(
+        &self,
+        delay_ns: u64,
+        stretch: u64,
+        busy_since: &AtomicU64,
+        stopping: &AtomicBool,
+        backend: &dyn WatchBackend,
+    ) -> Armed {
+        if stopping.load(Ordering::SeqCst) {
+            return Armed::Failed;
+        }
+        if !backend.arm_timer(delay_ns) {
+            return Armed::Failed;
+        }
+        self.state.store(STATE_ARMED, Ordering::SeqCst);
+        fence(Ordering::SeqCst);
+        if busy_since.load(Ordering::SeqCst) != stretch {
+            backend.disarm_timer();
+            self.state.store(STATE_AWAKE, Ordering::SeqCst);
+            return Armed::Stale;
+        }
+        if stopping.load(Ordering::SeqCst) && backend.disarm_timer() {
+            let _ = self.state.compare_exchange(
+                STATE_ARMED,
+                STATE_IDLE,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            );
+            return Armed::Failed;
+        }
+        Armed::Waiting
+    }
+
+    fn disarm(&self, done: u64, busy_since: &AtomicU64) -> bool {
+        self.state.store(STATE_IDLE, Ordering::SeqCst);
+        fence(Ordering::SeqCst);
+        let since = busy_since.load(Ordering::SeqCst);
+        if since != 0 && since != done {
+            self.state
+                .compare_exchange(STATE_IDLE, STATE_AWAKE, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+        } else {
+            false
+        }
+    }
+
+    fn stop_watching(&self, backend: Option<&dyn WatchBackend>, fallback: Option<&Thread>) {
+        if let Some(backend) = backend {
+            if backend.disarm_timer() {
+                let _ = self.state.compare_exchange(
+                    STATE_ARMED,
+                    STATE_IDLE,
+                    Ordering::SeqCst,
+                    Ordering::SeqCst,
+                );
+            }
+            backend.wake();
+        }
+        if let Some(watchdog) = fallback {
+            watchdog.unpark();
+        }
+    }
+}
+
+static CORE: WatchCore = WatchCore::new();
+static WATCHDOG: OnceLock<Thread> = OnceLock::new();
+static BACKEND: OnceLock<Arc<dyn WatchBackend>> = OnceLock::new();
+
+fn active_backend() -> Option<&'static dyn WatchBackend> {
+    SAMPLING
+        .load(Ordering::Acquire)
+        .then(|| BACKEND.get().map(Arc::as_ref))
+        .flatten()
+}
+
+#[inline]
+pub(crate) fn busy_began(start_ns: u64, now_ns: u64) {
+    CORE.busy_began(
+        start_ns,
+        now_ns,
+        &crate::STOPPING,
+        active_backend(),
+        WATCHDOG.get(),
+    );
+}
+
+#[inline]
+pub(crate) fn busy_ended() {
+    CORE.busy_ended(active_backend());
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Armed {
+    Waiting,
+    Stale,
+    Failed,
+}
+
+static TURNED_FOR_NS: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn stop_watching() {
+    CORE.stop_watching(active_backend(), WATCHDOG.get());
+}
+
+fn disarm(done: u64) -> bool {
+    CORE.disarm(done, &BUSY_SINCE_NS)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Wait {
+    Until(u64),
+    Idle(u64),
+}
+
+fn turn(now_ns: u64, sampler: &mut impl Sampler) -> Wait {
+    let since = BUSY_SINCE_NS.load(Ordering::SeqCst);
+    TURNED_FOR_NS.store(since, Ordering::SeqCst);
+    if since == 0 {
+        return Wait::Idle(0);
+    }
+    let mark = since.saturating_add(MARK_NS);
+    if now_ns < mark {
+        return Wait::Until(mark);
+    }
+    let due = {
+        let mut pending = pending();
+        if pending.since_ns != since {
+            *pending = Pending::at_mark(since);
+        }
+        if usize::from(pending.progress.attempts) >= MAX_SAMPLES {
+            if pending.progress.live_settled {
+                return Wait::Idle(since);
+            }
+            let live_at = since.saturating_add(LIVE_HANG_NS);
+            if now_ns < live_at {
+                return Wait::Until(live_at);
+            }
+            pending.progress.live_settled = true;
+            drop(pending);
+            report_still_busy(since, now_ns, sampler);
+            return Wait::Idle(since);
+        }
+        if pending.progress.attempts == 0 {
+            mark
+        } else {
+            pending.progress.last_ns.saturating_add(GAP_NS)
+        }
+    };
+    if now_ns < due {
+        return Wait::Until(due);
+    }
+    let mut stack = RawStack::EMPTY;
+    let taken = sampler.take(&mut stack);
+    let mut pending = pending();
+    if pending.since_ns != since || BUSY_SINCE_NS.load(Ordering::SeqCst) != since {
+        return Wait::Until(now_ns);
+    }
+    match taken {
+        Taken::Declined => {
+            pending.progress.attempts = MAX_SAMPLES as u8;
+            pending.progress.live_settled = true;
+        }
+        Taken::Missed => pending.progress.attempts += 1,
+        Taken::Stack => {
+            pending.progress.attempts += 1;
+            stack.at_ns = now_ns;
+            let slot = usize::from(pending.taken);
+            if let Some(kept) = pending.stacks.get_mut(slot) {
+                *kept = stack;
+                pending.taken += 1;
+            }
+        }
+    }
+    pending.progress.last_ns = now_ns;
+    if pending.progress.live_settled {
+        Wait::Idle(since)
+    } else if usize::from(pending.progress.attempts) >= MAX_SAMPLES {
+        Wait::Until(since.saturating_add(LIVE_HANG_NS))
+    } else {
+        Wait::Until(now_ns.saturating_add(GAP_NS))
+    }
+}
+
+fn report_still_busy(since: u64, now_ns: u64, sampler: &mut impl Sampler) {
+    let mut fresh = RawStack::EMPTY;
+    let taken = sampler.take(&mut fresh);
+    if taken == Taken::Declined || BUSY_SINCE_NS.load(Ordering::SeqCst) != since {
+        return;
+    }
+    let images = images();
+    let captured = {
+        let pending = pending();
+        if pending.since_ns != since {
+            return;
+        }
+        let kept = &pending.stacks[..usize::from(pending.taken)];
+        let latest = if taken == Taken::Stack {
+            Some(fresh)
+        } else {
+            kept.last().copied()
+        };
+        let samples = pending
+            .taken
+            .saturating_add(u8::from(taken == Taken::Stack));
+        Captured {
+            app_active: pending.active.or_else(app_active),
+            samples: SAMPLING.load(Ordering::Acquire).then_some(samples),
+            stack: latest.map_or(Stack::EMPTY, |raw| raw.resolved(&images)),
+        }
+    };
+    crate::record::main_still_busy(since, now_ns, captured);
+}
+
+#[cfg(test)]
+pub(crate) fn reset_for_tests() {
+    use super::{ACTIVE_UNKNOWN, APP_ACTIVE, Images, set_images};
+
+    *pending() = Pending::EMPTY;
+    APP_ACTIVE.store(ACTIVE_UNKNOWN, Ordering::Relaxed);
+    SAMPLING.store(false, Ordering::Release);
+    CORE.reset();
+    set_images(Images::NONE);
+}

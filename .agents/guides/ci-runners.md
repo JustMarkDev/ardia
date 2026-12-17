@@ -10,7 +10,7 @@ still need more cores, Xcode 27 or a sticky disk.
 | - | - | - |
 | `ubuntu-24.04-arm` | Native arm64 | reserved for lightweight native ARM64 checks |
 | `ubuntu-24.04` | 4 vCPU, 16 GB | the Land gate, vouch, CLA, stale, the PR shepherd, caches, every `gate`, `changes`, `plan`, `identity`, `coverage`, `tables` and verdict job, `checks.yml`, conventions, deploys, symbolication, the engine bots, `rust.yml`'s Linux jobs, `mobile-core.yml` `rust` and `android` (with `mobile-ci` fast profile and `prebuilt` cache), `gpui.yml`'s `GPUI Linux shards` check, the `linux.yml` and `windows.yml` GPUI jobs of a pull request that skips the package build, the Android app and lab APK, Linux engine fixtures, the Windows source pack, the release's `preflight`, `checks`, `linux-sign`, `linux-rpm-sign`, `windows-sign`, `publish`, `intel-publish` and `aur`, the iPhone release's App Store Connect jobs, `scripts/agent/run --runner ubuntu` |
-| `macos-26` | M1, 3 vCPU, 7 GB | `core-rs (macos-latest)`, `ios.yml` `packages`, `release.yml` `checks-macos` (when `packages/sync` or `packages/core-rs` changed since `main`'s `Checks`; otherwise free `ubuntu-24.04`) and `intel-launch` (Rosetta 2 launch check), `scripts/agent/run` on CI (its default `macos` runner) |
+| `macos-26` | M1, 3 vCPU, 7 GB | `core-rs (macos-latest)`, `ios.yml` `packages`, `release.yml` `checks-macos` (when `packages/sync` or `packages/core-rs` changed since `main`'s `Checks`; otherwise free `ubuntu-24.04`), `scripts/agent/run` on CI (its default `macos` runner) |
 | `windows-latest` | 4 vCPU, 16 GB | `gpui.yml` `windows` shards (unpacks and executes the `windows-build` archive via an NTFS junction at the build root), `core-rs (windows-latest)`, `scripts/agent/run --runner windows` |
 | `windows-11-arm` | 4 vCPU, 16 GB | the native Windows Arm64 installer verification (`windows.yml` `gpui-arm64`, downloading the cross-built installer from `gpui-arm64-build`), `scripts/agent/run --runner windows-arm` |
 
@@ -18,8 +18,10 @@ Linux jobs pin `ubuntu-24.04`, the release Blacksmith's `ubuntu-2404` image mirr
 26.04 now, whose system binaries link libraries the Linux packaging tests don't map (`libselinux.so.1`,
 `libsystemd.so.0`). `ubuntu-latest` and `macos-15` stay allowed for a job that has been checked on them.
 
-In `gpui.yml`, the scope job runs `gpui-tests.test.py` and then plans crates with `gpui-plan.py`, which parses the
-workspace `Cargo.toml` manifests directly via Python's `tomllib` so `plan` does not install the pinned Rust toolchain.
+In `gpui.yml`, the scope job plans crates with `gpui-plan.py`, which parses the workspace `Cargo.toml` manifests
+directly via Python's `tomllib` so `plan` does not install the pinned Rust toolchain. On pushes and pull requests
+that change `crates/`, `scripts/ci/gpui-*` or `gpui.yml`, `GPUI planner tests` runs `gpui-tests.test.py` on
+`ubuntu-24.04` alongside the builds. `GPUI crates` checks its result against the scope job's `run_planner_tests` output.
 The test suite's Cargo cache probe builds an offline scratch workspace under the runner's temporary directory with the
 runner's default Cargo.
 
@@ -40,14 +42,13 @@ runners with fewer than 6 cores `gpui-tests.py` builds the test binaries before 
 | - | - |
 | `blacksmith-32vcpu-ubuntu-2404` | `engine-ci.yml` `pr-tree` and `main-tree`, `engine-seed-tree.yml` `chunk`, `engine-series-base.yml` `pack-linux` |
 | `blacksmith-16vcpu-ubuntu-2404` | `linux.yml` `gpui-x64` (x64) for full and release builds (`full == 'true'` or `inputs.version != ''`), `android-release.yml` `release` |
-| `blacksmith-16vcpu-ubuntu-2404-arm` | `linux.yml` `gpui-x64` (arm64) whenever it builds the packages (on arm64/engine/packaging `main` pushes, releases, `full-ci`, and `prebuilt-engines-linux-arm64.tsv` changes) |
+| `blacksmith-16vcpu-ubuntu-2404-arm` | `linux.yml` `gpui-arm64` whenever it builds the packages (on arm64/engine/packaging `main` pushes, releases, `full-ci`, and `prebuilt-engines-linux-arm64.tsv` changes) |
 | `blacksmith-8vcpu-ubuntu-2404` | `gpui.yml` `linux` (build-only with sticky disk + `CARGO_INCREMENTAL=1`, fanning shards to free `ubuntu-24.04`), `linux.yml` `gpui-x64` (x64 fast `FAST_CI=1` builds with sticky disk; verification offloaded to free `ubuntu-24.04`) |
 | `blacksmith-4vcpu-ubuntu-2404` | `gpui.yml` `lint` and `windows-lint` (sticky disks + `CARGO_INCREMENTAL=1`, finishing well ahead of the GPUI critical path at half the 8-vCPU rate) |
 | `blacksmith-2vcpu-ubuntu-2404` | `engine-ci.yml` `keepalive` (Mon/Thu sticky-disk mount without repo checkout) |
 | `blacksmith-8vcpu-windows-2025` | `gpui.yml` `windows-build` (compiles Windows GPUI test binaries once for free `windows-latest` shards), `windows.yml` `gpui-x64-build` (build-only; smoke/packaging/install verification runs on free `windows-latest`), and `windows.yml` `gpui-arm64-build` (cross-compiles `aarch64-pc-windows-msvc` before `gpui-arm64` runs native verification on `windows-11-arm`) |
 | `blacksmith-12vcpu-macos-27` | `gpui.yml` `macos` (gated on PRs to macOS-native/gpui/workspace diffs or `land`/`full-ci`), `ios-release.yml` `release` (App Store Connect polling runs on free `ubuntu-24.04`), `engine-ci.yml` `pr-mac` and `main-mac`, `engine-seed-mac.yml` `chunk`, `engine-series-base.yml` `pack-mac`, `release.yml` `build` and `intel-build` (unified compile, sign, ULFO DMG, single notarization, and Sparkle deltas) |
-| `blacksmith-6vcpu-macos-27` | `mobile-core.yml` `xcframework` (Simulator-only `mobile-ci` + Debug Xcode CAS), `gpui.yml` `bundle` (PR/tag DMG only; skipped on `main` pushes), `ios.yml` `app` (`packages` runs on free `macos-26`) |
-| `blacksmith-6vcpu-macos-26` | `release.yml` `gpui-smoke` and `gpui-update-smoke` (an unlocked desktop session for Accessibility and ScreenCaptureKit; Blacksmith's `macos-27` image boots with `CGSSessionScreenIsLocked=1`) |
+| `blacksmith-6vcpu-macos-27` | `mobile-core.yml` `xcframework` (Simulator-only `mobile-ci` + Debug Xcode CAS), `gpui.yml` `bundle` (PR/tag DMG only; skipped on `main` pushes), `ios.yml` `app` (`packages` runs on free `macos-26`), `release.yml` `intel-launch` (Rosetta 2 launch check: on free `macos-26` the `x86_64` app hung past 180 s with an empty `app.out.log` and an orphaned `Ardia` process, #10622) |
 
 The GPUI Linux jobs moved back to Blacksmith for pull request wall-clock time (#8732). On `ubuntu-24.04` the two
 `GPUI Linux (x64)` shards each compiled every test binary (6m 47s apiece) and `GPUI lint (Linux)` took 10.3 minutes

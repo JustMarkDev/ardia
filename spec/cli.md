@@ -225,6 +225,20 @@ While `cliControl` is on, `ardia` reaches Ardia two ways (`spec/automation.md`, 
   wouldn't fit goes out summarized with `truncated: true`, and a decide request that wouldn't fit isn't sent (Ardia uses
   its default). A reader that falls behind loses its oldest events, never a reply or a decide message and never its connection
   in the middle of a line; the next event it gets carries `dropped: <n>`. Details in `spec/control-socket.md` › The 1 MiB line.
+- **Launching, containers and private windows (#10520).** Ardia needs no handshake of its own for `--launch`: the
+  command starts it (macOS `open -g -a Ardia`, so it never takes focus; Linux the installed launcher) and retries
+  `hello` on `ArdiaControl.sock` until it answers or its deadline passes, then says which of Ardia not starting,
+  `cliControl` being off (`failed` "control is off") or a protocol mismatch stopped it, as every other connection error
+  does. `--container <id or name>` maps to `container` on `windows.create` and `apply`'s `open` op, and `profiles.containers`
+  lists them; an older Ardia refuses the unknown field with `bad_request` naming it. `--private` maps to
+  `windows.create {private: true}`, which Ardia refuses until the person turns on Let it open private windows (Command
+  Line's page in Settings › Plugins, or Settings › Advanced › Let programs open private windows where Command Line isn't
+  installed; `settings.set` and `config.json` can't). The private window belongs to the connection that opened it (the
+  session's daemon keeps that connection), every other connection still sees no such window or tab, only that
+  connection can close it, and it closes when that connection ends. Driving a private page (`ardia browse snapshot`,
+  `click`) still needs the engine's token connection to let that one session into its own private target, which it
+  refuses today (`spec/control-socket.md` › Private stays private on the token connection too); until then a private
+  window is for pages the person finishes. The flags themselves live in the command (`plugins/cli`).
 - **Release smoke.** `scripts/release/cli-bootstrap-smoke.sh` checks that a fresh profile gets no `ardia` until it installs
   Command Line, and that an installed one gets `ardia` from the signed copy at the pinned version with `ardia tabs`
   answering. `scripts/release/token-smoke.sh` runs `ardia browse` over the real token connection with the app's built-in

@@ -112,7 +112,7 @@ companion or a host.
      if (total_window_count == 0)
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
-@@ -444,6 +444,13 @@ using content::WebContents;
+@@ -440,6 +440,13 @@ using content::WebContents;
  using input::NativeWebKeyboardEvent;
  using web_modal::WebContentsModalDialogHost;
  
@@ -126,7 +126,7 @@ companion or a host.
  namespace {
  
  bool ArdiaLinuxBackgroundInstance() {
-@@ -2374,6 +2381,11 @@ void BrowserView::Show() {
+@@ -1833,6 +1840,11 @@ void BrowserView::Show() {
      return;
    }
  
@@ -138,7 +138,7 @@ companion or a host.
    if (auto* manager = InitialWebUIManager::From(browser())) {
      if (manager->RequestDeferShow(base::BindOnce(
              &BrowserView::Show, weak_ptr_factory_.GetWeakPtr()))) {
-@@ -2448,6 +2460,10 @@ void BrowserView::Show() {
+@@ -1907,6 +1919,10 @@ void BrowserView::Show() {
  }
  
  void BrowserView::ShowInactive() {
@@ -149,7 +149,7 @@ companion or a host.
    if (!browser_widget_->IsVisible()) {
      browser_widget_->ShowInactive();
    }
-@@ -2462,6 +2478,10 @@ bool BrowserView::IsVisible() const {
+@@ -1921,6 +1937,10 @@ bool BrowserView::IsVisible() const {
  }
  
  void BrowserView::SetBounds(const gfx::Rect& bounds) {
@@ -160,7 +160,7 @@ companion or a host.
    if (BrowserWindowFullscreenController::From(browser())->IsForceFullscreen()) {
      return;
    }
-@@ -2498,6 +2518,11 @@ void BrowserView::Activate() {
+@@ -1957,6 +1977,11 @@ void BrowserView::Activate() {
      return;
    }
  
@@ -172,7 +172,7 @@ companion or a host.
    if (auto* manager = InitialWebUIManager::From(browser())) {
      if (manager->RequestDeferShow(base::BindOnce(
              &BrowserView::Activate, weak_ptr_factory_.GetWeakPtr()))) {
-@@ -2527,6 +2552,10 @@ void BrowserView::Activate() {
+@@ -1986,6 +2011,10 @@ void BrowserView::Activate() {
  }
  
  void BrowserView::Deactivate() {
@@ -183,7 +183,7 @@ companion or a host.
    browser_widget_->Deactivate();
  }
  
-@@ -2535,6 +2564,10 @@ bool BrowserView::IsActive() const {
+@@ -1994,6 +2023,10 @@ bool BrowserView::IsActive() const {
  }
  
  void BrowserView::FlashFrame(bool flash) {
@@ -194,7 +194,7 @@ companion or a host.
    browser_widget_->FlashFrame(flash);
  }
  
-@@ -3012,14 +3045,26 @@ bool BrowserView::IsMinimized() const {
+@@ -2471,14 +2504,26 @@ bool BrowserView::IsMinimized() const {
  }
  
  void BrowserView::Maximize() {
@@ -221,7 +221,7 @@ companion or a host.
    browser_widget_->Restore();
  }
  
-@@ -4279,11 +4324,30 @@ std::unique_ptr<FindBar> BrowserView::CreateFindBar() {
+@@ -3740,11 +3785,30 @@ std::unique_ptr<FindBar> BrowserView::CreateFindBar() {
  }
  
  WebContentsModalDialogHost* BrowserView::GetWebContentsModalDialogHost() {
@@ -252,7 +252,7 @@ companion or a host.
    ContentsContainerView* const contents_container_view =
        multi_contents_view_->GetContentsContainerViewFor(web_contents);
    // `contents_container_view` can be null in cases where a modal dialog is
-@@ -6536,6 +6600,10 @@ void BrowserView::PrepareFullscreen(bool fullscreen) {
+@@ -5987,6 +6051,10 @@ void BrowserView::PrepareFullscreen(bool fullscreen) {
  
  void BrowserView::ProcessFullscreen(bool fullscreen, const int64_t display_id) {
    CHECK(!base::FeatureList::IsEnabled(features::kAsyncFullscreenWindowState));
@@ -263,7 +263,7 @@ companion or a host.
  
    if (in_process_fullscreen_) {
      return;
-@@ -6580,6 +6648,10 @@ void BrowserView::ProcessFullscreen(bool fullscreen, const int64_t display_id) {
+@@ -6031,6 +6099,10 @@ void BrowserView::ProcessFullscreen(bool fullscreen, const int64_t display_id) {
  }
  
  void BrowserView::RequestFullscreen(bool fullscreen, int64_t display_id) {

@@ -822,7 +822,16 @@ fn clicking_the_address_drops_the_bar_down_from_the_field_as_the_old_little_ardi
         (f32::from(panel.size.width) - expected_width).abs() < 0.5,
         "width matches 0.2.49's min(max(350, field + 137), room): got {panel:?}, expected width {expected_width}"
     );
-    let expected_height = crate::omnibox::view::DROPDOWN_ROW + 2.0 * crate::omnibox::view::HAIRLINE;
+    let glass_bar = crate::look::glass_shown(
+        &host.store().snapshot().settings,
+        crate::look::liquid_glass_available(),
+    );
+    let rim = if glass_bar {
+        0.0
+    } else {
+        2.0 * crate::omnibox::view::HAIRLINE
+    };
+    let expected_height = crate::omnibox::view::DROPDOWN_ROW + rim;
     assert!(
         (f32::from(panel.size.height) - expected_height).abs() < 0.5,
         "compact dropdown row height without a bottom row: got {panel:?}, expected height {expected_height}"
@@ -1108,27 +1117,28 @@ fn little_ardia_toast_reflow_slides_lower_toast_up_on_stepped_clock(cx: &mut Tes
 
 #[gpui::test]
 fn little_ardia_hands_desktop_undo_and_redo_to_the_app(cx: &mut TestAppContext) {
-    use crate::window::command_home::{CommandHome, home_of};
     let host = MockUiHost::fresh();
     let (handle, _) = little_ardia(cx, &host, false);
     let window = handle.read_view(cx, |view, _| view.window_id().clone());
-    for id in ["std:undo:", "std:redo:"] {
-        let runs_in_the_app = home_of(id) == Some(CommandHome::App);
-        assert_eq!(crate::little_ardia::handles_command(id), runs_in_the_app);
-        host.take_calls();
-        let action = crate::keybindings::RunCommand::new(id.to_owned());
-        handle.with_view(cx, |_, window, cx| {
-            window.dispatch_action(Box::new(action), cx)
-        });
-        cx.run_until_parked();
-        let forwarded = host.take_calls().into_iter().any(|call| {
-            matches!(
-                &call,
-                crate::mock::HostCall::AppCommand { window: sent, command }
-                    if sent == &window && command == id
-            )
-        });
-        assert_eq!(forwarded, runs_in_the_app, "{id}");
+    for platform in crate::platform::Platform::ALL {
+        cx.update(|cx| crate::platform::set(platform, cx));
+        for id in ["std:undo:", "std:redo:"] {
+            let runs_in_the_app = !platform.is_mac();
+            host.take_calls();
+            let action = crate::keybindings::RunCommand::new(id.to_owned());
+            handle.with_view(cx, |_, window, cx| {
+                window.dispatch_action(Box::new(action), cx)
+            });
+            cx.run_until_parked();
+            let forwarded = host.take_calls().into_iter().any(|call| {
+                matches!(
+                    &call,
+                    crate::mock::HostCall::AppCommand { window: sent, command }
+                        if sent == &window && command == id
+                )
+            });
+            assert_eq!(forwarded, runs_in_the_app, "{id}");
+        }
     }
 }
 

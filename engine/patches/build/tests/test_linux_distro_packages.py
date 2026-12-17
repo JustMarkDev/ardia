@@ -607,7 +607,8 @@ class FlatpakTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             folder = pathlib.Path(scratch)
             manifest = json.loads((folder / 'dev.ardia.Ardia.json').read_text())
-            self.assertEqual(sorted(path.name for path in folder.iterdir()), ['cobalt.ini', 'dev.ardia.Ardia.json', 'dev.ardia.Ardia.metainfo.xml', 'flathub.json'])
+            self.assertEqual(sorted(path.name for path in folder.iterdir()), [
+                'cobalt.ini', 'dev.ardia.Ardia.json', 'dev.ardia.Ardia.metainfo.xml', 'flathub.json', 'zypak-bus-wait.patch'])
             self.assertEqual(json.loads((folder / 'flathub.json').read_text()), {'only-arches': ['x86_64']})
             images = [image.text for image in ElementTree.parse(folder / 'dev.ardia.Ardia.metainfo.xml').getroot().iter('image')]
         self.assertEqual(manifest['modules'][1]['sources'][0], {

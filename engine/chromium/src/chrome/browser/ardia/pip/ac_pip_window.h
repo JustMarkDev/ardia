@@ -12,6 +12,10 @@
 #include "build/build_config.h"
 #include "chrome/browser/ui/views/overlay/video_overlay_window_views.h"
 
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/ardia/pip/ac_pip_glass_layout.h"
+#endif
+
 extern bool g_ardia_pip_close_pauses_video;
 
 class ArdiaProgressBar;
@@ -69,6 +73,7 @@ class ArdiaVideoOverlayWindow : public VideoOverlayWindowViews {
   base::OneShotTimer ac_save_bounds_timer_;
 #if BUILDFLAG(IS_MAC)
   std::unique_ptr<ArdiaPipGlass> ac_glass_;
+  ardia_pip_glass::Layout ac_glass_layout_;
   bool ac_controls_shown_ = false;
   bool ac_controls_animate_ = false;
 #endif

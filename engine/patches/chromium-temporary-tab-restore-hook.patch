@@ -64,7 +64,7 @@
    window->selected_tab_index = std::min(
        static_cast<int>(window->tabs.size() - 1), window->selected_tab_index);
    const SessionID id = window->id;
-@@ -1626,7 +1660,10 @@
+@@ -1629,7 +1663,10 @@
                                            LiveTabContext* context,
                                            LiveTab* live_tab) {
    tab->current_navigation_index = 0;

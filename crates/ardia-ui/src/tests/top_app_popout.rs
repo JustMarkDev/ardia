@@ -45,7 +45,7 @@ fn away(browser: &Browser, cx: &mut TestAppContext) -> TabId {
 fn pop(browser: &Browser, cx: &mut TestAppContext, tab: &TabId, prefix: &str) -> TabId {
     let before = browser.state();
     assert_eq!(before.tabs[tab].url, CURRENT);
-    let primary = if cfg!(target_os = "macos") {
+    let primary = if cx.read(crate::platform::current).is_mac() {
         Modifiers::command()
     } else {
         Modifiers::control()

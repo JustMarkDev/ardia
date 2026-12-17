@@ -110,14 +110,18 @@ private suspend fun loadChoices(context: Context): IconChoices = withContext(Dis
 }
 
 @Composable
-internal fun AppIconGroup() {
+internal fun offeredAppIcon(): String? {
     val context = LocalContext.current
+    val choices by produceState<IconChoices?>(null, context) { value = loadChoices(context) }
+    return choices?.takeIf { icons -> icons.offered.any { it.id != "default" } }?.current
+}
+
+@Composable
+internal fun AppIconGroup() {
     val push = LocalSettingsPush.current
-    val choices by produceState<IconChoices?>(null) { value = loadChoices(context) }
-    val shown = choices ?: return
-    if (shown.offered.none { it.id != "default" }) return
+    val current = offeredAppIcon() ?: return
     SettingsGroup {
-        item { SettingsNavRow(AppIconWords.title, value = summaryOf(shown.current)) { push(SettingsPane.AppIcon) } }
+        item { SettingsNavRow(AppIconWords.title, value = summaryOf(current)) { push(SettingsPane.AppIcon) } }
     }
 }
 

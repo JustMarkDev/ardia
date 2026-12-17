@@ -227,7 +227,7 @@ fn side_buttons_page_a_hovered_floating_sidebar_without_closing_it(cx: &mut Test
     let (browser, order) = three_profiles(cx);
     let page = browser.drawn(cx, "page").center();
     browser.keys(cx, "cmd-s");
-    browser.update(cx, |view, _, _| view.dock.snap(0.0));
+    browser.update(cx, |view, _, _| view.snap_dock(0.0));
     browser.redraw(cx);
     assert!(browser.bounds(cx, "sidebar").is_none());
     let mut visual = browser.visual(cx);

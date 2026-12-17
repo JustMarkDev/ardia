@@ -1,9 +1,19 @@
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use parking_lot::RwLock;
+
+#[cfg(unix)]
+#[path = "loader/unix.rs"]
+mod platform;
+#[cfg(windows)]
+#[path = "loader/windows.rs"]
+mod platform;
+#[cfg(not(any(unix, windows)))]
+#[path = "loader/unsupported.rs"]
+mod platform;
 
 pub const PROBE_EXTENSIONS: &[&str] = &["tsx", "ts", "jsx", "js", "mjs"];
 
@@ -64,32 +74,13 @@ pub fn with_revision(path: &str, revision: u64) -> String {
 }
 
 pub struct DirectorySource {
-    #[cfg(windows)]
-    root_handle: Option<File>,
-    #[cfg(unix)]
-    root_fd: Option<std::os::fd::OwnedFd>,
-    #[cfg(not(any(unix, windows)))]
-    root: PathBuf,
+    root: platform::Root,
 }
 
 impl DirectorySource {
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        let root = root.into();
-        #[cfg(unix)]
-        {
-            Self {
-                root_fd: open_root_dir(&root),
-            }
-        }
-        #[cfg(windows)]
-        {
-            Self {
-                root_handle: open_root_dir(&root),
-            }
-        }
-        #[cfg(not(any(unix, windows)))]
-        {
-            Self { root }
+        Self {
+            root: platform::open_root_dir(root.into()),
         }
     }
 
@@ -103,151 +94,8 @@ impl DirectorySource {
 
     fn open_contained(&self, path: &str) -> Option<File> {
         let parts = Self::components(path)?;
-        #[cfg(unix)]
-        {
-            use std::os::fd::AsRawFd;
-            let root_fd = self.root_fd.as_ref()?;
-            open_beneath_fd(root_fd.as_raw_fd(), &parts)
-        }
-        #[cfg(windows)]
-        {
-            let root_handle = self.root_handle.as_ref()?;
-            open_beneath(root_handle, &parts)
-        }
-        #[cfg(not(any(unix, windows)))]
-        {
-            let _ = (&self.root, parts);
-            None
-        }
+        platform::open_beneath(&self.root, &parts)
     }
-}
-
-#[cfg(unix)]
-fn open_root_dir(root: &Path) -> Option<std::os::fd::OwnedFd> {
-    use std::ffi::CString;
-    use std::os::fd::FromRawFd;
-    use std::os::unix::ffi::OsStrExt;
-
-    let root_name = CString::new(root.as_os_str().as_bytes()).ok()?;
-    let descriptor = unsafe {
-        libc::open(
-            root_name.as_ptr(),
-            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
-        )
-    };
-    (descriptor >= 0).then(|| unsafe { std::os::fd::OwnedFd::from_raw_fd(descriptor) })
-}
-
-#[cfg(unix)]
-fn open_beneath_fd(root_fd: std::os::fd::RawFd, parts: &[&str]) -> Option<File> {
-    use std::ffi::{CStr, CString};
-    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
-
-    fn open_at(directory: RawFd, name: &CStr, flags: libc::c_int) -> Option<OwnedFd> {
-        let descriptor = unsafe { libc::openat(directory, name.as_ptr(), flags) };
-        (descriptor >= 0).then(|| unsafe { OwnedFd::from_raw_fd(descriptor) })
-    }
-
-    let (last, walk) = parts.split_last()?;
-    let mut owned: Option<OwnedFd> = None;
-    for part in walk {
-        let name = CString::new(*part).ok()?;
-        let parent = owned.as_ref().map_or(root_fd, AsRawFd::as_raw_fd);
-        owned = Some(open_at(
-            parent,
-            &name,
-            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-        )?);
-    }
-    let name = CString::new(*last).ok()?;
-    let parent = owned.as_ref().map_or(root_fd, AsRawFd::as_raw_fd);
-    let file = File::from(open_at(
-        parent,
-        &name,
-        libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY | libc::O_CLOEXEC,
-    )?);
-    file.metadata().ok()?.is_file().then_some(file)
-}
-
-#[cfg(windows)]
-fn open_root_dir(root: &Path) -> Option<File> {
-    use std::os::windows::fs::OpenOptionsExt;
-    use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
-
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
-        .open(root)
-        .ok()?;
-    file.metadata().ok()?.is_dir().then_some(file)
-}
-
-#[cfg(windows)]
-fn open_beneath(root_handle: &File, parts: &[&str]) -> Option<File> {
-    use std::os::windows::ffi::OsStringExt;
-    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Storage::FileSystem::{
-        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-        FILE_NAME_NORMALIZED, GetFinalPathNameByHandleW, VOLUME_NAME_DOS,
-    };
-
-    fn final_path(file: &File) -> Option<PathBuf> {
-        let mut buffer = vec![0u16; 512];
-        loop {
-            let capacity = u32::try_from(buffer.len()).ok()?;
-            let written = unsafe {
-                GetFinalPathNameByHandleW(
-                    file.as_raw_handle(),
-                    buffer.as_mut_ptr(),
-                    capacity,
-                    FILE_NAME_NORMALIZED | VOLUME_NAME_DOS,
-                )
-            } as usize;
-            if written == 0 {
-                return None;
-            }
-            if written < buffer.len() {
-                buffer.truncate(written);
-                return Some(PathBuf::from(std::ffi::OsString::from_wide(&buffer)));
-            }
-            buffer.resize(written + 1, 0);
-        }
-    }
-
-    let opens_cleanly = |path: &Path, directory: bool| -> Option<File> {
-        let flags = FILE_FLAG_OPEN_REPARSE_POINT
-            | if directory {
-                FILE_FLAG_BACKUP_SEMANTICS
-            } else {
-                0
-            };
-        let file = std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(flags)
-            .open(path)
-            .ok()?;
-        let metadata = file.metadata().ok()?;
-        let kind_matches = if directory {
-            metadata.is_dir()
-        } else {
-            metadata.is_file()
-        };
-        (kind_matches && metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0)
-            .then_some(file)
-    };
-
-    let root = final_path(root_handle)?;
-    let (last, walk) = parts.split_last()?;
-    let mut located = root.clone();
-    for part in walk {
-        located.push(part);
-        opens_cleanly(&located, true)?;
-    }
-    located.push(last);
-    let file = opens_cleanly(&located, false)?;
-    let resolved = final_path(&file)?;
-    (resolved != root && resolved.starts_with(&root)).then_some(file)
 }
 
 impl ModuleSource for DirectorySource {

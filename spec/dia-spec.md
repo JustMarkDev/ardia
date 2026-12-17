@@ -327,14 +327,16 @@ screen capture (frames 8–33 ms apart, most 17), so timings are ±1 frame. Edge
 - Ours with the page frame at 0 (the peek flush with the window's left, top and bottom): the fill runs 16 pt on past the
   window's edge, clipped by it, so the panel stays joined to the window's edge. Fill and contents are one layer, so they
   can't land a frame apart.
-- Docking from the peek (its sidebar button): instant. The panel becomes the docked sidebar and the page is laid out
-  narrower in one frame (a 2 pt settle over three frames after).
-- Hiding the docked sidebar (its button): the sidebar and the card's left edge slide out together, the page laid out at
-  every step, much quicker than Dia: ease-out cubic, 100 ms (two hides, rms 1.3 %; Dia's spring misses it by 10 %).
-- Showing from hidden without the peek (⌘S) isn't in the recording: ours mirrors the hide, ease-out cubic over 100 ms
-  (#3586, 2026-12-09: it was the toolbar layout's 200 ms ease-in-out, so the same key took twice as long one way).
-- Ours (`ardia_theme::motion`: `PEEK_IN_MS`, `ARC_DOCK_MS`; the legacy `dockMotion.test.mjs` holds
-  the traced points), behind `sidebarSlide`.
+- Docking from the peek (its sidebar button or ⌘S): the floating panel settles into the dock in place on the dock
+  spring (#10664): its inset, corner radius, shadow and rim ease out while the card slides open beside it, and a
+  second press mid-way floats it back out to the edge. No frame snaps or drops the panel.
+- Hiding and showing the docked sidebar (its button, ⌘S): the sidebar holds still and the card slides over it, clipping
+  it at the card's edge, on one critically damped spring for both directions and both layouts
+  (`Spring::SIDEBAR_DOCK`, response 0.215 s, no overshoot; #10664 traced a 120 Hz reference to ~43 % at 50 ms, ~79 % at
+  100 ms, ~98 % at 200 ms). A press mid-slide turns it back from where it is at the speed it had. The page keeps its
+  width for the whole slide, glued to the card's edge, and is laid out once when the card lands.
+- Ours (`ardia_theme::motion`: `PEEK_IN_MS`, `Spring::SIDEBAR_DOCK`; `crates/ardia-ui/src/window/dock_motion.rs`),
+  behind `sidebarSlide`.
 
 #### Arc note: Clear above the unpinned tabs (Arc's bundle and a user's screenshot, 2026-10-16)
 

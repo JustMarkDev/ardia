@@ -46,7 +46,7 @@ because it is legacy wiring with only `fill: "system"`.
 
 ### Ardia's current vault code on `main`
 
-- **Ardia Sync** (`crates/ardia-sync/src/vault.rs`, `crates/ardia-sync/src/keys.rs`, `crates/ardia-app/src/sync_engine/keys.rs`, `packages/core-rs/crates/ardia-sync-core`)
+- **Ardia Sync** (`crates/ardia-sync/src/vault/mod.rs`, `crates/ardia-sync/src/keys.rs`, `crates/ardia-app/src/sync_engine/keys/mod.rs`, `packages/core-rs/crates/ardia-sync-core`)
   derives keys from 32 bytes of recovery-phrase entropy with HKDF-SHA256 and labelled infos (`file-key`,
   `password-key`, …), seals files with AES-256-GCM and associated data `MAGIC/chain/scope/file`, pads to 1 KiB,
   and keeps sealed files in an iCloud folder. The passwords adapter (`adapters/passwords.rs`) syncs Chromium's

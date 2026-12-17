@@ -9,8 +9,8 @@ use ardia_state::omnibox::url::{display_url, host_of};
 use ardia_state::tabs::Tab;
 use ardia_state::{Action, BrowserState, EntryId, Millis, TabId, WindowId};
 use gpui::{
-    AnyElement, App, Context, Entity, FontWeight, IntoElement, MouseButton, ParentElement,
-    SharedString, Styled, Window, div, point, prelude::*,
+    AnyElement, App, Context, Entity, IntoElement, MouseButton, ParentElement, SharedString,
+    Styled, Window, div, point, prelude::*,
 };
 
 use crate::msg::Msg;
@@ -793,16 +793,9 @@ fn select(window: String, index: usize) -> impl Fn(&bool, &mut Window, &mut App)
 }
 
 fn section_label(c: &Chrome, title: &'static str) -> AnyElement {
-    div()
-        .px(px(LABEL_INSET))
-        .pt(px(LABEL_PAD))
-        .pb(px(LABEL_PAD))
-        .text_size(px(crate::primitives::tokens::type_size::caption()))
-        .line_height(px(crate::primitives::tokens::line_height::caption()))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(c.p.text_secondary)
-        .truncate()
-        .child(SharedString::new_static(title))
+    crate::primitives::controls::section_label(title, c.p)
+        .inset(LABEL_INSET)
+        .spacing(LABEL_PAD, LABEL_PAD)
         .into_any_element()
 }
 

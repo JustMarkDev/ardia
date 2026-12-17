@@ -393,7 +393,7 @@ pub fn platform_shift_layer(cx: &App) -> ShiftLayer {
 pub fn shift_layer(cx: &App) -> ShiftLayer {
     cx.try_global::<ActiveShiftLayer>().map_or_else(
         || {
-            if Platform::current().is_mac() {
+            if crate::platform::current(cx).is_mac() {
                 default_shift_layer(Platform::Mac)
             } else {
                 platform_shift_layer(cx)
@@ -655,33 +655,29 @@ fn scoped(name: &str, page_full_screen: bool) -> Option<Rc<KeyBindingContextPred
 }
 
 pub fn fixed_bindings() -> Vec<KeyBinding> {
-    let mut list = text_input::bindings();
-    list.push(KeyBinding::new(
-        SAFE_MODE_KEYS,
-        RunReservedCommand::new(SAFE_MODE_COMMAND),
-        Some(BROWSER_CONTEXT),
-    ));
-    list.push(KeyBinding::new("escape", Dismiss, Some(BROWSER_CONTEXT)));
-    list.push(KeyBinding::new("escape", Dismiss, Some(LITTLE_CONTEXT)));
-    list.push(KeyBinding::new("escape", Dismiss, Some(APP_CONTEXT)));
-    list.extend(SWITCHER_KEYS.iter().map(|keys| {
+    fixed_bindings_for(Platform::current())
+}
+
+pub fn fixed_bindings_for(platform: Platform) -> Vec<KeyBinding> {
+    let mut list = text_input::bindings_for(platform);
+    let safe = safe_mode_keys_on(platform);
+    let find = if platform.is_mac() { "cmd-f" } else { "ctrl-f" };
+    let key_id = SharedString::new_static(crate::sidebar::tab_switcher::KEY_ID);
+    list.extend([
         KeyBinding::new(
-            keys,
-            RunReservedCommand {
-                id: SharedString::new_static(crate::sidebar::tab_switcher::KEY_ID),
-            },
-            Some(SWITCHER_CONTEXT),
-        )
-    }));
-    list.push(KeyBinding::new(
-        if cfg!(target_os = "macos") {
-            "cmd-f"
-        } else {
-            "ctrl-f"
-        },
-        RunCommand::new("findInPage"),
-        Some(SETTINGS_CONTEXT),
-    ));
+            safe,
+            RunReservedCommand::new(SAFE_MODE_COMMAND),
+            Some(BROWSER_CONTEXT),
+        ),
+        KeyBinding::new("escape", Dismiss, Some(BROWSER_CONTEXT)),
+        KeyBinding::new("escape", Dismiss, Some(LITTLE_CONTEXT)),
+        KeyBinding::new("escape", Dismiss, Some(APP_CONTEXT)),
+        KeyBinding::new(find, RunCommand::new("findInPage"), Some(SETTINGS_CONTEXT)),
+    ]);
+    for k in SWITCHER_KEYS {
+        let act = RunReservedCommand { id: key_id.clone() };
+        list.push(KeyBinding::new(k, act, Some(SWITCHER_CONTEXT)));
+    }
     list
 }
 
@@ -691,36 +687,41 @@ fn is_ours(binding: &KeyBinding) -> bool {
 }
 
 #[derive(Default)]
-struct BoundKeys {
-    signature: Option<u64>,
-}
+struct BoundKeys(Option<(Platform, u64)>);
 
 impl Global for BoundKeys {}
 
-fn install(sources: &[ShortcutSource], map: &ShortcutMap, signature: u64, cx: &mut App) {
-    let mut bindings = fixed_bindings();
-    bindings.extend(command_bindings(sources, map, cx));
-    bindings.extend(profile_window_bindings(sources, map, cx));
-    let kept: Vec<KeyBinding> = cx
+fn install_on(
+    platform: Platform,
+    sources: &[ShortcutSource],
+    map: &ShortcutMap,
+    sig: u64,
+    cx: &mut App,
+) {
+    let mut bindings = fixed_bindings_for(platform);
+    bindings.extend(command_bindings_on(platform, sources, map, cx));
+    bindings.extend(profile_window_bindings_on(platform, sources, map, cx));
+    let kept: Vec<_> = cx
         .key_bindings()
         .borrow()
         .bindings()
-        .filter(|binding| !is_ours(binding))
+        .filter(|b| !is_ours(b))
         .cloned()
         .collect();
     cx.clear_key_bindings();
     cx.bind_keys(kept);
     cx.bind_keys(bindings);
-    cx.set_global(BoundKeys {
-        signature: Some(signature),
-    });
+    cx.set_global(BoundKeys(Some((platform, sig))));
 }
 
 pub fn bind_defaults(cx: &mut App) {
-    let platform = Platform::current();
+    bind_for(crate::platform::current(cx), cx);
+}
+
+pub fn bind_for(platform: Platform, cx: &mut App) {
     let sources = default_sources(platform, &[]);
-    let map = resolve_bindings(&sources, std::iter::empty());
-    install(&sources, &map, 0, cx);
+    let map = resolve_bindings_on(&sources, std::iter::empty(), &default_shift_layer(platform));
+    install_on(platform, &sources, &map, 0, cx);
 }
 
 pub fn signature(state: &BrowserState) -> u64 {
@@ -743,18 +744,18 @@ pub fn signature_on(state: &BrowserState, layer: &ShiftLayer) -> u64 {
 }
 
 pub fn sync(state: &BrowserState, cx: &mut App) -> bool {
+    let platform = crate::platform::current(cx);
     let layer = shift_layer(cx);
     let signature = signature_on(state, &layer);
     if cx
         .try_global::<BoundKeys>()
-        .is_some_and(|bound| bound.signature == Some(signature))
+        .is_some_and(|b| b.0 == Some((platform, signature)))
     {
         return false;
     }
-    let platform = Platform::current();
     let sources = default_sources(platform, &state.profile_order);
     let map = resolve_bindings_on(&sources, &state.settings.shortcuts, &layer);
-    install(&sources, &map, signature, cx);
+    install_on(platform, &sources, &map, signature, cx);
     true
 }
 
@@ -803,9 +804,9 @@ pub fn page_command_for_keys_on(
     page_command_on(platform, &sources, &map, keys, little_ardia, reach)
 }
 
-fn bound_in_window(id: &str, little_ardia: bool) -> bool {
+fn bound_in_window(platform: Platform, id: &str, little_ardia: bool) -> bool {
     if little_ardia {
-        return crate::little_ardia::handles_command(id)
+        return crate::little_ardia::handles_command_on(platform, id)
             && contexts_for(id)
                 .iter()
                 .any(|context| matches!(*context, APP_CONTEXT | LITTLE_CONTEXT));
@@ -860,7 +861,7 @@ fn page_command_on(
         .filter(|source| {
             !handled_by_platform_on(platform, &source.id)
                 && (reach == PageKeyReach::Unhandled || is_reserved_on(platform, &source.id))
-                && bound_in_window(&source.id, little_ardia)
+                && bound_in_window(platform, &source.id, little_ardia)
         })
         .collect();
     with_shifted_symbols(keys, map.layer())
@@ -914,7 +915,8 @@ pub fn profile_window_alternate(map: &ShortcutMap, profile: &str) -> Option<Opti
     }
 }
 
-fn profile_window_bindings(
+fn profile_window_bindings_on(
+    platform: Platform,
     sources: &[ShortcutSource],
     map: &ShortcutMap,
     cx: &App,
@@ -926,13 +928,13 @@ fn profile_window_bindings(
         .filter_map(|source| source.id.strip_prefix(switch.as_str()))
         .filter_map(|profile| {
             let alternate = profile_window_alternate(map, profile)??;
-            let keys = keystroke(&alternate)?;
+            let keys = keystroke_on(platform, &alternate)?;
             let id = format!("{}:{profile}", Command::NewWindow.id());
             let context = contexts_for(&id).first()?;
             let (_, predicate) = predicates.iter().find(|(known, _)| known == context)?;
             KeyBinding::load(
                 &keys,
-                action_for(&id),
+                action_for_on(platform, &id),
                 Some(Rc::clone(predicate)),
                 false,
                 None,
@@ -1173,7 +1175,7 @@ mod tests {
                 for keys in keystrokes_on(Platform::Linux, shortcut, &us) {
                     if let Some(id) = in_little(&keys) {
                         assert!(
-                            crate::little_ardia::handles_command(&id),
+                            crate::little_ardia::handles_command_on(Platform::Linux, &id),
                             "{keys} ran {id}, which Little Ardia's handler ignores"
                         );
                         assert!(
@@ -1640,6 +1642,19 @@ mod tests {
                     actions(keys, vec![window.clone()]),
                     vec![id.to_owned()],
                     "{keys} runs {id} on {platform:?} when no text field has focus"
+                );
+                assert_eq!(
+                    page_command_on(
+                        platform,
+                        &sources,
+                        &map,
+                        &[keys.to_owned()],
+                        true,
+                        PageKeyReach::Unhandled
+                    )
+                    .as_deref(),
+                    Some(id),
+                    "{keys} reaches Little Ardia when the page declines it on {platform:?}"
                 );
                 assert_eq!(
                     actions(keys, vec![little.clone()]),

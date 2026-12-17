@@ -1,5 +1,6 @@
 mod roles;
 use ardia_state::settings::Settings;
+use ardia_theme::dev_tokens::TokenSlot;
 use ardia_theme::{RgbaColor, Theme};
 use gpui::{
     App, Bounds, Corners, Div, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId,
@@ -18,6 +19,14 @@ pub const PROFILE_SHARE: f32 = 0.15;
 pub const TINT_LIFT_PER_SHARE: f32 = GlassRole::Control.opacity() - CONTROL_FILL_SHARE;
 pub const CONTROL_FILL_SHARE: f32 = 0.15;
 pub const CONTROL_GLASS_STRENGTH: f32 = 0.5;
+
+fn dev_token(slot: TokenSlot, default: f32) -> f32 {
+    ardia_theme::dev_tokens::f32_or(slot, default)
+}
+
+pub fn control_glass_strength() -> f32 {
+    dev_token(TokenSlot::GlassControlStrength, CONTROL_GLASS_STRENGTH)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GlassState {
@@ -80,15 +89,18 @@ pub fn control_glass_tint_of(
     state: GlassState,
     tint: f32,
 ) -> RgbaColor {
-    let alpha = (rest.a * CONTROL_FILL_SHARE * state.gain() + tint * TINT_LIFT_PER_SHARE).min(1.0);
+    let fill = dev_token(TokenSlot::GlassControlFillShare, CONTROL_FILL_SHARE);
+    let lift = dev_token(TokenSlot::GlassTintLift, TINT_LIFT_PER_SHARE);
+    let alpha = (rest.a * fill * state.gain() + tint * lift).min(1.0);
     profile_tinted(rest.with_alpha(alpha), tint, accent)
 }
 
 pub fn panel_glass_tint(theme: &Theme, fill: RgbaColor, tint: f32) -> RgbaColor {
-    let alpha = 0.5 + fill.a * (GlassRole::Popover.opacity() - 0.5);
+    let opacity = dev_token(TokenSlot::GlassPanelTintShare, GlassRole::Popover.opacity());
+    let alpha = 0.5 + fill.a * (opacity - 0.5);
     profile_tinted(
         fill.with_alpha(alpha),
-        PROFILE_SHARE * tint.clamp(0., 1.),
+        dev_token(TokenSlot::GlassProfileShare, PROFILE_SHARE) * tint.clamp(0., 1.),
         theme.hue(),
     )
 }
@@ -109,8 +121,13 @@ pub const GLASS_SHADOW_LAYERS: [(f32, f32, f32); 2] = [(2., 8., 0.10), (1., 2., 
 
 pub fn glass_shadow(size: GlassShadowSize) -> Vec<gpui::BoxShadow> {
     let scale = match size {
-        GlassShadowSize::Control => GLASS_SHADOW_CONTROL_SCALE,
-        GlassShadowSize::Panel => GLASS_SHADOW_PANEL_SCALE,
+        GlassShadowSize::Control => dev_token(
+            TokenSlot::GlassShadowControlScale,
+            GLASS_SHADOW_CONTROL_SCALE,
+        ),
+        GlassShadowSize::Panel => {
+            dev_token(TokenSlot::GlassShadowPanelScale, GLASS_SHADOW_PANEL_SCALE)
+        }
     };
     GLASS_SHADOW_LAYERS
         .iter()
@@ -157,9 +174,75 @@ pub fn liquid_glass_shell(corner: f32, tint: gpui::Hsla) -> Div {
         )
 }
 
+pub fn glass_surface_on(
+    el: gpui::Stateful<gpui::Div>,
+    role: GlassRole,
+    tint: gpui::Hsla,
+) -> gpui::Stateful<gpui::Div> {
+    el.glass_surface(role.style(tint))
+}
+
+pub fn glass_surface_styled(
+    el: gpui::Stateful<gpui::Div>,
+    style: gpui::GlassSurfaceStyle,
+) -> gpui::Stateful<gpui::Div> {
+    el.glass_surface(style)
+}
+
+pub fn paint_regular_glass_plate(
+    id: Option<&gpui::GlobalElementId>,
+    bounds: gpui::Bounds<gpui::Pixels>,
+    corner_radius: gpui::Pixels,
+    tint: Rgba,
+    window: &mut gpui::Window,
+) -> bool {
+    if !window.composites_liquid_glass() {
+        return false;
+    }
+    window.paint_liquid_glass(gpui::PaintLiquidGlass {
+        id: crate::primitives::glass_states::glass_id(id),
+        bounds,
+        corner_radius,
+        tint: Some(tint),
+        style: LiquidGlassStyle::Regular,
+        group_id: None,
+        alpha: 1.0,
+        triangle: None,
+    });
+    true
+}
+
+pub fn paint_theme_backdrop(
+    id: Option<&gpui::GlobalElementId>,
+    bounds: gpui::Bounds<gpui::Pixels>,
+    corner_radii: gpui::Corners<gpui::Pixels>,
+    material: gpui::VisualEffectMaterial,
+    appearance: gpui::BackdropAppearance,
+    layers: gpui::VisualEffectLayers,
+    window: &mut gpui::Window,
+) -> bool {
+    if !window.composites_visual_effects() {
+        return false;
+    }
+    window.paint_visual_effect(gpui::PaintVisualEffect {
+        id: crate::primitives::glass_states::glass_id(id),
+        bounds,
+        corner_radii,
+        material,
+        blending: gpui::VisualEffectBlending::WithinWindow,
+        state: gpui::VisualEffectState::Active,
+        emphasized: true,
+        appearance,
+        layers: Some(std::sync::Arc::new(layers)),
+        triangle: None,
+    });
+    true
+}
+
 #[cfg(any(debug_assertions, feature = "preview"))]
 pub(crate) fn glass_reference(radius: f32) -> gpui::AnyElement {
     liquid_glass()
+        .id("glass-reference")
         .absolute()
         .inset_0()
         .corner_radius(px(radius))
@@ -170,6 +253,7 @@ pub(crate) fn glass_reference(radius: f32) -> gpui::AnyElement {
 #[cfg(any(debug_assertions, feature = "preview"))]
 pub(crate) fn merging_glass(radius: f32, tint: gpui::Hsla, group: u64) -> gpui::AnyElement {
     liquid_glass()
+        .id(("merging-glass", group))
         .absolute()
         .inset_0()
         .rounded(px(radius))
@@ -181,6 +265,7 @@ pub(crate) fn merging_glass(radius: f32, tint: gpui::Hsla, group: u64) -> gpui::
 
 pub fn regular_glass_fill(radius: f32) -> gpui::AnyElement {
     liquid_glass()
+        .id("regular-glass-fill")
         .absolute()
         .inset_0()
         .rounded(px(radius))
@@ -194,17 +279,16 @@ pub fn clear_glass_plate(
     alpha: f32,
     tint: Rgba,
 ) -> gpui::AnyElement {
-    let glass = liquid_glass()
+    let key = id.unwrap_or_else(|| SharedString::new_static("clear-glass-plate"));
+    liquid_glass()
+        .id(key)
         .alpha(alpha)
         .absolute()
         .inset_0()
         .corner_radius(px(radius))
         .style(LiquidGlassStyle::Clear)
-        .tint(tint);
-    match id {
-        Some(name) => glass.id(name).into_any_element(),
-        None => glass.into_any_element(),
-    }
+        .tint(tint)
+        .into_any_element()
 }
 
 pub fn vibrancy_backdrop(
@@ -320,7 +404,7 @@ impl Element for ControlGlassLayer {
                 tint: Some(self.tint),
                 style: LiquidGlassStyle::InteractiveClear,
                 group_id: self.group,
-                alpha: CONTROL_GLASS_STRENGTH,
+                alpha: control_glass_strength(),
                 triangle: None,
             });
         } else {
@@ -351,7 +435,7 @@ pub fn control_glass_of(color: RgbaColor, dark: bool, radius: f32, group: Option
         .child(ControlGlassLayer {
             radius: px(radius),
             tint: glass_rgba(color),
-            painted_fill: glass_rgba(color.with_alpha(color.a * CONTROL_GLASS_STRENGTH)),
+            painted_fill: glass_rgba(color.with_alpha(color.a * control_glass_strength())),
             dark,
             group,
         })
@@ -368,7 +452,7 @@ pub const SURFACE_GLASS_SHEEN_END: f32 = 0.7;
 
 pub fn painted_control_glass_fill(theme: &Theme, state: GlassState, tint: f32) -> RgbaColor {
     let glass = control_glass_tint(theme, state, tint);
-    glass.with_alpha(glass.a * CONTROL_GLASS_STRENGTH)
+    glass.with_alpha(glass.a * control_glass_strength())
 }
 
 pub fn painted_glass_lift(theme: &Theme, from: GlassState, to: GlassState, tint: f32) -> RgbaColor {
@@ -470,6 +554,7 @@ pub fn widget_glass(fill: RgbaColor, dark: bool, radius: f32, available: bool) -
     }
     div().absolute().inset_0().rounded(px(radius)).child(
         liquid_glass()
+            .id("widget-glass")
             .absolute()
             .inset_0()
             .corner_radius(px(radius))

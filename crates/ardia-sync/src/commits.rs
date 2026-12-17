@@ -478,7 +478,7 @@ impl Writer {
                         && head
                             .scopes
                             .get(name)
-                            .is_some_and(|known| known.rest_value() == state.rest_value());
+                            .is_some_and(|known| known.same_rest(state));
                     if unchanged {
                         return;
                     }

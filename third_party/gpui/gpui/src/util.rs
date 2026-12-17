@@ -22,7 +22,7 @@ pub trait FluentBuilder {
     where
         Self: Sized,
     {
-        self.map(|this| if condition { then(this) } else { this })
+        if condition { then(self) } else { self }
     }
 
     /// Conditionally modify self with the given closure.
@@ -35,7 +35,7 @@ pub trait FluentBuilder {
     where
         Self: Sized,
     {
-        self.map(|this| if condition { then(this) } else { else_fn(this) })
+        if condition { then(self) } else { else_fn(self) }
     }
 
     /// Conditionally unwrap and modify self with the given closure, if the given option is Some.
@@ -43,20 +43,17 @@ pub trait FluentBuilder {
     where
         Self: Sized,
     {
-        self.map(|this| {
-            if let Some(value) = option {
-                then(this, value)
-            } else {
-                this
-            }
-        })
+        match option {
+            Some(value) => then(self, value),
+            None => self,
+        }
     }
     /// Conditionally unwrap and modify self with the given closure, if the given option is None.
     fn when_none<T>(self, option: &Option<T>, then: impl FnOnce(Self) -> Self) -> Self
     where
         Self: Sized,
     {
-        self.map(|this| if option.is_some() { this } else { then(this) })
+        if option.is_some() { self } else { then(self) }
     }
 }
 

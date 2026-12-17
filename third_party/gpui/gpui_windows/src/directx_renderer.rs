@@ -420,8 +420,8 @@ impl DirectXRenderer {
         self.fast_partial = crate::fast::partial::Partial::for_adapter(&devices.adapter);
         let resources = DirectXResources::new(
             &devices,
-            self.width,
-            self.height,
+            self.width.max(1),
+            self.height.max(1),
             self.hwnd,
             disable_direct_composition,
         )
@@ -759,7 +759,10 @@ impl DirectXRenderer {
     pub(crate) fn resize(&mut self, new_size: Size<DevicePixels>) -> Result<()> {
         let width = new_size.width.0.max(1) as u32;
         let height = new_size.height.0.max(1) as u32;
-        if self.width == width && self.height == height {
+        if self.width == width
+            && self.height == height
+            && crate::fast::device_recovery::can_draw(self)
+        {
             return Ok(());
         }
         self.width = width;
@@ -1143,6 +1146,65 @@ impl DirectXRenderer {
     pub(crate) fn mark_drawable(&mut self) {
         self.skip_draws = false;
     }
+
+    pub(crate) fn trim_for_minimize(&mut self) {
+        self.release_for_minimize();
+        if let Some(devices) = self.devices.as_ref() {
+            unsafe { devices.device_context.Flush() };
+            trim_dxgi_device(&devices.device);
+        }
+    }
+
+    pub(crate) fn release_for_minimize(&mut self) {
+        if self.devices.is_none() || self.resources.is_none() {
+            return;
+        }
+        crate::fast::layers::release_tiles(self);
+        self.fast_partial.reset();
+        self.fast_frame.state.forget();
+        self.fast_recovery.clear_pending_resize();
+        if let Some(devices) = self.devices.as_ref() {
+            self.pipelines.shrink_buffers(&devices.device).log_err();
+        }
+        if let Err(error) = self.resize(size(DevicePixels(1), DevicePixels(1))) {
+            log::debug!("shrinking minimized swap chain failed: {error:#}");
+        }
+        if let Some(devices) = self.devices.as_ref() {
+            unbind_pipeline_resources(devices);
+        }
+    }
+
+    pub(crate) fn release_cached_resources(&mut self) {
+        if self.devices.is_none() {
+            return;
+        }
+        crate::fast::layers::release_tiles(self);
+        self.fast_partial.reset();
+        self.fast_frame.state.forget();
+        if let Some(devices) = self.devices.as_ref() {
+            self.pipelines.shrink_buffers(&devices.device).log_err();
+            unbind_pipeline_resources(devices);
+        }
+    }
+}
+
+pub(crate) fn trim_dxgi_device(device: &ID3D11Device) {
+    if let Ok(dxgi) = device.cast::<IDXGIDevice3>() {
+        unsafe { dxgi.Trim() };
+    }
+}
+
+fn unbind_pipeline_resources(devices: &DirectXRendererDevices) {
+    let empty_srvs: [Option<ID3D11ShaderResourceView>; 4] = [None, None, None, None];
+    unsafe {
+        devices.device_context.OMSetRenderTargets(None, None);
+        devices
+            .device_context
+            .VSSetShaderResources(0, Some(&empty_srvs));
+        devices
+            .device_context
+            .PSSetShaderResources(0, Some(&empty_srvs));
+    }
 }
 
 impl DirectXResources {
@@ -1281,6 +1343,26 @@ impl DirectXRenderPipelines {
             poly_sprites,
             native_view_erases,
         })
+    }
+
+    pub(crate) fn shrink_buffers(&mut self, device: &ID3D11Device) -> Result<()> {
+        self.shadow_pipeline.instances.shrink_to_initial(device)?;
+        self.quad_pipeline.instances.shrink_to_initial(device)?;
+        self.path_tile_pipeline
+            .instances
+            .shrink_to_initial(device)?;
+        self.path_curves.shrink_to_initial(device)?;
+        self.path_paints.shrink_to_initial(device)?;
+        self.underline_pipeline
+            .instances
+            .shrink_to_initial(device)?;
+        self.mono_sprites.instances.shrink_to_initial(device)?;
+        self.subpixel_sprites.instances.shrink_to_initial(device)?;
+        self.poly_sprites.instances.shrink_to_initial(device)?;
+        self.native_view_erases
+            .instances
+            .shrink_to_initial(device)?;
+        Ok(())
     }
 }
 
@@ -1497,9 +1579,9 @@ impl DirectXGlobalElements {
         let sampler = unsafe {
             let desc = D3D11_SAMPLER_DESC {
                 Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR,
-                AddressU: D3D11_TEXTURE_ADDRESS_WRAP,
-                AddressV: D3D11_TEXTURE_ADDRESS_WRAP,
-                AddressW: D3D11_TEXTURE_ADDRESS_WRAP,
+                AddressU: D3D11_TEXTURE_ADDRESS_CLAMP,
+                AddressV: D3D11_TEXTURE_ADDRESS_CLAMP,
+                AddressW: D3D11_TEXTURE_ADDRESS_CLAMP,
                 MipLODBias: 0.0,
                 MaxAnisotropy: 1,
                 ComparisonFunc: D3D11_COMPARISON_ALWAYS,
@@ -1619,6 +1701,7 @@ pub(crate) struct StructuredBuffer<T> {
     pub(crate) label: &'static str,
     pub(crate) buffer: ID3D11Buffer,
     pub(crate) capacity: usize,
+    initial_capacity: usize,
     pub(crate) view: Option<ID3D11ShaderResourceView>,
     pub(crate) _marker: std::marker::PhantomData<T>,
 }
@@ -1631,9 +1714,22 @@ impl<T> StructuredBuffer<T> {
             label,
             buffer,
             capacity,
+            initial_capacity: capacity,
             view,
             _marker: std::marker::PhantomData,
         })
+    }
+
+    pub(crate) fn shrink_to_initial(&mut self, device: &ID3D11Device) -> Result<()> {
+        if self.capacity <= self.initial_capacity {
+            return Ok(());
+        }
+        let buffer = create_buffer(device, std::mem::size_of::<T>(), self.initial_capacity)?;
+        let view = create_buffer_view(device, &buffer)?;
+        self.buffer = buffer;
+        self.view = view;
+        self.capacity = self.initial_capacity;
+        Ok(())
     }
 
     pub(crate) fn write(

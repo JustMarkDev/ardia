@@ -4,7 +4,7 @@ targeting and the drag-and-drop lookup (Window::GetEventHandlerForPoint) skip th
 and reach the page below.
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
-@@ -450,6 +450,8 @@
+@@ -446,6 +446,8 @@
                                          bool activate) = nullptr;
  bool (*g_ardia_linux_is_companion)(const BrowserWindowInterface*) = nullptr;
  int (*g_ardia_linux_window_tab_count)(const BrowserWindowInterface*) = nullptr;
@@ -13,7 +13,7 @@ and reach the page below.
  
  namespace {
  
-@@ -5463,6 +5465,10 @@
+@@ -4923,6 +4925,10 @@
  bool BrowserView::ShouldDescendIntoChildForEventHandling(
      gfx::NativeView child,
      const gfx::Point& location) {

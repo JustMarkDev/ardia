@@ -6,7 +6,8 @@ use crate::telemetry_events::{ago, bucket};
 
 pub const LAST_WINDOW_RESTORED_EVENT: &str = "last_window_restored";
 pub const LAST_WINDOW_QUITS: &str = "last_window_quits";
-pub const QUITS_WITH_LAST_WINDOW: bool = cfg!(not(target_os = "macos"));
+pub const QUITS_WITH_LAST_WINDOW: bool =
+    ardia_platform::HostCapabilities::current().quits_with_last_window();
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LastWindowSource {
@@ -199,7 +200,17 @@ mod tests {
 
     #[test]
     fn only_the_mac_keeps_running_once_its_last_window_closes() {
-        assert_eq!(QUITS_WITH_LAST_WINDOW, !cfg!(target_os = "macos"));
+        assert_eq!(
+            QUITS_WITH_LAST_WINDOW,
+            ardia_platform::HostCapabilities::current().quits_with_last_window()
+        );
+        for os in ardia_platform::OsKind::ALL {
+            assert_eq!(
+                ardia_platform::HostCapabilities::for_os(os).quits_with_last_window(),
+                !os.is_mac(),
+                "{os:?}"
+            );
+        }
     }
 
     #[test]

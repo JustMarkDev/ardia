@@ -256,7 +256,7 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
           key: ${{ steps.gradle-key.outputs.key }}-main-${{ steps.gradle-key.outputs.day }}
-      - if: ${{ !cancelled() && needs.changes.outputs.scope != 'design' && steps.robolectric.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      - if: ${{ success() && needs.changes.outputs.scope != 'design' && steps.robolectric.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.m2/repository/org/robolectric

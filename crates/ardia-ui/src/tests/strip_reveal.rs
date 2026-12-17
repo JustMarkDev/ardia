@@ -253,7 +253,7 @@ fn auto_hidden_top_strip_reveals_above_toolbar_and_sidebar_location_moves_tabs(
 }
 
 fn land_the_hidden_strip(browser: &Browser, cx: &mut TestAppContext) {
-    browser.update(cx, |view, _, _| view.dock.snap(0.0));
+    browser.update(cx, |view, _, _| view.snap_dock(0.0));
     browser.redraw(cx);
 }
 

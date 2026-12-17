@@ -191,16 +191,13 @@ test("durability test, live smoke, release, and ASan jobs never enable eatmydata
   }
 
   const linux = load("linux.yml");
-  assert.ok(linux.jobs["gpui-verify"], "linux.yml defines gpui-verify");
-  for (const val of eatmydataValues(linux.jobs["gpui-verify"])) {
-    assert.equal(val, "false", "linux.yml gpui-verify must not preload eatmydata");
+  for (const id of ["gpui-verify", "gpui-verify-arm64"]) {
+    assert.ok(linux.jobs[id], `linux.yml defines ${id}`);
+    assert.deepEqual(eatmydataValues(linux.jobs[id]), ["false"], `linux.yml ${id} must not preload eatmydata`);
   }
-  assert.ok(linux.jobs["gpui-x64"], "linux.yml defines gpui-x64");
-  for (const val of eatmydataValues(linux.jobs["gpui-x64"])) {
-    assert.notEqual(val, "true", "linux.yml gpui-x64 must gate eatmydata off in release mode");
-    if (val !== "false") {
-      assert.match(val, /RELEASE_MODE\s*!=\s*'true'/, "linux.yml gpui-x64 eatmydata must disable itself in release mode");
-    }
+  for (const id of ["gpui-x64", "gpui-arm64"]) {
+    assert.ok(linux.jobs[id], `linux.yml defines ${id}`);
+    assert.deepEqual(eatmydataValues(linux.jobs[id]), ["${{ env.RELEASE_MODE != 'true' && 'true' || 'false' }}"], `linux.yml ${id} must disable eatmydata in release mode`);
   }
 
   const fixtures = load("linux-engine-fixtures.yml");

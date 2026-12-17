@@ -248,14 +248,17 @@ fn every_layout_docks_through_strictly_monotonic_rects_never_a_jump() {
         }
         let widths: Vec<f32> = cards.iter().map(|card| card.w).collect();
         assert!(strictly_falling(&widths), "{case}: card widths {widths:?}");
+        let shown_sidebar = steps.last().and_then(|laid| laid.sidebar);
         let edges: Vec<f32> = steps[1..]
             .iter()
             .map(|laid| {
                 let sidebar = laid.sidebar.expect("a sliding sidebar");
+                assert_eq!(Some(sidebar), shown_sidebar, "{case}: the sidebar moved");
+                let clip = laid.sidebar_clip.expect("a sliding sidebar is clipped");
                 if input.trailing {
-                    -sidebar.x
+                    -clip.x
                 } else {
-                    sidebar.x
+                    clip.right()
                 }
             })
             .collect();
@@ -311,7 +314,7 @@ fn the_strip_and_sidebar_share_one_reveal_and_dock_motion() {
     assert!(strictly_rising(&dock), "{dock:?}");
     for open in [true, false] {
         assert_eq!(
-            dock_move(open, true, false, false),
+            dock_move(open, true, true, false),
             crate::window::motion::DockMove::Slide,
             "the classic strip docks with the sidebar's {DOCK_SLIDE_MS}ms slide"
         );

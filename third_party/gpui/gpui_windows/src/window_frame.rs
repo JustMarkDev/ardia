@@ -54,6 +54,29 @@ pub(crate) fn window_styles(
     (WS_EX_APPWINDOW, style)
 }
 
+pub(crate) fn keep_on_top_insert_after(on: bool) -> HWND {
+    if on { HWND_TOPMOST } else { HWND_NOTOPMOST }
+}
+
+pub(crate) fn set_kept_on_top(hwnd: HWND, on: bool) -> windows::core::Result<()> {
+    unsafe {
+        SetWindowPos(
+            hwnd,
+            Some(keep_on_top_insert_after(on)),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+        )
+    }
+}
+
+pub(crate) fn is_kept_on_top(hwnd: HWND) -> bool {
+    let extended = unsafe { crate::get_window_long(hwnd, GWL_EXSTYLE) } as u32;
+    extended & WS_EX_TOPMOST.0 == WS_EX_TOPMOST.0
+}
+
 pub(crate) fn keeps_system_frame(kind: &WindowKind) -> bool {
     matches!(kind, WindowKind::Normal | WindowKind::Floating)
 }
@@ -251,6 +274,18 @@ mod tests {
             fixed & (WS_THICKFRAME | WS_MAXIMIZEBOX | WS_MINIMIZEBOX),
             WINDOW_STYLE(0)
         );
+    }
+
+    #[test]
+    fn keep_on_top_moves_a_real_app_window_into_and_out_of_the_topmost_band() {
+        assert_eq!(keep_on_top_insert_after(true), HWND_TOPMOST);
+        assert_eq!(keep_on_top_insert_after(false), HWND_NOTOPMOST);
+        let window = app_window();
+        assert!(!is_kept_on_top(window.0));
+        set_kept_on_top(window.0, true).expect("the window joins the topmost band");
+        assert!(is_kept_on_top(window.0));
+        set_kept_on_top(window.0, false).expect("the window leaves the topmost band");
+        assert!(!is_kept_on_top(window.0));
     }
 
     #[test]

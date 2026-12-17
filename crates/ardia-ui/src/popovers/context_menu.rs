@@ -461,7 +461,10 @@ pub fn menu_entries(c: &Chrome, target: &MenuTarget) -> Option<Vec<MenuEntry>> {
             menu_items::sidebar_menu_with(
                 state,
                 window,
-                cfg!(target_os = "macos") && !window.profile_id.is_incognito(),
+                ardia_state::platform::PlatformProfile::current()
+                    .capabilities
+                    .shared_folder_menus()
+                    && !window.profile_id.is_incognito(),
             ),
             menu_items::SIDEBAR_SYMBOLS,
         ),
@@ -2263,7 +2266,9 @@ fn shared_folder_menu(
     let Some(g) = state.group(group.as_str()) else {
         return menu_items::SharedFolderMenu::Unavailable;
     };
-    if !cfg!(target_os = "macos")
+    if !ardia_state::platform::PlatformProfile::current()
+        .capabilities
+        .shared_folder_menus()
         || !g.pinned
         || g.parent_id.is_some()
         || g.profile_id.is_incognito()

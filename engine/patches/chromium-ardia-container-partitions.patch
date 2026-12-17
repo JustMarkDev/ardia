@@ -1,6 +1,6 @@
 --- a/chrome/browser/chrome_content_browser_client.cc
 +++ b/chrome/browser/chrome_content_browser_client.cc
-@@ -1891,8 +1891,10 @@
+@@ -1893,8 +1893,10 @@
  
  bool ChromeContentBrowserClient::ShouldInheritStoragePartition(
      const content::StoragePartitionConfig& partition_config) {

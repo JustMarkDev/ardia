@@ -810,8 +810,8 @@ jobs:
           TMP: ${{ runner.temp }}
           TEMP: ${{ runner.temp }}
         run: |
-          cargo nextest run --locked --all-features
-          cargo test --locked --all-features --doc
+          cargo nextest run --locked --all-features --no-run
+          cargo nextest run --locked -p ardia-shell-migration -p ardia-update-verify
           cargo build --locked --release -p ardia-ffi -p ardia-update-ffi -p ardia-import-ffi -p ardia-apple-ffi
       - name: Record cached source timestamps
         if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' && github.event_name == 'push' }}

@@ -9,6 +9,7 @@ impl gpui::Global for PreviewScroll {}
 pub fn preview_section(name: &str) -> Option<&'static str> {
     components::section_anchor(&format!("ardia://design-system#{name}"))
 }
+pub(crate) mod download_files;
 pub mod downloads;
 pub mod history;
 pub mod history_model;

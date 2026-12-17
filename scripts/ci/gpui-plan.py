@@ -54,6 +54,7 @@ BACKENDS = {"linux": {"gpui_linux"}, "windows": {"gpui_windows"}, "macos": {"gpu
 MOBILE_ONLY = frozenset({"ardia-mobile", "ardia-mobile-store", "ardia-uniffi-bindgen"})
 MOBILE_ONLY_PATHS = ("crates/ardia-mobile/*", "crates/ardia-mobile-store/*", "crates/ardia-uniffi-bindgen/*")
 ALL_OS = frozenset(BACKENDS)
+ALL_BUILDS = frozenset((os_name, test) for os_name in ALL_OS for test in (False, True))
 LINUX_SHARDS = 5
 WINDOWS_SHARDS = 5
 BRACE_TOKEN = re.compile(r'''[{}"']|/[*/]|b?r#*"|b"''')
@@ -190,7 +191,8 @@ def balanced_parens(text, open_pos):
     return len(text) - 1
 
 
-def first_arg(expr):
+def cfg_args(expr):
+    start = 0
     depth = 0
     in_str = False
     escaped = False
@@ -210,8 +212,13 @@ def first_arg(expr):
         elif ch == ")":
             depth -= 1
         elif ch == "," and depth == 0:
-            return expr[:index]
-    return expr
+            yield expr[start:index].strip()
+            start = index + 1
+    yield expr[start:].strip()
+
+
+def first_arg(expr):
+    return next(cfg_args(expr))
 
 
 def parse_cfg(tokens, at=0):
@@ -229,9 +236,11 @@ def parse_cfg(tokens, at=0):
     return ("?", name), at + 1
 
 
-def eval_cfg(predicate, os_name):
+def eval_cfg(predicate, os_name, test=None):
     kind = predicate[0]
     if kind == "?":
+        if predicate[1] == "test" and test is not None:
+            return test, not test
         if predicate[1] == "unix":
             hit = os_name in ("linux", "macos")
             return hit, not hit
@@ -251,28 +260,40 @@ def eval_cfg(predicate, os_name):
     if kind == "not":
         if len(predicate[1]) != 1:
             return True, True
-        can_true, can_false = eval_cfg(predicate[1][0], os_name)
+        can_true, can_false = eval_cfg(predicate[1][0], os_name, test)
         return can_false, can_true
     if kind == "all":
-        results = [eval_cfg(child, os_name) for child in predicate[1]]
+        results = [eval_cfg(child, os_name, test) for child in predicate[1]]
         return all(r[0] for r in results), any(r[1] for r in results)
     if kind == "any":
-        results = [eval_cfg(child, os_name) for child in predicate[1]]
+        results = [eval_cfg(child, os_name, test) for child in predicate[1]]
         return any(r[0] for r in results), all(r[1] for r in results)
     return True, True
 
 
-def cfg_allowed_os(condition):
+def cfg_builds(condition):
     tokens = CFG_TOKEN.findall(condition)
     if not tokens:
-        return ALL_OS
+        return ALL_BUILDS
     try:
         predicate, at = parse_cfg(tokens)
     except IndexError:
-        return ALL_OS
+        return ALL_BUILDS
     if at != len(tokens):
-        return ALL_OS
-    return frozenset(os_name for os_name in ALL_OS if eval_cfg(predicate, os_name)[0])
+        return ALL_BUILDS
+    return frozenset((os_name, test) for os_name, test in ALL_BUILDS if eval_cfg(predicate, os_name, test)[0])
+
+
+def build_platforms(builds, *, prefer_production=False):
+    allowed = frozenset(os_name for os_name, _ in builds)
+    if prefer_production and allowed == ALL_OS:
+        production = frozenset(os_name for os_name, test in builds if not test)
+        return production or allowed
+    return allowed
+
+
+def cfg_allowed_os(condition):
+    return build_platforms(cfg_builds(condition))
 
 
 def cfg_platforms(condition):
@@ -378,7 +399,10 @@ def attributes_before(text, offset):
     while start > 0:
         previous = text.rfind("\n", 0, start - 1) + 1
         line = text[previous:start - 1].strip()
-        if not unclosed and not (line.startswith("#[") or line.endswith("]")):
+        if not unclosed and (
+            not (line.startswith("#[") or line.endswith("]"))
+            or re.search(r"[;}]\s*(?://.*|/\*.*\*/)?$", line)
+        ):
             break
         unclosed += line.count("]") - line.count("[")
         lines.insert(0, line)
@@ -386,37 +410,124 @@ def attributes_before(text, offset):
     return "\n".join(lines)
 
 
-def attr_allowed_os(attributes):
-    allowed = ALL_OS
+def attr_builds(attributes):
+    allowed = ALL_BUILDS
     for condition in OUTER_CFG.findall(attributes):
-        allowed = allowed & cfg_allowed_os(condition)
+        allowed = allowed & cfg_builds(condition)
+    return allowed
+
+
+def attr_allowed_os(attributes):
+    return build_platforms(attr_builds(attributes))
+
+
+def module_path_builds(attributes):
+    allowed = attr_builds(attributes)
+    named = re.search(r'#\[path\s*=\s*"([^"]+)"\s*\]', attributes)
+    if named:
+        yield named.group(1), allowed
+        return
+    remaining = allowed
+    for inner in re.findall(r'#\[cfg_attr\s*\(([^\]]*)\)\s*\]', attributes):
+        items = cfg_args(inner)
+        condition = next(items)
+        for item in items:
+            path = re.fullmatch(r'path\s*=\s*"([^"]+)"', item)
+            if path:
+                yield path.group(1), allowed & cfg_builds(condition)
+                remaining &= cfg_builds(f"not({condition})")
+    if remaining:
+        yield None, remaining
+
+
+def module_paths(attributes):
+    for path, builds in module_path_builds(attributes):
+        yield path, build_platforms(builds)
+
+
+def file_inner_builds(text):
+    allowed = ALL_BUILDS
+    for condition in INNER_CFG.findall(text):
+        allowed = allowed & cfg_builds(condition)
     return allowed
 
 
 def file_inner_allowed_os(text):
-    allowed = ALL_OS
-    for condition in INNER_CFG.findall(text):
-        allowed = allowed & cfg_allowed_os(condition)
-    return allowed
+    return build_platforms(file_inner_builds(text))
 
 
-def git_read_files(revision, paths):
-    if not paths:
+def git_tree(revision):
+    listed = subprocess.check_output(["git", "ls-tree", "-r", "-z", revision], cwd=ROOT)
+    tree = {}
+    for record in listed.split(b"\0"):
+        if record:
+            meta, path = record.split(b"\t", 1)
+            _, kind, oid = meta.split()
+            if kind == b"blob":
+                tree[os.fsdecode(path)] = oid
+    return tree
+
+
+def promisor_remote():
+    config = subprocess.run(
+        ["git", "config", "--type=bool", "--get-regexp", r"^remote\..*\.promisor$"],
+        cwd=ROOT, capture_output=True, text=True,
+    )
+    remotes = re.findall(r"^remote\.(.+)\.promisor true$", config.stdout, re.MULTILINE)
+    if not remotes:
+        return None
+    return "origin" if "origin" in remotes else remotes[0]
+
+
+def prefetch_promisor_blobs(query):
+    remote = promisor_remote()
+    if not remote:
+        return
+    checked = subprocess.run(
+        ["git", "rev-list", "--missing=print", "--no-walk", "--stdin"],
+        input=query, cwd=ROOT, capture_output=True,
+    )
+    if checked.returncode:
+        return
+    missing = [line[1:] for line in checked.stdout.splitlines() if line.startswith(b"?")]
+    for start in range(0, len(missing), 10000):
+        fetched = subprocess.run(
+            ["git", "-c", "fetch.negotiationAlgorithm=noop", "fetch", "--no-tags", "--no-write-fetch-head",
+             "--no-auto-gc", "--recurse-submodules=no", "--no-filter", "--stdin", remote],
+            input=b"\n".join(missing[start:start + 10000]) + b"\n", cwd=ROOT, capture_output=True,
+        )
+        if fetched.returncode:
+            return
+
+
+def read_blobs(oids):
+    unique = dict.fromkeys(oids)
+    if not unique:
         return {}
-    query = "".join(f"{revision}:{path}\n" for path in paths).encode()
+    query = b"\n".join(unique) + b"\n"
+    prefetch_promisor_blobs(query)
     raw = subprocess.check_output(["git", "cat-file", "--batch"], input=query, cwd=ROOT)
     contents = {}
     pos = 0
-    for path in paths:
+    for oid in unique:
         newline = raw.index(b"\n", pos)
         header = raw[pos:newline].decode("utf-8", "replace")
         pos = newline + 1
         if header.endswith(" missing"):
             continue
         size = int(header.rsplit(" ", 1)[1])
-        contents[path] = raw[pos:pos + size].decode("utf-8", "replace")
+        contents[oid] = raw[pos:pos + size].decode("utf-8", "replace")
         pos += size + 1
     return contents
+
+
+def git_read_files(revision, paths):
+    if not paths:
+        return {}
+    tree = git_tree(revision)
+    files = {path: tree[path] for path in paths if path in tree}
+    blobs = read_blobs(files.values())
+    return {path: blobs[oid] for path, oid in files.items() if oid in blobs}
 
 
 def crate_dir_for(path, tree_files):
@@ -430,16 +541,20 @@ def crate_dir_for(path, tree_files):
     return "/".join(parts[:-1])
 
 
-def module_allowed_os(revision, crate_dir, tree_files, brace_end):
+def crate_sources(crate_dir, tree_files):
     prefix = f"{crate_dir}/" if crate_dir else ""
-    rs_files = sorted(path for path in tree_files if path.startswith(prefix) and path.endswith(".rs"))
+    manifest = f"{prefix}Cargo.toml"
+    return [path for path in tree_files if path == manifest or (path.startswith(prefix) and path.endswith(".rs"))]
+
+
+def module_allowed_os(revision, crate_dir, tree_files, brace_end, *, prefer_production=False, contents=None):
+    prefix = f"{crate_dir}/" if crate_dir else ""
+    if contents is None:
+        contents = git_read_files(revision, crate_sources(crate_dir, tree_files))
+    rs_files = sorted(path for path in contents if path.endswith(".rs"))
     if not rs_files:
         return {}
     manifest_path = f"{prefix}Cargo.toml"
-    to_read = list(rs_files)
-    if manifest_path in tree_files:
-        to_read.append(manifest_path)
-    contents = git_read_files(revision, to_read)
     rs_set = set(rs_files)
     roots = set()
     if manifest_path in contents:
@@ -468,7 +583,7 @@ def module_allowed_os(revision, crate_dir, tree_files, brace_end):
         if path not in contents or not allowed:
             return
         text = contents[path]
-        effective = allowed & file_inner_allowed_os(text)
+        effective = allowed & file_inner_builds(text)
         if not effective:
             return
         previous = reached.get(path, frozenset())
@@ -478,7 +593,7 @@ def module_allowed_os(revision, crate_dir, tree_files, brace_end):
         reached[path] = combined
         modules = [(found, attributes_before(text, found.start())) for found in MODULE.finditer(text)]
         inline = [
-            (found.end() - 1, brace_end(text, found.end() - 1), found.group(1), attr_allowed_os(attributes))
+            (found.end() - 1, brace_end(text, found.end() - 1), found.group(1), attr_builds(attributes))
             for found, attributes in modules if found.group(2) == "{"
         ]
         for found, attributes in modules:
@@ -487,32 +602,28 @@ def module_allowed_os(revision, crate_dir, tree_files, brace_end):
             name = found.group(1)
             enclosing = sorted((m for m in inline if m[0] < found.start() < m[1]), key=lambda m: m[0])
             scope = "/".join(part for part in [folder, *(m[2] for m in enclosing)] if part)
-            child_allowed = effective & attr_allowed_os(attributes)
+            child_allowed = effective
             for m in enclosing:
                 child_allowed = child_allowed & m[3]
-            named = re.search(r'#\[path\s*=\s*"([^"]+)"\]', attributes)
-            parent_dir = os.path.dirname(path)
-            base = scope if enclosing else parent_dir
-            if named:
-                candidates = [os.path.normpath(f"{base}/{named.group(1)}" if base else named.group(1)).replace("\\", "/")]
-            else:
-                candidates = [
-                    f"{scope}/{name}.rs" if scope else f"{name}.rs",
-                    f"{scope}/{name}/mod.rs" if scope else f"{name}/mod.rs",
-                ]
-            for child in candidates:
-                if child in contents:
-                    next_folder = os.path.dirname(child) if named or child.endswith("/mod.rs") else child[:-3]
-                    walk(child, child_allowed, next_folder)
+            base = scope if enclosing else os.path.dirname(path)
+            for rel, builds in module_path_builds(attributes):
+                path_allowed = child_allowed & builds
+                if rel:
+                    child = os.path.normpath(f"{base}/{rel}" if base else rel).replace("\\", "/")
+                    walk(child, path_allowed, os.path.dirname(child))
+                else:
+                    folder_path = f"{scope}/{name}" if scope else name
+                    walk(f"{folder_path}.rs", path_allowed, folder_path)
+                    walk(f"{folder_path}/mod.rs", path_allowed, folder_path)
         for found in INCLUDED_SOURCE.finditer(text):
             parent_dir = os.path.dirname(path)
             inc = os.path.normpath(f"{parent_dir}/{found.group(1)}" if parent_dir else found.group(1)).replace("\\", "/")
             if inc in contents:
-                walk(inc, effective & attr_allowed_os(attributes_before(text, found.start())), folder)
+                walk(inc, effective & attr_builds(attributes_before(text, found.start())), folder)
 
     for start in sorted(roots):
-        walk(start, ALL_OS, os.path.dirname(start))
-    return reached
+        walk(start, ALL_BUILDS, os.path.dirname(start))
+    return {path: build_platforms(builds, prefer_production=prefer_production) for path, builds in reached.items()}
 
 
 def skip_rust_non_code(text, idx):
@@ -590,32 +701,41 @@ def brace_end(text, open_pos):
 
 
 def code_changes(base, paths):
+    paths = [path for path in paths if not platform_path(path) and matches(path, ("*.rs", "*Cargo.toml"))]
+    if not paths:
+        return {}
     changes = {}
-    trees = {}
+    trees = {rev: git_tree(rev) for rev in (base, "HEAD")}
+    sources = {}
+    needed = set()
+    for revision, tree in trees.items():
+        changed = tree.keys() & paths
+        needed.update(tree[path] for path in changed)
+        crates = {crate_dir_for(path, tree) for path in changed if path.endswith(".rs")}
+        for crate_dir in crates:
+            files = crate_sources(crate_dir, tree)
+            sources[revision, crate_dir] = files
+            needed.update(tree[path] for path in files)
+    blob_cache = read_blobs(needed)
     gates = {}
-
-    def tree_for(revision):
-        if revision not in trees:
-            listed = subprocess.check_output(["git", "ls-tree", "-r", "--name-only", "-z", revision], cwd=ROOT)
-            trees[revision] = {os.fsdecode(p) for p in listed.split(b"\0") if p}
-        return trees[revision]
 
     def file_gate(revision, path):
         if not path.endswith(".rs"):
             return set()
-        tree_files = tree_for(revision)
+        tree_files = trees[revision]
         if path not in tree_files:
             return set()
         crate_dir = crate_dir_for(path, tree_files)
         key = (revision, crate_dir)
         if key not in gates:
-            gates[key] = module_allowed_os(revision, crate_dir, tree_files, brace_end)
+            contents = {name: blob_cache[tree_files[name]] for name in sources[key] if tree_files[name] in blob_cache}
+            gates[key] = module_allowed_os(
+                revision, crate_dir, tree_files, brace_end, prefer_production=True, contents=contents,
+            )
         allowed = gates[key].get(path)
         return set(allowed) if allowed and allowed != ALL_OS else set()
 
     for path in paths:
-        if platform_path(path) or not matches(path, ("*.rs", "*Cargo.toml")):
-            continue
         diff = subprocess.check_output(
             ["git", "diff", "--no-renames", "--no-color", "-U0", base, "HEAD", "--", path], cwd=ROOT,
         )
@@ -624,7 +744,9 @@ def code_changes(base, paths):
         for side, revision in ((0, base), (2, "HEAD")):
             ranges = [(int(h[side]), int(h[side + 1] or 1)) for h in hunks if h[side + 1] != "0"]
             if ranges:
-                text = subprocess.check_output(["git", "show", f"{revision}:{path}"], cwd=ROOT).decode("utf-8", "replace")
+                text = blob_cache.get(trees[revision].get(path))
+                if text is None:
+                    text = subprocess.check_output(["git", "show", f"{revision}:{path}"], cwd=ROOT).decode("utf-8", "replace")
                 platforms |= changed_platforms(text, ranges, brace_end)
                 platforms |= file_gate(revision, path)
                 if (path == "build.rs" or path.endswith("/build.rs")) and re.search(r"\bCARGO_CFG_TARGET_(?:OS|FAMILY)\b", text):
@@ -745,7 +867,8 @@ def plan(packages, paths, full=False, changes=None, land=False):
     linux_unify_names = names_for("linux", unify_scope_for(linux_scope)) if linux else set()
     macos_unify_names = names_for("macos", unify_scope_for(macos_scope)) if macos else set()
     windows_unify_names = names_for("windows", unify_scope_for(windows_scope)) if windows_any else set()
-    windows_tests = "all" if full or "windows" in native else "focused" if windows_tests_run else "none"
+    windows_covered_by_linux = linux and (windows_names - {"gpui_windows"}) <= linux_names
+    windows_tests = "all" if windows_tests_run and not windows_covered_by_linux else "focused" if windows_tests_run else "none"
     linux_shards = shard_list(linux_names, LINUX_SHARDS, full=full) if linux else [1]
     windows_shards = shard_list(windows_names, WINDOWS_SHARDS, full=full) if windows_tests == "all" else [1]
     return {

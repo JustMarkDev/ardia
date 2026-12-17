@@ -2,15 +2,10 @@ import ArdiaDesign
 import SwiftUI
 
 nonisolated enum RowMetrics {
-  static let minHeight: CGFloat = 51
-  static let spacing: CGFloat = 9
-  static let leadingInset: CGFloat = 23.5
+  static let minHeight = HitTarget.control
+  static let tile = Spacing.section
+  static let leadingInset = Spacing.small
   static let trailingInset: CGFloat = 10
-  static let verticalInset: CGFloat = 10
-  static let corner: CGFloat = Radius.row
-  static let leading: CGFloat = Spacing.medium
-  static let symbolSize: CGFloat = 19 * SymbolSlot.pointsPerSide
-  static let trailingGlyph: CGFloat = 15
 }
 
 nonisolated enum SymbolSlot {
@@ -21,7 +16,6 @@ nonisolated enum SearchInk {
   static let primary = ColorRoles.barInk
   static let secondary = ColorRoles.barSecondaryInk
   static let tertiary = ColorRoles.tertiaryInk
-  static let rowIcon = ColorRoles.rowIconInk
 
   static func color(_ role: SchemeColor, scheme: ColorScheme, incognito: Bool) -> Color {
     role.resolved(for: incognito ? .dark : scheme).color
@@ -55,15 +49,16 @@ struct SearchRowView: View, Equatable {
 
   var body: some View {
     HStack(spacing: 0) {
-      Button { actions.open(row) } label: { content.containerShape(.rect(cornerRadius: RowMetrics.corner)) }
+      Button { actions.open(row) } label: { content.containerShape(.rect(cornerRadius: Radius.row)) }
         .buttonStyle(ArdiaPressStyle(.row, highlighted: highlighted))
         .contextMenu { menu }
         .accessibilityHint(hint)
       if case .currentPage(let url, _) = row.kind {
         Button("Copy Link", systemImage: "link") { actions.copyLink(url) }
           .labelStyle(.iconOnly)
-          .font(.system(size: RowMetrics.trailingGlyph))
-          .foregroundStyle(.secondary)
+          .textRole(.supporting)
+          .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+          .foregroundStyle(ink(.supporting))
           .frame(width: HitTarget.minimum, height: HitTarget.minimum)
           .contentShape(.rect)
           .buttonStyle(.ardiaGlyphOnGlass)
@@ -72,39 +67,43 @@ struct SearchRowView: View, Equatable {
   }
 
   private var content: some View {
-    HStack(alignment: .center, spacing: RowMetrics.spacing) {
+    let detail = supportingText
+    return HStack(spacing: Spacing.small) {
       leading
-        .frame(width: RowMetrics.leading, height: RowMetrics.leading)
-      HStack(alignment: .firstTextBaseline, spacing: Spacing.tight) {
+        .frame(width: RowMetrics.tile, height: RowMetrics.tile)
+        .background(ink(.field), in: .rect(cornerRadius: Radius.control, style: .continuous))
+      VStack(alignment: .leading, spacing: Spacing.scale[2]) {
         titleText
-          .font(.body)
-          .foregroundStyle(ink(SearchInk.primary))
+          .textRole(row.queryText == nil ? .label : .body)
+          .foregroundStyle(ink(.text))
           .lineLimit(wraps ? 3 : 1)
-        if let detail = row.detail {
+        if let detail {
           Text(detail)
-            .font(.subheadline)
-            .foregroundStyle(ink(SearchInk.secondary))
+            .textRole(.caption)
+            .foregroundStyle(ink(.supporting))
             .lineLimit(wraps ? 3 : 1)
         }
       }
+      .multilineTextAlignment(.leading)
       .frame(maxWidth: .infinity, alignment: .leading)
-      trailing
+      trailing.dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
     .padding(.leading, RowMetrics.leadingInset)
     .padding(.trailing, RowMetrics.trailingInset)
-    .padding(.vertical, RowMetrics.verticalInset)
+    .padding(.vertical, Spacing.hairline)
     .frame(minHeight: RowMetrics.minHeight)
     .contentShape(.rect)
     .accessibilityElement(children: .combine)
-    .accessibilityLabel(accessibilityLabel)
+    .accessibilityLabel(accessibilityLabel(detail: detail))
   }
 
   @ViewBuilder
   private var leading: some View {
     if let symbol = row.symbol {
       Image(systemName: symbol)
-        .font(.system(size: RowMetrics.symbolSize))
-        .foregroundStyle(ink(SearchInk.rowIcon))
+        .textRole(.supporting)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .foregroundStyle(ink(.supporting))
         .accessibilityHidden(true)
     } else {
       Favicon(image: nil, pageURL: row.pageURL, size: FaviconSize.row)
@@ -116,17 +115,29 @@ struct SearchRowView: View, Equatable {
     switch row.kind {
     case .macTab(_, _, let device):
       Image(systemName: "laptopcomputer")
-        .font(.system(size: RowMetrics.trailingGlyph))
-        .foregroundStyle(.tertiary)
+        .textRole(.supporting)
+        .foregroundStyle(ink(.icon))
         .accessibilityLabel(device)
     case .currentPage:
       Image(systemName: "arrow.up.forward")
-        .font(.system(size: RowMetrics.trailingGlyph))
+        .textRole(.supporting)
         .rotationEffect(.degrees(-90))
-        .foregroundStyle(.tertiary)
+        .foregroundStyle(ink(.icon))
         .accessibilityHidden(true)
     default:
       EmptyView()
+    }
+  }
+
+  private var supportingText: String? {
+    switch row.kind {
+    case .page(let url, let title, nil), .currentPage(let url, let title):
+      guard !title.isEmpty, let host = Monogram.host(of: url), host != title else { return nil }
+      return host
+    case .macTab(_, _, let device):
+      return device.isEmpty ? nil : device
+    default:
+      return row.detail
     }
   }
 
@@ -135,19 +146,17 @@ struct SearchRowView: View, Equatable {
     guard let prefix = typedPrefix else { return Text(title) }
     let head = String(title.prefix(prefix))
     let tail = String(title.dropFirst(prefix))
-    return Text("\(Text(head).foregroundStyle(ink(SearchInk.secondary)))\(Text(tail))")
+    return Text("\(Text(head).foregroundStyle(ink(.supporting)))\(Text(tail).font(TextRole.label.font))")
   }
 
-  private func ink(_ role: SchemeColor) -> Color {
-    SearchInk.color(role, scheme: scheme, incognito: incognito)
+  private func ink(_ role: SemanticColor) -> Color {
+    SearchInk.color(role.scheme, scheme: scheme, incognito: incognito)
   }
 
-  private var accessibilityLabel: String {
-    switch row.kind {
-    case .currentPage(_, let title): "Edit " + (title.isEmpty ? row.title : title)
-    case .macTab(_, _, let device): row.title + ", " + device
-    default: [row.title, row.detail].compactMap(\.self).joined(separator: ", ")
-    }
+  private func accessibilityLabel(detail: String?) -> String {
+    let label = [row.title, detail].compactMap(\.self).joined(separator: ", ")
+    if case .currentPage = row.kind { return "Edit " + label }
+    return label
   }
 
   private var hint: String {

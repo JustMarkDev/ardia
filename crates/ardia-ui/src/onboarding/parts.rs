@@ -591,18 +591,18 @@ pub fn card_face(
             .when(interactive, |el| {
                 el.group_hover(group.clone(), move |s| s.bg(ink.actions.outlined_hover))
             });
-        return el
-            .relative()
-            .group(group)
-            .glass_surface(gpui::GlassSurfaceStyle {
+        return crate::primitives::glass::glass_surface_styled(
+            el.relative().group(group),
+            gpui::GlassSurfaceStyle {
                 tint: Some(if raised {
                     ink.glass_active
                 } else {
                     ink.glass_rest
                 }),
                 style: gpui::LiquidGlassStyle::Clear,
-            })
-            .child(overlay);
+            },
+        )
+        .child(overlay);
     }
     let raised = lit || state == CardState::Editor;
     el.bg(if lit { ink.tile_lit } else { ink.tile })

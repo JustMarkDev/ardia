@@ -287,7 +287,7 @@ fn the_in_app_menu_renames_a_pinned_group_in_a_peeking_auto_hidden_sidebar(
     browser.settle_rows(cx);
     let trip = group(&browser, cx, &[&a, &b], "Trip", true);
     browser.keys(cx, "cmd-s");
-    browser.update(cx, |view, _, _| view.dock.snap(0.0));
+    browser.update(cx, |view, _, _| view.snap_dock(0.0));
     browser.redraw(cx);
     browser.update(cx, |view, window, cx| {
         view.handle(crate::msg::Msg::EdgeHover(false), window, cx);

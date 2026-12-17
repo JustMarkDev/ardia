@@ -1,9 +1,6 @@
-#[cfg(unix)]
 use std::collections::HashSet;
 use std::fs;
-use std::path::Path;
-#[cfg(unix)]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -12,9 +9,7 @@ use ardia_state::actions::Action;
 use ardia_state::ids::IdGen;
 use ardia_state::model::TabPin;
 use ardia_state::persistence::session::{LoadOptions, SessionData};
-#[cfg(unix)]
 use ardia_state::settings::SettingsPatch;
-#[cfg(unix)]
 use ardia_state::sync_api::{FolderRecreateResult, PhraseProblem, RemoteTab, SyncState};
 use ardia_state::sync_engine::sync_core::{SyncKeys, vault as core_vault};
 use ardia_state::windows::WindowKind;
@@ -25,10 +20,8 @@ use tempfile::{TempDir, tempdir};
 use super::adapters::DeviceDetails;
 use super::keys::{FileKeyStore, KeyStore};
 use super::store::{Durable, RealFs};
-#[cfg(unix)]
-use super::vault::Ubiquity;
-use super::vault::{PlainFolders, Vault};
-use super::{SyncEngine, TurnOnError};
+use super::vault::{PlainFolders, Ubiquity, Vault};
+use super::{SYNC_FOLDERS_UNSUPPORTED, SyncEngine, SyncPlatformPolicy, TurnOnError};
 
 #[cfg(target_os = "linux")]
 #[test]
@@ -45,11 +38,7 @@ fn device_name_uses_the_linux_hostname() {
 pub(super) struct Mac {
     pub(super) engine: Arc<SyncEngine>,
     pub(super) store: Arc<BrowserStore>,
-    #[cfg(unix)]
     pub(super) data: TempDir,
-    #[cfg(not(unix))]
-    _data: TempDir,
-    #[cfg(unix)]
     pub(super) name: String,
     _quiet: Option<ardia_telemetry::counts::CountingNothing>,
 }
@@ -126,11 +115,7 @@ pub(super) fn mac_with_fs(name: &str, fs: Arc<dyn Durable>) -> Mac {
     Mac {
         engine,
         store,
-        #[cfg(unix)]
         data,
-        #[cfg(not(unix))]
-        _data: data,
-        #[cfg(unix)]
         name: name.to_owned(),
         _quiet,
     }
@@ -179,14 +164,12 @@ fn wait_until(cond: impl Fn() -> bool, msg: &str) {
     }
 }
 
-#[cfg(unix)]
 fn cycle(macs: &[&Mac]) {
     for m in macs {
         m.engine.run_cycle_now(false, false);
     }
 }
 
-#[cfg(unix)]
 fn folder_files(folder: &Path) -> Vec<PathBuf> {
     let (mut out, mut stack) = (Vec::new(), vec![folder.to_path_buf()]);
     while let Some(dir) = stack.pop() {
@@ -202,19 +185,16 @@ fn folder_files(folder: &Path) -> Vec<PathBuf> {
     out
 }
 
-#[cfg(unix)]
 pub(super) fn counted(field: &str) -> u64 {
     let c = ardia_telemetry::counts::take(ardia_telemetry::consent_now().as_ref());
     c.get(field).and_then(Value::as_u64).unwrap_or(0)
 }
 
-#[cfg(unix)]
 fn chain_of(m: &Mac, folder: &Path) -> PathBuf {
     let entropy = ardia_state::sync_engine::sync_core::phrase::entropy(&m.words()).unwrap();
     folder.join(SyncKeys::new(&*entropy).chain_tag())
 }
 
-#[cfg(unix)]
 fn paired() -> (TempDir, Mac, Mac) {
     let (an, bn) = ("Ann’s MacBook Pro", "Office Mac mini");
     let (folder, a, b) = (tmp(), mac(an), mac(bn));
@@ -250,12 +230,10 @@ fn in_place(
     (vault, res)
 }
 
-#[cfg(unix)]
 fn id_list<T>(items: &[(String, T)]) -> Vec<&str> {
     items.iter().map(|(id, _)| id.as_str()).collect()
 }
 
-#[cfg(unix)]
 impl Mac {
     pub(super) fn words(&self) -> String {
         self.engine.recovery_words().unwrap().join(" ")
@@ -306,18 +284,30 @@ impl Mac {
 
 #[test]
 #[cfg(windows)]
-fn windows_sync_turn_on_refused_and_vault_chain_states() {
+fn windows_sync_turns_on_pairs_and_handles_vault_chain_states() {
     use super::vault::{ChainStatus, NewFolderError};
     let root = tmp();
     let sub = |n: &str| root.path().join(n);
 
-    let empty = sub("turn-on");
-    fs::create_dir(&empty).unwrap();
+    let shared = sub("turn-on");
+    fs::create_dir(&shared).unwrap();
     let a = mac("Windows PC");
-    let err = TurnOnError::Folder(super::SYNC_FOLDERS_UNSUPPORTED.to_owned());
-    assert_eq!(a.engine.turn_on(&pstr(&empty)), Err(err));
-    assert!(!a.engine.enabled() && a.engine.recovery_words().is_none());
-    assert_eq!(fs::read_dir(&empty).unwrap().count(), 0);
+    let b = mac("Mac Studio");
+    let path = pstr(&shared);
+    a.engine.turn_on(&path).unwrap();
+    assert!(a.engine.enabled());
+    let words = a.engine.recovery_words().expect("words").join(" ");
+    a.engine.run_cycle_now(false, false);
+    b.engine.enter_phrase(&path, &words).unwrap();
+    b.engine.run_cycle_now(false, false);
+    a.engine.run_cycle_now(false, false);
+    assert_eq!(b.engine.published().view.devices.len(), 2);
+    assert!(!super::device_name().trim().is_empty());
+    assert!(
+        super::host::os_label()
+            .as_deref()
+            .is_some_and(|os| os.starts_with("Windows"))
+    );
 
     let staged = sub("Staged");
     let (keys, vault) = vault_at(&staged, 11);
@@ -458,7 +448,6 @@ fn sync_settings_never_wait_for_cycle_or_lose_to_stale_publication() {
 }
 
 #[test]
-#[cfg(unix)]
 fn two_macs_pair_through_a_temporary_folder_and_send_a_tab() {
     use ardia_state::sync_engine::sync_core::{PhraseError, phrase};
     let (an, bn) = ("Ann’s MacBook Pro", "Office Mac mini");
@@ -550,7 +539,6 @@ fn two_macs_pair_through_a_temporary_folder_and_send_a_tab() {
 }
 
 #[test]
-#[cfg(unix)]
 fn restart_missing_key_unusable_folder_and_missing_chain_recovery() {
     {
         let (unusable, file) = (mac("Unusable"), tempfile::NamedTempFile::new().unwrap());
@@ -610,7 +598,6 @@ fn restart_missing_key_unusable_folder_and_missing_chain_recovery() {
 }
 
 #[test]
-#[cfg(unix)]
 fn vanished_folder_recreate_and_returning_folder_guards() {
     let _started = ardia_telemetry::test_client::start(true);
     counted("sync_folder_unavailable");
@@ -781,7 +768,6 @@ fn vault_creation_write_and_read_safety_guards() {
 }
 
 #[test]
-#[cfg(unix)]
 fn cycle_consent_and_queued_setting_ordering() {
     let make_on = |name: &str| {
         let (f, m) = (tmp(), mac(name));
@@ -825,7 +811,6 @@ fn cycle_consent_and_queued_setting_ordering() {
 }
 
 #[test]
-#[cfg(unix)]
 fn retirement_survives_quit_and_scheduled_cycle() {
     use std::sync::atomic::{AtomicBool, Ordering};
     let assert_retired = |a: &Mac, b: &Mac| {
@@ -876,10 +861,8 @@ fn retirement_survives_quit_and_scheduled_cycle() {
     assert_retired(&a, &b);
 }
 
-#[cfg(unix)]
 struct HeldFiles(Arc<parking_lot::Mutex<HashSet<PathBuf>>>);
 
-#[cfg(unix)]
 impl Ubiquity for HeldFiles {
     fn downloading(&self, path: &Path) -> bool {
         self.0.lock().contains(path)
@@ -888,7 +871,6 @@ impl Ubiquity for HeldFiles {
 }
 
 #[test]
-#[cfg(unix)]
 fn a_joining_mac_waits_for_files_still_downloading() {
     let _started = ardia_telemetry::test_client::start(true);
     counted("sync_join_waits");
@@ -931,7 +913,6 @@ fn a_joining_mac_waits_for_files_still_downloading() {
 }
 
 #[test]
-#[cfg(unix)]
 fn the_app_vault_reads_the_shared_vector_folder_exactly() {
     use base64::Engine;
     let b64 = base64::engine::general_purpose::STANDARD;
@@ -982,7 +963,6 @@ fn the_app_vault_reads_the_shared_vector_folder_exactly() {
 }
 
 #[test]
-#[cfg(unix)]
 fn a_sent_tab_or_a_recent_device_tab_opens_only_an_http_or_https_page() {
     use std::time::{SystemTime, UNIX_EPOCH};
     let (_f, a, b) = paired();
@@ -1036,7 +1016,6 @@ fn a_sent_tab_or_a_recent_device_tab_opens_only_an_http_or_https_page() {
 }
 
 #[test]
-#[cfg(unix)]
 fn recent_device_tab_guards_against_stale_list_and_profile_switches() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let _started = ardia_telemetry::test_client::start(true);
@@ -1144,7 +1123,6 @@ fn recent_device_tab_guards_against_stale_list_and_profile_switches() {
 }
 
 #[test]
-#[cfg(unix)]
 fn a_send_checks_its_request_and_its_page_only_once_it_holds_the_document() {
     use std::sync::atomic::{AtomicBool, Ordering};
     let (_f, a, b) = paired();
@@ -1171,19 +1149,72 @@ fn a_send_checks_its_request_and_its_page_only_once_it_holds_the_document() {
 #[test]
 fn only_the_mac_defaults_to_an_icloud_drive_sync_folder() {
     let home = tmp();
-    let default = super::vault::icloud_default_folder(home.path());
     assert_eq!(super::vault::icloud_default_folder(Path::new("")), None);
-    if cfg!(target_os = "macos") {
-        let expected = super::vault::icloud_drive(home.path()).join(super::vault::FOLDER_NAME);
-        assert_eq!(default, Some(expected));
-    } else {
-        assert_eq!(default, None);
+    let expected = super::vault::icloud_drive(home.path()).join(super::vault::FOLDER_NAME);
+    assert_eq!(
+        super::vault::icloud_default_folder_for(
+            home.path(),
+            SyncPlatformPolicy::mac().icloud_supported
+        ),
+        Some(expected.clone())
+    );
+    for policy in [SyncPlatformPolicy::linux(), SyncPlatformPolicy::windows()] {
+        assert_eq!(
+            super::vault::icloud_default_folder_for(home.path(), policy.icloud_supported),
+            None,
+            "{policy:?}"
+        );
         let machine = mac("Default Folder");
+        machine.engine.set_policy(policy);
         let chosen = home.path().join("Dropbox").join("Ardia Sync");
         let info = machine.engine.folder_info(Some(&pstr(&chosen)));
-        assert!(!info.in_icloud && !info.path.is_empty());
-        assert!(!info.path.contains("com~apple~CloudDocs"));
+        assert!(!info.in_icloud && !info.path.is_empty(), "{policy:?}");
+        assert!(!info.path.contains("com~apple~CloudDocs"), "{policy:?}");
     }
+    assert_eq!(
+        super::vault::icloud_default_folder(home.path()),
+        SyncPlatformPolicy::current()
+            .icloud_supported
+            .then_some(expected)
+    );
+}
+
+#[test]
+fn sync_platform_policy_controls_icloud_and_folder_sync_support() {
+    assert!(SyncPlatformPolicy::mac().icloud_supported);
+    assert!(SyncPlatformPolicy::mac().folder_sync_supported);
+    assert!(!SyncPlatformPolicy::linux().icloud_supported);
+    assert!(SyncPlatformPolicy::linux().folder_sync_supported);
+    assert!(!SyncPlatformPolicy::windows().icloud_supported);
+    assert!(SyncPlatformPolicy::windows().folder_sync_supported);
+
+    let data = tmp();
+    let engine = SyncEngine::with_parts(
+        data.path(),
+        false,
+        fresh_store("policy"),
+        None,
+        Box::new(FileKeyStore::new(data.path())),
+        Arc::new(PlainFolders),
+        "Policy Host".into(),
+        DeviceDetails::default(),
+    )
+    .with_policy(SyncPlatformPolicy::linux());
+    assert!(!engine.icloud_available());
+
+    engine.set_policy(SyncPlatformPolicy::windows());
+    assert!(!engine.icloud_available());
+
+    let empty = tmp();
+    let unsupported = SyncPlatformPolicy {
+        folder_sync_supported: false,
+        ..SyncPlatformPolicy::windows()
+    };
+    engine.set_policy(unsupported);
+    let err = TurnOnError::Folder(SYNC_FOLDERS_UNSUPPORTED.to_owned());
+    assert_eq!(engine.turn_on(&pstr(empty.path())), Err(err));
+    assert!(!engine.enabled() && engine.recovery_words().is_none());
+    assert_eq!(fs::read_dir(empty.path()).unwrap().count(), 0);
 }
 
 #[test]
@@ -1208,7 +1239,7 @@ fn a_pending_drive_cleanup_shows_only_where_google_drive_can_retry_it() {
         .expect("the scratch default folder");
     assert!(!scratch.path.is_empty());
     assert!(!scratch.drive_cleanup_pending);
-    if !cfg!(target_os = "macos") {
+    if !SyncPlatformPolicy::current().icloud_supported {
         assert!(!super::drive::configured());
     }
 }
@@ -1306,7 +1337,6 @@ fn windows_folder_matching_folds_unicode_case_and_keeps_root_meaning() {
 }
 
 #[test]
-#[cfg(unix)]
 fn an_enabled_sync_reports_its_deleted_legacy_icloud_folder_as_missing() {
     let root = tmp();
     let folder = root
@@ -1351,19 +1381,197 @@ fn a_legacy_icloud_folder_counts_as_chosen_only_when_it_holds_sync_data() {
             .join("Library/Mobile Documents/com~apple~CloudDocs")
             .join(name);
         let path = pstr(&legacy);
-        let empty = machine
-            .engine
-            .folder_answer(Some(path.clone()))
-            .expect("a folder");
-        assert_eq!(empty.path == path, cfg!(target_os = "macos"), "{name}");
+        for policy in [
+            SyncPlatformPolicy::mac(),
+            SyncPlatformPolicy::linux(),
+            SyncPlatformPolicy::windows(),
+        ] {
+            machine.engine.set_policy(policy);
+            let empty = machine
+                .engine
+                .folder_answer(Some(path.clone()))
+                .expect("a folder");
+            assert_eq!(
+                empty.path == path,
+                policy.icloud_supported,
+                "{policy:?} {name}"
+            );
+        }
         let (keys, _) = vault_at(&legacy, 7);
         fs::create_dir_all(legacy.join(keys.chain_tag())).unwrap();
         assert!(super::vault::has_sync_data(&legacy), "{name}");
-        let populated = machine
-            .engine
-            .folder_answer(Some(path.clone()))
-            .expect("a folder");
-        assert_eq!(populated.path, path, "{name}");
-        assert!(populated.has_sync_data, "{name}");
+        for policy in [
+            SyncPlatformPolicy::mac(),
+            SyncPlatformPolicy::linux(),
+            SyncPlatformPolicy::windows(),
+        ] {
+            machine.engine.set_policy(policy);
+            let populated = machine
+                .engine
+                .folder_answer(Some(path.clone()))
+                .expect("a folder");
+            assert_eq!(populated.path, path, "{policy:?} {name}");
+            assert!(populated.has_sync_data, "{policy:?} {name}");
+        }
     }
+}
+
+#[test]
+fn windows_and_linux_os_version_helpers_format_cleanly() {
+    for (build, display, expected) in [
+        (26_100, Some("24H2"), "Windows 11 24H2"),
+        (22_000, None, "Windows 11"),
+        (19_045, Some("22H2"), "Windows 10 22H2"),
+        (0, None, "Windows"),
+    ] {
+        assert_eq!(
+            super::host::format_windows_os_version(build, display),
+            expected
+        );
+    }
+    assert_eq!(
+        super::host::parse_linux_os_release(
+            "NAME=\"Ubuntu\"\nPRETTY_NAME=\"Ubuntu 24.04.1 LTS\"\n"
+        ),
+        Some("Linux (Ubuntu 24.04.1 LTS)".to_owned())
+    );
+    assert_eq!(
+        super::host::format_linux_os_label("Linux Mint 22"),
+        "Linux Mint 22"
+    );
+    assert_eq!(
+        super::host::parse_linux_os_release("NAME=Arch Linux\n"),
+        Some("Linux (Arch Linux)".to_owned())
+    );
+    assert_eq!(super::host::parse_linux_os_release("ID=custom\n"), None);
+}
+
+#[test]
+fn folder_change_merges_into_longer_deadlines_and_parallel_decrypt_keeps_sorted_order() {
+    let folder = tmp();
+    let path = pstr(folder.path());
+    let machine = mac("Wake Merge");
+    machine.engine.turn_on(&path).unwrap();
+    assert_eq!(
+        machine.engine.watched_folder().as_deref(),
+        Some(path.as_str())
+    );
+    let now = Instant::now();
+    {
+        let mut s = machine.engine.schedule.lock();
+        s.running = true;
+        s.due = Some(now + Duration::from_secs(30));
+    }
+    machine.engine.note_folder_changed();
+    {
+        let mut s = machine.engine.schedule.lock();
+        assert_eq!(s.next_wake, super::NextWake::WatchDebounce);
+        s.finish_run(true, now, true);
+        assert_eq!(
+            s.due,
+            Some(now + Duration::from_millis(super::FOLDER_WATCH_DEBOUNCE_MS))
+        );
+    }
+    let far_due = Instant::now() + Duration::from_secs(30);
+    machine.engine.schedule.lock().due = Some(far_due);
+    machine
+        .engine
+        .exclusively(false, || machine.engine.note_folder_changed());
+    let after = machine.engine.schedule.lock();
+    assert_eq!(after.next_wake, super::NextWake::None);
+    assert!(after.due.is_some_and(|due| due < far_due));
+    drop(after);
+
+    let vault_dir = tmp();
+    let (_, vault) = vault_at(vault_dir.path(), 42);
+    vault.create_chain().unwrap();
+    let mut ids: Vec<String> = (0..12)
+        .map(|i| {
+            let id = ardia_state::sync_engine::sync_core::new_file_id().unwrap();
+            vault
+                .write_with_id("personal", format!(r#"{{"v":1,"n":{i}}}"#).as_bytes(), &id)
+                .unwrap();
+            id
+        })
+        .collect();
+    ids.sort();
+    let listing = vault.read_scope("personal", &HashSet::new()).unwrap();
+    assert!(listing.damaged.is_empty() && listing.pending.is_empty());
+    assert_eq!(
+        listing
+            .files
+            .iter()
+            .map(|(id, _)| id.as_str())
+            .collect::<Vec<_>>(),
+        ids.iter().map(String::as_str).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn timed_out_parallel_reads_stay_pending_and_keep_the_pull_unsettled() {
+    use ardia_state::sync_engine::Clock;
+    use ardia_state::sync_engine::scope::{ScopeOptions, ScopeState, pull, pull_settled};
+
+    let vault_dir = tmp();
+    let (_, vault) = vault_at(vault_dir.path(), 43);
+    vault.create_chain().unwrap();
+    let mut ids: Vec<String> = (0..12u64)
+        .map(|seq| {
+            let id = ardia_state::sync_engine::sync_core::new_file_id().unwrap();
+            let payload = serde_json::json!({
+                "v": 1,
+                "device": "TIMEOUT-PEER",
+                "at": 1_000 + seq,
+                "kind": "log",
+                "seq": seq + 1,
+                "ops": [],
+            })
+            .to_string();
+            vault
+                .write_with_id("personal", payload.as_bytes(), &id)
+                .unwrap();
+            id
+        })
+        .collect();
+    ids.sort();
+    let timed_out: Vec<String> = vec![ids[2].clone(), ids[9].clone()];
+    super::vault::TIMED_OUT_READS
+        .lock()
+        .extend(timed_out.iter().cloned());
+
+    let listing = vault.read_scope("personal", &HashSet::new()).unwrap();
+    for id in &timed_out {
+        assert!(listing.pending.contains(id), "{id} must stay pending");
+    }
+    let mut accounted: Vec<&str> = listing
+        .files
+        .iter()
+        .map(|(id, _)| id.as_str())
+        .chain(listing.damaged.iter().map(|(id, _)| id.as_str()))
+        .chain(listing.pending.iter().map(String::as_str))
+        .collect();
+    accounted.sort_unstable();
+    assert_eq!(
+        accounted,
+        ids.iter().map(String::as_str).collect::<Vec<_>>(),
+        "every present id must be read, damaged, or pending"
+    );
+
+    let mut clock = Clock::new("TIMEOUT-SELF", None);
+    let options = ScopeOptions::default();
+    let mut state = ScopeState::default();
+    pull(&mut state, &vault, "personal", &mut clock, 5_000, &options).unwrap();
+    assert!(state.pending >= timed_out.len() as u64);
+    assert!(!pull_settled(&state));
+
+    {
+        let mut hook = super::vault::TIMED_OUT_READS.lock();
+        for id in &timed_out {
+            hook.remove(id);
+        }
+    }
+    pull(&mut state, &vault, "personal", &mut clock, 6_000, &options).unwrap();
+    assert_eq!(state.pending, 0);
+    assert!(pull_settled(&state));
+    assert_eq!(state.files.len(), ids.len());
 }

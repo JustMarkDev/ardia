@@ -228,17 +228,19 @@ fn is_unmodified_escape(
     backend: ardia_engine::EngineBackend,
     event: &ardia_engine::KeyEvent,
 ) -> bool {
-    if event.kind != ardia_engine::KeyEventKind::Down || event.is_repeat {
+    if event.kind != ardia_engine::KeyEventKind::Down {
         return false;
     }
     let blocked = ardia_engine::Modifiers::COMMAND
         | ardia_engine::Modifiers::OPTION
         | ardia_engine::Modifiers::CONTROL
         | ardia_engine::Modifiers::SHIFT;
-    if (event.modifiers.0 & blocked.0) != 0 {
-        return false;
-    }
-    event.key_code == escape_key_code(backend) || event.characters_ignoring_modifiers == "\u{1b}"
+    crate::popup_host::plain_escape(
+        event.key_code == escape_key_code(backend)
+            || event.characters_ignoring_modifiers == "\u{1b}",
+        event.is_repeat,
+        || (event.modifiers.0 & blocked.0) != 0,
+    )
 }
 
 pub fn mac_safe_mode_chord() -> KeyChord {
@@ -459,14 +461,21 @@ impl AppCoordinator {
     }
 
     pub fn handle_unclaimed_escape_in_window(&self, state_window: ardia_state::WindowId) -> bool {
-        let (has_popup, has_gpui, chrome_recoverable) = {
+        let (popup_tab, has_gpui, chrome_recoverable, generation) = {
             let Some(bridge) = self.bridge.try_lock() else {
                 return false;
             };
-            let has_popup = bridge.popups.contains_key(&state_window);
+            let popup_tab = bridge
+                .popups
+                .get(&state_window)
+                .map(|popup| popup.engine_tab);
             let has_gpui = bridge.gpui.contains_key(&state_window);
             let chrome_recoverable = bridge.chrome_recoverable.contains(&state_window);
-            (has_popup, has_gpui, chrome_recoverable)
+            let generation = bridge
+                .overlay_holds
+                .current(&state_window)
+                .filter(|_| has_gpui);
+            (popup_tab, has_gpui, chrome_recoverable, generation)
         };
         let state = self.store().snapshot();
         let Some(browser) = state.window(state_window.as_str()) else {
@@ -480,21 +489,10 @@ impl AppCoordinator {
                 mouse_flags: None,
             });
         }
-        if browser.chrome.command_bar.open {
-            return false;
-        }
-        if has_popup {
-            self.post(move |coordinator| coordinator.close_popup(&state_window));
-            return true;
-        }
-        if browser.chrome.popover.is_some() {
-            self.post(move |coordinator| {
-                coordinator.dispatch_quietly(ardia_state::Action::SetPopover {
-                    window: state_window,
-                    popover: None,
-                });
-            });
-            return true;
+        if let Some(consumed) =
+            self.dismiss_popup_on_escape(&state_window, popup_tab, &browser.chrome, generation)
+        {
+            return consumed;
         }
         if let Some(peek) = state.shown_peek(state_window.as_str()) {
             let peek_tab = peek.tab_id.clone();

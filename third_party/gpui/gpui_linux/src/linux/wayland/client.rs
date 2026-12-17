@@ -19,6 +19,7 @@ use calloop::{
 };
 use collections::HashMap;
 use filedescriptor::Pipe;
+use futures::channel::oneshot;
 use gpui_util::ResultExt as _;
 use http_client::Url;
 use smallvec::SmallVec;
@@ -413,6 +414,7 @@ pub(crate) struct WaylandClientState {
     enter_token: Option<()>,
     button_pressed: Option<MouseButton>,
     mouse_focused_window: Option<WaylandWindowStatePtr>,
+    release_target: Option<oneshot::Sender<Option<gpui::PointerTarget>>>,
     keyboard_focused_window: Option<WaylandWindowStatePtr>,
     pending_keyboard_leave: Option<WaylandWindowStatePtr>,
     last_active_window: Option<WaylandWindowStatePtr>,
@@ -456,7 +458,7 @@ fn dispatch_host_queue(queue: &HostQueue, client: &WaylandClientStatePtr) {
     client.set_keyboard_moved_in_batch(false);
     let mut dispatching = client.clone();
     queue.dispatch_pending(&mut dispatching).log_err();
-    client.flush_pending_keyboard_leave();
+    client.finish_input_batch();
     client.set_keyboard_moved_in_batch(false);
 }
 
@@ -1081,6 +1083,14 @@ impl WaylandClientStatePtr {
             .activation_context()
     }
 
+    pub fn pointer_after_release(&self) -> Option<oneshot::Receiver<Option<gpui::PointerTarget>>> {
+        let client = self.get_client();
+        let mut state = client.borrow_mut();
+        let (send, receive) = oneshot::channel();
+        state.release_target = Some(send);
+        Some(receive)
+    }
+
     pub fn can_start_external_drag(&self) -> bool {
         self.0.upgrade().is_some_and(|client| {
             let state = client.borrow();
@@ -1351,7 +1361,7 @@ impl WaylandClientStatePtr {
         }
     }
 
-    pub(crate) fn flush_pending_keyboard_leave(&self) {
+    pub(crate) fn finish_input_batch(&self) {
         let Some(client) = self.0.upgrade() else {
             return;
         };
@@ -1359,6 +1369,9 @@ impl WaylandClientStatePtr {
             let Ok(mut state) = client.try_borrow_mut() else {
                 return;
             };
+            if let Some(send) = state.release_target.take() {
+                let _ = send.send(None);
+            }
             let Some(window) = state.pending_keyboard_leave.take() else {
                 return;
             };
@@ -1869,6 +1882,7 @@ impl WaylandConnection {
             horizontal_modifier: -1.0,
             button_pressed: None,
             mouse_focused_window: None,
+            release_target: None,
             keyboard_focused_window: None,
             pending_keyboard_leave: None,
             last_active_window: None,
@@ -1982,7 +1996,7 @@ impl WaylandConnection {
             .roundtrip(&mut pointer)
             .context("failed to receive initial Wayland state")
             .log_err();
-        pointer.flush_pending_keyboard_leave();
+        pointer.finish_input_batch();
 
         if let Some(host) = host {
             let queue: HostQueue = Rc::new(RefCell::new(event_queue));
@@ -2016,7 +2030,7 @@ impl WaylandConnection {
                 conn,
                 event_queue,
                 pointer,
-                |client| client.flush_pending_keyboard_leave(),
+                |client| client.finish_input_batch(),
             ),
             "failed to register Wayland connection source",
         )?;
@@ -3331,9 +3345,22 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                     .pointer_native_view
                     .is_some()
                     .then(|| point(px(surface_x as f32), px(surface_y as f32)));
-                if let Some(window) =
-                    crate::fast::composition::wayland::get_pointer_window(&mut state, &surface.id())
-                {
+                let window = crate::fast::composition::wayland::get_pointer_window(
+                    &mut state,
+                    &surface.id(),
+                );
+                if let Some(send) = state.release_target.take() {
+                    let target = window.as_ref().map(|w| (w.handle(), position)).or_else(|| {
+                        let (views, id) = state.pointer_native_view.as_ref()?;
+                        let parent = state.windows.get(&views.parent_surface())?;
+                        Some((
+                            parent.handle(),
+                            views.window_position(*id, state.pointer_native_location?)?,
+                        ))
+                    });
+                    let _ = send.send(target);
+                }
+                if let Some(window) = window {
                     state.mouse_focused_window = Some(window.clone());
 
                     state.enter_token = None;

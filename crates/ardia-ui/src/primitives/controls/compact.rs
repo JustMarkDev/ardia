@@ -4,6 +4,8 @@ use crate::scale::px;
 use ardia_theme::tokens::{DISABLED_OPACITY, TypeSize, icon_button, radius};
 use gpui::{App, ClickEvent, Div, Stateful, Window, div, prelude::*};
 
+const CARD_SELECTED_TINT: f32 = 0x26 as f32 / 255.0;
+
 pub(crate) fn inline_action(
     id: impl Into<gpui::ElementId>,
     label: impl Into<gpui::SharedString>,
@@ -186,6 +188,29 @@ impl super::PushButton {
             .a11y(crate::primitives::a11y::Role::RadioButton, label)
             .a11y_toggled(selected)
             .cursor_pointer()
+    }
+
+    pub(crate) fn card(
+        id: impl Into<gpui::ElementId>,
+        label: impl Into<gpui::SharedString>,
+        selected: bool,
+        p: &Palette,
+    ) -> Stateful<Div> {
+        let hover = p.row_hover;
+        Self::choice(id, label, selected)
+            .rounded(px(radius::card()))
+            .border(px(if selected { 2.0 } else { 1.0 }))
+            .border_color(if selected {
+                p.form_accent
+            } else {
+                p.group_stroke
+            })
+            .bg(if selected {
+                p.form_accent.opacity(CARD_SELECTED_TINT)
+            } else {
+                p.group_box
+            })
+            .when(!selected, |this| this.hover(move |style| style.bg(hover)))
     }
 
     pub(crate) fn link(

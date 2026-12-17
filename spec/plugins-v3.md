@@ -61,6 +61,14 @@ Window Overrides, Extensions & Page Scripts, WebView Origins, Secrets & Clipboar
 Windows and, for Command Line, Ardia control), and is never empty: a plugin that declares nothing
 says it has no special access. Installing an official plugin turns it on.
 
+Official plugins follow Ardia's pinned catalog (`apps/browser/official-plugins.json`). When Ardia
+launches with a newer pin for an official plugin you installed, it updates it in the background:
+the download must match the pinned SHA-256 before the copy is swapped in, an enabled plugin stops,
+restarts on the new version and relinks its programs, and a turned-off one updates in place and
+stays off. Its row reads **Updating…** meanwhile. Ardia never installs one you haven't, and never
+replaces a copy that changed after it installed it (that one offers Install again). A failed
+download keeps the working copy and **Update…**, and the next launch tries again.
+
 - Nothing runs until the user turns the plugin on. Once enabled, a plugin runs trusted with full
   direct access to every host module (`ardia/fs`, `ardia/net`, `ardia/process`, `ardia/browser`,
   `ardia/engine`, `ardia/state`, `ardia/cdp`, `ardia/chrome`, `ardia/shortcuts`, `ardia/secrets`,

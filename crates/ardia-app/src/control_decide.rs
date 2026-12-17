@@ -20,6 +20,8 @@ use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;
 use crate::links::LinkPlan;
 
+mod home_window;
+
 pub const MAX_PENDING_DECISIONS: usize = 64;
 pub const MAX_PENDING_PER_CONNECTION: usize = 16;
 pub const MAX_SERVED_HOOKS: usize = 100;
@@ -1568,74 +1570,33 @@ impl AppCoordinator {
                 profile,
                 url: Some(url),
                 frame,
-            } if is_gated_url(&url)
-                && ardia_state::new_tab_home::home_url(&self.store().snapshot().settings)
-                    .as_deref()
-                    == Some(url.as_str()) =>
-            {
-                self.gate_home_window(profile, url, frame)
+            } if self.opens_home(&url) => {
+                let kind = ardia_state::windows::WindowKind::Main;
+                let again = profile.clone();
+                self.gate_home_window(profile, url, move |url| Action::OpenWindow {
+                    kind,
+                    profile: again.clone(),
+                    url,
+                    frame,
+                })
+            }
+            Action::OpenInContainer {
+                profile,
+                container,
+                window: None,
+                url: Some(url),
+                new_window: true,
+            } if self.opens_home(&url) => {
+                let again = profile.clone();
+                self.gate_home_window(Some(profile), url, move |url| Action::OpenInContainer {
+                    profile: again.clone(),
+                    container: container.clone(),
+                    window: None,
+                    url,
+                    new_window: true,
+                })
             }
             other => Gated::Proceed(other),
-        }
-    }
-
-    fn gate_home_window(
-        &self,
-        profile: Option<ProfileId>,
-        url: String,
-        frame: Option<ardia_state::model::Frame>,
-    ) -> Gated {
-        let kind = ardia_state::windows::WindowKind::Main;
-        let ask = OpeningAsk {
-            url: url.clone(),
-            via: "newTab",
-            window: None,
-            tab: None,
-            profile: profile.clone(),
-        };
-        let opened: std::rc::Rc<std::cell::RefCell<Option<TabId>>> = std::rc::Rc::default();
-        let later_opened = opened.clone();
-        let later_url = url.clone();
-        let settled = self.decide_now_or_later(ask, move |me, verdict| {
-            let Some(id) = later_opened.borrow_mut().take() else {
-                return;
-            };
-            let untouched = me
-                .store()
-                .snapshot()
-                .tab(id.as_str())
-                .is_some_and(|t| ardia_state::tabs::is_blank_address(&t.url));
-            let target = match verdict {
-                Some(Opening::Cancel) => return,
-                Some(Opening::Url(target)) => target,
-                None => later_url,
-            };
-            if untouched {
-                let _ = passing_gate(|| {
-                    me.dispatch_action(Action::Navigate {
-                        tab: id,
-                        input: target,
-                    })
-                });
-            }
-        });
-        let window = |url: Option<String>| Action::OpenWindow {
-            kind,
-            profile: profile.clone(),
-            url,
-            frame,
-        };
-        match settled {
-            Some(Some(Opening::Cancel)) => Gated::Proceed(window(None)),
-            Some(Some(Opening::Url(target))) => Gated::Proceed(window(Some(target))),
-            Some(None) => Gated::Proceed(window(Some(url))),
-            None => match passing_gate(|| self.dispatch_action(window(None))) {
-                Ok(outcome) => {
-                    *opened.borrow_mut() = outcome.tab.clone();
-                    Gated::Done(outcome)
-                }
-                Err(err) => Gated::Fail(err),
-            },
         }
     }
 }

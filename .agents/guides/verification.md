@@ -128,13 +128,13 @@ Run the same pass on the before and the after capture, read both the sheet and t
 
 ## Launch Variables Quick Reference
 
-The GPUI app (`crates/ardia-app/src/cli.rs`) and engine (`ac_launch_switches.cc`, `scripts/lib/instance.mjs`) share this launch contract (`ARDIA_TEST` and `ARDIA_TRACE` apply only to non-distribution builds on a scratch `ARDIA_DATA_DIR` with `--use-mock-keychain`):
+The GPUI app (`crates/ardia-app/src/cli/mod.rs`) and engine (`ac_launch_switches.cc`, `scripts/lib/instance.mjs`) share this launch contract (`ARDIA_TEST` and `ARDIA_TRACE` apply only to non-distribution builds on a scratch `ARDIA_DATA_DIR` with `--use-mock-keychain`):
 
 - `ARDIA_DATA_DIR=<dir>`: isolated profile, documents, defaults, mock keychain, Sparkle state (Debug builds require it). Legacy and WebUI Linux builds (0.2.50 and earlier) ignore it and take the profile from `--user-data-dir` and XDG, so run them under `env -i` with a scratch `HOME` and XDG dirs plus `--user-data-dir` (see [Never Steal Focus](#never-steal-focus-hidden-instances)).
 - `ARDIA_BACKGROUND=1`: hidden test instance (background-only, layer `-1000000`, logged menus/panels).
 - `ARDIA_REMOTE_DEBUGGING_PORT=<port>`: DevTools/CDP port (scratch data dir only).
 - `ARDIA_MOCK_ENGINE=1` / `ARDIA_TEST_INPUT=1` / `ARDIA_FRAME_TAP=<dir>` / `ARDIACORE_FRAMEWORK=<path>`.
-- `ARDIA_INSTANCE=<k=v,...>`: `chromiumSwitches`, `downloadsDir`, `updateFeed`, `allowAudio`, `allowOcclusion`, `releaseNotes`, `cliHome`, `cliBinDir`, `cliUrl`, `syncFolder`, `sharedFolders`, `importSourceDir`, `importSafariHome`.
+- `ARDIA_INSTANCE=<k=v,...>`: `chromiumSwitches`, `downloadsDir`, `updateFeed`, `allowAudio`, `allowOcclusion`, `releaseNotes`, `cliHome`, `cliBinDir`, `cliUrl`, `syncFolder`, `sharedFolders`, `importSourceDir`, `importSafariHome`, `officialPluginsFrom` (a folder of official plugin archives named as the catalog pins them; official installs and launch-time updates copy from it instead of downloading, still checked against the pinned SHA-256).
 - `ARDIA_SWITCHES=<name=on|off,...>`: kill switches and experiments (honored in every build).
 - `ARDIA_TRACE=<keys>`: `visibility`, `pip`, `pipZoom`, `trafficLights`, `profileGate`.
 - `ARDIA_TEST=<keys>`: `keychain=file`, `safeStorageAnswer=start-over`, `reauth=granted`, `contextMenu`, `appMenu`, `appDialog`, `controlDoorbell`, `controlHandoff=shown`, `cdpTabsVisible`, `nativeDragRefused`, `bundledPlugins=<dir>`, `systemMediaPermission=denied|ask|ask-slow`, `systemLocationPermission=ask|denied|granted`, `screenRecording=allowed|denied`, `bluetoothChooser`, `mediaRouteProvider`, `externalProtocolNoLaunch`, `externalProtocolApp=<path>`, `applyProfileGate`, `pipSelfTest=...`, `fakeFullScreenMs=<ms>`, `shadersKeyWindow`, `peekStrict`, `peekMesh=...`, `peekReady=never`, `peekReduceMotion`, `peekSlow=<n>`, `importSecret=...`, `importDiaBundleId=...`, `importDiaWindows=...`, `applePasswordsPanel`, `systemPanelRace`, `loginsDelay=...`, `onboarding`, `whatsNew`, `telemetry`. Set `lowPowerMode` in a scratch, non-distribution build to exercise the Battery Saver scroll benchmark.

@@ -9,6 +9,7 @@ mod download_watch;
 mod drain;
 mod drain_store_stuck;
 mod engine_bridge_visibility;
+mod extension_groups;
 mod fixed_bugs_app_props;
 mod hardening;
 mod history_downloads;

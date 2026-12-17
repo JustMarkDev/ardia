@@ -29,10 +29,10 @@ keeps. `scripts/windows/engine/inputs` contains the icon and `EngineApi.h` used 
 
 ## Data from the 0.2.47 app (GPUI)
 
-The GPUI app opens the folder the 0.2.47 app used, `%LOCALAPPDATA%\Ardia` (`cli.rs` `default_data_dir`), with the engine
+The GPUI app opens the folder the 0.2.47 app used, `%LOCALAPPDATA%\Ardia` (`cli/windows.rs` `default_data_dir`), with the engine
 profile in `User Data`, so profiles, tabs and `sync.json` carry over in place. The sync key does not move by itself:
 0.2.47 sealed it with DPAPI as `Sync\sync-key-<device>.dpapi` (a name of 1 to 64 letters, digits, `-` or `_`), and the
-GPUI key store (`sync_engine/keys.rs` `SealedKeyStore`) names the same sealed key `Sync\sync-key-x<hex of device>.dpapi`
+GPUI key store (`sync_engine/keys/windows.rs` `SealedKeyStore`) names the same sealed key `Sync\sync-key-x<hex of device>.dpapi`
 (`os_secrets/sealed_folder.rs`). Both seal with the entropy `ardia-sync-key/v1/<device>` (plus `/test-instance` for a
 scratch folder). When the new name is missing, the key store opens the 0.2.47 name, copies the key to the new name and
 reads it back, and leaves the 0.2.47 file where it is. When the copy or the read-back fails, sync still gets the 0.2.47
@@ -44,7 +44,7 @@ mistaken for another device's file.
 ## Updates (GPUI)
 
 An installed GPUI build (`unins000.exe` beside `Ardia.exe`, and an `Ardia.build.json` naming this CPU's `gpui` shell)
-updates itself (`crates/ardia-app/src/windows_updates.rs`, wired into `updater.rs` as the Windows platform); a folder
+updates itself (`crates/ardia-app/src/windows_updates.rs`, wired into `updater/mod.rs` as the Windows platform); a folder
 build or a scratch data folder shows "Updates aren't set up for this build". It checks on the GPUI app's own cadence
 (`update_cadence.rs`) and on Check Now, Update or a channel switch: it reads one signed envelope,
 `windows-update-stable.feed` or `windows-update-nightly.feed`, from `releases/latest/download/`, following redirects only

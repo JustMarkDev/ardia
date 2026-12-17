@@ -288,7 +288,7 @@ profile goes where the store puts moved tabs.
 
 | `op` | Fields | Does |
 |---|---|---|
-| `open` | `urls` (one or a list), `window`?, `profile`?, `group`?, `before`?/`after`?, `pin`? (`tile`/`row`), `activate`? | `newTab` in the background for each, in order, where new tabs go (or as placed); `window` defaults to the last focused one, or one showing `profile`. `activate` shows the first (never focuses the window) |
+| `open` | `urls` (one or a list), `window`?, `profile`?, `group`?, `before`?/`after`?, `pin`? (`tile`/`row`), `activate`?, `container`? | `newTab` in the background for each, in order, where new tabs go (or as placed); `window` defaults to the last focused one, or one showing `profile`. `activate` shows the first (never focuses the window). `container` opens them in one of that profile's containers, by id or by a name only one has (`profiles.containers`); an unknown or ambiguous one opens nothing |
 | `tab.move` | `tabs`, `group`? (id, or null for the top level), `before`?/`after`?, `window`?, `profile`? | Moves without reloading: into another profile (`moveTabToProfile`), window (`moveTabsToWindow`), then placed (`placeTabs`), keeping the order given. A group or anchor in another window or profile takes the tabs there. `null` with no anchor puts them just below their old top group |
 | `tab.pin` / `tab.unpin` | `tabs`, `as`? (`tile`/`row`) | `pinTabs`; unpinning a tab of a pinned group takes it out (`placeTabs`), as Unpin does. A split's panes pin together, as rows: `as: "tile"` on one is `bad_request` |
 | `tab.activate` | `tab` | `activate` |

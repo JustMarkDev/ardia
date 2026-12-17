@@ -1,7 +1,7 @@
 use std::sync::Weak;
 use std::time::Duration;
 
-use ardia_state::{BrowserState, ProfileId, TabId, WindowId};
+use ardia_state::{BrowserState, ContainerId, ProfileId, TabId, WindowId};
 use serde_json::Value;
 
 use super::kit::{failed, no_window, refused};
@@ -83,6 +83,63 @@ pub fn profile_arg(state: &BrowserState, id: Option<&Value>) -> Result<ProfileId
             "There's no profile {}.",
             shown_id(Some(other))
         ))),
+    }
+}
+
+pub const CONTAINER_TEXT_LIMIT: usize = 200;
+
+pub fn container_arg(
+    state: &BrowserState,
+    profile: &ProfileId,
+    given: Option<&Value>,
+) -> Result<Option<ContainerId>, ControlError> {
+    let asked = match given {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::String(text)) => text.trim(),
+        Some(other) => {
+            return Err(ControlError::new(
+                "bad_request",
+                format!("container must be a container's id or name, not {other}."),
+            ));
+        }
+    };
+    if asked.is_empty() || asked.chars().count() > CONTAINER_TEXT_LIMIT {
+        return Err(ControlError::new(
+            "bad_request",
+            format!(
+                "container is a container's id or name, 1 to {CONTAINER_TEXT_LIMIT} characters."
+            ),
+        ));
+    }
+    let Some(owner) = state.profile(profile.as_str()) else {
+        return Err(ControlError::new(
+            "no_window",
+            format!("There's no profile {profile}."),
+        ));
+    };
+    if let Some(found) = owner.containers.iter().find(|c| c.id.as_str() == asked) {
+        return Ok(Some(found.id.clone()));
+    }
+    let named: Vec<&ContainerId> = owner
+        .containers
+        .iter()
+        .filter(|c| c.name.trim().to_lowercase() == asked.to_lowercase())
+        .map(|c| &c.id)
+        .collect();
+    match named[..] {
+        [one] => Ok(Some(one.clone())),
+        [] => Err(ControlError::new(
+            "no_window",
+            format!(
+                "Profile {profile} has no container {asked}; profiles.containers lists its containers."
+            ),
+        )),
+        _ => Err(ControlError::new(
+            "bad_request",
+            format!(
+                "More than one container in profile {profile} is named {asked}; name it by its id (profiles.containers)."
+            ),
+        )),
     }
 }
 

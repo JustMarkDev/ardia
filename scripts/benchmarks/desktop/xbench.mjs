@@ -78,7 +78,11 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { appEnv, isAlive, launchVariables, mergeLaunchEnv, sleep } from "../../lib/instance.mjs";
 import { forgetApps } from "../../lib/launchservices.mjs";
-import { mergeRivals, rivalWarnings, RivalsRefused } from "./xbench-rivals.mjs";
+import { buildWarnings, closeSample, countWindows } from "./vitals/invariants.mjs";
+import { identityLine, macIdentity } from "./vitals/identity.mjs";
+import { describeComparison } from "./vitals/stats.mjs";
+import { usageDelta } from "./vitals/probes/process.mjs";
+import { failureWarning, scoreRow, mergeRivals, rivalWarnings, RivalsRefused } from "./xbench-rivals.mjs";
 import { appIdentity, copyCachedTemplate, fileSha256, keyProblems, lookupTemplate, storeTemplate, TEMPLATE_MAX_AGE_HOURS, templateKey } from "./template-cache.mjs";
 import { templateSizes } from "./template-state.mjs";
 import { median } from "./median.mjs";
@@ -96,7 +100,8 @@ const { values: opt, positionals } = parseArgs({
     rounds: { type: "string", default: "3" },
     launches: { type: "string", default: "2" },
     rows: { type: "string", default: "link,restore,session,size" },
-    idle: { type: "string", default: "60" },
+    idle: { type: "string" },
+    fast: { type: "boolean" },
     port: { type: "string", default: "9461" },
     "page-port": { type: "string", default: "9462" },
     "template-cache": { type: "string" },
@@ -121,9 +126,11 @@ const { values: opt, positionals } = parseArgs({
 if (opt.help || !positionals[0]) {
   const lines = readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1);
   console.log(lines.slice(0, lines.findIndex((l) => !l.startsWith("//"))).map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
+  console.log("  --fast    One settled 20-tab idle window (20 s settle, 30 s idle by default)");
   process.exit(opt.help ? 0 : 64);
 }
 
+opt.idle ??= opt.fast ? "30" : "60";
 const log = (...a) => console.error(`[xbench ${new Date().toISOString().slice(11, 19)}]`, ...a);
 const out = resolve(opt.out);
 const port = +opt.port;
@@ -504,7 +511,8 @@ class Instance {
       total += u.footprint / 1048576;
     }
     const renderers = snap.filter((u) => u.kind === "renderer" || u.kind === "extension").map((u) => ({ pid: u.pid, kind: u.kind, mb: Math.round((u.footprint / 1048576) * 10) / 10 }));
-    return { totalMB: total, processes: snap.length, outsideTree: snap.filter((u) => !u.inTree).length, kinds, renderers };
+    const detail = snap.map(({ pid, kind, inTree, footprint, resident }) => ({ pid, kind, inTree, footprint, resident }));
+    return { totalMB: total, processes: snap.length, outsideTree: snap.filter((u) => !u.inTree).length, kinds, renderers, detail };
   }
   async launch(url) {
     if (spawnSync("pgrep", ["-f", `^${this.info.exe.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}( |$)`]).status === 0) throw new Error(`a ${this.name} instance is still running`);
@@ -769,26 +777,6 @@ async function throttled(app) {
   return null;
 }
 
-function usageDelta(a, b) {
-  const before = new Map(a.map((u) => [u.pid, u]));
-  const kinds = {};
-  const total = { cpu: 0, wakeups: 0 };
-  for (const u of b) {
-    const p = before.get(u.pid);
-    if (!p) continue;
-    const secs = (u.at - p.at) / 1000;
-    const cpu = ((u.cpuNs - p.cpuNs) / 1e9 / secs) * 100;
-    const wakeups = (u.idleWakeups + u.interruptWakeups - p.idleWakeups - p.interruptWakeups) / secs;
-    const k = (kinds[u.kind] ??= { cpu: 0, wakeups: 0, count: 0 });
-    k.cpu += cpu;
-    k.wakeups += wakeups;
-    k.count++;
-    total.cpu += cpu;
-    total.wakeups += wakeups;
-  }
-  return { total, kinds, processes: b.length };
-}
-
 async function idleWindow(app, secs) {
   const a = app.usage();
   const cover = probe("cover", String(app.pid));
@@ -822,22 +810,33 @@ async function sessionItem(name, item) {
     if (!seed) throw new Error(`${name}: the restored page never painted, even activated`);
     r.focusTaken = app.focusTaken();
     const seedAt = Date.now();
-    await app.hold(30_000);
-    r.idle.tabs1 = await idleWindow(app, secs);
+    await app.hold(opt.fast ? 16_000 : 30_000);
+    if (!opt.fast) r.idle.tabs1 = await idleWindow(app, secs);
+    const checkPages = async (expected) => {
+      const pages = await app.cdp.pages();
+      if (pages.length !== expected || !pages.some((p) => p.id === seed.target.id)) throw new Error(`INVALID working set at ${expected} tabs (${pages.length} pages)`);
+    };
+    await checkPages(1);
     r.memory.tabs1 = app.footprint();
-    await app.hold(Math.max(0, seedAt + STEADY_MS - Date.now()));
-    r.idle.tabs1steady = await idleWindow(app, secs);
+    if (!opt.fast) {
+      await app.hold(Math.max(0, seedAt + STEADY_MS - Date.now()));
+      r.idle.tabs1steady = await idleWindow(app, secs);
+    }
     const tabs = [];
     for (let i = 1; i < 10; i++) tabs.push(await openTab(app, `t${i}`));
-    await app.hold(10_000);
+    await app.hold(opt.fast ? 2000 : 10_000);
+    await checkPages(10);
     r.memory.tabs10 = app.footprint();
     for (let i = 10; i < 20; i++) tabs.push(await openTab(app, `t${i}`));
     const loadedAt = Date.now();
-    await app.hold(15_000);
+    await app.hold(opt.fast ? 20_000 : 15_000);
+    await checkPages(20);
     r.memory.tabs20 = app.footprint();
     r.idle.tabs20 = await idleWindow(app, secs);
-    await app.hold(Math.max(0, loadedAt + STEADY_MS - Date.now()));
-    r.idle.tabs20steady = await idleWindow(app, secs);
+    if (!opt.fast) {
+      await app.hold(Math.max(0, loadedAt + STEADY_MS - Date.now()));
+      r.idle.tabs20steady = await idleWindow(app, secs);
+    }
     r.memory.tabs20steady = app.footprint();
     r.pagesAt20 = (await app.cdp.pages()).length;
 
@@ -873,7 +872,7 @@ async function sessionItem(name, item) {
       const { targetId } = await app.cdp.call("Target.createTarget", { url: pageUrl(`w${k}`), newWindow: true });
       const p = await app.page(`w${k}`, 20_000);
       const win = (await app.cdp.call("Browser.getWindowForTarget", { targetId }).catch(() => null))?.windowId;
-      const opened = !!win && win !== mainWindow;
+      const opened = mainWindow != null && win != null && win !== mainWindow;
       r.newWindowOpened.push(opened);
       r.newWindow.push(p && opened ? p.state.fcp - at : NaN);
       await app.hold(1000);
@@ -884,9 +883,14 @@ async function sessionItem(name, item) {
     await app.cdp.call("Target.activateTarget", { targetId: seed.target.id }).catch(() => null);
     for (const t of await app.cdp.pages()) if (!t.url.endsWith("id=seed")) await app.cdp.call("Target.closeTarget", { targetId: t.id }).catch(() => null);
     await app.hold(30_000);
-    r.memory.closed = app.footprint();
+    const pages = await app.cdp.pages();
+    r.pagesClosed = pages.length;
+    r.windowsClosed = countWindows(JSON.parse(acperf("windows", String(app.pid)).out));
+    r.memory.closed = closeSample(app.footprint(), {
+      pageCount: pages.length, windowCount: r.windowsClosed,
+      seedSelected: pages[0]?.id === seed.target.id && pages[0].url === seed.target.url && (await app.cdp.state(seed.target))?.visibility === "visible",
+    });
     r.focusTaken = r.focusTaken || !!app.focusSeen;
-    r.pagesClosed = (await app.cdp.pages()).length;
   } finally {
     await app.quit();
     keepLogs(item, dir);
@@ -933,7 +937,7 @@ function plan(names) {
   return items;
 }
 
-const ESTIMATE_MS = { link: 25_000, restore: 25_000, session: 5 * 60_000 + 4 * +opt.idle * 1000 };
+const ESTIMATE_MS = { link: 25_000, restore: 25_000, session: opt.fast ? 120_000 + +opt.idle * 1000 : 5 * 60_000 + 4 * +opt.idle * 1000 };
 
 const lockOwner = `xbench-${process.pid}`;
 function takeLock() {
@@ -950,8 +954,20 @@ async function run(names) {
   const deadline = Date.now() + +opt.deadline * 60_000;
   const rows = new Set(opt.rows.split(","));
   mkdirSync(out, { recursive: true });
-  const done = new Set(readSamples().filter((s) => s.ok).map((s) => s.key));
-  if (rows.has("size")) for (const n of names) if (!done.has(`size/${n}`)) record({ key: `size/${n}`, kind: "size", browser: n, ok: true, at: new Date().toISOString(), ...(await sizeItem(n)) });
+  const profile = opt.fast ? "fast" : "full";
+  const previous = readSamples();
+  const identities = {};
+  const { displayHz } = JSON.parse(acperf("display").out);
+  for (const n of names) {
+    const app = bundleOf(n);
+    const identity = macIdentity(app, displayHz, chromiumOf(app));
+    const changed = previous.some((s) => s.browser === n && s.ok && ((s.profile ?? "full") !== profile ||
+      (s.identity && ["cdhash", "chromiumVersion", "displayHz"].some((key) => s.identity[key] !== identity[key]))));
+    if (changed) throw new Error(`${n} changed profile, build or display rate. Use a new --out`);
+    identities[n] = identity;
+  }
+  const done = new Set(previous.filter((s) => s.ok).map((s) => s.key));
+  if (rows.has("size")) for (const n of names) if (!done.has(`size/${n}`)) record({ profile, identity: identities[n], key: `size/${n}`, kind: "size", browser: n, ok: true, at: new Date().toISOString(), ...(await sizeItem(n)) });
   const items = plan(names).filter((i) => !done.has(i.key));
   log(`${items.length} items to run (${done.size} done)`);
   gate.start();
@@ -985,7 +1001,7 @@ async function run(names) {
         const started = Date.now();
         try {
           const data = item.kind === "session" ? await sessionItem(item.browser, item.key) : await launchItem(item.browser, item.key, item.kind);
-          const sample = { ...item, ok: true, at: new Date(started).toISOString(), cond, condAfter: gate.cond(), ...data };
+          const sample = { ...item, profile, identity: identities[item.browser], ok: true, at: new Date(started).toISOString(), cond, condAfter: gate.cond(), ...data };
           record(sample);
           log(`${item.key}:`, JSON.stringify(summaryLine(sample)));
           await sleep(3000);
@@ -1016,7 +1032,8 @@ async function run(names) {
 function summaryLine(s) {
   if (s.kind !== "session") return { window: Math.round(s.window), paint: Math.round(s.firstPaint), pages: s.pages, focus: s.focusTaken };
   return {
-    idle1: [s.idle.tabs1.total.cpu.toFixed(2), s.idle.tabs1.total.wakeups.toFixed(1)],
+    close: s.memory.closed.warning,
+    idle1: s.idle.tabs1 && [s.idle.tabs1.total.cpu.toFixed(2), s.idle.tabs1.total.wakeups.toFixed(1)],
     idle20: [s.idle.tabs20.total.cpu.toFixed(2), s.idle.tabs20.total.wakeups.toFixed(1)],
     mem: [s.memory.tabs1, s.memory.tabs10, s.memory.tabs20, s.memory.closed].map((m) => Math.round(m.totalMB)),
     sw: Math.round(median(s.tabSwitch)), nt: Math.round(median(s.newTab)), nw: s.newWindow.map(Math.round), opened: s.newWindowOpened,
@@ -1086,13 +1103,13 @@ const ROWS = [
   { id: "newtab", label: "New tab → first paint", unit: "ms", lowerIsBetter: true, kind: "session", get: (s) => median(s.newTab) },
   { id: "switch", label: "Tab switch → shown", unit: "ms", lowerIsBetter: true, kind: "session", get: (s) => median(s.tabSwitch) },
   { id: "newwindow", label: "New window → first paint", unit: "ms", lowerIsBetter: true, kind: "session", get: (s) => median(s.newWindow) },
-  { id: "memory-1", label: "Memory, 1 tab", unit: "MB", lowerIsBetter: true, kind: "session", get: (s) => s.memory.tabs1.totalMB },
-  { id: "memory-10", label: "Memory, 10 tabs", unit: "MB", lowerIsBetter: true, kind: "session", get: (s) => s.memory.tabs10.totalMB },
-  { id: "memory-20", label: "Memory, 20 tabs", unit: "MB", lowerIsBetter: true, kind: "session", get: (s) => s.memory.tabs20.totalMB },
-  { id: "memory-closed", label: "Memory, back to 1 tab after 20", unit: "MB", lowerIsBetter: true, kind: "session", get: (s) => s.memory.closed.totalMB },
-  { id: "idle-cpu-1", label: "Idle CPU, 1 tab", unit: "%", lowerIsBetter: true, kind: "session", get: (s) => s.idle.tabs1.total.cpu },
+  { id: "memory-1", label: "Memory, 1 tab", unit: "MiB", lowerIsBetter: true, kind: "session", get: (s) => s.memory.tabs1.totalMB },
+  { id: "memory-10", label: "Memory, 10 tabs", unit: "MiB", lowerIsBetter: true, kind: "session", get: (s) => s.memory.tabs10.totalMB },
+  { id: "memory-20", label: "Memory, 20 tabs", unit: "MiB", lowerIsBetter: true, kind: "session", get: (s) => s.memory.tabs20.totalMB },
+  { id: "memory-closed", label: "Memory, back to 1 tab after 20", unit: "MiB", lowerIsBetter: true, kind: "session", get: (s) => s.memory.closed.totalMB },
+  { id: "idle-cpu-1", label: "Idle CPU, 1 tab", unit: "%", lowerIsBetter: true, kind: "session", get: (s) => s.idle.tabs1?.total.cpu },
   { id: "idle-cpu-20", label: "Idle CPU, 20 tabs", unit: "%", lowerIsBetter: true, kind: "session", get: (s) => s.idle.tabs20.total.cpu },
-  { id: "idle-wakeups-1", label: "Idle wakeups, 1 tab", unit: "/s", lowerIsBetter: true, kind: "session", get: (s) => s.idle.tabs1.total.wakeups },
+  { id: "idle-wakeups-1", label: "Idle wakeups, 1 tab", unit: "/s", lowerIsBetter: true, kind: "session", get: (s) => s.idle.tabs1?.total.wakeups },
   { id: "idle-wakeups-20", label: "Idle wakeups, 20 tabs", unit: "/s", lowerIsBetter: true, kind: "session", get: (s) => s.idle.tabs20.total.wakeups },
   { id: "idle-cpu-1-steady", label: "Idle CPU, 1 tab, settled (2 min after load)", unit: "%", lowerIsBetter: true, kind: "session", get: (s) => s.idle.tabs1steady?.total.cpu },
   { id: "idle-cpu-20-steady", label: "Idle CPU, 20 tabs, settled (2 min after the last load)", unit: "%", lowerIsBetter: true, kind: "session", get: (s) => s.idle.tabs20steady?.total.cpu },
@@ -1115,35 +1132,38 @@ function machine() {
 }
 
 function report(names) {
-  const samples = readSamples().filter((s) => s.ok);
+  const all = readSamples().filter((s) => names.includes(s.browser));
+  const samples = all.filter((s) => s.ok);
+  const failures = all.filter((s) => !s.ok && !samples.some((other) => other.key === s.key));
   const browsers = {};
+  const profiles = new Set(samples.filter((s) => names.includes(s.browser)).map((s) => s.profile ?? "full"));
+  if (profiles.size > 1) throw new Error("mixed idle profiles in --out");
+  const profile = [...profiles][0] ?? "full";
   for (const n of names) {
     const t = existsSync(join(templateDir(n), "template.json")) ? JSON.parse(readFileSync(join(templateDir(n), "template.json"), "utf8")) : null;
-    const app = bundleOf(n);
     const label = opt["version-label"].find((v) => v.startsWith(`${n}=`))?.slice(n.length + 1);
-    browsers[n] = { name: spec(n).name, version: label ?? info(app).version, chromium: chromiumOf(app, t) };
+    const mine = samples.filter((s) => s.browser === n);
+    const saved = mine.length && mine.every((s) => s.identity) ? mine[0].identity : null;
+    const chromium = saved?.chromiumVersion ?? t?.browser?.match(/\/(\d+\.\d+\.\d+\.\d+)$/)?.[1] ?? null;
+    const identity = saved ?? { version: t?.info?.version ?? info(bundleOf(n)).version, inferred: true };
+    browsers[n] = { ...identity, name: spec(n).name, version: label ?? identity.version, chromium, chromiumVersion: chromium };
     if (n !== baseOf(n)) browsers[n].variant = n.endsWith("-bg") ? "background-only copy (LSBackgroundOnly, ad hoc signed)" : n.slice(baseOf(n).length + 1);
   }
-  const rows = ROWS.map((row) => {
-    const per = {};
-    for (const n of names) {
-      const xs = samples.filter((s) => s.browser === n && s.kind === row.kind).map(row.get).filter(Number.isFinite);
-      per[n] = { ...browsers[n], median: round(median(xs)), min: round(Math.min(...xs)), max: round(Math.max(...xs)), n: xs.length };
-      if (!xs.length) Object.assign(per[n], { median: null, min: null, max: null });
-    }
-    return { id: row.id, label: row.label, unit: row.unit, lowerIsBetter: row.lowerIsBetter, ...(row.context ? { context: true } : {}), browsers: per };
-  }).filter((row) => Object.values(row.browsers).some((b) => b.n));
+  const rows = ROWS.map((row) => scoreRow(row, names, browsers, samples)).filter((row) => Object.values(row.browsers).some((b) => b.n || b.warning));
+  const warnings = [...failures.map(failureWarning), ...buildWarnings(browsers), ...names.filter((n) => browsers[n].inferred).map((n) => `${n} historical binary unverified. No build identity was captured with these samples`)];
   const result = {
+    valid: samples.length > 0 && !failures.length && !rows.some((r) => Object.values(r.browsers).some((b) => b.invalid?.length)),
+    failures,
     date: new Date().toISOString().slice(0, 10),
     machine: machine(),
-    harness: HARNESS,
+    harness: HARNESS, profile, warnings,
     browsers,
     rows,
     method: "scripts/benchmarks/perf/vs-browsers.md",
     notes: NOTES,
   };
   for (const row of result.rows) {
-    const ranked = Object.entries(row.browsers).filter(([, b]) => b.median !== null).sort((a, b) => (row.lowerIsBetter ? a[1].median - b[1].median : b[1].median - a[1].median));
+    const ranked = Object.entries(row.browsers).filter(([, b]) => b.median !== null && !b.warning).sort((a, b) => (row.lowerIsBetter ? a[1].median - b[1].median : b[1].median - a[1].median));
     row.best = ranked[0]?.[0] ?? null;
     if (row.id === "launch-restore") for (const [n, b] of Object.entries(row.browsers)) if (b.median === null && baseOf(n) === "dia") b.note = "Dia opens on its start view at launch; the restored tab stays hidden until it's chosen, so it never paints on its own";
     if (row.id === "newwindow") for (const [n, b] of Object.entries(row.browsers)) if (b.median === null) b.note = "Target.createTarget with newWindow opens a tab in the current window, not a new window";
@@ -1151,9 +1171,7 @@ function report(names) {
   return result;
 }
 
-function chromiumOf(app, template) {
-  const fromCdp = template?.browser?.match(/\/(\d+\.\d+\.\d+\.\d+)$/)?.[1];
-  if (fromCdp) return fromCdp;
+function chromiumOf(app) {
   for (const fw of readdirSync(join(app, "Contents/Frameworks")).filter((f) => f.endsWith(".framework"))) {
     const versions = existsSync(join(app, "Contents/Frameworks", fw, "Versions")) ? readdirSync(join(app, "Contents/Frameworks", fw, "Versions")) : [];
     const dotted = versions.find((v) => /^\d+\.\d+\.\d+\.\d+$/.test(v));
@@ -1171,7 +1189,7 @@ const NOTES = [
   "Chrome and Helium run as shipped: they bring themselves to the front at launch and on a tab switch, and fetch their Finch (variations) seed and components as usual. Dia runs in view without taking focus, signed in with a throwaway account. Ardia runs in its background test mode: it can't become the active app, its windows sit behind the owner's and report themselves as not occluded, and App Nap is off for it.",
   "Memory is phys_footprint summed over every process of the browser (app, helpers, GPU, renderers, utilities, anything running from its bundle); CPU and wakeups are rusage over the same processes.",
   "Measured on the owner's working Mac, in normal use: browsers interleaved run by run and rotated each round so the owner's activity falls on all of them alike; each figure is the median of the runs, with min–max and n.",
-  "Median, min–max and n over runs; a row is a win when the ranges don't overlap.",
+  "Paired changes compare matching round medians to the first browser using 2,000 bootstrap resamples. Overlap is flagged.",
 ];
 
 const round = (x) => (Number.isFinite(x) ? (Math.abs(x) >= 100 ? Math.round(x) : Math.round(x * 100) / 100) : null);
@@ -1182,10 +1200,16 @@ function table(result, names) {
   for (const row of result.rows) {
     const cells = names.map((n) => {
       const b = row.browsers[n];
-      if (b.median === null) return "–";
-      return b.n > 1 ? `${b.median} ${row.unit} (${b.min}–${b.max}, n=${b.n})` : `${b.median} ${row.unit}`;
+      const comparison = row.comparisons?.[n];
+      const warning = b.warning ? `**${b.warning}** ` : "";
+      if (b.median === null) return warning || "–";
+      const value = b.n > 1 ? `${b.median} ${row.unit} (${b.min}–${b.max}, n=${b.n})` : `${b.median} ${row.unit}`;
+      return warning + value + (comparison ? " · " + describeComparison(comparison) : "");
     });
     lines.push(`| ${row.label} | ${cells.join(" | ")} |`);
+  }
+  for (const row of result.rows) for (const [name, b] of Object.entries(row.browsers)) {
+    if (b.groups) lines.push(`\n${name} ${row.label} (MiB) · ${Object.entries(b.groups).map(([k, v]) => k + " " + round(v)).join(", ")}`);
   }
   return lines.join("\n");
 }
@@ -1194,12 +1218,11 @@ function breakdown(names) {
   const samples = readSamples().filter((s) => s.ok && s.kind === "session");
   const lines = [];
   for (const [label, get] of [
-    ["memory at 20 tabs, MB", (s) => mapKinds(s.memory.tabs20.kinds, (v) => v)],
-    ["memory at 1 tab, MB", (s) => mapKinds(s.memory.tabs1.kinds, (v) => v)],
-    ["idle wakeups/s at 1 tab", (s) => mapKinds(s.idle.tabs1.kinds, (v) => v.wakeups)],
+    ["idle wakeups/s at 1 tab", (s) => mapKinds(s.idle.tabs1?.kinds, (v) => v.wakeups)],
     ["idle wakeups/s at 20 tabs", (s) => mapKinds(s.idle.tabs20.kinds, (v) => v.wakeups)],
     ["idle CPU % at 20 tabs", (s) => mapKinds(s.idle.tabs20.kinds, (v) => v.cpu)],
   ]) {
+    if (!samples.some((s) => Object.keys(get(s)).length)) continue;
     lines.push(`\n${label} (median per process kind)`);
     for (const n of names) {
       const per = samples.filter((s) => s.browser === n).map(get);
@@ -1307,10 +1330,12 @@ if (command === "report") {
   const md = `${table(result, names)}\n${breakdown(names)}\n`;
   const json = { ...result, rows: result.rows.filter((r) => !r.context) };
   const keyOf = (n) => (n !== baseOf(n) && names.filter((m) => baseOf(m) === baseOf(n)).length === 1 ? baseOf(n) : n);
+  json.failures = json.failures.map((f) => ({ ...f, browser: keyOf(f.browser) }));
   json.browsers = Object.fromEntries(Object.entries(json.browsers).map(([n, b]) => [keyOf(n), b]));
   for (const row of json.rows) {
     row.browsers = Object.fromEntries(Object.entries(row.browsers).map(([n, b]) => [keyOf(n), b]));
     row.best = row.best && keyOf(row.best);
+    row.comparisons = Object.fromEntries(Object.entries(row.comparisons).map(([n, c]) => [keyOf(n), { ...c, control: keyOf(c.control) }]));
   }
   let written = json;
   if (opt["rivals-from"]) {
@@ -1333,9 +1358,12 @@ if (command === "report") {
     if (!warnings.length) log("stored rivals are current: no full rerun due");
   }
   writeFileSync(file, JSON.stringify(written, null, 2) + "\n");
-  if (opt.md) writeFileSync(resolve(opt.md), md);
-  else console.log(md);
+  const header = [...written.warnings.map((w) => `**WARNING · ${w}**`), ...Object.entries(written.browsers).map(([n, b]) => identityLine(n, b))].join("\n\n");
+  const markdown = header + "\n\n" + md;
+  if (opt.md) writeFileSync(resolve(opt.md), markdown);
+  else console.log(markdown);
   log(`wrote ${file}`);
+  if (!written.valid) log("INVALID measurements retained for diagnosis and excluded from scoring");
 } else if (command === "signin") {
   await startServer();
   try {

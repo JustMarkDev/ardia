@@ -59,7 +59,7 @@ impl PeekedFolder {
         set_folded(&browser, cx, &group, true);
         browser.settle_rows(cx);
         browser.keys(cx, "cmd-s");
-        browser.update(cx, |view, _, _| view.dock.snap(0.0));
+        browser.update(cx, |view, _, _| view.snap_dock(0.0));
         browser.redraw(cx);
         PeekedFolder {
             browser,

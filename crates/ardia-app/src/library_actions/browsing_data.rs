@@ -1,0 +1,189 @@
+use ardia_engine::{BrowsingDataKind, Services};
+use ardia_state::ProfileId;
+use ardia_state::actions::Action;
+use ardia_ui::ClearBrowsingData;
+use futures::channel::oneshot;
+
+use crate::coordinator::AppCoordinator;
+
+pub fn browsing_data_kinds(request: &ClearBrowsingData) -> Vec<BrowsingDataKind> {
+    let mut kinds = Vec::new();
+    if request.history {
+        kinds.push(BrowsingDataKind::History);
+    }
+    if request.site_data {
+        kinds.push(BrowsingDataKind::SiteData);
+        kinds.push(BrowsingDataKind::Cache);
+    }
+    kinds
+}
+
+impl AppCoordinator {
+    pub(crate) fn forget_history_in_engine(&self, profile: &ProfileId, urls: &[String]) {
+        if urls.is_empty() || profile.is_incognito() {
+            return;
+        }
+        let (Some(engine), Some(profile_dir)) = (self.engine(), self.service_profile_dir(profile))
+        else {
+            return;
+        };
+        let reply = Services::new(engine.as_ref(), &profile_dir)
+            .history()
+            .delete_urls(urls);
+        self.spawn_under(crate::counted::token(), async move {
+            if let Err(problem) = reply.await {
+                log::warn!("history pages weren't removed from the engine: {problem}");
+            }
+        });
+    }
+
+    pub fn clear_container_data_for(
+        &self,
+        profile: ProfileId,
+        container: ardia_state::ContainerId,
+    ) -> oneshot::Receiver<bool> {
+        let state = self.store().snapshot();
+        let owned = state
+            .profiles
+            .get(&profile)
+            .is_some_and(|owner| owner.container(&container).is_some());
+        if !owned {
+            let (answer, reply) = oneshot::channel();
+            let _ = answer.send(false);
+            return reply;
+        }
+        self.container_work(
+            crate::idle_profiles::ContainerWork::Clear,
+            crate::reconcile::canonical_profile_folder(&state, &profile),
+            self.engine_profile(&profile),
+            container,
+        )
+    }
+
+    pub fn clear_browsing_data_for(
+        &self,
+        profile: ProfileId,
+        request: ClearBrowsingData,
+    ) -> oneshot::Receiver<bool> {
+        let (answer, reply) = oneshot::channel();
+        let kinds = browsing_data_kinds(&request);
+        if kinds.is_empty() {
+            let _ = answer.send(false);
+            return reply;
+        }
+        let engine_side = (!profile.is_incognito())
+            .then(|| self.engine().zip(self.engine_profile(&profile)))
+            .flatten();
+        if engine_side.is_none() && !profile.is_incognito() {
+            let _ = answer.send(false);
+            return reply;
+        }
+        let carry_profile = self.store().snapshot().engine_profile(&profile);
+        let holds_carries = request.site_data || request.history;
+        let carries_settled =
+            holds_carries.then(|| crate::webkit::site_data::begin_site_data_clear(&carry_profile));
+        let data_dir = self.config().data_dir.clone();
+        struct BrowsingClearGuard {
+            data_dir: Option<std::path::PathBuf>,
+            profile: Option<String>,
+            site_data: bool,
+            history: bool,
+        }
+        impl BrowsingClearGuard {
+            fn finish(&mut self, site_data: bool, history: bool) {
+                if let Some(profile) = self.profile.take() {
+                    crate::webkit::site_data::end_site_data_clear(
+                        self.data_dir.as_deref(),
+                        &profile,
+                        site_data,
+                        history,
+                    );
+                }
+            }
+        }
+        impl Drop for BrowsingClearGuard {
+            fn drop(&mut self) {
+                self.finish(self.site_data, self.history);
+            }
+        }
+        let mut clear_guard = holds_carries.then(|| BrowsingClearGuard {
+            data_dir: data_dir.clone(),
+            profile: Some(carry_profile.clone()),
+            site_data: false,
+            history: false,
+        });
+        let since = request.since.map(|ms| ms as f64);
+        let me = self.weak();
+        let consent = crate::counted::token();
+        let webkit_profile = self.offers_webkit().then(|| carry_profile.clone());
+        self.spawn_under(consent.clone(), async move {
+            let carries_drained = match carries_settled {
+                Some(settled) => settled.await,
+                None => true,
+            };
+            let cleared = engine_side.map(|(engine, engine_profile)| {
+                engine.clear_browsing_data(engine_profile, &kinds, since)
+            });
+            let mut webkit_cleared = true;
+            if let Some(webkit_profile) = webkit_profile {
+                let (finished, cleared_webkit) = oneshot::channel();
+                crate::webkit::page::clear_browsing_data(
+                    &webkit_profile,
+                    request.history,
+                    request.site_data,
+                    request.site_data,
+                    request.since.map(|ms| ms as f64),
+                    Box::new(move |ok| {
+                        let _ = finished.send(ok);
+                    }),
+                );
+                webkit_cleared = cleared_webkit.await.unwrap_or(false);
+            }
+            let held_back = !carries_drained || !webkit_cleared;
+            if held_back {
+                ardia_telemetry::counts::add_for(
+                    consent.as_ref(),
+                    if carries_drained {
+                        "browsing_data_clear_webkit_failures"
+                    } else {
+                        "browsing_data_clear_carry_timeouts"
+                    },
+                    1,
+                );
+            }
+            if let Some(cleared) = cleared {
+                let ok = cleared.await;
+                if let Some(guard) = clear_guard.as_mut() {
+                    guard.finish(request.site_data, request.history);
+                }
+                ardia_telemetry::counts::add_for(
+                    consent.as_ref(),
+                    if ok.is_ok() && !held_back {
+                        "browsing_data_clears"
+                    } else {
+                        "browsing_data_clear_failures"
+                    },
+                    1,
+                );
+                if let Err(problem) = ok {
+                    log::warn!("browsing data wasn't cleared: {problem}");
+                    let _ = answer.send(false);
+                    return;
+                }
+            } else if let Some(guard) = clear_guard.as_mut() {
+                guard.finish(request.site_data, request.history);
+            }
+            if request.history
+                && let Some(me) = me.upgrade()
+            {
+                me.dispatch_quietly(Action::ClearHistory {
+                    profile,
+                    since: request.since,
+                    until: request.started_at,
+                });
+            }
+            let _ = answer.send(!held_back);
+        });
+        reply
+    }
+}

@@ -9,35 +9,11 @@ use serde_json::Value;
 
 use super::COMPUTER_TITLE;
 
+mod platform;
+pub(crate) use platform::*;
+
 pub fn device_name() -> String {
-    #[cfg(target_os = "linux")]
-    {
-        let mut buffer = [0u8; 256];
-        if unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) } == 0
-            && let Ok(name) = std::ffi::CStr::from_bytes_until_nul(&buffer)
-            && let Ok(name) = name.to_str().map(str::trim)
-            && !name.is_empty()
-        {
-            return name.to_owned();
-        }
-    }
-    #[cfg(target_os = "macos")]
-    {
-        use objc2::msg_send;
-        use objc2::rc::Retained;
-        use objc2::runtime::{AnyClass, AnyObject};
-        use objc2_foundation::NSString;
-        if let Some(class) = AnyClass::get(c"NSHost") {
-            let host: *mut AnyObject = unsafe { msg_send![class, currentHost] };
-            if !host.is_null() {
-                let name: Option<Retained<NSString>> = unsafe { msg_send![host, localizedName] };
-                if let Some(name) = name.map(|n| n.to_string()).filter(|n| !n.is_empty()) {
-                    return name;
-                }
-            }
-        }
-    }
-    format!("This {COMPUTER_TITLE}")
+    platform::computer_name().unwrap_or_else(|| format!("This {COMPUTER_TITLE}"))
 }
 
 pub type MainJob = Box<dyn FnOnce(&dyn MainThread) + Send>;
@@ -134,6 +110,15 @@ impl SyncHost {
 
     pub fn state(&self) -> Arc<BrowserState> {
         self.store.snapshot()
+    }
+
+    pub fn store_revision(&self) -> u64 {
+        self.store.revision()
+    }
+
+    pub fn snapshot_with_revision(&self) -> (Arc<BrowserState>, u64) {
+        let (revision, state) = self.store.current();
+        (state, revision)
     }
 
     pub fn quitting(&self) -> bool {

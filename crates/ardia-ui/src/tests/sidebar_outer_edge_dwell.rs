@@ -101,7 +101,7 @@ fn peek_out(cx: &mut TestAppContext, setup: Setup) -> Peeked {
     browser.keys(cx, "cmd-s");
     browser
         .handle
-        .update(cx, |view, _, _| view.dock.snap(0.0))
+        .update(cx, |view, _, _| view.snap_dock(0.0))
         .expect("open");
     browser.redraw(cx);
     assert!(browser.bounds(cx, "sidebar").is_none(), "the sidebar hides");

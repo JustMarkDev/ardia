@@ -1067,7 +1067,7 @@ impl BrowserWindowView {
                     }
                     crate::sidebar::tab_switcher::Step::Opened => {
                         use ardia_state::ctrl_tab_keys::{SWITCHER_BACKWARD, SWITCHER_FORWARD};
-                        use ardia_state::shortcuts::{Modifiers, Platform};
+                        use ardia_state::shortcuts::Modifiers;
 
                         let binding = if arg == Some("backward") {
                             SWITCHER_BACKWARD
@@ -1076,7 +1076,7 @@ impl BrowserWindowView {
                         };
                         self.switcher_modifiers = shortcut_modifiers.unwrap_or_else(|| {
                             self.state
-                                .shortcut_map(Platform::current())
+                                .shortcut_map(crate::platform::current(cx))
                                 .primary(binding)
                                 .map_or(Modifiers::NONE, |shortcut| shortcut.modifiers)
                         });
@@ -1638,7 +1638,7 @@ impl BrowserWindowView {
             | Command::SearchWithLittleArdia
             | Command::ArrangeInFront => self.host.run_app_command(window_id, id),
             Command::Undo | Command::Redo
-                if crate::window::command_home::home(command)
+                if crate::window::command_home::home_on(crate::platform::current(cx), command)
                     == crate::window::command_home::CommandHome::App =>
             {
                 self.host.run_app_command(window_id, id)

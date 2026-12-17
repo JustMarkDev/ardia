@@ -32,14 +32,16 @@ struct LibraryView: View {
       }
       .navigationTitle(section.title)
       .navigationBarTitleDisplayMode(.inline)
+      .toolbar(removing: showsPicker ? .title : nil)
       .navigationDestination(for: BookmarkNode.self) { folder in
         BookmarksList(parent: folder.id, title: folder.displayTitle)
       }
       .toolbar {
         if showsPicker {
-          ToolbarItem(placement: .principal) {
+          ToolbarItem(placement: .topBarLeading) {
             LibrarySwitcher(section: $section, budget: CGFloat(LibrarySwitcherFit.toolbarBudget(windowWidth: Double(width))))
           }
+          .sharedBackgroundVisibility(.hidden)
         }
         if section == .downloads {
           ToolbarItem(placement: .primaryAction) {

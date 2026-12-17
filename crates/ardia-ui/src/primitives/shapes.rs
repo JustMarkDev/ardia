@@ -1,7 +1,7 @@
 use ardia_theme::tokens::{hairline, radius};
 use gpui::{
-    AnyElement, App, Div, Hsla, IntoElement, ParentElement, RenderOnce, Styled, Window, div,
-    prelude::*, relative,
+    AnyElement, App, Div, Hsla, IntoElement, ParentElement, RenderOnce, SharedString, Styled,
+    Window, div, prelude::*, relative,
 };
 
 use crate::look::Palette;
@@ -104,6 +104,7 @@ pub struct ProgressTrack {
     height: f32,
     color: Hsla,
     track: Hsla,
+    fill_selector: Option<SharedString>,
 }
 
 pub fn progress_fraction(value: f32) -> f32 {
@@ -121,7 +122,13 @@ impl ProgressTrack {
             height: PROGRESS_TRACK_HEIGHT,
             track,
             color,
+            fill_selector: None,
         }
+    }
+
+    pub fn fill_selector(mut self, name: impl Into<SharedString>) -> Self {
+        self.fill_selector = Some(name.into());
+        self
     }
 
     pub fn height(mut self, height: f32) -> Self {
@@ -147,6 +154,9 @@ impl RenderOnce for ProgressTrack {
             .bg(self.track)
             .child(
                 div()
+                    .when_some(self.fill_selector, |fill, name| {
+                        fill.debug_selector(move || name.to_string())
+                    })
                     .h(px(self.height))
                     .w(relative(progress_fraction(self.value)))
                     .rounded(ends)

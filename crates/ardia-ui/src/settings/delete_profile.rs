@@ -3,8 +3,18 @@ const DELETE_PROFILE_WARNING: &str =
 const DELETE_PROFILE: &str = "Delete Profile";
 
 pub fn delete_profile_question(name: &str) -> crate::host::Confirmation {
+    delete_profile_question_on(ardia_state::platform::Platform::current(), name)
+}
+
+pub fn delete_profile_question_on(
+    platform: ardia_state::platform::Platform,
+    name: &str,
+) -> crate::host::Confirmation {
     crate::host::Confirmation {
-        title: if cfg!(target_os = "linux") {
+        title: if ardia_state::platform::PlatformProfile::for_os(platform)
+            .chrome
+            .inline_delete_profile_dialog
+        {
             crate::i18n::tf("Delete “{name}”?", &[("name", name)])
         } else {
             format!("Delete “{name}”?")

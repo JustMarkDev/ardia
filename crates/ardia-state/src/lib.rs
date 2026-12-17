@@ -40,6 +40,7 @@ pub mod persistence;
 pub mod pin_handoff;
 pub mod pin_share;
 pub mod pin_tables;
+pub mod platform;
 pub mod platform_copy;
 pub mod plist;
 pub mod plugin_pages;

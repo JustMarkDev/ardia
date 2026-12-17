@@ -28,16 +28,21 @@ use crate::window::chrome::{Chrome, ChromeUi};
 use crate::window::layout::{ChromeLayout, LayoutInput, chrome_layout, little_ardia_layout};
 use crate::window::native_views::NativeViews;
 use crate::window::page_overlays::{PaneOverlayMsg, PaneOverlays};
+pub use keep_on_top::{KEEP_ON_TOP_COMMAND, KeepOnTopButton, keep_on_top_button};
 
+mod extensions;
 pub mod find;
 pub mod gestures;
+pub mod keep_on_top;
 mod page_focus;
 mod panel;
 pub mod small_chrome;
 
+pub use extensions::field_anchor;
+use extensions::{bar_profile, field_trailing};
 use small_chrome::{
     NAV_CENTER_PAST_ZOOM, SMALL_BAR_BUTTON, SMALL_BAR_GAP, SMALL_FIELD_GAP, SMALL_FIELD_HEIGHT,
-    SMALL_INSET, SmallButton, TRAFFIC_LIGHT_PITCH, buttons_width, page_label, small_button,
+    SMALL_INSET, SmallButton, TRAFFIC_LIGHT_PITCH, page_label, small_button,
 };
 
 pub(crate) const WINDOW_TITLE: &str = "Little Ardia";
@@ -50,6 +55,11 @@ pub struct LittleBarState {
 }
 
 pub fn handles_command(id: &str) -> bool {
+    handles_command_on(crate::platform::Platform::current(), id)
+}
+
+pub(crate) fn handles_command_on(platform: crate::platform::Platform, id: &str) -> bool {
+    use crate::window::command_home::{CommandHome, home_of_on};
     matches!(
         id,
         "closeTab"
@@ -76,17 +86,13 @@ pub fn handles_command(id: &str) -> bool {
             | "nextProfile"
             | "previousProfile"
             | "searchWithLittleArdia"
+            | "toggleKeepOnTop"
     ) || id.starts_with("switchProfile:")
-        || runs_in_the_app(id)
+        || (matches!(id, "std:undo:" | "std:redo:")
+            && home_of_on(platform, id) == Some(CommandHome::App))
         || ardia_state::commands::Command::parse_id(id).is_some_and(|(command, arg)| {
             crate::settings::SettingsDestination::from_command(command, arg, None).is_some()
         })
-}
-
-fn runs_in_the_app(id: &str) -> bool {
-    matches!(id, "std:undo:" | "std:redo:")
-        && crate::window::command_home::home_of(id)
-            == Some(crate::window::command_home::CommandHome::App)
 }
 
 pub struct LittleArdiaWindowView {
@@ -103,6 +109,7 @@ pub struct LittleArdiaWindowView {
     focus: FocusHandle,
     rename: Entity<TextInput>,
     pub(crate) natives: NativeViews,
+    popup_natives: NativeViews,
     pub(crate) backdrop: BackdropDriver,
     removed: bool,
     page_focus_parked: bool,
@@ -183,7 +190,8 @@ impl LittleArdiaWindowView {
             host.host_signal(),
             crate::host_data::HostTopics::PAGE
                 | crate::host_data::HostTopics::SITE
-                | crate::host_data::HostTopics::MENU_CLOSED,
+                | crate::host_data::HostTopics::MENU_CLOSED
+                | crate::host_data::HostTopics::EXTENSIONS,
             window,
             cx,
             Self::on_host_data,
@@ -210,6 +218,7 @@ impl LittleArdiaWindowView {
             focus,
             rename,
             natives: NativeViews::default(),
+            popup_natives: NativeViews::default(),
             backdrop: BackdropDriver::default(),
             removed: false,
             page_focus_parked: false,
@@ -374,6 +383,7 @@ impl LittleArdiaWindowView {
         crate::omnibox::motion::forget_window(self.window_id.as_str());
         crate::sidebar::strip_drag::note_window_floating(&self.window_id, false);
         self.natives.release_all(self.gpui_window, cx);
+        self.popup_natives.release_all(self.gpui_window, cx);
         self.host.unregister_gpui_window(self.window_id.clone());
     }
 
@@ -711,11 +721,24 @@ impl LittleArdiaWindowView {
                 | PaneOverlayMsg::ShowFullHistory),
             ) => self.history(msg, cx),
             Msg::CloseOverlays => {
-                if self.history_menu.close_history() || self.menu.take().is_some() {
+                if self.history_menu.close_history()
+                    || self.menu.take().is_some()
+                    || self.close_extension_popup()
+                {
                     cx.notify();
                 } else {
                     self.close_panel(window, cx);
                 }
+            }
+            Msg::AskRemoveExtension(extension) => {
+                crate::popovers::extension_menus::ask_remove_extension(
+                    &self.host,
+                    &self.window_id,
+                    &self.emit,
+                    &extension,
+                    window,
+                    cx,
+                );
             }
             Msg::Menu(menu) => {
                 self.menu = menu;
@@ -786,7 +809,7 @@ impl LittleArdiaWindowView {
             crate::plugins::commands::run_action(id, private, cx);
             return;
         }
-        if !handles_command(id) {
+        if !handles_command_on(crate::platform::current(cx), id) {
             log::debug!("{id} does nothing in Little Ardia");
             return;
         }
@@ -824,7 +847,7 @@ impl LittleArdiaWindowView {
             }
             "littleArdia:copyLink" => self.copy_link(cx),
             "littleArdia:profileMenu" => {}
-            "std:undo:" | "std:redo:" | "searchWithLittleArdia" => {
+            "std:undo:" | "std:redo:" | "searchWithLittleArdia" | "toggleKeepOnTop" => {
                 self.host.run_app_command(self.window_id.clone(), id)
             }
             "copyUrl" => {
@@ -1078,7 +1101,9 @@ impl LittleArdiaWindowView {
             self.on_page_swipes(window, cx);
             self.redraw_for_replace_note(cx);
         }
-        if topics.contains(crate::host_data::HostTopics::SITE) {
+        if topics.intersects(
+            crate::host_data::HostTopics::SITE | crate::host_data::HostTopics::EXTENSIONS,
+        ) {
             cx.notify();
         }
     }
@@ -1192,8 +1217,7 @@ impl LittleArdiaWindowView {
             cx.notify();
         } else if self.panel.is_open() {
             self.dismiss_open_panel(window, cx);
-        } else if self.menu.is_some() {
-            self.menu = None;
+        } else if self.menu.take().is_some() || self.close_extension_popup() {
             cx.notify();
         } else if self
             .state
@@ -1460,6 +1484,10 @@ impl LittleArdiaWindowView {
             profile_alpha: 1.0,
             toast_hold: self.toast_hold,
             address_press: self.address_press.clone(),
+            keep_on_top: KeepOnTopButton::shown(
+                crate::window::offers_keep_on_top_button(cx),
+                crate::sidebar::strip_drag::window_floating(&self.window_id),
+            ),
             ..ChromeUi::default().with_scale(window)
         };
         let native_menu = if self.host.native_menus() {
@@ -1561,7 +1589,15 @@ impl LittleArdiaWindowView {
             nav_center(chrome.layout.window_frame, 1.0),
         );
         let panel_open = self.panel.is_open();
-        let catcher_shown = panel_open || history_menu.is_some();
+        let popup = self.host.extension_popup(&self.window_id);
+        let body = crate::popovers::extensions::popup_body(
+            &mut self.popup_natives,
+            popup.as_ref(),
+            self.look.page_background(),
+            window,
+            cx,
+        );
+        let catcher_shown = panel_open || history_menu.is_some() || popup.is_some();
         let panel_layer = crate::omnibox::motion::panel_layer(&chrome, &self.panel, window, cx);
         let menu = self.menu.clone();
         let page_full = self.state.fullscreen_tab(self.window_id.as_str()).is_some();
@@ -1667,6 +1703,11 @@ impl LittleArdiaWindowView {
                     .with_priority(1),
                 )
             })
+            .when_some(popup, |this, popup| {
+                let card =
+                    crate::popovers::extensions::extension_popup(&chrome, &popup, width, body);
+                this.child(deferred(card).with_priority(2))
+            })
             .when_some(toast_layer, |this, toasts| {
                 this.child(deferred(toasts).with_priority(2))
             })
@@ -1755,25 +1796,6 @@ pub fn field_left(frame: crate::window::caption_buttons::WindowFrame) -> f32 {
 
 const BAR_BUTTONS: usize = 2;
 
-fn bar_profile(c: &Chrome) -> Option<Arc<ardia_state::profiles::Profile>> {
-    profile_button_shown(c.state, c.window)
-        .then(|| c.state.profile(c.window.profile_id.as_str()).cloned())
-        .flatten()
-}
-
-fn field_right(c: &Chrome) -> f32 {
-    let count = BAR_BUTTONS + usize::from(bar_profile(c).is_some());
-    SMALL_INSET + buttons_width(count) + SMALL_FIELD_GAP
-}
-
-pub fn field_anchor(c: &Chrome) -> crate::omnibox::frame::UrlAnchor {
-    crate::omnibox::frame::UrlAnchor {
-        left: field_left(c.layout.window_frame),
-        top: (LITTLE_ARDIA_BAR_HEIGHT - SMALL_FIELD_HEIGHT) / 2.0,
-        width: (c.layout.width - field_left(c.layout.window_frame) - field_right(c)).max(0.0),
-    }
-}
-
 pub fn profile_button_shown(
     state: &BrowserState,
     window: &ardia_state::windows::BrowserWindow,
@@ -1794,7 +1816,13 @@ fn little_bar(
     let has_url = tab.is_some_and(|t| !t.url.is_empty());
     let link = crate::keybindings::hint(c.state, "copyUrl");
     let open = crate::keybindings::hint(c.state, "openFile");
-    let buttons = vec![
+    let mut buttons = Vec::with_capacity(BAR_BUTTONS + 1);
+    match c.ui.keep_on_top {
+        KeepOnTopButton::Hidden => {}
+        KeepOnTopButton::Pinned => buttons.push(keep_on_top_button(true)),
+        KeepOnTopButton::Unpinned => buttons.push(keep_on_top_button(false)),
+    }
+    buttons.extend([
         SmallButton {
             id: "little-copy".into(),
             glyph: if bar.copied { Icon::Check } else { Icon::Link },
@@ -1809,9 +1837,9 @@ fn little_bar(
             disabled: false,
             msg: Msg::Command(SharedString::new_static("littleArdia:promote")),
         },
-    ];
+    ]);
     let profile = bar_profile(c);
-    let field_right = field_right(c);
+    let (field_right, extensions) = field_trailing(c);
     div()
         .id("little-ardia-bar")
         .debug_selector(|| "little-ardia-bar".into())
@@ -1859,6 +1887,8 @@ fn little_bar(
                 .top(px(button_top))
                 .flex()
                 .gap(px(SMALL_BAR_GAP))
+                .items_center()
+                .children(extensions.zip(tab).map(|(row, tab)| row.render(c, tab)))
                 .children(buttons.into_iter().map(|button| small_button(c, button)))
                 .when_some(profile, |this, profile| {
                     let emit = c.emit.clone();

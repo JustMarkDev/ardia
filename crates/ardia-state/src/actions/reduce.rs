@@ -8,6 +8,13 @@ impl Tx<'_> {
             return Ok(());
         }
         let clear_origins = self.affected_origin_tabs(&action);
+        if matches!(
+            action,
+            Action::MoveGroupToProfile { .. } | Action::MoveGroupToWindow { .. }
+        ) {
+            self.clear_split_origins_for(&clear_origins);
+            return self.run(action);
+        }
         self.run(action)?;
         self.clear_split_origins_for(&clear_origins);
         Ok(())

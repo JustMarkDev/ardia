@@ -6,6 +6,7 @@ nonisolated public enum SettingsPage: Hashable, Sendable {
   case pictureInPicture
   case search
   case searchEngine
+  case siteSearches
   case experimental
   case appearance
   case appIcon
@@ -34,6 +35,7 @@ nonisolated public enum SettingsPage: Hashable, Sendable {
     case "pictureInPicture": self = .pictureInPicture
     case "search": self = .search
     case "searchEngine": self = .searchEngine
+    case "siteSearches": self = .siteSearches
     case "experimental": self = .experimental
     case "appearance": self = .appearance
     case "appIcon": self = .appIcon
@@ -64,6 +66,7 @@ nonisolated public enum SettingsPage: Hashable, Sendable {
     case .pictureInPicture: String(localized: "Picture in Picture")
     case .search: String(localized: "Search")
     case .searchEngine: String(localized: "Search Engine")
+    case .siteSearches: SiteSearchCopy.title
     case .experimental: String(localized: "Experimental")
     case .appearance: String(localized: "Appearance")
     case .appIcon: String(localized: "App Icon")
@@ -104,32 +107,59 @@ nonisolated public struct SettingsRootRow: Hashable, Sendable, Identifiable {
   public var page: SettingsPage
   public var systemImage: String
   public var tint: String
+  var keywords = ""
 
   public var id: SettingsPage { page }
-
-  public static func groups(_ offers: SettingsOffers) -> [[SettingsRootRow]] {
-    [
-      [
-        SettingsRootRow(page: .general, systemImage: "gearshape.fill", tint: "neutral"),
-        SettingsRootRow(page: .passwords, systemImage: "key.fill", tint: "green"),
-        SettingsRootRow(page: .tabs, systemImage: "square.on.square.fill", tint: "orange"),
-      ],
-      [
-        SettingsRootRow(page: .appearance, systemImage: "circle.lefthalf.filled", tint: "indigo"),
-        SettingsRootRow(page: .search, systemImage: "magnifyingglass", tint: "blue"),
-        SettingsRootRow(page: .pictureInPicture, systemImage: "pip.fill", tint: "green"),
-      ],
-      [
-        SettingsRootRow(page: .siteSettings, systemImage: "globe", tint: "teal"),
-        SettingsRootRow(page: .airTraffic, systemImage: "airplane", tint: "deepBlue"),
-        SettingsRootRow(page: .experimental, systemImage: "sparkles", tint: "purple"),
-      ],
-    ]
-    .map { group in group.filter { $0.page.isOffered(offers) } }
-    .filter { !$0.isEmpty }
-  }
+  var title: String { page == .sync ? String(localized: "Sync With Mac") : page.title }
 
   public static func rows(_ offers: SettingsOffers) -> [SettingsRootRow] {
-    groups(offers).flatMap(\.self)
+    [
+      SettingsRootRow(page: .sync, systemImage: "macbook.and.iphone", tint: "blue", keywords: "connect pair devices folder recovery phrase QR code"),
+      SettingsRootRow(page: .general, systemImage: "gearshape.fill", tint: "neutral", keywords: "open app links privacy clear data on exit share anonymous usage stats set up again"),
+      SettingsRootRow(page: .passwords, systemImage: "key.fill", tint: "green", keywords: "autofill save logins face ID"),
+      SettingsRootRow(page: .tabs, systemImage: "square.on.square.fill", tint: "orange", keywords: "tab view grid stack archive inactive archived export open"),
+      SettingsRootRow(page: .appearance, systemImage: "circle.lefthalf.filled", tint: "indigo", keywords: "color light dark mode interface style glass clarity bar tint start page"),
+      SettingsRootRow(page: .search, systemImage: "magnifyingglass", tint: "blue", keywords: "engine suggestions"),
+      SettingsRootRow(page: .pictureInPicture, systemImage: "pip.fill", tint: "green", keywords: "PiP video keep playing in the background mini player skip length"),
+      SettingsRootRow(page: .siteSettings, systemImage: "globe", tint: "teal", keywords: "content blocking adblock ads trackers cookie banners permissions camera microphone location night shade swipe navigate collapse bottom bar"),
+      SettingsRootRow(page: .airTraffic, systemImage: "airplane", tint: "deepBlue", keywords: "links rules spaces incognito"),
+      SettingsRootRow(page: .experimental, systemImage: "sparkles", tint: "purple", keywords: offers.pinchToSummarize ? "pinch to summarize summary" : ""),
+    ].filter { $0.page.isOffered(offers) }
+  }
+
+  @MainActor static func rows(matching query: String, in services: any SettingsServices) -> [SettingsRootRow] {
+    let offers = services.offers
+    let home = rows(offers)
+    let terms = query.split(whereSeparator: \.isWhitespace).map(String.init)
+    guard !terms.isEmpty else { return home }
+
+    let engines = services.syncedEngine ?? services.engines.map(\.name).joined(separator: " ")
+    let nested = [
+      SettingsRootRow(page: .defaultBrowser, systemImage: "safari.fill", tint: "blue"),
+      SettingsRootRow(page: .notifications, systemImage: "bell.fill", tint: "red", keywords: "alerts downloads"),
+      SettingsRootRow(page: .clearData, systemImage: "trash.fill", tint: "red", keywords: "privacy delete history cookies cache archived tabs"),
+      SettingsRootRow(page: .whatsSent, systemImage: "hand.raised.fill", tint: "blue", keywords: "privacy telemetry anonymous usage stats analytics"),
+      SettingsRootRow(page: .about, systemImage: "info.circle.fill", tint: "neutral", keywords: "version build release notes source code"),
+      SettingsRootRow(page: .licenses, systemImage: "doc.text.fill", tint: "neutral"),
+      SettingsRootRow(page: .theme, systemImage: "paintpalette.fill", tint: "indigo", keywords: "edit colors"),
+      SettingsRootRow(page: .appIcon, systemImage: "app.fill", tint: "indigo"),
+      SettingsRootRow(page: .searchEngine, systemImage: "magnifyingglass", tint: "blue", keywords: engines),
+      SettingsRootRow(page: .siteSearches, systemImage: "globe", tint: "blue", keywords: "custom shortcuts keywords"),
+      SettingsRootRow(page: .filterLists, systemImage: "line.3.horizontal.decrease.circle.fill", tint: "teal", keywords: "content blockers"),
+      SettingsRootRow(page: .trustedSites, systemImage: "checkmark.shield.fill", tint: "green", keywords: "exceptions allowlist"),
+      SettingsRootRow(page: .myFilters, systemImage: "text.badge.checkmark", tint: "teal", keywords: "custom rules"),
+    ].filter { $0.page.isOffered(offers) && ($0.page != .theme || services.themes != nil) }
+
+    var titles: [SettingsRootRow] = []
+    var related: [SettingsRootRow] = []
+    for row in home + nested {
+      let title = row.title
+      if terms.allSatisfy({ title.localizedStandardContains($0) }) {
+        titles.append(row)
+      } else if terms.allSatisfy({ title.localizedStandardContains($0) || row.keywords.localizedStandardContains($0) }) {
+        related.append(row)
+      }
+    }
+    return titles + related
   }
 }

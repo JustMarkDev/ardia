@@ -50,9 +50,17 @@ static NSPoint gSwipeTravel;
     if (NSWindow *waiting = gSwipeMomentum) [[self forWindow:waiting] swipeInterrupted];
     gSwipeMomentum = nil;
     [self abandonSwipeOn:gSwipeWindow];
-    if (phase != NSEventPhaseBegan) return NO;
     ArdiaPiPController *controller = [self swipeTargetFor:event];
     if (!controller) return NO;
+    if (phase != NSEventPhaseBegan) {
+      const BOOL pinchable = phase == NSEventPhaseMayBegin && [ArdiaPiPZoom enabled] && [ArdiaPiPZoom zooms:controller.window];
+      if (pinchable) {
+        NoteGesture(@"fingers resting window=%ld appActive=%d systemActive=%d", (long)controller.window.windowNumber, NSApp.isActive,
+                    NSRunningApplication.currentApplication.active);
+        ActivateWithOnlyPictureInPicture(controller, YES);
+      }
+      return NO;
+    }
     NSString *passes = !ThrowEnabled() ? @"throw off" : !event.hasPreciseScrollingDeltas ? @"not precise" : (event.modifierFlags & NSEventModifierFlagCommand) ? @"command held" : nil;
     NoteGesture(@"swipe %@ window=%ld appActive=%d", passes ? [@"passed: " stringByAppendingString:passes] : @"began", (long)controller.window.windowNumber, NSApp.isActive);
     if (passes) return NO;

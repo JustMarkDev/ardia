@@ -189,7 +189,7 @@ fn a_link_dropped_on_the_new_tab_row_follows_the_new_tab_position_in_the_backgro
 fn a_link_dropped_on_the_floating_sidebar_is_saved_in_the_background(cx: &mut TestAppContext) {
     let (browser, first) = two_tabs_first_shown(cx);
     browser.keys(cx, "cmd-s");
-    browser.update(cx, |view, _, _| view.dock.snap(0.0));
+    browser.update(cx, |view, _, _| view.snap_dock(0.0));
     browser.redraw(cx);
     browser.update(cx, |view, window, cx| {
         view.handle(Msg::EdgeHover(false), window, cx);

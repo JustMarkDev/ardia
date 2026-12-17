@@ -44,7 +44,7 @@ deployed with the new entry by the time the update reaches people.
 Ardia is one app with two Sparkle channels. A stable item in the appcast has no channel; a nightly item carries
 `<sparkle:channel>nightly</sparkle:channel>` (`generate_appcast --channel nightly`). Sparkle skips items on a channel the
 app doesn't allow, and allows none by default, so every shipped build (all on Sparkle 2.9.6, which has channels) and
-every copy on Stable sees only stable items. A copy on Nightly allows `nightly` (`crates/ardia-app/src/updater.rs`) and so gets the newest of both.
+every copy on Stable sees only stable items. A copy on Nightly allows `nightly` (`crates/ardia-app/src/updater/channel.rs`) and so gets the newest of both.
 
 - **Which channel a copy is on.** Settings › General › "Update channel" (Stable / Nightly), kept in the defaults key
   `ACUpdateChannel`. Until the user picks, it's the channel of the build that first ran: the `ACUpdateChannel` key in
@@ -108,7 +108,7 @@ every copy on Stable sees only stable items. A copy on Nightly allows `nightly` 
   every nightly's own item.
 - **Switching.** Leaving Nightly drops a nightly Sparkle holds (staged for install on quit, downloading, or shown in
   its window) through Sparkle itself: the app answers Skip, and Sparkle's installer cancels and clears its own folder
-  (`crates/ardia-app/src/updater.rs`). Ardia never moves
+  (`crates/ardia-app/src/updater/staging.rs`). Ardia never moves
   or deletes anything in Sparkle's folder or its cache. Quit waits for the drop, also while a switch is still in flight
   with Sparkle busy, and for a staged entry it can't read, which it asks Sparkle to resume so a live installer still
   gets the Skip; whatever happens, quit goes by 8 s. A copy nothing drops in time (a leftover with no installer, or

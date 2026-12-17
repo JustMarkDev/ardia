@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ratchetCheck, ratchetInit, windowStats } from "./frames-phase.mjs";
+import { summary } from "./native-summary.mjs";
+import { frameTable, ratchetCheck, ratchetInit, windowStats } from "./frames-phase.mjs";
 
 const R = 1000 / 120;
 const ticks = (times) => times.map((ts) => ({ k: "f", ts, now: ts + 0.4, tgt: ts + R }));
@@ -82,4 +83,16 @@ test("ratchet: a count with no proof is advisory, one with proof gates", () => {
   const ratchet = { proof: { layoutPasses: null, uiBlocks: "scripts/benchmarks/perf/frames.md" }, ceilings: { "tab switch": { layoutPasses: 25, uiBlocks: 100 } } };
   const rows = ratchetCheck(runs("tab switch", [{ layoutPasses: 30, uiBlocks: 120 }]), ratchet);
   assert.deepEqual(rows.map((r) => [r.key, r.over, r.proven]), [["layoutPasses", true, false], ["uiBlocks", true, true]]);
+});
+
+test("GPUI reports missed display intervals and omits RN counters even when zero", () => {
+  const r = { meta: { kind: "gpui" }, launch: [], session: [], ...runs("scroll", [{ dropped: 5, layoutPasses: 0, mountBatches: 0, jsBusy: 0 }]) };
+  const table = frameTable({ build: r });
+  assert.match(table, /refresh intervals skipped/);
+  assert.match(table, /\| 5 \|/);
+  assert.doesNotMatch(table, /JS thread|layout passes|mount batches|React/);
+  assert.equal(summary(r).find((row) => row.name.includes("refresh intervals skipped")).median, 5);
+  assert.ok(!summary(r).some((row) => /JS thread|layout passes/.test(row.name)));
+  delete r.meta;
+  assert.match(frameTable({ legacy: r }), /JS thread busy.*layout passes.*mount batches/);
 });

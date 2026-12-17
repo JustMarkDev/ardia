@@ -1,0 +1,179 @@
+#[cfg(not(target_os = "macos"))]
+#[path = "dialogs/gpui.rs"]
+mod platform;
+#[cfg(target_os = "macos")]
+#[path = "dialogs/macos.rs"]
+mod platform;
+
+use ardia_state::WindowId;
+use ardia_ui::{Confirmation, NativeMenuItem};
+use futures::channel::oneshot;
+#[cfg(target_os = "macos")]
+pub(crate) use platform::sheet_parent;
+
+use crate::coordinator::AppCoordinator;
+
+impl AppCoordinator {
+    pub fn native_menu(&self, items: Vec<NativeMenuItem>) -> oneshot::Receiver<Option<String>> {
+        self.native_menu_at(items, None)
+    }
+
+    pub(crate) fn native_menu_at(
+        &self,
+        items: Vec<NativeMenuItem>,
+        bounds: Option<gpui::Bounds<gpui::Pixels>>,
+    ) -> oneshot::Receiver<Option<String>> {
+        let (answer, reply) = oneshot::channel();
+        let test = std::env::var(crate::control_peer::TEST_ENV).ok();
+        let test_file = crate::menu_test::test_file(
+            self.config.scratch,
+            self.config.data_dir.as_deref(),
+            test.as_deref(),
+        );
+        if let Some(file) = test_file {
+            let _ = answer.send(crate::menu_test::answer(&items, &file));
+            return reply;
+        }
+        if self.config.background {
+            log::info!(
+                "pop-up menu (not shown): {}",
+                crate::menu_test::describe(&items)
+            );
+        }
+        self.spawn_under(crate::counted::token(), async move {
+            crate::popup_host::popup_menu(
+                &items,
+                bounds,
+                Box::new(move |chosen| {
+                    let _ = answer.send(chosen);
+                }),
+            );
+        });
+        reply
+    }
+
+    fn test_confirm(&self, question: &Confirmation) -> Option<oneshot::Receiver<bool>> {
+        self.test_confirm_titled(question, "Cancel")
+    }
+
+    pub(crate) fn a_person_can_see_questions(&self) -> bool {
+        let test = std::env::var(crate::control_peer::TEST_ENV).ok();
+        !self.config.background
+            || crate::menu_test::dialog_test_file(
+                self.config.scratch,
+                self.config.data_dir.as_deref(),
+                test.as_deref(),
+            )
+            .is_some()
+    }
+
+    fn test_confirm_titled(
+        &self,
+        question: &Confirmation,
+        cancel: &str,
+    ) -> Option<oneshot::Receiver<bool>> {
+        let test = std::env::var(crate::control_peer::TEST_ENV).ok();
+        let file = crate::menu_test::dialog_test_file(
+            self.config.scratch,
+            self.config.data_dir.as_deref(),
+            test.as_deref(),
+        )?;
+        let (answer, reply) = oneshot::channel();
+        let _ = answer.send(crate::menu_test::confirm_answer_titled(
+            question, cancel, &file,
+        ));
+        Some(reply)
+    }
+
+    pub fn ask_attached(
+        &self,
+        window: &mut gpui::Window,
+        cx: &mut gpui::App,
+        question: Confirmation,
+    ) -> oneshot::Receiver<bool> {
+        if let Some(reply) = self.test_confirm(&question) {
+            return reply;
+        }
+        self.prompt_attached(window, cx, question)
+    }
+
+    pub fn hold_confirmations(&self) {
+        self.bridge.lock().confirm_hold.get_or_insert_with(Vec::new);
+    }
+
+    pub fn held_confirmations(&self) -> usize {
+        self.bridge.lock().confirm_hold.as_ref().map_or(0, Vec::len)
+    }
+
+    pub fn answer_held_confirmations(&self, yes: bool) {
+        let held = self.bridge.lock().confirm_hold.take().unwrap_or_default();
+        for answer in held {
+            let _ = answer.send(yes);
+        }
+    }
+
+    pub fn ask_in_window(
+        &self,
+        window: &WindowId,
+        question: Confirmation,
+    ) -> oneshot::Receiver<bool> {
+        self.ask_in_window_titled(window, question, "Cancel")
+    }
+
+    pub fn ask_in_window_titled(
+        &self,
+        window: &WindowId,
+        question: Confirmation,
+        cancel: &str,
+    ) -> oneshot::Receiver<bool> {
+        self.ask_in_window_unless_unshown(window, question, cancel, false)
+    }
+
+    pub fn ask_in_window_unless_unshown(
+        &self,
+        window: &WindowId,
+        question: Confirmation,
+        cancel: &str,
+        unshown: bool,
+    ) -> oneshot::Receiver<bool> {
+        if let Some(reply) = self.test_confirm_titled(&question, cancel) {
+            return reply;
+        }
+        let (answer, reply) = oneshot::channel();
+        let answer = {
+            let mut bridge = self.bridge.lock();
+            match bridge.confirm_hold.as_mut() {
+                Some(held) => {
+                    held.push(answer);
+                    return reply;
+                }
+                None => answer,
+            }
+        };
+        self.prompt_in_window(window, question, cancel, unshown, answer);
+        reply
+    }
+
+    pub fn ask_in_window_seen(
+        &self,
+        window: &WindowId,
+        question: Confirmation,
+    ) -> oneshot::Receiver<Option<bool>> {
+        let (answer, reply) = oneshot::channel();
+        let given = self.test_confirm_titled(&question, "Cancel").or_else(|| {
+            let mut bridge = self.bridge.lock();
+            let held = bridge.confirm_hold.as_mut()?;
+            let (said, given) = oneshot::channel();
+            held.push(said);
+            Some(given)
+        });
+        if let Some(given) = given {
+            self.spawn_under(crate::counted::token(), async move {
+                let _ = answer.send(given.await.ok());
+            });
+            return reply;
+        }
+        self.prompt_in_window_seen(window, question, answer);
+        reply
+    }
+}

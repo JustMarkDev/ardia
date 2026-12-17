@@ -121,7 +121,7 @@ fn measure(id: ElementId) -> impl IntoElement {
 }
 
 pub fn rise(id: impl Into<ElementId>, element: impl IntoElement, rise: Rise) -> AnyElement {
-    rise_over(id, element, rise, duration::BASE, Curve::Enter)
+    rise_over(id, element, rise, duration::base(), Curve::Enter)
 }
 
 pub fn rise_over(

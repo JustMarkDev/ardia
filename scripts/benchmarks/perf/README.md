@@ -4,6 +4,23 @@ How to measure Ardia and gate a release on it. Every script prints its flags wit
 documents the same flags, so you don't need to read the rest of a script to run it. Results from past
 comparisons: [0.2.19 → 0.2.20](0.2.19-to-0.2.20.md), [0.2.22 → 0.2.23](0.2.22-to-0.2.23.md), [0.2.23 → 0.2.24](0.2.23-to-0.2.24.md), [0.2.24 → 0.2.25](0.2.24-to-0.2.25.md), [0.2.25 → 0.2.26](0.2.25-to-0.2.26.md), [0.2.26 → 0.2.27](0.2.26-to-0.2.27.md).
 
+## Core Browser Vitals
+
+Run from the repository root on a quiet machine. Each browser gets a fresh profile per round, copied from its own prepared profile. Ardia launches in background mode. Use a dedicated desktop for rivals as they may activate. Linux needs a graphical session (Xvfb works in a container) and uses xdotool for native X11 window timing.
+
+```sh
+node scripts/benchmarks/desktop/vitals.mjs --dry-run
+node scripts/benchmarks/desktop/vitals.mjs --out target/vitals
+node scripts/benchmarks/desktop/vitals.mjs --browser ardia-control=/path/to/Control.app --browser ardia-next=/path/to/Candidate.app
+node scripts/benchmarks/desktop/vitals.mjs --mode release --suite /path/to/Speedometer
+```
+
+Dev runs three rotated rounds. Each round measures launch, page and window actions, scrolling, memory and one quiet 20-tab interval (20 s settle, 30 s idle). Release adds installed rivals. Pass a local Speedometer 3.1 checkout with `--suite` in release or `--include-web --suite` in dev. The existing macOS `xbench.mjs run --fast` keeps the older fixture and uses one 20-tab idle interval. Use separate output directories for fast and full runs.
+
+Read `vitals.md` for medians and paired changes relative to the first browser, and `vitals.json` for raw samples. Each 95% interval resamples paired round deltas 2,000 times. Incomplete pairs, a single pair or an interval spanning zero yield NOISE. An invalid close retains its footprint and counts for diagnosis, contributes nothing to the close median and causes exit 2. A valid close requires the original visible page in a single window.
+
+Scroll gaps use animation callbacks at the page's measured cadence. Command bar timing measures focus transfer plus two page frames. Unavailable metrics show a dash. The fixture records which local mock ad and analytics scripts executed with each browser's default blockers. Compare memory and wakeups on the same platform. Linux uses PSS and scheduler switches as a wakeups proxy. If sandboxing blocks PSS, the affected checkpoint uses VmRSS across browsers and rounds. Shared pages can then count more than once. Missing process memory excludes that snapshot from scoring. macOS uses physical footprint and rusage and can report billed power with `--power`.
+
 ## Files
 
 Current desktop benchmarks live in `scripts/benchmarks/desktop/`. The table also documents retired React Native tools for reproducing historical results. Their source is in the legacy desktop snapshot.
@@ -337,7 +354,7 @@ times, swipes between the two profiles 6 times on the sidebar and opens 4 new wi
 | launch → window shown with its content | as in the stable gate (acmark) |
 | tab switch → shown | `activate_tab` → the page visible and 2 frames drawn, median of 8 |
 | idle wakeups 1 tab, browser | the browser process's wakeups/s over the 20 s idle window |
-| profile swipe → main-thread turn p99 | the main thread's run-loop turns that start inside the 700 ms after each of the 6 swipes (acmark `AC_BENCH_TURNS`, dumped on SIGUSR1), read as a p99 over the 252 frames 60 Hz would draw in those windows: the 3rd slowest turn. A hidden window never presents a frame, so the profiler's frame times stay empty in a bench instance; each frame's work runs inside a turn, so its turns stand for its frames. The denominator is the nominal frame count, not the turn count, because an app that also turns over idly (an idle redraw loop) adds many tiny turns that would pull a plain p99 down and make the build that removes them look worse. A round where a swipe didn't switch the profile is invalid |
+| profile swipe → main-thread turn p99 | Main-thread turns starting within 700 ms of each successful swipe. The gate takes the slowest 1% rank rounded up over the smaller of the measured turn count and the expected frame count at the detected display rate. This limits dilution from idle turns. Six complete windows with enough turns use rank 3 at 60 Hz and rank 6 at 120 Hz. The summary also shows p99 over every measured turn. A missed profile switch invalidates the round. |
 | new window → on screen | `open_url` routed into a new window → the window on screen, median of 4 |
 
 Two more rows come from an `energy` run per side, with a visible window (launched with `open -g` and no background
@@ -654,6 +671,7 @@ flick, real scroll events with phases and momentum.
 | Row | Measures |
 |---|---|
 | frames delivered | Display-link ticks in the window; the screen asked for window / refresh interval of them |
+| dropped | Missed display-link intervals, calculated from each gap and the measured refresh period. A gap of three periods contributes two. |
 | ticks over 8.33 ms / over 16.7 ms | Ticks that came more than 8.33 (16.7) + 2 ms after the one before: a 120 Hz (60 Hz) frame the main thread did not deliver. On a 60 Hz screen every tick is over 8.33: read that column only when the rate row says 120. |
 | refresh intervals skipped (results.json) | Σ round(gap / refresh) − 1 over the window's gaps |
 | worst frame | The longest gap between two ticks |

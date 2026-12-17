@@ -9,6 +9,23 @@ use parking_lot::Mutex;
 use crate::net::Transport;
 use crate::windows_updates::{Failure, fetch_signed_file};
 
+#[cfg(any(target_os = "linux", test))]
+mod install;
+
+#[cfg(not(target_os = "linux"))]
+#[path = "desktop_update_worker/fallback.rs"]
+mod platform;
+#[cfg(target_os = "linux")]
+#[path = "desktop_update_worker/linux.rs"]
+mod platform;
+
+#[cfg(unix)]
+#[path = "desktop_update_worker/unix.rs"]
+mod permissions;
+#[cfg(not(unix))]
+#[path = "desktop_update_worker/non_unix.rs"]
+mod permissions;
+
 pub(crate) fn prune_entries(
     root: &Path,
     keep: Option<&Path>,
@@ -71,11 +88,7 @@ pub(crate) fn download_signed(
     let io = |error: std::io::Error| Failure::Download(error.to_string());
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
+    permissions::restrict_permissions(&mut options);
     let mut file = options.open(partial).map_err(io)?;
     let finished = fetch_signed_file(
         transport,
@@ -107,10 +120,7 @@ pub(crate) enum WorkerActivity {
 pub(crate) struct WorkerState<R, I = ()> {
     pub(crate) active: WorkerActivity,
     pub(crate) session: u64,
-    #[cfg(target_os = "linux")]
-    pub(crate) install: Option<I>,
-    #[cfg(not(target_os = "linux"))]
-    _install: std::marker::PhantomData<I>,
+    pub(crate) install: platform::Install<I>,
     pub(crate) ready: Option<(UpdateChannel, R)>,
 }
 
@@ -119,10 +129,7 @@ impl<R, I> Default for WorkerState<R, I> {
         Self {
             active: WorkerActivity::Idle,
             session: 0,
-            #[cfg(target_os = "linux")]
-            install: None,
-            #[cfg(not(target_os = "linux"))]
-            _install: std::marker::PhantomData,
+            install: Default::default(),
             ready: None,
         }
     }
@@ -173,64 +180,6 @@ impl<R, I> UpdateWorker<R, I> {
             .lock()
             .ready
             .take_if(|(channel, ready)| forget(*channel, ready));
-    }
-
-    #[cfg(target_os = "linux")]
-    pub(crate) fn state(&self) -> &Mutex<WorkerState<R, I>> {
-        &self.0
-    }
-
-    #[cfg(any(target_os = "linux", test))]
-    pub(crate) fn finish_install(&self) {
-        let mut state = self.0.lock();
-        if state.active == WorkerActivity::Installing {
-            state.active = WorkerActivity::Idle;
-        }
-    }
-
-    #[cfg(any(target_os = "linux", test))]
-    pub(crate) fn start(
-        &self,
-        thread: &'static str,
-        failure: &'static str,
-        run: impl FnOnce() + Send + 'static,
-    ) -> bool
-    where
-        R: Send + 'static,
-        I: Send + 'static,
-    {
-        self.start_install_with(failure, run, |job| {
-            crate::counted::thread_under(thread, crate::counted::token(), job)
-        })
-    }
-
-    #[cfg(any(target_os = "linux", test))]
-    fn start_install_with(
-        &self,
-        failure: &'static str,
-        run: impl FnOnce() + Send + 'static,
-        spawn: impl FnOnce(Box<dyn FnOnce() + Send>) -> std::io::Result<()>,
-    ) -> bool
-    where
-        R: Send + 'static,
-        I: Send + 'static,
-    {
-        {
-            let mut state = self.0.lock();
-            if state.active != WorkerActivity::Idle {
-                return false;
-            }
-            state.active = WorkerActivity::Installing;
-        }
-        if let Err(problem) = spawn(Box::new(run)) {
-            log::warn!("[updater] {failure}: {problem}");
-            let mut state = self.0.lock();
-            if state.active == WorkerActivity::Installing {
-                state.active = WorkerActivity::Idle;
-            }
-            return false;
-        }
-        true
     }
 
     pub(crate) fn start_session(

@@ -30,7 +30,6 @@ use core_foundation_sys::runloop::{
     kCFRunLoopCommonModes,
 };
 use core_graphics::display::CGDirectDisplayID;
-use ctor::ctor;
 use futures::channel::oneshot;
 use gpui_util::ResultExt;
 use objc2::{
@@ -137,7 +136,11 @@ pub enum UserTabbingPreference {
     InFullScreen,
 }
 
-#[ctor(unsafe)]
+pub(crate) fn ensure_classes() {
+    static REGISTERED: Once = Once::new();
+    REGISTERED.call_once(|| unsafe { build_classes() });
+}
+
 unsafe fn build_classes() {
     unsafe {
         WINDOW_CLASS = build_window_class(c"GPUIWindow", class!(NSWindow));
@@ -820,6 +823,8 @@ pub(crate) struct MacWindowState {
     host: Option<hosted::Host>,
     material_change_presents: u64,
     traffic_light_requests: traffic_lights::TrafficLightRequests,
+    traffic_light_watch: Option<traffic_lights::TrafficLightWatch>,
+    state_handle: Weak<Mutex<MacWindowState>>,
     films_while_hidden: bool,
     unpresented_frames: u32,
     layouts_held_for_present: u64,
@@ -1026,6 +1031,7 @@ impl MacWindowState {
                 let Some(titlebar_container) = Self::titlebar_container(&buttons.close) else {
                     return;
                 };
+                self.watch_traffic_lights(&buttons, &titlebar_container);
 
                 let close_frame = buttons.close.frame();
                 let minimize_frame = buttons.minimize.frame();
@@ -1095,6 +1101,27 @@ impl MacWindowState {
         } else {
             self.restore_traffic_light();
         }
+    }
+
+    fn watch_traffic_lights(&mut self, buttons: &TrafficLightButtons, titlebar_container: &NSView) {
+        let views: [&NSView; 4] = [
+            titlebar_container,
+            &buttons.close,
+            &buttons.minimize,
+            &buttons.zoom,
+        ];
+        if self
+            .traffic_light_watch
+            .as_ref()
+            .is_some_and(|watch| watch.watches(&views))
+        {
+            return;
+        }
+        let window_state = self.state_handle.clone();
+        self.traffic_light_watch =
+            Some(traffic_lights::TrafficLightWatch::new(&views, move || {
+                put_back_traffic_lights(&window_state)
+            }));
     }
 
     fn update_native_titlebar_visibility(&mut self) {
@@ -1631,6 +1658,7 @@ impl MacWindow {
         renderer_context: renderer::Context,
         marker: MainThreadMarker,
     ) -> Result<Self> {
+        ensure_classes();
         let (focus, show, fast_popup) = crate::fast::anchored_popup::prepare(&kind, focus, show);
         let fast_renderer_context = renderer_context.clone();
         autoreleasepool(|_| unsafe {
@@ -1866,6 +1894,8 @@ impl MacWindow {
                 host: None,
                 material_change_presents: 0,
                 traffic_light_requests: traffic_lights::TrafficLightRequests::default(),
+                traffic_light_watch: None,
+                state_handle: Weak::new(),
                 films_while_hidden,
                 unpresented_frames: 0,
                 layouts_held_for_present: 0,
@@ -1883,6 +1913,7 @@ impl MacWindow {
                 cached_appearance: Cell::new(None),
                 cached_is_active: Cell::new(None),
             }));
+            state.lock().state_handle = Rc::downgrade(&state);
             let mut window = Self(state, marker);
             {
                 let delivery =
@@ -2405,6 +2436,7 @@ impl Drop for MacWindow {
         let mut this = self.0.lock();
         let host_closed = this.closed.load(Ordering::Acquire);
         this.closed.store(true, Ordering::Release);
+        this.traffic_light_watch = None;
         drop(this.accesskit_adapter.take());
         this.pending_a11y_updates.clear();
         this.pending_a11y_focus = None;
@@ -4995,6 +5027,28 @@ fn place_traffic_lights(window_state: &Rc<Mutex<MacWindowState>>) {
     } else {
         window_state.lock().move_traffic_light();
     }
+}
+
+fn put_back_traffic_lights(window_state: &Weak<Mutex<MacWindowState>>) {
+    let Some(window_state) = window_state.upgrade() else {
+        return;
+    };
+    let Some(mut lock) = window_state.try_lock() else {
+        return;
+    };
+    if lock.closed.load(Ordering::Acquire)
+        || lock.traffic_light_position.is_none()
+        || lock.traffic_light_frames.is_none()
+        || lock.uses_fullscreen_backdrop()
+    {
+        return;
+    }
+    if layout_writes::in_layout_or_display_callback() {
+        drop(lock);
+        schedule_traffic_light_layout(&window_state);
+        return;
+    }
+    lock.move_traffic_light();
 }
 
 fn schedule_traffic_light_layout(window_state: &Rc<Mutex<MacWindowState>>) {

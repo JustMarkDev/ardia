@@ -120,7 +120,7 @@ fn chrome_hidden(browser: &Browser, cx: &mut TestAppContext) -> bool {
 }
 
 fn check(browser: &Browser, cx: &mut TestAppContext, label: &str) {
-    browser.update(cx, |view, _, _| view.dock.snap(view.dock.target()));
+    browser.update(cx, |view, _, _| view.snap_dock(view.dock.target()));
     browser.redraw(cx);
     browser.settle_rows(cx);
     let at_rest = browser.bounds(cx, "update-button");
@@ -160,9 +160,9 @@ fn check(browser: &Browser, cx: &mut TestAppContext, label: &str) {
     }
 }
 
-#[cfg(target_os = "linux")]
 #[gpui::test]
 fn right_clicking_update_in_the_footer_keeps_the_new_tab_menu(cx: &mut TestAppContext) {
+    let _linux = super::support::DrawnPlatform::on(cx, ardia_state::platform::Platform::Linux);
     let browser = Browser::open(cx);
     settings(
         &browser,
@@ -181,9 +181,9 @@ fn right_clicking_update_in_the_footer_keeps_the_new_tab_menu(cx: &mut TestAppCo
     assert_eq!(menu, Some((crate::msg::MenuTarget::NewTab, at)));
 }
 
-#[cfg(target_os = "linux")]
 #[gpui::test]
 fn right_clicking_update_does_not_open_the_window_menu(cx: &mut TestAppContext) {
+    let _linux = super::support::DrawnPlatform::on(cx, ardia_state::platform::Platform::Linux);
     let browser = Browser::open(cx);
     browser.host.set_pending_update(ready());
     browser.redraw(cx);

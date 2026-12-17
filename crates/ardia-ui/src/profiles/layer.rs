@@ -27,6 +27,10 @@ use crate::profiles::create::{
 use crate::profiles::{PROFILE_SYMBOLS, tokens, unused_profile_color};
 use crate::scale::px;
 
+mod filter;
+
+use filter::FilterSheet;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProfilePlace {
     Sidebar,
@@ -44,6 +48,7 @@ pub enum PeopleMsg {
     },
     AnchorAt(Option<Anchor>),
     RenameLiveFolder(String),
+    FilterLiveFolder(String),
     OpenLiveIconPicker(String),
 }
 
@@ -74,6 +79,7 @@ pub struct PeopleLayer {
     anchor: Option<Anchor>,
     create: Option<CreateSheet>,
     rename: Option<RenameSheet>,
+    filter: Option<FilterSheet>,
     picker: Option<Picker>,
     opener: Option<gpui::FocusHandle>,
 }
@@ -98,6 +104,7 @@ impl PeopleLayer {
             anchor: None,
             create: None,
             rename: None,
+            filter: None,
             picker: None,
             opener: None,
         }
@@ -112,7 +119,10 @@ impl PeopleLayer {
     }
 
     pub fn is_open(&self) -> bool {
-        self.create.is_some() || self.rename.is_some() || self.picker.is_some()
+        self.create.is_some()
+            || self.rename.is_some()
+            || self.filter.is_some()
+            || self.picker.is_some()
     }
 
     pub fn creating(&self) -> bool {
@@ -129,6 +139,7 @@ impl PeopleLayer {
             .as_ref()
             .map(|sheet| &sheet.input)
             .or_else(|| self.rename.as_ref().map(|sheet| &sheet.input))
+            .or_else(|| self.filter.as_ref().map(|sheet| &sheet.input))
     }
 
     pub fn picking_for(&self) -> Option<&ProfileId> {
@@ -150,6 +161,7 @@ impl PeopleLayer {
             }
             PeopleMsg::AnchorAt(anchor) => self.anchor = anchor,
             PeopleMsg::RenameLiveFolder(folder) => self.open_live_rename(folder, window, cx),
+            PeopleMsg::FilterLiveFolder(folder) => self.open_live_filter(folder, window, cx),
             PeopleMsg::OpenLiveIconPicker(folder) => self.open_live_picker(folder, window, cx),
         }
         cx.notify();
@@ -158,6 +170,7 @@ impl PeopleLayer {
     pub fn close(&mut self, cx: &mut Context<Self>) {
         self.create = None;
         self.rename = None;
+        self.filter = None;
         self.picker = None;
         cx.notify();
     }
@@ -726,6 +739,7 @@ impl Render for PeopleLayer {
             .rename
             .as_ref()
             .map(|sheet| self.render_rename(sheet, &p, cx));
+        let filter = self.render_filter(&p, cx);
         let picker = self.picker.as_ref().map(|picker| {
             div()
                 .id("icon-picker-layer")
@@ -748,6 +762,7 @@ impl Render for PeopleLayer {
                 .inset_0()
                 .children(create)
                 .children(rename)
+                .children(filter)
                 .children(picker),
         )
         .with_priority(3)

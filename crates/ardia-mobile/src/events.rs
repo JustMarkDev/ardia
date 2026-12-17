@@ -8,15 +8,21 @@ use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::cancel::CancelToken;
+use crate::core::TabsChange;
 use crate::error::{CoreError, StorageCode};
 use crate::sync::SyncAttention;
 
 const EVENT_BACKLOG: usize = 128;
 
 #[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "UniFFI cannot box a record, and a one-tab change spares clients a full snapshot read"
+)]
 pub enum CoreEvent {
     TabsChanged {
         revision: u64,
+        change: Option<TabsChange>,
     },
     HistoryChanged {
         change: HistoryChange,
@@ -57,7 +63,10 @@ pub enum CoreEvent {
 impl CoreEvent {
     pub(crate) fn from_store(event: StoreEvent) -> Option<Self> {
         Some(match event {
-            StoreEvent::TabsChanged { revision } => Self::TabsChanged { revision },
+            StoreEvent::TabsChanged { revision, change } => Self::TabsChanged {
+                revision,
+                change: change.map(|outcome| TabsChange::from(*outcome)),
+            },
             StoreEvent::HistoryChanged { change } => Self::HistoryChanged { change },
             StoreEvent::BookmarksChanged => Self::BookmarksChanged,
             StoreEvent::DownloadsChanged { change } => Self::DownloadsChanged { change },

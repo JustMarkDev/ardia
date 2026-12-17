@@ -22,17 +22,33 @@ bool Inside(const Box& inner, float width, float height) {
   return inner.x >= 0 && inner.y >= 0 && inner.right() <= width && inner.bottom() <= height;
 }
 
-void SafariMeasurements() {
-  const Layout layout = LayoutFor(437, 245, false, 900);
-  Expect(Near(layout.close.centre_x(), 24) && Near(layout.close.centre_y(), 24), "close sits 24pt into the top left", 437, 245);
-  Expect(Near(layout.back_to_tab.centre_x(), 413) && Near(layout.back_to_tab.centre_y(), 24), "back to tab sits 24pt into the top right", 437, 245);
-  Expect(Near(layout.close.width, 34) && Near(layout.back_to_tab.height, 34), "corner buttons are 34pt circles", 437, 245);
-  Expect(Near(layout.play_pause.width, 64) && Near(layout.play_pause.centre_x(), 218.5f) && Near(layout.play_pause.centre_y(), 122.5f), "play is a centred 64pt circle", 437, 245);
-  Expect(layout.shows_skip && Near(layout.replay.width, 48) && Near(layout.play_pause.centre_x() - layout.replay.centre_x(), 76) && Near(layout.forward.centre_x() - layout.play_pause.centre_x(), 76), "skips are 48pt circles 76pt either side", 437, 245);
-  Expect(Near(layout.timeline.x, 7) && Near(layout.timeline.right(), 430) && Near(layout.timeline.bottom(), 237) && Near(layout.timeline.height, 34), "timeline is a 34pt capsule 7pt in and 8pt up", 437, 245);
-  Expect(layout.shows_labels && Near(layout.elapsed.x, 24) && Near(layout.remaining.right(), 413), "time labels sit 17pt inside the capsule", 437, 245);
-  Expect(Near(layout.track.height, 7) && Near(layout.track.centre_y(), layout.timeline.centre_y()), "track is a 7pt bar centred in the capsule", 437, 245);
-  Expect(Near(layout.track.x, layout.elapsed.right() + 9) && Near(layout.track.right(), layout.remaining.x - 9), "track keeps 9pt from both labels", 437, 245);
+void ControlMeasurements() {
+  const Layout layout = LayoutFor(320, 180, false, 900);
+  Expect(Near(layout.close.centre_x(), 297) && Near(layout.close.centre_y(), 23),
+         "close sits 23pt into the top right", 320, 180);
+  Expect(Near(layout.back_to_tab.centre_x(), 23) && Near(layout.back_to_tab.centre_y(), 23),
+         "back to tab sits 23pt into the top left", 320, 180);
+  Expect(Near(layout.close.width, 26) && Near(layout.back_to_tab.height, 26),
+         "corner buttons are 26pt circles", 320, 180);
+  Expect(Near(layout.play_pause.width, 40) && Near(layout.play_pause.centre_x(), 160) &&
+             Near(layout.play_pause.centre_y(), 90),
+         "play is a centred 40pt circle", 320, 180);
+  Expect(layout.shows_skip && Near(layout.replay.width, 30) && Near(layout.forward.width, 30) &&
+             Near(layout.replay.centre_x(), 112) && Near(layout.forward.centre_x(), 208),
+         "skips are 30pt circles 48pt either side", 320, 180);
+  Expect(Near(layout.track.x, 16) && Near(layout.track.right(), 304) &&
+             Near(layout.track.centre_y(), 164) && Near(layout.track.height, 4),
+         "the 4pt line spans the bottom with 16pt insets", 320, 180);
+  Expect(Near(layout.scrub.height, 20) && Near(layout.scrub.centre_y(), layout.track.centre_y()) &&
+             Near(layout.scrub.x, layout.track.x) && Near(layout.scrub.right(), layout.track.right()),
+         "the scrub target surrounds the entire line", 320, 180);
+  Expect(layout.shows_labels && Near(layout.elapsed.x, layout.track.x) &&
+             Near(layout.remaining.right(), layout.track.right()) &&
+             layout.elapsed.bottom() <= layout.scrub.y && layout.remaining.bottom() <= layout.scrub.y,
+         "times sit above the ends without changing the scrub target", 320, 180);
+  Expect(!layout.DetailsAt(40, 90) && layout.DetailsAt(40, 164) &&
+             layout.DetailsAt(112, 90) && layout.DetailsAt(208, 90) && layout.DetailsAt(160, 90),
+         "times and skips appear over the timeline and playback controls", 320, 180);
 }
 
 void EverySizeFits() {
@@ -48,7 +64,7 @@ void EverySizeFits() {
           Expect(!centre.Intersects(layout.close) && !centre.Intersects(layout.back_to_tab) && !centre.Intersects(layout.timeline), "centre controls clear the corners and timeline", width, height);
         }
         Expect(!layout.replay.Intersects(layout.play_pause) && !layout.forward.Intersects(layout.play_pause), "skips clear play", width, height);
-        Expect(layout.shows_timeline != live, "live video hides the timeline", width, height);
+        Expect(layout.shows_timeline != live && layout.shows_skip != live, "live video hides seeking controls", width, height);
         Expect(!layout.shows_timeline || layout.track.width > 0, "a shown timeline has a track", width, height);
         Expect(!layout.shows_timeline || Inside(layout.track, width, height), "track stays inside", width, height);
         Expect(layout.centre_scale >= kSmallestCentreScale && layout.centre_scale <= 1, "centre scale is bounded", width, height);
@@ -76,10 +92,12 @@ void GlassLooksLikeSafari() {
 }
 
 void PlayedFillMatchesSafari() {
-  Expect(PlayedWidth(300, 7, 0) == 0, "nothing played draws no fill", 300, 7);
-  Expect(Near(PlayedWidth(300, 7, 0.01), 7), "an early playhead is a round dot as wide as the track is tall", 300, 7);
-  Expect(Near(PlayedWidth(300, 7, 0.5), 150), "halfway fills half the track", 300, 7);
-  Expect(Near(PlayedWidth(300, 7, 3), 300) && PlayedWidth(300, 7, NAN) == 0 && PlayedWidth(0, 7, 0.5) == 0, "the fill stays inside the track", 300, 7);
+  for (float height : {4.f, 8.f}) {
+    Expect(PlayedWidth(300, height, 0) == 0, "nothing played draws no fill", 300, height);
+    Expect(Near(PlayedWidth(300, height, 0.01), height), "an early playhead is a round dot as wide as the track is tall", 300, height);
+    Expect(Near(PlayedWidth(300, height, 0.5), 150), "halfway fills half the track", 300, height);
+    Expect(Near(PlayedWidth(300, height, 3), 300) && PlayedWidth(300, height, NAN) == 0 && PlayedWidth(0, height, 0.5) == 0, "the fill stays inside the track", 300, height);
+  }
 }
 
 void UnknownDurationHidesTimeline() {
@@ -102,7 +120,7 @@ void TimeFormats() {
 }
 
 int main() {
-  SafariMeasurements();
+  ControlMeasurements();
   EverySizeFits();
   SmallestWindowCompacts();
   UnknownDurationHidesTimeline();

@@ -1,0 +1,60 @@
+use std::cell::RefCell;
+use std::sync::Arc;
+
+use ardia_engine::engine_api::ArdiaEngineApi;
+
+use crate::launch::{check_profile_folder, launch_args};
+
+#[cfg(target_os = "linux")]
+#[path = "linux.rs"]
+mod backend;
+#[cfg(target_os = "windows")]
+#[path = "windows.rs"]
+mod backend;
+
+pub(crate) use backend::remember_wide_failure;
+#[cfg(windows)]
+pub use backend::{ArdiaAppPreTranslateMessage, ArdiaAppStartFailure};
+
+type Engine = ardia_engine::desktop::DesktopEngine<ardia_engine::desktop::ApiTransport>;
+
+struct Running {
+    engine: Arc<Engine>,
+    host: backend::Host,
+}
+
+thread_local! {
+    static RUNNING: RefCell<Option<Running>> = const { RefCell::new(None) };
+}
+
+#[allow(clippy::arc_with_non_send_sync)]
+pub(crate) unsafe fn start(api: *const ArdiaEngineApi) -> anyhow::Result<()> {
+    ardia_app::logging::init();
+    let table = unsafe { ArdiaEngineApi::read(api) }?;
+    let (app, host) = backend::attach(&table)?;
+    let engine = Arc::new(unsafe { backend::from_api(api) }?);
+    RUNNING.with_borrow_mut(|slot| {
+        *slot = Some(Running {
+            engine: engine.clone(),
+            host,
+        })
+    });
+    let config = ardia_app::hosted_desktop::launch_config(launch_args(
+        engine.host_launch_args(),
+        std::env::args_os(),
+    ));
+    check_profile_folder(&config, engine.host_user_data_dir().as_deref())?;
+    ardia_app::hosted_desktop::start(engine, app, config)
+}
+
+pub(crate) fn release() {
+    let running = RUNNING.with(|slot| slot.try_borrow_mut().ok().and_then(|mut slot| slot.take()));
+    let Some(running) = running else { return };
+    running.engine.stop();
+    let cancelled =
+        ardia_engine::abi::cancel_host_replies() + ardia_engine::abi::cancel_service_replies();
+    if cancelled > 0 {
+        log::info!("{cancelled} engine calls were still waiting when the app stopped");
+    }
+    backend::stop(&running.host);
+}

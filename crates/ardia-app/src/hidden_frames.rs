@@ -7,14 +7,8 @@ use gpui::{AnyWindowHandle, App, Window};
 
 pub const HIDDEN_FRAME_PACE: Duration = Duration::from_millis(16);
 
-#[cfg(target_os = "macos")]
 pub fn request_frame(window: &mut Window) {
-    window.draw_this_turn();
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn request_frame(window: &mut Window) {
-    let _ = window;
+    crate::host_window::request_hidden_frame(window);
 }
 
 pub fn nudges_hidden_windows(background: bool) -> bool {

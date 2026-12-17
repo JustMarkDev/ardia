@@ -1,6 +1,5 @@
 use std::sync::{Arc, Weak};
 
-#[cfg(any(test, target_os = "macos"))]
 use ardia_ui::host_data::HostTopics;
 
 use crate::control_scope::PerScope;
@@ -8,13 +7,15 @@ use crate::coordinator::AppCoordinator;
 
 #[derive(Default)]
 struct TrackingState {
-    open_roots: Vec<usize>,
+    menus: ardia_platform::popup::MenuTracking,
     coordinators: Vec<Weak<AppCoordinator>>,
 }
 
 static TRACKING: PerScope<TrackingState> = PerScope::new();
 
-pub fn install(coordinator: &Arc<AppCoordinator>) {
+pub use crate::popup_host::install;
+
+pub(crate) fn register(coordinator: &Arc<AppCoordinator>) {
     let weak = Arc::downgrade(coordinator);
     TRACKING.with(|state| {
         state.coordinators.retain(|entry| entry.strong_count() > 0);
@@ -26,26 +27,19 @@ pub fn install(coordinator: &Arc<AppCoordinator>) {
             state.coordinators.push(weak);
         }
     });
-    observe();
 }
 
 pub fn is_tracking() -> bool {
-    TRACKING.with(|state| !state.open_roots.is_empty())
+    TRACKING.with(|state| state.menus.active())
 }
 
-#[cfg(any(test, target_os = "macos"))]
-pub(crate) fn note_begin(root: usize) {
-    TRACKING.with(|state| state.open_roots.push(root));
+pub fn note_begin(root: usize) {
+    TRACKING.with(|state| state.menus.begin(root));
 }
 
-#[cfg(any(test, target_os = "macos"))]
-pub(crate) fn note_end(root: usize) -> bool {
+pub fn note_end(root: usize) -> bool {
     let (ended, coordinators) = TRACKING.with(|state| {
-        let Some(matched) = state.open_roots.iter().rposition(|open| *open == root) else {
-            return (false, Vec::new());
-        };
-        state.open_roots.remove(matched);
-        let ended = state.open_roots.is_empty();
+        let ended = state.menus.end(root);
         let coordinators = if ended {
             state.coordinators.retain(|entry| entry.strong_count() > 0);
             state
@@ -66,59 +60,6 @@ pub(crate) fn note_end(root: usize) -> bool {
     }
     ended
 }
-
-#[cfg(target_os = "macos")]
-pub fn switcher_keys_held(binding: ardia_state::shortcuts::Modifiers) -> bool {
-    use objc2_app_kit::{NSEvent, NSEventModifierFlags};
-    let flags = NSEvent::modifierFlags_class();
-    ardia_ui::sidebar::tab_switcher::keys_held(
-        binding,
-        flags.contains(NSEventModifierFlags::Control),
-        flags.contains(NSEventModifierFlags::Command),
-        flags.contains(NSEventModifierFlags::Option),
-    )
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn switcher_keys_held(_binding: ardia_state::shortcuts::Modifiers) -> bool {
-    true
-}
-
-#[cfg(target_os = "macos")]
-fn observe() {
-    use std::ptr::NonNull;
-    use std::sync::Once;
-
-    use block2::RcBlock;
-    use objc2::msg_send;
-    use objc2::runtime::AnyObject;
-
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| unsafe {
-        for (notification, began) in [
-            ("NSMenuDidBeginTrackingNotification", true),
-            ("NSMenuDidEndTrackingNotification", false),
-        ] {
-            let block = RcBlock::new(move |notification: NonNull<AnyObject>| {
-                let root: *const AnyObject = msg_send![notification.as_ref(), object];
-                if began {
-                    note_begin(root as usize);
-                } else {
-                    note_end(root as usize);
-                }
-            });
-            crate::note_center::observe_forever(
-                crate::note_center::Center::App,
-                notification,
-                crate::note_center::Queue::Posting,
-                &block,
-            );
-        }
-    });
-}
-
-#[cfg(not(target_os = "macos"))]
-fn observe() {}
 
 #[cfg(test)]
 mod tests {

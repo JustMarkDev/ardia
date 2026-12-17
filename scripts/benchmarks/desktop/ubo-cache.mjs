@@ -50,9 +50,12 @@ const UBO_IDB_NAME = "uBlock0CacheStorage";
 export const engineSaved = ({ local = [], indexedDB = [] } = {}) =>
   UBO_ENGINE_KEY_SETS.some((keys) => keys.every((key) => local.includes(key) && indexedDB.includes(key)));
 
-const STORED_KEYS = `(async () => {
+export const STORED_KEYS = `(async () => {
   const wanted = ${JSON.stringify(UBO_ENGINE_KEY_SETS.flat())};
-  const local = Object.keys(await chrome.storage.local.get(wanted));
+  const area = chrome.storage.local;
+  const local = typeof area.getKeys === "function"
+    ? (await area.getKeys()).filter((key) => wanted.includes(key))
+    : Object.keys(await area.get(wanted));
   const names = (await indexedDB.databases()).map((d) => d.name);
   if (!names.includes(${JSON.stringify(UBO_IDB_NAME)})) return { local, indexedDB: [] };
   const db = await new Promise((ok, fail) => { const r = indexedDB.open(${JSON.stringify(UBO_IDB_NAME)}); r.onsuccess = () => ok(r.result); r.onerror = () => fail(r.error); });

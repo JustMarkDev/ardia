@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use ardia_state::sync::SyncDoc;
 use ardia_state::sync_api::{
@@ -50,11 +50,20 @@ pub fn device_records(scopes: &Scopes) -> Vec<(String, Value)> {
         .collect()
 }
 
-fn last_seen_of(scopes: &Scopes, device: &str) -> Option<i64> {
-    scopes
-        .values()
-        .filter_map(|s| s.seen.get(device).copied())
-        .max()
+fn last_seen_map(scopes: &Scopes) -> HashMap<String, i64> {
+    let mut seen: HashMap<String, i64> = HashMap::new();
+    for scope in scopes.values() {
+        for (device, &at) in &scope.seen {
+            seen.entry(device.clone())
+                .and_modify(|known| {
+                    if at > *known {
+                        *known = at;
+                    }
+                })
+                .or_insert(at);
+        }
+    }
+    seen
 }
 
 pub fn send_targets(
@@ -62,6 +71,19 @@ pub fn send_targets(
     scopes: &Scopes,
     profile: &ProfileId,
     now: i64,
+) -> Vec<SendTarget> {
+    let devices = device_records(scopes);
+    let last_seen = last_seen_map(scopes);
+    send_targets_with(doc, scopes, profile, now, &devices, &last_seen)
+}
+
+fn send_targets_with(
+    doc: &SyncDoc,
+    scopes: &Scopes,
+    profile: &ProfileId,
+    now: i64,
+    all_devices: &[(String, Value)],
+    last_seen: &HashMap<String, i64>,
 ) -> Vec<SendTarget> {
     let Some(link) = doc.profiles.get(profile.as_str()) else {
         return Vec::new();
@@ -76,11 +98,11 @@ pub fn send_targets(
     if !doc.enabled || !link.enabled || link.extra.get("retire") == Some(&Value::Bool(true)) {
         return Vec::new();
     }
-    let mut targets: Vec<(String, Value)> = device_records(scopes)
-        .into_iter()
+    let mut targets: Vec<&(String, Value)> = all_devices
+        .iter()
         .filter(|(id, record)| {
             id != me
-                && offers_tabs(record, last_seen_of(scopes, id), now)
+                && offers_tabs(record, last_seen.get(id).copied(), now)
                 && (device_kind_of(Some(record)) == DeviceKind::Phone
                     || scope.seen.contains_key(id))
         })
@@ -103,8 +125,13 @@ pub fn send_targets(
                 .filter(|n| !n.is_empty())
                 .unwrap_or("Unknown Device")
                 .to_owned(),
-            kind: device_kind_of(Some(&record)),
-            id,
+            kind: device_kind_of(Some(record)),
+            os: record
+                .get("os")
+                .and_then(Value::as_str)
+                .filter(|v| !v.is_empty())
+                .map(str::to_owned),
+            id: id.clone(),
         })
         .collect()
 }
@@ -249,12 +276,14 @@ fn summarize(
     if !scopes.contains_key(APP_SCOPE) {
         return;
     }
-    let records: Vec<(String, Value)> = device_records(scopes)
-        .into_iter()
+    let all_devices = device_records(scopes);
+    let last_seen = last_seen_map(scopes);
+    let records: Vec<&(String, Value)> = all_devices
+        .iter()
         .filter(|(id, r)| {
             Some(id) == doc.device_id.as_ref()
                 || (!links::device_being_removed(doc, scopes, id)
-                    && is_current_device(r, last_seen_of(scopes, id), now))
+                    && is_current_device(r, last_seen.get(id).copied(), now))
         })
         .collect();
     let names: BTreeMap<String, String> = records
@@ -271,23 +300,26 @@ fn summarize(
         .collect();
     let mut devices: Vec<SyncedDevice> = records
         .iter()
-        .map(|(id, r)| SyncedDevice {
-            id: id.clone(),
-            name: names[id].clone(),
-            kind: device_kind_of(Some(r)),
-            receives_tabs: offers_tabs(r, last_seen_of(scopes, id), now),
-            last_seen: last_seen_of(scopes, id),
-            current: Some(id) == doc.device_id.as_ref(),
-            version: r
-                .get("v")
-                .and_then(Value::as_str)
-                .filter(|v| !v.is_empty())
-                .map(str::to_owned),
-            os: r
-                .get("os")
-                .and_then(Value::as_str)
-                .filter(|v| !v.is_empty())
-                .map(str::to_owned),
+        .map(|(id, r)| {
+            let seen = last_seen.get(id).copied();
+            SyncedDevice {
+                id: id.clone(),
+                name: names[id].clone(),
+                kind: device_kind_of(Some(r)),
+                receives_tabs: offers_tabs(r, seen, now),
+                last_seen: seen,
+                current: Some(id) == doc.device_id.as_ref(),
+                version: r
+                    .get("v")
+                    .and_then(Value::as_str)
+                    .filter(|v| !v.is_empty())
+                    .map(str::to_owned),
+                os: r
+                    .get("os")
+                    .and_then(Value::as_str)
+                    .filter(|v| !v.is_empty())
+                    .map(str::to_owned),
+            }
         })
         .collect();
     devices.sort_by(|a, b| {
@@ -344,6 +376,11 @@ fn summarize(
                             }
                         }),
                     kind: device_kind_of(kind_source),
+                    os: record
+                        .and_then(|r| r.get("os"))
+                        .and_then(Value::as_str)
+                        .filter(|v| !v.is_empty())
+                        .map(str::to_owned),
                     device_id: device,
                     tabs,
                 })
@@ -352,8 +389,10 @@ fn summarize(
         view.remote_tabs
             .insert(ProfileId::new(profile_id.as_str()), tabs);
         let profile = ProfileId::new(profile_id.as_str());
-        view.send_targets
-            .insert(profile.clone(), send_targets(doc, scopes, &profile, now));
+        view.send_targets.insert(
+            profile.clone(),
+            send_targets_with(doc, scopes, &profile, now, &all_devices, &last_seen),
+        );
     }
     let linked: HashSet<&String> = doc
         .profiles
@@ -395,7 +434,13 @@ fn summarize(
                     added: chain.adds.len() > 1,
                 }),
                 waiting: chain.waiting_for.is_some(),
-                shared_by_others: links::shares_its_data(doc, scopes, state, &sync_id),
+                shared_by_others: links::shares_its_data_with(
+                    doc,
+                    scopes,
+                    state,
+                    &sync_id,
+                    &all_devices,
+                ),
                 sync_id,
             })
         })

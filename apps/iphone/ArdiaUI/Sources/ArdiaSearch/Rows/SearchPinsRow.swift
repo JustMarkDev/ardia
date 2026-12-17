@@ -3,8 +3,8 @@ import ArdiaShell
 import SwiftUI
 
 nonisolated enum PinMetrics {
-  static let face: CGFloat = 52
-  static let corner: CGFloat = 11.6
+  static let face: CGFloat = HitTarget.minimum
+  static let corner: CGFloat = Radius.control
   static let column: CGFloat = 80
   static let spacing: CGFloat = Spacing.page
   static let side: CGFloat = Spacing.page
@@ -70,7 +70,7 @@ struct SearchPinsRow: View {
   }
 
   private func face(_ pin: OmniboxPin) -> some View {
-    VStack(spacing: 6) {
+    VStack(spacing: Spacing.hairline) {
       Group {
         switch pin.kind {
         case .link(let url):

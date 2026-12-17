@@ -159,6 +159,7 @@ pub struct WindowChrome {
     pub selection: Vec<TabId>,
     pub selection_anchor: Option<TabId>,
     pub popover: Option<Popover>,
+    pub popover_generation: u64,
     pub command_bar: CommandBarState,
     pub peek: Option<PeekCard>,
     pub toasts: VecDeque<Toast>,
@@ -255,6 +256,15 @@ pub struct BrowserWindow {
 pub struct EmptiedProfile {
     pub profile_id: ProfileId,
     pub window_id: WindowId,
+}
+
+pub const LAST_WINDOW_PLACEMENT: &str = "lastWindowPlacement";
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WindowPlacement {
+    pub frame: Frame,
+    #[serde(default)]
+    pub maximized: bool,
 }
 
 pub const LEGACY_WINDOW_KEYS: [&str; 3] = ["incognito", "sidebarOpen", "chromeWindow"];

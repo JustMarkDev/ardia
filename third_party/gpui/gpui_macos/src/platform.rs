@@ -7,7 +7,6 @@ use crate::{
 use anyhow::{Context as _, anyhow};
 use block2::RcBlock;
 use core_foundation::{runloop::CFRunLoopRun, string::CFStringRef};
-use ctor::ctor;
 use dispatch2::DispatchQueue;
 use futures::channel::oneshot;
 use gpui::{
@@ -50,7 +49,7 @@ use std::{
     rc::Rc,
     slice, str,
     sync::{
-        Arc, OnceLock,
+        Arc, Once, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -60,7 +59,12 @@ const MAC_PLATFORM_IVAR: &CStr = c"platform";
 static mut APP_CLASS: *const AnyClass = ptr::null();
 static mut APP_DELEGATE_CLASS: *const AnyClass = ptr::null();
 
-#[ctor(unsafe)]
+fn ensure_classes() {
+    static REGISTERED: Once = Once::new();
+    REGISTERED.call_once(|| unsafe { build_classes() });
+    crate::window::ensure_classes();
+}
+
 unsafe fn build_classes() {
     unsafe {
         APP_CLASS = {
@@ -233,6 +237,7 @@ fn native_activation_policy(policy: ActivationPolicy) -> NSApplicationActivation
 impl MacPlatform {
     pub fn new(headless: bool) -> Self {
         let marker = main_thread_marker().expect("Mac platform not created on main thread");
+        ensure_classes();
         if !headless {
             crate::metal_prewarm::start();
         }

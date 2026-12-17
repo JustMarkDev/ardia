@@ -7,7 +7,7 @@ use gpui::{
 
 use crate::host::UiHost;
 use crate::look::Palette;
-use crate::primitives::controls::{ButtonKind, Checkbox, PushButton, inline_action};
+use crate::primitives::controls::{ButtonKind, Checkbox, PushButton};
 use crate::primitives::icons::Icon;
 use crate::primitives::tokens::radius;
 use crate::scale::px;
@@ -130,13 +130,11 @@ fn recorded_row(
                     .on_click(move |_, window, cx| again.report_record(window, cx)),
             )
             .child(
-                inline_action(
-                    "report-remove-recording",
-                    "Remove",
-                    p.destructive,
-                    move |_, _, _| remove.report_command(ReportCommand::DiscardRecording),
-                )
-                .child(crate::i18n::t("Remove")),
+                PushButton::new("report-remove-recording", "Remove", p)
+                    .kind(ButtonKind::DestructiveLink)
+                    .on_click(move |_, _, _| {
+                        remove.report_command(ReportCommand::DiscardRecording)
+                    }),
             )
     };
     if watching {

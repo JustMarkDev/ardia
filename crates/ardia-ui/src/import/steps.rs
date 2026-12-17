@@ -335,37 +335,16 @@ pub fn safari_body(view: &ImportWindowView, access: bool, error: Option<&str>) -
 }
 
 pub fn unlock_copy(service: &str, browser_name: &str, many: bool) -> (String, String) {
-    if cfg!(target_os = "linux") {
-        (
-            format!(
-                "Some data is encrypted, so your keyring may ask you to unlock it to bring the data securely into {APP}."
-            ),
-            format!(
-                "{APP} reads {browser_name}'s Safe Storage key from your keyring (GNOME Keyring, KWallet or another Secret Service): it's the key {browser_name} encrypts passwords, cookies, cards and open tabs with. Your data stays on this computer."
-            ),
-        )
-    } else if cfg!(windows) {
-        (
-            format!(
-                "Some data is encrypted. Windows opens it for your user account, so {APP} brings it in securely without asking for a password."
-            ),
-            format!(
-                "{APP} reads the key {browser_name} keeps in its Local State, sealed to your Windows account: it's the key {browser_name} encrypts passwords, cookies, cards and open tabs with. Your data stays on this PC."
-            ),
-        )
-    } else {
-        let lead = if many {
-            "Some data is encrypted, so macOS will ask for your computer password once for each selected profile.".to_owned()
-        } else {
-            format!(
-                "Some data is encrypted, so macOS will ask for your computer password to bring it securely into {APP}."
-            )
-        };
-        let detail = format!(
-            "macOS may ask whether {APP} can use “{service}” from your keychain: it's the key {browser_name} encrypts passwords, cookies, cards and open tabs with. Click Allow. Your data stays on this Mac."
-        );
-        (lead, detail)
-    }
+    unlock_copy_on(crate::platform_copy::PLATFORM, service, browser_name, many)
+}
+
+pub fn unlock_copy_on(
+    platform: crate::platform_copy::Platform,
+    service: &str,
+    browser_name: &str,
+    many: bool,
+) -> (String, String) {
+    crate::platform_copy::import_unlock_copy(platform, APP, service, browser_name, many)
 }
 
 pub fn unlock_body(

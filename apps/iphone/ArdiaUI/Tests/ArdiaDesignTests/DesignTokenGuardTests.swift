@@ -19,7 +19,6 @@ nonisolated struct DesignTokenGuardTests {
     "ArdiaPageMenu/Views/PageMenuTiles.swift": 1,
     "ArdiaSearch/Field/IncognitoToggle.swift": 1,
     "ArdiaSearch/Rows/SearchPinsRow.swift": 1,
-    "ArdiaSearch/Stage/SearchLeaves.swift": 1,
     "ArdiaSearch/Stage/SearchStage.swift": 1,
     "ArdiaSettings/Pages/AppearancePage.swift": 5,
     "ArdiaSettings/Pages/SyncPages.swift": 1,

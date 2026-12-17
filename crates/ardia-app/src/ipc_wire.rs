@@ -319,6 +319,7 @@ pub(crate) fn connection_ended(connection: u64, coordinator: &Weak<AppCoordinato
         coordinator.control_closed(connection);
         coordinator.post(move |coordinator| {
             crate::control_ops::devtools::close_for(coordinator, connection, &owner);
+            crate::control_ops::windows::close_private_windows_of(coordinator, connection);
             coordinator.with_program_control(|book| book.closed(connection));
             coordinator.end_handoffs_for(connection);
             coordinator.forget_agent_inputs(connection);

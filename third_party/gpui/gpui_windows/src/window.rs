@@ -1105,6 +1105,16 @@ impl PlatformWindow for WindowsWindow {
         self.state.is_fullscreen()
     }
 
+    fn set_keep_on_top(&self, on: bool) -> bool {
+        crate::window_frame::set_kept_on_top(self.0.hwnd, on)
+            .log_err()
+            .is_some()
+    }
+
+    fn is_kept_on_top(&self) -> bool {
+        crate::window_frame::is_kept_on_top(self.0.hwnd)
+    }
+
     fn frame_waker(&self) -> Option<Rc<dyn Fn()>> {
         crate::fast::frame_schedule::frame_waker(self)
     }

@@ -173,7 +173,6 @@ fn a_middle_click_on_reload_duplicates_the_tab_behind_it_and_shift_brings_the_co
     assert_eq!(state.tabs[&front].url, "https://a.test/");
 }
 
-#[cfg(target_os = "macos")]
 fn open_switcher(browser: &Browser, cx: &mut TestAppContext, tabs: usize) {
     browser.act(
         cx,
@@ -196,7 +195,6 @@ fn open_switcher(browser: &Browser, cx: &mut TestAppContext, tabs: usize) {
     );
 }
 
-#[cfg(target_os = "macos")]
 fn press_first_card(browser: &Browser, cx: &mut TestAppContext) {
     let open = crate::sidebar::tab_switcher::peek(browser.window.as_str()).expect("switcher open");
     let first_id = open.ids[0].clone();
@@ -208,10 +206,9 @@ fn press_first_card(browser: &Browser, cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-#[cfg(target_os = "macos")]
 fn an_overflowing_switcher_counts_its_open_once_and_each_pick(cx: &mut TestAppContext) {
     let sharing = sharing_on("switcher-overflow");
-    let browser = Browser::open(cx);
+    let browser = Browser::open_on(cx, ardia_state::platform::Platform::Mac);
     open_switcher(&browser, cx, 14);
     browser.redraw(cx);
     let opened = sharing.taken();
@@ -228,10 +225,9 @@ fn an_overflowing_switcher_counts_its_open_once_and_each_pick(cx: &mut TestAppCo
 }
 
 #[gpui::test]
-#[cfg(target_os = "macos")]
 fn a_switcher_that_fits_counts_no_overflow(cx: &mut TestAppContext) {
     let sharing = sharing_on("switcher-fits");
-    let browser = Browser::open(cx);
+    let browser = Browser::open_on(cx, ardia_state::platform::Platform::Mac);
     open_switcher(&browser, cx, 2);
     let opened = sharing.taken();
     assert_eq!(

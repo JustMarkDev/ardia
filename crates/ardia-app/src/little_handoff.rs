@@ -183,53 +183,33 @@ pub fn take_opening(window: &WindowId) -> Opening {
 }
 
 pub fn install(coordinator: &std::sync::Arc<crate::coordinator::AppCoordinator>) {
-    #[cfg(target_os = "macos")]
-    mac::install(coordinator);
-    #[cfg(not(target_os = "macos"))]
-    let _ = coordinator;
+    crate::host_window::handoff_install(coordinator);
 }
 
 pub fn app_for_link(sent_by: Option<&str>) -> Option<LinkReturn> {
-    #[cfg(target_os = "macos")]
-    return mac::app_for_link(sent_by).map(|(bundle, pid)| LinkReturn::of(bundle, pid));
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = sent_by;
-        None
-    }
+    crate::host_window::caller_app_for_link(sent_by).map(|app| LinkReturn::of(app.id, app.pid))
 }
 
 pub fn opened(window: &WindowId, link_from: Option<&LinkReturn>) {
-    #[cfg(target_os = "macos")]
-    mac::opened(window, link_from);
-    #[cfg(not(target_os = "macos"))]
-    let _ = (window, link_from);
+    crate::host_window::handoff_opened(window, link_from);
 }
 
 pub fn close_asked(coordinator: &crate::coordinator::AppCoordinator, window: &WindowId) {
-    #[cfg(target_os = "macos")]
-    mac::close_asked(coordinator, window);
-    #[cfg(not(target_os = "macos"))]
-    let _ = (coordinator, window);
+    crate::host_window::handoff_close_asked(coordinator, window);
 }
 
 pub fn close_cancelled(window: &WindowId) {
-    #[cfg(target_os = "macos")]
-    mac::close_cancelled(window);
-    #[cfg(not(target_os = "macos"))]
-    let _ = window;
+    crate::host_window::handoff_close_cancelled(window);
 }
 
 pub fn closed(window: &WindowId) {
     forget_opening(window);
-    #[cfg(target_os = "macos")]
-    mac::closed(window);
+    crate::host_window::handoff_closed(window);
 }
 
 pub fn promoted(window: &WindowId) {
     forget_opening(window);
-    #[cfg(target_os = "macos")]
-    mac::disarm(window);
+    crate::host_window::handoff_disarm(window);
 }
 
 pub fn engine_close_asked(
@@ -247,21 +227,16 @@ pub fn engine_close_asked(
 }
 
 pub fn app_link_opened_from(tab: Option<ardia_state::TabId>) {
-    #[cfg(target_os = "macos")]
-    mac::app_link_opened_from(tab);
-    #[cfg(not(target_os = "macos"))]
-    let _ = tab;
+    crate::host_window::handoff_app_link_opened_from(tab);
 }
 
 impl crate::coordinator::AppCoordinator {
     #[cfg(target_os = "macos")]
     pub(crate) fn native_of_window(&self, window: &WindowId) -> Option<usize> {
-        let engine_window = self.bridge.try_lock()?.windows.by_left(window).copied()?;
-        let native = self.hosted_native_window(engine_window)?;
-        Some(native.handle().as_ptr() as usize).filter(|native| *native != 0)
+        crate::host_window::native_handle(self, window).map(ardia_platform::HostWindowHandle::raw)
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", test))]
     pub(crate) fn close_little_ardia_for_app_link(&self, window: &WindowId) {
         let little = self
             .store()
@@ -289,7 +264,7 @@ pub(crate) fn activate_other_app(app: &objc2::runtime::AnyObject) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-mod mac {
+pub(crate) mod mac {
     use std::cell::{Cell, RefCell};
     use std::ptr::NonNull;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -494,11 +469,7 @@ mod mac {
         if !on_main_thread() || with(|h| h.returns.has_return(window)) != Some(true) {
             return;
         }
-        let Some(key) = coordinator.native_of_window(window).map(|native| {
-            let window = native as *mut AnyObject;
-            let key: bool = unsafe { msg_send![window, isKeyWindow] };
-            key
-        }) else {
+        let Some(key) = crate::host_window::is_key_window(coordinator, window) else {
             return;
         };
         let consent = crate::counted::token();
@@ -907,5 +878,53 @@ mod tests {
         summon_opened(&id("w4"));
         forget_opening(&id("w4"));
         assert!(!take_opening(&id("w4")).summoned);
+    }
+
+    #[test]
+    fn app_link_closes_only_open_little_ardia_windows_across_platforms() {
+        use std::sync::Arc;
+
+        use ardia_engine::{BrowserEngine, MockBrowserEngine};
+        use ardia_state::Action;
+        use ardia_state::ids::IdGen;
+        use ardia_state::windows::WindowKind;
+
+        let store = Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch(
+            "little-app-link",
+        )));
+        let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
+        let app = crate::coordinator::AppCoordinator::new(
+            store,
+            engine,
+            crate::CoordinatorConfig::default(),
+        );
+        app.start();
+        app.pump();
+        let main = app.focused_window().expect("main window");
+        let little = app
+            .dispatch_action(Action::OpenWindow {
+                kind: WindowKind::LittleArdia,
+                profile: None,
+                url: Some("https://meet.example/".into()),
+                frame: None,
+            })
+            .expect("little opens")
+            .window
+            .expect("little id");
+        app.pump();
+
+        app.close_little_ardia_for_app_link(&main);
+        app.pump();
+        assert!(
+            app.store().snapshot().window(main.as_str()).is_some(),
+            "main windows stay open"
+        );
+
+        app.close_little_ardia_for_app_link(&little);
+        app.pump();
+        assert!(
+            app.store().snapshot().window(little.as_str()).is_none(),
+            "Little Ardia closes when its page hands off to another app"
+        );
     }
 }

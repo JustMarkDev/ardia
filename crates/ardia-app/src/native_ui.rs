@@ -1,11 +1,9 @@
-use ardia_ui::NativeMenuItem;
-
 pub mod shell;
 
 pub use shell::{Opening, move_to_trash, open_file_path, reveal_path};
 
 #[cfg(target_os = "macos")]
-mod mac {
+pub(crate) mod mac {
     use std::cell::{Cell, RefCell};
     use std::sync::{Arc, Weak};
     use std::time::Duration;
@@ -335,24 +333,7 @@ pub fn after_menu_actions(
     later(read);
 }
 
-#[cfg(target_os = "macos")]
-pub fn popup_menu(
-    items: &[NativeMenuItem],
-    bounds: Option<gpui::Bounds<gpui::Pixels>>,
-    answer: Box<dyn FnOnce(Option<String>) + Send>,
-) {
-    mac::popup(items, bounds, answer)
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn popup_menu(
-    items: &[NativeMenuItem],
-    bounds: Option<gpui::Bounds<gpui::Pixels>>,
-    answer: Box<dyn FnOnce(Option<String>) + Send>,
-) {
-    let _ = (items, bounds);
-    answer(None);
-}
+pub use crate::popup_host::popup_menu;
 
 #[cfg(target_os = "macos")]
 pub fn file_icon_png(path: &str, points: f64) -> Option<Vec<u8>> {

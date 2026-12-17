@@ -207,18 +207,6 @@ impl Tx<'_> {
         self.out.changes.note(Topics::SETTINGS, false);
     }
 
-    pub(super) fn is_last_main_window(&self, window: &WindowId) -> bool {
-        self.s
-            .windows
-            .get(window)
-            .is_some_and(|w| w.kind == WindowKind::Main)
-            && self
-                .s
-                .windows
-                .values()
-                .all(|o| o.id == *window || o.kind != WindowKind::Main)
-    }
-
     pub(super) fn closed_window_entry(
         &self,
         w: &BrowserWindow,
@@ -373,6 +361,9 @@ impl Tx<'_> {
                 }
                 if let Some(entry) = entry {
                     self.closed_mut().push_window(entry);
+                }
+                if last {
+                    self.remember_last_window_placement(&w);
                 }
                 self.park_pins(&w);
             }

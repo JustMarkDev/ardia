@@ -59,7 +59,7 @@ fn a_selected_classic_tile_draws_a_one_colour_logo_white_on_its_own_colour(
         "an unselected tile keeps its logo's own colours"
     );
     browser.act(cx, ardia_state::Action::ActivateTab { tab: one_colour });
-    browser.redraw(cx);
+    browser.settle_tiles(cx);
     assert!(
         !browser.view(cx, |view| view.look.glass),
         "the window is classic"

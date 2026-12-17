@@ -301,7 +301,7 @@ impl RenderOnce for Dialog {
         let state = window.use_keyed_state(self.id.clone(), cx, |_, _| {
             let mut appear = Tween::at(if animated { 0.0 } else { 1.0 });
             if animated {
-                appear.retarget(1.0, duration::BASE, Curve::Enter, now);
+                appear.retarget(1.0, duration::base(), Curve::Enter, now);
             }
             appear
         });

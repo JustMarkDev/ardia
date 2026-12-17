@@ -1218,7 +1218,7 @@ if (ARGS.includes("--expired")) {
   });
   test("agent doc dead-path check catches missing repo paths and skips globs, placeholders and fences", () => {
     const sample = [
-      "Real: `apps/browser/src/conventions.test.mjs`, `crates/ardia-app/src/cli.rs:14`, `spec/dia-parity.md#top`.",
+      "Real: `apps/browser/src/conventions.test.mjs`, `crates/ardia-app/src/cli/mod.rs:14`, `spec/dia-parity.md#top`.",
       "Skip: `apps/browser/scripts/*-test.mjs`, `scripts/foo?.mjs`, `scripts/[ab].mjs`, `scripts/<name>.sh`, `engine/chromium/.../ac.cc`, `packages/{core,sync}`, `scripts/.notary.env`.",
       "Dead: `apps/browser/src/deleted.ts` and `packages/shell`.",
       "```sh",

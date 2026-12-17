@@ -1,6 +1,18 @@
 use std::path::PathBuf;
 use std::sync::Mutex;
 
+use ardia_state::platform_copy::PLATFORM;
+
+mod files;
+mod page;
+
+pub use files::TempKit;
+use files::{still_running, write_private_atomic};
+
+#[cfg(not(target_os = "macos"))]
+pub use page::render::{created_date, pdf, preview_png, qr_png};
+pub use page::{intro_on, moving_text_on, moving_title_on, png_size};
+
 pub const PDF_NAME: &str = "Ardia Recovery Kit.pdf";
 pub const TEXT_NAME: &str = "Ardia Recovery Kit.txt";
 pub const TEMPORARY_FOLDER: &str = "Ardia Recovery Kit";
@@ -26,7 +38,7 @@ pub fn text(words: &[String], date: &str, device: &str) -> String {
         "Ardia Recovery Kit".into(),
         format!("Created {date} on {device}"),
         String::new(),
-        INTRO.into(),
+        intro_on(PLATFORM).into(),
         String::new(),
     ];
     lines.extend(
@@ -52,21 +64,6 @@ fn temporary_root() -> PathBuf {
 
 pub fn temporary_folder() -> PathBuf {
     temporary_root().join(std::process::id().to_string())
-}
-
-#[cfg(not(unix))]
-fn still_running(pid: u32) -> bool {
-    let _ = pid;
-    true
-}
-
-#[cfg(unix)]
-fn still_running(pid: u32) -> bool {
-    let Ok(pid) = libc::pid_t::try_from(pid) else {
-        return false;
-    };
-    let answered = unsafe { libc::kill(pid, 0) };
-    answered == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
 static KIT_WRITTEN: Mutex<bool> = Mutex::new(false);
@@ -130,44 +127,21 @@ pub fn write_temporary_kit(pdf: &[u8]) -> std::io::Result<PathBuf> {
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
     }
     let path = dir.join(PDF_NAME);
-    let staging = dir.join(format!(".{}", uuid::Uuid::new_v4()));
-    std::fs::write(&staging, pdf)?;
-    std::fs::rename(&staging, &path)?;
+    write_private_atomic(&dir, &path, "", pdf)?;
     Ok(path)
 }
 
 pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     let dir = path
         .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-    let staging = dir.join(format!(".{}.tmp", uuid::Uuid::new_v4()));
-    std::fs::write(&staging, bytes)?;
-    std::fs::rename(&staging, path)
+        .unwrap_or_else(|| PathBuf::from("."));
+    write_private_atomic(&dir, path, ".tmp", bytes)
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::{created_date, pdf, png_size, preview_png, qr_png};
-
-#[cfg(not(target_os = "macos"))]
-pub fn created_date(_at_ms: i64) -> String {
-    String::new()
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn pdf(_words: &[String], _date: &str, _device: &str) -> Vec<u8> {
-    Vec::new()
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn qr_png(_words: &[String], _scale: f64) -> Option<Vec<u8>> {
-    None
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn preview_png(_width: f64, _scale: f64, _date: &str, _device: &str) -> Option<Vec<u8>> {
-    None
-}
+pub use mac::{created_date, pdf, preview_png, qr_png};
 
 #[cfg(target_os = "macos")]
 mod mac {
@@ -480,16 +454,6 @@ mod mac {
         }
     }
 
-    pub fn png_size(png: &[u8]) -> Option<(u32, u32)> {
-        if png.len() < 24 || &png[1..4] != b"PNG" {
-            return None;
-        }
-        Some((
-            u32::from_be_bytes([png[16], png[17], png[18], png[19]]),
-            u32::from_be_bytes([png[20], png[21], png[22], png[23]]),
-        ))
-    }
-
     pub fn qr_png(words: &[String], scale: f64) -> Option<Vec<u8>> {
         let image = qr_image(words, scale)?;
         let png = png_of(image);
@@ -734,6 +698,8 @@ mod mac {
 
 #[cfg(test)]
 mod tests {
+    use ardia_state::platform_copy::Platform;
+
     use super::*;
 
     #[test]
@@ -743,7 +709,7 @@ mod tests {
         let lines: Vec<&str> = kit.split('\n').collect();
         assert_eq!(lines[0], "Ardia Recovery Kit");
         assert_eq!(lines[1], "Created November 26, 2026 on Studio");
-        assert_eq!(lines[3], INTRO);
+        assert_eq!(lines[3], intro_on(PLATFORM));
         assert_eq!(
             lines[5],
             "1. Open Ardia › Settings › General › Sync, and choose the same sync folder."
@@ -755,7 +721,127 @@ mod tests {
         assert_eq!(*lines.last().unwrap(), "");
     }
 
-    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_kit_only_mentions_the_mac_on_a_mac() {
+        assert_eq!(
+            (
+                intro_on(Platform::Mac),
+                moving_title_on(Platform::Mac),
+                moving_text_on(Platform::Mac)
+            ),
+            (INTRO, MOVING_TITLE, MOVING_TEXT)
+        );
+        for platform in [Platform::Windows, Platform::Linux] {
+            for copy in [
+                intro_on(platform),
+                moving_title_on(platform),
+                moving_text_on(platform),
+            ] {
+                assert!(
+                    ardia_state::platform_copy::mac_only_words_in(copy).is_empty()
+                        && !copy.contains("Mac"),
+                    "{platform:?}: {copy}"
+                );
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn the_portable_pdf_is_a_well_formed_letter_page() {
+        let words: Vec<String> = (1..=24).map(|i| format!("word{i}")).collect();
+        let pdf = pdf(&words, "November 26, 2026", "Ann’s (Work) PC\\");
+        let has = |needle: &str| pdf.windows(needle.len()).any(|w| w == needle.as_bytes());
+        assert!(pdf.starts_with(b"%PDF-1.4\n") && pdf.ends_with(b"%%EOF\n"));
+        assert!(has("/MediaBox [0 0 612 792]") && has("/Subtype /Image /Width 61 /Height 61"));
+        assert!(has(
+            "(Created November 26, 2026 on Ann's \\(Work\\) PC\\\\) Tj"
+        ));
+        assert!(has("(1.  Open Ardia > Settings > General > Sync,"));
+        assert!(words.iter().all(|w| has(&format!("({w}) Tj"))));
+        let tail = String::from_utf8_lossy(&pdf[pdf.len() - 64..]);
+        let xref: usize = tail
+            .split("startxref\n")
+            .nth(1)
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let table = std::str::from_utf8(&pdf[xref..]).unwrap();
+        assert!(table.starts_with("xref\n0 9\n"));
+        for (i, entry) in table.lines().skip(3).take(8).enumerate() {
+            let offset: usize = entry[..10].parse().unwrap();
+            assert!(pdf[offset..].starts_with(format!("{} 0 obj\n", i + 1).as_bytes()));
+        }
+        assert!(created_date(i64::MAX).is_empty() && created_date(i64::MIN).is_empty());
+        assert!(matches!(
+            created_date(1_795_694_400_000).as_str(),
+            "November 25, 2026" | "November 26, 2026" | "November 27, 2026"
+        ));
+        let png = qr_png(&words, 8.0).expect("qr");
+        assert_eq!(png_size(&png), Some((61 * 8, 61 * 8)));
+        let code = image::load_from_memory(&png).unwrap().to_luma8();
+        assert_eq!(
+            (
+                code.get_pixel(0, 0).0,
+                code.get_pixel(31, 31).0,
+                code.get_pixel(32, 32).0,
+                code.get_pixel(88, 32).0
+            ),
+            ([255], [255], [0], [255])
+        );
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../packages/sync/tests/fixtures/windows-interop");
+        let manifest: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("mac.json")).unwrap()).unwrap();
+        let fixture_words: Vec<String> = manifest["words"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| w.as_str().unwrap().to_owned())
+            .collect();
+        let mac_qr = image::load_from_memory(&qr_png(&fixture_words, 1.0).unwrap())
+            .unwrap()
+            .to_luma8();
+        let expected = std::fs::read_to_string(dir.join("qr.txt"))
+            .unwrap()
+            .replace("\r\n", "\n");
+        let rendered: String = (3..mac_qr.height() - 3)
+            .map(|y| {
+                (3..mac_qr.width() - 3)
+                    .map(|x| {
+                        if mac_qr.get_pixel(x, y).0[0] == 0 {
+                            '1'
+                        } else {
+                            '0'
+                        }
+                    })
+                    .collect::<String>()
+                    + "\n"
+            })
+            .collect();
+        assert_eq!(rendered, expected);
+    }
+
+    #[test]
+    fn failed_atomic_write_cleans_up_staging_file_and_detects_current_process() {
+        let dir = tempfile::tempdir().unwrap();
+        let target_dir = dir.path().join("existing-directory");
+        std::fs::create_dir(&target_dir).unwrap();
+        assert!(write_atomic(&target_dir, b"secret words").is_err());
+        let remaining: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(|e| Some(e.ok()?.file_name()))
+            .collect();
+        assert_eq!(
+            remaining,
+            vec![std::ffi::OsString::from("existing-directory")]
+        );
+        assert!(still_running(std::process::id()) && !still_running(0));
+    }
+
     #[test]
     fn the_pdf_qr_and_preview_render() {
         let words: Vec<String> = ["abandon"; 24].iter().map(|w| (*w).to_owned()).collect();

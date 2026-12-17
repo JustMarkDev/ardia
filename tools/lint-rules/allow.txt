@@ -33,7 +33,7 @@ no-raw-radius-const crates/ardia-ui/src/onboarding/mock.rs::NAV_RADIUS a scaled 
 no-raw-radius-const crates/ardia-ui/src/content/peek_overlay.rs::PEEK_MARK_RADIUS the peek mark's own drawn geometry, sized to its glyph
 no-raw-radius-const crates/ardia-ui/src/primitives/favicon.rs::FAVICON_HAIR_RADIUS the favicon mask at hairline sizes, below the smallest role
 no-raw-radius-const crates/ardia-ui/src/primitives/favicon.rs::LETTER_TILE_RADIUS a fraction of the letter tile's side, not points
-no-raw-radius-const crates/ardia-ui/src/primitives/controls/surfaces.rs::NATIVE_TOOLTIP_RADIUS matches the macOS native tooltip it stands in for
+no-raw-radius-const crates/ardia-ui/src/primitives/controls/native_tooltip.rs::NATIVE_TOOLTIP_RADIUS matches the macOS native tooltip it stands in for
 no-raw-radius-const crates/ardia-ui/src/sidebar/group_list/folder_art.rs::REAR_CORNER_RADIUS the folder illustration's rear sheet
 no-raw-radius-const crates/ardia-ui/src/sidebar/group_list/folder_art.rs::FRONT_CORNER_RADIUS the folder illustration's front sheet
 no-raw-spacing-const crates/ardia-ui/src/onboarding/parts.rs::SECTION_GAP an onboarding page distance, beyond the spacing scale

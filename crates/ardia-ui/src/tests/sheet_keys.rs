@@ -321,7 +321,6 @@ fn closing_a_profile_sheet_gives_the_keyboard_back_to_the_window(cx: &mut TestAp
     assert!(back, "focus returns to the window that opened the sheet");
 }
 
-#[cfg(target_os = "linux")]
 #[gpui::test]
 fn delete_profile_starts_on_cancel_and_escape_cancels_even_after_tab(cx: &mut TestAppContext) {
     cx.update(crate::alert::install_prompt_builder);
@@ -349,7 +348,6 @@ fn delete_profile_starts_on_cancel_and_escape_cancels_even_after_tab(cx: &mut Te
     }
 }
 
-#[cfg(target_os = "linux")]
 #[gpui::test]
 fn cancelling_delete_profile_does_not_click_the_settings_behind_it(cx: &mut TestAppContext) {
     cx.update(crate::alert::install_prompt_builder);
@@ -375,7 +373,6 @@ fn cancelling_delete_profile_does_not_click_the_settings_behind_it(cx: &mut Test
     );
 }
 
-#[cfg(target_os = "linux")]
 #[gpui::test]
 fn the_browser_delete_profile_prompt_preserves_the_cancel_index(cx: &mut TestAppContext) {
     cx.update(crate::alert::install_prompt_builder);
@@ -396,7 +393,6 @@ fn the_browser_delete_profile_prompt_preserves_the_cancel_index(cx: &mut TestApp
     assert_eq!(answer.try_recv(), Ok(Some(1)));
 }
 
-#[cfg(target_os = "linux")]
 #[gpui::test]
 fn delete_profile_translates_the_question_around_the_profile_name(cx: &mut TestAppContext) {
     cx.update(crate::alert::install_prompt_builder);
@@ -404,7 +400,10 @@ fn delete_profile_translates_the_question_around_the_profile_name(cx: &mut TestA
 
     let handle = open_settings(cx, &MockUiHost::fresh());
     with_locale(Locale::SimplifiedChinese, || {
-        let question = crate::settings::delete_profile_question("Debug {name}");
+        let question = crate::settings::delete_profile_question_on(
+            ardia_state::platform::Platform::Linux,
+            "Debug {name}",
+        );
         assert_eq!(question.title, "要删除“Debug {name}”吗？");
         let mut answer = handle.with_view(cx, |_, window, cx| {
             crate::prompt_confirmation(window, cx, &question)
@@ -417,7 +416,6 @@ fn delete_profile_translates_the_question_around_the_profile_name(cx: &mut TestA
     });
 }
 
-#[cfg(target_os = "linux")]
 #[gpui::test]
 fn linux_prompts_keep_the_callers_indices_and_actions_above_long_text(cx: &mut TestAppContext) {
     use gpui::{PromptButton, PromptLevel};
@@ -473,7 +471,6 @@ fn linux_prompts_keep_the_callers_indices_and_actions_above_long_text(cx: &mut T
     assert_eq!(answer.try_recv(), Ok(Some(0)));
 }
 
-#[cfg(target_os = "linux")]
 #[gpui::test]
 fn enter_keeps_both_profiles_on_an_import_conflict(cx: &mut TestAppContext) {
     cx.update(crate::alert::install_prompt_builder);

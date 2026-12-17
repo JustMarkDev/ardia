@@ -190,7 +190,7 @@ impl PaintTransform {
     }
 
     /// `bounds` scaled about where its center moves to, without turning.
-    fn upright_bounds(&self, bounds: Bounds<ScaledPixels>) -> Bounds<ScaledPixels> {
+    pub(crate) fn upright_bounds(&self, bounds: Bounds<ScaledPixels>) -> Bounds<ScaledPixels> {
         let center = self.point(bounds.center());
         let size = self.size(bounds.size);
         Bounds {

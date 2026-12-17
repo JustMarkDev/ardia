@@ -7,7 +7,9 @@ symbols are published.
 
 ## Where a freeze's frames come from
 
-`app_freeze` on the Mac is sampled by `ardia-profile` (`freeze.rs`, `sampler.rs`), not by the interface code:
+`ardia-profile` samples `app_freeze` on the Mac. `freeze/watch.rs` schedules samples, `freeze/macos.rs` reads
+the main thread and dyld images, and `freeze/walk.rs` follows the frame pointers. `freeze/mod.rs` resolves
+the saved addresses and builds the event signature.
 
 - A watchdog thread wakes when the main run loop goes busy (`runloop.rs` → `freeze::busy_began`) and sleeps until the
   busy stretch reaches the 400 ms event floor. It then suspends the main thread up to 3 times, 100 ms apart, reads its

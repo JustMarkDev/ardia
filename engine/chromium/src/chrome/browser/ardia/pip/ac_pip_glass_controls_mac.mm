@@ -28,9 +28,11 @@ using ardia_pip_glass::Material;
 constexpr CGFloat kGlyphAlpha = 0.96;
 constexpr CGFloat kPressedGlyphAlpha = 0.7;
 constexpr CGFloat kPressedWashAlpha = 0.14;
+constexpr CGFloat kHoveredWashAlpha = 0.1;
+constexpr NSTimeInterval kHoverSeconds = 0.12;
 constexpr NSTimeInterval kReleaseSeconds = 0.15;
 constexpr CGFloat kLabelSlack = 6;
-constexpr CGFloat kLabelAlpha = 0.5;
+constexpr CGFloat kLabelAlpha = 0.95;
 constexpr CGFloat kPlayedAlpha = 0.95;
 constexpr CGFloat kUnplayedAlpha = 0.3;
 constexpr CGFloat kHairlineAlpha = 0.16;
@@ -69,18 +71,20 @@ NSView* MakeMaterial(Material material,
   Material _materialKind;
   BOOL _hasMaterial;
   BOOL _contrast;
+  NSView* _face;
   NSView* _wash;
   NSView* _hairline;
   NSImageView* _glyph;
+  CGFloat _glyphRaise;
 }
 
-- (NSView*)layerView {
+- (NSView*)layerViewIn:(NSView*)parent {
   NSView* view = [[NSView alloc] initWithFrame:NSZeroRect];
   view.wantsLayer = YES;
   view.accessibilityElement = NO;
   view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   view.layer.cornerCurve = kCACornerCurveContinuous;
-  [self addSubview:view];
+  [parent addSubview:view];
   return view;
 }
 
@@ -88,16 +92,17 @@ NSView* MakeMaterial(Material material,
   if ((self = [super initWithFrame:frame])) {
     self.wantsLayer = YES;
     self.accessibilityElement = NO;
-    _wash = [self layerView];
-    _wash.layer.backgroundColor = [NSColor colorWithWhite:1 alpha:kPressedWashAlpha].CGColor;
+    _face = [self layerViewIn:self];
+    _wash = [self layerViewIn:_face];
+    _wash.layer.backgroundColor = NSColor.whiteColor.CGColor;
     _wash.alphaValue = 0;
-    _hairline = [self layerView];
+    _hairline = [self layerViewIn:_face];
     _hairline.hidden = YES;
     _glyph = [[NSImageView alloc] initWithFrame:NSZeroRect];
     _glyph.imageScaling = NSImageScaleNone;
     _glyph.contentTintColor = [NSColor colorWithWhite:1 alpha:kGlyphAlpha];
     _glyph.accessibilityElement = NO;
-    [self addSubview:_glyph];
+    [_face addSubview:_glyph];
   }
   return self;
 }
@@ -111,8 +116,13 @@ NSView* MakeMaterial(Material material,
 }
 
 - (void)setGlyph:(NSImage*)glyph {
-  if (_glyph.image != glyph) {
+  [self setGlyph:glyph raisedBy:0];
+}
+
+- (void)setGlyph:(NSImage*)glyph raisedBy:(CGFloat)raise {
+  if (_glyph.image != glyph || _glyphRaise != raise) {
     _glyph.image = glyph;
+    _glyphRaise = raise;
     self.needsLayout = YES;
   }
 }
@@ -121,6 +131,8 @@ NSView* MakeMaterial(Material material,
   if (_hasMaterial && _materialKind == material && _contrast == contrast) {
     return;
   }
+  [self listenForPressesOn:nil];
+  [self addSubview:_face];
   [_material removeFromSuperview];
   const ardia_pip_glass::GlassLook look =
       ardia_pip_glass::LookFor(material == Material::kGlass, contrast);
@@ -128,6 +140,11 @@ NSView* MakeMaterial(Material material,
   _material.frame = self.bounds;
   _material.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   [self addSubview:_material positioned:NSWindowBelow relativeTo:nil];
+  _face.frame = self.bounds;
+  if (material == Material::kGlass &&
+      [_material respondsToSelector:@selector(setContentView:)]) {
+    [(id)_material setContentView:_face];
+  }
   _materialKind = material;
   _hasMaterial = YES;
   _contrast = contrast;
@@ -140,15 +157,46 @@ NSView* MakeMaterial(Material material,
   self.needsLayout = YES;
 }
 
+- (BOOL)glassAnswersPresses {
+  return _materialKind == Material::kGlass &&
+         [_material respondsToSelector:@selector(setEffectIsInteractive:)] &&
+         [_material respondsToSelector:NSSelectorFromString(
+                        @"set_flexInteractionGestureTargetView:")];
+}
+
+- (void)listenForPressesOn:(NSView*)view {
+  if (![self glassAnswersPresses]) {
+    return;
+  }
+  [_material setValue:view forKey:@"_flexInteractionGestureTargetView"];
+  [_material setValue:@(view != nil) forKey:@"effectIsInteractive"];
+}
+
+- (void)setHovered:(BOOL)hovered {
+  if (_hovered == hovered) {
+    return;
+  }
+  _hovered = hovered;
+  [self showTouchFor:kHoverSeconds];
+}
+
 - (void)setPressed:(BOOL)pressed {
   if (_pressed == pressed) {
     return;
   }
   _pressed = pressed;
+  [self showTouchFor:pressed ? 0 : kReleaseSeconds];
+}
+
+- (void)showTouchFor:(NSTimeInterval)seconds {
+  const BOOL paints_press = _pressed && ![self glassAnswersPresses];
+  const CGFloat wash = paints_press ? kPressedWashAlpha
+                       : _hovered   ? kHoveredWashAlpha
+                                    : 0;
   [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
-    context.duration = pressed ? 0 : kReleaseSeconds;
-    self->_wash.animator.alphaValue = pressed ? 1 : 0;
-    self->_glyph.animator.alphaValue = pressed ? kPressedGlyphAlpha : 1;
+    context.duration = seconds;
+    self->_wash.animator.alphaValue = wash;
+    self->_glyph.animator.alphaValue = paints_press ? kPressedGlyphAlpha : 1;
   }];
 }
 
@@ -165,9 +213,14 @@ NSView* MakeMaterial(Material material,
   _wash.layer.cornerRadius = radius;
   _hairline.layer.cornerRadius = radius;
   const NSSize glyph = _glyph.image ? _glyph.image.size : NSZeroSize;
-  _glyph.frame = NSMakeRect(std::round(NSMidX(bounds) - glyph.width / 2),
-                            std::round(NSMidY(bounds) - glyph.height / 2),
-                            glyph.width, glyph.height);
+  const CGFloat scale = self.window ? self.window.backingScaleFactor : 2;
+  auto aligned = [scale](CGFloat value) {
+    return std::round(value * scale) / scale;
+  };
+  _glyph.frame =
+      NSMakeRect(aligned(NSMidX(bounds) - glyph.width / 2),
+                 aligned(NSMidY(bounds) + _glyphRaise - glyph.height / 2),
+                 glyph.width, glyph.height);
 }
 
 @end
@@ -198,6 +251,8 @@ NSView* MakeMaterial(Material material,
 
 - (instancetype)initWithFrame:(NSRect)frame {
   if ((self = [super initWithFrame:frame])) {
+    self.wantsLayer = YES;
+    self.accessibilityElement = NO;
     _track = [[NSView alloc] initWithFrame:NSZeroRect];
     _track.wantsLayer = YES;
     _track.accessibilityElement = NO;
@@ -214,6 +269,10 @@ NSView* MakeMaterial(Material material,
     _remaining = [self label:NSTextAlignmentRight];
   }
   return self;
+}
+
+- (BOOL)isFlipped {
+  return YES;
 }
 
 - (void)placeTrack:(NSRect)track
@@ -236,17 +295,22 @@ NSView* MakeMaterial(Material material,
   [self drawTrack];
 }
 
-- (void)showFraction:(double)fraction
-         elapsedText:(NSString*)elapsedText
-       remainingText:(NSString*)remainingText {
+- (void)showFraction:(double)fraction duration:(double)duration {
   _fraction = std::clamp(fraction, 0.0, 1.0);
+  [self drawTrack];
+  if (_elapsed.hidden) {
+    return;
+  }
+  const double position = _fraction * duration;
+  NSString* elapsedText = @(ardia_pip_glass::FormatTime(position).c_str());
+  NSString* remainingText =
+      @(ardia_pip_glass::FormatRemaining(duration - position).c_str());
   if (![_elapsed.stringValue isEqualToString:elapsedText]) {
     _elapsed.stringValue = elapsedText;
   }
   if (![_remaining.stringValue isEqualToString:remainingText]) {
     _remaining.stringValue = remainingText;
   }
-  [self drawTrack];
 }
 
 - (void)drawTrack {

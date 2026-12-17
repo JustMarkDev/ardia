@@ -371,6 +371,19 @@
   "synced": true
  },
  {
+  "key": "tabSwitcherProfiles",
+  "schema": {
+   "type": "string",
+   "enum": [
+    "current",
+    "all"
+   ]
+  },
+  "default": "current",
+  "writable": true,
+  "synced": true
+ },
+ {
   "key": "tabSwitcherView",
   "schema": {
    "type": "string",
@@ -967,6 +980,15 @@
   "synced": true
  },
  {
+  "key": "appIconTintWithTheme",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": true,
+  "writable": true,
+  "synced": false
+ },
+ {
   "key": "fadeUnloadedTabs",
   "schema": {
    "type": "boolean"
@@ -1129,6 +1151,16 @@
   "default": true,
   "writable": false,
   "why": "cliControl is set with nothing: the ardia command can't switch its own control",
+  "synced": false
+ },
+ {
+  "key": "cliPrivateWindows",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": false,
+  "writable": false,
+  "why": "cliPrivateWindows is set with nothing: a program can't let itself into private windows",
   "synced": false
  },
  {

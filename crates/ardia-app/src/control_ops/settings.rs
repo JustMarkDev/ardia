@@ -29,6 +29,10 @@ const OWN_METHOD: &[(&str, &str)] = &[
         "nothing: the ardia command can't switch its own control",
     ),
     (
+        "cliPrivateWindows",
+        "nothing: a program can't let itself into private windows",
+    ),
+    (
         "showCliPill",
         "nothing: the ardia command can't hide its own control pill",
     ),

@@ -3282,7 +3282,7 @@ reads the same on every platform: a Glass | Paint switch, and under it that styl
 Daylight, Plum, Ocean, Mono, Noir; the painted ones keep `<id>-flat` ids for backwards compatibility). The row and the page appear only where the
 native side offers more than the default.
 
-- **One list, checked.** The Mac's `VARIANTS` (`crates/ardia-app/src/app_icon_choice.rs`) is the source, and
+- **One list, checked.** The Mac's `VARIANTS` (`crates/ardia-app/src/app_icon_choice/mod.rs`) is the source, and
   `apps/phone/scripts/appIconSet.test.mjs` fails when the phone's catalog, the iPhone's alternates and build setting,
   Android's aliases and adaptive icons, or the Settings pictures list anything else.
 - **The Mac and phone choices share palettes**: `python3 assets/brand/ardia/phone_app_icons.py` renders the seven

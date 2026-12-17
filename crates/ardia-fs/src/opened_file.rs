@@ -1,6 +1,15 @@
 use std::fs::{File, Metadata};
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+
+#[cfg(unix)]
+#[path = "opened_file/unix.rs"]
+mod platform;
+#[cfg(not(unix))]
+#[path = "opened_file/non_unix.rs"]
+mod platform;
+
+pub use platform::{is_link_error, opened_path, remove_if_unchanged};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Links {
@@ -14,37 +23,8 @@ pub enum Opened {
     File(File, Metadata),
 }
 
-pub fn is_link_error(error: &std::io::Error) -> bool {
-    #[cfg(unix)]
-    {
-        error.raw_os_error() == Some(libc::ELOOP)
-    }
-    #[cfg(not(unix))]
-    {
-        error.kind() == std::io::ErrorKind::Other && error.raw_os_error().is_none()
-    }
-}
-
 pub fn open(path: &Path, links: Links) -> Opened {
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        let refuse = if links == Links::Refuse {
-            libc::O_NOFOLLOW
-        } else {
-            0
-        };
-        options.custom_flags(refuse | libc::O_NONBLOCK | libc::O_CLOEXEC);
-    }
-    #[cfg(not(unix))]
-    if links == Links::Refuse
-        && std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
-    {
-        return Opened::Failed(std::io::Error::other("the path is a link"));
-    }
-    match options.open(path) {
+    match platform::open(path, links) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Opened::Missing,
         Err(error) => Opened::Failed(error),
         Ok(file) => match file.metadata() {
@@ -70,80 +50,6 @@ pub fn read_regular(path: &Path, limit: u64, links: Links) -> Option<Vec<u8>> {
         }
         _ => None,
     }
-}
-
-pub fn remove_if_unchanged(path: &Path, opened: &Metadata) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let unchanged = std::fs::symlink_metadata(path)
-            .is_ok_and(|now| now.dev() == opened.dev() && now.ino() == opened.ino());
-        if !unchanged {
-            return;
-        }
-    }
-    #[cfg(not(unix))]
-    let _ = opened;
-    let _ = std::fs::remove_file(path);
-}
-
-#[cfg(target_os = "macos")]
-pub fn opened_path(file: &File) -> Option<PathBuf> {
-    use std::os::unix::ffi::OsStrExt;
-    use std::os::unix::io::AsRawFd;
-    let mut buffer = vec![0u8; libc::PATH_MAX as usize];
-    let read = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, buffer.as_mut_ptr()) };
-    if read == -1 {
-        return None;
-    }
-    let end = buffer.iter().position(|b| *b == 0)?;
-    Some(PathBuf::from(std::ffi::OsStr::from_bytes(&buffer[..end])))
-}
-
-#[cfg(all(unix, not(target_os = "macos")))]
-pub fn opened_path(file: &File) -> Option<PathBuf> {
-    use std::os::unix::io::AsRawFd;
-    std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())).ok()
-}
-
-#[cfg(windows)]
-pub fn opened_path(file: &File) -> Option<PathBuf> {
-    use std::os::windows::ffi::OsStringExt;
-    use std::os::windows::io::AsRawHandle;
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn GetFinalPathNameByHandleW(
-            file: *mut std::ffi::c_void,
-            path: *mut u16,
-            capacity: u32,
-            flags: u32,
-        ) -> u32;
-    }
-    let handle = file.as_raw_handle();
-    let mut buffer = vec![0u16; 512];
-    loop {
-        let written = unsafe {
-            GetFinalPathNameByHandleW(handle, buffer.as_mut_ptr(), buffer.len() as u32, 0)
-        };
-        if written == 0 {
-            return None;
-        }
-        let written = written as usize;
-        if written < buffer.len() {
-            return Some(PathBuf::from(std::ffi::OsString::from_wide(
-                &buffer[..written],
-            )));
-        }
-        if written > 65_536 {
-            return None;
-        }
-        buffer.resize(written + 1, 0);
-    }
-}
-
-#[cfg(not(any(unix, windows)))]
-pub fn opened_path(_: &File) -> Option<PathBuf> {
-    None
 }
 
 #[cfg(all(test, unix))]

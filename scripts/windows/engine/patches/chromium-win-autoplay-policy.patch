@@ -135,8 +135,8 @@
    void HandleAccessibilityFindInPageTermination() override;
 --- a/content/browser/renderer_host/render_frame_host_impl.cc
 +++ b/content/browser/renderer_host/render_frame_host_impl.cc
-@@ -415,6 +415,12 @@
- BASE_FEATURE(kEnforceUserActivationForBeforeUnload,
+@@ -421,6 +421,12 @@
+ BASE_FEATURE(kMhtmlDataOnlySchemeSpecificFactories,
               base::FEATURE_ENABLED_BY_DEFAULT);
  }  // namespace features
 +

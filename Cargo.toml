@@ -6,6 +6,7 @@ members = [
   "crates/ardia-engine",
   "crates/ardia-import-readers",
   "crates/ardia-fs",
+  "crates/ardia-platform",
   "crates/ardia-sync",
   "crates/ardia-webkit",
   "crates/ardia-ui",
@@ -24,6 +25,8 @@ members = [
   "crates/ardia-mobile-ux",
   "crates/ardia-mobile",
   "crates/ardia-uniffi-bindgen",
+  "crates/ardia-hotpatch",
+  "crates/ardia-dev-dylib",
   "third_party/gpui/gpui",
   "third_party/gpui/gpui_macos",
   "third_party/gpui/gpui_platform",
@@ -88,8 +91,10 @@ ardia-mobile-ux = { path = "crates/ardia-mobile-ux" }
 ardia-sync-core = { path = "packages/core-rs/crates/ardia-sync-core", default-features = false }
 ardia-import-readers = { path = "crates/ardia-import-readers" }
 ardia-fs = { path = "crates/ardia-fs" }
+ardia-platform = { path = "crates/ardia-platform" }
 ardia-sync = { path = "crates/ardia-sync" }
 ardia-webkit = { path = "crates/ardia-webkit" }
+ardia-dev-dylib = { path = "crates/ardia-dev-dylib" }
 ardia-import-core = { path = "packages/core-rs/crates/ardia-import-core" }
 ardia-crypto = { path = "packages/core-rs/crates/ardia-crypto", default-features = false }
 ardia-update-core = { path = "packages/core-rs/crates/ardia-update-core", default-features = false }
@@ -146,6 +151,47 @@ opt-level = 3
 opt-level = 1
 
 [profile.dev.package."*"]
+opt-level = 2
+debug = 0
+
+[profile.dev-hot]
+inherits = "dev"
+opt-level = 0
+debug = "line-tables-only"
+incremental = true
+codegen-units = 256
+
+[profile.dev-hot.package."*"]
+opt-level = 2
+debug = false
+
+[profile.dev-fast]
+inherits = "dev"
+opt-level = 0
+debug = 0
+split-debuginfo = "unpacked"
+
+[profile.dev-fast.package."*"]
+opt-level = 2
+debug = 0
+
+[profile.dev-fast.package.gpui]
+opt-level = 2
+debug = 0
+
+[profile.dev-fast.package.gpui_macos]
+opt-level = 2
+debug = 0
+
+[profile.dev-fast.package.gpui_apple]
+opt-level = 2
+debug = 0
+
+[profile.dev-fast.package.ardia-state]
+opt-level = 2
+debug = 0
+
+[profile.dev-fast.package.ardia-engine]
 opt-level = 2
 debug = 0
 

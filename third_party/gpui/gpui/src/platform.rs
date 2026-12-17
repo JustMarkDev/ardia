@@ -520,6 +520,9 @@ pub trait Platform: 'static {
     /// Desktop platforms never invoke this.
     fn on_memory_warning(&self, _callback: Box<dyn FnMut()>) {}
 
+    #[allow(missing_docs)]
+    fn trim_memory(&self) {}
+
     /// The platform's gesture recognition services, if it provides any
     /// beyond gpui's portable recognizers. See
     /// [`PlatformGestures`](crate::PlatformGestures).
@@ -1345,6 +1348,9 @@ pub enum TextInputStateChange {
     ContentChanged,
 }
 
+#[allow(missing_docs)]
+pub type PointerTarget = (AnyWindowHandle, Point<Pixels>);
+
 #[expect(missing_docs)]
 pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn bounds(&self) -> Bounds<Pixels>;
@@ -1580,6 +1586,12 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
         false
     }
     fn set_edited(&mut self, _edited: bool) {}
+    fn set_keep_on_top(&self, _on: bool) -> bool {
+        false
+    }
+    fn is_kept_on_top(&self) -> bool {
+        false
+    }
     fn set_document_path(&self, _path: Option<&std::path::Path>) {}
     fn toggle_simple_fullscreen(&self) {}
     fn is_simple_fullscreen(&self) -> bool {
@@ -1616,6 +1628,9 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn request_decorations(&self, _decorations: WindowDecorations) {}
     fn show_window_menu(&self, _position: Point<Pixels>) {}
     fn start_window_move(&self) {}
+    fn pointer_after_release(&self) -> Option<oneshot::Receiver<Option<PointerTarget>>> {
+        None
+    }
     fn can_start_external_drag(&self) -> bool {
         false
     }

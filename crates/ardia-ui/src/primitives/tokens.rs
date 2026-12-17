@@ -50,11 +50,11 @@ pub mod type_size {
     }
 
     pub fn display() -> f32 {
-        22.0
+        ardia_theme::tokens::display_points()
     }
 
     pub fn hero() -> f32 {
-        26.0
+        ardia_theme::tokens::hero_points()
     }
 }
 
@@ -104,6 +104,8 @@ pub mod duration {
     pub const BASE: Duration = Duration::from_millis(150);
     pub const SLOW: Duration = Duration::from_millis(250);
     pub const LONG: Duration = Duration::from_millis(400);
+
+    pub use ardia_theme::motion::live::{base, fast, long, slow};
 }
 
 pub mod hover_fade {
@@ -111,6 +113,8 @@ pub mod hover_fade {
 
     pub const SHOW: Duration = Duration::from_millis(50);
     pub const HIDE: Duration = Duration::from_millis(200);
+
+    pub use ardia_theme::motion::live::{hover_in as show, hover_out as hide};
 }
 
 pub mod press_scale {
@@ -119,6 +123,14 @@ pub mod press_scale {
 }
 
 pub const SNAPPY: Spring = Spring::new(0.2, 0.9);
+
+pub fn snappy() -> Spring {
+    ardia_theme::dev_tokens::spring_or(
+        ardia_theme::dev_tokens::TokenSlot::SpringSnappyResponse,
+        ardia_theme::dev_tokens::TokenSlot::SpringSnappyDamping,
+        SNAPPY,
+    )
+}
 
 pub mod empty_state {
     pub const ICON: f32 = 30.0;

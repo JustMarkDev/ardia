@@ -15,9 +15,9 @@ pub(super) struct Playback {
 impl Playback {
     fn duration(&self) -> Duration {
         if self.slow {
-            duration::LONG * 4
+            duration::long() * 4
         } else {
-            duration::LONG
+            duration::long()
         }
     }
 

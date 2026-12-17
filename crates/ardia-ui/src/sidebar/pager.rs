@@ -36,7 +36,14 @@ struct Pages {
 }
 
 fn profile_wheel() -> WheelBurst {
-    if cfg!(target_os = "linux") {
+    profile_wheel_on(ardia_state::platform::Platform::current())
+}
+
+fn profile_wheel_on(platform: ardia_state::platform::Platform) -> WheelBurst {
+    if ardia_state::platform::PlatformProfile::for_os(platform)
+        .input
+        .wheel_burst_quiet_hold
+    {
         WheelBurst::held_until_quiet(WHEEL_QUIET)
     } else {
         WheelBurst::default()
@@ -828,12 +835,17 @@ mod tests {
 
     #[test]
     fn only_linux_holds_the_wheel_until_quiet() {
-        let expected = if cfg!(target_os = "linux") {
+        use ardia_state::platform::Platform;
+        assert_eq!(
+            profile_wheel_on(Platform::Linux),
             WheelBurst::held_until_quiet(WHEEL_QUIET)
-        } else {
-            WheelBurst::default()
-        };
-        assert_eq!(Pager::default().wheel, expected);
+        );
+        assert_eq!(profile_wheel_on(Platform::Mac), WheelBurst::default());
+        assert_eq!(profile_wheel_on(Platform::Windows), WheelBurst::default());
+        assert_eq!(
+            Pager::default().wheel,
+            profile_wheel_on(Platform::current())
+        );
     }
 
     #[test]

@@ -60,7 +60,7 @@ fn hidden_arc_sidebar(cx: &mut TestAppContext) -> Browser {
     let browser = Browser::open(cx);
     browser.patch(cx, SettingsPatch::new().set("addressBar", "sidebar"));
     browser.keys(cx, "cmd-s");
-    browser.update(cx, |view, _, _| view.dock.snap(0.0));
+    browser.update(cx, |view, _, _| view.snap_dock(0.0));
     browser.redraw(cx);
     assert_eq!(
         browser.state().effective_layout(browser.window.as_str()),

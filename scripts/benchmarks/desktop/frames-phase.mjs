@@ -2,6 +2,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { droppedIntervals } from "./vitals/invariants.mjs";
 import { median } from "./median.mjs";
 
 const CAP_LOG = process.env.AC_CPU_CAP_LOG;
@@ -106,7 +107,7 @@ export function windowStats(rec, a, b, refresh) {
     span: to - from,
     over8: gaps.filter((g) => g > 8.33 + 2).length,
     over16: gaps.filter((g) => g > 16.7 + 2).length,
-    dropped: gaps.reduce((n, g) => n + Math.max(0, Math.round(g / refresh) - 1), 0),
+    dropped: droppedIntervals(gaps, refresh),
     worst: gaps.length ? Math.max(...gaps) : NaN,
     late,
     mainBusy: cpu("mc"),
@@ -297,7 +298,7 @@ export async function framesRun(c, side, i, { counts }) {
         if (stats.frames) rows.push(stats);
       }
       out.interactions[it.name] = rows;
-      log(`${side.tag}frames ${i} ${it.name}: ${rows.length} reps, frames ${median(rows.map((r) => r.frames))}, >8.33 ${median(rows.map((r) => r.over8))}, worst ${median(rows.map((r) => r.worst)).toFixed?.(1)} ms, main worst ${median(rows.map((r) => r.mainWorst)).toFixed?.(1)} ms`);
+      log(`${side.tag}frames ${i} ${it.name}: ${rows.length} reps, frames ${median(rows.map((r) => r.frames))}, dropped ${median(rows.map((r) => r.dropped))}, >8.33 ${median(rows.map((r) => r.over8))}, worst ${median(rows.map((r) => r.worst)).toFixed?.(1)} ms, main worst ${median(rows.map((r) => r.mainWorst)).toFixed?.(1)} ms`);
     }
     const after = JSON.parse(acperf("display").out || "{}");
     out.displayAfter = after;
@@ -329,7 +330,9 @@ const METRICS = [
   ["renders", "React renders", "", 0],
   ["storeUpdates", "store updates", "", 0],
 ];
-const SHOWN = new Set(["frames", "over8", "over16", "worst", "mainBusy", "mainWorst", "jsBusy", "layoutPasses", "commits", "hostUpdates"]);
+const COMMON = ["frames", "over8", "over16", "dropped", "worst", "mainBusy", "mainWorst"];
+const RN = ["jsBusy", "jsWorst", "layoutPasses", "mountBatches", "uiBlocks", "commits", "hostUpdates"];
+const gpui = (results) => results.meta?.kind === "gpui";
 
 export function frameRows(results) {
   const runs = (results.frames ?? []).filter((r) => !r.skipped);
@@ -345,7 +348,7 @@ export function frameRows(results) {
   const names = [...new Set(runs.flatMap((r) => Object.keys(r.interactions)))];
   for (const name of names)
     for (const [key, label, unit, digits] of METRICS) {
-      if (!SHOWN.has(key)) continue;
+      if (!COMMON.includes(key) && (gpui(results) || !RN.includes(key))) continue;
       const perRun = runs.map((r) => median((r.interactions[name] ?? []).map((x) => x[key]))).filter(Number.isFinite);
       if (!perRun.length) continue;
       rows.push({ name: `frames ${name}: ${label}`, median: median(perRun), min: Math.min(...perRun), max: Math.max(...perRun), n: perRun.length, unit, digits });
@@ -355,7 +358,7 @@ export function frameRows(results) {
 
 export function frameTable(resultsByLabel) {
   const labels = Object.keys(resultsByLabel);
-  const keys = ["frames", "over8", "over16", "worst", "mainBusy", "mainWorst", "jsBusy", "jsWorst", "layoutPasses", "mountBatches", "uiBlocks", "commits", "hostUpdates"];
+  const keys = Object.values(resultsByLabel).every(gpui) ? COMMON : [...COMMON, ...RN];
   const names = [...new Set(labels.flatMap((l) => (resultsByLabel[l].frames ?? []).flatMap((r) => Object.keys(r.interactions ?? {}))))];
   const out = [];
   out.push(`| Interaction | App | ${keys.map((k) => METRICS.find((m) => m[0] === k)[1]).join(" | ")} |`);
@@ -364,6 +367,7 @@ export function frameTable(resultsByLabel) {
     for (const label of labels) {
       const reps = (resultsByLabel[label].frames ?? []).filter((r) => !r.skipped).flatMap((r) => r.interactions[name] ?? []);
       const cell = (k) => {
+        if (gpui(resultsByLabel[label]) && RN.includes(k)) return "";
         const v = median(reps.map((x) => x[k]));
         return Number.isFinite(v) ? (METRICS.find((m) => m[0] === k)[3] ? v.toFixed(1) : Math.round(v)) : "";
       };

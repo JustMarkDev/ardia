@@ -1,5 +1,6 @@
 #include "ardia/desktop/ac_desktop_extension_view.h"
 
+#include <algorithm>
 #include <memory>
 #include <utility>
 
@@ -93,7 +94,8 @@ DesktopExtensionView::DesktopExtensionView(
       kind_(kind),
       resized_(std::move(resized)),
       closed_(std::move(closed)),
-      before_widget_close_(std::move(before_widget_close)) {
+      before_widget_close_(std::move(before_widget_close)),
+      maximum_size_(kPopupMaximum) {
   host_->set_view(this);
   Observe(host_->host_contents());
   host_->SetCloseHandler(base::BindOnce(&DesktopExtensionView::ClosedByChrome,
@@ -166,6 +168,19 @@ views::Widget* DesktopExtensionView::widget() const {
 void DesktopExtensionView::ShowInactive() {
   if (widget_ && !widget_->IsVisible()) {
     widget_->ShowInactive();
+  }
+}
+
+void DesktopExtensionView::SetMaximumWidth(int width) {
+  const gfx::Size maximum(std::clamp(width, kPopupMinWidth, kPopupMaxWidth),
+                          kPopupMaxHeight);
+  if (maximum == maximum_size_) {
+    return;
+  }
+  maximum_size_ = maximum;
+  content::RenderFrameHost* frame = contents()->GetPrimaryMainFrame();
+  if (frame && frame->IsRenderFrameLive()) {
+    EnableAutoResize(frame);
   }
 }
 
@@ -254,7 +269,7 @@ void DesktopExtensionView::EnableAutoResize(content::RenderFrameHost* frame) {
   if (kind_ != DesktopExtensionViewKind::kPopup || !frame->GetView()) {
     return;
   }
-  frame->GetView()->EnableAutoResize(kPopupMinimum, kPopupMaximum);
+  frame->GetView()->EnableAutoResize(kPopupMinimum, maximum_size_);
 }
 
 void DesktopExtensionView::ClosedByChrome(extensions::ExtensionHost* host) {

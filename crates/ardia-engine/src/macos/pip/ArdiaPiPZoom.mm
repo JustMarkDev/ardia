@@ -1,6 +1,6 @@
 #import "ArdiaPictureInPictureInternal.h"
 #import "ACPiPHost.h"
-#import "ACPiPHost.h"
+#import "ArdiaPiPWindowEdge.h"
 #import "ArdiaPiPZoomMath.h"
 
 #import <objc/runtime.h>
@@ -21,6 +21,7 @@ using namespace ardia_pip;
   NSPanel *_standIn;
   CALayer *_card;
   CALayer *_clip;
+  WindowEdge _edge;
   CALayer *_mirror;
   CALayer *_outer;
   CALayer *_inner;
@@ -238,10 +239,6 @@ static __weak ArdiaPiPZoom *gEdgeResizing;
   const CGFloat targetRadius = videoClip ? videoClip.cornerRadius : radius;
   CALayer *card = [CALayer layer];
   card.anchorPoint = CGPointZero;
-  card.shadowColor = NSColor.blackColor.CGColor;
-  card.shadowOpacity = 0.32;
-  card.shadowRadius = 14;
-  card.shadowOffset = CGSizeMake(0, -6);
   CALayer *clip = [CALayer layer];
   clip.anchorPoint = CGPointZero;
   clip.cornerRadius = radius;
@@ -261,6 +258,7 @@ static __weak ArdiaPiPZoom *gEdgeResizing;
   [mirror addSublayer:outer];
   [clip addSublayer:mirror];
   [card addSublayer:clip];
+  _edge = MakeWindowEdge(card, clip, window);
   [content.layer addSublayer:card];
   _standIn = panel;
   _standInStamp = ACPiPStamp.begin;
@@ -306,9 +304,7 @@ static __weak ArdiaPiPZoom *gEdgeResizing;
   _card.frame = local;
   _clip.frame = CGRectMake(0, 0, local.size.width, local.size.height);
   _clip.cornerRadius = _cornerBend.current;
-  CGPathRef outline = CGPathCreateWithRoundedRect(_clip.bounds, _clip.cornerRadius, _clip.cornerRadius, nullptr);
-  _card.shadowPath = outline;
-  CGPathRelease(outline);
+  PlaceWindowEdge(_edge, local.size, _clip.cornerRadius);
   CALayer *source = _source;
   if (source.superlayer.superlayer) {
     for (auto [copy, from] : {std::pair{_outer, source.superlayer.superlayer}, std::pair{_inner, source.superlayer}, std::pair{_host, source}}) {
@@ -422,6 +418,7 @@ static __weak ArdiaPiPZoom *gEdgeResizing;
   [CATransaction commit];
   _card = nil;
   _clip = nil;
+  _edge = {};
   _mirror = nil;
   _outer = nil;
   _inner = nil;

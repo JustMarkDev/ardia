@@ -145,9 +145,7 @@ struct SearchPage: View {
         Toggle(String(localized: "Search Engine Suggestions"), isOn: services.binding(.searchSuggestions))
       }
       Section {
-        NavigationLink {
-          CustomSiteSearchesPage(core: model.core)
-        } label: {
+        NavigationLink(value: SettingsPage.siteSearches) {
           LabeledContent(SiteSearchCopy.title, value: SiteSearchCopy.summary(siteSearchCount))
         }
       } footer: {

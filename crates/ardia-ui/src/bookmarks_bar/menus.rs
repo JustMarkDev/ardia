@@ -556,8 +556,8 @@ pub fn render_panels(
     cx: &mut App,
 ) -> Vec<AnyElement> {
     let now = motion_clock::now();
-    let close_ms = crate::primitives::tokens::duration::FAST;
-    let open_ms = crate::primitives::tokens::duration::BASE;
+    let close_ms = crate::primitives::tokens::duration::fast();
+    let open_ms = crate::primitives::tokens::duration::base();
     ctx.ui.update(cx, |ui, _| {
         ui.closing
             .retain(|(_, since)| now.saturating_duration_since(*since) < close_ms)

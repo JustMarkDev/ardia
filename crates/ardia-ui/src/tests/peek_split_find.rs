@@ -1377,8 +1377,8 @@ fn split_row_close_limits_and_toolbar_flip_work_end_to_end(cx: &mut TestAppConte
 }
 
 #[gpui::test]
-#[cfg(target_os = "macos")]
 fn the_mac_split_shortcuts_open_splits_through_the_keymap(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::platform::set(ardia_state::platform::Platform::Mac, cx));
     let mut h = Harness::open(cx);
     let first = h.active();
     h.keys("cmd-\\");

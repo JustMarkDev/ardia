@@ -5020,6 +5020,12 @@ pub(crate) mod tests {
         world.app.run_memory_trim();
         world.pump();
         assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert!(
+            world
+                .app
+                .take_effects()
+                .contains(&crate::coordinator::ShellEffect::TrimMemory)
+        );
 
         world.app.bridge.lock().lifecycle.memory_trim.pending = true;
         {

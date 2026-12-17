@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Weak;
 
+use ardia_platform::popup::PressClaims;
 use ardia_state::WindowId;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
@@ -78,8 +79,8 @@ pub fn press_of(message: u32, mouse_data: u32) -> Option<(Press, Button)> {
 
 struct Inert {
     windows: HashMap<WindowId, (isize, Weak<AppCoordinator>)>,
-    swallowed: HashMap<(isize, Button), WindowId>,
-    touches: HashMap<(isize, u32), WindowId>,
+    swallowed: PressClaims<Button, WindowId>,
+    touches: PressClaims<u32, WindowId>,
     hook: HHOOK,
     message_hook: HHOOK,
     sent_hook: HHOOK,
@@ -157,8 +158,8 @@ impl Inert {
 thread_local! {
     static INERT: RefCell<Inert> = RefCell::new(Inert {
         windows: HashMap::new(),
-        swallowed: HashMap::new(),
-        touches: HashMap::new(),
+        swallowed: PressClaims::default(),
+        touches: PressClaims::default(),
         hook: std::ptr::null_mut(),
         message_hook: std::ptr::null_mut(),
         sent_hook: std::ptr::null_mut(),
@@ -185,8 +186,8 @@ pub fn release(window: &WindowId) {
 pub fn forget(window: &WindowId) {
     INERT.with_borrow_mut(|state| {
         state.windows.remove(window);
-        state.swallowed.retain(|_, held| held != window);
-        state.touches.retain(|_, held| held != window);
+        state.swallowed.forget(window);
+        state.touches.forget(window);
         state.sync_hook();
     });
 }
@@ -228,41 +229,23 @@ fn page_owner(target: HWND) -> Option<isize> {
 pub fn swallows(target: HWND, message: u32, mouse_data: u32) -> Option<(Press, isize)> {
     let (press, button) = press_of(message, mouse_data)?;
     let owner = page_owner(target);
-    INERT.with_borrow_mut(|state| match press {
-        Press::Down => {
-            state
-                .swallowed
-                .retain(|(_, held_button), _| *held_button != button);
-            let held =
-                owner.and_then(|owner| state.owner(owner).map(|(window, _)| (owner, window)));
-            if let Some((owner, window)) = &held {
-                state.swallowed.insert((*owner, button), window.clone());
+    INERT.with_borrow_mut(|state| {
+        let matched = match press {
+            Press::Down => {
+                let held =
+                    owner.and_then(|owner| state.owner(owner).map(|(window, _)| (owner, window)));
+                state.swallowed.begin(button, held)
             }
-            state.sync_hook();
-            held.map(|(owner, _)| (press, owner))
-        }
-        Press::Up => {
-            let mut matched = None;
-            state.swallowed.retain(|(held_owner, held_button), _| {
-                if *held_button != button {
-                    return true;
-                }
-                if Some(*held_owner) == owner {
-                    matched = Some(*held_owner);
-                }
-                false
-            });
-            state.sync_hook();
-            matched.map(|owner| (press, owner))
-        }
+            Press::Up => state.swallowed.end(button, owner),
+        };
+        state.sync_hook();
+        matched.map(|owner| (press, owner))
     })
 }
 
 fn drop_pointer(pointer: u32) {
     INERT.with_borrow_mut(|state| {
-        let before = state.touches.len();
-        state.touches.retain(|(_, held), _| *held != pointer);
-        if state.touches.len() != before {
+        if state.touches.cancel(pointer) {
             state.sync_hook();
         }
     });
@@ -290,36 +273,24 @@ pub fn swallows_pointer(
     INERT.with_borrow_mut(|state| {
         let kept = match message {
             WM_POINTERDOWN => {
-                state.touches.retain(|(_, held), _| *held != pointer);
                 let held =
                     owner.and_then(|owner| state.owner(owner).map(|(window, _)| (owner, window)));
-                if let Some((owner, window)) = &held {
-                    state.touches.insert((*owner, pointer), window.clone());
-                }
-                held.map(|(owner, _)| (Some(Press::Down), owner))
+                state
+                    .touches
+                    .begin(pointer, held)
+                    .map(|owner| (Some(Press::Down), owner))
             }
             WM_POINTERUPDATE => {
-                let held = owner.filter(|owner| state.touches.contains_key(&(*owner, pointer)));
-                if let Some(owner) = held
-                    && canceled
-                {
-                    state.touches.remove(&(owner, pointer));
+                let held = state.touches.held(pointer, owner);
+                if held.is_some() && canceled {
+                    state.touches.cancel(pointer);
                 }
                 held.map(|owner| (None, owner))
             }
-            WM_POINTERUP => {
-                let mut matched = None;
-                state.touches.retain(|(held_owner, held), _| {
-                    if *held != pointer {
-                        return true;
-                    }
-                    if Some(*held_owner) == owner {
-                        matched = Some(*held_owner);
-                    }
-                    false
-                });
-                matched.map(|owner| (Some(Press::Up), owner))
-            }
+            WM_POINTERUP => state
+                .touches
+                .end(pointer, owner)
+                .map(|owner| (Some(Press::Up), owner)),
             _ => None,
         };
         state.sync_hook();

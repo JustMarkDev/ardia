@@ -2,7 +2,6 @@ use std::f64::consts::TAU;
 use std::time::Duration;
 
 pub const PEEK_IN_MS: u64 = 150;
-pub const ARC_DOCK_MS: u64 = 100;
 pub const HOVER_CARD_FADE_MS: u64 = 100;
 pub const HOVER_CARD_DELAY_MS: u64 = 800;
 pub const HOVER_CARD_LEAVE_TOWARD_MS: u64 = 160;
@@ -12,6 +11,81 @@ pub const SCROLL_EDGE_FADE_MS: u64 = 100;
 pub const PROFILE_SETTLE_MS: u64 = 250;
 pub const SPINNER_PERIOD_MS: u64 = 940;
 pub const CALENDAR_REFRESH_PERIOD_MS: u64 = 1880;
+pub const FAST_MS: u64 = 100;
+pub const BASE_MS: u64 = 150;
+pub const SLOW_MS: u64 = 250;
+pub const LONG_MS: u64 = 400;
+
+pub mod live {
+    use std::time::Duration;
+
+    use super::Spring;
+    use crate::dev_tokens::{TokenSlot, duration_ms_or, spring_or};
+
+    fn ms(slot: TokenSlot, default_ms: u64) -> Duration {
+        Duration::from_millis(duration_ms_or(slot, default_ms))
+    }
+
+    pub fn fast() -> Duration {
+        ms(TokenSlot::DurationFastMs, super::FAST_MS)
+    }
+
+    pub fn base() -> Duration {
+        ms(TokenSlot::DurationBaseMs, super::BASE_MS)
+    }
+
+    pub fn slow() -> Duration {
+        ms(TokenSlot::DurationSlowMs, super::SLOW_MS)
+    }
+
+    pub fn long() -> Duration {
+        ms(TokenSlot::DurationLongMs, super::LONG_MS)
+    }
+
+    pub fn hover_in() -> Duration {
+        ms(TokenSlot::HoverInMs, super::HOVER_IN_MS)
+    }
+
+    pub fn hover_out() -> Duration {
+        ms(TokenSlot::HoverOutMs, super::HOVER_OUT_MS)
+    }
+
+    pub fn peek_in() -> Duration {
+        ms(TokenSlot::PeekInMs, super::PEEK_IN_MS)
+    }
+
+    pub fn sidebar_show() -> Spring {
+        spring_or(
+            TokenSlot::SpringSidebarResponse,
+            TokenSlot::SpringSidebarDamping,
+            Spring::SIDEBAR_SHOW,
+        )
+    }
+
+    pub fn snappy() -> Spring {
+        spring_or(
+            TokenSlot::SpringSnappyResponse,
+            TokenSlot::SpringSnappyDamping,
+            Spring::SNAPPY,
+        )
+    }
+
+    pub fn smooth() -> Spring {
+        spring_or(
+            TokenSlot::SpringSmoothResponse,
+            TokenSlot::SpringSmoothDamping,
+            Spring::SMOOTH,
+        )
+    }
+
+    pub fn pill() -> Spring {
+        spring_or(
+            TokenSlot::SpringPillResponse,
+            TokenSlot::SpringPillDamping,
+            Spring::PILL,
+        )
+    }
+}
 
 pub const fn millis(ms: u64) -> Duration {
     Duration::from_millis(ms)
@@ -135,6 +209,7 @@ pub struct Spring {
 
 impl Spring {
     pub const SIDEBAR_SHOW: Self = Self::new(0.215, 0.79);
+    pub const SIDEBAR_DOCK: Self = Self::new(0.215, 1.0);
     pub const REORDER: Self = Self::new(TAU / 90.0, 1.0);
     pub const PROFILE_SETTLE: Self = Self::new(0.25, 1.0);
     pub const SPLIT_SIZE: Self = Self::new(0.2, 0.9);

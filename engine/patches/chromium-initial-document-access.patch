@@ -15,7 +15,7 @@ diff --git a/content/browser/renderer_host/render_frame_host_impl.cc b/content/b
  namespace features {
  
  BASE_FEATURE(kDoNotEvictOnAXLocationChange, base::FEATURE_ENABLED_BY_DEFAULT);
-@@ -8863,6 +8869,9 @@
+@@ -8920,6 +8926,9 @@
  
  void RenderFrameHostImpl::DidAccessInitialMainDocument() {
    frame_tree_->DidAccessInitialMainDocument();
@@ -37,7 +37,7 @@ diff --git a/content/browser/web_contents/web_contents_impl.cc b/content/browser
  
  namespace content {
  
-@@ -9464,6 +9466,11 @@
+@@ -9530,6 +9532,11 @@
    return GetPrimaryFrameTree().has_accessed_initial_main_document();
  }
  

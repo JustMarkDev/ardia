@@ -40,12 +40,21 @@ pub struct ChromeUi {
     pub middle_tab: Option<TabId>,
     pub address_press: crate::sidebar::header::PressToDrag,
     pub native_page: Option<crate::window::layout::Rect>,
+    pub keep_on_top: crate::little_ardia::KeepOnTopButton,
 }
 
 impl ChromeUi {
     pub fn with_scale(mut self, window: &Window) -> Self {
         self.scale_bits = window.scale_factor().to_bits();
         self
+    }
+
+    pub fn same_beside_a_moving_card(&self, other: &Self) -> bool {
+        let without_page = |ui: &Self| Self {
+            native_page: None,
+            ..ui.clone()
+        };
+        without_page(self) == without_page(other)
     }
 }
 

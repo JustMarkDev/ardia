@@ -1525,7 +1525,7 @@ fn sync_status_probing_and_checklist_persistence() {
     let data = tempfile::tempdir().unwrap();
     write_sync_json(
         data.path(),
-        json!({"v": 1, "enabled": true, "folder": "/definitely/not/here", "deviceId": "dev",
+        json!({"v": 1, "enabled": true, "folder": data.path().join("missing"), "deviceId": "dev",
                "lastSyncedAt": 1_795_000_000_000u64}),
     );
     let h = Harness::with_data_dir(data.path());

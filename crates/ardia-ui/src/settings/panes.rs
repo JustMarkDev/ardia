@@ -101,6 +101,11 @@ pub fn note_settings_picks(patch: &SettingsPatch) {
                 "recent" => "tab_switcher_order_picks_recent",
                 _ => "tab_switcher_order_picks_in_order",
             },
+            "tabSwitcherProfiles" => match text(key)? {
+                "current" => "tab_switcher_profiles_picks_current",
+                "all" => "tab_switcher_profiles_picks_all",
+                _ => return None,
+            },
             "tabSwitcherView" => match text(key)? {
                 "thumbnails" => "tab_switcher_view_picks_thumbnails",
                 "compactList" => "tab_switcher_view_picks_compact_list",
@@ -642,11 +647,9 @@ pub fn description(view: &SettingsWindowView, row: &Row) -> Option<SharedString>
             Some(crate::settings::engines::mode_footer(view))
         }
         "general.openAtLogin" if view.login.is_some_and(|login| login.needs_approval) => Some(
-            if cfg!(windows) {
-                "Allow it in Windows Settings › Apps › Startup.".to_owned()
-            } else {
-                "Allow it in System Settings › General › Login Items.".to_owned()
-            },
+            crate::platform_copy::PlatformCopy::current()
+                .open_at_login_approval
+                .to_owned(),
         ),
         "profiles.icon"
         | "profiles.syncThisProfile"
@@ -1259,8 +1262,10 @@ fn picture_card(view: &SettingsWindowView, card: Card) -> AnyElement {
                 .w_full()
                 .h(px(height))
                 .when(glass, |face| {
-                    face.glass_surface(
-                        crate::primitives::glass::GlassRole::Control.style(p.glass_panel_tint),
+                    crate::primitives::glass::glass_surface_on(
+                        face,
+                        crate::primitives::glass::GlassRole::Control,
+                        p.glass_panel_tint,
                     )
                 })
                 .rounded(px(radius::card()))

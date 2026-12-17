@@ -10,18 +10,18 @@
 namespace ardia_pip_glass {
 
 inline constexpr float kWindowCornerRadius = 24;
-inline constexpr float kEdgeInset = 7;
-inline constexpr float kCornerButton = 34;
-inline constexpr float kPlayButton = 64;
-inline constexpr float kSkipButton = 48;
-inline constexpr float kSkipCenterOffset = 76;
-inline constexpr float kTimelineHeight = 34;
-inline constexpr float kTimelineBottomInset = 8;
-inline constexpr float kTimelinePadding = 17;
-inline constexpr float kTrackHeight = 7;
-inline constexpr float kTrackGap = 9;
-inline constexpr float kMinimumTrack = 60;
-inline constexpr float kCentreClearance = 6;
+inline constexpr float kEdgeInset = 10;
+inline constexpr float kCornerButton = 26;
+inline constexpr float kPlayButton = 40;
+inline constexpr float kSkipButton = 30;
+inline constexpr float kSkipCenterOffset = 48;
+inline constexpr float kTimelineHeight = 38;
+inline constexpr float kTimelineBottomInset = 6;
+inline constexpr float kTimelineInset = 16;
+inline constexpr float kTrackHeight = 4;
+inline constexpr float kTrackHitHeight = 20;
+inline constexpr float kMinimumLabelGap = 16;
+inline constexpr float kCentreClearance = 12;
 inline constexpr float kSmallestCentreScale = 0.6f;
 inline constexpr float kScrimAlpha = 0.4f;
 inline constexpr float kIncreasedContrastScrimAlpha = 0.55f;
@@ -73,6 +73,7 @@ struct Layout {
   Box replay;
   Box forward;
   Box timeline;
+  Box scrub;
   Box track;
   Box elapsed;
   Box remaining;
@@ -80,6 +81,16 @@ struct Layout {
   bool shows_skip = false;
   bool shows_timeline = false;
   bool shows_labels = false;
+
+  bool DetailsAt(float x, float y) const {
+    if (timeline.Contains(x, y)) {
+      return true;
+    }
+    const float left = shows_skip ? replay.x : play_pause.x;
+    const float right = shows_skip ? forward.right() : play_pause.right();
+    return x >= left && x < right && y >= play_pause.y &&
+           y < (shows_timeline ? timeline.y : play_pause.bottom());
+  }
 };
 
 inline Box Circle(float centre_x, float centre_y, float diameter) {
@@ -135,35 +146,31 @@ inline Layout LayoutFor(float width,
                         double duration_seconds) {
   Layout layout;
   const float half = kCornerButton / 2;
-  layout.close = Circle(kEdgeInset + half, kEdgeInset + half, kCornerButton);
   layout.back_to_tab =
+      Circle(kEdgeInset + half, kEdgeInset + half, kCornerButton);
+  layout.close =
       Circle(width - kEdgeInset - half, kEdgeInset + half, kCornerButton);
 
-  layout.shows_timeline = !live && duration_seconds > 0 &&
-                          width > 2 * (kEdgeInset + kTimelinePadding);
+  layout.shows_timeline =
+      !live && duration_seconds > 0 && width > 2 * kTimelineInset;
   const float timeline_top = height - kTimelineBottomInset - kTimelineHeight;
   if (layout.shows_timeline) {
-    layout.timeline = {kEdgeInset, timeline_top, width - 2 * kEdgeInset,
+    layout.timeline = {kTimelineInset, timeline_top, width - 2 * kTimelineInset,
                        kTimelineHeight};
+    layout.scrub = {layout.timeline.x, layout.timeline.bottom() - kTrackHitHeight,
+                    layout.timeline.width, kTrackHitHeight};
+    layout.track = {layout.scrub.x, layout.scrub.centre_y() - kTrackHeight / 2,
+                    layout.scrub.width, kTrackHeight};
     const float elapsed_width = LabelWidth(duration_seconds, false);
     const float remaining_width = LabelWidth(duration_seconds, true);
-    const float inner_left = layout.timeline.x + kTimelinePadding;
-    const float inner_right = layout.timeline.right() - kTimelinePadding;
-    const float track_y =
-        layout.timeline.centre_y() - kTrackHeight / 2;
-    const float labelled_left = inner_left + elapsed_width + kTrackGap;
-    const float labelled_right = inner_right - remaining_width - kTrackGap;
-    layout.shows_labels = labelled_right - labelled_left >= kMinimumTrack;
-    const float track_left = layout.shows_labels ? labelled_left : inner_left;
-    const float track_right =
-        layout.shows_labels ? labelled_right : inner_right;
-    layout.track = {track_left, track_y, std::max(0.f, track_right - track_left),
-                    kTrackHeight};
+    layout.shows_labels = layout.timeline.width >=
+                          elapsed_width + remaining_width + kMinimumLabelGap;
     if (layout.shows_labels) {
-      layout.elapsed = {inner_left, layout.timeline.y, elapsed_width,
-                        kTimelineHeight};
-      layout.remaining = {inner_right - remaining_width, layout.timeline.y,
-                          remaining_width, kTimelineHeight};
+      const float label_height = kTimelineHeight - kTrackHitHeight;
+      layout.elapsed = {layout.timeline.x, timeline_top, elapsed_width,
+                        label_height};
+      layout.remaining = {layout.timeline.right() - remaining_width,
+                          timeline_top, remaining_width, label_height};
     }
   }
 
@@ -182,7 +189,7 @@ inline Layout LayoutFor(float width,
   const float skip = kSkipButton * scale;
   const float offset = kSkipCenterOffset * scale;
   layout.shows_skip =
-      centre_x - offset - skip / 2 >= kEdgeInset && room >= skip;
+      !live && centre_x - offset - skip / 2 >= kEdgeInset && room >= skip;
   if (layout.shows_skip) {
     layout.replay = Circle(centre_x - offset, centre_y, skip);
     layout.forward = Circle(centre_x + offset, centre_y, skip);

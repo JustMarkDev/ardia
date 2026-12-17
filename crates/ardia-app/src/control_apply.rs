@@ -1,13 +1,15 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use ardia_state::actions::{Action, GroupPatch, NewTab, Outcome};
+use ardia_state::actions::{Action, GroupPatch, Outcome};
 use ardia_state::groups::{self, GroupColor, TabGroup};
 use ardia_state::model::TabPin;
 use ardia_state::{BrowserState, GroupId, ProfileId, TabId, WindowId};
 use serde_json::{Map, Value, json};
 
 use crate::control_apply_closes as closes;
+
+mod open_tabs;
 use crate::control_methods::{eligible_kind, eligible_tab, last_focused_eligible};
 use crate::control_ops::{NO_GROUP_ICON, NO_ROW_ICON, Op, result_ref};
 use crate::control_workspace::{
@@ -1241,40 +1243,6 @@ impl<'a> Runner<'a> {
         }
     }
 
-    fn open_tabs(&self, urls: &[String], to: &Space, created: &mut Vec<TabId>) -> Done<Vec<TabId>> {
-        let mut ids = Vec::new();
-        for url in urls {
-            let made = self
-                .act(Action::NewTab {
-                    window: to.window.clone(),
-                    tab: NewTab {
-                        url: Some(url.clone()).filter(|u| !u.is_empty()),
-                        profile: Some(to.profile.clone()),
-                        background: true,
-                        after: ids.last().cloned(),
-                        ..NewTab::default()
-                    },
-                })
-                .and_then(|o| o.tab);
-            let Some(id) = made else {
-                let shown = if url.is_empty() {
-                    "A New Tab"
-                } else {
-                    url.as_str()
-                };
-                return Err(err(
-                    "refused",
-                    format!(
-                        "{shown} didn't open: a tab.opening rule cancelled it, or Ardia refused it."
-                    ),
-                ));
-            };
-            ids.push(id.clone());
-            created.push(id);
-        }
-        Ok(ids)
-    }
-
     fn undo_open(&self, ids: &[TabId], problem: OpError, touched: Changed) -> OpError {
         if ids.is_empty() {
             let mut problem = problem;
@@ -1453,9 +1421,12 @@ impl<'a> Runner<'a> {
             None => self.space(op, None)?,
         };
         let placement = asked.or_else(|| dest.as_ref().map(|d| d.placement.clone()));
+        let container =
+            crate::control_ops::targets::container_arg(&self.s(), &to.profile, op.get("container"))
+                .map_err(|problem| err(problem.code, problem.message))?;
         let mut created = Vec::new();
         let opened = (|| {
-            let ids = self.open_tabs(&op.list("urls"), &to, &mut created)?;
+            let ids = self.open_tabs(&op.list("urls"), &to, container.as_ref(), &mut created)?;
             if let Some(placement) = &placement {
                 self.place_each(&ids, placement);
             }
@@ -1756,10 +1727,10 @@ impl<'a> Runner<'a> {
         let mut made: Option<GroupId> = None;
         let built = (|| {
             if op.has("urls") {
-                self.open_tabs(&op.list("urls"), &to, &mut created)?;
+                self.open_tabs(&op.list("urls"), &to, None, &mut created)?;
             }
             if given.is_empty() && created.is_empty() {
-                self.open_tabs(&[String::new()], &to, &mut created)?;
+                self.open_tabs(&[String::new()], &to, None, &mut created)?;
             }
             let moved = self.moved_into(&given, &to);
             let ids: Vec<TabId> = moved.iter().chain(created.iter()).cloned().collect();

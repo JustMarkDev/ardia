@@ -85,10 +85,14 @@ fn queue_outgoing(
         append_outgoing(state, device, now, ops, false);
         return Ok(0);
     };
+    let mut encoded = Vec::new();
     let sizes: Vec<usize> = state
         .outbox
         .iter()
-        .map(|op| serde_json::to_vec(op).map(|data| data.len() + 1))
+        .map(|op| {
+            encoded.clear();
+            serde_json::to_writer(&mut encoded, op).map(|()| encoded.len() + 1)
+        })
         .collect::<Result<_, _>>()
         .map_err(|_| TransportError::Failed("Sync couldn’t encode a change.".into()))?;
     let budget = limit.saturating_sub(1024);
@@ -182,7 +186,6 @@ struct OutgoingLookup {
     logs: HashMap<(String, u64), LandedLog>,
     snapshots: Vec<LandedSnapshot>,
     inspected: IndexSet<String>,
-    known: IndexSet<String>,
     read: bool,
     pending: bool,
 }
@@ -205,18 +208,10 @@ impl OutgoingLookup {
     fn new(state: &ScopeState, removed: bool) -> Self {
         let inspected: IndexSet<String> =
             state.recovery_inspected.iter().flatten().cloned().collect();
-        let journal = state.journal.as_deref().unwrap_or_default();
-        let mut known = inspected.clone();
-        for (id, entry) in &state.files {
-            if entry.k != FileKind::Bad && !carries_batch(entry, journal) {
-                known.insert(id.clone());
-            }
-        }
         OutgoingLookup {
             removed,
             logs: HashMap::new(),
             snapshots: Vec::new(),
-            known,
             inspected,
             read: false,
             pending: false,
@@ -276,8 +271,22 @@ impl OutgoingLookup {
         transport: &dyn Transport,
         scope: &str,
     ) -> Result<(), TransportError> {
-        let known: Vec<String> = self.known.iter().cloned().collect();
-        let listing = match transport.read_for_recovery(scope, &known) {
+        let journal = state.journal.as_deref().unwrap_or_default();
+        let known = |entry: &FileMeta| entry.k != FileKind::Bad && !carries_batch(entry, journal);
+        let read = if self.inspected.is_empty() && state.files.values().all(known) {
+            transport.read_for_recovery_known(scope, &state.files)
+        } else {
+            let mut ids: Vec<String> = self.inspected.iter().cloned().collect();
+            ids.extend(
+                state
+                    .files
+                    .iter()
+                    .filter(|(id, entry)| !self.inspected.contains(*id) && known(entry))
+                    .map(|(id, _)| id.clone()),
+            );
+            transport.read_for_recovery(scope, &ids)
+        };
+        let listing = match read {
             Ok(RecoveryRead::Listing(listing)) => listing,
             Ok(RecoveryRead::TimedOut) => {
                 self.pending = true;
@@ -299,7 +308,6 @@ impl OutgoingLookup {
             .chain(listing.damaged.iter().map(|(id, _)| id.as_str()))
             .collect();
         self.pending = !unreadable.is_empty();
-        let journal = state.journal.as_deref().unwrap_or_default();
         for (id, payload) in &listing.files {
             let Some(entry) = parse_sync_file(payload) else {
                 self.pending = true;

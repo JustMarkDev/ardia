@@ -7,7 +7,7 @@ use gpui::{
     size,
 };
 
-use super::support::{Browser, tab_selector as selector};
+use super::support::{Browser, SteppedClock, tab_selector as selector};
 use crate::msg::Msg;
 use crate::sidebar::drag::{TilePart, tile_part, tile_slot, with_drag};
 use crate::sidebar::pinned_grid::{DeviceScale, fitted_grid, pin_grid};
@@ -62,6 +62,7 @@ fn misplaced_widths(
     widths: impl Iterator<Item = f32>,
 ) -> Vec<String> {
     let mut misplaced = Vec::new();
+    let selectors: Vec<_> = tiles.iter().map(|tab| selector("tile", tab)).collect();
     for width in widths {
         resize_sidebar(browser, cx, width);
         let settings = &browser.state().settings;
@@ -71,11 +72,14 @@ fn misplaced_widths(
         );
         let inner = width - 2.0 * sidebar::INSET;
         let (columns, _) = pin_grid(tiles.len(), inner, settings.balanced_top_apps);
-        let grid = browser.drawn(cx, "pinned-grid");
-        let bounds: Vec<Bounds<Pixels>> = tiles
-            .iter()
-            .map(|tab| browser.drawn(cx, selector("tile", tab)))
-            .collect();
+        let (grid, bounds) = browser.update(cx, |_, window, _| {
+            let grid = window.debug_bounds("pinned-grid").expect("grid is drawn");
+            let bounds: Vec<_> = selectors
+                .iter()
+                .map(|key| window.debug_bounds(key).expect("tile is drawn"))
+                .collect();
+            (grid, bounds)
+        });
         let rows_match = bounds.iter().enumerate().all(|(i, a)| {
             bounds
                 .iter()
@@ -122,6 +126,7 @@ fn three_top_apps_keep_their_columns_at_105_percent_for_every_sidebar_width(
 #[gpui::test]
 fn top_apps_keep_their_columns_at_every_fractional_scale(cx: &mut TestAppContext) {
     let _reset = ScaleReset;
+    let _clock = SteppedClock::start();
     let mut misplaced = Vec::new();
     for percent in (80..=150).step_by(5).filter(|p| *p != 100 && *p != 105) {
         for count in [3, 5] {
@@ -129,6 +134,7 @@ fn top_apps_keep_their_columns_at_every_fractional_scale(cx: &mut TestAppContext
             for row in misplaced_widths(&browser, cx, &tiles, every_sidebar_width(3)) {
                 misplaced.push(format!("{percent}% with {count}: {row}"));
             }
+            browser.remove_window(cx);
         }
     }
     assert!(
@@ -142,6 +148,7 @@ fn top_apps_keep_their_columns_at_every_fractional_scale(cx: &mut TestAppContext
 #[gpui::test]
 fn top_apps_keep_their_columns_on_1x_and_3x_displays(cx: &mut TestAppContext) {
     let _reset = ScaleReset;
+    let _clock = SteppedClock::start();
     let mut misplaced = Vec::new();
     for backing in [1.0_f32, 3.0] {
         for percent in (80..=150).step_by(5).filter(|p| *p != 100) {
@@ -149,6 +156,7 @@ fn top_apps_keep_their_columns_on_1x_and_3x_displays(cx: &mut TestAppContext) {
             for row in misplaced_widths(&browser, cx, &tiles, every_sidebar_width(3)) {
                 misplaced.push(format!("{backing}x {percent}%: {row}"));
             }
+            browser.remove_window(cx);
         }
     }
     assert!(

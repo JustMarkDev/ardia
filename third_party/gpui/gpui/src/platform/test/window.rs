@@ -29,6 +29,7 @@ pub(crate) struct TestWindowState {
     pub(crate) title: Option<String>,
     icon: Option<Arc<RgbaImage>>,
     pub(crate) edited: bool,
+    pub(crate) kept_on_top: bool,
     pub(crate) document_path: Option<std::path::PathBuf>,
     platform: Weak<TestPlatform>,
     // TODO: Replace with `Rc`
@@ -89,6 +90,7 @@ pub(crate) struct TestWindowState {
     awaits_skipped_frames: bool,
     skipped_awaited_frame: bool,
     films_while_hidden: bool,
+    films_while_hidden_queries: usize,
     background_appearance: WindowBackgroundAppearance,
     composites_liquid_glass: bool,
     liquid_glass: Vec<LiquidGlassRegion>,
@@ -149,6 +151,7 @@ impl TestWindow {
             title: Default::default(),
             icon: params.icon.clone(),
             edited: false,
+            kept_on_top: false,
             document_path: None,
             should_close_handler: None,
             close_callback: None,
@@ -208,6 +211,7 @@ impl TestWindow {
             awaits_skipped_frames: false,
             skipped_awaited_frame: false,
             films_while_hidden: false,
+            films_while_hidden_queries: 0,
             background_appearance: WindowBackgroundAppearance::Opaque,
             composites_liquid_glass: false,
             liquid_glass: Vec::new(),
@@ -547,6 +551,11 @@ impl TestWindow {
         self.0.lock().films_while_hidden = films;
     }
 
+    #[cfg(test)]
+    pub(crate) fn films_while_hidden_queries(&self) -> usize {
+        self.0.lock().films_while_hidden_queries
+    }
+
     pub fn set_composites_liquid_glass(&self, composites: bool) {
         self.0.lock().composites_liquid_glass = composites;
     }
@@ -784,6 +793,15 @@ impl PlatformWindow for TestWindow {
         self.0.lock().edited = edited;
     }
 
+    fn set_keep_on_top(&self, on: bool) -> bool {
+        self.0.lock().kept_on_top = on;
+        true
+    }
+
+    fn is_kept_on_top(&self) -> bool {
+        self.0.lock().kept_on_top
+    }
+
     fn set_document_path(&self, path: Option<&std::path::Path>) {
         self.0.lock().document_path = path.map(|p| p.to_path_buf());
     }
@@ -984,7 +1002,9 @@ impl PlatformWindow for TestWindow {
     }
 
     fn films_while_hidden(&self) -> bool {
-        self.0.lock().films_while_hidden
+        let mut state = self.0.lock();
+        state.films_while_hidden_queries += 1;
+        state.films_while_hidden
     }
 
     fn sprite_atlas(&self) -> sync::Arc<dyn crate::PlatformAtlas> {

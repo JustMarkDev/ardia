@@ -1,0 +1,168 @@
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use oo7::zbus;
+use oo7::zbus::zvariant::{Signature, Type, Value};
+use serde::Deserialize;
+
+const POLKIT_SERVICE: &str = "org.freedesktop.PolicyKit1";
+const POLKIT_PATH: &str = "/org/freedesktop/PolicyKit1/Authority";
+const POLKIT_INTERFACE: &str = "org.freedesktop.PolicyKit1.Authority";
+const POLKIT_ACTION: &str = "dev.ardia.linux.reauthenticate";
+const ALLOW_USER_INTERACTION: u32 = 1;
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const PROMPT_TIMEOUT: Duration = Duration::from_secs(120);
+const CANCEL_TIMEOUT: Duration = Duration::from_secs(3);
+
+static NEXT_CANCELLATION: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Debug, Deserialize)]
+struct PolkitResult {
+    authorized: bool,
+    challenge: bool,
+    details: HashMap<String, String>,
+}
+
+impl Type for PolkitResult {
+    const SIGNATURE: &'static Signature =
+        <(bool, bool, HashMap<String, String>) as Type>::SIGNATURE;
+}
+
+fn next_cancellation_id() -> String {
+    format!(
+        "ardia-sync-reauth-{}",
+        NEXT_CANCELLATION.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+fn is_granted(result: &PolkitResult) -> bool {
+    result.authorized
+        && !result.challenge
+        && result.details.get("polkit.dismissed").map(String::as_str) != Some("true")
+}
+
+async fn with_timeout<T>(limit: Duration, work: impl std::future::Future<Output = T>) -> Option<T> {
+    futures_lite::future::or(async move { Some(work.await) }, async move {
+        async_io::Timer::after(limit).await;
+        None
+    })
+    .await
+}
+
+async fn check_polkit() -> bool {
+    let Some(connection) = with_timeout(CONNECT_TIMEOUT, zbus::Connection::system()).await else {
+        log::warn!("[sync] device owner check timed out connecting to system D-Bus");
+        return false;
+    };
+    let connection = match connection {
+        Ok(connection) => connection,
+        Err(problem) => {
+            log::warn!("[sync] device owner check unavailable on Linux: {problem}");
+            return false;
+        }
+    };
+    let Some(unique) = connection
+        .unique_name()
+        .map(|name| name.as_str().to_owned())
+    else {
+        log::warn!("[sync] device owner check missing D-Bus unique name");
+        return false;
+    };
+    let mut subject_details: HashMap<&str, Value<'_>> = HashMap::new();
+    subject_details.insert("name", Value::from(unique.as_str()));
+    let subject = ("system-bus-name", subject_details);
+    let details: HashMap<&str, &str> = HashMap::new();
+    let cancellation = next_cancellation_id();
+    let reply = with_timeout(
+        PROMPT_TIMEOUT,
+        connection.call_method(
+            Some(POLKIT_SERVICE),
+            POLKIT_PATH,
+            Some(POLKIT_INTERFACE),
+            "CheckAuthorization",
+            &(
+                subject,
+                POLKIT_ACTION,
+                details,
+                ALLOW_USER_INTERACTION,
+                cancellation.as_str(),
+            ),
+        ),
+    )
+    .await;
+    let Some(reply) = reply else {
+        let _ = with_timeout(
+            CANCEL_TIMEOUT,
+            connection.call_method(
+                Some(POLKIT_SERVICE),
+                POLKIT_PATH,
+                Some(POLKIT_INTERFACE),
+                "CancelCheckAuthorization",
+                &(cancellation.as_str(),),
+            ),
+        )
+        .await;
+        log::warn!("[sync] device owner check timed out on Linux");
+        return false;
+    };
+    let reply = match reply {
+        Ok(reply) => reply,
+        Err(problem) => {
+            log::warn!("[sync] device owner check failed on Linux: {problem}");
+            return false;
+        }
+    };
+    match reply.body().deserialize::<PolkitResult>() {
+        Ok(result) => is_granted(&result),
+        Err(problem) => {
+            log::warn!("[sync] unreadable Polkit reply on Linux: {problem}");
+            false
+        }
+    }
+}
+
+pub(in crate::sync_engine::actions) fn confirm_disclosure(reason: &str) -> bool {
+    crate::sync_engine::owner_check::confirm_with_evaluator(reason, confirm_owner)
+}
+
+pub fn confirm_owner(_reason: &str) -> bool {
+    async_io::block_on(check_polkit())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn polkit_result_signature_and_authorization_rules_match_spec() {
+        assert_eq!(PolkitResult::SIGNATURE.to_string(), "(bba{ss})");
+        let call = zbus::Message::method_call(POLKIT_PATH, "CheckAuthorization")
+            .unwrap()
+            .destination(POLKIT_SERVICE)
+            .unwrap()
+            .interface(POLKIT_INTERFACE)
+            .unwrap()
+            .build(&())
+            .unwrap();
+        let reply = zbus::Message::method_return(&call.header())
+            .unwrap()
+            .build(&((true, false, HashMap::<String, String>::new()),))
+            .unwrap();
+        let decoded: PolkitResult = reply.body().deserialize().unwrap();
+        assert!(is_granted(&decoded));
+        let dismissed = HashMap::from([("polkit.dismissed".into(), "true".into())]);
+        for (authorized, challenge, details) in [
+            (true, true, HashMap::new()),
+            (false, false, HashMap::new()),
+            (true, false, dismissed),
+        ] {
+            assert!(!is_granted(&PolkitResult {
+                authorized,
+                challenge,
+                details,
+            }));
+        }
+        assert_ne!(next_cancellation_id(), next_cancellation_id());
+    }
+}

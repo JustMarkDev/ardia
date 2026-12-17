@@ -357,3 +357,51 @@ fn a_missing_drive_marker_is_unavailable_and_a_visible_marker_restores_reads() {
         assert!(restored.read("app", &[]).unwrap().present.is_empty());
     });
 }
+
+#[test]
+fn injected_refresh_token_store_drives_renewal_rotation_and_forget_cross_platform() {
+    use super::oauth::{RefreshTokenStore, service_for_directory, tests::MemoryRefreshTokenStore};
+
+    let directory = tempfile::tempdir().unwrap();
+    let store = Arc::new(MemoryRefreshTokenStore::default());
+    let service = service_for_directory(directory.path());
+    assert!(store.save(&service, "expected", b"refresh-initial"));
+
+    let session = Credentials::with_store(directory.path(), "expected", store.clone());
+    let rotated = r#"{"access_token":"access-rotated","refresh_token":"refresh-rotated","token_type":"Bearer","expires_in":3600}"#;
+    let account = r#"{"user":{"permissionId":"expected"}}"#;
+    let requests = server(vec![(200, rotated.into()), (200, account.into())], || {
+        let at = Instant::now() + Duration::from_secs(5);
+        assert_eq!(session.token(at).unwrap().as_str(), "access-rotated");
+        assert_eq!(
+            store.snapshot(&service, "expected").as_deref(),
+            Some(b"refresh-rotated".as_slice())
+        );
+    });
+    assert!(
+        std::str::from_utf8(&requests[0].1)
+            .unwrap()
+            .contains("refresh_token=refresh-initial")
+    );
+
+    let failed_rotate = Credentials::with_store(directory.path(), "expected", store.clone());
+    store.set_fail_save(true);
+    let next_rotated = r#"{"access_token":"access-2","refresh_token":"refresh-2","token_type":"Bearer","expires_in":3600}"#;
+    server(
+        vec![(200, next_rotated.into()), (200, account.into())],
+        || {
+            let at = Instant::now() + Duration::from_secs(5);
+            assert!(matches!(failed_rotate.token(at), Err(Problem::Access)));
+            assert!(failed_rotate.needs_access());
+        },
+    );
+    store.set_fail_save(false);
+
+    assert!(session.forget());
+    assert_eq!(store.snapshot(&service, "expected"), None);
+    let missing = Credentials::with_store(directory.path(), "expected", store);
+    assert!(matches!(
+        missing.token(Instant::now() + Duration::from_secs(5)),
+        Err(Problem::Access)
+    ));
+}

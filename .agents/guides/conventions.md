@@ -146,7 +146,7 @@ Desktop persistence lives in `crates/ardia-state` (with schema-versioned JSON do
 
 ## Environment variables
 
-Read once, in one place: the GPUI app reads the environment at start in `crates/ardia-app/src/cli.rs` (`LaunchConfig`).
+Read once, in one place: the GPUI app reads the environment at start in `crates/ardia-app/src/cli/mod.rs` (`LaunchConfig`).
 No `getenv`, `ProcessInfo…environment`, `base::Environment` or `process.env` anywhere else in app or engine code
 (scripts and tests outside the app runtime are free to). The engine reads command-line switches, never the environment:
 the app passes `--ardia-test=<list>`, `--ardia-trace=<list>`, `--ardia-switches=<list>` and

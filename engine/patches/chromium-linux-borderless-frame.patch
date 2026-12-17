@@ -173,7 +173,7 @@ came from the default size, not from saved or copied bounds that happen to match
        GetInputInsets());
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
-@@ -467,6 +467,18 @@ bool ArdiaLinuxFramelessApp(const BrowserWindowInterface* browser) {
+@@ -463,6 +463,18 @@ bool ArdiaLinuxFramelessApp(const BrowserWindowInterface* browser) {
    return init && g_ardia_linux_frameless_app(init->create_params().app_name);
  }
  
@@ -240,7 +240,7 @@ came from the default size, not from saved or copied bounds that happen to match
  
 --- a/ui/ozone/platform/wayland/host/wayland_toplevel_window.cc
 +++ b/ui/ozone/platform/wayland/host/wayland_toplevel_window.cc
-@@ -986,6 +986,12 @@ void WaylandToplevelWindow::UnsetAppmenu() {
+@@ -992,6 +992,12 @@ void WaylandToplevelWindow::UnsetAppmenu() {
    appmenu_object_path_.clear();
  }
  
@@ -318,7 +318,7 @@ came from the default size, not from saved or copied bounds that happen to match
  
 --- a/chrome/browser/ui/views/BUILD.gn
 +++ b/chrome/browser/ui/views/BUILD.gn
-@@ -742,6 +742,7 @@ if (is_linux) {
+@@ -744,6 +744,7 @@ if (is_linux) {
        "//chrome/browser/ui/views/frame:browser_frame_view_linux",
        "//chrome/common:constants",
        "//components/prefs",

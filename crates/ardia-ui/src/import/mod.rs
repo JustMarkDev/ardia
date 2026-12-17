@@ -45,11 +45,11 @@ pub const PROFILES_SUBTITLE: &str = "Select the profiles you want to import.";
 pub const PROFILES_NOTE: &str = "Customize which profiles to bring over to Ardia. The first goes into your selected profile; the others become new profiles.";
 
 pub fn no_browsers_note() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "No other browsers with data to import were found on this Mac."
-    } else {
-        "No other browsers with data to import were found on this computer."
-    }
+    no_browsers_note_on(crate::platform_copy::PLATFORM)
+}
+
+pub fn no_browsers_note_on(platform: crate::platform_copy::Platform) -> &'static str {
+    crate::platform_copy::no_browsers_to_import(platform)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -928,62 +928,48 @@ fn browser_row(view: &ImportWindowView, browser: &ImportBrowser) -> gpui::AnyEle
     let selected = view.source.as_deref() == Some(browser.id.as_str());
     let detail = browser.detail();
     let key = browser.id.clone();
-    let hover = p.row_hover;
-    let choice = PushButton::choice(
+    PushButton::card(
         SharedString::from(format!("import-source:{}", browser.id)),
         browser.name.clone(),
         selected,
-    );
-    choice
-        .debug_selector(move || format!("import-source:{key}"))
-        .h(px(BROWSER_ROW))
-        .px(px(space::L))
-        .flex()
-        .items_center()
-        .gap(px(space::L))
-        .rounded(px(radius::card()))
-        .border(px(if selected { 2.0 } else { 1.0 }))
-        .border_color(if selected {
-            p.form_accent
-        } else {
-            p.group_stroke
-        })
-        .bg(if selected {
-            p.form_accent.opacity(0x26 as f32 / 255.0)
-        } else {
-            p.group_box
-        })
-        .when(!selected, |this| this.hover(move |style| style.bg(hover)))
-        .on_click(
-            view.emit
-                .click(command(format!("import:source:{}", browser.id))),
-        )
-        .child(radio(selected, RadioLook::Form, &p))
-        .child(
+        &p,
+    )
+    .debug_selector(move || format!("import-source:{key}"))
+    .h(px(BROWSER_ROW))
+    .px(px(space::L))
+    .flex()
+    .items_center()
+    .gap(px(space::L))
+    .on_click(
+        view.emit
+            .click(command(format!("import:source:{}", browser.id))),
+    )
+    .child(radio(selected, RadioLook::Form, &p))
+    .child(
+        div()
+            .size(px(32.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(steps::app_icon(view, &browser.id, 32.)),
+    )
+    .child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .text_size(px(TypeSize::Title.points()))
+            .font_weight(FontWeight::MEDIUM)
+            .child(SharedString::from(browser.name.clone())),
+    )
+    .when(!detail.is_empty(), |this| {
+        this.child(
             div()
-                .size(px(32.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(steps::app_icon(view, &browser.id, 32.)),
+                .text_size(px(TypeSize::Small.points()))
+                .text_color(p.text_secondary)
+                .child(SharedString::from(detail)),
         )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_size(px(TypeSize::Title.points()))
-                .font_weight(FontWeight::MEDIUM)
-                .child(SharedString::from(browser.name.clone())),
-        )
-        .when(!detail.is_empty(), |this| {
-            this.child(
-                div()
-                    .text_size(px(TypeSize::Small.points()))
-                    .text_color(p.text_secondary)
-                    .child(SharedString::from(detail)),
-            )
-        })
-        .into_any_element()
+    })
+    .into_any_element()
 }
 
 fn choose_body(view: &ImportWindowView) -> gpui::AnyElement {

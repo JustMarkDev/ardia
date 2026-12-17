@@ -4,16 +4,11 @@ use std::time::Duration;
 use ardia_state::WindowId;
 
 use crate::coordinator::AppCoordinator;
+pub use crate::host_window::KeyWindowOcclusion as KeyWindow;
 
 pub const SETTLE: Duration = Duration::from_millis(1500);
 
 static FOCUSES: AtomicU64 = AtomicU64::new(0);
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct KeyWindow {
-    pub page_occluded: bool,
-    pub shown_on_screen: bool,
-}
 
 impl AppCoordinator {
     pub(crate) fn check_occlusion_after_focus(&self, window: Option<&WindowId>) {
@@ -27,7 +22,7 @@ impl AppCoordinator {
             SETTLE,
             move |me| {
                 if FOCUSES.load(Ordering::Relaxed) == focus {
-                    me.count_focused_window_occlusion(key_window());
+                    me.count_focused_window_occlusion(crate::host_window::key_window_occlusion());
                 }
             },
         );
@@ -53,63 +48,14 @@ impl AppCoordinator {
 }
 
 #[cfg(test)]
-thread_local! {
-    static KEY_WINDOW: std::cell::Cell<Option<KeyWindow>> = const { std::cell::Cell::new(None) };
-}
-
-#[cfg(test)]
-fn key_window() -> Option<KeyWindow> {
-    KEY_WINDOW.with(std::cell::Cell::get)
-}
-
-#[cfg(all(not(test), target_os = "macos"))]
-fn key_window() -> Option<KeyWindow> {
-    use objc2::msg_send;
-    use objc2::runtime::{AnyObject, Bool};
-    use objc2_foundation::MainThreadMarker;
-
-    const OCCLUSION_VISIBLE: usize = 1 << 1;
-    MainThreadMarker::new()?;
-    unsafe {
-        let app: *mut AnyObject = msg_send![objc2::class!(NSApplication), sharedApplication];
-        if app.is_null() {
-            return None;
-        }
-        let key: *mut AnyObject = msg_send![app, keyWindow];
-        if key.is_null() {
-            return None;
-        }
-        let visible: Bool = msg_send![key, isVisible];
-        if !visible.as_bool() {
-            return None;
-        }
-        let tracked: Bool = msg_send![key, respondsToSelector: objc2::sel!(isOccluded)];
-        let page_occluded = tracked.as_bool() && {
-            let occluded: Bool = msg_send![key, isOccluded];
-            occluded.as_bool()
-        };
-        let state: usize = msg_send![key, occlusionState];
-        Some(KeyWindow {
-            page_occluded,
-            shown_on_screen: state & OCCLUSION_VISIBLE != 0,
-        })
-    }
-}
-
-#[cfg(all(not(test), not(target_os = "macos")))]
-fn key_window() -> Option<KeyWindow> {
-    None
-}
-
-#[cfg(test)]
 mod tests {
     use std::sync::Arc;
 
     use ardia_engine::{BrowserEngine, MockBrowserEngine};
-
     use ardia_state::ids::IdGen;
 
     use super::*;
+    use crate::host_window::fake::{DesktopProfile, FakeHostWindowBridge};
 
     fn app() -> Arc<AppCoordinator> {
         let store = Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch(
@@ -140,12 +86,12 @@ mod tests {
         let _started = crate::telemetry::test_client::start(true);
         let app = app();
         let window = app.focused_window().expect("a window");
-        KEY_WINDOW.with(|key| {
-            key.set(Some(KeyWindow {
-                page_occluded: true,
-                shown_on_screen: true,
-            }))
-        });
+        let bridge = FakeHostWindowBridge::for_profile(DesktopProfile::MacOs);
+        bridge.set_key_occlusion(Some(KeyWindow {
+            page_occluded: true,
+            shown_on_screen: true,
+        }));
+        let _bridge = crate::host_window::install_test_bridge(bridge);
         let _ = ardia_telemetry::counts::take(ardia_telemetry::consent_now().as_ref());
         app.follow_platform_focus(Some(&window));
         app.pump();
@@ -160,7 +106,6 @@ mod tests {
         let counts = settle_and_take(&app);
         assert_eq!(field(&counts, "focused_window_checks"), 1, "{counts:?}");
         assert_eq!(field(&counts, "focused_window_pages_occluded"), 1);
-        KEY_WINDOW.with(|key| key.set(None));
     }
 
     #[test]
@@ -168,17 +113,16 @@ mod tests {
         let _started = crate::telemetry::test_client::start(true);
         let app = app();
         let window = app.focused_window().expect("a window");
-        KEY_WINDOW.with(|key| {
-            key.set(Some(KeyWindow {
-                page_occluded: true,
-                shown_on_screen: false,
-            }))
-        });
+        let bridge = FakeHostWindowBridge::for_profile(DesktopProfile::MacOs);
+        bridge.set_key_occlusion(Some(KeyWindow {
+            page_occluded: true,
+            shown_on_screen: false,
+        }));
+        let _bridge = crate::host_window::install_test_bridge(bridge);
         app.follow_platform_focus(Some(&window));
         let counts = settle_and_take(&app);
         assert_eq!(field(&counts, "focused_window_checks"), 1, "{counts:?}");
         assert_eq!(field(&counts, "focused_window_pages_occluded"), 0);
-        KEY_WINDOW.with(|key| key.set(None));
     }
 
     #[test]
@@ -197,17 +141,16 @@ mod tests {
             .and_then(|outcome| outcome.window)
             .expect("a second window");
         app.pump();
-        KEY_WINDOW.with(|key| {
-            key.set(Some(KeyWindow {
-                page_occluded: false,
-                shown_on_screen: true,
-            }))
-        });
+        let bridge = FakeHostWindowBridge::for_profile(DesktopProfile::MacOs);
+        bridge.set_key_occlusion(Some(KeyWindow {
+            page_occluded: false,
+            shown_on_screen: true,
+        }));
+        let _bridge = crate::host_window::install_test_bridge(bridge);
         app.follow_platform_focus(Some(&first));
         app.follow_platform_focus(Some(&second));
         let counts = settle_and_take(&app);
         assert_eq!(field(&counts, "focused_window_checks"), 1, "{counts:?}");
         assert_eq!(field(&counts, "focused_window_pages_occluded"), 0);
-        KEY_WINDOW.with(|key| key.set(None));
     }
 }

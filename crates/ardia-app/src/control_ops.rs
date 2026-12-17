@@ -2,6 +2,7 @@ pub mod air_traffic;
 pub mod bookmarks;
 pub mod cascade;
 pub mod challenge;
+pub mod dev;
 pub mod devtools;
 pub mod devtools_inspect;
 pub mod downloads;
@@ -96,6 +97,7 @@ const SPECS: &[OpSpec] = &[
             ("after", Kind::Ref),
             ("pin", Kind::PinAs),
             ("activate", Kind::Bool),
+            ("container", Kind::Text),
         ],
     },
     OpSpec {

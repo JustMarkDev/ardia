@@ -778,6 +778,38 @@ fn a_pinned_group_tab_keeps_its_pinned_url_when_its_window_s_layout_is_restored(
 }
 
 #[test]
+fn moving_a_split_group_to_another_profile_keeps_its_panes_unpinned() {
+    use Op::*;
+    let mut w = World::new();
+    w.open();
+    for op in [
+        CloseWindow(0),
+        OpenWindow(2, false),
+        OpenWindow(2, false),
+        CreateProfile,
+        Close(vec![0], false),
+        OpenWindow(2, false),
+        Move(158, 89, 0),
+        Pin(90, 2),
+        Group(vec![55]),
+        Split(vec![187, 48], false),
+    ] {
+        w.act(action(&w.state, &op).expect("setup action"));
+        check_invariants(&w.state);
+    }
+    let move_group = action(&w.state, &MoveGroupToProfile(0, 31, false)).expect("profile move");
+    let moved = w.act(move_group).group.expect("the moved group");
+    check_invariants(&w.state);
+    let panes = &w.state.groups[&moved].tab_ids;
+    assert_eq!(panes.len(), 2);
+    let split = w
+        .state
+        .split_of(panes[0].as_str())
+        .expect("the moved split");
+    assert_eq!(&split.tab_ids(), panes);
+}
+
+#[test]
 fn moving_a_block_that_names_a_tab_twice_lists_it_once() {
     use Op::*;
     replay(&[

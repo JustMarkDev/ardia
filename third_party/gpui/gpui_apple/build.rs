@@ -28,15 +28,12 @@ mod apple_build {
     use cbindgen::Config;
 
     pub fn run() {
-        let (header_path, header_changed) = generate_shader_bindings();
+        let header_path = generate_shader_bindings();
 
         #[cfg(feature = "runtime_shaders")]
-        {
-            let _ = header_changed;
-            emit_stitched_shaders(&header_path);
-        }
+        emit_stitched_shaders(&header_path);
         #[cfg(not(feature = "runtime_shaders"))]
-        compile_metal_shaders(&header_path, header_changed);
+        compile_metal_shaders(&header_path);
     }
 
     fn write_if_changed(path: &Path, bytes: &[u8]) -> bool {
@@ -47,7 +44,7 @@ mod apple_build {
         true
     }
 
-    fn generate_shader_bindings() -> (PathBuf, bool) {
+    fn generate_shader_bindings() -> PathBuf {
         let output_path = PathBuf::from(env::var("OUT_DIR").unwrap()).join("scene.h");
 
         let mut config = Config {
@@ -114,8 +111,8 @@ mod apple_build {
             .expect("Unable to generate bindings")
             .write(&mut generated);
 
-        let changed = write_if_changed(&output_path, &generated);
-        (output_path, changed)
+        write_if_changed(&output_path, &generated);
+        output_path
     }
 
     #[cfg(feature = "runtime_shaders")]
@@ -132,7 +129,8 @@ mod apple_build {
     }
 
     #[cfg(not(feature = "runtime_shaders"))]
-    fn compile_metal_shaders(header_path: &Path, header_changed: bool) {
+    fn compile_metal_shaders(header_path: &Path) {
+        use std::hash::{DefaultHasher, Hash, Hasher};
         use std::process::{self, Command};
 
         println!("cargo:rerun-if-env-changed=SDKROOT");
@@ -170,17 +168,26 @@ mod apple_build {
         let staged_shader_path = out_dir.join("shaders.metal");
         let staged_source =
             crate::fast_rounded_clip_shader::source(&std::fs::read_to_string(shader_path).unwrap());
-        let shader_changed = write_if_changed(&staged_shader_path, staged_source.as_bytes());
+        write_if_changed(&staged_shader_path, staged_source.as_bytes());
 
+        let mut inputs = DefaultHasher::new();
+        std::fs::read(header_path).unwrap().hash(&mut inputs);
+        staged_source.as_bytes().hash(&mut inputs);
         let developer_dir = env::var("DEVELOPER_DIR").unwrap_or_default();
         let stamp = format!(
-            "{target_os}\n{target_env}\n{}\n{minimum_version_argument}\n{developer_dir}\n",
-            sdk.to_string_lossy()
+            "{target_os}\n{target_env}\n{}\n{minimum_version_argument}\n{developer_dir}\n{:016x}\n",
+            sdk.to_string_lossy(),
+            inputs.finish()
         );
         let stamp_matches =
             std::fs::read_to_string(&stamp_path).ok().as_deref() == Some(stamp.as_str());
-        if !header_changed && !shader_changed && stamp_matches && metallib_output_path.is_file() {
+        if stamp_matches && metallib_output_path.is_file() {
             return;
+        }
+        match std::fs::remove_file(&stamp_path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => panic!("couldn't clear {}: {error}", stamp_path.display()),
         }
 
         let output = Command::new("xcrun")

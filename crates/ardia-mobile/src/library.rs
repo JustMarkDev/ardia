@@ -64,23 +64,29 @@ impl SpaceBook {
                 ids.push((id.clone(), None));
             }
         }
-        ids.into_iter()
-            .map(|(id, name)| {
-                let open_tabs = open
-                    .iter()
-                    .filter(|t| spaces.space_of(t.space_id.as_ref()) == Some(&id))
-                    .count();
-                Space {
-                    is_current: spaces.current.as_ref() == Some(&id),
-                    is_default: name
-                        .as_ref()
-                        .map_or_else(|| spaces.default_id.as_ref() == Some(&id), |n| n.is_default),
-                    name: name.as_ref().map_or_else(String::new, |n| n.name.clone()),
-                    color: name.as_ref().and_then(|n| n.color.clone()),
-                    icon: name.and_then(|n| n.icon),
-                    open_tabs: u32::try_from(open_tabs).unwrap_or(u32::MAX),
-                    id,
+        let mut counts = vec![0_usize; ids.len()];
+        for space in open
+            .iter()
+            .filter_map(|t| spaces.space_of(t.space_id.as_ref()))
+        {
+            for ((id, _), count) in ids.iter().zip(counts.iter_mut()) {
+                if id == space {
+                    *count += 1;
                 }
+            }
+        }
+        ids.into_iter()
+            .zip(counts)
+            .map(|((id, name), open_tabs)| Space {
+                is_current: spaces.current.as_ref() == Some(&id),
+                is_default: name
+                    .as_ref()
+                    .map_or_else(|| spaces.default_id.as_ref() == Some(&id), |n| n.is_default),
+                name: name.as_ref().map_or_else(String::new, |n| n.name.clone()),
+                color: name.as_ref().and_then(|n| n.color.clone()),
+                icon: name.and_then(|n| n.icon),
+                open_tabs: u32::try_from(open_tabs).unwrap_or(u32::MAX),
+                id,
             })
             .collect()
     }
@@ -263,5 +269,113 @@ impl Settings {
                 is_explicit,
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ardia_mobile_store::TabOrigin;
+
+    use super::*;
+
+    fn scanned(book: &SpaceBook, spaces: &TabSpaces, open: &[Tab]) -> Vec<Space> {
+        let names = book.names.lock().clone();
+        let mut ids: Vec<(String, Option<SpaceName>)> = names
+            .into_iter()
+            .map(|name| (name.id.clone(), Some(name)))
+            .collect();
+        for id in spaces.known.iter().chain(spaces.default_id.iter()) {
+            if !ids.iter().any(|(known, _)| known == id) {
+                ids.push((id.clone(), None));
+            }
+        }
+        ids.into_iter()
+            .map(|(id, name)| Space {
+                is_current: spaces.current.as_ref() == Some(&id),
+                is_default: name
+                    .as_ref()
+                    .map_or_else(|| spaces.default_id.as_ref() == Some(&id), |n| n.is_default),
+                name: name.as_ref().map_or_else(String::new, |n| n.name.clone()),
+                color: name.as_ref().and_then(|n| n.color.clone()),
+                icon: name.and_then(|n| n.icon),
+                open_tabs: u32::try_from(
+                    open.iter()
+                        .filter(|t| spaces.space_of(t.space_id.as_ref()) == Some(&id))
+                        .count(),
+                )
+                .unwrap_or(u32::MAX),
+                id,
+            })
+            .collect()
+    }
+
+    struct Rng(u64);
+
+    impl Rng {
+        fn below(&mut self, bound: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            usize::try_from(self.0 % u64::try_from(bound).unwrap()).unwrap()
+        }
+
+        fn pick(&mut self, pool: &[&str]) -> Option<String> {
+            let at = self.below(pool.len() + 1);
+            pool.get(at).map(|id| (*id).to_owned())
+        }
+    }
+
+    fn tab(n: usize, space_id: Option<String>) -> Tab {
+        Tab {
+            id: format!("T{n}"),
+            url: format!("https://counted{n}.example/"),
+            title: String::new(),
+            created_ms: 0,
+            last_active_ms: 0,
+            archived_at_ms: None,
+            position: f64::from(u32::try_from(n).unwrap()),
+            space_id,
+            favicon_url: None,
+            theme_color: None,
+            snapshot_file: None,
+            origin: TabOrigin::Typed,
+            received_key: None,
+            received_from_device: None,
+            pinned_key: None,
+            is_private: false,
+        }
+    }
+
+    #[test]
+    fn one_pass_space_counts_match_a_scan_per_space() {
+        let pool = ["home", "work", "side", "gone", "home"];
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        for round in 0..400 {
+            let book = SpaceBook::default();
+            *book.names.lock() = (0..rng.below(4))
+                .filter_map(|n| {
+                    rng.pick(&pool).map(|id| SpaceName {
+                        name: format!("{id} {n}"),
+                        color: (n % 2 == 0).then(|| "#123456".to_owned()),
+                        icon: (n % 3 == 0).then(|| "star".to_owned()),
+                        is_default: n == 0,
+                        id,
+                    })
+                })
+                .collect();
+            let spaces = TabSpaces {
+                current: rng.pick(&pool),
+                default_id: rng.pick(&pool),
+                known: (0..rng.below(5)).filter_map(|_| rng.pick(&pool)).collect(),
+            };
+            let open: Vec<Tab> = (0..rng.below(60))
+                .map(|n| tab(n, rng.pick(&pool)))
+                .collect();
+            assert_eq!(
+                book.list(&spaces, &open),
+                scanned(&book, &spaces, &open),
+                "round {round}"
+            );
+        }
     }
 }

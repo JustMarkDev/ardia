@@ -28,7 +28,7 @@ attempt against the dummy URL. Linux and Windows only (macOS uses AppKit).
  }
  
  bool ShouldFetchBangs(const PrefService& prefs) {
-@@ -138,7 +140,7 @@
+@@ -143,7 +145,7 @@
          return GetDummyURL();
      }
  

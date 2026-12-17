@@ -3,6 +3,7 @@ use std::sync::Arc;
 use ardia_telemetry::plugins_v3::{self as telemetry, Event};
 
 use super::super::discovery::{self, Found};
+use super::super::hot_reload::{apply::apply_locked, plan::Plan};
 use super::super::manifest::valid_id;
 use super::super::pillars;
 use super::{Entry, Manager};
@@ -150,14 +151,30 @@ impl Manager {
         }
     }
 
+    pub(in super::super) fn apply_hot_reload_if(
+        self: &Arc<Self>,
+        id: &str,
+        plan: &Plan,
+        current: impl FnOnce() -> bool,
+    ) -> Option<Result<(), String>> {
+        let _serial = self.lifecycle.lock();
+        current().then(|| apply_locked(self, id, plan))
+    }
+
     pub fn reload(self: &Arc<Self>, id: &str) -> Result<(), String> {
         let _serial = self.lifecycle.lock();
+        self.reload_locked(id)
+    }
+
+    pub(in super::super) fn reload_locked(self: &Arc<Self>, id: &str) -> Result<(), String> {
         if self.refuses_in_safe_mode() {
             return Err(super::super::safe_mode::SAFE_MODE_ON.into());
         }
         self.stop_locked(id, false);
         self.discover_locked();
         telemetry::note(Event::Reloaded);
-        self.start_or_retire(id)
+        let started = self.start_or_retire(id);
+        self.env.changed();
+        started
     }
 }

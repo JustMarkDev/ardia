@@ -1,5 +1,8 @@
+use crate::scope::{LogFile, SnapshotFile};
 use serde_json::{Map, Value};
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
+use std::fmt::Write;
 
 pub fn utf16_order(a: &str, b: &str) -> Ordering {
     a.encode_utf16().cmp(b.encode_utf16())
@@ -21,7 +24,7 @@ const EXACT_INTEGER: u64 = 1 << 53;
 
 fn write_number(n: &serde_json::Number, out: &mut String) {
     if let Some(i) = n.as_i64().filter(|i| i.unsigned_abs() <= EXACT_INTEGER) {
-        out.push_str(&i.to_string());
+        let _ = write!(out, "{i}");
         return;
     }
     match n.as_f64() {
@@ -98,7 +101,34 @@ fn write_js_float(f: f64, out: &mut String) {
 }
 
 fn write_string(s: &str, out: &mut String) {
-    out.push_str(&serde_json::to_string(s).unwrap_or_else(|_| "\"\"".to_owned()));
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    out.push('"');
+    let mut start = 0;
+    for (i, byte) in s.bytes().enumerate() {
+        if byte >= 0x20 && byte != b'"' && byte != b'\\' {
+            continue;
+        }
+        out.push_str(&s[start..i]);
+        out.push('\\');
+        let escaped = match byte {
+            b'"' => '"',
+            b'\\' => '\\',
+            8 => 'b',
+            12 => 'f',
+            b'\n' => 'n',
+            b'\r' => 'r',
+            b'\t' => 't',
+            _ => {
+                out.push_str("u00");
+                out.push(HEX[usize::from(byte >> 4)] as char);
+                HEX[usize::from(byte & 15)] as char
+            }
+        };
+        out.push(escaped);
+        start = i + 1;
+    }
+    out.push_str(&s[start..]);
+    out.push('"');
 }
 
 fn write_canonical(value: &Value, out: &mut String) {
@@ -161,6 +191,65 @@ fn write_js(value: &Value, out: &mut String) {
     write_scalar(value, out);
 }
 
+pub fn log_payload(file: &LogFile) -> String {
+    let mut out = String::with_capacity(96 + file.device.len() + 128 * file.ops.len());
+    out.push_str(r#"{"v":1,"kind":"log","device":"#);
+    write_string(&file.device, &mut out);
+    let _ = write!(out, r#","seq":{},"at":{},"ops":["#, file.seq, file.at);
+    for (i, op) in file.ops.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(r#"{"k":"#);
+        write_string(&op.k, &mut out);
+        out.push_str(r#","h":"#);
+        write_string(&op.h, &mut out);
+        out.push_str(r#","v":"#);
+        write_js(&op.v, &mut out);
+        out.push('}');
+    }
+    out.push_str("]}");
+    out
+}
+
+fn write_counters<T: std::fmt::Display>(map: &BTreeMap<String, T>, out: &mut String) {
+    out.push('{');
+    for (i, (key, value)) in map.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        write_string(key, out);
+        let _ = write!(out, ":{value}");
+    }
+    out.push('}');
+}
+
+pub fn snapshot_payload(file: &SnapshotFile) -> String {
+    let mut out = String::with_capacity(96 + file.device.len() + 160 * file.records.len());
+    out.push_str(r#"{"v":1,"kind":"snapshot","device":"#);
+    write_string(&file.device, &mut out);
+    let _ = write!(out, r#","at":{},"vv":"#, file.at);
+    write_counters(&file.vv, &mut out);
+    out.push_str(r#","seen":"#);
+    write_counters(&file.seen, &mut out);
+    out.push_str(r#","records":{"#);
+    for (i, (key, record)) in file.records.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        write_string(key, &mut out);
+        out.push_str(r#":{"h":"#);
+        write_string(&record.h, &mut out);
+        out.push_str(r#","v":"#);
+        write_js(&record.v, &mut out);
+        out.push_str(r#","o":["#);
+        write_string(&record.o.0, &mut out);
+        let _ = write!(out, ",{}]}}", record.o.1);
+    }
+    out.push_str("}}");
+    out
+}
+
 pub fn utf16_len(text: &str) -> u64 {
     text.encode_utf16().count() as u64
 }
@@ -169,6 +258,16 @@ pub fn utf16_len(text: &str) -> u64 {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn strings_match_serde_json() {
+        let ascii: String = (0..=127).map(char::from).collect();
+        for s in ["", &ascii, "é🦀\n\"\\中\u{2028}\u{2029}", "\0\u{1f}"] {
+            let mut out = String::from("[");
+            write_string(s, &mut out);
+            assert_eq!(&out[1..], serde_json::to_string(s).unwrap());
+        }
+    }
 
     #[test]
     fn canonical_sorts_keys_like_the_old_merge() {

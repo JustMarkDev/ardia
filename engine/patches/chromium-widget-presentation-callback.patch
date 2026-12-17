@@ -24,7 +24,7 @@
 
 --- a/content/browser/renderer_host/render_widget_host_impl.cc
 +++ b/content/browser/renderer_host/render_widget_host_impl.cc
-@@ -4652,6 +4652,16 @@
+@@ -4689,6 +4689,16 @@
    CHECK(blink_widget_);
 
    blink_widget_->ForceRedraw(base::DoNothing());

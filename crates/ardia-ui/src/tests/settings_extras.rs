@@ -636,6 +636,50 @@ fn every_installed_plugin_row_carries_the_same_on_off_switch(cx: &mut TestAppCon
     assert!(shown(cx, handle.into(), "plugin-official-status"));
 }
 
+fn cli_shown(
+    cx: &mut TestAppContext,
+    handle: WindowHandle<SettingsWindowView>,
+) -> crate::settings::extras::OfficialView {
+    handle.read_view(cx, |view, _| {
+        let plugin = crate::settings::extras::official_plugins(view)
+            .into_iter()
+            .find(|plugin| plugin.name == "cli")
+            .expect("Command Line is listed");
+        crate::settings::extras::official_shown(view, &plugin, None, None)
+    })
+}
+
+#[gpui::test]
+fn an_official_plugin_updating_on_its_own_reads_updating_then_its_new_version(
+    cx: &mut TestAppContext,
+) {
+    let (host, handle) = plugins_pane(cx);
+    host.stage(|staged| staged.official_installing.push("cli".into()));
+    let outdated = OfficialPlugin {
+        update: Some("0.11.0".into()),
+        ..installed_cli(None)
+    };
+    host.set_official_plugins(Some(vec![outdated]), None);
+    let updating = cli_shown(cx, handle);
+    assert_eq!(updating.status.as_deref(), Some("Updating…"));
+    assert!(updating.busy && updating.installed);
+    assert_eq!(updating.action, None, "no Update… while Ardia updates it");
+    send(cx, handle, "settings:extras:open:cli");
+    assert!(shown(cx, handle.into(), "plugin-official-status"));
+    host.stage(|staged| staged.official_installing.clear());
+    let updated = OfficialPlugin {
+        version: Some("0.11.0".into()),
+        ..installed_cli(None)
+    };
+    host.set_official_plugins(Some(vec![updated]), None);
+    let done = cli_shown(cx, handle);
+    assert_eq!((done.status, done.action, done.busy), (None, None, false));
+    assert!(
+        !shown(cx, handle.into(), "plugin-official-status"),
+        "the updating row and Update… are gone once it's on the new version"
+    );
+}
+
 #[gpui::test]
 fn why_control_stopped_shows_on_the_command_line_plugin(cx: &mut TestAppContext) {
     let host = MockUiHost::fresh();

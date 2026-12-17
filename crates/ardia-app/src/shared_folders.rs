@@ -1,6 +1,4 @@
 use std::collections::{HashMap, HashSet};
-#[cfg(unix)]
-use std::ffi::CString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
@@ -16,17 +14,22 @@ use parking_lot::{Condvar, Mutex};
 use serde_json::{Map, Value, json};
 
 use crate::coordinator::AppCoordinator;
-#[cfg(unix)]
-use crate::file_coordination::Writing;
 
+#[cfg(unix)]
+mod unix;
 #[cfg(windows)]
 mod windows;
+
+#[cfg(unix)]
+use unix as platform;
 #[cfg(windows)]
-use windows::{
-    Dir, delete_link, move_entry, open_root, parent_of, remove_empty_directory, write_link,
+use windows as platform;
+
+use platform::{
+    Dir, binary_plist_as_xml, delete_link, move_entry, open_root, parent_of,
+    remove_empty_directory, write_link,
 };
-#[cfg(windows)]
-pub use windows::{create, discard, resolve};
+pub use platform::{create, discard, resolve};
 
 pub const DOC: &str = "shared-folders.json";
 pub const DOC_VERSION: u64 = 1;
@@ -41,29 +44,6 @@ const MAX_MANIFEST_BYTES: usize = 1024 * 1024;
 const MAX_ENTRIES: usize = 20_000;
 const MAX_SCAN_BYTES: usize = 32 * 1024 * 1024;
 const PLACEHOLDER: &str = ".icloud";
-#[cfg(unix)]
-const SYSTEM_FOLDERS: [&str; 20] = [
-    "/",
-    "/System",
-    "/Library",
-    "/Applications",
-    "/Users",
-    "/Volumes",
-    "/bin",
-    "/sbin",
-    "/usr",
-    "/etc",
-    "/var",
-    "/tmp",
-    "/dev",
-    "/opt",
-    "/cores",
-    "/private",
-    "/private/etc",
-    "/private/var",
-    "/private/tmp",
-    "/Network",
-];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Identity {
@@ -105,7 +85,6 @@ fn last_component(path: &str) -> String {
         .map_or_else(|| path.to_owned(), |n| n.to_string_lossy().into_owned())
 }
 
-#[cfg(any(unix, windows))]
 fn errno_text(code: i32) -> String {
     std::io::Error::from_raw_os_error(code)
         .to_string()
@@ -115,179 +94,7 @@ fn errno_text(code: i32) -> String {
         .to_owned()
 }
 
-#[cfg(unix)]
-fn errno() -> i32 {
-    std::io::Error::last_os_error().raw_os_error().unwrap_or(0)
-}
-
-#[cfg(unix)]
-fn listing_error() -> i32 {
-    errno()
-}
-
-#[cfg(windows)]
-fn listing_error() -> i32 {
-    std::io::Error::last_os_error()
-        .raw_os_error()
-        .unwrap_or_default()
-}
-
-#[cfg(unix)]
-fn c(text: &str) -> Option<CString> {
-    CString::new(text).ok()
-}
-
-#[cfg(unix)]
-struct Dir {
-    fd: i32,
-    path: PathBuf,
-}
-
-#[cfg(unix)]
-impl Drop for Dir {
-    fn drop(&mut self) {
-        unsafe { libc::close(self.fd) };
-    }
-}
-
-#[cfg(unix)]
-impl Dir {
-    fn identity(&self) -> Option<Identity> {
-        let mut info: libc::stat = unsafe { std::mem::zeroed() };
-        (unsafe { libc::fstat(self.fd, &mut info) } == 0).then_some(Identity {
-            device: info.st_dev as i64,
-            inode: info.st_ino as i64,
-        })
-    }
-
-    fn open_child(&self, name: &str) -> Result<Dir, i32> {
-        let name_c = c(name).ok_or(libc::EINVAL)?;
-        let fd = unsafe {
-            libc::openat(
-                self.fd,
-                name_c.as_ptr(),
-                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-            )
-        };
-        if fd < 0 {
-            Err(errno())
-        } else {
-            Ok(Dir {
-                fd,
-                path: self.path.join(name),
-            })
-        }
-    }
-
-    fn info(&self, name: &str) -> Result<libc::stat, i32> {
-        let name_c = c(name).ok_or(libc::EINVAL)?;
-        let mut info: libc::stat = unsafe { std::mem::zeroed() };
-        if unsafe {
-            libc::fstatat(
-                self.fd,
-                name_c.as_ptr(),
-                &mut info,
-                libc::AT_SYMLINK_NOFOLLOW,
-            )
-        } == 0
-        {
-            Ok(info)
-        } else {
-            Err(errno())
-        }
-    }
-
-    fn entry_size(&self, name: &str) -> usize {
-        self.info(name).map_or(0, |i| i.st_size as usize)
-    }
-
-    fn create_child(&self, name: &str) -> Result<(), String> {
-        let name = c(name).ok_or_else(|| OUTSIDE.to_owned())?;
-        if unsafe { libc::mkdirat(self.fd, name.as_ptr(), 0o755) } != 0 && errno() != libc::EEXIST {
-            return Err(errno_text(errno()));
-        }
-        Ok(())
-    }
-
-    fn kind(&self, name: &str) -> Kind {
-        match self.info(name) {
-            Ok(info) => match info.st_mode & libc::S_IFMT {
-                libc::S_IFREG => Kind::File,
-                libc::S_IFDIR => Kind::Directory,
-                libc::S_IFLNK => Kind::Symlink,
-                _ => Kind::Other,
-            },
-            Err(code) if code == libc::ENOENT => Kind::Missing,
-            Err(_) => Kind::Blocked,
-        }
-    }
-
-    fn names(&self, budget: Option<&mut Budget>, stop_after: usize) -> Option<Vec<String>> {
-        let copy = crate::posix::listing_copy(self.fd);
-        if copy < 0 {
-            return None;
-        }
-        let stream = unsafe { libc::fdopendir(copy) };
-        if stream.is_null() {
-            unsafe { libc::close(copy) };
-            return None;
-        }
-        let mut names = Vec::new();
-        let mut budget = budget;
-        let result = loop {
-            if names.len() >= stop_after {
-                break Some(names);
-            }
-            crate::posix::clear_errno();
-            let entry = unsafe { libc::readdir(stream) };
-            if entry.is_null() {
-                break if errno() == 0 { Some(names) } else { None };
-            }
-            let name = unsafe { std::ffi::CStr::from_ptr((*entry).d_name.as_ptr()) }
-                .to_string_lossy()
-                .into_owned();
-            if name == "." || name == ".." {
-                continue;
-            }
-            names.push(name);
-            if let Some(b) = budget.as_deref_mut() {
-                b.entries += 1;
-                if b.exceeded() {
-                    break Some(names);
-                }
-            }
-        };
-        unsafe { libc::closedir(stream) };
-        result
-    }
-
-    fn bounded_read(&self, name: &str, limit: usize) -> Option<Vec<u8>> {
-        let name_c = c(name)?;
-        let fd = unsafe {
-            libc::openat(
-                self.fd,
-                name_c.as_ptr(),
-                libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
-            )
-        };
-        if fd < 0 {
-            return None;
-        }
-        use std::io::Read;
-        use std::os::fd::FromRawFd;
-        let file = unsafe { std::fs::File::from_raw_fd(fd) };
-        let meta = file.metadata().ok()?;
-        if !meta.is_file() {
-            return None;
-        }
-        let mut data = Vec::new();
-        file.take(limit as u64 + 1).read_to_end(&mut data).ok()?;
-        (data.len() <= limit).then_some(data)
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
-#[cfg(any(unix, windows))]
 enum Kind {
     File,
     Directory,
@@ -299,81 +106,15 @@ enum Kind {
 }
 
 #[derive(Default)]
-#[cfg(any(unix, windows))]
 struct Budget {
     entries: usize,
     bytes: usize,
 }
 
-#[cfg(any(unix, windows))]
 impl Budget {
     fn exceeded(&self) -> bool {
         self.entries > MAX_ENTRIES || self.bytes > MAX_SCAN_BYTES
     }
-}
-
-#[cfg(unix)]
-fn real_path(path: &str) -> Option<String> {
-    std::fs::canonicalize(path)
-        .ok()
-        .map(|p| p.to_string_lossy().into_owned())
-}
-
-#[cfg(unix)]
-fn identity_of(path: &str) -> Option<Identity> {
-    let meta = std::fs::metadata(path).ok()?;
-    use std::os::unix::fs::MetadataExt;
-    meta.is_dir().then(|| Identity {
-        device: meta.dev() as i64,
-        inode: meta.ino() as i64,
-    })
-}
-
-#[cfg(unix)]
-fn refused_folder(real: &str) -> bool {
-    let parts: Vec<&str> = real.split('/').filter(|p| !p.is_empty()).collect();
-    let home = std::env::var("HOME").ok().and_then(|h| real_path(&h));
-    SYSTEM_FOLDERS.contains(&real)
-        || (parts.len() == 2 && parts[0] == "Users")
-        || home.as_deref() == Some(real)
-}
-
-#[cfg(unix)]
-pub fn resolve(path: &str) -> Result<Resolved, FolderError> {
-    let name = last_component(path);
-    let Some(real) = real_path(path) else {
-        let code = errno();
-        return Err(FolderError::Failed(if code == libc::ENOENT {
-            format!("There’s no folder at {path}.")
-        } else {
-            format!("Can’t open “{name}”: {}", errno_text(code))
-        }));
-    };
-    if refused_folder(&real) {
-        return Err(FolderError::Refused(format!(
-            "{real} is a system or home folder; pick a folder inside it."
-        )));
-    }
-    let Some(identity) = identity_of(&real) else {
-        return Err(FolderError::Failed(format!(
-            "“{name}” isn’t a folder Ardia can sync."
-        )));
-    };
-    let Some(real_c) = c(&real) else {
-        return Err(FolderError::Failed(format!(
-            "“{name}” isn’t a folder Ardia can sync."
-        )));
-    };
-    if unsafe { libc::access(real_c.as_ptr(), libc::R_OK | libc::X_OK) } != 0 {
-        return Err(FolderError::Failed(format!(
-            "Can’t read “{name}”: {}",
-            errno_text(errno())
-        )));
-    }
-    Ok(Resolved {
-        path: real,
-        identity,
-    })
 }
 
 pub fn folder_name(name: &str) -> String {
@@ -397,141 +138,18 @@ pub fn folder_name(name: &str) -> String {
     }
 }
 
-#[cfg(unix)]
-fn open_dir(path: &str, nofollow: bool) -> Result<Dir, i32> {
-    let path_c = c(path).ok_or(libc::EINVAL)?;
-    let flags = libc::O_RDONLY
-        | libc::O_DIRECTORY
-        | libc::O_CLOEXEC
-        | if nofollow { libc::O_NOFOLLOW } else { 0 };
-    let fd = unsafe { libc::open(path_c.as_ptr(), flags) };
-    if fd < 0 {
-        Err(errno())
-    } else {
-        Ok(Dir {
-            fd,
-            path: PathBuf::from(path),
-        })
-    }
-}
-
-#[cfg(unix)]
-pub fn create(
-    parent: &str,
-    parent_identity: Option<Identity>,
-    name: &str,
-) -> Result<Resolved, FolderError> {
-    let parent_name = last_component(parent);
-    if parent_identity.is_none() {
-        std::fs::create_dir_all(parent).map_err(|e| FolderError::Failed(e.to_string()))?;
-    }
-    let mut dir = open_dir(parent, parent_identity.is_some()).map_err(|code| {
-        FolderError::Failed(format!("Can’t open “{parent_name}”: {}", errno_text(code)))
-    })?;
-    dir.path = PathBuf::from(real_path(parent).unwrap_or_else(|| parent.to_owned()));
-    if parent_identity.is_some_and(|expected| dir.identity() != Some(expected)) {
-        return Err(FolderError::Failed(format!(
-            "“{parent_name}” isn’t the folder that was checked any more; nothing was made."
-        )));
-    }
-    let stem = folder_name(name);
-    let mut number = 1;
-    loop {
-        let candidate = if number == 1 {
-            stem.clone()
-        } else {
-            format!("{stem} {number}")
-        };
-        let candidate_c = c(&candidate).ok_or_else(|| FolderError::Failed("bad name".into()))?;
-        if unsafe { libc::mkdirat(dir.fd, candidate_c.as_ptr(), 0o755) } == 0 {
-            let made = dir.open_child(&candidate).map_err(|_| {
-                FolderError::Failed(format!("The new folder “{candidate}” couldn’t be opened."))
-            })?;
-            let identity = made.identity().ok_or_else(|| {
-                FolderError::Failed(format!("The new folder “{candidate}” couldn’t be opened."))
-            })?;
-            return Ok(Resolved {
-                path: made.path.to_string_lossy().into_owned(),
-                identity,
-            });
-        }
-        let code = errno();
-        if code != libc::EEXIST {
-            return Err(FolderError::Failed(errno_text(code)));
-        }
-        number += 1;
-    }
-}
-
-#[cfg(unix)]
-pub fn discard(made: &Resolved) -> bool {
-    let parent = Path::new(&made.path)
-        .parent()
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let Ok(dir) = open_dir(&parent, false) else {
-        return false;
-    };
-    let name = last_component(&made.path);
-    let Ok(info) = dir.info(&name) else {
-        return false;
-    };
-    if info.st_mode & libc::S_IFMT != libc::S_IFDIR
-        || (Identity {
-            device: info.st_dev as i64,
-            inode: info.st_ino as i64,
-        }) != made.identity
-    {
-        return false;
-    }
-    let Some(name_c) = c(&name) else { return false };
-    unsafe { libc::unlinkat(dir.fd, name_c.as_ptr(), libc::AT_REMOVEDIR) == 0 }
-}
-
 pub enum Listing {
     Missing,
     Failed(String),
     Found(RemoteLevel),
 }
 
-#[cfg(unix)]
-fn open_root(root: &str, identity: Option<Identity>) -> Result<Dir, Listing> {
-    let name = last_component(root);
-    match open_dir(root, identity.is_some()) {
-        Ok(dir) => {
-            if identity.is_some_and(|expected| dir.identity() != Some(expected)) {
-                return Err(Listing::Failed(format!(
-                    "“{name}” isn’t the folder Ardia added any more."
-                )));
-            }
-            Ok(dir)
-        }
-        Err(code) => {
-            let link = std::fs::symlink_metadata(root).is_ok_and(|m| m.file_type().is_symlink());
-            if identity.is_some() && (code == libc::ELOOP || code == libc::ENOTDIR) && link {
-                Err(Listing::Failed(format!(
-                    "“{name}” isn’t the folder Ardia added any more."
-                )))
-            } else if code == libc::ENOENT || code == libc::ENOTDIR {
-                Err(Listing::Missing)
-            } else {
-                Err(Listing::Failed(format!(
-                    "Can’t open “{name}”: {}",
-                    errno_text(code)
-                )))
-            }
-        }
-    }
-}
-
-#[cfg(any(unix, windows))]
 fn is_link_name(name: &str) -> bool {
     Path::new(name)
         .extension()
         .is_some_and(|e| e.to_string_lossy().to_lowercase() == "webloc")
 }
 
-#[cfg(any(unix, windows))]
 fn waiting_for(path: &Path, ubiquity: &dyn crate::sync_engine::vault::Ubiquity) -> bool {
     if ubiquity.downloading(path) {
         ubiquity.start_download(path);
@@ -540,7 +158,6 @@ fn waiting_for(path: &Path, ubiquity: &dyn crate::sync_engine::vault::Ubiquity) 
     false
 }
 
-#[cfg(any(unix, windows))]
 fn plist_text(data: &[u8]) -> Option<String> {
     if data.starts_with(b"bplist") {
         return binary_plist_as_xml(data);
@@ -548,29 +165,6 @@ fn plist_text(data: &[u8]) -> Option<String> {
     String::from_utf8(data.to_vec()).ok()
 }
 
-#[cfg(target_os = "macos")]
-fn binary_plist_as_xml(data: &[u8]) -> Option<String> {
-    use objc2::msg_send;
-    use objc2::rc::Retained;
-    use objc2::runtime::{AnyClass, AnyObject};
-    use objc2_foundation::NSData;
-    let class = AnyClass::get(c"NSPropertyListSerialization")?;
-    let ns_data = NSData::with_bytes(data);
-    unsafe {
-        let mut problem: *mut AnyObject = std::ptr::null_mut();
-        let plist: Option<Retained<AnyObject>> = msg_send![class, propertyListWithData: &*ns_data, options: 0usize, format: std::ptr::null_mut::<usize>(), error: &mut problem];
-        let plist = plist?;
-        let xml: Option<Retained<NSData>> = msg_send![class, dataWithPropertyList: &*plist, format: 100usize, options: 0usize, error: &mut problem];
-        String::from_utf8(xml?.to_vec()).ok()
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-fn binary_plist_as_xml(_data: &[u8]) -> Option<String> {
-    None
-}
-
-#[cfg(any(unix, windows))]
 fn exceeded_level() -> RemoteLevel {
     RemoteLevel {
         entries: Vec::new(),
@@ -579,7 +173,6 @@ fn exceeded_level() -> RemoteLevel {
     }
 }
 
-#[cfg(any(unix, windows))]
 fn level(
     dir: &Dir,
     depth: usize,
@@ -587,12 +180,12 @@ fn level(
     ubiquity: &dyn crate::sync_engine::vault::Ubiquity,
 ) -> Result<RemoteLevel, String> {
     let dir_name = last_component(&dir.path.to_string_lossy());
-    let Some(mut names) = dir.names(Some(budget), usize::MAX) else {
-        return Err(format!(
-            "Can’t read “{dir_name}”: {}",
-            errno_text(listing_error())
-        ));
-    };
+    let mut names = dir.names(Some(budget), usize::MAX).map_err(|err| {
+        let problem = err
+            .raw_os_error()
+            .map_or_else(|| err.to_string(), errno_text);
+        format!("Can’t read “{dir_name}”: {problem}")
+    })?;
     if budget.exceeded() {
         return Ok(exceeded_level());
     }
@@ -724,7 +317,6 @@ fn level(
     })
 }
 
-#[cfg(any(unix, windows))]
 fn is_package(path: &Path) -> bool {
     path.extension().is_some_and(|e| {
         matches!(
@@ -734,7 +326,6 @@ fn is_package(path: &Path) -> bool {
     })
 }
 
-#[cfg(any(unix, windows))]
 pub fn read(
     root: &str,
     identity: Option<Identity>,
@@ -756,10 +347,8 @@ pub fn read(
     }
 }
 
-#[cfg(any(unix, windows))]
 const OUTSIDE: &str = "A folder change pointed outside the shared folder.";
 
-#[cfg(any(unix, windows))]
 fn parts(path: &str) -> Option<Vec<String>> {
     let parts: Vec<String> = path
         .split('/')
@@ -770,277 +359,17 @@ fn parts(path: &str) -> Option<Vec<String>> {
         .then_some(parts)
 }
 
-#[cfg(unix)]
-fn parent_of(parts: &[String], root: &Dir) -> Result<Option<Dir>, String> {
-    let mut current = Dir {
-        fd: crate::posix::close_on_exec_copy(root.fd),
-        path: root.path.clone(),
-    };
-    if current.fd < 0 {
-        return Err(errno_text(errno()));
-    }
-    for part in &parts[..parts.len() - 1] {
-        match current.open_child(part) {
-            Ok(next) => current = next,
-            Err(code) if code == libc::ENOENT => return Ok(None),
-            Err(code) if code == libc::ELOOP || code == libc::ENOTDIR => {
-                return Err(OUTSIDE.to_owned());
-            }
-            Err(code) => return Err(errno_text(code)),
-        }
-    }
-    if current.kind(parts.last().map_or("", String::as_str)) == Kind::Symlink {
-        return Err(OUTSIDE.to_owned());
-    }
-    Ok(Some(current))
-}
-
-#[cfg(any(unix, windows))]
 fn link_url(dir: &Dir, name: &str) -> Option<String> {
     let data = dir.bounded_read(name, MAX_LINK_BYTES)?;
     sf::parse_webloc(&plist_text(&data)?)
 }
 
-#[cfg(unix)]
-fn staged(data: &[u8], near: &Path, name: &str) -> Result<(PathBuf, PathBuf), String> {
-    let make = |root: &Path| -> std::io::Result<(PathBuf, PathBuf)> {
-        let staging = root.join(format!(".ardia-staging-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&staging)?;
-        let temporary = staging.join(name);
-        if let Err(problem) = std::fs::write(&temporary, data) {
-            let _ = std::fs::remove_dir_all(&staging);
-            return Err(problem);
-        }
-        Ok((staging, temporary))
-    };
-    make(&std::env::temp_dir())
-        .or_else(|_| make(near))
-        .map_err(|e| e.to_string())
-}
-
-#[cfg(unix)]
-fn rename_into(from: &Path, dir: &Dir, name: &str, exclusive: bool) -> Result<bool, i32> {
-    let from_c = c(&from.to_string_lossy()).ok_or(libc::EINVAL)?;
-    let name_c = c(name).ok_or(libc::EINVAL)?;
-    #[cfg(target_os = "macos")]
-    let done = unsafe {
-        libc::renameatx_np(
-            libc::AT_FDCWD,
-            from_c.as_ptr(),
-            dir.fd,
-            name_c.as_ptr(),
-            if exclusive { libc::RENAME_EXCL } else { 0 },
-        )
-    } == 0;
-    #[cfg(not(target_os = "macos"))]
-    let done = {
-        if exclusive && dir.kind(name) != Kind::Missing {
-            return Ok(false);
-        }
-        unsafe { libc::renameat(libc::AT_FDCWD, from_c.as_ptr(), dir.fd, name_c.as_ptr()) == 0 }
-    };
-    if done {
-        return Ok(true);
-    }
-    let code = errno();
-    if code == libc::EEXIST {
-        Ok(false)
-    } else {
-        Err(code)
-    }
-}
-
-#[cfg(unix)]
-fn write_link(
-    data: &[u8],
-    dir: &Dir,
-    name: &str,
-    create: bool,
-    expect: Option<&str>,
-) -> Result<bool, String> {
-    let (staging, temporary) = staged(data, &dir.path, name)?;
-    let result = coordinated_write(&dir.path.join(name), Writing::Replacing, || {
-        match dir.kind(name) {
-            Kind::Missing => {
-                if !create && expect.is_some() {
-                    return Ok(false);
-                }
-                rename_into(&temporary, dir, name, true).map_err(errno_text)
-            }
-            Kind::File => {
-                if create {
-                    return Ok(false);
-                }
-                if let Some(expect) = expect
-                    && link_url(dir, name).as_deref() != Some(expect)
-                {
-                    return Ok(false);
-                }
-                rename_into(&temporary, dir, name, false).map_err(errno_text)
-            }
-            _ => Ok(false),
-        }
-    });
-    let _ = std::fs::remove_dir_all(staging);
-    result
-}
-
 const TIMED_OUT: &str = "\u{1}timed out";
 
-#[cfg(any(unix, windows))]
 fn coordinated_read(path: &Path, body: impl FnOnce() -> Option<Vec<u8>>) -> Option<Vec<u8>> {
     crate::file_coordination::read(path, body).ok().flatten()
 }
 
-#[cfg(unix)]
-fn coordinated_write<T>(
-    path: &Path,
-    writing: Writing,
-    body: impl FnOnce() -> Result<T, String>,
-) -> Result<T, String> {
-    match crate::file_coordination::write(path, writing, body) {
-        Ok(result) => result,
-        Err(crate::file_coordination::CoordinationError::TimedOut) => Err(TIMED_OUT.to_owned()),
-        Err(crate::file_coordination::CoordinationError::Failed(problem)) => Err(problem),
-    }
-}
-
-#[cfg(unix)]
-fn move_entry(source: &Dir, name: &str, destination: &Dir, target: &str) -> Result<bool, String> {
-    if destination.kind(target) != Kind::Missing {
-        return Ok(false);
-    }
-    match crate::file_coordination::moving(
-        &source.path.join(name),
-        &destination.path.join(target),
-        || move_now(source, name, destination, target),
-    ) {
-        Ok(result) => result,
-        Err(crate::file_coordination::CoordinationError::TimedOut) => Err(TIMED_OUT.to_owned()),
-        Err(crate::file_coordination::CoordinationError::Failed(problem)) => Err(problem),
-    }
-}
-
-#[cfg(unix)]
-fn move_now(source: &Dir, name: &str, destination: &Dir, target: &str) -> Result<bool, String> {
-    if destination.kind(target) != Kind::Missing {
-        return Ok(false);
-    }
-    let (Some(name_c), Some(target_c)) = (c(name), c(target)) else {
-        return Err(OUTSIDE.to_owned());
-    };
-    #[cfg(target_os = "macos")]
-    let done = unsafe {
-        libc::renameatx_np(
-            source.fd,
-            name_c.as_ptr(),
-            destination.fd,
-            target_c.as_ptr(),
-            libc::RENAME_EXCL,
-        )
-    } == 0;
-    #[cfg(not(target_os = "macos"))]
-    let done = unsafe {
-        libc::renameat(
-            source.fd,
-            name_c.as_ptr(),
-            destination.fd,
-            target_c.as_ptr(),
-        )
-    } == 0;
-    if done {
-        return Ok(true);
-    }
-    let code = errno();
-    if code == libc::EEXIST {
-        Ok(false)
-    } else {
-        Err(errno_text(code))
-    }
-}
-
-#[cfg(unix)]
-fn delete_link(
-    dir: &Dir,
-    name: &str,
-    expect: &str,
-    ubiquity: &dyn crate::sync_engine::vault::Ubiquity,
-) -> Result<bool, String> {
-    let kind = dir.kind(name);
-    if kind == Kind::Missing && dir.kind(&format!(".{name}{PLACEHOLDER}")) == Kind::File {
-        ubiquity.start_download(&dir.path.join(name));
-        return Ok(false);
-    }
-    match kind {
-        Kind::File => {}
-        Kind::Blocked => return Ok(false),
-        _ => return Ok(true),
-    }
-    coordinated_write(&dir.path.join(name), Writing::Deleting, || {
-        if link_url(dir, name).as_deref() != Some(expect) {
-            return Ok(true);
-        }
-        let Some(name_c) = c(name) else {
-            return Ok(true);
-        };
-        if unsafe { libc::unlinkat(dir.fd, name_c.as_ptr(), 0) } != 0 && errno() != libc::ENOENT {
-            return Err(errno_text(errno()));
-        }
-        Ok(true)
-    })
-}
-
-#[cfg(unix)]
-fn remove_empty_directory(parent: &Dir, name: &str) -> Result<(), String> {
-    if parent.kind(name) != Kind::Directory {
-        return Ok(());
-    }
-    let dir = match parent.open_child(name) {
-        Ok(dir) => dir,
-        Err(code) if code == libc::ENOENT || code == libc::ENOTDIR || code == libc::ELOOP => {
-            return Ok(());
-        }
-        Err(code) => return Err(errno_text(code)),
-    };
-    let housekeeping = [
-        sf::MANIFEST.to_owned(),
-        format!(".{}{PLACEHOLDER}", sf::MANIFEST),
-        ".DS_Store".to_owned(),
-    ];
-    let names = dir
-        .names(None, housekeeping.len() + 1)
-        .ok_or_else(|| errno_text(errno()))?;
-    if !names.iter().all(|n| housekeeping.contains(n)) {
-        return Ok(());
-    }
-    let order = (dir.kind(sf::MANIFEST) == Kind::File)
-        .then(|| dir.bounded_read(sf::MANIFEST, MAX_MANIFEST_BYTES))
-        .flatten();
-    for item in &housekeeping {
-        if dir.kind(item) == Kind::File
-            && let Some(item_c) = c(item)
-        {
-            unsafe { libc::unlinkat(dir.fd, item_c.as_ptr(), 0) };
-        }
-    }
-    let Some(name_c) = c(name) else { return Ok(()) };
-    if unsafe { libc::unlinkat(parent.fd, name_c.as_ptr(), libc::AT_REMOVEDIR) } == 0 {
-        return Ok(());
-    }
-    let code = errno();
-    if let Some(order) = order
-        && let Ok((staging, temporary)) = staged(&order, &dir.path, sf::MANIFEST)
-    {
-        let _ = rename_into(&temporary, &dir, sf::MANIFEST, true);
-        let _ = std::fs::remove_dir_all(staging);
-    }
-    if code != libc::ENOTEMPTY && code != libc::ENOENT && code != libc::EEXIST {
-        return Err(errno_text(code));
-    }
-    Ok(())
-}
-
-#[cfg(any(unix, windows))]
 fn apply_op(
     op: &FolderOp,
     root: &Dir,
@@ -1124,7 +453,6 @@ fn apply_op(
     }
 }
 
-#[cfg(any(unix, windows))]
 pub fn apply(
     root: &str,
     identity: Option<Identity>,
@@ -1607,9 +935,12 @@ impl SharedFolders {
         let saving = self.saving.lock();
         let folders = self.folders.lock().clone();
         #[cfg(test)]
-        let between = self.after_save_snapshot.lock().take();
-        #[cfg(test)]
-        between.into_iter().for_each(|between| between());
+        {
+            let between = self.after_save_snapshot.lock().take();
+            if let Some(between) = between {
+                between();
+            }
+        }
         let saved = save_folders(&self.data_dir, &folders, Some(&self.store));
         self.save_failed
             .store(saved.is_err(), std::sync::atomic::Ordering::Release);

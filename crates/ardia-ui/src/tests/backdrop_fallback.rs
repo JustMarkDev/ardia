@@ -304,13 +304,22 @@ fn chrome_windows_ask_for_glass_only_where_the_platform_draws_it() {
         resizable: true,
         deep_color: false,
     });
-    let expected = if cfg!(target_os = "macos") {
-        WindowBackgroundAppearance::LiquidGlass
-    } else {
-        WindowBackgroundAppearance::Opaque
-    };
+    let expected =
+        crate::platform::chrome_background_for(ardia_state::platform::Platform::current());
     assert_eq!(options.window_background, expected);
     assert_eq!(crate::window::chrome_background(), expected);
+    assert_eq!(
+        crate::platform::chrome_background_for(ardia_state::platform::Platform::Mac),
+        WindowBackgroundAppearance::LiquidGlass
+    );
+    assert_eq!(
+        crate::platform::chrome_background_for(ardia_state::platform::Platform::Windows),
+        WindowBackgroundAppearance::Opaque
+    );
+    assert_eq!(
+        crate::platform::chrome_background_for(ardia_state::platform::Platform::Linux),
+        WindowBackgroundAppearance::Opaque
+    );
 }
 
 #[gpui::test]
@@ -580,7 +589,7 @@ fn open_floating_sidebar(browser: &Browser, cx: &mut TestAppContext) {
     let visual = browser.visual(cx);
     visual.simulate_resize(gpui::size(px(1150.0), px(820.0)));
     browser.keys(cx, "cmd-s");
-    browser.update(cx, |view, _, _| view.dock.snap(0.0));
+    browser.update(cx, |view, _, _| view.snap_dock(0.0));
     browser.redraw(cx);
     let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(point(px(300.), px(400.)), None, gpui::Modifiers::none());

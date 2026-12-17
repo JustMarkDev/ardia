@@ -219,6 +219,7 @@ test("the Dev gallery references each shared control variant and color role", ()
   const examples = new Map([
     ["Dialog", ["panel_surface", "dialog_title", "dialog_actions"]],
     ["ProgressTrack", ["progress_bar"]],
+    ["SectionLabel", ["section_label"]],
   ]);
   for (const name of renderers) {
     if (name === "SheetFocus") continue;
@@ -445,8 +446,8 @@ test("app and UI timers and loops never add a dedicated worker thread", () => {
     "control_signals.rs#watch_user_idle": 1,
     "crates/ardia-telemetry/src/counted.rs#start": 1,
     "intro_music.rs#play": 1,
-    "native_messaging.rs#resync_after_activation": 1,
-    "plugins/official.rs#download": 1,
+    "native_messaging/macos.rs#resync_after_activation": 1,
+    "plugins/official/fetch.rs#download": 1,
     "report.rs#save_draft": 1,
     "report.rs#send": 1,
     "scripting.rs#ticks": 1,
@@ -497,17 +498,16 @@ test("app and UI files that spawn threads keep their thread::sleep budget", () =
     "context_menu_share.rs": 1,
     "control_events.rs": 2,
     "control_holds.rs": 1,
-    "import_readers/dia_tabs.rs": 2,
+    "import_readers/dia_tabs/macos.rs": 1,
     "intro_music.rs": 2,
-    "ipc.rs": 1,
-    "native_messaging.rs": 1,
-    "plugins/official.rs": 1,
+    "ipc/unix/mod.rs": 1,
+    "native_messaging/macos.rs": 1,
+    "plugins/official/fetch.rs": 1,
     "program_control_recovery.rs": 1,
     "report.rs": 1,
     "scripting.rs": 1,
     "shutdown_watchdog.rs": 1,
     "symbols.rs": 1,
-    "crates/ardia-sync/src/drive/oauth.rs": 1,
     "crates/ardia-sync/src/lib.rs": 2,
     "crates/ardia-webkit/src/page_safety.rs": 1,
   }, "use counted::schedule_under or counted::sleep_under instead of a sleeping thread");

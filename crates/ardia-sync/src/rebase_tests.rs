@@ -249,7 +249,6 @@ fn missing_work(prefix: &str, cycle_after: bool) -> (TempDir, Mac, ProfileId, St
 }
 
 #[test]
-#[cfg(unix)]
 fn missing_and_readded_profiles_preserve_or_replace_links_cleanly() {
     let _started = ardia_telemetry::test_client::start(true);
     counted("sync_profiles_missing_here");
@@ -300,7 +299,6 @@ fn missing_and_readded_profiles_preserve_or_replace_links_cleanly() {
 }
 
 #[test]
-#[cfg(unix)]
 fn older_and_legacy_sessions_rebase_without_pin_deletions() {
     let _started = ardia_telemetry::test_client::start(true);
     let me = default_profile();
@@ -376,7 +374,6 @@ fn older_and_legacy_sessions_rebase_without_pin_deletions() {
 }
 
 #[test]
-#[cfg(unix)]
 fn readded_profile_sequence_busy_delete_and_shared_data_guards() {
     let (p1, p2) = ("https://one.example/", "https://two.example/");
     let (_f, mut a, work, work_sync, path) = work_mac("queued-a");
@@ -454,7 +451,6 @@ fn readded_profile_sequence_busy_delete_and_shared_data_guards() {
 }
 
 #[test]
-#[cfg(unix)]
 fn relaunch_diagnostics_unanswered_apply_and_ghost_scope_replacement() {
     let (folder, a) = (tmp(), mac("busy-store-a"));
     a.turn_on_dir(folder.path());
@@ -581,7 +577,6 @@ fn cold_start_and_quit_mark_races_and_failed_stop_save() {
 }
 
 #[test]
-#[cfg(unix)]
 fn remote_profile_edit_and_stop_guards() {
     let (_f, a, _work, ws) = missing_work("remote-guards", true);
     let e = &a.engine;

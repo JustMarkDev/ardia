@@ -86,8 +86,10 @@ impl FoldedHead {
     }
 }
 
+mod cross_window;
 mod drop_hooks;
 mod row_spots;
+pub use cross_window::{land_cross, note_cross_move};
 use drop_hooks::{drop_event, in_a_group};
 use row_spots::visible_group;
 
@@ -2069,70 +2071,6 @@ pub fn note_window_bounds(c: &Chrome) -> AnyElement {
     .absolute()
     .size_0()
     .into_any_element()
-}
-
-pub fn note_cross_move(
-    window: &ardia_state::WindowId,
-    event: &DragMoveEvent<TabDrag>,
-    win: &mut Window,
-    cx: &mut App,
-) {
-    if split_row_id(&event.drag(cx).tab).is_some() {
-        return;
-    }
-    let b = win.bounds();
-    let at = (
-        crate::scale::points(b.origin.x + event.event.position.x),
-        crate::scale::points(b.origin.y + event.event.position.y),
-    );
-    let tab = event.drag(cx).tab.clone();
-    if crate::sidebar::strip_drag::moved(window, &tab, at) {
-        cx.refresh_windows();
-    }
-}
-
-pub fn land_cross(
-    window: &ardia_state::WindowId,
-    store: &ardia_state::BrowserStore,
-    emit: &Emit,
-    win: &mut Window,
-    cx: &mut App,
-) {
-    let moving = with_drag(window.as_str(), |s| s.moving.clone());
-    let msg = match crate::sidebar::strip_drag::release(window, &store.snapshot().focus_order) {
-        Some(crate::sidebar::strip_drag::Release::Across(landing)) => {
-            let tabs = carried(&moving, &landing.tab);
-            let last = tabs.last().cloned().unwrap_or_else(|| landing.tab.clone());
-            let index = landing.index.unwrap_or(usize::MAX);
-            let mut actions: Vec<Action> = tabs
-                .into_iter()
-                .enumerate()
-                .map(|(i, tab)| Action::MoveTab {
-                    tab,
-                    window: landing.window.clone(),
-                    index: index.saturating_add(i),
-                })
-                .collect();
-            actions.push(Action::ActivateTab { tab: last });
-            Msg::Stores(actions)
-        }
-        Some(crate::sidebar::strip_drag::Release::Outside { tab, at }) => Msg::TearOff {
-            tabs: carried(&moving, &tab),
-            at,
-        },
-        None => return,
-    };
-    end(window.as_str());
-    emit.send(msg, win, cx);
-    cx.refresh_windows();
-}
-
-fn carried(moving: &[TabId], tab: &TabId) -> Vec<TabId> {
-    if moving.len() > 1 && moving.contains(tab) {
-        moving.to_vec()
-    } else {
-        vec![tab.clone()]
-    }
 }
 
 pub const MAX_DROPPED_TABS: usize = 50;

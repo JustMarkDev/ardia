@@ -115,7 +115,7 @@ impl ToggleMotion {
         self.target = on;
         self.progress.retarget(
             if on { 1.0 } else { 0.0 },
-            duration::BASE,
+            duration::base(),
             Curve::Enter,
             now,
         );
@@ -1104,9 +1104,9 @@ pub fn hover_fill_tween(tween: &mut Tween, shown: bool, instant: bool, now: Inst
         tween.retarget(
             target,
             if shown {
-                hover_fade::SHOW
+                hover_fade::show()
             } else {
-                hover_fade::HIDE
+                hover_fade::hide()
             },
             Curve::Fade,
             now,

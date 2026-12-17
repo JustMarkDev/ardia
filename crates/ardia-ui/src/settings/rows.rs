@@ -220,6 +220,7 @@ pub enum When {
     Minimalism,
     Framed,
     NewTabPage,
+    RecentTabs,
     NeverCleansUp,
     NotDefaultBrowser,
     LoginItems,
@@ -311,7 +312,7 @@ impl Row {
     pub fn available_in(&self, system: &System) -> bool {
         match self.when {
             When::Unavailable => false,
-            When::MacOnly => cfg!(target_os = "macos"),
+            When::MacOnly => ardia_state::platform::Platform::current().is_mac(),
             When::GlassAvailable | When::Glass => crate::look::liquid_glass_available(),
             When::WebKitOffered | When::AutomaticEngine | When::WebKitInUse => system.webkit,
             When::NotDefaultBrowser => system.default_browser.is_some(),
@@ -339,6 +340,7 @@ impl Row {
             | When::Minimalism
             | When::Framed
             | When::NewTabPage
+            | When::RecentTabs
             | When::NeverCleansUp
             | When::SharedDownloads
             | When::SeparateDownloads
@@ -362,6 +364,7 @@ impl Row {
         use ardia_state::model::TabLayout;
         use ardia_state::settings::{
             AddressBar, CommandBarPlacement, EngineMode, InterfaceStyle, NewTabOpens,
+            TabSwitcherOrder,
         };
         let top = system
             .top_tabs
@@ -401,6 +404,7 @@ impl Row {
             When::NewTabPage => {
                 settings.new_tab_opens == NewTabOpens::Page && !settings.minimalism_mode
             }
+            When::RecentTabs => settings.tab_switcher_order == TabSwitcherOrder::Recent,
             When::NeverCleansUp => settings.clean_up_inactive_tabs_after_minutes.is_none(),
             When::NotDefaultBrowser => system.default_browser == Some(false),
             When::SharedDownloads => !settings.separate_download_folders,
@@ -473,6 +477,8 @@ impl Row {
 use Control::{Button, Cards as CardChoice, Checklist, Link, Note, Popup, Segmented, Toggle};
 use Custom as C;
 use Pane::{Advanced, Appearance, Automations, General, Plugins, Profiles, Shortcuts, Tabs};
+
+pub const CLI_PRIVATE_WINDOWS_LINE: &str = "A program can open a private window only it can see, which closes when it disconnects. It shares sign-ins with your other private windows.";
 
 pub const CONTROL_PILL_LINE: &str =
     "While a program controls Ardia, a pill at the bottom of the page shows its icon and Stop.";
@@ -586,6 +592,7 @@ const SWITCHER_ORDERS: Cards = &[
     ),
     ("inOrder", "In order", "Down the tab list, like Chrome."),
 ];
+const SWITCHER_PROFILES: Options = &[("current", "Current profile"), ("all", "All profiles")];
 const SWITCHER_VIEWS: Cards = &[
     ("thumbnails", "Page previews", "A row of page pictures."),
     (
@@ -957,6 +964,10 @@ pub const ROWS: &[Row] = &[
     row("tabs.ctrlTab", Tabs, "Switching tabs", "⌃Tab goes to", CardChoice("tabSwitcherOrder", SWITCHER_ORDERS))
         .says("Your most recent tabs first, or the next tab down the list.")
         .keys("ctrl tab control tab alt tab tab switcher switch tabs switching tabs recent tabs recently used last tab previous tab next tab cycle tabs mru in order order tabbing arc dia chrome"),
+    row("tabs.tabSwitcherProfiles", Tabs, "Switching tabs", "Recent tabs come from", Popup("tabSwitcherProfiles", SWITCHER_PROFILES))
+        .says("Only this profile's tabs, or tabs from every profile in this window.")
+        .keys("ctrl tab control tab tab switcher recent tabs recently used across profiles every profile all profiles current profile other profiles spaces mru")
+        .when(When::RecentTabs, "Choose Recent tabs to use this"),
     row("tabs.tabSwitcherView", Tabs, "Switching tabs", "Tab switcher shows", CardChoice("tabSwitcherView", SWITCHER_VIEWS))
         .says("Page previews, a compact list of titles, or nothing at all while you switch.")
         .keys("tab switcher switcher compact list list thumbnails previews page previews pictures overlay hud none ctrl tab control tab"),
@@ -1035,6 +1046,10 @@ pub const ROWS: &[Row] = &[
         .says(APP_ICON_PLACES)
         .keys("dock icon taskbar icon window icon logo")
         .when(When::AppIcons, ""),
+    row("appearance.appIconTintWithTheme", Appearance, "Look", "Tint the Default icon with the profile color", Toggle("appIconTintWithTheme"))
+        .explains("Off keeps the Default icon as it ships, whichever profile is active.")
+        .keys("dock icon app icon tint colour color profile theme winter neutral untinted space")
+        .when(if ardia_state::platform::PlatformProfile::current().capabilities.app_icon_tint() { When::AppIcons } else { When::Unavailable }, ""),
     row("appearance.interfaceScale", Appearance, "Size and text", "Interface size", Control::Custom(C::InterfaceSize))
         .says("Resizes Ardia, not web pages.")
         .keys("scale scaling ui scale ui size interface scale zoom zoom interface fractional scaling 1440p 4k high resolution retina bigger smaller larger display monitor density accessibility low vision"),
@@ -1099,7 +1114,7 @@ pub const ROWS: &[Row] = &[
     row("appearance.dragWindowFromAnySite", Appearance, "Page frame", "Drag the window from the top of any site", Toggle("dragWindowFromAnySite"))
         .explains("Drag a blank part of a site's own toolbar to move the window. Links, buttons and text work as usual.")
         .keys("drag window move window website header site toolbar top of page title bar reposition")
-        .when(if cfg!(target_os = "macos") { When::Always } else { When::Unavailable }, ""),
+        .when(if ardia_state::platform::PlatformProfile::current().capabilities.drag_website_header() { When::Always } else { When::Unavailable }, ""),
     row("appearance.tabCornerRadius", Appearance, "Page frame", "Tab corners", Control::Custom(C::TabCorners))
         .says("How round tab corners are. 10 pt is Dia's.")
         .keys("corner corners radius rounded round square tab shape tab corners rounded tabs pill"),
@@ -1261,6 +1276,10 @@ pub const ROWS: &[Row] = &[
     row("advanced.programControl", Advanced, "Automation", "Let programs control Ardia", Toggle("cliControl"))
         .explains("Programs like the ardia command can act in your signed-in pages.")
         .keys("control cli automation agent stop turn control back on devtools remote debugging control pill let the ardia command control ardia programs you run open read logins ardia command")
+        .when(When::NoOfficialCli, ""),
+    row("advanced.cliPrivateWindows", Advanced, "Automation", "Let programs open private windows", Toggle("cliPrivateWindows"))
+        .explains(CLI_PRIVATE_WINDOWS_LINE)
+        .keys("private incognito window cli ardia command agent private browsing session open private windows programs")
         .when(When::NoOfficialCli, ""),
     row("advanced.showCliPill", Advanced, "Automation", "Show the control pill", Toggle("showCliPill"))
         .explains(CONTROL_PILL_LINE)
@@ -1799,7 +1818,7 @@ mod tests {
             place("shortcuts.mouseGestures").map(|at| at + 1)
         );
         let settings = Settings::default();
-        let offered = cfg!(target_os = "macos");
+        let offered = ardia_state::platform::Platform::current().is_mac();
         for system in [mac_system(), linux_system(), windows_system()] {
             assert_eq!(r.available_in(&system), offered);
             assert_eq!(r.shown_in(&settings, &system), offered);
@@ -1952,10 +1971,13 @@ mod tests {
         let settings = Settings::default();
         let app_icon = row("appearance.appIcon");
         assert_eq!(app_icon.description, APP_ICON_PLACES);
-        assert_eq!(APP_ICON_PLACES.contains("Dock"), cfg!(target_os = "macos"));
+        assert_eq!(
+            APP_ICON_PLACES.contains("Dock"),
+            ardia_state::platform::Platform::current().is_mac()
+        );
         assert_eq!(
             APP_ICON_PLACES.contains("taskbar"),
-            !cfg!(target_os = "macos")
+            !ardia_state::platform::Platform::current().is_mac()
         );
         for system in [mac_system(), linux_system(), windows_system()] {
             for query in ["app icon", "dock icon", "taskbar icon", "window icon"] {
@@ -1980,6 +2002,37 @@ mod tests {
                     .all(|hit| hit.id != app_icon.id),
                 "{query}"
             );
+        }
+    }
+
+    #[test]
+    fn the_winter_icon_tint_toggle_sits_under_the_app_icon_and_only_where_the_dock_icon_tints() {
+        let settings = Settings::default();
+        let tint = row("appearance.appIconTintWithTheme");
+        assert_eq!(tint.control, Toggle("appIconTintWithTheme"));
+        let position = |id: &str| ROWS.iter().position(|row| row.id == id).unwrap();
+        assert_eq!(
+            position("appearance.appIconTintWithTheme"),
+            position("appearance.appIcon") + 1
+        );
+        let mac = ardia_state::platform::PlatformProfile::current()
+            .capabilities
+            .app_icon_tint();
+        assert_eq!(tint.shown_in(&settings, &mac_system()), mac);
+        let without_choices = System {
+            app_icons: false,
+            ..mac_system()
+        };
+        assert!(!tint.available_in(&without_choices));
+        if mac {
+            for query in ["dock icon color", "winter", "tint app icon"] {
+                assert!(
+                    search_in(query, &settings, &mac_system())
+                        .iter()
+                        .any(|hit| hit.id == tint.id),
+                    "{query}"
+                );
+            }
         }
     }
 
@@ -2087,14 +2140,9 @@ mod tests {
         let system = System::default();
         let settings = Settings::default();
         let upscaling = row("tabs.videoUpscaling");
-        assert_eq!(
-            upscaling.shown_in(&settings, &system),
-            cfg!(target_os = "macos")
-        );
-        assert_eq!(
-            found_by_title(upscaling, &settings, &system),
-            cfg!(target_os = "macos")
-        );
+        let mac = ardia_state::platform::Platform::current().is_mac();
+        assert_eq!(upscaling.shown_in(&settings, &system), mac);
+        assert_eq!(found_by_title(upscaling, &settings, &system), mac);
     }
 
     #[test]

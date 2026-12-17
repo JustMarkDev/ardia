@@ -61,9 +61,9 @@ SKIP = {
     'helium/macos/updater/sparkle-glue.patch': 'Sparkle inside the framework; the app has its own updater',
     'helium/macos/updater/sparkle2-integration.patch': 'Sparkle inside the framework',
     'helium/ui/crash-dialog.patch': 'a startup infobar asking to upload crashes to crash.helium.computer',
-    'helium/core/use-system-python3.patch': 'Helium\'s build setup: .gn script_executable (reruns every action)',
+    'helium/build/use-system-python3.patch': 'Helium\'s build setup: .gn script_executable (reruns every action)',
     'helium/core/rbe-nativelink-config.patch': 'Helium\'s remote build setup',
-    'helium/macos/rbe-linux-clang-wrapper.patch': 'Helium\'s remote build setup',
+    'helium/build/rbe-mac-linux-clang-wrapper.patch': 'Helium\'s remote build setup',
     'helium/macos/chromium-signing.patch': 'Helium\'s signing flow; scripts/release.sh signs Ardia',
     'helium/core/pins/pin-state.patch': 'Helium\'s shared pinned tabs; Ardia keeps its own pins in the sidebar',
     'helium/core/pins/pin-sync.patch': 'Helium\'s shared pinned tabs: pins mirrored into every window',
@@ -73,6 +73,8 @@ SKIP = {
     'helium/core/pins/pinned-url.patch': 'Helium\'s shared pinned tabs: a pin returns to the URL it was pinned at',
     'helium/core/pins/open-links-outside.patch': 'Helium\'s shared pinned tabs: other sites open from a pin in new tabs',
     'helium/core/pins/persistent-pins-pref.patch': 'Helium\'s shared pinned tabs: a pref and Settings toggle for them',
+    'helium/core/containers/pins.patch': 'Helium\'s shared pinned tabs in containers: depends on the skipped helium/core/pins patches',
+    'helium/ui/containers/tab-menus.patch': 'Helium\'s tab-strip container menus: Chrome Views tab menus Ardia never shows, and depends on skipped helium/core/pins/pinned-url.patch',
     'helium/ui/pins-ui.patch': 'Helium\'s tab strip UI for its shared pins; Ardia draws its own sidebar',
     'helium/ui/drag-to-pin.patch':
         'pins by dragging in Chrome\'s own tab strip, which ArdiaCore never shows; needs sync-splits\' public SetTabsPinned',
@@ -88,11 +90,13 @@ SKIP = {
     'helium/ui/drm-permission-prompt.patch': 'the permission prompt for the skipped drm-consent',
     'helium/core/disable-payment-apis.patch':
         'turns off the Payment Request API, payment apps and Secure Payment Confirmation, which Ardia keeps',
+    'helium/core/disable-page-preloading.patch':
+        'forces page preloading off regardless of prefs; Ardia exposes its own Preload pages setting',
     'helium/linux/change-chromium-branding.patch': 'Ardia supplies its own desktop identity and isolated user-data directory',
     'helium/linux/rename-chrome-binary.patch': 'Ardia packages the chrome executable and Chromium crashpad handler under its own launcher',
     'ungoogled-chromium/windows/windows-disable-encryption.patch':
         'a --disable-encryption switch that stores cookies and passwords unencrypted',
-    'helium/windows/rbe-linux-workers.patch': 'Helium\'s remote build setup',
+    'helium/build/rbe-win-linux-workers.patch': 'Helium\'s remote build setup',
     'helium/windows/updater/glue.patch': 'WinSparkle; the app has its own updater',
     'helium/windows/updater/build-wiring.patch': 'WinSparkle; the app has its own updater',
     'helium/windows/updater/register.patch': 'WinSparkle; the app has its own updater',
@@ -583,15 +587,23 @@ def generate_icons(ctx):
 
 def copy_resources(ctx, listing, roots):
     count = 0
+    tree = ctx.tree.resolve()
     for source, dest in resource_lines(listing):
         found = next((r / source for r in roots if (r / source).is_file()), None)
         if found is None:
             raise StageError(f'{listing}: no {source}')
-        target = ctx.tree / dest
-        if not target.parent.is_dir():
-            raise StageError(f'{listing}: {dest}: no such directory in the tree')
-        shutil.copyfile(found, target)
-        count += 1
+        if any(ch in dest for ch in '*?['):
+            targets = sorted(p for p in tree.glob(dest) if not p.is_symlink() and p.is_file() and p.resolve().is_relative_to(tree))
+            if not targets:
+                raise StageError(f'{listing}: {dest}: no matching files in the tree')
+        else:
+            target = tree / dest
+            if not target.parent.is_dir():
+                raise StageError(f'{listing}: {dest}: no such directory in the tree')
+            targets = [target]
+        for target in targets:
+            shutil.copyfile(found, target)
+            count += 1
     return count
 
 

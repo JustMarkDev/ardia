@@ -10,7 +10,7 @@
 | --- | --- |
 | [Buttons](../../crates/ardia-ui/src/primitives/controls/buttons.rs) | Plain, primary, destructive and link push buttons. Pill, icon, close, stepper, text, badge and keycap treatments. |
 | [Forms](../../crates/ardia-ui/src/primitives/controls/forms.rs) | Toggles, sliders, segmented controls, checks, radio buttons, swatches and pop-ups. Form, native form and panel switches intentionally measure 32 × 18, 26 × 15 and 30 × 17 pt. |
-| [Menu rows](../../crates/ardia-ui/src/primitives/controls/menu.rs) and [surfaces](../../crates/ardia-ui/src/primitives/controls/surfaces.rs) | Menu content, hover treatments, panels, tooltips and popovers. |
+| [Menu rows](../../crates/ardia-ui/src/primitives/controls/menu.rs), [surfaces](../../crates/ardia-ui/src/primitives/controls/surfaces.rs) and [native tooltips](../../crates/ardia-ui/src/primitives/controls/native_tooltip.rs) | Menu content, hover treatments, panels, tooltips and popovers. |
 | [Theme tests](../../crates/ardia-theme/src/profile_theme.rs) and [GPUI shots](../../crates/ardia-ui/tests/shots/mod.rs) | High contrast, custom themes, ink selection and reproducible rendering of whole views. |
 
 One example worth preserving is `push_look`. Primary buttons keep their rest fill on hover and change to `form_accent_pressed` on press. A destructive button shares the plain control fills and changes its ink. A link has no plate. The existing `push_buttons_follow_the_old_kinds` test checks role choices in both appearances. A visual catalog should render those same constructors.

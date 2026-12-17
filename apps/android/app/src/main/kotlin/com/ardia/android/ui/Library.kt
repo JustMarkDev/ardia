@@ -8,6 +8,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -29,8 +34,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
@@ -57,6 +60,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.ardia.android.browse.Browser
 import com.ardia.android.browse.LibrarySection
@@ -120,7 +124,14 @@ fun LibraryScreen(browser: Browser, section: LibrarySection) {
             else -> browser.closeLibrary()
         }
     }
-    Column(Modifier.fillMaxSize().background(scheme.surface).windowInsetsPadding(WindowInsets.statusBars)) {
+    val pick: (LibrarySection) -> Unit = { next ->
+        searching = false
+        query = ""
+        folders = emptyList()
+        confirmDeleteAll = false
+        browser.openLibrary(next)
+    }
+    LibraryLayout(section, pick) { rail ->
         if (searching) {
             val focus = remember { FocusRequester() }
             LaunchedEffect(Unit) { focus.requestFocus() }
@@ -144,19 +155,14 @@ fun LibraryScreen(browser: Browser, section: LibrarySection) {
                     Box {
                         var menu by remember { mutableStateOf(false) }
                         BarIconButton(ArdiaSymbols.ellipsis, "More", { menu = true })
-                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, shape = Corners.field) {
-                            DropdownMenuItem(text = { Text("Delete All", color = scheme.error) }, leadingIcon = { Symbol(ArdiaSymbols.trash, tint = scheme.error) }, onClick = { menu = false; confirmDeleteAll = true })
+                        ExpressiveMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            menuItem(text = { Text("Delete All", color = scheme.error) }, leadingIcon = { Symbol(ArdiaSymbols.trash, tint = scheme.error) }, onClick = { menu = false; confirmDeleteAll = true })
                         }
                     }
                 }
             }
         }
-        LibraryTabs(section) { next ->
-            searching = false
-            query = ""
-            folders = emptyList()
-            browser.openLibrary(next)
-        }
+        if (!rail) LibraryTabs(section, pick)
         Box(Modifier.weight(1f)) {
             when (section) {
                 LibrarySection.History -> HistoryList(browser, query)
@@ -164,6 +170,47 @@ fun LibraryScreen(browser: Browser, section: LibrarySection) {
                 LibrarySection.ReadingList -> ReadingListPane(browser, query)
                 LibrarySection.Downloads -> DownloadList(browser, confirmDeleteAll) { confirmDeleteAll = false }
             }
+        }
+    }
+}
+
+@Composable
+private fun LibraryLayout(
+    section: LibrarySection,
+    pick: (LibrarySection) -> Unit,
+    content: @Composable ColumnScope.(Boolean) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    BoxWithConstraints(Modifier.fillMaxSize().background(scheme.surface).windowInsetsPadding(WindowInsets.statusBars)) {
+        val rail = useLibraryRail(maxWidth, maxHeight)
+        Row(Modifier.fillMaxSize()) {
+            if (rail) LibraryRail(section, pick)
+            Box(Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
+                Column(Modifier.widthIn(max = 840.dp).fillMaxSize()) { content(rail) }
+            }
+        }
+    }
+}
+
+internal fun useLibraryRail(width: Dp, height: Dp) =
+    width >= 840.dp && height >= 480.dp
+
+@Composable
+private fun LibraryRail(section: LibrarySection, pick: (LibrarySection) -> Unit) {
+    NavigationRail {
+        LibrarySection.entries.forEach { item ->
+            val icon = when (item) {
+                LibrarySection.History -> ArdiaSymbols.clockArrowCirclepath
+                LibrarySection.Bookmarks -> ArdiaSymbols.star
+                LibrarySection.ReadingList -> ArdiaSymbols.eyeglasses
+                LibrarySection.Downloads -> ArdiaSymbols.arrowDownCircleFill
+            }
+            NavigationRailItem(
+                selected = section == item,
+                onClick = { pick(item) },
+                icon = { Symbol(icon) },
+                label = { Text(sectionNames.getValue(item)) },
+            )
         }
     }
 }
@@ -385,24 +432,24 @@ private fun HistoryList(browser: Browser, query: String) {
                         },
                         onLongClick = { menu = entry.key },
                     )
-                    DropdownMenu(expanded = menu == entry.key, onDismissRequest = { menu = null }, shape = Corners.field) {
-                        DropdownMenuItem(text = { Text("Open in New Tab") }, leadingIcon = { Symbol(ArdiaSymbols.plus) }, onClick = {
+                    ExpressiveMenu(expanded = menu == entry.key, onDismissRequest = { menu = null }) {
+                        menuItem(text = { Text("Open in New Tab") }, leadingIcon = { Symbol(ArdiaSymbols.plus) }, onClick = {
                             menu = null
                             if (isSynced) openSyncedLink(browser, profile, entry.url, entry.title, select = false) else {
                                 browser.openTab(entry.url, TabOrigin.TYPED, isPrivate = false, select = false)
                                 browser.notice("Opened in a new tab")
                             }
                         })
-                        DropdownMenuItem(text = { Text("Copy Link") }, leadingIcon = { Symbol(ArdiaSymbols.docOnDoc) }, onClick = {
+                        menuItem(text = { Text("Copy Link") }, leadingIcon = { Symbol(ArdiaSymbols.docOnDoc) }, onClick = {
                             menu = null
                             copyLink(context, entry.url)
                         })
                         if (entry is HistoryEntry.Local) {
-                            DropdownMenuItem(text = { Text("Delete", color = scheme.error) }, leadingIcon = { Symbol(ArdiaSymbols.trash, tint = scheme.error) }, onClick = {
+                            menuItem(text = { Text("Delete", color = scheme.error) }, leadingIcon = { Symbol(ArdiaSymbols.trash, tint = scheme.error) }, onClick = {
                                 menu = null
                                 scope.launch { runCatching { browser.store.history.deleteVisits(listOf(entry.visit.id)) } }
                             })
-                            DropdownMenuItem(text = { Text("Delete All Visits to This Site", color = scheme.error) }, leadingIcon = { Symbol(ArdiaSymbols.trash, tint = scheme.error) }, onClick = {
+                            menuItem(text = { Text("Delete All Visits to This Site", color = scheme.error) }, leadingIcon = { Symbol(ArdiaSymbols.trash, tint = scheme.error) }, onClick = {
                                 menu = null
                                 scope.launch { runCatching { browser.store.history.deleteUrls(listOf(entry.url), HistoryScope.Everywhere) } }
                             })
@@ -669,8 +716,8 @@ fun ArchiveScreen(browser: Browser) {
                 Box {
                     var menu by remember { mutableStateOf(false) }
                     BarIconButton(ArdiaSymbols.ellipsis, "More", { menu = true })
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, shape = Corners.field) {
-                        DropdownMenuItem(text = { Text("Clear Archive", color = scheme.error) }, leadingIcon = { Symbol(ArdiaSymbols.trash, tint = scheme.error) }, onClick = { menu = false; confirmClear = true })
+                    ExpressiveMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        menuItem(text = { Text("Clear Archive", color = scheme.error) }, leadingIcon = { Symbol(ArdiaSymbols.trash, tint = scheme.error) }, onClick = { menu = false; confirmClear = true })
                     }
                 }
             }

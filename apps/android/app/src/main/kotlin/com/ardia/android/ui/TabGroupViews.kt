@@ -12,10 +12,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -113,18 +110,18 @@ internal fun GroupNameDialog(browser: Browser, naming: GroupNaming, onDismiss: (
 @Composable
 internal fun TabGroupMenu(expanded: Boolean, onDismiss: () -> Unit, browser: Browser, tab: Tab, groups: List<TabGroup>, onNewGroup: (Tab) -> Unit) {
     val current = groups.firstOrNull { tab.id in it.tabIds }
-    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss, shape = Corners.field) {
-        DropdownMenuItem(text = { Text(TabGroupWords.newGroupMenu) }, leadingIcon = { Symbol(ArdiaSymbols.plus) }, onClick = { onDismiss(); onNewGroup(tab) })
+    ExpressiveMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        menuItem(text = { Text(TabGroupWords.newGroupMenu) }, leadingIcon = { Symbol(ArdiaSymbols.plus) }, onClick = { onDismiss(); onNewGroup(tab) })
         groups.filter { it.id != current?.id }.forEach { group ->
-            DropdownMenuItem(
+            menuItem(
                 text = { Text(TabGroupWords.addTo(group.name), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 leadingIcon = { Symbol(ArdiaSymbols.squareStack) },
                 onClick = { onDismiss(); browser.addToTabGroup(group.id, listOf(tab.id)) },
             )
         }
         if (current != null) {
-            HorizontalDivider()
-            DropdownMenuItem(text = { Text(TabGroupWords.removeFromGroup) }, leadingIcon = { Symbol(ArdiaSymbols.minus) }, onClick = { onDismiss(); browser.removeFromTabGroups(listOf(tab.id)) })
+            nextGroup()
+            menuItem(text = { Text(TabGroupWords.removeFromGroup) }, leadingIcon = { Symbol(ArdiaSymbols.minus) }, onClick = { onDismiss(); browser.removeFromTabGroups(listOf(tab.id)) })
         }
     }
 }

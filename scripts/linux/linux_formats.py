@@ -189,6 +189,7 @@ FLATPAK_BRANCH = '26.08'
 FLATHUB = 'https://dl.flathub.org/repo/flathub.flatpakrepo'
 ZYPAK = {'type': 'git', 'url': 'https://github.com/refi64/zypak', 'tag': 'v2025.09', 'commit': '693a71c5ffa80ec9c9ce2ae03b1ccc493c698e53',
          'x-checker-data': {'type': 'git', 'tag-pattern': r'^v([\d.]+)$'}}
+ZYPAK_PATCH = HERE / 'flathub/zypak-bus-wait.patch'
 FLATPAK_SUMMARY = 'Browse with tabs in a sidebar'
 FLATPAK_DESCRIPTION = (
     "Ardia is a web browser with Dia's polish and Arc's sidebar, built on Chromium with Helium's privacy patches and uBlock "
@@ -679,7 +680,7 @@ def flatpak_manifest(source, bundle=True, cpu='x64'):
         'command': 'ardia',
         'separate-locales': False,
         'finish-args': [*FLATPAK_FINISH_ARGS, *(f'--filesystem={folder}:ro' for folder in FLATPAK_IMPORT_FOLDERS)],
-        'modules': [{'name': 'zypak', 'sources': [dict(ZYPAK)]}, {
+        'modules': [{'name': 'zypak', 'sources': [dict(ZYPAK), {'type': 'patch', 'path': ZYPAK_PATCH.name}]}, {
             'name': 'ardia',
             'buildsystem': 'simple',
             'build-options': {'no-debuginfo': True, 'strip': False},
@@ -832,6 +833,7 @@ def write_flatpak_manifest(folder, version, source, screenshots_ref=None, bundle
     rpm_version(version)
     folder.mkdir(parents=True, exist_ok=True)
     manifest = folder / f'{FLATPAK_ID}.json'
+    shutil.copyfile(ZYPAK_PATCH, folder / ZYPAK_PATCH.name)
     manifest.write_text(json.dumps(flatpak_manifest(source, bundle, cpu), indent=2) + '\n')
     (folder / f'{FLATPAK_ID}.metainfo.xml').write_text(flatpak_metainfo(version, release_date(version), screenshots_ref))
     (folder / 'cobalt.ini').write_text(COBALT_INI)

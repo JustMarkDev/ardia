@@ -1,10 +1,15 @@
+use std::io::{BufRead, Write};
 use std::net::TcpListener;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use flate2::Compression;
 use flate2::write::GzEncoder;
 
+use super::archive::BLOCK;
 use super::*;
+use crate::plugins::folders::PinEntry;
 
 pub struct Entry<'a> {
     pub path: &'a str,

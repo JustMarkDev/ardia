@@ -4,6 +4,7 @@ pub mod hlc;
 pub mod json;
 pub mod order;
 mod outgoing;
+mod rest;
 pub mod scope;
 
 pub use ardia_sync_core as sync_core;

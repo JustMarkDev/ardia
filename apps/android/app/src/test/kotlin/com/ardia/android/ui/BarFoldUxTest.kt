@@ -8,6 +8,14 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class BarFoldUxTest {
+    @Test
+    fun pageClearanceTracksTheFoldInBothDirections() {
+        val progress = listOf(0f, 0.25f, 0.5f, 0.75f, 1f, 0.5f, 0f)
+        assertEquals(listOf(168, 152, 135, 119, 102, 135, 168), progress.map { foldingBarHeight(168, 102, it) })
+        assertEquals(195, foldingBarHeight(288, 102, 0.5f))
+    }
+
+
     private fun present(
         collapses: Boolean = true,
         direction: MobileScrollDirection = MobileScrollDirection.DOWN,

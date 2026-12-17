@@ -48,7 +48,7 @@ fn group(browser: &Browser, cx: &mut TestAppContext, tabs: &[TabId], name: &str)
 pub fn nested(cx: &mut TestAppContext, total: usize, active: Active) -> Nested {
     let browser = Browser::open(cx);
     let tabs: Vec<TabId> = (0..total)
-        .map(|i| browser.new_tab(cx, &format!("https://nest{i}.test/page")))
+        .map(|i| browser.dispatch_new_tab(&format!("https://nest{i}.test/page")))
         .collect();
     browser.redraw(cx);
     browser.settle_rows(cx);
@@ -168,6 +168,7 @@ pub fn fold_cost(
     folds: Folds,
     collapse: bool,
 ) -> FrameCost {
+    let _clock = super::support::SteppedClock::start();
     let world = nested(cx, total, active);
     let target = match folds {
         Folds::Outer => world.outer.clone(),
@@ -181,7 +182,6 @@ pub fn fold_cost(
     super::support::outlast_page_focus_wait(cx);
     cx.run_until_parked();
     paint_log::record(true);
-    motion_clock::step_by_hand();
     for _ in 0..SETTLE {
         step(cx);
         draw_once(&world.browser, cx);
@@ -205,7 +205,6 @@ pub fn fold_cost(
         cx.run_until_parked();
     }
     paint_log::record(false);
-    motion_clock::run_freely();
     close(&world.browser, cx);
     cost
 }

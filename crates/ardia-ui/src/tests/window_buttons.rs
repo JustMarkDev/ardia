@@ -463,11 +463,10 @@ fn linux_header_menu_keeps_inside_the_sidebar_beside_profile_and_downloads(
 }
 
 #[gpui::test]
-#[cfg(not(target_os = "macos"))]
 fn linux_keyboard_opens_the_header_menu_under_its_button(cx: &mut TestAppContext) {
     use crate::msg::{MenuTarget, Msg};
     let _linux = DrawnAsLinux::on();
-    let browser = Browser::open(cx);
+    let browser = Browser::open_on(cx, Platform::Linux);
     set(&browser, cx, "addressBar", "toolbar");
     for side in ["right", "left"] {
         set(&browser, cx, "sidebarSide", side);
@@ -515,7 +514,7 @@ fn linux_hidden_sidebar_never_draws_a_floating_menu_button(cx: &mut TestAppConte
         set(&browser, cx, "addressBar", address_bar);
         browser.update(cx, |view, window, cx| {
             view.handle(crate::msg::Msg::command("toggleSidebar"), window, cx);
-            view.dock.snap(0.0);
+            view.snap_dock(0.0);
         });
         browser.redraw(cx);
 
@@ -594,7 +593,7 @@ fn linux_hidden_top_strip_puts_menu_in_peek_not_floating_corner(cx: &mut TestApp
     set(&browser, cx, "tabLayout", "top");
     browser.update(cx, |view, window, cx| {
         view.handle(Msg::command("toggleSidebar"), window, cx);
-        view.dock.snap(0.0);
+        view.snap_dock(0.0);
     });
     browser.redraw(cx);
 
@@ -941,7 +940,7 @@ fn linux_left_buttons_join_the_corner_while_the_sidebar_is_hidden(cx: &mut TestA
         set(&browser, cx, "windowButtons", "native");
         browser.update(cx, |view, window, cx| {
             view.handle(crate::msg::Msg::command("toggleSidebar"), window, cx);
-            view.dock.snap(0.0);
+            view.snap_dock(0.0);
         });
         let _desktop = DesktopLayout::of(&[B::Close], &[B::Minimize, B::Maximize]);
         browser.redraw(cx);
@@ -996,7 +995,7 @@ fn linux_profile_name_keeps_its_place_after_the_left_buttons_while_the_sidebar_s
         maximize.right() <= name.left(),
         "{maximize:?} ends before {name:?}"
     );
-    browser.update(cx, |view, _, _| view.dock.snap(0.05));
+    browser.update(cx, |view, _, _| view.snap_dock(0.05));
     browser.redraw(cx);
     assert!(
         browser.bounds(cx, "sidebar-header").is_some(),
@@ -1592,7 +1591,7 @@ fn linux_traffic_lights_and_hover_marks_center_across_layouts(cx: &mut TestAppCo
     set(&browser, cx, "tabLayout", "sidebar");
     browser.update(cx, |view, window, cx| {
         view.handle(crate::msg::Msg::command("toggleSidebar"), window, cx);
-        view.dock.snap(0.0);
+        view.snap_dock(0.0);
         view.peek.snap(1.0);
     });
     browser.redraw(cx);

@@ -633,7 +633,7 @@ class Browser(
         return if (index < 0) null else line.getOrNull(index + delta)
     }
 
-    fun back(): Boolean {
+    fun back(openDeckTab: (Tab) -> Unit = { showTab(it.id) }): Boolean {
         if (NativePictureInPicture.isFullscreenShowing) {
             val active = shownPageState.value?.fullscreen?.value ?: peekState.value?.page?.fullscreen?.value
             if (active != null) active.exit() else NativePictureInPicture.hideFullscreen("back")
@@ -675,7 +675,7 @@ class Browser(
         return when (surfaceState.value) {
             Surface.Deck -> {
                 val selected = selectedTab.value
-                if (selected != null && selected.isPrivate == incognitoState.value) showTab(selected.id) else showStart()
+                if (selected != null && selected.isPrivate == incognitoState.value) openDeckTab(selected) else showStart()
                 true
             }
             Surface.Browsing -> {
@@ -807,7 +807,8 @@ class Browser(
     private fun capture(page: Page) {
         val id = page.id
         scope.launch {
-            val shot = runCatching { page.snapshot(Page.SNAPSHOT_WIDTH, true) }.getOrNull() ?: return@launch
+            val width = TabPictures.captureWidth(page.view.value)
+            val shot = runCatching { page.snapshot(width, true) }.getOrNull() ?: return@launch
             val file = pictures.save(id, shot.bitmap) ?: return@launch
             if (tab(id)?.snapshotFile != file) patch(id, TabPatch(url = null, title = null, faviconUrl = null, themeColor = null, snapshotFile = file, pinnedKey = null))
         }
@@ -917,7 +918,6 @@ class Browser(
         scope.launch {
             try {
                 store.tabs.commitNavigation(commit)
-                store.refreshTabs()
             } catch (error: CoreException) {
                 Log.w(TAG, "commitNavigation failed: $error")
             }

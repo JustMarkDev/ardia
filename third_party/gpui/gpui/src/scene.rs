@@ -997,9 +997,15 @@ impl Scene {
         fallback: Option<Vec<Primitive>>,
         group_frost: Option<Vec<Primitive>>,
     ) {
-        if region.visible_bounds().is_empty() {
+        let covered = region.visible_bounds().is_empty();
+        if covered && region.group_id.is_none() {
             return;
         }
+        let (fallback, group_frost) = if covered {
+            (None, None)
+        } else {
+            (fallback, group_frost)
+        };
         let index = self.paint_operations.len();
         if let Some(fallback) = fallback.clone() {
             self.fallbacks.push((index, fallback));

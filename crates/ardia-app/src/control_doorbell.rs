@@ -8,7 +8,7 @@ use ardia_ui::settings::data::SettingsQuery;
 use parking_lot::Mutex;
 
 use crate::control_approvals::StoredApproval;
-#[cfg(not(windows))]
+#[cfg(unix)]
 use crate::control_peer::Verdict;
 use crate::control_peer::{ControlPeer, HALF_HOUR_SECONDS, PeerToken, Policy, plain};
 use crate::coordinator::{AppCoordinator, ShellEffect};
@@ -556,25 +556,12 @@ pub enum Admission {
     Refused(Outcome),
 }
 
-pub trait PeerSource: Send + Sync {
-    #[cfg(unix)]
-    fn identify(&self, fd: std::os::fd::RawFd) -> Option<(ControlPeer, PeerToken)>;
-    fn alive(&self, token: &PeerToken) -> bool;
-}
+mod transport;
 
-struct SystemPeers;
-
-impl PeerSource for SystemPeers {
-    #[cfg(unix)]
-    fn identify(&self, fd: std::os::fd::RawFd) -> Option<(ControlPeer, PeerToken)> {
-        let token = crate::control_peer::peer_token(fd)?;
-        Some((crate::control_peer::resolve(&token), token))
-    }
-
-    fn alive(&self, token: &PeerToken) -> bool {
-        crate::control_peer::alive(token)
-    }
-}
+pub use transport::PeerSource;
+use transport::{IpcTransport, PeerHandle, SystemPeers};
+#[cfg(unix)]
+pub use transport::{peer_hung_up, peer_left};
 
 #[cfg(unix)]
 type Stream = std::os::unix::net::UnixStream;
@@ -583,38 +570,44 @@ type Stream = std::os::unix::net::UnixStream;
 struct GateState {
     doorbell: Doorbell,
     senders: HashMap<u64, std::sync::mpsc::SyncSender<Admission>>,
-    #[cfg(unix)]
-    waiting_streams: HashMap<u64, Stream>,
-    #[cfg(unix)]
+    waiting_peers: HashMap<u64, PeerHandle>,
     live: HashMap<u64, LiveConnection>,
-    #[cfg(windows)]
-    live_same_user: HashMap<u64, WindowsPeer>,
     prompts: PromptQueue,
 }
 
-#[cfg(windows)]
-struct WindowsPeer {
-    ardia: bool,
-    pipe: crate::ipc::socket::Pipe,
-    issued_token: bool,
+impl GateState {
+    fn retire_key(&mut self, key: &str, revoking: &mut Vec<String>) {
+        for (&conn, live) in &mut self.live {
+            if !live.grant.instance && live.grant.key.as_deref() == Some(key) {
+                live.retire();
+                if std::mem::take(&mut live.issued_token) {
+                    revoking.push(token_grant_for_connection(conn));
+                }
+            }
+        }
+    }
 }
 
-#[cfg(unix)]
 struct LiveConnection {
-    key: Option<String>,
-    until: Option<f64>,
-    instance: bool,
-    launch_only: bool,
+    grant: Grant,
     issued_token: bool,
     retired: bool,
-    stream: Stream,
+    peer: PeerHandle,
 }
 
-#[cfg(unix)]
 impl LiveConnection {
+    fn new(grant: Grant, peer: PeerHandle) -> Self {
+        Self {
+            grant,
+            peer,
+            issued_token: false,
+            retired: false,
+        }
+    }
+
     fn retire(&mut self) {
         self.retired = true;
-        let _ = self.stream.shutdown(std::net::Shutdown::Both);
+        self.peer.hang_up();
     }
 }
 
@@ -650,55 +643,6 @@ impl std::fmt::Debug for ControlGate {
 
 fn now_seconds() -> f64 {
     ardia_state::store::now_ms() as f64 / 1000.0
-}
-
-#[cfg(unix)]
-pub fn peer_left(stream: &Stream) -> bool {
-    use std::os::fd::AsRawFd;
-    let fd = stream.as_raw_fd();
-    let mut probe = libc::pollfd {
-        fd,
-        events: libc::POLLIN,
-        revents: 0,
-    };
-    if unsafe { libc::poll(&mut probe, 1, 0) } > 0
-        && probe.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0
-    {
-        return true;
-    }
-    let mut byte = 0u8;
-    let got = unsafe {
-        libc::recv(
-            fd,
-            (&mut byte as *mut u8).cast(),
-            1,
-            libc::MSG_PEEK | libc::MSG_DONTWAIT,
-        )
-    };
-    if got == 0 {
-        return true;
-    }
-    if got > 0 {
-        return false;
-    }
-    let error = std::io::Error::last_os_error().raw_os_error();
-    !matches!(error, Some(libc::EAGAIN | libc::EINTR))
-}
-
-#[cfg(unix)]
-pub fn peer_hung_up(stream: &Stream) -> bool {
-    use std::os::fd::AsRawFd;
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    let flags = libc::MSG_DONTWAIT | libc::MSG_NOSIGNAL;
-    #[cfg(not(any(target_os = "linux", target_os = "android")))]
-    let flags = libc::MSG_DONTWAIT;
-    let nothing = 0u8;
-    let sent = unsafe { libc::send(stream.as_raw_fd(), (&nothing as *const u8).cast(), 0, flags) };
-    sent < 0
-        && matches!(
-            std::io::Error::last_os_error().raw_os_error(),
-            Some(libc::EPIPE | libc::ECONNRESET | libc::ENOTCONN)
-        )
 }
 
 impl AppCoordinator {
@@ -748,23 +692,12 @@ impl AppCoordinator {
                 ardia_telemetry::counts::count("cli_socket_admissions_after_off");
             }
             for connection in &end.connections {
-                #[cfg(unix)]
-                let waiting = state.waiting_streams.remove(connection);
-                #[cfg(unix)]
-                if admit && let Some(stream) = waiting {
+                let waiting = state.waiting_peers.remove(connection);
+                if admit && let Some(peer) = waiting {
                     gate.served_programs.store(true, Ordering::Release);
-                    state.live.insert(
-                        *connection,
-                        LiveConnection {
-                            key: end.grant.key.clone(),
-                            until: end.grant.until,
-                            instance: false,
-                            launch_only: false,
-                            issued_token: false,
-                            retired: false,
-                            stream,
-                        },
-                    );
+                    state
+                        .live
+                        .insert(*connection, LiveConnection::new(end.grant.clone(), peer));
                 }
                 if let Some(sender) = state.senders.remove(connection) {
                     let admission = if admit {
@@ -789,23 +722,21 @@ impl AppCoordinator {
     }
 
     fn prune_left(&self, gate: &ControlGate) {
-        #[cfg(unix)]
-        {
-            let mut state = gate.state.lock();
-            let left: Vec<u64> = state
-                .waiting_streams
-                .iter()
-                .filter(|(_, stream)| peer_left(stream))
-                .map(|(id, _)| *id)
-                .collect();
-            for connection in left {
-                state.waiting_streams.remove(&connection);
-                state.senders.remove(&connection);
-                state.doorbell.leave(connection);
+        let mut state = gate.state.lock();
+        let GateState {
+            waiting_peers,
+            senders,
+            doorbell,
+            ..
+        } = &mut *state;
+        waiting_peers.retain(|connection, peer| {
+            if peer.left() {
+                senders.remove(connection);
+                doorbell.leave(*connection);
+                return false;
             }
-        }
-        #[cfg(not(unix))]
-        let _ = gate;
+            true
+        });
     }
 
     #[cfg(unix)]
@@ -823,7 +754,7 @@ impl AppCoordinator {
             ..Grant::default()
         };
         if policy.same_user_is_enough {
-            return self.register_live(&gate, connection, instance, stream);
+            return self.register_stream(&gate, connection, instance, stream);
         }
         let peers = gate.peers.lock().clone();
         let Some((peer, token)) = peers.identify(stream.as_raw_fd()) else {
@@ -841,7 +772,7 @@ impl AppCoordinator {
             })
         {
             ardia_telemetry::counts::count(LAUNCH_ONLY_ADMISSIONS);
-            return self.register_live(
+            return self.register_stream(
                 &gate,
                 connection,
                 Grant {
@@ -861,7 +792,7 @@ impl AppCoordinator {
             .unwrap_or_default();
         let key = match policy.verdict(&peer, &approvals, now) {
             Verdict::Ardia | Verdict::SameUser => {
-                return self.register_live(&gate, connection, instance, stream);
+                return self.register_stream(&gate, connection, instance, stream);
             }
             _ if !self.program_control_on() => {
                 #[cfg(target_os = "linux")]
@@ -878,7 +809,7 @@ impl AppCoordinator {
                     until,
                     ..Grant::default()
                 };
-                return self.register_live(&gate, connection, grant, stream);
+                return self.register_stream(&gate, connection, grant, stream);
             }
             Verdict::Ask(key) => key,
         };
@@ -898,8 +829,8 @@ impl AppCoordinator {
             let ring = state.doorbell.ring(connection, &peer, key, token, now);
             if !matches!(ring, Ring::Refused(_)) {
                 state.senders.insert(connection, sender);
-                if let Ok(copy) = stream.try_clone() {
-                    state.waiting_streams.insert(connection, copy);
+                if let Ok(copy) = PeerHandle::capture(stream) {
+                    state.waiting_peers.insert(connection, copy);
                 }
             }
             ring
@@ -929,7 +860,7 @@ impl AppCoordinator {
             if stop.load(Ordering::Acquire) {
                 let mut state = gate.state.lock();
                 state.senders.remove(&connection);
-                state.waiting_streams.remove(&connection);
+                state.waiting_peers.remove(&connection);
                 state.doorbell.leave(connection);
                 drop(state);
                 self.control_check(&gate, &*peers);
@@ -939,7 +870,7 @@ impl AppCoordinator {
         }
     }
 
-    #[cfg(not(windows))]
+    #[cfg(unix)]
     fn control_check(&self, gate: &ControlGate, peers: &dyn PeerSource) {
         self.prune_left(gate);
         let ended = gate
@@ -1043,45 +974,35 @@ impl AppCoordinator {
                 kept
             },
         );
-        #[cfg(unix)]
+        let mut synced = Vec::new();
+        let mut revoked_ids = Vec::new();
         {
-            let mut synced: Vec<(u64, Option<f64>)> = Vec::new();
-            let mut revoked_ids: Vec<String> = Vec::new();
-            {
-                let mut state = gate.state.lock();
-                if kept && let Some(approval) = &pending {
-                    for (&conn, live) in &mut state.live {
-                        if !live.retired && live.key.as_deref() == Some(approval.key.as_str()) {
-                            live.until = approval.until;
-                            if live.issued_token {
-                                synced.push((conn, approval.until));
-                            }
-                        }
-                    }
-                }
-                if let Some(evicted) = &evicted {
-                    for key in evicted {
-                        for (&conn, live) in &mut state.live {
-                            if !live.instance && live.key.as_deref() == Some(key.as_str()) {
-                                live.retire();
-                                if std::mem::take(&mut live.issued_token) {
-                                    revoked_ids.push(token_grant_for_connection(conn));
-                                }
-                            }
+            let mut state = gate.state.lock();
+            if kept && let Some(approval) = &pending {
+                for (&conn, live) in &mut state.live {
+                    if !live.retired && live.grant.key.as_deref() == Some(approval.key.as_str()) {
+                        live.grant.until = approval.until;
+                        if live.issued_token {
+                            synced.push((conn, approval.until));
                         }
                     }
                 }
             }
-            if !synced.is_empty() || !revoked_ids.is_empty() {
-                self.post(move |me| {
-                    for (conn, until) in synced {
-                        me.sync_devtools_grant(conn, until);
-                    }
-                    for id in revoked_ids {
-                        me.revoke_devtools_grant(id);
-                    }
-                });
+            if let Some(evicted) = evicted {
+                for key in evicted {
+                    state.retire_key(&key, &mut revoked_ids);
+                }
             }
+        }
+        if !synced.is_empty() || !revoked_ids.is_empty() {
+            self.post(move |me| {
+                for (conn, until) in synced {
+                    me.sync_devtools_grant(conn, until);
+                }
+                for id in revoked_ids {
+                    me.revoke_devtools_grant(id);
+                }
+            });
         }
         if saved
             && !kept
@@ -1100,102 +1021,92 @@ impl AppCoordinator {
     }
 
     #[cfg(unix)]
-    fn register_live(
+    fn register_stream(
         &self,
         gate: &ControlGate,
         connection: u64,
         grant: Grant,
         stream: &Stream,
     ) -> Result<Grant, Option<Outcome>> {
-        let stream = stream.try_clone().map_err(|_| None)?;
+        let peer = PeerHandle::capture(stream).map_err(|_| None)?;
+        self.register_live(gate, connection, grant, peer)
+            .map_err(Some)
+    }
+
+    fn register_live(
+        &self,
+        gate: &ControlGate,
+        connection: u64,
+        grant: Grant,
+        peer: PeerHandle,
+    ) -> Result<Grant, Outcome> {
         let mut state = gate.state.lock();
         if !grant.instance && !self.program_control_on() {
             ardia_telemetry::counts::count("cli_socket_admissions_after_off");
-            return Err(Some(Outcome::Off));
+            return Err(Outcome::Off);
         }
         gate.served_programs.store(true, Ordering::Release);
-        state.live.insert(
-            connection,
-            LiveConnection {
-                key: grant.key.clone(),
-                until: grant.until,
-                instance: grant.instance,
-                launch_only: grant.launch_only,
-                issued_token: false,
-                retired: false,
-                stream,
-            },
-        );
+        state
+            .live
+            .insert(connection, LiveConnection::new(grant.clone(), peer));
         Ok(grant)
     }
 
-    #[cfg(unix)]
     pub(crate) fn control_closed(&self, connection: u64) {
         let closed = self.control_gate().state.lock().live.remove(&connection);
-        if closed.is_some_and(|live| !live.instance && live.issued_token) {
+        if closed.is_some_and(|live| live.issued_token) {
             let id = token_grant_for_connection(connection);
             self.post(move |me| me.revoke_devtools_grant(id));
         }
+    }
+
+    fn with_live_connection<T>(
+        &self,
+        connection: u64,
+        use_live: impl FnOnce(&mut LiveConnection) -> Option<T>,
+    ) -> Option<T> {
+        let gate = self.control_gate();
+        let mut state = gate.state.lock();
+        let live = state
+            .live
+            .get_mut(&connection)
+            .filter(|live| !live.retired)?;
+        if live.grant.key.is_some() && live.grant.until.is_some_and(|until| until <= now_seconds())
+        {
+            ardia_telemetry::counts::count("cli_socket_expired_while_waiting");
+            live.retire();
+            let revoke = std::mem::take(&mut live.issued_token);
+            drop(state);
+            if revoke {
+                let id = token_grant_for_connection(connection);
+                self.post(move |me| me.revoke_devtools_grant(id));
+            }
+            return None;
+        }
+        use_live(live)
     }
 
     pub(crate) fn claim_control_token_scope(&self, connection: u64) -> Option<TokenScope> {
         if connection == 0 {
             return Some(TokenScope::Server);
         }
-        #[cfg(unix)]
-        {
-            let gate = self.control_gate();
-            let mut revoke = None;
-            let scope = {
-                let mut state = gate.state.lock();
-                let live = state
-                    .live
-                    .get_mut(&connection)
-                    .filter(|live| !live.retired && !live.launch_only)?;
-                let expired =
-                    live.key.is_some() && live.until.is_some_and(|until| until <= now_seconds());
-                if expired {
-                    ardia_telemetry::counts::count("cli_socket_expired_while_waiting");
-                    live.retire();
-                    if std::mem::take(&mut live.issued_token) {
-                        revoke = Some(token_grant_for_connection(connection));
-                    }
-                    None
-                } else {
-                    if !live.instance {
-                        live.issued_token = true;
-                    }
-                    Some(token_scope(
-                        live.instance,
-                        live.key.as_deref(),
-                        live.until,
-                        connection,
-                    ))
-                }
-            };
-            if let Some(id) = revoke {
-                self.post(move |me| me.revoke_devtools_grant(id));
-            }
-            scope
-        }
-        #[cfg(windows)]
-        {
-            let gate = self.control_gate();
-            let mut state = gate.state.lock();
-            if !self.program_control_on() {
+        self.with_live_connection(connection, |live| {
+            if live.grant.launch_only
+                || (PeerHandle::CONNECTION_TOKENS_ONLY && !self.program_control_on())
+            {
                 return None;
             }
-            let peer = state.live_same_user.get_mut(&connection)?;
-            peer.issued_token = true;
-            Some(token_scope(false, None, None, connection))
-        }
-        #[cfg(not(any(unix, windows)))]
-        {
-            None
-        }
+            let server = live.grant.instance && !PeerHandle::CONNECTION_TOKENS_ONLY;
+            live.issued_token = !server;
+            Some(token_scope(
+                server,
+                live.grant.key.as_deref(),
+                live.grant.until,
+                connection,
+            ))
+        })
     }
 
-    #[cfg(unix)]
     pub(crate) fn sync_devtools_grant(&self, connection: u64, until: Option<f64>) {
         let still_live = self
             .control_gate()
@@ -1278,102 +1189,18 @@ impl AppCoordinator {
         });
     }
 
-    #[cfg(windows)]
-    pub(crate) fn admit_same_user_peer(
-        &self,
-        connection: u64,
-        ardia: bool,
-        pipe: crate::ipc::socket::Pipe,
-    ) -> Result<(), Outcome> {
-        let gate = self.control_gate();
-        let mut state = gate.state.lock();
-        if !ardia && !self.program_control_on() {
-            ardia_telemetry::counts::count("cli_socket_admissions_after_off");
-            return Err(Outcome::Off);
-        }
-        gate.served_programs.store(true, Ordering::Release);
-        state.live_same_user.insert(
-            connection,
-            WindowsPeer {
-                ardia,
-                pipe,
-                issued_token: false,
-            },
-        );
-        Ok(())
-    }
-
-    #[cfg(windows)]
-    pub(crate) fn control_closed(&self, connection: u64) {
-        let closed = self
-            .control_gate()
-            .state
-            .lock()
-            .live_same_user
-            .remove(&connection);
-        if closed.is_some_and(|peer| peer.issued_token) {
-            let id = token_grant_for_connection(connection);
-            self.post(move |me| me.revoke_devtools_grant(id));
-        }
-    }
-
-    #[cfg(not(any(unix, windows)))]
-    pub(crate) fn control_closed(&self, connection: u64) {
-        let _ = connection;
-    }
-
     pub(crate) fn control_connection_live(&self, connection: u64) -> bool {
-        #[cfg(unix)]
-        {
-            if connection == 0 {
-                return true;
-            }
-            let gate = self.control_gate();
-            let mut revoke = None;
-            let live_ok = {
-                let mut state = gate.state.lock();
-                let Some(live) = state.live.get_mut(&connection) else {
-                    return false;
-                };
-                if live.retired {
-                    return false;
-                }
-                let expired =
-                    live.key.is_some() && live.until.is_some_and(|until| until <= now_seconds());
-                if expired {
-                    ardia_telemetry::counts::count("cli_socket_expired_while_waiting");
-                    live.retire();
-                    if std::mem::take(&mut live.issued_token) {
-                        revoke = Some(token_grant_for_connection(connection));
+        connection == 0
+            || self
+                .with_live_connection(connection, |live| {
+                    if live.peer.hung_up() {
+                        ardia_telemetry::counts::count("cli_socket_left_while_served");
+                        live.retire();
+                        return None;
                     }
-                    false
-                } else if crate::ipc::socket::peer_hung_up(&live.stream) {
-                    ardia_telemetry::counts::count("cli_socket_left_while_served");
-                    live.retire();
-                    false
-                } else {
-                    true
-                }
-            };
-            if let Some(id) = revoke {
-                self.post(move |me| me.revoke_devtools_grant(id));
-            }
-            live_ok
-        }
-        #[cfg(windows)]
-        {
-            connection == 0
-                || self
-                    .control_gate()
-                    .state
-                    .lock()
-                    .live_same_user
-                    .contains_key(&connection)
-        }
-        #[cfg(not(any(unix, windows)))]
-        {
-            connection == 0
-        }
+                    Some(())
+                })
+                .is_some()
     }
 
     #[cfg(target_os = "linux")]
@@ -1383,89 +1210,53 @@ impl AppCoordinator {
             .lock()
             .live
             .get(&connection)
-            .is_some_and(|live| live.launch_only)
+            .is_some_and(|live| live.grant.launch_only)
     }
 
     pub(crate) fn control_connection_instance(&self, connection: u64) -> bool {
-        #[cfg(unix)]
-        {
-            self.control_gate()
-                .state
-                .lock()
-                .live
-                .get(&connection)
-                .is_some_and(|live| live.instance && !live.retired)
-        }
-        #[cfg(windows)]
-        {
-            self.control_gate()
-                .state
-                .lock()
-                .live_same_user
-                .get(&connection)
-                .is_some_and(|peer| peer.ardia)
-        }
-        #[cfg(not(any(unix, windows)))]
-        {
-            let _ = connection;
-            false
-        }
+        self.control_gate()
+            .state
+            .lock()
+            .live
+            .get(&connection)
+            .is_some_and(|live| live.grant.instance && !live.retired)
     }
 
     pub(crate) fn retire_control_programs(&self) {
         self.clear_file_arms();
         self.end_all_handoffs();
         let gate = self.control_gate();
-        #[cfg(any(unix, windows))]
-        let mut revoking: Vec<String> = Vec::new();
-        #[cfg(windows)]
-        let mut windows_connections: Vec<u64> = Vec::new();
-        #[cfg(windows)]
+        let mut revoking = Vec::new();
         let mut closing = Vec::new();
-        let ended = {
+        let (ended, connections) = {
             let mut state = gate.state.lock();
-            #[cfg(windows)]
-            windows_connections.extend(state.live_same_user.keys().copied());
-            #[cfg(unix)]
+            let connections =
+                PeerHandle::DETACH_ON_STOP.then(|| state.live.keys().copied().collect::<Vec<_>>());
             for (&conn, live) in &mut state.live {
-                if !live.instance {
+                if !live.grant.instance && !PeerHandle::DETACH_ON_STOP {
                     live.retire();
-                    if std::mem::take(&mut live.issued_token) {
-                        revoking.push(token_grant_for_connection(conn));
-                    }
+                }
+                if std::mem::take(&mut live.issued_token) {
+                    revoking.push(token_grant_for_connection(conn));
                 }
             }
-            #[cfg(windows)]
-            state.live_same_user.retain(|&connection, peer| {
-                if std::mem::take(&mut peer.issued_token) {
-                    revoking.push(token_grant_for_connection(connection));
-                }
-                if !peer.ardia {
-                    closing.push(peer.pipe.clone());
-                }
-                peer.ardia
-            });
-            state.doorbell.stop()
+            if PeerHandle::DETACH_ON_STOP {
+                closing.extend(
+                    state
+                        .live
+                        .extract_if(|_, live| !live.grant.instance)
+                        .map(|(_, live)| live.peer),
+                );
+            }
+            (state.doorbell.stop(), connections)
         };
-        #[cfg(windows)]
-        for pipe in closing {
-            crate::ipc::socket::hang_up(&pipe);
+        for peer in closing {
+            peer.hang_up();
         }
-        #[cfg(any(unix, windows))]
-        if !revoking.is_empty() {
-            self.post(move |me| {
-                for id in revoking {
-                    me.revoke_devtools_grant(id);
-                }
-            });
-        }
+        self.revoke_devtools_grants(revoking);
         self.deliver(&gate, ended);
-        #[cfg(unix)]
-        let connections: Vec<u64> = gate.state.lock().live.keys().copied().collect();
-        #[cfg(windows)]
-        let connections: Vec<u64> = windows_connections;
-        #[cfg(not(any(unix, windows)))]
-        let connections: Vec<u64> = Vec::new();
+        let connections =
+            connections.unwrap_or_else(|| gate.state.lock().live.keys().copied().collect());
         for connection in &connections {
             crate::control_events::retire_connection(*connection);
             crate::control_decide::drop_responder(*connection);
@@ -1485,26 +1276,20 @@ impl AppCoordinator {
         let gate = self.control_gate();
         let _changing = gate.approvals_changing.lock();
         let revoked = crate::control_approvals::revoke(dir, key, now_seconds());
-        #[cfg(unix)]
-        {
-            let mut revoking: Vec<String> = Vec::new();
-            for (&conn, live) in &mut gate.state.lock().live {
-                if !live.instance && live.key.as_deref() == Some(key) {
-                    live.retire();
-                    if std::mem::take(&mut live.issued_token) {
-                        revoking.push(token_grant_for_connection(conn));
-                    }
-                }
-            }
-            if !revoking.is_empty() {
-                self.post(move |me| {
-                    for id in revoking {
-                        me.revoke_devtools_grant(id);
-                    }
-                });
-            }
-        }
+        let mut revoking = Vec::new();
+        gate.state.lock().retire_key(key, &mut revoking);
+        self.revoke_devtools_grants(revoking);
         revoked
+    }
+
+    fn revoke_devtools_grants(&self, ids: Vec<String>) {
+        if !ids.is_empty() {
+            self.post(move |me| {
+                for id in ids {
+                    me.revoke_devtools_grant(id);
+                }
+            });
+        }
     }
 
     pub fn control_still_approved(&self, grant: &mut Grant) -> bool {
@@ -2409,25 +2194,22 @@ mod tests {
         assert_eq!(file.lock().len(), 1, "an answered ask keeps its approval");
     }
 
-    #[cfg(unix)]
-    fn live_with(gate: &ControlGate, connection: u64, key: &str, until: f64) -> Stream {
-        let (stream, other) = Stream::pair().expect("a socket pair");
-        gate.state.lock().live.insert(
-            connection,
-            LiveConnection {
-                key: Some(key.to_owned()),
-                until: Some(until),
-                instance: false,
-                launch_only: false,
-                issued_token: false,
-                retired: false,
-                stream,
-            },
-        );
+    #[cfg(any(unix, windows))]
+    fn live_with(gate: &ControlGate, connection: u64, key: &str, until: f64) -> PeerHandle {
+        let (peer, other) = PeerHandle::pair();
+        let grant = Grant {
+            key: Some(key.to_owned()),
+            until: Some(until),
+            ..Grant::default()
+        };
+        gate.state
+            .lock()
+            .live
+            .insert(connection, LiveConnection::new(grant, peer));
         other
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[test]
     fn an_expired_connection_is_judged_from_memory_and_a_new_approval_renews_it() {
         let dir = tempfile::tempdir().expect("a data folder");
@@ -2474,7 +2256,7 @@ mod tests {
         (app, engine)
     }
 
-    #[cfg(not(windows))]
+    #[cfg(any(unix, windows))]
     fn program_grant() -> Grant {
         Grant {
             key: Some("agent".into()),
@@ -2590,8 +2372,8 @@ mod tests {
     }
 
     #[test]
-    #[cfg(windows)]
-    fn windows_devtools_grants_end_when_the_pipe_closes_or_control_turns_off() {
+    #[cfg(any(unix, windows))]
+    fn devtools_grants_end_when_the_peer_closes_or_control_turns_off() {
         use ardia_engine::mock::MockCall;
         use serde_json::json;
 
@@ -2603,32 +2385,47 @@ mod tests {
             id: token_grant_for_connection(id),
             until: None,
         };
-        for (id, ardia) in [(41, false), (42, false), (43, true)] {
-            app.admit_same_user_peer(
+        let mut peers = Vec::new();
+        for id in 41..=44 {
+            let (peer, other) = PeerHandle::pair();
+            peers.push(other);
+            #[cfg(unix)]
+            app.register_live(
+                &app.control_gate(),
                 id,
-                ardia,
-                crate::ipc::socket::Pipe::from(std::os::windows::io::OwnedHandle::from(
-                    tempfile::tempfile().unwrap(),
-                )),
+                Grant {
+                    instance: id == 43,
+                    ..Grant::default()
+                },
+                peer,
             )
-            .expect("a live Windows peer");
+            .expect("live peer");
+            #[cfg(windows)]
+            app.admit_same_user_peer(id, id == 43, peer.into_pipe())
+                .expect("live peer");
+        }
+        assert_eq!(app.claim_control_token_scope(0), Some(TokenScope::Server));
+        for id in [41, 42] {
             assert_eq!(app.claim_control_token_scope(id), Some(devtools_grant(id)));
         }
-        app.admit_same_user_peer(
-            44,
-            false,
-            crate::ipc::socket::Pipe::from(std::os::windows::io::OwnedHandle::from(
-                tempfile::tempfile().unwrap(),
-            )),
-        )
-        .expect("a Windows peer that did not request a grant");
+        assert!(app.control_connection_instance(43));
+        let instance = if cfg!(windows) {
+            devtools_grant(43)
+        } else {
+            TokenScope::Server
+        };
+        assert_eq!(app.claim_control_token_scope(43), Some(instance));
         app.control_closed(41);
         assert_eq!(app.claim_control_token_scope(41), None);
         app.stop_program_control_now();
         app.retire_control_programs();
         assert_eq!(app.claim_control_token_scope(42), None);
         assert!(app.control_connection_live(43));
-        assert_eq!(app.claim_control_token_scope(43), None);
+        assert!(!app.control_connection_live(44));
+        assert_eq!(
+            app.claim_control_token_scope(43),
+            cfg!(unix).then_some(TokenScope::Server)
+        );
         app.control_closed(43);
         app.pump();
 
@@ -2645,7 +2442,17 @@ mod tests {
             })
             .collect();
         revoked.sort();
-        assert_eq!(revoked, [41, 42, 43].map(token_grant_for_connection));
+        let mut expected = vec![41, 42];
+        if cfg!(windows) {
+            expected.push(43);
+        }
+        assert_eq!(
+            revoked,
+            expected
+                .into_iter()
+                .map(token_grant_for_connection)
+                .collect::<Vec<_>>()
+        );
     }
 
     #[test]
@@ -2876,11 +2683,57 @@ mod tests {
     }
 
     #[test]
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
+    fn revoking_a_key_retires_only_its_peers_and_revokes_each_issued_token_once() {
+        let (app, engine) = coordinator_with_control(true);
+        let dir = tempfile::tempdir().expect("a data folder");
+        let gate = app.control_gate();
+        engine.set_service_handler(crate::control_methods::DEVTOOLS_REVOKE_CALL, |_, _| {
+            Ok(serde_json::json!({"revoked": true}))
+        });
+        let now = now_seconds();
+        let until = now + HALF_HOUR_SECONDS;
+        let program = peer("agent");
+        let key = program.approval_key().expect("a key");
+        let approval = program.approval(&key, now, Some(until));
+        crate::control_approvals::add(dir.path(), approval, now).expect("save");
+        let _first = live_with(&gate, 51, &key, until);
+        let _second = live_with(&gate, 52, &key, until);
+        let _other = live_with(&gate, 53, "other", until);
+        assert_eq!(
+            app.claim_control_token_scope(51),
+            Some(TokenScope::Grant {
+                id: token_grant_for_connection(51),
+                until: Some(until),
+            })
+        );
+        assert!(app.revoke_control_key(dir.path(), &key).expect("revoke"));
+        assert!(!app.control_connection_live(51));
+        assert_eq!(app.claim_control_token_scope(52), None);
+        assert!(app.control_connection_live(53));
+        app.control_closed(51);
+        app.pump();
+        let revoked: Vec<_> = engine
+            .take_calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                ardia_engine::mock::MockCall::Service { name, args, .. }
+                    if name == crate::control_methods::DEVTOOLS_REVOKE_CALL =>
+                {
+                    Some(args["grant"].clone())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(revoked, [token_grant_for_connection(51)]);
+    }
+
+    #[test]
+    #[cfg(any(unix, windows))]
     fn a_program_approved_as_control_turns_off_is_never_admitted() {
         let (app, _) = coordinator_with_control(true);
         let gate = app.control_gate();
-        let (stream, _peer) = Stream::pair().expect("pair");
+        let (peer, _other) = PeerHandle::pair();
         app.dispatch_action(ardia_state::Action::UpdateSettings {
             patch: ardia_state::settings::SettingsPatch::new().set("cliControl", false),
             from_sync: false,
@@ -2888,30 +2741,29 @@ mod tests {
         .expect("off");
         app.retire_control_programs();
         assert_eq!(
-            app.register_live(&gate, 41, program_grant(), &stream),
-            Err(Some(Outcome::Off))
+            app.register_live(&gate, 41, program_grant(), peer),
+            Err(Outcome::Off)
         );
         assert!(!app.control_connection_live(41));
         let instance = Grant {
             instance: true,
             ..Grant::default()
         };
-        assert!(app.register_live(&gate, 42, instance, &stream).is_ok());
+        let (peer, _other) = PeerHandle::pair();
+        assert!(app.register_live(&gate, 42, instance, peer).is_ok());
     }
 
     #[test]
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     fn an_answer_that_lands_after_control_turned_off_refuses_the_waiters() {
         let (app, _) = coordinator_with_control(true);
         let gate = app.control_gate();
-        let (stream, _peer) = Stream::pair().expect("pair");
+        let (peer, _other) = PeerHandle::pair();
         let (sender, admitted) = std::sync::mpsc::sync_channel(1);
         {
             let mut state = gate.state.lock();
             state.senders.insert(43, sender);
-            state
-                .waiting_streams
-                .insert(43, stream.try_clone().expect("copy"));
+            state.waiting_peers.insert(43, peer);
         }
         let ended = vec![Ended {
             ask: 1,

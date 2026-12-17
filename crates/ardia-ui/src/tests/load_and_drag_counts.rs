@@ -6,7 +6,6 @@ use gpui::{Modifiers, SharedString, TestAppContext, VisualTestContext, WindowHan
 
 use super::support::{Browser, InWindow, OpenWindow};
 use super::usage_sharing::{Sharing, sharing_on};
-#[cfg(target_os = "macos")]
 use crate::mock::HostCall;
 use crate::mock::MockUiHost;
 use crate::msg::Msg;
@@ -14,7 +13,6 @@ use crate::settings::SettingsWindowView;
 use crate::window::browser_window::BrowserWindowView;
 use crate::{OpenWindowTarget, UiHost, bind_global_keybindings, open_browser_window};
 
-#[cfg(target_os = "macos")]
 fn bar_loads(browser: &Browser) -> Vec<ardia_state::TabId> {
     browser
         .host
@@ -28,11 +26,10 @@ fn bar_loads(browser: &Browser) -> Vec<ardia_state::TabId> {
 }
 
 #[gpui::test]
-#[cfg(target_os = "macos")]
 fn an_address_opened_in_place_from_the_bar_is_a_bar_load_and_one_in_a_new_tab_is_not(
     cx: &mut TestAppContext,
 ) {
-    let browser = Browser::open(cx);
+    let browser = Browser::open_on(cx, ardia_state::platform::Platform::Mac);
     let tab = browser.active();
     browser.keys(cx, "cmd-l");
     browser.typed(cx, "news.example");

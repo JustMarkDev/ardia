@@ -50,9 +50,13 @@ fn peeked(browser: &Browser, cx: &mut TestAppContext) -> TabId {
         .clone()
 }
 
+fn open_mac(cx: &mut TestAppContext) -> Browser {
+    Browser::open_on(cx, ardia_state::platform::Platform::Mac)
+}
+
 #[gpui::test]
 fn a_rebound_search_tabs_runs_on_its_new_keys_and_not_its_old_ones(cx: &mut TestAppContext) {
-    let browser = Browser::open(cx);
+    let browser = open_mac(cx);
     rebound(&browser, cx, &[("searchTabs", Some("⇧⌘E"))]);
     browser.keys(cx, "cmd-shift-a");
     assert!(
@@ -65,7 +69,7 @@ fn a_rebound_search_tabs_runs_on_its_new_keys_and_not_its_old_ones(cx: &mut Test
 
 #[gpui::test]
 fn cmd_d_duplicates_once_bookmark_lets_it_go(cx: &mut TestAppContext) {
-    let browser = Browser::open(cx);
+    let browser = open_mac(cx);
     rebound(
         &browser,
         cx,
@@ -85,7 +89,7 @@ fn cmd_d_duplicates_once_bookmark_lets_it_go(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn cmd_d_still_duplicates_after_reopening_from_saved_settings(cx: &mut TestAppContext) {
-    let browser = Browser::open(cx);
+    let browser = open_mac(cx);
     rebound(
         &browser,
         cx,
@@ -130,7 +134,7 @@ fn cmd_d_still_duplicates_after_reopening_from_saved_settings(cx: &mut TestAppCo
 
 #[gpui::test]
 fn copy_url_copies_the_peek_from_the_chrome(cx: &mut TestAppContext) {
-    let browser = Browser::open(cx);
+    let browser = open_mac(cx);
     peeked(&browser, cx);
     browser.open_peek_fully(cx);
     browser.keys(cx, "cmd-shift-c");
@@ -139,7 +143,7 @@ fn copy_url_copies_the_peek_from_the_chrome(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn copy_url_copies_the_peek_while_its_page_has_the_keyboard(cx: &mut TestAppContext) {
-    let browser = Browser::open(cx);
+    let browser = open_mac(cx);
     let peek = peeked(&browser, cx);
     browser.host.set_native_views(
         peek.clone(),

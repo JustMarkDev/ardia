@@ -19,13 +19,15 @@ public struct SettingsIconTile: View {
   let systemImage: String
   let tint: RGB
   let baseSide: CGFloat
+  let tonal: Bool
 
   @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
 
-  public init(systemImage: String, tint: RGB, baseSide: CGFloat = SettingsIconTile.side) {
+  public init(systemImage: String, tint: RGB, baseSide: CGFloat = SettingsIconTile.side, tonal: Bool = false) {
     self.systemImage = systemImage
     self.tint = tint
     self.baseSide = baseSide
+    self.tonal = tonal
   }
 
   public static func side(base: CGFloat, scale: CGFloat) -> CGFloat {
@@ -34,12 +36,20 @@ public struct SettingsIconTile: View {
 
   public var body: some View {
     let side = Self.side(base: baseSide, scale: scale)
+    let color = RGBA(tint).color
+    let radius = Self.side(base: baseSide > Self.side ? Radius.card : Radius.badge, scale: scale)
     Image(systemName: systemImage)
       .font(.system(size: side * 0.52, weight: .medium))
       .symbolRenderingMode(.monochrome)
-      .foregroundStyle(.white)
+      .foregroundStyle(tonal ? color.mix(with: SemanticColor.text.color, by: 0.4) : .white)
       .frame(width: side, height: side)
-      .background(RGBA(tint).color.gradient, in: .rect(cornerRadius: side * 0.26, style: .continuous))
+      .background {
+        if tonal {
+          RoundedRectangle(cornerRadius: radius, style: .continuous).fill(color.opacity(0.16))
+        } else {
+          RoundedRectangle(cornerRadius: side * 0.26, style: .continuous).fill(color.gradient)
+        }
+      }
       .accessibilityHidden(true)
   }
 }

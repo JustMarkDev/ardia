@@ -95,16 +95,20 @@ pub(super) fn slide_page(
     let Some(area) = window.native_view_area() else {
         return page;
     };
-    let (offset, edge, clearance) = if layout.trailing {
+    let (edge, clearance) = if layout.trailing {
         (
-            sidebar.right() - layout.width,
             layout.width - viewport.right(),
             window.viewport_size().width - area.right(),
         )
     } else {
-        (-sidebar.x, viewport.x, area.left())
+        (viewport.x, area.left())
     };
-    let hidden = (offset / sidebar.w).clamp(0.0, 1.0);
+    let shown = layout.sidebar_clip.map_or(sidebar.w, |clip| clip.w);
+    let hidden = if sidebar.w > 0.0 {
+        (1.0 - shown / sidebar.w).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     let inset = (clearance - crate::scale::px(layout.frame.inset)) * hidden;
     if inset <= px(0.) || edge > layout.frame.card_left_at(1.0 - hidden, sidebar.w) + 0.01 {
         return page;
