@@ -249,3 +249,13 @@ test("results that are a bare JSON null are invalid through the CLI, not a crash
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a finite footprint cannot validate an orphaned close or a mixed refresh-rate comparison", () => {
+  for (const invalid of [{ pagesClosed: 4 }, { pagesClosed: 1, windowsClosed: 2 }]) {
+    const r = complete();
+    Object.assign(r.session[0], invalid);
+    assert.match(roundProblems(r).join(), /close_leaked_pages/);
+  }
+  const withDisplay = (displayHz) => ({ ...complete(), quick: [{ swipe: { displayHz } }] });
+  assert.match(roundsProblems([{ control: withDisplay(60), candidate: withDisplay(120) }]).join(), /refresh/);
+});

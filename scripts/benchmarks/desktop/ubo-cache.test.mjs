@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { engineSaved, storeBytes, uboStoreDir, UBO_ENGINE_KEY_SETS, UBO_ENGINE_KEYS, UBO_ID } from "./ubo-cache.mjs";
+import { runInNewContext } from "node:vm";
+import { STORED_KEYS, engineSaved, storeBytes, uboStoreDir, UBO_ENGINE_KEY_SETS, UBO_ENGINE_KEYS, UBO_ID } from "./ubo-cache.mjs";
 
 test("the engine counts as saved only when all three selfies are in both storage.local and uBO's IndexedDB", () => {
   assert.equal(engineSaved(), false);
@@ -35,4 +36,23 @@ test("the store is uBO's own extension settings folder, and its size is the sum 
   } finally {
     rmSync(data, { recursive: true, force: true });
   }
+});
+
+test("warm template validation enumerates keys without loading the compiled filter values", async () => {
+  const request = (result) => {
+    const r = { result };
+    queueMicrotask(() => r.onsuccess());
+    return r;
+  };
+  const store = { getKey: (key) => request(UBO_ENGINE_KEYS.includes(key) ? key : undefined), get: () => assert.fail("read IndexedDB value") };
+  const db = { objectStoreNames: { contains: () => true }, transaction: () => ({ objectStore: () => store }), close() {} };
+  const indexedDB = { databases: async () => [{ name: "uBlock0CacheStorage" }], open: () => request(db) };
+  const keys = (local) => runInNewContext(STORED_KEYS, { indexedDB, chrome: { storage: { local } } });
+  const result = await keys({ getKeys: async () => ["other", ...UBO_ENGINE_KEYS], get: () => assert.fail("read storage values") });
+  assert.deepEqual([...result.local], UBO_ENGINE_KEYS);
+  assert.ok(engineSaved(result));
+  assert.ok(engineSaved(await keys({ get: async (wanted) => {
+    assert.deepEqual([...wanted], UBO_ENGINE_KEY_SETS.flat());
+    return Object.fromEntries(UBO_ENGINE_KEYS.map((key) => [key, true]));
+  } })));
 });

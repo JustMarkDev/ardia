@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mergeRivals, rivalWarnings, RivalsRefused } from "./xbench-rivals.mjs";
+import { scoreRow, mergeRivals, rivalWarnings, RivalsRefused } from "./xbench-rivals.mjs";
 
 const MACHINE = { model: "MacBook Pro (Mac17,9)", chip: "Apple M5 Pro", cores: 15, ram: "48 GB", macOS: "27.2 (26B5112a)" };
 const entry = (name, version, median, extra = {}) => ({ name, version, chromium: "155", median, min: median, max: median, n: 3, ...extra });
@@ -106,4 +106,83 @@ test("rivals over 60 days old or with a new major or minor version flag a full r
   assert.match(warnings[2], /^Helium was measured 62 days ago/);
   assert.deepEqual(rivalWarnings(mergeRivals(fresh(), stored()), { installed: { helium: "0.19.4.2" } }), []);
   assert.match(rivalWarnings(mergeRivals(fresh(), stored()), { installed: { helium: "1.0.0" } })[0], /a new major version/);
+});
+
+test("the four-page close is diagnosed, retained raw and never included in medians or paired wins", () => {
+  const row = { id: "memory-closed", kind: "session", lowerIsBetter: true, get: (s) => s.memory.closed.totalMB };
+  const sample = (browser, round, pagesClosed, mb) => ({
+    kind: "session", browser, round, key: `r${round}/session/${browser}`, pagesClosed,
+    memory: { closed: { totalMB: mb, processes: pagesClosed === 1 ? 7 : 10, kinds: { renderer: mb - 200, "utility:network": 10, browser: 190 } } },
+  });
+  const names = ["a", "b"], browsers = { a: {}, b: {} };
+  const bad = sample("b", 1, 4, 437);
+  const allBad = scoreRow(row, names, browsers, [bad]).browsers.b;
+  assert.equal(allBad.n, 0);
+  assert.equal(allBad.median, null);
+  assert.equal(allBad.groups, null);
+  assert.equal(allBad.warning, "INVALID (3 pages leaked)");
+  assert.equal(allBad.invalid[0].processes, 10);
+  assert.equal(allBad.invalid[0].totalMB, 437);
+  assert.equal(allBad.invalid[0].invalidReason, "close_leaked_pages");
+  const mixed = scoreRow(row, names, browsers, [bad, sample("a", 0, 1, 400), sample("a", 1, 1, 500), sample("b", 0, 1, 304)]);
+  assert.equal(mixed.browsers.b.groups.renderers, 104);
+  assert.equal(mixed.browsers.b.groups.N, 7);
+  assert.equal(mixed.browsers.b.median, 304);
+  assert.equal(mixed.comparisons.b.verdict, "NOISE");
+});
+
+test("a fast profile cannot silently reuse full idle windows", () => {
+  assert.throws(() => mergeRivals(fresh({ profile: "fast" }), stored()), /different idle profiles/);
+});
+
+test("a stored rival's failed close stays invalid in a partial rerun", () => {
+  const prior = stored();
+  prior.rows.push({ id: "memory-closed", lowerIsBetter: true, browsers: { dia: { median: 100, warning: "INVALID (3 pages leaked)" } } });
+  const result = mergeRivals(fresh(), prior);
+  assert.equal(result.valid, false);
+  assert.equal(result.rows.find((r) => r.id === "memory-closed").best, null);
+  assert.match(result.warnings.join(), /dia memory-closed · INVALID/);
+});
+
+test("repeated launches are paired by complete round before bootstrapping", () => {
+  const row = { id: "launch-link", kind: "link", lowerIsBetter: true, get: (s) => s.firstPaint };
+  const names = ["a", "b"], browsers = { a: {}, b: {} };
+  const samples = [0, 1, 2].flatMap((round) => names.flatMap((browser) => [0, 1].map((i) => ({
+    kind: "link", round, browser, key: `r${round}/link${i}/${browser}`, firstPaint: (browser === "a" ? 100 : 90) + i * 50,
+  }))));
+  const full = scoreRow(row, names, browsers, samples);
+  assert.equal(full.browsers.b.n, 6);
+  assert.equal(full.comparisons.b.n, 3);
+  assert.equal(full.comparisons.b.delta, -10);
+  const partial = scoreRow(row, names, browsers, samples.slice(0, -1));
+  assert.equal(partial.comparisons.b.n, 2);
+  assert.equal(partial.comparisons.b.outcome, "NOISE");
+});
+
+test("a stored failed session follows the retained measurements until that browser and phase are replaced", () => {
+  const failure = { browser: "dia", kind: "session", key: "r2/session/dia", failed: "lost DevTools" };
+  const prior = { ...stored(), valid: false, failures: [failure] };
+  const first = mergeRivals(fresh(), prior);
+  assert.equal(first.valid, false);
+  assert.deepEqual(first.failures, [failure]);
+  assert.ok(first.warnings.includes("INVALID r2/session/dia · lost DevTools"));
+  const dia = { dia: prior.browsers.dia };
+  const restore = { ...prior.rows[1], browsers: { dia: entry("Dia", "1.53.0", 400) } };
+  const launchOnly = mergeRivals(fresh({ browsers: dia, rows: [restore] }), first);
+  assert.equal(launchOnly.valid, false);
+  assert.deepEqual(launchOnly.failures, [failure]);
+  const newtab = { ...prior.rows[0], browsers: { dia: entry("Dia", "1.53.0", 81) } };
+  const rerun = mergeRivals(fresh({ browsers: dia, rows: [newtab] }), launchOnly);
+  assert.equal(rerun.valid, true);
+  assert.deepEqual(rerun.failures, []);
+  assert.doesNotMatch(rerun.warnings.join(), /lost DevTools/);
+});
+
+test("fresh and retained rival failures both survive without duplicate warnings", () => {
+  const earlier = { browser: "dia", key: "r2/session/dia", aborted: "input" };
+  const current = { browser: "ardia", key: "r0/session/ardia", failed: "timeout" };
+  const m = mergeRivals(fresh({ failures: [current], warnings: ["INVALID r0/session/ardia · timeout"] }), { ...stored(), failures: [earlier] });
+  assert.equal(m.valid, false);
+  assert.deepEqual(m.failures, [current, earlier]);
+  assert.deepEqual(m.warnings.filter((w) => w.startsWith("INVALID")), ["INVALID r0/session/ardia · timeout", "INVALID r2/session/dia · input"]);
 });

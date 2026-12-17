@@ -1,3 +1,4 @@
+import { checkedClose } from "./vitals/invariants.mjs";
 import { frameRows } from "./frames-phase.mjs";
 import { median } from "./median.mjs";
 import { PREMAIN_ROW_NAMES } from "./premain.mjs";
@@ -47,6 +48,9 @@ export function summary(res) {
     add("back to a profile: runs where it had to load again", [P.filter((r) => r.reloaded).length], "");
   }
   const S = res.session;
+  const closed = (r) => checkedClose(r)?.valid === false ? null : r.memory.closed;
+  const invalid = S.filter((r) => r.memory.closed && !closed(r));
+  if (invalid.length) add("INVALID after close (leaked pages or windows)", [invalid.length], "");
   for (const t of ["tabs1", "tabs20"]) {
     add(`idle CPU, ${t.slice(4)} tab(s) (all processes)`, S.map((r) => r.idle[t]?.total.cpu), "%", 2);
     add(`idle wakeups/s, ${t.slice(4)} tab(s) (all processes)`, S.map((r) => r.idle[t]?.total.wakeups), "/s", 1);
@@ -70,11 +74,11 @@ export function summary(res) {
     add("active tab loading: someone used the Mac (s, per run)", L.map((r) => (r.loaded?.input?.inputSecs ?? NaN) + (r.loading?.input?.inputSecs ?? NaN)), "s", 2);
     add("active tab loading: 1-minute load average (start and end of each run)", L.flatMap((r) => r.load), "", 1);
   }
-  for (const m of ["tabs1", "tabs10", "tabs20", "closed"]) add(`memory (phys_footprint), ${m === "closed" ? "after closing back to 1 tab" : m.slice(4) + " tab(s)"}`, S.map((r) => r.memory[m]?.totalMB), "MB");
+  for (const m of ["tabs1", "tabs10", "tabs20", "closed"]) add(`memory (phys_footprint), ${m === "closed" ? "after closing back to 1 tab" : m.slice(4) + " tab(s)"}`, S.map((r) => (m === "closed" ? closed(r) : r.memory[m])?.totalMB), "MB");
   add("memory, browser process, 10 tabs", S.map((r) => r.memory.tabs10?.kinds.browser), "MB");
   add("memory, browser process, 20 tabs", S.map((r) => r.memory.tabs20?.kinds.browser), "MB");
-  add("memory, browser process, after closing", S.map((r) => r.memory.closed?.kinds.browser), "MB");
-  for (const m of ["tabs1", "tabs10", "tabs20", "closed"]) {
+  add("memory, browser process, after closing", S.map((r) => closed(r)?.kinds.browser), "MB");
+  if (res.meta?.kind !== "gpui") for (const m of ["tabs1", "tabs10", "tabs20", "closed"]) {
     const at = m === "closed" ? "after closing" : `${m.slice(4)} tab(s)`;
     add(`JS heap (Hermes), ${at}`, S.map((r) => r.heap?.[m]?.heapMB), "MB", 1);
     add(`JS allocated, incl. garbage not yet collected (Hermes), ${at}`, S.map((r) => r.heap?.[m]?.allocatedMB), "MB", 2);
@@ -101,6 +105,8 @@ export function summary(res) {
     add(QUICK_ROW_NAMES.tabSwitch, Q.map((r) => median(r.tabSwitch)), "ms");
     add(QUICK_ROW_NAMES.idleWakeups, Q.map((r) => r.idle.tabs1?.kinds?.browser?.wakeups), "/s", 1);
     add(QUICK_ROW_NAMES.swipeTurnP99, Q.map((r) => r.swipe?.p99), "ms", 1);
+    add("quick: profile swipe → p99 over all measured turns", Q.map((r) => r.swipe?.turnP99), "ms", 1);
+    add("quick: display refresh rate", Q.map((r) => r.swipe?.displayHz), "Hz");
     add("quick: profile swipe → slowest main-thread turn", Q.map((r) => r.swipe?.max), "ms", 1);
     add("quick: profile swipes that switched the profile", Q.map((r) => r.swipe?.switched), "");
     add(QUICK_ROW_NAMES.newWindow, Q.map((r) => median(r.newWindow.map((w) => w.window))), "ms");
