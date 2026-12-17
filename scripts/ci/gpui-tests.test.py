@@ -6,6 +6,7 @@ import itertools
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -2496,6 +2497,44 @@ class ScopeTest(unittest.TestCase):
             _, mac_direct = gpui.scan_source_tree(root / "crates/ardia-app/src", "macos")
             self.assertIn(("adopt", "macos_crate_test"), mac_direct)
             self.assertIn(("adopt", "not_linux_test"), mac_direct)
+
+    def test_package_depth_fetches_both_crate_revisions_in_one_pack(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            remote = root / "remote.git"
+            clone = root / "partial"
+
+            def git(*args):
+                subprocess.run(["git", "-c", "user.email=test@example.org", "-c", "user.name=test",
+                                "-c", "commit.gpgsign=false", *args], cwd=root, check=True)
+
+            git("init", "-q")
+            src = root / "crates/ardia-engine/src"
+            src.mkdir(parents=True)
+            (src.parent / "Cargo.toml").write_text('[package]\nname = "ardia-engine"\n')
+            (src / "lib.rs").write_text('#[cfg(target_os = "macos")]\nmod desktop;\n')
+            for i in range(30):
+                (src / f"file{i}.rs").write_text(f"fn value_{i}() {{}}\n")
+            for value in (1, 2):
+                (src / "desktop.rs").write_text(f"fn value() -> u32 {{ {value} }}\n")
+                git("add", "crates")
+                git("commit", "-qm", str(value))
+            git("clone", "-q", "--bare", ".", remote)
+            git("-C", remote, "config", "uploadpack.allowFilter", "true")
+            git("-C", remote, "config", "uploadpack.allowAnySHA1InWant", "true")
+            git("clone", "-q", "--filter=blob:none", "--no-checkout", remote.as_uri(), clone)
+            wrapper = root / "upload-pack"
+            wrapper.write_text('#!/bin/sh\necho fetch >> "$0.calls"\nexec git-upload-pack "$@"\n')
+            wrapper.chmod(0o755)
+            git("-C", clone, "config", "remote.origin.uploadpack", shlex.quote(wrapper.as_posix()))
+            script = clone / "scripts/ci/gpui-plan.py"
+            script.parent.mkdir(parents=True)
+            script.write_bytes(Path(self.planner.__file__).read_bytes())
+            result = subprocess.check_output(
+                [sys.executable, "-I", script, "--package", "windows", "--base", "HEAD^"], cwd=clone,
+            )
+            self.assertEqual(result, b'{"full": false, "build": false}\n')
+            self.assertEqual(len((root / "upload-pack.calls").read_text().splitlines()), 1)
 
     def test_package_depth_skips_foreign_cfg_edits_and_zero_sha_falls_back_to_full(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(self.planner, "ROOT", Path(directory)):

@@ -456,23 +456,78 @@ def file_inner_allowed_os(text):
     return build_platforms(file_inner_builds(text))
 
 
-def git_read_files(revision, paths):
-    if not paths:
+def git_tree(revision):
+    listed = subprocess.check_output(["git", "ls-tree", "-r", "-z", revision], cwd=ROOT)
+    tree = {}
+    for record in listed.split(b"\0"):
+        if record:
+            meta, path = record.split(b"\t", 1)
+            _, kind, oid = meta.split()
+            if kind == b"blob":
+                tree[os.fsdecode(path)] = oid
+    return tree
+
+
+def promisor_remote():
+    config = subprocess.run(
+        ["git", "config", "--type=bool", "--get-regexp", r"^remote\..*\.promisor$"],
+        cwd=ROOT, capture_output=True, text=True,
+    )
+    remotes = re.findall(r"^remote\.(.+)\.promisor true$", config.stdout, re.MULTILINE)
+    if not remotes:
+        return None
+    return "origin" if "origin" in remotes else remotes[0]
+
+
+def prefetch_promisor_blobs(query):
+    remote = promisor_remote()
+    if not remote:
+        return
+    checked = subprocess.run(
+        ["git", "rev-list", "--missing=print", "--no-walk", "--stdin"],
+        input=query, cwd=ROOT, capture_output=True,
+    )
+    if checked.returncode:
+        return
+    missing = [line[1:] for line in checked.stdout.splitlines() if line.startswith(b"?")]
+    for start in range(0, len(missing), 10000):
+        fetched = subprocess.run(
+            ["git", "-c", "fetch.negotiationAlgorithm=noop", "fetch", "--no-tags", "--no-write-fetch-head",
+             "--no-auto-gc", "--recurse-submodules=no", "--no-filter", "--stdin", remote],
+            input=b"\n".join(missing[start:start + 10000]) + b"\n", cwd=ROOT, capture_output=True,
+        )
+        if fetched.returncode:
+            return
+
+
+def read_blobs(oids):
+    unique = dict.fromkeys(oids)
+    if not unique:
         return {}
-    query = "".join(f"{revision}:{path}\n" for path in paths).encode()
+    query = b"\n".join(unique) + b"\n"
+    prefetch_promisor_blobs(query)
     raw = subprocess.check_output(["git", "cat-file", "--batch"], input=query, cwd=ROOT)
     contents = {}
     pos = 0
-    for path in paths:
+    for oid in unique:
         newline = raw.index(b"\n", pos)
         header = raw[pos:newline].decode("utf-8", "replace")
         pos = newline + 1
         if header.endswith(" missing"):
             continue
         size = int(header.rsplit(" ", 1)[1])
-        contents[path] = raw[pos:pos + size].decode("utf-8", "replace")
+        contents[oid] = raw[pos:pos + size].decode("utf-8", "replace")
         pos += size + 1
     return contents
+
+
+def git_read_files(revision, paths):
+    if not paths:
+        return {}
+    tree = git_tree(revision)
+    files = {path: tree[path] for path in paths if path in tree}
+    blobs = read_blobs(files.values())
+    return {path: blobs[oid] for path, oid in files.items() if oid in blobs}
 
 
 def crate_dir_for(path, tree_files):
@@ -486,16 +541,20 @@ def crate_dir_for(path, tree_files):
     return "/".join(parts[:-1])
 
 
-def module_allowed_os(revision, crate_dir, tree_files, brace_end, *, prefer_production=False):
+def crate_sources(crate_dir, tree_files):
     prefix = f"{crate_dir}/" if crate_dir else ""
-    rs_files = sorted(path for path in tree_files if path.startswith(prefix) and path.endswith(".rs"))
+    manifest = f"{prefix}Cargo.toml"
+    return [path for path in tree_files if path == manifest or (path.startswith(prefix) and path.endswith(".rs"))]
+
+
+def module_allowed_os(revision, crate_dir, tree_files, brace_end, *, prefer_production=False, contents=None):
+    prefix = f"{crate_dir}/" if crate_dir else ""
+    if contents is None:
+        contents = git_read_files(revision, crate_sources(crate_dir, tree_files))
+    rs_files = sorted(path for path in contents if path.endswith(".rs"))
     if not rs_files:
         return {}
     manifest_path = f"{prefix}Cargo.toml"
-    to_read = list(rs_files)
-    if manifest_path in tree_files:
-        to_read.append(manifest_path)
-    contents = git_read_files(revision, to_read)
     rs_set = set(rs_files)
     roots = set()
     if manifest_path in contents:
@@ -642,32 +701,41 @@ def brace_end(text, open_pos):
 
 
 def code_changes(base, paths):
+    paths = [path for path in paths if not platform_path(path) and matches(path, ("*.rs", "*Cargo.toml"))]
+    if not paths:
+        return {}
     changes = {}
-    trees = {}
+    trees = {rev: git_tree(rev) for rev in (base, "HEAD")}
+    sources = {}
+    needed = set()
+    for revision, tree in trees.items():
+        changed = tree.keys() & paths
+        needed.update(tree[path] for path in changed)
+        crates = {crate_dir_for(path, tree) for path in changed if path.endswith(".rs")}
+        for crate_dir in crates:
+            files = crate_sources(crate_dir, tree)
+            sources[revision, crate_dir] = files
+            needed.update(tree[path] for path in files)
+    blob_cache = read_blobs(needed)
     gates = {}
-
-    def tree_for(revision):
-        if revision not in trees:
-            listed = subprocess.check_output(["git", "ls-tree", "-r", "--name-only", "-z", revision], cwd=ROOT)
-            trees[revision] = {os.fsdecode(p) for p in listed.split(b"\0") if p}
-        return trees[revision]
 
     def file_gate(revision, path):
         if not path.endswith(".rs"):
             return set()
-        tree_files = tree_for(revision)
+        tree_files = trees[revision]
         if path not in tree_files:
             return set()
         crate_dir = crate_dir_for(path, tree_files)
         key = (revision, crate_dir)
         if key not in gates:
-            gates[key] = module_allowed_os(revision, crate_dir, tree_files, brace_end, prefer_production=True)
+            contents = {name: blob_cache[tree_files[name]] for name in sources[key] if tree_files[name] in blob_cache}
+            gates[key] = module_allowed_os(
+                revision, crate_dir, tree_files, brace_end, prefer_production=True, contents=contents,
+            )
         allowed = gates[key].get(path)
         return set(allowed) if allowed and allowed != ALL_OS else set()
 
     for path in paths:
-        if platform_path(path) or not matches(path, ("*.rs", "*Cargo.toml")):
-            continue
         diff = subprocess.check_output(
             ["git", "diff", "--no-renames", "--no-color", "-U0", base, "HEAD", "--", path], cwd=ROOT,
         )
@@ -676,7 +744,9 @@ def code_changes(base, paths):
         for side, revision in ((0, base), (2, "HEAD")):
             ranges = [(int(h[side]), int(h[side + 1] or 1)) for h in hunks if h[side + 1] != "0"]
             if ranges:
-                text = subprocess.check_output(["git", "show", f"{revision}:{path}"], cwd=ROOT).decode("utf-8", "replace")
+                text = blob_cache.get(trees[revision].get(path))
+                if text is None:
+                    text = subprocess.check_output(["git", "show", f"{revision}:{path}"], cwd=ROOT).decode("utf-8", "replace")
                 platforms |= changed_platforms(text, ranges, brace_end)
                 platforms |= file_gate(revision, path)
                 if (path == "build.rs" or path.endswith("/build.rs")) and re.search(r"\bCARGO_CFG_TARGET_(?:OS|FAMILY)\b", text):
