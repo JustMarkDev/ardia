@@ -61,8 +61,12 @@ final class PopoverHost: NSObject {
     popover.show(
       relativeTo: Self.rect(header.anchor, in: view), of: view,
       preferredEdge: Self.edge(header.edge, in: view))
+    guard popover.isShown, let window = controller.view.window else {
+      finish()
+      return
+    }
     self.anchorWindow = anchorWindow
-    popover.contentViewController?.view.window?.makeKey()
+    window.makeKey()
     watchForDismissal()
   }
 
@@ -70,6 +74,10 @@ final class PopoverHost: NSObject {
     guard let popover, let data = json.data(using: .utf8),
       let header = try? JSONDecoder().decode(Header.self, from: data), header.kind == kind
     else { return }
+    guard popover.isShown, popover.contentViewController?.view.window != nil else {
+      finish()
+      return
+    }
     popover.appearance = NSAppearance(named: header.dark ? .darkAqua : .aqua)
     if header.anchor.count == 4, let view = anchorWindow?.contentView {
       let anchor = Self.rect(header.anchor, in: view)
