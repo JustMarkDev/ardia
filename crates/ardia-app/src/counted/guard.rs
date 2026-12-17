@@ -273,12 +273,21 @@ const REVIEWED: &[(&str, &str)] = &[
         "webkit/site_data/native.rs write_tracked block",
         "no-telemetry",
     ),
-    ("window_frames.rs after dispatch", "no-telemetry"),
-    ("window_frames.rs run_on_main dispatch", "no-telemetry"),
-    ("window_frames.rs restore_and_watch_aux block", "per-event"),
-    ("window_frames.rs restore_and_watch_aux block", "per-event"),
-    ("window_frames.rs watch block", "per-event"),
-    ("window_frames.rs watch block", "per-event"),
+    ("window_frames/macos/mod.rs after dispatch", "no-telemetry"),
+    (
+        "window_frames/macos/mod.rs run_on_main dispatch",
+        "no-telemetry",
+    ),
+    (
+        "window_frames/macos/utility.rs restore_and_watch_aux block",
+        "per-event",
+    ),
+    (
+        "window_frames/macos/utility.rs restore_and_watch_aux block",
+        "per-event",
+    ),
+    ("window_frames/macos/mod.rs watch block", "per-event"),
+    ("window_frames/macos/mod.rs watch block", "per-event"),
     ("window_roles.rs answer_for_class block", "no-telemetry"),
     ("meadow.rs cover_later dispatch", "no-telemetry"),
 ];

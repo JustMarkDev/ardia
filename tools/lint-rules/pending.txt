@@ -23,7 +23,7 @@ process-wide-mutable-static crates/ardia-app/src/app_icons.rs app icon paths and
 process-wide-mutable-static crates/ardia-app/src/automation_rules.rs rule run slots shared by every coordinator; per-coordinator, candidate for coordinator::Bridge
 process-wide-mutable-static crates/ardia-app/src/automations.rs app-link and recent-app registries and the connecting flag; per-coordinator, candidate for Bridge
 process-wide-mutable-static crates/ardia-app/src/bookmark_engine.rs bookmark files already read this run; per-coordinator, candidate for Bridge
-process-wide-mutable-static crates/ardia-app/src/child_cpu.rs CPU samples of this process's helper pids, process-wide by nature
+process-wide-mutable-static crates/ardia-app/src/child_cpu/macos.rs CPU samples of this process's helper pids, process-wide by nature
 process-wide-mutable-static crates/ardia-app/src/config_problems.rs the config-problems toast on screen; per-coordinator, candidate for Bridge
 process-wide-mutable-static crates/ardia-app/src/config_theme.rs the theme loaded from the config folder; per-coordinator, candidate for Bridge
 process-wide-mutable-static crates/ardia-app/src/content_blocker/menu_pick.rs the last right press for Hide Element; input state, candidate for control_scope::PerScope like peek_links::MOUSE

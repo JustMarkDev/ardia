@@ -13,7 +13,7 @@ use windows_sys::Win32::System::Threading::{
     PROCESS_QUERY_LIMITED_INFORMATION,
 };
 
-use super::{bytes_from_memory_counters, collect_descendants};
+use crate::child_cpu::{bytes_from_memory_counters, collect_descendants};
 
 const MAX_CHILDREN: usize = 1024;
 const MAX_DEPTH: u8 = 3;
