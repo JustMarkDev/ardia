@@ -1,0 +1,95 @@
+--- a/src/base/evloop.h
++++ b/src/base/evloop.h
+@@ -161,6 +161,15 @@
+     kError,
+   };
++  struct PreparedWait {
++    WaitResult result;
++    int event_fd = -1;
++    int notify_fd = -1;
++
++    WaitResult Poll() const;
++  };
++  PreparedWait PrepareWait();
++
+   // Waits on the event loop, returning with a state that is either ready, idle, or failed.
+-  WaitResult Wait();
++  WaitResult Wait() { return PrepareWait().Poll(); }
+
+   // The result of a dispatch operation.
+@@ -201,5 +210,5 @@
+   unique_fd notify_defer_fd_;
+
+-  void ClearNotifyDeferFd();
++  static void ClearNotifyDeferFd(int fd);
+
+   std::optional<EvLoop::SourceRef> AddTaskNoNotify(EvLoop::EventHandler handler);
+--- a/src/base/evloop.cc
++++ b/src/base/evloop.cc
+@@ -185,21 +185,28 @@
+ }
+
+-EvLoop::WaitResult EvLoop::Wait() {
++EvLoop::PreparedWait EvLoop::PrepareWait() {
+   int pending = sd_event_prepare(event_.get());
+   if (pending < 0) {
+     Errno(-pending) << "Failed to prepare event loop";
+-    return WaitResult::kError;
++    return {WaitResult::kError};
+   } else if (pending > 0) {
+     // No need to wait, we know some events are ready.
+-    ClearNotifyDeferFd();
+-    return WaitResult::kReady;
++    ClearNotifyDeferFd(notify_defer_fd_.get());
++    return {WaitResult::kReady};
++  }
++
++  int event_fd = sd_event_get_fd(event_.get());
++  ZYPAK_ASSERT_SD_ERROR(event_fd);
++  return {WaitResult::kIdle, event_fd, notify_defer_fd_.get()};
++}
++
++EvLoop::WaitResult EvLoop::PreparedWait::Poll() const {
++  if (result != WaitResult::kIdle) {
++    return result;
+   }
+
+   std::array<struct pollfd, 2> pfds;
+-
+-  pfds[0].fd = sd_event_get_fd(event_.get());
+-  ZYPAK_ASSERT_SD_ERROR(pfds[0].fd);
+-
+-  pfds[1].fd = notify_defer_fd_.get();
++  pfds[0].fd = event_fd;
++  pfds[1].fd = notify_fd;
+
+   pfds[0].events = pfds[1].events = POLLIN;
+@@ -220,5 +227,5 @@
+     if ((pfds[0].revents | pfds[1].revents) & POLLIN) {
+       if (pfds[1].revents & POLLIN) {
+-        ClearNotifyDeferFd();
++        ClearNotifyDeferFd(notify_fd);
+       }
+
+@@ -273,7 +280,7 @@
+ }
+
+-void EvLoop::ClearNotifyDeferFd() {
++void EvLoop::ClearNotifyDeferFd(int fd) {
+   std::uint64_t value;
+-  ZYPAK_ASSERT_WITH_ERRNO(eventfd_read(notify_defer_fd_.get(), &value) != -1 || errno == EAGAIN);
++  ZYPAK_ASSERT_WITH_ERRNO(eventfd_read(fd, &value) != -1 || errno == EAGAIN);
+ }
+
+--- a/src/dbus/internal/bus_thread.cc
++++ b/src/dbus/internal/bus_thread.cc
+@@ -150,7 +150,6 @@
+     Debug() << "Pumping bus thread";
+
+-    // Don't hold any lock while waiting, otherwise other threads won't be able to touch the bus at
+-    // all.
+-    switch (ev_.unsafe()->Wait()) {
++    auto wait = ev_.Acquire()->PrepareWait();
++    switch (wait.Poll()) {
+     case EvLoop::WaitResult::kIdle:
+       continue;
