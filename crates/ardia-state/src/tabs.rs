@@ -207,13 +207,14 @@ pub struct Tab {
 }
 
 pub fn same_page_key(a: &str, b: &str) -> bool {
-    fn key(url: &str) -> &str {
+    fn key(url: &str) -> (&str, &str) {
         let page = url.split_once('#').map_or(url, |(page, _)| page);
-        page.strip_suffix('/').unwrap_or(page)
+        let (path, query) = page.split_at(page.find('?').unwrap_or(page.len()));
+        (path.strip_suffix('/').unwrap_or(path), query)
     }
-    let a = key(a);
-    let b = key(b);
-    a == b || crate::omnibox::url::same_page(a, b)
+    let (a_path, a_query) = key(a);
+    let (b_path, b_query) = key(b);
+    a_query == b_query && crate::omnibox::url::same_page(a_path, b_path)
 }
 
 pub fn single_line(text: &str) -> String {
@@ -645,6 +646,35 @@ pub fn is_placeholder_title(title: &str, url: &str) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn pinned_page_preserves_query_slashes() {
+        assert!(!same_page_key(
+            "https://a.example/x?q=/",
+            "https://a.example/x?q="
+        ));
+        assert!(!same_page_key(
+            "https://a.example/x?q=/#top",
+            "https://a.example/x?q=#bottom"
+        ));
+    }
+
+    #[test]
+    fn pinned_page_ignores_path_slashes_and_fragments() {
+        assert!(same_page_key("https://a.example/x/", "https://a.example/x"));
+        assert!(same_page_key(
+            "https://a.example/x/?q=1",
+            "https://a.example/x?q=1"
+        ));
+        assert!(same_page_key(
+            "chrome://flags/#experiments",
+            "ardia://flags"
+        ));
+        assert!(same_page_key(
+            "https://a.example/x#one",
+            "https://a.example/x#two"
+        ));
+    }
 
     fn real_tab() -> Value {
         json!({
