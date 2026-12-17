@@ -75,7 +75,6 @@
     "crates/ardia-app/src/reconcile.rs": 3149,
     "crates/ardia-app/src/recorder.rs": 1346,
     "crates/ardia-app/src/report.rs": 1343,
-    "crates/ardia-app/src/screen_capture.rs": 613,
     "crates/ardia-app/src/screen_share.rs": 730,
     "crates/ardia-app/src/scripting.rs": 645,
     "crates/ardia-app/src/scripting/mac.rs": 869,

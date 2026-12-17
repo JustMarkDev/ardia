@@ -93,7 +93,7 @@ const REVIEWED: &[(&str, &str)] = &[
     ("mouse_gestures/mac.rs observe block", "per-event"),
     ("mouse_shortcuts.rs install block", "per-event"),
     ("native_messaging.rs observe_activation block", "per-event"),
-    ("notifications.rs post block", "no-telemetry"),
+    ("notifications/macos.rs post block", "no-telemetry"),
     ("notifications_freedesktop.rs listen thread", "per-event"),
     ("ntp_extras.rs change thread", "no-telemetry"),
     ("ntp_extras.rs set_sharing thread", "no-telemetry"),
