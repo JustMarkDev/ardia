@@ -17,6 +17,9 @@ use super::{
     QUEUED_LINK_LIFETIME, forward_lines_before, is_record_name, queueable,
 };
 
+mod forward;
+pub(super) use forward::window;
+
 const QUEUE_VERSION: u64 = 1;
 pub const SYSTEM_ALIASES: &[&str] = &["var", "tmp", "etc"];
 
@@ -407,7 +410,7 @@ pub(super) fn leave_for_later(
         let gone = std::fs::symlink_metadata(&file)
             .is_err_and(|problem| problem.kind() == io::ErrorKind::NotFound);
         return match reply {
-            Ok(Reply::Answered) if gone => delivered(),
+            Ok(Reply::Answered(_)) if gone => delivered(),
             Ok(Reply::Refused { code, message })
                 if code == "unknown_method" || message == crate::control_protocol::CONTROL_OFF =>
             {
@@ -416,7 +419,7 @@ pub(super) fn leave_for_later(
                     return delivered();
                 }
                 let urls: Vec<String> = queueable(&config.open_urls).into_iter().cloned().collect();
-                match forward_confirmed(&mut running, &urls) {
+                match forward::confirmed(&mut running, &urls) {
                     Ok(confirmed) if confirmed == urls.len() => {
                         claim_queued(&file);
                         delivered()
@@ -424,7 +427,7 @@ pub(super) fn leave_for_later(
                     _ => None,
                 }
             }
-            Ok(Reply::Answered) => {
+            Ok(Reply::Answered(_)) => {
                 log::warn!(
                     "the running Ardia reads another launch queue, so it can't take the links"
                 );
@@ -510,7 +513,7 @@ impl RunningArdia {
                 "the running Ardia hung up",
             ));
         }
-        let reply: Value = serde_json::from_str(&line)
+        let mut reply: Value = serde_json::from_str(&line)
             .map_err(|problem| io::Error::new(io::ErrorKind::InvalidData, problem))?;
         let answers_this = reply.get("id") == Some(&json!(id));
         let answers_the_connection = reply.get("id").is_none_or(Value::is_null);
@@ -521,8 +524,8 @@ impl RunningArdia {
             ));
         }
         let Some(error) = reply.get("error") else {
-            return if reply.get("result").is_some() {
-                Ok(Reply::Answered)
+            return if let Some(result) = reply.get_mut("result") {
+                Ok(Reply::Answered(result.take()))
             } else {
                 Err(io::Error::new(
                     io::ErrorKind::InvalidData,
@@ -551,20 +554,9 @@ impl RunningArdia {
 }
 
 enum Reply {
-    Answered,
+    Answered(Value),
     Later,
     Refused { code: String, message: String },
-}
-
-fn forward_confirmed(running: &mut RunningArdia, urls: &[String]) -> io::Result<usize> {
-    let mut confirmed = 0;
-    for (index, url) in urls.iter().enumerate() {
-        match running.ask(index + 1, "open_url", json!({ "url": url }))? {
-            Reply::Answered => confirmed += 1,
-            Reply::Later | Reply::Refused { .. } => break,
-        }
-    }
-    Ok(confirmed)
 }
 
 pub(super) fn is_pipe_disconnected_os(_problem: &io::Error) -> bool {

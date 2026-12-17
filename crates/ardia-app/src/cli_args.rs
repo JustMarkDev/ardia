@@ -1,6 +1,5 @@
 pub(crate) fn is_single_dash_launch_window(arg: &str) -> bool {
-    !cfg!(target_os = "macos")
-        && arg.starts_with('-')
+    arg.starts_with('-')
         && crate::launch_open::launch_window_switch(std::slice::from_ref(&arg)).is_some()
 }
 

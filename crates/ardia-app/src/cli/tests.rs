@@ -310,7 +310,6 @@ fn urls_switches_and_launch_services_noise_are_sorted() {
     );
 }
 
-#[cfg(not(target_os = "macos"))]
 #[test]
 fn single_dash_launch_window_switches_stay_switches_and_keep_the_next_link() {
     let home = [("HOME", "/Users/x")];
