@@ -171,14 +171,16 @@ def package_flags(packages, harnesses=()):
     return flags
 
 
-def workspace_manifest_names():
+def workspace_packages():
     metadata = json.loads(capture([
         "cargo", "metadata", "--locked", "--no-deps", "--format-version", "1",
     ]))
-    return {
-        Path(item["manifest_path"]).resolve(): item["name"]
-        for item in metadata["packages"]
-    }
+    return {item["name"]: item for item in metadata["packages"]}
+
+
+def workspace_manifest_names(workspace=None):
+    workspace = workspace if workspace is not None else workspace_packages()
+    return {Path(item["manifest_path"]).resolve(): name for name, item in workspace.items()}
 
 
 def cargo_profile_flags():
@@ -240,16 +242,19 @@ def build_all_tests(
     runtime=None,
     runtime_packages=None,
     active_executables=None,
+    target_flags=("--lib", "--bins", "--tests"),
+    manifest_names=None,
 ):
     command = [
         "cargo", "test", "--locked", "--no-run",
         *cargo_profile_flags(),
         "--message-format=json-render-diagnostics",
-        *flags, "--lib", "--bins", "--tests",
+        *flags, *target_flags,
     ]
     print("+", *(str(part) for part in command[:14]), flush=True)
     raw = capture(command)
-    manifest_names = workspace_manifest_names()
+    if manifest_names is None:
+        manifest_names = workspace_manifest_names()
     harnesses = {}
     standard = []
     translate_builds = []
@@ -1010,7 +1015,7 @@ def windows_libtest_jobs(standard, packages, *, focused=False):
         ]
         jobs += [LibtestJob(pkg, target, exe, manifest_dir, [name]) for name in singletons]
         jobs += [LibtestJob(pkg, target, exe, manifest_dir, chunk) for chunk in libtest_chunks(rest, LIBTEST_CHUNK_TESTS)]
-    if not expected:
+    if not expected and (not focused or "gpui_windows" in allowed):
         raise ValueError(
             f"windows: zero tests listed across {runnable} test binaries of {', '.join(sorted(allowed))}"
         )
@@ -1443,6 +1448,69 @@ def windows_tests_manifest(packages, harnesses, executables, standard, doctests,
     }
 
 
+def windows_named_batches(workspace, libs, named):
+    available = {
+        pkg: {(f"--{kind}", target["name"]) for target in workspace[pkg]["targets"]
+              for kind in target["kind"] if kind in ("bin", "test")}
+        for pkg in libs | named.keys()
+    }
+    targets = set().union(*named.values())
+
+    def compatible_libs(owners, flags):
+        return owners | {pkg for pkg in libs if not available[pkg] & flags}
+
+    if any((available[pkg] & targets) != wanted for pkg, wanted in named.items()):
+        for pkg, wanted in sorted(named.items()):
+            yield compatible_libs({pkg}, wanted), wanted
+    elif targets:
+        yield compatible_libs(set(named), targets), targets
+
+
+def build_focused_windows_tests(packages, harnesses, *, unify_packages=(), root=REPO, **options):
+    workspace = workspace_packages()
+    manifest_names = workspace_manifest_names(workspace)
+    allowed = set(packages)
+    libs = set()
+    named = {}
+    for pkg, target in harnesses:
+        named.setdefault(pkg, set()).add(("--test", target))
+    for pkg in sorted(allowed | set(unify_packages or ())):
+        native = pkg == "gpui_windows"
+        selectors = {} if native else discover_selectors(pkg, root=root, platform="windows")
+        custom = manifest_custom_harnesses(pkg, root=root) if pkg in allowed else set()
+        for target in workspace[pkg]["targets"]:
+            name, kinds = target["name"], target["kind"]
+            if not native and not any(selectors.get(name, ())):
+                continue
+            if "test" in kinds:
+                if pkg in allowed and name not in custom:
+                    named.setdefault(pkg, set()).add(("--test", name))
+            elif "bin" in kinds:
+                if pkg in allowed:
+                    named.setdefault(pkg, set()).add(("--bin", name))
+            elif set(kinds).intersection({"lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"}):
+                libs.add(pkg)
+
+    def focused_flags(batch):
+        return package_flags(batch, [pair for pair in WINDOWS_HARNESSES if pair[0] in batch])
+
+    standard = []
+    executables = {}
+    if libs:
+        _, standard = build_all_tests(
+            focused_flags(libs), target_flags=["--lib"], manifest_names=manifest_names, **options,
+        )
+    for batch, targets in windows_named_batches(workspace, libs, named):
+        expected = [pair for pair in harnesses if pair[0] in batch and ("--test", pair[1]) in targets]
+        built, entries = build_all_tests(
+            focused_flags(batch), expected,
+            target_flags=[arg for pair in sorted(targets) for arg in pair], manifest_names=manifest_names, **options,
+        )
+        executables.update(built)
+        standard.extend(entries)
+    return executables, standard
+
+
 def build_windows_tests(
     packages,
     out_dir,
@@ -1454,22 +1522,25 @@ def build_windows_tests(
 ):
     focused = run_harnesses == "focused"
     harnesses = windows_harnesses(run_harnesses, packages)
-    build_packages = sorted(set(packages) | set(unify_packages or ()))
-    extra_packages = set(build_packages) - set(packages)
-    build_harnesses = windows_harnesses("all", build_packages) if extra_packages else harnesses
-    pkg_flags = package_flags(build_packages, build_harnesses)
     allowed = set(packages)
+    extra_packages = set(unify_packages or ()) - allowed
     allowed_harnesses = set(harnesses)
     runtime_pkgs = allowed | {pkg for pkg, _ in harnesses}
     runtime = set()
     active = set() if prune_stale else None
-    executables, standard = build_all_tests(
-        pkg_flags,
-        harnesses,
+    options = dict(
         runtime=runtime,
         runtime_packages=runtime_pkgs if extra_packages else None,
         active_executables=active,
     )
+    if focused:
+        executables, standard = build_focused_windows_tests(
+            packages, harnesses, unify_packages=extra_packages, root=root, **options,
+        )
+    else:
+        build_harnesses = windows_harnesses("all") if extra_packages else harnesses
+        pkg_flags = package_flags(allowed | extra_packages, build_harnesses)
+        executables, standard = build_all_tests(pkg_flags, harnesses, **options)
     if prune_stale:
         prune_stale_executables(active)
     custom = {(pkg, target) for pkg in runtime_pkgs for target in manifest_custom_harnesses(pkg, root=root)}
@@ -1567,10 +1638,12 @@ def run_windows(packages, output, *, run_harnesses=False, shard=(1, 1), archive=
     first = index == 1
     focused = run_harnesses == "focused"
     harnesses = windows_harnesses(run_harnesses, packages)
-    if archive is None:
+    if archive is None and focused:
+        executables, standard = build_focused_windows_tests(packages, harnesses)
+    elif archive is None:
         pkg_flags = package_flags(packages, harnesses)
         executables, standard = build_all_tests(pkg_flags, harnesses)
-        doctests = lambda: (0, 0) if focused else run_doctests(pkg_flags)
+        doctests = lambda: run_doctests(pkg_flags)
     else:
         executables, standard, counted = load_windows_tests(archive, packages, harnesses, require_doctests=not focused)
         doctests = lambda: counted
