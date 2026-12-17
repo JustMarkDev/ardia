@@ -678,6 +678,10 @@ def discover_selectors(package, root=REPO, *, platform="macos"):
     return targets
 
 
+def focused_target(selected, target):
+    return selected is None or any(selected.get(target, ()))
+
+
 def is_selected(target_selectors, target, test_name):
     if target not in target_selectors:
         return False
@@ -712,7 +716,9 @@ def partition_flags(partition):
     return ["--partition", partition] if partition else []
 
 
-def list_nextest(flags, allowed_packages=None, custom_harnesses=(), filter_expr=None, partition=None, *, archive_file=None):
+def list_nextest(
+    flags, allowed_packages=None, custom_harnesses=(), filter_expr=None, partition=None, *, archive_file=None, selectors=None,
+):
     if archive_file is not None:
         command = [
             "cargo-nextest", "nextest", "list",
@@ -732,6 +738,8 @@ def list_nextest(flags, allowed_packages=None, custom_harnesses=(), filter_expr=
     for binary_id, suite in data["rust-suites"].items():
         package, target = suite["package-name"], suite["binary-name"]
         if allowed_packages is not None and package not in allowed_packages:
+            continue
+        if selectors is not None and not focused_target(selectors[package], target):
             continue
         if (package, target) in custom_set:
             continue
@@ -1505,25 +1513,29 @@ def windows_tests_manifest(packages, harnesses, executables, standard, doctests,
     }
 
 
-def focused_named_batches(workspace, libs, named):
-    available = {
-        pkg: {(f"--{kind}", target["name"]) for target in workspace[pkg]["targets"]
-              for kind in target["kind"] if kind in ("bin", "test")}
-        for pkg in libs | named.keys()
-    }
+def focused_named_batches(workspace, unified, named, *, include_lib, platform, root):
     targets = set().union(*named.values())
+    blocked = {pair: set() for pair in targets}
+    for pkg in unified:
+        for target in workspace[pkg]["targets"]:
+            for kind in target["kind"]:
+                pair = (f"--{kind}", target["name"])
+                if pair not in targets or pair in named.get(pkg, ()):
+                    continue
+                path = repo_relative(target["src_path"], root)
+                if planner_cfg_helpers().platform_path(path) not in (None, platform) or (
+                    kind == "test" and target["name"] in manifest_custom_harnesses(pkg, root=root)
+                ):
+                    blocked[pair].add(pkg)
 
-    def compatible_libs(owners, flags):
-        return owners | {pkg for pkg in libs if not available[pkg] & flags}
-
-    if any((available[pkg] & targets) != wanted for pkg, wanted in named.items()):
-        for pkg, wanted in sorted(named.items()):
-            yield compatible_libs({pkg}, wanted), wanted
-    elif targets:
-        yield compatible_libs(set(named), targets), targets
+    batches = {frozenset(unified): [("--lib",)]} if include_lib else {}
+    for pair in sorted(targets):
+        batch = frozenset(unified - blocked[pair])
+        batches.setdefault(batch, []).append(pair)
+    return batches
 
 
-def focused_test_batches(workspace, packages, harnesses, selectors, *, root=REPO):
+def focused_test_batches(workspace, packages, harnesses, selectors, *, platform, root=REPO):
     allowed = set(packages)
     libs = set()
     named = {}
@@ -1533,7 +1545,7 @@ def focused_test_batches(workspace, packages, harnesses, selectors, *, root=REPO
         custom = manifest_custom_harnesses(pkg, root=root) if pkg in allowed else set()
         for target in workspace[pkg]["targets"]:
             name, kinds = target["name"], target["kind"]
-            if selected is not None and not any(selected.get(name, ())):
+            if not focused_target(selected, name):
                 continue
             if "test" in kinds:
                 if pkg in allowed and name not in custom:
@@ -1544,12 +1556,11 @@ def focused_test_batches(workspace, packages, harnesses, selectors, *, root=REPO
             elif set(kinds).intersection({"lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"}):
                 libs.add(pkg)
 
-    unified = libs | {pkg for pkg, selected in selectors.items() if selected is None}
-    if libs & allowed:
-        yield unified, ["--lib"], []
-    for batch, targets in focused_named_batches(workspace, unified, named):
+    unified = libs | set(named) | {pkg for pkg, selected in selectors.items() if selected is None}
+    batches = focused_named_batches(workspace, unified, named, include_lib=bool(libs & allowed), platform=platform, root=root)
+    for batch, targets in batches.items():
         expected = [pair for pair in harnesses if pair[0] in batch and ("--test", pair[1]) in targets]
-        yield batch, [arg for pair in sorted(targets) for arg in pair], expected
+        yield batch, [arg for target in targets for arg in target], expected
 
 
 def focused_selectors(packages, unify_packages, platform, native, *, root=REPO):
@@ -1565,13 +1576,24 @@ def build_focused_windows_tests(packages, harnesses, *, unify_packages=(), root=
     selectors = focused_selectors(packages, unify_packages, "windows", {"gpui_windows"}, root=root)
     standard = []
     executables = {}
-    for batch, targets, expected in focused_test_batches(workspace, packages, harnesses, selectors, root=root):
+    allowed = set(packages)
+    runtime = options.get("runtime")
+    for batch, targets, expected in focused_test_batches(
+        workspace, packages, harnesses, selectors, platform="windows", root=root,
+    ):
         flags = package_flags(batch, [pair for pair in WINDOWS_HARNESSES if pair[0] in batch])
         built, entries = build_all_tests(
             flags, expected, target_flags=targets, manifest_names=manifest_names, **options,
         )
-        executables.update(built)
-        standard.extend(entries)
+        executables.update((pair, built[pair]) for pair in expected)
+        for entry in entries:
+            pkg, target, kinds, exe, _ = entry
+            if "test" in kinds and (pkg, target) in expected:
+                continue
+            if pkg in allowed and focused_target(selectors[pkg], target):
+                standard.append(entry)
+            elif runtime is not None:
+                runtime.discard(exe)
     return executables, standard
 
 
@@ -1833,7 +1855,7 @@ def build_macos_tests(packages, harnesses, all_tests, unify_packages, active):
     selectors = focused_selectors(packages, unify_packages, "macos", MACOS_ONLY_TEST_CRATES)
     executables = {}
     batches = []
-    for batch, targets, expected in focused_test_batches(workspace, packages, harnesses, selectors):
+    for batch, targets, expected in focused_test_batches(workspace, packages, harnesses, selectors, platform="macos"):
         flags = package_flags(batch, expected)
         built, _ = build_all_tests(
             flags, expected, target_flags=targets, manifest_names=manifest_names, active_executables=active,
@@ -1894,6 +1916,7 @@ def run_macos(
     for flags in batches:
         data, inventory, skipped, identities, allowed_binaries = list_nextest(
             flags, allowed_packages=allowed_packages, custom_harnesses=harnesses, filter_expr=base_filter,
+            selectors=None if all_tests else selectors,
         )
         expected.update(inventory)
         ignored.update(skipped)
@@ -1910,7 +1933,7 @@ def run_macos(
                     by_binary.setdefault(binary_id, []).append(test)
         if selected:
             expr = base_filter
-            if not all_tests and selected != inventory:
+            if not all_tests and (selected != inventory or len(allowed_binaries) != len(data["rust-suites"])):
                 expr = " | ".join(
                     f"(binary_id(={bid}) & (" + " | ".join(f"test(={t})" for t in tests) + "))"
                     for bid, tests in by_binary.items()
