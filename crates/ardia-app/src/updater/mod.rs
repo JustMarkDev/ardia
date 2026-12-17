@@ -151,7 +151,7 @@ pub struct Updater {
 thread_local! {
     static UPDATER: RefCell<Option<Updater>> = const { RefCell::new(None) };
     static NOTED: RefCell<Vec<SwitchEvent>> = const { RefCell::new(Vec::new()) };
-    static CHANNEL: std::cell::Cell<UpdateChannel> = const { std::cell::Cell::new(UpdateChannel::Stable) };
+    static CHANNEL: SharedChannel = SharedChannel::default();
     static START_GENERATION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
@@ -199,6 +199,7 @@ fn deferred_start_if(generation: u64, isolated: bool, background: bool, stopped:
 
 pub(crate) fn start_for(coordinator: &std::sync::Arc<crate::coordinator::AppCoordinator>) {
     platform::attach(coordinator);
+    CHANNEL.with(|current| current.set(saved_channel()));
     let told = std::sync::Arc::downgrade(coordinator);
     on_pending_change(move || {
         if let Some(coordinator) = told.upgrade() {
@@ -277,7 +278,9 @@ pub fn flush_settings(wait_at_most: Duration) {
 }
 
 pub fn current_channel() -> UpdateChannel {
-    CHANNEL.with(|current| current.get())
+    CHANNEL
+        .with(SharedChannel::get)
+        .unwrap_or(UpdateChannel::Stable)
 }
 
 impl Updater {
@@ -352,10 +355,7 @@ impl Updater {
     }
 
     pub fn channel(&self) -> UpdateChannel {
-        chosen_channel(
-            platform::default_string(CHANNEL_DEFAULTS_KEY).as_deref(),
-            Self::build_channel,
-        )
+        saved_channel()
     }
 
     fn remember_channel(&self) {

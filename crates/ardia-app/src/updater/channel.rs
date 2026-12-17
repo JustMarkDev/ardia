@@ -1,4 +1,32 @@
+use std::sync::Arc;
+
 use ardia_ui::host::UpdateChannel;
+use parking_lot::Mutex;
+
+#[derive(Clone, Default)]
+pub(super) struct SharedChannel(Arc<Mutex<Option<UpdateChannel>>>);
+
+impl SharedChannel {
+    pub(super) fn set(&self, channel: UpdateChannel) {
+        *self.0.lock() = Some(channel);
+    }
+
+    pub(super) fn get(&self) -> Option<UpdateChannel> {
+        *self.0.lock()
+    }
+}
+
+pub(crate) fn channel_for_reports() -> impl Fn() -> Option<&'static str> + Send + 'static {
+    let channel = super::CHANNEL.with(Clone::clone);
+    move || channel.get().map(channel_name)
+}
+
+pub(super) fn saved_channel() -> UpdateChannel {
+    chosen_channel(
+        super::platform::default_string(super::CHANNEL_DEFAULTS_KEY).as_deref(),
+        super::platform::build_channel,
+    )
+}
 
 pub fn display_version(version: &str) -> String {
     let Some(at) = version.rfind("-nightly.") else {
@@ -51,5 +79,24 @@ pub fn allowed_channels(channel: UpdateChannel) -> &'static [&'static str] {
     match channel {
         UpdateChannel::Nightly => &["nightly"],
         UpdateChannel::Stable => &[],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reports_wait_for_the_saved_channel_and_follow_switches_across_threads() {
+        let report = channel_for_reports();
+        assert_eq!(report(), None);
+        super::super::CHANNEL.with(|current| {
+            current.set(chosen_channel(Some("nightly"), || UpdateChannel::Stable));
+            std::thread::scope(|scope| {
+                assert_eq!(scope.spawn(&report).join().unwrap(), Some("nightly"));
+                current.set(UpdateChannel::Stable);
+                assert_eq!(scope.spawn(&report).join().unwrap(), Some("stable"));
+            });
+        });
     }
 }

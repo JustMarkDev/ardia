@@ -229,7 +229,7 @@ pub fn send_daily_ping(
 pub fn start_daily(
     client: std::sync::Arc<Client>,
     existing_install: bool,
-    channel: Option<String>,
+    channel: impl Fn() -> Option<&'static str> + Send + 'static,
 ) {
     let scope = crate::scope::Carried::here();
     let _ = std::thread::Builder::new()
@@ -237,7 +237,11 @@ pub fn start_daily(
         .spawn(move || scope.run(|| daily_loop(client, existing_install, channel)));
 }
 
-fn daily_loop(client: std::sync::Arc<Client>, existing_install: bool, channel: Option<String>) {
+fn daily_loop(
+    client: std::sync::Arc<Client>,
+    existing_install: bool,
+    channel: impl Fn() -> Option<&'static str>,
+) {
     let mut failures = 0u32;
     std::thread::sleep(FIRST_PING_DELAY);
     loop {
@@ -245,7 +249,9 @@ fn daily_loop(client: std::sync::Arc<Client>, existing_install: bool, channel: O
         {
             return;
         }
-        let result = send_daily_ping(&client, existing_install, channel.as_deref(), now_ms());
+        let result = channel().map_or(DailyResult::Failed, |name| {
+            send_daily_ping(&client, existing_install, Some(name), now_ms())
+        });
         let delay = if result == DailyResult::Failed {
             failures += 1;
             retry_delay_ms(failures)

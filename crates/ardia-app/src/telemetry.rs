@@ -236,9 +236,8 @@ pub fn start(data_dir: &Path, scratch: bool, has_saved_session: bool) {
     ardia_telemetry::crash::install_panic_hook();
     if let Some(client) = ardia_telemetry::client() {
         let existing = existing_install_for_daily(data_dir, has_saved_session);
-        ardia_telemetry::daily::start_daily(client, existing, None);
-    }
-    if let Some(client) = ardia_telemetry::client() {
+        let channel = crate::updater::channel_for_reports();
+        ardia_telemetry::daily::start_daily(client.clone(), existing, channel);
         client.every(
             ardia_telemetry::HOUR,
             Some(ardia_telemetry::HOUR),

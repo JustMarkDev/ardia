@@ -116,6 +116,8 @@ FROM exposures GROUP BY variant;
 
 ## App and installs
 
+GPUI builds 0.2.50, 0.2.51 and their nightlies sent an empty channel. To include those nightlies in daily counts, count rows with `channel = 'nightly'` or a version ending in `-nightly.N`.
+
 ```sql
 -- Active users from the daily count. No ID: each copy sends one row per UTC day, flagged `first` (first ever),
 -- `weekly` (first in its ISO week) and `monthly` (first in its calendar month), so counting rows gives
