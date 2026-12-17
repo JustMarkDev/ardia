@@ -46,8 +46,16 @@ if [ "$profile" = dev ]; then
 fi
 root=$(cd "$(dirname "$0")/../.." && pwd)
 case "$cpu" in
-  x64) machine=x86_64; zig_sha256=24aeeec8af16c381934a6cd7d95c807a8cb2cf7df9fa40d359aa884195c4716c; rustflags_var=CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS ;;
-  arm64) machine=aarch64; zig_sha256=f7a654acc967864f7a050ddacfaa778c7504a0eca8d2b678839c21eea47c992b; rustflags_var=CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS ;;
+  x64)
+    machine=x86_64
+    zig_sha256=24aeeec8af16c381934a6cd7d95c807a8cb2cf7df9fa40d359aa884195c4716c
+    zigbuild_sha256=32581c8e13f27a807bb244aaaac870522f5b51263c766cf77b1a99771ce9fa5c
+    rustflags_var=CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS ;;
+  arm64)
+    machine=aarch64
+    zig_sha256=f7a654acc967864f7a050ddacfaa778c7504a0eca8d2b678839c21eea47c992b
+    zigbuild_sha256=70bb4c9cc71a6d16211b9079996e3cd588671053312adeff4d043499ed887601
+    rustflags_var=CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS ;;
   *) die "--cpu needs x64 or arm64" ;;
 esac
 [ "$(uname -s)-$(uname -m)" = "Linux-$machine" ] || die "building for $cpu requires a Linux $machine host"
@@ -94,11 +102,19 @@ if [ ! -x "$zig_bin" ]; then
   settle "$staging/zig" "$zig_home" "$zig_bin"
 fi
 if [ ! -x "$zigbuild_bin" ]; then
-  cargo install --locked --quiet cargo-zigbuild --version "$zigbuild_version" --root "$staging/zigbuild" >&2 \
-    || die "couldn't install cargo-zigbuild $zigbuild_version"
+  package="cargo-zigbuild-$target"
+  archive="$staging/$package.tar.xz"
+  curl -fsSL --retry 3 -o "$archive" "https://github.com/rust-cross/cargo-zigbuild/releases/download/v$zigbuild_version/$package.tar.xz" \
+    || die "couldn't download cargo-zigbuild $zigbuild_version"
+  echo "$zigbuild_sha256  $archive" | sha256sum -c --quiet >&2 || die "cargo-zigbuild $zigbuild_version doesn't match its pinned SHA-256"
+  mkdir -p "$staging/zigbuild/bin"
+  tar -xJf "$archive" -C "$staging/zigbuild/bin" --strip-components=1 "$package/cargo-zigbuild"
+  chmod +x "$staging/zigbuild/bin/cargo-zigbuild"
   settle "$staging/zigbuild" "$zigbuild_home" "$zigbuild_bin"
 fi
 [ "$("$zig_bin" version)" = "$zig_version" ] || die "$zig_bin isn't zig $zig_version"
+[ -x "$zigbuild_bin" ] && [ "$("$zigbuild_bin" --version)" = "cargo-zigbuild $zigbuild_version" ] \
+  || die "$zigbuild_bin isn't cargo-zigbuild $zigbuild_version"
 export CARGO_ZIGBUILD_ZIG_COMMAND="$zig_bin"
 export CARGO_ZIGBUILD_ZIG_COMMAND_ARGS=""
 export CARGO_ZIGBUILD_ZIG_PATH="$zig_bin"
