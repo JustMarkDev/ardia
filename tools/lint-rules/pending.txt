@@ -42,7 +42,8 @@ process-wide-mutable-static crates/ardia-app/src/library_actions.rs download flo
 process-wide-mutable-static crates/ardia-app/src/link_sources.rs senders of links from other apps waiting to be matched; per-coordinator, candidate for Bridge
 process-wide-mutable-static crates/ardia-app/src/meadow.rs meadow shader events and shown state for the process's one meadow renderer
 process-wide-mutable-static crates/ardia-app/src/mouse_shortcuts.rs page mouse-button presses and held buttons; input state, candidate for control_scope::PerScope
-process-wide-mutable-static crates/ardia-app/src/native_messaging.rs native-messaging launch probe and watched user-data directory for app-activation resyncs; process-wide observer
+process-wide-mutable-static crates/ardia-app/src/native_messaging/macos.rs watched user-data directory for app-activation resyncs; process-wide observer
+process-wide-mutable-static crates/ardia-app/src/native_messaging/mod.rs native-messaging launch probe
 process-wide-mutable-static crates/ardia-app/src/os_secrets/secret_service.rs the Secret Service session and the lost sessions it replaced; one D-Bus client per process keeps gnome-keyring from aborting on session churn, and a lost session stays open so its Close never reaches a restarted keyring
 process-wide-mutable-static crates/ardia-app/src/page_swipe.rs page swipes in flight; input state, candidate for control_scope::PerScope
 process-wide-mutable-static crates/ardia-app/src/plugins/mod.rs plugin commits waiting for their tab to bind; per-coordinator, candidate for Bridge

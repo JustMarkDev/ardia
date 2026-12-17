@@ -54,7 +54,6 @@
     "crates/ardia-app/src/live/sources.rs": 1572,
     "crates/ardia-app/src/media.rs": 812,
     "crates/ardia-app/src/menu_bridge.rs": 1759,
-    "crates/ardia-app/src/native_messaging.rs": 1420,
     "crates/ardia-app/src/native_ui/shell.rs": 967,
     "crates/ardia-app/src/notifications_freedesktop.rs": 1783,
     "crates/ardia-app/src/notifications_toast.rs": 672,
