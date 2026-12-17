@@ -58,6 +58,7 @@ NSWindowCollectionBehavior LittleWindowBehavior(NSWindow *window, NSWindowCollec
 
 __weak NSWindow *gPopupOpener;
 __weak NSWindow *gOpeningPopup;
+uint64_t gPopupGeneration;
 
 BOOL FollowsToActiveSpace(NSWindow *opener) {
   return MarkedToJoinFullScreenSpaces(opener) && (opener.collectionBehavior & NSWindowCollectionBehaviorMoveToActiveSpace);
@@ -149,17 +150,20 @@ extern "C" void ardia_bridge_prepare_little_link_window(void *window) {
 }
 
 void ardia_host::ChromeAppWindowFrom(NSWindow *opener) {
+  const uint64_t generation = ++gPopupGeneration;
   gOpeningPopup = nil;
   gPopupOpener = nil;
   if (!opener || (!FollowsToActiveSpace(opener) && opener.level < NSFloatingWindowLevel)) return;
   gPopupOpener = opener;
   dispatch_async(dispatch_get_main_queue(), ^{
-    if (gPopupOpener && gOpeningPopup) {
-      FloatWithOpener(gOpeningPopup, gPopupOpener);
-      SettleWhenOpenerCloses(gOpeningPopup, gPopupOpener);
-    }
+    if (generation != gPopupGeneration) return;
+    NSWindow *popup = gOpeningPopup;
+    NSWindow *popupOpener = gPopupOpener;
     gPopupOpener = nil;
     gOpeningPopup = nil;
+    if (!popup || !popupOpener) return;
+    FloatWithOpener(popup, popupOpener);
+    SettleWhenOpenerCloses(popup, popupOpener);
   });
 }
 

@@ -31,6 +31,16 @@ static void Expect(bool held, const char *what) {
   if (!held) gFailures++;
 }
 
+static void DrainMainQueue() {
+  __block bool drained = false;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    drained = true;
+    CFRunLoopStop(CFRunLoopGetMain());
+  });
+  CFRunLoopRunInMode(kCFRunLoopDefaultMode, 5, false);
+  Expect(drained, "the main queue reached the popup settlement barrier");
+}
+
 @interface ACMainWindowStandIn : NSWindow
 @property(nonatomic) BOOL fullScreenElsewhere;
 @end
@@ -88,10 +98,7 @@ static void CheckLittleLinkWindow() {
   NSWindow *next = popout();
   Expect(![next _isNonactivatingPanel] && (next.collectionBehavior & NSWindowCollectionBehaviorFullScreenPrimary),
          "the next window does not inherit the popup behavior");
-  auto settle = ^{
-    [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
-  };
-  settle();
+  DrainMainQueue();
   NSWindow *little = popout();
   little.level = NSFloatingWindowLevel;
   ardia_host::ChromeAppWindowFrom(little);
@@ -100,12 +107,26 @@ static void CheckLittleLinkWindow() {
   Expect(![floated _isNonactivatingPanel] && (floated.collectionBehavior & NSWindowCollectionBehaviorFullScreenPrimary),
          "a popup on an ordinary desktop keeps its Space behavior");
   floated.level = NSNormalWindowLevel;
-  settle();
+  DrainMainQueue();
   Expect(floated.level == NSFloatingWindowLevel, "a level Chrome sets while opening the popup does not put it behind");
+  ardia_host::ChromeAppWindowFrom(preview);
+  NSWindow *first = popout();
+  __block NSWindow *second = nil;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    second.level = NSNormalWindowLevel;
+  });
+  ardia_host::ChromeAppWindowFrom(little);
+  second = popout();
+  Expect(second.level == NSFloatingWindowLevel, "the second popup immediately inherits its own opener's level");
+  DrainMainQueue();
+  Expect(second.level == NSFloatingWindowLevel, "the first popup's callback leaves the second free to reapply its floating level");
   NSWindow *later = popout();
   Expect(later.level == NSNormalWindowLevel, "a window opened afterwards stays at the normal level");
   [little close];
   Expect(floated.level == NSNormalWindowLevel, "the popup stops floating once its opener closes");
+  Expect(second.level == NSNormalWindowLevel, "the second popup stops floating when its own opener closes");
+  [second close];
+  [first close];
   [later close];
   [floated close];
   [next close];
