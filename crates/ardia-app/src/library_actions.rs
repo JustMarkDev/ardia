@@ -483,7 +483,7 @@ impl AppCoordinator {
             );
         }
         self.spawn_under(crate::counted::token(), async move {
-            crate::native_ui::popup_menu(
+            crate::popup_host::popup_menu(
                 &items,
                 bounds,
                 Box::new(move |chosen| {

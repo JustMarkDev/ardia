@@ -171,6 +171,7 @@ pub mod pip_telemetry;
 pub mod plugins;
 pub mod pointer_hold;
 pub mod policy;
+pub mod popup_host;
 #[cfg(unix)]
 pub(crate) use ardia_fs::posix;
 pub mod power_up;

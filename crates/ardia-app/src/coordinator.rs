@@ -180,6 +180,10 @@ pub enum ShellEffect {
         command: String,
         mouse_flags: Option<u64>,
     },
+    DismissOverlay {
+        window: WindowId,
+        generation: u64,
+    },
     RunPageShortcut {
         window: WindowId,
         command: String,
@@ -462,8 +466,7 @@ pub struct Bridge {
     pub(crate) chrome_recoverable: HashSet<WindowId>,
     pub(crate) page_presses: HashSet<WindowId>,
     pub(crate) pages_to_refocus: HashMap<WindowId, Vec<TabId>>,
-    #[cfg(windows)]
-    pub(crate) page_inert_wanted: HashSet<WindowId>,
+    pub(crate) overlay_holds: crate::popup_host::OverlayHolds,
     pub(crate) placed_slots:
         HashMap<WindowId, HashMap<EngineTabId, crate::reconcile::SlotPlacement>>,
     pub(crate) page_slot_retries: HashMap<WindowId, std::time::Instant>,
@@ -3693,12 +3696,7 @@ impl UiHost for AppCoordinator {
         if self.is_shutting_down() || self.store.snapshot().window(window.as_str()).is_none() {
             return;
         }
-        let holes = if self.engine().is_some_and(|engine| {
-            matches!(
-                engine.backend(),
-                ardia_engine::EngineBackend::Windows | ardia_engine::EngineBackend::Linux
-            )
-        }) {
+        let holes = if crate::popup_host::needs_page_holes(self.backend()) {
             holes
         } else {
             Vec::new()
@@ -4364,7 +4362,7 @@ impl UiHost for AppCoordinator {
         &self,
         items: Vec<ardia_ui::NativeMenuItem>,
     ) -> Option<futures::channel::oneshot::Receiver<Option<String>>> {
-        cfg!(target_os = "macos").then(|| self.native_menu(items))
+        self.native_menus().then(|| self.native_menu(items))
     }
 
     fn show_popup_menu(
@@ -4377,11 +4375,11 @@ impl UiHost for AppCoordinator {
     }
 
     fn native_menus(&self) -> bool {
-        cfg!(target_os = "macos")
+        crate::popup_host::native_menus()
     }
 
     fn native_popovers(&self) -> bool {
-        crate::native_popover::available() && !self.config.background
+        crate::popup_host::native_popovers(self.config.background)
     }
 
     fn show_popover(
@@ -4390,16 +4388,16 @@ impl UiHost for AppCoordinator {
     ) -> Option<futures::channel::mpsc::UnboundedReceiver<ardia_ui::native_popover::PopoverEvent>>
     {
         self.native_popovers()
-            .then(|| crate::native_popover::show(&json))
+            .then(|| crate::popup_host::with_bridge(|host| host.show_popover(&json)))
             .flatten()
     }
 
     fn update_popover(&self, json: String) {
-        crate::native_popover::update(&json);
+        crate::popup_host::with_bridge(|host| host.update_popover(&json));
     }
 
     fn close_popover(&self) {
-        crate::native_popover::close();
+        crate::popup_host::with_bridge(|host| host.close_popover());
     }
 
     fn prompt_in_window(
@@ -4833,27 +4831,11 @@ impl UiHost for AppCoordinator {
     }
 
     fn native_menu_open(&self) -> bool {
-        crate::menu_tracking::is_tracking()
+        crate::popup_host::menu_open()
     }
 
     fn set_page_inert(&self, window: WindowId, inert: bool) {
-        #[cfg(windows)]
-        {
-            let mut bridge = self.bridge.lock();
-            if inert {
-                bridge.page_inert_wanted.insert(window.clone());
-            } else {
-                bridge.page_inert_wanted.remove(&window);
-            }
-            drop(bridge);
-            if inert {
-                self.hold_page(&window);
-            } else {
-                crate::page_inert::release(&window);
-            }
-        }
-        #[cfg(not(windows))]
-        let _ = (window, inert);
+        crate::popup_host::set_page_inert(self, window, inert);
     }
 
     fn take_retired_tab_pictures(&self) -> Vec<Arc<gpui::RenderImage>> {
@@ -4914,10 +4896,7 @@ impl UiHost for AppCoordinator {
     }
 
     fn switcher_keys_held(&self, binding: ardia_state::shortcuts::Modifiers) -> bool {
-        crate::synthetic_input::enabled()
-            || self
-                .linux_page_keys_held(binding)
-                .unwrap_or_else(|| crate::menu_tracking::switcher_keys_held(binding))
+        crate::popup_host::switcher_keys_held(self, binding)
     }
 
     fn video_tour(&self) -> bool {
@@ -5379,14 +5358,7 @@ impl UiHost for AppCoordinator {
     }
 
     fn unregister_gpui_window(&self, window_id: WindowId) {
-        #[cfg(windows)]
-        {
-            self.bridge.lock().page_inert_wanted.remove(&window_id);
-            crate::page_inert::forget(&window_id);
-            if let Some(handle) = self.gpui_window(&window_id) {
-                crate::page_keys::forget(handle);
-            }
-        }
+        crate::popup_host::forget_window(self, &window_id);
         self.end_capture_in(&window_id);
         let removed = self.unregister_gpui_bridge(&window_id);
         if !removed || self.config.hosts_native_windows || self.is_shutting_down() {

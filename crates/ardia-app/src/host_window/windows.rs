@@ -69,7 +69,7 @@ fn snapped_or_maximized(hwnd: HWND) -> bool {
     }
 }
 
-fn window_scale(hwnd: HWND) -> Option<f64> {
+pub(crate) fn window_scale(hwnd: HWND) -> Option<f64> {
     let dpi = unsafe { GetDpiForWindow(hwnd) };
     (dpi != 0).then_some(f64::from(dpi) / 96.0)
 }
@@ -226,19 +226,20 @@ pub fn key_window_occlusion() -> Option<KeyWindowOcclusion> {
     None
 }
 
+pub(crate) fn page_surface(window: &gpui::Window) -> Option<HostWindowHandle> {
+    match HasWindowHandle::window_handle(window).ok()?.as_raw() {
+        RawWindowHandle::Win32(win32) => HostWindowHandle::new(win32.hwnd.get() as usize),
+        _ => None,
+    }
+}
+
 pub fn corner_sample(window: &gpui::Window) -> Option<CornerSample> {
-    let hwnd = HasWindowHandle::window_handle(window)
-        .ok()
-        .and_then(|handle| match handle.as_raw() {
-            RawWindowHandle::Win32(win32) => Some(win32.hwnd.get() as HWND),
-            _ => None,
-        });
+    let surface = page_surface(window);
+    let hwnd = surface.map(HostWindowHandle::as_ptr);
     let windowed = windowed_radius(build());
     let square_now =
         window.is_fullscreen() || window.is_maximized() || hwnd.is_some_and(snapped_or_maximized);
-    let key = hwnd
-        .and_then(|hwnd| HostWindowHandle::new(hwnd as usize))
-        .unwrap_or_else(|| gpui_window_handle(window));
+    let key = surface.unwrap_or_else(|| gpui_window_handle(window));
     Some(CornerSample {
         window: key,
         square_now,

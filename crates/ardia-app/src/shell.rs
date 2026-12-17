@@ -150,12 +150,6 @@ fn watch_closed_windows(coordinator: Arc<AppCoordinator>, cx: &mut App) {
     .detach();
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct ShortcutKey {
-    signature: u64,
-    shift_layer_epoch: u64,
-}
-
 pub struct Shell {
     coordinator: Arc<AppCoordinator>,
     quits_with_last_window: bool,
@@ -163,19 +157,8 @@ pub struct Shell {
     mode: ShellMode,
     utility: HashMap<UtilityWindowKind, AnyWindowHandle>,
     little_search: Option<AnyWindowHandle>,
-    menu_signature: Option<(u64, Option<ShortcutKey>)>,
     #[cfg(target_os = "macos")]
-    menu_shortcuts: Option<(ShortcutKey, ardia_state::shortcuts::ShortcutMap)>,
-    #[cfg(target_os = "macos")]
-    pending_menu: Option<menu::PendingMenu>,
-    #[cfg(all(test, target_os = "macos"))]
-    shortcut_resolutions: usize,
-    #[cfg(target_os = "macos")]
-    menu_sync_key: Option<MenuSyncKey>,
-    #[cfg(target_os = "macos")]
-    menu_rebuilds: u64,
-    #[cfg(target_os = "macos")]
-    menu_sync_deferred: bool,
+    menus: menu::MenuState,
     presented_browser: bool,
     opened_browser: bool,
     onboarding_waits: Option<UtilityWindowKind>,
@@ -186,6 +169,8 @@ pub struct Shell {
 mod downloads;
 #[cfg(target_os = "macos")]
 mod menu;
+#[cfg(target_os = "macos")]
+pub use menu::{gpui_dock_menu, gpui_menus, localize_menus};
 mod pump;
 mod utility;
 
@@ -207,19 +192,8 @@ impl Shell {
             mode,
             utility: HashMap::new(),
             little_search: None,
-            menu_signature: None,
             #[cfg(target_os = "macos")]
-            menu_shortcuts: None,
-            #[cfg(target_os = "macos")]
-            pending_menu: None,
-            #[cfg(all(test, target_os = "macos"))]
-            shortcut_resolutions: 0,
-            #[cfg(target_os = "macos")]
-            menu_sync_key: None,
-            #[cfg(target_os = "macos")]
-            menu_rebuilds: 0,
-            #[cfg(target_os = "macos")]
-            menu_sync_deferred: false,
+            menus: menu::MenuState::default(),
             presented_browser: false,
             opened_browser: false,
             onboarding_waits: None,
@@ -502,13 +476,7 @@ impl Shell {
                     });
                 }
             }
-            ShellEffect::InstallMenu => {
-                self.menu_signature = None;
-                #[cfg(target_os = "macos")]
-                {
-                    self.menu_sync_key = None;
-                }
-            }
+            ShellEffect::InstallMenu => self.invalidate_menu(),
             ShellEffect::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
             ShellEffect::SyntheticInput { window, steps } => {
                 let found = if window.as_str() == ardia_ui::little_search::WINDOW_ID {
@@ -666,6 +634,9 @@ impl Shell {
                     log::debug!("a mouse shortcut found {window} closed");
                 }
             }
+            ShellEffect::DismissOverlay { window, generation } => {
+                crate::popup_host::dismiss_overlay(&self.coordinator, &window, generation, cx)
+            }
             ShellEffect::RunPageShortcut {
                 window,
                 command,
@@ -716,7 +687,6 @@ impl Shell {
                 } else {
                     log::debug!("{window} can't be kept on top on this desktop");
                 }
-                #[cfg(target_os = "macos")]
                 self.sync_menu(cx);
             }
             ShellEffect::MinimizeAll => crate::app_commands::minimize_all(cx),
@@ -934,11 +904,10 @@ impl Shell {
                 .coordinator
                 .engine()
                 .is_some_and(|engine| engine.app_owns_windows())
-            && let Ok(Some((native, content))) =
-                handle.update(cx, |_, window, _| app_window_surface(window))
+            && let Ok(Some((native, content))) = handle.update(cx, |_, window, cx| {
+                crate::popup_host::app_window_surface(window, handle, cx)
+            })
         {
-            #[cfg(target_os = "windows")]
-            crate::page_keys::watch(native.0 as isize, handle, cx.to_async());
             self.coordinator.attach_app_window(&window, native, content);
         }
         let opening = (kind == WindowKind::LittleArdia).then(|| {
@@ -1063,330 +1032,12 @@ impl Shell {
         crate::window_roles::restack_utilities(&self.coordinator, cx);
         self.utility.insert(kind, handle);
     }
+}
 
-    #[cfg(target_os = "macos")]
-    pub fn menu_rebuilds(&self) -> u64 {
-        self.menu_rebuilds
-    }
-
-    #[cfg(target_os = "macos")]
-    pub fn menu_sync_deferred(&self) -> bool {
-        self.menu_sync_deferred
-    }
-
-    #[cfg(target_os = "macos")]
-    fn menu_sync_key(&self, menu_revision: u64, state: &ardia_state::BrowserState) -> MenuSyncKey {
-        let focused_window = crate::menu_bridge::focused_window(state);
-        let command_window = self.coordinator.command_window(state);
-        let on_top = focused_window
-            .as_ref()
-            .is_some_and(ardia_ui::sidebar::strip_drag::window_floating);
-        let active_tab = command_window
-            .as_ref()
-            .and_then(|w| state.active_tab(w.as_str()))
-            .map(|t| &t.id);
-        let peek_tab = command_window
-            .as_ref()
-            .and_then(|w| state.shown_peek(w.as_str()))
-            .map(|card| &card.tab_id);
-        let (extension_lists_revision, active_bound, peek_bound, active_reader, peek_reader) = {
-            let bridge = self.coordinator.bridge.lock();
-            (
-                bridge.extension_lists_revision,
-                active_tab.is_some_and(|id| bridge.tabs.by_left(id).is_some()),
-                peek_tab.is_some_and(|id| bridge.tabs.by_left(id).is_some()),
-                active_tab.map(|id| bridge.readers.status(id)),
-                peek_tab.map(|id| bridge.readers.status(id)),
-            )
-        };
-        MenuSyncKey {
-            menu_revision,
-            live_revision: crate::live::hub().map_or(0, |hub| hub.revision()),
-            extension_lists_revision,
-            shift_layer_epoch: crate::global_hotkey::shift_layer_epoch(),
-            focused_window,
-            command_window,
-            active_tab: active_tab.cloned(),
-            settings_is_key: self.coordinator.settings_is_key(),
-            on_top,
-            active_bound,
-            peek_bound,
-            active_reader,
-            peek_reader,
-            locale: ardia_ui::i18n::active(),
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    fn sync_menu(&mut self, cx: &mut App) {
-        self.sync_menu_with(cx, menu::install_hosted);
-    }
-
-    #[cfg(target_os = "macos")]
-    fn sync_menu_with(
-        &mut self,
-        cx: &mut App,
-        install: impl FnOnce(
-            &ardia_engine::macos::menu::MenuBar,
-            &ardia_engine::macos::menu::Menu,
-            bool,
-            &AppCoordinator,
-        ) -> bool,
-    ) {
-        if self.coordinator.is_shutting_down() {
-            return;
-        }
-        use crate::menu_bridge::native;
-        let menu_revision = self.coordinator.menu_revision();
-        let state = self.coordinator.store().snapshot();
-        let key = self.menu_sync_key(menu_revision, &state);
-        if self.menu_signature.is_some() && self.menu_sync_key.as_ref() == Some(&key) {
-            self.pending_menu = None;
-            if !crate::menu_tracking::is_tracking() {
-                self.menu_sync_deferred = false;
-            }
-            return;
-        }
-        let layer = crate::global_hotkey::live_shift_layer();
-        if ardia_ui::keybindings::set_shift_layer(layer.clone(), cx) {
-            cx.refresh_windows();
-        }
-        if crate::menu_tracking::is_tracking() {
-            self.menu_sync_deferred = true;
-            return;
-        }
-        let window = key.command_window.as_ref();
-        let on_top = key.on_top;
-        if self.mode == ShellMode::Hosted
-            && self.menu_signature.is_some()
-            && !self.menu_idle(&key, cx)
-        {
-            self.menu_sync_deferred = true;
-            return;
-        }
-        self.pending_menu = None;
-        self.menu_sync_deferred = false;
-        self.menu_rebuilds = self.menu_rebuilds.wrapping_add(1);
-        let mut context = native::menu_context(&state, &self.coordinator.recently_closed());
-        context.extensions = self.coordinator.menu_extensions(&state);
-        let marks = self.coordinator.menu_marks(&state);
-        let coordinator = &self.coordinator;
-        let available = |command: &str, arg: Option<&str>| {
-            coordinator.command_enabled_in(&state, window, &marks, command, arg)
-        };
-        let mut titles = self.coordinator.menu_titles(&state);
-        let tile_pin = available("togglePin", Some("tile"));
-        if tile_pin {
-            titles.push(("togglePin:tile", native::TILE_PIN_TITLE));
-        }
-        let routes_undo = state.settings.undo_reopens_closed_tab;
-        if routes_undo {
-            titles.push(("undo", "Undo"));
-            titles.push(("redo", "Redo"));
-        }
-        let draws_its_own_menus = self.mode == ShellMode::Standalone;
-        let initial_bar = draws_its_own_menus.then(|| native::menu_bar(&context));
-        let availability = initial_bar
-            .as_ref()
-            .map_or(0, |bar| native::availability_signature(bar, &available));
-        let signature = native::titled_signature(&context, &titles)
-            .wrapping_add(u64::from(on_top))
-            .wrapping_add(native::marks_signature(&marks))
-            .wrapping_add(availability)
-            .wrapping_add(ardia_ui::i18n::active().index() << 48);
-        let shortcuts = (!draws_its_own_menus).then(|| ShortcutKey {
-            signature: ardia_ui::keybindings::signature(&state),
-            shift_layer_epoch: key.shift_layer_epoch,
-        });
-        let signature = (signature, shortcuts);
-        if self.menu_signature == Some(signature) {
-            self.menu_sync_key = Some(key);
-            return;
-        }
-        let shortcuts_changed = self.menu_signature.is_none_or(|(_, old)| old != shortcuts);
-        let mut bar = initial_bar.unwrap_or_else(|| native::menu_bar(&context));
-        native::retitle(&mut bar, &titles);
-        crate::app_commands::native::check_command(&mut bar, "toggleKeepOnTop", on_top);
-        native::add_tile_pin_item(&mut bar, tile_pin);
-        native::apply_marks(&mut bar, &marks);
-        if let Some(shortcuts) = shortcuts {
-            self.menu_shortcuts.take_if(|(old, _)| *old != shortcuts);
-            let (_, map) = self.menu_shortcuts.get_or_insert_with(|| {
-                #[cfg(test)]
-                {
-                    self.shortcut_resolutions += 1;
-                }
-                (
-                    shortcuts,
-                    state.shortcut_map_on(ardia_state::shortcuts::Platform::Mac, &layer),
-                )
-            });
-            native::apply_shortcuts_on(&mut bar, map, &layer);
-        } else {
-            native::apply_availability(&mut bar, &available);
-        }
-        if routes_undo {
-            native::route_undo(&mut bar);
-        }
-        localize_menus(&mut bar.menus);
-        let mut dock = ardia_engine::macos::dock_menu::dock_menu(&context);
-        localize_menus(std::slice::from_mut(&mut dock));
-        match self.mode {
-            ShellMode::Hosted => {
-                if !install(&bar, &dock, shortcuts_changed, coordinator) {
-                    return;
-                }
-            }
-            ShellMode::Standalone => {
-                cx.set_menus(gpui_menus(&bar));
-                cx.set_dock_menu(gpui_dock_menu(&dock));
-            }
-        }
-        self.menu_signature = Some(signature);
-        self.menu_sync_key = Some(key);
-    }
-
-    #[cfg(not(target_os = "macos"))]
+#[cfg(not(target_os = "macos"))]
+impl Shell {
     fn sync_menu(&mut self, _: &mut App) {}
-}
-
-#[cfg(target_os = "macos")]
-fn is_user_titled_command(command: &ardia_engine::macos::menu::CommandItem) -> bool {
-    match command.command.as_str() {
-        "switchProfile" | "moveTabToProfile" | "openBookmark" | "restoreClosed"
-        | "openExtension" => true,
-        "moveTabToWindow" => command.arg.as_deref() != Some("new"),
-        "newWindow" | "newLittleArdia" => command.arg.is_some(),
-        _ => false,
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn localize_menu_list(menus: &mut [ardia_engine::macos::menu::Menu], inside_bookmarks: bool) {
-    use ardia_engine::macos::menu::MenuItem;
-    let locale = ardia_ui::i18n::active();
-    let localize = |title: &mut String| {
-        if let Some(found) = ardia_ui::i18n::lookup(locale, title) {
-            *title = found.to_owned();
-        }
-    };
-    for menu in menus {
-        let is_bookmark_root =
-            !inside_bookmarks && matches!(menu.title.as_str(), "Bookmarks Bar" | "Other Bookmarks");
-        if !inside_bookmarks {
-            localize(&mut menu.title);
-        }
-        let children_are_bookmarks = inside_bookmarks || is_bookmark_root;
-        for item in &mut menu.items {
-            match item {
-                MenuItem::Command(command) => {
-                    if !is_user_titled_command(command) {
-                        localize(&mut command.title);
-                    }
-                }
-                MenuItem::Standard(standard) => localize(&mut standard.title),
-                MenuItem::Submenu(submenu) => {
-                    localize_menu_list(std::slice::from_mut(submenu), children_are_bookmarks);
-                }
-                MenuItem::Separator => {}
-            }
-        }
-    }
-}
-
-#[cfg(target_os = "macos")]
-pub fn localize_menus(menus: &mut [ardia_engine::macos::menu::Menu]) {
-    if ardia_ui::i18n::active() == ardia_ui::i18n::Locale::English {
-        return;
-    }
-    localize_menu_list(menus, false);
-}
-
-#[cfg(target_os = "macos")]
-pub fn gpui_dock_menu(menu: &ardia_engine::macos::menu::Menu) -> Vec<gpui::MenuItem> {
-    let bar = ardia_engine::macos::menu::MenuBar {
-        menus: vec![menu.clone()],
-    };
-    gpui_menus(&bar)
-        .pop()
-        .map(|menu| menu.items)
-        .unwrap_or_default()
-}
-
-#[cfg(target_os = "macos")]
-pub fn gpui_menus(bar: &ardia_engine::macos::menu::MenuBar) -> Vec<gpui::Menu> {
-    use ardia_engine::macos::menu::{Menu, MenuItem, MenuRole};
-
-    fn items(menu: &Menu) -> Vec<gpui::MenuItem> {
-        let mut out = Vec::new();
-        for item in &menu.items {
-            match item {
-                MenuItem::Separator => {
-                    if !matches!(out.last(), None | Some(gpui::MenuItem::Separator)) {
-                        out.push(gpui::MenuItem::separator());
-                    }
-                }
-                MenuItem::Command(command) if !command.hidden => {
-                    out.push(gpui::MenuItem::Action {
-                        name: command.title.clone().into(),
-                        action: Box::new(MenuCommand {
-                            command: command.command.clone(),
-                            arg: command.arg.clone(),
-                        }),
-                        os_action: None,
-                        checked: command.checked,
-                        disabled: !command.enabled,
-                    });
-                }
-                MenuItem::Standard(standard) if !standard.hidden => {
-                    if let Some(command) =
-                        crate::menu_bridge::native::standard_command(&standard.action)
-                    {
-                        out.push(gpui::MenuItem::Action {
-                            name: standard.title.clone().into(),
-                            action: Box::new(MenuCommand { command, arg: None }),
-                            os_action: None,
-                            checked: false,
-                            disabled: false,
-                        });
-                    }
-                }
-                MenuItem::Submenu(submenu) if submenu.role == Some(MenuRole::Services) => {
-                    out.push(gpui::MenuItem::os_submenu(
-                        submenu.title.clone(),
-                        gpui::SystemMenuType::Services,
-                    ));
-                }
-                MenuItem::Submenu(submenu) if !submenu.hidden => {
-                    let children = items(submenu);
-                    if !children.is_empty() {
-                        out.push(gpui::MenuItem::submenu(gpui::Menu {
-                            name: submenu.title.clone().into(),
-                            items: children,
-                            disabled: false,
-                            is_windows_menu: false,
-                        }));
-                    }
-                }
-                _ => {}
-            }
-        }
-        while matches!(out.last(), Some(gpui::MenuItem::Separator)) {
-            out.pop();
-        }
-        out
-    }
-
-    bar.menus
-        .iter()
-        .filter(|menu| !menu.hidden)
-        .map(|menu| gpui::Menu {
-            name: menu.title.clone().into(),
-            items: items(menu),
-            disabled: false,
-            is_windows_menu: menu.role == Some(MenuRole::Windows),
-        })
-        .collect()
+    fn invalidate_menu(&mut self) {}
 }
 
 const PLACES_BEFORE_SHOWING: bool = cfg!(target_os = "macos");
@@ -1743,7 +1394,7 @@ pub fn install(
     crate::dev_hot_tokens::install(cx, coordinator.config().data_dir.as_deref());
     #[cfg(target_os = "macos")]
     if mode == ShellMode::Standalone {
-        bind_menu_keys(cx);
+        menu::bind_menu_keys(cx);
     }
     #[cfg(target_os = "linux")]
     ardia_ui::alert::install_prompt_builder(cx);
@@ -1758,7 +1409,7 @@ pub fn install(
     crate::link_activation::install(&coordinator);
     crate::little_handoff::install(&coordinator);
     crate::updater::start_for(&coordinator);
-    crate::menu_tracking::install(&coordinator);
+    crate::popup_host::install(&coordinator);
     {
         let coordinator = coordinator.clone();
         cx.on_action(move |action: &MenuCommand, cx| {
@@ -1903,30 +1554,6 @@ fn ask_without_a_window(
 ) {
     log::warn!("there's no window to ask about the downloads in");
     answer(DownloadsChoice::unchosen(unanswerable));
-}
-
-#[cfg(target_os = "macos")]
-fn bind_menu_keys(cx: &mut App) {
-    use crate::menu_bridge::native;
-    let bar = native::menu_bar(&ardia_engine::macos::menu::MenuContext {
-        app_name: "Ardia".into(),
-        ..Default::default()
-    });
-    let mut bindings = Vec::new();
-    for (command, arg, keys) in native::commands_with_keys(&bar) {
-        match gpui::KeyBinding::load(
-            &keys,
-            Box::new(MenuCommand { command, arg }),
-            None,
-            false,
-            None,
-            cx,
-        ) {
-            Ok(binding) => bindings.push(binding),
-            Err(problem) => log::debug!("{keys} isn't a GPUI keystroke: {problem:?}"),
-        }
-    }
-    cx.bind_keys(bindings);
 }
 
 impl AppCoordinator {
@@ -2100,42 +1727,6 @@ fn shown_on_this_space(window: &mut gpui::Window) -> bool {
 #[cfg(not(target_os = "macos"))]
 fn shown_on_this_space(_window: &mut gpui::Window) -> bool {
     true
-}
-
-#[cfg(any(target_os = "linux", target_os = "windows"))]
-fn app_window_surface(
-    window: &mut gpui::Window,
-) -> Option<(ardia_engine::NativeWindowHandle, ardia_engine::Rect)> {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    let handle = HasWindowHandle::window_handle(window).ok()?;
-    let native: u64 = match handle.as_raw() {
-        #[cfg(target_os = "windows")]
-        RawWindowHandle::Win32(win32) => win32.hwnd.get() as u64,
-        #[cfg(target_os = "linux")]
-        RawWindowHandle::Xlib(xlib) => xlib.window,
-        #[cfg(target_os = "linux")]
-        RawWindowHandle::Xcb(xcb) => u64::from(xcb.window.get()),
-        #[cfg(target_os = "linux")]
-        RawWindowHandle::Wayland(wayland) => wayland.surface.as_ptr() as usize as u64,
-        _ => return None,
-    };
-    let size = window.viewport_size();
-    Some((
-        ardia_engine::NativeWindowHandle(native as usize as *mut std::ffi::c_void),
-        ardia_engine::Rect::new(
-            0.0,
-            0.0,
-            f64::from(f32::from(size.width)),
-            f64::from(f32::from(size.height)),
-        ),
-    ))
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "windows")))]
-fn app_window_surface(
-    _window: &mut gpui::Window,
-) -> Option<(ardia_engine::NativeWindowHandle, ardia_engine::Rect)> {
-    None
 }
 
 #[cfg(test)]
@@ -3006,7 +2597,7 @@ mod tests {
         assert_eq!(installs.get(), 1);
         assert_eq!(flush(&mut shell, cx, &mut wakes), None);
         assert_eq!(installs.get(), 2);
-        assert_eq!(shell.shortcut_resolutions, 1);
+        assert_eq!(shell.menus.shortcut_resolutions, 1);
         app.dispatch_action(Action::UpdateSettings {
             patch: SettingsPatch::new().set("shortcuts", serde_json::json!({"newTab": [""]})),
             from_sync: false,
@@ -3015,10 +2606,11 @@ mod tests {
         sync(&mut shell, cx);
         advance(cx, 50);
         assert_eq!(flush(&mut shell, cx, &mut wakes), None);
-        assert_eq!(shell.shortcut_resolutions, 2);
+        assert_eq!(shell.menus.shortcut_resolutions, 2);
         assert!(
             shell
-                .menu_shortcuts
+                .menus
+                .shortcuts
                 .as_ref()
                 .unwrap()
                 .1
@@ -3029,7 +2621,7 @@ mod tests {
         sync(&mut shell, cx);
         advance(cx, 50);
         assert_eq!(flush(&mut shell, cx, &mut wakes), None);
-        assert_eq!(shell.shortcut_resolutions, 3);
+        assert_eq!(shell.menus.shortcut_resolutions, 3);
         assert_eq!(installs.get(), 4);
     }
 
@@ -3052,7 +2644,7 @@ mod tests {
         cx.update(|cx| shell.run_pump(cx));
         cx.update(|cx| shell.run_pump(cx));
         let before = shell.menu_rebuilds();
-        let signature = shell.menu_signature;
+        let signature = shell.menus.signature;
         for tab in world.hidden {
             app.post(move |app| {
                 app.dispatch_action(Action::ActivateTab { tab }).unwrap();
@@ -3060,7 +2652,7 @@ mod tests {
         }
         cx.update(|cx| shell.run_pump(cx));
         assert_eq!(shell.menu_rebuilds(), before + 1);
-        assert_ne!(shell.menu_signature, signature);
+        assert_ne!(shell.menus.signature, signature);
         let menus = cx.update(|cx| cx.get_menus().expect("installed menu bar"));
         let stop_disabled = menus.iter().flat_map(|menu| &menu.items).find_map(|item| {
             let gpui::OwnedMenuItem::Action {
@@ -3123,7 +2715,7 @@ mod tests {
         cx.update(|cx| {
             let _ = shell.run_pump(cx);
         });
-        let after_setup = shell.menu_rebuilds;
+        let after_setup = shell.menu_rebuilds();
         assert!(after_setup >= 1);
 
         let view = ViewToken::from_raw(1).expect("view token");
@@ -3146,7 +2738,8 @@ mod tests {
             });
         }
         assert_eq!(
-            shell.menu_rebuilds, after_setup,
+            shell.menu_rebuilds(),
+            after_setup,
             "scroll, status text, and progress ticks must not rebuild menus"
         );
 
@@ -3160,7 +2753,7 @@ mod tests {
         cx.update(|cx| {
             let _ = shell.run_pump(cx);
         });
-        let after_bookmark = shell.menu_rebuilds;
+        let after_bookmark = shell.menu_rebuilds();
         assert_eq!(
             after_bookmark,
             after_setup + 1,
@@ -3175,7 +2768,7 @@ mod tests {
         cx.update(|cx| {
             let _ = shell.run_pump(cx);
         });
-        let after_setting = shell.menu_rebuilds;
+        let after_setting = shell.menu_rebuilds();
         assert_eq!(
             after_setting,
             after_bookmark + 1,
@@ -3192,7 +2785,7 @@ mod tests {
         cx.update(|cx| {
             let _ = shell.run_pump(cx);
         });
-        let after_loading = shell.menu_rebuilds;
+        let after_loading = shell.menu_rebuilds();
         assert_eq!(
             after_loading,
             after_setting + 1,
@@ -3203,7 +2796,7 @@ mod tests {
         cx.update(|cx| {
             shell.sync_menu(cx);
         });
-        let after_settings_key = shell.menu_rebuilds;
+        let after_settings_key = shell.menu_rebuilds();
         assert_eq!(
             after_settings_key,
             after_loading + 1,
@@ -3213,7 +2806,7 @@ mod tests {
         cx.update(|cx| {
             shell.sync_menu(cx);
         });
-        let after_unfocus_settings = shell.menu_rebuilds;
+        let after_unfocus_settings = shell.menu_rebuilds();
         assert_eq!(after_unfocus_settings, after_settings_key + 1);
 
         {
@@ -3224,7 +2817,7 @@ mod tests {
         cx.update(|cx| {
             shell.sync_menu(cx);
         });
-        let after_ext = shell.menu_rebuilds;
+        let after_ext = shell.menu_rebuilds();
         assert_eq!(
             after_ext,
             after_unfocus_settings + 1,
@@ -3236,12 +2829,12 @@ mod tests {
             let _ = shell.run_pump(cx);
         });
         assert_eq!(
-            shell.menu_rebuilds,
+            shell.menu_rebuilds(),
             after_ext + 1,
             "InstallMenu must force a menu rebuild"
         );
 
-        let before_stale_check = shell.menu_rebuilds;
+        let before_stale_check = shell.menu_rebuilds();
         let stale_rev = app.menu_revision().saturating_sub(1);
         let snap = app.store().snapshot();
         let stale_key = shell.menu_sync_key(stale_rev, &snap);
@@ -3249,12 +2842,12 @@ mod tests {
             stale_key.menu_revision, stale_rev,
             "menu_sync_key must store the pre-snapshot revision"
         );
-        shell.menu_sync_key = Some(stale_key);
+        shell.menus.sync_key = Some(stale_key);
         cx.update(|cx| {
             shell.sync_menu(cx);
         });
         assert_eq!(
-            shell.menu_rebuilds,
+            shell.menu_rebuilds(),
             before_stale_check + 1,
             "a cached key with an older revision must trigger a rebuild on the next sync"
         );
@@ -3469,7 +3062,7 @@ mod tests {
             }
             taken
         };
-        crate::menu_tracking::install(&app);
+        crate::popup_host::install(&app);
         app.start();
         let mut shell = super::Shell::new(app.clone(), super::ShellMode::Standalone);
         fn pump_until_idle(cx: &mut gpui::TestAppContext, shell: &mut super::Shell) {
@@ -3559,7 +3152,7 @@ mod tests {
             0,
             "closing an inner menu while the menu bar stays open must not wake a flush"
         );
-        assert!(crate::menu_tracking::is_tracking());
+        assert!(crate::popup_host::menu_open());
 
         assert!(crate::menu_tracking::note_end(menu_bar_root));
         assert!(
@@ -3613,7 +3206,7 @@ mod tests {
                 "an input source change must not reinstall the open menu bar"
             );
         });
-        assert!(crate::menu_tracking::is_tracking());
+        assert!(crate::popup_host::menu_open());
         assert!(shell.menu_sync_deferred());
 
         assert!(crate::menu_tracking::note_end(menu_bar_root));

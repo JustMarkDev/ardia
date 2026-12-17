@@ -159,6 +159,7 @@ pub struct WindowChrome {
     pub selection: Vec<TabId>,
     pub selection_anchor: Option<TabId>,
     pub popover: Option<Popover>,
+    pub popover_generation: u64,
     pub command_bar: CommandBarState,
     pub peek: Option<PeekCard>,
     pub toasts: VecDeque<Toast>,

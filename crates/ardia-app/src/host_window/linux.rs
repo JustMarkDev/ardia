@@ -17,8 +17,8 @@ pub fn capabilities() -> HostCapabilities {
     HostCapabilities::for_os(OsKind::Linux)
 }
 
-fn window_handle_key(window: &gpui::Window) -> HostWindowHandle {
-    let native = HasWindowHandle::window_handle(window)
+pub(crate) fn page_surface(window: &gpui::Window) -> Option<HostWindowHandle> {
+    HasWindowHandle::window_handle(window)
         .ok()
         .and_then(|handle| match handle.as_raw() {
             RawWindowHandle::Xlib(xlib) => HostWindowHandle::new(xlib.window as usize),
@@ -27,8 +27,11 @@ fn window_handle_key(window: &gpui::Window) -> HostWindowHandle {
                 HostWindowHandle::from_ptr(wayland.surface.as_ptr())
             }
             _ => None,
-        });
-    native.unwrap_or_else(|| gpui_window_handle(window))
+        })
+}
+
+fn window_handle_key(window: &gpui::Window) -> HostWindowHandle {
+    page_surface(window).unwrap_or_else(|| gpui_window_handle(window))
 }
 
 pub fn native_handle(coordinator: &AppCoordinator, window: &WindowId) -> Option<HostWindowHandle> {

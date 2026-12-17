@@ -1095,8 +1095,7 @@ impl AppCoordinator {
     pub(crate) fn popup_view(&self, window: &WindowId) -> Option<ExtensionPopupView> {
         let entry = self.bridge.lock().popups.get(window).cloned()?;
         if self.shown_tab(window).as_ref() != Some(&entry.opened_on) {
-            let window = window.clone();
-            self.post(move |coordinator| coordinator.close_popup(&window));
+            self.defer_popup_close(window, entry.engine_tab);
             return None;
         }
         let view = self.side().and_then(|side| {

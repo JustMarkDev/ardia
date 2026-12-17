@@ -9,6 +9,7 @@ mod windows;
 pub mod conformance;
 #[cfg(any(test, feature = "test-hooks"))]
 pub mod mock;
+pub mod popup;
 pub mod window;
 
 pub use window::{

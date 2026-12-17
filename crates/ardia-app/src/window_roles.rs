@@ -96,7 +96,7 @@ fn floats_above_other_apps(window: &mut gpui::Window) -> bool {
 }
 
 fn settle_utility_level(window: &mut gpui::Window, kind: UtilityWindowKind, floating: bool) {
-    crate::host_window::settle_utility_level(window, kind, floating);
+    crate::popup_host::with_bridge(|host| host.settle_utility(window, kind, floating));
 }
 
 thread_local! {

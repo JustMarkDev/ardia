@@ -69,44 +69,6 @@ impl PageOverlayBook {
     }
 }
 
-#[cfg(target_os = "macos")]
-pub fn pointer_from_bottom(view: *mut std::ffi::c_void) -> Option<f64> {
-    use objc2::runtime::{AnyObject, Bool};
-    use objc2::{class, msg_send};
-    use objc2_foundation::{NSPoint, NSRect};
-    let view = view.cast::<AnyObject>();
-    if view.is_null() {
-        return None;
-    }
-    unsafe {
-        let window: *mut AnyObject = msg_send![view, window];
-        if window.is_null() {
-            return None;
-        }
-        let mouse: NSPoint = msg_send![class!(NSEvent), mouseLocation];
-        let in_window: NSPoint = msg_send![window, convertPointFromScreen: mouse];
-        let local: NSPoint =
-            msg_send![view, convertPoint: in_window, fromView: std::ptr::null_mut::<AnyObject>()];
-        let bounds: NSRect = msg_send![view, bounds];
-        let flipped: Bool = msg_send![view, isFlipped];
-        distance_from_bottom(
-            (local.x, local.y),
-            (
-                bounds.origin.x,
-                bounds.origin.y,
-                bounds.size.width,
-                bounds.size.height,
-            ),
-            flipped.as_bool(),
-        )
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn pointer_from_bottom(_view: *mut std::ffi::c_void) -> Option<f64> {
-    None
-}
-
 pub fn distance_from_bottom(
     point: (f64, f64),
     bounds: (f64, f64, f64, f64),
@@ -131,10 +93,9 @@ impl AppCoordinator {
         };
         let quitting = self.shutting_down.load(Ordering::Relaxed);
         let from_bottom = match event {
-            EngineEvent::StatusText { text, .. } if !text.is_empty() => self
-                .tab_views(&tab)
-                .and_then(|views| views.page_view)
-                .and_then(|view| pointer_from_bottom(view.as_ptr().cast())),
+            EngineEvent::StatusText { text, .. } if !text.is_empty() => {
+                crate::popup_host::with_bridge(|host| host.pointer_from_bottom(self, &tab))
+            }
             _ => None,
         };
         let changed = self
