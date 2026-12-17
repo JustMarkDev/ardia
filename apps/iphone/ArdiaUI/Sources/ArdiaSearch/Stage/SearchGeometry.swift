@@ -4,16 +4,15 @@ import CoreGraphics
 nonisolated enum SearchGeometry {
   static let fieldBaseHeight: CGFloat = 47.5
   static let fieldMinimumHeight: CGFloat = 45
-  static let fieldSideInset: CGFloat = Spacing.page
-  static let fieldKeyboardGap: CGFloat = Spacing.tight
+  static let panelInset: CGFloat = Spacing.tight
+  static let fieldGap: CGFloat = Spacing.tight
+  static let fieldInset: CGFloat = panelInset + fieldGap
   static let fieldLeading: CGFloat = 20.5
   static let fieldTrailing: CGFloat = Spacing.tight
   static let accessorySpacing: CGFloat = Spacing.tight
   static let accessoryGlyph: CGFloat = 20 * SymbolSlot.pointsPerSide
-  static let clearGap: CGFloat = Spacing.tight
   static let voiceLead: CGFloat = Spacing.small
-  static let companionTop: CGFloat = Spacing.tight
-  static let rowsSide: CGFloat = Spacing.page
+  static let phoneResultsTop: CGFloat = Spacing.large
   static let tuckDrop: CGFloat = 36
   static let hostLeading: CGFloat = 13
   static let noAnchorWidthShare: CGFloat = 0.6
@@ -23,11 +22,12 @@ nonisolated enum SearchGeometry {
     max(fieldBaseHeight * min(max(fontScale, 1), DynamicTypeCap.chrome), fieldMinimumHeight)
   }
 
-  static func fieldFrame(container: CGSize, height: CGFloat, bottomInset: CGFloat) -> CGRect {
-    CGRect(
-      x: fieldSideInset,
-      y: container.height - bottomInset - fieldKeyboardGap - height,
-      width: max(container.width - 2 * fieldSideInset, 0),
+  static func fieldFrame(container: CGSize, height: CGFloat, safeTop: CGFloat) -> CGRect {
+    let gap = min(fieldGap, max(container.height - safeTop - height, 0))
+    return CGRect(
+      x: fieldInset,
+      y: max(container.height - gap - height, 0),
+      width: max(container.width - 2 * fieldInset, 0),
       height: height
     )
   }

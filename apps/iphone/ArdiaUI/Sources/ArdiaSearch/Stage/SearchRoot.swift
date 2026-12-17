@@ -6,6 +6,7 @@ public struct SearchRoot: View {
   @Environment(AppModel.self) private var model
   @Environment(\.presentationNamespace) private var presentationNamespace
   @State private var rider = KeyboardRider()
+  @Environment(\.searchGlassClarity) private var searchClarity
   @Environment(\.screenLayout) private var screenLayout
   @Environment(\.screenSpace) private var screenSpace
 
@@ -21,6 +22,7 @@ public struct SearchRoot: View {
           .environment(\.haptics, model.haptics)
           .environment(\.presentationNamespace, presentationNamespace)
           .environment(\.screenSpace, screenSpace)
+          .environment(\.searchGlassClarity, searchClarity)
       )
       .ignoresSafeArea()
     }
