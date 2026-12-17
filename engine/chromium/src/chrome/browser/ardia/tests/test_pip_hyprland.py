@@ -33,6 +33,9 @@ int main(int, char** argv) {
   if (mode == "command") {
     std::cout << PlacementCommand(argv[2], std::atoi(argv[3]),
         {std::atoi(argv[4]), std::atoi(argv[5]), std::atoi(argv[6]), std::atoi(argv[7])});
+  } else if (mode == "resize") {
+    std::cout << ResizeCommand(argv[2],
+        {std::atoi(argv[3]), std::atoi(argv[4]), std::atoi(argv[5]), std::atoi(argv[6])});
   } else if (mode == "request") {
     auto reply = RequestHyprland(argv[2], "j/clients");
     if (!reply) return 2;
@@ -110,7 +113,14 @@ int main(int, char** argv) {
     def test_command_cannot_interpolate_code(self):
         for identity in ["x';hl.exec_cmd('bad')", 'x/y', '', 'x\ny']:
             self.assertEqual(self.invoke('command', identity, 42, 0, 0, 600, 338).stdout, '')
+            self.assertEqual(self.invoke('resize', identity, 0, 0, 600, 338).stdout, '')
         self.assertEqual(self.invoke('command', 'ardia-pip-test', -1, 0, 0, 600, 338).stdout, '')
+
+    def test_resize_command_targets_one_window(self):
+        self.assertEqual(
+            self.invoke('resize', '0x55aa', 2028, 1132, 512, 288).stdout,
+            "[[BATCH]]dispatch hl.dsp.window.resize({window='address:0x55aa',x=512,y=288});"
+            "dispatch hl.dsp.window.move({window='address:0x55aa',x=2028,y=1132})")
 
     def test_placement_obeys_ownership_geometry_and_work_area(self):
         lua = shutil.which('lua')

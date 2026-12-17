@@ -2,17 +2,21 @@
 
 #include <unistd.h>
 
+#include <vector>
 
 #include "ardia/core/ac_launch_switches.h"
 #include "base/check.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback.h"
 #include "base/json/json_reader.h"
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
+#include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
 #include "base/timer/timer.h"
 #include "base/unguessable_token.h"
 #include "chrome/browser/ardia/pip/ac_pip_hyprland.h"
+#include "chrome/browser/ardia/pip/ac_pip_window.h"
 #include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/pref_names.h"
@@ -25,6 +29,9 @@
 #include "ui/compositor/layer.h"
 #include "ui/compositor/layer_animation_element.h"
 #include "ui/compositor/scoped_layer_animation_settings.h"
+#include "ui/display/display.h"
+#include "ui/display/display_finder.h"
+#include "ui/display/screen.h"
 #include "ui/events/event.h"
 #include "ui/events/event_observer.h"
 #include "ui/ozone/public/ozone_platform.h"
@@ -36,22 +43,27 @@ namespace {
 using ardia::pip_linux::Connection;
 using ardia::pip_linux::Rectangle;
 
+struct HyprlandWindow {
+  std::string address;
+  Rectangle bounds;
+};
+
 struct PlacementSnapshot {
   std::optional<Rectangle> bounds;
   Connection connection;
 };
 
-PlacementSnapshot InspectHyprland(const std::string& socket,
-                                  const std::string& identity,
-                                  int pid) {
+std::optional<HyprlandWindow> FindHyprlandWindow(const std::string& socket,
+                                                 const std::string& identity,
+                                                 int pid) {
   auto response = ardia::pip_linux::RequestHyprland(socket, "j/clients");
   auto parsed = response
                     ? base::JSONReader::Read(*response, base::JSON_PARSE_RFC)
                     : std::nullopt;
   if (!parsed || !parsed->is_list()) {
-    return {};
+    return std::nullopt;
   }
-  PlacementSnapshot snapshot;
+  std::optional<HyprlandWindow> found;
   for (const auto& entry : parsed->GetList()) {
     const auto* client = entry.GetIfDict();
     const auto* window_class = client ? client->FindString("class") : nullptr;
@@ -64,31 +76,82 @@ PlacementSnapshot InspectHyprland(const std::string& socket,
     }
     const auto* at = client->FindList("at");
     const auto* size = client->FindList("size");
-    if (snapshot.bounds || !at || !size || at->size() != 2 ||
+    const auto* address = client->FindString("address");
+    if (found || !address || !at || !size || at->size() != 2 ||
         size->size() != 2 || !(*at)[0].is_int() || !(*at)[1].is_int() ||
         !(*size)[0].is_int() || !(*size)[1].is_int() ||
         (*size)[0].GetInt() <= 0 || (*size)[1].GetInt() <= 0) {
-      return {};
+      return std::nullopt;
     }
-    snapshot.bounds = Rectangle{(*at)[0].GetInt(), (*at)[1].GetInt(),
-                                (*size)[0].GetInt(), (*size)[1].GetInt()};
+    found = HyprlandWindow{*address,
+                           {(*at)[0].GetInt(), (*at)[1].GetInt(),
+                            (*size)[0].GetInt(), (*size)[1].GetInt()}};
   }
-  if (snapshot.bounds) {
-    snapshot.connection = ardia::pip_linux::ConnectHyprland(socket);
-  }
-  return snapshot;
+  return found;
 }
+
+PlacementSnapshot InspectHyprland(const std::string& socket,
+                                  const std::string& identity,
+                                  int pid) {
+  const auto window = FindHyprlandWindow(socket, identity, pid);
+  if (!window) {
+    return {};
+  }
+  return {window->bounds, ardia::pip_linux::ConnectHyprland(socket)};
+}
+
+void ResizeFromNearestCorner(const std::string& socket,
+                             const std::string& identity,
+                             int pid,
+                             const gfx::Size& size,
+                             const std::vector<display::Display>& displays) {
+  const auto window = FindHyprlandWindow(socket, identity, pid);
+  if (!window) {
+    return;
+  }
+  const gfx::Rect from(window->bounds.x, window->bounds.y, window->bounds.width,
+                       window->bounds.height);
+  const auto* display =
+      display::FindDisplayNearestPoint(displays, from.CenterPoint());
+  if (!display || from.size() == size) {
+    return;
+  }
+  const gfx::Rect work_area = display->work_area();
+  gfx::Rect to(from.origin(), size);
+  if (from.CenterPoint().x() >= work_area.CenterPoint().x()) {
+    to.set_x(from.right() - to.width());
+  }
+  if (from.CenterPoint().y() >= work_area.CenterPoint().y()) {
+    to.set_y(from.bottom() - to.height());
+  }
+  to.AdjustToFit(work_area);
+  ardia::pip_linux::RequestHyprland(
+      socket, ardia::pip_linux::ResizeCommand(
+                  window->address, {to.x(), to.y(), to.width(), to.height()}));
+}
+
+constexpr char kPlacementKey[] = "ardia-picture-in-picture-placement";
 
 class HyprlandPlacement : public views::WidgetObserver,
                           public ui::EventObserver {
  public:
   HyprlandPlacement(views::Widget* widget,
                     std::string socket,
-                    std::string identity)
+                    std::string identity,
+                    base::RepeatingClosure fit_video)
       : widget_(widget),
         socket_(std::move(socket)),
-        identity_(std::move(identity)) {
+        identity_(std::move(identity)),
+        fit_video_(std::move(fit_video)) {
     observation_.Observe(widget);
+  }
+
+  void Resize() {
+    resizes_->PostTask(
+        FROM_HERE,
+        base::BindOnce(&ResizeFromNearestCorner, socket_, identity_, getpid(),
+                       widget_->GetWindowBoundsInScreen().size(),
+                       display::Screen::Get()->GetAllDisplays()));
   }
 
  private:
@@ -108,6 +171,7 @@ class HyprlandPlacement : public views::WidgetObserver,
   void OnWidgetVisibilityChanged(views::Widget*, bool visible) override {
     if (!visible) {
       Stop();
+      fit_timer_.Stop();
       started_ = false;
       previous_.reset();
       return;
@@ -116,6 +180,7 @@ class HyprlandPlacement : public views::WidgetObserver,
       return;
     }
     started_ = true;
+    widget_->SetNativeWindowProperty(kPlacementKey, this);
     deadline_ = base::TimeTicks::Now() + base::Seconds(1);
     if (aura::Env::HasInstance()) {
       auto* env = aura::Env::GetInstance();
@@ -129,7 +194,16 @@ class HyprlandPlacement : public views::WidgetObserver,
     Schedule();
   }
 
-  void OnWidgetDestroying(views::Widget*) override { Stop(); }
+  void OnWidgetBoundsChanged(views::Widget*, const gfx::Rect&) override {
+    if (started_ && base::TimeTicks::Now() < deadline_) {
+      fit_timer_.Start(FROM_HERE, base::Milliseconds(60), fit_video_);
+    }
+  }
+
+  void OnWidgetDestroying(views::Widget*) override {
+    Stop();
+    fit_timer_.Stop();
+  }
   void OnWidgetDestroyed(views::Widget*) override {
     observation_.Reset();
     delete this;
@@ -177,11 +251,16 @@ class HyprlandPlacement : public views::WidgetObserver,
   raw_ptr<views::Widget> widget_;
   const std::string socket_;
   const std::string identity_;
+  const base::RepeatingClosure fit_video_;
+  const scoped_refptr<base::SequencedTaskRunner> resizes_ =
+      base::ThreadPool::CreateSequencedTaskRunner(
+          {base::MayBlock(), base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN});
   bool started_ = false;
   bool observing_input_ = false;
   std::optional<Rectangle> previous_;
   base::TimeTicks deadline_;
   base::OneShotTimer timer_;
+  base::OneShotTimer fit_timer_;
   base::ScopedObservation<views::Widget, views::WidgetObserver> observation_{
       this};
   base::WeakPtrFactory<HyprlandPlacement> weak_factory_{this};
@@ -266,6 +345,14 @@ void ResetArdiaPictureInPictureFade(gfx::NativeWindow window) {
   window->layer()->SetOpacity(1.0f);
 }
 
+void ResizeArdiaPictureInPicture(views::Widget* widget) {
+  CHECK(content::BrowserThread::CurrentlyOn(content::BrowserThread::UI));
+  if (auto* placement = static_cast<HyprlandPlacement*>(
+          widget->GetNativeWindowProperty(kPlacementKey))) {
+    placement->Resize();
+  }
+}
+
 void PrepareArdiaPictureInPicture(views::Widget* widget,
                                   views::Widget::InitParams* params) {
   if (ui::OzonePlatform::GetInstance()
@@ -281,5 +368,9 @@ void PrepareArdiaPictureInPicture(views::Widget* widget,
   }
   params->wayland_app_id =
       "ardia-pip-" + base::UnguessableToken::Create().ToString();
-  new HyprlandPlacement(widget, *socket, params->wayland_app_id);
+  new HyprlandPlacement(
+      widget, *socket, params->wayland_app_id,
+      base::BindRepeating(
+          &ArdiaVideoOverlayWindow::FitVideo,
+          base::Unretained(static_cast<ArdiaVideoOverlayWindow*>(widget))));
 }

@@ -302,6 +302,17 @@ void ArdiaVideoOverlayWindow::SetPlaybackState(PlaybackState playback_state) {
   PushGlassState();
 }
 
+void ArdiaVideoOverlayWindow::UpdateNaturalSize(const gfx::Size& natural_size) {
+  VideoOverlayWindowViews::UpdateNaturalSize(natural_size);
+#if BUILDFLAG(IS_LINUX)
+  ResizeArdiaPictureInPicture(this);
+#endif
+}
+
+void ArdiaVideoOverlayWindow::FitVideo() {
+  UpdateNaturalSize(natural_size_);
+}
+
 void ArdiaVideoOverlayWindow::PushGlassState() {
 #if BUILDFLAG(IS_MAC)
   if (!ac_progress_bar_) {

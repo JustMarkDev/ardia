@@ -46,12 +46,14 @@ class ArdiaVideoOverlayWindow : public VideoOverlayWindowViews {
   void OnScrollEvent(ui::ScrollEvent* event) override;
   void SetMediaPosition(const media_session::MediaPosition& position) override;
   void SetPlaybackState(PlaybackState playback_state) override;
+  void UpdateNaturalSize(const gfx::Size& natural_size) override;
   void OnNativeWidgetMove() override;
   void OnNativeWidgetDestroyed() override;
   void OnNativeWidgetSizeChanged(const gfx::Size& new_size) override;
   void OnUpdateControlsBounds() override;
   void UpdateControlsVisibility(bool is_visible, bool should_animate) override;
   gfx::Rect GetProgressViewBounds() override;
+  void FitVideo();
 
  private:
   gfx::Rect GetWorkAreaForWindow() const override;

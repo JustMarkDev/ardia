@@ -6,8 +6,13 @@
 #include <optional>
 
 #include "base/time/time.h"
+#include "build/build_config.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/native_ui_types.h"
+
+namespace views {
+class Widget;
+}
 
 std::optional<gfx::Rect> LoadArdiaPictureInPictureBounds();
 void SaveArdiaPictureInPictureBounds(const gfx::Rect& bounds);
@@ -15,5 +20,9 @@ void SaveArdiaPictureInPictureBounds(const gfx::Rect& bounds);
 void FadeOutArdiaPictureInPicture(gfx::NativeWindow window,
                                       base::TimeDelta duration);
 void ResetArdiaPictureInPictureFade(gfx::NativeWindow window);
+
+#if BUILDFLAG(IS_LINUX)
+void ResizeArdiaPictureInPicture(views::Widget* widget);
+#endif
 
 #endif

@@ -52,10 +52,11 @@ class PipLifecycleTests(unittest.TestCase):
         if not compiler:
             self.skipTest('C++ compiler unavailable')
         source = (Path(__file__).resolve().parents[1] / 'pip/ac_pip_linux.cc').read_text()
-        start = source.index('class HyprlandPlacement :')
-        end = source.index('\n};\n', start) + len('\n};\n')
+        start = source.index('void ResizeFromNearestCorner(')
+        end = source.index('\n};\n', source.index('class HyprlandPlacement :')) + len('\n};\n')
         observer = source[start:end]
         prelude = r'''
+#include <algorithm>
 #include <cassert>
 #include <deque>
 #include <functional>
@@ -69,6 +70,37 @@ class PipLifecycleTests(unittest.TestCase):
 #include <unistd.h>
 #define FROM_HERE 0
 template<class T> using raw_ptr = T*;
+template<class T> using scoped_refptr = std::shared_ptr<T>;
+namespace gfx {
+struct Point {int a,b;int x()const{return a;}int y()const{return b;}};
+struct Size {
+ int w,h;
+ int width()const{return w;}
+ int height()const{return h;}
+ bool operator==(const Size&)const=default;
+};
+struct Rect {
+ int l,t;
+ Size s;
+ Rect(int x,int y,int w,int h):l(x),t(y),s{w,h}{}
+ Rect(Point p,Size v):l(p.a),t(p.b),s(v){}
+ int x()const{return l;}
+ int y()const{return t;}
+ int width()const{return s.w;}
+ int height()const{return s.h;}
+ int right()const{return l+s.w;}
+ int bottom()const{return t+s.h;}
+ Size size()const{return s;}
+ Point origin()const{return {l,t};}
+ Point CenterPoint()const{return {l+s.w/2,t+s.h/2};}
+ void set_x(int x){l=x;}
+ void set_y(int y){t=y;}
+ void AdjustToFit(const Rect& r){
+  s={std::min(s.w,r.s.w),std::min(s.h,r.s.h)};
+  l=std::clamp(l,r.l,r.right()-s.w);t=std::clamp(t,r.t,r.bottom()-s.h);
+ }
+};
+}
 namespace ui {
 struct Event {};
 enum class EventType { kMousePressed, kKeyPressed, kTouchPressed, kMousewheel, kScroll };
@@ -80,7 +112,7 @@ struct TimeTicks {
  int n=0;
  static TimeTicks Now() { return {now}; }
  friend TimeTicks operator+(TimeTicks t,int d) {return {t.n+d};}
- bool operator>=(TimeTicks t)const{return n>=t.n;}
+ auto operator<=>(const TimeTicks&)const=default;
 };
 int Seconds(int n){return n*1000;}
 int Milliseconds(int n){return n;}
@@ -102,6 +134,7 @@ template<class M,class T> auto BindOnce(M method,WeakPtr<T> weak) {
 }
 template<class F,class... A> requires(!std::is_member_function_pointer_v<F>)
 auto BindOnce(F f,A...args){return std::bind_front(f,std::move(args)...);}
+using RepeatingClosure=std::function<void()>;
 struct OneShotTimer {
  std::function<void()> action;
  static inline std::set<OneShotTimer*> timers;
@@ -115,7 +148,11 @@ struct MayBlock {};
 enum class TaskShutdownBehavior {SKIP_ON_SHUTDOWN};
 struct Traits {Traits(MayBlock,TaskShutdownBehavior){}};
 std::deque<std::function<void()>> tasks;
+struct SequencedTaskRunner {
+ template<class F> void PostTask(int,F f){tasks.push_back(std::move(f));}
+};
 struct ThreadPool {
+ static std::shared_ptr<SequencedTaskRunner> CreateSequencedTaskRunner(Traits){return std::make_shared<SequencedTaskRunner>();}
  template<class F,class R> static void PostTaskAndReplyWithResult(int,Traits,F f,R reply){
   tasks.push_back([f=std::move(f),reply=std::move(reply)]()mutable{reply(f());});
  }
@@ -135,6 +172,7 @@ struct Widget;
 struct WidgetObserver {
  virtual ~WidgetObserver()=default;
  virtual void OnWidgetVisibilityChanged(Widget*,bool){}
+ virtual void OnWidgetBoundsChanged(Widget*,const gfx::Rect&){}
  virtual void OnWidgetDestroying(Widget*){}
  virtual void OnWidgetDestroyed(Widget*){}
  virtual void OnWidgetUserDragStarted(Widget*){}
@@ -142,7 +180,12 @@ struct WidgetObserver {
 };
 struct Widget {
  bool visible=false;
+ void* property=nullptr;
+ gfx::Rect bounds{0,0,600,338};
  std::set<WidgetObserver*> observers;
+ void SetNativeWindowProperty(const char*,void* value){property=value;}
+ gfx::Rect GetWindowBoundsInScreen(){return bounds;}
+ void SetSize(gfx::Size s){bounds={{0,0},s};auto copy=observers;for(auto* o:copy)o->OnWidgetBoundsChanged(this,bounds);}
  void AddObserver(WidgetObserver* o){observers.insert(o);}
  void RemoveObserver(WidgetObserver* o){observers.erase(o);}
  bool IsVisible(){return visible;}
@@ -151,6 +194,14 @@ struct Widget {
  void Drag(){auto copy=observers;for(auto* o:copy)o->OnWidgetUserDragStarted(this);}
  void Resize(){auto copy=observers;for(auto* o:copy)o->OnWidgetUserResizeStarted(this);}
 };
+}
+namespace display {
+struct Display {gfx::Rect area;gfx::Rect work_area()const{return area;}};
+struct Screen {
+ static Screen* Get(){static Screen s;return &s;}
+ std::vector<Display> GetAllDisplays(){return {{{0,0,2560,1440}},{{2560,0,1280,720}}};}
+};
+const Display* FindDisplayNearestPoint(const std::vector<Display>& all,gfx::Point p){return &all[p.x()>=2560];}
 }
 namespace aura {
 struct Env {
@@ -164,23 +215,31 @@ struct Env {
 }
 struct Rectangle {int x,y,width,height;bool operator==(const Rectangle&)const=default;};
 struct Connection {bool valid=true;explicit operator bool()const{return valid;}};
+struct HyprlandWindow {std::string address;Rectangle bounds;};
 struct PlacementSnapshot {std::optional<Rectangle> bounds;Connection connection;};
 int moves=0;
+int fits=0;
+std::vector<Rectangle> resizes;
 Rectangle bounds{1280,38,600,338};
 PlacementSnapshot InspectHyprland(const std::string&,const std::string&,int){return {bounds,{true}};}
+std::optional<HyprlandWindow> FindHyprlandWindow(const std::string&,const std::string&,int){
+ return HyprlandWindow{"address",bounds};
+}
 namespace ardia::pip_linux {
 std::string PlacementCommand(const std::string&,int,const Rectangle&){return "move";}
 void SendHyprland(Connection,const std::string&){++moves;}
+std::string ResizeCommand(const std::string& address,const Rectangle& to){resizes.push_back(to);return address;}
+std::optional<std::string> RequestHyprland(const std::string&,const std::string&){return "ok";}
 }
 '''
         checks = r'''
 void tick(){base::Timers();base::Replies();}
-void reset(){base::now=0;moves=0;bounds={1280,38,600,338};assert(base::tasks.empty());}
+void reset(){base::now=0;moves=0;fits=0;resizes.clear();bounds={1280,38,600,338};assert(base::tasks.empty());}
 int main(){
  reset();
  {
   views::Widget w;
-  new HyprlandPlacement(&w,"socket","identity");
+  new HyprlandPlacement(&w,"socket","identity",[]{++fits;});
   w.Show(true);tick();assert(moves==0);tick();assert(moves==1);
   w.Show(false);w.Show(true);tick();assert(moves==1);
   tick();assert(moves==2);
@@ -188,7 +247,7 @@ int main(){
  reset();
  {
   views::Widget w;
-  new HyprlandPlacement(&w,"socket","identity");
+  new HyprlandPlacement(&w,"socket","identity",[]{++fits;});
   w.Show(true);tick();base::Timers();
   w.Show(false);w.Show(true);
   base::Replies();assert(moves==0);
@@ -198,14 +257,14 @@ int main(){
  reset();
  {
   views::Widget w;
-  new HyprlandPlacement(&w,"socket","identity");
+  new HyprlandPlacement(&w,"socket","identity",[]{++fits;});
   w.Show(true);tick();aura::Env::GetInstance()->Input();
   w.Show(true);tick();assert(moves==0);
  }
  for(int cancellation=0;cancellation<6;++cancellation){
   reset();
   auto w=std::make_unique<views::Widget>();
-  new HyprlandPlacement(w.get(),"socket","identity");
+  new HyprlandPlacement(w.get(),"socket","identity",[]{++fits;});
   w->Show(true);tick();base::Timers();
   assert(!base::tasks.empty());
   if(cancellation==0)w->Show(false);
@@ -219,10 +278,41 @@ int main(){
  reset();
  {
   views::Widget w;
-  new HyprlandPlacement(&w,"socket","identity");
+  new HyprlandPlacement(&w,"socket","identity",[]{++fits;});
   w.Show(true);tick();bounds.width=800;tick();assert(moves==0);
   tick();assert(moves==1);
  }
+ reset();
+ {
+  views::Widget w;
+  new HyprlandPlacement(&w,"socket","identity",[]{++fits;});
+  w.SetSize({512,288});tick();assert(fits==0);
+  w.Show(true);
+  w.SetSize({600,338});w.SetSize({640,360});aura::Env::GetInstance()->Input();
+  tick();assert(fits==1);
+  w.SetSize({600,338});w.Show(false);tick();assert(fits==1);
+  w.Show(true);base::now=1001;
+  w.SetSize({640,360});tick();assert(fits==1);
+ }
+ const auto resized=[](Rectangle from,gfx::Size size){
+  reset();
+  views::Widget w;
+  new HyprlandPlacement(&w,"socket","identity",[]{++fits;});
+  w.Show(true);
+  w.SetSize(size);
+  bounds=from;
+  static_cast<HyprlandPlacement*>(w.property)->Resize();
+  base::Replies();
+  return resizes;
+ };
+ using Sent=std::vector<Rectangle>;
+ assert((resized({2252,1132,288,288},{512,288})==Sent{{2028,1132,512,288}}));
+ assert((resized({20,1132,288,288},{284,505})==Sent{{20,915,284,505}}));
+ assert((resized({2252,60,288,288},{512,288})==Sent{{2028,60,512,288}}));
+ assert((resized({-100,20,288,288},{512,288})==Sent{{0,20,512,288}}));
+ assert((resized({2600,40,288,288},{512,288})==Sent{{2600,40,512,288}}));
+ assert(resized({20,20,512,288},{512,288}).empty());
+ reset();
  assert(aura::Env::GetInstance()->observers.empty());
  assert(base::OneShotTimer::timers.empty());
 }

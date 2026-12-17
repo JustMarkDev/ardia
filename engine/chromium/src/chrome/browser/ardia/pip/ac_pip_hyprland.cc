@@ -168,4 +168,16 @@ std::string PlacementCommand(const std::string& identity,
          "end end end end";
 }
 
+std::string ResizeCommand(const std::string& address, const Rectangle& bounds) {
+  if (!SafeComponent(address)) {
+    return {};
+  }
+  const auto dispatch = [&](const std::string& action, int x, int y) {
+    return "dispatch hl.dsp.window." + action + "({window='address:" + address +
+           "',x=" + std::to_string(x) + ",y=" + std::to_string(y) + "})";
+  };
+  return "[[BATCH]]" + dispatch("resize", bounds.width, bounds.height) + ";" +
+         dispatch("move", bounds.x, bounds.y);
+}
+
 }

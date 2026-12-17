@@ -37,6 +37,7 @@ void SendHyprland(Connection connection, const std::string& command);
 std::string PlacementCommand(const std::string& identity,
                              int pid,
                              const Rectangle& observed);
+std::string ResizeCommand(const std::string& address, const Rectangle& bounds);
 
 }
 
