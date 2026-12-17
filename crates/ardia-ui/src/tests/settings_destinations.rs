@@ -260,6 +260,18 @@ fn clicking_the_pencil_in_site_controls_reveals_the_address_bar_action_row(
 #[gpui::test]
 fn the_updates_destination_scrolls_to_the_updates_section(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
+    browser.host.set_updater(Some(crate::host::UpdaterState {
+        configured: true,
+        automatic_checks: true,
+        automatic_downloads: true,
+        can_check: true,
+        session_in_progress: false,
+        last_check_ms: None,
+        version: "0.2.52-nightly.5".into(),
+        display_version: "0.2.52 Nightly 5".into(),
+        channel: crate::host::UpdateChannel::Nightly,
+        switch_check: None,
+    }));
     let settings = open_settings_for(&browser.host, cx);
     cx.update(|cx| crate::settings::request(SettingsDestination::updates(), cx));
     cx.run_until_parked();
@@ -276,6 +288,20 @@ fn the_updates_destination_scrolls_to_the_updates_section(cx: &mut TestAppContex
     assert_eq!(
         settings.read_with(cx, |v, _| v.flashed()).expect("open"),
         Some(UPDATES_ROW)
+    );
+    let scrolls_to = settings
+        .read_with(cx, |v, _| {
+            crate::settings::panes::block_index(
+                &v.state.settings,
+                &v.system,
+                Pane::General,
+                UPDATES_ROW,
+            )
+        })
+        .expect("open");
+    assert!(
+        scrolls_to.is_some(),
+        "the Updates row is in General's list to scroll to"
     );
 }
 
