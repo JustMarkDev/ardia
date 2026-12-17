@@ -510,9 +510,35 @@ test("GPUI aggregators allow planned skips and reject missing jobs and failed re
   for (const name of ["LINUX_SHARDS_RESULT", "WINDOWS_SHARDS_RESULT", "LINT_RESULT", "LINUX_RESULT"]) check("coverage", { ...env, [name]: "failure" }, false);
 });
 
+test("Linux GPUI consumers wait only for their own architecture's build", () => {
+  const { jobs } = YAML.parse(workflow("linux.yml"));
+  for (const id of ["gpui-x64", "gpui-arm64"]) {
+    assert.deepEqual(jobs[id]?.needs, ["gate", "identity"], id);
+  }
+  assert.match(jobs["gpui-x64"].if, /inputs\.cpu != 'arm64'/);
+  assert.ok(jobs["gpui-arm64"].if.includes("(inputs.cpu == 'arm64' || (inputs.cpu == '' && needs.identity.outputs.arm64_build == 'true'))"));
+  assert.equal(jobs["gpui-verify"]["runs-on"], "ubuntu-24.04");
+  assert.equal(jobs["gpui-verify-arm64"]["runs-on"], "ubuntu-24.04-arm");
+  for (const [id, build, prerequisites] of [
+    ["gpui-verify", "gpui-x64", ["gate", "identity"]],
+    ["gpui-install", "gpui-x64", ["gate", "identity"]],
+    ["gpui-verify-arm64", "gpui-arm64", ["gate", "identity"]],
+    ["release-flatpak-arm64", "gpui-arm64", ["identity"]],
+  ]) {
+    assert.deepEqual(jobs[id].needs, [...prerequisites, build], id);
+    assert.ok(jobs[id].if.includes(`needs.${build}.result == 'success'`), id);
+  }
+  for (const [x64, arm64] of [["gpui-x64", "gpui-arm64"], ["gpui-verify", "gpui-verify-arm64"]]) {
+    assert.equal(jobs[x64].steps, jobs[arm64].steps, `${x64} and ${arm64} share steps`);
+    assert.equal(jobs[x64].env.CPU, "x64");
+    assert.equal(jobs[arm64].env.CPU, "arm64");
+    assert.doesNotMatch(JSON.stringify([jobs[x64], jobs[arm64]]), /matrix\.cpu/);
+  }
+});
+
 test("linux.yml and windows.yml skip the package build of a regular pull request on a free runner and keep the job green", () => {
   for (const [name, jobs] of [
-    ["linux.yml", [["gpui-x64", "package_build", "blacksmith-8vcpu-ubuntu-2404"]]],
+    ["linux.yml", [["gpui-x64", "package_build", "blacksmith-8vcpu-ubuntu-2404"], ["gpui-arm64", "package_build", "blacksmith-16vcpu-ubuntu-2404-arm"]]],
     ["windows.yml", [["gpui-x64-build", "package_build", "blacksmith-8vcpu-windows-2025"], ["gpui-x64", "package_build", "windows-latest"], ["gpui-arm64-build", "arm64_build", "blacksmith-8vcpu-windows-2025"], ["gpui-arm64", "arm64_build", "windows-11-arm"]]],
   ]) {
     const text = workflow(name);
@@ -525,8 +551,8 @@ test("linux.yml and windows.yml skip the package build of a regular pull request
     for (const [id, output, builder] of jobs) {
       const job = text.match(new RegExp(`^  ${id}:\\n((?: {4}[^\\n]*\\n|\\n)+)`, "m"))?.[1];
       assert.ok(job, `${name} has a ${id} job`);
-      const prefix = name === "linux.yml"
-        ? "matrix.cpu == 'arm64' && needs.identity.outputs.package_build == 'true' && 'blacksmith-16vcpu-ubuntu-2404-arm' || needs.identity.outputs.package_build == 'true' && needs.identity.outputs.full == 'true' && 'blacksmith-16vcpu-ubuntu-2404' || needs.identity.outputs.package_build == 'true' && inputs.version != '' && 'blacksmith-16vcpu-ubuntu-2404' || "
+      const prefix = name === "linux.yml" && id === "gpui-x64"
+        ? "needs.identity.outputs.package_build == 'true' && needs.identity.outputs.full == 'true' && 'blacksmith-16vcpu-ubuntu-2404' || needs.identity.outputs.package_build == 'true' && inputs.version != '' && 'blacksmith-16vcpu-ubuntu-2404' || "
         : "";
       assert.ok(job.includes(prefix));
       const runner = job.replace(prefix, "").match(new RegExp(`^    runs-on: \\$\\{\\{ needs\\.identity\\.outputs\\.${output} == 'true' && '([^']+)' \\|\\| 'ubuntu-24\\.04' \\}\\}$`, "m"));

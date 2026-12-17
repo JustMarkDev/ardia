@@ -33,7 +33,10 @@ const BLACKSMITH_ALLOWED = {
     xcframework: "blacksmith-6vcpu-macos-27",
   },
   "ios-release.yml": { release: "blacksmith-12vcpu-macos-27" },
-  "linux.yml": { "gpui-x64": ["blacksmith-16vcpu-ubuntu-2404", "blacksmith-16vcpu-ubuntu-2404-arm", "blacksmith-8vcpu-ubuntu-2404"] },
+  "linux.yml": {
+    "gpui-x64": ["blacksmith-16vcpu-ubuntu-2404", "blacksmith-8vcpu-ubuntu-2404"],
+    "gpui-arm64": "blacksmith-16vcpu-ubuntu-2404-arm",
+  },
   "windows.yml": { "gpui-x64-build": "blacksmith-8vcpu-windows-2025", "gpui-arm64-build": "blacksmith-8vcpu-windows-2025" },
   "release.yml": {
     build: "blacksmith-12vcpu-macos-27",
