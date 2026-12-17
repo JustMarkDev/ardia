@@ -1,7 +1,7 @@
 ---
 title: "Install on Linux"
-description: "Install and update Ardia on Arch Linux, Omarchy, Debian, Ubuntu, Fedora, openSUSE and other Linux distributions."
-date: "2026-12-13"
+description: "Install and update Ardia on Arch Linux, Omarchy, Debian, Ubuntu, Fedora, openSUSE, NixOS and other Linux distributions."
+date: "2026-12-17"
 category: "Getting Started"
 categoryOrder: 0
 categoryIcon: "rocket"
@@ -161,6 +161,63 @@ Download the `.flatpak` from [GitHub Releases](https://github.com/ardia-browser/
 ```bash
 flatpak install --user ./Ardia-<version>-linux-x64.flatpak
 ```
+
+## NixOS
+
+On **x86-64** NixOS or any Linux with Nix flakes enabled, Ardia's flake packages the official Linux tarball. Nothing is compiled from source. To try Stable without installing it, run
+
+```bash
+nix run github:ardia-browser/ardia
+```
+
+For Nightly, quit Ardia first and run `nix run github:ardia-browser/ardia#nightly`. Both channels use the same profile.
+
+### Install with a flake
+
+Add Ardia as an input next to your `nixpkgs` input.
+
+```nix
+inputs.ardia = {
+  url = "github:ardia-browser/ardia";
+  inputs.nixpkgs.follows = "nixpkgs";
+};
+```
+
+Add `ardia` to your outputs function's arguments, for example `outputs = { nixpkgs, ardia, ... }: ...`. Then add one of these modules to the matching `modules` list.
+
+For NixOS:
+
+```nix
+({ pkgs, ... }: {
+  environment.systemPackages = [ ardia.packages.${pkgs.stdenv.hostPlatform.system}.default ];
+})
+```
+
+For Home Manager:
+
+```nix
+({ pkgs, ... }: {
+  home.packages = [ ardia.packages.${pkgs.stdenv.hostPlatform.system}.default ];
+})
+```
+
+For Nightly, replace `.default` with `.nightly`. Install only one channel, because both provide the same commands and desktop files. Rebuild your configuration and run `ardia`. Ardia doesn't change your default browser.
+
+Ardia needs a Vulkan driver. On NixOS, set `hardware.graphics.enable = true;` in your system configuration and install your GPU's drivers. On other distributions, install Vulkan drivers with the system package manager. Run a Secret Service provider such as GNOME Keyring in your desktop session. The browser uses Chromium's user namespace sandbox and won't start without it.
+
+### Update with Nix
+
+Nix updates Ardia, not its built-in updater. In your configuration directory, run
+
+```bash
+nix flake update ardia
+```
+
+Use your input's name if it isn't `ardia`, then rebuild your configuration and restart Ardia. To roll back, revert the change to `flake.lock` and rebuild.
+
+If you use `nix run`, quit Ardia and add `--refresh`, for example `nix run --refresh github:ardia-browser/ardia`.
+
+The flake can trail a new release by a short time, so an update notification may arrive before `nix flake update` picks it up. To switch channels, change `.default` or `.nightly` in your configuration and set **Settings › General › Updates › Update channel** in Ardia to match.
 
 ## AppImage and tarball
 

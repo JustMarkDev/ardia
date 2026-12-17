@@ -1,5 +1,8 @@
 # Ardia on NixOS
 
+The user guide lives at [ardia.dev/docs/linux#nixos](https://ardia.dev/docs/linux#nixos). This page adds
+runtime details and maintainer notes.
+
 On x86_64 Linux with flakes enabled, try the latest packaged stable release:
 
 ```sh

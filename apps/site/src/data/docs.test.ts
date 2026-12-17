@@ -64,6 +64,7 @@ test("Linux package links on Downloads and Install lead to guide headings", () =
   );
   const links = Array.from(downloads.matchAll(/\/docs\/linux#([\w-]+)/g), ([, id]) => id);
   assert.ok(links.includes("arch-linux"));
+  assert.ok(links.includes("nixos"));
   for (const [, id] of install.matchAll(/\/linux#([\w-]+)/g)) links.push(id);
   assert.ok(links.includes("manual-arch-installs"));
   for (const id of links) assert.ok(sections.has(id), `Missing Linux heading for #${id}`);
