@@ -522,7 +522,7 @@ impl Updater {
                 notify_updates();
                 return;
             }
-            if sparkle.can_check() {
+            if sparkle.can_check() || sparkle.session_in_progress() {
                 self.switch
                     .handle(SwitchEvent::ManualStarted(self.channel()));
                 notify_updates();

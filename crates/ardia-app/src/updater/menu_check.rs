@@ -26,18 +26,22 @@ pub(super) fn answer(coordinator: &AppCoordinator) {
             .and_then(|updater| updater.as_ref().map(super::Updater::state))
     });
     let Some((message, kind, phase, settled)) = state.as_ref().and_then(notice) else {
+        if state.is_some() && SHOWN.with(Cell::get).is_some() {
+            ASKED.with(|asked| asked.set(false));
+        }
         return;
     };
-    if SHOWN.with(|shown| shown.replace(Some(phase))) == Some(phase) {
+    if SHOWN.with(Cell::get) == Some(phase) {
         return;
-    }
-    if settled {
-        ASKED.with(|asked| asked.set(false));
     }
     let store = coordinator.store();
     let Some(window) = crate::menu_bridge::focused_window(&store.snapshot()) else {
         return;
     };
+    SHOWN.with(|shown| shown.set(Some(phase)));
+    if settled {
+        ASKED.with(|asked| asked.set(false));
+    }
     let toast = ardia_ui::popovers::toast::toast(message, kind, None, ardia_state::store::now_ms());
     coordinator.dispatch_quietly(ardia_state::Action::PushToast { window, toast });
     ardia_telemetry::counts::count(match phase {
