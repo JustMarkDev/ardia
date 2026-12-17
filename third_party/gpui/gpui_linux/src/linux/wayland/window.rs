@@ -2718,6 +2718,10 @@ impl PlatformWindow for WaylandWindow {
         }
     }
 
+    fn pointer_after_release(&self) -> Option<Receiver<Option<gpui::PointerTarget>>> {
+        self.borrow().client.pointer_after_release()
+    }
+
     fn can_start_external_drag(&self) -> bool {
         self.borrow().client.can_start_external_drag()
     }

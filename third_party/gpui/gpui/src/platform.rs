@@ -1348,6 +1348,9 @@ pub enum TextInputStateChange {
     ContentChanged,
 }
 
+#[allow(missing_docs)]
+pub type PointerTarget = (AnyWindowHandle, Point<Pixels>);
+
 #[expect(missing_docs)]
 pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn bounds(&self) -> Bounds<Pixels>;
@@ -1625,6 +1628,9 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn request_decorations(&self, _decorations: WindowDecorations) {}
     fn show_window_menu(&self, _position: Point<Pixels>) {}
     fn start_window_move(&self) {}
+    fn pointer_after_release(&self) -> Option<oneshot::Receiver<Option<PointerTarget>>> {
+        None
+    }
     fn can_start_external_drag(&self) -> bool {
         false
     }

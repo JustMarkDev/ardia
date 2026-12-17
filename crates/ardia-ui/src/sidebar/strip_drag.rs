@@ -254,6 +254,11 @@ pub fn defer_strip(window: &WindowId, snapshot: impl FnOnce() -> StripSnapshot +
     with(|c| c.snapshots.insert(window.clone(), Box::new(snapshot)));
 }
 
+pub(super) fn take_snapshot(window: &WindowId) -> Option<StripSnapshot> {
+    let snapshot = with(|c| c.snapshots.remove(window))?;
+    Some(snapshot())
+}
+
 pub fn note_strip(window: &WindowId, snapshot: StripSnapshot) {
     with(|c| {
         if let Some(local) = c.locals.get_mut(window) {
@@ -300,11 +305,10 @@ pub fn take_landed(window: &WindowId) -> Option<LandedMotion> {
 }
 
 pub fn begin_local(window: &WindowId, tab: &TabId, from_split: Vec<TabId>, pointer: (f32, f32)) {
+    let Some(snapshot) = take_snapshot(window) else {
+        return;
+    };
     with(|c| {
-        let Some(snapshot) = c.snapshots.remove(window) else {
-            return;
-        };
-        let snapshot = snapshot();
         if !snapshot.contains(tab) {
             return;
         }

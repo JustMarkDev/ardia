@@ -5569,6 +5569,11 @@ impl Window {
         self.mouse_position
     }
 
+    #[allow(missing_docs)]
+    pub fn pointer_after_release(&self) -> Option<oneshot::Receiver<Option<crate::PointerTarget>>> {
+        self.platform_window.pointer_after_release()
+    }
+
     pub(crate) fn pointer_exited(&self) -> bool {
         self.pointer_exited
     }
