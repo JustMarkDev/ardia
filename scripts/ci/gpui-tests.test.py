@@ -791,6 +791,31 @@ class RunnerTest(unittest.TestCase):
             ],
         )
 
+    def test_linux_starts_expensive_ui_sweeps_on_separate_shards_before_ordinary_batches(self):
+        heavy = {
+            "tests::titlebar_double_click_targets::double_clicking_any_top_bar_control_high_or_centred_never_zooms": 600,
+            "tests::config_matrix::the_fast_matrix_matches_its_baseline_for_folds_in_the_sidebar": 350,
+            "tests::top_apps_boundary::a_row_swept_across_six_top_apps_and_collapsed_pinned_folders_never_flips_back": 250,
+            "tests::top_apps_boundary::a_row_swept_across_nine_top_apps_and_collapsed_pinned_folders_never_flips_back": 250,
+            "tests::nested_fold::nested_folds_of_400_tabs_with_the_active_tab_outside_stay_inside_the_frame_budget": 150,
+        }
+        ordinary = [
+            "onboarding::overlay_motion::tests::leaving_fades_out_and_grows_the_card_over_400ms",
+            "sidebar::strip_layout::tests::dragging_past_a_neighbours_centre_moves_the_slot",
+            "tests::nested_fold::nested_folds_of_20_tabs_with_the_active_tab_outside_stay_inside_the_frame_budget",
+            "tests::titlebar_double_click_targets::double_clicking_the_top_of_the_page_never_zooms",
+        ]
+        standard = [("ardia-ui", "ardia_ui", ("lib",), Path("ardia_ui"), self.scratch)]
+        with patch.object(gpui, "list_libtests", side_effect=[[], [*ordinary, *heavy]]):
+            jobs, expected, _ = gpui.linux_libtest_jobs(standard, ["ardia-ui"])
+        shards = [gpui.shard_libtest_jobs(jobs, index, 5) for index in range(1, 6)]
+        self.assertEqual(
+            {tuple(job.names): job.weight for shard in shards for job in shard[:1]},
+            {(name,): weight for name, weight in heavy.items()},
+        )
+        self.assertEqual([job.names for shard in shards for job in shard[1:]], [ordinary])
+        self.assertCountEqual((job.identity(n) for shard in shards for job in shard for n in job.names), expected)
+
     def test_shard_libtest_jobs_spreads_heavy_singletons_and_race_jobs_evenly(self):
         app, integ, ui = Path("a.exe"), Path("i.exe"), Path("u.exe")
         jobs = [
