@@ -3,8 +3,8 @@ use std::fmt::Write;
 
 use anyhow::{Result, anyhow};
 
-use crate::macho::{ANCHOR, BaseIndex, BaseSym, SymKind};
-use crate::wire::PatchMessage;
+use crate::platform::macho::{ANCHOR, BaseIndex, BaseSym, SymKind};
+use crate::platform::wire::PatchMessage;
 
 pub(crate) const GOT_SYMBOL: &str = "___ardia_got";
 pub(crate) const KEEP_SYMBOL: &str = "___ardia_keep";
@@ -160,8 +160,8 @@ mod tests {
     use object::SymbolScope;
 
     use super::*;
-    use crate::macho::defined_symbols;
-    use crate::macho::fixture::{Place, macho};
+    use crate::platform::macho::defined_symbols;
+    use crate::platform::macho::fixture::{Place, macho};
 
     const ROW: &str = "__RNvNtCs1_8ardia_ui7sidebar7tab_row";
     const ICON: &str = "__RNvNtCs1_8ardia_ui7sidebar8tab_icon";

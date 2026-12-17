@@ -2,8 +2,8 @@ use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use object::{Object, ObjectSection, ObjectSymbol, RelocationTarget, SymbolIndex};
 
-use crate::cgu_graph::{Cgu, is_dispatcher, is_hot_target};
-use crate::macho::{BaseSym, SymKind};
+use crate::platform::cgu_graph::{Cgu, is_dispatcher, is_hot_target};
+use crate::platform::macho::{BaseSym, SymKind};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Func {

@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::ast_guard::{self, Change, FileShape};
+use crate::platform::ast_guard::{self, Change, FileShape};
 
 pub(crate) fn identity_mismatch(
     indexed: Option<&str>,

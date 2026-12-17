@@ -7,12 +7,12 @@ use std::time::Instant;
 
 use anyhow::{Context, Result, anyhow};
 
-use crate::cgu_graph::{self, CguGraph, Hash};
-use crate::func_graph;
-use crate::macho::{self, BaseIndex};
-use crate::stubs::{self, GOT_SYMBOL};
-use crate::wire::PatchMessage;
-use crate::wrapper::{self, Invocations};
+use crate::platform::cgu_graph::{self, CguGraph, Hash};
+use crate::platform::func_graph;
+use crate::platform::macho::{self, BaseIndex};
+use crate::platform::stubs::{self, GOT_SYMBOL};
+use crate::platform::wire::PatchMessage;
+use crate::platform::wrapper::{self, Invocations};
 
 const CLOSURE_LIMIT: usize = 48;
 const LINK_LIMIT: usize = 160;
@@ -128,7 +128,7 @@ impl Patcher {
     pub(crate) fn use_work_dir(&mut self, dir: PathBuf) -> Result<()> {
         if self.work_dir.as_ref() != Some(&dir) {
             if let Some(root) = dir.parent() {
-                crate::socket::private_dir(root)?;
+                crate::platform::socket::private_dir(root)?;
             }
             fs::create_dir(&dir).with_context(|| {
                 format!(
@@ -379,7 +379,7 @@ pub(crate) fn crate_of(repo: &Path, file: &Path) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cgu_graph::Cgu;
+    use crate::platform::cgu_graph::Cgu;
 
     const HOST: &str = "#include <stdio.h>
 __thread int counter;

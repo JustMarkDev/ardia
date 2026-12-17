@@ -10,12 +10,12 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use notify::{EventKind, RecursiveMode, Watcher};
 
-use crate::ast_guard::{self, Change, FileShape};
-use crate::freshness;
-use crate::patcher::{self, BuiltPatch, PatchError, Patcher};
-use crate::socket;
-use crate::tty::{self, RawTty};
-use crate::wire::{self, AppMessage};
+use crate::platform::ast_guard::{self, Change, FileShape};
+use crate::platform::freshness;
+use crate::platform::patcher::{self, BuiltPatch, PatchError, Patcher};
+use crate::platform::socket;
+use crate::platform::tty::{self, RawTty};
+use crate::platform::wire::{self, AppMessage};
 
 pub(crate) const RESTART_EXIT: u8 = 75;
 const DEBOUNCE: Duration = Duration::from_millis(25);

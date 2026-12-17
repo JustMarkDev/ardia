@@ -6,7 +6,7 @@ use std::time::SystemTime;
 use anyhow::{Context, Result};
 use object::{Object, ObjectSymbol};
 
-use crate::func_graph::Func;
+use crate::platform::func_graph::Func;
 
 pub(crate) type Hash = [u8; 32];
 
@@ -66,7 +66,7 @@ impl Cgu {
             size: data.len() as u64,
             defined,
             undefined,
-            funcs: crate::func_graph::functions(&file),
+            funcs: crate::platform::func_graph::functions(&file),
         })
     }
 }
@@ -340,7 +340,7 @@ mod tests {
 
     #[test]
     fn object_files_index_their_defined_and_undefined_symbols() {
-        use crate::macho::fixture::{Place, macho};
+        use crate::platform::macho::fixture::{Place, macho};
         let data = macho(&[("_tab_row", Place::Text, 0, object::SymbolScope::Linkage)]);
         let parsed = Cgu::parse(
             "cgu.07.rcgu.o".into(),

@@ -3,10 +3,10 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use crate::ast_guard::{Change, FileShape};
-use crate::macho::{BaseIndex, SymKind};
-use crate::watch::{self, WatchOptions};
-use crate::wrapper::{self, CAPTURE_ENV};
+use crate::platform::ast_guard::{Change, FileShape};
+use crate::platform::macho::{BaseIndex, SymKind};
+use crate::platform::watch::{self, WatchOptions};
+use crate::platform::wrapper::{self, CAPTURE_ENV};
 
 const USAGE: &str = "Usage:
   ardia-hotpatch watch --repo <dir> --binary <Ardia.app/Contents/MacOS/ardia> --socket <path>
