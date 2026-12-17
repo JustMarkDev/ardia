@@ -348,6 +348,11 @@ impl SettingsWindowView {
             cx.observe_window_appearance(window, |this, window, cx| {
                 this.sync(Topics::ALL, window, cx)
             }),
+            cx.observe_global_in::<gpui::HotReloadGeneration>(window, |this, window, cx| {
+                crate::look::clear_dev_caches();
+                this.look.forget();
+                this.sync(Topics::ALL, window, cx)
+            }),
             cx.observe_button_layout_changed(window, |this, _, cx| {
                 crate::scale::sync(&this.state, cx);
             }),

@@ -179,7 +179,7 @@ impl SiteUi {
         let Some(visible) = visible else {
             return false;
         };
-        let appear = crate::primitives::tokens::duration::BASE.as_millis() as u64;
+        let appear = crate::primitives::tokens::duration::base().as_millis() as u64;
         model::prompt_input_allowed(
             self.millis(visible) + OFFSET + appear,
             0,

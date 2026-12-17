@@ -29,7 +29,6 @@ collections = { git = "https://github.com/longbridge/gpui-fast", rev = "5ac1f03a
 core-foundation = "0.10"
 core-foundation-sys = "0.8.6"
 core-graphics = "0.24"
-ctor = "1.0.12"
 dispatch2 = { version = "0.3", default-features = false, features = ["std", "block2", "objc2"] }
 foreign-types = "0.5"
 futures = "0.3.34"

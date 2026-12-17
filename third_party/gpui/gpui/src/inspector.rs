@@ -9,9 +9,9 @@ pub struct InspectorElementId {
     pub instance_id: usize,
 }
 
-impl Into<InspectorElementId> for &InspectorElementId {
-    fn into(self) -> InspectorElementId {
-        self.clone()
+impl From<&InspectorElementId> for InspectorElementId {
+    fn from(id: &InspectorElementId) -> Self {
+        id.clone()
     }
 }
 
@@ -45,9 +45,9 @@ mod conditional {
         }
     }
 
-    impl Into<InspectorElementPath> for &InspectorElementPath {
-        fn into(self) -> InspectorElementPath {
-            self.clone()
+    impl From<&InspectorElementPath> for InspectorElementPath {
+        fn from(path: &InspectorElementPath) -> Self {
+            path.clone()
         }
     }
 
@@ -240,7 +240,7 @@ mod conditional {
 }
 
 /// Provides definitions used by `#[derive_inspector_reflection]`.
-#[cfg(any(feature = "inspector", debug_assertions))]
+#[cfg(feature = "inspector")]
 pub mod inspector_reflection {
     use std::any::Any;
 

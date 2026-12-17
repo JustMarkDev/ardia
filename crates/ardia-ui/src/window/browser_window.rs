@@ -61,6 +61,7 @@ use crate::window::panes::{CardSpec, PaneSlot, SidebarSpec, TabStripSpec};
 use crate::window::profile_pager::{PagerOutcome, ProfilePager, neighbour_backdrop};
 use crate::window::retiring_page::{RETIRING_SUFFIX, retiring_slot, retiring_swap, shows_retiring};
 
+mod hot_reload;
 mod menu_focus;
 mod overlay_catcher;
 mod switch_redraw;
@@ -478,6 +479,7 @@ impl BrowserWindowView {
             }),
         ];
         subscriptions.push(recovery_interceptor(window, cx));
+        subscriptions.push(Self::watch_hot_reload(window, cx));
         let extension_paste = crate::window::extension_new_tab_keys::ExtensionPaste::default();
         subscriptions.push(
             crate::window::extension_new_tab_keys::pending_paste_interceptor(
@@ -5071,7 +5073,8 @@ impl BrowserWindowView {
         }
         if is_new_tab_page(Some(tab)) {
             return Some(crate::window::page_overlays::new_tab_drop_area(
-                new_tab_page(
+                gpui::hot_call!(
+                    new_tab_page,
                     chrome,
                     Rect::new(0.0, 0.0, rect.w, rect.h),
                     tab,
@@ -5293,8 +5296,13 @@ impl BrowserWindowView {
                         .over(Some(&active.id))
                         .and_then(|from| self.state.tab(from.as_str())),
                     |this, from| {
-                        let card =
-                            new_tab_page(chrome, Rect::new(0.0, 0.0, page.w, page.h), from, None);
+                        let card = gpui::hot_call!(
+                            new_tab_page,
+                            chrome,
+                            Rect::new(0.0, 0.0, page.w, page.h),
+                            from,
+                            None
+                        );
                         this.child(
                             div()
                                 .id("new-tab-linger")
@@ -5921,7 +5929,13 @@ impl BrowserWindowView {
         } else {
             2
         };
-        let panel_layer = crate::omnibox::motion::panel_layer(&chrome, &self.panel, window, cx);
+        let panel_layer = gpui::hot_call!(
+            crate::omnibox::motion::panel_layer,
+            &chrome,
+            &self.panel,
+            window,
+            cx
+        );
         crate::window::hover_hold::note_slides(
             self.window_id.as_str(),
             &self.dock,
@@ -6250,13 +6264,19 @@ impl BrowserWindowView {
                         &chrome, card,
                     ))
                     .when_some(collapsed_toolbar, |this, height| {
-                        this.child(crate::content::toolbar::toolbar(
+                        this.child(gpui::hot_call!(
+                            crate::content::toolbar::toolbar,
                             &chrome,
                             card,
                             Some(height),
                         ))
                     })
-                    .child(crate::bookmarks_bar::bookmarks_layer(&chrome, window, cx))
+                    .child(gpui::hot_call!(
+                        crate::bookmarks_bar::bookmarks_layer,
+                        &chrome,
+                        window,
+                        cx
+                    ))
                     .children(content_overlay)
             })
             .into_any_element();
@@ -6465,8 +6485,10 @@ impl BrowserWindowView {
                 self.host.extension_install(&self.window_id),
                 |this, install| {
                     this.child(
-                        deferred(crate::popovers::extension_dialogs::install_dialog(
-                            &chrome, &install,
+                        deferred(gpui::hot_call!(
+                            crate::popovers::extension_dialogs::install_dialog,
+                            &chrome,
+                            &install,
                         ))
                         .with_priority(3),
                     )
@@ -6475,14 +6497,17 @@ impl BrowserWindowView {
             .when(self.host.pin_dialog_open(&self.window_id), |this| {
                 let list = self.host.extensions(&self.window_id);
                 this.child(
-                    deferred(crate::popovers::extension_dialogs::pin_dialog(
-                        &chrome, &list,
+                    deferred(gpui::hot_call!(
+                        crate::popovers::extension_dialogs::pin_dialog,
+                        &chrome,
+                        &list,
                     ))
                     .with_priority(3),
                 )
             })
             .when_some(side_panel, |this, panel| {
-                this.child(crate::popovers::side_panel::side_panel(
+                this.child(gpui::hot_call!(
+                    crate::popovers::side_panel::side_panel,
                     &chrome,
                     &panel,
                     panel_card,
@@ -6600,7 +6625,8 @@ impl BrowserWindowView {
                         .with_priority(2),
                 )
             })
-            .children(crate::popovers::downloads::flight(
+            .children(gpui::hot_call!(
+                crate::popovers::downloads::flight,
                 &chrome,
                 &self.downloads_motion,
                 downloads_now,

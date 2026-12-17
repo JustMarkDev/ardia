@@ -1,3 +1,5 @@
+#[cfg(feature = "dev-dylib")]
+extern crate ardia_dev_dylib as _;
 pub mod acted_full_screen;
 pub mod adaptive_dark;
 pub mod adopt;
@@ -52,6 +54,7 @@ pub mod control_targets;
 pub mod control_workspace;
 pub mod coordinator;
 mod counted;
+pub mod dev_hot_tokens;
 pub mod dock_default;
 pub mod download_hooks;
 pub mod download_mover;

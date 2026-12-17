@@ -828,23 +828,12 @@ pub const POPOVER_MENU_MATERIAL_DARK: RgbaColor = rgba(40, 40, 42, 0.72);
 pub const ARC_SELECTED_FILL_DARK: RgbaColor = white(0.24);
 pub const ARC_SELECTED_FILL_LIGHT: RgbaColor = white(0.8);
 
-pub mod space {
-    pub const NONE: f32 = 0.0;
-    pub const XXS: f32 = 2.0;
-    pub const XS: f32 = 4.0;
-    pub const S: f32 = 6.0;
-    pub const M: f32 = 8.0;
-    pub const ML: f32 = 10.0;
-    pub const L: f32 = 12.0;
-    pub const XL: f32 = 16.0;
-    pub const XXL: f32 = 20.0;
-    pub const XXXL: f32 = 24.0;
-    pub const HUGE: f32 = 32.0;
-}
-
 pub mod illustration;
 pub mod media;
 pub mod radius;
+pub mod space;
+mod type_scale;
+pub use type_scale::{DISPLAY_POINTS, HERO_POINTS, display_points, hero_points};
 pub mod system;
 
 pub mod postcard;
@@ -862,12 +851,12 @@ pub enum TypeSize {
 
 impl TypeSize {
     pub fn points(self) -> f32 {
-        crate::theme_look::themed_points(self).unwrap_or_else(|| self.base_points())
+        self.scaled_points().unwrap_or_else(|| self.base_points())
     }
 
     pub fn line_height(self) -> f32 {
         let base = self.base_line_height();
-        match crate::theme_look::themed_points(self) {
+        match self.scaled_points() {
             Some(points) => (base * points / self.base_points()).round(),
             None => base,
         }

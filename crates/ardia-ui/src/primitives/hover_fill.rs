@@ -12,7 +12,7 @@ use gpui::{
 };
 
 use crate::primitives::controls::hover_fill_tween;
-use crate::primitives::tokens::{SNAPPY, Tween};
+use crate::primitives::tokens::{Tween, snappy};
 
 thread_local! {
     static OVERLAY_CLOSED: RefCell<HashMap<gpui::WindowId, u64>> = RefCell::new(HashMap::new());
@@ -104,7 +104,7 @@ impl ScaleSpring {
             to: value,
             velocity: 0.0,
             started: None,
-            spring: SNAPPY.snapshot(),
+            spring: snappy().snapshot(),
             rest: press_motion::STILL_REST,
         }
     }

@@ -747,6 +747,7 @@ pub(super) unsafe fn attach(
 fn container_class() -> &'static AnyClass {
     static CONTAINER_CLASS: OnceLock<&'static AnyClass> = OnceLock::new();
     CONTAINER_CLASS.get_or_init(|| {
+        super::ensure_classes();
         let name = c"GPUINativeViewContainer";
         let Some(mut decl) = ClassBuilder::new(name, class!(NSView)) else {
             // Another copy of GPUI in this process has registered the class.

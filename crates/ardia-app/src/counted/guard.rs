@@ -42,6 +42,8 @@ const REVIEWED: &[(&str, &str)] = &[
     ("control_signals.rs watch_user_idle thread", "per-event"),
     ("coordinator.rs intro_music thread", "no-telemetry"),
     ("coordinator.rs save_onboarding thread", "no-telemetry"),
+    ("dev_hot_tokens.rs start_relay executor", "token-captured"),
+    ("dev_hot_tokens/kqueue.rs start block", "no-telemetry"),
     (
         "download_hooks.rs recover_download_moves thread",
         "token-captured",

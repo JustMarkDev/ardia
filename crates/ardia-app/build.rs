@@ -87,6 +87,29 @@ fn build_module(module: &SwiftModule, manifest: &str, out_dir: &str, arch: &str)
     true
 }
 
+fn dev_dylib_rpaths() {
+    let rustc = env::var("RUSTC").unwrap_or_else(|_| "rustc".to_owned());
+    let target = env::var("TARGET").unwrap_or_default();
+    if let Some(libdir) = output(&rustc, &["--print", "target-libdir", "--target", &target]) {
+        println!("cargo:rustc-link-arg-bin=ardia=-Wl,-rpath,{libdir}");
+    }
+    if let Ok(out_dir) = env::var("OUT_DIR")
+        && let Some(profile_dir) = Path::new(&out_dir)
+            .ancestors()
+            .find(|dir| dir.file_name().is_some_and(|name| name == "build"))
+            .and_then(Path::parent)
+    {
+        println!(
+            "cargo:rustc-link-arg-bin=ardia=-Wl,-rpath,{}",
+            profile_dir.display()
+        );
+        println!(
+            "cargo:rustc-link-arg-bin=ardia=-Wl,-rpath,{}",
+            profile_dir.join("deps").display()
+        );
+    }
+}
+
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(translate_shim)");
     println!("cargo:rustc-check-cfg=cfg(popover_shim)");
@@ -103,6 +126,14 @@ fn main() {
     {
         println!("cargo:rustc-link-arg-bin=ardia=-Wl,-weak_library,{framework}");
     }
+    link_swift_shims();
+    println!("cargo:rustc-link-arg-bin=ardia=-Wl,-rpath,@executable_path/../Frameworks");
+    if env::var_os("CARGO_FEATURE_DEV_DYLIB").is_some() {
+        dev_dylib_rpaths();
+    }
+}
+
+fn link_swift_shims() {
     let arch = match env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
         Ok("aarch64") => "arm64",
         Ok("x86_64") => "x86_64",

@@ -17,6 +17,7 @@ test = false
 bench = false
 
 [dependencies]
+ardia-dev-dylib = { workspace = true, optional = true }
 ardia-theme.workspace = true
 ardia-state.workspace = true
 ardia-crypto = { workspace = true, features = ["rustcrypto", "ed25519"] }
@@ -81,6 +82,8 @@ objc2-core-foundation = { version = "0.3.2", default-features = false, features 
 [features]
 test-build = []
 attached-harness = ["gpui_platform/x11"]
+hot-reload = ["gpui/hot-reload"]
+dev-dylib = ["dep:ardia-dev-dylib", "ardia-ui/dev-dylib"]
 
 [dev-dependencies]
 ardia-telemetry = { workspace = true, features = ["test-hooks"] }

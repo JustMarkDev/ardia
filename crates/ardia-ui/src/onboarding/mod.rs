@@ -138,6 +138,7 @@ pub struct OnboardingWindowView {
     backdrop: BackdropDriver,
     _focus_lost: gpui::Subscription,
     _appearance: gpui::Subscription,
+    _hot_reload: gpui::Subscription,
     app_appearance: Option<ardia_state::settings::Appearance>,
     _store: StoreLink,
     _plugins: crate::host_data::HostLink,
@@ -250,6 +251,14 @@ impl OnboardingWindowView {
             _appearance: cx.observe_window_appearance(window, |this, window, cx| {
                 this.sync(Topics::SETTINGS, window, cx)
             }),
+            _hot_reload: cx.observe_global_in::<gpui::HotReloadGeneration>(
+                window,
+                |this, window, cx| {
+                    crate::look::clear_dev_caches();
+                    this.look.forget();
+                    this.sync(Topics::SETTINGS, window, cx)
+                },
+            ),
             app_appearance: None,
             _store: store,
             _plugins: plugins_link,

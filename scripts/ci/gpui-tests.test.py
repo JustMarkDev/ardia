@@ -1431,6 +1431,25 @@ class RunnerTest(unittest.TestCase):
                     gpui.run_macos(["ardia-app"], self.scratch / "success.json")
             self.assertEqual(events, ["lanes finished"] if fails else ["lanes finished", "serial"])
 
+    def test_macos_runs_every_test_of_a_crate_only_macos_builds(self):
+        name = "ardia-hotpatch/ardia-hotpatch/ast_guard::tests::body_only_edits_are_patchable"
+        listed = (
+            {"rust-suites": {"ardia-hotpatch": {"package-name": "ardia-hotpatch", "binary-name": "ardia-hotpatch",
+                                                "testcases": {name.split("/")[-1]: {"ignored": False}}}}},
+            {name}, set(), {}, ["ardia-hotpatch"],
+        )
+        with contextlib.ExitStack() as stack, contextlib.redirect_stdout(io.StringIO()):
+            stack.enter_context(patch.object(gpui, "expected_macos_harnesses", return_value=[]))
+            stack.enter_context(patch.object(gpui, "build_all_tests", return_value=({}, [])))
+            stack.enter_context(patch.object(gpui, "list_nextest", return_value=listed))
+            stack.enter_context(patch.object(gpui, "discover_selectors", return_value={}))
+            stack.enter_context(patch.object(gpui, "run_nextest", return_value={name}))
+            gpui.run_macos(["ardia-hotpatch"], self.scratch / "hotpatch.json")
+        result = json.loads((self.scratch / "hotpatch.json").read_text())
+        self.assertIn(name, result["passed"])
+        self.assertIn("ardia-hotpatch", gpui.MACOS_ONLY_TEST_CRATES)
+        self.assertIn("ardia-hotpatch", gpui.MACOS_CLIPPY_CRATES)
+
     def test_macos_scale_parts_match_the_parts_the_harness_knows(self):
         source = (gpui.REPO / "crates" / "ardia-ui" / "tests" / "scale.rs").read_text(encoding="utf-8")
         declared = re.search(r"const SCALE_PARTS: &\[&str\] = &\[([^\]]*)\];", source)

@@ -30,7 +30,6 @@ use core_foundation_sys::runloop::{
     kCFRunLoopCommonModes,
 };
 use core_graphics::display::CGDirectDisplayID;
-use ctor::ctor;
 use futures::channel::oneshot;
 use gpui_util::ResultExt;
 use objc2::{
@@ -137,7 +136,11 @@ pub enum UserTabbingPreference {
     InFullScreen,
 }
 
-#[ctor(unsafe)]
+pub(crate) fn ensure_classes() {
+    static REGISTERED: Once = Once::new();
+    REGISTERED.call_once(|| unsafe { build_classes() });
+}
+
 unsafe fn build_classes() {
     unsafe {
         WINDOW_CLASS = build_window_class(c"GPUIWindow", class!(NSWindow));
@@ -1655,6 +1658,7 @@ impl MacWindow {
         renderer_context: renderer::Context,
         marker: MainThreadMarker,
     ) -> Result<Self> {
+        ensure_classes();
         let (focus, show, fast_popup) = crate::fast::anchored_popup::prepare(&kind, focus, show);
         let fast_renderer_context = renderer_context.clone();
         autoreleasepool(|_| unsafe {

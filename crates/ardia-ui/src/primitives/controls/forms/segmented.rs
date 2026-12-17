@@ -234,7 +234,7 @@ impl Slide {
             if still || !moved && !edge.running(now) {
                 edge.jump(to);
             } else {
-                edge.retarget(to, duration::BASE, Curve::Enter, now);
+                edge.retarget(to, duration::base(), Curve::Enter, now);
             }
         }
         self.shown = Some(selected);

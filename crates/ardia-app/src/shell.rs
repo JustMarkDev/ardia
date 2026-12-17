@@ -1738,6 +1738,7 @@ pub fn install(
     }
     let executor = cx.foreground_executor().clone();
     coordinator.attach_spawner(move |task| executor.spawn(task).detach());
+    crate::dev_hot_tokens::install(cx, coordinator.config().data_dir.as_deref());
     #[cfg(target_os = "macos")]
     if mode == ShellMode::Standalone {
         bind_menu_keys(cx);

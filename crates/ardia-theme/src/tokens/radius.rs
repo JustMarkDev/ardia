@@ -14,16 +14,20 @@ pub const fn capsule(height: f32) -> f32 {
 pub const TOOLBAR: f32 = CONTROL;
 pub const PINNED: f32 = crate::layout::sidebar::PINNED_TILE_RADIUS;
 
-fn themed(name: &str, base: f32) -> f32 {
-    crate::theme_look::themed_radius(name).unwrap_or(base)
+use crate::dev_tokens::{self, TokenSlot};
+
+fn themed(slot: TokenSlot, name: &str, base: f32) -> f32 {
+    dev_tokens::value(slot)
+        .or_else(|| crate::theme_look::themed_radius(name))
+        .unwrap_or(base)
 }
 
 pub fn badge() -> f32 {
-    themed("control", BADGE)
+    themed(TokenSlot::RadiusBadge, "control", BADGE)
 }
 
 pub fn control() -> f32 {
-    themed("tile", CONTROL)
+    themed(TokenSlot::RadiusControl, "tile", CONTROL)
 }
 
 pub fn field() -> f32 {
@@ -31,25 +35,25 @@ pub fn field() -> f32 {
 }
 
 pub fn card() -> f32 {
-    themed("panel", CARD)
+    themed(TokenSlot::RadiusCard, "panel", CARD)
 }
 
 pub fn panel() -> f32 {
-    PANEL
+    dev_tokens::f32_or(TokenSlot::RadiusPanel, PANEL)
 }
 
 pub fn sheet() -> f32 {
-    themed("sheet", SHEET)
+    themed(TokenSlot::RadiusSheet, "sheet", SHEET)
 }
 
 pub fn toolbar() -> f32 {
-    themed("toolbar", TOOLBAR)
+    themed(TokenSlot::RadiusToolbar, "toolbar", TOOLBAR)
 }
 
 pub fn chrome() -> f32 {
-    themed("row", ROW)
+    themed(TokenSlot::RadiusChrome, "row", ROW)
 }
 
 pub fn pinned() -> f32 {
-    themed("pinned", PINNED)
+    themed(TokenSlot::RadiusPinned, "pinned", PINNED)
 }

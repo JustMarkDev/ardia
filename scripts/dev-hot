@@ -1,0 +1,290 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+Usage: scripts/dev-hot [options]
+
+Builds a hot-reloadable dev Ardia.app once (Cargo profile dev-hot, GPUI hot reload, rustc invocations
+captured by ardia-hotpatch), launches it on an isolated scratch profile, and keeps it running while
+you edit:
+  Tier 1  dev-tokens.json in the profile folder: colors, spacing, radii, glass, motion and layout
+          tokens apply live in under a millisecond
+  Tier 2  Rust edits in crates/ardia-ui, crates/ardia-theme and crates/ardia-app patch the running
+          app in place (one crate recompiled, a few object files relinked, state kept)
+  Tier 3  struct, enum, static or public signature changes are caught before compiling; press r
+Keys: r rebuild and restart, t show tokens, x reset tokens, q or Ctrl-C quit.
+
+Options:
+  --tokens-only        Watch only dev-tokens.json; Rust edits wait for r
+  --background         Launch Ardia hidden, without taking focus (for agents and verify-ui)
+  --profile-dir <dir>  Profile folder (default: ~/ardia-scratch/dev-hot); never a live profile
+  --no-build           Reuse the last dev-hot build instead of building
+  -h, --help           Print this help
+
+Environment:
+  CARGO_TARGET_DIR     Where cargo builds (default: target); the app lands in <target>/gpui-app-hot,
+                       the captured rustc invocations in <target>/.hot-cache/rustc-invocations.json
+  ARDIA_FRAME_TAP      Passed to the app, so a --background instance keeps drawing and films each
+                       window into <dir>/window-<id>-<segment>.mp4
+EOF
+}
+
+fail() {
+  printf 'dev-hot: %s\n' "$*" >&2
+  exit 1
+}
+
+say() {
+  printf 'dev-hot: %s\n' "$*" >&2
+}
+
+tokens_only=0
+background=0
+build=1
+data_dir="$HOME/ardia-scratch/dev-hot"
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --tokens-only) tokens_only=1 ;;
+    --background) background=1 ;;
+    --no-build) build=0 ;;
+    --profile-dir)
+      [[ $# -ge 2 && -n "$2" ]] || fail "--profile-dir needs a folder"
+      data_dir="$2"
+      shift
+      ;;
+    --profile-dir=*) data_dir="${1#--profile-dir=}" ;;
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    *)
+      usage >&2
+      fail "unknown option $1"
+      ;;
+  esac
+  shift
+done
+
+[[ "$(uname -s)" == Darwin ]] || fail "dev-hot drives the macOS Ardia.app; run it on a Mac"
+[[ "$(uname -m)" == arm64 ]] || fail "Tier 2 patches arm64 code; run dev-hot on an Apple Silicon Mac"
+
+script="${BASH_SOURCE[0]}"
+while [[ -L "$script" ]]; do
+  link="$(readlink "$script")"
+  [[ "$link" == /* ]] || link="$(cd -P "$(dirname "$script")" && pwd)/$link"
+  script="$link"
+done
+repo="$(cd -P "$(dirname "$script")/.." && pwd)"
+target_dir="${CARGO_TARGET_DIR:-$repo/target}"
+[[ "$target_dir" == /* ]] || target_dir="$repo/$target_dir"
+safe_profile_dir() {
+  local path="$1" existing rest="" resolved
+  [[ "$path" == /* ]] || path="$PWD/$path"
+  existing="$path"
+  while [[ ! -d "$existing" ]]; do
+    rest="/${existing##*/}$rest"
+    existing="${existing%/*}"
+    [[ -n "$existing" ]] || existing=/
+  done
+  resolved="$(cd -P "$existing" && pwd)$rest"
+  case "$resolved/" in
+    "$HOME/Library/Application Support/"* | "$HOME/Downloads/"* | "$HOME/Documents/"* | "$HOME/Desktop/"*)
+      fail "$resolved looks like live user data; pick a scratch folder such as ~/ardia-scratch/dev-hot"
+      ;;
+  esac
+  mkdir -p "$resolved"
+  printf '%s' "$resolved"
+}
+data_dir="$(safe_profile_dir "$data_dir")" || exit 1
+out="$target_dir/gpui-app-hot"
+app="$out/Ardia.app"
+binary="$app/Contents/MacOS/ardia"
+hotpatch="$target_dir/debug/ardia-hotpatch"
+cache="$target_dir/.hot-cache/rustc-invocations.json"
+tokens="$data_dir/dev-tokens.json"
+session=""
+socket=""
+work_root=""
+app_pid=""
+watcher=""
+app_watch=""
+
+[[ -f "$tokens" ]] || printf '{}\n' >"$tokens"
+
+slot=()
+[[ -z "${CI:-}" && -x "$repo/scripts/agent/locked" ]] && slot=("$repo/scripts/agent/locked" cargo --wait 1500 --)
+
+pid_of_executable() {
+  ps -axo pid=,command= 2>/dev/null |
+    EXE="$1" awk '{ line = $0; sub(/^ *[0-9]+ /, "", line); if (line == ENVIRON["EXE"] || index(line, ENVIRON["EXE"] " ") == 1) found = $1 } END { if (found != "") print found }'
+}
+
+running_pid() {
+  pid_of_executable "$binary"
+}
+
+lock="$out/.dev-hot.lock"
+held_lock=0
+
+take_lock() {
+  local owner
+  mkdir -p "$out"
+  if ! mkdir "$lock" 2>/dev/null; then
+    owner="$(cat "$lock/pid" 2>/dev/null || true)"
+    [[ -n "$owner" ]] || fail "another dev-hot is starting with $out; if none is running, remove $lock"
+    ! kill -0 "$owner" 2>/dev/null || fail "another dev-hot (pid $owner) is using $out; quit it first"
+    fail "dev-hot pid $owner stopped without releasing $lock; remove that folder if no dev-hot is running, then run again"
+  fi
+  held_lock=1
+  printf '%s\n' "$$" >"$lock/pid"
+}
+
+quit_app() {
+  local pid="$app_pid" waited=0
+  [[ -n "$pid" ]] || return 0
+  kill -TERM "$pid" 2>/dev/null || true
+  while kill -0 "$pid" 2>/dev/null && ((waited < 100)); do
+    sleep 0.1
+    waited=$((waited + 1))
+  done
+  kill -KILL "$pid" 2>/dev/null || true
+  app_pid=""
+}
+
+stop_watcher() {
+  [[ -n "$watcher" ]] || return 0
+  kill -TERM "$watcher" 2>/dev/null || true
+  wait "$watcher" 2>/dev/null || true
+  watcher=""
+}
+
+end_watcher_when_app_exits() {
+  lsof -n -P -w -p "$1" +r 1 >/dev/null 2>&1 || true
+  kill -TERM "$2" 2>/dev/null || true
+}
+
+stop_app_watch() {
+  local probe probes=()
+  [[ -n "$app_watch" ]] || return 0
+  while read -r probe; do
+    probes+=("$probe")
+  done < <(pgrep -P "$app_watch" 2>/dev/null || true)
+  kill -TERM "$app_watch" 2>/dev/null || true
+  ((${#probes[@]} == 0)) || kill -TERM "${probes[@]}" 2>/dev/null || true
+  wait "$app_watch" 2>/dev/null || true
+  app_watch=""
+}
+
+cleanup() {
+  stop_app_watch
+  stop_watcher
+  quit_app
+  [[ $held_lock -eq 0 ]] || rm -rf "$lock"
+  [[ -z "$session" ]] || rm -rf "$session"
+  [[ -t 0 ]] && stty sane 2>/dev/null || true
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+build_hotpatch() {
+  say "building ardia-hotpatch"
+  ${slot[@]+"${slot[@]}"} env CARGO_TARGET_DIR="$target_dir" cargo build -p ardia-hotpatch --manifest-path "$repo/Cargo.toml"
+}
+
+captured() {
+  [[ -f "$cache" ]] && grep -q "\"$1\"" "$cache"
+}
+
+build_app() {
+  local crate_dir name
+  for name in ardia_ui ardia_theme ardia_app; do
+    crate_dir="$repo/crates/${name//_/-}"
+    captured "$name" || touch "$crate_dir/src/lib.rs"
+  done
+  say "building the dev-hot Ardia.app"
+  RUSTC_WRAPPER="$hotpatch" ARDIA_HOTPATCH_CAPTURE="$cache" CARGO_TARGET_DIR="$target_dir" \
+    bash "$repo/scripts/dev-run.sh" --hot-reload --no-dylib --out "$out" --no-launch
+}
+
+launch_app() {
+  local flags=(-n) waited=0
+  [[ $background -eq 1 ]] && flags=(-g -n --env ARDIA_BACKGROUND=1)
+  flags+=(--env "ARDIA_DATA_DIR=$data_dir" --env ARDIA_HOT_RELOAD=1 --env "ARDIA_HOT_TOKENS_FILE=$tokens")
+  [[ $tokens_only -eq 1 ]] || flags+=(--env "ARDIA_HOT_RELOAD_SOCKET=$socket")
+  [[ -z "${ARDIA_FRAME_TAP:-}" ]] || flags+=(--env "ARDIA_FRAME_TAP=$ARDIA_FRAME_TAP")
+  open "${flags[@]}" "$app" || return 1
+  while [[ -z "$app_pid" ]] && ((waited < 200)); do
+    app_pid="$(running_pid)"
+    [[ -n "$app_pid" ]] || sleep 0.05
+    waited=$((waited + 1))
+  done
+  [[ -n "$app_pid" ]]
+}
+
+wait_for_watcher() {
+  local waited=0
+  until [[ -S "$socket" ]]; do
+    kill -0 "$watcher" 2>/dev/null || return 1
+    ((waited < 600)) || return 1
+    sleep 0.05
+    waited=$((waited + 1))
+  done
+}
+
+take_lock
+if [[ $build -eq 1 ]]; then
+  build_hotpatch
+fi
+[[ -x "$hotpatch" ]] || fail "$hotpatch isn't built; drop --no-build"
+session="$(mktemp -d "${TMPDIR:-/tmp}/ardia-hot.XXXXXX")" || fail "couldn't make a private session folder"
+chmod 700 "$session"
+socket="$session/hot.sock"
+work_root="$session/patches"
+mkdir -m 700 "$work_root"
+
+while true; do
+  existing="$(running_pid)"
+  [[ -z "$existing" ]] || fail "a dev-hot Ardia is already running (pid $existing); quit it first"
+  if [[ $build -eq 1 ]]; then
+    build_app
+  fi
+  [[ -x "$binary" ]] || fail "$binary isn't built; drop --no-build"
+  [[ $tokens_only -eq 1 || -f "$cache" ]] || fail "no captured rustc invocations in $cache; drop --no-build"
+  watch_flags=()
+  [[ $tokens_only -eq 1 ]] && watch_flags=(--tokens-only)
+  status=0
+  "$hotpatch" watch \
+    --repo "$repo" \
+    --binary "$binary" \
+    --socket "$socket" \
+    --tokens "$tokens" \
+    --invocations "$cache" \
+    --incremental "$target_dir/dev-hot/incremental" \
+    --work-root "$work_root" \
+    ${watch_flags[@]+"${watch_flags[@]}"} <&0 &
+  watcher=$!
+  if ! wait_for_watcher; then
+    stop_watcher
+    fail "ardia-hotpatch stopped before it listened on $socket, so Ardia wasn't launched"
+  fi
+  if ! launch_app; then
+    stop_watcher
+    fail "couldn't launch $app"
+  fi
+  end_watcher_when_app_exits "$app_pid" "$watcher" &
+  app_watch=$!
+  wait "$watcher" 2>/dev/null || status=$?
+  watcher=""
+  stop_app_watch
+  if ! kill -0 "$app_pid" 2>/dev/null; then
+    say "Ardia (pid $app_pid) exited, so dev-hot stops"
+    app_pid=""
+    exit 0
+  fi
+  quit_app
+  [[ $status -eq 75 ]] || exit "$status"
+  say "rebuilding and restarting"
+  build=1
+done

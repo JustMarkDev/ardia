@@ -98,7 +98,8 @@ LIBTEST_OUTCOME = re.compile(r"^test (\S+)(?: - [a-z ]+)? \.\.\. (ok|FAILED|igno
 UTF8_OUTPUT = {"encoding": "utf-8", "errors": "replace"}
 LIBTEST_LIST_SUMMARY = re.compile(r"^(\d+) tests?, \d+ benchmarks?$", re.MULTILINE)
 MACOS_ATTACHED_HARNESSES = frozenset({("gpui_platform", "attached_macos")})
-MACOS_CLIPPY_CRATES = frozenset({"ardia-webkit", "ardia-engine", "ardia-app"})
+MACOS_CLIPPY_CRATES = frozenset({"ardia-webkit", "ardia-engine", "ardia-app", "ardia-hotpatch"})
+MACOS_ONLY_TEST_CRATES = frozenset({"gpui_macos", "gpui_apple", "ardia-webkit", "ardia-hotpatch"})
 LINUX_TESTS_MANIFEST = "manifest.json"
 LINUX_TESTS_ARCHIVE = "linux-tests.tar.zst"
 WINDOWS_TESTS_MANIFEST = "manifest.json"
@@ -1735,7 +1736,7 @@ def run_macos(
             if details["ignored"]:
                 continue
             name = f"{package}/{target}/{test}"
-            if all_tests or package in {"gpui_macos", "gpui_apple", "ardia-webkit"} or is_selected(selectors.get(package, {}), target, test):
+            if all_tests or package in MACOS_ONLY_TEST_CRATES or is_selected(selectors.get(package, {}), target, test):
                 selected.add(name)
                 by_binary.setdefault(binary_id, []).append(test)
 

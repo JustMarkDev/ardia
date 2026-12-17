@@ -71,6 +71,7 @@ mod debug_overlay;
 #[cfg(feature = "profiler")]
 pub use debug_overlay::*;
 
+mod hot_patch;
 #[cfg(gpui_hot_reload)]
 mod hot_reload;
 #[cfg(any(
@@ -158,6 +159,9 @@ pub use gpui_macros::{
 };
 pub use gpui_shared_string::*;
 pub use gpui_util::arc_cow::ArcCow;
+pub use hot_patch::*;
+#[cfg(gpui_hot_reload)]
+pub use hot_reload::ardia_hot_anchor;
 pub use input::*;
 pub use inspector::*;
 pub use interactive::*;

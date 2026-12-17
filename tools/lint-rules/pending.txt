@@ -94,3 +94,4 @@ silent-platform-answer crates/ardia-app/src/library_actions.rs text prompts (pro
 silent-platform-answer crates/ardia-app/src/settings_services.rs Add Extension from a Link is a text prompt with no Windows or Linux dialog yet (#8231)
 no-pointer-address-map-key crates/ardia-webkit/src/page.rs the plain-Escape set moves off raw web view addresses to an id the view owns (#8631)
 no-pointer-address-map-key crates/ardia-webkit/src/notification_workers.rs worker delegates move off raw data store addresses to an id the store owns (#8631)
+process-wide-mutable-static crates/ardia-app/src/dev_hot_tokens.rs the debug-only dev-tokens.json watcher and its relay into the app: one tokens file per process, feeding the process-wide ardia_theme::dev_tokens store

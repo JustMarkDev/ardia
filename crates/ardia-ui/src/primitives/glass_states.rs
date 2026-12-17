@@ -11,10 +11,11 @@ use gpui::{
 
 use crate::look::Look;
 use crate::primitives::glass::{
-    CONTROL_GLASS_STRENGTH, DARK_GLASS_LIFT, DARK_GLASS_LIFT_TINT, GlassLook, GlassState,
-    SURFACE_GLASS_RIM, SURFACE_GLASS_RIM_DARK, SURFACE_GLASS_RIM_LIGHT, SURFACE_GLASS_SHEEN_DARK,
+    DARK_GLASS_LIFT, DARK_GLASS_LIFT_TINT, GlassLook, GlassState, SURFACE_GLASS_RIM,
+    SURFACE_GLASS_RIM_DARK, SURFACE_GLASS_RIM_LIGHT, SURFACE_GLASS_SHEEN_DARK,
     SURFACE_GLASS_SHEEN_END, SURFACE_GLASS_SHEEN_LIGHT, control_glass, control_glass_on_surface,
-    control_glass_shadow, control_glass_tint, painted_control_glass_fill, surface_edge_glow,
+    control_glass_shadow, control_glass_strength, control_glass_tint, painted_control_glass_fill,
+    surface_edge_glow,
 };
 use crate::primitives::theme_bridge::rgba;
 use crate::scale::px;
@@ -255,7 +256,7 @@ fn paint_glass(
                         GlassBacking::Grouped(group) => Some(group),
                         _ => None,
                     },
-                    alpha: CONTROL_GLASS_STRENGTH,
+                    alpha: control_glass_strength(),
                     triangle: None,
                 });
             } else {
@@ -263,7 +264,7 @@ fn paint_glass(
                     bounds,
                     radius,
                     Rgba {
-                        a: color.a * CONTROL_GLASS_STRENGTH,
+                        a: color.a * control_glass_strength(),
                         ..color
                     },
                     dark,

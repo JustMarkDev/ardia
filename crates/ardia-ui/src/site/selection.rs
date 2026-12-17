@@ -83,7 +83,7 @@ impl RenderOnce for SelectionBar {
             .child(
                 div().child(self.body).with_animation(
                     gpui::ElementId::Name(self.key),
-                    gpui::Animation::new(crate::primitives::tokens::duration::BASE)
+                    gpui::Animation::new(crate::primitives::tokens::duration::base())
                         .with_easing(|t| crate::primitives::tokens::Curve::Enter.ease(t)),
                     move |el, t| el.opacity(t).mt(px(lift * (1.0 - t))),
                 ),

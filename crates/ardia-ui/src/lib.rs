@@ -1,3 +1,5 @@
+#[cfg(feature = "dev-dylib")]
+extern crate ardia_dev_dylib as _;
 pub mod alert;
 pub mod bookmarks_bar;
 pub mod chrome_slots;

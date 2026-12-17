@@ -15,12 +15,14 @@ use crate::host::UiHost;
 use crate::look::Look;
 use crate::msg::Emit;
 use crate::primitives::text_input::TextInput;
-use crate::scale::px;
 use crate::sidebar::model::{Sections, shared_sections_for};
 use crate::window::chrome::{Chrome, ChromeUi};
 use crate::window::layout::{ChromeLayout, Rect};
 use crate::window::parts::PaneParts;
-use crate::window::place_at::PlaceAt;
+
+mod draws;
+
+pub use draws::{TabStripSpec, draw_card, draw_sidebar, draw_tab_strip};
 
 pub struct ChromeProps {
     state: Arc<BrowserState>,
@@ -209,10 +211,38 @@ pub trait PaneSpec: PartialEq + Clone + 'static {}
 
 impl<T: PartialEq + Clone + 'static> PaneSpec for T {}
 
-#[derive(Default)]
-struct Panes(std::collections::HashMap<EntityId, Rc<PaneParts>>);
+struct Panes {
+    parts: std::collections::HashMap<EntityId, Rc<PaneParts>>,
+    _hot_reload: gpui::Subscription,
+}
 
 impl gpui::Global for Panes {}
+
+fn panes(cx: &mut App) -> &mut Panes {
+    if !cx.has_global::<Panes>() {
+        let _hot_reload = cx.observe_global::<gpui::HotReloadGeneration>(invalidate_every_pane);
+        cx.set_global(Panes {
+            parts: Default::default(),
+            _hot_reload,
+        });
+    }
+    cx.global_mut::<Panes>()
+}
+
+fn invalidate_every_pane(cx: &mut App) {
+    let Some(panes) = cx.try_global::<Panes>() else {
+        return;
+    };
+    let every: Vec<_> = panes
+        .parts
+        .iter()
+        .map(|(pane, parts)| (*pane, Rc::clone(parts)))
+        .collect();
+    for (pane, parts) in every {
+        parts.invalidate(cx);
+        cx.notify(pane);
+    }
+}
 
 pub struct Pane<S: PaneSpec> {
     parts: Rc<PaneParts>,
@@ -228,12 +258,10 @@ impl<S: PaneSpec> Pane<S> {
         cx: &mut Context<Self>,
     ) -> Self {
         let pane = cx.entity_id();
-        cx.default_global::<Panes>()
-            .0
-            .insert(pane, Rc::clone(&parts));
+        panes(cx).parts.insert(pane, Rc::clone(&parts));
         cx.on_release(move |_, cx| {
             if cx.has_global::<Panes>() {
-                cx.global_mut::<Panes>().0.remove(&pane);
+                cx.global_mut::<Panes>().parts.remove(&pane);
             }
             take_holed(pane);
         })
@@ -281,7 +309,8 @@ impl<S: PaneSpec> Render for Pane<S> {
             self.props.as_ref().map(|(props, spec)| {
                 crate::window::parts::building_in(&self.parts, props, stamp, || {
                     props.with_window(window, |chrome, window| {
-                        (self.draw)(chrome, spec, window, cx)
+                        let app: &mut App = cx;
+                        gpui::call_hot_fn4(self.draw, chrome, spec, window, app)
                     })
                 })
             })
@@ -502,7 +531,7 @@ impl Redraw {
     pub fn run(self, window: &mut Window, cx: &mut App) {
         let parts = self
             .pane
-            .and_then(|pane| cx.try_global::<Panes>()?.0.get(&pane).cloned());
+            .and_then(|pane| cx.try_global::<Panes>()?.parts.get(&pane).cloned());
         if let Some(parts) = &parts {
             parts.note_activity();
         }
@@ -550,30 +579,6 @@ impl PaneSlot<SidebarSpec> {
     }
 }
 
-pub fn draw_sidebar(
-    c: &Chrome,
-    spec: &SidebarSpec,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
-    crate::sidebar::group_list::motion::with_folds(window, cx, |window| {
-        if c.layout.sidebar.is_some() {
-            crate::sidebar::docked_sidebar(c, window, spec.rect)
-        } else {
-            crate::sidebar::sidebar_body(c, window)
-        }
-    })
-}
-
-#[derive(Clone, PartialEq)]
-pub struct TabStripSpec {
-    pub rect: Rect,
-}
-
-pub fn draw_tab_strip(c: &Chrome, spec: &TabStripSpec, _: &mut Window, _: &mut App) -> AnyElement {
-    crate::sidebar::tab_strip::tab_strip(&c.ink(), spec.rect)
-}
-
 #[derive(Clone, PartialEq)]
 pub struct CardSpec {
     pub card: Rect,
@@ -594,60 +599,6 @@ impl PaneSlot<CardSpec> {
     ) -> AnyElement {
         self.place_inner(source, spec, Keep::Background, cx)
     }
-}
-
-pub fn draw_card(c: &Chrome, spec: &CardSpec, window: &mut Window, cx: &mut App) -> AnyElement {
-    let card = spec.card;
-    let toolbar_row = spec.toolbar_row;
-    let bookmarks_bar = spec.bookmarks_bar;
-    let share_bar = spec.share_bar;
-    div()
-        .id("content-card")
-        .debug_selector(|| "content-card".into())
-        .place_at(card)
-        .rounded(px(c.layout.frame.radius))
-        .map(|this| crate::content::split_view::card_fill(this, c, card, c.p.card))
-        .when(toolbar_row > 0.0 && !spec.collapsed_toolbar, |this| {
-            this.child(match c.active {
-                Some(tab) if spec.developer_bar => {
-                    crate::content::developer_bar::developer_bar(c, tab, card.w)
-                }
-                _ => crate::content::toolbar::toolbar(c, card, None),
-            })
-        })
-        .when(bookmarks_bar > 0.0, |this| {
-            this.child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .top(px(toolbar_row))
-                    .w(px(card.w))
-                    .h(px(bookmarks_bar))
-                    .child(crate::chrome_slots::compose(
-                        crate::chrome_slots::SlotId::BookmarksBar,
-                        c.window.id.as_str(),
-                        None,
-                        || crate::bookmarks_bar::bookmarks_bar(c, card.w, window, cx),
-                    )),
-            )
-        })
-        .when(share_bar > 0.0, |this| {
-            this.child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .top(px(toolbar_row + bookmarks_bar))
-                    .w(px(card.w))
-                    .h(px(share_bar))
-                    .overflow_hidden()
-                    .children(
-                        spec.share_tab
-                            .as_ref()
-                            .and_then(|tab| crate::media::share::share_bar(c, tab)),
-                    ),
-            )
-        })
-        .into_any_element()
 }
 
 #[cfg(test)]

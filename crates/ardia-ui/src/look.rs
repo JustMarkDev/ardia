@@ -29,11 +29,13 @@ thread_local! {
     static PROFILE_LOOKS: std::cell::RefCell<std::collections::HashMap<ProfileId, Rc<Look>>> =
         std::cell::RefCell::new(std::collections::HashMap::new());
     static LIQUID_GLASS_AVAILABLE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
-}
-
-thread_local! {
     static PAGE_CSS: std::cell::RefCell<std::collections::HashMap<u64, Rc<str>>> =
         std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+pub fn clear_dev_caches() {
+    PROFILE_LOOKS.with(|looks| looks.borrow_mut().clear());
+    PAGE_CSS.with(|kept| kept.borrow_mut().clear());
 }
 
 const KEPT_PAGE_CSS: usize = 32;
@@ -590,6 +592,10 @@ impl Look {
         appearance: WindowAppearance,
     ) -> bool {
         self.key.same(&LookKey::of(state, window, appearance))
+    }
+
+    pub fn forget(&mut self) {
+        self.key.base_palette = u64::MAX;
     }
 
     pub fn refresh(

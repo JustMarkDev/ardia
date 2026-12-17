@@ -4290,6 +4290,18 @@ impl Window {
         }
     }
 
+    #[allow(missing_docs)]
+    pub fn hot_reload(&mut self) {
+        self.fast_layers.layers.clear();
+        self.fast_layers.direct.clear();
+        self.retained_state.dirty_subtrees.clear();
+        self.retained_state.subtrees_dirty_next_frame.clear();
+        self.retained_state.prebuilt.clear();
+        self.clean_frame = None;
+        self.refreshing = true;
+        self.invalidator.set_dirty(true);
+    }
+
     /// Close this window.
     pub fn remove_window(&mut self) {
         self.removed = true;

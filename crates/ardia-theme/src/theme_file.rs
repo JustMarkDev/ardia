@@ -415,7 +415,7 @@ pub fn revision() -> u64 {
 }
 
 pub fn base_roles(dark: bool) -> ColorRoles {
-    crate::plugin_overlay::over(dark, unlayered_roles(dark))
+    crate::dev_tokens::overlay_roles(crate::plugin_overlay::over(dark, unlayered_roles(dark)))
 }
 
 fn current_base() -> Option<Arc<Base>> {
@@ -529,7 +529,7 @@ pub const ROLE_NAMES: &[&str] = &[
     "toastFill",
 ];
 
-fn css_color(color: RgbaColor) -> String {
+pub(crate) fn css_color(color: RgbaColor) -> String {
     let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
     let alpha = byte(color.a);
     let rgb = format!(

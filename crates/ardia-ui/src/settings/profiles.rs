@@ -717,7 +717,7 @@ impl TrayMotion {
                     .offsets
                     .entry(other.clone())
                     .or_insert_with(|| Tween::at(0.0));
-                tween.retarget(target, duration::BASE, Curve::Enter, now);
+                tween.retarget(target, duration::base(), Curve::Enter, now);
             }
         }
         self.press = Some(press);
@@ -726,7 +726,7 @@ impl TrayMotion {
 
     fn settle_all(&mut self, now: Instant) {
         for tween in self.offsets.values_mut() {
-            tween.retarget(0.0, duration::BASE, Curve::Enter, now);
+            tween.retarget(0.0, duration::base(), Curve::Enter, now);
         }
     }
 }
