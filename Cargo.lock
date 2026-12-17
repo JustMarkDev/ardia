@@ -568,6 +568,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "ardia-platform"
+version = "0.3.0"
+
+[[package]]
 name = "ardia-profile"
 version = "0.3.0"
 dependencies = [
