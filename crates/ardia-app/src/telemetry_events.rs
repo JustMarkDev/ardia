@@ -450,16 +450,6 @@ mod mac {
         fn CGDisplayModeRelease(mode: *mut std::ffi::c_void);
     }
 
-    #[link(name = "VideoToolbox", kind = "framework")]
-    unsafe extern "C" {
-        fn VTIsHardwareDecodeSupported(codec: u32) -> u8;
-        fn VTRegisterSupplementalVideoDecoderIfAvailable(codec: u32);
-    }
-
-    const fn four_cc(code: [u8; 4]) -> u32 {
-        u32::from_be_bytes(code)
-    }
-
     pub fn gpu() -> Option<String> {
         MTLCreateSystemDefaultDevice().map(|device| device.name().to_string())
     }
@@ -485,18 +475,6 @@ mod mac {
             .fold(0.0, f64::max);
         (count, scale)
     }
-
-    pub fn hardware_decode() -> [(&'static str, bool); 4] {
-        let vp9 = four_cc(*b"vp09");
-        unsafe { VTRegisterSupplementalVideoDecoderIfAvailable(vp9) };
-        let supported = |code: u32| unsafe { VTIsHardwareDecodeSupported(code) != 0 };
-        [
-            ("hw_decode_av1", supported(four_cc(*b"av01"))),
-            ("hw_decode_vp9", supported(vp9)),
-            ("hw_decode_hevc", supported(four_cc(*b"hvc1"))),
-            ("hw_decode_h264", supported(four_cc(*b"avc1"))),
-        ]
-    }
 }
 
 pub fn hardware_props() -> Map<String, Value> {
@@ -515,9 +493,6 @@ pub fn hardware_props() -> Map<String, Value> {
         let (displays, scale) = mac::displays();
         props.insert("displays".into(), json!(displays));
         props.insert("max_scale".into(), json!((scale * 100.0).round() / 100.0));
-        for (field, supported) in mac::hardware_decode() {
-            props.insert(field.into(), json!(supported));
-        }
     }
     props
 }
@@ -1888,5 +1863,25 @@ mod tests {
             .as_deref(),
             Some("dev.ardia")
         );
+    }
+
+    #[test]
+    fn hardware_props_omits_videotoolbox_decode_probes() {
+        let props = hardware_props();
+        assert!(props.contains_key("chip"));
+        #[cfg(target_os = "macos")]
+        {
+            assert!(props.contains_key("gpu"));
+            assert!(props.contains_key("displays"));
+            assert!(props.contains_key("max_scale"));
+        }
+        for removed in [
+            "hw_decode_av1",
+            "hw_decode_vp9",
+            "hw_decode_hevc",
+            "hw_decode_h264",
+        ] {
+            assert!(!props.contains_key(removed), "unexpected {removed}");
+        }
     }
 }
