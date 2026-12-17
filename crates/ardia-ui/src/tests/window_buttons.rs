@@ -2638,18 +2638,13 @@ fn windows_settings_puts_native_caption_buttons_in_the_top_right_toolbar(cx: &mu
 
     assert_eq!(strip.size.width, gpui::px(WINDOWS_STRIP_WIDTH));
     assert_eq!(strip.size.height, gpui::px(WINDOWS_BUTTON_HEIGHT));
-    let toolbar_h = f32::from(crate::settings::TITLEBAR);
-    let strip_top = (toolbar_h - WINDOWS_BUTTON_HEIGHT) / 2.0;
     assert_eq!(controls.size.width, gpui::px(WINDOWS_STRIP_WIDTH));
     assert_eq!(controls.size.height, gpui::px(WINDOWS_BUTTON_HEIGHT));
-    assert_eq!(controls.top(), gpui::px(strip_top));
+    assert_eq!(controls.top(), gpui::px(0.0));
     assert_eq!(controls.right(), gpui::px(f32::from(viewport.width)));
-    assert_eq!(strip.top(), gpui::px(strip_top));
+    assert_eq!(strip.top(), gpui::px(0.0));
     assert_eq!(strip.right(), gpui::px(f32::from(viewport.width)));
-    assert_eq!(
-        controls.bottom(),
-        gpui::px(strip_top + WINDOWS_BUTTON_HEIGHT)
-    );
+    assert_eq!(controls.bottom(), gpui::px(WINDOWS_BUTTON_HEIGHT));
     for (selector, button) in [
         ("caption-minimize", minimize),
         ("caption-maximize", maximize),
@@ -2665,10 +2660,10 @@ fn windows_settings_puts_native_caption_buttons_in_the_top_right_toolbar(cx: &mu
             gpui::px(WINDOWS_BUTTON_HEIGHT),
             "{selector}"
         );
-        assert_eq!(button.top(), gpui::px(strip_top), "{selector}");
+        assert_eq!(button.top(), gpui::px(0.0), "{selector}");
         assert_eq!(
             button.bottom(),
-            gpui::px(strip_top + WINDOWS_BUTTON_HEIGHT),
+            gpui::px(WINDOWS_BUTTON_HEIGHT),
             "{selector}"
         );
         assert!(button.left() >= controls.left(), "{selector}");
@@ -2679,22 +2674,14 @@ fn windows_settings_puts_native_caption_buttons_in_the_top_right_toolbar(cx: &mu
     assert_eq!(close.left(), maximize.right());
     assert_eq!(close.right(), controls.right());
     assert!(
-        controls.left() > title.right() && controls.left() > forward.right(),
-        "caption buttons stay right of back, forward and the pane title"
+        controls.left() >= title.center().x && controls.left() > forward.right(),
+        "caption buttons stay right of back, forward and the centered pane title"
     );
     assert!(back.right() <= forward.left());
     assert!(forward.right() <= title.left());
     assert!(
-        title.left() < gpui::px(f32::from(card.left()) + 180.0),
-        "the pane title sits beside the arrows, not centered: {title:?} vs {card:?}"
-    );
-    assert!(
-        (f32::from(back.center().y) - toolbar_h / 2.0).abs() < 0.5,
-        "back centers in the 52px Settings title bar: {back:?}"
-    );
-    assert!(
-        (f32::from(title.center().y) - toolbar_h / 2.0).abs() <= 1.0,
-        "the pane title centers in the 52px Settings title bar: {title:?}"
+        (f32::from(back.center().y) - 16.0).abs() < 0.5,
+        "back centers in the 32px Windows title bar: {back:?}"
     );
     assert!(
         (f32::from(controls.center().y) - f32::from(back.center().y)).abs() < 0.5,
@@ -2705,22 +2692,17 @@ fn windows_settings_puts_native_caption_buttons_in_the_top_right_toolbar(cx: &mu
         search.right() <= card.left(),
         "search stays in the left column: {search:?} vs {card:?}"
     );
-    let top_pad = (toolbar_h - 28.0) / 2.0;
     assert!(
-        (f32::from(back.top()) - top_pad).abs() <= 0.5,
-        "arrows get top padding inside the title bar: {back:?}"
+        (f32::from(search.top()) - 2.0).abs() <= 0.5,
+        "search rises into the freed top-left space: {search:?}"
     );
     assert!(
-        (f32::from(search.top()) - toolbar_h).abs() <= 0.5,
-        "the sidebar starts below the padded title bar: {search:?}"
+        (f32::from(search.center().y) - f32::from(title.center().y)).abs() <= 1.0,
+        "search aligns with the pane title: {search:?} vs {title:?}"
     );
     assert!(
-        search.top() > title.bottom(),
-        "the pane title stays above the search field: {search:?} vs {title:?}"
-    );
-    assert!(
-        general.top() > search.bottom() && general.top() < gpui::px(130.0),
-        "navigation sections sit below the padded search field: {general:?}"
+        general.top() > search.bottom() && general.top() < gpui::px(80.0),
+        "navigation sections rise below the search field: {general:?}"
     );
 
     visual.simulate_scale_factor_change(1.25);
@@ -2746,12 +2728,8 @@ fn windows_settings_puts_native_caption_buttons_in_the_top_right_toolbar(cx: &mu
     assert_eq!(maximize_hi.left(), minimize_hi.right());
     assert_eq!(close_hi.left(), maximize_hi.right());
     assert!(
-        search_hi.top() > title_hi.bottom(),
-        "the pane title stays above the search field at 125%: {search_hi:?} vs {title_hi:?}"
-    );
-    assert!(
-        (f32::from(controls_hi.center().y) - f32::from(title_hi.center().y)).abs() <= 1.0,
-        "caption buttons center with the title at 125%: {controls_hi:?} vs {title_hi:?}"
+        (f32::from(search_hi.center().y) - f32::from(title_hi.center().y)).abs() <= 1.0,
+        "search aligns with the pane title at 125%: {search_hi:?} vs {title_hi:?}"
     );
     visual.simulate_scale_factor_change(1.0);
     settings
@@ -2790,7 +2768,7 @@ fn windows_settings_puts_native_caption_buttons_in_the_top_right_toolbar(cx: &mu
                 .read(cx)
                 .is_focused(window))
             .expect("settings stays open"),
-        "search is reachable at its padded position"
+        "search is reachable at its raised position"
     );
 }
 

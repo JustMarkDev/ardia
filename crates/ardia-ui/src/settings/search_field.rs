@@ -12,6 +12,9 @@ const SEARCH_IN_TOOLBAR_ROW: f32 = (super::TITLEBAR - field_metrics::TEXT_HEIGHT
 
 pub(super) fn nav_top(window: &Window) -> f32 {
     let platform = platform();
+    if platform == ardia_state::shortcuts::Platform::Windows {
+        return (super::titlebar_height() - field_metrics::TEXT_HEIGHT) / 2.0 + 0.5;
+    }
     let in_toolbar_row = platform != ardia_state::shortcuts::Platform::Mac
         && captions(
             platform,

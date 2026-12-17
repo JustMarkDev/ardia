@@ -51,7 +51,7 @@ use crate::host_data::{HostLink, HostTopics, SyncStatus};
 use crate::keybindings::{self, Dismiss, RunCommand, RunReservedCommand};
 use crate::look::{Look, ui_font};
 use crate::msg::{Emit, Msg};
-use crate::primitives::controls::IconButton;
+use crate::primitives::controls::NavigationCapsule;
 use crate::primitives::icons::Icon;
 use crate::primitives::list::ListRow;
 use crate::primitives::reveal_highlight;
@@ -64,6 +64,14 @@ use crate::window::backdrop::BackdropDriver;
 
 pub const TITLEBAR: f32 = 52.0;
 pub const NAV_WIDTH: f32 = 208.;
+
+pub fn titlebar_height() -> f32 {
+    if crate::window::caption_buttons::platform() == Platform::Windows {
+        crate::window::caption_buttons::WINDOWS_BUTTON_HEIGHT
+    } else {
+        TITLEBAR
+    }
+}
 pub const PANE_ROW_HEIGHT: f32 = 32.;
 pub const PANE_TILE: f32 = 20.0;
 pub const PANE_SYMBOL: f32 = 11.0;
@@ -868,7 +876,7 @@ impl SettingsWindowView {
             let room = reveal_highlight::reveal_outset();
             self.scroll.scroll_to_item_with_insets(
                 index,
-                px(TITLEBAR + room),
+                px(titlebar_height() + room),
                 px(panes::PANE_BOTTOM + room),
             );
         } else {
@@ -2622,7 +2630,7 @@ impl SettingsWindowView {
             .right_0()
             .block_mouse_except_scroll()
             .flex_none()
-            .h(px(TITLEBAR))
+            .h(px(titlebar_height()))
             .px(px(space::L))
             .when(windows, |this| this.pr(px(0.)))
             .flex()
@@ -2637,37 +2645,34 @@ impl SettingsWindowView {
                 }
                 crate::sidebar::header::titlebar_press(event, window)
             })
-            .child(
-                div().debug_selector(|| "settings-back".into()).child(
-                    IconButton::new("settings-back", Icon::ChevronLeft, &p)
-                        .square(28., 6.)
-                        .glyph(14.)
-                        .disabled(!self.can_go_back())
-                        .tooltip("Back", &p)
-                        .on_click(
-                            self.emit
-                                .click(Msg::Command(SharedString::new_static("settings:back"))),
-                        ),
-                ),
-            )
-            .child(
-                div().debug_selector(|| "settings-forward".into()).child(
-                    IconButton::new("settings-forward", Icon::ChevronRight, &p)
-                        .square(28., 6.)
-                        .glyph(14.)
-                        .disabled(!self.can_go_forward())
-                        .tooltip("Forward", &p)
-                        .on_click(
-                            self.emit
-                                .click(Msg::Command(SharedString::new_static("settings:forward"))),
-                        ),
-                ),
-            )
+            .child(NavigationCapsule {
+                id: "settings-navigation",
+                p,
+                labels: ["Back", "Forward"],
+                enabled: [self.can_go_back(), self.can_go_forward()],
+                on_navigate: std::rc::Rc::new({
+                    let emit = self.emit.clone();
+                    move |index, window, cx| {
+                        let command = if index == 0 {
+                            "settings:back"
+                        } else {
+                            "settings:forward"
+                        };
+                        emit.send(Msg::Command(SharedString::new_static(command)), window, cx);
+                    }
+                }),
+            })
             .child(
                 TextRole::TitleEmphasis
                     .apply(div())
                     .debug_selector(|| "settings-title".into())
-                    .ml(px(8.))
+                    .absolute()
+                    .left(px(TITLEBAR * 2.))
+                    .right(px(TITLEBAR * 2.))
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .truncate()
                     .child(self.title()),
             )
@@ -2773,6 +2778,17 @@ impl SettingsWindowView {
                     },
                 ))
             })
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .w(px(NAV_WIDTH))
+                    .h(px(titlebar_height()))
+                    .on_mouse_down(MouseButton::Left, |event, window, _| {
+                        crate::sidebar::header::titlebar_press(event, window)
+                    }),
+            )
             .child(self.nav(window, cx))
             .child(crate::primitives::shapes::Divider::vertical(&p).thick())
             .child(
