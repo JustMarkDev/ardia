@@ -274,7 +274,27 @@ fn rounded_cutouts(
     if bounds.is_empty() {
         return cutouts;
     }
-    let (extent, exponent) = if continuous {
+    let (left, top) = (bounds.left().0, bounds.top().0);
+    let (right, bottom) = (bounds.right().0, bounds.bottom().0);
+    let limit = (right - left).min(bottom - top) / 2.;
+    let clamped = [
+        corner_radii.top_left,
+        corner_radii.top_right,
+        corner_radii.bottom_right,
+        corner_radii.bottom_left,
+    ]
+    .map(|corner| {
+        if corner.0.is_nan() || corner.0 < 1. {
+            0.
+        } else {
+            corner.0.min(limit)
+        }
+    });
+    let largest = clamped.into_iter().fold(0., f32::max);
+    let uniform = clamped
+        .iter()
+        .all(|corner| *corner == 0. || *corner == largest);
+    let (extent, exponent) = if continuous && uniform {
         (
             BorderStyle::CONTINUOUS_EXTENT,
             BorderStyle::CONTINUOUS_EXPONENT,
@@ -282,22 +302,8 @@ fn rounded_cutouts(
     } else {
         (1., 2.)
     };
-    let (left, top) = (bounds.left().0, bounds.top().0);
-    let (right, bottom) = (bounds.right().0, bounds.bottom().0);
-    let limit = (right - left).min(bottom - top) / 2.;
-    let radius = |corner: ScaledPixels| {
-        if corner.0.is_nan() || corner.0 < 1. {
-            0.
-        } else {
-            (corner.0 * extent).min(limit)
-        }
-    };
-    let [top_left, top_right, bottom_right, bottom_left] = [
-        radius(corner_radii.top_left),
-        radius(corner_radii.top_right),
-        radius(corner_radii.bottom_right),
-        radius(corner_radii.bottom_left),
-    ];
+    let [top_left, top_right, bottom_right, bottom_left] =
+        clamped.map(|radius| (radius * extent).min(limit));
     let inset = |radius: f32, row: f32| {
         if row >= radius {
             0.
@@ -646,6 +652,16 @@ mod tests {
             [frame]
         );
         assert!(rounded_cutouts(bounds(0., 0., 0., 10.), radii, false).is_empty());
+    }
+
+    #[test]
+    fn unequal_continuous_corners_cut_like_the_circular_mask_they_get() {
+        let frame = bounds(0., 0., 200., 120.);
+        let radii = corners(20., 8., 20., 0.);
+        assert_eq!(
+            rounded_cutouts(frame, radii, true),
+            rounded_cutouts(frame, radii, false)
+        );
     }
 
     #[test]
