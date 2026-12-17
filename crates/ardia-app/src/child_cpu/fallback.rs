@@ -6,7 +6,13 @@ mod windows;
 #[cfg(windows)]
 pub use windows::process_tree_footprint_bytes;
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+#[path = "linux.rs"]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::process_tree_footprint_bytes;
+
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn process_tree_footprint_bytes() -> Option<u64> {
     None
 }

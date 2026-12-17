@@ -7,10 +7,12 @@ mod platform;
 
 pub use platform::{gpu_processes, process_tree_footprint_bytes, sample};
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 mod counters;
 #[cfg(any(windows, test))]
-pub(crate) use counters::{bytes_from_memory_counters, collect_descendants};
+pub(crate) use counters::bytes_from_memory_counters;
+#[cfg(any(windows, target_os = "linux", test))]
+pub(crate) use counters::collect_descendants;
 
 pub fn is_renderer_command(line: &str) -> bool {
     line.contains(" --type=renderer") && !line.contains(" --extension-process")

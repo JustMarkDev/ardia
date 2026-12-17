@@ -1,5 +1,8 @@
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 #[path = "system_state/fallback.rs"]
+mod platform;
+#[cfg(target_os = "linux")]
+#[path = "system_state/linux.rs"]
 mod platform;
 #[cfg(target_os = "macos")]
 #[path = "system_state/macos.rs"]
@@ -10,6 +13,8 @@ mod platform;
 #[cfg(any(windows, test))]
 mod windows_values;
 
+#[cfg(target_os = "linux")]
+pub(crate) use platform::kib_bytes;
 pub use platform::{read, trim_process_memory};
 #[cfg(any(windows, test))]
 pub(crate) use windows_values::{windows_memory_pressure, windows_power_state};

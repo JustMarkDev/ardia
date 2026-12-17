@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
+#[cfg(any(windows, test))]
 pub(crate) fn bytes_from_memory_counters(
     returned_cb: usize,
     ex2_size: usize,

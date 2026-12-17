@@ -158,7 +158,7 @@ impl AppCoordinator {
         bridge: &crate::coordinator::Bridge,
         state: &BrowserState,
     ) -> bool {
-        cfg!(any(target_os = "macos", windows))
+        cfg!(any(target_os = "macos", windows, target_os = "linux"))
             && state.settings.memory_saver
             && Self::awake_tab_count(bridge, state) > sleep_floor(state.settings.memory_saver_mode)
     }

@@ -192,6 +192,10 @@ const REVIEWED: &[(&str, &str)] = &[
         "no-telemetry",
     ),
     (
+        "system_state/linux.rs start_notifications thread",
+        "per-event",
+    ),
+    (
         "system_state/macos.rs start_notifications block",
         "per-event",
     ),
