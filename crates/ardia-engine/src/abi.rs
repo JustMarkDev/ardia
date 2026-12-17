@@ -2,18 +2,27 @@ use std::ffi::{CStr, CString, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::LazyLock;
 
-#[cfg(any(target_os = "macos", test))]
-use parking_lot::RwLock;
 use serde_json::Value;
 use zeroize::Zeroize;
 
 use crate::error::{EngineError, EngineResult};
 use crate::events::EngineEvent;
-#[cfg(any(target_os = "macos", test))]
-use crate::events::EventBus;
 use crate::reply::{Completion, CompletionStatus, PendingRequests, Reply};
 use crate::services::{SecretValue, ServiceArgs, ServiceName, decode_reply};
 use crate::types::{DownloadEvent, DownloadItem, ServiceEvent, decode};
+
+#[cfg(any(target_os = "macos", test))]
+#[path = "abi/direct.rs"]
+mod platform;
+#[cfg(not(any(target_os = "macos", test)))]
+#[path = "abi/dispatch.rs"]
+mod platform;
+
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+pub(crate) use macos::{SERVICE_SINK, install_service_sink, service_replies};
+pub(crate) use platform::*;
 
 pub type AcEngineReply = unsafe extern "C" fn(context: *mut c_void, json: *const c_char);
 pub type AcEngineCall = unsafe extern "C" fn(
@@ -37,20 +46,8 @@ pub type AcEngineSetEventSink =
 pub const SET_EVENT_SINK_SYMBOL: &str = "ac_engine_set_event_sink";
 pub const DISPATCH_SYMBOL: &str = "ac_engine_call";
 
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum ServiceRoute {
-    Dispatch(AcEngineDispatch),
-    #[cfg(any(target_os = "macos", test))]
-    Direct(AcEngineCall),
-}
-
 static SERVICE_REPLIES: LazyLock<PendingRequests> = LazyLock::new(PendingRequests::new);
 pub(crate) static HOST_REPLIES: LazyLock<PendingRequests> = LazyLock::new(PendingRequests::new);
-
-#[cfg(target_os = "macos")]
-pub(crate) fn service_replies() -> &'static PendingRequests {
-    &SERVICE_REPLIES
-}
 
 pub(crate) fn text_of(text: *const c_char) -> Option<String> {
     if text.is_null() {
@@ -221,16 +218,6 @@ pub(crate) fn call_service_for<T: ServiceReply>(
     invoke_service(owner, route, name, profile_dir, args)
 }
 
-#[cfg(any(target_os = "macos", test))]
-pub(crate) fn call_service_secret(
-    route: ServiceRoute,
-    name: &ServiceName,
-    profile_dir: &str,
-    args: ServiceArgs,
-) -> Reply<SecretValue> {
-    call_service_secret_for(0, route, name, profile_dir, args)
-}
-
 pub(crate) fn call_service_secret_for(
     owner: u64,
     route: ServiceRoute,
@@ -239,6 +226,29 @@ pub(crate) fn call_service_secret_for(
     args: ServiceArgs,
 ) -> Reply<SecretValue> {
     invoke_service(owner, route, name, profile_dir, args)
+}
+
+struct ServiceCall<'a> {
+    name: &'a ServiceName,
+    profile: &'a CStr,
+    args: &'a CStr,
+    reply: AcEngineReply,
+    context: *mut c_void,
+}
+
+impl ServiceCall<'_> {
+    unsafe fn dispatch(self, dispatch: AcEngineDispatch) {
+        let name = CString::new(self.name.as_str()).expect("service names are validated");
+        unsafe {
+            dispatch(
+                name.as_ptr(),
+                self.profile.as_ptr(),
+                self.args.as_ptr(),
+                self.reply,
+                self.context,
+            );
+        }
+    }
 }
 
 fn invoke_service<T: ServiceReply>(
@@ -267,22 +277,13 @@ fn invoke_service<T: ServiceReply>(
     });
     let context = request as usize as *mut c_void;
     let outcome = catch_unwind(AssertUnwindSafe(|| unsafe {
-        match route {
-            ServiceRoute::Dispatch(dispatch) => {
-                let name = CString::new(name.as_str()).expect("service names are validated");
-                dispatch(
-                    name.as_ptr(),
-                    profile.as_ptr(),
-                    args.as_ptr(),
-                    T::CALLBACK,
-                    context,
-                );
-            }
-            #[cfg(any(target_os = "macos", test))]
-            ServiceRoute::Direct(call) => {
-                call(profile.as_ptr(), args.as_ptr(), T::CALLBACK, context)
-            }
-        }
+        route.invoke(ServiceCall {
+            name,
+            profile: &profile,
+            args: &args,
+            reply: T::CALLBACK,
+            context,
+        });
     }));
     if secret {
         let mut bytes = std::mem::take(&mut args).into_bytes_with_nul();
@@ -312,61 +313,6 @@ pub(crate) fn cancel_service_calls(owner: u64) -> usize {
 #[cfg(test)]
 pub(crate) fn pending_service_calls(owner: u64) -> usize {
     SERVICE_REPLIES.count(owner, false)
-}
-
-#[cfg(any(target_os = "macos", test))]
-pub(crate) struct ServiceSink {
-    bus: RwLock<Option<EventBus>>,
-}
-
-#[cfg(target_os = "macos")]
-pub(crate) static SERVICE_SINK: ServiceSink = ServiceSink {
-    bus: RwLock::new(None),
-};
-
-#[cfg(any(target_os = "macos", test))]
-impl ServiceSink {
-    pub(crate) fn attach(&self, bus: EventBus) {
-        *self.bus.write() = Some(bus);
-    }
-
-    pub(crate) fn detach(&self) {
-        *self.bus.write() = None;
-    }
-
-    pub(crate) fn context(&'static self) -> *mut c_void {
-        self as *const Self as *mut c_void
-    }
-
-    fn deliver(&self, topic: &str, json: &str) {
-        let bus = self.bus.read().clone();
-        if let Some(bus) = bus {
-            bus.publish(decode_service_event(topic, json));
-        }
-    }
-}
-
-#[cfg(any(target_os = "macos", test))]
-pub(crate) unsafe extern "C" fn service_event(
-    context: *mut c_void,
-    topic: *const c_char,
-    json: *const c_char,
-) {
-    if context.is_null() || topic.is_null() {
-        return;
-    }
-    let _ = catch_unwind(AssertUnwindSafe(|| {
-        let sink = unsafe { &*(context as *const ServiceSink) };
-        let topic = unsafe { CStr::from_ptr(topic) }.to_string_lossy();
-        let json = text_of(json).unwrap_or_else(|| "{}".into());
-        sink.deliver(&topic, &json);
-    }));
-}
-
-#[cfg(target_os = "macos")]
-pub(crate) fn install_service_sink(set_sink: AcEngineSetEventSink, bus: EventBus) {
-    SERVICE_SINK.attach(bus);
-    unsafe { set_sink(Some(service_event), SERVICE_SINK.context()) };
 }
 
 impl ServiceEvent {
@@ -414,9 +360,10 @@ pub fn decode_service_event(topic: &str, json: &str) -> EngineEvent {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::events::EventBus;
     use crate::services::ServiceArgs;
     use futures::executor::block_on;
-    use parking_lot::Mutex;
+    use parking_lot::{Mutex, RwLock};
     use serde_json::json;
     use std::sync::{Arc, LazyLock};
 

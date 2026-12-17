@@ -1,11 +1,9 @@
 {
   "productionLines": {
-    "crates/ardia-app/src/app_commands.rs": 894,
     "crates/ardia-app/src/backdrop.rs": 606,
     "crates/ardia-app/src/bookmark_engine.rs": 3752,
     "crates/ardia-app/src/bookmark_merge.rs": 916,
     "crates/ardia-app/src/busy_tabs.rs": 1261,
-    "crates/ardia-app/src/calendar.rs": 1149,
     "crates/ardia-app/src/close_warnings.rs": 705,
     "crates/ardia-app/src/config_settings.rs": 773,
     "crates/ardia-app/src/content_blocker/mod.rs": 1690,

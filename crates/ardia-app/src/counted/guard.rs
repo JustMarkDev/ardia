@@ -19,7 +19,7 @@ const REVIEWED: &[(&str, &str)] = &[
     ("adopt/refusal.rs ask_in_window executor", "token-captured"),
     ("arc_themes.rs choices thread", "no-telemetry"),
     ("boot/macos.rs schedule dispatch", "per-event"),
-    ("calendar.rs on_change block", "per-event"),
+    ("calendar/macos.rs on_change block", "per-event"),
     ("calendar.rs start thread", "per-event"),
     (
         "content_blocker/menu_pick.rs watch_menu_picks block",
