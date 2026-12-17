@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-test("a hidden anchor closes the native popover once and ignores later moves", {
+test("native popovers close once and leave focus with the selected window", {
   skip: process.platform !== "darwin" && "requires AppKit",
 }, (t) => {
   const dir = mkdtempSync(join(tmpdir(), "ardia-popover-"));

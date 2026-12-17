@@ -1,10 +1,16 @@
 import AppKit
 
+final class AnchorWindow: NSWindow {
+  var keyRequests = 0
+  override func makeKey() { keyRequests += 1 }
+}
+
 final class PopoverTestApp: NSApplication {
-  lazy var anchor = NSWindow(
+  lazy var anchor = AnchorWindow(
     contentRect: NSRect(x: 0, y: 0, width: 900, height: 600),
     styleMask: [.titled], backing: .buffered, defer: false)
-  override var keyWindow: NSWindow? { anchor }
+  lazy var selected: NSWindow? = anchor
+  override var keyWindow: NSWindow? { selected }
   var events: [String] = []
 }
 
@@ -25,15 +31,31 @@ struct NativePopoverProbe {
         {"kind":"\(kind)","body":\(body),"anchor":[10,\(y),30,30],"edge":"above","dark":false,"glass":false}
         """
       }
-      app.events = []
-      ardiaPopoverShow(payload(y: 530), context) { context, text in
-        let app = Unmanaged<PopoverTestApp>.fromOpaque(context!).takeUnretainedValue()
-        app.events.append(String(cString: text!))
+      func show() {
+        app.events = []
+        app.selected = app.anchor
+        ardiaPopoverShow(payload(y: 530), context) { context, text in
+          let app = Unmanaged<PopoverTestApp>.fromOpaque(context!).takeUnretainedValue()
+          app.events.append(String(cString: text!))
+        }
       }
+      show()
       let afterShow = app.events
       ardiaPopoverUpdate(payload(y: 540))
       ardiaPopoverClose()
       precondition(afterShow == ["closed"] && app.events == afterShow, "\(kind) must close exactly once")
+
+      app.anchor.level = NSWindow.Level(rawValue: -1000000)
+      app.anchor.alphaValue = 0
+      app.anchor.orderBack(nil)
+      show()
+      precondition(app.events.isEmpty, "\(kind) must open before switching windows")
+      app.selected = NSWindow()
+      app.anchor.keyRequests = 0
+      NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: app)
+      precondition(app.events == ["closed"], "\(kind) must close on deactivation")
+      precondition(app.anchor.keyRequests == 0, "\(kind) must not take focus back from another window")
+      app.anchor.orderOut(nil)
     }
   }
 }

@@ -99,6 +99,7 @@ final class PopoverHost: NSObject {
     let context = self.context
     let event = self.event
     let popover = self.popover
+    let restoreFocus = NSApp.isActive && popover?.contentViewController?.view.window?.isKeyWindow == true
     self.context = nil
     self.event = nil
     self.popover = nil
@@ -109,7 +110,7 @@ final class PopoverHost: NSObject {
     observers = []
     popover?.delegate = nil
     popover?.close()
-    anchorWindow?.makeKey()
+    if restoreFocus { anchorWindow?.makeKey() }
     anchorWindow = nil
     if context != nil { Self.send("closed", context: context, event: event) }
   }
