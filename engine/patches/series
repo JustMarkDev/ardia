@@ -98,6 +98,7 @@ chromium chromium-desktop-capture-native-picker.patch mac
 chromium chromium-video-super-resolution.patch mac,win
 chromium chromium-keep-old-frame-on-swap.patch mac
 chromium chromium-keep-compositor-on-occlusion.patch mac
+chromium chromium-hold-compositor-for-recent-tabs.patch mac
 chromium chromium-mac-async-root-frame-sink-teardown.patch mac
 chromium chromium-share-picker-finishes-once.patch mac
 chromium chromium-windowless-page-screen-rects.patch mac,win

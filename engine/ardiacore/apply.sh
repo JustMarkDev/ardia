@@ -984,7 +984,7 @@ decl = """int g_ardia_disk_space_check_seconds = 0;
 """
 relaxed_at = """constexpr base::TimeDelta kDiskSpaceCheckPeriod = base::Seconds(5);
 """
-relaxed = """constexpr base::ByteSize kArdiaRelaxedDiskSpace = base::GiB(20);
+relaxed = """constexpr base::ByteSize kArdiaRelaxedDiskSpace = base::GiB(5);
 """
 old = """  UpdatePressureAndManageNotifications(new_disk_vote);
 }

@@ -118,6 +118,8 @@ if (is_mac) {
   ardia_sources += [
     "ac_external_apps.h",
     "ac_external_apps.mm",
+    "ac_memory_mac.cc",
+    "ac_memory_mac.h",
     "ac_reauth.cc",
     "pip/ac_pip_glass_controls_mac.h",
     "pip/ac_pip_glass_controls_mac.mm",
@@ -318,6 +320,16 @@ source_set("ardia") {
   }
 
   if (is_mac) {
+    deps += [
+      "//ardia/core/mojom",
+      "//chrome/browser/webdata_services",
+      "//components/webdata/common",
+      "//components/webdata_services",
+      "//ipc",
+      "//mojo/public/cpp/bindings",
+      "//sql",
+    ]
+
     frameworks = [ "QuartzCore.framework" ]
 
     frameworks += [

@@ -7,11 +7,19 @@
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
 #include "base/timer/elapsed_timer.h"
+#include "build/build_config.h"
 #include "chrome/browser/ardia/ac_engine.h"
 #include "partition_alloc/buildflags.h"
 
 #if PA_BUILDFLAG(USE_PARTITION_ALLOC)
 #include "partition_alloc/memory_reclaimer.h"
+#endif
+
+#if BUILDFLAG(IS_MAC)
+#include <malloc/malloc.h>
+
+#include "chrome/browser/ardia/ac_memory_mac.h"
+#include "third_party/skia/include/core/SkGraphics.h"
 #endif
 
 namespace ardia {
@@ -21,8 +29,14 @@ std::atomic_bool g_trim_pending{false};
 
 double ReclaimAllocatorMemory() {
   base::ElapsedTimer timer;
+#if BUILDFLAG(IS_MAC)
+  SkGraphics::PurgeResourceCache();
+#endif
 #if PA_BUILDFLAG(USE_PARTITION_ALLOC)
   ::partition_alloc::MemoryReclaimer::Instance()->ReclaimAll();
+#endif
+#if BUILDFLAG(IS_MAC)
+  malloc_zone_pressure_relief(nullptr, 0);
 #endif
   g_trim_pending.store(false);
   return timer.Elapsed().InMillisecondsF();
@@ -37,6 +51,9 @@ AC_ARGS_CALL(ac_memory_trim) {
     out.Send(base::DictValue().Set("ok", true).Set("coalesced", true));
     return;
   }
+#if BUILDFLAG(IS_MAC)
+  ardia::ScheduleMacCacheTrim();
+#endif
   base::ThreadPool::PostTaskAndReplyWithResult(
       FROM_HERE,
       {base::TaskPriority::BEST_EFFORT,

@@ -4,6 +4,7 @@ import "third_party/blink/public/mojom/tokens/tokens.mojom";
 
 interface ACRendererConfig {
   SetPageScript(string script);
+  ReleaseFreeDiscardableMemory();
 };
 
 interface ACPageHost {

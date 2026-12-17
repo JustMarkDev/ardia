@@ -1,0 +1,156 @@
+A tab switch hides the outgoing page view (`RenderWidgetHostViewMac::Hide`: the root layer goes invisible, then the
+host is hidden), so `BrowserCompositorMac::UpdateState` retired its own compositor and released it 100 ms later. Going
+back to that tab built a new `ui::RecyclableCompositorMac`, a new root frame sink in the GPU process and a first
+compositor frame before the page showed again (`TransitionToState` and `ScheduleRequestNewLayerTreeFrameSink` on
+every switch in a 12-switch trace). With the experiment enabled, recently hidden tabs keep their compositor,
+suspended (`RecyclableCompositorMac::Suspend`, a compositor lock that defers main frame updates, the state a retired
+compositor already sits in, so a held tab draws nothing and takes no BeginFrames), with its NSView's last
+`CALayerParams`. The suspend lands in the same task as the hide, before the invisible root layer can commit, so the
+view keeps the tab's pixels. Showing the tab again unsuspends the compositor and re-shows the DelegatedFrameHost the
+way `chromium-keep-compositor-on-occlusion.patch` re-shows an occluded one (`BrowserCompositorMac::ShowHeld`).
+
+At most `tabs` views are held across all windows (4 by default, so with the visible tab the five most recent tabs of a
+window switch without a new compositor); hiding one more releases the oldest hold, which retires and releases after
+100 ms as before. A hold also ends after `hold_for` (5 minutes by default), when the view is shown, on any other state
+change, when the page closes, and under memory pressure (the patch's existing `base::MemoryConsumer`; nothing is held
+while the system is under pressure). The renderer is hidden as before, and the DelegatedFrameHost still gets
+`WasHidden` from `RenderWidgetHostViewMac::Hide`, so the renderer's frame stays evictable as for any hidden tab.
+Hidden-tab holds are not reported through `g_ardia_kept_frame_counted`, which keeps counting occlusion holds only.
+Trace event `BrowserCompositorMac::HoldHiddenTab` (category `content`).
+The experiment is off by default. `--enable-features=HoldCompositorForRecentTabs:tabs/2/hold_for/30s` enables it and
+`--disable-features=HoldCompositorForRecentTabs` turns it off.
+
+--- a/content/browser/renderer_host/browser_compositor_view_mac.h
++++ b/content/browser/renderer_host/browser_compositor_view_mac.h
+@@ -185,6 +185,8 @@
+   void UpdateState();
+   void TransitionToState(State new_state);
+   void HoldForOcclusion();
++  bool HoldHiddenTab();
++  void ForgetHiddenTabHold();
+   void ReleaseHeldCompositor();
+
+   void OnReleaseMemory() override;
+@@ -196,6 +198,7 @@
+   // |root_layer_| to be under |parent_ui_layer_|, if needed.
+   raw_ptr<ui::Layer> parent_ui_layer_ = nullptr;
+   bool render_widget_host_is_hidden_ = true;
++  bool held_as_hidden_tab_ = false;
+
+   raw_ptr<BrowserCompositorMacClient> client_ = nullptr;
+   raw_ptr<ui::AcceleratedWidgetMacNSView> accelerated_widget_mac_ns_view_ =
+--- a/content/browser/renderer_host/browser_compositor_view_mac.mm
++++ b/content/browser/renderer_host/browser_compositor_view_mac.mm
+@@ -42,6 +42,12 @@
+ const base::FeatureParam<base::TimeDelta> kHoldCompositorWhileOccludedFor{
+     &kHoldCompositorWhileOccluded, "hold_for", base::Minutes(10)};
+
++BASE_FEATURE(kHoldCompositorForRecentTabs, base::FEATURE_DISABLED_BY_DEFAULT);
++const base::FeatureParam<int> kHoldCompositorForRecentTabsCount{
++    &kHoldCompositorForRecentTabs, "tabs", 4};
++const base::FeatureParam<base::TimeDelta> kHoldCompositorForRecentTabsFor{
++    &kHoldCompositorForRecentTabs, "hold_for", base::Minutes(5)};
++
+ constexpr base::MemoryConsumerTraits kHeldCompositorTraits(
+     base::MemoryConsumerTraits::EstimatedMemoryUsage::kMedium,
+     base::MemoryConsumerTraits::ReleaseMemoryDataAccess::kNone,
+@@ -59,6 +65,12 @@
+ //   https://crbug.com/805726
+ std::set<BrowserCompositorMac*>& GetBrowserCompositors() {
+   static base::NoDestructor<std::set<BrowserCompositorMac*>> instance;
++  return *instance.get();
++}
++
++base::circular_deque<BrowserCompositorMac*>& GetHiddenTabHolds() {
++  static base::NoDestructor<base::circular_deque<BrowserCompositorMac*>>
++      instance;
+   return *instance.get();
+ }
+
+@@ -99,6 +111,7 @@
+   // do not call back into this.
+   weak_factory_.InvalidateWeakPtrs();
+   held_compositor_timer_.Stop();
++  ForgetHiddenTabHold();
+
+   TransitionToState(HasNoCompositor);
+   ReleaseRetiredCompositor();
+@@ -227,6 +240,7 @@
+   render_widget_host_is_hidden_ = hidden;
+   if (!hidden) {
+     held_compositor_timer_.Stop();
++    ForgetHiddenTabHold();
+   }
+   UpdateState();
+   if (was_held && !hidden && state_ == HasOwnCompositor) {
+@@ -291,6 +305,12 @@
+     return;
+   }
+
++  if (state_ == HasOwnCompositor && !root_layer_->visible() &&
++      memory_limit() >= base::MemoryLimit::NoPressureThreshold() &&
++      HoldHiddenTab()) {
++    return;
++  }
++
+   // Otherwise put the compositor up for recycling.
+   TransitionToState(HasNoCompositor);
+ }
+@@ -308,12 +328,48 @@
+                                &BrowserCompositorMac::ReleaseHeldCompositor);
+ }
+
++bool BrowserCompositorMac::HoldHiddenTab() {
++  const int limit = base::FeatureList::IsEnabled(kHoldCompositorForRecentTabs)
++                        ? kHoldCompositorForRecentTabsCount.Get() : 0;
++  if (limit <= 0) {
++    return false;
++  }
++  if (held_as_hidden_tab_) {
++    return true;
++  }
++  TRACE_EVENT_INSTANT("content", "BrowserCompositorMac::HoldHiddenTab");
++  held_as_hidden_tab_ = true;
++  recyclable_compositor_->Suspend();
++  held_compositor_timer_.Start(FROM_HERE,
++                               kHoldCompositorForRecentTabsFor.Get(), this,
++                               &BrowserCompositorMac::ReleaseHeldCompositor);
++  base::circular_deque<BrowserCompositorMac*>& holds = GetHiddenTabHolds();
++  holds.push_front(this);
++  while (holds.size() > static_cast<size_t>(limit)) {
++    holds.back()->ReleaseHeldCompositor();
++  }
++  return true;
++}
++
++void BrowserCompositorMac::ForgetHiddenTabHold() {
++  if (!held_as_hidden_tab_) {
++    return;
++  }
++  held_as_hidden_tab_ = false;
++  base::Erase(GetHiddenTabHolds(), this);
++  if (recyclable_compositor_) {
++    recyclable_compositor_->Unsuspend();
++  }
++}
++
+ void BrowserCompositorMac::ReleaseHeldCompositor() {
++  const bool held_as_hidden_tab = held_as_hidden_tab_;
++  ForgetHiddenTabHold();
+   if (state_ != HasOwnCompositor || !render_widget_host_is_hidden_) {
+     return;
+   }
+   TRACE_EVENT_INSTANT("content", "BrowserCompositorMac::ReleaseHeld");
+-  if (g_ardia_kept_frame_counted) {
++  if (g_ardia_kept_frame_counted && !held_as_hidden_tab) {
+     g_ardia_kept_frame_counted(held_compositor_timer_.IsRunning()
+                                    ? "releasedUnderPressure"
+                                    : "releasedAtLimit");
+@@ -341,6 +397,7 @@
+   if (is_no_op)
+     return;
+   held_compositor_timer_.Stop();
++  ForgetHiddenTabHold();
+
+   // First, detach from the current compositor, if there is one.
+   delegated_frame_host_->DetachFromCompositor();

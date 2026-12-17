@@ -168,6 +168,7 @@ source_set("core") {
     "public/ArdiaCore.h",
     "renderer/ac_content_renderer_client.cc",
     "renderer/ac_content_renderer_client.h",
+    "renderer/ac_render_thread_observer.h",
   ]
 
   all_dependent_configs = [ ":exports" ]
