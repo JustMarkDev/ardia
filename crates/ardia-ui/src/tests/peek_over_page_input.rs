@@ -283,6 +283,74 @@ fn reveal_from_tiled_page(cx: &mut TestAppContext, side: &str, frame: u32) {
     crate::window::caption_buttons::draw_as(None);
 }
 
+fn reveal_from_windows_page(cx: &mut TestAppContext, side: &str, frame: u32) {
+    crate::window::caption_buttons::draw_as(Some(ardia_state::shortcuts::Platform::Windows));
+    let browser = compact_over_a_page(cx, side, frame, "toolbar");
+    browser.host.enable_page_slots();
+    browser.redraw(cx);
+    let (width, height) = window_size(&browser, cx);
+    let page = browser.drawn(cx, "page");
+    let from_edge = |distance| {
+        let x = if side == "right" {
+            width - distance
+        } else {
+            distance
+        };
+        point(px(x), page.center().y)
+    };
+    let scale = browser.update(cx, |_, window, _| f64::from(window.scale_factor()));
+    let band = f64::from(crate::sidebar::edge_peek::reveal_band(false)) * scale;
+    let strip_left = if side == "right" {
+        f64::from(width) * scale - band
+    } else {
+        0.0
+    };
+    let holes = browser.host.measured_page_holes_for(&browser.active());
+    assert!(
+        holes.iter().any(|hole| {
+            (hole.frame.x - strip_left).abs() < 1.0
+                && (hole.frame.width - band).abs() < 1.0
+                && hole.frame.y <= 1.0
+                && hole.frame.y + hole.frame.height >= f64::from(height) * scale - 1.0
+        }),
+        "{side} reveal strip over a {frame} point frame cuts its band out of the Windows page popup, so \
+         Win32 sends the edge moves to the app window: {holes:?}"
+    );
+    let child_window_at =
+        |cx: &mut TestAppContext, at| cx.hit_test_native_view(browser.handle.into(), at);
+    assert!(
+        child_window_at(cx, page.center()).is_some(),
+        "{side} page keeps its middle"
+    );
+    assert!(
+        child_window_at(cx, from_edge(3.5)).is_some(),
+        "{side} page keeps the pointer past the reveal strip"
+    );
+    let edge = from_edge(2.5);
+    assert!(child_window_at(cx, edge).is_none());
+    let toolbar = point(page.center().x, px(20.0));
+    assert!(
+        child_window_at(cx, toolbar).is_none(),
+        "{side} toolbar belongs to the window"
+    );
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_move(toolbar, None, Modifiers::none());
+    visual.simulate_mouse_move(edge, None, Modifiers::none());
+    visual.run_until_parked();
+    assert!(peeking(&browser), "{side} sidebar opens from the page");
+    crate::window::caption_buttons::draw_as(None);
+}
+
+#[gpui::test]
+fn windows_left_edge_reveals_over_a_frameless_page(cx: &mut TestAppContext) {
+    reveal_from_windows_page(cx, "left", 0);
+}
+
+#[gpui::test]
+fn windows_right_edge_reveals_over_a_one_point_frame(cx: &mut TestAppContext) {
+    reveal_from_windows_page(cx, "right", 1);
+}
+
 #[gpui::test]
 fn the_left_edge_reveals_over_a_frameless_page(cx: &mut TestAppContext) {
     reveal_from_tiled_page(cx, "left", 0);

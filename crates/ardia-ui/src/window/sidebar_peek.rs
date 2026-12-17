@@ -491,16 +491,21 @@ impl BrowserWindowView {
         {
             self.schedule_sidebar_close(Some(at), window, cx);
         }
-        let cover_page = crate::window::caption_buttons::platform()
-            == ardia_state::shortcuts::Platform::Linux
-            && layout.frame.inset < pointer.band
-            && self.sidebar_edge_enabled();
+        let over_page = if layout.frame.inset < pointer.band && self.sidebar_edge_enabled() {
+            ardia_state::platform::PlatformProfile::for_os(
+                crate::window::caption_buttons::platform(),
+            )
+            .input
+            .edge_strip_over_pages
+        } else {
+            ardia_state::platform::EdgeStripOverPages::LeftToPage
+        };
         Some(edge_watch(
             &self.emit,
             pointer,
             self.sidebar_edge.peek.strip_over,
             !self.sidebar_edge.peek.arm.armed || self.sidebar_edge.peek.dwelling(),
-            cover_page,
+            over_page,
         ))
     }
 

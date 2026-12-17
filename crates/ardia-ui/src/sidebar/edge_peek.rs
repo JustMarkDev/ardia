@@ -3,9 +3,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use ardia_state::platform::EdgeStripOverPages;
 use ardia_theme::layout::{PEEK_EDGE_STRIP, TAB_DRAG_EDGE_STRIP};
 use gpui::{
-    AnyElement, DispatchPhase, IntoElement, MouseExitEvent, MouseMoveEvent, Styled, canvas,
+    AnyElement, DispatchPhase, IntoElement, MouseExitEvent, MouseMoveEvent, ParentElement, Styled,
+    canvas, div,
 };
 
 use crate::msg::{Emit, Msg};
@@ -138,6 +140,14 @@ impl PointerWatch {
             x >= self.width - column && x < self.width + EDGE_REACH
         } else {
             x >= -EDGE_REACH && x < column
+        }
+    }
+
+    fn strip_left(&self) -> f32 {
+        if self.trailing {
+            self.width - self.band
+        } else {
+            0.0
         }
     }
 
@@ -511,20 +521,15 @@ pub fn edge_watch(
     watch: PointerWatch,
     reported: bool,
     rearm: bool,
-    cover_page: bool,
+    over_page: EdgeStripOverPages,
 ) -> AnyElement {
+    use crate::scale::px;
     let emit = emit.clone();
-    canvas(
+    let listener = canvas(
         move |_, window, _| {
-            if cover_page {
-                use crate::scale::px;
-                let x = if watch.trailing {
-                    watch.width - watch.band
-                } else {
-                    0.0
-                };
+            if over_page == EdgeStripOverPages::InputRegion {
                 let strip = gpui::Bounds::new(
-                    gpui::point(px(x), px(0.0)),
+                    gpui::point(px(watch.strip_left()), px(0.0)),
                     gpui::size(px(watch.band), px(watch.height)),
                 );
                 window.insert_hitbox(strip, gpui::HitboxBehavior::Normal);
@@ -570,8 +575,19 @@ pub fn edge_watch(
         },
     )
     .absolute()
-    .size_0()
-    .into_any_element()
+    .size_0();
+    if over_page != EdgeStripOverPages::PageHole {
+        return listener.into_any_element();
+    }
+    div()
+        .absolute()
+        .left(px(watch.strip_left()))
+        .top(px(0.0))
+        .w(px(watch.band))
+        .h(px(watch.height))
+        .child(crate::content::web_slot::page_hole(0.0))
+        .child(listener)
+        .into_any_element()
 }
 
 #[cfg(test)]
