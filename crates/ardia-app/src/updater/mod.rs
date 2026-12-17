@@ -542,7 +542,7 @@ pub fn check_for_updates_from_menu(coordinator: &crate::coordinator::AppCoordina
     });
     if configured && !background {
         coordinator.effect(crate::coordinator::ShellEffect::OpenSettings(Some(
-            ardia_ui::settings::SettingsDestination::pane(ardia_ui::settings::rows::Pane::General),
+            ardia_ui::settings::SettingsDestination::updates(),
         )));
     }
 }
