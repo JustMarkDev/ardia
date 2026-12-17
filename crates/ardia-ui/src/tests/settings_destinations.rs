@@ -17,7 +17,7 @@ use crate::popovers::context_menu::{MenuEntry, MenuItem};
 use crate::popovers::extension_menus::{extension_entries, overflow_entries};
 use crate::popovers::toast::{ENGINE_VIDEO_SETTINGS_ACTION, open_settings_action};
 use crate::settings::data::SettingsQuery;
-use crate::settings::destination::{ADDRESS_BAR_ACTION_ROW, EXTENSIONS_ROW};
+use crate::settings::destination::{ADDRESS_BAR_ACTION_ROW, EXTENSIONS_ROW, UPDATES_ROW};
 use crate::settings::rows::Pane;
 use crate::settings::subpages::Detail;
 use crate::settings::{SettingsDestination, SettingsWindowView};
@@ -254,6 +254,28 @@ fn clicking_the_pencil_in_site_controls_reveals_the_address_bar_action_row(
     assert_eq!(
         settings.read_with(cx, |v, _| v.flashed()).expect("open"),
         Some(ADDRESS_BAR_ACTION_ROW)
+    );
+}
+
+#[gpui::test]
+fn the_updates_destination_scrolls_to_the_updates_section(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let settings = open_settings_for(&browser.host, cx);
+    cx.update(|cx| crate::settings::request(SettingsDestination::updates(), cx));
+    cx.run_until_parked();
+    assert_eq!(
+        settings.read_with(cx, |v, _| v.pane()).expect("open"),
+        Pane::General
+    );
+    assert_eq!(
+        settings
+            .read_with(cx, |v, _| v.detail().cloned())
+            .expect("open"),
+        None
+    );
+    assert_eq!(
+        settings.read_with(cx, |v, _| v.flashed()).expect("open"),
+        Some(UPDATES_ROW)
     );
 }
 
