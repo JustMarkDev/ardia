@@ -50,6 +50,7 @@ pub mod tab_strip;
 pub mod tab_switcher;
 pub mod tidy_tabs;
 pub mod tile_letters;
+pub mod tile_transition;
 pub mod update_button;
 
 use std::cell::RefCell;
@@ -1176,7 +1177,7 @@ fn page(c: &Chrome, profile: &ProfileId, page_height: f32, top_apps_anchored: bo
     let top_gap = sidebar_top_gap(c);
     let was_docked = docked_for(&key);
     let player_height = crate::media::sidebar_player::player_height(c, profile, was_docked);
-    let has_tiles = pinned_shown() && (!sections.tiles.is_empty() || slots::has_pinned(c, profile));
+    let has_tiles = pinned_shown() && slots::tiles_shown(c, profile, sections.tiles.is_empty());
     let cells = folders::cell_count(&sections.tiles);
     let fixed = has_tiles && top_apps_fit(c, cells, page_height - player_height);
     let lift = if has_tiles && fixed {

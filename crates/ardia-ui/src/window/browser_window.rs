@@ -6086,9 +6086,10 @@ impl BrowserWindowView {
         };
         let pointer = crate::scale::logical_point(window.mouse_position());
         let sidebar_moving = self.dock_moving(now);
+        let sweeping = crate::sidebar::tile_transition::in_motion(self.window_id.as_str());
         let mut place_sidebar = |rect: Rect| {
             self.sidebar_pane
-                .set_live(!sidebar_moving && rect.contains(pointer.0, pointer.1));
+                .set_live(!sidebar_moving && (sweeping || rect.contains(pointer.0, pointer.1)));
             self.sidebar_pane.place_sidebar(
                 &sidebar_chrome,
                 &SidebarSpec { rect },
@@ -6142,7 +6143,7 @@ impl BrowserWindowView {
         };
         let strip_view = layout.strip.and_then(|rect| {
             self.strip_pane
-                .set_live(rect.contains(pointer.0, pointer.1));
+                .set_live(sweeping || rect.contains(pointer.0, pointer.1));
             let view = self.strip_pane.place(&chrome, &TabStripSpec { rect }, cx);
             if root_replaced {
                 root_portal.push((SlotId::TabStripRoot.as_str().into(), view));

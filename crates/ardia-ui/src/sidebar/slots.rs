@@ -14,15 +14,23 @@ pub(super) fn header(c: &Chrome) -> AnyElement {
 }
 
 pub(super) fn page_requires_live_render(window: &str) -> bool {
-    [
-        SlotId::SidebarTabRow,
-        SlotId::SidebarGroupRow,
-        SlotId::SidebarTabs,
-        SlotId::SidebarPinned,
-        SlotId::ComponentButton,
-    ]
-    .into_iter()
-    .any(|slot| crate::chrome_slots::inspection::inspecting(slot) || shown_in(slot, window))
+    tile_transition::in_motion(window)
+        || [
+            SlotId::SidebarTabRow,
+            SlotId::SidebarGroupRow,
+            SlotId::SidebarTabs,
+            SlotId::SidebarPinned,
+            SlotId::ComponentButton,
+        ]
+        .into_iter()
+        .any(|slot| crate::chrome_slots::inspection::inspecting(slot) || shown_in(slot, window))
+}
+
+pub(super) fn tiles_shown(c: &Chrome, profile: &ProfileId, empty: bool) -> bool {
+    if empty {
+        tile_transition::grid_emptied(c, profile.as_str());
+    }
+    !empty || has_pinned(c, profile)
 }
 
 pub(super) fn has_pinned(c: &Chrome, profile: &ProfileId) -> bool {
@@ -45,6 +53,7 @@ pub(super) fn tile_grid(
         Some(profile.as_str()),
         || {
             if c.sections.tiles.is_empty() {
+                tile_transition::grid_emptied(c, profile.as_str());
                 div().into_any_element()
             } else {
                 pinned_grid::pinned_grid(c, profile, &c.sections.tiles, inner, place)
@@ -139,7 +148,10 @@ fn native_sidebar_body(c: &Chrome, window: &Window) -> AnyElement {
         0.0
     };
     let page_height = (c.layout.height - c.layout.header - field - footer_height(c)).max(0.0);
-    let frames = Frames::for_motion(pager_moving, footer_moving(&window_key, now));
+    let frames = Frames::for_motion(
+        pager_moving || tile_transition::in_motion(&window_key),
+        footer_moving(&window_key, now),
+    );
     let swipe: SwipeHandler = std::rc::Rc::new(swipe_handler(c, c.layout.sidebar_width));
     let surface = c;
     let ink = c.ink();

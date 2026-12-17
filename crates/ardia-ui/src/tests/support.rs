@@ -537,6 +537,23 @@ impl Browser {
         }
     }
 
+    pub fn settle_tiles(&self, cx: &mut TestAppContext) {
+        let frame = std::time::Duration::from_millis(16);
+        self.redraw(cx);
+        for _ in 0..60 {
+            if !crate::sidebar::tile_transition::in_motion(self.window.as_str()) {
+                return;
+            }
+            if crate::sidebar::motion_clock::stepped() {
+                crate::sidebar::motion_clock::advance(frame);
+            } else {
+                std::thread::sleep(frame);
+            }
+            self.redraw(cx);
+        }
+        panic!("the top app sweep never came to rest");
+    }
+
     pub fn strip_moving(&self) -> bool {
         crate::sidebar::strip_motion::with(&self.window, |m| {
             m.running(crate::sidebar::motion_clock::now())
