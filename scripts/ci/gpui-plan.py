@@ -190,7 +190,8 @@ def balanced_parens(text, open_pos):
     return len(text) - 1
 
 
-def first_arg(expr):
+def cfg_args(expr):
+    start = 0
     depth = 0
     in_str = False
     escaped = False
@@ -210,8 +211,13 @@ def first_arg(expr):
         elif ch == ")":
             depth -= 1
         elif ch == "," and depth == 0:
-            return expr[:index]
-    return expr
+            yield expr[start:index].strip()
+            start = index + 1
+    yield expr[start:].strip()
+
+
+def first_arg(expr):
+    return next(cfg_args(expr))
 
 
 def parse_cfg(tokens, at=0):
@@ -378,7 +384,10 @@ def attributes_before(text, offset):
     while start > 0:
         previous = text.rfind("\n", 0, start - 1) + 1
         line = text[previous:start - 1].strip()
-        if not unclosed and not (line.startswith("#[") or line.endswith("]")):
+        if not unclosed and (
+            not (line.startswith("#[") or line.endswith("]"))
+            or re.search(r"[;}]\s*(?://.*|/\*.*\*/)?$", line)
+        ):
             break
         unclosed += line.count("]") - line.count("[")
         lines.insert(0, line)
@@ -391,6 +400,25 @@ def attr_allowed_os(attributes):
     for condition in OUTER_CFG.findall(attributes):
         allowed = allowed & cfg_allowed_os(condition)
     return allowed
+
+
+def module_paths(attributes):
+    allowed = attr_allowed_os(attributes)
+    named = re.search(r'#\[path\s*=\s*"([^"]+)"\s*\]', attributes)
+    if named:
+        yield named.group(1), allowed
+        return
+    remaining = allowed
+    for inner in re.findall(r'#\[cfg_attr\s*\(([^\]]*)\)\s*\]', attributes):
+        items = cfg_args(inner)
+        condition = next(items)
+        for item in items:
+            path = re.fullmatch(r'path\s*=\s*"([^"]+)"', item)
+            if path:
+                yield path.group(1), allowed & cfg_allowed_os(condition)
+                remaining &= cfg_allowed_os(f"not({condition})")
+    if remaining:
+        yield None, remaining
 
 
 def file_inner_allowed_os(text):
@@ -487,23 +515,19 @@ def module_allowed_os(revision, crate_dir, tree_files, brace_end):
             name = found.group(1)
             enclosing = sorted((m for m in inline if m[0] < found.start() < m[1]), key=lambda m: m[0])
             scope = "/".join(part for part in [folder, *(m[2] for m in enclosing)] if part)
-            child_allowed = effective & attr_allowed_os(attributes)
+            child_allowed = effective
             for m in enclosing:
                 child_allowed = child_allowed & m[3]
-            named = re.search(r'#\[path\s*=\s*"([^"]+)"\]', attributes)
-            parent_dir = os.path.dirname(path)
-            base = scope if enclosing else parent_dir
-            if named:
-                candidates = [os.path.normpath(f"{base}/{named.group(1)}" if base else named.group(1)).replace("\\", "/")]
-            else:
-                candidates = [
-                    f"{scope}/{name}.rs" if scope else f"{name}.rs",
-                    f"{scope}/{name}/mod.rs" if scope else f"{name}/mod.rs",
-                ]
-            for child in candidates:
-                if child in contents:
-                    next_folder = os.path.dirname(child) if named or child.endswith("/mod.rs") else child[:-3]
-                    walk(child, child_allowed, next_folder)
+            base = scope if enclosing else os.path.dirname(path)
+            for rel, platforms in module_paths(attributes):
+                path_allowed = child_allowed & platforms
+                if rel:
+                    child = os.path.normpath(f"{base}/{rel}" if base else rel).replace("\\", "/")
+                    walk(child, path_allowed, os.path.dirname(child))
+                else:
+                    folder_path = f"{scope}/{name}" if scope else name
+                    walk(f"{folder_path}.rs", path_allowed, folder_path)
+                    walk(f"{folder_path}/mod.rs", path_allowed, folder_path)
         for found in INCLUDED_SOURCE.finditer(text):
             parent_dir = os.path.dirname(path)
             inc = os.path.normpath(f"{parent_dir}/{found.group(1)}" if parent_dir else found.group(1)).replace("\\", "/")
