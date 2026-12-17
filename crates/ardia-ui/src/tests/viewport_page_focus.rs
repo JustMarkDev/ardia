@@ -69,9 +69,14 @@ fn hide(shown: &Entity<Shown>, cx: &mut TestAppContext) {
     cx.run_until_parked();
 }
 
-#[gpui::test]
-fn unmounting_a_focused_background_viewport_returns_keyboard_focus_to_the_active_page(
+fn focused_side_page(
     cx: &mut TestAppContext,
+) -> (
+    Browser,
+    TabId,
+    TabId,
+    Entity<Shown>,
+    chrome_slots::SlotHandle,
 ) {
     let (browser, first, second) = two_pages(cx);
     let shown = cx.update(|cx| {
@@ -111,6 +116,47 @@ fn unmounting_a_focused_background_viewport_returns_keyboard_focus_to_the_active
         Some(second.clone())
     );
 
+    (browser, first, second, shown, slot)
+}
+
+#[gpui::test]
+fn find_searches_the_focused_side_page_without_activating_it(cx: &mut TestAppContext) {
+    let (browser, first, second, shown, slot) = focused_side_page(cx);
+    let find = |tab: &TabId| browser.state().tab(tab.as_str()).unwrap().live.find.clone();
+    browser.run(cx, "findInPage");
+    assert!(find(&second).open, "Find belongs to the focused viewport");
+    assert!(!find(&first).open);
+    let bar = browser.drawn(cx, "find-bar");
+    let viewport = browser.update(cx, |_, window, _| {
+        window
+            .debug_bounds(&format!("tab-viewport:{second}"))
+            .unwrap()
+    });
+    assert!(viewport.contains(&bar.center()));
+    browser.typed(cx, "needle");
+    assert_eq!(find(&second).query, "needle");
+    assert!(!find(&first).open);
+    assert_eq!(browser.active(), first);
+    browser.keys(cx, "escape");
+    assert!(!find(&second).open);
+    assert!(page_holds_focus(&browser, cx, &second));
+    browser.run(cx, "findInPage");
+    assert!(find(&second).open);
+    hide(&shown, cx);
+    frames(&browser, cx, retry_frames());
+    assert!(page_holds_focus(&browser, cx, &first));
+    browser.run(cx, "findInPage");
+    browser.typed(cx, "active");
+    assert_eq!(find(&first).query, "active");
+    assert_eq!(find(&second).query, "needle");
+    cx.update(|cx| assert!(slot.dispose(cx)));
+}
+
+#[gpui::test]
+fn unmounting_a_focused_background_viewport_returns_keyboard_focus_to_the_active_page(
+    cx: &mut TestAppContext,
+) {
+    let (browser, first, _, shown, slot) = focused_side_page(cx);
     hide(&shown, cx);
     frames(&browser, cx, retry_frames());
     assert!(

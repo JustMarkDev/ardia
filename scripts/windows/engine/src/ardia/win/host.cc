@@ -56,6 +56,7 @@
 #include "chrome/browser/ui/tabs/tab_strip_model_delegate.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/navigation_entry.h"
+#include "components/input/native_web_keyboard_event.h"
 #include "components/performance_manager/public/decorators/page_live_state_decorator.h"
 #include "components/tabs/public/tab_interface.h"
 #include "components/version_info/version_info.h"
@@ -73,13 +74,19 @@
 #include "ui/base/window_open_disposition.h"
 #include "ui/events/event.h"
 #include "ui/events/event_target.h"
+#include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/events/types/event_type.h"
 #include "ui/gfx/geometry/point_f.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/views/widget/desktop_aura/desktop_native_widget_aura.h"
 #include "ui/views/widget/widget.h"
+#include "third_party/blink/public/common/input/web_input_event.h"
 #include "third_party/blink/public/mojom/window_features/window_features.mojom.h"
 #include "url/gurl.h"
+
+extern bool (*g_ardia_linux_unhandled_key)(
+    content::WebContents*,
+    const input::NativeWebKeyboardEvent&);
 
 namespace ardia_win {
 
@@ -517,6 +524,38 @@ void Host::Start() {
   g_ardia_win_prompt_window = &PromptWindow;
   g_ardia_win_open_as_offer = &HostOpensAsOffer;
   g_ardia_win_offer_inserted = &HostNotesOfferInserted;
+  g_ardia_linux_unhandled_key = [](
+      content::WebContents* contents,
+      const input::NativeWebKeyboardEvent& event) {
+    using Input = blink::WebInputEvent;
+    const int modifiers = event.GetModifiers();
+    const int key = event.windows_key_code;
+    if (!contents || event.GetType() != Input::Type::kRawKeyDown ||
+        (modifiers & Input::kAltGrKey) || key == ui::VKEY_PROCESSKEY ||
+        (!(modifiers & (Input::kControlKey | Input::kAltKey | Input::kMetaKey)) &&
+         (key < ui::VKEY_F1 || key > ui::VKEY_F24))) {
+      return false;
+    }
+    Host* host = Host::Get();
+    Browser* browser = host->BrowserOf(contents);
+    auto found = host->hosted_.find(browser);
+    if (found == host->hosted_.end()) {
+      return false;
+    }
+    const Hosted& hosted = found->second;
+    TabState* state = TabState::FromWebContents(contents);
+    if (!state || hosted.shown.empty() || hosted.shown != state->key() ||
+        !hosted.parent || !::IsWindowEnabled(hosted.parent) ||
+        ::GetAncestor(::GetFocus(), GA_ROOT) != WindowOf(browser)) {
+      return false;
+    }
+    base::DictValue question;
+    question.Set("question", "handleKey");
+    question.Set("window", base::NumberToString(ParentId(hosted.parent)));
+    question.Set("tab", hosted.shown);
+    question.Set("event", ardia::desktop::KeyEventDict(event, "down"));
+    return AskQuestion(question) == "true";
+  };
   InstallHostedPageMenus();
   InstallAutoplayPolicy();
   StartRendererEfficiency();
@@ -524,6 +563,7 @@ void Host::Start() {
 }
 
 void Host::Stop() {
+  g_ardia_linux_unhandled_key = nullptr;
   while (!parents_.empty()) {
     UnwatchParent(*parents_.begin());
   }

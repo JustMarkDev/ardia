@@ -5061,6 +5061,7 @@ mod tests {
         next_view: AtomicUsize,
         speaks_v2: AtomicBool,
         sink: Mutex<Option<Sink>>,
+        questions: Mutex<Option<ardia_engine::desktop::Questions>>,
     }
 
     struct SharedTransport(Arc<SlotTransport>);
@@ -5117,6 +5118,9 @@ mod tests {
             *self.0.sink.lock() = Some(sink);
             Ok(())
         }
+        fn install_questions(&self, questions: ardia_engine::desktop::Questions) {
+            *self.0.questions.lock() = Some(questions);
+        }
         fn abandon_host_calls(&self) {}
         fn cancel_service_calls(&self) {}
     }
@@ -5142,6 +5146,7 @@ mod tests {
                 next_view: AtomicUsize::new(0),
                 speaks_v2: AtomicBool::new(false),
                 sink: Mutex::new(None),
+                questions: Mutex::new(None),
             });
             #[allow(clippy::arc_with_non_send_sync)]
             let engine: Arc<dyn BrowserEngine> =
@@ -5846,18 +5851,76 @@ mod tests {
             );
         }
         assert!(h.app.take_effects().is_empty());
+    }
 
-        let windows = SlotApp::build(EngineBackend::Windows, false);
-        let engine_window = windows
-            .app
-            .engine_window(&windows.window)
-            .expect("attached");
-        assert!(
-            !windows
-                .app
-                .take_linux_unhandled_page_key(engine_window, &press(0x4A, "j", ctrl)),
-            "only the Linux engine hands Ardia the keys a page left alone"
-        );
+    #[test]
+    fn a_windows_page_hands_unhandled_reload_and_find_keys_to_its_window() {
+        use ardia_engine::Modifiers;
+
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let h = SlotApp::build(EngineBackend::Windows, false);
+        h.slots(Vec::new());
+        h.app
+            .engine()
+            .unwrap()
+            .set_policy(Arc::new(crate::policy::AppPolicy::new(
+                h.app.weak(),
+                Vec::new(),
+            )));
+        let questions = h.transport.questions.lock().clone().expect("installed");
+        let window = (std::ptr::dangling_mut::<std::ffi::c_void>() as usize).to_string();
+        let tab = &h.calls_of("tab.create")[0]["key"];
+        h.app.take_effects();
+        let ask = |question: &str, kind: &str, key_code: u16, modifiers: Modifiers| {
+            questions(&json!({
+                "question": question,
+                "window": window,
+                "tab": tab,
+                "event": { "kind": kind, "keyCode": key_code, "modifiers": modifiers }
+            }))
+            .and_then(|response| response.as_bool())
+        };
+        let ctrl = Modifiers::CONTROL;
+        let shift = Modifiers::SHIFT;
+        for (key, modifiers, expected) in [
+            (0x52, ctrl, "reload"),
+            (0x74, Modifiers::NONE, "reload"),
+            (0x52, ctrl | shift, "forceReload"),
+            (0x74, shift, "forceReload"),
+            (0x46, ctrl, "findInPage"),
+            (0x4A, ctrl, "downloads"),
+        ] {
+            assert_eq!(ask("preHandleKey", "down", key, modifiers), Some(false));
+            assert!(h.app.take_effects().is_empty());
+            assert_eq!(
+                ask("handleKey", "down", key, modifiers),
+                Some(true),
+                "{expected}"
+            );
+            assert_eq!(ask("handleKey", "up", key, modifiers), Some(false));
+            let effects = h.app.take_effects();
+            let [
+                ShellEffect::RunCommand {
+                    window, command, ..
+                },
+            ] = effects.as_slice()
+            else {
+                panic!("expected one {expected} command, got {effects:?}");
+            };
+            assert_eq!((window, command.as_str()), (&h.window, expected));
+        }
+        for (key, modifiers) in [
+            (0x43, ctrl),
+            (0x52, Modifiers::NONE),
+            (0x46, shift),
+            (0x54, ctrl),
+            (0x57, ctrl),
+            (0x4C, ctrl),
+            (0x7B, Modifiers::NONE),
+        ] {
+            assert_eq!(ask("handleKey", "down", key, modifiers), Some(false));
+        }
+        assert!(h.app.take_effects().is_empty());
     }
 
     #[test]

@@ -532,6 +532,7 @@
     "usage_counts.window_store_batches_already_applied": "Batches of store changes a window dropped because it had already drawn a newer state",
     "usage_counts.window_ticks_skipped_for_other_windows": "Store changes a window skipped redrawing for because they only touched tabs in other windows",
     "usage_counts.windows_page_shortcuts_taken": "Times a browser shortcut pressed while a Windows page had the keyboard ran Ardia's command instead of going to the page",
+    "usage_counts.windows_page_unhandled_shortcuts_taken": "Times Ardia ran a shortcut that a focused Windows page left unhandled",
     "usage_counts.windows_update_check_failures": "Windows update checks that failed: the signed feed was unreachable, answered an error status, or its manifest or signature was refused",
     "usage_counts.windows_update_checks": "Windows update checks the GPUI app started against its channel's signed feed, scheduled or from Check Now, Update or a channel switch",
     "usage_counts.windows_update_download_failures": "Windows installer downloads that failed or whose size or SHA-256 didn't match the signed feed, so the file was deleted",

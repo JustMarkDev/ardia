@@ -113,7 +113,11 @@ impl HostPolicy for AppPolicy {
         if is_unmodified_escape(coordinator.backend(), event) {
             return coordinator.handle_unclaimed_escape(window);
         }
-        coordinator.take_linux_unhandled_page_key(window, event)
+        coordinator.run_page_key(
+            window,
+            event,
+            ardia_ui::keybindings::PageKeyReach::Unhandled,
+        )
     }
 
     fn window_should_close(&self, window: EngineWindowId) -> bool {
@@ -346,39 +350,32 @@ impl AppCoordinator {
             }
             return false;
         }
-        self.run_linux_page_key(
+        self.run_page_key(
             engine_window,
             event,
-            crate::linux_page_keys::keystrokes(event),
             ardia_ui::keybindings::PageKeyReach::Reserved,
         )
     }
 
-    pub fn take_linux_unhandled_page_key(
+    fn run_page_key(
         &self,
         engine_window: EngineWindowId,
         event: &ardia_engine::KeyEvent,
-    ) -> bool {
-        if self.backend() != ardia_engine::EngineBackend::Linux
-            || event.kind != ardia_engine::KeyEventKind::Down
-        {
-            return false;
-        }
-        self.run_linux_page_key(
-            engine_window,
-            event,
-            crate::linux_page_keys::unhandled_keystrokes(event),
-            ardia_ui::keybindings::PageKeyReach::Unhandled,
-        )
-    }
-
-    fn run_linux_page_key(
-        &self,
-        engine_window: EngineWindowId,
-        event: &ardia_engine::KeyEvent,
-        keys: Vec<String>,
         reach: ardia_ui::keybindings::PageKeyReach,
     ) -> bool {
+        use ardia_engine::EngineBackend;
+        use ardia_state::shortcuts::Platform;
+        use ardia_ui::keybindings::PageKeyReach;
+
+        let platform = match self.backend() {
+            EngineBackend::Windows => Platform::Windows,
+            EngineBackend::Linux => Platform::Linux,
+            EngineBackend::Mac | EngineBackend::Mock => return false,
+        };
+        let keys = match reach {
+            PageKeyReach::Reserved => crate::linux_page_keys::keystrokes(event),
+            PageKeyReach::Unhandled => crate::linux_page_keys::unhandled_keystrokes(event),
+        };
         if keys.is_empty() {
             return false;
         }
@@ -401,28 +398,40 @@ impl AppCoordinator {
             return false;
         }
         let Some(command) = ardia_ui::keybindings::page_command_for_keys_on(
-            ardia_state::shortcuts::Platform::Linux,
+            platform,
             &state,
             &keys,
             little_ardia,
             reach,
-        )
-        .filter(|command| {
-            reach == ardia_ui::keybindings::PageKeyReach::Reserved
-                || !crate::linux_page_keys::chromium_keeps_unhandled(command)
-        }) else {
+        ) else {
             return false;
         };
+        if platform == Platform::Windows {
+            if ardia_ui::keybindings::is_reserved_on(platform, &command) {
+                return false;
+            }
+            ardia_telemetry::counts::count("windows_page_unhandled_shortcuts_taken");
+            self.effect(crate::coordinator::ShellEffect::RunCommand {
+                window,
+                window_number: None,
+                command,
+                mouse_flags: None,
+            });
+            return true;
+        }
+        if reach == PageKeyReach::Unhandled
+            && crate::linux_page_keys::chromium_keeps_unhandled(&command)
+        {
+            return false;
+        }
         let Some(mut bridge) = self.bridge.try_lock() else {
             return false;
         };
         let hold = bridge.linux_page_holds.take(event.modifiers);
         drop(bridge);
         ardia_telemetry::counts::count(match reach {
-            ardia_ui::keybindings::PageKeyReach::Reserved => "linux_page_shortcuts_taken",
-            ardia_ui::keybindings::PageKeyReach::Unhandled => {
-                "linux_page_unhandled_shortcuts_taken"
-            }
+            PageKeyReach::Reserved => "linux_page_shortcuts_taken",
+            PageKeyReach::Unhandled => "linux_page_unhandled_shortcuts_taken",
         });
         self.effect(crate::coordinator::ShellEffect::RunPageShortcut {
             window,

@@ -4,8 +4,9 @@ use std::rc::Rc;
 
 use ardia_state::TabId;
 use gpui::{
-    AnyElement, App, Bounds, Element, GlobalElementId, Hsla, InspectorElementId, IntoElement,
-    LayoutId, NativeView, ParentElement, Pixels, SharedString, Styled, Window, div, prelude::*,
+    AnyElement, App, Bounds, Element, Focusable as _, GlobalElementId, Hsla, InspectorElementId,
+    IntoElement, LayoutId, NativeView, ParentElement, Pixels, SharedString, Styled, Window, div,
+    prelude::*,
 };
 
 use crate::content::web_slot::PageSlots;
@@ -219,14 +220,17 @@ fn redeclare(window: gpui::WindowId, tab: &TabId, radius: f32) {
     });
 }
 
-pub(crate) fn lost_since_begin(window: gpui::WindowId) -> bool {
+fn undeclared(window: gpui::WindowId) -> Vec<(TabId, f32, Option<NativeView>)> {
     MOUNTS.with_borrow(|all| {
-        all.get(&window).is_some_and(|mounts| {
-            mounts
-                .previous
-                .iter()
-                .any(|(tab, _)| !mounts.declared.iter().any(|(kept, _)| kept == tab))
-        })
+        let Some(mounts) = all.get(&window) else {
+            return Vec::new();
+        };
+        mounts
+            .previous
+            .iter()
+            .filter(|(tab, _)| !mounts.declared.iter().any(|(kept, _)| kept == tab))
+            .map(|(tab, radius)| (tab.clone(), *radius, mounts.views.get(tab).cloned()))
+            .collect()
     })
 }
 
@@ -234,9 +238,22 @@ pub(crate) fn sweep() -> impl IntoElement {
     gpui::canvas(
         |_, window, cx| {
             let id = window.window_handle().window_id();
-            if lost_since_begin(id) {
-                ardia_telemetry::counts::count("tab_viewports_swept_after_layout");
-                window.defer(cx, |window, _| window.refresh());
+            let missing = undeclared(id);
+            if !missing.is_empty() {
+                window.defer(cx, move |window, cx| {
+                    let mut detached = false;
+                    for (tab, radius, view) in missing {
+                        if view.is_some_and(|view| view.focus_handle(cx).is_rendered(window)) {
+                            redeclare(id, &tab, radius);
+                        } else {
+                            detached = true;
+                        }
+                    }
+                    if detached {
+                        ardia_telemetry::counts::count("tab_viewports_swept_after_layout");
+                        window.refresh();
+                    }
+                });
             }
         },
         |_, (), _, _| {},

@@ -44,6 +44,18 @@ class WindowsApiV2Tests(unittest.TestCase):
         self.assertIn('EngineApiV1()', start_app)
         self.assertIn('EngineApi()', start_app)
 
+    def test_unhandled_page_shortcuts_ask_the_app_for_the_shown_tab(self):
+        start = method_body(self.host, 'void Host::Start(')
+        self.assertIn('g_ardia_linux_unhandled_key =', start)
+        self.assertIn('g_ardia_linux_unhandled_key = nullptr', method_body(self.host, 'void Host::Stop('))
+        self.assertIn('kRawKeyDown', start)
+        self.assertIn('kAltGrKey', start)
+        self.assertIn('hosted.shown != state->key()', start)
+        self.assertIn('question.Set("window", base::NumberToString(ParentId(hosted.parent)))', start)
+        self.assertIn('question.Set("question", "handleKey")', start)
+        self.assertIn('question.Set("event", ardia::desktop::KeyEventDict(event, "down"))', start)
+        self.assertIn('AskQuestion(question)', start)
+
     def test_windows_host_wires_v2_ops_and_extension_views(self):
         call = method_body(self.host, 'void Host::Call(')
         for verb in ('"tab.op"', '"window.op"', '"engine.op"', '"profile.op"', '"tab.call"'):

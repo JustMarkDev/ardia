@@ -11,6 +11,10 @@
 
 class Profile;
 
+namespace input {
+struct NativeWebKeyboardEvent;
+}
+
 namespace ardia::desktop {
 
 using EngineServiceCall = base::OnceCallback<void(
@@ -19,6 +23,8 @@ using EngineServiceCall = base::OnceCallback<void(
     const std::string&)>;
 using EngineServiceError = base::OnceCallback<void(std::string_view)>;
 
+base::DictValue KeyEventDict(const input::NativeWebKeyboardEvent& event,
+                             const char* kind);
 std::string SerializeJson(base::ValueView value);
 base::DictValue OkDict();
 base::DictValue ErrorDict(std::string_view message);

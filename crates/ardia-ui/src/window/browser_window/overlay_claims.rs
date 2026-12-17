@@ -33,7 +33,7 @@ impl BrowserWindowView {
             .find_panes()
             .into_iter()
             .filter_map(|tab| {
-                let rect = if stock_shown {
+                let rect = if stock_shown && !self.mounted_viewports.contains(&tab.id) {
                     self.active_pane(page, &tab.id)
                 } else {
                     let bounds = crate::window::viewports::measured(self.gpui_window, &tab.id)?;
@@ -48,7 +48,11 @@ impl BrowserWindowView {
                 Some((tab, rect, live))
             })
             .collect();
-        fit_split_finds(page, stock_shown, &mut finds);
+        let stock_finds = finds
+            .iter()
+            .take_while(|(tab, _, _)| !self.mounted_viewports.contains(&tab.id))
+            .count();
+        fit_split_finds(page, stock_shown, &mut finds[..stock_finds]);
         finds
     }
 

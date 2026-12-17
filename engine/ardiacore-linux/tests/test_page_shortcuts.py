@@ -3,7 +3,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from support import ROOT, SOURCE, LINUX
+from support import ROOT, SOURCE, LINUX, DESKTOP
 
 
 class PageShortcutsTests(unittest.TestCase):
@@ -75,7 +75,9 @@ class PageShortcutsTests(unittest.TestCase):
         host = (LINUX / 'ac_linux_app_host.cc').read_text()
         unhandled = host[host.index('bool HandleUnhandledKey('):host.index('bool AskKeyQuestion(')]
         self.assertIn('return AskKeyQuestion("handleKey", hosted->second.parent, contents,\n                          KeyEventDict(event, kind));', unhandled)
-        self.assertEqual(host.count('key_event.Set("charactersIgnoringModifiers"'), 1)
+        self.assertIn('using ardia::desktop::KeyEventDict;', host)
+        api = (DESKTOP / 'ac_desktop_engine_api.cc').read_text()
+        self.assertEqual(api.count('key_event.Set("charactersIgnoringModifiers"'), 1)
 
     def test_a_key_the_page_left_alone_with_altgr_never_reaches_ardia(self):
         host = (LINUX / 'ac_linux_app_host.cc').read_text()
