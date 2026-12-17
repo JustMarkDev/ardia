@@ -3354,7 +3354,7 @@
         "crates/ardia-app/src/plugins/v3/host/mod.rs#pub fn text_arg(",
         "crates/ardia-app/src/plugins/v3/host/mod.rs#MAX_IO_THREADS",
         "crates/ardia-app/src/plugins/v3/host/process.rs#MAX_PROCESSES",
-        "crates/ardia-app/src/plugins/v3/host/net.rs#fn header_list(",
+        "crates/ardia-app/src/plugins/v3/host/net/mod.rs#fn header_list(",
         "crates/ardia-app/src/plugins/v3/host/storage.rs#MAX_STORE_BYTES",
         "crates/ardia-app/src/plugins/v3/host/worker.rs#MAX_MESSAGE_BYTES"
       ],

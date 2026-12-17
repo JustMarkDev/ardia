@@ -61,7 +61,6 @@
     "crates/ardia-app/src/plugins/v3/event_journal.rs": 831,
     "crates/ardia-app/src/plugins/v3/host/browser.rs": 979,
     "crates/ardia-app/src/plugins/v3/host/fs_guard.rs": 689,
-    "crates/ardia-app/src/plugins/v3/host/net.rs": 1669,
     "crates/ardia-app/src/plugins/v3/host/state.rs": 733,
     "crates/ardia-app/src/plugins/v3/host/storage.rs": 758,
     "crates/ardia-app/src/plugins/v3/manager_catalog.rs": 639,
