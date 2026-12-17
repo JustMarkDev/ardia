@@ -191,13 +191,16 @@ fn forget_unanswered<S: std::hash::BuildHasher>(
     asked: &mut HashMap<String, Option<PageIcon>, S>,
     profile: &ProfileId,
     pages: &[String],
-) {
+) -> bool {
+    let mut forgot = false;
     for page in pages {
         let key = page_icon_key(profile, page);
         if matches!(asked.get(&key), Some(None)) {
             asked.remove(&key);
+            forgot = true;
         }
     }
+    forgot
 }
 
 impl Bridge {
@@ -279,8 +282,32 @@ impl AppCoordinator {
         ))
     }
 
-    fn forget_unanswered_page_icons(&self, profile: &ProfileId, pages: &[String]) {
-        forget_unanswered(&mut self.bridge.lock().page_icons, profile, pages);
+    fn forget_unanswered_page_icons(&self, profile: &ProfileId, pages: &[String]) -> bool {
+        forget_unanswered(&mut self.bridge.lock().page_icons, profile, pages)
+    }
+
+    pub(crate) fn recheck_missing_page_icon(
+        &self,
+        tab: &ardia_state::TabId,
+        waiting_page: Option<&str>,
+    ) {
+        let snapshot = self.store.snapshot();
+        let Some(listed) = snapshot.tab(tab.as_str()) else {
+            return;
+        };
+        if listed.profile_id.is_incognito() {
+            return;
+        }
+        let pages: Vec<String> = std::iter::once(listed.url.as_str())
+            .chain(waiting_page)
+            .chain(listed.pinned_url.as_deref())
+            .filter(|page| !page.is_empty())
+            .map(str::to_owned)
+            .collect();
+        if self.forget_unanswered_page_icons(&listed.profile_id, &pages) {
+            self.touch(listed.window_id.clone());
+            self.wake();
+        }
     }
 
     pub(crate) fn page_icons_profile_opened(&self) {
@@ -561,6 +588,201 @@ mod tests {
             image.as_bytes(0),
             favicons::prepare(&png).unwrap().image.as_bytes(0)
         );
+    }
+
+    fn shown_page_icon(
+        coordinator: &AppCoordinator,
+        profile: &ProfileId,
+        page: &str,
+        wait: Duration,
+    ) -> Option<Arc<RenderImage>> {
+        let deadline = Instant::now() + wait;
+        loop {
+            coordinator.pump();
+            coordinator.poll_parked();
+            if let Some(image) = coordinator.page_favicon(profile, page) {
+                return Some(image);
+            }
+            if Instant::now() >= deadline {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn a_page_icon_missing_before_load_shows_once_the_tab_reports_its_favicon() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let page = "https://late-icon.example/";
+        let store = Arc::new(ardia_state::BrowserStore::in_memory(
+            ardia_ui::mock::fresh_state(),
+            ardia_state::ids::IdGen::with_launch("page-icons-after-load"),
+        ));
+        let window = store
+            .dispatch(ardia_state::actions::Action::OpenWindow {
+                kind: ardia_state::windows::WindowKind::Main,
+                profile: None,
+                url: None,
+                frame: None,
+            })
+            .unwrap()
+            .window
+            .unwrap();
+        let tab = store
+            .dispatch(ardia_state::actions::Action::NewTab {
+                window,
+                tab: ardia_state::actions::NewTab {
+                    url: Some(page.to_owned()),
+                    ..ardia_state::actions::NewTab::default()
+                },
+            })
+            .unwrap()
+            .tab
+            .unwrap();
+        let mock = Arc::new(ardia_engine::MockBrowserEngine::started());
+        let png = favicons::tests::png(32, 32, |x, _| {
+            if x < 16 {
+                [240, 40, 40, 255]
+            } else {
+                [40, 80, 240, 255]
+            }
+        });
+        let stored_icon: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+        let lookups = Arc::new(AtomicUsize::new(0));
+        {
+            let stored_icon = Arc::clone(&stored_icon);
+            let lookups = Arc::clone(&lookups);
+            mock.set_service_handler("ac_favicons_get", move |_, _| {
+                lookups.fetch_add(1, Ordering::SeqCst);
+                Ok(match stored_icon.lock().as_ref() {
+                    Some(png) => json!({ "pages": { page: { "png": png } } }),
+                    None => json!({ "pages": {} }),
+                })
+            });
+        }
+        let coordinator = AppCoordinator::new(
+            store,
+            mock,
+            crate::coordinator::CoordinatorConfig::default(),
+        );
+        coordinator.start();
+        coordinator.pump();
+        let profile = coordinator
+            .store()
+            .snapshot()
+            .tab(tab.as_str())
+            .unwrap()
+            .profile_id
+            .clone();
+
+        assert!(shown_page_icon(&coordinator, &profile, page, Duration::from_millis(50)).is_none());
+        assert_eq!(
+            lookups.load(Ordering::SeqCst),
+            1,
+            "the row drawn before the page loaded asks once"
+        );
+
+        *stored_icon.lock() = Some(base64::engine::general_purpose::STANDARD.encode(&png));
+        coordinator.favicon_for_tab(tab, Some("https://late-icon.example/favicon.svg".into()));
+
+        let image = shown_page_icon(&coordinator, &profile, page, Duration::from_secs(5))
+            .expect("the row shows the stored favicon once the loaded tab reports it");
+        assert_eq!(
+            image.as_bytes(0),
+            favicons::prepare(&png).unwrap().image.as_bytes(0)
+        );
+        assert_eq!(lookups.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn rechecking_a_tab_drops_only_missing_answers_for_its_page_and_pinned_page() {
+        let store = Arc::new(ardia_state::BrowserStore::in_memory(
+            ardia_ui::mock::fresh_state(),
+            ardia_state::ids::IdGen::with_launch("page-icons-recheck"),
+        ));
+        let window = store
+            .dispatch(ardia_state::actions::Action::OpenWindow {
+                kind: ardia_state::windows::WindowKind::Main,
+                profile: None,
+                url: None,
+                frame: None,
+            })
+            .unwrap()
+            .window
+            .unwrap();
+        let current = "https://www.pinned.example/inbox";
+        let pinned = "https://pinned.example/";
+        let tab = store
+            .dispatch(ardia_state::actions::Action::NewTab {
+                window,
+                tab: ardia_state::actions::NewTab {
+                    url: Some(pinned.to_owned()),
+                    ..ardia_state::actions::NewTab::default()
+                },
+            })
+            .unwrap()
+            .tab
+            .unwrap();
+        store
+            .dispatch(ardia_state::actions::Action::SetPin {
+                tab: tab.clone(),
+                pin: Some(ardia_state::model::TabPin::TILE),
+            })
+            .unwrap();
+        store
+            .dispatch(ardia_state::actions::Action::UpdatePage {
+                tab: tab.clone(),
+                update: ardia_state::actions::PageUpdate {
+                    url: Some(current.into()),
+                    ..ardia_state::actions::PageUpdate::default()
+                },
+            })
+            .unwrap();
+        let coordinator = AppCoordinator::new(
+            store,
+            Arc::new(ardia_engine::MockBrowserEngine::started()),
+            crate::coordinator::CoordinatorConfig::default(),
+        );
+        let listed = coordinator
+            .store()
+            .snapshot()
+            .tab(tab.as_str())
+            .cloned()
+            .unwrap();
+        assert_eq!(listed.url, current);
+        assert_eq!(listed.pinned_url.as_deref(), Some(pinned));
+        let profile = listed.profile_id.clone();
+        let other = "https://other.example/";
+        let found = page_icon_fixture([240, 40, 40, 255], [40, 80, 240, 255]);
+        {
+            let mut bridge = coordinator.bridge.lock();
+            bridge
+                .page_icons
+                .insert(page_icon_key(&profile, pinned), None);
+            bridge
+                .page_icons
+                .insert(page_icon_key(&profile, other), None);
+            bridge.remember_page_icon(page_icon_key(&profile, current), Some(found));
+        }
+
+        coordinator.recheck_missing_page_icon(&tab, None);
+
+        let bridge = coordinator.bridge.lock();
+        assert!(
+            !bridge
+                .page_icons
+                .contains_key(&page_icon_key(&profile, pinned))
+        );
+        assert!(matches!(
+            bridge.page_icons.get(&page_icon_key(&profile, current)),
+            Some(Some(_))
+        ));
+        assert!(matches!(
+            bridge.page_icons.get(&page_icon_key(&profile, other)),
+            Some(None)
+        ));
     }
 
     #[test]

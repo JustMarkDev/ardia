@@ -754,6 +754,7 @@ impl AppCoordinator {
         }
         if matches!(event, EngineEvent::LoadingChanged { loading: false, .. }) {
             self.flush_deferred_visit(&tab, None);
+            self.recheck_missing_page_icon(&tab, batch.waiting_url(&tab));
         }
         if matches!(event, EngineEvent::LoadingChanged { loading: false, .. })
             && cfg!(target_os = "macos")
@@ -2958,6 +2959,7 @@ impl AppCoordinator {
             self.set_icon_theme(&state_tab, None);
             return;
         };
+        self.recheck_missing_page_icon(&state_tab, None);
         let already = {
             let mut bridge = self.bridge.lock();
             let entry = bridge.tab_icons.entry(state_tab.clone()).or_default();

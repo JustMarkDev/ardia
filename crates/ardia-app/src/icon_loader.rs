@@ -239,6 +239,9 @@ impl AppCoordinator {
                 .map(|(tab, _)| tab.clone())
                 .collect()
         };
+        for tab in &tabs {
+            self.recheck_missing_page_icon(tab, None);
+        }
         let state = settled.is_none().then(|| self.store.snapshot());
         for tab in &tabs {
             let theme = settled.unwrap_or_else(|| {

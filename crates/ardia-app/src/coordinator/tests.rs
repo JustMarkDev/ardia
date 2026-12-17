@@ -2004,3 +2004,114 @@ fn closing_the_newest_of_three_tabs_only_releases_the_next_newest_tab() {
         "closing B releases the remaining tab A"
     );
 }
+
+fn missing_page_icon(app: &AppCoordinator, profile: &ProfileId, page: &str) -> bool {
+    matches!(
+        app.bridge
+            .lock()
+            .page_icons
+            .get(&crate::page_icons::page_icon_key(profile, page)),
+        Some(None)
+    )
+}
+
+fn remember_missing_page_icon(app: &AppCoordinator, profile: &ProfileId, page: &str) {
+    app.bridge
+        .lock()
+        .page_icons
+        .insert(crate::page_icons::page_icon_key(profile, page), None);
+}
+
+#[test]
+fn a_load_that_stops_with_its_new_url_still_buffered_rechecks_that_page_icon() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let (app, mock) = plain_app();
+    let tab = app.active_tab().expect("active tab");
+    let engine_tab = app.engine_tab(&tab).expect("bound tab");
+    let profile = app
+        .store()
+        .snapshot()
+        .tab(tab.as_str())
+        .expect("tab")
+        .profile_id
+        .clone();
+    let first = "https://first.example/";
+    let next = "https://late-icon.example/next";
+    mock.emit(EngineEvent::UrlChanged {
+        tab: engine_tab,
+        url: first.into(),
+    });
+    mock.emit(EngineEvent::LoadingChanged {
+        tab: engine_tab,
+        loading: false,
+    });
+    app.pump();
+    remember_missing_page_icon(&app, &profile, next);
+
+    mock.emit(EngineEvent::UrlChanged {
+        tab: engine_tab,
+        url: next.into(),
+    });
+    mock.emit(EngineEvent::LoadingChanged {
+        tab: engine_tab,
+        loading: false,
+    });
+    app.pump();
+
+    assert_eq!(
+        app.store().snapshot().tab(tab.as_str()).expect("tab").url,
+        next
+    );
+    assert!(
+        !missing_page_icon(&app, &profile, next),
+        "the load stop asks again for the page it landed on, not the one the store held mid-batch"
+    );
+}
+
+#[test]
+fn a_repeated_favicon_report_redraws_the_row_whose_missing_page_icon_it_cleared() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let (app, mock) = plain_app();
+    let tab = app.active_tab().expect("active tab");
+    let engine_tab = app.engine_tab(&tab).expect("bound tab");
+    let (profile, window) = {
+        let snapshot = app.store().snapshot();
+        let listed = snapshot.tab(tab.as_str()).expect("tab");
+        (listed.profile_id.clone(), listed.window_id.clone())
+    };
+    let page = "https://late-icon.example/";
+    let icon = "https://late-icon.example/favicon.png";
+    mock.emit(EngineEvent::UrlChanged {
+        tab: engine_tab,
+        url: page.into(),
+    });
+    app.pump();
+    let entry = crate::favicons::prepare(&crate::favicons::tests::png(32, 32, |x, _| {
+        if x < 16 {
+            [240, 40, 40, 255]
+        } else {
+            [40, 80, 240, 255]
+        }
+    }))
+    .expect("icon");
+    app.bridge
+        .lock()
+        .icons
+        .settle(icon, Some(entry), std::time::Instant::now());
+    app.favicon_for_tab(tab.clone(), Some(icon.into()));
+    app.pump();
+    app.pump();
+    remember_missing_page_icon(&app, &profile, page);
+    assert!(
+        !app.pump().refresh.contains(&window),
+        "nothing else asks the window to redraw"
+    );
+
+    app.favicon_for_tab(tab, Some(icon.into()));
+
+    assert!(!missing_page_icon(&app, &profile, page));
+    assert!(
+        app.pump().refresh.contains(&window),
+        "the row redraws, so it asks for the page icon right away"
+    );
+}
