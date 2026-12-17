@@ -42,7 +42,7 @@ pub(crate) struct TestWindowState {
     focused_native_view: Option<NativeViewId>,
     woken_native_views: Vec<(NativeViewId, NativeViewId)>,
     refuses_native_view_wakes: bool,
-    native_view_placements_shown: bool,
+    native_view_placements_shown: Option<bool>,
     shades_foreign_windows: bool,
     hit_test_native_view_callback: Option<Box<dyn FnMut(Point<Pixels>) -> Option<NativeViewId>>>,
     native_view_focused_callback: Option<Box<dyn FnMut(NativeViewId)>>,
@@ -181,7 +181,7 @@ impl TestWindow {
             focused_native_view: None,
             woken_native_views: Vec::new(),
             refuses_native_view_wakes: false,
-            native_view_placements_shown: true,
+            native_view_placements_shown: None,
             shades_foreign_windows: true,
             hit_test_native_view_callback: None,
             native_view_focused_callback: None,
@@ -270,7 +270,7 @@ impl TestWindow {
 
     #[allow(missing_docs)]
     pub fn set_native_view_placements_shown(&self, shown: bool) {
-        self.0.lock().native_view_placements_shown = shown;
+        self.0.lock().native_view_placements_shown = Some(shown);
     }
 
     pub fn set_shades_foreign_windows(&self, shades: bool) {
@@ -772,8 +772,12 @@ impl PlatformWindow for TestWindow {
         self.0.lock().native_view_corner_radii.push((id, radii));
     }
 
-    fn native_view_placements_shown(&self) -> bool {
+    fn native_view_frame_shown(&self, _id: NativeViewId) -> Option<bool> {
         self.0.lock().native_view_placements_shown
+    }
+
+    fn native_view_placements_shown(&self) -> bool {
+        self.0.lock().native_view_placements_shown.unwrap_or(true)
     }
 
     fn shades_foreign_windows(&self) -> bool {

@@ -2530,6 +2530,10 @@ impl PlatformWindow for WaylandWindow {
         self.0.set_focused_native_view(id);
     }
 
+    fn native_view_frame_shown(&self, id: gpui::NativeViewId) -> Option<bool> {
+        self.0.native_views.frame_shown(id)
+    }
+
     fn native_view_placements_shown(&self) -> bool {
         self.0.native_views.placements_shown()
     }

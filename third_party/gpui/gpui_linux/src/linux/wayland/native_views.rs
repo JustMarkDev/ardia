@@ -1048,6 +1048,15 @@ impl WaylandNativeViews {
         created
     }
 
+    pub(crate) fn frame_shown(&self, id: NativeViewId) -> Option<bool> {
+        self.host.as_ref()?;
+        self.views
+            .borrow()
+            .iter()
+            .find(|view| view.id == id)
+            .map(|view| view.subsurface.is_some() && view.placement_unshown.is_none())
+    }
+
     pub(crate) fn placements_shown(&self) -> bool {
         let Ok(views) = self.views.try_borrow() else {
             return true;
@@ -2204,6 +2213,10 @@ mod tests {
 
     impl RecordedWindow {
         fn with_pages(pages: u64) -> Self {
+            Self::with_host(pages, None)
+        }
+
+        fn with_host(pages: u64, host: Option<Rc<dyn HostLoop>>) -> Self {
             let (client, server) = std::os::unix::net::UnixStream::pair().unwrap();
             let connection = Connection::from_socket(client).unwrap();
             let registry_queue = connection.new_event_queue::<RegistryOnly>();
@@ -2225,7 +2238,7 @@ mod tests {
                 parent.clone(),
                 Some(subcompositor.clone()),
                 qh.clone(),
-                None,
+                host,
                 Some(BackdropGlobals {
                     compositor: compositor.clone(),
                     viewporter,
@@ -2304,6 +2317,52 @@ mod tests {
                     .get(&below_window)
                     .is_some_and(|region| !self.regions_with_area.contains(region))
         }
+    }
+
+    #[test]
+    fn a_remapped_page_waits_for_its_own_frame_even_after_a_same_size_commit() {
+        let host = Rc::new(RecordingHost {
+            placed: RefCell::default(),
+        });
+        let mut window = RecordedWindow::with_host(2, Some(host));
+        let [(old, red), (new, green)] = window.pages[..] else {
+            unreachable!()
+        };
+        let present = |ids: &[NativeViewId]| {
+            window
+                .views
+                .place_pages(ids.iter().flat_map(|id| placed_at(*id, 800)).collect());
+            window.parent_surface.commit();
+            window.views.after_commit();
+        };
+        let pending = |id| {
+            let views = window.views.views.borrow();
+            let view = views.iter().find(|view| view.id == id).unwrap();
+            PlacementShown {
+                key: view.key,
+                generation: view.generation,
+                placement: view.placement_unshown.as_ref().unwrap().0,
+            }
+        };
+        present(&[new]);
+        let stale = pending(new);
+        present(&[old]);
+        assert_eq!(window.views.frame_shown(new), Some(false));
+        present(&[old, new]);
+        let current = pending(new);
+        window.views.note_committed(new, current.placement);
+        window.views.placement_shown(stale);
+        assert_eq!(window.views.frame_shown(new), Some(false));
+        window.views.placement_shown(current);
+        assert_eq!(window.views.frame_shown(new), Some(true));
+        assert_eq!(window.views.frame_shown(old), Some(false));
+        assert!(
+            window
+                .tree()
+                .stack
+                .windows(2)
+                .any(|pair| pair == [red, green])
+        );
     }
 
     #[test]

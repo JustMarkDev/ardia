@@ -43,6 +43,17 @@ def patched_function(patch_text, path, signature):
 
 
 class WaylandHostTests(unittest.TestCase):
+    def test_the_page_compositor_never_draws_the_empty_hidden_widget_during_a_switch(self):
+        source = (LINUX / 'ac_linux_app_host.cc').read_text()
+        hide = source[source.index('  void HidePage('):source.index('  bool PlacePage(')]
+        show = source[source.index('  base::DictValue ShowTab('):source.index('  base::DictValue CloseTab(')]
+        self.assertIn('IsRunningOnWayland() && hosted.app_owned_placement && !reparent_to_root', hide)
+        self.assertLess(hide.index('compositor->SetVisible(false);'), hide.index('NoteShownTabLeft(browser, shown);'))
+        self.assertIn('std::exchange(hosted.page_compositor_paused, false)', show)
+        self.assertLess(show.index('contents->UpdateWebContentsVisibility(content::Visibility::VISIBLE);'),
+                        show.index('compositor->SetVisible(true);'))
+        self.assertLess(show.index('compositor->SetVisible(true);'), show.index('compositor->ScheduleFullRedraw();'))
+
     def test_claimed_keys_page_notices_and_placements(self):
         output = compile_and_run(self, 'wayland-keys', [ROOT / 'tests/wayland_keys_test.cc'])
         self.assertEqual(output, 'ok\n')

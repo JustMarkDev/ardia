@@ -446,7 +446,8 @@ Log("stop_fn_(now)", 'x', 1'000);
         left = host[host.index('void NoteShownTabLeft('):host.index('void HidePage(')]
         self.assertIn('NoteTabShownByHost(shown, false);\n    shown->UpdateWebContentsVisibility(content::Visibility::HIDDEN);', left)
         hide = host[host.index('void HidePage('):host.index('void CreateTab(')]
-        self.assertIn('if (content::WebContents* shown = FindTab(hosted.shown)) {\n      NoteShownTabLeft(browser, shown);', hide)
+        self.assertLess(hide.index('if (content::WebContents* shown = FindTab(hosted.shown)) {'),
+                        hide.index('NoteShownTabLeft(browser, shown);'))
         self.assertNotIn('->Hide()', hide)
         self.assertNotIn('->Hide()', left)
         observer_src = (REPO / 'engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_tab_observer.cc').read_text()

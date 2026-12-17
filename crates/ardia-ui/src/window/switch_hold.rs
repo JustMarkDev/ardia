@@ -12,10 +12,16 @@ pub const HELD_SUFFIX: &str = "#held";
 pub struct SwitchHold {
     pub outgoing: Option<TabId>,
     pub incoming: TabId,
-    mark: u64,
+    pub(super) waiting_for: WaitingFor,
     since: Instant,
     released: bool,
     ticket: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum WaitingFor {
+    Engine(u64),
+    Surface(gpui::NativeViewId),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,9 +36,19 @@ pub fn held_slot(incoming: &TabId) -> TabId {
     TabId::new(format!("{incoming}{HELD_SUFFIX}"))
 }
 
-pub fn held_swap(live: AnyElement, held: Option<AnyElement>, incoming: &TabId) -> AnyElement {
-    let arriving = div().absolute().inset_0().opacity(0.).child(live);
+pub fn held_swap(
+    live: AnyElement,
+    held: Option<AnyElement>,
+    incoming: &TabId,
+    arriving_above: bool,
+) -> AnyElement {
+    let arriving = div().absolute().inset_0().child(live);
     let kept = div().absolute().inset_0().children(held);
+    let (below, above) = if arriving_above {
+        (kept, arriving)
+    } else {
+        (arriving.opacity(0.), kept)
+    };
     let shield = div()
         .id(SharedString::from(format!("switch-hold-shield:{incoming}")))
         .debug_selector(|| "switch-hold-shield".into())
@@ -42,8 +58,8 @@ pub fn held_swap(live: AnyElement, held: Option<AnyElement>, incoming: &TabId) -
     div()
         .relative()
         .size_full()
-        .child(arriving)
-        .child(kept)
+        .child(below)
+        .child(above)
         .child(shield)
         .into_any_element()
 }
@@ -66,25 +82,47 @@ pub fn begin(
         _ => None,
     };
     let frame = incoming_frame.filter(|frame| frame.widget_hidden)?;
-    Some(SwitchHold {
+    Some(SwitchHold::new(
         outgoing,
-        incoming: incoming.clone(),
-        mark: frame.mark,
-        since: now,
-        released: false,
-        ticket: 0,
-    })
+        incoming,
+        WaitingFor::Engine(frame.mark),
+        now,
+    ))
 }
 
 impl SwitchHold {
+    pub(super) fn new(
+        outgoing: Option<TabId>,
+        incoming: &TabId,
+        waiting_for: WaitingFor,
+        now: Instant,
+    ) -> Self {
+        Self {
+            outgoing,
+            incoming: incoming.clone(),
+            waiting_for,
+            since: now,
+            released: false,
+            ticket: 0,
+        }
+    }
+
     pub fn settle(&self, frame: Option<PageFrame>, now: Instant) -> Settled {
-        match frame {
+        let WaitingFor::Engine(mark) = self.waiting_for else {
+            return Settled::Gone;
+        };
+        self.settle_shown(
+            frame.map(|frame| frame.mark != mark && !frame.widget_hidden),
+            now,
+        )
+    }
+
+    pub(super) fn settle_shown(&self, shown: Option<bool>, now: Instant) -> Settled {
+        match shown {
             None => Settled::Gone,
-            Some(frame) if frame.mark != self.mark && !frame.widget_hidden => Settled::Drawn,
-            Some(_) if now.saturating_duration_since(self.since) >= SWITCH_HOLD_MAX => {
-                Settled::TimedOut
-            }
-            Some(_) => Settled::Holding,
+            Some(true) => Settled::Drawn,
+            Some(false) if self.held_for(now) >= SWITCH_HOLD_MAX => Settled::TimedOut,
+            Some(false) => Settled::Holding,
         }
     }
 
@@ -94,10 +132,6 @@ impl SwitchHold {
 
     pub fn with_ticket(self, ticket: u64) -> Self {
         Self { ticket, ..self }
-    }
-
-    pub fn mark(&self) -> u64 {
-        self.mark
     }
 
     pub fn ticket(&self) -> u64 {

@@ -4690,6 +4690,11 @@ impl Window {
     }
 
     #[allow(missing_docs)]
+    pub fn native_view_frame_shown(&self, id: NativeViewId) -> Option<bool> {
+        self.platform_window.native_view_frame_shown(id)
+    }
+
+    #[allow(missing_docs)]
     pub fn native_view_placements_shown(&self) -> bool {
         self.platform_window.native_view_placements_shown()
     }

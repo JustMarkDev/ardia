@@ -170,6 +170,7 @@
 #include "ui/base/mojom/window_show_state.mojom.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
+#include "ui/compositor/compositor.h"
 #include "ui/events/event.h"
 #include "ui/events/event_handler.h"
 #include "ui/events/keycodes/keyboard_codes.h"
@@ -1356,6 +1357,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     std::string shown;
     FrameRect place;
     bool app_owned_placement = false;
+    bool page_compositor_paused = false;
     bool shaped = false;
     uint64_t placement_window = 0;
     std::optional<PagePlacement> placement;
@@ -1831,6 +1833,14 @@ class LinuxAppHost : public BrowserCollectionObserver,
     hosted.shaped = true;
   }
 
+  static ui::Compositor* PageCompositor(Browser* browser) {
+    ui::BaseWindow* window = browser->GetWindow();
+    views::Widget* widget =
+        window ? views::Widget::GetWidgetForNativeWindow(window->GetNativeWindow())
+               : nullptr;
+    return widget ? widget->GetCompositor() : nullptr;
+  }
+
   void NoteShownTabLeft(Browser* browser, content::WebContents* shown) {
     NoteTabShownByHost(shown, false);
     shown->UpdateWebContentsVisibility(content::Visibility::HIDDEN);
@@ -1848,6 +1858,13 @@ class LinuxAppHost : public BrowserCollectionObserver,
       }
     }
     if (content::WebContents* shown = FindTab(hosted.shown)) {
+      if (IsRunningOnWayland() && hosted.app_owned_placement && !reparent_to_root) {
+        if (auto* compositor = PageCompositor(browser);
+            compositor && compositor->IsVisible()) {
+          hosted.page_compositor_paused = true;
+          compositor->SetVisible(false);
+        }
+      }
       NoteShownTabLeft(browser, shown);
     }
     hosted.shown.clear();
@@ -2162,6 +2179,12 @@ class LinuxAppHost : public BrowserCollectionObserver,
     const bool was_left = ShownByHost(contents) == false;
     NoteTabShownByHost(contents, true);
     contents->UpdateWebContentsVisibility(content::Visibility::VISIBLE);
+    if (std::exchange(hosted.page_compositor_paused, false)) {
+      if (auto* compositor = PageCompositor(browser)) {
+        compositor->SetVisible(true);
+        compositor->ScheduleFullRedraw();
+      }
+    }
     NoteAppTabReturnedForAutoPictureInPicture(contents, was_left);
     return OkDict();
   }
