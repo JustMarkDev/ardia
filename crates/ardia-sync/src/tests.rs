@@ -1,4 +1,3 @@
-#[cfg(unix)]
 use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
@@ -1462,9 +1461,7 @@ fn folder_change_merges_into_longer_deadlines_and_parallel_decrypt_keeps_sorted_
         })
         .collect();
     ids.sort();
-    let listing = vault
-        .read_scope("personal", &std::collections::HashSet::new())
-        .unwrap();
+    let listing = vault.read_scope("personal", &HashSet::new()).unwrap();
     assert!(listing.damaged.is_empty() && listing.pending.is_empty());
     assert_eq!(
         listing
