@@ -788,11 +788,7 @@ pub const METHODS: &[SocketMethod] = &[
             "window": { "type": "string", "description": "A window id from windows" },
             "frame": {
                 "type": "array",
-                "description": if ardia_platform::OsKind::current().is_windows() {
-                    "[x, y, width, height] in logical pixels from the top-left of the primary display. The frame must overlap a display."
-                } else {
-                    "[x, y, width, height] in screen points, from the bottom-left of the main display, as windows reports it; it has to overlap a display"
-                },
+                "description": "[x, y, width, height] in screen points, from the bottom-left of the main display, as windows reports it; it has to overlap a display",
                 "prefixItems": [coordinate(-(COORDINATE as i64)), coordinate(-(COORDINATE as i64)), coordinate(1), coordinate(1)],
                 "minItems": 4,
                 "maxItems": 4
