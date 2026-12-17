@@ -5,6 +5,7 @@ use parking_lot::{Mutex, RwLock};
 use serde_json::{Value, json};
 
 mod capture_fixtures;
+mod navigation;
 mod services;
 
 use crate::BrowserEngine;
@@ -860,7 +861,9 @@ impl MockBrowserEngine {
 
     pub fn set_committed_page(&self, tab: EngineTabId, url: &str) -> EngineResult<()> {
         let mut state = self.state.lock();
-        state.tab(tab)?.info.committed_url = url.to_owned();
+        let entry = state.tab(tab)?;
+        entry.info.committed_url = url.to_owned();
+        entry.info.committed_document_count += 1;
         Ok(())
     }
 

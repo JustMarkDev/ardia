@@ -783,16 +783,21 @@ impl Tx<'_> {
                                 .is_some_and(|t| self.s.ignored_on_close(t)))
                 })
             {
-                let closing_blank = view
-                    .iter()
-                    .filter(|t| gone.contains(*t))
-                    .all(|t| self.is_empty_card(t));
+                let closing_new_tabs = view.iter().filter(|t| gone.contains(*t)).all(|id| {
+                    self.s
+                        .tabs
+                        .get(*id)
+                        .is_some_and(|t| self.s.is_untouched_new_tab(t))
+                });
                 let closes = (last_closes_window && !self.s.last_tab_keeps_window)
                     || w.kind == WindowKind::LittleArdia;
                 let shows_next = closes
                     .then(|| {
-                        self.s
-                            .profile_shown_after_closing(w, |t| gone.contains(t), closing_blank)
+                        self.s.profile_shown_after_closing(
+                            w,
+                            |t| gone.contains(t),
+                            closing_new_tabs,
+                        )
                     })
                     .flatten();
                 emptied.push((w.id.clone(), closes, shows_next));
@@ -912,13 +917,6 @@ impl Tx<'_> {
 
     pub(super) fn kept_with_top_app(&self, id: &TabId) -> bool {
         self.s.in_pinned_container(id.as_str()) && self.with_top_app(id)
-    }
-
-    fn is_empty_card(&self, id: &TabId) -> bool {
-        self.s
-            .tabs
-            .get(id)
-            .is_some_and(|t| self.s.is_empty_card_tab(t))
     }
 
     pub(super) fn most_recent<'t>(&self, ids: impl Iterator<Item = &'t TabId>) -> Option<TabId> {

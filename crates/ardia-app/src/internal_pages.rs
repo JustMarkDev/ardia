@@ -47,7 +47,19 @@ impl AppCoordinator {
     }
 
     pub(crate) fn show_internal_page(&self, tab: &TabId, page: &InternalPage) {
-        let underneath = self.engine_page(tab).is_some() && *page != InternalPage::NewTab;
+        let home_opening = self.store.read(|state| {
+            state.tab(tab.as_str()).is_some_and(|listed| {
+                matches!(
+                    listed.live.new_tab_home,
+                    Some(
+                        ardia_state::new_tab_home::NewTabHome::Opening
+                            | ardia_state::new_tab_home::NewTabHome::Committed
+                    )
+                )
+            })
+        });
+        let underneath =
+            !home_opening && self.engine_page(tab).is_some() && *page != InternalPage::NewTab;
         {
             let mut bridge = self.bridge.lock();
             bridge.leave_engine_new_tab(tab);

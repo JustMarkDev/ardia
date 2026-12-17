@@ -3407,26 +3407,18 @@ impl BrowserWindowView {
         self.focused_viewport_tab().map(|tab| tab.id.clone())
     }
 
-    pub(crate) fn note_opened_new_tab_home(
+    pub(crate) fn open_new_tab_home(
         &self,
-        before: Option<&TabId>,
         home: &ardia_state::new_tab_extensions::NewTabChoice,
-    ) {
-        let opened = self
-            .host
-            .store()
-            .snapshot()
-            .active_tab(self.window_id.as_str())
-            .map(|t| t.id.clone())
-            .filter(|id| Some(id) != before);
-        if let Some(tab) = opened {
-            self.host.opened_new_tab_home(&tab, home);
-        }
-    }
-
-    fn new_tab_in_group(&mut self, group: GroupId, window: &mut Window, cx: &mut Context<Self>) {
-        let before = self.active_tab().map(|t| t.id.clone());
-        let home = self.host.new_tab_home(&self.window_id);
+    ) -> Option<TabId> {
+        let active = || {
+            self.host
+                .store()
+                .snapshot()
+                .active_tab(self.window_id.as_str())
+                .map(|t| t.id.clone())
+        };
+        let before = active();
         self.host.dispatch(Action::NewTab {
             window: self.window_id.clone(),
             tab: NewTab {
@@ -3434,15 +3426,14 @@ impl BrowserWindowView {
                 ..NewTab::default()
             },
         });
-        let newest = self
-            .host
-            .store()
-            .snapshot()
-            .active_tab(self.window_id.as_str())
-            .map(|t| t.id.clone())
-            .filter(|id| Some(id) != before.as_ref());
-        if let Some(tab) = newest {
-            self.host.opened_new_tab_home(&tab, &home);
+        let tab = active().filter(|id| Some(id) != before.as_ref())?;
+        self.host.opened_new_tab_home(&tab, home);
+        Some(tab)
+    }
+
+    fn new_tab_in_group(&mut self, group: GroupId, window: &mut Window, cx: &mut Context<Self>) {
+        let home = self.host.new_tab_home(&self.window_id);
+        if let Some(tab) = self.open_new_tab_home(&home) {
             self.host.dispatch(Action::AddToGroup {
                 group,
                 tabs: vec![tab.clone()],

@@ -234,10 +234,15 @@ impl AppCoordinator {
         }
     }
 
-    fn release_held(&self, tab: &TabId, held: Held) {
-        if self.store().snapshot().tab(tab.as_str()).is_none() {
-            return;
-        }
+    pub(super) fn release_held(&self, tab: &TabId, held: Held) {
+        let keep_opening = {
+            let state = self.store().snapshot();
+            let Some(listed) = state.tab(tab.as_str()) else {
+                return;
+            };
+            held.loading == Some(false)
+                && listed.live.new_tab_home == Some(ardia_state::new_tab_home::NewTabHome::Opening)
+        };
         if held.loading.is_none() && held.progress.is_none() {
             return;
         }
@@ -250,6 +255,8 @@ impl AppCoordinator {
             update: PageUpdate {
                 loading: held.loading,
                 progress,
+                new_tab_home: keep_opening
+                    .then_some(Some(ardia_state::new_tab_home::NewTabHome::Opening)),
                 ..PageUpdate::default()
             },
         });

@@ -21,6 +21,7 @@ use crate::ipc::ControlError;
 use crate::links::LinkPlan;
 
 mod home_window;
+mod pending_opening;
 
 pub const MAX_PENDING_DECISIONS: usize = 64;
 pub const MAX_PENDING_PER_CONNECTION: usize = 16;
@@ -1505,65 +1506,10 @@ impl AppCoordinator {
                     .profile
                     .clone()
                     .or_else(|| state.window(window.as_str()).map(|w| w.profile_id.clone()));
-                let ask = OpeningAsk {
-                    url: url.clone(),
-                    via: "newTab",
-                    window: Some(window.clone()),
-                    tab: None,
-                    profile,
-                };
-                let opened: std::rc::Rc<std::cell::RefCell<Option<TabId>>> = std::rc::Rc::default();
-                let later_opened = opened.clone();
-                let settled = self.decide_now_or_later(ask, move |me, verdict| {
-                    let Some(id) = later_opened.borrow_mut().take() else {
-                        return;
-                    };
-                    let state = me.store().snapshot();
-                    let untouched = state
-                        .tab(id.as_str())
-                        .is_some_and(|t| t.url.is_empty() || t.url == "about:blank");
-                    if !untouched {
-                        return;
-                    }
-                    let _ = passing_gate(|| match verdict {
-                        Some(Opening::Cancel) => me.dispatch_action(Action::CloseTabs {
-                            tabs: vec![id],
-                            last_closes_window: false,
-                        }),
-                        Some(Opening::Url(target)) => me.dispatch_action(Action::Navigate {
-                            tab: id,
-                            input: target,
-                        }),
-                        None => me.dispatch_action(Action::Navigate {
-                            tab: id,
-                            input: url,
-                        }),
-                    });
-                });
-                match settled {
-                    Some(Some(Opening::Cancel)) => Gated::Done(Outcome::default()),
-                    Some(Some(Opening::Url(target))) => Gated::Proceed(Action::NewTab {
-                        window,
-                        tab: NewTab {
-                            url: Some(target),
-                            ..tab
-                        },
-                    }),
-                    Some(None) => Gated::Proceed(Action::NewTab { window, tab }),
-                    None => {
-                        let blank = Action::NewTab {
-                            window,
-                            tab: NewTab { url: None, ..tab },
-                        };
-                        match passing_gate(|| self.dispatch_action(blank)) {
-                            Ok(outcome) => {
-                                *opened.borrow_mut() = outcome.tab.clone();
-                                Gated::Done(outcome)
-                            }
-                            Err(err) => Gated::Fail(err),
-                        }
-                    }
-                }
+                self.gate_new_page(url, Some(window.clone()), profile, |url| Action::NewTab {
+                    window,
+                    tab: NewTab { url, ..tab },
+                })
             }
             Action::OpenWindow {
                 kind: ardia_state::windows::WindowKind::Main,
@@ -1572,10 +1518,9 @@ impl AppCoordinator {
                 frame,
             } if self.opens_home(&url) => {
                 let kind = ardia_state::windows::WindowKind::Main;
-                let again = profile.clone();
-                self.gate_home_window(profile, url, move |url| Action::OpenWindow {
+                self.gate_new_page(url, None, profile.clone(), |url| Action::OpenWindow {
                     kind,
-                    profile: again.clone(),
+                    profile,
                     url,
                     frame,
                 })
@@ -1587,13 +1532,14 @@ impl AppCoordinator {
                 url: Some(url),
                 new_window: true,
             } if self.opens_home(&url) => {
-                let again = profile.clone();
-                self.gate_home_window(Some(profile), url, move |url| Action::OpenInContainer {
-                    profile: again.clone(),
-                    container: container.clone(),
-                    window: None,
-                    url,
-                    new_window: true,
+                self.gate_new_page(url, None, Some(profile.clone()), |url| {
+                    Action::OpenInContainer {
+                        profile,
+                        container,
+                        window: None,
+                        url,
+                        new_window: true,
+                    }
                 })
             }
             other => Gated::Proceed(other),

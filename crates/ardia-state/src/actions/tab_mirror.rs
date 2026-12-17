@@ -284,7 +284,7 @@ impl Tx<'_> {
             self.set_groups(groups);
         }
         let _ = self.edit_tab(a, Topics::TABS, false, |e| {
-            e.window_id = tb.window_id.clone();
+            e.move_to_window(&tb.window_id);
             e.pin = tb.pin.clone();
             e.pinned_url = tb.pinned_url.clone();
             e.pin_key = key_field(a.as_str(), &key);
@@ -293,7 +293,7 @@ impl Tx<'_> {
             }
         });
         let _ = self.edit_tab(b, Topics::TABS, false, |e| {
-            e.window_id = ta.window_id.clone();
+            e.move_to_window(&ta.window_id);
             e.pin = ta.pin.clone();
             e.pinned_url = ta.pinned_url.clone();
             e.pin_key = key_field(b.as_str(), &key);
@@ -929,7 +929,7 @@ impl Tx<'_> {
         }
         let moving: HashSet<TabId> = ids.iter().cloned().collect();
         for id in &ids {
-            let _ = self.edit_tab(id, Topics::TABS, false, |e| e.window_id = heir.clone());
+            let _ = self.edit_tab(id, Topics::TABS, false, |e| e.move_to_window(&heir));
         }
         let mut groups = (*self.s.groups).clone();
         let mut regrouped = false;

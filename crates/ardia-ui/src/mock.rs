@@ -8,6 +8,7 @@ use ardia_engine::{
     AutofillPromptAction, DownloadCommand, NativeViewHandle, PasswordPromptAction, PermissionResult,
 };
 use ardia_state::ids::IdGen;
+use ardia_state::new_tab_home::NewTabHome;
 use ardia_state::persistence::session::{LoadOptions, SessionData};
 use ardia_state::windows::WindowKind;
 use ardia_state::{Action, BrowserState, BrowserStore, PageUpdate, ProfileId, TabId, WindowId};
@@ -2294,9 +2295,9 @@ impl UiHost for MockUiHost {
         tab_id: &TabId,
         home: &ardia_state::new_tab_extensions::NewTabChoice,
     ) {
-        if home.via == Some(ardia_state::new_tab_extensions::NewTabVia::Override)
-            && let Some(url) = &home.url
-        {
+        let Some(url) = &home.url else { return };
+        self.act(NewTabHome::opening(tab_id.clone()));
+        if home.via == Some(ardia_state::new_tab_extensions::NewTabVia::Override) {
             self.recorded
                 .lock()
                 .extension_new_tab_tabs

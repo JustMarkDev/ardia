@@ -1,4 +1,5 @@
 use std::collections::{HashMap, VecDeque};
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -8,9 +9,8 @@ use crate::settings::{NewTabOpens, Settings};
 use crate::state::BrowserState;
 use crate::windows::WindowKind;
 
-pub const LIST_WAIT_MS: i64 = 3000;
+pub const LIST_WAIT: Duration = Duration::from_secs(3);
 pub const MAX_WAITERS: usize = 32;
-pub const MAX_OVERRIDABLE_TABS: usize = 32;
 const MAX_PAGE_PATH: usize = 1024;
 const EXTENSION_SCHEME: &str = "chrome-extension://";
 
@@ -250,8 +250,15 @@ pub fn new_tab_override_ranks(preferences: &Value) -> HashMap<String, f64> {
 
 struct Waiter<T> {
     profile: ProfileId,
-    at: i64,
+    at: Instant,
     done: T,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum ListWait<T> {
+    Ready(T),
+    Waiting { evicted: Option<T> },
+    Refused(T),
 }
 
 pub struct NewTabExtensions<T> {
@@ -285,34 +292,54 @@ impl<T> NewTabExtensions<T> {
         new_tab_choice(settings, place, &self.lists)
     }
 
-    pub fn set_list(&mut self, profile: ProfileId, list: Vec<NewTabCandidate>, now: i64) -> Vec<T> {
-        let (arrived, waiting): (Vec<Waiter<T>>, Vec<Waiter<T>>) = self
-            .waiters
-            .drain(..)
-            .partition(|waiter| waiter.profile == profile);
-        self.waiters = waiting.into();
+    pub fn set_list(
+        &mut self,
+        profile: ProfileId,
+        list: Vec<NewTabCandidate>,
+        now: Instant,
+    ) -> (Vec<T>, Vec<T>) {
+        let mut due = Vec::new();
+        let mut expired = Vec::new();
+        for waiter in self.take_waiters(&profile) {
+            if now.saturating_duration_since(waiter.at) <= LIST_WAIT {
+                due.push(waiter.done);
+            } else {
+                expired.push(waiter.done);
+            }
+        }
         self.lists.insert(profile, list);
-        arrived
-            .into_iter()
-            .filter(|waiter| now - waiter.at <= LIST_WAIT_MS)
-            .map(|waiter| waiter.done)
-            .collect()
+        (due, expired)
     }
 
-    pub fn when_listed(&mut self, place: Option<&NewTabPlace>, done: T, now: i64) -> Option<T> {
-        let place = place.filter(|place| !place.private)?;
+    pub fn when_listed(
+        &mut self,
+        place: Option<&NewTabPlace>,
+        done: T,
+        now: Instant,
+    ) -> ListWait<T> {
+        let Some(place) = place.filter(|place| !place.private) else {
+            return ListWait::Refused(done);
+        };
         if self.knows(&place.profile) {
-            return Some(done);
+            return ListWait::Ready(done);
         }
         self.waiters.push_back(Waiter {
             profile: place.profile.clone(),
             at: now,
             done,
         });
-        if self.waiters.len() > MAX_WAITERS {
-            self.waiters.pop_front();
-        }
-        None
+        let evicted = if self.waiters.len() > MAX_WAITERS {
+            self.waiters.pop_front().map(|waiter| waiter.done)
+        } else {
+            None
+        };
+        ListWait::Waiting { evicted }
+    }
+
+    pub fn cancel_waiter(&mut self, matches: impl Fn(&T) -> bool) -> bool {
+        let before = self.waiters.len();
+        self.waiters.retain(|waiter| !matches(&waiter.done));
+        self.waiters.len() != before
     }
 
     pub fn waiting(&self) -> usize {
@@ -323,41 +350,46 @@ impl<T> NewTabExtensions<T> {
         self.waiters.iter().any(|waiter| &waiter.profile == profile)
     }
 
-    pub fn forget_profile(&mut self, profile: &ProfileId) {
+    pub fn drain_expired(&mut self, now: Instant) -> Vec<T> {
+        let mut expired = Vec::new();
+        let mut active = VecDeque::with_capacity(self.waiters.len());
+        for waiter in self.waiters.drain(..) {
+            if now.saturating_duration_since(waiter.at) <= LIST_WAIT {
+                active.push_back(waiter);
+            } else {
+                expired.push(waiter.done);
+            }
+        }
+        self.waiters = active;
+        expired
+    }
+
+    pub fn drain_waiters(&mut self) -> Vec<T> {
+        self.waiters.drain(..).map(|waiter| waiter.done).collect()
+    }
+
+    pub fn next_deadline(&self) -> Option<Instant> {
+        self.waiters
+            .iter()
+            .map(|waiter| waiter.at + LIST_WAIT)
+            .min()
+    }
+
+    fn take_waiters(&mut self, profile: &ProfileId) -> Vec<Waiter<T>> {
+        let (taken, waiting) = self
+            .waiters
+            .drain(..)
+            .partition(|waiter| &waiter.profile == profile);
+        self.waiters = VecDeque::from(waiting);
+        taken
+    }
+
+    pub fn forget_profile(&mut self, profile: &ProfileId) -> Vec<T> {
         self.lists.remove(profile);
-        self.waiters.retain(|waiter| &waiter.profile != profile);
-    }
-}
-
-pub struct OverridableTabs<K> {
-    tabs: VecDeque<K>,
-}
-
-impl<K> Default for OverridableTabs<K> {
-    fn default() -> Self {
-        OverridableTabs {
-            tabs: VecDeque::new(),
-        }
-    }
-}
-
-impl<K: PartialEq> OverridableTabs<K> {
-    pub fn watch(&mut self, tab: K) {
-        self.tabs.retain(|known| *known != tab);
-        self.tabs.push_back(tab);
-        if self.tabs.len() > MAX_OVERRIDABLE_TABS {
-            self.tabs.pop_front();
-        }
-    }
-
-    pub fn cancel(&mut self, tab: &K) -> bool {
-        let before = self.tabs.len();
-        self.tabs.retain(|known| known != tab);
-        self.tabs.len() != before
-    }
-
-    pub fn watches(&self, tab: &K) -> bool {
-        self.tabs.contains(tab)
+        self.take_waiters(profile)
+            .into_iter()
+            .map(|waiter| waiter.done)
+            .collect()
     }
 }
 
@@ -820,26 +852,33 @@ mod tests {
     #[test]
     fn a_list_that_arrives_in_time_runs_its_waiters_and_a_late_one_drops_them() {
         let mut book: NewTabExtensions<u32> = NewTabExtensions::default();
+        let now = Instant::now();
+        let waiting = ListWait::Waiting { evicted: None };
         let home = place(false);
         let work = NewTabPlace {
             profile: ProfileId::new("work"),
             private: false,
         };
-        assert_eq!(book.when_listed(Some(&home), 1, 1_000), None);
-        assert_eq!(book.when_listed(Some(&work), 2, 1_000), None);
-        assert_eq!(book.when_listed(Some(&home), 3, 2_000), None);
-        assert_eq!(book.when_listed(Some(&place(true)), 4, 2_000), None);
+        assert_eq!(book.when_listed(Some(&home), 1, now), waiting);
+        assert_eq!(book.when_listed(Some(&work), 2, now), waiting);
+        let later = now + Duration::from_secs(1);
+        assert_eq!(book.when_listed(Some(&home), 3, later), waiting);
+        assert_eq!(
+            book.when_listed(Some(&place(true)), 4, later),
+            ListWait::Refused(4)
+        );
         assert_eq!(book.waiting(), 3, "a private window never waits");
-        let ran = book.set_list(
+        let (ran, expired) = book.set_list(
             ProfileId::default_profile(),
             vec![extension(SPEED_DIAL, Some("dial.html"))],
-            1_000 + LIST_WAIT_MS + 1,
+            now + LIST_WAIT + Duration::from_millis(1),
         );
         assert_eq!(ran, vec![3], "the first waiter is older than 3 s");
+        assert_eq!(expired, vec![1]);
         assert_eq!(book.waiting(), 1, "work still waits");
         assert_eq!(
-            book.when_listed(Some(&home), 5, 9_000),
-            Some(5),
+            book.when_listed(Some(&home), 5, later),
+            ListWait::Ready(5),
             "a known list answers at once"
         );
         assert_eq!(
@@ -847,8 +886,8 @@ mod tests {
             Some(page(SPEED_DIAL, "dial.html"))
         );
         assert_eq!(
-            book.set_list(ProfileId::new("work"), Vec::new(), 1_000 + LIST_WAIT_MS),
-            vec![2]
+            book.set_list(ProfileId::new("work"), Vec::new(), now + LIST_WAIT),
+            (vec![2], Vec::new())
         );
         assert_eq!(book.waiting(), 0);
     }
@@ -856,32 +895,47 @@ mod tests {
     #[test]
     fn waiters_are_kept_by_age_up_to_32() {
         let mut book: NewTabExtensions<usize> = NewTabExtensions::default();
-        for n in 0..40 {
-            book.when_listed(Some(&place(false)), n, 0);
+        let now = Instant::now();
+        for n in 0usize..40 {
+            assert_eq!(
+                book.when_listed(Some(&place(false)), n, now),
+                ListWait::Waiting {
+                    evicted: n.checked_sub(MAX_WAITERS)
+                }
+            );
         }
         assert_eq!(book.waiting(), MAX_WAITERS);
-        let ran = book.set_list(ProfileId::default_profile(), Vec::new(), 0);
+        let (ran, expired) = book.set_list(ProfileId::default_profile(), Vec::new(), now);
         assert_eq!(ran, (8..40).collect::<Vec<_>>());
+        assert!(expired.is_empty());
     }
 
     #[test]
     fn overridable_tabs_are_cancelled_one_by_one_and_capped() {
-        let mut tabs: OverridableTabs<u32> = OverridableTabs::default();
-        tabs.watch(1);
-        tabs.watch(2);
-        assert!(tabs.cancel(&1));
-        assert!(!tabs.cancel(&1));
-        assert!(tabs.watches(&2));
+        let mut book = NewTabExtensions::default();
+        let now = Instant::now();
+        let home = place(false);
+        book.when_listed(Some(&home), 1, now);
+        book.when_listed(Some(&home), 2, now);
+        assert!(book.cancel_waiter(|tab| *tab == 1));
+        assert!(!book.cancel_waiter(|tab| *tab == 1));
+        assert_eq!(book.waiting(), 1);
         for n in 10..50 {
-            tabs.watch(n);
+            book.when_listed(Some(&home), n, now);
         }
-        assert!(!tabs.watches(&2), "the oldest is dropped past 32");
-        assert!(tabs.watches(&49));
-        tabs.watch(18);
+        assert!(!book.cancel_waiter(|tab| *tab == 2));
+        assert!(book.cancel_waiter(|tab| *tab == 18));
+        book.when_listed(Some(&home), 18, now);
         for n in 50..63 {
-            tabs.watch(n);
+            book.when_listed(Some(&home), n, now);
         }
-        assert!(tabs.watches(&18), "watching again makes it the newest");
+        let forgotten = book.forget_profile(&home.profile);
+        assert!(forgotten.contains(&49));
+        assert!(
+            forgotten.contains(&18),
+            "watching again makes it the newest"
+        );
+        assert!(!book.has_waiter(&home.profile));
     }
 
     #[test]

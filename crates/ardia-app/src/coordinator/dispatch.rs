@@ -42,7 +42,7 @@ impl AppCoordinator {
         };
         match self.store.dispatch(action) {
             Ok(outcome) => {
-                self.prune_hard_reloads();
+                self.prune_reloads();
                 self.cancel_ended_downloads(&outcome);
                 self.retire_unloaded(&closing.unloaded);
                 self.follow_through(intent, &outcome);
@@ -158,7 +158,7 @@ impl AppCoordinator {
         if let Some(window) = promoting.as_ref() {
             crate::little_handoff::promoted(window);
         }
-        self.prune_hard_reloads();
+        self.prune_reloads();
         let retry_profile = self.resolved_retry_profile(retry_hint, &outcome);
         if let Some(profile) = retry_profile {
             self.clear_profile_failures(&profile);

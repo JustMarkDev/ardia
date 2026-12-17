@@ -2,9 +2,13 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use ardia_app::close_warnings::{WarningKind, leaves_empty_window, warning_for};
 use ardia_app::{AppCoordinator, CoordinatorConfig, ShellEffect};
-use ardia_engine::{BrowserEngine, EngineEvent, EngineTabId, MockBrowserEngine, ServiceEvent};
+use ardia_engine::{
+    BrowserEngine, EngineBackend, EngineEvent, EngineTabId, MockBrowserEngine, ServiceEvent,
+};
 use ardia_state::actions::{Action, PageUpdate};
+use ardia_state::new_tab_home::NewTabHome;
 use ardia_state::settings::SettingsPatch;
 use ardia_state::tabs::NEW_TAB_ADDRESS;
 use ardia_state::windows::{CommandBarPlacementState, CommandBarState, WindowKind};
@@ -43,13 +47,17 @@ fn dial_page() -> String {
 
 impl Harness {
     fn new() -> Harness {
+        Self::with_backend(EngineBackend::Mock)
+    }
+
+    fn with_backend(backend: EngineBackend) -> Harness {
         let folders = tempfile::tempdir().expect("folders");
         let dial = folders.path().join("dial");
         let cadran = folders.path().join("cadran");
         manifest(&dial, Some("dial.html"));
         manifest(&cadran, None);
         let listed: Arc<Mutex<Option<Value>>> = Arc::default();
-        let engine = Arc::new(MockBrowserEngine::started());
+        let engine = Arc::new(MockBrowserEngine::started().reporting(backend));
         let answer = Arc::clone(&listed);
         engine.set_service_handler("ac_extensions_list", move |_, _| {
             answer
@@ -199,6 +207,82 @@ impl Harness {
         tab
     }
 
+    fn beside_sleeping_pin(&self, open: impl FnOnce(&WindowId) -> TabId) -> (WindowId, TabId) {
+        let window = self.window();
+        let pin = self.active(&window);
+        self.navigate(&pin, "https://pin.example/");
+        self.app.pump();
+        self.app
+            .dispatch_action(Action::SetPin {
+                tab: pin.clone(),
+                pin: Some(ardia_state::model::TabPin::TILE),
+            })
+            .unwrap();
+        let page = open(&window);
+        self.app
+            .dispatch_action(Action::CloseTabs {
+                tabs: vec![pin.clone()],
+                last_closes_window: false,
+            })
+            .unwrap();
+        self.app
+            .dispatch_action(Action::SetCommandBar {
+                window: window.clone(),
+                state: CommandBarState::default(),
+            })
+            .unwrap();
+        self.app.pump();
+        assert_eq!(self.active(&window), page);
+        assert!(self.live(&pin).pin.is_some());
+        (window, page)
+    }
+
+    fn close_last_page_beside_pin(&self) -> (WindowId, TabId, EngineTabId) {
+        let (window, page) =
+            self.beside_sleeping_pin(|_| self.engine_opens("https://page.example/").0);
+        assert!(leaves_empty_window(&self.app.store().snapshot(), &page));
+        self.app.run_menu_command("closeTab", None).unwrap();
+        self.app.pump();
+        let home = self.active(&window);
+        assert_ne!(home, page);
+        self.pump_until(|h| h.app.engine_tab(&home).is_some());
+        let engine = self.app.engine_tab(&home).unwrap();
+        self.set_page_url(engine, "chrome://newtab/", false);
+        self.app.pump();
+        (window, home, engine)
+    }
+
+    fn close_home(&self, window: &WindowId, home: &TabId) {
+        self.settings(SettingsPatch::new().set("warnBeforeClosingLastTab", true));
+        let state = self.app.store().snapshot();
+        assert!(!state.hidden_empty_card(&self.live(home)));
+        let close = Action::CloseTabs {
+            tabs: vec![home.clone()],
+            last_closes_window: !leaves_empty_window(&state, home),
+        };
+        let (next, _) = state
+            .reduce(
+                close.clone(),
+                ardia_state::store::now_ms(),
+                self.app.store().ids(),
+            )
+            .unwrap();
+        assert_eq!(
+            warning_for(&state, &next, &close).unwrap().kind,
+            WarningKind::ClosingLastTab
+        );
+        self.settings(SettingsPatch::new().set("warnBeforeClosingLastTab", false));
+        self.app.run_menu_command("closeTab", None).unwrap();
+        self.app.pump();
+        assert!(
+            self.app
+                .store()
+                .snapshot()
+                .window(window.as_str())
+                .is_none()
+        );
+    }
+
     fn home_window(&self) -> TabId {
         let before = self.app.store().snapshot().window_order.len();
         self.app.open_home_window(None);
@@ -282,6 +366,829 @@ impl Harness {
             })
             .expect("page look");
     }
+}
+
+#[test]
+fn closing_the_last_page_twice_closes_even_a_redirected_new_tab_home() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
+    let h = Harness::ready(false, false);
+    let home = "https://home.example/";
+    let redirected = "https://www.home.example/?start";
+    h.settings(
+        SettingsPatch::new()
+            .set("newTabOpens", "page")
+            .set("newTabUrl", home),
+    );
+    h.engine.redirect(home, redirected);
+    let (window, tab, _) = h.close_last_page_beside_pin();
+    h.pump_until(|h| {
+        h.url(&tab) == redirected && h.live(&tab).live.new_tab_home == Some(NewTabHome::Committed)
+    });
+    h.close_home(&window, &tab);
+}
+
+#[test]
+fn closing_the_last_page_twice_closes_immediate_and_late_extension_homes() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
+    for late in [false, true] {
+        let h = if late {
+            Harness::new()
+        } else {
+            Harness::ready(true, true)
+        };
+        let (window, tab, _) = h.close_last_page_beside_pin();
+        if late {
+            assert!(h.url(&tab).is_empty());
+            h.arrive(true, true);
+        }
+        h.pump_until(|h| h.url(&tab) == dial_page());
+        h.app.pump();
+        h.close_home(&window, &tab);
+    }
+}
+
+#[test]
+fn a_chromium_extension_commit_can_precede_the_override_list_by_a_pump() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
+    for cancelled in [false, true] {
+        let h = Harness::new();
+        let (window, tab, engine) = h.close_last_page_beside_pin();
+        assert!(h.url(&tab).is_empty());
+        if cancelled {
+            h.app.cancel_late_new_tab_home(&tab);
+        }
+        h.commit(engine, &dial_page());
+        h.app.pump();
+        assert_eq!(h.url(&tab), dial_page());
+        h.arrive(true, true);
+        h.listed_now();
+        assert_eq!(
+            leaves_empty_window(&h.app.store().snapshot(), &tab),
+            cancelled
+        );
+        if !cancelled {
+            h.close_home(&window, &tab);
+        }
+    }
+}
+
+#[test]
+fn an_extension_address_before_its_first_document_does_not_count_as_two_commits() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
+    let h = Harness::new();
+    let (_, tab, engine) = h.close_last_page_beside_pin();
+    h.engine.set_committed_page(engine, &dial_page()).unwrap();
+    h.emit_url(engine, "chrome://newtab/");
+    h.app.pump();
+    assert_eq!(h.url(&tab), dial_page());
+    assert_eq!(h.live(&tab).live.new_tab_home, Some(NewTabHome::Opening));
+    h.commit(engine, &dial_page());
+    h.app.pump();
+    assert_eq!(h.live(&tab).live.new_tab_home, Some(NewTabHome::Committed));
+    h.commit(engine, &dial_page());
+    h.app.pump();
+    assert_eq!(h.live(&tab).live.new_tab_home, None);
+}
+
+#[test]
+fn resync_with_the_first_extension_commit_in_the_same_drain_keeps_the_home() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
+    let h = Harness::new();
+    let (window, tab, engine) = h.close_last_page_beside_pin();
+    h.resync();
+    h.commit(engine, &dial_page());
+    h.app.pump();
+    assert_eq!(h.url(&tab), dial_page());
+    assert_eq!(h.live(&tab).live.new_tab_home, Some(NewTabHome::Committed));
+    h.arrive(true, true);
+    h.listed_now();
+    h.close_home(&window, &tab);
+
+    let h = Harness::new();
+    let (_, tab, engine) = h.close_last_page_beside_pin();
+    h.resync();
+    h.commit(engine, &dial_page());
+    h.app.pump();
+    assert_eq!(h.live(&tab).live.new_tab_home, Some(NewTabHome::Committed));
+    h.commit(engine, &dial_page());
+    h.app.pump();
+    assert_eq!(h.live(&tab).live.new_tab_home, None);
+
+    let h = Harness::new();
+    let (_, tab, engine) = h.close_last_page_beside_pin();
+    h.resync();
+    h.commit(engine, &dial_page());
+    h.app.pump();
+    assert_eq!(h.live(&tab).live.new_tab_home, Some(NewTabHome::Committed));
+    h.engine.set_committed_page(engine, &dial_page()).unwrap();
+    h.resync();
+    h.app.pump();
+    assert_eq!(h.live(&tab).live.new_tab_home, None);
+}
+
+#[test]
+fn resync_with_a_completed_custom_home_and_first_commit_in_the_same_drain_keeps_the_home() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
+    let home = "https://home.example/";
+    let setup = || {
+        let h = Harness::ready(false, false);
+        h.settings(
+            SettingsPatch::new()
+                .set("newTabOpens", "page")
+                .set("newTabUrl", home),
+        );
+        let (window, tab) = h.beside_sleeping_pin(|window| {
+            h.engine.defer_tab_opens(true);
+            h.command_new_tab(window)
+        });
+        h.pump_until(|h| h.app.engine_tab(&tab).is_some());
+        let engine = h.app.engine_tab(&tab).unwrap();
+        assert_eq!(h.live(&tab).live.new_tab_home, Some(NewTabHome::Opening));
+        h.resync();
+        h.engine.set_page(engine, home, false).unwrap();
+        h.commit(engine, home);
+        h.app.pump();
+        assert_eq!(h.url(&tab), home);
+        assert_eq!(h.live(&tab).live.new_tab_home, Some(NewTabHome::Committed));
+        (h, window, tab, engine)
+    };
+
+    let (h, window, tab, _) = setup();
+    h.close_home(&window, &tab);
+
+    let (h, _, tab, engine) = setup();
+    h.commit(engine, home);
+    h.app.pump();
+    assert_eq!(h.live(&tab).live.new_tab_home, None);
+
+    let (h, _, tab, engine) = setup();
+    h.engine.set_committed_page(engine, home).unwrap();
+    h.resync();
+    h.app.pump();
+    assert_eq!(h.live(&tab).live.new_tab_home, None);
+}
+
+#[test]
+fn uncommitted_loading_false_resync_and_crash_do_not_retire_an_opening_home() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
+    let home = "https://home.example/";
+    let h = Harness::ready(false, false);
+    h.settings(
+        SettingsPatch::new()
+            .set("newTabOpens", "page")
+            .set("newTabUrl", home),
+    );
+    let (window, tab) = h.beside_sleeping_pin(|window| {
+        h.engine.defer_tab_opens(true);
+        h.command_new_tab(window)
+    });
+    h.pump_until(|h| h.app.engine_tab(&tab).is_some());
+    let engine = h.app.engine_tab(&tab).unwrap();
+    assert_eq!(h.live(&tab).live.new_tab_home, Some(NewTabHome::Opening));
+
+    h.engine.set_pending_page(engine, home, false).unwrap();
+    let info = h.engine.tab_info(engine).unwrap();
+    assert_eq!(info.url, home);
+    assert!(info.committed_url.is_empty());
+    assert_eq!(info.committed_document_count, 0);
+    assert!(h.engine.navigation_entries(engine).unwrap().is_empty());
+
+    h.engine.emit(EngineEvent::LoadingChanged {
+        tab: engine,
+        loading: true,
+    });
+    h.app.pump();
+    assert!(h.live(&tab).live.loading);
+
+    h.engine.emit(EngineEvent::LoadingChanged {
+        tab: engine,
+        loading: false,
+    });
+    h.app.pump();
+    assert!(!h.live(&tab).live.loading);
+    assert_eq!(h.live(&tab).live.new_tab_home, Some(NewTabHome::Opening));
+
+    h.resync();
+    h.app.pump();
+    assert_eq!(h.live(&tab).live.new_tab_home, Some(NewTabHome::Opening));
+
+    h.engine.emit(EngineEvent::LoadingChanged {
+        tab: engine,
+        loading: true,
+    });
+    h.app.pump();
+    assert!(h.live(&tab).live.loading);
+
+    h.engine.emit(EngineEvent::RendererGone {
+        tab: engine,
+        status: "crashed".into(),
+        code: 11,
+    });
+    h.app.pump();
+    assert!(!h.live(&tab).live.loading);
+    assert_eq!(h.live(&tab).live.new_tab_home, Some(NewTabHome::Opening));
+
+    h.commit(engine, home);
+    h.app.pump();
+    assert_eq!(h.live(&tab).live.new_tab_home, Some(NewTabHome::Committed));
+    h.close_home(&window, &tab);
+}
+
+#[test]
+fn an_engine_opened_new_tab_loading_a_custom_home_closes_on_command_w() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
+    let home = "https://home.example/";
+    let setup = || {
+        let h = Harness::ready(false, false);
+        h.settings(
+            SettingsPatch::new()
+                .set("newTabOpens", "page")
+                .set("newTabUrl", home),
+        );
+        let (window, tab) = h.beside_sleeping_pin(|_| h.engine_opens("chrome://newtab/").0);
+        h.pump_until(|h| h.url(&tab) == home && h.live(&tab).live.can_go_back);
+        assert_eq!(h.live(&tab).live.new_tab_home, Some(NewTabHome::Committed));
+        (h, window, tab)
+    };
+
+    let (h, window, tab) = setup();
+    let engine = h.app.engine_tab(&tab).unwrap();
+    h.set_page_url(engine, "https://home.example/#inbox", false);
+    h.engine.emit(EngineEvent::NavigationStateChanged {
+        tab: engine,
+        can_go_back: true,
+        can_go_forward: false,
+    });
+    h.app.pump();
+    assert_eq!(h.url(&tab), "https://home.example/#inbox");
+    assert_eq!(h.live(&tab).live.new_tab_home, Some(NewTabHome::Committed));
+    h.close_home(&window, &tab);
+
+    let (h, _, tab) = setup();
+    let engine = h.app.engine_tab(&tab).unwrap();
+    h.engine
+        .push_same_document(engine, "https://home.example/inbox")
+        .unwrap();
+    h.app.pump();
+    assert_eq!(h.url(&tab), "https://home.example/inbox");
+    assert!(h.live(&tab).live.can_go_back);
+    assert_eq!(h.live(&tab).live.new_tab_home, None);
+
+    let (h, _, tab) = setup();
+    h.app.send(HostCommand::GoBack(tab.clone()));
+    h.pump_until(|h| !h.live(&tab).live.can_go_back);
+    assert_eq!(h.live(&tab).live.new_tab_home, None);
+
+    let (h, _, tab) = setup();
+    let engine = h.app.engine_tab(&tab).unwrap();
+    h.engine
+        .load_url(engine, "https://link.example/", true)
+        .unwrap();
+    h.pump_until(|h| h.url(&tab) == "https://link.example/");
+    assert_eq!(h.live(&tab).live.new_tab_home, None);
+
+    let h = Harness::ready(false, false);
+    h.settings(
+        SettingsPatch::new()
+            .set("newTabOpens", "page")
+            .set("newTabUrl", home),
+    );
+    let (window, tab) = h.beside_sleeping_pin(|_| h.engine_opens("").0);
+    let engine = h.app.engine_tab(&tab).unwrap();
+    h.engine
+        .set_pending_page(engine, "chrome://newtab/", true)
+        .unwrap();
+    h.emit_url(engine, "chrome://newtab/");
+    h.pump_until(|h| {
+        h.url(&tab) == home && h.live(&tab).live.new_tab_home == Some(NewTabHome::Committed)
+    });
+    assert!(!h.live(&tab).live.can_go_back);
+    h.close_home(&window, &tab);
+
+    let h = Harness::ready(false, false);
+    h.settings(
+        SettingsPatch::new()
+            .set("newTabOpens", "page")
+            .set("newTabUrl", home),
+    );
+    let (_, tab) = h.beside_sleeping_pin(|_| h.engine_opens("").0);
+    let engine = h.app.engine_tab(&tab).unwrap();
+    h.engine
+        .set_pending_page(engine, "chrome://newtab/", true)
+        .unwrap();
+    h.emit_url(engine, "chrome://newtab/");
+    h.pump_until(|h| {
+        h.url(&tab) == home && h.live(&tab).live.new_tab_home == Some(NewTabHome::Committed)
+    });
+    h.engine
+        .load_url(engine, "https://link.example/", true)
+        .unwrap();
+    h.pump_until(|h| h.url(&tab) == "https://link.example/");
+    assert_eq!(h.live(&tab).live.new_tab_home, None);
+}
+
+#[test]
+fn custom_about_blank_and_internal_page_homes_close_on_command_w() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
+    let h = Harness::ready(false, false);
+    h.settings(
+        SettingsPatch::new()
+            .set("newTabOpens", "page")
+            .set("newTabUrl", "about:blank"),
+    );
+    let (window, tab) = h.beside_sleeping_pin(|window| {
+        h.engine.defer_tab_opens(true);
+        h.command_new_tab(window)
+    });
+    h.pump_until(|h| h.app.engine_tab(&tab).is_some());
+    let engine = h.app.engine_tab(&tab).unwrap();
+    assert_eq!(h.live(&tab).live.new_tab_home, Some(NewTabHome::Opening));
+    h.commit(engine, "chrome://newtab/");
+    h.set_page_url(engine, "chrome://newtab/", false);
+    h.resync();
+    h.app.pump();
+    assert_eq!(h.url(&tab), "about:blank");
+    assert_eq!(h.live(&tab).live.new_tab_home, Some(NewTabHome::Opening));
+    h.commit(engine, "about:blank");
+    h.app.pump();
+    assert_eq!(h.live(&tab).live.new_tab_home, Some(NewTabHome::Committed));
+    h.close_home(&window, &tab);
+
+    let h = Harness::ready(false, false);
+    h.settings(
+        SettingsPatch::new()
+            .set("newTabOpens", "page")
+            .set("newTabUrl", "about:blank"),
+    );
+    let (window, tab) = h.beside_sleeping_pin(|_| h.engine_opens("chrome://newtab/").0);
+    h.pump_until(|h| {
+        h.url(&tab) == "about:blank"
+            && h.live(&tab).live.can_go_back
+            && h.live(&tab).live.new_tab_home == Some(NewTabHome::Committed)
+    });
+    h.close_home(&window, &tab);
+
+    for internal in ["ardia://history", "ardia://newtab"] {
+        let h = Harness::ready(false, false);
+        h.settings(
+            SettingsPatch::new()
+                .set("newTabOpens", "page")
+                .set("newTabUrl", internal),
+        );
+        let (window, tab) = h.beside_sleeping_pin(|window| h.command_new_tab(window));
+        h.pump_until(|h| h.app.engine_tab(&tab).is_some());
+        let engine = h.app.engine_tab(&tab).unwrap();
+        assert_eq!(h.url(&tab), internal);
+        assert_eq!(h.live(&tab).live.new_tab_home, Some(NewTabHome::Committed));
+        h.commit(engine, "chrome://newtab/");
+        h.set_page_url(engine, "chrome://newtab/", false);
+        h.resync();
+        h.app.pump();
+        assert_eq!(h.url(&tab), internal);
+        assert_eq!(h.live(&tab).live.new_tab_home, Some(NewTabHome::Committed));
+        h.close_home(&window, &tab);
+
+        let h = Harness::ready(false, false);
+        h.settings(
+            SettingsPatch::new()
+                .set("newTabOpens", "page")
+                .set("newTabUrl", internal),
+        );
+        let (window, tab) = h.beside_sleeping_pin(|_| h.engine_opens("chrome://newtab/").0);
+        h.pump_until(|h| {
+            h.url(&tab) == internal && h.live(&tab).live.new_tab_home == Some(NewTabHome::Committed)
+        });
+        assert!(!h.live(&tab).live.can_go_back);
+        h.close_home(&window, &tab);
+    }
+}
+
+#[test]
+fn blank_split_pane_and_delayed_pinned_group_still_load_new_tab_without_home_marker() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
+    let home = "https://home.example/";
+    let h = Harness::ready(false, false);
+    h.settings(
+        SettingsPatch::new()
+            .set("newTabOpens", "page")
+            .set("newTabUrl", home),
+    );
+    let window = h.window();
+    let base = h.active(&window);
+    h.navigate(&base, "https://base.example/");
+    h.app.pump();
+    let pane = h
+        .app
+        .dispatch_action(Action::OpenSplitPane {
+            window,
+            side: ardia_state::splits::SplitSide::Right,
+            url: None,
+        })
+        .unwrap()
+        .tab
+        .unwrap();
+    h.pump_until(|h| h.app.engine_tab(&pane).is_some());
+    let engine = h.app.engine_tab(&pane).unwrap();
+    h.set_page_url(engine, "chrome://newtab/", false);
+    h.pump_until(|h| h.url(&pane) == home);
+    assert_eq!(h.live(&pane).live.new_tab_home, None);
+
+    let h = Harness::new();
+    let window = h.window();
+    let seed = h.active(&window);
+    h.navigate(&seed, "https://seed.example/");
+    h.app.pump();
+    let group = h
+        .app
+        .dispatch_action(Action::GroupTabs {
+            tabs: vec![seed],
+            name: "Pinned".into(),
+            pinned: true,
+        })
+        .unwrap()
+        .group
+        .unwrap();
+    let waiting = h
+        .app
+        .dispatch_action(Action::NewTab {
+            window: window.clone(),
+            tab: NewTab::default(),
+        })
+        .unwrap()
+        .tab
+        .unwrap();
+    h.app
+        .dispatch_action(Action::AddToGroup {
+            group,
+            tabs: vec![waiting.clone()],
+        })
+        .unwrap();
+    h.app.settle_new_tab_home(&window, &waiting);
+    h.arrive(true, true);
+    h.pump_until(|h| h.url(&waiting) == dial_page());
+    assert_eq!(h.live(&waiting).live.new_tab_home, None);
+}
+
+#[test]
+fn stopping_an_inserted_new_tab_cancels_the_deferred_home_and_waiter() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
+    for waiting_for_list in [false, true] {
+        let h = if waiting_for_list {
+            Harness::new()
+        } else {
+            Harness::ready(false, false)
+        };
+        if !waiting_for_list {
+            h.settings(
+                SettingsPatch::new()
+                    .set("newTabOpens", "page")
+                    .set("newTabUrl", "https://home.example/"),
+            );
+        }
+        let window = h.window();
+        let engine_window = h.app.engine_window(&window).expect("engine window");
+        let profile = h.engine.default_profile().expect("profile");
+        let launch = h.active(&window);
+        let logical_profile = h.live(&launch).profile_id;
+        h.app.cancel_late_new_tab_home(&launch);
+        assert!(!h.app.has_new_tab_waiter(&logical_profile));
+        h.app.post(move |app| {
+            let active = app
+                .store()
+                .snapshot()
+                .active_tab(window.as_str())
+                .map(|tab| tab.id.clone())
+                .expect("active tab");
+            app.send(HostCommand::StopLoading(active));
+        });
+        let opened = h
+            .engine
+            .open_tab(
+                engine_window,
+                ardia_engine::OpenTab {
+                    url: "chrome://newtab/".into(),
+                    profile,
+                    foreground: true,
+                    container: None,
+                },
+            )
+            .expect("opened");
+        h.app.pump();
+        let tab = h.listed_as(opened).expect("listed");
+        assert!(h.url(&tab).is_empty());
+        assert_eq!(h.live(&tab).live.navigation, None);
+        assert_eq!(h.live(&tab).live.new_tab_home, None);
+        assert!(!h.app.has_new_tab_waiter(&logical_profile));
+        assert!(!h.engine.calls().iter().any(|call| matches!(
+            call,
+            ardia_engine::mock::MockCall::Tab(call_tab, ardia_engine::TabCommand::LoadUrl { .. })
+                if *call_tab == opened
+        )));
+    }
+}
+
+#[test]
+fn a_failed_extension_list_expires_waiters_after_the_deadline_without_a_retry() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
+    let h = Harness::new();
+    let start = Instant::now();
+    h.app.set_clock(move || start);
+    let (window, tab, engine) = h.close_last_page_beside_pin();
+    let personal = h.live(&tab).profile_id;
+    h.settle();
+    assert!(h.app.has_new_tab_waiter(&personal));
+    assert_eq!(
+        h.live(&tab).live.new_tab_home,
+        Some(NewTabHome::WaitingForExtension)
+    );
+
+    let work = h
+        .app
+        .dispatch_action(Action::CreateProfile {
+            name: "Work".into(),
+            color: None,
+            icon: None,
+        })
+        .expect("profile")
+        .profile
+        .expect("profile id");
+    h.app
+        .dispatch_action(Action::SwitchProfile {
+            window: window.clone(),
+            profile: work.clone(),
+        })
+        .expect("switched");
+    h.app.set_clock(move || start + Duration::from_secs(2));
+    let work_tab = h.command_new_tab(&window);
+    assert_eq!(h.live(&work_tab).profile_id, work);
+    h.settle();
+    assert!(h.app.has_new_tab_waiter(&personal));
+    assert!(h.app.has_new_tab_waiter(&work));
+
+    h.app.set_clock(move || start + Duration::from_millis(3100));
+    h.pump_until(|h| !h.app.has_new_tab_waiter(&personal));
+    assert_eq!(h.live(&tab).live.new_tab_home, None);
+    assert!(h.app.has_new_tab_waiter(&work));
+
+    h.commit(engine, &dial_page());
+    h.app.pump();
+    assert_eq!(h.url(&tab), dial_page());
+    assert_eq!(h.live(&tab).live.new_tab_home, None);
+
+    h.app.set_clock(move || start + Duration::from_millis(5100));
+    h.pump_until(|h| !h.app.has_new_tab_waiter(&work));
+    assert_eq!(h.live(&work_tab).live.new_tab_home, None);
+
+    let event_first = Harness::new();
+    let start = Instant::now();
+    event_first.app.set_clock(move || start);
+    let (_, tab, engine) = event_first.close_last_page_beside_pin();
+    let personal = event_first.live(&tab).profile_id;
+    event_first.settle();
+    assert!(event_first.app.has_new_tab_waiter(&personal));
+    event_first
+        .app
+        .set_clock(move || start + Duration::from_millis(3100));
+    event_first.commit(engine, &dial_page());
+    event_first.app.pump();
+    assert!(!event_first.app.has_new_tab_waiter(&personal));
+    assert_eq!(event_first.url(&tab), dial_page());
+    assert_eq!(event_first.live(&tab).live.new_tab_home, None);
+}
+
+#[test]
+fn history_returning_to_chromiums_new_tab_is_an_ordinary_extension_visit() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
+    let h = Harness::new();
+    let (tab, engine) = h.engine_opens("chrome://newtab/");
+    h.navigate(&tab, "https://ordinary.example/");
+    h.pump_until(|h| h.live(&tab).live.can_go_back);
+    h.app.send(HostCommand::GoBack(tab.clone()));
+    h.pump_until(|h| h.url(&tab) == NEW_TAB_ADDRESS);
+    h.commit(engine, &dial_page());
+    h.app.pump();
+    h.arrive(true, true);
+    h.listed_now();
+    assert_eq!(h.url(&tab), dial_page());
+    assert_eq!(h.live(&tab).live.new_tab_home, None);
+}
+
+#[test]
+fn reloading_the_same_home_with_unchanged_history_starts_the_close_sequence_over() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
+    for command in ["reload", "forceReload"] {
+        let h = Harness::ready(false, false);
+        h.settings(SettingsPatch::new().set("newTabUrl", "https://home.example/"));
+        let (window, tab, _) = h.close_last_page_beside_pin();
+        h.pump_until(|h| h.live(&tab).live.new_tab_home == Some(NewTabHome::Committed));
+        let before = h.live(&tab);
+        h.app.run_menu_command(command, None).unwrap();
+        h.app.pump();
+        let after = h.live(&tab);
+        assert_eq!(after.url, before.url);
+        assert_eq!(after.live.can_go_back, before.live.can_go_back);
+        assert_eq!(after.live.can_go_forward, before.live.can_go_forward);
+        assert!(leaves_empty_window(&h.app.store().snapshot(), &tab));
+        h.app.run_menu_command("closeTab", None).unwrap();
+        h.app.pump();
+        assert_ne!(h.active(&window), tab);
+    }
+}
+
+#[test]
+fn a_home_rewriting_its_address_without_another_history_entry_still_closes() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
+    let h = Harness::ready(false, false);
+    let home = "https://home.example/";
+    h.settings(SettingsPatch::new().set("newTabUrl", home));
+    let (window, tab, engine) = h.close_last_page_beside_pin();
+    h.pump_until(|h| h.live(&tab).live.new_tab_home == Some(NewTabHome::Committed));
+    for url in [
+        "https://home.example/mail/",
+        "https://home.example/mail/#inbox",
+    ] {
+        h.set_page_url(engine, url, false);
+        h.engine.emit(EngineEvent::NavigationStateChanged {
+            tab: engine,
+            can_go_back: false,
+            can_go_forward: false,
+        });
+        h.app.pump();
+        assert_eq!(h.url(&tab), url);
+        assert_eq!(h.live(&tab).live.new_tab_home, Some(NewTabHome::Committed));
+    }
+    h.close_home(&window, &tab);
+}
+
+#[test]
+fn another_chromium_document_retires_a_home_with_existing_history() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
+    let h = Harness::ready(false, false);
+    let (tab, engine) = h.engine_opens("https://before.example/");
+    let home = "https://home.example/";
+    h.engine.load_url(engine, home, true).unwrap();
+    h.pump_until(|h| h.url(&tab) == home && h.live(&tab).live.can_go_back);
+    h.app
+        .dispatch_action(Action::UpdatePage {
+            tab: tab.clone(),
+            update: PageUpdate {
+                new_tab_home: Some(Some(NewTabHome::Committed)),
+                ..Default::default()
+            },
+        })
+        .unwrap();
+    let check = |expected| {
+        let live = h.live(&tab).live;
+        assert!(live.can_go_back && !live.can_go_forward);
+        assert_eq!(live.new_tab_home, expected);
+    };
+    check(Some(NewTabHome::Committed));
+    for url in [
+        "https://home.example/mail",
+        "https://home.example/mail#inbox",
+    ] {
+        h.set_page_url(engine, url, false);
+        h.engine.emit(EngineEvent::NavigationStateChanged {
+            tab: engine,
+            can_go_back: true,
+            can_go_forward: false,
+        });
+        h.app.pump();
+        assert_eq!(h.url(&tab), url);
+        check(Some(NewTabHome::Committed));
+    }
+    let article = "https://article.example/";
+    h.engine.load_url(engine, article, true).unwrap();
+    h.pump_until(|h| h.url(&tab) == article);
+    check(None);
+}
+
+#[test]
+fn same_batch_history_after_commit_retires_the_home_even_if_the_page_pops_back() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
+    let home = "https://home.example/";
+    for pop_back in [false, true] {
+        let h = Harness::ready(false, false);
+        h.settings(SettingsPatch::new().set("newTabUrl", home));
+        let (window, tab) = h.beside_sleeping_pin(|window| {
+            h.engine.defer_tab_opens(true);
+            h.command_new_tab(window)
+        });
+        h.pump_until(|h| h.app.engine_tab(&tab).is_some());
+        let engine = h.app.engine_tab(&tab).unwrap();
+        assert_eq!(h.live(&tab).live.new_tab_home, Some(NewTabHome::Opening));
+        h.engine.defer_tab_opens(false);
+        h.engine.finish_tab_open(engine);
+        h.emit_url(engine, "https://home.example/article");
+        h.engine.emit(EngineEvent::NavigationStateChanged {
+            tab: engine,
+            can_go_back: true,
+            can_go_forward: false,
+        });
+        if pop_back {
+            h.engine.emit(EngineEvent::NavigationStateChanged {
+                tab: engine,
+                can_go_back: false,
+                can_go_forward: false,
+            });
+        }
+        h.app.pump();
+        assert_eq!(h.live(&tab).live.new_tab_home, None);
+        assert!(leaves_empty_window(&h.app.store().snapshot(), &tab));
+        h.app.run_menu_command("closeTab", None).unwrap();
+        h.app.pump();
+        let replacement = h.active(&window);
+        assert_ne!(replacement, tab);
+        h.pump_until(|h| h.app.engine_tab(&replacement).is_some());
+        let engine = h.app.engine_tab(&replacement).unwrap();
+        h.set_page_url(engine, "chrome://newtab/", false);
+        h.pump_until(|h| h.url(&replacement) == home);
+    }
+}
+
+#[test]
+fn an_early_link_retires_the_home_before_the_document_commits() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
+    let h = Harness::ready(false, false);
+    h.settings(SettingsPatch::new().set("newTabUrl", "https://home.example/"));
+    h.engine.defer_tab_opens(true);
+    let tab = h.command_new_tab(&h.window());
+    h.pump_until(|h| h.app.engine_tab(&tab).is_some());
+    let engine = h.app.engine_tab(&tab).unwrap();
+    assert_eq!(h.live(&tab).live.new_tab_home, Some(NewTabHome::Opening));
+    h.engine.emit(EngineEvent::NavigationStateChanged {
+        tab: engine,
+        can_go_back: true,
+        can_go_forward: false,
+    });
+    h.engine.finish_tab_open(engine);
+    h.app.pump();
+    assert_eq!(h.live(&tab).live.new_tab_home, None);
+}
+
+#[test]
+fn a_commit_before_the_url_ignores_an_outstanding_blank_document() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
+    let home = "https://home.example/";
+    for (backend, blank) in [
+        (EngineBackend::Mac, "about:blank"),
+        (EngineBackend::Mac, "chrome://newtab/"),
+        (EngineBackend::Mock, "about:blank"),
+        (EngineBackend::Mock, "chrome://newtab/"),
+    ] {
+        let h = Harness::with_backend(backend);
+        h.settings(SettingsPatch::new().set("newTabUrl", home));
+        h.engine.defer_tab_opens(true);
+        let tab = h.command_new_tab(&h.window());
+        h.pump_until(|h| h.app.engine_tab(&tab).is_some());
+        let engine = h.app.engine_tab(&tab).unwrap();
+        h.commit(engine, blank);
+        h.set_page_url(engine, blank, false);
+        h.engine.emit(EngineEvent::LoadingChanged {
+            tab: engine,
+            loading: false,
+        });
+        h.app.pump();
+        assert_eq!(h.url(&tab), home);
+        assert_eq!(h.live(&tab).live.new_tab_home, Some(NewTabHome::Opening));
+        h.commit(engine, home);
+        h.set_page_url(engine, home, true);
+        h.app.pump();
+        assert_eq!(h.live(&tab).live.new_tab_home, Some(NewTabHome::Committed));
+        h.engine.emit(EngineEvent::LoadingChanged {
+            tab: engine,
+            loading: false,
+        });
+        h.app.pump();
+        assert_eq!(h.live(&tab).live.new_tab_home, Some(NewTabHome::Committed));
+        h.engine.finish_tab_open(engine);
+        h.app.pump();
+        assert_eq!(h.live(&tab).live.new_tab_home, Some(NewTabHome::Committed));
+        h.commit(engine, home);
+        h.app.pump();
+        assert_eq!(h.live(&tab).live.new_tab_home, None);
+    }
+}
+
+#[test]
+fn following_a_link_on_the_home_page_starts_the_close_sequence_over() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
+    let h = Harness::ready(false, false);
+    h.settings(SettingsPatch::new().set("newTabUrl", "https://home.example/"));
+    let (window, tab, engine) = h.close_last_page_beside_pin();
+    h.pump_until(|h| {
+        h.url(&tab) == "https://home.example/" && h.live(&tab).live.navigation.is_none()
+    });
+    assert!(!leaves_empty_window(&h.app.store().snapshot(), &tab));
+    h.engine
+        .load_url(engine, "https://link.example/", true)
+        .unwrap();
+    h.pump_until(|h| h.url(&tab) == "https://link.example/");
+    assert!(h.live(&tab).live.can_go_back);
+    assert!(leaves_empty_window(&h.app.store().snapshot(), &tab));
+    h.app.run_menu_command("closeTab", None).unwrap();
+    h.app.pump();
+    assert_ne!(h.active(&window), tab);
 }
 
 #[test]
@@ -496,6 +1403,53 @@ fn a_changed_override_neither_hides_nor_keeps_a_direct_visit_to_the_new_page() {
 }
 
 #[test]
+fn evicting_a_waiter_retires_the_replacement_before_the_list_arrives() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
+    let h = Harness::new();
+    let (window, tab, _) = h.close_last_page_beside_pin();
+    assert_eq!(
+        h.live(&tab).live.new_tab_home,
+        Some(NewTabHome::WaitingForExtension)
+    );
+    for _ in 0..ardia_state::new_tab_extensions::MAX_WAITERS {
+        h.command_new_tab(&window);
+    }
+    assert_eq!(h.live(&tab).live.new_tab_home, None);
+    h.arrive(true, true);
+    h.listed_now();
+    assert!(h.url(&tab).is_empty());
+    assert_eq!(h.live(&tab).live.new_tab_home, None);
+}
+
+#[test]
+fn a_moved_replacement_cannot_receive_a_delayed_extension_home() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
+    let h = Harness::new();
+    let (_, tab, _) = h.close_last_page_beside_pin();
+    let state = h.app.store().snapshot();
+    let listed = &state.tabs[&tab];
+    assert_eq!(
+        listed.live.new_tab_home,
+        Some(NewTabHome::WaitingForExtension)
+    );
+    let container = state.profiles[&listed.profile_id].containers[0].id.clone();
+    h.app
+        .dispatch_action(Action::MoveTabToContainer {
+            tab: tab.clone(),
+            container: Some(container.clone()),
+        })
+        .unwrap();
+    h.arrive(true, true);
+    h.listed_now();
+    h.app.pump();
+    let listed = h.live(&tab);
+    assert_eq!(listed.container_id, Some(container));
+    assert!(listed.url.is_empty());
+    assert_eq!(listed.live.navigation, None);
+    assert_eq!(listed.live.new_tab_home, None);
+}
+
+#[test]
 fn late_extension_list_settles_eligible_waiting_tabs_and_respects_deadline() {
     let h = Harness::new();
     let main = h.window();
@@ -520,6 +1474,17 @@ fn late_extension_list_settles_eligible_waiting_tabs_and_respects_deadline() {
     h.app.cancel_late_new_tab_home(&drafting);
     h.navigate(&typed, "https://typed.example/");
     let barred_window = h.live(&barred).window_id;
+    h.pump_until(|h| h.app.engine_tab(&barred).is_some());
+    h.set_page_url(
+        h.app.engine_tab(&barred).unwrap(),
+        "chrome://newtab/",
+        false,
+    );
+    h.app.pump();
+    assert_eq!(
+        h.live(&barred).live.new_tab_home,
+        Some(NewTabHome::WaitingForExtension)
+    );
     h.app
         .dispatch_action(Action::SetCommandBar {
             window: barred_window,
@@ -541,15 +1506,23 @@ fn late_extension_list_settles_eligible_waiting_tabs_and_respects_deadline() {
     assert_eq!(h.url(&typed), "https://typed.example/");
     assert_eq!(h.url(&drafting), "");
     assert_eq!(h.url(&barred), "");
+    assert_eq!(h.live(&barred).live.new_tab_home, None);
     assert_eq!(h.url(&untouched), dial_page());
 
     let late = Harness::new();
-    let stale = late.home_window();
-    std::thread::sleep(Duration::from_millis(3100));
+    let start = Instant::now();
+    late.app.set_clock(move || start);
+    let (_, stale, _) = late.close_last_page_beside_pin();
+    assert_eq!(
+        late.live(&stale).live.new_tab_home,
+        Some(NewTabHome::WaitingForExtension)
+    );
+    late.app
+        .set_clock(move || start + Duration::from_millis(3100));
     late.arrive(true, true);
     late.listed_now();
-    late.settle();
     assert_eq!(late.url(&stale), "");
+    assert_eq!(late.live(&stale).live.new_tab_home, None);
 }
 
 #[test]
@@ -635,6 +1608,7 @@ fn engine_opened_and_navigated_chromium_new_tab_targets_resolve_properly() {
     let (blank, blank_et) = h.engine_opens("chrome://newtab/");
     h.settle();
     assert_eq!(h.url(&blank), "");
+    assert_eq!(h.live(&blank).live.new_tab_home, None);
     assert_eq!(h.title(&blank), "New Tab");
     h.emit_url(blank_et, "chrome://newtab/");
     h.settle();

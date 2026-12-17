@@ -1,37 +1,114 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
-use ardia_state::actions::Action;
+use ardia_state::actions::{Action, PageUpdate};
 use ardia_state::new_tab_extensions::{
-    NewTabCandidate, NewTabChoice, NewTabExtensions, NewTabPlace, NewTabVia, OverridableTabs,
-    is_extension_id, new_tab_override_ranks, new_tab_place, same_page_address,
+    NewTabCandidate, NewTabChoice, NewTabExtensions, NewTabPlace, NewTabVia, is_extension_id,
+    new_tab_override_ranks, new_tab_place, same_page_address,
 };
+use ardia_state::new_tab_home::NewTabHome;
 use ardia_state::state::BrowserState;
+use ardia_state::tabs::{Tab, is_blank_address};
 use ardia_state::windows::WindowKind;
-use ardia_state::{ProfileId, TabId, WindowId};
+use ardia_state::{ContainerId, ProfileId, SplitId, TabId, WindowId};
 use futures::channel::oneshot;
 use serde_json::Value;
 
-use crate::coordinator::AppCoordinator;
+use crate::coordinator::{AppCoordinator, HomeDocument, HomeOverNewTab};
 use crate::counted::Token;
+
+mod waiters;
 
 const MAX_PREFERENCES_BYTES: u64 = 64 * 1024 * 1024;
 
-pub struct LateHome {
-    tab: TabId,
+pub(crate) struct PendingHomeOrigin {
+    pub(crate) tab: TabId,
+    window: WindowId,
+    window_gen: u64,
     profile: ProfileId,
+    tab_gen: u64,
+    profile_folder: String,
+    container: Option<ContainerId>,
+    in_pinned: bool,
+    split: Option<SplitId>,
+    navigation: u64,
+    history: (bool, bool),
+    stage: Option<NewTabHome>,
+}
+
+impl PendingHomeOrigin {
+    pub(crate) fn capture(state: &BrowserState, tab: &Tab) -> Self {
+        Self {
+            tab: tab.id.clone(),
+            window: tab.window_id.clone(),
+            window_gen: tab.live.window_generation,
+            profile: tab.profile_id.clone(),
+            tab_gen: tab.profile_generation,
+            profile_folder: crate::reconcile::canonical_profile_folder(state, &tab.profile_id),
+            container: tab.container_id.clone(),
+            in_pinned: state.in_pinned_container(tab.id.as_str()),
+            split: state.split_of(tab.id.as_str()).map(|s| s.id.clone()),
+            navigation: tab.page.nav_seq,
+            history: (tab.live.can_go_back, tab.live.can_go_forward),
+            stage: tab.live.new_tab_home,
+        }
+    }
+
+    pub(crate) fn still_blank(&self, tab: &Tab) -> bool {
+        (is_blank_address(&tab.url) || ardia_state::tabs::is_new_tab_url(&tab.url))
+            && tab.page.nav_seq == self.navigation
+            && tab.live.navigation.is_none()
+            && tab.page.pending_restore().is_none()
+            && (tab.live.can_go_back, tab.live.can_go_forward) == self.history
+            && tab.live.new_tab_home == self.stage
+    }
+
+    pub(crate) fn same_origin(&self, state: &BrowserState) -> bool {
+        let owner = if self.profile.is_incognito() {
+            self.profile.incognito_original()
+        } else {
+            self.profile.clone()
+        };
+        state.profiles.contains_key(&owner)
+            && crate::reconcile::canonical_profile_folder(state, &self.profile)
+                == self.profile_folder
+            && state.tab(self.tab.as_str()).is_some_and(|tab| {
+                self.still_blank(tab)
+                    && tab.window_id == self.window
+                    && tab.live.window_generation == self.window_gen
+                    && tab.profile_id == self.profile
+                    && tab.profile_generation == self.tab_gen
+                    && tab.container_id == self.container
+                    && state.in_pinned_container(self.tab.as_str()) == self.in_pinned
+                    && state.split_of(self.tab.as_str()).map(|s| &s.id) == self.split.as_ref()
+            })
+    }
+
+    pub(crate) fn can_hold_home_marker(&self, state: &BrowserState) -> bool {
+        self.same_origin(state) && !self.in_pinned && self.split.is_none()
+    }
+}
+
+struct LateHome {
+    origin: PendingHomeOrigin,
     consent: Token,
 }
 
 #[derive(Default)]
 pub struct NewTabPages {
     book: NewTabExtensions<LateHome>,
-    overridable: OverridableTabs<TabId>,
     override_tabs: HashMap<TabId, String>,
+    wait_expiry_due: Option<std::time::Instant>,
+    auto_home_cancels: HashMap<TabId, Arc<AtomicBool>>,
 }
 
 impl NewTabPages {
+    pub(crate) fn cancel_waiter(&mut self, tab: &TabId) {
+        self.book.cancel_waiter(|late| &late.origin.tab == tab);
+    }
+
     pub(crate) fn note_opened(&mut self, tab: &TabId, choice: &NewTabChoice) {
         if choice.via == Some(NewTabVia::Override)
             && let Some(url) = &choice.url
@@ -53,6 +130,8 @@ impl NewTabPages {
 
     pub(crate) fn keep_tabs(&mut self, open: impl Fn(&TabId) -> bool) {
         self.override_tabs.retain(|tab, _| open(tab));
+        self.book.cancel_waiter(|late| !open(&late.origin.tab));
+        self.retain_auto_home_cancels(&open);
     }
 
     #[cfg(test)]
@@ -64,8 +143,12 @@ impl NewTabPages {
         self.book.has_waiter(profile)
     }
 
-    pub fn forget_profile(&mut self, profile: &ProfileId) {
-        self.book.forget_profile(profile);
+    pub fn forget_profile(&mut self, profile: &ProfileId) -> Vec<TabId> {
+        self.book
+            .forget_profile(profile)
+            .into_iter()
+            .map(|late| late.origin.tab)
+            .collect()
     }
 
     pub(crate) fn forget_extension_list(&mut self, profile: &ProfileId) {
@@ -73,8 +156,8 @@ impl NewTabPages {
     }
 
     #[cfg(test)]
-    pub(crate) fn set_list(&mut self, profile: ProfileId, list: Vec<NewTabCandidate>, now: i64) {
-        let _ = self.book.set_list(profile, list, now);
+    pub(crate) fn set_list(&mut self, profile: ProfileId, list: Vec<NewTabCandidate>) {
+        let _ = self.book.set_list(profile, list, std::time::Instant::now());
     }
 }
 
@@ -175,10 +258,38 @@ pub async fn read_new_tab_candidates(
     read.await.ok()
 }
 
-pub(crate) fn shows_bare_new_tab(tab: &ardia_state::tabs::Tab) -> bool {
+pub(crate) fn shows_bare_new_tab(tab: &Tab) -> bool {
     ardia_state::tabs::is_new_tab_url(&tab.url)
         && tab.live.navigation.is_none()
         && tab.page.pending_restore().is_none()
+}
+
+pub(crate) fn stale_home_placeholder(tab: &Tab, url: &str) -> bool {
+    if tab.live.new_tab_home != Some(NewTabHome::Opening) {
+        return false;
+    }
+    let target = tab.live.navigation.as_deref().unwrap_or(&tab.url);
+    if target.is_empty() {
+        return false;
+    }
+    if url.is_empty() {
+        return true;
+    }
+    if url == ardia_state::tabs::BLANK_ADDRESS {
+        return target != ardia_state::tabs::BLANK_ADDRESS;
+    }
+    crate::tab_offers::is_chromium_new_tab_page(url)
+        && !crate::tab_offers::is_chromium_new_tab_page(target)
+}
+
+pub(crate) fn home_after_document_commit(tab: &Tab, url: &str) -> Option<Option<NewTabHome>> {
+    match tab.live.new_tab_home {
+        Some(NewTabHome::Opening) if !url.is_empty() && !stale_home_placeholder(tab, url) => {
+            Some(Some(NewTabHome::Committed))
+        }
+        Some(NewTabHome::Committed) => Some(None),
+        _ => None,
+    }
 }
 
 fn home_window_profile(state: &BrowserState, profile: Option<ProfileId>) -> ProfileId {
@@ -286,7 +397,216 @@ impl AppCoordinator {
     }
 
     pub(crate) fn note_new_tab_page_opened(&self, tab: &TabId, choice: &NewTabChoice) {
-        self.bridge.lock().new_tab_pages.note_opened(tab, choice);
+        self.note_new_tab_page_opened_with(tab, choice, None);
+    }
+
+    fn note_new_tab_page_opened_with(
+        &self,
+        tab: &TabId,
+        choice: &NewTabChoice,
+        over_new_tab: Option<(ardia_engine::EngineTabId, HomeOverNewTab)>,
+    ) {
+        if choice.url.is_none() {
+            return;
+        }
+        if let Some(pending) = self.bridge.lock().pending_openings.get_mut(tab) {
+            *pending = Some(choice.clone());
+            return;
+        }
+        let Some((stage, internal)) = self.store().read(|state| {
+            state
+                .tab(tab.as_str())
+                .filter(|t| !t.url.is_empty())
+                .map(|t| {
+                    let target = t.live.navigation.as_deref().unwrap_or(&t.url);
+                    let internal = ardia_ui::InternalPage::of(target).is_some();
+                    let stage = if internal && t.live.navigation.is_none() {
+                        NewTabHome::Committed
+                    } else {
+                        NewTabHome::Opening
+                    };
+                    (stage, internal)
+                })
+        }) else {
+            return;
+        };
+        let base = (!internal)
+            .then_some(over_new_tab)
+            .flatten()
+            .filter(|(bound, _)| self.engine_tab(tab) == Some(*bound))
+            .map(|(_, base)| base);
+        {
+            let mut bridge = self.bridge.lock();
+            bridge.new_tab_pages.note_opened(tab, choice);
+            bridge.set_home_document(tab, None);
+            bridge.set_home_over_new_tab(tab, base);
+        }
+        let mut update = PageUpdate {
+            new_tab_home: Some(Some(stage)),
+            ..Default::default()
+        };
+        if stage == NewTabHome::Committed {
+            update.can_go_back = Some(false);
+        }
+        self.dispatch_quietly(Action::UpdatePage {
+            tab: tab.clone(),
+            update,
+        });
+    }
+
+    pub(crate) fn clear_new_tab_home(&self, tab: &TabId) {
+        {
+            let mut bridge = self.bridge.lock();
+            bridge.set_home_document(tab, None);
+            bridge.set_home_over_new_tab(tab, None);
+        }
+        if self.store().read(|s| {
+            s.tab(tab.as_str())
+                .is_some_and(|t| t.live.new_tab_home.is_some())
+        }) {
+            self.dispatch_quietly(Action::UpdatePage {
+                tab: tab.clone(),
+                update: PageUpdate {
+                    new_tab_home: Some(None),
+                    ..Default::default()
+                },
+            });
+        }
+    }
+
+    pub(crate) fn consume_home_over_new_tab(
+        &self,
+        tab: &TabId,
+        engine_tab: ardia_engine::EngineTabId,
+    ) -> bool {
+        let Some(base) = self.bridge.lock().runtime(tab).engine.home.over_new_tab else {
+            return false;
+        };
+        let Some(engine) = self.engine() else {
+            return false;
+        };
+        let Ok(info) = engine.tab_info(engine_tab) else {
+            return false;
+        };
+        let non_placeholder = !info.committed_url.is_empty()
+            && self.store().read(|state| {
+                state
+                    .tab(tab.as_str())
+                    .is_some_and(|listed| !stale_home_placeholder(listed, &info.committed_url))
+            });
+        let blank_without_counter = info.committed_url == ardia_state::tabs::BLANK_ADDRESS
+            && info.committed_origin.is_none();
+        let count_ok = match base {
+            HomeOverNewTab::Pending => {
+                info.committed_document_count == 2
+                    || (blank_without_counter && info.committed_document_count == 1)
+            }
+            HomeOverNewTab::Committed(count) => {
+                info.committed_document_count == count + 1
+                    || (blank_without_counter && info.committed_document_count == count)
+            }
+        };
+        let matched = count_ok
+            && info.can_go_back
+            && !info.can_go_forward
+            && non_placeholder
+            && engine.navigation_entries(engine_tab).is_ok_and(|entries| {
+                entries.len() == 2
+                    && crate::tab_offers::is_chromium_new_tab_page(&entries[0].url)
+                    && entries[1].current
+                    && (!blank_without_counter
+                        || entries[1].url == ardia_state::tabs::BLANK_ADDRESS)
+            });
+        if matched {
+            self.bridge.lock().set_home_over_new_tab(tab, None);
+        }
+        matched
+    }
+
+    pub(crate) fn same_home_document(&self, tab: &TabId, count: i32) -> bool {
+        count > 0
+            && self
+                .bridge
+                .lock()
+                .runtime(tab)
+                .engine
+                .home
+                .document
+                .is_some_and(|doc| count <= doc.count)
+    }
+
+    pub(crate) fn home_document_advanced(&self, tab: &TabId, count: i32) -> bool {
+        count > 0
+            && self
+                .bridge
+                .lock()
+                .runtime(tab)
+                .engine
+                .home
+                .document
+                .is_some_and(|doc| count > doc.count)
+    }
+
+    pub(crate) fn current_home_history_index(
+        &self,
+        engine_tab: ardia_engine::EngineTabId,
+    ) -> Option<usize> {
+        self.engine()?
+            .navigation_entries(engine_tab)
+            .ok()?
+            .iter()
+            .position(|entry| entry.current)
+    }
+
+    pub(crate) fn home_history_moved(
+        &self,
+        tab: &TabId,
+        engine_tab: ardia_engine::EngineTabId,
+    ) -> bool {
+        let Some(expected) = self
+            .bridge
+            .lock()
+            .runtime(tab)
+            .engine
+            .home
+            .document
+            .and_then(|doc| doc.history_index)
+        else {
+            return false;
+        };
+        self.current_home_history_index(engine_tab)
+            .is_some_and(|index| index != expected)
+    }
+
+    pub(crate) fn note_committed_home_document(
+        &self,
+        tab: &TabId,
+        engine_tab: ardia_engine::EngineTabId,
+        count: i32,
+    ) {
+        if count <= 0 {
+            return;
+        }
+        if self.store().read(|s| {
+            s.tab(tab.as_str())
+                .is_some_and(|t| t.live.new_tab_home == Some(NewTabHome::Committed))
+        }) {
+            let history_index = self.current_home_history_index(engine_tab);
+            let mut bridge = self.bridge.lock();
+            if bridge.runtime(tab).engine.home.document.is_none() {
+                bridge.set_home_document(
+                    tab,
+                    Some(HomeDocument {
+                        count,
+                        history_index,
+                    }),
+                );
+            }
+        }
+    }
+
+    pub fn has_new_tab_waiter(&self, profile: &ProfileId) -> bool {
+        self.bridge.lock().new_tab_pages.has_waiter(profile)
     }
 
     pub(crate) fn note_typed_new_tab_page(&self, tab: &TabId, input: &str) {
@@ -304,168 +624,6 @@ impl AppCoordinator {
             .lock()
             .new_tab_pages
             .note_typed(tab, input, current.as_deref());
-    }
-
-    pub(crate) fn settle_new_tab_page(&self, window: &WindowId, tab: &TabId) {
-        let state = self.store().snapshot();
-        let Some(waited) = state.tab(tab.as_str()).map(|t| t.profile_id.clone()) else {
-            return;
-        };
-        let place = new_tab_place(&state, Some(window.as_str()), Some(&waited));
-        let late = LateHome {
-            tab: tab.clone(),
-            profile: waited.clone(),
-            consent: crate::counted::token(),
-        };
-        let now = ardia_state::store::now_ms();
-        let ready = {
-            let mut bridge = self.bridge.lock();
-            let pages = &mut bridge.new_tab_pages;
-            pages.overridable.watch(tab.clone());
-            pages.book.when_listed(place.as_ref(), late, now)
-        };
-        match ready {
-            Some(late) => self.open_late_new_tab_page(late),
-            None => {
-                let _ = self.resolve_profile(&waited);
-                self.fetch_extensions(&waited);
-            }
-        }
-    }
-
-    pub(crate) fn open_new_tab_home_in(&self, tab: &TabId) {
-        let state = self.store().snapshot();
-        let Some(listed) = state
-            .tab(tab.as_str())
-            .filter(|listed| shows_bare_new_tab(listed))
-        else {
-            return;
-        };
-        let window = listed.window_id.clone();
-        let place = new_tab_place(&state, Some(window.as_str()), Some(&listed.profile_id));
-        let choice = self.choose_new_tab_page(&state, place.as_ref());
-        let Some(url) = choice.url.clone() else {
-            if choice.waits {
-                self.settle_new_tab_page(&window, tab);
-            }
-            return;
-        };
-        let navigated = self.dispatch_action(Action::Navigate {
-            tab: tab.clone(),
-            input: url,
-        });
-        match navigated {
-            Ok(_) => self.note_new_tab_page_opened(tab, &choice),
-            Err(problem) => log::debug!("{tab} didn't open its New Tab page: {problem}"),
-        }
-    }
-
-    pub(crate) fn cancel_late_new_tab_page(&self, tab: &TabId) {
-        self.bridge.lock().new_tab_pages.overridable.cancel(tab);
-    }
-
-    pub(crate) fn read_new_tab_list(
-        &self,
-        profile: &ProfileId,
-        listed: Option<Value>,
-        profile_dir: String,
-        request: Arc<()>,
-    ) {
-        let expected_folder =
-            crate::reconcile::canonical_profile_folder(&self.store().snapshot(), profile);
-        let expected_gen = self.bridge.lock().profile_generation(profile);
-        let me = self.weak();
-        let profile = profile.clone();
-        self.spawn(async move {
-            let list = read_new_tab_candidates(listed, profile_dir).await;
-            let Some(me) = me.upgrade() else {
-                return;
-            };
-            let current_state = me.store().snapshot();
-            if !current_state.profiles.contains_key(&profile)
-                || crate::reconcile::canonical_profile_folder(&current_state, &profile)
-                    != expected_folder
-                || me.bridge.lock().profile_generation(&profile) != expected_gen
-            {
-                return;
-            }
-            me.new_tab_list_arrived(profile, list, &request);
-        });
-    }
-
-    fn new_tab_list_arrived(
-        &self,
-        profile: ProfileId,
-        list: Option<Vec<NewTabCandidate>>,
-        request: &Arc<()>,
-    ) {
-        let now = ardia_state::store::now_ms();
-        let due = {
-            let mut bridge = self.bridge.lock();
-            if !bridge.finish_extension_load(&profile, request) {
-                return;
-            }
-            let Some(list) = list else {
-                return;
-            };
-            bridge.new_tab_pages.book.set_list(profile, list, now)
-        };
-        for late in due {
-            self.open_late_new_tab_page(late);
-        }
-    }
-
-    fn open_late_new_tab_page(&self, late: LateHome) {
-        if !self
-            .bridge
-            .lock()
-            .new_tab_pages
-            .overridable
-            .cancel(&late.tab)
-        {
-            return;
-        }
-        let state = self.store().snapshot();
-        let Some(tab) = state.tab(late.tab.as_str()) else {
-            return;
-        };
-        let bar_open = state
-            .window(tab.window_id.as_str())
-            .is_some_and(|w| w.chrome.command_bar.open);
-        if tab.profile_id != late.profile
-            || !shows_bare_new_tab(tab)
-            || crate::control_decide::typed_opening_waits(&late.tab)
-            || bar_open
-        {
-            return;
-        }
-        let place = new_tab_place(&state, Some(tab.window_id.as_str()), Some(&late.profile));
-        let choice = self
-            .bridge
-            .lock()
-            .new_tab_pages
-            .book
-            .choice(&state.settings, place.as_ref());
-        let Some(url) = choice
-            .url
-            .clone()
-            .filter(|url| !crate::control_decide::is_gated_url(url))
-        else {
-            return;
-        };
-        if let Some(via) = choice.via {
-            ardia_telemetry::counts::add_for(late.consent.as_ref(), via.count_field(), 1);
-        }
-        let navigated = crate::control_decide::passing_gate(|| {
-            self.dispatch_action(Action::Navigate {
-                tab: late.tab.clone(),
-                input: url,
-            })
-        });
-        match navigated {
-            Ok(_) => self.note_new_tab_page_opened(&late.tab, &choice),
-            Err(problem) => log::debug!("{} didn't open its New Tab page: {problem}", late.tab),
-        }
     }
 }
 
@@ -635,5 +793,132 @@ mod tests {
             home_window_profile(&state, Some(missing)),
             state.last_active_profile()
         );
+    }
+
+    #[test]
+    fn desktop_about_blank_over_new_tab_consumes_without_document_counter() {
+        use ardia_engine::{BrowserEngine, EngineEvent, MockBrowserEngine};
+        use ardia_state::BrowserStore;
+        use ardia_state::ids::IdGen;
+        use ardia_state::persistence::session::{LoadOptions, SessionData};
+        use ardia_state::tabs::BLANK_ADDRESS;
+
+        let _scope = crate::control_scope::ControlScope::isolated();
+        for base in [HomeOverNewTab::Pending, HomeOverNewTab::Committed(1)] {
+            let session = SessionData::fresh(LoadOptions::default());
+            let store = Arc::new(BrowserStore::in_memory(
+                BrowserState::from_session(session, 1_795_000_000_000),
+                IdGen::with_launch("ntpblank"),
+            ));
+            let mock = Arc::new(MockBrowserEngine::started());
+            let engine: Arc<dyn BrowserEngine> = mock.clone();
+            let app = AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
+            app.start();
+            app.pump();
+            let window = app.focused_window().unwrap();
+            let tab = app
+                .store()
+                .snapshot()
+                .active_tab(window.as_str())
+                .unwrap()
+                .id
+                .clone();
+            let engine_tab = app.engine_tab(&tab).unwrap();
+            mock.load_url(engine_tab, "chrome://newtab/", false)
+                .unwrap();
+            app.pump();
+            app.dispatch_quietly(Action::UpdatePage {
+                tab: tab.clone(),
+                update: PageUpdate {
+                    url: Some(BLANK_ADDRESS.into()),
+                    can_go_back: Some(false),
+                    can_go_forward: Some(false),
+                    loading: Some(true),
+                    new_tab_home: Some(Some(NewTabHome::Opening)),
+                    ..Default::default()
+                },
+            });
+            app.bridge.lock().set_home_over_new_tab(&tab, Some(base));
+            mock.push_same_document(engine_tab, BLANK_ADDRESS).unwrap();
+            let info = mock.tab_info(engine_tab).unwrap();
+            assert_eq!(info.committed_document_count, 1);
+            assert_eq!(info.committed_origin, None);
+            mock.emit(EngineEvent::LoadingChanged {
+                tab: engine_tab,
+                loading: false,
+            });
+            app.pump();
+            let listed = app.store().snapshot().tabs[&tab].clone();
+            assert_eq!(listed.url, BLANK_ADDRESS);
+            assert!(listed.live.can_go_back);
+            assert_eq!(listed.live.new_tab_home, Some(NewTabHome::Committed));
+        }
+    }
+
+    #[test]
+    fn pending_new_tab_placeholder_race_preserves_custom_home_in_same_or_split_drains() {
+        use ardia_engine::{BrowserEngine, MockBrowserEngine};
+        use ardia_state::BrowserStore;
+        use ardia_state::ids::IdGen;
+        use ardia_state::persistence::session::{LoadOptions, SessionData};
+
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let home = "https://home.example/";
+        for split_drain in [false, true] {
+            let session = SessionData::fresh(LoadOptions::default());
+            let store = Arc::new(BrowserStore::in_memory(
+                BrowserState::from_session(session, 1_795_000_000_000),
+                IdGen::with_launch("ntprace"),
+            ));
+            let mock = Arc::new(MockBrowserEngine::started());
+            let engine: Arc<dyn BrowserEngine> = mock.clone();
+            let app = AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
+            app.start();
+            app.pump();
+            let window = app.focused_window().unwrap();
+            let tab = app
+                .store()
+                .snapshot()
+                .active_tab(window.as_str())
+                .unwrap()
+                .id
+                .clone();
+            let engine_tab = app.engine_tab(&tab).unwrap();
+            mock.set_pending_page(engine_tab, "chrome://newtab/", true)
+                .unwrap();
+            app.dispatch_quietly(Action::UpdatePage {
+                tab: tab.clone(),
+                update: PageUpdate {
+                    url: Some(home.into()),
+                    can_go_back: Some(false),
+                    can_go_forward: Some(false),
+                    loading: Some(true),
+                    new_tab_home: Some(Some(NewTabHome::Opening)),
+                    ..Default::default()
+                },
+            });
+            app.bridge
+                .lock()
+                .set_home_over_new_tab(&tab, Some(HomeOverNewTab::Pending));
+            mock.load_url(engine_tab, "chrome://newtab/", false)
+                .unwrap();
+            if split_drain {
+                app.pump();
+                assert_eq!(
+                    app.store().snapshot().tabs[&tab].live.new_tab_home,
+                    Some(NewTabHome::Opening)
+                );
+            }
+            mock.load_url(engine_tab, home, false).unwrap();
+            app.pump();
+            let listed = app.store().snapshot().tabs[&tab].clone();
+            assert_eq!(listed.url, home);
+            assert!(listed.live.can_go_back);
+            assert_eq!(listed.live.new_tab_home, Some(NewTabHome::Committed));
+            assert_eq!(
+                app.bridge.lock().runtime(&tab).engine.home.over_new_tab,
+                None
+            );
+        }
     }
 }

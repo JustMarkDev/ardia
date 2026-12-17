@@ -1,5 +1,71 @@
 use crate::omnibox::url::fixup_url;
 use crate::settings::{NewTabOpens, Settings};
+use crate::tabs::Tab;
+use crate::{Action, PageUpdate, TabId};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NewTabHome {
+    WaitingForExtension,
+    Opening,
+    Committed,
+}
+
+impl NewTabHome {
+    pub fn opening(tab: TabId) -> Action {
+        Action::UpdatePage {
+            tab,
+            update: PageUpdate {
+                new_tab_home: Some(Some(NewTabHome::Opening)),
+                ..Default::default()
+            },
+        }
+    }
+}
+
+impl crate::state::BrowserState {
+    pub(crate) fn can_mark_new_tab_home(&self, id: &TabId) -> bool {
+        !self.in_pinned_container(id.as_str()) && self.split_of(id.as_str()).is_none()
+    }
+}
+
+impl Tab {
+    pub(crate) fn update_new_tab_home(&mut self, update: &PageUpdate) {
+        let address = update.url.as_deref().unwrap_or(&self.url);
+        if let Some(home) = update.new_tab_home {
+            if home != Some(NewTabHome::Committed) || !address.is_empty() {
+                self.live.new_tab_home = home;
+            }
+            return;
+        }
+        let history_changed = update
+            .can_go_back
+            .is_some_and(|v| v != self.live.can_go_back)
+            || update
+                .can_go_forward
+                .is_some_and(|v| v != self.live.can_go_forward);
+        match self.live.new_tab_home {
+            Some(NewTabHome::WaitingForExtension)
+                if update
+                    .url
+                    .as_deref()
+                    .is_some_and(|url| !crate::tabs::is_new_tab_url(url)) =>
+            {
+                self.live.new_tab_home = None;
+            }
+            Some(NewTabHome::Opening | NewTabHome::Committed) if history_changed => {
+                self.live.new_tab_home = None;
+            }
+            Some(NewTabHome::Opening)
+                if update.loading == Some(false)
+                    && !address.is_empty()
+                    && (update.url.is_some() || self.live.navigation.is_none()) =>
+            {
+                self.live.new_tab_home = Some(NewTabHome::Committed);
+            }
+            _ => {}
+        }
+    }
+}
 
 pub fn home_address(typed: &str) -> Option<String> {
     let url = fixup_url(typed.trim())?;

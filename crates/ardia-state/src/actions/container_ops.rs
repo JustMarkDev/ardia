@@ -46,6 +46,7 @@ impl Tx<'_> {
         for id in &stray {
             if let Some(tab) = self.tab_mut(id) {
                 tab.container_id = None;
+                tab.live.new_tab_home = None;
             }
         }
     }
@@ -125,6 +126,7 @@ impl Tx<'_> {
         for id in &stranded {
             if let Some(tab) = self.tab_mut(id) {
                 tab.container_id = None;
+                tab.live.new_tab_home = None;
             }
         }
         let left_in = |snapshot: &TabSnapshot| {
@@ -226,8 +228,11 @@ impl Tx<'_> {
             .map(|t| t.id.clone())
             .collect();
         for copy in &copies {
-            if let Some(t) = self.tab_mut(copy) {
+            if let Some(t) = self.tab_mut(copy)
+                && t.container_id != container
+            {
                 t.container_id = container.clone();
+                t.live.new_tab_home = None;
             }
         }
         Ok(())

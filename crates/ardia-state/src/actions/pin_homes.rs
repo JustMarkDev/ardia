@@ -113,6 +113,20 @@ impl Tx<'_> {
     }
 
     pub(crate) fn settle_pin_homes(&mut self, prev: &BrowserState) {
+        if !Arc::ptr_eq(&self.s.splits, &prev.splits) {
+            let splits = self.s.splits.clone();
+            for id in splits.values().flat_map(|view| view.tab_ids()) {
+                if self
+                    .s
+                    .tabs
+                    .get(&id)
+                    .is_some_and(|t| t.live.new_tab_home.is_some())
+                    && let Some(t) = self.tab_mut(&id)
+                {
+                    t.live.new_tab_home = None;
+                }
+            }
+        }
         let groups_changed = !Arc::ptr_eq(&self.s.groups, &prev.groups);
         if Arc::ptr_eq(&self.s.tabs, &prev.tabs) && !groups_changed {
             return;
@@ -124,9 +138,10 @@ impl Tx<'_> {
                 return None;
             }
             let home = pin_home_of(t, housed);
-            (home != t.pinned_url).then(|| (t.id.clone(), home))
+            (home != t.pinned_url || (housed && t.live.new_tab_home.is_some()))
+                .then(|| (t.id.clone(), home, housed))
         };
-        let homed: Vec<(TabId, Option<String>)> = if groups_changed {
+        let homed: Vec<_> = if groups_changed {
             self.s.tabs.values().filter_map(rehome).collect()
         } else {
             crate::state::changed_tab_ids(&self.s.tabs, &prev.tabs)
@@ -135,9 +150,12 @@ impl Tx<'_> {
                 .filter_map(rehome)
                 .collect()
         };
-        for (id, home) in homed {
+        for (id, home, housed) in homed {
             if let Some(t) = self.tab_mut(&id) {
                 t.pinned_url = home;
+                if housed {
+                    t.live.new_tab_home = None;
+                }
             }
         }
     }

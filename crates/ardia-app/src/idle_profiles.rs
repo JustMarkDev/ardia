@@ -1658,7 +1658,7 @@ mod tests {
         app.bridge
             .lock()
             .new_tab_pages
-            .set_list(work.clone(), vec![cand], now_ms());
+            .set_list(work.clone(), vec![cand]);
         assert_eq!(
             app.new_tab_page_choice(&h.window).url.as_deref(),
             Some(ext_url)
@@ -1744,7 +1744,7 @@ mod tests {
         let third_ep = h.ep(&third).unwrap();
         let pending = h.new_tab(&third, "about:blank", None);
         h.world.engine.gate().hold_services(&["ac_extensions_list"]);
-        app.bridge.lock().new_tab_pages.forget_profile(&third);
+        let _ = app.bridge.lock().new_tab_pages.forget_profile(&third);
         app.settle_new_tab_page(&h.window, &pending);
         assert!(app.bridge.lock().new_tab_pages.has_waiter(&third));
         app.forget_engine_profile(third_ep);
@@ -1754,6 +1754,68 @@ mod tests {
         let _ = app.resolve_profile(&third);
         h.pump();
         assert!(ext_calls.load(Ordering::SeqCst) > before);
+    }
+
+    #[test]
+    fn a_waiting_new_tab_opens_its_extension_override_after_engine_profile_recovery() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let h = Harness::new(0);
+        let app = h.app();
+        app.dispatch_action(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("newTabOpens", "page"),
+            from_sync: false,
+        })
+        .unwrap();
+        let folders = tempfile::tempdir().expect("folders");
+        let dial = folders.path().join("dial");
+        std::fs::create_dir_all(&dial).expect("dir");
+        std::fs::write(
+            dial.join("manifest.json"),
+            json!({
+                "name": "Speed Dial",
+                "version": "1",
+                "chrome_url_overrides": { "newtab": "dial.html" }
+            })
+            .to_string(),
+        )
+        .expect("manifest");
+        let ext_id = "imfeikbeimbfpmgfkkmjekabdehiiajc";
+        let expected_url = format!("chrome-extension://{ext_id}/dial.html");
+        h.count_service(
+            "ac_extensions_list",
+            json!({
+                "extensions": [{
+                    "id": ext_id,
+                    "name": "Speed Dial",
+                    "enabled": true,
+                    "path": dial.to_string_lossy(),
+                }]
+            }),
+        );
+        let third = h.create_profile("Third");
+        h.switch(&third);
+        h.pump();
+        let third_ep = h.ep(&third).unwrap();
+        let pending = h.new_tab(&third, "", None);
+        h.world.engine.gate().hold_services(&["ac_extensions_list"]);
+        let _ = app.bridge.lock().new_tab_pages.forget_profile(&third);
+        app.settle_new_tab_page(&h.window, &pending);
+        assert!(app.bridge.lock().new_tab_pages.has_waiter(&third));
+        app.forget_engine_profile(third_ep);
+        assert!(app.bridge.lock().new_tab_pages.has_waiter(&third));
+        h.world.engine.gate().stop_holding();
+        let _ = app.resolve_profile(&third);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while h.snap().tabs[&pending].url != expected_url {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for extension override after profile recovery"
+            );
+            h.pump();
+            app.poll_parked();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(h.snap().tabs[&pending].live.new_tab_home.is_some());
     }
 
     #[test]

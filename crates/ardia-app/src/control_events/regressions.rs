@@ -676,20 +676,7 @@ fn closing_a_shared_folder_tab_or_group_from_the_ardia_command_is_refused() {
     assert!(state.groups.contains_key(&group));
 }
 
-#[test]
-fn the_new_window_command_opens_the_home_page_through_tab_opening() {
-    let _scope = ControlScope::isolated();
-    let f = Fixture::new("s14b");
-    f.hold_clock();
-    f.subscribe(json!([]));
-    f.settings(SettingsPatch::new().set("newTabUrl", "https://ask.test/home"));
-    let _ = f.app.run_command_at("newWindow", None, None, None);
-    let lines = f.wait_for(Duration::from_secs(3), |_| !f.decides().is_empty());
-    let asked = f.decides();
-    assert_eq!(asked.len(), 1, "{lines:?}");
-    assert_eq!(asked[0]["event"], "tab.opening");
-    assert_eq!(asked[0]["data"]["url"], "https://ask.test/home");
-}
+mod home_openings;
 
 #[test]
 fn a_blank_first_commit_keeps_a_link_tab_waiting_for_its_address() {

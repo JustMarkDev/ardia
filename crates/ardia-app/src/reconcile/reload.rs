@@ -60,9 +60,7 @@ impl AppCoordinator {
             });
         }
         self.clear_profile_failures(&listed.profile_id);
-        self.bridge
-            .lock()
-            .set_hard_reload_on_bind(tab, ignore_cache);
+        self.bridge.lock().defer_reload(tab, ignore_cache);
         if let Some(engine) = self.engine().filter(|engine| engine.is_started()) {
             if let Some(engine_profile) = self.engine_profile(&listed.profile_id)
                 && engine_profile_gone(engine.as_ref(), engine_profile)

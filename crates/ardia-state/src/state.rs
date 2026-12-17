@@ -525,6 +525,10 @@ impl BrowserState {
         self.new_tab_opens_bar() && self.is_empty_card_tab(tab)
     }
 
+    pub(crate) fn is_untouched_new_tab(&self, tab: &Tab) -> bool {
+        tab.live.new_tab_home.is_some() || self.is_empty_card_tab(tab)
+    }
+
     pub fn view_tabs(&self, window: &str, profile: Option<&ProfileId>) -> Vec<&Arc<Tab>> {
         let Some(w) = self.windows.get(window) else {
             return Vec::new();
@@ -822,14 +826,9 @@ impl BrowserState {
         if self.last_tab_keeps_window {
             return self.closing_closes_window(tab);
         }
-        let empty_card = self.is_empty_card_tab(listed);
-        if !empty_card && self.pinned_items_remain_without(tab) {
-            return self.closing_closes_window(tab);
-        }
-        if !self.new_tab_opens_bar() || empty_card {
-            return false;
-        }
-        self.closing_closes_window(tab)
+        !self.is_untouched_new_tab(listed)
+            && (self.new_tab_opens_bar() || self.pinned_items_remain_without(tab))
+            && self.closing_closes_window(tab)
     }
 
     pub fn tab_layout(&self, window: &str) -> TabLayout {

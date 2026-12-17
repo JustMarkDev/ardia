@@ -113,16 +113,8 @@ impl BrowserWindowView {
             return;
         }
         let home = self.host.new_tab_home(&self.window_id);
-        if let Some(url) = home.url.clone() {
-            let before = self.active_tab().map(|t| t.id.clone());
-            self.host.dispatch(Action::NewTab {
-                window: self.window_id.clone(),
-                tab: NewTab {
-                    url: Some(url),
-                    ..NewTab::default()
-                },
-            });
-            self.note_opened_new_tab_home(before.as_ref(), &home);
+        if home.url.is_some() {
+            let _ = self.open_new_tab_home(&home);
             self.on_store(ardia_state::Topics::ALL, window, cx);
             return;
         }

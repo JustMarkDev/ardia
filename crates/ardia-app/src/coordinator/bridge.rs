@@ -103,12 +103,14 @@ pub(crate) struct EngineTabState {
     pub devtools_tool: Option<ardia_ui::DevToolsTool>,
     pub new_tab: bool,
     pub theme_stale: bool,
+    pub home: super::TabHomeState,
 }
 
 #[derive(Default)]
 pub(crate) struct TabRuntime {
     pub engine: EngineTabState,
-    pub(super) hard_reload_on_bind: bool,
+    pub consumed_auto_home: bool,
+    pub reload_on_bind: Option<super::ReloadOnBind>,
     pub launch_card: bool,
     pub closing: bool,
     pub scrolled_down: bool,
@@ -177,29 +179,10 @@ impl Bridge {
         }
     }
 
-    pub(crate) fn hard_reload_on_bind(&self, tab: &TabId) -> bool {
-        self.runtime(tab).hard_reload_on_bind
-    }
-
-    pub(crate) fn set_hard_reload_on_bind(&mut self, tab: &TabId, wanted: bool) {
-        if wanted {
-            self.may_have_hard_reloads = true;
-            self.runtime_mut(tab).hard_reload_on_bind = true;
-        } else if let Some(runtime) = self.tab_runtime.get_mut(tab) {
-            runtime.hard_reload_on_bind = false;
-        }
-    }
-
     pub(crate) fn take_theme_stale(&mut self, tab: &TabId) -> bool {
         self.tab_runtime
             .get_mut(tab)
             .is_some_and(|runtime| std::mem::take(&mut runtime.engine.theme_stale))
-    }
-
-    pub(crate) fn leave_engine_new_tab(&mut self, tab: &TabId) -> bool {
-        self.tab_runtime
-            .get_mut(tab)
-            .is_some_and(|runtime| std::mem::take(&mut runtime.engine.new_tab))
     }
 }
 
@@ -211,8 +194,10 @@ pub struct Bridge {
     pub tabs: BiMap<TabId, EngineTabId>,
     pub tab_bindings: HashMap<TabId, TabBinding>,
     pub(crate) tab_runtime: HashMap<TabId, TabRuntime>,
+    pub(crate) pending_openings:
+        HashMap<TabId, Option<ardia_state::new_tab_extensions::NewTabChoice>>,
     pub(crate) link_peek_count: usize,
-    pub(super) may_have_hard_reloads: bool,
+    pub(super) may_have_reloads: bool,
     pub profiles: ProfileMap,
     pub profile_keys: HashMap<ProfileId, String>,
     pub profile_paths: HashMap<ProfileId, String>,

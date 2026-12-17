@@ -357,6 +357,7 @@ impl AppCoordinator {
         crate::gpu_access::resume(self);
         self.hidden_wake();
         self.wake_lifecycle();
+        self.resume_new_tab_wait_expiry();
         self.control_quit_cancelled();
     }
 

@@ -315,23 +315,9 @@ pub enum EngineEvent {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum CoalesceKey {
-    Progress(EngineTabId),
-    Status(EngineTabId),
-    Title(EngineTabId),
-    Favicon(EngineTabId),
-    NavigationState(EngineTabId),
-    Zoom(EngineTabId),
-    PreferredSize(EngineTabId),
-    ResizeAck(EngineTabId),
-    MediaAccess(EngineTabId),
-    Audio(EngineTabId),
-    Find(EngineTabId),
-    Blocked(EngineTabId),
-    Overscroll(ViewToken),
-    TabStrip(i64),
-}
+mod coalesce;
+
+use coalesce::CoalesceKey;
 
 impl EngineEvent {
     pub fn tab(&self) -> Option<EngineTabId> {
@@ -413,27 +399,6 @@ impl EngineEvent {
             | WindowClosed { window } => Some(*window),
             _ => None,
         }
-    }
-
-    fn coalesce_key(&self) -> Option<CoalesceKey> {
-        use EngineEvent::*;
-        Some(match self {
-            ProgressChanged { tab, .. } => CoalesceKey::Progress(*tab),
-            StatusText { tab, .. } => CoalesceKey::Status(*tab),
-            TitleChanged { tab, .. } => CoalesceKey::Title(*tab),
-            FaviconChanged { tab, .. } => CoalesceKey::Favicon(*tab),
-            NavigationStateChanged { tab, .. } => CoalesceKey::NavigationState(*tab),
-            ZoomChanged { tab, .. } => CoalesceKey::Zoom(*tab),
-            PreferredSizeChanged { tab, .. } => CoalesceKey::PreferredSize(*tab),
-            ResizeAcked { tab, .. } => CoalesceKey::ResizeAck(*tab),
-            MediaAccessChanged { tab, .. } => CoalesceKey::MediaAccess(*tab),
-            AudioChanged { tab, .. } => CoalesceKey::Audio(*tab),
-            FindMatches { tab, .. } => CoalesceKey::Find(*tab),
-            RequestsBlocked { tab, .. } => CoalesceKey::Blocked(*tab),
-            PageOverscroll { view, .. } => CoalesceKey::Overscroll(*view),
-            Service(s) if s.is_tab_strip() => CoalesceKey::TabStrip(s.payload["window"].as_i64()?),
-            _ => return None,
-        })
     }
 
     pub fn is_droppable(&self) -> bool {

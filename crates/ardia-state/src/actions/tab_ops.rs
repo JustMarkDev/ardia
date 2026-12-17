@@ -410,7 +410,7 @@ impl Tx<'_> {
                 }
             }
             if let Some(t) = self.tab_mut(id) {
-                t.window_id = window.clone();
+                t.move_to_window(window);
                 t.opener_id = None;
             }
         }
@@ -672,6 +672,7 @@ impl Tx<'_> {
             t.page.made_by = made_by;
             t.page.request(&url);
             t.chrome_opened = false;
+            t.live.new_tab_home = None;
             t.live.navigation = Some(url);
             t.live.progress = 0.0;
         }
@@ -731,6 +732,9 @@ impl Tx<'_> {
         mut update: PageUpdate,
     ) -> Result<(), ActionError> {
         update.url = update.url.map(crate::tabs::app_new_tab_address);
+        if update.new_tab_home.flatten().is_some() && !self.s.can_mark_new_tab_home(id) {
+            update.new_tab_home = None;
+        }
         let tab = self.require_tab(id)?;
         let filled_blank_little = tab.url.is_empty()
             && update.url.as_deref().is_some_and(|u| !u.is_empty())
@@ -755,13 +759,11 @@ impl Tx<'_> {
             Topics::LIVE
         };
         self.edit_tab(id, topics, !persisted && !restore_taken, |t| {
-            if restore_taken {
+            t.update_new_tab_home(&update);
+            if restore_taken || persisted {
                 t.page.wake = None;
             }
             if let Some(url) = update.url {
-                if url != t.url {
-                    t.page.wake = None;
-                }
                 if !t.page.has_page() {
                     t.page.kind = PageKind::Loaded;
                     t.page.request(&url);

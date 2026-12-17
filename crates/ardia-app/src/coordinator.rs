@@ -29,6 +29,7 @@ mod control_socket;
 mod control_socket;
 mod dispatch;
 mod effects;
+mod home;
 mod host_commands;
 mod launch;
 mod links;
@@ -48,6 +49,7 @@ pub use bridge::*;
 pub use closing::ClosingPages;
 pub use dispatch::action_name;
 pub use effects::{HostedWindow, Presentation, ShellEffect};
+pub(crate) use home::{HomeDocument, HomeOverNewTab, ReloadOnBind, TabHomeState};
 pub use pump::PumpReport;
 
 pub type LocalTask = Pin<Box<dyn Future<Output = ()>>>;

@@ -481,26 +481,29 @@ impl AppCoordinator {
         None
     }
 
-    pub(super) fn prune_hard_reloads(&self) {
-        if !self.bridge.lock().may_have_hard_reloads {
+    pub(super) fn prune_reloads(&self) {
+        if !self.bridge.lock().may_have_reloads {
             return;
         }
         let state = self.store.snapshot();
         let mut bridge = self.bridge.lock();
         let mut pending = false;
         for (tab, runtime) in &mut bridge.tab_runtime {
-            if runtime.hard_reload_on_bind {
-                runtime.hard_reload_on_bind = state.tab(tab.as_str()).is_some_and(|listed| {
+            if runtime.reload_on_bind.is_some() {
+                if state.tab(tab.as_str()).is_some_and(|listed| {
                     !listed.page.is_asleep()
                         && !matches!(
                             listed.page.kind,
                             ardia_state::model::PageKind::Frozen { .. }
                         )
-                });
-                pending |= runtime.hard_reload_on_bind;
+                }) {
+                    pending = true;
+                } else {
+                    runtime.reload_on_bind = None;
+                }
             }
         }
-        bridge.may_have_hard_reloads = pending;
+        bridge.may_have_reloads = pending;
     }
 
     pub(super) fn retire_unloaded(&self, tabs: &[TabId]) {
@@ -515,7 +518,7 @@ impl AppCoordinator {
         {
             if let Some(runtime) = self.bridge.lock().tab_runtime.get_mut(tab) {
                 runtime.engine.pending_restore = None;
-                runtime.hard_reload_on_bind = false;
+                runtime.reload_on_bind = None;
             }
             let chromium = engine.as_ref().zip(self.engine_tab(tab));
             let webkit = self.is_webkit_page(tab);

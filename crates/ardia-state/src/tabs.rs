@@ -67,6 +67,8 @@ pub enum SitePrompt {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TabLive {
+    pub new_tab_home: Option<crate::new_tab_home::NewTabHome>,
+    pub window_generation: u64,
     pub engine_tab_id: Option<String>,
     pub loading: bool,
     pub progress: f32,
@@ -372,10 +374,19 @@ impl Tab {
         }
     }
 
+    pub(crate) fn move_to_window(&mut self, window: &WindowId) {
+        if self.window_id != *window {
+            self.window_id = window.clone();
+            self.live.new_tab_home = None;
+            self.live.window_generation += 1;
+        }
+    }
+
     pub(crate) fn move_to_profile(&mut self, profile: ProfileId) {
         if self.profile_id != profile {
             self.profile_id = profile;
             self.container_id = None;
+            self.live.new_tab_home = None;
             self.profile_generation += 1;
         }
     }

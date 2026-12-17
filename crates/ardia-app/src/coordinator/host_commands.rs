@@ -78,7 +78,8 @@ impl AppCoordinator {
             HostCommand::GoToOffset(tab, offset) => self.go_to_offset_in(&tab, offset),
             HostCommand::Reload(tab, ignore_cache) => self.reload(tab, ignore_cache),
             HostCommand::StopLoading(tab) => {
-                self.bridge.lock().set_hard_reload_on_bind(&tab, false);
+                self.bridge.lock().cancel_reload(&tab);
+                self.cancel_late_new_tab_page(&tab);
                 if self.internal_page_of(&tab).is_some() || self.webkit_stop(&tab) {
                     return;
                 }
@@ -402,12 +403,23 @@ impl AppCoordinator {
         self.with_engine_tab(&tab, "go back", |engine, id| engine.go_back(id));
     }
 
+    pub(crate) fn reload_accepted(&self, tab: &TabId) {
+        {
+            let mut bridge = self.bridge.lock();
+            bridge.cancel_reload(tab);
+            bridge.pending_openings.remove(tab);
+            bridge.new_tab_pages.cancel_waiter(tab);
+        }
+        self.clear_new_tab_home(tab);
+    }
+
     fn reload(&self, tab: TabId, ignore_cache: bool) {
         if self.reload_internal_page(&tab) {
             return;
         }
         self.note_reload(&tab);
         if self.webkit_reload(&tab, ignore_cache) {
+            self.reload_accepted(&tab);
             return;
         }
         let Some(engine_tab) = self.engine_tab(&tab) else {
@@ -424,15 +436,11 @@ impl AppCoordinator {
             engine.reload(engine_tab)
         };
         match result {
-            Ok(()) => {
-                self.bridge.lock().set_hard_reload_on_bind(&tab, false);
-            }
+            Ok(()) => self.reload_accepted(&tab),
             Err(ardia_engine::EngineError::Failed(message))
                 if message.contains("still opening") =>
             {
-                self.bridge
-                    .lock()
-                    .set_hard_reload_on_bind(&tab, ignore_cache);
+                self.bridge.lock().defer_reload(&tab, ignore_cache);
             }
             Err(problem) if problem.is_gone() => {
                 let eligible = self.store.read(|state| {
@@ -444,9 +452,11 @@ impl AppCoordinator {
                             )
                     })
                 });
-                self.bridge
-                    .lock()
-                    .set_hard_reload_on_bind(&tab, ignore_cache && eligible);
+                if eligible {
+                    self.bridge.lock().defer_reload(&tab, ignore_cache);
+                } else {
+                    self.bridge.lock().cancel_reload(&tab);
+                }
             }
             Err(problem) => {
                 log::warn!("{tab} couldn't reload: {problem}");
