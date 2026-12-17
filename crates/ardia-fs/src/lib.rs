@@ -1,4 +1,6 @@
 #[cfg(unix)]
+pub mod atomic;
+#[cfg(unix)]
 pub mod beneath;
 #[cfg(windows)]
 pub mod beneath_windows;

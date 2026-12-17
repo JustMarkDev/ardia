@@ -1826,7 +1826,7 @@
         "crates/ardia-ui/src/host_data.rs#pub fn crx_paths",
         "crates/ardia-app/src/extensions.rs#pub(crate) fn install_dropped_crx",
         "crates/ardia-ui/src/tests/media.rs#a_drop_installs_nothing_unless_every_file_is_a_crx_on_disk",
-        "crates/ardia-app/src/extensions.rs#pub fn stage_dropped_crx"
+        "crates/ardia-app/src/extensions/staging/unix.rs#pub fn stage_dropped_crx"
       ],
       "count": 1
     },
@@ -3148,8 +3148,8 @@
       "source": "other-app",
       "guard": "Windows copies only a bounded regular .crx from an absolute path into a newly created folder beneath the held app staging root. The engine receives the staged copy. Cleanup keeps the folder identity and removes only its marked staging files.",
       "checks": [
-        "crates/ardia-app/src/extensions.rs#pub fn stage_dropped_crx",
-        "crates/ardia-app/src/extensions.rs#fn reclaim_one"
+        "crates/ardia-app/src/extensions/staging/windows.rs#pub fn stage_dropped_crx",
+        "crates/ardia-app/src/extensions/staging/windows.rs#fn reclaim_one"
       ],
       "detected": false
     },

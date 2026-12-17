@@ -32,7 +32,8 @@ process-wide-mutable-static crates/ardia-app/src/control_targets.rs target gener
 process-wide-mutable-static crates/ardia-telemetry/src/counted.rs shared timer wheel for counted delayed work across the process; process-wide by nature
 process-wide-mutable-static crates/ardia-app/src/download_hooks.rs download hooks loaded from config; per-coordinator, candidate for Bridge
 process-wide-mutable-static crates/ardia-app/src/engine_cli_counts.rs CLI engine-command tallies and a weak handle to the coordinator that reports them; candidate for Bridge
-process-wide-mutable-static crates/ardia-app/src/extensions.rs extension staging and load-report bookkeeping for this run; per-coordinator, candidate for Bridge
+process-wide-mutable-static crates/ardia-app/src/extensions.rs extension load-report bookkeeping for this run; per-coordinator, candidate for Bridge
+process-wide-mutable-static crates/ardia-app/src/extensions/staging/mod.rs extension staging bookkeeping for this run; per-coordinator, candidate for Bridge
 process-wide-mutable-static crates/ardia-fs/src/file_coordination.rs file-coordination writes waiting in this process
 process-wide-mutable-static crates/ardia-app/src/import.rs last save time per import folder; per-coordinator, candidate for Bridge
 process-wide-mutable-static crates/ardia-app/src/intro_music.rs the onboarding track playing on the process's one audio output

@@ -87,23 +87,9 @@ pub fn remove_if_unchanged(path: &Path, opened: &Metadata) {
     let _ = std::fs::remove_file(path);
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 pub fn opened_path(file: &File) -> Option<PathBuf> {
-    use std::os::unix::ffi::OsStrExt;
-    use std::os::unix::io::AsRawFd;
-    let mut buffer = vec![0u8; libc::PATH_MAX as usize];
-    let read = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, buffer.as_mut_ptr()) };
-    if read == -1 {
-        return None;
-    }
-    let end = buffer.iter().position(|b| *b == 0)?;
-    Some(PathBuf::from(std::ffi::OsStr::from_bytes(&buffer[..end])))
-}
-
-#[cfg(all(unix, not(target_os = "macos")))]
-pub fn opened_path(file: &File) -> Option<PathBuf> {
-    use std::os::unix::io::AsRawFd;
-    std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())).ok()
+    crate::atomic::directory_path(file)
 }
 
 #[cfg(windows)]
