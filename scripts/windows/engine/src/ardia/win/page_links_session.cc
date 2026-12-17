@@ -43,6 +43,20 @@ void PageLinks::FrameCommitted(content::RenderFrameHost* frame,
     for (const auto& entry : contexts_) {
       SendConfig(entry.first);
     }
+    pending_restore_frames_.clear();
+    GetWebContents().ForEachRenderFrameHost(
+        [this](content::RenderFrameHost* active) {
+          if (active->IsActive()) {
+            pending_restore_frames_.insert(
+                active->GetDevToolsFrameToken().ToString());
+          }
+        });
+  } else if (frame) {
+    if (frame->IsInPrimaryMainFrame()) {
+      pending_restore_frames_.clear();
+    } else {
+      pending_restore_frames_.erase(frame->GetDevToolsFrameToken().ToString());
+    }
   }
 }
 
@@ -65,8 +79,11 @@ void PageLinks::Note(std::string_view what, bool failed) {
 void PageLinks::ResetSession() {
   host_ = nullptr;
   contexts_.clear();
+  pending_restore_frames_.clear();
   script_id_.reset();
   replacing_.reset();
+  registered_config_ = -1;
+  registered_key_.clear();
   enabling_ = false;
   registering_ = false;
   std::map<int, Answer> pending = std::move(pending_);
@@ -134,6 +151,7 @@ bool PageLinks::Attach() {
   ++session_;
   UnmarkEngineDevTools(&GetWebContents());
   contexts_.clear();
+  pending_restore_frames_.clear();
   Register();
   Note("links attached");
   return true;
@@ -178,6 +196,7 @@ void PageLinks::AddScript(bool run_now) {
   params.Set("worldName", kWorld);
   params.Set("runImmediately", run_now);
   registered_config_ = ConfigGeneration();
+  registered_key_ = PageKey();
   Call("Page.addScriptToEvaluateOnNewDocument", std::move(params),
        base::BindOnce(&PageLinks::ScriptAdded, weak_factory_.GetWeakPtr()));
 }
@@ -193,6 +212,8 @@ void PageLinks::ScriptAdded(std::optional<base::DictValue> added) {
   replacing_.reset();
   if (!id) {
     script_id_ = std::move(replaced);
+    registered_config_ = -1;
+    registered_key_.clear();
     Recover();
     return;
   }
@@ -204,7 +225,7 @@ void PageLinks::ScriptAdded(std::optional<base::DictValue> added) {
     Call("Page.removeScriptToEvaluateOnNewDocument", std::move(old),
          base::DoNothing());
   }
-  if (registered_config_ != ConfigGeneration()) {
+  if (!ConfigCurrent()) {
     PushConfig();
   }
 }
@@ -242,7 +263,12 @@ void PageLinks::ContextCreated(const base::DictValue& params) {
     return;
   }
   contexts_[*id] = Context{*frame_id};
-  SendConfig(*id);
+  const bool restored_frame = pending_restore_frames_.erase(*frame_id) > 0;
+  if (script_id_ && !registering_ && !ConfigCurrent()) {
+    PushConfig();
+  } else if (restored_frame || registering_ || !ConfigCurrent()) {
+    SendConfig(*id);
+  }
 }
 
 void PageLinks::NoteReportForTest(const std::string& kind,
@@ -305,7 +331,9 @@ void PageLinks::DispatchProtocolMessage(content::DevToolsAgentHost* agent_host,
   const std::string_view text = base::as_string_view(message);
   if (text.starts_with("{\"method\":\"Runtime.console") ||
       text.starts_with("{\"method\":\"Runtime.exception") ||
-      text.starts_with("{\"method\":\"Page.")) {
+      text.starts_with("{\"method\":\"Page.") ||
+      (text.starts_with("{\"method\":\"Runtime.executionContextCreated\"") &&
+       text.find(kWorld) == std::string_view::npos)) {
     return;
   }
   std::optional<base::DictValue> parsed = base::JSONReader::ReadDict(
@@ -382,12 +410,16 @@ void PageLinks::SendConfig(int context) {
                         ConfigJson() + ");");
 }
 
+bool PageLinks::ConfigCurrent() {
+  return registered_config_ == ConfigGeneration() &&
+         registered_key_ == PageKey();
+}
+
 void PageLinks::PushConfig() {
   for (const auto& entry : contexts_) {
     SendConfig(entry.first);
   }
-  if (!script_id_ || registering_ ||
-      registered_config_ == ConfigGeneration()) {
+  if (!script_id_ || registering_ || ConfigCurrent()) {
     return;
   }
   replacing_ = std::move(script_id_);

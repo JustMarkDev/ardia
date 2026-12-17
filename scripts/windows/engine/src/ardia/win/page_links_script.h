@@ -141,17 +141,14 @@ inline constexpr char kLinkScript[] = R"JS((() => {
     }),
     listen,
   );
-  addEventListener(
-    "click",
-    guard((e) => {
-      const shown = peeked;
-      if (!shown || !e.isTrusted || e.timeStamp !== shown.stamp || !e.composedPath().includes(shown.link)) return;
-      peeked = null;
-      e.preventDefault();
-      e.stopImmediatePropagation();
-    }),
-    listen,
-  );
+  const consumePeekClick = guard((e) => {
+    const shown = peeked;
+    if (!shown || e.timeStamp !== shown.stamp || !e.composedPath().includes(shown.link)) return false;
+    peeked = null;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    return true;
+  });
   const peekSiteLink = (e, link) => {
     if (e.defaultPrevented) return;
     const url = linkUrl(link);
@@ -168,35 +165,42 @@ inline constexpr char kLinkScript[] = R"JS((() => {
     const url = linkUrl(link);
     if (url && /^https?:/i.test(url)) send("newTabLink", { url });
   };
+  const noteLinkClick = guard((e) => {
+    const site = siteClick;
+    siteClick = null;
+    if (e.button !== 0 || !plainPress(e)) return;
+    const hit = linkAt(e);
+    if (!peekable(hit)) return;
+    const forSite = !!site && e.timeStamp === site.stamp && e.composedPath().includes(site.link);
+    const link = forSite ? site.link : hit.link;
+    let decided = false;
+    const decide = guard((ev) => {
+      if (ev !== e || decided) return;
+      decided = true;
+      if (forSite && replacesPage(link)) return peekSiteLink(e, link);
+      noteNewTabLink(e, link);
+    });
+    window.addEventListener("click", decide, { signal: stopping.signal });
+    setTimeout(
+      guard(() => {
+        window.removeEventListener("click", decide);
+        if (decided) return;
+        decided = true;
+        if (forSite && replacesPage(link)) return;
+        noteNewTabLink(e, link);
+      }),
+      0,
+    );
+  });
   addEventListener(
     "click",
-    guard((e) => {
-      const site = siteClick;
-      siteClick = null;
-      if (!e.isTrusted || e.button !== 0 || !plainPress(e)) return;
-      const hit = linkAt(e);
-      if (!peekable(hit)) return;
-      const forSite = !!site && e.timeStamp === site.stamp && e.composedPath().includes(site.link);
-      const link = forSite ? site.link : hit.link;
-      let decided = false;
-      const decide = guard((ev) => {
-        if (ev !== e || decided) return;
-        decided = true;
-        if (forSite && replacesPage(link)) return peekSiteLink(e, link);
-        noteNewTabLink(e, link);
-      });
-      window.addEventListener("click", decide, { signal: stopping.signal });
-      setTimeout(
-        guard(() => {
-          window.removeEventListener("click", decide);
-          if (decided) return;
-          decided = true;
-          if (forSite && replacesPage(link)) return;
-          noteNewTabLink(e, link);
-        }),
-        0,
-      );
-    }),
+    (e) => {
+      if (!e.isTrusted) {
+        siteClick = null;
+        return;
+      }
+      if (!consumePeekClick(e)) noteLinkClick(e);
+    },
     listen,
   );
   globalThis.ardiaPeek = {

@@ -99,6 +99,7 @@ struct WebContents {
   std::string title = "Speedometer";
   NavigationController& GetController() { return controller; }
   bool ShouldShowLoadingUI() const { return shows_loading_ui; }
+  bool IsLoading() const { return shows_loading_ui; }
   const GURL& GetVisibleURL() const { return visible; }
   const GURL& GetLastCommittedURL() const { return committed; }
   std::string GetTitle() const { return title; }
@@ -195,6 +196,8 @@ class DesktopTabObserver {
   content::WebContents* web_contents() const { return contents_; }
   void SendNavigation() {
     navigation_pending_ = false;
+    const bool no_page = left_by_download_ && !contents_->IsLoading();
+    last_visible_url_ = no_page ? std::string() : contents_->GetVisibleURL().spec();
     const bool shows_loading_ui = contents_->ShouldShowLoadingUI();
     auto& controller = contents_->GetController();
     load_signals_.NoteLoadingUi(shows_loading_ui);
@@ -215,6 +218,8 @@ class DesktopTabObserver {
   content::WebContents* contents_;
   Log* log_;
   bool navigation_pending_ = false;
+  bool left_by_download_ = false;
+  std::string last_visible_url_;
   ardia::LoadSignals load_signals_;
   base::WeakPtrFactory<DesktopTabObserver> weak_factory_{this};
 };
@@ -342,9 +347,9 @@ void AppHostStartsLoadingBeforeProgress() {
   ExpectLog(w.log, {"nav:L1B0", "progress:0.1", "progress:0.6", "progress:1", "nav:L0B0"},
             "the app host lands the final progress before isLoading turns off");
   w.observer.DidStopLoading();
-  DrainPostedTasks();
-  ExpectLog(w.log, {"nav:L1B0", "progress:0.1", "progress:0.6", "progress:1", "nav:L0B0", "nav:L0B0"},
-            "the stop still sends its usual queued navigation once the tasks run");
+  Expect(DrainPostedTasks() == 0, "a stop the progress already reported queues no navigation");
+  ExpectLog(w.log, {"nav:L1B0", "progress:0.1", "progress:0.6", "progress:1", "nav:L0B0"},
+            "the stop sends no second navigation once isLoading is already off");
 }
 
 void AppHostFastLoadKeepsBothEdges() {
@@ -361,11 +366,11 @@ void AppHostPromotesAnIframeLoad() {
   AppWorld w;
   w.observer.DidStartLoading();
   w.observer.LoadProgressChanged(0.3);
-  Expect(DrainPostedTasks() == 1, "an iframe load start queues its usual navigation");
+  Expect(DrainPostedTasks() == 0, "an iframe load that never shows loading queues no navigation");
   w.contents.shows_loading_ui = true;
   w.observer.LoadProgressChanged(0.2);
   w.observer.LoadProgressChanged(0.4);
-  ExpectLog(w.log, {"nav:L0B0", "nav:L1B0", "progress:0.2", "progress:0.4"},
+  ExpectLog(w.log, {"nav:L1B0", "progress:0.2", "progress:0.4"},
             "a top-frame navigation during an iframe load shows isLoading before its progress");
 }
 
@@ -389,6 +394,18 @@ void AppHostReportsIframeHistory() {
   ExpectLog(w.log, {"nav:L0B1"}, "the app host reports an iframe's history change once");
 }
 
+void AppHostReportsVisibleUrlChangeWhileLoading() {
+  AppWorld w;
+  w.contents.shows_loading_ui = true;
+  w.contents.visible = GURL{"https://first.test/"};
+  w.observer.NoteLoadingChange();
+  ExpectLog(w.log, {"nav:L1B0"}, "initial navigation sends immediately when loading flips on");
+  w.contents.visible = GURL{"https://second.test/"};
+  w.observer.NoteLoadingChange();
+  Expect(DrainPostedTasks() == 1, "a visible URL change while still loading queues a navigation");
+  ExpectLog(w.log, {"nav:L1B0", "nav:L1B0"}, "the queued navigation reports the updated visible URL");
+}
+
 int main() {
   SubframeStormStaysQuiet();
   TopFrameFinishesWhileAnIframeKeepsLoading();
@@ -400,6 +417,7 @@ int main() {
   AppHostPromotesAnIframeLoad();
   AppHostQueuedUpdatesCollapse();
   AppHostReportsIframeHistory();
+  AppHostReportsVisibleUrlChangeWhileLoading();
   if (failures) return 1;
   std::printf("tab loading scenarios passed\n");
   return 0;

@@ -342,13 +342,15 @@ int main(int argc, char** argv) {
     assert(command->SwitchCount("disable-features") == 1);
     assert(command->GetSwitchValueASCII("enable-features") ==
            "V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,"
-           "V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads");
+           "V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,"
+           "Canvas2dDeferredFlush");
     assert(command->SwitchCount("enable-features") == 1);
   } else if (scenario == "qualified-features") {
     assert(command->GetSwitchValueASCII("enable-features") ==
            "V8ConcurrentSparkplug.A:V8ConcurrentSparkplugMaxThreads/2,"
            "*V8ConcurrentMaglevHighPriorityThreads,"
-           "V8ConcurrentSparkplugHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads");
+           "V8ConcurrentSparkplugHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,"
+           "Canvas2dDeferredFlush");
     assert(command->SwitchCount("enable-features") == 1);
   } else if (scenario == "user-features") {
     assert(command->GetSwitchValueASCII("disable-features") ==
@@ -361,7 +363,8 @@ int main(int argc, char** argv) {
     assert(command->GetSwitchValueASCII("enable-features") ==
            "Example,V8ConcurrentSparkplug<Trial,V8ConcurrentSparkplugHighPriorityThreads,"
            "V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,"
-           "BrowserInitiatedAutomaticPictureInPicture,WebContentsDiscard,WebUICodeCache");
+           "Canvas2dDeferredFlush,BrowserInitiatedAutomaticPictureInPicture,WebContentsDiscard,"
+           "WebUICodeCache");
     assert(command->SwitchCount("enable-features") == 1);
     ardiacore::MergeLinuxFeatures(command, "disable-features", "HardwareMediaKeyHandling");
     assert(command->GetSwitchValueASCII("disable-features") ==
@@ -599,13 +602,39 @@ class LaunchSwitchTests(unittest.TestCase):
         self.run_case('package', f'user-data-dir={self.user}', environment={'FIXTURE_EXE_DIR': str(real), 'ARDIA_PACKAGE_DIR': str(scratch), 'FIXTURE_PACKAGE_DIR': str(scratch), 'FIXTURE_VERSION': '0.0.1'})
         self.run_case('package', f'user-data-dir={self.user}', environment={'FIXTURE_EXE_DIR': str(real), 'ARDIA_PACKAGE_DIR': 'relative/dir', 'FIXTURE_PACKAGE_DIR': str(real), 'FIXTURE_VERSION': '1.0.0'})
 
+    def test_canvas_deferred_flush_is_on_unless_explicitly_disabled(self):
+        v8 = (
+            'V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,'
+            'V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads'
+        )
+        self.run_case(
+            'frozen-memory-poll',
+            'disable-features=Canvas2dDeferredFlush',
+            environment={
+                'FIXTURE_DISABLED_FEATURES': (
+                    'Canvas2dDeferredFlush,DevToolsAcceptDebuggingConnections,'
+                    'MemoryMeasurementInFreezingPolicy'
+                ),
+                'FIXTURE_ENABLED_FEATURES': v8,
+            },
+        )
+        self.run_case(
+            'frozen-memory-poll',
+            'enable-features=Example',
+            environment={
+                'FIXTURE_DISABLED_FEATURES': 'DevToolsAcceptDebuggingConnections,MemoryMeasurementInFreezingPolicy',
+                'FIXTURE_ENABLED_FEATURES': f'Example,{v8},Canvas2dDeferredFlush',
+            },
+        )
+
     def test_chrome_inspect_approval_mode_never_replaces_the_control_server(self):
         self.run_case('approval', 'disable-features=DevToolsAcceptDebuggingConnections:x')
 
     def test_frozen_tab_memory_poll_stays_disabled_unless_explicitly_enabled(self):
         v8 = (
             'V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,'
-            'V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads'
+            'V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,'
+            'Canvas2dDeferredFlush'
         )
         for enable_entry in (
             'MemoryMeasurementInFreezingPolicy',

@@ -37,6 +37,7 @@ constexpr char kV8HighPriorityFeatures[] =
     "V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,"
     "V8ConcurrentMaglevHighPriorityThreads,"
     "V8ConcurrentMarkingHighPriorityThreads";
+constexpr char kCanvasDeferredFlushFeature[] = "Canvas2dDeferredFlush";
 constexpr char kProfileDiskCacheBytes[] = "536870912";
 constexpr size_t kVersionLimit = 64;
 
@@ -533,6 +534,9 @@ void InitializeLinuxLaunchConfig() {
     }
   }
   MergeLinuxFeatures(command, kEnableFeaturesSwitch, kV8HighPriorityFeatures);
+  MergeLinuxFeaturesUnlessListed(command, kEnableFeaturesSwitch,
+                                 kCanvasDeferredFlushFeature,
+                                 kDisableFeaturesSwitch);
   MergeLinuxFeatures(command, kDisableFeaturesSwitch, kApprovalDebuggingFeature);
   MergeLinuxFeaturesUnlessListed(command, kDisableFeaturesSwitch,
                                  kFrozenTabMemoryPollFeature,

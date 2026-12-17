@@ -272,6 +272,7 @@ class DesktopTabObserver : public content::WebContentsObserver,
   desktop_media::DesktopMediaSessionSample media_session_sample_;
   std::optional<media_session::MediaPosition> media_position_;
   std::optional<desktop_media::DesktopNowPlaying> last_now_playing_;
+  std::string last_visible_url_;
   std::string last_security_json_;
   std::optional<std::pair<int, int>> unresponsive_;
   base::RepeatingClosure hang_monitor_restarter_;

@@ -3,6 +3,7 @@
 
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -93,6 +94,7 @@ class PageLinks : public content::WebContentsUserData<PageLinks>,
   void Call(const std::string& method, base::DictValue params, Answer answer);
   void Evaluate(int context, const std::string& expression);
   void PushConfig();
+  bool ConfigCurrent();
   std::string ConfigJson();
   std::string PageKey();
   bool PeeksOtherSites();
@@ -113,9 +115,11 @@ class PageLinks : public content::WebContentsUserData<PageLinks>,
   int next_id_ = 1;
   std::map<int, Answer> pending_;
   std::map<int, Context> contexts_;
+  std::set<std::string> pending_restore_frames_;
   std::optional<std::string> script_id_;
   std::optional<std::string> replacing_;
-  int registered_config_ = 0;
+  int registered_config_ = -1;
+  std::string registered_key_;
   bool enabling_ = false;
   bool registering_ = false;
   int session_ = 0;

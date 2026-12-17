@@ -121,7 +121,8 @@ DesktopTabObserver::DesktopTabObserver(
       content::WebContentsUserData<DesktopTabObserver>(*contents),
       key_(std::move(key)),
       delegate_(std::move(delegate)),
-      discarded_(contents->WasDiscarded()) {}
+      discarded_(contents->WasDiscarded()),
+      last_visible_url_(contents->GetVisibleURL().spec()) {}
 
 DesktopTabObserver::~DesktopTabObserver() {
   media_session_receiver_.reset();
@@ -266,10 +267,14 @@ void DesktopTabObserver::SendPendingNavigation() {
 }
 
 void DesktopTabObserver::NoteLoadingChange() {
-  if (load_signals_.shows_loading_ui() !=
-      web_contents()->ShouldShowLoadingUI()) {
+  content::WebContents* contents = web_contents();
+  const bool no_page = left_by_download_ && !contents->IsLoading();
+  const std::string visible_url =
+      no_page ? std::string() : contents->GetVisibleURL().spec();
+  if (load_signals_.shows_loading_ui() != contents->ShouldShowLoadingUI() ||
+      no_page) {
     SendNavigation();
-  } else {
+  } else if (visible_url != last_visible_url_) {
     NoteNavigation();
   }
 }
@@ -292,8 +297,11 @@ void DesktopTabObserver::SendNavigation() {
   }
   content::NavigationController& controller = contents->GetController();
   const bool no_page = left_by_download_ && !contents->IsLoading();
+  const std::string visible_url =
+      no_page ? std::string() : contents->GetVisibleURL().spec();
+  last_visible_url_ = visible_url;
   base::DictValue data;
-  data.Set("url", no_page ? std::string() : contents->GetVisibleURL().spec());
+  data.Set("url", visible_url);
   data.Set("title",
            no_page ? std::string() : base::UTF16ToUTF8(contents->GetTitle()));
   const bool shows_loading_ui = contents->ShouldShowLoadingUI();
