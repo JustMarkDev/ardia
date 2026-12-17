@@ -7,7 +7,7 @@ UBO_REPO="imputnet/uBlock"
 UBO_VERSION="1.77.4-4"
 UBO_SHA256="f09711455a572af42c925cb38746a4c6f001472b9d95d81edd15d5601ac9fe6d"
 UBO_KEY="MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyqQYDhKkM6NlQjOgb11DpHQHsqvK4IMPDIDhvmR47JDGOrf/UyI6+wmx9MfMuqzUBFigip+57UUr+mWoWtI4eNga1zKb8wEphTDmm0Oo0NHInSlN5t8FmUEPjJ0WVf+CiwA3ucf32OAe+1akOLtMAgHqe4jax7k/b69miKDz3gvi7lEPmP+H4XDoQ3dOSgEHyjyP4Nf7QgPPrvK2zkB+8q17T0w2bTApETDDkr45K563pxBqb7i9JmYPP+sXQEB8qDevA5BlPAYBAINFZPOO+SOPpMUguOSA/eb1mjNcfLMGwJs1Zn5ejxqT3RgceqjrN86AgpQvCVeqFtcal/LZFwIDAQAB"
-UBO_PATCH="44"
+UBO_PATCH="45"
 ubo="$vendor/ubo"
 stamp="$UBO_VERSION-$UBO_PATCH"
 installed() { [ -f "$ubo/.version" ] && [ "$(cat "$ubo/.version")" = "$stamp" ]; }
@@ -224,6 +224,35 @@ patch("js/start.js",
       "            return;\n"
       "        }\n",
       "")
+patch("js/start.js",
+      "        let needEmergencyUpdate = false;\n"
+      "        const entries = await io.getUpdateAges({\n"
+      "            filters: µb.selectedFilterLists,\n"
+      "            internal: [ '*' ],\n"
+      "        });\n"
+      "        for ( const entry of entries ) {\n"
+      "            if ( entry.ageNormalized < 2 ) { continue; }\n"
+      "            needEmergencyUpdate = true;\n"
+      "            break;\n"
+      "        }\n"
+      "        const updateDelay = needEmergencyUpdate\n"
+      "            ? 2000\n"
+      "            : µb.hiddenSettings.autoUpdateDelayAfterLaunch * 1000;\n"
+      "        µb.scheduleAssetUpdater({\n"
+      "            auto: true,\n"
+      "            updateDelay,\n"
+      "            fetchDelay: needEmergencyUpdate ? 1000 : undefined\n"
+      "        });\n",
+      "        µb.scheduleAssetUpdater({\n"
+      "            auto: true,\n"
+      "            updateDelay: µb.hiddenSettings.autoUpdateDelayAfterLaunch * 1000,\n"
+      "        });\n")
+patch("js/start.js",
+      "            µb.scheduleAssetUpdater({ auto: true, updateDelay: 2000, fetchDelay : 1000 });\n",
+      "            µb.scheduleAssetUpdater({ auto: true, updateDelay: µb.hiddenSettings.autoUpdateDelayAfterLaunch * 1000 });\n")
+patch("js/storage.js",
+      "        this.badLists.size === 0 ? io.get('ublock-badlists') : false,\n",
+      "        this.badLists.size === 0 ? io.get('ublock-badlists', { favorLocal: true }) : false,\n")
 patch("js/storage.js",
       "    let loadingPromise;\n"
       "    let t0 = 0;\n",

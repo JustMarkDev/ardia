@@ -1,18 +1,19 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import vm from "node:vm";
 
-import { OfflineError, pinnedUblock } from "../../../scripts/lib/ublock-pinned.mjs";
+import { OfflineError, pinnedUblock, verifiedZip } from "../../../scripts/lib/ublock-pinned.mjs";
 import { dumpDom, dumpEnd, QUIET_CHROME_FLAGS } from "./headless-dom.mjs";
 
 const SCRIPTS = {
   ardiacore: new URL("../scripts/ubo.sh", import.meta.url),
   gpui: new URL("../../../crates/ardia-app/resources/ubo.sh", import.meta.url),
 };
-const UBO_PATCHES = { ardiacore: "43", gpui: "44" };
+const UBO_PATCHES = { ardiacore: "45", gpui: "45" };
 const BAIT_CLASSES = ["advert-sidebar", "adrectangle"];
 const BAIT_STYLE = "display:block;position:absolute;left:-9999px;top:-9999px;width:300px;height:250px;visibility:visible";
 
@@ -179,5 +180,43 @@ test("both ubo.sh copies strip the first-run Chromium restart in js/start.js", (
       /patch\("js\/start\.js",\n\s+"        if \( lastVersionInt === 0 && vAPI\.webextFlavor\.soup\.has\('chromium'\) \) \{\\n"\n\s+"            vAPI\.app\.restart\(\);\\n"\n\s+"            return;\\n"\n\s+"        \}\\n",\n\s+""\)/,
       `${name}: strips the managed-storage first-run restart that races with webRequest`,
     );
+  }
+});
+
+test("both ubo.sh copies wait out the launch delay before the first update and read the bundled badlists at startup", () => {
+  for (const [name, script] of Object.entries(scripts)) {
+    assert.match(script, /"        let needEmergencyUpdate = false;\\n"[\s\S]*?"            updateDelay: µb\.hiddenSettings\.autoUpdateDelayAfterLaunch \* 1000,\\n"/, `${name}: stale lists no longer cut the launch delay to 2s`);
+    assert.match(script, /"            µb\.scheduleAssetUpdater\(\{ auto: true, updateDelay: 2000, fetchDelay : 1000 \}\);\\n",\n\s+"            µb\.scheduleAssetUpdater\(\{ auto: true, updateDelay: µb\.hiddenSettings\.autoUpdateDelayAfterLaunch \* 1000 \}\);\\n"\)/, `${name}: an overdue alarm at launch waits too`);
+    assert.match(script, /"        this\.badLists\.size === 0 \? io\.get\('ublock-badlists', \{ favorLocal: true \}\) : false,\\n"\)/, `${name}: badlists come from the bundle, not the network`);
+  }
+});
+
+test("both ubo.sh copies patch the pinned uBlock Origin into valid scripts", { timeout: 240_000 }, async (t) => {
+  let zip;
+  try {
+    zip = await verifiedZip();
+  } catch (error) {
+    if (error instanceof OfflineError) return t.skip(error.message);
+    throw error;
+  }
+  const dir = mkdtempSync(join(tmpdir(), "ubo-patch-"));
+  try {
+    for (const [name, url] of Object.entries(SCRIPTS)) {
+      const vendor = join(dir, name, "vendor");
+      const script = join(dir, name, "scripts/ubo.sh");
+      mkdirSync(join(vendor, "ubo"), { recursive: true });
+      mkdirSync(join(dir, name, "scripts"));
+      copyFileSync(zip, join(vendor, "ubo", `uBlock0_${/^UBO_VERSION="([^"]+)"/m.exec(scripts[name])[1]}.chromium.zip`));
+      copyFileSync(url, script);
+      execFileSync("bash", [script], { env: { ...process.env, PYTHONUTF8: "1", UBO_LOCKED: "1", UBO_VENDOR_DIR: vendor }, stdio: ["ignore", "ignore", "pipe"] });
+      const js = join(vendor, "ubo/ext/js");
+      for (const file of ["start.js", "storage.js"]) execFileSync(process.execPath, ["--check", join(js, file)]);
+      const start = readFileSync(join(js, "start.js"), "utf8");
+      assert.ok(!start.includes("needEmergencyUpdate") && !start.includes("updateDelay: 2000") && !start.includes("fetchDelay"), `${name}: no 2s update at launch`);
+      assert.equal(start.split("updateDelay: µb.hiddenSettings.autoUpdateDelayAfterLaunch * 1000").length, 3, name);
+      assert.match(readFileSync(join(js, "storage.js"), "utf8"), /io\.get\('ublock-badlists', \{ favorLocal: true \}\)/, name);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

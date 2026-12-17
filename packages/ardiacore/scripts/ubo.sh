@@ -7,7 +7,7 @@ UBO_REPO="imputnet/uBlock"
 UBO_VERSION="1.77.4-4"
 UBO_SHA256="f09711455a572af42c925cb38746a4c6f001472b9d95d81edd15d5601ac9fe6d"
 UBO_KEY="MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyqQYDhKkM6NlQjOgb11DpHQHsqvK4IMPDIDhvmR47JDGOrf/UyI6+wmx9MfMuqzUBFigip+57UUr+mWoWtI4eNga1zKb8wEphTDmm0Oo0NHInSlN5t8FmUEPjJ0WVf+CiwA3ucf32OAe+1akOLtMAgHqe4jax7k/b69miKDz3gvi7lEPmP+H4XDoQ3dOSgEHyjyP4Nf7QgPPrvK2zkB+8q17T0w2bTApETDDkr45K563pxBqb7i9JmYPP+sXQEB8qDevA5BlPAYBAINFZPOO+SOPpMUguOSA/eb1mjNcfLMGwJs1Zn5ejxqT3RgceqjrN86AgpQvCVeqFtcal/LZFwIDAQAB"
-UBO_PATCH="43"
+UBO_PATCH="45"
 ubo="$vendor/ubo"
 stamp="$UBO_VERSION-$UBO_PATCH"
 installed() { [ -f "$ubo/.version" ] && [ "$(cat "$ubo/.version")" = "$stamp" ]; }
@@ -16,23 +16,34 @@ if ! installed && [ -z "${UBO_LOCKED:-}" ]; then
   UBO_LOCKED=1 exec lockf -k -t 600 "$ubo/.lock" "$0"
 fi
 if ! installed; then
+  mkdir -p "$ubo"
   zip="$ubo/uBlock0_$UBO_VERSION.chromium.zip"
   if [ ! -f "$zip" ]; then
     url="https://github.com/$UBO_REPO/releases/download/$UBO_VERSION/uBlock0_$UBO_VERSION.chromium.zip"
     echo "Downloading $url"
-    curl -fL --retry 3 -o "$zip.part" "$url"
+    curl -fL --connect-timeout 15 --max-time 300 --speed-limit 1024 --speed-time 30 --retry 3 -o "$zip.part" "$url"
     mv "$zip.part" "$zip"
   fi
-  echo "$UBO_SHA256  $zip" | shasum -a 256 -c -
+  if command -v sha256sum >/dev/null 2>&1; then
+    echo "$UBO_SHA256  $zip" | sha256sum -c -
+  else
+    echo "$UBO_SHA256  $zip" | shasum -a 256 -c -
+  fi
   rm -rf "$ubo/unzip" "$ubo/ext.new" "$ubo/ext.old"
-  unzip -q "$zip" -d "$ubo/unzip"
+  py="$(command -v python3 || command -v python)"
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -q "$zip" -d "$ubo/unzip"
+  else
+    "$py" -I -m zipfile -e "$zip" "$ubo/unzip"
+  fi
   mv "$ubo/unzip/uBlock0.chromium" "$ubo/ext.new"
   rm -rf "$ubo/unzip"
-  python3 -I - "$ubo/ext.new" "$UBO_KEY" "$UBO_PATCH" <<'PY'
+  "$py" -I - "$ubo/ext.new" "$UBO_KEY" "$UBO_PATCH" <<'PY'
 import json, os, sys
 ext, key, level = sys.argv[1], sys.argv[2], sys.argv[3]
 path = os.path.join(ext, "manifest.json")
-manifest = json.load(open(path))
+with open(path, encoding="utf-8") as handle:
+    manifest = json.load(handle)
 manifest["key"] = key
 manifest["version_name"] = manifest["version"]
 manifest["version"] = f"{manifest['version']}.{level}"
@@ -52,9 +63,11 @@ if not isinstance(storage, dict) or "managed_schema" not in storage:
 del storage["managed_schema"]
 if not storage:
     del manifest["storage"]
-json.dump(manifest, open(path, "w"), indent=2)
+with open(path, "w", encoding="utf-8", newline="\n") as handle:
+    json.dump(manifest, handle, indent=2)
 assets_path = os.path.join(ext, "assets/assets.json")
-assets_registry = json.load(open(assets_path, encoding="utf-8"))
+with open(assets_path, encoding="utf-8") as handle:
+    assets_registry = json.load(handle)
 for key, entry in assets_registry.items():
     if not isinstance(entry, dict):
         continue
@@ -105,10 +118,49 @@ with open(assets_path, "w", encoding="utf-8", newline="\n") as handle:
     handle.write("\n")
 def patch(rel, old, new):
     path = os.path.join(ext, rel)
-    source = open(path).read()
+    with open(path, encoding="utf-8") as handle:
+        source = handle.read()
     if source.count(old) != 1:
         sys.exit(f"ubo.sh: {rel} no longer has exactly one {old.strip().splitlines()[0]!r}")
-    open(path, "w").write(source.replace(old, new))
+    with open(path, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(source.replace(old, new))
+patch("js/cachestorage.js",
+      """            const results = await Promise.all([
+                cacheAPIs[fastCache].keys(regex),
+                extensionStorage.get(null).catch(( ) => {}),
+            ]);
+            const keys = new Set(results[0]);
+            const bin = results[1] || {};
+            for ( const key of Object.keys(bin) ) {""",
+      """            const localKeys = () => extensionStorage.get(null).then(Object.keys);
+            const local = globalThis.chrome?.storage?.local;
+            const results = await Promise.all([
+                cacheAPIs[fastCache].keys(regex),
+                (typeof local?.getKeys === 'function'
+                    ? local.getKeys().catch(localKeys)
+                    : localKeys()).catch(() => []),
+            ]);
+            const keys = new Set(results[0]);
+            for ( const key of results[1] ) {""")
+patch("js/cachestorage.js",
+      """            const req = table.openCursor();
+            req.onsuccess = ev => {
+                const cursor = ev.target && ev.target.result;
+                if ( !cursor ) { return; }
+                if ( regex && regex.test(cursor.key) === false ) { return; }
+                keys.push(cursor.key);
+                cursor.continue();""",
+      """            const req = table.openKeyCursor();
+            req.onsuccess = ev => {
+                const cursor = ev.target && ev.target.result;
+                if ( !cursor ) { return; }
+                if ( !regex || regex.test(cursor.key) ) { keys.push(cursor.key); }
+                cursor.continue();""")
+patch("js/static-net-filtering.js",
+      """    const newLen = roundToFilterDataPageSize(len);""",
+      """    const extra = Math.min(filterData.length >>> 1, FILTER_DATA_PAGE_SIZE * 16);
+    const capacity = len + extra < 0x7fff0000 ? Math.max(len, filterData.length + extra) : len;
+    const newLen = roundToFilterDataPageSize(capacity);""")
 patch("js/about.js",
       "    dom.text('#aboutNameVer', `${appData.name} ${appData.version} (Helium)`);\n",
       "    dom.text('#aboutNameVer', appData.name + ' ' + appData.version);\n")
@@ -172,6 +224,35 @@ patch("js/start.js",
       "            return;\n"
       "        }\n",
       "")
+patch("js/start.js",
+      "        let needEmergencyUpdate = false;\n"
+      "        const entries = await io.getUpdateAges({\n"
+      "            filters: µb.selectedFilterLists,\n"
+      "            internal: [ '*' ],\n"
+      "        });\n"
+      "        for ( const entry of entries ) {\n"
+      "            if ( entry.ageNormalized < 2 ) { continue; }\n"
+      "            needEmergencyUpdate = true;\n"
+      "            break;\n"
+      "        }\n"
+      "        const updateDelay = needEmergencyUpdate\n"
+      "            ? 2000\n"
+      "            : µb.hiddenSettings.autoUpdateDelayAfterLaunch * 1000;\n"
+      "        µb.scheduleAssetUpdater({\n"
+      "            auto: true,\n"
+      "            updateDelay,\n"
+      "            fetchDelay: needEmergencyUpdate ? 1000 : undefined\n"
+      "        });\n",
+      "        µb.scheduleAssetUpdater({\n"
+      "            auto: true,\n"
+      "            updateDelay: µb.hiddenSettings.autoUpdateDelayAfterLaunch * 1000,\n"
+      "        });\n")
+patch("js/start.js",
+      "            µb.scheduleAssetUpdater({ auto: true, updateDelay: 2000, fetchDelay : 1000 });\n",
+      "            µb.scheduleAssetUpdater({ auto: true, updateDelay: µb.hiddenSettings.autoUpdateDelayAfterLaunch * 1000 });\n")
+patch("js/storage.js",
+      "        this.badLists.size === 0 ? io.get('ublock-badlists') : false,\n",
+      "        this.badLists.size === 0 ? io.get('ublock-badlists', { favorLocal: true }) : false,\n")
 patch("js/storage.js",
       "    let loadingPromise;\n"
       "    let t0 = 0;\n",

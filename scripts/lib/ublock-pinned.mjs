@@ -51,7 +51,7 @@ async function download(target, attempts = 3) {
   throw new OfflineError(`couldn't download uBlock Origin ${UBLOCK_VERSION} (${reasons.join(", ")})`);
 }
 
-async function verifiedZip() {
+export async function verifiedZip() {
   const vendored = join(ROOT, `packages/ardiacore/vendor/ubo/${ZIP}`);
   if (existsSync(vendored) && sha256(vendored) === UBLOCK_SHA256) return vendored;
   const cached = join(UBLOCK_CACHE, `${UBLOCK_SHA256}.zip`);
