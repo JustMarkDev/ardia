@@ -14,7 +14,7 @@ ignores:
   - third_party/**
   - crates/**/build.rs
   - crates/ardia-app/src/boot.rs
-  - crates/ardia-app/src/instance.rs
+  - crates/ardia-app/src/instance/**
   - crates/ardia-webkit/src/native_audit.rs
   - crates/ardia-hotpatch/**
 rule:

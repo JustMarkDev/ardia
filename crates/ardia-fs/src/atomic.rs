@@ -137,32 +137,111 @@ pub fn is_symlink(info: &libc::stat) -> bool {
     info.st_mode & libc::S_IFMT == libc::S_IFLNK
 }
 
-pub fn read_dir_names(dir: impl AsFd) -> io::Result<Vec<OsString>> {
+struct DirectoryStream(std::ptr::NonNull<libc::DIR>);
+
+impl Drop for DirectoryStream {
+    fn drop(&mut self) {
+        unsafe { libc::closedir(self.0.as_ptr()) };
+    }
+}
+
+pub fn read_dir_names_matching(
+    dir: impl AsFd,
+    limit: usize,
+    mut keep: impl FnMut(&OsStr) -> bool,
+) -> io::Result<Vec<OsString>> {
+    if limit == 0 {
+        return Ok(Vec::new());
+    }
     let copy = owned_fd(posix::listing_copy(dir.as_fd().as_raw_fd()))?;
     let stream = unsafe { libc::fdopendir(copy.as_raw_fd()) };
-    if stream.is_null() {
-        return Err(io::Error::last_os_error());
-    }
+    let stream =
+        DirectoryStream(std::ptr::NonNull::new(stream).ok_or_else(io::Error::last_os_error)?);
     let _ = copy.into_raw_fd();
     let mut names = Vec::new();
-    loop {
+    while names.len() < limit {
         posix::clear_errno();
-        let entry = unsafe { libc::readdir(stream) };
+        let entry = unsafe { libc::readdir(stream.0.as_ptr()) };
         if entry.is_null() {
             let problem = io::Error::last_os_error();
             if problem.raw_os_error().is_some_and(|code| code != 0) {
-                unsafe { libc::closedir(stream) };
                 return Err(problem);
             }
             break;
         }
         let name = unsafe { CStr::from_ptr((*entry).d_name.as_ptr()) };
         if name.to_bytes() != b"." && name.to_bytes() != b".." {
-            names.push(OsStr::from_bytes(name.to_bytes()).to_owned());
+            let entry_name = OsStr::from_bytes(name.to_bytes());
+            if keep(entry_name) {
+                names.push(entry_name.to_owned());
+            }
         }
     }
-    unsafe { libc::closedir(stream) };
     Ok(names)
+}
+
+pub fn read_dir_names_limited(dir: impl AsFd, limit: usize) -> io::Result<Vec<OsString>> {
+    read_dir_names_matching(dir, limit, |_| true)
+}
+
+pub fn read_dir_names(dir: impl AsFd) -> io::Result<Vec<OsString>> {
+    read_dir_names_limited(dir, usize::MAX)
+}
+
+pub fn fchmod(fd: impl AsFd, mode: libc::mode_t) -> io::Result<()> {
+    check_zero(unsafe { libc::fchmod(fd.as_fd().as_raw_fd(), mode) })
+}
+
+pub fn read_link_at(dir: impl AsFd, name: impl AsRef<OsStr>) -> io::Result<PathBuf> {
+    let name = c_os_str(name.as_ref())?;
+    let mut size = 256usize;
+    loop {
+        let mut buffer = vec![0u8; size];
+        let read = unsafe {
+            libc::readlinkat(
+                dir.as_fd().as_raw_fd(),
+                name.as_ptr(),
+                buffer.as_mut_ptr().cast(),
+                buffer.len(),
+            )
+        };
+        if read < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let read = read as usize;
+        if read < buffer.len() {
+            buffer.truncate(read);
+            return Ok(PathBuf::from(OsStr::from_bytes(&buffer)));
+        }
+        size = size
+            .checked_mul(2)
+            .ok_or_else(|| io::Error::from_raw_os_error(libc::ENAMETOOLONG))?;
+    }
+}
+
+pub fn rename_raw(
+    from_dir: RawFd,
+    from: impl AsRef<OsStr>,
+    to_dir: RawFd,
+    to: impl AsRef<OsStr>,
+) -> io::Result<()> {
+    let from = c_os_str(from.as_ref())?;
+    let to = c_os_str(to.as_ref())?;
+    check_zero(unsafe { libc::renameat(from_dir, from.as_ptr(), to_dir, to.as_ptr()) })
+}
+
+pub fn rename_at(
+    from_dir: impl AsFd,
+    from: impl AsRef<OsStr>,
+    to_dir: impl AsFd,
+    to: impl AsRef<OsStr>,
+) -> io::Result<()> {
+    rename_raw(
+        from_dir.as_fd().as_raw_fd(),
+        from,
+        to_dir.as_fd().as_raw_fd(),
+        to,
+    )
 }
 
 #[cfg(target_os = "macos")]
@@ -449,5 +528,41 @@ mod tests {
             fstat_at(&root, "sub").unwrap_err().kind(),
             io::ErrorKind::NotFound
         );
+    }
+
+    #[test]
+    fn limited_and_matching_dir_reads_rename_read_link_and_fchmod_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = open_dir(dir.path()).unwrap();
+        for name in ["a.json", "b.txt", "c.json", "d.json"] {
+            std::fs::write(dir.path().join(name), b"x").unwrap();
+        }
+        assert!(read_dir_names_limited(&root, 0).unwrap().is_empty());
+        assert_eq!(read_dir_names_limited(&root, 2).unwrap().len(), 2);
+        let mut jsons = read_dir_names_matching(&root, 2, |name| {
+            name.to_str().is_some_and(|s| s.ends_with(".json"))
+        })
+        .unwrap();
+        assert_eq!(jsons.len(), 2);
+        jsons.sort();
+        assert!(jsons.iter().all(|n| n.to_string_lossy().ends_with(".json")));
+
+        rename_at(&root, "b.txt", &root, "a.json").unwrap();
+        assert_eq!(
+            fstat_at(&root, "b.txt").unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+
+        let target = format!("private/{}", "segment/".repeat(40));
+        std::os::unix::fs::symlink(&target, dir.path().join("alias")).unwrap();
+        assert_eq!(
+            read_link_at(&root, "alias").unwrap(),
+            PathBuf::from(&target)
+        );
+
+        mkdir_at(&root, "priv", 0o755).unwrap();
+        let priv_fd = open_dir_at(&root, "priv").unwrap();
+        fchmod(&priv_fd, 0o700).unwrap();
+        assert_eq!(fstat(&priv_fd).unwrap().st_mode & 0o777, 0o700);
     }
 }
