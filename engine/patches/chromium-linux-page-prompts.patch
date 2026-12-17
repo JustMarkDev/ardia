@@ -221,7 +221,7 @@
        kPageActionWalletReminderNoticeElementId, is_user_gesture, web_contents,
 --- a/chrome/browser/ui/passwords/manage_passwords_ui_controller.cc
 +++ b/chrome/browser/ui/passwords/manage_passwords_ui_controller.cc
-@@ -1593,8 +1593,14 @@
+@@ -1598,8 +1598,14 @@
    }
  }
  
