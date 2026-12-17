@@ -120,7 +120,7 @@ const REVIEWED: &[(&str, &str)] = &[
         "pip_activation.rs observe_workspace_activations block",
         "no-telemetry",
     ),
-    ("plugins/official.rs download thread", "no-telemetry"),
+    ("plugins/official/fetch.rs download thread", "no-telemetry"),
     ("plugins/v3/mod.rs watch_theme executor", "no-telemetry"),
     ("plugins/v3/ui.rs install executor", "per-event"),
     ("power_up.rs start thread", "no-telemetry"),

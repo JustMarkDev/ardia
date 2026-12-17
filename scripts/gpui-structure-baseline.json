@@ -49,7 +49,6 @@
     "crates/ardia-app/src/media.rs": 812,
     "crates/ardia-app/src/notifications_freedesktop.rs": 1783,
     "crates/ardia-app/src/notifications_toast.rs": 672,
-    "crates/ardia-app/src/plugins/official.rs": 2263,
     "crates/ardia-app/src/plugins/programs.rs": 1460,
     "crates/ardia-app/src/plugins/v3/event_journal.rs": 831,
     "crates/ardia-app/src/plugins/v3/host/browser.rs": 979,

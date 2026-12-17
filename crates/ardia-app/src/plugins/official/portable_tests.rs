@@ -1,6 +1,9 @@
 use std::os::unix::fs::PermissionsExt;
 
+use super::archive::{Sink, parts};
+use super::extract::{Extract, archive_payload_as};
 use super::tests::{Entry, file, gz, tar};
+use super::tree::tree_pinned_as;
 use super::*;
 
 fn executable_archive(tool: &[u8]) -> Vec<u8> {
