@@ -2744,6 +2744,291 @@ fn windows_settings_puts_native_caption_buttons_in_the_top_right_toolbar(cx: &mu
 }
 
 #[gpui::test]
+fn windows_little_ardia_puts_native_caption_buttons_in_the_top_right_corner(
+    cx: &mut TestAppContext,
+) {
+    use crate::window::caption_buttons::{
+        WINDOWS_BUTTON_HEIGHT, WINDOWS_BUTTON_WIDTH, WINDOWS_STRIP_WIDTH,
+    };
+    use ardia_state::windows::WindowKind;
+    use gpui::WindowControlArea;
+    use std::sync::Arc;
+
+    let _windows = DrawnAsWindows::on();
+    let sharing = super::usage_sharing::sharing_on("windows-little-ardia-caption");
+    let host = crate::mock::MockUiHost::fresh();
+    host.set_window_corner(Some(crate::WindowCorner {
+        current: 8.0,
+        windowed: 16.0,
+    }));
+    let id = host
+        .open_window(WindowKind::LittleArdia, Some("https://news.example/story"))
+        .expect("a little window");
+    let shared: Arc<dyn UiHost> = host;
+    let little = cx
+        .update(|cx| {
+            crate::open_little_ardia_window(
+                shared,
+                crate::OpenWindowTarget {
+                    window_id: id,
+                    ..crate::OpenWindowTarget::default()
+                },
+                cx,
+            )
+        })
+        .expect("little ardia opens")
+        .downcast::<crate::little_ardia::LittleArdiaWindowView>()
+        .expect("little view");
+    let window: gpui::AnyWindowHandle = little.into();
+    let mut visual = VisualTestContext::from_window(window, cx);
+    visual.simulate_resize(gpui::size(gpui::px(900.0), gpui::px(640.0)));
+    visual.simulate_scale_factor_change(1.0);
+    little
+        .update(cx, |_, window, cx| {
+            window.refresh();
+            cx.notify();
+        })
+        .expect("little ardia stays open");
+    visual.run_until_parked();
+    let bounds = |visual: &mut VisualTestContext, selector: &'static str| {
+        visual
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is drawn"))
+    };
+    let controls = bounds(&mut visual, "little-ardia-window-controls");
+    let strip = bounds(&mut visual, "windows-caption-strip");
+    let minimize = bounds(&mut visual, "caption-minimize");
+    let maximize = bounds(&mut visual, "caption-maximize");
+    let close = bounds(&mut visual, "caption-close");
+    let back = bounds(&mut visual, "little-back");
+    let forward = bounds(&mut visual, "little-forward");
+    let address = bounds(&mut visual, "little-ardia-address");
+    let copy = bounds(&mut visual, "little-copy");
+    let open = bounds(&mut visual, "little-open");
+    let bar = bounds(&mut visual, "little-ardia-bar");
+    let viewport = visual.update(|window, _| window.viewport_size());
+
+    assert_eq!(strip.size.width, gpui::px(WINDOWS_STRIP_WIDTH));
+    assert_eq!(strip.size.height, gpui::px(WINDOWS_BUTTON_HEIGHT));
+    assert_eq!(controls.size.width, gpui::px(WINDOWS_STRIP_WIDTH));
+    assert_eq!(controls.size.height, gpui::px(WINDOWS_BUTTON_HEIGHT));
+    assert_eq!(controls.top(), gpui::px(0.0));
+    assert_eq!(controls.right(), gpui::px(f32::from(viewport.width)));
+    assert_eq!(strip.top(), gpui::px(0.0));
+    assert_eq!(strip.right(), gpui::px(f32::from(viewport.width)));
+    assert_eq!(controls.bottom(), gpui::px(WINDOWS_BUTTON_HEIGHT));
+    assert_eq!(bar.top(), gpui::px(0.0));
+    for (selector, button) in [
+        ("caption-minimize", minimize),
+        ("caption-maximize", maximize),
+        ("caption-close", close),
+    ] {
+        assert_eq!(
+            button.size.width,
+            gpui::px(WINDOWS_BUTTON_WIDTH),
+            "{selector}"
+        );
+        assert_eq!(
+            button.size.height,
+            gpui::px(WINDOWS_BUTTON_HEIGHT),
+            "{selector}"
+        );
+        assert_eq!(button.top(), gpui::px(0.0), "{selector}");
+        assert_eq!(
+            button.bottom(),
+            gpui::px(WINDOWS_BUTTON_HEIGHT),
+            "{selector}"
+        );
+        assert!(button.left() >= controls.left(), "{selector}");
+        assert!(button.right() <= controls.right(), "{selector}");
+    }
+    assert_eq!(minimize.left(), controls.left());
+    assert_eq!(maximize.left(), minimize.right());
+    assert_eq!(close.left(), maximize.right());
+    assert_eq!(close.right(), controls.right());
+    assert_eq!(
+        back.left(),
+        gpui::px(crate::little_ardia::small_chrome::SMALL_INSET),
+        "the old top-left controls are gone, so navigation starts at the bar inset"
+    );
+    assert!(back.right() <= forward.left());
+    assert!(forward.right() <= address.left());
+    assert!(
+        address.right() <= copy.left(),
+        "the address clears the trailing buttons: {address:?} vs {copy:?}"
+    );
+    assert!(copy.right() <= open.left());
+    assert!(
+        open.right() <= controls.left(),
+        "the trailing buttons clear the caption strip: {open:?} vs {controls:?}"
+    );
+    assert!(
+        visual.debug_bounds("caption-close-glyph").is_none(),
+        "the old inked close glyph is not drawn on Windows"
+    );
+    assert!(
+        visual.debug_bounds("caption-close-mark").is_some(),
+        "the native Windows close mark is drawn"
+    );
+
+    for (selector, area, button) in [
+        ("caption-minimize", WindowControlArea::Min, minimize),
+        ("caption-maximize", WindowControlArea::Max, maximize),
+        ("caption-close", WindowControlArea::Close, close),
+    ] {
+        visual.simulate_mouse_move(button.center(), None, gpui::Modifiers::none());
+        visual.run_until_parked();
+        assert_eq!(
+            visual.window_control_under_mouse(),
+            Some(area),
+            "{selector} is a native window control"
+        );
+    }
+
+    visual.simulate_scale_factor_change(1.25);
+    little
+        .update(cx, |_, window, cx| {
+            window.refresh();
+            cx.notify();
+        })
+        .expect("little ardia stays open");
+    visual.run_until_parked();
+    let controls_hi = bounds(&mut visual, "little-ardia-window-controls");
+    let strip_hi = bounds(&mut visual, "windows-caption-strip");
+    let minimize_hi = bounds(&mut visual, "caption-minimize");
+    let maximize_hi = bounds(&mut visual, "caption-maximize");
+    let close_hi = bounds(&mut visual, "caption-close");
+    let address_hi = bounds(&mut visual, "little-ardia-address");
+    let copy_hi = bounds(&mut visual, "little-copy");
+    let viewport_hi = visual.update(|window, _| window.viewport_size());
+    assert_eq!(controls_hi.top(), gpui::px(0.0));
+    assert_eq!(strip_hi.top(), gpui::px(0.0));
+    assert_eq!(controls_hi.right(), gpui::px(f32::from(viewport_hi.width)));
+    assert_eq!(strip_hi.right(), controls_hi.right());
+    assert_eq!(close_hi.right(), controls_hi.right());
+    assert_eq!(minimize_hi.left(), controls_hi.left());
+    assert_eq!(maximize_hi.left(), minimize_hi.right());
+    assert_eq!(close_hi.left(), maximize_hi.right());
+    assert!(
+        address_hi.right() <= copy_hi.left() && copy_hi.right() <= controls_hi.left(),
+        "the bar clears the caption strip at 125%: {address_hi:?}, {copy_hi:?}, {controls_hi:?}"
+    );
+
+    visual.simulate_scale_factor_change(1.0);
+    visual.simulate_resize(gpui::size(gpui::px(420.0), gpui::px(300.0)));
+    little
+        .update(cx, |_, window, cx| {
+            window.refresh();
+            cx.notify();
+        })
+        .expect("little ardia stays open");
+    visual.run_until_parked();
+    let controls_min = bounds(&mut visual, "little-ardia-window-controls");
+    let back_min = bounds(&mut visual, "little-back");
+    let address_min = bounds(&mut visual, "little-ardia-address");
+    let copy_min = bounds(&mut visual, "little-copy");
+    assert!(back_min.right() <= address_min.left());
+    assert!(
+        address_min.right() <= copy_min.left() && copy_min.right() <= controls_min.left(),
+        "the bar stays clear of the caption strip at the minimum width"
+    );
+
+    let _ = sharing.taken();
+    let mut visual = VisualTestContext::from_window(window, cx);
+    visual.simulate_resize(gpui::size(gpui::px(900.0), gpui::px(640.0)));
+    little
+        .update(cx, |_, window, cx| {
+            window.refresh();
+            cx.notify();
+        })
+        .expect("little ardia stays open");
+    visual.run_until_parked();
+    let maximize = bounds(&mut visual, "caption-maximize");
+    visual.simulate_mouse_down(
+        maximize.center(),
+        gpui::MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
+    visual.simulate_mouse_up(
+        maximize.center(),
+        gpui::MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
+    visual.run_until_parked();
+    assert!(
+        !sharing.taken().contains_key("window_drags_native"),
+        "pressing a Windows caption button never starts a window drag"
+    );
+}
+
+#[gpui::test]
+fn windows_little_ardia_command_bar_stays_clear_of_the_caption_buttons(cx: &mut TestAppContext) {
+    use ardia_state::windows::WindowKind;
+    use std::sync::Arc;
+
+    let _windows = DrawnAsWindows::on();
+    let _clock = super::support::SteppedClock::start();
+    let host = crate::mock::MockUiHost::fresh();
+    let id = host
+        .open_window(WindowKind::LittleArdia, Some("https://news.example/story"))
+        .expect("a little window");
+    let shared: Arc<dyn UiHost> = host;
+    let little = cx
+        .update(|cx| {
+            crate::open_little_ardia_window(
+                shared,
+                crate::OpenWindowTarget {
+                    window_id: id,
+                    ..crate::OpenWindowTarget::default()
+                },
+                cx,
+            )
+        })
+        .expect("little ardia opens")
+        .downcast::<crate::little_ardia::LittleArdiaWindowView>()
+        .expect("little view");
+    let window: gpui::AnyWindowHandle = little.into();
+    let mut visual = VisualTestContext::from_window(window, cx);
+    visual.simulate_resize(gpui::size(gpui::px(900.0), gpui::px(640.0)));
+    visual.simulate_scale_factor_change(1.0);
+    little
+        .update(cx, |_, window, cx| {
+            window.refresh();
+            cx.notify();
+        })
+        .expect("little ardia stays open");
+    visual.run_until_parked();
+    let field = visual
+        .debug_bounds("little-ardia-address")
+        .expect("the address field");
+    visual.simulate_click(field.center(), gpui::Modifiers::none());
+    visual.run_until_parked();
+    let step = std::time::Duration::from_millis(200);
+    visual.update(|window, _| window.refresh());
+    visual.run_until_parked();
+    crate::sidebar::motion_clock::advance(step);
+    visual.executor().advance_clock(step);
+    visual.update(|window, _| window.refresh());
+    visual.run_until_parked();
+    let panel = visual
+        .debug_bounds("command-panel")
+        .expect("the command bar opens from the address field");
+    let controls = visual
+        .debug_bounds("little-ardia-window-controls")
+        .expect("the caption controls");
+    assert!(
+        panel.right() <= controls.left(),
+        "the command bar stops before the caption buttons: {panel:?} vs {controls:?}"
+    );
+    for selector in CAPTIONS {
+        let button = visual
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} stays visible beside the command bar"));
+        assert!(button.right() <= controls.right(), "{selector}");
+    }
+}
+
+#[gpui::test]
 fn mac_window_buttons_clear_navigation_at_each_sidebar_width_and_scale(cx: &mut TestAppContext) {
     use super::support::{apply_settings_and_redraw, float_the_sidebar};
 

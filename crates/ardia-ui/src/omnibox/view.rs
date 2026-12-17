@@ -238,7 +238,23 @@ pub fn panel_frame(c: &Chrome, variant: Variant, has_results: bool) -> Frame {
         }
         Variant::Floating => centred_frame(c.layout.card, width),
         Variant::Dropdown => match dropdown_anchor(c) {
-            Some(anchor) => dropdown_frame(anchor, c.layout.trailing, width),
+            Some(anchor) => {
+                let mut frame = dropdown_frame(anchor, c.layout.trailing, width);
+                if c.window.kind == WindowKind::LittleArdia
+                    && crate::window::caption_buttons::platform()
+                        == ardia_state::shortcuts::Platform::Windows
+                    && !c.layout.window_frame.full_screen
+                {
+                    let limit = width
+                        - crate::window::caption_buttons::WINDOWS_STRIP_WIDTH
+                        - crate::window::caption_buttons::CORNER_GAP;
+                    let right = frame.left + frame.width;
+                    if right > limit {
+                        frame.width = (limit - frame.left).max(0.0);
+                    }
+                }
+                frame
+            }
             None => centred_frame(c.layout.card, width),
         },
         Variant::Panel => {

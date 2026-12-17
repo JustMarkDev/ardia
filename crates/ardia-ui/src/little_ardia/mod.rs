@@ -1385,6 +1385,10 @@ impl LittleArdiaWindowView {
             caption_corner: None,
             caption_reveal: 0.0,
             windows_strip: None,
+            window_frame: crate::window::caption_buttons::WindowFrame::of(
+                window,
+                window.is_fullscreen(),
+            ),
             ..base
         };
         let active = state.active_tab(self.window_id.as_str()).cloned();
@@ -1519,6 +1523,53 @@ impl LittleArdiaWindowView {
         let history_capsule =
             self.history_swipe
                 .render(&chrome, swipe_pane, history_back_closes, now);
+        let caption_controls = {
+            let frame =
+                crate::window::caption_buttons::WindowFrame::of(window, window.is_fullscreen());
+            let close_with: crate::window::caption_buttons::CloseWith = {
+                let host = Arc::clone(&self.host);
+                let window_id = self.window_id.clone();
+                std::rc::Rc::new(move |_: &mut Window, _: &mut App| {
+                    host.request_window_close(window_id.clone())
+                })
+            };
+            if crate::window::caption_buttons::platform()
+                == ardia_state::shortcuts::Platform::Windows
+            {
+                let radius = if window.is_maximized() || window.is_fullscreen() {
+                    0.0
+                } else {
+                    window_corner.current
+                };
+                crate::window::caption_buttons::windows_caption_strip(
+                    window.is_maximized(),
+                    frame,
+                    crate::window::caption_buttons::CaptionInk::of_palette(&p),
+                    close_with,
+                    radius,
+                )
+                .map(|strip| {
+                    div()
+                        .debug_selector(|| "little-ardia-window-controls".into())
+                        .absolute()
+                        .top_0()
+                        .right_0()
+                        .child(strip)
+                        .into_any_element()
+                })
+                .into_iter()
+                .collect::<Vec<_>>()
+            } else {
+                crate::window::caption_buttons::caption_buttons(
+                    ardia_theme::layout::lights::LITTLE_ARDIA_CENTER,
+                    &p,
+                    crate::window::caption_buttons::platform(),
+                    window.is_maximized(),
+                    frame,
+                    close_with,
+                )
+            }
+        };
         let bar = little_bar(
             &chrome,
             active.as_ref(),
@@ -1527,20 +1578,7 @@ impl LittleArdiaWindowView {
                 panel_open: self.panel.is_open(),
             },
         )
-        .children(crate::window::caption_buttons::caption_buttons(
-            ardia_theme::layout::lights::LITTLE_ARDIA_CENTER,
-            &p,
-            crate::window::caption_buttons::platform(),
-            window.is_maximized(),
-            crate::window::caption_buttons::WindowFrame::of(window, window.is_fullscreen()),
-            {
-                let host = Arc::clone(&self.host);
-                let window_id = self.window_id.clone();
-                std::rc::Rc::new(move |_: &mut Window, _: &mut App| {
-                    host.request_window_close(window_id.clone())
-                })
-            },
-        ));
+        .children(caption_controls);
         let page_slots = PageSlots::collect(&self.host, &self.window_id, window, cx);
         let content = match &active {
             Some(tab) => web_slot(
@@ -1733,7 +1771,20 @@ pub fn fits_below_saved(fitted: [f32; 2], saved: [f64; 2]) -> bool {
         .any(|(fitted, saved)| f64::from(fitted.round()) < saved)
 }
 
+pub fn bar_buttons_right(frame: crate::window::caption_buttons::WindowFrame) -> f32 {
+    if crate::window::caption_buttons::platform() == ardia_state::shortcuts::Platform::Windows
+        && !frame.full_screen
+    {
+        crate::window::caption_buttons::WINDOWS_STRIP_WIDTH + SMALL_INSET
+    } else {
+        SMALL_INSET
+    }
+}
+
 pub fn nav_left(frame: crate::window::caption_buttons::WindowFrame) -> f32 {
+    if crate::window::caption_buttons::platform() == ardia_state::shortcuts::Platform::Windows {
+        return SMALL_INSET;
+    }
     let after_lights = ardia_theme::layout::lights::LITTLE_ARDIA_CENTER[0]
         + 2.0 * TRAFFIC_LIGHT_PITCH
         + NAV_CENTER_PAST_ZOOM
@@ -1849,6 +1900,10 @@ fn little_bar(
         .w_full()
         .h(px(height))
         .on_mouse_down(MouseButton::Left, |event, window, _| {
+            if crate::window::caption_buttons::pointer_over_windows_controls(event.position, window)
+            {
+                return;
+            }
             crate::sidebar::header::titlebar_press(event, window)
         })
         .when_some(tab, |this, tab| {
@@ -1883,7 +1938,7 @@ fn little_bar(
         .child(
             div()
                 .absolute()
-                .right(px(SMALL_INSET))
+                .right(px(bar_buttons_right(c.layout.window_frame)))
                 .top(px(button_top))
                 .flex()
                 .gap(px(SMALL_BAR_GAP))

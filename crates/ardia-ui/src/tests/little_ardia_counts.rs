@@ -817,10 +817,16 @@ fn clicking_the_address_drops_the_bar_down_from_the_field_as_the_old_little_ardi
     let wanted = (f32::from(field.size.width) + crate::omnibox::frame::DROPDOWN_PAST_FIELD)
         .max(crate::omnibox::frame::DROPDOWN_MIN_WIDTH);
     let room = window_width - f32::from(field.origin.x) - crate::omnibox::frame::WINDOW_MARGIN;
-    let expected_width = wanted.min(room);
+    let mut expected_width = wanted.min(room);
+    if crate::window::caption_buttons::platform() == ardia_state::shortcuts::Platform::Windows {
+        let limit = window_width
+            - crate::window::caption_buttons::WINDOWS_STRIP_WIDTH
+            - crate::window::caption_buttons::CORNER_GAP;
+        expected_width = expected_width.min((limit - f32::from(field.origin.x)).max(0.0));
+    }
     assert!(
         (f32::from(panel.size.width) - expected_width).abs() < 0.5,
-        "width matches 0.2.49's min(max(350, field + 137), room): got {panel:?}, expected width {expected_width}"
+        "width matches 0.2.49's min(max(350, field + 137), room) and clears the Windows caption strip: got {panel:?}, expected width {expected_width}"
     );
     let glass_bar = crate::look::glass_shown(
         &host.store().snapshot().settings,
