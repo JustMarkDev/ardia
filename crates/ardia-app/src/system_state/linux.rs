@@ -17,7 +17,7 @@ use psi::{
 pub(super) const CAN_FORCE_LOW_POWER: bool = false;
 const POWER_POLL_WAIT_MS: u64 = 5_000;
 
-pub fn trim_process_memory() {
+pub fn trim_process_memory(_engine_trimmed: bool) {
     #[cfg(target_env = "gnu")]
     unsafe {
         libc::malloc_trim(0);

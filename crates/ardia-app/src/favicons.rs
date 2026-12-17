@@ -269,7 +269,8 @@ pub struct IconCache {
     failed: HashMap<String, Instant>,
     fetching: usize,
     queued_fetches: VecDeque<crate::counted::Counted<(String, String)>>,
-    inked: HashMap<(String, [u8; 4]), Arc<RenderImage>>,
+    inked: HashMap<(String, [u8; 4]), (Arc<RenderImage>, u64)>,
+    inked_uses: u64,
 }
 
 impl IconCache {
@@ -278,16 +279,27 @@ impl IconCache {
     }
 
     pub fn inked(&mut self, url: &str, color: [u8; 4]) -> Option<Arc<RenderImage>> {
+        self.inked_uses += 1;
+        let used = self.inked_uses;
         let key = (url.to_owned(), color);
-        if let Some(found) = self.inked.get(&key) {
+        if let Some((found, last_used)) = self.inked.get_mut(&key) {
+            *last_used = used;
             return Some(Arc::clone(found));
         }
         let mask = self.ready.get(url)?.template.clone()?;
         let image = ink_image(&mask, color);
-        if self.inked.len() >= MAX_INKED_ICONS {
-            self.inked.clear();
+        while self.inked.len() >= MAX_INKED_ICONS {
+            let Some(least_recent) = self
+                .inked
+                .iter()
+                .min_by_key(|(_, (_, last_used))| *last_used)
+                .map(|(key, _)| key.clone())
+            else {
+                break;
+            };
+            self.inked.remove(&least_recent);
         }
-        self.inked.insert(key, Arc::clone(&image));
+        self.inked.insert(key, (Arc::clone(&image), used));
         Some(image)
     }
 
@@ -1282,6 +1294,32 @@ pub(crate) mod tests {
         cache.settle(red_url, prepare(&png(8, 8, |_, _| [220, 20, 20, 255])), now);
         assert!(cache.inked(red_url, ink).is_none());
         assert!(cache.inked("https://missing.example/", ink).is_none());
+    }
+
+    #[test]
+    fn inked_variants_evict_the_least_recently_used_past_the_cap() {
+        let now = Instant::now();
+        let mut cache = IconCache::default();
+        let url = "https://w.example/icon.png";
+        let white = prepare(&png(8, 8, |_, _| [255, 255, 255, 255])).unwrap();
+        cache.settle(url, Some(white), now);
+        let ink = |n: usize| [(n % 256) as u8, (n / 256) as u8, 7, 255];
+        let kept = cache.inked(url, ink(0)).unwrap();
+        for n in 1..MAX_INKED_ICONS {
+            cache.inked(url, ink(n)).unwrap();
+        }
+        assert_eq!(cache.inked.len(), MAX_INKED_ICONS);
+        assert!(Arc::ptr_eq(&kept, &cache.inked(url, ink(0)).unwrap()));
+        let oldest = cache.inked(url, ink(1)).unwrap();
+        for n in MAX_INKED_ICONS..MAX_INKED_ICONS * 3 {
+            cache.inked(url, ink(n)).unwrap();
+            cache.inked(url, ink(0)).unwrap();
+            assert!(cache.inked.len() <= MAX_INKED_ICONS);
+        }
+        assert_eq!(cache.inked.len(), MAX_INKED_ICONS);
+        assert!(Arc::ptr_eq(&kept, &cache.inked(url, ink(0)).unwrap()));
+        assert!(!cache.inked.contains_key(&(url.to_owned(), ink(1))));
+        assert!(!Arc::ptr_eq(&oldest, &cache.inked(url, ink(1)).unwrap()));
     }
 
     #[test]

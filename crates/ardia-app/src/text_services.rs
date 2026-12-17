@@ -9,6 +9,9 @@ use parking_lot::Mutex;
 
 use crate::coordinator::AppCoordinator;
 
+#[cfg(target_os = "macos")]
+mod remote_paste;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FieldCommand {
     Selector(String),
@@ -87,6 +90,7 @@ pub fn install(cx: &mut App, coordinator: Arc<AppCoordinator>) {
     #[cfg(target_os = "macos")]
     {
         TextServices::install(Arc::new(mac::MacTextServices::new(coordinator)), cx);
+        remote_paste::install(cx);
         mac::install_responder_hooks();
     }
     #[cfg(not(target_os = "macos"))]
@@ -383,16 +387,7 @@ pub mod mac {
 
         fn pasteboard_text(&self) -> Option<String> {
             MainThreadMarker::new()?;
-            unsafe {
-                let board: *mut AnyObject = msg_send![class!(NSPasteboard), generalPasteboard];
-                if board.is_null() {
-                    return None;
-                }
-                [PLAIN_TEXT, "public.url"].iter().find_map(|kind| {
-                    let text: *mut AnyObject = msg_send![board, stringForType: &*ns(kind)];
-                    string_of(text)
-                })
-            }
+            super::remote_paste::board_text(super::remote_paste::general_pasteboard())
         }
 
         fn misspelled_ranges(&self, text: &str) -> Vec<Range<usize>> {

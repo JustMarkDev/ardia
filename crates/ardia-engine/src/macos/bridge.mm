@@ -784,6 +784,22 @@ ArdiaCoreEngine *SharedEngine() {
 
 namespace guard {
 bool Owns(Class cls, SEL selector);
+
+Method DisabledOcclusionChecker(int32_t argc, const char *const *argv) {
+  if (!gGuardInstalled.load()) return nullptr;
+  for (int32_t i = 1; i < argc && argv[i] && strcmp(argv[i], "--") != 0; ++i) {
+    if (strcmp(argv[i], "--disable-backgrounding-occluded-windows") != 0) continue;
+    Class checker = NSClassFromString(@"WindowOcclusionCheckerMac");
+    SEL selector = @selector(sharedInstance);
+    if (checker && Owns(object_getClass(checker), selector)) return class_getClassMethod(checker, selector);
+    break;
+  }
+  return nullptr;
+}
+
+id NoOcclusionChecker(id, SEL) {
+  return nil;
+}
 }
 
 namespace hosted {
@@ -1522,9 +1538,186 @@ bool Listening() {
 
 @end
 
+@interface ABEarlyReveal : NSView
+@end
+
+@implementation ABEarlyReveal
+
+- (NSView *)hitTest:(NSPoint)point {
+  return nil;
+}
+
+- (BOOL)isAccessibilityElement {
+  return NO;
+}
+
+- (NSArray *)accessibilityChildren {
+  return @[];
+}
+
+- (void)willRemoveSubview:(NSView *)subview {
+  [super willRemoveSubview:subview];
+  __weak ABEarlyReveal *weakSelf = self;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    ABEarlyReveal *reveal = weakSelf;
+    if (reveal && reveal.subviews.count == 0) [reveal removeFromSuperview];
+  });
+}
+
+@end
+
+static constexpr int64_t kEarlyRevealUnclaimedAfterMs = 500;
+
+@protocol ABPendingNativeViewContainers
++ (nullable NSView *)gpui_v1_pendingContainerForPage:(NSView *)page host:(NSView *)host frame:(NSRect)frame token:(NSObject *)token;
++ (BOOL)gpui_v1_isPending:(NSView *)container;
++ (BOOL)gpui_v1_cancelIfPending:(NSView *)container token:(NSObject *)token;
+@end
+
+@interface ABPendingReveal : NSObject
+@property(nonatomic, weak) NSView *container;
+@property(nonatomic, strong) NSObject *token;
+@end
+
+@implementation ABPendingReveal
+@end
+
+static Class GpuiViewClass() {
+  static Class found;
+  if (!found) found = NSClassFromString(@"GPUIView");
+  return found;
+}
+
+static Class GpuiContainerClass() {
+  static Class found;
+  if (!found) found = NSClassFromString(@"GPUINativeViewContainer");
+  return found;
+}
+
+static Class<ABPendingNativeViewContainers> PendingContainers() {
+  Class container = GpuiContainerClass();
+  if (!container) return nil;
+  if (![container respondsToSelector:@selector(gpui_v1_pendingContainerForPage:host:frame:token:)] ||
+      ![container respondsToSelector:@selector(gpui_v1_isPending:)] ||
+      ![container respondsToSelector:@selector(gpui_v1_cancelIfPending:token:)])
+    return nil;
+  return (Class<ABPendingNativeViewContainers>)container;
+}
+
+static NSMapTable<ArdiaCoreTab *, ABPendingReveal *> *PendingReveals() {
+  static NSMapTable<ArdiaCoreTab *, ABPendingReveal *> *reveals;
+  if (!reveals) reveals = [NSMapTable weakToStrongObjectsMapTable];
+  return reveals;
+}
+
+static void CancelPendingReveal(ArdiaCoreTab *tab, ABPendingReveal *expected) {
+  if (!tab) return;
+  ABPendingReveal *pending = [PendingReveals() objectForKey:tab];
+  if (!pending || (expected && pending != expected)) return;
+  [PendingReveals() removeObjectForKey:tab];
+  NSView *container = pending.container;
+  Class<ABPendingNativeViewContainers> containers = PendingContainers();
+  if (container && containers) [containers gpui_v1_cancelIfPending:container token:pending.token];
+}
+
+static bool IsPendingContainer(NSView *view) {
+  Class container = GpuiContainerClass();
+  if (!container || ![view isKindOfClass:container]) return false;
+  Class<ABPendingNativeViewContainers> containers = PendingContainers();
+  return containers && [containers gpui_v1_isPending:view];
+}
+
+static bool InEarlyReveal(NSView *view) {
+  for (NSView *ancestor = view.superview; ancestor; ancestor = ancestor.superview)
+    if ([ancestor isKindOfClass:ABEarlyReveal.class] || IsPendingContainer(ancestor)) return true;
+  return false;
+}
+
+static bool HostsGpui(NSView *host) {
+  Class gpuiView = GpuiViewClass();
+  if (!gpuiView) return false;
+  for (NSView *subview in host.subviews)
+    if ([subview isKindOfClass:gpuiView]) return true;
+  return false;
+}
+
+static NSView *SoleShownPageContainer(NSView *host) {
+  Class container = GpuiContainerClass();
+  if (!container || !HostsGpui(host)) return nil;
+  NSView *shown = nil;
+  for (NSView *subview in host.subviews) {
+    if (![subview isKindOfClass:container] || subview.hidden || subview.alphaValue <= 0) continue;
+    if (shown) return nil;
+    shown = subview;
+  }
+  return shown;
+}
+
+static void MountPendingContainer(Class<ABPendingNativeViewContainers> containers, ArdiaCoreTab *tab, NSView *page, NSView *host, NSRect frame) {
+  CancelPendingReveal(tab, nil);
+  NSObject *token = [NSObject new];
+  NSView *container = [containers gpui_v1_pendingContainerForPage:page host:host frame:frame token:token];
+  if (!container) return;
+  ABPendingReveal *pending = [ABPendingReveal new];
+  pending.container = container;
+  pending.token = token;
+  [PendingReveals() setObject:pending forKey:tab];
+  __weak ArdiaCoreTab *weakTab = tab;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, kEarlyRevealUnclaimedAfterMs * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+    ArdiaCoreTab *owner = weakTab;
+    if (owner) {
+      CancelPendingReveal(owner, pending);
+      return;
+    }
+    NSView *orphan = pending.container;
+    Class<ABPendingNativeViewContainers> still = PendingContainers();
+    if (orphan && still) [still gpui_v1_cancelIfPending:orphan token:pending.token];
+  });
+}
+
+static bool CanStageFromOpener(ArdiaCoreWindow *window, ArdiaCoreTab *tab, ArdiaCoreTab *opener, NSView *outgoing) {
+  if (window.internal || window.automation || window.actedFullScreen || (window.window.styleMask & NSWindowStyleMaskFullScreen)) return false;
+  if (opener.view.superview != outgoing || opener.temporary || tab.temporary || tab.popupFeatures) return false;
+  ArdiaCoreProfile *profile = tab.profile;
+  if (!profile || profile.offTheRecord || profile.destroyed || profile != opener.profile || profile != window.activeProfile) return false;
+  if (!tab.committedInitial || tab.initialDocumentAccessed) return false;
+  NSString *url = tab.url;
+  return [url hasPrefix:@"https://"] || [url hasPrefix:@"http://"];
+}
+
+static void RevealInsertedTab(ArdiaCoreWindow *window, ArdiaCoreTab *tab, ArdiaCoreTab *opener, NSString *disposition) {
+  if (!Hosted() || ![disposition isEqualToString:@"foreground_tab"]) return;
+  NSView *page = tab.view, *host = window.hostView;
+  if (!page || page.superview || page.window || !host.window.visible) return;
+  NSView *outgoing = SoleShownPageContainer(host);
+  if (!outgoing) return;
+  if (Class<ABPendingNativeViewContainers> containers = PendingContainers()) {
+    if (opener && !CanStageFromOpener(window, tab, opener, outgoing)) return;
+    MountPendingContainer(containers, tab, page, host, outgoing.frame);
+    return;
+  }
+  if (opener) return;
+  ABEarlyReveal *reveal = [[ABEarlyReveal alloc] initWithFrame:outgoing.frame];
+  reveal.wantsLayer = YES;
+  reveal.alphaValue = 0;
+  page.frame = reveal.bounds;
+  [reveal addSubview:page];
+  [host addSubview:reveal positioned:NSWindowBelow relativeTo:nil];
+  __weak ABEarlyReveal *weakReveal = reveal;
+  __weak NSView *weakPage = page;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, kEarlyRevealUnclaimedAfterMs * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+    ABEarlyReveal *unclaimed = weakReveal;
+    if (!unclaimed) return;
+    NSView *stillHere = weakPage;
+    if (stillHere && stillHere.superview == unclaimed) [stillHere removeFromSuperview];
+    [unclaimed removeFromSuperview];
+  });
+}
+
 @implementation ABWindowDelegate
 
 - (void)window:(ArdiaCoreWindow *)window didInsertTab:(ArdiaCoreTab *)tab opener:(ArdiaCoreTab *)opener disposition:(NSString *)disposition {
+  RevealInsertedTab(window, tab, opener, disposition);
   Emit(@{
     @"event" : @"tabInserted",
     @"window" : @(WindowIdent(window)),
@@ -1535,6 +1728,7 @@ bool Listening() {
 }
 
 - (void)window:(ArdiaCoreWindow *)window didRemoveTab:(ArdiaCoreTab *)tab {
+  CancelPendingReveal(tab, nil);
   Emit(@{@"event" : @"tabRemoved", @"window" : @(WindowIdent(window)), @"tab" : @(TabIdent(tab))});
 }
 
@@ -2283,6 +2477,8 @@ NSMutableSet<ABPopupWindow *> *PopupWindows() {
 
 namespace {
 
+void ShowWindowInactive(ArdiaCoreWindow *window);
+
 template <typename Body>
 ArdiaBridgeStatus Guarded(Body body) {
   if (!NSThread.isMainThread) return ARDIA_BRIDGE_WRONG_THREAD;
@@ -2571,7 +2767,7 @@ NSDictionary<NSString *, WindowOp> *WindowOps() {
       @"placeTab" : WINDOW_VOID([window placeTab:NeedTab(a, @"tab") index:Int(a, @"index") pinned:Flag(a, @"pinned")]),
       @"setActiveProfile" : WINDOW_VOID(window.activeProfile = Absent(a, @"profile") ? nil : NeedProfile(a, @"profile")),
       @"prepareProfile" : WINDOW_VOID([window prepareProfile:NeedProfile(a, @"profile")]),
-      @"showInactive" : WINDOW_VOID([window showInactive]),
+      @"showInactive" : WINDOW_VOID(ShowWindowInactive(window)),
       @"setActedFullScreen" : WINDOW_VOID(window.actedFullScreen = Flag(a, @"on")),
       @"setInternal" : WINDOW_VOID(window.internal = Flag(a, @"on")),
       @"setAutomation" : WINDOW_VOID(window.automation = Flag(a, @"on")),
@@ -2928,6 +3124,8 @@ extern "C" ArdiaBridgeStatus ardia_bridge_run(int32_t argc, const char *const *a
   Class engine = EngineClass();
   if (!engine) return ARDIA_BRIDGE_NOT_LOADED;
   if (gRunning) return ARDIA_BRIDGE_ALREADY_RUNNING;
+  Method checker = guard::DisabledOcclusionChecker(argc, argv);
+  IMP original = checker ? method_setImplementation(checker, reinterpret_cast<IMP>(guard::NoOcclusionChecker)) : nullptr;
   gRunning = true;
   @try {
     const int code = [engine runWithArgc:argc argv:(const char **)argv delegate:EngineDelegate()];
@@ -2937,6 +3135,8 @@ extern "C" ArdiaBridgeStatus ardia_bridge_run(int32_t argc, const char *const *a
     gRunning = false;
     gStarted = false;
     return ARDIA_BRIDGE_FAILED;
+  } @finally {
+    if (original) method_setImplementation(checker, original);
   }
   gRunning = false;
   gStarted = false;
@@ -3327,7 +3527,8 @@ extern "C" ArdiaBridgeStatus ardia_bridge_page_frame(void *view, uint64_t *out_m
         mix((__bridge const void *)contents);
         if (contents || ([content isKindOfClass:layerHost] && content.contextId != 0)) hasContent = true;
       }
-    *out_widget_hidden = widget.hidden || (!hasContent && widget.hiddenOrHasHiddenAncestor);
+    const bool unowned = !widget.window || InEarlyReveal(widget);
+    *out_widget_hidden = widget.hidden || (!hasContent && (widget.hiddenOrHasHiddenAncestor || unowned));
     *out_mark = mark;
     return ARDIA_BRIDGE_OK;
   });
@@ -3688,6 +3889,14 @@ extern "C" ArdiaBridgeStatus ardia_bridge_window_levels(void *window, int64_t *a
 }
 
 namespace {
+
+void ShowWindowInactive(ArdiaCoreWindow *window) {
+  if (gGuardInstalled.load() && NSApp.isHidden && !guard::gHideAsked) [NSApp unhideWithoutActivation];
+  [window showInactive];
+  NSWindow *ns = window.window;
+  if (!ns || window.internal || ns.alphaValue > 0 || !ns.visible || !HostsGpui(window.hostView)) return;
+  ns.alphaValue = 1;
+}
 
 bool CloseForeignWindow(NSWindow *window) {
   if (!window || window.sheetParent || !(window.styleMask & NSWindowStyleMaskClosable)) return false;

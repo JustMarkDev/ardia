@@ -134,6 +134,8 @@ impl AppCoordinator {
             _ => None,
         };
         let arranged = self.arrangement_before(&action);
+        let blank_tab =
+            matches!(&action, Action::NewTab { tab, .. } if tab.url.is_none() && !tab.background);
         let click = match &action {
             Action::ActivateTab { tab } => self.store.read(|state| {
                 let target = state.tab(tab.as_str())?;
@@ -171,6 +173,9 @@ impl AppCoordinator {
         self.retire_unloaded(&closing.unloaded);
         if self.side.is_owner() && self.is_started() {
             self.reconcile();
+            if let Some(tab) = outcome.tab.as_ref().filter(|_| blank_tab) {
+                self.warm_spare_renderer_for_blank_tab(tab);
+            }
         } else {
             self.mark_dirty();
         }

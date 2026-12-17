@@ -3,9 +3,9 @@ use std::ffi::c_void;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use ardia_engine::EngineResult;
 use ardia_engine::macos::menu::MenuContext;
 use ardia_engine::macos::{MacEngine, install_hosted_window_hooks, platform};
-use ardia_engine::{BrowserEngine, EngineResult};
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 
 use super::{HostedBoot, Owned};
@@ -139,6 +139,7 @@ extern "C" fn boot_tick(_: *mut c_void) {
 }
 
 fn load() -> EngineResult<Arc<MacEngine>> {
+    gpui_platform::prewarm_metal();
     unsafe { MacEngine::load() }.map(Arc::new)
 }
 
@@ -175,12 +176,11 @@ fn own_profile(
     config: &LaunchConfig,
     engine: &Arc<MacEngine>,
 ) -> anyhow::Result<(Arc<AppCoordinator>, Arc<AtomicBool>)> {
-    let shared: Arc<dyn BrowserEngine> = engine.clone();
     let reserved = reserved_chords(&native::menu_bar(&MenuContext::default()));
     let HostedBoot {
         coordinator,
         once_owned,
-    } = super::hosted_coordinator(config, shared, true, reserved)?;
+    } = super::hosted_coordinator(config, engine.clone(), true, reserved)?;
     let (sender, wakes) = unbounded();
     let booted = Arc::new(AtomicBool::new(false));
     BOOT.with_borrow_mut(|slot| {
@@ -239,6 +239,7 @@ fn run(config: LaunchConfig, engine: Arc<MacEngine>, adopts: bool) -> anyhow::Re
             }
             match own_profile(&config, &engine_for_profile) {
                 Ok((coordinator, booted)) => {
+                    crate::symbols::warm_from_last_launch(&config.data_dir);
                     crate::native_messaging::sync_at_launch(user_data_dir);
                     crate::content_blocker::migrate_legacy_storage(user_data_dir);
                     let drained = coordinator.clone();
@@ -258,7 +259,6 @@ fn run(config: LaunchConfig, engine: Arc<MacEngine>, adopts: bool) -> anyhow::Re
             }
         });
     }
-    gpui_platform::prewarm_metal();
     crate::launch_journey::mark_chromium();
     let exit = engine.launch(&crate::middle_click_autoscroll::launch_options(&config));
     let outcome = std::mem::replace(&mut *acquired.borrow_mut(), Acquired::Waiting);

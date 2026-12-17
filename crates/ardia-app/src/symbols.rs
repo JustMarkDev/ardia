@@ -3,10 +3,15 @@ use std::sync::{Arc, OnceLock};
 
 use ardia_ui::icon_picker::symbols::{SymbolRequest, SymbolWeight};
 use ardia_ui::primitives::symbol_glyphs::{
-    MaskSeed, SymbolMask, SymbolRaster, drawn_mask_seeds, prerender_masks,
+    SymbolMask, SymbolRaster, drawn_mask_seeds, prerender_masks,
 };
 use gpui::Image;
 use parking_lot::Mutex;
+
+mod warm_seeds;
+
+use warm_seeds::{FIRST_WINDOWS, REST_WAITS_AT_MOST, warm_in_launch_order};
+pub use warm_seeds::{first_windows_shown, parse_warm_seeds, warm_seeds_json};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct SymbolKey {
@@ -285,71 +290,19 @@ const WARM_LIMIT: usize = 256;
 const WARM_MAX_BYTES: usize = 64 * 1024;
 const REMEMBER_AFTER: std::time::Duration = std::time::Duration::from_secs(8);
 
-fn seed_weight(value: u64) -> Option<SymbolWeight> {
-    [
-        SymbolWeight::Regular,
-        SymbolWeight::Medium,
-        SymbolWeight::Semibold,
-        SymbolWeight::Bold,
-    ]
-    .into_iter()
-    .find(|weight| u64::from(weight.value()) == value)
-}
-
-pub fn parse_warm_seeds(bytes: &[u8]) -> Vec<MaskSeed> {
-    let Ok(serde_json::Value::Array(rows)) = serde_json::from_slice(bytes) else {
-        return Vec::new();
-    };
-    rows.iter()
-        .take(WARM_LIMIT)
-        .filter_map(|row| {
-            let [name, point, weight, scale, fit] = row.as_array()?.as_slice() else {
-                return None;
-            };
-            let number = |value: &serde_json::Value| {
-                value
-                    .as_f64()
-                    .map(|n| n as f32)
-                    .filter(|n| n.is_finite() && *n > 0.0 && *n <= 512.0)
-            };
-            let name = name
-                .as_str()
-                .filter(|name| !name.is_empty() && name.len() <= 128)?;
-            Some(MaskSeed {
-                name: name.to_owned(),
-                point_size: number(point)?,
-                weight: seed_weight(weight.as_u64()?)?,
-                scale: number(scale).filter(|scale| *scale <= 8.0)?,
-                fit: number(fit).filter(|fit| *fit <= 1.0)?,
-            })
-        })
-        .collect()
-}
-
-pub fn warm_seeds_json(seeds: &[MaskSeed]) -> Vec<u8> {
-    let rows: Vec<serde_json::Value> = seeds
-        .iter()
-        .map(|seed| {
-            serde_json::json!([
-                seed.name,
-                seed.point_size,
-                seed.weight.value(),
-                seed.scale,
-                seed.fit
-            ])
-        })
-        .collect();
-    serde_json::to_vec(&rows).unwrap_or_default()
-}
+static WARMING: OnceLock<()> = OnceLock::new();
 
 pub fn warm_from_last_launch(data_dir: &std::path::Path) {
+    if WARMING.set(()).is_err() {
+        return;
+    }
     let dir = ardia_state::DataDir::new(data_dir);
     let _ = std::thread::Builder::new()
         .name("ardia-symbol-warm".into())
         .spawn(move || {
             let saved = dir.read(WARM_DOC, WARM_MAX_BYTES).ok().flatten();
             let seeds = saved.as_deref().map(parse_warm_seeds).unwrap_or_default();
-            prerender_masks(&seeds);
+            warm_in_launch_order(&seeds, &FIRST_WINDOWS, REST_WAITS_AT_MOST, prerender_masks);
             std::thread::sleep(REMEMBER_AFTER);
             let drawn = warm_seeds_json(&drawn_mask_seeds(WARM_LIMIT));
             if saved.as_deref() != Some(drawn.as_slice())
@@ -757,6 +710,7 @@ fn ink_width(alpha: &[u8], wide: usize, scale: f32) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ardia_ui::primitives::symbol_glyphs::MaskSeed;
 
     fn request(name: &str) -> SymbolRequest<'_> {
         SymbolRequest {

@@ -14,6 +14,7 @@ pub const CLEARED_MARKER: &str = "Ardia Tab History Cleared";
 pub const MAX_SAVED_HISTORY_BYTES: u64 = 32 * 1024 * 1024;
 pub const LAUNCH_HISTORY_RESTORED: &str = "launch_history_restored";
 pub const LAUNCH_HISTORY_MISSING: &str = "launch_history_missing";
+const READ_IN_PLACE_BYTES: u64 = 64 * 1024;
 
 pub fn history_file(profile_dir: &Path, tab: &TabId) -> PathBuf {
     let name: String = tab
@@ -90,11 +91,28 @@ impl AppCoordinator {
         };
         let profile_dir = PathBuf::from(&folder);
         let file = history_file(&profile_dir, &tab);
-        if !file.is_file() {
+        let Some(size) = std::fs::metadata(&file)
+            .ok()
+            .filter(|meta| meta.is_file())
+            .map(|meta| meta.len())
+        else {
             return false;
-        }
+        };
         let restore = self.begin_restore(&tab);
         let generation = engine.call_service("ac_tab_history_generation", &folder, "{}");
+        let read_in_place = (size <= READ_IN_PLACE_BYTES).then(|| read_capped(&file));
+        let reading = if read_in_place.is_none() {
+            let (done, read) = futures::channel::oneshot::channel();
+            std::thread::Builder::new()
+                .name("ardia-tab-history".into())
+                .spawn(move || {
+                    let _ = done.send(read_capped(&file));
+                })
+                .ok()
+                .map(|_| read)
+        } else {
+            None
+        };
         let url = listed.url.clone();
         let me = self.weak();
         self.spawn(async move {
@@ -102,15 +120,10 @@ impl AppCoordinator {
                 .await
                 .ok()
                 .and_then(|reply| generation_of(&reply, &profile_dir));
-            let (done, read) = futures::channel::oneshot::channel();
-            let reading = std::thread::Builder::new()
-                .name("ardia-tab-history".into())
-                .spawn(move || {
-                    let _ = done.send(read_capped(&file));
-                });
-            let bytes = match reading {
-                Ok(_) => read.await.ok().flatten(),
-                Err(_) => None,
+            let bytes = match (read_in_place, reading) {
+                (Some(bytes), _) => bytes,
+                (None, Some(read)) => read.await.ok().flatten(),
+                (None, None) => None,
             };
             let state = match (bytes, generation) {
                 (Some(bytes), Some(generation)) => saved_state(&bytes, &url, &generation),

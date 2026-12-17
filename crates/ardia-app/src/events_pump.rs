@@ -1063,9 +1063,11 @@ impl AppCoordinator {
                 if let Some(tab) = self.state_tab(engine_tab) {
                     self.dispatch_quietly(Action::ActivateTab { tab: tab.clone() });
                     if let Some(window) = self.window_of(&tab) {
-                        self.dispatch_quietly(Action::FocusWindow {
-                            window: window.clone(),
-                        });
+                        if !self.store.read(|state| focused_already(state, &window)) {
+                            self.dispatch_quietly(Action::FocusWindow {
+                                window: window.clone(),
+                            });
+                        }
                         self.effect(ShellEffect::FocusWindow { window });
                     }
                 }
@@ -1869,6 +1871,7 @@ impl AppCoordinator {
             let mut bridge = self.bridge.lock();
             bridge.windows.insert(state_window.clone(), window);
             bridge.engine_made_unshown.insert(state_window.clone());
+            bridge.engine_made.insert(state_window.clone());
             if kind == WindowKind::LittleArdia {
                 bridge.engine_popups.insert(state_window.clone());
             }
@@ -2230,7 +2233,9 @@ impl AppCoordinator {
                 }
             }
         };
+        let profile = info.profile;
         self.bind_listed_tab(&state_tab, tab, &state_window, info);
+        self.warm_spare_renderer_after_insert(profile);
     }
 
     fn opens_popup_window(
@@ -2687,23 +2692,22 @@ impl AppCoordinator {
         info: TabInfo,
     ) {
         let state_tab = state_tab.clone();
-        self.bind_tab(&state_tab, tab, state_window);
-        self.forget_new_tab_offer(tab);
-        if is_chromium_new_tab_page(&info.url) {
-            self.arrive_on_engine_new_tab(&state_tab, tab, &info, NewTabHome::Opening);
+        let engine_new_tab = is_chromium_new_tab_page(&info.url);
+        let page = if engine_new_tab {
+            PageUpdate::default()
         } else {
-            let mut update = PageUpdate {
+            PageUpdate {
                 title: (!info.title.is_empty()).then(|| info.title.clone()),
                 loading: Some(info.loading),
+                url: (!info.url.is_empty()).then(|| info.url.clone()),
                 ..PageUpdate::default()
-            };
-            if !info.url.is_empty() {
-                update.url = Some(info.url.clone());
             }
-            self.dispatch_quietly(Action::UpdatePage {
-                tab: state_tab.clone(),
-                update,
-            });
+        };
+        self.bind_tab_seen(&state_tab, tab, state_window, &info, page);
+        self.forget_new_tab_offer(tab);
+        if engine_new_tab {
+            self.arrive_on_engine_new_tab(&state_tab, tab, &info, NewTabHome::Opening);
+        } else {
             self.arrived_on_first_page(&state_tab, &info.url);
         }
         self.replay_unbound_commits(tab);
@@ -2758,6 +2762,9 @@ impl AppCoordinator {
             return;
         };
         self.unbind_tab(&state_tab);
+        if trims_after_close(ours, self.is_shutting_down()) {
+            self.schedule_memory_trim();
+        }
         if ours || window_closing || self.is_shutting_down() {
             return;
         }
@@ -2795,12 +2802,9 @@ impl AppCoordinator {
                 }
             }
         }
-        let single = state
-            .window(listed.window_id.as_str())
-            .is_some_and(|w| w.kind == WindowKind::LittleArdia);
         self.dispatch_quietly(Action::CloseTabs {
             tabs: vec![state_tab],
-            last_closes_window: single,
+            last_closes_window: self.engine_close_ends_window(&state, &listed.window_id),
         });
     }
 
@@ -2812,6 +2816,7 @@ impl AppCoordinator {
             if let Some(gone) = state_window.as_ref() {
                 bridge.app_windows.remove(gone);
                 bridge.engine_made_unshown.remove(gone);
+                bridge.engine_made.remove(gone);
                 bridge.engine_popups.remove(gone);
             }
             (state_window, closing)
@@ -2843,6 +2848,7 @@ impl AppCoordinator {
         if self.is_shutting_down() {
             return;
         }
+        self.schedule_memory_trim();
         let exists = self
             .store
             .snapshot()
@@ -3604,6 +3610,19 @@ impl Drop for RestoreAhead<'_> {
     }
 }
 
+fn trims_after_close(ours: bool, shutting_down: bool) -> bool {
+    !ours && !shutting_down
+}
+
+fn focused_already(state: &ardia_state::BrowserState, window: &WindowId) -> bool {
+    state.focus_order.first() == Some(window)
+        && state.window(window.as_str()).is_some_and(|listed| {
+            listed.kind != WindowKind::Main
+                || listed.profile_id.is_incognito()
+                || state.last_profile_id.as_ref() == Some(&listed.profile_id)
+        })
+}
+
 fn touches_the_ledger(event: &EngineEvent) -> bool {
     event.prompt().is_some()
         || matches!(
@@ -3854,5 +3873,23 @@ mod feed_tests {
         assert_eq!(taken.last(), Some(&EngineEvent::WillShutDown));
         assert!(feed.is_idle());
         assert!(wakes.load(Ordering::SeqCst) >= 1);
+    }
+}
+
+#[cfg(test)]
+mod close_trim_tests {
+    use super::trims_after_close;
+
+    #[test]
+    fn a_page_the_engine_closed_trims_memory_and_one_ardia_closed_leaves_it_to_its_own_close() {
+        assert!(trims_after_close(false, false));
+        assert!(
+            !trims_after_close(true, false),
+            "Ardia's own close already scheduled the trim"
+        );
+        assert!(
+            !trims_after_close(false, true),
+            "nothing trims while quitting"
+        );
     }
 }

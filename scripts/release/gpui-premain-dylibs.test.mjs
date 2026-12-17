@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { PREMAIN_ALLOWED, executableOf, parseLoadCommands, premainVerdict } from "./gpui-premain-dylibs.mjs";
+import { PREMAIN_ALLOWED, PREMAIN_FORBIDDEN, executableOf, parseLoadCommands, premainVerdict } from "./gpui-premain-dylibs.mjs";
 
 const script = join(dirname(fileURLToPath(import.meta.url)), "gpui-premain-dylibs.mjs");
 
@@ -16,8 +16,7 @@ const SYSTEM = [
   command("LC_LOAD_DYLINKER", "name", "/usr/lib/dyld"),
   load("LC_LOAD_DYLIB", "/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit"),
   load("LC_LOAD_DYLIB", "/usr/lib/libSystem.B.dylib"),
-  load("LC_LOAD_DYLIB", "@rpath/libswift_Concurrency.dylib"),
-  command("LC_RPATH", "path", "/usr/lib/swift"),
+  command("LC_RPATH", "path", "@executable_path/../Frameworks"),
 ].join("");
 
 test("main today, with #6517's weak Chromium Framework, passes", () => {
@@ -42,47 +41,40 @@ test("a framework from the bundle loaded before main() fails, weak or not, unles
   assert.deepEqual(premainVerdict(parseLoadCommands(SYSTEM + load("LC_LOAD_DYLIB", "/opt/homebrew/lib/libfoo.dylib"))).unexpected.length, 1);
 });
 
-test("the Swift runtime through @rpath is the OS's while the first rpath dyld tries is in the OS", () => {
-  const swift = load("LC_LOAD_DYLIB", "@rpath/libswift_Concurrency.dylib");
-  const bundleRpath = command("LC_RPATH", "path", "@executable_path/../Frameworks");
-  const afterWeakLoadDropped = premainVerdict(parseLoadCommands(SYSTEM + bundleRpath));
-  assert.deepEqual(afterWeakLoadDropped.unexpected, []);
-  assert.deepEqual(afterWeakLoadDropped.unused, ["chromium-framework-weak"]);
-  const bundleFirst = premainVerdict(parseLoadCommands(swift + bundleRpath + command("LC_RPATH", "path", "/usr/lib/swift")));
-  assert.deepEqual(bundleFirst.unexpected, [{ command: "LC_LOAD_DYLIB", name: "@rpath/libswift_Concurrency.dylib" }]);
-  assert.deepEqual(premainVerdict(parseLoadCommands(swift)).unexpected.length, 1);
+test("the Swift runtime never loads before main(), from the OS or through @rpath, under any load command", () => {
+  const names = [
+    "/usr/lib/swift/libswiftCore.dylib",
+    "/usr/lib/swift/libswift_Concurrency.dylib",
+    "/usr/lib/swift/libswiftAppKit.dylib",
+    "@rpath/libswiftCore.dylib",
+    "@rpath/libswift_Concurrency.dylib",
+    "@executable_path/../Frameworks/libswiftDarwin.dylib",
+  ];
+  for (const name of names) {
+    for (const cmd of ["LC_LOAD_DYLIB", "LC_LOAD_WEAK_DYLIB", "LC_REEXPORT_DYLIB", "LC_LOAD_UPWARD_DYLIB", "LC_LAZY_LOAD_DYLIB"]) {
+      assert.deepEqual(premainVerdict(parseLoadCommands(SYSTEM + load(cmd, name))).unexpected, [{ command: cmd, name, forbidden: "swift-runtime" }], `${cmd} ${name}`);
+    }
+  }
+  const osRpathFirst = command("LC_RPATH", "path", "/usr/lib/swift") + load("LC_LOAD_DYLIB", "@rpath/libswift_Concurrency.dylib");
+  assert.deepEqual(premainVerdict(parseLoadCommands(osRpathFirst)).unexpected, [{ command: "LC_LOAD_DYLIB", name: "@rpath/libswift_Concurrency.dylib", forbidden: "swift-runtime" }]);
 });
 
-test("a Swift runtime linked below 10.14.4 names @rpath/libswiftCore and fails, though /usr/lib/swift is the first rpath (#8687)", () => {
-  const intel = `${SYSTEM}${load("LC_LOAD_DYLIB", "@rpath/libswiftCore.dylib")}${load("LC_LOAD_WEAK_DYLIB", "@rpath/libswiftDarwin.dylib")}`;
-  assert.deepEqual(premainVerdict(parseLoadCommands(intel)).unexpected, [
-    { command: "LC_LOAD_DYLIB", name: "@rpath/libswiftCore.dylib" },
-    { command: "LC_LOAD_WEAK_DYLIB", name: "@rpath/libswiftDarwin.dylib" },
-  ]);
-  const linkedForTheBundle = `${SYSTEM}${load("LC_LOAD_DYLIB", "/usr/lib/swift/libswiftCore.dylib")}${load("LC_LOAD_WEAK_DYLIB", "/usr/lib/swift/libswiftDarwin.dylib")}`;
-  assert.deepEqual(premainVerdict(parseLoadCommands(linkedForTheBundle)).unexpected, []);
+test("the Swift shims and libraries that only mention swift in a directory are judged as any other library", () => {
+  assert.deepEqual(premainVerdict(parseLoadCommands(SYSTEM + load("LC_LOAD_DYLIB", "/usr/lib/swift/libobjc.A.dylib"))).unexpected, []);
+  const shim = "@rpath/libardia_popovers.dylib";
+  assert.deepEqual(premainVerdict(parseLoadCommands(SYSTEM + load("LC_LOAD_DYLIB", shim))).unexpected, [{ command: "LC_LOAD_DYLIB", name: shim }]);
 });
 
-test("each architecture of a universal binary is read, and a load named twice counts once", () => {
-  const verdict = premainVerdict(parseLoadCommands(`${SYSTEM}Ardia (architecture x86_64):\n${SYSTEM}${load("LC_LOAD_DYLIB", "@rpath/libextra.dylib")}`));
-  assert.deepEqual(verdict.unexpected, [{ command: "LC_LOAD_DYLIB", name: "@rpath/libextra.dylib", arch: "x86_64" }]);
-  assert.equal(verdict.loads, 4);
-});
-
-test("each architecture is judged by its own rpath order, so a slice that finds a bundled Swift runtime first fails", () => {
-  const swift = load("LC_LOAD_DYLIB", "@rpath/libswift_Concurrency.dylib");
-  const osRpath = command("LC_RPATH", "path", "/usr/lib/swift");
-  const bundleRpath = command("LC_RPATH", "path", "@executable_path/../Frameworks");
+test("each architecture of a universal binary bans the Swift runtime on its own", () => {
   const slice = (arch, body) => `/Applications/Ardia.app/Contents/MacOS/Ardia (architecture ${arch}):\n${body}`;
-  const mixed = premainVerdict(parseLoadCommands(slice("arm64", swift + osRpath + bundleRpath) + slice("x86_64", swift + bundleRpath + osRpath)));
-  assert.deepEqual(mixed.unexpected, [{ command: "LC_LOAD_DYLIB", name: "@rpath/libswift_Concurrency.dylib", arch: "x86_64" }]);
-  const both = premainVerdict(parseLoadCommands(slice("arm64", swift + osRpath + bundleRpath) + slice("x86_64", swift + osRpath + bundleRpath)));
-  assert.deepEqual(both.unexpected, []);
-  assert.equal(both.loads, 1);
+  const swift = load("LC_LOAD_DYLIB", "/usr/lib/swift/libswiftCore.dylib");
+  const intelOnly = premainVerdict(parseLoadCommands(slice("arm64", SYSTEM) + slice("x86_64", SYSTEM + swift)));
+  assert.deepEqual(intelOnly.unexpected, [{ command: "LC_LOAD_DYLIB", name: "/usr/lib/swift/libswiftCore.dylib", arch: "x86_64", forbidden: "swift-runtime" }]);
+  assert.deepEqual(premainVerdict(parseLoadCommands(slice("arm64", SYSTEM) + slice("x86_64", SYSTEM))).unexpected, []);
 });
 
-test("every allowed entry says why", () => {
-  for (const entry of PREMAIN_ALLOWED) assert.ok(entry.why.length > 20, entry.id);
+test("every allowed and forbidden entry says why", () => {
+  for (const entry of [...PREMAIN_ALLOWED, ...PREMAIN_FORBIDDEN]) assert.ok(entry.why.length > 20, entry.id);
 });
 
 test("an app bundle resolves to the executable its Info.plist names", () => {
@@ -123,4 +115,15 @@ test("a real executable linked against a library outside the OS fails, and one w
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("SwiftUI, Translation and NaturalLanguage never load before main(), weak or not, though they are the OS's (#8221)", () => {
+  const frameworks = ["SwiftUI", "Translation", "_Translation_SwiftUI", "NaturalLanguage"].map((name) => `/System/Library/Frameworks/${name}.framework/Versions/A/${name}`);
+  for (const name of frameworks) {
+    for (const cmd of ["LC_LOAD_DYLIB", "LC_LOAD_WEAK_DYLIB"]) {
+      assert.deepEqual(premainVerdict(parseLoadCommands(SYSTEM + load(cmd, name))).unexpected, [{ command: cmd, name, forbidden: "translation-shim" }], `${cmd} ${name}`);
+    }
+  }
+  assert.deepEqual(premainVerdict(parseLoadCommands(SYSTEM + load("LC_LOAD_DYLIB", "/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit"))).unexpected, []);
+  assert.deepEqual(PREMAIN_FORBIDDEN.map((entry) => entry.id), ["swift-runtime", "translation-shim"]);
 });

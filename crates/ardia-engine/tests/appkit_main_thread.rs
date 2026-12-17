@@ -1823,6 +1823,66 @@ mod appkit {
         Ok(())
     }
 
+    fn background_occlusion_respects_the_engine_switch(_: MainThreadMarker) -> Result<(), String> {
+        use objc2::runtime::{AnyClass, AnyObject, ClassBuilder, NSObject, Sel};
+        use objc2::{ClassType, msg_send, sel};
+        use std::ffi::c_char;
+
+        unsafe extern "C" {
+            fn ardia_bridge_run(argc: i32, argv: *const *const c_char, exit_code: *mut i32) -> i32;
+        }
+
+        extern "C-unwind" fn checker(class: &AnyClass, _: Sel) -> *const AnyClass {
+            class
+        }
+        extern "C-unwind" fn run(
+            _: &AnyClass,
+            _: Sel,
+            _: i32,
+            _: *const *const c_char,
+            _: &AnyObject,
+        ) -> i32 {
+            let class = AnyClass::get(c"WindowOcclusionCheckerMac").unwrap();
+            let instance: *const AnyClass = unsafe { msg_send![class, sharedInstance] };
+            i32::from(!instance.is_null())
+        }
+
+        platform::install_background_guard().map_err(|e| e.to_string())?;
+        let mut engine = ClassBuilder::new(c"ArdiaCoreEngine", NSObject::class())
+            .ok_or("unexpected engine class")?;
+        let mut occlusion = ClassBuilder::new(c"WindowOcclusionCheckerMac", NSObject::class())
+            .ok_or("unexpected occlusion checker")?;
+        unsafe {
+            occlusion.add_class_method(
+                sel!(sharedInstance),
+                checker as extern "C-unwind" fn(_, _) -> _,
+            );
+            engine.add_class_method(
+                sel!(runWithArgc:argv:delegate:),
+                run as extern "C-unwind" fn(_, _, _, _, _) -> _,
+            );
+        }
+        occlusion.register();
+        engine.register();
+        let switch = c"--disable-backgrounding-occluded-windows";
+        for (args, expected) in [
+            (vec![c"ardia", c"--ardia-background"], 1),
+            (vec![c"ardia", c"--", switch], 1),
+            (vec![c"ardia", switch, c"--ardia-background"], 0),
+            (vec![c"ardia", c"--ardia-background"], 1),
+        ] {
+            let argv: Vec<_> = args.iter().map(|arg| arg.as_ptr()).collect();
+            let mut active = -1;
+            let status = unsafe { ardia_bridge_run(argv.len() as i32, argv.as_ptr(), &mut active) };
+            ensure(status == 0, format!("launch failed with {status}"))?;
+            ensure(
+                active == expected,
+                format!("Chromium occlusion expected {expected} for {args:?}"),
+            )?;
+        }
+        Ok(())
+    }
+
     pub fn run() -> i32 {
         let Some(mtm) = MainThreadMarker::new() else {
             eprintln!("appkit checks need the main thread");
@@ -1842,7 +1902,7 @@ mod appkit {
                 }
             };
         }
-        let checks: [(&str, Check); 22] = [
+        let checks: [(&str, Check); 23] = [
             (
                 "a reveal reaches Finder only after the caller's stack unwinds",
                 a_reveal_reaches_finder_only_after_the_callers_stack_unwinds,
@@ -1930,6 +1990,10 @@ mod appkit {
             (
                 "a live widget behind a hidden container keeps its frame",
                 page_frames_distinguish_a_live_widget_from_a_hidden_one,
+            ),
+            (
+                "a background window honors the Chromium occlusion switch",
+                background_occlusion_respects_the_engine_switch,
             ),
         ];
         let mut failed = 0;

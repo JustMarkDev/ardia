@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -42,6 +42,7 @@ mod platform;
 mod platform;
 mod pump;
 mod quit;
+mod spare_renderer;
 mod top_app;
 mod ui_host;
 mod window_host;
@@ -152,7 +153,10 @@ pub struct AppCoordinator {
     jobs: Mutex<VecDeque<Job>>,
     pub(crate) feed: Arc<EngineFeed>,
     waker: Mutex<Option<Waker>>,
-    touched: Mutex<HashSet<WindowId>>,
+    touched: Mutex<HashMap<WindowId, bool>>,
+    cli_active_tab_due: AtomicBool,
+    spare_renderer_due: Mutex<Option<EngineProfileId>>,
+    pub(crate) launch_spare_after_present: Mutex<Option<WindowId>>,
     dirty: AtomicBool,
     menu_revision: AtomicU64,
     pub(crate) reconcile_runs: AtomicU64,
@@ -254,7 +258,10 @@ impl AppCoordinator {
             jobs: Mutex::new(VecDeque::new()),
             feed,
             waker: Mutex::new(None),
-            touched: Mutex::new(HashSet::new()),
+            touched: Mutex::new(HashMap::new()),
+            cli_active_tab_due: AtomicBool::new(false),
+            spare_renderer_due: Mutex::new(None),
+            launch_spare_after_present: Mutex::new(None),
             dirty: AtomicBool::new(true),
             menu_revision: AtomicU64::new(1),
             reconcile_runs: AtomicU64::new(0),

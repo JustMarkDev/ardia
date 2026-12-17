@@ -4,6 +4,13 @@ use std::sync::{Mutex, OnceLock};
 use super::{argv_of, is_gpu_command, is_renderer_command};
 use crate::busy_tabs::CpuReading;
 
+#[derive(Clone, Copy)]
+struct Branch {
+    parent: i32,
+    started: Option<(u64, u64)>,
+    depth: u8,
+}
+
 const PROC_PPID_ONLY: u32 = 6;
 const MAX_CHILDREN: usize = 1024;
 
@@ -245,14 +252,104 @@ pub fn sample() -> Option<Vec<CpuReading>> {
     Some(rows)
 }
 
+pub fn sample_with_footprint() -> (Option<Vec<CpuReading>>, Option<u64>) {
+    let me = std::process::id() as i32;
+    let pids = children(me);
+    let Ok(mut known) = known().lock() else {
+        return (None, process_tree_footprint_bytes());
+    };
+    let own = rusage(me).map(|usage| usage.ri_phys_footprint);
+    let mut total = own.unwrap_or(0);
+    let mut seen = HashSet::new();
+    seen.insert(me);
+    let mut queue = VecDeque::new();
+    let mut alive = HashMap::new();
+    let mut rows = Vec::new();
+    for pid in pids {
+        let counted = seen.len() < MAX_CHILDREN && seen.insert(pid);
+        let Some(bsd) = bsd_info(pid).filter(|bsd| bsd.ppid == me) else {
+            continue;
+        };
+        let cached = known
+            .get(&pid)
+            .copied()
+            .filter(|k| k.bsd_started == bsd.started);
+        let renderer = match cached {
+            Some(cached) => cached.renderer,
+            None => command_line(pid).is_some_and(|line| is_renderer_command(&line)),
+        };
+        let Some(usage) = rusage(pid) else {
+            continue;
+        };
+        let Some(after) = bsd_info(pid) else {
+            continue;
+        };
+        if after.ppid != me || after.started != bsd.started {
+            continue;
+        }
+        if counted {
+            total = total.saturating_add(usage.ri_phys_footprint);
+            queue.push_back(Branch {
+                parent: pid,
+                started: Some(bsd.started),
+                depth: 1,
+            });
+        }
+        let started = match cached {
+            Some(cached) if cached.renderer && usage.ri_proc_start_abstime != cached.started => {
+                continue;
+            }
+            Some(cached) => cached.started,
+            None => usage.ri_proc_start_abstime,
+        };
+        alive.insert(
+            pid,
+            Known {
+                started,
+                bsd_started: bsd.started,
+                renderer,
+            },
+        );
+        if renderer {
+            let ticks = usage.ri_user_time.wrapping_add(usage.ri_system_time);
+            rows.push(CpuReading {
+                pid,
+                started: started as f64,
+                cpu_ms: ticks as f64 * ticks_to_nanos() / 1_000_000.0,
+            });
+        }
+    }
+    *known = alive;
+    drop(known);
+    let footprint = own.map(|_| {
+        add_descendants(&mut total, &mut seen, queue);
+        total
+    });
+    (Some(rows), footprint)
+}
+
 pub fn process_tree_footprint_bytes() -> Option<u64> {
     let me = std::process::id() as i32;
     let mut total = rusage(me)?.ri_phys_footprint;
     let mut seen = HashSet::new();
     seen.insert(me);
     let mut queue = VecDeque::new();
-    queue.push_back((me, None::<(u64, u64)>, 0u8));
-    while let Some((parent, expected_started, depth)) = queue.pop_front() {
+    queue.push_back(Branch {
+        parent: me,
+        started: None,
+        depth: 0,
+    });
+    add_descendants(&mut total, &mut seen, queue);
+    Some(total)
+}
+
+fn add_descendants(total: &mut u64, seen: &mut HashSet<i32>, mut queue: VecDeque<Branch>) {
+    while let Some(Branch {
+        parent,
+        started: expected_started,
+        depth,
+    }) = queue.pop_front()
+    {
         if depth >= 3 || seen.len() >= MAX_CHILDREN {
             continue;
         }
@@ -277,9 +374,12 @@ pub fn process_tree_footprint_bytes() -> Option<u64> {
             if after.ppid != parent || after.started != before.started {
                 continue;
             }
-            total = total.saturating_add(usage.ri_phys_footprint);
-            queue.push_back((pid, Some(before.started), depth + 1));
+            *total = total.saturating_add(usage.ri_phys_footprint);
+            queue.push_back(Branch {
+                parent: pid,
+                started: Some(before.started),
+                depth: depth + 1,
+            });
         }
     }
-    Some(total)
 }

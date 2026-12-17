@@ -657,19 +657,12 @@ impl UiHost for AppCoordinator {
     }
 
     fn app_icon_count(&self) -> usize {
+        crate::app_icon_choice::warm_previews();
         crate::app_icon_choice::VARIANTS.len()
     }
 
     fn app_icons(&self) -> Vec<ardia_ui::AppIconChoice> {
-        crate::app_icon_choice::VARIANTS
-            .iter()
-            .map(|variant| ardia_ui::AppIconChoice {
-                id: variant.id.to_owned(),
-                name: variant.name.to_owned(),
-                flat: variant.flat,
-                preview: crate::app_icon_choice::preview(variant.id),
-            })
-            .collect()
+        crate::app_icon_choice::choices()
     }
 
     fn current_app_icon(&self) -> Option<String> {
@@ -916,6 +909,10 @@ impl UiHost for AppCoordinator {
 
     fn native_popovers(&self) -> bool {
         crate::popup_host::native_popovers(self.config.background)
+    }
+
+    fn prepare_native_popovers(&self) -> bool {
+        !self.config.background && crate::popup_host::with_bridge(|host| host.prepare_popovers())
     }
 
     fn show_popover(

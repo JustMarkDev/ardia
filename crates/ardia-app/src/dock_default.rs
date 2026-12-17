@@ -1,5 +1,5 @@
 use std::path::Path;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
 use crate::bundle_icon::{Disk, IconProbe, disk_of_probe, probe_icon};
 
@@ -31,6 +31,23 @@ impl DefaultDock {
         decodes: impl Fn(&[u8]) -> bool,
     ) -> Self {
         DefaultDock::at_launch(&probe_icon(bundle, decodes), written)
+    }
+}
+
+#[derive(Default)]
+pub struct DockDraws(AtomicU64);
+
+impl DockDraws {
+    pub const fn new() -> Self {
+        DockDraws(AtomicU64::new(0))
+    }
+
+    pub fn begin(&self) -> u64 {
+        self.0.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    pub fn is_latest(&self, draw: u64) -> bool {
+        self.0.load(Ordering::Acquire) == draw
     }
 }
 
@@ -73,6 +90,19 @@ mod tests {
         let launch = LaunchIcon::before_launch();
         launch.note(DefaultDock::at_launch(&probe, written));
         launch
+    }
+
+    #[test]
+    fn a_dock_icon_drawn_off_the_main_thread_never_replaces_a_newer_one() {
+        let draws = DockDraws::new();
+        let tinted = draws.begin();
+        assert!(draws.is_latest(tinted));
+        let picked = draws.begin();
+        assert!(
+            !draws.is_latest(tinted),
+            "a slow tinted draw that lands after a newer pick is dropped"
+        );
+        assert!(draws.is_latest(picked));
     }
 
     #[test]

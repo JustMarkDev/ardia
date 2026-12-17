@@ -13,6 +13,10 @@ impl PopupHostBridge for NativePopupHostBridge {
         crate::native_ui::mac::popup(items, bounds, answer);
     }
 
+    fn prepare_popovers(&self) -> bool {
+        crate::native_popover::prepare()
+    }
+
     fn show_popover(&self, json: &str) -> Option<UnboundedReceiver<PopoverEvent>> {
         crate::native_popover::show(json)
     }

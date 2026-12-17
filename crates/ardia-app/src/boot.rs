@@ -414,7 +414,7 @@ pub fn hosted_coordinator(
             note_session_counts(&store);
             crate::telemetry::started(&coordinator);
             platform::start_gpu_access(&coordinator, &config);
-            crate::auto_clean_up::start(&coordinator);
+            coordinator.after_first_windows(crate::auto_clean_up::start);
             owner_writes.run(&coordinator);
             coordinator.start_plugins(&config.data_dir, config.scratch);
             coordinator.start_user_scripts(&config.data_dir);

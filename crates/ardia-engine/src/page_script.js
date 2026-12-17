@@ -2585,7 +2585,19 @@
       if (el) observer.observe(el, { attributes: true, attributeOldValue: true, attributeFilter: ["class", "style", "data-theme"] });
     for (const ms of [300, 1000, 3000]) after(() => whenIdle(scheduleTheme), ms);
   };
-  onReady(startTheme);
+  const THEME_FIRST_PAINT_WAIT_MS = 100;
+  const startThemeAfterFirstPaint = () => {
+    if (document.hidden) return startTheme();
+    let started = false;
+    const startOnce = () => {
+      if (started) return;
+      started = true;
+      startTheme();
+    };
+    nextFrame(() => after(startOnce, 0));
+    after(startOnce, THEME_FIRST_PAINT_WAIT_MS);
+  };
+  onReady(startThemeAfterFirstPaint);
   const resetScrollBandCaches = () => {
     nonBandScrollers = new WeakMap();
     bandScrollers = new WeakSet();

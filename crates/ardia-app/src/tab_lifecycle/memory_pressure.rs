@@ -322,15 +322,19 @@ impl AppCoordinator {
         }
         self.effect(crate::coordinator::ShellEffect::TrimMemory);
         let Some(engine) = self.engine().filter(|engine| engine.is_started()) else {
-            crate::system_state::trim_process_memory();
+            crate::system_state::trim_process_memory(false);
             return;
         };
         let reply = engine.call_service("ac_memory_trim", "", "{}");
         self.spawn(async move {
-            if let Err(problem) = reply.await {
-                log::debug!("memory trim didn't run: {problem}");
-            }
-            crate::system_state::trim_process_memory();
+            let engine_trimmed = match reply.await {
+                Ok(_) => true,
+                Err(problem) => {
+                    log::debug!("memory trim didn't run: {problem}");
+                    false
+                }
+            };
+            crate::system_state::trim_process_memory(engine_trimmed);
         });
     }
 

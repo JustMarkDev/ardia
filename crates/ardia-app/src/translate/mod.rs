@@ -999,7 +999,7 @@ impl AppCoordinator {
             .tab(tab.as_str())
             .map(|t| t.url.clone());
         let translator = self.translator();
-        if !url.is_some_and(|url| translator.available() && !translatable_host(&url).is_empty()) {
+        if !url.is_some_and(|url| !translatable_host(&url).is_empty() && translator.available()) {
             self.set_translate_state(tab, TranslateState::default());
             return;
         }

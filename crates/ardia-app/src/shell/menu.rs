@@ -3,6 +3,8 @@ use futures::future::{Fuse, FusedFuture};
 use futures::{FutureExt as _, StreamExt as _};
 use std::time::Duration;
 
+const PAGER_RECHECK: Duration = Duration::from_millis(100);
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct MenuSyncKey {
     menu_revision: u64,
@@ -53,6 +55,33 @@ impl Shell {
             timer: cx.background_executor().timer(delay).fuse(),
         });
         false
+    }
+
+    fn menu_waits_for_pager(
+        &mut self,
+        key: &MenuSyncKey,
+        state: &ardia_state::BrowserState,
+        cx: &App,
+    ) -> bool {
+        if !state.window_order.iter().any(|window| {
+            ardia_ui::sidebar::pager::paging(window.as_str())
+                && crate::host_window::geometry(&self.coordinator, window)
+                    .is_some_and(|frame| frame.is_visible_on_screen() && frame.is_shown_on_screen())
+        }) {
+            return false;
+        }
+        if self
+            .menus
+            .pending
+            .as_ref()
+            .is_none_or(|pending| pending.timer.is_terminated())
+        {
+            self.menus.pending = Some(PendingMenu {
+                tab: key.active_tab.clone(),
+                timer: cx.background_executor().timer(PAGER_RECHECK).fuse(),
+            });
+        }
+        true
     }
 
     pub(super) async fn wait_for_pump(
@@ -215,8 +244,8 @@ impl Shell {
         let window = key.command_window.as_ref();
         let on_top = key.on_top;
         if self.mode == ShellMode::Hosted
-            && self.menus.signature.is_some()
-            && !self.menu_idle(&key, cx)
+            && (self.menus.signature.is_some() || self.presented_browser)
+            && (self.menu_waits_for_pager(&key, &state, cx) || !self.menu_idle(&key, cx))
         {
             self.menus.deferred = true;
             return;

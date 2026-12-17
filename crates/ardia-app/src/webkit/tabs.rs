@@ -452,6 +452,8 @@ impl AppCoordinator {
         }
         let first = !std::mem::replace(&mut self.bridge.lock().webkit.policies_loaded, true);
         if first {
+            super::content_rules::start(self.config().data_dir.as_deref(), None);
+            self.install_webkit_services();
             self.load_webkit_policies();
             super::telemetry::set_allowed(ardia_ui::UiHost::sharing(self));
         }

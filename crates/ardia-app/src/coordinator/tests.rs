@@ -397,6 +397,75 @@ fn launch_ordering_waits_for_focused_window_profile_and_plugin_discovery() {
 }
 
 #[test]
+fn launch_warms_a_spare_renderer_for_the_restored_page_once_its_window_shows() {
+    let (app, mock) = unstarted_app("unit-launch-spare");
+    app.show_windows_before_tabs();
+    open_window(
+        &app,
+        WindowKind::Main,
+        None,
+        Some("https://restored.example/"),
+    );
+    mock.take_calls();
+    app.start();
+    assert!(
+        mock.live_tabs().is_empty(),
+        "the window shows before its tabs"
+    );
+    let warms = |calls: &[MockCall]| {
+        calls
+            .iter()
+            .filter(|call| {
+                matches!(
+                    call,
+                    MockCall::Profile(_, ardia_engine::ProfileCommand::WarmSpareRenderer)
+                )
+            })
+            .count()
+    };
+    assert_eq!(
+        warms(&mock.take_calls()),
+        0,
+        "nothing but the window runs before it shows"
+    );
+    app.pump();
+    assert_eq!(
+        warms(&mock.take_calls()),
+        1,
+        "the pass after the window shows warms one spare renderer"
+    );
+    assert_eq!(mock.live_tabs().len(), 1);
+    app.pump();
+    assert_eq!(warms(&mock.take_calls()), 0);
+}
+
+#[test]
+fn a_window_the_engine_asks_for_after_launch_starts_its_page_in_the_pass_that_opens_it() {
+    let (app, mock) = unstarted_app("unit-later-window");
+    app.show_windows_before_tabs();
+    open_window(&app, WindowKind::Main, None, Some("https://first.example/"));
+    app.start();
+    for _ in 0..4 {
+        app.pump();
+    }
+    assert!(app.first_window_tabs_shown.load(Ordering::Acquire));
+    opened_windows(&app);
+    let launched = mock.live_tabs().len();
+    let later = app
+        .dispatch_quietly(Action::OpenWindow {
+            kind: WindowKind::Main,
+            profile: None,
+            url: Some("https://later.example/".into()),
+            frame: None,
+        })
+        .and_then(|outcome| outcome.window)
+        .expect("a later window");
+    app.pump();
+    assert_eq!(opened_windows(&app), vec![later]);
+    assert_eq!(mock.live_tabs().len(), launched + 1);
+}
+
+#[test]
 fn switching_to_a_tab_in_another_window_and_closing_after_asking() {
     let (app, _) = plain_app();
     let here = open_window(&app, WindowKind::Main, None, Some("https://here.example/"));

@@ -1,6 +1,30 @@
 use super::*;
 
 #[test]
+fn mac_timer_alignment_preserves_freezing_and_allows_independent_overrides() {
+    let mut options = LaunchOptions::new("/tmp/x");
+    let defaults = options.to_args();
+    let enabled = enabled_features(&defaults);
+    for feature in ["AlignWakeUps", "TimerSlackMac"] {
+        assert_eq!(
+            enabled.iter().any(|entry| entry == feature),
+            cfg!(target_os = "macos")
+        );
+    }
+    assert!(enabled.iter().any(|entry| {
+        entry == "CPUMeasurementInFreezingPolicy:freezing_visible_protection_time/0s"
+    }));
+    options.extra_switches = strings(&["--disable-features=TimerSlackMac"]);
+    let args = options.to_args();
+    assert!(disabled_features(&args).contains(&"TimerSlackMac".to_owned()));
+    assert!(!enabled_features(&args).contains(&"TimerSlackMac".to_owned()));
+    assert_eq!(
+        enabled_features(&args).contains(&"AlignWakeUps".to_owned()),
+        cfg!(target_os = "macos")
+    );
+}
+
+#[test]
 fn the_frozen_tab_memory_poll_stays_off_unless_a_forwarded_switch_turns_it_on() {
     for tab_freezing in [true, false] {
         let mut options = LaunchOptions::new("/tmp/x");
@@ -102,7 +126,7 @@ fn web_pages_keep_v8s_memory_reducer_unless_a_switch_asks() {
             .cloned()
             .collect()
     };
-    let defaults = "--js-flags=--memory-reducer-gc-count=2 --no-memory-reducer-for-small-heaps";
+    let defaults = "--js-flags=--memory-reducer-limit-based";
     for options in [LaunchOptions::new("/tmp/x"), hidden_test_launch()] {
         assert_eq!(js_flags(&options.to_args()), strings(&[defaults]));
     }

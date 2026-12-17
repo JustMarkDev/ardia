@@ -93,6 +93,9 @@ impl Translator for NoTranslator {
 pub fn system_translator() -> Arc<dyn Translator> {
     #[cfg(translate_shim)]
     {
+        if has_system_translation() {
+            load_in_background();
+        }
         Arc::new(swift::SwiftTranslator)
     }
     #[cfg(not(translate_shim))]
@@ -101,9 +104,40 @@ pub fn system_translator() -> Arc<dyn Translator> {
     }
 }
 
+#[cfg(any(translate_shim, test))]
+const TRANSLATION_MACOS: u32 = 26;
+
+#[cfg(any(translate_shim, test))]
+fn major_at_least(version: Option<&str>, major: u32) -> bool {
+    version
+        .and_then(|version| version.split('.').next())
+        .and_then(|first| first.trim().parse::<u32>().ok())
+        .is_some_and(|found| found >= major)
+}
+
+#[cfg(translate_shim)]
+fn has_system_translation() -> bool {
+    static FOUND: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FOUND.get_or_init(|| {
+        major_at_least(crate::telemetry::os_version().as_deref(), TRANSLATION_MACOS)
+    })
+}
+
+#[cfg(translate_shim)]
+fn load_in_background() {
+    let carried = crate::counted::carried();
+    let _ = std::thread::Builder::new()
+        .name("ardia-translate-load".into())
+        .spawn(move || {
+            let _counting = carried.enter();
+            swift::library();
+        });
+}
+
 #[cfg(translate_shim)]
 mod swift {
     use std::ffi::{CStr, CString, c_char, c_void};
+    use std::sync::OnceLock;
 
     use futures::channel::oneshot;
     use serde_json::{Value, json};
@@ -112,28 +146,69 @@ mod swift {
 
     type Reply = extern "C" fn(*mut c_void, *const c_char);
 
-    unsafe extern "C" {
-        fn ardia_translate_free(text: *mut c_char);
-        fn ardia_translate_available() -> bool;
-        fn ardia_translate_user_languages() -> *mut c_char;
-        fn ardia_translate_language_name(identifier: *const c_char) -> *mut c_char;
-        fn ardia_translate_detect(text: *const c_char) -> *mut c_char;
-        fn ardia_translate_call(
-            op: *const c_char,
-            args: *const c_char,
-            context: *mut c_void,
-            reply: Reply,
-        );
+    pub(super) struct Library {
+        free: unsafe extern "C" fn(*mut c_char),
+        available: unsafe extern "C" fn() -> bool,
+        user_languages: unsafe extern "C" fn() -> *mut c_char,
+        language_name: unsafe extern "C" fn(*const c_char) -> *mut c_char,
+        detect: unsafe extern "C" fn(*const c_char) -> *mut c_char,
+        call: unsafe extern "C" fn(*const c_char, *const c_char, *mut c_void, Reply),
     }
 
-    fn take(text: *mut c_char) -> Option<String> {
+    const BUNDLED: &CStr = c"@executable_path/../Frameworks/libardia_translate.dylib";
+
+    fn candidates() -> Vec<CString> {
+        #[cfg(debug_assertions)]
+        if let Ok(built) = CString::new(env!("ARDIA_TRANSLATE_DYLIB")) {
+            return vec![built, BUNDLED.to_owned()];
+        }
+        vec![BUNDLED.to_owned()]
+    }
+
+    #[cfg(all(test, target_os = "macos", debug_assertions))]
+    #[test]
+    fn debug_translation_prefers_the_rebuilt_library_before_the_bundle() {
+        let rebuilt = CString::new(env!("ARDIA_TRANSLATE_DYLIB")).unwrap();
+        assert_eq!(candidates(), [rebuilt, BUNDLED.to_owned()]);
+    }
+
+    unsafe fn resolve<F: Copy>(handle: *mut c_void, name: &CStr) -> Option<F> {
+        assert_eq!(size_of::<F>(), size_of::<*mut c_void>());
+        let found = unsafe { libc::dlsym(handle, name.as_ptr()) };
+        (!found.is_null()).then(|| unsafe { std::mem::transmute_copy::<*mut c_void, F>(&found) })
+    }
+
+    fn open() -> Option<Library> {
+        let flags = libc::RTLD_NOW | libc::RTLD_LOCAL;
+        let handle = candidates()
+            .iter()
+            .map(|path| unsafe { libc::dlopen(path.as_ptr(), flags) })
+            .find(|handle| !handle.is_null())?;
+        unsafe {
+            Some(Library {
+                free: resolve(handle, c"ardia_translate_free")?,
+                available: resolve(handle, c"ardia_translate_available")?,
+                user_languages: resolve(handle, c"ardia_translate_user_languages")?,
+                language_name: resolve(handle, c"ardia_translate_language_name")?,
+                detect: resolve(handle, c"ardia_translate_detect")?,
+                call: resolve(handle, c"ardia_translate_call")?,
+            })
+        }
+    }
+
+    pub(super) fn library() -> Option<&'static Library> {
+        static LIBRARY: OnceLock<Option<Library>> = OnceLock::new();
+        LIBRARY.get_or_init(open).as_ref()
+    }
+
+    fn take(library: &Library, text: *mut c_char) -> Option<String> {
         if text.is_null() {
             return None;
         }
         let owned = unsafe { CStr::from_ptr(text) }
             .to_string_lossy()
             .into_owned();
-        unsafe { ardia_translate_free(text) };
+        unsafe { (library.free)(text) };
         Some(owned)
     }
 
@@ -156,14 +231,19 @@ mod swift {
         let _ = sender.send(answer);
     }
 
+    const MISSING: &str = "the translation library isn't installed";
+
     fn call(
         op: &str,
         args: Value,
     ) -> futures::future::LocalBoxFuture<'static, Result<Value, String>> {
+        let Some(library) = library() else {
+            return Box::pin(async { Err(MISSING.to_owned()) });
+        };
         let (sender, receiver) = oneshot::channel::<String>();
         let context = Box::into_raw(Box::new(sender)).cast::<c_void>();
         let (op, args) = (c_text(op), c_text(&args.to_string()));
-        unsafe { ardia_translate_call(op.as_ptr(), args.as_ptr(), context, answered) };
+        unsafe { (library.call)(op.as_ptr(), args.as_ptr(), context, answered) };
         Box::pin(async move {
             let text = receiver
                 .await
@@ -182,11 +262,13 @@ mod swift {
 
     impl Translator for SwiftTranslator {
         fn available(&self) -> bool {
-            unsafe { ardia_translate_available() }
+            super::has_system_translation()
+                && library().is_some_and(|library| unsafe { (library.available)() })
         }
 
         fn user_languages(&self) -> Vec<String> {
-            take(unsafe { ardia_translate_user_languages() })
+            library()
+                .and_then(|library| take(library, unsafe { (library.user_languages)() }))
                 .and_then(|text| serde_json::from_str::<Value>(&text).ok())
                 .and_then(|value| value.get("v").cloned())
                 .and_then(|value| serde_json::from_value(value).ok())
@@ -195,13 +277,14 @@ mod swift {
 
         fn language_name(&self, language: &str) -> String {
             let id = c_text(language);
-            take(unsafe { ardia_translate_language_name(id.as_ptr()) })
+            library()
+                .and_then(|library| take(library, unsafe { (library.language_name)(id.as_ptr()) }))
                 .unwrap_or_else(|| language.to_owned())
         }
 
         fn detect(&self, text: &str) -> Option<String> {
             let text = c_text(text);
-            take(unsafe { ardia_translate_detect(text.as_ptr()) })
+            library().and_then(|library| take(library, unsafe { (library.detect)(text.as_ptr()) }))
         }
 
         fn status(&self, source: &str, target: &str) -> Answer<LanguageStatus> {
@@ -250,5 +333,27 @@ mod swift {
         fn cancel(&self, owner: &str) {
             drop(call("cancel", json!({ "owner": owner })));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_macos_26_or_later_loads_the_translation_library() {
+        assert!(major_at_least(Some("26.0"), TRANSLATION_MACOS));
+        assert!(major_at_least(Some("27.1.2"), TRANSLATION_MACOS));
+        assert!(!major_at_least(Some("15.6"), TRANSLATION_MACOS));
+        assert!(!major_at_least(Some("16.0"), TRANSLATION_MACOS));
+        assert!(!major_at_least(Some(""), TRANSLATION_MACOS));
+        assert!(!major_at_least(None, TRANSLATION_MACOS));
+    }
+
+    #[cfg(all(target_os = "macos", translate_shim))]
+    #[test]
+    fn the_translation_library_loads_on_first_use_and_names_a_language() {
+        assert!(swift::library().is_some(), "libardia_translate.dylib loads");
+        assert_eq!(system_translator().language_name("fr"), "French");
     }
 }

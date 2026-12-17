@@ -114,8 +114,6 @@ impl AppCoordinator {
                 );
             }
         });
-        crate::webkit::content_rules::start(self.config.data_dir.as_deref(), None);
-        self.install_webkit_services();
         crate::held_keys::install();
         crate::mouse_shortcuts::install(self.weak());
         crate::mouse_gestures::install(self.weak());
@@ -143,6 +141,7 @@ impl AppCoordinator {
                 .is_none_or(|record| {
                     !record.completed && record.step.as_deref().is_none_or(|step| step == "intro")
                 });
+            crate::app_icon_choice::warm_previews();
             self.effect(ShellEffect::OpenUtility(if fresh {
                 UtilityWindowKind::Intro
             } else {

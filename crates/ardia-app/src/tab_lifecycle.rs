@@ -1053,17 +1053,25 @@ impl LifecycleTicker {
         let state = coordinator.store().snapshot();
         coordinator.note_seen_since_wake(wake, &state, now);
         let mut ran_busy = false;
+        let mut shared_footprint = None;
         let busy = coordinator
             .begin_busy_tick(&state, now)
             .and_then(|generation| {
                 ran_busy = true;
-                let readings = crate::child_cpu::sample();
+                let readings = if coordinator.footprint_sample_due(&state, Instant::now()) {
+                    let (readings, shared) = crate::child_cpu::sample_and_share_footprint();
+                    shared_footprint = Some(shared);
+                    readings
+                } else {
+                    crate::child_cpu::sample()
+                };
                 coordinator
                     .settle_busy_tick(readings, now, generation)
                     .map(|pids| (pids, now, generation))
             });
         let (effective_system, ran_footprint) =
             coordinator.sample_footprint_if_due(&state, system, Instant::now());
+        drop(shared_footprint);
         let queued = coordinator.queue_lifecycle_tick(&state, effective_system, busy, now);
         if queued {
             self.last_queued = Some(Instant::now());
@@ -1104,6 +1112,14 @@ impl LifecycleTicker {
 }
 
 impl AppCoordinator {
+    fn footprint_sample_due(&self, state: &BrowserState, instant_now: Instant) -> bool {
+        let bridge = self.bridge.lock();
+        Self::footprint_watch_active(&bridge, state)
+            && bridge.lifecycle.footprint.last_sample_at.is_none_or(|at| {
+                instant_now.saturating_duration_since(at) >= FOOTPRINT_SAMPLE_EVERY
+            })
+    }
+
     pub(crate) fn wake_lifecycle(&self) {
         let wake = Arc::clone(&self.bridge.lock().lifecycle.wake_signal);
         wake.notify();
@@ -5070,9 +5086,21 @@ pub(crate) mod tests {
     #[test]
     fn idle_busy_tab_ticks_settle_in_background_without_queuing_main_thread_work() {
         let world = World::new(1);
+        let tick = crate::busy_tabs::BUSY_TICK_MS;
+        let t0 = ardia_state::store::now_ms();
+        let hidden_at = t0 - tick;
+        {
+            let store = world.app.store();
+            let mut aged = (*store.snapshot()).clone();
+            for id in &world.hidden {
+                if let Some(listed) = Arc::make_mut(&mut aged.tabs).get_mut(id) {
+                    Arc::make_mut(listed).last_active_at = hidden_at - 1;
+                }
+            }
+            store.replace(aged);
+        }
         let state = world.app.store().snapshot();
         let system = crate::system_state::current_for(world.app.config.force_low_power);
-        let t0 = ardia_state::store::now_ms();
         {
             let mut bridge = world.app.bridge.lock();
             bridge.lifecycle.system = Some(system);
@@ -5080,6 +5108,10 @@ pub(crate) mod tests {
             bridge.lifecycle.unused_slot = Some(t0.div_euclid(UNUSED_SWEEP_MS));
             bridge.lifecycle.busy.last_tick_at = None;
         }
+        assert!(
+            world.app.begin_busy_tick(&state, hidden_at).is_none(),
+            "a freshly hidden cool tab waits a tick before its first sample"
+        );
         let generation = world
             .app
             .begin_busy_tick(&state, t0)
@@ -5097,21 +5129,30 @@ pub(crate) mod tests {
             "cool busy tick must not wake the main thread"
         );
 
-        let mut cpu = 0.0;
+        let mut cpu = 10.0;
+        let mut last = t0;
         let mut warning = None;
-        for step in 0..=12 {
-            let at = t0 + (step + 1) * crate::busy_tabs::BUSY_TICK_MS;
+        let steps = crate::busy_tabs::SUSTAINED_MS / tick;
+        for _ in 0..=steps * 2 {
+            let at = match world.app.bridge.lock().lifecycle.busy.next_tick_at() {
+                crate::busy_tabs::NextTick::At(at) => at,
+                other => panic!("a scheduled tick, not {other:?}"),
+            };
+            cpu += 0.8 * (at - last) as f64;
+            last = at;
             let tick_gen = world.app.begin_busy_tick(&state, at).expect("due tick");
             let hot = vec![crate::busy_tabs::CpuReading {
                 pid: 5150,
                 started: 3.0,
                 cpu_ms: cpu,
             }];
-            cpu += 0.8 * crate::busy_tabs::BUSY_TICK_MS as f64;
             warning = world
                 .app
                 .settle_busy_tick(Some(hot), at, tick_gen)
                 .map(|pids| (pids, at, tick_gen));
+            if warning.is_some() {
+                break;
+            }
         }
         let (pids, at, tick_gen) = warning.expect("sustained busy process produces warning");
         assert_eq!(pids, vec![5150]);
@@ -5120,7 +5161,7 @@ pub(crate) mod tests {
             &state,
             system,
             Some((pids, at, tick_gen)),
-            t0 + 13 * crate::busy_tabs::BUSY_TICK_MS,
+            at + tick,
         ));
         world.app.drain_lifecycle_tick();
         assert!(!world.app.bridge.lock().lifecycle.busy.ticking);

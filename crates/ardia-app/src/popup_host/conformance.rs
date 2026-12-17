@@ -112,6 +112,7 @@ fn menus_track_each_root_and_popovers_fall_back_without_a_native_presenter() {
         assert!(!app.native_menu_open());
         assert_eq!(app.native_menus(), profile.os().is_mac());
         assert_eq!(app.native_popovers(), profile.os().is_mac());
+        assert_eq!(app.prepare_native_popovers(), profile.os().is_mac());
         assert!(!super::native_popovers(true));
         if let Some(mut events) = app.show_popover("first".into()) {
             assert!(profile.os().is_mac());

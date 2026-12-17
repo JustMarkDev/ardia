@@ -34,6 +34,10 @@ pub trait PopupHostBridge: PopupPolicy {
         answer(None);
     }
 
+    fn prepare_popovers(&self) -> bool {
+        self.native_popovers()
+    }
+
     fn show_popover(&self, _json: &str) -> Option<UnboundedReceiver<PopoverEvent>> {
         None
     }

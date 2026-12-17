@@ -20,6 +20,40 @@ fn opening_during_the_pump_leaves_menu_sync_for_the_next_turn(cx: &mut gpui::Tes
 }
 
 #[gpui::test]
+fn a_paused_pager_only_holds_the_menu_while_its_window_is_on_screen(cx: &mut gpui::TestAppContext) {
+    use crate::host_window::fake::{DesktopProfile, FakeHostWindowBridge, FakeWindowEntry};
+    use ardia_platform::{LogicalRect, WindowStateFlag};
+    use ardia_ui::sidebar::pager::with_pager;
+
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let world = crate::tab_lifecycle::tests::World::new(0);
+    let mut shell = super::Shell::new(world.app.clone(), super::ShellMode::Hosted);
+    let state = world.app.store().snapshot();
+    let window = &state.window_order[0];
+    let bridge = FakeHostWindowBridge::for_profile(DesktopProfile::MacOs);
+    let _bridge = crate::host_window::install_test_bridge(bridge.clone());
+    let mut entry = FakeWindowEntry::visible(1, LogicalRect::new(0.0, 0.0, 800.0, 600.0));
+    bridge.set_window(window.clone(), entry.clone());
+    let key = shell.menu_sync_key(0, &state);
+    with_pager(window.as_str(), |pager| {
+        pager.page_to(
+            &ardia_state::ProfileId::new("work"),
+            1,
+            std::time::Instant::now(),
+            true,
+        );
+    });
+    assert!(cx.update(|cx| shell.menu_waits_for_pager(&key, &state, cx)));
+    entry.geometry.flags = entry
+        .geometry
+        .flags
+        .with(WindowStateFlag::ShownOnScreen, false);
+    bridge.set_window(window.clone(), entry);
+    assert!(!cx.update(|cx| shell.menu_waits_for_pager(&key, &state, cx)));
+    with_pager(window.as_str(), |pager| *pager = Default::default());
+}
+
+#[gpui::test]
 fn hosted_menu_coalesces_switches_and_reuses_only_current_shortcuts(cx: &mut gpui::TestAppContext) {
     use ardia_state::actions::{Action, PageUpdate};
     use ardia_state::settings::SettingsPatch;

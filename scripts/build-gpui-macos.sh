@@ -618,6 +618,12 @@ staging="$staging_root/Ardia.app"
 contents="$staging/Contents"
 run mkdir -p "$contents/MacOS" "$contents/Frameworks" "$contents/Resources"
 run cp "$binary" "$contents/MacOS/ardia"
+for shim in libardia_translate.dylib libardia_popovers.dylib; do
+  shim_dylib="$(dirname "$binary")/$shim"
+  if [[ -f "$shim_dylib" ]]; then
+    run cp "$shim_dylib" "$contents/Frameworks/$shim"
+  fi
+done
 embed_webkit_rules() {
   if ! UBOL_VENDOR_DIR="$ubol_vendor" bash "$crate/resources/ubol-webkit.sh"; then
     printf 'build-gpui-macos: warning: the WebKit content rules could not be built; WebKit tabs have no ad blocking\n' >&2

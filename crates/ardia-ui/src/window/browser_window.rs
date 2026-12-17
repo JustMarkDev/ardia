@@ -5945,7 +5945,12 @@ impl BrowserWindowView {
             .filter(|_| !page_full)
             .and_then(|peek| state.tab(peek.tab_id.as_str()).cloned());
         let peek_shown = peek_tab.as_ref().and_then(|_| self.peek_shown(cx));
-        let native_host = self.host.native_popovers();
+        let wants_native = matches!(
+            popover.as_ref(),
+            Some(Popover::SiteControls | Popover::Downloads)
+        );
+        let native_host =
+            self.host.native_popovers() && (!wants_native || self.host.prepare_native_popovers());
         let native_popover = native_host
             .then(|| popover.clone())
             .flatten()

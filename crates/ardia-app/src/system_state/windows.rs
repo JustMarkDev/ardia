@@ -214,7 +214,7 @@ pub fn start_notifications() -> bool {
     true
 }
 
-pub fn trim_process_memory() {
+pub fn trim_process_memory(_engine_trimmed: bool) {
     let heap = unsafe { GetProcessHeap() };
     if valid_handle(heap) {
         unsafe {

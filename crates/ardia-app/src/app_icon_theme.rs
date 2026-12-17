@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use ardia_state::actions::Topics;
 use ardia_theme::RgbaColor;
@@ -26,6 +26,28 @@ fn with_active_theme<R>(use_slot: impl FnOnce(&AtomicU64) -> R) -> R {
 #[cfg(test)]
 fn with_active_theme<R>(use_slot: impl FnOnce(&AtomicU64) -> R) -> R {
     ACTIVE_THEME.with(use_slot)
+}
+
+#[cfg(not(test))]
+static DOCK_ICON_RESTORED: AtomicBool = AtomicBool::new(false);
+
+#[cfg(test)]
+thread_local! {
+    static DOCK_ICON_RESTORED: AtomicBool = const { AtomicBool::new(false) };
+}
+
+#[cfg(not(test))]
+fn with_dock_icon_restored<R>(use_flag: impl FnOnce(&AtomicBool) -> R) -> R {
+    use_flag(&DOCK_ICON_RESTORED)
+}
+
+#[cfg(test)]
+fn with_dock_icon_restored<R>(use_flag: impl FnOnce(&AtomicBool) -> R) -> R {
+    DOCK_ICON_RESTORED.with(use_flag)
+}
+
+fn dock_icon_restored() -> bool {
+    with_dock_icon_restored(|restored| restored.load(Ordering::Acquire))
 }
 
 const THEME_PRESENT_BIT: u64 = 1 << 32;
@@ -140,8 +162,7 @@ pub(crate) fn active_theme_preview_png(side: u32) -> Option<Vec<u8>> {
 }
 
 #[cfg(any(target_os = "macos", test))]
-pub(crate) fn theme_override_png(size: u32) -> Option<Vec<u8>> {
-    let key = active_theme_override()?;
+pub(crate) fn themed_icon_png(key: WinterIconThemeKey, size: u32) -> Option<Vec<u8>> {
     ardia_ui::winter_icon::rasterize_themed_mac_icon_png(key.accent(), key.dark, size)
 }
 
@@ -184,11 +205,12 @@ impl AppCoordinator {
 
     pub(crate) fn restore_app_icon(&self) {
         crate::app_icon_choice::restore();
+        with_dock_icon_restored(|restored| restored.store(true, Ordering::Release));
         self.sync_app_icon_theme();
     }
 
     pub(crate) fn sync_app_icon_on_stale(&self, on_owner: bool) {
-        if self.is_started() {
+        if self.is_started() && dock_icon_restored() {
             if on_owner {
                 self.sync_app_icon_theme();
             } else {
@@ -199,6 +221,7 @@ impl AppCoordinator {
 
     pub(crate) fn sync_app_icon_on_update(&self, topics: Topics) {
         if self.is_started()
+            && dock_icon_restored()
             && topics
                 .intersects(Topics::PROFILES | Topics::SETTINGS | Topics::FOCUS | Topics::WINDOWS)
         {
@@ -462,6 +485,54 @@ mod tests {
     }
 
     #[test]
+    fn the_first_window_opens_before_the_themed_dock_icon_is_drawn() {
+        use ardia_theme::ProfileColor;
+
+        sync_theme(None);
+        let store = std::sync::Arc::new(crate::test_fixtures::fresh_store(
+            ardia_state::ids::IdGen::with_launch("icondefer"),
+        ));
+        let profile = store.snapshot().last_active_profile();
+        store
+            .dispatch(ardia_state::Action::UpdateProfile {
+                profile,
+                patch: ardia_state::actions::ProfilePatch {
+                    color: Some(ProfileColor::Green),
+                    ..ardia_state::actions::ProfilePatch::default()
+                },
+            })
+            .expect("the profile takes a color");
+        store
+            .dispatch(ardia_state::Action::OpenWindow {
+                kind: ardia_state::windows::WindowKind::Main,
+                profile: None,
+                url: Some("https://restored.example/".into()),
+                frame: None,
+            })
+            .expect("a restored window");
+        let engine: std::sync::Arc<dyn ardia_engine::BrowserEngine> =
+            std::sync::Arc::new(ardia_engine::MockBrowserEngine::started());
+        let app = AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
+        app.set_waker(|| {});
+        app.show_windows_before_tabs();
+        app.start();
+        app.theme_stale();
+        assert_eq!(
+            shown_hue(),
+            None,
+            "opening the first window leaves the Dock icon for after the windows are up"
+        );
+        settle(&app);
+        assert_eq!(
+            shown_hue(),
+            hue_of(ProfileColor::Green),
+            "the launch restore tints the Dock icon once the first windows are up"
+        );
+        app.theme_stale();
+        assert_eq!(shown_hue(), hue_of(ProfileColor::Green));
+    }
+
+    #[test]
     fn theme_override_activates_only_for_regular_default_icon_and_updates_preview() {
         let green = ardia_theme::ProfileColor::Green.spec().swatch;
         let plum = ardia_theme::ProfileColor::Plum.spec().swatch;
@@ -503,11 +574,11 @@ mod tests {
             && !restyles_icons(platform_icon_theme().as_deref())
             && platform_bundle_icon_name().as_deref() != Some(DEV_BUNDLE_ICON)
         {
-            assert_eq!(
-                active_theme_override(),
-                Some(WinterIconThemeKey::from_rgba(plum, true))
-            );
-            let dock_png = theme_override_png(128).expect("dock override png");
+            let key = active_theme_override();
+            assert_eq!(key, Some(WinterIconThemeKey::from_rgba(plum, true)));
+            let dock_png = key
+                .and_then(|key| themed_icon_png(key, 128))
+                .expect("dock override png");
             assert!(dock_png.starts_with(b"\x89PNG"));
         }
     }

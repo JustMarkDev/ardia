@@ -657,3 +657,58 @@ fn an_idle_shell_waits_for_a_wake_and_stops_when_the_channel_closes() {
     drop(sender);
     assert_eq!(next(), Some(false));
 }
+
+#[test]
+fn launch_warms_the_first_frame_faces_and_leaves_bold_and_tabular_digits_for_later() {
+    let base = gpui::font("Inter");
+    let (first, later) = super::ui_font_set(&base);
+    let weights = |fonts: &[gpui::Font]| fonts.iter().map(|f| f.weight).collect::<Vec<_>>();
+    assert_eq!(
+        weights(&first),
+        [
+            gpui::FontWeight::NORMAL,
+            gpui::FontWeight::MEDIUM,
+            gpui::FontWeight::SEMIBOLD
+        ]
+    );
+    assert!(first.iter().all(|font| font.features == base.features));
+    assert_eq!(later.len(), 5);
+    assert_eq!(later[0].weight, gpui::FontWeight::BOLD);
+    assert_eq!(later[0].features, base.features);
+    assert!(later[1..].iter().all(|font| font.features != base.features));
+    assert_eq!(
+        weights(&later[1..]),
+        [
+            gpui::FontWeight::NORMAL,
+            gpui::FontWeight::MEDIUM,
+            gpui::FontWeight::SEMIBOLD,
+            gpui::FontWeight::BOLD
+        ]
+    );
+    assert!(
+        first
+            .iter()
+            .chain(&later)
+            .all(|font| font.family == base.family)
+    );
+}
+
+#[gpui::test]
+fn launch_binds_the_keymap_the_first_window_would_otherwise_reinstall(
+    cx: &mut gpui::TestAppContext,
+) {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let world = crate::tab_lifecycle::tests::World::new(0);
+    let state = world.app.store().snapshot();
+    cx.update(ardia_ui::bind_global_keybindings);
+    assert!(
+        cx.update(|cx| ardia_ui::keybindings::sync(&state, cx)),
+        "the boot defaults alone leave the first window a keymap to reinstall"
+    );
+    cx.update(ardia_ui::bind_global_keybindings);
+    cx.update(|cx| super::bind_launch_shortcuts(&world.app, cx));
+    assert!(
+        !cx.update(|cx| ardia_ui::keybindings::sync(&state, cx)),
+        "the first window's sync_shortcuts finds the launch keymap already bound"
+    );
+}

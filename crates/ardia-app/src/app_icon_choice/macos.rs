@@ -13,7 +13,8 @@ use super::{
     CURRENT_STATE, DEFAULTS_KEY, PREVIEW_PIXELS, VARIANTS, load_current_index, unpack_current,
 };
 use crate::bundle_icon::WRITTEN_KEY;
-use crate::dock_default::{DefaultDock, LaunchIcon};
+use crate::dock_default::{DefaultDock, DockDraws, LaunchIcon};
+use ardia_theme::winter_icon::WinterIconThemeKey;
 use bundle::{helper_writers, icns_decodes, stored_pairs, writer};
 
 pub fn current() -> &'static str {
@@ -313,24 +314,48 @@ pub fn note_launch() {
     }
 }
 
+static DOCK_DRAWS: DockDraws = DockDraws::new();
+
 pub fn show(id: &str) {
+    let draw = DOCK_DRAWS.begin();
     LAUNCH_ICON.note_shown(id);
     match (id, LAUNCH_ICON.for_default()) {
         ("default", DefaultDock::LeaveUsersIcon) => {}
-        ("default", default_dock) => {
-            if let Some(bytes) = crate::app_icon_theme::theme_override_png(DOCK_ICON_PIXELS)
-                && let Some(image) = image_from_png(&bytes)
-            {
-                set_app_icon(Some(&image));
-                return;
-            }
-            match default_dock {
-                DefaultDock::LeaveUsersIcon => {}
-                DefaultDock::Reset => set_app_icon(None),
-                DefaultDock::BundleArtwork => set_app_icon(resource_icon().as_deref()),
-            }
-        }
+        ("default", default_dock) => match crate::app_icon_theme::active_theme_override() {
+            Some(key) => draw_tinted(key, default_dock, draw),
+            None => show_untinted(default_dock),
+        },
         _ => set_app_icon(image_of(id).as_deref()),
+    }
+}
+
+fn show_untinted(default_dock: DefaultDock) {
+    match default_dock {
+        DefaultDock::LeaveUsersIcon => {}
+        DefaultDock::Reset => set_app_icon(None),
+        DefaultDock::BundleArtwork => set_app_icon(resource_icon().as_deref()),
+    }
+}
+
+fn draw_tinted(key: WinterIconThemeKey, fallback: DefaultDock, draw: u64) {
+    let carried = crate::counted::carried();
+    let drawing = std::thread::Builder::new()
+        .name("ardia-dock-icon".into())
+        .spawn(move || {
+            let _counting = carried.enter();
+            let png = crate::app_icon_theme::themed_icon_png(key, DOCK_ICON_PIXELS);
+            dispatch2::DispatchQueue::main().exec_async(move || {
+                if !DOCK_DRAWS.is_latest(draw) {
+                    return;
+                }
+                match png.as_deref().and_then(image_from_png) {
+                    Some(image) => set_app_icon(Some(&image)),
+                    None => show_untinted(fallback),
+                }
+            });
+        });
+    if drawing.is_err() {
+        show_untinted(fallback);
     }
 }
 

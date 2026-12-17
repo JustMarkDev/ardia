@@ -9,7 +9,7 @@ const XHTML_NS = "http://www.w3.org/1999/xhtml";
 const XLINK_NS = "http://www.w3.org/1999/xlink";
 const defaultScriptPath = new NativeURL("../src/page_script.js", import.meta.url);
 
-function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultScriptPath, top = true, idle = false, viewport = { width: 1280, height: 800 }, overrides = {} } = {}) {
+function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultScriptPath, top = true, idle = false, hidden = false, viewport = { width: 1280, height: 800 }, overrides = {} } = {}) {
   const source = readFileSync(scriptPath, "utf8");
   const messages = [];
   const frames = [];
@@ -443,6 +443,7 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
   }
 
   const document = new Document();
+  document.hidden = hidden;
   const navigator = new Navigator();
   const sandbox = {
     location: {
@@ -552,6 +553,18 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
   };
   const listenerTypes = (target) => (listeners.get(target) ?? []).map((entry) => entry.type);
 
+  const runDueTimers = (dueMs) => {
+    for (const [id, entry] of [...timers.entries()]) {
+      if (entry.ms > dueMs) continue;
+      timers.delete(id);
+      entry.fn();
+    }
+  };
+  const paintFirstFrame = () => {
+    runFrames();
+    runDueTimers(0);
+  };
+
   const flushTimers = () => {
     while (timers.size > 0) {
       const batch = [...timers.entries()];
@@ -576,6 +589,8 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
     receive,
     flushTimers,
     runFrames,
+    runDueTimers,
+    paintFirstFrame,
     runIdle,
     idles,
     frames,
@@ -1302,8 +1317,11 @@ test("a subframe runs none of the top frame's theme, scroll, selection or pinch 
   assert.deepEqual(env.messages.filter((m) => TOP_FRAME_ONLY_MESSAGES.includes(m.kind)), []);
 });
 
-test("the top frame reports its theme at once and watches the page for changes", () => {
+test("the top frame reports its theme right after its first paint and watches the page for changes", () => {
   const env = loadPageScript({ idle: true });
+  assert.deepEqual(env.messages.filter((m) => m.kind === "theme"), [], "nothing reads the theme before the first paint");
+  assert.equal(env.layoutReads(), 0);
+  env.paintFirstFrame();
   assert.deepEqual(
     env.messages.filter((m) => m.kind === "theme").map((m) => m.data),
     [{ color: "#FFFFFF", source: "background" }],
@@ -1314,8 +1332,29 @@ test("the top frame reports its theme at once and watches the page for changes",
   assert.ok(env.listenerTypes(env.document).includes("selectionchange"));
 });
 
+test("a hidden top frame reports its theme at once since it paints nothing to wait for", () => {
+  const env = loadPageScript({ idle: true, hidden: true });
+  assert.deepEqual(
+    env.messages.filter((m) => m.kind === "theme").map((m) => m.data),
+    [{ color: "#FFFFFF", source: "background" }],
+  );
+});
+
+test("a top frame that never gets a frame still reports its theme once the first paint wait runs out", () => {
+  const env = loadPageScript({ idle: true });
+  env.runDueTimers(100);
+  env.runFrames();
+  env.runDueTimers(0);
+  assert.deepEqual(
+    env.messages.filter((m) => m.kind === "theme").map((m) => m.data),
+    [{ color: "#FFFFFF", source: "background" }],
+    "the frame and the wait start the theme once between them",
+  );
+});
+
 test("the top frame's later theme checks wait for an idle moment before reading layout", () => {
   const env = loadPageScript({ idle: true });
+  env.paintFirstFrame();
   const readsAtStart = env.layoutReads();
   env.runFrames();
   assert.deepEqual(env.pendingDelays().filter((ms) => ms >= 300).sort((a, b) => a - b), [300, 1000, 3000]);
@@ -1343,6 +1382,7 @@ test("without requestIdleCallback the top frame's later theme checks still run",
 test("a page whose background changes after load gets its new tint from the idle check, idle or timed out", () => {
   for (const timedOut of [false, true]) {
     const env = loadPageScript({ idle: true });
+    env.paintFirstFrame();
     env.runFrames();
     env.setPageColor("rgb(20, 30, 40)");
     env.flushTimers();

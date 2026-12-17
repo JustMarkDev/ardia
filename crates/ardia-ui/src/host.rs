@@ -764,6 +764,10 @@ pub trait UiHost: Send + Sync + 'static {
         false
     }
 
+    fn prepare_native_popovers(&self) -> bool {
+        self.native_popovers()
+    }
+
     fn show_popover(
         &self,
         json: String,

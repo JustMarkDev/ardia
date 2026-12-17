@@ -5,7 +5,10 @@ mod platform;
 #[path = "child_cpu/fallback.rs"]
 mod platform;
 
-pub use platform::{gpu_processes, process_tree_footprint_bytes, sample};
+use std::cell::Cell;
+
+use crate::busy_tabs::CpuReading;
+pub use platform::{gpu_processes, sample};
 
 #[cfg(any(windows, target_os = "linux", test))]
 mod counters;
@@ -13,6 +16,39 @@ mod counters;
 pub(crate) use counters::bytes_from_memory_counters;
 #[cfg(any(windows, target_os = "linux", test))]
 pub(crate) use counters::collect_descendants;
+
+thread_local! {
+    static SHARED_FOOTPRINT: Cell<Option<u64>> = const { Cell::new(None) };
+}
+
+#[must_use]
+pub struct SharedFootprint(());
+
+impl SharedFootprint {
+    fn hold(bytes: Option<u64>) -> Self {
+        SHARED_FOOTPRINT.with(|shared| shared.set(bytes));
+        Self(())
+    }
+}
+
+impl Drop for SharedFootprint {
+    fn drop(&mut self) {
+        SHARED_FOOTPRINT.with(|shared| shared.set(None));
+    }
+}
+
+fn take_shared_footprint() -> Option<u64> {
+    SHARED_FOOTPRINT.with(Cell::take)
+}
+
+pub fn sample_and_share_footprint() -> (Option<Vec<CpuReading>>, SharedFootprint) {
+    let (readings, footprint) = platform::sample_with_footprint();
+    (readings, SharedFootprint::hold(footprint))
+}
+
+pub fn process_tree_footprint_bytes() -> Option<u64> {
+    take_shared_footprint().or_else(platform::process_tree_footprint_bytes)
+}
 
 pub fn is_renderer_command(line: &str) -> bool {
     line.contains(" --type=renderer") && !line.contains(" --extension-process")
@@ -120,6 +156,50 @@ mod tests {
         assert!(sample().is_some());
         assert!(gpu_processes().is_empty());
         assert!(process_tree_footprint_bytes().is_some_and(|bytes| bytes > 0));
+    }
+
+    #[test]
+    fn a_shared_footprint_answers_one_read_on_its_thread_until_dropped() {
+        let shared = SharedFootprint::hold(Some(42));
+        let elsewhere = std::thread::spawn(take_shared_footprint)
+            .join()
+            .expect("other thread");
+        assert_eq!(elsewhere, None);
+        assert_eq!(process_tree_footprint_bytes(), Some(42));
+        assert_ne!(process_tree_footprint_bytes(), Some(42));
+        drop(shared);
+        let unread = SharedFootprint::hold(Some(7));
+        drop(unread);
+        assert_eq!(take_shared_footprint(), None);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn one_shared_pass_reads_the_same_tree_as_the_separate_probes() {
+        let mut child = std::process::Command::new("/bin/sleep")
+            .arg("5")
+            .spawn()
+            .expect("spawn child");
+        let separate_rows = sample().expect("separate sample");
+        let separate_bytes = process_tree_footprint_bytes().expect("separate footprint");
+        let (rows, shared) = sample_and_share_footprint();
+        let shared_bytes = process_tree_footprint_bytes().expect("shared footprint");
+        drop(shared);
+        let again = sample().expect("sample after the shared pass");
+        let _ = child.kill();
+        let _ = child.wait();
+        let pid = child.id() as i32;
+        let rows = rows.expect("shared sample");
+        assert!(rows.iter().all(|row| row.pid != pid));
+        assert!(again.iter().all(|row| row.pid != pid));
+        assert_eq!(rows.len(), separate_rows.len());
+        assert!(shared_bytes > 0);
+        let drift = shared_bytes.abs_diff(separate_bytes);
+        assert!(
+            drift < separate_bytes / 2,
+            "shared {shared_bytes} vs separate {separate_bytes}"
+        );
+        assert_eq!(take_shared_footprint(), None);
     }
 
     #[cfg(target_os = "macos")]
