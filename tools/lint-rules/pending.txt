@@ -5,7 +5,7 @@ unscoped-test-counts crates/ardia-app/src/global_hotkey.rs moves to test_client:
 unscoped-test-counts crates/ardia-app/src/idle_profiles.rs moves to test_client::start_isolated with its counting threads carrying the scope (#5019)
 unscoped-test-counts crates/ardia-app/src/import_run/tests.rs moves to test_client::start_isolated with its counting threads carrying the scope (#5019)
 unscoped-test-counts crates/ardia-app/src/import_run/cases.rs moves to test_client::start_isolated with its counting threads carrying the scope (#5019)
-unscoped-test-counts crates/ardia-app/src/library_actions.rs moves to test_client::start_isolated with its counting threads carrying the scope (#5019)
+unscoped-test-counts crates/ardia-app/src/library_actions/tests.rs moves to test_client::start_isolated with its counting threads carrying the scope (#5019)
 unscoped-test-counts crates/ardia-app/src/load_focus.rs moves to test_client::start_isolated with its counting threads carrying the scope (#5019)
 unscoped-test-counts crates/ardia-app/src/program_control.rs moves to test_client::start_isolated with its counting threads carrying the scope (#5019)
 unscoped-test-counts crates/ardia-app/src/shell.rs moves to test_client::start_isolated with its counting threads carrying the scope (#5019)

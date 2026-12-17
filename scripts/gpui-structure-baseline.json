@@ -42,7 +42,6 @@
     "crates/ardia-app/src/import.rs": 1376,
     "crates/ardia-app/src/instance.rs": 1158,
     "crates/ardia-app/src/ipc.rs": 1659,
-    "crates/ardia-app/src/library_actions.rs": 1270,
     "crates/ardia-app/src/link_activation.rs": 966,
     "crates/ardia-app/src/linux_updates.rs": 778,
     "crates/ardia-app/src/little_handoff.rs": 645,
