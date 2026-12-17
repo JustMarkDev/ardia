@@ -1030,9 +1030,7 @@ impl WaylandNativeViews {
             if let Some((previous, _)) = backdrop.buffer.replace((buffer, rgb)) {
                 previous.destroy();
             }
-        } else if backdrop.area.is_none()
-            && let Some((buffer, _)) = &backdrop.buffer
-        {
+        } else if let Some((buffer, _)) = &backdrop.buffer {
             backdrop.surface.attach(Some(buffer), 0, 0);
         }
         let (width, height) = (area.size.width, area.size.height);
