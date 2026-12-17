@@ -1205,7 +1205,7 @@ fn pinned_folder_dedupes_same_url_across_nested_folders() {
                 children: vec![
                     PinNode {
                         title: "Same Again".into(),
-                        url: Some("https://dup.example/#frag".into()),
+                        url: Some("https://dup.example#".into()),
                         ..PinNode::default()
                     },
                     PinNode {
@@ -1468,6 +1468,107 @@ fn open_store_pages_preserves_order_with_new_tab_position_top() {
             "https://store-a.example/",
             "https://store-b.example/",
             "https://store-c.example/",
+        ]
+    );
+}
+
+fn open_tab(url: &str) -> IncomingTab {
+    IncomingTab {
+        url: url.into(),
+        title: url.into(),
+        custom_title: None,
+        pin: None,
+        split_id: None,
+    }
+}
+
+fn link(url: &str) -> PinNode {
+    PinNode {
+        title: url.into(),
+        url: Some(url.into()),
+        ..PinNode::default()
+    }
+}
+
+fn imported_urls(app: &AppCoordinator, ids: &[ardia_state::TabId]) -> Vec<String> {
+    let state = app.store().snapshot();
+    ids.iter().map(|id| state.tabs[id].url.clone()).collect()
+}
+
+#[test]
+fn a_tab_batch_keeps_every_screen_of_a_web_app_and_skips_true_duplicates() {
+    let app = coordinator(|_| {});
+    let profile = app.store().snapshot().last_active_profile();
+    let first = app.import_tab_list(
+        &profile,
+        &[open_tab("https://mail.example/mail/u/0/#inbox")],
+        None,
+        false,
+    );
+    assert_eq!(first.len(), 1);
+    let batch = [
+        "https://mail.example/mail/u/0/#inbox",
+        "https://mail.example/mail/u/0/#spam",
+        "https://mail.example/mail/u/0#spam",
+        "https://search.example/find?q=/",
+        "https://search.example/find?q=",
+        "https://docs.example/page/",
+        "https://docs.example/page#",
+    ]
+    .map(open_tab);
+    let made = app.import_tab_list(&profile, &batch, None, false);
+    assert_eq!(
+        imported_urls(&app, &made),
+        [
+            "https://mail.example/mail/u/0/#spam",
+            "https://search.example/find?q=/",
+            "https://search.example/find?q=",
+            "https://docs.example/page/",
+        ]
+    );
+}
+
+#[test]
+fn a_pinned_folder_keeps_every_screen_of_a_web_app_and_skips_true_duplicates() {
+    let app = coordinator(|_| {});
+    let profile = app.store().snapshot().last_active_profile();
+    let folder = PinNode {
+        title: "Mail".into(),
+        children: vec![
+            link("https://mail.example/mail/u/0/#inbox"),
+            link("https://mail.example/mail/u/0/#spam"),
+            PinNode {
+                title: "Nested".into(),
+                children: vec![
+                    link("https://mail.example/mail/u/0#inbox"),
+                    link("https://search.example/find?q=/"),
+                    link("https://search.example/find?q="),
+                    link("https://docs.example/page/"),
+                    link("https://docs.example/page#"),
+                ],
+                ..PinNode::default()
+            },
+        ],
+        ..PinNode::default()
+    };
+    let (tabs, _) = app.import_folder_tree(&profile, &folder, true, &mut 0);
+    assert_eq!(tabs, 5);
+    let state = app.store().snapshot();
+    let mut urls: Vec<&str> = state
+        .tabs
+        .values()
+        .filter(|t| t.profile_id == profile && t.url.contains(".example/"))
+        .map(|t| t.url.as_str())
+        .collect();
+    urls.sort_unstable();
+    assert_eq!(
+        urls,
+        [
+            "https://docs.example/page/",
+            "https://mail.example/mail/u/0/#inbox",
+            "https://mail.example/mail/u/0/#spam",
+            "https://search.example/find?q=",
+            "https://search.example/find?q=/",
         ]
     );
 }

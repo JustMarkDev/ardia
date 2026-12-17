@@ -1,3 +1,5 @@
+use ardia_state::duplicate_tabs::{PageKey, same_page_key};
+
 use super::*;
 
 impl AppCoordinator {
@@ -46,9 +48,8 @@ impl AppCoordinator {
         pinned_group: bool,
     ) -> Vec<(usize, &'a IncomingTab, bool)> {
         let state = self.store.snapshot();
-        let page = |url: &str| url.split('#').next().unwrap_or(url).to_owned();
-        let mut pinned: HashSet<String> = HashSet::new();
-        let mut open: HashSet<String> = HashSet::new();
+        let mut pinned: HashSet<PageKey<'_>> = HashSet::new();
+        let mut open: HashSet<PageKey<'_>> = HashSet::new();
         let pinned_groups: HashSet<&ardia_state::TabId> = state
             .groups
             .values()
@@ -57,9 +58,9 @@ impl AppCoordinator {
             .collect();
         for tab in state.tabs.values().filter(|t| &t.profile_id == profile) {
             if tab.pin.is_some() || pinned_groups.contains(&tab.id) {
-                pinned.insert(page(&tab.url));
+                pinned.insert(same_page_key(&tab.url));
             } else {
-                open.insert(page(&tab.url));
+                open.insert(same_page_key(&tab.url));
             }
         }
         let mut usable = Vec::new();
@@ -82,7 +83,7 @@ impl AppCoordinator {
                     } else {
                         &mut open
                     };
-                    if seen.insert(page(&tab.url)) {
+                    if seen.insert(same_page_key(&tab.url)) {
                         usable.push((index, tab, false));
                     }
                 }
@@ -93,11 +94,14 @@ impl AppCoordinator {
             } else {
                 &mut open
             };
-            if unit.iter().all(|(_, t)| seen.contains(&page(&t.url))) {
+            if unit
+                .iter()
+                .all(|(_, t)| seen.contains(&same_page_key(&t.url)))
+            {
                 continue;
             }
             for (_, tab) in &unit {
-                seen.insert(page(&tab.url));
+                seen.insert(same_page_key(&tab.url));
             }
             usable.extend(unit.into_iter().map(|(index, tab)| (index, tab, true)));
         }

@@ -2,6 +2,7 @@ use std::collections::HashSet;
 
 use ardia_state::ProfileId;
 use ardia_state::air_traffic::{LinkCondition, OpenAs, Rule, Target};
+use ardia_state::duplicate_tabs::{PageKey, same_page_key};
 use serde_json::{Value, json};
 
 use crate::coordinator::AppCoordinator;
@@ -555,10 +556,7 @@ impl AppCoordinator {
             tabs: Vec<IncomingTab>,
             skipped: usize,
             folders: Vec<(&'a PinNode, std::ops::Range<usize>)>,
-            seen_pages: HashSet<String>,
-        }
-        fn page_of(url: &str) -> String {
-            url.split('#').next().unwrap_or(url).to_owned()
+            seen_pages: HashSet<PageKey<'a>>,
         }
         fn walk<'a>(ctx: &mut FolderWalk<'a>, node: &'a PinNode, depth: usize) {
             if depth > 64 {
@@ -575,10 +573,10 @@ impl AppCoordinator {
                     }
                 };
                 match (&child.url, child.role.as_deref()) {
-                    (Some(_), _) => {
+                    (Some(url), _) => {
                         let mut tab = IncomingTab::from_pin(child, None);
                         tab.pin = None;
-                        if ctx.seen_pages.insert(page_of(&tab.url)) {
+                        if ctx.seen_pages.insert(same_page_key(url)) {
                             take(ctx, tab);
                         }
                     }
@@ -596,7 +594,7 @@ impl AppCoordinator {
                             && panes.iter().all(|p| {
                                 p.url
                                     .as_deref()
-                                    .is_some_and(|u| ctx.seen_pages.contains(&page_of(u)))
+                                    .is_some_and(|u| ctx.seen_pages.contains(&same_page_key(u)))
                             })
                         {
                             continue;
@@ -605,7 +603,9 @@ impl AppCoordinator {
                             let mut tab =
                                 IncomingTab::from_pin(pane, Some(format!("folder-{at}-{index}")));
                             tab.pin = None;
-                            ctx.seen_pages.insert(page_of(&tab.url));
+                            if let Some(url) = pane.url.as_deref() {
+                                ctx.seen_pages.insert(same_page_key(url));
+                            }
                             take(ctx, tab);
                         }
                     }
