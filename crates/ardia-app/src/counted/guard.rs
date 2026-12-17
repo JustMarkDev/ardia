@@ -49,9 +49,9 @@ const REVIEWED: &[(&str, &str)] = &[
         "token-captured",
     ),
     ("favicons.rs start_with_prune_idle thread", "token-captured"),
-    ("folder_watch.rs drop dispatch", "per-event"),
-    ("folder_watch.rs post dispatch", "per-event"),
-    ("folder_watch.rs post dispatch", "per-event"),
+    ("folder_watch/macos.rs drop dispatch", "per-event"),
+    ("folder_watch/macos.rs post dispatch", "per-event"),
+    ("folder_watch/macos.rs post dispatch", "per-event"),
     (
         "full_screen_menu_bar.rs observe_space_changes block",
         "per-event",

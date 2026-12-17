@@ -39,7 +39,6 @@
     "crates/ardia-app/src/favicons.rs": 744,
     "crates/ardia-app/src/file_arms/mod.rs": 1383,
     "crates/ardia-app/src/file_arms/paths.rs": 765,
-    "crates/ardia-app/src/folder_watch.rs": 929,
     "crates/ardia-app/src/hidden_windows.rs": 752,
     "crates/ardia-app/src/idle_profiles.rs": 912,
     "crates/ardia-app/src/import_apply.rs": 700,
