@@ -3,9 +3,9 @@ use super::paths::{
     ROOT_CHANGED, Root, hit_paths, hits, path_is_below, reported_paths, stream_paths,
 };
 use notify::event::{AccessKind, AccessMode, ModifyKind};
-use notify::{EventKind, RecursiveMode, Watcher};
+use notify::{EventKind, Watcher};
 use parking_lot::Mutex;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Weak, mpsc};
 
 const FLUSH_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
@@ -15,6 +15,7 @@ struct State {
     streams: Vec<PathBuf>,
     root_streams: usize,
     roots: Vec<Root>,
+    backoff: super::backoff::Backoff,
 }
 
 enum Delivery {
@@ -22,8 +23,18 @@ enum Delivery {
         hits: Vec<PathBuf>,
         refresh: bool,
         reopen: bool,
+        rescan: bool,
     },
     Flush(mpsc::SyncSender<()>),
+}
+
+fn recheck() -> crate::counted::Counted<Delivery> {
+    crate::counted::Counted::new(Delivery::Changes {
+        hits: Vec::new(),
+        refresh: true,
+        reopen: false,
+        rescan: false,
+    })
 }
 
 type Deliveries = mpsc::Sender<crate::counted::Counted<Delivery>>;
@@ -34,6 +45,13 @@ struct Shared {
     deliveries: Mutex<Option<Deliveries>>,
     delivery_alive: Arc<std::sync::atomic::AtomicBool>,
     report_changed_paths: bool,
+    clock: crate::clock::Clock,
+}
+
+fn deliver(shared: &Shared, delivery: crate::counted::Counted<Delivery>) {
+    if let Some(deliveries) = shared.deliveries.lock().as_ref() {
+        let _ = deliveries.send(delivery);
+    }
 }
 
 struct DeliveryAlive(Arc<std::sync::atomic::AtomicBool>);
@@ -87,13 +105,12 @@ fn noticed(shared: &Shared, event: notify::Result<notify::Event>) {
     } else {
         hits(&roots, &changed)
     };
-    let reopen = rescan
-        || (moved
-            && changed.iter().any(|(path, _)| {
-                roots
-                    .iter()
-                    .any(|root| root.stream == *path || path_is_below(&root.stream, path))
-            }));
+    let reopen = moved
+        && changed.iter().any(|(path, _)| {
+            roots
+                .iter()
+                .any(|root| root.stream == *path || path_is_below(&root.stream, path))
+        });
     let refresh = rescan
         || ((moved || matches!(event.kind, EventKind::Create(_)))
             && changed
@@ -103,13 +120,15 @@ fn noticed(shared: &Shared, event: notify::Result<notify::Event>) {
     if hit.is_empty() && !refresh {
         return;
     }
-    if let Some(deliveries) = shared.deliveries.lock().as_ref() {
-        let _ = deliveries.send(crate::counted::Counted::new(Delivery::Changes {
+    deliver(
+        shared,
+        crate::counted::Counted::new(Delivery::Changes {
             hits: hit,
             refresh,
             reopen,
-        }));
-    }
+            rescan,
+        }),
+    );
 }
 
 fn deliver_each(
@@ -117,15 +136,29 @@ fn deliver_each(
     shared: Weak<Shared>,
     deliveries: mpsc::Receiver<crate::counted::Counted<Delivery>>,
 ) {
-    for delivery in deliveries {
+    loop {
+        let repair = shared.upgrade().and_then(|shared| {
+            let due = shared.state.lock().backoff.repair?;
+            Some(due.saturating_duration_since(shared.clock.now()))
+        });
+        let next = match repair {
+            Some(left) if left.is_zero() => Ok(recheck()),
+            Some(left) => match deliveries.recv_timeout(left) {
+                Err(mpsc::RecvTimeoutError::Timeout) => Ok(recheck()),
+                next => next.map_err(drop),
+            },
+            None => deliveries.recv().map_err(drop),
+        };
+        let Ok(delivery) = next else { return };
         delivery.run(|delivery| match delivery {
             Delivery::Changes {
                 mut hits,
                 refresh,
                 reopen,
+                rescan,
             } => {
                 if refresh && let Some(shared) = shared.upgrade() {
-                    for appeared in FolderWatcher::refresh(&shared, reopen) {
+                    for appeared in FolderWatcher::refresh(&shared, reopen, rescan) {
                         if !hits.contains(&appeared) {
                             hits.push(appeared);
                         }
@@ -144,18 +177,6 @@ fn deliver_each(
             }
         });
     }
-}
-
-fn ancestor_paths(streams: &[PathBuf]) -> std::collections::BTreeSet<PathBuf> {
-    streams
-        .iter()
-        .flat_map(|stream| stream.ancestors().skip(1))
-        .filter(|parent| {
-            !parent.as_os_str().is_empty()
-                && !streams.iter().any(|stream| parent.starts_with(stream))
-        })
-        .map(Path::to_path_buf)
-        .collect()
 }
 
 impl FolderWatcher {
@@ -179,11 +200,13 @@ impl FolderWatcher {
             deliveries: Mutex::new(None),
             delivery_alive: Arc::clone(&alive),
             report_changed_paths,
+            clock: crate::clock::Clock::default(),
             state: Mutex::new(State {
                 watcher: None,
                 streams: Vec::new(),
                 root_streams: 0,
                 roots: Vec::new(),
+                backoff: Default::default(),
             }),
         });
         let weak = Arc::downgrade(&shared);
@@ -204,17 +227,29 @@ impl FolderWatcher {
         FolderWatcher { shared }
     }
 
-    fn refresh(shared: &Arc<Shared>, reopen: bool) -> Vec<PathBuf> {
+    fn refresh(shared: &Arc<Shared>, reopen: bool, rescan: bool) -> Vec<PathBuf> {
         let mut state = shared.state.lock();
+        let now = shared.clock.now();
+        let rebuild = if rescan {
+            state.backoff.overflow(now)
+        } else {
+            state.backoff.repair_due(now)
+        };
         let next = state
             .roots
             .iter()
             .map(|root| Root::new(root.watched.clone()))
             .collect();
-        Self::set_roots(shared, &mut state, next, reopen)
+        let previous = Self::set_roots(shared, &mut state, next, reopen || rebuild);
+        if rebuild {
+            state.backoff.rebuilt(now);
+        }
+        previous
             .into_iter()
             .filter(|root| {
-                root.stream != root.real && std::fs::symlink_metadata(&root.watched).is_ok()
+                rebuild
+                    || (root.stream != root.real
+                        && std::fs::symlink_metadata(&root.watched).is_ok())
             })
             .map(|root| root.watched)
             .collect()
@@ -229,6 +264,7 @@ impl FolderWatcher {
         state.streams.clear();
         state.root_streams = 0;
         state.watcher = None;
+        state.backoff.repair = None;
     }
 
     fn restart(shared: &Arc<Shared>, state: &mut State) {
@@ -236,9 +272,9 @@ impl FolderWatcher {
         if state.roots.is_empty() {
             return;
         }
-        let shared = Arc::downgrade(shared);
+        let weak = Arc::downgrade(shared);
         let made = notify::recommended_watcher(move |event| {
-            if let Some(shared) = shared.upgrade() {
+            if let Some(shared) = weak.upgrade() {
                 noticed(&shared, event);
             }
         });
@@ -249,27 +285,24 @@ impl FolderWatcher {
                 return;
             }
         };
-        let paths = stream_paths(&state.roots);
-        let watches = paths
-            .iter()
-            .cloned()
-            .map(|stream| (stream, RecursiveMode::Recursive));
-        let watches = watches.chain(
-            ancestor_paths(&paths)
-                .into_iter()
-                .map(|path| (path, RecursiveMode::NonRecursive)),
-        );
-        for (stream, mode) in watches {
-            match watcher.watch(&stream, mode) {
+        for (path, mode, root) in super::streams::watches(&state.roots) {
+            match watcher.watch(&path, mode) {
                 Ok(()) => {
-                    state.streams.push(stream);
-                    state.root_streams += usize::from(mode == RecursiveMode::Recursive);
+                    state.streams.push(path);
+                    state.root_streams += usize::from(root);
                 }
                 Err(problem) => log::warn!("[watch] a folder can't be watched: {problem}"),
             }
         }
         if !state.streams.is_empty() {
             state.watcher = Some(watcher);
+        }
+        let moved_on = state
+            .roots
+            .iter()
+            .any(|root| root.stream != root.real && Root::new(root.watched.clone()) != *root);
+        if moved_on {
+            deliver(shared, recheck());
         }
     }
 
@@ -286,8 +319,13 @@ impl FolderWatcher {
         let missing = same && state.root_streams < stream_paths(&next).len();
         *shared.roots.lock() = next.clone();
         let previous = std::mem::replace(&mut state.roots, next);
-        if reopen || !same || missing {
+        let now = shared.clock.now();
+        let retry_missing = !reopen && missing && state.backoff.allows(now);
+        if reopen || !same || retry_missing {
             Self::restart(shared, state);
+            if retry_missing {
+                state.backoff.rebuilt(now);
+            }
         }
         previous
     }
@@ -297,12 +335,16 @@ impl FolderWatcher {
     }
 
     pub fn rearm(&self) {
-        let _ = Self::refresh(&self.shared, true);
+        let _ = Self::refresh(&self.shared, true, false);
     }
 
     pub(crate) fn watch_paths(&self, paths: Vec<PathBuf>) {
         let next = paths.into_iter().map(Root::new).collect();
-        Self::set_roots(&self.shared, &mut self.shared.state.lock(), next, false);
+        let mut state = self.shared.state.lock();
+        Self::set_roots(&self.shared, &mut state, next, false);
+        if state.backoff.repair.is_some() {
+            deliver(&self.shared, recheck());
+        }
     }
 
     pub fn stop(&self) {

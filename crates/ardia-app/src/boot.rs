@@ -148,12 +148,7 @@ pub fn open_store(config: &LaunchConfig) -> anyhow::Result<(Arc<BrowserStore>, b
         config.startup.onboarding && saved.as_ref().is_none_or(|doc| !doc.completed());
     let (store, report) = {
         let _span = ardia_profile::span(ardia_profile::Span::SessionRestore);
-        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-        let config_dir = crate::plugins::folders::config_dir_for(
-            &config.data_dir,
-            config.scratch,
-            home.as_deref(),
-        );
+        let config_dir = crate::plugins::folders::config_dir_for(&config.data_dir, config.scratch);
         BrowserStore::open(
             dir,
             crate::config_settings::launch_load_options(&config_dir),

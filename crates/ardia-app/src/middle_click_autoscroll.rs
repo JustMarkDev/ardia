@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use ardia_engine::launch::LaunchOptions;
@@ -21,9 +21,7 @@ pub fn chosen(data_dir: &Path, config_dir: &Path) -> bool {
 }
 
 pub fn launch_options(config: &LaunchConfig) -> LaunchOptions {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let config_dir =
-        crate::plugins::folders::config_dir_for(&config.data_dir, config.scratch, home.as_deref());
+    let config_dir = crate::plugins::folders::config_dir_for(&config.data_dir, config.scratch);
     let mut options = config.launch_options();
     options.middle_click_autoscroll = chosen(&config.data_dir, &config_dir);
     options

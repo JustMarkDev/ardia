@@ -240,14 +240,21 @@ pub fn home_dir() -> Option<PathBuf> {
         .or_else(account_home)
 }
 
-pub fn config_dir_for(data_dir: &Path, scratch: bool, home: Option<&Path>) -> PathBuf {
+pub fn config_dir_for(data_dir: &Path, scratch: bool) -> PathBuf {
     if scratch {
         return data_dir.join("config");
     }
-    home.map_or_else(
-        || data_dir.join("config"),
-        |home| home.join(".config/ardia"),
-    )
+    let config_home = std::env::var_os("XDG_CONFIG_HOME").filter(|_| cfg!(target_os = "linux"));
+    user_config_dir(config_home.as_deref(), home_dir().as_deref())
+        .unwrap_or_else(|| data_dir.join("config"))
+}
+
+fn user_config_dir(config_home: Option<&std::ffi::OsStr>, home: Option<&Path>) -> Option<PathBuf> {
+    config_home
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_absolute())
+        .or_else(|| home.map(|home| home.join(".config")))
+        .map(|config| config.join("ardia"))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -36,9 +36,7 @@ impl AppCoordinator {
                 .map(|c| c.epoch().to_owned())
                 .unwrap_or_default(),
         );
-        let home = crate::plugins::folders::home_dir();
-        let config_dir =
-            crate::plugins::folders::config_dir_for(data_dir, scratch, home.as_deref());
+        let config_dir = crate::plugins::folders::config_dir_for(data_dir, scratch);
         crate::control_events::record_launch(&self.store().snapshot());
         self.start_plugins_v3(data_dir, scratch);
         crate::config_problems::start(self);

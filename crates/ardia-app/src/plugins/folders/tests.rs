@@ -1,6 +1,28 @@
 use super::*;
 
 #[test]
+fn the_config_folder_follows_an_absolute_xdg_config_home_and_falls_back_to_home() {
+    let home = Path::new("/home/someone");
+    let fallback = Some(home.join(".config/ardia"));
+    let flatpak = std::ffi::OsStr::new("/home/someone/.var/app/dev.ardia.Ardia/config");
+    assert_eq!(
+        user_config_dir(Some(flatpak), Some(home)),
+        Some(Path::new(flatpak).join("ardia"))
+    );
+    assert_eq!(
+        user_config_dir(Some(flatpak), None),
+        Some(Path::new(flatpak).join("ardia"))
+    );
+    for config_home in [None, Some(""), Some("relative/config")] {
+        let config_home = config_home.map(std::ffi::OsStr::new);
+        assert_eq!(user_config_dir(config_home, Some(home)), fallback);
+        assert_eq!(user_config_dir(config_home, None), None);
+    }
+    let data = Path::new("/scratch/data");
+    assert_eq!(config_dir_for(data, true), data.join("config"));
+}
+
+#[test]
 fn the_account_home_comes_from_the_system_when_home_is_unset() {
     let home = account_home().expect("the test account has a home folder");
     assert!(home.is_absolute());

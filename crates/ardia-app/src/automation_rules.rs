@@ -299,9 +299,7 @@ fn now_ms() -> f64 {
 impl AppCoordinator {
     pub(crate) fn rule_dirs(&self) -> Option<(PathBuf, PathBuf)> {
         let data = self.config.data_dir.clone()?;
-        let home = std::env::var_os("HOME").map(PathBuf::from);
-        let config =
-            crate::plugins::folders::config_dir_for(&data, self.config.scratch, home.as_deref());
+        let config = crate::plugins::folders::config_dir_for(&data, self.config.scratch);
         Some((config, data))
     }
 

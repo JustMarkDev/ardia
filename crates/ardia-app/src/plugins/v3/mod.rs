@@ -169,8 +169,7 @@ pub fn ring_on_theme_changes(store: &BrowserStore, bell: &Arc<ThemeBell>) -> Sub
 }
 
 pub fn create(coordinator: &Arc<AppCoordinator>, data_dir: &Path, scratch: bool) -> Arc<Manager> {
-    let home = super::folders::home_dir();
-    let config_dir = super::folders::config_dir_for(data_dir, scratch, home.as_deref());
+    let config_dir = super::folders::config_dir_for(data_dir, scratch);
     Manager::new(
         ManagerConfig {
             data_dir: data_dir.to_path_buf(),
