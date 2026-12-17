@@ -2,22 +2,13 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+mod platform;
+pub use platform::{PLATFORM_ARTIFACT, account_home, folder_id};
+
 pub const OFFICIAL_FOLDER: &str = "OfficialPlugins";
 pub const OFFICIAL_PREFIX: &str = "official-";
 pub const BUNDLED_FOLDER_ID: &str = "bundled";
 const PIN_TEXT: &str = include_str!("../../../../apps/browser/official-plugins.json");
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-pub const PLATFORM_ARTIFACT: &str = "macos-arm64";
-#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
-pub const PLATFORM_ARTIFACT: &str = "macos-x64";
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-pub const PLATFORM_ARTIFACT: &str = "linux-x64";
-#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
-pub const PLATFORM_ARTIFACT: &str = "linux-arm64";
-#[cfg(all(windows, target_arch = "x86_64"))]
-pub const PLATFORM_ARTIFACT: &str = "windows-x64";
-#[cfg(all(windows, target_arch = "aarch64"))]
-pub const PLATFORM_ARTIFACT: &str = "windows-arm64";
 const TRUSTED_HISTORY: [&str; 8] = [
     "076c2139d35b59acc826ea4db8dbce4526f6406bc8e3b2ef5de440d0d28be022",
     "5f6442242c0a7d42d9ec592c599a167faa3675dbbc18999ef2cf34fc2336339e",
@@ -243,70 +234,10 @@ pub fn is_name(text: &str) -> bool {
 }
 
 pub fn home_dir() -> Option<PathBuf> {
-    #[cfg(windows)]
-    let named = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"));
-    #[cfg(not(windows))]
-    let named = std::env::var_os("HOME");
-    named
+    platform::named_home()
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
         .or_else(account_home)
-}
-
-#[cfg(unix)]
-pub fn account_home() -> Option<PathBuf> {
-    use std::os::unix::ffi::OsStrExt;
-    let mut entry: libc::passwd = unsafe { std::mem::zeroed() };
-    let mut found: *mut libc::passwd = std::ptr::null_mut();
-    let mut buffer = vec![0u8; 16 << 10];
-    let status = unsafe {
-        libc::getpwuid_r(
-            libc::geteuid(),
-            &mut entry,
-            buffer.as_mut_ptr().cast(),
-            buffer.len(),
-            &mut found,
-        )
-    };
-    if status != 0 || found.is_null() || entry.pw_dir.is_null() {
-        return None;
-    }
-    let dir = unsafe { std::ffi::CStr::from_ptr(entry.pw_dir) };
-    let path = PathBuf::from(std::ffi::OsStr::from_bytes(dir.to_bytes()));
-    path.is_absolute().then_some(path)
-}
-
-#[cfg(windows)]
-pub fn account_home() -> Option<PathBuf> {
-    use std::os::windows::ffi::OsStringExt;
-    use windows_sys::Win32::Foundation::CloseHandle;
-    use windows_sys::Win32::Security::TOKEN_QUERY;
-    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
-    use windows_sys::Win32::UI::Shell::GetUserProfileDirectoryW;
-    let mut token = std::ptr::null_mut();
-    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
-        return None;
-    }
-    let mut length = 0u32;
-    unsafe { GetUserProfileDirectoryW(token, std::ptr::null_mut(), &mut length) };
-    let mut buffer = vec![0u16; length as usize];
-    let read = length > 0
-        && unsafe { GetUserProfileDirectoryW(token, buffer.as_mut_ptr(), &mut length) } != 0;
-    unsafe { CloseHandle(token) };
-    if !read {
-        return None;
-    }
-    let end = buffer
-        .iter()
-        .position(|&unit| unit == 0)
-        .unwrap_or(buffer.len());
-    let path = PathBuf::from(std::ffi::OsString::from_wide(&buffer[..end]));
-    path.is_absolute().then_some(path)
-}
-
-#[cfg(not(any(unix, windows)))]
-pub fn account_home() -> Option<PathBuf> {
-    None
 }
 
 pub fn config_dir_for(data_dir: &Path, scratch: bool, home: Option<&Path>) -> PathBuf {
@@ -317,19 +248,6 @@ pub fn config_dir_for(data_dir: &Path, scratch: bool, home: Option<&Path>) -> Pa
         || data_dir.join("config"),
         |home| home.join(".config/ardia"),
     )
-}
-
-#[cfg(unix)]
-pub fn folder_id(path: &Path) -> Option<String> {
-    use std::os::unix::fs::MetadataExt;
-    let meta = std::fs::metadata(path).ok()?;
-    meta.is_dir()
-        .then(|| format!("{}:{}", meta.dev(), meta.ino()))
-}
-
-#[cfg(windows)]
-pub fn folder_id(path: &Path) -> Option<String> {
-    super::beneath::Folder::open_chosen(path).ok()?.id().ok()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -379,134 +297,4 @@ pub fn config_file_settings(config_dir: &Path) -> serde_json::Map<String, Value>
 }
 
 #[cfg(all(test, unix))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_account_home_comes_from_the_system_when_home_is_unset() {
-        let home = account_home().expect("the test account has a home folder");
-        assert!(home.is_absolute());
-        assert!(home.is_dir(), "{}", home.display());
-    }
-
-    #[test]
-    fn the_bundled_pin_reads_and_trusts_older_cli_builds() {
-        let pin = bundled_pin();
-        let text: serde_json::Value = serde_json::from_str(PIN_TEXT).unwrap();
-        let built_here = text["plugins"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|plugin| plugin["name"] == "cli")
-            .is_some_and(|plugin| plugin["artifacts"].get(PLATFORM_ARTIFACT).is_some());
-        let Some(cli) = pin.iter().find(|e| e.name == "cli") else {
-            assert!(
-                !built_here,
-                "the CLI has a {PLATFORM_ARTIFACT} build but isn't pinned"
-            );
-            return;
-        };
-        assert!(
-            built_here,
-            "the CLI is pinned without a {PLATFORM_ARTIFACT} build"
-        );
-        assert!(cli.trusts(&cli.sha256));
-        assert!(cli.trusts(TRUSTED_HISTORY[2]));
-        assert!(!cli.trusts(&"0".repeat(64)));
-    }
-
-    #[test]
-    fn an_intact_earlier_cli_install_stays_trusted_after_the_pin_moves_past_it() {
-        use std::collections::BTreeMap;
-
-        use crate::plugins::official::tree_pinned;
-        use crate::plugins::v3::official::{Receipt, trusted_copy};
-
-        let installed_previous = [
-            (
-                "0.8.0",
-                "macos-arm64",
-                "3d7b5617e192eca50149a556abf106514527e73e53bc870b24ee6df20faf6282",
-            ),
-            (
-                "0.8.0",
-                "linux-x64",
-                "2b67d8785feb7237a85811007dc511fa5135f24c8eb377c28dad081345ae24c7",
-            ),
-            (
-                "0.9.0",
-                "macos-arm64",
-                "7128c3a0b29a2d4171636ef99dd342a317301b7fd6ad949b7a95b3c02fe3beee",
-            ),
-            (
-                "0.9.0",
-                "linux-x64",
-                "fafc2f9d3430a539963936c0358e26b03dfdfdbf4442523fa872139d81cdb75d",
-            ),
-        ];
-        for (version, platform, artifact) in installed_previous {
-            let catalog = parse_pin_for(PIN_TEXT, platform);
-            let home = tempfile::tempdir().unwrap();
-            let dir = home.path().join("cli");
-            std::fs::create_dir(&dir).unwrap();
-            std::fs::write(
-                dir.join("plugin.json"),
-                format!(r#"{{"manifest":3,"id":"cli","version":"{version}"}}"#),
-            )
-            .unwrap();
-            let digest = tree_pinned(&dir).unwrap().payload().to_owned();
-            let receipts = BTreeMap::from([(
-                "cli".to_owned(),
-                Receipt {
-                    sha256: artifact.to_owned(),
-                    version: version.to_owned(),
-                    digest,
-                },
-            )]);
-            assert!(
-                trusted_copy(&catalog, &receipts, "cli", &dir).is_some(),
-                "an intact {platform} Command Line {version} install is refused as tampered under the pinned {}",
-                catalog
-                    .iter()
-                    .find(|entry| entry.name == "cli")
-                    .map_or("nothing", |entry| entry.version.as_str())
-            );
-        }
-    }
-
-    #[test]
-    fn every_platform_installs_a_plugin_folder_never_the_standalone_command() {
-        let platforms = [
-            "macos-arm64",
-            "macos-x64",
-            "linux-x64",
-            "linux-arm64",
-            "windows-x64",
-            "windows-arm64",
-        ];
-        assert!(platforms.contains(&PLATFORM_ARTIFACT));
-        let linux = parse_pin_for(PIN_TEXT, "linux-x64");
-        assert!(
-            linux.iter().any(|entry| entry.name == "cli"),
-            "Command Line has a Linux x86_64 build to install"
-        );
-        let linux_arm64 = parse_pin_for(PIN_TEXT, "linux-arm64");
-        assert!(
-            linux_arm64.iter().any(|entry| entry.name == "cli"),
-            "Command Line has a Linux arm64 build to install"
-        );
-        for platform in platforms {
-            for entry in parse_pin_for(PIN_TEXT, platform) {
-                let expected = format!("{}-plugin-{}-{platform}.tar.gz", entry.name, entry.version);
-                assert_eq!(
-                    entry.file.as_deref(),
-                    Some(expected.as_str()),
-                    "{} pins {platform} to an archive that isn't its {}/ plugin folder",
-                    entry.name,
-                    entry.name
-                );
-                assert!(entry.v3, "{} {platform} is a manifest 3 plugin", entry.name);
-            }
-        }
-    }
-}
+mod tests;
