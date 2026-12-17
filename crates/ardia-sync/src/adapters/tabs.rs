@@ -117,6 +117,14 @@ impl Adapter for DeviceTabsAdapter {
         DEVICE_TABS
     }
 
+    fn extracts_only_from(&self) -> Option<u64> {
+        if self.retired {
+            return None;
+        }
+        self.cx.view.profile_view(&self.profile)?;
+        Some(self.cx.view.state_token())
+    }
+
     fn extract(&mut self, _cx: &ExtractContext) -> Option<Extraction> {
         let mine = self.key.clone();
         let mut values = IndexMap::new();

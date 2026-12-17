@@ -5,9 +5,9 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use ardia_fs::{beneath::Folder, file_coordination};
+use ardia_state::sync_engine::scope::FileMeta;
 use ardia_state::sync_engine::sync_core::{SyncKeys, is_tag, vault};
-use ardia_state::sync_engine::{Listing, Transport, TransportError};
-use serde_json::{Map, Value};
+use ardia_state::sync_engine::{IndexMap, Listing, Transport, TransportError};
 
 #[cfg(unix)]
 use ardia_fs::posix::clear_errno;
@@ -665,8 +665,15 @@ impl Vault {
         scope: &str,
         known: &HashSet<String>,
     ) -> Result<Listing, TransportError> {
+        self.read_scope_with(scope, |id| known.contains(id))
+    }
+
+    pub fn read_scope_with<F>(&self, scope: &str, is_known: F) -> Result<Listing, TransportError>
+    where
+        F: Fn(&str) -> bool,
+    {
         if let Some(drive) = &self.drive {
-            return self.read_drive(drive, scope, known);
+            return self.read_drive_with(drive, scope, &is_known);
         }
         let mut listing = Listing::default();
         let directory = self.scope_path(scope);
@@ -683,7 +690,8 @@ impl Vault {
         names.sort();
         let suffix = format!(".{}", vault::FILE_EXTENSION);
         let scope_tag = self.keys.scope_tag(scope);
-        let mut present = HashSet::new();
+        let mut present = HashSet::with_capacity(names.len());
+        let mut to_read: Vec<(String, String)> = Vec::new();
         for name in names {
             if let Some(stub) = name
                 .strip_prefix('.')
@@ -695,7 +703,7 @@ impl Vault {
                 }
                 present.insert(stub.to_owned());
                 listing.present.push(stub.to_owned());
-                if !known.contains(stub) {
+                if !is_known(stub) {
                     listing.pending.push(stub.to_owned());
                     self.ubiquity
                         .start_download(&directory.join(format!("{stub}{suffix}")));
@@ -711,7 +719,7 @@ impl Vault {
             if present.insert(id.to_owned()) {
                 listing.present.push(id.to_owned());
             }
-            if known.contains(id) {
+            if is_known(id) {
                 continue;
             }
             let path = directory.join(&name);
@@ -720,15 +728,24 @@ impl Vault {
                 self.ubiquity.start_download(&path);
                 continue;
             }
-            let modified = folder.regular_modified(&name).ok().flatten();
+            to_read.push((id.to_owned(), name));
+        }
+
+        let read_one = |id: &str, name: &str| -> FileReadOutcome {
+            #[cfg(test)]
+            if TIMED_OUT_READS.lock().contains(id) {
+                return FileReadOutcome::TimedOut;
+            }
+            let path = directory.join(name);
+            let modified = folder.regular_modified(name).ok().flatten();
             let data = if modified.is_none() {
                 None
             } else {
                 match file_coordination::read(&path, || {
-                    folder.read_bounded(&name, self.sealed_limit)
+                    folder.read_bounded(name, self.sealed_limit)
                 }) {
                     Err(file_coordination::CoordinationError::TimedOut) => {
-                        return self.chain_checked(listing);
+                        return FileReadOutcome::TimedOut;
                     }
                     Err(_) => None,
                     Ok(read) => read.ok().flatten(),
@@ -736,10 +753,10 @@ impl Vault {
             };
             let opened = data.and_then(|data| self.keys.open(&data, &scope_tag, id).ok());
             match opened.and_then(|plain| hide_legacy_passwords(plain.as_slice(), &self.keys)) {
-                Some(payload) => listing.files.push((id.to_owned(), payload)),
+                Some(payload) => FileReadOutcome::Opened(id.to_owned(), payload),
                 None => {
                     let modified = folder
-                        .regular_modified(&name)
+                        .regular_modified(name)
                         .ok()
                         .flatten()
                         .or(modified)
@@ -747,19 +764,32 @@ impl Vault {
                     let age = SystemTime::now()
                         .duration_since(modified)
                         .map_or(0, |d| d.as_millis() as i64);
-                    listing.damaged.push((id.to_owned(), age.max(0)));
+                    FileReadOutcome::Damaged(id.to_owned(), age.max(0))
                 }
             }
-        }
+        };
+
+        let outcomes: Vec<FileReadOutcome> = super::vault_parallel::map_parallel_until(
+            &to_read,
+            PARALLEL_DECRYPT_THRESHOLD,
+            MAX_DECRYPT_WORKERS,
+            |(id, name)| read_one(id, name),
+            |outcome| matches!(outcome, FileReadOutcome::TimedOut),
+        );
+
+        settle_read_outcomes(&mut listing, &to_read, outcomes);
         self.chain_checked(listing)
     }
 
-    fn read_drive(
+    fn read_drive_with<F>(
         &self,
         drive: &Drive,
         scope: &str,
-        known: &HashSet<String>,
-    ) -> Result<Listing, TransportError> {
+        is_known: &F,
+    ) -> Result<Listing, TransportError>
+    where
+        F: Fn(&str) -> bool,
+    {
         let chain = self.keys.chain_tag();
         if !drive.state(chain)? {
             return Err(TransportError::ChainMissing);
@@ -770,7 +800,7 @@ impl Vault {
         drive.begin_read();
         for (id, candidates) in drive.prioritize(&scope_key, drive.scope(chain, &scope)?) {
             listing.present.push(id.clone());
-            if known.contains(&id) {
+            if is_known(&id) {
                 continue;
             }
             let age = candidates.iter().map(|row| row.age()).min().unwrap_or(0);
@@ -944,7 +974,16 @@ impl Transport for Vault {
     }
 
     fn read(&self, scope: &str, known: &[String]) -> Result<Listing, TransportError> {
-        self.read_scope(scope, &known.iter().cloned().collect())
+        let known: HashSet<&str> = known.iter().map(String::as_str).collect();
+        self.read_scope_with(scope, |id| known.contains(id))
+    }
+
+    fn read_known(
+        &self,
+        scope: &str,
+        known: &IndexMap<String, FileMeta>,
+    ) -> Result<Listing, TransportError> {
+        self.read_scope_with(scope, |id| known.contains_key(id))
     }
 
     fn remove(&self, scope: &str, ids: &[String]) -> Result<(), TransportError> {
@@ -952,142 +991,47 @@ impl Transport for Vault {
     }
 }
 
-const LEGACY_PREFIX: &str = "pw:";
-const LEGACY_MARKER: &[u8] = b"\"pw:";
+const PARALLEL_DECRYPT_THRESHOLD: usize = 4;
+const MAX_DECRYPT_WORKERS: usize = 4;
 
-fn contains(haystack: &[u8], needle: &[u8]) -> bool {
-    haystack.windows(needle.len()).any(|w| w == needle)
+enum FileReadOutcome {
+    Opened(String, String),
+    Damaged(String, i64),
+    TimedOut,
 }
 
-pub fn hide_legacy_passwords(json: &[u8], keys: &SyncKeys) -> Option<String> {
-    if !contains(json, LEGACY_MARKER) {
-        return Some(String::from_utf8_lossy(json).into_owned());
-    }
-    rewrite(json, keys, true).ok()
-}
+#[cfg(test)]
+pub(crate) static TIMED_OUT_READS: parking_lot::Mutex<std::collections::BTreeSet<String>> =
+    parking_lot::Mutex::new(std::collections::BTreeSet::new());
 
-pub fn restore_legacy_passwords(json: &[u8], keys: &SyncKeys) -> Result<Vec<u8>, String> {
-    if !contains(json, LEGACY_MARKER) {
-        return Ok(json.to_vec());
-    }
-    rewrite(json, keys, false).map(String::into_bytes)
-}
-
-fn without_lone_surrogates(json: &[u8]) -> Vec<u8> {
-    let unit = |i: usize| -> Option<u32> {
-        if i + 5 < json.len() && json[i] == b'\\' && json[i + 1] == b'u' {
-            u32::from_str_radix(std::str::from_utf8(&json[i + 2..i + 6]).ok()?, 16).ok()
-        } else {
-            None
-        }
-    };
-    let mut out = Vec::with_capacity(json.len());
-    let mut i = 0;
-    while i < json.len() {
-        if json[i] != b'\\' || i + 1 >= json.len() {
-            out.push(json[i]);
-            i += 1;
-            continue;
-        }
-        match unit(i) {
-            Some(value) if (0xD800..=0xDFFF).contains(&value) => {
-                if value <= 0xDBFF
-                    && unit(i + 6).is_some_and(|next| (0xDC00..=0xDFFF).contains(&next))
-                {
-                    out.extend_from_slice(&json[i..i + 12]);
-                    i += 12;
-                } else {
-                    out.extend_from_slice(b"\\ufffd");
-                    i += 6;
-                }
+fn settle_read_outcomes(
+    listing: &mut Listing,
+    to_read: &[(String, String)],
+    outcomes: Vec<FileReadOutcome>,
+) {
+    let mut classified = HashSet::with_capacity(outcomes.len());
+    for outcome in outcomes {
+        match outcome {
+            FileReadOutcome::Opened(id, payload) => {
+                classified.insert(id.clone());
+                listing.files.push((id, payload));
             }
-            _ => {
-                out.extend_from_slice(&json[i..i + 2]);
-                i += 2;
+            FileReadOutcome::Damaged(id, age) => {
+                classified.insert(id.clone());
+                listing.damaged.push((id, age));
             }
+            FileReadOutcome::TimedOut => {}
         }
     }
-    out
+    listing.pending.extend(
+        to_read
+            .iter()
+            .filter(|(id, _)| !classified.contains(id))
+            .map(|(id, _)| id.clone()),
+    );
 }
 
-fn rewrite(json: &[u8], keys: &SyncKeys, hiding: bool) -> Result<String, String> {
-    let tree: Value = serde_json::from_slice(json)
-        .or_else(|_| serde_json::from_slice(&without_lone_surrogates(json)))
-        .map_err(|e| e.to_string())?;
-    let walked = walk(tree, keys, hiding)?;
-    serde_json::to_string(&walked).map_err(|e| e.to_string())
-}
-
-fn walk(node: Value, keys: &SyncKeys, hiding: bool) -> Result<Value, String> {
-    match node {
-        Value::Array(list) => list
-            .into_iter()
-            .map(|v| walk(v, keys, hiding))
-            .collect::<Result<Vec<_>, _>>()
-            .map(Value::Array),
-        Value::Object(mut object) => {
-            let legacy_op = object
-                .get("k")
-                .and_then(Value::as_str)
-                .is_some_and(|k| k.starts_with(LEGACY_PREFIX))
-                && object.contains_key("v");
-            if legacy_op {
-                let value = object.remove("v").unwrap_or(Value::Null);
-                object.insert("v".into(), password(value, keys, hiding)?);
-                return Ok(Value::Object(object));
-            }
-            let mut out = Map::new();
-            for (key, value) in object {
-                if !key.starts_with(LEGACY_PREFIX) {
-                    out.insert(key, walk(value, keys, hiding)?);
-                } else if value.is_string() {
-                    continue;
-                } else if let Value::Object(mut record) = value {
-                    if let Some(inner) = record.remove("v") {
-                        record.insert("v".into(), password(inner, keys, hiding)?);
-                    }
-                    out.insert(key, Value::Object(record));
-                } else {
-                    out.insert(key, value);
-                }
-            }
-            Ok(Value::Object(out))
-        }
-        other => Ok(other),
-    }
-}
-
-fn password(value: Value, keys: &SyncKeys, hiding: bool) -> Result<Value, String> {
-    let Value::Object(mut login) = value else {
-        return Ok(value);
-    };
-    let (Some(origin), Some(username)) = (
-        login.get("o").and_then(Value::as_str).map(str::to_owned),
-        login.get("u").and_then(Value::as_str).map(str::to_owned),
-    ) else {
-        return Ok(Value::Object(login));
-    };
-    if hiding {
-        if let Some(plain) = login
-            .get("p")
-            .and_then(Value::as_str)
-            .map(|p| zeroize::Zeroizing::new(p.to_owned()))
-        {
-            login.remove("p");
-            let sealed = keys
-                .seal_password(&plain, &origin, &username)
-                .map_err(|e| e.code().to_owned())?;
-            login.insert("s".into(), Value::String(sealed));
-        }
-    } else if let Some(sealed) = login.get("s").and_then(Value::as_str).map(str::to_owned) {
-        login.remove("s");
-        let plain = keys
-            .open_password(&sealed, &origin, &username)
-            .map_err(|e| e.code().to_owned())?;
-        login.insert("p".into(), Value::String(plain.to_string()));
-    }
-    Ok(Value::Object(login))
-}
+pub use super::vault_parallel::{hide_legacy_passwords, restore_legacy_passwords};
 
 #[cfg(target_os = "macos")]
 pub struct ICloudFolders;

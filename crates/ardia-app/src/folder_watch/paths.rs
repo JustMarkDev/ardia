@@ -1,0 +1,143 @@
+use std::path::{Path, PathBuf};
+
+pub fn resolved(path: &str) -> String {
+    std::fs::canonicalize(path)
+        .ok()
+        .and_then(|p| p.to_str().map(str::to_owned))
+        .unwrap_or_else(|| trimmed(path).to_owned())
+}
+
+fn separated(rest: &str) -> bool {
+    rest.starts_with('/') || (cfg!(windows) && rest.starts_with('\\'))
+}
+
+pub(super) fn trimmed(path: &str) -> &str {
+    if cfg!(windows) {
+        let trimmed = path.trim_end_matches(['/', '\\']);
+        let original = Path::new(path);
+        if trimmed.len() < path.len() && original.has_root() && original.parent().is_none() {
+            return &path[..trimmed.len() + 1];
+        }
+        trimmed
+    } else {
+        path.trim_end_matches('/')
+    }
+}
+
+fn is_below(path: &str, ancestor: &str) -> bool {
+    path.strip_prefix(ancestor).is_some_and(|rest| {
+        !rest.is_empty()
+            && (separated(rest)
+                || ancestor.ends_with('/')
+                || (cfg!(windows) && ancestor.ends_with('\\')))
+    })
+}
+
+pub fn touches(changed: &str, root: &str) -> bool {
+    changed == root || is_below(changed, root) || is_below(root, changed)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Root {
+    pub(super) watched: PathBuf,
+    pub(super) real: PathBuf,
+    pub(super) stream: PathBuf,
+}
+
+impl Root {
+    pub(super) fn new(watched: impl Into<PathBuf>) -> Root {
+        let watched = watched.into();
+        let (stream, real) = existing_ancestor(&watched);
+        Root {
+            stream,
+            real,
+            watched,
+        }
+    }
+}
+
+fn existing_ancestor(path: &Path) -> (PathBuf, PathBuf) {
+    let mut at = path;
+    while std::fs::symlink_metadata(at).is_err() {
+        match at.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => at = parent,
+            _ => break,
+        }
+    }
+    let stream = std::fs::canonicalize(at)
+        .ok()
+        .filter(|path| !cfg!(target_os = "macos") || path.to_str().is_some())
+        .unwrap_or_else(|| at.to_path_buf());
+    let rest = path.strip_prefix(at).unwrap_or(Path::new(""));
+    let real = if rest.as_os_str().is_empty() {
+        stream.clone()
+    } else {
+        stream.join(rest)
+    };
+    (stream, real)
+}
+
+pub(super) fn stream_paths(roots: &[Root]) -> Vec<PathBuf> {
+    let mut paths: Vec<_> = roots.iter().map(|r| r.stream.clone()).collect();
+    paths.sort();
+    paths.dedup();
+    paths
+}
+
+pub(super) fn path_is_below(path: &Path, ancestor: &Path) -> bool {
+    path != ancestor && path.starts_with(ancestor)
+}
+
+pub(super) fn paths_touch(a: &Path, b: &Path) -> bool {
+    a.starts_with(b) || b.starts_with(a)
+}
+
+pub(super) fn reported_paths(paths: Vec<PathBuf>) -> Vec<String> {
+    paths
+        .into_iter()
+        .map(|path| {
+            path.into_os_string()
+                .into_string()
+                .unwrap_or_else(|path| path.to_string_lossy().into_owned())
+        })
+        .collect()
+}
+
+pub(super) const MUST_SCAN_SUB_DIRS: u32 = 0x0000_0001;
+pub(super) const ROOT_CHANGED: u32 = 0x20;
+const MOUNT: u32 = 0x40;
+const UNMOUNT: u32 = 0x80;
+pub(super) const REANCHOR_FLAGS: u32 = ROOT_CHANGED | MOUNT | UNMOUNT;
+const PASS_THROUGH_FLAGS: u32 = MUST_SCAN_SUB_DIRS | REANCHOR_FLAGS;
+
+fn root_matches(root: &Root, path: &Path, flags: u32) -> bool {
+    if !paths_touch(path, &root.real) {
+        return false;
+    }
+    if root.stream != root.real && path_is_below(&root.real, path) {
+        return (flags & PASS_THROUGH_FLAGS) != 0 || std::fs::symlink_metadata(&root.real).is_ok();
+    }
+    true
+}
+
+pub(super) fn hits(roots: &[Root], changed: &[(PathBuf, u32)]) -> Vec<PathBuf> {
+    roots
+        .iter()
+        .filter(|root| {
+            changed
+                .iter()
+                .any(|(path, flags)| root_matches(root, path, *flags))
+        })
+        .map(|root| root.watched.clone())
+        .collect()
+}
+
+pub(super) fn hit_paths(roots: &[Root], changed: &[(PathBuf, u32)]) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for (path, flags) in changed {
+        if roots.iter().any(|root| root_matches(root, path, *flags)) && !out.contains(path) {
+            out.push(path.clone());
+        }
+    }
+    out
+}

@@ -650,27 +650,20 @@ impl OpenTabsAdapter {
         with_pages(&self.cx, &self.profile, |pages| {
             forget_closed_pages(&s, cx.state(), pages, &base_tab);
             forget_pin_pages_no_copy_shows(&s, &self.profile, pages);
-            let mut positions: HashMap<String, String> = HashMap::new();
-            let mut windows: Vec<WindowId> = Vec::new();
-            for (_, t) in &local.synced {
-                if !windows.contains(&t.window_id) {
-                    windows.push(t.window_id.clone());
-                }
+            let mut positions = HashMap::with_capacity(local.synced.len());
+            let mut windows: IndexMap<&WindowId, Vec<&str>> = IndexMap::new();
+            for (key, tab) in &local.synced {
+                windows.entry(&tab.window_id).or_default().push(key);
             }
-            for w in windows {
-                let here: Vec<&(String, Arc<Tab>)> = local
-                    .synced
-                    .iter()
-                    .filter(|(_, t)| t.window_id == w)
-                    .collect();
+            for here in windows.into_values() {
                 let existing: Vec<Option<String>> = here
                     .iter()
-                    .map(|(key, _)| base_tab(key).map(|b| b.pos))
+                    .map(|key| base_tab(key).map(|b| b.pos))
                     .collect();
                 let assigned =
                     assign_positions(&existing.iter().map(Option::as_deref).collect::<Vec<_>>());
-                for ((key, _), pos) in here.iter().zip(assigned) {
-                    positions.insert(key.clone(), pos);
+                for (key, pos) in here.into_iter().zip(assigned) {
+                    positions.insert(key, pos);
                 }
             }
             for (key, tab) in &local.synced {
@@ -712,7 +705,7 @@ impl OpenTabsAdapter {
                 };
                 let value = OpenTabValue {
                     t,
-                    pos: positions.get(key).cloned().unwrap_or_default(),
+                    pos: positions.get(key.as_str()).cloned().unwrap_or_default(),
                     g,
                     a: to_minute(tab.last_active_at).max(was.as_ref().map_or(0, |w| w.a)),
                     u,

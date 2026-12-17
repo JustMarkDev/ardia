@@ -65,12 +65,13 @@ impl AdapterMemory {
 
 pub struct CycleView {
     host: SyncHost,
-    state: Mutex<Arc<BrowserState>>,
+    state: Mutex<(Arc<BrowserState>, u64)>,
     members: Option<HashMap<ProfileId, i64>>,
 }
 
 impl CycleView {
-    pub fn new(host: &SyncHost, state: Arc<BrowserState>) -> Arc<CycleView> {
+    pub fn captured(host: &SyncHost) -> Arc<CycleView> {
+        let (state, revision) = host.snapshot_with_revision();
         let members = state
             .profiles
             .iter()
@@ -78,15 +79,30 @@ impl CycleView {
             .collect();
         Arc::new(CycleView {
             host: host.clone(),
-            state: Mutex::new(state),
+            state: Mutex::new((state, revision)),
+            members: Some(members),
+        })
+    }
+
+    pub fn new(host: &SyncHost, state: Arc<BrowserState>) -> Arc<CycleView> {
+        let revision = host.store_revision();
+        let members = state
+            .profiles
+            .iter()
+            .map(|(id, profile)| (id.clone(), profile.created_at))
+            .collect();
+        Arc::new(CycleView {
+            host: host.clone(),
+            state: Mutex::new((state, revision)),
             members: Some(members),
         })
     }
 
     pub fn live(host: &SyncHost) -> Arc<CycleView> {
+        let (state, revision) = host.snapshot_with_revision();
         Arc::new(CycleView {
             host: host.clone(),
-            state: Mutex::new(host.state()),
+            state: Mutex::new((state, revision)),
             members: None,
         })
     }
@@ -95,12 +111,19 @@ impl CycleView {
         if self.members.is_none() {
             return self.host.state();
         }
-        self.state.lock().clone()
+        self.state.lock().0.clone()
+    }
+
+    pub fn state_token(&self) -> u64 {
+        if self.members.is_none() {
+            return self.host.snapshot_with_revision().1;
+        }
+        self.state.lock().1
     }
 
     pub fn refresh(&self) -> Arc<BrowserState> {
-        let now = self.host.state();
-        *self.state.lock() = now.clone();
+        let (now, revision) = self.host.snapshot_with_revision();
+        *self.state.lock() = (now.clone(), revision);
         now
     }
 

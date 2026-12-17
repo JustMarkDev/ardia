@@ -246,7 +246,7 @@ pub fn encode<H: Serialize, B: Serialize>(
     let h = serde_json::to_string(header).ok()?;
     let sealed = match body {
         Some((body, keys)) => {
-            let payload = to_vec_sized(body)?;
+            let payload = serde_json::to_vec(body).ok()?;
             Some(
                 keys.seal_local(&payload, &file_id(generation, n, &h))
                     .ok()?,
@@ -264,14 +264,20 @@ fn sized_buffer(len: u64) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn to_vec_sized<T: Serialize>(value: &T) -> Option<Vec<u8>> {
-    let mut out = sized_buffer(measured(value)?.bytes)?;
-    serde_json::to_writer(&mut out, value).ok()?;
-    Some(out)
+fn quoted_json_len(text: &str) -> u64 {
+    let mut len = text.len() as u64 + 2;
+    for byte in text.bytes() {
+        match byte {
+            b'"' | b'\\' | 0x08 | 0x0c | b'\n' | b'\r' | b'\t' => len += 1,
+            0x00..=0x1f => len += 5,
+            _ => {}
+        }
+    }
+    len
 }
 
 fn envelope_bytes(h: &str, sealed: Option<&[u8]>) -> Option<Vec<u8>> {
-    let quoted_h = measured(&h)?.bytes;
+    let quoted_h = quoted_json_len(h);
     let s_len = match sealed {
         Some(sealed) => base64_len(u64::try_from(sealed.len()).ok()?).checked_add(2)?,
         None => NO_BODY,
