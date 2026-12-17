@@ -57,15 +57,25 @@ use crate::store_link::StoreLink;
 use crate::window::backdrop::BackdropDriver;
 
 pub const TITLEBAR: f32 = 52.0;
+pub const WINDOWS_TOOLBAR_PAD: f32 = space::M;
 pub const NAV_WIDTH: f32 = 208.;
 
 pub fn titlebar_height() -> f32 {
     if crate::window::caption_buttons::platform() == Platform::Windows {
-        crate::window::caption_buttons::WINDOWS_BUTTON_HEIGHT
+        crate::window::caption_buttons::WINDOWS_BUTTON_HEIGHT + WINDOWS_TOOLBAR_PAD
     } else {
         TITLEBAR
     }
 }
+
+pub fn toolbar_top_pad() -> f32 {
+    if crate::window::caption_buttons::platform() == Platform::Windows {
+        WINDOWS_TOOLBAR_PAD
+    } else {
+        0.0
+    }
+}
+
 pub const PANE_ROW_HEIGHT: f32 = 32.;
 pub const PANE_TILE: f32 = 20.0;
 pub const PANE_SYMBOL: f32 = 11.0;
@@ -2620,6 +2630,7 @@ impl SettingsWindowView {
             .block_mouse_except_scroll()
             .flex_none()
             .h(px(titlebar_height()))
+            .pt(px(toolbar_top_pad()))
             .px(px(space::L))
             .when(windows, |this| this.pr(px(0.)))
             .flex()
@@ -2658,6 +2669,7 @@ impl SettingsWindowView {
                     .left(px(TITLEBAR * 2.))
                     .right(px(TITLEBAR * 2.))
                     .h_full()
+                    .pt(px(toolbar_top_pad()))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -2670,8 +2682,9 @@ impl SettingsWindowView {
                 this.child(
                     div()
                         .debug_selector(|| "settings-window-controls".into())
-                        .ml_auto()
-                        .flex_none()
+                        .absolute()
+                        .top_0()
+                        .right_0()
                         .child(controls),
                 )
             })
