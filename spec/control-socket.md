@@ -560,10 +560,13 @@ Incognito write is read back, so a change Chromium declines without an error ans
 
 ### Tab diagnostics and trusted input
 
-Both are macOS only for now (`PLATFORM_FEATURES.nativeTabTools`; Linux and Windows don't list them, so the command gets
-`unknown_method`), engine calls the app passes straight through (`tabs.diagnostics` → `ac_tab_diagnostics`,
-`tabs.input` → `ac_tab_input`, `engine/ardiacore/src/ardia/core/ac_tab_diagnostics.cc`, `ac_tab_input.cc`), and neither attaches a
-DevTools session, raises the debugger infobar, shows the tab, focuses its window or activates Ardia.
+The socket lists both methods on all desktop platforms. The native services (`tabs.diagnostics` → `ac_tab_diagnostics`,
+`tabs.input` → `ac_tab_input`) currently ship on macOS. Neither attaches a DevTools session, raises the debugger
+infobar, shows the tab, focuses its window or activates Ardia.
+
+When the engine lacks either service, the socket returns `failed` with the exact message
+`This Ardia's engine can't do that yet; update Ardia.` The CLI uses this signal to disable that native method
+and fall back to CDP. An ambiguous failure after sending input must keep its own error to avoid repeating an action.
 
 - `tabs.diagnostics {tab, since?, kind?, onlyErrors?, limit?, clear?}` → `{tab, nextSeq, console, network, dropped, more,
   capacity}`. From the moment a tab is created (`TabBridge`'s constructor) the engine keeps its console messages of

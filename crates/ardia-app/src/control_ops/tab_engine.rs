@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use crate::control_ops::interceptors::with_tab;
+use ardia_engine::{EngineError, EngineResult};
 use ardia_state::TabId;
 use serde_json::{Map, Value, json};
 
@@ -781,6 +782,23 @@ fn count(consent: &Option<ardia_telemetry::consent::Consent>, field: &'static st
     ardia_telemetry::counts::add_for(consent.as_ref(), field, 1);
 }
 
+fn tab_tool_reply(
+    reply: EngineResult<Value>,
+    consent: &Option<ardia_telemetry::consent::Consent>,
+) -> Result<Value, ControlError> {
+    let message = match reply {
+        Ok(value) if value.is_object() => return Ok(value),
+        Ok(_) | Err(EngineError::MissingService(_)) => MISSING.to_owned(),
+        Err(problem) => problem.to_string(),
+    };
+    count(consent, "cli_tab_tools_engine_missing");
+    Err(failed(if message.is_empty() {
+        MISSING.to_owned()
+    } else {
+        message
+    }))
+}
+
 fn diagnostics(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
     let consent = ardia_telemetry::counts::consent_in_scope();
     let (target, serving) = or_done!(target_tab(c, &params, "tabs.diagnostics", connection), done);
@@ -817,18 +835,7 @@ fn diagnostics(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
         if let Err(problem) = serving.still() {
             return done(Err(problem));
         }
-        let read = match reply {
-            Ok(read) if read.is_object() => read,
-            Ok(_) => {
-                count(&consent, "cli_tab_tools_engine_missing");
-                return done(Err(failed(MISSING)));
-            }
-            Err(problem) => {
-                count(&consent, "cli_tab_tools_engine_missing");
-                let text = problem.to_string();
-                return done(Err(failed(if text.is_empty() { MISSING.to_owned() } else { text })));
-            }
-        };
+        let read = or_done!(tab_tool_reply(reply, &consent), done);
         if is_refusal(&read) {
             count(&consent, "cli_tab_diagnostics_refusals");
             return done(Err(refused(&read)));
@@ -1135,30 +1142,13 @@ fn input(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
                 coordinator.clear_agent_input(connection, &tab, stamp);
             }
         };
-        let missing = |problem: String, consent: &Option<ardia_telemetry::consent::Consent>| {
-            count(consent, "cli_tab_tools_engine_missing");
-            failed(if problem.is_empty() {
-                MISSING.to_owned()
-            } else {
-                problem
-            })
-        };
+        let input_reply = |reply| tab_tool_reply(reply, &consent).inspect_err(|_| clear());
         let first = primed.await;
         if let Err(problem) = serving.still() {
             clear();
             return done(Err(problem));
         }
-        let first = match first {
-            Ok(reply) if reply.is_object() => reply,
-            Ok(_) => {
-                clear();
-                return done(Err(missing(String::new(), &consent)));
-            }
-            Err(problem) => {
-                clear();
-                return done(Err(missing(problem.to_string(), &consent)));
-            }
-        };
+        let first = or_done!(input_reply(first), done);
         let reply = if !is_refusal(&first) && first.get("painted") == Some(&Value::Bool(true)) {
             let mut extra = Map::new();
             if let Some(token) = first.get("token") {
@@ -1169,17 +1159,7 @@ fn input(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
                 clear();
                 return done(Err(problem));
             }
-            match second {
-                Ok(reply) if reply.is_object() => reply,
-                Ok(_) => {
-                    clear();
-                    return done(Err(missing(String::new(), &consent)));
-                }
-                Err(problem) => {
-                    clear();
-                    return done(Err(missing(problem.to_string(), &consent)));
-                }
-            }
+            or_done!(input_reply(second), done)
         } else {
             first
         };

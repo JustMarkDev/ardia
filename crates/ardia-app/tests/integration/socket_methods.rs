@@ -429,6 +429,49 @@ fn a_window_closes_through_the_socket_and_little_ardia_opens_and_moves() {
 }
 
 #[test]
+fn missing_tab_services_signal_the_cli_fallback() {
+    let r = running();
+    let tab = r.open(&r.main_window(), "https://page.example").to_string();
+    let replies = r.talk(move |c| {
+        [
+            c.call(
+                "tabs.input",
+                json!({ "tab": tab, "action": "click", "x": 3, "y": 4 }),
+            ),
+            c.call("tabs.diagnostics", json!({ "tab": tab })),
+        ]
+    });
+    let missing = (
+        "failed".to_owned(),
+        "This Ardia's engine can't do that yet; update Ardia.".to_owned(),
+    );
+    assert_eq!(replies.each_ref().map(error), [missing.clone(), missing]);
+}
+
+#[test]
+fn a_failed_click_after_priming_does_not_signal_a_retry() {
+    let r = running();
+    r.engine.set_service_handler("ac_tab_input", |_, args| {
+        if args["prime"] == true {
+            Ok(json!({ "painted": true, "token": 9 }))
+        } else {
+            Err(EngineError::Cancelled)
+        }
+    });
+    let tab = r.open(&r.main_window(), "https://page.example").to_string();
+    let reply = r.talk(move |c| {
+        c.call(
+            "tabs.input",
+            json!({ "tab": tab, "action": "click", "x": 3, "y": 4 }),
+        )
+    });
+    assert_eq!(
+        error(&reply),
+        ("failed".into(), EngineError::Cancelled.to_string())
+    );
+}
+
+#[test]
 fn tab_engine_methods_forward_to_the_engine_with_the_old_arguments() {
     let r = running();
     let window = r.main_window();
