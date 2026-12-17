@@ -251,6 +251,38 @@ export const SCENARIOS = Object.freeze({
       { label: "resized", atSec: 1.2 },
     ],
   },
+  "page-overlays": {
+    name: "page-overlays",
+    description: "Open Find (Cmd+F) and zoom in (Cmd+=) on a page with the sidebar open and the address in the toolbar, then open a background tab so its toast arrives",
+    route: "https://example.com/",
+    fps: DEFAULT_FPS,
+    window: "main",
+    seed: {
+      sidebarOpen: true,
+      settings: { tabLayout: "sidebar", addressBar: "toolbar" },
+      env: {},
+    },
+    actions: [
+      { type: "wait", ms: 1500, label: "settle-page" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "key", key: "cmd-f" }] }, label: "open-find" },
+      { type: "wait", ms: 300, label: "settle-find" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "text", text: "example" }] }, label: "type-query" },
+      { type: "wait", ms: 500, label: "settle-query", capture: "find" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "key", key: "cmd-=" }] }, label: "zoom-in" },
+      { type: "wait", ms: 700, label: "settle-zoom", capture: "zoom" },
+      { type: "rpc", method: "new_tab", params: { url: "https://example.org/", background: true }, label: "open-background-tab" },
+      { type: "wait", ms: 900, label: "settle-toast", capture: "toast" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "key", key: "escape" }] }, label: "close-find" },
+      { type: "wait", ms: 1200, label: "settle-final", capture: "find-closed" },
+    ],
+    keyframes: [
+      { label: "page", atSec: 0.2 },
+      { label: "find", atSec: 2.175 },
+      { label: "zoom", atSec: 2.825 },
+      { label: "toast", atSec: 3.675 },
+      { label: "find-closed", atSec: 4.8 },
+    ],
+  },
   "update-button": {
     name: "update-button",
     description: "Show pending Update button via ARDIA_TEST_PENDING_UPDATE and toggle address bar placement",
@@ -1248,12 +1280,15 @@ async function runSide({ side, actions, syncAnchor, windowKind, timeoutSeconds, 
     if (!started) throw new Error(`Ardia did not report a started window on ${side.socketPath}`);
     launchedPids = deps.listPids(copy).filter((pid) => !beforePids.has(pid));
     const saved = {};
+    const captures = new Map();
     let anchorWallMs = deps.now();
     for (let index = 0; index < actions.length; index += 1) {
       const action = actions[index];
       if (index === syncAnchor.index) anchorWallMs = deps.now();
       if (action.type === "wait") {
+        const start = action.capture && deps.now() - anchorWallMs;
         await deps.waitMs(action.ms);
+        if (action.capture) captures.set(action.capture, { start, end: deps.now() - anchorWallMs });
       } else if (action.type === "rpc") {
         const params = resolveActionParams(action.params ?? {}, saved);
         const result = await client.request(seq++, action.method, params);
@@ -1267,7 +1302,7 @@ async function runSide({ side, actions, syncAnchor, windowKind, timeoutSeconds, 
     launchedPids = [];
     const videoPath = deps.pickTapVideo(side.frameTapDir, windowKind);
     const anchorSec = measureAnchorOffsetSec({ videoPath, launchMs, anchorWallMs, deps });
-    return { videoPath, anchorSec };
+    return { videoPath, anchorSec, captures };
   } finally {
     if (client) {
       try {
@@ -1361,7 +1396,16 @@ export async function executePlan(plan, customDeps = {}) {
       });
       const leadShiftSec = Math.max(0, syncAnchor.leadInSec - sync.anchorOutputSec);
       for (const kf of pass.keyframes) {
-        const atSec = Math.round(Math.max(0, kf.atSec - leadShiftSec) * 1000) / 1000;
+        const before = beforeRun.captures.get(kf.label);
+        const after = afterRun.captures.get(kf.label);
+        let time = kf.atSec - leadShiftSec;
+        if (before && after) {
+          const start = Math.max(before.start, after.start);
+          const end = Math.min(before.end, after.end);
+          if (end <= start) throw new Error(`No shared capture interval for ${kf.label}`);
+          time = sync.anchorOutputSec + (start + (end - start) * 0.75) / 1000;
+        }
+        const atSec = Math.round(Math.max(0, time) * 1000) / 1000;
         deps.runFfmpeg(buildKeyframeArgs({ videoPath: pass.sideBySide.outPath, atSec, outPath: kf.outPath }));
         outputs.keyframes.push({ mode: pass.mode, label: kf.label, atSec, path: kf.outPath });
       }

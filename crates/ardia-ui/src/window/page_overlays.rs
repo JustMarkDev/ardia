@@ -7,8 +7,8 @@ use ardia_state::{Action, BrowserState, TabId, WindowId};
 use ardia_theme::layout::panel;
 use ardia_theme::tokens::{radius, space};
 use gpui::{
-    AnyElement, App, ClickEvent, FontWeight, Hsla, IntoElement, ParentElement, ScrollDelta,
-    ScrollEvent, SharedString, Styled, TouchPhase, Window, div, prelude::*,
+    AnimationExt, AnyElement, App, ClickEvent, FontWeight, Hsla, IntoElement, ParentElement,
+    ScrollDelta, ScrollEvent, SharedString, Styled, TouchPhase, Window, div, prelude::*,
 };
 
 use crate::content::load_fill::{LoadFill, LoadFrame};
@@ -84,10 +84,12 @@ pub fn control_line(caller: Option<&ControlCaller>) -> (String, String, String) 
 }
 
 pub const CONTROL_HOLD: Duration = Duration::from_millis(3000);
-pub const CONTROL_PILL_MOTION: Duration = Duration::from_millis(150);
+pub const CONTROL_PILL_MOTION: Duration = crate::window::overlay_stage::APPEAR;
 pub const CONTROL_PILL_HEIGHT: f32 = 32.0;
 pub const CONTROL_PILL_BOTTOM: f32 = 12.0;
 pub const CONTROL_DOT: f32 = 20.0;
+pub const CONTROL_PILL_ROOM: f32 = 320.0;
+pub const HANDOFF_CARD_ESTIMATE: f32 = 150.0;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NavigationStep {
@@ -1102,6 +1104,7 @@ impl PaneOverlays {
         tab: &TabId,
         overlay: &PageOverlay,
         now: Instant,
+        stage: &crate::window::overlay_stage::OverlayStage,
     ) -> Vec<AnyElement> {
         let mut out = Vec::new();
         if let Some(text) = self.status.text.as_ref() {
@@ -1136,7 +1139,7 @@ impl PaneOverlays {
                 ));
             }
         }
-        out.extend(pane_marks(c, page, tab, overlay));
+        out.extend(pane_marks(c, page, tab, overlay, Some(stage)));
         out
     }
 
@@ -1312,7 +1315,46 @@ fn crashed_page(c: &Chrome, page: Rect, tab: &TabId) -> AnyElement {
     .into_any_element()
 }
 
-fn handoff_card(c: &Chrome, page: Rect, tab: &TabId, card: &HandoffCard) -> AnyElement {
+pub fn handoff_rect(
+    layout: &ChromeLayout,
+    page: Rect,
+    card: &HandoffCard,
+    measured: Option<f32>,
+) -> Rect {
+    let (width, height) = if card.collapsed {
+        (HANDOFF_PILL_WIDTH, CONTROL_PILL_HEIGHT)
+    } else {
+        (HANDOFF_WIDTH, measured.unwrap_or(HANDOFF_CARD_ESTIMATE))
+    };
+    let width = width.min((page.w - 2.0 * space::L).max(0.0));
+    let left = (page.x + page.w - width - space::L).max(page.x);
+    let edge =
+        crate::window::caption_buttons::page_top_clear_of_corner(layout, left, width, page.y);
+    Rect::new(left, edge + space::L, width, height)
+}
+
+fn stage_appear<E: IntoElement + Styled + 'static>(element: E, id: String, top: f32) -> AnyElement {
+    element
+        .with_animation(
+            SharedString::from(id),
+            gpui::Animation::new(crate::window::overlay_stage::APPEAR)
+                .with_easing(crate::window::overlay_stage::appear_ease),
+            move |this, progress| {
+                this.opacity(progress).top(px(
+                    top - crate::window::overlay_stage::appear_travel(progress)
+                ))
+            },
+        )
+        .into_any_element()
+}
+
+fn handoff_card(
+    c: &Chrome,
+    page: Rect,
+    tab: &TabId,
+    card: &HandoffCard,
+    stage: Option<&crate::window::overlay_stage::OverlayStage>,
+) -> AnyElement {
     let p = c.p;
     let answer = |done: bool| {
         Msg::PaneOverlay(PaneOverlayMsg::AnswerHandoff {
@@ -1332,20 +1374,19 @@ fn handoff_card(c: &Chrome, page: Rect, tab: &TabId, card: &HandoffCard) -> AnyE
             id: card.id.clone(),
         }),
     ));
-    let width = HANDOFF_WIDTH.min((page.w - 2.0 * space::L).max(0.0));
-    let left = (page.x + page.w - width - space::L).max(page.x);
-    let edge =
-        crate::window::caption_buttons::page_top_clear_of_corner(c.layout, left, width, page.y);
-    p.sheet_panel("handoff-card", radius::sheet())
+    let key = crate::window::overlay_stage::StageKey::Handoff(tab.clone());
+    let rect = handoff_rect(c.layout, page, card, None);
+    let top = rect.y + stage.map_or(0.0, |stage| stage.shift(&key));
+    let panel = p
+        .sheet_panel("handoff-card", radius::sheet())
         .debug_selector(|| "handoff-card".into())
         .a11y(
             Role::Alert,
             format!("Your turn in {}: {}", card.site, card.reason),
         )
         .absolute()
-        .left(px(left))
-        .top(px(edge + space::L))
-        .w(px(width))
+        .left(px(rect.x))
+        .w(px(rect.w))
         .p(px(space::L))
         .flex()
         .flex_col()
@@ -1413,10 +1454,19 @@ fn handoff_card(c: &Chrome, page: Rect, tab: &TabId, card: &HandoffCard) -> AnyE
                         .child(div().debug_selector(|| "handoff-done".into()).child(done)),
                 ),
         )
-        .into_any_element()
+        .children(
+            stage.map(|_| crate::window::overlay_stage::measure(c.window.id.as_str(), key.clone())),
+        );
+    stage_appear(panel, format!("handoff-appear:{}", card.id), top)
 }
 
-fn handoff_pill(c: &Chrome, page: Rect, tab: &TabId, card: &HandoffCard) -> AnyElement {
+fn handoff_pill(
+    c: &Chrome,
+    page: Rect,
+    tab: &TabId,
+    card: &HandoffCard,
+    stage: Option<&crate::window::overlay_stage::OverlayStage>,
+) -> AnyElement {
     let p = c.p;
     let answer = |done: bool| {
         Msg::PaneOverlay(PaneOverlayMsg::AnswerHandoff {
@@ -1433,20 +1483,19 @@ fn handoff_pill(c: &Chrome, page: Rect, tab: &TabId, card: &HandoffCard) -> AnyE
         .chip()
         .keyboard()
         .on_click(c.emit.click(answer(true)));
-    let width = HANDOFF_PILL_WIDTH.min((page.w - 2.0 * space::L).max(0.0));
-    let left = (page.x + page.w - width - space::L).max(page.x);
-    let edge =
-        crate::window::caption_buttons::page_top_clear_of_corner(c.layout, left, width, page.y);
-    p.control_panel("handoff-pill", capsule(CONTROL_PILL_HEIGHT))
+    let key = crate::window::overlay_stage::StageKey::Handoff(tab.clone());
+    let rect = handoff_rect(c.layout, page, card, None);
+    let top = rect.y + stage.map_or(0.0, |stage| stage.shift(&key));
+    let pill = p
+        .control_panel("handoff-pill", capsule(CONTROL_PILL_HEIGHT))
         .debug_selector(|| "handoff-pill".into())
         .a11y(
             Role::Alert,
             format!("Waiting for you in {}: {}", card.site, card.reason),
         )
         .absolute()
-        .left(px(left))
-        .top(px(edge + space::L))
-        .w(px(width))
+        .left(px(rect.x))
+        .w(px(rect.w))
         .h(px(CONTROL_PILL_HEIGHT))
         .pl(px(space::M))
         .pr(px(space::XS))
@@ -1477,11 +1526,17 @@ fn handoff_pill(c: &Chrome, page: Rect, tab: &TabId, card: &HandoffCard) -> AnyE
                 .debug_selector(|| "handoff-pill-done".into())
                 .flex_none()
                 .child(done),
-        )
-        .into_any_element()
+        );
+    stage_appear(pill, format!("handoff-appear:{}", card.id), top)
 }
 
-pub fn pane_marks(c: &Chrome, page: Rect, tab: &TabId, overlay: &PageOverlay) -> Vec<AnyElement> {
+pub fn pane_marks(
+    c: &Chrome,
+    page: Rect,
+    tab: &TabId,
+    overlay: &PageOverlay,
+    stage: Option<&crate::window::overlay_stage::OverlayStage>,
+) -> Vec<AnyElement> {
     let mut out = Vec::new();
     if overlay.agent {
         out.push(agent_edge(c, page));
@@ -1491,9 +1546,9 @@ pub fn pane_marks(c: &Chrome, page: Rect, tab: &TabId, overlay: &PageOverlay) ->
     }
     if let Some(card) = overlay.handoff.as_ref() {
         out.push(if card.collapsed {
-            handoff_pill(c, page, tab, card)
+            handoff_pill(c, page, tab, card, stage)
         } else {
-            handoff_card(c, page, tab, card)
+            handoff_card(c, page, tab, card, stage)
         });
     }
     out
@@ -1742,13 +1797,21 @@ fn control_pill(
     let slide = if reduce_motion {
         0.0
     } else {
-        8.0 * (1.0 - appear)
+        crate::window::overlay_stage::appear_travel(appear)
     };
+    let (lean_left, lean_right) = crate::window::overlay_stage::centring_insets(
+        c.layout,
+        page.x + space::L,
+        page.right() - space::L,
+        CONTROL_PILL_ROOM,
+    );
     div()
         .absolute()
         .debug_selector(|| "control-pill".into())
         .left(px(page.x + space::L))
         .w(px((page.w - 2.0 * space::L).max(0.0)))
+        .pl(px(lean_left))
+        .pr(px(lean_right))
         .top(px(page.y + page.h
             - CONTROL_PILL_BOTTOM
             - CONTROL_PILL_HEIGHT

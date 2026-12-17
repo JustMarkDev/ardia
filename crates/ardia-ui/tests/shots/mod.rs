@@ -10,6 +10,7 @@ mod input;
 mod link_drop;
 mod little_ardia;
 mod media_pill;
+mod overlay_stage;
 mod plugin_tabs;
 mod plugins;
 mod settings;
@@ -519,6 +520,12 @@ pub fn main() {
         (
             "classic-strip-peek",
             edge_reveal::film_the_classic_strip_peeking_from_the_top_edge,
+        ),
+        ("overlay-top", overlay_stage::shoot_the_top_corner_overlays),
+        ("overlay-centre", overlay_stage::shoot_the_centred_overlays),
+        (
+            "overlay-film",
+            overlay_stage::film_overlays_arriving_and_leaving,
         ),
         (
             "middle-click-autoscroll-settings",

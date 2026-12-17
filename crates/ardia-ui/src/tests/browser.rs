@@ -1265,8 +1265,14 @@ fn toasts_expire_stack_and_dismiss_with_their_tabs(cx: &mut TestAppContext) {
         .fold(page.top(), Pixels::max);
     let (first, second) = (b.rect(cx, "toast-slot:0"), b.rect(cx, "toast-slot:1"));
     let margin = px(layout::panel::POPOVER_MARGIN);
+    let window_centre = b
+        .view(cx, |view| {
+            view.chrome_layout().map(|layout| layout.width / 2.0)
+        })
+        .map(crate::scale::px)
+        .expect("a laid out window");
     for slot in [first, second] {
-        assert!((slot.center().x - page.center().x).abs() <= px(1.0));
+        assert!((slot.center().x - window_centre).abs() <= px(1.0));
     }
     assert!((first.top() - (bars + margin)).abs() <= px(1.0) && second.top() >= first.bottom());
     assert_eq!(first.size.height, px(tokens::toast_layout::CAPSULE_HEIGHT));

@@ -36,7 +36,8 @@ pub const ALL_DAY_ROW: f32 = 22.0;
 pub const EVENT_BAR: f32 = 3.0;
 pub const BADGE_BOTTOM: f32 = -5.0;
 pub const BADGE_SPRING_MS: u64 = 300;
-pub const ALERT_APPEAR_MS: u64 = 300;
+pub const ALERT_APPEAR_MS: u64 = crate::window::overlay_stage::APPEAR.as_millis() as u64;
+pub const ALERT_HEIGHT_ESTIMATE: f32 = 120.0;
 
 pub fn clock_time(ms: i64) -> String {
     match Local.timestamp_millis_opt(ms).single() {
@@ -729,8 +730,11 @@ pub fn meeting_alert(
             .with_animation(
                 SharedString::from(format!("meeting-alert:{}", event.occurrence)),
                 Animation::new(Duration::from_millis(ALERT_APPEAR_MS))
-                    .with_easing(|t| ardia_theme::motion::ease_out_cubic(f64::from(t)) as f32),
-                move |d, t| d.opacity(t).top(px(origin.1 - 10.0 * (1.0 - t))),
+                    .with_easing(crate::window::overlay_stage::appear_ease),
+                move |d, t| {
+                    d.opacity(t)
+                        .top(px(origin.1 - crate::window::overlay_stage::appear_travel(t)))
+                },
             )
             .into_any_element(),
     )
@@ -837,10 +841,54 @@ pub fn calendar_card(c: &crate::window::chrome::Chrome, tab: &Tab) -> Option<Any
     )
 }
 
+fn calendar_tab_in(c: &crate::window::chrome::Chrome) -> Option<TabId> {
+    c.state
+        .view_tabs(c.window.id.as_str(), None)
+        .into_iter()
+        .find(|t| calendar_tab(t))
+        .map(|t| t.id.clone())
+}
+
+fn alert_origin_in(
+    c: &crate::window::chrome::Chrome,
+    window_width: f32,
+    calendar_tab: Option<&TabId>,
+) -> (f32, f32) {
+    let on_right = c.state.settings.sidebar_side == ardia_state::model::SidebarSide::Right;
+    let right = alert_right_clearance(c.layout, on_right);
+    let beside = c.layout.sidebar.zip(
+        calendar_tab
+            .and_then(|_| calendar_anchor(c.window.id.as_str()))
+            .map(|(_, y, _, _)| y),
+    );
+    alert_origin(
+        beside,
+        on_right,
+        c.layout.page(),
+        window_width,
+        right,
+        crate::window::caption_buttons::page_corner_plate(c.layout),
+    )
+}
+
+pub fn alert_claim(
+    c: &crate::window::chrome::Chrome,
+    window_width: f32,
+    front: bool,
+) -> Option<Rect> {
+    if !front {
+        return None;
+    }
+    c.host.calendar()?.alert.as_ref()?;
+    let (x, y) = alert_origin_in(c, window_width, calendar_tab_in(c).as_ref());
+    Some(Rect::new(x, y, tokens::ALERT_WIDTH, ALERT_HEIGHT_ESTIMATE))
+}
+
 pub fn window_alert(
     c: &crate::window::chrome::Chrome,
     window_width: f32,
     front: bool,
+    shift: f32,
 ) -> Option<AnyElement> {
     if !front {
         return None;
@@ -848,20 +896,8 @@ pub fn window_alert(
     let view = c.host.calendar()?;
     view.alert.as_ref()?;
     let now = chrono::Utc::now().timestamp_millis();
-    let calendar_tab = c
-        .state
-        .view_tabs(c.window.id.as_str(), None)
-        .into_iter()
-        .find(|t| calendar_tab(t))
-        .map(|t| t.id.clone());
-    let on_right = c.state.settings.sidebar_side == ardia_state::model::SidebarSide::Right;
-    let right = alert_right_clearance(c.layout, on_right);
-    let beside = c.layout.sidebar.zip(
-        calendar_tab
-            .as_ref()
-            .and_then(|_| calendar_anchor(c.window.id.as_str()))
-            .map(|(_, y, _, _)| y),
-    );
+    let calendar_tab = calendar_tab_in(c);
+    let (x, y) = alert_origin_in(c, window_width, calendar_tab.as_ref());
     meeting_alert(
         c.host.as_ref(),
         c.p,
@@ -869,14 +905,7 @@ pub fn window_alert(
         &c.window.id,
         &view,
         calendar_tab,
-        alert_origin(
-            beside,
-            on_right,
-            c.layout.page(),
-            window_width,
-            right,
-            crate::window::caption_buttons::page_corner_plate(c.layout),
-        ),
+        (x, y + shift),
         now,
     )
 }

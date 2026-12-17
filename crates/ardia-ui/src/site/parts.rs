@@ -40,6 +40,7 @@ pub const DEVICE_CHOOSER_WIDTH: f32 = popover_width::M;
 pub const ENGINE_OFFER_WIDTH: f32 = popover_width::S;
 pub const HIDDEN_ELEMENTS_WIDTH: f32 = popover_width::L;
 pub const ZOOM_WIDTH: f32 = 236.0;
+pub const ZOOM_BAR: f32 = 48.0;
 pub const UNAVAILABLE_OPACITY: f32 = 0.4;
 pub const PANEL_CLOSE_OFFSET: f32 = panel::INSET - (PANEL_CLOSE_BOX - PANEL_CLOSE_GLYPH) / 2.0;
 

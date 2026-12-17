@@ -755,7 +755,7 @@ pub fn share_picker(c: &Chrome, tab: &TabId) -> Option<AnyElement> {
                     ),
                 ),
         );
-    let left = page.x + (page.w - width) / 2.0;
+    let left = crate::window::overlay_stage::centred_left(c.layout, page, width);
     let edge =
         crate::window::caption_buttons::page_top_clear_of_corner(c.layout, left, width, page.y);
     Some(

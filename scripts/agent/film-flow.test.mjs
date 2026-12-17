@@ -44,6 +44,7 @@ const EXPECTED_SCENARIOS = [
   "settings-updates",
   "settings-general",
   "split-view",
+  "page-overlays",
   "update-button",
 ];
 
@@ -106,7 +107,7 @@ test("--list and --list --json expose the declarative scenario catalog at 60fps"
   );
   for (const item of catalog) {
     assert.equal(item.fps, DEFAULT_FPS);
-    assert.ok(item.route.startsWith("ardia://"), `${item.name} route`);
+    assert.ok(/^(ardia:\/\/|https:\/\/example\.com\/)/.test(item.route), `${item.name} route`);
     assert.ok(item.steps.length > 0, `${item.name} steps`);
     assert.ok(item.keyframes.length >= 2, `${item.name} keyframes`);
   }
@@ -688,6 +689,50 @@ test("before/after side-by-side filter graph trims each side to a shared action-
   } finally {
     rmSync(work, { recursive: true, force: true });
     rmSync(fixtureHome, { recursive: true, force: true });
+  }
+});
+
+test("page overlay keyframes follow both recordings' actions despite unequal RPC delays", async () => {
+  const home = makeShortFixtureHome();
+  try {
+    const options = parseArgs([
+      "--scenario", "page-overlays",
+      "--before", createFakeApp(join(home, "before/Ardia.app")),
+      "--after", createFakeApp(join(home, "after/Ardia.app")),
+      "--out", join(home, "overlays.mp4"),
+      "--scratch-root", join(home, "sc"),
+    ]);
+    const plan = buildPlan(options, { runId: "overlays", home });
+    let clock = 0;
+    let latency = 0;
+    const result = await executePlan(plan, {
+      now: () => clock,
+      waitMs: async (ms) => { clock += ms; },
+      prepareAppCopy: (_src, copyDir) => createFakeApp(join(copyDir, "Ardia.app")),
+      launchApp: async ({ env }) => {
+        latency += 50;
+        writeFileSync(join(env.ARDIA_DATA_DIR, "ArdiaControl.sock"), "mock");
+        writeFileSync(join(env.ARDIA_FRAME_TAP, "window-0-0.mp4"), "mock");
+      },
+      connectSocket: async () => ({
+        request: async (_id, method) => {
+          if (method === "status") return { started: true, windows: 1 };
+          if (method === "input" || method === "new_tab") clock += latency;
+          return {};
+        },
+        close: () => {},
+      }),
+      listPids: () => [],
+      runFfmpeg: () => ({ status: 0 }),
+      forgetLaunchServices: () => ({ status: 0 }),
+    });
+    const times = Object.fromEntries(result.keyframes.map(({ label, atSec }) => [label, atSec]));
+    assert.ok(times.find > 2 && times.find < 2.4);
+    assert.ok(times.zoom > 2.6 && times.zoom < 3.15);
+    assert.ok(times.toast > 3.4 && times.toast < 4.1);
+    assert.ok(times["find-closed"] > 4.4 && times["find-closed"] < 5.35);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
   }
 });
 

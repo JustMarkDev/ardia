@@ -7,10 +7,12 @@ use gpui::{
 
 use crate::HostCommand;
 use crate::site::controls::{
-    hidden_elements_panel, site_button_place, site_controls_panel, zoom_panel,
+    PanelPlace, hidden_elements_panel, site_button_place, site_controls_panel, zoom_panel,
 };
 use crate::site::model::SitePage;
-use crate::site::parts::{HIDDEN_ELEMENTS_WIDTH, SETTING_HEIGHT, SITE_PANEL_WIDTH, ZOOM_WIDTH};
+use crate::site::parts::{
+    HIDDEN_ELEMENTS_WIDTH, SETTING_HEIGHT, SITE_PANEL_WIDTH, ZOOM_BAR, ZOOM_WIDTH,
+};
 use crate::site::prompts::{PromptPlace, blocked_popups_prompt, page_prompts};
 use crate::site::selection::selection_popover;
 use crate::site::{PAGE_MARGIN, PageAnchor, SiteUi};
@@ -187,6 +189,22 @@ pub fn native_site_wanted(
     crate::native_popover::site_wanted(c, &spec, native_site_anchor(c, page, sidebar_toggle))
 }
 
+pub fn zoom_rect(c: &Chrome, page: Rect, sidebar_toggle: bool) -> Rect {
+    let place = popover_place(c, page, &Popover::Zoom, sidebar_toggle);
+    let at = site_button_place(&place, ZOOM_WIDTH);
+    Rect::new(
+        at.left,
+        at.top,
+        ZOOM_WIDTH,
+        ZOOM_BAR + 2.0 * crate::primitives::controls::POPOVER_BORDER,
+    )
+}
+
+pub struct PopoverMotion {
+    pub exit: f32,
+    pub zoom_shift: f32,
+}
+
 pub fn popover_layer(
     c: &Chrome,
     ui: &SiteUi,
@@ -194,10 +212,21 @@ pub fn popover_layer(
     tab: &Tab,
     popover: &Popover,
     sidebar_toggle: bool,
-    exit: f32,
+    PopoverMotion { exit, zoom_shift }: PopoverMotion,
 ) -> Option<AnyElement> {
     let place = popover_place(c, page, popover, sidebar_toggle);
-    let at = |width: f32| site_button_place(&place, width);
+    let shift = if *popover == Popover::Zoom {
+        zoom_shift
+    } else {
+        0.0
+    };
+    let at = |width: f32| {
+        let placed = site_button_place(&place, width);
+        PanelPlace {
+            top: placed.top + shift,
+            ..placed
+        }
+    };
     let origin = |width: f32| {
         let placed = at(width);
         (

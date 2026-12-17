@@ -23,7 +23,6 @@ use gpui::{
 };
 
 use crate::chrome_slots::{Portal, SlotId};
-use crate::content::find_bar::{find_bar, fit_split_finds};
 use crate::content::held_viewport::{
     Raster, docked_corners_in, held_attach_pane, held_split_geometry, visible_devtools_rect,
     wrap_clipped_slot,
@@ -64,6 +63,7 @@ use crate::window::retiring_page::{RETIRING_SUFFIX, retiring_slot, retiring_swap
 mod hot_reload;
 mod menu_focus;
 mod overlay_catcher;
+mod overlay_claims;
 mod switch_redraw;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -182,6 +182,7 @@ pub struct BrowserWindowView {
     toast_timers: crate::popovers::toast::ToastTimers,
     toast_seen: std::collections::HashSet<u64>,
     toast_stack: crate::popovers::toast::ToastStack,
+    overlay_stage: crate::window::overlay_stage::OverlayStage,
     toast_focus: [FocusHandle; 2],
     pub(crate) removed: bool,
     frame_removed_in_full_screen: bool,
@@ -594,6 +595,7 @@ impl BrowserWindowView {
             toast_timers: Default::default(),
             toast_seen: std::collections::HashSet::new(),
             toast_stack: crate::popovers::toast::ToastStack::default(),
+            overlay_stage: Default::default(),
             toast_focus,
             removed: false,
             frame_removed_in_full_screen: false,
@@ -1365,32 +1367,6 @@ impl BrowserWindowView {
             .into_iter()
             .filter(|tab| tab.live.find.open && !tab.url.is_empty() && !is_new_tab_page(Some(tab)))
             .collect()
-    }
-
-    fn find_bar_on(
-        &self,
-        chrome: &Chrome,
-        tab: &Tab,
-        rect: Rect,
-        corner_plate: Option<Rect>,
-        live: bool,
-    ) -> AnyElement {
-        let replace = crate::content::find_bar::ReplaceRow {
-            input: &self.replace_input,
-            draft: self.find_memory.draft(&tab.id),
-            note: self.host.replace_note(&tab.id),
-        };
-        find_bar(
-            chrome,
-            self.find_memory.pane(
-                &tab.id,
-                rect,
-                corner_plate,
-                live.then_some(&self.find_input),
-            ),
-            &tab.live.find,
-            Some(replace),
-        )
     }
 
     fn sync_find(&mut self, cx: &mut Context<Self>) {
@@ -5359,6 +5335,7 @@ impl BrowserWindowView {
                     self.active_pane(page, &tab),
                     &tab,
                     &overlay,
+                    None,
                 );
                 (!marks.is_empty()).then(|| {
                     div()
@@ -6010,26 +5987,36 @@ impl BrowserWindowView {
         }
         let find_target = self.find_target().map(|tab| tab.id.clone());
         let find_plate = crate::window::caption_buttons::page_corner_plate(&layout);
-        let mut finds: Vec<(Arc<Tab>, Rect, bool)> = self
-            .find_panes()
-            .into_iter()
-            .filter_map(|tab| {
-                let rect = if stock_shown {
-                    self.active_pane(page, &tab.id)
-                } else {
-                    let bounds = crate::window::viewports::measured(self.gpui_window, &tab.id)?;
-                    Rect::new(
-                        crate::scale::points(bounds.origin.x),
-                        crate::scale::points(bounds.origin.y),
-                        crate::scale::points(bounds.size.width),
-                        crate::scale::points(bounds.size.height),
-                    )
-                };
-                let live = find_target.as_ref() == Some(&tab.id);
-                Some((tab, rect, live))
-            })
-            .collect();
-        fit_split_finds(page, stock_shown, &mut finds);
+        let finds = self.find_bounds(page, stock_shown, find_target.as_ref());
+        let alert_front = window.is_window_active()
+            || self.keeps_calendar_alert_with_pip()
+            || super::preview_hooks::alert_active(cx);
+        let stage_claims = self.overlay_claims(
+            &chrome,
+            overlay_claims::Sources {
+                finds: &finds,
+                find_plate,
+                site_panels: &site_panels,
+                sidebar_toggle,
+                handoff: active_id
+                    .as_ref()
+                    .filter(|_| !root_replaced)
+                    .zip(pane_overlay.handoff.as_ref()),
+                alert: crate::live::views::alert_claim(
+                    &chrome,
+                    crate::scale::points(window.viewport_size().width),
+                    alert_front,
+                ),
+            },
+        );
+        if self.overlay_stage.arrange(
+            self.window_id.as_str(),
+            &stage_claims,
+            crate::sidebar::motion_clock::now(),
+            self.reduce_motion(cx),
+        ) {
+            window.request_animation_frame();
+        }
         let active_downloads = state
             .downloads
             .items()
@@ -6458,7 +6445,12 @@ impl BrowserWindowView {
                     tab,
                     popover,
                     sidebar_toggle,
-                    exit,
+                    crate::site::render::PopoverMotion {
+                        exit,
+                        zoom_shift: self
+                            .overlay_stage
+                            .shift(&crate::window::overlay_stage::StageKey::Zoom),
+                    },
                 )
             })
         };
@@ -6467,9 +6459,16 @@ impl BrowserWindowView {
                 active_id.as_ref().filter(|_| !root_replaced),
                 |this, tab| {
                     let pane = self.active_pane(page, tab);
-                    this.children(self.overlays.render(&chrome, pane, tab, &pane_overlay, now))
-                        .children(self.swipe.render(&chrome, pane, swipe_closes, now))
-                        .children(self.other_pane_marks(&chrome, page, tab))
+                    this.children(self.overlays.render(
+                        &chrome,
+                        pane,
+                        tab,
+                        &pane_overlay,
+                        now,
+                        &self.overlay_stage,
+                    ))
+                    .children(self.swipe.render(&chrome, pane, swipe_closes, now))
+                    .children(self.other_pane_marks(&chrome, page, tab))
                 },
             )
             .when_some(
@@ -6506,11 +6505,9 @@ impl BrowserWindowView {
                     panel_motion.appear,
                 ))
             })
-            .children(
-                finds.iter().map(|(tab, rect, live)| {
-                    self.find_bar_on(&chrome, tab, *rect, find_plate, *live)
-                }),
-            )
+            .children(finds.iter().map(|(tab, rect, live)| {
+                self.find_bar_on(&chrome, tab, *rect, find_plate, *live, true)
+            }))
             .children(
                 self.viewport_prompts(&chrome, active.as_ref(), &layout, |tab| {
                     stock_shown && (natives.contains_key(tab) || active_id.as_ref() == Some(tab))
@@ -6574,7 +6571,7 @@ impl BrowserWindowView {
                     .when(tab.live.find.open, |this| {
                         let live = find_target.as_ref() == Some(&tab.id);
                         let rect = Rect::new(0.0, 0.0, stage_page.w, stage_page.h);
-                        this.child(self.find_bar_on(&chrome, tab, rect, None, live))
+                        this.child(self.find_bar_on(&chrome, tab, rect, None, live, false))
                     });
                 this.child(peek_overlay(
                     &chrome,
@@ -6705,9 +6702,9 @@ impl BrowserWindowView {
             .children(crate::live::views::window_alert(
                 &chrome,
                 crate::scale::points(window.viewport_size().width),
-                window.is_window_active()
-                    || self.keeps_calendar_alert_with_pip()
-                    || super::preview_hooks::alert_active(cx),
+                alert_front,
+                self.overlay_stage
+                    .shift(&crate::window::overlay_stage::StageKey::MeetingAlert),
             ))
             .child(self.people.clone())
             .child(self.report_sheet.clone())

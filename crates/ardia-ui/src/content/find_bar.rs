@@ -27,11 +27,11 @@ pub fn find_font() -> f32 {
     crate::primitives::tokens::type_size::title()
 }
 pub const FIND_PLACEHOLDER: &str = "Find on Page";
-pub const FIND_APPEAR: Duration = Duration::from_millis(150);
-pub const FIND_APPEAR_RISE: f32 = 6.0;
+pub const FIND_APPEAR: Duration = crate::window::overlay_stage::APPEAR;
 const BUTTON_BOX: f32 = icon_button::L.box_size;
 const INLINE_WIDTH: f32 = 264.;
 const ACTION_ROW: f32 = BUTTON_BOX + space::XXS;
+const ROW_PADDING: f32 = space::ML / 2.;
 const DECORATED_WIDTH: f32 = 112.;
 const BUTTONS_WIDTH: f32 = 3. * BUTTON_BOX + space::L;
 const NARROW_PADDING: f32 = ardia_theme::tokens::space::XXS;
@@ -60,7 +60,7 @@ pub fn match_count(find: &FindState) -> MatchCount {
 }
 
 pub fn appear_offset(progress: f32) -> f32 {
-    -FIND_APPEAR_RISE * (1.0 - progress.clamp(0.0, 1.0))
+    -crate::window::overlay_stage::appear_travel(progress)
 }
 
 fn counter(find: &FindState, c: &Chrome, live: bool) -> Option<AnyElement> {
@@ -213,6 +213,7 @@ impl FindMemory {
             input,
             scroll: self.scrolls.get(tab),
             in_flow: false,
+            shift: None,
         }
     }
 }
@@ -332,6 +333,13 @@ pub struct FindPane<'a> {
     pub input: Option<&'a Entity<TextInput>>,
     pub scroll: Option<&'a gpui::ScrollHandle>,
     pub in_flow: bool,
+    pub shift: Option<f32>,
+}
+
+impl FindPane<'_> {
+    pub fn shifted(self, shift: Option<f32>) -> Self {
+        FindPane { shift, ..self }
+    }
 }
 
 pub(crate) fn fit_split_finds<T>(page: Rect, stock: bool, finds: &mut [(T, Rect, bool)]) {
@@ -384,6 +392,27 @@ pub fn find_bar_rect(page: Rect, corner_plate: Option<Rect>) -> Rect {
     let edge =
         crate::window::caption_buttons::top_below_corner_plate(corner_plate, left, width, page.y);
     Rect::new(left, edge + FIND_TOP, width, row_height(width, FIND_HEIGHT))
+}
+
+pub fn find_bar_claim(page: Rect, corner_plate: Option<Rect>, replace: bool) -> Rect {
+    let mut rect = find_bar_rect(page, corner_plate);
+    if rect.w < DECORATED_WIDTH {
+        let buttons_per_row = ((rect.w - ROW_INSETS + space::XXS) / ACTION_ROW)
+            .floor()
+            .max(1.);
+        let rows = (3. / buttons_per_row).ceil();
+        rect.h = rect
+            .h
+            .max(2. * ROW_PADDING + BUTTON_BOX + rows * ACTION_ROW + 2. * POPOVER_BORDER);
+    }
+    if replace {
+        Rect {
+            h: rect.h + row_height(rect.w, REPLACE_HEIGHT) + POPOVER_BORDER,
+            ..rect
+        }
+    } else {
+        rect
+    }
 }
 
 fn find_row(
@@ -466,7 +495,7 @@ fn find_row(
             } else {
                 space::M
             }))
-            .py(px(5.))
+            .py(px(ROW_PADDING))
             .child(field.mx(px(margin)).h(px(BUTTON_BOX)))
             .child(actions)
     } else {
@@ -498,7 +527,7 @@ pub fn find_bar(
     let (left, top) = if pane.in_flow {
         (left - page.x, 0.)
     } else {
-        (left, top)
+        (left, top + pane.shift.unwrap_or_default())
     };
     let has_query = !find.query.is_empty();
     let buttons = div()
@@ -592,10 +621,15 @@ pub fn find_bar(
     .overflow_hidden()
     .text_color(p.text)
     .child(crate::chrome_surfaces::find(c, pane.tab, rows))
+    .children(pane.shift.map(|_| {
+        crate::window::overlay_stage::measure(
+            c.window.id.as_str(),
+            crate::window::overlay_stage::StageKey::Find(pane.tab.clone()),
+        )
+    }))
     .with_animation(
         SharedString::from(format!("find-bar-appear:{}", pane.tab)),
-        Animation::new(FIND_APPEAR)
-            .with_easing(|t| crate::primitives::tokens::Curve::Enter.ease(t)),
+        Animation::new(FIND_APPEAR).with_easing(crate::window::overlay_stage::appear_ease),
         move |bar, progress| bar.opacity(progress).top(px(top + appear_offset(progress))),
     )
     .into_any_element()
@@ -603,6 +637,16 @@ pub fn find_bar(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_find_claim_includes_every_wrapped_button_row() {
+        use super::*;
+        let claim = |width| find_bar_claim(Rect::new(0., 0., width, 400.), None, false);
+        let wrapped = claim(64.);
+        assert!(wrapped.h >= 90.);
+        assert_eq!(claim(48.).h, wrapped.h + ACTION_ROW);
+        assert_eq!(claim(100.).h, FIND_HEIGHT + ACTION_ROW);
+    }
+
     #[test]
     fn replace_drafts_belong_to_their_tab_and_go_when_its_bar_goes() {
         let (a, b) = (ardia_state::TabId::from("a"), ardia_state::TabId::from("b"));

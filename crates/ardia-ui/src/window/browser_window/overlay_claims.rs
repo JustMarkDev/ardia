@@ -1,0 +1,131 @@
+use std::sync::Arc;
+
+use ardia_state::TabId;
+use ardia_state::tabs::Tab;
+use ardia_state::windows::Popover;
+use gpui::AnyElement;
+
+use super::BrowserWindowView;
+use crate::content::find_bar::{find_bar, find_bar_claim, fit_split_finds};
+use crate::popovers::closing::SitePanelFrame;
+use crate::window::chrome::Chrome;
+use crate::window::layout::Rect;
+use crate::window::overlay_stage::{StageClaim, StageKey, measured_height};
+use crate::window::page_overlays::{HandoffCard, handoff_rect};
+
+pub(super) struct Sources<'a> {
+    pub finds: &'a [(Arc<Tab>, Rect, bool)],
+    pub find_plate: Option<Rect>,
+    pub site_panels: &'a SitePanelFrame,
+    pub sidebar_toggle: bool,
+    pub handoff: Option<(&'a TabId, &'a HandoffCard)>,
+    pub alert: Option<Rect>,
+}
+
+impl BrowserWindowView {
+    pub(super) fn find_bounds(
+        &self,
+        page: Rect,
+        stock_shown: bool,
+        find_target: Option<&TabId>,
+    ) -> Vec<(Arc<Tab>, Rect, bool)> {
+        let mut finds: Vec<(Arc<Tab>, Rect, bool)> = self
+            .find_panes()
+            .into_iter()
+            .filter_map(|tab| {
+                let rect = if stock_shown {
+                    self.active_pane(page, &tab.id)
+                } else {
+                    let bounds = crate::window::viewports::measured(self.gpui_window, &tab.id)?;
+                    Rect::new(
+                        crate::scale::points(bounds.origin.x),
+                        crate::scale::points(bounds.origin.y),
+                        crate::scale::points(bounds.size.width),
+                        crate::scale::points(bounds.size.height),
+                    )
+                };
+                let live = find_target == Some(&tab.id);
+                Some((tab, rect, live))
+            })
+            .collect();
+        fit_split_finds(page, stock_shown, &mut finds);
+        finds
+    }
+
+    pub(super) fn find_bar_on(
+        &self,
+        chrome: &Chrome,
+        tab: &Tab,
+        rect: Rect,
+        corner_plate: Option<Rect>,
+        live: bool,
+        staged: bool,
+    ) -> AnyElement {
+        let replace = crate::content::find_bar::ReplaceRow {
+            input: &self.replace_input,
+            draft: self.find_memory.draft(&tab.id),
+            note: self.host.replace_note(&tab.id),
+        };
+        let shift = staged.then(|| self.overlay_stage.shift(&StageKey::Find(tab.id.clone())));
+        find_bar(
+            chrome,
+            self.find_memory
+                .pane(
+                    &tab.id,
+                    rect,
+                    corner_plate,
+                    live.then_some(&self.find_input),
+                )
+                .shifted(shift),
+            &tab.live.find,
+            Some(replace),
+        )
+    }
+
+    pub(super) fn overlay_claims(&self, chrome: &Chrome, sources: Sources) -> Vec<StageClaim> {
+        let window = self.window_id.as_str();
+        let page = chrome.layout.page();
+        let mut claims: Vec<_> = sources
+            .finds
+            .iter()
+            .map(|(tab, pane, _)| {
+                let key = StageKey::Find(tab.id.clone());
+                let mut rect = find_bar_claim(*pane, sources.find_plate, tab.live.find.replace);
+                if let Some(height) = measured_height(window, &key) {
+                    rect.h = height;
+                }
+                StageClaim { key, rect }
+            })
+            .collect();
+        let panels = sources.site_panels;
+        let zoom_shown = [&panels.leaving, &panels.active]
+            .into_iter()
+            .flatten()
+            .any(|(popover, _)| *popover == Popover::Zoom);
+        if zoom_shown && chrome.active.is_some() {
+            claims.push(StageClaim {
+                key: StageKey::Zoom,
+                rect: crate::site::render::zoom_rect(chrome, page, sources.sidebar_toggle),
+            });
+        }
+        if let Some((tab, card)) = sources.handoff {
+            let key = StageKey::Handoff(tab.clone());
+            claims.push(StageClaim {
+                rect: handoff_rect(
+                    chrome.layout,
+                    self.active_pane(page, tab),
+                    card,
+                    measured_height(window, &key),
+                ),
+                key,
+            });
+        }
+        if let Some(rect) = sources.alert {
+            claims.push(StageClaim {
+                key: StageKey::MeetingAlert,
+                rect,
+            });
+        }
+        claims
+    }
+}
