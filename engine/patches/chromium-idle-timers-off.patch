@@ -1,0 +1,80 @@
+An idle browser stops waking itself for Chrome features Ardia never shows. PageResourceMonitor asked for a
+MemoryInfra dump of every process and a CPU query every 2 minutes, only to record UKM page resource metrics.
+UserPerformanceTuningNotifier held the only ProcessMetricsDecorator interest token, so every process was dumped every
+2 minutes, only to time Chrome's Memory Saver promo. User education polled the idle state every 15 seconds for IPH
+sessions, which now get the stub idle observer Chrome uses when idle polling is off. The blockfile stats timer behind
+each GPU cache ticks every 5 minutes instead of 30 seconds, so trimming starts 10 minutes after the cache opens
+instead of 5 and a half. Windows keeps all of them, since its TerminationTargetPolicy reads the notifier's memory metrics and its HTTP cache is blockfile.
+
+--- a/chrome/browser/performance_manager/chrome_browser_main_extra_parts_performance_manager.cc
++++ b/chrome/browser/performance_manager/chrome_browser_main_extra_parts_performance_manager.cc
+@@ -268,9 +268,6 @@
+             performance_manager::policies::BestEffortTaskInhibitingPolicy>());
+   }
+ 
+-  graph->PassToGraph(
+-      std::make_unique<performance_manager::metrics::PageResourceMonitor>());
+-
+   if (base::FeatureList::IsEnabled(
+           performance_manager::features::kThrottleUnimportantFrameRate)) {
+     graph->PassToGraph(std::make_unique<
+@@ -387,23 +384,9 @@
+   // early UI code can register observers, but only start them in
+   // PreMainMessageLoopRun because they require other systems like the
+   // HostFrameSinkManager to exist.
+-  base::ByteSize system_memory = base::SysInfo::AmountOfTotalPhysicalMemory();
+   user_performance_tuning_manager_ = base::WrapUnique(
+       new performance_manager::user_tuning::UserPerformanceTuningManager(
+-          g_browser_process->local_state(),
+-          std::make_unique<
+-              performance_manager::user_tuning::UserPerformanceTuningNotifier>(
+-              base::WrapUnique(new performance_manager::user_tuning::
+-                                   UserPerformanceTuningManager::
+-                                       UserPerformanceTuningReceiverImpl),
+-              /*resident_set_threshold=*/system_memory *
+-                  performance_manager::user_tuning::
+-                      UserPerformanceTuningNotifier::
+-                          kMemoryPercentThresholdForPromo /
+-                  100,
+-              /*tab_count_threshold=*/
+-              performance_manager::user_tuning::UserPerformanceTuningNotifier::
+-                  kTabCountThresholdForPromo)));
++          g_browser_process->local_state(), nullptr));
+   battery_saver_mode_manager_ = base::WrapUnique(
+       new performance_manager::user_tuning::BatterySaverModeManager(
+           g_browser_process->local_state()));
+--- a/chrome/browser/user_education/user_education_service_factory.cc
++++ b/chrome/browser/user_education/user_education_service_factory.cc
+@@ -99,8 +99,7 @@
+   // Set up the session manager.
+   result->user_education_session_manager().Init(
+       &result->user_education_storage_service(),
+-      disable_idle_polling ? std::make_unique<StubIdleObserver>()
+-                           : CreatePollingIdleObserver(),
++      std::make_unique<StubIdleObserver>(),
+       std::make_unique<user_education::UserEducationIdlePolicy>());
+ 
+   // Install a session observer. This isn't public, since it's self-contained
+--- a/net/disk_cache/blockfile/backend_impl.cc
++++ b/net/disk_cache/blockfile/backend_impl.cc
+@@ -65,8 +65,7 @@
+ const int k64kEntriesStore = 240 * 1000 * 1000;
+ const int kBaseTableLen = 64 * 1024;
+ 
+-// Avoid trimming the cache for the first 5 minutes (10 timer ticks).
+-const int kTrimDelay = 10;
++const int kTrimDelay = 1;
+ 
+ BASE_FEATURE(kBlockfileCacheBackendDumpWithoutCrashing,
+              base::FEATURE_DISABLED_BY_DEFAULT);
+@@ -364,9 +363,8 @@
+   FlushIndex();
+ 
+   if (!disabled_ && should_create_timer) {
+-    // Create a recurrent timer of 30 secs.
+     DCHECK(background_queue_.BackgroundIsCurrentSequence());
+-    int timer_delay = unit_test_ ? 1000 : 30000;
++    int timer_delay = unit_test_ ? 1000 : 300000;
+     timer_ = std::make_unique<base::RepeatingTimer>();
+     timer_->Start(FROM_HERE, base::Milliseconds(timer_delay), this,
+                   &BackendImpl::OnStatsTimer);

@@ -172,6 +172,7 @@ chromium chromium-hidden-document-pip-focus.patch
 chromium chromium-extension-tab-opener.patch
 chromium chromium-hidden-window-navigate.patch
 chromium chromium-hosted-link-preview.patch linux
+chromium chromium-idle-timers-off.patch mac,linux
 
 layer engine/chromium
 layer engine/ardiacore mac
