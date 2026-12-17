@@ -27,6 +27,7 @@ use crate::host_data::{
 use crate::pages::reader::ReaderStatus;
 
 mod find;
+mod new_tab;
 
 pub const ZOOM_LEVELS: [f64; 17] = [
     0.25,
@@ -353,6 +354,10 @@ struct Recorded {
     user_zooms: Vec<(WindowId, TabId)>,
     sidebar_edges: HashMap<WindowId, crate::sidebar::edge_peek::SidebarEdgeSink>,
     calls: Vec<HostCall>,
+    #[cfg(any(test, feature = "preview"))]
+    onboarding_record: Option<crate::host::OnboardingRecord>,
+    #[cfg(test)]
+    new_tab_hooks: new_tab::NewTabHooks,
     report: Option<Arc<crate::report::state::ReportView>>,
     official_plugins: Option<Vec<crate::host::OfficialPlugin>>,
     official_plugins_calls: usize,
@@ -1837,7 +1842,15 @@ impl UiHost for MockUiHost {
     }
 
     fn dispatch(&self, action: Action) {
-        self.act(action);
+        self.dispatch_impl(action);
+    }
+
+    fn dispatch_new_tab(
+        &self,
+        window: WindowId,
+        tab: ardia_state::NewTab,
+    ) -> Option<crate::host::DispatchedNewTab> {
+        self.dispatch_new_tab_impl(window, tab)
     }
 
     fn pop_out_top_app(&self, source: Arc<ardia_state::tabs::Tab>) {
@@ -2887,16 +2900,7 @@ impl UiHost for MockUiHost {
         &self,
         tab_id: TabId,
     ) -> futures::channel::oneshot::Receiver<Option<String>> {
-        let (answer, reply) = futures::channel::oneshot::channel();
-        let recorded = self.recorded.lock();
-        let text = recorded.live_selections.get(&tab_id).cloned().or_else(|| {
-            recorded
-                .selections
-                .get(&tab_id)
-                .map(|selection| selection.text.clone())
-        });
-        let _ = answer.send(text);
-        reply
+        self.selection_for_find_impl(tab_id)
     }
 
     fn content_blocker(&self) -> Option<crate::site::model::ContentBlockerView> {
@@ -2907,19 +2911,13 @@ impl UiHost for MockUiHost {
         self.record(HostCall::ContentBlocker(command));
     }
 
-    #[cfg(feature = "preview")]
+    #[cfg(any(test, feature = "preview"))]
     fn onboarding_record(&self) -> Option<crate::host::OnboardingRecord> {
-        self.recorded.lock().calls.iter().rev().find_map(|call| {
-            if let HostCall::SaveOnboarding(record) = call {
-                Some(record.clone())
-            } else {
-                None
-            }
-        })
+        self.recorded.lock().onboarding_record.clone()
     }
 
     fn save_onboarding(&self, record: crate::host::OnboardingRecord) {
-        self.record(HostCall::SaveOnboarding(record));
+        self.save_onboarding_impl(record);
     }
 
     fn apply_onboarding_system(&self, choice: crate::host::OnboardingSystemChoice) {

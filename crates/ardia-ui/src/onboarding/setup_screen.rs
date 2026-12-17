@@ -12,6 +12,7 @@ use gpui::{
 use super::OnboardingWindowView;
 use super::flow::{QuestionId, Step};
 use super::parts;
+use super::pins::PinTarget;
 use super::setup_code::{self, SetupChoices};
 use super::source::app_icon;
 use crate::primitives::text_input::{InputEvent, InputStyle, TextInput, focus_input};
@@ -83,9 +84,12 @@ impl OnboardingWindowView {
             return;
         };
         let text = input.read(cx).text().to_owned();
-        match setup_code::decode(&text) {
+        match setup_code::decode(&text).and_then(|choices| {
+            let pin_target = self.ensure_pin_target(choices.pins.as_deref().unwrap_or_default())?;
+            self.apply_choices(&choices, pin_target.as_ref())?;
+            Ok(choices)
+        }) {
             Ok(choices) => {
-                self.apply_choices(&choices);
                 let lines = setup_code::describe(&choices);
                 self.adopt_choices(&choices, lines.clone());
                 self.setup_code = Some(SetupCode::Applied(lines));
@@ -100,7 +104,11 @@ impl OnboardingWindowView {
         cx.notify();
     }
 
-    fn apply_choices(&mut self, choices: &SetupChoices) {
+    fn apply_choices(
+        &mut self,
+        choices: &SetupChoices,
+        pin_target: Option<&PinTarget>,
+    ) -> Result<(), &'static str> {
         let settings = choices.settings.clone();
         if !settings.is_empty() {
             self.host
@@ -113,8 +121,11 @@ impl OnboardingWindowView {
             .as_deref()
             .and_then(|key| ProfileColor::ALL.into_iter().find(|c| c.key() == key))
         {
+            let profile = pin_target
+                .map(|target| target.profile.clone())
+                .unwrap_or_else(|| self.profile());
             self.host.dispatch(Action::UpdateProfile {
-                profile: self.profile(),
+                profile,
                 patch: ProfilePatch {
                     color: Some(color),
                     theme: Some(None),
@@ -122,17 +133,11 @@ impl OnboardingWindowView {
                 },
             });
         }
-        let pins: Vec<String> = choices
-            .pins
-            .clone()
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|pin| super::copy::PINNABLE_SITES.iter().any(|s| s.id == pin))
-            .collect();
-        if !pins.is_empty() {
-            self.pin_sites(&pins);
+        if let (Some(target), Some(pins)) = (pin_target, choices.pins.as_deref()) {
+            self.pin_sites_into(target, pins)?;
         }
         self.refresh_state();
+        Ok(())
     }
 
     fn adopt_choices(&mut self, choices: &SetupChoices, lines: Vec<String>) {
@@ -140,6 +145,7 @@ impl OnboardingWindowView {
             self.flow.draft.remove(key);
             self.flow.baseline.remove(key);
         }
+        self.release_settled_layout_owner();
         if choices.color.is_some() {
             self.flow.color_baseline = None;
             self.look_baseline = None;

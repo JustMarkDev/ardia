@@ -47,4 +47,20 @@ impl MockUiHost {
         self.recorded.lock().replace_notes.insert(tab, note);
         self.signal.emit(HostTopics::PAGE);
     }
+
+    pub(super) fn selection_for_find_impl(
+        &self,
+        tab_id: TabId,
+    ) -> futures::channel::oneshot::Receiver<Option<String>> {
+        let (answer, reply) = futures::channel::oneshot::channel();
+        let recorded = self.recorded.lock();
+        let text = recorded.live_selections.get(&tab_id).cloned().or_else(|| {
+            recorded
+                .selections
+                .get(&tab_id)
+                .map(|selection| selection.text.clone())
+        });
+        let _ = answer.send(text);
+        reply
+    }
 }

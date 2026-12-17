@@ -6,6 +6,7 @@ pub mod intro_window;
 pub mod mock;
 pub mod overlay_motion;
 pub mod parts;
+mod pins;
 pub mod plugins_step;
 pub mod preview;
 mod screens;
@@ -15,14 +16,14 @@ mod setup_screen;
 mod slots;
 pub mod source;
 pub mod tour;
+mod window_layout;
 
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
-use ardia_state::actions::{NewTab, ProfilePatch};
-use ardia_state::model::TabPin;
-use ardia_state::omnibox::url::host_of;
+use ardia_state::actions::ProfilePatch;
 use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, BrowserState, Interest, ProfileId, Topics, WindowId};
 use ardia_theme::layout::lights;
@@ -103,6 +104,9 @@ pub struct OnboardingWindowView {
     pub(crate) look: Look,
     pub(crate) flow: Flow,
     pub(crate) target: Option<WindowId>,
+    layout_window: Option<WindowId>,
+    pub(crate) pin_error: Option<&'static str>,
+    pub(crate) pinned_keys: HashMap<(ProfileId, &'static str), pins::TrackedPinEntry>,
     pub(crate) system: OnboardingSystem,
     pub(crate) tiles: Vec<source::SourceTile>,
     pub(crate) source_motion: source::SourceMotion,
@@ -205,6 +209,9 @@ impl OnboardingWindowView {
             look,
             flow,
             target,
+            layout_window: None,
+            pin_error: None,
+            pinned_keys: HashMap::new(),
             system,
             tiles: Vec::new(),
             source_motion: source::SourceMotion::default(),
@@ -346,8 +353,17 @@ impl OnboardingWindowView {
         cx.notify();
     }
 
-    fn refresh_state(&mut self) {
+    pub(crate) fn refresh_state(&mut self) {
         self.state = crate::store_link::utility_snapshot(self.host.store());
+        if self.target.as_ref().is_none_or(|id| {
+            !self
+                .state
+                .windows
+                .get(id)
+                .is_some_and(|w| w.kind == ardia_state::windows::WindowKind::Main)
+        }) {
+            self.target = self.state.main_window_for(None).cloned();
+        }
     }
 
     pub(crate) fn apply(&mut self, effects: Vec<Effect>) {
@@ -359,14 +375,7 @@ impl OnboardingWindowView {
                         from_sync,
                     })
                 }
-                Effect::WindowLayout(layout) => {
-                    if let Some(window) = self.target.clone() {
-                        self.host.dispatch(Action::SetTabLayout {
-                            window: Some(window),
-                            layout,
-                        });
-                    }
-                }
+                Effect::WindowLayout(layout) => self.apply_window_layout(layout),
             }
         }
         self.refresh_state();
@@ -438,6 +447,9 @@ impl OnboardingWindowView {
         self.moved_from(before, &flow_cx);
         if self.flow.step != Step::Source {
             self.setup_code = None;
+        }
+        if self.flow.step != Step::Pins {
+            self.pin_error = None;
         }
         self.save_progress();
         cx.notify();
@@ -879,29 +891,6 @@ impl OnboardingWindowView {
             self.importing = None;
             cx.notify();
         }
-    }
-
-    pub(crate) fn pin_sites(&mut self, ids: &[String]) {
-        let Some(window) = self.target.clone() else {
-            return;
-        };
-        let pinned = screens::pinned_hosts(&self.state, &window);
-        let profile = self.profile();
-        for site in copy::PINNABLE_SITES {
-            if ids.iter().any(|id| id == site.id) && !pinned.contains(&host_of(site.url)) {
-                self.host.dispatch(Action::NewTab {
-                    window: window.clone(),
-                    tab: NewTab {
-                        url: Some(site.url.to_owned()),
-                        profile: Some(profile.clone()),
-                        background: true,
-                        pin: Some(TabPin::TILE),
-                        ..NewTab::default()
-                    },
-                });
-            }
-        }
-        self.refresh_state();
     }
 
     pub(crate) fn apply_system(&mut self) -> Vec<String> {

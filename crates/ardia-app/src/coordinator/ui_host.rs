@@ -12,7 +12,7 @@ use ardia_ui::host_data::{
 use ardia_ui::{HostCommand, HostTabView, UiHost, UtilityWindowKind};
 use gpui::AnyWindowHandle;
 
-use super::{AppCoordinator, PAGE_DRAW_STATE_SCRIPT, ShellEffect, action_name, platform, top_app};
+use super::{AppCoordinator, PAGE_DRAW_STATE_SCRIPT, ShellEffect, platform, top_app};
 
 fn plugin_route(
     v3: Option<&Arc<crate::plugins::v3::Manager>>,
@@ -30,32 +30,15 @@ impl UiHost for AppCoordinator {
     }
 
     fn dispatch(&self, action: Action) {
-        if let Action::SetPopover {
-            window,
-            popover: Some(_),
-        } = &action
-        {
-            self.close_popup(window);
-        }
-        if let Action::ActivateTab { tab } = &action {
-            crate::launch_journey::note_switch_asked(&self.store.snapshot(), tab);
-        }
-        let asked_at = ardia_telemetry::ids::now_ms();
-        let blank_tab = matches!(&action, Action::NewTab { tab, .. } if tab.url.is_none());
-        let name = action_name(&action);
-        match self.dispatch_action(action) {
-            Ok(outcome) if blank_tab => {
-                if let Some(tab) = outcome.tab {
-                    ardia_telemetry::journeys::begin_new_tab(
-                        tab.as_str(),
-                        asked_at,
-                        ardia_telemetry::ids::now_ms(),
-                    );
-                }
-            }
-            Ok(_) => {}
-            Err(problem) => log::debug!("{name} changed nothing: {problem}"),
-        }
+        super::new_tab::dispatch(self, action);
+    }
+
+    fn dispatch_new_tab(
+        &self,
+        window: WindowId,
+        tab: ardia_state::NewTab,
+    ) -> Option<ardia_ui::host::DispatchedNewTab> {
+        super::new_tab::dispatch_new_tab(self, window, tab)
     }
 
     fn pop_out_top_app(&self, source: Arc<ardia_state::tabs::Tab>) {

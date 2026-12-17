@@ -9,6 +9,8 @@ use super::flow::{Context, Effect, Flow, QuestionId, SetupMode, Source, Step, la
 use super::intro;
 use super::screens::{ctrl_tab_answer, ctrl_tab_patch, preselected_sites, tidy_label};
 
+mod pins;
+
 fn cx() -> Context {
     let state = BrowserState::default();
     let mut cx = Context::of(&state, None);

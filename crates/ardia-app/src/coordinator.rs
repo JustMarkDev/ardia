@@ -33,6 +33,7 @@ mod home;
 mod host_commands;
 mod launch;
 mod links;
+mod new_tab;
 #[cfg(target_os = "macos")]
 #[path = "coordinator/platform/macos.rs"]
 mod platform;

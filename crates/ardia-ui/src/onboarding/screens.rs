@@ -943,15 +943,21 @@ impl OnboardingWindowView {
             .children(copy::PINNABLE_SITES.iter().map(|site| {
                 let on = selected.iter().any(|s| s == site.id);
                 let id = site.id;
-                let current = selected.clone();
+                let displayed = selected.clone();
                 let click = self.listen(cx, move |this, _, cx| {
-                    let mut pins = current.clone();
+                    let mut pins = this
+                        .flow
+                        .extras
+                        .pins
+                        .clone()
+                        .unwrap_or_else(|| displayed.clone());
                     if pins.iter().any(|p| p == id) {
                         pins.retain(|p| p != id);
                     } else {
                         pins.push(id.to_owned());
                     }
                     this.flow.extras.pins = Some(pins);
+                    this.pin_error = None;
                     cx.notify();
                 });
                 let logo = div()
@@ -970,7 +976,12 @@ impl OnboardingWindowView {
                 )
             }))
             .into_any_element();
-        section_layout("Pin your favorite apps", None, vec![grid], &ink)
+        section_layout(
+            "Pin your favorite apps",
+            self.pin_error.map(str::to_owned),
+            vec![grid],
+            &ink,
+        )
     }
 
     fn default_section(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -1116,6 +1127,9 @@ impl OnboardingWindowView {
         match self.flow.current(&fcx) {
             Some(QuestionId::Source) if self.setup_code.is_some() => {}
             Some(QuestionId::Source) if self.flow.source.is_none() => self.skip(true, window, cx),
+            Some(QuestionId::Pins) if self.flow.extras.pins.is_none() => {
+                self.skip(true, window, cx)
+            }
             Some(QuestionId::Default) => self.skip(false, window, cx),
             Some(QuestionId::Outro) | None => {}
             Some(_) => self.forward(window, cx),
@@ -1350,14 +1364,21 @@ impl OnboardingWindowView {
             }
             QuestionId::Pins => {
                 let pins = self.chosen_pins();
-                if !pins.is_empty() {
-                    self.pin_sites(&pins);
+                if let Err(problem) = self.pin_sites(&pins) {
+                    if !pins.is_empty() {
+                        self.flow.extras.pins = Some(pins);
+                    }
+                    self.pin_error = Some(problem);
+                    cx.notify();
+                    return;
                 }
+                self.pin_error = None;
                 let picked = match pins.len() {
                     0 => Vec::new(),
                     1 => vec!["1 app pinned".to_owned()],
                     n => vec![format!("{n} apps pinned")],
                 };
+                self.flow.extras.pins = Some(pins);
                 (Map::new(), picked)
             }
             QuestionId::Default => (Map::new(), self.apply_system()),

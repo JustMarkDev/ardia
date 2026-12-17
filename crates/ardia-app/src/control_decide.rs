@@ -4,7 +4,7 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
-use ardia_state::actions::{Action, NewTab, Outcome};
+use ardia_state::actions::{Action, Outcome};
 use ardia_state::air_traffic::{LinkSource, OpenAs, matches_url, parse_match_pattern};
 use ardia_state::automation_rules::{Approvals, approval_for, is_inside_downloads};
 use ardia_state::automation_rules::{HookSpec, Rewrite, parse_hooks_document};
@@ -21,6 +21,7 @@ use crate::ipc::ControlError;
 use crate::links::LinkPlan;
 
 mod home_window;
+mod new_tab;
 mod pending_opening;
 
 pub const MAX_PENDING_DECISIONS: usize = 64;
@@ -1500,16 +1501,7 @@ impl AppCoordinator {
                     && tab.opener.is_none()
                     && tab.url.as_deref().is_some_and(is_gated_url) =>
             {
-                let state = self.store().snapshot();
-                let url = tab.url.clone().unwrap_or_default();
-                let profile = tab
-                    .profile
-                    .clone()
-                    .or_else(|| state.window(window.as_str()).map(|w| w.profile_id.clone()));
-                self.gate_new_page(url, Some(window.clone()), profile, |url| Action::NewTab {
-                    window,
-                    tab: NewTab { url, ..tab },
-                })
+                self.gate_new_tab(window, tab)
             }
             Action::OpenWindow {
                 kind: ardia_state::windows::WindowKind::Main,
