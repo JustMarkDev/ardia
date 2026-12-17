@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use ardia_state::groups::GroupColor;
+use ardia_state::model::TabPin;
 use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, BookmarkId, GroupPatch};
 use gpui::TestAppContext;
@@ -930,6 +931,57 @@ fn add_to_sidebar_keeps_subfolders_as_nested_pinned_groups(cx: &mut TestAppConte
     assert_eq!(inner.name, "Hotels");
     assert!(inner.pinned);
     assert_eq!(inner.tab_ids.len(), 2);
+}
+
+#[gpui::test]
+fn a_folder_group_opens_every_screen_of_one_web_app_once(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let profile = profile(&browser);
+    let top_app = browser.new_tab(cx, "https://app.example/#/a");
+    browser.pin_tabs(cx, vec![top_app], Some(TabPin::TILE));
+    let store = browser.host.store();
+    let folder = edits::add_folder_to_bar(store, &profile, "Mail").unwrap();
+    for (title, url) in [
+        ("Inbox", "https://mail.example/mail/u/0/#inbox"),
+        ("Sent", "https://mail.example/mail/u/0/#sent"),
+        ("Inbox again", "https://mail.example/mail/u/0#inbox"),
+        ("Docs", "https://docs.example/x"),
+        ("Docs slash", "https://docs.example/x/"),
+        ("Docs empty", "https://docs.example/x#"),
+        ("App A", "https://app.example/#/a"),
+        ("App B", "https://app.example/#/b"),
+    ] {
+        edits::add_url(store, &profile, &folder, None, title, url).unwrap();
+    }
+    let host: Arc<dyn UiHost> = browser.host.clone();
+    let made = crate::bookmarks_bar::groups::add_folder_groups(
+        &host,
+        Some(&browser.window),
+        &profile,
+        std::slice::from_ref(&folder),
+        false,
+    );
+    cx.run_until_parked();
+    let state = browser.state();
+    assert_eq!(made.groups.len(), 1);
+    let urls: Vec<&str> = state
+        .groups
+        .get(&made.groups[0])
+        .unwrap()
+        .tab_ids
+        .iter()
+        .filter_map(|id| state.tabs.get(id))
+        .map(|tab| tab.url.as_str())
+        .collect();
+    assert_eq!(
+        urls,
+        [
+            "https://mail.example/mail/u/0/#inbox",
+            "https://mail.example/mail/u/0/#sent",
+            "https://docs.example/x",
+            "https://app.example/#/b",
+        ]
+    );
 }
 
 #[gpui::test]

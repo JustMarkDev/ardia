@@ -21,8 +21,13 @@ fn opens(url: &str) -> bool {
     lower.starts_with("https://") || lower.starts_with("http://")
 }
 
-fn page_key(url: &str) -> String {
-    url.split('#').next().unwrap_or(url).to_owned()
+fn page_key(url: &str) -> (String, String) {
+    let (document, fragment) = url.split_once('#').unwrap_or((url, ""));
+    let (path, query) = document.split_at(document.find('?').unwrap_or(document.len()));
+    (
+        format!("{}{query}", path.strip_suffix('/').unwrap_or(path)),
+        fragment.strip_suffix('/').unwrap_or(fragment).to_owned(),
+    )
 }
 
 pub fn makes_group(tree: &BookmarkTree, folder: &BookmarkId) -> bool {
@@ -49,7 +54,7 @@ pub fn restorable_arc_holder(tree: &BookmarkTree, folder: &BookmarkId) -> bool {
         })
 }
 
-fn pinned_pages(state: &BrowserState, profile: &ProfileId) -> HashSet<String> {
+fn pinned_pages(state: &BrowserState, profile: &ProfileId) -> HashSet<(String, String)> {
     let grouped: HashSet<&TabId> = state
         .groups
         .values()
@@ -156,7 +161,7 @@ struct Planner<'a> {
     tree: &'a BookmarkTree,
     window: &'a WindowId,
     profile: &'a ProfileId,
-    seen: HashSet<String>,
+    seen: HashSet<(String, String)>,
     taken: usize,
     made: &'a mut Made,
 }
@@ -407,6 +412,43 @@ pub fn restore_arc_folders(
 mod tests {
     use super::*;
     use ardia_state::ids::IdGen;
+
+    #[test]
+    fn page_keys_keep_web_app_screens_apart_and_match_true_duplicates() {
+        assert_ne!(
+            page_key("https://mail.example/mail/u/0/#inbox"),
+            page_key("https://mail.example/mail/u/0/#sent")
+        );
+        assert_ne!(
+            page_key("https://app.example/#/a"),
+            page_key("https://app.example/#/b")
+        );
+        assert_ne!(
+            page_key("https://a.example/x"),
+            page_key("https://a.example/x#top")
+        );
+        assert_ne!(
+            page_key("https://a.example/x?q=/"),
+            page_key("https://a.example/x?q=")
+        );
+        assert_ne!(
+            page_key("https://a.example/x?q=/#top"),
+            page_key("https://a.example/x?q=#top")
+        );
+        for (a, b) in [
+            ("https://a.example/x", "https://a.example/x/"),
+            ("https://a.example/x?q=1", "https://a.example/x/?q=1"),
+            ("https://a.example/x?q=/", "https://a.example/x/?q=/#"),
+            ("https://a.example/x", "https://a.example/x#"),
+            ("https://a.example/#/inbox/", "https://a.example#/inbox"),
+            (
+                "https://mail.example/mail/u/0/#inbox",
+                "https://mail.example/mail/u/0#inbox",
+            ),
+        ] {
+            assert_eq!(page_key(a), page_key(b), "{a} and {b}");
+        }
+    }
 
     #[test]
     fn arc_holders_and_carried_folders() {
