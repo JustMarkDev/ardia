@@ -130,6 +130,35 @@ fn downloads_open_as_a_native_popover(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn downloads_wait_for_their_owner_while_little_ardia_is_key(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    browser.host.set_native_popovers(true);
+    let little = browser
+        .host
+        .open_window(
+            ardia_state::windows::WindowKind::LittleArdia,
+            Some("https://example.com/"),
+        )
+        .expect("Little Ardia");
+    browser.visual(cx).deactivate_window();
+    browser.act(cx, ardia_state::Action::FocusWindow { window: little });
+    browser.set_popover(cx, Some(Popover::Downloads));
+    browser.redraw(cx);
+    assert!(shown(&browser).is_empty());
+    assert_eq!(popover(&browser), Some(Popover::Downloads));
+
+    browser.update(cx, |_, window, _| window.activate_window());
+    cx.run_until_parked();
+    browser.redraw(cx);
+    assert_eq!(shown(&browser).len(), 1);
+    browser.visual(cx).deactivate_window();
+    cx.run_until_parked();
+    browser.redraw(cx);
+    assert_eq!(closes(&browser), 0);
+    assert_eq!(shown(&browser).len(), 1);
+}
+
+#[gpui::test]
 fn the_built_in_panels_stay_when_the_host_has_no_native_popovers(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     browser.new_tab(cx, "https://example.com/");
