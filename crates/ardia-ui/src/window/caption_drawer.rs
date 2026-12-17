@@ -30,14 +30,14 @@ impl Default for CaptionDrawer {
 impl CaptionDrawer {
     pub fn in_zone(
         &self,
-        x: f32,
-        y: f32,
-        window_width: f32,
-        window_height: f32,
+        point: (f32, f32),
+        window: (f32, f32),
         left: f32,
         right: f32,
         band: f32,
     ) -> bool {
+        let (x, y) = point;
+        let (window_width, window_height) = window;
         if x < 0.0 || y < 0.0 || x > window_width || y > window_height {
             return false;
         }
@@ -144,43 +144,23 @@ mod tests {
         let now = Instant::now();
         let left = 236.0;
         let right = WINDOW.0;
-        assert!(!drawer.in_zone(600.0, 300.0, WINDOW.0, WINDOW.1, left, right, EDGE_BAND));
-        assert!(!drawer.in_zone(-1.0, 4.0, WINDOW.0, WINDOW.1, left, right, EDGE_BAND));
+        assert!(!drawer.in_zone((600.0, 300.0), WINDOW, left, right, EDGE_BAND));
+        assert!(!drawer.in_zone((-1.0, 4.0), WINDOW, left, right, EDGE_BAND));
+        assert!(!drawer.in_zone((left - 1.0, EDGE_BAND), WINDOW, left, right, EDGE_BAND));
+        assert!(!drawer.in_zone((WINDOW.0 - 2.0, 300.0), WINDOW, left, right, EDGE_BAND));
+        assert!(drawer.in_zone((600.0, EDGE_BAND), WINDOW, left, right, EDGE_BAND));
+        assert!(drawer.in_zone((left, 0.0), WINDOW, left, right, EDGE_BAND));
+        assert!(drawer.in_zone((right, 0.0), WINDOW, left, right, EDGE_BAND));
         assert!(!drawer.in_zone(
-            left - 1.0,
-            EDGE_BAND,
-            WINDOW.0,
-            WINDOW.1,
+            (WINDOW.0 - WINDOWS_BUTTON_WIDTH, 16.0),
+            WINDOW,
             left,
             right,
             EDGE_BAND
         ));
         assert!(!drawer.in_zone(
-            WINDOW.0 - 2.0,
-            300.0,
-            WINDOW.0,
-            WINDOW.1,
-            left,
-            right,
-            EDGE_BAND
-        ));
-        assert!(drawer.in_zone(600.0, EDGE_BAND, WINDOW.0, WINDOW.1, left, right, EDGE_BAND));
-        assert!(drawer.in_zone(left, 0.0, WINDOW.0, WINDOW.1, left, right, EDGE_BAND));
-        assert!(drawer.in_zone(right, 0.0, WINDOW.0, WINDOW.1, left, right, EDGE_BAND));
-        assert!(!drawer.in_zone(
-            WINDOW.0 - WINDOWS_BUTTON_WIDTH,
-            16.0,
-            WINDOW.0,
-            WINDOW.1,
-            left,
-            right,
-            EDGE_BAND
-        ));
-        assert!(!drawer.in_zone(
-            WINDOW.0 - WINDOWS_STRIP_WIDTH - 1.0,
-            16.0,
-            WINDOW.0,
-            WINDOW.1,
+            (WINDOW.0 - WINDOWS_STRIP_WIDTH - 1.0, 16.0),
+            WINDOW,
             left,
             right,
             EDGE_BAND
