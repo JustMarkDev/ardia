@@ -25,6 +25,7 @@ using ardia_pip_glass::Material;
 
 constexpr CGFloat kControlsLayerZ = 50;
 constexpr NSTimeInterval kProgressTick = 1.0 / 15;
+constexpr CGFloat kSkipCircleDrop = 1.0 / 24;
 
 const void* const kKeepsActiveAppearanceKey = &kKeepsActiveAppearanceKey;
 
@@ -127,6 +128,7 @@ NSImage* Symbol(NSArray<NSString*>* names,
   CFTimeInterval _positionAt;
   NSTimer* _tick;
   id _pressMonitor;
+  NSTrackingArea* _pointerArea;
   id _accessibilityObserver;
   __weak ArdiaPipGlassControl* _pressedControl;
 }
@@ -203,8 +205,63 @@ NSImage* Symbol(NSArray<NSString*>* names,
   return nil;
 }
 
+- (NSArray<ArdiaPipGlassControl*>*)buttons {
+  return @[ _close, _backToTab, _replay, _forward, _playPause ];
+}
+
 - (NSArray<ArdiaPipGlassControl*>*)controls {
-  return @[ _close, _backToTab, _replay, _forward, _playPause, _timeline ];
+  return [[self buttons] arrayByAddingObject:_timeline];
+}
+
+- (void)updateTrackingAreas {
+  [super updateTrackingAreas];
+  if (_pointerArea) {
+    return;
+  }
+  _pointerArea = [[NSTrackingArea alloc]
+      initWithRect:NSZeroRect
+           options:NSTrackingMouseMoved | NSTrackingMouseEnteredAndExited |
+                   NSTrackingActiveAlways | NSTrackingInVisibleRect
+             owner:self
+          userInfo:nil];
+  [self addTrackingArea:_pointerArea];
+}
+
+- (void)mouseEntered:(NSEvent*)event {
+  [self hoverButton:[self buttonAt:event.locationInWindow]];
+}
+
+- (void)mouseMoved:(NSEvent*)event {
+  [self hoverButton:[self buttonAt:event.locationInWindow]];
+}
+
+- (void)mouseExited:(NSEvent*)event {
+  [self hoverButton:nil];
+}
+
+- (ArdiaPipGlassControl*)buttonAt:(NSPoint)window_point {
+  if (!_shown) {
+    return nil;
+  }
+  const NSPoint point = [self convertPoint:window_point fromView:nil];
+  for (ArdiaPipGlassControl* button in [self buttons]) {
+    if (!button.hidden && NSPointInRect(point, button.frame)) {
+      return button;
+    }
+  }
+  return nil;
+}
+
+- (void)hoverButton:(ArdiaPipGlassControl*)hovered {
+  for (ArdiaPipGlassControl* button in [self buttons]) {
+    button.hovered = button == hovered;
+  }
+}
+
+- (void)hoverButtonUnderPointer {
+  NSWindow* window = self.window;
+  [self hoverButton:window ? [self buttonAt:window.mouseLocationOutsideOfEventStream]
+                           : nil];
 }
 
 - (void)refreshMaterials {
@@ -233,20 +290,15 @@ NSImage* Symbol(NSArray<NSString*>* names,
   if (event.type == NSEventTypeLeftMouseUp) {
     _pressedControl.pressed = NO;
     _pressedControl = nil;
+    [self hoverButton:[self buttonAt:event.locationInWindow]];
     return;
   }
-  if (!_shown) {
-    return;
+  ArdiaPipGlassControl* pressed = [self buttonAt:event.locationInWindow];
+  for (ArdiaPipGlassControl* button in [self buttons]) {
+    [button listenForPressesOn:button == pressed ? self.superview : nil];
   }
-  const NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
-  for (ArdiaPipGlassControl* control in [self controls]) {
-    if (control != _timeline && !control.hidden &&
-        NSPointInRect(point, control.frame)) {
-      _pressedControl = control;
-      control.pressed = YES;
-      return;
-    }
-  }
+  _pressedControl = pressed;
+  pressed.pressed = YES;
 }
 
 - (void)update:(const ArdiaPipGlassState&)state {
@@ -304,12 +356,16 @@ NSImage* Symbol(NSArray<NSString*>* names,
           : @[ @"play.fill" ];
   [_playPause setGlyph:Symbol(centre, std::round(28 * scale),
                               NSFontWeightRegular)];
+  const CGFloat skip = std::round(24 * scale);
+  const CGFloat raise = skip * kSkipCircleDrop;
   [_replay setGlyph:Symbol(@[ @"10.arrow.trianglehead.counterclockwise",
                               @"gobackward.10" ],
-                           std::round(24 * scale), NSFontWeightMedium)];
+                           skip, NSFontWeightMedium)
+           raisedBy:raise];
   [_forward setGlyph:Symbol(@[ @"10.arrow.trianglehead.clockwise",
                                @"goforward.10" ],
-                            std::round(24 * scale), NSFontWeightMedium)];
+                            skip, NSFontWeightMedium)
+            raisedBy:raise];
   const BOOL centre_shown = _state.centre_controls;
   _playPause.hidden = !centre_shown || !_state.play_pause;
   _replay.hidden = !centre_shown || !_state.replay || !_layout.shows_skip;
@@ -392,6 +448,7 @@ NSImage* Symbol(NSArray<NSString*>* names,
     _pressedControl.pressed = NO;
     _pressedControl = nil;
   }
+  [self hoverButtonUnderPointer];
   [NSAnimationContext
       runAnimationGroup:^(NSAnimationContext* context) {
         context.duration = animated ? ardia_pip_glass::kFadeSeconds : 0;

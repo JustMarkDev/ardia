@@ -14,8 +14,11 @@ void DisableActions(void (^changes)(void));
 }
 
 @interface ArdiaPipGlassControl : NSView
+@property(nonatomic) BOOL hovered;
 @property(nonatomic) BOOL pressed;
 - (void)setGlyph:(NSImage*)glyph;
+- (void)setGlyph:(NSImage*)glyph raisedBy:(CGFloat)raise;
+- (void)listenForPressesOn:(NSView*)view;
 - (void)useMaterial:(ardia_pip_glass::Material)material contrast:(BOOL)contrast;
 @end
 
