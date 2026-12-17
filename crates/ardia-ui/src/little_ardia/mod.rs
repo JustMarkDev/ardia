@@ -1479,7 +1479,6 @@ impl LittleArdiaWindowView {
             self.return_focus_to_page(window, cx);
         }
         let ui = ChromeUi {
-            profile_alpha: 1.0,
             toast_hold: self.toast_hold,
             address_press: self.address_press.clone(),
             keep_on_top: KeepOnTopButton::shown(

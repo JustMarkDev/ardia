@@ -15,6 +15,19 @@ pub fn draw_tab_strip(c: &Chrome, spec: &TabStripSpec, _: &mut Window, _: &mut A
     gpui::hot_call!(crate::sidebar::tab_strip::tab_strip, &c.ink(), spec.rect)
 }
 
+pub(super) fn stationary(view: gpui::AnyView, clip: Rect, fresh: bool) -> AnyElement {
+    let bounds = gpui::Bounds::new(
+        gpui::point(px(clip.x), px(clip.y)),
+        gpui::size(px(clip.w), px(clip.h)),
+    );
+    div()
+        .id("stationary-dock")
+        .absolute()
+        .inset_0()
+        .child(view.stationary_clip(bounds, fresh))
+        .into_any_element()
+}
+
 pub fn draw_sidebar(
     c: &Chrome,
     spec: &SidebarSpec,

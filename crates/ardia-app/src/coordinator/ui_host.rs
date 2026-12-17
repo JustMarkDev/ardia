@@ -461,6 +461,10 @@ impl UiHost for AppCoordinator {
         AppCoordinator::favicon_image(self, profile, url)
     }
 
+    fn favicon_revision(&self) -> u64 {
+        AppCoordinator::favicon_revision(self)
+    }
+
     fn pinned_backdrop(
         &self,
         icon: &ardia_ui::primitives::favicon::Favicon,

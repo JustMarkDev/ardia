@@ -172,13 +172,23 @@ impl CommandPanel {
                 })
                 .detach();
         });
-        self.prepare_suggestions(state, window, cx);
+        self.indexed(state, window, false, cx);
     }
 
     pub(super) fn prepare_suggestions(
         &mut self,
         state: &BrowserState,
         window: &WindowId,
+        cx: &gpui::App,
+    ) -> Option<IndexedState> {
+        self.indexed(state, window, true, cx)
+    }
+
+    fn indexed(
+        &mut self,
+        state: &BrowserState,
+        window: &WindowId,
+        small_now: bool,
         cx: &gpui::App,
     ) -> Option<IndexedState> {
         let input = self.input.downgrade();
@@ -197,7 +207,7 @@ impl CommandPanel {
         let profile = cache.key.profile.clone();
         let rows = cache.key.history.as_ref().map_or(0, |h| h.len())
             + state.suggestion_bookmarks(&profile).map_or(0, |b| b.len());
-        if rows < BACKGROUND_ROWS {
+        if small_now && rows < BACKGROUND_ROWS {
             return Some(
                 cache
                     .data

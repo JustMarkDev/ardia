@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -540,6 +541,16 @@ fn observe(
         place.width = f32::from(bounds.size.width);
         place.pass = pass(&key.0);
         place.frame = frame;
+        PLACE_LOG.with_borrow_mut(|log| {
+            if let Some(log) = log {
+                log.push(PlaceShot {
+                    tab: key.1.clone(),
+                    top,
+                    left,
+                    width: place.width,
+                });
+            }
+        });
         if busy || still {
             place.since = None;
         }
@@ -553,6 +564,40 @@ fn observe(
         }
         offset_of(place)
     })
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlaceShot {
+    tab: TabId,
+    top: f32,
+    left: f32,
+    width: f32,
+}
+
+thread_local! {
+    static PLACE_LOG: RefCell<Option<Vec<PlaceShot>>> = const { RefCell::new(None) };
+}
+
+pub fn capture_places<R>(run: impl FnOnce() -> R) -> (R, Vec<PlaceShot>) {
+    let outer = PLACE_LOG.with(|log| log.replace(Some(Vec::new())));
+    let result = run();
+    let shots = PLACE_LOG.with(|log| log.replace(outer)).unwrap_or_default();
+    (result, shots)
+}
+
+pub fn replay_places(window: &str, shots: &[PlaceShot], moved: Point<f32>) {
+    let now_pass = pass(window);
+    PLACES.with(|places| {
+        let mut places = places.borrow_mut();
+        for shot in shots {
+            if let Some(place) = places.get_mut(&(window.to_owned(), shot.tab.clone())) {
+                place.top = shot.top + moved.y;
+                place.left = shot.left + moved.x;
+                place.width = shot.width;
+                place.pass = now_pass;
+            }
+        }
+    });
 }
 
 fn touch(key: &(String, TabId), profile: &str) {
@@ -848,6 +893,36 @@ mod tests {
             PLACES.with(|places| places.borrow_mut().retain(|(w, _), _| w != self.0));
             PASSES.with(|passes| passes.borrow_mut().remove(self.0));
         }
+    }
+
+    #[test]
+    fn a_replayed_page_puts_its_recorded_rows_into_this_pass_where_it_is_drawn() {
+        let window = "replayed-rows";
+        let _frozen = FrozenRows::at_pass(window, 5);
+        let row = TabId::from("row");
+        PLACES.with(|places| {
+            places.borrow_mut().insert(
+                (window.to_owned(), row.clone()),
+                RowPlace {
+                    pass: 2,
+                    top: 10.0,
+                    ..RowPlace::default()
+                },
+            )
+        });
+        assert_eq!(row_top(window, &row), None);
+        let ((), empty) = capture_places(|| ());
+        assert!(empty.is_empty());
+        let shot = |tab: &str| PlaceShot {
+            tab: TabId::from(tab),
+            top: 40.0,
+            left: 8.0,
+            width: 200.0,
+        };
+        replay_places(window, &[shot("row"), shot("closed")], point(-50.0, 2.0));
+        assert_eq!(row_top(window, &row), Some(42.0));
+        assert_eq!(row_rect(window, &row), Some((42.0, -42.0, 200.0)));
+        assert_eq!(row_top(window, &TabId::from("closed")), None);
     }
 
     #[test]

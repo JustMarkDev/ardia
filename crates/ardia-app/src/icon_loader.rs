@@ -31,6 +31,14 @@ impl AppCoordinator {
         None
     }
 
+    pub fn favicon_revision(&self) -> u64 {
+        let bridge = self.bridge.lock();
+        bridge
+            .icons
+            .revision()
+            .wrapping_add(bridge.page_icons_revision)
+    }
+
     pub fn favicon_inker(&self, url: &str) -> Option<ardia_ui::primitives::favicon::FaviconInker> {
         let bridge = self.bridge.lock();
         let entry = bridge.icons.get(url)?;

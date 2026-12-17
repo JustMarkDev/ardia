@@ -400,6 +400,16 @@ pub fn panel_layer(
     window: &mut Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
+    panel_layer_with_owner(c, panel, None, window, cx)
+}
+
+pub(crate) fn panel_layer_with_owner(
+    c: &Chrome,
+    panel: &CommandPanel,
+    owner: Option<gpui::WeakEntity<()>>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<AnyElement> {
     let open = panel.is_open();
     let key = c.window.id.as_str().to_owned();
     let variant = if open {
@@ -516,7 +526,13 @@ pub fn panel_layer(
         (shown, list_height, look_list, moving, ghost)
     });
     if moving {
-        window.request_animation_frame();
+        if let Some(owner) = owner.filter(|_| open && variant == Variant::Panel) {
+            window.on_next_frame(move |_, cx| {
+                let _ = owner.update(cx, |_, cx| cx.notify());
+            });
+        } else {
+            window.request_animation_frame();
+        }
     }
     let shown_panel = if open { panel } else { ghost.as_deref()? };
     if !open && shown <= 0.0 {

@@ -220,7 +220,12 @@ impl NativeViews {
             None => {}
         }
         let raw = NonNull::new(handle.as_ptr().cast::<c_void>())?;
-        let view = match unsafe { NativeView::new(raw, window, cx) } {
+        let attached =
+            NativeView::try_adopt_staged(raw, window, cx).and_then(|adopted| match adopted {
+                Some(view) => Ok(view),
+                None => unsafe { NativeView::new(raw, window, cx) },
+            });
+        let view = match attached {
             Ok(view) => view,
             Err(error) => {
                 if self.refused.insert(pointer) {

@@ -554,6 +554,10 @@ pub trait UiHost: Send + Sync + 'static {
         None
     }
 
+    fn favicon_revision(&self) -> u64 {
+        0
+    }
+
     fn pinned_backdrop(
         &self,
         icon: &crate::primitives::favicon::Favicon,

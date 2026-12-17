@@ -67,7 +67,7 @@ impl BrowserWindowView {
         };
         if end <= now {
             self.switch_redraw.glide_closed = Some(end);
-            window.draw_this_turn();
+            self.redraw_switch_turn(window, cx);
         } else if end <= limit {
             self.run_switch_redraw(end, hold_limit, window, cx);
         }
@@ -86,7 +86,7 @@ impl BrowserWindowView {
             let mut deadline = first_wake;
             loop {
                 motion_clock::sleep_until(cx.background_executor().clone(), deadline).await;
-                let Ok(Some(next)) = view.update_in(cx, |this, window, _| {
+                let Ok(Some(next)) = view.update_in(cx, |this, window, cx| {
                     if this.removed {
                         return None;
                     }
@@ -98,7 +98,7 @@ impl BrowserWindowView {
                         this.switch_redraw.glide_closed = glide_ended;
                     }
                     if held || glide_ended.is_some() {
-                        window.draw_this_turn();
+                        this.redraw_switch_turn(window, cx);
                     }
                     let hold_wake = (held && now < hold_limit).then_some(hold_limit);
                     let glide_wake = glide.filter(|end| *end > now && *end <= glide_limit);

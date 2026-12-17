@@ -1586,6 +1586,7 @@ pub fn pinned_grid(
         let tile_live = tile_live || swept;
         let tile_deps = tabs_hash
             ^ u64::from(swept).rotate_left(53)
+            ^ crate::window::active_switch::cell_bits(c, cell).rotate_left(59)
             ^ u64::from(width.to_bits()).rotate_left(7)
             ^ glass_group.rotate_left(13)
             ^ scale.bits().rotate_left(23)

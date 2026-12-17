@@ -177,14 +177,18 @@ impl ChangeSender {
     }
 }
 
-fn scoped_changes(
+fn scoped_changes_after(
     store: &BrowserStore,
     interest: Interest,
+    applied_revision: Option<u64>,
 ) -> (Subscription, impl Stream<Item = StoreChange> + use<>) {
     let (sender, changes) = ChangeSender::channel();
     let listener = sender.clone();
     let subscription = store.subscribe(interest, move |update| listener.send(update));
     let (revision, state) = store.current();
+    if applied_revision.is_some_and(|applied| revision <= applied) {
+        return (subscription, changes);
+    }
     sender.send(&Update {
         revision,
         state,
@@ -205,7 +209,36 @@ impl StoreLink {
         cx: &mut Context<V>,
         on_change: fn(&mut V, StoreChange, &mut Window, &mut Context<V>),
     ) -> Self {
-        let (subscription, mut receiver) = scoped_changes(store, interest);
+        Self::scoped_after(store, interest, None, window, cx, on_change)
+    }
+
+    pub fn scoped_from_revision<V: 'static>(
+        store: &BrowserStore,
+        interest: Interest,
+        applied_revision: u64,
+        window: &Window,
+        cx: &mut Context<V>,
+        on_change: fn(&mut V, StoreChange, &mut Window, &mut Context<V>),
+    ) -> Self {
+        Self::scoped_after(
+            store,
+            interest,
+            Some(applied_revision),
+            window,
+            cx,
+            on_change,
+        )
+    }
+
+    fn scoped_after<V: 'static>(
+        store: &BrowserStore,
+        interest: Interest,
+        applied_revision: Option<u64>,
+        window: &Window,
+        cx: &mut Context<V>,
+        on_change: fn(&mut V, StoreChange, &mut Window, &mut Context<V>),
+    ) -> Self {
+        let (subscription, mut receiver) = scoped_changes_after(store, interest, applied_revision);
         let task = cx.spawn_in(window, async move |view, cx| {
             while let Some(change) = receiver.next().await {
                 if view

@@ -1308,21 +1308,27 @@ pub fn pinned_list(
                 let folder = folder.clone();
                 let data = data.clone();
                 let sink = Rc::clone(&sink);
+                let members: Vec<_> = c
+                    .window
+                    .tab_ids
+                    .iter()
+                    .filter_map(|id| c.state.tabs.get(id))
+                    .filter(|tab| {
+                        tab.live_item
+                            .as_ref()
+                            .is_some_and(|item| item.folder_id == folder.id)
+                    })
+                    .collect();
                 let block = crate::window::parts::sidebar_part(
                     c,
                     SharedString::from(format!("live-folder:{}", folder.id)),
                     (now_millis() / 1000) as u64
-                        ^ crate::window::parts::tab_deps(
-                            c.window
-                                .tab_ids
-                                .iter()
-                                .filter_map(|id| c.state.tabs.get(id))
-                                .filter(|tab| {
-                                    tab.live_item
-                                        .as_ref()
-                                        .is_some_and(|item| item.folder_id == folder.id)
-                                }),
-                        ),
+                        ^ crate::window::parts::tab_deps(members.iter().copied())
+                        ^ crate::window::active_switch::row_bits(
+                            c,
+                            members.iter().map(|tab| &tab.id),
+                        )
+                        .rotate_left(47),
                     crate::sidebar::tab_row::list_in_motion(c),
                     move |c| live_folder_block(c, &folder, &data, &sink),
                 );

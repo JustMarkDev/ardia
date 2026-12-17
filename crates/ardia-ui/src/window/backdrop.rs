@@ -470,16 +470,17 @@ impl BackdropDriver {
             }
             None => ((target, self.gradients), false),
         };
-        let layer_changed = self.shown != Some(spec);
-        if layer_changed {
-            window.set_backdrop_layer(Some(spec));
-            self.shown = Some(spec);
-        }
         let gradients = self.gradient_override.unwrap_or(gradients);
-        if layer_changed || self.gradients_shown != Some(gradients) {
-            window.set_backdrop_gradients(gradients);
-            self.gradients_shown = Some(gradients);
+        let layer_changed = self.shown != Some(spec);
+        let gradients_changed = self.gradients_shown != Some(gradients);
+        match (layer_changed, gradients_changed) {
+            (true, true) => window.set_backdrop_with_gradients(Some(spec), gradients),
+            (true, false) => window.set_backdrop_layer(Some(spec)),
+            (false, true) => window.set_backdrop_gradients(gradients),
+            (false, false) => {}
         }
+        self.shown = Some(spec);
+        self.gradients_shown = Some(gradients);
         running
     }
 

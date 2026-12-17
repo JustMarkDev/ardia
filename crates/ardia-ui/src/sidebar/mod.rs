@@ -23,7 +23,9 @@ pub mod member_icon;
 pub mod model;
 pub mod motion_clock;
 pub mod mouse_buttons;
+mod near_pages;
 pub mod overflow_menu;
+mod page_snapshots;
 pub mod pager;
 pub mod paint_log;
 pub mod peek_backdrop;
@@ -65,8 +67,8 @@ use ardia_state::windows::WindowKind;
 use ardia_theme::layout::sidebar;
 use gpui::{
     AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
-    LayoutId, MouseButton, ParentElement, Pixels, Point, ScrollDelta, SharedString, Styled,
-    TouchPhase, Window, div, prelude::*,
+    LayoutId, MouseButton, ParentElement, Pixels, Point, ScrollDelta, SharedString, Styled, Window,
+    div, prelude::*,
 };
 
 use crate::msg::{MenuTarget, Msg};
@@ -79,6 +81,7 @@ use crate::sidebar::scroll_edge::{
 use crate::window::chrome::Chrome;
 use crate::window::layout::{ARC_FIELD_GAP, ARC_FIELD_ROW, Rect};
 pub use empty_field::{EmptyFieldButtons, empty_field_buttons};
+use page_snapshots::CachedPageSnapshot;
 pub use slots::sidebar_body;
 use slots::{rows, tile_grid};
 
@@ -215,24 +218,12 @@ struct PageSnapKey {
     recording_log: bool,
     text_bits: [u32; 4],
     accent_bits: [u32; 4],
-}
-
-struct CachedPageSnapshot {
-    key: PageSnapKey,
-    scale: u32,
-    epoch: (u64, u64),
-    snapshot: std::rc::Rc<gpui::SceneSnapshot>,
-    scroll_bounds: Bounds<Pixels>,
-    scroll_child_bounds: std::rc::Rc<Vec<Bounds<Pixels>>>,
-    debug_bounds: std::rc::Rc<Vec<(String, Bounds<Pixels>)>>,
-    painted_log: std::rc::Rc<Vec<paint_log::Painted>>,
-    origin: Point<Pixels>,
+    rest: page_snapshots::RestMark,
 }
 
 crate::window::forget::window_state! {
     static DOCKED: HashMap<String, bool>;
     static LIST_OFFSETS: HashMap<String, (f32, Instant)>;
-    static PAGE_SNAPSHOTS: HashMap<String, CachedPageSnapshot>;
 }
 
 thread_local! {
@@ -1503,6 +1494,7 @@ enum SlidingPrepaint {
 
 struct CachedSlidingPage {
     slot_key: String,
+    profile: ProfileId,
     snap_key: PageSnapKey,
     cached: Option<CachedPageHandle>,
     element: Option<AnyElement>,
@@ -1556,12 +1548,11 @@ impl Element for CachedSlidingPage {
                     moved,
                 );
                 window.replay_debug_bounds_translated(debug_bounds, moved);
+                page_snapshots::replay_places(&self.slot_key, moved);
                 return Some(SlidingPrepaint::Cached);
             }
             self.cached = None;
-            PAGE_SNAPSHOTS.with(|m| {
-                m.borrow_mut().remove(&self.slot_key);
-            });
+            page_snapshots::drop_slot(&self.slot_key);
             window.request_animation_frame();
             return None;
         }
@@ -1579,11 +1570,14 @@ impl Element for CachedSlidingPage {
         let window_key = self.slot_key.split(':').next().unwrap_or("");
         let settle_before = crate::primitives::virtual_list::settle_generation();
         let assets_before = window.pending_asset_loads();
-        let ((_, dropped_deferred), debug_bounds) = window.capture_debug_bounds(|window| {
-            window.prepaint_inert_for_snapshot(capture_mask, |window| {
-                element.prepaint_at(bounds.origin, window, cx);
+        let (((_, dropped_deferred), debug_bounds), places) = list_motion::capture_places(|| {
+            window.capture_debug_bounds(|window| {
+                window.prepaint_inert_for_snapshot(capture_mask, |window| {
+                    element.prepaint_at(bounds.origin, window, cx);
+                })
             })
         });
+        page_snapshots::stage_places(&self.slot_key, places);
         let cacheable = !dropped_deferred
             && crate::primitives::virtual_list::settle_generation() == settle_before
             && window.pending_asset_loads() == assets_before
@@ -1646,26 +1640,24 @@ impl Element for CachedSlidingPage {
                     && window.pending_asset_loads() == assets_before
                     && !motion_busy(window_key)
                 {
-                    PAGE_SNAPSHOTS.with(|m| {
-                        m.borrow_mut().insert(
-                            self.slot_key.clone(),
-                            CachedPageSnapshot {
-                                key: self.snap_key.clone(),
-                                scale,
-                                epoch,
-                                snapshot: std::rc::Rc::clone(&snapshot),
-                                scroll_bounds,
-                                scroll_child_bounds: std::rc::Rc::clone(&scroll_child_bounds),
-                                debug_bounds: std::rc::Rc::clone(&debug_bounds),
-                                painted_log: std::rc::Rc::clone(&painted_log),
-                                origin: bounds.origin,
-                            },
-                        );
-                    });
+                    page_snapshots::keep(
+                        self.slot_key.clone(),
+                        CachedPageSnapshot {
+                            key: self.snap_key.clone(),
+                            profile: self.profile.clone(),
+                            settled: window.pending_asset_loads() == 0,
+                            scale,
+                            epoch,
+                            snapshot: std::rc::Rc::clone(&snapshot),
+                            scroll_bounds,
+                            scroll_child_bounds: std::rc::Rc::clone(&scroll_child_bounds),
+                            debug_bounds: std::rc::Rc::clone(&debug_bounds),
+                            painted_log: std::rc::Rc::clone(&painted_log),
+                            origin: bounds.origin,
+                        },
+                    );
                 } else {
-                    PAGE_SNAPSHOTS.with(|m| {
-                        m.borrow_mut().remove(&self.slot_key);
-                    });
+                    page_snapshots::drop_slot(&self.slot_key);
                 }
                 paint_log::replay_translated(&painted_log, Point::default(), clip);
                 window.replay_scene_snapshot_translated(&snapshot, Point::default(), clip);
@@ -1737,8 +1729,7 @@ fn pages(
     let anchored_profile = anchored_top_apps(c, &slots, page_height);
     let top_apps_anchored = anchored_profile.is_some();
     if !sliding {
-        PAGE_SNAPSHOTS
-            .with(|m| crate::window::forget::forget_in(&mut *m.borrow_mut(), c.window.id.as_str()));
+        page_snapshots::rest(c.window.id.as_str(), &current, order);
     }
     crate::media::sidebar_player::step_shared_motion(c, position);
     let children = slots.into_iter().filter_map(|slot| {
@@ -1824,24 +1815,27 @@ fn pages(
                 recording_log: paint_log::recording(),
                 text_bits,
                 accent_bits,
+                rest: page_snapshots::RestMark::now(
+                    &c.state.settings,
+                    c.host.favicon_revision(),
+                    &c.window.chrome.selection,
+                ),
             };
-            let cached = PAGE_SNAPSHOTS.with(|m| {
-                m.borrow().get(&slot_key).and_then(|entry| {
-                    let valid = entry.key == snap_key
-                        && entry.scale == c.ui.scale_bits
-                        && entry.epoch == window.scene_snapshot_epoch();
-                    valid.then(|| {
-                        (
-                            entry.scale,
-                            entry.epoch,
-                            std::rc::Rc::clone(&entry.snapshot),
-                            entry.scroll_bounds,
-                            std::rc::Rc::clone(&entry.scroll_child_bounds),
-                            std::rc::Rc::clone(&entry.debug_bounds),
-                            std::rc::Rc::clone(&entry.painted_log),
-                            entry.origin,
-                        )
-                    })
+            let cached = page_snapshots::cached(&slot_key, |entry| {
+                let valid = entry.key == snap_key
+                    && entry.scale == c.ui.scale_bits
+                    && entry.epoch == window.scene_snapshot_epoch();
+                valid.then(|| {
+                    (
+                        entry.scale,
+                        entry.epoch,
+                        std::rc::Rc::clone(&entry.snapshot),
+                        entry.scroll_bounds,
+                        std::rc::Rc::clone(&entry.scroll_child_bounds),
+                        std::rc::Rc::clone(&entry.debug_bounds),
+                        std::rc::Rc::clone(&entry.painted_log),
+                        entry.origin,
+                    )
                 })
             });
             let element = if cached.is_some() {
@@ -1880,6 +1874,7 @@ fn pages(
                     .w(px(width))
                     .child(CachedSlidingPage {
                         slot_key,
+                        profile: profile.clone(),
                         snap_key,
                         cached,
                         element,
@@ -1887,9 +1882,9 @@ fn pages(
                     .into_any_element(),
             );
         }
-        PAGE_SNAPSHOTS.with(|m| {
-            m.borrow_mut().remove(&slot_key);
-        });
+        if sliding {
+            page_snapshots::drop_slot(&slot_key);
+        }
         let body = if profile == current {
             page(c, &profile, page_height, top_apps_anchored)
         } else {
@@ -1973,7 +1968,8 @@ pub(crate) fn swipe_handler(
     let order = c.state.profile_order.clone();
     let current = c.window.profile_id.clone();
     let enabled = c.window.kind != WindowKind::Incognito && order.len() > 1;
-    let redraw = crate::window::panes::redraw_here();
+    let redraw = crate::window::panes::redraw_here_keeping_parts();
+    let state = std::sync::Arc::clone(c.state);
     move |event, window, cx| {
         if !enabled {
             return;
@@ -1999,39 +1995,29 @@ pub(crate) fn swipe_handler(
             });
             return;
         }
-        let gesture = match event.gesture_phase {
-            gpui::ScrollPhase::MayBegin => Some(Phase::Prepare),
-            gpui::ScrollPhase::Began => Some(Phase::Started),
-            gpui::ScrollPhase::Changed | gpui::ScrollPhase::Stationary => Some(Phase::Moved),
-            gpui::ScrollPhase::Ended => Some(Phase::Ended),
-            gpui::ScrollPhase::Cancelled => Some(Phase::Cancelled),
-            gpui::ScrollPhase::None => match (event.delta, event.touch_phase) {
-                (ScrollDelta::Pixels(_), TouchPhase::Started) => Some(Phase::Started),
-                (ScrollDelta::Pixels(_), TouchPhase::Ended) => Some(Phase::Ended),
-                (ScrollDelta::Pixels(_), TouchPhase::Cancelled) => Some(Phase::Cancelled),
-                (ScrollDelta::Pixels(_), TouchPhase::Moved)
-                    if with_pager(window_id.as_str(), |pager| pager.tracking()) =>
-                {
-                    Some(Phase::Moved)
-                }
-                _ => None,
-            },
-        };
+        let gesture = crate::sidebar::pager::gesture_phase(event, window_id.as_str());
+        if gesture == Some(Phase::Prepare) {
+            near_pages::warm_sections(&state, window_id.as_str(), &order, &current);
+        }
         let wheel = gesture.is_none();
         let lines = matches!(event.delta, ScrollDelta::Lines(_));
         let target = match gesture {
             Some(phase) => {
-                let (outcome, moving) = with_pager(window_id.as_str(), |pager| {
+                let (outcome, moving, shifted) = with_pager(window_id.as_str(), |pager| {
+                    let before = pager.motion_mark();
                     let outcome =
                         pager.swipe_at(phase, dx, dy, width, order.len(), now, event.timestamp);
-                    (outcome, pager.moving())
+                    (outcome, pager.moving(), pager.motion_mark() != before)
                 });
                 if moving || outcome.target.is_some() {
                     crate::sidebar::hover_card::interrupt(window_id.as_str(), window, cx);
                     crate::sidebar::strip_hover::interrupt(window_id.as_str(), window);
                     crate::sidebar::row_look::clear_hovered(window_id.as_str());
                 }
-                if moving || matches!(phase, Phase::Ended | Phase::Cancelled) {
+                if moving && shifted && phase != Phase::Cancelled {
+                    window.begin_material_motion();
+                }
+                if (moving && shifted) || matches!(phase, Phase::Ended | Phase::Cancelled) {
                     redraw.run(window, cx);
                 }
                 outcome.target
@@ -2070,6 +2056,7 @@ pub(crate) fn swipe_handler(
         );
         with_pager(window_id.as_str(), |pager| {
             if wheel {
+                window.begin_material_motion();
                 pager.page_to(profile, target, now, true);
             } else {
                 pager.note_switch(profile);
@@ -2083,7 +2070,7 @@ pub(crate) fn swipe_handler(
             window,
             cx,
         );
-        window.refresh();
+        window.request_redraw();
     }
 }
 

@@ -498,7 +498,7 @@ fn download_progress_and_history_visits_rebuild_no_sidebar_rows(cx: &mut TestApp
 }
 
 #[gpui::test]
-fn a_window_notify_sharing_an_update_with_a_library_change_still_rebuilds_rows(
+fn a_window_notify_sharing_an_update_with_a_library_change_redraws_panes_and_keeps_rows(
     cx: &mut TestAppContext,
 ) {
     let browser = Browser::open(cx);
@@ -510,6 +510,9 @@ fn a_window_notify_sharing_an_update_with_a_library_change_still_rebuilds_rows(
         .ok()
         .and_then(|seen| seen.first().cloned())
         .expect("a recorded change");
+    let panes =
+        |cx: &mut TestAppContext| browser.update(cx, |view, _, cx| view.pane_render_counts(cx));
+    let drawn = panes(cx);
     let before = crate::sidebar::tab_row::rows_built();
     browser.update(cx, |view, window, cx| {
         view.on_store_change(change, window, cx);
@@ -517,8 +520,13 @@ fn a_window_notify_sharing_an_update_with_a_library_change_still_rebuilds_rows(
     });
     cx.run_until_parked();
     assert!(
-        crate::sidebar::tab_row::rows_built() > before,
-        "a window notify in the same update as a library change still invalidates the rows"
+        panes(cx)[0].0 > drawn[0].0,
+        "a window notify redraws the sidebar pane"
+    );
+    assert_eq!(
+        crate::sidebar::tab_row::rows_built(),
+        before,
+        "rows whose props and deps are unchanged stay cached through a window notify"
     );
 }
 

@@ -1,4 +1,4 @@
-use super::{ChangeSender, StoreChange, scoped_changes};
+use super::{ChangeSender, StoreChange, scoped_changes_after};
 use ardia_state::persistence::session::{LoadOptions, SessionData};
 use ardia_state::windows::WindowKind;
 use ardia_state::{
@@ -35,7 +35,8 @@ fn update(state: &BrowserState, revision: u64, changes: ChangeSet) -> Update {
 #[test]
 fn a_stalled_receiver_retains_only_the_latest_snapshot_and_one_wake() {
     let store = store();
-    let (subscription, mut changes) = scoped_changes(&store, Interest::Topics(Topics::ALL));
+    let (subscription, mut changes) =
+        scoped_changes_after(&store, Interest::Topics(Topics::ALL), None);
     for _ in 0..256 {
         let old = Arc::downgrade(&store.snapshot());
         store.replace((*store.snapshot()).clone());
@@ -182,7 +183,8 @@ fn reentrant_dispatch_starts_a_new_batch_and_unmatched_commits_do_not_replace_it
         .unwrap()
         .window
         .unwrap();
-    let (subscription, changes) = scoped_changes(&store, Interest::Window(window.clone()));
+    let (subscription, changes) =
+        scoped_changes_after(&store, Interest::Window(window.clone()), None);
     let mut changes = changes.inspect(|batch| {
         if batch.revision == 1 {
             store
@@ -217,4 +219,35 @@ fn dropping_the_receiver_releases_pending_and_future_snapshots() {
     assert_eq!(Arc::strong_count(&update.state), 1);
     sender.send(&update);
     assert_eq!(Arc::strong_count(&update.state), 1);
+}
+
+#[test]
+fn a_view_that_already_applied_the_current_revision_gets_no_synthetic_full_push() {
+    let store = store();
+    let (applied, _) = store.current();
+    let (_subscription, mut changes) =
+        scoped_changes_after(&store, Interest::Topics(Topics::ALL), Some(applied));
+    assert!(
+        changes.next().now_or_never().is_none(),
+        "an up-to-date view is not told to redraw everything"
+    );
+    store.replace((*store.snapshot()).clone());
+    let next = take(&mut changes);
+    assert_eq!(next.revision, applied + 1);
+    assert!(Arc::ptr_eq(&next.state, &store.snapshot()));
+}
+
+#[test]
+fn a_view_built_from_an_older_revision_still_gets_the_full_push() {
+    let store = store();
+    let (applied, _) = store.current();
+    store.replace((*store.snapshot()).clone());
+    let (_subscription, mut changes) =
+        scoped_changes_after(&store, Interest::Topics(Topics::ALL), Some(applied));
+    let caught_up = take(&mut changes);
+    assert_eq!(caught_up.revision, applied + 1);
+    assert_eq!(caught_up.topics, Topics::ALL);
+    assert!(changes.next().now_or_never().is_none());
+    let (_legacy, mut legacy) = scoped_changes_after(&store, Interest::Topics(Topics::ALL), None);
+    assert_eq!(take(&mut legacy).topics, Topics::ALL);
 }

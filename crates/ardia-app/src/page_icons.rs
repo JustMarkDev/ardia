@@ -218,6 +218,7 @@ impl Bridge {
             ardia_telemetry::counts::count("page_favicon_stale_variants_dropped");
         }
         self.page_icons.insert(key, page_icon);
+        self.page_icons_revision = self.page_icons_revision.wrapping_add(1);
     }
 }
 
@@ -474,6 +475,29 @@ mod tests {
             Some(Favicon::Image(shown)) if Arc::ptr_eq(&shown, &image)
         ));
         assert!(coordinator.bridge.lock().icons.get(&inked).is_none());
+    }
+
+    #[test]
+    fn a_stored_colorful_page_icon_moves_the_favicon_revision() {
+        let store = Arc::new(ardia_state::BrowserStore::in_memory(
+            ardia_ui::mock::fresh_state(),
+            ardia_state::ids::IdGen::with_launch("page-icons"),
+        ));
+        let coordinator = AppCoordinator::new(
+            store,
+            Arc::new(ardia_engine::MockBrowserEngine::started()),
+            crate::coordinator::CoordinatorConfig::default(),
+        );
+        let key = page_icon_key(&ProfileId::default_profile(), "https://a.example/");
+        let before = coordinator.favicon_revision();
+        let remote = coordinator.bridge.lock().icons.revision();
+        let colorful = page_icon_fixture([255, 0, 0, 255], [0, 0, 255, 255]);
+        coordinator
+            .bridge
+            .lock()
+            .remember_page_icon(key, Some(colorful));
+        assert_eq!(coordinator.bridge.lock().icons.revision(), remote);
+        assert_ne!(coordinator.favicon_revision(), before);
     }
 
     fn page_icon_fixture(left: [u8; 4], right: [u8; 4]) -> favicons::IconEntry {

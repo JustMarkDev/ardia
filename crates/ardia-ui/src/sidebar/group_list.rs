@@ -949,7 +949,9 @@ fn entry_at(
             crate::window::parts::sidebar_part(
                 c,
                 row_key("row", tab.id.as_str()),
-                crate::window::parts::tab_deps([&tab]) ^ wraps.rotate_left(29),
+                crate::window::parts::tab_deps([&tab])
+                    ^ wraps.rotate_left(29)
+                    ^ crate::window::active_switch::row_bits(c, [&tab.id]).rotate_left(47),
                 live || resizing,
                 move |c| {
                     chrome_slots::compose(
@@ -974,7 +976,9 @@ fn entry_at(
             let width = (super::sidebar_inner_width(c) - inset).max(0.0);
             let deps = crate::window::parts::tab_deps(&tabs)
                 ^ (Arc::as_ptr(&split) as usize as u64).rotate_left(17)
-                ^ u64::from(width.to_bits());
+                ^ u64::from(width.to_bits())
+                ^ crate::window::active_switch::row_bits(c, tabs.iter().map(|t| &t.id))
+                    .rotate_left(47);
             crate::window::parts::sidebar_part(
                 c,
                 row_key("split", split.id.as_str()),

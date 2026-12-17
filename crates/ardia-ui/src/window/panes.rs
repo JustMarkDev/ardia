@@ -125,6 +125,10 @@ impl DragSource {
             && self.ui.same_beside_a_moving_card(c.ui)
             && self.look.same(c.look)
     }
+
+    fn matches_apart_from_window(&self, other: &DragSource) -> bool {
+        self.layout == other.layout && self.ui == other.ui && self.look.same(&other.look)
+    }
 }
 
 impl ChromeProps {
@@ -165,9 +169,22 @@ impl ChromeProps {
 
     pub(crate) fn same_for_parts(&self, other: &Self) -> bool {
         self.sections.structural_generation == other.sections.structural_generation
-            && self.source.matches(&other.chrome())
+            && (self.same_page_for_parts(other) || self.switched_tab_for_parts(other))
+    }
+
+    fn same_page_for_parts(&self, other: &Self) -> bool {
+        self.source.matches(&other.chrome())
             && self.active.as_ref().map(|tab| &tab.id) == other.active.as_ref().map(|tab| &tab.id)
             && page_details_only(&self.state, &other.state)
+    }
+
+    fn switched_tab_for_parts(&self, other: &Self) -> bool {
+        self.source.matches_apart_from_window(&other.source)
+            && crate::window::active_switch::active_tab_only(
+                &self.state,
+                &other.state,
+                &self.window.id,
+            )
     }
 
     pub fn chrome(&self) -> Chrome<'_> {
@@ -274,7 +291,13 @@ impl<S: PaneSpec> Pane<S> {
         }
     }
 
-    fn accept(&mut self, source: &Chrome, spec: &S, keep: Keep) -> bool {
+    fn accept(
+        &mut self,
+        source: &Chrome,
+        spec: &S,
+        keep: Keep,
+        command: Option<(Weak<BrowserState>, Weak<BrowserState>)>,
+    ) -> bool {
         let previous = self.props.as_ref().filter(|(_, old)| old == spec);
         if previous.is_some_and(|(props, _)| props.matches(source)) {
             return false;
@@ -282,6 +305,20 @@ impl<S: PaneSpec> Pane<S> {
         if keep == Keep::BesideMovingCard
             && previous.is_some_and(|(props, _)| props.matches_beside_a_moving_card(source))
         {
+            return false;
+        }
+        if let Some((before, after)) = command
+            && after.as_ptr() == Arc::as_ptr(source.state)
+            && previous.is_some_and(|(props, _)| {
+                before.as_ptr() == Arc::as_ptr(&props.state)
+                    && props.same_chrome(&Chrome {
+                        drag_source: Default::default(),
+                        window: &props.window,
+                        ..*source
+                    })
+            })
+        {
+            self.props = Some((Rc::new(ChromeProps::of(source)), spec.clone()));
             return false;
         }
         let keep_background = keep == Keep::Background;
@@ -384,6 +421,7 @@ pub struct PaneSlot<S: PaneSpec> {
     parts: Rc<PaneParts>,
     entity: Entity<Pane<S>>,
     notified: bool,
+    command: Option<(Weak<BrowserState>, Weak<BrowserState>)>,
     live: bool,
     _stir_watch: gpui::Subscription,
 }
@@ -406,9 +444,18 @@ impl<S: PaneSpec> PaneSlot<S> {
             parts,
             entity,
             notified: false,
+            command: None,
             live: false,
             _stir_watch,
         }
+    }
+
+    pub(super) fn keep_for_command(
+        &mut self,
+        before: &Arc<BrowserState>,
+        after: &Arc<BrowserState>,
+    ) {
+        self.command = Some((Arc::downgrade(before), Arc::downgrade(after)));
     }
 
     pub fn set_live(&mut self, live: bool) {
@@ -435,14 +482,18 @@ impl<S: PaneSpec> PaneSlot<S> {
     }
 
     fn place_inner(&mut self, source: &Chrome, spec: &S, keep: Keep, cx: &mut App) -> AnyElement {
-        let changed = self
-            .entity
-            .update(cx, |pane, _| pane.accept(source, spec, keep));
+        let changed = self.entity.update(cx, |pane, _| {
+            pane.accept(source, spec, keep, self.command.take())
+        });
         let notified = std::mem::take(&mut self.notified);
         let live = self.parts.is_live(self.live);
         let stirred = self.parts.stirred.take();
         let fresh = draws_fresh_now(self.entity.entity_id(), live, stirred, changed, notified);
-        let view = if fresh {
+        let view = if keep == Keep::BesideMovingCard
+            && let Some(clip) = source.layout.sidebar_clip
+        {
+            return draws::stationary(self.entity.clone().into(), clip, fresh);
+        } else if fresh {
             self.entity.clone().into_any_element()
         } else {
             self.entity
@@ -516,6 +567,14 @@ pub fn redraw_here() -> Redraw {
         pane: DRAWING_PANE.with(Cell::get),
         part: None,
         keeps_parts: false,
+    }
+}
+
+pub fn redraw_here_keeping_parts() -> Redraw {
+    Redraw {
+        pane: DRAWING_PANE.with(Cell::get),
+        part: None,
+        keeps_parts: true,
     }
 }
 

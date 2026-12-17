@@ -90,6 +90,7 @@ pub fn site_icon(url: &str) -> Option<SiteIcon> {
 }
 
 impl SiteIcon {
+    #[inline(never)]
     pub fn bytes(self, dark: bool) -> &'static [u8] {
         match self {
             SiteIcon::Gmail => include_bytes!("../../assets/site-icons/gmail.png"),

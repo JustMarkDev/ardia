@@ -281,3 +281,56 @@ fn reduced_motion_docks_a_peek_at_once(cx: &mut TestAppContext) {
     assert_eq!(layout.layout, EffectiveLayout::Sidebar);
     browser.update(cx, |_, window, _| window.remove_window());
 }
+
+#[gpui::test]
+fn dock_interior_frames_reuse_the_stationary_pane(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    for side in [SidebarSide::Left, SidebarSide::Right] {
+        use crate::UiHost as _;
+        let browser = open(cx, "toolbar", side);
+        for i in 1..200 {
+            browser
+                .host
+                .store()
+                .dispatch(ardia_state::Action::NewTab {
+                    window: browser.window.clone(),
+                    tab: ardia_state::NewTab {
+                        url: Some(format!("https://dock-{i}.test/")),
+                        background: true,
+                        ..Default::default()
+                    },
+                })
+                .unwrap();
+        }
+        cx.run_until_parked();
+        browser.redraw(cx);
+        browser.settle_rows(cx);
+        let counts = |cx: &mut TestAppContext| {
+            browser.update(cx, |view, _, cx| view.pane_render_counts(cx)[0])
+        };
+        for collapsing in [true, false] {
+            browser.toggle_sidebar(cx);
+            let mut widths = Vec::new();
+            let mut draws = Vec::new();
+            for _ in 0..10 {
+                motion_clock::advance(FRAME);
+                super::support::advance_frames(&browser, cx, 1);
+                widths.push(layout_of(&browser, cx).sidebar_clip.unwrap().w);
+                draws.push(counts(cx));
+            }
+            assert!(
+                widths.windows(2).all(|pair| if collapsing {
+                    pair[0] > pair[1]
+                } else {
+                    pair[0] < pair[1]
+                }),
+                "{widths:?}"
+            );
+            assert_eq!(draws[3], draws[9], "{draws:?}");
+            motion_clock::advance(Duration::from_secs(1));
+            super::support::advance_frames(&browser, cx, 1);
+            assert_eq!(layout_of(&browser, cx).sidebar.is_some(), !collapsing);
+        }
+        browser.update(cx, |_, window, _| window.remove_window());
+    }
+}
