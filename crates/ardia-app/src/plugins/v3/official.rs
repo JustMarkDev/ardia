@@ -279,9 +279,7 @@ fn install_with_scratch(
         .map(|receipt| receipt.version.clone());
     let target = package.root.join(&entry.name);
     let present = std::fs::symlink_metadata(&target).is_ok();
-    if present && previous.is_none() {
-        return Err(FOLDER_TAKEN.into());
-    }
+    let recovering = present && previous.is_none();
     std::fs::create_dir_all(package.root)
         .map_err(|error| format!("the plugins folder couldn't be made ({error})"))?;
     let stage = package
@@ -306,7 +304,14 @@ fn install_with_scratch(
             Ok((parsed, found.pinned))
         });
     let placed = staged.and_then(|(parsed, pinned)| {
-        let parked = if present {
+        let parked = if recovering {
+            if tree_pinned(&target).as_ref() != Some(&pinned) {
+                return Err(FOLDER_TAKEN.into());
+            }
+            package.go_on()?;
+            discard(&stage);
+            None
+        } else if present {
             swap_in(&stage, &target)?
         } else {
             place_first(&stage, &target)?;
@@ -324,7 +329,9 @@ fn install_with_scratch(
         },
     );
     if let Err(problem) = write_receipts(package.data_dir, receipts) {
-        swap_back(&target, parked);
+        if !recovering {
+            swap_back(&target, parked);
+        }
         return Err(problem);
     }
     if let Some(parked) = parked {

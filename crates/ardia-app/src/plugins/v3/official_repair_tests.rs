@@ -1,3 +1,4 @@
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -5,10 +6,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use ardia_ui::host::{OfficialPlugin, OfficialPluginState};
 
 use super::manager::Manager;
-use super::official::read_receipts;
 use super::official::tests::{Served, approve_v2, archive, entry};
+use super::official::{FOLDER_TAKEN, Installed, read_receipts, receipts_path};
 use super::programs::{LinkState, SPOOFED_OFFICIAL};
-use super::programs_tests::bench;
+use super::programs_tests::{Bench, bench};
 use crate::plugins::official::{CANCELLED, Download, FetchFailure, Limits};
 
 fn listed(manager: &Manager, state: OfficialPluginState) -> OfficialPlugin {
@@ -33,6 +34,106 @@ fn names_in(root: &Path) -> Vec<String> {
         .collect();
     names.sort();
     names
+}
+
+fn installed_cli() -> (Bench, Served, Installed) {
+    let bench = bench();
+    let download = Served(archive("1.0.0", ""));
+    bench
+        .manager
+        .set_official_catalog(vec![entry(&download.0, None)]);
+    let installed = bench.manager.install_official("cli", &download).unwrap();
+    (bench, download, installed)
+}
+
+#[test]
+fn interrupted_install_recovers_the_receipt_in_place_after_restart() {
+    let (bench, download, first) = installed_cli();
+    let catalog = bench.manager.official_catalog();
+    let receipts = read_receipts(&bench.data);
+    let inode = first.folder.metadata().unwrap().ino();
+    bench.manager.shutdown();
+    std::fs::remove_file(receipts_path(&bench.data)).unwrap();
+
+    let fresh = Manager::new(
+        super::manager::ManagerConfig::isolated(&bench.data, &bench.config, true),
+        Arc::new(super::test_support::NoBrowser),
+        Arc::new(super::test_support::Quiet),
+    );
+    fresh.set_official_catalog(catalog);
+    fresh.start();
+    assert!(!fresh.is_verified_official("cli"));
+    let recovered = fresh.deliver_official("cli", &download).unwrap().unwrap();
+    assert_eq!(recovered, first);
+    assert_eq!(first.folder.metadata().unwrap().ino(), inode);
+    assert_eq!(read_receipts(&bench.data), receipts);
+    assert!(fresh.is_verified_official("cli"));
+    assert_eq!(names_in(&fresh.official_root()), ["cli"]);
+    fresh.shutdown();
+}
+
+#[test]
+fn interrupted_install_refuses_modified_trees_and_symlinks() {
+    let (bench, download, first) = installed_cli();
+    let folder = first.folder;
+    std::fs::remove_file(receipts_path(&bench.data)).unwrap();
+    let refuse = || {
+        assert_eq!(
+            bench
+                .manager
+                .install_official("cli", &download)
+                .unwrap_err(),
+            FOLDER_TAKEN
+        );
+        assert!(!receipts_path(&bench.data).exists());
+        assert_eq!(names_in(&bench.manager.official_root()), ["cli"]);
+    };
+    let binary = folder.join("bin/ardia");
+    let original = std::fs::read(&binary).unwrap();
+    std::fs::write(&binary, "edited").unwrap();
+    refuse();
+    assert_eq!(std::fs::read(&binary).unwrap(), b"edited");
+    std::fs::write(&binary, &original).unwrap();
+    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o644)).unwrap();
+    refuse();
+    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let notes = folder.join("notes");
+    std::fs::write(&notes, "mine").unwrap();
+    refuse();
+    assert_eq!(std::fs::read(&notes).unwrap(), b"mine");
+    std::fs::remove_file(&notes).unwrap();
+    std::fs::create_dir(&notes).unwrap();
+    refuse();
+    std::fs::remove_dir(notes).unwrap();
+    let outside = bench.data.join("outside");
+    std::fs::rename(&binary, &outside).unwrap();
+    symlink(&outside, &binary).unwrap();
+    refuse();
+    assert_eq!(std::fs::read_link(&binary).unwrap(), outside);
+    std::fs::remove_file(&binary).unwrap();
+    std::fs::rename(&outside, &binary).unwrap();
+    std::fs::rename(&folder, &outside).unwrap();
+    symlink(&outside, &folder).unwrap();
+    refuse();
+    assert_eq!(std::fs::read_link(&folder).unwrap(), outside);
+    assert_eq!(std::fs::read(&binary).unwrap(), original);
+}
+
+#[test]
+fn interrupted_install_keeps_the_folder_if_recording_fails() {
+    let (bench, download, first) = installed_cli();
+    let path = receipts_path(&bench.data);
+    std::fs::remove_file(&path).unwrap();
+    let blocker = path.with_extension(format!("json.{}.tmp", std::process::id()));
+    std::fs::create_dir(&blocker).unwrap();
+    let problem = bench
+        .manager
+        .install_official("cli", &download)
+        .unwrap_err();
+    assert!(problem.contains("couldn't record"), "{problem}");
+    assert!(first.folder.join("bin/ardia").is_file());
+    assert!(!path.exists());
+    assert_eq!(names_in(&bench.manager.official_root()), ["cli"]);
 }
 
 #[test]
