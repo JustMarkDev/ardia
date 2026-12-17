@@ -1,0 +1,29 @@
+use std::path::{Path, PathBuf};
+
+use super::Trashed;
+
+pub fn move_to_trash(path: &Path) -> Trashed {
+    match path.to_str() {
+        Some(text) => crate::native_ui::mac::move_to_trash(text),
+        None => Trashed::NotMoved,
+    }
+}
+
+pub fn open_file(path: &Path) -> super::Opening {
+    let opening = ardia_engine::macos::platform::open_path(path);
+    Box::pin(async move {
+        opening.await.unwrap_or_else(|problem| {
+            log::warn!("couldn't open a file: {problem}");
+            false
+        })
+    })
+}
+
+pub fn reveal(path: &Path) -> bool {
+    ardia_engine::macos::platform::reveal_in_finder(&[PathBuf::from(path)]).unwrap_or_else(
+        |problem| {
+            log::warn!("couldn't show a file in Finder: {problem}");
+            false
+        },
+    )
+}

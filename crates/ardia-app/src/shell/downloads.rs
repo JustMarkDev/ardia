@@ -1,3 +1,5 @@
+use super::{App, Shell, ShellBackend, WindowId};
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DownloadsQuestion {
     pub title: String,
@@ -25,11 +27,7 @@ impl DownloadsQuestion {
     }
 
     fn quitting(count: u32) -> Self {
-        let (leave, verb) = if cfg!(target_os = "windows") {
-            ("Exit", "exit")
-        } else {
-            ("Quit", "quit")
-        };
+        let (leave, verb) = Shell::QUIT_WORDS;
         let detail = if count == 1 {
             format!(
                 "You have 1 download in progress. If you {verb} now, this download will be cancelled."
@@ -46,29 +44,62 @@ impl DownloadsQuestion {
             keep: "Cancel".to_owned(),
         }
     }
+}
 
-    pub(super) fn show(
-        &self,
-        window: &mut gpui::Window,
-        cx: &mut gpui::App,
-    ) -> futures::channel::oneshot::Receiver<usize> {
-        #[cfg(target_os = "linux")]
-        {
-            ardia_ui::host::confirmation_prompt(false, &self.detail, &self.leave, &self.keep).show(
-                window,
-                cx,
-                &self.title,
-            )
+#[derive(Clone, Copy, Debug)]
+pub(super) struct DownloadsChoice {
+    pub(super) leave: bool,
+    pub(super) chosen: bool,
+}
+
+impl DownloadsChoice {
+    pub(super) fn chosen(leave: bool) -> Self {
+        Self {
+            leave,
+            chosen: true,
         }
-        #[cfg(not(target_os = "linux"))]
-        {
-            window.prompt(
-                gpui::PromptLevel::Warning,
-                &self.title,
-                Some(&self.detail),
-                &[self.leave.as_str(), self.keep.as_str()],
-                cx,
-            )
+    }
+
+    pub(super) fn unchosen(leave: bool) -> Self {
+        Self {
+            leave,
+            chosen: false,
+        }
+    }
+}
+
+impl Shell {
+    pub(super) fn ask_about_downloads(
+        &mut self,
+        window: Option<WindowId>,
+        question: DownloadsQuestion,
+        unanswerable: bool,
+        cx: &mut App,
+        answer: impl FnOnce(DownloadsChoice) + 'static,
+    ) {
+        let shown = window
+            .and_then(|window| self.coordinator.gpui_window(&window))
+            .or_else(|| cx.active_window());
+        let prompt = shown.and_then(|handle| {
+            handle
+                .update(cx, |_, window, cx| {
+                    Self::show_downloads(&question, window, cx)
+                })
+                .ok()
+        });
+        let carried = crate::counted::carried();
+        match prompt {
+            Some(prompt) => cx
+                .spawn(async move |_| {
+                    let choice = match prompt.await {
+                        Ok(choice) => DownloadsChoice::chosen(choice == 0),
+                        Err(_) => DownloadsChoice::unchosen(false),
+                    };
+                    let _counting = carried.enter();
+                    answer(choice)
+                })
+                .detach(),
+            None => Self::ask_without_a_window(&self.coordinator, question, unanswerable, answer),
         }
     }
 }

@@ -1,7 +1,25 @@
-use super::{App, AppCoordinator, MenuCommand, MenuSyncKey, Shell, ShellMode, UnboundedReceiver};
+use super::{App, AppCoordinator, MenuCommand, Shell, ShellMode, UnboundedReceiver, WindowId};
 use futures::future::{Fuse, FusedFuture};
 use futures::{FutureExt as _, StreamExt as _};
 use std::time::Duration;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct MenuSyncKey {
+    menu_revision: u64,
+    live_revision: u64,
+    extension_lists_revision: u64,
+    shift_layer_epoch: u64,
+    focused_window: Option<WindowId>,
+    command_window: Option<WindowId>,
+    active_tab: Option<ardia_state::TabId>,
+    settings_is_key: bool,
+    on_top: bool,
+    active_bound: bool,
+    peek_bound: bool,
+    active_reader: Option<ardia_ui::ReaderStatus>,
+    peek_reader: Option<ardia_ui::ReaderStatus>,
+    locale: ardia_ui::i18n::Locale,
+}
 
 pub(super) struct PendingMenu {
     tab: Option<ardia_state::TabId>,
@@ -9,7 +27,7 @@ pub(super) struct PendingMenu {
 }
 
 impl Shell {
-    pub(super) fn menu_idle(&mut self, key: &MenuSyncKey, cx: &App) -> bool {
+    fn menu_idle(&mut self, key: &MenuSyncKey, cx: &App) -> bool {
         let switching = match &mut self.menus.pending {
             Some(pending) if pending.tab == key.active_tab => {
                 if !pending.timer.is_terminated() {
@@ -98,7 +116,7 @@ pub(super) struct MenuState {
     pub(super) pending: Option<PendingMenu>,
     #[cfg(test)]
     pub(super) shortcut_resolutions: usize,
-    pub(super) sync_key: Option<MenuSyncKey>,
+    sync_key: Option<MenuSyncKey>,
     pub(super) rebuilds: u64,
     pub(super) deferred: bool,
 }
@@ -116,11 +134,7 @@ impl Shell {
         self.menus.deferred
     }
 
-    pub(super) fn menu_sync_key(
-        &self,
-        menu_revision: u64,
-        state: &ardia_state::BrowserState,
-    ) -> MenuSyncKey {
+    fn menu_sync_key(&self, menu_revision: u64, state: &ardia_state::BrowserState) -> MenuSyncKey {
         let focused_window = crate::menu_bridge::focused_window(state);
         let command_window = self.coordinator.command_window(state);
         let on_top = focused_window
@@ -445,3 +459,6 @@ pub(super) fn bind_menu_keys(cx: &mut App) {
     }
     cx.bind_keys(bindings);
 }
+
+#[cfg(test)]
+mod tests;

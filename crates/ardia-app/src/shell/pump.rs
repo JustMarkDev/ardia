@@ -17,12 +17,9 @@ pub(super) async fn keep_pumping(
             while wakes.try_recv().is_ok() {}
             continue;
         }
-        #[cfg(target_os = "macos")]
         let awake = shell
             .wait_for_pump(&mut wakes, |shell| cx.update(|cx| shell.sync_menu(cx)))
             .await;
-        #[cfg(not(target_os = "macos"))]
-        let awake = futures::StreamExt::next(&mut wakes).await.is_some();
         if !awake {
             break;
         }

@@ -1,4 +1,6 @@
-use super::{AnyWindowHandle, App, Shell, UiHost, UtilityWindowKind, restore_minimized};
+use super::{
+    AnyWindowHandle, App, Shell, ShellBackend, UiHost, UtilityWindowKind, open_placeholder,
+};
 
 pub(super) fn title(kind: UtilityWindowKind) -> &'static str {
     ardia_ui::i18n::t(match kind {
@@ -13,11 +15,8 @@ pub(super) fn title(kind: UtilityWindowKind) -> &'static str {
 impl Shell {
     pub(super) fn focus_window(handle: AnyWindowHandle, cx: &mut App) {
         let _ = handle.update(cx, |_, window, cx| {
-            restore_minimized(window);
-            #[cfg(target_os = "macos")]
-            cx.activate(true);
-            #[cfg(not(target_os = "macos"))]
-            let _ = cx;
+            Self::restore_minimized(window);
+            Self::activate_app(cx);
             window.activate_window();
         });
     }
@@ -45,7 +44,7 @@ impl Shell {
 
     pub(super) fn open_utility(&mut self, kind: UtilityWindowKind, cx: &mut App) {
         if kind == UtilityWindowKind::Onboarding
-            && cfg!(target_os = "macos")
+            && Self::SHOW_ONBOARDING_INTRO
             && !self.coordinator.config().background
             && !cx.reduce_motion()
             && self
@@ -61,5 +60,83 @@ impl Shell {
             return;
         }
         self.show_utility(kind, true, cx);
+    }
+
+    pub(super) fn show_utility(&mut self, kind: UtilityWindowKind, activate: bool, cx: &mut App) {
+        let background = self.coordinator.config().background;
+        let activates = activate && !background;
+        if let Some(handle) = self.utility.get(&kind).copied() {
+            let _ = handle.update(cx, |_, window, _| {
+                crate::window_roles::float_utility(window, kind)
+            });
+            crate::window_roles::restack_utilities(&self.coordinator, cx);
+            crate::window_roles::bring_app_forward(activates, cx);
+            if ardia_ui::bring_forward_utility(handle, activates, cx) {
+                return;
+            }
+            self.utility.remove(&kind);
+        }
+        let ui: std::sync::Arc<dyn UiHost> = self.coordinator.clone();
+        let opening = match kind {
+            UtilityWindowKind::Settings => Some(ardia_profile::FrameSlot::Settings),
+            UtilityWindowKind::Onboarding => Some(ardia_profile::FrameSlot::Onboarding),
+            UtilityWindowKind::Import
+            | UtilityWindowKind::Intro
+            | UtilityWindowKind::PluginInspector => None,
+        }
+        .map(ardia_profile::window_opening);
+        let opened = match kind {
+            UtilityWindowKind::Settings => match Self::utility_placement(kind) {
+                Some(placement) => ardia_ui::open_settings_window_unshown(ui, placement, cx),
+                None => ardia_ui::open_settings_window(ui, cx),
+            },
+            UtilityWindowKind::Import => match Self::utility_placement(kind) {
+                Some(placement) => ardia_ui::open_import_window_unshown(ui, placement, cx),
+                None => ardia_ui::open_import_window(ui, cx),
+            },
+            UtilityWindowKind::Onboarding => ardia_ui::open_onboarding_picker(ui, activates, cx),
+            UtilityWindowKind::Intro => ardia_ui::open_intro_window(ui, cx),
+            UtilityWindowKind::PluginInspector => ardia_ui::open_plugin_inspector_window(cx),
+        };
+        if let Some(opening) = opening {
+            opening.opened(opened.as_ref().map_or(0, |h| h.window_id().as_u64()));
+        }
+        let handle = match opened {
+            Ok(handle) => {
+                crate::window_roles::bring_app_forward(activates, cx);
+                let _ = handle.update(cx, |_, window, _| {
+                    crate::window_roles::float_utility(window, kind);
+                    let placed =
+                        crate::window_frames::utility_native(window).is_some_and(|native| {
+                            crate::window_frames::place_utility(native, kind, activates)
+                        });
+                    if !placed {
+                        crate::window_frames::remember_utility_frame(window, kind);
+                        if activates {
+                            window.activate_window();
+                        }
+                    }
+                });
+                handle
+            }
+            Err(problem) => {
+                log::info!("ardia-ui didn't open {kind:?} ({problem}), so a placeholder stands in");
+                match open_placeholder(cx, &self.coordinator, None, title(kind), None) {
+                    Ok(handle) => {
+                        let _ = handle.update(cx, |_, window, _| {
+                            crate::window_roles::float_utility(window, kind)
+                        });
+                        handle
+                    }
+                    Err(problem) => {
+                        log::error!("{kind:?} has no window on screen: {problem}");
+                        return;
+                    }
+                }
+            }
+        };
+        self.observe_utility(kind, handle, cx);
+        crate::window_roles::restack_utilities(&self.coordinator, cx);
+        self.utility.insert(kind, handle);
     }
 }
