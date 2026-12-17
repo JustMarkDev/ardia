@@ -1,3 +1,4 @@
+use super::services::{HISTORY_BATCH, saved_origin};
 use super::*;
 use crate::import_readers::fixture;
 
@@ -538,13 +539,13 @@ fn undecryptable_secrets_fail_the_kind_or_leave_a_note() {
         items: Vec::new(),
         undecryptable: 3,
     };
-    assert!(decrypted(none, "password", "Chrome", &mut read).is_err());
+    assert!(read::chromium::decrypted(none, "password", "Chrome", &mut read).is_err());
     let some = Outcome {
         items: vec![1u8],
         undecryptable: 1,
     };
     assert_eq!(
-        decrypted(some, "cookie", "Chrome", &mut read).unwrap(),
+        read::chromium::decrypted(some, "cookie", "Chrome", &mut read).unwrap(),
         vec![1]
     );
     assert_eq!(
