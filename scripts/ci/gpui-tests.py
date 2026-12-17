@@ -1472,7 +1472,7 @@ def windows_tests_manifest(packages, harnesses, executables, standard, doctests,
     }
 
 
-def windows_named_batches(workspace, libs, named):
+def focused_named_batches(workspace, libs, named):
     available = {
         pkg: {(f"--{kind}", target["name"]) for target in workspace[pkg]["targets"]
               for kind in target["kind"] if kind in ("bin", "test")}
@@ -1490,21 +1490,17 @@ def windows_named_batches(workspace, libs, named):
         yield compatible_libs(set(named), targets), targets
 
 
-def build_focused_windows_tests(packages, harnesses, *, unify_packages=(), root=REPO, **options):
-    workspace = workspace_packages()
-    manifest_names = workspace_manifest_names(workspace)
+def focused_test_batches(workspace, packages, harnesses, selectors, *, root=REPO):
     allowed = set(packages)
     libs = set()
     named = {}
     for pkg, target in harnesses:
         named.setdefault(pkg, set()).add(("--test", target))
-    for pkg in sorted(allowed | set(unify_packages or ())):
-        native = pkg == "gpui_windows"
-        selectors = {} if native else discover_selectors(pkg, root=root, platform="windows")
+    for pkg, selected in selectors.items():
         custom = manifest_custom_harnesses(pkg, root=root) if pkg in allowed else set()
         for target in workspace[pkg]["targets"]:
             name, kinds = target["name"], target["kind"]
-            if not native and not any(selectors.get(name, ())):
+            if selected is not None and not any(selected.get(name, ())):
                 continue
             if "test" in kinds:
                 if pkg in allowed and name not in custom:
@@ -1515,20 +1511,31 @@ def build_focused_windows_tests(packages, harnesses, *, unify_packages=(), root=
             elif set(kinds).intersection({"lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"}):
                 libs.add(pkg)
 
-    def focused_flags(batch):
-        return package_flags(batch, [pair for pair in WINDOWS_HARNESSES if pair[0] in batch])
+    unified = libs | {pkg for pkg, selected in selectors.items() if selected is None}
+    if libs & allowed:
+        yield unified, ["--lib"], []
+    for batch, targets in focused_named_batches(workspace, unified, named):
+        expected = [pair for pair in harnesses if pair[0] in batch and ("--test", pair[1]) in targets]
+        yield batch, [arg for pair in sorted(targets) for arg in pair], expected
 
+
+def focused_selectors(packages, unify_packages, platform, native, *, root=REPO):
+    return {
+        pkg: None if pkg in native else discover_selectors(pkg, root=root, platform=platform)
+        for pkg in sorted(set(packages) | set(unify_packages or ()))
+    }
+
+
+def build_focused_windows_tests(packages, harnesses, *, unify_packages=(), root=REPO, **options):
+    workspace = workspace_packages()
+    manifest_names = workspace_manifest_names(workspace)
+    selectors = focused_selectors(packages, unify_packages, "windows", {"gpui_windows"}, root=root)
     standard = []
     executables = {}
-    if libs:
-        _, standard = build_all_tests(
-            focused_flags(libs), target_flags=["--lib"], manifest_names=manifest_names, **options,
-        )
-    for batch, targets in windows_named_batches(workspace, libs, named):
-        expected = [pair for pair in harnesses if pair[0] in batch and ("--test", pair[1]) in targets]
+    for batch, targets, expected in focused_test_batches(workspace, packages, harnesses, selectors, root=root):
+        flags = package_flags(batch, [pair for pair in WINDOWS_HARNESSES if pair[0] in batch])
         built, entries = build_all_tests(
-            focused_flags(batch), expected,
-            target_flags=[arg for pair in sorted(targets) for arg in pair], manifest_names=manifest_names, **options,
+            flags, expected, target_flags=targets, manifest_names=manifest_names, **options,
         )
         executables.update(built)
         standard.extend(entries)
@@ -1780,6 +1787,33 @@ def headless_lanes(executables, headless):
     return lanes
 
 
+def build_macos_tests(packages, harnesses, all_tests, unify_packages, active):
+    if all_tests:
+        flags = package_flags(set(packages) | set(unify_packages or ()), harnesses)
+        executables, _ = build_all_tests(
+            flags, harnesses, require_translate_shim=("ardia-app" in packages), active_executables=active,
+        )
+        return executables, [["--locked", *flags, "--lib", "--bins", "--tests"]], {}
+
+    workspace = workspace_packages()
+    manifest_names = workspace_manifest_names(workspace)
+    selectors = focused_selectors(packages, unify_packages, "macos", MACOS_ONLY_TEST_CRATES)
+    executables = {}
+    batches = []
+    for batch, targets, expected in focused_test_batches(workspace, packages, harnesses, selectors):
+        flags = package_flags(batch, expected)
+        built, _ = build_all_tests(
+            flags, expected, target_flags=targets, manifest_names=manifest_names, active_executables=active,
+            require_translate_shim=(
+                "ardia-app" in packages and "ardia-app" in batch
+                and ("--lib" in targets or any(pkg == "ardia-app" for pkg, _ in expected))
+            ),
+        )
+        executables.update(built)
+        batches.append(["--locked", *flags, *targets])
+    return executables, batches, selectors
+
+
 def run_macos(
     packages,
     output,
@@ -1793,16 +1827,11 @@ def run_macos(
     prune_stale=False,
 ):
     harnesses = expected_macos_harnesses(packages, run_visual=run_visual, run_attached=run_attached)
-    build_packages = sorted(set(packages) | set(unify_packages or ()))
-    pkg_flags = package_flags(build_packages, harnesses)
-    flags = ["--locked", *pkg_flags, "--lib", "--bins", "--tests"]
     beside = clippy_target_dir is not None and (os.cpu_count() or 1) >= CLIPPY_BESIDE_BUILD_MIN_CPUS
     linting = start_clippy(packages, clippy_target_dir) if beside else None
     active = set() if prune_stale else None
     try:
-        executables, _ = build_all_tests(
-            pkg_flags, harnesses, require_translate_shim=("ardia-app" in packages), active_executables=active,
-        )
+        executables, batches, selectors = build_macos_tests(packages, harnesses, all_tests, unify_packages, active)
     finally:
         if linting is not None:
             failure = sys.exc_info()[0]
@@ -1820,26 +1849,33 @@ def run_macos(
         finish_clippy(start_clippy(packages, clippy_target_dir))
     allowed_packages = set(packages)
     base_filter = standard_nextest_filter(packages)
-    data, expected, ignored, identities, allowed_binaries = list_nextest(
-        flags, allowed_packages=allowed_packages, custom_harnesses=harnesses, filter_expr=base_filter,
-    )
-    nextest_expected = set(expected)
-
-    selectors = {} if all_tests else {pkg: discover_selectors(pkg) for pkg in packages}
-    selected = set()
-    by_binary = {}
-    allowed_set = set(allowed_binaries)
-    for binary_id, suite in data["rust-suites"].items():
-        if binary_id not in allowed_set:
-            continue
-        package, target = suite["package-name"], suite["binary-name"]
-        for test, details in suite["testcases"].items():
-            if details["ignored"]:
-                continue
-            name = f"{package}/{target}/{test}"
-            if all_tests or package in MACOS_ONLY_TEST_CRATES or is_selected(selectors.get(package, {}), target, test):
-                selected.add(name)
-                by_binary.setdefault(binary_id, []).append(test)
+    expected, ignored = set(), set()
+    runs = []
+    for flags in batches:
+        data, inventory, skipped, identities, allowed_binaries = list_nextest(
+            flags, allowed_packages=allowed_packages, custom_harnesses=harnesses, filter_expr=base_filter,
+        )
+        expected.update(inventory)
+        ignored.update(skipped)
+        selected = set()
+        by_binary = {}
+        for binary_id in allowed_binaries:
+            suite = data["rust-suites"][binary_id]
+            package, target = suite["package-name"], suite["binary-name"]
+            for test, details in suite["testcases"].items():
+                if details["ignored"]:
+                    continue
+                if all_tests or selectors[package] is None or is_selected(selectors[package], target, test):
+                    selected.add(f"{package}/{target}/{test}")
+                    by_binary.setdefault(binary_id, []).append(test)
+        if selected:
+            expr = base_filter
+            if not all_tests and selected != inventory:
+                expr = " | ".join(
+                    f"(binary_id(={bid}) & (" + " | ".join(f"test(={t})" for t in tests) + "))"
+                    for bid, tests in by_binary.items()
+                )
+            runs.append((flags, identities, expr, selected))
 
     for package, target in harnesses:
         expected.add(f"{package}/{target}/@harness")
@@ -1848,19 +1884,12 @@ def run_macos(
 
     def run_selected():
         passed = set()
-        with tempfile.TemporaryDirectory(prefix="gpui-macos-") as tmp:
-            if selected:
-                if not all_tests and selected != nextest_expected:
-                    parts = [
-                        f"(binary_id(={bid}) & (" + " | ".join(f"test(={t})" for t in tests) + "))"
-                        for bid, tests in by_binary.items()
-                    ]
-                    expr = " | ".join(parts)
-                else:
-                    expr = base_filter
-                passed = run_nextest(flags, identities, Path(tmp), expr=expr, serial_bundle_script=True)
-                if passed != selected:
-                    raise ValueError(f"macos: missing {sorted(selected - passed)}, unexpected {sorted(passed - selected)}")
+        for flags, identities, expr, selected in runs:
+            with tempfile.TemporaryDirectory(prefix="gpui-macos-") as tmp:
+                actual = run_nextest(flags, identities, Path(tmp), expr=expr, serial_bundle_script=True)
+            if actual != selected:
+                raise ValueError(f"macos: missing {sorted(selected - actual)}, unexpected {sorted(actual - selected)}")
+            passed.update(actual)
         return passed
 
     lanes = [*headless_lanes(executables, headless), *([harness_job(executables, pair)] for pair in own_lane)]

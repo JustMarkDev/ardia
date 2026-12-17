@@ -135,6 +135,111 @@ class CoverageTest(unittest.TestCase):
         path.write_text(json.dumps(report))
         return path
 
+    def test_focused_macos_reuses_exact_build_flags_and_verifies_both_batches(self):
+        packages = ["ardia-state", "ardia-shell", "ardia-hotpatch", "ardia-theme", "ardia-browsing-core"]
+        harness = ("gpui_platform", "attached_macos")
+        macos = self.reports / "macos.json"
+        builds, lists, runs = [], [], []
+        portable = "ardia-state/ardia_state/portable"
+        native = "persistence::tests::special_files_are_refused_without_blocking"
+        selected = {f"ardia-state/ardia_state/{native}", "ardia-hotpatch/ardia-hotpatch/hotpatch"}
+        active = set()
+
+        def build(flags, expected, *, target_flags=("--lib", "--bins", "--tests"), active_executables, **options):
+            self.assertNotIn("--tests", target_flags)
+            builds.append(["--locked", *flags, *target_flags])
+            exe = self.reports / target_flags[-1]
+            active.add(exe)
+            active_executables.add(exe)
+            return {pair: (exe, self.reports) for pair in expected}, []
+
+        def listing(command):
+            self.assertEqual(command[:3], ["cargo", "nextest", "list"])
+            lists.append(command[command.index("--locked"):command.index("--message-format")])
+            if "--lib" in command:
+                package, target, names = "ardia-state", "ardia_state", [native, "portable", "ignored"]
+            else:
+                package, target, names = "ardia-hotpatch", "ardia-hotpatch", ["hotpatch"]
+            return json.dumps({"rust-suites": {package: {
+                "package-name": package, "binary-name": target,
+                "testcases": {name: {"ignored": name == "ignored"} for name in names},
+            }}})
+
+        def run(command):
+            self.assertEqual(command[:3], ["cargo", "nextest", "run"])
+            runs.append(command[command.index("--locked"):command.index("--config-file")])
+            config = Path(command[command.index("--config-file") + 1])
+            self.assertIn("serial-bundle-script", config.read_text())
+            if "--lib" in command:
+                self.assertIn(f"test(={native})", command[-1])
+                self.assertNotIn("portable", command[-1])
+                package, test = "ardia-state", native
+            else:
+                package, test = "ardia-hotpatch", "hotpatch"
+            config.with_name("junit.xml").write_text(f'<testcase classname="{package}" name="{test}" />')
+
+        workspace = gpui.workspace_packages()
+        with contextlib.ExitStack() as stack, contextlib.redirect_stdout(io.StringIO()):
+            stack.enter_context(patch.object(gpui, "workspace_packages", return_value=workspace))
+            stack.enter_context(patch.object(gpui, "build_all_tests", side_effect=build))
+            stack.enter_context(patch.object(gpui, "capture", side_effect=listing))
+            stack.enter_context(patch.object(gpui, "invoke", side_effect=run))
+            stack.enter_context(patch.object(gpui, "wait_for_ffmpeg"))
+            harness_run = stack.enter_context(patch.object(gpui, "run_harness_binary"))
+            prune = stack.enter_context(patch.object(gpui, "prune_stale_executables"))
+            gpui.run_macos(packages, macos, run_attached=True, prune_stale=True)
+            linux = self.write("linux", [portable], [portable], shard=(1, 1))
+            gpui.verify(macos, [linux])
+            with self.assertRaisesRegex(ValueError, "uncovered test"):
+                gpui.verify(macos)
+        libs, named = builds
+        self.assertEqual(libs, ["--locked", *gpui.package_flags(["ardia-state", "ardia-shell", "ardia-hotpatch"]), "--lib"])
+        self.assertEqual(named, [
+            "--locked", *gpui.package_flags(["ardia-state", "ardia-hotpatch"], [harness]),
+            "--bin", "ardia-hotpatch", "--test", "attached_macos", "--test", "integration",
+        ])
+        self.assertEqual(lists, builds)
+        self.assertEqual(runs, builds)
+        prune.assert_called_once_with(active)
+        self.assertEqual(len(active), 2)
+        harness_run.assert_called_once()
+        selected.add("gpui_platform/attached_macos/@harness")
+        self.assertEqual(json.loads(macos.read_text()), gpui.report(
+            selected | {portable}, {"ardia-state/ardia_state/ignored"}, selected,
+        ))
+
+    def test_macos_empty_focus_never_falls_back_to_workspace_tests(self):
+        empty = ({"rust-suites": {}}, set(), set(), {}, [])
+        with patch.object(gpui, "build_all_tests", return_value=({}, [])) as build, \
+                patch.object(gpui, "list_nextest", return_value=empty) as listing, \
+                patch.object(gpui, "run_nextest") as run, contextlib.redirect_stdout(io.StringIO()):
+            macos = self.reports / "macos.json"
+            gpui.run_macos(["ardia-theme", "ardia-browsing-core"], macos, unify_packages=["gpui_apple"])
+            gpui.verify(macos)
+        build.assert_not_called()
+        listing.assert_not_called()
+        run.assert_not_called()
+
+    def test_macos_all_tests_keeps_one_unfiltered_build_list_and_run(self):
+        packages = ["ardia-theme", "ardia-browsing-core"]
+        flags = gpui.package_flags([*packages, "gpui_apple"])
+        full = ["--locked", *flags, "--lib", "--bins", "--tests"]
+        name = "ardia-theme/ardia_theme/portable"
+        suite = {"package-name": "ardia-theme", "binary-name": "ardia_theme", "testcases": {"portable": {"ignored": False}}}
+        listed = ({"rust-suites": {"ardia-theme": suite}}, {name}, set(), {}, ["ardia-theme"])
+        with patch.object(gpui, "build_all_tests", return_value=({}, [])) as build, \
+                patch.object(gpui, "list_nextest", return_value=listed) as listing, \
+                patch.object(gpui, "run_nextest", return_value={name}) as run, \
+                patch.object(gpui, "discover_selectors") as discover, contextlib.redirect_stdout(io.StringIO()):
+            macos = self.reports / "macos.json"
+            gpui.run_macos(packages, macos, all_tests=True, unify_packages=["gpui_apple"])
+            gpui.verify(macos)
+        discover.assert_not_called()
+        build.assert_called_once_with(flags, [], require_translate_shim=False, active_executables=None)
+        for command in (listing, run):
+            command.assert_called_once()
+            self.assertEqual(command.call_args.args[0], full)
+
     def test_linux_plus_macos_covers_full_macos_inventory(self):
         portable = "ardia-state/ardia_state/store::save"
         mac_only = "ardia-engine/auto_pip_hold/native_hold"
@@ -1488,12 +1593,12 @@ class RunnerTest(unittest.TestCase):
             stack.enter_context(patch.object(gpui, "finish_clippy", side_effect=lambda lint: self.note(("clippy end", lint))))
             stack.enter_context(patch.object(gpui, "build_all_tests", side_effect=lambda *a, **k: (self.note(("build",)), ({}, []))[1]))
             stack.enter_context(patch.object(gpui, "list_nextest", side_effect=lambda *a, **k: (self.note(("list",)), listed)[1]))
-            gpui.run_macos(["ardia-app-host"], self.scratch / "macos.json", clippy_target_dir=self.scratch / "clippy")
+            gpui.run_macos(["ardia-fs"], self.scratch / "macos.json", clippy_target_dir=self.scratch / "clippy")
         self.assertEqual(
             [e[0] for e in self.events],
             ["clippy start", "build", "clippy end", "list"],
         )
-        self.assertEqual(self.events[0][1:], (("ardia-app-host",), self.scratch / "clippy"))
+        self.assertEqual(self.events[0][1:], (("ardia-fs",), self.scratch / "clippy"))
 
     def test_macos_clippy_runs_after_the_test_build_on_a_runner_with_few_cores(self):
         listed = ({"rust-suites": {}}, set(), set(), {}, [])
@@ -1503,7 +1608,7 @@ class RunnerTest(unittest.TestCase):
             stack.enter_context(patch.object(gpui, "finish_clippy", side_effect=lambda lint: self.note(("clippy end", lint))))
             stack.enter_context(patch.object(gpui, "build_all_tests", side_effect=lambda *a, **k: (self.note(("build",)), ({}, []))[1]))
             stack.enter_context(patch.object(gpui, "list_nextest", side_effect=lambda *a, **k: (self.note(("list",)), listed)[1]))
-            gpui.run_macos(["ardia-app-host"], self.scratch / "macos.json", clippy_target_dir=self.scratch / "clippy")
+            gpui.run_macos(["ardia-fs"], self.scratch / "macos.json", clippy_target_dir=self.scratch / "clippy")
         self.assertEqual([e[0] for e in self.events], ["build", "clippy start", "clippy end", "list"])
 
     def test_macos_build_failure_stops_clippy_at_once_and_reports_the_build_error(self):
@@ -1518,7 +1623,7 @@ class RunnerTest(unittest.TestCase):
             stack.enter_context(patch.object(gpui, "finish_clippy", side_effect=finish))
             stack.enter_context(patch.object(gpui, "build_all_tests", side_effect=gpui.subprocess.TimeoutExpired("cargo test --no-run", 2400)))
             with self.assertRaises(gpui.subprocess.TimeoutExpired):
-                gpui.run_macos(["ardia-app-host"], self.scratch / "macos.json", clippy_target_dir=self.scratch / "clippy")
+                gpui.run_macos(["ardia-fs"], self.scratch / "macos.json", clippy_target_dir=self.scratch / "clippy")
         self.assertEqual(finished, [True])
 
     def test_macos_scoped_clippy_runs_beside_serial_and_attached_harnesses_and_when_empty(self):
@@ -1545,6 +1650,8 @@ class RunnerTest(unittest.TestCase):
             self.events,
             [
                 ("build",),
+                ("build",),
+                ("list",),
                 ("list",),
                 ("clippy start",),
                 ("harness", "native_windows"),
@@ -2613,7 +2720,7 @@ class WindowsArchiveTest(unittest.TestCase):
             "two": {"targets": [{"name": "integration", "kind": ["test"]}, {"name": "cli", "kind": ["bin"]}]},
         }
         named = {"one": {("--test", "integration")}, "two": {("--bin", "cli")}}
-        self.assertEqual(list(gpui.windows_named_batches(workspace, set(), named)), [
+        self.assertEqual(list(gpui.focused_named_batches(workspace, set(), named)), [
             ({"one"}, named["one"]), ({"two"}, named["two"]),
         ])
 
