@@ -2188,7 +2188,7 @@ const designRules = {
   "hand-state-fill": "a hand-written hover or press fill (.hover/.active/.group_hover with .bg); use ListRow, IconButton (.fills), PushButton, PillButton, or hover_fill_layer(p.row_hover, ..) so the fill, motion and press state stay shared",
   "raw-spacing": "a raw padding, margin or gap; use px(spacing(space::XXS..HUGE)) from crate::primitives::tokens or the primitive's own padding",
   "literal-wash": "a literal alpha (.opacity(0.4), .with_alpha(0.3), white(0.1)); use DISABLED_OPACITY or the opacity scale in crate::primitives::tokens, or a semantic wash role on Palette, so washes stay shared across light, dark and High Contrast",
-  "restyled-primitive": "a shared primitive restyled through a variable, a helper that returns it, or a .when/.when_some/.map closure (|t| t.bg(..)); pick a variant or size, or add the look to the primitive as a variant, so one fix reaches every caller",
+  "restyled-primitive": "a shared primitive restyled through a variable, a helper, a builder closure, or a conditional state style; pick a variant or size, or add the look to the primitive as a variant, so one fix reaches every caller",
   "hand-text-style": "a text_size chain whose size and weight (or size and line height) equal a TextRole; use TextRole::<Role>.apply(el) from crate::primitives::tokens::typography",
   "hand-text-pair": "a text_size and font_weight pair built by hand; use a TextRole, or add the role to TextRole when no role fits",
   "hand-built-card-or-pill": "a hand-built group card, pill or empty line (warning-level heuristic); use list::group_box (or group_well) for a bordered group card, Badge for a text pill, list::empty_line for a quiet empty message",
@@ -2299,15 +2299,23 @@ function primitiveHelpers(code) {
   return fnBodies(code).filter(({ signature }) => primitiveHelper.test(signature.trim())).map(({ name }) => name);
 }
 
+function conditionalStateStyle({ name, args }) {
+  if (!/^(?:active|hover|group_active|group_hover|focus|in_focus|focus_visible|drag_over|group_drag_over)$/.test(name)) return false;
+  const start = name.startsWith("group_") ? chainBounds(args, 0, 0)[1] + 1 : 0;
+  return /^\s*(?:move\s+)?\|[^|]*\|[\s\S]*\b(?:if|match)\b/.test(args.slice(start));
+}
+
 function restyledPrimitives(code, helpers = primitiveHelpers(code)) {
   const helper = helpers.length ? `|${helpers.join("|")}` : "";
   const root = new RegExp(String.raw`(?<![\w:.])(?:(${primitiveCtor})${helper})\s*\(`, "g");
   const hits = new Set();
   const restyles = (from, to, ownChain) => {
     const calls = chainCalls(code.slice(from, to));
-    if (!ownChain) calls.filter(({ name }) => restyleMethod.test(name)).forEach((call) => hits.add(from + call.at));
+    for (const call of calls) {
+      if ((!ownChain && restyleMethod.test(call.name)) || conditionalStateStyle(call)) hits.add(from + call.at);
+    }
     for (const call of closureCalls(calls, from)) {
-      if (restyleMethod.test(call.name)) hits.add(call.at);
+      if (restyleMethod.test(call.name) || conditionalStateStyle(call)) hits.add(call.at);
     }
   };
   const fns = fnBodies(code);
@@ -2557,6 +2565,28 @@ test("the design ratchet catches hand-built controls and ignores tokens, primiti
   const washed = designDrift(current, { "raw-radius": { "a.rs": 3 }, "raw-spacing": { "a.rs": 3 }, "hand-state-fill": { "a.rs": 2 }, "badge-radius-on-control": { "a.rs": 1 }, "literal-wash": { "a.rs": 4 } });
   assert.equal(washed.length, 1);
   assert.match(washed[0], /literal-wash: a\.rs has 5, the baseline allows 4 \(lines 6, 9, 9, 10, 12\): .*opacity scale/);
+});
+
+test("the design ratchet catches conditional state styles on the primitive's own chain", () => {
+  const found = designFindings([
+    "TabControl::action(id, label, h, radius)",
+    "    .active(move |s| if on { pressed_scale(s, press_scale::ICON) } else { s })",
+    "    .hover(|s| { match tone { Hot => s.bg(fill), _ => s } })",
+    "    .group_hover(group, move |s| if let Some(ink) = ink { s.text_color(ink) } else { s })",
+    "    .group_active(group, |s| match mode { On => press(s), _ => s })",
+    "    .focus(|s| s.border_color(if on { accent } else { muted }))",
+    "    .in_focus(|s| if on { s.shadow_sm() } else { s })",
+    "    .focus_visible(|s: StyleRefinement| if on { ring(s) } else { s })",
+    "    .drag_over::<Paths>(move |s, paths, _, _| if accepts(paths) { highlight(s) } else { s })",
+    "    .group_drag_over::<Paths>(group, |s| { if on { highlight(s) } else { s } });",
+    "TabControl::action(id, label, h, radius).when(ready, |t| t.group_hover(group, |s| if on { glow(s) } else { s }));",
+    "PushButton::card_face(div(), false, &p).drag_over::<Paths>(move |s, _, _, _| s.bg(selected));",
+    "TabControl::action(id, label, h, radius).group_hover(if on { a } else { b }, |s| s);",
+    "TabControl::action(id, label, h, radius).hover(|s| paint(s, \"if match\"));",
+    "TabControl::action(id, label, h, radius).on_hover(|on, _, _| if *on { notify() });",
+    "TabControl::action(id, label, h, radius).child(div().active(|s| if on { press(s) } else { s }));",
+  ].join("\n"));
+  assert.deepEqual(found["restyled-primitive"], [2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
 });
 
 test("the design ratchet catches restyled primitives, hand-built text styles, cards, pills and empty lines", () => {
