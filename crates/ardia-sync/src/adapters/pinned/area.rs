@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use ardia_state::closed::ParkedPins;
 use ardia_state::groups::{self, Groups};
@@ -140,7 +140,7 @@ fn order_blocks<T: Clone>(blocks: &[Block<T>], anchor_of: &AnchorOf) -> Option<V
         .iter()
         .filter(|b| matches!(b.key, BlockKey::Group(_)))
         .collect();
-    let row_keys: Vec<&str> = rows
+    let row_keys: HashSet<&str> = rows
         .iter()
         .filter_map(|r| match &r.key {
             BlockKey::Row(id) => Some(id.as_str()),
@@ -185,17 +185,12 @@ fn order_blocks<T: Clone>(blocks: &[Block<T>], anchor_of: &AnchorOf) -> Option<V
     Some(out)
 }
 
-fn rearranged<T: Clone + PartialEq>(ids: &[T], order: &[T]) -> Option<Vec<T>> {
-    let at = ids.iter().position(|id| order.contains(id))?;
-    let rest: Vec<T> = ids
-        .iter()
-        .filter(|id| !order.contains(id))
-        .cloned()
-        .collect();
-    let before = ids[..at].iter().filter(|id| !order.contains(id)).count();
-    let mut next = rest[..before].to_vec();
-    next.extend(order.iter().cloned());
-    next.extend(rest[before..].iter().cloned());
+fn rearranged<T: Clone + Eq + std::hash::Hash>(ids: &[T], order: &[T]) -> Option<Vec<T>> {
+    let moved: HashSet<&T> = order.iter().collect();
+    let at = ids.iter().position(|id| moved.contains(id))?;
+    let mut next = ids[..at].to_vec();
+    next.extend_from_slice(order);
+    next.extend(ids[at..].iter().filter(|id| !moved.contains(id)).cloned());
     (next != ids).then_some(next)
 }
 
@@ -219,10 +214,16 @@ pub fn arrange_parked(park: &ParkedPins, anchor_of: &AnchorOf) -> ParkedPins {
     let Some(next) = rearranged(&ids, &order) else {
         return park.clone();
     };
-    let mut out = park.clone();
-    out.tabs = next
-        .iter()
-        .filter_map(|id| park.tabs.iter().find(|t| &t.id == id).cloned())
-        .collect();
-    out
+    let mut tabs = HashMap::with_capacity(park.tabs.len());
+    for tab in &park.tabs {
+        tabs.entry(tab.id.as_str()).or_insert(tab);
+    }
+    ParkedPins {
+        tabs: next
+            .iter()
+            .filter_map(|id| tabs.get(id.as_str()).copied().cloned())
+            .collect(),
+        groups: park.groups.clone(),
+        splits: park.splits.clone(),
+    }
 }

@@ -1,6 +1,7 @@
 pub use ardia_sync::*;
 
 pub mod actions;
+mod folder_watch;
 pub mod host;
 pub mod keys;
 #[cfg(test)]

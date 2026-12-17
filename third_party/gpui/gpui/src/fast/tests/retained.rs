@@ -2956,6 +2956,47 @@ fn a_cached_view_is_built_again_unless_only_cached_views_in_it_changed() {
     nested.assert_full_redraw_draws(&drawn);
 }
 
+#[test]
+fn a_spliced_cached_view_keeps_its_clean_children_subscribed_to_window() {
+    let mut nested = Nested::new();
+    let (first, second, panel) = (
+        nested.cells[0].clone(),
+        nested.cells[1].clone(),
+        nested.panel.clone(),
+    );
+    let root = nested.window.root(&mut nested.cx).unwrap();
+    let before = nested.builds();
+    nested.cx.update(|cx| {
+        root.update(cx, |_, cx| cx.notify());
+        first.update(cx, |_, cx| cx.notify());
+    });
+    assert_eq!(
+        nested.builds(),
+        [before[0], before[1], before[2] + 1, before[3], before[4]],
+        "both cached ancestors were spliced around the notified cell"
+    );
+
+    second.update(&mut nested.cx, |_, cx| cx.notify());
+    assert_eq!(
+        nested.builds(),
+        [
+            before[0],
+            before[1],
+            before[2] + 1,
+            before[3] + 1,
+            before[4]
+        ],
+        "the clean sibling stayed subscribed and spliced the cached ancestors"
+    );
+
+    panel.update(&mut nested.cx, |_, cx| cx.notify());
+    assert_eq!(
+        nested.builds()[..4],
+        [before[0], before[1] + 1, before[2] + 1, before[3] + 1],
+        "the spliced cached parent stayed subscribed"
+    );
+}
+
 struct TextLeaf {
     builds: Rc<Cell<usize>>,
 }

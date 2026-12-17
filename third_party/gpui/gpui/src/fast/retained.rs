@@ -1070,6 +1070,8 @@ impl Window {
         let effects_changed = record.context.painted_effects
             != self.next_frame.scene.paint_effects()
             || (record.rem_dependent && record.context.painted_rem_size != self.current_rem_size());
+        let offset_changed =
+            crate::fast::layers::invalidate::offset_read_changed(self, &record.dependencies);
         crate::geometry::restore_rems_read(record.rem_dependent);
 
         let start = self.paint_index();
@@ -1104,7 +1106,7 @@ impl Window {
         // frame, which is asked for. The same goes for paint drawn again
         // under another opacity than it was painted with, as an ancestor's
         // hover style can change it after prepaint.
-        if opacity_changed || effects_changed || !self.hovers_unchanged(&hovers) {
+        if opacity_changed || effects_changed || offset_changed || !self.hovers_unchanged(&hovers) {
             self.retained_state
                 .subtrees_dirty_next_frame
                 .extend(self.retained_state.subtree_stack.iter().cloned());

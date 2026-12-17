@@ -132,8 +132,6 @@ pub(crate) fn attach(window: MacWindow, request: Option<PopupRequest>) -> Result
                 msg_send![parent, addChildWindow: panel, ordered: NSWindowOrderingMode::Above];
             if grab {
                 let _: () = msg_send![panel, makeKeyAndOrderFront: ptr::null_mut::<AnyObject>()];
-            } else {
-                let _: () = msg_send![panel, orderFront: ptr::null_mut::<AnyObject>()];
             }
         }
 

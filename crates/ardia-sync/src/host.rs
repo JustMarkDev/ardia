@@ -77,7 +77,7 @@ pub(crate) fn os_label() -> Option<String> {
                 .to_owned();
             return (!text.is_empty()).then(|| format!("{OS_NAME} {text}"));
         }
-        return None;
+        None
     }
     #[cfg(windows)]
     {
@@ -280,6 +280,15 @@ impl SyncHost {
 
     pub fn state(&self) -> Arc<BrowserState> {
         self.store.snapshot()
+    }
+
+    pub fn store_revision(&self) -> u64 {
+        self.store.revision()
+    }
+
+    pub fn snapshot_with_revision(&self) -> (Arc<BrowserState>, u64) {
+        let (revision, state) = self.store.current();
+        (state, revision)
     }
 
     pub fn quitting(&self) -> bool {

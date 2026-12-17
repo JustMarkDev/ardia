@@ -1,139 +1,22 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+mod paths;
+
+#[cfg(all(test, unix))]
+use paths::MUST_SCAN_SUB_DIRS;
+#[cfg(target_os = "macos")]
+use paths::REANCHOR_FLAGS;
+#[cfg(any(not(target_os = "macos"), all(test, unix)))]
+use paths::ROOT_CHANGED;
+#[cfg(not(target_os = "macos"))]
+use paths::paths_touch;
+#[cfg(all(test, windows))]
+use paths::trimmed;
+use paths::{Root, hit_paths, hits, path_is_below, reported_paths, stream_paths};
+pub use paths::{resolved, touches};
+
 pub type OnChange = Box<dyn Fn(Vec<String>) + Send + Sync>;
-
-pub fn resolved(path: &str) -> String {
-    std::fs::canonicalize(path)
-        .ok()
-        .and_then(|p| p.to_str().map(str::to_owned))
-        .unwrap_or_else(|| trimmed(path).to_owned())
-}
-
-fn separated(rest: &str) -> bool {
-    rest.starts_with('/') || (cfg!(windows) && rest.starts_with('\\'))
-}
-
-fn trimmed(path: &str) -> &str {
-    if cfg!(windows) {
-        use std::path::Path;
-
-        let trimmed = path.trim_end_matches(['/', '\\']);
-        let original = Path::new(path);
-        if trimmed.len() < path.len() && original.has_root() && original.parent().is_none() {
-            return &path[..trimmed.len() + 1];
-        }
-        trimmed
-    } else {
-        path.trim_end_matches('/')
-    }
-}
-
-fn is_below(path: &str, ancestor: &str) -> bool {
-    path.strip_prefix(ancestor).is_some_and(|rest| {
-        !rest.is_empty()
-            && (separated(rest)
-                || ancestor.ends_with('/')
-                || (cfg!(windows) && ancestor.ends_with('\\')))
-    })
-}
-
-pub fn touches(changed: &str, root: &str) -> bool {
-    changed == root || is_below(changed, root) || is_below(root, changed)
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Root {
-    watched: PathBuf,
-    real: PathBuf,
-    stream: PathBuf,
-}
-
-impl Root {
-    fn new(watched: impl Into<PathBuf>) -> Root {
-        let watched = watched.into();
-        let (stream, real) = existing_ancestor(&watched);
-        Root {
-            stream,
-            real,
-            watched,
-        }
-    }
-}
-
-fn existing_ancestor(path: &Path) -> (PathBuf, PathBuf) {
-    let mut at = path;
-    while std::fs::symlink_metadata(at).is_err() {
-        match at.parent() {
-            Some(parent) if !parent.as_os_str().is_empty() => at = parent,
-            _ => break,
-        }
-    }
-    let stream = std::fs::canonicalize(at)
-        .ok()
-        .filter(|path| !cfg!(target_os = "macos") || path.to_str().is_some())
-        .unwrap_or_else(|| at.to_path_buf());
-    let rest = path.strip_prefix(at).unwrap_or(Path::new(""));
-    let real = if rest.as_os_str().is_empty() {
-        stream.clone()
-    } else {
-        stream.join(rest)
-    };
-    (stream, real)
-}
-
-fn stream_paths(roots: &[Root]) -> Vec<PathBuf> {
-    let mut paths: Vec<_> = roots.iter().map(|r| r.stream.clone()).collect();
-    paths.sort();
-    paths.dedup();
-    paths
-}
-
-fn path_is_below(path: &Path, ancestor: &Path) -> bool {
-    path != ancestor && path.starts_with(ancestor)
-}
-
-fn paths_touch(a: &Path, b: &Path) -> bool {
-    a.starts_with(b) || b.starts_with(a)
-}
-
-fn reported_paths(paths: Vec<PathBuf>) -> Vec<String> {
-    paths
-        .into_iter()
-        .map(|path| {
-            path.into_os_string()
-                .into_string()
-                .unwrap_or_else(|path| path.to_string_lossy().into_owned())
-        })
-        .collect()
-}
-
-const MUST_SCAN_SUB_DIRS: u32 = 0x0000_0001;
-const ROOT_CHANGED: u32 = 0x20;
-const MOUNT: u32 = 0x40;
-const UNMOUNT: u32 = 0x80;
-const REANCHOR_FLAGS: u32 = ROOT_CHANGED | MOUNT | UNMOUNT;
-const PASS_THROUGH_FLAGS: u32 = MUST_SCAN_SUB_DIRS | REANCHOR_FLAGS;
-
-fn hits(roots: &[Root], changed: &[(PathBuf, u32)]) -> Vec<PathBuf> {
-    roots
-        .iter()
-        .filter(|root| {
-            let waiting_for_root = root.stream != root.real;
-            changed.iter().any(|(path, flags)| {
-                if !paths_touch(path, &root.real) {
-                    return false;
-                }
-                if waiting_for_root && path_is_below(&root.real, path) {
-                    return (flags & PASS_THROUGH_FLAGS) != 0
-                        || std::fs::symlink_metadata(&root.real).is_ok();
-                }
-                true
-            })
-        })
-        .map(|root| root.watched.clone())
-        .collect()
-}
 
 #[cfg(target_os = "macos")]
 mod platform {
@@ -205,6 +88,7 @@ mod platform {
     struct Inner {
         queue: usize,
         latency: f64,
+        report_changed_paths: bool,
         on_change: OnChange,
         state: Mutex<State>,
     }
@@ -216,6 +100,8 @@ mod platform {
         closed: bool,
         #[cfg(test)]
         streams: Arc<std::sync::atomic::AtomicUsize>,
+        #[cfg(test)]
+        refuse_streams: bool,
     }
 
     pub struct FolderWatcher {
@@ -314,7 +200,11 @@ mod platform {
                         .iter()
                         .any(|(path, _)| path_is_below(&root.real, path))
             });
-            let mut hit = hits(&state.roots, &changed);
+            let mut hit = if inner.report_changed_paths {
+                hit_paths(&state.roots, &changed)
+            } else {
+                hits(&state.roots, &changed)
+            };
             if (needs_reanchor || ancestor_moved) && !state.roots.is_empty() {
                 let next: Vec<Root> = state
                     .roots
@@ -397,6 +287,10 @@ mod platform {
             stop_stream(state);
             return true;
         }
+        #[cfg(test)]
+        if state.refuse_streams {
+            return false;
+        }
         let paths = stream_paths(roots);
         let carried = if state.stream != 0 {
             let latest = unsafe { FSEventStreamGetLatestEventId(state.stream as Stream) };
@@ -462,12 +356,28 @@ mod platform {
         }
 
         pub fn with_latency(latency: std::time::Duration, on_change: OnChange) -> FolderWatcher {
+            Self::build(latency, false, on_change)
+        }
+
+        pub fn with_changed_paths(
+            latency: std::time::Duration,
+            on_change: OnChange,
+        ) -> FolderWatcher {
+            Self::build(latency, true, on_change)
+        }
+
+        fn build(
+            latency: std::time::Duration,
+            report_changed_paths: bool,
+            on_change: OnChange,
+        ) -> FolderWatcher {
             let queue = unsafe {
                 dispatch_queue_create(c"ardia.shared-folders.watch".as_ptr(), std::ptr::null())
             };
             let inner = Arc::new(Inner {
                 queue: queue as usize,
                 latency: latency.as_secs_f64().clamp(0.0, LATENCY),
+                report_changed_paths,
                 on_change,
                 state: Mutex::new(State {
                     stream: 0,
@@ -476,6 +386,8 @@ mod platform {
                     closed: false,
                     #[cfg(test)]
                     streams: Arc::default(),
+                    #[cfg(test)]
+                    refuse_streams: false,
                 }),
             });
             FolderWatcher {
@@ -538,6 +450,13 @@ mod platform {
                     ids.as_ptr(),
                 );
                 then();
+            });
+        }
+
+        #[cfg(test)]
+        pub(crate) fn refuse_streams(&self, refuse: bool) {
+            self.post(true, move |info| {
+                info.inner().state.lock().refuse_streams = refuse;
             });
         }
 
@@ -669,6 +588,7 @@ mod platform {
         state: Mutex<State>,
         deliveries: Mutex<Option<Deliveries>>,
         delivery_alive: Arc<std::sync::atomic::AtomicBool>,
+        report_changed_paths: bool,
     }
 
     struct DeliveryAlive(Arc<std::sync::atomic::AtomicBool>);
@@ -717,6 +637,8 @@ mod platform {
         let roots = shared.roots.lock();
         let hit = if rescan {
             roots.iter().map(|root| root.watched.clone()).collect()
+        } else if shared.report_changed_paths {
+            hit_paths(&roots, &changed)
         } else {
             hits(&roots, &changed)
         };
@@ -798,16 +720,28 @@ mod platform {
 
     impl FolderWatcher {
         pub fn with_latency(_latency: std::time::Duration, on_change: OnChange) -> FolderWatcher {
-            Self::new(on_change)
+            Self::build(false, on_change)
+        }
+
+        pub fn with_changed_paths(
+            _latency: std::time::Duration,
+            on_change: OnChange,
+        ) -> FolderWatcher {
+            Self::build(true, on_change)
         }
 
         pub fn new(on_change: OnChange) -> FolderWatcher {
+            Self::build(false, on_change)
+        }
+
+        fn build(report_changed_paths: bool, on_change: OnChange) -> FolderWatcher {
             let (sender, receiver) = mpsc::channel();
             let alive = Arc::new(std::sync::atomic::AtomicBool::new(true));
             let shared = Arc::new(Shared {
                 roots: Mutex::new(Vec::new()),
                 deliveries: Mutex::new(None),
                 delivery_alive: Arc::clone(&alive),
+                report_changed_paths,
                 state: Mutex::new(State {
                     watcher: None,
                     streams: Vec::new(),

@@ -1,9 +1,9 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use ardia_state::history::{History, HistoryEntry, MAX_ENTRIES, MAX_VISIT_TIMES};
 use ardia_state::sync_engine::scope::{Adapter, ApplyRecords, ExtractContext, Extraction};
-use ardia_state::sync_engine::{IndexMap, IndexSet};
+use ardia_state::sync_engine::{IndexMap, IndexSet, canonical};
 use ardia_state::{BrowserState, ProfileId};
 use serde_json::{Value, json};
 
@@ -67,7 +67,10 @@ pub fn local_value(entry: &HistoryEntry) -> HistoryValue {
 }
 
 pub fn visit_of(entry: &HistoryEntry, known: Option<HistoryValue>) -> HistoryValue {
-    let local = local_value(entry);
+    merged_visit(local_value(entry), known)
+}
+
+fn merged_visit(local: HistoryValue, known: Option<HistoryValue>) -> HistoryValue {
     match known {
         Some(known)
             if same_visits(&local.vt, &known.vt)
@@ -101,8 +104,19 @@ pub fn extract_values(
     now: i64,
     base: &dyn Fn(&str) -> Option<Value>,
 ) -> (IndexMap<String, Value>, HashSet<String>, Option<i64>) {
+    let (values, older) = extract_entries(history, now, |key, entry| {
+        visit_of(entry, history_value(base(key).as_ref())).to_value()
+    });
+    (values, older, floor_of(history))
+}
+
+fn extract_entries(
+    history: &History,
+    now: i64,
+    mut value: impl FnMut(&str, &HistoryEntry) -> Value,
+) -> (IndexMap<String, Value>, HashSet<String>) {
     let since = now - HISTORY_KEPT_MS;
-    let mut values = IndexMap::new();
+    let mut values = IndexMap::with_capacity(history.len());
     let mut older = HashSet::new();
     for entry in history.entries() {
         if !is_web_page_url(&entry.url) {
@@ -113,10 +127,10 @@ pub fn extract_values(
             older.insert(key);
             continue;
         }
-        let known = history_value(base(&key).as_ref());
-        values.insert(key, visit_of(entry, known).to_value());
+        let visit = value(&key, entry);
+        values.insert(key, visit);
     }
-    (values, older, floor_of(history))
+    (values, older)
 }
 
 impl Adapter for HistoryAdapter {
@@ -148,19 +162,41 @@ impl Adapter for HistoryAdapter {
         let history = state.history_of(&self.profile)?.clone();
         let now = ardia_state::store::now_ms();
         let since = now - HISTORY_KEPT_MS;
-        let (values, older, floor) = extract_values(&history, now, &|key| cx.base(key));
-        let base_lasts: HashMap<String, i64> = cx
-            .base_keys(HISTORY)
-            .into_iter()
-            .filter_map(|key| history_value(cx.base(&key).as_ref()).map(|v| (key, v.last_visit())))
-            .collect();
-        Some(Extraction::of(values).ignoring(move |key| {
-            if older.contains(key) || !is_web_page_url(record_id(HISTORY, key)) {
-                return true;
+        let floor = floor_of(&history);
+        let outside = |last| last < since || floor.is_some_and(|f| last <= f);
+        let mut ignored = HashSet::new();
+        let (values, older) = extract_entries(&history, now, |key, entry| {
+            let local = local_value(entry);
+            let Some(base) = cx.base_json(key) else {
+                return local.to_value();
+            };
+            let value = local.to_value();
+            if canonical(&value) == base {
+                if outside(local.last_visit()) && cx.state().base.contains_key(key) {
+                    ignored.insert(key.to_owned());
+                }
+                return value;
             }
-            base_lasts
-                .get(key)
-                .is_some_and(|last| *last < since || floor.is_some_and(|f| *last <= f))
+            let known = history_value(serde_json::from_str(base).ok().as_ref());
+            if known.as_ref().is_some_and(|v| outside(v.last_visit()))
+                && cx.state().base.contains_key(key)
+            {
+                ignored.insert(key.to_owned());
+            }
+            merged_visit(local, known).to_value()
+        });
+        for key in cx.base_keys(HISTORY) {
+            if !values.contains_key(&key)
+                && !older.contains(&key)
+                && history_value(cx.base(&key).as_ref()).is_some_and(|v| outside(v.last_visit()))
+            {
+                ignored.insert(key);
+            }
+        }
+        Some(Extraction::of(values).ignoring(move |key| {
+            older.contains(key)
+                || ignored.contains(key)
+                || !is_web_page_url(record_id(HISTORY, key))
         }))
     }
 

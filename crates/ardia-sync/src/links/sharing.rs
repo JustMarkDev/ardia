@@ -16,6 +16,7 @@ fn active_sharer(
     state: &BrowserState,
     owner: &str,
     sharer: &str,
+    devices: &[(String, Value)],
 ) -> bool {
     if let Some(here) = linked_profile_id(doc, state, sharer)
         && let Some(data) = state.profiles[&here].data_id.as_ref()
@@ -31,7 +32,7 @@ fn active_sharer(
     if !app.joined || !pull_settled(app) {
         return true;
     }
-    summary::device_records(scopes).iter().any(|(id, device)| {
+    devices.iter().any(|(id, device)| {
         Some(id) != doc.device_id.as_ref()
             && summary::device_kind_of(Some(device)) == DeviceKind::Mac
             && !device_being_removed(doc, scopes, id)
@@ -48,6 +49,17 @@ pub(super) fn removable_shares(
     state: &BrowserState,
     sync_id: &str,
 ) -> Option<Map<String, Value>> {
+    let devices = summary::device_records(scopes);
+    removable_shares_with(doc, scopes, state, sync_id, &devices)
+}
+
+fn removable_shares_with(
+    doc: &SyncDoc,
+    scopes: &Scopes,
+    state: &BrowserState,
+    sync_id: &str,
+    devices: &[(String, Value)],
+) -> Option<Map<String, Value>> {
     let mut stale = Map::new();
     let Some(app) = scopes.get(APP_SCOPE) else {
         return Some(stale);
@@ -61,7 +73,7 @@ pub(super) fn removable_shares(
         }
         if remote_profile_record(scopes, sharer).is_some()
             && !being_removed(doc, scopes, state, sharer)
-            && active_sharer(doc, scopes, state, sync_id, sharer)
+            && active_sharer(doc, scopes, state, sync_id, sharer, devices)
         {
             return None;
         }
@@ -77,4 +89,14 @@ pub fn shares_its_data(
     sync_id: &str,
 ) -> bool {
     removable_shares(doc, scopes, state, sync_id).is_none()
+}
+
+pub fn shares_its_data_with(
+    doc: &SyncDoc,
+    scopes: &Scopes,
+    state: &BrowserState,
+    sync_id: &str,
+    devices: &[(String, Value)],
+) -> bool {
+    removable_shares_with(doc, scopes, state, sync_id, devices).is_none()
 }

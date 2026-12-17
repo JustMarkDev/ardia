@@ -21,6 +21,7 @@ pub mod summary;
 pub mod telemetry_events;
 pub mod vault;
 mod vault_cloud;
+mod vault_parallel;
 
 #[cfg(all(test, unix))]
 mod crash_tests;
@@ -68,6 +69,7 @@ use vault::{ChainStatus, NewFolderError, Ubiquity, Vault};
 
 pub const CYCLE_MS: u64 = 15_000;
 pub const AFTER_EDIT_MS: u64 = 3_000;
+const FOLDER_WATCH_DEBOUNCE_MS: u64 = 75;
 pub const QUIT_WAIT: Duration = Duration::from_secs(3);
 pub const CHAIN_OUTAGE: &str = "chainOutage";
 pub const RESEED_SCOPES: &str = "reseedScopes";
@@ -95,14 +97,7 @@ pub struct Inner {
     pub status: EngineStatus,
 }
 
-#[derive(Default)]
-struct Schedule {
-    due: Option<Instant>,
-    again: bool,
-    force_passwords: bool,
-    stop: bool,
-    running: bool,
-}
+use vault_parallel::{NextWake, Schedule};
 
 pub type StatusSink = Arc<dyn Fn(&SyncEngine) + Send + Sync>;
 
@@ -982,6 +977,39 @@ impl SyncEngine {
         self.wake.notify_all();
     }
 
+    pub fn watched_folder(&self) -> Option<String> {
+        let doc = self.doc.lock();
+        doc.enabled
+            .then(|| doc.folder.clone())
+            .flatten()
+            .filter(|f| !f.trim().is_empty() && google_drive_account(f).is_none())
+    }
+
+    pub fn note_folder_changed_paths(&self, paths: &[String]) {
+        if !paths.is_empty()
+            && self
+                .inner
+                .try_lock()
+                .is_some_and(|inner| vault_parallel::only_known_vault_paths(&inner.scopes, paths))
+        {
+            return;
+        }
+        self.note_folder_changed();
+    }
+
+    pub fn note_folder_changed(&self) {
+        if self.quitting.load(Ordering::Acquire)
+            || self.stopping.load(Ordering::Acquire)
+            || !self.enabled()
+        {
+            return;
+        }
+        if self.schedule.lock().note_folder_changed(Instant::now()) {
+            ardia_telemetry::counts::count("sync_folder_watch_wakeups");
+            self.wake.notify_all();
+        }
+    }
+
     pub fn enabled(&self) -> bool {
         self.doc.lock().enabled
     }
@@ -1015,8 +1043,9 @@ impl SyncEngine {
             schedule.running = true;
         }
         let result = work();
+        let enabled = self.enabled();
         let mut schedule = self.schedule.lock();
-        schedule.running = false;
+        schedule.finish_run(enabled, Instant::now(), false);
         self.wake.notify_all();
         Some(result)
     }
@@ -1196,7 +1225,7 @@ impl SyncEngine {
         let mut schedule = self.schedule.lock();
         schedule.force_passwords = true;
         if schedule.running {
-            schedule.again = true;
+            schedule.next_wake = NextWake::Immediate;
         }
         schedule.due = Some(Instant::now());
         self.wake.notify_all();
@@ -1808,7 +1837,7 @@ impl SyncEngine {
     ) -> Result<u64, TransportError> {
         let mut inner = self.inner.lock();
         SyncEngine::same_setup(&mut inner, setup)?;
-        let view = CycleView::new(&self.host, self.host.state());
+        let view = CycleView::captured(&self.host);
         {
             let Inner {
                 doc,
@@ -2206,7 +2235,7 @@ impl SyncEngine {
         {
             let mut schedule = self.schedule.lock();
             schedule.due = None;
-            schedule.again = false;
+            schedule.next_wake = NextWake::None;
         }
         let shown = self.inner.lock().doc.lock().folder.clone();
         let drive_account = shown
@@ -2311,7 +2340,7 @@ impl SyncEngine {
         {
             let mut schedule = self.schedule.lock();
             schedule.due = None;
-            schedule.again = false;
+            schedule.next_wake = NextWake::None;
         }
         self.stopping.store(false, Ordering::Release);
         self.settle_settings_without_sync();
@@ -2934,21 +2963,13 @@ fn run_loop(
             schedule.due = None;
             schedule.running = true;
             let force = std::mem::take(&mut schedule.force_passwords);
-            schedule.again = false;
+            schedule.next_wake = NextWake::None;
             (me, force)
         };
         me.cycle(false, job);
         let mut schedule = schedule_lock.lock();
-        schedule.running = false;
         let enabled = me.inner.try_lock().is_none_or(|i| i.doc.lock().enabled);
-        if enabled && schedule.due.is_none() && !schedule.stop {
-            let delay = if std::mem::take(&mut schedule.again) {
-                Duration::ZERO
-            } else {
-                Duration::from_millis(CYCLE_MS)
-            };
-            schedule.due = Some(Instant::now() + delay);
-        }
+        schedule.finish_run(enabled, Instant::now(), true);
         wake.notify_all();
         drop(schedule);
         drop(me);
