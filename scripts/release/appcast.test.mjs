@@ -246,7 +246,6 @@ cp "$source" "$out"
 `;
 
 const stubBinaryDelta = `#!/usr/bin/env bash
-now() { python3 -c 'import time; print(f"{time.time():.3f}")'; }
 command="$1"
 shift
 case "$command" in
@@ -261,11 +260,26 @@ case "$command" in
       esac
     done
     name="\${3##*/}"
-    echo "start $name $(now) $format $compression" >> "$STUB_LOG/binarydelta.log"
-    sleep "\${STUB_DELTA_SECONDS:-0}"
+    echo "start $name $format $compression" >> "$STUB_LOG/binarydelta.log"
+    if [ -n "\${STUB_DELTA_BARRIER_COUNT:-}" ]; then
+      : > "$STUB_LOG/arrived.$$" || exit 1
+      while true; do
+        [ ! -f "$STUB_LOG/barrier-failed" ] || exit 1
+        arrivals=("$STUB_LOG"/arrived.*)
+        (( \${#arrivals[@]} >= STUB_DELTA_BARRIER_COUNT )) && break
+        if (( SECONDS >= 10 )); then
+          : > "$STUB_LOG/barrier-failed"
+          echo "stub: delta barrier timed out (\${#arrivals[@]}/$STUB_DELTA_BARRIER_COUNT arrived)" >&2
+          exit 1
+        fi
+        sleep 0.02
+      done
+    elif [ -n "\${STUB_DELTA_SECONDS:-}" ]; then
+      sleep "$STUB_DELTA_SECONDS"
+    fi
     [ "\${STUB_DELTA_FAIL:-}" != "$name" ] || { echo "stub: no delta" >&2; exit 1; }
     printf 'delta from %s' "$1" > "$3"
-    echo "end $name $(now)" >> "$STUB_LOG/binarydelta.log"
+    echo "end $name" >> "$STUB_LOG/binarydelta.log"
     ;;
   apply)
     mkdir -p "$2"
@@ -635,21 +649,23 @@ function deltaHarness(kinds, { newKind = "gpui", binaryDelta = true, version = "
 
 function deltaRuns(h) {
   const runs = {};
-  for (const line of readFileSync(join(h.log, "binarydelta.log"), "utf8").trim().split("\n")) {
-    const [event, name, time, format, compression] = line.split(" ");
-    runs[name] = { ...runs[name], [event]: Number(time), ...(format ? { format } : {}), ...(compression ? { compression } : {}) };
+  const lines = readFileSync(join(h.log, "binarydelta.log"), "utf8").trim().split("\n");
+  for (const [index, line] of lines.entries()) {
+    const [event, name, format, compression] = line.split(" ");
+    runs[name] = { ...runs[name], [event]: index, ...(format ? { format } : {}), ...(compression ? { compression } : {}) };
   }
   return runs;
 }
 
 test("appcast.sh: the deltas build side by side, each reported, and generate_appcast only signs them", () => {
   const h = deltaHarness([{}, {}, {}]);
-  const { status, out } = h.run({ APPCAST_DELTAS: "3", APPCAST_DELTA_JOBS: "3", STUB_DELTA_SECONDS: "0.25" });
+  const { status, out } = h.run({ APPCAST_DELTAS: "3", APPCAST_DELTA_JOBS: "3", STUB_DELTA_BARRIER_COUNT: "3" });
   assert.equal(status, 0, out);
+  assert.doesNotMatch(out, /delta barrier timed out/);
   assert.match(out, /3 delta\(s\) from build\(s\) 24 23 22, 3 at a time/);
   for (const from of [24, 23, 22]) {
     assert.match(out, new RegExp(`delta from build ${from}: started, Sparkle delta format 4`));
-    assert.match(out, new RegExp(`delta from build ${from}: 0 MB, \\d+% of the zip, in 0m0[0-9]s`));
+    assert.match(out, new RegExp(`delta from build ${from}: 0 MB, \\d+% of the zip, in \\d+m[0-5]\\ds`));
   }
   const runs = Object.values(deltaRuns(h));
   assert.equal(runs.length, 3);
@@ -666,7 +682,8 @@ test("appcast.sh: APPCAST_DELTA_JOBS=1 builds the deltas one after another", () 
   const { status, out } = h.run({ APPCAST_DELTAS: "2", APPCAST_DELTA_JOBS: "1", STUB_DELTA_SECONDS: "0.1" });
   assert.equal(status, 0, out);
   const runs = Object.values(deltaRuns(h)).sort((a, b) => a.start - b.start);
-  assert.ok(runs[1].start >= runs[0].end, JSON.stringify(runs));
+  assert.equal(runs.length, 2);
+  assert.ok(runs[1].start > runs[0].end, JSON.stringify(runs));
   assert.notEqual(h.run({ APPCAST_DELTA_JOBS: "0" }).status, 0);
 });
 
