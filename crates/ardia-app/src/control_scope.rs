@@ -66,7 +66,9 @@ mod tests {
                 file.strip_prefix(root).unwrap().to_owned()
             };
             let relative = relative.to_string_lossy().replace('\\', "/");
-            let control_file = relative.starts_with("control_") || relative == "ipc.rs";
+            let control_file = relative.starts_with("control_")
+                || relative == "ipc.rs"
+                || relative.starts_with("ipc/");
             for line in text.lines() {
                 let Some(rest) = ["pub(crate) static ", "pub static ", "static "]
                     .iter()

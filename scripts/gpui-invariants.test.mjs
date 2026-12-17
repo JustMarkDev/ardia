@@ -500,7 +500,7 @@ test("app and UI files that spawn threads keep their thread::sleep budget", () =
     "control_holds.rs": 1,
     "import_readers/dia_tabs.rs": 2,
     "intro_music.rs": 2,
-    "ipc.rs": 1,
+    "ipc/unix/mod.rs": 1,
     "native_messaging/macos.rs": 1,
     "plugins/official.rs": 1,
     "program_control_recovery.rs": 1,
