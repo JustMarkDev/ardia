@@ -583,17 +583,17 @@ impl BookmarkTree {
         Ok(removed)
     }
 
+    fn ancestor_ids(&self, id: &str) -> impl Iterator<Item = &BookmarkId> {
+        let mut seen = std::collections::HashSet::new();
+        std::iter::successors(self.get(id).and_then(BookmarkNode::parent), |parent| {
+            self.nodes.get(*parent).and_then(BookmarkNode::parent)
+        })
+        .take(self.nodes.len())
+        .take_while(move |parent| seen.insert(*parent))
+    }
+
     pub fn ancestors(&self, id: &str) -> Vec<BookmarkId> {
-        let mut out = Vec::new();
-        let mut at = self.nodes.get(id).and_then(|n| n.parent().cloned());
-        while let Some(parent) = at {
-            if out.contains(&parent) || out.len() > MAX_BOOKMARK_DEPTH {
-                break;
-            }
-            at = self.nodes.get(&parent).and_then(|n| n.parent().cloned());
-            out.push(parent);
-        }
-        out
+        self.ancestor_ids(id).cloned().collect()
     }
 
     pub fn move_node(
@@ -614,7 +614,7 @@ impl BookmarkTree {
         if !matches!(self.nodes.get(parent), Some(BookmarkNode::Folder { .. })) {
             return Err(BookmarkError::NotAFolder);
         }
-        if self.ancestors(parent.as_str()).iter().any(|a| a == id) {
+        if self.ancestor_ids(parent.as_str()).any(|a| a == id) {
             return Err(BookmarkError::Cycle);
         }
         self.detach(id);
@@ -742,7 +742,7 @@ impl BookmarkTree {
     }
 
     pub fn depth_of(&self, id: &str) -> usize {
-        self.ancestors(id).len()
+        self.ancestor_ids(id).count()
     }
 
     pub fn height_of(&self, id: &str) -> usize {
@@ -783,8 +783,7 @@ impl BookmarkTree {
             if removable.contains(id)
                 && !tops.contains(id)
                 && !self
-                    .ancestors(id.as_str())
-                    .iter()
+                    .ancestor_ids(id.as_str())
                     .any(|a| removable.contains(a))
             {
                 tops.push(id.clone());
@@ -938,6 +937,30 @@ mod tests {
         assert_eq!(t.remove("b"), Ok(2));
         assert_eq!(t.remove("bar@default"), Err(BookmarkError::Root));
         assert_eq!(t.remove("zzz"), Err(BookmarkError::Missing));
+    }
+
+    #[test]
+    fn moves_respect_ancestors_beyond_the_depth_limit() {
+        let mut tree = BookmarkTree::new("", 0);
+        let ids = IdGen::with_launch("deep");
+        let bar = tree.bar();
+        let top = tree.add_folder(&ids, &bar, None, "Top", 0).unwrap();
+        let mut deepest = top.clone();
+        for _ in 0..MAX_BOOKMARK_DEPTH + 2 {
+            deepest = tree.add_folder(&ids, &deepest, None, "Child", 0).unwrap();
+        }
+        let before = tree.clone();
+        assert_eq!(
+            tree.move_node(top.as_str(), &deepest, None),
+            Err(BookmarkError::Cycle)
+        );
+        assert_eq!(
+            tree.move_many(std::slice::from_ref(&top), &deepest, None),
+            Ok(0)
+        );
+        assert_eq!(tree, before);
+        assert_eq!(tree.ancestors(deepest.as_str()).last(), Some(&bar));
+        assert_eq!(tree.move_many(&[top, deepest], &tree.other(), None), Ok(1));
     }
 
     #[test]

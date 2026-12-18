@@ -78,9 +78,8 @@ impl BookmarkTree {
         if !self.is_folder(parent.as_str()) {
             return Err(BookmarkError::NotAFolder);
         }
-        let mut above: std::collections::HashSet<BookmarkId> =
-            self.ancestors(parent.as_str()).into_iter().collect();
-        above.insert(parent.clone());
+        let mut above: HashSet<_> = self.ancestor_ids(parent.as_str()).collect();
+        above.insert(parent);
         let mut picked_set = HashSet::new();
         let picked: Vec<_> = ids
             .iter()
@@ -93,18 +92,9 @@ impl BookmarkTree {
         let moving: Vec<_> = picked
             .into_iter()
             .filter(|id| {
-                let mut current = *id;
-                for _ in 0..=MAX_BOOKMARK_DEPTH {
-                    let Some(parent) = self.nodes.get(current).and_then(BookmarkNode::parent)
-                    else {
-                        break;
-                    };
-                    if picked_set.contains(parent) {
-                        return false;
-                    }
-                    current = parent;
-                }
-                true
+                !self
+                    .ancestor_ids(id.as_str())
+                    .any(|parent| picked_set.contains(parent))
             })
             .cloned()
             .collect();

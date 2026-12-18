@@ -244,6 +244,7 @@ impl Tx<'_> {
         parent: BookmarkId,
         index: Option<usize>,
     ) -> Result<(), ActionError> {
+        self.check_bookmark_move_depth(&profile, std::slice::from_ref(&id), &parent)?;
         self.bookmarks_mut(&profile)
             .move_node(id.as_str(), &parent, index)?;
         Ok(())
