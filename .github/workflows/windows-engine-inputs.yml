@@ -70,6 +70,15 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
           filter: blob:none
+          sparse-checkout: |
+            apps/browser/assets/offline-game
+            apps/browser/assets/offline-game-pipeline
+            crates/ardia-engine/src
+            engine
+            packages/ardiacore/ios
+            packages/core-rs
+            scripts/agent
+            scripts/windows/engine
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
@@ -113,14 +122,15 @@ jobs:
             ) &
             pids+=("$!")
           }
-          launch check-inputs python3 scripts/windows/engine/check_inputs.py
+          launch engine-key-js env TMPDIR=/dev/shm node --test --test-name-pattern="two-platform code" engine/engine-key.test.mjs
           launch check-inputs-test python3 scripts/windows/engine/check_inputs_test.py
+          launch launch-memory-test bash -c 'cd engine/ardiacore-linux/tests && python3 -m unittest test_launch_switches.LaunchSwitchTests.test_desktop_memory_policy_matches_across_browser_launchers'
+          launch prebuilt-test python3 scripts/windows/engine/prebuilt_test.py
+          launch check-inputs python3 scripts/windows/engine/check_inputs.py
           launch series-win-test python3 scripts/windows/engine/series_win_test.py
           launch startup-background-test python3 -m unittest discover -s scripts/windows/engine -p startup_background_test.py
           launch launch-switches-test python3 -m unittest discover -s scripts/windows/engine/tests -p test_launch_switches.py
-          launch launch-memory-test bash -c 'cd engine/ardiacore-linux/tests && python3 -m unittest test_launch_switches.LaunchSwitchTests.test_desktop_memory_policy_matches_across_browser_launchers'
           launch profile-path-test python3 -m unittest discover -s scripts/windows/engine/tests -p test_profile_path_normalization.py
-          launch prebuilt-test python3 scripts/windows/engine/prebuilt_test.py
           launch_cc profile-op-policy-cc scripts/windows/engine/tests/profile_op_policy_test.cc "$RUNNER_TEMP/profile_op_policy_test"
           launch_cc region-shape-cc scripts/windows/engine/tests/region_shape_test.cc "$RUNNER_TEMP/region_shape_test"
           launch_cc extension-view-policy-cc scripts/windows/engine/tests/extension_view_policy_test.cc "$RUNNER_TEMP/extension_view_policy_test"
@@ -128,7 +138,6 @@ jobs:
           launch_cc launch-features-cc scripts/windows/engine/tests/launch_features_test.cc "$RUNNER_TEMP/launch_features_test"
           launch page-theme-script-js node --test scripts/windows/engine/tests/page_theme_script.test.mjs
           launch launch-features-js node --test scripts/windows/engine/tests/launch_features.test.mjs
-          launch engine-key-js node --test --test-name-pattern="two-platform code" engine/engine-key.test.mjs
           for pid in "${pids[@]}"; do
             wait "$pid" || true
           done

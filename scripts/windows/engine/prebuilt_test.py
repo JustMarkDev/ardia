@@ -74,7 +74,7 @@ def with_test_paths(commit, blob):
             done = git(*step, env=env)
             if done.returncode != 0:
                 raise AssertionError(f'git {step[0]} failed: {done.stderr.strip()}')
-        return git('write-tree', env=env).stdout.strip()
+        return git('write-tree', '--missing-ok', env=env).stdout.strip()
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
 

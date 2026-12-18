@@ -200,6 +200,60 @@ class AcceptTest(unittest.TestCase):
         self.assertIn('runs or sources engine/patches/build/game-resource.sh', result.stdout)
         self.assertIn('runs or sources scripts/windows/engine/gn_defines.sh', result.stdout)
 
+    def test_a_build_step_cannot_hide_a_script_outside_the_sparse_checkout(self):
+        self.edit('scripts/windows/engine/04-series.sh', 'set -euo pipefail', 'set -euo pipefail\nsource "$AC_REPO/extra.sh"')
+        path = os.path.join(self.root, 'extra.sh')
+        with open(path, 'w') as f:
+            f.write('true\n')
+        for args in (('init', '-q'), ('add', 'extra.sh'), ('update-index', '--skip-worktree', 'extra.sh')):
+            subprocess.run(['git', *args], cwd=self.root, check=True)
+        os.unlink(path)
+        result = self.accept()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('runs or sources extra.sh', result.stdout)
+
+    def test_a_skipped_script_in_a_keyed_tree_still_exposes_transitive_unkeyed_scripts(self):
+        self.edit(
+            'scripts/windows/engine/04-series.sh',
+            'set -euo pipefail',
+            'set -euo pipefail\nsource "$AC_REPO/engine/patches/build/outer.sh"',
+        )
+        outer = os.path.join(self.root, 'engine/patches/build/outer.sh')
+        hidden = os.path.join(self.root, 'hidden.sh')
+        with open(outer, 'w') as f:
+            f.write('source "$AC_REPO/hidden.sh"\n')
+        with open(hidden, 'w') as f:
+            f.write('true\n')
+        for args in (
+            ('init', '-q'),
+            ('add', 'engine/patches/build/outer.sh', 'hidden.sh'),
+            ('update-index', '--skip-worktree', 'engine/patches/build/outer.sh', 'hidden.sh'),
+        ):
+            subprocess.run(['git', *args], cwd=self.root, check=True)
+        os.unlink(outer)
+        os.unlink(hidden)
+        result = self.accept()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('runs or sources hidden.sh', result.stdout)
+
+    def test_a_build_step_cannot_hide_an_unkeyed_directory_outside_the_sparse_checkout(self):
+        self.edit('scripts/windows/engine/04-series.sh', 'set -euo pipefail', 'set -euo pipefail\nls "$AC_REPO/unkeyed_dir"')
+        folder = os.path.join(self.root, 'unkeyed_dir', 'nested')
+        os.makedirs(folder, exist_ok=True)
+        leaf = os.path.join(folder, 'item.txt')
+        with open(leaf, 'w') as f:
+            f.write('data\n')
+        for args in (
+            ('init', '-q'),
+            ('add', 'unkeyed_dir/nested/item.txt'),
+            ('update-index', '--skip-worktree', 'unkeyed_dir/nested/item.txt'),
+        ):
+            subprocess.run(['git', *args], cwd=self.root, check=True)
+        shutil.rmtree(os.path.join(self.root, 'unkeyed_dir'))
+        result = self.accept()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('runs or sources unkeyed_dir', result.stdout)
+
     def test_a_new_file_series_win_reads_must_be_in_the_key(self):
         self.edit('scripts/windows/engine/series_win.py', 'def launch_switches_source():\n',
                   'def launch_switches_source():\n    open(os.path.join(REPO, "README.md")).close()\n')
