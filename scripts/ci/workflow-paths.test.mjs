@@ -253,7 +253,15 @@ test("desktop packaging plans even for foreign OS sources so skipped builds can 
       assert.ok(matched(triggers, path), path);
     }
     assert.match(text, /sparse-checkout: \|\n +version.env\n +scripts\/ci\/gpui-plan.py/);
-    assert.ok(text.includes('"--package", "' + name.split(".")[0] + '", "--base", process.env.BASE'));
+    if (name === "linux.yml") {
+      const depth = YAML.parse(text).jobs.identity.steps.find((step) => step.id === "depth").with.script;
+      assert.ok(depth.includes('["rev-parse", "--verify", "HEAD^2"]'));
+      assert.ok(depth.includes("head !== context.payload.pull_request.head.sha"));
+      assert.ok(depth.includes('"--package", "linux", "--base", "HEAD^1"'));
+      assert.doesNotMatch(depth, /process\.env\.BASE/);
+    } else {
+      assert.ok(text.includes('"--package", "windows", "--base", process.env.BASE'));
+    }
   }
 });
 
@@ -567,6 +575,34 @@ test("Linux GPUI consumers wait only for their own architecture's build", () => 
     assert.equal(jobs[arm64].env.CPU, "arm64");
     assert.doesNotMatch(JSON.stringify([jobs[x64], jobs[arm64]]), /matrix\.cpu/);
   }
+});
+
+test("Linux verification joins both displays and reports failures in X11 then Wayland order", (t) => {
+  const { steps } = YAML.parse(workflow("linux.yml")).jobs["gpui-verify"];
+  const smoke = steps.find((step) => step.id === "smoke").run;
+  const dir = mkdtempSync(join(tmpdir(), "linux-smoke-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const summary = join(dir, "summary");
+  const mock = `
+    mkfifo "$RUNNER_TEMP/ready"
+    exec 3<>"$RUNNER_TEMP/ready"
+    timeout() {
+      echo "$HOME $XDG_RUNTIME_DIR"
+      if [[ "$*" == *--wayland* ]]; then
+        echo ready >&3
+        return 42
+      fi
+      read -r -t 5 <&3 || return 99
+      return 41
+    }
+  `;
+  const result = spawnSync("bash", ["-c", mock + smoke], {
+    encoding: "utf8", timeout: 10000,
+    env: { ...process.env, RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: summary, VERSION: "test", CPU: "x64", HAS_LOADER: "true", HAS_WAYLAND: "true", ENGINE_EXACT: "true", DRM_CHECK: "false" },
+  });
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stdout, /::group::x11\n.*x11-home .*x11-runtime\n::endgroup::[\s\S]+::group::wayland\n.*wayland-home .*wayland-runtime\n::endgroup::/);
+  assert.match(readFileSync(summary, "utf8"), /\| x11 \| \d+ \| 41 \|\n\| wayland \| \d+ \| 42 \|/);
 });
 
 test("Windows sparse checkouts keep build inputs separate from packaging and smoke inputs", (t) => {

@@ -177,7 +177,7 @@ test("tune-runner.sh detects Windows CPU fallback and skips Linux sysctls", () =
   );
 });
 
-test("GPUI shards clear eatmydata after package setup and smoke, release, and ASan jobs keep it disabled", () => {
+test("GPUI Linux jobs isolate eatmydata from tests, smoke, release, and ASan", () => {
   const load = (name) => YAML.parse(readFileSync(join(REPO, ".github/workflows", name), "utf8"));
   const eatmydataValues = (job) =>
     (job.steps || [])
@@ -198,7 +198,20 @@ test("GPUI shards clear eatmydata after package setup and smoke, release, and AS
   const linux = load("linux.yml");
   for (const id of ["gpui-verify", "gpui-verify-arm64"]) {
     assert.ok(linux.jobs[id], `linux.yml defines ${id}`);
-    assert.deepEqual(eatmydataValues(linux.jobs[id]), ["false"], `linux.yml ${id} must not preload eatmydata`);
+    const { steps } = linux.jobs[id];
+    assert.deepEqual(eatmydataValues(linux.jobs[id]), ["true"]);
+    const start = steps.findIndex((step) => step.id === "runtime-start");
+    assert.equal(steps[start - 1].uses, "./.github/actions/tune-runner");
+    assert.match(steps[start].run, /sudo LD_PRELOAD="\${LD_PRELOAD%%:\*}"/);
+    assert.match(steps[start].run, /echo "LD_PRELOAD=" >> "\$GITHUB_ENV"/);
+    const wait = steps.findIndex((step) => step.name === "Wait for runtime and display tools");
+    assert.ok(wait > start);
+    const overlap = steps.slice(start + 1, wait);
+    assert.ok(overlap.some((step) => step.uses?.startsWith("actions/download-artifact@")));
+    assert.ok(overlap.some((step) => step.id === "ubo"));
+    assert.ok(overlap.some((step) => step.id === "prep"));
+    assert.ok(wait < steps.findIndex((step) => step.id === "ci-package"));
+    assert.ok(wait < steps.findIndex((step) => step.id === "smoke"));
   }
   for (const id of ["gpui-x64", "gpui-arm64"]) {
     assert.ok(linux.jobs[id], `linux.yml defines ${id}`);

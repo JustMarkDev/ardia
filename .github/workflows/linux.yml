@@ -151,7 +151,6 @@ jobs:
           echo "Ardia $version, Linux GPUI build $build ($(git rev-parse --short HEAD))" >> "$GITHUB_STEP_SUMMARY"
       - id: depth
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
           BEFORE: ${{ github.event.before }}
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         with:
@@ -172,9 +171,11 @@ jobs:
               const land = labels.includes("land");
               draftSkipped = Boolean(pr.draft) && !fullCi && !land;
               full = build = arm64 = fullCi;
-              if (!draftSkipped && !full && process.env.BASE) {
+              if (!draftSkipped && !full) {
                 try {
-                  ({ full, build, arm64 = false } = JSON.parse(execFileSync("python3", ["-I", "scripts/ci/gpui-plan.py", "--package", "linux", "--base", process.env.BASE], { encoding: "utf8" })));
+                  const head = execFileSync("git", ["rev-parse", "--verify", "HEAD^2"], { encoding: "utf8" }).trim();
+                  if (head !== context.payload.pull_request.head.sha) throw new Error("unexpected PR merge parents");
+                  ({ full, build, arm64 = false } = JSON.parse(execFileSync("python3", ["-I", "scripts/ci/gpui-plan.py", "--package", "linux", "--base", "HEAD^1"], { encoding: "utf8" })));
                 } catch (error) {
                   core.warning(`the packaging diff failed, so this runs the full checks: ${error.message}`);
                   full = build = arm64 = true;
@@ -991,9 +992,44 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
-      - uses: ./.github/actions/tune-runner
       - name: Free disk
         run: scripts/ci/free-disk.sh
+      - id: apt-meta
+        run: |
+          echo "key=apt-v3-ubuntu-24.04-${{ env.MACHINE }}-linux-verify-$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+          echo "ARDIA_APT_CACHE=$HOME/.cache/ardia-apt" >> "$GITHUB_ENV"
+      - id: apt-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/ardia-apt
+          key: ${{ steps.apt-meta.outputs.key }}
+          restore-keys: apt-v3-ubuntu-24.04-${{ env.MACHINE }}-linux-verify-
+      - uses: ./.github/actions/tune-runner
+        with:
+          eatmydata: "true"
+      - name: Start runtime and display tools
+        id: runtime-start
+        run: |
+          set -euo pipefail
+          echo "LD_PRELOAD=" >> "$GITHUB_ENV"
+          rm -f "$RUNNER_TEMP/apt-runtime.status"
+          nohup bash -s >"$RUNNER_TEMP/apt-runtime.log" 2>&1 <<'EOF' &
+          if [[ ${LD_PRELOAD:-} == *libeatmydata* ]]; then
+            sudo() { command sudo LD_PRELOAD="${LD_PRELOAD%%:*}" "$@"; }
+            export -f sudo
+          fi
+          rc=0
+          scripts/linux/apt-install.sh \
+            xvfb xauth libvulkan1 mesa-vulkan-drivers bubblewrap \
+            libnss3 libnspr4 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64 libcups2t64 libdbus-1-3 \
+            libx11-6 libx11-xcb1 libxcb1 libxcb-xinput0 libxcb-xkb1 libxcomposite1 libxcursor1 libxdamage1 libxext6 libxfixes3 libxi6 libxinerama1 libxrandr2 libxtst6 libxkbcommon0 libxkbcommon-x11-0 \
+            libwayland-client0 libwayland-cursor0 libwayland-egl1 libfontconfig1 libfreetype6 gnome-keyring \
+            libgbm1 libdrm2 libexpat1 libcairo2 libpango-1.0-0 libudev1 libasound2t64 libglib2.0-0t64 \
+            libgtk-3-0t64 libsecret-1-0 xz-utils zstd curl openssl dbus-x11 \
+            gdb xcompmgr ffmpeg sway grim wtype wf-recorder || rc=$?
+          echo "$rc" >"$RUNNER_TEMP/apt-runtime.status.part"
+          mv "$RUNNER_TEMP/apt-runtime.status.part" "$RUNNER_TEMP/apt-runtime.status"
+          EOF
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
@@ -1006,35 +1042,12 @@ jobs:
         uses: ./.github/actions/ubo
         with:
           out_dir: ${{ runner.temp }}/gpui-ubo
-      - id: apt-meta
-        run: |
-          echo "key=apt-v3-ubuntu-24.04-${{ env.MACHINE }}-linux-verify-$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
-          echo "ARDIA_APT_CACHE=$HOME/.cache/ardia-apt" >> "$GITHUB_ENV"
-      - id: apt-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: ~/.cache/ardia-apt
-          key: ${{ steps.apt-meta.outputs.key }}
-          restore-keys: apt-v3-ubuntu-24.04-${{ env.MACHINE }}-linux-verify-
       - id: appimage-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ardia-appimage
           key: linux-appimage-v1-${{ env.CPU }}-${{ hashFiles('scripts/linux/linux_formats.py') }}
           restore-keys: linux-appimage-v1-${{ env.CPU }}-
-      - name: Runtime and display tools
-        run: |
-          scripts/linux/apt-install.sh \
-            xvfb xauth libvulkan1 mesa-vulkan-drivers bubblewrap \
-            libnss3 libnspr4 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64 libcups2t64 libdbus-1-3 \
-            libx11-6 libx11-xcb1 libxcb1 libxcb-xinput0 libxcb-xkb1 libxcomposite1 libxcursor1 libxdamage1 libxext6 libxfixes3 libxi6 libxinerama1 libxrandr2 libxtst6 libxkbcommon0 libxkbcommon-x11-0 \
-            libwayland-client0 libwayland-cursor0 libwayland-egl1 libfontconfig1 libfreetype6 gnome-keyring \
-            libgbm1 libdrm2 libexpat1 libcairo2 libpango-1.0-0 libudev1 libasound2t64 libglib2.0-0t64 \
-            libgtk-3-0t64 libsecret-1-0 xz-utils zstd curl openssl dbus-x11 \
-            gdb xcompmgr ffmpeg sway grim wtype wf-recorder
-          if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" != 0 ]; then
-            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          fi
       - id: engine-key
         run: echo "tree=$(engine/engine-key.sh --platform linux)" >> "$GITHUB_OUTPUT"
       - id: engine-cache
@@ -1080,9 +1093,28 @@ jobs:
             echo "has_wayland=$has_wayland"
           } >> "$GITHUB_OUTPUT"
           echo "Linux engine: $engine_dir (libardia_app.so loader: $has_loader, this commit's own engine: $engine_exact, native Wayland: $has_wayland)"
+      - name: Wait for runtime and display tools
+        if: ${{ !cancelled() && steps.runtime-start.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          status="$RUNNER_TEMP/apt-runtime.status"
+          deadline=$((SECONDS + 600))
+          until [ -f "$status" ] || (( SECONDS >= deadline )); do sleep 0.5; done
+          cat "$RUNNER_TEMP/apt-runtime.log"
+          if [ ! -f "$status" ]; then
+            echo "::error::Linux runtime packages did not finish in 10 minutes"
+            exit 1
+          fi
+          rc=$(cat "$status")
+          if [ "$rc" != 0 ]; then
+            echo "::error::Linux runtime packages failed with exit code $rc"
+            exit 1
+          fi
+          if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" != 0 ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
       - name: Package Linux GPUI (CI)
         id: ci-package
-        if: ${{ !cancelled() && steps.prep.outcome == 'success' }}
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/linux"
@@ -1124,6 +1156,15 @@ jobs:
             echo "$((SECONDS - started)) $rc" >"$logs/$kind.time"
             return "$rc"
           }
+          run_smoke() {
+            local root="$RUNNER_TEMP/smoke-env/$1"
+            shift
+            export HOME="$root-home" XDG_RUNTIME_DIR="$root-runtime"
+            unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME XDG_STATE_HOME
+            mkdir -p "$RUNNER_TEMP/smoke-env" || return
+            mkdir -m 700 "$HOME" "$XDG_RUNTIME_DIR" || return
+            timeout -k 30s 10m dbus-run-session -- node scripts/linux/smoke-gpui.mjs "$@"
+          }
           x11_rc=0
           wayland_rc=""
           drm_rc=""
@@ -1140,10 +1181,11 @@ jobs:
               echo "::notice::the Linux engine is the nearest published one, not this commit's own, so a page that loads but never paints is a warning here"
               smoke_args+=(--allow-unpainted)
             fi
-            timeout -k 30s 10m node scripts/linux/smoke-gpui.mjs "${smoke_args[@]}" >"$logs/x11.log" 2>&1 || rc=$?
+            run_smoke x11 "${smoke_args[@]}" || rc=$?
             echo "$((SECONDS - started)) $rc" >"$logs/x11.time"
             exit "$rc"
-          ) || x11_rc=$?
+          ) >"$logs/x11.log" 2>&1 &
+          x11_pid=$!
           if [ "$HAS_LOADER" = true ]; then
             wayland_rc=0
             (
@@ -1154,18 +1196,23 @@ jobs:
                 if [ "$HAS_WAYLAND_SWITCH" != true ]; then missing+=("the ardia-shared-wayland-display switch in chrome"); fi
                 missing_text=$(printf '%s and ' "${missing[@]}")
                 missing_text=${missing_text% and }
-                echo "::notice::the nearest published Linux engine lacks $missing_text (#6716); skipping the native Wayland smoke" >"$logs/wayland.log"
+                echo "::notice::the nearest published Linux engine lacks $missing_text (#6716); skipping the native Wayland smoke"
                 touch "$logs/wayland.skipped" || rc=1
               else
                 wayland_args=(--wayland --record --package "$package" --out "$RUNNER_TEMP/smoke-gpui-wayland" --expected-version "$VERSION" --require-ubo)
                 if [ "$ENGINE_EXACT" != true ]; then
                   wayland_args+=(--allow-chrome-input-gap)
                 fi
-                timeout -k 30s 10m node scripts/linux/smoke-gpui.mjs "${wayland_args[@]}" >"$logs/wayland.log" 2>&1 || rc=$?
+                run_smoke wayland "${wayland_args[@]}" || rc=$?
               fi
               echo "$((SECONDS - started)) $rc" >"$logs/wayland.time"
               exit "$rc"
-            ) || wayland_rc=$?
+            ) >"$logs/wayland.log" 2>&1 &
+            wayland_pid=$!
+          fi
+          wait "$x11_pid" || x11_rc=$?
+          if [ "$HAS_LOADER" = true ]; then
+            wait "$wayland_pid" || wayland_rc=$?
           fi
           if [ "$DRM_CHECK" = true ]; then
             drm_rc=0
@@ -1194,7 +1241,7 @@ jobs:
             cat "$RUNNER_TEMP/drm/drm-check.md" >> "$GITHUB_STEP_SUMMARY"
           fi
           failed=0
-          [ -z "$x11_rc" ] || [ "$x11_rc" = 0 ] || failed=1
+          [ "$x11_rc" = 0 ] || failed=1
           [ -z "$wayland_rc" ] || [ "$wayland_rc" = 0 ] || failed=1
           if [ -n "$drm_rc" ] && [ "$drm_rc" != 0 ]; then
             echo "::error::Widevine video doesn't play in Ardia-$VERSION-linux-$CPU.tar.xz (drm-check.md above)"
