@@ -1039,6 +1039,14 @@ impl MacWindowState {
         }
     }
 
+    fn take_hidden_sharing_indicator(&mut self) -> Option<Retained<NSView>> {
+        if !std::mem::take(&mut self.sharing_indicator_hidden_by_us) {
+            return None;
+        }
+        traffic_lights::sharing_indicator(self.native_window())
+            .filter(|indicator| indicator.isHidden())
+    }
+
     pub(super) fn move_traffic_light(&mut self) {
         self.fade_traffic_lights();
         if self.traffic_light_position.is_none()
@@ -2597,6 +2605,7 @@ impl Drop for MacWindow {
         this.input_handler.take();
         this.visibility_callback.take();
         let blurred_view = this.blurred_view.take();
+        let hidden_sharing_indicator = this.take_hidden_sharing_indicator();
         if let Some(mut detached) = detached {
             if !host_closed {
                 if layout_writes::in_layout_or_display_callback()
@@ -2618,6 +2627,9 @@ impl Drop for MacWindow {
                     detached.defer_chrome_restore();
                 } else {
                     detached.restore_chrome();
+                    if let Some(indicator) = &hidden_sharing_indicator {
+                        indicator.setHidden(false);
+                    }
                 }
             }
             foreground_executor
@@ -2625,6 +2637,9 @@ impl Drop for MacWindow {
                     layout_writes::after_callbacks().await;
                     if !host_closed && in_callbacks {
                         detached.restore_chrome();
+                        if let Some(indicator) = &hidden_sharing_indicator {
+                            indicator.setHidden(false);
+                        }
                     }
                     detached.finish(native_views.into_iter().chain(blurred_view), host_closed);
                     if let Some(glass) = glass {
