@@ -435,11 +435,50 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
     }
   }
 
+  const attrObservers = new Map();
+  const notifyAttribute = (target, name) => {
+    const watchers = attrObservers.get(target);
+    if (!watchers) return;
+    for (const watcher of [...watchers]) {
+      if (watcher.filter && !watcher.filter.includes(name)) continue;
+      if (watcher.pending) continue;
+      watcher.pending = true;
+      queueMicrotask(() => {
+        watcher.pending = false;
+        if (watcher.active) watcher.cb([{ type: "attributes", target, attributeName: name }], watcher.observer);
+      });
+    }
+  };
   class MutationObserver {
+    #cb;
+    #entries = [];
+    constructor(cb) {
+      this.#cb = cb;
+    }
     observe(target, options) {
       observed.push({ target, options });
+      if (options?.attributes && typeof this.#cb === "function") {
+        const entry = {
+          target,
+          cb: this.#cb,
+          observer: this,
+          filter: options.attributeFilter,
+          active: true,
+          pending: false,
+        };
+        this.#entries.push(entry);
+        let set = attrObservers.get(target);
+        if (!set) attrObservers.set(target, (set = new Set()));
+        set.add(entry);
+      }
     }
-    disconnect() {}
+    disconnect() {
+      for (const entry of this.#entries) {
+        entry.active = false;
+        attrObservers.get(entry.target)?.delete(entry);
+      }
+      this.#entries.length = 0;
+    }
   }
 
   const document = new Document();
@@ -458,6 +497,7 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
     },
     document,
     navigator,
+    __notifyAttr: notifyAttribute,
     EventTarget,
     Event,
     MouseEvent,
@@ -1830,8 +1870,15 @@ const EYE_PAGE = `
   class HTMLInputElement extends HTMLElement {
     constructor() {
       super({ localName: "input" });
-      this.type = "text";
+      this._type = "text";
       this.value = "";
+    }
+    get type() {
+      return this._type;
+    }
+    set type(value) {
+      this._type = value;
+      __notifyAttr(this, "type");
     }
     getBoundingClientRect() {
       return { width: 240, height: 32, left: 0, right: 240, top: 0, bottom: 32 };
@@ -2853,4 +2900,89 @@ test("a click's live activation still asks for the screen", () => {
   const { mediaDevices, asks } = displayMediaPage({ active: true, everActive: true });
   mediaDevices.getDisplayMedia({ video: true });
   assert.equal(asks().length, 1);
+});
+
+test("the Linux password eye keeps the document input listener off on plain text fields and tracks type flips", async () => {
+  const env = loadPageScript({ scriptPath: linuxScriptPath, top: false });
+  const eye = vm.runInContext(EYE_PAGE, env.context);
+  const inputCount = () => env.listenerTypes(env.document).filter((t) => t === "input").length;
+  const tick = () => new Promise((resolve) => queueMicrotask(resolve));
+
+  const input = vm.runInContext("new HTMLInputElement()", env.context);
+  env.document.activeElement = input;
+  env.document.dispatchEvent(new env.sandbox.Event("focusin", { target: input }));
+  assert.equal(inputCount(), 0, "typing into a plain text field registers no document input listener");
+
+  input.type = "password";
+  await tick();
+  assert.equal(inputCount(), 1, "flipping a focused text field to password attaches input");
+  typeIntoFocused(env, input, "hunter2");
+  assert.equal(eye.host.style.display, "block");
+
+  input.type = "text";
+  await tick();
+  assert.equal(eye.host.style.display, "none");
+  assert.equal(inputCount(), 0, "flipping an unrevealed password field back to text detaches input");
+
+  env.document.activeElement = null;
+  env.document.dispatchEvent(new env.sandbox.Event("focusout", { target: input }));
+  env.flushTimers();
+  env.document.activeElement = input;
+  env.document.dispatchEvent(new env.sandbox.Event("focusin", { target: input }));
+  assert.equal(inputCount(), 0, "a previously typed field refocused as text skips the input listener");
+
+  input.type = "password";
+  await tick();
+  assert.equal(eye.host.style.display, "block");
+  assert.equal(inputCount(), 1, "flipping back to password while showing the eye re-attaches input");
+  typeIntoFocused(env, input, "");
+  assert.equal(eye.host.style.display, "none");
+
+  const broken = loadPageScript({
+    scriptPath: linuxScriptPath,
+    top: false,
+    overrides: {
+      MutationObserver: class {
+        observe() {
+          throw new Error("blocked");
+        }
+        disconnect() {}
+      },
+    },
+  });
+  vm.runInContext(EYE_PAGE, broken.context);
+  const fallbackInput = vm.runInContext("new HTMLInputElement()", broken.context);
+  broken.document.activeElement = fallbackInput;
+  broken.document.dispatchEvent(new broken.sandbox.Event("focusin", { target: fallbackInput }));
+  assert.equal(broken.listenerTypes(broken.document).filter((t) => t === "input").length, 1, "observer failure falls back to the input listener");
+});
+
+const linuxSitePeekClick = ({ scripted }) => {
+  const env = loadPageScript({ scriptPath: linuxScriptPath, top: true });
+  env.receive("peekConfig", JSON.stringify({ otherSites: true }));
+  vm.runInContext(`addEventListener("click", (e) => { if (!e.isTrusted) e.stopImmediatePropagation(); }, true);`, env.context);
+  const away = env.createHtmlLink({ href: "https://other.example/story" });
+  const path = [away, env.document, env.sandbox];
+  const along = [env.sandbox, env.document, away];
+  env.sandbox.dispatchEvent(new env.sandbox.MouseEvent("mousedown", { path, target: away, timeStamp: 10 }));
+  env.sandbox.dispatchEvent(new env.sandbox.MouseEvent("mouseup", { path, target: away, timeStamp: 12 }));
+  if (scripted) env.dispatchAlong(along, new env.sandbox.MouseEvent("click", { path, target: away, isTrusted: false, timeStamp: 12 }));
+  const click = new env.sandbox.MouseEvent("click", { path, target: away, isTrusted: true, timeStamp: 12 });
+  click.bubbles = true;
+  env.dispatchAlong(along, click);
+  env.flushTimers();
+  return { click, peeks: env.messages.filter((m) => m.kind === "peek") };
+};
+
+test("a trusted Linux site link click through capture and bubbling peeks the other site", () => {
+  const { click, peeks } = linuxSitePeekClick({ scripted: false });
+  assert.equal(click.defaultPrevented, true);
+  assert.equal(peeks.length, 1);
+  assert.equal(peeks[0].data.url, "https://other.example/story");
+});
+
+test("a scripted click cancels a pending Linux site peek at window capture ahead of page stopImmediatePropagation", () => {
+  const { click, peeks } = linuxSitePeekClick({ scripted: true });
+  assert.equal(click.defaultPrevented, false);
+  assert.deepEqual(peeks, []);
 });

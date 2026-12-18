@@ -1230,6 +1230,7 @@
     eyeField = el;
     eyeHost.style.display = "block";
     placeEye();
+    syncEyeInput();
   });
   let eyeListening = false;
   const onEyeInput = guard((e) => {
@@ -1273,42 +1274,73 @@
     apply(method, window, ["resize", onEyeResize]);
   };
   let eyeInputListening = false;
+  let eyeTyping = false;
   const activeIsInput = () => {
     const active = document.activeElement;
     return !!active && (typeof HTMLInputElement === "function" ? active instanceof HTMLInputElement : active.localName === "input");
+  };
+  let typeWatch = null;
+  let typeWatched = null;
+  const watchType = (el) => {
+    if (el === typeWatched) return true;
+    if (typeWatch) {
+      try {
+        typeWatch.disconnect();
+      } catch {
+        typeWatch = null;
+      }
+    }
+    typeWatched = null;
+    if (!el) return true;
+    try {
+      const observer = typeWatch || new nativeMutationObserver(updateEye);
+      observer.observe(el, { attributes: true, attributeFilter: ["type"] });
+      typeWatch = observer;
+      typeWatched = el;
+      return true;
+    } catch {
+      return false;
+    }
   };
   const syncEyeInput = () => {
     if (revealedField && revealedField.isConnected === false) conceal();
     if (eyeField && eyeField.isConnected === false) hideEye();
     const active = document.activeElement;
-    const onInput = !!active && (typeof HTMLInputElement === "function" ? active instanceof HTMLInputElement : active.localName === "input");
-    if (!eyeField && !revealedField && !(onInput && isPassword(active))) setEyeListeners(false);
-    if (!onInput && !eyeField && !revealedField) setEyeInput(false);
+    const onInput = activeIsInput();
+    const onPassword = onInput && isPassword(active);
+    if (!eyeField && !revealedField && !onPassword) setEyeListeners(false);
+    const watched = watchType(onInput ? active : null);
+    if (!onInput && !eyeField && !revealedField) setEyeInput(false, false);
+    else if (eyeInputListening) setEyeInput(true, onPassword || !!eyeField || !!revealedField || !watched);
   };
   const onEyeInputFocusOut = guard(syncEyeInput);
-  const setEyeInput = (on) => {
+  const setEyeInput = (on, typing) => {
+    if (typing !== eyeTyping) {
+      eyeTyping = typing;
+      const inputMethod = typing ? listen : unlisten;
+      apply(inputMethod, document, ["input", onEyeInput, true]);
+    }
     if (on === eyeInputListening) return;
     eyeInputListening = on;
     const method = on ? listen : unlisten;
-    apply(method, document, ["input", onEyeInput, true]);
     apply(method, document, ["focusout", onEyeInputFocusOut, true]);
   };
-  setEyeInput(activeIsInput());
+  setEyeInput(activeIsInput(), false);
+  syncEyeInput();
   addEventListener("submit", conceal, true);
   addEventListener("pagehide", conceal, true);
   document.addEventListener(
     "focusin",
     guard((e) => {
       const el = e.target instanceof HTMLInputElement ? e.target : document.activeElement;
-      if (el instanceof HTMLInputElement) setEyeInput(true);
+      if (el instanceof HTMLInputElement) setEyeInput(true, eyeTyping);
       if (el instanceof HTMLInputElement && isPassword(el)) {
         setEyeListeners(true);
         updateEye();
       } else if (eyeListening) {
         updateEye();
-      } else if (eyeInputListening) {
-        syncEyeInput();
       }
+      if (eyeInputListening) syncEyeInput();
     }),
     true,
   );

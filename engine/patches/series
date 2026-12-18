@@ -175,6 +175,7 @@ chromium chromium-extension-tab-opener.patch
 chromium chromium-hidden-window-navigate.patch
 chromium chromium-hosted-link-preview.patch linux
 chromium chromium-idle-timers-off.patch mac,linux
+chromium chromium-isolated-world-trusted-events.patch linux,win
 
 layer engine/chromium
 layer engine/ardiacore mac

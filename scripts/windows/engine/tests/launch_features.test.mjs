@@ -89,3 +89,22 @@ test("a page script Windows compiles is one of the optimized shared copies, neve
   const copies = read("../../../../engine/ardiacore-linux/copies.tsv");
   assert.match(copies, /^packages\/ardiacore\/ios\/page_script\.js\tardia\/core\/page_script\.js$/m);
 });
+
+test("Linux and Windows isolated page worlds skip untrusted UI events in Blink while preserving input", () => {
+  const series = read("../../../../engine/patches/series");
+  assert.match(series, /^chromium chromium-isolated-world-trusted-events\.patch linux,win$/m);
+  const patch = read("../../../../engine/patches/chromium-isolated-world-trusted-events.patch");
+  const linksWorld = cppString(read("../src/ardia/win/page_links_internal.h"), "kWorld[]");
+  assert.match(patch, /\+  bool ignore_untrusted_ui_events = false;/);
+  assert.ok(patch.includes(`+    if (name == "${linksWorld}")`), `Blink patch matches kWorld (${linksWorld})`);
+  assert.match(patch, /\+  if \(world\.IgnoresUntrustedUIEvents\(\)\) \{/);
+  assert.match(patch, /\+            event->currentTarget\(\)->ToLocalDOMWindow\(\)\)/);
+  assert.match(patch, /\+          world\.SetPendingMouseClickTarget\(target_key\);/);
+  assert.match(patch, /\+          world\.ClearPendingMouseClickTarget\(\);/);
+  assert.match(patch, /\+          allow_site_cancel = world\.AllowUntrustedClick\(target_key, event\);/);
+  assert.match(patch, /\+    DOMWrapperWorld::ClearAllowedUntrustedClick\(event_\);/);
+  assert.match(patch, /\+    DOMWrapperWorld::ClearAllowedUntrustedClick\(&event\);/);
+  const agent = read("../../../../engine/ardiacore-linux/src/ardia/linux/renderer/ac_linux_page_agent.cc");
+  assert.match(agent, /info\.ignore_untrusted_ui_events = true;/);
+  assert.match(agent, /const blink::WebString& PageScriptSource\(\)/);
+});

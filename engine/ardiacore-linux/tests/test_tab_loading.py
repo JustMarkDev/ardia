@@ -466,5 +466,303 @@ class TabLoadingTests(unittest.TestCase):
         self.assertIn('data.Set("isLoading", shows_loading_ui);', sent)
 
 
+ISOLATED_WORLD_PATCH = SOURCE.parents[1] / 'patches/chromium-isolated-world-trusted-events.patch'
+
+
+def extract_added_block(patch_text, file_path, start_line, end_line):
+    in_file = False
+    added = []
+    for line in patch_text.splitlines():
+        if line.startswith('diff --git '):
+            in_file = line.endswith(' b/' + file_path)
+            continue
+        if in_file and line.startswith('+') and not line.startswith('+++'):
+            added.append(line[1:])
+    start = next(i for i, line in enumerate(added) if start_line in line)
+    end = next(i for i in range(start, len(added)) if added[i] == end_line)
+    return '\n'.join(added[start:end + 1])
+
+
+def patched_hunks(patch_text, file_path):
+    hunks = []
+    in_file = False
+    for line in patch_text.splitlines():
+        if line.startswith('diff --git '):
+            in_file = line.endswith(' b/' + file_path)
+            continue
+        if not in_file or line.startswith(('---', '+++', 'index ')):
+            continue
+        if line.startswith('@@'):
+            hunks.append({'header': line, 'lines': []})
+        elif hunks and not line.startswith('-'):
+            hunks[-1]['lines'].append(line[1:])
+    return hunks
+
+
+class IsolatedWorldDispatchExitTests(unittest.TestCase):
+    def assert_cleanup_at_dispatch_exit(self, file_path, function, before, cleanup, after):
+        hunks = [hunk for hunk in patched_hunks(ISOLATED_WORLD_PATCH.read_text(), file_path) if cleanup[0] in '\n'.join(hunk['lines'])]
+        self.assertEqual(len(hunks), 1, f'{file_path} clears the allowed click once')
+        self.assertIn(function, hunks[0]['header'])
+        lines = [line.strip() for line in hunks[0]['lines']]
+        start = lines.index(cleanup[0])
+        self.assertEqual(lines[start - 1], before)
+        self.assertEqual(lines[start:start + len(cleanup)], cleanup)
+        self.assertEqual(next(line for line in lines[start + len(cleanup):] if line), after)
+
+    def test_node_dispatch_clears_the_allowed_click_after_listeners_run(self):
+        self.assert_cleanup_at_dispatch_exit(
+            'third_party/blink/renderer/core/dom/events/event_dispatcher.cc',
+            'EventDispatcher::DispatchEventPostProcess(',
+            'event_->SetEventPhase(Event::PhaseType::kNone);',
+            ['if (!event_->isTrusted() && event_->type() == event_type_names::kClick) {',
+             'DOMWrapperWorld::ClearAllowedUntrustedClick(event_);',
+             '}'],
+            '// 8. Set event\'s currentTarget attribute to null.',
+        )
+
+    def test_target_dispatch_clears_the_allowed_click_before_returning(self):
+        self.assert_cleanup_at_dispatch_exit(
+            'third_party/blink/renderer/core/dom/events/event_target.cc',
+            'EventTarget::DispatchEventInternal(Event& event)',
+            'event.SetEventPhase(Event::PhaseType::kNone);',
+            ['if (!event.isTrusted() && event.type() == event_type_names::kClick) {',
+             'DOMWrapperWorld::ClearAllowedUntrustedClick(&event);',
+             '}'],
+            'return dispatch_result;',
+        )
+
+
+@unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'a C++ compiler is required')
+class IsolatedWorldTrustedEventsTests(unittest.TestCase):
+    def test_blink_isolated_world_filter_and_per_event_site_cancel_handoff(self):
+        patch_text = ISOLATED_WORLD_PATCH.read_text()
+        world_methods = extract_added_block(
+            patch_text,
+            'third_party/blink/renderer/platform/bindings/dom_wrapper_world.h',
+            'static void ClearAllowedUntrustedClick(const void* event)',
+            '    return true;',
+        )
+        invoke_guard = extract_added_block(
+            patch_text,
+            'third_party/blink/renderer/bindings/core/v8/js_based_event_listener.cc',
+            'DOMWrapperWorld& world = GetWorld();',
+            '  if (!event->CanBeDispatchedInWorld(world))',
+        )
+        dispatcher_cleanup = extract_added_block(
+            patch_text,
+            'third_party/blink/renderer/core/dom/events/event_dispatcher.cc',
+            'if (!event_->isTrusted() && event_->type() == event_type_names::kClick)',
+            '  }',
+        )
+        target_cleanup = extract_added_block(
+            patch_text,
+            'third_party/blink/renderer/core/dom/events/event_target.cc',
+            'if (!event.isTrusted() && event.type() == event_type_names::kClick)',
+            '  }',
+        )
+        harness = f'''
+#include <cstdint>
+#include <cstdio>
+#include <string_view>
+
+static bool g_main_thread = true;
+static bool IsMainThread() {{ return g_main_thread; }}
+
+namespace event_type_names {{
+constexpr std::string_view kClick = "click";
+constexpr std::string_view kMousedown = "mousedown";
+constexpr std::string_view kMouseup = "mouseup";
+constexpr std::string_view kKeydown = "keydown";
+constexpr std::string_view kPointerdown = "pointerdown";
+}}
+
+struct LocalDOMWindow {{}};
+
+struct EventTarget {{
+  LocalDOMWindow* window = nullptr;
+  LocalDOMWindow* ToLocalDOMWindow() {{ return window; }}
+}};
+
+struct DOMWrapperWorld {{
+  static inline uintptr_t allowed_untrusted_click_event_ = 0;
+  static inline uintptr_t allowed_untrusted_click_target_ = 0;
+  static inline int32_t allowed_untrusted_click_world_id_ = 0;
+  int32_t world_id_ = 1;
+  bool ignore_untrusted_ui_events_ = false;
+  uintptr_t pending_mouse_click_target_ = 0;
+{world_methods}
+  }}
+}};
+
+struct Event {{
+  std::string_view kind;
+  bool trusted = false;
+  bool ui_event = false;
+  EventTarget* target = nullptr;
+  bool isTrusted() const {{ return trusted; }}
+  bool IsUIEvent() const {{ return ui_event; }}
+  std::string_view type() const {{ return kind; }}
+  EventTarget* currentTarget() const {{ return target; }}
+  bool CanBeDispatchedInWorld(const DOMWrapperWorld&) const {{ return true; }}
+}};
+
+static void FinishNodeDispatch(Event* event_) {{
+{dispatcher_cleanup}
+}}
+
+static void FinishTargetDispatch(Event& event) {{
+{target_cleanup}
+}}
+
+struct Listener {{
+  DOMWrapperWorld* world_ptr;
+  int invoked = 0;
+  DOMWrapperWorld& GetWorld() const {{ return *world_ptr; }}
+  void Invoke(Event* event) {{
+{invoke_guard}
+      return;
+    invoked++;
+  }}
+}};
+
+static int failures = 0;
+static void Check(bool ok, const char* label) {{
+  if (!ok) {{
+    std::fprintf(stderr, "FAIL: %s\\n", label);
+    failures++;
+  }}
+}}
+
+int main() {{
+  LocalDOMWindow win_a;
+  LocalDOMWindow win_b;
+  EventTarget target_a{{&win_a}};
+  EventTarget target_b{{&win_b}};
+  EventTarget doc{{nullptr}};
+
+  DOMWrapperWorld main_world{{0, false}};
+  Listener main_listener{{&main_world}};
+  Event syn_click{{"click", false, true, &target_a}};
+  main_listener.Invoke(&syn_click);
+  FinishNodeDispatch(&syn_click);
+  Check(main_listener.invoked == 1, "main world still receives untrusted window clicks");
+
+  DOMWrapperWorld iso{{10, true}};
+  DOMWrapperWorld other_iso{{11, true}};
+  Listener win_l1{{&iso}};
+  Listener win_l2{{&iso}};
+  Listener win_bubble{{&iso}};
+  Listener other_world_l{{&other_iso}};
+  Listener doc_l{{&iso}};
+
+  Event syn_key{{"keydown", false, true, &target_a}};
+  Event syn_plain_click{{"click", false, false, &target_a}};
+  Event syn_wheel{{"wheel", false, true, &target_a}};
+  win_l1.Invoke(&syn_click);
+  win_l1.Invoke(&syn_key);
+  win_l1.Invoke(&syn_plain_click);
+  win_l1.Invoke(&syn_wheel);
+  Check(win_l1.invoked == 0, "isolated world skips untrusted window UI and click events");
+
+  Event doc_click{{"click", false, true, &doc}};
+  Event doc_input{{"input", false, true, &doc}};
+  Event win_submit{{"submit", false, false, &target_a}};
+  doc_l.Invoke(&doc_click);
+  doc_l.Invoke(&doc_input);
+  win_l1.Invoke(&win_submit);
+  Check(doc_l.invoked == 2, "document click and input still reach isolated world");
+  Check(win_l1.invoked == 1, "non-UI window events still reach isolated world");
+
+  Event trusted_up{{"mouseup", true, true, &target_a}};
+  win_l1.Invoke(&trusted_up);
+  Event other_win_click{{"click", false, true, &target_b}};
+  win_l1.Invoke(&other_win_click);
+  FinishNodeDispatch(&other_win_click);
+  Check(win_l1.invoked == 2, "other window untrusted click is still skipped");
+
+  Event cancel_click_1{{"click", false, true, &target_a}};
+  win_l1.Invoke(&cancel_click_1);
+  other_world_l.Invoke(&cancel_click_1);
+  Check(other_world_l.invoked == 0, "allowed click stays scoped to the world that consumed mouseup");
+  Event nested_click{{"click", false, true, &target_a}};
+  win_l1.Invoke(&nested_click);
+  FinishTargetDispatch(nested_click);
+  win_l2.Invoke(&cancel_click_1);
+  win_bubble.Invoke(&cancel_click_1);
+  FinishNodeDispatch(&cancel_click_1);
+  Check(win_l1.invoked == 3 && win_l2.invoked == 1 && win_bubble.invoked == 1,
+        "nested distinct click is skipped without stripping later listeners of the allowed click");
+
+  cancel_click_1.target = &target_b;
+  win_l1.Invoke(&cancel_click_1);
+  FinishTargetDispatch(cancel_click_1);
+  Check(win_l1.invoked == 3, "redispatching allowed click in window B is skipped");
+
+  cancel_click_1.target = &target_a;
+  win_l1.Invoke(&cancel_click_1);
+  FinishTargetDispatch(cancel_click_1);
+  Check(win_l1.invoked == 3, "redispatching allowed click in window A is skipped");
+
+  Event cancel_click_2{{"click", false, true, &target_a}};
+  win_l1.Invoke(&cancel_click_2);
+  FinishNodeDispatch(&cancel_click_2);
+  Check(win_l1.invoked == 3, "second untrusted click after handoff is skipped");
+
+  win_l1.Invoke(&trusted_up);
+  Event non_bubbling_click{{"click", false, true, &target_a}};
+  win_l1.Invoke(&non_bubbling_click);
+  FinishNodeDispatch(&non_bubbling_click);
+  win_l1.Invoke(&non_bubbling_click);
+  FinishTargetDispatch(non_bubbling_click);
+  Check(win_l1.invoked == 5,
+        "redispatching a non-bubbling click directly on window A after dispatch ends is skipped");
+
+  win_l1.Invoke(&trusted_up);
+  Event direct_win_click{{"click", false, true, &target_a}};
+  win_l1.Invoke(&direct_win_click);
+  g_main_thread = false;
+  FinishTargetDispatch(direct_win_click);
+  g_main_thread = true;
+  win_l2.Invoke(&direct_win_click);
+  FinishTargetDispatch(direct_win_click);
+  win_l1.Invoke(&direct_win_click);
+  FinishTargetDispatch(direct_win_click);
+  Check(win_l1.invoked == 7 && win_l2.invoked == 2,
+        "worker dispatch cleanup does not touch main-thread state and target dispatch clears on exit");
+
+  win_l1.Invoke(&trusted_up);
+  Event trusted_click{{"click", true, true, &target_a}};
+  win_l1.Invoke(&trusted_click);
+  Event post_trusted_syn{{"click", false, true, &target_a}};
+  win_l1.Invoke(&post_trusted_syn);
+  Check(win_l1.invoked == 9, "trusted click clears pending mouseup handoff");
+
+  win_l1.Invoke(&trusted_up);
+  Event trusted_down{{"mousedown", true, true, &target_a}};
+  win_l1.Invoke(&trusted_down);
+  win_l1.Invoke(&post_trusted_syn);
+  Check(win_l1.invoked == 11, "trusted mousedown clears pending mouseup handoff");
+
+  if (failures) return 1;
+  std::printf("isolated world trusted events passed\\n");
+  return 0;
+}}
+'''
+        with tempfile.TemporaryDirectory(prefix='ardia-iso-events-') as directory:
+            source = Path(directory) / 'iso.cc'
+            binary = Path(directory) / 'iso'
+            source.write_text(harness)
+            build = subprocess.run(
+                [os.environ.get('CXX', 'c++'), '-std=c++20', '-Wall', '-Wextra', '-Werror', '-g',
+                 '-fsanitize=address,undefined', '-fno-omit-frame-pointer', str(source), '-o', str(binary)],
+                capture_output=True, text=True, timeout=60)
+            self.assertEqual(build.returncode, 0, build.stderr)
+            result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=15,
+                                    env={**os.environ, 'UBSAN_OPTIONS': 'halt_on_error=1'})
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn('isolated world trusted events passed', result.stdout)
+
+
 if __name__ == '__main__':
     unittest.main()

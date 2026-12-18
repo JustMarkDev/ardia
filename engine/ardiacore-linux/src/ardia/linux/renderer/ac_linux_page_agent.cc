@@ -57,7 +57,18 @@ void ConfigureArdiaPageWorld() {
   info.security_origin = blink::WebSecurityOrigin(url::Origin());
   info.content_security_policy = blink::WebString::FromUtf8(kArdiaPageWorldPolicy);
   info.human_readable_name = blink::WebString::FromUtf8("Ardia");
+  info.ignore_untrusted_ui_events = true;
   blink::SetIsolatedWorldInfo(ISOLATED_WORLD_ID_ARDIA_PAGE, info);
+}
+
+const blink::WebString& PageScriptSource() {
+  static const base::NoDestructor<blink::WebString> source(blink::WebString::FromUtf8(kArdiaLinuxPageScript));
+  return *source;
+}
+
+const blink::WebURL& PageScriptUrl() {
+  static const base::NoDestructor<blink::WebURL> url(GURL("ardia://page-script"));
+  return *url;
 }
 
 bool FitsUtf8(v8::Isolate* isolate, v8::Local<v8::String> text, size_t limit) {
@@ -152,7 +163,7 @@ class LinuxPageAgent : public content::RenderFrameObserver,
     base::WeakPtr<LinuxPageAgent> alive = weak_factory_.GetWeakPtr();
     v8::Local<v8::Value> install = frame->ExecuteScriptInIsolatedWorldAndReturnValue(
         ISOLATED_WORLD_ID_ARDIA_PAGE,
-        blink::WebScriptSource(blink::WebString::FromUtf8(kArdiaLinuxPageScript), blink::WebURL(GURL("ardia://page-script"))),
+        blink::WebScriptSource(PageScriptSource(), PageScriptUrl()),
         blink::BackForwardCacheAware::kAllow);
     if (!alive || install.IsEmpty() || !install->IsFunction()) return;
     const int32_t script_id = install.As<v8::Function>()->ScriptId();
