@@ -92,6 +92,10 @@ impl FrameRequest {
     pub(crate) fn take(&self) -> bool {
         self.pending.swap(false, Ordering::AcqRel)
     }
+
+    pub(crate) fn is_pending(&self) -> bool {
+        self.pending.load(Ordering::Acquire)
+    }
 }
 
 /// The VSync worker's side of the schedule: its wake, and the device-removal registration
@@ -143,15 +147,40 @@ thread_local! {
 /// Present lands at the next composition anyway, while `DwmFlush` after an idle period tends
 /// to return early and fall back to sleeping a full interval. Frames that follow closely stay
 /// on VSync, so continuous animation cannot spin.
-pub(crate) fn next(vsync: &crate::vsync::VSyncProvider) -> gpui::FrameRequestSource {
-    let idle = LAST_FRAME.get().is_none_or(|at| at.elapsed() > IDLE_GAP);
+pub(crate) fn next(
+    vsync: &crate::vsync::VSyncProvider,
+    shown_demand: bool,
+) -> gpui::FrameRequestSource {
+    pace(shown_demand, Instant::now, || vsync.wait_for_vsync())
+}
+
+fn pace(
+    shown_demand: bool,
+    now: impl Fn() -> Instant,
+    wait_for_vsync: impl FnOnce() -> gpui::FrameRequestSource,
+) -> gpui::FrameRequestSource {
+    if !shown_demand {
+        return gpui::FrameRequestSource::LocalSchedule;
+    }
+    let idle = LAST_FRAME
+        .get()
+        .is_none_or(|at| now().saturating_duration_since(at) > IDLE_GAP);
     let source = if idle {
         gpui::FrameRequestSource::LocalSchedule
     } else {
-        vsync.wait_for_vsync()
+        wait_for_vsync()
     };
-    LAST_FRAME.set(Some(Instant::now()));
+    LAST_FRAME.set(Some(now()));
     source
+}
+
+pub(crate) fn shown_demand<'a>(
+    windows: impl IntoIterator<Item = (HWND, &'a FrameRequest)>,
+    is_shown: impl Fn(HWND) -> bool,
+) -> bool {
+    windows
+        .into_iter()
+        .any(|(hwnd, request)| request.is_pending() && is_shown(hwnd))
 }
 
 pub(crate) fn stop_vsync(stop: Arc<AtomicBool>, coordinator: &DrawCoordinator) {
@@ -251,7 +280,8 @@ pub(crate) fn update_manipulation(handler: &DirectManipulationHandler) {
 
 #[cfg(test)]
 mod tests {
-    use super::{FrameRequest, FrameWake};
+    use super::{FrameRequest, FrameWake, pace, shown_demand};
+    use gpui::FrameRequestSource::{LocalSchedule, NativeCallback};
     use std::{
         sync::{
             Arc,
@@ -259,8 +289,43 @@ mod tests {
             mpsc,
         },
         thread,
-        time::Duration,
+        time::{Duration, Instant},
     };
+    use windows::Win32::Foundation::HWND;
+
+    #[test]
+    fn demand_from_only_hidden_or_minimized_windows_never_waits_for_vsync() {
+        let start = Instant::now();
+        let at = |offset: u64| move || start + Duration::from_millis(offset);
+        for offset in [0, 1, 2] {
+            assert_eq!(pace(false, at(offset), || unreachable!()), LocalSchedule);
+        }
+        assert_eq!(pace(true, at(3), || unreachable!()), LocalSchedule);
+        assert_eq!(pace(false, at(4), || unreachable!()), LocalSchedule);
+        assert_eq!(pace(true, at(5), || NativeCallback), NativeCallback);
+        assert_eq!(pace(true, at(500), || unreachable!()), LocalSchedule);
+    }
+
+    #[test]
+    fn only_a_shown_window_with_a_pending_request_needs_vsync() {
+        let wake = Arc::new(FrameWake::default());
+        let shown = FrameRequest::new(wake.clone());
+        let minimized = FrameRequest::new(wake);
+        let windows = || {
+            [
+                (HWND(0x10 as *mut _), &shown),
+                (HWND(0x20 as *mut _), &minimized),
+            ]
+        };
+        let is_shown = |hwnd: HWND| hwnd == HWND(0x10 as *mut _);
+        assert!(!shown_demand(windows(), is_shown));
+        minimized.request();
+        assert!(!shown_demand(windows(), is_shown));
+        shown.request();
+        assert!(shown_demand(windows(), is_shown));
+        assert!(shown.take());
+        assert!(!shown_demand(windows(), is_shown));
+    }
 
     #[test]
     fn window_registration_schedules_initial_frame() {

@@ -92,15 +92,20 @@ impl WindowRef {
         self.window.state.borrow().handle
     }
 
-    /// Whether the X server is presenting this window. Compositing window
-    /// managers rarely report `FULLY_OBSCURED`, so under them this is the
-    /// mapped state alone.
     fn visibility(&self) -> WindowVisibility {
-        if self.is_mapped && !matches!(self.last_visibility, Visibility::FULLY_OBSCURED) {
-            WindowVisibility::Visible
-        } else {
-            WindowVisibility::Hidden
-        }
+        presented_visibility(self.is_mapped, self.is_hidden_by_wm(), self.last_visibility)
+    }
+}
+
+fn presented_visibility(
+    is_mapped: bool,
+    hidden_by_wm: bool,
+    last_visibility: Visibility,
+) -> WindowVisibility {
+    if is_mapped && !hidden_by_wm && !matches!(last_visibility, Visibility::FULLY_OBSCURED) {
+        WindowVisibility::Visible
+    } else {
+        WindowVisibility::Hidden
     }
 }
 
@@ -885,7 +890,7 @@ impl X11Client {
                     .borrow()
                     .windows
                     .get(&x_window)
-                    .and_then(|window| window.is_mapped.then(|| window.window.clone()));
+                    .map(|window| window.window.clone());
                 if let Some(window) = window {
                     window.refresh(RequestFrameOptions {
                         require_presentation: true,
@@ -1329,6 +1334,9 @@ impl X11Client {
                     .property_notify(event)
                     .context("X11: Failed to handle property notify")
                     .log_err();
+                if event.atom == self.0.borrow().atoms._NET_WM_STATE {
+                    handle_visibility_changed(self.0.borrow_mut(), event.window);
+                }
             }
             Event::FocusIn(event) | Event::FocusOut(event)
                 if crate::fast::x11_focus::is_inferior(event.detail) => {}
@@ -2208,8 +2216,8 @@ impl X11Client {
         let state = self.0.borrow_mut();
         state
             .clipboard
-            .set_text(
-                std::borrow::Cow::Owned(item.text().unwrap_or_default()),
+            .set(
+                &item,
                 clipboard::ClipboardKind::Primary,
                 clipboard::WaitConfig::None,
             )
@@ -2221,8 +2229,8 @@ impl X11Client {
         let mut state = self.0.borrow_mut();
         state
             .clipboard
-            .set_text(
-                std::borrow::Cow::Owned(item.text().unwrap_or_default()),
+            .set(
+                &item,
                 clipboard::ClipboardKind::Clipboard,
                 clipboard::WaitConfig::None,
             )
@@ -2670,7 +2678,7 @@ pub fn mode_refresh_rate(mode: &randr::ModeInfo) -> Duration {
     Duration::from_micros(micros)
 }
 
-/// Applies a mapped/obscured change to the refresh loop and reports the
+/// Applies a visibility change to the refresh loop and reports the
 /// resulting visibility to the window. Consumes the client borrow because the
 /// visibility callback re-enters GPUI.
 fn handle_visibility_changed(mut state: RefMut<'_, X11ClientState>, x_window: xproto::Window) {
@@ -3398,6 +3406,24 @@ fn note_xinput_press(clicks: &mut ClickCount, over_gpui: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_window_the_window_manager_minimized_without_unmapping_is_hidden() {
+        use WindowVisibility::{Hidden, Visible};
+        for (is_mapped, hidden_by_wm, last_visibility, expected) in [
+            (true, false, Visibility::UNOBSCURED, Visible),
+            (true, false, Visibility::PARTIALLY_OBSCURED, Visible),
+            (true, true, Visibility::UNOBSCURED, Hidden),
+            (true, false, Visibility::FULLY_OBSCURED, Hidden),
+            (false, false, Visibility::UNOBSCURED, Hidden),
+        ] {
+            assert_eq!(
+                presented_visibility(is_mapped, hidden_by_wm, last_visibility),
+                expected,
+                "mapped: {is_mapped}, hidden: {hidden_by_wm}, last: {last_visibility:?}"
+            );
+        }
+    }
 
     #[test]
     fn a_press_on_a_window_outside_gpui_breaks_the_x11_click_sequence() {

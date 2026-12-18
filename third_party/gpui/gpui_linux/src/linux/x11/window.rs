@@ -293,11 +293,9 @@ pub struct X11WindowState {
     maximized_horizontal: bool,
     hidden: bool,
     active: bool,
-    /// Owned by the client's `WindowRef`, which combines the mapped state with
-    /// `VisibilityNotify`; this is the last value it reported.
     visibility: WindowVisibility,
     hovered: bool,
-    force_render_after_recovery: bool,
+    redraw_requested: bool,
     fullscreen: bool,
     kept_on_top: bool,
     mapped_by_client: bool,
@@ -574,7 +572,7 @@ impl X11WindowState {
                     visual.depth,
                     x_window,
                     visual_set.root,
-                    bounds.origin.x.0 + 2,
+                    bounds.origin.x.0,
                     bounds.origin.y.0,
                     bounds.size.width.0,
                     bounds.size.height.0
@@ -584,7 +582,7 @@ impl X11WindowState {
                 visual.depth,
                 x_window,
                 visual_set.root,
-                (bounds.origin.x.0 + 2) as i16,
+                bounds.origin.x.0 as i16,
                 bounds.origin.y.0 as i16,
                 bounds.size.width.0 as u16,
                 bounds.size.height.0 as u16,
@@ -609,19 +607,6 @@ impl X11WindowState {
                 ),
             )?;
 
-            let reply = get_reply(|| "X11 GetGeometry failed.", xcb.get_geometry(x_window))?;
-            if reply.x == 0 && reply.y == 0 {
-                bounds.origin.x.0 += 2;
-                // Work around a bug where our rendered content appears
-                // outside the window bounds when opened at the default position
-                // (14px, 49px on X + Gnome + Ubuntu 22).
-                let x = bounds.origin.x.0;
-                let y = bounds.origin.y.0;
-                check_reply(
-                    || format!("X11 ConfigureWindow failed. x: {}, y: {}", x, y),
-                    xcb.configure_window(x_window, &xproto::ConfigureWindowAux::new().x(x).y(y)),
-                )?;
-            }
             if let Some(titlebar) = params.titlebar
                 && let Some(title) = titlebar.title
             {
@@ -882,7 +867,7 @@ impl X11WindowState {
                 // The window is not mapped until the client sees `MapNotify`.
                 visibility: WindowVisibility::Hidden,
                 hovered: false,
-                force_render_after_recovery: false,
+                redraw_requested: false,
                 fullscreen: false,
                 kept_on_top: false,
                 mapped_by_client: false,
@@ -1340,13 +1325,21 @@ impl X11WindowStatePtr {
         }
     }
 
+    fn request_redraw(&self) {
+        self.state.borrow_mut().redraw_requested = true;
+    }
+
     pub fn refresh(&self, mut request_frame_options: RequestFrameOptions) {
+        if !self.state.borrow().visibility.is_visible() {
+            self.request_redraw();
+            return;
+        }
         let callback = self.callbacks.borrow_mut().request_frame.take();
         if let Some(mut fun) = callback {
             // Expose events can present a frame before the refresh timer runs,
             // so every frame request must rebuild stale atlas references after recovery.
             request_frame_options.force_render |=
-                std::mem::take(&mut self.state.borrow_mut().force_render_after_recovery);
+                std::mem::take(&mut self.state.borrow_mut().redraw_requested);
             fun(request_frame_options);
             self.callbacks.borrow_mut().request_frame = Some(fun);
         }
@@ -1561,6 +1554,10 @@ impl X11WindowStatePtr {
         }
     }
 
+    pub(super) fn is_hidden_by_wm(&self) -> bool {
+        self.state.borrow().hidden
+    }
+
     pub fn set_visibility(&self, visibility: WindowVisibility) {
         if std::mem::replace(&mut self.state.borrow_mut().visibility, visibility) == visibility {
             return;
@@ -1618,7 +1615,7 @@ impl X11Window {
                 }
             }
 
-            inner.force_render_after_recovery = true;
+            inner.redraw_requested = true;
             self.0.frame_demand.request();
             return false;
         }
@@ -1630,7 +1627,7 @@ impl X11Window {
         let drew = renderer.draw(scene);
 
         if renderer.needs_redraw() {
-            inner.force_render_after_recovery = true;
+            inner.redraw_requested = true;
             self.0.frame_demand.request();
         }
         drew

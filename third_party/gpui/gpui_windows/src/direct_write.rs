@@ -1563,10 +1563,10 @@ pub(crate) fn font_style_to_dwrite(style: FontStyle) -> DWRITE_FONT_STYLE {
 }
 
 fn font_style_from_dwrite(value: DWRITE_FONT_STYLE) -> FontStyle {
-    match value.0 {
-        0 => FontStyle::Normal,
-        1 => FontStyle::Italic,
-        2 => FontStyle::Oblique,
+    match value {
+        DWRITE_FONT_STYLE_NORMAL => FontStyle::Normal,
+        DWRITE_FONT_STYLE_ITALIC => FontStyle::Italic,
+        DWRITE_FONT_STYLE_OBLIQUE => FontStyle::Oblique,
         _ => unreachable!(),
     }
 }
@@ -1804,6 +1804,27 @@ mod tests {
     use gpui::{Font, FontWeight, PlatformTextSystem, TextRun, TextSystem, WindowTextSystem, px};
     use std::sync::Arc;
     use windows::Win32::Graphics::DirectWrite::{DWRITE_FONT_STRETCH_NORMAL, DWRITE_TEXT_METRICS};
+
+    #[test]
+    fn font_styles_survive_a_round_trip_through_directwrite() {
+        use super::{font_style_from_dwrite, font_style_to_dwrite};
+        use gpui::FontStyle;
+        use windows::Win32::Graphics::DirectWrite::{
+            DWRITE_FONT_STYLE_ITALIC, DWRITE_FONT_STYLE_OBLIQUE,
+        };
+
+        assert_eq!(
+            font_style_from_dwrite(DWRITE_FONT_STYLE_ITALIC),
+            FontStyle::Italic
+        );
+        assert_eq!(
+            font_style_from_dwrite(DWRITE_FONT_STYLE_OBLIQUE),
+            FontStyle::Oblique
+        );
+        for style in [FontStyle::Normal, FontStyle::Italic, FontStyle::Oblique] {
+            assert_eq!(font_style_from_dwrite(font_style_to_dwrite(style)), style);
+        }
+    }
 
     #[test]
     fn unshaped_lines_preserve_cursor_boundaries() -> Result<()> {

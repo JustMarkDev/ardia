@@ -84,6 +84,7 @@ pub(crate) fn rasterize(
                 let side = layer.tile_size as f32;
                 unsafe {
                     context.OMSetRenderTargets(Some(slice::from_ref(&render_target)), None);
+                    context.RSSetState(&target.globals.rasterizer);
                     context.RSSetViewports(Some(&[D3D11_VIEWPORT {
                         TopLeftX: 0.,
                         TopLeftY: 0.,

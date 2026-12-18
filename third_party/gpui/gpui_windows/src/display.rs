@@ -100,22 +100,16 @@ impl WindowsDisplay {
         self.scale_factor
     }
 
-    /// Check if the center point of given bounds is inside this monitor
     pub fn check_given_bounds(&self, bounds: Bounds<Pixels>) -> bool {
-        let center = bounds.center();
-        let center = POINT {
-            x: (center.x.as_f32() * self.scale_factor) as i32,
-            y: (center.y.as_f32() * self.scale_factor) as i32,
+        let bounds = bounds.to_device_pixels(self.scale_factor);
+        let rect = RECT {
+            left: bounds.left().0,
+            top: bounds.top().0,
+            right: bounds.right().0,
+            bottom: bounds.bottom().0,
         };
-        let monitor = unsafe { MonitorFromPoint(center, MONITOR_DEFAULTTONULL) };
-        if monitor.is_invalid() {
-            false
-        } else {
-            let Some(display) = WindowsDisplay::new(Self::display_id_for_monitor(monitor)) else {
-                return false;
-            };
-            display.uuid == self.uuid
-        }
+        let monitor = unsafe { MonitorFromRect(&rect, MONITOR_DEFAULTTONULL) };
+        !monitor.is_invalid() && Self::display_id_for_monitor(monitor) == self.display_id
     }
 
     pub fn displays() -> Vec<Rc<dyn PlatformDisplay>> {
@@ -241,4 +235,29 @@ fn get_scale_factor_for_monitor(monitor: HMONITOR) -> Result<f32> {
     unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) }?;
     assert_eq!(dpi_x, dpi_y);
     Ok(dpi_x as f32 / USER_DEFAULT_SCREEN_DPI as f32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::WindowsDisplay;
+    use gpui::{Bounds, PlatformDisplay, point, px, size};
+
+    #[test]
+    fn bounds_that_overlap_a_display_are_accepted_when_their_center_is_outside() {
+        if WindowsDisplay::displays().len() != 1 {
+            return;
+        }
+        let Some(display) = WindowsDisplay::primary_monitor() else {
+            return;
+        };
+        let display_bounds = display.bounds();
+        let bounds = Bounds::new(
+            point(
+                display_bounds.origin.x - px(150.0),
+                display_bounds.origin.y + px(10.0),
+            ),
+            size(px(200.0), px(50.0)),
+        );
+        assert!(display.check_given_bounds(bounds));
+    }
 }

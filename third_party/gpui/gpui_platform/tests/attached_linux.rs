@@ -401,6 +401,7 @@ mod linux_host {
                 "attached_linux: placement checks skipped, a window manager places windows here"
             );
         } else {
+            a_window_opens_at_the_origin_it_asked_for(&host, &platform, &engine);
             a_window_moved_and_resized_at_once_reports_where_it_is(&host, &platform, &engine);
             a_framed_window_reports_its_place_on_the_screen(&host, &platform, &engine);
             a_pointer_move_between_two_window_moves_lands_where_the_pointer_was(
@@ -1626,6 +1627,40 @@ mod linux_host {
             )
             .unwrap();
         engine.sync().unwrap();
+    }
+
+    fn a_window_opens_at_the_origin_it_asked_for(
+        host: &PollLoop,
+        platform: &Rc<dyn Platform>,
+        engine: &RustConnection,
+    ) {
+        let requested = [120., 90., 400., 300.];
+        let (window, xid) = open_window_with(
+            platform,
+            41,
+            WindowParams {
+                bounds: Bounds::new(
+                    point(px(requested[0]), px(requested[1])),
+                    size(px(requested[2]), px(requested[3])),
+                ),
+                ..window_params()
+            },
+        );
+        host.pump_until(|| is_viewable(engine, xid), "the GPUI window to map");
+        let expected = device(requested, window.scale_factor());
+        let screen_root = engine.setup().roots[0].root;
+        assert_eq!(
+            rect_in(engine, xid, screen_root),
+            expected,
+            "the X server holds the window where it was asked to open"
+        );
+        assert_eq!(
+            device_bounds(window.as_ref()),
+            expected,
+            "the window reports the place it was asked to open at"
+        );
+        drop(window);
+        host.pump_for(Duration::from_millis(20));
     }
 
     fn a_window_moved_and_resized_at_once_reports_where_it_is(
