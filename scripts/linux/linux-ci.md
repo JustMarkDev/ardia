@@ -163,7 +163,8 @@ package job red after almost every merge.
 
   On failure it uploads every check's log.
 - **`gpui-x64` and `gpui-arm64`.** The paid runners compile `libardia_app_host.so` and `ardia-update-verify`
-  in parallel, then upload `linux-ci-bins-<cpu>`. Each architecture starts its own consumers immediately.
+  in parallel, then upload `linux-bins.tar.zst` as `linux-ci-bins-<cpu>`. Verification, install tests and both
+  release packaging jobs extract the same archive. Each architecture starts its own consumers immediately.
   Unversioned builds use the `ci-package` profile. Versioned builds keep the separate `release` profile.
   Only the short smoke run sets `FAST_CI=1` to link against the host. Full CI and releases use cargo-zigbuild
   and enforce glibc 2.28 so the same library can run on AlmaLinux 9.

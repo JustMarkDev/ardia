@@ -8,7 +8,8 @@ usage="usage: apt-install.sh <package>...
   they never outlive a week's cache key; afterwards it keeps the lists, when they were fetched and every .deb in the
   folder for the cache to save. Single-install jobs can set ARDIA_APT_OFFLINE=1 to cache just the verified archives
   and resolve dependencies from them without loading mirror indexes. On disposable CI hosts, ARDIA_APT_EATMYDATA=1
-  skips documentation except copyright files and uses eatmydata when installed. Prints sizes and apt timings."
+  uses eatmydata when installed. ARDIA_APT_NO_DOCS defaults to ARDIA_APT_EATMYDATA and skips documentation
+  except copyright files when set to 1. Prints sizes and apt timings."
 [ "$#" -gt 0 ] || { echo "$usage" >&2; exit 2; }
 cache="${ARDIA_APT_CACHE:-}"
 log="$(mktemp "${RUNNER_TEMP:-/tmp}/apt-install.XXXXXX")"
@@ -35,16 +36,16 @@ if [ -n "$cache" ] && [ "${ARDIA_APT_OFFLINE:-0}" = 1 ]; then
   offline=1
   package_command+=(NEEDRESTART_SUSPEND=1)
 fi
-if [ "${ARDIA_APT_EATMYDATA:-0}" = 1 ]; then
+if [ "${ARDIA_APT_NO_DOCS:-${ARDIA_APT_EATMYDATA:-0}}" = 1 ]; then
   apt_options+=(
     -o 'DPkg::Options::=--path-exclude=/usr/share/doc/*'
     -o 'DPkg::Options::=--path-include=/usr/share/doc/*/copyright'
     -o 'DPkg::Options::=--path-exclude=/usr/share/man/*'
     -o 'DPkg::Options::=--path-exclude=/usr/share/info/*'
   )
-  if [ -x /usr/bin/eatmydata ]; then
-    package_command+=(/usr/bin/eatmydata)
-  fi
+fi
+if [ "${ARDIA_APT_EATMYDATA:-0}" = 1 ] && [ -x /usr/bin/eatmydata ]; then
+  package_command+=(/usr/bin/eatmydata)
 fi
 
 apt_get() {

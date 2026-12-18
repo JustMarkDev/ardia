@@ -87,6 +87,14 @@ load_remote() {
   remote_rows=$(curl -fsSL --retry 2 "$table_url" 2>/dev/null) \
     || { echo "warning: couldn't read the published engine table at $table_url" >&2; remote_rows=""; }
 }
+lock_store() {
+  mkdir -p "$store" || die "could not create $store"
+  exec 9>"$store/.lock" || die "could not open $store/.lock"
+  if command -v flock >/dev/null; then
+    flock -w 300 9 || die "another fetch-engine.sh still holds $store/.lock after 300s"
+  fi
+}
+verified_under_lock=""
 cached_serves() {
   local dir=$store/${1:0:12}
   [ -f "$dir/.complete" ] || return 1
@@ -98,7 +106,15 @@ resolve() {
   [ -n "$1" ] || return 1
   [ ! -f "$table" ] || row=$(row_in "$1" <"$table")
   [ -z "$row" ] || return 0
-  if cached_serves "$1"; then row="$1"; return 0; fi
+  if [ -f "$store/${1:0:12}/.complete" ]; then
+    lock_store
+    if cached_serves "$1"; then
+      row="$1"
+      if command -v flock >/dev/null; then verified_under_lock=$1; fi
+      return 0
+    fi
+    exec 9>&-
+  fi
   load_remote
   row=$(row_in "$1" <<<"$remote_rows")
   [ -n "$row" ]
@@ -129,13 +145,11 @@ built=${built:-$selected}
 [[ "$selected" =~ ^[0-9a-f]{40}$ ]] && [[ "$built" =~ ^[0-9a-f]{40}$ ]] || die "bad engine table row: $found"
 short=${selected:0:12}
 dest=$store/$short
-mkdir -p "$store"
-exec 9>"$store/.lock"
-if command -v flock >/dev/null; then
-  flock -w 300 9 || die "another fetch-engine.sh still holds $store/.lock after 300s"
+if [ "$verified_under_lock" != "$selected" ]; then
+  lock_store
 fi
 if [ -z "${tag:-}" ] && [ -z "${sha:-}" ]; then
-  cached_serves "$selected" || die "cached Linux engine $short is no longer valid"
+  [ "$verified_under_lock" = "$selected" ] || cached_serves "$selected" || die "cached Linux engine $short is no longer valid"
   echo "using the cached Linux engine $short" >&2
   touch "$dest/.complete"
   echo "$dest"

@@ -253,9 +253,14 @@ jobs:
         if: env.PACKAGE_BUILD == 'true'
         with:
           eatmydata: ${{ env.RELEASE_MODE != 'true' && 'true' || 'false' }}
-      - name: Free disk
+      - name: Free disk and ensure zstd is available
         if: env.PACKAGE_BUILD == 'true'
-        run: scripts/ci/free-disk.sh
+        run: &prepare_binary_tools |
+          scripts/ci/free-disk.sh
+          if ! command -v zstd >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends zstd
+          fi
       - name: Mount build sticky disk (read-only)
         if: env.PACKAGE_BUILD == 'true' && (github.event_name == 'pull_request' || github.ref != 'refs/heads/main')
         uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c
@@ -350,17 +355,17 @@ jobs:
           app_lib=$(cat "$work/app-lib.path")
           update_verify=$(cat "$work/update-verify.path")
           bins="$RUNNER_TEMP/linux-bins"
-          mkdir -p "$bins"
+          mkdir -p "$bins" "$RUNNER_TEMP/linux-bins-archive"
           cp "$app_lib" "$bins/libardia_app_host.so"
           cp "$update_verify" "$bins/ardia-update-verify"
-          chmod +x "$bins/ardia-update-verify"
+          tar -C "$bins" -I 'zstd -T0 -3' -cf "$RUNNER_TEMP/linux-bins-archive/linux-bins.tar.zst" libardia_app_host.so ardia-update-verify
       - name: Upload binaries for free packaging and verification
         if: ${{ success() && env.PACKAGE_BUILD == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: linux-ci-bins-${{ env.CPU }}
           overwrite: true
-          path: ${{ runner.temp }}/linux-bins
+          path: ${{ runner.temp }}/linux-bins-archive/linux-bins.tar.zst
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
@@ -413,16 +418,20 @@ jobs:
           persist-credentials: false
       - &release_tune
         uses: ./.github/actions/tune-runner
-      - &release_free_disk
-        name: Free disk
-        run: scripts/ci/free-disk.sh
-      - &release_download_bins
+      - &prepare_binary_runner
+        name: Free disk and ensure zstd is available
+        run: *prepare_binary_tools
+      - &download_bins
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: linux-ci-bins-${{ env.CPU }}
-          path: ${{ runner.temp }}/linux-bins
-      - &release_chmod_verifier
-        run: chmod +x "$RUNNER_TEMP/linux-bins/ardia-update-verify"
+          path: ${{ runner.temp }}/linux-bins-archive
+      - &extract_bins
+        name: Extract Linux binaries
+        run: |
+          mkdir -p "$RUNNER_TEMP/linux-bins"
+          tar -I 'zstd -d -T0' -xf "$RUNNER_TEMP/linux-bins-archive/linux-bins.tar.zst" -C "$RUNNER_TEMP/linux-bins"
+          chmod +x "$RUNNER_TEMP/linux-bins/ardia-update-verify"
       - &release_node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
@@ -856,12 +865,37 @@ jobs:
     steps: &gpui_verify_steps
       - name: Parallel checkout
         run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - &binary_checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           fetch-depth: 1
-      - name: Free disk
-        run: scripts/ci/free-disk.sh
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/actions/tune-runner/
+            /.github/actions/ubo/
+            /apps/browser/assets/offline-game/
+            /apps/browser/assets/offline-game-pipeline/
+            /apps/cli/install.sh
+            /apps/site/src/content/release-notes/
+            /crates/ardia-app/resources/ubo.sh
+            /engine/
+            /packages/ardiacore/ios/page_script.js
+            /packages/ardiacore/prebuilt-engines-linux.tsv
+            /packages/ardiacore/prebuilt-engines-linux-arm64.tsv
+            /packages/ardiacore/scripts/fetch-engine.sh
+            /packages/core-rs/
+            /scripts/ci/free-disk.sh
+            /scripts/ci/tune-runner.sh
+            /scripts/linux/
+            /scripts/lib/instance.mjs
+            /scripts/lib/launchEnv.mjs
+            /scripts/lib/pid.mjs
+            /scripts/verify-packaged-features.mjs
+            /scripts/verify-packaged-features-client.c
+            /version.env
+      - *prepare_binary_runner
       - id: apt-meta
         run: |
           echo "key=apt-v3-ubuntu-24.04-${{ env.MACHINE }}-linux-verify-debs-$(( $(date +%s) / (6 * 86400) ))" >> "$GITHUB_OUTPUT"
@@ -878,6 +912,7 @@ jobs:
         env:
           ARDIA_APT_OFFLINE: "1"
           ARDIA_APT_EATMYDATA: "1"
+          ARDIA_APT_NO_DOCS: "1"
           ARDIA_APT_CACHE_READ_ONLY: ${{ steps.apt-cache.outputs.cache-hit == 'true' || github.event_name == 'pull_request' }}
         id: runtime-start
         run: |
@@ -901,10 +936,8 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: linux-ci-bins-${{ env.CPU }}
-          path: ${{ runner.temp }}/linux-bins
+      - *download_bins
+      - *extract_bins
       - id: ubo
         uses: ./.github/actions/ubo
         with:
@@ -929,20 +962,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          chmod +x "$RUNNER_TEMP/linux-bins/ardia-update-verify"
           if ! engine_dir=$(packages/ardiacore/scripts/fetch-engine.sh --arch "$ENGINE_ARCH" --nearest); then
-            git fetch --deepen=200 --filter=blob:none origin 2>/dev/null || true
+            git fetch --deepen=200 --filter=blob:none --no-tags origin "$GITHUB_SHA" 2>/dev/null || true
             if ! engine_dir=$(packages/ardiacore/scripts/fetch-engine.sh --arch "$ENGINE_ARCH" --nearest); then
-              git fetch --unshallow --filter=blob:none origin 2>/dev/null || true
+              git fetch --unshallow --filter=blob:none --no-tags origin "$GITHUB_SHA" 2>/dev/null || true
               engine_dir=$(packages/ardiacore/scripts/fetch-engine.sh --arch "$ENGINE_ARCH" --nearest)
             fi
           fi
+          markers=$(LC_ALL=C grep -aFo -e ArdiaAppStart -e ardia-shared-wayland-display "$engine_dir/chrome" || test "$?" = 1)
           has_loader=false
-          if grep -aqs 'ArdiaAppStart' "$engine_dir/chrome"; then has_loader=true; fi
+          if [[ "$markers" == *ArdiaAppStart* ]]; then has_loader=true; fi
           has_wayland_lib=false
           if [ -f "$engine_dir/libwayland-client.so.0" ]; then has_wayland_lib=true; fi
           has_wayland_switch=false
-          if grep -aqs 'ardia-shared-wayland-display' "$engine_dir/chrome"; then has_wayland_switch=true; fi
+          if [[ "$markers" == *ardia-shared-wayland-display* ]]; then has_wayland_switch=true; fi
           engine_exact=false
           if python3 -I scripts/linux/runtime_files.py serves --cpu "$CPU" --engine "$engine_dir" --key "${{ steps.engine-key.outputs.tree }}"; then
             engine_exact=true
@@ -1203,30 +1236,8 @@ jobs:
     steps:
       - name: Parallel checkout
         run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-          fetch-depth: 1
-          filter: blob:none
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /.github/actions/tune-runner/
-            /.github/actions/ubo/
-            /apps/browser/assets/offline-game/
-            /apps/browser/assets/offline-game-pipeline/
-            /apps/cli/install.sh
-            /apps/site/src/content/release-notes/
-            /crates/ardia-app/resources/ubo.sh
-            /engine/
-            /packages/ardiacore/ios/page_script.js
-            /packages/ardiacore/prebuilt-engines-linux.tsv
-            /packages/ardiacore/scripts/fetch-engine.sh
-            /packages/core-rs/
-            /scripts/ci/free-disk.sh
-            /scripts/ci/tune-runner.sh
-            /scripts/linux/
-      - name: Free disk
-        run: scripts/ci/free-disk.sh
+      - *binary_checkout
+      - *prepare_binary_runner
       - id: apt-meta
         run: |
           week=$(date -u +%G-%V)
@@ -1265,10 +1276,8 @@ jobs:
           echo "$rc" >"$RUNNER_TEMP/apt-install.status.part"
           mv "$RUNNER_TEMP/apt-install.status.part" "$RUNNER_TEMP/apt-install.status"
           EOF
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: linux-ci-bins-${{ env.CPU }}
-          path: ${{ runner.temp }}/linux-bins
+      - *download_bins
+      - *extract_bins
       - id: ubo
         uses: ./.github/actions/ubo
         with:
@@ -1308,7 +1317,6 @@ jobs:
           ARDIA_DNF_CACHE_HIT: ${{ env.FAMILY == 'rpm' && steps.distro-cache.outputs.cache-hit == 'true' }}
         run: |
           set -euo pipefail
-          chmod +x "$RUNNER_TEMP/linux-bins/ardia-update-verify"
           logs="$RUNNER_TEMP/install-logs"
           mkdir -p "$logs"
           pull_images=()
@@ -1363,9 +1371,9 @@ jobs:
           fi
           (
             if ! dir=$(packages/ardiacore/scripts/fetch-engine.sh --arch "$ENGINE_ARCH" --nearest); then
-              git fetch --deepen=200 --filter=blob:none origin 2>/dev/null || true
+              git fetch --deepen=200 --filter=blob:none --no-tags origin "$GITHUB_SHA" 2>/dev/null || true
               if ! dir=$(packages/ardiacore/scripts/fetch-engine.sh --arch "$ENGINE_ARCH" --nearest); then
-                git fetch --unshallow --filter=blob:none origin 2>/dev/null || true
+                git fetch --unshallow --filter=blob:none --no-tags origin "$GITHUB_SHA" 2>/dev/null || true
                 dir=$(packages/ardiacore/scripts/fetch-engine.sh --arch "$ENGINE_ARCH" --nearest)
               fi
             fi
@@ -1515,9 +1523,9 @@ jobs:
     steps: &release_flatpak_steps
       - *release_checkout
       - *release_tune
-      - *release_free_disk
-      - *release_download_bins
-      - *release_chmod_verifier
+      - *prepare_binary_runner
+      - *download_bins
+      - *extract_bins
       - *release_node
       - *release_ubo
       - *release_engine_key

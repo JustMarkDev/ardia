@@ -200,6 +200,16 @@ class SharedWaylandContractTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'which is missing'):
                 publish_engine.publish(out, self.root, self.root / 'dest2', 'owner/name', False, 'x64')
 
+    def test_nearest_engine_is_not_rehashed_when_checking_for_an_exact_match(self):
+        key = 'a' * 40
+        directory = engine(self.root / key[:12], chrome(), shared_wayland())
+        write_manifest(directory, key)
+        table = self.root / 'prebuilt-engines-linux.tsv'
+        with mock.patch.object(runtime_files, 'sha256_of', wraps=runtime_files.sha256_of) as digest:
+            self.assertTrue(runtime_files.serves(directory, key, table))
+            self.assertFalse(runtime_files.serves(directory, 'b' * 40, table))
+            digest.assert_called_once_with(directory / 'chrome')
+
     def test_serves_rejects_a_cached_engine_whose_wayland_dispatch_probe_fails(self):
         key = 'a' * 40
         directory = engine(self.root / key[:12], chrome(), shared_wayland())
@@ -325,9 +335,11 @@ class WaylandDispatchProbeTests(unittest.TestCase):
         self.assertTrue(runtime_files.serves(cached, key, table))
         env = {**os.environ, 'ARDIACORE_PREBUILT_LINUX_TABLE': str(table), 'ARDIACORE_PREBUILT_TABLE_URL': 'none',
                'ARDIACORE_PREBUILT_ASSETS': f'file://{self.root / "missing-assets"}'}
-        ok_unlisted = subprocess.run([str(scripts_dir / 'fetch-engine.sh')], cwd=repo, env=env, capture_output=True, text=True)
+        ok_unlisted = subprocess.run(['bash', '-x', str(scripts_dir / 'fetch-engine.sh')], cwd=repo, env=env, capture_output=True, text=True)
         self.assertEqual(ok_unlisted.returncode, 0, ok_unlisted.stderr)
         self.assertEqual(ok_unlisted.stdout.strip(), str(cached))
+        if shutil.which('flock'):
+            self.assertEqual(ok_unlisted.stderr.count('runtime_files.py serves --engine'), 1)
         listed_table = repo / 'listed.tsv'
         listed_table.write_text(f'{key}\tengine-{key[:12]}\t{sha}\n')
         listed_env = {**env, 'ARDIACORE_PREBUILT_LINUX_TABLE': str(listed_table)}

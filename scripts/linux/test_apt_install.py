@@ -62,6 +62,10 @@ esac
             self.assertLess(line.index("--path-exclude=/usr/share/doc/*"),
                             line.index("-o DPkg::Options::=--path-include=/usr/share/doc/*/copyright"))
 
+    def test_documentation_filter_can_be_set_independently_of_eatmydata(self):
+        self.assertIn("--path-exclude", self.install("tool", ARDIA_APT_NO_DOCS="1"))
+        self.assertNotIn("--path-exclude", self.install("tool", ARDIA_APT_EATMYDATA="1", ARDIA_APT_NO_DOCS="0"))
+
     def test_sudo_wraps_apt_and_interrupted_dpkg_only_when_opted_in(self):
         self.eatmydata.write_text("#!/bin/sh\nexit 99\n")
         self.eatmydata.chmod(0o755)

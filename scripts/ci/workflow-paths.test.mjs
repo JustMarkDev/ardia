@@ -762,6 +762,9 @@ test("Linux releases fan out from each compiler to native packaging and Flatpak 
     assert.doesNotMatch(JSON.stringify(build.steps), /apt-install\.sh|release\.sh|flatpak|fetch-engine|actions\/ubo|actions\/cache/);
     const upload = build.steps[build.steps.findIndex((step) => step.id === "build") + 1];
     assert.equal(upload.with.name, "linux-ci-bins-${{ env.CPU }}");
+    assert.equal(upload.with.path, "${{ runner.temp }}/linux-bins-archive/linux-bins.tar.zst");
+    assert.equal(upload.with["compression-level"], 0);
+    assert.match(build.steps.find((step) => step.id === "build").run, /tar -C "\$bins" -I 'zstd -T0 -3' -cf "\$RUNNER_TEMP\/linux-bins-archive\/linux-bins\.tar\.zst" libardia_app_host\.so ardia-update-verify/);
     assert.doesNotMatch(upload.if, /RELEASE_MODE/);
     const packages = jobs[`release-packages-${cpu}`];
     const flatpak = jobs[`release-flatpak-${cpu}`];
@@ -770,8 +773,14 @@ test("Linux releases fan out from each compiler to native packaging and Flatpak 
       assert.deepEqual(job.needs, ["identity", `gpui-${cpu}`]);
       assert.ok(job.if.includes("inputs.version != ''") && job.if.includes(`needs.gpui-${cpu}.result == 'success'`));
       assert.equal(job.env.CPU, cpu);
-      assert.equal(job.steps.find((step) => step.uses?.startsWith("actions/download-artifact@")).with.name, upload.with.name);
-      assert.ok(job.steps.some((step) => step.run?.includes('chmod +x "$RUNNER_TEMP/linux-bins/ardia-update-verify"')));
+    }
+    const verifyJob = jobs[cpu === "x64" ? "gpui-verify" : "gpui-verify-arm64"];
+    for (const job of [packages, flatpak, verifyJob, ...(cpu === "x64" ? [jobs["gpui-install"]] : [])]) {
+      const i = job.steps.findIndex((step) => step.uses?.startsWith("actions/download-artifact@"));
+      assert.deepEqual(job.steps[i].with, { name: upload.with.name, path: "${{ runner.temp }}/linux-bins-archive" });
+      const extract = job.steps[i + 1].run;
+      assert.match(extract, /tar -I 'zstd -d -T0' -xf "\$RUNNER_TEMP\/linux-bins-archive\/linux-bins\.tar\.zst" -C "\$RUNNER_TEMP\/linux-bins"/);
+      assert.ok(extract.includes('chmod +x "$RUNNER_TEMP/linux-bins/ardia-update-verify"'));
     }
     const verify = packages.steps.find((step) => step.id === "release-build").run;
     assert.match(verify, /--external-flatpak/);
@@ -991,11 +1000,10 @@ test("GPUI Windows checks out compile inputs on the builder and selectors and ru
   assert.deepEqual(selected("windows", [...tests, ...build, ...unrelated]), tests);
 });
 
-test("Linux install checkout includes the engine key inputs, packaging files and install suites", (t) => {
-  const { steps } = YAML.parse(workflow("linux.yml")).jobs["gpui-install"];
-  const checkout = steps.find((step) => step.uses?.startsWith("actions/checkout@")).with;
-  assert.equal(checkout.filter, "blob:none");
-  const selected = sparseSelection(t, () => checkout);
+test("Linux verify and install checkouts include engine key inputs, packaging, smoke and install suites", (t) => {
+  const { jobs } = YAML.parse(workflow("linux.yml"));
+  const checkout = (id) => jobs[id].steps.find((step) => step.uses?.startsWith("actions/checkout@")).with;
+  const selected = sparseSelection(t, checkout);
   const inputs = [
     ".github/actions/tune-runner/action.yml", ".github/actions/ubo/action.yml", "scripts/ci/free-disk.sh", "scripts/ci/tune-runner.sh",
     "crates/ardia-app/resources/ubo.sh", "engine/engine-key.sh", "engine/patches/series.py", "packages/ardiacore/ios/page_script.js",
@@ -1006,7 +1014,21 @@ test("Linux install checkout includes the engine key inputs, packaging files and
     "scripts/linux/flathub/zypak-bus-wait.patch", "scripts/linux/rpm/test-repo-build.sh", "scripts/linux/install-test-deps.sh",
     "scripts/linux/deb-install-test.sh", "scripts/linux/rpm-install-test.sh", "scripts/linux/flatpak-install-test.sh",
   ];
-  assert.deepEqual(selected("gpui-install", [...inputs, "crates/ardia-app/src/main.rs", "third_party/gpui/Cargo.toml"]), inputs);
+  for (const id of ["gpui-install", "gpui-verify", "gpui-verify-arm64"]) {
+    assert.equal(checkout(id).filter, "blob:none");
+    assert.equal(checkout(id)["fetch-depth"], 1);
+    const required = [...inputs, "version.env", "apps/cli/install.sh", "engine/engine-key.py", "scripts/linux/fetch-engine.sh",
+      "scripts/linux/runtime_files.py", "scripts/linux/wayland_dispatch_probe.py", "scripts/linux/glibc_baseline.py"];
+    if (id !== "gpui-install") {
+      const { env } = jobs[id].steps.find((step) => step.id === "runtime-start");
+      assert.equal(env.ARDIA_APT_EATMYDATA, "1");
+      assert.equal(env.ARDIA_APT_NO_DOCS, "1");
+      required.push("packages/ardiacore/prebuilt-engines-linux-arm64.tsv", "scripts/linux/smoke-gpui.mjs",
+        "scripts/linux/drm-check.mjs", "scripts/linux/widevine-check.html", "scripts/verify-packaged-features.mjs",
+        "scripts/verify-packaged-features-client.c", "scripts/lib/instance.mjs", "scripts/lib/launchEnv.mjs", "scripts/lib/pid.mjs");
+    }
+    assert.deepEqual(selected(id, [...required, "crates/ardia-app/src/main.rs", "third_party/gpui/Cargo.toml"]), required);
+  }
 });
 
 test("Linux deb installs use the weekly distro cache and prefetch both images while packaging", () => {

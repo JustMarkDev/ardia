@@ -144,14 +144,12 @@ def serves(directory, key, table, cpu=TARGET_CPU):
     engine_key, chrome_sha256 = manifest.get('engine_key'), manifest.get('chrome_sha256')
     if not isinstance(engine_key, str) or not HEX40.match(engine_key) or not isinstance(chrome_sha256, str) or not HEX64.match(chrome_sha256):
         return False
-    if runtime_problems(directory) or sha256_of(directory / 'chrome') != chrome_sha256:
-        return False
-    if engine_key == key:
-        return True
-    listed = built_key(table, key)
-    if listed is not None:
-        return listed == engine_key
-    return fetched_built_key(directory, key) == engine_key
+    if engine_key != key:
+        listed = built_key(table, key)
+        expected_key = listed if listed is not None else fetched_built_key(directory, key)
+        if expected_key != engine_key:
+            return False
+    return not runtime_problems(directory) and sha256_of(directory / 'chrome') == chrome_sha256
 
 
 def runtime_problems(directory):
