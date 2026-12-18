@@ -1,5 +1,4 @@
 use std::sync::Arc;
-use std::time::Duration;
 
 use ardia_state::ntp_extras::{NtpExtras, RELEASE_NOTES, TelemetryChoice};
 use ardia_state::settings::SettingsPatch;
@@ -9,7 +8,7 @@ use gpui::accesskit::{Action as A11yAction, Role};
 use gpui::{AnyWindowHandle, TestAppContext, point, px};
 
 use super::a11y_scenes::{Node, frames, titled, tree};
-use super::support::{AnyWindow, Browser};
+use super::support::{AnyWindow, Browser, SteppedClock};
 use crate::{OpenWindowTarget, UiHost, open_browser_window};
 
 pub(super) fn press(
@@ -52,6 +51,7 @@ fn address_in_sidebar(browser: &Browser, cx: &mut TestAppContext) {
 }
 
 pub fn frozen_page(cx: &mut TestAppContext) -> Vec<Node> {
+    let _clock = SteppedClock::start();
     let browser = Browser::open(cx);
     let shown = browser.active();
     browser.patch(cx, SettingsPatch::new().set("shareTabsAcrossWindows", true));
@@ -124,6 +124,7 @@ fn ntp_with(cx: &mut TestAppContext, extras: NtpExtras) -> Browser {
 }
 
 pub fn telemetry_ask(cx: &mut TestAppContext) -> Vec<Node> {
+    let _clock = SteppedClock::start();
     let browser = ntp_with(
         cx,
         NtpExtras {
@@ -141,6 +142,7 @@ pub fn telemetry_ask(cx: &mut TestAppContext) -> Vec<Node> {
 }
 
 pub fn release_notes_open(cx: &mut TestAppContext) -> Vec<Node> {
+    let _clock = SteppedClock::start();
     let browser = ntp_with(
         cx,
         NtpExtras {
@@ -165,6 +167,7 @@ pub fn release_notes_open(cx: &mut TestAppContext) -> Vec<Node> {
 }
 
 pub fn loading_pill(cx: &mut TestAppContext) -> Vec<Node> {
+    let _clock = SteppedClock::start();
     let browser = Browser::open(cx);
     address_in_sidebar(&browser, cx);
     let tab = titled(&browser, cx, "https://slow.example/page", "Slow Page");
@@ -190,6 +193,7 @@ pub fn loading_pill(cx: &mut TestAppContext) -> Vec<Node> {
 }
 
 pub fn selected_pill(cx: &mut TestAppContext) -> Vec<Node> {
+    let _clock = SteppedClock::start();
     let browser = Browser::open(cx);
     for i in 0..200 {
         browser
@@ -228,14 +232,12 @@ pub fn selected_pill(cx: &mut TestAppContext) -> Vec<Node> {
         });
         visual.run_until_parked();
     }
-    std::thread::sleep(Duration::from_millis(
-        crate::sidebar::selected_pill::SETTLE_MS + 50,
-    ));
-    frames(&browser, cx, 300);
+    frames(&browser, cx, crate::sidebar::selected_pill::SETTLE_MS + 300);
     tree(cx, browser.handle.into())
 }
 
 pub fn profile_dots(cx: &mut TestAppContext) -> Vec<Node> {
+    let _clock = SteppedClock::start();
     let browser = Browser::open(cx);
     browser.create_profile(cx, "Work", Some(ardia_theme::ProfileColor::Green));
     browser.redraw(cx);

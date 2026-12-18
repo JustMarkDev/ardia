@@ -675,6 +675,7 @@ fn a_new_tab_command_bar_that_replaces_the_copied_one_still_hints(cx: &mut TestA
 
 #[gpui::test]
 fn the_shortcut_hint_reads_its_message_and_keys_to_assistive_tech(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let b = H::open(cx);
     b.keys(cx, "cmd-l");
     b.keys(cx, "cmd-c");

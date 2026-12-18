@@ -4,8 +4,8 @@ use ardia_state::{Action, NewTab, TabId};
 use gpui::{Bounds, Pixels, TestAppContext};
 
 use super::a11y_scenes::frames;
-use super::support::Browser;
 use super::support::send_and_park as send;
+use super::support::{Browser, SteppedClock};
 use crate::host::UiHost;
 use crate::msg::Msg;
 use crate::window::page_overlays::{ControlCaller, HandoffCard, PageOverlay, ProgramControl};
@@ -64,6 +64,7 @@ fn assert_apart(name: &str, a: Bounds<Pixels>, b: Bounds<Pixels>) {
 
 #[gpui::test]
 fn the_zoom_bubble_stacks_under_the_find_bar_instead_of_covering_it(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     for address_bar in ["toolbar", "sidebar"] {
         let (browser, tab) = web_in(cx, address_bar);
         open_find(&browser, cx, &tab);
@@ -83,6 +84,7 @@ fn the_zoom_bubble_stacks_under_the_find_bar_instead_of_covering_it(cx: &mut Tes
 
 #[gpui::test]
 fn the_handoff_pill_stacks_under_find_and_zoom(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let (browser, tab) = web_in(cx, "toolbar");
     open_find(&browser, cx, &tab);
     send(&browser, cx, Msg::command("zoomIn"));
@@ -98,6 +100,7 @@ fn the_handoff_pill_stacks_under_find_and_zoom(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn overlays_slide_back_up_once_the_find_bar_closes(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let (browser, tab) = web_in(cx, "toolbar");
     handoff_pill(&browser, &tab);
     frames(&browser, cx, 400);
@@ -166,6 +169,7 @@ fn a_measured_handoff_restacks_the_alert_with_motion_disabled(cx: &mut TestAppCo
 
 #[gpui::test]
 fn a_meeting_alert_in_the_page_corner_stacks_under_the_find_bar(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let (browser, tab) = window_with_alert(cx);
     open_find(&browser, cx, &tab);
     frames(&browser, cx, 600);
@@ -177,6 +181,7 @@ fn a_meeting_alert_in_the_page_corner_stacks_under_the_find_bar(cx: &mut TestApp
 
 #[gpui::test]
 fn the_new_tab_toast_centres_on_the_window_beside_an_open_sidebar(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let (browser, _) = web_in(cx, "sidebar");
     let sidebar = browser.drawn(cx, "sidebar");
     let opened = browser
@@ -197,7 +202,10 @@ fn the_new_tab_toast_centres_on_the_window_beside_an_open_sidebar(cx: &mut TestA
         cx,
         Action::PushToast {
             window: browser.window.clone(),
-            toast: crate::popovers::toast::new_tab_toast(&opened, ardia_state::store::now_ms()),
+            toast: crate::popovers::toast::new_tab_toast(
+                &opened,
+                crate::sidebar::motion_clock::now_ms(),
+            ),
         },
     );
     frames(&browser, cx, 600);
@@ -214,6 +222,7 @@ fn the_new_tab_toast_centres_on_the_window_beside_an_open_sidebar(cx: &mut TestA
 
 #[gpui::test]
 fn the_agent_pill_centres_on_the_window_beside_an_open_sidebar(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let browser = Browser::open_with(cx, |host| {
         host.stage(|staged| {
             staged.program_control = Some(ProgramControl {
