@@ -8,8 +8,8 @@
 #include "base/version.h"
 #include "chrome/browser/ardia/ac_extensions_sync_internal.h"
 #include "chrome/browser/extensions/extension_management.h"
-#include "chrome/browser/extensions/extension_service.h"
 #include "chrome/browser/extensions/extension_util.h"
+#include "chrome/browser/extensions/updater/extension_updater.h"
 #include "chrome/browser/profiles/profile.h"
 #include "content/public/browser/browser_context.h"
 #include "extensions/browser/api/management/management_api.h"
@@ -17,7 +17,6 @@
 #include "extensions/browser/disable_reason.h"
 #include "extensions/browser/extension_prefs.h"
 #include "extensions/browser/extension_registrar.h"
-#include "extensions/browser/extension_system.h"
 #include "extensions/browser/extension_util.h"
 #include "extensions/browser/management_policy.h"
 #include "extensions/browser/pending_extension_manager.h"
@@ -46,9 +45,9 @@ const extensions::ManagementAPIDelegate* Management(Profile* profile) {
 }
 
 void CheckForUpdatesSoon(Profile* profile) {
-  if (extensions::ExtensionService* service =
-          extensions::ExtensionSystem::Get(profile)->extension_service()) {
-    service->CheckForUpdatesSoon();
+  if (auto* updater = extensions::ExtensionUpdater::Get(profile);
+      updater && updater->enabled()) {
+    updater->CheckSoon();
   }
 }
 
@@ -130,6 +129,7 @@ base::DictValue ExtensionSync::Install(const std::string& id,
     Prefs()->UpdateExtensionPref(id, kSyncApproval, std::nullopt);
   }
   if (PendingFromSync(p, id)) {
+    CheckForUpdatesSoon(p);
     return base::DictValue().Set("state", "pending");
   }
   if (!pending->AddFromSync(id, extension_urls::GetWebstoreUpdateUrl(),
