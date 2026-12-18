@@ -151,6 +151,26 @@ install which
                 for line in calls:
                     self.assertIn('--setopt=tsflags=nodocs', line)
                     self.assertIn('--setopt=keepcache=True', line)
+                    self.assertIn('--setopt=install_weak_deps=False', line)
+                    self.assertIn('--setopt=max_parallel_downloads=20', line)
+                    self.assertIn('--setopt=timeout=10', line)
+                    self.assertIn('--setopt=minrate=16384', line)
+                    self.assertTrue(line.endswith((' install findutils', ' install which')))
+
+    def test_dnf5_keeps_fedora_download_settings(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            command = """
+source "$1" rpm
+dnf5() { :; }
+dnf() { echo "$*"; }
+install 'libgtk-3.so.0()(64bit)' '(curl or curl-minimal)'
+"""
+            result = subprocess.run([shutil.which('bash'), '-c', command, 'test', HERE / 'install-test-deps.sh'],
+                                    env=dict(PATH=scratch, ARDIA_TOOLS_READY='1'), capture_output=True, text=True, check=True)
+            self.assertIn('--setopt=max_parallel_downloads=10', result.stdout)
+            self.assertNotIn('--setopt=timeout=', result.stdout)
+            self.assertNotIn('--setopt=minrate=', result.stdout)
+            self.assertIn('install libgtk-3.so.0()(64bit) (curl or curl-minimal)', result.stdout)
 
     def test_every_script_the_install_tests_run_in_a_container_parses(self):
         for name, (package, expected) in SCRIPTS.items():

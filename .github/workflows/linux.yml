@@ -130,6 +130,7 @@ jobs:
       full: ${{ steps.depth.outputs.full }}
       package_build: ${{ steps.depth.outputs.package_build }}
       arm64_build: ${{ steps.depth.outputs.arm64_build }}
+      engine_history: ${{ steps.engine-history.outputs.keys }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -218,6 +219,21 @@ jobs:
               : full ? "Full run: build libardia_app.so, package all formats, smoke test and run install tests."
               : build ? "Fast run: build libardia_app.so with ci-package profile, package tarball/.AppImage and smoke test."
               : "No Linux packaging, platform, engine or dependency file changed, so Linux GPUI skips the build, packaging and smoke test.");
+
+      - id: engine-history
+        if: steps.depth.outputs.full == 'true' && inputs.version == '' && inputs.cpu != 'arm64'
+        run: |
+          paths=(
+            /engine/ /apps/browser/assets/offline-game/ /apps/browser/assets/offline-game-pipeline/
+            /packages/core-rs/ /packages/ardiacore/ios/page_script.js
+            /packages/ardiacore/prebuilt-engines-linux.tsv /scripts/linux/fetch-engine.sh
+          )
+          if timeout -k 5 15 git sparse-checkout add "${paths[@]}" &&
+             keys=$(timeout -k 5 20 scripts/linux/fetch-engine.sh --print-history); then
+            echo "keys=$keys" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Engine history unavailable, using per-job lookup"
+          fi
 
   gpui-x64:
     name: Linux GPUI (x64)
@@ -968,16 +984,11 @@ jobs:
       - name: Fetch engine
         id: prep
         env:
+          ARDIA_ENGINE_HISTORY: ${{ needs.identity.outputs.engine_history }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if ! engine_dir=$(packages/ardiacore/scripts/fetch-engine.sh --arch "$ENGINE_ARCH" --nearest); then
-            git fetch --deepen=200 --filter=blob:none --no-tags origin "$GITHUB_SHA" 2>/dev/null || true
-            if ! engine_dir=$(packages/ardiacore/scripts/fetch-engine.sh --arch "$ENGINE_ARCH" --nearest); then
-              git fetch --unshallow --filter=blob:none --no-tags origin "$GITHUB_SHA" 2>/dev/null || true
-              engine_dir=$(packages/ardiacore/scripts/fetch-engine.sh --arch "$ENGINE_ARCH" --nearest)
-            fi
-          fi
+          engine_dir=$(packages/ardiacore/scripts/fetch-engine.sh --arch "$ENGINE_ARCH" --nearest --deepen)
           markers=$(LC_ALL=C grep -aFo -e ArdiaAppStart -e ardia-shared-wayland-display "$engine_dir/chrome" || test "$?" = 1)
           has_loader=false
           if [[ "$markers" == *ArdiaAppStart* ]]; then has_loader=true; fi
@@ -1322,6 +1333,7 @@ jobs:
       - name: Package and run install test suite
         id: install
         env:
+          ARDIA_ENGINE_HISTORY: ${{ needs.identity.outputs.engine_history }}
           GH_TOKEN: ${{ github.token }}
           ARDIA_DNF_CACHE_HIT: ${{ env.FAMILY == 'rpm' && steps.distro-cache.outputs.cache-hit == 'true' }}
         run: |
@@ -1379,13 +1391,7 @@ jobs:
             flathub_pid=$!
           fi
           (
-            if ! dir=$(packages/ardiacore/scripts/fetch-engine.sh --arch "$ENGINE_ARCH" --nearest); then
-              git fetch --deepen=200 --filter=blob:none --no-tags origin "$GITHUB_SHA" 2>/dev/null || true
-              if ! dir=$(packages/ardiacore/scripts/fetch-engine.sh --arch "$ENGINE_ARCH" --nearest); then
-                git fetch --unshallow --filter=blob:none --no-tags origin "$GITHUB_SHA" 2>/dev/null || true
-                dir=$(packages/ardiacore/scripts/fetch-engine.sh --arch "$ENGINE_ARCH" --nearest)
-              fi
-            fi
+            dir=$(packages/ardiacore/scripts/fetch-engine.sh --arch "$ENGINE_ARCH" --nearest --deepen)
             printf '%s\n' "$dir" >"$logs/engine.dir"
           ) >"$logs/engine.log" 2>&1 &
           engine_pid=$!

@@ -21,7 +21,12 @@ refresh_opensuse() {
 
 install() {
   if ! command -v zypper >/dev/null; then
-    local options=(-y -q --setopt=keepcache=True --setopt=install_weak_deps=False --setopt=tsflags=nodocs --setopt=max_parallel_downloads=10)
+    local options=(-y -q --setopt=keepcache=True --setopt=install_weak_deps=False --setopt=tsflags=nodocs)
+    if command -v dnf5 >/dev/null; then
+      options+=(--setopt=max_parallel_downloads=10)
+    else
+      options+=(--setopt=max_parallel_downloads=20 --setopt=timeout=10 --setopt=minrate=16384)
+    fi
     if [ "${ARDIA_DNF_CACHE_HIT:-}" = true ]; then
       if dnf --cacheonly "${options[@]}" install "$@"; then
         echo "DNF installed from the distro cache"
