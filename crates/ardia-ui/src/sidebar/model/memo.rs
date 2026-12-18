@@ -5,7 +5,7 @@ use ardia_state::tabs::Tab;
 use ardia_state::windows::BrowserWindow;
 use ardia_state::{BrowserState, ProfileId};
 
-use super::{Entry, Sections, build_sections, has_sidebar_row};
+use super::{Entry, Sections, build_sections};
 
 struct SectionsMemo {
     window: Arc<BrowserWindow>,
@@ -165,7 +165,7 @@ impl SectionsMemo {
             if new.profile_id == self.shows {
                 if new.live.peek != old.live.peek
                     || state.hidden_empty_card(new) != state.hidden_empty_card(old)
-                    || has_sidebar_row(state, new) != has_sidebar_row(state, old)
+                    || new.live_item.is_some() != old.live_item.is_some()
                 {
                     return false;
                 }

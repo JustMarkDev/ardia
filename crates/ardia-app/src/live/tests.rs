@@ -60,14 +60,20 @@ fn connect_create_refresh_and_open_an_item() {
         .dispatch(Action::OpenWindow {
             kind: WindowKind::Main,
             profile: None,
-            url: None,
+            url: Some("https://notes.test/".into()),
             frame: None,
         })
-        .ok()
-        .and_then(|o| o.window);
-    let Some(window) = window else {
-        return;
-    };
+        .expect("open a window")
+        .window
+        .expect("window id");
+    let regular = store
+        .snapshot()
+        .active_tab(window.as_str())
+        .expect("the regular tab")
+        .id
+        .clone();
+    let recent =
+        || ardia_ui::sidebar::tab_switcher::recent_tab_ids(&store.snapshot(), window.as_str(), 0);
     let hub = hub_with(dir.path(), github_stub(), Some(Arc::clone(&store)));
     hub.connect(LiveSourceId::Github, " tok ", None, None)
         .expect("connected");
@@ -83,8 +89,9 @@ fn connect_create_refresh_and_open_an_item() {
     let live = hub.snapshot();
     assert_eq!(live.items[&folder].len(), 1);
     assert_eq!(hub.status_text(&folder), "Updated just now");
+    assert_eq!(recent(), std::slice::from_ref(&regular));
     hub.command(LiveCommand::OpenItem {
-        window,
+        window: window.clone(),
         folder: folder.clone(),
         item: "github:PR_1".into(),
         background: false,
@@ -95,6 +102,7 @@ fn connect_create_refresh_and_open_an_item() {
         .values()
         .find(|t| t.live_item.is_some())
         .expect("a live tab");
+    assert_eq!(recent(), [tab.id.clone(), regular]);
     assert_eq!(
         tab.pinned_url.as_deref(),
         Some("https://github.com/a/b/pull/1")

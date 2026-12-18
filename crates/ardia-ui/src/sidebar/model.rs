@@ -78,6 +78,7 @@ impl Entry {
 pub struct Sections {
     pub tiles: Vec<Arc<Tab>>,
     pub pinned: Vec<Entry>,
+    live_folder_tabs: Vec<TabId>,
     pub unpinned: Vec<Entry>,
     pub generation: u64,
     pub structural_generation: u64,
@@ -87,10 +88,18 @@ pub struct Sections {
 
 impl Sections {
     pub fn ordered_tabs(&self) -> Vec<TabId> {
+        self.ordered_with(&[])
+    }
+
+    pub(crate) fn ordered_open_tabs(&self) -> Vec<TabId> {
+        self.ordered_with(&self.live_folder_tabs)
+    }
+
+    fn ordered_with(&self, live_folder_tabs: &[TabId]) -> Vec<TabId> {
         let mut out: Vec<TabId> = self.tiles.iter().map(|t| t.id.clone()).collect();
-        for entry in self.pinned.iter().chain(&self.unpinned) {
-            out.extend(entry.tab_ids());
-        }
+        out.extend(self.pinned.iter().flat_map(Entry::tab_ids));
+        out.extend_from_slice(live_folder_tabs);
+        out.extend(self.unpinned.iter().flat_map(Entry::tab_ids));
         out
     }
 }
@@ -247,8 +256,8 @@ pub fn sections(state: &BrowserState, window: &str) -> Sections {
     sections_for(state, window, None)
 }
 
-pub(super) fn has_sidebar_row(state: &BrowserState, tab: &Tab) -> bool {
-    !tab.live.peek && !state.hidden_empty_card(tab) && (tab.live_item.is_none() || tab.is_pinned())
+pub(super) fn is_open_tab(state: &BrowserState, tab: &Tab) -> bool {
+    !tab.live.peek && !state.hidden_empty_card(tab)
 }
 
 fn build_sections(
@@ -260,21 +269,20 @@ fn build_sections(
     let pinned_members = groups::pinned_group_members(&state.groups);
     let mut tiles = Vec::new();
     let mut pinned = Vec::new();
+    let mut live_folder_tabs = Vec::new();
     let mut unpinned = Vec::new();
-    for tab in tabs
-        .into_iter()
-        .filter(|t| has_sidebar_row(state, t))
-        .cloned()
-    {
+    for tab in tabs.into_iter().filter(|t| is_open_tab(state, t)).cloned() {
         match &tab.pin {
             Some(pin) if pin.is_tile() => tiles.push(tab),
             Some(_) => pinned.push(tab),
+            None if tab.live_item.is_some() => live_folder_tabs.push(tab.id.clone()),
             None if pinned_members.contains(&tab.id) => pinned.push(tab),
             None => unpinned.push(tab),
         }
     }
     Sections {
         pinned: build(state, &pinned),
+        live_folder_tabs,
         unpinned: build(state, &unpinned),
         tiles,
         generation: 0,

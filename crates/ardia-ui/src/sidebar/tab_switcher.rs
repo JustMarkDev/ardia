@@ -199,7 +199,7 @@ fn switchable(state: &BrowserState, window: &BrowserWindow, tab: &Tab) -> bool {
     in_scope(state, window, tab)
         && !tab.page.is_asleep()
         && !ardia_state::pin_share::is_unloaded_pin(state, &tab.id)
-        && super::model::has_sidebar_row(state, tab)
+        && super::model::is_open_tab(state, tab)
 }
 
 fn append<'a>(
@@ -489,7 +489,7 @@ pub fn in_order_tab_ids(state: &BrowserState, window: &str) -> Vec<TabId> {
     let mut stops: Vec<TabId> = Vec::new();
     let mut stops_seen: HashSet<TabId> = HashSet::new();
     let mut groups_seen: HashSet<ardia_state::GroupId> = HashSet::new();
-    for id in sections.ordered_tabs() {
+    for id in sections.ordered_open_tabs() {
         let Some(tab) = state.tab(id.as_str()) else {
             continue;
         };
@@ -2471,6 +2471,24 @@ mod tests {
                 .expect("the new tab")
         }
 
+        fn mark_live(&mut self, tab: &TabId) {
+            let now = self.tick();
+            self.store
+                .dispatch_at(
+                    Action::SetTabLiveItem {
+                        tab: tab.clone(),
+                        live_item: Some(ardia_state::model::LiveItem {
+                            folder_id: "pulls".into(),
+                            item_id: "github:PR_1".into(),
+                            completed: false,
+                        }),
+                        home: Some(Some("https://pr.test/".into())),
+                    },
+                    now,
+                )
+                .expect("a live folder tab");
+        }
+
         fn show(&mut self, tab: &TabId) {
             let now = self.tick();
             self.store
@@ -2799,6 +2817,64 @@ mod tests {
                 forget_window(window);
             }
         }
+    }
+
+    #[test]
+    fn ctrl_tab_toggles_an_open_live_folder_tab_in_both_profile_scopes() {
+        for across_profiles in [false, true] {
+            let mut session = Session::new();
+            let x = session.first_tab();
+            session.open("older", None, false);
+            if across_profiles {
+                let work = session.create_profile("Work");
+                session.switch_profile(&work);
+            }
+            let pr = session.open("pr", None, false);
+            session.mark_live(&pr);
+            session.show(&x);
+            if across_profiles {
+                assert_eq!(session.order(), ["x", "older"]);
+                session.set("tabSwitcherProfiles", "all");
+            }
+            let window = session.window.clone();
+            for expected in [&pr, &x, &pr] {
+                let state = session.store.snapshot();
+                assert!(matches!(
+                    step(&state, window.as_str(), false, Instant::now()),
+                    Step::Opened
+                ));
+                assert_eq!(
+                    commit(&state, window.as_str(), None).as_ref(),
+                    Some(expected)
+                );
+                session.show(expected);
+            }
+        }
+    }
+
+    #[test]
+    fn in_order_and_the_command_bar_include_only_open_live_folder_tabs() {
+        let mut session = Session::new();
+        let x = session.first_tab();
+        let pr = session.open("pr", None, false);
+        session.mark_live(&pr);
+        session.show(&x);
+        let others = |session: &Session| {
+            crate::omnibox::other_open_tabs(&session.store.snapshot(), &session.window)
+                .into_iter()
+                .map(|(id, _)| id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(session.in_order(), ["pr", "x"]);
+        assert_eq!(others(&session), std::slice::from_ref(&pr));
+        session.split(&[&x, &pr]);
+        session.show(&x);
+        assert_eq!(session.in_order(), ["x"]);
+        assert_eq!(others(&session), std::slice::from_ref(&pr));
+        session.close(&pr);
+        assert_eq!(session.in_order(), ["x"]);
+        assert_eq!(session.session_order(), ["x"]);
+        assert!(others(&session).is_empty());
     }
 
     fn tabs_in_two_profiles() -> (Session, TabId, TabId) {

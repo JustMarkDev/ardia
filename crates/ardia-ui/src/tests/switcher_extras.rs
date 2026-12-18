@@ -163,7 +163,7 @@ fn nightly3_one_destination_waits_for_control_up_without_showing_a_panel(cx: &mu
 }
 
 #[gpui::test]
-fn restored_tabs_stay_in_both_switcher_orders_but_unloaded_pins_and_hidden_items_do_not(
+fn both_switcher_orders_include_restored_and_open_live_tabs_but_skip_sleeping_tabs_and_unloaded_pins(
     cx: &mut TestAppContext,
 ) {
     let browser = Browser::open(cx);
@@ -199,14 +199,17 @@ fn restored_tabs_stay_in_both_switcher_orders_but_unloaded_pins_and_hidden_items
     for order in ["recent", "inOrder"] {
         setting(&browser, cx, "tabSwitcherOrder", order);
         unload_and_leave(&browser, cx);
-        start_switching(&browser, cx);
+        browser.keys(cx, "ctrl-tab");
         let ids = open_now(&browser).expect("the switcher opens").ids;
-        assert!(ids.contains(&restored) && !ids.contains(&item), "{ids:?}");
+        assert!(ids.contains(&restored) && ids.contains(&item), "{ids:?}");
         let mut visual = browser.visual(cx);
         visual.simulate_modifiers_change(gpui::Modifiers::none());
         visual.run_until_parked();
-        assert_eq!(browser.active(), restored, "{order}");
+        let expected = if order == "recent" { &item } else { &restored };
+        assert_eq!(&browser.active(), expected, "{order}");
     }
+    browser.sleep_tabs(cx, vec![item.clone()]);
+    assert!(browser.state().tabs[&item].page.is_asleep());
     browser.act(
         cx,
         ardia_state::Action::SetPin {

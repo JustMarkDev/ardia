@@ -1988,11 +1988,12 @@ impl StartRows {
 
 pub fn other_open_tabs(state: &BrowserState, window: &WindowId) -> Vec<(TabId, String)> {
     let active = state.active_tab(window.as_str()).map(|t| t.id.clone());
-    crate::sidebar::model::sections(state, window.as_str())
-        .ordered_tabs()
+    let mut seen = std::collections::HashSet::new();
+    crate::sidebar::model::shared_sections(state, window.as_str())
+        .ordered_open_tabs()
         .iter()
         .filter_map(|id| state.tab(id.as_str()))
-        .filter(|t| !t.url.is_empty() && Some(&t.id) != active.as_ref())
+        .filter(|t| !t.url.is_empty() && Some(&t.id) != active.as_ref() && seen.insert(&t.id))
         .take(ADD_CHIP_OTHER_TABS)
         .map(|t| {
             let title = if t.title.is_empty() {
