@@ -319,6 +319,25 @@ fn payload(completion: Completion) -> EngineResult<Value> {
     completion.into_json()
 }
 
+fn occlusion_preview_delay(args: &[String]) -> u32 {
+    const NATIVE_HOLD_SECONDS: u32 = 10 * 60;
+    args.iter()
+        .take_while(|arg| arg.as_str() != "--")
+        .filter_map(|arg| arg.strip_prefix("--enable-features="))
+        .flat_map(|list| list.split(','))
+        .find_map(|feature| {
+            if feature == "HoldCompositorWhileOccluded" {
+                return Some(NATIVE_HOLD_SECONDS);
+            }
+            feature
+                .strip_prefix("HoldCompositorWhileOccluded:hold_for/")?
+                .strip_suffix('s')?
+                .parse::<u32>()
+                .ok()
+        })
+        .map_or(0, |seconds| seconds.saturating_sub(2).max(1))
+}
+
 fn captured_frame(reply: &Value, frame: u64, bgra: Vec<u8>) -> Option<crate::CaptureFrame> {
     let frame = crate::CaptureFrame {
         frame,
@@ -1057,7 +1076,10 @@ impl BrowserEngine for MacEngine {
         let count = i32::try_from(pointers.len())
             .map_err(|_| EngineError::bad_argument("too many engine switches"))?;
         let mut exit_code = 0;
-        let status = unsafe { ffi::ardia_bridge_run(count, pointers.as_ptr(), &mut exit_code) };
+        let status = unsafe {
+            ffi::ardia_bridge_set_occlusion_preview_delay(occlusion_preview_delay(args));
+            ffi::ardia_bridge_run(count, pointers.as_ptr(), &mut exit_code)
+        };
         if status != ffi::OK {
             return Err(status_error(status, || EngineError::NotStarted));
         }
@@ -2148,6 +2170,25 @@ mod hosted {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn occlusion_preview_only_precedes_the_effective_compositor_deadline() {
+        let mut launch = crate::launch::LaunchOptions::new("profile");
+        assert_eq!(occlusion_preview_delay(&launch.to_args()), 118);
+        launch.extra_switches = vec!["--enable-features=HoldCompositorWhileOccluded".into()];
+        assert_eq!(occlusion_preview_delay(&launch.to_args()), 598);
+        launch.extra_switches =
+            vec!["--enable-features=HoldCompositorWhileOccluded:hold_for/5s".into()];
+        assert_eq!(occlusion_preview_delay(&launch.to_args()), 3);
+        launch
+            .extra_switches
+            .push("--disable-features=HoldCompositorWhileOccluded".into());
+        launch.extra_switches.push("--".into());
+        launch
+            .extra_switches
+            .push("--enable-features=HoldCompositorWhileOccluded:hold_for/7s".into());
+        assert_eq!(occlusion_preview_delay(&launch.to_args()), 0);
+    }
 
     #[test]
     fn page_window_drag_requires_a_boolean_renderer_reply() {

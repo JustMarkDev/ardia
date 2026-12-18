@@ -13,6 +13,8 @@ mod code_range;
 #[cfg(target_os = "macos")]
 mod host_answers;
 #[cfg(target_os = "macos")]
+mod occlusion_frame;
+#[cfg(target_os = "macos")]
 mod pip_auto_reopen;
 #[cfg(target_os = "macos")]
 mod pip_click;

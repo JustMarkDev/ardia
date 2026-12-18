@@ -1856,6 +1856,7 @@ static void EmitTitle(ArdiaCoreTab *tab, NSString *event) {
 }
 
 - (void)tabWillClose:(ArdiaCoreTab *)tab {
+  ACNotePageShown(tab, NO);
   ACCaptureTabMoved(TabIdent(tab));
   DropUnclaimedExternalAsks(tab);
   [ABPopupWindow dismissExternalAsksForTab:tab];
@@ -1863,6 +1864,7 @@ static void EmitTitle(ArdiaCoreTab *tab, NSString *event) {
 }
 
 - (void)tab:(ArdiaCoreTab *)tab rendererGone:(NSString *)status code:(int)code {
+  ACClearPageFrame(tab);
   Emit(@{@"event" : @"rendererGone", @"tab" : @(TabIdent(tab)), @"status" : status ?: @"", @"code" : @(code)});
 }
 
@@ -1883,6 +1885,7 @@ static void EmitTitle(ArdiaCoreTab *tab, NSString *event) {
 }
 
 - (void)tabDidCommitDocument:(ArdiaCoreTab *)tab {
+  ACPageDocumentCommitted(tab);
   ACCaptureTabMoved(TabIdent(tab));
   DropUnclaimedExternalAsks(tab);
   [ABPopupWindow dismissExternalAsksForTab:tab];
@@ -2940,7 +2943,11 @@ NSDictionary<NSString *, TabOp> *TabOps() {
                               action:Str(a, @"action")]),
       @"setPageColor" : TAB_VOID(tab.pageColor = OptStr(a, @"color")),
       @"setContentsBackgroundColor" : TAB_VOID(tab.contentsBackgroundColor = ColorFrom(a[@"color"])),
-      @"noteShown" : TAB_VOID(ardia_pip::NoteHostShown(tab, Flag(a, @"shown"))),
+      @"noteShown" : TAB_VOID({
+        BOOL shown = Flag(a, @"shown");
+        ACNotePageShown(tab, shown);
+        ardia_pip::NoteHostShown(tab, shown);
+      }),
       @"noteInShownSlot" : TAB_VOID([tab noteInShownSlot]),
       @"setTemporary" : TAB_VOID(tab.temporary = Flag(a, @"temporary")),
       @"setTemporarySource" : TAB_VOID([tab setTemporarySource:Absent(a, @"source") ? nil : NeedTab(a, @"source")]),
