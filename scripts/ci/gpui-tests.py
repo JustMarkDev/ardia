@@ -1977,25 +1977,44 @@ def build_macos_tests(packages, harnesses, all_tests, unify_packages, active):
         executables, _ = build_all_tests(
             flags, harnesses, require_translate_shim=("ardia-app" in packages), active_artifacts=active,
         )
-        return executables, [["--locked", *flags, "--lib", "--bins", "--tests"]], {}
+        return executables, [["--locked", *flags, "--lib", "--bins", "--tests"]], {}, set()
 
     workspace = workspace_packages()
     manifest_names = workspace_manifest_names(workspace)
     selectors = focused_selectors(packages, unify_packages, "macos", MACOS_ONLY_TEST_CRATES)
     executables = {}
     batches = []
+    completed = set()
     for batch, targets, expected in focused_test_batches(workspace, packages, harnesses, selectors, platform="macos"):
         flags = package_flags(batch, expected)
-        built, _ = build_all_tests(
-            flags, expected, target_flags=targets, manifest_names=manifest_names, active_artifacts=active,
-            require_translate_shim=(
-                "ardia-app" in packages and "ardia-app" in batch
-                and ("--lib" in targets or any(pkg == "ardia-app" for pkg, _ in expected))
-            ),
-        )
+
+        def build_batch():
+            return build_all_tests(
+                flags, expected, target_flags=targets, manifest_names=manifest_names, active_artifacts=active,
+                require_translate_shim=(
+                    "ardia-app" in packages and "ardia-app" in batch
+                    and ("--lib" in targets or any(pkg == "ardia-app" for pkg, _ in expected))
+                ),
+            )
+
+        pair = ("gpui_platform", "attached_macos")
+        if pair in expected and "ardia-app" in batch and os.environ.get("GPUI_MACOS_WARM") == "true":
+            early, _ = build_all_tests(
+                flags, [pair], target_flags=["--test", pair[1]], manifest_names=manifest_names,
+            )
+
+            def run_attached():
+                wait_for_ffmpeg()
+                return run_harness_binary(*early[pair])
+
+            built, _ = run_lanes([[run_attached]], beside=build_batch)
+            if early[pair] == built[pair]:
+                completed.add(pair)
+        else:
+            built, _ = build_batch()
         executables.update(built)
         batches.append(["--locked", *flags, *targets])
-    return executables, batches, selectors
+    return executables, batches, selectors, completed
 
 
 def macos_batch_workers(selections):
@@ -2022,7 +2041,7 @@ def run_macos(
     linting = start_clippy(packages, clippy_target_dir) if beside else None
     active = set() if prune_stale else None
     try:
-        executables, batches, selectors = build_macos_tests(packages, harnesses, all_tests, unify_packages, active)
+        executables, batches, selectors, completed = build_macos_tests(packages, harnesses, all_tests, unify_packages, active)
     finally:
         if linting is not None:
             failure = sys.exc_info()[0]
@@ -2070,11 +2089,22 @@ def run_macos(
     for package, target in harnesses:
         expected.add(f"{package}/{target}/@harness")
 
-    headless, own_lane, serial, attached = split_macos_harnesses(harnesses)
+    headless, own_lane, serial, attached = split_macos_harnesses([pair for pair in harnesses if pair not in completed])
+    clippy_crates = sorted(set(packages) & MACOS_CLIPPY_CRATES) if macos_clippy and clippy_target_dir is None else []
+    macos_linting = None
 
     def run_batch(batch):
+        nonlocal macos_linting
         flags, identities, expr, selected = batch
         with tempfile.TemporaryDirectory(prefix="gpui-macos-") as tmp:
+            if completed and clippy_crates and len(runs) == 1:
+                binaries = Path(tmp) / "binaries.json"
+                binaries.write_text(capture([
+                    "cargo", "nextest", "list", *cargo_profile_flags(), *flags,
+                    "--list-type", "binaries-only", "--message-format", "json",
+                ]))
+                flags = ["--binaries-metadata", str(binaries)]
+                macos_linting = start_clippy(clippy_crates)
             actual = run_nextest(flags, identities, Path(tmp), expr=expr, serial_bundle_script=True)
         if actual != selected:
             raise ValueError(f"macos: missing {sorted(selected - actual)}, unexpected {sorted(actual - selected)}")
@@ -2087,16 +2117,16 @@ def run_macos(
         with ThreadPoolExecutor(max_workers=workers) as pool:
             return set().union(*pool.map(run_batch, runs))
 
-    macos_linting = None
+    def run_selected_and_start_clippy():
+        nonlocal macos_linting
+        passed = run_selected()
+        if clippy_crates and macos_linting is None:
+            macos_linting = start_clippy(clippy_crates)
+        return passed
 
     def run_foreground():
-        nonlocal macos_linting
         webkit = [[harness_job(executables, pair)] for pair in own_lane]
-        passed = run_lanes(webkit, beside=run_selected)
-        if macos_clippy and clippy_target_dir is None:
-            clippy_crates = sorted(set(packages) & MACOS_CLIPPY_CRATES)
-            if clippy_crates:
-                macos_linting = start_clippy(clippy_crates)
+        passed = run_lanes(webkit, beside=run_selected_and_start_clippy)
         for pair in serial:
             run_harness_binary(*executables[pair])
         if attached:

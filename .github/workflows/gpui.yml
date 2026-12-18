@@ -45,6 +45,7 @@ on:
       - "scripts/ci/metal-toolchain.sh"
       - "scripts/ci/rustup.sh"
       - "scripts/ci/free-disk.sh"
+      - "scripts/ci/gpui-film-tools.sh"
       - "scripts/ci/gpui-tests.py"
       - "scripts/ci/gpui-tests.test.py"
       - "scripts/ci/xcode-cache-build.sh"
@@ -661,10 +662,8 @@ jobs:
         if: steps.brew-meta.outputs.week != ''
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
-          path: ~/Library/Caches/Homebrew/downloads
-          key: homebrew-ffmpeg-v2-macos-arm64-${{ steps.brew-meta.outputs.week }}
-          restore-keys: |
-            homebrew-ffmpeg-v2-macos-arm64-
+          path: ~/.cache/gpui-film-tools
+          key: homebrew-ffmpeg-v3-macos-arm64-${{ steps.brew-meta.outputs.week }}
       - name: Start film tools install
         if: needs.plan.outputs.macos_attached == 'true'
         env:
@@ -681,8 +680,13 @@ jobs:
           cat >"$runner" <<'EOF'
           rc=0
           if [ ! -x /opt/homebrew/bin/ffmpeg ] || [ ! -x /opt/homebrew/bin/ffprobe ]; then
-            brew unlink openssl@4 >/dev/null 2>&1 || true
-            brew install --overwrite ffmpeg >"$1" 2>&1 || rc=$?
+            cached="$HOME/.cache/gpui-film-tools"
+            if "$cached/ffmpeg" -version >/dev/null 2>&1 && "$cached/ffprobe" -version >/dev/null 2>&1; then
+              ln -sf "$cached/ffmpeg" "$cached/ffprobe" /opt/homebrew/bin/ || rc=$?
+            else
+              brew unlink openssl@4 >/dev/null 2>&1 || true
+              brew install --overwrite ffmpeg >"$1" 2>&1 || rc=$?
+            fi
           fi
           printf "%s\n" "$rc" >"$2.part"
           mv "$2.part" "$2"
@@ -698,6 +702,7 @@ jobs:
           metal: "true"
       - name: Clippy and native tests
         env:
+          GPUI_MACOS_WARM: ${{ steps.env.outputs.main_lock_hit }}
           ALL_TESTS: ${{ needs.plan.outputs.macos_all_tests == 'true' && '--all-tests' || '' }}
           VISUAL: ${{ needs.plan.outputs.macos_visual == 'true' && '--visual' || '' }}
           ATTACHED: ${{ needs.plan.outputs.macos_attached == 'true' && '--attached' || '' }}
@@ -713,6 +718,9 @@ jobs:
           [ -n "$UNIFY_CRATES" ] && args+=(--unify-crates "$UNIFY_CRATES")
           [ -n "$PRUNE_STALE" ] && args+=("$PRUNE_STALE")
           python3 -I scripts/ci/gpui-tests.py "${args[@]}"
+          if [ -n "$PRUNE_STALE" ] && [ -d target/debug/build ]; then
+            du -sk target/debug/build/* | sort -rn | sed -n '1,12p'
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: gpui-report-macos
@@ -720,11 +728,15 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 7
-      - if: ${{ steps.brew-meta.outputs.week != '' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.brew-cache.outputs.cache-hit != 'true' }}
+      - id: film-bundle
+        if: ${{ steps.brew-meta.outputs.week != '' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.brew-cache.outputs.cache-hit != 'true' }}
+        continue-on-error: true
+        run: bash scripts/ci/gpui-film-tools.sh
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.film-bundle.outcome == 'success'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
-          path: ~/Library/Caches/Homebrew/downloads
-          key: homebrew-ffmpeg-v2-macos-arm64-${{ steps.brew-meta.outputs.week }}
+          path: ~/.cache/gpui-film-tools
+          key: ${{ steps.brew-cache.outputs.cache-primary-key }}
       - uses: ./.github/actions/rust-cache-save
         with:
           key_prefix: ${{ steps.env.outputs.key_prefix }}

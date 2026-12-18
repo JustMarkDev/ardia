@@ -94,7 +94,8 @@ jobs:
           --newest-only mobile-core-android-prebuilt-arm64-mobile-ci-v1-
           --newest-only mobile-core-spm-
           --drop-prefix homebrew-ffmpeg-v1-
-          --newest-only homebrew-ffmpeg-v2-macos-arm64-
+          --drop-prefix homebrew-ffmpeg-v2-macos-arm64-
+          --newest-only homebrew-ffmpeg-v3-macos-arm64-
           --main-only boringssl-build-v1-
           --newest-only boringssl-build-v1-
           --drop-prefix gpui-lint-linux-v1-
