@@ -43,6 +43,10 @@
 #include "v8/include/v8-persistent-handle.h"
 #include "v8/include/v8-primitive.h"
 
+namespace blink {
+BLINK_EXPORT void SetArdiaSubframeInputHook(void (*hook)(WebLocalFrame*));
+}
+
 namespace ardia_win {
 
 namespace {
@@ -56,6 +60,7 @@ void ConfigureArdiaPageWorld() {
   info.content_security_policy =
       blink::WebString::FromUtf8("script-src 'none'; object-src 'none'");
   info.human_readable_name = blink::WebString::FromUtf8(links::kWorld);
+  info.ignore_untrusted_ui_events = true;
   blink::SetIsolatedWorldInfo(ISOLATED_WORLD_ID_ARDIA_PAGE, info);
 }
 
@@ -93,24 +98,71 @@ class WinPageAgent : public content::RenderFrameObserver,
 
   void OnDestruct() override { delete this; }
 
-  void DidCommitProvisionalLoad(ui::PageTransition) override { Forget(); }
+  void ClearSubframePendingConfig() {
+    blink::WebLocalFrame* frame = render_frame()->GetWebFrame();
+    if (!frame || !frame->IsOutermostMainFrame()) {
+      pending_config_json_.clear();
+    }
+  }
+
+  void DidCommitProvisionalLoad(ui::PageTransition) override {
+    ClearSubframePendingConfig();
+    Forget();
+  }
 
   void WillReleaseScriptContext(v8::Local<v8::Context>, int32_t world_id) override {
-    if (world_id == ISOLATED_WORLD_ID_ARDIA_PAGE || world_id == 0) Forget();
+    if (world_id == ISOLATED_WORLD_ID_ARDIA_PAGE || world_id == 0) {
+      ClearSubframePendingConfig();
+      Forget();
+    }
+  }
+
+  static void PrepareSubframe(blink::WebLocalFrame* web_frame) {
+    if (!web_frame) return;
+    blink::WebFrame* top = web_frame->Top();
+    if (!top || !top->IsWebLocalFrame()) return;
+    content::RenderFrame* rf = content::RenderFrame::FromWebFrame(web_frame);
+    WinPageAgent* agent = rf ? WinPageAgent::For(rf) : nullptr;
+    if (!agent || agent->IsInstalledForCurrentContext() || !agent->Scriptable()) {
+      return;
+    }
+    content::RenderFrame* top_rf =
+        content::RenderFrame::FromWebFrame(top->ToWebLocalFrame());
+    WinPageAgent* top_agent = top_rf ? WinPageAgent::For(top_rf) : nullptr;
+    std::string cfg = agent->pending_config_json_;
+    if (cfg.empty() && top_agent) {
+      cfg = top_agent->pending_config_json_;
+    }
+    if (cfg.empty() && (!top_agent || top_agent->context_.IsEmpty())) return;
+    auto alive = agent->weak_factory_.GetWeakPtr();
+    agent->Install(true);
+    if (!alive || agent->context_.IsEmpty()) return;
+    if (!cfg.empty()) agent->Call(agent->config_fn_, &cfg);
   }
 
   void RunAtDocumentStart() {
+    blink::WebLocalFrame* frame = render_frame()->GetWebFrame();
+    if (!frame || !frame->IsOutermostMainFrame()) return;
     if (!IsInstalledForCurrentContext() && Scriptable()) Install(true);
   }
 
-  void Configure(const std::string& json) override { Call(config_fn_, &json); }
+  void Configure(const std::string& json) override {
+    if (json.size() <= links::kLongestMessage) {
+      pending_config_json_ = json;
+    }
+    Call(config_fn_, &json);
+  }
 
   void Sync(const std::string& json, bool rebind) override {
     auto alive = weak_factory_.GetWeakPtr();
     if (rebind) host_.reset();
+    if (json.size() <= links::kLongestMessage) {
+      pending_config_json_ = json;
+    }
     const bool had_context = IsInstalledForCurrentContext();
     if (!had_context) {
-      if (!Scriptable()) return;
+      blink::WebLocalFrame* frame = render_frame()->GetWebFrame();
+      if (!frame || !frame->IsOutermostMainFrame() || !Scriptable()) return;
       Install(false);
       if (!alive || context_.IsEmpty()) return;
     }
@@ -188,6 +240,7 @@ class WinPageAgent : public content::RenderFrameObserver,
     v8::HandleScope handle_scope(isolate);
     if (frame->GetScriptContextFromWorldId(isolate, ISOLATED_WORLD_ID_ARDIA_PAGE) !=
         context_.Get(isolate)) {
+      ClearSubframePendingConfig();
       Forget();
       return false;
     }
@@ -289,6 +342,7 @@ class WinPageAgent : public content::RenderFrameObserver,
   v8::Global<v8::Function> resample_fn_;
   v8::Global<v8::Function> resend_fn_;
   v8::Global<v8::Context> context_;
+  std::string pending_config_json_;
   raw_ptr<content::RenderFrame> registered_frame_;
   base::WeakPtrFactory<WinPageAgent> post_weak_factory_{this};
   base::WeakPtrFactory<WinPageAgent> weak_factory_{this};
@@ -297,6 +351,11 @@ class WinPageAgent : public content::RenderFrameObserver,
 }
 
 void CreateWinPageAgent(content::RenderFrame* frame) {
+  static bool hooked = false;
+  if (!hooked) {
+    hooked = true;
+    blink::SetArdiaSubframeInputHook(&WinPageAgent::PrepareSubframe);
+  }
   new WinPageAgent(frame);
 }
 

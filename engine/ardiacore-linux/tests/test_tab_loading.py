@@ -763,6 +763,218 @@ int main() {{
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn('isolated world trusted events passed', result.stdout)
 
+    def test_lazy_subframe_input_hook_and_config_buffering(self):
+        patch_path = SOURCE.parents[1] / 'patches/chromium-lazy-subframe-input-hook.patch'
+        patch = patch_path.read_text()
+        for snippet in (
+            '+BLINK_EXPORT void SetArdiaSubframeInputHook(void (*hook)(WebLocalFrame*)) {',
+            '+  if (g_ardia_subframe_input_hook && event_->isTrusted() && frame &&',
+            '+      !frame->IsOutermostMainFrame() &&',
+            '+      (event_->type() == event_type_names::kMousedown ||',
+            '+       event_->type() == event_type_names::kClick ||',
+            '+       event_->type() == event_type_names::kKeydown ||',
+            '+       event_->type() == event_type_names::kPlay)) {',
+        ):
+            self.assertIn(snippet, patch)
+        agent_source = (SOURCE.parent / 'src/ardia/linux/renderer/ac_linux_page_agent.cc').read_text()
+        for snippet in (
+            'NeedsImmediateConfigInstall(const std::string& kind,',
+            'HasNonNullKey(json, "embedInputAgeMs")',
+            'DisableBoolKey(json, "peekOtherSites")',
+            'DisableBoolKey(json, "otherSites")',
+            'if (top_agent && top_agent->main_blocks_autoplay_)',
+        ):
+            self.assertIn(snippet, agent_source)
+
+        harness = r'''
+#include <cstdio>
+#include <map>
+#include <string>
+#include <vector>
+
+struct WebLocalFrame {
+  bool main_frame = false;
+  WebLocalFrame* top = nullptr;
+  int installs = 0;
+  bool deferred = false;
+  bool main_blocks_autoplay = false;
+  std::string subframe_config;
+  std::string subframe_peek_config;
+  std::map<std::string, std::string> pending;
+  std::vector<std::pair<std::string, std::string>> delivered;
+};
+
+void (*g_hook)(WebLocalFrame*) = nullptr;
+void SetArdiaSubframeInputHook(void (*hook)(WebLocalFrame*)) { g_hook = hook; }
+
+size_t FindJsonValuePos(const std::string& json, const char* key) {
+  const std::string needle = std::string("\"") + key + "\"";
+  const size_t pos = json.find(needle);
+  if (pos == std::string::npos) return std::string::npos;
+  const size_t colon = json.find(':', pos + needle.size());
+  if (colon == std::string::npos) return std::string::npos;
+  return json.find_first_not_of(" \t\r\n", colon + 1);
+}
+
+bool HasTrueBoolKey(const std::string& json, const char* key) {
+  const size_t value = FindJsonValuePos(json, key);
+  return value != std::string::npos && json.compare(value, 4, "true") == 0;
+}
+
+bool HasNonNullKey(const std::string& json, const char* key) {
+  const size_t value = FindJsonValuePos(json, key);
+  return value != std::string::npos && json.compare(value, 4, "null") != 0;
+}
+
+std::string DisableBoolKey(std::string json, const char* key) {
+  const size_t value = FindJsonValuePos(json, key);
+  if (value != std::string::npos && json.compare(value, 4, "true") == 0) {
+    json.replace(value, 4, "false");
+  }
+  return json;
+}
+
+bool NeedsImmediateConfigInstall(const std::string& kind, const std::string& json) {
+  if (kind != "config") return false;
+  return HasTrueBoolKey(json, "blockAutoplay") || HasNonNullKey(json, "embedInputAgeMs");
+}
+
+void RunAtDocumentStart(WebLocalFrame* f) {
+  if (!f->main_frame) {
+    if (f->top && f->top->main_blocks_autoplay) {
+      ++f->installs;
+      if (!f->top->subframe_config.empty()) {
+        f->delivered.emplace_back("config", f->top->subframe_config);
+      }
+      if (!f->top->subframe_peek_config.empty()) {
+        f->delivered.emplace_back("peekConfig", f->top->subframe_peek_config);
+      }
+      return;
+    }
+    f->deferred = true;
+    f->pending.clear();
+    return;
+  }
+  ++f->installs;
+}
+
+void EnsureDeferred(WebLocalFrame* f) {
+  if (!f->deferred) return;
+  auto pending = std::move(f->pending);
+  f->pending.clear();
+  f->deferred = false;
+  std::string top_config;
+  std::string top_peek;
+  if (!pending.count("config") && f->top) {
+    top_config = f->top->subframe_config;
+    if (!pending.count("peekConfig")) top_peek = f->top->subframe_peek_config;
+  }
+  ++f->installs;
+  if (!top_config.empty()) f->delivered.emplace_back("config", top_config);
+  if (!top_peek.empty()) f->delivered.emplace_back("peekConfig", top_peek);
+  for (const auto& entry : pending) {
+    f->delivered.push_back(entry);
+  }
+}
+
+void Call(WebLocalFrame* f, const std::string& kind, const std::string& json) {
+  if (f->main_frame) {
+    if (kind == "config") {
+      f->main_blocks_autoplay = HasTrueBoolKey(json, "blockAutoplay");
+      f->subframe_config = DisableBoolKey(json, "peekOtherSites");
+      f->subframe_peek_config.clear();
+    } else if (kind == "peekConfig") {
+      f->subframe_peek_config = DisableBoolKey(json, "otherSites");
+    }
+  }
+  if (f->deferred) {
+    if ((kind == "config" || kind == "peekConfig") &&
+        !NeedsImmediateConfigInstall(kind, json)) {
+      f->pending[kind] = json;
+      return;
+    }
+    EnsureDeferred(f);
+  }
+  f->delivered.emplace_back(kind, json);
+}
+
+void Dispatch(WebLocalFrame* f, const std::string& type, bool trusted) {
+  if (g_hook && trusted && f && !f->main_frame &&
+      (type == "mousedown" || type == "click" || type == "keydown" || type == "play")) {
+    g_hook(f);
+  }
+}
+
+int main() {
+  SetArdiaSubframeInputHook(&EnsureDeferred);
+  WebLocalFrame main_f, sub_f, kbd_f, media_f, autoplay_f, age_f, cmd_f, late_peek_f, late_autoplay_f;
+  main_f.main_frame = true;
+  RunAtDocumentStart(&main_f);
+  Call(&main_f, "config", "{\"peek\":\"shift\",\"peekOtherSites\":true}");
+  Call(&main_f, "peekConfig", "{\"modifier\":\"alt\",\"otherSites\":true}");
+  sub_f.top = &main_f;
+  late_peek_f.top = &main_f;
+  RunAtDocumentStart(&sub_f);
+  RunAtDocumentStart(&kbd_f);
+  RunAtDocumentStart(&media_f);
+  RunAtDocumentStart(&autoplay_f);
+  RunAtDocumentStart(&age_f);
+  RunAtDocumentStart(&cmd_f);
+  RunAtDocumentStart(&late_peek_f);
+  if (main_f.installs != 1 || sub_f.installs != 0 || late_peek_f.installs != 0) return 1;
+
+  Call(&sub_f, "config", "{\"blockAutoplay\":false,\"embedInputAgeMs\":null}");
+  Call(&sub_f, "peekConfig", "{\"modifier\":\"shift\"}");
+  Dispatch(&sub_f, "click", false);
+  Dispatch(&sub_f, "focusin", true);
+  if (sub_f.installs != 0 || !sub_f.delivered.empty()) return 2;
+
+  Dispatch(&sub_f, "mousedown", true);
+  if (sub_f.installs != 1 || sub_f.delivered.size() != 2) return 3;
+
+  Dispatch(&late_peek_f, "mousedown", true);
+  if (late_peek_f.installs != 1 || late_peek_f.delivered.size() != 2) return 4;
+  if (late_peek_f.delivered[0].second.find("\"peekOtherSites\":false") == std::string::npos) return 5;
+  if (late_peek_f.delivered[1].second.find("\"otherSites\":false") == std::string::npos) return 6;
+
+  Dispatch(&kbd_f, "keydown", true);
+  if (kbd_f.installs != 1) return 7;
+
+  Dispatch(&media_f, "play", true);
+  if (media_f.installs != 1) return 8;
+
+  Call(&autoplay_f, "config", "{\"blockAutoplay\":true}");
+  if (autoplay_f.installs != 1 || autoplay_f.delivered.size() != 1) return 9;
+
+  Call(&age_f, "config", "{\"embedInputAgeMs\":250}");
+  if (age_f.installs != 1 || age_f.delivered.size() != 1) return 10;
+
+  Call(&cmd_f, "find", "{\"q\":\"x\"}");
+  if (cmd_f.installs != 1 || cmd_f.delivered.size() != 1) return 11;
+
+  Call(&main_f, "config", "{\"blockAutoplay\":true,\"peek\":\"shift\",\"peekOtherSites\":true}");
+  late_autoplay_f.top = &main_f;
+  RunAtDocumentStart(&late_autoplay_f);
+  if (late_autoplay_f.installs != 1 || late_autoplay_f.delivered.size() != 1) return 12;
+  if (late_autoplay_f.delivered[0].second.find("\"blockAutoplay\":true") == std::string::npos) return 13;
+
+  std::printf("lazy subframe hook passed\n");
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory(prefix='ardia-lazy-subframe-') as directory:
+            source = Path(directory) / 'lazy.cc'
+            binary = Path(directory) / 'lazy'
+            source.write_text(harness)
+            build = subprocess.run(
+                [os.environ.get('CXX', 'c++'), '-std=c++20', '-Wall', '-Wextra', '-Werror',
+                 '-fsanitize=address,undefined', str(source), '-o', str(binary)],
+                capture_output=True, text=True, timeout=60)
+            self.assertEqual(build.returncode, 0, build.stderr)
+            result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn('lazy subframe hook passed', result.stdout)
+
 
 if __name__ == '__main__':
     unittest.main()

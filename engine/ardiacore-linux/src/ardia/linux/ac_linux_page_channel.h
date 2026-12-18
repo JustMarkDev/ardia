@@ -111,6 +111,7 @@ class LinuxPageChannel : public content::WebContentsObserver,
   bool CurrentMainDocument(const content::WeakDocumentPtr& document);
   void RenderFrameCreated(content::RenderFrameHost* frame) override;
   void RenderFrameHostChanged(content::RenderFrameHost* old_host, content::RenderFrameHost* new_host) override;
+  void DidFinishNavigation(content::NavigationHandle* handle) override;
   void PrimaryPageChanged(content::Page& page) override;
   void WebContentsDestroyed() override;
   void OnInputEvent(const content::RenderWidgetHost& widget, const blink::WebInputEvent& event,

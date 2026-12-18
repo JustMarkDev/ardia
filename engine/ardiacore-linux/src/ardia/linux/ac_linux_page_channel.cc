@@ -18,6 +18,7 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
 #include "chrome/common/chrome_isolated_world_ids.h"
+#include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/page.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_widget_host_view.h"
@@ -499,6 +500,19 @@ void LinuxPageChannel::RenderFrameCreated(content::RenderFrameHost* frame) {
 
 void LinuxPageChannel::RenderFrameHostChanged(content::RenderFrameHost* old_host, content::RenderFrameHost* new_host) {
   if (new_host) Watch(new_host->GetRenderWidgetHost());
+}
+
+void LinuxPageChannel::DidFinishNavigation(content::NavigationHandle* handle) {
+  if (!hooks_ || !handle || !handle->HasCommitted() || handle->IsSameDocument() ||
+      handle->IsInPrimaryMainFrame()) {
+    return;
+  }
+  content::RenderFrameHost* frame = handle->GetRenderFrameHost();
+  if (!frame || !frame->GetPage().IsPrimary()) return;
+  if (LinuxAutoplayBlocked(frame->GetOutermostMainFrame()->GetLastCommittedURL(),
+                           frame->GetBrowserContext())) {
+    Greet(*frame);
+  }
 }
 
 void LinuxPageChannel::PrimaryPageChanged(content::Page& page) {

@@ -1,0 +1,43 @@
+diff --git a/third_party/blink/renderer/core/dom/events/event_dispatcher.cc b/third_party/blink/renderer/core/dom/events/event_dispatcher.cc
+--- a/third_party/blink/renderer/core/dom/events/event_dispatcher.cc
++++ b/third_party/blink/renderer/core/dom/events/event_dispatcher.cc
+@@ -56,6 +56,7 @@
+ #include "third_party/blink/renderer/core/events/touch_event_context.h"
+ #include "third_party/blink/renderer/core/execution_context/agent.h"
+ #include "third_party/blink/renderer/core/frame/local_dom_window.h"
++#include "third_party/blink/renderer/core/frame/web_local_frame_impl.h"
+ #include "third_party/blink/renderer/core/frame/local_frame.h"
+ #include "third_party/blink/renderer/core/frame/settings.h"
+ #include "third_party/blink/renderer/core/html/forms/html_input_element.h"
+@@ -221,6 +222,14 @@ void EventDispatcher::DispatchSimulatedEnterEvent(
+ }
+ 
+ // https://dom.spec.whatwg.org/#dispatching-events
++namespace {
++void (*g_ardia_subframe_input_hook)(WebLocalFrame*) = nullptr;
++}
++
++BLINK_EXPORT void SetArdiaSubframeInputHook(void (*hook)(WebLocalFrame*)) {
++  g_ardia_subframe_input_hook = hook;
++}
++
+ DispatchEventResult EventDispatcher::Dispatch() {
+   TRACE_EVENT0(TRACE_DISABLED_BY_DEFAULT("blink.debug"),
+                "EventDispatcher::dispatch");
+@@ -278,6 +287,16 @@ DispatchEventResult EventDispatcher::Dispatch() {
+   DEVTOOLS_TIMELINE_TRACE_EVENT("EventDispatch",
+                                 inspector_event_dispatch_event::Data, *event_,
+                                 document.GetAgent().isolate());
++  if (g_ardia_subframe_input_hook && event_->isTrusted() && frame &&
++      !frame->IsOutermostMainFrame() &&
++      (event_->type() == event_type_names::kMousedown ||
++       event_->type() == event_type_names::kClick ||
++       event_->type() == event_type_names::kKeydown ||
++       event_->type() == event_type_names::kPlay)) {
++    if (WebLocalFrameImpl* web_frame = WebLocalFrameImpl::FromFrame(frame)) {
++      g_ardia_subframe_input_hook(web_frame);
++    }
++  }
+   EventDispatchHandlingState* pre_dispatch_event_handler_result = nullptr;
+   if (DispatchEventLegacyPreActivationBehavior(
+           activation_target, pre_dispatch_event_handler_result) ==
