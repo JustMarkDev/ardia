@@ -214,10 +214,17 @@ runs:
         save=false
         main_lock_hit=false
         if [ "$RESTORE_CARGO_CACHE" != true ]; then
-          if [ -n "${CARGO_TARGET_DIR:-}" ] && [ -f "$CARGO_TARGET_DIR/gpui-lock-hash" ] && [ "$(cat "$CARGO_TARGET_DIR/gpui-lock-hash")" = "$LOCK" ]; then
+          if [ -z "$LOCK" ]; then
+            why="empty lock hash"
+          elif [ -z "${CARGO_TARGET_DIR:-}" ] || [ ! -s "$CARGO_TARGET_DIR/gpui-lock-hash" ]; then
+            why="no main lock stamp"
+          elif printf '%s\n' "$LOCK" | cmp -s - "$CARGO_TARGET_DIR/gpui-lock-hash"; then
             main_lock_hit=true
+            why="main lock and toolchain match"
+          else
+            why="main lock or toolchain differs"
           fi
-          echo "Cargo cache: skipped (sticky disk); save=false, main_lock_hit=$main_lock_hit"
+          echo "Cargo cache: skipped (sticky disk); save=false, main_lock_hit=$main_lock_hit ($why)"
           echo "save=false" >> "$GITHUB_OUTPUT"
           echo "main_lock_hit=$main_lock_hit" >> "$GITHUB_OUTPUT"
           exit 0

@@ -439,12 +439,15 @@ def build_all_tests(
             if reason == "build-script-executed" and message.get("out_dir"):
                 runtime.add(Path(message["out_dir"]))
             elif reason == "compiler-artifact":
+                libraries = []
                 if "proc-macro" not in (message.get("target") or {}).get("kind", ()):
-                    runtime.update(Path(name) for name in message.get("filenames", ()) if name.lower().endswith((".dll", ".so")))
-                if message.get("executable"):
+                    libraries = [Path(name) for name in message.get("filenames", ()) if name.lower().endswith((".dll", ".so"))]
+                if libraries or message.get("executable"):
                     manifest_path = message.get("manifest_path")
                     pkg = manifest_names.get(Path(manifest_path).resolve()) if manifest_path else None
-                    if runtime_packages is None or pkg in runtime_packages:
+                    selected = runtime_packages is None or pkg in runtime_packages
+                    runtime.update(path for path in libraries if selected or path.suffix.lower() == ".dll")
+                    if selected and message.get("executable"):
                         runtime.add(Path(message["executable"]))
         if reason == "build-script-executed":
             package_id = message.get("package_id", "").replace("\\", "/")
@@ -1134,7 +1137,7 @@ def run_portable(
         )
     if passed != expected:
         raise ValueError(f"{platform}: missing {sorted(expected - passed)}, unexpected {sorted(passed - expected)}")
-    return pkg_flags, executables, expected, ignored, passed, listed
+    return package_flags(packages, harnesses), executables, expected, ignored, passed, listed
 
 
 def libtest_test_weight(name, package=""):
@@ -1436,6 +1439,13 @@ def linux_tests_manifest(packages, harnesses, executables, standard, doctests, r
     }
 
 
+def linux_build_harnesses(packages, harnesses, unify_packages):
+    if not unify_packages:
+        return harnesses
+    scope = set(packages) | set(unify_packages)
+    return [pair for pair in LINUX_HARNESSES if pair[0] in scope]
+
+
 def build_linux_tests(
     packages,
     out_dir,
@@ -1446,29 +1456,21 @@ def build_linux_tests(
     prune_stale=False,
 ):
     harnesses = [pair for pair in LINUX_HARNESSES if run_harnesses and pair[0] in packages]
-    build_packages = sorted(set(packages) | set(unify_packages or ()))
-    extra_packages = set(build_packages) - set(packages)
-    unify_all = set(packages) | extra_packages
-    build_harnesses = [pair for pair in LINUX_HARNESSES if pair[0] in unify_all] if extra_packages else harnesses
-    pkg_flags = package_flags(build_packages, build_harnesses)
     allowed = set(packages)
-    allowed_harnesses = set(harnesses)
-    runtime_pkgs = allowed | {pkg for pkg, _ in harnesses}
+    build_harnesses = linux_build_harnesses(packages, harnesses, unify_packages)
+    pkg_flags = package_flags(allowed | set(unify_packages or ()), build_harnesses)
     runtime = set()
     active = set() if prune_stale else None
     executables, standard = build_all_tests(
         pkg_flags,
         harnesses,
         runtime=runtime,
-        runtime_packages=runtime_pkgs if extra_packages else None,
+        runtime_packages=allowed if unify_packages else None,
         active_executables=active,
     )
     if prune_stale:
         prune_stale_executables(active)
-    if extra_packages:
-        executables = {pair: val for pair, val in executables.items() if pair in allowed_harnesses or pair[0] in allowed}
-        standard = [entry for entry in standard if entry[0] in allowed or (entry[0], entry[1]) in allowed_harnesses]
-    custom = {(pkg, target) for pkg in runtime_pkgs for target in manifest_custom_harnesses(pkg, root=root)}
+    custom = {(pkg, target) for pkg in allowed for target in manifest_custom_harnesses(pkg, root=root)}
     standard = [
         entry for entry in standard
         if entry[0] in allowed and not ("test" in entry[2] and (entry[0], entry[1]) in custom)
@@ -1482,7 +1484,7 @@ def build_linux_tests(
     out_dir.mkdir(parents=True, exist_ok=True)
     archive = out_dir / LINUX_TESTS_ARCHIVE
     print(pack_linux_tests(files, archive, target_base), end="", flush=True)
-    doctests = run_doctests(pkg_flags)
+    doctests = run_doctests(package_flags(packages, harnesses))
     manifest = linux_tests_manifest(
         packages,
         harnesses,
@@ -1559,9 +1561,7 @@ def run_linux(
         run_lanes(lanes)
         doctests, ignored_doctests = counted if first else (0, 0)
     else:
-        extra_packages = set(unify_packages or ()) - set(packages)
-        unify_all = set(packages) | extra_packages
-        unify_harnesses = [pair for pair in LINUX_HARNESSES if pair[0] in unify_all] if extra_packages else ()
+        unify_harnesses = linux_build_harnesses(packages, harnesses, unify_packages)
         pkg_flags, executables, expected, ignored, passed, listed = run_portable(
             "linux",
             packages,
@@ -1583,7 +1583,7 @@ def run_linux(
         else:
             run_lanes(lanes)
     extra = {"shard": [index, count], "listed": sorted(listed)}
-    if ("gpui_linux", "shadow_knockout") in executables:
+    if "gpui_linux" in packages and ("gpui_linux", "shadow_knockout") in executables:
         extra["shadow_knockout_exe"] = str(executables[("gpui_linux", "shadow_knockout")][0])
     finish_portable(
         f"linux {index}/{count}", output, run_here, expected, ignored if first else set(),

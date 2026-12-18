@@ -368,6 +368,48 @@ test("gpui.yml builds GPUI Linux once on an 8-vCPU Blacksmith runner with mold a
   assert.match(repoFile("scripts/ci/gpui-linux-dev-packages.sh"), / mold /, "the dev packages install mold");
 });
 
+test("GPUI Linux unifies focused builds only on a matching main sticky disk stamp", (t) => {
+  const { linux } = YAML.parse(workflow("gpui.yml")).jobs;
+  const action = YAML.parse(repoFile(".github/actions/rust-env/action.yml"));
+  const policy = action.runs.steps.find((step) => step.id === "policy");
+  const setup = linux.steps.find((step) => step.id === "env");
+  const build = linux.steps.find((step) => step.env?.UNIFY_CRATES);
+  const record = linux.steps.find((step) => step.run?.includes("gpui-lock-hash"));
+  assert.equal(setup.with.restore_cargo_cache, "false");
+  assert.equal(setup.with.lock_hash, "${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}");
+  assert.equal(action.outputs.lock.value, "${{ inputs.lock_hash }}");
+  assert.equal(action.outputs.main_lock_hit.value, "${{ steps.policy.outputs.main_lock_hit }}");
+  assert.equal(policy.env.LOCK, "${{ inputs.lock_hash }}");
+  assert.equal(policy.env.RESTORE_CARGO_CACHE, "${{ inputs.restore_cargo_cache }}");
+  assert.equal(record.if, "github.event_name == 'push' && github.ref == 'refs/heads/main'");
+  assert.equal(record.env.LOCK, "${{ steps.env.outputs.lock }}");
+  assert.ok(linux.steps.indexOf(record) > linux.steps.indexOf(build));
+  assert.equal(build.env.UNIFY_CRATES, "${{ steps.env.outputs.main_lock_hit == 'true' && needs.plan.outputs.full != 'true' && needs.plan.outputs.linux_unify_crates_csv || '' }}");
+  assert.match(build.run, /args\+=\(--unify-crates "\$UNIFY_CRATES"\)/);
+
+  const dir = mkdtempSync(join(tmpdir(), "gpui-sticky-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const output = join(dir, "outputs");
+  function run(script, lock) {
+    const result = spawnSync("bash", ["-eo", "pipefail", "-c", script], {
+      cwd: dir, encoding: "utf8",
+      env: { PATH: process.env.PATH, CARGO_TARGET_DIR: dir, GITHUB_OUTPUT: output, LOCK: lock, RESTORE_CARGO_CACHE: "false" },
+    });
+    assert.equal(result.status, 0, result.stderr);
+  }
+  function check(lock, hit) {
+    writeFileSync(output, "");
+    run(policy.run, lock);
+    assert.deepEqual(readFileSync(output, "utf8").trim().split("\n").sort(), [`main_lock_hit=${hit}`, "save=false"]);
+  }
+  check("current", false);
+  run(`python3() { return 0; }\n${record.run}`, "current");
+  check("current", true);
+  check("changed", false);
+  writeFileSync(join(dir, "gpui-lock-hash"), "");
+  check("", false);
+});
+
 test("gpui.yml builds the Windows tests once, runs them in shards by the plan's scope with every Windows-only check, and a green shard check when none ran", () => {
   const text = workflow("gpui.yml");
   const build = text.match(/^  windows-build:\n((?: {4}[^\n]*\n|\n)+)/m)?.[1];

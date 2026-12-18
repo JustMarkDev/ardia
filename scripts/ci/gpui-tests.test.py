@@ -3925,7 +3925,7 @@ class WindowsArchiveTest(unittest.TestCase):
 
         def fake_build(flags, expected_harnesses=(), **kwargs):
             built_flags.append((flags, list(expected_harnesses)))
-            return {}, []
+            return {("gpui_linux", "shadow_knockout"): (self.target / "shadow", self.root)}, []
 
         def fake_list(flags, allowed_packages=None, custom_harnesses=(), filter_expr=None, partition=None):
             listed_calls.append((flags, allowed_packages, filter_expr))
@@ -3936,7 +3936,7 @@ class WindowsArchiveTest(unittest.TestCase):
             stack.enter_context(patch.object(gpui, "build_all_tests", side_effect=fake_build))
             stack.enter_context(patch.object(gpui, "list_nextest", side_effect=fake_list))
             stack.enter_context(patch.object(gpui, "run_nextest", return_value={"ardia-state/ardia_state/t1"}))
-            stack.enter_context(patch.object(gpui, "run_doctests", return_value=(1, 0)))
+            docs = stack.enter_context(patch.object(gpui, "run_doctests", return_value=(1, 0)))
             gpui.run_linux(
                 ["ardia-state"],
                 output,
@@ -3949,6 +3949,8 @@ class WindowsArchiveTest(unittest.TestCase):
         self.assertEqual(built_flags[0][1], [])
         self.assertEqual(listed_calls[0][1], {"ardia-state"})
         self.assertEqual(listed_calls[0][2], "package(=ardia-state)")
+        docs.assert_called_once_with(gpui.package_flags(["ardia-state"]))
+        self.assertNotIn("shadow_knockout_exe", json.loads(output.read_text()))
 
     def test_unify_crates_works_for_macos_windows_build_and_linux_shadow_knockout(self):
         macos_built = []
@@ -4049,6 +4051,61 @@ class WindowsArchiveTest(unittest.TestCase):
             stack.enter_context(patch.object(gpui, "run_doctests", return_value=(0, 0)))
             gpui.run_linux(["gpui_linux"], sk_out)
         self.assertEqual(json.loads(sk_out.read_text())["shadow_knockout_exe"], str(sk_exe))
+
+    def test_linux_unification_keeps_main_features_even_when_no_packages_are_added(self):
+        packages = ["ardia-app", "gpui_platform"]
+        with patch.object(gpui, "build_all_tests", return_value=({}, [])) as build, \
+                patch.object(gpui, "pack_linux_tests", return_value=""), \
+                patch.object(gpui, "run_doctests", return_value=(0, 0)) as docs, contextlib.redirect_stdout(io.StringIO()):
+            gpui.build_linux_tests(packages, self.root / "artifact", root=self.root, unify_packages=packages)
+        flags, harnesses = build.call_args.args
+        self.assertIn("ardia-app/attached-harness", flags)
+        self.assertIn("gpui_platform/x11", flags)
+        self.assertEqual(harnesses, [])
+        docs.assert_called_once_with(gpui.package_flags(packages))
+
+    def test_linux_unification_only_expands_the_compile_scope(self):
+        packages = ["ardia-app-host"]
+        unified = [*packages, "gpui_platform", "gpui_linux"]
+        manifests, messages = {}, []
+
+        def artifact(pkg, name, kind, filename):
+            manifest = self.root / "crates" / pkg / "Cargo.toml"
+            manifests[manifest] = pkg
+            path = self.put(self.target / filename)
+            test = kind != "cdylib"
+            messages.append(self.message(
+                "compiler-artifact", f"path+{manifest.parent.as_uri()}#0.1.0", manifest_path=str(manifest),
+                target={"name": name, "kind": [kind]}, profile={"test": test},
+                executable=str(path) if test else None, filenames=[str(path)],
+            ))
+            return path
+
+        self.put("crates/ardia-app-host/Cargo.toml", b'[[test]]\nname = "fake_engine"\nharness = false\n')
+        lib = artifact("ardia-app-host", "ardia_app_host", "lib", "deps/host-test")
+        harness = artifact("ardia-app-host", "fake_engine", "test", "deps/fake-engine")
+        shared = artifact("ardia-app-host", "ardia_app_host", "cdylib", "libardia_app_host.so")
+        artifact("gpui_platform", "gpui_platform", "lib", "deps/platform-test")
+        artifact("gpui_platform", "attached_linux", "test", "deps/attached")
+        artifact("gpui_platform", "platform", "cdylib", "libextra.so")
+        artifact("gpui_linux", "shadow_knockout", "test", "deps/shadow")
+        out = self.root / "artifact"
+        with patch.dict(os.environ, {"CARGO_TARGET_DIR": str(self.target.parent)}), \
+                patch.object(gpui, "capture", return_value="\n".join(messages)) as cargo, \
+                patch.object(gpui, "workspace_manifest_names", return_value=manifests), \
+                patch.object(gpui, "pack_linux_tests", return_value="") as pack, \
+                patch.object(gpui, "run_doctests", return_value=(2, 1)) as docs, contextlib.redirect_stdout(io.StringIO()):
+            gpui.build_linux_tests(packages, out, run_harnesses=True, root=self.root, unify_packages=unified)
+        self.assertIn("gpui_platform/x11", cargo.call_args.args[0])
+        self.assertIn("gpui_linux", cargo.call_args.args[0])
+        self.assertEqual(pack.call_args.args[0], sorted([lib, harness, shared]))
+        docs.assert_called_once_with(gpui.package_flags(packages))
+        manifest = json.loads((out / gpui.LINUX_TESTS_MANIFEST).read_text())
+        self.assertEqual(manifest["packages"], packages)
+        self.assertEqual(manifest["harnesses"], ["ardia-app-host/fake_engine"])
+        self.assertEqual(manifest["executables"], [["ardia-app-host", "fake_engine", "debug/deps/fake-engine", "crates/ardia-app-host"]])
+        self.assertEqual(manifest["standard"], [["ardia-app-host", "ardia_app_host", ["lib"], "debug/deps/host-test", "crates/ardia-app-host"]])
+        self.assertEqual((manifest["doctests"], manifest["ignored_doctests"]), (2, 1))
 
     @unittest.skipUnless(gpui.shutil.which("zstd") and gpui.shutil.which("tar"), "needs tar and zstd")
     def test_linux_build_packs_libtest_and_harnesses_and_shards_run_from_archive(self):
