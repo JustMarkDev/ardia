@@ -705,6 +705,64 @@ fn local_lines(dir: &Path) -> String {
 }
 
 #[test]
+fn a_delayed_switch_cannot_repopulate_the_log_after_a_clear_or_id_reset() {
+    let _serial = SERIAL.lock();
+    for (sharing, reset_id, expected_uploads) in [
+        (true, true, 1),
+        (false, true, 0),
+        (true, false, 2),
+        (false, false, 0),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        sharing_doc(dir.path(), sharing);
+        let poster = Capture::new(200);
+        start(dir.path(), poster.clone());
+        let client = ardia_telemetry::client().unwrap();
+        let switch = || {
+            let pending = ardia_telemetry::DeferredCapture::try_current().unwrap();
+            let capture = pending.at_frame(ardia_telemetry::ids::now_ms());
+            move |via: &'static str| {
+                capture(
+                    "profile_switched",
+                    &Map::from_iter([("via".into(), json!(via))]),
+                );
+            }
+        };
+        let delayed = switch();
+        if reset_id {
+            ardia_telemetry::reset_anonymous_id(&client);
+        } else {
+            client.clear_local();
+        }
+        let fresh = switch();
+        std::thread::spawn(move || {
+            let _other = ardia_telemetry::scope::isolated();
+            delayed("swipe");
+            fresh("switcher");
+        })
+        .join()
+        .unwrap();
+        assert!(client.flush_now(SETTLE));
+        stop();
+        let uploads = poster
+            .names()
+            .into_iter()
+            .filter(|name| name == "profile_switched")
+            .count();
+        assert_eq!(uploads, expected_uploads);
+        let local = local_lines(dir.path());
+        let mut records = local
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter(|row| row["event"] == "profile_switched");
+        let record = records.next().unwrap();
+        assert_eq!(record["properties"]["via"], "switcher");
+        assert_eq!(record["sent"], sharing);
+        assert!(records.next().is_none());
+    }
+}
+
+#[test]
 fn a_launch_while_sharing_was_off_is_not_sent_when_the_hardware_probe_finishes_after_opting_in() {
     let _serial = SERIAL.lock();
     let dir = tempfile::tempdir().expect("dir");

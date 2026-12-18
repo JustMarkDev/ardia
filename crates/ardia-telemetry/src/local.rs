@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 use crate::gate::WriteGate;
 use crate::ids::{now_ms, utc_day, valid_day};
 use crate::store;
+use crate::wire::QueuedEvent;
 
 pub const COUNT_EVENTS: [&str; 9] = [
     "app_fps_drop",
@@ -58,6 +59,30 @@ pub struct LocalStore {
     write_ms: Vec<f64>,
     flush_ms: Vec<f64>,
     buffered_max: u64,
+}
+
+pub(crate) fn event_line(record: &QueuedEvent, at: i64, sent: bool) -> Option<String> {
+    #[derive(serde::Serialize)]
+    struct LocalEvent<'a> {
+        at: i64,
+        kind: &'static str,
+        sent: bool,
+        event: &'a str,
+        uuid: &'a str,
+        distinct_id: Option<&'a str>,
+        properties: &'a serde_json::Map<String, serde_json::Value>,
+    }
+
+    serde_json::to_string(&LocalEvent {
+        at,
+        kind: "event",
+        sent,
+        event: &record.event,
+        uuid: &record.uuid,
+        distinct_id: (sent && !record.distinct_id.is_empty()).then_some(&record.distinct_id),
+        properties: &record.properties,
+    })
+    .ok()
 }
 
 fn newlines(bytes: &[u8]) -> u64 {

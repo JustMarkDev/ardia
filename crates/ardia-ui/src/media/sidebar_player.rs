@@ -638,6 +638,18 @@ fn slot_frame(window: &str, profile: &ProfileId, docked: bool, inner: AnyElement
         .into_any_element()
 }
 
+pub(crate) fn compact_slot(c: &Chrome, profile: &ProfileId) -> bool {
+    let key = motion_key(c.window.id.as_str(), profile, shares_card(c));
+    MOTIONS.with_borrow(|motions| {
+        motions.get(&key).is_none_or(|motion| {
+            !motion.hovered
+                && !motion.row_focused()
+                && !motion.expanded()
+                && motion.settled(crate::sidebar::motion_clock::now())
+        })
+    })
+}
+
 pub fn player_height(c: &Chrome, profile: &ProfileId, docked: bool) -> f32 {
     if c.host.sidebar_player_tab(&c.window.id, profile).is_some() {
         resting_slot_height(docked)
@@ -1196,6 +1208,11 @@ fn row(
                     ),
                 )
                 .when(has_artist, |this| {
+                    let artist = if r.artist > 0.0 {
+                        artist
+                    } else {
+                        String::new()
+                    };
                     this.child(
                         div().h(px(ARTIST_HEIGHT)).flex().opacity(r.artist).child(
                             marquee(key, &reset, iterations, "artist", artist)

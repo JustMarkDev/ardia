@@ -41,26 +41,43 @@ fn cycle_ms(overflow: f32) -> f64 {
     2.0 * (PAUSE_MS + travel_ms(overflow))
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum Wake {
+    Done,
+    After(u64),
+    Frame,
+}
+
 pub fn progress_at(elapsed_ms: f64, max_overflow: f32, iterations: i32) -> (f32, bool) {
+    let (progress, wake) = step_at(elapsed_ms, max_overflow, iterations);
+    (progress, wake != Wake::Done)
+}
+
+fn step_at(elapsed_ms: f64, max_overflow: f32, iterations: i32) -> (f32, Wake) {
     if max_overflow < 1.0 || iterations == 0 {
-        return (0.0, false);
+        return (0.0, Wake::Done);
     }
     let travel = travel_ms(max_overflow);
     let cycle = cycle_ms(max_overflow);
     if iterations > 0 && elapsed_ms >= cycle * f64::from(iterations) {
-        return (0.0, false);
+        return (0.0, Wake::Done);
     }
     let t = elapsed_ms.max(0.0) % cycle;
-    let p = if t < PAUSE_MS {
-        0.0
+    if t < PAUSE_MS {
+        (0.0, Wake::After((PAUSE_MS - t).ceil() as u64))
     } else if t < PAUSE_MS + travel {
-        (t - PAUSE_MS) / travel
+        (((t - PAUSE_MS) / travel) as f32, Wake::Frame)
     } else if t < 2.0 * PAUSE_MS + travel {
-        1.0
+        (
+            1.0,
+            Wake::After((2.0 * PAUSE_MS + travel - t).ceil() as u64),
+        )
     } else {
-        1.0 - (t - 2.0 * PAUSE_MS - travel) / travel
-    };
-    (p as f32, true)
+        (
+            (1.0 - (t - 2.0 * PAUSE_MS - travel) / travel) as f32,
+            Wake::Frame,
+        )
+    }
 }
 
 pub fn carried_elapsed(elapsed_ms: f64, from: f32, to: f32, iterations: i32) -> Option<f64> {
@@ -134,11 +151,11 @@ fn report(key: &str, line: &'static str, overflow: f32) {
     });
 }
 
-fn group_progress(key: &str) -> (f32, bool) {
+fn group_progress(key: &str) -> (f32, Wake) {
     GROUPS.with(|groups| {
-        groups.borrow().get(key).map_or((0.0, false), |group| {
+        groups.borrow().get(key).map_or((0.0, Wake::Done), |group| {
             let elapsed = motion_clock::since(group.started).as_secs_f64() * 1000.0;
-            progress_at(elapsed, max_overflow(&group.overflows), group.iterations)
+            step_at(elapsed, max_overflow(&group.overflows), group.iterations)
         })
     })
 }
@@ -174,7 +191,21 @@ pub fn glyph_alpha(center_x: f32, box_width: f32, left: f32, right: f32) -> f32 
     alpha
 }
 
+fn boundary_positions(
+    mut glyphs: impl Iterator<Item = (usize, Pixels)>,
+    width: Pixels,
+) -> impl FnMut(usize) -> Pixels {
+    let mut glyph = glyphs.next();
+    move |index| {
+        while glyph.is_some_and(|(byte, _)| byte < index) {
+            glyph = glyphs.next();
+        }
+        glyph.map_or(width, |(_, x)| x)
+    }
+}
+
 pub struct Marquee {
+    redraw: crate::window::panes::Redraw,
     group: String,
     reset: String,
     iterations: i32,
@@ -195,6 +226,7 @@ pub fn marquee(
     text: impl Into<SharedString>,
 ) -> Marquee {
     Marquee {
+        redraw: crate::window::panes::redraw_part(),
         group: group.to_owned(),
         reset: reset.to_owned(),
         iterations,
@@ -307,19 +339,30 @@ impl Element for Marquee {
                 offset: 0.0,
             };
         }
-        let (progress, animating) = effective_progress(&self.group, cx.reduce_motion());
-        if animating {
-            window.request_animation_frame();
+        let (progress, wake) = effective_progress(&self.group, cx.reduce_motion());
+        match wake {
+            Wake::Done => {}
+            Wake::After(ms) => {
+                super::mini_player::schedule_tick(&self.group, self.redraw, ms, window, cx)
+            }
+            Wake::Frame => window.request_animation_frame(),
         }
         let offset = -overflow * progress;
         let (left, right) = edge_strengths(progress);
         let mut runs: SmallVec<[TextRun; 16]> = SmallVec::new();
+        let glyphs = plain.runs.iter().flat_map(|run| {
+            run.glyphs
+                .iter()
+                .map(|glyph| (glyph.index, glyph.position.x))
+        });
+        let mut boundary = boundary_positions(glyphs, plain.width);
+        let mut x = scale::points(boundary(0));
         let mut indices = self.text.char_indices().peekable();
         while let Some((start, _)) = indices.next() {
             let end = indices.peek().map_or(self.text.len(), |(next, _)| *next);
-            let a = scale::points(plain.x_for_index(start));
-            let b = scale::points(plain.x_for_index(end));
-            let alpha = glyph_alpha((a + b) / 2.0 + offset, box_width, left, right);
+            let end_x = scale::points(boundary(end));
+            let alpha = glyph_alpha((x + end_x) / 2.0 + offset, box_width, left, right);
+            x = end_x;
             let color = template.color.opacity(alpha);
             match runs.last_mut() {
                 Some(last) if last.color == color => last.len += end - start,
@@ -371,9 +414,9 @@ impl Element for Marquee {
     }
 }
 
-fn effective_progress(group: &str, reduce_motion: bool) -> (f32, bool) {
+fn effective_progress(group: &str, reduce_motion: bool) -> (f32, Wake) {
     if reduce_motion {
-        (0.0, false)
+        (0.0, Wake::Done)
     } else {
         group_progress(group)
     }
@@ -405,6 +448,42 @@ mod tests {
         assert_eq!(progress_at(5000.0, 30.0, 1), (0.0, false));
         assert_eq!(progress_at(2000.0, 0.5, -1), (0.0, false));
         assert_eq!(progress_at(2000.0, 30.0, 0), (0.0, false));
+    }
+
+    #[test]
+    fn a_stationary_marquee_wakes_only_at_the_next_motion_boundary() {
+        let wake = |elapsed| step_at(elapsed, 30.0, 1).1;
+        assert_eq!(wake(0.0), Wake::After(1500));
+        assert_eq!(wake(1499.1), Wake::After(1));
+        assert_eq!(wake(1500.0), Wake::Frame);
+        assert_eq!(wake(2500.0), Wake::After(1500));
+        assert_eq!(wake(3999.9), Wake::After(1));
+        assert_eq!(wake(4000.0), Wake::Frame);
+        assert_eq!(wake(5000.0), Wake::Done);
+        assert_eq!(step_at(5000.0, 30.0, -1).1, Wake::After(1500));
+    }
+
+    #[test]
+    fn fade_boundaries_preserve_ligatures_and_reordered_glyphs_in_one_pass() {
+        let glyphs = [0, 0, 2, 8, 6, 4, 10];
+        let width = gpui::px(70.);
+        let positions = glyphs
+            .into_iter()
+            .enumerate()
+            .map(|(i, index)| (index, gpui::px(i as f32 * 10.)));
+        let mut visited = 0;
+        {
+            let mut boundary =
+                boundary_positions(positions.clone().inspect(|_| visited += 1), width);
+            for byte in 0..=12 {
+                let expected = positions
+                    .clone()
+                    .find(|(index, _)| *index >= byte)
+                    .map_or(width, |(_, x)| x);
+                assert_eq!(boundary(byte), expected);
+            }
+        }
+        assert_eq!(visited, glyphs.len());
     }
 
     #[test]
@@ -462,11 +541,11 @@ mod tests {
         sync_group(group, "track-1", 1);
         report(group, "title", 30.0);
         motion_clock::advance(std::time::Duration::from_millis(6000));
-        assert_eq!(group_progress(group), (0.0, false));
+        assert_eq!(group_progress(group), (0.0, Wake::Done));
         report(group, "title", 50.0);
-        assert_eq!(group_progress(group), (0.0, false));
+        assert_eq!(group_progress(group), (0.0, Wake::Done));
         sync_group(group, "track-2", 1);
-        assert_eq!(group_progress(group), (0.0, true));
+        assert_eq!(group_progress(group), (0.0, Wake::After(1500)));
         motion_clock::run_freely();
         forget_group(group);
     }
@@ -477,10 +556,10 @@ mod tests {
         sync_group(group, "track-1", -1);
         report(group, "title", 80.0);
         let (_, animating_normally) = effective_progress(group, false);
-        assert!(animating_normally);
+        assert_ne!(animating_normally, Wake::Done);
         let (progress, animating_reduced) = effective_progress(group, true);
         assert_eq!(progress, 0.0);
-        assert!(!animating_reduced);
+        assert_eq!(animating_reduced, Wake::Done);
         assert_eq!(edge_strengths(progress), (0.0, 1.0));
         assert!(glyph_alpha(99.0, 100.0, 0.0, 1.0) < 1.0);
         forget_group(group);

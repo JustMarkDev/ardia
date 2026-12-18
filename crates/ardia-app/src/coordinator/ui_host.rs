@@ -1056,6 +1056,10 @@ impl UiHost for AppCoordinator {
         AppCoordinator::media_artwork(self, profile, url)
     }
 
+    fn any_media_pip_open(&self) -> bool {
+        !self.bridge.lock().media.book.pip_open.is_empty()
+    }
+
     fn media_pip_open(&self, tab_id: &TabId) -> bool {
         self.media_pip_open_for(tab_id)
     }

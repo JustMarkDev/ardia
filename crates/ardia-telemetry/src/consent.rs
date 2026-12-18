@@ -132,16 +132,14 @@ pub(crate) fn publish_period(sharing: bool, epoch: Option<&str>) -> bool {
 }
 
 pub(crate) fn publish_period_in(scope: &Scope, sharing: bool, epoch: Option<&str>) -> bool {
-    let next = if sharing {
-        epoch
-            .filter(|epoch| !epoch.is_empty())
-            .map(|epoch| Consent {
-                epoch: Arc::from(epoch),
-                scope: scope.id(),
-            })
-    } else {
-        None
-    };
+    let epoch = epoch.filter(|epoch| sharing && !epoch.is_empty());
+    if scope.period.read_recursive().as_ref().map(Consent::epoch) == epoch {
+        return false;
+    }
+    let next = epoch.map(|epoch| Consent {
+        epoch: Arc::from(epoch),
+        scope: scope.id(),
+    });
     let mut current = scope.period.write();
     let changed = *current != next;
     *current = next;
@@ -199,6 +197,21 @@ mod tests {
         if publish_period(sharing, epoch) {
             notify_period_change();
         }
+    }
+
+    #[test]
+    fn saving_an_unchanged_choice_keeps_the_active_consent_for_frame_readers() {
+        let _scope = crate::scope::isolated();
+        assert!(publish_period(true, Some("swiping")));
+        let first = try_consent_now().unwrap();
+        assert!(!publish_period(true, Some("swiping")));
+        let second = try_consent_now().unwrap();
+        assert!(Arc::ptr_eq(&first.epoch, &second.epoch));
+        assert!(publish_period(false, Some("swiping")));
+        assert!(try_consent_now().is_none());
+        assert!(!publish_period(true, Some("")));
+        assert!(publish_period(true, Some("later")));
+        assert!(!still_valid(Some(&first)));
     }
 
     #[test]

@@ -522,7 +522,7 @@ pub fn note_pager_switch(window: &str, profile: &str, via: SwitchVia) {
 }
 
 fn note_switch_intent(window: &str, profile: &str, via: SwitchVia, icons: bool) {
-    if sharing().is_none() {
+    if consent::try_consent_now().is_none() {
         return;
     }
     switcher(|intents| {
@@ -569,64 +569,84 @@ fn remember_switch_intent(
     }
 }
 
-fn switch_properties(
+#[derive(Default)]
+struct SwitchSource {
+    via: Option<SwitchVia>,
+    icons: bool,
+    corrected: bool,
+}
+
+fn take_switch_source(
     intents: &mut SwitchIntents,
     window: &str,
     profile: &str,
     now: Instant,
-) -> Map<String, Value> {
-    let mut props = Map::new();
+) -> SwitchSource {
     let intent = intents.pending.iter_mut().rev().find(|p| {
         !p.matched
             && p.window == window
             && p.profile == profile
             && now.saturating_duration_since(p.at) < SWITCH_MATCH
     });
-    let via = intent.map(|intent| {
-        intent.matched = true;
-        if intent.via == SwitchVia::Switcher {
-            props.insert("switcher_icons".into(), json!(intent.icons));
-            props.insert("switcher_corrected".into(), json!(intent.corrected));
+    let Some(intent) = intent else {
+        return SwitchSource::default();
+    };
+    intent.matched = true;
+    SwitchSource {
+        via: Some(intent.via),
+        icons: intent.icons,
+        corrected: intent.corrected,
+    }
+}
+
+impl SwitchSource {
+    fn properties(self, profiles: usize, elapsed: Duration) -> Map<String, Value> {
+        let mut props = Map::new();
+        let switcher = self.via == Some(SwitchVia::Switcher);
+        if switcher {
+            props.insert("switcher_icons".into(), json!(self.icons));
+            props.insert("switcher_corrected".into(), json!(self.corrected));
         }
-        intent.via
-    });
-    props.insert(
-        "via_switcher".into(),
-        json!(via == Some(SwitchVia::Switcher)),
-    );
-    props.insert(
-        "via".into(),
-        json!(via.map_or(UNATTRIBUTED_SWITCH, SwitchVia::name)),
-    );
-    props
+        props.insert("via_switcher".into(), json!(switcher));
+        props.insert(
+            "via".into(),
+            json!(self.via.map_or(UNATTRIBUTED_SWITCH, SwitchVia::name)),
+        );
+        props.insert("switch_ms".into(), json!(elapsed.as_millis() as u64));
+        props.insert("profiles".into(), json!(profiles));
+        props
+    }
 }
 
 pub fn profile_switched(browser: &BrowserWindow, profiles: usize, window: &mut gpui::Window) {
     if browser.kind == WindowKind::Incognito {
         return;
     }
-    let consent = sharing();
+    let pending = ardia_telemetry::DeferredCapture::try_current();
     let start = Instant::now();
-    let via = switcher(|intents| {
-        switch_properties(
+    let source = switcher(|intents| {
+        take_switch_source(
             intents,
             browser.id.as_str(),
             browser.profile_id.as_str(),
             start,
         )
     });
+    let Some(pending) = pending else {
+        return;
+    };
     window.on_next_frame(move |window, _| {
-        window.on_next_frame(move |_, _| {
-            let mut props = Map::new();
-            props.insert(
-                "switch_ms".into(),
-                json!(start.elapsed().as_millis() as u64),
-            );
-            props.insert("profiles".into(), json!(profiles));
-            for (key, value) in via {
-                props.insert(key, value);
-            }
-            ardia_telemetry::capture_for(PROFILE_SWITCHED_EVENT, props, consent.as_ref());
+        window.on_next_frame(move |_, cx| {
+            let elapsed = start.elapsed();
+            let capture = pending.at_frame(ardia_telemetry::ids::now_ms());
+            cx.background_executor()
+                .spawn(async move {
+                    capture(
+                        PROFILE_SWITCHED_EVENT,
+                        &source.properties(profiles, elapsed),
+                    );
+                })
+                .detach();
         });
     });
 }
@@ -634,6 +654,30 @@ pub fn profile_switched(browser: &BrowserWindow, profiles: usize, window: &mut g
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn switch_properties(
+        intents: &mut SwitchIntents,
+        window: &str,
+        profile: &str,
+        now: Instant,
+    ) -> Map<String, Value> {
+        take_switch_source(intents, window, profile, now).properties(2, Duration::ZERO)
+    }
+
+    #[test]
+    fn delayed_reporting_keeps_the_original_switch_and_frame_time() {
+        let now = Instant::now();
+        let mut intents = SwitchIntents::default();
+        remember_switch_intent(&mut intents, "w", "b", SwitchVia::Swipe, false, now);
+        let source = take_switch_source(&mut intents, "w", "b", now);
+        intents.clear();
+        remember_switch_intent(&mut intents, "w", "b", SwitchVia::Switcher, true, now);
+        let props = source.properties(5, Duration::from_micros(16_667));
+        assert_eq!(props["via"], "swipe");
+        assert_eq!(props["profiles"], 5);
+        assert_eq!(props["switch_ms"], 16);
+        assert_eq!(props.len(), 4);
+    }
 
     #[test]
     fn a_click_a_drag_and_an_abandoned_press_are_tallied_like_the_old_app() {

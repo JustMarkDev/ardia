@@ -159,30 +159,35 @@ fn finish_tick(key: &str, generation: u64) -> Option<crate::window::panes::Redra
     })
 }
 
+pub(super) fn schedule_tick(
+    key: &str,
+    redraw: crate::window::panes::Redraw,
+    every: u64,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let now = motion_clock::now();
+    let Some(generation) = register_tick(key, redraw, every, now, window.is_visible()) else {
+        return;
+    };
+    let key = key.to_owned();
+    window
+        .spawn(cx, async move |cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(every))
+                .await;
+            if let Some(target) = finish_tick(&key, generation) {
+                let _ = cx.update(|window, cx| window.is_visible().then(|| target.run(window, cx)));
+            }
+        })
+        .detach();
+}
+
 pub fn ticker(key: String, every: u64) -> AnyElement {
     let redraw = crate::window::panes::redraw_here();
     canvas(
         |_, _, _| {},
-        move |_, _, window, cx| {
-            let now = motion_clock::now();
-            let Some(generation) = register_tick(&key, redraw, every, now, window.is_visible())
-            else {
-                return;
-            };
-            let key = key.clone();
-            window
-                .spawn(cx, async move |cx| {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(every))
-                        .await;
-                    if let Some(target) = finish_tick(&key, generation) {
-                        let _ = cx.update(|window, cx| {
-                            window.is_visible().then(|| target.run(window, cx))
-                        });
-                    }
-                })
-                .detach();
-        },
+        move |_, _, window, cx| schedule_tick(&key, redraw, every, window, cx),
     )
     .absolute()
     .size_0()

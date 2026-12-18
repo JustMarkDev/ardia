@@ -129,6 +129,47 @@ fn painted_at(browser: &Browser, cx: &mut TestAppContext, bounds: Bounds<Pixels>
 }
 
 #[gpui::test]
+fn only_a_visible_moving_marquee_keeps_requesting_frames(cx: &mut TestAppContext) {
+    let _clock = super::support::SteppedClock::start();
+    let browser = Browser::open(cx);
+    let first = browser.active();
+    let tab = browser.new_tab(cx, "https://media.example.com/play");
+    let long = "A very long media label ".repeat(8);
+    let stream = |title, artist| NowPlaying {
+        duration: None,
+        ..titled(title, artist, None)
+    };
+    let requested_frame = |cx: &mut TestAppContext, ms| {
+        let elapsed = Duration::from_millis(ms);
+        crate::sidebar::motion_clock::advance(elapsed);
+        cx.executor().advance_clock(elapsed);
+        cx.run_until_parked();
+        gpui::take_frame_request_sites()
+            .iter()
+            .any(|site| site.file().ends_with("marquee.rs"))
+    };
+    browser
+        .host
+        .set_now_playing(&tab, Some(stream("Song", &long)), now_ms());
+    browser.activate_tab(cx, &first);
+    browser.drawn(cx, "sidebar-player");
+    gpui::take_frame_request_sites();
+    assert!(!requested_frame(cx, 1600), "the artist is hidden at rest");
+    browser
+        .host
+        .set_now_playing(&tab, Some(stream(&long, "Band")), now_ms());
+    browser.redraw(cx);
+    assert!(
+        !requested_frame(cx, 1499),
+        "the title starts with a stationary pause"
+    );
+    assert!(
+        requested_frame(cx, 16),
+        "the timer wakes the idle title when its pause ends"
+    );
+}
+
+#[gpui::test]
 fn one_session_keeps_the_single_full_width_pill(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     playing_in_background(cx, &browser, 1, |_| None);

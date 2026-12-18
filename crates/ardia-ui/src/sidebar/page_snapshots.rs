@@ -255,6 +255,121 @@ mod tests {
         );
     }
 
+    #[gpui::test]
+    fn the_sliding_rows_stay_cached_beside_live_per_profile_media(cx: &mut gpui::TestAppContext) {
+        swipe_with_media(cx, false);
+    }
+
+    #[gpui::test]
+    fn the_sliding_rows_stay_cached_beside_the_shared_player(cx: &mut gpui::TestAppContext) {
+        swipe_with_media(cx, true);
+    }
+
+    fn swipe_with_media(cx: &mut gpui::TestAppContext, shared: bool) {
+        use crate::media::mini_player::now_ms;
+        use crate::media::session::NowPlaying;
+        use crate::tests::support::{Browser, MacGlass, SteppedClock, swipe_event};
+        use gpui::ScrollPhase;
+
+        let _clock = SteppedClock::start();
+        let browser = Browser::open(cx);
+        let mut visual = browser.visual(cx);
+        visual.composite_mac_glass(true);
+        browser.patch(
+            cx,
+            ardia_state::settings::SettingsPatch::new().set("playingNowAcrossProfiles", shared),
+        );
+        let first = browser.active();
+        let slot = format!("{}:{}", browser.window, browser.profile());
+        let music = browser.new_tab(cx, "https://music.example.com/play");
+        let song = NowPlaying::sanitized(&serde_json::json!({
+            "title": "Song",
+            "playbackState": "playing",
+            "actions": ["pause"],
+            "controllable": true
+        }))
+        .expect("a report");
+        browser
+            .host
+            .set_now_playing(&music, Some(song.clone()), now_ms());
+        let pip = if shared {
+            let video = browser.new_tab(cx, "https://video.example.com/watch");
+            browser.set_pin(cx, &video, Some(ardia_state::model::TabPin::TILE));
+            video
+        } else {
+            music.clone()
+        };
+        browser.activate_tab(cx, &first);
+        browser.create_profile(cx, "Work", None);
+        browser.settle_rows(cx);
+        let resting = browser.drawn(cx, "sidebar-player");
+        let sidebar = browser.drawn(cx, "sidebar");
+        let at = sidebar.center();
+        visual.simulate_mouse_move(at, None, gpui::Modifiers::none());
+        visual.simulate_event(swipe_event(at, 0.0, ScrollPhase::Began));
+        visual.simulate_event(swipe_event(
+            at,
+            -f32::from(sidebar.size.width) * 0.32,
+            ScrollPhase::Changed,
+        ));
+        cx.run_until_parked();
+        browser.redraw(cx);
+        browser.redraw(cx);
+        let expected_height = cached(&slot, |entry| {
+            assert!(!entry.key.docked);
+            Some(entry.key.player_height)
+        })
+        .expect("undocked player");
+        super::super::DOCKED.with_borrow_mut(|slots| slots.insert(slot.clone(), true));
+        visual.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        let rows = cached(&slot, |entry| {
+            assert!(!entry.key.docked);
+            assert_eq!(entry.key.player_height, expected_height);
+            (entry.key.player_height != 0).then(|| Rc::clone(&entry.snapshot))
+        })
+        .expect("cached rows beside live media");
+        browser.host.set_now_playing(&music, Some(song), now_ms());
+        visual.simulate_event(swipe_event(at, -5.0, ScrollPhase::Changed));
+        browser.redraw(cx);
+        let moving = browser.drawn(cx, "sidebar-player");
+        assert!((f32::from(moving.top() - resting.top())).abs() < 0.5);
+        assert_eq!(
+            f32::from(moving.left() - resting.left()).abs() < 0.5,
+            shared
+        );
+        assert_eq!(
+            cached(&slot, |entry| Some(Rc::ptr_eq(&entry.snapshot, &rows))),
+            Some(true)
+        );
+        let badge =
+            std::time::Duration::from_millis(crate::sidebar::tab_badge_motion::BADGE_MS + 1);
+        browser.host.set_media_pip_open(&pip, true);
+        browser.redraw(cx);
+        crate::sidebar::motion_clock::advance(badge);
+        browser.redraw(cx);
+        assert!(
+            cached(&slot, |_| Some(())).is_none(),
+            "PiP stays live after its badge settles"
+        );
+        browser.host.set_media_pip_open(&pip, false);
+        browser.redraw(cx);
+        crate::sidebar::motion_clock::advance(badge);
+        browser.redraw(cx);
+        let resumed = cached(&slot, |entry| Some(Rc::clone(&entry.snapshot)))
+            .expect("rows recached after PiP closes");
+        assert!(!Rc::ptr_eq(&resumed, &rows));
+        browser.host.set_now_playing(&music, None, now_ms());
+        browser.redraw(cx);
+        assert!(browser.bounds(cx, "sidebar-player").is_none());
+        assert_ne!(
+            cached(&slot, |entry| Some(Rc::ptr_eq(&entry.snapshot, &resumed))),
+            Some(true)
+        );
+    }
+
     #[test]
     fn a_settled_pair_stays_warm_at_rest_for_the_next_swipe() {
         let mut map = HashMap::new();

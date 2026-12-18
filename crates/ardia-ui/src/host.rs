@@ -453,6 +453,8 @@ pub trait UiHost: Send + Sync + 'static {
         None
     }
 
+    fn any_media_pip_open(&self) -> bool;
+
     fn media_pip_open(&self, _tab_id: &TabId) -> bool {
         false
     }
