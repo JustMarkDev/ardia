@@ -10,7 +10,9 @@ use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use super::{CHOOSE_MESSAGE, CHOOSE_PROMPT, CONCEALED_TYPE, PANEL_WAIT};
 use crate::sync_engine::{SyncEngine, owner_check};
 
-pub(super) use owner_check::confirm as confirm_disclosure;
+pub(super) fn confirm_disclosure(_engine: &super::ActionContext, reason: &str) -> bool {
+    owner_check::confirm(reason)
+}
 
 fn ns(text: &str) -> Retained<NSString> {
     NSString::from_str(text)

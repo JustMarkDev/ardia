@@ -18,9 +18,9 @@ fn image(png: Option<Vec<u8>>) -> SyncAnswer {
     )
 }
 
-fn disclose<T>(engine: &SyncEngine, reveal: impl FnOnce(Vec<String>) -> Option<T>) -> Option<T> {
+fn disclose<T>(engine: &ActionContext, reveal: impl FnOnce(Vec<String>) -> Option<T>) -> Option<T> {
     let words = engine.recovery_words()?;
-    if !platform::confirm_disclosure(owner_check::REASON) {
+    if !platform::confirm_disclosure(engine, owner_check::REASON) {
         return None;
     }
     reveal(words)

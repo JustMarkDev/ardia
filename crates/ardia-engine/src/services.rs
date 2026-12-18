@@ -659,6 +659,10 @@ impl<E: BrowserEngine + ?Sized> EngineServices<'_, E> {
     pub fn battery_saver(&self, mode: &str) -> Reply<Value> {
         self.0.call("ac_battery_saver", json!({ "mode": mode }))
     }
+
+    pub fn confirm_sync_owner(&self) -> Reply<Value> {
+        self.0.call("ac_sync_owner_confirm", json!({}))
+    }
 }
 
 #[cfg(test)]
@@ -755,6 +759,7 @@ mod tests {
             "ac_extensions_list",
             "ac_history_query",
             "ac_passwords_reveal",
+            "ac_sync_owner_confirm",
             "ac_tab_diagnostics",
             "ac_tasks_list",
         ] {

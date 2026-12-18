@@ -125,7 +125,7 @@ class PasswordCheckTests(unittest.TestCase):
         prompt = (LINUX / 'ac_linux_password_prompt.cc').read_text()
         for needle in ['PasswordField>(u"Login password")', 'ModalType::kWindow', 'ForEachCurrentBrowserWindowInterfaceOrderedByActivation(',
                        'ardia::SetReauthFallback(', 'base::MayBlock()', 'field_->TakeUtf8()', 'std::unique_ptr<SecretBytes> password',
-                       'TheThrottle().WaitMs(NowMs())']:
+                       'TheThrottle().WaitMs(NowMs())', 'ardiacore::LinuxAppHostActive()', 'ModalType::kNone']:
             self.assertIn(needle, prompt)
         for needle in ['LOG(', 'Textfield', 'SetPromptField', 'GetText(', 'UTF16ToUTF8(', 'std::string password']:
             self.assertNotIn(needle, prompt)

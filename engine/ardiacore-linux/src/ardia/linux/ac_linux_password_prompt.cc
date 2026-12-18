@@ -6,6 +6,7 @@
 #include <string>
 #include <utility>
 
+#include "ardia/linux/ac_linux_app_host.h"
 #include "ardia/linux/ac_linux_password_check.h"
 #include "ardia/linux/ac_linux_password_field.h"
 #include "ardia/linux/ac_linux_secret_text.h"
@@ -102,14 +103,15 @@ class Confirmation : public views::WidgetObserver {
 
   void Show(const std::string& problem) {
     DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
-    views::Widget* parent = ParentFor(profile_);
-    if (!parent || parent->IsClosed() || parent->is_destroying()) {
+    const bool own_window = ardiacore::LinuxAppHostActive();
+    views::Widget* parent = own_window ? nullptr : ParentFor(profile_);
+    if (!own_window && (!parent || parent->IsClosed() || parent->is_destroying())) {
       return Finish(profile_, false, false);
     }
     delegate_ = std::make_unique<views::DialogDelegate>();
     delegate_->SetOwnershipOfNewWidget(views::Widget::InitParams::CLIENT_OWNS_WIDGET);
     delegate_->SetTitle(u"Confirm It's You");
-    delegate_->SetModalType(ui::mojom::ModalType::kWindow);
+    delegate_->SetModalType(own_window ? ui::mojom::ModalType::kNone : ui::mojom::ModalType::kWindow);
     delegate_->SetButtonLabel(ui::mojom::DialogButton::kOk, u"Confirm");
     delegate_->SetButtonLabel(ui::mojom::DialogButton::kCancel, u"Cancel");
     std::u16string text = u"Ardia is trying to ";
@@ -133,7 +135,8 @@ class Confirmation : public views::WidgetObserver {
     delegate_->SetInitiallyFocusedView(field_);
     delegate_->SetContentsView(std::move(message));
     widget_.reset(views::DialogDelegate::CreateDialogWidget(
-        delegate_.get(), parent->GetNativeWindow(), parent->GetNativeView()));
+        delegate_.get(), own_window ? gfx::NativeWindow() : parent->GetNativeWindow(),
+        own_window ? gfx::NativeView() : parent->GetNativeView()));
     observation_.Observe(widget_.get());
     widget_->MakeCloseSynchronous(
         base::BindOnce(&Confirmation::OnClose, weak_factory_.GetWeakPtr()));

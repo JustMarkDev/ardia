@@ -173,6 +173,7 @@ if (!is_win) {
     "ac_local_storage.cc",
     "ac_passwords_page.cc",
     "ac_registrable_domains.cc",
+    "ac_sync_owner.cc",
     "ac_web_apps.cc",
   ]
 }

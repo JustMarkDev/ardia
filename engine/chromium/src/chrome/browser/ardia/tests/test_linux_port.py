@@ -108,6 +108,7 @@ class RegistryTests(unittest.TestCase):
         self.assertIn("ardia/core/ac_windowless_page.h", provided)
         self.assertIn(ROOT / "ac_windowless_page_linux.cc", linux)
         self.assertNotIn(ROOT / "ac_windowless_page_linux.cc", sources("mac"))
+        self.assertIn("ac_sync_owner_confirm", DISPATCH.service_names(service_sources("linux")))
         for path in service_sources("linux"):
             text = path.read_text()
             self.assertNotRegex(text, r'#(?:include|import) [<"](?:AppKit|Cocoa|Security|QuartzCore|base/apple)/')

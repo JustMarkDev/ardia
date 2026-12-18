@@ -60,6 +60,7 @@ fn write_service_registry(repo: &Path) {
         if !dir.is_dir() {
             panic!("engine service sources not found at {}", dir.display());
         }
+        println!("cargo:rerun-if-changed=../../{source}");
         let mut files = Vec::new();
         source_files(&dir, &mut files);
         files.sort();
