@@ -16,7 +16,7 @@ unscoped-test-counts crates/ardia-app/src/live/tests.rs moves to test_client::st
 unscoped-test-counts crates/ardia-app/src/download_watch.rs moves to test_client::start_isolated with its counting threads carrying the scope (#5019)
 process-wide-mutable-static crates/ardia-app/src/app_icon_choice/desktop.rs prepared window icons shared by every window in the process
 process-wide-mutable-static crates/ardia-app/src/app_icon_choice/mod.rs decoded previews of the bundled app icons, read-only once loaded and the same for every coordinator
-process-wide-mutable-static crates/ardia-app/src/app_icons.rs app icon paths and pids looked up from the system, one answer per Mac process
+process-wide-mutable-static crates/ardia-app/src/app_icons/mod.rs app icon paths and pids looked up from the system, one answer per Mac process
 process-wide-mutable-static crates/ardia-app/src/automation_rules.rs rule run slots shared by every coordinator; per-coordinator, candidate for coordinator::Bridge
 process-wide-mutable-static crates/ardia-app/src/automations.rs app-link and recent-app registries and the connecting flag; per-coordinator, candidate for Bridge
 process-wide-mutable-static crates/ardia-app/src/bookmark_engine.rs bookmark files already read this run; per-coordinator, candidate for Bridge
@@ -89,6 +89,7 @@ smol-timer crates/ardia-app/src/sync_engine/actions/platform/linux_reauth.rs bou
 silent-platform-answer crates/ardia-app/src/settings_services.rs Add Extension from a Link is a text prompt with no Windows or Linux dialog yet (#8231)
 no-pointer-address-map-key crates/ardia-webkit/src/page/macos/lifecycle.rs the plain-Escape set moves off raw web view addresses to an id the view owns (#8631)
 no-pointer-address-map-key crates/ardia-webkit/src/notification_workers/macos.rs worker delegates move off raw data store addresses to an id the store owns (#8631)
-process-wide-mutable-static crates/ardia-app/src/dev_hot_tokens.rs the debug-only dev-tokens.json watcher and its relay into the app: one tokens file per process, feeding the process-wide ardia_theme::dev_tokens store
+process-wide-mutable-static crates/ardia-app/src/dev_hot_tokens/macos.rs one debug-only dev-tokens.json watcher per process
+process-wide-mutable-static crates/ardia-app/src/dev_hot_tokens/mod.rs the debug-only relay feeds the process-wide ardia_theme::dev_tokens store
 no-raw-color-literal crates/ardia-shell/src/style.rs the plugin class compiler maps the CSS keywords white and black and the shadow-* presets to fixed colors; they are plugin author vocabulary, not Ardia chrome, until shadow-* resolves through ardia_theme::tokens::shadow
 no-raw-duration crates/ardia-ui/src/sidebar/tile_transition.rs the pinned tile hand-off times its drain, fill and fades per cell; they move onto duration tokens once the hand-off curve is tuned against Dia captures

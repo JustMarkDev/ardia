@@ -1,6 +1,6 @@
 use ardia_engine::NativeViewHandle;
 
-use super::*;
+use super::{Evaluated, PageSpec, PathBuf, Pictured, Rgba, TabId};
 
 pub fn open(spec: PageSpec) -> Option<NativeViewHandle> {
     let _ = spec;

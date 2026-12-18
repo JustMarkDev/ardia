@@ -4,9 +4,9 @@ use ardia_import_core::BookmarkNode;
 use ardia_state::import::{BookmarkSource, import_bookmarks_bytes};
 use serde_json::Value;
 
-use super::plist::{COCOA_EPOCH_SECONDS, Plist, parse_binary};
-use super::sqlite::Snapshot;
-use super::{Credential, HistoryEntry, is_web_url};
+use crate::plist::{COCOA_EPOCH_SECONDS, Plist, parse_binary};
+use crate::sqlite::Snapshot;
+use crate::{Credential, HistoryEntry, is_web_url};
 
 pub const FULL_DISK_ACCESS_NEEDED: &str = "Ardia needs Full Disk Access to read Safari's data.";
 pub const NOT_AN_EXPORT: &str =
@@ -24,8 +24,8 @@ pub struct SafariData {
     pub bookmarks: Option<BookmarkNode>,
     pub bookmarks_problem: Option<String>,
     pub credentials: Vec<Credential>,
-    pub cards: Vec<super::ImportedCard>,
-    pub cookies: Vec<super::chromium_secrets::Cookie>,
+    pub cards: Vec<crate::ImportedCard>,
+    pub cookies: Vec<crate::chromium_secrets::Cookie>,
     pub tabs: Vec<SafariTab>,
     pub profiles: Vec<SafariProfile>,
     pub warnings: Vec<String>,
@@ -166,7 +166,7 @@ fn bookmark_at(source: &Plist, depth: usize) -> Option<BookmarkNode> {
                 .get("ReadingList")
                 .and_then(|r| r.get("DateAdded"))
                 .and_then(Plist::unix_ms)
-                .and_then(super::bounded_timestamp_ms);
+                .and_then(crate::bounded_timestamp_ms);
             Some(BookmarkNode::link(title, url, added))
         }
         "WebBookmarkTypeList" => {
@@ -234,7 +234,7 @@ pub fn history(file: &Path) -> Result<Vec<HistoryEntry>, String> {
                     .unwrap_or(1)
                     .clamp(1, i64::from(u32::MAX)) as u32,
                 last_visit_ms: if seconds > 0 {
-                    super::bounded_timestamp_ms((seconds as f64 + COCOA_EPOCH_SECONDS) * 1000.0)
+                    crate::bounded_timestamp_ms((seconds as f64 + COCOA_EPOCH_SECONDS) * 1000.0)
                         .unwrap_or(0.0)
                 } else {
                     0.0
@@ -267,7 +267,7 @@ pub fn load_direct(home: &Path) -> Result<SafariData, String> {
     match bookmarks(&bookmarks_file) {
         Ok(tree) => out.bookmarks = Some(tree),
         Err(problem) => {
-            if !super::confirmed_absent(&bookmarks_file) {
+            if !crate::confirmed_absent(&bookmarks_file) {
                 out.bookmarks_problem = Some(problem.clone());
             }
             out.warnings.push(problem);
@@ -319,7 +319,7 @@ pub fn export_history(rows: &[Value]) -> Vec<HistoryEntry> {
                     .to_owned(),
                 visits: visits.clamp(1, u64::from(u32::MAX)) as u32,
                 last_visit_ms: if micros > 0 {
-                    super::bounded_timestamp_ms(micros as f64 / 1000.0).unwrap_or(0.0)
+                    crate::bounded_timestamp_ms(micros as f64 / 1000.0).unwrap_or(0.0)
                 } else {
                     0.0
                 },
@@ -380,7 +380,7 @@ pub fn parse_export(mut files: Vec<(String, Vec<u8>)>) -> Result<SafariData, Str
             "csv" => {
                 recognised = true;
                 let text = String::from_utf8_lossy(&data);
-                match super::csv::passwords(&text) {
+                match crate::csv::passwords(&text) {
                     Ok(found) => out.credentials.extend(found),
                     Err(problem) => out
                         .warnings
@@ -390,7 +390,7 @@ pub fn parse_export(mut files: Vec<(String, Vec<u8>)>) -> Result<SafariData, Str
             "json" => {
                 if data.windows(15).any(|w| w == b"\"payment_cards\"") {
                     recognised = true;
-                    match super::payment_cards(&data) {
+                    match crate::payment_cards(&data) {
                         Ok(found) => out.cards.extend(found),
                         Err(problem) => out
                             .warnings
@@ -497,7 +497,7 @@ pub fn load_export(path: &Path) -> Result<SafariData, String> {
         }
     } else {
         let data = std::fs::read(path).map_err(|e| format!("Couldn't read {name}: {e}"))?;
-        let archive = super::zip::Archive::open(&data)?;
+        let archive = crate::zip::Archive::open(&data)?;
         for entry in &archive.entries {
             if entry.name.ends_with('/') || entry.name.starts_with("__MACOSX/") {
                 continue;

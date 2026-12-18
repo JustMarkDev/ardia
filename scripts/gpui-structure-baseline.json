@@ -87,8 +87,8 @@
     "crates/ardia-engine/src/types.rs": 982,
     "crates/ardia-fs/src/beneath_windows.rs": 927,
     "crates/ardia-import-readers/src/arc_extras.rs": 630,
-    "crates/ardia-import-readers/src/dia_sidebar.rs": 835,
     "crates/ardia-import-readers/src/favicons.rs": 672,
+    "crates/ardia-import-readers/src/platform/macos/dia_sidebar.rs": 835,
     "crates/ardia-import-readers/src/sqlite.rs": 725,
     "crates/ardia-omnibox/src/calc.rs": 699,
     "crates/ardia-omnibox/src/host_idn.rs": 852,
@@ -368,7 +368,7 @@
     "crates/ardia-webkit/src/context_menu.rs::Target": 6,
     "crates/ardia-webkit/src/downloads.rs::PauseSettled": 4,
     "crates/ardia-webkit/src/media.rs::AutoPip": 10,
-    "crates/ardia-webkit/src/page.rs::PageSpec": 4,
+    "crates/ardia-webkit/src/page/mod.rs::PageSpec": 4,
     "crates/ardia-webkit/src/page_safety.rs::Safety": 7,
     "crates/ardia-webkit/src/plugin_bridge.rs::WebKitScript": 4,
     "crates/ardia-webkit/src/telemetry.rs::EngineSwap": 4

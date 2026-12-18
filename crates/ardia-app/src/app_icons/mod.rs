@@ -3,6 +3,9 @@ use std::sync::Arc;
 
 use parking_lot::Mutex;
 
+#[cfg_attr(target_os = "macos", path = "macos.rs")]
+mod platform;
+
 pub fn bundle_id(browser: &str) -> Option<&'static str> {
     if browser == "safari-export" {
         return Some("com.apple.Safari");
@@ -21,39 +24,6 @@ type PidIcons = HashMap<(i32, u32), Option<Arc<gpui::Image>>>;
 
 static PIDS: Mutex<Option<PidIcons>> = Mutex::new(None);
 
-#[cfg(target_os = "macos")]
-mod mac {
-    use objc2_app_kit::{
-        NSBitmapImageFileType, NSBitmapImageRep, NSImage, NSRunningApplication, NSWorkspace,
-    };
-    use objc2_foundation::{NSDictionary, NSSize, NSString};
-
-    pub fn app_path(bundle: &str) -> Option<String> {
-        let url = NSWorkspace::sharedWorkspace()
-            .URLForApplicationWithBundleIdentifier(&NSString::from_str(bundle))?;
-        Some(url.path()?.to_string())
-    }
-
-    pub fn png(icon: &NSImage, points: f64) -> Option<Vec<u8>> {
-        icon.setSize(NSSize::new(points * 2.0, points * 2.0));
-        let tiff = icon.TIFFRepresentation()?;
-        let bitmap = NSBitmapImageRep::imageRepWithData(&tiff)?;
-        let png = unsafe {
-            bitmap.representationUsingType_properties(
-                NSBitmapImageFileType::PNG,
-                &NSDictionary::new(),
-            )
-        }?;
-        Some(png.to_vec())
-    }
-
-    pub fn running_icon(pid: i32, points: f64) -> Option<Vec<u8>> {
-        let app = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)?;
-        let icon = app.icon()?;
-        png(&icon, points)
-    }
-}
-
 pub fn browser_app_path(browser: &str) -> Option<String> {
     app_path_for_bundle(bundle_id(browser)?)
 }
@@ -64,10 +34,7 @@ pub fn app_path_for_bundle(bundle: &str) -> Option<String> {
     if let Some(known) = cache.get(bundle) {
         return known.clone();
     }
-    #[cfg(target_os = "macos")]
-    let found = mac::app_path(bundle);
-    #[cfg(not(target_os = "macos"))]
-    let found = None;
+    let found = platform::app_path(bundle);
     cache.insert(bundle.to_owned(), found.clone());
     found
 }
@@ -79,11 +46,8 @@ pub fn running_app_icon(pid: i32, points: f32) -> Option<Arc<gpui::Image>> {
     if let Some(known) = cache.get(&key) {
         return known.clone();
     }
-    #[cfg(target_os = "macos")]
-    let found = mac::running_icon(pid, f64::from(points))
+    let found = platform::running_icon(pid, f64::from(points))
         .map(|png| Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, png)));
-    #[cfg(not(target_os = "macos"))]
-    let found = None;
     if cache.len() > 256 {
         cache.clear();
     }
@@ -93,7 +57,7 @@ pub fn running_app_icon(pid: i32, points: f32) -> Option<Arc<gpui::Image>> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::bundle_id;
 
     #[test]
     fn browsers_map_to_their_bundles() {

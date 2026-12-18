@@ -194,7 +194,7 @@ export function extractDeclaredOps() {
   for (const file of [
     "crates/ardia-engine/src/desktop_ops.rs",
     "crates/ardia-engine/src/desktop.rs",
-    "crates/ardia-engine/src/wire_engine.rs",
+    "crates/ardia-engine/src/wire_engine/mod.rs",
   ]) {
     const code = production(read(file));
     for (const fn of extractFnBlocks(code)) {
@@ -1285,7 +1285,7 @@ export function extractRustTabOps(sources) {
     const parsed = extractFirstJsonObjectAfter(fn.body, 0);
     if (!parsed || !parsed.opName) continue;
     desktop.set(parsed.opName, {
-      rustSource: `crates/ardia-engine/src/wire_engine.rs:${fn.name}`,
+      rustSource: `crates/ardia-engine/src/wire_engine/mod.rs:${fn.name}`,
       verb: wireTabVerb,
       wireOp: parsed.opName,
       payloadKeys: parsed.payloadKeys,
@@ -1608,7 +1608,7 @@ export function loadDesktopTabOpSources() {
     commands: read("crates/ardia-engine/src/commands.rs"),
     desktop: read("crates/ardia-engine/src/desktop.rs"),
     desktopOps: read("crates/ardia-engine/src/desktop_ops.rs"),
-    wireEngine: read("crates/ardia-engine/src/wire_engine.rs"),
+    wireEngine: read("crates/ardia-engine/src/wire_engine/mod.rs"),
     macMod: read("crates/ardia-engine/src/macos/mod.rs"),
     macBridge: read("crates/ardia-engine/src/macos/bridge.mm"),
     sharedTabCalls: read("engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_tab_calls.cc"),

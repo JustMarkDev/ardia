@@ -8,8 +8,8 @@ use hmac::{Hmac, Mac};
 use serde_json::Value;
 use sha2::{Sha256, Sha512};
 
-use super::sqlite::Snapshot;
-use super::{ImportedTab, PinNode, SPLIT_ROLE, SpaceSuggestion, is_web_url};
+use crate::sqlite::Snapshot;
+use crate::{ImportedTab, PinNode, SPLIT_ROLE, SpaceSuggestion, is_web_url};
 
 pub const FILE_NAME: &str = "tabs.db";
 pub const KINDS: [&str; 3] = ["tabs", "pinnedTabs", "favorites"];

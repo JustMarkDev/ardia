@@ -1,5 +1,6 @@
-use crate::wire_engine::{
-    checked_sleep_seconds, field_mac as field, tab_id, typed_mac as typed, validate_profile_folder,
+use crate::wire_engine::macos::{
+    checked_container, checked_sleep_seconds, field_mac as field, tab_id, typed_mac as typed,
+    validate_profile_folder,
 };
 pub mod dialogs;
 pub mod dock_menu;
@@ -930,7 +931,7 @@ impl crate::wire_engine::WireTransport for MacEngine {
     }
 
     fn wire_validate_container(&self, container: &str) -> EngineResult<()> {
-        crate::wire_engine::checked_container(Some(container))
+        checked_container(Some(container))
     }
 }
 
@@ -971,7 +972,7 @@ impl BrowserEngine for MacEngine {
         foreground: bool,
         container: Option<&str>,
     ) -> EngineResult<Option<EngineTabId>> {
-        crate::wire_engine::checked_container(container)?;
+        checked_container(container)?;
         tab_id(self.window_profile_call(
             window,
             profile,
@@ -993,7 +994,7 @@ impl BrowserEngine for MacEngine {
         foreground: bool,
         container: Option<&str>,
     ) -> EngineResult<Option<EngineTabId>> {
-        crate::wire_engine::checked_container(container)?;
+        checked_container(container)?;
         tab_id(self.window_profile_call(
             window,
             profile,
@@ -1274,7 +1275,7 @@ impl BrowserEngine for MacEngine {
     }
 
     fn open_tab(&self, window: EngineWindowId, request: OpenTab) -> EngineResult<EngineTabId> {
-        crate::wire_engine::checked_container(request.container.as_deref())?;
+        checked_container(request.container.as_deref())?;
         let value = self.window_profile_call(
             window,
             request.profile,

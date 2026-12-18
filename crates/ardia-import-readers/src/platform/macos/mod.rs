@@ -1,4 +1,8 @@
-use super::{FULL_DISK_ACCESS_SETTINGS, safari};
+use crate::FULL_DISK_ACCESS_SETTINGS;
+
+pub mod dia_sidebar;
+pub mod safari;
+pub mod safari_cookies;
 
 pub fn safari_has_access(home: &std::path::Path) -> bool {
     safari::has_access(home)

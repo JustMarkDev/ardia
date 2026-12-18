@@ -11,7 +11,24 @@ use dispatch2::{
 };
 use parking_lot::Mutex;
 
-use super::OnApplied;
+use super::{OnApplied, reload_windows};
+
+static WATCHER: Mutex<Option<Watcher>> = Mutex::new(None);
+
+pub(super) fn watch_file(path: &Path) {
+    let on_applied: OnApplied = Arc::new(|outcome| match outcome {
+        Ok(_) => {
+            if let Err(problem) = reload_windows() {
+                log::warn!("hot tokens: {problem}");
+            }
+        }
+        Err(problem) => log::warn!("hot tokens: {problem}"),
+    });
+    match Watcher::start(path, on_applied) {
+        Ok(watcher) => *WATCHER.lock() = Some(watcher),
+        Err(problem) => log::warn!("hot tokens: can't watch {}: {problem}", path.display()),
+    }
+}
 
 const FILE_CHANGES: u32 = libc::NOTE_WRITE
     | libc::NOTE_EXTEND

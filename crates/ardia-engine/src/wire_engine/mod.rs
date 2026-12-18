@@ -1,7 +1,10 @@
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use super::*;
+use crate::{EngineError, EngineProfileId, EngineResult, EngineTabId, EngineWindowId, Reply, Size};
+
+#[cfg(target_os = "macos")]
+pub(crate) mod macos;
 
 #[derive(Clone, Copy)]
 pub(crate) enum WireTarget {
@@ -78,18 +81,8 @@ pub(crate) fn field<T: DeserializeOwned>(
     typed(inner, if with_context { context } else { name }, true)
 }
 
-#[cfg(target_os = "macos")]
-pub(crate) fn typed_mac<T: DeserializeOwned>(value: Value) -> EngineResult<T> {
-    typed(value, "", false)
-}
-
 pub(crate) fn typed_desktop<T: DeserializeOwned>(op: &str, value: Value) -> EngineResult<T> {
     typed(value, op, true)
-}
-
-#[cfg(target_os = "macos")]
-pub(crate) fn field_mac<T: DeserializeOwned>(value: &Value, name: &str) -> EngineResult<T> {
-    field(value, name, name, false)
 }
 
 pub(crate) fn field_desktop<T: DeserializeOwned>(
@@ -98,43 +91,6 @@ pub(crate) fn field_desktop<T: DeserializeOwned>(
     name: &str,
 ) -> EngineResult<T> {
     field(value, name, op, true)
-}
-
-#[cfg(target_os = "macos")]
-pub(crate) fn checked_container(container: Option<&str>) -> EngineResult<()> {
-    match container {
-        Some(container) if !crate::types::valid_container_id(container) => {
-            Err(EngineError::bad_argument("that is not a container id"))
-        }
-        _ => Ok(()),
-    }
-}
-
-#[cfg(target_os = "macos")]
-pub(crate) fn checked_sleep_seconds(seconds: f64) -> EngineResult<f64> {
-    if seconds.is_finite() && seconds >= 0.0 {
-        Ok(seconds)
-    } else {
-        Err(EngineError::bad_argument(
-            "sleep time must be a non-negative number",
-        ))
-    }
-}
-
-#[cfg(target_os = "macos")]
-pub(crate) fn validate_profile_folder(name: &str) -> EngineResult<()> {
-    if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', '\0']) {
-        Err(EngineError::bad_argument(
-            "a profile is a folder name inside the data folder",
-        ))
-    } else {
-        Ok(())
-    }
-}
-
-#[cfg(target_os = "macos")]
-pub(crate) fn tab_id(value: Value) -> EngineResult<Option<EngineTabId>> {
-    Ok(value.as_u64().and_then(EngineTabId::from_raw))
 }
 
 pub(crate) fn kept_by(op: &str, answer: &Value) -> EngineResult<Vec<i32>> {

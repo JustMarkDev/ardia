@@ -2,8 +2,8 @@ use std::path::{Path, PathBuf};
 
 use zeroize::Zeroizing;
 
-use super::chromium_secrets::Cookie;
-use super::plist::COCOA_EPOCH_SECONDS;
+use crate::chromium_secrets::Cookie;
+use crate::plist::COCOA_EPOCH_SECONDS;
 
 const MAX_FILE_SIZE: u64 = 512 << 20;
 const HEADER_SIZE: usize = 56;

@@ -1776,7 +1776,7 @@
       "guard": "route_message hands service kinds to webkit::services::route, then takes only a main-frame body of at most 64 KiB (message_json) that page_message parses as the icons kind (http and https links, at most 16) or the theme kind (an uppercase #RRGGBB colour with a meta, header or background source, else the reported theme is cleared), and a theme never from a document committed as an error page; everything else is dropped",
       "checks": [
         "crates/ardia-webkit/src/page/macos/mod.rs#fn route_message",
-        "crates/ardia-webkit/src/page.rs#pub fn page_message"
+        "crates/ardia-webkit/src/page/mod.rs#pub fn page_message"
       ],
       "count": 1
     },
@@ -2691,8 +2691,8 @@
         "crates/ardia-app/src/ipc.rs#pub(crate) fn control_admits",
         "crates/ardia-app/src/control_ops/table.rs#pub fn checked",
         "crates/ardia-app/src/control_ops/dev.rs#pub fn refusal",
-        "crates/ardia-app/src/dev_hot_tokens.rs#pub fn allowed",
-        "crates/ardia-app/src/dev_hot_tokens_tests.rs#fn dev_tokens_methods_are_refused_without_the_hot_reload_switch",
+        "crates/ardia-app/src/dev_hot_tokens/mod.rs#pub fn allowed",
+        "crates/ardia-app/src/dev_hot_tokens/tests.rs#fn dev_tokens_methods_are_refused_without_the_hot_reload_switch",
         "crates/ardia-app/tests/dev_hot_tokens.rs#fn dev_tokens_set_applies_and_reloads_windows_within_the_ceiling"
       ],
       "count": 3

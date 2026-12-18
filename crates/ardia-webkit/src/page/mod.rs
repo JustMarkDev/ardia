@@ -8,35 +8,32 @@ use super::WebKitSink;
 
 #[cfg(any(target_os = "macos", test, feature = "test-hooks"))]
 mod paint;
-#[cfg_attr(target_os = "macos", path = "page/macos/mod.rs")]
-#[cfg_attr(not(target_os = "macos"), path = "page/stub.rs")]
+#[cfg_attr(target_os = "macos", path = "macos/mod.rs")]
 mod platform;
 
 #[cfg(any(target_os = "macos", test, feature = "test-hooks"))]
 pub use paint::PaintMark;
-
 #[cfg(target_os = "macos")]
 pub use platform::{
-    DIALOG_FIELD_TAG, DIALOG_FIRST_BUTTON, adopt_held, any_web, capture_history,
-    clear_browsing_data, close, close_main_pump, closed_before_adoption, committed_document,
-    copy_history, count, current_url, document_count, drain_on_exit, drop_held,
+    DIALOG_FIELD_TAG, DIALOG_FIRST_BUTTON, any_web, current_url, drain_on_exit, hold_worker_window,
+    owner_of, page_under_press, set_host_zoom, store_for, web_of,
+};
+pub use platform::{
+    adopt_held, capture_history, clear_browsing_data, close, close_main_pump,
+    closed_before_adoption, committed_document, copy_history, count, document_count, drop_held,
     end_private_session, evaluate, exit_fullscreen, find, flush_history, focus,
     focus_fullscreen_window, forget_external_asks, generation, go_back, go_forward, has,
-    held_count, held_in_store, history_save_scheduled, history_saved_by, hold_retiring,
-    hold_worker_window, holds, is_held_in_fullscreen, is_in_fullscreen, keep_copied_history,
-    live_tab_for, load, open, open_blocked, owner_of, page_frame, page_under_press, picture,
-    popup_decisions_waiting, profile_of, recolor_backdrop, release_retiring, reload,
-    resolve_external, retiring_tabs, retiring_view, set_history_dir, set_host_zoom, set_muted,
-    set_visible, set_zoom, show_unpainted, shown_in_window, stop, stop_capture, stop_finding,
-    store_for, view, view_has_fullscreen_window, web_of, when_fullscreen_exits, zoom_step,
+    held_count, held_in_store, history_save_scheduled, history_saved_by, hold_retiring, holds,
+    is_held_in_fullscreen, is_in_fullscreen, keep_copied_history, live_tab_for, load, open,
+    open_blocked, page_frame, picture, popup_decisions_waiting, profile_of, recolor_backdrop,
+    release_retiring, reload, resolve_external, retiring_tabs, retiring_view, set_history_dir,
+    set_muted, set_visible, set_zoom, show_unpainted, shown_in_window, stop, stop_capture,
+    stop_finding, view, view_has_fullscreen_window, when_fullscreen_exits, zoom_step,
 };
 #[cfg(all(any(test, feature = "test-hooks"), target_os = "macos"))]
 pub use platform::{
     has_external_grant_for_test, has_pending_external_for_test, seed_external_ask_for_test,
 };
-
-#[cfg(not(target_os = "macos"))]
-pub use platform::*;
 
 pub static FRAUD_WARNINGS: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);

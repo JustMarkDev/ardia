@@ -9,11 +9,11 @@ use gpui::App;
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
-#[cfg(target_os = "macos")]
-mod kqueue;
+#[cfg_attr(target_os = "macos", path = "macos.rs")]
+mod platform;
 
 #[cfg(target_os = "macos")]
-pub use kqueue::Watcher;
+pub use platform::Watcher;
 
 pub const SWITCH: &str = "ARDIA_HOT_RELOAD";
 pub const FILE_SWITCH: &str = "ARDIA_HOT_TOKENS_FILE";
@@ -26,9 +26,6 @@ pub type OnApplied = Arc<dyn Fn(Result<usize, String>) + Send + Sync>;
 type AppJob = Box<dyn FnOnce(&mut App) + Send>;
 
 static RELAY: Mutex<Option<UnboundedSender<AppJob>>> = Mutex::new(None);
-
-#[cfg(target_os = "macos")]
-static WATCHER: Mutex<Option<Watcher>> = Mutex::new(None);
 
 pub fn allowed(debug_build: bool, switch: Option<&OsStr>) -> bool {
     debug_build && switch.is_some_and(|value| value == "1")
@@ -54,7 +51,7 @@ pub fn install(cx: &mut App, data_dir: Option<&Path>) {
         log::warn!("hot tokens: no data folder and no {FILE_SWITCH}, so no file is watched");
         return;
     };
-    watch_file(&path);
+    platform::watch_file(&path);
 }
 
 pub fn start_relay(cx: &mut App) {
@@ -86,30 +83,6 @@ pub fn reload_windows() -> Result<(), String> {
     on_app(|cx| {
         cx.hot_reload_windows();
     })
-}
-
-#[cfg(target_os = "macos")]
-fn watch_file(path: &Path) {
-    let on_applied: OnApplied = Arc::new(|outcome| match outcome {
-        Ok(_) => {
-            if let Err(problem) = reload_windows() {
-                log::warn!("hot tokens: {problem}");
-            }
-        }
-        Err(problem) => log::warn!("hot tokens: {problem}"),
-    });
-    match Watcher::start(path, on_applied) {
-        Ok(watcher) => *WATCHER.lock() = Some(watcher),
-        Err(problem) => log::warn!("hot tokens: can't watch {}: {problem}", path.display()),
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-fn watch_file(path: &Path) {
-    log::info!(
-        "hot tokens: watching {} needs macOS; use dev.tokens.set on the control socket",
-        path.display()
-    );
 }
 
 pub fn file_patch(text: &str) -> Result<Option<String>, String> {
@@ -154,5 +127,4 @@ pub fn snapshot() -> Value {
 }
 
 #[cfg(test)]
-#[path = "dev_hot_tokens_tests.rs"]
 mod tests;

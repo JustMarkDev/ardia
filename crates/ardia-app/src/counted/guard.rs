@@ -51,8 +51,11 @@ const REVIEWED: &[(&str, &str)] = &[
         "coordinator/ui_host.rs save_onboarding thread",
         "no-telemetry",
     ),
-    ("dev_hot_tokens.rs start_relay executor", "token-captured"),
-    ("dev_hot_tokens/kqueue.rs start block", "no-telemetry"),
+    (
+        "dev_hot_tokens/mod.rs start_relay executor",
+        "token-captured",
+    ),
+    ("dev_hot_tokens/macos.rs start block", "no-telemetry"),
     (
         "download_hooks.rs recover_download_moves thread",
         "token-captured",

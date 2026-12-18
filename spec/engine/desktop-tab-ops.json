@@ -174,7 +174,7 @@
       }
     },
     "coverPage": {
-      "rustSource": "crates/ardia-engine/src/wire_engine.rs:cover_page",
+      "rustSource": "crates/ardia-engine/src/wire_engine/mod.rs:cover_page",
       "wireOp": "coverPage",
       "desktop": {
         "verb": "tab.op",
@@ -216,7 +216,7 @@
       }
     },
     "devToolsCall": {
-      "rustSource": "crates/ardia-engine/src/wire_engine.rs:devtools_call",
+      "rustSource": "crates/ardia-engine/src/wire_engine/mod.rs:devtools_call",
       "wireOp": "devToolsCall",
       "desktop": {
         "verb": "tab.op",
@@ -243,7 +243,7 @@
       }
     },
     "devToolsLayout": {
-      "rustSource": "crates/ardia-engine/src/wire_engine.rs:devtools_layout",
+      "rustSource": "crates/ardia-engine/src/wire_engine/mod.rs:devtools_layout",
       "wireOp": "devToolsLayout",
       "desktop": {
         "verb": "tab.op",
@@ -292,7 +292,7 @@
       }
     },
     "enterPip": {
-      "rustSource": "crates/ardia-engine/src/wire_engine.rs:enter_pip",
+      "rustSource": "crates/ardia-engine/src/wire_engine/mod.rs:enter_pip",
       "wireOp": "enterPip",
       "desktop": {
         "verb": "tab.op",
@@ -1387,7 +1387,7 @@
       }
     },
     "uncoverPage": {
-      "rustSource": "crates/ardia-engine/src/wire_engine.rs:uncover_page",
+      "rustSource": "crates/ardia-engine/src/wire_engine/mod.rs:uncover_page",
       "wireOp": "uncoverPage",
       "desktop": {
         "verb": "tab.op",

@@ -2872,7 +2872,7 @@ class ScopeTest(unittest.TestCase):
             "engine/chromium/src/chrome/browser/ardia/ac_external_apps.mm",
             "engine/ardiacore/src/ardia/core/services/ac_probe.mm",
             "crates/ardia-app/src/webkit/page.rs",
-            "crates/ardia-webkit/src/page.rs",
+            "crates/ardia-webkit/src/page/mod.rs",
         ):
             self.assertTrue(self.plan(path)["run_linux_portable"], path)
             self.assertTrue(self.plan(path, "crates/ardia-app/src/pane_macos.rs")["run_linux_portable"], path)

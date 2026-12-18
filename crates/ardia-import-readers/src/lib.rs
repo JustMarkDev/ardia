@@ -9,8 +9,6 @@ pub mod chromium_search_engine;
 pub mod chromium_secrets;
 pub mod chromium_sessions;
 pub mod csv;
-#[cfg(target_os = "macos")]
-pub mod dia_sidebar;
 #[cfg(windows)]
 pub mod dpapi;
 pub mod extensions;
@@ -19,10 +17,6 @@ pub mod firefox;
 pub mod firefox_logins;
 pub use ardia_fs::opened_file;
 pub mod plist;
-#[cfg(target_os = "macos")]
-pub mod safari;
-#[cfg(target_os = "macos")]
-pub mod safari_cookies;
 pub mod sqlite;
 pub mod zen;
 pub mod zip;
@@ -37,14 +31,10 @@ mod file;
 #[path = "platform/unsupported.rs"]
 mod file;
 
-#[cfg(target_os = "macos")]
-#[path = "platform/macos.rs"]
-mod disk_access;
-#[cfg(not(target_os = "macos"))]
-#[path = "platform/fallback.rs"]
-mod disk_access;
+#[cfg_attr(target_os = "macos", path = "platform/macos/mod.rs")]
+mod platform;
 
-pub use disk_access::{open_full_disk_access_settings, safari_has_access};
+pub use platform::*;
 
 use zeroize::Zeroizing;
 
