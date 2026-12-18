@@ -137,6 +137,16 @@
       "checks": []
     },
     {
+      "id": "chromium-page-message:linkFocus",
+      "source": "frame",
+      "guard": "The page script reports a boolean on trusted focus changes. Only literal true marks a link in that engine tab. The message cannot run a command or supply a URL. The Mac key policy also requires the user's bound shortcut, the shown pin away from home and no native text editing.",
+      "detected": false,
+      "checks": [
+        "crates/ardia-engine/tests/page_script.test.mjs#link focus reports only a trusted",
+        "crates/ardia-app/src/reconcile.rs#fn mac_page_key_preflight_returns_only_away_pins_before_a_link_can_open"
+      ]
+    },
+    {
       "id": "chromium-page-message:newTabLink",
       "source": "frame",
       "guard": "Page script sends it only after a trusted click or user activation, http(s) only; a click the page cancels counts only when, while the click is still being dispatched, window.open returned a new blank window this page opened; native keeps a note only when IsWebAddress takes it (an http:// or https:// address with a host, no credentials, no whitespace or control characters), for 2 s, and swaps one in only for an empty or about:blank tab address. Open: notes from any frame (B2)",

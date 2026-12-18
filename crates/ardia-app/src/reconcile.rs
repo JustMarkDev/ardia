@@ -5622,6 +5622,107 @@ mod tests {
     }
 
     #[test]
+    fn mac_page_key_preflight_returns_only_away_pins_before_a_link_can_open() {
+        use ardia_engine::{KeyEvent, Modifiers};
+        use ardia_state::actions::{NewTab, PageUpdate};
+        use ardia_state::model::TabPin;
+
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let h = SlotApp::build(EngineBackend::Mac, false);
+        let engine_window = h.app.engine_window(&h.window).expect("attached");
+        let policy = crate::policy::AppPolicy::new(Arc::downgrade(&h.app), Vec::new());
+        let event = KeyEvent {
+            key_code: 36,
+            characters_ignoring_modifiers: "\r".into(),
+            modifiers: Modifiers::COMMAND,
+            ..KeyEvent::default()
+        };
+        let pre_handle =
+            || ardia_engine::HostPolicy::pre_handle_key(&policy, engine_window, &event);
+        let focus_link = |tab: &TabId, frame: &str, focused: bool| {
+            h.app
+                .apply_counted_events(vec![crate::counted::Counted::new(
+                    ardia_engine::EngineEvent::PageMessage {
+                        tab: h.app.engine_tab(tab).unwrap(),
+                        message: ardia_engine::PageMessage {
+                            kind: "linkFocus".into(),
+                            json: focused.to_string(),
+                            frame_id: frame.into(),
+                            main_frame: frame == "main",
+                            origin: None,
+                        },
+                    },
+                )]);
+        };
+        h.pump_all();
+        focus_link(&h.tab, "main", true);
+        assert!(!pre_handle(), "an unpinned page keeps the link activation");
+        for (pin, away) in [
+            (TabPin::Row, "https://mail.test/message"),
+            (TabPin::TILE, "https://mail.test/#sent"),
+        ] {
+            let tab = h
+                .app
+                .dispatch_action(Action::NewTab {
+                    window: h.window.clone(),
+                    tab: NewTab {
+                        url: Some("https://mail.test/#inbox".into()),
+                        pin: Some(pin),
+                        ..Default::default()
+                    },
+                })
+                .unwrap()
+                .tab
+                .unwrap();
+            h.pump_all();
+            focus_link(&tab, "main", true);
+            assert!(!pre_handle(), "a pin at home keeps the link activation");
+            h.app
+                .dispatch_action(Action::UpdatePage {
+                    tab: tab.clone(),
+                    update: PageUpdate {
+                        url: Some(away.into()),
+                        ..Default::default()
+                    },
+                })
+                .unwrap();
+            focus_link(&tab, "main", false);
+            assert!(!pre_handle(), "the editor keeps its submit shortcut");
+            focus_link(&tab, "child", true);
+            focus_link(&tab, "main", false);
+            h.app.take_effects();
+            assert!(
+                pre_handle(),
+                "Chromium must not activate the link at {away}"
+            );
+            let effects = h.app.take_effects();
+            assert!(
+                matches!(
+                    effects.as_slice(),
+                    [ShellEffect::RunCommand { window, command, .. }]
+                        if window == &h.window && command == "returnToPinnedUrl"
+                ),
+                "{effects:?}"
+            );
+            h.app
+                .dispatch_action(Action::SetShortcut {
+                    id: "returnToPinnedUrl".into(),
+                    shortcut: None,
+                })
+                .unwrap();
+            assert!(!pre_handle(), "the disabled binding stays with the link");
+            h.app
+                .dispatch_action(Action::ResetShortcut {
+                    id: "returnToPinnedUrl".into(),
+                })
+                .unwrap();
+            h.app
+                .dispatch_action(Action::ReturnToPinnedUrl { tab })
+                .unwrap();
+        }
+    }
+
+    #[test]
     fn mac_page_key_preflight_reserves_both_tab_switcher_directions() {
         use ardia_engine::{KeyEvent, KeyEventKind, Modifiers};
         use ardia_state::ctrl_tab_keys::{SWITCHER_BACKWARD, SWITCHER_FORWARD};
@@ -5846,6 +5947,7 @@ mod tests {
         h.app.take_effects();
         for (event, id) in [
             (press(0x4A, "j", ctrl), "downloads"),
+            (press(0x0D, "\r", ctrl), "returnToPinnedUrl"),
             (press(0x75, "", Modifiers::NONE), "focusCommandBar"),
             (press(0x53, "s", ctrl), "toggleSidebar"),
             (press(0x54, "t", ctrl), "newTab"),
@@ -5924,6 +6026,7 @@ mod tests {
             (0x74, shift, "forceReload"),
             (0x46, ctrl, "findInPage"),
             (0x4A, ctrl, "downloads"),
+            (0x0D, ctrl, "returnToPinnedUrl"),
         ] {
             assert_eq!(ask("preHandleKey", "down", key, modifiers), Some(false));
             assert!(h.app.take_effects().is_empty());
@@ -8066,6 +8169,7 @@ mod tests {
                 ))),
                 new_tab: true,
                 theme_stale: true,
+                focused_link_frame: Some("main".into()),
                 home: crate::coordinator::TabHomeState {
                     pending_auto_home: true,
                     document: Some(crate::coordinator::HomeDocument {

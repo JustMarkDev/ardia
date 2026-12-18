@@ -1450,7 +1450,24 @@ impl AppCoordinator {
                     self.note_app_link_message(tab, &message);
                 } else if matches!(message.kind.as_str(), "notification" | "notificationClose") {
                     self.chromium_page_notification(tab, &message);
+                } else if message.kind == "linkFocus" {
+                    if let Some(tab) = self.state_tab(tab) {
+                        let mut bridge = self.bridge.lock();
+                        let frame = &mut bridge.runtime_mut(&tab).engine.focused_link_frame;
+                        if message.json == "true" {
+                            *frame = Some(message.frame_id);
+                        } else if frame.as_ref() == Some(&message.frame_id) {
+                            *frame = None;
+                        }
+                    }
                 } else if message.kind == "hello" && message.main_frame {
+                    if let Some(tab) = self.state_tab(tab) {
+                        self.bridge
+                            .lock()
+                            .runtime_mut(&tab)
+                            .engine
+                            .focused_link_frame = None;
+                    }
                     self.tell_page_scroll_direction(tab);
                 } else if message.kind == crate::page_scroll_direction::ASK && message.main_frame {
                     self.answer_page_scroll_direction(tab);

@@ -630,6 +630,38 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
   };
 }
 
+test("link focus reports only a trusted, non-editable keyboard target and clears on blur or navigation", () => {
+  const env = loadPageScript();
+  const { Event, HTMLElement, HTMLAnchorElement } = env.sandbox;
+  const focus = (target, type = "focusin", isTrusted = true) =>
+    env.sandbox.dispatchEvent(new Event(type, { target, isTrusted, path: [target, env.document, env.sandbox] }));
+  const link = env.createHtmlLink({ href: "/next" });
+  const reports = () => env.messages.filter((m) => m.kind === "linkFocus").map((m) => m.data);
+  focus(link, "focusin", false);
+  focus(env.createHtmlLink());
+  focus(new HTMLElement({ localName: "input" }));
+  focus(new HTMLElement({ localName: "textarea" }));
+  focus(new HTMLAnchorElement({ attrs: { href: "/edit" }, isContentEditable: true }));
+  focus(new HTMLAnchorElement({ attrs: { href: "/edit", role: "textbox" } }));
+  assert.deepEqual(reports(), []);
+  focus(link);
+  focus(link, "focusout", false);
+  assert.deepEqual(reports(), [true]);
+  focus(link, "focusout");
+  focus(link);
+  focus(link, "pagehide");
+  assert.deepEqual(reports(), [true, false, true, false]);
+});
+
+test("an SVG link with only xlink:href reports keyboard focus and blur", () => {
+  const env = loadPageScript();
+  const target = env.createSvgLink({ xlinkHref: "/next" });
+  for (const type of ["focusin", "focusout"]) {
+    env.sandbox.dispatchEvent(new env.sandbox.Event(type, { target, path: [target, env.document, env.sandbox] }));
+  }
+  assert.deepEqual(env.messages.filter((m) => m.kind === "linkFocus").map((m) => m.data), [true, false]);
+});
+
 test("SVG link href and xlink:href resist a page overriding URL.prototype.href", () => {
   const env = loadPageScript();
   env.receive("peekConfig", JSON.stringify({ modifier: "alt" }));

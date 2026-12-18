@@ -103,6 +103,7 @@ pub(crate) struct EngineTabState {
     pub devtools_tool: Option<ardia_ui::DevToolsTool>,
     pub new_tab: bool,
     pub theme_stale: bool,
+    pub focused_link_frame: Option<String>,
     pub home: super::TabHomeState,
 }
 

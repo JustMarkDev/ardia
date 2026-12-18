@@ -57,8 +57,10 @@ pub(crate) fn mac_key_event_shortcut(
     Some(Shortcut::new(key, modifiers))
 }
 
-pub(crate) fn mac_switcher_command(
+pub(crate) fn mac_page_command(
+    app: &crate::coordinator::AppCoordinator,
     state: &ardia_state::BrowserState,
+    window: &ardia_state::WindowId,
     event: &ardia_engine::KeyEvent,
 ) -> Option<&'static str> {
     use ardia_state::ctrl_tab_keys::{SWITCHER_BACKWARD, SWITCHER_FORWARD};
@@ -79,6 +81,20 @@ pub(crate) fn mac_switcher_command(
     match map.command_for(&pressed)? {
         SWITCHER_FORWARD => Some(SWITCHER_FORWARD),
         SWITCHER_BACKWARD => Some(SWITCHER_BACKWARD),
+        "returnToPinnedUrl" => {
+            let tab = state.shown_page(window.as_str())?;
+            if !ardia_state::actions::away_from_home(tab) {
+                return None;
+            }
+            app.bridge
+                .try_lock()?
+                .runtime(&tab.id)
+                .engine
+                .focused_link_frame
+                .as_ref()?;
+            (ardia_ui::UiHost::page_editing_text(app, &tab.id) != Some(true))
+                .then_some("returnToPinnedUrl")
+        }
         _ => None,
     }
 }

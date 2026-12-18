@@ -103,7 +103,7 @@ impl HostPolicy for AppPolicy {
     fn pre_handle_key(&self, window: EngineWindowId, event: &ardia_engine::KeyEvent) -> bool {
         self.coordinator.upgrade().is_some_and(|coordinator| {
             coordinator.take_mac_safe_mode_key(window, event)
-                || coordinator.take_mac_tab_switcher_key(window, event)
+                || coordinator.take_mac_page_key(window, event)
                 || coordinator.take_linux_page_shortcut(window, event)
         })
     }
@@ -273,7 +273,7 @@ use crate::mac_switcher_keys::mac_key_event_shortcut;
 pub use crate::mac_switcher_keys::window_cycle_claimed;
 
 impl AppCoordinator {
-    fn take_mac_tab_switcher_key(
+    fn take_mac_page_key(
         &self,
         engine_window: EngineWindowId,
         event: &ardia_engine::KeyEvent,
@@ -298,10 +298,14 @@ impl AppCoordinator {
         {
             return false;
         }
-        let Some(command) = crate::mac_switcher_keys::mac_switcher_command(&state, event) else {
+        let Some(command) =
+            crate::mac_switcher_keys::mac_page_command(self, &state, &window, event)
+        else {
             return false;
         };
-        ardia_telemetry::counts::count("mac_page_tab_switcher_taken");
+        if command.starts_with("tabSwitcher:") {
+            ardia_telemetry::counts::count("mac_page_tab_switcher_taken");
+        }
         self.effect(crate::coordinator::ShellEffect::RunCommand {
             window,
             window_number: None,
@@ -710,13 +714,7 @@ impl AppCoordinator {
                 tab.is_some_and(|t| ardia_ui::content::nav_buttons::history_of(state, t, self).back)
             }
             "forward" => tab.is_some_and(|t| t.live.can_go_forward),
-            "returnToPinnedUrl" => tab.is_some_and(|t| {
-                t.pinned_url.as_deref().is_some_and(|home| {
-                    !home.is_empty()
-                        && !t.url.is_empty()
-                        && !ardia_state::tabs::same_page_key(&t.url, home)
-                })
-            }),
+            "returnToPinnedUrl" => tab.is_some_and(|t| ardia_state::actions::away_from_home(t)),
             "toggleReader" => tab.is_some_and(|t| {
                 let reader = self.reader_status_of(&t.id);
                 reader.active || reader.available
