@@ -290,7 +290,7 @@ impl Gallery {
             ),
             (
                 "Liquid Glass off",
-                "Every glass panel, popover, sheet, toast, tooltip, and pill takes the active profile's sidebar gradient and vibrancy.",
+                "Panels and popovers use the active profile's backdrop. Tooltips stay opaque in both modes.",
             ),
         ];
         stack()

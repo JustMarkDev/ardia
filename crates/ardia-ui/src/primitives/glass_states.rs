@@ -232,7 +232,7 @@ pub(crate) fn paint_surface_glass(
     }
 }
 
-fn paint_glass(
+pub(super) fn paint_glass(
     global_id: Option<&GlobalElementId>,
     bounds: Bounds<Pixels>,
     radius: Pixels,
@@ -399,10 +399,7 @@ pub fn stateful_glass_in(
 ) -> Div {
     let pressable = states.pressed.is_some();
     if states.rest == Some(states.lit) && !pressable {
-        return div()
-            .absolute()
-            .inset_0()
-            .child(glass_layer(look, radius, states.lit, backing));
+        return glass_layer(look, radius, states.lit, backing);
     }
     let mut element = StatefulGlassElement {
         interactivity: Interactivity::new(),
@@ -415,7 +412,7 @@ pub fn stateful_glass_in(
             .pressed
             .map(|state| state_color(look, state, backing)),
     };
-    element.interactivity.element_id = Some(layer_id("glass-state"));
+    element.interactivity.element_id = Some(layer_id(crate::primitives::glass::CONTROL_GLASS_ID));
     let element = element
         .absolute()
         .inset_0()
@@ -549,6 +546,26 @@ mod tests {
         };
 
         assert_eq!(snapshot(&mut visual), (1, Some(rest_tint), 2));
+
+        let glass_id = |visual: &mut gpui::VisualTestContext| {
+            visual.update(|window, _| window.rendered_scene().liquid_glass_regions[0].id)
+        };
+        let original = glass_id(&mut visual);
+        for states in [GlassStates::held(GlassState::Lit), GlassStates::TILE] {
+            handle
+                .update(&mut visual, |view, _, cx| {
+                    view.states = states;
+                    cx.notify();
+                })
+                .expect("open glass fixture");
+            let tint = if states == GlassStates::TILE {
+                rest_tint
+            } else {
+                lit_tint
+            };
+            assert_eq!(snapshot(&mut visual), (1, Some(tint), 2));
+            assert_eq!(glass_id(&mut visual), original);
+        }
 
         let inside = point(gpui::px(60.), gpui::px(58.));
         let outside = point(gpui::px(180.), gpui::px(180.));

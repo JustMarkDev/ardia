@@ -1,6 +1,4 @@
 use super::*;
-use crate::primitives::glass::GlassState;
-use crate::primitives::glass_states::{GlassBacking, GlassStates, stateful_glass};
 
 pub(super) fn bar_edge(icon: bool) -> f32 {
     if icon { space::M } else { space::L }
@@ -20,27 +18,14 @@ pub fn bar_pill_width(label: f32, leading: bool, trailing: bool) -> f32 {
 
 pub(super) fn bar_surface<E: ParentElement>(
     element: E,
-    look: &Look,
+    border: Hsla,
+    fill: Hsla,
     corner: f32,
     shown: Interaction,
-    enabled: bool,
 ) -> E {
-    if look.glass {
-        let states = if enabled {
-            GlassStates::TILE
-        } else {
-            GlassStates::held(GlassState::Rest)
-        };
-        return element.child(stateful_glass(look, corner, states, GlassBacking::Surface));
-    }
-    let fill = if shown.pressed {
-        look.p.toolbar_pressed
-    } else {
-        look.p.row_hover
-    };
     element
         .children(hover_fill(shown, fill, corner))
-        .child(border_layer(look.p.chip_border, BORDER_WIDTH, corner))
+        .child(border_layer(border, BORDER_WIDTH, corner))
 }
 
 pub(super) fn bar_glyph(glyph: Icon, color: Hsla, selector: Option<String>) -> Div {

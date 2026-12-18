@@ -33,6 +33,7 @@ final class PopoverHost: NSObject {
   private var kind = ""
   private var glass = false
   private weak var anchorWindow: NSWindow?
+  private var anchor: [Double] = []
   private var downloads: DownloadsPanel?
   private var verifyDownload: ArdiaVerifyDownload?
   private var monitors: [Any] = []
@@ -72,6 +73,7 @@ final class PopoverHost: NSObject {
       return
     }
     self.anchorWindow = anchorWindow
+    anchor = header.anchor
     window.makeKey()
     watchForDismissal()
   }
@@ -85,9 +87,9 @@ final class PopoverHost: NSObject {
       return
     }
     popover.appearance = NSAppearance(named: header.dark ? .darkAqua : .aqua)
-    if header.anchor.count == 4, let view = anchorWindow?.contentView {
-      let anchor = Self.rect(header.anchor, in: view)
-      if popover.positioningRect != anchor { popover.positioningRect = anchor }
+    if header.anchor.count == 4 {
+      anchor = header.anchor
+      reposition()
     }
     if kind == "downloads", glass == PopoverContent.usesGlass(header.glass), let next = try? JSONDecoder().decode(Envelope<DownloadsBody>.self, from: data),
       downloads?.refresh(with: next.body) == true
@@ -182,18 +184,43 @@ final class PopoverHost: NSObject {
     monitors = [outside, elsewhere].compactMap { $0 }
     observers = [
       NotificationCenter.default.addObserver(
+        forName: NSWindow.didMoveNotification, object: anchorWindow, queue: .main
+      ) { [weak self] _ in self?.reposition() },
+      NotificationCenter.default.addObserver(
         forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
       ) { [weak self] _ in self?.finish() }
     ]
   }
 
-  private static func rect(_ anchor: [Double], in view: NSView) -> NSRect {
+  private func reposition() {
+    guard let popover, let view = anchorWindow?.contentView else { return }
+    let rect = Self.rect(anchor, in: view)
+    if popover.positioningRect != rect { popover.positioningRect = rect }
+  }
+
+  static func adjustedAnchor(_ rect: NSRect, visibleFrame: NSRect) -> NSRect {
+    let screenMargin: CGFloat = 14
+    let cornerRadius: CGFloat = 20
+    let pointerHalfWidth: CGFloat = 14
+    let clearance = min(screenMargin + cornerRadius + pointerHalfWidth, visibleFrame.width / 2)
+    let center = min(max(rect.midX, visibleFrame.minX + clearance), visibleFrame.maxX - clearance)
+    return rect.offsetBy(dx: center - rect.midX, dy: 0)
+  }
+
+  static func rect(_ anchor: [Double], in view: NSView) -> NSRect {
     let x = CGFloat(anchor[0])
     let y = CGFloat(anchor[1])
     let width = max(CGFloat(anchor[2]), 1)
     let height = max(CGFloat(anchor[3]), 1)
-    return NSRect(
+    let rect = NSRect(
       x: x, y: view.isFlipped ? y : view.bounds.height - y - height, width: width, height: height)
+    guard let window = view.window else { return rect }
+    let screenRect = window.convertToScreen(view.convert(rect, to: nil))
+    let center = NSPoint(x: screenRect.midX, y: screenRect.midY)
+    guard let screen = NSScreen.screens.first(where: { $0.frame.contains(center) }) ?? window.screen
+    else { return rect }
+    let adjusted = adjustedAnchor(screenRect, visibleFrame: screen.visibleFrame)
+    return rect.offsetBy(dx: adjusted.midX - screenRect.midX, dy: 0)
   }
 
   private static func edge(_ name: String, in view: NSView) -> NSRectEdge {

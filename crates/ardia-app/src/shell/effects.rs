@@ -186,6 +186,12 @@ impl Shell {
             ShellEffect::SyntheticInput { window, steps } => {
                 let found = if window.as_str() == ardia_ui::little_search::WINDOW_ID {
                     self.little_search
+                } else if window.as_str() == crate::synthetic_input::IMPORT_WINDOW {
+                    cx.windows().into_iter().find(|handle| {
+                        handle
+                            .downcast::<ardia_ui::import::ImportWindowView>()
+                            .is_some()
+                    })
                 } else if window.as_str() == crate::synthetic_input::SETTINGS_WINDOW {
                     cx.windows().into_iter().find(|handle| {
                         handle
@@ -211,10 +217,7 @@ impl Shell {
                     log::debug!("synthetic input for {window} has no GPUI window");
                     return;
                 };
-                if steps
-                    .iter()
-                    .any(crate::synthetic_input::Step::goes_through_appkit_text_input)
-                {
+                if crate::synthetic_input::needs_appkit_sequence(&steps) {
                     let number = handle
                         .update(cx, |_, window, _| {
                             crate::mouse_shortcuts::window_number_of(window)
@@ -229,10 +232,20 @@ impl Shell {
                     cx.spawn(async move |cx| {
                         let _counting = carried.enter();
                         let mut focus_may_have_moved = false;
+                        let mut scrolled = false;
                         for step in steps {
+                            let is_scroll = step.native().is_some();
                             let is_text =
                                 matches!(step, crate::synthetic_input::Step::NativeText(_));
-                            if is_text && focus_may_have_moved {
+                            if scrolled && !is_scroll {
+                                let drawn = handle.update(cx, |_, window, cx| {
+                                    window.refresh();
+                                    window.draw(cx).clear(cx);
+                                });
+                                if drawn.is_err() {
+                                    return;
+                                }
+                            } else if is_text && focus_may_have_moved {
                                 let (drawn, frame) = futures::channel::oneshot::channel();
                                 let asked = handle.update(cx, |_, window, _| {
                                     window.on_next_frame(move |_, _| {
@@ -248,12 +261,9 @@ impl Shell {
                                 }
                             }
                             focus_may_have_moved = !is_text;
-                            if step.goes_through_appkit_text_input() || step.native().is_some() {
-                                if let Some(scroll) = step.native() {
-                                    crate::synthetic_input::post_native_scrolls(number, &[scroll]);
-                                } else {
-                                    crate::synthetic_input::deliver_through_appkit(number, &step);
-                                }
+                            scrolled = is_scroll;
+                            if step.goes_through_appkit_text_input() || is_scroll {
+                                crate::synthetic_input::deliver_through_appkit(number, &step);
                                 continue;
                             }
                             let delivered = handle.update(cx, |_, window, cx| match step {

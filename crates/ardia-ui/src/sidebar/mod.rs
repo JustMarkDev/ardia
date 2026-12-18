@@ -2121,10 +2121,11 @@ pub(crate) fn stray_gestures(window_key: String, swipe: SwipeHandler) -> AnyElem
         .into_any_element()
 }
 
+pub(crate) const SIDEBAR_HOST: &str = "sidebar-host";
+
 pub fn docked_sidebar(c: &Chrome, window: &Window, rect: Rect) -> AnyElement {
     drag::note_sidebar(c.window.id.as_str(), Some((rect.x, rect.w)));
     div()
-        .id("sidebar")
         .debug_selector(|| "sidebar".into())
         .place_at(rect)
         .on_drop(drag::sidebar_link_drop(c))
@@ -2142,13 +2143,13 @@ pub fn floating_sidebar(
     painted_backdrop: Option<crate::window::backdrop_fallback::PanelFallback>,
 ) -> AnyElement {
     drag::note_sidebar(c.window.id.as_str(), Some((rect.x, rect.w)));
-    let radius = c.layout.frame.peek.radius;
+    let radius = c.layout.sidebar_peek_radius();
     let emit = c.emit.clone();
     let fades = !c.layout.sidebar_shows_address();
     let shown = c.layout.peek_shown();
     peek_backdrop::floating_card(
         div()
-            .id("peek-sidebar")
+            .id(SIDEBAR_HOST)
             .debug_selector(|| "peek-sidebar".into()),
         c.look,
         peek_backdrop::FloatingCard {

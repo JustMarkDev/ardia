@@ -664,25 +664,14 @@ fn hidden_elements_section(view: &SettingsWindowView) -> Vec<AnyElement> {
         return Vec::new();
     }
     let picker = several.then(|| {
-        let label = view
-            .state
-            .profile(profile.as_str())
-            .map(|found| found.name.clone())
-            .unwrap_or_default();
-        let items = view
-            .state
-            .profile_order
-            .iter()
-            .filter_map(|id| view.state.profile(id.as_str()))
-            .map(|found| panes::PopupItem {
-                value: Some(SharedString::from(found.id.to_string())),
-                label: SharedString::from(found.name.clone()),
-                checked: found.id == profile,
-                verbatim: true,
-                msgs: vec![sub(format_args!("hidden:profile:{}", found.id))],
-            })
-            .collect();
-        panes::popup(view, "hiddenElementsProfile", label, 0., false, items)
+        panes::profile_popup(
+            view,
+            "hiddenElementsProfile",
+            "Profile",
+            profile.as_str(),
+            0.,
+            |id| sub(format_args!("hidden:profile:{id}")),
+        )
     });
     let note = if hosts.rows.is_empty() {
         NOTHING_HIDDEN

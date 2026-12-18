@@ -883,8 +883,33 @@ pub(super) fn popup_sized(
         trigger.label(title),
         min_width,
         disabled,
-        move || items,
+        move || pop_up_choices(&items),
     )
+}
+
+pub(super) fn profile_popup(
+    view: &SettingsWindowView,
+    id: &str,
+    title: &'static str,
+    current: &str,
+    min_width: f32,
+    pick: impl Fn(&str) -> Msg,
+) -> AnyElement {
+    let items: Vec<_> = pop_up_menu::profile_menu_rows(&view.state)
+        .map(|row| row.choice(row.id.as_str() == current, vec![pick(row.id.as_str())]))
+        .collect();
+    let label = items
+        .iter()
+        .find(|item| item.checked)
+        .map(|item| item.title.clone())
+        .unwrap_or_default();
+    let trigger = crate::primitives::controls::PopUp::raw(
+        SharedString::from(format!("popup:{id}")),
+        label,
+        &view.look.p,
+    )
+    .label(title);
+    popup_control(view, id, trigger, min_width, false, move || items)
 }
 
 fn popup_control(
@@ -893,7 +918,7 @@ fn popup_control(
     trigger: crate::primitives::controls::PopUp,
     min_width: f32,
     disabled: bool,
-    build: impl FnOnce() -> Vec<PopupItem> + 'static,
+    build: impl FnOnce() -> Vec<PopUpChoice> + 'static,
 ) -> AnyElement {
     let open = view.menu.as_deref() == Some(id) && !disabled;
     let items = std::cell::LazyCell::new(build);
@@ -907,9 +932,10 @@ fn popup_control(
             .enumerate()
             .map(|(index, item)| FittedItem {
                 id: SharedString::from(format!("popup-item:{id}:{index}")),
-                label: item.label.clone(),
+                label: item.title.clone(),
                 checked: item.checked,
-                verbatim: item.verbatim,
+                verbatim: true,
+                swatch: item.swatch,
                 msgs: item.msgs.clone(),
                 ..FittedItem::default()
             })
@@ -929,7 +955,7 @@ fn popup_control(
                             Some(bounds),
                             &host,
                             &emit,
-                            &pop_up_choices(&items),
+                            &items,
                             window,
                             cx,
                         ) {
@@ -1098,12 +1124,13 @@ fn static_choice_popup(
     popup_control(view, row.id, trigger, min_width, disabled, move || {
         options
             .iter()
-            .map(|&(value, title)| PopupItem {
-                value: Some(SharedString::new_static(value)),
-                label: rows::shown_keys(title),
-                checked: selected.is_some_and(|(selected, _)| *selected == value),
-                verbatim: false,
-                msgs: pick(value),
+            .map(|&(value, title)| {
+                PopUpChoice::new(
+                    rows::shown_keys(title),
+                    selected.is_some_and(|(selected, _)| *selected == value),
+                    pick(value),
+                )
+                .value(SharedString::new_static(value))
             })
             .collect()
     })
@@ -1259,12 +1286,14 @@ fn picture_card(view: &SettingsWindowView, card: Card) -> AnyElement {
         .gap(px(space::M))
         .on_click(view.emit.click(msg))
         .child(
-            PushButton::picture_frame("picture", group_name, selected, &p)
+            div()
+                .id("picture")
                 .debug_selector(move || format!("{picture_selector}:picture"))
                 .w_full()
                 .h(px(height))
                 .flex()
-                .child(picture),
+                .child(picture)
+                .map(|face| PushButton::picture_frame(face, group_name, selected, &p)),
         )
         .child(
             div()
@@ -2519,7 +2548,8 @@ fn app_icon_picker(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
                 "settings:appIcon:{id}"
             )))))
             .child(
-                PushButton::picture_frame("picture", group_name, selected, &p)
+                div()
+                    .id("picture")
                     .size(px(APP_ICON_CARD))
                     .flex()
                     .items_center()
@@ -2529,7 +2559,8 @@ fn app_icon_picker(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
                             .preview
                             .clone()
                             .map(|image| gpui::img(image).size(px(APP_ICON_SIZE))),
-                    ),
+                    )
+                    .map(|face| PushButton::picture_frame(face, group_name, selected, &p)),
             )
             .child(
                 div()
@@ -2770,19 +2801,14 @@ fn custom_control(view: &SettingsWindowView, row: &'static Row, which: Custom) -
                 vec![set("searchEngine", value.to_owned())]
             })
         }
-        Custom::DefaultProfile => {
-            let current = settings.default_profile_id.clone();
-            let options = view
-                .state
-                .profile_order
-                .iter()
-                .filter_map(|id| view.state.profile(id.as_str()))
-                .map(|profile| (profile.id.to_string(), profile.name.clone()))
-                .collect();
-            raw_choice_popup(view, row, &current, options, 160., false, |value| {
-                vec![set("defaultProfileId", value.to_owned())]
-            })
-        }
+        Custom::DefaultProfile => profile_popup(
+            view,
+            row.id,
+            row.title,
+            &settings.default_profile_id,
+            160.,
+            |value| set("defaultProfileId", value.to_owned()),
+        ),
         Custom::Badges => {
             let on = settings.show_unread_counts || settings.show_top_app_badges;
             toggle(view, "badges", on, |on| {

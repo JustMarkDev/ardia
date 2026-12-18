@@ -4289,7 +4289,7 @@ pub fn tab_strip(c: &Chrome, rect: Rect) -> AnyElement {
     };
     let update = crate::sidebar::update_button::update_button(c, fit);
     let controls = 96.0
-        + downloads * (CONTROLS_GAP + DOWNLOADS_BOX)
+        + downloads * (CONTROLS_GAP + crate::sidebar::header::DOWNLOADS_SIZE)
         + if update.is_some() {
             CONTROLS_GAP + crate::sidebar::update_button::width(c, fit)
         } else {
@@ -4319,25 +4319,33 @@ pub fn tab_strip(c: &Chrome, rect: Rect) -> AnyElement {
                     .id("tab-strip-controls")
                     .debug_selector(|| "tab-strip-controls".into())
                     .absolute()
-                    .right(px(8. + corner_room))
-                    .top(px(MID - 17.0))
+                    .right(px(CONTROLS_INSET + corner_room))
+                    .top_0()
+                    .h(px(STRIP_HEIGHT))
                     .flex()
                     .items_center()
-                    .gap(px(CONTROLS_GAP))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(crate::sidebar::header::profile_indicator(c, PROFILE_ROOM))
-                    .children(update)
-                    .when(downloads > 0.0, |this| {
-                        let button = crate::sidebar::header::downloads_button(
-                            c,
-                            crate::popovers::downloads::ButtonSpot::Strip,
-                        );
-                        let room = CONTROLS_GAP + DOWNLOADS_BOX;
-                        this.child(
-                            crate::sidebar::header_room::downloads_slot(button, downloads, room)
-                                .ml(px(-CONTROLS_GAP)),
-                        )
-                    })
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(CONTROLS_GAP))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .child(crate::sidebar::header::profile_indicator(c, PROFILE_ROOM))
+                            .children(update)
+                            .when(downloads > 0.0, |this| {
+                                let button = crate::sidebar::header::downloads_button(
+                                    c,
+                                    crate::popovers::downloads::ButtonSpot::Strip,
+                                );
+                                let room = CONTROLS_GAP + crate::sidebar::header::DOWNLOADS_SIZE;
+                                this.child(
+                                    crate::sidebar::header_room::downloads_slot(
+                                        button, downloads, room,
+                                    )
+                                    .ml(px(-CONTROLS_GAP)),
+                                )
+                            }),
+                    )
                     .into_any_element(),
             ),
         ))

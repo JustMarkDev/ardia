@@ -36,7 +36,6 @@ pub use press_to_drag::PressToDrag;
 
 pub const INDICATOR_X: f32 = 84.0;
 pub const INDICATOR_HEIGHT: f32 = ardia_theme::tokens::icon_button::TOOLBAR.box_size;
-pub const NAME_LIFT: f32 = 1.5;
 pub const INDICATOR_PAD: f32 = 9.0;
 pub const INDICATOR_ICON_WIDTH: f32 = 32.0;
 pub const INDICATOR_ICON_MIN_WIDTH: f32 = 26.0;
@@ -495,7 +494,6 @@ pub fn profile_indicator(c: &Chrome, room: f32) -> AnyElement {
             div()
                 .min_w_0()
                 .truncate()
-                .mb(px(NAME_LIFT * 2.0))
                 .text_size(px(indicator_font()))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(color)

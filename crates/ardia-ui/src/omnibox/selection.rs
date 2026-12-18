@@ -21,3 +21,7 @@ impl CommandPanel {
         self.apply_field(cx);
     }
 }
+
+pub(super) fn inserted_many(before: &str, after: &str) -> bool {
+    after.chars().count() > before.chars().count() + 1
+}

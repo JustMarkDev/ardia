@@ -2,11 +2,13 @@ use crate::scale::px;
 use ardia_theme::layout::panel;
 use ardia_theme::tokens::{ShadowLevel, concentric, radius, shadow};
 use gpui::{
-    AnyElement, BoxShadow, Context, ElementId, FontWeight, Hsla, IntoElement, LiquidGlassStyle,
-    MouseButton, ParentElement, Render, SharedString, Styled, VisualEffect, VisualEffectBlending,
-    VisualEffectState, Window, div, liquid_glass, point, prelude::*, visual_effect,
+    AnyElement, BoxShadow, Context, Div, ElementId, FontWeight, Hsla, IntoElement,
+    LiquidGlassStyle, MouseButton, ParentElement, Render, SharedString, Styled, VisualEffect,
+    VisualEffectBlending, VisualEffectState, Window, div, liquid_glass, point, prelude::*,
+    visual_effect,
 };
 
+use super::BORDER_WIDTH;
 use crate::look::Palette;
 use crate::primitives::glass::GlassRole;
 
@@ -90,33 +92,6 @@ pub(crate) fn theme_backdrop_layer(
 
 pub fn popover_material(radius: f32, p: &Palette) -> [AnyElement; 1] {
     [theme_backdrop_layer(radius, POPOVER_BORDER, p).into_any_element()]
-}
-
-pub fn popover_triangle_material(
-    corners: [[f32; 2]; 3],
-    p: &Palette,
-) -> gpui::Stateful<VisualEffect> {
-    let backdrop = p.theme_backdrop;
-    visual_effect(backdrop.material)
-        .id("popover-triangle-material")
-        .blending(VisualEffectBlending::WithinWindow)
-        .state(VisualEffectState::Active)
-        .emphasized(true)
-        .appearance(backdrop.appearance)
-        .layers(backdrop.layers)
-        .absolute()
-        .inset_0()
-        .triangle(corners)
-}
-
-pub fn panel_triangle_glass(corners: [[f32; 2]; 3], p: &Palette) -> impl IntoElement {
-    liquid_glass()
-        .id("panel-triangle-glass")
-        .absolute()
-        .inset_0()
-        .style(LiquidGlassStyle::Regular)
-        .tint(gpui::Rgba::from(p.glass_panel_tint))
-        .triangle(corners)
 }
 
 pub fn surface(glass: bool, radius: f32, p: &Palette) -> gpui::Div {
@@ -311,6 +286,32 @@ impl Palette {
             sidebar_backdrop(shell)
         }
     }
+}
+
+pub(super) fn border_layer(color: Hsla, width: f32, corner: f32) -> Div {
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .rounded(px(corner))
+        .border(px(width))
+        .border_color(color)
+}
+
+pub(crate) fn selection_frame<E: Styled + ParentElement>(
+    element: E,
+    selected: bool,
+    corner: f32,
+    edge: Hsla,
+) -> E {
+    element
+        .rounded(px(corner))
+        .border(px(BORDER_WIDTH))
+        .border_color(edge)
+        .children(
+            selected.then(|| border_layer(edge, BORDER_WIDTH, concentric(corner, BORDER_WIDTH))),
+        )
 }
 
 pub fn popover(id: impl Into<ElementId>, glass: bool, width: f32, p: &Palette) -> PagePanel {

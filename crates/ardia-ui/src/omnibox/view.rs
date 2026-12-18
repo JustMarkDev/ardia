@@ -654,7 +654,7 @@ pub fn list_height(c: &Chrome, variant: Variant, rows: usize) -> f32 {
 pub fn panel_height(c: &Chrome, variant: Variant, list: f32) -> f32 {
     let bottom = match variant {
         Variant::Dropdown => 0.0,
-        Variant::Hero => snap(c, footer_height(true)) + 2.0 * snap(c, HERO_INSET),
+        Variant::Hero => snap(c, footer_height(true)),
         _ => snap(c, footer_height(false)),
     };
     field_height(c, variant) + list + bottom
@@ -880,8 +880,10 @@ pub fn command_panel(c: &Chrome, panel: &CommandPanel) -> AnyElement {
     };
     let clip = pose.as_ref().and_then(|pose| pose.clip);
     let outline = pose.as_ref().map_or(radius, |pose| pose.radius);
+    let inset = layout::panel_inset(c, variant.hero());
     let shell = if c.p.glass {
         c.p.passive_command_panel("command-panel", outline)
+            .p(px(inset))
     } else {
         crate::content::web_slot::page_hole_shell(
             surface(c, variant, outline).id("command-panel"),
@@ -944,7 +946,7 @@ pub fn command_panel(c: &Chrome, panel: &CommandPanel) -> AnyElement {
                 .overflow_hidden()
                 .when_some(clip, |this, clip| {
                     this.flex_none()
-                        .w(px(frame.width - 2.0 * HAIRLINE))
+                        .w(px(frame.width - 2.0 * inset))
                         .ml(px(frame.left - clip.x))
                         .mt(px(frame.top - clip.y))
                 })

@@ -1,0 +1,7 @@
+id: window-scroll-below-titlebar
+valid:
+  - 'fn render() { backdrop.place_lights(origin, window); root.child(window_scroll_body("body", body)) }'
+  - 'fn list() { div().id("list").overflow_y_scroll().child(items) }'
+invalid:
+  - 'fn render() { self.backdrop.place_lights(origin, window); root.child(div().id("body").overflow_y_scroll().pt(px(PAD_TOP)).child(body)) }'
+  - 'fn root() { backdrop.place_lights(origin, window); div().overflow_scroll() }'

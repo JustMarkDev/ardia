@@ -454,7 +454,9 @@ field.addEventListener("focus", () => report({ type: "focus" }));
 field.addEventListener("input", () => report({ type: "input", value: field.value }));
 field.addEventListener("keydown", (event) => {
   if (event.key !== "Enter") return;
-  document.documentElement.requestFullscreen().catch((error) => report({ type: "fullscreen", on: "refused", reason: error.name }));
+  const active = navigator.userActivation.isActive;
+  const focused = document.hasFocus();
+  document.documentElement.requestFullscreen().catch((error) => report({ type: "fullscreen", on: "refused", reason: error.name, active, focused }));
 });
 document.addEventListener("fullscreenchange", () => report({ type: "fullscreen", on: String(Boolean(document.fullscreenElement)) }));
 let loaded = false;
@@ -1024,7 +1026,7 @@ export function texture({ width, pixels }, box) {
 }
 
 export const ESCAPE_KEYS = ["-s", "1000", "-k", "Escape"];
-export const FULL_SCREEN_KEYS = ["-s", "1000", "-k", "Return"];
+export const FULL_SCREEN_KEYS = ["-s", "1000", "-k", "Return", "-"];
 
 export function fillsOutput(viewport, output) {
   if (!viewport || !output) return false;
@@ -1239,12 +1241,14 @@ export async function verifyWaylandPage({ sway, server, outRoot, runtime, pids, 
 
     const windowed = latestViewport(server.events("ready"));
     const fullScreen = () => server.events("fullscreen").at(-1);
-    await runTool(tools.wtype ?? "wtype", FULL_SCREEN_KEYS, env, "wtype");
-    await waitUntil(() => fullScreen(), tools.stageTimeoutMs ?? 10_000, "the page's requestFullscreen() after Enter in its field to settle", exited).catch((error) => {
+    const settled = (finished) => waitUntil(() => finished() || fullScreen(), tools.stageTimeoutMs ?? 10_000, "the page's requestFullscreen() after Enter in its field to settle", exited).catch((error) => {
       throw new Error(`full screen: ${error.message}: no fullscreenchange and no refusal, so the hosted page never took Chromium's full screen`);
     });
-    if (fullScreen().on === "false") throw new Error(`full screen: Enter in the page's field called requestFullscreen(), and the page left full screen at once`);
-    if (fullScreen().on !== "true") throw new Error(`full screen: Enter in the page's field called requestFullscreen(), which was refused (${fullScreen().reason ?? fullScreen().on})`);
+    await runTool(tools.wtype ?? "wtype", FULL_SCREEN_KEYS, env, "wtype", 30_000, settled);
+    const result = fullScreen();
+    if (!result) throw new Error("full screen: wtype exited before the page acknowledged Enter");
+    if (result.on === "false") throw new Error(`full screen: Enter in the page's field called requestFullscreen(), and the page left full screen at once`);
+    if (result.on !== "true") throw new Error(`full screen: Enter in the page's field called requestFullscreen(), which was refused (${result.reason ?? result.on}, user activation=${result.active}, focus=${result.focused})`);
     const output = sway.output;
     await waitUntil(() => fullScreen().on === "true" && fillsOutput(latestViewport(server.events("ready")), output), tools.stageTimeoutMs ?? 10_000, `the full-screen page to fill the ${output.width}x${output.height} output`, exited).catch((error) => {
       const now = latestViewport(server.events("ready"));

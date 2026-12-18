@@ -1142,7 +1142,8 @@ pub(super) fn plan_layout(
         &underlay.glass_backings(&scene.liquid_glass_regions),
         scale_factor,
         gpui_frame,
-    );
+    )
+    .join_pointers(scale_factor);
     let glass_idle = state
         .liquid_glass
         .as_ref()
@@ -2325,16 +2326,26 @@ fn clamped_radii(radii: [f64; 4], width: f64, height: f64) -> [f64; 4] {
     radii.map(|radius| radius.max(0.).min(limit))
 }
 
-pub(super) unsafe fn set_rounded_path(
+pub(super) unsafe fn set_rounded_path(mask: &AnyObject, frame: [f64; 4], radii: [f64; 4]) {
+    unsafe { set_panel_path(mask, frame, radii, None) }
+}
+
+pub(super) unsafe fn set_panel_path(
     mask: &AnyObject,
     [left, bottom, width, height]: [f64; 4],
     [top_left, top_right, bottom_right, bottom_left]: [f64; 4],
+    pointer: Option<[[f64; 2]; 3]>,
 ) {
     let (right, top) = (left + width, bottom + height);
     let path = CGMutablePath::new();
     let no_transform = ptr::null();
     unsafe {
         CGMutablePath::move_to_point(Some(&path), no_transform, left + top_left, top);
+        if let Some(points) = pointer.filter(|p| p[1][1] > top) {
+            for [x, y] in points {
+                CGMutablePath::add_line_to_point(Some(&path), no_transform, x, y);
+            }
+        }
         CGMutablePath::add_arc_to_point(
             Some(&path),
             no_transform,
@@ -2353,6 +2364,11 @@ pub(super) unsafe fn set_rounded_path(
             bottom,
             bottom_right,
         );
+        if let Some(points) = pointer.filter(|p| p[1][1] < bottom) {
+            for [x, y] in points.into_iter().rev() {
+                CGMutablePath::add_line_to_point(Some(&path), no_transform, x, y);
+            }
+        }
         CGMutablePath::add_arc_to_point(
             Some(&path),
             no_transform,

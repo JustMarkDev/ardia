@@ -63,6 +63,15 @@ fn vertical(top: Hsla, bottom: Hsla, end: f32) -> Background {
     )
 }
 
+pub(super) fn rim_gradient(dark: bool) -> Background {
+    let (top, bottom) = if dark {
+        (RIM_TOP_DARK, RIM_BOTTOM_DARK)
+    } else {
+        (RIM_TOP_LIGHT, RIM_BOTTOM_LIGHT)
+    };
+    vertical(specular(top), specular(bottom), 1.)
+}
+
 pub fn glass_glow(
     radius: f32,
     rim_width: f32,
@@ -70,24 +79,14 @@ pub fn glass_glow(
     hue: Option<GlowHue>,
     big: Bounds<Pixels>,
 ) -> gpui::Div {
-    let (sheen_top, rim_top, rim_bottom, hue_opacity) = if dark {
-        (
-            SHEEN_TOP_DARK,
-            RIM_TOP_DARK,
-            RIM_BOTTOM_DARK,
-            HUE_OPACITY_DARK,
-        )
+    let (sheen_top, hue_opacity) = if dark {
+        (SHEEN_TOP_DARK, HUE_OPACITY_DARK)
     } else {
-        (
-            SHEEN_TOP_LIGHT,
-            RIM_TOP_LIGHT,
-            RIM_BOTTOM_LIGHT,
-            HUE_OPACITY_LIGHT,
-        )
+        (SHEEN_TOP_LIGHT, HUE_OPACITY_LIGHT)
     };
     let corner = px(radius);
     let stroke = px(rim_width);
-    let rim = vertical(specular(rim_top), specular(rim_bottom), 1.);
+    let rim = rim_gradient(dark);
     div()
         .absolute()
         .inset_0()

@@ -62,49 +62,65 @@ fn paint_gradient_hairline(
         .min(bounds.size.height / 2.);
     let corner = (outer_radius - inset).max(Pixels::ZERO);
     let mut path = PathBuilder::stroke(width);
-    rounded_rect(&mut path, inner, corner);
+    rounded_rect(&mut path, inner, corner, None);
     if let Ok(path) = path.build() {
         window.paint_path(path, fill);
     }
 }
 
-fn rounded_rect(path: &mut PathBuilder, bounds: Bounds<Pixels>, radius: Pixels) {
+pub(super) fn rounded_rect(
+    path: &mut PathBuilder,
+    bounds: Bounds<Pixels>,
+    radius: Pixels,
+    pointer: Option<[gpui::Point<Pixels>; 3]>,
+) {
     let r = radius
         .max(Pixels::ZERO)
         .min(bounds.size.width / 2.)
         .min(bounds.size.height / 2.);
     let (left, top) = (bounds.origin.x, bounds.origin.y);
     let (right, bottom) = (left + bounds.size.width, top + bounds.size.height);
-    if r <= Pixels::ZERO {
-        path.move_to(point(left, top));
-        path.line_to(point(right, top));
-        path.line_to(point(right, bottom));
-        path.line_to(point(left, bottom));
-        path.close();
-        return;
-    }
+    let corner = |path: &mut PathBuilder, to, first, second| {
+        if r > Pixels::ZERO {
+            path.cubic_bezier_to(to, first, second);
+        }
+    };
     let k = r * ARC_KAPPA;
     path.move_to(point(left + r, top));
+    if let Some([a, tip, b]) = pointer.filter(|[a, tip, _]| tip.y < a.y) {
+        path.line_to(a);
+        path.line_to(tip);
+        path.line_to(b);
+    }
     path.line_to(point(right - r, top));
-    path.cubic_bezier_to(
+    corner(
+        path,
         point(right, top + r),
         point(right - r + k, top),
         point(right, top + r - k),
     );
     path.line_to(point(right, bottom - r));
-    path.cubic_bezier_to(
+    corner(
+        path,
         point(right - r, bottom),
         point(right, bottom - r + k),
         point(right - r + k, bottom),
     );
+    if let Some([a, tip, b]) = pointer.filter(|[a, tip, _]| tip.y > a.y) {
+        path.line_to(b);
+        path.line_to(tip);
+        path.line_to(a);
+    }
     path.line_to(point(left + r, bottom));
-    path.cubic_bezier_to(
+    corner(
+        path,
         point(left, bottom - r),
         point(left + r - k, bottom),
         point(left, bottom - r + k),
     );
     path.line_to(point(left, top + r));
-    path.cubic_bezier_to(
+    corner(
+        path,
         point(left + r, top),
         point(left, top + r - k),
         point(left + r - k, top),
@@ -116,6 +132,57 @@ fn rounded_rect(path: &mut PathBuilder, bounds: Bounds<Pixels>, radius: Pixels) 
 mod tests {
     use super::*;
     use gpui::px;
+
+    #[gpui::test]
+    fn square_panels_keep_the_pointer_in_the_outline(cx: &mut gpui::TestAppContext) {
+        use gpui::AppContext;
+        struct Panel(Option<bool>);
+        impl gpui::Render for Panel {
+            fn render(
+                &mut self,
+                _: &mut gpui::Window,
+                _: &mut gpui::Context<Self>,
+            ) -> impl IntoElement {
+                let up = self.0;
+                canvas(
+                    |_, _, _| (),
+                    move |_, _, window, _| {
+                        let bounds = Bounds::new(point(px(20.), px(20.)), size(px(80.), px(40.)));
+                        let pointer = up.map(|up| {
+                            let (base, tip) = if up { (20., 10.) } else { (60., 70.) };
+                            [
+                                point(px(50.), px(base)),
+                                point(px(60.), px(tip)),
+                                point(px(70.), px(base)),
+                            ]
+                        });
+                        let mut path = PathBuilder::stroke(px(1.));
+                        rounded_rect(&mut path, bounds, Pixels::ZERO, pointer);
+                        window.paint_path(path.build().unwrap(), Hsla::white());
+                    },
+                )
+                .size_full()
+            }
+        }
+        for up in [None, Some(true), Some(false)] {
+            let handle = cx.add_window(|_, _| Panel(up));
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.draw(cx).clear(cx);
+                let paths = &window.rendered_scene().paths;
+                assert_eq!(paths.len(), 1);
+                let bounds = paths[0].painted_bounds();
+                assert_eq!(
+                    bounds.top().0 < 15. * window.scale_factor(),
+                    up == Some(true)
+                );
+                assert_eq!(
+                    bounds.bottom().0 > 65. * window.scale_factor(),
+                    up == Some(false)
+                );
+            })
+            .unwrap();
+        }
+    }
 
     struct HairlineBox {
         width: f32,

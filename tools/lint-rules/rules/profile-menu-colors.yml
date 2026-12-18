@@ -1,0 +1,38 @@
+id: profile-menu-colors
+language: rust
+severity: error
+message: "Build profile menus with profile_menu_rows or profile_popup so profile accents appear beside each name."
+files:
+  - crates/ardia-ui/src/**
+  - crates/ardia-app/src/menu_bridge/**
+rule:
+  all:
+    - any:
+        - pattern: $STATE.profile_order.iter()
+        - pattern: $STATE.profile_order.into_iter()
+        - pattern: 'for $ID in &$STATE.profile_order { $$$ }'
+        - pattern: 'for $ID in $STATE.profile_order { $$$ }'
+        - pattern: $STATE.profiles.values()
+        - pattern: $STATE.profiles.iter()
+        - all:
+            - pattern: routable_profiles($STATE)
+            - not:
+                inside:
+                  stopBy: end
+                  pattern: $PROFILES.any($$$)
+    - inside:
+        stopBy: end
+        kind: function_item
+        has:
+          stopBy: end
+          any:
+            - kind: call_expression
+              has:
+                field: function
+                regex: '(^|::)((PopUpChoice|Choice|MenuRow|MenuItem)::(new|raw)|raw_choice_popup|choice_popup|popup|popup_sized)$'
+            - kind: struct_expression
+              has:
+                field: name
+                regex: '(^|::)(PopupItem|FittedItem|MenuEntry|ProfileEntry)$'
+    - not:
+        matches: in-test-code

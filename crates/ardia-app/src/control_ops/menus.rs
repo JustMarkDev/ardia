@@ -307,8 +307,16 @@ pub mod catalog {
         let shown = native::menu_bar(&native::menu_context(state, recently_closed));
         let mut context = native::menu_context(state, recently_closed);
         let mut live: HashSet<String> = HashSet::from([PROBE.to_owned()]);
+        live.extend(context.profiles.iter().map(|entry| entry.id.clone()));
+        context
+            .profiles
+            .push(ardia_engine::macos::menu::ProfileEntry {
+                id: PROBE.to_owned(),
+                title: PROBE.to_owned(),
+                current: false,
+                swatch: 0,
+            });
         for list in [
-            &mut context.profiles,
             &mut context.windows,
             &mut context.recently_closed,
             &mut context.extensions,

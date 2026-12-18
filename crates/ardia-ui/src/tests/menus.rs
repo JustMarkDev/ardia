@@ -474,6 +474,18 @@ fn the_group_profile_menu_moves_the_whole_group(cx: &mut TestAppContext) {
     let group: GroupId = state.group_of(tab.as_str()).expect("grouped").id.clone();
     let work = state.profile_order[1].clone();
     let entries = group_menu(&state, &window_of(&browser, &state), &group, false);
+    for id in state.profile_order.iter() {
+        let profile = state.profile(id.as_str()).unwrap();
+        let Some(MenuEntry::Item(item)) = find(&entries, &["Move to", "Profile", &profile.name])
+        else {
+            panic!("missing profile {id}")
+        };
+        let accent = ardia_theme::profile_accent(profile.look());
+        assert_eq!(
+            item.swatch,
+            Some(crate::primitives::theme_bridge::hsla(accent))
+        );
+    }
     match find(&entries, &["Move to", "Profile", "Work"]) {
         Some(MenuEntry::Item(item)) => assert_eq!(
             item.msgs,

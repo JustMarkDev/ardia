@@ -1,6 +1,6 @@
 use crate::look::Palette;
 use crate::scale::px;
-use ardia_theme::tokens::{TypeSize, radius, space, swatch};
+use ardia_theme::tokens::{TypeSize, space, swatch};
 use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, prelude::*};
 
 pub const SWATCH_PRESS_OPACITY: f32 = 0.9;
@@ -30,7 +30,11 @@ impl super::PushButton {
         Self::card(id, label, selected, p).px(px(space::L))
     }
 
-    pub(crate) fn card_row_face<E: Styled>(face: E, selected: bool, p: &Palette) -> E {
+    pub(crate) fn card_row_face<E: Styled + ParentElement>(
+        face: E,
+        selected: bool,
+        p: &Palette,
+    ) -> E {
         Self::card_face(face, selected, p).px(px(space::L))
     }
 
@@ -44,14 +48,13 @@ impl super::PushButton {
     }
 
     pub(crate) fn picture_frame(
-        id: impl Into<gpui::ElementId>,
+        face: Stateful<Div>,
         group: SharedString,
         selected: bool,
         p: &Palette,
     ) -> Stateful<Div> {
         let hover = p.row_hover;
-        Self::choice_ring(div().id(id), selected, p)
-            .rounded(px(radius::card()))
+        Self::choice_ring(face, selected, p)
             .overflow_hidden()
             .when(!selected, |this| {
                 this.group_hover(group.clone(), move |style| style.bg(hover))

@@ -222,6 +222,7 @@ function runSmokePageFullScreen(answer) {
   const asked = [];
   const document = {
     fullscreenElement: null,
+    hasFocus: () => true,
     documentElement: { requestFullscreen: () => (asked.push("html"), answer(document)) },
     getElementById: () => ({ addEventListener: (type, listener) => (fieldListeners[type] ??= []).push(listener) }),
     addEventListener: (type, listener) => (documentListeners[type] ??= []).push(listener),
@@ -232,6 +233,7 @@ function runSmokePageFullScreen(answer) {
     devicePixelRatio: 1,
     URLSearchParams,
     document,
+    navigator: { userActivation: { isActive: false } },
     addEventListener() {},
     requestAnimationFrame() {},
     fetch: (url) => {
@@ -255,14 +257,14 @@ test("Enter in the smoke page's field asks for full screen and the page reports 
   page.document.fullscreenElement = null;
   page.change();
   assert.deepEqual(page.fullScreens().map(({ on }) => on), ["true", "false"]);
-  assert.deepEqual(FULL_SCREEN_KEYS, ["-s", "1000", "-k", "Return"]);
+  assert.deepEqual(FULL_SCREEN_KEYS, ["-s", "1000", "-k", "Return", "-"]);
 });
 
 test("a refused full screen reaches the smoke as a refusal with its reason", async () => {
   const page = runSmokePageFullScreen(() => Promise.reject(Object.assign(new Error("not granted"), { name: "TypeError" })));
   page.key("Enter");
   await new Promise((done) => setImmediate(done));
-  assert.deepEqual(page.fullScreens().map(({ on, reason }) => [on, reason]), [["refused", "TypeError"]]);
+  assert.deepEqual(page.fullScreens().map(({ on, reason, active, focused }) => [on, reason, active, focused]), [["refused", "TypeError", "false", "true"]]);
 });
 
 test("a full-screen page fills the output only at the output's size", () => {
@@ -487,7 +489,7 @@ test("a page whose requestFullscreen() never settles fails the Wayland smoke", a
 });
 
 test("a refused full screen fails the Wayland smoke with the page's reason", async (t) => {
-  await failingWaylandSmoke(t, (dir) => ({ wtype: fakeWtype(dir, { fullScreen: "refused" }) }), /full screen: Enter in the page's field called requestFullscreen\(\), which was refused \(TypeError\)/);
+  await failingWaylandSmoke(t, (dir) => ({ wtype: fakeWtype(dir, { fullScreen: "refused" }) }), /full screen: Enter in the page's field called requestFullscreen\(\), which was refused \(TypeError, user activation=false, focus=true\)/);
 });
 
 test("a page that leaves full screen as soon as it enters fails the Wayland smoke", async (t) => {

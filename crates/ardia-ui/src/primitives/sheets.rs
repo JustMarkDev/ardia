@@ -16,6 +16,46 @@ use crate::primitives::tokens::{
     type_size,
 };
 
+pub const WINDOW_DRAG_HEIGHT: f32 = ardia_theme::layout::lights::SETTINGS_CENTER[1]
+    + crate::primitives::theme_bridge::TRAFFIC_LIGHT_BUTTON;
+
+pub fn window_scroll_body(
+    id: &'static str,
+    inset: f32,
+    scroll: &gpui::ScrollHandle,
+    canvas: Hsla,
+    high_contrast: bool,
+    body: impl IntoElement,
+) -> gpui::Div {
+    let viewport = div()
+        .id(id)
+        .debug_selector(move || id.into())
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .track_scroll(scroll)
+        .px(px(inset))
+        .pt(px(space::S))
+        .pb(px(space::XXL))
+        .child(body);
+    div()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .child(crate::sidebar::header::frame_window_drag(
+            div().flex_none().h(px(WINDOW_DRAG_HEIGHT)),
+        ))
+        .child(super::edge_fade::scroll_edges(
+            viewport,
+            scroll,
+            px(space::XL),
+            px(space::XL),
+            canvas,
+            high_contrast,
+        ))
+}
+
 pub const DIALOG_REST_SCALE: f32 = 0.96;
 
 pub fn dialog_scale(appear: f32) -> f32 {

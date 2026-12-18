@@ -2,7 +2,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
 use ardia_engine::macos::menu::{
-    MenuBar, MenuBookmark, MenuBookmarks, MenuContext, MenuEntry, dia_menu_bar,
+    MenuBar, MenuBookmark, MenuBookmarks, MenuContext, MenuEntry, ProfileEntry, dia_menu_bar,
 };
 use ardia_state::BrowserState;
 
@@ -116,14 +116,12 @@ pub fn menu_context(
     let in_private = focused_window.is_some_and(|w| w.kind == WindowKind::Incognito);
     MenuContext {
         app_name: "Ardia".into(),
-        profiles: state
-            .profile_order
-            .iter()
-            .filter_map(|id| state.profile(id.as_str()))
-            .map(|profile| MenuEntry {
-                id: profile.id.to_string(),
-                title: profile.name.clone(),
-                current: current_profile.as_ref() == Some(&profile.id),
+        profiles: ardia_ui::primitives::pop_up_menu::profile_menu_rows(state)
+            .map(|row| ProfileEntry {
+                id: row.id.to_string(),
+                title: row.title.to_owned(),
+                current: current_profile.as_ref() == Some(row.id),
+                swatch: row.accent.to_u32() >> 8,
             })
             .collect(),
         windows: if in_private {
@@ -313,6 +311,7 @@ pub fn route_undo(bar: &mut MenuBar) {
                         alternate: standard.alternate,
                         enabled: true,
                         checked: false,
+                        swatch: None,
                     });
                 }
                 MenuItem::Submenu(menu) => walk(&mut menu.items),

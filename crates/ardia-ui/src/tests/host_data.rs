@@ -322,6 +322,42 @@ fn the_cast_picker_matches_the_old_one(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_cast_search_message_wraps_between_the_spinner_and_the_panel_inset(cx: &mut TestAppContext) {
+    use ardia_theme::layout::panel;
+    use ardia_theme::tokens::{TypeSize, space};
+    use gpui::px;
+
+    let browser = Browser::open(cx);
+    let tab = browser.active();
+    let mut panel = cast_panel(&tab, vec![]);
+    panel.header = "Cast www.youtube.com".into();
+    browser.host.set_cast_panel(tab.clone(), Some(panel));
+    show(&browser, cx, Some(Popover::Cast(tab, 7)));
+    let card = browser.drawn(cx, "cast-popover");
+    let row = browser.drawn(cx, "cast-looking");
+    let spinner = browser.drawn(cx, "cast-looking-spinner");
+    let message = browser.drawn(cx, "cast-looking-message");
+    let hint = browser.drawn(cx, "cast-looking-hint");
+    let done = browser.drawn(cx, "cast-done");
+    assert!((message.left() - card.left() - px(panel::TEXT_COLUMN)).abs() <= px(1.));
+    assert!((spinner.center().y - message.center().y).abs() <= px(0.5));
+    assert!(spinner.right() + px(panel::ICON_GAP) <= message.left() + px(0.5));
+    assert_eq!(message.left(), hint.left());
+    for line in [message, hint] {
+        assert!(line.right() <= card.right() - px(panel::INSET) + px(0.5));
+    }
+    assert!(hint.top() >= message.bottom() + px(space::XS) - px(0.5));
+    let line = px(TypeSize::Small.line_height());
+    assert!(
+        [line, line * 2.]
+            .iter()
+            .any(|h| (hint.size.height - *h).abs() <= px(1.)),
+        "the network hint needs one or two full lines: {hint:?}"
+    );
+    assert!(hint.bottom() <= row.bottom() && row.bottom() < done.top());
+}
+
+#[gpui::test]
 fn the_cast_picker_uses_the_visible_dialog_owner(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let source = browser.new_tab(cx, "https://source.example/");

@@ -533,14 +533,15 @@ pub fn profile_choices(
     let mut items = vec![
         Choice::new(used_last, value.is_none(), command(verb, "")).after_separator(separated_first),
     ];
-    let profiles = routable_profiles(&view.state);
-    if let Some(gone) = value.filter(|id| !profiles.iter().any(|(known, _)| known == *id)) {
+    let profiles = crate::primitives::pop_up_menu::profile_menu_rows(&view.state)
+        .filter(|row| !row.id.is_incognito());
+    if let Some(gone) =
+        value.filter(|id| id.is_incognito() || !view.state.profiles.contains_key(*id))
+    {
         items.push(Choice::new(GONE_PROFILE, true, command(verb, gone.as_str())).enabled(false));
     }
-    items.extend(profiles.into_iter().enumerate().map(|(index, (id, name))| {
-        Choice::new(name, value == Some(&id), command(verb, id.as_str()))
-            .verbatim()
-            .after_separator(index == 0)
+    items.extend(profiles.enumerate().map(|(index, row)| {
+        Choice::profile(&row, value == Some(row.id), verb).after_separator(index == 0)
     }));
     items
 }

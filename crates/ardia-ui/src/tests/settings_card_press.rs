@@ -7,7 +7,7 @@ use gpui::{
     WindowHandle,
 };
 
-use super::support::{InWindow, OpenWindow};
+use super::support::{InWindow, MacGlass, OpenWindow};
 use crate::mock::MockUiHost;
 use crate::settings::SettingsWindowView;
 use crate::settings::panes::PICTURE_PRESS_SCALE;
@@ -82,6 +82,40 @@ fn release(cx: &mut TestAppContext, window: AnyWindowHandle, picture: Bounds<Pix
     let mut visual = VisualTestContext::from_window(window, cx);
     visual.simulate_mouse_up(picture.center(), MouseButton::Left, Modifiers::none());
     visual.run_until_parked();
+}
+
+#[gpui::test]
+fn opaque_settings_previews_do_not_composite_a_glass_backing(cx: &mut TestAppContext) {
+    let (window, selected) = selected_layout_picture(cx);
+    let mut visual = VisualTestContext::from_window(window, cx);
+    visual.composite_mac_glass(true);
+    window
+        .downcast::<SettingsWindowView>()
+        .expect("settings")
+        .with_view(cx, |view, _, cx| {
+            view.look.glass = true;
+            view.look.p.glass = true;
+            cx.notify();
+        });
+    let picture = picture_bounds(cx, window, selected);
+    visual.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        let inside = picture.inset(gpui::px(1.)).scale(window.scale_factor());
+        let scene = window.rendered_scene();
+        assert!(
+            !scene
+                .groups
+                .iter()
+                .any(|group| { group.surface.is_some() && group.bounds.intersects(&inside) })
+        );
+        assert!(
+            !scene
+                .liquid_glass_regions
+                .iter()
+                .any(|region| region.bounds.intersects(&inside))
+        );
+    });
 }
 
 #[gpui::test]

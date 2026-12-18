@@ -1,3 +1,5 @@
+mod profiles;
+
 use std::sync::Arc;
 
 use ardia_state::groups::GroupColor;
@@ -19,6 +21,7 @@ use crate::popovers::tab_menu_extras::{
     TabExtras, container_entries, new_tab_container_entries, pip_entries, unread_entries,
 };
 use crate::primitives::icons::Icon;
+use crate::primitives::pop_up_menu::profile_menu_rows;
 use crate::primitives::theme_bridge::hsla;
 use crate::sidebar::group_list::group_tint;
 
@@ -158,31 +161,6 @@ fn window_items(
         .collect()
 }
 
-fn profile_items(
-    state: &BrowserState,
-    current: impl Fn(&ardia_state::ProfileId) -> bool,
-    msgs: impl Fn(&ardia_state::ProfileId) -> Vec<Msg>,
-) -> Vec<MenuEntry> {
-    state
-        .profile_order
-        .iter()
-        .filter_map(|id| state.profile(id.as_str()).map(|p| (id, p)))
-        .map(|(id, profile)| {
-            let here = current(id);
-            let mut item = MenuItem::new(
-                SharedString::from(format!("profile:{id}")),
-                profile.name.clone(),
-            )
-            .checked(here)
-            .enabled(!here);
-            for msg in msgs(id) {
-                item = item.msg(msg);
-            }
-            item.entry()
-        })
-        .collect()
-}
-
 fn move_to_profile(tabs: &[TabId], profile: &ardia_state::ProfileId) -> Vec<Msg> {
     vec![store(Action::MoveTabsToProfile {
         tabs: tabs.to_vec(),
@@ -205,7 +183,7 @@ fn destinations(
         "moveToProfile",
         "Profile",
         Some(Icon::Person),
-        profile_items(state, current, move_to),
+        profiles::profile_items(state, current, move_to),
     );
     if let MenuEntry::Submenu(sub) = &mut profile {
         sub.enabled = !incognito;
@@ -1686,23 +1664,16 @@ pub fn profile_switch_items(
     if window.kind == WindowKind::Incognito {
         return Vec::new();
     }
-    state
-        .profile_order
-        .iter()
-        .filter_map(|id| state.profile(id.as_str()).map(|p| (id, p)))
-        .map(|(id, profile)| {
-            let swatch = Some(hsla(ardia_theme::profile_accent(profile.look())));
-            let switch = MenuItem::new(
-                SharedString::from(format!("profile:{id}")),
-                profile.name.clone(),
-            )
-            .checked(*id == window.profile_id)
-            .swatch(swatch)
-            .shortcut(hint(state, &format!("switchProfile:{id}")))
-            .msg(store(Action::SwitchProfile {
-                window: window.id.clone(),
-                profile: id.clone(),
-            }));
+    profile_menu_rows(state)
+        .map(|row| {
+            let id = row.id;
+            let switch = MenuItem::profile(format!("profile:{id}"), &row)
+                .checked(*id == window.profile_id)
+                .shortcut(hint(state, &format!("switchProfile:{id}")))
+                .msg(store(Action::SwitchProfile {
+                    window: window.id.clone(),
+                    profile: id.clone(),
+                }));
             let alternate = new_window_alternates
                 .then(|| crate::keybindings::profile_window_hint(state, id.as_str()))
                 .flatten();
@@ -1710,9 +1681,10 @@ pub fn profile_switch_items(
                 Some(keys) => switch.alternate(
                     MenuItem::new(
                         SharedString::from(format!("profile-window:{id}")),
-                        format!("{} \u{2197}", profile.name),
+                        format!("{} \u{2197}", row.title),
                     )
-                    .swatch(swatch)
+                    .verbatim()
+                    .swatch(Some(hsla(row.accent)))
                     .shortcut(keys)
                     .msg(Msg::Count("profile_menu_new_windows"))
                     .msg(Msg::Command(SharedString::from(format!("newWindow:{id}")))),

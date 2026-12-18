@@ -4013,6 +4013,21 @@ NSMenuItem *BuildItem(NSDictionary *spec, MenuRoles &roles) {
     NSString *command = Str(spec, @"command");
     item.representedObject = @{@"command" : command, @"arg" : OptStr(spec, @"arg") ?: NSNull.null, @"enabled" : @(![spec[@"enabled"] isEqual:@NO])};
     item.state = Flag(spec, @"checked") ? NSControlStateValueOn : NSControlStateValueOff;
+    if (NSNumber *swatch = spec[@"swatch"]) {
+      unsigned rgb = swatch.unsignedIntValue;
+      NSColor *color = [NSColor colorWithSRGBRed:((rgb >> 16) & 255) / 255.0
+                                          green:((rgb >> 8) & 255) / 255.0
+                                           blue:(rgb & 255) / 255.0 alpha:1];
+      item.image = [NSImage imageWithSize:NSMakeSize(12, 12) flipped:NO drawingHandler:^BOOL(NSRect rect) {
+        NSBezierPath *dot = [NSBezierPath bezierPathWithOvalInRect:NSInsetRect(rect, 0.5, 0.5)];
+        [color setFill];
+        [dot fill];
+        [[NSColor colorWithWhite:0 alpha:0.12] setStroke];
+        dot.lineWidth = 0.5;
+        [dot stroke];
+        return YES;
+      }];
+    }
   } else {
     Bad([NSString stringWithFormat:@"unknown menu item kind %@", kind]);
   }
@@ -4095,6 +4110,7 @@ NSDictionary *DescribeItem(NSMenuItem *item) {
     @"action" : item.action ? NSStringFromSelector(item.action) : NSNull.null,
   } mutableCopy];
   if (NSDictionary *command = [item.representedObject isKindOfClass:NSDictionary.class] ? item.representedObject : nil) {
+    described[@"hasImage"] = @(item.image != nil);
     described[@"command"] = command[@"command"];
     described[@"arg"] = command[@"arg"];
     described[@"enabled"] = command[@"enabled"];

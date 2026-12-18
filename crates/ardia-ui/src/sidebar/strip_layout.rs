@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use ardia_state::{BrowserState, GroupId, TabId};
 
 pub const STRIP_HEIGHT: f32 = ardia_theme::layout::tab_strip::CARD_TOP;
-pub const MID: f32 = 21.0;
+pub const MID: f32 = STRIP_HEIGHT / 2.0;
 pub const ITEM_HEIGHT: f32 = ardia_theme::layout::tab_strip::ITEM_HEIGHT;
 pub const ITEM_TOP: f32 = MID - ITEM_HEIGHT / 2.0;
 pub const TAB_TOP: f32 = 3.0;
@@ -100,7 +100,7 @@ pub const EDGE_FADE: f32 = 88.0;
 pub const LIGHTS_GAP: f32 = ardia_theme::tokens::space::M;
 pub const TRAFFIC_LIGHTS_WIDTH: f32 = 78.0;
 pub const PROFILE_ROOM: f32 = 140.0;
-pub const DOWNLOADS_BOX: f32 = 34.0;
+pub const CONTROLS_INSET: f32 = ardia_theme::tokens::space::M;
 pub const CONTROLS_GAP: f32 = ardia_theme::tokens::space::XXS;
 pub const DROP_RING_WIDTH: f32 = 1.5;
 

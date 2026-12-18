@@ -52,17 +52,6 @@ fn fill_layer(color: Hsla, corner: f32) -> Div {
         .bg(color)
 }
 
-fn border_layer(color: Hsla, width: f32, corner: f32) -> Div {
-    div()
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
-        .rounded(px(corner))
-        .border(px(width))
-        .border_color(color)
-}
-
 fn hover_fill(shown: Interaction, color: Hsla, corner: f32) -> Option<Div> {
     (shown.fill > 0.0).then(|| fill_layer(color.opacity(shown.fill), corner))
 }
@@ -202,7 +191,7 @@ pub struct IconButton {
     selector: Option<SharedString>,
     keyboard: Option<(gpui::FocusHandle, Hsla)>,
     press_scale: Option<f32>,
-    bar: Option<Box<Look>>,
+    bar_border: Option<Hsla>,
     ring: Hsla,
 }
 
@@ -305,7 +294,7 @@ impl IconButton {
             selector: None,
             keyboard: None,
             press_scale: None,
-            bar: None,
+            bar_border: None,
             ring: p.form_accent,
         }
     }
@@ -316,7 +305,9 @@ impl IconButton {
         self.glyph = bar_button::ICON_GLYPH;
         self.color = look.p.chip_text;
         self.custom_color = true;
-        self.bar = Some(Box::new(look.clone()));
+        self.bar_border = Some(look.p.chip_border);
+        self.hover = look.p.row_hover;
+        self.pressed = look.p.toolbar_pressed;
         self
     }
 
@@ -486,7 +477,7 @@ impl IconButton {
             window,
             cx,
             |hovered, pressed| (enabled && (hovered || pressed)) || toggled.is_some(),
-            self.bar.is_some() || toggled.is_some(),
+            self.bar_border.is_some() || toggled.is_some(),
         );
         let ring = match &keyboard {
             Some((focus, ring)) => (enabled && focus.is_focused(window)).then_some(*ring),
@@ -520,15 +511,12 @@ impl IconButton {
             .items_center()
             .justify_center()
             .map(|this| press_scaled(this, shown.scale))
-            .map(|this| match &self.bar {
-                Some(bar) => bar_surface(this, bar, self.radius, shown, enabled),
+            .map(|this| match self.bar_border {
+                Some(border) => bar_surface(this, border, fill, self.radius, shown),
                 None => match self.rest {
                     Some(rest) => this.children(hover_swap(shown, rest, fill, self.radius)),
                     None => this.children(hover_fill(shown, fill, self.radius)),
                 },
-            })
-            .when(self.bar.as_ref().is_some_and(|bar| bar.glass), |this| {
-                this.group(GLASS_CONTROL_GROUP)
             })
             .when_some(context_menu, |this, handler| {
                 this.on_mouse_down(MouseButton::Right, move |event, window, cx| {
@@ -655,7 +643,7 @@ pub struct PillButton {
     primary: bool,
     activity: ButtonActivity,
     p: Palette,
-    bar: Option<Box<Look>>,
+    quiet_bar_glyph: Option<Hsla>,
     leading: Option<Icon>,
     trailing: Option<Icon>,
     icon_only: bool,
@@ -673,7 +661,7 @@ impl PillButton {
             primary: false,
             activity: ButtonActivity::default(),
             p: *p,
-            bar: None,
+            quiet_bar_glyph: None,
             leading: None,
             trailing: None,
             icon_only: false,
@@ -686,7 +674,9 @@ impl PillButton {
     pub fn bar(id: impl Into<ElementId>, title: impl Into<SharedString>, look: &Look) -> Self {
         PillButton {
             tone: PillTone::Bar,
-            bar: Some(Box::new(look.clone())),
+            quiet_bar_glyph: Some(crate::primitives::theme_bridge::hsla(
+                look.theme.quiet_bar_glyph(),
+            )),
             ..PillButton::new(id, title, &look.p)
         }
     }
@@ -718,7 +708,7 @@ impl PillButton {
 
     pub fn chip(mut self) -> Self {
         self.tone = PillTone::Chip;
-        self.bar = None;
+        self.quiet_bar_glyph = None;
         self
     }
 
@@ -774,16 +764,12 @@ impl PillButton {
             tone == PillTone::Bar,
         );
         let (pressed, hovered) = (enabled && shown.pressed, enabled && shown.hovered);
-        let quiet = self
-            .bar
-            .as_ref()
-            .filter(|_| self.activity.disabled)
-            .map(|bar| crate::primitives::theme_bridge::hsla(bar.theme.quiet_bar_glyph()));
+        let quiet = self.quiet_bar_glyph.filter(|_| self.activity.disabled);
         let primary = self.primary && quiet.is_none();
         let look = pill_look(&self.p, tone, primary, pressed, hovered);
         let rest = pill_look(&self.p, tone, primary, false, false);
         let ink = quiet.unwrap_or(look.text);
-        let secondary = self.bar.as_ref().filter(|_| !primary);
+        let secondary = tone == PillTone::Bar && !primary;
         let selector = self.selector;
         let part = move |slot: &str| selector.map(|name| format!("{name}-{slot}"));
         let hint = if primary {
@@ -798,9 +784,17 @@ impl PillButton {
             .flex_row()
             .items_center()
             .justify_center()
-            .map(|this| match secondary {
-                Some(bar) => bar_surface(this, bar, corner, shown, enabled),
-                None => this.children(hover_swap(shown, rest.fill, look.fill, corner)),
+            .map(|this| {
+                if secondary {
+                    let fill = if pressed {
+                        self.p.toolbar_pressed
+                    } else {
+                        self.p.row_hover
+                    };
+                    bar_surface(this, self.p.chip_border, fill, corner, shown)
+                } else {
+                    this.children(hover_swap(shown, rest.fill, look.fill, corner))
+                }
             })
             .text_color(ink)
             .whitespace_nowrap()
@@ -856,9 +850,6 @@ impl PillButton {
         block_disabled_mouse(clicks(element, handler, Some(self.title)), enabled)
             .when_some(selector, |this, name| {
                 this.debug_selector(move || name.into())
-            })
-            .when(secondary.is_some_and(|bar| bar.glass), |this| {
-                this.group(GLASS_CONTROL_GROUP)
             })
             .when_some(tip, |this, text| this.tooltip(tooltip(text, &self.p)))
             .map(|button| self.activity.accessibility(button))

@@ -163,6 +163,26 @@ fn the_bar_context_menu_uses_the_native_choice_when_available(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn empty_bar_import_insets(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let store = browser.host.store();
+    let profile = profile(&browser);
+    let id = edits::add_folder_to_bar(store, &profile, "Temporary").unwrap();
+    edits::remove_many(store, &profile, &[id]).unwrap();
+    browser.patch(
+        cx,
+        SettingsPatch::new()
+            .set("addressBar", "sidebar")
+            .set("pageFrame", 12),
+    );
+    show_bar(&browser, cx);
+    let bar = browser.drawn(cx, "bookmarks-bar");
+    let button = browser.drawn(cx, "bookmarks-bar-import");
+    assert_eq!(button.left() - bar.left(), button.top() - bar.top());
+    assert_eq!(button.top() - bar.top(), bar.bottom() - button.bottom());
+}
+
+#[gpui::test]
 fn the_bar_shows_items_and_other_bookmarks_under_the_toolbar(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     assert!(browser.bounds(cx, "bookmarks-bar").is_none());

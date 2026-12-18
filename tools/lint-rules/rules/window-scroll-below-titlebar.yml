@@ -1,0 +1,17 @@
+id: window-scroll-below-titlebar
+language: rust
+severity: error
+message: "Keep scrolling content below the traffic lights with primitives::sheets::window_scroll_body."
+files:
+  - crates/ardia-ui/src/**
+rule:
+  all:
+    - any:
+        - pattern: $BODY.overflow_y_scroll()
+        - pattern: $BODY.overflow_scroll()
+    - inside:
+        kind: function_item
+        stopBy: end
+        has:
+          stopBy: end
+          pattern: $HOST.place_lights($$$)

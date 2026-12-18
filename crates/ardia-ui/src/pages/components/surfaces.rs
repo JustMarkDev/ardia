@@ -1,7 +1,7 @@
 use super::*;
 use crate::primitives::controls::{
     ButtonKind, IconButton, KeyCap, MenuRow, PopUp, PushButton, Segmented, Select, Toggle,
-    ToggleLook, popover, progress_bar, progress_ring, section_label, separator, spinner,
+    ToggleLook, pointed_popover, progress_bar, progress_ring, section_label, separator, spinner,
     surface_popover, tooltip_above_plate_raw,
 };
 use crate::primitives::list::{self, ListRow, Row, row_metrics};
@@ -71,7 +71,7 @@ impl Gallery {
                 this.surface.menu_width = index;
                 cx.notify();
             }));
-        let actions = popover("gallery-menu-actions", p.glass, width, p)
+        let actions = pointed_popover("gallery-menu-actions", p, width, Some((width / 2.0, true)))
             .max_w_full()
             .child(section_label("Tab actions", p))
             .children([

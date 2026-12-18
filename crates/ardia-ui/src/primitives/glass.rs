@@ -3,9 +3,9 @@ use ardia_state::settings::Settings;
 use ardia_theme::dev_tokens::TokenSlot;
 use ardia_theme::{RgbaColor, Theme};
 use gpui::{
-    App, Bounds, Corners, Div, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId,
-    LiquidGlassStyle, PaintLiquidGlass, ParentElement, Pixels, Position, Rgba, SharedString, Style,
-    Styled, Window, div, liquid_glass, prelude::*,
+    App, Bounds, Div, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId,
+    LiquidGlassStyle, ParentElement, Pixels, Position, Rgba, SharedString, Style, Styled, Window,
+    div, liquid_glass, prelude::*,
 };
 pub use roles::GlassRole;
 pub(crate) use roles::sheet_shell;
@@ -105,10 +105,6 @@ pub fn panel_glass_tint(theme: &Theme, fill: RgbaColor, tint: f32) -> RgbaColor 
     )
 }
 
-fn glass_rgba(color: RgbaColor) -> Rgba {
-    rgba(color)
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GlassShadowSize {
     Control,
@@ -120,6 +116,10 @@ pub const GLASS_SHADOW_PANEL_SCALE: f32 = 1.25;
 pub const GLASS_SHADOW_LAYERS: [(f32, f32, f32); 2] = [(2., 8., 0.10), (1., 2., 0.08)];
 
 pub fn glass_shadow(size: GlassShadowSize) -> Vec<gpui::BoxShadow> {
+    shadow_layers(size).into()
+}
+
+fn shadow_layers(size: GlassShadowSize) -> [gpui::BoxShadow; GLASS_SHADOW_LAYERS.len()] {
     let scale = match size {
         GlassShadowSize::Control => dev_token(
             TokenSlot::GlassShadowControlScale,
@@ -129,22 +129,19 @@ pub fn glass_shadow(size: GlassShadowSize) -> Vec<gpui::BoxShadow> {
             dev_token(TokenSlot::GlassShadowPanelScale, GLASS_SHADOW_PANEL_SCALE)
         }
     };
-    GLASS_SHADOW_LAYERS
-        .iter()
-        .map(|&(y, blur, alpha)| gpui::BoxShadow {
-            color: crate::primitives::theme_bridge::hsla(ardia_theme::tokens::SHADE).opacity(alpha),
-            offset: gpui::point(gpui::px(0.), px(y * scale)),
-            blur_radius: px(blur * scale),
-            spread_radius: gpui::px(0.),
-            inset: false,
-        })
-        .collect()
+    GLASS_SHADOW_LAYERS.map(|(y, blur, alpha)| gpui::BoxShadow {
+        color: crate::primitives::theme_bridge::hsla(ardia_theme::tokens::SHADE).opacity(alpha),
+        offset: gpui::point(gpui::px(0.), px(y * scale)),
+        blur_radius: px(blur * scale),
+        spread_radius: gpui::px(0.),
+        inset: false,
+    })
 }
 
 pub const GLASS_SHADOW_CONTROL_LIGHT_ALPHA: f32 = 0.5;
 
-pub fn control_glass_shadow(dark: bool) -> Vec<gpui::BoxShadow> {
-    let mut shadows = glass_shadow(GlassShadowSize::Control);
+pub(super) fn control_glass_shadow(dark: bool) -> [gpui::BoxShadow; GLASS_SHADOW_LAYERS.len()] {
+    let mut shadows = shadow_layers(GlassShadowSize::Control);
     if !dark {
         for shadow in &mut shadows {
             shadow.color = shadow.color.opacity(GLASS_SHADOW_CONTROL_LIGHT_ALPHA);
@@ -158,8 +155,11 @@ pub const PANEL_GLASS_ID: &str = "panel-glass";
 pub const PINNED_GRID_GLASS_GROUP: u64 = 0x7069_6e6e_6564_6772;
 
 pub fn liquid_glass_shell(corner: f32, tint: gpui::Hsla) -> Div {
+    panel_layer(corner, tint.into()).relative()
+}
+
+fn panel_layer(corner: f32, tint: Rgba) -> Div {
     div()
-        .relative()
         .rounded(px(corner))
         .shadow(glass_shadow(GlassShadowSize::Panel))
         .shadow_outside_only()
@@ -170,7 +170,7 @@ pub fn liquid_glass_shell(corner: f32, tint: gpui::Hsla) -> Div {
                 .inset_0()
                 .rounded(px(corner))
                 .style(LiquidGlassStyle::Regular)
-                .tint(Rgba::from(tint)),
+                .tint(tint),
         )
 }
 
@@ -312,7 +312,6 @@ pub fn grouped_control_glass(look: &Look, radius: f32, state: GlassState, group:
 struct ControlGlassLayer {
     radius: Pixels,
     tint: Rgba,
-    painted_fill: Rgba,
     dark: bool,
     group: Option<u64>,
 }
@@ -366,27 +365,18 @@ impl Element for ControlGlassLayer {
         window: &mut Window,
         _cx: &mut App,
     ) {
-        if window.composites_liquid_glass() {
-            let corner_radii = Corners::all(self.radius).clamp_radii_for_quad_size(bounds.size);
-            window.paint_liquid_glass(PaintLiquidGlass {
-                id: crate::primitives::glass_states::glass_id(id),
-                bounds,
-                corner_radius: corner_radii.top_left,
-                tint: Some(self.tint),
-                style: LiquidGlassStyle::InteractiveClear,
-                group_id: self.group,
-                alpha: control_glass_strength(),
-                triangle: None,
-            });
-        } else {
-            crate::primitives::glass_states::paint_surface_glass(
-                bounds,
-                self.radius,
-                self.painted_fill,
-                self.dark,
-                window,
-            );
-        }
+        crate::primitives::glass_states::paint_glass(
+            id,
+            bounds,
+            self.radius,
+            self.tint,
+            self.group.map_or(
+                crate::primitives::glass_states::GlassBacking::Native,
+                crate::primitives::glass_states::GlassBacking::Grouped,
+            ),
+            self.dark,
+            window,
+        );
     }
 }
 
@@ -401,12 +391,9 @@ pub fn control_glass_of(color: RgbaColor, dark: bool, radius: f32, group: Option
         .absolute()
         .inset_0()
         .rounded(px(radius))
-        .shadow(control_glass_shadow(dark))
-        .shadow_outside_only()
         .child(ControlGlassLayer {
             radius: px(radius),
-            tint: glass_rgba(color),
-            painted_fill: glass_rgba(color.with_alpha(color.a * control_glass_strength())),
+            tint: rgba(color),
             dark,
             group,
         })
@@ -451,7 +438,7 @@ pub fn surface_glass(fill: RgbaColor, dark: bool, radius: f32) -> Div {
         .absolute()
         .inset_0()
         .rounded(px(radius))
-        .bg(gpui::Hsla::from(glass_rgba(fill)))
+        .bg(gpui::Hsla::from(rgba(fill)))
         .when(dark, |this| {
             this.child(
                 div()
@@ -530,27 +517,13 @@ pub fn widget_glass(fill: RgbaColor, dark: bool, radius: f32, available: bool) -
             .inset_0()
             .corner_radius(px(radius))
             .style(LiquidGlassStyle::Regular)
-            .tint(glass_rgba(fill)),
+            .tint(rgba(fill)),
     )
 }
 
 pub fn panel_glass(look: &Look, radius: f32, fill: RgbaColor) -> Div {
-    let tint = GlassLook::of_look(look).tint;
-    div()
-        .absolute()
-        .inset_0()
-        .rounded(px(radius))
-        .shadow(glass_shadow(GlassShadowSize::Panel))
-        .shadow_outside_only()
-        .child(
-            liquid_glass()
-                .id(PANEL_GLASS_ID)
-                .absolute()
-                .inset_0()
-                .corner_radius(px(radius))
-                .style(LiquidGlassStyle::Regular)
-                .tint(glass_rgba(panel_glass_tint(&look.theme, fill, tint))),
-        )
+    let tint = panel_glass_tint(&look.theme, fill, look.glass_tint);
+    panel_layer(radius, rgba(tint)).absolute().inset_0()
 }
 
 impl GlassLook {
@@ -893,7 +866,7 @@ mod tests {
             assert_eq!(knocked_out, 8);
             assert!(scene.paths.len() >= 7);
             let has_solid = |expected: RgbaColor| {
-                let target = gpui::Hsla::from(glass_rgba(expected));
+                let target = gpui::Hsla::from(rgba(expected));
                 scene.quads.iter().any(|quad| {
                     quad.background.as_solid().is_some_and(|color| {
                         close(color.h, target.h)

@@ -19,6 +19,7 @@ mod icon_glyphs;
 pub mod icons;
 pub mod list;
 pub mod outer_glow;
+pub mod pane_frame;
 pub mod pinch;
 pub mod pixel_snap;
 pub mod pop_up_menu;

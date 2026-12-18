@@ -1,4 +1,4 @@
-use crate::sidebar::strip_layout::{LIGHTS_GAP, TRAFFIC_LIGHTS_WIDTH};
+use crate::sidebar::strip_layout::{CONTROLS_INSET, LIGHTS_GAP, TRAFFIC_LIGHTS_WIDTH};
 use crate::window::caption_buttons::WindowFrame;
 
 pub fn strip_left(frame: WindowFrame, menu: bool) -> f32 {
@@ -18,7 +18,7 @@ pub fn full_screen_menu_right(frame: WindowFrame) -> f32 {
 }
 
 pub fn strip_right(controls: f32) -> f32 {
-    84.0f32.max(controls + 8.0 + 6.0)
+    84.0f32.max(controls + CONTROLS_INSET + ardia_theme::tokens::space::S)
 }
 
 pub fn peek_controls_right(frame: WindowFrame, count: usize) -> f32 {

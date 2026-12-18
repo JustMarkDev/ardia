@@ -158,6 +158,150 @@ fn listed(browser: &Browser, tab: &TabId) -> bool {
 }
 
 #[gpui::test]
+fn the_split_drop_preview_paints_above_the_new_tab_search_box(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    browser.patch(
+        cx,
+        ardia_state::settings::SettingsPatch::new()
+            .set("interfaceStyle", "classic")
+            .set("addressBar", "sidebar"),
+    );
+    browser.keys(cx, "cmd-t");
+    let source = browser.active();
+    browser.keys(cx, "cmd-t");
+    browser.redraw(cx);
+    motion_clock::advance(std::time::Duration::from_millis(500));
+    browser.settle_rows(cx);
+    let page = browser.drawn(cx, "page");
+    let edge = point(page.left() + px(24.), page.center().y);
+    let preview = hover_row_over(&browser, cx, &source, edge).expect("a split preview");
+    let search = browser.drawn(cx, "ntp-bar");
+    assert!(preview.intersects(&search));
+    let label = browser.drawn(cx, "pane-drop-label");
+    assert!((label.center().x - preview.center().x).abs() <= px(1.));
+    assert!((label.center().y - preview.center().y).abs() <= px(1.));
+    cx.in_window(browser.handle.into(), |_, window, _| {
+        let scene = window.rendered_scene().flatten_groups();
+        let surface = |bounds: Bounds<Pixels>, minimum_alpha: f32| {
+            let expected = bounds.scale(window.scale_factor());
+            scene
+                .quads
+                .iter()
+                .filter(|quad| {
+                    (minimum_alpha == 0.
+                        || quad
+                            .background
+                            .as_solid()
+                            .is_some_and(|fill| fill.a >= minimum_alpha))
+                        && (quad.bounds.left() - expected.left()).0.abs() <= 1.
+                        && (quad.bounds.top() - expected.top()).0.abs() <= 1.
+                        && (quad.bounds.size.width - expected.size.width).0.abs() <= 1.
+                        && (quad.bounds.size.height - expected.size.height).0.abs() <= 2.
+                })
+                .map(|quad| quad.order)
+                .max()
+                .unwrap_or_else(|| {
+                    let nearby: Vec<_> = scene
+                        .quads
+                        .iter()
+                        .filter(|quad| quad.bounds.intersects(&expected))
+                        .map(|quad| (quad.bounds, quad.order))
+                        .collect();
+                    panic!("missing surface at {bounds:?}, overlapping quads {nearby:?}")
+                })
+        };
+        let search_order = surface(search, 0.);
+        assert!(surface(preview, 0.) > search_order);
+        assert!(surface(label, 0.9) > search_order);
+    });
+    release_at(&browser, cx, edge);
+    assert_eq!(panes(&browser, &source).len(), 2);
+}
+
+fn assert_whole_pane_preview(
+    browser: &Browser,
+    cx: &mut TestAppContext,
+    tab: &TabId,
+    preview: Bounds<Pixels>,
+) {
+    let layout = browser.view(cx, |view| view.layout.unwrap());
+    let pane = browser.drawn(cx, super::support::tab_selector("pane", tab));
+    assert!(
+        browser.bounds(cx, "split-focus-ring").is_none(),
+        "only the drop outline should be visible"
+    );
+    assert_eq!(preview.left(), pane.left());
+    assert_eq!(preview.right(), pane.right());
+    assert_eq!(preview.top(), pane.top() - px(layout.toolbar));
+    assert_eq!(preview.bottom(), pane.bottom());
+    let card = crate::window::layout::Rect::new(
+        f32::from(preview.left()),
+        f32::from(preview.top()),
+        f32::from(preview.size.width),
+        f32::from(preview.size.height),
+    );
+    let expected = crate::primitives::pane_frame::pane_corners(
+        card,
+        [layout.width, layout.height],
+        layout.window_edge_radius,
+        layout.frame.inset > 0.,
+        layout.frame.radius,
+        0.,
+    );
+    cx.in_window(browser.handle.into(), |_, window, _| {
+        let scale = window.scale_factor();
+        let scene = window.rendered_scene().flatten_groups();
+        let painted = scene
+            .quads
+            .iter()
+            .filter(|quad| quad.bounds == preview.scale(scale) && quad.border_widths.left.0 > 0.)
+            .max_by_key(|quad| quad.order)
+            .expect("the drop highlight paints a border around the pane");
+        assert_eq!(painted.corner_radii.map(|r| r.0 / scale), expected);
+    });
+}
+
+#[gpui::test]
+fn a_toolbar_swap_highlights_the_entire_destination_card(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let Split {
+        browser,
+        left,
+        right,
+        ..
+    } = split_with_a_loose_tab(cx, 2);
+    browser.patch(
+        cx,
+        ardia_state::settings::SettingsPatch::new()
+            .set("addressBar", "toolbar")
+            .set("pageFrame", 12),
+    );
+    browser.redraw(cx);
+    assert!(browser.view(cx, |view| view.layout.unwrap().toolbar > 0.));
+    let start = browser
+        .drawn(
+            cx,
+            super::support::tab_selector("toolbar-pane-split", &left),
+        )
+        .center();
+    let end = pane_middle(&browser, cx, 1, 2);
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+    browser.redraw(cx);
+    visual.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::none());
+    browser.redraw(cx);
+    motion_clock::advance(crate::content::split_view::DROP_PREVIEW_FADE * 2);
+    browser.redraw(cx);
+    let preview = browser.drawn(cx, "pane-drop-preview");
+    assert_whole_pane_preview(&browser, cx, &right, preview);
+    release_at(&browser, cx, end);
+    assert_eq!(panes(&browser, &left), vec![right, left.clone()]);
+    browser.redraw(cx);
+    assert!(browser.bounds(cx, "split-focus-ring").is_some());
+}
+
+#[gpui::test]
 fn a_sidebar_tab_dropped_on_the_first_pane_takes_that_pane(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
     let Split {
@@ -169,12 +313,7 @@ fn a_sidebar_tab_dropped_on_the_first_pane_takes_that_pane(cx: &mut TestAppConte
     let (windows_before, tabs_before) = (windows(&browser), browser.tab_count());
     let middle = pane_middle(&browser, cx, 0, 2);
     let preview = hover_row_over(&browser, cx, &loose, middle).expect("a drop highlight");
-    let page = browser.drawn(cx, "split-view");
-    assert!(
-        preview.size.width > page.size.width / 2.0 - px(40.)
-            && preview.right() < page.center().x + px(8.),
-        "the highlight covers the whole first pane: {preview:?} in {page:?}"
-    );
+    assert_whole_pane_preview(&browser, cx, &left, preview);
     release_at(&browser, cx, middle);
     assert_eq!(panes(&browser, &loose), vec![loose.clone(), right]);
     assert!(browser.state().split_of(left.as_str()).is_none());
@@ -201,8 +340,15 @@ fn a_sidebar_tab_dropped_on_the_second_pane_takes_that_pane(cx: &mut TestAppCont
         loose,
     } = split_with_a_loose_tab(cx, 2);
     let (windows_before, tabs_before) = (windows(&browser), browser.tab_count());
+    browser.patch(
+        cx,
+        ardia_state::settings::SettingsPatch::new().set("pageFrame", 0),
+    );
+    browser.redraw(cx);
     let target = pane_middle(&browser, cx, 1, 2);
-    drop_row_on(&browser, cx, &loose, target);
+    let preview = hover_row_over(&browser, cx, &loose, target).expect("a frameless highlight");
+    assert_whole_pane_preview(&browser, cx, &right, preview);
+    release_at(&browser, cx, target);
     assert_eq!(panes(&browser, &loose), vec![left, loose]);
     assert!(browser.state().split_of(right.as_str()).is_none());
     assert!(
@@ -275,7 +421,8 @@ fn a_pane_chip_dropped_on_the_other_pane_swaps_them(cx: &mut TestAppContext) {
     let (windows_before, tabs_before) = (windows(&browser), browser.tab_count());
     let other = pane_middle(&browser, cx, 0, 2);
     let start = chip(&browser, cx, &right);
-    hover_from(&browser, cx, start, &right, other).expect("the swap highlight");
+    let preview = hover_from(&browser, cx, start, &right, other).expect("the swap highlight");
+    assert_whole_pane_preview(&browser, cx, &left, preview);
     release_at(&browser, cx, other);
     assert_eq!(panes(&browser, &left), vec![right.clone(), left.clone()]);
     assert_eq!(windows(&browser), windows_before);

@@ -158,10 +158,26 @@ pub struct Choice {
     pub destructive: bool,
     pub verbatim: bool,
     pub icon: Option<crate::primitives::icons::Icon>,
+    pub swatch: Option<ardia_theme::RgbaColor>,
     pub msg: Msg,
 }
 
 impl Choice {
+    pub fn profile(
+        row: &crate::primitives::pop_up_menu::ProfileMenuRow<'_>,
+        checked: bool,
+        verb: &'static str,
+    ) -> Self {
+        let mut choice = Self::new(
+            row.title.to_owned(),
+            checked,
+            command(verb, row.id.as_str()),
+        )
+        .verbatim();
+        choice.swatch = Some(row.accent);
+        choice
+    }
+
     pub fn new(label: impl Into<SharedString>, checked: bool, msg: Msg) -> Choice {
         Choice {
             label: label.into(),
@@ -171,6 +187,7 @@ impl Choice {
             destructive: false,
             verbatim: false,
             icon: None,
+            swatch: None,
             msg,
         }
     }
@@ -212,6 +229,7 @@ pub fn menu_list(
             verbatim: item.verbatim,
             msgs: vec![item.msg],
             icon: item.icon,
+            swatch: item.swatch,
             separated: item.separator_before,
             state: ItemState {
                 disabled: !item.enabled,
@@ -295,7 +313,7 @@ pub fn popup_styled(
                         items
                             .iter()
                             .map(|item| {
-                                let choice = if item.verbatim {
+                                let mut choice = if item.verbatim {
                                     crate::primitives::pop_up_menu::PopUpChoice::raw(
                                         item.label.clone(),
                                         item.checked,
@@ -308,6 +326,7 @@ pub fn popup_styled(
                                         vec![item.msg.clone()],
                                     )
                                 };
+                                choice.swatch = item.swatch;
                                 choice
                                     .separated(item.separator_before)
                                     .enabled(item.enabled)

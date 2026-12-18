@@ -22,8 +22,8 @@ pub const LOCAL_NETWORK_SETTINGS: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork";
 pub const LOCAL_NETWORK_MESSAGE: &str = "Ardia needs Local Network access to find Cast devices.";
 pub const LOCAL_NETWORK_LINK: &str = "Open Local Network Settings";
-pub const LOOKING_MESSAGE: &str =
-    "Looking for devices… Cast devices need to be on the same Wi\u{2011}Fi network as this Mac.";
+pub const LOOKING_MESSAGE: &str = "Looking for devices…";
+const NETWORK_HINT: &str = "Use the same Wi\u{2011}Fi network on both devices.";
 
 pub fn device_icon(kind: CastDeviceKind) -> Icon {
     match kind {
@@ -172,18 +172,42 @@ fn looking(c: &Chrome) -> AnyElement {
     div()
         .debug_selector(|| "cast-looking".into())
         .flex()
-        .items_center()
-        .gap(px(space::M))
+        .items_start()
+        .gap(px(panel::ICON_GAP))
         .px(px(panel::INSET))
-        .pt(px(space::XS))
-        .pb(px(space::XS))
-        .child(spinner(14., p.text_secondary))
+        .py(px(space::XS))
+        .child(
+            div()
+                .debug_selector(|| "cast-looking-spinner".into())
+                .flex_none()
+                .w(px(panel::ICON_SLOT))
+                .h(px(TypeSize::Body.line_height()))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(spinner(panel::ICON_SIZE, p.text_secondary)),
+        )
         .child(
             div()
                 .flex_1()
-                .text_size(px(TypeSize::Small.points()))
-                .text_color(p.text_secondary)
-                .child(LOOKING_MESSAGE),
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(space::XS))
+                .whitespace_normal()
+                .child(
+                    TextRole::BodyEmphasis
+                        .apply(div())
+                        .debug_selector(|| "cast-looking-message".into())
+                        .child(crate::i18n::t(LOOKING_MESSAGE)),
+                )
+                .child(
+                    TextRole::Supporting
+                        .apply(div())
+                        .debug_selector(|| "cast-looking-hint".into())
+                        .text_color(p.panel_text.supporting)
+                        .child(crate::i18n::t(NETWORK_HINT)),
+                ),
         )
         .into_any_element()
 }

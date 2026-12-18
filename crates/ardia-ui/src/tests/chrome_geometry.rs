@@ -136,6 +136,7 @@ fn every_floating_card_rests_one_even_inset_from_the_window_with_a_concentric_co
             "{case}: the floating corner {} is not concentric (want {want_radius})",
             gap.radius
         );
+        assert_eq!(laid.sidebar_peek_radius(), want_radius.max(8.0), "{case}");
         let strip = laid.resting_strip_peek();
         assert_eq!(
             strip,

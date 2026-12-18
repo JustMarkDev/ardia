@@ -404,12 +404,11 @@ pub fn run(state: &BrowserState, window: &str, id: &str) -> Option<Run> {
             split: split?.id.clone(),
         }),
         "profile:moveTab" => Run::Menu(
-            state
-                .profile_order
-                .iter()
-                .map(|id| {
+            crate::primitives::pop_up_menu::profile_menu_rows(state)
+                .map(|row| {
+                    let id = row.id;
                     let here = *id == c.tab.profile_id;
-                    MenuItem::new(format!("moveTo:{id}"), profile_name(state, id))
+                    MenuItem::profile(format!("moveTo:{id}"), &row)
                         .checked(here)
                         .enabled(!here)
                         .msg(move_to(&c.tab.id, id))

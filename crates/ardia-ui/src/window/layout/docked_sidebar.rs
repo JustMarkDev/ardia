@@ -75,6 +75,16 @@ pub(super) fn place(
 }
 
 impl ChromeLayout {
+    pub(crate) fn area_beside_peek(&self) -> Option<Rect> {
+        let panel = self.peek?;
+        let (left, right) = if self.trailing {
+            (0., panel.x.max(0.))
+        } else {
+            (panel.right().max(0.), self.width)
+        };
+        Some(Rect::new(left, 0., (right - left).max(0.), self.height))
+    }
+
     pub fn sidebar_uncovered(&self) -> bool {
         self.sidebar
             .zip(self.sidebar_clip)

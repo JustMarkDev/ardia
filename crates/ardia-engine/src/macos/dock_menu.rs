@@ -14,6 +14,7 @@ fn command(title: String, id: &str, arg: Option<&str>) -> MenuItem {
         alternate: false,
         enabled: true,
         checked: false,
+        swatch: None,
     })
 }
 
@@ -31,11 +32,9 @@ pub fn dock_menu(context: &MenuContext) -> Menu {
     let mut items = Vec::new();
     if profiles.len() == 2 {
         for p in profiles {
-            items.push(command(
-                format!("New {} Window", p.title),
-                "newWindow",
-                Some(&p.id),
-            ));
+            let mut item = p.command("newWindow");
+            item.title = format!("New {} Window", p.title);
+            items.push(MenuItem::Command(item));
         }
     } else {
         items.push(command("New Window".into(), "newWindow", None));
@@ -45,7 +44,7 @@ pub fn dock_menu(context: &MenuContext) -> Menu {
             "New Window in Profile",
             profiles
                 .iter()
-                .map(|p| command(p.title.clone(), "newWindow", Some(&p.id)))
+                .map(|p| MenuItem::Command(p.command("newWindow")))
                 .collect(),
         ));
     }
@@ -64,7 +63,7 @@ pub fn dock_menu(context: &MenuContext) -> Menu {
             "New Little Ardia Window in Profile",
             profiles
                 .iter()
-                .map(|p| command(p.title.clone(), "newLittleArdia", Some(&p.id)))
+                .map(|p| MenuItem::Command(p.command("newLittleArdia")))
                 .collect(),
         ));
     }
@@ -90,17 +89,18 @@ pub fn install_dock_menu(menu: &Menu) -> EngineResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::macos::menu::MenuEntry;
+    use crate::macos::menu::ProfileEntry;
 
     fn context(names: &[&str]) -> MenuContext {
         MenuContext {
             profiles: names
                 .iter()
                 .enumerate()
-                .map(|(n, name)| MenuEntry {
+                .map(|(n, name)| ProfileEntry {
                     id: format!("p{n}"),
                     title: (*name).to_owned(),
                     current: n == 0,
+                    swatch: 0x123456,
                 })
                 .collect(),
             ..MenuContext::default()
@@ -110,16 +110,21 @@ mod tests {
     fn lines(items: &[MenuItem], depth: usize, out: &mut Vec<String>) {
         for item in items {
             match item {
-                MenuItem::Command(c) => out.push(format!(
-                    "{}{} -> {}{}",
-                    "  ".repeat(depth),
-                    c.title,
-                    c.command,
-                    c.arg
-                        .as_deref()
-                        .map(|a| format!(":{a}"))
-                        .unwrap_or_default()
-                )),
+                MenuItem::Command(c) => {
+                    if c.arg.is_some() {
+                        assert_eq!(c.swatch, Some(0x123456));
+                    }
+                    out.push(format!(
+                        "{}{} -> {}{}",
+                        "  ".repeat(depth),
+                        c.title,
+                        c.command,
+                        c.arg
+                            .as_deref()
+                            .map(|a| format!(":{a}"))
+                            .unwrap_or_default()
+                    ));
+                }
                 MenuItem::Submenu(m) => {
                     out.push(format!("{}{} ›", "  ".repeat(depth), m.title));
                     lines(&m.items, depth + 1, out);
@@ -131,7 +136,8 @@ mod tests {
 
     fn shown(names: &[&str]) -> Vec<String> {
         let mut out = Vec::new();
-        lines(&dock_menu(&context(names)).items, 0, &mut out);
+        let menu = dock_menu(&context(names));
+        lines(&menu.items, 0, &mut out);
         out
     }
 

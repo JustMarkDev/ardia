@@ -4,7 +4,7 @@ mod appkit {
     use std::path::PathBuf;
 
     use ardia_engine::macos::dialogs::{Alert, FilePanel};
-    use ardia_engine::macos::menu::{MenuContext, MenuEntry, dia_menu_bar};
+    use ardia_engine::macos::menu::{MenuContext, ProfileEntry, dia_menu_bar};
     use ardia_engine::macos::{missing_classes, platform, retain_window};
     use ardia_engine::{Modifiers, NativeWindow, NativeWindowHandle};
     use objc2::rc::Retained;
@@ -26,15 +26,17 @@ mod appkit {
         MenuContext {
             app_name: "Ardia".into(),
             profiles: vec![
-                MenuEntry {
+                ProfileEntry {
                     id: "p1".into(),
                     title: "Personal".into(),
                     current: true,
+                    swatch: 0x3478C6,
                 },
-                MenuEntry {
+                ProfileEntry {
                     id: "p2".into(),
                     title: "Work".into(),
                     current: false,
+                    swatch: 0xB15974,
                 },
             ],
             ..MenuContext::default()
@@ -99,6 +101,11 @@ mod appkit {
         ensure(
             personal["checked"] == json!(true),
             "the current profile is checked",
+        )?;
+        let work = find(&profiles["items"], "Work").ok_or("Profiles › Work")?;
+        ensure(
+            personal["hasImage"] == json!(true) && work["hasImage"] == json!(true),
+            "current and alternate profiles have a color swatch",
         )?;
         let email =
             find(&menus[1]["items"], "Email Page Location").ok_or("File › Email Page Location")?;

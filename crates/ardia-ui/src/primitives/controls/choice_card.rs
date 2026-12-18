@@ -1,7 +1,7 @@
 use crate::look::Palette;
 use crate::primitives::tokens::typography::TextRole;
 use crate::scale::px;
-use ardia_theme::tokens::space;
+use ardia_theme::tokens::{radius, space};
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, Hsla, Interactivity, IntoElement, ParentElement,
     RenderOnce, SharedString, Stateful, StyleRefinement, Styled, Window, div, prelude::*,
@@ -71,15 +71,11 @@ impl ChoiceCard {
     ) -> Self {
         let title = crate::i18n::shared(title.into());
         ChoiceCard {
-            root: PushButton::card_face(
-                PushButton::choice(id, title.clone(), selected),
-                selected,
-                p,
-            )
-            .p(px(space::ML))
-            .flex()
-            .flex_col()
-            .gap(px(CHOICE_CARD_GAP)),
+            root: PushButton::choice(id, title.clone(), selected)
+                .p(px(space::ML))
+                .flex()
+                .flex_col()
+                .gap(px(CHOICE_CARD_GAP)),
             title,
             subtitle: None,
             preview: None,
@@ -127,8 +123,8 @@ impl ChoiceCard {
 
     fn inked_root(root: Stateful<Div>, selected: bool, ink: &ChoiceInk) -> Stateful<Div> {
         let hover = ink.hover;
-        root.bg(ink.fill(selected))
-            .border_color(ink.edge(selected))
+        super::selection_frame(root, selected, radius::card(), ink.edge(selected))
+            .bg(ink.fill(selected))
             .when(!selected, |this| this.hover(move |style| style.bg(hover)))
     }
 
@@ -200,20 +196,23 @@ mod tests {
         let state = crate::mock::fresh_state();
         for appearance in [gpui::WindowAppearance::Dark, gpui::WindowAppearance::Light] {
             let p = crate::look::Look::new(&state, "missing", appearance).p;
-            let mut picked =
+            let picked =
                 ChoiceCard::new("layout", "Vertical tabs", true, &p).subtitle("Tabs on the side");
             assert_eq!(picked.fill(), PushButton::card_fill(true, &p));
             assert_eq!(picked.text_inks(), (p.text, p.text_secondary));
-            let style = picked.style();
+            let mut face = ChoiceCard::inked_root(picked.root, picked.selected, &picked.ink);
+            let style = face.style();
             assert_eq!(style.padding.left, Some(px(space::ML).into()));
             assert_eq!(
                 style.background,
                 Some(PushButton::card_fill(true, &p).into())
             );
             assert_eq!(style.border_color, Some(p.form_accent));
-            let mut resting = ChoiceCard::new("layout", "Horizontal tabs", false, &p).plain();
+            let resting = ChoiceCard::new("layout", "Horizontal tabs", false, &p).plain();
             assert!(!resting.radio);
-            assert_eq!(resting.style().border_color, Some(p.group_stroke));
+            let mut face = ChoiceCard::inked_root(resting.root, resting.selected, &resting.ink);
+            assert_eq!(face.style().border_color, Some(p.group_stroke));
+            assert_eq!(face.style().border_widths, style.border_widths);
         }
         assert_eq!(ChoiceCard::title_role(), TextRole::SupportingEmphasis);
         assert_eq!(ChoiceCard::subtitle_role(), TextRole::Caption);

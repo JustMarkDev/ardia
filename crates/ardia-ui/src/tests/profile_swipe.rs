@@ -353,7 +353,13 @@ fn top_strip_profiles(cx: &mut TestAppContext, extra_tabs: usize) -> (Browser, P
     (browser, home)
 }
 
-fn swipe_over_strip(browser: &Browser, cx: &mut TestAppContext, dx: f32) {
+fn swipe_over_strip(
+    browser: &Browser,
+    cx: &mut TestAppContext,
+    dx: f32,
+    lift: gpui::ScrollPhase,
+) -> usize {
+    let before = space_switches();
     let strip = browser.drawn(cx, "tab-strip");
     let at = strip.center();
     let mut visual = browser.visual(cx);
@@ -362,9 +368,13 @@ fn swipe_over_strip(browser: &Browser, cx: &mut TestAppContext, dx: f32) {
     for _ in 0..12 {
         visual.simulate_event(swipe_event(at, dx, gpui::ScrollPhase::Changed));
     }
-    visual.simulate_event(swipe_event(at, 0.0, gpui::ScrollPhase::Ended));
+    assert_eq!(space_switches(), before);
+    visual.simulate_event(swipe_event(at, 0.0, lift));
+    let ticks = space_switches() - before;
     visual.run_until_parked();
     browser.redraw(cx);
+    assert_eq!(space_switches() - before, ticks);
+    ticks
 }
 
 fn hold_mid_swipe_over_strip(browser: &Browser, cx: &mut TestAppContext) {
@@ -469,7 +479,10 @@ fn a_top_strip_swipe_lifted_over_the_page_ends_there(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_swipe_over_the_tab_strip_switches_profile_like_the_old_strip(cx: &mut TestAppContext) {
     let (browser, home) = top_strip_profiles(cx, 0);
-    swipe_over_strip(&browser, cx, -40.0);
+    assert_eq!(
+        swipe_over_strip(&browser, cx, -40.0, gpui::ScrollPhase::Ended),
+        1
+    );
     assert_ne!(
         profile_of(&browser),
         home,
@@ -480,7 +493,10 @@ fn a_swipe_over_the_tab_strip_switches_profile_like_the_old_strip(cx: &mut TestA
 #[gpui::test]
 fn a_swipe_over_a_strip_that_can_still_scroll_scrolls_it_first(cx: &mut TestAppContext) {
     let (browser, home) = top_strip_profiles(cx, 30);
-    swipe_over_strip(&browser, cx, 40.0);
+    assert_eq!(
+        swipe_over_strip(&browser, cx, 40.0, gpui::ScrollPhase::Ended),
+        0
+    );
     assert_eq!(
         profile_of(&browser),
         home,
@@ -692,12 +708,23 @@ fn a_cancelled_swipe_never_ticks(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_top_strip_swipe_ticks_once(cx: &mut TestAppContext) {
+fn a_cancelled_top_strip_swipe_never_ticks(cx: &mut TestAppContext) {
     let (browser, home) = top_strip_profiles(cx, 0);
-    let before = space_switches();
-    swipe_over_strip(&browser, cx, -40.0);
-    assert_ne!(profile_of(&browser), home);
-    assert_eq!(space_switches() - before, 1);
+    assert_eq!(
+        swipe_over_strip(&browser, cx, -40.0, gpui::ScrollPhase::Cancelled),
+        0
+    );
+    assert_eq!(profile_of(&browser), home);
+}
+
+#[gpui::test]
+fn a_top_strip_swipe_past_the_first_profile_never_ticks(cx: &mut TestAppContext) {
+    let (browser, home) = top_strip_profiles(cx, 0);
+    assert_eq!(
+        swipe_over_strip(&browser, cx, 40.0, gpui::ScrollPhase::Ended),
+        0
+    );
+    assert_eq!(profile_of(&browser), home);
 }
 
 #[gpui::test]

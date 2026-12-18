@@ -41,6 +41,55 @@ fn stage(cx: &mut TestAppContext, handle: WindowHandle<ImportWindowView>) -> Sta
     handle.read_view(cx, |view, _| view.stage().clone())
 }
 
+#[gpui::test]
+fn scrolling_import_keeps_the_viewport_below_the_traffic_lights(cx: &mut TestAppContext) {
+    use gpui::{ScrollDelta, ScrollEvent, point, px};
+
+    let (host, handle) = open(cx, chrome());
+    let browsers = (0..12)
+        .map(|i| ImportBrowser {
+            id: format!("source-{i}"),
+            ..chrome()
+        })
+        .collect();
+    host.set_import_browsers(Some(browsers));
+    let mut visual = VisualTestContext::from_window(handle.into(), cx);
+    visual.run_until_parked();
+    let body = visual.debug_bounds("import-body").unwrap();
+    let first = visual.debug_bounds("import-source:source-0").unwrap();
+    let footer = visual.debug_bounds("import-start").unwrap();
+    assert!(body.top() >= px(crate::primitives::sheets::WINDOW_DRAG_HEIGHT));
+    assert!(body.bottom() <= footer.top());
+    let edge = |visual: &mut VisualTestContext| {
+        visual.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            let viewport = body.scale(window.scale_factor());
+            window
+                .rendered_scene()
+                .groups
+                .iter()
+                .filter_map(|group| group.scroll_blur)
+                .find(|blur| blur.bounds == viewport)
+                .expect("scrolled edges stay inside the body")
+        })
+    };
+    let rest = edge(&mut visual);
+    assert_eq!(rest.top.0, 0.);
+    assert!(rest.bottom.0 > 0.);
+    visual.simulate_event(ScrollEvent {
+        position: body.center(),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-72.))),
+        ..Default::default()
+    });
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("import-source:source-0").unwrap().top() < first.top());
+    assert_eq!(visual.debug_bounds("import-body"), Some(body));
+    assert_eq!(visual.debug_bounds("import-start"), Some(footer));
+    let scrolled = edge(&mut visual);
+    assert!(scrolled.top.0 > 0. && scrolled.bottom.0 > 0.);
+}
+
 fn chrome() -> ImportBrowser {
     ImportBrowser {
         id: "chrome".into(),
@@ -56,6 +105,47 @@ fn chrome() -> ImportBrowser {
         kinds: vec!["bookmarks".into(), "passwords".into(), "cookies".into()],
         needs_keychain: true,
         ..Default::default()
+    }
+}
+
+#[gpui::test]
+fn import_target_keeps_profile_colors_beside_the_check_in_both_menus(cx: &mut TestAppContext) {
+    use super::support::bounds;
+
+    let (host, handle) = open(cx, chrome());
+    host.dispatch(ardia_state::Action::CreateProfile {
+        name: "Work".into(),
+        color: Some(ardia_theme::ProfileColor::Green),
+        icon: None,
+    });
+    cx.run_until_parked();
+    let state = host.store().snapshot();
+    let selected = handle.read_view(cx, |view, _| view.target.clone()).unwrap();
+    host.set_menu_pick(Some(None));
+    click(cx, handle, "import-target");
+    let native = host
+        .take_calls()
+        .into_iter()
+        .find_map(|call| match call {
+            HostCall::ShowMenu(items) => Some(items),
+            _ => None,
+        })
+        .expect("native profile picker");
+    assert_eq!(native.len(), 2);
+    host.set_menu_pick(None);
+    click(cx, handle, "import-target");
+    let mut visual = VisualTestContext::from_window(handle.into(), cx);
+    let check = bounds(&mut visual, &format!("import-target:{selected}:check"));
+    for (item, id) in native.iter().zip(state.profile_order.iter()) {
+        let profile = state.profile(id.as_str()).unwrap();
+        let accent = ardia_theme::profile_accent(profile.look());
+        assert_eq!(item.id, id.as_str());
+        assert_eq!(item.title, profile.name);
+        assert_eq!(item.checked, *id == selected);
+        assert_eq!(item.swatch, Some(accent.to_u32() >> 8));
+        let dot = bounds(&mut visual, &format!("import-target:{id}:swatch"));
+        let title = bounds(&mut visual, &format!("import-target:{id}:title"));
+        assert!(check.right() <= dot.left() && dot.right() < title.left());
     }
 }
 

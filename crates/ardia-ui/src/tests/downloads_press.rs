@@ -327,6 +327,71 @@ fn downloads_surfaces(cx: &mut TestAppContext, glass: bool) -> Vec<Surface> {
                 bounds.size.height.0 / scale,
             ]
         };
+        let width = crate::popovers::downloads::WIDTH;
+        let body = scene
+            .visual_effect_regions
+            .iter()
+            .filter(|region| region.triangle.is_none())
+            .map(|region| frame(region.bounds))
+            .chain(
+                scene
+                    .liquid_glass_regions
+                    .iter()
+                    .filter(|region| region.triangle.is_none())
+                    .map(|region| frame(region.bounds)),
+            )
+            .find(|rect| (rect[2] - width).abs() <= 1.)
+            .expect("panel backdrop");
+        let rims = scene
+            .paths
+            .iter()
+            .map(|path| frame(path.painted_bounds()))
+            .filter(|r| {
+                (r[2] - body[2]).abs() <= 4.
+                    && r[3] >= body[3] + crate::popovers::downloads::ARROW_HEIGHT - 1.
+            })
+            .count();
+        assert_eq!(
+            rims, 1,
+            "one outline must enclose both the panel and the pointer"
+        );
+        if !glass {
+            let pointer = scene
+                .visual_effect_regions
+                .iter()
+                .find(|layer| layer.triangle.is_some())
+                .expect("pointer backdrop");
+            let panel = scene
+                .visual_effect_regions
+                .iter()
+                .find(|layer| frame(layer.bounds) == body)
+                .unwrap();
+            let [x, y, w, h] = frame(pointer.bounds);
+            let panel = &panel.layers.as_ref().expect("panel layers").gradients;
+            let arrow = &pointer.layers.as_ref().expect("pointer layers").gradients;
+            assert!(!panel.is_empty());
+            let progress = |g: &gpui::BackdropGradient, x: f32, y: f32| {
+                let [sx, sy] = g.start_point();
+                let [ex, ey] = g.end_point();
+                let (dx, dy) = (ex - sx, ey - sy);
+                ((x - sx) * dx + (1. - y - sy) * dy) / (dx * dx + dy * dy)
+            };
+            for (a, b) in [(arrow.base, panel.base), (arrow.overlay, panel.overlay)] {
+                assert_eq!(a.is_some(), b.is_some());
+                if let (Some(a), Some(b)) = (a, b) {
+                    assert_eq!(a.colors(), b.colors());
+                    assert_eq!(a.locations(), b.locations());
+                    for [u, v] in pointer.triangle.unwrap() {
+                        let x = (x + u * w - body[0]) / body[2];
+                        let y = (y + v * h - body[1]) / body[3];
+                        assert!(
+                            (progress(&a, u, v) - progress(&b, x, y)).abs() < 0.01,
+                            "the gradient continues through the pointer at {u}, {v}"
+                        );
+                    }
+                }
+            }
+        }
         let materials = scene.visual_effect_regions.iter().map(|region| {
             (
                 format!(
@@ -371,6 +436,9 @@ fn assert_the_arrow_matches_the_panel(surfaces: &[Surface], kind: &str) {
         "the arrow sits outside the panel: {arrow:?} {body:?}"
     );
     let corners = arrow.1.expect("a triangle");
+    let xs = corners.map(|[u, _]| x + w * u);
+    let inset = ardia_theme::tokens::radius::card();
+    let [left, _, width, _] = body.2;
     let ys = corners.map(|[_, v]| y + h * v);
     let tip_at = (0..3)
         .find(|&index| {
@@ -380,16 +448,24 @@ fn assert_the_arrow_matches_the_panel(surfaces: &[Surface], kind: &str) {
         .unwrap_or_else(|| panic!("an arrow has a flat base and a tip: {corners:?}"));
     let (tip, base) = (ys[tip_at], ys[(tip_at + 1) % 3]);
     let edge = if above { top } else { top + height };
-    let depth =
-        crate::popovers::downloads::ARROW_HEIGHT + crate::popovers::downloads::ARROW_OVERLAP;
+    let depth = crate::popovers::downloads::ARROW_HEIGHT;
+    let tolerance = if kind == "glass" { 0.001 } else { 0.51 };
     assert!(
-        (base - edge).abs() <= crate::popovers::downloads::ARROW_OVERLAP + 0.01,
-        "the arrow's base sits on the panel's edge: base {base}, edge {edge}"
+        (base - edge).abs() <= tolerance,
+        "the pointer meets the panel without overlapping: base {base}, edge {edge}"
     );
     assert!(
-        (tip - base).abs() > depth * 0.9 && (tip - base).abs() <= depth + 0.01,
-        "the tip points {depth} away from the base, toward the button: {tip} {base}"
+        ((tip - edge).abs() - depth).abs() <= 0.51,
+        "the tip points {depth} away from the edge, toward the button: {tip} {edge}"
     );
+    let fraction = (edge - tip) / (base - tip);
+    for x in xs {
+        let crossing = xs[tip_at] + (x - xs[tip_at]) * fraction;
+        assert!(
+            (left + inset - 0.51..=left + width - inset + 0.51).contains(&crossing),
+            "pointer meets the straight edge at {crossing}: {xs:?} {body:?}"
+        );
+    }
     assert_eq!(
         (tip < base),
         above,

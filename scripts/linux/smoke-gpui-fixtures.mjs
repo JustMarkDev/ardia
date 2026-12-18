@@ -282,8 +282,10 @@ appendFileSync(${JSON.stringify(join(dir, "wtype.log"))}, JSON.stringify({ args,
 const fullScreenMark = ${JSON.stringify(join(dir, "full-screen"))};
 const pageEvent = (query) => fetch(readFileSync(${JSON.stringify(join(dir, "page-origin"))}, "utf8") + "/event?" + query);
 if (args.includes("Return")) {
+  if (args.at(-1) !== "-") throw new Error("missing fullscreen keyboard hold");
+  const released = new Promise((resolve) => process.stdin.on("end", resolve).resume());
   const mode = ${JSON.stringify(fullScreen)};
-  if (mode === "refused") await pageEvent("type=fullscreen&on=refused&reason=TypeError&seq=500");
+  if (mode === "refused") await pageEvent("type=fullscreen&on=refused&reason=TypeError&active=false&focused=true&seq=500");
   if (mode === "dropped") {
     await pageEvent("type=fullscreen&on=true&seq=500");
     await pageEvent("type=fullscreen&on=false&seq=502");
@@ -295,6 +297,7 @@ if (args.includes("Return")) {
     const [width, height] = mode === "fills" ? [${OUTPUT.width}, ${OUTPUT.height}] : [${PAGE_RECT.width}, ${PAGE_RECT.height}];
     await pageEvent("type=ready&width=" + width + "&height=" + height + "&scale=1&seq=501");
   }
+  await released;
   process.exit(0);
 }
 if (args.includes("Escape")) {

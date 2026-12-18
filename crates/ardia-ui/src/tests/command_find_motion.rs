@@ -199,6 +199,31 @@ fn the_toolbar_command_panel_grows_out_of_the_url_field_as_one_shape(cx: &mut Te
 }
 
 #[gpui::test]
+fn reversing_the_toolbar_panel_mid_fade_keeps_its_opacity_and_outline(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = stage(cx, Opener::ToolbarField);
+    browser.keys(cx, "cmd-l");
+    let rest = film(&browser, cx, "command-panel", 20)
+        .pop()
+        .flatten()
+        .expect("open panel");
+    browser.keys(cx, "escape");
+    let turning = (0..frames_of(MORPH.close.ms))
+        .find_map(|_| {
+            step(cx);
+            outline(&browser, cx, "command-panel").filter(|shot| shot.alpha < rest.alpha - 0.01)
+        })
+        .expect("the panel fades back into the field");
+    browser.keys(cx, "cmd-l");
+    let resumed = outline(&browser, cx, "command-panel").expect("reopened panel");
+    assert!(near(&turning, &resumed), "{turning:?} vs {resumed:?}");
+    assert!(
+        (turning.alpha - resumed.alpha).abs() < 0.001,
+        "{turning:?} vs {resumed:?}"
+    );
+}
+
+#[gpui::test]
 fn reduce_motion_opens_the_toolbar_command_panel_at_rest(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
     let browser = stage(cx, Opener::ToolbarField);

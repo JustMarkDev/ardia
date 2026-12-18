@@ -121,10 +121,13 @@ pub(crate) fn hover_card_surface(
     let radius = ardia_theme::tokens::radius::card();
     look.p
         .sidebar_hover_panel(panel.w(px(frame.w)), radius, |shell| {
-            shell.shadow(panel_shadow(look)).child(
-                SidebarBackdrop::new("hover-card-backdrop", look, window, frame, radius)
-                    .painted(painted),
-            )
+            shell
+                .shadow(panel_shadow(look))
+                .shadow_outside_only()
+                .child(
+                    SidebarBackdrop::new("hover-card-backdrop", look, window, frame, radius)
+                        .painted(painted),
+                )
         })
         .child(body)
         .when(!look.glass, |this| this.child(panel_rim(look, radius)))
@@ -155,18 +158,22 @@ pub fn floating_card(
         painted,
         elevation,
     } = card;
-    let radius = radius * elevation.clamp(0.0, 1.0);
+    let elevation = elevation.clamp(0.0, 1.0);
+    let radius = radius * elevation;
     shell
         .place_at(rect)
         .rounded(px(radius))
         .occlude()
         .child(crate::content::web_slot::page_hole(radius))
         .shadow(raised_shadow(look, elevation))
+        .shadow_outside_only()
         .child(
-            SidebarBackdrop::new(backdrop_id, look, window, rect, radius)
-                .sidebar_tint(look.glass)
-                .keep_active(keep_active)
-                .painted(painted),
+            div().absolute().inset_0().opacity(elevation).child(
+                SidebarBackdrop::new(backdrop_id, look, window, rect, radius)
+                    .sidebar_tint(look.glass)
+                    .keep_active(keep_active)
+                    .painted(painted),
+            ),
         )
         .child(body)
         .child(raised_rim(look, radius, elevation))
@@ -231,15 +238,7 @@ pub fn peek_backdrop(
         appearance: spec.appearance,
         layers: VisualEffectLayers {
             tint: Some(spec.base_tint),
-            gradients: BackdropGradients {
-                base: gradients
-                    .base
-                    .map(|gradient| reframe(&gradient, window, panel)),
-                overlay: gradients
-                    .overlay
-                    .map(|gradient| reframe(&gradient, window, panel)),
-                opacity: gradients.opacity,
-            },
+            gradients: reframe_gradients(gradients, window, panel),
             grain: (spec.grain_intensity > 0.0).then_some(GrainLayer {
                 texture: spec.grain_texture,
                 intensity: spec.grain_intensity,
@@ -265,7 +264,20 @@ fn gradient_points(angle: f32, [width, height]: [f32; 2]) -> ([f32; 2], [f32; 2]
     )
 }
 
-pub fn reframe(
+pub(crate) fn reframe_gradients(
+    gradients: BackdropGradients,
+    frame: [f32; 2],
+    area: Rect,
+) -> BackdropGradients {
+    let project = |gradient| reframe(&gradient, frame, area);
+    BackdropGradients {
+        base: gradients.base.map(project),
+        overlay: gradients.overlay.map(project),
+        opacity: gradients.opacity,
+    }
+}
+
+fn reframe(
     gradient: &BackdropGradient,
     [width, height]: [f32; 2],
     panel: Rect,

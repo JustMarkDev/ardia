@@ -940,6 +940,31 @@ fn dragging_the_settings_noise_slider_keeps_full_grain_on_the_inactive_browser_s
 }
 
 #[gpui::test]
+fn personalize_layout_cards_keep_their_bounds(cx: &mut TestAppContext) {
+    use ardia_state::model::TabLayout;
+
+    let browser = Browser::open(cx);
+    let mut v = open_personalize(&browser, cx);
+    let sidebar = "personalize-layout-sidebar";
+    let top = "personalize-layout-top";
+    let cards = |v: &mut VisualTestContext| [sidebar, top].map(|id| bounds(v, id));
+    let initial = cards(&mut v);
+    for (id, layout) in [(top, TabLayout::Top), (sidebar, TabLayout::Sidebar)] {
+        click(&mut v, id);
+        browser.redraw(cx);
+        assert_eq!(
+            browser
+                .host
+                .store()
+                .snapshot()
+                .tab_layout(browser.window.as_str()),
+            layout
+        );
+        assert_eq!(cards(&mut v), initial);
+    }
+}
+
+#[gpui::test]
 fn personalize_noise_slider_updates_active_dark_look_on_dual_look_themes(cx: &mut TestAppContext) {
     let cases = [
         (false, "dark", [0.7, 0.8, 0.9], [0.15, 0.18, 0.28], 0.7),
@@ -1169,6 +1194,17 @@ fn fitted_popup_profile_choices_keep_the_clicked_profile(cx: &mut TestAppContext
     let profile = host.store().snapshot().profile_order[1].clone();
     open_profile_menu(&mut v, &profile);
     click(&mut v, "menu-item:color");
+    let selected = host
+        .store()
+        .snapshot()
+        .profile(profile.as_str())
+        .unwrap()
+        .color
+        .preset()
+        .key();
+    let check = bounds(&mut v, &format!("menu-item:color:{selected}:check"));
+    let swatch = bounds(&mut v, &format!("menu-item:color:{selected}:swatch"));
+    assert!(check.right() <= swatch.left());
     click(&mut v, "menu-item:color:green");
     assert_eq!(
         host.store()

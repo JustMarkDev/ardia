@@ -177,7 +177,8 @@ pub struct Shell {
     interface_scale: f32,
 }
 
-pub(crate) const INPUT_WINDOWS: [&str; 4] = [
+pub(crate) const INPUT_WINDOWS: [&str; 5] = [
+    crate::synthetic_input::IMPORT_WINDOW,
     crate::synthetic_input::SETTINGS_WINDOW,
     crate::synthetic_input::ONBOARDING_WINDOW,
     crate::synthetic_input::RECORDING_PILL_WINDOW,

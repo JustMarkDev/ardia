@@ -295,10 +295,8 @@ impl super::PushButton {
             .when(!selected, |this| this.hover(move |style| style.bg(hover)))
     }
 
-    pub(crate) fn card_face<E: Styled>(face: E, selected: bool, p: &Palette) -> E {
-        Self::choice_ring(face, selected, p)
-            .rounded(px(radius::card()))
-            .bg(Self::card_fill(selected, p))
+    pub(crate) fn card_face<E: Styled + ParentElement>(face: E, selected: bool, p: &Palette) -> E {
+        Self::choice_ring(face, selected, p).bg(Self::card_fill(selected, p))
     }
 
     pub(crate) fn card_fill(selected: bool, p: &Palette) -> gpui::Hsla {
@@ -309,13 +307,17 @@ impl super::PushButton {
         }
     }
 
-    pub(crate) fn choice_ring<E: Styled>(face: E, selected: bool, p: &Palette) -> E {
-        face.border(px(if selected { 2.0 } else { 1.0 }))
-            .border_color(if selected {
-                p.form_accent
-            } else {
-                p.group_stroke
-            })
+    pub(crate) fn choice_ring<E: Styled + ParentElement>(
+        face: E,
+        selected: bool,
+        p: &Palette,
+    ) -> E {
+        let edge = if selected {
+            p.form_accent
+        } else {
+            p.group_stroke
+        };
+        super::selection_frame(face, selected, radius::card(), edge)
     }
 
     pub(crate) fn link(

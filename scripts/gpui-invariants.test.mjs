@@ -250,7 +250,7 @@ test("shared control functions require a rendered gallery example", () => {
     ["multiline_field_box", "multiline_text_field("], ["keyboard_only", "Segmented::new("],
     ["keycap", "KeyCap::new("], ["badge", "Badge::new("],
     ["surface", "popover_panel("], ["hover_card", "hover_card_surface("],
-    ["panel_triangle_glass", "site_controls_panel("],
+    ["popover", "pointed_popover("],
   ]);
   for (const [name, parent] of via) {
     assert.ok(names.has(name), "remove stale gallery mapping for " + name);

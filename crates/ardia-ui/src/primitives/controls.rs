@@ -13,7 +13,9 @@ mod notice;
 #[cfg(test)]
 mod notice_tests;
 mod page_variants;
+mod pointed;
 mod popup_width;
+pub use pointed::*;
 mod surfaces;
 mod tabs;
 pub(crate) use tabs::TabControl;

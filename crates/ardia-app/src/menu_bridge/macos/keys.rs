@@ -121,6 +121,7 @@ fn apply_resolved_shortcuts(bar: &mut MenuBar, map: &ShortcutMap) {
                 alternate: false,
                 enabled: true,
                 checked: false,
+                swatch: None,
             }));
         }
     }

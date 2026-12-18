@@ -1,9 +1,37 @@
 use std::sync::Arc;
 
+use ardia_state::{BrowserState, ProfileId};
+use ardia_theme::RgbaColor;
 use gpui::{App, ClickEvent, SharedString, Window};
 
 use crate::host::{NativeMenuItem, UiHost};
 use crate::msg::{Emit, Msg};
+
+pub struct ProfileMenuRow<'a> {
+    pub id: &'a ProfileId,
+    pub title: &'a str,
+    pub accent: RgbaColor,
+}
+
+pub fn profile_menu_rows(state: &BrowserState) -> impl Iterator<Item = ProfileMenuRow<'_>> {
+    state.profile_order.iter().filter_map(|id| {
+        let profile = state.profile(id.as_str())?;
+        Some(ProfileMenuRow {
+            id,
+            title: &profile.name,
+            accent: ardia_theme::profile_accent(profile.look()),
+        })
+    })
+}
+
+impl ProfileMenuRow<'_> {
+    pub fn choice(&self, checked: bool, msgs: Vec<Msg>) -> PopUpChoice {
+        let mut choice =
+            PopUpChoice::raw(self.title.to_owned(), checked, msgs).value(self.id.to_string());
+        choice.swatch = Some(self.accent);
+        choice
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PopUpChoice {
@@ -13,6 +41,7 @@ pub struct PopUpChoice {
     pub separator_before: bool,
     pub enabled: bool,
     pub symbol: Option<SharedString>,
+    pub swatch: Option<RgbaColor>,
     pub msgs: Vec<Msg>,
 }
 
@@ -29,6 +58,7 @@ impl PopUpChoice {
             separator_before: false,
             enabled: true,
             symbol: None,
+            swatch: None,
             msgs,
         }
     }
@@ -82,15 +112,17 @@ pub fn native_items(choices: &[PopUpChoice]) -> Vec<NativeMenuItem> {
         if choice.separator_before && index > 0 {
             items.push(NativeMenuItem::separator());
         }
-        items.push(
-            NativeMenuItem::new(
-                id,
-                choice.title.to_string(),
-                choice.symbol.as_deref().unwrap_or(""),
-            )
-            .checked(choice.checked)
-            .enabled(choice.enabled),
-        );
+        let mut item = NativeMenuItem::new(
+            id,
+            choice.title.to_string(),
+            choice.symbol.as_deref().unwrap_or(""),
+        )
+        .checked(choice.checked)
+        .enabled(choice.enabled);
+        if let Some(color) = choice.swatch {
+            item = item.swatch(color.to_u32() >> 8);
+        }
+        items.push(item);
     }
     items
 }

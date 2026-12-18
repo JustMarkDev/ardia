@@ -35,7 +35,7 @@ pub struct FittedItem {
     pub verbatim: bool,
     pub msgs: Vec<Msg>,
     pub icon: Option<Icon>,
-    pub swatch: Option<gpui::Hsla>,
+    pub swatch: Option<ardia_theme::RgbaColor>,
     pub submenu: Submenu,
     pub separated: bool,
     pub state: ItemState,
@@ -189,7 +189,8 @@ fn render_surface(
             };
             let row = row
                 .when_some(item.icon, MenuRow::icon)
-                .swatch(item.swatch)
+                .check_column(item.swatch.is_some())
+                .swatch(item.swatch.map(crate::primitives::theme_bridge::hsla))
                 .trailing_icon((item.submenu == Submenu::Open).then_some(Icon::ChevronRight))
                 .checked(item.checked)
                 .disabled(item.state.disabled)
@@ -469,9 +470,7 @@ impl Render for Popup {
                 checked: item.checked,
                 separated: std::mem::take(&mut separated),
                 icon: item.symbol.as_deref().and_then(Icon::from_symbol),
-                swatch: item.swatch.map(|rgb| {
-                    crate::primitives::theme_bridge::hsla(ardia_theme::RgbaColor::hex(rgb))
-                }),
+                swatch: item.swatch.map(ardia_theme::RgbaColor::hex),
                 submenu: if item.children.is_empty() {
                     Submenu::None
                 } else {

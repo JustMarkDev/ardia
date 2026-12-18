@@ -430,6 +430,66 @@ fn the_update_button_fits_every_layout(cx: &mut TestAppContext) {
     }
 }
 
+fn check_strip_controls(browser: &Browser, cx: &mut TestAppContext, shown: [bool; 3], case: &str) {
+    let strip = browser.drawn(cx, "tab-strip");
+    let controls = ["profile-indicator", "downloads-button", "update-button"];
+    for (selector, expected) in controls.into_iter().zip(shown) {
+        let button = browser.bounds(cx, selector);
+        assert_eq!(button.is_some(), expected, "{case} {selector}");
+        if let Some(button) = button {
+            let top = button.top() - strip.top();
+            let bottom = strip.bottom() - button.bottom();
+            assert!(
+                f32::from(top - bottom).abs() <= 1.,
+                "{case} {selector} has gaps {top:?} and {bottom:?}"
+            );
+        }
+    }
+}
+
+#[gpui::test]
+fn trailing_controls_stay_centered_in_the_top_strip(cx: &mut TestAppContext) {
+    use ardia_state::platform::Platform;
+
+    for platform in [Platform::Mac, Platform::Windows, Platform::Linux] {
+        let _platform = super::support::DrawnPlatform::on(cx, platform);
+        for profile in [false, true] {
+            let browser = Browser::open(cx);
+            if profile {
+                browser.create_profile(cx, "Work", None);
+            }
+            for downloads in [false, true] {
+                if downloads {
+                    with_download(&browser, cx);
+                }
+                for update in [false, true] {
+                    browser
+                        .host
+                        .set_pending_update(if update { ready() } else { None });
+                    for (frame, compact) in [0, 8, 12]
+                        .into_iter()
+                        .flat_map(|frame| [(frame, false), (frame, true)])
+                    {
+                        settings(
+                            &browser,
+                            cx,
+                            SettingsPatch::new()
+                                .set("tabLayout", "top")
+                                .set("autoHideTabs", false)
+                                .set("compactToolbar", compact)
+                                .set("pageFrame", frame),
+                        );
+                        browser.redraw(cx);
+                        let case = format!("{platform:?} frame={frame} compact={compact}");
+                        check_strip_controls(&browser, cx, [profile, downloads, update], &case);
+                    }
+                }
+            }
+            browser.remove_window(cx);
+        }
+    }
+}
+
 #[gpui::test]
 fn the_update_button_stays_in_a_narrow_window(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();

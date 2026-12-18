@@ -415,6 +415,9 @@ impl CompositedLayer {
             place_children(
                 &mut self.children,
                 &placement.children,
+                self.applied
+                    .as_ref()
+                    .map(|applied| applied.children.as_slice()),
                 stage,
                 &self.content,
             );
@@ -434,8 +437,15 @@ impl CompositedLayer {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static GLASS_STYLE_WRITES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl SurfaceGlass {
     fn apply(&self, view: &NSView) {
+        #[cfg(test)]
+        GLASS_STYLE_WRITES.set(GLASS_STYLE_WRITES.get() + 1);
         let tint = self.tint.map(|tint| ns_color(tint, false));
         configure_glass(view, self.corner_radius, tint.as_deref(), self.style);
     }
@@ -444,9 +454,13 @@ impl SurfaceGlass {
 fn place_children(
     shown: &mut Vec<(u64, Retained<NSView>)>,
     wanted: &[ChildGlass],
+    previous: Option<&[ChildGlass]>,
     stage: &NSView,
     content: &NSView,
 ) {
+    if previous == Some(wanted) {
+        return;
+    }
     shown.retain(|(id, view)| {
         let kept = wanted.iter().any(|child| child.id == *id);
         if !kept {
@@ -454,7 +468,13 @@ fn place_children(
         }
         kept
     });
-    for child in wanted {
+    for (index, child) in wanted.iter().enumerate() {
+        let applied = previous
+            .and_then(|children| children.get(index))
+            .filter(|previous| previous.id == child.id);
+        if applied == Some(child) {
+            continue;
+        }
         let view = match shown.iter().find(|(id, _)| *id == child.id) {
             Some((_, view)) => view.clone(),
             None => {
@@ -476,7 +496,9 @@ fn place_children(
         if view.frame() != frame {
             view.setFrame(frame);
         }
-        child.look.apply(&view);
+        if applied.is_none_or(|previous| previous.look != child.look) {
+            child.look.apply(&view);
+        }
         if view.alphaValue() != child.alpha {
             view.setAlphaValue(child.alpha);
         }
@@ -1067,6 +1089,20 @@ mod tests {
         );
         let hit: Option<Retained<NSView>> = unsafe { msg_send![&*host, hitTest: inside] };
         assert!(hit.is_some_and(|hit| std::ptr::eq(&*hit, &*gpui_view)));
+
+        let mut moved = layout.clone();
+        let writes = GLASS_STYLE_WRITES.get();
+        moved.containers[0].alpha = 0.8;
+        composited.place(&moved, &host, &gpui_view);
+        moved.containers[0].children[0].frame[0] = 12.;
+        moved.containers[0].children[0].alpha = 0.75;
+        composited.place(&moved, &host, &gpui_view);
+        assert_eq!(tile.frame().origin.x, 12.);
+        assert_eq!(tile.alphaValue(), 0.75);
+        assert_eq!(GLASS_STYLE_WRITES.get(), writes);
+        moved.containers[0].children[0].look.corner_radius += 1.;
+        composited.place(&moved, &host, &gpui_view);
+        assert_eq!(GLASS_STYLE_WRITES.get(), writes + 1);
     }
 
     #[test]

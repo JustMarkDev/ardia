@@ -472,18 +472,18 @@ pub fn www_guess(text: &str) -> Option<String> {
     .then(|| format!("https://www.{word}.com"))
 }
 
-fn inserted_many(before: &str, after: &str) -> bool {
-    after.chars().count() > before.chars().count() + 1
-}
-
 impl CommandPanel {
     pub fn new(cx: &mut gpui::App) -> Self {
+        Self::with_input(cx.new(|cx| {
+            TextInput::new("Search or enter address", cx)
+                .folding_pasted_lines()
+                .passing_idle_history()
+        }))
+    }
+
+    fn with_input(input: Entity<TextInput>) -> Self {
         CommandPanel {
-            input: cx.new(|cx| {
-                TextInput::new("Search or enter address", cx)
-                    .folding_pasted_lines()
-                    .passing_idle_history()
-            }),
+            input,
             result: SuggestionResult::default(),
             selected: None,
             scroll: gpui::ScrollHandle::new(),
@@ -806,7 +806,7 @@ impl CommandPanel {
             && let Some(by_space) = keyword
         {
             let Some(indexed) = self.prepare_suggestions(state, window, cx) else {
-                self.prevent_inline = deleting || inserted_many(&before, &next);
+                self.prevent_inline = deleting || selection::inserted_many(&before, &next);
                 self.typed = next;
                 self.edited = true;
                 self.defer_rows();
@@ -834,7 +834,7 @@ impl CommandPanel {
         if !self.remote_fits_typed() || self.remote_request(state, window).is_none() {
             self.forget_remote();
         }
-        let prevent = deleting || inserted_many(&before, &self.typed);
+        let prevent = deleting || selection::inserted_many(&before, &self.typed);
         self.rebuild(state, window, prevent, now, cx);
     }
 
@@ -2381,9 +2381,9 @@ mod tests {
 
     #[test]
     fn pasting_several_characters_suppresses_inline_completion() {
-        assert!(inserted_many("", "git"));
-        assert!(!inserted_many("gi", "git"));
-        assert!(!inserted_many("git", "gi"));
+        assert!(selection::inserted_many("", "git"));
+        assert!(!selection::inserted_many("gi", "git"));
+        assert!(!selection::inserted_many("git", "gi"));
     }
 
     #[gpui::test]

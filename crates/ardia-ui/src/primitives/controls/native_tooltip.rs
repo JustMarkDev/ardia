@@ -5,8 +5,8 @@ use crate::look::Palette;
 use crate::scale::px;
 use crate::sidebar::motion_clock;
 use gpui::{
-    AnyView, App, Context, Hsla, IntoElement, ParentElement, Render, SharedString, Styled,
-    VisualEffectBlending, VisualEffectState, Window, div, prelude::*, visual_effect,
+    AnyView, App, Context, Hsla, IntoElement, ParentElement, Render, SharedString, Styled, Window,
+    div, prelude::*,
 };
 
 pub const NATIVE_TOOLTIP_DELAY: Duration = Duration::from_millis(1530);
@@ -55,12 +55,31 @@ pub fn native_tooltip_colors(dark: bool) -> (Hsla, Hsla) {
     }
 }
 
-pub struct TooltipView {
-    text: SharedString,
+#[derive(Clone, Copy)]
+struct TooltipPaint {
     fill: Hsla,
     color: Hsla,
-    theme_backdrop: Option<crate::sidebar::peek_backdrop::PeekBackdrop>,
-    theme_panel: Hsla,
+    ring: Hsla,
+    dark: bool,
+}
+
+impl From<&Palette> for TooltipPaint {
+    fn from(p: &Palette) -> Self {
+        Self {
+            fill: Hsla {
+                a: 1.,
+                ..p.tooltip_fill
+            },
+            color: p.tooltip_text,
+            ring: p.tooltip_ring,
+            dark: p.surface_dark,
+        }
+    }
+}
+
+pub struct TooltipView {
+    text: SharedString,
+    paint: TooltipPaint,
     reveal_at: Instant,
     waiting: bool,
     was_shown: bool,
@@ -71,24 +90,28 @@ impl TooltipView {
         Self::new_raw(crate::i18n::shared(text), dark)
     }
 
+    pub fn new_raw(text: SharedString, dark: bool) -> Self {
+        let (fill, color) = native_tooltip_colors(dark);
+        Self::with_paint(
+            text,
+            TooltipPaint {
+                fill,
+                color,
+                ring: gpui::transparent_black(),
+                dark,
+            },
+        )
+    }
+
     #[cfg(any(debug_assertions, feature = "preview"))]
     pub(crate) fn preview(text: SharedString, p: &Palette) -> Self {
-        let mut tip = Self::with_palette(crate::i18n::shared(text), p);
+        let mut tip = Self::with_paint(crate::i18n::shared(text), p.into());
         tip.reveal_at = motion_clock::now();
         tip
     }
 
-    fn with_palette(text: SharedString, p: &Palette) -> Self {
-        let mut tip = Self::new_raw(text, p.surface_dark);
-        tip.theme_backdrop = Some(p.theme_backdrop);
-        tip.theme_panel = p.theme_panel;
-        tip.color = p.text;
-        tip
-    }
-
-    pub fn new_raw(text: SharedString, dark: bool) -> Self {
+    fn with_paint(text: SharedString, paint: TooltipPaint) -> Self {
         let now = motion_clock::now();
-        let (fill, color) = native_tooltip_colors(dark);
         let warm_stamp = if ACTIVE_TOOLTIPS.with(Cell::get) > 0 {
             Some(now)
         } else {
@@ -97,10 +120,7 @@ impl TooltipView {
         let wait = tooltip_reveal_after(warm_stamp, now);
         TooltipView {
             text,
-            fill,
-            color,
-            theme_backdrop: None,
-            theme_panel: fill,
+            paint,
             reveal_at: now + wait,
             waiting: false,
             was_shown: false,
@@ -144,8 +164,8 @@ impl Render for TooltipView {
                     .relative()
                     .min_h(px(NATIVE_TOOLTIP_HEIGHT))
                     .max_w(px(NATIVE_TOOLTIP_MAX_WIDTH))
-                    .py(px(ardia_theme::tokens::space::XXS))
-                    .px(px(NATIVE_TOOLTIP_PAD_X))
+                    .py(px(ardia_theme::tokens::space::XXS - super::TOOLTIP_RING))
+                    .px(px(NATIVE_TOOLTIP_PAD_X - super::TOOLTIP_RING))
                     .flex()
                     .flex_col()
                     .justify_center()
@@ -153,24 +173,15 @@ impl Render for TooltipView {
                     .when(shown, |this| {
                         this.child(crate::content::web_slot::page_hole(NATIVE_TOOLTIP_RADIUS))
                     })
-                    .map(|this| match self.theme_backdrop {
-                        Some(backdrop) => this.bg(self.theme_panel).child(
-                            visual_effect(backdrop.material)
-                                .id("tooltip-backdrop")
-                                .blending(VisualEffectBlending::WithinWindow)
-                                .state(VisualEffectState::Active)
-                                .emphasized(true)
-                                .appearance(backdrop.appearance)
-                                .layers(backdrop.layers)
-                                .bg(self.theme_panel)
-                                .absolute()
-                                .inset_0()
-                                .rounded(px(NATIVE_TOOLTIP_RADIUS)),
-                        ),
-                        None => this.bg(self.fill),
-                    })
+                    .bg(self.paint.fill)
+                    .border(px(super::TOOLTIP_RING))
+                    .border_color(self.paint.ring)
+                    .shadow(crate::primitives::tokens::shadows(
+                        &ardia_theme::tokens::shadow::CONTACT,
+                        self.paint.dark,
+                    ))
                     .text_size(px(NATIVE_TOOLTIP_TEXT))
-                    .text_color(self.color)
+                    .text_color(self.paint.color)
                     .child(
                         div()
                             .debug_selector(|| "tooltip-text".into())
@@ -187,10 +198,10 @@ pub fn tooltip(
     text: SharedString,
     p: &Palette,
 ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    let p = *p;
+    let paint = TooltipPaint::from(p);
     move |_, cx| {
         let text = crate::i18n::shared(text.clone());
-        cx.new(|_| TooltipView::with_palette(text, &p)).into()
+        cx.new(|_| TooltipView::with_paint(text, paint)).into()
     }
 }
 
@@ -198,10 +209,10 @@ pub fn tooltip_raw(
     text: SharedString,
     p: &Palette,
 ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    let p = *p;
+    let paint = TooltipPaint::from(p);
     move |_, cx| {
         let text = text.clone();
-        cx.new(|_| TooltipView::with_palette(text, &p)).into()
+        cx.new(|_| TooltipView::with_paint(text, paint)).into()
     }
 }
 
@@ -231,31 +242,11 @@ mod tests {
     fn tooltip_drop_stamps_warm_window_only_when_previously_shown() {
         ACTIVE_TOOLTIPS.with(|active| active.set(0));
         LAST_TOOLTIP_SHOWN.with(|last| last.set(None));
-        {
-            let _unshown = TooltipView {
-                text: "One".into(),
-                fill: gpui::black(),
-                color: gpui::white(),
-                theme_backdrop: None,
-                theme_panel: gpui::black(),
-                reveal_at: Instant::now() + Duration::from_secs(1),
-                waiting: false,
-                was_shown: false,
-            };
-        }
+        drop(TooltipView::new("One".into(), true));
         assert!(LAST_TOOLTIP_SHOWN.with(Cell::get).is_none());
-        {
-            let _shown = TooltipView {
-                text: "Two".into(),
-                fill: gpui::black(),
-                color: gpui::white(),
-                theme_backdrop: None,
-                theme_panel: gpui::black(),
-                reveal_at: Instant::now(),
-                waiting: false,
-                was_shown: true,
-            };
-        }
+        let mut shown = TooltipView::new("Two".into(), true);
+        shown.was_shown = true;
+        drop(shown);
         assert!(LAST_TOOLTIP_SHOWN.with(Cell::get).is_some());
         LAST_TOOLTIP_SHOWN.with(|last| last.set(None));
         ACTIVE_TOOLTIPS.with(|active| active.set(0));
@@ -276,6 +267,53 @@ mod tests {
         drop(next);
         ACTIVE_TOOLTIPS.with(|active| active.set(0));
         LAST_TOOLTIP_SHOWN.with(|last| last.set(None));
+    }
+
+    #[gpui::test]
+    fn tooltips_keep_one_opaque_plate_without_native_materials(cx: &mut gpui::TestAppContext) {
+        use ardia_state::BrowserState;
+        use ardia_state::persistence::session::{LoadOptions, SessionData};
+
+        let state = BrowserState::from_session(SessionData::fresh(LoadOptions::default()), 0);
+        for appearance in [gpui::WindowAppearance::Dark, gpui::WindowAppearance::Light] {
+            let mut p = crate::look::Look::new(&state, "missing", appearance).p;
+            for glass in [false, true] {
+                p.glass = glass;
+                let handle = cx.add_window(move |_, _| {
+                    let mut tip = TooltipView::with_paint("Back".into(), (&p).into());
+                    tip.reveal_at = motion_clock::now();
+                    tip
+                });
+                let mut visual = gpui::VisualTestContext::from_window(handle.into(), cx);
+                visual.set_composites_visual_effects(true);
+                visual.set_composites_liquid_glass(true);
+                visual.update(|window, cx| {
+                    window.set_background_appearance(gpui::WindowBackgroundAppearance::LiquidGlass);
+                    window.refresh();
+                    window.draw(cx).clear(cx);
+                    let scene = window.rendered_scene();
+                    assert!(scene.liquid_glass_regions.is_empty());
+                    assert!(scene.visual_effect_regions.is_empty());
+                    let mut rings = scene
+                        .quads
+                        .iter()
+                        .filter(|quad| quad.border_color == p.tooltip_ring);
+                    let ring = rings.next().expect("tooltip ring");
+                    assert!(rings.all(|strip| strip.bounds == ring.bounds));
+                    assert!(!ring.bounds.is_empty());
+                    let fill = gpui::Hsla {
+                        a: 1.,
+                        ..p.tooltip_fill
+                    };
+                    let plates = scene.quads.iter().filter(|quad| {
+                        quad.bounds == ring.bounds
+                            && quad.content_mask.bounds.contains(&ring.bounds.center())
+                            && quad.background.as_solid() == Some(fill)
+                    });
+                    assert_eq!(plates.count(), 1, "one opaque fill inside the tooltip ring");
+                });
+            }
+        }
     }
 
     #[test]

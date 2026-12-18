@@ -394,7 +394,7 @@ fn sync_menu_skips_scroll_progress_ticks_and_updates_on_real_changes(
 #[test]
 fn localize_menus_translates_marked_and_tile_pin_items_and_keeps_user_names() {
     use ardia_engine::macos::menu::{
-        MenuBookmark, MenuBookmarks, MenuContext, MenuEntry, MenuItem,
+        MenuBookmark, MenuBookmarks, MenuContext, MenuItem, ProfileEntry,
     };
     use ardia_ui::i18n::{Locale, with_locale};
 
@@ -432,15 +432,17 @@ fn localize_menus_translates_marked_and_tile_pin_items_and_keeps_user_names() {
     with_locale(Locale::SimplifiedChinese, || {
         let context = MenuContext {
             profiles: vec![
-                MenuEntry {
+                ProfileEntry {
                     id: "p1".into(),
                     title: "General".into(),
                     current: true,
+                    swatch: 0x112233,
                 },
-                MenuEntry {
+                ProfileEntry {
                     id: "p2".into(),
                     title: "Work".into(),
                     current: false,
+                    swatch: 0x778899,
                 },
             ],
             bookmarks: MenuBookmarks {

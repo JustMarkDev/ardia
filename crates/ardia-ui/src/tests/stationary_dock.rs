@@ -3,7 +3,7 @@ use std::time::Duration;
 use ardia_state::model::{EffectiveLayout, SidebarSide};
 use gpui::{Bounds, Pixels, TestAppContext};
 
-use super::support::{Browser, SteppedClock};
+use super::support::{Browser, InWindow, MacGlass, SteppedClock};
 use crate::msg::Msg;
 use crate::sidebar::motion_clock;
 
@@ -135,6 +135,135 @@ fn peek_out(browser: &Browser, cx: &mut TestAppContext) {
         browser.bounds(cx, "peek-sidebar").is_some(),
         "the peek is out"
     );
+}
+
+#[gpui::test]
+fn the_new_tab_search_glass_stays_behind_the_floating_sidebar(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    for side in [SidebarSide::Left, SidebarSide::Right] {
+        let browser = open(cx, "sidebar", side);
+        browser.visual(cx).composite_mac_glass(true);
+        crate::look::note_liquid_glass_available(true);
+        cx.simulate_window_resize(
+            browser.handle.into(),
+            gpui::size(gpui::px(900.), gpui::px(700.)),
+        );
+        browser.patch(
+            cx,
+            Patch::new()
+                .set("interfaceStyle", "glass")
+                .set("pageFrame", 12),
+        );
+        browser.keys(cx, "cmd-t");
+        peek_out(&browser, cx);
+        let sidebar = browser.drawn(cx, "peek-sidebar");
+        let search = browser.drawn(cx, "command-panel");
+        assert!(
+            sidebar.intersects(&search),
+            "{side:?} {sidebar:?} {search:?}"
+        );
+        cx.in_window(browser.handle.into(), |_, window, _| {
+            let scale = window.scale_factor();
+            let bounds = search.scale(scale);
+            let scene = window.rendered_scene().flatten_groups();
+            let plate = scene
+                .liquid_glass_regions
+                .iter()
+                .find(|region| region.bounds.contains(&bounds.center()))
+                .expect("the search box has native glass");
+            let shown = plate.bounds.intersect(&plate.content_mask);
+            assert!(!shown.is_empty());
+            assert!(
+                shown.intersect(&sidebar.scale(scale)).is_empty(),
+                "{side:?} {shown:?} {sidebar:?}"
+            );
+        });
+        browser.update(cx, |_, window, _| window.remove_window());
+    }
+}
+
+#[gpui::test]
+fn the_sidebar_blends_its_tint_without_exposing_page_content(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    for bar in ["sidebar", "toolbar"] {
+        let browser = open(cx, bar, SidebarSide::Left);
+        browser.visual(cx).composite_mac_glass(true);
+        crate::look::note_liquid_glass_available(true);
+        browser.patch(cx, Patch::new().set("interfaceStyle", "glass"));
+        peek_out(&browser, cx);
+        let docked = browser.view(cx, |view| view.look().treatment.base_tint.a);
+        let floating = crate::primitives::glass::GlassRole::Sidebar.opacity();
+        browser.toggle_sidebar(cx);
+        browser.redraw(cx);
+        for _ in 0..18 {
+            let _ = frame(&browser, cx);
+            let progress = layout_of(&browser, cx).float_morph;
+            let panel = browser.drawn(cx, "peek-sidebar");
+            let clip = browser.drawn(cx, "docking-page-clip");
+            assert!(
+                (clip.left() - panel.right()).abs() <= gpui::px(1.),
+                "{bar} {clip:?} {panel:?}"
+            );
+            cx.in_window(browser.handle.into(), |_, window, _| {
+                let bounds = panel.scale(window.scale_factor());
+                let scene = window.rendered_scene();
+                let region = scene
+                    .visual_effect_regions
+                    .iter()
+                    .find(|region| {
+                        (region.bounds.size.width - bounds.size.width).0.abs() <= 1.
+                            && (region.bounds.size.height - bounds.size.height).0.abs() <= 1.
+                    })
+                    .expect("floating sidebar material");
+                assert!(
+                    (region.alpha - progress).abs() < 0.001,
+                    "{bar} at {progress}"
+                );
+                let tint = region.layers.as_ref().unwrap().tint.unwrap().a;
+                let blended = docked + (tint - docked) * region.alpha;
+                let expected = docked + (floating - docked) * progress;
+                assert!(
+                    (blended - expected).abs() < 0.001,
+                    "{bar} {blended} at {progress}"
+                );
+            });
+        }
+    }
+}
+
+#[gpui::test]
+fn the_address_glass_keeps_its_identity_through_docking(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = open(cx, "sidebar", SidebarSide::Left);
+    browser.visual(cx).composite_mac_glass(true);
+    crate::look::note_liquid_glass_available(true);
+    browser.patch(cx, Patch::new().set("interfaceStyle", "glass"));
+    browser.redraw(cx);
+    let field_glass = |cx: &mut TestAppContext| {
+        let field = browser.drawn(cx, "arc-address");
+        cx.in_window(browser.handle.into(), |_, window, _| {
+            let bounds = field.scale(window.scale_factor());
+            let mut regions = window
+                .rendered_scene()
+                .liquid_glass_regions
+                .iter()
+                .filter(|r| r.bounds.contains(&bounds.center()));
+            let id = regions.next().expect("address glass").id;
+            assert!(
+                regions.next().is_none(),
+                "stacked glass in the address field"
+            );
+            id
+        })
+    };
+    let original = field_glass(cx);
+    peek_out(&browser, cx);
+    assert_eq!(field_glass(cx), original);
+    browser.toggle_sidebar(cx);
+    for _ in 0..SETTLE_FRAMES {
+        let _ = frame(&browser, cx);
+        assert_eq!(field_glass(cx), original);
+    }
 }
 
 #[gpui::test]

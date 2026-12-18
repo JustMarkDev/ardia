@@ -107,6 +107,30 @@ struct NativePopoverProbe {
     checkDownloadGestures(AnchorWindow(
       contentRect: NSRect(x: 0, y: 0, width: 300, height: 150),
       styleMask: [.borderless], backing: .buffered, defer: false))
+    for origin in [CGFloat(0), -1440, 1920] {
+      let frame = NSRect(x: origin, y: 0, width: 1440, height: 900)
+      for (x, expected) in [(22, 48), (48, 48), (540, 540), (1392, 1392), (1418, 1392)] {
+        let rect = NSRect(x: origin + CGFloat(x) - 15, y: 100, width: 30, height: 30)
+        let adjusted = PopoverHost.adjustedAnchor(rect, visibleFrame: frame)
+        precondition(adjusted == rect.offsetBy(dx: CGFloat(expected - x), dy: 0))
+      }
+    }
+    if let screen = NSScreen.main, let view = app.anchor.contentView {
+      let frame = screen.visibleFrame
+      let width = view.bounds.width
+      let height = view.bounds.height
+      for (origin, x, expected) in [
+        (frame.minX, 22.0, frame.minX + 48),
+        (frame.minX + 80, 22.0, frame.minX + 102),
+        (frame.maxX - width, width - 22, frame.maxX - 48),
+      ] {
+        app.anchor.setFrameOrigin(NSPoint(x: origin, y: frame.midY - height / 2))
+        let rect = PopoverHost.rect([x - 15, 100, 30, 30], in: view)
+        let placed = app.anchor.convertToScreen(view.convert(rect, to: nil))
+        precondition(abs(placed.midX - expected) < 0.01, "Unexpected pointer at \(placed.midX), wanted \(expected)")
+        precondition(rect.minY == height - 130 && rect.size == NSSize(width: 30, height: 30))
+      }
+    }
     let context = Unmanaged.passUnretained(app).toOpaque()
     let panels = [
       ("downloads", #"{"items":[],"clearable":false,"clear":"Clear","all":"Show All"}"#),

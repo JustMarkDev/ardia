@@ -19,6 +19,7 @@ pub use platform::{deliver_through_appkit, post_native_scrolls};
 pub const TEST_INPUT_ENV: &str = "ARDIA_TEST_INPUT";
 pub const MAX_STEPS: usize = 256;
 
+pub const IMPORT_WINDOW: &str = "import";
 pub const SETTINGS_WINDOW: &str = "settings";
 pub const ONBOARDING_WINDOW: &str = "onboarding";
 pub const RECORDING_PILL_WINDOW: &str = "recording-pill";
@@ -119,6 +120,13 @@ pub struct NativeScroll {
     pub modifiers: Modifiers,
     pub phase: gpui::ScrollPhase,
     pub momentum: gpui::ScrollPhase,
+}
+
+pub(crate) fn needs_appkit_sequence(steps: &[Step]) -> bool {
+    steps.iter().any(Step::goes_through_appkit_text_input)
+        || (cfg!(target_os = "macos")
+            && steps.iter().any(|s| s.native().is_some())
+            && steps.iter().any(|s| s.native().is_none()))
 }
 
 impl Step {
@@ -296,6 +304,25 @@ mod tests {
         assert_eq!(counts, [(true, 1), (false, 1), (true, 2), (false, 2)]);
         let pressed = parse(&json!({ "type": "down", "x": 10, "y": 20, "clicks": 2 })).unwrap();
         assert!(matches!(pressed[..], [Step::Down { clicks: 2, .. }]));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn native_scrolls_only_queue_when_no_other_input_needs_to_follow_them() {
+        let steps = parse(&json!({ "actions": [
+            { "type": "scroll", "native": true, "x": 3, "y": 4, "dy": -20 },
+            { "type": "click", "x": 3, "y": 4 },
+            { "type": "scroll", "native": true, "x": 3, "y": 4, "dy": 20 }
+        ]}))
+        .unwrap();
+        assert!(needs_appkit_sequence(&steps));
+        assert!(needs_appkit_sequence(&steps[..4]));
+        assert!(needs_appkit_sequence(&steps[1..]));
+        assert!(!needs_appkit_sequence(&steps[1..4]));
+        assert!(!needs_appkit_sequence(&[
+            steps[0].clone(),
+            steps[4].clone()
+        ]));
     }
 
     #[test]
