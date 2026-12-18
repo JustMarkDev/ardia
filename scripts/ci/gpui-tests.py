@@ -1,6 +1,7 @@
 import argparse
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 import filecmp
 import json
 import os
@@ -19,8 +20,18 @@ except ImportError:
     tomllib = None
 import xml.etree.ElementTree as ET
 
+
+def timeout_seconds(variable, default):
+    value = os.environ.get(variable) or str(default)
+    if not value.isdecimal() or not 1 <= int(value) <= 1200:
+        raise SystemExit(f"{variable} must be between 1 and 1200 seconds")
+    return int(value)
+
+
 REPO = Path(__file__).resolve().parents[2]
 COMMAND_TIMEOUT = int(os.environ.get("GPUI_TESTS_COMMAND_TIMEOUT") or 2400)
+LIBTEST_CHUNK_TIMEOUT = timeout_seconds("GPUI_TESTS_CHUNK_TIMEOUT", 180)
+HARNESS_TIMEOUT = timeout_seconds("GPUI_TESTS_HARNESS_TIMEOUT", 600)
 CLIPPY_BESIDE_BUILD_MIN_CPUS = 6
 SUMMARY = re.compile(
     r"^test result: ok\. (\d+) passed; (\d+) failed; (\d+) ignored; "
@@ -112,6 +123,13 @@ WINDOWS_HARNESS_WEIGHTS = {
     ("ardia-app-host", "fake_engine"): 120,
 }
 WINDOWS_CHECKS_WEIGHT = 360
+WINDOWS_TWO_SHARD_TESTS_PER_SECOND = 16
+WINDOWS_TWO_SHARD_HARNESS_SECONDS = {
+    ("gpui_platform", "attached_windows"): 20,
+    ("ardia-app", "refusal_dialog_attached"): 4,
+    ("ardia-app-host", "fake_engine"): 4,
+}
+WINDOWS_TWO_SHARD_CHECKS_SECONDS = 2
 LIBTEST_SECRET_SERVICE_WEIGHT = 8
 LIBTEST_CHUNK_CHARS = 12000
 LIBTEST_SLOW_SECONDS = 5
@@ -457,11 +475,65 @@ def build_all_tests(
     return harnesses, standard
 
 
-def run_logged(command, *, cwd, env, timeout=COMMAND_TIMEOUT):
-    with tempfile.TemporaryFile() as log:
-        finished = subprocess.run(command, cwd=cwd, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=timeout)
+def kill_test_tree(process):
+    if os.name == "nt":
+        try:
+            subprocess.run(
+                ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                check=True, timeout=10, stdout=subprocess.DEVNULL,
+            )
+        except (OSError, subprocess.SubprocessError):
+            process.kill()
+    else:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    process.wait(timeout=10)
+
+
+ACTIVE_PROCESSES_LOCK = threading.Lock()
+ACTIVE_PROCESSES = set()
+
+
+def stop_active_processes():
+    with ACTIVE_PROCESSES_LOCK:
+        active = list(ACTIVE_PROCESSES)
+    for process in active:
+        try:
+            kill_test_tree(process)
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+
+def run_logged(command, *, cwd, env, timeout, label, capture_output=True):
+    group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
+    with tempfile.TemporaryFile() if capture_output else nullcontext() as log:
+        process = subprocess.Popen(
+            command, cwd=cwd, env=env, stdout=log, stderr=subprocess.STDOUT if capture_output else None, **group,
+        )
+        with ACTIVE_PROCESSES_LOCK:
+            ACTIVE_PROCESSES.add(process)
+        try:
+            code = process.wait(timeout=timeout)
+        except (subprocess.TimeoutExpired, KeyboardInterrupt) as error:
+            if isinstance(error, subprocess.TimeoutExpired):
+                print(f"TIMEOUT after {timeout}s: {label} ({process.pid}): {' '.join(command)}", flush=True)
+            try:
+                kill_test_tree(process)
+            except (OSError, subprocess.SubprocessError) as cleanup_error:
+                print(f"Failed to stop {label}: {cleanup_error}", flush=True)
+            if log is not None:
+                log.seek(0)
+                print(f"Output from {label} ({process.pid}):\n{log.read().decode(**UTF8_OUTPUT)}", flush=True)
+            raise
+        finally:
+            with ACTIVE_PROCESSES_LOCK:
+                ACTIVE_PROCESSES.discard(process)
+        if log is None:
+            return code, ""
         log.seek(0)
-        return finished.returncode, log.read().decode(**UTF8_OUTPUT)
+        return code, log.read().decode(**UTF8_OUTPUT)
 
 
 def run_harness_binary(exe, manifest_dir, *, xvfb_display=None, capture_output=False, env_extra=None):
@@ -474,12 +546,13 @@ def run_harness_binary(exe, manifest_dir, *, xvfb_display=None, capture_output=F
         command = ["xvfb-run", "-n", str(xvfb_display), "-s", "-screen 0 1280x1024x24", *command]
     if not capture_output:
         print("+", *command, flush=True)
-        subprocess.run(command, cwd=manifest_dir, env=env, check=True, timeout=COMMAND_TIMEOUT)
-        return ""
-    returncode, output = run_logged(command, cwd=manifest_dir, env=env)
+    returncode, output = run_logged(
+        command, cwd=manifest_dir, env=env, timeout=HARNESS_TIMEOUT,
+        label=f"harness {exe.name}", capture_output=capture_output,
+    )
     if returncode != 0:
         raise ValueError(f"harness {exe.name} failed (exit {returncode}):\n{output}")
-    return f"+ {' '.join(command)}\n{output}"
+    return f"+ {' '.join(command)}\n{output}" if capture_output else ""
 
 
 TOML_HELPER = (
@@ -1002,17 +1075,25 @@ def run_lanes(lanes, *, beside=None):
         beside_future = pool.submit(beside) if beside is not None else None
         futures = [pool.submit(run_lane, lane) for lane in lanes]
         errors = []
-        for future in futures:
-            try:
-                print(future.result(), end="", flush=True)
-            except (OSError, ValueError, subprocess.SubprocessError) as error:
-                errors.append(error)
         result = None
-        if beside_future is not None:
-            try:
-                result = beside_future.result()
-            except (OSError, ValueError, subprocess.SubprocessError) as error:
-                errors.append(error)
+        try:
+            for future in futures:
+                try:
+                    print(future.result(), end="", flush=True)
+                except (OSError, ValueError, subprocess.SubprocessError) as error:
+                    errors.append(error)
+            if beside_future is not None:
+                try:
+                    result = beside_future.result()
+                except (OSError, ValueError, subprocess.SubprocessError) as error:
+                    errors.append(error)
+        except KeyboardInterrupt:
+            for future in futures:
+                future.cancel()
+            if beside_future is not None:
+                beside_future.cancel()
+            stop_active_processes()
+            raise
     if errors:
         raise ValueError("\n".join(str(error) for error in errors))
     return result
@@ -1227,7 +1308,10 @@ def windows_libtest_jobs(standard, packages, *, focused=False, portable_packages
 
 def run_libtest_job(job):
     command = [str(job.exe), "--exact", "--test-threads=1", *job.names]
-    returncode, output = run_logged(command, cwd=job.manifest_dir, env=libtest_env(job.manifest_dir))
+    returncode, output = run_logged(
+        command, cwd=job.manifest_dir, env=libtest_env(job.manifest_dir),
+        timeout=LIBTEST_CHUNK_TIMEOUT, label=f"libtest chunk {job.package}/{job.target}",
+    )
     names = set(job.names)
     summaries = [tuple(map(int, row)) for row in SUMMARY.findall(output)]
     started = set(LIBTEST_STARTED.findall(output))
@@ -1278,6 +1362,9 @@ def run_libtest_jobs(jobs, *, workers, race_limit, race_first=True, run_job=None
                 outcome = "FAILED"
                 with ready:
                     failures.append(str(error))
+                    if pending and isinstance(error, subprocess.TimeoutExpired):
+                        print(f"Timeout cancelled {len(pending)} queued chunks. Waiting for active workers.", flush=True)
+                        pending.clear()
             else:
                 with ready:
                     passed.update(names)
@@ -1297,8 +1384,17 @@ def run_libtest_jobs(jobs, *, workers, race_limit, race_first=True, run_job=None
     threads = [threading.Thread(target=work) for _ in range(max(1, workers))]
     for thread in threads:
         thread.start()
-    for thread in threads:
-        thread.join()
+    try:
+        for thread in threads:
+            thread.join()
+    except KeyboardInterrupt:
+        with ready:
+            pending.clear()
+            ready.notify_all()
+        stop_active_processes()
+        for thread in threads:
+            thread.join()
+        raise
     if failures:
         raise ValueError("\n".join(failures))
     return passed
@@ -1850,7 +1946,9 @@ def run_gpui_windows_checks(standard):
     ran = []
     for name, selector, options, count in GPUI_WINDOWS_CHECKS:
         command = [str(exe), selector, *options]
-        returncode, output = run_logged(command, cwd=folder, env=libtest_env(folder))
+        returncode, output = run_logged(
+            command, cwd=folder, env=libtest_env(folder), timeout=LIBTEST_CHUNK_TIMEOUT, label=f"gpui_windows {name}",
+        )
         print(f"+ {exe.name} {selector} {' '.join(options)}\n{output}", end="", flush=True)
         summaries = [tuple(map(int, row)) for row in SUMMARY.findall(output)]
         if returncode or len(summaries) != 1 or summaries[0][0] != count:
@@ -1862,6 +1960,8 @@ def run_gpui_windows_checks(standard):
 def windows_shard_harnesses(harnesses, index, count):
     if count <= 1:
         return list(harnesses)
+    if count == 2:
+        return [pair for pair in harnesses if index == (1 if pair in WINDOWS_PLATFORM_HARNESSES else 2)]
     slots = [s for s in range(1, count + 1) if s != 2] + [2] if count >= 4 else list(range(1, count + 1))
     return [pair for i, pair in enumerate(harnesses) if slots[i % len(slots)] == index]
 
@@ -1869,12 +1969,15 @@ def windows_shard_harnesses(harnesses, index, count):
 def windows_shard_initial_loads(harnesses, packages, count):
     if count <= 1:
         return [0]
+    weights = WINDOWS_TWO_SHARD_HARNESS_SECONDS if count == 2 else WINDOWS_HARNESS_WEIGHTS
     loads = [0] * count
     for shard_index in range(1, count + 1):
         for pair in windows_shard_harnesses(harnesses, shard_index, count):
-            loads[shard_index - 1] += WINDOWS_HARNESS_WEIGHTS.get(pair, 120)
-    if "gpui_windows" in packages and count >= 2:
-        loads[1] += WINDOWS_CHECKS_WEIGHT
+            loads[shard_index - 1] += weights[pair]
+    if "gpui_windows" in packages:
+        loads[1] += WINDOWS_TWO_SHARD_CHECKS_SECONDS if count == 2 else WINDOWS_CHECKS_WEIGHT
+    if count == 2:
+        return [seconds * WINDOWS_TWO_SHARD_TESTS_PER_SECOND for seconds in loads]
     return loads
 
 

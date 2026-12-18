@@ -6,6 +6,7 @@ import itertools
 import json
 import os
 import re
+import select
 import shlex
 import subprocess
 import sys
@@ -1238,6 +1239,91 @@ class RunnerTest(unittest.TestCase):
         self.assertIn("\u201cexpected \u2713 got \u2717\u201d", message)
         self.assertEqual(seen[0], ("utf-8", "replace", None))
 
+    def test_chunk_and_harness_timeouts_are_independent_and_below_job_limits(self):
+        for chunk, harness, expected in [("", "", (180, 600)), ("7", "29", (7, 29))]:
+            with patch.dict(os.environ, GPUI_TESTS_CHUNK_TIMEOUT=chunk, GPUI_TESTS_HARNESS_TIMEOUT=harness):
+                module = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(module)
+                self.assertEqual((module.LIBTEST_CHUNK_TIMEOUT, module.HARNESS_TIMEOUT), expected)
+        for value in ("0", "-1", "1800", "invalid"):
+            with patch.dict(os.environ, GPUI_TESTS_CHUNK_TIMEOUT=value), self.assertRaisesRegex(SystemExit, "CHUNK_TIMEOUT"):
+                spec.loader.exec_module(importlib.util.module_from_spec(spec))
+
+    @unittest.skipIf(os.name == "nt", "needs a POSIX process group")
+    def test_chunk_timeout_kills_a_child_holding_the_log_and_prints_every_test(self):
+        reader, writer = os.pipe()
+        self.addCleanup(os.close, reader)
+        program = self.scratch / "stuck-libtest"
+        program.write_text(
+            "#!/usr/bin/env python3\nimport os, time\n"
+            "if os.fork() == 0:\n"
+            "    print('test io::read ... waiting for pipe', flush=True)\n"
+            f"    os.write({writer}, b'!')\n"
+            "time.sleep(30)\n"
+        )
+        program.chmod(0o755)
+        names = ["io::open", "io::read", "io::write", "io::close"]
+        job = gpui.LibtestJob("ardia-app", "ardia_app", program, self.scratch, names)
+        popen = subprocess.Popen
+
+        def launch(*args, **kwargs):
+            process = popen(*args, pass_fds=(writer,), **kwargs)
+            os.close(writer)
+            self.assertTrue(select.select([reader], [], [], 5)[0])
+            self.assertEqual(os.read(reader, 1), b"!")
+            return process
+
+        with patch.object(gpui, "LIBTEST_CHUNK_TIMEOUT", 0), patch.object(subprocess, "Popen", side_effect=launch), \
+                contextlib.redirect_stdout(io.StringIO()) as progress, self.assertRaises(ValueError) as caught:
+            gpui.run_libtest_jobs([job], workers=2, race_limit=1)
+        self.assertTrue(select.select([reader], [], [], 5)[0])
+        self.assertEqual(os.read(reader, 1), b"")
+        output = progress.getvalue()
+        for detail in ["TIMEOUT", "ardia-app/ardia_app", program.name, *names, "waiting for pipe"]:
+            self.assertIn(detail, output)
+        self.assertLess(output.index("waiting for pipe"), output.index("FAILED"))
+        self.assertIn("timed out", str(caught.exception))
+
+    def test_windows_harness_timeout_kills_the_tree_and_falls_back_if_taskkill_fails(self):
+        exe = self.scratch / "attached_windows.exe"
+        for failure in (None, subprocess.CalledProcessError(1, "taskkill"), OSError(), subprocess.TimeoutExpired("taskkill", 10)):
+            with self.subTest(failure=failure), contextlib.ExitStack() as stack:
+                progress = stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+                stack.enter_context(patch.object(gpui.os, "name", "nt"))
+                stack.enter_context(patch.object(subprocess, "CREATE_NEW_PROCESS_GROUP", 512, create=True))
+                popen = stack.enter_context(patch.object(subprocess, "Popen"))
+                kill = stack.enter_context(patch.object(subprocess, "run", side_effect=failure))
+                process = popen.return_value
+                process.pid = 123
+                process.wait.side_effect = [subprocess.TimeoutExpired(str(exe), gpui.HARNESS_TIMEOUT), 1]
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    gpui.run_harness_binary(exe, self.scratch, capture_output=True)
+                self.assertEqual(popen.call_args.kwargs["creationflags"], 512)
+                self.assertTrue(popen.call_args.kwargs["stdout"].closed)
+                self.assertEqual(kill.call_args.args[0], ["taskkill", "/PID", "123", "/T", "/F"])
+                self.assertTrue(kill.call_args.kwargs["check"])
+                self.assertLess(kill.call_args.kwargs["timeout"], 30)
+                self.assertEqual(process.kill.call_count, int(failure is not None))
+                self.assertEqual(process.wait.call_args_list[0].kwargs["timeout"], gpui.HARNESS_TIMEOUT)
+                self.assertEqual(process.wait.call_count, 2)
+                self.assertIn(f"TIMEOUT after {gpui.HARNESS_TIMEOUT}s: harness {exe.name}", progress.getvalue())
+
+    def test_chunk_timeout_stops_the_queue_and_wakes_workers_waiting_for_race_slots(self):
+        jobs = [gpui.LibtestJob("p", "t", Path("x"), self.scratch, [str(i)], race=True) for i in range(5)]
+        active = threading.Barrier(2, timeout=5)
+        ran = []
+
+        def run(job):
+            ran.append(job)
+            active.wait()
+            raise subprocess.TimeoutExpired(job.names, 180)
+
+        with contextlib.redirect_stdout(io.StringIO()) as progress, self.assertRaises(ValueError) as caught:
+            gpui.run_libtest_jobs(jobs, workers=4, race_limit=2, run_job=run)
+        self.assertCountEqual(ran, jobs[:2])
+        self.assertIn("cancelled 3 queued chunks", progress.getvalue())
+        self.assertEqual(str(caught.exception).count("timed out"), 2)
+
     def test_a_chunk_returns_when_it_exits_even_if_a_child_keeps_its_output_open(self):
         if gpui.os.name == "nt":
             self.skipTest("needs a POSIX shell")
@@ -1403,20 +1489,27 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(built.call_args.args[1], list(gpui.WINDOWS_HARNESSES))
         return json.loads(output.read_text())
 
-    def test_focused_windows_balances_the_attached_harness_against_libtests_and_checks(self):
+    def test_focused_windows_shares_340_tests_and_87_chunks_with_the_attached_shard(self):
         packages = ["ardia-app", "ardia-app-host", "gpui_windows"]
         harnesses = gpui.windows_harnesses("focused", packages)
         loads = gpui.windows_shard_initial_loads(harnesses, packages, 2)
         jobs = [
-            gpui.LibtestJob("ardia-app", "ardia_app", Path("a.exe"), self.scratch, chunk)
-            for chunk in gpui.libtest_chunks([f"test{i}" for i in range(335)], gpui.LIBTEST_CHUNK_TESTS)
+            gpui.LibtestJob(package, target, Path(target), self.scratch, chunk)
+            for package, target, size in (
+                ("ardia-app", "ardia_app", 171), ("ardia-app", "integration", 4),
+                ("ardia-app-host", "ardia_app_host", 2), ("gpui_windows", "gpui_windows", 162),
+            )
+            for chunk in gpui.libtest_chunks([f"test{i}" for i in range(size)], gpui.LIBTEST_CHUNK_TESTS)
         ]
+        jobs.append(gpui.LibtestJob("ardia-app", "ardia_app", Path("ardia_app"), self.scratch, ["shutdown_exit::test"]))
+        self.assertEqual((sum(len(job.names) for job in jobs), len(jobs)), (340, 87))
         shards = [gpui.shard_libtest_jobs(jobs, i, 2, initial_loads=loads) for i in (1, 2)]
         self.assertCountEqual(shards[0] + shards[1], jobs)
-        self.assertEqual(gpui.windows_shard_harnesses(harnesses, 1, 2), [harnesses[0], harnesses[2]])
-        self.assertEqual(gpui.windows_shard_harnesses(harnesses, 2, 2), [harnesses[1]])
+        self.assertGreaterEqual(min(map(len, shards)), len(jobs) // 4)
+        self.assertEqual(gpui.windows_shard_harnesses(harnesses, 1, 2), [harnesses[0]])
+        self.assertEqual(gpui.windows_shard_harnesses(harnesses, 2, 2), harnesses[1:])
         totals = [load + sum(job.weight for job in shard) for load, shard in zip(loads, shards)]
-        self.assertLess(abs(totals[0] - totals[1]), 0.1 * max(totals))
+        self.assertLessEqual(abs(totals[0] - totals[1]), gpui.LIBTEST_CHUNK_TESTS)
 
     def test_windows_shards_split_every_chunk_exactly_once_and_share_one_build(self):
         jobs = [
@@ -4036,6 +4129,52 @@ class WindowsArchiveTest(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()) as out:
             gpui.verify_shards("linux", [self.root / "linux-arch-1.json", self.root / "linux-arch-2.json"])
         self.assertIn("all 2 listed tests passed exactly once across 2 shards", out.getvalue())
+
+
+    def test_interrupt_stops_active_libtest_processes_and_clears_queue(self):
+        started = threading.Event()
+        stopped = threading.Event()
+        ran = []
+
+        class FakeProcess:
+            pid = 99999
+
+        def fake_kill(process):
+            stopped.set()
+
+        def fake_run(job):
+            ran.append(job.names[0])
+            if job.names[0] == "first":
+                proc = FakeProcess()
+                with gpui.ACTIVE_PROCESSES_LOCK:
+                    gpui.ACTIVE_PROCESSES.add(proc)
+                started.set()
+                try:
+                    stopped.wait(timeout=5)
+                finally:
+                    with gpui.ACTIVE_PROCESSES_LOCK:
+                        gpui.ACTIVE_PROCESSES.discard(proc)
+                raise ValueError("stopped")
+            return set(job.names)
+
+        jobs = [
+            gpui.LibtestJob("a", "b", Path("b"), Path("."), ("first",), 2.0, False),
+            gpui.LibtestJob("a", "b", Path("b"), Path("."), ("second",), 1.0, False),
+        ]
+        original_join = threading.Thread.join
+        interrupted = [False]
+
+        def interrupting_join(thread, timeout=None):
+            if not interrupted[0]:
+                interrupted[0] = True
+                self.assertTrue(started.wait(timeout=5))
+                raise KeyboardInterrupt
+            return original_join(thread, timeout)
+
+        with patch.object(gpui, "kill_test_tree", side_effect=fake_kill),                 patch.object(threading.Thread, "join", interrupting_join),                 self.assertRaises(KeyboardInterrupt):
+            gpui.run_libtest_jobs(jobs, workers=1, race_limit=1, run_job=fake_run)
+        self.assertTrue(stopped.is_set())
+        self.assertEqual(ran, ["first"])
 
 
 if __name__ == "__main__":
