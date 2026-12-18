@@ -15,7 +15,7 @@ One app serves both channels (Settings > General picks the channel; nightly user
 Follow `.agents/skills/release/SKILL.md`:
 
 1. Write release notes (style guide in the release-notes folder).
-2. Bump `version.env`, commit, and push.
+2. Bump `version.env`, record the pinned plugins for `v<version>` in `apps/browser/official-plugins-history.json`, then commit and push all three files.
 3. Dispatch `.github/workflows/release.yml` with `dry_run=true` to build (`scripts/release.sh`), sign, and notarize a release candidate.
 4. Check CI's `gpui-smoke` and `gpui-update-smoke` jobs on that candidate (`gpui-smoke.sh`), and for a stable run `scripts/benchmarks/desktop/stable-gate.sh` on it.
 5. **Dispatch publish from the gated commit**: for stable releases, push a `release/<version>` branch at the exact commit whose candidate passed the gate and dispatch `release.yml` with `dry_run=false --ref release/<version>` — never `--ref main`, which may have gained untested PRs while the gate ran.

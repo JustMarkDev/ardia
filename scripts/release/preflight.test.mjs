@@ -11,6 +11,27 @@ const root = fileURLToPath(new URL("../..", import.meta.url));
 const tool = join(root, "scripts/release/preflight.mjs");
 const VERSION_FILE = "version.env";
 const PLIST = "crates/ardia-app/resources/Info.plist";
+const HISTORY = "apps/browser/official-plugins-history.json";
+const MAC_SHA = "a".repeat(64);
+const LINUX_SHA = "b".repeat(64);
+
+function pluginFixture(dir, version) {
+  const plugin = (name, version, sha256) => ({
+    name, version, title: name, blurb: "Test plugin", icon: "terminal",
+    release: `https://github.com/ardia-browser/plugins/releases/download/${name}-v${version}`,
+    artifacts: {
+      "macos-arm64": { file: "mac.tar.gz", sha256 },
+      "linux-x64": { file: "linux.tar.gz", sha256: LINUX_SHA },
+    },
+  });
+  const plugins = [plugin("cli", "0.1.0", "c".repeat(64)), plugin("other", "0.3.0", MAC_SHA)];
+  const entries = Object.fromEntries(plugins.map(({ name, version: pinned, artifacts }) => [
+    name, [{ release: `v${version}`, version: pinned, artifact: artifacts["macos-arm64"].sha256 }],
+  ]));
+  mkdirSync(dirname(join(dir, HISTORY)), { recursive: true });
+  writeFileSync(join(dir, "apps/browser/official-plugins.json"), JSON.stringify({ version: 1, plugins }));
+  writeFileSync(join(dir, HISTORY), JSON.stringify({ version: 1, plugins: entries }));
+}
 
 function feed(items) {
   const body = items
@@ -38,6 +59,7 @@ const LIVE = feed([
 
 function fixture({ version = "1.2.3", builds = [42], versions, minMacos = "15.0", notes = "---\ndate: 2026-11-22\nheadline: A test release.\n---\n\n- A fix.\n", plistVersion = "@VERSION@", plistBuild = "@BUILD@" } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "ac-preflight-"));
+  pluginFixture(dir, version);
   const marketing = versions ?? [version];
   writeFileSync(
     join(dir, VERSION_FILE),
@@ -107,6 +129,35 @@ test("a clean release passes with one fetch of the feed, and the feed is handed 
   assert.deepEqual(result.calls, [FEED_URL]);
   assert.equal(readFileSync(feedOut, "utf8"), LIVE);
 });
+
+for (const mode of ["dry-run", "release"]) {
+  const version = "1.2.3-nightly.3";
+  test(`${mode} accepts matching plugin history without a Git checkout`, async () => {
+    const result = await run({ version, mode, root: fixture({ version }), feed: "none" });
+    assert.deepEqual(result.fails, []);
+    assert.equal(result.ok, true);
+  });
+
+  for (const [problem, change] of [
+    ["missing tag", { release: "v1.2.3-nightly.2" }],
+    ["wrong version", { version: "0.2.0" }],
+    ["wrong SHA-256", { artifact: LINUX_SHA }],
+  ]) {
+    test(`${mode} rejects plugin history with a ${problem} for the second plugin`, async () => {
+      const root = fixture({ version });
+      const path = join(root, HISTORY);
+      const history = JSON.parse(readFileSync(path, "utf8"));
+      Object.assign(history.plugins.other[0], change);
+      writeFileSync(path, JSON.stringify(history));
+      const result = await run({ version, mode, root, feed: "none" });
+      assert.equal(result.ok, false);
+      assert.equal(result.fails.length, 1);
+      for (const expected of [HISTORY, "other", `v${version}`, "0.3.0", MAC_SHA]) {
+        assert.ok(result.fails[0].includes(expected), result.fails[0]);
+      }
+    });
+  }
+}
 
 test("a build number at or below the feed's newest fails in every mode, a nightly's build included", async () => {
   for (const mode of ["release", "dry-run", "candidate"]) {

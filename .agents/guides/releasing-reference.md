@@ -209,14 +209,14 @@ stays up. That's GPL-3.0 §6(d) for the GPL parts (uBlock Origin today), and it'
 2. Write `apps/site/src/content/release-notes/<version>.md` from `git log v<previous>..HEAD` (`apps/site/src/content/release-notes/README.md`)
    and check it on the site: `pnpm -C apps/site build && pnpm -C apps/site preview`, then
    `http://localhost:4321/release-notes#<version>`.
-3. Commit both ("Release <version>" or "Nightly <version>"), push, and dispatch the Release workflow ("CI releases"
+3. Update `apps/browser/official-plugins-history.json` for `v<version>` as described in the release skill's bump checklist.
+   Commit all three files ("Release <version>" or "Nightly <version>"), push, and dispatch the Release workflow ("CI releases"
    below), which runs the rest. Or run it here: `scripts/release.sh <version>` (a `-nightly.<n>`
    version is a nightly). It starts with `scripts/release/preflight.mjs <version>` (about a second, one request for the
    published appcast, which release.sh then builds the new feed on): it stops if the version fits no channel, the notes
    file is missing, empty or lacks its `date` and `headline`, `version.env` sets `ARDIA_VERSION`, `ARDIA_BUILD` or `ARDIA_MIN_MACOS` other than
    exactly once or the version isn't `<version>`, the GPUI app's `Info.plist` template doesn't take `@VERSION@` and
-   `@BUILD@`, the Arch `pkgver` that `update-pkgbuild.sh` derives isn't
-   right or the committed `.SRCINFO` drifted, the feed can't be read or is empty (only `APPCAST_BASE=none`, or a 404
+   `@BUILD@`, a pinned plugin's history is missing or mismatched, the feed can't be read or is empty (only `APPCAST_BASE=none`, or a 404
    with `RELEASE_FEED_MAY_BE_MISSING=1`, means there's no feed yet), the version is already in it, a stable isn't above the latest
    stable in it (`publish.sh` would refuse it), or the build number isn't above every other build in it, stable or
    nightly. The feed is one request with a 4-second limit and an 8 MB cap (counted in bytes as it streams, and on a feed file), parsed
@@ -376,7 +376,7 @@ See [linux-ci.md](../../scripts/linux/linux-ci.md) › Linux releases.
 
 `.github/workflows/release.yml` is the release pipeline, run by hand only (Actions › Release › Run workflow, or
 `gh workflow run release.yml -f version=<version> -f dry_run=false`). It
-releases the commit it runs on, so first commit and push the version bump and the notes (steps 1 and 2), and confirm
+releases the commit it runs on, so first commit and push the version bump, plugin history and notes (steps 1–3), and confirm
 Engine CI has published the engine and merged its `engine-tables/*` PR if `engine/` changed (below).
 
 - **preflight**, on Ubuntu in a few seconds, runs `scripts/release/preflight.mjs` (above) and checks that `v<version>`

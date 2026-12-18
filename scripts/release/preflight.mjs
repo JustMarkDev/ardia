@@ -15,7 +15,8 @@ network request (the published appcast):
   and its frontmatter reads; ARDIA_VERSION, ARDIA_BUILD and ARDIA_MIN_MACOS each
   have exactly one value in version.env and ARDIA_VERSION is <version>; the GPUI
   app's Info.plist template takes both from the build;
-  and tarball, and the committed .SRCINFO matches its PKGBUILD; the build number
+  official-plugins-history.json matches the pinned plugins for v<version> in
+  release and dry-run modes; the build number
   is above every build in the feed, stable and nightly.
 
   --mode release     everything fails (the default)
@@ -223,6 +224,17 @@ export async function preflight({ version, mode = "release", feed, feedOut, valu
     } else {
       fail(`ARDIA_VERSION is ${projectVersion}: commit the bump to ${version} (and ARDIA_BUILD) in version.env first`);
     }
+  }
+
+  if (mode !== "candidate") {
+    const history = spawnSync("python3", [
+      "-I", join(ROOT, "scripts/release/official-plugins.py"),
+      "--pin", "apps/browser/official-plugins.json",
+      "--history", "apps/browser/official-plugins-history.json",
+      "history-check", "--upcoming", `v${version}`,
+    ], { cwd: root, encoding: "utf8", timeout: PARSE_TIMEOUT_MS });
+    if (history.status === 0) pass(history.stdout.trim());
+    else fail(history.error?.message || history.stderr.trim() || `couldn't check official plugin history for v${version}`);
   }
 
   const plistPath = join(root, "crates/ardia-app/resources/Info.plist");
