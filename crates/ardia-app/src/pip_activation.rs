@@ -123,6 +123,7 @@ mod mac {
 
     use super::*;
     use crate::coordinator::AppCoordinator;
+    use crate::little_handoff::recent::RecentApps;
 
     const COMMAND_FLAG: usize = 1 << 20;
 
@@ -148,7 +149,7 @@ mod mac {
         coordinator: Option<ArcWeak<AppCoordinator>>,
         background: bool,
         leaving: Leaving,
-        app_left_for: Option<Retained<AnyObject>>,
+        apps_left_for: RecentApps<Retained<AnyObject>>,
         command_watch: u64,
         webkit_return: Option<(u64, f64)>,
         pending_focus: Option<u64>,
@@ -294,11 +295,11 @@ mod mac {
                 let key = NSString::from_str("NSWorkspaceApplicationKey");
                 let app: Option<Retained<AnyObject>> =
                     info.and_then(|info| msg_send![&*info, objectForKey: &*key]);
-                if let Some(app) = app.filter(is_other_application) {
+                if let Some(app) = app {
                     let active: bool = !self::app().is_null() && msg_send![self::app(), isActive];
                     with(|w| {
                         if !active && w.leaving.watching_command(uptime()) {
-                            w.app_left_for = Some(app);
+                            w.apps_left_for.activated(app);
                         }
                     });
                 }
@@ -312,26 +313,22 @@ mod mac {
         }
     }
 
-    fn is_other_application(app: &Retained<AnyObject>) -> bool {
-        let pid: i32 = unsafe { msg_send![&**app, processIdentifier] };
-        pid > 0 && pid as u32 != std::process::id()
-    }
-
-    fn frontmost_other_application() -> Option<Retained<AnyObject>> {
+    fn frontmost_application() -> Option<Retained<AnyObject>> {
         let workspace: Option<Retained<AnyObject>> =
             unsafe { msg_send![class!(NSWorkspace), sharedWorkspace] };
-        let frontmost: Option<Retained<AnyObject>> =
-            unsafe { msg_send![&*workspace?, frontmostApplication] };
-        frontmost.filter(is_other_application)
+        unsafe { msg_send![&*workspace?, frontmostApplication] }
     }
 
     fn resigned_active() {
         let left_at = uptime();
         let command = command_down();
-        let destination = frontmost_other_application();
+        let destination = frontmost_application();
         let generation = with(|w| {
             w.leaving.resigned(left_at, command);
-            w.app_left_for = destination;
+            w.apps_left_for.clear();
+            if let Some(destination) = destination {
+                w.apps_left_for.activated(destination);
+            }
             w.webkit_return = None;
             w.pending_focus = None;
             w.command_watch += 1;
@@ -417,7 +414,7 @@ mod mac {
     }
 
     fn gives_focus_back(scene: Scene) -> bool {
-        let app = with(|w| w.app_left_for.clone());
+        let app = with(|w| w.apps_left_for.latest_other().cloned());
         let usable = app.as_ref().is_some_and(|app| {
             let gone: bool = unsafe { msg_send![&**app, isTerminated] };
             !gone

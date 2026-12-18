@@ -2856,3 +2856,48 @@ test("the plugin update caller rule sees direct calls and ignores the definition
   };
   assert.deepEqual(callersOf(Object.keys(sources), "update_plugins_for_browser", (path) => sources[path]), ["a.rs#start", "b.rs#elsewhere", "c.rs#extra"]);
 });
+
+const appActivations = /"NSWorkspaceDidActivateApplicationNotification"/g;
+const launchServicesQueries = /\b(?:activationPolicy|processIdentifier|bundleIdentifier|bundleURL|executableURL|localizedName|isTerminated|ownsMenuBar|LSCopy\w*|URLs?ForApplications?ToOpenURL)\b|\.(?:pid|regular|latest_other\w*)\(\)/;
+
+function launchServicesOnActivation(path, source) {
+  const uncommented = withoutComments(source);
+  const code = maskLiterals(uncommented);
+  const fns = fnBodies(code);
+  const byName = Map.groupBy(fns, (fn) => fn.name);
+  const found = [];
+  for (const match of uncommented.matchAll(appActivations)) {
+    const start = innermostFn(fns, match.index);
+    if (!start) continue;
+    const seen = new Set([start]);
+    const queue = [start];
+    while (queue.length) {
+      const fn = queue.shift();
+      if (launchServicesQueries.test(fn.body)) found.push(`${path}: ${start.name} reaches ${fn.name}`);
+      for (const [name] of fn.body.matchAll(/\b\w+\b/g)) {
+        for (const callee of byName.get(name) ?? []) {
+          if (!seen.has(callee)) {
+            seen.add(callee);
+            queue.push(callee);
+          }
+        }
+      }
+    }
+  }
+  return [...new Set(found)];
+}
+
+test("app activation observers never read the activated app from LaunchServices on the main thread", () => {
+  const found = [app, webkit, ui].flatMap((dir) => rust(dir).map((path) => launchServicesOnActivation(path, production(read(path))))).flat();
+  assert.deepEqual(found, [], "keep the activated app in little_handoff::recent::RecentApps and read it only when a link or hand-back needs it");
+});
+
+test("the activation LaunchServices rule follows observers into helpers and ignores unrelated code", () => {
+  const observer = (handler) => `fn observe() {\n    let block = RcBlock::new(|note| ${handler});\n    observe_forever(Center::Workspace, "NSWorkspaceDidActivateApplicationNotification", Queue::Main, &block);\n}\n`;
+  const policy = "fn is_other(app: &AnyObject) -> bool {\n    let policy: isize = unsafe { msg_send![app, activationPolicy] };\n    policy == 0\n}\n";
+  assert.deepEqual(launchServicesOnActivation("a.rs", observer("note_active(note)") + "fn note_active(app: &AnyObject) {\n    if is_other(app) {}\n}\n" + policy), ["a.rs: observe reaches is_other"]);
+  assert.deepEqual(launchServicesOnActivation("b.rs", observer("h.recent.latest_other_regular()")), ["b.rs: observe reaches observe"]);
+  assert.deepEqual(launchServicesOnActivation("e.rs", observer("if app.pid() > 0 { h.recent.activated(app) }")), ["e.rs: observe reaches observe"]);
+  assert.deepEqual(launchServicesOnActivation("c.rs", observer("h.recent.activated(app, now)") + "fn app_for_link() {\n    is_other(app);\n}\n" + policy), []);
+  assert.deepEqual(launchServicesOnActivation("d.rs", observer("note_active(note)") + "fn note_active(app: Retained<AnyObject>) {\n    with(|h| h.recent.activated(app));\n}\n// activationPolicy processIdentifier\n"), []);
+});

@@ -5,6 +5,8 @@ use std::time::Instant;
 
 use ardia_state::WindowId;
 
+pub mod recent;
+
 pub const IGNORED_SCHEMES: [&str; 4] = ["http", "https", "file", "x-apple.systempreferences"];
 pub const ACTIVATION_WINDOW_SECONDS: f64 = 3.0;
 pub const CLOSE_RETURN_SECONDS: f64 = 1.5;
@@ -277,13 +279,13 @@ pub(crate) mod mac {
     use objc2::{class, msg_send, sel};
     use objc2_foundation::NSString;
 
+    use super::recent::{RecentApps, RunningApp};
     use super::*;
     use crate::coordinator::AppCoordinator;
     use crate::counted::main_queue::later_under;
     use crate::counted::token;
     use crate::main_thread::mac::{app, app_active, on_main_thread};
 
-    const REGULAR_POLICY: isize = 0;
     const USER_CANCELLED: isize = 3072;
 
     static BACKGROUND: AtomicBool = AtomicBool::new(false);
@@ -293,7 +295,7 @@ pub(crate) mod mac {
         coordinator: Option<ArcWeak<AppCoordinator>>,
         returns: Returns<Retained<AnyObject>>,
         close_consent: HashMap<WindowId, crate::counted::Token>,
-        last_other_app: Option<Retained<AnyObject>>,
+        recent: RecentApps<Retained<AnyObject>>,
         activated_at: Option<Instant>,
     }
 
@@ -327,15 +329,8 @@ pub(crate) mod mac {
         apps.and_then(|apps| unsafe { msg_send![&*apps, firstObject] })
     }
 
-    fn same_app(a: &AnyObject, b: &AnyObject) -> bool {
-        unsafe { msg_send![a, isEqual: b] }
-    }
-
-    fn is_other(app: &AnyObject) -> bool {
-        let current = current_app();
-        let ours = current.is_some_and(|current| same_app(app, &current));
-        let policy: isize = unsafe { msg_send![app, activationPolicy] };
-        !ours && policy == REGULAR_POLICY
+    fn is_other(app: &Retained<AnyObject>) -> bool {
+        super::recent::other_process(app.pid()) && app.regular()
     }
 
     fn bundle_of(app: &AnyObject) -> Option<String> {
@@ -357,8 +352,12 @@ pub(crate) mod mac {
             return;
         }
         note_active(frontmost_app());
+        if app_active() {
+            ardia_activated();
+        }
         observe_workspace_activations();
-        observe_resign_active();
+        observe_app("NSApplicationDidBecomeActiveNotification", ardia_activated);
+        observe_app("NSApplicationDidResignActiveNotification", user_left_ardia);
         watch_app_links();
     }
 
@@ -380,26 +379,24 @@ pub(crate) mod mac {
         }
     }
 
-    fn observe_resign_active() {
-        let block = RcBlock::new(|_: NonNull<AnyObject>| user_left_ardia());
+    fn observe_app(name: &str, handler: fn()) {
+        let block = RcBlock::new(move |_: NonNull<AnyObject>| handler());
         crate::note_center::observe_forever(
             crate::note_center::Center::App,
-            "NSApplicationDidResignActiveNotification",
+            name,
             crate::note_center::Queue::Main,
             &block,
         );
     }
 
     fn note_active(app: Option<Retained<AnyObject>>) {
-        let Some(app) = app else {
-            return;
-        };
-        let ours = current_app().is_some_and(|current| same_app(&app, &current));
-        if ours {
-            with(|h| h.activated_at = Some(Instant::now()));
-        } else if is_other(&app) {
-            with(|h| h.last_other_app = Some(app));
+        if let Some(app) = app {
+            with(|h| h.recent.activated(app));
         }
+    }
+
+    fn ardia_activated() {
+        with(|h| h.activated_at = Some(Instant::now()));
     }
 
     fn user_left_ardia() {
@@ -440,16 +437,13 @@ pub(crate) mod mac {
         {
             return identity(&front);
         }
-        let (recent, last) = with(|h| {
-            (
-                h.activated_at
-                    .is_some_and(|at| at.elapsed().as_secs_f64() < ACTIVATION_WINDOW_SECONDS),
-                h.last_other_app.clone(),
-            )
-        })?;
-        recent
-            .then(|| last.and_then(|app| identity(&app)))
-            .flatten()
+        let came_from = with(|h| {
+            h.activated_at
+                .is_some_and(|at| at.elapsed().as_secs_f64() < ACTIVATION_WINDOW_SECONDS)
+                .then(|| h.recent.latest_other_regular().cloned())
+                .flatten()
+        })??;
+        identity(&came_from)
     }
 
     pub fn opened(window: &WindowId, link_from: Option<&LinkReturn>) {
@@ -461,7 +455,7 @@ pub(crate) mod mac {
             Some(link) => instance(link).or_else(frontmost_app),
             None => frontmost_app(),
         };
-        let came_from = came_from.filter(|app| is_other(app));
+        let came_from = came_from.filter(is_other);
         with(|h| h.returns.opened(window, came_from));
     }
 

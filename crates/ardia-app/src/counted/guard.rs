@@ -93,7 +93,7 @@ const REVIEWED: &[(&str, &str)] = &[
         "linux_page_keys.rs dispatch_page_shortcut executor",
         "no-telemetry",
     ),
-    ("little_handoff.rs observe_resign_active block", "per-event"),
+    ("little_handoff.rs observe_app block", "per-event"),
     (
         "little_handoff.rs observe_workspace_activations block",
         "no-telemetry",
@@ -342,6 +342,7 @@ const REVIEWED_QUEUES: &[(&str, &str)] = &[
     ("link_clicks.rs notes", "no-telemetry"),
     ("link_clicks.rs tabs", "no-telemetry"),
     ("link_sources.rs SENDERS", "data"),
+    ("little_handoff/recent.rs newest_first", "data"),
     ("media_artwork.rs order", "data"),
     ("linux_page_keys.rs held", "data"),
     ("notifications_freedesktop.rs early", "data"),
