@@ -1,5 +1,9 @@
+use std::sync::Weak;
+
 use ardia_state::TabId;
 use ardia_webkit::host::{Host, PageHost};
+use ardia_webkit::plugin_bridge::WebKitPlan;
+use serde_json::Value;
 
 use super::{Adapter, capture};
 use crate::coordinator::AppCoordinator;
@@ -119,5 +123,23 @@ impl ardia_webkit::host::NativeHost for Adapter {
         url: &str,
     ) -> bool {
         notifications::open_worker_window(profile, origin, held, url)
+    }
+}
+
+pub(crate) fn post_plugin_scripts(
+    coordinator: &Weak<AppCoordinator>,
+    owner: &str,
+    plan: WebKitPlan,
+) {
+    let owner = owner.to_owned();
+    if let Some(c) = coordinator.upgrade() {
+        c.post(move |_| crate::webkit::plugin_scripts::set(&owner, plan));
+    }
+}
+
+pub(crate) fn post_plugin_frame(coordinator: &Weak<AppCoordinator>, owner: &str, frame: Value) {
+    let owner = owner.to_owned();
+    if let Some(c) = coordinator.upgrade() {
+        c.post(move |_| crate::webkit::plugin_scripts::bridge_frame(&owner, &frame));
     }
 }

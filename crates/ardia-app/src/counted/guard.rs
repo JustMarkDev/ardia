@@ -22,7 +22,7 @@ const REVIEWED: &[(&str, &str)] = &[
     ("calendar/macos.rs on_change block", "per-event"),
     ("calendar.rs start thread", "per-event"),
     (
-        "content_blocker/menu_pick.rs watch_menu_picks block",
+        "content_blocker/menu_pick/macos.rs watch_menu_picks block",
         "per-event",
     ),
     (
@@ -128,10 +128,10 @@ const REVIEWED: &[(&str, &str)] = &[
     ("page_swipe/macos.rs hit_chain block", "per-event"),
     ("page_window_drag/macos.rs install block", "per-event"),
     ("peek_links.rs watch_mouse block", "per-event"),
-    ("pip_activation.rs observe_app block", "per-event"),
-    ("pip_activation.rs observe_keys block", "no-telemetry"),
+    ("pip_activation/macos.rs observe_app block", "per-event"),
+    ("pip_activation/macos.rs observe_keys block", "no-telemetry"),
     (
-        "pip_activation.rs observe_workspace_activations block",
+        "pip_activation/macos.rs observe_workspace_activations block",
         "no-telemetry",
     ),
     ("plugins/official/fetch.rs download thread", "no-telemetry"),
@@ -221,7 +221,7 @@ const REVIEWED: &[(&str, &str)] = &[
     ("tab_lifecycle.rs start_tab_lifecycle thread", "per-event"),
     ("telemetry/mod.rs warm_off_main thread", "no-telemetry"),
     ("telemetry/mod.rs warm_off_main thread", "no-telemetry"),
-    ("text_services.rs install executor", "per-event"),
+    ("text_services.rs install_commands executor", "per-event"),
     ("webkit/certs.rs save_transport thread", "no-telemetry"),
     (
         "webkit/content_rules/mac.rs compile_lists block",

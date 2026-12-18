@@ -1,4 +1,8 @@
+use std::sync::Weak;
+
 use ardia_webkit::host::{Host, PageHost};
+use ardia_webkit::plugin_bridge::WebKitPlan;
+use serde_json::Value;
 
 use super::{Adapter, capture};
 use crate::coordinator::AppCoordinator;
@@ -15,3 +19,7 @@ impl PageHost for AppCoordinator {
         capture(self, profile, origin, id);
     }
 }
+
+pub(crate) fn post_plugin_scripts(_: &Weak<AppCoordinator>, _: &str, _: WebKitPlan) {}
+
+pub(crate) fn post_plugin_frame(_: &Weak<AppCoordinator>, _: &str, _: Value) {}

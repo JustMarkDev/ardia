@@ -2489,7 +2489,7 @@
         "crates/ardia-app/src/ipc.rs#pub(crate) fn control_admits",
         "crates/ardia-app/src/control_ops/table.rs#pub fn checked",
         "crates/ardia-app/src/control_ops/schema.rs#hostile_inputs_never_panic_the_schema_check",
-        "crates/ardia-app/src/control_ops/menus.rs#run_bar_runs_a_command_row_through_run_and_refuses_the_rest"
+        "crates/ardia-app/src/control_ops/menus/tests.rs#run_bar_runs_a_command_row_through_run_and_refuses_the_rest"
       ],
       "count": 5
     },

@@ -3452,6 +3452,10 @@ test("the plugin update caller rule sees direct calls and ignores the definition
 const appActivations = /"(?:NSWorkspaceDidActivateApplicationNotification|NSApplicationWillBecomeActiveNotification|NSApplicationDidBecomeActiveNotification)"(?:\s*,\s*(\w+))?/g;
 const launchServicesQueries = /\b(?:activationPolicy|processIdentifier|bundleIdentifier|bundleURL|executableURL|localizedName|isTerminated|ownsMenuBar|LSCopy\w*|URLs?ForApplications?ToOpenURL|runningApplications\w*|frontmostApplication|CFPreferences\w*|NSUserDefaults|standardUserDefaults|initWithSuiteName)\b|\.(?:pid|regular|latest_other\w*)\(\)/;
 
+function joinModulePath(head, tail) {
+  return head ? `${head}/${tail}` : tail;
+}
+
 function moduleSubfileCandidates(filePath, name) {
   const normalized = filePath.replaceAll("\\", "/");
   const slash = normalized.lastIndexOf("/");
@@ -3459,25 +3463,88 @@ function moduleSubfileCandidates(filePath, name) {
   const base = slash === -1 ? normalized : normalized.slice(slash + 1);
   const prefix = base === "mod.rs" || base === "lib.rs" || base === "main.rs"
     ? dir
-    : `${dir ? `${dir}/` : ""}${base.replace(/\.rs$/, "")}`;
-  const join = (head, tail) => (head ? `${head}/${tail}` : tail);
-  return [join(prefix, `${name}.rs`), join(prefix, `${name}/mod.rs`)];
+    : joinModulePath(dir, base.replace(/\.rs$/, ""));
+  return [joinModulePath(prefix, `${name}.rs`), joinModulePath(prefix, `${name}/mod.rs`)];
 }
 
-function collectModuleBodies(entryPath, entryCode, files) {
-  const fns = fnBodies(entryCode);
+function declaredSubmodulePaths(filePath, uncommented) {
+  const normalized = filePath.replaceAll("\\", "/");
+  const slash = normalized.lastIndexOf("/");
+  const dir = slash === -1 ? "" : normalized.slice(0, slash);
+  const paths = new Set();
+  const attrMod = /((?:#\[[^\]]*\]\s*)*)(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;/g;
+  for (const match of uncommented.matchAll(attrMod)) {
+    const [, attrs, name] = match;
+    let hadPath = false;
+    for (const pathMatch of attrs.matchAll(/\bpath\s*=\s*"([^"]+)"/g)) {
+      hadPath = true;
+      paths.add(joinModulePath(dir, pathMatch[1].replaceAll("\\", "/")));
+    }
+    if (!hadPath) {
+      for (const candidate of moduleSubfileCandidates(normalized, name)) {
+        paths.add(candidate);
+      }
+    }
+  }
+  return paths;
+}
+
+function moduleParentPaths(filePath) {
+  const normalized = filePath.replaceAll("\\", "/");
+  const slash = normalized.lastIndexOf("/");
+  if (slash === -1) return [];
+  const dir = normalized.slice(0, slash);
+  const base = normalized.slice(slash + 1);
+  if (base === "mod.rs") {
+    const parentSlash = dir.lastIndexOf("/");
+    if (parentSlash === -1) return [];
+    const parentDir = dir.slice(0, parentSlash);
+    return [`${parentDir}/mod.rs`, `${parentDir}/lib.rs`, `${parentDir}.rs`];
+  }
+  return [`${dir}.rs`, `${dir}/mod.rs`];
+}
+
+function fnBodiesWithImpl(code) {
+  const implRanges = [];
+  for (const match of code.matchAll(/\bimpl(?:\s*<[^>]*>)?\s+(?:[^{};]*?\bfor\s+)?(\w+)[^{};]*\{/g)) {
+    const start = match.index + match[0].length - 1;
+    let at = start;
+    for (let depth = 0; at < code.length; at++) {
+      if (code[at] === "{") depth++;
+      else if (code[at] === "}" && --depth === 0) break;
+    }
+    implRanges.push({ type: match[1], start, end: at + 1 });
+  }
+  return fnBodies(code).map((fn) => ({
+    ...fn,
+    implType: implRanges.find((range) => range.start < fn.at && fn.at < range.end)?.type ?? null,
+  }));
+}
+
+function collectModuleBodies(entryPath, entryUncommented, entryCode, files) {
+  const fns = fnBodiesWithImpl(entryCode);
   if (!files) return fns;
-  const visited = new Set([entryPath.replaceAll("\\", "/")]);
-  const queue = [[entryPath, entryCode]];
+  const startPath = entryPath.replaceAll("\\", "/");
+  const visited = new Set([startPath]);
+  const queue = [[startPath, entryUncommented, entryCode]];
   while (queue.length) {
-    const [currentPath, currentCode] = queue.shift();
-    for (const match of currentCode.matchAll(/\bmod\s+(\w+)\s*;/g)) {
-      for (const candidate of moduleSubfileCandidates(currentPath, match[1])) {
-        if (visited.has(candidate) || !files.has(candidate)) continue;
-        visited.add(candidate);
-        const subCode = maskLiterals(withoutComments(files.get(candidate)));
-        fns.push(...fnBodies(subCode));
-        queue.push([candidate, subCode]);
+    const [currentPath, currentUncommented, currentCode] = queue.shift();
+    for (const candidate of declaredSubmodulePaths(currentPath, currentUncommented)) {
+      if (visited.has(candidate) || !files.has(candidate)) continue;
+      visited.add(candidate);
+      const subUncommented = withoutComments(files.get(candidate));
+      const subCode = maskLiterals(subUncommented);
+      fns.push(...fnBodiesWithImpl(subCode));
+      queue.push([candidate, subUncommented, subCode]);
+    }
+    if (/\bsuper::/.test(currentCode)) {
+      for (const parentPath of moduleParentPaths(currentPath)) {
+        if (visited.has(parentPath) || !files.has(parentPath)) continue;
+        const parentUncommented = withoutComments(files.get(parentPath));
+        if (!declaredSubmodulePaths(parentPath, parentUncommented).has(currentPath)) continue;
+        visited.add(parentPath);
+        const parentCode = maskLiterals(parentUncommented);
+        fns.push(...fnBodiesWithImpl(parentCode));
       }
     }
   }
@@ -3487,8 +3554,8 @@ function collectModuleBodies(entryPath, entryCode, files) {
 function launchServicesOnActivation(path, source, files = null) {
   const uncommented = withoutComments(source);
   const code = maskLiterals(uncommented);
-  const entryFns = fnBodies(code);
-  const allFns = collectModuleBodies(path, code, files);
+  const entryFns = fnBodiesWithImpl(code);
+  const allFns = collectModuleBodies(path, uncommented, code, files);
   const byName = Map.groupBy(allFns, (fn) => fn.name);
   const found = [];
   for (const match of uncommented.matchAll(appActivations)) {
@@ -3499,8 +3566,10 @@ function launchServicesOnActivation(path, source, files = null) {
     while (queue.length) {
       const fn = queue.shift();
       if (launchServicesQueries.test(fn.body)) found.push(`${path}: ${start.name} reaches ${fn.name}`);
-      for (const [name] of fn.body.matchAll(/\b\w+\b/g)) {
-        for (const callee of byName.get(name) ?? []) {
+      for (const token of fn.body.matchAll(/\b\w+\b/g)) {
+        const qual = fn.body.slice(0, token.index).match(/(\w+)\s*::\s*$/)?.[1] ?? null;
+        for (const callee of byName.get(token[0]) ?? []) {
+          if (callee.implType && qual && qual !== "Self" && qual !== callee.implType) continue;
           if (!seen.has(callee)) {
             seen.add(callee);
             queue.push(callee);
@@ -3512,7 +3581,7 @@ function launchServicesOnActivation(path, source, files = null) {
   return [...new Set(found)];
 }
 
-const readsOnlyWhenPipHandsFocusBack = ["crates/ardia-app/src/pip_activation.rs: became_active reaches gives_focus_back"];
+const readsOnlyWhenPipHandsFocusBack = ["crates/ardia-app/src/pip_activation/macos.rs: became_active reaches gives_focus_back"];
 
 test("app activation observers never read LaunchServices or cfprefsd on the main thread", () => {
   const files = new Map([app, webkit, ui].flatMap((dir) => rust(dir)).map((path) => [path.replaceAll("\\", "/"), production(read(path))]));
@@ -3545,6 +3614,21 @@ test("the activation LaunchServices rule follows observers into helpers and igno
     ["mac/order.rs", "pub(super) fn placements() {}\nfn unrelated() {\n    unsafe { msg_send![workspace, frontmostApplication] }\n}\n"],
   ]);
   assert.deepEqual(launchServicesOnActivation("mac/mod.rs", multiUnrelated.get("mac/mod.rs"), multiUnrelated), []);
+  const parentFacade = new Map([
+    ["pip_activation.rs", "#[cfg_attr(target_os = \"macos\", path = \"pip_activation/macos.rs\")]\nmod platform;\nfn browser_to_focus() {\n    unsafe { msg_send![defaults, initWithSuiteName: name] };\n}\nfn unrelated_facade() {\n    unsafe { msg_send![workspace, frontmostApplication] };\n}\n"],
+    ["pip_activation/macos.rs", "use super::browser_to_focus;\n" + own("NSApplicationDidBecomeActiveNotification", "became_active") + "fn became_active() {\n    browser_to_focus();\n}\n"],
+  ]);
+  assert.deepEqual(launchServicesOnActivation("pip_activation/macos.rs", parentFacade.get("pip_activation/macos.rs"), parentFacade), ["pip_activation/macos.rs: became_active reaches browser_to_focus"]);
+  const parentFacadeClean = new Map([
+    ["pip_activation.rs", "#[cfg_attr(target_os = \"macos\", path = \"pip_activation/macos.rs\")]\nmod platform;\nfn browser_to_focus() {}\nfn unrelated_facade() {\n    unsafe { msg_send![workspace, frontmostApplication] };\n}\n"],
+    ["pip_activation/macos.rs", "use super::browser_to_focus;\n" + own("NSApplicationDidBecomeActiveNotification", "became_active") + "fn became_active() {\n    browser_to_focus();\n}\n"],
+  ]);
+  assert.deepEqual(launchServicesOnActivation("pip_activation/macos.rs", parentFacadeClean.get("pip_activation/macos.rs"), parentFacadeClean), []);
+  const parentMethod = new Map([
+    ["pip_activation.rs", "#[cfg_attr(target_os = \"macos\", path = \"pip_activation/macos.rs\")]\nmod platform;\nimpl Leaving {\n    fn hand_back(&mut self) {\n        unsafe { msg_send![defaults, initWithSuiteName: name] };\n    }\n    fn unrelated_method(&self) {\n        unsafe { msg_send![workspace, frontmostApplication] };\n    }\n}\n"],
+    ["pip_activation/macos.rs", "use super::Leaving;\n" + own("NSApplicationDidBecomeActiveNotification", "became_active") + "fn became_active(leaving: &mut Leaving) {\n    leaving.hand_back();\n}\n"],
+  ]);
+  assert.deepEqual(launchServicesOnActivation("pip_activation/macos.rs", parentMethod.get("pip_activation/macos.rs"), parentMethod), ["pip_activation/macos.rs: became_active reaches hand_back"]);
 });
 
 function rawViewportDockCalls(source) {

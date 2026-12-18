@@ -5,6 +5,11 @@ use serde_json::{Value, json};
 
 use crate::coordinator::AppCoordinator;
 
+#[cfg_attr(target_os = "macos", path = "menu_pick/macos.rs")]
+mod platform;
+
+pub use platform::watch_menu_picks;
+
 pub const MENU_TITLE: &str = "Hide Element\u{2026}";
 pub const MENU_POINT_LIFETIME: Duration = Duration::from_secs(60);
 pub const NO_POINT: [f64; 2] = [-1.0, -1.0];
@@ -106,104 +111,6 @@ pub fn fresh_right_press(now: Instant) -> Option<RightPress> {
         .filter(|press| now.saturating_duration_since(press.at) < MENU_POINT_LIFETIME)
 }
 
-#[cfg(target_os = "macos")]
-fn pointer_in_view(
-    view: ardia_engine::NativeViewHandle,
-    press: Option<RightPress>,
-) -> Option<([f64; 2], [f64; 2], bool)> {
-    use objc2::msg_send;
-    use objc2::rc::Retained;
-    use objc2::runtime::{AnyObject, Bool};
-    use objc2_foundation::{NSPoint, NSRect};
-
-    let view = view.0.cast::<AnyObject>();
-    if view.is_null() {
-        return None;
-    }
-    unsafe {
-        let window: Option<Retained<AnyObject>> = msg_send![view, window];
-        let window = window?;
-        let in_window: NSPoint = match press {
-            Some(press) => {
-                let number: isize = msg_send![&*window, windowNumber];
-                if number != press.window {
-                    return None;
-                }
-                NSPoint::new(press.at_point[0], press.at_point[1])
-            }
-            None => msg_send![&*window, mouseLocationOutsideOfEventStream],
-        };
-        let nothing: *const AnyObject = std::ptr::null();
-        let local: NSPoint = msg_send![view, convertPoint: in_window, fromView: nothing];
-        let bounds: NSRect = msg_send![view, bounds];
-        let flipped: Bool = msg_send![view, isFlipped];
-        Some((
-            [local.x - bounds.origin.x, local.y - bounds.origin.y],
-            [bounds.size.width, bounds.size.height],
-            flipped.as_bool(),
-        ))
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-fn pointer_in_view(
-    _view: ardia_engine::NativeViewHandle,
-    _press: Option<RightPress>,
-) -> Option<([f64; 2], [f64; 2], bool)> {
-    None
-}
-
-#[cfg(target_os = "macos")]
-pub fn watch_menu_picks(me: std::sync::Weak<AppCoordinator>) {
-    use std::ptr::NonNull;
-    use std::sync::Once;
-
-    use block2::RcBlock;
-    use objc2::rc::Retained;
-    use objc2::runtime::{AnyObject, Sel};
-    use objc2::{class, msg_send, sel};
-    use objc2_foundation::NSString;
-
-    static WATCHING: Once = Once::new();
-    WATCHING.call_once(|| unsafe {
-        let block = RcBlock::new(move |note: NonNull<AnyObject>| {
-            let info: Option<Retained<AnyObject>> = msg_send![note.as_ptr(), userInfo];
-            let Some(info) = info else {
-                return;
-            };
-            let key = NSString::from_str("MenuItem");
-            let item: Option<Retained<AnyObject>> = msg_send![&*info, objectForKey: &*key];
-            let Some(item) = item else {
-                return;
-            };
-            let is_item: bool = msg_send![&*item, isKindOfClass: class!(NSMenuItem)];
-            if !is_item {
-                return;
-            }
-            let action: Option<Sel> = msg_send![&*item, action];
-            if action != Some(sel!(itemSelected:)) {
-                return;
-            }
-            let title: Option<Retained<NSString>> = msg_send![&*item, title];
-            if title.is_none_or(|title| title.to_string() != MENU_TITLE) {
-                return;
-            }
-            if let Some(coordinator) = me.upgrade() {
-                coordinator.hide_element_menu_picked();
-            }
-        });
-        crate::note_center::observe_forever(
-            crate::note_center::Center::App,
-            "NSMenuDidSendActionNotification",
-            crate::note_center::Queue::Main,
-            &block,
-        );
-    });
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn watch_menu_picks(_me: std::sync::Weak<AppCoordinator>) {}
-
 impl AppCoordinator {
     pub(crate) fn note_context_menu_point(&self, tab: EngineTabId) {
         let point = self.page_point_of(tab, None);
@@ -218,7 +125,7 @@ impl AppCoordinator {
         let engine = self.engine()?;
         let zoom = engine.tab_info(tab).map_or(1.0, |info| info.zoom_factor);
         let view = engine.native_view_handle(tab).ok()?;
-        let (local, size, flipped) = pointer_in_view(view.handle(), press)?;
+        let (local, size, flipped) = platform::pointer_in_view(view.handle(), press)?;
         page_point(local, size, flipped, zoom)
     }
 

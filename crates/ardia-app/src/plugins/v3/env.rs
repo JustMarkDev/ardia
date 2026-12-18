@@ -511,29 +511,11 @@ impl V3Env for CoordinatorV3Env {
     }
 
     fn webkit_scripts(&self, owner: &str, plan: super::webkit_bridge::WebKitPlan) {
-        #[cfg(target_os = "macos")]
-        {
-            let owner = owner.to_owned();
-            self.with(|c| c.post(move |_| crate::webkit::plugin_scripts::set(&owner, plan)));
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = (owner, plan);
-        }
+        crate::webkit::post_plugin_scripts(&self.coordinator, owner, plan);
     }
 
     fn webkit_bridge(&self, owner: &str, frame: Value) {
-        #[cfg(target_os = "macos")]
-        {
-            let owner = owner.to_owned();
-            self.with(|c| {
-                c.post(move |_| crate::webkit::plugin_scripts::bridge_frame(&owner, &frame))
-            });
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = (owner, frame);
-        }
+        crate::webkit::post_plugin_frame(&self.coordinator, owner, frame);
     }
 
     fn toast(&self, title: &str, message: &str) {

@@ -9,15 +9,10 @@ use parking_lot::Mutex;
 use crate::net::Transport;
 use crate::windows_updates::{Failure, fetch_signed_file};
 
-#[cfg(any(target_os = "linux", test))]
-mod install;
+#[cfg_attr(target_os = "linux", path = "desktop_update_worker/linux.rs")]
+mod platform;
 
-#[cfg(not(target_os = "linux"))]
-#[path = "desktop_update_worker/fallback.rs"]
-mod platform;
-#[cfg(target_os = "linux")]
-#[path = "desktop_update_worker/linux.rs"]
-mod platform;
+pub(crate) use platform::WorkerActivity;
 
 #[cfg(unix)]
 #[path = "desktop_update_worker/unix.rs"]
@@ -106,15 +101,6 @@ pub(crate) fn download_signed(
         return Err(failure);
     }
     Ok(())
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum WorkerActivity {
-    #[default]
-    Idle,
-    Checking,
-    #[cfg(any(target_os = "linux", test))]
-    Installing,
 }
 
 pub(crate) struct WorkerState<R, I = ()> {
