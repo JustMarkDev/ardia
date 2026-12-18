@@ -1672,6 +1672,8 @@ jobs:
     if: ${{ !cancelled() && needs.preflight.result == 'success' && ((needs.checks.result == 'success' && needs.checks-macos.result == 'success' && needs.sign-package.result == 'success' && needs.gpui-invariants.result == 'success' && needs.gpui-smoke.result == 'success' && needs.gpui-update-smoke.result == 'success') || needs.preflight.outputs.promoted == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 50
+    outputs:
+      primary_outcome: ${{ steps.publish-arm64.outcome }}
     permissions:
       contents: write
       actions: read
@@ -1969,6 +1971,20 @@ jobs:
           else
             echo "- Intel Mac publication incomplete. Apple Silicon publication succeeded." >> "$GITHUB_STEP_SUMMARY"
           fi
+
+  site-downloads:
+    needs: [preflight, windows, linux, publish]
+    if: ${{ !cancelled() && !inputs.dry_run && needs.publish.outputs.primary_outcome == 'success' && (needs.windows.result == 'success' || needs.preflight.outputs.source_has_windows == 'true' || needs.linux.result == 'success' || needs.preflight.outputs.source_has_linux == 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Refresh the published downloads from main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run deploy.yml --ref main -f service=site
 
   arch:
     needs: [preflight, linux, linux-sign, publish]

@@ -1,16 +1,16 @@
 ---
-import { DMG, LINUX_NIGHTLY, LINUX_VERSION, VERSION, WINDOWS_SETUP } from "../data/release";
+import { DMG, LINUX_NIGHTLY, LINUX_VERSION, VERSION, WINDOWS_NIGHTLY, WINDOWS_SETUP, WINDOWS_VERSION, type WindowsArch } from "../data/release";
 
 interface Props {
   location: "hero" | "closing";
 }
 const { location } = Astro.props;
 const track = { "data-track": "download_clicked", "data-track-location": location };
-const windowsLink = (arch: "x64" | "arm64") => ({
+const windowsLink = (arch: WindowsArch) => ({
   ...track,
   href: WINDOWS_SETUP[arch],
-  "data-track-version": "nightly",
-  "data-track-channel": "nightly",
+  "data-track-version": WINDOWS_VERSION,
+  "data-track-channel": WINDOWS_NIGHTLY ? "nightly" : undefined,
   "data-track-platform": "windows",
   "data-track-arch": arch,
   "data-track-pick": "other_arch",
@@ -19,7 +19,7 @@ const windowsLink = (arch: "x64" | "arm64") => ({
 
 <div class="pc-note pc-only" data-meadow-keep-out="copy">
   <p class="windows-only">
-    This nightly build is unsigned. Windows may ask you to confirm with <span class="path">More info › Run anyway</span>.
+    {WINDOWS_NIGHTLY ? "This nightly build" : `Ardia ${WINDOWS_VERSION}`} is unsigned. Windows may ask you to confirm with <span class="path">More info › Run anyway</span>.
   </p>
   <p class="linux-only">
     {LINUX_NIGHTLY ? "Nightly build" : `Ardia ${LINUX_VERSION}`} for x86-64, Wayland or X11. Unpack the archive and run{" "}

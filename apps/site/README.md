@@ -18,14 +18,15 @@ pnpm preview    # serve dist/
 
 ## Updating
 
-- **A release:** `.claude/skills/release/scripts/site-version.mjs <version>` writes `src/data/release.json` (the
-  version and the DMG's size) from the published release. The download button links to
-  `releases/download/v<version>/Ardia-<version>.dmg`. Run it for a nightly too: it moves only `linux`, the version
-  whose `Ardia-<version>-linux-x64.tar.xz` Linux visitors get, and only when that release has the tarball.
+- **A release:** Run `.claude/skills/release/scripts/site-version.mjs <version>` after publication and commit
+  `src/data/release.json` with any Nix pin and README changes. Stable updates the Mac DMGs. Both channels advance
+  `linux` when the x64 tarball ships and `windows` when both GPUI installers ship. Release requests a site build
+  after publishing either platform. Each CI site build runs `site-version.mjs --published` to check newer release
+  notes against GitHub and update only those two pins in the build checkout. A skipped platform keeps its last download.
 - **Who sees which download:** `Device.astro` sets `data-device`, `data-os`, `data-pc` (`windows` or `linux` on a
   desktop) and `data-arch="arm"` (Windows on Arm, when the browser says so through `userAgentData`). The
   `.not-pc`, `.windows-only`, `.linux-only`, `.x64-only` and `.arm-only` classes in `global.css` follow them; Windows
-  installers come from the `windows-alpha` prerelease, which every release refreshes. Locally, check a platform with a
+  installers use `releases/download/v<version>/Ardia-<version>-windows-<arch>-setup.exe`. Locally, check a platform with a
   different user agent (devtools' device toolbar).
 - **Release notes:** `/release-notes` renders the repo's `apps/site/src/content/release-notes/<version>.md` (one file per version,
   `src/content.config.ts`), newest first, each at `/release-notes#<version>`. The app opens that anchor after it

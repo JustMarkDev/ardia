@@ -93,12 +93,12 @@ For each fix:
      `ARDIA_ARCH=x86_64 .claude/skills/release/scripts/publish.sh <version>` after the Apple Silicon publish
      (`.agents/guides/releasing-reference.md` › Intel Macs).
    - Site: pushing the notes redeploys it (`.github/workflows/deploy.yml`), so the after-update tab finds the nightly's
-     entry; check the deploy run finished (no claims or screenshots). The Mac nightly link and the Windows installers
-     (`windows-alpha`) never change. The Linux download is versioned: once the release is published, run
-     `.claude/skills/release/scripts/site-version.mjs <version>`. It points `release.json`'s `linux` at the nightly when
-     the release carries `Ardia-<version>-linux-x64.tar.xz` and updates `nix/nightly.json` from that asset's SHA-256.
-     Without the tarball both stay unchanged. Commit the nightly pin with the site change as
-     "Site: Linux download <version>" and push (another deploy). The default Nix output stays on stable.
+     entry; check the deploy run finished (no claims or screenshots). The Mac nightly links stay fixed.
+     Release requests a fresh site build after publishing Windows or Linux. The build resolves their latest published
+     versions without writing to the branch. Run `.claude/skills/release/scripts/site-version.mjs <version>` to
+     record the same pins in `release.json`. Both Windows installers must be uploaded for `windows` to advance.
+     A Linux x64 tarball advances `linux` and updates `nix/nightly.json` from its SHA-256. Commit the changed
+     files together as "Site: desktop downloads <version>". The default Nix output stays on stable.
    - Report in two lines: the version, the fix, the smoke result and the quick gate's verdict.
 
 **Batches, cut lines and freezes.**
@@ -596,7 +596,8 @@ older version until this step. After a stable publish, point both at it:
 ```
 
 It reads the published DMG's size from GitHub, writes `apps/site/src/data/release.json` (`VERSION` and `DMG_SIZE`
-in `release.ts` come from it, `linux`, the Linux download, when the release has its tarball, and `intel`, the Intel Mac
+in `release.ts` come from it, `linux`, the Linux download, when the release has its tarball, `windows` when both
+GPUI installers are uploaded, and `intel`, the Intel Mac
 download, when it has `Ardia-<version>-x86_64.dmg`) and rewrites the README's links, labels and sizes.
 For a stable release with a Linux x64 tarball, it also writes `nix/stable.json` using GitHub's SHA-256 for that asset.
 Commit the updated Nix pin with the site metadata and README. If GitHub hasn't published the digest yet, rerun

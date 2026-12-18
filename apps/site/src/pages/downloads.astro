@@ -1,5 +1,6 @@
 ---
 import { getEntry } from "astro:content";
+import { linuxTarball, windowsInstaller } from "../data/desktopAssets";
 import { base, homeUrl, pagePath } from "../data/site";
 import Base from "../layouts/Base.astro";
 import Header from "../components/Header.astro";
@@ -21,7 +22,10 @@ import {
   REPO,
   TESTFLIGHT,
   VERSION,
+  WINDOWS_LABEL,
+  WINDOWS_NIGHTLY,
   WINDOWS_SETUP,
+  WINDOWS_VERSION,
 } from "../data/release";
 import { aboutArdiaPage, breadcrumbs, howToJsonLd } from "../data/jsonLd";
 
@@ -42,11 +46,11 @@ const jsonLd = [
       },
       {
         name: "Windows (10 & 11)",
-        text: "Download Ardia-Setup-x64.exe or Ardia-Setup-arm64.exe and run the self-updating per-user installer.",
+        text: `Download ${windowsInstaller(WINDOWS_VERSION, "x64")} or ${windowsInstaller(WINDOWS_VERSION, "arm64")} and run the self-updating per-user installer.`,
       },
       {
         name: "Linux (x86-64)",
-        text: `Download Ardia-${LINUX_VERSION}-linux-x64.tar.xz, unpack it, and run sudo ardia/install.sh.`,
+        text: `Download ${linuxTarball(LINUX_VERSION)}, unpack it, and run sudo ardia/install.sh.`,
       },
       {
         name: "iPhone, iPad & Android",
@@ -212,7 +216,7 @@ const linuxInstallCommand = "sudo ardia/install.sh";
                 </div>
                 <div class="badges">
                   <span class="badge current-badge" data-current-badge>Your device</span>
-                  <span class="badge version-badge">Nightly</span>
+                  <span class="badge version-badge">{WINDOWS_LABEL}</span>
                 </div>
               </div>
               <p class="platform-sub">Windows 10 & 11 · Per-user installer · Updates itself</p>
@@ -221,8 +225,8 @@ const linuxInstallCommand = "sudo ardia/install.sh";
                   class="btn win-x64-btn"
                   href={WINDOWS_SETUP.x64}
                   data-track="download_clicked"
-                  data-track-version="nightly"
-                  data-track-channel="nightly"
+                  data-track-version={WINDOWS_VERSION}
+                  data-track-channel={WINDOWS_NIGHTLY ? "nightly" : undefined}
                   data-track-platform="windows"
                   data-track-arch="x64"
                   data-track-location="downloads"
@@ -237,8 +241,8 @@ const linuxInstallCommand = "sudo ardia/install.sh";
                   class="btn win-arm-btn"
                   href={WINDOWS_SETUP.arm64}
                   data-track="download_clicked"
-                  data-track-version="nightly"
-                  data-track-channel="nightly"
+                  data-track-version={WINDOWS_VERSION}
+                  data-track-channel={WINDOWS_NIGHTLY ? "nightly" : undefined}
                   data-track-platform="windows"
                   data-track-arch="arm64"
                   data-track-location="downloads"

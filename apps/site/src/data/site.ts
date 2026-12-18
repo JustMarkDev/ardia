@@ -1,7 +1,7 @@
 export const HEADLINE = ["Room to", "browse."] as const;
 export const TAGLINE = HEADLINE.join(" ");
 
-export const base = import.meta.env.BASE_URL.replace(/\/$/, "");
+export const base = (import.meta.env?.BASE_URL ?? "/").replace(/\/$/, "");
 export const homeUrl = (site: URL | undefined) => new URL(`${base}/`, site).href;
 
 export const PAGES = {

@@ -1,5 +1,5 @@
 ---
-import { DMG, LINUX_NIGHTLY, LINUX_TARBALL, LINUX_VERSION, NIGHTLY, VERSION, WINDOWS_SETUP } from "../data/release";
+import { DMG, LINUX_NIGHTLY, LINUX_TARBALL, LINUX_VERSION, NIGHTLY, VERSION, WINDOWS_LABEL, WINDOWS_SETUP, WINDOWS_VERSION } from "../data/release";
 
 type Platform = "mac" | "windows-x64" | "windows-arm64" | "linux";
 interface Props {
@@ -26,16 +26,16 @@ interface Props {
 const { label, meta, class: className, location, nightly = false, glass = false, platform = "mac" } = Astro.props;
 
 const pc = {
-  "windows-x64": { href: WINDOWS_SETUP.x64, label: "Download for Windows", meta: "Nightly", only: "windows-only x64-only", arch: "x64" },
-  "windows-arm64": { href: WINDOWS_SETUP.arm64, label: "Download for Windows", meta: "Nightly, Arm", only: "windows-only arm-only", arch: "arm64" },
+  "windows-x64": { href: WINDOWS_SETUP.x64, label: "Download for Windows", meta: WINDOWS_LABEL, only: "windows-only x64-only", arch: "x64" },
+  "windows-arm64": { href: WINDOWS_SETUP.arm64, label: "Download for Windows", meta: `${WINDOWS_LABEL}, Arm`, only: "windows-only arm-only", arch: "arm64" },
   linux: { href: LINUX_TARBALL, label: "Download for Linux", meta: LINUX_NIGHTLY ? "Nightly, x86-64" : "x86-64", only: "linux-only", arch: "x64" },
 }[platform as Exclude<Platform, "mac">];
 const mac = !pc;
 const href = pc ? pc.href : nightly ? NIGHTLY : DMG;
 const shownLabel = label ?? pc?.label ?? "Download for Mac";
 const shownMeta = meta ?? pc?.meta ?? "Apple Silicon";
-const channel = pc ? (platform === "linux" && !LINUX_NIGHTLY ? undefined : "nightly") : nightly ? "nightly" : undefined;
-const version = platform === "linux" ? LINUX_VERSION : pc || nightly ? "nightly" : VERSION;
+const version = platform === "linux" ? LINUX_VERSION : pc ? WINDOWS_VERSION : nightly ? "nightly" : VERSION;
+const channel = version.includes("nightly") ? "nightly" : undefined;
 ---
 
 <a

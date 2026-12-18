@@ -1,0 +1,83 @@
+name: Deploy site
+
+on:
+  workflow_call:
+    secrets:
+      HEXCLAVE_SECRET_SERVER_KEY:
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  HEXCLAVE: ${{ github.workspace }}/infra/hexclave-cli/node_modules/.bin/hexclave
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      sha: ${{ steps.checkout.outputs.commit }}
+    steps:
+      - name: Parallel checkout
+        run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            apps/site/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -C apps/site install --frozen-lockfile
+      - name: Resolve published Windows and Linux downloads
+        run: node .agents/skills/release/scripts/site-version.mjs --published
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: infra/site/deploy.sh build
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: site-dist
+          path: infra/site/dist
+          retention-days: 1
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.build.outputs.sha }}
+          sparse-checkout: infra
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: site-dist
+          path: infra/site/dist
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+      - id: hexclave-deps
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: infra/hexclave-cli/node_modules
+          key: deploy-hexclave-nm-${{ runner.os }}-node24-${{ hashFiles('infra/hexclave-cli/package-lock.json') }}
+      - if: steps.hexclave-deps.outputs.cache-hit != 'true'
+        run: npm ci --prefix infra/hexclave-cli --ignore-scripts --no-audit --no-fund
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.hexclave-deps.outputs.cache-hit != 'true' }}
+        with:
+          path: infra/hexclave-cli/node_modules
+          key: deploy-hexclave-nm-${{ runner.os }}-node24-${{ hashFiles('infra/hexclave-cli/package-lock.json') }}
+      - run: infra/site/deploy.sh deploy
+        env:
+          HEXCLAVE_SECRET_SERVER_KEY: ${{ secrets.HEXCLAVE_SECRET_SERVER_KEY }}
