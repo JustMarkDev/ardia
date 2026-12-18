@@ -286,9 +286,9 @@ Windows attached checks are skipped when every changed path is macOS-only. Pushe
 Release preflight requires a passing full run for the commit being built, or, when gpui.yml skipped that commit
 because it touches none of those paths, for the newest main commit before it with the same GPUI sources.
 
-Ubuntu and macOS jobs use nextest, one process per test. Windows lists each test binary and runs
-its tests in process, in small exact-name libtest chunks dealt round-robin to one worker per core,
-because a process per test costs about 60 ms there and cancels out the parallelism. Either way a
+macOS uses nextest, one process per test. Linux and Windows shards list each archived test binary and run
+small exact-name libtest chunks on one worker per core. The scheduler assigns heavier chunks first to the
+least loaded shard, accounting for serial tests and Windows harnesses. Either way a
 sweep that runs for a minute holds one core while every other test finishes around it. Split such a sweep into one test
 per case or part, with a test that proves the parts still cover every case (`config_matrix`,
 `nested_fold` and `command_routes` show the pattern). Windows runs `race_lab::` chunks first and two at a time.
@@ -315,11 +315,12 @@ the affected crates run on Windows); `focused` (`--harnesses focused`), one shar
 touches workspace, GPUI, or desktop harness files without Windows-specific code — focused runs skip doctests, while
 full runs still run them on shard 1; `none`, no Windows runner and a passing `GPUI Windows shards`
 notice, for the rest. `main`, release tags, explicit `--full` runs and a pull request labelled `full-ci` (read live on a re-run) run `all` across four shards; a workspace-wide PR plan (such as a `Cargo.lock` change) sets `full = true` for crate scope while keeping one `focused` Windows shard unless Windows-specific code changed.
-`GPUI Linux (x64)` is one job on a 32-vCPU Blacksmith runner that builds the test binaries once, runs them with
-nextest across every core, the doctests, the full-run shadow knockout and the attached harnesses, and saves the cache
-(`--shard 1/1`; `gpui-tests.py` still takes `--shard k/n` with nextest's `--partition count:k/n`).
-`GPUI Linux shards` checks its report the way the Windows job does, and the GPUI crates job needs it and reads the
-report.
+`GPUI Linux (x64) build` builds once, packs `gpui-linux-tests` and runs doctests. Full runs and scopes
+containing `ardia-app` or `ardia-ui` use 12 free `ubuntu-24.04` shards. Other scopes use one shard for
+one or two crates, then one per crate up to 12. The first shard reports doctests and the last runs the
+attached harnesses. `GPUI Linux shards` verifies every listed test passed exactly once across all reports.
+When tuning `LIBTEST_SINGLETON_WEIGHTS`, put specific names before broader prefixes. The log reports
+elapsed time for the whole chunk. Split suspected outliers before attributing that time to one test.
 macOS runs `webkit_native`, `webkit_tab_stores` and each `scale` part (`ARDIA_SCALE_PART`: owner with
 4x, auto-hiding sidebar, tabs on top) in a lane of its own beside nextest, runs the
 other standalone harnesses after it one at a time, and runs Clippy beside the test build (after it on a runner
@@ -328,9 +329,9 @@ with fewer than 6 cores, and stopped at once when the build fails) into
 lean. Add a harness to a parallel lane only when it uses its own scratch dir and port and never
 takes key focus. The GPUI crates
 job checks the inventories against the passing reports. Tests already marked ignored are counted
-separately. `GPUI Linux (x64)` and `GPUI lint (Linux)` run on `blacksmith-16vcpu-ubuntu-2404` and
-`blacksmith-8vcpu-ubuntu-2404` with Blacksmith's cache; `GPUI lint (Windows)` cross-compiles on
-`blacksmith-8vcpu-ubuntu-2404` with `cargo-xwin`, `GPUI Windows (x64) build` runs on
+separately. `GPUI Linux (x64) build` runs on `blacksmith-8vcpu-ubuntu-2404`. Both lint jobs use
+`blacksmith-4vcpu-ubuntu-2404` and `GPUI lint (Windows)` cross-compiles with `cargo-xwin`.
+`GPUI Windows (x64) build` runs on
 `blacksmith-8vcpu-windows-2025` with Blacksmith's per-commit cache, and its shards unpack the build archive on
 free `windows-latest`. `GPUI macOS (native)` runs on `blacksmith-12vcpu-macos-27`
 and the bundle on `blacksmith-6vcpu-macos-27`; those and the Windows test build skip a draft pull request unless it's labelled `full-ci` or `land`; marking it

@@ -354,7 +354,13 @@ test("gpui.yml builds GPUI Linux once on an 8-vCPU Blacksmith runner with mold a
   assert.doesNotMatch(linux, /matrix/, "one job builds the test binaries once instead of every shard building them");
   assert.match(linux, /^          use_mold: "true"$/m);
   assert.match(linux, /run_linux_os == 'true' && '--harnesses'/);
-  assert.match(linux, /^          name: gpui-linux-tests$/m);
+  const { plan, linux: build, "linux-test": shards } = YAML.parse(text).jobs;
+  assert.equal(plan.outputs.linux_shards, "${{ steps.scope.outputs.linux_shards }}");
+  const upload = build.steps.find((step) => step.with?.name === "gpui-linux-tests");
+  assert.equal(upload.with["compression-level"], 0);
+  assert.ok(shards.steps.some((step) => step.with?.name === upload.with.name));
+  assert.equal(shards.strategy["fail-fast"], false);
+  assert.equal(shards.strategy["max-parallel"], undefined);
   const linuxTest = text.match(/^  linux-test:\n((?: {4}[^\n]*\n|\n)+)/m)?.[1];
   assert.ok(linuxTest, "gpui.yml has a linux-test shard job");
   assert.match(linuxTest, /^    runs-on: ubuntu-24\.04$/m);

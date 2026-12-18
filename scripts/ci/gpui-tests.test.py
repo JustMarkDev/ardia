@@ -958,7 +958,7 @@ class RunnerTest(unittest.TestCase):
     def test_linux_starts_expensive_ui_sweeps_on_separate_shards_before_ordinary_batches(self):
         heavy = {
             "tests::titlebar_double_click_targets::double_clicking_any_top_bar_control_high_or_centred_never_zooms": 1000,
-            "tests::config_matrix::the_fast_matrix_matches_its_baseline_for_folds_in_the_sidebar": 700,
+            "tests::config_matrix::the_fast_matrix_matches_its_baseline_for_folds_in_the_sidebar": 1150,
             "tests::top_apps_boundary::a_row_swept_across_six_top_apps_and_collapsed_pinned_folders_never_flips_back": 1000,
             "tests::top_apps_boundary::a_row_swept_across_nine_top_apps_and_collapsed_pinned_folders_never_flips_back": 1000,
             "tests::nested_fold::nested_folds_of_400_tabs_with_the_active_tab_outside_stay_inside_the_frame_budget": 150,
@@ -986,25 +986,31 @@ class RunnerTest(unittest.TestCase):
             for layout in ("three", "six", "nine", "balanced")
         ]
         titlebar = "tests::titlebar_double_click_targets::double_clicking_any_top_bar_control_high_or_centred_never_zooms"
+        folds = "tests::config_matrix::the_fast_matrix_matches_its_baseline_for_folds_in_the_sidebar"
+        displays = "tests::top_apps_scale::top_apps_keep_their_columns_on_1x_and_3x_displays"
+        placement = "groups_placement_io_scale::scale_benchmarks_groups_placement_cycle_pin_unload_and_bookmarks"
+        cold_init = "race_lab::cold_init::class3_sync_cold_init"
         ui = [
-            *sweeps, titlebar,
+            *sweeps, titlebar, folds, displays,
             "tests::top_apps_boundary::a_row_held_at_the_edge_of_six_top_apps_settles_from_above",
             "tests::top_apps_boundary::a_row_held_at_the_edge_of_six_top_apps_settles_from_below",
-            "tests::top_apps_scale::top_apps_keep_their_columns_on_1x_and_3x_displays",
             "tests::top_apps_scale::top_apps_keep_their_columns_at_every_fractional_scale",
-            "tests::config_matrix::the_fast_matrix_matches_its_baseline_for_folds_in_the_sidebar",
+            "tests::config_matrix::the_fast_matrix_matches_its_baseline_for_keys_in_the_sidebar",
+            "tests::config_matrix::the_fast_matrix_matches_its_baseline_for_folds_in_the_top_strip",
             *(f"tests::nested_fold::nested_folds_of_400_tabs_with_the_active_tab_{active}_stay_inside_the_frame_budget"
               for active in ("inner", "outer", "outside")),
         ]
         state = [
             "store::a_stale_base_is_refused_so_a_dispatch_in_between_is_never_lost",
-            "groups_placement_io_scale::scale_benchmarks_groups_placement_cycle_pin_unload_and_bookmarks",
+            placement,
             "reduce_scale::a_page_update_and_a_tab_switch_cost_at_scale",
             "action_sequences::any_sequence_of_actions_keeps_the_state_consistent",
         ]
         app = [
+            cold_init,
             "race_lab::control_writes::class6_a_reply_only_writes_while_its_request_is_still_the_latest",
             "adopt::tests::backup_manifest_scan_and_partial_limits_are_enforced",
+            "gpui_chaos_isolation::seeded_shared_top_apps_and_link_isolation",
             "os_secrets::secret_service::test",
         ]
         standard = [
@@ -1012,18 +1018,22 @@ class RunnerTest(unittest.TestCase):
             ("ardia-state", "integration", ("test",), Path("state"), self.scratch),
             ("ardia-ui", "ardia_ui", ("lib",), Path("ui"), self.scratch),
         ]
-        ordinary = [f"store::fast_{n}" for n in range(800)]
+        ordinary = [f"store::fast_{n}" for n in range(1600)]
         with patch.object(gpui, "list_libtests", side_effect=[[], app, [], state + ordinary, [], ui]):
             jobs, expected, _ = gpui.linux_libtest_jobs(standard, [row[0] for row in standard])
         shards = [gpui.shard_libtest_jobs(jobs, i, 5) for i in range(1, 6)]
         self.assertCountEqual((j.identity(n) for shard in shards for j in shard for n in j.names), expected)
         weights = [sum(j.weight for j in shard) for shard in shards]
         self.assertLessEqual(max(weights) - min(weights), 4)
-        full_shards = [gpui.shard_libtest_jobs(jobs, i, 8) for i in range(1, 9)]
-        self.assertCountEqual((j.identity(n) for shard in full_shards for j in shard for n in j.names), expected)
-        full_weights = [sum(j.weight for j in shard) for shard in full_shards]
-        self.assertLessEqual(max(full_weights), min(full_weights) * 1.03)
-        leaders = set(sweeps + [titlebar])
+        leaders = {*sweeps, titlebar, folds, cold_init}
+        for count in (8, 12):
+            partitions = [gpui.shard_libtest_jobs(jobs, i, count) for i in range(1, count + 1)]
+            self.assertCountEqual((j.identity(n) for shard in partitions for j in shard for n in j.names), expected)
+            loads = [sum(j.weight for j in shard) for shard in partitions]
+            self.assertLessEqual(max(loads), min(loads) * 1.03)
+            if count == 12:
+                slow = leaders | {placement, displays}
+                self.assertEqual(sum(any(j.names[0] in slow for j in shard) for shard in partitions), len(slow))
         outliers = set(ui + state)
         for shard in shards:
             started = []
@@ -1038,6 +1048,35 @@ class RunnerTest(unittest.TestCase):
                 if outliers.intersection(job.names):
                     self.assertEqual(len(job.names), 1)
                     self.assertGreater(job.weight, gpui.LIBTEST_SECRET_SERVICE_WEIGHT)
+
+    def test_linux_splits_slow_ui_and_app_batches_and_frontloads_timeouts(self):
+        ui = [
+            "onboarding::setup_code::tests::lines_describe_what_a_code_brings",
+            "sidebar::strip_counts::tests::scrolls_stalls_and_picks_after_a_scroll_are_counted_per_strip",
+            "tests::ntp_placement::command_t_in_minimalism_after_an_engine_backed_new_tab_opens_the_command_bar",
+            "tests::toast_frames::copying_again_keeps_the_shown_toast_in_place_instead_of_dropping_it_in_again",
+            "popovers::toast::tests::a_pointer_that_jumps_to_the_next_toast_restarts_the_one_it_left",
+            "site::tests::prompt_input_waits_for_the_prompt_to_settle",
+            "tests::peek_split_find::peek_commands_close_promote_zoom_mute_and_find_act_on_the_peek",
+            "tests::window_forget::a_closed_browser_window_leaves_no_per_window_state_behind",
+        ]
+        app = [
+            "extension_package::tests::missing_manifest_and_bad_locales_answer_the_old_errors",
+            "notifications::platform::freedesktop::tests::an_unanswered_fresh_portal_post_is_withdrawn_using_its_reserved_id",
+            "shutdown_exit::a_write_that_finishes_but_fails_still_lets_the_quit_end_with_exit_0",
+        ]
+        standard = [
+            ("ardia-app", "ardia_app", ("lib",), Path("app"), self.scratch),
+            ("ardia-ui", "ardia_ui", ("lib",), Path("ui"), self.scratch),
+        ]
+        with patch.object(gpui, "list_libtests", side_effect=[[], app, [], ui]):
+            jobs, expected, _ = gpui.linux_libtest_jobs(standard, ["ardia-app", "ardia-ui"])
+        shards = [gpui.shard_libtest_jobs(jobs, i, 12) for i in range(1, 13)]
+        self.assertCountEqual((j.identity(n) for shard in shards for j in shard for n in j.names), expected)
+        self.assertEqual(sum(bool(shard) for shard in shards), len(expected))
+        weights = {job.names[0]: job.weight for job in jobs}
+        for timeout in app[1:]:
+            self.assertGreater(weights[timeout], weights[app[0]])
 
     def test_shard_libtest_jobs_spreads_heavy_singletons_and_race_jobs_evenly(self):
         app, integ, ui = Path("a.exe"), Path("i.exe"), Path("u.exe")
@@ -2391,13 +2430,13 @@ class ScopeTest(unittest.TestCase):
         self.assertTrue(all(full[f"run_{flag}"] for flag in flags))
         self.assertFalse(full["macos_all_tests"])
         self.assertEqual(full["windows_tests"], "focused")
-        self.assertEqual(full["linux_shards"], list(range(1, 9)))
+        self.assertEqual(full["linux_shards"], list(range(1, 13)))
         self.assertEqual(full["windows_shards"], [1, 2])
-        for size, count in ((1, 1), (2, 1), (3, 3), (6, 6), (8, 8), (9, 8)):
+        for size, count in ((1, 1), (2, 1), (3, 3), (6, 6), (8, 8), (9, 9), (12, 12), (13, 12)):
             names = {f"crate-{i}" for i in range(size)}
             self.assertEqual(self.planner.shard_list(names, self.planner.LINUX_SHARDS), list(range(1, count + 1)))
         for name in ("ardia-app", "ardia-ui"):
-            self.assertEqual(self.planner.shard_list({name}, self.planner.LINUX_SHARDS), list(range(1, 9)))
+            self.assertEqual(self.planner.shard_list({name}, self.planner.LINUX_SHARDS), list(range(1, 13)))
         self.assertEqual(self.planner.shard_list({"ardia-app"}, self.planner.WINDOWS_SHARDS), list(range(1, 6)))
         self.assertIn("ardia-state", full["windows_test_crates_csv"])
         self.assertNotIn("gpui_macos", full["windows_test_crates_csv"])
@@ -3391,17 +3430,17 @@ class WindowsArchiveTest(unittest.TestCase):
             archive = self.root / "linux-tests.tar.zst"
             archive.write_bytes(b"z")
             gpui.pack_linux_tests([sample], archive, self.root)
-        self.assertIn("-5", piped.call_args.args[1])
+        self.assertIn("-6", piped.call_args.args[1])
         self.assertNotIn("-1", piped.call_args.args[1])
         self.assertIn("-T0", piped.call_args.args[1])
-        self.assertIn("--long=29", piped.call_args.args[1])
+        self.assertIn("--long=30", piped.call_args.args[1])
         self.assertIn("--zstd=ldmMinMatch=32", piped.call_args.args[1])
         (self.root / gpui.LINUX_TESTS_MANIFEST).write_text(json.dumps({
             "packages": [], "harnesses": [], "executables": [], "standard": [], "doctests": 0, "ignored_doctests": 0,
         }))
         with patch.object(gpui, "pipe") as unpack, patch.object(gpui, "zstd_program", return_value="zstd"):
             gpui.load_linux_tests(self.root, [], [])
-        self.assertIn("--long=29", unpack.call_args.args[0])
+        self.assertIn("--long=30", unpack.call_args.args[0])
 
     def test_pack_linux_tests_strips_unneeded_elf_symbols_without_mutating_originals(self):
         elf_ok = self.put("target/debug/deps/app-1", b"\x7fELForiginal-debug-payload")

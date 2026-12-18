@@ -91,20 +91,32 @@ LIBTEST_RACE_CHUNK_TESTS = 1
 CONTROL_WRITE_ORDERINGS = "race_lab::control_writes::class6_a_reply_only_writes_while_its_request_is_still_the_latest"
 WINDOWS_RACE_WEIGHTS = {CONTROL_WRITE_ORDERINGS: 5400}
 LIBTEST_SINGLETON_WEIGHTS = (
+    ("race_lab::cold_init::class3_sync_cold_init", 1320),
+    ("tests::config_matrix::the_fast_matrix_matches_its_baseline_for_folds_in_the_sidebar", 1150),
+    ("tests::top_apps_boundary::a_row_swept_across_balanced_", 1050),
     ("tests::titlebar_double_click_targets::double_clicking_any_top_bar_control_high_or_centred_never_zooms", 1000),
     ("tests::top_apps_boundary::a_row_swept_across_", 1000),
     (CONTROL_WRITE_ORDERINGS, 900),
-    ("tests::config_matrix::the_fast_matrix_matches_its_baseline_for_folds_in_the_sidebar", 700),
+    ("groups_placement_io_scale::scale_benchmarks_groups_placement_cycle_pin_unload_and_bookmarks", 870),
+    ("tests::config_matrix::the_fast_matrix_matches_its_baseline_for_keys_in_the_sidebar", 740),
+    ("tests::config_matrix::the_fast_matrix_matches_its_baseline_for_folds_in_the_top_strip", 630),
+    ("tests::top_apps_scale::top_apps_keep_their_columns_on_1x_and_3x_displays", 540),
     ("gpui_chaos_isolation::seeded_shared_top_apps_and_link_isolation", 520),
     ("adopt::tests::backup_manifest_scan_and_partial_limits_are_enforced", 500),
     ("store::a_stale_base_is_refused_so_a_dispatch_in_between_is_never_lost", 500),
     ("tests::top_apps_boundary::a_row_held_at_the_edge_of_six_top_apps_", 480),
-    ("groups_placement_io_scale::scale_benchmarks_groups_placement_cycle_pin_unload_and_bookmarks", 440),
     ("store::harness::scenarios::the_store_keeps_every_invariant_at_every_crash_point_and_failed_write", 400),
     ("reduce_scale::a_page_update_and_a_tab_switch_cost_at_scale", 340),
+    ("tests::ntp_placement::command_t_in_minimalism_after_an_engine_backed_new_tab_", 320),
+    ("tests::toast_frames::copying_again_keeps_the_shown_toast_", 320),
+    ("shutdown_exit::a_", 300),
+    ("shutdown_exit::stalled_sync_", 300),
+    ("notifications::platform::freedesktop::tests::an_unanswered_", 300),
     ("store::harness::scenarios::migrating_each_legacy_shape_keeps_the_safety_invariants_at_every_crash_point", 300),
     ("tests::config_matrix::the_fast_matrix_matches_its_baseline_for_", 250),
     ("tests::top_apps_scale::top_apps_keep_their_columns_", 240),
+    ("tests::peek_split_find::peek_commands_close_promote_zoom_mute_and_find_", 230),
+    ("tests::window_forget::a_closed_browser_window_leaves_no_per_window_state_", 230),
     ("fast::tests::layers_oracle::frames_drawn_through_scroll_layers_", 220),
     ("fast::tests::layers_oracle::list_frames_drawn_through_scroll_layers_", 220),
     ("fast::tests::layers_oracle::accessibility_trees_built_through_scroll_layers_", 220),
@@ -116,6 +128,11 @@ LIBTEST_SINGLETON_WEIGHTS = (
     ("race_lab::", 40),
     ("adopt::tests::", 20),
     ("shutdown_exit::", 20),
+    ("onboarding::setup_code::tests::lines_describe_what_a_code_brings", 20),
+    ("sidebar::strip_counts::tests::scrolls_stalls_and_picks_after_a_scroll_", 20),
+    ("popovers::toast::tests::a_pointer_that_jumps_to_the_next_toast_", 20),
+    ("site::tests::prompt_input_waits_for_the_prompt_to_settle", 20),
+    ("extension_package::tests::missing_manifest_and_bad_locales_", 20),
 )
 WINDOWS_HARNESS_WEIGHTS = {
     ("gpui_platform", "attached_windows"): 720,
@@ -142,7 +159,7 @@ MACOS_CLIPPY_CRATES = frozenset({"ardia-webkit", "ardia-engine", "ardia-app", "a
 MACOS_ONLY_TEST_CRATES = frozenset({"gpui_macos", "gpui_apple", "ardia-webkit", "ardia-hotpatch"})
 LINUX_TESTS_MANIFEST = "manifest.json"
 LINUX_TESTS_ARCHIVE = "linux-tests.tar.zst"
-LINUX_ZSTD_WINDOW = "--long=29"
+LINUX_ZSTD_WINDOW = "--long=30"
 WINDOWS_TESTS_MANIFEST = "manifest.json"
 WINDOWS_TESTS_ARCHIVE = "tests.tar.zst"
 ELF_MAGIC = b"\x7fELF"
@@ -1725,7 +1742,7 @@ def pack_windows_tests(files, archive, root=REPO):
 
 def pack_linux_tests(files, archive, root=REPO):
     return pack_test_archive(
-        files, archive, root, ["-5", LINUX_ZSTD_WINDOW, "--zstd=ldmMinMatch=32"], strip_bin=strip_program(),
+        files, archive, root, ["-6", LINUX_ZSTD_WINDOW, "--zstd=ldmMinMatch=32"], strip_bin=strip_program(),
     )
 
 
