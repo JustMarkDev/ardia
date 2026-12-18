@@ -68,10 +68,6 @@ impl PlatformCapabilities {
         matches!(self.0, Platform::Windows)
     }
 
-    pub const fn held_pages_follow_the_card(self) -> bool {
-        !matches!(self.0, Platform::Linux)
-    }
-
     pub const fn app_handles_undo_redo(self) -> bool {
         !self.0.is_mac()
     }

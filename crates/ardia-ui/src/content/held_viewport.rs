@@ -46,38 +46,26 @@ pub struct PlacedSpan {
     pub vis_right: f32,
     pub vp_left: f32,
     pub vp_width: f32,
-    pub placed_left: f32,
     pub clipped: bool,
 }
 
 impl PlacedSpan {
     pub fn resting_offset(self) -> gpui::Point<gpui::ScaledPixels> {
-        let (dx, z) = (self.vp_left - self.placed_left, gpui::ScaledPixels(0.0));
+        let (dx, z) = (self.vp_left - self.vis_left, gpui::ScaledPixels(0.0));
         gpui::point(gpui::ScaledPixels(dx), z)
     }
 }
-
-pub(crate) const HELD_PAGES_FOLLOW_THE_CARD: bool =
-    ardia_state::platform::PlatformProfile::current()
-        .capabilities
-        .held_pages_follow_the_card();
 
 pub fn place_held_pane(px: f32, vis: Rect, hx: f32, vp: Rect, r: Raster) -> PlacedSpan {
     let (vis_left, vis_right) = r.snap_pane(px, vis.x, vis.w);
     let (vp_left, vp_right) = r.snap_pane(hx, vp.x, vp.w);
     let vp_width = vp_right - vp_left;
     let clipped = vp_width > vis_right - vis_left;
-    let placed_left = if clipped && !HELD_PAGES_FOLLOW_THE_CARD {
-        vp_left.clamp(vis_right - vp_width, vis_left)
-    } else {
-        vis_left
-    };
     PlacedSpan {
         vis_left,
         vis_right,
         vp_left,
         vp_width,
-        placed_left,
         clipped,
     }
 }
@@ -194,15 +182,13 @@ pub fn visible_devtools_rect(d: [f32; 2], p: PlacedSpan, c: Option<f32>, r: Rast
     let dim = |v: f32| f64::from(v.max(0.0).trunc());
     let (dw, dh) = (dim(d[0]), dim(d[1]));
     let (ui, ds) = r.sane();
-    let (vx, vw) = if p.clipped {
-        let l = f64::from((p.vis_left - p.placed_left) / ds).clamp(0.0, dw);
-        let ri = f64::from((p.vis_right - p.placed_left) / ds).clamp(l, dw);
-        (l, ri - l)
+    let vw = if p.clipped {
+        f64::from((p.vis_right - p.vis_left) / ds).clamp(0.0, dw)
     } else {
-        (0.0, dw)
+        dw
     };
     let vh = c.map_or(dh, |h| f64::from((h.max(0.0) * ui).trunc()).min(dh));
-    EngineRect::new(vx, 0.0, vw, vh)
+    EngineRect::new(0.0, 0.0, vw, vh)
 }
 
 pub fn wrap_clipped_slot(el: El, x: f32, r: Rect, hx: f32, v: Rect, window: &Window) -> El {
@@ -212,6 +198,7 @@ pub fn wrap_clipped_slot(el: El, x: f32, r: Rect, hx: f32, v: Rect, window: &Win
         return el;
     }
     let sc = s.sane().1;
+    let mut outer = div().relative().size_full().overflow_hidden();
     let (placed, width) = if let Some(area) = window.native_view_area() {
         let screen = Raster {
             interface: 1.0,
@@ -220,9 +207,10 @@ pub fn wrap_clipped_slot(el: El, x: f32, r: Rect, hx: f32, v: Rect, window: &Win
         let left = screen.device_dots(area.left().into());
         let right = screen.device_dots(area.right().into());
         let width = p.vp_width.min((right - left).max(0.0));
-        (p.placed_left.clamp(left, (right - width).max(left)), width)
+        outer = outer.max_w(gpui::px((right - p.vis_left).max(0.0) / sc));
+        (p.vis_left.max(left), width)
     } else {
-        (p.placed_left, p.vp_width)
+        (p.vis_left, p.vp_width)
     };
     let dx = gpui::px((placed - p.vis_left) / sc);
     let w = gpui::px(width / sc);
@@ -232,7 +220,6 @@ pub fn wrap_clipped_slot(el: El, x: f32, r: Rect, hx: f32, v: Rect, window: &Win
     } else {
         inner.h_full()
     };
-    let outer = div().relative().size_full().overflow_hidden();
     outer.child(inner).into_any_element()
 }
 

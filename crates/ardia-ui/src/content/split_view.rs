@@ -1943,7 +1943,9 @@ mod tests {
         let s = 600.0_f32 / 720.0;
         let st = r(9.0 + 289.0 * s, 1000.0 - 289.0 * s - 431.0 * s);
         let p = place_held_pane(st.x, loc(st), st.x, loc(st), raster((1., 2.)));
-        assert!(st.right() - st.w > st.x && !p.clipped && p.placed_left == p.vis_left);
+        assert!(
+            st.right() - st.w > st.x && !p.clipped && p.resting_offset() == gpui::Point::default()
+        );
     }
 
     #[test]

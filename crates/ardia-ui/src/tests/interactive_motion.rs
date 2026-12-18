@@ -36,6 +36,7 @@ fn holds_interactive_motion(browser: &Browser, cx: &mut TestAppContext) -> bool 
 
 #[gpui::test]
 fn a_profile_switch_from_the_keyboard_slides_on_interactive_frames(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let (browser, _, work) = with_work_profile(cx);
     end_input_hold(&browser, cx);
     browser.switch_profile(cx, &work);
@@ -264,17 +265,6 @@ fn long_swipes_retire_rasters_in_batches_and_release_the_last_batch_on_exit(
     }
 }
 
-fn assert_page_follows_the_card(page_x: f32, visible_x: f32) {
-    if crate::content::held_viewport::HELD_PAGES_FOLLOW_THE_CARD {
-        assert_eq!(page_x, visible_x, "the page isn't glued to the card edge");
-    } else {
-        assert!(
-            page_x <= visible_x,
-            "the page left the window: {page_x} {visible_x}"
-        );
-    }
-}
-
 #[gpui::test]
 fn dock_slide_holds_the_native_page_width_and_glues_it_to_the_card(cx: &mut TestAppContext) {
     use crate::sidebar::motion_clock;
@@ -282,12 +272,29 @@ fn dock_slide_holds_the_native_page_width_and_glues_it_to_the_card(cx: &mut Test
     use std::time::Duration;
 
     let _clock = SteppedClock::start();
-    for side in [SidebarSide::Left, SidebarSide::Right] {
+    for (side, frame) in [
+        (SidebarSide::Left, None),
+        (SidebarSide::Right, None),
+        (SidebarSide::Left, Some(0)),
+        (SidebarSide::Left, Some(8)),
+    ] {
+        let _linux = frame
+            .map(|_| super::support::DrawnPlatform::on(cx, ardia_state::platform::Platform::Linux));
         let browser = Browser::open(cx);
         browser.patch(
             cx,
             ardia_state::settings::SettingsPatch::new().set("sidebarSide", side),
         );
+        if let Some(frame) = frame {
+            browser.patch(cx, Patch::new().set("pageFrame", frame));
+            cx.simulate_window_scale_factor_change(browser.handle.into(), 1.5);
+            cx.simulate_window_decorations_change(
+                browser.handle.into(),
+                gpui::Decorations::Client {
+                    tiling: gpui::Tiling::default(),
+                },
+            );
+        }
         browser.host.set_native_views(
             browser.active(),
             Some(ardia_engine::NativeViewHandle(
@@ -301,12 +308,23 @@ fn dock_slide_holds_the_native_page_width_and_glues_it_to_the_card(cx: &mut Test
                 let scene = window.rendered_scene().flatten_groups();
                 let page = scene.attached_native_views().next().expect("native page");
                 let visible = page.bounds.intersect(&page.content_mask.bounds);
-                (
-                    page.layout_size.width.0,
-                    visible.size.width.0,
-                    page.bounds.origin.x.0,
-                    visible.origin.x.0,
-                )
+                assert_eq!(
+                    page.bounds.left(),
+                    visible.left(),
+                    "the page must follow the card edge"
+                );
+                if frame.is_some() {
+                    let area = window.native_view_area().expect("rounded client frame");
+                    let card = window.debug_bounds("page").expect("drawn page card");
+                    let scale = window.scale_factor();
+                    assert_eq!(
+                        page.bounds.left().0,
+                        snap_dev(card.left().max(area.left()), scale),
+                        "the native page must track the drawn card inside the client frame"
+                    );
+                    assert!(visible.right() <= window.pixel_snap(area.right()).scale(scale));
+                }
+                (page.layout_size.width.0, visible.size.width.0)
             })
         };
         let docked = render(cx);
@@ -318,10 +336,9 @@ fn dock_slide_holds_the_native_page_width_and_glues_it_to_the_card(cx: &mut Test
         let mut last_visible = first.1;
         for _ in 0..6 {
             motion_clock::advance(Duration::from_millis(16));
-            let (width, visible, page_x, visible_x) = render(cx);
+            let (width, visible) = render(cx);
             assert_eq!(width, held, "the undocking page is resized mid-slide");
             assert!(visible >= last_visible, "the card shrank while undocking");
-            assert_page_follows_the_card(page_x, visible_x);
             last_visible = visible;
         }
         assert!(last_visible > docked.1);
@@ -348,17 +365,21 @@ fn dock_slide_holds_the_native_page_width_and_glues_it_to_the_card(cx: &mut Test
         );
         for _ in 0..6 {
             motion_clock::advance(Duration::from_millis(16));
-            let (width, _, page_x, visible_x) = render(cx);
+            let (width, _) = render(cx);
             assert_eq!(width, held, "the docking page is resized mid-slide");
-            assert_page_follows_the_card(page_x, visible_x);
         }
         motion_clock::advance(Duration::from_millis(500));
         let settled = render(cx);
-        assert_eq!((settled.0, settled.1), (docked.0, docked.1));
+        assert_eq!(settled, docked);
         browser.toggle_sidebar(cx);
         motion_clock::advance(Duration::from_millis(500));
         let expanded = render(cx);
-        assert_eq!((expanded.0, expanded.1), (held, held));
+        assert_eq!(expanded, (held, held));
+        browser.toggle_sidebar(cx);
+        for _ in 0..8 {
+            motion_clock::advance(Duration::from_millis(16));
+            assert_eq!(render(cx).0, held);
+        }
         browser.update(cx, |_, window, _| window.remove_window());
     }
 }
@@ -1185,10 +1206,8 @@ fn check_devtools_docking(p: &mut PanelProbe<'_>, t: &TabId, bar: &str, cx: &mut
         set_dt(b, t, 2, 120.0, psize(cx));
         toggle(cx);
         let (f0, f1) = (p.step(40, cx)[0], p.step(110, cx)[0]);
-        let follows = crate::content::held_viewport::HELD_PAGES_FOLLOW_THE_CARD;
-        let landed = if follows { f1.5 == f0.5 } else { f1.5[3] > 0. };
         assert!(
-            f0.4 && f0.5[3] == 0. && f0.5[2] > 0. && f1.4 && landed,
+            f0.4 && f0.5[3] == 0. && f0.5[2] > 0. && f1.4 && f1.5 == f0.5,
             "{f0:?} {f1:?}"
         );
         p.hit_edge(cx, false, false, "left-dt");

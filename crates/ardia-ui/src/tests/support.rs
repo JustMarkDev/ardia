@@ -576,13 +576,13 @@ impl Browser {
 
     pub fn settle_rows(&self, cx: &mut TestAppContext) {
         let frame = std::time::Duration::from_millis(16);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let deadline = crate::sidebar::motion_clock::now() + Duration::from_secs(10);
         let window = self.window.as_str().to_owned();
         let mut last = self.bounds(cx, "new-tab-row");
         let mut still = 0;
         while still < 2 {
             assert!(
-                std::time::Instant::now() < deadline,
+                crate::sidebar::motion_clock::now() < deadline,
                 "the sidebar rows never came to rest"
             );
             if crate::sidebar::motion_clock::stepped() {
