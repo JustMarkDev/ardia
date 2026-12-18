@@ -947,22 +947,9 @@ impl AppCoordinator {
         if let Some(read) = WEBKIT_READ_FIXTURE.with(|fixture| fixture.borrow_mut().take()) {
             return read(completed, still);
         }
-        #[cfg(target_os = "macos")]
-        {
-            native::read_with_cookie_completion(
-                profile,
-                domains,
-                origins,
-                completed,
-                still,
-                move || liveness.has_foreground_waiter(),
-            )
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = (profile, domains, origins, completed, still, liveness);
-            futures::future::ready(None).boxed_local()
-        }
+        read_with_cookie_completion(profile, domains, origins, completed, still, move || {
+            liveness.has_foreground_waiter()
+        })
     }
 
     async fn read_webkit_with_grants(
@@ -1014,15 +1001,7 @@ impl AppCoordinator {
         if let Some(write) = WEBKIT_WRITE_FIXTURE.with(|fixture| fixture.borrow_mut().take()) {
             return write(set, storage, still, submitted);
         }
-        #[cfg(target_os = "macos")]
-        {
-            native::write_tracked(profile, epoch, set, remove, storage, still, Some(submitted))
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = (profile, epoch, set, remove, storage, still, submitted);
-            futures::future::ready(None).boxed_local()
-        }
+        write_tracked(profile, epoch, set, remove, storage, still, Some(submitted))
     }
 
     async fn write_chromium(&self, plan: &mut CarryWrite) -> Option<ChromiumWritten> {

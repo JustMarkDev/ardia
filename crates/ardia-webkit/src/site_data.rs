@@ -32,7 +32,10 @@ pub use ledger::*;
 pub use merge::{
     CarryCause, Merged, SiteReach, SourceWins, merge_into, merge_site_cookies, merge_site_storage,
 };
-pub use platform::{WebKitClearSnapshot, execute_webkit_site_clear, snapshot_webkit_site_clear};
+pub use platform::{
+    WebKitClearSnapshot, execute_webkit_site_clear, read_with_cookie_completion,
+    snapshot_webkit_site_clear, write_tracked,
+};
 pub use writes::*;
 
 pub type StillWanted = std::rc::Rc<dyn Fn() -> bool>;

@@ -10,8 +10,6 @@ pub mod links;
 pub mod oauth;
 pub mod outside;
 pub mod owner_check;
-#[cfg(windows)]
-mod owner_check_windows;
 pub mod pin_choices;
 pub mod policy;
 pub mod profile_sync;

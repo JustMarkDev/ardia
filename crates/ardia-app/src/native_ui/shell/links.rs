@@ -1,20 +1,10 @@
 const HANDED_OFF_SCHEMES: [&str; 3] = ["mailto", "https", "http"];
 
-fn external_link(link: &str) -> Option<url::Url> {
+pub(super) fn external_link(link: &str) -> Option<url::Url> {
     let parsed = url::Url::parse(link.trim()).ok()?;
     let handed_off = HANDED_OFF_SCHEMES.contains(&parsed.scheme());
     let addressed = parsed.scheme() == "mailto" || parsed.host_str().is_some_and(|h| !h.is_empty());
     (handed_off && addressed).then_some(parsed)
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn open_link(link: &str, background: bool) {
-    if !background
-        && !external_link(link)
-            .is_some_and(|url| super::os::open(std::path::Path::new(url.as_str())))
-    {
-        log::info!("the desktop couldn't open an external link");
-    }
 }
 
 #[cfg(test)]

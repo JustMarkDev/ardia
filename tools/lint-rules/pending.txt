@@ -68,7 +68,7 @@ process-wide-mutable-static crates/ardia-webkit/src/downloads/macos.rs WebKit do
 process-wide-mutable-static crates/ardia-webkit/src/file_panel.rs WebKit file-panel answerer hook installed once per process; candidate for Bridge
 process-wide-mutable-static crates/ardia-app/src/webkit/logins.rs WebKit login book; per-coordinator, candidate for Bridge
 process-wide-mutable-static crates/ardia-app/src/webkit/media.rs WebKit media book; per-coordinator, candidate for Bridge
-process-wide-mutable-static crates/ardia-webkit/src/notification_hub.rs the notification responder and responses waiting for it, one notification-center delegate per process
+process-wide-mutable-static crates/ardia-webkit/src/notification_hub/macos.rs the notification responder and responses waiting for it, one notification-center delegate per process
 process-wide-mutable-static crates/ardia-app/src/webkit/notifications.rs WebKit notification book and a weak handle to its coordinator; candidate for Bridge
 process-wide-mutable-static crates/ardia-webkit/src/page_events.rs page events by tab; per-tab state, candidate for Bridge
 process-wide-mutable-static crates/ardia-webkit/src/retiring.rs WebKit pages being retired by tab; per-tab state, candidate for Bridge

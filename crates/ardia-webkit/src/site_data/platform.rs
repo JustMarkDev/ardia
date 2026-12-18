@@ -1,7 +1,32 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use futures::FutureExt as _;
 use futures::future::LocalBoxFuture;
+
+use super::{MutationSubmitted, PageCookie, StillWanted, StorageChange, WebKitRead, WebKitWritten};
+
+pub fn read_with_cookie_completion(
+    _profile: &str,
+    _domains: &[String],
+    _origins: &[String],
+    _completed: impl FnOnce() + 'static,
+    _still: StillWanted,
+    _foreground: impl Fn() -> bool + 'static,
+) -> LocalBoxFuture<'static, Option<WebKitRead>> {
+    futures::future::ready(None).boxed_local()
+}
+
+pub fn write_tracked(
+    _profile: &str,
+    _epoch: u64,
+    _set: Vec<PageCookie>,
+    _remove: Vec<PageCookie>,
+    _storage: BTreeMap<String, StorageChange>,
+    _still: Option<StillWanted>,
+    _submitted: Option<MutationSubmitted>,
+) -> LocalBoxFuture<'static, Option<WebKitWritten>> {
+    futures::future::ready(None).boxed_local()
+}
 
 pub(super) fn cancel_queued_writes(_: &str) -> usize {
     0

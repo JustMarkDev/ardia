@@ -247,7 +247,7 @@ fn xdg_open(path: &Path) -> bool {
     }
 }
 
-pub(super) fn open_file(path: &Path) -> super::Opening {
+pub fn open_file(path: &Path) -> super::Opening {
     Box::pin(std::future::ready(open(path)))
 }
 

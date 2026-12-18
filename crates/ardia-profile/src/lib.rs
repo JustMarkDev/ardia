@@ -3,6 +3,7 @@ mod hist;
 mod names;
 mod record;
 pub mod report;
+#[cfg_attr(target_os = "macos", path = "runloop/macos.rs")]
 mod runloop;
 pub mod strict;
 pub mod trace;

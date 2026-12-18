@@ -33,7 +33,7 @@ pub fn move_to_trash(path: &Path) -> Trashed {
     }
 }
 
-pub(super) fn open_file(path: &Path) -> super::Opening {
+pub fn open_file(path: &Path) -> super::Opening {
     Box::pin(std::future::ready(open(path)))
 }
 

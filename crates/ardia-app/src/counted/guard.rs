@@ -273,10 +273,10 @@ const REVIEWED: &[(&str, &str)] = &[
         "webkit/downloads/macos/transfer.rs command block",
         "no-telemetry",
     ),
-    ("webkit/dropdown.rs watch block", "per-event"),
+    ("webkit/dropdown/macos.rs watch block", "per-event"),
     ("webkit/media.rs watch block", "per-event"),
     (
-        "webkit/notification_hub.rs register_category block",
+        "webkit/notification_hub/macos.rs register_category block",
         "no-telemetry",
     ),
     (

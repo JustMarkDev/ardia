@@ -25,6 +25,7 @@ mod tests {
         "webkit/autofill.rs BOOK",
         "webkit/logins.rs BOOK",
         "webkit/media.rs BOOK",
+        "webkit/notification_hub/macos.rs PENDING",
         "webkit/notifications.rs BOOK",
         "webkit/page_safety.rs HISTORY_HOOKS",
         "webkit/retiring.rs RETIRED",
