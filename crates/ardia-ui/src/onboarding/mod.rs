@@ -515,7 +515,8 @@ impl OnboardingWindowView {
     }
 
     pub(crate) fn theme_editor_card(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let profile = self.state.profile(self.profile().as_str())?.clone();
+        let subject = self.profile();
+        let profile = self.state.profile(subject.as_str())?;
         let original =
             crate::theme_editor::preset_starting_theme(profile.color.preset().spec().swatch);
         let editing = profile
@@ -571,26 +572,28 @@ impl OnboardingWindowView {
             }) as crate::theme_editor::Action
         });
         let weak = cx.weak_entity();
-        let host = self.host.clone();
-        let current = editing.clone();
-        let on_texture_menu: crate::theme_editor::Action = Rc::new(move |window, cx| {
-            let Some(reply) = host.show_menu(crate::theme_editor::texture_menu_items(
-                current.look.texture,
-            )) else {
-                return;
-            };
-            let weak = weak.clone();
-            let current = current.clone();
-            window
-                .spawn(cx, async move |cx| {
-                    if let Ok(Some(id)) = reply.await
-                        && let Some(texture) = ardia_theme::ThemeTexture::from_key(&id)
-                    {
-                        let next = crate::theme_editor::with_texture(&current, texture);
-                        let _ = weak.update(cx, |this, cx| this.preview_theme(Some(next), cx));
+        let on_texture: crate::theme_editor::TexturePick = Rc::new(move |texture, _, cx| {
+            let _ = weak.update(cx, |this, cx| {
+                this.refresh_state();
+                if this.profile() != subject {
+                    return;
+                }
+                let Some(live) = this.state.profile(subject.as_str()) else {
+                    return;
+                };
+                let preset;
+                let current = match live.theme.as_deref() {
+                    Some(theme) => theme,
+                    None => {
+                        preset = crate::theme_editor::preset_starting_theme(
+                            live.color.preset().spec().swatch,
+                        );
+                        &preset
                     }
-                })
-                .detach();
+                };
+                let next = crate::theme_editor::with_texture(current, texture);
+                this.preview_theme(Some(next), cx);
+            });
         });
         if t < 1.0 {
             self.wants_frame = true;
@@ -607,7 +610,8 @@ impl OnboardingWindowView {
             on_change,
             on_select,
             on_reset,
-            on_texture_menu,
+            host: self.host.clone(),
+            on_texture,
             native_form: false,
         }
         .render();

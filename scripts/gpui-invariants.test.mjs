@@ -160,6 +160,30 @@ test("Settings uses shared Design System controls and themed values", () => {
   }
 });
 
+function rawSettingsMenu(path, text) {
+  let code = maskLiterals(production(text));
+  if (path === `${ui}/settings/fitted_menu.rs`) {
+    const show = rustFns(code).find((fn) => fn.name === "show")?.body ?? "";
+    const guarded = /host\.native_menus\(\)\s*&&\s*let Some\(reply\) = host\.show_menu\(/;
+    if (show.includes("popup.update(")) code = code.replace(show, show.replace(guarded, ""));
+  }
+  if (path === `${ui}/settings/sync_sheets.rs`) {
+    const sync = rustFns(code).find((fn) => fn.name === "show_menu")?.body ?? "";
+    code = code.replace(sync, sync.replace(/view\.host\.show_menu\(items\)/, ""));
+  }
+  return /\.\s*show_menu\s*\(/.test(code);
+}
+
+test("Settings and theme editors route native menus through the fitted fallback", () => {
+  const editors = ["theme_editor", "ntp/personalize", "onboarding/mod"].map((name) => `${ui}/${name}.rs`);
+  const paths = [...rust(`${ui}/settings`), ...rust(`${ui}/theme_editor`), ...editors];
+  const raw = "fn open() { view.host\n    .show_menu(items); }";
+  assert.ok(rawSettingsMenu(`${ui}/settings/fitted_menu.rs`, raw));
+  assert.ok(rawSettingsMenu(`${ui}/settings/sync_sheets.rs`, raw));
+  assert.deepEqual(paths.filter((path) => rawSettingsMenu(path, read(path))), [],
+    "Use Popup::show so hosts without native menus still get a choice");
+});
+
 const settingsTargets = () => {
   const rows = read(`${ui}/settings/rows.rs`);
   const navigation = read(`${ui}/settings/navigation.rs`);

@@ -301,8 +301,7 @@ fn theme_editor(
     ui: gpui::Entity<PersonalizeUi>,
 ) -> AnyElement {
     use crate::theme_editor::{
-        ThemeEditor, is_untouched, preset_starting_theme, should_write_theme, texture_menu_items,
-        with_texture,
+        ThemeEditor, is_untouched, preset_starting_theme, should_write_theme, with_texture,
     };
     use ardia_theme::profile_theme::LookSource;
     use std::rc::Rc;
@@ -331,7 +330,6 @@ fn theme_editor(
     let reset_profile = corner.profile.clone();
     let menu_emit = corner.emit.clone();
     let menu_profile = corner.profile.clone();
-    let menu_texture = theme.look.texture;
     let host = std::sync::Arc::clone(&corner.host);
     ThemeEditor {
         id: SharedString::from(format!("personalize-theme:{}", corner.window.as_str())),
@@ -380,52 +378,37 @@ fn theme_editor(
                     write_theme(&reset_emit, &reset_profile, None, window, cx)
                 })
             }),
-        on_texture_menu: Rc::new(move |window, cx| {
-            let Some(reply) = host.show_menu(texture_menu_items(menu_texture)) else {
+        host: corner.host.clone(),
+        on_texture: Rc::new(move |texture, window, cx| {
+            let Some(profile_id) = menu_profile.as_ref() else {
                 return;
             };
-            let emit = menu_emit.clone();
-            let profile = menu_profile.clone();
-            let menu_host = std::sync::Arc::clone(&host);
-            window
-                .spawn(cx, async move |cx| {
-                    if let Ok(Some(id)) = reply.await
-                        && let Some(texture) = ardia_theme::ThemeTexture::from_key(&id)
-                        && let Some(profile_id) = profile
-                    {
-                        let _ = cx.update(|window, cx| {
-                            let state = menu_host.store().snapshot();
-                            let Some(live_profile) = state.profile(profile_id.as_str()) else {
-                                return;
-                            };
-                            let stored = live_profile.theme.as_deref();
-                            let original =
-                                preset_starting_theme(live_profile.color.preset().spec().swatch);
-                            let source = if state.settings.spaces_follow_appearance {
-                                LookSource::App
-                            } else {
-                                LookSource::Own
-                            };
-                            let system_dark = crate::look::system_dark(window.appearance());
-                            let app_dark = state.app_dark(system_dark);
-                            let edits_dark =
-                                stored.is_some_and(|s| s.requested_dark(app_dark, source));
-                            let current = match stored {
-                                Some(s) if s.dark.is_some() => s.resolved(edits_dark),
-                                Some(s) => s.clone(),
-                                None => original.clone(),
-                            };
-                            let next = with_texture(&current, texture);
-                            let merged = merged_personalize_theme(stored, edits_dark, next);
-                            let kept = (!is_untouched(&merged, &original)).then_some(merged);
-                            if stored.is_none() && kept.is_none() {
-                                return;
-                            }
-                            write_theme(&emit, &Some(profile_id), kept, window, cx)
-                        });
-                    }
-                })
-                .detach();
+            let state = host.store().snapshot();
+            let Some(live_profile) = state.profile(profile_id.as_str()) else {
+                return;
+            };
+            let stored = live_profile.theme.as_deref();
+            let original = preset_starting_theme(live_profile.color.preset().spec().swatch);
+            let source = if state.settings.spaces_follow_appearance {
+                LookSource::App
+            } else {
+                LookSource::Own
+            };
+            let system_dark = crate::look::system_dark(window.appearance());
+            let app_dark = state.app_dark(system_dark);
+            let edits_dark = stored.is_some_and(|s| s.requested_dark(app_dark, source));
+            let current = match stored {
+                Some(s) if s.dark.is_some() => s.resolved(edits_dark),
+                Some(s) => s.clone(),
+                None => original.clone(),
+            };
+            let next = with_texture(&current, texture);
+            let merged = merged_personalize_theme(stored, edits_dark, next);
+            let kept = (!is_untouched(&merged, &original)).then_some(merged);
+            if stored.is_none() && kept.is_none() {
+                return;
+            }
+            write_theme(&menu_emit, &menu_profile, kept, window, cx)
         }),
     }
     .render()

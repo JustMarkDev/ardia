@@ -18,6 +18,11 @@ impl MockUiHost {
         self.recorded.lock().menus.menu_pick = pick;
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_arc_themes(&self, themes: Vec<crate::host::ArcThemeChoice>) {
+        self.recorded.lock().arc_themes = themes;
+    }
+
     pub fn hold_menus(&self) {
         self.recorded.lock().menus.held_menus = Some(Vec::new());
     }

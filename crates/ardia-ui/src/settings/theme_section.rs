@@ -403,44 +403,23 @@ pub fn editor(
             emit.send(store_theme(&profile, None), window, cx);
         }) as shared::Action
     });
-    let on_texture_menu: shared::Action = {
+    let on_texture: shared::TexturePick = {
         let emit = emit.clone();
         let host = Arc::clone(host);
         let profile = target.profile.clone();
-        let current_texture = editing.look.texture;
-        Rc::new(move |window, cx| {
-            let Some(reply) = host.show_menu(shared::texture_menu_items(current_texture)) else {
+        Rc::new(move |texture, window, cx| {
+            let state = host.store().snapshot();
+            let system_dark = crate::look::system_dark(window.appearance());
+            let Some(live_target) = ThemeTarget::from_state(&state, &profile, system_dark) else {
                 return;
             };
-            let emit = emit.clone();
-            let menu_host = Arc::clone(&host);
-            let profile = profile.clone();
-            window
-                .spawn(cx, async move |cx| {
-                    let Ok(Some(id)) = reply.await else {
-                        return;
-                    };
-                    let Some(texture) = ardia_theme::ThemeTexture::from_key(&id) else {
-                        return;
-                    };
-                    let _ = cx.update(|window, cx| {
-                        let state = menu_host.store().snapshot();
-                        let system_dark = crate::look::system_dark(window.appearance());
-                        let Some(live_target) =
-                            ThemeTarget::from_state(&state, &profile, system_dark)
-                        else {
-                            return;
-                        };
-                        let textured = shared::with_texture(&live_target.editing(), texture);
-                        let merged = merged_into_stored(&live_target, textured);
-                        let kept = live_target.kept(merged);
-                        if live_target.stored.is_none() && kept.is_none() {
-                            return;
-                        }
-                        emit.send(store_theme(&profile, kept), window, cx);
-                    });
-                })
-                .detach();
+            let textured = shared::with_texture(&live_target.editing(), texture);
+            let merged = merged_into_stored(&live_target, textured);
+            let kept = live_target.kept(merged);
+            if live_target.stored.is_none() && kept.is_none() {
+                return;
+            }
+            emit.send(store_theme(&profile, kept), window, cx);
         })
     };
     let shown = target.shown();
@@ -455,7 +434,8 @@ pub fn editor(
         on_change,
         on_select,
         on_reset,
-        on_texture_menu,
+        host: host.clone(),
+        on_texture,
         native_form: true,
     }
     .render_full(
@@ -520,30 +500,57 @@ pub fn arc_pick(choices: &[ArcThemeChoice], picked: &str) -> Option<ProfileTheme
         .map(|choice| choice.theme.clone())
 }
 
-pub fn import_from_arc(
-    emit: Emit,
-    host: Arc<dyn UiHost>,
-    profile: ProfileId,
-    window: &mut Window,
-    cx: &mut gpui::App,
-) {
-    let themes = host.arc_themes();
-    window
-        .spawn(cx, async move |cx| {
-            let choices = themes.await.unwrap_or_default();
-            let Some(reply) = host.show_menu(arc_menu_items(&choices)) else {
-                return;
-            };
-            let Ok(Some(picked)) = reply.await else {
-                return;
-            };
-            let Some(theme) = arc_pick(&choices, &picked) else {
-                return;
-            };
-            let _ =
-                cx.update(|window, cx| emit.send(store_theme(&profile, Some(theme)), window, cx));
-        })
-        .detach();
+pub(super) fn arc_button(view: &super::SettingsWindowView, profile: ProfileId) -> AnyElement {
+    const ID: &str = "theme-import-arc";
+    let emit = view.emit.clone();
+    let host = view.host.clone();
+    let p = view.look.p;
+    let popup = view.popup.clone();
+    let anchors = view.menu_anchors.clone();
+    div()
+        .flex_none()
+        .relative()
+        .debug_selector(|| ID.into())
+        .child(super::panes::menu_trigger(view, ID.into(), false))
+        .child(
+            PushButton::new(ID, "Import from Arc…", &p).on_click(move |_, window, cx| {
+                let trigger = anchors.borrow().get(ID).copied().unwrap_or_default();
+                let (emit, host, profile, popup) =
+                    (emit.clone(), host.clone(), profile.clone(), popup.clone());
+                let themes = host.arc_themes();
+                window
+                    .spawn(cx, async move |cx| {
+                        let choices = themes.await.unwrap_or_default();
+                        let Ok(reply) = cx.update(|window, cx| {
+                            super::fitted_menu::Popup::show(
+                                &popup,
+                                host.as_ref(),
+                                super::fitted_menu::PopupItems {
+                                    items: arc_menu_items(&choices),
+                                    verbatim: !choices.is_empty(),
+                                },
+                                trigger,
+                                p,
+                                window,
+                                cx,
+                            )
+                        }) else {
+                            return;
+                        };
+                        let Ok(Some(picked)) = reply.await else {
+                            return;
+                        };
+                        let Some(theme) = arc_pick(&choices, &picked) else {
+                            return;
+                        };
+                        let _ = cx.update(|window, cx| {
+                            emit.send(store_theme(&profile, Some(theme)), window, cx)
+                        });
+                    })
+                    .detach();
+            }),
+        )
+        .into_any_element()
 }
 
 #[cfg(test)]

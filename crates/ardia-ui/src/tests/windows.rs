@@ -2282,3 +2282,97 @@ fn every_settings_slider_track_is_the_same_width(cx: &mut TestAppContext) {
         .expect("text size slider");
     assert_eq!(text_size.size.width, frame_track);
 }
+
+fn onboarding_texture_menu(cx: &mut TestAppContext) -> Win<'_, OnboardingWindowView> {
+    let mut o = Win::onboarding(cx, |_| {});
+    o.update(|v, _, cx| {
+        v.flow.mode = crate::onboarding::flow::SetupMode::Custom;
+        v.flow.go_to(Step::Layout, 1);
+        cx.notify();
+    });
+    o.settle();
+    o
+}
+
+#[gpui::test]
+fn fitted_popup_onboarding_texture(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let mut o = onboarding_texture_menu(cx);
+    o.click("onboarding-theme-texture");
+    o.click("menu-item:sand");
+    assert_eq!(
+        o.state()
+            .profile(default_profile(&o.host).as_str())
+            .unwrap()
+            .theme
+            .as_ref()
+            .unwrap()
+            .look
+            .texture,
+        ardia_theme::ThemeTexture::Sand
+    );
+}
+
+#[gpui::test]
+fn onboarding_texture_pick_uses_the_live_theme(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let mut o = onboarding_texture_menu(cx);
+    o.host.hold_menus();
+    o.click("onboarding-theme-texture");
+    let profile = o.read(OnboardingWindowView::profile);
+    let mut changed = crate::theme_editor::preset_starting_theme(ProfileColor::Green.spec().swatch);
+    changed.look.grain = 0.85;
+    o.dispatch(Action::UpdateProfile {
+        profile: profile.clone(),
+        patch: ProfilePatch {
+            theme: Some(Some(Arc::new(changed.clone()))),
+            ..Default::default()
+        },
+    });
+    assert!(o.host.resolve_menu(Some("denim".into())));
+    o.cx.run_until_parked();
+    changed.look.texture = ardia_theme::ThemeTexture::Denim;
+    assert_eq!(
+        o.state()
+            .profile(profile.as_str())
+            .unwrap()
+            .theme
+            .as_deref(),
+        Some(&changed)
+    );
+}
+
+#[gpui::test]
+fn fitted_popup_arc_space_names_are_verbatim(cx: &mut TestAppContext) {
+    crate::i18n::with_locale(crate::i18n::active(), || {
+        let mut s = Win::settings_on(cx, "settings-pane:Profiles");
+        s.host.set_arc_themes(vec![crate::host::ArcThemeChoice {
+            id: "space".into(),
+            title: "Settings".into(),
+            swatch: ProfileColor::Green.spec().swatch.to_u32() >> 8,
+            theme: crate::theme_editor::preset_starting_theme(ProfileColor::Green.spec().swatch),
+        }]);
+        s.dispatch(Action::UpdateSettings {
+            patch: ardia_state::settings::SettingsPatch::new().set("language", "zh-Hans"),
+            from_sync: false,
+        });
+        s.update(|_, w, _| w.activate_a11y_for_tests());
+        s.click("theme-import-arc");
+        assert!(s.has("menu-item:space"));
+        let menu_label = |s: &mut Win<'_, SettingsWindowView>| {
+            let tree = s.update(|_, w, _| w.a11y_tree_for_tests().unwrap());
+            tree.nodes
+                .iter()
+                .find(|(_, node)| node.role() == gpui::accesskit::Role::MenuItem)
+                .and_then(|(_, node)| node.label())
+                .unwrap()
+                .to_owned()
+        };
+        assert_eq!(crate::i18n::t("Settings"), "设置");
+        assert_eq!(menu_label(&mut s), "Settings");
+        s.keys("escape");
+        s.host.set_arc_themes(Vec::new());
+        s.click("theme-import-arc");
+        assert_eq!(menu_label(&mut s), "未找到带有主题的 Arc 空间");
+    });
+}

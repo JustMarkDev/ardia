@@ -3011,6 +3011,12 @@ pub fn site_change_reason(problem: &str, fallback: &str) -> String {
 
 pub fn extensions_header(view: &SettingsWindowView, title: &'static str) -> AnyElement {
     let more = div()
+        .relative()
+        .child(super::panes::menu_trigger(
+            view,
+            "extensions-more".into(),
+            false,
+        ))
         .debug_selector(|| "extensions-more".into())
         .child(glyph_button(
             view,
@@ -3036,9 +3042,21 @@ fn open_more_menu(
     window: &mut Window,
     cx: &mut Context<SettingsWindowView>,
 ) {
-    let Some(choice) = view.host.show_menu(more_menu_items()) else {
-        return;
-    };
+    let trigger = view
+        .menu_anchors
+        .borrow()
+        .get("extensions-more")
+        .copied()
+        .unwrap_or_default();
+    let choice = super::fitted_menu::Popup::show(
+        &view.popup,
+        view.host.as_ref(),
+        more_menu_items(),
+        trigger,
+        view.look.p,
+        window,
+        cx,
+    );
     cx.spawn_in(window, async move |this, cx| {
         let Ok(Some(choice)) = choice.await else {
             return;

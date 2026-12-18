@@ -1,4 +1,6 @@
 pub mod hex;
+mod texture_picker;
+use texture_picker::TexturePicker;
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -17,7 +19,7 @@ use gpui::{
 
 use crate::look::Palette;
 
-use crate::primitives::controls::{EmptyDrag, PopUp};
+use crate::primitives::controls::EmptyDrag;
 use crate::primitives::theme_bridge::hsla;
 use crate::primitives::tokens::space;
 use crate::scale::px;
@@ -36,6 +38,7 @@ const SAME_VALUE: f64 = 1e-9;
 const SAME_COLOUR: f64 = 0.002;
 const SAME_ANGLE: f64 = 0.5;
 
+pub type TexturePick = Rc<dyn Fn(ThemeTexture, &mut Window, &mut App)>;
 pub type Change = Rc<dyn Fn(ProfileTheme, bool, &mut Window, &mut App)>;
 pub type Pick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 pub type Action = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -220,7 +223,8 @@ pub struct ThemeEditor {
     pub on_change: Change,
     pub on_select: Pick,
     pub on_reset: Option<Action>,
-    pub on_texture_menu: Action,
+    pub host: Arc<dyn crate::host::UiHost>,
+    pub on_texture: TexturePick,
     pub native_form: bool,
 }
 
@@ -836,18 +840,15 @@ impl ThemeEditor {
         let full = preview.is_some();
         let look = &self.theme.look;
         let start = self.start.as_ref().map(|s| s.look.clone());
-        let menu = self.on_texture_menu.clone();
-        let texture_id = SharedString::from(format!("{}-texture", self.id));
-        let texture_debug = texture_id.clone();
-        let noise_pop = div()
-            .debug_selector(move || texture_debug.to_string())
-            .child(
-                PopUp::new(texture_id, texture_name(look.texture), &self.p)
-                    .min_width(78.)
-                    .native(self.native_form)
-                    .on_click(move |_, window, cx| menu(window, cx)),
-            )
-            .into_any_element();
+        let noise_pop = TexturePicker {
+            id: format!("{}-texture", self.id).into(),
+            host: self.host.clone(),
+            texture: look.texture,
+            pick: self.on_texture.clone(),
+            p: self.p,
+            native: self.native_form,
+        }
+        .into_any_element();
         let stops = div()
             .when(full, |this| this.flex_none())
             .flex()

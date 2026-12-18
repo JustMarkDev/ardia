@@ -217,6 +217,7 @@ pub fn menu_list(
                 disabled: !item.enabled,
                 destructive: item.destructive,
             },
+            ..Default::default()
         })
         .collect();
     fitted_menu(view, menu_id(id), width, items)

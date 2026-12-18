@@ -1153,3 +1153,120 @@ fn noise_slider_at_zero_preserves_untouched_clears_unsaved_and_keeps_synced_them
         }
     }
 }
+
+fn open_profile_menu(v: &mut VisualTestContext, profile: &ProfileId) {
+    let at = pill_bounds(v, profile).center();
+    v.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+    v.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+    v.run_until_parked();
+}
+
+#[gpui::test]
+fn fitted_popup_profile_choices_keep_the_clicked_profile(cx: &mut TestAppContext) {
+    let (host, handle, mut v) = settings(cx, |h| add_profiles(h, &["Work"]));
+    assert!(!host.native_menus());
+    draw_requested_frames(handle, &mut v);
+    let profile = host.store().snapshot().profile_order[1].clone();
+    open_profile_menu(&mut v, &profile);
+    click(&mut v, "menu-item:color");
+    click(&mut v, "menu-item:color:green");
+    assert_eq!(
+        host.store()
+            .snapshot()
+            .profile(profile.as_str())
+            .unwrap()
+            .color
+            .preset(),
+        ProfileColor::Green
+    );
+    assert!(
+        v.update(|w, _| w.debug_bounds("menu-item:color:green"))
+            .is_none()
+    );
+}
+
+#[gpui::test]
+fn fitted_popup_settings_texture(cx: &mut TestAppContext) {
+    let (host, _, mut v) = settings(cx, |_| {});
+    assert!(!host.native_menus());
+    scroll_card(&mut v, -450.);
+    click(&mut v, "settings-theme-texture");
+    click(&mut v, "menu-item:denim");
+    assert_eq!(
+        theme_of(&host, &first_profile(&host)).unwrap().look.texture,
+        ThemeTexture::Denim
+    );
+}
+
+#[gpui::test]
+fn fitted_popup_empty_arc_menu_ignores_enter_and_closes_on_escape(cx: &mut TestAppContext) {
+    let (_, _, mut v) = settings(cx, |_| {});
+    click(&mut v, "theme-import-arc");
+    v.simulate_keystrokes("enter");
+    v.run_until_parked();
+    bounds(&mut v, "menu-item:none");
+    v.simulate_keystrokes("escape");
+    v.run_until_parked();
+    assert!(v.update(|w, _| w.debug_bounds("menu-item:none")).is_none());
+}
+
+#[gpui::test]
+fn fitted_popup_personalize_texture(cx: &mut TestAppContext) {
+    let browser = Browser::open_with(cx, |_| {});
+    let mut v = open_personalize(&browser, cx);
+    let btn = personalize_bounds(&mut v, &browser, "texture");
+    click_at(&mut v, btn.center());
+    click(&mut v, "menu-item:tweed");
+    assert_eq!(
+        theme_of(&browser.host, &first_profile(&browser.host))
+            .unwrap()
+            .look
+            .texture,
+        ThemeTexture::Tweed
+    );
+}
+
+#[gpui::test]
+fn native_popup_profile_and_texture_keep_host_choices(cx: &mut TestAppContext) {
+    let (host, handle, mut v) = settings(cx, |h| h.hold_menus());
+    assert!(host.native_menus());
+    draw_requested_frames(handle, &mut v);
+    let profile = first_profile(&host);
+    open_profile_menu(&mut v, &profile);
+    assert!(host.resolve_menu(Some("color:green".into())));
+    v.run_until_parked();
+    assert_eq!(
+        host.store()
+            .snapshot()
+            .profile(profile.as_str())
+            .unwrap()
+            .color
+            .preset(),
+        ProfileColor::Green
+    );
+    scroll_card(&mut v, -450.);
+    click(&mut v, "settings-theme-texture");
+    assert!(host.resolve_menu(None));
+    v.run_until_parked();
+    assert!(v.update(|w, _| w.debug_bounds("fitted-popup")).is_none());
+}
+
+#[gpui::test]
+fn fitted_popup_find_dismisses_the_menu_and_keeps_search_focused(cx: &mut TestAppContext) {
+    let (host, handle, mut v) = settings(cx, |_| {});
+    v.update(|window, _| window.activate_window());
+    draw_requested_frames(handle, &mut v);
+    open_profile_menu(&mut v, &first_profile(&host));
+    bounds(&mut v, "menu-item:rename");
+    v.simulate_keystrokes(&super::support::chord("cmd-f"));
+    v.run_until_parked();
+    assert!(handle.with_view(cx, |view, window, cx| {
+        view.search.read(cx).is_focused(window)
+    }));
+    assert!(v.update(|w, _| w.debug_bounds("fitted-popup")).is_none());
+    v.simulate_keystrokes("escape");
+    v.run_until_parked();
+    assert!(!handle.with_view(cx, |view, window, cx| {
+        view.search.read(cx).is_focused(window)
+    }));
+}

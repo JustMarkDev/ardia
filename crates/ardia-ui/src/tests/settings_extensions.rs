@@ -718,3 +718,21 @@ fn save_passwords_has_no_note_without_a_privacy_extension(cx: &mut TestAppContex
     extension(&host, "on_click", &[]);
     assert_eq!(save_passwords_description(cx, handle), None);
 }
+
+#[gpui::test]
+fn fitted_popup_extensions_more_supports_keyboard_selection(cx: &mut TestAppContext) {
+    let (host, handle) = settings(cx);
+    assert!(!host.native_menus());
+    click(cx, handle.into(), "settings-pane:Profiles");
+    handle.with_view(cx, |view, _, cx| view.reveal("profiles.extensions", cx));
+    cx.run_until_parked();
+    click(cx, handle.into(), "extensions-more");
+    assert!(shown(cx, handle.into(), "menu-item:link"));
+    cx.simulate_keystrokes(handle.into(), "down enter");
+    cx.run_until_parked();
+    assert!(
+        host.settings_calls()
+            .contains(&SettingsCall::ChooseUnpackedExtension(profile(&host)))
+    );
+    assert!(!shown(cx, handle.into(), "menu-item:link"));
+}
