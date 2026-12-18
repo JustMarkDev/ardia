@@ -1096,6 +1096,18 @@ class RunnerTest(unittest.TestCase):
         self.assertNotIn(adopt_job, weighted[4])
         self.assertEqual(sum(len(shard) for shard in weighted), len(jobs) + 2)
 
+    def test_windows_reserves_capacity_for_the_long_control_write_exploration(self):
+        standard = [("ardia-app", "ardia_app", ("lib",), Path("app.exe"), self.scratch)]
+        names = [gpui.CONTROL_WRITE_ORDERINGS, *[f"race_lab::other{i}" for i in range(99)]]
+        names.extend(f"ordinary{i}" for i in range(24000))
+        with patch.object(gpui, "list_libtests", side_effect=[[], names]):
+            jobs, expected, _ = gpui.windows_libtest_jobs(standard, ["ardia-app"])
+        initial = gpui.windows_shard_initial_loads(gpui.WINDOWS_HARNESSES, ["ardia-app", "gpui_windows"], 5)
+        shards = [gpui.shard_libtest_jobs(jobs, i, 5, initial_loads=initial) for i in range(1, 6)]
+        self.assertEqual([job.names for job in shards[4] if job.race], [[gpui.CONTROL_WRITE_ORDERINGS]])
+        self.assertLess(len(shards[4]), min(map(len, shards[:4])) / 2)
+        self.assertCountEqual([job.identity(n) for shard in shards for job in shard for n in job.names], expected)
+
     def test_libtest_jobs_run_everything_before_reporting_every_failure(self):
         jobs = [gpui.LibtestJob("p", "t", Path("x.exe"), self.scratch, [name]) for name in ("a", "b", "c")]
         ran = []
@@ -2241,6 +2253,48 @@ class ScopeTest(unittest.TestCase):
         self.assertEqual(small["windows_tests"], "focused")
         self.assertEqual(small["windows_shards"], [1])
 
+    def test_windows_mixed_engine_scope_runs_portable_tests_only_outside_linux(self):
+        packages = self.planner.cargo_packages()
+        paths = [
+            "engine/ardiacore-linux/tests/test_tab_loading.py",
+            "engine/patches/chromium-selector-token-collector-fast-path.patch",
+            "engine/patches/series",
+            "scripts/windows/engine/accepted-patches.txt",
+            "scripts/windows/engine/tests/launch_features.test.mjs",
+        ]
+        scope = self.planner.plan(packages, paths)
+        self.assertTrue(scope["run_linux_portable"])
+        self.assertEqual(scope["linux_crates_csv"], "ardia-app,ardia-app-host,ardia-engine,ardia-sync,ardia-ui,ardia-webkit")
+        self.assertEqual(scope["windows_test_crates_csv"],
+                         "ardia-app,ardia-app-host,ardia-dev-dylib,ardia-shell,ardia-ui,gpui,gpui_platform,gpui_windows")
+        self.assertEqual(scope["windows_tests"], "mixed")
+        self.assertEqual(scope["windows_portable_crates_csv"], "ardia-dev-dylib,ardia-shell,gpui,gpui_platform")
+        self.assertEqual(scope["windows_shards"], [1, 2])
+        windows = scope["windows_test_crates_csv"].split(",")
+        portable = scope["windows_portable_crates_csv"].split(",")
+        self.assertEqual(gpui.windows_harnesses(scope["windows_tests"], windows), list(gpui.WINDOWS_HARNESSES))
+        binaries = [(pkg, pkg.replace("-", "_"), ("lib",), Path(pkg), Path(".")) for pkg in windows]
+        selectors = {target: ({"native::"}, set()) for _, target, *_ in binaries}
+        def listing(exe, folder, *, ignored=False):
+            return ["native::ignored", "ignored"] if ignored else ["native::test", "portable", "native::ignored", "ignored"]
+        with patch.object(gpui, "discover_selectors", return_value=selectors), patch.object(gpui, "list_libtests", side_effect=listing):
+            jobs, expected, ignored = gpui.windows_libtest_jobs(binaries, windows, focused=True, portable_packages=portable)
+        self.assertCountEqual([job.identity(name) for job in jobs for name in job.names], expected)
+        for pkg, target, *_ in binaries:
+            prefix = f"{pkg}/{target}/"
+            self.assertIn(prefix + "native::test", expected)
+            self.assertIn(prefix + "native::ignored", ignored)
+            uncovered = pkg not in ("ardia-app", "ardia-app-host", "ardia-ui")
+            self.assertEqual(prefix + "portable" in expected, uncovered)
+            self.assertEqual(prefix + "ignored" in ignored, uncovered)
+        windows_only = self.planner.plan(packages, paths[-2:])
+        self.assertEqual(windows_only["windows_tests"], "all")
+        self.assertEqual(windows_only["windows_shards"], [1, 2, 3, 4, 5])
+        rust = self.planner.plan(packages, ["crates/ardia-app/src/lib.rs", "crates/ardia-ui/src/platform_windows.rs"])
+        self.assertEqual(rust["windows_tests"], "mixed")
+        self.assertEqual(rust["windows_portable_crates_csv"], "ardia-ui")
+        self.assertEqual(rust["windows_shards"], [1, 2, 3, 4, 5])
+
     def test_reverse_closure_does_not_make_a_leaf_edit_a_ui_or_workspace_edit(self):
         self.packages["crates/ardia-import-readers"] = {"name": "ardia-import-readers", "dependencies": []}
         self.assertIsNone(self.planner.platform_path("crates/ardia-app/src/hidden_windows.rs"))
@@ -2993,6 +3047,37 @@ class WindowsArchiveTest(unittest.TestCase):
         self.assertTrue(any(path.suffix == ".rlib" for path in prune.call_args.args[0]))
         self.assertTrue(packed <= prune.call_args.args[0])
 
+    def test_mixed_windows_build_keeps_uncovered_targets_and_doctests_and_checks_archive_scope(self):
+        self.put("Cargo.toml", b'[workspace]\nresolver = "2"\nmembers = ["crates/*"]\n')
+        packages = ["covered", "uncovered"]
+        for pkg in packages:
+            manifest = f'[package]\nname = "{pkg}"\nversion = "0.1.0"\nedition = "2021"\n'
+            self.put(f"crates/{pkg}/src/lib.rs", b'#[cfg(windows)] #[test] fn native() {}')
+            if pkg == "uncovered":
+                manifest += '[features]\npreview = []\n[[bin]]\nname = "preview"\nrequired-features = ["preview"]\n'
+                self.put("crates/uncovered/src/bin/preview.rs", b'compile_error!("optional binary");')
+                self.put("crates/uncovered/tests/portable.rs", b'#[test] fn portable() {}')
+            else:
+                self.put("crates/covered/tests/skipped.rs", b'compile_error!("already covered");')
+            self.put(f"crates/{pkg}/Cargo.toml", manifest.encode())
+        commands = []
+        out = self.root / "artifact"
+        with patch.object(gpui, "capture", side_effect=self.scratch_cargo(commands)), \
+                patch.object(gpui, "windows_harnesses", return_value=[]), \
+                patch.object(gpui, "pack_windows_tests", return_value=""), patch.object(gpui, "unpack_test_archive"), \
+                patch.object(gpui, "run_doctests", return_value=(3, 1)) as docs, contextlib.redirect_stdout(io.StringIO()):
+            gpui.build_windows_tests(packages, out, run_harnesses="mixed", portable_packages=["uncovered"], root=self.root)
+            docs.assert_called_once_with(["-p", "uncovered"])
+            _, standard, counted = gpui.load_windows_tests(out, packages, [], self.root, portable_packages=["uncovered"])
+            with self.assertRaisesRegex(ValueError, "disagree on portable crates"):
+                gpui.load_windows_tests(out, packages, [], self.root, portable_packages=["covered"])
+            with self.assertRaisesRegex(ValueError, "nonempty subset"):
+                gpui.build_windows_tests(packages, out, run_harnesses="mixed", root=self.root)
+        self.assertEqual(len(commands), 1)
+        self.assertEqual(counted, (3, 1))
+        self.assertCountEqual([row[:2] for row in standard],
+                              [("covered", "covered"), ("uncovered", "uncovered"), ("uncovered", "portable")])
+
     def test_focused_windows_coalesces_portable_collisions_without_packing_them(self):
         packages = ["a", "b", "c"]
         self.put("Cargo.toml", b'[workspace]\nresolver = "2"\nmembers = ["crates/*"]\n')
@@ -3331,7 +3416,7 @@ class WindowsArchiveTest(unittest.TestCase):
             built.assert_not_called()
             doctests.assert_not_called()
             self.assertEqual(loaded.call_args.args, (self.root / "artifact", ["gpui_windows"], []))
-            self.assertEqual(loaded.call_args.kwargs, {"require_doctests": True})
+            self.assertEqual(loaded.call_args.kwargs, {"require_doctests": True, "portable_packages": ()})
             self.assertEqual(ran.call_count, int(checks))
             reports.append(json.loads(output.read_text()))
         self.assertEqual([report["doctests"] for report in reports], [89, 0])

@@ -422,7 +422,11 @@ test("gpui.yml builds the Windows tests once, runs them in shards by the plan's 
   assert.match(plan, /^          FULL_CI: \$\{\{ steps\.draft\.outputs\.full_ci \}\}$/m);
   assert.match(plan, /if \[ "\$GITHUB_EVENT_NAME" = pull_request \] && \[ "\$FULL_CI" != true \]; then\n +extra=\(\)\n +\[ "\$LAND" = true \] && extra\+=\(--land\)\n +python3 -I scripts\/ci\/gpui-plan\.py --base HEAD\^1 \$\{extra\[@\]\+"\$\{extra\[@\]\}"\}\n +else\n +python3 -I scripts\/ci\/gpui-plan\.py --full/);
   assert.match(text, /^      windows_tests: \$\{\{ steps\.draft\.outputs\.macos == 'true' && steps\.scope\.outputs\.windows_tests \|\| 'none' \}\}$/m);
-  for (const output of ["windows_test_crates_csv", "windows_shards"]) {
+  for (const job of [build, windows]) {
+    assert.match(job, /^      PORTABLE_CRATES: \$\{\{ needs\.plan\.outputs\.windows_portable_crates_csv \}\}$/m);
+    assert.match(job, /--portable-crates "\$PORTABLE_CRATES"/);
+  }
+  for (const output of ["windows_test_crates_csv", "windows_portable_crates_csv", "windows_shards"]) {
     assert.match(text, new RegExp(`^      ${output}: \\$\\{\\{ steps\\.scope\\.outputs\\.${output} \\}\\}$`, "m"));
   }
 });

@@ -76,10 +76,12 @@ WINDOWS_RACE_LAB_PREFIX = "race_lab::"
 WINDOWS_RACE_LAB_THREADS = 2
 LIBTEST_CHUNK_TESTS = 4
 LIBTEST_RACE_CHUNK_TESTS = 1
+CONTROL_WRITE_ORDERINGS = "race_lab::control_writes::class6_a_reply_only_writes_while_its_request_is_still_the_latest"
+WINDOWS_RACE_WEIGHTS = {CONTROL_WRITE_ORDERINGS: 5400}
 LIBTEST_SINGLETON_WEIGHTS = (
     ("tests::titlebar_double_click_targets::double_clicking_any_top_bar_control_high_or_centred_never_zooms", 1000),
     ("tests::top_apps_boundary::a_row_swept_across_", 1000),
-    ("race_lab::control_writes::class6_a_reply_only_writes_while_its_request_is_still_the_latest", 900),
+    (CONTROL_WRITE_ORDERINGS, 900),
     ("tests::config_matrix::the_fast_matrix_matches_its_baseline_for_folds_in_the_sidebar", 700),
     ("gpui_chaos_isolation::seeded_shared_top_apps_and_link_isolation", 520),
     ("adopt::tests::backup_manifest_scan_and_partial_limits_are_enforced", 500),
@@ -1148,9 +1150,10 @@ def linux_libtest_jobs(standard, packages):
     return jobs, expected, ignored
 
 
-def windows_libtest_jobs(standard, packages, *, focused=False):
+def windows_libtest_jobs(standard, packages, *, focused=False, portable_packages=()):
+    unfiltered = {"gpui_windows", *portable_packages}
     selectors = {
-        pkg: discover_selectors(pkg, platform="windows") for pkg in packages if focused and pkg != "gpui_windows"
+        pkg: discover_selectors(pkg, platform="windows") for pkg in packages if focused and pkg not in unfiltered
     }
     allowed = set(packages)
     custom = {(pkg, target) for pkg in packages for target in manifest_custom_harnesses(pkg)}
@@ -1174,7 +1177,7 @@ def windows_libtest_jobs(standard, packages, *, focused=False):
         isolated = racing | set(singletons)
         rest = [name for name in names if name not in isolated]
         jobs += [
-            LibtestJob(pkg, target, exe, manifest_dir, chunk, race=True)
+            LibtestJob(pkg, target, exe, manifest_dir, chunk, race=True, weight=WINDOWS_RACE_WEIGHTS.get(chunk[0]))
             for chunk in libtest_chunks(race, LIBTEST_RACE_CHUNK_TESTS)
         ]
         jobs += [LibtestJob(pkg, target, exe, manifest_dir, [name]) for name in singletons]
@@ -1656,7 +1659,8 @@ def focused_test_batches(workspace, packages, harnesses, selectors, *, platform,
                     named.setdefault(pkg, set()).add(("--test", name))
             elif "bin" in kinds:
                 if pkg in allowed:
-                    named.setdefault(pkg, set()).add(("--bin", name))
+                    flag = ("--bins",) if selected is None and target.get("required-features") else ("--bin", name)
+                    named.setdefault(pkg, set()).add(flag)
             elif set(kinds).intersection({"lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"}):
                 libs.add(pkg)
 
@@ -1674,10 +1678,10 @@ def focused_selectors(packages, unify_packages, platform, native, *, root=REPO):
     }
 
 
-def build_focused_windows_tests(packages, harnesses, *, unify_packages=(), root=REPO, **options):
+def build_focused_windows_tests(packages, harnesses, *, unify_packages=(), portable_packages=(), root=REPO, **options):
     workspace = workspace_packages()
     manifest_names = workspace_manifest_names(workspace)
-    selectors = focused_selectors(packages, unify_packages, "windows", {"gpui_windows"}, root=root)
+    selectors = focused_selectors(packages, unify_packages, "windows", {"gpui_windows", *portable_packages}, root=root)
     standard = []
     executables = {}
     allowed = set(packages)
@@ -1701,6 +1705,15 @@ def build_focused_windows_tests(packages, harnesses, *, unify_packages=(), root=
     return executables, standard
 
 
+def windows_test_scope(packages, run_harnesses, portable_packages):
+    if run_harnesses == "mixed":
+        if not portable_packages or not set(portable_packages) < (set(packages) - {"gpui_windows"}):
+            raise ValueError("mixed Windows tests require a nonempty subset of portable crates")
+    elif portable_packages:
+        raise ValueError("only mixed Windows tests accept portable crates")
+    return run_harnesses in ("focused", "mixed"), run_harnesses != "focused"
+
+
 def build_windows_tests(
     packages,
     out_dir,
@@ -1709,8 +1722,9 @@ def build_windows_tests(
     root=REPO,
     unify_packages=None,
     prune_stale=False,
+    portable_packages=(),
 ):
-    focused = run_harnesses == "focused"
+    focused, run_docs = windows_test_scope(packages, run_harnesses, portable_packages)
     harnesses = windows_harnesses(run_harnesses, packages)
     allowed = set(packages)
     extra_packages = set(unify_packages or ()) - allowed
@@ -1725,8 +1739,9 @@ def build_windows_tests(
     )
     if focused:
         executables, standard = build_focused_windows_tests(
-            packages, harnesses, unify_packages=extra_packages, root=root, **options,
+            packages, harnesses, unify_packages=extra_packages, portable_packages=portable_packages, root=root, **options,
         )
+        pkg_flags = package_flags(portable_packages)
     else:
         build_harnesses = windows_harnesses("all") if extra_packages else harnesses
         pkg_flags = package_flags(allowed | extra_packages, build_harnesses)
@@ -1747,10 +1762,11 @@ def build_windows_tests(
     out_dir.mkdir(parents=True, exist_ok=True)
     archive = out_dir / WINDOWS_TESTS_ARCHIVE
     print(pack_windows_tests(files, archive, root), end="", flush=True)
-    doctests = (0, 0) if focused else run_doctests(pkg_flags)
+    doctests = run_doctests(pkg_flags) if run_docs else (0, 0)
     if prune_stale:
         prune_stale_artifacts(active)
-    manifest = windows_tests_manifest(packages, harnesses, executables, standard, doctests, root, doctests_ran=not focused)
+    manifest = windows_tests_manifest(packages, harnesses, executables, standard, doctests, root, doctests_ran=run_docs)
+    manifest["portable_packages"] = sorted(portable_packages)
     (out_dir / WINDOWS_TESTS_MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
     print(
         f"==> windows build: {len(standard)} test binaries, {len(harnesses)} harnesses, "
@@ -1759,7 +1775,7 @@ def build_windows_tests(
     )
 
 
-def load_windows_tests(directory, packages, harnesses, root=REPO, *, require_doctests=True):
+def load_windows_tests(directory, packages, harnesses, root=REPO, *, require_doctests=True, portable_packages=()):
     manifest = json.loads((directory / WINDOWS_TESTS_MANIFEST).read_text())
     built_root = Path(manifest["root"])
     same_root = os.path.normcase(str(built_root)) == os.path.normcase(str(root))
@@ -1776,6 +1792,8 @@ def load_windows_tests(directory, packages, harnesses, root=REPO, *, require_doc
             f"the build packed {manifest['packages']} with harnesses {manifest['harnesses']}, "
             f"but this shard tests {wanted[0]} with {wanted[1]}"
         )
+    if manifest.get("portable_packages", []) != sorted(portable_packages):
+        raise ValueError("the Windows build and shard disagree on portable crates")
     if require_doctests and not manifest.get("doctests_ran", True):
         raise ValueError("the build skipped doctests (focused mode), so it cannot satisfy a shard that requires doctests")
     unpack_test_archive(directory / WINDOWS_TESTS_ARCHIVE, root)
@@ -1824,21 +1842,27 @@ def windows_shard_initial_loads(harnesses, packages, count):
     return loads
 
 
-def run_windows(packages, output, *, run_harnesses=False, shard=(1, 1), archive=None, gpui_windows_checks=False):
+def run_windows(packages, output, *, run_harnesses=False, shard=(1, 1), archive=None, gpui_windows_checks=False,
+                portable_packages=()):
     index, count = shard
     first = index == 1
-    focused = run_harnesses == "focused"
+    focused, run_docs = windows_test_scope(packages, run_harnesses, portable_packages)
     harnesses = windows_harnesses(run_harnesses, packages)
     if archive is None and focused:
-        executables, standard = build_focused_windows_tests(packages, harnesses)
+        executables, standard = build_focused_windows_tests(packages, harnesses, portable_packages=portable_packages)
+        doctests = lambda: run_doctests(package_flags(portable_packages))
     elif archive is None:
         pkg_flags = package_flags(packages, harnesses)
         executables, standard = build_all_tests(pkg_flags, harnesses)
         doctests = lambda: run_doctests(pkg_flags)
     else:
-        executables, standard, counted = load_windows_tests(archive, packages, harnesses, require_doctests=not focused)
+        executables, standard, counted = load_windows_tests(
+            archive, packages, harnesses, require_doctests=run_docs, portable_packages=portable_packages,
+        )
         doctests = lambda: counted
-    every_job, every_test, ignored = windows_libtest_jobs(standard, packages, focused=focused)
+    every_job, every_test, ignored = windows_libtest_jobs(
+        standard, packages, focused=focused, portable_packages=portable_packages,
+    )
     initial_loads = windows_shard_initial_loads(harnesses, packages, count)
     jobs = shard_libtest_jobs(every_job, index, count, initial_loads=initial_loads)
     expected = {job.identity(name) for job in jobs for name in job.names}
@@ -1854,7 +1878,7 @@ def run_windows(packages, output, *, run_harnesses=False, shard=(1, 1), archive=
     run_here = windows_shard_harnesses(harnesses, index, count)
     lanes = [[harness_job(executables, pair) for pair in run_here]]
     doctest_count, ignored_doctests = 0, 0
-    if first and not focused:
+    if first and run_docs:
         doctest_count, ignored_doctests = run_lanes(lanes, beside=doctests)
     else:
         run_lanes(lanes)
@@ -2186,7 +2210,8 @@ def main():
     windows_cmd = subparsers.add_parser("windows")
     windows_cmd.add_argument("report", type=Path)
     windows_cmd.add_argument("--crates", required=True)
-    windows_cmd.add_argument("--harnesses", nargs="?", const="all", choices=("all", "focused", "platform"))
+    windows_cmd.add_argument("--harnesses", nargs="?", const="all", choices=("all", "focused", "mixed", "platform"))
+    windows_cmd.add_argument("--portable-crates", default="")
     windows_cmd.add_argument("--shard", type=parse_shard, default=(1, 1))
     windows_cmd.add_argument("--archive", type=Path)
     windows_cmd.add_argument("--gpui-windows-checks", action="store_true")
@@ -2194,7 +2219,8 @@ def main():
     windows_build_cmd = subparsers.add_parser("windows-build")
     windows_build_cmd.add_argument("out_dir", type=Path)
     windows_build_cmd.add_argument("--crates", required=True)
-    windows_build_cmd.add_argument("--harnesses", nargs="?", const="all", choices=("all", "focused", "platform"))
+    windows_build_cmd.add_argument("--harnesses", nargs="?", const="all", choices=("all", "focused", "mixed", "platform"))
+    windows_build_cmd.add_argument("--portable-crates", default="")
     windows_build_cmd.add_argument("--unify-crates", default="")
     windows_build_cmd.add_argument("--prune-stale-executables", action="store_true")
 
@@ -2240,6 +2266,7 @@ def main():
         run_windows(
             [c for c in args.crates.split(",") if c],
             args.report.resolve(),
+            portable_packages=[c for c in args.portable_crates.split(",") if c],
             run_harnesses=args.harnesses,
             shard=args.shard,
             archive=args.archive.resolve() if args.archive else None,
@@ -2249,6 +2276,7 @@ def main():
         build_windows_tests(
             [c for c in args.crates.split(",") if c],
             args.out_dir.resolve(),
+            portable_packages=[c for c in args.portable_crates.split(",") if c],
             run_harnesses=args.harnesses,
             unify_packages=[c for c in args.unify_crates.split(",") if c] or None,
             prune_stale=args.prune_stale_executables,
