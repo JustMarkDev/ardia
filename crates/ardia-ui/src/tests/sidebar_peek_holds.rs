@@ -801,3 +801,48 @@ fn peeking_the_floating_sidebar_never_moves_or_crops_the_page(cx: &mut TestAppCo
         );
     }
 }
+
+#[gpui::test]
+fn new_and_torn_off_windows_reveal_their_own_auto_hidden_sidebar(cx: &mut TestAppContext) {
+    use crate::sidebar::edge_peek::SidebarEdgeEvent;
+    let _clock = SteppedClock::start();
+    for tear_off in [false, true] {
+        let first = Browser::open(cx);
+        if tear_off {
+            first.new_tab(cx, "https://second.test/");
+            hide_sidebar(&first, cx);
+            first.run(cx, "moveTabToWindow:new");
+        } else {
+            first.patch(
+                cx,
+                ardia_state::settings::SettingsPatch::new().set("autoHideTabs", true),
+            );
+            first.keys(cx, "cmd-n");
+        }
+        let id = first.state().window_order[1].clone();
+        let second = Browser::show(cx, first.host.clone(), id);
+        if !tear_off {
+            second.new_tab(cx, "https://second.test/");
+        }
+        settles(&second, cx);
+        assert!(second.state().auto_hides_tabs(second.window.as_str()));
+        assert!(!peeking(&second));
+        for over in [true, false] {
+            assert!(second.host.native_sidebar_edge(
+                &second.window,
+                SidebarEdgeEvent {
+                    over,
+                    point: [if over { -8. } else { 480. }, 300.],
+                    ..Default::default()
+                }
+            ));
+            cx.run_until_parked();
+            settles(&second, cx);
+            assert_eq!(peeking(&second), over);
+            assert_eq!(second.bounds(cx, "peek-sidebar").is_some(), over);
+            assert!(!peeking(&first));
+        }
+        second.remove_window(cx);
+        first.remove_window(cx);
+    }
+}

@@ -309,7 +309,7 @@ mod mac {
         MenuOwner, ScreenEdge, SidebarEdgeEvent, SidebarEdgeSink, SidebarEdgeWatch,
     };
     use block2::RcBlock;
-    use objc2::rc::Retained;
+    use objc2::rc::{Retained, Weak};
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send};
     use objc2_foundation::{NSPoint, NSRect};
@@ -330,9 +330,19 @@ mod mac {
     }
 
     struct Watched {
-        number: isize,
+        window: Weak<AnyObject>,
         watch: SidebarEdgeWatch,
         sink: SidebarEdgeSink,
+    }
+
+    impl Watched {
+        fn new(window: &AnyObject, watch: SidebarEdgeWatch, sink: SidebarEdgeSink) -> Self {
+            Self {
+                window: Weak::new(window),
+                watch,
+                sink,
+            }
+        }
     }
 
     #[derive(Default)]
@@ -589,7 +599,6 @@ mod mac {
 
     struct LiveProbe<'a> {
         window: &'a AnyObject,
-        number: isize,
     }
 
     impl Probe for LiveProbe<'_> {
@@ -606,7 +615,7 @@ mod mac {
 
         fn another_of_ours_at(&self, x: f64, y: f64) -> bool {
             let under = window_number_at(x, y, 0);
-            under != self.number && window_with_number(under).is_some()
+            window_with_number(under).is_some_and(|hit| !std::ptr::eq(&*hit, self.window))
         }
 
         fn app_active(&self) -> bool {
@@ -699,7 +708,7 @@ mod mac {
             let Some(watched) = self.watched.get(id) else {
                 return false;
             };
-            let Some(window) = window_with_number(watched.number) else {
+            let Some(window) = watched.window.load() else {
                 return false;
             };
             let Some(screen) = screen_frame(&window) else {
@@ -760,7 +769,7 @@ mod mac {
                     continue;
                 };
                 let trailing = entry.watch.trailing;
-                let window = window_with_number(entry.number);
+                let window = entry.window.load();
                 let placed = window.as_ref().and_then(|window| {
                     let screen = screen_frame(window)?;
                     let frame = window_frame(window);
@@ -840,8 +849,7 @@ mod mac {
                 let Some(entry) = self.watched.get(&id) else {
                     continue;
                 };
-                let (number, watch, sink) = (entry.number, entry.watch, entry.sink.clone());
-                let Some(window) = window_with_number(number) else {
+                let Some(window) = entry.window.load() else {
                     self.watched.remove(&id);
                     self.over.remove(&id);
                     self.held_by_menu.remove(&id);
@@ -849,6 +857,7 @@ mod mac {
                     self.crossings.remove(&id);
                     continue;
                 };
+                let (watch, sink) = (entry.watch, entry.sink.clone());
                 if !pressed {
                     self.pressed_inside.remove(&id);
                 }
@@ -886,10 +895,7 @@ mod mac {
                     ),
                     trailing: watch.trailing,
                 };
-                let probe = LiveProbe {
-                    window: &window,
-                    number,
-                };
+                let probe = LiveProbe { window: &window };
                 let probe: Option<&dyn Probe> = if live { Some(&probe) } else { None };
                 let holding = self.over.contains(&id);
                 let menu = if live && holding && shown(&window) {
@@ -968,7 +974,7 @@ mod mac {
             }
             let active = app_active();
             self.watched.iter().any(|(id, entry)| {
-                window_with_number(entry.number).is_some_and(|window| {
+                entry.window.load().is_some_and(|window| {
                     let visible = shown(&window);
                     let beside_edge = visible
                         && screen_frame(&window).is_some_and(|screen| {
@@ -1138,20 +1144,15 @@ mod mac {
         watch: Option<(SidebarEdgeWatch, SidebarEdgeSink)>,
         background: bool,
     ) {
-        let number = crate::mouse_shortcuts::window_number_of(window);
+        let native = crate::host_window::macos::ns_window_of(window);
         WATCHER.with(|cell| {
             let mut watcher = cell.borrow_mut();
             watcher.background = background;
-            match (watch, number) {
-                (Some((watch, sink)), Some(number)) => {
-                    watcher.watched.insert(
-                        window_id.clone(),
-                        Watched {
-                            number,
-                            watch,
-                            sink,
-                        },
-                    );
+            match (watch, native) {
+                (Some((watch, sink)), Some(native)) => {
+                    watcher
+                        .watched
+                        .insert(window_id.clone(), Watched::new(&native, watch, sink));
                     watcher.unreported.insert(window_id);
                 }
                 _ => {
@@ -1176,6 +1177,85 @@ mod mac {
             }
         });
         check_pointer();
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_watch_registered_before_order_front_follows_the_window_until_release() {
+            use objc2::runtime::NSObject;
+            use objc2::{AnyThread, DefinedClass, define_class};
+            use objc2_foundation::NSSize;
+            use std::sync::Arc;
+
+            define_class!(
+                #[unsafe(super(NSObject))]
+                #[ivars = Cell<isize>]
+                struct SidebarWindowProbe;
+
+                impl SidebarWindowProbe {
+                    #[unsafe(method(windowNumber))]
+                    fn number(&self) -> isize {
+                        self.ivars().get()
+                    }
+
+                    #[unsafe(method(isVisible))]
+                    fn visible(&self) -> bool {
+                        self.ivars().get() > 0
+                    }
+
+                    #[unsafe(method(isMiniaturized))]
+                    fn miniaturized(&self) -> bool {
+                        false
+                    }
+
+                    #[unsafe(method(styleMask))]
+                    fn style(&self) -> u64 {
+                        0
+                    }
+
+                    #[unsafe(method(screen))]
+                    fn screen(&self) -> *const Self {
+                        self
+                    }
+
+                    #[unsafe(method(frame))]
+                    fn frame(&self) -> NSRect {
+                        NSRect::new(NSPoint::new(100., 100.), NSSize::new(800., 600.))
+                    }
+                }
+            );
+
+            for initial in [-1, 0] {
+                let alloc = SidebarWindowProbe::alloc().set_ivars(Cell::new(initial));
+                let window: Retained<SidebarWindowProbe> = unsafe { msg_send![super(alloc), init] };
+                let id = WindowId::new("second");
+                let mut watcher = Watcher {
+                    background: true,
+                    ..Watcher::default()
+                };
+                let watch = SidebarEdgeWatch {
+                    hold: 3.,
+                    trailing: false,
+                    while_pressed: false,
+                };
+                watcher
+                    .watched
+                    .insert(id.clone(), Watched::new(&window, watch, Arc::new(|_| {})));
+                assert!(watcher.check(101., 400., false).is_empty());
+                window.ivars().set(42);
+                let events = watcher.check(101., 400., false);
+                assert_eq!(events.len(), 1);
+                assert!(events[0].1.over);
+                assert_eq!(events[0].1.point, [1., 300.]);
+                assert!(!watcher.check(500., 400., false)[0].1.over);
+                drop(window);
+                watcher.check(101., 400., false);
+                assert!(!watcher.watched.contains_key(&id));
+            }
+        }
     }
 }
 

@@ -246,7 +246,11 @@ impl Browser {
         Self::show(cx, host, self.window)
     }
 
-    fn show(cx: &mut TestAppContext, host: Arc<MockUiHost>, window: WindowId) -> Browser {
+    pub(super) fn show(
+        cx: &mut TestAppContext,
+        host: Arc<MockUiHost>,
+        window: WindowId,
+    ) -> Browser {
         let shared: Arc<dyn UiHost> = host.clone();
         let handle = cx
             .update(|cx| {
