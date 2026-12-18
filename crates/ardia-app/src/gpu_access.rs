@@ -247,7 +247,7 @@ pub fn relaunch_if_chosen(app: &AppCoordinator) {
     let target = app.bridge.lock().gpu_access.target.clone();
     match target {
         Some(target) => relaunch(&target),
-        None => log::warn!("no app bundle to relaunch after the graphics fallback"),
+        None => log::warn!("no app bundle to relaunch"),
     }
 }
 

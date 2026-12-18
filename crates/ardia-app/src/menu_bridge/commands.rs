@@ -120,6 +120,11 @@ impl AppCoordinator {
                 ran
             }
             BridgeCommand::About => self.show_about(),
+            BridgeCommand::RestartArdia => {
+                ardia_telemetry::counts::count("page_launch_failed_restarts_chosen");
+                self.request_quit_to_relaunch();
+                ran
+            }
             BridgeCommand::App(Command::MinimizeAll) => {
                 self.arrange_windows(ShellEffect::MinimizeAll)
             }

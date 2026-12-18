@@ -4,13 +4,19 @@ use std::sync::atomic::Ordering;
 use ardia_engine::{EngineEvent, TabCommand};
 use ardia_state::{TabId, WindowId};
 use ardia_ui::host_data::HostTopics;
-use ardia_ui::window::page_overlays::{NavigationStep, PageOverlay, hover_status, status_at_top};
+use ardia_ui::window::page_overlays::{
+    NavigationStep, PageGone, PageOverlay, hover_status, status_at_top,
+};
 
 use crate::coordinator::AppCoordinator;
 
 #[derive(Debug, Default)]
 pub struct PageOverlayBook {
     pages: HashMap<TabId, PageOverlay>,
+}
+
+fn clear_crash(page: &mut PageOverlay) {
+    page.gone = None;
 }
 
 impl PageOverlayBook {
@@ -45,20 +51,22 @@ impl PageOverlayBook {
                 page.status = (!text.is_empty()).then(|| hover_status(text));
                 page.status_at_top = page.status.is_some() && status_at_top(from_bottom);
             }),
-            EngineEvent::RendererGone { .. } if !quitting => self.edit(tab, |page| {
-                page.crashed = true;
+            EngineEvent::RendererGone { status, .. } if !quitting => self.edit(tab, |page| {
+                page.gone = Some(if status == "launchFailed" {
+                    PageGone::LaunchFailed { can_restart: false }
+                } else {
+                    PageGone::Crashed
+                });
                 page.unresponsive = false;
                 page.status = None;
             }),
             EngineEvent::Unresponsive { .. } => self.edit(tab, |page| page.unresponsive = true),
             EngineEvent::Responsive { .. } => self.edit(tab, |page| page.unresponsive = false),
             EngineEvent::UrlChanged { .. } => self.edit(tab, |page| {
-                page.crashed = false;
+                clear_crash(page);
                 page.status = None;
             }),
-            EngineEvent::LoadingChanged { loading: true, .. } => {
-                self.edit(tab, |page| page.crashed = false)
-            }
+            EngineEvent::LoadingChanged { loading: true, .. } => self.edit(tab, clear_crash),
             EngineEvent::TabWillClose { .. } => self.pages.remove(tab).is_some(),
             _ => false,
         }
@@ -132,7 +140,11 @@ impl AppCoordinator {
     pub(crate) fn page_overlay_of(&self, tab: &TabId) -> PageOverlay {
         let (mut overlay, handoff) = {
             let bridge = self.bridge.lock();
-            (bridge.page_overlays.overlay(tab), bridge.handoffs.card(tab))
+            let mut overlay = bridge.page_overlays.overlay(tab);
+            if let Some(PageGone::LaunchFailed { can_restart }) = overlay.gone.as_mut() {
+                *can_restart = bridge.gpu_access.target.is_some();
+            }
+            (overlay, bridge.handoffs.card(tab))
         };
         overlay.handoff = handoff.map(|mut card| {
             if let Some(shown) = self.store().snapshot().tab(tab.as_str()) {
@@ -173,12 +185,7 @@ impl AppCoordinator {
     }
 
     pub(crate) fn recover_crashed(&self, tab: &TabId) {
-        if self
-            .bridge
-            .lock()
-            .page_overlays
-            .clear(tab, |page| page.crashed = false)
-        {
+        if self.bridge.lock().page_overlays.clear(tab, clear_crash) {
             self.signal.emit(HostTopics::PAGE);
         }
     }
@@ -294,13 +301,42 @@ mod tests {
         };
         assert!(!book.apply(&tab, &gone, true, None));
         assert!(book.apply(&tab, &gone, false, None));
-        assert!(book.overlay(&tab).crashed);
+        assert_eq!(book.overlay(&tab).gone, Some(PageGone::Crashed));
         let reload = EngineEvent::LoadingChanged {
             tab: engine_tab(),
             loading: true,
         };
         assert!(book.apply(&tab, &reload, false, None));
-        assert!(!book.overlay(&tab).crashed);
+        assert_eq!(book.overlay(&tab).gone, None);
+        let failed = EngineEvent::RendererGone {
+            tab: engine_tab(),
+            status: "launchFailed".into(),
+            code: 1003,
+        };
+        let launch_failed = Some(PageGone::LaunchFailed { can_restart: false });
+        assert!(book.apply(&tab, &failed, false, None));
+        assert_eq!(book.overlay(&tab).gone, launch_failed);
+        assert!(book.apply(&tab, &gone, false, None));
+        assert_eq!(book.overlay(&tab).gone, Some(PageGone::Crashed));
+        assert!(book.apply(&tab, &failed, false, None));
+        assert!(book.apply(&tab, &reload, false, None));
+        assert_eq!(book.overlay(&tab).gone, None);
+        for reason in crate::telemetry_events::engine::GONE_REASONS {
+            let expected = match reason {
+                "launchFailed" => launch_failed,
+                "abnormal" | "killed" | "crashed" | "oom" | "integrity" | "unknown" => {
+                    Some(PageGone::Crashed)
+                }
+                other => panic!("choose which sad-tab card a page gone for {other} shows"),
+            };
+            let event = EngineEvent::RendererGone {
+                tab: engine_tab(),
+                status: reason.into(),
+                code: 0,
+            };
+            book.apply(&tab, &event, false, None);
+            assert_eq!(book.overlay(&tab).gone, expected, "{reason}");
+        }
     }
 
     #[test]

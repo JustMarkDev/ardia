@@ -35,6 +35,7 @@ enum BridgeCommand {
     UndoAction,
     RedoAction,
     CheckForUpdates,
+    RestartArdia,
 }
 
 impl BridgeCommand {
@@ -47,6 +48,7 @@ impl BridgeCommand {
             "undo" | "std:undo:" => Some(Self::UndoAction),
             "redo" | "std:redo:" => Some(Self::RedoAction),
             "checkForUpdates" => Some(Self::CheckForUpdates),
+            ardia_ui::window::page_overlays::RESTART_ARDIA => Some(Self::RestartArdia),
             other => Command::from_key(other).map(Self::App),
         }
     }

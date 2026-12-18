@@ -91,10 +91,10 @@ pub fn relaunch(target: &RelaunchTarget) {
         Ok(())
     });
     match started {
-        Ok(()) => ardia_telemetry::counts::count("gpu_fallback_relaunch_waiters_started"),
+        Ok(()) => ardia_telemetry::counts::count("app_relaunch_waiters_started"),
         Err(problem) => {
-            ardia_telemetry::counts::count("gpu_fallback_relaunch_waiter_failures");
-            log::warn!("couldn't start the relaunch after the graphics fallback: {problem}");
+            ardia_telemetry::counts::count("app_relaunch_waiter_failures");
+            log::warn!("couldn't start the relaunch: {problem}");
         }
     }
 }

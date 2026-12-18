@@ -13,7 +13,7 @@ use crate::premain::Premain;
 pub use crate::premain::process_start_ms;
 
 mod crashes;
-mod engine;
+pub(crate) mod engine;
 mod launch;
 mod memory;
 mod platform;
