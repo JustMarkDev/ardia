@@ -3325,14 +3325,47 @@ test("the plugin update caller rule sees direct calls and ignores the definition
 const appActivations = /"(?:NSWorkspaceDidActivateApplicationNotification|NSApplicationWillBecomeActiveNotification|NSApplicationDidBecomeActiveNotification)"(?:\s*,\s*(\w+))?/g;
 const launchServicesQueries = /\b(?:activationPolicy|processIdentifier|bundleIdentifier|bundleURL|executableURL|localizedName|isTerminated|ownsMenuBar|LSCopy\w*|URLs?ForApplications?ToOpenURL|runningApplications\w*|frontmostApplication|CFPreferences\w*|NSUserDefaults|standardUserDefaults|initWithSuiteName)\b|\.(?:pid|regular|latest_other\w*)\(\)/;
 
-function launchServicesOnActivation(path, source) {
+function moduleSubfileCandidates(filePath, name) {
+  const normalized = filePath.replaceAll("\\", "/");
+  const slash = normalized.lastIndexOf("/");
+  const dir = slash === -1 ? "" : normalized.slice(0, slash);
+  const base = slash === -1 ? normalized : normalized.slice(slash + 1);
+  const prefix = base === "mod.rs" || base === "lib.rs" || base === "main.rs"
+    ? dir
+    : `${dir ? `${dir}/` : ""}${base.replace(/\.rs$/, "")}`;
+  const join = (head, tail) => (head ? `${head}/${tail}` : tail);
+  return [join(prefix, `${name}.rs`), join(prefix, `${name}/mod.rs`)];
+}
+
+function collectModuleBodies(entryPath, entryCode, files) {
+  const fns = fnBodies(entryCode);
+  if (!files) return fns;
+  const visited = new Set([entryPath.replaceAll("\\", "/")]);
+  const queue = [[entryPath, entryCode]];
+  while (queue.length) {
+    const [currentPath, currentCode] = queue.shift();
+    for (const match of currentCode.matchAll(/\bmod\s+(\w+)\s*;/g)) {
+      for (const candidate of moduleSubfileCandidates(currentPath, match[1])) {
+        if (visited.has(candidate) || !files.has(candidate)) continue;
+        visited.add(candidate);
+        const subCode = maskLiterals(withoutComments(files.get(candidate)));
+        fns.push(...fnBodies(subCode));
+        queue.push([candidate, subCode]);
+      }
+    }
+  }
+  return fns;
+}
+
+function launchServicesOnActivation(path, source, files = null) {
   const uncommented = withoutComments(source);
   const code = maskLiterals(uncommented);
-  const fns = fnBodies(code);
-  const byName = Map.groupBy(fns, (fn) => fn.name);
+  const entryFns = fnBodies(code);
+  const allFns = collectModuleBodies(path, code, files);
+  const byName = Map.groupBy(allFns, (fn) => fn.name);
   const found = [];
   for (const match of uncommented.matchAll(appActivations)) {
-    const start = byName.get(match[1])?.[0] ?? innermostFn(fns, match.index);
+    const start = byName.get(match[1])?.[0] ?? innermostFn(entryFns, match.index);
     if (!start) continue;
     const seen = new Set([start]);
     const queue = [start];
@@ -3355,7 +3388,8 @@ function launchServicesOnActivation(path, source) {
 const readsOnlyWhenPipHandsFocusBack = ["crates/ardia-app/src/pip_activation.rs: became_active reaches gives_focus_back"];
 
 test("app activation observers never read LaunchServices or cfprefsd on the main thread", () => {
-  const found = [app, webkit, ui].flatMap((dir) => rust(dir).map((path) => launchServicesOnActivation(path, production(read(path))))).flat();
+  const files = new Map([app, webkit, ui].flatMap((dir) => rust(dir)).map((path) => [path.replaceAll("\\", "/"), production(read(path))]));
+  const found = [...files.entries()].flatMap(([path, source]) => launchServicesOnActivation(path, source, files));
   assert.deepEqual(found.filter((hit) => !readsOnlyWhenPipHandsFocusBack.includes(hit)), [], "keep the activated app in little_handoff::recent::RecentApps, read Stage Manager from link_activation's stage_manager watcher, match window managers by proc_pidpath, and read LaunchServices only when a link or hand-back needs it");
   assert.deepEqual(readsOnlyWhenPipHandsFocusBack.filter((hit) => !found.includes(hit)), [], "drop the PiP hand-back exception once it no longer reads LaunchServices");
 });
@@ -3374,6 +3408,16 @@ test("the activation LaunchServices rule follows observers into helpers and igno
   assert.deepEqual(launchServicesOnActivation("f.rs", own("NSApplicationWillBecomeActiveNotification", "will_become_active") + "fn will_become_active() {\n    stage_manager_on();\n}\n" + prefs), ["f.rs: will_become_active reaches stage_manager_on"]);
   assert.deepEqual(launchServicesOnActivation("g.rs", own("NSApplicationDidBecomeActiveNotification", "became_active") + "fn became_active() {\n    pids_of(bundle);\n}\n" + pids), ["g.rs: became_active reaches pids_of"]);
   assert.deepEqual(launchServicesOnActivation("h.rs", own("NSApplicationWillBecomeActiveNotification", "will_become_active") + "fn will_become_active() {\n    stage_manager::on();\n}\n"), []);
+  const multiFiles = new Map([
+    ["mac/mod.rs", "mod order;\n" + own("NSApplicationWillBecomeActiveNotification", "will_become_active") + "fn will_become_active() {\n    order::placements();\n}\n"],
+    ["mac/order.rs", "pub(super) fn placements() {\n    frontmost_query();\n}\nfn frontmost_query() {\n    unsafe { msg_send![workspace, frontmostApplication] }\n}\nfn unrelated() {\n    unsafe { msg_send![workspace, frontmostApplication] }\n}\n"],
+  ]);
+  assert.deepEqual(launchServicesOnActivation("mac/mod.rs", multiFiles.get("mac/mod.rs"), multiFiles), ["mac/mod.rs: will_become_active reaches frontmost_query"]);
+  const multiUnrelated = new Map([
+    ["mac/mod.rs", "mod order;\n" + own("NSApplicationWillBecomeActiveNotification", "will_become_active") + "fn will_become_active() {\n    order::placements();\n}\n"],
+    ["mac/order.rs", "pub(super) fn placements() {}\nfn unrelated() {\n    unsafe { msg_send![workspace, frontmostApplication] }\n}\n"],
+  ]);
+  assert.deepEqual(launchServicesOnActivation("mac/mod.rs", multiUnrelated.get("mac/mod.rs"), multiUnrelated), []);
 });
 
 function rawViewportDockCalls(source) {

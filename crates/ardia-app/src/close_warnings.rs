@@ -1,5 +1,4 @@
 use std::cell::Cell;
-use std::path::{Path, PathBuf};
 
 use ardia_state::actions::Action;
 use ardia_state::group_names::{Member, group_label};
@@ -8,9 +7,14 @@ use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::WindowKind;
 use ardia_state::{BrowserState, ProfileId, TabId, WindowId};
 use futures::channel::oneshot;
-use serde_json::json;
 
 use crate::coordinator::AppCoordinator;
+
+mod dialog_test;
+#[cfg_attr(target_os = "macos", path = "close_warnings/macos.rs")]
+mod platform;
+
+pub use dialog_test::{read_pick, test_answer};
 
 pub const MIN_WINDOW_TABS: usize = 2;
 pub const QUIT_TITLE: &str = "Are you sure you want to quit Ardia?";
@@ -74,12 +78,6 @@ pub struct WarningAsk(std::sync::Arc<std::sync::atomic::AtomicU64>);
 const NO_SHEET: u64 = u64::MAX;
 
 impl WarningAsk {
-    #[cfg(target_os = "macos")]
-    fn showing(&self, request: Option<u64>) {
-        self.0
-            .store(request.unwrap_or(0), std::sync::atomic::Ordering::Release);
-    }
-
     fn had_none(&self) {
         self.0.store(NO_SHEET, std::sync::atomic::Ordering::Release);
     }
@@ -93,18 +91,7 @@ impl WarningAsk {
     }
 
     pub fn take_away(&self) -> bool {
-        let request = self.request();
-        #[cfg(target_os = "macos")]
-        {
-            request != 0
-                && request != NO_SHEET
-                && ardia_engine::macos::dialogs::Alert::take_away(request).is_ok()
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = request;
-            false
-        }
+        platform::take_away(self.request())
     }
 }
 
@@ -464,44 +451,6 @@ pub fn quit_warning(state: &BrowserState) -> Option<Warning> {
     })
 }
 
-pub fn read_pick(pick: &str) -> WarningAnswer {
-    let words: Vec<&str> = pick
-        .split([',', '\n'])
-        .map(str::trim)
-        .filter(|w| !w.is_empty())
-        .collect();
-    WarningAnswer {
-        confirmed: words.contains(&"confirm"),
-        suppressed: words.contains(&"suppress"),
-        dismissed: false,
-    }
-}
-
-pub fn test_answer(warning: &Warning, file: &Path) -> Option<WarningAnswer> {
-    let dump = json!({
-        "kind": "confirm",
-        "warning": warning.kind.setting(),
-        "title": warning.title,
-        "message": warning.message,
-        "confirmTitle": warning.confirm,
-        "cancelTitle": CANCEL,
-        "suppression": warning.suppression,
-        "windowId": warning.window.as_ref().map(|w| w.as_str()),
-    });
-    if let Ok(bytes) = serde_json::to_vec_pretty(&dump) {
-        let staged = file.with_extension("json.tmp");
-        if std::fs::write(&staged, bytes).is_ok() {
-            let _ = std::fs::rename(&staged, file);
-        }
-    }
-    let mut pick_name = file.as_os_str().to_owned();
-    pick_name.push(".pick");
-    let pick_file = PathBuf::from(pick_name);
-    let pick = std::fs::read_to_string(&pick_file).ok();
-    let _ = std::fs::remove_file(&pick_file);
-    pick.map(|pick| read_pick(&pick))
-}
-
 impl AppCoordinator {
     pub fn ask_warning(&self, warning: &Warning) -> oneshot::Receiver<WarningAnswer> {
         self.ask_warning_with(warning, false).0
@@ -539,88 +488,7 @@ impl AppCoordinator {
             let _ = answer.send(picked);
             return (reply, ask);
         }
-        #[cfg(target_os = "macos")]
-        {
-            use ardia_engine::macos::dialogs::Alert;
-            let mut alert =
-                Alert::confirm(&warning.title, &warning.message, &warning.confirm, CANCEL)
-                    .suppression(warning.suppression);
-            if let Some(tag) = &dismissable_as {
-                alert = alert.dismissable_as(tag);
-            }
-            let parent = warning
-                .window
-                .as_ref()
-                .filter(|_| self.config.hosts_native_windows)
-                .and_then(|window| self.engine_window(window))
-                .and_then(|engine_window| {
-                    self.engine()
-                        .and_then(|engine| engine.native_window_handle(engine_window).ok())
-                });
-            let sheet = parent.is_some();
-            if sheet_only && !sheet {
-                ask.had_none();
-                let _ = answer.send(WarningAnswer::default());
-                return (reply, ask);
-            }
-            let shown = alert.show(parent.as_ref());
-            ask.showing(shown.request());
-            let asked = ask.clone();
-            let kind = warning.kind;
-            self.spawn(async move {
-                let mut response = shown.await;
-                if sheet_only && response.is_err() {
-                    asked.had_none();
-                } else if sheet && let Err(problem) = &response {
-                    log::info!(
-                        "{kind:?} couldn't attach to its window ({problem}), so it asks app-wide"
-                    );
-                    let app_wide = alert.show(None);
-                    asked.showing(app_wide.request());
-                    response = app_wide.await;
-                }
-                let answered = match response {
-                    Ok(response) => WarningAnswer {
-                        confirmed: response.chose(0),
-                        suppressed: response.suppressed,
-                        dismissed: response.dismissed,
-                    },
-                    Err(problem) => {
-                        log::warn!("{kind:?} couldn't be shown ({problem}), so nothing changes");
-                        WarningAnswer::default()
-                    }
-                };
-                let _ = answer.send(answered);
-            });
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = dismissable_as;
-            let seen = warning.kind == WarningKind::Quitting || self.a_person_can_see_questions();
-            if !sheet_only && seen {
-                let confirmed = self.ask_confirm_with(
-                    warning.window.clone(),
-                    warning.title.clone(),
-                    warning.message.clone(),
-                    warning.confirm.clone(),
-                    CANCEL,
-                );
-                self.spawn(async move {
-                    let _ = answer.send(WarningAnswer {
-                        confirmed: confirmed.await.unwrap_or_default(),
-                        suppressed: false,
-                        dismissed: false,
-                    });
-                });
-            } else {
-                ask.had_none();
-                log::info!(
-                    "{:?} needs a sheet or a person to see it, and has neither here",
-                    warning.kind
-                );
-                let _ = answer.send(WarningAnswer::default());
-            }
-        }
+        self.show_warning(warning, sheet_only, dismissable_as.as_deref(), &ask, answer);
         (reply, ask)
     }
 
