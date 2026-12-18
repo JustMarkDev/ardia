@@ -9,12 +9,12 @@ use ardia_state::windows::Popover;
 use ardia_state::{Action, NewTab, TabId};
 use ardia_theme::{IconTheme, ProfileColor, RgbaColor, layout};
 use gpui::{
-    Bounds, Modifiers, MouseButton, MouseDownEvent, Pixels, Point, RenderImage, ScrollDelta,
-    ScrollEvent, ScrollPhase, TestAppContext, VisualTestContext, point, px,
+    Bounds, Modifiers, MouseButton, MouseDownEvent, Pixels, Point, RenderImage, ScrollPhase,
+    TestAppContext, VisualTestContext, point, px,
 };
 use serde_json::{Value, json};
 
-use super::support::{Browser, release};
+use super::support::{Browser, SteppedClock, release, swipe_event};
 use crate::mock::HostCall;
 use crate::msg::Msg;
 use crate::sidebar::{dock_drag, drag, drag_motion, hover_card, pager, strip_hover, strip_layout};
@@ -287,15 +287,6 @@ fn drop_below_tile(b: &H, cx: &mut TestAppContext, tile: &TabId, tab: &TabId) {
     release(&mut v, below);
 }
 
-fn swipe_event(at: Point<Pixels>, dx: f32, phase: ScrollPhase) -> ScrollEvent {
-    ScrollEvent {
-        position: at,
-        delta: ScrollDelta::Pixels(point(px(dx), px(0.))),
-        gesture_phase: phase,
-        ..ScrollEvent::default()
-    }
-}
-
 #[gpui::test]
 fn row_close_button_and_double_click_rename(cx: &mut TestAppContext) {
     let (b, [tab]) = H::open_tabs(cx, ["https://example.org/"]);
@@ -372,7 +363,7 @@ fn the_hover_card_wears_the_sidebar_backdrop(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn row_drag_cancels_with_escape_or_reorders_on_release(cx: &mut TestAppContext) {
-    let _clock = super::support::SteppedClock::start();
+    let _clock = SteppedClock::start();
     let (b, [a, mid, c]) = H::open_hosts(cx, ["a", "b", "c"]);
     b.settle_rows(cx);
     let (from, onto) = (b.row(cx, &a), b.row(cx, &c));
@@ -569,6 +560,7 @@ fn peek_badge_row_icon_insets_and_tile_icon_rounding(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_profile_swipe_that_ends_over_the_page_still_settles_on_a_page(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let b = H::open(cx);
     b.create_profile(cx, "Work", Some(ProfileColor::Green));
     b.redraw(cx);
@@ -589,11 +581,7 @@ fn a_profile_swipe_that_ends_over_the_page_still_settles_on_a_page(cx: &mut Test
     v.simulate_event(swipe_event(over_page, 0.0, ScrollPhase::Ended));
     v.run_until_parked();
     assert!(!pager::with_pager(&window, |p| p.engaged()));
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while pager::paging(&window) && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(8));
-        b.redraw(cx);
-    }
+    b.settle_rows(cx);
     assert!(!pager::paging(&window));
     let state = b.state();
     let active = &state.window(b.window.as_str()).expect("window").profile_id;
@@ -603,7 +591,7 @@ fn a_profile_swipe_that_ends_over_the_page_still_settles_on_a_page(cx: &mut Test
         .position(|p| p == active)
         .expect("profile");
     assert_eq!(
-        pager::with_pager(&window, |p| p.position(Instant::now())),
+        pager::with_pager(&window, |p| p.position(crate::sidebar::motion_clock::now())),
         index as f32
     );
 }

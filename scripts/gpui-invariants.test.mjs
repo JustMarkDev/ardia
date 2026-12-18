@@ -1208,6 +1208,20 @@ test("UI tests press top-strip controls only once the strip rests on a stepped c
   assert.deepEqual(offenders, [], "start a SteppedClock in each test that presses a strip-* control (directly or through a helper it calls) and call browser.settle_strip(cx) right before the click, so a loaded machine cannot glide the strip between the click's aim and its press");
 });
 
+test("UI tests sample sidebar pager animations on a stepped clock", () => {
+  const samples = /\bpager::(?:paging|settling|pager_position)\s*\(|\bwith_pager\s*\([^;]*?\.animating\s*\(/;
+  const steps = /\b(?:SteppedClock::start|motion_clock::step_by_hand)\s*\(/;
+  const offenders = files(`${ui}/tests`, (path) => path.endsWith(".rs")).flatMap((path) => {
+    const code = maskLiterals(withoutComments(read(path)));
+    if (!samples.test(code)) return [];
+    return rustFns(code).flatMap(({ test, name, body }) => {
+      const first = body.search(samples);
+      return test && first >= 0 && !steps.test(body.slice(0, first)) ? [`${path}::${name}`] : [];
+    });
+  });
+  assert.deepEqual(offenders, [], "start a SteppedClock before testing whether a sidebar page is still moving");
+});
+
 test("UI window-rect hit tests never pick from an unordered HashMap", () => {
   const offenders = rust(ui).filter((path) => {
     const code = production(read(path)).replace(/\s+/g, "");

@@ -48,6 +48,7 @@ fn a_profile_switch_from_the_keyboard_slides_on_interactive_frames(cx: &mut Test
 
 #[gpui::test]
 fn a_released_partial_sidebar_swipe_settles_on_interactive_frames(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let (browser, home, _) = with_work_profile(cx);
     let at = browser.drawn(cx, "sidebar").center();
     let mut visual = browser.visual(cx);
@@ -75,9 +76,8 @@ fn a_released_partial_sidebar_swipe_settles_on_interactive_frames(cx: &mut TestA
         home,
         "a slow partial swipe springs back to the page it started on"
     );
-    let window = browser.window.as_str().to_owned();
     assert!(
-        crate::sidebar::pager::with_pager(&window, |pager| pager.animating()),
+        crate::sidebar::pager::settling(browser.window.as_str()),
         "the released swipe springs back"
     );
     end_input_hold(&browser, cx);
