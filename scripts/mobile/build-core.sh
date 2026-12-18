@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds the iPhone Rust core into packages/mobile-core/ArdiaMobileFFI.xcframework and regenerates the Swift bindings.
-# Usage: scripts/mobile/build-core.sh [--force] [--device-only|--sim-only] [--profile <name>] [--check]
+# Usage: scripts/mobile/build-core.sh [--force] [--device-only|--sim-only] [--profile <name>] [--check|--print-hash]
 # Honors CARGO_TARGET_DIR, ARDIA_MOBILE_PROFILE, ARDIA_MOBILE_SIM_ONLY and TMPDIR. Skips the build when no input changed since the last run.
 # --check builds nothing and fails when the XCFramework is missing or older than the Rust inputs.
 set -euo pipefail
@@ -9,6 +9,7 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 package="$root/packages/mobile-core"
 force=0
 check=0
+print_hash=0
 profile="${ARDIA_MOBILE_PROFILE:-mobile}"
 if [[ "${ARDIA_MOBILE_SIM_ONLY:-0}" == "1" ]]; then
   targets=(aarch64-apple-ios-sim)
@@ -23,6 +24,7 @@ while (($#)); do
     --profile) shift; profile="${1:?--profile needs a value}" ;;
     --profile=*) profile="${1#--profile=}" ;;
     --check) check=1 ;;
+    --print-hash) print_hash=1 ;;
     -h|--help) sed -n '2,5p' "$0"; exit 0 ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
@@ -61,6 +63,11 @@ inputs_hash() {
     done
   } | shasum -a 256 | cut -d' ' -f1
 }
+
+if [[ $print_hash -eq 1 ]]; then
+  inputs_hash
+  exit 0
+fi
 
 if [[ $check -eq 1 ]]; then
   if [[ "${ARDIA_MOBILE_PREBUILT:-0}" == "1" ]]; then

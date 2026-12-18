@@ -346,24 +346,25 @@ jobs:
         run: |
           set -euo pipefail
           ncpu="$(sysctl -n hw.ncpu)"
+          half=$(( (ncpu + 1) / 2 ))
           sim_log="$RUNNER_TEMP/sim-tests.log"
           ui_log="$RUNNER_TEMP/ui-app.log"
           (
             set -euo pipefail
             (
               cd packages/mobile-core
-              xcodebuild test -scheme ArdiaMobileCore -destination "id=$SIM_DEVICE" -derivedDataPath "$RUNNER_TEMP/dd" -jobs "$ncpu" COMPILER_INDEX_STORE_ENABLE=NO COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$SCRATCH/cas"
+              xcodebuild test -scheme ArdiaMobileCore -destination "id=$SIM_DEVICE" -derivedDataPath "$RUNNER_TEMP/dd" -jobs "$half" COMPILER_INDEX_STORE_ENABLE=NO COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$SCRATCH/cas"
             )
             (
               cd apps/iphone/ArdiaRuntime
-              xcodebuild test -scheme ArdiaRuntime SWIFT_SUPPRESS_WARNINGS=NO -destination "id=$SIM_DEVICE" -clonedSourcePackagesDirPath "$SCRATCH/spm-runtime" -derivedDataPath "$RUNNER_TEMP/runtime" -jobs "$ncpu" COMPILER_INDEX_STORE_ENABLE=NO COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$SCRATCH/cas"
+              xcodebuild test -scheme ArdiaRuntime SWIFT_SUPPRESS_WARNINGS=NO -destination "id=$SIM_DEVICE" -clonedSourcePackagesDirPath "$SCRATCH/spm-runtime" -derivedDataPath "$RUNNER_TEMP/runtime" -jobs "$half" COMPILER_INDEX_STORE_ENABLE=NO COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$SCRATCH/cas"
             )
           ) >"$sim_log" 2>&1 &
           pid_sim=$!
           (
             set -euo pipefail
-            swift test -j "$ncpu" --package-path apps/iphone/ArdiaUI --scratch-path "$SCRATCH/ardia-ui"
-            xcodebuild build -project apps/iphone/Ardia.xcodeproj -scheme Ardia SWIFT_SUPPRESS_WARNINGS=NO -configuration Debug -destination 'generic/platform=iOS Simulator' ARCHS=arm64 CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$SCRATCH/cas" -clonedSourcePackagesDirPath "$SCRATCH/spm-iphone" -derivedDataPath "$RUNNER_TEMP/iphone" -jobs "$ncpu" -quiet
+            swift test -j "$half" --package-path apps/iphone/ArdiaUI --scratch-path "$SCRATCH/ardia-ui"
+            xcodebuild build -project apps/iphone/Ardia.xcodeproj -scheme Ardia SWIFT_SUPPRESS_WARNINGS=NO -configuration Debug -destination 'generic/platform=iOS Simulator' ARCHS=arm64 CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$SCRATCH/cas" -clonedSourcePackagesDirPath "$SCRATCH/spm-iphone" -derivedDataPath "$RUNNER_TEMP/iphone" -jobs "$half" -quiet
           ) >"$ui_log" 2>&1 &
           pid_ui=$!
           rc_sim=0

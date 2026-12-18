@@ -394,13 +394,27 @@ jobs:
             *) echo "::error::app is expo or native, not '$APP'"; exit 1 ;;
           esac
       - id: cas-key
-        run: echo "prefix=xcode-cas-${{ inputs.app == 'native' && 'iphone-native' || 'phone' }}-release-$(xcodebuild -version | awk '/Build version/ { print $3 }')-$(date -u +%Y-%m)-" >> "$GITHUB_OUTPUT"
+        run: |
+          xcode="$(xcodebuild -version | awk '/Build version/ { print $3 }')"
+          echo "xcode=$xcode" >> "$GITHUB_OUTPUT"
+          echo "prefix=xcode-cas-${{ inputs.app == 'native' && 'iphone-native' || 'phone' }}-release-$xcode-$(date -u +%Y-%m)-" >> "$GITHUB_OUTPUT"
       - id: cas
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: .ci/cas
           key: ${{ steps.cas-key.outputs.prefix }}${{ github.sha }}
           restore-keys: ${{ steps.cas-key.outputs.prefix }}
+      - if: inputs.app == 'native'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            .ci/ardia-ui
+            .ci/spm-runtime
+            .ci/spm-iphone
+          key: mobile-core-spm-${{ steps.cas-key.outputs.xcode }}-${{ hashFiles('apps/iphone/**/Package.swift', 'apps/iphone/**/Package.resolved', 'packages/mobile-core/Package.swift', 'packages/mobile-core/Package.resolved') }}-${{ github.sha }}
+          restore-keys: |
+            mobile-core-spm-${{ steps.cas-key.outputs.xcode }}-${{ hashFiles('apps/iphone/**/Package.swift', 'apps/iphone/**/Package.resolved', 'packages/mobile-core/Package.swift', 'packages/mobile-core/Package.resolved') }}-
+            mobile-core-spm-${{ steps.cas-key.outputs.xcode }}-
       - if: inputs.app != 'native'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -430,7 +444,7 @@ jobs:
         if: inputs.app == 'native'
         uses: ./.github/actions/rust-env
         with:
-          cache_prefix: mobile-core-macos-v1
+          cache_prefix: mobile-core-macos-v2
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
           target: aarch64-apple-ios
       - name: App Store Connect key
@@ -496,6 +510,9 @@ jobs:
             args+=(--lab)
           fi
           export RELEASE_COMPILATION_CACHE_CAS_PATH="$GITHUB_WORKSPACE/.ci/cas"
+          if [ "$APP" = native ]; then
+            export RELEASE_SPM_CACHE_DIR="$GITHUB_WORKSPACE/.ci/spm-iphone"
+          fi
           script=apps/phone/scripts/release-ios
           [ "$APP" != native ] || script=apps/iphone/scripts/release-ios
           "$script" "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"

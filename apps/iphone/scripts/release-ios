@@ -37,6 +37,7 @@
 # Signing and upload take ASC_KEY (path to the .p8), ASC_KEY_ID and ASC_ISSUER, or the account Xcode is signed
 # in to. Output and logs go to dist/ios-native/<release version>-<build>, or --out.
 # RELEASE_COMPILATION_CACHE_CAS_PATH, when set, turns on Xcode's compilation cache for the archive.
+# RELEASE_SPM_CACHE_DIR, when set, passes -clonedSourcePackagesDirPath for the archive.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -163,6 +164,10 @@ extra_build_settings=()
 if [ -n "${RELEASE_COMPILATION_CACHE_CAS_PATH:-}" ]; then
   extra_build_settings=("COMPILATION_CACHE_ENABLE_CACHING=YES" "COMPILATION_CACHE_CAS_PATH=$RELEASE_COMPILATION_CACHE_CAS_PATH")
 fi
+extra_xcodebuild_args=()
+if [ -n "${RELEASE_SPM_CACHE_DIR:-}" ]; then
+  extra_xcodebuild_args=(-clonedSourcePackagesDirPath "$RELEASE_SPM_CACHE_DIR")
+fi
 run_logged core "$root/scripts/mobile/build-core.sh" --device-only
 core_hash_file="$root/packages/mobile-core/.inputs-hash"
 saved_core_hash=""
@@ -175,12 +180,13 @@ restore_core_hash() {
 trap restore_core_hash EXIT
 if [ -f "$core_hash_file" ] && ! "$root/scripts/mobile/build-core.sh" --check >/dev/null 2>&1; then
   saved_core_hash="$(cat "$core_hash_file")"
-  bash -c 'eval "$(sed "/^if \[\[ \$check/,\$d" "$0")"; inputs_hash' "$root/scripts/mobile/build-core.sh" > "$core_hash_file"
+  "$root/scripts/mobile/build-core.sh" --print-hash > "$core_hash_file"
 fi
 run_logged archive xcodebuild archive \
   -project "$iphone/Ardia.xcodeproj" -scheme Ardia -configuration Release \
   -destination "generic/platform=iOS" \
   -archivePath "$archive" -derivedDataPath "$out/dd" \
+  ${extra_xcodebuild_args[@]+"${extra_xcodebuild_args[@]}"} \
   "${signing[@]}" \
   ARDIA_IDENTITY="$identity" \
   DEVELOPMENT_TEAM="$team" \
