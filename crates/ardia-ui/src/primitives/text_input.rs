@@ -26,6 +26,7 @@ use gpui::{
 use unicode_segmentation::UnicodeSegmentation;
 
 mod limits;
+mod selection_drag;
 
 actions!(
     ardia_input,
@@ -585,6 +586,7 @@ enum PointerDrag {
     #[default]
     Idle,
     Selecting {
+        word_anchor: Option<Range<usize>>,
         position: Option<Point<Pixels>>,
     },
     Pressed {
@@ -2539,6 +2541,10 @@ impl TextInput {
             2 => {
                 let word = self.word_around(self.character_at(event.position));
                 self.break_history_typing();
+                self.pointer.drag = PointerDrag::Selecting {
+                    word_anchor: Some(word.clone()),
+                    position: None,
+                };
                 self.selection = word;
                 self.reversed = false;
                 self.inline.dismiss_completion();
@@ -2547,7 +2553,10 @@ impl TextInput {
             }
             3.. => self.select_all_text(cx),
             _ => {
-                self.pointer.drag = PointerDrag::Selecting { position: None };
+                self.pointer.drag = PointerDrag::Selecting {
+                    word_anchor: None,
+                    position: None,
+                };
                 if event.modifiers.shift {
                     self.select_to(index, cx);
                 } else {
@@ -2558,17 +2567,16 @@ impl TextInput {
     }
 
     fn on_mouse_up(&mut self, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
-        match std::mem::take(&mut self.pointer.drag) {
-            PointerDrag::Selecting { .. } if self.drag_index(event.position) != self.cursor() => {
-                self.select_dragged_to(event.position, cx);
-            }
+        match self.pointer.drag {
+            PointerDrag::Selecting { .. } => self.select_dragged_to(event.position, cx),
             PointerDrag::Pressed { click_index, .. } => self.move_to(click_index, cx),
-            PointerDrag::Dragging { moved, .. } => {
+            PointerDrag::Dragging { ref moved, .. } => {
                 let target = self.index_for_position(event.position);
-                self.finish_text_drag(moved, target, event.modifiers.alt, cx);
+                self.finish_text_drag(moved.clone(), target, event.modifiers.alt, cx);
             }
-            PointerDrag::Idle | PointerDrag::Selecting { .. } => {}
+            PointerDrag::Idle => {}
         }
+        self.pointer.drag = PointerDrag::Idle;
     }
 
     fn finish_text_drag(
@@ -2946,31 +2954,6 @@ impl TextInput {
         coasting && event.momentum_phase != gpui::ScrollPhase::None && caret_wants_view
     }
 
-    fn drag_index(&self, position: Point<Pixels>) -> usize {
-        let Some(bounds) = self.viewport.bounds else {
-            return self.index_for_position(position);
-        };
-        let y = self.wrapped_drag_y(position).unwrap_or(position.y);
-        self.index_for_position(point(position.x.clamp(bounds.left(), bounds.right()), y))
-    }
-
-    fn wrapped_drag_y(&self, position: Point<Pixels>) -> Option<Pixels> {
-        let bounds = self.viewport.bounds.filter(|_| self.wraps())?;
-        let last_row_y = (bounds.bottom() - px(1.)).max(bounds.top());
-        Some(position.y.clamp(bounds.top(), last_row_y))
-    }
-
-    fn select_dragged_to(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
-        let revealing = self.viewport.reveal_caret;
-        self.select_to(self.drag_index(position), cx);
-        if self
-            .wrapped_drag_y(position)
-            .is_some_and(|y| y != position.y)
-        {
-            self.viewport.reveal_caret = revealing;
-        }
-    }
-
     fn end_selection_drag(&mut self) {
         if self.pointer.drag.selecting() {
             self.pointer.drag = PointerDrag::Idle;
@@ -2987,9 +2970,12 @@ impl TextInput {
         let Some(step) = self.edge_scroll_toward(position) else {
             return;
         };
-        self.pointer.drag = PointerDrag::Selecting {
-            position: Some(position),
-        };
+        if let PointerDrag::Selecting {
+            position: pointer, ..
+        } = &mut self.pointer.drag
+        {
+            *pointer = Some(position);
+        }
         if self.pointer.edge_timer_running || !self.can_edge_scroll(step) {
             return;
         }
@@ -3055,6 +3041,7 @@ impl TextInput {
     fn step_edge_scroll(&mut self, cx: &mut Context<Self>) -> bool {
         let PointerDrag::Selecting {
             position: Some(pointer),
+            ..
         } = self.pointer.drag
         else {
             return false;
@@ -3075,6 +3062,7 @@ impl TextInput {
             self.viewport.x = next;
         }
         self.select_dragged_to(pointer, cx);
+        cx.notify();
         true
     }
 
@@ -6877,6 +6865,89 @@ mod tests {
         assert_eq!(selection_of(&input, cx), 7..7);
     }
 
+    fn press_again(cx: &mut VisualTestContext, position: Point<Pixels>, click_count: usize) {
+        cx.simulate_event(MouseDownEvent {
+            position,
+            button: MouseButton::Left,
+            modifiers: gpui::Modifiers::none(),
+            click_count,
+            first_mouse: false,
+        });
+    }
+
+    #[gpui::test]
+    fn double_click_drag_keeps_the_url_word_when_reversing(cx: &mut TestAppContext) {
+        let _clock = crate::tests::support::SteppedClock::start();
+        let (input, cx) = field(cx, false);
+        input.update(cx, |i, cx| i.set_text("a.b/cd/ef", true, cx));
+        cx.run_until_parked();
+        let bounds = field_bounds(&input, cx);
+        let at = |col: f32| point(bounds.left() + px(CHAR * col), bounds.center().y);
+        let none = gpui::Modifiers::none();
+        let left = MouseButton::Left;
+        cx.simulate_click(at(4.2), none);
+        press_again(cx, at(4.2), 2);
+        assert_eq!(selection_of(&input, cx), 4..6);
+        for (col, expected, cursor) in [
+            (7.2, 4..9, 9),
+            (6.2, 4..7, 7),
+            (5.8, 4..6, 6),
+            (2.2, 0..6, 0),
+        ] {
+            cx.simulate_mouse_move(at(col), left, none);
+            assert_eq!(selection_of(&input, cx), expected);
+            assert_eq!(input.read_with(cx, |i, _| i.cursor()), cursor);
+        }
+        cx.simulate_mouse_up(at(2.2), left, none);
+        cx.simulate_mouse_move(at(8.2), left, none);
+        assert_eq!(selection_of(&input, cx), 0..6);
+    }
+
+    #[gpui::test]
+    fn double_click_drag_uses_the_release_word_without_a_move(cx: &mut TestAppContext) {
+        let _clock = crate::tests::support::SteppedClock::start();
+        let (input, cx) = field(cx, false);
+        type_text(&input, cx, "אב/café");
+        let bounds = field_bounds(&input, cx);
+        let anchor = bounds.center();
+        let none = gpui::Modifiers::none();
+        cx.simulate_click(anchor, none);
+        press_again(cx, anchor, 2);
+        assert_eq!(selection_of(&input, cx), 5..10);
+        cx.simulate_mouse_up(
+            bounds.origin + point(px(2.), px(4.)),
+            MouseButton::Left,
+            none,
+        );
+        assert_eq!(selection_of(&input, cx), 0..10);
+    }
+
+    #[gpui::test]
+    fn single_click_drag_selects_characters_and_triple_click_drag_keeps_all(
+        cx: &mut TestAppContext,
+    ) {
+        let _clock = crate::tests::support::SteppedClock::start();
+        let (input, cx) = field(cx, false);
+        type_text(&input, cx, "one two");
+        let bounds = field_bounds(&input, cx);
+        let at = |col: f32| point(bounds.left() + px(CHAR * col), bounds.center().y);
+        let none = gpui::Modifiers::none();
+        let left = MouseButton::Left;
+        cx.simulate_mouse_down(at(1.), left, none);
+        cx.simulate_mouse_move(at(5.), left, none);
+        cx.simulate_mouse_up(at(5.), left, none);
+        assert_eq!(selection_of(&input, cx), 1..5);
+        cx.simulate_click(at(5.), none);
+        press_again(cx, at(5.), 2);
+        cx.simulate_mouse_up(at(5.), left, none);
+        assert_eq!(selection_of(&input, cx), 4..7);
+        press_again(cx, at(5.), 3);
+        cx.simulate_mouse_move(at(2.), left, none);
+        assert_eq!(selection_of(&input, cx), 0..7);
+        cx.simulate_mouse_up(at(2.), left, none);
+        assert_eq!(selection_of(&input, cx), 0..7);
+    }
+
     #[gpui::test]
     fn clicks_pick_the_word_of_the_character_under_the_pointer(cx: &mut TestAppContext) {
         let (input, cx) = field(cx, false);
@@ -6893,13 +6964,7 @@ mod tests {
         let at_char = |ix: usize| origin + point(lefts[ix] + px(2.), px(4.));
         for (ix, word) in [(8, 0..11), (7, 0..11), (6, 0..11)] {
             cx.simulate_click(at_char(ix), gpui::Modifiers::none());
-            cx.simulate_event(MouseDownEvent {
-                position: at_char(ix),
-                button: MouseButton::Left,
-                modifiers: gpui::Modifiers::none(),
-                click_count: 2,
-                first_mouse: false,
-            });
+            press_again(cx, at_char(ix), 2);
             cx.simulate_event(MouseUpEvent {
                 position: at_char(ix),
                 button: MouseButton::Left,
