@@ -144,7 +144,7 @@ jobs:
           if [ "$(uname -s)" = Darwin ]; then .agent-check-tools/scripts/ci/metal-toolchain.sh; fi
           if [ "$CARGO_PROFILE_TEST_OPT_LEVEL" = 0 ]; then
             mkdir -p "${CARGO_HOME:-$HOME/.cargo}"
-            printf '[profile.test.package.%s]\nopt-level = 1\n' gpui >> "${CARGO_HOME:-$HOME/.cargo}/config.toml"
+            printf '[profile.test.package.%s]\nopt-level = %s\n' gpui 1 ardia-state 2 ardia-sync 2 ardia-sync-merge 2 >> "${CARGO_HOME:-$HOME/.cargo}/config.toml"
           fi
           if [ "$(uname -s)" = Linux ] && command -v ld.lld >/dev/null; then
             echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=${CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS:+$CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS }-C link-arg=-fuse-ld=lld" >> "$GITHUB_ENV"

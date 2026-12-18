@@ -358,7 +358,7 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: "0"
       CARGO_PROFILE_TEST_OPT_LEVEL: "0"
       CARGO_PROFILE_TEST_CODEGEN_UNITS: "128"
-      GPUI_TEST_PROFILE: --config profile.test.package.gpui.opt-level=1
+      GPUI_TEST_PROFILE: --config profile.test.package.gpui.opt-level=1 --config profile.test.package.ardia-state.opt-level=2 --config profile.test.package.ardia-sync.opt-level=2 --config profile.test.package.ardia-sync-merge.opt-level=2
       CARGO_TARGET_DIR: /home/runner/.gpui-cache/linux/target
       CARGO_HOME: /home/runner/.gpui-cache/linux/cargo
       GPUI_CRATES: ${{ needs.plan.outputs.linux_crates_csv }}

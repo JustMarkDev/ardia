@@ -716,27 +716,19 @@ class DiscoveryTest(unittest.TestCase):
         self.assertIn("binary_id(=ardia-engine::framework_load)", flt)
         self.assertIn("binary_id(=ardia-app::refusal_dialog_attached)", flt)
 
-    def test_cargo_profile_flags_optimize_ui_and_gpui_when_test_opt_is_zero(self):
+    def test_cargo_profile_flags_apply_package_overrides_only_at_test_opt_zero(self):
         with patch.dict(gpui.os.environ, {"CARGO_PROFILE_TEST_OPT_LEVEL": "0", "GPUI_TEST_EXTRA_CONFIG": ""}, clear=False):
             flags = gpui.cargo_profile_flags()
-        self.assertEqual(
-            flags,
-            [
-                "--config", "profile.test.package.gpui.opt-level=1",
-            ],
-        )
-        with patch.dict(
-            gpui.os.environ,
-            {"CARGO_PROFILE_TEST_OPT_LEVEL": "0", "GPUI_TEST_EXTRA_CONFIG": "profile.test.package.ardia-ui.opt-level=1"},
-            clear=False,
-        ):
-            self.assertEqual(
-                gpui.cargo_profile_flags(),
-                [
-                    "--config", "profile.test.package.gpui.opt-level=1",
-                    "--config", "profile.test.package.ardia-ui.opt-level=1",
-                ],
-            )
+        defaults = [
+            "--config", "profile.test.package.gpui.opt-level=1",
+            "--config", "profile.test.package.ardia-state.opt-level=2",
+            "--config", "profile.test.package.ardia-sync.opt-level=2",
+            "--config", "profile.test.package.ardia-sync-merge.opt-level=2",
+        ]
+        self.assertEqual(flags, defaults)
+        extra = "profile.test.package.ardia-ui.opt-level=1"
+        with patch.dict(gpui.os.environ, {"CARGO_PROFILE_TEST_OPT_LEVEL": "0", "GPUI_TEST_EXTRA_CONFIG": extra}):
+            self.assertEqual(gpui.cargo_profile_flags(), [*defaults, "--config", extra])
         with patch.dict(gpui.os.environ, {"CARGO_PROFILE_TEST_OPT_LEVEL": "1"}, clear=False):
             self.assertEqual(gpui.cargo_profile_flags(), [])
 
@@ -998,6 +990,24 @@ class RunnerTest(unittest.TestCase):
                 "store::a",
             ],
         )
+
+    def test_linux_splits_model_searches_across_shards_and_batches_mirrored_examples(self):
+        adapters = [f"stateright_adapters::model::{name}_peers" for name in ("bookmark", "pinned", "settings_and_tabs")]
+        state = ["model_check::bookmarks::bookmarks", "model_check::panes::mirrors", "model_check::panes::panes"]
+        examples = [
+            f"stateright_adapters::model::tied_{name}_in_mirrored_windows"
+            for name in ("members", "nested_group", "rows", "tiles")
+        ]
+        standard = [
+            ("ardia-state", "model_check", ("test",), Path("state"), self.scratch),
+            ("ardia-sync", "stateright_adapters", ("test",), Path("adapters"), self.scratch),
+        ]
+        with patch.object(gpui, "list_libtests", side_effect=[[], state, [], adapters + examples]):
+            jobs, expected, _ = gpui.linux_libtest_jobs(standard, ["ardia-state", "ardia-sync"])
+        shards = [gpui.shard_libtest_jobs(jobs, index, 6) for index in range(1, 7)]
+        self.assertCountEqual([job.names for shard in shards for job in shard[:1]], [[name] for name in adapters + state])
+        self.assertEqual([job.names for shard in shards for job in shard[1:]], [examples])
+        self.assertCountEqual((job.identity(n) for shard in shards for job in shard for n in job.names), expected)
 
     def test_linux_starts_expensive_ui_sweeps_on_separate_shards_before_ordinary_batches(self):
         heavy = {
