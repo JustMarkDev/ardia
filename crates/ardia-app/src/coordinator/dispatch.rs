@@ -57,6 +57,14 @@ impl AppCoordinator {
 
     pub fn dispatch_action(&self, action: Action) -> Result<Outcome, ActionError> {
         self.note_close_request(&action);
+        match &action {
+            Action::SetPopover {
+                window,
+                popover: Some(_),
+            } => self.close_popup(window),
+            Action::SetCommandBar { window, state } if state.open => self.close_popup(window),
+            _ => {}
+        }
         if let Action::ActivateTab { tab } = &action
             && self.hands_off_pin(tab)
         {

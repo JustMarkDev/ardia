@@ -26,6 +26,7 @@ pub mod motion;
 pub mod native_views;
 pub mod new_tab_linger;
 pub mod ntp_reveal;
+pub mod overlay_layers;
 pub mod overlay_stage;
 pub mod page_full_screen;
 pub mod page_overlays;

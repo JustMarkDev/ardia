@@ -55,6 +55,6 @@ impl OverlayCatcher {
                     close_on_press(&right_emit, window, cx);
                 }),
         )
-        .with_priority(1)
+        .with_priority(crate::window::overlay_layers::OVERLAY_CATCHER_PRIORITY)
     }
 }

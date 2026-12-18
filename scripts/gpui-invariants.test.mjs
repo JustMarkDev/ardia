@@ -3081,3 +3081,29 @@ test("Linux ardia-launch agrees with the Rust plugin store and legacy CLI instal
   assert.match(programs, /fn withdraw_locked\([\s\S]*?for link in \[CURRENT, PREVIOUS\]\s*\{\s*pointer::remove\(&plugin_store, link\);/, "withdrawing a plugin always clears current and previous pointers");
   assert.doesNotMatch(programs, /pub fn withdraw[\s\S]*?if keep_copy\s*\{\s*unlink_plugin\(plugin, places\);\s*return;\s*\}/, "keep_copy withdraw must not return before clearing current");
 });
+
+test("inline New Tab search and command bar overlays stay properly ordered against extension popups and popovers", () => {
+  const layers = production(read(`${ui}/window/overlay_layers.rs`));
+  assert.match(layers, /\bpub const HERO_PANEL_PRIORITY:\s*usize\s*=\s*0;/);
+  assert.match(layers, /\bpub const OVERLAY_CATCHER_PRIORITY:\s*usize\s*=\s*1;/);
+  assert.match(layers, /\bpub const POPOVER_PRIORITY:\s*usize\s*=\s*2;/);
+  assert.match(layers, /\bpub const fn command_panel_priority\b/);
+
+  const browserWindow = production(read(`${ui}/window/browser_window.rs`));
+  assert.match(browserWindow, /overlay_layers::command_panel_priority\(/);
+  assert.doesNotMatch(browserWindow, /self\.panel\.is_hero\(\)\s*&&\s*popup\.is_some\(\)/);
+  assert.match(browserWindow, /overlay_layers::close_extension_popup\(/);
+
+  const littleArdia = production(read(`${ui}/little_ardia/mod.rs`));
+  assert.match(littleArdia, /overlay_layers::command_panel_priority\(/);
+
+  const dispatch = functionBody(production(read(`${app}/coordinator/dispatch.rs`)), "dispatch_action");
+  assert.ok(dispatch, "dispatch_action exists");
+  assert.match(dispatch, /Action::SetPopover\s*\{[\s\S]*?popover:\s*Some\(_\)[\s\S]*?self\.close_popup\(window\)/);
+  assert.match(dispatch, /Action::SetCommandBar\s*\{[\s\S]*?state\.open[\s\S]*?self\.close_popup\(window\)/);
+
+  const openPopup = functionBody(production(read(`${app}/extensions.rs`)), "open_extension_popup");
+  assert.ok(openPopup, "open_extension_popup exists");
+  assert.match(openPopup, /Action::SetCommandBar\s*\{/);
+  assert.match(openPopup, /Action::SetPopover\s*\{[\s\S]*?popover:\s*None/);
+});

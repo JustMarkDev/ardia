@@ -513,6 +513,70 @@ fn incognito_popup_reorder_and_side_panel_extensions() {
     });
     assert!(h.app.extension_popup(&window).is_none());
 
+    h.app
+        .extension_command(ardia_ui::host::ExtensionCommand::ExecuteAction {
+            tab: tab.clone(),
+            extension_id: "alpha".into(),
+        });
+    h.app.pump();
+    assert!(h.app.extension_popup(&window).is_some());
+    h.app.dispatch(Action::SetCommandBar {
+        window: window.clone(),
+        state: ardia_state::windows::CommandBarState {
+            open: true,
+            ..Default::default()
+        },
+    });
+    assert!(h.app.extension_popup(&window).is_none());
+
+    h.app
+        .extension_command(ardia_ui::host::ExtensionCommand::ExecuteAction {
+            tab: tab.clone(),
+            extension_id: "alpha".into(),
+        });
+    h.app.pump();
+    assert!(h.app.extension_popup(&window).is_some());
+    assert!(
+        !h.app
+            .store()
+            .snapshot()
+            .window(window.as_str())
+            .expect("window")
+            .chrome
+            .command_bar
+            .open
+    );
+
+    let _ = h.app.dispatch_action(Action::SetCommandBar {
+        window: window.clone(),
+        state: ardia_state::windows::CommandBarState {
+            open: true,
+            ..Default::default()
+        },
+    });
+    assert!(h.app.extension_popup(&window).is_none());
+    let _ = h.app.dispatch_action(Action::SetPopover {
+        window: window.clone(),
+        popover: Some(Popover::Downloads),
+    });
+    h.app
+        .extension_command(ardia_ui::host::ExtensionCommand::ExecuteAction {
+            tab,
+            extension_id: "alpha".into(),
+        });
+    h.app.pump();
+    assert!(h.app.extension_popup(&window).is_some());
+    assert_eq!(
+        h.app
+            .store()
+            .snapshot()
+            .window(window.as_str())
+            .expect("window")
+            .chrome
+            .popover,
+        None
+    );
+
     let h = Harness::new(CoordinatorConfig::default(), |engine| {
         engine.set_service_handler("ac_extensions_list", |_, _| {
             Ok(json!({"extensions": [

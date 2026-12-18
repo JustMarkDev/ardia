@@ -1069,6 +1069,25 @@ impl AppCoordinator {
                     .map(|(item, _)| item.name.clone())
             })
             .unwrap_or_else(|| extension_id.to_owned());
+        if let Some(chrome) = self
+            .store
+            .snapshot()
+            .window(window.as_str())
+            .map(|w| w.chrome.clone())
+        {
+            if chrome.command_bar.open {
+                self.dispatch_quietly(ardia_state::Action::SetCommandBar {
+                    window: window.clone(),
+                    state: ardia_state::windows::CommandBarState::default(),
+                });
+            }
+            if chrome.popover.is_some() {
+                self.dispatch_quietly(ardia_state::Action::SetPopover {
+                    window: window.clone(),
+                    popover: None,
+                });
+            }
+        }
         {
             let mut bridge = self.bridge.lock();
             bridge.popup_tabs.insert(opened, window.clone());

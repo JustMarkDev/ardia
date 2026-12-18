@@ -27,6 +27,7 @@ use crate::window::backdrop::BackdropDriver;
 use crate::window::chrome::{Chrome, ChromeUi};
 use crate::window::layout::{ChromeLayout, LayoutInput, chrome_layout, little_ardia_layout};
 use crate::window::native_views::NativeViews;
+use crate::window::overlay_layers;
 use crate::window::page_overlays::{PaneOverlayMsg, PaneOverlays};
 pub use keep_on_top::{KEEP_ON_TOP_COMMAND, KeepOnTopButton, keep_on_top_button};
 
@@ -1587,6 +1588,8 @@ impl LittleArdiaWindowView {
         );
         let panel_open = self.panel.is_open();
         let popup = self.host.extension_popup(&self.window_id);
+        let panel_priority =
+            overlay_layers::command_panel_priority(false, panel_open, popup.is_some());
         let body = crate::popovers::extensions::popup_body(
             &mut self.popup_natives,
             popup.as_ref(),
@@ -1697,22 +1700,22 @@ impl LittleArdiaWindowView {
                                 right_emit.send(Msg::CloseOverlays, window, cx);
                             }),
                     )
-                    .with_priority(1),
+                    .with_priority(overlay_layers::OVERLAY_CATCHER_PRIORITY),
                 )
             })
             .when_some(popup, |this, popup| {
                 let card =
                     crate::popovers::extensions::extension_popup(&chrome, &popup, width, body);
-                this.child(deferred(card).with_priority(2))
+                this.child(deferred(card).with_priority(overlay_layers::POPOVER_PRIORITY))
             })
             .when_some(toast_layer, |this, toasts| {
-                this.child(deferred(toasts).with_priority(2))
+                this.child(deferred(toasts).with_priority(overlay_layers::POPOVER_PRIORITY))
             })
             .when_some(history_menu, |this, menu| {
-                this.child(deferred(menu).with_priority(2))
+                this.child(deferred(menu).with_priority(overlay_layers::POPOVER_PRIORITY))
             })
             .when_some(panel_layer, |this, layer| {
-                this.child(deferred(layer).with_priority(2))
+                this.child(deferred(layer).with_priority(panel_priority))
             })
             .map(|root| crate::window::client_frame::decorate(root, window))
             .into_any_element()

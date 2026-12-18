@@ -2,15 +2,18 @@ use std::time::Duration;
 
 use ardia_state::model::TabLayout;
 use ardia_state::settings::SettingsPatch;
+use ardia_state::windows::Popover;
 use ardia_state::{Action, TabId};
 use ardia_theme::layout::panel;
 use gpui::{
     AppContext as _, Bounds, Corners, Hsla, NativeViewId, Pixels, Rgba, ScaledPixels,
-    TestAppContext, point, px,
+    TestAppContext, point, px, size,
 };
 
-use super::support::{Browser, InWindow, OpenWindow, SteppedClock, handle_of};
+use super::support::{Browser, InWindow, MacGlass, OpenWindow, SteppedClock, handle_of};
+use crate::host::UiHost as _;
 use crate::host_data::{ExtensionPopupView, SidePanelView};
+use crate::mock::HostCall;
 use crate::sidebar::motion_clock;
 
 fn settle(browser: &Browser, cx: &mut TestAppContext) {
@@ -145,6 +148,212 @@ fn the_extension_popup_receives_clicks_over_the_new_tab_search_box(cx: &mut Test
         assert!(browser.bounds(cx, "extension-popup").is_none());
         assert!(browser.bounds(cx, "command-panel").is_some());
     }
+}
+
+#[gpui::test]
+fn the_extension_popup_stays_above_liquid_glass_new_tab_search(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    for layout in [TabLayout::Sidebar, TabLayout::Top] {
+        let browser = Browser::open(cx);
+        let mut visual = gpui::VisualTestContext::from_window(browser.handle.into(), cx);
+        visual.composite_mac_glass(true);
+        browser.act(
+            &mut visual,
+            Action::SetTabLayout {
+                window: Some(browser.window.clone()),
+                layout,
+            },
+        );
+        browser.keys(&mut visual, "cmd-t");
+        browser
+            .host
+            .set_extension_popup(browser.window.clone(), Some(popup((480.0, 500.0))));
+        for _ in 0..4 {
+            motion_clock::advance(Duration::from_millis(400));
+            visual.executor().advance_clock(Duration::from_millis(400));
+            browser.redraw(&mut visual);
+        }
+        assert!(browser.view(&mut visual, |view| view.panel.is_hero()));
+        let search = browser.drawn(&mut visual, "command-panel");
+        let body = popup_body(&browser, &mut visual);
+        assert!(body.intersects(&search));
+        let overlap = body.intersect(&search).center();
+        let view = hosted(&browser, &mut visual, "extension-popup");
+        assert_eq!(reaches(&browser, &mut visual, overlap), Some(view));
+        visual.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            let scene = window.rendered_scene();
+            let scale = window.scale_factor();
+            let view_order = scene
+                .attached_native_views()
+                .find(|painted| painted.id == view)
+                .map(|painted| painted.order)
+                .expect("extension popup native view painted");
+            let overlap_scaled = Bounds {
+                origin: point(
+                    ScaledPixels(f32::from(overlap.x) * scale),
+                    ScaledPixels(f32::from(overlap.y) * scale),
+                ),
+                size: size(ScaledPixels(1.0), ScaledPixels(1.0)),
+            };
+            assert!(
+                !scene.paints_above(view_order, overlap_scaled),
+                "no GPUI layer paints above the extension popup"
+            );
+            assert!(
+                scene
+                    .liquid_glass_regions
+                    .iter()
+                    .filter(|region| region.bounds.intersects(&overlap_scaled))
+                    .all(|region| region.order < view_order),
+                "command-panel liquid glass stays below the extension popup"
+            );
+        });
+    }
+}
+
+#[gpui::test]
+fn browser_popovers_render_above_new_tab_search_and_dismiss_on_search_click(
+    cx: &mut TestAppContext,
+) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    let mut visual = gpui::VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_resize(size(px(860.0), px(320.0)));
+    browser.act(
+        &mut visual,
+        Action::SetTabLayout {
+            window: Some(browser.window.clone()),
+            layout: TabLayout::Top,
+        },
+    );
+    browser.keys(&mut visual, "cmd-t");
+    browser.set_popover(&mut visual, Some(Popover::Downloads));
+    for _ in 0..4 {
+        motion_clock::advance(Duration::from_millis(400));
+        visual.executor().advance_clock(Duration::from_millis(400));
+        browser.redraw(&mut visual);
+    }
+    assert!(browser.view(&mut visual, |view| view.panel.is_hero()));
+    let search = browser.drawn(&mut visual, "command-panel");
+    let downloads = browser.drawn(&mut visual, "downloads-popover");
+    assert!(downloads.intersects(&search));
+    let overlap = downloads.intersect(&search);
+    visual.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        let scale = window.scale_factor();
+        let probe = point(
+            ScaledPixels(f32::from(overlap.center().x) * scale),
+            ScaledPixels(f32::from(overlap.center().y) * scale),
+        );
+        let quads = window.painted_quads();
+        let search_max = quads
+            .iter()
+            .filter(|q| {
+                q.bounds.contains(&probe)
+                    && q.content_mask.bounds.contains(&probe)
+                    && (q.bounds.origin.x.0 / scale - f32::from(search.origin.x)).abs() <= 4.0
+                    && (q.bounds.size.width.0 / scale - f32::from(search.size.width)).abs() <= 4.0
+            })
+            .map(|q| q.order)
+            .max()
+            .expect("search bar painted in overlap");
+        let downloads_min = quads
+            .iter()
+            .filter(|q| {
+                q.bounds.contains(&probe)
+                    && q.content_mask.bounds.contains(&probe)
+                    && (q.bounds.origin.x.0 / scale - f32::from(downloads.origin.x)).abs() <= 4.0
+                    && (q.bounds.size.width.0 / scale - f32::from(downloads.size.width)).abs()
+                        <= 4.0
+            })
+            .map(|q| q.order)
+            .min()
+            .expect("downloads popover painted in overlap");
+        assert!(
+            downloads_min > search_max,
+            "downloads popover ({downloads_min}) must paint above New Tab search ({search_max})"
+        );
+    });
+    let exposed = point(search.left() + px(24.0), search.center().y);
+    assert!(!downloads.contains(&exposed));
+    browser.click_at(&mut visual, exposed);
+    for _ in 0..4 {
+        motion_clock::advance(Duration::from_millis(400));
+        visual.executor().advance_clock(Duration::from_millis(400));
+        browser.redraw(&mut visual);
+    }
+    let popover = browser.host.store().read(|state| {
+        state
+            .window(browser.window.as_str())
+            .and_then(|w| w.chrome.popover.clone())
+    });
+    assert_eq!(
+        popover, None,
+        "clicking exposed New Tab search dismisses Downloads"
+    );
+}
+
+#[gpui::test]
+fn cmd_l_on_new_tab_closes_an_open_extension_popup(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    browser.keys(cx, "cmd-t");
+    browser
+        .host
+        .set_extension_popup(browser.window.clone(), Some(popup((480.0, 500.0))));
+    settle(&browser, cx);
+    assert!(browser.view(cx, |view| view.panel.is_hero()));
+    assert!(
+        !browser
+            .host
+            .calls()
+            .contains(&HostCall::CloseExtensionPopup(browser.window.clone()))
+    );
+    browser.keys(cx, "cmd-l");
+    settle(&browser, cx);
+    assert!(
+        browser
+            .host
+            .calls()
+            .contains(&HostCall::CloseExtensionPopup(browser.window.clone()))
+    );
+}
+
+#[gpui::test]
+fn closing_command_bar_ghost_stays_below_extension_popup(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    browser.act(
+        cx,
+        Action::SetTabLayout {
+            window: Some(browser.window.clone()),
+            layout: TabLayout::Top,
+        },
+    );
+    browser.keys(cx, "cmd-l");
+    motion_clock::advance(Duration::from_millis(200));
+    cx.executor().advance_clock(Duration::from_millis(200));
+    browser.redraw(cx);
+    assert!(browser.view(cx, |view| view.panel.is_open() && !view.panel.is_hero()));
+    browser.keys(cx, "escape");
+    browser
+        .host
+        .set_extension_popup(browser.window.clone(), Some(popup((480.0, 500.0))));
+    motion_clock::advance(Duration::from_millis(30));
+    cx.executor().advance_clock(Duration::from_millis(30));
+    browser.redraw(cx);
+    let body = popup_body(&browser, cx);
+    let view = hosted(&browser, cx, "extension-popup");
+    if let Some(ghost) = browser.bounds(cx, "command-panel")
+        && body.intersects(&ghost)
+    {
+        let overlap = body.intersect(&ghost).center();
+        assert_eq!(reaches(&browser, cx, overlap), Some(view));
+    }
+    assert_eq!(reaches(&browser, cx, body.center()), Some(view));
 }
 
 #[gpui::test]

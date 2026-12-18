@@ -12,14 +12,7 @@ use std::sync::Arc;
 
 impl LittleArdiaWindowView {
     pub(super) fn close_extension_popup(&self) -> bool {
-        if self.host.extension_popup(&self.window_id).is_none() {
-            return false;
-        }
-        self.host
-            .extension_command(crate::host::ExtensionCommand::ClosePopup(
-                self.window_id.clone(),
-            ));
-        true
+        crate::window::overlay_layers::close_extension_popup(self.host.as_ref(), &self.window_id)
     }
 }
 

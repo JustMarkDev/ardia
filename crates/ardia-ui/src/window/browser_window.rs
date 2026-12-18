@@ -2207,6 +2207,10 @@ impl BrowserWindowView {
             if open_bar {
                 self.close_panel(window, cx);
             }
+            crate::window::overlay_layers::close_extension_popup(
+                self.host.as_ref(),
+                &self.window_id,
+            );
             if !self.panel.is_hero() {
                 self.sync_hero(window, cx);
             }
@@ -3042,11 +3046,8 @@ impl BrowserWindowView {
             self.close_panel(window, cx);
             return;
         }
-        if self.host.extension_popup(&self.window_id).is_some() {
-            self.host
-                .extension_command(crate::host::ExtensionCommand::ClosePopup(
-                    self.window_id.clone(),
-                ));
+        if crate::window::overlay_layers::close_extension_popup(self.host.as_ref(), &self.window_id)
+        {
             cx.notify();
             return;
         }
@@ -5865,11 +5866,11 @@ impl BrowserWindowView {
             crate::sidebar::strip_hover::interrupt_now(self.window_id.as_str());
         }
         let beside_peek = layout.area_beside_peek().filter(|_| !root_replaced);
-        let panel_priority = if self.panel.is_hero() && popup.is_some() {
-            0
-        } else {
-            2
-        };
+        let panel_priority = crate::window::overlay_layers::command_panel_priority(
+            self.panel.is_hero(),
+            self.panel.is_open(),
+            popup.is_some(),
+        );
         let panel_layer = gpui::hot_call!(
             crate::omnibox::motion::panel_layer_with_owner,
             &chrome,

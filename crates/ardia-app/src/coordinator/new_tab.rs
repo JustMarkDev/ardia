@@ -4,13 +4,6 @@ use ardia_state::actions::Action;
 use super::{AppCoordinator, action_name};
 
 pub(super) fn dispatch(app: &AppCoordinator, action: Action) {
-    if let Action::SetPopover {
-        window,
-        popover: Some(_),
-    } = &action
-    {
-        app.close_popup(window);
-    }
     if let Action::ActivateTab { tab } = &action {
         crate::launch_journey::note_switch_asked(&app.store.snapshot(), tab);
     }
