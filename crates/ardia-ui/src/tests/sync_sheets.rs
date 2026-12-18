@@ -438,6 +438,101 @@ fn connecting_another_device_reveals_the_code_and_words(cx: &mut TestAppContext)
     );
 }
 
+fn click(
+    cx: &mut TestAppContext,
+    handle: WindowHandle<SettingsWindowView>,
+    selector: &'static str,
+) {
+    super::support::click_selector(cx, handle.into(), selector);
+}
+
+#[gpui::test]
+fn sync_menus_open_in_the_window_without_native_menus(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let host = MockUiHost::fresh();
+    let handle = open(cx, &host);
+    let visual = VisualTestContext::from_window(handle.into(), cx);
+    visual.simulate_resize(size(px(850.), px(1200.)));
+    visual.run_until_parked();
+    assert!(!host.native_menus());
+    host.queue_sync_answer(SyncAnswer::Folder(Some(folder())));
+    click(cx, handle, "sync-more");
+    assert!(shown(cx, handle, "sync-more-menu"));
+    assert!(shown(cx, handle, "sync-menu:phrase"));
+    click(cx, handle, "sync-more-menu-dismiss");
+    assert!(!shown(cx, handle, "sync-more-menu"));
+    host.set_sync_status(on(SyncState::Updated));
+    cx.run_until_parked();
+    click(cx, handle, "sync-advanced");
+    assert!(shown(cx, handle, "sync-advanced-menu"));
+    click(cx, handle, "sync-menu:now");
+    assert!(!shown(cx, handle, "sync-advanced-menu"));
+    assert!(
+        host.sync_actions()
+            .iter()
+            .any(|a| matches!(a, SyncAction::SyncNow))
+    );
+    click(cx, handle, "sync-advanced");
+    click(cx, handle, "sync-menu:stop");
+    assert_eq!(sheet(cx, handle), Some("stop"));
+    run(cx, handle, "close");
+    run(cx, handle, "kit");
+    assert_eq!(sheet(cx, handle), Some("recoveryKit"));
+    click(cx, handle, "sync-kit-more");
+    assert!(shown(cx, handle, "sync-kit-more-menu"));
+    host.queue_sync_answer(SyncAnswer::Path(None));
+    click(cx, handle, "sync-menu:kitText");
+    assert!(
+        host.sync_actions()
+            .iter()
+            .any(|a| matches!(a, SyncAction::SaveRecoveryKit { text: true }))
+    );
+}
+
+#[gpui::test]
+fn escape_and_sync_changes_close_only_the_in_window_sync_menu(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let host = MockUiHost::fresh();
+    let handle = open(cx, &host);
+    let visual = VisualTestContext::from_window(handle.into(), cx);
+    visual.simulate_resize(size(px(850.), px(1200.)));
+    visual.run_until_parked();
+    host.set_sync_status(on(SyncState::Updated));
+    cx.run_until_parked();
+    let menu = |cx: &mut TestAppContext| handle.read_view(cx, |view, _| view.menu.clone());
+    run(cx, handle, "kit");
+    click(cx, handle, "sync-kit-more");
+    assert!(shown(cx, handle, "sync-kit-more-menu"));
+    let mut visual = VisualTestContext::from_window(handle.into(), cx);
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    assert_eq!(sheet(cx, handle), Some("recoveryKit"));
+    assert_eq!(menu(cx), None);
+    let mut visual = VisualTestContext::from_window(handle.into(), cx);
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    assert_eq!(sheet(cx, handle), None);
+    click(cx, handle, "sync-advanced");
+    assert!(shown(cx, handle, "sync-advanced-menu"));
+    handle
+        .update(cx, |view, _, cx| view.menu_return = Some(cx.focus_handle()))
+        .unwrap();
+    host.set_sync_status(SyncStatus {
+        loaded: true,
+        ..SyncStatus::default()
+    });
+    cx.run_until_parked();
+    assert_eq!(menu(cx), None);
+    assert!(
+        handle
+            .update(cx, |view, window, _| view.focus.is_focused(window))
+            .unwrap()
+    );
+    host.set_sync_status(on(SyncState::Updated));
+    cx.run_until_parked();
+    assert!(!shown(cx, handle, "sync-advanced-menu"));
+}
+
 #[gpui::test]
 fn stopping_asks_whether_to_delete_the_data(cx: &mut TestAppContext) {
     let host = MockUiHost::fresh();

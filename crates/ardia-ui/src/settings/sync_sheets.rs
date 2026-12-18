@@ -187,14 +187,15 @@ pub fn start(view: &mut SettingsWindowView, cx: &mut Context<SettingsWindowView>
     }));
 }
 
-pub fn refresh(view: &mut SettingsWindowView, cx: &mut Context<SettingsWindowView>) {
+pub fn refresh(view: &mut SettingsWindowView, cx: &mut Context<SettingsWindowView>) -> bool {
     let status = &view.sync_status;
     let key = (status.enabled, status.engine.state, status.folder.clone());
     if view.sync.seen.as_ref() == Some(&key) {
-        return;
+        return false;
     }
     view.sync.seen = Some(key);
     reload_folder(view, cx);
+    true
 }
 
 fn reload_folder(view: &mut SettingsWindowView, cx: &mut Context<SettingsWindowView>) {
@@ -280,6 +281,9 @@ pub fn close(
     window: &mut Window,
     cx: &mut Context<SettingsWindowView>,
 ) {
+    if close_menu(view, window, cx) {
+        return;
+    }
     if matches!(
         view.sync.sheet,
         Some(SyncSheet::DeleteData { busy: false, .. })
@@ -317,11 +321,17 @@ fn finish_stop(
 
 fn show_menu(
     view: &mut SettingsWindowView,
+    menu: &'static str,
     items: Vec<NativeMenuItem>,
     window: &mut Window,
     cx: &mut Context<SettingsWindowView>,
 ) {
     let Some(choice) = view.host.show_menu(items) else {
+        view.run_command(
+            &crate::settings::panes::fitted_menu_command(menu),
+            window,
+            cx,
+        );
         return;
     };
     cx.spawn_in(window, async move |view, cx| {
@@ -334,7 +344,13 @@ fn show_menu(
     .detach();
 }
 
+mod in_window_menus;
 mod menus;
+
+pub use in_window_menus::close_menu;
+use in_window_menus::{
+    ADVANCED_MENU, KIT_MENU, MORE_MENU, advanced_items, menu_button, more_items,
+};
 
 pub use menus::{
     advanced_menu_items, advanced_menu_items_on, kit_menu_items, kit_menu_items_on, more_menu_items,
@@ -527,21 +543,11 @@ pub fn run(
     let locked = status.engine.state == SyncState::Locked;
     match command {
         "turnOn" => turn_on(view, None, cx),
-        "more" => {
-            let items = more_menu_items(
-                info.as_ref().is_some_and(|i| i.has_sync_data),
-                no_icloud(info.as_ref()),
-            );
-            show_menu(view, items, window, cx);
-        }
+        "more" => show_menu(view, MORE_MENU, more_items(info.as_ref()), window, cx),
         "advanced" => show_menu(
             view,
-            advanced_menu_items(
-                locked,
-                info.as_ref().is_some_and(|i| {
-                    i.exists && crate::sync_api::google_drive_account(&i.path).is_none()
-                }),
-            ),
+            ADVANCED_MENU,
+            advanced_items(locked, info.as_ref()),
             window,
             cx,
         ),
@@ -631,7 +637,7 @@ pub fn run(
                 },
             );
         }
-        "kitMore" => show_menu(view, kit_menu_items(), window, cx),
+        "kitMore" => show_menu(view, KIT_MENU, kit_menu_items(), window, cx),
         "menu:kitCopy" => ask(view, SyncAction::CopyRecoveryKit, cx, |view, answer, _| {
             if let Some(SyncSheet::RecoveryKit { error, .. }) = view.sync.sheet.as_mut() {
                 *error = match answer {
@@ -1086,13 +1092,13 @@ fn recovery_kit_sheet(
         .on_dismiss(view.emit.dismiss(command("close")))
         .child(div().flex().gap(px(space::XL)).child(left).child(frame))
         .child(dialog_actions(
-            Some(button(
+            Some(menu_button(
                 view,
                 "sync-kit-more",
                 "Other Options",
-                ButtonKind::Plain,
-                false,
-                cmd("kitMore"),
+                "kitMore",
+                KIT_MENU,
+                kit_menu_items,
             )),
             None,
             [
@@ -1913,14 +1919,9 @@ pub fn section(view: &SettingsWindowView) -> AnyElement {
             Some("Sync".into()),
             Some(off_detail(info.as_ref())),
             vec![
-                button(
-                    view,
-                    "sync-more",
-                    "More",
-                    ButtonKind::Plain,
-                    false,
-                    cmd("more"),
-                ),
+                menu_button(view, "sync-more", "More", "more", MORE_MENU, || {
+                    more_items(info.as_ref())
+                }),
                 primary,
             ],
         )];
@@ -2106,13 +2107,13 @@ pub fn section(view: &SettingsWindowView) -> AnyElement {
             Some(engine.status_line(status.last_synced_at, engine.pending, since)),
             vec![
                 first,
-                button(
+                menu_button(
                     view,
                     "sync-advanced",
                     "Advanced…",
-                    ButtonKind::Plain,
-                    false,
-                    cmd("advanced"),
+                    "advanced",
+                    ADVANCED_MENU,
+                    || advanced_items(locked, info.as_ref()),
                 ),
             ],
         ),
