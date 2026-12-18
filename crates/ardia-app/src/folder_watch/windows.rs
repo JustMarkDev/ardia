@@ -3,7 +3,6 @@ use std::path::Path;
 
 impl Root {
     pub(super) fn needs_refresh(&self, path: &Path) -> bool {
-        paths_touch(path, &self.real)
-            || (self.real != self.stream && path.parent() == Some(self.stream.as_path()))
+        paths_touch(path, &self.real) || self.matches_missing_child_case_insensitive(path)
     }
 }

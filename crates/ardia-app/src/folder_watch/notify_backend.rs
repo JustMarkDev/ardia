@@ -2,8 +2,9 @@ use super::OnChange;
 use super::paths::{
     ROOT_CHANGED, Root, hit_paths, hits, path_is_below, reported_paths, stream_paths,
 };
+use super::streams::WatchMode;
 use notify::event::{AccessKind, AccessMode, ModifyKind};
-use notify::{EventKind, Watcher};
+use notify::{EventKind, RecursiveMode, Watcher};
 use parking_lot::Mutex;
 use std::path::PathBuf;
 use std::sync::{Arc, Weak, mpsc};
@@ -179,6 +180,13 @@ fn deliver_each(
     }
 }
 
+fn recursive_mode(mode: WatchMode) -> RecursiveMode {
+    match mode {
+        WatchMode::Recursive => RecursiveMode::Recursive,
+        WatchMode::NonRecursive => RecursiveMode::NonRecursive,
+    }
+}
+
 impl FolderWatcher {
     pub fn with_latency(_latency: std::time::Duration, on_change: OnChange) -> FolderWatcher {
         Self::build(false, on_change)
@@ -285,11 +293,11 @@ impl FolderWatcher {
                 return;
             }
         };
-        for (path, mode, root) in super::streams::watches(&state.roots) {
-            match watcher.watch(&path, mode) {
+        for watch in super::streams::watches(&state.roots) {
+            match watcher.watch(&watch.path, recursive_mode(watch.mode)) {
                 Ok(()) => {
-                    state.streams.push(path);
-                    state.root_streams += usize::from(root);
+                    state.streams.push(watch.path);
+                    state.root_streams += usize::from(watch.is_root);
                 }
                 Err(problem) => log::warn!("[watch] a folder can't be watched: {problem}"),
             }

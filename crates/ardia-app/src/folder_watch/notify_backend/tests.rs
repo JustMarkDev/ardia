@@ -1,7 +1,6 @@
 use super::*;
-use crate::folder_watch::streams;
+use crate::folder_watch::streams::{self, WatchMode};
 use crate::folder_watch::tests::{mkdir, tmp_sub};
-use notify::RecursiveMode;
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -114,18 +113,55 @@ fn rescan_and_partial_registration_retry() {
 
 #[test]
 fn a_missing_folder_watches_its_parent_alone_until_it_appears() {
-    let (dir, _sibling) = tmp_sub("config/google-chrome/Default/Extensions");
-    let missing = dir.path().join("config/ardia/plugins");
+    let (dir, sibling) = tmp_sub("config/other-app/Default/Extensions");
+    let config = fs::canonicalize(dir.path().join("config")).unwrap();
+    let chrome = dir.path().join("config/google-chrome");
+    let missing = chrome.join("NativeMessagingHosts");
     let root = Root::new(missing.clone());
-    assert_eq!(
-        root.stream,
-        fs::canonicalize(dir.path().join("config")).unwrap()
-    );
+    assert_eq!(root.stream, config);
     assert_eq!(
         streams::stream_mode(std::slice::from_ref(&root), &root.stream),
-        RecursiveMode::NonRecursive
+        WatchMode::NonRecursive
     );
     let (watcher, rx, roots) = watch_channel(std::slice::from_ref(&missing));
+    {
+        let state = watcher.shared.state.lock();
+        assert!(state.streams.contains(&config));
+        assert!(
+            !state
+                .streams
+                .iter()
+                .any(|p| p.starts_with(config.join("other-app")))
+        );
+    }
+    fs::write(sibling.join("noise.json"), "{}").unwrap();
+    assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
+
+    mkdir(&chrome);
+    let chrome_canon = fs::canonicalize(&chrome).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        watcher.flush();
+        if watcher.shared.state.lock().roots[0].stream == chrome_canon {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "watcher did not step down to intermediate dir"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(rx.try_recv().is_err());
+    {
+        let root = watcher.shared.state.lock().roots[0].clone();
+        assert_eq!(root.stream, chrome_canon);
+        assert_ne!(root.stream, root.real);
+        assert_eq!(
+            streams::stream_mode(std::slice::from_ref(&root), &root.stream),
+            WatchMode::NonRecursive
+        );
+    }
+
     mkdir(missing.join("demo"));
     expect_hit(&rx, &roots, "the missing folder appeared");
     watcher.flush();
@@ -133,7 +169,7 @@ fn a_missing_folder_watches_its_parent_alone_until_it_appears() {
     assert_eq!(root.stream, root.real);
     assert_eq!(
         streams::stream_mode(std::slice::from_ref(&root), &root.stream),
-        RecursiveMode::Recursive
+        WatchMode::Recursive
     );
     verify_live_write(
         &watcher,
@@ -433,11 +469,17 @@ fn windows_missing_casing_and_directory_replacement_keep_watch_live() {
     };
     let unrelated = dir.path().join("Configuration-Old");
     mkdir(&unrelated);
+    assert!(
+        !watcher.shared.state.lock().roots[0].needs_refresh(&fs::canonicalize(&unrelated).unwrap())
+    );
     noticed(&watcher.shared, Ok(created(&unrelated)));
     watcher.flush();
     assert!(rx.try_recv().is_err());
 
     mkdir(&actual);
+    assert!(
+        watcher.shared.state.lock().roots[0].needs_refresh(&fs::canonicalize(&ancestor).unwrap())
+    );
     noticed(&watcher.shared, Ok(created(&ancestor)));
     expect_hit(&rx, &roots, "the missing folder appeared");
     verify_live_write(&watcher, &rx, &roots, &actual, "reanchored folder write");

@@ -1,4 +1,5 @@
 use super::paths::{Root, hits};
+use super::streams::{self, StreamWatch, WatchMode};
 use super::{FolderWatcher, touches};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -396,4 +397,164 @@ fn writes_beside_a_missing_folder_are_ignored_until_it_appears() {
     assert!(rx.recv_timeout(Duration::from_millis(1200)).is_err());
     mkdir(missing.join("demo"));
     expect_watched(&rx, &watched, "no event");
+}
+
+#[test]
+fn missing_nested_target_watches_ancestor_nonrecursively_and_steps_down() {
+    let (dir, sibling) = tmp_sub(".config/other-app/deep/cache");
+    let config = fs::canonicalize(dir.path().join(".config")).unwrap();
+    let sibling_canon = fs::canonicalize(&sibling).unwrap();
+    let target = dir
+        .path()
+        .join(".config/google-chrome/NativeMessagingHosts");
+
+    let root = Root::new(&target);
+    assert_eq!(root.stream, config);
+    assert_ne!(root.stream, root.real);
+    assert_eq!(
+        streams::stream_mode(std::slice::from_ref(&root), &root.stream),
+        WatchMode::NonRecursive
+    );
+    let plan = streams::watches(std::slice::from_ref(&root));
+    assert!(plan.iter().all(|w| w.mode == WatchMode::NonRecursive));
+    assert!(plan.contains(&StreamWatch {
+        path: config.clone(),
+        mode: WatchMode::NonRecursive,
+        is_root: true,
+    }));
+    assert!(!plan.iter().any(|w| sibling_canon.starts_with(&w.path)
+        && w.path != config
+        && w.path.starts_with(&config)));
+    assert!(
+        !plan
+            .iter()
+            .any(|w| w.path.starts_with(config.join("other-app")))
+    );
+
+    let chromium = dir.path().join(".config/chromium/NativeMessagingHosts");
+    mkdir(&chromium);
+    let chromium_canon = fs::canonicalize(&chromium).unwrap();
+    let mixed = streams::watches(&[Root::new(&chromium), root]);
+    assert!(mixed.contains(&StreamWatch {
+        path: chromium_canon.clone(),
+        mode: WatchMode::Recursive,
+        is_root: true,
+    }));
+    assert!(mixed.contains(&StreamWatch {
+        path: config.clone(),
+        mode: WatchMode::NonRecursive,
+        is_root: true,
+    }));
+    assert_eq!(
+        mixed
+            .iter()
+            .filter(|w| w.mode == WatchMode::Recursive)
+            .map(|w| w.path.clone())
+            .collect::<Vec<_>>(),
+        vec![chromium_canon]
+    );
+    assert!(
+        !mixed
+            .iter()
+            .any(|w| w.path.starts_with(config.join("other-app")))
+    );
+
+    let chrome = dir.path().join(".config/google-chrome");
+    mkdir(chrome.join("Default/Cache"));
+    let chrome_canon = fs::canonicalize(&chrome).unwrap();
+    let stepped = Root::new(&target);
+    assert_eq!(stepped.stream, chrome_canon);
+    assert_ne!(stepped.stream, stepped.real);
+    let step_plan = streams::watches(std::slice::from_ref(&stepped));
+    assert!(step_plan.iter().all(|w| w.mode == WatchMode::NonRecursive));
+    assert!(step_plan.contains(&StreamWatch {
+        path: chrome_canon.clone(),
+        mode: WatchMode::NonRecursive,
+        is_root: true,
+    }));
+    assert!(step_plan.contains(&StreamWatch {
+        path: config.clone(),
+        mode: WatchMode::NonRecursive,
+        is_root: false,
+    }));
+    assert!(
+        !step_plan
+            .iter()
+            .any(|w| w.path.starts_with(chrome_canon.join("Default")))
+    );
+
+    mkdir(&target);
+    let target_canon = fs::canonicalize(&target).unwrap();
+    let ready = Root::new(&target);
+    assert_eq!(ready.stream, ready.real);
+    assert_eq!(ready.stream, target_canon);
+    let ready_plan = streams::watches(std::slice::from_ref(&ready));
+    assert_eq!(
+        ready_plan
+            .iter()
+            .filter(|w| w.mode == WatchMode::Recursive)
+            .map(|w| w.path.clone())
+            .collect::<Vec<_>>(),
+        vec![target_canon]
+    );
+    assert!(ready_plan.contains(&StreamWatch {
+        path: chrome_canon,
+        mode: WatchMode::NonRecursive,
+        is_root: false,
+    }));
+    assert!(ready_plan.contains(&StreamWatch {
+        path: config,
+        mode: WatchMode::NonRecursive,
+        is_root: false,
+    }));
+}
+
+#[test]
+fn case_insensitive_missing_child_matches_only_next_segment() {
+    let (dir, _) = tmp_sub(".config");
+    let target = dir
+        .path()
+        .join(".config/google-chrome/NativeMessagingHosts");
+    let root = Root::new(&target);
+    assert!(root.matches_missing_child_case_insensitive(&root.stream.join("Google-Chrome")));
+    assert!(root.matches_missing_child_case_insensitive(&root.stream.join("google-chrome")));
+    assert!(!root.matches_missing_child_case_insensitive(&root.stream.join("google-chrome-beta")));
+    assert!(!root.matches_missing_child_case_insensitive(&root.stream.join("unrelated.tmp")));
+    assert!(!root.matches_missing_child_case_insensitive(
+        &root.stream.join("Google-Chrome/NativeMessagingHosts")
+    ));
+    mkdir(&target);
+    let existing = Root::new(&target);
+    assert!(!existing.matches_missing_child_case_insensitive(&root.stream.join("Google-Chrome")));
+}
+
+#[test]
+fn nested_missing_target_ignores_sibling_subdirs_and_delivers_after_step_down() {
+    let (dir, sibling) = tmp_sub(".config/other-app/deep/cache");
+    let chrome = dir.path().join(".config/google-chrome");
+    let target = chrome.join("NativeMessagingHosts");
+    let (_watcher, rx, watched) = watch_single(&target);
+    std::thread::sleep(Duration::from_millis(300));
+    for n in 0..5 {
+        fs::write(sibling.join(format!("noise-{n}.json")), "{}").unwrap();
+    }
+    assert!(rx.recv_timeout(Duration::from_millis(800)).is_err());
+
+    mkdir(&chrome);
+    #[cfg(target_os = "macos")]
+    expect_watched(&rx, &watched, "reanchor event on intermediate folder");
+    #[cfg(not(target_os = "macos"))]
+    assert!(rx.recv_timeout(Duration::from_millis(500)).is_err());
+    drain(&rx);
+
+    mkdir(&target);
+    expect_watched(&rx, &watched, "target folder appeared");
+    drain(&rx);
+
+    let manifest = target.join("com.example.host.json");
+    write_until_seen(
+        |touch| fs::write(&manifest, format!("{{\"n\":{touch}}}")).unwrap(),
+        || rx.try_iter().any(|batch| batch == vec![watched.clone()]),
+        "manifest write inside stepped-down target",
+    );
 }

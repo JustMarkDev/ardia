@@ -7,7 +7,7 @@ mod macos;
 #[cfg(not(target_os = "macos"))]
 mod notify_backend;
 mod paths;
-#[cfg(not(target_os = "macos"))]
+#[cfg(any(test, not(target_os = "macos")))]
 mod streams;
 #[cfg(windows)]
 mod windows;
