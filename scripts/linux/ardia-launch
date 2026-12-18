@@ -12,13 +12,30 @@ if [[ -z "${APPDIR:-}" ]]; then
   unset APPIMAGE
 fi
 
-data_home=${XDG_DATA_HOME:-}
-[[ "$data_home" == /* ]] || data_home="${HOME:-}/.local/share"
-ardia_command="${ARDIA_CLI_HOME:-$data_home/ardia/cli}/current/bin/ardia"
-if [[ ! -f "$ardia_command" || ! -x "$ardia_command" ]]; then
-  gpui_data_home=${XDG_DATA_HOME:-${HOME:-}/.local/share}
-  ardia_command="${ARDIA_DATA_DIR:-$gpui_data_home/ardia-gpui}/ProgramsV3/cli/current/bin/ardia"
-fi
+ardia_command=""
+resolve_ardia_command() {
+  local data_home=${XDG_DATA_HOME:-} gpui_data_home=${XDG_DATA_HOME:-${HOME:-}/.local/share} candidate
+  [[ "$data_home" == /* ]] || data_home="${HOME:-}/.local/share"
+  local candidates=()
+  if [[ -n "${ARDIA_CLI_HOME:-}" ]]; then
+    candidates+=("${ARDIA_CLI_HOME%/}/current/bin/ardia")
+  fi
+  if [[ -n "${ARDIA_DATA_DIR:-}" ]]; then
+    candidates+=("${ARDIA_DATA_DIR%/}/ProgramsV3/cli/current/bin/ardia")
+  fi
+  if [[ -z "${ARDIA_CLI_HOME:-}" ]]; then
+    candidates+=("$data_home/ardia/cli/current/bin/ardia")
+  fi
+  candidates+=("$gpui_data_home/ardia-gpui/ProgramsV3/cli/current/bin/ardia")
+  for candidate in "${candidates[@]}"; do
+    if [[ -f "$candidate" && -x "$candidate" ]]; then
+      ardia_command=$candidate
+      return 0
+    fi
+  done
+  return 1
+}
+resolve_ardia_command || true
 command_word='^[abcdefghijklmnopqrstuvwxyz][abcdefghijklmnopqrstuvwxyz0123456789-]*$'
 names_a_command() {
   local argument cli_only=""

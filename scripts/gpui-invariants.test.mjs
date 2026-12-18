@@ -2983,3 +2983,31 @@ test("folder_watch only attaches RecursiveMode::Recursive through streams::watch
   assert.ok(ancestors, "streams::ancestor_paths exists");
   assert.doesNotMatch(ancestors, /WatchMode::Recursive\s*,/, "ancestor watches stay NonRecursive");
 });
+
+test("Linux ardia-launch agrees with the Rust plugin store and legacy CLI install paths", () => {
+  const launcher = read("scripts/linux/ardia-launch");
+  const v3Programs = production(read(`${app}/plugins/v3/programs.rs`));
+  const programs = production(read(`${app}/plugins/programs.rs`));
+  const linuxCli = production(read(`${app}/cli/linux.rs`));
+  const legacy = production(read(`${app}/plugins/legacy_install.rs`));
+  const official = JSON.parse(read("apps/browser/official-plugins.json"));
+
+  const store = block(v3Programs, /pub const STORE:\s*&str\s*=\s*"([^"]+)";/, "ProgramsV3 store constant");
+  const current = block(programs, /pub const CURRENT:\s*&str\s*=\s*"([^"]+)";/, "program current pointer constant");
+  const xdgFallback = block(linuxCli, /home\.join\("([^"]+)"\)/, "Linux XDG_DATA_HOME fallback");
+  const linuxDataFolder = block(linuxCli, /home\.join\("[^"]+"\)\)\s*\.join\("([^"]+)"\)/, "Linux default data folder");
+  const legacyRelative = block(legacy, /Some\(data_home\)\s*=>\s*Some\(\(data_home\.to_path_buf\(\),\s*"([^"]+)"\.to_owned\(\)\)\)/, "Linux legacy CLI relative folder");
+  const cliPlugin = official.plugins.find((entry) => entry.name === "cli");
+  assert.ok(cliPlugin, "official-plugins.json lists cli");
+  assert.ok(cliPlugin.reservedPrograms.includes("ardia"), "cli reserves ardia");
+
+  const pluginTail = `/${store}/${cliPlugin.name}/${current}/bin/ardia`;
+  const legacyTail = `/${legacyRelative}/${current}/bin/ardia`;
+  assert.ok(launcher.includes(`gpui_data_home=\${XDG_DATA_HOME:-\${HOME:-}/${xdgFallback}}`), `ardia-launch matches Linux XDG_DATA_HOME fallback ${xdgFallback}`);
+  assert.ok(launcher.includes(`"\${ARDIA_CLI_HOME%/}/${current}/bin/ardia"`), `ardia-launch checks ARDIA_CLI_HOME/${current}/bin/ardia`);
+  assert.ok(launcher.includes(`"\${ARDIA_DATA_DIR%/}${pluginTail}"`), `ardia-launch checks ARDIA_DATA_DIR${pluginTail}`);
+  assert.ok(launcher.includes(`"$data_home${legacyTail}"`), `ardia-launch checks data_home${legacyTail}`);
+  assert.ok(launcher.includes(`"$gpui_data_home/${linuxDataFolder}${pluginTail}"`), `ardia-launch checks default ${linuxDataFolder}${pluginTail}`);
+  assert.match(programs, /fn withdraw_locked\([\s\S]*?for link in \[CURRENT, PREVIOUS\]\s*\{\s*pointer::remove\(&plugin_store, link\);/, "withdrawing a plugin always clears current and previous pointers");
+  assert.doesNotMatch(programs, /pub fn withdraw[\s\S]*?if keep_copy\s*\{\s*unlink_plugin\(plugin, places\);\s*return;\s*\}/, "keep_copy withdraw must not return before clearing current");
+});

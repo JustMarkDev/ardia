@@ -135,10 +135,10 @@ test("the command is found where its installer puts it", HANDS_OVER, (t) => {
   assert.deepEqual(launch(t, ["notes"], { command: "home", env: { XDG_DATA_HOME: "relative" } }), ["command notes"]);
 });
 
-function pluginCommand(dataDir = "data/ardia-gpui") {
+function pluginCommand(dataDir = "data/ardia-gpui", tag = "plugin") {
   return (root) => {
     const store = join(root, dataDir, "ProgramsV3/cli");
-    executable(join(store, "0.11.0/bin/ardia"), 'printf "plugin %s\\n" "$@"');
+    executable(join(store, "0.11.0/bin/ardia"), `printf "${tag} %s\\n" "$@"`);
     symlinkSync("0.11.0", join(store, "current"));
   };
 }
@@ -147,7 +147,40 @@ test("without an older command, a command word reaches the Command Line plugin's
   assert.deepEqual(launch(t, ["tabs"], { command: null, setup: pluginCommand() }), ["plugin tabs"]);
   assert.deepEqual(launch(t, ["--port", "9222", "browse", "snapshot"], { command: null, setup: pluginCommand() }), ["plugin --port", "plugin 9222", "plugin browse", "plugin snapshot"]);
   assert.deepEqual(launch(t, ["tabs"], { command: null, setup: pluginCommand("scratch"), env: { ARDIA_DATA_DIR: "ROOT/scratch" } }), ["plugin tabs"]);
+  assert.deepEqual(launch(t, ["tabs"], { command: null, setup: pluginCommand("scratch"), env: { ARDIA_DATA_DIR: "ROOT/scratch/" } }), ["plugin tabs"]);
   assert.deepEqual(launch(t, ["tabs"], { command: null, setup: pluginCommand("home/.local/share/ardia-gpui"), env: { XDG_DATA_HOME: "" } }), ["plugin tabs"]);
+});
+
+test("targeting a scratch ARDIA_DATA_DIR without its own CLI still falls back to the default plugin CLI", HANDS_OVER, (t) => {
+  assert.deepEqual(
+    launch(t, ["skills", "status"], { command: null, setup: pluginCommand(), env: { ARDIA_DATA_DIR: "ROOT/scratch-without-cli" } }),
+    ["plugin skills", "plugin status"],
+  );
+  const both = (root) => {
+    pluginCommand("data/ardia-gpui", "default-plugin")(root);
+    pluginCommand("custom", "custom-plugin")(root);
+  };
+  assert.deepEqual(
+    launch(t, ["tabs"], { command: "data", setup: both, env: { ARDIA_DATA_DIR: "ROOT/custom" } }),
+    ["custom-plugin tabs"],
+  );
+  assert.deepEqual(
+    launch(t, ["tabs"], { command: "own", setup: both, env: { ARDIA_CLI_HOME: "own", ARDIA_DATA_DIR: "ROOT/custom" } }),
+    ["command tabs"],
+  );
+});
+
+test("a writable-state-only ARDIA_CLI_HOME falls back to the plugin CLI while keeping ARDIA_CLI_HOME intact", HANDS_OVER, (t) => {
+  const echoHome = (root) => {
+    const store = join(root, "data/ardia-gpui/ProgramsV3/cli");
+    executable(join(store, "0.11.0/bin/ardia"), 'printf "state=%s %s\\n" "${ARDIA_CLI_HOME:-}" "$*"');
+    symlinkSync("0.11.0", join(store, "current"));
+    mkdirSync(join(root, "state-only"), { recursive: true });
+  };
+  assert.deepEqual(
+    launch(t, ["skills", "status"], { command: null, setup: echoHome, env: { ARDIA_CLI_HOME: "state-only", ARDIA_DATA_DIR: "ROOT/scratch-without-cli" } }),
+    ["state=ROOT/state-only skills status"],
+  );
 });
 
 test("an older command installed the old way still answers before the plugin's copy", HANDS_OVER, (t) => {

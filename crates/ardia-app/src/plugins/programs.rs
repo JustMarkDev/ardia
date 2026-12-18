@@ -1450,7 +1450,7 @@ fn unlink_plugin(plugin: &str, places: &Places) {
     }
 }
 
-fn withdraw_locked(plugin: &str, places: &Places) {
+fn withdraw_locked(plugin: &str, places: &Places, keep_copy: bool) {
     unlink_plugin(plugin, places);
     let plugin_store = places.plugin_store(plugin);
     if !is_real_folder(&plugin_store) {
@@ -1463,25 +1463,23 @@ fn withdraw_locked(plugin: &str, places: &Places) {
     for link in [CURRENT, PREVIOUS] {
         pointer::remove(&plugin_store, link);
     }
-    sweep_locked(plugin, places, false);
+    if !keep_copy {
+        sweep_locked(plugin, places, false);
+    }
 }
 
 pub fn withdraw(plugin: &str, places: &Places, keep_copy: bool) {
     let Some(_held) = plugin_lock(places, plugin) else {
         return;
     };
-    if keep_copy {
-        unlink_plugin(plugin, places);
-        return;
-    }
-    withdraw_locked(plugin, places);
+    withdraw_locked(plugin, places, keep_copy);
 }
 
 pub fn remove(plugin: &str, places: &Places) -> bool {
     let Some(_held) = plugin_lock(places, plugin) else {
         return false;
     };
-    withdraw_locked(plugin, places);
+    withdraw_locked(plugin, places, false);
     let plugin_store = places.plugin_store(plugin);
     if !is_real_folder(&plugin_store) {
         return true;

@@ -271,6 +271,17 @@ fn both_path_orders_reach_ardias_own_launcher() {
         launch
     );
     assert!(managed(&s).contains("ardia 1.1.0"));
+    withdraw_all_but(
+        &BTreeSet::new(),
+        &s.places,
+        &BTreeSet::from(["cli".to_owned()]),
+    );
+    assert!(!in_bin(&s));
+    assert!(link_target(&s.places.plugin_store("cli").join(CURRENT)).is_none());
+    assert!(
+        std::fs::symlink_metadata(s.places.plugin_store("cli").join(launcher::BROWSER)).is_err()
+    );
+    assert!(s.places.plugin_store("cli").join(&stub.version).is_dir());
     withdraw("cli", &s.places, false);
     assert!(!in_bin(&s));
     write_script(
@@ -337,7 +348,7 @@ fn programs_that_go_away_are_unlinked_and_withdraw_and_remove_clean_up() {
     assert!(bin_target(&s, "kit-helper").is_some());
     install_version(&s, "kit", "1.1.0", &["kit"]).unwrap();
     assert!(bin_target(&s, "kit-helper").is_none());
-    install_version(&s, "tool", "1.0.0", &["tool"]).unwrap();
+    let tool = install_version(&s, "tool", "1.0.0", &["tool"]).unwrap();
     withdraw("kit", &s.places, false);
     assert!(bin_target(&s, "kit").is_none());
     assert!(link_target(&s.places.plugin_store("kit").join(CURRENT)).is_none());
@@ -350,7 +361,14 @@ fn programs_that_go_away_are_unlinked_and_withdraw_and_remove_clean_up() {
         &BTreeSet::from(["tool".to_owned()]),
     );
     assert!(bin_target(&s, "tool").is_none());
-    assert!(link_target(&s.places.plugin_store("tool").join(CURRENT)).is_some());
+    assert!(link_target(&s.places.plugin_store("tool").join(CURRENT)).is_none());
+    assert!(s.places.plugin_store("tool").join(&tool.version).is_dir());
+    let reenabled = install_version(&s, "tool", "1.0.0", &["tool"]).unwrap();
+    assert_eq!(reenabled.version, tool.version);
+    assert_eq!(
+        link_target(&s.places.plugin_store("tool").join(CURRENT)),
+        Some(tool.version)
+    );
 }
 
 #[cfg(unix)]
