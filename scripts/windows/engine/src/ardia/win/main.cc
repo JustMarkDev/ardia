@@ -12,6 +12,7 @@
 
 #include "ardia/core/ac_hooks.h"
 #include "ardia/core/ac_launch_switches.h"
+#include "ardia/desktop/ac_desktop_memory_policy.h"
 #include "chrome/browser/ardia/ac_cli_lean_mode.h"
 #include "chrome/browser/ardia/ac_cli_tab_interceptors.h"
 #include "ardia/win/api.h"
@@ -306,6 +307,7 @@ void AddLaunchSwitches(base::CommandLine* command_line) {
   AddDiskCacheSizeSwitch(command_line);
   AddFeatures(command_line, switches::kEnableFeatures,
               ardia_win::launch_features::kV8HighPriorityThreads);
+  ardia::desktop_memory::Apply(command_line, AddDefaultDisabledFeatures);
   std::wstring data_dir = Environment(L"ARDIA_DATA_DIR");
   while (!data_dir.empty() &&
          (data_dir.back() == L'\\' || data_dir.back() == L'/')) {
@@ -835,6 +837,7 @@ void BeforeWebUIChromeMain(base::CommandLine* command_line) {
   AddDiskCacheSizeSwitch(command_line);
   AddFeatures(command_line, switches::kEnableFeatures,
               ardia_win::launch_features::kV8HighPriorityThreads);
+  ardia::desktop_memory::Apply(command_line, AddDefaultDisabledFeatures);
   if (IsBackgroundLaunch()) {
     command_line->AppendSwitch(ardiacore::kBackgroundSwitch);
     command_line->AppendSwitch(switches::kMuteAudio);

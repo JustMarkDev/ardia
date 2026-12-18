@@ -78,7 +78,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { appEnv, isAlive, launchVariables, mergeLaunchEnv, sleep } from "../../lib/instance.mjs";
 import { forgetApps } from "../../lib/launchservices.mjs";
-import { buildWarnings, closeSample, countWindows } from "./vitals/invariants.mjs";
+import { buildWarnings, closeSample, countWindows, paintedWorkingSet } from "./vitals/invariants.mjs";
 import { identityLine, macIdentity } from "./vitals/identity.mjs";
 import { describeComparison } from "./vitals/stats.mjs";
 import { usageDelta } from "./vitals/probes/process.mjs";
@@ -87,6 +87,8 @@ import { appIdentity, copyCachedTemplate, fileSha256, keyProblems, lookupTemplat
 import { templateSizes } from "./template-state.mjs";
 import { median } from "./median.mjs";
 import { kindOf, processRows } from "./processes.mjs";
+import { isGpuiApp } from "./gpui-driver.mjs";
+import { chromiumSwitches, gpuiSwitchArgs } from "./scroll-frames-arm.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, "../../..");
@@ -472,9 +474,12 @@ class Instance {
     const merged = mergeLaunchEnv(env, ...extra);
     return isArdia(this.name) ? appEnv(this.app, merged) : merged;
   }
-  args() {
+  args(env) {
     const shared = ["--no-first-run", "--no-default-browser-check", "--password-store=basic", "--disable-backgrounding-occluded-windows", "--mute-audio"];
-    if (isArdia(this.name)) return [...shared, "-NSAppSleepDisabled", "YES"];
+    if (isArdia(this.name)) {
+      const switches = isGpuiApp(this.app) ? gpuiSwitchArgs(chromiumSwitches(env)) : [];
+      return [...shared, "-NSAppSleepDisabled", "YES", ...switches];
+    }
     return [`--user-data-dir=${join(this.home, "udd")}`, `--remote-debugging-port=${port}`, "--remote-allow-origins=*", ...shared,
       "--use-mock-keychain", `--window-size=${WIN.w},${WIN.h}`, `--window-position=${WIN.x},${WIN.y}`, ...(this.b.restoreSwitch ? ["--restore-last-session"] : [])];
   }
@@ -528,7 +533,7 @@ class Instance {
     }
     if (this.b.guardPrefs) this.prefs = new PrefsGuard(this.info.id).save();
     const env = this.env();
-    const argv = ["-g", "-n", ...Object.entries(env).flatMap(([k, v]) => ["--env", `${k}=${v}`]), "-a", this.app, ...(url ? [url] : []), "--args", ...this.args()];
+    const argv = ["-g", "-n", ...Object.entries(env).flatMap(([k, v]) => ["--env", `${k}=${v}`]), "-a", this.app, ...(url ? [url] : []), "--args", ...this.args(env)];
     this.front = probe("state").front;
     this.t0 = Date.now();
     execFileSync("open", argv);
@@ -812,9 +817,10 @@ async function sessionItem(name, item) {
     const seedAt = Date.now();
     await app.hold(opt.fast ? 16_000 : 30_000);
     if (!opt.fast) r.idle.tabs1 = await idleWindow(app, secs);
+    const tabs = [];
     const checkPages = async (expected) => {
       const pages = await app.cdp.pages();
-      if (pages.length !== expected || !pages.some((p) => p.id === seed.target.id)) throw new Error(`INVALID working set at ${expected} tabs (${pages.length} pages)`);
+      if (!paintedWorkingSet(pages, seed, tabs, expected)) throw new Error(`INVALID working set at ${expected} tabs (${pages.length} pages, missing or unpainted target)`);
     };
     await checkPages(1);
     r.memory.tabs1 = app.footprint();
@@ -822,7 +828,6 @@ async function sessionItem(name, item) {
       await app.hold(Math.max(0, seedAt + STEADY_MS - Date.now()));
       r.idle.tabs1steady = await idleWindow(app, secs);
     }
-    const tabs = [];
     for (let i = 1; i < 10; i++) tabs.push(await openTab(app, `t${i}`));
     await app.hold(opt.fast ? 2000 : 10_000);
     await checkPages(10);
@@ -837,6 +842,7 @@ async function sessionItem(name, item) {
       await app.hold(Math.max(0, loadedAt + STEADY_MS - Date.now()));
       r.idle.tabs20steady = await idleWindow(app, secs);
     }
+    await checkPages(20);
     r.memory.tabs20steady = app.footprint();
     r.pagesAt20 = (await app.cdp.pages()).length;
 

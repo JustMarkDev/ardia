@@ -11,7 +11,7 @@ WIN = ROOT / 'src/ardia/win'
 
 FIXTURE = r"""
 #include <cassert>
-#include <initializer_list>
+#include <iostream>
 #include <map>
 #include <string>
 #include <string_view>
@@ -45,6 +45,12 @@ class CommandLine {
     argv_.push_back(std::move(argument));
   }
 
+  void AppendSwitch(std::string_view name) { AppendSwitchASCII(name, ""); }
+
+  void AppendSwitchNative(std::string_view name, const std::wstring& value) {
+    AppendSwitchASCII(name, std::string(value.begin(), value.end()));
+  }
+
   void RemoveSwitch(std::string_view name) {
     switches_.erase(std::string(name));
     const std::string bare = "--" + std::string(name);
@@ -57,7 +63,13 @@ class CommandLine {
     }
   }
 
-  const std::vector<std::string>& argv() const { return argv_; }
+  std::vector<std::wstring> GetArgs() const { return {}; }
+
+  std::vector<std::wstring> argv() const {
+    std::vector<std::wstring> args;
+    for (const auto& arg : argv_) args.emplace_back(arg.begin(), arg.end());
+    return args;
+  }
 
   size_t SwitchCount(std::string_view name) const {
     const std::string bare = "--" + std::string(name);
@@ -70,7 +82,7 @@ class CommandLine {
     return count;
   }
 
-  void InitFromArguments(std::initializer_list<std::string_view> args) {
+  void InitFromArguments(const std::vector<std::string_view>& args) {
     switches_.clear();
     argv_ = {"ardia.exe"};
     for (auto arg : args) {
@@ -254,6 +266,43 @@ def function(source, signature):
     return source[start:source.index('\n}', start) + 2]
 
 
+def launch_helpers(main):
+    constant = re.search(r'^constexpr char kProfileDiskCacheBytes\[\]\s*=\s*"[^"]+";$', main, re.M)
+    if not constant:
+        raise AssertionError('main.cc defines kProfileDiskCacheBytes')
+    return '\n'.join([constant.group(0), function(main, 'void AddFeatures('),
+                      function(main, 'void AddDefaultDisabledFeatures('),
+                      function(main, 'void AddDiskCacheSizeSwitch(')])
+
+
+def build_memory_fixture(directory):
+    main = (WIN / 'main.cc').read_text()
+    desktop = ROOT.parents[2] / 'engine/ardiacore-desktop/src'
+    cpp = directory / 'windows.cc'
+    binary = directory / 'windows'
+    parts = [line for line in main.splitlines() if line.endswith('/ac_desktop_memory_policy.h"')]
+    parts.extend([FIXTURE, launch_helpers(main)])
+    for signature, end in [('AddLaunchSwitches', 'std::wstring data_dir'),
+                           ('BeforeWebUIChromeMain', 'if (IsBackgroundLaunch())')]:
+        startup = function(main, f'void {signature}(')
+        switches = startup[startup.index('AddFeatures('):startup.index(end)]
+        parts.append(f'void {signature}(base::CommandLine* command_line) {{ {switches} }}')
+    parts.append(r"""
+}
+int main(int argc, char** argv) {
+  base::CommandLine command;
+  command.InitFromArguments(std::vector<std::string_view>(argv + 2, argv + argc));
+  if (std::string_view(argv[1]) == "WebUI") ardia_win::BeforeWebUIChromeMain(&command);
+  else ardia_win::AddLaunchSwitches(&command);
+  for (const auto& arg : command.argv()) std::wcout << arg << '\n';
+}
+""")
+    cpp.write_text('\n'.join(parts))
+    subprocess.run([shutil.which('clang++') or 'c++', '-std=c++20', '-Wall', '-Wextra', '-Werror',
+                    '-I', ROOT / 'src', '-I', desktop, cpp, '-o', binary], check=True)
+    return binary
+
+
 class LaunchSwitches(unittest.TestCase):
     def test_both_windows_launch_paths_apply_disk_cache_size_cap_and_disable_frozen_memory_poll(self):
         main = (WIN / 'main.cc').read_text()
@@ -273,15 +322,7 @@ class LaunchSwitches(unittest.TestCase):
             self.skipTest('requires clang++ or c++')
 
         main = (WIN / 'main.cc').read_text()
-        constant = re.search(r'^constexpr char kProfileDiskCacheBytes\[\]\s*=\s*"[^"]+";$', main, re.M)
-        self.assertIsNotNone(constant, 'main.cc defines kProfileDiskCacheBytes')
-        extracted = '\n'.join([
-            constant.group(0),
-            function(main, 'void AddFeatures('),
-            function(main, 'void AddDefaultDisabledFeatures('),
-            function(main, 'bool BrowserProcess('),
-            function(main, 'void AddDiskCacheSizeSwitch('),
-        ])
+        extracted = launch_helpers(main) + '\n' + function(main, 'bool BrowserProcess(')
 
         with tempfile.TemporaryDirectory(prefix='ardia-windows-launch-switches-') as directory:
             cpp = Path(directory) / 'fixture.cc'

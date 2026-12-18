@@ -1,4 +1,5 @@
 mod js_flags;
+mod renderer;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -13,7 +14,8 @@ pub const TAB_FREEZING: &str = "InfiniteTabsFreezing";
 pub const FROZEN_TAB_MEMORY_POLL: &str = "MemoryMeasurementInFreezingPolicy";
 const DISABLED_FEATURES: &str = "MacAppCodeSignClone,DevToolsAcceptDebuggingConnections,AutofillAiWalletPrivatePasses,SettingsGlowupJourneys,AsyncLiveResize,MemoryMeasurementInFreezingPolicy,\
 OptimizationGuideModelDownloading,OptimizationGuideOnDeviceModel,OptimizationHints,OptimizationTargetPrediction,HistoryEmbeddings,SegmentationPlatform,\
-LensOverlay,Compose,TabOrganization,ShoppingList,BrowsingTopics,InterestGroupStorage,AttributionReportingCrossAppWeb,ScalableFrameEviction,TabHoverCardImages";
+LensOverlay,Compose,TabOrganization,ShoppingList,BrowsingTopics,InterestGroupStorage,AttributionReportingCrossAppWeb,ScalableFrameEviction,TabHoverCardImages,\
+PartitionAllocLargeEmptySlotSpanRing,PartitionAllocLargeThreadCacheSize,PartitionAllocAdjustSizeWhenInForeground";
 const ENABLED_FEATURES: &str = "WebContentsDiscard,BrowserInitiatedAutomaticPictureInPicture,MacOcclusionForceShutoff,HoldCompositorWhileOccluded:hold_for/120s,V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,\
 ImprovedStartupBestEffortDelay:StartupDelayStopOnLoadingTimedOut/true,CPUMeasurementInFreezingPolicy:freezing_visible_protection_time/0s,\
 LazyKeyedServiceInstantiation,DeferSpellcheckInitialization";
@@ -179,6 +181,7 @@ impl LaunchOptions {
             args = keep_feature_enabled(args, UNFOCUSED_FULL_SCREEN_REFUSAL);
         }
         args = drop_malformed_enables(args);
+        renderer::apply_default(&mut args);
         js_flags::merge(&mut args);
         let mut full = vec![self.program.clone()];
         full.extend(merge_feature_lists(&args));
@@ -1075,4 +1078,5 @@ mod tests {
 
     mod freezing;
     mod middle_click_autoscroll;
+    mod renderer;
 }

@@ -1,3 +1,11 @@
+export function paintedWorkingSet(pages, seed, tabs, expected) {
+  if (pages.length !== expected || tabs.length + 1 !== expected) return false;
+  const remaining = new Map(pages.map(({ id, url }) => [id, url]));
+  const painted = (id, page) => page?.state?.fcp > 0 && page.target.id === id &&
+    remaining.get(id) === page.target.url && remaining.delete(id);
+  return painted(seed.target.id, seed) && tabs.every(({ targetId, page }) => painted(targetId, page));
+}
+
 export function closeSample(memory, { pageCount, windowCount, seedSelected, legacy = false }) {
   const raw = { ...memory, pageCount, windowCount, seedSelected };
   let issue;

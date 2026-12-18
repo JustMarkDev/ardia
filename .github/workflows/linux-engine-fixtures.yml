@@ -29,6 +29,8 @@ on:
       - "crates/ardia-app/src/telemetry_events.rs"
       - "crates/ardia-engine/include/ardia_engine_api.h"
       - "crates/ardia-engine/src/bridge_event.rs"
+      - "crates/ardia-engine/src/launch.rs"
+      - "crates/ardia-engine/src/launch/**"
       - "crates/ardia-engine/src/macos/bridge.mm"
       - "crates/ardia-state/src/commands.rs"
       - "crates/ardia-state/src/live/**"

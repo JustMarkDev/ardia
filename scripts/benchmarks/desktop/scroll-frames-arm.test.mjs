@@ -1,9 +1,20 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import test from "node:test";
-import { armLaunchOptions, gpuiSwitchArgs, parseArm } from "./scroll-frames-arm.mjs";
+import { armLaunchOptions, chromiumSwitches, gpuiSwitchArgs, parseArm } from "./scroll-frames-arm.mjs";
 
 const launchBase = { data: "/tmp/scroll-data", port: 9561, startUrl: "http://127.0.0.1:9571/article" };
+
+test("xbench forwards feature lists and repeated V8 options without swallowing instance settings", () => {
+  const env = {
+    ARDIA_INSTANCE: "updateFeed=http://localhost/appcast.xml,chromiumSwitches=--disable-features=A,B --js-flags=--trace-gc,allowAudio",
+    ARDIA_CHROMIUM_SWITCHES: "--js-flags=--memory-reducer-delay-ms=4000",
+  };
+  assert.deepEqual(gpuiSwitchArgs(chromiumSwitches(env)), [
+    "--disable-features=A,B", "--js-flags=--trace-gc", "--js-flags=--memory-reducer-delay-ms=4000",
+  ]);
+  assert.deepEqual(chromiumSwitches({}), []);
+});
 
 test("parseArm and armLaunchOptions forward direct Chromium switches via argv for GPUI", () => {
   const uncapped = parseArm("battery=/tmp/Ardia.app,battery");

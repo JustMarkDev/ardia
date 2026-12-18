@@ -1,6 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildWarnings, checkedClose, closeSample, countWindows, droppedIntervals, swipeStats } from "./invariants.mjs";
+import { buildWarnings, checkedClose, closeSample, countWindows, droppedIntervals, paintedWorkingSet, swipeStats } from "./invariants.mjs";
+
+test("memory requires every requested tab to paint and remain open, even in shared renderers", () => {
+  const page = (id) => ({ target: { id, url: `http://localhost/?id=${id}` }, state: { fcp: 12 } });
+  const seed = page("s");
+  const tabs = ["a", "b"].map((targetId) => ({ targetId, page: page(targetId) }));
+  const pages = ["b", "s", "a"].map((id) => page(id).target);
+  assert.ok(paintedWorkingSet(pages, seed, tabs, 3));
+  assert.ok(!paintedWorkingSet(pages, seed, [tabs[0], tabs[0]], 3));
+  assert.ok(!paintedWorkingSet(pages, seed, [tabs[0], { targetId: "b", page: null }], 3));
+  assert.ok(!paintedWorkingSet([{ id: "other" }, ...pages.slice(1)], seed, tabs, 3));
+  assert.ok(!paintedWorkingSet([{ id: "b", url: "about:blank" }, ...pages.slice(1)], seed, tabs, 3));
+  tabs[0].page.state.fcp = null;
+  assert.ok(!paintedWorkingSet(pages, seed, tabs, 3));
+});
 
 test("only a single selected seed and single window validate a new close sample", () => {
   const valid = { pageCount: 1, windowCount: 1, seedSelected: true };

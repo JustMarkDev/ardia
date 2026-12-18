@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "ardia/desktop/ac_desktop_memory_policy.h"
 #include "ardia/linux/ac_linux_app_launch_policy.h"
 #include "ardia/linux/ac_linux_cast_core.h"
 #include "ardia/linux/ac_linux_hand_off_launch.h"
@@ -541,6 +542,11 @@ void InitializeLinuxLaunchConfig() {
   MergeLinuxFeaturesUnlessListed(command, kDisableFeaturesSwitch,
                                  kFrozenTabMemoryPollFeature,
                                  kEnableFeaturesSwitch);
+  ardia::desktop_memory::Apply(
+      command, [](base::CommandLine* line, std::string_view features) {
+        MergeLinuxFeaturesUnlessListed(line, kDisableFeaturesSwitch, features,
+                                       kEnableFeaturesSwitch);
+      });
   if (!command->HasSwitch(switches::kDiskCacheSize)) {
     command->AppendSwitchASCII(switches::kDiskCacheSize,
                                kProfileDiskCacheBytes);

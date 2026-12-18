@@ -16,6 +16,7 @@ on:
       - "scripts/windows/engine/**"
       - "crates/ardia-engine/src/page_script.js"
       - "crates/ardia-engine/src/launch.rs"
+      - "crates/ardia-engine/src/launch/**"
       - "packages/ardiacore/ios/page_script.js"
       - "apps/browser/assets/offline-game/**"
       - "apps/browser/assets/offline-game-pipeline/**"
@@ -117,6 +118,7 @@ jobs:
           launch series-win-test python3 scripts/windows/engine/series_win_test.py
           launch startup-background-test python3 -m unittest discover -s scripts/windows/engine -p startup_background_test.py
           launch launch-switches-test python3 -m unittest discover -s scripts/windows/engine/tests -p test_launch_switches.py
+          launch launch-memory-test bash -c 'cd engine/ardiacore-linux/tests && python3 -m unittest test_launch_switches.LaunchSwitchTests.test_desktop_memory_policy_matches_across_browser_launchers'
           launch profile-path-test python3 -m unittest discover -s scripts/windows/engine/tests -p test_profile_path_normalization.py
           launch prebuilt-test python3 scripts/windows/engine/prebuilt_test.py
           launch_cc profile-op-policy-cc scripts/windows/engine/tests/profile_op_policy_test.cc "$RUNNER_TEMP/profile_op_policy_test"

@@ -22,6 +22,13 @@ const ARDIA_CLI_FLAGS = new Set([
 
 const splitSwitches = (text) => (text ? text.trim().split(/\s+/).filter(Boolean) : []);
 
+export function chromiumSwitches(env) {
+  return [
+    ...splitSwitches(instanceEntries(env.ARDIA_INSTANCE).chromiumSwitches),
+    ...splitSwitches(env.ARDIA_CHROMIUM_SWITCHES),
+  ];
+}
+
 export function parseArm(spec) {
   const eq = spec.indexOf("=");
   if (eq <= 0) throw new Error(`invalid --arm "${spec}": expected <label>=<app>[,...]`);
@@ -68,14 +75,12 @@ export function parseArm(spec) {
     }
     throw new Error(`invalid --arm option "${part}" in "${spec}"`);
   }
-  const instanceSwitches = splitSwitches(instanceEntries(env.ARDIA_INSTANCE).chromiumSwitches);
-  const legacySwitches = splitSwitches(env.ARDIA_CHROMIUM_SWITCHES);
   return {
     label,
     app: resolve(app),
     battery,
     env,
-    args: [...instanceSwitches, ...legacySwitches, ...directArgs],
+    args: [...chromiumSwitches(env), ...directArgs],
   };
 }
 

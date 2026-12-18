@@ -115,6 +115,12 @@ Never judge motion from a low-FPS or downscaled full-screen recording.
 
 Run the same pass on the before and the after capture, read both the sheet and the montage before calling a visual bug fixed, and delete large frame folders when done.
 
+## Comparing renderer memory
+
+`scripts/benchmarks/desktop/xbench.mjs` opens its session pages on one loopback origin. Report renderer counts alongside physical footprint. Repeat renderer policy experiments with distinct sites pointing to the same fixture and check new-tab paint latency there. A soft process limit can prevent Chromium from warming a spare even when site isolation requires another process.
+
+Use a separate browser name per switch set or a fresh `--out` directory. Resuming a run reuses completed samples for the same round, row and browser. GPUI takes Chromium switches through argv, so check the launched helper arguments when using `--env 'ardia-candidate=ARDIA_INSTANCE=chromiumSwitches=…'`.
+
 ## Scale, Configuration Matrix, and Design Variants
 
 - **Scale**: real power-user profiles have **multiple profiles with ~400 fully loaded tabs each**. Run perf, drag, and memory checks at 400+ tabs per profile across multiple profiles before calling a perf fix done. Run normal smoothness benchmarks on AC power. To test Battery Saver, record the power source, confirm Chromium reports Battery Saver active, and compare scroll and animated-idle draw rates against the same app launched with `--energy-saver-fps-limit=30`.

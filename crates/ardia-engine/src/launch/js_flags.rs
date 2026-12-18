@@ -11,7 +11,7 @@ pub(super) fn merge(args: &mut Vec<String>) {
         }
     });
     let mut flags = Vec::new();
-    let names_limit_based = |flag: &str| {
+    let names_reducer_policy = |flag: &str| {
         let flag = flag
             .split('=')
             .next()
@@ -23,14 +23,22 @@ pub(super) fn merge(args: &mut Vec<String>) {
             "memory-reducer-limit-based"
                 | "no-memory-reducer-limit-based"
                 | "nomemory-reducer-limit-based"
+                | "memory-reducer-delay-ms"
+                | "gc-memory-reducer-start-delay-ms"
+                | "no-memory-reducer"
+                | "nomemory-reducer"
         )
     };
     if !overrides
         .iter()
         .flat_map(|group| group.split(','))
-        .any(names_limit_based)
+        .any(names_reducer_policy)
     {
-        flags.push("--memory-reducer-limit-based".to_owned());
+        flags.extend([
+            "--no-memory-reducer-limit-based".to_owned(),
+            "--gc-memory-reducer-start-delay-ms=4000".to_owned(),
+            "--memory-reducer-delay-ms=4000".to_owned(),
+        ]);
     }
     flags.extend(overrides);
     args.push(format!("--js-flags={}", flags.join(" ")));
@@ -41,11 +49,13 @@ mod tests {
     use super::super::LaunchOptions;
 
     #[test]
-    fn a_limit_override_in_a_comma_separated_group_keeps_the_group_intact() {
+    fn a_reducer_override_in_a_comma_separated_group_keeps_the_group_intact() {
         for override_flag in [
             "--no-memory-reducer-limit-based",
             "--nomemory_reducer_limit_based",
             "--memory_reducer_limit_based",
+            "--gc_memory_reducer_start_delay_ms=9000",
+            "--memory-reducer-delay-ms=5000",
         ] {
             let mut options = LaunchOptions::new("/tmp/x");
             let group = format!("--js-flags=--trace-gc,{override_flag},--expose-gc");

@@ -15,6 +15,7 @@ source_set("launch_switches") {
   ]
 
   deps = [
+    "//ardia/desktop:policies",
     "//ardia/linux:hand_off",
     "//base",
     "//chrome/common:non_code_constants",

@@ -41,6 +41,9 @@ test("any other fixture input runs every Linux engine fixture", () => {
 test("real pull requests: macOS and UI crate changes run a few modules, engine, table, script and workflow changes run all", () => {
   const files = suiteFiles();
   const globs = triggerGlobs();
+  for (const path of ["crates/ardia-engine/src/launch.rs", "crates/ardia-engine/src/launch/renderer.rs", "crates/ardia-engine/src/launch/js_flags.rs"]) {
+    assert.deepEqual(scope([path], files, globs), ["engine/ardiacore-linux/tests/test_launch_switches.py"], path);
+  }
   assert.deepEqual(scope(["crates/ardia-engine/src/macos/bridge.mm", "crates/ardia-app/src/download.rs", ".agents/guides/gpui.md", "spec/control-socket.md"], files, globs), ["engine/ardiacore-linux/tests/test_cast.py"]);
   assert.deepEqual(
     scope(["crates/ardia-ui/src/sidebar/tab_switcher.rs", "crates/ardia-ui/src/window/browser_window.rs", "crates/ardia-ui/src/sidebar/mod.rs"], files, globs),
