@@ -941,15 +941,82 @@ test("Windows packaging overlaps Defender with setup and bounds the wait before 
   const { jobs } = YAML.parse(workflow("windows.yml"));
   for (const id of ["gpui-x64", "gpui-arm64", "gpui-x64-smoke"]) {
     const { steps } = jobs[id];
-    const start = steps.findIndex((step) => step.run?.includes("Start-Process powershell.exe"));
-    const join = steps.findIndex((step) => step.run?.includes("WaitForExit(15000)"));
+    const start = steps.findIndex((step) => step.name === "Start Windows Defender exclusions");
+    const join = steps.findIndex((step) => step.name === "Wait for Windows Defender exclusions");
     const setup = steps.slice(start + 1, join);
     assert.ok(start >= 0 && join > start);
+    for (const step of [steps[start], steps[join]]) {
+      assert.equal(step.shell, "bash");
+      assert.equal(step.if, "runner.os == 'Windows' && runner.environment == 'github-hosted'");
+    }
+    assert.match(steps[start].run, /Add-MpPreference -ExclusionPath \$paths -ExclusionProcess \$processes/);
+    assert.doesNotMatch(steps[join].run, /powershell/i);
     for (const action of ["checkout", "download-artifact", "cache/restore"]) {
       assert.ok(setup.some((step) => step.uses?.startsWith(`actions/${action}@`)), `${id} overlaps ${action}`);
     }
     assert.match(steps[join + 1].name, /^Fetch Windows engine/);
     assert.match(steps[join].run, /::warning::/);
+  }
+});
+
+test("Windows Defender runs detached and publishes the worker result after the log", (t) => {
+  const { steps } = YAML.parse(workflow("windows.yml")).jobs["gpui-x64"];
+  const dir = mkdtempSync(join(tmpdir(), "defender worker "));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const stub = (name, script) => writeFileSync(join(dir, name), `#!/bin/bash\n${script}\n`, { mode: 0o755 });
+  stub("cat", 'if [[ $1 == /proc/*/winpid ]]; then echo 5678; else exec /bin/cat "$@"; fi');
+  stub("powershell.exe", `
+    echo "$*"
+    exec 3<>release
+    read -r -t 10 result <&3 || exit 1
+    echo "worker finished"
+    exit "$result"
+  `);
+  const run = (script) => {
+    const result = spawnSync("bash", ["-eo", "pipefail", "-c", script], {
+      encoding: "utf8", timeout: 10000,
+      env: { ...process.env, RUNNER_TEMP: dir, PATH: `${dir}:${process.env.PATH}` },
+    });
+    assert.equal(result.status, 0, result.error?.message ?? result.stdout + result.stderr);
+    return result.stdout;
+  };
+  const start = steps.find((step) => step.name === "Start Windows Defender exclusions").run;
+  const wait = steps.find((step) => step.name === "Wait for Windows Defender exclusions").run;
+  run('mkfifo "$RUNNER_TEMP/release"');
+  for (const code of [0, 42]) {
+    run(start);
+    assert.ok(!existsSync(join(dir, "defender.status")));
+    const output = run(`sleep() { echo ${code} > "$RUNNER_TEMP/release"; unset -f sleep; }\n${wait}`);
+    assert.match(readFileSync(join(dir, "defender.pid"), "utf8"), /^\d+ 5678\n$/);
+    assert.equal(readFileSync(join(dir, "defender.status"), "utf8"), `${code}\n`);
+    assert.match(output, /-NoProfile -NonInteractive -ExecutionPolicy Bypass -File defender-exclusions.ps1\nworker finished\n/);
+    if (code === 0) assert.doesNotMatch(output, /::warning::/);
+    else assert.match(output, /::warning::.*42/);
+  }
+});
+
+test("Windows Defender timeout only terminates the matching native worker tree", () => {
+  const { steps } = YAML.parse(workflow("windows.yml")).jobs["gpui-arm64"];
+  const wait = steps.find((step) => step.name === "Wait for Windows Defender exclusions").run;
+  for (const native of ["5678", "9876"]) {
+    const dir = mkdtempSync(join(tmpdir(), "defender-timeout-"));
+    try {
+      writeFileSync(join(dir, "defender.pid"), "1234 5678\n");
+      const mock = `
+        sleep() { SECONDS=15; }
+        cat() { [[ $1 == /proc/1234/winpid ]] && echo ${native}; }
+        taskkill.exe() { echo "$*" > killed; return 1; }
+      `;
+      const result = spawnSync("bash", ["-eo", "pipefail", "-c", mock + wait], {
+        encoding: "utf8", timeout: 5000, env: { ...process.env, RUNNER_TEMP: dir },
+      });
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+      assert.match(result.stdout, /::warning::.*timed out.*15 seconds/);
+      if (native === "5678") assert.equal(readFileSync(join(dir, "killed"), "utf8"), "//PID 5678 //T //F\n");
+      else assert.ok(!existsSync(join(dir, "killed")));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   }
 });
 
