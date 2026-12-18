@@ -28,6 +28,7 @@ on:
       - "packages/core/src/bangList.json"
       - "engine/chromium/src/chrome/browser/ardia/**"
       - "engine/ardiacore/src/ardia/core/**"
+      - "engine/ardiacore-desktop/src/ardia/desktop/renderer/favicon_links.js"
       - "scripts/windows/**"
       - "scripts/release/windows-*"
       - "scripts/verify-packaged-features.mjs"
@@ -315,6 +316,7 @@ jobs:
             /engine/chromium/src/chrome/browser/ardia/**/*.mm
             /engine/ardiacore/src/ardia/core/**/*.cc
             /engine/ardiacore/src/ardia/core/**/*.mm
+            /engine/ardiacore-desktop/src/ardia/desktop/renderer/favicon_links.js
             /scripts/ci/gpui-cache-times.py
             /scripts/ci/gpui-tests.py
             /scripts/ci/rustup.sh

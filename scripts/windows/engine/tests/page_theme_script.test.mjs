@@ -334,7 +334,7 @@ test("the Windows renderer installs links in web frames and samples only the out
   assert.doesNotMatch(linkSession, /DevToolsAgentHost|Page\.enable|Runtime\.enable|Runtime\.addBinding|Page\.addScriptToEvaluateOnNewDocument|Runtime\.evaluate/);
   assert.match(pageAgent, /FromUtf8\(kLinkScript\)[\s\S]*?ExecuteScriptInIsolatedWorldAndReturnValue\(\s*ISOLATED_WORLD_ID_ARDIA_PAGE/);
   const main = pageAgent.match(/if \(frame->IsOutermostMainFrame\(\)\) \{([\s\S]*?)\n    \}/)?.[1];
-  assert.match(main, /FromUtf8\(kThemeScript\)[\s\S]*?ExecuteScriptInIsolatedWorldAndReturnValue\(\s*ISOLATED_WORLD_ID_ARDIA_PAGE/);
+  assert.match(main, /FromUtf8\(base::StrCat\(\{\s*kThemeScript, ";", ardia::kFaviconLinks,[\s\S]*?ExecuteScriptInIsolatedWorldAndReturnValue\(\s*ISOLATED_WORLD_ID_ARDIA_PAGE/);
   assert.equal(pageAgent.match(/kThemeScript/g)?.length, 1);
   assert.match(pageAgent, /Utf8Length\(isolate\) > links::kLongestMessage[\s\S]*?return;[\s\S]*?gin::V8ToString/);
   assert.match(pageAgent, /json->size\(\) > links::kLongestMessage[\s\S]*?v8::JSON::Parse/);

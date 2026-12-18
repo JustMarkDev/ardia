@@ -6,6 +6,7 @@ pub struct PageUpdate {
     pub url: Option<String>,
     pub title: Option<String>,
     pub favicon: Option<Option<String>>,
+    pub favicon_navigation: Option<u64>,
     pub loading: Option<bool>,
     pub progress: Option<f32>,
     pub can_go_back: Option<bool>,

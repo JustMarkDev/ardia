@@ -1,4 +1,10 @@
-pub const PAGE_SCRIPT: &str = include_str!("page_script.js");
+pub const PAGE_SCRIPT: &str = concat!(
+    "(function (post) {",
+    include_str!("../../../engine/ardiacore-desktop/src/ardia/desktop/renderer/favicon_links.js"),
+    r#"(url => post("faviconLinks", JSON.stringify({url}))); return "#,
+    include_str!("page_script.js"),
+    "(post); })"
+);
 pub fn page_script_block(start: &str, end: &str) -> &'static str {
     let line_start = |at: usize| {
         PAGE_SCRIPT[..at]

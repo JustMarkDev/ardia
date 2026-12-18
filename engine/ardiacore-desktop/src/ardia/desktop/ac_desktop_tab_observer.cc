@@ -957,13 +957,14 @@ void DesktopTabObserver::OnFaviconUpdated(favicon::FaviconDriver*,
                                       const GURL& icon_url,
                                       bool,
                                       const gfx::Image&) {
-  if (!icon_url.is_valid()) {
-    return;
-  }
   base::DictValue data;
-  data.Set("url", icon_url.spec());
   base::ListValue urls;
-  urls.Append(icon_url.spec());
+  if (icon_url.is_valid()) {
+    data.Set("url", icon_url.spec());
+    urls.Append(icon_url.spec());
+  } else {
+    data.Set("url", "");
+  }
   data.Set("urls", std::move(urls));
   Send("favicon", std::move(data));
 }

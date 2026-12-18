@@ -45,6 +45,7 @@
 #include "extensions/browser/extension_system.h"
 #include "extensions/common/extension.h"
 #include "extensions/common/mojom/manifest.mojom-shared.h"
+#include "net/base/load_flags.h"
 #include "net/base/mime_sniffer.h"
 #include "net/base/net_errors.h"
 #include "net/http/http_response_headers.h"
@@ -586,9 +587,8 @@ constexpr net::NetworkTrafficAnnotationTag kIconFetchTrafficAnnotation =
       semantics {
         sender: "Ardia favicons"
         description:
-          "Downloads the favicon of a page the browser shows without a live "
-          "tab (a restored or unloaded tab, a bookmark, a history entry)."
-        trigger: "The sidebar, bookmarks or history list a page with no icon."
+          "Downloads an icon for a tab, bookmark or history entry."
+        trigger: "An icon is missing or a live page updates its favicon."
         data: "None: no cookies or credentials are sent."
         destination: WEBSITE
       }
@@ -963,6 +963,7 @@ class DesktopIconFetch : public ProfileObserver {
     auto request = std::make_unique<network::ResourceRequest>();
     request->url = url;
     request->method = "GET";
+    request->load_flags = net::LOAD_VALIDATE_CACHE;
     request->credentials_mode = network::mojom::CredentialsMode::kOmit;
     request->destination = network::mojom::RequestDestination::kImage;
     loader_ = network::SimpleURLLoader::Create(std::move(request),

@@ -5,6 +5,7 @@
 #include <tuple>
 
 #include "ardia/core/ac_page_script_report.h"
+#include "ardia/desktop/renderer/favicon_links.h"
 #include "ardia/linux/ac_linux_page_messages.h"
 #include "ardia/linux/mojom/page.mojom.h"
 #include "ardia/linux/page_script.h"
@@ -12,6 +13,7 @@
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
+#include "base/strings/strcat.h"
 #include "chrome/common/chrome_isolated_world_ids.h"
 #include "content/public/renderer/render_frame.h"
 #include "content/public/renderer/render_frame_observer.h"
@@ -66,7 +68,11 @@ void ConfigureArdiaPageWorld() {
 }
 
 const blink::WebString& PageScriptSource() {
-  static const base::NoDestructor<blink::WebString> source(blink::WebString::FromUtf8(kArdiaLinuxPageScript));
+  static const base::NoDestructor<blink::WebString> source(
+      blink::WebString::FromUtf8(base::StrCat({
+          "(function(post) {", kFaviconLinks,
+          R"((url => post("faviconLinks", JSON.stringify({url}))); return )",
+          kArdiaLinuxPageScript, "(post); })"})));
   return *source;
 }
 

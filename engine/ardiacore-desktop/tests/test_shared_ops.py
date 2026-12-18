@@ -3642,6 +3642,7 @@ OBSERVER_TEST_MAIN = r'''
 #include "content/public/browser/media_session.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/web_contents.h"
+#include "ui/gfx/image/image.h"
 
 namespace content {
 WebContents::~WebContents() {
@@ -3851,6 +3852,30 @@ void TestDesktopTabObserverMediaSession() {
 
 }
 
+void TestFaviconUpdatesIncludeClears() {
+  std::vector<SentEvent> sent;
+  DesktopTabObserverDelegate delegate;
+  delegate.send = base::BindRepeating([&](std::string_view topic, base::DictValue payload) {
+    sent.push_back({std::string(topic), std::move(payload)});
+  });
+  auto wc = std::make_unique<content::WebContents>(nullptr, 4);
+  auto* observer = DesktopTabObserver::Attach(wc.get(), "t-icon", std::move(delegate));
+  base::SingleThreadTaskRunner::GetCurrentDefault()->RunAll();
+  for (const std::string url : {"https://chat.test/icon.png", "data:image/png;base64,AAAA",
+                                "https://chat.test/icon.png", ""}) {
+    sent.clear();
+    observer->OnFaviconUpdated(nullptr, favicon::FaviconDriverObserver::NON_TOUCH_16_DIP,
+                               GURL(url), true, gfx::Image());
+    assert(sent.size() == 1);
+    assert(*sent[0].payload.FindString("name") == "favicon");
+    const auto* data = sent[0].payload.FindDict("data");
+    assert(*data->FindString("url") == url);
+    assert(data->FindList("urls")->size() == (url.empty() ? 0u : 1u));
+  }
+  wc.reset();
+  base::SingleThreadTaskRunner::GetCurrentDefault()->RunAll();
+}
+
 void TestSubframeLoadsSendNoNavigation() {
   std::vector<SentEvent> sent;
   DesktopTabObserverDelegate delegate;
@@ -3920,6 +3945,7 @@ void TestMainFrameStartWhileLoadingUpdatesVisibleUrl() {
 
 int main() {
   TestDesktopTabObserverMediaSession();
+  TestFaviconUpdatesIncludeClears();
   TestSubframeLoadsSendNoNavigation();
   TestMainFrameStartWhileLoadingUpdatesVisibleUrl();
   return 0;

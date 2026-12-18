@@ -34,6 +34,10 @@ inline bool Allowed(std::string_view url, Source source) {
   return source == Source::kPage && StartsWithLowercase(url, "data:image/");
 }
 
+inline bool ValidLinkUpdate(std::string_view url) {
+  return url.empty() || (url.find('\0') == std::string_view::npos && Allowed(url, Source::kPage));
+}
+
 inline std::optional<std::array<int, 4>> Ipv4(std::string_view host) {
   std::array<int, 4> parts{};
   size_t index = 0;

@@ -46,7 +46,7 @@ void Senders() {
   const LinuxPageSender child{false, true, true};
   const LinuxPageSender cached{true, true, false};
   const LinuxPageSender prerender{true, false, true};
-  for (auto kind : {LinuxPageMessageKind::kScroll, LinuxPageMessageKind::kSelection, LinuxPageMessageKind::kTheme, LinuxPageMessageKind::kLinkDrop}) {
+  for (auto kind : {LinuxPageMessageKind::kScroll, LinuxPageMessageKind::kSelection, LinuxPageMessageKind::kTheme, LinuxPageMessageKind::kFaviconLinks, LinuxPageMessageKind::kLinkDrop}) {
     Expect(LinuxPageSenderAccepted(kind, main), "main frame owns tab-level messages");
     Expect(!LinuxPageSenderAccepted(kind, child), "an iframe cannot drive scroll, selection or tint");
   }
@@ -107,6 +107,13 @@ void Normalization() {
   Expect(!selection_of(emoji)->data.is_none(), "2000 astral characters are 4000 UTF-16 units");
   Expect(selection_of(emoji + "a")->data.is_none(), "4001 UTF-16 units clear");
 
+  auto icon = [](const char* url) {
+    return NormalizeLinuxPageMessage(LinuxPageMessageKind::kFaviconLinks, Dict(base::DictValue().Set("url", url)));
+  };
+  Expect(icon("").has_value(), "clear favicon");
+  Expect(icon("https://chat.test/favicon").has_value(), "refresh favicon");
+  Expect(icon("data:image/png;base64,AAAA").has_value(), "inline favicon");
+  Expect(!icon("file:///private"), "non-web favicon");
   auto theme = NormalizeLinuxPageMessage(LinuxPageMessageKind::kTheme, Dict(base::DictValue().Set("color", "#A1B2C3").Set("source", "header")));
   Expect(theme && *theme->data.GetDict().FindString("color") == "#a1b2c3", "theme lowercased");
   for (const char* color : {"red", "#abc", "#12345g", "#1234567", "url(javascript:1)", "#ABCDEF\"}"}) {

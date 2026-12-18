@@ -349,8 +349,8 @@ impl UiHost for AppCoordinator {
         if let Some(theme) = self.resting_icon_theme(tab, face.as_ref()) {
             return Some(theme);
         }
-        if face.is_some() {
-            return Some(IconTheme::Default);
+        if let Some(face) = face {
+            return face.icon.map(|_| IconTheme::Default);
         }
         let cached = self.bridge.lock().tab_icon_theme(&tab_id);
         cached.or(tab.live.icon_theme)

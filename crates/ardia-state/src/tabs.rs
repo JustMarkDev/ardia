@@ -77,6 +77,7 @@ pub struct TabLive {
     pub audible: bool,
     pub theme_color: Option<RgbaColor>,
     pub icon_theme: Option<IconTheme>,
+    pub favicon_navigation: Option<u64>,
     pub security: SecurityState,
     pub unread_count: u32,
     pub blocked_requests: u32,
@@ -416,6 +417,19 @@ impl Tab {
 
     pub fn is_pinned(&self) -> bool {
         self.pin.is_some()
+    }
+
+    pub fn favicon_reported(&self) -> bool {
+        self.live.favicon_navigation.is_some()
+            && self.live.favicon_navigation == self.page.navigation_seq()
+    }
+
+    pub fn has_live_favicon(&self) -> bool {
+        self.live.engine_tab_id.is_some() || self.favicon_reported()
+    }
+
+    pub fn favicon_cleared(&self) -> bool {
+        self.favicon.is_none() && self.favicon_reported()
     }
 
     pub fn is_unloaded(&self) -> bool {

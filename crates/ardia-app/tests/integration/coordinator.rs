@@ -4134,6 +4134,55 @@ fn a_custom_emoji_on_a_live_tab_drops_the_favicon_ring() {
 }
 
 #[test]
+fn a_loaded_top_app_refreshes_pixels_at_repeated_and_returning_icon_urls() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
+    let h = Harness::new();
+    let tab = h.open(&h.window(), "https://chat.example/");
+    pin_as_top_app(&h, &tab);
+    let live = h.live(&tab);
+    let icon = "https://chat.example/favicon.png";
+    let normal = colourful_png();
+    let badge = png(32, 32, |_, _| [220, 20, 20, 255]);
+    let report = |url: &str| {
+        h.engine.emit(EngineEvent::FaviconChanged {
+            tab: live,
+            url: Some(url.to_owned()),
+        });
+        h.pump();
+        let state = h.state();
+        let listed = state.tab(tab.as_str()).unwrap();
+        assert_eq!(listed.page.kind, PageKind::Loaded);
+        assert_eq!(listed.favicon.as_deref(), Some(url));
+        h.app.icon_theme_for(tab.clone()).unwrap()
+    };
+    h.engine.set_icon(icon, normal.clone());
+    assert!(matches!(report(icon), IconTheme::Blur { .. }));
+    h.engine.set_icon(icon, badge.clone());
+    assert!(matches!(report(icon), IconTheme::Template { .. }));
+    h.engine.set_icon(icon, normal.clone());
+    assert!(matches!(report(icon), IconTheme::Blur { .. }));
+    let inline = data_url(&badge);
+    assert!(matches!(report(&inline), IconTheme::Template { .. }));
+    assert!(matches!(report(icon), IconTheme::Blur { .. }));
+    h.engine.set_icon(icon, badge);
+    assert!(matches!(report(icon), IconTheme::Template { .. }));
+    assert!(matches!(report(&data_url(&normal)), IconTheme::Blur { .. }));
+    h.engine.set_icon(icon, normal);
+    assert!(matches!(report(icon), IconTheme::Blur { .. }));
+    let missing = "https://chat.example/missing.png";
+    assert_eq!(report(missing), IconTheme::Default);
+    assert_eq!(report(missing), IconTheme::Default);
+    assert!(matches!(report(&inline), IconTheme::Template { .. }));
+    h.engine.emit(EngineEvent::FaviconChanged {
+        tab: live,
+        url: None,
+    });
+    h.pump();
+    assert!(h.state().tab(tab.as_str()).unwrap().favicon_cleared());
+    assert_eq!(h.app.icon_theme_for(tab), None);
+}
+
+#[test]
 fn a_closed_top_app_keeps_its_icon_theme_before_its_page_loads_again() {
     let _scope = ardia_app::control_scope::ControlScope::isolated();
     let h = Harness::new();

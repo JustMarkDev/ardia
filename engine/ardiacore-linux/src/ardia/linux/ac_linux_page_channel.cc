@@ -3,6 +3,7 @@
 #include <utility>
 
 #include "ardia/core/ac_content_hooks.h"
+#include "ardia/desktop/ac_desktop_tab_observer.h"
 #include "ardia/linux/ac_linux_autoplay.h"
 #include "ardia/linux/ac_linux_page_evaluation.h"
 #include "chrome/browser/ardia/ac_cli_page_signals.h"
@@ -347,7 +348,8 @@ void LinuxPageChannel::Post(const std::string& kind, const std::string& json) {
   content::RenderFrameHost& frame = receivers_.CurrentTargetFrame();
   if (!LinuxPageMessageEnvelopeFits(kind, json)) return;
   const auto type = LinuxPageMessageKindOf(kind);
-  if (!type || (!hooks_ && *type != LinuxPageMessageKind::kNowPlaying)) return;
+  if (!type || (!hooks_ && *type != LinuxPageMessageKind::kNowPlaying &&
+                *type != LinuxPageMessageKind::kFaviconLinks)) return;
   const LinuxPageSender sender{frame.IsInPrimaryMainFrame(), frame.GetPage().IsPrimary(),
                                frame.IsActive() && frame.IsRenderFrameLive() && Scriptable(&frame)};
   if (!LinuxPageSenderAccepted(*type, sender)) return;
@@ -398,6 +400,15 @@ void LinuxPageChannel::Accept(content::RenderFrameHost& frame, LinuxPageMessage 
       return new_tab_links_.Note(*message.data.GetDict().FindString("url"), Now());
     case LinuxPageMessageKind::kNowPlaying:
       return NoteVideo(frame, message.data);
+    case LinuxPageMessageKind::kFaviconLinks: {
+      if (auto* tab = ardia::desktop::DesktopTabObserver::FromWebContents(&GetWebContents())) {
+        tab->Send("favicon", std::move(message.data).TakeDict());
+      } else if (hooks_) {
+        auto emit = hooks_->emit;
+        emit.Run("favicon", std::move(message.data));
+      }
+      return;
+    }
     case LinuxPageMessageKind::kTheme: {
       std::optional<LinuxTheme::Sample> sample;
       if (const base::DictValue* dict = message.data.GetIfDict())

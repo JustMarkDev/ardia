@@ -52,6 +52,7 @@ on:
       - "scripts/ci/xcode-cache-build.sh"
       - "engine/chromium/src/chrome/browser/ardia/**"
       - "engine/ardiacore/src/ardia/core/**"
+      - "engine/ardiacore-desktop/src/ardia/desktop/renderer/favicon_links.js"
       - "engine/patches/build/env.sh"
       - "apps/browser/official-plugins.json"
       - "packages/core/src/tlds.ts"
@@ -212,6 +213,7 @@ jobs:
             assets
             crates
             engine/ardiacore
+            engine/ardiacore-desktop/src/ardia/desktop/renderer
             engine/chromium/src/chrome/browser/ardia
             extras
             packages/ardiacore
@@ -1069,6 +1071,7 @@ jobs:
             /engine/chromium/src/chrome/browser/ardia/**/*.mm
             /engine/ardiacore/src/ardia/core/**/*.cc
             /engine/ardiacore/src/ardia/core/**/*.mm
+            /engine/ardiacore-desktop/src/ardia/desktop/renderer/favicon_links.js
             /scripts/linux/rpm/*.repo
             /scripts/release/windows-feeds.sh
             /scripts/windows/sign-update.mjs

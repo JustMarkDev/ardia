@@ -108,10 +108,13 @@ impl AppCoordinator {
         if let Some(theme) = self.custom_icon_theme(tab) {
             return Some(theme);
         }
+        if face.map_or_else(|| tab.favicon_cleared(), |face| face.icon.is_none()) {
+            return None;
+        }
         let (favicon, icon, page, live) = match face {
             Some(face) => (
                 face.favicon.clone(),
-                Some(face.icon.as_str()),
+                face.icon.as_deref(),
                 face.page.as_str(),
                 true,
             ),
@@ -119,7 +122,7 @@ impl AppCoordinator {
                 tab_favicon_of(tab),
                 tab.favicon.as_deref(),
                 tab.url.as_str(),
-                tab.live.engine_tab_id.is_some(),
+                tab.has_live_favicon(),
             ),
         };
         match favicon {
@@ -154,6 +157,21 @@ impl AppCoordinator {
         }
         self.load_stored_icon(profile, url);
         IconRequest::Started
+    }
+
+    pub(crate) fn refresh_icon(&self, profile: &ProfileId, url: &str) -> IconRequest {
+        if profile.is_incognito() || !favicons::is_remote(url) {
+            return IconRequest::FailedRecently;
+        }
+        let request = self
+            .bridge
+            .lock()
+            .icons
+            .begin_refresh(profile, url, Instant::now());
+        if request == IconRequest::Started {
+            self.fetch_remote_icon(profile, url);
+        }
+        request
     }
 
     fn load_stored_icon(&self, profile: &ProfileId, url: &str) {
@@ -235,31 +253,38 @@ impl AppCoordinator {
         }
     }
 
+    pub(crate) fn apply_settled_icon_theme(&self, tab: &TabId, downloaded: Option<IconTheme>) {
+        let theme = downloaded.unwrap_or_else(|| {
+            self.store
+                .snapshot()
+                .tab(tab.as_str())
+                .and_then(|listed| self.page_icon_theme(&listed.profile_id, &listed.url))
+                .unwrap_or(IconTheme::Default)
+        });
+        self.set_icon_theme(tab, Some(theme));
+    }
+
     fn icon_settled(&self, url: &str, entry: Option<IconEntry>) {
-        let settled = entry.as_ref().map(|entry| entry.theme);
-        let tabs: Vec<TabId> = {
+        let (settled, refresh, tabs) = {
             let mut bridge = self.bridge.lock();
-            bridge.icons.settle(url, entry, Instant::now());
-            bridge
+            let refresh = bridge.icons.settle(url, entry, Instant::now());
+            let settled = bridge.icons.get(url).map(|entry| entry.theme);
+            let tabs: Vec<TabId> = bridge
                 .tab_icons
                 .iter()
                 .filter(|(_, icon)| icon.url.as_deref() == Some(url))
                 .map(|(tab, _)| tab.clone())
-                .collect()
+                .collect();
+            (settled, refresh, tabs)
         };
         for tab in &tabs {
             self.recheck_missing_page_icon(tab, None);
+            self.apply_settled_icon_theme(tab, settled);
         }
-        let state = settled.is_none().then(|| self.store.snapshot());
-        for tab in &tabs {
-            let theme = settled.unwrap_or_else(|| {
-                state
-                    .as_ref()
-                    .and_then(|snapshot| snapshot.tab(tab.as_str()))
-                    .and_then(|listed| self.page_icon_theme(&listed.profile_id, &listed.url))
-                    .unwrap_or(IconTheme::Default)
-            });
-            self.set_icon_theme(tab, Some(theme));
+        if let Some(profile) = refresh
+            && !tabs.is_empty()
+        {
+            self.refresh_icon(&profile, url);
         }
         for window in self.store.snapshot().window_order.iter() {
             self.touch(window.clone());

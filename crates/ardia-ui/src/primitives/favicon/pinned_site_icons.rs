@@ -21,7 +21,7 @@ thread_local! {
 pub struct PinnedFace {
     pub favicon: Favicon,
     pub page: String,
-    pub icon: String,
+    pub icon: Option<String>,
 }
 
 fn known_pinned_site_icon(tab: &ardia_state::TabId, host: &str) -> Option<PinnedSiteIcon> {
@@ -66,41 +66,36 @@ pub fn pinned_tile_face(tab: &ardia_state::tabs::Tab) -> Option<PinnedFace> {
         .map(str::trim)
         .filter(|icon| !icon.is_empty());
     let known = known_pinned_site_icon(&tab.id, &home);
-    let face = |icon: String| PinnedFace {
-        favicon: favicon_of(pinned, Some(&icon), tab.custom_icon.as_deref(), ""),
+    let face = |icon: Option<String>| PinnedFace {
+        favicon: favicon_of(pinned, icon.as_deref(), tab.custom_icon.as_deref(), ""),
         page: pinned.to_owned(),
         icon,
     };
     if ardia_state::omnibox::url::host_of(&tab.url) != home {
-        let fresh = known.is_none();
-        let mut known = known.unwrap_or(PinnedSiteIcon {
-            host: home,
-            icon: None,
-            left_on: None,
-        });
-        if fresh || known.left_on.as_deref() != shown {
+        let mut known = known?;
+        if known.left_on.as_deref() != shown {
             known.left_on = shown.map(str::to_owned);
             keep_pinned_site_icon(&tab.id, known.clone());
             if known.icon.is_some() && shown.is_some() && known.icon.as_deref() != shown {
                 ardia_telemetry::counts::count("top_app_pinned_icons_kept");
             }
         }
-        return known.icon.map(face);
+        return Some(face(known.icon));
     }
-    let Some(icon) = shown else {
-        return known?.icon.map(face);
-    };
-    if known.is_none_or(|known| known.icon.as_deref() != Some(icon) || known.left_on.is_some()) {
+    if shown.is_none() && !tab.favicon_cleared() {
+        return Some(face(known?.icon));
+    }
+    if known.is_none_or(|known| known.icon.as_deref() != shown || known.left_on.is_some()) {
         keep_pinned_site_icon(
             &tab.id,
             PinnedSiteIcon {
                 host: home,
-                icon: Some(icon.to_owned()),
+                icon: shown.map(str::to_owned),
                 left_on: None,
             },
         );
     }
-    None
+    shown.is_none().then(|| face(None))
 }
 
 pub(crate) fn pinned_site_mark(
@@ -124,11 +119,6 @@ pub(crate) fn pinned_site_mark(
         if known.host != home {
             return None;
         }
-        Some(favicon_of(
-            pinned,
-            Some(known.icon.as_deref()?),
-            custom_icon,
-            "",
-        ))
+        Some(favicon_of(pinned, known.icon.as_deref(), custom_icon, ""))
     })
 }

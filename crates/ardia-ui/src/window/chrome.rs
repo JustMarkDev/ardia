@@ -118,13 +118,8 @@ impl<'a> Chrome<'a> {
 
     pub fn favicon(&self, tab: &Tab) -> Favicon {
         let favicon = crate::primitives::favicon::tab_favicon_of(tab);
-        let resolved = crate::primitives::favicon::resolve_tab_favicon(
-            favicon,
-            &tab.url,
-            tab.live.engine_tab_id.is_some(),
-            self.host.as_ref(),
-            &tab.profile_id,
-        );
+        let resolved =
+            crate::primitives::favicon::resolve_listed_favicon(tab, favicon, self.host.as_ref());
         self.classic_dark(resolved)
     }
 
@@ -132,6 +127,9 @@ impl<'a> Chrome<'a> {
         let Some(face) = crate::primitives::favicon::pinned_tile_face(tab) else {
             return self.favicon(tab);
         };
+        if face.icon.is_none() {
+            return face.favicon;
+        }
         let resolved = crate::primitives::favicon::resolve_tab_favicon(
             face.favicon,
             &face.page,

@@ -26,6 +26,7 @@ on:
       - "packages/core/src/bangList.json"
       - "engine/chromium/src/chrome/browser/ardia/**"
       - "engine/ardiacore/src/ardia/core/**"
+      - "engine/ardiacore-desktop/src/ardia/desktop/renderer/favicon_links.js"
       - "apps/cli/install.sh"
       - "scripts/linux/**"
       - "scripts/verify-packaged-features.mjs"

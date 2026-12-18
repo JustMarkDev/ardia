@@ -45,6 +45,7 @@ source_set("page_agent") {
     ":page_messages",
     ":page_mojom",
     ":page_script",
+    "//ardia/desktop/renderer",
     "//base",
     "//chrome/common",
     "//content/public/renderer",
@@ -125,7 +126,10 @@ source_set("page_messages") {
     "ac_linux_page_messages.h",
     "ac_linux_page_operations.h",
   ]
-  deps = [ "//base" ]
+  deps = [
+    "//ardia/desktop:policies",
+    "//base",
+  ]
 }
 
 source_set("linux") {

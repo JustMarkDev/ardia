@@ -33,6 +33,7 @@ enum class LinuxPageMessageKind {
   kSelection,
   kScroll,
   kTheme,
+  kFaviconLinks,
   kLinkDrop,
   kNowPlaying,
   kNewTabLink,

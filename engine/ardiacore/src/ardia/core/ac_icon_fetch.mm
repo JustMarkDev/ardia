@@ -15,6 +15,7 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_observer.h"
 #include "content/public/browser/storage_partition.h"
+#include "net/base/load_flags.h"
 #include "net/base/mime_sniffer.h"
 #include "net/base/net_errors.h"
 #include "net/http/http_response_headers.h"
@@ -36,9 +37,8 @@ constexpr net::NetworkTrafficAnnotationTag kTrafficAnnotation =
       semantics {
         sender: "Ardia favicons"
         description:
-          "Downloads the favicon of a page the browser shows without a live "
-          "tab (a restored or unloaded tab, a bookmark, a history entry)."
-        trigger: "The sidebar, bookmarks or history list a page with no icon."
+          "Downloads an icon for a tab, bookmark or history entry."
+        trigger: "An icon is missing or a live page updates its favicon."
         data: "None: no cookies or credentials are sent."
         destination: WEBSITE
       }
@@ -372,6 +372,7 @@ class IconFetch : public ProfileObserver {
     auto request = std::make_unique<network::ResourceRequest>();
     request->url = url;
     request->method = "GET";
+    request->load_flags = net::LOAD_VALIDATE_CACHE;
     request->credentials_mode = network::mojom::CredentialsMode::kOmit;
     request->destination = network::mojom::RequestDestination::kImage;
     loader_ = network::SimpleURLLoader::Create(std::move(request),

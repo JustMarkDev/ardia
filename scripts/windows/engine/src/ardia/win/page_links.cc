@@ -6,6 +6,7 @@
 #include <string_view>
 #include <utility>
 
+#include "ardia/desktop/ac_desktop_favicon_policy.h"
 #include "ardia/win/page_links_internal.h"
 #include "ardia/win/page_theme.h"
 #include "ardia/win/tab_state.h"
@@ -294,6 +295,12 @@ void PageLinks::Heard(content::RenderFrameHost* frame,
     PeekLink(*data, frame->GetGlobalId(), frame->IsInPrimaryMainFrame());
   } else if (*kind == "newTabLink") {
     NoteNewTabLink(*data, frame->GetGlobalFrameToken());
+  } else if (*kind == "faviconLinks" && frame->IsInPrimaryMainFrame()) {
+    const std::string* url = data->FindString("url");
+    TabState* tab = TabState::FromWebContents(&GetWebContents());
+    if (tab && url && ardiacore::desktop_favicons::ValidLinkUpdate(*url)) {
+      tab->Send("favicon", base::DictValue().Set("url", *url));
+    }
   } else if (*kind == "theme" && frame->IsInPrimaryMainFrame()) {
     const base::Value* color = data->Find("color");
     const base::Value* source = data->Find("source");

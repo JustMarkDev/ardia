@@ -1,4 +1,4 @@
-use super::{Favicon, Icon};
+use super::{Favicon, Icon, UiHost, resolve_tab_favicon};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PageKind {
@@ -49,5 +49,22 @@ pub(super) fn shows_page_icon(favicon: &Favicon) -> bool {
     matches!(
         favicon,
         Favicon::Remote { .. } | Favicon::Site(_) | Favicon::Letter(_) | Favicon::Glyph(_)
+    )
+}
+
+pub fn resolve_listed_favicon(
+    tab: &ardia_state::tabs::Tab,
+    favicon: Favicon,
+    host: &dyn UiHost,
+) -> Favicon {
+    if tab.favicon_cleared() {
+        return favicon;
+    }
+    resolve_tab_favicon(
+        favicon,
+        &tab.url,
+        tab.has_live_favicon(),
+        host,
+        &tab.profile_id,
     )
 }

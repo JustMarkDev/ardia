@@ -173,7 +173,7 @@ mod data_uri;
 mod encoded;
 pub use encoded::{ENCODED_DATA_URIS_KEPT, MAX_ENCODED_DATA_URI_BYTES, encoded_data_uri};
 mod page_icon;
-pub use page_icon::PageKind;
+pub use page_icon::{PageKind, resolve_listed_favicon};
 use page_icon::{page_icon, shows_page_icon};
 mod svg_variables;
 pub use data_uri::{

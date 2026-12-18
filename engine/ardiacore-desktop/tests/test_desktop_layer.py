@@ -2223,6 +2223,7 @@ struct GURL {
 
 namespace net {
 constexpr int OK = 0;
+constexpr int LOAD_VALIDATE_CACHE = 1;
 struct NetworkTrafficAnnotationTag {};
 constexpr NetworkTrafficAnnotationTag DefineNetworkTrafficAnnotation(const char*, const char*) {
   return {};
@@ -2267,6 +2268,7 @@ struct URLResponseHead {
 }
 
 struct ResourceRequest {
+  int load_flags = 0;
   GURL url{""};
   std::string method;
   mojom::CredentialsMode credentials_mode = mojom::CredentialsMode::kOmit;
@@ -2520,6 +2522,7 @@ int main() {
 
     start(profile, 64, &shutting_down, &replies, &out);
     assert(network::g_active_loader != nullptr);
+    assert(network::g_active_loader->request->load_flags == net::LOAD_VALIDATE_CACHE);
     assert(network::g_active_loader->request->credentials_mode == network::mojom::CredentialsMode::kOmit);
     network::g_active_loader->Deliver(kAvifBody, "image/avif");
     assert(replies == 0);

@@ -5,6 +5,7 @@
 #include <tuple>
 #include <utility>
 
+#include "ardia/desktop/renderer/favicon_links.h"
 #include "ardia/win/mojom/page_links.mojom.h"
 #include "ardia/win/page_links_internal.h"
 #include "ardia/win/page_links_script.h"
@@ -13,6 +14,7 @@
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
+#include "base/strings/strcat.h"
 #include "chrome/common/chrome_isolated_world_ids.h"
 #include "content/public/renderer/render_frame.h"
 #include "content/public/renderer/render_frame_observer.h"
@@ -278,7 +280,9 @@ class WinPageAgent : public content::RenderFrameObserver,
     }
     if (frame->IsOutermostMainFrame()) {
       static const base::NoDestructor<blink::WebString> theme_script(
-          blink::WebString::FromUtf8(kThemeScript));
+          blink::WebString::FromUtf8(base::StrCat({
+              kThemeScript, ";", ardia::kFaviconLinks,
+              R"((url => globalThis.ardiaPeekSend(JSON.stringify({kind:"faviconLinks", data:{url}})));)"})));
       static const base::NoDestructor<blink::WebURL> theme_url(GURL("ardia://page-theme"));
       std::ignore = frame->ExecuteScriptInIsolatedWorldAndReturnValue(
           ISOLATED_WORLD_ID_ARDIA_PAGE, blink::WebScriptSource(*theme_script, *theme_url),
