@@ -413,7 +413,11 @@ pub fn hosted_coordinator(
             ];
             note_session_counts(&store);
             crate::telemetry::started(&coordinator);
-            platform::start_gpu_access(&coordinator, &config);
+            if !crate::gpu_access::chosen_at_launch(&config.launch_options().to_args()) {
+                let target = crate::relaunch::RelaunchTarget::current(coordinator.config());
+                coordinator.bridge.lock().relaunch = target;
+                platform::start_gpu_access(&coordinator);
+            }
             coordinator.after_first_windows(crate::auto_clean_up::start);
             owner_writes.run(&coordinator);
             coordinator.start_plugins(&config.data_dir, config.scratch);

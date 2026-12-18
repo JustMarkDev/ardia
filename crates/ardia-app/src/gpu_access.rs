@@ -1,5 +1,3 @@
-mod relaunch;
-
 #[cfg(target_os = "macos")]
 #[path = "gpu_access/macos.rs"]
 mod platform;
@@ -14,11 +12,9 @@ use ardia_state::windows::{Toast, ToastKind};
 use ardia_state::{Action, BrowserState, WindowId};
 use ardia_ui::popovers::toast::{GPU_LATER_ACTION, GPU_RELAUNCH_ACTION, next_toast_id};
 
-use crate::cli::LaunchConfig;
 use crate::coordinator::AppCoordinator;
 
 use platform::{ExitWatch, Hardware, in_sight};
-pub use relaunch::{OPEN, RelaunchTarget, absolute_in, bundle_of, relaunch, waiter};
 
 pub const TITLE: &str = "Graphics acceleration is off";
 pub const CRASHED_BODY: &str = "The graphics process kept crashing, so pages and video now draw on the CPU and use more power.";
@@ -233,22 +229,10 @@ pub fn passed(notice: &Notice, holds_toast: impl Fn(&WindowId, u64) -> bool) -> 
 #[derive(Default)]
 pub struct GpuAccess {
     pub notice: Notice,
-    pub target: Option<RelaunchTarget>,
     pub enabled: bool,
     pub watching: bool,
     generation: u64,
     exit: Option<ExitWatch>,
-}
-
-pub fn relaunch_if_chosen(app: &AppCoordinator) {
-    if !app.quit_relaunches() {
-        return;
-    }
-    let target = app.bridge.lock().gpu_access.target.clone();
-    match target {
-        Some(target) => relaunch(&target),
-        None => log::warn!("no app bundle to relaunch"),
-    }
 }
 
 fn set_notice(app: &AppCoordinator, notice: Notice) {
@@ -263,6 +247,9 @@ pub fn toast_command(app: &AppCoordinator, command: &str) -> bool {
     }
     if command != GPU_RELAUNCH_ACTION {
         return false;
+    }
+    if app.bridge.lock().relaunch.is_none() {
+        return true;
     }
     set_notice(app, Notice::Answered);
     ardia_telemetry::counts::count("gpu_fallback_relaunches_chosen");
@@ -287,7 +274,7 @@ fn show_in_sight(app: &AppCoordinator, fallback: Option<GpuReading>) {
         }
         return;
     };
-    let can_relaunch = app.bridge.lock().gpu_access.target.is_some();
+    let can_relaunch = app.bridge.lock().relaunch.is_some();
     let toast = notice_toast(can_relaunch, placement.reading);
     let toast_id = toast.id;
     let lasting = toast.expires_at.is_none();
@@ -370,18 +357,10 @@ fn check(app: &AppCoordinator) -> Check {
     Check::Notice
 }
 
-pub fn start(app: &Arc<AppCoordinator>, config: &LaunchConfig) {
-    if chosen_at_launch(&config.launch_options().to_args()) {
-        return;
-    }
-    let target = std::env::current_exe()
-        .ok()
-        .zip(std::env::current_dir().ok())
-        .and_then(|(executable, cwd)| RelaunchTarget::of(config, &executable, &cwd));
+pub fn start(app: &Arc<AppCoordinator>) {
     let should_watch = {
         let mut bridge = app.bridge.lock();
         let gpu = &mut bridge.gpu_access;
-        gpu.target = target;
         gpu.enabled = true;
         if gpu.watching || matches!(gpu.notice, Notice::Answered) {
             false

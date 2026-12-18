@@ -2,7 +2,6 @@ use std::any::Any;
 
 use crate::cli::LaunchConfig;
 pub(super) use crate::control_peer::remember_own_executable;
-pub(super) use crate::updater::relaunch_into_update;
 
 pub(super) const ENGINE_READS_ENV_DATA_DIR: bool = false;
 

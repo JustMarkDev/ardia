@@ -21,8 +21,8 @@ pub(super) fn configure_prewarm() {
     crate::update_prewarm::configure(cli::prewarm_env_at_launch());
 }
 
-pub(super) fn start_gpu_access(coordinator: &Arc<AppCoordinator>, config: &LaunchConfig) {
-    crate::gpu_access::start(coordinator, config);
+pub(super) fn start_gpu_access(coordinator: &Arc<AppCoordinator>) {
+    crate::gpu_access::start(coordinator);
 }
 
 pub(super) fn install_background_guard(config: &LaunchConfig) -> anyhow::Result<()> {

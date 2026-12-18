@@ -142,7 +142,7 @@ impl AppCoordinator {
             let bridge = self.bridge.lock();
             let mut overlay = bridge.page_overlays.overlay(tab);
             if let Some(PageGone::LaunchFailed { can_restart }) = overlay.gone.as_mut() {
-                *can_restart = bridge.gpu_access.target.is_some();
+                *can_restart = bridge.relaunch.is_some();
             }
             (overlay, bridge.handoffs.card(tab))
         };
@@ -337,6 +337,39 @@ mod tests {
             book.apply(&tab, &event, false, None);
             assert_eq!(book.overlay(&tab).gone, expected, "{reason}");
         }
+    }
+
+    #[test]
+    fn launch_failed_tracks_the_app_target_even_without_gpu_monitoring() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, _, _) = notice_app();
+        let tab = TabId::new("failed");
+        let failed = EngineEvent::RendererGone {
+            tab: engine_tab(),
+            status: "launchFailed".into(),
+            code: 1003,
+        };
+        app.bridge
+            .lock()
+            .page_overlays
+            .apply(&tab, &failed, false, None);
+        let overlay = |can_restart| Some(PageGone::LaunchFailed { can_restart });
+        assert_eq!(app.page_overlay_of(&tab).gone, overlay(false));
+        assert!(
+            app.run_command(ardia_ui::window::page_overlays::RESTART_ARDIA, None)
+                .is_err()
+        );
+        let folder = tempfile::tempdir().unwrap();
+        let program = if cfg!(target_os = "macos") {
+            let bundle = folder.path().join("Ardia.app");
+            std::fs::create_dir(&bundle).unwrap();
+            bundle
+        } else {
+            std::env::current_exe().unwrap()
+        };
+        let target = crate::relaunch::RelaunchTarget::new(program, folder.path(), true, true);
+        app.bridge.lock().relaunch = target;
+        assert_eq!(app.page_overlay_of(&tab).gone, overlay(true));
     }
 
     #[test]

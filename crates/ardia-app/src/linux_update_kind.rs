@@ -283,27 +283,18 @@ pub fn install_failed(version: &str, shown_version: &str, reason: &str) -> Updat
     }
 }
 
-pub(crate) struct Relaunch {
-    pub(crate) program: std::path::PathBuf,
-    pub(crate) data_dir: Option<std::path::PathBuf>,
-    pub(crate) background: bool,
-}
-
 pub(crate) struct Found {
     pub(crate) channel: UpdateChannel,
     pub(crate) install: crate::linux_updates::Install,
     pub(crate) offer: crate::linux_updates::Offer,
 }
 
-pub(crate) static RELAUNCH: parking_lot::Mutex<Option<Relaunch>> = parking_lot::Mutex::new(None);
+pub(crate) static RELAUNCH: parking_lot::Mutex<Option<crate::relaunch::RelaunchTarget>> =
+    parking_lot::Mutex::new(None);
 
 thread_local! {
     static NOTICE_OPEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     pub(crate) static FOUND: std::cell::RefCell<Option<Found>> = const { std::cell::RefCell::new(None) };
-}
-
-pub(crate) fn names_data_dir(config: &crate::coordinator::CoordinatorConfig) -> bool {
-    config.scratch || config.data_dir_from_env
 }
 
 pub(crate) fn feed() -> Option<crate::linux_updates::Feed> {
@@ -447,14 +438,15 @@ pub(crate) fn finish_install(
             }
             backend.forget_ready();
             *RELAUNCH.lock() = backend.relaunch_program(ready.kind).and_then(|program| {
-                crate::updater::platform::with_attached(|attached| Relaunch {
-                    program,
-                    data_dir: attached
-                        .named_data_dir
-                        .then(|| attached.data_dir.clone())
-                        .flatten(),
-                    background: attached.background,
+                crate::updater::platform::with_attached(|attached| {
+                    crate::relaunch::RelaunchTarget::new(
+                        program,
+                        attached.data_dir.as_deref()?,
+                        attached.named_data_dir,
+                        attached.background,
+                    )
                 })
+                .flatten()
             });
             crate::updater::set_pending(Some(PendingUpdate::ready(
                 crate::updater::display_version(&version),
@@ -499,38 +491,8 @@ pub(crate) fn finish_install(
     }
 }
 
-pub(crate) fn take_relaunch(quit_relaunches: bool) -> Option<Relaunch> {
+pub(crate) fn take_relaunch(quit_relaunches: bool) -> Option<crate::relaunch::RelaunchTarget> {
     quit_relaunches.then(|| RELAUNCH.lock().take()).flatten()
-}
-
-pub(crate) fn relaunch_command(
-    relaunch: &Relaunch,
-    lifeline: std::io::PipeReader,
-) -> std::process::Command {
-    let program = relaunch.program.display().to_string();
-    let mut waiter = crate::gpu_access::waiter(lifeline, &program, &[]);
-    if let Some(dir) = &relaunch.data_dir {
-        waiter.env(crate::cli::DATA_DIR_ENV, dir);
-    }
-    if relaunch.background {
-        waiter.env(crate::cli::BACKGROUND_ENV, "1");
-    }
-    waiter
-}
-
-pub fn relaunch_into_update(app: &crate::coordinator::AppCoordinator) {
-    let Some(relaunch) = take_relaunch(app.quit_relaunches()) else {
-        return;
-    };
-    let started = std::io::pipe().and_then(|(lifeline, keep)| {
-        crate::spawn::spawn(&mut relaunch_command(&relaunch, lifeline))?;
-        std::mem::forget(keep);
-        Ok(())
-    });
-    match started {
-        Ok(()) => ardia_telemetry::counts::count("linux_update_relaunches"),
-        Err(problem) => log::warn!("[updater] couldn't relaunch into the update: {problem}"),
-    }
 }
 
 pub fn present_notice(

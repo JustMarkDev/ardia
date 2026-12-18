@@ -776,6 +776,20 @@
       "detected": false
     },
     {
+      "id": "native:desktop-relaunch",
+      "source": "native",
+      "guard": "Only a committed restart or update can start a waiter. The running executable selects an absolute app bundle, Linux executable or package launcher, or Windows executable. APPIMAGE must name an executable and APPDIR must match the running package. The Unix waiter receives separate arguments and waits for pipe closure. Windows waits on an inherited process handle and reads literal paths from its environment. Explicit data folders stay explicit and default profiles keep their native layout.",
+      "checks": [
+        "crates/ardia-app/src/relaunch/mod.rs#pub(crate) fn if_chosen(",
+        "crates/ardia-app/src/relaunch/unix.rs#fn linux_program(",
+        "crates/ardia-app/src/relaunch/unix.rs#fn start(",
+        "crates/ardia-app/src/relaunch/windows.rs#fn start(",
+        "crates/ardia-app/src/relaunch/tests.rs#fn linux_uses_the_running_package_and_rejects_unsafe_images",
+        "crates/ardia-app/src/relaunch/windows.rs#fn windows_requires_an_executable_and_passes_the_folder_literally"
+      ],
+      "detected": false
+    },
+    {
       "id": "update:linux-manifest",
       "source": "update",
       "guard": "The Linux self-update helper copies the downloaded manifest (at most 4096 bytes), its signature (at most 64) and the package as the user, then lib/ardia/ardia-update-verify (ardia-update-core) refuses anything the release key didn't sign, any manifest that isn't canonical format 1 for the version its file name gives, any version not newer than lib/ardia/VERSION and any package whose size or SHA-256 differs; it opens nothing through a symbolic link and answers one fixed line, so no manifest byte reaches the shell; the shared hostile list runs through the binary",
@@ -833,8 +847,8 @@
         "crates/ardia-app/src/coordinator/quit/windows.rs#pub(crate) fn hold_update_for_quit(",
         "crates/ardia-app/src/coordinator/quit.rs#pub(crate) fn take_update_for_committed_quit(",
         "crates/ardia-app/src/windows_updates.rs#pub fn install_at_quit(",
-        "crates/ardia-app/src/windows_updates.rs#pub fn reopen_waiter(",
-        "crates/ardia-app/src/windows_updates.rs#fn the_reopen_waiter_hands_its_inputs_over_in_its_own_environment",
+        "crates/ardia-app/src/relaunch/windows.rs#pub fn reopen_waiter(",
+        "crates/ardia-app/src/relaunch/windows.rs#fn the_reopen_waiter_hands_its_inputs_over_in_its_own_environment",
         "crates/ardia-app/src/windows_updates.rs#fn a_signed_feed_offers_only_a_newer_build_on_the_chosen_channel",
         "crates/ardia-app/src/windows_updates.rs#fn an_offer_needs_both_a_newer_build_and_a_newer_version",
         "crates/ardia-app/src/windows_updates.rs#fn a_check_reads_one_signed_envelope_for_its_channel",

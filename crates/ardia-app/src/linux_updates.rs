@@ -458,7 +458,7 @@ pub fn helper_env(read: impl Fn(&str) -> Option<String>) -> Vec<(&'static str, S
     env
 }
 
-fn executable(path: &Path) -> bool {
+pub(crate) fn executable(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     std::fs::metadata(path)
         .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
@@ -608,9 +608,7 @@ pub fn relaunch_program(
             .find(|(name, _)| *name == "APPIMAGE")
             .map(|(_, path)| PathBuf::from(path));
     }
-    lib_dir
-        .map(|dir| dir.join(LAUNCHER))
-        .filter(|launcher| executable(launcher))
+    crate::relaunch::package_launcher(lib_dir?)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -37,7 +37,7 @@ pub(crate) mod updater_desktop;
 pub(crate) use updater_desktop as platform;
 
 #[cfg(target_os = "linux")]
-pub(crate) use crate::linux_update_kind::{present_notice, relaunch_into_update};
+pub(crate) use crate::linux_update_kind::present_notice;
 
 #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 #[path = "unsupported.rs"]

@@ -4,7 +4,7 @@ use std::sync::{Arc, Weak};
 use ardia_ui::host::UpdateChannel;
 
 use super::{AUTOMATIC_DOWNLOADS_KEY, DesktopUpdateDriver, SessionOutcome, data_dir};
-use crate::coordinator::{AppCoordinator, CoordinatorConfig};
+use crate::coordinator::AppCoordinator;
 use crate::linux_update_kind as kind;
 use crate::linux_updates::{self as updates, Backend, Install, Offer, Ready, Session};
 use crate::net::Transport;
@@ -40,10 +40,6 @@ impl DesktopUpdateDriver for LinuxDriver {
 
     const AUTOMATIC_DOWNLOADS_PREF: &'static str = AUTOMATIC_DOWNLOADS_KEY;
     const LABELS: DesktopLabels = LABELS;
-
-    fn names_data_dir(config: &CoordinatorConfig) -> bool {
-        kind::names_data_dir(config)
-    }
 
     fn available() -> bool {
         data_dir().is_some()
@@ -178,9 +174,10 @@ mod tests {
     use super::*;
     use crate::linux_update_kind::{
         FOUND, Found, InstallKind, PackageManager, RELAUNCH, RpmRepositories, UpdateNotice,
-        finish_install, installed_awaiting_relaunch, names_data_dir, present_with,
-        relaunch_command, shows_steps, take_relaunch,
+        finish_install, installed_awaiting_relaunch, present_with, shows_steps, take_relaunch,
     };
+
+    use crate::relaunch::names_data_dir;
 
     static RELAUNCH_TESTS: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
@@ -517,7 +514,7 @@ mod tests {
         assert_eq!(relaunch.program, launcher);
         assert!(take_relaunch(true).is_none());
         let (lifeline, _keep) = std::io::pipe().unwrap();
-        let command = relaunch_command(&relaunch, lifeline);
+        let command = relaunch.waiter(lifeline);
         let envs: Vec<(String, Option<String>)> = command
             .get_envs()
             .map(|(name, value)| {

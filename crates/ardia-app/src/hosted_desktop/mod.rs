@@ -199,11 +199,15 @@ pub fn stop() -> bool {
             crate::windows_updates::session_ending,
             channel,
         );
-        crate::windows_updates::reopen_after_refused_install(
-            install,
-            crate::windows_updates::session_ending,
-        );
-        platform::relaunch_into_update(&coordinator);
+        if install == crate::windows_updates::QuitInstall::NothingHeld {
+            crate::relaunch::if_chosen(&coordinator);
+        } else {
+            crate::windows_updates::reopen_after_refused_install(
+                &coordinator,
+                install,
+                crate::windows_updates::session_ending,
+            );
+        }
         crate::updater::flush_settings(
             crate::windows_updates::PREFS_FLUSH_AT_QUIT
                 .min(deadline.saturating_duration_since(std::time::Instant::now())),

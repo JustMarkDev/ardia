@@ -121,6 +121,9 @@ impl AppCoordinator {
             }
             BridgeCommand::About => self.show_about(),
             BridgeCommand::RestartArdia => {
+                if self.bridge.lock().relaunch.is_none() {
+                    return Err("Ardia can't restart this launch".to_owned());
+                }
                 ardia_telemetry::counts::count("page_launch_failed_restarts_chosen");
                 self.request_quit_to_relaunch();
                 ran

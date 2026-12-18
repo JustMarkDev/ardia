@@ -5,7 +5,7 @@ use crate::coordinator::AppCoordinator;
 
 pub(super) fn configure_prewarm() {}
 
-pub(super) fn start_gpu_access(_: &Arc<AppCoordinator>, _: &LaunchConfig) {}
+pub(super) fn start_gpu_access(_: &Arc<AppCoordinator>) {}
 
 pub(super) fn install_background_guard(_: &LaunchConfig) -> anyhow::Result<()> {
     Ok(())

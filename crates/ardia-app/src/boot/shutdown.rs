@@ -50,7 +50,9 @@ pub fn drain_profile_writers_within(
 }
 
 pub fn shut_down_or_exit(coordinator: &Arc<AppCoordinator>, budget: DrainBudget) {
-    crate::gpu_access::relaunch_if_chosen(coordinator);
+    if budget == QUIT_DRAIN {
+        crate::relaunch::if_chosen(coordinator);
+    }
     let deadline = arm_shutdown_watchdog(budget);
     crate::webkit::page::close_main_pump();
     let _ = drain_profile_writers_by(coordinator, budget, deadline);

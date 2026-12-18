@@ -97,7 +97,7 @@ pub mod mac {
         format!("gui/{uid}/com.apple.Dock.agent")
     }
 
-    fn relaunch_dock() {
+    fn kickstart_dock_service() {
         let service = dock_service(unsafe { libc::getuid() });
         let started =
             crate::counted::thread_under("dock-relaunch", crate::counted::token(), move || {
@@ -236,7 +236,7 @@ pub mod mac {
             if unsafe { CFPreferencesAppSynchronize(cf(&domain)) } == 0 {
                 return false;
             }
-            relaunch_dock();
+            kickstart_dock_service();
             true
         }
 
