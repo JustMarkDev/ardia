@@ -7,7 +7,8 @@ usage="usage: apt-install.sh <package>...
   runs apt-get update only when that isn't enough or the lists are older than ARDIA_APT_LISTS_MAX_DAYS (default 6), so
   they never outlive a week's cache key; afterwards it keeps the lists, when they were fetched and every .deb in the
   folder for the cache to save. Single-install jobs can set ARDIA_APT_OFFLINE=1 to cache just the verified archives
-  and resolve dependencies from them without loading mirror indexes. Prints download sizes and apt command timings."
+  and resolve dependencies from them without loading mirror indexes. On disposable CI hosts, ARDIA_APT_EATMYDATA=1
+  skips documentation except copyright files and uses eatmydata when installed. Prints sizes and apt timings."
 [ "$#" -gt 0 ] || { echo "$usage" >&2; exit 2; }
 cache="${ARDIA_APT_CACHE:-}"
 log="$(mktemp "${RUNNER_TEMP:-/tmp}/apt-install.XXXXXX")"
@@ -28,15 +29,28 @@ apt_options=(
   -o DPkg::Options::=--force-unsafe-io
 )
 
-apt_command=(apt-get)
-if [ "${ARDIA_APT_EATMYDATA:-0}" = 1 ] && [ -x /usr/bin/eatmydata ]; then
-  apt_command=(/usr/bin/eatmydata apt-get)
+package_command=(sudo DEBIAN_FRONTEND=noninteractive)
+offline=0
+if [ -n "$cache" ] && [ "${ARDIA_APT_OFFLINE:-0}" = 1 ]; then
+  offline=1
+  package_command+=(NEEDRESTART_SUSPEND=1)
+fi
+if [ "${ARDIA_APT_EATMYDATA:-0}" = 1 ]; then
+  apt_options+=(
+    -o 'DPkg::Options::=--path-exclude=/usr/share/doc/*'
+    -o 'DPkg::Options::=--path-include=/usr/share/doc/*/copyright'
+    -o 'DPkg::Options::=--path-exclude=/usr/share/man/*'
+    -o 'DPkg::Options::=--path-exclude=/usr/share/info/*'
+  )
+  if [ -x /usr/bin/eatmydata ]; then
+    package_command+=(/usr/bin/eatmydata)
+  fi
 fi
 
 apt_get() {
   local action=$1 started=$SECONDS status=0
   shift
-  { sudo DEBIAN_FRONTEND=noninteractive "${apt_command[@]}" "${apt_options[@]}" -q "$@"; } >"$log" 2>&1 || status=$?
+  { "${package_command[@]}" apt-get "${apt_options[@]}" -q "$@"; } >"$log" 2>&1 || status=$?
   grep -E '^(Need to get|Fetched|E:|Err:|W: Failed)' "$log" | sed 's/^/    /' || true
   echo "  apt-get $action: $((SECONDS - started)) s (exit $status)"
   [ "$status" = 0 ] || tail -20 "$log" | sed 's/^/    /'
@@ -79,15 +93,14 @@ offline_install() {
     install -y --no-install-recommends --no-remove "$@"
 }
 
-if [ -n "$cache" ] && [ "${ARDIA_APT_OFFLINE:-0}" = 1 ]; then
-  apt_command=(env NEEDRESTART_SUSPEND=1 "${apt_command[@]}")
+if [ "$offline" = 1 ]; then
   requested=$(printf '%s\n' "$@" ${ARDIA_APT_CACHE_EXTRA:+"$ARDIA_APT_CACHE_EXTRA"} | LC_ALL=C sort -u)
   if cache_matches; then
     if offline_install "$@"; then
       exit 0
     fi
     if grep -q 'dpkg was interrupted' "$log"; then
-      sudo DEBIAN_FRONTEND=noninteractive dpkg --configure -a || echo "apt: retrying configuration with mirror dependencies"
+      "${package_command[@]}" dpkg --configure -a || echo "apt: retrying configuration with mirror dependencies"
     fi
     set -- --fix-broken --no-remove "$@"
   fi

@@ -177,6 +177,19 @@ test("tune-runner.sh detects Windows CPU fallback and skips Linux sysctls", () =
   );
 });
 
+test("only ephemeral host installs opt into the apt speedups", () => {
+  for (const workflow of ["gpui", "linux", "rust"]) {
+    const { jobs } = YAML.parse(readFileSync(join(REPO, `.github/workflows/${workflow}.yml`), "utf8"));
+    for (const [id, job] of Object.entries(jobs)) {
+      for (const step of job.steps ?? []) {
+        if (!step.run?.includes("scripts/linux/apt-install.sh")) continue;
+        assert.equal(step.env?.ARDIA_APT_EATMYDATA, id.startsWith("release-") ? undefined : "1", `${workflow} ${id}`);
+        assert.doesNotMatch(step.run, /sudo LD_PRELOAD=|export -f sudo|apt-bin\./);
+      }
+    }
+  }
+});
+
 test("GPUI Linux jobs isolate eatmydata from tests, smoke, release, and ASan", () => {
   const load = (name) => YAML.parse(readFileSync(join(REPO, ".github/workflows", name), "utf8"));
   const eatmydataValues = (job) =>
@@ -189,7 +202,6 @@ test("GPUI Linux jobs isolate eatmydata from tests, smoke, release, and ASan", (
   const tune = shards.steps.findIndex((step) => step.uses === "./.github/actions/tune-runner");
   const install = shards.steps[tune + 1];
   assert.equal(install.name, "Start Linux runtime packages");
-  assert.match(install.run, /sudo LD_PRELOAD="\$\{LD_PRELOAD%%:\*\}"/);
   assert.match(install.run, /echo "LD_PRELOAD=" >> "\$GITHUB_ENV"/);
   for (const name of ["Portable tests and harnesses", "Linux shadow knockout"]) {
     assert.ok(shards.steps.findIndex((step) => step.name === name) > tune + 1);
@@ -205,7 +217,6 @@ test("GPUI Linux jobs isolate eatmydata from tests, smoke, release, and ASan", (
     const cache = steps.findIndex((step) => step.id === "apt-cache");
     assert.ok(cache >= 0 && start > cache);
     assert.equal(steps[start - 1].uses, "./.github/actions/tune-runner");
-    assert.match(steps[start].run, /sudo LD_PRELOAD="\${LD_PRELOAD%%:\*}"/);
     assert.match(steps[start].run, /echo "LD_PRELOAD=" >> "\$GITHUB_ENV"/);
     const wait = steps.findIndex((step) => isInstall ? step.id === "install" : step.name === "Wait for runtime and display tools");
     assert.ok(wait > start);

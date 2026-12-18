@@ -15,6 +15,9 @@ class AptInstallTests(unittest.TestCase):
         self.root = Path(temp.name)
         self.cache = self.root / "cache"
         self.log = self.root / "calls"
+        self.eatmydata = self.root / "eatmydata"
+        self.script = self.root / SCRIPT.name
+        self.script.write_text(SCRIPT.read_text().replace("/usr/bin/eatmydata", str(self.eatmydata)))
         sudo = self.root / "sudo"
         sudo.write_text('''#!/usr/bin/env bash
 set -eu
@@ -37,11 +40,38 @@ esac
     def install(self, *packages, status=0, **options):
         self.log.write_text("")
         env = dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}", CALLS=str(self.log),
-                   ARDIA_APT_CACHE=str(self.cache), ARDIA_APT_OFFLINE="1", RUNNER_TEMP=str(self.root))
+                   ARDIA_APT_CACHE=str(self.cache), ARDIA_APT_OFFLINE="1", ARDIA_APT_EATMYDATA="0",
+                   RUNNER_TEMP=str(self.root))
         env.update(options)
-        result = subprocess.run(["bash", str(SCRIPT), *packages], env=env, capture_output=True, text=True)
+        result = subprocess.run(["bash", str(self.script), *packages], env=env, capture_output=True, text=True)
         self.assertEqual(result.returncode, status, result.stdout + result.stderr)
         return self.log.read_text()
+
+    def test_ci_install_options_survive_missing_eatmydata_and_mirror_fallback(self):
+        cold = self.install("tool", ARDIA_APT_EATMYDATA="1")
+        retry = self.install("tool", ARDIA_APT_EATMYDATA="1", OFFLINE_RC="100")
+        self.assertLess(retry.index("--with-source"), retry.index(" update "))
+        self.assertLess(retry.index(" update "), retry.index("--fix-broken --no-remove tool"))
+        installs = [line for line in (cold + retry).splitlines() if " install " in line]
+        self.assertEqual(len(installs), 3)
+        for line in installs:
+            self.assertNotIn("eatmydata", line)
+            self.assertIn("-o DPkg::Options::=--force-unsafe-io", line)
+            for folder in ("doc", "man", "info"):
+                self.assertIn(f"-o DPkg::Options::=--path-exclude=/usr/share/{folder}/*", line)
+            self.assertLess(line.index("--path-exclude=/usr/share/doc/*"),
+                            line.index("-o DPkg::Options::=--path-include=/usr/share/doc/*/copyright"))
+
+    def test_sudo_wraps_apt_and_interrupted_dpkg_only_when_opted_in(self):
+        self.eatmydata.write_text("#!/bin/sh\nexit 99\n")
+        self.eatmydata.chmod(0o755)
+        default = self.install("tool")
+        self.assertNotIn("eatmydata", default)
+        self.assertNotIn("--path-exclude", default)
+        calls = self.install("tool", ARDIA_APT_EATMYDATA="1", INTERRUPTED="yes")
+        self.assertEqual(calls.count(f"{self.eatmydata} apt-get "), 3)
+        self.assertIn(f"{self.eatmydata} dpkg --configure -a", calls)
+        self.assertNotIn("LD_PRELOAD", calls)
 
     def test_miss_populates_archives_then_resolves_only_local_sources(self):
         cold = self.install("xauth", "xvfb")

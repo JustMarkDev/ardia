@@ -884,10 +884,6 @@ jobs:
           echo "LD_PRELOAD=" >> "$GITHUB_ENV"
           rm -f "$RUNNER_TEMP/apt-runtime.status"
           nohup bash -s >"$RUNNER_TEMP/apt-runtime.log" 2>&1 <<'EOF' &
-          if [[ ${LD_PRELOAD:-} == *libeatmydata* ]]; then
-            sudo() { command sudo LD_PRELOAD="${LD_PRELOAD%%:*}" "$@"; }
-            export -f sudo
-          fi
           rc=0
           scripts/linux/apt-install.sh \
             xvfb xauth libvulkan1 mesa-vulkan-drivers bubblewrap \
@@ -1249,6 +1245,7 @@ jobs:
       - name: Start host install tools
         id: apt-start
         env:
+          ARDIA_APT_EATMYDATA: "1"
           ARDIA_APT_OFFLINE: ${{ env.FAMILY == 'rpm' && '1' || '0' }}
           ARDIA_APT_CACHE_READ_ONLY: ${{ env.FAMILY == 'rpm' && (steps.apt-cache.outputs.cache-hit == 'true' || github.event_name == 'pull_request') }}
         run: |
@@ -1262,10 +1259,6 @@ jobs:
           esac
           rm -f "$RUNNER_TEMP/apt-install.status"
           nohup bash -s -- "${packages[@]}" xz-utils zstd curl >"$RUNNER_TEMP/apt-install.log" 2>&1 <<'EOF' &
-          if [[ ${LD_PRELOAD:-} == *libeatmydata* ]]; then
-            sudo() { command sudo LD_PRELOAD="${LD_PRELOAD%%:*}" "$@"; }
-            export -f sudo
-          fi
           rc=0
           scripts/linux/apt-install.sh "$@" || rc=$?
           echo "$rc" >"$RUNNER_TEMP/apt-install.status.part"

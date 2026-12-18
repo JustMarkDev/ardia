@@ -498,6 +498,7 @@ jobs:
           eatmydata: "true"
       - name: Start Linux runtime packages
         env:
+          ARDIA_APT_EATMYDATA: "1"
           PACKAGES: ${{ steps.apt-meta.outputs.packages }}
           ARDIA_APT_OFFLINE: "1"
           ARDIA_APT_CACHE_READ_ONLY: ${{ matrix.shard != 1 || github.event_name != 'push' || github.ref != 'refs/heads/main' || steps.packages.outputs.cache-hit == 'true' }}
@@ -508,15 +509,6 @@ jobs:
           status="$RUNNER_TEMP/apt-runtime.status"
           runner="$RUNNER_TEMP/apt-runtime.sh"
           rm -f "$log" "$status" "$status.part"
-          if [[ ${LD_PRELOAD:-} == *libeatmydata* ]]; then
-            bin=$(mktemp -d "$RUNNER_TEMP/apt-bin.XXXXXX")
-            cat >"$bin/sudo" <<'EOF'
-          #!/bin/bash
-          exec /usr/bin/sudo LD_PRELOAD="${LD_PRELOAD%%:*}" "$@"
-          EOF
-            chmod +x "$bin/sudo"
-            export PATH="$bin:$PATH"
-          fi
           cat >"$runner" <<'EOF'
           rc=0
           read -ra pkgs <<<"$PACKAGES"
@@ -897,6 +889,8 @@ jobs:
           fi
           echo "cargo_xwin_warm=$cargo_xwin_warm" >> "$GITHUB_OUTPUT"
       - name: Start cross-compile tools install for cargo-xwin
+        env:
+          ARDIA_APT_EATMYDATA: "1"
         run: |
           set -euo pipefail
           log="$RUNNER_TEMP/xwin-tools.log"
