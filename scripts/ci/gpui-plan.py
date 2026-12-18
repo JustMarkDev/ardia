@@ -866,11 +866,15 @@ def plan(packages, paths, full=False, changes=None, land=False):
         windows_names.update(pkg["name"] for pkg in packages.values() if pkg["name"] == "gpui_windows")
     linux_unify_names = names_for("linux", unify_scope_for(linux_scope)) if linux else set()
     macos_unify_names = names_for("macos", unify_scope_for(macos_scope)) if macos else set()
-    windows_unify_names = names_for("windows", unify_scope_for(windows_scope)) if windows_any else set()
     windows_covered_by_linux = linux and (windows_names - {"gpui_windows"}) <= linux_names
     windows_tests = "all" if windows_tests_run and not windows_covered_by_linux else "focused" if windows_tests_run else "none"
     linux_shards = shard_list(linux_names, LINUX_SHARDS, full=full) if linux else [1]
-    windows_shards = shard_list(windows_names, WINDOWS_SHARDS, full=full) if windows_tests == "all" else [1]
+    if windows_tests == "focused":
+        windows_unify_names = names_for("windows", packages)
+        windows_shards = [1, 2] if {"ardia-app", "gpui_windows"} <= windows_names else [1]
+    else:
+        windows_unify_names = names_for("windows", unify_scope_for(windows_scope)) if windows_any else set()
+        windows_shards = shard_list(windows_names, WINDOWS_SHARDS, full=full) if windows_tests == "all" else [1]
     return {
         "linux_crates_csv": ",".join(sorted(linux_names)),
         "linux_unify_crates_csv": ",".join(sorted(linux_unify_names)),

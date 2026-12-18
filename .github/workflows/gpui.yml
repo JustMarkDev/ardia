@@ -993,7 +993,37 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
           filter: blob:none
-          sparse-checkout: *gpui-sources
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /Cargo.toml
+            /Cargo.lock
+            /rust-toolchain.toml
+            /.github/actions/rust-env/
+            /.github/actions/rust-cache-save/
+            /.github/actions/tune-runner/
+            /scripts/ci/gpui-cache-times.py
+            /scripts/ci/gpui-plan.py
+            /scripts/ci/gpui-tests.py
+            /scripts/ci/rustup.sh
+            /scripts/ci/tune-runner.sh
+            /crates/
+            !/crates/ardia-app/resources/*
+            /crates/ardia-app/resources/AppIcon.appiconset/
+            /crates/ardia-app/resources/app-icons/
+            /third_party/gpui/
+            /packages/core-rs/
+            /packages/core/src/tlds.ts
+            /packages/core/src/bangList.json
+            /apps/browser/official-plugins.json
+            /extras/plugins/opencode-sidechat/plugin.json
+            /extras/plugins/zen-tiling-shell/plugin.json
+            /engine/chromium/src/chrome/browser/ardia/**/*.cc
+            /engine/chromium/src/chrome/browser/ardia/**/*.mm
+            /engine/ardiacore/src/ardia/core/**/*.cc
+            /engine/ardiacore/src/ardia/core/**/*.mm
+            /scripts/linux/rpm/*.repo
+            /scripts/release/windows-feeds.sh
+            /scripts/windows/sign-update.mjs
       - uses: ./.github/actions/tune-runner
       - id: env
         uses: ./.github/actions/rust-env
@@ -1079,7 +1109,29 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
           filter: blob:none
-          sparse-checkout: *gpui-sources
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/ci/gpui-plan.py
+            /scripts/ci/gpui-tests.py
+            /crates/*/Cargo.toml
+            /crates/*/src/
+            /crates/*/tests/
+            /crates/ardia-app/assets/
+            /crates/ardia-webkit/assets/
+            /crates/ardia-telemetry/*.json
+            /third_party/gpui/gpui/
+            /third_party/gpui/gpui_platform/
+            /third_party/gpui/gpui_windows/
+            /extras/plugins/kitchen-sink/
+            /extras/plugins/opencode-sidechat/
+            /extras/plugins/zen-tiling-shell/
+            /packages/ardiacore/ios/page_script.js
+            /packages/import/fixtures/
+            /packages/sync/tests/fixtures/
+            /scripts/security/hostile-inputs.mjs
+            /scripts/linux/install.sh
+            /scripts/linux/package.py
+            /scripts/linux/linux_formats.py
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: gpui-windows-tests

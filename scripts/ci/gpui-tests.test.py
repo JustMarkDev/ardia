@@ -1391,6 +1391,21 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(built.call_args.args[1], list(gpui.WINDOWS_HARNESSES))
         return json.loads(output.read_text())
 
+    def test_focused_windows_balances_the_attached_harness_against_libtests_and_checks(self):
+        packages = ["ardia-app", "ardia-app-host", "gpui_windows"]
+        harnesses = gpui.windows_harnesses("focused", packages)
+        loads = gpui.windows_shard_initial_loads(harnesses, packages, 2)
+        jobs = [
+            gpui.LibtestJob("ardia-app", "ardia_app", Path("a.exe"), self.scratch, chunk)
+            for chunk in gpui.libtest_chunks([f"test{i}" for i in range(335)], gpui.LIBTEST_CHUNK_TESTS)
+        ]
+        shards = [gpui.shard_libtest_jobs(jobs, i, 2, initial_loads=loads) for i in (1, 2)]
+        self.assertCountEqual(shards[0] + shards[1], jobs)
+        self.assertEqual(gpui.windows_shard_harnesses(harnesses, 1, 2), [harnesses[0], harnesses[2]])
+        self.assertEqual(gpui.windows_shard_harnesses(harnesses, 2, 2), [harnesses[1]])
+        totals = [load + sum(job.weight for job in shard) for load, shard in zip(loads, shards)]
+        self.assertLess(abs(totals[0] - totals[1]), 0.1 * max(totals))
+
     def test_windows_shards_split_every_chunk_exactly_once_and_share_one_build(self):
         jobs = [
             gpui.LibtestJob("ardia-app", "ardia_app", Path("a.exe"), self.scratch, [f"race_lab::r{i}"], race=True)
@@ -2201,7 +2216,7 @@ class ScopeTest(unittest.TestCase):
         self.assertFalse(full["macos_all_tests"])
         self.assertEqual(full["windows_tests"], "focused")
         self.assertEqual(full["linux_shards"], list(range(1, 9)))
-        self.assertEqual(full["windows_shards"], [1])
+        self.assertEqual(full["windows_shards"], [1, 2])
         for size, count in ((1, 1), (2, 1), (3, 3), (6, 6), (8, 8), (9, 8)):
             names = {f"crate-{i}" for i in range(size)}
             self.assertEqual(self.planner.shard_list(names, self.planner.LINUX_SHARDS), list(range(1, count + 1)))
@@ -2210,6 +2225,21 @@ class ScopeTest(unittest.TestCase):
         self.assertEqual(self.planner.shard_list({"ardia-app"}, self.planner.WINDOWS_SHARDS), list(range(1, 6)))
         self.assertIn("ardia-state", full["windows_test_crates_csv"])
         self.assertNotIn("gpui_macos", full["windows_test_crates_csv"])
+
+    def test_focused_windows_reuses_main_features_and_splits_app_work_only(self):
+        packages = self.planner.cargo_packages()
+        full = self.planner.plan(packages, [], full=True)
+        app = "crates/ardia-app/src/app_commands/fallback.rs"
+        paths = [app, "third_party/gpui/gpui_macos/src/platform.rs", "crates/ardia-webkit/src/host/macos.rs"]
+        mixed = self.planner.plan(packages, paths, changes={app: {"windows", "linux"}})
+        self.assertEqual(mixed["windows_tests"], "focused")
+        self.assertEqual(mixed["windows_test_crates_csv"], "ardia-app,ardia-app-host,gpui_windows")
+        self.assertEqual(mixed["windows_unify_crates_csv"], full["windows_test_crates_csv"])
+        self.assertEqual(mixed["windows_shards"], [1, 2])
+        host = "crates/ardia-app-host/src/lib.rs"
+        small = self.planner.plan(packages, [host], changes={host: {"windows", "linux"}})
+        self.assertEqual(small["windows_tests"], "focused")
+        self.assertEqual(small["windows_shards"], [1])
 
     def test_reverse_closure_does_not_make_a_leaf_edit_a_ui_or_workspace_edit(self):
         self.packages["crates/ardia-import-readers"] = {"name": "ardia-import-readers", "dependencies": []}
