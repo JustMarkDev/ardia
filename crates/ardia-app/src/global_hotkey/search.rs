@@ -1,4 +1,6 @@
-use super::{CARBON_OPTION, CARBON_SHIFT, Chord, KeyLayout, SEARCH_COMMAND, chord, fixed_key_code};
+use crate::global_hotkey::{
+    CARBON_OPTION, CARBON_SHIFT, Chord, KeyLayout, SEARCH_COMMAND, chord, fixed_key_code,
+};
 use ardia_state::{
     BrowserState,
     shortcuts::{Key, Platform, Shortcut},

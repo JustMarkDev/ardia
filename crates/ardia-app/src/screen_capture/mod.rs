@@ -3,17 +3,14 @@ use std::time::Duration;
 
 use ardia_ui::media::share::SourceKind;
 
-#[cfg(target_os = "macos")]
-mod macos;
+#[cfg_attr(target_os = "macos", path = "macos.rs")]
+mod platform;
 #[cfg(any(test, target_os = "macos"))]
 mod previews;
-#[cfg(not(target_os = "macos"))]
-mod stub;
 
-#[cfg(target_os = "macos")]
-pub use macos::*;
-#[cfg(not(target_os = "macos"))]
-pub use stub::*;
+pub use platform::{
+    clear_thumbs, request_screen_recording, screen_recording_allowed, sources_with, thumbnails,
+};
 
 pub const SOURCES_REFRESH: Duration = Duration::from_millis(2500);
 pub const PREVIEW_REFRESH: Duration = Duration::from_millis(5000);
@@ -131,7 +128,7 @@ pub fn screen_title(name: &str, index: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Flatness, SourceKind, flatness, screen_title, source_number};
 
     #[test]
     fn source_ids_parse_and_screens_get_friendly_names() {

@@ -15,11 +15,11 @@ use objc2_web_kit::{
 };
 use serde_json::{Value, json};
 
-use super::compile_guard::{self, CompileMarker};
 use super::extras::{CosmeticIndex, Extras, ScriptletSources, StrictBlock};
 use super::scripts::Scripts;
-use super::user_filters::{self, Bisect, RejectedUserFilters, UserFilters};
-use super::{
+use ardia_content_rules::compile_guard::{self, CompileMarker};
+use ardia_content_rules::user_filters::{self, Bisect, RejectedUserFilters, UserFilters};
+use ardia_content_rules::{
     Bundled, FOLDER, Settings, assemble, complete_set, host_of, identifiers, key, note_change,
     read_settings, stale, trusted, wanted_rulesets, write_settings,
 };
@@ -318,14 +318,14 @@ pub fn strict_blocks(url: &str, initiator: Option<&str>, store: &str) -> bool {
         if b.user
             .strict_allow_hosts
             .iter()
-            .any(|domain| super::covers(domain, &host))
+            .any(|domain| ardia_content_rules::covers(domain, &host))
         {
             return false;
         }
         if b.user
             .strict_hosts
             .iter()
-            .any(|domain| super::covers(domain, &host))
+            .any(|domain| ardia_content_rules::covers(domain, &host))
         {
             return true;
         }
@@ -848,7 +848,7 @@ fn compile_lists(
     wanted: String,
     encoded: Vec<String>,
     started: Instant,
-    user: Vec<super::packer::NetworkRule>,
+    user: Vec<ardia_content_rules::packer::NetworkRule>,
 ) {
     let user = Rc::new(user);
     let Some(store) = store() else {

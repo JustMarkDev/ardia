@@ -8,7 +8,7 @@ use objc2_foundation::{
 };
 use serde_json::Value;
 
-use super::inflate;
+use ardia_content_rules::inflate;
 
 pub struct Regex(Retained<NSRegularExpression>);
 

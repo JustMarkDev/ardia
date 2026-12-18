@@ -4,6 +4,9 @@ use ardia_state::WindowId;
 
 use crate::coordinator::AppCoordinator;
 
+#[cfg_attr(target_os = "macos", path = "macos.rs")]
+mod platform;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SystemAccess {
     Granted,
@@ -96,11 +99,12 @@ pub(crate) fn location_answered(access: SystemAccess) {
         note_location_access(outcome, consent);
     }
 }
+
 static TOLD_ABOUT_NOTIFICATIONS: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn notifications_allowed(answer: Box<dyn FnOnce(bool) + Send>) {
     let answer = parking_lot::Mutex::new(Some(answer));
-    system::notification_access(move |access| {
+    platform::notification_access(move |access| {
         if let Some(answer) = answer.lock().take() {
             answer(access == SystemAccess::Granted);
         }
@@ -112,7 +116,7 @@ impl AppCoordinator {
         if crate::screen_capture::background() {
             return;
         }
-        let access = system::location_access();
+        let access = platform::location_access();
         if let Some(outcome) = location_outcome(access, false) {
             note_location_access(outcome, crate::counted::token());
         }
@@ -120,7 +124,7 @@ impl AppCoordinator {
             NextStep::Nothing => {}
             NextStep::AskSystem => {
                 *LOCATION_ASKED.lock() = Some(crate::counted::token());
-                system::ask_for_location();
+                platform::ask_for_location();
             }
             NextStep::PointToSettings => {
                 TOLD_ABOUT_LOCATION.store(true, Ordering::Release);
@@ -134,7 +138,7 @@ impl AppCoordinator {
             return;
         }
         let me = self.weak();
-        system::notification_access(move |access| {
+        platform::notification_access(move |access| {
             let Some(me) = me.upgrade() else {
                 return;
             };
@@ -142,202 +146,20 @@ impl AppCoordinator {
             me.post(move |c| {
                 match next_step(access, TOLD_ABOUT_NOTIFICATIONS.load(Ordering::Acquire)) {
                     NextStep::Nothing => {}
-                    NextStep::AskSystem => system::ask_for_notifications(),
+                    NextStep::AskSystem => platform::ask_for_notifications(),
                     NextStep::PointToSettings => {
                         TOLD_ABOUT_NOTIFICATIONS.store(true, Ordering::Release);
-                        c.point_to_settings(window, notifications_notice(&system::bundle_id()));
+                        c.point_to_settings(window, notifications_notice(&platform::bundle_id()));
                     }
                 }
             });
         });
     }
-
-    #[cfg(target_os = "macos")]
-    fn point_to_settings(&self, window: Option<WindowId>, notice: SettingsNotice) {
-        use ardia_engine::macos::dialogs::Alert;
-        let alert = Alert::confirm(
-            notice.title,
-            notice.message,
-            "Open System Settings",
-            "Not Now",
-        );
-        let parent = window
-            .filter(|_| self.config.hosts_native_windows)
-            .and_then(|window| self.engine_window(&window))
-            .and_then(|engine_window| {
-                self.engine()
-                    .and_then(|engine| engine.native_window_handle(engine_window).ok())
-            });
-        let shown = alert.show(parent.as_ref());
-        let url = notice.settings_url;
-        self.spawn(async move {
-            if shown.await.is_ok_and(|choice| choice.chose(0)) {
-                let _ = std::process::Command::new("/usr/bin/open")
-                    .arg(&url)
-                    .spawn();
-            }
-        });
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    fn point_to_settings(&self, _window: Option<WindowId>, notice: SettingsNotice) {
-        log::info!("{}", notice.title);
-    }
-}
-
-#[cfg(target_os = "macos")]
-mod system {
-    use std::cell::RefCell;
-
-    use block2::RcBlock;
-    use objc2::rc::Retained;
-    use objc2::runtime::{AnyObject, Bool, NSObject};
-    use objc2::{AnyThread, MainThreadMarker, class, define_class, msg_send};
-
-    use super::SystemAccess;
-
-    #[link(name = "CoreLocation", kind = "framework")]
-    unsafe extern "C" {}
-
-    #[link(name = "UserNotifications", kind = "framework")]
-    unsafe extern "C" {}
-
-    thread_local! {
-        static MANAGER: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
-        static DELEGATE: RefCell<Option<Retained<LocationDelegate>>> = const { RefCell::new(None) };
-    }
-
-    define_class!(
-        #[unsafe(super(NSObject))]
-        #[name = "ArdiaGpuiLocationDelegate"]
-        struct LocationDelegate;
-
-        impl LocationDelegate {
-            #[unsafe(method(locationManagerDidChangeAuthorization:))]
-            fn authorization_changed(&self, _manager: &AnyObject) {
-                super::location_answered(location_access());
-            }
-        }
-    );
-
-    fn with_manager<T>(use_it: impl FnOnce(&AnyObject) -> T) -> Option<T> {
-        MainThreadMarker::new()?;
-        MANAGER.with(|cell| {
-            let mut slot = cell.borrow_mut();
-            if slot.is_none() {
-                let manager: Option<Retained<AnyObject>> =
-                    unsafe { msg_send![class!(CLLocationManager), new] };
-                if let Some(manager) = &manager {
-                    let delegate: Retained<LocationDelegate> =
-                        unsafe { msg_send![LocationDelegate::alloc(), init] };
-                    let _: () = unsafe { msg_send![&**manager, setDelegate: &*delegate] };
-                    DELEGATE.with(|kept| *kept.borrow_mut() = Some(delegate));
-                }
-                *slot = manager;
-            }
-            slot.as_deref().map(use_it)
-        })
-    }
-
-    pub fn location_access() -> SystemAccess {
-        let enabled: Bool =
-            unsafe { msg_send![class!(CLLocationManager), locationServicesEnabled] };
-        if !enabled.as_bool() {
-            return SystemAccess::ServicesOff;
-        }
-        let status = with_manager(|manager| {
-            let status: i32 = unsafe { msg_send![manager, authorizationStatus] };
-            status
-        });
-        match status {
-            Some(0) | None => SystemAccess::NotDetermined,
-            Some(1) => SystemAccess::Restricted,
-            Some(2) => SystemAccess::Denied,
-            Some(_) => SystemAccess::Granted,
-        }
-    }
-
-    pub fn ask_for_location() {
-        with_manager(|manager| {
-            let _: () = unsafe { msg_send![manager, requestWhenInUseAuthorization] };
-        });
-    }
-
-    pub fn bundle_id() -> String {
-        let bundle: Option<Retained<AnyObject>> =
-            unsafe { msg_send![class!(NSBundle), mainBundle] };
-        let id: Option<Retained<objc2_foundation::NSString>> =
-            bundle.and_then(|bundle| unsafe { msg_send![&*bundle, bundleIdentifier] });
-        id.map(|id| id.to_string()).unwrap_or_default()
-    }
-
-    fn center() -> Option<Retained<AnyObject>> {
-        if bundle_id().is_empty()
-            || objc2::runtime::AnyClass::get(c"UNUserNotificationCenter").is_none()
-        {
-            return None;
-        }
-        unsafe { msg_send![class!(UNUserNotificationCenter), currentNotificationCenter] }
-    }
-
-    pub fn notification_access(done: impl Fn(SystemAccess) + Send + Sync + 'static) {
-        let Some(center) = center() else {
-            done(SystemAccess::Granted);
-            return;
-        };
-        let carried = crate::counted::carried();
-        let block = RcBlock::new(move |settings: *mut AnyObject| {
-            let _counting = carried.enter();
-            let status: isize = if settings.is_null() {
-                0
-            } else {
-                unsafe { msg_send![settings, authorizationStatus] }
-            };
-            done(match status {
-                0 => SystemAccess::NotDetermined,
-                1 => SystemAccess::Denied,
-                _ => SystemAccess::Granted,
-            });
-        });
-        let _: () =
-            unsafe { msg_send![&*center, getNotificationSettingsWithCompletionHandler: &*block] };
-    }
-
-    pub fn ask_for_notifications() {
-        let Some(center) = center() else {
-            return;
-        };
-        let answered = RcBlock::new(|_granted: Bool, _error: *mut AnyObject| {});
-        let _: () = unsafe {
-            msg_send![&*center, requestAuthorizationWithOptions: (1usize << 1) | (1usize << 2), completionHandler: &*answered]
-        };
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-mod system {
-    use super::SystemAccess;
-
-    pub fn location_access() -> SystemAccess {
-        SystemAccess::Granted
-    }
-
-    pub fn ask_for_location() {}
-
-    pub fn notification_access(done: impl Fn(SystemAccess) + Send + Sync + 'static) {
-        done(SystemAccess::Granted);
-    }
-
-    pub fn ask_for_notifications() {}
-
-    pub fn bundle_id() -> String {
-        String::new()
-    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{NextStep, SystemAccess, location_notice, location_outcome, next_step};
 
     #[test]
     fn location_answers_are_reported_by_the_old_apps_outcome_names() {

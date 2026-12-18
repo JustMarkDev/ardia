@@ -7,14 +7,13 @@ use block2::RcBlock;
 use objc2::runtime::AnyObject;
 use objc2_foundation::MainThreadMarker;
 
-use super::{
-    Chord,
-    search::{HotKeyRole, HotKeys, wanted_search},
-    wanted,
-};
+mod search;
+
+use super::{Chord, wanted};
 use crate::coordinator::AppCoordinator;
 use crate::main_thread::mac::app_active;
 use ardia_state::shortcuts::ShiftLayer;
+use search::{HotKeyRole, HotKeys, wanted_search};
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -443,7 +442,9 @@ pub(crate) fn input_source_changed(coordinator: &AppCoordinator) {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        hold_shift_layer, live_layout, live_shift_layer, reset_input_source, shift_layer_epoch,
+    };
     use crate::global_hotkey::{LAYOUT_KEY_CODES, key_code};
     use ardia_state::shortcuts::Key;
 

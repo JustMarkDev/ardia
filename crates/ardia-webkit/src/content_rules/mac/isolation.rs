@@ -1,8 +1,8 @@
-use super::super::{CHECK_PREFIX, packer::NetworkRule};
 use super::{
     Bisect, Finish, NSError, NSString, Rc, RcBlock, RefCell, RejectedUserFilters, Retained,
     WKContentRuleList, WKContentRuleListStore, finish_loading, store, user_filters, with,
 };
+use ardia_content_rules::{CHECK_PREFIX, packer::NetworkRule};
 
 fn reject_user(digest: String, error: String, rules: Vec<String>) {
     let rejected = RejectedUserFilters {

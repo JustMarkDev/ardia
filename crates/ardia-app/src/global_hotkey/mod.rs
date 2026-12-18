@@ -1,17 +1,7 @@
-#[cfg(not(target_os = "macos"))]
-#[path = "global_hotkey/fallback.rs"]
+#[cfg_attr(target_os = "macos", path = "macos.rs")]
 mod platform;
-#[cfg(target_os = "macos")]
-#[path = "global_hotkey/macos.rs"]
-mod platform;
-#[cfg(target_os = "macos")]
-mod search;
 
-pub use platform::WORKS_FROM_OTHER_APPS;
-#[cfg(all(target_os = "macos", test))]
-pub(crate) use platform::{hold_shift_layer, input_source_changed};
-#[cfg(target_os = "macos")]
-pub use platform::{live_shift_layer, shift_layer_epoch, window_cycle_key};
+pub use platform::*;
 
 use std::time::Duration;
 
@@ -204,7 +194,11 @@ pub fn landed(keyed: bool, app_in_front: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        AppCoordinator, BrowserState, CARBON_COMMAND, CARBON_OPTION, COMMAND, Chord, Duration, Key,
+        LANDING_CHECK, LAYOUT_KEY_CODES, Platform, Shortcut, chord, key_code, landed,
+        main_keys_shift_layer, wanted,
+    };
     use ardia_state::actions::Action;
     use ardia_state::ids::IdGen;
     use ardia_state::persistence::session::{LoadOptions, SessionData};

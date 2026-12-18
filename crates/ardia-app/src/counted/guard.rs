@@ -193,7 +193,7 @@ const REVIEWED: &[(&str, &str)] = &[
     ("sync_engine/ui_bridge.rs warm thread", "token-captured"),
     ("system_contrast/macos.rs observe block", "per-event"),
     (
-        "system_permissions.rs ask_for_notifications block",
+        "system_permissions/macos.rs ask_for_notifications block",
         "no-telemetry",
     ),
     (

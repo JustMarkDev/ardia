@@ -1,7 +1,7 @@
 unscoped-test-counts crates/ardia-app/src/app_commands.rs moves to test_client::start_isolated with its counting threads carrying the scope (#5019)
 unscoped-test-counts crates/ardia-app/src/boot.rs moves to test_client::start_isolated with its counting threads carrying the scope (#5019)
 unscoped-test-counts crates/ardia-app/src/control_holds.rs moves to test_client::start_isolated with its counting threads carrying the scope (#5019)
-unscoped-test-counts crates/ardia-app/src/global_hotkey.rs moves to test_client::start_isolated with its counting threads carrying the scope (#5019)
+unscoped-test-counts crates/ardia-app/src/global_hotkey/mod.rs moves to test_client::start_isolated with its counting threads carrying the scope (#5019)
 unscoped-test-counts crates/ardia-app/src/idle_profiles.rs moves to test_client::start_isolated with its counting threads carrying the scope (#5019)
 unscoped-test-counts crates/ardia-app/src/import_run/tests.rs moves to test_client::start_isolated with its counting threads carrying the scope (#5019)
 unscoped-test-counts crates/ardia-app/src/import_run/cases.rs moves to test_client::start_isolated with its counting threads carrying the scope (#5019)
@@ -53,7 +53,7 @@ process-wide-mutable-static crates/ardia-app/src/scroll_zoom/macos.rs trackpad c
 process-wide-mutable-static crates/ardia-app/src/shutdown_watchdog.rs the quit deadline of this process
 process-wide-mutable-static crates/ardia-app/src/symbols/mod.rs rendered SF Symbol images, a read-only render cache for the process
 process-wide-mutable-static crates/ardia-app/src/sync_engine/recovery_kit.rs whether the recovery kit was written this run; per-coordinator, candidate for Bridge
-process-wide-mutable-static crates/ardia-app/src/system_permissions.rs whether location permission was asked this run, one system prompt per process
+process-wide-mutable-static crates/ardia-app/src/system_permissions/mod.rs whether location permission was asked this run, one system prompt per process
 process-wide-mutable-static crates/ardia-app/src/tab_lifecycle.rs why a menu Sleep Tab was kept, for telemetry; candidate for Bridge
 process-wide-mutable-static crates/ardia-app/src/telemetry/mod.rs the telemetry watch follower and its notice subscription for the running coordinator; candidate for Bridge
 process-wide-mutable-static crates/ardia-app/src/telemetry_events.rs launch marks, hang, page-gone and main-work tallies of this process run, and a weak handle to the reporting coordinator
