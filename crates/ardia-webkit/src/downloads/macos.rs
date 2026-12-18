@@ -13,11 +13,14 @@ use objc2::{MainThreadMarker, MainThreadOnly, Message as _, define_class, msg_se
 use objc2_foundation::{NSString, NSURL};
 use objc2_web_kit::WKWebView;
 
-use super::*;
+use super::{DownloadFailureReason, ID_PREFIX, Phase, Reporter, Resolver, report_json};
 
+#[path = "macos/destination.rs"]
 mod destination;
 #[cfg(test)]
+#[path = "macos/tests.rs"]
 mod tests;
+#[path = "macos/transfer.rs"]
 mod transfer;
 
 #[cfg(test)]

@@ -64,7 +64,7 @@ process-wide-mutable-static crates/ardia-app/src/linux_update_kind.rs the progra
 process-wide-mutable-static crates/ardia-app/src/webkit/autofill.rs WebKit autofill book; per-coordinator, candidate for Bridge
 process-wide-mutable-static crates/ardia-webkit/src/certs.rs certificate transport writes for the process's WebKit network session
 process-wide-mutable-static crates/ardia-webkit/src/context_menu.rs WebKit context-menu search engine label and test dump path; per-coordinator, candidate for Bridge
-process-wide-mutable-static crates/ardia-webkit/src/downloads/macos/mod.rs WebKit download services set up once per process
+process-wide-mutable-static crates/ardia-webkit/src/downloads/macos.rs WebKit download services set up once per process
 process-wide-mutable-static crates/ardia-webkit/src/file_panel.rs WebKit file-panel answerer hook installed once per process; candidate for Bridge
 process-wide-mutable-static crates/ardia-app/src/webkit/logins.rs WebKit login book; per-coordinator, candidate for Bridge
 process-wide-mutable-static crates/ardia-app/src/webkit/media.rs WebKit media book; per-coordinator, candidate for Bridge

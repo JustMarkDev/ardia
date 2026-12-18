@@ -183,7 +183,7 @@
       "crates/ardia-ui/src/sidebar/tab_strip.rs": 1,
       "crates/ardia-ui/src/theme_editor.rs": 1,
       "crates/ardia-ui/src/window/caption_buttons.rs": 2,
-      "crates/ardia-webkit/src/downloads.rs": 1,
+      "crates/ardia-webkit/src/downloads/mod.rs": 1,
       "crates/ardia-webkit/src/site_data/merge.rs": 2
     },
     "missing_safety_doc": {
@@ -191,7 +191,7 @@
       "crates/ardia-engine/src/desktop.rs": 2,
       "crates/ardia-engine/src/engine_api.rs": 1,
       "crates/ardia-engine/src/linux.rs": 1,
-      "crates/ardia-engine/src/loader.rs": 3,
+      "crates/ardia-engine/src/loader/mod.rs": 3,
       "crates/ardia-engine/src/macos/mod.rs": 9,
       "crates/ardia-engine/src/windows.rs": 1
     }

@@ -1,5 +1,9 @@
 use serde_json::{Map, Value, json};
 
+#[cfg_attr(windows, path = "windows.rs")]
+#[cfg_attr(target_os = "linux", path = "linux.rs")]
+mod platform;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Environment {
     Dev,
@@ -51,23 +55,11 @@ impl Default for AppInfo {
 }
 
 pub fn platform_os() -> &'static str {
-    if cfg!(target_os = "windows") {
-        "Windows"
-    } else if cfg!(target_os = "linux") {
-        "Linux"
-    } else {
-        "macOS"
-    }
+    platform::OS
 }
 
 pub fn platform_os_type() -> &'static str {
-    if cfg!(target_os = "windows") {
-        "windows"
-    } else if cfg!(target_os = "linux") {
-        "linux"
-    } else {
-        "darwin"
-    }
+    platform::OS_TYPE
 }
 
 pub fn host_arch() -> &'static str {

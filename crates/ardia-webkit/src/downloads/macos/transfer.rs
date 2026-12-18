@@ -1,4 +1,11 @@
-use super::*;
+use objc2::Message as _;
+
+use super::{
+    AnyObject, Instant, NSString, NSURL, Phase, RcBlock, Retained, Weak, attach, detach,
+    drop_staging, failure_phase, file_failure, key_of, mark_downloaded, msg_send, report,
+    resume_host, same, settle_staged, with_item,
+};
+use crate::downloads::{ResumeSource, ResumeStep, pause_settled, resume_source, resume_step};
 
 pub(super) fn did_finish(download: &AnyObject) {
     let Some(key) = key_of(download) else {

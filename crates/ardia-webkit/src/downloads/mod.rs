@@ -11,19 +11,16 @@ pub type Reporter = Arc<dyn Fn(String, Value) + Send + Sync>;
 pub type Answer = Box<dyn FnOnce(Option<PathBuf>, bool) + Send>;
 pub type Resolver = Arc<dyn Fn(String, Answer) + Send + Sync>;
 
-#[cfg(target_os = "macos")]
-mod macos;
-#[cfg(not(target_os = "macos"))]
-mod stub;
+#[cfg_attr(target_os = "macos", path = "macos.rs")]
+#[cfg_attr(not(target_os = "macos"), path = "stub.rs")]
+mod platform;
 
 #[cfg(target_os = "macos")]
-pub use macos::{
-    FileIdentity, adopt, answer_waiting_destinations, command, count, identity, install,
-    mark_downloaded, place_checked, release_private_hosts,
+pub use platform::{
+    FileIdentity, adopt, answer_waiting_destinations, identity, mark_downloaded, place_checked,
+    release_private_hosts,
 };
-
-#[cfg(not(target_os = "macos"))]
-pub use stub::*;
+pub use platform::{command, count, install};
 
 pub fn handles(id: &str) -> bool {
     id.starts_with(ID_PREFIX)

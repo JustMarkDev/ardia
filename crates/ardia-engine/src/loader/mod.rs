@@ -8,6 +8,12 @@ use crate::abi::{
 use crate::error::{EngineError, EngineResult};
 use crate::services::ServiceName;
 
+#[cfg_attr(target_os = "macos", path = "macos.rs")]
+#[cfg_attr(all(unix, not(target_os = "macos")), path = "linux.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
+#[cfg_attr(not(any(unix, windows)), path = "stub.rs")]
+mod platform;
+
 pub const MAC_FRAMEWORK_ENV: &str = "ARDIACORE_FRAMEWORK";
 pub const MAC_FRAMEWORK_NAME: &str = "Chromium Framework";
 pub const MAC_DEVELOPMENT_BUILD: &str =
@@ -22,13 +28,7 @@ pub enum Platform {
 
 impl Platform {
     pub const fn current() -> Self {
-        if cfg!(target_os = "macos") {
-            Self::Mac
-        } else if cfg!(target_os = "windows") {
-            Self::Windows
-        } else {
-            Self::Linux
-        }
+        platform::CURRENT
     }
 }
 
@@ -211,7 +211,7 @@ impl EngineLibrary {
     pub unsafe fn open(path: &Path) -> EngineResult<&'static Self> {
         let real = vet(path)
             .map_err(|refusal| EngineError::NotLoaded(format!("{}: {refusal}", path.display())))?;
-        let library = unsafe { open_library(&real) }
+        let library = unsafe { platform::open_library(&real) }
             .map_err(|e| EngineError::NotLoaded(format!("{}: {e}", real.display())))?;
         Ok(Box::leak(Box::new(Self {
             path: real,
@@ -301,33 +301,6 @@ fn default_preflight(platform: Platform, library: &EngineLibrary) -> Result<(), 
     } else {
         Err("it doesn't export the Ardia engine ABI".into())
     }
-}
-
-#[cfg(target_os = "macos")]
-unsafe fn open_library(path: &Path) -> Result<libloading::Library, libloading::Error> {
-    use libloading::os::unix::{Library, RTLD_LAZY, RTLD_LOCAL};
-    const RTLD_FIRST: std::ffi::c_int = 0x100;
-    unsafe { Library::open(Some(path), RTLD_LAZY | RTLD_LOCAL | RTLD_FIRST) }.map(Into::into)
-}
-
-#[cfg(all(unix, not(target_os = "macos")))]
-unsafe fn open_library(path: &Path) -> Result<libloading::Library, libloading::Error> {
-    use libloading::os::unix::{Library, RTLD_LAZY, RTLD_LOCAL};
-    unsafe { Library::open(Some(path), RTLD_LAZY | RTLD_LOCAL) }.map(Into::into)
-}
-
-#[cfg(windows)]
-unsafe fn open_library(path: &Path) -> Result<libloading::Library, libloading::Error> {
-    use libloading::os::windows::{
-        LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, Library,
-    };
-    unsafe {
-        Library::load_with_flags(
-            path,
-            LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS,
-        )
-    }
-    .map(Into::into)
 }
 
 pub fn describe_attempts(attempts: &[LoadAttempt]) -> String {

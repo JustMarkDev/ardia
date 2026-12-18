@@ -10,6 +10,9 @@ use crate::cli::{self, CliOutcome, LaunchConfig};
 use crate::coordinator::AppCoordinator;
 use crate::shell::{self, ShellMode};
 
+#[cfg_attr(target_os = "linux", path = "linux.rs")]
+mod platform;
+
 struct Hosted {
     instance: crate::instance::InstanceLock,
     coordinator: Arc<AppCoordinator>,
@@ -23,8 +26,7 @@ thread_local! {
 
 pub fn launch_config(args: impl IntoIterator<Item = OsString>) -> LaunchConfig {
     let env = |name: &str| std::env::var(name).ok();
-    let engine_reads_env_data_dir = cfg!(target_os = "windows");
-    launch_config_with(args, &env, engine_reads_env_data_dir)
+    launch_config_with(args, &env, platform::ENGINE_READS_ENV_DATA_DIR)
 }
 
 fn launch_config_with(
@@ -94,11 +96,9 @@ pub fn start(
     config: LaunchConfig,
 ) -> anyhow::Result<()> {
     anyhow::ensure!(!is_running(), "the app already runs on this thread");
-    #[cfg(target_os = "linux")]
-    crate::control_peer::remember_own_executable();
+    platform::remember_own_executable();
     let instance = prepare_profile(&config)?;
-    #[cfg(target_os = "linux")]
-    let native_messaging = crate::native_messaging::sync_at_launch(&config.chromium_data_dir());
+    let native_messaging = platform::sync_native_messaging(&config);
     if !engine.is_started() {
         crate::content_blocker::migrate_legacy_storage(&config.chromium_data_dir());
         engine.run_with_args(&config.launch_options().to_args())?;
@@ -112,13 +112,8 @@ pub fn start(
     coordinator.set_waker(move || {
         let _ = sender.unbounded_send(());
     });
-    let kept = once_owned();
-    #[cfg(target_os = "linux")]
-    let kept = {
-        let mut kept = kept;
-        kept.extend(native_messaging.map(|watch| Box::new(watch) as Box<dyn std::any::Any>));
-        kept
-    };
+    let mut kept = once_owned();
+    kept.extend(native_messaging);
     let installing = coordinator.clone();
     let app = app
         .with_quit_mode(gpui::QuitMode::Explicit)
@@ -208,8 +203,7 @@ pub fn stop() -> bool {
             install,
             crate::windows_updates::session_ending,
         );
-        #[cfg(target_os = "linux")]
-        crate::updater::relaunch_into_update(&coordinator);
+        platform::relaunch_into_update(&coordinator);
         crate::updater::flush_settings(
             crate::windows_updates::PREFS_FLUSH_AT_QUIT
                 .min(deadline.saturating_duration_since(std::time::Instant::now())),

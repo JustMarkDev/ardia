@@ -1,9 +1,14 @@
-use std::ffi::CString;
+use std::ffi::{CString, c_void};
 use std::io;
 use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::DirBuilderExt as _;
 
-use super::*;
+use super::{
+    AnyObject, Cell, DESTINATIONS_CLOSED, Destination, NSString, NSURL, Path, PathBuf, Phase,
+    RcBlock, RefCell, Retained, current, file_failure, give_destination, key_of, msg_send,
+    park_destination, report, with_item,
+};
+use crate::downloads::{STAGING_PREFIX, placed_candidates, quarantine_url};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FileIdentity {

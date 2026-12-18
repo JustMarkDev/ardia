@@ -366,7 +366,7 @@
     "crates/ardia-ui/src/window/sidebar_peek.rs::PeekHolders": 7,
     "crates/ardia-webkit/src/content_rules/mac.rs::Blocker": 7,
     "crates/ardia-webkit/src/context_menu.rs::Target": 6,
-    "crates/ardia-webkit/src/downloads.rs::PauseSettled": 4,
+    "crates/ardia-webkit/src/downloads/mod.rs::PauseSettled": 4,
     "crates/ardia-webkit/src/media.rs::AutoPip": 10,
     "crates/ardia-webkit/src/page/mod.rs::PageSpec": 4,
     "crates/ardia-webkit/src/page_safety.rs::Safety": 7,
