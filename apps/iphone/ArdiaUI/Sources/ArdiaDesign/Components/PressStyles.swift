@@ -104,7 +104,7 @@ extension ButtonStyle where Self == ArdiaPressStyle {
     .font(.system(size: 18, weight: .medium))
     .frame(width: BarInsets.control, height: BarInsets.control)
     .buttonStyle(.ardiaGlyphOnGlass)
-    .glassEffect(.regular.interactive(), in: .circle)
+    .clarityGlass(.regular.interactive(), in: .circle)
     .padding()
     .background(SpaceGradient(look: .defaultLook, incognito: false, dark: false))
 }

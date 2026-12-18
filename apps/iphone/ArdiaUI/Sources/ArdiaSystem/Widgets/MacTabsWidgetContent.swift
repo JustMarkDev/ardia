@@ -1,4 +1,5 @@
 #if os(iOS)
+  import ArdiaDesign
   import SwiftUI
   import WidgetKit
 
@@ -44,7 +45,6 @@
             ForEach(section.tabs) { tab in
               if let destination = MacTabsLayout.link(for: tab, key: key) {
                 Link(destination: destination) { MacTabRow(tab: tab) }
-                  .buttonStyle(.plain)
               }
             }
           }
@@ -58,9 +58,9 @@
     private func header(for device: SystemMac) -> some View {
       let label = HStack(spacing: 5) {
         Image(systemName: device.symbol)
-          .font(.caption.weight(.semibold))
+          .textRole(.tiny).fontWeight(.semibold)
         Text(verbatim: device.name)
-          .font(.caption.weight(.semibold))
+          .textRole(.tiny).fontWeight(.semibold)
           .lineLimit(1)
         Spacer(minLength: 0)
         ArdiaLogoMark(outline: false)
@@ -70,7 +70,6 @@
       .widgetAccentable()
       if let destination = SystemLink.macTabs.url(signedWith: key) {
         Link(destination: destination) { label }
-          .buttonStyle(.plain)
       } else {
         label
       }

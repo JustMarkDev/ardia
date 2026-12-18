@@ -16,21 +16,21 @@
           } else {
             Image(systemName: "globe")
               .font(.system(size: side * 0.5, weight: .medium))
-              .foregroundStyle(.secondary)
+              .foregroundStyle(SemanticColor.icon.scheme.style)
           }
         }
         .frame(width: side, height: side)
         .background(Color(uiColor: .tertiarySystemFill), in: ConcentricRectangle(corners: .concentric, isUniform: true))
         .clipShape(ConcentricRectangle(corners: .concentric, isUniform: true))
         .accessibilityHidden(true)
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: Spacing.scale[2]) {
           Text(verbatim: item.displayTitle)
-            .font(.headline)
+            .textRole(.label)
             .lineLimit(3)
           if let host = item.link?.host, !host.isEmpty, host != item.displayTitle {
             Text(verbatim: host)
-              .font(.subheadline)
-              .foregroundStyle(.secondary)
+              .textRole(.supporting)
+              .foregroundStyle(SemanticColor.supporting.scheme.style)
               .lineLimit(1)
           }
         }

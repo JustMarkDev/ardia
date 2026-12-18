@@ -6,6 +6,7 @@ import ArdiaWeb
 import Foundation
 import Observation
 import UIKit
+import WebKit
 
 @Observable
 public final class LivePageMenuSource: PageMenuSource {
@@ -41,7 +42,8 @@ public final class LivePageMenuSource: PageMenuSource {
   }
 
   private var exemptHosts: [String] {
-    SettingsBridge.hosts(runtime.client?.settings.get(key: .blockingExemptHosts) ?? .unset)
+    access(keyPath: \.exemptHosts)
+    return SettingsBridge.hosts(runtime.client?.settings.get(key: .blockingExemptHosts) ?? .unset)
   }
 
   private var profile: String {
@@ -71,24 +73,31 @@ public final class LivePageMenuSource: PageMenuSource {
     return (scene?.keyWindow?.traitCollection ?? scene?.traitCollection)?.userInterfaceStyle == .dark
   }
 
+  private func liveSiteTab(_ tab: CoreTab, url: String) -> WebTab? {
+    guard let current = web.existingTab(tab.id), current.isPrivate == tab.isPrivate, current.state.failure == nil,
+      let host = current.webView?.url?.host(), host == URL(string: url)?.host() else { return nil }
+    return current
+  }
+
   public var facts: PageMenuFacts? {
-    guard let model, let tab = model.selectedTab else { return nil }
-    let info = model.pageCommands?.pageInfo
-    let display = runtime.displayUrl(tab.url)
+    guard let model, let (tab, info, url, display) = model.pageMenuContext else { return nil }
     let host = display.hostUnicode.isEmpty ? display.host : display.hostUnicode
-    let isWeb = tab.url.hasPrefix("https://") || tab.url.hasPrefix("http://")
+    let isWeb = url.hasPrefix("https://") || url.hasPrefix("http://")
     let pageURL = info?.url ?? URL(string: tab.url)
     if !tab.isPrivate, let pageURL, let chosen = PageTranslation.chosenLanguage(in: pageURL) { translation.remember(chosen) }
     let language = translation.target
+    let blockers = SiteBlockers(host: display.host, trustedHosts: exemptHosts)
+    let live = liveSiteTab(tab, url: url)
+    let entry = sites.entry(for: display.host, isPrivate: tab.isPrivate)
     var facts = PageMenuFacts(
-      url: info?.url?.absoluteString ?? tab.url,
+      url: url,
       title: info?.title ?? tab.title,
       isWebPage: isWeb,
       isPrivate: tab.isPrivate,
       canGoBack: info?.canGoBack ?? false,
       canGoForward: info?.canGoForward ?? false,
       isLoading: info?.isLoading ?? false,
-      blockersOn: !exemptHosts.contains(display.host),
+      blockersOn: blockers.enabled,
       summarizeOffered: info?.canSummarize ?? false,
       canPrint: info?.canPrint ?? false,
       canAddToHomeScreen: canAddToHomeScreen,
@@ -100,11 +109,14 @@ public final class LivePageMenuSource: PageMenuSource {
       site: SiteFacts(
         host: host,
         nightShade: nightShade.isOn(for: display.host, isPrivate: tab.isPrivate, dark: isDark),
-        zoomPercent: info?.zoomPercent ?? 100,
-        desktopSite: info?.isDesktopSite ?? false,
+        zoomPercent: live?.state.zoom.percent ?? PageZoom(scale: entry.pageZoom).percent,
+        desktopSite: live?.state.isDesktopSite ?? entry.desktopSite ?? false,
         permissions: tab.isPrivate ? [] : sites.permissions(for: display.host)
       )
     )
+    facts.tabID = tab.id
+    facts.canPopOutVideo = isWeb && model.pageCommands?.canPopOutVideo == true
+    facts.site.offersBlockers = !blockers.inherited
     facts.hasApp = model.pageCommands?.pageHasApp ?? false
     facts.canHideItems = isWeb && (info?.canHideItems ?? false)
     facts.hiddenItemCount = isWeb ? info?.hiddenItemCount ?? 0 : 0
@@ -122,17 +134,26 @@ public final class LivePageMenuSource: PageMenuSource {
     case .stop: commands?.stop()
     case .reader: commands?.toggleReader()
     case .find: commands?.find()
+    case .popOutVideo: commands?.popOutVideo()
     case .share: commands?.share()
     case .summarize: commands?.summarize()
     case .print: commands?.print()
-    case .setDesktopSite(let on): commands?.setDesktopSite(on)
+    case .setDesktopSite(let on):
+      guard let page = model.pageMenuContext else { return }
+      if let live = liveSiteTab(page.tab, url: page.url) {
+        live.setDesktopSite(on)
+      } else {
+        sites.update(page.display.host, isPrivate: page.tab.isPrivate) { $0.desktopSite = on ? true : nil }
+      }
     case .setZoom(let percent):
-      let current = commands?.pageInfo?.zoomPercent ?? 100
-      commands?.zoom(percent == 100 ? .reset : percent > current ? .zoomIn : .zoomOut)
+      guard let page = model.pageMenuContext, SiteFacts.standardZoomSteps.contains(percent) else { return }
+      if let live = liveSiteTab(page.tab, url: page.url) {
+        live.zoom(percent == 100 ? .reset : percent > live.state.zoom.percent ? .zoomIn : .zoomOut)
+      } else {
+        SiteZoomMemory(sites: sites).store(PageZoom(scale: Double(percent) / 100), for: page.display.host, isPrivate: page.tab.isPrivate)
+      }
     case .editAddress:
       model.send(.openSearch(SearchSession(anchor: .address, query: model.selectedTab?.url ?? "", incognito: model.selectedTab?.isPrivate ?? false)))
-    case .allSiteSettings:
-      model.send(.present(.settings(page: "siteSettings")))
     case .copyLink:
       guard let tab = model.selectedTab, let url = URL(string: tab.url) else { return }
       copyLink(url, tab.isPrivate)
@@ -145,13 +166,14 @@ public final class LivePageMenuSource: PageMenuSource {
         if !sent { model.toasts.show(Toast(key: "send-failed", title: "Ardia couldn’t send this page.", tone: .warning, outcome: .error)) }
       }
     case .setBlockers(let on):
-      guard let tab = model.selectedTab, let client = runtime.client else { return }
-      let host = runtime.displayUrl(tab.url).host
-      guard !host.isEmpty else { return }
-      var hosts = exemptHosts.filter { $0 != host }
-      if !on { hosts.append(host) }
-      try? client.settings.set(key: .blockingExemptHosts, value: SettingsBridge.hostsValue(hosts))
-      commands?.reload()
+      guard let page = model.pageMenuContext, !page.tab.isPrivate, !page.display.host.isEmpty, let client = runtime.client else { return }
+      guard let hosts = SiteBlockers.setting(on, for: page.display.host, in: exemptHosts) else { return }
+      do {
+        try withMutation(keyPath: \.exemptHosts) {
+          try client.settings.set(key: .blockingExemptHosts, value: SettingsBridge.hostsValue(hosts))
+        }
+        commands?.reload()
+      } catch { return }
     case .fillPassword:
       model.send(.present(.passwordsPicker))
     case .translate:
@@ -162,13 +184,11 @@ public final class LivePageMenuSource: PageMenuSource {
     case .togglePin:
       pin()
     case .setNightShade(let on):
-      guard let tab = model.selectedTab else { return }
-      let host = runtime.displayUrl(tab.url).host
-      guard !host.isEmpty else { return }
-      nightShade.setSite(on, host: host, isPrivate: tab.isPrivate)
+      guard let page = model.pageMenuContext, !page.display.host.isEmpty else { return }
+      nightShade.setSite(on, host: page.display.host, isPrivate: page.tab.isPrivate)
     case .revoke(let kind):
-      guard let tab = model.selectedTab, !tab.isPrivate else { return }
-      sites.revoke(kind, host: runtime.displayUrl(tab.url).host)
+      guard let page = model.pageMenuContext, !page.tab.isPrivate, !page.display.host.isEmpty else { return }
+      sites.revoke(kind, host: page.display.host)
     case .openInApp:
       commands?.openInApp()
     case .hideDistractingItems:

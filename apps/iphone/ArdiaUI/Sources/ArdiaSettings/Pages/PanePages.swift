@@ -19,41 +19,95 @@ struct GeneralPage: View {
 
   var body: some View {
     Form {
-      if SettingsPage.defaultBrowser.isOffered(services.offers) {
-        Section {
-          NavigationLink(SettingsPage.defaultBrowser.title, value: SettingsPage.defaultBrowser)
-        }
-      }
       Section {
-        Picker(String(localized: "Open App Links In"), selection: services.choiceBinding(.appLinks, as: AppLinks.self)) {
+        if SettingsPage.defaultBrowser.isOffered(services.offers) {
+          SettingsPageLink(page: .defaultBrowser)
+        }
+        Picker(selection: services.choiceBinding(.appLinks, as: AppLinks.self)) {
           ForEach(AppLinks.allCases) { Text($0.title).tag($0) }
+        } label: {
+          TileLabel(title: String(localized: "Open App Links In"), systemImage: "link", tint: SettingsTint.blue)
         }
         .pickerStyle(.menu)
-        .tint(.secondary)
+        .tint(SemanticColor.supporting.color)
+        SettingsPageLink(page: .airTraffic)
+      } header: {
+        Text("Links")
       } footer: {
         Text(SettingsCopy.linksFooter)
+          .textRole(.tiny)
       }
-      Section {
-        NavigationLink(SettingsPage.notifications.title, value: SettingsPage.notifications)
+      Section(String(localized: "Browsing")) {
+        Picker(selection: services.choiceBinding(.swipeNavigation, as: SwipeNavigation.self)) {
+          ForEach(SwipeNavigation.allCases) { Text($0.title).tag($0) }
+        } label: {
+          TileLabel(title: String(localized: "Swipe to Navigate"), systemImage: "hand.draw.fill", tint: SettingsTint.blue)
+        }
+        .pickerStyle(.menu)
+        .tint(SemanticColor.supporting.color)
+        Toggle(isOn: services.binding(.collapseBottomBar)) {
+          TileLabel(title: String(localized: "Collapse Bottom Bar"), systemImage: "chevron.down.square.fill", tint: SettingsTint.blue)
+        }
+        Picker(selection: services.choiceBinding(.nightShade, as: NightShadeMode.self)) {
+          ForEach(NightShadeMode.allCases) { Text($0.title).tag($0) }
+        } label: {
+          TileLabel(title: String(localized: "Night Shade"), systemImage: "moon.fill", tint: SettingsTint.indigo)
+        }
+        .pickerStyle(.menu)
+        .tint(SemanticColor.supporting.color)
+        SettingsPageLink(page: .notifications)
+        if services.offers.pinchToSummarize {
+          Toggle(isOn: services.binding(.pageSummaries)) {
+            TileLabel(title: String(localized: "Pinch to Summarize"), systemImage: "sparkles", tint: SettingsTint.purple)
+          }
+        }
       }
-      Section {
-        NavigationLink(SettingsPage.clearData.title, value: SettingsPage.clearData)
-        Toggle(String(localized: "Clear Data on Exit"), isOn: services.binding(.clearDataOnExit))
-      } header: {
-        Text("Privacy")
-      } footer: {
-        Text(SettingsCopy.clearOnExitDetail)
-      }
-      Section {
-        Toggle(String(localized: "Share Anonymous Usage Stats"), isOn: services.binding(.telemetrySharing))
-        NavigationLink(SettingsPage.whatsSent.title, value: SettingsPage.whatsSent)
-      }
-      Section {
-        Button(String(localized: "Set Up Ardia Again")) { actions.run(.setUpAgain) }
-        NavigationLink(SettingsPage.about.title, value: SettingsPage.about)
+      Section(String(localized: "About")) {
+        SettingsActionRow(title: String(localized: "Set Up Ardia Again"), systemImage: "arrow.counterclockwise") { actions.run(.setUpAgain) }
+        SettingsPageLink(page: .about)
       }
     }
     .settingsChrome(SettingsPage.general.title)
+  }
+}
+
+struct PrivacyPage: View {
+  let services: any SettingsServices
+
+  var body: some View {
+    Form {
+      Section(String(localized: "Content Blocking")) {
+        Toggle(isOn: services.binding(.blockingAds)) {
+          TileLabel(title: String(localized: "Block Ads"), systemImage: "hand.raised.fill", tint: SettingsTint.red)
+        }
+        Toggle(isOn: services.binding(.blockingTrackers)) {
+          TileLabel(title: String(localized: "Block Trackers"), systemImage: "eye.slash.fill", tint: SettingsTint.purple)
+        }
+        Toggle(isOn: services.binding(.blockingCookieBanners)) {
+          TileLabel(title: String(localized: "Block Cookie Banners"), systemImage: "rectangle.slash.fill", tint: SettingsTint.orange)
+        }
+        SettingsPageLink(page: .filterLists, value: services.filterLists.filter(\.isOn).count.formatted())
+        SettingsPageLink(page: .trustedSites, value: SettingsCopy.trustedValue(services.trustedHosts))
+      }
+      Section {
+        SettingsPageLink(page: .clearData)
+        Toggle(isOn: services.binding(.clearDataOnExit)) {
+          TileLabel(title: String(localized: "Clear Data on Exit"), systemImage: "rectangle.portrait.and.arrow.right", tint: SettingsTint.red)
+        }
+      } header: {
+        Text("Browsing Data")
+      } footer: {
+        Text(SettingsCopy.clearOnExitDetail)
+          .textRole(.tiny)
+      }
+      Section(String(localized: "Usage Stats")) {
+        Toggle(isOn: services.binding(.telemetrySharing)) {
+          TileLabel(title: String(localized: "Anonymous Stats"), systemImage: "chart.bar.fill", tint: SettingsTint.blue)
+        }
+        SettingsPageLink(page: .whatsSent)
+      }
+    }
+    .settingsChrome(SettingsPage.privacy.title)
   }
 }
 
@@ -64,42 +118,43 @@ struct TabsPage: View {
   var body: some View {
     Form {
       Section {
-        Picker(String(localized: "Tab View"), selection: Binding(
+        Picker(selection: Binding(
           get: { services.bool(.deckGrid) ? TabViewStyle.grid : .stack },
           set: { services.setBool(.deckGrid, $0 == .grid) }
         )) {
           ForEach(TabViewStyle.allCases) { Text($0.title).tag($0) }
-        }
-        .pickerStyle(.inline)
-        .labelsHidden()
-      } header: {
-        Text("Tab View")
-      }
-      Section {
-        Picker(String(localized: "Archive Inactive Tabs"), selection: services.choiceBinding(.autoArchiveInterval, as: TabArchiveInterval.self)) {
-          ForEach(TabArchiveInterval.allCases) { Text($0.title).tag($0) }
+        } label: {
+          TileLabel(title: String(localized: "Tab View"), systemImage: services.bool(.deckGrid) ? "square.grid.2x2.fill" : "square.stack.fill", tint: SettingsTint.orange)
         }
         .pickerStyle(.menu)
-        .tint(.secondary)
+        .tint(SemanticColor.supporting.color)
+        Picker(selection: services.choiceBinding(.autoArchiveInterval, as: TabArchiveInterval.self)) {
+          ForEach(TabArchiveInterval.allCases) { Text($0.title).tag($0) }
+        } label: {
+          TileLabel(title: String(localized: "Archive Inactive Tabs"), systemImage: "clock.arrow.circlepath", tint: SettingsTint.orange)
+        }
+        .pickerStyle(.menu)
+        .tint(SemanticColor.supporting.color)
         Button {
           actions.open(.archive)
         } label: {
           HStack {
-            Text("Archived Tabs")
-              .foregroundStyle(.primary)
+            TileLabel(title: String(localized: "Archived Tabs"), systemImage: "archivebox.fill", tint: SettingsTint.orange)
+              .foregroundStyle(SemanticColor.text.scheme.style)
             Spacer()
             Image(systemName: "chevron.forward")
-              .font(.footnote.weight(.semibold))
-              .foregroundStyle(.tertiary)
+              .textRole(.caption)
+              .fontWeight(.semibold)
+              .foregroundStyle(SemanticColor.icon.scheme.style)
               .accessibilityHidden(true)
           }
           .contentShape(.rect)
         }
-        .tint(.primary)
+        .buttonStyle(.ardiaRow)
         .accessibilityHint(Text("Opens your archived tabs"))
       }
       Section {
-        Button(String(localized: "Export Open Tabs")) { actions.run(.exportTabs) }
+        SettingsActionRow(title: String(localized: "Export Open Tabs"), systemImage: "square.and.arrow.up") { actions.run(.exportTabs) }
       }
     }
     .settingsChrome(SettingsPage.tabs.title)
@@ -107,26 +162,41 @@ struct TabsPage: View {
 }
 
 struct PictureInPicturePage: View {
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   let services: any SettingsServices
 
   var body: some View {
     Form {
       Section {
-        Toggle(String(localized: "Keep Playing in the Background"), isOn: services.binding(.keepsPlaying))
-        Toggle(String(localized: "Mini Player"), isOn: services.binding(.miniPlayer))
-        if services.offers.spacesSplit, services.bool(.miniPlayer) {
-          Toggle(String(localized: "Show in Every Space"), isOn: services.binding(.miniPlayerEverySpace))
+        Toggle(isOn: services.binding(.keepsPlaying)) {
+          TileLabel(title: String(localized: "Keep Playing in the Background"), systemImage: "play.fill", tint: SettingsTint.green)
         }
-        Picker(String(localized: "Skip Length"), selection: Binding(
+        Toggle(isOn: services.binding(.miniPlayer)) {
+          TileLabel(title: String(localized: "Mini Player"), systemImage: "pip.fill", tint: SettingsTint.green)
+        }
+        if services.bool(.miniPlayer) {
+          Toggle(isOn: services.binding(.autoPictureInPicture)) {
+            TileLabel(title: String(localized: "Pop Out Video When Switching Tabs"), systemImage: "pip.enter", tint: SettingsTint.green)
+          }
+        }
+        if services.offers.spacesSplit, services.bool(.miniPlayer) {
+          Toggle(isOn: services.binding(.miniPlayerEverySpace)) {
+            TileLabel(title: String(localized: "Show in Every Space"), systemImage: "square.stack.3d.up.fill", tint: SettingsTint.purple)
+          }
+        }
+        Picker(selection: Binding(
           get: { SkipLength(rawValue: Int(services.number(.mediaSkipSeconds))) ?? .fifteen },
           set: { services.set(.mediaSkipSeconds, to: .number(Double($0.rawValue))) }
         )) {
           ForEach(SkipLength.allCases) { Text($0.title).tag($0) }
+        } label: {
+          TileLabel(title: String(localized: "Skip Length"), systemImage: "forward.fill", tint: SettingsTint.blue)
         }
         .pickerStyle(.menu)
-        .tint(.secondary)
+        .tint(SemanticColor.supporting.color)
       }
     }
+    .animation(reduceMotion ? nil : Motion.layout.animation, value: services.bool(.miniPlayer))
     .settingsChrome(SettingsPage.pictureInPicture.title)
   }
 }
@@ -139,17 +209,14 @@ struct SearchPage: View {
   var body: some View {
     Form {
       Section {
-        NavigationLink(value: SettingsPage.searchEngine) {
-          LabeledContent(SettingsPage.searchEngine.title, value: services.syncedEngine ?? SettingsCopy.searchEngineName(services.text(.searchEngine) ?? "google", engines: services.engines))
+        SettingsPageLink(page: .searchEngine, value: services.syncedEngine ?? SettingsCopy.searchEngineName(services.text(.searchEngine) ?? "google", engines: services.engines))
+        Toggle(isOn: services.binding(.searchSuggestions)) {
+          TileLabel(title: String(localized: "Search Engine Suggestions"), systemImage: "text.magnifyingglass", tint: SettingsTint.blue)
         }
-        Toggle(String(localized: "Search Engine Suggestions"), isOn: services.binding(.searchSuggestions))
-      }
-      Section {
-        NavigationLink(value: SettingsPage.siteSearches) {
-          LabeledContent(SiteSearchCopy.title, value: SiteSearchCopy.summary(siteSearchCount))
-        }
+        SettingsPageLink(page: .siteSearches, value: SiteSearchCopy.summary(siteSearchCount))
       } footer: {
         Text(SiteSearchCopy.footer)
+          .textRole(.tiny)
       }
     }
     .onAppear(perform: countSiteSearches)
@@ -171,7 +238,11 @@ struct SearchEnginePage: View {
     Form {
       if let synced = services.syncedEngine {
         Section {
-          LabeledContent(String(localized: "From Your Mac"), value: synced)
+          LabeledContent {
+            Text(synced)
+          } label: {
+            TileLabel(title: String(localized: "From Your Mac"), systemImage: "macbook", tint: SettingsTint.blue)
+          }
         }
       } else {
         Section {
@@ -179,7 +250,9 @@ struct SearchEnginePage: View {
             get: { services.text(.searchEngine) ?? "google" },
             set: { services.set(.searchEngine, to: .text($0)) }
           )) {
-            ForEach(services.engines) { Text($0.name).tag($0.id) }
+            ForEach(services.engines) { engine in
+              SearchEngineLabel(engine: engine).tag(engine.id)
+            }
           }
           .pickerStyle(.inline)
           .labelsHidden()
@@ -197,9 +270,12 @@ struct ExperimentalPage: View {
     Form {
       if services.offers.pinchToSummarize {
         Section {
-          Toggle(String(localized: "Pinch to Summarize"), isOn: services.binding(.pageSummaries))
+          Toggle(isOn: services.binding(.pageSummaries)) {
+            TileLabel(title: String(localized: "Pinch to Summarize"), systemImage: "sparkles", tint: SettingsTint.purple)
+          }
         } footer: {
-          Text("Pinch in on a page for a short summary, written on this iPhone.")
+          Text("Pinch in to summarize a page on this iPhone.")
+            .textRole(.tiny)
         }
       }
     }

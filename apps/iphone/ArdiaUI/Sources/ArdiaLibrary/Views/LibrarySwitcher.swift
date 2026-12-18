@@ -38,17 +38,17 @@ struct LibrarySwitcher: View {
         .font(.system(size: LibrarySwitcherFit.glyph))
       if named {
         Text(item.title)
-          .font(.body.weight(.semibold))
+          .textRole(.label)
           .lineLimit(1)
           .dynamicTypeSize(...DynamicTypeSize.xxLarge)
       }
     }
-    .foregroundStyle(selected ? HierarchicalShapeStyle.primary : .secondary)
+    .foregroundStyle((selected ? SemanticColor.text : .icon).scheme.style)
     .padding(.horizontal, named ? LibrarySwitcherFit.namePadding : 0)
     .frame(minWidth: LibrarySwitcherFit.target, minHeight: LibrarySwitcherFit.target)
     .background {
       if selected {
-        Capsule().fill(.fill.tertiary)
+        Capsule().fill(SemanticColor.rest.scheme.style)
       }
     }
     .contentShape(.rect)

@@ -9,7 +9,7 @@ struct DefaultBrowserStepsCard: View {
         HStack(spacing: OnboardingLayout.browserStepGap) {
           DefaultBrowserStepIcon(index: index, count: lines.count)
           Text(line)
-            .font(.body)
+            .textRole(.body)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, OnboardingLayout.rowInset)

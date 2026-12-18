@@ -114,10 +114,10 @@ public struct PeekStage: View {
   private func header(page: PageState) -> some View {
     HStack(spacing: Spacing.tight) {
       Button(action: close) {
-        Image(systemName: "xmark").font(.body.weight(.semibold)).frame(width: HitTarget.minimum, height: HitTarget.minimum)
+        Image(systemName: "xmark").textRole(.label).frame(width: HitTarget.minimum, height: HitTarget.minimum)
       }
       .buttonStyle(.ardiaGlyphOnGlass)
-      .glassEffect(.regular.interactive(), in: .circle)
+      .clarityGlass(.regular.interactive(), in: .circle)
       .accessibilityLabel(String(localized: "Close Peek"))
       HStack(spacing: Spacing.hairline) {
         if peek.isPrivate {
@@ -125,7 +125,7 @@ public struct PeekStage: View {
             .accessibilityHidden(true)
         }
         if page.shownSecurity.isNotSecure {
-          Image(systemName: "exclamationmark.triangle.fill").textRole(.caption).foregroundStyle(.secondary)
+          Image(systemName: "exclamationmark.triangle.fill").textRole(.caption).foregroundStyle(SemanticColor.supporting.scheme.style)
             .accessibilityHidden(true)
         }
         Text(page.barHost.isEmpty ? String(localized: "Peek") : page.barHost)
@@ -138,11 +138,11 @@ public struct PeekStage: View {
       .accessibilityLabel(page.spokenAddress)
       .accessibilityAddTraits(.isHeader)
       Button(action: expand) {
-        Image(systemName: "arrow.up.left.and.arrow.down.right").font(.body.weight(.semibold))
+        Image(systemName: "arrow.up.left.and.arrow.down.right").textRole(.label)
           .frame(width: HitTarget.minimum, height: HitTarget.minimum)
       }
       .buttonStyle(.ardiaGlyphOnGlass)
-      .glassEffect(.regular.interactive(), in: .circle)
+      .clarityGlass(.regular.interactive(), in: .circle)
       .accessibilityLabel(peek.isPrivate ? String(localized: "Open as Incognito Tab") : String(localized: "Open as Tab"))
     }
     .padding(.horizontal, Spacing.tight)

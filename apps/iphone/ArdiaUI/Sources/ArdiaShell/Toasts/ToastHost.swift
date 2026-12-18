@@ -96,19 +96,20 @@ struct ToastCard: View {
     layout {
       Image(systemName: toast.systemImage)
         .font(.system(size: ToastTokens.iconSize, weight: .semibold))
-        .foregroundStyle(toast.tone == .warning ? AnyShapeStyle(ColorRoles.warningGlyph.color) : AnyShapeStyle(.primary))
+        .foregroundStyle(toast.tone == .warning ? AnyShapeStyle(ColorRoles.warningGlyph.color) : AnyShapeStyle(SemanticColor.text.scheme.style))
         .frame(width: ToastTokens.tileSide, height: ToastTokens.tileSide)
         .background(tileFill, in: .rect(cornerRadius: inner, style: .continuous))
         .symbolSwap()
         .alignmentGuide(.firstTextBaseline) { [firstLineCenter] in $0[VerticalAlignment.center] + firstLineCenter }
       VStack(alignment: .leading, spacing: ToastTokens.textSpacing) {
         Text(toast.title)
-          .font(.subheadline.weight(.semibold))
+          .textRole(.supporting)
+          .fontWeight(.semibold)
           .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 3)
         if let detail = toast.detail {
           Text(detail)
-            .font(.footnote)
-            .foregroundStyle(.secondary)
+            .textRole(.caption)
+            .foregroundStyle(SemanticColor.supporting.scheme.style)
             .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
         }
       }
@@ -117,12 +118,13 @@ struct ToastCard: View {
       .frame(maxWidth: .infinity, alignment: .leading)
       if let action = toast.action {
         Button(action.title) { center.runAction() }
-          .font(.footnote.weight(.semibold))
+          .textRole(.caption)
+          .fontWeight(.semibold)
           .foregroundStyle(ToastTokens.plate.color)
           .padding(.vertical, ToastTokens.actionVerticalPadding)
           .padding(.horizontal, ToastTokens.actionHorizontalPadding)
           .frame(minHeight: ToastTokens.actionMinHeight)
-          .background(Color.primary, in: .rect(cornerRadius: inner, style: .continuous))
+          .background(SemanticColor.text.color, in: .rect(cornerRadius: inner, style: .continuous))
           .frame(minHeight: HitTarget.minimum)
           .contentShape(.rect)
           .buttonStyle(.ardiaFilled)
@@ -158,7 +160,7 @@ struct ToastCard: View {
         .overlay { shape.strokeBorder(ToastTokens.border.color, lineWidth: 1 / 3) }
         .shadow(color: ToastTokens.shadow.color, radius: ToastTokens.shadowRadius, y: ToastTokens.shadowY)
     } else {
-      Color.clear.glassEffect(.regular, in: shape)
+      Color.clear.clarityGlass(.regular, in: shape)
     }
   }
 

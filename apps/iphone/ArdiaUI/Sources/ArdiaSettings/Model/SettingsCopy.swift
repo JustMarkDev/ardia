@@ -13,7 +13,7 @@ nonisolated public struct StatusLine: Hashable, Sendable {
 
 nonisolated public enum SettingsCopy {
   public static let linksFooter = String(localized: "Links to apps you have, like YouTube or Maps.")
-  public static let clearOnExitDetail = String(localized: "Clear Data on Exit closes every tab and clears history, archived tabs, cookies and cached files when you leave Ardia.")
+  public static let clearOnExitDetail = String(localized: "When you leave Ardia, this closes all tabs and clears history, archived tabs, cookies and cached files.")
   public static let syncOffSubtitle = String(localized: "Every tab, anywhere.")
   public static let enterRecoveryPhrase = String(localized: "Enter Recovery Phrase")
 
@@ -28,7 +28,7 @@ nonisolated public enum SettingsCopy {
   }
 
   public static func syncHero(_ sync: SyncSummary) -> StatusLine {
-    sync.isEnabled || sync.attention != .none ? syncRow(sync) : StatusLine(String(localized: "Your Mac’s tabs here, and this iPhone’s on your Mac."))
+    sync.isEnabled || sync.attention != .none ? syncRow(sync) : StatusLine(String(localized: "Share tabs between your Mac and iPhone."))
   }
 
   public static func passwordsReady(_ state: PasswordsState) -> String {
@@ -39,7 +39,7 @@ nonisolated public enum SettingsCopy {
     return ""
   }
 
-  public static let passwordsFillFooter = String(localized: "Only in Ardia, including private tabs. Requires Face ID or your passcode.")
+  public static let passwordsFillFooter = String(localized: "Use your Mac’s passwords in regular Ardia tabs only. Requires Face ID or your passcode.")
 
   public static func offerToSaveFooter(neverSaved: Int) -> String {
     let base = String(localized: "Saved passwords sync to your Mac. No prompts in private tabs.")
@@ -77,7 +77,7 @@ nonisolated public enum SettingsCopy {
   public static func phraseFooter(_ status: PhraseStatus) -> StatusLine {
     if status.isValid { return StatusLine(String(localized: "All \(status.expectedWords) words check out.")) }
     if !status.unknownWordIndexes.isEmpty || status.wordCount == status.expectedWords {
-      return StatusLine(String(localized: "This recovery phrase is not valid. Please check for typos."), isWarning: true)
+      return StatusLine(String(localized: "Invalid recovery phrase. Check for typos."), isWarning: true)
     }
     if status.wordCount > status.expectedWords { return StatusLine(String(localized: "A recovery phrase has \(status.expectedWords) words."), isWarning: true) }
     return StatusLine(macHint)

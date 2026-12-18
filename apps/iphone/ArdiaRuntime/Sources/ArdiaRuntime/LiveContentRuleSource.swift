@@ -40,7 +40,7 @@ public final class LiveContentRuleSource: ContentRuleSource {
 
   public func blockersEnabled(forHost host: String?, isPrivate: Bool) -> Bool {
     guard let host, !host.isEmpty else { return true }
-    return !SettingsBridge.isExempt(host, in: exemptHosts())
+    return SiteBlockers(host: host, trustedHosts: exemptHosts()).enabled
   }
 
   func ruleCount(for listId: String) -> Int? {

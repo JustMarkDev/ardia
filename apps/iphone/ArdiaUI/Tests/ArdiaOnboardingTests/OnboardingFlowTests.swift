@@ -8,10 +8,10 @@ nonisolated struct OnboardingFlowTests {
   static let browserOnly = OnboardingOffer(defaultBrowser: true, sync: false)
 
   @Test(arguments: [
-    (everything, [OnboardingStep.welcome, .blocking, .defaultBrowser, .sync, .allSet]),
-    (nothing, [.welcome, .blocking, .allSet]),
-    (syncOnly, [.welcome, .blocking, .sync, .allSet]),
-    (browserOnly, [.welcome, .blocking, .defaultBrowser, .allSet]),
+    (everything, [OnboardingStep.welcome, .appearance, .searchEngine, .blocking, .defaultBrowser, .sync, .allSet]),
+    (nothing, [.welcome, .appearance, .searchEngine, .blocking, .allSet]),
+    (syncOnly, [.welcome, .appearance, .searchEngine, .blocking, .sync, .allSet]),
+    (browserOnly, [.welcome, .appearance, .searchEngine, .blocking, .defaultBrowser, .allSet]),
   ])
   func `steps follow the fixed order and skip what is not offered`(offer: OnboardingOffer, expected: [OnboardingStep]) {
     #expect(OnboardingFlow.steps(for: offer) == expected)

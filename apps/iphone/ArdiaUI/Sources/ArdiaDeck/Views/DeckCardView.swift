@@ -175,12 +175,12 @@ struct DeckGroupBadge: View {
 
   var body: some View {
     Label(name, systemImage: "rectangle.stack")
-      .font(.caption2.weight(.semibold))
+      .textRole(.badge)
       .labelStyle(.titleAndIcon)
       .lineLimit(1)
       .padding(.horizontal, Spacing.tight)
       .padding(.vertical, Spacing.hairline)
-      .foregroundStyle(.primary)
+      .foregroundStyle(SemanticColor.text.scheme.style)
       .background(.regularMaterial, in: .capsule)
       .padding(10)
       .accessibilityHidden(true)
@@ -195,7 +195,7 @@ struct ReceivedBadge: View {
 
   var body: some View {
     Label("From Your Mac", systemImage: "laptopcomputer")
-      .font(.caption2.weight(.semibold))
+      .textRole(.badge)
       .labelStyle(.titleAndIcon)
       .padding(.horizontal, Spacing.tight)
       .padding(.vertical, Spacing.hairline)

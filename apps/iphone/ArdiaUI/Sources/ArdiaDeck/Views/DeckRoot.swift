@@ -25,7 +25,7 @@ public struct DeckRoot: View {
       let bottom = containerBottom ?? proxy.safeAreaInsets.bottom
       let geometry = DeckGeometry(
         screen: screen, safeTop: proxy.safeAreaInsets.top, safeSide: safeSide, safeBottom: bottom,
-        keyboardBottom: proxy.safeAreaInsets.bottom > bottom ? proxy.safeAreaInsets.bottom : 0
+        keyboardBottom: app.shell.search == nil && proxy.safeAreaInsets.bottom > bottom ? proxy.safeAreaInsets.bottom : 0
       )
       DeckSurface(
         deck: controller.deck,
@@ -138,7 +138,8 @@ public struct DeckRoot: View {
 
   private func newTab(_ incognito: Bool) {
     app.isIncognito = incognito
-    app.send(.openSearch(SearchSession(anchor: .deckPlus, incognito: incognito)))
+    app.selectTab(id: nil)
+    app.send(.openSearch(SearchSession(anchor: .startPlus, incognito: incognito)))
   }
 }
 #endif

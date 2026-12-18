@@ -1,4 +1,5 @@
 #if os(iOS)
+  import ArdiaDesign
   import SwiftUI
   import WidgetKit
 
@@ -9,10 +10,10 @@
     let size: SystemWidgetSize
 
     var body: some View {
-      VStack(alignment: .leading, spacing: 4) {
+      VStack(alignment: .leading, spacing: Spacing.hairline) {
         HStack(alignment: .top) {
           Image(systemName: symbol)
-            .font(.title2.weight(.semibold))
+            .textRole(.heading)
             .foregroundStyle(WidgetPalette.accent)
             .widgetAccentable()
             .accessibilityHidden(true)
@@ -22,11 +23,11 @@
         }
         Spacer(minLength: 0)
         Text(title)
-          .font(.headline)
+          .textRole(.label)
           .foregroundStyle(.primary)
         if let message {
           Text(message)
-            .font(.subheadline)
+            .textRole(.supporting)
             .foregroundStyle(.secondary)
             .lineLimit(size == .large ? 4 : 2)
         }

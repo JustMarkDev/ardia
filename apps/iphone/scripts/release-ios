@@ -175,7 +175,7 @@ restore_core_hash() {
 trap restore_core_hash EXIT
 if [ -f "$core_hash_file" ] && ! "$root/scripts/mobile/build-core.sh" --check >/dev/null 2>&1; then
   saved_core_hash="$(cat "$core_hash_file")"
-  bash -c 'source <(sed "/^if \[\[ \$check/,\$d" "$1"); inputs_hash' _ "$root/scripts/mobile/build-core.sh" > "$core_hash_file"
+  bash -c 'eval "$(sed "/^if \[\[ \$check/,\$d" "$0")"; inputs_hash' "$root/scripts/mobile/build-core.sh" > "$core_hash_file"
 fi
 run_logged archive xcodebuild archive \
   -project "$iphone/Ardia.xcodeproj" -scheme Ardia -configuration Release \

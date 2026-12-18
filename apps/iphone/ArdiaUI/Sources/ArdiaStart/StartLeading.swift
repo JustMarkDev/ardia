@@ -7,8 +7,8 @@ nonisolated public enum StartLeading: Hashable, Sendable {
   case archive
 
   public static func choose(hasTabs: Bool, syncEnabled: Bool) -> StartLeading {
-    if hasTabs { return .tabs }
-    return syncEnabled ? .spaces : .archive
+    if syncEnabled { return .spaces }
+    return hasTabs ? .tabs : .archive
   }
 
   public var title: String {

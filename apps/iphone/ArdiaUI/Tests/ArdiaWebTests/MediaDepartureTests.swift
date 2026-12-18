@@ -2,6 +2,22 @@ import Testing
 @testable import ArdiaWeb
 
 @Suite struct MediaDepartureTests {
+  @Test func `only one automatic request owns each video departure`() throws {
+    var video = try #require(MediaReport.parse(["state": "playing", "video": true]))
+    var departure = VideoDeparture.attached
+    let first = departure.request(for: video)
+    let repeated = departure.request(for: video)
+    #expect(first != nil && repeated == nil && departure.requestID == first)
+    departure = .inline
+    #expect(!departure.isAway && departure.requestID == nil)
+    departure = .attached
+    video.inPictureInPicture = true
+    let alreadyFloating = departure.request(for: video)
+    video.inPictureInPicture = false
+    let next = departure.request(for: video)
+    #expect(alreadyFloating == nil && next != nil && next != first)
+  }
+
   @Test func `with Keep Playing on, leaving pauses nothing and checks nothing later`() {
     var departure = MediaDeparture()
     let left = departure.left(keepsPlaying: true, pictureInPictureSupported: true)

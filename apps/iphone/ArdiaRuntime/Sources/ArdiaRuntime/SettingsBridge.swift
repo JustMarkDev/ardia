@@ -59,13 +59,4 @@ nonisolated enum SettingsBridge {
     guard case .text(let raw) = value else { return .disabled }
     return SiteNightShade(rawValue: raw) ?? .disabled
   }
-
-  static func isExempt(_ host: String, in hosts: [String]) -> Bool {
-    let key = SiteStore.normalize(host)
-    guard !key.isEmpty else { return false }
-    return hosts.contains { exempt in
-      let trusted = SiteStore.normalize(exempt)
-      return !trusted.isEmpty && (key == trusted || key.hasSuffix("." + trusted))
-    }
-  }
 }

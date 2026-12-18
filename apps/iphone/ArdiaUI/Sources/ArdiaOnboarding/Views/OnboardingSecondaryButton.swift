@@ -16,9 +16,9 @@ struct OnboardingSecondaryButton: View {
   var body: some View {
     Button(action: action) {
       Text(title)
-        .font(.body.weight(.semibold))
+        .textRole(.label)
         .multilineTextAlignment(.center)
-        .foregroundStyle(tone == .accent ? AnyShapeStyle(RGBA(accent.ink).color) : AnyShapeStyle(.primary))
+        .foregroundStyle(tone == .accent ? RGBA(accent.ink).color : SemanticColor.text.color)
         .frame(maxWidth: .infinity, minHeight: OnboardingLayout.secondaryHeight)
     }
     .buttonStyle(.ardiaFilled)

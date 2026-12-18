@@ -23,6 +23,7 @@ public struct SearchRoot: View {
           .environment(\.presentationNamespace, presentationNamespace)
           .environment(\.screenSpace, screenSpace)
           .environment(\.searchGlassClarity, searchClarity)
+          .chromeGlassClarity(searchClarity)
       )
       .ignoresSafeArea()
     }

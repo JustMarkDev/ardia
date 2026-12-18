@@ -10,19 +10,9 @@ struct DeckBackdrop: View {
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
   var body: some View {
-    ZStack {
-      if incognito {
-        LinearGradient(
-          colors: [IncognitoColors.deckBackdropTop.color, IncognitoColors.deckBackdropBottom.color],
-          startPoint: .top,
-          endPoint: .bottom
-        )
-      } else {
-        DeckLookBackdrop(look: look, dark: scheme == .dark, plain: reduceTransparency)
-      }
-    }
-    .ignoresSafeArea()
-    .accessibilityHidden(true)
+    SpaceGradient(look: look, incognito: incognito, dark: scheme == .dark)
+      .ignoresSafeArea()
+      .accessibilityHidden(true)
   }
 }
 

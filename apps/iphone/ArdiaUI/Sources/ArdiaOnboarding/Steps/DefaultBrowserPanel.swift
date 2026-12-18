@@ -16,21 +16,21 @@ struct DefaultBrowserPanel: View {
     VStack(spacing: OnboardingLayout.browserColumnGap) {
       VStack(spacing: OnboardingLayout.browserWordsGap) {
         Text(DefaultBrowserCopy.title)
-          .font(.system(.title, design: .rounded).bold())
+          .textRole(.display).fontDesign(.rounded).bold()
           .multilineTextAlignment(.center)
           .fixedSize(horizontal: false, vertical: true)
           .onboardingHeading(isLive: isLive)
         Text(DefaultBrowserCopy.subtitle)
-          .font(.body)
+          .textRole(.body)
           .multilineTextAlignment(.center)
           .fixedSize(horizontal: false, vertical: true)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(OnboardingInk.subtitle.style)
       }
       if listsSteps {
         VStack(alignment: .leading, spacing: Spacing.small) {
           ForEach(DefaultBrowserCopy.numbered(), id: \.self) { line in
             Text(line)
-              .font(.body)
+              .textRole(.body)
           }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

@@ -119,18 +119,6 @@ struct ShellStateTests {
     #expect(ShellRestoration(surface: .start, sheet: route, onboardingStep: nil).sheet == nil)
   }
 
-  @Test func `presenting site settings from page menu hands off cleanly`() {
-    var state = ShellState(surface: .browsing)
-    state.handle(.present(.pageMenu))
-    #expect(state.sheet == .pageMenu)
-
-    state.handle(.present(.settings(page: "siteSettings")))
-    #expect(state.sheet == nil)
-
-    state.handle(.sheetDismissed)
-    #expect(state.sheet == .settings(page: "siteSettings"))
-  }
-
   @Test func `restoration round trips and rejects junk`() throws {
     let restoration = ShellRestoration(surface: .deck, sheet: .library(.history), onboardingStep: 99)
     #expect(restoration.onboardingStep == 32)

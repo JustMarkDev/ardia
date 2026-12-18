@@ -7,11 +7,10 @@ public struct StartRoot: View {
   @Environment(\.colorScheme) private var scheme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.haptics) private var haptics
-  @Environment(\.startShelf) private var shelfSource
-  @Environment(\.startPreferences) private var injectedPreferences
+  @Environment(\.spaceDirectory) private var spaceDirectory
+  @Environment(\.glassClarity) private var clarity
   @State private var dropTargeted = false
-  @State private var shelf = StartShelfModel()
-  @State private var localPreferences = StartPreferencesStore()
+  @State private var autoOpenedNewTab = false
 
   private var syncEnabled: Bool { model.isSyncEnabled() }
   private let reopenClosedTab: (() -> Void)?
@@ -22,9 +21,6 @@ public struct StartRoot: View {
 
   private var searching: Bool { model.shell.search != nil && !model.isSearchClosing }
   private var incognito: Bool { model.isIncognito }
-  private var preferences: StartPreferencesStore { injectedPreferences ?? localPreferences }
-  private var wantedSections: [StartSection] { preferences.preferences.visibleSections(incognito: incognito, searching: false) }
-  private var shelfKey: StartShelfKey { StartShelfKey(sections: wantedSections, revision: model.tabs.revision, sheetOpen: model.shell.sheet != nil) }
   private var contentFade: Animation { reduceMotion ? Motion.fade : Motion.contentHide.animation }
 
   public var body: some View {
@@ -35,59 +31,45 @@ public struct StartRoot: View {
       )
       let insets = BarInsets(screen: screen, safeBottom: proxy.safeAreaInsets.bottom)
       let sides = insets.sideInsets(safeLeading: proxy.safeAreaInsets.leading, safeTrailing: proxy.safeAreaInsets.trailing)
-      let shelves = shelf.shown(wantedSections)
       ZStack(alignment: .bottom) {
-        SpaceGradient(look: preferences.preferences.backdrop.look(space: model.spaceLook), incognito: incognito, dark: scheme == .dark)
-        Group {
-          if shelves.isEmpty {
-            mark
-              .frame(maxWidth: .infinity, maxHeight: .infinity)
-              .padding(.bottom, insets.barTopFromBottom)
-          } else {
-            ScrollView(.vertical) {
-              VStack(spacing: Spacing.section) {
-                mark
-                  .frame(maxWidth: .infinity)
-                  .frame(height: StartShelfLayout.markHeight(available: screen.height - insets.barTopFromBottom - proxy.safeAreaInsets.top))
-                StartShelves(
-                  sections: shelves,
-                  items: shelf.items,
-                  sideInset: max(sides.leading - proxy.safeAreaInsets.leading, Spacing.page),
-                  open: openShelfItem,
-                  seeAll: { model.send(.present(.library($0.librarySection))) }
-                )
-              }
-              .padding(.top, proxy.safeAreaInsets.top)
-              .padding(.bottom, insets.barTopFromBottom + Spacing.large)
-            }
-            .scrollIndicators(.hidden)
-            .scrollBounceBehavior(.basedOnSize)
-            .transition(.opacity)
+        backdrop
+        mark
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .padding(.bottom, insets.barTopFromBottom)
+          .padding(.leading, proxy.safeAreaInsets.leading)
+          .padding(.trailing, proxy.safeAreaInsets.trailing)
+          .opacity(searching ? 0 : 1)
+          .scaleEffect(searching && !reduceMotion ? 0.96 : 1)
+          .animation(contentFade, value: searching)
+          .allowsHitTesting(!searching)
+          .accessibilityHidden(searching)
+        VStack(spacing: Spacing.small) {
+          if !searching, availableSpaces.count > 1 {
+            startSpaceDots
+              .transition(.opacity)
           }
-        }
-        .padding(.leading, proxy.safeAreaInsets.leading)
-        .padding(.trailing, proxy.safeAreaInsets.trailing)
-        .animation(contentFade, value: shelves)
-        .opacity(searching ? 0 : 1)
-        .scaleEffect(searching && !reduceMotion ? 0.96 : 1)
-        .animation(contentFade, value: searching)
-        .allowsHitTesting(!searching)
-        .accessibilityHidden(searching)
-        StartBar(
-          leading: StartLeading.choose(hasTabs: hasTabs, syncEnabled: syncEnabled),
-          plusWidth: StartPlusWidth.width(span: screen.width - sides.leading - sides.trailing, control: BarInsets.control, gap: insets.gap),
-          gap: insets.gap,
-          incognito: incognito,
-          canReopen: reopenClosedTab != nil,
-          searching: searching,
-          hidesPlusGlass: model.shell.search?.anchor == .startPlus,
-          actions: StartBarActions(
-            leading: openLeading,
-            plus: { openSearch(anchor: .startPlus) },
-            menu: perform,
-            settings: { model.present(.settings(page: nil), from: .settings) }
+          StartBar(
+            leading: StartLeading.choose(hasTabs: hasTabs, syncEnabled: syncEnabled),
+            plusWidth: StartPlusWidth.width(span: screen.width - sides.leading - sides.trailing, control: BarInsets.control, gap: insets.gap),
+            gap: insets.gap,
+            incognito: incognito,
+            canReopen: reopenClosedTab != nil,
+            searching: searching,
+            hidesPlusGlass: model.shell.search?.anchor == .startPlus,
+            spaces: availableSpaces,
+            currentSpaceID: spaceDirectory?.currentSpace?.id ?? availableSpaces.first?.id,
+            actions: StartBarActions(
+              leading: openLeading,
+              plus: { openSearch(anchor: .startPlus) },
+              menu: perform,
+              settings: { model.present(.settings(page: nil), from: .settings) },
+              selectSpace: { id in
+                haptics?.play(.selection)
+                spaceDirectory?.selectSpace(id: id)
+              }
+            )
           )
-        )
+        }
         .padding(.leading, sides.leading)
         .padding(.trailing, sides.trailing)
         .padding(.bottom, insets.bottom)
@@ -97,7 +79,17 @@ public struct StartRoot: View {
       .dropDestination(for: URL.self, isEnabled: !searching) { urls, _ in openDropped(urls) }
       .modifier(StartDropTargeting(isTargeted: $dropTargeted))
       .accessibilityDropPoint(.center, description: "Open Link", isEnabled: !searching)
-      .onAppear { model.toastAnchor = .barTop(fromBottom: insets.barTopFromBottom) }
+      .onAppear {
+        model.toastAnchor = .barTop(fromBottom: insets.barTopFromBottom)
+        maybeAutoOpenNewTab()
+      }
+      .onChange(of: hasTabs) { _, nowHasTabs in
+        if nowHasTabs {
+          autoOpenedNewTab = false
+        } else {
+          maybeAutoOpenNewTab()
+        }
+      }
     }
     .ignoresSafeArea(.keyboard)
     .background {
@@ -106,24 +98,95 @@ public struct StartRoot: View {
         .hidden()
         .accessibilityHidden(true)
     }
-    .task(id: shelfKey) {
-      guard !shelfKey.sheetOpen else { return }
-      await shelf.load(from: shelfSource, sections: shelfKey.sections)
+  }
+
+  private var availableSpaces: [SpaceEntry] {
+    guard syncEnabled, !incognito, let spaces = spaceDirectory?.spaces, spaces.count > 1 else { return [] }
+    return spaces
+  }
+
+  private var spaceBinding: Binding<String> {
+    Binding(
+      get: { spaceDirectory?.currentSpace?.id ?? availableSpaces.first?.id ?? "" },
+      set: { id in
+        guard id != spaceDirectory?.currentSpace?.id else { return }
+        haptics?.play(.selection)
+        spaceDirectory?.selectSpace(id: id)
+      }
+    )
+  }
+
+  @ViewBuilder
+  private var backdrop: some View {
+    let spaces = availableSpaces
+    if spaces.count > 1 {
+      #if os(iOS)
+      TabView(selection: spaceBinding) {
+        ForEach(spaces) { space in
+          SpaceGradient(look: space.look, incognito: false, dark: scheme == .dark)
+            .ignoresSafeArea()
+            .tag(space.id)
+        }
+      }
+      .tabViewStyle(.page(indexDisplayMode: .never))
+      .ignoresSafeArea()
+      .allowsHitTesting(!searching)
+      .accessibilityHidden(searching)
+      #else
+      SpaceGradient(look: model.spaceLook, incognito: incognito, dark: scheme == .dark)
+      #endif
+    } else {
+      SpaceGradient(look: model.spaceLook, incognito: incognito, dark: scheme == .dark)
     }
+  }
+
+  private var startSpaceDots: some View {
+    let spaces = availableSpaces
+    let currentID = spaceDirectory?.currentSpace?.id ?? spaces.first?.id
+    return Menu {
+      ForEach(spaces) { space in
+        let selected = space.id == currentID
+        Button {
+          haptics?.play(.selection)
+          spaceDirectory?.selectSpace(id: space.id)
+        } label: {
+          Label(space.name, systemImage: selected ? "checkmark" : (space.symbol ?? "square.stack"))
+        }
+      }
+    } label: {
+      HStack(spacing: Spacing.tight) {
+        ForEach(spaces) { space in
+          let active = space.id == currentID
+          Circle()
+            .fill(RGBA(space.look.swatch).color)
+            .frame(width: active ? 8 : 7, height: active ? 8 : 7)
+            .opacity(active ? 1 : 0.45)
+        }
+      }
+      .padding(.horizontal, Spacing.small)
+      .frame(minHeight: 28)
+      .contentShape(.capsule)
+    }
+    .menuOrder(.fixed)
+    .accessibilityLabel(String(localized: "Switch Space"))
+  }
+
+  private func maybeAutoOpenNewTab() {
+    guard !autoOpenedNewTab,
+      !hasTabs,
+      model.shell.surface == .start,
+      model.shell.search == nil,
+      !model.shell.isPresenting,
+      !model.shell.isOnboarding
+    else { return }
+    autoOpenedNewTab = true
+    openSearch(anchor: .startPlus)
   }
 
   private var mark: some View {
-    StartAppIcon(incognito: incognito) { openSearch(anchor: nil) }
+    StartAppIcon(incognito: incognito, previewName: model.appIconPreviewName) { openSearch(anchor: nil) }
       .scaleEffect(dropTargeted && !reduceMotion ? StartDrop.targetScale : 1)
       .animation(Motion.snap.animation(reduceMotion: reduceMotion), value: dropTargeted)
-  }
-
-  private func openShelfItem(_ section: StartSection, _ item: StartShelfItem) {
-    guard let url = try? model.core.validateExternalUrl(item.url, source: .typed), url.kind == .web else { return }
-    if section == .readingList, let shelfSource {
-      Task { await shelfSource.markRead(url: item.url) }
-    }
-    model.openPage(url, isPrivate: incognito)
   }
 
   private var hasTabs: Bool {

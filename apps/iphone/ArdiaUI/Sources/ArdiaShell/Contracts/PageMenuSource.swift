@@ -1,3 +1,4 @@
+import ArdiaDesign
 import Foundation
 import Observation
 import SwiftUI
@@ -38,6 +39,8 @@ nonisolated public enum PageMenuReadingList: Hashable, Sendable {
 
 nonisolated public struct SiteFacts: Hashable, Sendable {
   public var host: String
+  public var offersBlockers = true
+  public var offersNightShade = true
   public var nightShade: Bool
   public var zoomPercent: Int
   public var zoomSteps: [Int]
@@ -56,7 +59,26 @@ nonisolated public struct SiteFacts: Hashable, Sendable {
   public static let standardZoomSteps = [50, 75, 85, 100, 115, 125, 150, 175, 200, 250, 300]
 }
 
+extension AppModel {
+  public var pageMenuContext: (tab: CoreTab, info: PageInfo?, url: String, display: DisplayUrl)? {
+    guard let tab = selectedTab else { return nil }
+    let info = pageCommands?.pageInfo
+    if let info, info.tabID != tab.id || info.isPrivate != tab.isPrivate { return nil }
+    let url = info?.url?.absoluteString ?? tab.url
+    return (tab, info, url, core.displayUrl(url))
+  }
+}
+
+nonisolated public struct PageMenuSite: Hashable, Sendable, Identifiable {
+  public let tabID: String?
+  public let host: String
+  public let isPrivate: Bool
+
+  public var id: String { "\(tabID ?? "")|\(isPrivate)|\(host)" }
+}
+
 nonisolated public struct PageMenuFacts: Hashable, Sendable {
+  public var tabID: String?
   public var url: String
   public var title: String
   public var isWebPage: Bool
@@ -78,9 +100,15 @@ nonisolated public struct PageMenuFacts: Hashable, Sendable {
   public var sync: PageMenuSync
   public var site: SiteFacts
   public var hasApp = false
+  public var canPopOutVideo = false
   public var canHideItems = false
   public var hiddenItemCount = 0
   public var readingList: PageMenuReadingList = .notOffered
+
+  public var currentSite: PageMenuSite? {
+    guard isWebPage, !SiteStore.normalize(site.host).isEmpty else { return nil }
+    return PageMenuSite(tabID: tabID, host: site.host, isPrivate: isPrivate)
+  }
 
   public init(
     url: String,
@@ -137,6 +165,7 @@ nonisolated public enum PageMenuAction: Hashable, Sendable {
   case find
   case copyLink
   case share
+  case popOutVideo
   case summarize
   case send(deviceID: String)
   case setBlockers(Bool)
@@ -151,7 +180,6 @@ nonisolated public enum PageMenuAction: Hashable, Sendable {
   case setZoom(percent: Int)
   case setDesktopSite(Bool)
   case revoke(SitePermissionKind)
-  case allSiteSettings
   case hideDistractingItems
   case showHiddenItems
   case toggleReadingList
@@ -165,6 +193,16 @@ public protocol PageMenuSource: AnyObject, Observable {
 
 extension PageMenuSource {
   public func refresh() async {}
+
+  public func perform(_ action: PageMenuAction, for site: PageMenuSite) {
+    guard facts?.currentSite == site else { return }
+    switch action {
+    case .setNightShade, .setZoom, .setDesktopSite, .translate: perform(action)
+    case .setBlockers, .revoke:
+      if !site.isPrivate { perform(action) }
+    default: break
+    }
+  }
 }
 
 nonisolated extension EnvironmentValues {

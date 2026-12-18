@@ -93,6 +93,20 @@ struct SiteStoreTests {
     defaults.removePersistentDomain(forName: suite)
   }
 
+  @Test func desktopModeFollowsTheDestinationAndPrivateOverridesExpire() {
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let store = SiteStore(defaults: defaults)
+    store.update("www.example.com", isPrivate: false) { $0.desktopSite = true }
+    store.update("example.com", isPrivate: true) { $0.desktopSite = nil }
+    store.update("private.test", isPrivate: true) { $0.desktopSite = true }
+    #expect(store.entry(for: "example.com", isPrivate: true).desktopSite == nil)
+    #expect(store.entry(for: "other.test", isPrivate: false).desktopSite == nil)
+    #expect(SiteStore(defaults: defaults).sites == ["example.com": SiteEntry(desktopSite: true)])
+    store.endPrivateBrowsing()
+    #expect(store.entry(for: "example.com", isPrivate: true).desktopSite == true)
+    #expect(store.entry(for: "private.test", isPrivate: true).desktopSite == nil)
+  }
+
   @Test func privateOverridesStayInMemory() {
     let store = SiteStore(defaults: defaults)
     store.setNightShade(.always, for: "example.com", isPrivate: true)

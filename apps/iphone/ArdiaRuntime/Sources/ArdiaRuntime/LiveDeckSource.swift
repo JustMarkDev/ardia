@@ -15,6 +15,7 @@ public final class LiveDeckSource: DeckSource {
   public private(set) var currentSpaceId: String?
   public var syncOn = false
   public var devices: [String] = []
+  public var spaceLooks: [String: SpaceLook] = [:]
 
   public init(runtime: CoreRuntime, model: AppModel, wallClockMs: @escaping () -> Int64 = { Date().unixMilliseconds }) {
     self.runtime = runtime
@@ -29,10 +30,23 @@ public final class LiveDeckSource: DeckSource {
     return .defaultLook
   }
 
-  nonisolated static func space(_ space: MobileSpace) -> DeckSpace {
-    let icon = space.icon.flatMap { $0.isEmpty ? nil : String($0.prefix(64)) }
-    let isSymbol = icon?.unicodeScalars.allSatisfy { $0.isASCII } ?? false
-    return DeckSpace(id: space.id, name: space.name, symbol: isSymbol ? icon : nil, emoji: isSymbol ? nil : icon, look: look(for: space.color))
+  nonisolated static func parsedIcon(_ raw: String?) -> (symbol: String?, emoji: String?) {
+    guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return (nil, nil) }
+    if trimmed.hasPrefix("symbol:") {
+      let name = String(trimmed.dropFirst("symbol:".count).prefix(64))
+      return (name.isEmpty ? nil : name, nil)
+    }
+    if trimmed.hasPrefix("ardia-icon:") {
+      return (nil, nil)
+    }
+    let clipped = String(trimmed.prefix(64))
+    let isSymbol = clipped.unicodeScalars.allSatisfy { $0.isASCII }
+    return (isSymbol ? clipped : nil, isSymbol ? nil : clipped)
+  }
+
+  nonisolated static func space(_ space: MobileSpace, lookOverride: SpaceLook? = nil) -> DeckSpace {
+    let icon = parsedIcon(space.icon)
+    return DeckSpace(id: space.id, name: space.name, symbol: icon.symbol, emoji: icon.emoji, look: lookOverride ?? look(for: space.color))
   }
 
   struct SnapshotKey: Equatable {
@@ -42,6 +56,7 @@ public final class LiveDeckSource: DeckSource {
     var currentSpaceId: String?
     var syncOn: Bool
     var devices: [String]
+    var spaceLooks: [String: SpaceLook]
   }
 
   nonisolated static func host(of url: String) -> String {
@@ -70,7 +85,8 @@ public final class LiveDeckSource: DeckSource {
       groupsRevision: client.core.tabGroups().revision(),
       currentSpaceId: currentSpaceId,
       syncOn: syncOn,
-      devices: devices
+      devices: devices,
+      spaceLooks: spaceLooks
     )
     if let cached, cached.key == key { return cached.snapshot }
     let snapshot = makeSnapshot(client)
@@ -81,7 +97,7 @@ public final class LiveDeckSource: DeckSource {
   private func makeSnapshot(_ client: CoreClient) -> DeckSnapshot {
     let deck = client.tabs.deckSnapshot()
     let mobileSpaces = client.tabs.spaces()
-    let spaces = mobileSpaces.map(Self.space)
+    let spaces = mobileSpaces.map { Self.space($0, lookOverride: spaceLooks[$0.id]) }
     let fallback = mobileSpaces.first(where: \.isCurrent)?.id ?? mobileSpaces.first(where: \.isDefault)?.id ?? spaces.first?.id
     let current = spaces.contains(where: { $0.id == currentSpaceId }) ? currentSpaceId : fallback
     let defaultId = mobileSpaces.first(where: \.isDefault)?.id ?? spaces.first?.id

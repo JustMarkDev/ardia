@@ -1,16 +1,17 @@
 #if os(iOS)
+  import ArdiaDesign
   import SwiftUI
 
   struct ShareLinkRow: View {
     let link: CheckedLink
 
     var body: some View {
-      VStack(alignment: .leading, spacing: 2) {
+      VStack(alignment: .leading, spacing: Spacing.scale[2]) {
         Text(verbatim: link.host.isEmpty ? link.url : link.host)
-          .foregroundStyle(Color.primary)
+          .foregroundStyle(SemanticColor.text.scheme.style)
         Text(verbatim: link.url)
-          .font(.footnote)
-          .foregroundStyle(.secondary)
+          .textRole(.caption)
+          .foregroundStyle(SemanticColor.supporting.scheme.style)
           .lineLimit(1)
           .truncationMode(.middle)
       }

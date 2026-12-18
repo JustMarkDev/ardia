@@ -20,7 +20,7 @@ struct ResearchView: View {
       ScrollView {
         VStack(alignment: .leading, spacing: Spacing.large) {
           Text(session.query)
-            .font(.title.weight(.bold))
+            .textRole(.display).fontWeight(.bold)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityAddTraits(.isHeader)
           if !session.isFinished {
@@ -48,7 +48,7 @@ struct ResearchView: View {
         }
       }
       .animation(reduceMotion ? nil : Motion.layout.animation, value: session.phase)
-      .background(Color(uiColor: .systemBackground))
+      .background(ColorRoles.canvasSurface.color)
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .topBarLeading) { moreMenu }
@@ -80,12 +80,12 @@ struct ResearchView: View {
     let playsAloud = listening.isPlaying && listening.output == .speaker
     return HStack(spacing: Spacing.small) {
       Image(systemName: listening.output == .earpiece ? "ear.fill" : "ear")
-        .font(.title3)
+        .textRole(.title).fontWeight(.regular)
         .symbolEffect(.variableColor.iterative, isActive: listening.isPlaying && listening.output == .earpiece && !reduceMotion)
         .frame(width: 28)
         .accessibilityHidden(true)
       Text(listenText(listening))
-        .font(.subheadline.weight(.medium))
+        .textRole(.supporting).fontWeight(.medium)
         .lineLimit(2)
         .frame(maxWidth: .infinity, alignment: .leading)
       Button {
@@ -96,11 +96,11 @@ struct ResearchView: View {
             ProgressView()
           } else {
             Image(systemName: playsAloud ? "pause.fill" : "speaker.wave.2.fill")
-              .font(.body.weight(.semibold))
+              .textRole(.label)
               .contentTransition(.symbolEffect(.replace))
           }
         }
-        .frame(width: 44, height: 44)
+        .frame(width: HitTarget.minimum, height: HitTarget.minimum)
         .contentShape(.circle)
       }
       .buttonStyle(.ardiaGlyphOnGlass)
@@ -118,7 +118,7 @@ struct ResearchView: View {
       }
       .clipShape(.rect(cornerRadius: Radius.panel, style: .continuous))
     }
-    .glassEffect(.regular, in: .rect(cornerRadius: Radius.panel, style: .continuous))
+    .clarityGlass(.regular, in: .rect(cornerRadius: Radius.panel, style: .continuous))
     .accessibilityElement(children: .contain)
   }
 
@@ -141,7 +141,7 @@ struct ResearchView: View {
         .ignoresSafeArea()
         .overlay(alignment: .bottom) {
           Text(verbatim: "Proximity: near")
-            .font(.caption.monospaced())
+            .font(TextRole.tiny.font.monospaced())
             .foregroundStyle(.white.opacity(0.75))
             .padding(.bottom, Spacing.section)
         }
@@ -177,15 +177,14 @@ struct ResearchView: View {
     HStack(spacing: Spacing.small) {
       ProgressView()
       Text(statusText)
-        .font(.subheadline.weight(.medium))
+        .textRole(.supporting).fontWeight(.medium)
         .monospacedDigit()
-        .foregroundStyle(.secondary)
+        .foregroundStyle(SemanticColor.supporting.scheme.style)
         .contentTransition(.numericText())
       Spacer(minLength: 0)
       if session.phase == .writing {
         Button(String(localized: "Stop")) { session.stopEarly() }
-          .font(.subheadline.weight(.semibold))
-          .buttonStyle(.glass)
+          .buttonStyle(.ardia(.secondary))
       }
     }
     .accessibilityElement(children: .contain)
@@ -242,24 +241,24 @@ struct ResearchView: View {
       HStack(spacing: 6) {
         Favicon(image: nil, pageURL: chip.url.absoluteString, size: FaviconSize.pill + 3)
         Text(chip.site)
-          .font(.caption.weight(.semibold))
+          .textRole(.tiny).fontWeight(.semibold)
           .lineLimit(1)
         Spacer(minLength: 0)
         if let number = chip.number {
           Text(verbatim: "\(number)")
-            .font(.caption2.weight(.bold).monospacedDigit())
-            .foregroundStyle(.secondary)
+            .textRole(.badge).fontWeight(.bold).monospacedDigit()
+            .foregroundStyle(SemanticColor.supporting.scheme.style)
         }
       }
       Text(chip.title)
-        .font(.footnote)
-        .foregroundStyle(.secondary)
+        .textRole(.caption)
+        .foregroundStyle(SemanticColor.supporting.scheme.style)
         .lineLimit(2, reservesSpace: true)
         .multilineTextAlignment(.leading)
     }
     .padding(Spacing.small)
     .frame(width: 176, alignment: .leading)
-    .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: Radius.card, style: .continuous))
+    .background(SemanticColor.rest.color, in: .rect(cornerRadius: Radius.card, style: .continuous))
   }
 
   @ViewBuilder
@@ -268,13 +267,13 @@ struct ResearchView: View {
     case .failed(let message):
       VStack(alignment: .leading, spacing: Spacing.small) {
         Text(message)
-          .font(.body)
-          .foregroundStyle(.secondary)
+          .textRole(.body)
+          .foregroundStyle(SemanticColor.supporting.scheme.style)
         HStack(spacing: Spacing.tight) {
           Button(String(localized: "Try Again")) { session.retry() }
-            .buttonStyle(.glassProminent)
+            .buttonStyle(.ardia(.primary))
           Button(String(localized: "Search the Web")) { actions.searchWeb(session.query) }
-            .buttonStyle(.glass)
+            .buttonStyle(.ardia(.secondary))
         }
       }
     case .needsChatGPT(let note):
@@ -296,12 +295,12 @@ struct ResearchView: View {
         if session.phase == .done, let note = provenanceNote {
           HStack(alignment: .top, spacing: Spacing.tight) {
             Image(systemName: session.writer == .excerpts ? "text.quote" : "sparkles")
-              .font(.footnote)
-              .foregroundStyle(.secondary)
+              .textRole(.caption)
+              .foregroundStyle(SemanticColor.supporting.scheme.style)
               .accessibilityHidden(true)
             Text(note)
-              .font(.footnote)
-              .foregroundStyle(.secondary)
+              .textRole(.caption)
+              .foregroundStyle(SemanticColor.supporting.scheme.style)
           }
           .padding(.top, Spacing.small)
         }
@@ -309,8 +308,8 @@ struct ResearchView: View {
           VStack(alignment: .leading, spacing: Spacing.tight) {
             ContinueWithChatGPTButton { session.rewrite() }
             Text(chatGPT.problem ?? String(localized: "For a written answer, continue with ChatGPT Plus or Pro. Your search and the text of the pages go straight from this iPhone to OpenAI."))
-              .font(.footnote)
-              .foregroundStyle(chatGPT.problem == nil ? Color.secondary : Color.red)
+              .textRole(.caption)
+              .foregroundStyle(chatGPT.problem == nil ? SemanticColor.supporting.color : SemanticColor.destructive.color)
           }
           .padding(.top, Spacing.small)
         }
@@ -341,20 +340,20 @@ struct ResearchView: View {
     switch block {
     case .heading(let text):
       Text(cited(text))
-        .font(.title3.weight(.semibold))
+        .textRole(.title)
         .padding(.top, Spacing.tight)
         .accessibilityAddTraits(.isHeader)
     case .bullet(let text):
       HStack(alignment: .firstTextBaseline, spacing: Spacing.tight) {
         Text(verbatim: "•")
-          .foregroundStyle(.secondary)
+          .foregroundStyle(SemanticColor.supporting.scheme.style)
         Text(cited(text))
           .fixedSize(horizontal: false, vertical: true)
       }
-      .font(.body)
+      .textRole(.body)
     case .paragraph(let text):
       Text(cited(text))
-        .font(.body)
+        .textRole(.body)
         .fixedSize(horizontal: false, vertical: true)
     }
   }
@@ -368,16 +367,16 @@ struct ResearchView: View {
     return VStack(alignment: .leading, spacing: Spacing.medium) {
       if let shownNote, !shownNote.isEmpty {
         Text(shownNote)
-          .font(.body)
-          .foregroundStyle(.secondary)
+          .textRole(.body)
+          .foregroundStyle(SemanticColor.supporting.scheme.style)
       }
       Text("Continue with ChatGPT to use Browse for Me on this iPhone. It takes ChatGPT Plus or Pro.")
-        .font(.body)
+        .textRole(.body)
       VStack(alignment: .leading, spacing: Spacing.tight) {
         ContinueWithChatGPTButton { session.rewrite() }
         Text(chatGPT.problem ?? String(localized: "Your search and the text of the pages go straight from this iPhone to OpenAI, never through a server of ours."))
-          .font(.footnote)
-          .foregroundStyle(chatGPT.problem == nil ? Color.secondary : Color.red)
+          .textRole(.caption)
+          .foregroundStyle(chatGPT.problem == nil ? SemanticColor.supporting.color : SemanticColor.destructive.color)
       }
     }
   }
@@ -386,10 +385,10 @@ struct ResearchView: View {
   private var copiedToast: some View {
     if showsCopied {
       Label(String(localized: "Copied Answer"), systemImage: "doc.on.doc")
-        .font(.subheadline.weight(.semibold))
+        .textRole(.supporting).fontWeight(.semibold)
         .padding(.horizontal, Spacing.medium)
         .padding(.vertical, Spacing.small)
-        .glassEffect(.regular, in: .capsule)
+        .clarityGlass(.regular, in: .capsule)
         .padding(.bottom, Spacing.section * 3)
         .transition(.move(edge: .bottom).combined(with: .opacity))
         .accessibilityAddTraits(.updatesFrequently)
@@ -403,28 +402,29 @@ enum ResearchCitation {
   static func attributed(_ text: String, isLinked: (Int) -> Bool) -> AttributedString {
     var result = AttributedString()
     var cursor = text.startIndex
+    let citationFont = TextRole.tiny.font.weight(.semibold).monospacedDigit()
     for run in ResearchAnswer.citationRuns(in: text) {
       result += AttributedString(String(text[cursor..<run.range.lowerBound]))
       var lead = AttributedString("\u{2009}")
-      lead.font = .caption.weight(.semibold).monospacedDigit()
+      lead.font = citationFont
       lead.baselineOffset = 4
       result += lead
       for (index, number) in run.numbers.enumerated() {
         if index > 0 {
           var separator = AttributedString(",")
-          separator.font = .caption.weight(.semibold).monospacedDigit()
-          separator.foregroundColor = .secondary
+          separator.font = citationFont
+          separator.foregroundColor = SemanticColor.supporting.color
           separator.baselineOffset = 4
           result += separator
         }
         var token = AttributedString(String(number))
-        token.font = .caption.weight(.semibold).monospacedDigit()
+        token.font = citationFont
         token.baselineOffset = 4
         if isLinked(number), let link = URL(string: "\(scheme)://\(number)") {
-          token.foregroundColor = .accentColor
+          token.foregroundColor = SemanticColor.accent.color
           token.link = link
         } else {
-          token.foregroundColor = .secondary
+          token.foregroundColor = SemanticColor.supporting.color
         }
         result += token
       }

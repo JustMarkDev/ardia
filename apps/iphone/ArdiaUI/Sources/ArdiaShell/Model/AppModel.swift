@@ -26,6 +26,7 @@ public final class AppModel {
   public var chosenLook: SpaceLook?
   public var macLook: SpaceLook?
   public var preferredDark: Bool?
+  public var appIconPreviewName = "AppIconPreview-default"
   public var spaceLook: SpaceLook { chosenLook ?? macLook ?? syncedLook }
   public var isIncognito = false
   public private(set) var isSearchClosing = false
@@ -47,6 +48,7 @@ public final class AppModel {
   @ObservationIgnored public var selectedTabLoader: ((ValidatedUrl) -> Bool)?
   @ObservationIgnored public var pageCommands: (any PageCommands)?
   @ObservationIgnored public var isSyncEnabled: () -> Bool = { false }
+  @ObservationIgnored public var makeSettingsSearch: () -> (any SettingsSearching)? = { nil }
   @ObservationIgnored public var canSearchByVoice: () -> Bool = { true }
   @ObservationIgnored public var restoreArchivedTab: (String) -> Bool = { _ in false }
   @ObservationIgnored public var airTraffic: AirTrafficStore?

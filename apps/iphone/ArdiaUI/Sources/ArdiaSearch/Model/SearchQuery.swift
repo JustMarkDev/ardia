@@ -42,6 +42,8 @@ public final class SearchQuery {
   @ObservationIgnored public private(set) var publishedGenerations: [Int] = []
   @ObservationIgnored public let context: SearchContext
 
+  @ObservationIgnored private let makeSettingsSearch: () -> (any SettingsSearching)?
+  @ObservationIgnored private lazy var settingsSearch = makeSettingsSearch()
   @ObservationIgnored private let core: any CoreServices
   @ObservationIgnored private let omnibox: any OmniboxServices
   @ObservationIgnored private let fetcher: any SuggestionFetching
@@ -54,6 +56,7 @@ public final class SearchQuery {
 
   public init(
     core: any CoreServices,
+    makeSettingsSearch: @escaping () -> (any SettingsSearching)? = { nil },
     omnibox: (any OmniboxServices)? = nil,
     fetcher: any SuggestionFetching = URLSessionSuggestionFetcher(),
     pasteboard: any PasteboardReading = SystemPasteboard(),
@@ -63,6 +66,7 @@ public final class SearchQuery {
     nowMs: @escaping () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
   ) {
     self.core = core
+    self.makeSettingsSearch = makeSettingsSearch
     self.omnibox = omnibox ?? core.omnibox ?? FallbackOmnibox(core: core)
     self.fetcher = fetcher
     self.pasteboard = pasteboard
@@ -88,10 +92,20 @@ public final class SearchQuery {
   public func start() async {
     async let loadedIdle = omnibox.idle(limit: SearchTiming.idleLimit)
     let offer = await pasteboard.detect()
-    let loaded = await loadedIdle
-    idle = loaded
+    guard !Task.isCancelled else { return }
     pasteOffer = offer
-    if scope == nil, trimmedText.isEmpty { rows = idleRows() }
+    refreshIdleRows()
+    let loaded = await loadedIdle
+    guard !Task.isCancelled else { return }
+    idle = loaded
+    refreshIdleRows()
+  }
+
+  private func refreshIdleRows() {
+    guard scope == nil, trimmedText.isEmpty else { return }
+    let selected = highlighted.flatMap { rows.indices.contains($0) ? rows[$0].id : nil }
+    rows = idleRows()
+    highlighted = selected.flatMap { id in rows.firstIndex { $0.id == id } }
   }
 
   public func update(_ newText: String, isDeletion: Bool = false, isPaste: Bool = false) {
@@ -218,6 +232,8 @@ public final class SearchQuery {
       let pasted = SearchInput.pasted(raw)
       guard !pasted.isEmpty else { return .nothing }
       return open(text: pasted, source: .pasted)
+    case .settings(let result):
+      return .settings(page: result.page)
     case .browseForMe(let query):
       return .browseForMe(query)
     case .currentPage(let url, _):
@@ -234,7 +250,7 @@ public final class SearchQuery {
     do throws(CoreError) {
       try await omnibox.forgetSearch(query)
       idle.recentSearches.removeAll { $0 == query }
-      if scope == nil, trimmedText.isEmpty { rows = idleRows() }
+      refreshIdleRows()
     } catch {
       return
     }
@@ -358,10 +374,26 @@ public final class SearchQuery {
   private func publish(_ result: OmniboxResult, query: String, generation current: Int) {
     publishedGenerations.append(current)
     let typed = query.trimmingCharacters(in: .whitespaces)
-    completion = SearchInput.isBlocked(typed) ? "" : result.completion
-    var built = result.items.compactMap(Self.row(for:))
-    if context.browseForMeAvailable, offersBrowseForMe(typed) {
-      if built.count >= SearchTiming.typedLimit { built.removeLast() }
+    let blocked = SearchInput.isBlocked(typed)
+    completion = blocked ? "" : result.completion
+    let suggestActions = offersSearchActions(typed)
+    rows = Self.typedRows(
+      result.items,
+      browseForMe: context.browseForMeAvailable && suggestActions ? typed : nil,
+      settings: suggestActions && !blocked ? settingsSearch?.suggestions(for: typed) ?? [] : []
+    )
+    if let highlighted, !rows.indices.contains(highlighted) { self.highlighted = nil }
+    reoffer()
+  }
+
+  static func typedRows(_ items: [OmniboxSuggestion], browseForMe: String?, settings: [SettingsSearchResult]) -> [SearchRow] {
+    var built = items.compactMap(Self.row(for:))
+    let limit = SearchTiming.typedLimit - (browseForMe == nil ? 0 : 1)
+    let matches = settings.prefix(limit - min(1, built.count)).map { result in
+      SearchRow(id: "settings:" + (result.page ?? ""), kind: .settings(result))
+    }
+    built.removeLast(max(0, built.count + matches.count - limit))
+    if let typed = browseForMe {
       let row = SearchRow(id: "browseForMe", kind: .browseForMe(text: typed))
       let lowered = typed.lowercased()
       if let at = built.firstIndex(where: { $0.queryText?.lowercased() == lowered }) {
@@ -370,12 +402,11 @@ public final class SearchQuery {
         built.append(row)
       }
     }
-    rows = Array(built.prefix(SearchTiming.typedLimit))
-    if let highlighted, !rows.indices.contains(highlighted) { self.highlighted = nil }
-    reoffer()
+    built.insert(contentsOf: matches, at: min(1, built.count))
+    return built
   }
 
-  private func offersBrowseForMe(_ typed: String) -> Bool {
+  private func offersSearchActions(_ typed: String) -> Bool {
     guard typed.count >= 3, !typed.hasPrefix("!"), !typed.contains(" !") else { return false }
     if case .url = omnibox.classify(typed) { return false }
     return true
@@ -402,7 +433,10 @@ public final class SearchQuery {
     if let pasteOffer { idleRows.append(SearchRow(id: "paste", kind: .paste(pasteOffer))) }
     if !incognito {
       idleRows += idle.recentSearches.map { SearchRow(id: "recent:" + $0, kind: .query(text: $0, url: "", bangEngine: nil, remembered: true)) }
-      idleRows += idle.macTabs.map { SearchRow(id: "mac:" + $0.url, kind: .macTab(url: $0.url, title: $0.title, device: $0.device)) }
+      var shownURLs = Set<String>()
+      for tab in idle.macTabs where shownURLs.insert(tab.url).inserted {
+        idleRows.append(SearchRow(id: "mac:" + tab.url, kind: .macTab(url: tab.url, title: tab.title, device: tab.device)))
+      }
     }
     return lowest + idleRows.prefix(SearchTiming.idleLimit)
   }

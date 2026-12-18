@@ -1,3 +1,4 @@
+import ArdiaDesign
 import Foundation
 import Observation
 
@@ -8,6 +9,11 @@ public final class InMemoryOnboardingSettings: OnboardingSettings {
   public var isSyncConnected: Bool
   public var startedFromSettings: Bool
   public var archiveInterval: ArchiveInterval
+  public var selectedPreset: SpacePreset
+  public var prefersGlass: Bool
+  public var appearanceScheme: String
+  public var searchEngineID: String
+  public var deckGrid: Bool
   public private(set) var values: [OnboardingSettingKey: Bool]
   public private(set) var openedDefaultBrowserSettings = 0
 
@@ -17,6 +23,11 @@ public final class InMemoryOnboardingSettings: OnboardingSettings {
     isSyncConnected: Bool = false,
     startedFromSettings: Bool = false,
     archiveInterval: ArchiveInterval = .standard,
+    selectedPreset: SpacePreset = .plum,
+    prefersGlass: Bool = true,
+    appearanceScheme: String = "system",
+    searchEngineID: String = "google",
+    deckGrid: Bool = false,
     values: [OnboardingSettingKey: Bool] = [:]
   ) {
     self.offersDefaultBrowser = offersDefaultBrowser
@@ -24,6 +35,11 @@ public final class InMemoryOnboardingSettings: OnboardingSettings {
     self.isSyncConnected = isSyncConnected
     self.startedFromSettings = startedFromSettings
     self.archiveInterval = archiveInterval
+    self.selectedPreset = selectedPreset
+    self.prefersGlass = prefersGlass
+    self.appearanceScheme = appearanceScheme
+    self.searchEngineID = searchEngineID
+    self.deckGrid = deckGrid
     self.values = values
   }
 
@@ -33,6 +49,30 @@ public final class InMemoryOnboardingSettings: OnboardingSettings {
 
   public func set(_ key: OnboardingSettingKey, to value: Bool) {
     values[key] = value
+  }
+
+  public func setPreset(_ preset: SpacePreset) {
+    selectedPreset = preset
+  }
+
+  public func setPrefersGlass(_ glass: Bool) {
+    prefersGlass = glass
+  }
+
+  public func setAppearanceScheme(_ scheme: String) {
+    appearanceScheme = scheme
+  }
+
+  public func setSearchEngine(_ id: String) {
+    searchEngineID = id
+  }
+
+  public func setDeckGrid(_ grid: Bool) {
+    deckGrid = grid
+  }
+
+  public func setArchiveInterval(_ interval: ArchiveInterval) {
+    archiveInterval = interval
   }
 
   public func willOpenDefaultBrowserSettings() {

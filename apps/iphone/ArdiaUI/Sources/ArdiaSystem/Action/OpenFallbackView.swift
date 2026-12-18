@@ -1,7 +1,6 @@
 #if os(iOS)
   import ArdiaDesign
   import SwiftUI
-  import UIKit
 
   public struct OpenFallbackView: View {
     let fallback: OpenFallback
@@ -14,10 +13,13 @@
 
     public var body: some View {
       ZStack(alignment: .bottom) {
-        Color.black.opacity(0.32)
-          .ignoresSafeArea()
-          .onTapGesture(perform: done)
-          .accessibilityHidden(true)
+        Button(action: done) {
+          Color.clear.contentShape(.rect)
+        }
+        .buttonStyle(.ardiaFilled)
+        .background(Color.black.opacity(0.32))
+        .ignoresSafeArea()
+        .accessibilityHidden(true)
         card
       }
       .sensoryFeedback(fallback == .opensLater ? .success : .error, trigger: fallback)
@@ -28,13 +30,13 @@
         ArdiaLogoMark()
           .frame(width: 64, height: 52)
         Text(fallback.message)
-          .font(.headline)
+          .textRole(.label)
           .multilineTextAlignment(.center)
-          .foregroundStyle(Color.primary)
+          .foregroundStyle(SemanticColor.text.scheme.style)
           .fixedSize(horizontal: false, vertical: true)
         Button(action: done) {
           Text("Done")
-            .font(.headline)
+            .textRole(.label)
             .frame(maxWidth: .infinity, minHeight: 50)
         }
         .buttonStyle(.glassProminent)
@@ -45,7 +47,7 @@
       .frame(maxWidth: .infinity)
       .background {
         UnevenRoundedRectangle(topLeadingRadius: 32, topTrailingRadius: 32, style: .continuous)
-          .fill(Color(uiColor: .secondarySystemGroupedBackground))
+          .fill(SemanticColor.panel.scheme.style)
           .ignoresSafeArea(edges: .bottom)
       }
     }

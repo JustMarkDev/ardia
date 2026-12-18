@@ -97,7 +97,7 @@ struct BookmarkRow: View {
         Text(bookmark.host)
       }
     }
-    .tint(.primary)
+    .buttonStyle(.ardiaRow)
     .linkMenu(title: bookmark.displayTitle, url: bookmark.url ?? "", host: bookmark.host, open: onOpen)
   }
 }

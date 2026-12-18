@@ -10,7 +10,7 @@ struct SharingChoice: View {
         HStack(spacing: Spacing.small) {
           SettingsIconTile(systemImage: "checkmark.shield", tint: SettingsTint.neutral)
           Text("Share anonymous usage stats")
-            .font(.body)
+            .textRole(.body)
         }
       }
       .tint(ColorRoles.settingsSwitchTint)
@@ -18,7 +18,7 @@ struct SharingChoice: View {
       .frame(minHeight: OnboardingLayout.browserStepHeight)
       .background(OnboardingInk.groupFill.style, in: .rect(cornerRadius: Radius.card, style: .continuous))
       Text("Off unless you turn it on. Change it any time in Settings.")
-        .font(.footnote)
+        .textRole(.caption)
         .multilineTextAlignment(.center)
         .foregroundStyle(OnboardingInk.subtitle.style)
     }

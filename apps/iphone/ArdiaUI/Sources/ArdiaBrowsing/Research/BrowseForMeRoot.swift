@@ -23,7 +23,7 @@ struct BrowseForMeRoot: View {
             }
         }
       } else {
-        Color(uiColor: .systemBackground).ignoresSafeArea()
+        ColorRoles.canvasSurface.color.ignoresSafeArea()
       }
     }
     .onAppear(perform: begin)

@@ -11,24 +11,19 @@ struct OnboardingPage<Illustration: View, Actions: View>: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      VStack(spacing: 0) {
+      VStack(spacing: OnboardingLayout.wordsGap) {
         if let hero {
           HeroTile(systemImage: hero)
-            .padding(.bottom, OnboardingLayout.heroGap)
+            .padding(.bottom, Spacing.tight)
         }
-        illustration
-      }
-      .padding(.horizontal, OnboardingLayout.illustrationInset)
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
-      VStack(spacing: OnboardingLayout.wordsGap) {
         title
-          .font(.title.bold())
+          .textRole(.display).bold()
           .multilineTextAlignment(.center)
           .fixedSize(horizontal: false, vertical: true)
           .onboardingHeading(isLive: isLive)
         if let subtitle {
           Text(subtitle)
-            .font(.body)
+            .textRole(.body)
             .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
             .foregroundStyle(OnboardingInk.subtitle.style)
@@ -37,12 +32,16 @@ struct OnboardingPage<Illustration: View, Actions: View>: View {
         }
       }
       .frame(maxWidth: .infinity)
-      .padding(.top, OnboardingLayout.wordsTop)
+      .padding(.top, Spacing.section)
       .padding(.horizontal, OnboardingLayout.wordsInset)
+      .padding(.bottom, Spacing.medium)
+      illustration
+        .padding(.horizontal, OnboardingLayout.illustrationInset)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
       VStack(spacing: OnboardingLayout.actionsGap) {
         actions
       }
-      .padding(.top, OnboardingLayout.actionsTop)
+      .padding(.top, Spacing.medium)
       .padding(.horizontal, OnboardingLayout.actionsInset)
       .padding(.bottom, OnboardingLayout.actionsBottom)
     }

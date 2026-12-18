@@ -11,7 +11,7 @@ nonisolated public struct OnboardingOffer: Hashable, Sendable {
     switch step {
     case .defaultBrowser: defaultBrowser
     case .sync: sync
-    case .welcome, .blocking, .allSet: true
+    case .welcome, .appearance, .searchEngine, .blocking, .allSet: true
     }
   }
 }

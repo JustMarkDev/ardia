@@ -53,14 +53,14 @@ struct NavCapsule: View {
       Group {
         if let feedback {
           Text(feedback)
-            .font(.body.weight(.semibold))
+            .textRole(.label)
             .foregroundStyle(RGBA(SpaceInk.accent(for: model.spaceLook, dark: colorScheme == .dark).ink).color)
             .lineLimit(2)
             .multilineTextAlignment(.center)
             .transition(.opacity)
         } else {
           titleText
-            .font(.subheadline)
+            .textRole(.supporting)
             .lineLimit(1)
             .truncationMode(.tail)
             .transition(.opacity)
@@ -70,25 +70,25 @@ struct NavCapsule: View {
       .padding(.horizontal, Spacing.hairline)
       .contentShape(.rect)
     }
-    .buttonStyle(.plain)
-    .foregroundStyle(.primary)
+    .buttonStyle(.ardiaFilled)
+    .foregroundStyle(SemanticColor.text.scheme.style)
     .accessibilityHint(Text("Edits the search"))
   }
 
   private var titleText: Text {
     let parts = PageMenuLayout.titleParts(url: facts.url, title: facts.title, isWebPage: facts.isWebPage)
     if titleBelow {
-      return Text("\(Text(parts.host))\(Text(parts.rest).foregroundStyle(.secondary))")
+      return Text("\(Text(parts.host))\(Text(parts.rest).foregroundStyle(SemanticColor.supporting.color))")
     }
-    return Text("\(Text(parts.host).fontWeight(.semibold))\(Text(parts.rest).foregroundStyle(.secondary))")
+    return Text("\(Text(parts.host).fontWeight(.semibold))\(Text(parts.rest).foregroundStyle(SemanticColor.supporting.color))")
   }
 
   private func glyph(_ systemImage: String, label: String, enabled: Bool, action: @escaping () -> Void) -> some View {
     Button(action: action) {
       Image(systemName: systemImage)
-        .font(.system(size: 17))
-        .foregroundStyle(enabled ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
-        .frame(width: 44, height: 46)
+        .font(.system(size: TextRole.body.referenceSize))
+        .foregroundStyle(enabled ? SemanticColor.text.color : ColorRoles.tertiaryInk.color)
+        .frame(width: HitTarget.minimum, height: 46)
         .contentShape(.rect)
     }
     .buttonStyle(.ardiaGlyphOnGlass)

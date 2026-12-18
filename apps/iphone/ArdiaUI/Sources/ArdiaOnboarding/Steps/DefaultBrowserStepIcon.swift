@@ -13,17 +13,18 @@ struct DefaultBrowserStepIcon: View {
         AppIconImage(side: side)
       } else if index == 0 {
         Image(systemName: "gearshape")
-          .font(.system(size: 17))
+          .textRole(.body)
           .foregroundStyle(.white)
           .frame(width: side, height: side)
           .background(RGBA(SettingsTint.neutral).color, in: shape)
       } else {
         Image(systemName: "hand.point.up.left.fill")
-          .font(.system(size: 18))
-          .foregroundStyle(.secondary)
+          .fixedFont(.init(size: 18, weight: .regular))
+          .foregroundStyle(SemanticColor.icon.scheme.style)
           .frame(width: side, height: side)
       }
     }
+    .dynamicTypeSize(.large)
     .accessibilityHidden(true)
   }
 }

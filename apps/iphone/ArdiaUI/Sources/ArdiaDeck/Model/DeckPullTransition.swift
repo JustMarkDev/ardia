@@ -81,6 +81,7 @@ public final class DeckPullTransition: DeckTransition {
   }
 
   public func beginPull(tabID: String, pageFrame: CGRect, pageCorner: CGFloat) {
+    if case .openingCard = phase { return }
     let caught = self.tabID == tabID && basePose != nil
     let held = caught ? animator.stop() : 0
     let lifted = caught ? rise.stop() : 0

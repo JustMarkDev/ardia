@@ -85,7 +85,7 @@ struct ReaderView: View {
           .pickerStyle(.inline)
         } label: {
           Image(systemName: "textformat.size")
-            .font(.system(size: 17, weight: .medium))
+            .font(.system(size: TextRole.body.referenceSize, weight: .medium))
             .frame(width: 30, height: 30)
         }
         .buttonStyle(.glass)
@@ -93,7 +93,7 @@ struct ReaderView: View {
         .accessibilityLabel(String(localized: "Text Appearance"))
         Spacer()
         Button(action: done) {
-          Text(String(localized: "Done")).font(.body.weight(.semibold)).padding(.horizontal, Spacing.hairline).frame(minHeight: 30)
+          Text(String(localized: "Done")).textRole(.label).padding(.horizontal, Spacing.hairline).frame(minHeight: 30)
         }
         .buttonStyle(.glass)
         .buttonBorderShape(.capsule)
@@ -138,14 +138,14 @@ struct ReaderArticleView: View {
     VStack(alignment: .leading, spacing: size * 0.9) {
       VStack(alignment: .leading, spacing: 10) {
         if !article.source.isEmpty {
-          Text(article.source).font(.subheadline.weight(.medium)).foregroundStyle(ink.opacity(0.6)).lineLimit(2)
+          Text(article.source).textRole(.supporting).fontWeight(.medium).foregroundStyle(ink.opacity(0.6)).lineLimit(2)
         }
         Text(article.title)
           .font(.system(size: size * 1.55, weight: .bold, design: design))
           .lineSpacing(size * 1.55 * 0.2)
           .foregroundStyle(ink)
           .accessibilityAddTraits(.isHeader)
-        Text(String(localized: "\(article.minutes) min read")).font(.subheadline).foregroundStyle(ink.opacity(0.6))
+        Text(String(localized: "\(article.minutes) min read")).textRole(.supporting).foregroundStyle(ink.opacity(0.6))
       }
       if let lead = article.leadImage { ReaderImage(url: lead, caption: "", ink: ink) }
       ForEach(Array(article.blocks.enumerated()), id: \.offset) { _, block in
@@ -204,7 +204,7 @@ private struct ReaderImage: View {
         Color.clear.frame(height: 0)
       }
       if !caption.isEmpty {
-        Text(caption).font(.footnote).foregroundStyle(ink.opacity(0.6))
+        Text(caption).textRole(.caption).foregroundStyle(ink.opacity(0.6))
       }
     }
     .accessibilityElement(children: .combine)

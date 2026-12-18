@@ -23,7 +23,8 @@ struct DeckBottomBar: View {
           } label: {
             DeckGlassCircle(size: BarInsets.control, incognito: incognito, tint: nil) {
               Image(systemName: "laptopcomputer")
-                .font(.system(size: 18, weight: .medium))
+                .fixedFont(.init(size: 18, weight: .medium))
+                .dynamicTypeSize(.large)
                 .foregroundStyle(.primary)
                 .frame(width: BarInsets.control, height: BarInsets.control)
                 .presentationSource(.spaces)
@@ -53,7 +54,8 @@ struct DeckSearchField: View {
   var body: some View {
     HStack(spacing: Spacing.tight) {
       Image(systemName: "magnifyingglass")
-        .font(.system(size: 14, weight: .medium))
+        .fixedFont(.init(size: 14, weight: .medium))
+        .dynamicTypeSize(.large)
         .foregroundStyle(.primary)
         .accessibilityHidden(true)
       TextField(DeckCopy.searchTabs, text: $text)
@@ -101,7 +103,8 @@ struct DeckPlusButton: View {
       onNewTab(incognito)
     } label: {
       Image(systemName: "plus")
-        .font(.system(size: 18, weight: .medium))
+        .fixedFont(.init(size: 18, weight: .medium))
+        .dynamicTypeSize(.large)
         .foregroundStyle(.primary)
         .handedOff(app.shell.search?.anchor == .deckPlus)
         .frame(width: BarInsets.control, height: BarInsets.control)

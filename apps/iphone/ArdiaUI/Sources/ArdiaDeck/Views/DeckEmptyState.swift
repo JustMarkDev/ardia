@@ -15,11 +15,11 @@ struct DeckEmptyState: View {
     } else {
       VStack(spacing: Spacing.tight) {
         Text(side.isIncognito ? DeckCopy.noIncognitoTabs : DeckCopy.noOpenTabs)
-          .font(.title3.weight(.semibold))
-          .foregroundStyle(side.isIncognito ? AnyShapeStyle(Color.white.opacity(0.85)) : AnyShapeStyle(.primary))
+          .textRole(.title)
+          .foregroundStyle(side.isIncognito ? Color.white.opacity(0.85) : SemanticColor.text.color)
         if side.isIncognito {
           Text(DeckCopy.incognitoEmptyMessage)
-            .font(.subheadline)
+            .textRole(.supporting)
             .foregroundStyle(IncognitoColors.caption.color)
             .multilineTextAlignment(.center)
         }

@@ -5,11 +5,13 @@ nonisolated public struct MediaPreferences: Hashable, Sendable {
   public static let standardSkip: Double = 15
 
   public var keepsPlaying: Bool
+  public var autoPictureInPicture: Bool
   public var miniPlayer: Bool
   public var skipSeconds: Double
 
-  public init(keepsPlaying: Bool = true, miniPlayer: Bool = true, skipSeconds: Double = standardSkip) {
+  public init(keepsPlaying: Bool = true, autoPictureInPicture: Bool = true, miniPlayer: Bool = true, skipSeconds: Double = standardSkip) {
     self.keepsPlaying = keepsPlaying
+    self.autoPictureInPicture = autoPictureInPicture
     self.miniPlayer = miniPlayer
     self.skipSeconds = Self.skipChoices.contains(skipSeconds) ? skipSeconds : Self.standardSkip
   }

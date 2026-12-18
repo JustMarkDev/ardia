@@ -276,6 +276,29 @@ struct DeckTransitionTests {
     #expect(transition.pose == nil)
   }
 
+  @Test func `pulling while a card is opening never re-opens the deck`() {
+    let clock = PullClock()
+    let opening = DeckPullTransition { clock.now }
+    opening.screen = CGSize(width: 402, height: 874)
+    opening.openCard(tabID: "a", cardFrame: card, cardCorner: 20)
+    #expect(opening.phase == .openingCard(tabID: "a"))
+    opening.beginPull(tabID: "a", pageFrame: CGRect(x: 0, y: 0, width: 402, height: 874), pageCorner: 62)
+    #expect(opening.phase == .openingCard(tabID: "a"))
+    #expect(opening.endPull(travel: 0, velocity: 0) == .page)
+    #expect(opening.phase == .openingCard(tabID: "a"))
+  }
+
+  @Test func `catching a returning pull can still be cancelled cleanly`() {
+    let (returning, _) = Self.following()
+    returning.updatePull(travel: 40, velocity: 0)
+    #expect(returning.endPull(travel: 40, velocity: 0) == .page)
+    #expect(returning.phase == .returningToPage(tabID: "a"))
+    returning.beginPull(tabID: "a", pageFrame: CGRect(x: 0, y: 0, width: 402, height: 874), pageCorner: 62)
+    #expect(returning.phase == .pulling(tabID: "a"))
+    returning.cancelPull()
+    #expect(returning.phase == .returningToPage(tabID: "a"))
+  }
+
   final class PullClock {
     var now = 0.0
   }

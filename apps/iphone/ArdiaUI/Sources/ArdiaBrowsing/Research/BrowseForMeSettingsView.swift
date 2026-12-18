@@ -8,7 +8,6 @@ struct ContinueWithChatGPTButton: View {
   var onConnected: () -> Void = {}
 
   @Environment(\.webAuthenticationSession) private var webAuthenticationSession
-  @Environment(\.colorScheme) private var colorScheme
 
   var body: some View {
     let account = BrowseForMe.shared.chatGPT
@@ -17,21 +16,10 @@ struct ContinueWithChatGPTButton: View {
         if await account.signIn(using: webAuthenticationSession) { onConnected() }
       }
     } label: {
-      HStack(spacing: Spacing.tight) {
-        if account.isSigningIn {
-          ProgressView()
-            .tint(colorScheme == .dark ? .black : .white)
-        }
-        Text("Continue with ChatGPT")
-          .font(.body.weight(.semibold))
-      }
-      .frame(maxWidth: .infinity, minHeight: 48)
-      .foregroundStyle(colorScheme == .dark ? Color.black : Color.white)
-      .background(colorScheme == .dark ? Color.white : Color.black, in: .rect(cornerRadius: Radius.control, style: .continuous))
-      .contentShape(.rect(cornerRadius: Radius.control, style: .continuous))
+      Text("Continue with ChatGPT")
     }
-    .buttonStyle(.ardiaFilled)
-    .disabled(account.isSigningIn)
+    .buttonStyle(.ardia(.primary, fullWidth: true))
+    .loading(account.isSigningIn)
     .accessibilityHint(Text("Signs in with your ChatGPT account so Browse for Me can use your plan"))
   }
 }
@@ -50,11 +38,11 @@ struct BrowseForMeSettingsView: View {
           Text(account.isConnected
             ? String(localized: "Answers come from your ChatGPT plan. When it can’t answer, Apple Intelligence writes them on this iPhone.")
             : String(localized: "Answers are written on this iPhone by Apple Intelligence. Without it, Browse for Me quotes key lines from the pages, or uses your ChatGPT Plus or Pro plan."))
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
+            .textRole(.supporting)
+            .foregroundStyle(SemanticColor.supporting.scheme.style)
         } icon: {
           Image(systemName: "sparkle.magnifyingglass")
-            .foregroundStyle(.tint)
+            .foregroundStyle(SemanticColor.accent.scheme.style)
         }
       }
 
@@ -67,7 +55,7 @@ struct BrowseForMeSettingsView: View {
                 Text(model.displayName).tag(model)
               }
             }
-            .tint(.secondary)
+            .tint(SemanticColor.supporting.color)
           } else if let model = account.model {
             LabeledContent(String(localized: "Model"), value: model.displayName)
           }
@@ -78,7 +66,7 @@ struct BrowseForMeSettingsView: View {
                 Text(ChatGPTEffort.name(effort)).tag(effort)
               }
             }
-            .tint(.secondary)
+            .tint(SemanticColor.supporting.color)
           }
           Button(String(localized: "Check Usage")) { openLink(ChatGPTAccount.usageURL) }
           Button(String(localized: "Disconnect ChatGPT"), role: .destructive) { confirmsDisconnect = true }
@@ -94,7 +82,7 @@ struct BrowseForMeSettingsView: View {
           VStack(alignment: .leading, spacing: Spacing.hairline) {
             if let problem = account.problem {
               Text(problem)
-                .foregroundStyle(.red)
+                .foregroundStyle(SemanticColor.destructive.scheme.style)
             }
             Text("Needs ChatGPT Plus or Pro. Your search and the text of the pages it read go straight from this iPhone to OpenAI, never through a server of ours.")
           }
@@ -141,7 +129,7 @@ struct TalkToMeSections: View {
             Text(Self.speedLabel(speed)).tag(speed)
           }
         }
-        .tint(.secondary)
+        .tint(SemanticColor.supporting.color)
       }
 
       Section {
@@ -175,7 +163,7 @@ struct TalkToMeSections: View {
       HStack(spacing: Spacing.small) {
         ProgressView()
         Text("Checking for the voice")
-          .foregroundStyle(.secondary)
+          .foregroundStyle(SemanticColor.supporting.scheme.style)
       }
       .accessibilityElement(children: .combine)
     case .absent(let bytes):
@@ -189,7 +177,7 @@ struct TalkToMeSections: View {
           Spacer()
           Text(fraction, format: .percent.precision(.fractionLength(0)))
             .monospacedDigit()
-            .foregroundStyle(.secondary)
+            .foregroundStyle(SemanticColor.supporting.scheme.style)
         }
         ProgressView(value: fraction)
       }
@@ -198,7 +186,7 @@ struct TalkToMeSections: View {
       Button(String(localized: "Cancel Download"), role: .cancel) { talk.cancelDownload() }
     case .failed(let problem):
       Text(problem)
-        .foregroundStyle(.red)
+        .foregroundStyle(SemanticColor.destructive.scheme.style)
         .fixedSize(horizontal: false, vertical: true)
       Button(String(localized: "Try Again")) { talk.startDownload() }
     case .ready:
@@ -214,28 +202,28 @@ struct TalkToMeSections: View {
       HStack(spacing: Spacing.small) {
         VStack(alignment: .leading, spacing: 2) {
           Text(verbatim: voice.id)
-            .foregroundStyle(.primary)
+            .foregroundStyle(SemanticColor.text.scheme.style)
           Text(voice.accent)
-            .font(.footnote)
-            .foregroundStyle(.secondary)
+            .textRole(.caption)
+            .foregroundStyle(SemanticColor.supporting.scheme.style)
         }
         Spacer()
         if talk.sampling == voice.id {
           Image(systemName: "speaker.wave.2.fill")
             .symbolEffect(.variableColor.iterative)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(SemanticColor.supporting.scheme.style)
             .accessibilityHidden(true)
         }
         if chosen {
           Image(systemName: "checkmark")
-            .font(.body.weight(.semibold))
-            .foregroundStyle(.tint)
+            .textRole(.label)
+            .foregroundStyle(SemanticColor.accent.scheme.style)
             .accessibilityHidden(true)
         }
       }
       .contentShape(.rect)
     }
-    .tint(.primary)
+    .buttonStyle(.ardiaRow)
     .accessibilityElement(children: .combine)
     .accessibilityAddTraits(chosen ? .isSelected : [])
     .accessibilityHint(Text("Chooses this voice and plays a sample"))

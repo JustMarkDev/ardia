@@ -163,13 +163,14 @@ private struct DeckSurfaceBackdrop: View {
   }
 
   var body: some View {
+    let activeLook = deck.snapshot.currentSpace?.look ?? app.spaceLook
     ZStack {
-      DeckBackdrop(look: app.spaceLook, incognito: false)
+      DeckBackdrop(look: activeLook, incognito: false)
       if let neighbour = Self.neighbourIndex(deck: deck, shift: shift) {
         DeckBackdrop(look: deck.snapshot.spaces[neighbour].look, incognito: false)
           .opacity(SpacePaging.revealed(shift: shift, width: geometry.width))
       }
-      DeckBackdrop(look: app.spaceLook, incognito: true)
+      DeckBackdrop(look: activeLook, incognito: true)
         .opacity(incognito ? 1 : 0)
     }
   }

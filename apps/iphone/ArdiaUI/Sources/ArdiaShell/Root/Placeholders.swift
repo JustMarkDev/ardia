@@ -38,7 +38,10 @@ public struct PlaceholderStart: View {
       ZStack(alignment: .bottom) {
         SpaceGradient(look: model.spaceLook, incognito: false, dark: scheme == .dark)
         Image(systemName: "globe")
-          .font(.system(size: 56, weight: .light))
+          .resizable()
+          .scaledToFit()
+          .fontWeight(.light)
+          .frame(width: 56, height: 56)
           .foregroundStyle(.white.opacity(0.9))
           .frame(maxWidth: .infinity, maxHeight: .infinity)
           .accessibilityHidden(true)
@@ -64,26 +67,26 @@ public struct PlaceholderStart: View {
       HStack(spacing: insets.gap) {
         Button("Tabs", systemImage: "square.on.square") { model.send(.openDeck) }
           .frame(width: BarInsets.control, height: BarInsets.control)
-          .glassEffect(.regular.interactive(), in: .circle)
+          .clarityGlass(.regular.interactive(), in: .circle)
         Button("New Tab", systemImage: "plus") {
           withAnimation(Motion.layout.animation) {
             model.send(.openSearch(SearchSession(anchor: .startPlus)))
           }
         }
-        .font(.system(size: 18, weight: .medium))
+        .fixedFont(.init(size: 18, weight: .medium, cap: DynamicTypeCap.chrome))
         .frame(maxWidth: .infinity, minHeight: BarInsets.control)
-        .glassEffect(.regular.interactive(), in: .capsule)
+        .clarityGlass(.regular.interactive(), in: .capsule)
         .modifier(MorphID(id: SearchAnchorID.startPlus.rawValue, namespace: morph))
         .searchAnchor(.startPlus, shape: .capsule, glyph: .symbol("plus"))
         .accessibilityHint("Touch and hold for more options.")
         Button("Settings", systemImage: "gearshape") { model.send(.present(.settings(page: nil))) }
           .frame(width: BarInsets.control, height: BarInsets.control)
-          .glassEffect(.regular.interactive(), in: .circle)
+          .clarityGlass(.regular.interactive(), in: .circle)
       }
       .labelStyle(.iconOnly)
-      .font(.system(size: 16, weight: .medium))
+      .fixedFont(.init(size: 16, weight: .medium, cap: DynamicTypeCap.chrome))
       .buttonStyle(.ardiaGlyphOnGlass)
-      .foregroundStyle(.primary)
+      .foregroundStyle(SemanticColor.text.scheme.style)
     }
   }
 }
@@ -109,18 +112,19 @@ public struct PlaceholderSearch: View {
 
   public var body: some View {
     ZStack(alignment: .bottom) {
-      Rectangle()
-        .fill(.thickMaterial)
-        .ignoresSafeArea()
-        .onTapGesture { model.send(.closeSearch) }
-        .accessibilityLabel("Close Search")
-        .accessibilityAddTraits(.isButton)
+      Button { model.send(.closeSearch) } label: {
+        Color.clear.contentShape(.rect)
+      }
+      .buttonStyle(.ardiaGlyphOnGlass)
+      .background(.thickMaterial)
+      .ignoresSafeArea()
+      .accessibilityLabel("Close Search")
       Text(model.shell.search?.query.isEmpty == false ? model.shell.search?.query ?? "" : "Search or Enter Address")
         .fixedFont(.searchField)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(SemanticColor.supporting.scheme.style)
         .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
         .padding(.horizontal, Spacing.page)
-        .glassEffect(.regular, in: .capsule)
+        .clarityGlass(.regular, in: .capsule)
         .modifier(MorphID(id: (model.shell.search?.anchor ?? .startPlus).rawValue, namespace: morph))
         .padding(.horizontal, Spacing.page)
         .padding(.bottom, Spacing.small)

@@ -1,4 +1,5 @@
 #if os(iOS)
+  import ArdiaDesign
   import SwiftUI
   import UIKit
 
@@ -10,22 +11,23 @@
         .fill(SpaceSwatch.color(for: space.color))
         .overlay {
           if let icon = space.icon, icon.count == 1 {
-            Text(verbatim: icon).font(.system(size: 14))
+            Text(verbatim: icon).fixedFont(.init(size: 14, weight: .regular))
           } else if let icon = space.icon, UIImage(systemName: icon) != nil {
             Image(systemName: icon)
-              .font(.system(size: 12, weight: .semibold))
+              .textRole(.tiny).fontWeight(.semibold)
               .foregroundStyle(.white)
           } else if let initial = ShareTargets.initial(of: space.name) {
             Text(verbatim: initial)
-              .font(.system(size: 13, weight: .semibold, design: .rounded))
+              .textRole(.caption).fontWeight(.semibold).fontDesign(.rounded)
               .foregroundStyle(.white)
           } else {
             Image(systemName: "square.on.square")
-              .font(.system(size: 11, weight: .semibold))
+              .textRole(.badge)
               .foregroundStyle(.white)
           }
         }
-        .padding(2)
+        .dynamicTypeSize(.large)
+        .padding(Spacing.scale[2])
     }
   }
 #endif

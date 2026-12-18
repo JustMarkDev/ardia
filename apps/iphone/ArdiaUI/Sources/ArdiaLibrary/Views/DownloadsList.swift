@@ -85,7 +85,7 @@ struct DownloadRow: View {
     Group {
       if finishedFile != nil {
         Button(action: onOpen) { content }
-          .tint(.primary)
+          .buttonStyle(.ardiaRow)
           .accessibilityHint("Opens a preview.")
       } else {
         content
@@ -107,36 +107,38 @@ struct DownloadRow: View {
       summary
       switch item.state {
       case .running, .waiting:
-        Button("Cancel Download", systemImage: "xmark.circle.fill", action: onCancel)
-          .labelStyle(.iconOnly)
-          .font(.title2)
-          .foregroundStyle(.secondary)
-          .frame(minWidth: HitTarget.minimum, minHeight: HitTarget.minimum)
-          .buttonStyle(.borderless)
+        Button(action: onCancel) {
+          Label("Cancel Download", systemImage: "xmark.circle.fill")
+            .foregroundStyle(SemanticColor.icon.scheme.style)
+            .frame(minWidth: HitTarget.minimum, minHeight: HitTarget.minimum)
+        }
       case .failed:
-        Button("Retry Download", systemImage: "arrow.clockwise.circle.fill", action: onRetry)
-          .labelStyle(.iconOnly)
-          .font(.title2)
-          .frame(minWidth: HitTarget.minimum, minHeight: HitTarget.minimum)
-          .buttonStyle(.borderless)
+        Button(action: onRetry) {
+          Label("Retry Download", systemImage: "arrow.clockwise.circle.fill")
+            .foregroundStyle(SemanticColor.accent.scheme.style)
+            .frame(minWidth: HitTarget.minimum, minHeight: HitTarget.minimum)
+        }
       case .finished:
         EmptyView()
       }
     }
+    .labelStyle(.iconOnly)
+    .buttonStyle(.ardiaGlyphOnGlass)
+    .textRole(.heading)
     .padding(.vertical, Spacing.hairline)
+    .frame(minHeight: HitTarget.minimum)
   }
 
   private var summary: some View {
     HStack(spacing: Spacing.small) {
       Image(systemName: DownloadText.symbol(item))
-        .font(.title2)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(SemanticColor.icon.scheme.style)
         .frame(width: glyph)
         .accessibilityHidden(true)
       VStack(alignment: .leading, spacing: Spacing.hairline) {
         Text(item.fileName)
-          .font(.body)
-          .foregroundStyle(.primary)
+          .textRole(.body)
+          .foregroundStyle(SemanticColor.text.scheme.style)
           .lineLimit(2)
           .truncationMode(.middle)
         if let progress = DownloadText.progress(item) {
@@ -144,8 +146,8 @@ struct DownloadRow: View {
             .accessibilityHidden(true)
         }
         Text(DownloadText.detail(item))
-          .font(.footnote)
-          .foregroundStyle(item.state == .failed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+          .textRole(.caption)
+          .foregroundStyle((item.state == .failed ? SemanticColor.destructive : .supporting).scheme.style)
           .monospacedDigit()
       }
       .frame(maxWidth: .infinity, alignment: .leading)

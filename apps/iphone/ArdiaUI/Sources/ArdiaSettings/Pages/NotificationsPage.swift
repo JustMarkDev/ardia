@@ -11,13 +11,22 @@ struct NotificationsPage: View {
     Form {
       if state.access == .denied {
         Section {
-          LabeledContent(String(localized: "Allow Notifications"), value: String(localized: "Off"))
-          Button(String(localized: "Open Settings")) { actions.run(.openNotificationSettings) }
+          LabeledContent {
+            Text("Off")
+          } label: {
+            TileLabel(title: String(localized: "Allow Notifications"), systemImage: "bell.slash.fill", tint: SettingsTint.red)
+          }
+          SettingsActionRow(title: String(localized: "Open Settings"), systemImage: "gearshape.fill") { actions.run(.openNotificationSettings) }
         }
       }
       Section {
         ForEach(state.kinds(services.offers)) { kind in
-          Toggle(kind.title, isOn: Binding(get: { state.isOn(kind) }, set: { actions.run(.setNotifications(kind, $0)) }))
+          Toggle(isOn: Binding(get: { state.isOn(kind) }, set: { actions.run(.setNotifications(kind, $0)) })) {
+            switch kind {
+            case .downloads: TileLabel(title: kind.title, systemImage: "arrow.down.circle.fill", tint: SettingsTint.green)
+            case .macTabs: TileLabel(title: kind.title, systemImage: "macbook", tint: SettingsTint.blue)
+            }
+          }
         }
       }
       .disabled(state.access == .denied)

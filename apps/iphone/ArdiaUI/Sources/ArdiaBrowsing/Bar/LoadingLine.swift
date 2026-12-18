@@ -5,7 +5,7 @@ import SwiftUI
 import UIKit
 
 struct LoadingLine: View {
-  static let thickness: CGFloat = 8 / 3
+  static let thickness: CGFloat = 1.5
 
   let page: PageState
   let color: RGB
@@ -42,7 +42,9 @@ private struct LoadingLineLayer: UIViewRepresentable {
 }
 
 final class LoadingLineView: UIView {
-  private let line = CALayer()
+  private let plate = CALayer()
+  private let glow = CAGradientLayer()
+  private let frontMask = CAGradientLayer()
   private var motion = PageLoadingMotion()
   private var tabKey: String?
   private var generation = -1
@@ -51,19 +53,45 @@ final class LoadingLineView: UIView {
   private let timing = PageLoadingTiming.standard
   private static let advanceCurve = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
   private static let creepCurve = CAMediaTimingFunction(controlPoints: 0.1, 0.6, 0.3, 1)
+  private static let glowHeight: CGFloat = 20
+  private static let glowStops: [(NSNumber, CGFloat)] = [
+    (0.0, 0.0),
+    (0.25, 0.02),
+    (0.50, 0.08),
+    (0.72, 0.20),
+    (0.88, 0.36),
+    (1.0, 0.52),
+  ]
+  private static let frontMaskStops: [(NSNumber, CGFloat)] = [
+    (0.0, 1.0),
+    (0.72, 1.0),
+    (0.88, 0.40),
+    (1.0, 0.0),
+  ]
 
   var lineColor: UIColor = .tintColor {
-    didSet { line.backgroundColor = lineColor.cgColor }
+    didSet { applyColors() }
   }
 
   override init(frame: CGRect) {
     super.init(frame: frame)
     isUserInteractionEnabled = false
     isAccessibilityElement = false
-    line.anchorPoint = CGPoint(x: 0, y: 0.5)
-    line.opacity = 0
-    line.setValue(0, forKeyPath: "transform.scale.x")
-    layer.addSublayer(line)
+    clipsToBounds = true
+    plate.anchorPoint = CGPoint(x: 0, y: 0.5)
+    plate.opacity = 0
+    plate.setValue(0, forKeyPath: "transform.scale.x")
+    glow.startPoint = CGPoint(x: 0.5, y: 0)
+    glow.endPoint = CGPoint(x: 0.5, y: 1)
+    glow.locations = Self.glowStops.map(\.0)
+    frontMask.startPoint = CGPoint(x: 0, y: 0.5)
+    frontMask.endPoint = CGPoint(x: 1, y: 0.5)
+    frontMask.locations = Self.frontMaskStops.map(\.0)
+    frontMask.colors = Self.frontMaskStops.map { UIColor.white.withAlphaComponent($0.1).cgColor }
+    plate.addSublayer(glow)
+    plate.mask = frontMask
+    layer.addSublayer(plate)
+    applyColors()
   }
 
   @available(*, unavailable)
@@ -73,9 +101,13 @@ final class LoadingLineView: UIView {
     super.layoutSubviews()
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    let height = LoadingLine.thickness
-    line.bounds = CGRect(x: 0, y: 0, width: bounds.width, height: height)
-    line.position = CGPoint(x: 0, y: bounds.height - height / 2)
+    let width = bounds.width
+    let height = bounds.height
+    let glowH = min(Self.glowHeight, height)
+    plate.bounds = CGRect(x: 0, y: 0, width: width, height: height)
+    plate.position = CGPoint(x: 0, y: height / 2)
+    glow.frame = CGRect(x: 0, y: max(height - glowH, 0), width: width, height: glowH)
+    frontMask.frame = plate.bounds
     CATransaction.commit()
   }
 
@@ -100,17 +132,24 @@ final class LoadingLineView: UIView {
     }
   }
 
+  private func applyColors() {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    glow.colors = Self.glowStops.map { lineColor.withAlphaComponent($0.1).cgColor }
+    CATransaction.commit()
+  }
+
   private var presentedFill: Double {
-    let value = line.presentation()?.value(forKeyPath: "transform.scale.x") as? Double
-    return value ?? (line.value(forKeyPath: "transform.scale.x") as? Double ?? 0)
+    let value = plate.presentation()?.value(forKeyPath: "transform.scale.x") as? Double
+    return value ?? (plate.value(forKeyPath: "transform.scale.x") as? Double ?? 0)
   }
 
   private func rest(fill: Double, shown: Bool) {
-    line.removeAllAnimations()
+    plate.removeAllAnimations()
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    line.setValue(fill, forKeyPath: "transform.scale.x")
-    line.opacity = shown ? 1 : 0
+    plate.setValue(fill, forKeyPath: "transform.scale.x")
+    plate.opacity = shown ? 1 : 0
     CATransaction.commit()
     fadeStarted = false
   }
@@ -133,13 +172,13 @@ final class LoadingLineView: UIView {
   }
 
   private func travel(from: Double, to: Double, duration: Double, creep: Double, reduced: Bool) {
-    line.removeAllAnimations()
+    plate.removeAllAnimations()
     fadeStarted = false
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    line.opacity = 1
+    plate.opacity = 1
     let target = reduced ? to : creep
-    line.setValue(target, forKeyPath: "transform.scale.x")
+    plate.setValue(target, forKeyPath: "transform.scale.x")
     CATransaction.commit()
     guard !reduced else { return }
     let reach = CABasicAnimation(keyPath: "transform.scale.x")
@@ -157,16 +196,16 @@ final class LoadingLineView: UIView {
     let group = CAAnimationGroup()
     group.animations = [reach, crawl]
     group.duration = duration + timing.creep
-    line.add(group, forKey: "travel")
+    plate.add(group, forKey: "travel")
   }
 
   private func finish() {
     let from = presentedFill
-    line.removeAllAnimations()
+    plate.removeAllAnimations()
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    line.setValue(1, forKeyPath: "transform.scale.x")
-    line.opacity = 0
+    plate.setValue(1, forKeyPath: "transform.scale.x")
+    plate.opacity = 0
     CATransaction.commit()
     let fill = CABasicAnimation(keyPath: "transform.scale.x")
     fill.fromValue = from
@@ -191,7 +230,7 @@ final class LoadingLineView: UIView {
         self.rest(fill: 0, shown: false)
       }
     }
-    line.add(group, forKey: "finish")
+    plate.add(group, forKey: "finish")
     CATransaction.commit()
     Task { [weak self, timing] in
       try? await Task.sleep(for: .seconds(timing.finish + timing.hold))

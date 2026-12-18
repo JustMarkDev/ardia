@@ -23,7 +23,6 @@ struct ArdiaApp: App {
   @State private var deck: DeckController
   @State private var library: LibraryStore
   @State private var spaces: DeckSpaceDirectory
-  @State private var startPreferences = StartPreferencesStore()
   @Environment(\.scenePhase) private var scenePhase
   private let launch: LaunchOptions
   private let systemScreen: AnyView?
@@ -60,6 +59,9 @@ struct ArdiaApp: App {
       let demo = DemoSettingsServices.forLaunch()
       demo.setBool(.deckGrid, deck.deck.layout == .grid)
       settings = demo
+    }
+    model.makeSettingsSearch = { [weak settings] in
+      settings.map { SettingsSearchIndex(services: $0) }
     }
     model.canSearchByVoice = { VoiceAvailability.isAvailable }
     model.airTraffic = AirTrafficStore(matcher: LiveAirTrafficMatcher())
@@ -118,6 +120,7 @@ struct ArdiaApp: App {
     guard let settings = live?.settings else { return MediaPreferences() }
     return MediaPreferences(
       keepsPlaying: settings.bool(.keepsPlaying),
+      autoPictureInPicture: settings.bool(.autoPictureInPicture),
       miniPlayer: settings.bool(.miniPlayer),
       skipSeconds: settings.number(.mediaSkipSeconds)
     )
@@ -146,8 +149,6 @@ struct ArdiaApp: App {
             .environment(\.pageMenuSource, live?.pageMenu)
             .environment(\.designSystemGallery, BuildFlags.isTestBuild ? .designSystemGallery : nil)
             .environment(\.spaceDirectory, spaces)
-            .environment(\.startShelf, LibraryStartShelf(source: library.source))
-            .environment(\.startPreferences, startPreferences)
             .environment(\.tabCleanup, deck.deck)
             .environment(\.tabGrouping, deck.deck)
             .environment(\.duoPageEdge, duoPageEdge)
@@ -155,12 +156,17 @@ struct ArdiaApp: App {
             .modifier(VisibleTabEntity(model: model))
         }
       }
-      .preferredColorScheme(launch.scheme.map { $0 == .dark ? .dark : .light })
+      .preferredColorScheme(
+        launch.scheme.map { $0 == .dark ? .dark : .light }
+          ?? model.preferredDark.map { $0 ? .dark : .light }
+      )
       .onChange(of: model.preferredDark, initial: true) { _, dark in
         guard launch.scheme == nil else { return }
         let style: UIUserInterfaceStyle = dark.map { $0 ? .dark : .light } ?? .unspecified
-        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
-          scene.windows.forEach { $0.overrideUserInterfaceStyle = style }
+        UIView.performWithoutAnimation {
+          for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+            scene.windows.forEach { $0.overrideUserInterfaceStyle = style }
+          }
         }
       }
       .onAppear {
@@ -194,7 +200,10 @@ extension ShellFeatures {
     search: { AnyView(SearchRoot()) },
     sheet: { route in
       switch route {
-      case .pageMenu, .share: AnyView(PageMenuRoot(route: route))
+      case .pageMenu, .share:
+        AnyView(PageMenuRoot(route: route) { source, site in
+          CurrentSiteSettings(source: source, site: site)
+        })
       case .settings, .passwordsPicker: AnyView(SettingsRoot(route: route))
       case .library, .archive, .spaces: AnyView(LibraryRoot(route: route))
       }

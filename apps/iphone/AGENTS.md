@@ -177,11 +177,27 @@ UI
 - The search morph is the system Liquid Glass morph (`glassEffectID` in a `GlassEffectContainer`). The UIKit
   SearchStage animation was not ported.
 - Glass Clarity is a slider from Frosted (0) to Clear (1) in hundredths, like Expo, and the stored value is kept as is.
-  Standard (0.5) is the system's `Glass.regular` with nothing over it. Below it `Glass.regular` gets a frost veil, and
-  above it `Glass.clear` gets a veil that thins to nothing at Clear (`GlassClarity` in `ArdiaDesign`). Reduce
-  Transparency disables the slider and drops the veil.
+  Standard (0.5) uses `Glass.regular` with a black shade behind the controls (28% in dark mode, 8% in light).
+  The shade fades to zero at both ends. Below Standard, `Glass.regular` gets a frost veil. Above Standard,
+  `Glass.clear` gets a veil that thins to nothing at Clear. Use `clarityGlass` or `materializedGlass` in
+  `ArdiaDesign` for app glass. Reduce Transparency disables the slider and drops both shade and veil.
 - The paste row detects clipboard patterns without reading them and reads only on tap, so no paste banner appears.
 - Archive Inactive Tabs defaults to Never.
+- Keep Playing in the Background defaults on. WebKit owns audio playback under the app's `audio` background mode.
+  Leave the native audio session to voice search and Talk to Me. Setting its category to playback did not prevent
+  WebKit from pausing inline video before the page went hidden (#4751). When Ardia resigns active, the isolated
+  media script watches the playing inline video for 1.5 seconds. If it pauses in the 250 ms before the document
+  goes hidden, the script requests playback once. Input, a pause command, an interruption, a lost audio route,
+  turning Keep Playing off or returning to Ardia cancels the request. The page still receives visibility events.
+  A site can pause playback and WebKit can refuse the request.
+- Pop Out Video When Switching Tabs uses `media.autoPictureInPicture` and defaults on under Mini Player. It applies
+  only to automatic pop-out inside Ardia. The bottom Mini Player controls audio only.
+- On a tab switch, `MiniPlayerLayer` checks the browsing mode and space, then `WebPictureInPicture` takes the
+  tab's WKWebView. The pager shows a snapshot until the page takes the view back and WebKit paints. Keep the
+  floating tab loaded even while paused. The floating view crops the video and calls `requestPictureInPicture()`
+  once. If the API is missing or WebKit declines, the in-app player stays visible. Returning to the tab or leaving
+  the allowed scope cancels only that request in its original frame. Only manual pop-out can use the older
+  `webkitSetPresentationMode` API because it gives no way to identify a late response.
 - Leaving Ardia floats only a video playing full screen (video or element full screen). WebKit does that itself: its
   AVKit player exists only in full screen or full-screen standby, and it always lets AVKit start Picture in Picture on
   entering the background. An inline video has no such player, and asking it to float from the resign-active or

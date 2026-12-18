@@ -18,11 +18,11 @@
           .frame(width: markSide, height: markSide)
           .accessibilityHidden(true)
         title
-          .foregroundStyle(Color.primary)
+          .foregroundStyle(SemanticColor.text.scheme.style)
         Spacer(minLength: 0)
         if done {
           Image(systemName: "checkmark")
-            .font(.body.weight(.semibold))
+            .textRole(.label)
             .foregroundStyle(.tint)
             .transition(.symbolEffect)
             .accessibilityLabel(Text("Done"))

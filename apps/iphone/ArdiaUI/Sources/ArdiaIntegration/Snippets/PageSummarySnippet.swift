@@ -15,12 +15,12 @@ struct PageSummarySnippet: View {
         Favicon(image: nil, pageURL: url?.absoluteString, size: FaviconSize.shareHeader)
         VStack(alignment: .leading, spacing: Spacing.scale[2]) {
           Text(title)
-            .font(.headline)
+            .textRole(.label)
             .lineLimit(2)
           if let host = url.flatMap({ WebLink.host(of: $0.absoluteString) }) {
             Text(host)
-              .font(.subheadline)
-              .foregroundStyle(.secondary)
+              .textRole(.supporting)
+              .foregroundStyle(SemanticColor.supporting.scheme.style)
               .lineLimit(1)
           }
         }
@@ -29,13 +29,14 @@ struct PageSummarySnippet: View {
         ForEach(lines.enumerated(), id: \.offset) { _, line in
           HStack(alignment: .firstTextBaseline, spacing: Spacing.tight) {
             Text(verbatim: "•")
-              .foregroundStyle(.secondary)
+              .foregroundStyle(SemanticColor.supporting.scheme.style)
               .accessibilityHidden(true)
             Text(line)
               .fixedSize(horizontal: false, vertical: true)
           }
         }
       }
+      .textRole(.body)
       if let openTab {
         Button(intent: openTab) {
           Label("Open Tab", systemImage: "arrow.up.forward.square")

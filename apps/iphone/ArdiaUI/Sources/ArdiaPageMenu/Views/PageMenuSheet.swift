@@ -6,41 +6,23 @@ import UIKit
 
 struct PageMenuSheet: View {
   let source: any PageMenuSource
+  let openSite: (PageMenuSite) -> Void
   @Environment(AppModel.self) private var model
-  @State private var height: CGFloat? = PageMenuHeight.last
-  @State private var detent: PresentationDetent
+  @State private var height: CGFloat?
   @State private var pending: PageMenuAction?
   @State private var feedback: String?
   @State private var feedbackTask: Task<Void, Never>?
-  @State private var confirmingTranslate = false
-
-  init(source: any PageMenuSource) {
-    self.source = source
-    _detent = State(initialValue: PageMenuHeight.last.map(PresentationDetent.height) ?? .medium)
-  }
 
   var body: some View {
     content
-      .presentationDetents(detents, selection: $detent)
+      .background { Color(.systemGroupedBackground).ignoresSafeArea() }
+      .presentationDetents([height.map(PresentationDetent.height) ?? .medium])
       .presentationDragIndicator(.hidden)
-      .onChange(of: height) { _, new in
-        if let new { detent = .height(new) }
-      }
-      .confirmationDialog(String(localized: "Translate with Google?"), isPresented: $confirmingTranslate, titleVisibility: .visible) {
-        Button(String(localized: "Translate")) { run(.translate) }
-      } message: {
-        Text("Google will see this page’s address.")
-      }
       .task { await source.refresh() }
       .onDisappear {
         feedbackTask?.cancel()
         if let pending { source.perform(pending) }
       }
-  }
-
-  private var detents: Set<PresentationDetent> {
-    guard let height else { return [.medium] }
-    return [.height(height)]
   }
 
   @ViewBuilder
@@ -52,16 +34,13 @@ struct PageMenuSheet: View {
           .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measured in
             let rounded = (measured - Self.windowBottomInset()).rounded(.up)
             guard rounded > 0 else { return }
-            PageMenuHeight.last = rounded
             if height.map({ abs($0 - rounded) > 1 }) ?? true { height = rounded }
           }
       }
       .scrollBounceBehavior(.basedOnSize)
-      .background(Color(.systemGroupedBackground))
       .ignoresSafeArea(edges: .bottom)
     } else {
       ContentUnavailableView(String(localized: "No Page"), systemImage: "safari")
-        .background(Color(.systemGroupedBackground))
     }
   }
 
@@ -71,7 +50,9 @@ struct PageMenuSheet: View {
       NavCapsule(facts: facts, feedback: feedback, run: run)
       PageMenuTiles(isEnabled: facts.isWebPage, isPrivate: facts.isPrivate, run: tile)
       ForEach(Array(groups.enumerated()), id: \.offset) { index, rows in
-        MenuGroup(rows: rows, isLast: index == groups.count - 1, run: run, confirmTranslate: { translate(facts) }, openSite: { run(.allSiteSettings) })
+        MenuGroup(rows: rows, isLast: index == groups.count - 1, run: run) {
+          if let site = facts.currentSite { openSite(site) }
+        }
       }
     }
   }
@@ -114,14 +95,6 @@ struct PageMenuSheet: View {
       source.perform(action)
     }
     model.send(.dismissSheet)
-  }
-
-  private func translate(_ facts: PageMenuFacts) {
-    if facts.translateAsks {
-      confirmingTranslate = true
-    } else {
-      run(.translate)
-    }
   }
 
   private func show(_ text: String) {

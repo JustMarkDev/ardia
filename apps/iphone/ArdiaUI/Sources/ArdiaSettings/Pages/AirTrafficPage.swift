@@ -4,6 +4,7 @@ import ArdiaShell
 import SwiftUI
 
 struct AirTrafficPage: View {
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(AppModel.self) private var model
   @Environment(\.spaceDirectory) private var spaceDirectory
   @State private var fallback = AirTrafficStore(defaults: UserDefaults(suiteName: "ardia.airTraffic.preview") ?? .standard)
@@ -17,7 +18,7 @@ struct AirTrafficPage: View {
     Form {
       SettingsHeroView(
         title: SettingsPage.airTraffic.title,
-        subtitle: StatusLine(String(localized: "Send links from other apps to the right Space, or open them in Incognito.")),
+        subtitle: StatusLine(String(localized: "Open links from other apps in a Space or in Incognito.")),
         systemImage: "airplane",
         tint: SettingsTiles.color("deepBlue")
       ) {
@@ -25,8 +26,9 @@ struct AirTrafficPage: View {
       }
       Section {
         if rules.isEmpty {
-          Text("No rules yet. Links from other apps open in your current Space.")
-            .foregroundStyle(.secondary)
+          Text("Without rules, links open in your current Space.")
+            .textRole(.tiny)
+            .foregroundStyle(SemanticColor.supporting.scheme.style)
         } else {
           ForEach(rules) { rule in
             AirTrafficRuleRow(rule: rule, targetTitle: AirTrafficCopy.targetTitle(rule.target, spaces: spaces)) {
@@ -34,25 +36,27 @@ struct AirTrafficPage: View {
             } toggle: {
               store.setEnabled(id: rule.id, !rule.enabled)
             } delete: {
-              withAnimation(Motion.snap.animation) { store.remove(ids: [rule.id]) }
+              withAnimation(reduceMotion ? nil : Motion.snap.animation) { store.remove(ids: [rule.id]) }
             }
           }
           .onMove { store.move(fromOffsets: $0, toOffset: $1) }
-          .onDelete { offsets in withAnimation(Motion.snap.animation) { store.remove(atOffsets: offsets) } }
+          .onDelete { offsets in withAnimation(reduceMotion ? nil : Motion.snap.animation) { store.remove(atOffsets: offsets) } }
         }
       } header: {
         Text("Rules")
       } footer: {
-        Text("Links you open from other apps follow the first rule that matches. Drag to reorder. \(AirTrafficCopy.countLine(rules.count))")
+        Text("The first matching rule applies. Drag to reorder. \(AirTrafficCopy.countLine(rules.count))")
+          .textRole(.tiny)
       }
       Section {
-        Button(String(localized: "Add Rule"), systemImage: "plus") {
+        SettingsActionRow(title: String(localized: "Add Rule"), systemImage: "plus") {
           editing = AirTrafficDraft(newRuleTargeting: AirTrafficCopy.defaultTarget(spaces: spaces))
         }
         .disabled(!store.canAdd)
       } footer: {
         if spaces.isEmpty {
           Text("Sync with your Mac to send links to its Spaces.")
+            .textRole(.tiny)
         }
       }
     }
@@ -78,22 +82,21 @@ struct AirTrafficRuleRow: View {
   var body: some View {
     Button(action: edit) {
       HStack(spacing: Spacing.small) {
-        Image(systemName: AirTrafficCopy.targetSymbol(rule.target))
-          .foregroundStyle(rule.enabled ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
-          .frame(width: HitTarget.minimum / 2)
-          .accessibilityHidden(true)
-        DescriptionLabel(title: rule.condition.summary, detail: String(localized: "Open in \(targetTitle)"))
-          .foregroundStyle(rule.enabled ? .primary : .secondary)
-          .frame(maxWidth: .infinity, alignment: .leading)
+        TileLabel(
+          title: rule.condition.summary, systemImage: AirTrafficCopy.targetSymbol(rule.target),
+          tint: rule.enabled ? SettingsTint.deepBlue : SettingsTint.neutral, detail: String(localized: "Open in \(targetTitle)")
+        )
+        .foregroundStyle((rule.enabled ? SemanticColor.text : .supporting).scheme.style)
+        .frame(maxWidth: .infinity, alignment: .leading)
         if !rule.enabled {
           Text("Off")
             .textRole(.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(SemanticColor.supporting.scheme.style)
         }
       }
       .contentShape(.rect)
     }
-    .tint(.primary)
+    .buttonStyle(.ardiaRow)
     .accessibilityElement(children: .combine)
     .accessibilityAction(named: Text(rule.enabled ? "Turn Off" : "Turn On"), toggle)
     .swipeActions(edge: .leading, allowsFullSwipe: true) {
@@ -110,6 +113,7 @@ struct AirTrafficRuleRow: View {
 }
 
 struct AirTrafficRuleEditor: View {
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State var draft: AirTrafficDraft
   let spaces: [SpaceEntry]
   let store: AirTrafficStore
@@ -122,8 +126,10 @@ struct AirTrafficRuleEditor: View {
     NavigationStack {
       Form {
         Section {
-          Picker(String(localized: "Condition"), selection: $draft.kind) {
+          Picker(selection: $draft.kind) {
             ForEach(AirTrafficCondition.Kind.allCases) { Text($0.title).tag($0) }
+          } label: {
+            TileLabel(title: String(localized: "Condition"), systemImage: "link", tint: SettingsTint.blue)
           }
           if draft.kind.takesText {
             TextField(draft.kind.placeholder, text: $draft.text)
@@ -133,11 +139,15 @@ struct AirTrafficRuleEditor: View {
               .submitLabel(.done)
               .focused($textFocused)
           }
+          Toggle(isOn: $draft.enabled) {
+            TileLabel(title: String(localized: "Enabled"), systemImage: "power", tint: SettingsTint.green)
+          }
         } header: {
           Text("When a Link")
         } footer: {
           if let shown = draft.shownProblem(problem) {
             Text(shown)
+              .textRole(.tiny)
               .foregroundStyle(ColorRoles.warningInk.style)
               .contentTransition(.opacity)
           }
@@ -145,31 +155,28 @@ struct AirTrafficRuleEditor: View {
         Section {
           Picker(String(localized: "Open In"), selection: $draft.target) {
             ForEach(spaces) { space in
-              Label(space.name, systemImage: space.symbol ?? "square.stack.3d.up").tag(AirTrafficTarget.space(id: space.id))
+              TileLabel(title: space.name, systemImage: space.symbol ?? "square.stack.3d.up", tint: SettingsTint.deepBlue).tag(AirTrafficTarget.space(id: space.id))
             }
             if case .space(let id) = draft.target, !spaces.contains(where: { $0.id == id }) {
-              Label(String(localized: "Missing Space"), systemImage: "questionmark.square.dashed").tag(draft.target)
+              TileLabel(title: String(localized: "Missing Space"), systemImage: "questionmark.square.dashed", tint: SettingsTint.neutral).tag(draft.target)
             }
-            Label(String(localized: "Incognito"), systemImage: "eyes").tag(AirTrafficTarget.incognito)
+            TileLabel(title: String(localized: "Incognito"), systemImage: "eyes", tint: SettingsTint.purple).tag(AirTrafficTarget.incognito)
           }
           .pickerStyle(.inline)
           .labelsHidden()
         } header: {
           Text("Open In")
         }
-        Section {
-          Toggle(String(localized: "Enabled"), isOn: $draft.enabled)
-        }
         if !draft.isNew {
           Section {
-            Button(String(localized: "Delete Rule"), role: .destructive) {
+            SettingsActionRow(title: String(localized: "Delete Rule"), systemImage: "trash.fill", role: .destructive) {
               store.remove(ids: [draft.id])
               dismiss()
             }
           }
         }
       }
-      .animation(Motion.snap.animation, value: draft.kind)
+      .animation(reduceMotion ? nil : Motion.snap.animation, value: draft.kind)
       .navigationTitle(draft.isNew ? String(localized: "New Rule") : String(localized: "Edit Rule"))
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {

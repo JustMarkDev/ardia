@@ -30,7 +30,9 @@ struct SaveOfferLayer: View {
 
 struct SummaryLayer: View {
   let tab: WebTab
+  let safeTop: CGFloat
 
+  @Environment(AppModel.self) private var model
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
@@ -39,6 +41,7 @@ struct SummaryLayer: View {
       if let summary = page.summary {
         SummaryStage(
           phase: summary, title: page.title, host: page.barHost, isPrivate: page.isPrivate,
+          snapshot: page.summarySnapshot, look: model.spaceLook, safeTop: safeTop,
           share: { text in TextShare.present(text) },
           close: { withAnimation(Motion.stage.animation(reduceMotion: reduceMotion)) { tab.closeSummary() } }
         )

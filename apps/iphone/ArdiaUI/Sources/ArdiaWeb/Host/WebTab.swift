@@ -21,6 +21,7 @@ public final class WebTab: NSObject {
   private var snapshotTask: Task<Void, Never>?
   private var screenProbe: Task<Void, Never>?
   private var findWatch: Task<Void, Never>?
+  var desktopSiteHost: String?
   private var pendingURL: URL?
   private var insets = UIEdgeInsets.zero
   private var pendingState: Data?
@@ -46,7 +47,8 @@ public final class WebTab: NSObject {
   private var progressFlush: Task<Void, Never>?
   private var mediaAnchor: (report: MediaReport, at: Double)?
   private(set) var reportedMedia: MediaReport?
-  private var mediaFrame: WKFrameInfo?
+  private(set) var mediaFrame: WKFrameInfo?
+  private var automaticPiPFrame: WKFrameInfo?
 
   init(id: String, isPrivate: Bool, url: URL?, title: String, session: WebSession, isPeek: Bool = false) {
     state = PageState(tabID: id, isPrivate: isPrivate, url: url, title: title)
@@ -190,13 +192,46 @@ public final class WebTab: NSObject {
     webView?.findInteraction?.dismissFindNavigator()
   }
 
+  public func floatVideo() {
+    guard !state.isFloatingVideo, reportedMedia?.state == .playing, reportedMedia?.isVideo == true,
+      !state.isMiniPlayerDismissed, webView != nil else { return }
+    state.videoCropUnavailable = false
+    state.videoDeparture = .attached
+  }
+
+  func requestVideoPictureInPicture() {
+    guard let webView, let mediaFrame, let id = state.videoDeparture.request(for: reportedMedia) else { return }
+    automaticPiPFrame = mediaFrame
+    let world = WKContentWorld.world(name: PageScripts.mediaWorldName)
+    webView.callAsyncJavaScript(PageScripts.requestAutomaticPiP, arguments: ["id": id], in: mediaFrame, in: world) { _ in }
+  }
+
+  public func stopFloatingVideo() {
+    guard state.isFloatingVideo else { return }
+    let id = state.videoDeparture.requestID
+    state.videoDeparture = .inline
+    defer { automaticPiPFrame = nil }
+    guard let id, let webView, let automaticPiPFrame else { return }
+    let world = WKContentWorld.world(name: PageScripts.mediaWorldName)
+    webView.callAsyncJavaScript(PageScripts.cancelAutomaticPiP, arguments: ["id": id], in: automaticPiPFrame, in: world) { _ in }
+  }
+
+  func prepareVideoDeparture(deadline: Double) -> (() -> Void)? {
+    guard let webView, let mediaFrame, let media = reportedMedia, media.state == .playing, media.isVideo, !media.inPictureInPicture else { return nil }
+    let world = WKContentWorld.world(name: PageScripts.mediaWorldName)
+    webView.callAsyncJavaScript(PageScripts.prepareVideoDeparture, arguments: ["deadline": deadline], in: mediaFrame, in: world) { _ in }
+    return { [weak webView] in
+      webView?.callAsyncJavaScript("window.__ardiaCancelDeparture?.();", arguments: [:], in: mediaFrame, in: world) { _ in }
+    }
+  }
+
   public func send(_ command: MediaCommand) {
     guard let webView else { return }
     let world = WKContentWorld.world(name: PageScripts.mediaWorldName)
     let script = PageScripts.mediaCommand(command, skipSeconds: session?.mediaPreferences.skipSeconds ?? MediaPreferences.standardSkip)
     let frame = mediaFrame
     webView.callAsyncJavaScript(script, arguments: [:], in: frame, in: world) { [weak webView] result in
-      guard frame != nil, case .failure = result else { return }
+      guard !command.needsVideo, frame != nil, case .failure = result else { return }
       webView?.callAsyncJavaScript(script, arguments: [:], in: nil, in: world) { _ in }
     }
   }
@@ -256,8 +291,12 @@ public final class WebTab: NSObject {
     session?.sessions.save(data, for: id)
   }
 
+  public func captureLiveSnapshot() {
+    captureSnapshot()
+  }
+
   func captureSnapshot() {
-    guard !isPeek, let webView, state.hasPainted, state.failure == nil, webView.bounds.width > 0 else { return }
+    guard !isPeek, let webView, webView.bounds.width > 0 else { return }
     let configuration = WKSnapshotConfiguration()
     let scale = webView.traitCollection.displayScale > 0 ? webView.traitCollection.displayScale : 3
     configuration.snapshotWidth = NSNumber(value: Double(min(webView.bounds.width, CGFloat(TabSnapshotStore.pixelWidth) / scale)))
@@ -382,10 +421,12 @@ public final class WebTab: NSObject {
     webView = view
     state.isLoaded = true
     observe(view)
+    installPinchToSummarize()
     return view
   }
 
   private func teardown(_ view: WKWebView) {
+    stopFloatingVideo()
     observations.forEach { $0.invalidate() }
     observations.removeAll()
     pageContainer = nil
@@ -540,6 +581,7 @@ public final class WebTab: NSObject {
     let next = MediaReport.shown(report, replacing: reportedMedia)
     if next != nil { mediaFrame = message.frameInfo }
     let wasFloating = reportedMedia?.inPictureInPicture == true
+    let previousRequest = reportedMedia?.automaticRequestID
     if state.isMiniPlayerDismissed, next == nil || next?.title != reportedMedia?.title { state.isMiniPlayerDismissed = false }
     reportedMedia = next
     let now = ProcessInfo.processInfo.systemUptime
@@ -554,10 +596,16 @@ public final class WebTab: NSObject {
       state.media = next
       session?.mediaChanged(self)
     }
-    if wasFloating, next?.inPictureInPicture != true { session?.pictureInPictureEnded(self, stillPlaying: next?.state == .playing) }
+    if wasFloating, next?.inPictureInPicture != true {
+      guard previousRequest == nil || previousRequest == state.videoDeparture.requestID else { return }
+      state.videoDeparture = .inline
+      automaticPiPFrame = nil
+      session?.pictureInPictureEnded(self, stillPlaying: next?.state == .playing)
+    }
   }
 
   func resetMedia() {
+    stopFloatingVideo()
     mediaAnchor = nil
     reportedMedia = nil
     mediaFrame = nil
@@ -673,7 +721,9 @@ extension WebTab: WKNavigationDelegate {
       if isMainFrame, let session {
         session.blocker.prepare(webView.configuration.userContentController, forHost: request.url?.host(), isPrivate: isPrivate)
       }
-      preferences.preferredContentMode = state.isDesktopSite ? .desktop : .mobile
+      if isMainFrame {
+        preferences.preferredContentMode = desktopSite(for: request.url) ? .desktop : .mobile
+      }
       return (.allow, preferences)
     }
   }
@@ -724,6 +774,7 @@ extension WebTab: WKNavigationDelegate {
     endRefreshIfDue()
     session?.pageCommitted(self)
     session?.commitNavigation(self, navigationId: navigationCounter, transition: transition)
+    scheduleSnapshot()
   }
 
   public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -764,6 +815,10 @@ extension WebTab: WKNavigationDelegate {
 
   public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
     guard webView === self.webView else { return }
+    if state.media != nil {
+      resetMedia()
+      session?.mediaChanged(self)
+    }
     state.cancelRequests()
     switch recovery.processEnded(shown: state.isLive, at: ProcessInfo.processInfo.systemUptime) {
     case .reload: restartAfterProcessEnded(in: webView)

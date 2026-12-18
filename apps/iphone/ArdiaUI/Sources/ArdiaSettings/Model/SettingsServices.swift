@@ -1,3 +1,4 @@
+import ArdiaShell
 import Foundation
 import Observation
 import SwiftUI
@@ -13,6 +14,9 @@ public protocol SettingsServices: SettingsStorage {
   var myFilters: String { get }
   var trustedHosts: [String] { get }
   var sitePermissions: [SitePermissionRow] { get }
+  var siteEntries: [String: SiteEntry] { get }
+  func updateSite(_ host: String, _ change: (inout SiteEntry) -> Void)
+  func setTrustedHosts(_ hosts: [String]) -> Bool
   var engines: [SearchEngineRow] { get }
   var syncedEngine: String? { get }
   var appIcon: AppIcon { get }

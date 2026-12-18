@@ -4,29 +4,45 @@ import ArdiaShell
 import ArdiaWeb
 import SwiftUI
 
-enum MiniPlayerSource {
-  static func tab(session: WebSession, model: AppModel, preferences: MediaPreferences) -> WebTab? {
-    guard preferences.miniPlayer else { return nil }
-    let viewingPrivate = MiniPlayerRules.viewingPrivate(
-      surface: model.shell.surface,
-      selectedIsPrivate: model.selectedTab?.isPrivate,
-      incognito: model.isIncognito
-    )
-    let core = model.tabs.tabs
-    let everySpace = model.miniPlayerEverySpace
-    let scope = model.spaceScope
-    let admitted = session.mediaTab(isPrivate: viewingPrivate) { tab in
-      MiniPlayerRules.admits(core.first { $0.id == tab.id }, everySpace: everySpace, scope: scope)
+struct MiniPlayerSource {
+  let model: AppModel
+  let preferences: MediaPreferences
+
+  private let selectedID: String?
+  let pageID: String?
+  let viewingPrivate: Bool
+
+  init(model: AppModel, preferences: MediaPreferences) {
+    self.model = model
+    self.preferences = preferences
+    let selected = model.selectedTab
+    selectedID = selected?.id
+    pageID = MiniPlayerRules.pageID(surface: model.shell.surface, selectedID: selected?.id)
+    viewingPrivate = MiniPlayerRules.viewingPrivate(surface: model.shell.surface, selectedIsPrivate: selected?.isPrivate, incognito: model.isIncognito)
+  }
+
+  var covered: Bool { model.shell.search != nil || model.shell.sheet != nil || model.shell.cover != nil }
+
+  private func admits(_ tab: WebTab) -> Bool {
+    MiniPlayerRules.admits(model.tabs.tabs.first { $0.id == tab.id }, everySpace: model.miniPlayerEverySpace, scope: model.spaceScope)
+  }
+
+  func audio(in session: WebSession) -> WebTab? {
+    let isCovered = covered
+    guard preferences.miniPlayer, !isCovered else { return nil }
+    let audio = session.mediaTab(isPrivate: viewingPrivate) { tab in
+      guard let media = tab.state.media else { return false }
+      return MiniPlayerRules.usesAudioControls(media) && admits(tab)
     }
-    guard let playing = admitted, playing.state.media != nil else { return nil }
-    let shows = MiniPlayerRules.shows(
-      mediaTabID: playing.id,
-      mediaIsPrivate: playing.isPrivate,
-      selectedID: model.selectedTab?.id,
-      viewingPrivate: viewingPrivate,
-      covered: model.shell.search != nil || model.shell.sheet != nil || model.shell.cover != nil
-    )
-    return shows ? playing : nil
+    guard let tab = audio,
+      MiniPlayerRules.shows(mediaTabID: tab.id, mediaIsPrivate: tab.isPrivate, selectedID: selectedID, viewingPrivate: viewingPrivate, covered: isCovered)
+    else { return nil }
+    return tab
+  }
+
+  func allowsVideo(_ tab: WebTab) -> Bool {
+    MiniPlayerRules.allowsAutomaticVideo(tab.state.media, preferences: preferences) && tab.isPrivate == viewingPrivate
+      && tab.id != pageID && !tab.state.isMiniPlayerDismissed && admits(tab)
   }
 }
 
@@ -37,10 +53,7 @@ public struct MiniPlayerLayer: View {
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-  static let showing = Animation.easeOut(duration: 0.18)
-  static let leaving = Animation.easeOut(duration: 0.15)
-  static let travel: CGFloat = 8
-
+  @State private var floating: WebTab?
   private let session: WebSession
 
   public init(session: WebSession = .shared) {
@@ -49,8 +62,9 @@ public struct MiniPlayerLayer: View {
 
   public var body: some View {
     let dock = MiniPlayerDock.on(model.shell.surface, browsing: model.miniPlayerDock)
-    let playing = MiniPlayerSource.tab(session: session, model: model, preferences: mediaPreferences)
-    let card = playing != nil && !dock.hidden
+    let source = MiniPlayerSource(model: model, preferences: mediaPreferences)
+    let video = floating.flatMap { $0.state.isFloatingVideo && source.allowsVideo($0) ? $0 : nil }
+    let playing = video == nil && !dock.hidden ? source.audio(in: session) : nil
     GeometryReader { proxy in
       let geometry = BarGeometry(
         screen: CGSize(
@@ -63,27 +77,69 @@ public struct MiniPlayerLayer: View {
         fontScale: Typography.fontScale(for: dynamicTypeSize)
       )
       ZStack {
-        if card, let playing, let media = playing.state.media {
-          MiniPlayer(tab: playing, media: media, geometry: geometry, fold: dock.fold) { goTo(playing) }
+        if let playing, let media = playing.state.media {
+          MiniPlayer(tab: playing, media: media, width: min(geometry.row.width, MiniPlayer.maxWidth), fold: dock.fold) { goTo(playing) }
             .environment(\.colorScheme, scheme(for: playing, dock: dock))
             .animation(Motion.layout.animation(reduceMotion: reduceMotion), value: dock.fold)
-            .transition(.asymmetric(
-              insertion: arrival.animation(Self.showing),
-              removal: arrival.animation(Self.leaving)
-            ))
+            .id(playing.id)
+            .transition(arrival)
         }
       }
+      .animation(Motion.handoff.animation(reduceMotion: reduceMotion), value: playing?.id)
+      .position(x: geometry.row.midX, y: geometry.barTop - MiniPlayer.gap - MiniPlayer.height / 2)
       .frame(width: geometry.screen.width, height: geometry.screen.height)
+      .ignoresSafeArea()
+      ZStack(alignment: .topLeading) {
+        if let video {
+          let hidden = source.covered || video.state.media?.inPictureInPicture == true
+          FloatingVideo(tab: video, available: proxy.size) { goTo(video) }
+            .id(video.id)
+            .opacity(hidden ? 0 : 1)
+            .animation(Motion.fade, value: hidden)
+            .allowsHitTesting(!hidden)
+            .accessibilityHidden(hidden)
+            .transition(videoTransition)
+        }
+      }
+      .animation(reduceMotion ? Motion.fade : .spring(response: 0.34, dampingFraction: 0.88), value: video?.id)
+      .id(source.viewingPrivate)
+      .transition(.identity)
     }
-    .ignoresSafeArea()
     .ignoresSafeArea(.keyboard)
-    .onChange(of: card && MiniPlayerRules.cardShows(dock: dock), initial: true) { _, showing in
+    .onChange(of: source.pageID) { previous, _ in
+      guard let previous, let tab = session.existingTab(previous), let media = tab.state.media,
+        media.state == .playing, !media.inPictureInPicture, source.allowsVideo(tab)
+      else { return }
+      floating?.stopFloatingVideo()
+      tab.floatVideo()
+      floating = tab
+    }
+    .onChange(of: video == nil ? floating?.id : nil) { _, invalid in
+      guard let invalid, floating?.id == invalid else { return }
+      floating?.stopFloatingVideo()
+      floating = nil
+    }
+    .onDisappear {
+      floating?.stopFloatingVideo()
+      floating = nil
+    }
+    .onChange(of: playing != nil && MiniPlayerRules.cardShows(dock: dock), initial: true) { _, showing in
       if model.isMiniPlayerShowing != showing { model.isMiniPlayerShowing = showing }
     }
   }
 
+  private var videoTransition: AnyTransition {
+    guard !reduceMotion else { return .opacity }
+    return .asymmetric(
+      insertion: .scale(scale: 0.78, anchor: .topTrailing).combined(with: .opacity),
+      removal: .scale(scale: 0.84, anchor: .topTrailing).combined(with: .opacity).animation(.easeOut(duration: 0.2))
+    )
+  }
+
   private var arrival: AnyTransition {
-    reduceMotion ? .opacity : .opacity.combined(with: .offset(y: Self.travel))
+    guard !reduceMotion else { return .opacity }
+    let rise = AnyTransition.opacity.combined(with: .scale(scale: 0.92, anchor: .bottom)).combined(with: .offset(y: Spacing.tight))
+    return .asymmetric(insertion: rise, removal: rise.animation(Motion.contentHide.animation))
   }
 
   private func scheme(for playing: WebTab, dock: MiniPlayerDock) -> ColorScheme {

@@ -338,6 +338,11 @@ jobs:
       OUT: ${{ github.workspace }}/.ci/ios-release
       MODE: ${{ inputs.mode }}
       APP: ${{ inputs.app }}
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+      CARGO_NET_RETRY: "5"
+      CARGO_HTTP_TIMEOUT: "30"
+      GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+      GIT_HTTP_LOW_SPEED_TIME: "30"
       BUILD_INPUT: ${{ inputs.build }}
       DEFAULT_BROWSER: ${{ inputs.default_browser }}
       LAB: ${{ inputs.lab }}

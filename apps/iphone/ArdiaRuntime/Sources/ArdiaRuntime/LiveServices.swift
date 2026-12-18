@@ -118,6 +118,9 @@ public final class LiveServices {
     web.hiddenElements = LiveHiddenElements(runtime: runtime)
     web.sites = sites
     web.opensAppLinks = { [weak settings] in settings?.choice(.appLinks, as: AppLinks.self) == .app }
+    web.summarizer = OnDeviceSummarizer(isEnabled: { [weak settings] in
+      settings?.bool(.pageSummaries) ?? UserDefaults.standard.bool(forKey: OnDeviceSummarizer.enabledKey)
+    })
     web.background = SystemBackgroundWork()
     web.prewarm()
     web.blocker.source = rules
@@ -186,22 +189,29 @@ public final class LiveServices {
     let web = web
     ThemeTextures.tile = { themeTextureTile(name: $0).map { Array($0) } }
     lookWatch = Task {
-      for await (look, mac, theme, dark, pageDark) in Observations({
+      for await (look, mac, theme, dark, pageDark, iconPreview, allLooks) in Observations({
         let profiles = sync.isEnabled ? sync.view?.profiles ?? [] : []
         let space = deckSource.snapshot.currentSpaceId
         let profile = profiles.first { $0.syncId == space } ?? profiles.first(where: \.isDefault) ?? profiles.first
         let macTheme = { (appDark: Bool) in profile?.theme.flatMap { spaceTheme(theme: $0, appDark: appDark) }.map(LiveThemeMaker.saved) }
         let appearance = sync.view?.look?.appearance
+        let allLooks = Dictionary(uniqueKeysWithValues: profiles.compactMap { item in
+          LiveThemeMaker.macLook(item).map { (item.syncId, $0) }
+        })
         return (
           settings.chosenLook(syncEnabled: sync.isEnabled), LiveThemeMaker.macLook(profile), profile?.theme,
           settings.appliedDark(syncEnabled: sync.isEnabled, macAppearance: appearance, macTheme: macTheme),
-          settings.chosenDark(syncEnabled: sync.isEnabled, macAppearance: appearance)
+          settings.chosenDark(syncEnabled: sync.isEnabled, macAppearance: appearance),
+          settings.appIcon.previewName,
+          allLooks
         )
       }) {
         settings.macTheme = { appDark in theme.flatMap { spaceTheme(theme: $0, appDark: appDark) }.map(LiveThemeMaker.saved) }
+        if deckSource.spaceLooks != allLooks { deckSource.spaceLooks = allLooks }
         if model.chosenLook != look { model.chosenLook = look }
         if model.macLook != mac { model.macLook = mac }
         if model.preferredDark != dark { model.preferredDark = dark }
+        if model.appIconPreviewName != iconPreview { model.appIconPreviewName = iconPreview }
         let system = (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.screen.traitCollection.userInterfaceStyle ?? .unspecified
         web.pageStyle = pageDark.map { $0 ? .dark : .light } ?? (dark == nil ? .unspecified : system)
       }

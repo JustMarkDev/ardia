@@ -1,5 +1,6 @@
 #if os(iOS)
   import AppIntents
+  import ArdiaDesign
   import SwiftUI
 
   public struct DownloadLockScreenView: View {
@@ -14,17 +15,17 @@
     }
 
     public var body: some View {
-      VStack(alignment: .leading, spacing: 8) {
+      VStack(alignment: .leading, spacing: Spacing.tight) {
         HStack(spacing: 10) {
           DownloadGlyph(phase: state.phase)
-            .font(.title3)
-          VStack(alignment: .leading, spacing: 2) {
+            .textRole(.title).fontWeight(.regular)
+          VStack(alignment: .leading, spacing: Spacing.scale[2]) {
             Text(verbatim: state.phase == .running ? attributes.title : state.detail ?? attributes.title)
-              .font(.headline)
+              .textRole(.label)
               .lineLimit(1)
             if let subtitle = state.phase == .running ? attributes.site : state.phase == .done ? attributes.title : nil {
               Text(verbatim: subtitle)
-                .font(.subheadline)
+                .textRole(.supporting)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
             }
@@ -53,14 +54,14 @@
 
     public var body: some View {
       if state.phase == .running {
-        HStack(spacing: 12) {
-          VStack(alignment: .leading, spacing: 4) {
+        HStack(spacing: Spacing.small) {
+          VStack(alignment: .leading, spacing: Spacing.hairline) {
             if let fraction = state.fraction {
               ProgressView(value: fraction)
             }
             if let caption {
               caption
-                .font(.caption.monospacedDigit())
+                .textRole(.tiny).fontWeight(.regular).monospacedDigit()
                 .foregroundStyle(.secondary)
             }
           }

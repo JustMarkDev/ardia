@@ -29,6 +29,7 @@ nonisolated public enum SearchScopeLook {
 }
 
 struct SearchScopePill: View {
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   let scope: OmniboxScope
   let incognito: Bool
   let accent: Color
@@ -59,7 +60,7 @@ struct SearchScopePill: View {
     .fixedSize()
     .accessibilityLabel(SearchScopeLook.leaveLabel(scope))
     .accessibilityValue(scope.name)
-    .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .leading)))
+    .transition(reduceMotion ? AnyTransition.opacity : .opacity.combined(with: .scale(scale: 0.9, anchor: .leading)))
   }
 }
 

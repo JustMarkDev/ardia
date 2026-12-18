@@ -72,7 +72,7 @@ struct HistoryRow: View {
         }
       }
     }
-    .tint(.primary)
+    .buttonStyle(.ardiaRow)
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(Text("\(visit.displayTitle), \(visit.host), \(time), \(visit.fromThisDevice ? String(localized: "This iPhone") : String(localized: "Another Device"))"))
     .accessibilityAddTraits(.isButton)

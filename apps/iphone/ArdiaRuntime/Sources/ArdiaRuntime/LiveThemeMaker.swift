@@ -44,7 +44,7 @@ struct LiveThemeMaker: ThemeMaker {
     }
   }
 
-  static func saved(_ theme: StoredTheme) -> SavedTheme {
+  nonisolated static func saved(_ theme: StoredTheme) -> SavedTheme {
     SavedTheme(
       json: theme.json, accent: theme.accent, palette: theme.palette,
       mode: ArdiaSettings.ThemeMode(rawValue: theme.mode) ?? .auto, texture: ThemeTexture(rawValue: theme.texture) ?? .grain,
@@ -54,7 +54,7 @@ struct LiveThemeMaker: ThemeMaker {
       drawing: drawing(theme))
   }
 
-  static func drawing(_ theme: StoredTheme) -> ArdiaDesign.ThemeDrawing {
+  nonisolated static func drawing(_ theme: StoredTheme) -> ArdiaDesign.ThemeDrawing {
     let rgb = { (hex: String) in RGB(hexString: hex) ?? .black }
     let drawn = theme.drawing
     return ArdiaDesign.ThemeDrawing(
@@ -62,7 +62,7 @@ struct LiveThemeMaker: ThemeMaker {
       overlayAlpha: drawn.overlayAlpha, angle: drawn.angle, layerAlpha: drawn.layerAlpha, texture: drawn.texture, grainAlpha: drawn.grainAlpha)
   }
 
-  static func macLook(_ profile: ViewProfile?) -> SpaceLook? {
+  nonisolated static func macLook(_ profile: ViewProfile?) -> SpaceLook? {
     guard let profile else { return nil }
     if let theme = profile.theme, let look = SavedTheme.look({ spaceTheme(theme: theme, appDark: $0).map(saved) }) { return look }
     return LiveDeckSource.look(for: profile.color)

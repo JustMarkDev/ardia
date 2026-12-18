@@ -64,6 +64,27 @@ import Testing
     #expect(summarizer.availability() == .turnedOff)
     defaults.set(true, forKey: "pageSummaries.enabled")
     #expect(summarizer.availability() == nil)
+    var liveFlag = false
+    let wired = OnDeviceSummarizer(defaults: defaults, isEnabled: { liveFlag })
+    #expect(wired.availability() == .turnedOff)
+    liveFlag = true
+    #expect(wired.availability() == nil)
+  }
+
+  @Test func `streaming outline arrives paragraph by paragraph`() {
+    let partialLead = PageSummaryOutline("= The article argues that", finished: false)
+    #expect(partialLead.isEmpty)
+
+    let completeLead = PageSummaryOutline("= Lead sentence.\n- bolt | Speed | Loads in", finished: false)
+    #expect(completeLead.lead == "Lead sentence.")
+    #expect(completeLead.rows.isEmpty)
+
+    let completeRow = PageSummaryOutline("= Lead sentence.\n- bolt | Speed | Loads fast.\n- shield | Pri", finished: false)
+    #expect(completeRow.lead == "Lead sentence.")
+    #expect(completeRow.rows.count == 1)
+    #expect(completeRow.rows[0].symbol == "bolt")
+    #expect(completeRow.rows[0].label == "Speed")
+    #expect(completeRow.rows[0].info == "Loads fast.")
   }
 }
 

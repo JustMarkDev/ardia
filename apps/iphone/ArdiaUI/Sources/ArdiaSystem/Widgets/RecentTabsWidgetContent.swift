@@ -1,4 +1,5 @@
 #if os(iOS)
+  import ArdiaDesign
   import SwiftUI
   import WidgetKit
 
@@ -42,14 +43,14 @@
           ArdiaLogoMark(outline: false)
             .frame(width: 18, height: 14)
         }
-        Spacer(minLength: 8)
+        Spacer(minLength: Spacing.tight)
         Text(verbatim: tab.displayTitle)
-          .font(.subheadline.weight(.semibold))
+          .textRole(.supporting).fontWeight(.semibold)
           .foregroundStyle(.primary)
           .lineLimit(3)
         if let host = tab.host {
           Text(verbatim: host)
-            .font(.caption)
+            .textRole(.tiny).fontWeight(.regular)
             .foregroundStyle(.secondary)
             .lineLimit(1)
         }
@@ -62,9 +63,9 @@
       VStack(alignment: .leading, spacing: 10) {
         HStack(spacing: 5) {
           Image(systemName: "square.on.square")
-            .font(.caption.weight(.semibold))
+            .textRole(.tiny).fontWeight(.semibold)
           Text("Recent Tabs")
-            .font(.caption.weight(.semibold))
+            .textRole(.tiny).fontWeight(.semibold)
             .lineLimit(1)
           Spacer(minLength: 0)
           ArdiaLogoMark(outline: false)
@@ -75,7 +76,6 @@
         ForEach(snapshot.recentTabs.prefix(MacTabsLayout.rowLimit(size: size, roomyType: typeSize <= .large))) { tab in
           if let destination = Self.link(for: tab, key: key) {
             Link(destination: destination) { MacTabRow(tab: tab) }
-              .buttonStyle(.plain)
           }
         }
         Spacer(minLength: 0)

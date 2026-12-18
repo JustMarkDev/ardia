@@ -6,6 +6,7 @@ nonisolated public enum SearchOutcome: Hashable, Sendable {
   case switchTab(id: String)
   case copy(String)
   case browseForMe(String)
+  case settings(page: String?)
   case fillField(String)
   case refused
   case nothing

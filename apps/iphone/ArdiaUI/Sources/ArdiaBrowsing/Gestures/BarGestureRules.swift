@@ -8,11 +8,15 @@ nonisolated public enum BarGestureKind: Hashable, Sendable {
 }
 
 nonisolated public enum BarGestureRules {
+  public static let pagerBias: CGFloat = 1.1
+  public static let pullBias: CGFloat = 1.25
+
   public static func intent(translation: CGSize, pullEnabled: Bool, pagerEnabled: Bool) -> BarGestureKind {
     let across = abs(translation.width)
     let up = -translation.height
-    if pagerEnabled, across > abs(translation.height) { return .pager }
-    if pullEnabled, up > across { return .deckPull }
+    let vertical = abs(translation.height)
+    if pagerEnabled, across > vertical * (pullEnabled ? pagerBias : 1) { return .pager }
+    if pullEnabled, up > across * pullBias { return .deckPull }
     return .none
   }
 }

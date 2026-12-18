@@ -58,7 +58,7 @@ import Testing
   }
 
   @Test func passwordsFootersAreBrief() {
-    #expect(SettingsCopy.passwordsFillFooter == "Only in Ardia, including private tabs. Requires Face ID or your passcode.")
+    #expect(SettingsCopy.passwordsFillFooter == "Use your Mac’s passwords in regular Ardia tabs only. Requires Face ID or your passcode.")
     #expect(SettingsCopy.offerToSaveFooter(neverSaved: 0) == "Saved passwords sync to your Mac. No prompts in private tabs.")
     #expect(SettingsCopy.offerToSaveFooter(neverSaved: 1) == "Saved passwords sync to your Mac. No prompts in private tabs. 1 site is never offered.")
     #expect(SettingsCopy.offerToSaveFooter(neverSaved: 1200) == "Saved passwords sync to your Mac. No prompts in private tabs. 1,200 sites are never offered.")

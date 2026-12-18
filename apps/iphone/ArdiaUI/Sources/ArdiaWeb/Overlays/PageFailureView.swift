@@ -27,30 +27,23 @@ public struct PageFailureView: View {
     } description: {
       Text(failure.message)
     } actions: {
-      Button(action: retry) {
-        Text(String(localized: "Try Again"))
-          .opacity(isRetrying ? 0 : 1)
-          .overlay {
-            if isRetrying { ProgressView() }
-          }
-      }
-      .buttonStyle(.glass)
-      .controlSize(.large)
-      .disabled(isRetrying)
+      Button(String(localized: "Try Again"), action: retry)
+        .buttonStyle(.ardia(.secondary))
+        .loading(isRetrying)
       if failure.canVisitAnyway {
         if showsDetails {
           Text(PageFailure.untrustedDetails)
-            .font(.footnote)
-            .foregroundStyle(.secondary)
+            .textRole(.caption)
+            .foregroundStyle(SemanticColor.supporting.scheme.style)
             .multilineTextAlignment(.center)
             .transition(.opacity)
           Button(String(localized: "Visit Website")) { confirmsVisit = true }
-            .buttonStyle(.borderless)
+            .buttonStyle(.ardia(.borderless))
         } else {
           Button(String(localized: "Show Details")) {
             withAnimation(Motion.fade) { showsDetails = true }
           }
-          .buttonStyle(.borderless)
+          .buttonStyle(.ardia(.borderless))
         }
       }
     }

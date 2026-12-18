@@ -136,7 +136,7 @@ struct ArchiveRow: View {
         Text(tab.host.isEmpty ? tab.url : tab.host)
       }
     }
-    .tint(.primary)
+    .buttonStyle(.ardiaRow)
     .accessibilityHint("Reopens the tab.")
     .linkMenu(title: tab.displayTitle, url: tab.url, host: tab.host, open: onOpen) {
       Divider()

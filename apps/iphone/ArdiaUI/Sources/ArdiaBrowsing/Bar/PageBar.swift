@@ -6,6 +6,8 @@ import SwiftUI
 
 struct BarActions {
   var openDeck: () -> Void
+  var newTab: () -> Void
+  var newIncognitoTab: () -> Void
   var editAddress: () -> Void
   var pageMenu: () -> Void
   var expand: () -> Void
@@ -44,12 +46,9 @@ struct PageBar: View {
 
   @Environment(\.searchMorphNamespace) private var morph
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.glassClarity) private var clarity
   @State private var labelWidth: CGFloat = 100
   @State private var labelSlot: CGFloat = 200
-
-  private var hostSize: CGFloat { FixedFont.barHost.scaledSize(fontScale: Typography.fontScale(for: dynamicTypeSize)) }
 
   private var fold: CGFloat { presentation == .folded ? 1 : 0 }
   private var hidden: Bool { presentation == .hidden }
@@ -59,7 +58,10 @@ struct PageBar: View {
   var body: some View {
     GlassEffectContainer(spacing: GlassTokens.barMergeSpacing) {
       ZStack {
-        row
+        if presentation == .expanded {
+          row
+            .transition(.opacity)
+        }
         if reduceMotion {
           addressShape
             .id(presentation == .folded)
@@ -74,7 +76,7 @@ struct PageBar: View {
     .opacity(hidden ? 0 : 1)
     .allowsHitTesting(!hidden)
     .accessibilityHidden(hidden)
-    .animation(Motion.snap.animation(reduceMotion: reduceMotion), value: presentation)
+    .animation(Motion.layout.animation(reduceMotion: reduceMotion), value: presentation)
     .animation(Motion.layout.animation(reduceMotion: reduceMotion), value: showsForward)
     .animation(Motion.layout.animation(reduceMotion: reduceMotion), value: pillShift)
     .incognitoGlassScheme(incognito)
@@ -87,39 +89,43 @@ struct PageBar: View {
   }
 
   private var row: some View {
-    let slide = reduceMotion ? 0 : geometry.sideSlide * fold
-    let scale = reduceMotion ? 1 : 1 - (1 - BarGeometry.foldScale) * fold
-    let shown = fold < 0.5
     let nav = geometry.navButton(forward: showsForward)
+    let plus = geometry.plusButton
     return ZStack {
-      tabsButton
-        .frame(width: geometry.control, height: geometry.control)
-        .overlay { PullGhost(fold: fold) { bar in PullLeadingGhost(spaces: bar.spaces) } }
-        .materializedGlass(shown, glass, in: .circle, clarity: clarity)
-        .position(x: geometry.tabsButton.midX + slide, y: geometry.tabsButton.midY)
       navButton
         .frame(width: nav.width, height: geometry.control)
-        .overlay(alignment: .trailing) {
+        .overlay(alignment: .leading) {
+          PullGhost(fold: fold) { bar in
+            PullLeadingGhost(spaces: bar.spaces)
+              .frame(width: geometry.control, height: geometry.control)
+          }
+        }
+        .clipShape(.capsule)
+        .materializedGlass(true, glass, in: .capsule, clarity: clarity)
+        .position(x: nav.midX, y: nav.midY)
+      plusButton
+        .frame(width: plus.width, height: geometry.control)
+        .overlay {
           PullGhost(fold: fold) { _ in
             Image(systemName: "plus")
               .font(.system(size: BarGlyph.deckGhost, weight: .medium))
               .frame(width: geometry.control, height: geometry.control)
           }
         }
-        .clipShape(.capsule)
-        .materializedGlass(shown, glass, in: .capsule, clarity: clarity)
-        .position(x: nav.midX - slide, y: nav.midY)
+        .handedOff(hiddenAnchor == .barPlus)
+        .materializedGlass(true, glass, in: .circle, handedOff: hiddenAnchor == .barPlus, clarity: clarity)
+        .searchAnchor(.barPlus, shape: .circle, glyph: .symbol("plus"), tint: anchorTint)
+        .modifier(MorphID(id: .barPlus, namespace: morph))
+        .position(x: plus.midX, y: plus.midY)
     }
     .frame(width: geometry.screen.width, height: geometry.screen.height)
-    .scaleEffect(scale, anchor: UnitPoint(x: 0.5, y: geometry.centerY / max(geometry.screen.height, 1)))
-    .opacity(reduceMotion ? 1 - fold : 1)
-    .allowsHitTesting(fold == 0)
-    .accessibilityHidden(fold > 0)
   }
 
-  private var tabsButton: some View {
-    Button(action: actions.openDeck) {
-      TabCountGlyph(count: tabCount)
+  private var plusButton: some View {
+    Button(action: actions.newTab) {
+      Image(systemName: "plus")
+        .font(.system(size: BarGlyph.plus, weight: .medium))
+        .foregroundStyle(.primary)
         .frame(width: geometry.control, height: geometry.control)
         .contentShape(.rect)
         .opacity(1 - fold)
@@ -127,25 +133,30 @@ struct PageBar: View {
     }
     .buttonStyle(.ardiaGlyphOnGlass)
     .roundMenuPreview()
-    .contextMenu { tabsMenu }
-    .accessibilityLabel(String(localized: "Tabs"))
+    .contextMenu { plusMenu }
+    .accessibilityLabel(String(localized: "New Tab"))
     .accessibilityShowsLargeContentViewer {
-      Label(String(localized: "Tabs"), systemImage: "square.on.square")
+      Label(String(localized: "New Tab"), systemImage: "plus")
     }
     .accessibilityValue(tabCount == 1 ? String(localized: "1 tab") : String(localized: "\(tabCount) tabs"))
-    .accessibilityHint(String(localized: "Touch and hold for recent tabs."))
+    .accessibilityHint(String(localized: "Touch and hold for tab options. Swipe up on the address bar for tabs."))
+    .accessibilityAction(named: String(localized: "Show Tabs"), actions.openDeck)
     .accessibilityAction(named: String(localized: "Previous Tab"), actions.previousTab)
     .accessibilityAction(named: String(localized: "Next Tab"), actions.nextTab)
   }
 
   @ViewBuilder
-  private var tabsMenu: some View {
-    ForEach(recentTabs) { tab in
-      Button(tab.title, systemImage: tab.isPrivate ? "eyes" : "globe") { actions.selectTab(tab.id) }
-    }
+  private var plusMenu: some View {
+    Button(String(localized: "New Tab"), systemImage: "plus", action: actions.newTab)
+    Button(String(localized: "New Incognito Tab"), systemImage: "eyes", action: actions.newIncognitoTab)
+    Button(String(localized: "Show Tabs"), systemImage: "square.on.square", action: actions.openDeck)
     if !recentTabs.isEmpty {
       Divider()
+      ForEach(recentTabs) { tab in
+        Button(tab.title, systemImage: tab.isPrivate ? "eyes" : "globe") { actions.selectTab(tab.id) }
+      }
     }
+    Divider()
     Button(String(localized: "Close Tab"), systemImage: "xmark", role: .destructive, action: actions.closeTab)
   }
 
@@ -163,7 +174,7 @@ struct PageBar: View {
         }
         .contentShape(.rect)
       }
-      .buttonStyle(.plain)
+      .buttonStyle(.ardiaGlyphOnGlass)
       .accessibilityLabel(String(localized: "Address"))
       .accessibilityValue(page.spokenAddress)
       .accessibilityHint(String(localized: "Opens search with this page’s address. Touch and hold for link options."))
@@ -207,9 +218,9 @@ struct PageBar: View {
         .accessibilityHidden(true)
     }
     .frame(width: frame.width, height: height)
+    .background { loadingLine.modifier(PullGlyphs()) }
     .overlay(alignment: .leading) { sharedLabel.modifier(PullGlyphs()) }
     .background { measuredLabel }
-    .overlay(alignment: .bottom) { loadingLine.modifier(PullGlyphs()) }
     .clipShape(.capsule)
     .presentationSource(.reader)
     .handedOff(hiddenAnchor == .address)
@@ -224,7 +235,7 @@ struct PageBar: View {
         Button(action: actions.expand) {
           Color.clear.contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.ardiaGlyphOnGlass)
         .accessibilityLabel(String(localized: "Show Toolbar"))
         .accessibilityValue(page.spokenAddress)
         .accessibilityHint(String(localized: "Touch and hold for link options."))
@@ -285,9 +296,8 @@ struct PageBar: View {
 
   private var loadingLine: some View {
     LoadingLine(page: page, color: lineColor, reduceMotion: reduceMotion)
-    .frame(height: 8)
-    .allowsHitTesting(false)
-    .accessibilityHidden(true)
+      .allowsHitTesting(false)
+      .accessibilityHidden(true)
   }
 
   @ViewBuilder
@@ -310,9 +320,11 @@ struct PageBar: View {
   private func addressLabel<Host: View>(siteIcon: CGFloat, @ViewBuilder host: () -> Host) -> some View {
     HStack(spacing: 0) {
       if incognito {
-        IncognitoEyes(size: IncognitoEyes.Size.bar)
+        let eyeSize: CGFloat = fold == 1 ? 15 : 18
+        let eyeBox: CGFloat = fold == 1 ? 18 : 22
+        IncognitoEyes(size: eyeSize)
           .foregroundStyle(.primary)
-          .frame(width: 28, height: 28)
+          .frame(width: eyeBox, height: eyeBox)
           .padding(.trailing, BarLabel.spacing)
       }
       leadingMark(size: FaviconSize.bar, lockSize: 14.72, siteIcon: siteIcon)
@@ -323,7 +335,7 @@ struct PageBar: View {
   }
 
   private var sharedLabel: some View {
-    addressLabel(siteIcon: fold) { HostText(host: page.barHost, font: .system(size: hostSize)) }
+    addressLabel(siteIcon: fold) { HostText(host: page.barHost).fixedFont(.barHost) }
       .frame(width: fold == 1 ? labelWidth : labelSlot, alignment: fold == 1 ? .leading : .center)
       .scaleEffect(fold == 1 ? BarLabel.pillScale : 1, anchor: .leading)
       .padding(.leading, fold == 1 ? BarLabel.pillLeading : geometry.control)
@@ -332,7 +344,7 @@ struct PageBar: View {
   }
 
   private var measuredLabel: some View {
-    addressLabel(siteIcon: 1) { Text(page.barHost).font(.system(size: hostSize)).lineLimit(1) }
+    addressLabel(siteIcon: 1) { Text(page.barHost).fixedFont(.barHost).lineLimit(1) }
       .fixedSize()
       .hidden()
       .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { labelWidth = $0 }
@@ -404,13 +416,14 @@ private struct PullSearchGhost: View {
 
 private enum BarLabel {
   static let pillLeading: CGFloat = Spacing.small
-  static let pillScale: CGFloat = 13.5 / 15
+  static let pillScale = FixedFont.pillHost.size / FixedFont.barHost.size
   static let spacing: CGFloat = 6
 }
 
 private enum BarGlyph {
   static let pointPerSide: CGFloat = 0.78
   static let nav: CGFloat = 19 * pointPerSide
+  static let plus: CGFloat = 22 * pointPerSide
   static let search: CGFloat = 17 * pointPerSide
   static let menu: CGFloat = 23.3 * pointPerSide
   static let deckGhost: CGFloat = 18
@@ -438,15 +451,14 @@ extension Color {
 
 struct HostText: View {
   let host: String
-  let font: Font
 
   var body: some View {
     let candidates = PageHost.fittingCandidates(host)
     ViewThatFits(in: .horizontal) {
       ForEach(candidates, id: \.self) { candidate in
-        Text(candidate).font(font).lineLimit(1).fixedSize()
+        Text(candidate).lineLimit(1).fixedSize()
       }
-      Text(candidates.last ?? host).font(font).lineLimit(1).truncationMode(.head)
+      Text(candidates.last ?? host).lineLimit(1).truncationMode(.head)
     }
     .accessibilityLabel(host)
   }

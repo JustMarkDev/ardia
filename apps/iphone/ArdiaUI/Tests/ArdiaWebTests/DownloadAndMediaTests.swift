@@ -47,6 +47,18 @@ import Testing
 }
 
 @Suite struct MediaReportTests {
+  @Test func `manual pop out requires a supported playing inline video`() throws {
+    func canPopOut(state: String = "playing", video: Bool = true, supported: Bool = true, floating: Bool = false) throws -> Bool {
+      let report = try #require(MediaReport.parse(["state": state, "video": video, "canPip": supported, "pip": floating]))
+      return report.canPopOut
+    }
+    #expect(try canPopOut())
+    #expect(try !canPopOut(state: "paused"))
+    #expect(try !canPopOut(video: false))
+    #expect(try !canPopOut(supported: false))
+    #expect(try !canPopOut(floating: true))
+  }
+
   @Test func `a well formed report parses`() throws {
     let report = try #require(MediaReport.parse(["state": "playing", "title": "Song", "artist": "A", "duration": 200.0, "position": 12.5, "rate": 1.0, "video": true]))
     #expect(report.state == .playing)

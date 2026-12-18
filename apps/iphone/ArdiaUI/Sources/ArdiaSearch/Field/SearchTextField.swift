@@ -1,8 +1,7 @@
-import ArdiaDesign
 import SwiftUI
 
 nonisolated enum SearchFieldCopy {
-  static let placeholder = "Search…"
+  static let placeholder = "Search or enter website"
   static let label = "Search or Enter Address"
 }
 
@@ -81,7 +80,7 @@ struct SearchTextField: UIViewRepresentable {
       field.font = font
       field.attributedPlaceholder = NSAttributedString(
         string: placeholder,
-        attributes: [.foregroundColor: UIColor(SemanticColor.supporting.color), .font: font]
+        attributes: [.foregroundColor: UIColor.tertiaryLabel, .font: font]
       )
     }
     field.keyboardAppearance = incognito ? .dark : .default

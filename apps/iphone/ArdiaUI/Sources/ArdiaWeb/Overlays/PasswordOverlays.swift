@@ -23,19 +23,19 @@ public struct PasswordSaveBanner: View {
       HStack(alignment: dynamicTypeSize.isAccessibilitySize ? .top : .center, spacing: Spacing.small) {
         if !dynamicTypeSize.isAccessibilitySize {
           Image(systemName: "key.fill")
-            .font(.subheadline.weight(.semibold))
+            .textRole(.supporting).fontWeight(.semibold)
             .foregroundStyle(.tint)
             .frame(width: keySide, height: keySide)
             .background(.tint.opacity(0.14), in: .circle)
             .accessibilityHidden(true)
         }
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: Spacing.scale[2]) {
           Text(offer.title)
-            .font(.headline)
+            .textRole(.label)
             .accessibilityAddTraits(.isHeader)
           Text(offer.detail)
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
+            .textRole(.supporting)
+            .foregroundStyle(SemanticColor.supporting.scheme.style)
             .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
             .truncationMode(.middle)
         }
@@ -43,8 +43,8 @@ public struct PasswordSaveBanner: View {
         Button { answer(nil) } label: {
           Label(String(localized: "Not Now"), systemImage: "xmark")
             .labelStyle(.iconOnly)
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.secondary)
+            .textRole(.supporting).fontWeight(.semibold)
+            .foregroundStyle(SemanticColor.supporting.scheme.style)
             .frame(minWidth: HitTarget.minimum, minHeight: HitTarget.minimum)
             .contentShape(.rect)
         }
@@ -54,7 +54,7 @@ public struct PasswordSaveBanner: View {
       choices
     }
     .padding(OverlayMetrics.padding)
-    .glassEffect(.regular, in: .rect(cornerRadius: OverlayMetrics.bannerCorner, style: .continuous))
+    .clarityGlass(.regular, in: .rect(cornerRadius: OverlayMetrics.bannerCorner, style: .continuous))
     .containerShape(.rect(cornerRadius: OverlayMetrics.bannerCorner, style: .continuous))
     .frame(maxWidth: OverlayMetrics.bannerWidth)
     .padding(.horizontal, Spacing.small)
@@ -70,7 +70,7 @@ public struct PasswordSaveBanner: View {
       HStack(spacing: Spacing.tight) { choiceButtons(lines: 1) }
       VStack(spacing: Spacing.tight) { choiceButtons(lines: nil) }
     }
-    .font(.subheadline.weight(.semibold))
+    .textRole(.supporting).fontWeight(.semibold)
     .controlSize(.large)
     .buttonBorderShape(.capsule)
   }
@@ -159,7 +159,7 @@ public struct PasswordFillPill: View {
 
   private var label: some View {
     Label(offer.title, systemImage: "key.fill")
-      .font(.body.weight(.medium))
+      .textRole(.body).fontWeight(.medium)
       .lineLimit(1)
       .frame(minWidth: OverlayMetrics.pillMinimumWidth)
   }

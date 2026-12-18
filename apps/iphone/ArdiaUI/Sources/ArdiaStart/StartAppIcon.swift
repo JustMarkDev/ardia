@@ -12,6 +12,7 @@ nonisolated enum StartIconMetrics {
 
 struct StartAppIcon: View {
   let incognito: Bool
+  let previewName: String
   let open: () -> Void
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -22,30 +23,38 @@ struct StartAppIcon: View {
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: StartIconMetrics.corner, style: .continuous)
-    artwork
-      .frame(width: StartIconMetrics.side, height: StartIconMetrics.side)
-      .background(StartIconMetrics.fill, in: shape)
-      .clipShape(shape)
-      .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
-      .pressEffect(.filled, isPressed: touching && !lifted)
-      .scaleEffect(lifted && !reduceMotion ? StartIconToy.liftScale : 1)
-      .rotationEffect(.degrees(reduceMotion ? 0 : StartIconToy.tilt(for: offset)))
-      .offset(offset)
-      .contentShape(shape)
-      .gesture(drag)
-      .onChange(of: touching) { _, touching in
-        if !touching, slop != nil { release(translation: .zero, velocity: .zero) }
+    Group {
+      if incognito {
+        IncognitoEyes(isOpen: false, size: StartIconMetrics.side * 0.82)
+          .foregroundStyle(SemanticColor.text.scheme.style)
+          .frame(width: StartIconMetrics.side, height: StartIconMetrics.side)
+      } else {
+        artwork
+          .frame(width: StartIconMetrics.side, height: StartIconMetrics.side)
+          .background(StartIconMetrics.fill, in: shape)
+          .clipShape(shape)
+          .shadow(color: .black.opacity(0.14), radius: 10, y: 4)
       }
-      .accessibilityElement()
-      .accessibilityLabel(incognito ? "New Incognito Tab" : "New Tab")
-      .accessibilityAddTraits(.isButton)
-      .accessibilityAction { open() }
+    }
+    .scaleEffect(touching && !lifted && !reduceMotion ? 0.94 : 1)
+    .scaleEffect(lifted && !reduceMotion ? StartIconToy.liftScale : 1)
+    .rotationEffect(.degrees(reduceMotion ? 0 : StartIconToy.tilt(for: offset)))
+    .offset(offset)
+    .contentShape(shape)
+    .gesture(drag)
+    .onChange(of: touching) { _, touching in
+      if !touching, slop != nil { release(translation: .zero, velocity: .zero) }
+    }
+    .accessibilityElement()
+    .accessibilityLabel(incognito ? "New Incognito Tab" : "New Tab")
+    .accessibilityAddTraits(.isButton)
+    .accessibilityAction { open() }
   }
 
   @ViewBuilder
   private var artwork: some View {
     #if canImport(UIKit)
-    if let image = UIImage(named: "StartAppIcon") {
+    if let image = UIImage(named: previewName) ?? UIImage(named: "StartAppIcon") {
       Image(uiImage: image).resizable().interpolation(.high).scaledToFill()
     } else {
       StartIconMetrics.fill

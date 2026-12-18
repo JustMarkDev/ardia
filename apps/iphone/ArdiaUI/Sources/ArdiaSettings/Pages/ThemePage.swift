@@ -21,14 +21,12 @@ struct ThemePage: View {
         ThemePreview(look: model.spaceLook, drawing: locked ? model.spaceLook.theme(dark: dark) : theme?.drawing, dark: dark)
           .listRowInsets(EdgeInsets())
           .accessibilityIdentifier("themePreview")
-      } header: {
-        Text("Preview")
       } footer: {
-        if locked { Text("Following your Mac’s theme.") }
+        if locked { Text("Following your Mac’s theme.").textRole(.tiny) }
       }
       if locked {
         Section {
-          Button(String(localized: "Stop matching to edit")) { services.stopMatching(shown: model.spaceLook) }
+          SettingsActionRow(title: String(localized: "Stop matching to edit"), systemImage: "paintbrush.fill") { services.stopMatching(shown: model.spaceLook) }
         }
       }
       if let theme {
@@ -48,7 +46,7 @@ struct ThemePage: View {
               }
             }
             HStack(spacing: Spacing.small) {
-              Text("\(stops.count) of \(ThemeChoice.maxStops) colors").foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+              Text("\(stops.count) of \(ThemeChoice.maxStops) colors").foregroundStyle(SemanticColor.supporting.scheme.style).frame(maxWidth: .infinity, alignment: .leading)
               stepper("minus", label: String(localized: "Remove Color"), enabled: stops.count > 1) {
                 apply(.removeStop(index), settle: true, to: theme, dark: dark)
                 selected = max(0, index - 1)
@@ -60,37 +58,37 @@ struct ThemePage: View {
             }
             LabeledContent(String(localized: "Direction")) {
               HStack(spacing: Spacing.small) {
-                Text("\(Int(theme.angle.rounded()))°").monospacedDigit().foregroundStyle(.secondary)
+                Text("\(Int(theme.angle.rounded()))°").monospacedDigit().foregroundStyle(SemanticColor.supporting.scheme.style)
                 DirectionDial(angle: theme.angle) { apply(.angle($0), settle: $1, to: theme, dark: dark) }
               }
             }
+            Picker(selection: Binding(get: { theme.mode }, set: { apply(.mode($0), settle: true, to: theme, dark: dark) })) {
+              ForEach(ThemeMode.allCases) { Text($0.title).tag($0) }
+            } label: {
+              TileLabel(title: String(localized: "Mode"), systemImage: "circle.lefthalf.filled", tint: SettingsTint.indigo)
+            }
+            .pickerStyle(.menu)
           } header: {
             Text("Colors")
           } footer: {
             if let editsDark = theme.editsDark {
               Text(editsDark ? "Separate light and dark looks. Editing keeps the dark one." : "Separate light and dark looks. Editing keeps the light one.")
+                .textRole(.tiny)
+            } else if theme.keptReadable {
+              Text(dark ? "Kept dark so text stays readable." : "Kept light so text stays readable.")
+                .textRole(.tiny)
             }
           }
           Section(String(localized: "Effects")) {
             ThemeSlider(title: String(localized: "Intensity"), value: theme.intensity) { apply(.intensity($0), settle: $1, to: theme, dark: dark) }
             ThemeSlider(title: String(localized: "Pass-Through Blur"), value: theme.translucency) { apply(.translucency($0), settle: $1, to: theme, dark: dark) }
             ThemeSlider(title: String(localized: "Noise"), value: theme.grain) { apply(.grain($0), settle: $1, to: theme, dark: dark) }
-            Picker(String(localized: "Texture"), selection: Binding(get: { theme.texture }, set: { apply(.texture($0), settle: true, to: theme, dark: dark) })) {
+            Picker(selection: Binding(get: { theme.texture }, set: { apply(.texture($0), settle: true, to: theme, dark: dark) })) {
               ForEach(ThemeTexture.allCases) { Text($0.title).tag($0) }
+            } label: {
+              TileLabel(title: String(localized: "Texture"), systemImage: "square.grid.3x3.fill", tint: SettingsTint.purple)
             }
             .pickerStyle(.menu)
-          }
-          Section {
-            Picker(String(localized: "Mode"), selection: Binding(get: { theme.mode }, set: { apply(.mode($0), settle: true, to: theme, dark: dark) })) {
-              ForEach(ThemeMode.allCases) { Text($0.title).tag($0) }
-            }
-            .pickerStyle(.menu)
-          } header: {
-            Text("Appearance")
-          } footer: {
-            if theme.keptReadable {
-              Text(dark ? "Kept dark so text stays readable." : "Kept light so text stays readable.")
-            }
           }
         }
         .disabled(locked)
@@ -104,11 +102,14 @@ struct ThemePage: View {
   private func stepper(_ symbol: String, label: String, enabled: Bool, action: @escaping () -> Void) -> some View {
     Button(action: action) {
       Image(systemName: symbol)
-        .font(.system(size: 13, weight: .semibold))
+        .font(.system(size: TextRole.caption.referenceSize, weight: .semibold))
+        .foregroundStyle(SemanticColor.accent.scheme.style)
         .frame(width: 28, height: 28)
-        .background(Color(uiColor: .tertiarySystemFill), in: .circle)
+        .background(SemanticColor.rest.color, in: .circle)
+        .frame(width: HitTarget.minimum, height: HitTarget.minimum)
     }
-    .buttonStyle(.borderless)
+    .buttonStyle(.ardiaFilled)
+    .opacity(enabled ? 1 : LoadingPresentation.disabledOpacity)
     .disabled(!enabled)
     .accessibilityLabel(Text(label))
   }
@@ -161,7 +162,7 @@ struct ThemeSlider: View {
       HStack {
         Text(title)
         Spacer(minLength: Spacing.small)
-        Text(current, format: .percent.precision(.fractionLength(0))).monospacedDigit().foregroundStyle(.secondary)
+        Text(current, format: .percent.precision(.fractionLength(0))).monospacedDigit().foregroundStyle(SemanticColor.supporting.scheme.style)
       }
       .accessibilityHidden(true)
       Slider(value: Binding(get: { current }, set: { shown = $0; change($0, false) }), in: 0...1) {

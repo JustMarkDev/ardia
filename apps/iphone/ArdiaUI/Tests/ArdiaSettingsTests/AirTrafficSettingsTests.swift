@@ -10,11 +10,13 @@ struct AirTrafficSettingsTests {
     SpaceEntry(id: "work", name: "Work", look: SpaceLook(preset: .orange)),
   ]
 
-  @Test func `the page has a route and a root row`() {
+  @Test func `the page has a route under General`() {
     #expect(SettingsPage(name: "airTraffic") == .airTraffic)
     #expect(SettingsPage.airTraffic.title == "Air Traffic Control")
+    #expect(SettingsPage.airTraffic.parents == [.general])
+    #expect(SettingsPage.airTraffic.tile.systemImage == "airplane")
     #expect(SettingsPage.airTraffic.isOffered(SettingsOffers(sync: false)))
-    #expect(SettingsRootRow.rows(SettingsOffers()).contains { $0.page == .airTraffic && $0.systemImage == "airplane" })
+    #expect(SettingsSearchIndex(services: DemoSettingsServices()).matches("air traffic").first?.page == .airTraffic)
   }
 
   @Test func `a new rule starts as an empty site rule for the first space`() {

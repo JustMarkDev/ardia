@@ -43,15 +43,15 @@ struct LibraryView: View {
           }
           .sharedBackgroundVisibility(.hidden)
         }
-        if section == .downloads {
-          ToolbarItem(placement: .primaryAction) {
-            Button("Delete All", systemImage: "trash", role: .destructive) { confirmingDeleteDownloads = true }
-              .disabled(!hasFiles)
-          }
-        }
         ToolbarItem(placement: .confirmationAction) {
           Button("Done") { dismiss() }
             .fontWeight(.semibold)
+        }
+        if section == .downloads, hasFiles {
+          ToolbarItem(placement: .bottomBar) {
+            Button("Delete All Downloads", systemImage: "trash", role: .destructive) { confirmingDeleteDownloads = true }
+              .foregroundStyle(SemanticColor.destructive.color)
+          }
         }
       }
       .onPreferenceChange(LibraryHasFilesKey.self) { hasFiles = $0 }

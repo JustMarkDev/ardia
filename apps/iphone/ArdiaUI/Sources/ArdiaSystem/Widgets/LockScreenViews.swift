@@ -1,4 +1,5 @@
 #if os(iOS)
+  import ArdiaDesign
   import SwiftUI
   import WidgetKit
 
@@ -15,7 +16,8 @@
       ZStack {
         AccessoryWidgetBackground()
         Image(systemName: isVoice ? "mic.fill" : "magnifyingglass")
-          .font(.system(size: 24, weight: .semibold))
+          .fixedFont(.init(size: 24, weight: .semibold))
+          .dynamicTypeSize(.large)
       }
       .widgetURL((isVoice ? SystemLink.voiceSearch : SystemLink.search(query: nil)).url(signedWith: key))
       .accessibilityElement(children: .ignore)
@@ -31,18 +33,19 @@
     }
 
     public var body: some View {
-      HStack(spacing: 8) {
+      HStack(spacing: Spacing.tight) {
         Image(systemName: "magnifyingglass")
-          .font(.system(size: 20, weight: .semibold))
+          .textRole(.title)
+          .dynamicTypeSize(.large)
           .frame(width: 38, height: 38)
           .background(.fill.secondary, in: .circle)
           .accessibilityHidden(true)
         VStack(alignment: .leading, spacing: 0) {
           Text("Ardia")
-            .font(.headline)
+            .textRole(.label)
             .widgetAccentable()
           Text("Search the Web")
-            .font(.caption)
+            .textRole(.tiny).fontWeight(.regular)
             .lineLimit(2)
             .foregroundStyle(.secondary)
         }

@@ -1,3 +1,4 @@
+import ArdiaShell
 import Foundation
 import Observation
 
@@ -12,6 +13,7 @@ public final class DemoSettingsServices: SettingsServices {
   public var filterLists = DemoSettingsServices.lists
   public var myFilters = ""
   public var trustedHosts: [String] = ["news.ycombinator.com", "nytimes.com"]
+  public var siteEntries: [String: SiteEntry] = [:]
   public var sitePermissions = [SitePermissionRow(host: "meet.google.com", kinds: ["camera", "microphone"]), SitePermissionRow(host: "maps.apple.com", kinds: ["location"])]
   public var engines = DemoSettingsServices.builtInEngines
   public var syncedEngine: String?
@@ -34,6 +36,19 @@ public final class DemoSettingsServices: SettingsServices {
 
   public func set(_ key: SettingsKey, to value: SettingsValue) {
     storage.set(key, to: value)
+  }
+
+  public func updateSite(_ host: String, _ change: (inout SiteEntry) -> Void) {
+    let key = SiteStore.normalize(host)
+    guard !key.isEmpty else { return }
+    var entry = siteEntries[key] ?? SiteEntry()
+    change(&entry)
+    siteEntries[key] = entry.isEmpty ? nil : entry
+  }
+
+  public func setTrustedHosts(_ hosts: [String]) -> Bool {
+    trustedHosts = hosts
+    return true
   }
 
   public func checkPhrase(_ text: String) -> PhraseStatus {

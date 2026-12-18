@@ -5,7 +5,7 @@ import Testing
 struct StartLeadingTests {
   @Test(arguments: [
     (true, false, StartLeading.tabs),
-    (true, true, StartLeading.tabs),
+    (true, true, StartLeading.spaces),
     (false, true, StartLeading.spaces),
     (false, false, StartLeading.archive),
   ])

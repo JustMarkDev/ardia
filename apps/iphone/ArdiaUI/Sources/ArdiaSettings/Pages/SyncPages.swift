@@ -4,6 +4,7 @@ import SwiftUI
 
 struct SyncPage: View {
   let services: any SettingsServices
+  @Binding var path: [SettingsPage]
   @Environment(\.settingsActions) private var actions
   @Environment(\.haptics) private var haptics
   @State private var confirmingStop = false
@@ -17,42 +18,57 @@ struct SyncPage: View {
     Form {
       SettingsHeroView(title: SettingsPage.sync.title, subtitle: SettingsCopy.syncHero(sync), systemImage: "macbook.and.iphone", tint: SettingsTint.blue) {
         if off {
-          NavigationLink(value: SettingsPage.syncConnect) {
-            Text("Connect to Your Mac")
-              .font(.body.weight(.semibold))
-              .frame(maxWidth: .infinity, minHeight: 34)
+          Button { path.append(.syncConnect) } label: {
+            Text(SettingsPage.syncConnect.title)
+              .textRole(.label)
+              .lineLimit(nil)
+              .multilineTextAlignment(.center)
+              .fixedSize(horizontal: false, vertical: true)
+              .frame(maxWidth: .infinity)
           }
-          .buttonStyle(.borderedProminent)
-          .controlSize(.large)
+          .buttonStyle(.ardia(.primary, fullWidth: true))
+          .padding(.top, Spacing.tight)
+        } else if sync.isEnabled && sync.attention != .reset {
+          Button {
+            Task { await syncNow() }
+          } label: {
+            Label(services.isBusy.contains(.syncing) ? String(localized: "Syncing…") : String(localized: "Sync Now"), systemImage: "arrow.triangle.2.circlepath")
+              .textRole(.label)
+          }
+          .buttonStyle(.ardia(.secondary))
+          .loading(services.isBusy.contains(.syncing))
           .padding(.top, Spacing.tight)
         }
       }
       if sync.passwordsLeftOnPhone {
         Section {
-          Button(String(localized: "Remove Passwords"), role: .destructive) { actions.run(.removePasswordsFromPhone) }
+          SettingsActionRow(title: String(localized: "Remove Passwords"), systemImage: "trash.fill", role: .destructive) { actions.run(.removePasswordsFromPhone) }
         } header: {
           Text("Passwords Are Still on This iPhone")
         } footer: {
-          Text("Ardia couldn’t remove your Mac’s passwords from this iPhone. Try again to remove them.")
+          Text("Ardia couldn’t remove your Mac’s passwords from this iPhone. Try again.")
+            .textRole(.tiny)
         }
       }
       if off { whatYouGet }
       switch sync.attention {
       case .folder:
         Section {
-          Button(String(localized: "Choose Folder…")) { actions.run(.chooseFolder) }
+          SettingsActionRow(title: String(localized: "Choose Folder…"), systemImage: "folder.fill") { actions.run(.chooseFolder) }
         } footer: {
           Text("Choose the Ardia Sync folder again.")
+            .textRole(.tiny)
         }
       case .phrase:
         Section {
-          NavigationLink(SettingsCopy.enterRecoveryPhrase, value: SettingsPage.syncConnect)
+          SettingsPageLink(page: .syncConnect, title: SettingsCopy.enterRecoveryPhrase)
         }
       case .reset:
         Section {
-          NavigationLink(String(localized: "Connect Again"), value: SettingsPage.syncConnect)
+          SettingsPageLink(page: .syncConnect, title: String(localized: "Connect Again"))
         } footer: {
           Text("Your tabs stay on this iPhone.")
+            .textRole(.tiny)
         }
       case .none, .stalled:
         EmptyView()
@@ -73,41 +89,24 @@ struct SyncPage: View {
     } header: {
       Text("What You Get")
     } footer: {
-      Text("End-to-end encrypted, in your own iCloud Drive.")
+      Text("End-to-end encrypted in your iCloud Drive.")
+        .textRole(.tiny)
     }
   }
 
   private func feature(_ systemImage: String, _ title: String) -> some View {
-    HStack(alignment: .firstTextBaseline, spacing: Spacing.small) {
-      Image(systemName: systemImage)
-        .font(.body.weight(.semibold))
-        .foregroundStyle(.blue)
-        .frame(width: 28)
-        .accessibilityHidden(true)
-      Text(title)
-    }
-    .padding(.vertical, 2)
-    .accessibilityElement(children: .combine)
+    TileLabel(title: title, systemImage: systemImage, tint: SettingsTint.blue)
   }
 
   @ViewBuilder
   private var connected: some View {
-    Section {
-      BusyButton(title: String(localized: "Sync Now"), busyTitle: String(localized: "Syncing…"), isBusy: services.isBusy.contains(.syncing)) {
-        Task { await syncNow() }
-      }
-    }
     if !sync.devices.isEmpty {
       Section(String(localized: "Devices")) {
         ForEach(sync.devices) { device in
           LabeledContent {
             if let seen = device.lastSeen { Text(seen) }
           } label: {
-            Label {
-              Text(device.name)
-            } icon: {
-              Image(systemName: device.systemImage).foregroundStyle(.secondary)
-            }
+            TileLabel(title: device.name, systemImage: device.systemImage, tint: SettingsTint.neutral)
           }
         }
       }
@@ -125,21 +124,25 @@ struct SyncPage: View {
       .textInputAutocapitalization(.words)
       .submitLabel(.done)
       .onSubmit(saveName)
+      Button { actions.run(.chooseFolder) } label: {
+        LabeledContent {
+          Text(sync.folderName ?? String(localized: "Ardia Sync"))
+            .foregroundStyle(SemanticColor.supporting.scheme.style)
+        } label: {
+          TileLabel(title: String(localized: "Folder"), systemImage: "folder.fill", tint: SettingsTint.blue)
+            .foregroundStyle(SemanticColor.text.scheme.style)
+        }
+        .contentShape(.rect)
+      }
+      .buttonStyle(.ardiaRow)
     } header: {
-      Text("This iPhone’s Name")
+      Text("This iPhone")
     } footer: {
-      Text("Shown on your Mac.")
+      Text("Shown on your Mac. Encrypted so only your devices can read it.")
+        .textRole(.tiny)
     }
     Section {
-      LabeledContent(String(localized: "Folder"), value: sync.folderName ?? String(localized: "Ardia Sync"))
-      Button(String(localized: "Change Folder…")) { actions.run(.chooseFolder) }
-    } header: {
-      Text("Sync Folder")
-    } footer: {
-      Text("Encrypted so only your devices can read it.")
-    }
-    Section {
-      BusyButton(title: String(localized: "Stop Syncing…"), busyTitle: nil, isBusy: services.isBusy.contains(.stopping), role: .destructive) { confirmingStop = true }
+      SettingsActionRow(title: String(localized: "Stop Syncing…"), systemImage: "stop.circle.fill", isBusy: services.isBusy.contains(.stopping), role: .destructive) { confirmingStop = true }
         .confirmationDialog(String(localized: "Stop Syncing This Device?"), isPresented: $confirmingStop, titleVisibility: .visible) {
           Button(String(localized: "Stop Syncing"), role: .destructive) { actions.run(.stopSyncing) }
         } message: {
@@ -147,6 +150,7 @@ struct SyncPage: View {
         }
     } footer: {
       Text("This iPhone stops syncing. Its tabs stay here.")
+        .textRole(.tiny)
     }
   }
 
@@ -164,6 +168,7 @@ struct SyncPage: View {
 }
 
 struct SyncConnectPage: View {
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   let services: any SettingsServices
   @Binding var path: [SettingsPage]
   @Environment(\.settingsActions) private var actions
@@ -179,48 +184,53 @@ struct SyncConnectPage: View {
       Section {
         SetupStep(number: 1, title: String(localized: "Show the Code on Your Mac"), detail: SettingsCopy.macHint, progress: progress.phraseAdded ? .done : .current) {
           if progress.phraseAdded {
-            HStack {
+            let layout = dynamicTypeSize.isAccessibilitySize
+              ? AnyLayout(VStackLayout(alignment: .leading, spacing: Spacing.tight))
+              : AnyLayout(HStackLayout(spacing: Spacing.tight))
+            layout {
               Label(String(localized: "Recovery Phrase Added"), systemImage: "checkmark.circle.fill")
-                .foregroundStyle(.green)
-                .font(.subheadline.weight(.medium))
-              Spacer()
+                .foregroundStyle(SemanticColor.success.scheme.style)
+                .textRole(.supporting)
+                .fontWeight(.medium)
+                .frame(maxWidth: .infinity, alignment: .leading)
               Button(String(localized: "Change")) { path.append(.syncWords) }
-                .buttonStyle(.borderless)
+                .buttonStyle(.ardia(.borderless))
+                .fixedSize()
             }
           } else {
             let stacked = width - 102 < 380 * Typography.fontScale(for: dynamicTypeSize)
             let layout = stacked ? AnyLayout(VStackLayout(spacing: Spacing.tight)) : AnyLayout(HStackLayout(spacing: Spacing.tight))
             layout {
               Button { scanning = true } label: {
-                HStack(spacing: 6) {
-                  Image(systemName: "qrcode.viewfinder")
-                  Text("Scan Code")
-                }
-                .frame(maxWidth: .infinity)
+                Label("Scan Code", systemImage: "qrcode.viewfinder")
+                  .lineLimit(nil)
               }
-              .buttonStyle(.borderedProminent)
+              .buttonStyle(.ardia(.primary, fullWidth: true))
               Button { path.append(.syncWords) } label: {
-                HStack(spacing: 6) {
-                  Image(systemName: "character.cursor.ibeam")
-                  Text(SettingsCopy.enterRecoveryPhrase)
-                }
-                .frame(maxWidth: .infinity)
+                Label(SettingsCopy.enterRecoveryPhrase, systemImage: "character.cursor.ibeam")
+                  .lineLimit(nil)
               }
-              .buttonStyle(.bordered)
+              .buttonStyle(.ardia(.secondary, fullWidth: true))
             }
           }
         }
-        SetupStep(number: 2, title: String(localized: "Choose the Ardia Sync Folder"), detail: progress.folderProblem ?? String(localized: "In iCloud Drive, the folder your Mac made."), progress: progress.phraseAdded ? .current : .upcoming) {
+        SetupStep(number: 2, title: String(localized: "Choose the Ardia Sync Folder"), detail: progress.folderProblem ?? String(localized: "Choose the folder your Mac made in iCloud Drive."), progress: progress.phraseAdded ? .current : .upcoming) {
           if progress.phraseAdded {
-            BusyButton(title: String(localized: "Choose Folder…"), busyTitle: String(localized: "Connecting…"), isBusy: progress.isConnecting) { actions.run(.chooseFolder) }
-              .buttonStyle(.borderedProminent)
+            Button { actions.run(.chooseFolder) } label: {
+              Text(progress.isConnecting ? String(localized: "Connecting…") : String(localized: "Choose Folder…"))
+                .lineLimit(nil)
+            }
+            .buttonStyle(.ardia(.primary, fullWidth: true))
+            .loading(progress.isConnecting)
           }
         }
       } footer: {
         Text("Your recovery phrase stays in this iPhone’s Keychain.")
+          .textRole(.tiny)
       }
     }
     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    .animation(reduceMotion ? nil : Motion.layout.animation, value: progress.phraseAdded)
     .settingsChrome(SettingsPage.syncConnect.title, hero: true)
     .interactiveDismissDisabled(progress.isConnecting)
     .navigationBarBackButtonHidden(progress.isConnecting)
@@ -261,11 +271,12 @@ struct PhrasePage: View {
           Spacer()
           Text(SettingsCopy.phraseCounter(status))
             .monospacedDigit()
-            .foregroundStyle(status.wordCount > status.expectedWords ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+            .foregroundStyle((status.wordCount > status.expectedWords ? SemanticColor.destructive : .supporting).scheme.style)
         }
       } footer: {
         Text(footer.text)
-          .foregroundStyle(footer.isWarning ? AnyShapeStyle(.red) : status.isValid ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
+          .textRole(.tiny)
+          .foregroundStyle((footer.isWarning ? SemanticColor.destructive : status.isValid ? .success : .supporting).scheme.style)
           .contentTransition(.opacity)
       }
       if text.isEmpty {
@@ -284,6 +295,7 @@ struct PhrasePage: View {
           actions.run(.usePhrase(text))
           text = ""
           if !path.isEmpty { path.removeLast() }
+          if path.last != .syncConnect { path.append(.syncConnect) }
         }
         .disabled(!status.isValid)
       }
@@ -315,19 +327,20 @@ struct ScannerCover: View {
       case .scanning, .rejected:
         VStack(spacing: Spacing.page) {
           VStack(spacing: Spacing.tight) {
-            Text("Scan the Code on Your Mac").font(.title3.weight(.semibold)).foregroundStyle(.white)
-            Text(SettingsCopy.macHint).font(.subheadline).foregroundStyle(.white.opacity(0.75)).multilineTextAlignment(.center)
+            Text("Scan the Code on Your Mac").textRole(.title).foregroundStyle(.white)
+            Text(SettingsCopy.macHint).textRole(.tiny).foregroundStyle(.white.opacity(0.75)).multilineTextAlignment(.center)
           }
           .padding(.horizontal, Spacing.large)
           Spacer()
           FinderCorners().frame(width: 250, height: 250)
           if state == .rejected {
             Text("Not an Ardia sync code.")
-              .font(.subheadline.weight(.medium))
-              .foregroundStyle(.white)
-              .padding(.horizontal, 14)
+              .textRole(.supporting)
+              .fontWeight(.medium)
+              .foregroundStyle(SemanticPalette.onAccent.style)
+              .padding(.horizontal, Spacing.page)
               .padding(.vertical, Spacing.tight)
-              .background(.red.opacity(0.85), in: .capsule)
+              .background(SemanticColor.destructive.color, in: .capsule)
           }
           Spacer()
           VStack(spacing: Spacing.small) {
@@ -360,9 +373,14 @@ struct ScannerCover: View {
 
   private func message(_ title: String, detail: String, systemImage: String, action: String, run: @escaping () -> Void) -> some View {
     VStack(spacing: Spacing.page) {
-      Image(systemName: systemImage).font(.system(size: 48)).foregroundStyle(.white.opacity(0.8))
-      Text(title).font(.title3.weight(.semibold)).foregroundStyle(.white)
-      Text(detail).font(.subheadline).foregroundStyle(.white.opacity(0.75)).multilineTextAlignment(.center)
+      Image(systemName: systemImage)
+        .resizable()
+        .scaledToFit()
+        .frame(width: 48, height: 48)
+        .foregroundStyle(.white.opacity(0.8))
+        .accessibilityHidden(true)
+      Text(title).textRole(.title).foregroundStyle(.white)
+      Text(detail).textRole(.tiny).foregroundStyle(.white.opacity(0.75)).multilineTextAlignment(.center)
       Button(action, action: run).buttonStyle(.glass).controlSize(.large)
     }
     .padding(Spacing.large)

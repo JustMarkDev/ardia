@@ -12,19 +12,29 @@ final class ShellPageMenuSource: PageMenuSource {
   }
 
   var facts: PageMenuFacts? {
-    guard let tab = model?.selectedTab else { return nil }
-    let display = model?.core.displayUrl(tab.url)
-    let isWeb = tab.url.hasPrefix("https://") || tab.url.hasPrefix("http://")
-    return PageMenuFacts(url: tab.url, title: tab.title, isWebPage: isWeb, isPrivate: tab.isPrivate, site: SiteFacts(host: display?.hostUnicode ?? ""))
+    guard let (tab, info, url, display) = model?.pageMenuContext else { return nil }
+    let host = display.hostUnicode.isEmpty ? display.host : display.hostUnicode
+    let isWeb = url.hasPrefix("https://") || url.hasPrefix("http://")
+    var facts = PageMenuFacts(
+      url: url, title: info?.title ?? tab.title, isWebPage: isWeb, isPrivate: tab.isPrivate,
+      site: SiteFacts(host: host, zoomPercent: info?.zoomPercent ?? 100, desktopSite: info?.isDesktopSite ?? false))
+    facts.tabID = tab.id
+    facts.canPopOutVideo = isWeb && model?.pageCommands?.canPopOutVideo == true
+    facts.site.offersBlockers = false
+    facts.site.offersNightShade = false
+    return facts
   }
 
   func perform(_ action: PageMenuAction) {
     guard let model else { return }
     switch action {
+    case .popOutVideo: model.pageCommands?.popOutVideo()
     case .editAddress:
       model.send(.openSearch(SearchSession(anchor: .address, query: model.selectedTab?.url ?? "", incognito: model.selectedTab?.isPrivate ?? false)))
-    case .allSiteSettings:
-      model.send(.present(.settings(page: "siteSettings")))
+    case .setDesktopSite(let on): model.pageCommands?.setDesktopSite(on)
+    case .setZoom(let percent):
+      let current = model.pageCommands?.pageInfo?.zoomPercent ?? 100
+      model.pageCommands?.zoom(percent == 100 ? .reset : percent > current ? .zoomIn : .zoomOut)
     default:
       break
     }

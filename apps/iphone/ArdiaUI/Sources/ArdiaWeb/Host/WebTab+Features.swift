@@ -1,5 +1,6 @@
 #if canImport(UIKit) && canImport(WebKit)
 import ArdiaDesign
+import ArdiaShell
 import ArdiaSystem
 import Foundation
 import UIKit
@@ -40,8 +41,10 @@ extension WebTab {
     summaryTask?.cancel()
     state.reader = nil
     state.summary = nil
+    state.summarySnapshot = nil
     state.loginOffer = nil
     loginArmed.documentChanged()
+    state.isDesktopSite = desktopSite(for: webView?.url)
     let remembered = SiteZoomMemory(sites: session?.sites).zoom(for: webView?.url?.host(percentEncoded: false), isPrivate: isPrivate)
     if state.zoom != remembered { state.zoom = remembered }
     if let webView, webView.pageZoom != CGFloat(state.zoom.scale) { webView.pageZoom = CGFloat(state.zoom.scale) }
@@ -54,10 +57,22 @@ extension WebTab {
     SiteZoomMemory(sites: session?.sites).store(state.zoom, for: webView?.url?.host(percentEncoded: false), isPrivate: isPrivate)
   }
 
+  func desktopSite(for url: URL?) -> Bool {
+    guard let host = url?.host(percentEncoded: false) else { return false }
+    guard let sites = session?.sites else { return desktopSiteHost == host }
+    return sites.entry(for: host, isPrivate: isPrivate).desktopSite == true
+  }
+
   public func setDesktopSite(_ enabled: Bool) {
-    guard state.isDesktopSite != enabled else { return }
+    guard let url = webView?.url, NavigationPolicy.isWebPage(url), let host = url.host(percentEncoded: false),
+      state.isDesktopSite != enabled else { return }
+    if let sites = session?.sites {
+      sites.update(host, isPrivate: isPrivate) { $0.desktopSite = enabled ? true : nil }
+    } else {
+      desktopSiteHost = enabled ? host : nil
+    }
     state.isDesktopSite = enabled
-    if let url = webView?.url, NavigationPolicy.isWebPage(url) { webView?.load(URLRequest(url: url)) }
+    webView?.load(URLRequest(url: url))
   }
 
   public func printPage() {

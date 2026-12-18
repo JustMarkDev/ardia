@@ -63,6 +63,8 @@ nonisolated public struct PageInfo: Hashable, Sendable {
 
 @MainActor public protocol PageCommands: AnyObject {
   var pageInfo: PageInfo? { get }
+  var canPopOutVideo: Bool { get }
+  func popOutVideo()
   func find()
   func reload()
   func stop()
@@ -86,6 +88,8 @@ extension PageCommands {
     URL(string: url).map { [$0] } ?? []
   }
 
+  public var canPopOutVideo: Bool { false }
+  public func popOutVideo() {}
   public func startHidingItems() {}
   public func showHiddenItems() {}
 }

@@ -1,11 +1,12 @@
 #if canImport(UIKit)
+import ArdiaDesign
 import SwiftUI
 
 struct TabCountGlyph: View {
   static let side: CGFloat = 21
   static let stroke: CGFloat = 1.75
-  static let corner: CGFloat = 6
-  static let textSize: CGFloat = 12
+  static let corner = Radius.badge
+  static let textSize = TextRole.tiny.referenceSize
 
   let count: Int
 

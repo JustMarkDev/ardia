@@ -1,11 +1,14 @@
 #if os(iOS)
+  import ArdiaDesign
   import SwiftUI
 
   enum DemoFavicon {
     @MainActor static var image: Image? {
       let renderer = ImageRenderer(
         content: Text(verbatim: "W")
-          .font(.system(size: 76, weight: .regular, design: .serif))
+          .fixedFont(.init(size: 76, weight: .regular))
+          .fontDesign(.serif)
+          .dynamicTypeSize(.large)
           .foregroundStyle(.black)
           .frame(width: 120, height: 120)
           .background(.white)

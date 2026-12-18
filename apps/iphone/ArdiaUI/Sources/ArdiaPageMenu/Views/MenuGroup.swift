@@ -7,15 +7,14 @@ struct MenuGroup: View {
   let rows: [PageMenuRow]
   let isLast: Bool
   let run: (PageMenuAction) -> Void
-  let confirmTranslate: () -> Void
   let openSite: () -> Void
-  @ScaledMetric(relativeTo: .body) private var iconColumn: CGFloat = MenuRow.iconColumn
+  @ScaledMetric(relativeTo: TextRole.body.style) private var iconColumn: CGFloat = MenuRow.iconColumn
 
   var body: some View {
     VStack(spacing: 0) {
       ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
         if index > 0 { Divider().padding(.leading, Spacing.page + iconColumn + MenuRow.iconGap) }
-        MenuRow(row: row, run: run, confirmTranslate: confirmTranslate, openSite: openSite)
+        MenuRow(row: row, run: run, openSite: openSite)
       }
     }
     .background(Color(.secondarySystemGroupedBackground))
@@ -34,9 +33,8 @@ struct MenuRow: View {
 
   let row: PageMenuRow
   let run: (PageMenuAction) -> Void
-  let confirmTranslate: () -> Void
   let openSite: () -> Void
-  @ScaledMetric(relativeTo: .body) private var iconColumn: CGFloat = MenuRow.iconColumn
+  @ScaledMetric(relativeTo: TextRole.body.style) private var iconColumn: CGFloat = MenuRow.iconColumn
 
   var body: some View {
     switch row {
@@ -45,9 +43,9 @@ struct MenuRow: View {
         HStack(spacing: Spacing.tight) {
           if isOn, blocked > 0 {
             Text(blocked.formatted())
-              .font(.subheadline)
+              .textRole(.supporting)
               .monospacedDigit()
-              .foregroundStyle(.secondary)
+              .foregroundStyle(SemanticColor.supporting.scheme.style)
           }
           Toggle(row.title, isOn: Binding(get: { isOn }, set: { run(.setBlockers($0)) }))
             .labelsHidden()
@@ -67,21 +65,14 @@ struct MenuRow: View {
       } label: {
         label(trailing: {
           Image(systemName: "chevron.up.chevron.down")
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(.tertiary)
+            .textRole(.caption).fontWeight(.semibold)
+            .foregroundStyle(ColorRoles.tertiaryInk.style)
         })
       }
       .buttonStyle(.ardiaRow)
     default:
       Button(action: tap) {
-        label(trailing: {
-          if row == .siteSettings {
-            Image(systemName: "chevron.right")
-              .font(.footnote.weight(.semibold))
-              .foregroundStyle(.tertiary)
-              .accessibilityHidden(true)
-          }
-        })
+        label(trailing: { EmptyView() })
       }
       .buttonStyle(.ardiaRow)
     }
@@ -92,7 +83,6 @@ struct MenuRow: View {
     case .summarize: run(.summarize)
     case .sendTo(let device): run(.send(deviceID: device.id))
     case .fillPassword: run(.fillPassword)
-    case .translate: confirmTranslate()
     case .print: run(.print)
     case .addToHomeScreen: run(.addToHomeScreen)
     case .siteSettings: openSite()
@@ -108,13 +98,13 @@ struct MenuRow: View {
   private func label(@ViewBuilder trailing: () -> some View) -> some View {
     HStack(spacing: Self.iconGap) {
       Image(systemName: row.systemImage)
-        .font(.title3)
-        .foregroundStyle(.primary)
+        .textRole(.title).fontWeight(.regular)
+        .foregroundStyle(SemanticColor.text.scheme.style)
         .frame(width: iconColumn)
         .accessibilityHidden(true)
       Text(row.title)
-        .font(.body)
-        .foregroundStyle(.primary)
+        .textRole(.body)
+        .foregroundStyle(SemanticColor.text.scheme.style)
         .padding(.vertical, Spacing.tight)
       Spacer(minLength: Spacing.tight)
       trailing()

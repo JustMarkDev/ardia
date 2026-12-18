@@ -9,20 +9,23 @@ nonisolated public enum SiteNightShade: String, Codable, Hashable, Sendable, Cas
 
 nonisolated public struct SiteEntry: Codable, Hashable, Sendable {
   public var pageZoom: Double?
+  public var desktopSite: Bool?
   public var nightShade: SiteNightShade?
   public var appLinks: String?
 
-  public init(pageZoom: Double? = nil, nightShade: SiteNightShade? = nil, appLinks: String? = nil) {
+  public init(pageZoom: Double? = nil, desktopSite: Bool? = nil, nightShade: SiteNightShade? = nil, appLinks: String? = nil) {
     self.pageZoom = pageZoom
+    self.desktopSite = desktopSite
     self.nightShade = nightShade
     self.appLinks = appLinks
   }
 
-  var isEmpty: Bool { pageZoom == nil && nightShade == nil && appLinks == nil }
+  public var isEmpty: Bool { pageZoom == nil && desktopSite == nil && nightShade == nil && appLinks == nil }
 
   public init(from decoder: any Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     pageZoom = try? container.decodeIfPresent(Double.self, forKey: .pageZoom)
+    desktopSite = try? container.decodeIfPresent(Bool.self, forKey: .desktopSite)
     nightShade = try? container.decodeIfPresent(SiteNightShade.self, forKey: .nightShade)
     appLinks = try? container.decodeIfPresent(String.self, forKey: .appLinks)
   }

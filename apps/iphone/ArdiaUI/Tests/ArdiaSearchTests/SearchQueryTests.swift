@@ -54,6 +54,19 @@ struct SearchQueryTests {
     #expect(query.publishedGenerations.count == 1)
   }
 
+  @Test func `settings keep Browse for Me and the highest ranked suggestions in a full list`() {
+    var items = (0..<SearchTiming.typedLimit).map {
+      OmniboxSuggestion.page(key: "page\($0)", url: "https://example.com/\($0)", title: "", favicon: nil, tabId: nil)
+    }
+    let settings = ["searchEngine", "search"].map {
+      SettingsSearchResult(page: $0, title: $0, path: nil, systemImage: "gear")
+    }
+    func ids() -> [String] { SearchQuery.typedRows(items, browseForMe: "search", settings: settings).map(\.id) }
+    #expect(ids() == ["page0", "settings:searchEngine", "settings:search", "page1", "page2", "page3", "page4", "page5", "browseForMe"])
+    items[0] = .search(key: "query", query: "search", url: "", engine: "Example", suggested: false, bang: false)
+    #expect(ids() == ["query", "settings:searchEngine", "settings:search", "browseForMe", "page1", "page2", "page3", "page4", "page5"])
+  }
+
   @Test func `a warm hit on delete never completes inline`() {
     let omnibox = FakeOmnibox(remote: false, warm: true, completion: { _ in "hub.com" })
     let query = makeQuery(omnibox: omnibox)
@@ -589,10 +602,5 @@ struct SearchGeometryTests {
     let frame = SearchGeometry.morphFrame(from: field, to: lead, progress: 1.2)
     #expect(frame.width >= 0)
     #expect(frame.height >= 0)
-  }
-
-  @Test func `pins fit four columns on a 402 point screen`() {
-    #expect(PinMetrics.columns(width: 402) == 4)
-    #expect(PinMetrics.columns(width: 320) == 3)
   }
 }

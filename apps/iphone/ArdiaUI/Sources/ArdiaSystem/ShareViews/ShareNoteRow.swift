@@ -1,4 +1,5 @@
 #if os(iOS)
+  import ArdiaDesign
   import SwiftUI
 
   struct ShareNoteRow: View {
@@ -6,12 +7,12 @@
 
     var body: some View {
       Label {
-        VStack(alignment: .leading, spacing: 2) {
-          Text(note.title).foregroundStyle(Color.primary)
-          Text(note.detail).font(.footnote).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: Spacing.scale[2]) {
+          Text(note.title).foregroundStyle(SemanticColor.text.scheme.style)
+          Text(note.detail).textRole(.caption).foregroundStyle(SemanticColor.supporting.scheme.style)
         }
       } icon: {
-        Image(systemName: note.symbol).foregroundStyle(.secondary)
+        Image(systemName: note.symbol).foregroundStyle(SemanticColor.icon.scheme.style)
       }
       .accessibilityElement(children: .combine)
     }

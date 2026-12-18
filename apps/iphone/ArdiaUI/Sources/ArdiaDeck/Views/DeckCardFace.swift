@@ -58,13 +58,13 @@ struct PlainCardFace: View {
     VStack(alignment: .leading, spacing: Spacing.small) {
       Favicon(image: nil, pageURL: tab.url, size: 32)
       Text(tab.displayTitle)
-        .font(.body.weight(.semibold))
-        .foregroundStyle(.primary)
+        .textRole(.label)
+        .foregroundStyle(SemanticColor.text.scheme.style)
         .lineLimit(4)
       if !tab.host.isEmpty, tab.host != tab.displayTitle {
         Text(tab.host)
-          .font(.subheadline)
-          .foregroundStyle(.secondary)
+          .textRole(.supporting)
+          .foregroundStyle(SemanticColor.supporting.scheme.style)
           .lineLimit(1)
       }
     }
@@ -74,7 +74,7 @@ struct PlainCardFace: View {
     .background(PlainCardFace.fill)
   }
 
-  static let fill = ColorRoles.cardSurface.color
+  static let fill = SemanticColor.panel.color
 }
 
 struct IncognitoCardFace: View {
@@ -85,10 +85,10 @@ struct IncognitoCardFace: View {
       IncognitoEyes(isOpen: true, size: 44)
         .foregroundStyle(.white.opacity(0.85))
       Text(DeckCopy.incognitoTab)
-        .font(.footnote.weight(.semibold))
+        .textRole(.caption).fontWeight(.semibold)
         .foregroundStyle(.white.opacity(0.85))
       Text(tab.host.isEmpty ? tab.displayTitle : tab.host)
-        .font(.caption)
+        .textRole(.tiny)
         .foregroundStyle(.white.opacity(0.55))
         .lineLimit(2)
         .multilineTextAlignment(.center)

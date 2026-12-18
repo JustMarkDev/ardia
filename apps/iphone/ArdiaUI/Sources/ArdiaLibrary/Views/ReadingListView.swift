@@ -151,7 +151,7 @@ struct ReadingListRow: View {
         }
       }
     }
-    .tint(.primary)
+    .buttonStyle(.ardiaRow)
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(Text("\(entry.displayTitle), \(entry.host), \(entry.isRead ? String(localized: "Read") : String(localized: "Unread"))"))
     .accessibilityAddTraits(.isButton)

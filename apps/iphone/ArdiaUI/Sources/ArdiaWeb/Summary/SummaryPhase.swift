@@ -63,7 +63,7 @@ nonisolated public enum SummaryUnavailable: Hashable, Sendable {
 
   public var message: String {
     switch self {
-    case .turnedOff: String(localized: "Turn on Pinch to Summarize in Settings > Experimental.")
+    case .turnedOff: String(localized: "Turn on Pinch to Summarize in Settings > General.")
     case .deviceNotEligible: String(localized: "Summaries need an iPhone that supports Apple Intelligence.")
     case .intelligenceOff: String(localized: "Turn on Apple Intelligence in Settings to summarize pages.")
     case .modelNotReady: String(localized: "Apple Intelligence is still downloading. Try again soon.")

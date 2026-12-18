@@ -26,24 +26,28 @@ struct CustomSiteSearchesPage: View {
                   .textRole(.supporting)
                   .foregroundStyle(SemanticColor.supporting.color)
               } label: {
-                DescriptionLabel(title: search.name, detail: search.host)
+                TileLabel(title: search.name, systemImage: "globe", tint: SettingsTint.blue, detail: search.host)
                   .foregroundStyle(SemanticColor.text.color)
               }
             }
+            .buttonStyle(.ardiaRow)
             .accessibilityHint(String(localized: "Edits this site search."))
           }
           .onDelete { list.remove(at: $0) }
         } footer: {
           if let failure = list.failure {
-            Text(failure).foregroundStyle(SemanticColor.destructive.color)
+            Text(failure)
+              .textRole(.tiny)
+              .foregroundStyle(SemanticColor.destructive.color)
           }
         }
       }
       Section {
-        Button(String(localized: "Add Site Search…")) { editing = SiteSearchDraft() }
+        SettingsActionRow(title: String(localized: "Add Site Search…"), systemImage: "plus") { editing = SiteSearchDraft() }
           .disabled(!list.isAvailable)
       } footer: {
         Text(list.isAvailable ? SiteSearchCopy.footer : OmniboxSiteSearchCopy.unavailable)
+          .textRole(.tiny)
       }
     }
     .settingsChrome(SiteSearchCopy.title)
@@ -103,14 +107,16 @@ struct SiteSearchEditor: View {
         } footer: {
           if let refusal {
             Label(refusal, systemImage: "exclamationmark.triangle.fill")
+              .textRole(.tiny)
               .foregroundStyle(SemanticColor.destructive.color)
           } else {
             Text(SiteSearchCopy.urlFooter)
+              .textRole(.tiny)
           }
         }
         if !draft.isNew {
           Section {
-            Button(String(localized: "Delete Site Search"), role: .destructive) { removing = true }
+            SettingsActionRow(title: String(localized: "Delete Site Search"), systemImage: "trash.fill", role: .destructive) { removing = true }
           }
         }
       }

@@ -7,15 +7,13 @@ struct DeckCardHeader: View {
   let layout: DeckHeaderLayout
   let onClose: () -> Void
 
-  @ScaledMetric(relativeTo: .footnote) private var titleSize: CGFloat = 13
-
   var body: some View {
     HStack(spacing: DeckHeaderLayout.iconSpacing) {
       Group {
         if tab.isPrivate {
           RoundedRectangle(cornerRadius: 4, style: .continuous)
             .fill(IncognitoColors.cardFill.color)
-            .overlay(Image(systemName: "eyes").font(.system(size: 9, weight: .semibold)).foregroundStyle(.white.opacity(0.85)))
+            .overlay(IncognitoEyes(size: 9).fontWeight(.semibold).foregroundStyle(.white.opacity(0.85)))
         } else {
           Favicon(image: nil, pageURL: tab.url, size: DeckHeaderLayout.icon)
         }
@@ -23,8 +21,8 @@ struct DeckCardHeader: View {
       .frame(width: DeckHeaderLayout.icon, height: DeckHeaderLayout.icon)
       .opacity(layout.iconReveal)
       Text(tab.isPrivate ? DeckCopy.incognito : tab.displayTitle)
-        .font(.system(size: min(titleSize, 13 * DeckHeaderLayout.maxFontScale), weight: .medium))
-        .foregroundStyle(.primary)
+        .fixedFont(.deckCardHeader)
+        .foregroundStyle(SemanticColor.text.scheme.style)
         .lineLimit(1)
         .fixedSize()
         .frame(width: layout.titleWidth, alignment: .leading)
@@ -58,8 +56,9 @@ struct DeckClosePlate: View {
   var body: some View {
     Button(action: action) {
       Image(systemName: "xmark")
-        .font(.system(size: 10, weight: .semibold))
-        .foregroundStyle(.primary)
+        .fixedFont(.init(size: 10, weight: .semibold))
+        .dynamicTypeSize(.large)
+        .foregroundStyle(SemanticColor.text.scheme.style)
         .frame(width: DeckHeaderLayout.closeSize, height: DeckHeaderLayout.closeSize)
         .background(.thinMaterial, in: .circle)
         .frame(width: DeckHeaderLayout.closeHit, height: DeckHeaderLayout.closeHit)

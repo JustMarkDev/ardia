@@ -32,14 +32,13 @@ struct OnboardingControllerTests {
       #expect(model.onboardingStep == controller.step.rawValue)
       #expect(controller.isForward)
     }
-    #expect(seen == [.welcome, .blocking, .defaultBrowser, .sync, .allSet])
-    #expect(haptics.played == Array(repeating: .selection, count: 4))
+    #expect(seen == [.welcome, .appearance, .searchEngine, .blocking, .defaultBrowser, .sync, .allSet])
+    #expect(haptics.played == Array(repeating: .selection, count: 6))
   }
 
   @Test func `back moves to the previous step`() {
     let controller = controller(InMemoryOnboardingSettings(offersDefaultBrowser: false))
-    controller.advance()
-    controller.advance()
+    while controller.step != .allSet { controller.advance() }
     #expect(controller.step == .allSet)
     controller.back()
     #expect(controller.step == .blocking)
@@ -70,8 +69,7 @@ struct OnboardingControllerTests {
   @Test func `finishing writes finishedOnboarding and plays success`() {
     let settings = InMemoryOnboardingSettings(offersDefaultBrowser: false)
     let controller = controller(settings)
-    controller.advance()
-    controller.advance()
+    while controller.step != .allSet { controller.advance() }
     controller.advance()
     #expect(settings.value(for: .finishedOnboarding))
     #expect(!model.shell.isOnboarding)
