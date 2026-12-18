@@ -365,7 +365,7 @@ const REVIEWED_QUEUES: &[(&str, &str)] = &[
     ("webkit/autofill.rs queue", "no-telemetry"),
     ("webkit/page/macos/mod.rs CLOSED_HELD", "data"),
     ("webkit/page_safety.rs waiting", "no-telemetry"),
-    ("webkit/services.rs order", "data"),
+    ("webkit/services/mod.rs order", "data"),
     ("webkit/site_data.rs recent", "data"),
     ("webkit/site_data.rs waiting", "no-telemetry"),
     ("webkit/site_data/native.rs queue", "no-telemetry"),

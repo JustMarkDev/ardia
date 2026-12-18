@@ -1,14 +1,6 @@
-#[cfg(target_os = "linux")]
-#[path = "premain/linux.rs"]
-mod platform;
-#[cfg(target_os = "macos")]
-#[path = "premain/macos.rs"]
-mod platform;
-#[cfg(target_os = "windows")]
-#[path = "premain/windows.rs"]
-mod platform;
-#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-#[path = "premain/fallback.rs"]
+#[cfg_attr(target_os = "linux", path = "linux.rs")]
+#[cfg_attr(target_os = "macos", path = "macos.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
 mod platform;
 
 pub use platform::*;
@@ -64,7 +56,7 @@ pub fn filetime_to_unix_us(filetime: u64) -> Option<i64> {
     (filetime > FILETIME_UNIX_EPOCH).then(|| (filetime - FILETIME_UNIX_EPOCH) / 10)
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn unix_now_us() -> Option<i64> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -179,11 +171,7 @@ mod tests {
     #[test]
     fn this_process_reads_a_sane_sample_on_its_platform() {
         let sample = sample(Some(1));
-        if cfg!(any(
-            target_os = "macos",
-            target_os = "linux",
-            target_os = "windows"
-        )) {
+        if cfg!(any(target_os = "macos", target_os = "linux", windows)) {
             let sample = sample.expect("a start time on this platform");
             let start = process_start_ms().expect("a Unix process start on this platform");
             let now = ardia_telemetry::ids::now_ms();

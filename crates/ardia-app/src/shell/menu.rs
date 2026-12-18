@@ -1,4 +1,6 @@
-use super::{App, AppCoordinator, MenuCommand, Shell, ShellMode, UnboundedReceiver, WindowId};
+use crate::shell::{
+    App, AppCoordinator, MenuCommand, Shell, ShellMode, UnboundedReceiver, WindowId,
+};
 use futures::future::{Fuse, FusedFuture};
 use futures::{FutureExt as _, StreamExt as _};
 use std::time::Duration;
@@ -84,7 +86,7 @@ impl Shell {
         true
     }
 
-    pub(super) async fn wait_for_pump(
+    pub(in crate::shell) async fn wait_for_pump(
         &mut self,
         wakes: &mut UnboundedReceiver<()>,
         mut flush: impl FnMut(&mut Self),
@@ -139,7 +141,7 @@ pub(super) struct ShortcutKey {
 }
 
 #[derive(Default)]
-pub(super) struct MenuState {
+pub(in crate::shell) struct MenuState {
     pub(super) signature: Option<(u64, Option<ShortcutKey>)>,
     pub(super) shortcuts: Option<(ShortcutKey, ardia_state::shortcuts::ShortcutMap)>,
     pub(super) pending: Option<PendingMenu>,
@@ -150,11 +152,14 @@ pub(super) struct MenuState {
     pub(super) deferred: bool,
 }
 
-impl Shell {
-    pub(super) fn invalidate_menu(&mut self) {
-        self.menus.signature = None;
-        self.menus.sync_key = None;
+impl MenuState {
+    pub(in crate::shell) fn invalidate(&mut self) {
+        self.signature = None;
+        self.sync_key = None;
     }
+}
+
+impl Shell {
     pub fn menu_rebuilds(&self) -> u64 {
         self.menus.rebuilds
     }
@@ -205,7 +210,7 @@ impl Shell {
         }
     }
 
-    pub(super) fn sync_menu(&mut self, cx: &mut App) {
+    pub(in crate::shell) fn sync_menu(&mut self, cx: &mut App) {
         self.sync_menu_with(cx, install_hosted);
     }
 
@@ -490,4 +495,5 @@ pub(super) fn bind_menu_keys(cx: &mut App) {
 }
 
 #[cfg(test)]
+#[path = "menu/tests.rs"]
 mod tests;

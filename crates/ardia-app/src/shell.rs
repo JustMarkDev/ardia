@@ -20,22 +20,15 @@ use gpui::{
 use crate::coordinator::{AppCoordinator, HostedWindow, ShellEffect};
 
 mod backend;
-#[cfg(not(target_os = "macos"))]
-mod desktop;
 mod dock;
 mod downloads;
 mod effects;
 mod images;
-#[cfg(target_os = "linux")]
-mod linux;
-#[cfg(target_os = "macos")]
-mod macos;
-#[cfg(target_os = "macos")]
-mod menu;
+#[cfg_attr(target_os = "macos", path = "shell/macos.rs")]
+#[cfg_attr(not(target_os = "macos"), path = "shell/desktop.rs")]
+mod platform;
 mod pump;
 mod utility;
-#[cfg(target_os = "windows")]
-mod windows;
 
 use backend::ShellBackend;
 pub use dock::{FLOATING_WINDOW_LEVEL, ShownWindow, floats_over_the_app};
@@ -43,7 +36,7 @@ use downloads::DownloadsChoice;
 pub use downloads::DownloadsQuestion;
 pub(crate) use images::{ImageFetchLimiter, MAX_GPUI_IMAGE_BYTES, check_decoded_image_dimensions};
 #[cfg(target_os = "macos")]
-pub use menu::{gpui_dock_menu, gpui_menus, localize_menus};
+pub use platform::{gpui_dock_menu, gpui_menus, localize_menus};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShellMode {
@@ -168,8 +161,7 @@ pub struct Shell {
     mode: ShellMode,
     utility: HashMap<UtilityWindowKind, AnyWindowHandle>,
     little_search: Option<AnyWindowHandle>,
-    #[cfg(target_os = "macos")]
-    menus: menu::MenuState,
+    menus: platform::MenuState,
     presented_browser: bool,
     opened_browser: bool,
     onboarding_waits: Option<UtilityWindowKind>,
@@ -194,8 +186,7 @@ impl Shell {
             mode,
             utility: HashMap::new(),
             little_search: None,
-            #[cfg(target_os = "macos")]
-            menus: menu::MenuState::default(),
+            menus: platform::MenuState::default(),
             presented_browser: false,
             opened_browser: false,
             onboarding_waits: None,
@@ -494,8 +485,7 @@ pub fn install(
 fn bind_launch_shortcuts(coordinator: &AppCoordinator, cx: &mut App) {
     let state = coordinator.store().snapshot();
     let _settled = cx.new(|cx: &mut Context<()>| {
-        #[cfg(target_os = "macos")]
-        ardia_ui::keybindings::set_shift_layer(crate::global_hotkey::live_shift_layer(), cx);
+        platform::install_shift_layer(cx);
         ardia_ui::keybindings::sync(&state, cx);
     });
 }
@@ -546,7 +536,5 @@ impl AppCoordinator {
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
-mod macos_tests;
 #[cfg(test)]
 mod tests;

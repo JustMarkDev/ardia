@@ -181,7 +181,7 @@ impl Shell {
                     });
                 }
             }
-            ShellEffect::InstallMenu => self.invalidate_menu(),
+            ShellEffect::InstallMenu => self.menus.invalidate(),
             ShellEffect::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
             ShellEffect::SyntheticInput { window, steps } => {
                 let found = if window.as_str() == ardia_ui::little_search::WINDOW_ID {

@@ -2,9 +2,24 @@ use super::{
     App, AppCoordinator, DownloadsChoice, DownloadsQuestion, Shell, ShellEffect, UnboundedReceiver,
 };
 
+#[cfg(target_os = "linux")]
+#[path = "linux.rs"]
+mod linux;
+#[cfg(windows)]
+#[path = "windows.rs"]
+mod windows;
+
+#[derive(Default)]
+pub(super) struct MenuState {}
+
+impl MenuState {
+    pub(super) fn invalidate(&mut self) {}
+}
+
+pub(super) fn install_shift_layer(_: &mut App) {}
+
 impl Shell {
     pub(super) fn sync_menu(&mut self, _: &mut App) {}
-    pub(super) fn invalidate_menu(&mut self) {}
 
     pub(super) async fn wait_for_pump(
         &mut self,

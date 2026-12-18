@@ -1,4 +1,4 @@
-use super::{
+use crate::shell::{
     AnyWindowHandle, App, Arc, DownloadsQuestion, Shell, ShellBackend, ShellMode, Window, WindowId,
     WindowKind,
 };
@@ -34,7 +34,7 @@ impl ShellBackend for Shell {
 }
 
 impl Shell {
-    pub(super) fn show_update_notice(
+    pub(in crate::shell) fn show_update_notice(
         &mut self,
         notice: crate::linux_update_kind::UpdateNotice,
         carried: crate::counted::Carried,

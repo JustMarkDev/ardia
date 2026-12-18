@@ -257,7 +257,6 @@
     "crates/ardia-webkit/src/media.rs": 805,
     "crates/ardia-webkit/src/page_safety.rs": 3398,
     "crates/ardia-webkit/src/page_text.rs": 807,
-    "crates/ardia-webkit/src/site_data.rs": 1239,
     "crates/ardia-webkit/src/site_data/native.rs": 1019,
     "crates/ardia-webkit/src/telemetry.rs": 631
   },

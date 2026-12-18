@@ -1,4 +1,4 @@
-use super::{App, Shell, ShellBackend, WINDOWS_APP_ID, WINDOWS_APP_NAME};
+use crate::shell::{App, Shell, ShellBackend, WINDOWS_APP_ID, WINDOWS_APP_NAME};
 
 impl ShellBackend for Shell {
     const QUIT_WORDS: (&str, &str) = ("Exit", "exit");
