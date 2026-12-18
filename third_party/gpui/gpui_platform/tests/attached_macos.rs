@@ -93,6 +93,7 @@ mod macos {
         }
         if std::env::args().any(|arg| arg == "--cv-display-link") {
             cv_display_link_fallback_renders_and_handles_occlusion();
+            a_frame_moves_the_traffic_lights_as_it_presents(113);
             return;
         }
         if std::env::args().any(|arg| arg == "--display-link-close") {
@@ -164,6 +165,7 @@ mod macos {
         appkit_retiling_the_titlebar_leaves_the_traffic_lights_placed();
         traffic_lights_hold_still_while_a_sheet_is_attached();
         a_hosted_window_dropped_during_a_sheet_gives_the_host_its_buttons_back_after_it();
+        a_frame_moves_the_traffic_lights_as_it_presents(112);
         attached_application_runs_embedded();
         windows_keep_key_appearance_while_the_app_is_inactive();
         hosted_window_composites_glass_in_paint_order();
@@ -2656,6 +2658,81 @@ mod macos {
             set_host_visible(&host, false);
             assert_eq!(window.debug_state()["frame_source"]["attached"], false);
         }
+    }
+
+    fn a_frame_moves_the_traffic_lights_as_it_presents(id: u64) {
+        let platform = MacPlatform::new_attached();
+        let host = display_link_host();
+        let (window, _) = open_hosted(&platform, id, &host, None);
+        let window: Rc<dyn PlatformWindow> = window.into();
+        window.set_traffic_light_origin(point(px(20.), px(16.)));
+        set_host_visible(&host, true);
+        run_main_queue(0.1);
+        let settled = close_button_frame(&host);
+        let seen = Rc::new(Cell::new(None));
+        window.on_request_frame(Box::new({
+            let window = Rc::downgrade(&window);
+            let host = host.clone();
+            let seen = seen.clone();
+            move |options| {
+                if seen.get().is_some() {
+                    return;
+                }
+                let window = window.upgrade().unwrap();
+                let presents = || {
+                    let state = window.debug_state();
+                    (
+                        state["renderer"]["material_change_presents"]
+                            .as_u64()
+                            .unwrap_or(0),
+                        state["renderer"]["presents_with_transaction"] == true,
+                    )
+                };
+                let (presents_before, _) = presents();
+                window.set_traffic_light_origin(point(px(40.), px(30.)));
+                let during_render = close_button_frame(&host);
+                let mut scene = Scene::default();
+                scene.insert_primitive(solid_quad(scaled(0., 0., 200., 200.), gpui::red()));
+                scene.finish();
+                let drew = window.draw(&scene);
+                let (presents_after, transactional) = presents();
+                seen.set(Some((
+                    options.target_presented_at.is_none(),
+                    during_render,
+                    drew,
+                    transactional || presents_after > presents_before,
+                )));
+            }
+        }));
+        window.frame_waker().unwrap()();
+        assert!(
+            run_main_queue_until(|| seen.get().is_some()),
+            "no frame: {}",
+            window.debug_state()
+        );
+        let source = window.debug_state()["frame_source"]["kind"].clone();
+        let (discrete, during_render, drew, with_transaction) = seen.get().unwrap();
+        assert!(
+            discrete || source != "CAMetalDisplayLink",
+            "a lone wake from idle presents a discrete frame outside the display link: {}",
+            window.debug_state()
+        );
+        assert_eq!(
+            during_render, settled,
+            "{source}: a render that moves the traffic lights leaves the buttons for its frame, or a screen refresh shows them at the new layout's spot over the old one"
+        );
+        assert!(drew, "{source}: the frame draws");
+        assert!(
+            with_transaction,
+            "{source}: the frame that moves the buttons presents in the Core Animation transaction that moves them"
+        );
+        assert!(
+            run_main_queue_until(|| close_button_frame(&host) != settled),
+            "{source}: the buttons move once their frame presents"
+        );
+        set_host_visible(&host, false);
+        drop(window);
+        run_main_queue(0.1);
     }
 
     fn hosted_window_can_be_replaced_at_once() {
