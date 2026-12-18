@@ -242,7 +242,7 @@ final class DownloadsPanel {
       scroll.heightAnchor.constraint(lessThanOrEqualToConstant: Self.listLimit),
     ])
     let hug = scroll.heightAnchor.constraint(equalTo: document.heightAnchor)
-    hug.priority = .defaultHigh
+    hug.priority = .defaultLow
     hug.isActive = true
     return scroll
   }
