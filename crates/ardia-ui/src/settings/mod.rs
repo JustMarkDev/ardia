@@ -2287,6 +2287,7 @@ impl SettingsWindowView {
                     .child(pane.label());
                 div()
                     .debug_selector(move || format!("settings-pane:{}", pane.title()))
+                    .block_mouse_except_scroll()
                     .flex_none()
                     .text_size(px(type_size::body()))
                     .text_color(p.text)
@@ -2336,6 +2337,7 @@ impl SettingsWindowView {
             let key = SharedString::from(format!("settings-keys:{id}"));
             div()
                 .debug_selector(move || format!("settings-keys:{id}"))
+                .block_mouse_except_scroll()
                 .flex_none()
                 .child(
                     ListRow::new(key, &p)
@@ -2398,6 +2400,7 @@ impl SettingsWindowView {
                 .then(|| crate::primitives::fade_label::without_orphan(crate::i18n::t(row.needs)));
             div()
                 .debug_selector(move || format!("settings-result:{}", row.id))
+                .block_mouse_except_scroll()
                 .flex_none()
                 .child(
                     ListRow::new(
@@ -2538,7 +2541,7 @@ impl SettingsWindowView {
 
     fn nav(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
         let searching = !self.query.trim().is_empty();
-        div()
+        crate::sidebar::header::window_drag(div())
             .id("settings-nav")
             .bg(self.look.p.canvas().blend(self.look.p.group_fill))
             .flex_none()
@@ -2706,17 +2709,6 @@ impl SettingsWindowView {
                     },
                 ))
             })
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .top_0()
-                    .w(px(NAV_WIDTH))
-                    .h(px(TITLEBAR))
-                    .on_mouse_down(MouseButton::Left, |event, window, _| {
-                        crate::sidebar::header::titlebar_press(event, window)
-                    }),
-            )
             .child(self.nav(window, cx))
             .child(crate::primitives::shapes::Divider::vertical(&p).thick())
             .child(

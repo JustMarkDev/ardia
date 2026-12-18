@@ -1235,6 +1235,58 @@ fn settings_slash_leaves_both_shortcut_capture_modes_in_charge(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn settings_sidebar_empty_space_drags_and_double_clicks_like_the_titlebar(cx: &mut TestAppContext) {
+    let sharing = super::usage_sharing::sharing_on("settings-sidebar-drag");
+    let mut s = Win::settings(cx);
+    let search = s.bounds("settings-search").unwrap();
+    let toolbar = s.bounds("settings-toolbar").unwrap();
+    let last = s.bounds("settings-pane:Advanced").unwrap();
+    let mut visual = VisualTestContext::from_window(s.handle.into(), s.cx);
+    let button = MouseButton::Left;
+    let modifiers = Modifiers::none();
+    for at in [
+        point(search.right(), (toolbar.top() + search.top()) / 2.),
+        point(last.center().x, last.bottom() + px(24.)),
+    ] {
+        let end = at + point(px(30.), px(10.));
+        visual.simulate_mouse_down(at, button, modifiers);
+        visual.simulate_mouse_move(end, button, modifiers);
+        visual.simulate_mouse_up(end, button, modifiers);
+        assert_eq!(sharing.take_one("window_drags_native"), 1, "{at:?}");
+
+        let before = visual.titlebar_double_clicks();
+        visual.simulate_click(at, modifiers);
+        visual.simulate_event(MouseDownEvent {
+            position: at,
+            button,
+            modifiers,
+            click_count: 2,
+            first_mouse: false,
+        });
+        visual.simulate_mouse_up(at, button, modifiers);
+        assert_eq!(visual.titlebar_double_clicks(), before + 1, "{at:?}");
+        assert_eq!(sharing.take_one("window_drags_native"), 1, "{at:?}");
+    }
+}
+
+#[gpui::test]
+fn settings_sidebar_controls_take_clicks_without_dragging_the_window(cx: &mut TestAppContext) {
+    let sharing = super::usage_sharing::sharing_on("settings-sidebar-controls");
+    let mut s = Win::settings(cx);
+    s.click("settings-pane:Profiles");
+    assert_eq!(s.pane(), Pane::Profiles);
+    s.click("settings-search");
+    assert!(s.update(|v, window, cx| v.search.read(cx).is_focused(window)));
+    s.typed("borderless");
+    s.click("settings-result:appearance.pageFrame");
+    assert_eq!(s.pane(), Pane::Appearance);
+    s.replace_field("settings-search", "⌘T");
+    s.click("settings-keys:newTab");
+    assert_eq!(s.pane(), Pane::Shortcuts);
+    assert_eq!(sharing.take_one("window_drags_native"), 0);
+}
+
+#[gpui::test]
 fn settings_search_finds_commands_and_counts_usage(cx: &mut TestAppContext) {
     let mut s = Win::settings_search(cx, "⌘T");
     assert!(s.has("settings-keys:newTab"));
