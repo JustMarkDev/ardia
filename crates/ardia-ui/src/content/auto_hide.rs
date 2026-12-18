@@ -49,6 +49,7 @@ pub struct HideMotion {
     pub peek: bool,
     pub trail: f32,
     pub drawn: Option<f32>,
+    pub bar: Option<Rect>,
 }
 
 impl HideMotion {
@@ -88,7 +89,17 @@ impl HideMotion {
         }
     }
 
-    pub fn tick(&mut self, now: std::time::Instant) {
+    pub fn tick(&mut self, now: std::time::Instant, pointer: Option<(f32, f32)>) {
+        let pointer_on_bar = pointer
+            .zip(self.bar)
+            .is_some_and(|((x, y), bar)| bar.contains(x, y));
+        if self.peek {
+            if pointer_on_bar {
+                self.leave_at = None;
+            } else if self.leave_at.is_none() {
+                self.leave_at = Some(now);
+            }
+        }
         if let Some(at) = self.hover_since
             && self.collapsed
             && now.saturating_duration_since(at) >= PEEK_DELAY
@@ -196,6 +207,7 @@ pub fn toolbar_height(
     window: &WindowId,
     layout: &ChromeLayout,
     now: std::time::Instant,
+    pointer: Option<(f32, f32)>,
 ) -> ToolbarHeight {
     if layout.toolbar <= STRIP_HEIGHT {
         return ToolbarHeight {
@@ -208,7 +220,7 @@ pub fn toolbar_height(
     let still = crate::sidebar::motion_clock::still();
     let (height, moving, gliding) = with_motion(window, |m| {
         m.set(collapse, now, still);
-        m.tick(now);
+        m.tick(now, pointer);
         let gliding = m.gliding(now);
         let height = layout.toolbar + (STRIP_HEIGHT - layout.toolbar) * m.progress(now);
         m.draw_at(height, gliding);
@@ -230,7 +242,10 @@ pub fn collapsed_bar(
     full: impl FnOnce() -> AnyElement,
 ) -> AnyElement {
     let now = crate::sidebar::motion_clock::now();
-    let (p, peek, trail) = with_motion(&c.window.id, |m| (m.progress(now), m.peek, m.trail));
+    let (p, peek, trail) = with_motion(&c.window.id, |m| {
+        m.bar = Some(Rect::new(card.x, card.y, card.w, row_height));
+        (m.progress(now), m.peek, m.trail)
+    });
     let ink = ink_for(c, Some(tab));
     let host = Arc::clone(c.host);
     let reveal = tab.id.clone();
@@ -382,6 +397,15 @@ pub fn collapsed_bar(
 mod tests {
     use super::*;
 
+    const BAR: Rect = Rect {
+        x: 10.0,
+        y: 9.0,
+        w: 800.0,
+        h: 41.0,
+    };
+    const ON_BAR: Option<(f32, f32)> = Some((400.0, 20.0));
+    const OFF_BAR: Option<(f32, f32)> = Some((400.0, 300.0));
+
     #[test]
     fn collapsing_glides_and_hover_peeks_after_a_beat() {
         let now = std::time::Instant::now();
@@ -392,15 +416,60 @@ mod tests {
         assert!((controls_fade(0.2) - 0.45).abs() < 1e-6);
         assert_eq!(label_fade(0.5), 0.0);
         m.hover_since = Some(now);
-        m.tick(now + PEEK_DELAY / 2);
+        m.tick(now + PEEK_DELAY / 2, ON_BAR);
         assert!(!m.peek);
-        m.tick(now + PEEK_DELAY);
+        m.tick(now + PEEK_DELAY, ON_BAR);
         assert!(m.peek);
         m.leave_at = Some(now);
-        m.tick(now + UNPEEK_DELAY);
+        m.tick(now + UNPEEK_DELAY, OFF_BAR);
         assert!(!m.peek);
         m.set(false, now, true);
         assert_eq!(m.progress(now), 0.0);
+    }
+
+    #[test]
+    fn a_peek_stays_while_the_pointer_is_on_the_bar_and_leaves_a_beat_after_it_is_not() {
+        let now = std::time::Instant::now();
+        let mut m = HideMotion {
+            bar: Some(BAR),
+            ..HideMotion::default()
+        };
+        m.set(true, now, true);
+        m.hover_since = Some(now);
+        m.tick(now + PEEK_DELAY, ON_BAR);
+        assert!(m.peek);
+        m.leave_at = Some(now);
+        for beat in 1..=5 {
+            m.tick(now + UNPEEK_DELAY * beat, ON_BAR);
+            assert!(m.peek && m.leave_at.is_none(), "beat {beat}");
+            assert!(!m.running(now + UNPEEK_DELAY * beat), "beat {beat}");
+        }
+        let off = now + UNPEEK_DELAY * 6;
+        m.tick(off, OFF_BAR);
+        assert!(m.peek && m.leave_at == Some(off));
+        assert!(m.running(off), "leaving the bar keeps frames coming");
+        m.tick(off + UNPEEK_DELAY / 2, OFF_BAR);
+        assert!(m.peek);
+        m.tick(off + UNPEEK_DELAY, OFF_BAR);
+        assert!(!m.peek);
+    }
+
+    #[test]
+    fn the_peek_holds_where_the_toolbar_is_drawn_not_where_the_card_started() {
+        let now = std::time::Instant::now();
+        let mut m = HideMotion {
+            bar: Some(Rect {
+                y: BAR.y + 220.0,
+                ..BAR
+            }),
+            ..HideMotion::default()
+        };
+        m.set(true, now, true);
+        m.peek = true;
+        m.tick(now, ON_BAR);
+        assert!(m.leave_at.is_some(), "above the drawn toolbar is off it");
+        m.tick(now, Some((ON_BAR.unwrap().0, ON_BAR.unwrap().1 + 220.0)));
+        assert!(m.leave_at.is_none(), "on the drawn toolbar holds it");
     }
 
     #[test]

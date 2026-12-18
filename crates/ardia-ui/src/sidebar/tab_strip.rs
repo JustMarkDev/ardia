@@ -4274,7 +4274,7 @@ pub fn tab_strip(c: &Chrome, rect: Rect) -> AnyElement {
                 platform,
                 false,
                 frame,
-                c.layout.caption_corner.is_some(),
+                crate::window::caption_fit::corner_holds_captions(c, platform),
             )
             .len(),
         )

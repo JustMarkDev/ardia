@@ -258,7 +258,12 @@ fn with_the_sidebar_hidden_the_find_bar_clears_the_window_buttons_corner_plate(
             let scene = Scene::open(cx, panes, "sidebar", true);
             let case = format!("{desktop}, {panes:?}");
             let plate = scene.plate(cx);
-            assert!(plate.is_some(), "{case}: the window buttons sit on a plate");
+            let on_plate = platform == Platform::Windows;
+            assert_eq!(
+                plate.is_some(),
+                on_plate,
+                "{case}: only Windows sits its window buttons on a plate over the page"
+            );
             let cleared: Vec<bool> = scene
                 .bars(cx)
                 .into_iter()
@@ -267,9 +272,13 @@ fn with_the_sidebar_hidden_the_find_bar_clears_the_window_buttons_corner_plate(
                     cleared_of(&format!("{case}, pane {index}"), bar, pane, plate)
                 })
                 .collect();
+            let expected = if on_plate {
+                panes.cleared()
+            } else {
+                vec![false; panes.cleared().len()]
+            };
             assert_eq!(
-                cleared,
-                panes.cleared(),
+                cleared, expected,
                 "{case}: only the pane under the window buttons moves its bar"
             );
         }
@@ -361,7 +370,7 @@ fn with_the_sidebar_hidden_the_cast_picker_and_handoff_card_clear_the_corner_pla
         );
         browser.redraw(cx);
         let plate = browser.bounds(cx, "caption-corner-plate");
-        assert_eq!(plate.is_some(), platform != Platform::Mac, "{desktop}");
+        assert_eq!(plate.is_some(), platform == Platform::Windows, "{desktop}");
         let page_top = browser
             .view(cx, |view| view.layout.map(|layout| layout.page().y))
             .expect("the window is laid out");
@@ -401,7 +410,7 @@ fn toasts_clear_the_corner_plate_only_once_a_narrow_page_puts_them_under_it(
 ) {
     use ardia_state::windows::{Toast, ToastKind};
     use ardia_theme::layout::panel::POPOVER_MARGIN;
-    let [_, (desktop, platform, buttons), ..] = desktops();
+    let [(desktop, platform, buttons), ..] = desktops();
     let _drawn = Drawn::on(platform, buttons);
     let scene = Scene::open(cx, Panes::One, "sidebar", true);
     let browser = &scene.browser;
@@ -515,7 +524,7 @@ fn a_two_button_toast_and_its_entrance_stay_clear_of_the_corner_plate() {
     use crate::window::caption_buttons::page_corner_plate;
     use crate::window::layout::Rect;
     use ardia_theme::layout::panel::POPOVER_MARGIN;
-    let [_, (desktop, platform, buttons), ..] = desktops();
+    let [(desktop, platform, buttons), ..] = desktops();
     let _drawn = Drawn::on(platform, buttons);
     let paired = toast_with(Some(PASSWORD_APP_COPY));
     assert!(has_two_buttons(&paired));
@@ -564,7 +573,7 @@ fn the_extension_popup_fallback_clears_the_plate_where_it_is_finally_drawn() {
     use crate::popovers::extensions::{fallback_anchor, popup_origin};
     use crate::window::caption_buttons::page_corner_plate;
     use crate::window::layout::Rect;
-    let [_, (desktop, platform, buttons), ..] = desktops();
+    let [(desktop, platform, buttons), ..] = desktops();
     let _drawn = Drawn::on(platform, buttons);
     let width = 320.0;
     for (window, panel) in [(1280.0, 0.0), (1280.0, 1270.0)] {
@@ -605,12 +614,19 @@ fn the_downloads_popover_without_its_sidebar_button_opens_below_the_corner_plate
     use crate::popovers::downloads::{FALLBACK_SIDEBAR_LEFT, MARGIN, clear_of_corner_plate, place};
     use crate::window::caption_buttons::page_corner_plate;
     use crate::window::layout::Rect;
-    let [windows, linux, ..] = desktops();
-    for (desktop, platform, buttons) in [windows, linux] {
+    for (desktop, platform, buttons) in desktops() {
         let _drawn = Drawn::on(platform, buttons);
         for trailing in [true, false] {
             let layout = bare_layout_on(1280.0, trailing);
             let case = format!("{desktop}, sidebar on the right {trailing}");
+            if platform == Platform::Linux {
+                assert_eq!(
+                    page_corner_plate(&layout),
+                    None,
+                    "{case}: no plate on Linux"
+                );
+                continue;
+            }
             let plate = page_corner_plate(&layout).unwrap_or_else(|| panic!("{case}: a plate"));
             let fallback = place((layout.width, layout.height), None, false, trailing, false);
             let placed = clear_of_corner_plate(fallback, Some(plate), 0.0);
@@ -646,7 +662,7 @@ fn the_selection_search_bar_flips_below_text_selected_under_the_corner_plate() {
     };
     use crate::window::caption_buttons::page_corner_plate;
     use crate::window::layout::Rect;
-    let [_, (desktop, platform, buttons), ..] = desktops();
+    let [(desktop, platform, buttons), ..] = desktops();
     let _drawn = Drawn::on(platform, buttons);
     let layout = bare_layout(1280.0);
     let page = layout.page();
@@ -693,7 +709,7 @@ fn a_tall_extension_popup_lowered_under_the_plate_keeps_its_bottom_in_a_short_wi
     use crate::popovers::extensions::{
         POPUP_EDGE, POPUP_MIN, fallback_anchor, fitted_height, popup_origin,
     };
-    let [_, (desktop, platform, buttons), ..] = desktops();
+    let [(desktop, platform, buttons), ..] = desktops();
     let _drawn = Drawn::on(platform, buttons);
     let mut layout = bare_layout(900.0);
     layout.height = 400.0;

@@ -1457,6 +1457,16 @@ longer reached from the GPUI app.
     With the address bar in a left sidebar and both groups, the right group sits at the sidebar's right end of the row
     atop it (`windowControlsInset`). A change wakes every window-settings hook (`onWindowChromeChange`). Traffic
     lights and Hidden ignore the layout.
+  - **Never on the page.** In the GPUI app no window button or `…` ever sits on the web page, on any desktop,
+    button layout, style or title-bar owner. With the address bar in a hidden sidebar there is no row to hold them, so
+    they leave with the sidebar and come back in its peek (as Traffic lights and Hidden always did); in the toolbar
+    they fit inside its row (a compact or developer bar lifts them) and fade out with a toolbar that hides while
+    scrolling, returning in its peek; a hidden top strip's peek then carries them. While the sidebar or top strip
+    slides, its buttons are clipped to the chrome the page card leaves uncovered, so the sliding page passes over
+    them. No plate cuts a hole in the page for them. Two tests in
+    `crates/ardia-ui/src/tests/window_buttons.rs` check every combination:
+    `linux_window_buttons_never_sit_on_the_page_on_any_desktop` and
+    `linux_window_buttons_leave_the_page_with_an_auto_hiding_toolbar`.
   - **Who draws the title bar.** The browser, Settings and Little Ardia ask for client decorations for Native and
     Traffic lights and server decorations for From the desktop (`hidden`). A setting change updates every open window
     (`wanted_decorations` and `follow_decorations` in `crates/ardia-ui/src/window/client_frame.rs`). From the desktop

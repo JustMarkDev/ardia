@@ -109,6 +109,17 @@ impl ChromeLayout {
         )
     }
 
+    pub fn chrome_beside_card(&self) -> Rect {
+        if self.strip.is_some() {
+            Rect::new(0.0, 0.0, self.width, self.card.y.max(0.0))
+        } else if self.trailing {
+            let left = self.card.right().min(self.width);
+            Rect::new(left, 0.0, self.width - left, self.height)
+        } else {
+            Rect::new(0.0, 0.0, self.card.x.max(0.0), self.height)
+        }
+    }
+
     pub(crate) fn reserve_side_panel_room(&mut self, room: f32) {
         self.reserve_side_panel_room_beside(room, room);
     }
