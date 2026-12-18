@@ -332,21 +332,29 @@ def cargo_units(directory, active):
             if not re.fullmatch("[0-9a-f]{16}", encoded) or not all(isinstance(dep, int) for dep in dependencies):
                 raise ValueError(f"unknown Cargo fingerprint format {path}")
             fingerprint = int.from_bytes(bytes.fromhex(encoded), "little")
-            yield unit, key, fingerprint, dependencies, selected
+            yield unit, key, fingerprint, dependencies, selected, path
 
 
-def stale_cargo_units(directories, active, unused_lib_tests=()):
+def stale_cargo_units(directories, active, unused_lib_tests=(), *, cutoff=None):
     units = {}
     current = set()
     replaced = set()
+    newest = {}
     for directory in directories:
-        for unit, key, fingerprint, dependencies, selected in cargo_units(directory, active):
+        for unit, key, fingerprint, dependencies, selected, path in cargo_units(directory, active):
             if unit in units:
                 raise ValueError(f"ambiguous Cargo fingerprint {unit}")
             units[unit] = (key, fingerprint, dependencies)
+            if cutoff is not None:
+                modified = path.stat().st_mtime
+                if key not in newest or modified > newest[key][0]:
+                    newest[key] = (modified, unit)
+                selected = modified >= cutoff
             if selected:
                 current.add(unit)
                 replaced.add(key)
+    current.update(unit for _, unit in newest.values())
+    replaced.update(newest)
 
     candidates = {}
     needed = []
@@ -363,12 +371,12 @@ def stale_cargo_units(directories, active, unused_lib_tests=()):
     return {unit for group in candidates.values() for unit in group}
 
 
-def prune_stale_artifacts(active, directories=None, *, unused_lib_tests=()):
-    if not active:
+def prune_stale_artifacts(active, directories=None, *, unused_lib_tests=(), cutoff=None):
+    if not active and cutoff is None:
         return
     debug = target_root() / "debug"
     try:
-        stale = stale_cargo_units(directories or [debug], active, unused_lib_tests)
+        stale = stale_cargo_units(directories or [debug], active, unused_lib_tests, cutoff=cutoff)
         legacy = {}
         for unit in stale:
             if unit.parent.name == ".fingerprint":
@@ -394,6 +402,79 @@ def prune_stale_artifacts(active, directories=None, *, unused_lib_tests=()):
         print(f"==> pruned {len(stale)} superseded Cargo units", flush=True)
     except (OSError, ValueError, KeyError, IndexError, TypeError) as error:
         print(f"==> stopped Cargo cache pruning: {error}", flush=True)
+
+
+def sticky_children(directory):
+    if directory.is_dir() and directory.resolve() == directory:
+        for path in directory.iterdir():
+            if not path.is_symlink():
+                yield path
+
+
+def evict_sticky_entries(root, profiles, budget):
+    entries = {}
+    for profile in profiles:
+        for name in ("incremental", "deps", ".fingerprint", "build"):
+            for path in sticky_children(profile / name):
+                match = LEGACY_ARTIFACT.search(path.name)
+                if name == "build" and not match and path.is_dir():
+                    for unit in sticky_children(path):
+                        entries[unit] = [unit]
+                else:
+                    key = (profile, match[1]) if match and name != "incremental" else path
+                    entries.setdefault(key, []).append(path)
+
+    def priority(group):
+        return group[0].parent.name != "incremental", max(path.stat().st_mtime for path in group)
+
+    groups = sorted(entries.values(), key=priority)
+    for profile in profiles:
+        groups.extend([path] for path in sticky_children(profile) if path.is_file() or path.name == "examples")
+    for group in groups:
+        if shutil.disk_usage(root).used <= budget:
+            return
+        for path in group:
+            if path.is_dir():
+                shutil.rmtree(path)
+            else:
+                path.unlink()
+
+
+def prune_sticky(root, *, budget=20 * 2**30):
+    root = root.resolve()
+    cutoff = time.time() - 86400
+    profiles = []
+    for target in (root / "target", root / "core-rs-target"):
+        if not target.is_dir() or target.is_symlink():
+            continue
+        triples = [path for path in sticky_children(target) if "-unknown-linux-" in path.name or "-pc-windows-" in path.name]
+        for base in [target, *triples]:
+            if not base.is_dir():
+                continue
+            doc = base / "doc"
+            if doc.is_dir() and not doc.is_symlink():
+                shutil.rmtree(doc)
+            for name in ("debug", "release", "ci-package"):
+                profile = base / name
+                if not profile.is_dir() or profile.is_symlink():
+                    continue
+                profiles.append(profile)
+                for path in sticky_children(profile / "incremental"):
+                    if path.is_dir() and path.stat().st_mtime < cutoff:
+                        shutil.rmtree(path)
+                for path in profile.glob("*.dSYM"):
+                    if path.is_dir() and not path.is_symlink():
+                        shutil.rmtree(path)
+    if profiles:
+        prune_stale_artifacts(set(), profiles, cutoff=cutoff)
+    if root.is_mount() and shutil.disk_usage(root).used > budget:
+        print(f"==> trimming sticky disk to {budget / 2**30:.1f} GiB", flush=True)
+        evict_sticky_entries(root, profiles, budget)
+        if shutil.disk_usage(root).used > budget:
+            print("::warning::Sticky disk exceeds budget after Cargo eviction", flush=True)
+    subprocess.run(["df", "-h", root], check=True)
+    if profiles:
+        subprocess.run(["du", "-h", "-d", "1", *profiles], check=True)
 
 
 def prune_windows_compiler_outputs(directory, package_artifacts=None):
@@ -1590,10 +1671,8 @@ def build_linux_tests(
         harnesses,
         runtime=runtime,
         runtime_packages=allowed if unify_packages else None,
-        active_executables=active,
+        active_artifacts=active,
     )
-    if prune_stale:
-        prune_stale_executables(active)
     custom = {(pkg, target) for pkg in allowed for target in manifest_custom_harnesses(pkg, root=root)}
     standard = [
         entry for entry in standard
@@ -1609,6 +1688,9 @@ def build_linux_tests(
     archive = out_dir / LINUX_TESTS_ARCHIVE
     print(pack_linux_tests(files, archive, target_base), end="", flush=True)
     doctests = run_doctests(pkg_flags, packages, root=root)
+    if prune_stale:
+        prune_stale_artifacts(active)
+        prune_stale_executables(active)
     manifest = linux_tests_manifest(
         packages,
         harnesses,
@@ -2496,6 +2578,9 @@ def main():
     parser = argparse.ArgumentParser()
     subparsers = parser.add_subparsers(dest="command", required=True)
 
+    sticky_cmd = subparsers.add_parser("prune-sticky")
+    sticky_cmd.add_argument("root", type=Path)
+
     package_cmd = subparsers.add_parser("prune-package")
     package_cmd.add_argument("messages", type=Path)
     package_cmd.add_argument("target", choices=("x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"))
@@ -2554,7 +2639,9 @@ def main():
 
     args = parser.parse_args()
     os.chdir(REPO)
-    if args.command == "prune-package":
+    if args.command == "prune-sticky":
+        prune_sticky(args.root)
+    elif args.command == "prune-package":
         prune_package(args.messages, args.target, args.profile)
     elif args.command == "linux":
         run_linux(

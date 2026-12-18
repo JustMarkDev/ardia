@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 import tempfile
 import threading
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -2467,6 +2468,7 @@ class ScopeTest(unittest.TestCase):
                 self.assertFalse(depth["full"], f"{platform}: {path}")
         for platform in ("linux", "windows"):
             self.assertTrue(self.planner.package_depth(platform, ["engine/ardiacore/src/ardia/core/view.mm"])["full"])
+        self.assertTrue(self.planner.package_depth("linux", ["scripts/ci/gpui-tests.py"])["build"])
         self.assertTrue(self.planner.package_depth("linux", ["packages/ardiacore/prebuilt-engines-linux-arm64.tsv"])["arm64"])
         self.assertFalse(self.planner.package_depth("linux", ["scripts/linux/package.py"])["arm64"])
         full = self.plan(full=True)
@@ -3882,6 +3884,72 @@ class WindowsArchiveTest(unittest.TestCase):
             return self.put(self.target / "deps" / f"lib{package}-{digest}.rlib")
         return self.put(unit / "out" / f"{package}-{digest}")
 
+    def test_sticky_retention_covers_host_cross_and_verifier_targets_without_following_links(self):
+        protected = self.put("cargo/registry/keep")
+        stamp = self.put("target/gpui-lock-hash")
+        for profile in ("target/debug", "target/x86_64-pc-windows-msvc/debug",
+                        "target/aarch64-unknown-linux-gnu/ci-package", "core-rs-target/aarch64-unknown-linux-musl/release"):
+            directory = self.root / profile
+            old = self.put(directory / "incremental/old/session")
+            fresh = self.put(directory / "incremental/fresh/session")
+            os.utime(old.parent, (1, 1))
+            os.utime(fresh.parent, (2, 2))
+            (directory / "incremental/link").symlink_to(protected.parent)
+            doc = self.put(directory.parent / "doc/index.html")
+            with patch.object(gpui.time, "time", return_value=86402), patch.object(gpui.subprocess, "run"):
+                gpui.prune_sticky(self.root)
+            self.assertFalse(old.exists())
+            self.assertFalse(doc.exists())
+            for path in (fresh, protected, stamp):
+                self.assertTrue(path.exists(), path)
+
+    def test_sticky_retires_old_versions_but_retains_dependencies_and_recent_variants(self):
+        for legacy in (True, False):
+            self.target = self.root / ("target" if legacy else "core-rs-target") / "debug"
+            old, needed, newest, recent = [self.cargo_unit("demo", n, legacy=legacy) for n in range(1, 5)]
+            self.cargo_unit("consumer", 5, dependencies=[2], legacy=legacy)
+            for path in self.target.rglob("lib-core.json"):
+                os.utime(path, (1, 1))
+            for number, mtime in ((3, 200000), (4, 199999)):
+                folder = next(self.target.rglob(f"*{number:016x}"))
+                fingerprint = next(folder.rglob("lib-core.json"))
+                os.utime(fingerprint, (mtime, mtime))
+            with patch.object(gpui.time, "time", return_value=200001), patch.object(gpui.subprocess, "run"):
+                gpui.prune_sticky(self.root)
+            self.assertFalse(old.exists())
+            for path in (needed, newest, recent):
+                self.assertTrue(path.exists(), path)
+            with patch.object(gpui.time, "time", return_value=300000), patch.object(gpui.subprocess, "run"):
+                gpui.prune_sticky(self.root)
+            self.assertFalse(recent.exists())
+            self.assertTrue(newest.exists())
+            self.assertTrue(needed.exists())
+
+    def test_sticky_budget_evicts_incremental_first_then_whole_units_until_disk_fits(self):
+        old = self.cargo_unit("one", 1, legacy=True)
+        sidecar = self.put(old.with_suffix(".rmeta"))
+        script = self.put(self.target / "build/one-0000000000000001/output")
+        fingerprint = self.target / ".fingerprint/one-0000000000000001"
+        fresh = self.cargo_unit("two", 2)
+        incremental = self.put(self.target / "incremental/new/session")
+        for path in (old, sidecar, script.parent, fingerprint):
+            os.utime(path, (1, 1))
+
+        def usage(root):
+            return SimpleNamespace(used=sum(path.exists() for path in (old, fresh, incremental)))
+
+        with patch.object(Path, "is_mount", return_value=True), patch.object(gpui.subprocess, "run"), \
+                patch.object(gpui.shutil, "disk_usage", side_effect=usage):
+            gpui.prune_sticky(self.root, budget=2)
+            self.assertFalse(incremental.exists())
+            self.assertTrue(old.exists())
+            gpui.prune_sticky(self.root, budget=1)
+            self.assertTrue(fresh.exists())
+            for path in (old, sidecar, script, fingerprint):
+                self.assertFalse(path.exists(), path)
+            gpui.prune_sticky(self.root, budget=0)
+            self.assertFalse(fresh.exists())
+
     def test_save_preserves_transitive_dependencies_clippy_profiles_and_all_active_batches(self):
         old_script = self.cargo_unit("core", 1, "build-script-build")
         old_lib = self.cargo_unit("core", 2, dependencies=[1])
@@ -4324,7 +4392,9 @@ class WindowsArchiveTest(unittest.TestCase):
                 patch.object(gpui, "workspace_manifest_names", return_value=manifests), \
                 patch.object(gpui, "pack_linux_tests", return_value="") as pack, \
                 patch.object(gpui, "run_doctests", return_value=(2, 1)) as docs, contextlib.redirect_stdout(io.StringIO()):
-            gpui.build_linux_tests(packages, out, run_harnesses=True, root=self.root, unify_packages=unified)
+            with patch.object(gpui, "prune_stale_artifacts") as prune:
+                gpui.build_linux_tests(packages, out, run_harnesses=True, root=self.root, unify_packages=unified, prune_stale=True)
+            self.assertTrue({lib, harness, shared, self.target / "libextra.so"} <= prune.call_args.args[0])
         self.assertIn("gpui_platform/x11", cargo.call_args.args[0])
         self.assertIn("gpui_linux", cargo.call_args.args[0])
         self.assertEqual(pack.call_args.args[0], sorted([lib, harness, shared]))

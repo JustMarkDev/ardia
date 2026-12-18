@@ -252,6 +252,7 @@ jobs:
       - name: Free disk
         run: scripts/ci/free-disk.sh
       - name: Mount lint sticky disk (read-only)
+        id: sticky_reader
         if: github.event_name != 'push' || github.ref != 'refs/heads/main'
         uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c
         with:
@@ -265,6 +266,8 @@ jobs:
           key: gpui-lint-linux-v1
           path: /home/runner/.gpui-cache/lint
           commit: "true"
+      - name: Prepare sticky disk writes
+        run: scripts/ci/gpui-linux-sticky.sh prepare "${CARGO_TARGET_DIR%/target}" "${{ steps.sticky_reader.outcome }}"
       - name: Prepare lint cache directories
         run: mkdir -p "$CARGO_TARGET_DIR" "$CARGO_HOME"
       - id: env
@@ -334,8 +337,13 @@ jobs:
       - name: Record lint sticky disk timestamps
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.run_linux_portable == 'true'
         run: |
-          find "$CARGO_TARGET_DIR" -maxdepth 4 -path '*/incremental/*' -mtime +7 -exec rm -rf {} + 2>/dev/null || true
           python3 -I scripts/ci/gpui-cache-times.py record "$GITHUB_SHA" "$CARGO_TARGET_DIR/gpui-source-times.json"
+      - name: Bound sticky disk usage
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: python3 -I scripts/ci/gpui-tests.py prune-sticky "${CARGO_TARGET_DIR%/target}"
+      - name: Discard local sticky disk writes
+        if: always() && steps.sticky_reader.outcome == 'success'
+        run: scripts/ci/gpui-linux-sticky.sh discard "${CARGO_TARGET_DIR%/target}"
 
   linux:
     name: GPUI Linux (x64) build
@@ -368,6 +376,7 @@ jobs:
       - name: Free disk
         run: scripts/ci/free-disk.sh
       - name: Mount Linux build sticky disk (read-only)
+        id: sticky_reader
         if: github.event_name != 'push' || github.ref != 'refs/heads/main'
         uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c
         with:
@@ -381,6 +390,8 @@ jobs:
           key: gpui-linux-build-v1
           path: /home/runner/.gpui-cache/linux
           commit: "true"
+      - name: Prepare sticky disk writes
+        run: scripts/ci/gpui-linux-sticky.sh prepare "${CARGO_TARGET_DIR%/target}" "${{ steps.sticky_reader.outcome }}"
       - name: Prepare Linux build cache directories
         run: mkdir -p "$CARGO_TARGET_DIR" "$CARGO_HOME"
       - id: env
@@ -422,9 +433,14 @@ jobs:
           LOCK: ${{ steps.env.outputs.lock }}
         run: |
           : "${LOCK:?Missing Linux build lock hash}"
-          find "$CARGO_TARGET_DIR" -maxdepth 4 -path '*/incremental/*' -mtime +7 -exec rm -rf {} + 2>/dev/null || true
           python3 -I scripts/ci/gpui-cache-times.py record "$GITHUB_SHA" "$CARGO_TARGET_DIR/gpui-source-times.json"
           printf '%s\n' "$LOCK" > "$CARGO_TARGET_DIR/gpui-lock-hash"
+      - name: Bound sticky disk usage
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: python3 -I scripts/ci/gpui-tests.py prune-sticky "${CARGO_TARGET_DIR%/target}"
+      - name: Discard local sticky disk writes
+        if: always() && steps.sticky_reader.outcome == 'success'
+        run: scripts/ci/gpui-linux-sticky.sh discard "${CARGO_TARGET_DIR%/target}"
 
   linux-test:
     name: GPUI Linux (x64) shard ${{ matrix.shard }}
@@ -867,6 +883,7 @@ jobs:
         with:
           eatmydata: "true"
       - name: Mount Windows lint sticky disk (read-only)
+        id: sticky_reader
         if: github.event_name != 'push' || github.ref != 'refs/heads/main'
         uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c
         with:
@@ -880,6 +897,8 @@ jobs:
           key: gpui-windows-lint-v1
           path: /home/runner/.gpui-cache/windows-lint
           commit: "true"
+      - name: Prepare sticky disk writes
+        run: scripts/ci/gpui-linux-sticky.sh prepare "${CARGO_TARGET_DIR%/target}" "${{ steps.sticky_reader.outcome }}"
       - id: cache-prep
         name: Prepare Windows lint cache directories
         run: |
@@ -989,8 +1008,13 @@ jobs:
       - name: Record Windows lint sticky disk timestamps
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: |
-          find "$CARGO_TARGET_DIR" -maxdepth 4 -path '*/incremental/*' -mtime +7 -exec rm -rf {} + 2>/dev/null || true
           python3 -I scripts/ci/gpui-cache-times.py record "$GITHUB_SHA" "$CARGO_TARGET_DIR/gpui-source-times.json"
+      - name: Bound sticky disk usage
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: python3 -I scripts/ci/gpui-tests.py prune-sticky "${CARGO_TARGET_DIR%/target}"
+      - name: Discard local sticky disk writes
+        if: always() && steps.sticky_reader.outcome == 'success'
+        run: scripts/ci/gpui-linux-sticky.sh discard "${CARGO_TARGET_DIR%/target}"
 
   windows-build:
     name: GPUI Windows (x64) build

@@ -39,6 +39,7 @@ on:
       - ".github/workflows/linux.yml"
       - "scripts/ci/rustup.sh"
       - "scripts/ci/gpui-plan.py"
+      - "scripts/ci/gpui-tests.py"
       - ".github/actions/rust-env/**"
       - ".github/actions/rust-cache-save/**"
       - ".github/actions/tune-runner/**"
@@ -262,6 +263,7 @@ jobs:
             sudo apt-get install -y --no-install-recommends zstd
           fi
       - name: Mount build sticky disk (read-only)
+        id: sticky_reader
         if: env.PACKAGE_BUILD == 'true' && (github.event_name == 'pull_request' || github.ref != 'refs/heads/main')
         uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c
         with:
@@ -275,6 +277,9 @@ jobs:
           key: gpui-linux-build-v1-${{ env.CPU }}
           path: /home/runner/.ardia-linux-sticky
           commit: "true"
+      - name: Prepare sticky disk writes
+        if: env.PACKAGE_BUILD == 'true'
+        run: scripts/ci/gpui-linux-sticky.sh prepare "$STICKY_ROOT" "${{ steps.sticky_reader.outcome }}"
       - name: Prepare sticky disk, dev packages and Rust toolchains
         if: env.PACKAGE_BUILD == 'true'
         run: |
@@ -327,7 +332,7 @@ jobs:
           mkdir -p "$work"
           (
             if [ "$RELEASE_MODE" != true ]; then
-              app_lib=$(CARGO_INCREMENTAL=1 scripts/linux/build-gpui.sh app-lib --cpu "$CPU" --profile ci-package --target-dir "$STICKY_ROOT/target")
+              app_lib=$(CARGO_INCREMENTAL=${APP_INCREMENTAL:-1} scripts/linux/build-gpui.sh app-lib --cpu "$CPU" --profile ci-package --target-dir "$STICKY_ROOT/target")
             else
               app_lib=$(scripts/linux/build-gpui.sh app-lib --cpu "$CPU" --target-dir "$STICKY_ROOT/target")
             fi
@@ -372,9 +377,13 @@ jobs:
       - name: Record sticky disk state on main
         if: ${{ success() && env.PACKAGE_BUILD == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
         run: |
-          find "$STICKY_ROOT/target" -maxdepth 4 -path '*/incremental/*' -mtime +7 -exec rm -rf {} + 2>/dev/null || true
-          find "$STICKY_ROOT/target" -maxdepth 4 -type d \( -name doc -o -name '*.dSYM' \) -prune -exec rm -rf {} + 2>/dev/null || true
           python3 -I scripts/ci/gpui-cache-times.py record "$GITHUB_SHA" "$STICKY_ROOT/target/gpui-source-times.json"
+      - name: Bound sticky disk usage
+        if: env.PACKAGE_BUILD == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: python3 -I scripts/ci/gpui-tests.py prune-sticky "$STICKY_ROOT"
+      - name: Discard local sticky disk writes
+        if: always() && steps.sticky_reader.outcome == 'success'
+        run: scripts/ci/gpui-linux-sticky.sh discard "$STICKY_ROOT"
 
   gpui-arm64:
     name: Linux GPUI (arm64)

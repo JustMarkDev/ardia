@@ -422,6 +422,50 @@ test("gpui.yml builds GPUI Linux once on an 8-vCPU Blacksmith runner with mold a
   assert.match(repoFile("scripts/ci/gpui-linux-dev-packages.sh"), / mold /, "the dev packages install mold");
 });
 
+test("sticky disk readers discard overlays before post actions and only writers prune", () => {
+  for (const [file, ids] of [["gpui.yml", ["lint", "linux", "windows-lint"]], ["linux.yml", ["gpui-x64", "gpui-arm64"]]]) {
+    const text = workflow(file);
+    const { jobs } = YAML.parse(text);
+    for (const script of ["scripts/ci/gpui-linux-sticky.sh", "scripts/ci/gpui-tests.py"]) {
+      assert.ok(matched(triggerPaths(text, "pull_request"), script), file);
+    }
+    for (const id of ids) {
+      const { steps, env } = jobs[id];
+      const [reader, writer] = steps.filter(step => step.uses?.startsWith("useblacksmith/stickydisk@"));
+      assert.equal(reader.with.commit, "false");
+      assert.equal(reader.id, "sticky_reader");
+      assert.equal(writer.with.commit, "true");
+      assert.equal(reader.with.key, writer.with.key);
+      assert.equal(reader.with.path, env.STICKY_ROOT ?? dirname(env.CARGO_TARGET_DIR));
+      const prepare = steps[steps.indexOf(writer) + 1];
+      assert.match(prepare.run, /gpui-linux-sticky\.sh prepare .*steps\.sticky_reader\.outcome/);
+      const prune = steps.at(-2);
+      assert.match(prune.run, /gpui-tests\.py prune-sticky/);
+      assert.equal(prune.if, writer.if);
+      assert.match(steps.at(-1).run, /gpui-linux-sticky\.sh discard/);
+      assert.equal(steps.at(-1).if, "always() && steps.sticky_reader.outcome == 'success'");
+      const checkout = steps.find(step => step.uses?.startsWith("actions/checkout@"));
+      if (checkout.with["sparse-checkout"]) assert.match(checkout.with["sparse-checkout"], /^scripts$/m);
+    }
+  }
+});
+
+test("unavailable OverlayFS disables incremental writes and never unmounts the backing disk", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "gpui-overlay-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const envFile = join(dir, "env");
+  const result = spawnSync("bash", ["-c", `
+    sudo() { echo "$1"; return 1; }
+    findmnt() { return 1; }
+    source scripts/ci/gpui-linux-sticky.sh prepare "$RUNNER_TEMP/cache" success
+    source scripts/ci/gpui-linux-sticky.sh discard "$RUNNER_TEMP/cache"
+  `], { cwd: REPO, encoding: "utf8", env: { PATH: process.env.PATH, RUNNER_TEMP: dir, GITHUB_ENV: envFile } });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^mount\n::warning::/);
+  assert.doesNotMatch(result.stdout, /umount/);
+  assert.equal(readFileSync(envFile, "utf8"), "CARGO_INCREMENTAL=0\nAPP_INCREMENTAL=0\n");
+});
+
 test("GPUI Linux unifies focused builds only on a matching main sticky disk stamp", (t) => {
   const { linux } = YAML.parse(workflow("gpui.yml")).jobs;
   const action = YAML.parse(repoFile(".github/actions/rust-env/action.yml"));
