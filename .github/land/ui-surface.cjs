@@ -5,6 +5,8 @@ const path = require("node:path");
 const DESKTOP_UI_PREFIXES = ["crates/ardia-ui/src/", "crates/ardia-theme/src/"];
 const EXCLUDED_PATH = /(?:^|\/)(?:tests?|i18n)\/|(?:^|\/)tests\.rs$|_tests?\.rs$/;
 const NAMED_FILES = 3;
+const UI_SURFACE_NEEDS_APPROVAL = "Needs human UI sign-off";
+const UI_APPROVAL_GUIDANCE = "After reviewing before/after visual proof, any human contributor or maintainer driving this session can approve the change. They can add ui-approved or explicitly ask their agent in chat to add it. Agents must never add it on their own. If neither has label access, ask a maintainer who does.";
 
 const COUNT_SIGNALS = [
   ["new_element", /\b(?:div|svg)\s*\(\s*\)|\bimg\s*\(/g],
@@ -490,7 +492,7 @@ function runCli(argv = process.argv.slice(2)) {
   if (asJson) {
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
   } else if (result.state === "needs_approval") {
-    process.stdout.write(`Needs owner UI sign-off (ui-approved): ${result.files.join(", ")} (${result.signals.join(", ")})\n`);
+    process.stdout.write(`${UI_SURFACE_NEEDS_APPROVAL} (ui-approved): ${result.files.join(", ")} (${result.signals.join(", ")})\n${UI_APPROVAL_GUIDANCE}\n`);
   } else if (result.state === "unknown") {
     process.stdout.write(`Couldn't check UI surfaces: ${result.detail}\n`);
   } else {
@@ -506,6 +508,8 @@ if (require.main === module) {
 }
 
 module.exports = {
+  UI_SURFACE_NEEDS_APPROVAL,
+  UI_APPROVAL_GUIDANCE,
   DESKTOP_UI_PREFIXES,
   EXCLUDED_PATH,
   COUNT_SIGNALS,

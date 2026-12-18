@@ -344,7 +344,7 @@ test("a PR that closes no issue needs the agent at once instead of waiting out t
   }
 });
 
-test("a PR blocked on owner UI sign-off needs the agent at once and is never treated as waiting", () => {
+test("a PR blocked on human UI sign-off needs the agent at once and is never treated as waiting", () => {
   const verdict = gate.evaluate({
     labels: ["vouch:trusted", "land"],
     issue: linkedIssue,
@@ -356,5 +356,5 @@ test("a PR blocked on owner UI sign-off needs the agent at once and is never tre
   const { env } = setup({ prs: [entry({ gate: verdict.state, gateReasons: verdict.reasons, labels: ["vouch:trusted", "land"] })], generatedAt: "2026-11-30T20:01:00Z" });
   const result = run(["--watch", "7", "--deadline", "5"], env);
   assert.equal(result.status, 3, result.out);
-  assert.match(result.out, /Needs owner UI sign-off/);
+  assert.match(result.out, /Needs human UI sign-off/);
 });

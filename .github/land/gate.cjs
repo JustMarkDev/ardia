@@ -21,7 +21,7 @@ const LABEL_SPECS = [
   { name: LAND, color: "0e8a16", description: "The author says this PR is done: the Land gate may pass and auto-merge may land it" },
   { name: HOLD, color: "d93f0b", description: "Don't merge yet: the Land gate fails while this label is on" },
   { name: GREPTILE_WAIVED, color: "ededed", description: "Land without a Greptile review of the head" },
-  { name: UI_APPROVED, color: "5319e7", description: "Owner signed off on new or changed UI chrome or Settings controls — never added by agents" },
+  { name: UI_APPROVED, color: "5319e7", description: "UI approved by a human contributor or maintainer. Agents need an explicit request in chat." },
 ];
 const FAILED_CONCLUSIONS = new Set(["FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE", "STALE"]);
 const FAILED_STATES = new Set(["FAILURE", "ERROR"]);
@@ -43,7 +43,7 @@ const GATE_UNCONFIRMED = "The Land gate hasn't written this verdict on the head 
 const NO_PROOF = "Missing before/after visual proof for UI changes";
 const ONE_SIDE = "Only one screenshot for UI changes";
 const PROOF_UNCHECKED = "Couldn't check whether it changes UI files";
-const UI_SURFACE_NEEDS_APPROVAL = "Needs owner UI sign-off";
+const UI_SURFACE_NEEDS_APPROVAL = uiSurface.UI_SURFACE_NEEDS_APPROVAL;
 const UI_SURFACE_UNCHECKED = "Couldn't check whether it changes UI surfaces";
 const UNPAGED = "GitHub said more changed files follow but gave no cursor that reaches them";
 const FILE_PAGE = 100;
@@ -826,7 +826,7 @@ function uiSurfaceReason(surface) {
   const named = (surface.files || []).map(safeCode).join(", ");
   const where = named ? ` in ${named}${surface.more ? " and more" : ""}` : "";
   const signals = (surface.signals || []).length ? ` (${surface.signals.join(", ")})` : "";
-  return { fail: `${UI_SURFACE_NEEDS_APPROVAL} (\`${UI_APPROVED}\` label): adds or moves visible UI chrome or Settings controls${where}${signals} — a bug-fix issue or label never waives UI design review` };
+  return { fail: `${UI_SURFACE_NEEDS_APPROVAL} (\`${UI_APPROVED}\` label): adds or moves visible UI chrome or Settings controls${where}${signals} — a bug-fix issue or label never waives UI design review. ${uiSurface.UI_APPROVAL_GUIDANCE}` };
 }
 
 function safeCode(text) {
@@ -1175,11 +1175,17 @@ function eventTargets(eventName, payload) {
 
 async function ensureLabels(github, repo) {
   for (const spec of LABEL_SPECS) {
+    const label = { owner: repo.owner, repo: repo.repo, name: spec.name };
+    let current;
     try {
-      await github.rest.issues.getLabel({ owner: repo.owner, repo: repo.repo, name: spec.name });
+      current = await github.rest.issues.getLabel(label);
     } catch (error) {
       if (error.status !== 404) throw error;
       await github.rest.issues.createLabel({ owner: repo.owner, repo: repo.repo, ...spec });
+      continue;
+    }
+    if (spec.name === UI_APPROVED && current.data.description !== spec.description) {
+      await github.rest.issues.updateLabel({ ...label, description: spec.description });
     }
   }
 }
