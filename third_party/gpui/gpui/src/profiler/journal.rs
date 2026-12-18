@@ -17,7 +17,7 @@ use std::collections::{HashMap, VecDeque};
 use std::mem::MaybeUninit;
 use std::sync::{
     Arc, OnceLock,
-    atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+    atomic::{AtomicU8, AtomicU64, AtomicUsize, Ordering},
 };
 use std::time::Duration;
 
@@ -1222,8 +1222,25 @@ struct MonitorWakers {
 }
 
 struct MonitorWaker {
-    parked: AtomicBool,
+    state: AtomicU8,
     wake: Box<dyn Fn() + Send + Sync>,
+}
+
+impl MonitorWaker {
+    const AWAKE: u8 = 0;
+    const PARKED: u8 = 1;
+    const UNREGISTERED: u8 = 2;
+
+    fn unpark(&self) -> bool {
+        self.state
+            .compare_exchange(
+                Self::PARKED,
+                Self::AWAKE,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            )
+            .is_ok()
+    }
 }
 
 pub(crate) struct MonitorRegistration {
@@ -1233,20 +1250,43 @@ pub(crate) struct MonitorRegistration {
 
 impl MonitorRegistration {
     pub(crate) fn park(&self) {
-        if !self.waker.parked.swap(true, Ordering::SeqCst) {
-            self.ring.wakers.parked.fetch_add(1, Ordering::SeqCst);
+        self.park_with(|| {});
+    }
+
+    fn park_with(&self, during_park: impl FnOnce()) {
+        self.ring.wakers.parked.fetch_add(1, Ordering::SeqCst);
+        during_park();
+        if self
+            .waker
+            .state
+            .compare_exchange(
+                MonitorWaker::AWAKE,
+                MonitorWaker::PARKED,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            )
+            .is_err()
+        {
+            self.ring.wakers.parked.fetch_sub(1, Ordering::SeqCst);
         }
         std::sync::atomic::fence(Ordering::SeqCst);
     }
 
     pub(crate) fn unpark(&self) {
-        if self.waker.parked.swap(false, Ordering::SeqCst) {
+        if self.waker.unpark() {
             self.ring.wakers.parked.fetch_sub(1, Ordering::SeqCst);
         }
     }
 
     pub(crate) fn unregister(&self) {
-        self.unpark();
+        if self
+            .waker
+            .state
+            .swap(MonitorWaker::UNREGISTERED, Ordering::SeqCst)
+            == MonitorWaker::PARKED
+        {
+            self.ring.wakers.parked.fetch_sub(1, Ordering::SeqCst);
+        }
         self.ring
             .wakers
             .registered
@@ -1283,7 +1323,7 @@ impl JournalRing {
         }
         let registered = self.wakers.registered.lock().clone();
         for waker in registered {
-            if waker.parked.swap(false, Ordering::SeqCst) {
+            if waker.unpark() {
                 self.wakers.parked.fetch_sub(1, Ordering::SeqCst);
                 (waker.wake)();
             }
@@ -1504,7 +1544,7 @@ impl ForegroundJournalCollector {
         wake: impl Fn() + Send + Sync + 'static,
     ) -> MonitorRegistration {
         let waker = Arc::new(MonitorWaker {
-            parked: AtomicBool::new(false),
+            state: AtomicU8::new(MonitorWaker::AWAKE),
             wake: Box::new(wake),
         });
         self.ring.wakers.registered.lock().push(Arc::clone(&waker));
@@ -1681,6 +1721,28 @@ mod tests {
 
     use super::*;
     use crate::{WindowId, profiler::YieldTime};
+
+    #[test]
+    fn unregister_during_park_preserves_other_monitor_wake() {
+        let (journal, mut publisher) = ForegroundJournal::new(8, 2);
+        let mut collector = journal.collector();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let remaining = collector.register_waker(move || sender.send(()).unwrap());
+        let stopping = journal
+            .collector()
+            .register_waker(|| panic!("unregistered monitor woke"));
+        remaining.park();
+
+        stopping.park_with(|| {
+            stopping.unregister();
+            publisher.publish([pending_frame(WindowId::from(1), Instant::now())]);
+        });
+
+        assert_eq!(receiver.try_recv(), Ok(()));
+        assert_eq!(collector.collect_unseen().entries.len(), 1);
+        assert_eq!(journal.ring.wakers.parked.load(Ordering::SeqCst), 0);
+        remaining.unregister();
+    }
 
     #[test]
     fn platform_signals_are_journaled_without_sealing_or_occupying_time() {

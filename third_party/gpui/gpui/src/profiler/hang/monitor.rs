@@ -109,12 +109,16 @@ impl HangMonitor {
             .spawn(move || {
                 let mut parked = false;
                 loop {
-                    let request = if parked {
-                        receiver.recv().map_err(|_| RecvTimeoutError::Disconnected)
-                    } else {
-                        receiver.recv_timeout(interval)
-                    };
-                    let (reason, done) = match request {
+                    let (reason, done) = match receiver.recv_timeout(interval) {
+                        Err(RecvTimeoutError::Timeout) if parked => {
+                            on_poll(HangMonitorPoll {
+                                incidents: Vec::new(),
+                                first_present_at: detector.first_present_at(),
+                                active_time: Duration::ZERO,
+                                reason: HangMonitorPollReason::Interval,
+                            });
+                            continue;
+                        }
                         Ok(Request::Flush { done }) => (HangMonitorPollReason::Flush, Some(done)),
                         Ok(Request::Wake) | Err(RecvTimeoutError::Timeout) => {
                             (HangMonitorPollReason::Interval, None)
@@ -124,7 +128,8 @@ impl HangMonitor {
                     thread_registration.unpark();
                     parked = false;
                     let incidents = detector.poll();
-                    let active_time = detector.take_active_time(Instant::now(), interval * 2);
+                    let now = Instant::now();
+                    let active_time = detector.take_active_time(now, interval * 2);
                     on_poll(HangMonitorPoll {
                         incidents,
                         first_present_at: detector.first_present_at(),
@@ -134,9 +139,9 @@ impl HangMonitor {
                     if let Some(done) = done {
                         done.send(()).ok();
                     }
-                    if detector.is_quiescent(Instant::now()) {
+                    if detector.is_quiescent(now) {
                         thread_registration.park();
-                        if detector.is_quiescent(Instant::now()) {
+                        if detector.is_quiescent(now) {
                             parked = true;
                         } else {
                             thread_registration.unpark();
