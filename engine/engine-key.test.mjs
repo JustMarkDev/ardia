@@ -168,6 +168,7 @@ const files = {
   'engine/ardiacore/src/ardia/core/ardiacore_engine.mm': 'mac engine\n',
   'engine/ardiacore/src/ardia/core/ac_content_hooks.h': 'content hooks\n',
   'engine/ardiacore/src/ardia/core/ac_host_visibility.h': 'host visibility\n',
+  'engine/ardiacore/src/ardia/core/ac_windowless_page.h': 'windowless page\n',
   'engine/ardiacore/src/ardia/core/ardia_page_snapshot.h': 'page snapshot\n',
   'engine/ardiacore/src/ardia/core/ac_launch_switches.cc': 'launch switches\n',
   'engine/ardiacore/src/ardia/core/ac_launch_switches.h': 'launch switches header\n',

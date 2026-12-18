@@ -1,5 +1,6 @@
 #include "ardia/core/ac_host_visibility.h"
 
+#include "ardia/core/ac_windowless_page.h"
 #include "ardia/win/host.h"
 #include "chrome/browser/ardia/ac_page_commands.h"
 #include "content/public/browser/web_contents.h"
@@ -65,5 +66,9 @@ bool InAutomationWindow(content::WebContents* contents) {
 }
 
 void StartHostVisibility() {}
+
+WindowlessPageTotals WindowlessPagesSoFar() {
+  return {};
+}
 
 }

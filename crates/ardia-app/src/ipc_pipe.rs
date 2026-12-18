@@ -575,10 +575,14 @@ fn serve_connection(
     };
     crate::control_events::connected_with(connection, writer.clone(), permit.clone());
     let mut reader = BufReader::new(pipe);
-    let mut line = Vec::new();
+    let mut line = zeroize::Zeroizing::new(Vec::new());
     loop {
         if stop.load(Ordering::Acquire) {
             return;
+        }
+        zeroize::Zeroize::zeroize(&mut *line);
+        if line.capacity() > PIPE_BUFFER as usize {
+            line.shrink_to(PIPE_BUFFER as usize);
         }
         match read_line(&mut reader, &mut line) {
             Ok(true) => {}
@@ -603,22 +607,26 @@ fn serve_connection(
                 return;
             }
         }
-        let request = std::mem::take(&mut line);
-        let trimmed = request.trim_ascii();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let _counting = crate::counted::carried().enter();
-        let request = REQUESTS.fetch_add(1, Ordering::Relaxed);
-        let peer_state = || {
-            if reader.get_ref().peer_left() {
-                super::wire::Peer::Gone
-            } else {
-                super::wire::Peer::Here
+        let answer = {
+            let trimmed = line.trim_ascii();
+            if trimmed.is_empty() {
+                continue;
             }
+            let _counting = crate::counted::carried().enter();
+            let request = REQUESTS.fetch_add(1, Ordering::Relaxed);
+            let peer_state = || {
+                if reader.get_ref().peer_left() {
+                    super::wire::Peer::Gone
+                } else {
+                    super::wire::Peer::Here
+                }
+            };
+            let answer =
+                answer_wire_line_with(connection, request, trimmed, coordinator, Some(&peer_state));
+            (request, answer)
         };
-        let answer =
-            answer_wire_line_with(connection, request, trimmed, coordinator, Some(&peer_state));
+        zeroize::Zeroize::zeroize(&mut *line);
+        let (request, answer) = answer;
         let live = coordinator
             .upgrade()
             .is_some_and(|c| c.control_connection_live(connection));

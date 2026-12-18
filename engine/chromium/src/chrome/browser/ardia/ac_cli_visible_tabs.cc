@@ -2,10 +2,9 @@
 
 #include "chrome/browser/ardia/ac_cli_visible_tabs.h"
 
-#include <algorithm>
 #include <cstdint>
-#include <map>
 #include <string>
+#include <unordered_map>
 #include <utility>
 
 #include "ardia/core/ac_content_hooks.h"
@@ -81,9 +80,14 @@ struct VisibleHold {
   base::ScopedClosureRunner capture;
 };
 
-std::map<const void*, VisibleHold>& Holds() {
-  static base::NoDestructor<std::map<const void*, VisibleHold>> holds;
+std::unordered_map<const void*, VisibleHold>& Holds() {
+  static base::NoDestructor<std::unordered_map<const void*, VisibleHold>> holds;
   return *holds;
+}
+
+std::unordered_map<uint64_t, const void*>& HoldSessions() {
+  static base::NoDestructor<std::unordered_map<uint64_t, const void*>> sessions;
+  return *sessions;
 }
 
 uint64_t NextHoldId() {
@@ -107,14 +111,15 @@ bool IsTabTarget(content::DevToolsAgentHost* host) {
          type == content::DevToolsAgentHost::kTypeTab;
 }
 
-auto FindHoldById(uint64_t id) {
-  return std::ranges::find_if(
-      Holds(), [id](const auto& entry) { return entry.second.id == id; });
-}
-
 void StartHold(uint64_t id) {
-  auto it = FindHoldById(id);
-  if (it == Holds().end()) {
+  auto id_it = HoldSessions().find(id);
+  if (id_it == HoldSessions().end()) {
+    return;
+  }
+  const void* session = id_it->second;
+  HoldSessions().erase(id_it);
+  auto it = Holds().find(session);
+  if (it == Holds().end() || it->second.id != id) {
     return;
   }
   content::WebContents* contents = it->second.contents.get();
@@ -123,8 +128,8 @@ void StartHold(uint64_t id) {
     return;
   }
   base::ScopedClosureRunner capture = KeepTabVisible(contents);
-  it = FindHoldById(id);
-  if (it != Holds().end()) {
+  it = Holds().find(session);
+  if (it != Holds().end() && it->second.id == id) {
     it->second.capture = std::move(capture);
   }
 }
@@ -140,16 +145,24 @@ void SessionAttached(content::DevToolsAgentHostClient* root_client,
   if (!contents || contents->IsBeingDestroyed()) {
     return;
   }
+  if (auto existing = Holds().find(session); existing != Holds().end()) {
+    HoldSessions().erase(existing->second.id);
+  }
   const uint64_t id = NextHoldId();
   Holds().insert_or_assign(
       session, VisibleHold{id, contents->GetWeakPtr(), {}});
+  HoldSessions().insert_or_assign(id, session);
   content::GetUIThreadTaskRunner({})->PostTask(
       FROM_HERE, base::BindOnce(&StartHold, id));
 }
 
 void SessionDetached(const void* session) {
   auto node = Holds().extract(session);
-  if (node.empty() || !node.mapped().capture) {
+  if (node.empty()) {
+    return;
+  }
+  HoldSessions().erase(node.mapped().id);
+  if (!node.mapped().capture) {
     return;
   }
   content::GetUIThreadTaskRunner({})->PostTask(

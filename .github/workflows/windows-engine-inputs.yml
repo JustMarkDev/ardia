@@ -136,6 +136,7 @@ jobs:
           launch_cc extension-view-policy-cc scripts/windows/engine/tests/extension_view_policy_test.cc "$RUNNER_TEMP/extension_view_policy_test"
           launch_cc page-theme-cc scripts/windows/engine/tests/page_theme_test.cc "$RUNNER_TEMP/page_theme_test"
           launch_cc launch-features-cc scripts/windows/engine/tests/launch_features_test.cc "$RUNNER_TEMP/launch_features_test"
+          launch_cc cli-control-file-policy-cc scripts/windows/engine/tests/cli_control_file_policy_test.cc "$RUNNER_TEMP/cli_control_file_policy_test"
           launch page-theme-script-js node --test scripts/windows/engine/tests/page_theme_script.test.mjs
           launch launch-features-js node --test scripts/windows/engine/tests/launch_features.test.mjs
           for pid in "${pids[@]}"; do

@@ -39,7 +39,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, '..', '..', '..'))
 PATCHES = os.path.join(REPO, 'engine', 'patches')
 WIN_PATCHES = os.path.join(HERE, 'patches')
-HOOK_HEADERS = ['ardia/core/ac_hooks.h', 'ardia/core/ac_content_hooks.h', 'ardia/core/ac_host_visibility.h', 'ardia/core/ardia_page_snapshot.h']
+HOOK_HEADERS = ['ardia/core/ac_hooks.h', 'ardia/core/ac_content_hooks.h', 'ardia/core/ac_host_visibility.h', 'ardia/core/ac_windowless_page.h', 'ardia/core/ardia_page_snapshot.h']
 ARDIA_LAYER = os.path.join(REPO, 'engine/chromium/src/chrome/browser/ardia')
 LAUNCH_SWITCHES = 'ardia/core/ac_launch_switches'
 LAYER_OVERLAY = os.path.join(HERE, 'src', 'chrome', 'browser', 'ardia')
@@ -59,6 +59,7 @@ ENGINES = ('mac', 'linux', 'win')
 WINDOWS_TAGS = ('all', 'win')
 SERIES_TAGS = ('all',) + ENGINES
 WINDOWS_FROM_MAC_BLOCK = ('ac_reauth.cc',)
+WINDOWS_OVERLAY_HEADERS = ('ac_cli_control_file_policy.h',)
 GN_PLATFORMS = {'is_mac': False, 'is_linux': False, 'is_win': True}
 GN_TOKEN = re.compile(r'\s*(\|\||&&|[!()]|[A-Za-z_][A-Za-z0-9_]*)')
 WINDOWS_OWN_LAYERS = ('engine/chromium', 'engine/ardiacore-desktop')
@@ -368,7 +369,7 @@ def ardia_build_file():
     text = ''.join(line for line in text.splitlines(True) if not MAC_LAYER_LINE.search(line))
     text = text.replace('    "//ardia/core:hooks",\n', '')
     text = text.replace('    "//ardia/core:launch_switches",\n', '    "//ardia/win:launch_switches",\n')
-    taken = ''.join(f'    "{name}",\n' for name in WINDOWS_FROM_MAC_BLOCK)
+    taken = ''.join(f'    "{name}",\n' for name in WINDOWS_FROM_MAC_BLOCK + WINDOWS_OVERLAY_HEADERS)
     text = text.replace('source_set("ardia") {\n', f'if (is_win) {{\n  ardia_sources += [\n{taken}  ]\n}}\n\nsource_set("ardia") {{\n')
     return text[:text.index('config("exports_config")')].rstrip() + '\n'
 
@@ -656,14 +657,38 @@ def engine_calls(layer):
 
 
 def engine_calls_source(names):
-    lines = ['#include "ardia/win/ac_calls.h"', '', 'extern "C" {']
-    lines += [f'void {name}(const char*, const char*, ac_engine_reply_t, void*);' for name in names]
-    lines += ['}', '', 'namespace ardia_win {', '', 'ac_engine_call_t FindEngineCall(std::string_view name) {',
-              '  static constexpr struct {', '    std::string_view name;', '    ac_engine_call_t call;',
-              '  } kCalls[] = {']
-    lines += [f'      {{"{name}", &{name}}},' for name in names]
-    lines += ['  };', '  for (const auto& entry : kCalls) {', '    if (entry.name == name) {',
-              '      return entry.call;', '    }', '  }', '  return nullptr;', '}', '', '}', '']
+    ordered = sorted(set(names))
+    lines = ['#include <algorithm>', '#include <iterator>', '', '#include "ardia/win/ac_calls.h"']
+    if ordered:
+        lines += ['', 'extern "C" {']
+        lines += [f'void {name}(const char*, const char*, ac_engine_reply_t, void*);' for name in ordered]
+        lines += ['}']
+    lines += ['', 'namespace ardia_win {', '', 'ac_engine_call_t FindEngineCall(std::string_view name) {']
+    if not ordered:
+        lines += ['  return nullptr;', '}', '', '}', '']
+        return '\n'.join(lines)
+    lines += [
+        '  struct EngineCallEntry {',
+        '    std::string_view name;',
+        '    ac_engine_call_t call;',
+        '  };',
+        '  static constexpr EngineCallEntry kCalls[] = {',
+    ]
+    lines += [f'      {{"{name}", &{name}}},' for name in ordered]
+    lines += [
+        '  };',
+        '  const auto* end = std::end(kCalls);',
+        '  const auto* found = std::lower_bound(',
+        '      std::begin(kCalls), end, name,',
+        '      [](const EngineCallEntry& entry, std::string_view target) {',
+        '        return entry.name < target;',
+        '      });',
+        '  return found != end && found->name == name ? found->call : nullptr;',
+        '}',
+        '',
+        '}',
+        '',
+    ]
     return '\n'.join(lines)
 
 

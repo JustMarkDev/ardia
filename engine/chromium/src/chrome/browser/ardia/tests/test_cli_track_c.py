@@ -180,6 +180,20 @@ int main() {
             self.assertIn(hook, linux_host)
             self.assertLess(linux_host.index(hook), gpui_return)
 
+        win_main = (
+            ROOT.parents[4].parent / "scripts" / "windows" / "engine" / "src" / "ardia" / "win" / "main.cc"
+        ).read_text()
+        for hook in (
+            "ardia::InstallCliTabInterceptors();",
+            "ardia::InstallCliVisibleTabs();",
+            "ardia::InstallCliConsoleRing();",
+            "ardia::InstallCliNetworkRing();",
+            "g_ardia_will_create_subresource_url_loader_factory =",
+        ):
+            self.assertIn(hook, win_main)
+        for shared_cli in ("ac_cli_ops.cc", "ac_cli_owned_tabs.cc", "ac_cli_page_signals.cc"):
+            self.assertNotIn("BUILDFLAG(IS_WIN)", (ROOT / shared_cli).read_text())
+
         perm_calls = (ROOT / "ac_cli_tab_interceptors_calls.cc").read_text()
         for symbol in (
             "AgentDownloadManagerDelegate",

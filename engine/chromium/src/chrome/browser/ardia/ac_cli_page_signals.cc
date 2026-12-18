@@ -19,15 +19,12 @@
 #include "base/strings/string_util.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/unguessable_token.h"
-#include "build/build_config.h"
 #include "chrome/browser/ardia/ac_cli_console_ring.h"
 #include "chrome/browser/ardia/ac_cli_hit_probe.h"
 #include "chrome/browser/ardia/ac_cli_network_ring.h"
-#include "chrome/browser/ardia/ac_cli_page_script_id.h"
-#if !BUILDFLAG(IS_WIN)
 #include "chrome/browser/ardia/ac_cli_page_delta.h"
+#include "chrome/browser/ardia/ac_cli_page_script_id.h"
 #include "chrome/browser/ardia/ac_cli_tab_ops.h"
-#endif
 #include "chrome/browser/devtools/devtools_availability_checker.h"
 #include "chrome/browser/profiles/profile.h"
 #include "content/public/browser/document_user_data.h"
@@ -47,9 +44,7 @@ using Outcome = base::expected<base::DictValue, std::string>;
 
 constexpr std::string_view kConsoleDelta = "Ardia.consoleDelta";
 constexpr std::string_view kNetworkDelta = "Ardia.networkDelta";
-#if !BUILDFLAG(IS_WIN)
 constexpr std::string_view kPageDelta = "Ardia.pageDelta";
-#endif
 constexpr std::string_view kFocusedFrameOrigin = "Ardia.focusedFrameOrigin";
 constexpr std::string_view kHitTest = "Ardia.hitTest";
 constexpr std::string_view kPageScriptId = "Ardia.pageScriptId";
@@ -260,7 +255,6 @@ Outcome ReadNetwork(const base::DictValue& params,
   return NetworkDelta(contents, after, generation, limit, allow_file_pages);
 }
 
-#if !BUILDFLAG(IS_WIN)
 constexpr size_t kMaxConcurrentPageDeltas = 4;
 
 size_t& InFlightPageDeltas() {
@@ -381,7 +375,6 @@ base::ScopedClosureRunner StartPageDeltaSignal(const base::DictValue& params,
       },
       slot, std::move(cancel_op)));
 }
-#endif
 
 Outcome ReadFocusedFrameOrigin(const base::DictValue& params,
                                content::WebContents* contents) {
@@ -508,11 +501,8 @@ uint64_t GetDocumentNavSeq(content::RenderFrameHost* frame) {
 bool IsPageSignalMethod(std::string_view method) {
   return method == kConsoleDelta || method == kNetworkDelta ||
          method == kFocusedFrameOrigin || method == kHitTest ||
-         method == kPageScriptId || method == kSetLeanMode
-#if !BUILDFLAG(IS_WIN)
-         || method == kPageDelta
-#endif
-      ;
+         method == kPageScriptId || method == kSetLeanMode ||
+         method == kPageDelta;
 }
 
 base::ScopedClosureRunner RunPageSignal(std::string_view method,
@@ -538,12 +528,10 @@ base::ScopedClosureRunner RunPageSignal(std::string_view method,
     Answer(std::move(reply), ReadNetwork(params, contents, allow_file_pages));
     return base::ScopedClosureRunner();
   }
-#if !BUILDFLAG(IS_WIN)
   if (method == kPageDelta) {
     return StartPageDeltaSignal(params, contents, allow_file_pages,
                                 std::move(reply));
   }
-#endif
   if (method == kFocusedFrameOrigin) {
     Answer(std::move(reply), ReadFocusedFrameOrigin(params, contents));
     return base::ScopedClosureRunner();

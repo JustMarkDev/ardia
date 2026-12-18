@@ -495,7 +495,10 @@ class SelectorTest(unittest.TestCase):
             'ardia_sources = []\nardia_sources = [\n  "ac_zoom.cc",\n  "pip/ac_pip_mac.mm",\n  "ac_shared.cc",\n]\n\n'
             'source_set("ardia") {\n', 1)
         generated = self.build.ardia_build_file()
-        self.assertEqual(self.build.windows_sources(generated), ['ac_zoom.cc', 'ac_shared.cc', 'ac_reauth.cc'])
+        self.assertEqual(
+            self.build.windows_sources(generated),
+            ['ac_zoom.cc', 'ac_shared.cc', 'ac_reauth.cc', 'ac_cli_control_file_policy.h'],
+        )
         self.build.build_text = lambda: real().replace('ardia_sources = [\n', 'shared_sources = [\n', 1)
         with self.assertRaisesRegex(self.build.InputError, 'needs the shared source list'):
             self.build.ardia_build_file()

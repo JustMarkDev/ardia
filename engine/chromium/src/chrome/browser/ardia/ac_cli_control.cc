@@ -181,7 +181,7 @@ class ControlServer {
     }
     status.Set("connections", static_cast<int>(connections_));
     status.Set("generation", static_cast<int>(generation_));
-    status.Set("file", file_path_.value());
+    status.Set("file", PathToUTF8(file_path_));
     if (!error_.empty()) {
       status.Set("reason", error_);
     }

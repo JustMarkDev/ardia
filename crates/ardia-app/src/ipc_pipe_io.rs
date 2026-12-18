@@ -1,4 +1,4 @@
-use std::cell::UnsafeCell;
+use std::cell::{RefCell, UnsafeCell};
 use std::fs::OpenOptions;
 use std::io::{self, Read, Write};
 use std::os::windows::fs::OpenOptionsExt;
@@ -22,7 +22,65 @@ use windows_sys::Win32::Storage::FileSystem::{
 use windows_sys::Win32::System::IO::{
     CancelIoEx, GetOverlappedResult, GetOverlappedResultEx, IO_STATUS_BLOCK, OVERLAPPED,
 };
-use windows_sys::Win32::System::Threading::{CreateEventW, INFINITE};
+use windows_sys::Win32::System::Threading::{CreateEventW, INFINITE, ResetEvent};
+
+thread_local! {
+    static IO_EVENT: RefCell<Option<OwnedHandle>> = const { RefCell::new(None) };
+}
+
+struct PooledEvent {
+    handle: Option<OwnedHandle>,
+    reusable: bool,
+}
+
+impl PooledEvent {
+    fn acquire() -> io::Result<Self> {
+        let cached = IO_EVENT.with(|slot| slot.borrow_mut().take());
+        if let Some(handle) = cached
+            && unsafe { ResetEvent(handle.as_raw_handle()) } != 0
+        {
+            return Ok(Self {
+                handle: Some(handle),
+                reusable: true,
+            });
+        }
+        let event = unsafe { CreateEventW(null(), 1, 0, null()) };
+        if event.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let handle = unsafe { OwnedHandle::from_raw_handle(event) };
+        Ok(Self {
+            handle: Some(handle),
+            reusable: true,
+        })
+    }
+
+    fn as_raw_handle(&self) -> RawHandle {
+        self.handle
+            .as_ref()
+            .expect("pooled event handle")
+            .as_raw_handle()
+    }
+
+    fn discard(&mut self) {
+        self.reusable = false;
+    }
+}
+
+impl Drop for PooledEvent {
+    fn drop(&mut self) {
+        if self.reusable
+            && let Some(handle) = self.handle.take()
+        {
+            let _ = IO_EVENT.try_with(|slot| {
+                let mut slot = slot.borrow_mut();
+                if slot.is_none() {
+                    *slot = Some(handle);
+                }
+            });
+        }
+    }
+}
 
 #[derive(Default)]
 struct State {
@@ -130,11 +188,7 @@ impl Pipe {
         &self,
         start: impl FnOnce(*mut OVERLAPPED, *mut u32) -> i32,
     ) -> io::Result<usize> {
-        let event = unsafe { CreateEventW(null(), 1, 0, null()) };
-        if event.is_null() {
-            return Err(io::Error::last_os_error());
-        }
-        let event = unsafe { OwnedHandle::from_raw_handle(event) };
+        let mut event = PooledEvent::acquire()?;
         let overlapped = UnsafeCell::new(OVERLAPPED {
             hEvent: event.as_raw_handle(),
             ..OVERLAPPED::default()
@@ -180,6 +234,11 @@ impl Pipe {
             CancelIoEx(handle, overlapped_ptr);
             GetOverlappedResult(handle, overlapped_ptr, &mut transferred, 1) != 0
         };
+        if !completed
+            && io::Error::last_os_error().raw_os_error() != Some(ERROR_OPERATION_ABORTED as i32)
+        {
+            event.discard();
+        }
         finish_after_cancel(problem, completed.then_some(transferred))
     }
 
