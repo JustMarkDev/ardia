@@ -164,19 +164,27 @@ impl crate::primitives::list::ListRow {
         selected: bool,
         p: &Palette,
     ) -> Stateful<Div> {
+        let label = label.into();
         let ink = if selected { p.text } else { p.text_secondary };
-        Self::compact_option(id, label, selected, p.row_selected, p.row_hover, ink)
+        let weight = if selected {
+            gpui::FontWeight::SEMIBOLD
+        } else {
+            gpui::FontWeight::NORMAL
+        };
+        Self::option_surface(id, label.clone(), selected, p.row_selected, p.row_hover)
+            .child(crate::primitives::steady_weight::steady_weight_label(
+                label,
+                weight,
+                gpui::FontWeight::SEMIBOLD,
+            ))
+            .px(px(space::M))
+            .text_color(ink)
             .py(px(space::XS))
             .rounded(px(ardia_theme::tokens::concentric(
                 radius::control(),
                 space::XXS,
             )))
             .text_size(px(TypeSize::Small.points()))
-            .font_weight(if selected {
-                gpui::FontWeight::SEMIBOLD
-            } else {
-                gpui::FontWeight::NORMAL
-            })
             .cursor_pointer()
     }
 

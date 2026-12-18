@@ -29,6 +29,7 @@ pub mod reveal_highlight;
 pub mod shapes;
 pub mod sheets;
 pub mod site_icons;
+pub mod steady_weight;
 pub mod symbol_glyphs;
 pub mod text_editing;
 pub mod text_input;
