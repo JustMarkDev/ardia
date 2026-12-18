@@ -212,6 +212,8 @@ fn button(c: &Chrome, fit: Fit, update: PendingUpdate) -> gpui::Stateful<gpui::D
             ink: label_color,
         }
     };
+    let show_tip = tooltip(SharedString::from(tip(&update)), c.p);
+    let prepare = (cfg!(target_os = "macos") && update.downloaded).then(|| c.host.clone());
     PushButton::tinted(
         "update-button",
         tip(&update),
@@ -249,7 +251,12 @@ fn button(c: &Chrome, fit: Fit, update: PendingUpdate) -> gpui::Stateful<gpui::D
             label_color,
         )))
     })
-    .tooltip(tooltip(SharedString::from(tip(&update)), c.p))
+    .tooltip(move |window, cx| {
+        if let Some(host) = &prepare {
+            host.update_command(crate::host::UpdateCommand::PrepareInstall);
+        }
+        show_tip(window, cx)
+    })
 }
 
 #[cfg(test)]

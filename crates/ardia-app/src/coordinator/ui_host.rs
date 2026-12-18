@@ -1475,14 +1475,7 @@ impl UiHost for AppCoordinator {
     }
 
     fn update_command(&self, command: ardia_ui::host::UpdateCommand) {
-        use ardia_ui::host::UpdateCommand;
-        let (scratch, background) = (self.config.scratch, self.config.background);
-        crate::updater::with(scratch, background, |updater| match command {
-            UpdateCommand::SetAutomatic(on) => updater.set_automatic(on),
-            UpdateCommand::SetChannel(channel) => updater.set_channel(channel),
-            UpdateCommand::Check => updater.check_now(),
-            UpdateCommand::Install => updater.install_now(),
-        });
+        crate::updater::command(self.config.scratch, self.config.background, command);
     }
 
     fn pending_update(&self) -> Option<ardia_ui::host::PendingUpdate> {
@@ -1838,6 +1831,10 @@ impl UiHost for AppCoordinator {
 
     fn settings_pane_shown(&self, pane: Option<&'static str>) {
         crate::webui_pages::settings_shown(pane);
+        #[cfg(target_os = "macos")]
+        if pane == Some("general") {
+            crate::updater::prepare_install();
+        }
     }
 
     fn unregister_gpui_window(&self, window_id: WindowId) {

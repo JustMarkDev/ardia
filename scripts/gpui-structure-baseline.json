@@ -72,7 +72,7 @@
     "crates/ardia-app/src/tab_pictures.rs": 620,
     "crates/ardia-app/src/text_services.rs": 901,
     "crates/ardia-app/src/translate/mod.rs": 1375,
-    "crates/ardia-app/src/update_prewarm.rs": 1719,
+    "crates/ardia-app/src/update_prewarm.rs": 1628,
     "crates/ardia-app/src/webkit/autofill.rs": 714,
     "crates/ardia-app/src/webkit/logins.rs": 688,
     "crates/ardia-app/src/webkit/notifications.rs": 1464,

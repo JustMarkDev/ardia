@@ -418,20 +418,23 @@ impl AppCoordinator {
         url: String,
         plan: ardia_state::ntp_extras::InspectedReleaseNotes,
     ) {
-        let opened = !self.is_shutting_down()
-            && window_matches_profile(&self.store().snapshot(), &window, &profile)
-            && crate::control_decide::passing_gate(|| {
-                self.dispatch_action(ardia_state::Action::NewTab {
-                    window,
-                    tab: ardia_state::NewTab {
-                        url: Some(url),
-                        profile: Some(profile),
-                        ..ardia_state::NewTab::default()
-                    },
-                })
+        if self.is_shutting_down()
+            || !window_matches_profile(&self.store().snapshot(), &window, &profile)
+        {
+            return;
+        }
+        let opened = crate::control_decide::passing_gate(|| {
+            self.dispatch_action(ardia_state::Action::NewTab {
+                window,
+                tab: ardia_state::NewTab {
+                    url: Some(url),
+                    profile: Some(profile),
+                    ..ardia_state::NewTab::default()
+                },
             })
-            .is_ok_and(|out| out.tab.is_some());
-        if opened {
+        });
+        if let Some(tab) = opened.ok().and_then(|out| out.tab) {
+            crate::launch_journey::note_release_notes(&self.store().snapshot(), &tab);
             ardia_telemetry::counts::count("release_notes_opens_after_update");
             self.save_release_notes_in_background(plan);
         }

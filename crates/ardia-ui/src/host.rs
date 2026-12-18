@@ -78,6 +78,7 @@ pub enum UpdateCommand {
     SetAutomatic(bool),
     SetChannel(UpdateChannel),
     Check,
+    PrepareInstall,
     Install,
 }
 
@@ -1147,9 +1148,7 @@ pub trait UiHost: Send + Sync + 'static {
         None
     }
 
-    fn update_command(&self, command: UpdateCommand) {
-        let _ = command;
-    }
+    fn update_command(&self, _command: UpdateCommand) {}
 
     fn pending_update(&self) -> Option<PendingUpdate> {
         None

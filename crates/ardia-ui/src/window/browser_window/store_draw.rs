@@ -219,6 +219,16 @@ impl BrowserWindowView {
     }
 
     pub(super) fn restyle_on_activation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if cfg!(target_os = "macos")
+            && window.is_window_active()
+            && self
+                .host
+                .pending_update()
+                .is_some_and(|update| update.downloaded)
+        {
+            self.host
+                .update_command(crate::host::UpdateCommand::PrepareInstall);
+        }
         self.restyle(window, cx);
         cx.notify();
     }

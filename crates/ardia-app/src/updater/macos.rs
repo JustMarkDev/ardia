@@ -466,6 +466,22 @@ impl Sparkle {
         text.map(|text| text.to_string())
     }
 
+    pub(super) fn refresh_prewarm(&self) {
+        let driver = self.driver.ivars();
+        if driver.superseded.get() || driver.retry_termination.borrow().is_some() {
+            return;
+        }
+        if let Some(ready) = driver.ready_reply.borrow().as_ref() {
+            if super::on_channel(ready.channel.as_deref(), current_channel()) {
+                crate::update_prewarm::refresh_for_intent(&ready.build);
+            }
+        } else if let Some(staged) = super::staged()
+            && super::on_channel(staged.channel.as_deref(), current_channel())
+        {
+            crate::update_prewarm::refresh_for_intent(&staged.build);
+        }
+    }
+
     pub fn has_ready_reply(&self) -> bool {
         self.driver.has_ready_or_retry()
     }

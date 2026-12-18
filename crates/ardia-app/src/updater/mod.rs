@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::time::Duration;
 
-use ardia_ui::host::{PendingUpdate, UpdateChannel, UpdaterState};
+use ardia_ui::host::{PendingUpdate, UpdateChannel, UpdateCommand, UpdaterState};
 
 use crate::update_cadence::{self, Cadence};
 
@@ -217,6 +217,37 @@ pub(crate) fn start_for(coordinator: &std::sync::Arc<crate::coordinator::AppCoor
         apply_test_pending_update(scratch);
         schedule_deferred_start(scratch, background);
     });
+}
+
+pub(crate) fn command(isolated: bool, background: bool, command: UpdateCommand) {
+    match command {
+        UpdateCommand::SetAutomatic(on) => {
+            with(isolated, background, |updater| updater.set_automatic(on))
+        }
+        UpdateCommand::SetChannel(channel) => {
+            with(isolated, background, |updater| updater.set_channel(channel))
+        }
+        UpdateCommand::Check => with(isolated, background, Updater::check_now),
+        UpdateCommand::PrepareInstall => prepare_install(),
+        UpdateCommand::Install => with(isolated, background, Updater::install_now),
+    }
+}
+
+pub(crate) fn prepare_install() {
+    #[cfg(target_os = "macos")]
+    if !retries_stopped()
+        && pending_update().is_some_and(|update| update.downloaded)
+        && !staging::staged_action_waiting()
+        && !staging::INSTALLING.with(|slot| slot.borrow().is_some())
+    {
+        UPDATER.with(|cell| {
+            if let Ok(slot) = cell.try_borrow()
+                && let Some(sparkle) = slot.as_ref().and_then(|updater| updater.sparkle.as_ref())
+            {
+                sparkle.refresh_prewarm();
+            }
+        });
+    }
 }
 
 pub fn with<T>(isolated: bool, background: bool, run: impl FnOnce(&mut Updater) -> T) -> T {
@@ -533,6 +564,7 @@ impl Updater {
 }
 
 pub fn check_for_updates_from_menu(coordinator: &crate::coordinator::AppCoordinator) {
+    prepare_install();
     let (scratch, background) = (
         coordinator.config().scratch,
         coordinator.config().background,
