@@ -83,6 +83,12 @@ impl CommitRequest {
         }
     }
 
+    pub(super) fn retry_after_acquisition(&mut self, pending: bool, failures: u32) {
+        if pending && failures < super::PRESENT_RETRIES {
+            self.require_next_frame();
+        }
+    }
+
     pub(super) fn take_for_layer(&mut self, acquisition_pending: bool) -> bool {
         !acquisition_pending && self.take()
     }

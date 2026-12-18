@@ -47,7 +47,7 @@ pub(crate) fn compile(scene: &mut Scene) {
     let mut layers = mem::take(&mut scene.layers.frames);
     layers.retain(|layer| layer.tile_size != 0);
     mem::swap(&mut scene.primitive_bounds, &mut trees.root);
-    scene.clear();
+    scene.clear_paint();
     scene.layers.frames = layers;
     scene.paint_operations = mem::take(&mut trees.operations);
     let layer_count = scene.layers.frames.len();
@@ -292,6 +292,28 @@ mod tests {
         });
         record(scene, ClipOperation::End);
         scene.finish();
+    }
+
+    #[test]
+    fn effect_free_rounded_clip_preserves_platform_state_until_frame_clear() {
+        let mut scene = Scene::default();
+        let traffic_lights = Some((point(crate::px(12.), crate::px(18.)), 0.625));
+        let radii = Corners::all(ScaledPixels(9.));
+        scene.traffic_lights = traffic_lights;
+        scene.client_corner_radii = radii;
+
+        draw_clip(&mut scene, 0.);
+        assert!(scene.fast_rounded_clip.compiled);
+        assert_eq!(scene.traffic_lights, traffic_lights);
+        assert_eq!(scene.client_corner_radii, radii);
+
+        let flat = scene.flatten_groups();
+        assert_eq!(flat.traffic_lights, traffic_lights);
+        assert_eq!(flat.client_corner_radii, radii);
+
+        scene.clear();
+        assert_eq!(scene.traffic_lights, None);
+        assert_eq!(scene.client_corner_radii, Corners::default());
     }
 
     #[test]

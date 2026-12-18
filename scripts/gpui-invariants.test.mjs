@@ -133,6 +133,89 @@ test("macOS frames leave the display cycle to AppKit and use guarded subtree lay
   }
 });
 
+test("macOS chrome moves only with its rendered scene and ready drawable", () => {
+  const body = (path, name) => {
+    const fn = rustFns(maskLiterals(production(read(path)))).find((item) => item.name === name);
+    assert.ok(fn, name);
+    return fn.body;
+  };
+  const mac = "third_party/gpui/gpui_macos/src/window";
+  const sync = body(`${ui}/window/browser_window.rs`, "sync_platform");
+  assert.doesNotMatch(sync, /\b(?:set_traffic_light_\w+|place_lights)\s*\(/, "render cannot move AppKit buttons ahead of the scene");
+  assert.match(sync, /place_frame_lights\(origin, alpha, window\)/);
+  const draw = body(`${mac}.rs`, "draw_scene");
+  assert.match(draw, /set_traffic_light\([\s\S]*?scene\.traffic_lights[\s\S]*?let material_changes/);
+  assert.match(body(`${ui}/window/motion.rs`, "begin_chrome_motion"), /window\.begin_material_motion\(\);\s*window\.hold_interactive_motion\(\)/);
+  for (const path of ["window/sidebar_peek", "window/browser_window", "sidebar/tab_strip/peek"]) {
+    assert.match(maskLiterals(production(read(`${ui}/${path}.rs`))), /\bbegin_chrome_motion\(/, path);
+  }
+  assert.match(body(`${mac}/native_views.rs`, "changes_composited_groups"), /!self\.reuse_surfaces && \(!state\.composited_groups\.is_idle\(\) \|\| self\.has_groups\)/);
+  assert.match(body(`${mac}/native_views.rs`, "changes_shown_materials"), /self\.changes_composited_groups\(state\)/);
+  assert.match(draw, /let link_callback = this\.in_frame_callback\s*&& metal_frames\s*\.as_ref\(\)\s*\.is_some_and\(\|frames\| frames\.is_attached\(\)\)/);
+  assert.match(draw, /let chrome_transaction = material_changes\s*&& presentation == first_frame::Presentation::Normal\s*&& \(scene\.traffic_lights\.is_some\(\)\s*\|\| \(!link_callback && native_view_layout\.changes_composited_groups\(&this\)\)\);\s*this\.renderer\.set_chrome_transaction\(chrome_transaction\)[\s\S]*?frame_drawable::next_drawable/, "group placement and withdrawal must bind fresh pixels even without traffic lights");
+  assert.match(draw, /if onset && !chrome_transaction \{\s*composited_groups::Prepared::none\(\)\s*\} else \{\s*self\.prepare_composited/);
+  assert.match(draw, /if draws_into_link_drawable\s*&& !chrome_transaction\s*&& composited_groups::moves_groups/);
+  assert.match(draw, /let present = \|\| self\.present_and_place\([\s\S]*?if chrome_transaction \{\s*liquid_glass::with_disabled_actions\(present\)/);
+  assert.doesNotMatch(draw, /native_views::apply_layout/, "a parked or skipped drawable cannot advance the native panel");
+  const present = body(`${mac}.rs`, "present_and_place");
+  assert.match(present, /if drew \{[\s\S]*?take_deferred_present\(\)[\s\S]*?push\(present, native_view_layout\)[\s\S]*?return true;[\s\S]*?native_views::apply_layout/);
+  assert.match(present, /FrameDrawable::Unavailable => \{[^}]*drawable_acquisition\.is_pending\(\)[^}]*retry_after_acquisition\(pending, failures\)/);
+  assert.match(body(`${mac}/commit_request.rs`, "retry_after_acquisition"), /if pending && failures < super::PRESENT_RETRIES \{\s*self\.require_next_frame\(\)/);
+  const delivery = (name) => body(`${mac}/deferred_presents.rs`, name);
+  assert.match(delivery("present_ready_frame"), /schedule_ready\(&window_state\)/);
+  assert.doesNotMatch(delivery("present_ready_frame"), /\bpresent_ready\(/, "GPU notifications cannot present midway through a run-loop turn");
+  assert.match(delivery("schedule_ready"), /if delivery\.observing_commit[\s\S]*?schedule_before_ca_commit\(window_state, present_before_waiting\)/);
+  assert.match(body(`${mac}.rs`, "schedule_before_ca_commit"), /kCFRunLoopBeforeWaiting,\s*0,\s*BEFORE_CA_COMMIT_ORDER/);
+  assert.match(delivery("present_ready"), /take_ready\(\)[\s\S]*?set_presents_with_transaction\(true\)[\s\S]*?with_disabled_actions\(\|\| \{\s*present\.present\(\);\s*native_views::apply_layout\(window_state, layout\)/);
+  const metal = "third_party/gpui/gpui_apple/src/metal_renderer.rs";
+  assert.match(body(metal, "transaction_enabled"), /self\.presents_with_transaction \|\| self\.chrome_transaction/);
+  assert.match(body(metal, "sync_transaction_mode"), /self\.transaction_enabled\(\)[\s\S]*?setPresentsWithTransaction\(transaction\)/);
+  assert.match(body(metal, "draw"), /let transactional = self\.transaction_enabled\(\)[\s\S]*?if transactional \{\s*let frame = if chrome \{\s*TransactionFrame::Chrome\(images\)[\s\S]*?self\.present_in_transaction\(&command_buffer, frame,/);
+  const submit = body(metal, "present_in_transaction");
+  assert.doesNotMatch(submit, /\b(?:addCompletedHandler|presentDrawable)\b/, "chrome cannot wait another run-loop turn for GPU completion");
+  assert.match(submit, /command_buffer\.addScheduledHandler\([\s\S]*?command_buffer\.commit\(\);[\s\S]*?if handoff\.wait_for_schedule\(wait\) \{\s*if self\.chrome_transaction \{\s*command_buffer\.waitUntilScheduled\(\);\s*\}\s*set_layer_opacity\([^;]*;\s*self\.chrome_surfaces\.present_frame\(frame\);/);
+  assert.match(submit, /DeferredPresent \{\s*chrome_surfaces: self\.chrome_surfaces\.clone\(\),\s*frame,/);
+  assert.match(body(metal, "present"), /self\.chrome_surfaces\.present_frame\(self\.frame\)/);
+  assert.match(body(metal, "allocate"), /IOSurfaceRef::new\([\s\S]*?newTextureWithDescriptor_iosurface_plane\(/);
+  assert.match(body(metal, "target"), /frame\.spares[\s\S]*?!surface\.is_in_use\(\)[\s\S]*?swap_remove/);
+  assert.match(body(metal, "draw"), /if chrome \{\s*texture = self\s*\.chrome_surfaces\s*\.target\([\s\S]*?target\.texture = self\.chrome_surfaces\.target\([\s\S]*?render_frame_inner\(/, "base and overlay must render directly into independent textures");
+  const frame = body(metal, "present_frame");
+  assert.match(frame, /TransactionFrame::Queued[\s\S]*?restore_queues\(\);[\s\S]*?drawable\.present\(\);/);
+  const surfaces = frame.split("TransactionFrame::Chrome(images) => images,")[1];
+  assert.match(surfaces, /image\.texture\.iosurface\(\)[\s\S]*?layer\.setContents\(Some\([\s\S]*?current\.push\(frame\)/);
+  assert.doesNotMatch(surfaces, /\.(?:present|presentDrawable)\(/, "chrome must bypass the image queue during native motion");
+  for (const name of ["ChromeImage", "ChromeSurface"]) {
+    const fields = block(production(read(metal)), new RegExp("\\bstruct " + name + " \\{([^}]+)\\}"), name);
+    assert.doesNotMatch(fields, /Drawable/, "the displayed surface must not pin a pooled drawable");
+  }
+  assert.match(body(metal, "draw"), /chrome_surfaces\.restore_queues\(\);\s*command_buffer\.presentDrawable/);
+  assert.doesNotMatch(body(metal, "set_purgeable_volatile"), /restore_queues/, "idle parking must retain the visible IOSurface");
+  assert.match(body(metal, "set_drawable_size"), /if clear_layers \{\s*self\.chrome_surfaces\.restore_queues\(\);\s*\}\s*self\.set_purgeable_volatile\(\)/);
+  assert.match(body(metal, "observable_drawable"), /TransactionFrame::Chrome\(_\) => None/);
+  assert.match(production(read(metal)), /\(!self\.uses_chrome_surfaces\(\)\)\.then_some\(drawable\)/);
+  assert.match(body(metal, "draw"), /self\.observe_display_time\(&drawable\)/);
+  assert.match(body(metal, "observe_display_time"), /self\.observable_drawable\(drawable\)[\s\S]*?submitted\.set\(observed\.map\([\s\S]*?if let Some\(drawable\) = observed \{\s*unsafe \{ drawable\.addPresentedHandler/);
+  assert.match(present, /this\.renderer\.observable_drawable\(drawable\)[\s\S]*?frames\.watch_gesture_display\(drawable\)[\s\S]*?log\.watch\(drawable,/);
+  assert.match(delivery("present_ready"), /let Some\(drawable\) = present\.observable_drawable\(\)\s*\{\s*log\.watch_input\(drawable,/);
+  const link = production(read("third_party/gpui/gpui_macos/src/display_link.rs"));
+  assert.match(link, /fn begin_gesture_frame\(&self\)/);
+  assert.deepEqual(rustFns(link).filter((fn) => /\.watch_display\(/.test(fn.body)).map((fn) => fn.name), ["watch_gesture_display"]);
+  for (const path of [metal, ...rust("third_party/gpui/gpui_macos/src")]) {
+    assert.doesNotMatch(maskLiterals(production(read(path))), /\bsetDisplaySyncEnabled\b/, path);
+  }
+});
+
+test("consecutive macOS chrome frames leave the drawable pool available", () => {
+  const source = read("third_party/gpui/gpui_platform/tests/attached_macos.rs");
+  const fade = rustFns(source).find((fn) => fn.name === "own_window_fades_a_material_and_its_content_as_one_layer").body;
+  const timed = fade.slice(fade.indexOf("let fade_frames"));
+  assert.equal(matches(timed, /(window\.draw)\(/g).length, 1);
+  assert.doesNotMatch(timed, /wait_for_last_frame|CATransaction|run_main_queue_until/);
+  assert.match(timed, /fade_frames\(false\)[\s\S]*?fade_frames\(true\)[\s\S]*?composited\("frames"\) - before, 18[\s\S]*?"unavailable_drawables"\], 0/);
+  const pressure = rustFns(read("third_party/gpui/gpui_apple/src/metal_renderer.rs")).find((fn) => fn.name === "consecutive_chrome_frames_share_the_last_available_drawable").body;
+  assert.match(pressure, /1\.\.layer\.maximumDrawableCount\(\)[\s\S]*?layer\.nextDrawable\(\)[\s\S]*?for _ in 0\.\.6[\s\S]*?renderer\.draw\(/);
+});
+
 test("dialogs, empty states and page rows draw through their shared primitives", () => {
   const source = (path) => maskLiterals(production(read(`${ui}/${path}.rs`)));
   const requireCalls = (path, name, ...calls) => {

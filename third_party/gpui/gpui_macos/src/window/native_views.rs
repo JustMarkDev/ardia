@@ -973,6 +973,10 @@ impl Layout {
         }
     }
 
+    pub(super) fn changes_composited_groups(&self, state: &MacWindowState) -> bool {
+        !self.reuse_surfaces && (!state.composited_groups.is_idle() || self.has_groups)
+    }
+
     pub(super) fn changes_shown_materials(&self, state: &MacWindowState) -> bool {
         if self.promoted != state.native_views.promoted
             || state
@@ -981,7 +985,7 @@ impl Layout {
                 .is_some_and(|backdrop| backdrop.holes_changed(&self.backdrop_holes))
             || !self.placements.is_empty()
             || self.traffic_light.is_some()
-            || (!self.reuse_surfaces && (!state.composited_groups.is_idle() || self.has_groups))
+            || self.changes_composited_groups(state)
         {
             return true;
         }

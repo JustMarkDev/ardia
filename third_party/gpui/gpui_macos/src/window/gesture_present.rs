@@ -171,7 +171,7 @@ fn draw(window_state: &Rc<Mutex<MacWindowState>>, metal_frames: &MetalFrames) {
         return;
     }
     let requested = lock.commit_request.take();
-    metal_frames.begin_gesture_frame(&drawable);
+    metal_frames.begin_gesture_frame();
     lock.frame_drawable_discarded = false;
     lock.in_frame_callback = true;
     lock.last_present_deferred = false;

@@ -263,8 +263,7 @@ mod tests {
         assert_ne!(receiver.recv().unwrap(), caller);
     }
 
-    fn pending_acquisition() -> (Acquisition, mpsc::Sender<()>, mpsc::Receiver<()>) {
-        let acquisition = Acquisition::default();
+    fn pending_acquisition(acquisition: &Acquisition) -> (mpsc::Sender<()>, mpsc::Receiver<()>) {
         let (release, wait) = mpsc::channel();
         let (late, dropped) = mpsc::channel::<()>();
         let result = acquisition.run(Duration::ZERO, move || {
@@ -272,12 +271,13 @@ mod tests {
             late
         });
         assert!(result.is_none());
-        (acquisition, release, dropped)
+        (release, dropped)
     }
 
     #[test]
     fn a_missed_deadline_does_not_queue_more_acquisitions_or_reuse_a_late_drawable() {
-        let (acquisition, release, dropped) = pending_acquisition();
+        let acquisition = Acquisition::default();
+        let (release, dropped) = pending_acquisition(&acquisition);
         assert!(acquisition.run(Duration::from_secs(5), || 1).is_none());
         release.send(()).unwrap();
         assert!(dropped.recv().is_err());
@@ -285,10 +285,40 @@ mod tests {
     }
 
     #[test]
+    fn a_sixth_draw_blocked_past_the_retry_budget_presents_once_when_free() {
+        use super::super::{PRESENT_RETRIES, commit_request::CommitRequest};
+
+        let mut commit = CommitRequest::default();
+        let acquisition = Acquisition::default();
+        let draw = |frame| acquisition.run(Duration::from_secs(5), move || frame);
+        for frame in 1..=5 {
+            assert!(commit.request());
+            assert!(commit.take_for_layer(acquisition.is_pending()));
+            assert_eq!(draw(frame), Some(frame));
+        }
+        assert!(commit.request());
+        assert!(commit.take_for_layer(acquisition.is_pending()));
+        let (release, dropped) = pending_acquisition(&acquisition);
+        commit.retry_after_acquisition(acquisition.is_pending(), 0);
+        for _ in 0..PRESENT_RETRIES + 3 {
+            assert!(!commit.take_for_layer(acquisition.is_pending()));
+        }
+        release.send(()).unwrap();
+        assert!(dropped.recv().is_err());
+        assert!(commit.take_for_layer(acquisition.is_pending()));
+        assert_eq!(draw(6), Some(6));
+        assert!(!commit.take_for_layer(false));
+        commit.retry_after_acquisition(true, PRESENT_RETRIES);
+        commit.retry_after_acquisition(false, 0);
+        assert!(!commit.requested());
+    }
+
+    #[test]
     fn an_idle_display_link_presents_after_a_restore_outlasts_all_retries() {
         use super::super::{PRESENT_RETRIES, commit_request::CommitRequest};
 
-        let (acquisition, release, dropped) = pending_acquisition();
+        let acquisition = Acquisition::default();
+        let (release, dropped) = pending_acquisition(&acquisition);
 
         let mut commit = CommitRequest::default();
         commit.require_next_frame();

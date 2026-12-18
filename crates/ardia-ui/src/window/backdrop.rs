@@ -494,6 +494,11 @@ impl BackdropDriver {
         }
     }
 
+    pub fn place_frame_lights(&mut self, origin: Point<Pixels>, alpha: f32, window: &mut Window) {
+        window.set_frame_traffic_lights(origin, alpha);
+        self.lights = Some(origin);
+    }
+
     pub fn lights(&self) -> Option<Point<Pixels>> {
         self.lights
     }

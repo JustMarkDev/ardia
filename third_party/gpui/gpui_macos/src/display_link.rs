@@ -405,8 +405,7 @@ impl GestureFrames {
     }
 
     fn watch_display(&self, drawable: &ProtocolObject<dyn CAMetalDrawable>) {
-        let committed = Arc::new(AtomicU64::new(0));
-        self.frame_committed.replace(committed.clone());
+        let committed = self.frame_committed.borrow().clone();
         let displayed = self.displayed.clone();
         let has_displayed = self.has_displayed.clone();
         let handler = RcBlock::new(move |presented: *mut AnyObject| {
@@ -646,14 +645,21 @@ impl MetalFrames {
                 .may_present(now, gesture.refresh_interval.get())
     }
 
-    /// Starts a gesture draw into `drawable`, logging its presentation.
-    pub fn begin_gesture_frame(&self, drawable: &ProtocolObject<dyn CAMetalDrawable>) {
+    pub(crate) fn watch_gesture_display(&self, drawable: &ProtocolObject<dyn CAMetalDrawable>) {
+        if let Some(gesture) = &self.gesture
+            && gesture.presenter.borrow().is_active()
+        {
+            gesture.watch_display(drawable);
+        }
+    }
+
+    pub(crate) fn begin_gesture_frame(&self) {
         let now = host_time_seconds();
         self.begin_frame();
         if let Some(gesture) = &self.gesture {
             gesture.wanted.set(false);
             gesture.frame_started.set(now);
-            gesture.watch_display(drawable);
+            gesture.frame_committed.replace(Arc::default());
         }
         if let Some(log) = &*self.latency_log.borrow() {
             let frame = FrameTimes {

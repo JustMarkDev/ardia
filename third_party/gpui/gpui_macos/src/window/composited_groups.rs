@@ -769,7 +769,8 @@ pub(super) fn prepare(
         let Some(drawable) = acquisition.acquire(layer, wait) else {
             continue;
         };
-        if !drawable_fits(&drawable.texture(), group.pixels, format) {
+        let texture = drawable.texture();
+        if !drawable_fits(&texture, group.pixels, format) {
             continue;
         }
         prepared
@@ -778,6 +779,7 @@ pub(super) fn prepare(
                 index: group.group.index,
                 origin: [group.pixels.x as f32, group.pixels.y as f32],
                 drawable,
+                texture,
                 lease: in_use.lease(),
             });
         prepared.groups.push(group);

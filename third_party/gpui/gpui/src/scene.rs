@@ -203,6 +203,7 @@ pub(super) fn sort_small_by_order<T>(slice: &mut [T], key: fn(&T) -> DrawOrder) 
 #[derive(Default)]
 #[expect(missing_docs)]
 pub struct Scene {
+    pub traffic_lights: Option<(Point<Pixels>, f32)>,
     pub client_corner_radii: Corners<ScaledPixels>,
     pub(crate) paint_operations: Vec<PaintOperation>,
     pub(crate) primitive_bounds: BoundsTree<ScaledPixels>,
@@ -257,7 +258,18 @@ impl Scene {
         buffer
     }
 
+    pub(crate) fn copy_platform_state_from(&mut self, source: &Self) {
+        self.traffic_lights = source.traffic_lights;
+        self.client_corner_radii = source.client_corner_radii;
+    }
+
     pub fn clear(&mut self) {
+        self.traffic_lights = None;
+        self.client_corner_radii = Corners::default();
+        self.clear_paint();
+    }
+
+    pub(crate) fn clear_paint(&mut self) {
         self.trim_tracker.paint_operations = self
             .trim_tracker
             .paint_operations
@@ -337,7 +349,6 @@ impl Scene {
                 }
             }
         }
-        self.client_corner_radii = Corners::default();
         if self.fast_rounded_clip.compiled {
             self.fast_rounded_clip
                 .trees

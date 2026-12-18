@@ -5482,6 +5482,11 @@ impl Window {
     }
 
     #[allow(missing_docs)]
+    pub fn set_frame_traffic_lights(&mut self, origin: Point<Pixels>, alpha: f32) {
+        self.next_frame.scene.traffic_lights = Some((origin, alpha.clamp(0., 1.)));
+    }
+
+    #[allow(missing_docs)]
     pub fn set_traffic_light_origin(&self, origin: Point<Pixels>) {
         self.platform_window.set_traffic_light_origin(origin);
     }

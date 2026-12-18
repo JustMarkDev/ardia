@@ -74,6 +74,7 @@ fn queue_put_back(put_back: &Rc<dyn Fn()>, queued: &Rc<Cell<bool>>) {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct TrafficLightRequest {
     sequence: u64,
+    pub(super) alpha: Option<f32>,
     position: Point<Pixels>,
 }
 
@@ -97,13 +98,38 @@ pub(super) struct TrafficLightRequests {
 
 impl TrafficLightRequests {
     pub(super) fn request(&mut self, position: Point<Pixels>) -> TrafficLightRequest {
-        self.issued += 1;
-        let request = TrafficLightRequest {
-            sequence: self.issued,
-            position,
-        };
+        let request = self.issue(position, None);
         self.pending = Some(request);
         request
+    }
+
+    fn issue(&mut self, position: Point<Pixels>, alpha: Option<f32>) -> TrafficLightRequest {
+        self.issued += 1;
+        TrafficLightRequest {
+            sequence: self.issued,
+            position,
+            alpha,
+        }
+    }
+
+    pub(super) fn for_scene(
+        &mut self,
+        lights: Option<(Point<Pixels>, f32)>,
+        shown: Option<Point<Pixels>>,
+        alpha: f64,
+        queued: bool,
+    ) -> Option<TrafficLightRequest> {
+        let Some((position, opacity)) = lights else {
+            return self.for_frame();
+        };
+        if !queued
+            && self.pending.is_none()
+            && shown == Some(position)
+            && alpha == f64::from(opacity)
+        {
+            return None;
+        }
+        Some(self.issue(position, Some(opacity)))
     }
 
     pub(super) fn pending(&self) -> Option<TrafficLightRequest> {
@@ -219,6 +245,69 @@ mod tests {
         let mut layout = Layout::default();
         layout.set_traffic_light(requests.for_frame());
         layout
+    }
+
+    #[test]
+    fn every_peek_move_waits_for_its_own_drawable_even_during_a_relayout() {
+        struct Drawable<'a> {
+            ready: &'a Cell<bool>,
+            toggle: Pixels,
+        }
+
+        impl Pending for Drawable<'_> {
+            fn is_ready(&self) -> bool {
+                self.ready.get()
+            }
+
+            fn is_stale(&self) -> bool {
+                false
+            }
+        }
+
+        let ready = Cell::new(false);
+        let mut requests = TrafficLightRequests::default();
+        let mut queue = DeferredPresents::default();
+        let mut shown = point(px(-127.), px(17.));
+        shown_at(&mut requests, shown);
+        for x in [-78., -49., -27., -12., -3., 2., 5., 2., -12., -49.] {
+            let position = point(px(x + 18.), px(22.));
+            let mut layout = Layout::default();
+            layout.set_traffic_light(requests.for_scene(
+                Some((position, 1.)),
+                Some(shown),
+                1.,
+                false,
+            ));
+            assert_eq!(requests.pending(), None);
+            ready.set(false);
+            queue.push(
+                Drawable {
+                    ready: &ready,
+                    toggle: px(x + 94.),
+                },
+                layout,
+            );
+            assert!(queue.take_ready().is_none());
+            assert_eq!(traffic_light_request_without_frame(&requests, &queue), None);
+            ready.set(true);
+            let (drawable, presented) = queue.take_ready().expect("completed drawable");
+            let request = presented.traffic_light.expect("scene lights");
+            assert_eq!(request.alpha, Some(1.));
+            shown = requests.accept(request).expect("new position");
+            assert_eq!(drawable.toggle - (shown.x + px(60.)), px(16.));
+        }
+        assert_eq!(
+            requests.for_scene(Some((shown, 1.)), Some(shown), 1., false),
+            None
+        );
+        let fading = requests
+            .for_scene(Some((shown, 0.5)), Some(shown), 1., false)
+            .expect("alpha-only change");
+        let reversed = requests
+            .for_scene(Some((shown, 1.)), Some(shown), 1., true)
+            .expect("reverse while queued");
+        assert_eq!(requests.accept(reversed), Some(shown));
+        assert_eq!(requests.accept(fading), None);
     }
 
     #[test]

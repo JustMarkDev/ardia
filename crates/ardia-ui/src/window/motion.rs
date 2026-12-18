@@ -17,6 +17,11 @@ pub const PEEK_IN: Duration = Duration::from_millis(PEEK_IN_MS);
 pub const PEEK_MOVE: (Duration, Curve) = (PEEK_IN, Curve::EaseOut);
 pub const STRIP_PEEK_MOVE: (Duration, Curve) = (PEEK_IN, Curve::StripSettle);
 
+pub(crate) fn begin_chrome_motion(window: &gpui::Window) {
+    window.begin_material_motion();
+    window.hold_interactive_motion();
+}
+
 const STRIP_SETTLE_SPAN: f32 = std::f32::consts::TAU
     / ardia_theme::motion::Spring::STRIP_DOCK.response as f32
     * PEEK_IN.as_secs_f32();

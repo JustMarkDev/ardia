@@ -455,7 +455,7 @@ pub fn strip_peek(
                     }
                     let (changed, opened) = reveal_peek(&enter_window);
                     if opened {
-                        w.hold_interactive_motion();
+                        crate::window::motion::begin_chrome_motion(w);
                         ardia_telemetry::counts::count("tab_strip_peeks");
                         if !auto_hide_tabs {
                             ardia_telemetry::counts::count("tab_peeks_with_auto_hide_off");
