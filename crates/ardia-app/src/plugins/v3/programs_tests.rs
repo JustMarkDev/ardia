@@ -28,6 +28,14 @@ pub fn bench() -> Bench {
     let config = scratch.root.join("config");
     std::fs::create_dir_all(&data).unwrap();
     std::fs::create_dir_all(&config).unwrap();
+    super::manager::upgrade::write_marker(
+        &data,
+        &super::manager::upgrade::UpgradeMarker {
+            command_line_turned_on_once: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
     let manager = Manager::new(
         ManagerConfig::isolated(&data, &config, false),
         Arc::new(NoBrowser),

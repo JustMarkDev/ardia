@@ -310,7 +310,7 @@ fn updates_download_only_when_the_catalog_moves_and_verify_every_time() {
     assert!(bench.manager.is_verified_official("cli"));
 }
 
-fn migration_app(bench: &mut Bench) -> Arc<crate::coordinator::AppCoordinator> {
+pub fn migration_app(bench: &mut Bench) -> Arc<crate::coordinator::AppCoordinator> {
     let (store, _) =
         ardia_state::BrowserStore::open(ardia_state::DataDir::new(&bench.data), Default::default())
             .unwrap();

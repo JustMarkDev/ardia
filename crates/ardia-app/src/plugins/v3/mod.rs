@@ -43,6 +43,8 @@ pub mod webkit_bridge;
 mod bridge_tests;
 #[cfg(test)]
 mod bridge_wire_tests;
+#[cfg(all(test, unix))]
+mod browser_upgrade_tests;
 #[cfg(test)]
 mod commands_tests;
 #[cfg(test)]

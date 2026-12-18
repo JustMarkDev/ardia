@@ -39,6 +39,8 @@ mod delivery;
 mod entry;
 #[path = "manager_updates.rs"]
 mod updates;
+#[path = "manager_upgrade.rs"]
+pub mod upgrade;
 
 use entry::{Entry, still_approved};
 
@@ -291,7 +293,7 @@ impl Manager {
         self.start_hot_reload();
         self.warm_intact_cache();
         self.env.changed();
-        self.update_officials_at_start();
+        self.update_plugins_for_browser(crate::cli::app_version());
     }
 
     pub fn profiles_changed(&self) {

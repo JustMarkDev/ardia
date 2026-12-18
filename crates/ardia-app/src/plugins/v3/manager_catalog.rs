@@ -202,10 +202,7 @@ impl Manager {
             .into_iter()
             .filter(|entry| entry.v3)
             .map(|entry| entry.name)
-            .filter(|name| {
-                self.awaiting_v3_upgrade(name)
-                    && migrate::legacy_enabled(&self.config.data_dir, name)
-            })
+            .filter(|name| self.awaiting_v3_upgrade(name))
             .collect()
     }
 

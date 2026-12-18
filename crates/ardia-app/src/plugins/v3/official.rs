@@ -114,7 +114,8 @@ pub fn trusted_copy(
     dir: &Path,
 ) -> Option<Arc<Pinned>> {
     let receipt = receipts.get(id)?;
-    if dir.file_name()? != id || !entry(catalog, id)?.trusts(&receipt.sha256) {
+    entry(catalog, id)?;
+    if dir.file_name()? != id {
         return None;
     }
     let pinned = tree_pinned(dir)?;

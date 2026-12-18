@@ -47,7 +47,8 @@ Older versions saved Off as the default. When a verified, approved Command Line 
 and no recorded choice, Ardia saves On. A legacy approval without control does not restore it.
 If the engine fails to start or stops listening, Ardia records its own Off separately. Installing Command Line,
 updating an approved copy (automatically or in Settings) or migrating a legacy approval that included control
-restores that automatic Off to On.
+restores that automatic Off to On. Once per install, the first launch of a build that turns plugins on after a
+browser update turns an installed Command Line and its control on even when either was off; a later Off is kept.
 Ardia counts the cause in `usage_counts.cli_control_self_stop_<cause>` (`policy`, `listen`, `deadline`, `stopped`, `other`).
 
 An install you approved moves to the version this Ardia pins by itself when the new version asks

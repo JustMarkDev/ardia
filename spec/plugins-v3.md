@@ -67,7 +67,14 @@ the download must match the pinned SHA-256 before the copy is swapped in, an ena
 restarts on the new version and relinks its programs, and a turned-off one updates in place and
 stays off. Its row reads **Updating…** meanwhile. Ardia never installs one you haven't, and never
 replaces a copy that changed after it installed it (that one offers Install again). A failed
-download keeps the working copy and **Update…**, and the next launch tries again.
+download keeps the working copy and **Update…**, and the next launch tries again. The same
+background pass runs on every platform after any kind of browser update (Sparkle, a package manager,
+an installer or a replaced binary), because the pin ships inside the build. It also moves an official
+plugin still on its manifest 2 copy, on or off, and records the version whose plugins are current in
+`PluginsV3/browser-upgrade.json`. No step of it turns a plugin off: only your switch or an uninstall
+does (`scripts/gpui-invariants.test.mjs` checks the update paths). The first launch of a build with
+this pass turns an installed Command Line on, with control, exactly once; turning it off afterwards
+stays off, and Ardia never installs it for you.
 
 - Nothing runs until the user turns the plugin on. Once enabled, a plugin runs trusted with full
   direct access to every host module (`ardia/fs`, `ardia/net`, `ardia/process`, `ardia/browser`,

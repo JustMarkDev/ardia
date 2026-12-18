@@ -16,13 +16,13 @@ use crate::plugins::folders::PinEntry;
 use crate::plugins::official::tests::{Entry, file, gz, tar};
 use crate::plugins::official::{FetchCause, FetchCode, FetchFailure, Limits};
 
-struct Shelf {
+pub(super) struct Shelf {
     archives: BTreeMap<String, Vec<u8>>,
     asked: AtomicUsize,
 }
 
 impl Shelf {
-    fn holding(archives: &[(&str, &[u8])]) -> Arc<Shelf> {
+    pub(super) fn holding(archives: &[(&str, &[u8])]) -> Arc<Shelf> {
         Arc::new(Shelf {
             archives: archives
                 .iter()
@@ -32,7 +32,7 @@ impl Shelf {
         })
     }
 
-    fn asked(&self) -> usize {
+    pub(super) fn asked(&self) -> usize {
         self.asked.load(Ordering::Acquire)
     }
 }
@@ -59,17 +59,17 @@ impl crate::plugins::official::Download for Shelf {
     }
 }
 
-const CLI_URL: &str = "https://example.invalid/cli.tar.gz";
-const NOTES_URL: &str = "https://example.invalid/notes.tar.gz";
+pub(super) const CLI_URL: &str = "https://example.invalid/cli.tar.gz";
+pub(super) const NOTES_URL: &str = "https://example.invalid/notes.tar.gz";
 
-fn pinned(bytes: &[u8], version: &str) -> PinEntry {
+pub(super) fn pinned(bytes: &[u8], version: &str) -> PinEntry {
     PinEntry {
         version: version.into(),
         ..entry(bytes, None)
     }
 }
 
-fn notes_archive(version: &str) -> Vec<u8> {
+pub(super) fn notes_archive(version: &str) -> Vec<u8> {
     let manifest = format!(
         r#"{{"manifest":3,"id":"notes","name":"Notes","version":"{version}","main":"main.js","capabilities":{{}}}}"#
     );
@@ -85,7 +85,7 @@ fn notes_archive(version: &str) -> Vec<u8> {
     ]))
 }
 
-fn notes_pinned(bytes: &[u8], version: &str) -> PinEntry {
+pub(super) fn notes_pinned(bytes: &[u8], version: &str) -> PinEntry {
     PinEntry {
         name: "notes".into(),
         title: "Notes".into(),
@@ -96,7 +96,7 @@ fn notes_pinned(bytes: &[u8], version: &str) -> PinEntry {
     }
 }
 
-fn installed_at(bench: &Bench, version: &str) -> Vec<u8> {
+pub(super) fn installed_at(bench: &Bench, version: &str) -> Vec<u8> {
     let bytes = archive(version, "");
     bench
         .manager
@@ -108,7 +108,7 @@ fn installed_at(bench: &Bench, version: &str) -> Vec<u8> {
     bytes
 }
 
-fn update_shown(manager: &Manager, name: &str) -> Option<String> {
+pub(super) fn update_shown(manager: &Manager, name: &str) -> Option<String> {
     let mut shown = vec![OfficialPlugin {
         name: name.into(),
         title: String::new(),
@@ -123,14 +123,14 @@ fn update_shown(manager: &Manager, name: &str) -> Option<String> {
     shown.remove(0).update
 }
 
-fn running_version(manager: &Manager, name: &str) -> Option<String> {
+pub(super) fn running_version(manager: &Manager, name: &str) -> Option<String> {
     manager
         .is_running(name)
         .then(|| manager.official_detail(name)?.version)
         .flatten()
 }
 
-fn receipt_version(bench: &Bench, name: &str) -> Option<String> {
+pub(super) fn receipt_version(bench: &Bench, name: &str) -> Option<String> {
     read_receipts(&bench.data)
         .get(name)
         .map(|receipt| receipt.version.clone())
