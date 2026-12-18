@@ -1,3 +1,9 @@
+#[cfg(all(
+    any(target_os = "linux", target_os = "windows"),
+    feature = "attached-harness"
+))]
+mod common;
+
 #[cfg(not(all(
     any(target_os = "linux", target_os = "windows"),
     feature = "attached-harness"
@@ -185,7 +191,6 @@ mod harness {
         let (answered, shown) = open_dialog(&host, &app);
         #[cfg(target_os = "linux")]
         if let Some(path) = std::env::var_os(os::SHOT_ENV) {
-            host.settle();
             host.capture(&shown, std::path::Path::new(&path));
         }
         host.key(&shown, Key::Enter);
@@ -463,21 +468,20 @@ mod os {
             self.host.quit_requested.get()
         }
 
-        pub fn pump_until(&self, mut done: impl FnMut() -> bool, what: &str) {
-            let deadline = Instant::now() + Duration::from_secs(20);
-            while !done() {
-                assert!(Instant::now() < deadline, "timed out waiting for {what}");
-                self.host.turn(Duration::from_millis(10));
-            }
-        }
-
-        fn pump_for(&self, duration: Duration) {
-            let until = Instant::now() + duration;
-            self.pump_until(|| Instant::now() >= until, "a short pump");
+        pub fn pump_until(&self, done: impl FnMut() -> bool, what: &str) {
+            assert!(
+                crate::common::wait_until(
+                    Duration::from_secs(20),
+                    |slice| self.host.turn(slice),
+                    done
+                ),
+                "timed out waiting for {what}"
+            );
         }
 
         pub fn settle(&self) {
-            self.pump_for(SETTLE);
+            let until = Instant::now() + SETTLE;
+            self.pump_until(|| Instant::now() >= until, "the host loop to settle");
         }
 
         fn window(shown: &Shown) -> xproto::Window {
@@ -538,8 +542,10 @@ mod os {
             self.input
                 .set_input_focus(xproto::InputFocus::PARENT, window, x11rb::CURRENT_TIME)
                 .unwrap();
-            self.input.sync().unwrap();
-            self.pump_for(Duration::from_millis(100));
+            self.pump_until(
+                || self.input.get_input_focus().unwrap().reply().unwrap().focus == window,
+                "the dialog to receive keyboard focus",
+            );
             let code = self.keycode(match key {
                 Key::Enter => RETURN,
                 Key::Escape => ESCAPE,
@@ -558,7 +564,13 @@ mod os {
             let x = (f32::from(center.x) * shown.scale).round() as i16;
             let y = (f32::from(center.y) * shown.scale).round() as i16;
             self.point_at(window, x, y);
-            self.pump_for(Duration::from_millis(50));
+            self.pump_until(
+                || {
+                    let pointer = self.input.query_pointer(window).unwrap().reply().unwrap();
+                    (pointer.win_x, pointer.win_y) == (x, y)
+                },
+                "the pointer to reach the button",
+            );
             for kind in [xproto::BUTTON_PRESS_EVENT, xproto::BUTTON_RELEASE_EVENT] {
                 self.input
                     .xtest_fake_input(kind, 1, x11rb::CURRENT_TIME, x11rb::NONE, 0, 0, 0)
@@ -759,26 +771,35 @@ mod os {
         }
 
         pub fn pump_until(&self, mut done: impl FnMut() -> bool, what: &str) {
-            let deadline = Instant::now() + Duration::from_secs(20);
+            let ready = crate::common::wait_until(
+                Duration::from_secs(20),
+                |slice| unsafe {
+                    MsgWaitForMultipleObjects(
+                        0,
+                        std::ptr::null(),
+                        0,
+                        slice.as_millis() as u32,
+                        QS_ALLINPUT,
+                    );
+                },
+                || {
+                    Self::dispatch_pending();
+                    done()
+                },
+            );
+            assert!(ready, "timed out waiting for {what}");
+        }
+
+        fn dispatch_pending() {
             let mut msg: MSG = unsafe { std::mem::zeroed() };
-            loop {
-                while unsafe { PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) } != 0
-                {
-                    let message =
-                        unsafe { &*(&msg as *const MSG as *const gpui_platform::WindowsMessage) };
-                    if !windows_pre_translate_message(message) {
-                        unsafe {
-                            TranslateMessage(&msg);
-                            DispatchMessageW(&msg);
-                        }
+            while unsafe { PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) } != 0 {
+                let message =
+                    unsafe { &*(&msg as *const MSG as *const gpui_platform::WindowsMessage) };
+                if !windows_pre_translate_message(message) {
+                    unsafe {
+                        TranslateMessage(&msg);
+                        DispatchMessageW(&msg);
                     }
-                }
-                if done() {
-                    return;
-                }
-                assert!(Instant::now() < deadline, "timed out waiting for {what}");
-                unsafe {
-                    MsgWaitForMultipleObjects(0, std::ptr::null(), 0, 10, QS_ALLINPUT);
                 }
             }
         }

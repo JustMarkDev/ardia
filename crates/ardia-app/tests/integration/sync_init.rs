@@ -272,17 +272,27 @@ fn a_second_drain_caller_waits_for_the_same_running_cold_start() {
     let first = {
         let app = app.clone();
         std::thread::spawn(move || {
-            ui_bridge::shutdown_by(&app, Instant::now() + Duration::from_millis(300))
+            ui_bridge::shutdown_saving_choices_by(
+                &app,
+                Instant::now(),
+                Instant::now() + Duration::from_secs(5),
+            )
         })
     };
-    std::thread::sleep(Duration::from_millis(30));
+    assert!(
+        crate::common::poll_until(
+            || saved_doc(dir.path()).is_some_and(|saved| saved["types"]["history"] == json!(false))
+        ),
+        "the first drain never saved the held choice"
+    );
+    assert!(!first.is_finished());
     let second = ui_bridge::shutdown_by(&app, Instant::now() + Duration::from_millis(120));
     assert!(
         !second.finished,
         "a concurrent drain caller still sees the running cold start as unfinished"
     );
-    assert!(!first.join().unwrap().finished);
     drop(release);
+    assert!(first.join().unwrap().finished);
     assert!(ui_bridge::shutdown_by(&app, Instant::now() + Duration::from_secs(10)).finished);
     app.begin_shutdown();
 }

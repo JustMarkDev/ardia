@@ -5,7 +5,7 @@ use ardia_state::actions::Action;
 use ardia_ui::{HostCommand, UiHost};
 use parking_lot::Mutex;
 
-use crate::common::Harness;
+use crate::common::{Harness, poll_until};
 
 #[derive(Default)]
 struct FakePage {
@@ -56,13 +56,6 @@ fn reader_page(h: &Harness, article: bool) -> Arc<Mutex<FakePage>> {
     page
 }
 
-fn settle(h: &Harness) {
-    for _ in 0..6 {
-        std::thread::sleep(std::time::Duration::from_millis(320));
-        h.pump();
-    }
-}
-
 fn devtools(h: &Harness, method: &str) -> Vec<Option<serde_json::Value>> {
     h.engine
         .calls()
@@ -80,9 +73,11 @@ fn reader_opens_inside_the_page_and_closes_again() {
     let page = reader_page(&h, true);
     let window = h.window();
     let tab = h.open(&window, "https://reads.example/story");
-    settle(&h);
     assert!(
-        h.app.reader_status(&tab).available,
+        poll_until(|| {
+            h.pump();
+            h.app.reader_status(&tab).available
+        }),
         "the page is checked once it settles"
     );
     assert!(!h.app.reader_status(&tab).active);
@@ -119,9 +114,11 @@ fn reader_opens_inside_the_page_and_closes_again() {
         page.lock().looks
     );
     page.lock().shown = false;
-    settle(&h);
     assert!(
-        !h.app.reader_status(&tab).active,
+        poll_until(|| {
+            h.pump();
+            !h.app.reader_status(&tab).active
+        }),
         "closing the reader inside the page is noticed"
     );
     h.app.run_command("toggleReader", None).unwrap();

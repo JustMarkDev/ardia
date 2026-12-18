@@ -59,7 +59,12 @@ fn a_save_stuck_past_the_deadline_fails_the_drain_on_time_and_never_lands() {
         "the drain closes the store's folder even when it misses"
     );
     resume.send(()).unwrap();
-    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        app.store()
+            .save_and_close_by(Instant::now() + Duration::from_secs(5))
+            .finished,
+        "the resumed writer never stopped"
+    );
     assert_eq!(
         std::fs::read(&session).unwrap(),
         saved,

@@ -20,7 +20,7 @@ use ardia_ui::UiHost;
 use ardia_ui::settings::data::SettingsCall;
 use serde_json::Value;
 
-use crate::common::fresh_store;
+use crate::common::{fresh_store, poll_until};
 
 struct FakePeers(ControlPeer);
 
@@ -174,6 +174,15 @@ impl Client {
 
     fn send(&mut self, line: &str) {
         writeln!(self.writer, "{line}").expect("write");
+    }
+
+    fn queue_request(&mut self, rig: &Rig, line: &str) {
+        let before = rig.app.queued_jobs();
+        self.send(line);
+        assert!(
+            poll_until(|| rig.app.queued_jobs() > before),
+            "request never queued"
+        );
     }
 
     fn next(&self, rig: &Rig) -> Option<Value> {
@@ -510,16 +519,23 @@ fn a_request_queued_before_a_revoke_does_not_run() {
     let rig = Rig::new(Policy::default());
     let mut client = approve_always(&rig);
     let tabs = rig.app.store().snapshot().tabs.len();
-    client.send(r#"{"id":2,"method":"new_tab","params":{"url":"https://queued.example/"}}"#);
-    std::thread::sleep(Duration::from_millis(300));
+    client.queue_request(
+        &rig,
+        r#"{"id":2,"method":"new_tab","params":{"url":"https://queued.example/"}}"#,
+    );
     let key = load(rig.file(), now_seconds()).entries[0].key.clone();
-    let _revoking = rig.app.settings_call(SettingsCall::RevokeApproval(key));
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !load(rig.file(), now_seconds()).entries.is_empty() {
-        assert!(Instant::now() < deadline, "the approval was revoked");
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    std::thread::sleep(Duration::from_millis(100));
+    let mut revoking = rig.app.settings_call(SettingsCall::RevokeApproval(key));
+    assert!(
+        poll_until(|| {
+            rig.app.poll_parked();
+            let Some(result) = revoking.try_recv().expect("revoke reply") else {
+                return false;
+            };
+            assert_eq!(result.expect("revoke")["removed"], true);
+            true
+        }),
+        "the approval was never revoked"
+    );
     assert_eq!(
         client.next(&rig),
         None,
@@ -539,20 +555,27 @@ fn a_request_queued_before_a_revoke_does_not_run() {
 fn a_timed_approval_that_ends_while_a_request_waits_for_the_main_thread_does_not_run_it() {
     use std::os::unix::fs::PermissionsExt;
     let rig = Rig::new(Policy::default());
+    let expires = now_seconds() + 1.5;
     let approval = serde_json::json!([{
         "key": "code:c0ffee:/usr/local/bin/agent",
         "name": "agent",
         "signedBy": "Not signed by an identified developer",
         "added": now_seconds(),
-        "until": now_seconds() + 1.5,
+        "until": expires,
     }]);
     let path = rig.file().join(FILE_NAME);
     std::fs::write(&path, approval.to_string()).expect("write");
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).expect("mode");
     let tabs = rig.app.store().snapshot().tabs.len();
     let mut client = Client::open(&rig);
-    client.send(r#"{"id":1,"method":"new_tab","params":{"url":"https://late.example/"}}"#);
-    std::thread::sleep(Duration::from_millis(2_000));
+    client.queue_request(
+        &rig,
+        r#"{"id":1,"method":"new_tab","params":{"url":"https://late.example/"}}"#,
+    );
+    assert!(
+        poll_until(|| now_seconds() >= expires),
+        "approval never expired"
+    );
     assert_eq!(
         client.next(&rig),
         None,

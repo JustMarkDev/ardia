@@ -1,3 +1,6 @@
+#[cfg(target_os = "macos")]
+mod common;
+
 #[cfg(not(target_os = "macos"))]
 fn main() {}
 
@@ -32,6 +35,8 @@ mod macos {
     use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel};
     use objc2::{class, msg_send, sel};
     use raw_window_handle::RawWindowHandle;
+
+    use crate::common::native::{drain_main_queue, pump_until};
 
     type Check = fn() -> Result<(), String>;
 
@@ -796,30 +801,6 @@ mod macos {
         }
     }
 
-    const ACTIVATION_DEADLINE: f64 = 3.0;
-    const MAIN_QUEUE_STEP: f64 = 0.05;
-
-    fn run_main_queue_until(deadline: f64, done: impl Fn() -> bool) -> bool {
-        let mut waited = 0.0;
-        while waited < deadline {
-            if done() {
-                return true;
-            }
-            run_main_queue(MAIN_QUEUE_STEP);
-            waited += MAIN_QUEUE_STEP;
-        }
-        done()
-    }
-
-    fn run_main_queue(seconds: f64) {
-        unsafe {
-            let run_loop: *mut AnyObject = msg_send![class!(NSRunLoop), currentRunLoop];
-            let until: *mut AnyObject =
-                msg_send![class!(NSDate), dateWithTimeIntervalSinceNow: seconds];
-            let _: () = msg_send![run_loop, runUntilDate: until];
-        }
-    }
-
     fn scaled(x: f32, y: f32, width: f32, height: f32) -> Bounds<ScaledPixels> {
         Bounds {
             origin: point(ScaledPixels(x), ScaledPixels(y)),
@@ -1039,9 +1020,9 @@ mod macos {
             ptr::eq(first_responder(), gpui_view),
             "GPUI takes the keyboard back",
         )?;
-        run_main_queue(0.2);
+        let received = pump_until(5, || control_states().len() >= 2);
         ensure(
-            control_states() == [true, false],
+            received && control_states() == [true, false],
             format!(
                 "GPUI catches up to the modifiers actually held, got {:?}",
                 control_states()
@@ -1049,7 +1030,7 @@ mod macos {
         )?;
         drop(attachment);
         drop(window);
-        run_main_queue(0.2);
+        drain_main_queue();
         drop(hooks);
         Ok(())
     }
@@ -1103,7 +1084,7 @@ mod macos {
             format!("GPUI gets one Control release, got {:?}", inputs.borrow()),
         )?;
         drop(window);
-        run_main_queue(0.2);
+        drain_main_queue();
         drop(hooks);
         Ok(())
     }
@@ -1147,7 +1128,7 @@ mod macos {
             let _: () = msg_send![&*contents, addSubview: &*new_renderer];
         }
         draw(window.as_ref());
-        run_main_queue(0.1);
+        drain_main_queue();
         ensure(
             !ptr::eq(first_responder(), &*new_renderer),
             "a swapped-in renderer view doesn't get the keyboard by itself",
@@ -1159,7 +1140,7 @@ mod macos {
         )?;
         draw(window.as_ref());
         window.set_focused_native_view(Some(page_id));
-        run_main_queue(0.1);
+        drain_main_queue();
         ensure(
             ptr::eq(first_responder(), &*new_renderer),
             "GPUI's next focus pass leaves the new renderer view holding the keyboard",
@@ -1172,7 +1153,7 @@ mod macos {
         ensure(keys == ["j"], format!("the new renderer saw {keys:?}"))?;
         drop(attachment);
         drop(window);
-        run_main_queue(0.2);
+        drain_main_queue();
         drop(hooks);
         Ok(())
     }
@@ -1419,7 +1400,7 @@ mod macos {
         style_browser_window(&native(&host)).map_err(|e| e.to_string())?;
         let (window, _) = open_hosted(&platform, 91, &host, None)?;
         window.activate();
-        let visible = run_main_queue_until(ACTIVATION_DEADLINE, || {
+        let visible = pump_until(5, || {
             let shown: Bool = unsafe { msg_send![&*host, isVisible] };
             shown.as_bool()
         });
@@ -1441,7 +1422,7 @@ mod macos {
             let _: () = msg_send![&*host, orderOut: ptr::null_mut::<AnyObject>()];
         }
         drop(window);
-        run_main_queue(0.2);
+        drain_main_queue();
         Ok(())
     }
 

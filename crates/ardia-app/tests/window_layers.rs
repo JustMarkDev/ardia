@@ -1,3 +1,6 @@
+#[cfg(target_os = "macos")]
+mod common;
+
 #[cfg(not(target_os = "macos"))]
 fn main() {}
 
@@ -12,7 +15,6 @@ mod macos {
     use std::ffi::CStr;
     use std::rc::Rc;
     use std::sync::Arc;
-    use std::time::{Duration, Instant};
 
     use ardia_app::shell::{Shell, ShellMode};
     use ardia_app::{AppCoordinator, CoordinatorConfig};
@@ -47,15 +49,6 @@ mod macos {
 
     fn native_app() -> *mut AnyObject {
         unsafe { msg_send![class!(NSApplication), sharedApplication] }
-    }
-
-    fn pump_native() {
-        unsafe {
-            let run_loop: *mut AnyObject = msg_send![class!(NSRunLoop), currentRunLoop];
-            let until: *mut AnyObject =
-                msg_send![class!(NSDate), dateWithTimeIntervalSinceNow: 0.02f64];
-            let _: () = msg_send![run_loop, runUntilDate: until];
-        }
     }
 
     fn text(value: *mut AnyObject) -> Option<String> {
@@ -192,23 +185,28 @@ mod macos {
             }
         }
 
-        fn settle(&self) {
+        fn pump_shell(&self) {
             self.application.update(|cx| {
                 self.shell.borrow_mut().run_pump(cx);
             });
-            pump_native();
+        }
+
+        fn settle(&self) {
+            self.pump_shell();
+            crate::common::native::drain_main_queue();
         }
 
         fn wait_for_new(&self, before: &[Retained<AnyObject>]) -> Option<Retained<AnyObject>> {
-            let deadline = Instant::now() + Duration::from_secs(30);
-            while Instant::now() < deadline {
-                self.settle();
-                let opened = app_windows().into_iter().find(|window| {
+            let mut opened = None;
+            self.settle();
+            if crate::common::native::pump_until(30, || {
+                self.pump_shell();
+                opened = app_windows().into_iter().find(|window| {
                     visible(window) && !before.iter().any(|old| std::ptr::eq(&**old, &**window))
                 });
-                if opened.is_some() {
-                    return opened;
-                }
+                opened.is_some()
+            }) {
+                return opened;
             }
             eprintln!("no new window showed; windows: {}", describe_windows());
             None
@@ -234,25 +232,15 @@ mod macos {
         }
 
         fn settle_until(&self, done: impl Fn() -> bool) -> bool {
-            let deadline = Instant::now() + Duration::from_secs(10);
-            while Instant::now() < deadline {
-                self.settle();
-                if done() {
-                    return true;
-                }
-            }
-            false
-        }
-
-        fn settle_a_moment(&self) {
-            for _ in 0..10 {
-                self.settle();
-            }
+            crate::common::native::pump_until(10, || {
+                self.pump_shell();
+                done()
+            })
         }
 
         fn reopen_settings(&self) -> bool {
             let ran = self.coordinator.run_command("openSettings", None).is_ok();
-            self.settle_a_moment();
+            self.settle();
             ran
         }
 
@@ -274,12 +262,9 @@ mod macos {
         }
 
         fn toggle_keep_on_top(&self) -> bool {
-            let ran = self
-                .coordinator
+            self.coordinator
                 .run_command("toggleKeepOnTop", None)
-                .is_ok();
-            self.settle_a_moment();
-            ran
+                .is_ok()
         }
 
         fn open_intro_stand_in(&self) -> Option<Retained<AnyObject>> {
@@ -437,11 +422,11 @@ mod macos {
             }
             run.check(
                 "Keep Window on Top turns off for Little Ardia",
-                rig.toggle_keep_on_top() && level(little) == NORMAL_LEVEL,
+                rig.toggle_keep_on_top() && rig.settle_until(|| level(little) == NORMAL_LEVEL),
             );
             run.check(
                 "Settings settles back to the normal level once Keep Window on Top turns off",
-                level(settings) == NORMAL_LEVEL,
+                rig.settle_until(|| level(settings) == NORMAL_LEVEL),
             );
             if let Some(intro) = intro.as_deref() {
                 run.check(

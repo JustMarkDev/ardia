@@ -574,6 +574,23 @@ test("the wall-clock pattern catches sleeps, elapsed reads and Instant::now", ()
   assert.doesNotMatch("let a = motion_clock::now(); motion_clock::since(a);", wallClock);
 });
 
+test("hosted input waits for events without fixed sleeps", () => {
+  const source = maskLiterals(withoutComments(read("crates/ardia-app/tests/hosted_input.rs")));
+  const route = functionBody(source, "gpui_routes_input_through_a_plain_host_window");
+  const fixedWait = /\b(?:run_main_queue|sleep|pump)\s*\([^;]*?\)|\brunUntilDate\s*:/;
+  const fixed = route?.match(fixedWait) ?? source.match(fixedWait);
+  assert.ok(!fixed, `use pump_until to wait for the event, found ${fixed?.[0]}`);
+  assert.match(route, /set_focused_native_view\(None\);[^}]*\bpump_until\([^;]*control_states\(\)/,
+    "wait for the modifier callback after GPUI takes focus");
+});
+
+test("a pending WebKit navigation waits for the request before sampling the document", () => {
+  const source = maskLiterals(withoutComments(read("crates/ardia-app/tests/webkit_native.rs")));
+  const upload = functionBody(source, "uploads_reach_the_page");
+  assert.match(upload, /\bwait\([^;]*\bserver\s*\.\s*pending\b[^;]*;[^]*?\bpage::committed_document\(tab\)[^]*?\bpage::stop\(tab\)/,
+    "wait for the held request because isLoading can be true before it reaches the server");
+});
+
 const engine = "crates/ardia-engine/src";
 const telemetry = "crates/ardia-telemetry/src";
 const SUBSECOND_POLL_MS = 1000;

@@ -35,7 +35,7 @@ mod macos {
     use objc2_foundation::{NSString, NSURL, NSURLRequest};
     use objc2_web_kit::{WKNavigationActionPolicy, WKWebView, WKWebpagePreferences};
 
-    use crate::common::native::pump;
+    use crate::common::native::pump_until;
 
     const CHILD_SCRATCH: &str = "ARDIA_WEBKIT_EXIT_TEARDOWN_SCRATCH";
     const CHILD_SCENARIO: &str = "ARDIA_WEBKIT_EXIT_TEARDOWN_SCENARIO";
@@ -201,14 +201,13 @@ mod macos {
         let (Some(open), Some(retiring)) = (open, retiring) else {
             return Err(NO_PAGE_VIEW);
         };
-        pump(Duration::from_millis(300));
-        Ok([open, retiring]
-            .into_iter()
-            .map(|object| Survivor {
-                object,
-                key_path: PAGE_KEY_PATH,
-            })
-            .collect())
+        let pages = [open, retiring].map(|object| Survivor {
+            object,
+            key_path: PAGE_KEY_PATH,
+        });
+        pump_until(5, || pages.iter().all(Survivor::still_observed))
+            .then(|| Vec::from(pages))
+            .ok_or(NOTHING_WAS_OBSERVED)
     }
 
     fn trickle(mut stream: TcpStream) {
@@ -255,7 +254,9 @@ mod macos {
         let web = page::open(spec(&tab))
             .and_then(|handle| unsafe { Retained::retain(handle.0.cast::<WKWebView>()) })
             .ok_or(NO_PAGE_VIEW)?;
-        pump(Duration::from_millis(300));
+        if !pump_until(5, || observed(&web, PAGE_KEY_PATH)) {
+            return Err(NOTHING_WAS_OBSERVED);
+        }
         let url = serve_unfinished_download().ok_or(DOWNLOAD_NEVER_STREAMED)?;
         let target =
             NSURL::URLWithString(&NSString::from_str(&url)).ok_or(DOWNLOAD_NEVER_STREAMED)?;
@@ -275,20 +276,15 @@ mod macos {
             let _: () =
                 msg_send![&*web, startDownloadUsingRequest: &*request, completionHandler: &*block];
         }
-        let deadline = Instant::now() + Duration::from_secs(20);
-        loop {
+        if !pump_until(20, || {
             let streaming = started
                 .borrow()
                 .as_ref()
                 .and_then(Weak::load)
                 .is_some_and(|progress| completed_units(&progress) > 0);
-            if streaming && downloads::count() == 1 {
-                break;
-            }
-            if Instant::now() >= deadline {
-                return Err(DOWNLOAD_NEVER_STREAMED);
-            }
-            pump(Duration::from_millis(100));
+            streaming && downloads::count() == 1
+        }) {
+            return Err(DOWNLOAD_NEVER_STREAMED);
         }
         let object = started.borrow_mut().take().ok_or(DOWNLOAD_NEVER_STREAMED)?;
         Ok(vec![Survivor {

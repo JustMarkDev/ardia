@@ -11,7 +11,6 @@ fn main() {
 #[cfg(target_os = "macos")]
 mod macos {
     use std::sync::Arc;
-    use std::time::Duration;
 
     use ardia_app::{AppCoordinator, CoordinatorConfig};
     use ardia_engine::{BrowserEngine, MockBrowserEngine, NativeWindowHandle};
@@ -26,7 +25,7 @@ mod macos {
     use objc2::{class, msg_send};
     use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
-    use crate::common::native::{Run, pump};
+    use crate::common::native::{Run, drain_main_queue, pump_until};
 
     fn window(x: f64, y: f64, w: f64, h: f64, style: usize) -> *mut AnyObject {
         unsafe {
@@ -200,26 +199,11 @@ mod macos {
             let _: () = msg_send![destination, orderFront: sender];
             let _: () = msg_send![destination, miniaturize: sender];
         }
-        let mut was_minimized = false;
-        for _ in 0..10 {
-            pump(Duration::from_millis(50));
-            was_minimized = unsafe { msg_send![destination, isMiniaturized] };
-            if was_minimized {
-                break;
-            }
-        }
+        let minimized = || -> bool { unsafe { msg_send![destination, isMiniaturized] } };
+        let was_minimized = pump_until(5, minimized);
         let restored_real = if was_minimized {
             ardia_app::window_frames::restore_minimized(handle(destination));
-            let mut ok = false;
-            for _ in 0..10 {
-                pump(Duration::from_millis(50));
-                let still_minimized: bool = unsafe { msg_send![destination, isMiniaturized] };
-                if !still_minimized && visible(destination) {
-                    ok = true;
-                    break;
-                }
-            }
-            ok
+            pump_until(5, || !minimized() && visible(destination))
         } else {
             true
         };
@@ -303,15 +287,16 @@ mod macos {
             "covering the screen waits until the window is built",
             same_rect(frame(intro), before),
         );
-        pump(Duration::from_millis(50));
-        let level: isize = unsafe { msg_send![intro, level] };
         run.check(
             "the intro covers the screen the browser window is on",
-            same_rect(frame(intro), target) && level == ardia_app::meadow::COVER_LEVEL,
+            pump_until(5, || {
+                let level: isize = unsafe { msg_send![intro, level] };
+                same_rect(frame(intro), target) && level == ardia_app::meadow::COVER_LEVEL
+            }),
         );
         close(intro);
         close(browser);
-        pump(Duration::from_millis(50));
+        drain_main_queue();
     }
 
     extern "C-unwind" fn always_standard(
@@ -477,7 +462,7 @@ mod macos {
         for made in [first, second, little, other, plain] {
             close(made);
         }
-        pump(Duration::from_millis(20));
+        drain_main_queue();
     }
 
     fn window_manager_roles(run: &mut Run) {
@@ -552,7 +537,7 @@ mod macos {
         ] {
             close(made);
         }
-        pump(Duration::from_millis(20));
+        drain_main_queue();
     }
 
     fn utility_windows(run: &mut Run) {
@@ -579,7 +564,14 @@ mod macos {
         unsafe {
             let _: () = msg_send![settings, setFrame: moved, display: false];
         }
-        pump(Duration::from_millis(450));
+        run.check(
+            "Settings saves the moved frame before closing",
+            pump_until(5, || {
+                ardia_app::window_frames::saved_utility_placement(UtilityWindowKind::Settings)
+                    .and_then(|placement| placement.origin)
+                    .is_some_and(|[x, _]| f64::from(x) == moved.origin.x)
+            }),
+        );
         close(settings);
         let again = window(0.0, 0.0, 820.0, 641.0, UTILITY);
         place_utility(handle(again), UtilityWindowKind::Settings, false);
@@ -648,7 +640,7 @@ mod macos {
                 && top(import) == kept_top,
         );
         close(import);
-        pump(Duration::from_millis(50));
+        drain_main_queue();
     }
 
     fn window_frames_released_on_close(run: &mut Run) {
@@ -765,12 +757,12 @@ mod macos {
             weak
         });
         let timer_dead_deallocated = timer_dead_gone.load().is_none();
-        pump(Duration::from_millis(450));
+        drain_main_queue();
         let flushed_timer_dead = ardia_app::window_frames::flush(&timer_dead_id);
         ardia_app::window_frames::flush_all();
         close(successor);
         close(after_dead);
-        pump(Duration::from_millis(50));
+        drain_main_queue();
         run.check(
             "closing and freeing a watched or utility window cleans up synchronously without touching freed handles",
             closed_flushed_synchronously
@@ -962,13 +954,13 @@ mod macos {
         );
         close(second);
         close(first);
-        pump(Duration::from_millis(50));
+        drain_main_queue();
 
         let acted = window(200.0, 200.0, 640.0, 480.0, TITLED);
         let before = frame(acted);
         ardia_app::acted_full_screen::act(handle(acted), true);
         close(acted);
-        pump(Duration::from_millis(100));
+        drain_main_queue();
         let after = frame(acted);
         run.check(
             "a full screen act queued before its window closed never runs",
@@ -981,13 +973,15 @@ mod macos {
             let _: () = msg_send![utility, orderFront: std::ptr::null::<AnyObject>()];
             let _: () = msg_send![fixed, orderFront: std::ptr::null::<AnyObject>()];
         }
-        pump(Duration::from_millis(20));
+        run.check(
+            "foreign windows appear",
+            pump_until(5, || visible(utility) && visible(fixed)),
+        );
         let closed = ardia_engine::macos::platform::close_foreign_window(handle(utility));
         let kept = !ardia_engine::macos::platform::close_foreign_window(handle(fixed));
-        pump(Duration::from_millis(50));
         run.check(
             "Close Tab with a closable window that isn't a browser window in front closes that window",
-            closed && !visible(utility),
+            closed && pump_until(5, || !visible(utility)),
         );
         run.check(
             "Close Tab leaves a window that can't close alone",
@@ -1024,16 +1018,19 @@ mod macos {
                     made
                 };
                 let _ = mtm;
-                pump(Duration::from_millis(20));
+                run.check(
+                    "the full-screen window appears",
+                    pump_until(5, || visible(fs_window)),
+                );
                 let swallowed =
                     ardia_engine::macos::platform::close_foreign_window(handle(fs_window));
-                pump(Duration::from_millis(50));
+                drain_main_queue();
                 run.check(
                     "Close Tab does not swallow a WebKit full-screen window as a foreign window",
                     !swallowed && visible(fs_window),
                 );
                 close(fs_window);
-                pump(Duration::from_millis(20));
+                drain_main_queue();
                 unsafe {
                     let _: () = msg_send![fs_window, release];
                 }
@@ -1046,7 +1043,7 @@ mod macos {
             let _: () = msg_send![detached, setReleasedWhenClosed: true];
             let _: () = msg_send![detached, close];
         }
-        pump(Duration::from_millis(20));
+        drain_main_queue();
         run.check(
             "closing a foreign window refuses a handle that isn't one of the app's windows",
             !ardia_engine::macos::platform::close_foreign_window(handle(not_a_window))
@@ -1059,7 +1056,7 @@ mod macos {
             let _: () = msg_send![not_a_window, release];
         }
         close(fixed);
-        pump(Duration::from_millis(20));
+        drain_main_queue();
 
         let app = coordinator();
         let opened = app
@@ -1094,7 +1091,7 @@ mod macos {
                 }
             });
         ardia_app::window_frames::watch(handle(native), opened, WindowKind::Main, None, sink);
-        pump(Duration::from_millis(50));
+        drain_main_queue();
         let moved = NSRect::new(NSPoint::new(320.0, 280.0), NSSize::new(900.0, 650.0));
         unsafe {
             let _: () = msg_send![native, setFrame: moved, display: false];
@@ -1117,7 +1114,7 @@ mod macos {
             recorded == Some(Frame::new(320.0, 280.0, 900.0, 650.0)),
         );
         close(native);
-        pump(Duration::from_millis(50));
+        drain_main_queue();
 
         utility_windows(&mut run);
         restore_minimized_destination(&mut run);

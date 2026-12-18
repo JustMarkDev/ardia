@@ -28,3 +28,18 @@ pub(crate) fn pump(slice: Duration) {
         let _: () = msg_send![run_loop, runUntilDate: until];
     }
 }
+
+pub(crate) fn pump_until(seconds: u64, done: impl FnMut() -> bool) -> bool {
+    super::wait_until(Duration::from_secs(seconds), pump, done)
+}
+
+pub(crate) fn drain_main_queue() {
+    let (sent, received) = std::sync::mpsc::channel();
+    dispatch2::DispatchQueue::main().exec_async(move || {
+        let _ = sent.send(());
+    });
+    assert!(
+        pump_until(5, || received.try_recv().is_ok()),
+        "main queue stalled"
+    );
+}

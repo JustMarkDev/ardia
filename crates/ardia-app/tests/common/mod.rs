@@ -213,11 +213,34 @@ pub(crate) fn pump(app: &AppCoordinator) {
     }
 }
 
-pub(crate) fn pump_until(app: &AppCoordinator, done: impl Fn(&AppCoordinator) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !done(app) {
-        assert!(Instant::now() < deadline, "timed out waiting");
-        app.pump();
-        std::thread::sleep(Duration::from_millis(5));
+pub(crate) fn wait_until(
+    timeout: Duration,
+    mut step: impl FnMut(Duration),
+    mut done: impl FnMut() -> bool,
+) -> bool {
+    let deadline = Instant::now() + timeout;
+    while !done() {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return false;
+        }
+        step(remaining.min(Duration::from_millis(10)));
     }
+    true
+}
+
+pub(crate) fn poll_until(done: impl FnMut() -> bool) -> bool {
+    wait_until(Duration::from_secs(5), std::thread::sleep, done)
+}
+
+pub(crate) fn pump_until(app: &AppCoordinator, done: impl Fn(&AppCoordinator) -> bool) {
+    let ready = wait_until(
+        Duration::from_secs(10),
+        |slice| {
+            app.pump();
+            std::thread::sleep(slice.min(Duration::from_millis(5)));
+        },
+        || done(app),
+    );
+    assert!(ready, "timed out waiting");
 }

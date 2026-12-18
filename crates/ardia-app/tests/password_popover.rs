@@ -1,4 +1,7 @@
 #[cfg(target_os = "macos")]
+mod common;
+
+#[cfg(target_os = "macos")]
 mod mac {
     use std::sync::Arc;
     use std::time::Duration;
@@ -127,19 +130,21 @@ mod mac {
                     },
                 )
                 .expect("prompt");
-            self.settle();
+        }
+
+        fn frame(&mut self) {
+            pump(&self.app);
+            self.cx.advance_clock(Duration::from_millis(16));
+            self.cx
+                .update_window(self.handle, |_, window, _| window.refresh())
+                .expect("the window is open");
+            self.cx.run_until_parked();
         }
 
         fn settle(&mut self) {
             for _ in 0..30 {
-                pump(&self.app);
-                self.cx.run_until_parked();
-                std::thread::sleep(Duration::from_millis(16));
-                self.cx
-                    .update_window(self.handle, |_, window, _| window.refresh())
-                    .expect("the window is open");
+                self.frame();
             }
-            self.cx.run_until_parked();
         }
 
         fn popover(&mut self) -> Option<Bounds<Pixels>> {
@@ -203,6 +208,16 @@ mod mac {
         for (manager, shows) in [("ardia", true), ("none", false)] {
             let mut stage = Stage::open(manager);
             stage.log_in();
+            if shows {
+                assert!(
+                    crate::common::poll_until(|| {
+                        stage.frame();
+                        stage.popover().is_some()
+                    }),
+                    "the save password popover never opened"
+                );
+            }
+            stage.settle();
             let popover = stage.popover();
             let shown = stage
                 .app
