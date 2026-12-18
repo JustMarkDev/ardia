@@ -2443,6 +2443,18 @@ def macos_batch_workers(selections):
     return 2
 
 
+def prebuilt_macos_runs(runs, directory):
+    prepared = []
+    for index, (flags, identities, expr, selected) in enumerate(runs):
+        binaries = directory / f"binaries-{index}.json"
+        binaries.write_text(capture([
+            "cargo", "nextest", "list", *cargo_profile_flags(), *flags,
+            "--list-type", "binaries-only", "--message-format", "json",
+        ]))
+        prepared.append((["--binaries-metadata", str(binaries)], identities, expr, selected))
+    return prepared
+
+
 def run_macos(
     packages,
     output,
@@ -2513,17 +2525,8 @@ def run_macos(
     macos_linting = None
 
     def run_batch(batch):
-        nonlocal macos_linting
         flags, identities, expr, selected = batch
         with tempfile.TemporaryDirectory(prefix="gpui-macos-") as tmp:
-            if completed and clippy_crates and len(runs) == 1:
-                binaries = Path(tmp) / "binaries.json"
-                binaries.write_text(capture([
-                    "cargo", "nextest", "list", *cargo_profile_flags(), *flags,
-                    "--list-type", "binaries-only", "--message-format", "json",
-                ]))
-                flags = ["--binaries-metadata", str(binaries)]
-                macos_linting = start_clippy(clippy_crates)
             actual = run_nextest(flags, identities, Path(tmp), expr=expr, serial_bundle_script=True)
         if actual != selected:
             raise ValueError(f"macos: missing {sorted(selected - actual)}, unexpected {sorted(actual - selected)}")
@@ -2536,16 +2539,9 @@ def run_macos(
         with ThreadPoolExecutor(max_workers=workers) as pool:
             return set().union(*pool.map(run_batch, runs))
 
-    def run_selected_and_start_clippy():
-        nonlocal macos_linting
-        passed = run_selected()
-        if clippy_crates and macos_linting is None:
-            macos_linting = start_clippy(clippy_crates)
-        return passed
-
     def run_foreground():
         webkit = [[harness_job(executables, pair)] for pair in own_lane]
-        passed = run_lanes(webkit, beside=run_selected_and_start_clippy)
+        passed = run_lanes(webkit, beside=run_selected)
         for pair in serial:
             run_harness_binary(*executables[pair])
         if attached:
@@ -2555,8 +2551,12 @@ def run_macos(
         return passed
 
     try:
-        lanes = headless_lanes(executables, headless)
-        passed = run_lanes(lanes, beside=run_foreground) if lanes else run_foreground()
+        with tempfile.TemporaryDirectory(prefix="gpui-macos-meta-") if clippy_crates else nullcontext() as tmp:
+            if clippy_crates:
+                runs = prebuilt_macos_runs(runs, Path(tmp))
+                macos_linting = start_clippy(clippy_crates)
+            lanes = headless_lanes(executables, headless)
+            passed = run_lanes(lanes, beside=run_foreground) if lanes else run_foreground()
     finally:
         if macos_linting is not None:
             failure = sys.exc_info()[0]

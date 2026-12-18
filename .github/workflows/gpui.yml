@@ -664,8 +664,35 @@ jobs:
         with:
           persist-credentials: false
           filter: blob:none
-          sparse-checkout: *gpui-sources
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /Cargo.toml
+            /Cargo.lock
+            /rust-toolchain.toml
+            /.github/actions/rust-env/
+            /.github/actions/rust-cache-save/
+            /.github/actions/tune-runner/
+            /scripts/ci/gpui-cache-times.py
+            /scripts/ci/gpui-film-tools.sh
+            /scripts/ci/gpui-tests.py
+            /scripts/ci/metal-toolchain.sh
+            /scripts/ci/rustup.sh
+            /scripts/ci/tune-runner.sh
+            /scripts/ci/xcode-cache-build.sh
       - uses: ./.github/actions/tune-runner
+      - name: Check out macOS sources during Rust cache restore
+        env:
+          MACOS_SOURCES: *gpui-sources
+        run: |
+          set -euo pipefail
+          rm -f "$RUNNER_TEMP/sources.status"
+          cat > "$RUNNER_TEMP/sources.sh" <<'BASH'
+          rc=0
+          printf "%s" "$MACOS_SOURCES" | GIT_TERMINAL_PROMPT=0 git sparse-checkout set --cone --stdin || rc=$?
+          echo "$rc" > "$RUNNER_TEMP/sources.part"
+          mv "$RUNNER_TEMP/sources.part" "$RUNNER_TEMP/sources.status"
+          BASH
+          nohup bash "$RUNNER_TEMP/sources.sh" > "$RUNNER_TEMP/sources.log" 2>&1 </dev/null &
       - id: brew-meta
         if: needs.plan.outputs.macos_attached == 'true'
         run: |
@@ -714,6 +741,16 @@ jobs:
           components: clippy
           nextest: "true"
           metal: "true"
+          restore_times: "false"
+      - name: Finish macOS checkout and restore source timestamps
+        run: |
+          set -euo pipefail
+          status="$RUNNER_TEMP/sources.status"
+          until [[ -f "$status" || $SECONDS -ge 300 ]]; do sleep 0.25; done
+          cat "$RUNNER_TEMP/sources.log"
+          [[ -f "$status" ]] || { echo "::error::macOS source checkout timed out"; exit 1; }
+          [[ $(<"$status") == 0 ]] || { echo "::error::macOS source checkout failed"; exit 1; }
+          python3 -I scripts/ci/gpui-cache-times.py restore "$GITHUB_SHA" target/gpui-source-times.json
       - name: Clippy and native tests
         env:
           GPUI_MACOS_WARM: ${{ steps.env.outputs.main_lock_hit }}

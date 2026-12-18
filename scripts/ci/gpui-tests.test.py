@@ -1825,6 +1825,7 @@ class RunnerTest(unittest.TestCase):
         )
 
         def nextest(*args, **kwargs):
+            headless_started.wait()
             concurrent.wait()
             self.note(("nextest",))
             return {"ardia-app/ardia_app/a"}
@@ -1846,7 +1847,6 @@ class RunnerTest(unittest.TestCase):
             return ""
 
         def start_clippy(crates):
-            headless_started.wait()
             self.note(("clippy",))
             clippy_started.set()
             return "lint"
@@ -1854,6 +1854,7 @@ class RunnerTest(unittest.TestCase):
         with contextlib.ExitStack() as stack, contextlib.redirect_stdout(io.StringIO()):
             stack.enter_context(patch.object(gpui, "build_all_tests", return_value=(self.executables(harnesses), [])))
             stack.enter_context(patch.object(gpui, "list_nextest", return_value=listed))
+            stack.enter_context(patch.object(gpui, "capture", return_value="metadata"))
             stack.enter_context(patch.object(gpui, "run_nextest", side_effect=nextest))
             stack.enter_context(patch.object(gpui, "run_harness_binary", side_effect=harness))
             stack.enter_context(patch.object(gpui, "start_clippy", side_effect=start_clippy))
@@ -1864,8 +1865,8 @@ class RunnerTest(unittest.TestCase):
                 all_tests=True, run_visual=True, run_attached=True, macos_clippy=True,
             )
         order = [e[1] if e[0] == "harness" else e[0] for e in self.events if e[0] != "scale part"]
-        self.assertEqual(order[:2], ["nextest", "clippy"])
-        self.assertCountEqual(order[2:4], ["webkit_native", "webkit_tab_stores"])
+        self.assertEqual(order[0], "clippy")
+        self.assertCountEqual(order[1:4], ["nextest", "webkit_native", "webkit_tab_stores"])
         foreground = [*(name for _, name in serial), "ffmpeg", "attached_macos"]
         self.assertEqual(order[4:4 + len(foreground)], foreground)
         self.assertEqual(order[-1], "finished")
@@ -1874,6 +1875,54 @@ class RunnerTest(unittest.TestCase):
         result = json.loads((self.scratch / "macos.json").read_text())
         self.assertEqual(set(result["passed"]), set(result["expected"]))
 
+    def test_macos_prepares_every_batch_before_clippy_and_finishes_before_pruning(self):
+        packages = ["ardia-app", "ardia-engine"]
+        batches = [["--locked", "-p", pkg, "--lib"] for pkg in packages]
+        prepared = []
+        paths = []
+
+        def listed(flags, **kwargs):
+            pkg = flags[2]
+            suite = {"package-name": pkg, "binary-name": pkg, "testcases": {"a": {"ignored": False}}}
+            return {"rust-suites": {pkg: suite}}, {f"{pkg}/{pkg}/a"}, set(), {"package": pkg}, [pkg]
+
+        def capture(command):
+            flags = batches[len(prepared)]
+            self.assertEqual(command, [
+                "cargo", "nextest", "list", *gpui.cargo_profile_flags(), *flags,
+                "--list-type", "binaries-only", "--message-format", "json",
+            ])
+            prepared.append(flags[2])
+            return flags[2]
+
+        def start(crates):
+            self.assertEqual(prepared, packages)
+            self.note("clippy")
+            return "lint"
+
+        def nextest(flags, identities, *args, **kwargs):
+            self.assertEqual(self.events, ["clippy"])
+            self.assertEqual(flags[0], "--binaries-metadata")
+            path = Path(flags[1])
+            paths.append(path)
+            pkg = identities["package"]
+            self.assertEqual(path.read_text(), pkg)
+            return {f"{pkg}/{pkg}/a"}
+
+        with contextlib.ExitStack() as stack, contextlib.redirect_stdout(io.StringIO()):
+            stack.enter_context(patch.object(gpui, "expected_macos_harnesses", return_value=[]))
+            stack.enter_context(patch.object(gpui, "build_macos_tests", return_value=({}, batches, dict.fromkeys(packages), set())))
+            stack.enter_context(patch.object(gpui, "list_nextest", side_effect=listed))
+            stack.enter_context(patch.object(gpui, "capture", side_effect=capture))
+            stack.enter_context(patch.object(gpui, "start_clippy", side_effect=start))
+            stack.enter_context(patch.object(gpui, "run_nextest", side_effect=nextest))
+            stack.enter_context(patch.object(gpui, "finish_clippy", side_effect=lambda lint: self.note("finished")))
+            stack.enter_context(patch.object(gpui, "prune_stale_artifacts", side_effect=lambda active: self.note("prune")))
+            gpui.run_macos(packages, self.scratch / "macos.json", macos_clippy=True, prune_stale=True)
+        self.assertEqual(self.events, ["clippy", "finished", "prune"])
+        self.assertEqual(len(set(paths)), 2)
+        self.assertFalse(any(path.exists() for path in paths))
+
     def test_warm_macos_runs_attached_during_build_and_clippy_during_prebuilt_nextest(self):
         pair = ("gpui_platform", "attached_macos")
         target = ["--test", pair[1]]
@@ -1881,7 +1930,7 @@ class RunnerTest(unittest.TestCase):
         suite = {"package-name": "ardia-app", "binary-name": "ardia_app", "testcases": {"a": {"ignored": False}}}
         selected = {"ardia-app/ardia_app/a"}
         listed = ({"rust-suites": {"app": suite}}, selected.copy(), set(), {}, ["app"])
-        for fail in (False, True):
+        for fail in (None, ValueError, KeyboardInterrupt):
             with self.subTest(fail=fail), contextlib.ExitStack() as stack, contextlib.redirect_stdout(io.StringIO()):
                 together = threading.Barrier(2, timeout=5)
                 self.events.clear()
@@ -1905,7 +1954,7 @@ class RunnerTest(unittest.TestCase):
                     self.assertEqual(Path(args[1]).read_text(), "metadata")
                     self.note("nextest")
                     if fail:
-                        raise ValueError("nextest failed")
+                        raise fail("nextest failed")
                     return selected.copy()
 
                 stack.enter_context(patch.dict(os.environ, GPUI_MACOS_WARM="true"))
@@ -1923,8 +1972,8 @@ class RunnerTest(unittest.TestCase):
                 stack.enter_context(patch.object(gpui, "run_nextest", side_effect=nextest))
                 stack.enter_context(patch.object(gpui, "start_clippy", side_effect=lambda pkgs: self.note("clippy") or "lint"))
                 finish = stack.enter_context(patch.object(gpui, "finish_clippy"))
-                output = self.scratch / f"warm-{fail}.json"
-                with self.assertRaisesRegex(ValueError, "nextest failed") if fail else contextlib.nullcontext():
+                output = self.scratch / f"warm-{fail.__name__ if fail else 'success'}.json"
+                with self.assertRaisesRegex(fail, "nextest failed") if fail else contextlib.nullcontext():
                     gpui.run_macos(["ardia-app"], output, run_attached=True, macos_clippy=True)
                 metadata.assert_called_once_with([
                     "cargo", "nextest", "list", *gpui.cargo_profile_flags(), "--locked", *flags, "--lib", *target,

@@ -311,7 +311,7 @@ test("desktop workflows explicitly filter blobs for every sparse checkout", () =
 test("GPUI planner, lint, macOS and Linux build jobs share their checkout", () => {
   const { jobs } = YAML.parse(workflow("gpui.yml"));
   const sources = (id) => jobs[id].steps.find((step) => step.uses?.startsWith("actions/checkout@")).with["sparse-checkout"];
-  const paths = sources("macos");
+  const paths = jobs.macos.steps.find((step) => step.env?.MACOS_SOURCES).env.MACOS_SOURCES;
   assert.ok(paths);
   for (const id of ["planner-tests", "linux", "bundle", "windows-lint"]) {
     assert.equal(sources(id), paths, id);
@@ -1211,15 +1211,15 @@ test("Windows sparse checkouts keep build inputs separate from packaging and smo
   assert.deepEqual(selected("gpui-x64", [...packaging, "crates/ardia-app/src/main.rs", "scripts/ci/gpui-plan.py"]), packaging);
 });
 
-test("Windows checks out the build tree alongside cache restore and joins before reusing timestamps", (t) => {
+test("macOS and Windows check out the build tree alongside cache restore and joins before reusing timestamps", (t) => {
   const { jobs } = YAML.parse(workflow("windows.yml"));
-  const gpui = YAML.parse(workflow("gpui.yml")).jobs["windows-build"];
-  for (const job of [jobs["gpui-x64-build"], jobs["gpui-arm64-build"], gpui]) {
+  const { macos, "windows-build": gpui } = YAML.parse(workflow("gpui.yml")).jobs;
+  for (const job of [jobs["gpui-x64-build"], jobs["gpui-arm64-build"], gpui, macos]) {
     const { steps } = job;
-    const start = steps.findIndex((step) => step.env?.WINDOWS_SOURCES);
+    const start = steps.findIndex((step) => step.env?.WINDOWS_SOURCES || step.env?.MACOS_SOURCES);
     const restore = steps.findIndex((step) => step.id === "env");
     const finish = steps.findIndex((step) => step.run?.includes("gpui-cache-times.py restore"));
-    const build = steps.findIndex((step) => step.id === "verify-cache" || step.run?.includes("gpui-tests.py windows-build"));
+    const build = steps.findIndex((step) => step.env?.GPUI_MACOS_WARM || step.id === "verify-cache" || step.run?.includes("gpui-tests.py windows-build"));
     assert.ok(start >= 0 && start < restore && restore < finish && finish < build);
     assert.equal(steps[restore].with.restore_times, "false");
     assert.equal(steps[finish].if, steps[start].if);
@@ -1230,7 +1230,7 @@ test("Windows checks out the build tree alongside cache restore and joins before
       assert.match(fast.run, /GIT_CONFIG_COUNT=4/);
       assert.ok(steps.slice(restore + 1, finish).some((step) => step.uses?.startsWith("actions/setup-python@")));
     }
-    const dir = mkdtempSync(join(tmpdir(), "windows checkout "));
+    const dir = mkdtempSync(join(tmpdir(), "sparse checkout "));
     t.after(() => rmSync(dir, { recursive: true, force: true }));
     const run = (cmd, args, options = {}) => {
       const result = spawnSync(cmd, args, {
@@ -1241,19 +1241,33 @@ test("Windows checks out the build tree alongside cache restore and joins before
     };
     run("git", ["init", "-q"]);
     const source = "crates/ardia-app/src/main.rs";
-    for (const path of [source, "Cargo.lock", "scripts/ci/gpui-cache-times.py"]) {
+    const bootstrap = ["Cargo.lock", "scripts/ci/gpui-cache-times.py"];
+    if (job === macos) {
+      bootstrap.push("Cargo.toml", "rust-toolchain.toml", ".github/actions/rust-env/action.yml",
+        ".github/actions/rust-env/toolchain.sh", ".github/actions/tune-runner/action.yml",
+        "scripts/ci/metal-toolchain.sh", "scripts/ci/rustup.sh", "scripts/ci/tune-runner.sh", "scripts/ci/xcode-cache-build.sh");
+    }
+    for (const path of [source, ...bootstrap, "version.env", "apps/phone/probe", "engine/ardiacore/probe"]) {
       mkdirSync(dirname(join(dir, path)), { recursive: true });
       writeFileSync(join(dir, path), path);
     }
     run("git", ["add", "."]);
     run("git", ["-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "fixture"]);
-    const rules = steps.find((step) => step.uses?.startsWith("actions/checkout@")).with["sparse-checkout"];
+    const checkout = steps.find((step) => step.uses?.startsWith("actions/checkout@")).with;
+    assert.equal(checkout["sparse-checkout-cone-mode"], false);
+    const rules = checkout["sparse-checkout"];
     run("git", ["sparse-checkout", "set", "--no-cone", "--stdin"], { input: rules });
-    assert.ok(existsSync(join(dir, "Cargo.lock")) && !existsSync(join(dir, source)));
+    for (const path of bootstrap) assert.ok(existsSync(join(dir, path)), path);
+    assert.ok(!existsSync(join(dir, source)));
     run("bash", ["-c", steps[start].run]);
-    const finishScript = `python() { test -f ${source} && echo restored > restored; }\n${steps[finish].run}`;
+    const finishScript = `${job === macos ? "python3" : "python"}() { test -f ${source} && echo restored > restored; }\n${steps[finish].run}`;
     run("bash", ["-c", finishScript]);
     assert.ok(existsSync(join(dir, "restored")));
+    if (job === macos) {
+      assert.ok(existsSync(join(dir, "version.env")));
+      assert.ok(existsSync(join(dir, "engine/ardiacore/probe")));
+      assert.ok(!existsSync(join(dir, "apps/phone/probe")));
+    }
     rmSync(join(dir, "restored"));
     writeFileSync(join(dir, "sources.status"), "42\n");
     run("bash", ["-c", `if ( ${finishScript} ); then exit 1; fi`]);
