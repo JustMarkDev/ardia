@@ -353,7 +353,7 @@ def cargo_units(directory, active):
             yield unit, key, fingerprint, dependencies, selected, path
 
 
-def stale_cargo_units(directories, active, unused_lib_tests=(), *, cutoff=None):
+def stale_cargo_units(directories, active, focused_packages=(), *, cutoff=None):
     units = {}
     current = set()
     replaced = set()
@@ -378,7 +378,7 @@ def stale_cargo_units(directories, active, unused_lib_tests=(), *, cutoff=None):
     needed = []
     for unit, (key, fingerprint, dependencies) in units.items():
         _, package, target, _, _ = key
-        unused = package in unused_lib_tests and target.startswith("test-lib-")
+        unused = package in focused_packages and target.startswith(("test-lib-", "test-bin-", "test-integration-test-"))
         if (key in replaced or unused) and unit not in current:
             candidates.setdefault(fingerprint, []).append(unit)
         else:
@@ -389,12 +389,12 @@ def stale_cargo_units(directories, active, unused_lib_tests=(), *, cutoff=None):
     return {unit for group in candidates.values() for unit in group}
 
 
-def prune_stale_artifacts(active, directories=None, *, unused_lib_tests=(), cutoff=None):
+def prune_stale_artifacts(active, directories=None, *, focused_packages=(), cutoff=None):
     if not active and cutoff is None:
         return
     debug = target_root() / "debug"
     try:
-        stale = stale_cargo_units(directories or [debug], active, unused_lib_tests, cutoff=cutoff)
+        stale = stale_cargo_units(directories or [debug], active, focused_packages, cutoff=cutoff)
         legacy = {}
         for unit in stale:
             if unit.parent.name == ".fingerprint":
@@ -536,6 +536,21 @@ def prune_sticky(root, *, budget=20 * 2**30):
         report_build_sizes(root / "target/debug/build")
 
 
+def orphan_windows_executable(path, directory, live_hashes):
+    match = HASHED_EXECUTABLE.fullmatch(path.name)
+    if not match:
+        return False
+    if path.parent == directory / "deps":
+        return live_hashes is not None and match[2] not in live_hashes
+    unit = path.parent.parent
+    if path.parent.name != "out" or match[2] != unit.name:
+        return False
+    if os.path.lexists(directory / ".fingerprint" / f"{unit.parent.name}-{unit.name}"):
+        return False
+    fingerprint = unit / "fingerprint"
+    return not os.path.lexists(fingerprint) or (fingerprint.is_dir() and not any(fingerprint.iterdir()))
+
+
 def prune_windows_compiler_outputs(directory, package_artifacts=None, *, test_artifacts=None):
     promoted = {
         path.name: path for path in package_artifacts or ()
@@ -544,6 +559,13 @@ def prune_windows_compiler_outputs(directory, package_artifacts=None, *, test_ar
     sizes = {suffix: 0 for suffix in (".exe", ".dll", ".rlib", ".rmeta", "other")}
     reclaimed = 0
     folders = [directory / "deps", *directory.glob("build/*/*/out")]
+    other = Counter()
+    sidecars = Counter()
+    inactive_exes = Counter()
+    strip_symbols = (
+        test_artifacts and os.environ.get("CARGO_INCREMENTAL") == "0"
+        and os.environ.get("CARGO_PROFILE_TEST_DEBUG") == "0"
+    )
     active_exe_bytes = 0
     orphan_exe_bytes = 0
     fingerprints = directory / ".fingerprint"
@@ -556,25 +578,40 @@ def prune_windows_compiler_outputs(directory, package_artifacts=None, *, test_ar
     for folder in folders:
         if not folder.is_dir() or folder.resolve() != folder:
             continue
-        if folder.name == "out" and (
-            not (folder.parent / "fingerprint").is_dir() or (folder.parent / "run").exists()
-        ):
-            continue
+        compiler_output = True
+        if folder.name == "out":
+            fingerprint = folder.parent / "fingerprint"
+            if os.path.lexists(folder.parent / "run") or fingerprint.is_symlink() or folder in (test_artifacts or ()):
+                continue
+            compiler_output = fingerprint.is_dir()
+            if not compiler_output and not test_artifacts:
+                continue
         with os.scandir(folder) as entries:
             for entry in entries:
                 if not entry.is_file(follow_symlinks=False):
                     continue
+                suffix = os.path.splitext(entry.name)[1]
                 size = entry.stat().st_size
-                if test_artifacts and entry.name.endswith(".exe"):
-                    if Path(entry.path) in test_artifacts:
+                if test_artifacts and suffix == ".exe":
+                    path = Path(entry.path)
+                    if path in test_artifacts:
                         active_exe_bytes += size
-                    elif folder == directory / "deps" and live_hashes is not None:
-                        match = HASHED_EXECUTABLE.fullmatch(entry.name)
-                        if match and match[2] not in live_hashes:
-                            os.unlink(entry.path)
-                            reclaimed += size
-                            orphan_exe_bytes += size
-                            continue
+                    elif orphan_windows_executable(path, directory, live_hashes):
+                        os.unlink(entry.path)
+                        reclaimed += size
+                        orphan_exe_bytes += size
+                        continue
+                    elif compiler_output:
+                        inactive_exes["hashed" if HASHED_EXECUTABLE.fullmatch(entry.name) else "unhashed"] += size
+                if not compiler_output:
+                    continue
+                if strip_symbols and suffix in {".pdb", ".ilk", ".exp"}:
+                    exe = Path(entry.path).with_suffix(".exe")
+                    if exe in test_artifacts and HASHED_EXECUTABLE.fullmatch(exe.name):
+                        os.unlink(entry.path)
+                        sidecars[suffix] += size
+                        reclaimed += size
+                        continue
                 if folder != directory and entry.name in promoted:
                     path = promoted[entry.name]
                     if path.is_file() and (path.samefile(entry.path) or filecmp.cmp(path, entry.path, shallow=False)):
@@ -584,11 +621,19 @@ def prune_windows_compiler_outputs(directory, package_artifacts=None, *, test_ar
                 if entry.name.endswith((".d", ".rcgu.o", ".rcgu.obj")):
                     os.unlink(entry.path)
                     reclaimed += size
+                elif suffix in sizes:
+                    sizes[suffix] += size
                 else:
-                    suffix = os.path.splitext(entry.name)[1]
-                    sizes[suffix if suffix in sizes else "other"] += size
+                    other[suffix or "(no extension)"] += size
+                    sizes["other"] += size
     retained = ", ".join(f"{suffix} {size / 2**20:.1f} MiB" for suffix, size in sizes.items())
     print(f"==> Windows compiler outputs in {directory}: pruned {reclaimed / 2**20:.1f} MiB, retained {retained}", flush=True)
+    for label, counts in (
+        ("retained other", other), ("removed test sidecars", sidecars), ("retained inactive .exe", inactive_exes),
+    ):
+        if counts:
+            top = ", ".join(f"{ext} {size / 2**20:.1f} MiB" for ext, size in counts.most_common(8))
+            print(f"==> Windows {label}: {top}", flush=True)
     if test_artifacts:
         print(f"==> Windows .exe files: {active_exe_bytes / 2**20:.1f} MiB active, "
               f"{orphan_exe_bytes / 2**20:.1f} MiB orphaned and removed", flush=True)
@@ -2188,9 +2233,9 @@ def build_windows_tests(
     print(pack_windows_tests(files, archive, root), end="", flush=True)
     doctests = run_doctests(pkg_flags, doc_packages, root=root) if doc_packages else (0, 0)
     if prune_stale:
-        unused = allowed - {entry[0] for entry in standard} if run_harnesses == "focused" else set()
+        focused_packages = runtime_pkgs | extra_packages if run_harnesses == "focused" else set()
         active.update(path for path in files if path.suffix == ".exe")
-        prune_stale_artifacts(active, unused_lib_tests=unused)
+        prune_stale_artifacts(active, focused_packages=focused_packages)
         try:
             prune_windows_compiler_outputs(target_root(root) / "debug", test_artifacts=active)
         except OSError as error:

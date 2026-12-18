@@ -264,6 +264,15 @@ test("the toolchain cache key names the runner, the pinned channel and the targe
     writeExecutable(join(fakeBin, "cygpath"), '#!/bin/bash\n[ "$1" = -m ] && printf "%s\\n" "$2" | tr "\\\\" /\n');
     const windows = keyOutputs({ RUNNER_OS: "Windows", RUNNER_ARCH: "X64", RUSTUP_HOME: "C:\\Users\\runneradmin\\.rustup", TARGET: "x86_64-pc-windows-msvc", PATH: `${fakeBin}:/usr/bin:/bin` });
     assert.equal(windows.path, "C:/Users/runneradmin/.rustup/toolchains/1.100.0-*", "actions/cache gets a Windows path, not an MSYS one");
+    const name = "1.100.0-x86_64-pc-windows-msvc";
+    const archive = keyOutputs({
+      RUNNER_OS: "Windows", RUNNER_ARCH: "X64", WINDOWS_ARCHIVE: "true", RUNNER_TEMP: "C:\\runner temp",
+      PATH: `${fakeBin}:/usr/bin:/bin`,
+    });
+    assert.deepEqual(archive, {
+      enabled: "true", archive_name: name, path: "C:/runner temp/rust-toolchain.tar",
+      key: "rust-toolchain-v2-Windows-X64-1.100.0-host",
+    });
     assert.equal(windows.key, "rust-toolchain-v1-Windows-X64-1.100.0-host", "windows.yml's native target shares gpui.yml's Windows toolchain");
     assert.equal(keyOutputs({ RUNNER_OS: "Windows", RUNNER_ARCH: "ARM64", TARGET: "aarch64-pc-windows-msvc" }).key, "rust-toolchain-v1-Windows-ARM64-1.100.0-host");
     assert.equal(keyOutputs({ RUNNER_OS: "Linux", RUNNER_ARCH: "X64", TARGET: "x86_64-unknown-linux-musl" }).key, "rust-toolchain-v1-Linux-X64-1.100.0-x86_64-unknown-linux-musl", "a cross target keeps its own cache");
@@ -271,6 +280,52 @@ test("the toolchain cache key names the runner, the pinned channel and the targe
     rmSync(fakeBin, { recursive: true, force: true });
   }
   assert.deepEqual(keyOutputs({}, '[toolchain]\nchannel = "stable"\n'), { enabled: "false" });
+});
+
+test("Windows restores only the selected toolchain in the background and falls back on a bad tar", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "rust archive "));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const name = "1.100.0-x86_64-pc-windows-msvc";
+  const source = join(dir, "installed tools");
+  const dest = join(dir, "restored tools");
+  const env = {
+    PATH: `${dir}:/usr/bin:/bin`, HOME: dir, RUNNER_TEMP: dir, RUST_ARCHIVE_NAME: name,
+    RUST_TOOLCHAIN_STATUS: join(dir, "status"), RUST_TOOLCHAIN_LOG: join(dir, "log"), FAKE_STATE: dir,
+  };
+  const invoke = (home, ...args) => {
+    const result = spawnSync("bash", [SCRIPT, ...args], {
+      cwd: dir, env: { ...env, RUSTUP_HOME: home }, encoding: "utf8",
+    });
+    assert.equal(result.status, 0, result.stderr);
+  };
+  for (const toolchain of [name, "1.100.0-other"]) {
+    const bin = join(source, "toolchains", toolchain, "bin");
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, "rustc.exe"), "rustc");
+  }
+  writeFileSync(join(dir, "rust-toolchain.toml"), PINNED_TOML);
+  writeExecutable(join(dir, "rustup"), FAKE_RUSTUP);
+  invoke(source, "--pack");
+  writeFileSync(join(dir, "installed"), "");
+  writeFileSync(join(dir, "components"), "rustfmt\nclippy\n");
+  invoke(dest);
+  assert.ok(!existsSync(join(dir, "install.count")));
+  rmSync(join(dir, "installed"));
+  assert.equal(readFileSync(join(dest, "toolchains", name, "bin/rustc.exe"), "utf8"), "rustc");
+  assert.deepEqual(readdirSync(join(dest, "toolchains")), [name]);
+  assert.match(readFileSync(env.RUST_TOOLCHAIN_LOG, "utf8"), /Extracted 1.100.0-x86_64-pc-windows-msvc/);
+  writeFileSync(join(dir, "rust-toolchain.tar"), "invalid");
+  const cold = join(dir, "cold");
+  invoke(cold);
+  assert.deepEqual(readdirSync(join(cold, "toolchains")), []);
+  assert.match(readFileSync(env.RUST_TOOLCHAIN_LOG, "utf8"), /falling back to rustup/);
+  assert.equal(readFileSync(join(dir, "install.count"), "utf8").trim(), "1");
+  const pack = step(/name: Pack the Windows toolchain/);
+  assert.match(pack.text, /github.event_name == 'push' && github.ref == 'refs\/heads\/main'/);
+  assert.ok(step(/name: Rust toolchain\n/).index < pack.index);
+  assert.ok(pack.index < step(/key: .*rustup-cache.outputs.cache-primary-key/).index);
+  assert.match(step(/name: Start the Rust toolchain install/).text, /RUST_ARCHIVE_NAME: .*cache-hit == 'true' && steps.rustup-key.outputs.archive_name/);
+  assert.match(readFileSync(join(REPO, ".github/workflows/gpui.yml"), "utf8"), /cache_prefix: gpui-windows-v4\s+windows_toolchain_archive: "true"/);
 });
 
 test("the toolchain cache restores before rustup starts, and only a push to main saves it", () => {

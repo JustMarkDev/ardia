@@ -3419,7 +3419,7 @@ class WindowsArchiveTest(unittest.TestCase):
         packed = {entry[3] for entry in standard} | {exe for exe, _ in executables.values()}
         self.assertEqual(set(pack.call_args.args[0]), packed)
         prune.assert_called_once()
-        self.assertIn("portable", prune.call_args.kwargs["unused_lib_tests"])
+        self.assertEqual(prune.call_args.kwargs["focused_packages"], set(packages + extra + ["gpui_platform"]))
         self.assertTrue(any(path.suffix == ".rlib" for path in prune.call_args.args[0]))
         self.assertTrue(packed <= prune.call_args.args[0])
 
@@ -3443,8 +3443,11 @@ class WindowsArchiveTest(unittest.TestCase):
         with patch.object(gpui, "capture", side_effect=self.scratch_cargo(commands)), \
                 patch.object(gpui, "windows_harnesses", return_value=[]), \
                 patch.object(gpui, "pack_windows_tests", return_value=""), patch.object(gpui, "unpack_test_archive"), \
+                patch.object(gpui, "prune_stale_artifacts") as prune, \
                 patch.object(gpui, "run_doctests", return_value=(3, 1)) as docs, contextlib.redirect_stdout(io.StringIO()):
-            gpui.build_windows_tests(packages, out, run_harnesses="mixed", portable_packages=["uncovered"], root=self.root)
+            gpui.build_windows_tests(packages, out, run_harnesses="mixed", portable_packages=["uncovered"], root=self.root,
+                                     prune_stale=True)
+            self.assertFalse(prune.call_args.kwargs["focused_packages"])
             docs.assert_called_once_with(gpui.package_flags(packages), {"uncovered"}, root=self.root)
             _, standard, counted = gpui.load_windows_tests(out, packages, [], self.root, portable_packages=["uncovered"])
             with self.assertRaisesRegex(ValueError, "disagree on portable crates"):
@@ -3513,8 +3516,10 @@ class WindowsArchiveTest(unittest.TestCase):
                     patch.object(gpui, "capture", return_value="") as cargo, \
                     patch.object(gpui, "pack_windows_tests", return_value=""), \
                     patch.object(gpui, "run_doctests", return_value=(3, 0)) as docs, \
+                    patch.object(gpui, "prune_stale_artifacts") as prune, \
                     patch.object(gpui, "windows_harnesses", return_value=[]), contextlib.redirect_stdout(io.StringIO()):
-                gpui.build_windows_tests(["ardia-theme"], self.root / mode, root=self.root, run_harnesses=mode)
+                gpui.build_windows_tests(["ardia-theme"], self.root / mode, root=self.root, run_harnesses=mode, prune_stale=True)
+                self.assertFalse(prune.call_args.kwargs["focused_packages"])
                 cargo.assert_called_once()
                 self.assertEqual(cargo.call_args.args[0][-3:], ["--lib", "--bins", "--tests"])
                 docs.assert_called_once_with(gpui.package_flags(["ardia-theme"]), {"ardia-theme"}, root=self.root)
@@ -4203,26 +4208,85 @@ class WindowsArchiveTest(unittest.TestCase):
                 for path in retained + [untouched]:
                     self.assertTrue(path.exists(), path)
 
-    def test_retiring_a_windows_libtest_keeps_its_library_and_integration_test_fresh(self):
+    def test_retiring_unselected_windows_tests_keeps_the_focused_build_fresh(self):
         self.put("Cargo.toml", b'[package]\nname="demo"\nversion="0.1.0"\nedition="2021"\n')
         self.put("src/lib.rs", b"#[test] fn portable() {}")
+        self.put("src/main.rs", b"fn main() {}")
+        self.put("tests/portable.rs", b"#[test] fn portable() {}")
         self.put("tests/attached.rs", b"#[test] fn attached() {}")
         cargo = self.scratch_cargo([])
         command = ["cargo", "test", "--no-run", "--message-format=json", "--test", "attached"]
         with patch.object(gpui, "target_root", return_value=self.target.parent):
-            full = [json.loads(line) for line in cargo([*command, "--lib"]).splitlines()]
-            retired = next(Path(item["executable"]) for item in full if item.get("executable")
-                           and "lib" in item["target"]["kind"])
+            full = [json.loads(line) for line in cargo([*command[:-2], "--lib", "--bins", "--tests"]).splitlines()]
+            retired = [Path(item["executable"]) for item in full if item.get("executable")
+                       and item["profile"]["test"] and item["target"]["name"] != "attached"]
+            self.assertEqual(len(retired), 3)
             active = set()
             for line in cargo(command).splitlines():
                 gpui.collect_artifacts(json.loads(line), active)
-            gpui.prune_stale_artifacts(active, unused_lib_tests={"demo"})
-            self.assertFalse(retired.exists())
+            gpui.prune_stale_artifacts(active, focused_packages={"demo"})
+            for path in retired:
+                self.assertFalse(path.exists(), path)
             self.assertTrue(active and all(path.exists() for path in active))
             for line in cargo(command).splitlines():
                 record = json.loads(line)
                 if record["reason"] == "compiler-artifact":
                     self.assertTrue(record["fresh"], record)
+
+    def test_focused_pruning_respects_retained_dependencies_and_non_test_units(self):
+        for legacy in (False, True):
+            package = f"demo-{legacy}"
+            kept = [self.cargo_unit(package, number, name, legacy=legacy) for number, name in enumerate((
+                "test-lib-demo", "test-bin-demo", "bin-demo", "lib-demo", "build-script-build", "run-build-script-build",
+            ), 1)]
+            kept.append(self.cargo_unit("consumer", 7, dependencies=[2], legacy=legacy))
+            kept.append(self.cargo_unit("unrelated", 8, "test-bin-other", legacy=legacy))
+            unused = self.cargo_unit(package, 9, "test-integration-test-old", legacy=legacy)
+            gpui.prune_stale_artifacts({kept[0]}, [self.target], focused_packages={package})
+            self.assertFalse(unused.exists())
+            for path in kept:
+                self.assertTrue(path.exists(), path)
+
+    def test_nested_windows_orphans_require_a_matching_hash_and_no_owner(self):
+        def binary(number):
+            return self.put(self.target / f"build/demo/{number:016x}/out/demo-{number:016x}.exe")
+
+        active, orphan, empty, generated, legacy, unknown, protected = map(binary, range(1, 8))
+        (empty.parent.parent / "fingerprint").mkdir()
+        self.put(generated.parent.parent / "run/stdout")
+        self.put(self.target / ".fingerprint/demo-0000000000000005/test-bin-demo")
+        self.put(unknown.parent.parent / "fingerprint/unrecognized")
+        helper = self.put(orphan.parent / "build_script_build.exe")
+        mismatch = self.put(orphan.parent / "demo-000000000000000a.exe")
+        library = self.put(orphan.with_suffix(".rlib"))
+        link = orphan.parent / "linked-0000000000000002.exe"
+        link.symlink_to(active)
+        gpui.prune_windows_compiler_outputs(self.target)
+        self.assertTrue(orphan.exists())
+        gpui.prune_windows_compiler_outputs(self.target, test_artifacts={active, protected.parent})
+        for path in (orphan, empty):
+            self.assertFalse(path.exists(), path)
+        for path in (active, generated, legacy, unknown, protected, helper, mismatch, library, link):
+            self.assertTrue(path.exists(), path)
+
+    def test_windows_reports_other_extensions_and_only_strips_matching_test_sidecars(self):
+        exe = self.cargo_unit("demo", 1, "test-bin-demo").with_suffix(".exe")
+        self.put(exe)
+        sidecars = [self.put(exe.with_suffix(ext)) for ext in (".pdb", ".exp", ".ilk")]
+        kept = [self.put(exe.with_suffix(ext)) for ext in (".rlib", ".rmeta", ".dll")]
+        kept.append(self.put(exe.parent / "helper.pdb"))
+        kept.append(self.put(exe.with_suffix(".lib"), b"x" * 2**20))
+        for incremental, debug in (("1", "0"), ("0", "1"), ("0", "0")):
+            output = io.StringIO()
+            with patch.dict(os.environ, CARGO_INCREMENTAL=incremental, CARGO_PROFILE_TEST_DEBUG=debug), \
+                    contextlib.redirect_stdout(output):
+                gpui.prune_windows_compiler_outputs(self.target, test_artifacts={exe, *sidecars})
+            self.assertIn("retained other: .lib 1.0 MiB", output.getvalue())
+            for path in sidecars:
+                self.assertEqual(path.exists(), incremental != "0" or debug != "0")
+            for path in [exe, *kept]:
+                self.assertTrue(path.exists(), path)
+        self.assertIn("removed test sidecars:", output.getvalue())
 
     def test_windows_orphan_exes_require_no_fingerprint_or_active_artifact(self):
         deps = self.target / "deps"
@@ -4244,6 +4308,7 @@ class WindowsArchiveTest(unittest.TestCase):
         with contextlib.redirect_stdout(output):
             gpui.prune_windows_compiler_outputs(self.target, test_artifacts={active, linked})
         self.assertIn("1.0 MiB active, 0.5 MiB orphaned and removed", output.getvalue())
+        self.assertIn("retained inactive .exe", output.getvalue())
         self.assertFalse(orphan.exists())
         for path in (active, untouched, linked, symlink, untracked, nested, alias):
             self.assertTrue(path.exists(), path)

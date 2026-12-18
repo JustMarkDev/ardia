@@ -1216,6 +1216,7 @@ jobs:
         uses: ./.github/actions/rust-env
         with:
           cache_prefix: gpui-windows-v4
+          windows_toolchain_archive: "true"
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
           use_lld: "true"
           restore_times: "false"
