@@ -405,9 +405,15 @@ fn menu_row(
                 );
             }
         })
-        .on_mouse_down(MouseButton::Right, move |_, _, cx| {
+        .on_mouse_down(MouseButton::Right, move |event, _, cx| {
             cx.stop_propagation();
-            super::open_bar_menu(&menu, Some(menu_id.clone()), window_handle, cx);
+            super::open_bar_menu(
+                &menu,
+                Some(menu_id.clone()),
+                event.position,
+                window_handle,
+                cx,
+            );
         })
         .on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.restarted()))
         .child(
@@ -573,6 +579,9 @@ pub fn render_panels(
         (shown, ui.menus_shown.running(now))
     });
     let ui = ctx.ui.read(cx);
+    if ui.context_menu.is_some() {
+        return Vec::new();
+    }
     let panels = ui.panels.clone();
     let appear = ui.appear.clone();
     let spot = ui.spot.clone();
@@ -833,24 +842,23 @@ pub fn render_panels(
                         .when(!*fading, |this| {
                             let panel_hover = ctx.clone();
                             let panel_level = panel.level;
-                            this.child(measure(&ctx.ui, menu_key)).on_hover(
-                                move |hovered, _, cx| {
+                            this.child(measure(&ctx.ui, menu_key))
+                                .on_hover(move |hovered, _, cx| {
                                     if *hovered {
                                         panel_hover.ui.update(cx, |ui, _| {
                                             enter_panel_hover(ui, panel_level);
                                         });
                                     }
-                                },
-                            )
-                        })
-                        .on_mouse_down_out(move |event, _, cx| {
-                            if inside_any_panel(&closer, cx, event.position) {
-                                return;
-                            }
-                            closer.ui.update(cx, |ui, cx| {
-                                ui.close_all(true);
-                                cx.notify();
-                            });
+                                })
+                                .on_mouse_down_out(move |event, _, cx| {
+                                    if inside_any_panel(&closer, cx, event.position) {
+                                        return;
+                                    }
+                                    closer.ui.update(cx, |ui, cx| {
+                                        ui.close_all(true);
+                                        cx.notify();
+                                    });
+                                })
                         })
                         .on_drag_move::<BarDrag>(move |event, window, cx| {
                             let inside = event.bounds.contains(&event.event.position)
