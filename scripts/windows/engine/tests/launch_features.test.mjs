@@ -153,3 +153,14 @@ test("Windows enables Canvas2dDeferredFlush by default while honoring explicit d
     "Windows skips enabling it when explicitly disabled",
   );
 });
+
+test("Windows official ThinLTO chrome_dll splits cold code into a dedicated section", () => {
+  const seriesWin = read("../series-win");
+  assert.match(seriesWin, /^chromium chromium-win-hot-cold-split\.patch$/m);
+  const accepted = read("../accepted-patches.txt");
+  assert.match(accepted, /^chromium-win-hot-cold-split\.patch$/m);
+  const patch = read("../patches/chromium-win-hot-cold-split.patch");
+  assert.match(patch, /\+    if \(!is_debug && is_clang && use_thin_lto && is_official_build &&\n\+        !is_component_build && chrome_pgo_phase != 1\) \{/);
+  assert.match(patch, /\+        "-mllvm:-hot-cold-split",/);
+  assert.match(patch, /\+        "-mllvm:-enable-cold-section",/);
+});

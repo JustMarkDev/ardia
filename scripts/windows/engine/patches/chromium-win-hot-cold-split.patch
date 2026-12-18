@@ -1,0 +1,17 @@
+diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
+--- a/chrome/BUILD.gn
++++ b/chrome/BUILD.gn
+@@ -388,6 +388,13 @@ if (is_win) {
+   shared_library("chrome_dll") {
+     configs -= [ "//build/config/compiler:thinlto_optimize_default" ]
+     configs += [ "//build/config/compiler:thinlto_optimize_max" ]
++    if (!is_debug && is_clang && use_thin_lto && is_official_build &&
++        !is_component_build && chrome_pgo_phase != 1) {
++      ldflags = [
++        "-mllvm:-hot-cold-split",
++        "-mllvm:-enable-cold-section",
++      ]
++    }
+ 
+     defines = []
+ 
