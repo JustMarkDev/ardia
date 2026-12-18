@@ -1,0 +1,25 @@
+id: no-process-command-alias
+language: rust
+severity: error
+message: "an alias for a process Command hides it from no-kill-by-name, which matches on the Command::new name"
+note: "Import it as Command, or spell the path out: std::process::Command::new or tokio::process::Command::new."
+files:
+  - crates/**/*.rs
+ignores:
+  - third_party/**
+rule:
+  kind: use_as_clause
+  any:
+    - has:
+        field: path
+        regex: '(^|::)process::Command$'
+    - all:
+        - has:
+            field: path
+            regex: '^Command$'
+        - inside:
+            kind: scoped_use_list
+            stopBy: end
+            has:
+              field: path
+              regex: '(^|::)process$'

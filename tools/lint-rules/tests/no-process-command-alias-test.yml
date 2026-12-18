@@ -1,0 +1,12 @@
+id: no-process-command-alias
+valid:
+  - "use std::process::Command;"
+  - "use tokio::process::{Child, Command};"
+  - "use ardia_state::live::LiveCommand as Command;"
+  - "use ardia_state::live::{LiveCommand as StateCommand, FolderState};"
+  - "use crate::cli::Command as CliCommand;"
+invalid:
+  - "use std::process::Command as Cmd;"
+  - "use tokio::process::Command as TokioCommand;"
+  - "use std::process::{Child, Command as Cmd};"
+  - "use tokio::process::{Command as Spawner, Stdio};"

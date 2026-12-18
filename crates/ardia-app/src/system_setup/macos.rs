@@ -93,6 +93,30 @@ pub mod mac {
         is_dict.then_some(value)
     }
 
+    pub fn dock_service(uid: u32) -> String {
+        format!("gui/{uid}/com.apple.Dock.agent")
+    }
+
+    fn relaunch_dock() {
+        let service = dock_service(unsafe { libc::getuid() });
+        let started =
+            crate::counted::thread_under("dock-relaunch", crate::counted::token(), move || {
+                let ran = std::process::Command::new("/bin/launchctl")
+                    .args(["kickstart", "-k", &service])
+                    .status();
+                match ran {
+                    Ok(status) if status.success() => {}
+                    Ok(status) => log::warn!(
+                        "[system] the Dock didn't relaunch: launchctl kickstart {status}"
+                    ),
+                    Err(problem) => log::warn!("[system] the Dock didn't relaunch: {problem}"),
+                }
+            });
+        if let Err(problem) = started {
+            log::warn!("[system] the Dock relaunch didn't start: {problem}");
+        }
+    }
+
     pub struct MacSystem;
 
     impl SystemCalls for MacSystem {
@@ -212,9 +236,7 @@ pub mod mac {
             if unsafe { CFPreferencesAppSynchronize(cf(&domain)) } == 0 {
                 return false;
             }
-            let _ = std::process::Command::new("/usr/bin/killall")
-                .arg("Dock")
-                .spawn();
+            relaunch_dock();
             true
         }
 
@@ -225,5 +247,16 @@ pub mod mac {
         fn set_login(&self, enabled: bool) -> bool {
             crate::system_probe::set_open_at_login_now(enabled)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_dock_relaunches_through_its_own_launchd_service() {
+        assert_eq!(
+            super::mac::dock_service(501),
+            "gui/501/com.apple.Dock.agent"
+        );
     }
 }

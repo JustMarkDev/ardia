@@ -1,0 +1,21 @@
+id: no-kill-by-name
+valid:
+  - "fn f(s: &str) { std::process::Command::new(\"/bin/launchctl\").args([\"kickstart\", \"-k\", s]).status(); }"
+  - "fn f(s: &str) { std::process::Command::new(r\"/bin/launchctl\").args([\"kickstart\", \"-k\", s]).status(); }"
+  - "fn f(c: &mut std::process::Child) { c.kill(); }"
+  - "fn f() { std::process::Command::new(\"kill\").arg(\"-TERM\").arg(\"42\").status(); }"
+  - "fn f() { let name = String::new(); log::info!(\"killall\"); }"
+  - "fn f() -> bool { std::path::Path::new(\"/usr/bin/killall\").exists() }"
+  - "fn f() -> std::path::PathBuf { std::path::PathBuf::from(\"/usr/bin/pkill\") }"
+  - "fn f() -> Option<String> { Some(String::from(\"killall\")) }"
+  - "fn f() { let _ = std::ffi::CString::new(\"pkill\"); }"
+invalid:
+  - "fn f() { std::process::Command::new(\"/usr/bin/killall\").arg(\"Dock\").spawn(); }"
+  - "fn f() { Command::new(\"killall\").arg(\"Finder\").status(); }"
+  - "fn f() { std::process::Command::new(\"pkill\").arg(\"-x\").arg(\"SystemUIServer\").status(); }"
+  - "fn f() { Command::new(\"/usr/bin/pkill\").arg(\"Dock\").spawn(); }"
+  - "fn f() { Command::new(r\"killall\").arg(\"Dock\").spawn(); }"
+  - "fn f() { std::process::Command::new(r#\"killall\"#).arg(\"Dock\").spawn(); }"
+  - "fn f() { tokio::process::Command::new(\"pkill\").arg(\"Dock\").spawn(); }"
+  - "fn f() { let mut c = std::process::Command::new(\"killall\"); c.env_remove(\"X\").arg(\"Dock\").spawn(); }"
+  - "use std::process::Command; fn f() { let mut c = Command::new(\"pkill\"); c.arg(\"Dock\"); }"
