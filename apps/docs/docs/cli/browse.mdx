@@ -15,7 +15,7 @@ order: 1
 ardia browse <command> [args] [options]
 ```
 
-Run `ardia browse --help` for the full list, and `ardia browse <command> --help` for one command. Every command, with its usage line, is also in the [reference](/cli/reference#ardia-browse).
+Run `ardia browse --help-all` for the full list, and `ardia browse <command> --help` for one command. Every command, with its usage line, is also in the [reference](/cli/reference#ardia-browse).
 
 ## Multi-step tasks
 
@@ -41,9 +41,10 @@ To check the first five links on a documentation page without following them, ru
 ```bash
 ardia browse script --close <<'EOF'
 return await withTab('https://developer.mozilla.org/en-US/docs/Web/JavaScript', p =>
-  p.evaluate(() => Array.from(document.querySelectorAll('main a[href]'),
-    a => ({ label: a.innerText.trim(), url: a.href }))
-    .filter(link => link.label).slice(0, 5)));
+  p.evaluate(() => Array.from(document.querySelectorAll('a'))
+    .filter(a => a.matches('main a[href]') && a.innerText.trim())
+    .slice(0, 5)
+    .map(a => ({ label: a.innerText.trim(), url: a.href }))));
 EOF
 ```
 
@@ -125,13 +126,13 @@ ardia browse find label "Accept terms" is checked       # prints true or false
 ```bash
 ardia browse open example.com --read           # open and print the text in one call
 ardia browse read                              # the session's tab
-ardia browse read https://a.example https://b.example     # several pages, four at a time
+ardia browse read https://a.example https://b.example     # several pages
 ardia browse read https://shop.example/c/lamps --links /p/ -s table.specs   # every product page's spec table
 ardia browse read https://shop.example/c/lamps --links /p/ --list           # just the matching links
 ardia browse here --read                       # the tab you're looking at
 ```
 
-`read` loads each page in a background tab, after its scripts ran, and prints its title, URL and main text. Tables print one row per line with cells split by ` | `. A PDF prints its text page by page.
+`read` tries an in-page fetch for same-origin URLs and uses background tabs for other origins or pages that need JavaScript. Use `--tabs` to load every page in a background tab. Tables print one row per line with cells split by ` | `. A PDF prints its text page by page.
 
 Useful options:
 
@@ -264,10 +265,7 @@ A URL without a scheme gets `https://` (`http://` for `localhost`).
 
 ### Downloads
 
-```bash
-ardia browse download "text=Export CSV" ./export.csv    # click and save what it downloads
-ardia browse wait --download ./report.pdf               # wait for the next download
-```
+Download files in Ardia. The browser blocks `download` and `wait --download` because they would change the download folder for every profile.
 
 ## Wait for things
 
@@ -414,7 +412,6 @@ ardia browse set viewport reset
 ardia browse set media dark
 ardia browse set offline on
 ardia browse set geo 48.8566 2.3522
-ardia browse set permission geolocation
 ardia browse storage local get
 ardia browse storage session set step 2
 ardia browse cookies
@@ -447,7 +444,7 @@ ardia browse diff snapshot                         # what changed since the last
 ardia browse diff url https://a.example https://b.example
 ```
 
-`trace start|stop`, `profiler start|stop`, `clipboard read|write|copy|paste`, `stream enable|disable|status` and `react tree|inspect|renders|suspense` (after `open --enable react-devtools <url>`) are in the [reference](/cli/reference#ardia-browse).
+`trace start|stop`, `profiler start|stop`, `clipboard copy|paste`, `stream enable|disable|status` and `react tree|inspect|renders|suspense` (after `open --enable react-devtools <url>`) are in the [reference](/cli/reference#ardia-browse).
 
 ## Saved logins
 
@@ -492,7 +489,7 @@ These work with every `ardia browse` command:
 `--json` and output redirected to a file are never cut short. The full list is in the [reference](/cli/reference#ardia-browse).
 
 <Callout type="note">
-  Some commands need Ardia 0.2.49 or later: `cookies`, `state`, most of `set`, `network route`, `upload`, `download`, `highlight`, `clipboard`, `trace`, `profiler`, `record` and `stream`. An older Ardia refuses them with `policy_refused`. Updating Ardia fixes it.
+  Ardia blocks `set permission`, `clipboard read` and `clipboard write` because they require browser-wide access. Grant site permissions in Ardia when prompted. Use `clipboard copy` and `clipboard paste` for page actions.
 </Callout>
 
 ## Exit codes

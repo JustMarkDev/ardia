@@ -1,7 +1,7 @@
 ---
 title: "Command reference"
 description: "Every ardia command and subcommand with its usage line and every argument and option, from the command's own help."
-date: "2026-12-01"
+date: "2026-12-18"
 category: "Command Line"
 categoryOrder: 4
 categoryIcon: "terminal"
@@ -9,18 +9,19 @@ order: 7
 ---
 # Command reference
 
-Every `ardia` command and subcommand, with its usage line and options, as of Command Line 0.7.0.
+This reference covers Command Line 0.11.0. Run `ardia --version` to check your installed version.
 
-The usage lines and options come from the command's own help. Run `ardia <command> --help` (or `ardia browse <command> --help`) on your version for the newest list. Every command also takes `-h` or `--help`, which isn't repeated below.
+Run `ardia --help-all` or `ardia browse --help-all` for the full command lists. Use `ardia <command> --help` or `ardia browse <command> --help` for individual commands.
 
 ## ardia
 
 ```text
-ardia [--version] [--skill] <command> ...
+ardia [--help-all] [--version] [--skill] <command> ...
 ```
 
 | Argument or option | Description |
 | --- | --- |
+| `--help-all` | List all commands with descriptions |
 | `--version` | Print the command's version (not Ardia's) and exit |
 | `--skill` | Print the instruction file (`SKILL.md`) that ships with this ardia and exit; same as `ardia skills get` |
 | `<command>` | One of the commands below |
@@ -40,6 +41,7 @@ Shared options go before or after the command, for the commands that take them. 
 Reads and acts on web pages in the Ardia you're running, in background tabs of its own session. Guide: [Pages](/cli/browse).
 
 ```text
+ardia browse --help-all
 ardia browse <command> [args] [options]
 ```
 
@@ -91,12 +93,16 @@ ardia browse here [--read] [--all]
 Opens a URL in the session's background tab (the first `open` makes the tab; later ones navigate it) and prints the page it landed on. A URL without a scheme gets `https://` (`http://` for `localhost`).
 
 ```text
-ardia browse open [url] [--read] [--enable react-devtools] [--init-script <path>] [--capture-console] [--label name] [--here]
+ardia browse open [url] [--read] [--with-snapshot] [--lean] [--instant-motion] [--enable react-devtools] [--init-script <path>] [--capture-console] [--label name] [--here] [--profile name]
 ```
 
 | Argument or option | Description |
 | --- | --- |
 | `--read` | Print the page's full text instead of the change report |
+| `--with-snapshot` | Include a compact interactive snapshot with refs. Can be combined with `--read` |
+| `--profile name` | Open a new tab in the named profile. Incompatible with `--here` |
+| `--lean` | Skip images, fonts and media when the engine supports it |
+| `--instant-motion` | Speed up CSS animations and transitions |
 | `--here` | Navigate the tab picked with `tab active` instead of opening a background tab |
 | `--label name` | Label the tab, for `tab <label>` |
 | `--capture-console` | Start console and error capture before the page loads |
@@ -105,11 +111,11 @@ ardia browse open [url] [--read] [--enable react-devtools] [--init-script <path>
 
 ### ardia browse read
 
-Reads pages' text in background tabs, four at a time, through your logins: the page's `<main>`, else its body, or what `-s` matches. Tables print one row per line. With no URL it reads the session's tab. Exits 1 when any page failed.
+Reads the current tab or a list of URLs. For same-origin URLs, it tries an in-page fetch first. Other origins and pages that need JavaScript load in background tabs. Tables print one row per line. Exits 1 when any page failed.
 
 ```text
 ardia browse read [url] --fast [--outline] [--filter <pattern>]
-ardia browse read [url...] [--links <pattern>] [-s <selector>] [--stdin] [--limit n] [--timeout ms] [--http] [--list] [--out <file>] [--nav]
+ardia browse read [url...] [--tabs | --js | --fetch] [--links <pattern>] [-s <selector>] [--max-chars n] [--stdin] [--limit n] [--timeout ms] [--http] [--auto] [--lean] [--list] [--out <file>] [--nav]
 ardia browse read [-s <list>] --scroll [--limit rows] [--match <text>] [--timeout ms]
 ardia browse read --data [--block n|id] [--fields a,b.c] [--where field=value] [--limit n]
 ```
@@ -117,6 +123,11 @@ ardia browse read --data [--block n|id] [--fields a,b.c] [--where field=value] [
 | Argument or option | Description |
 | --- | --- |
 | `-s <selector>` | Read only what matches |
+| `--tabs`, `--js` | Always load pages in background tabs |
+| `--fetch` | Only fetch from the current page, subject to its cross-origin rules |
+| `--max-chars n` | Limit text per page |
+| `--auto` | Use HTTP without browser cookies or tabs. Pages that need a browser return an error |
+| `--lean` | Skip images, fonts and media in temporary reader tabs when supported |
 | `--links <pattern>` | Read every link whose URL contains the pattern (`*` matches anything); at most 20 unless `--limit` |
 | `--list` | With `--links`, only print the links |
 | `--stdin` | Take URLs one per line from stdin (also `-`) |
@@ -134,6 +145,10 @@ ardia browse read --data [--block n|id] [--fields a,b.c] [--where field=value] [
 | `--fast` | Try the site's published markdown, `llms.txt` or reader versions before the HTML |
 | `--outline` | Only the outline |
 | `--filter <pattern>` | Only matching parts |
+
+### ardia browse text
+
+`ardia browse text` runs `read`. With a selector it runs `get text <selector>`.
 
 ### ardia browse read-urls
 
@@ -167,7 +182,7 @@ ardia browse links [pattern] [--limit n]
 Prints the accessibility tree with refs (`@e1`, `@e2`…). When a modal dialog is open, only the dialog. Site notes come first. `snapshot find` searches the snapshot's lines and prints each match with 3 lines around it.
 
 ```text
-ardia browse snapshot [-i] [-c] [-d <n>] [-s <sel>] [-u] [--diff | --diff-new] [--all] [--with-screenshot <png>]
+ardia browse snapshot [-i] [-c] [-d <n>] [-s <sel>] [-u] [--diff | --diff-new] [--all] [--cached] [--fold] [--with-screenshot <png>]
 ardia browse snapshot find <query | /pattern/> [-i] [-s <sel>] [--all]
 ```
 
@@ -181,6 +196,8 @@ ardia browse snapshot find <query | /pattern/> [-i] [-s <sel>] [--all]
 | `--diff` | Only what changed since the session's last snapshot |
 | `--diff-new` | Only the controls and text that appeared since then |
 | `--all` | The whole page even when a dialog is open |
+| `--cached` | Reuse the last snapshot if the view and DOM are unchanged |
+| `--fold` | Compact repeated groups. Incompatible with `--diff` and `--diff-new` |
 | `--with-screenshot <png>` | Save a screenshot from the same page state |
 | `--full` | Keep every node and line |
 | `--tools` | Add the page's WebMCP tools |
@@ -292,10 +309,10 @@ ardia browse type <sel> <text> [--no-humanize]
 
 ### ardia browse select
 
-Picks options in a `<select>`, or in a typeahead, chip input or custom dropdown: types each value, waits for suggestions and clicks the match. Two matches or none fail and list the suggestions.
+Picks options in a `<select>`, or in a typeahead, chip input or custom dropdown: types each value, waits for suggestions and clicks the match. Two matches or none fail and list the suggestions. Use `--index` for zero-based option positions in a native select.
 
 ```text
-ardia browse select <sel> <value...> [--humanize] [--no-changes]
+ardia browse select <sel> <value...> [--index n,...] [--humanize] [--no-changes]
 ```
 
 ### ardia browse check
@@ -418,7 +435,7 @@ ardia browse upload <sel> <files...>
 
 ### ardia browse download
 
-Clicks an element and saves the download it starts. `wait --download [path]` waits for the next download without clicking.
+Ardia blocks `download` and `wait --download` with `policy_refused` because changing the download folder would affect every profile. Download the file in the browser instead.
 
 ```text
 ardia browse download <sel> <path>
@@ -461,19 +478,20 @@ ardia browse mouse click <x> <y> [left|right|middle] [--count 1..3] | dblclick <
 Waits for an element, a time in milliseconds, text, a URL, a load state or a JavaScript condition. Times out after 25 seconds by default.
 
 ```text
-ardia browse wait <sel|ms> [--state visible|hidden|attached|detached] | --text <t> | --url <glob> |
-  --load load|domcontentloaded|networkidle | --fn <js> [--timeout ms]
+ardia browse wait <sel|ms> [--state visible|hidden|attached|detached] | [sel] --text <t> [--exact] | [sel] --regex <re> [--flags <f>] | --url <glob> |
+  --load [load|domcontentloaded|networkidle] | --fn <js> [--timeout ms]
 ```
 
 | Argument or option | Description |
 | --- | --- |
 | `--state visible\|hidden\|attached\|detached` | The element state to wait for |
-| `--text <t>` | Text on the page |
+| `--text <t>` | Match a substring, or the entire trimmed text with `--exact` |
+| `--regex <re>`, `--flags <f>` | Match a regular expression with optional JavaScript flags |
 | `--url <glob>` | The URL |
 | `--load load\|domcontentloaded\|networkidle` | A load state |
 | `--fn <js>` | A JavaScript condition, in the page |
 | `--timeout ms` | How long to wait |
-| `--download [path]` | The next download |
+| `--download [path]` | Blocked by Ardia. See [download](#ardia-browse-download) |
 
 ### ardia browse back
 
@@ -612,26 +630,58 @@ ardia browse removeinitscript <id>
 Runs commands in order in one call, from arguments or one per stdin line (blank and `#` lines skipped). Each line may carry its own flags.
 
 ```text
-ardia browse batch [--bail] [--out <file>] ["cmd args" | '["cmd","arg"]' ...]
+ardia browse batch [--bail] [--parallel] [--out <file>] ["cmd args" | '["cmd","arg"]' ...]
 ```
 
 | Argument or option | Description |
 | --- | --- |
+| `--parallel` | Run independent read-only commands concurrently. Incompatible with `--bail` or a final `close` |
 | `--bail` | Stop at the first failure |
 | `--out <file>` | Save everything it prints |
 
 ### ardia browse script
 
-Runs a short JavaScript program that drives pages through `page.*` calls, so a loop over many pages is one call. Guide: [Scripts](/cli/browse#scripts).
+Run JavaScript from an argument, a file or standard input. The script runs outside the page. Use `page.evaluate` for DOM access. See [multi-step examples](/cli/browse#multi-step-tasks) or run `ardia guide script`.
 
 ```text
-ardia browse script [file.js | '<code>'] [--timeout 90s] [--out <file>]   (or the script on stdin)
+ardia browse script [file.js | '<code>'] [-e '<code>'] [-f file.js] [--repl] [--close] [--reset] [--timeout 90s] [--out <file>]
 ```
 
 | Argument or option | Description |
 | --- | --- |
-| `--timeout 90s` | Stop after this long (at most 10m) |
-| `--out <file>` | Save the whole returned value |
+| `-e '<code>'`, `--eval`, `-c` | Run inline JavaScript |
+| `-f file.js`, `--file` | Read a JavaScript file |
+| `--stdin` | Read the script from standard input, also the default without a file or code |
+| `--close`, `--ephemeral`, `--cleanup` | Close tabs opened by this call when it ends. Existing tabs stay open |
+| `--repl`, `--persist` | Keep variables, functions and tab handles between calls in this session |
+| `--reset` | Clear REPL variables and saved outputs. The `state` object survives |
+| `--timeout 90s` | Stop after this long (at most `10m`) |
+| `--out <file>` | Save the complete return value |
+
+The `opts` argument is optional. Each tab handle stays attached to its own page. Call `p.title()`, `p.locator('h1').allTexts()` or `p.evaluate(fn)` on the handle without switching tabs.
+
+| Script helper | What it does |
+| --- | --- |
+| `withTab(url, fn, opts)` | Pass a temporary tab to the callback and close it even if the callback throws |
+| `withTabs(urls, fn, opts)` | Pass an array of temporary tabs to the callback and close them when it finishes |
+| `openTab(url, opts)`, `openTabs(urls, opts)` | Return one handle or an array of handles |
+| `closeTab(p)`, `closeTabs(list)` | Close owned tabs or detach from borrowed tabs. Omit the list to close all managed handles |
+| `attachActiveTab()`, `attachTab(ref)` | Get a handle to the active tab or another existing tab |
+| `listTabs()`, `tabs` | List browser tabs or access session handles |
+| `display(image)` | Show an image inline |
+| `cdp(method, params)` | Send a DevTools command to the session tab |
+| `snapshot(p, opts)` | Capture the accessibility tree and changes since the previous snapshot |
+| `read(urls)`, `readUrls(urls, opts)` | Read pages or fetch URLs from the current tab |
+| `browse(command, ...args)` | Run a browse command and return its text and data |
+| `log(...values)`, `sleep(ms)` | Log values or pause the script |
+
+### ardia browse repl
+
+Alias for [ardia repl](#ardia-repl). Uses the same session as `ardia browse script --repl`.
+
+```text
+ardia browse repl [file.js | '<code>'] [-e '<code>'] [-f file.js] [--close] [--reset] [--timeout 90s] [--out <file>]
+```
 
 ### ardia browse flow
 
@@ -676,12 +726,14 @@ ardia browse notes [get|set|append|list|rm] [site] [text|-]  (also `ardia notes`
 Lists tabs, opens a new one, switches the session to a tab, picks the tab you're looking at, or closes a tab the session opened.
 
 ```text
-ardia browse tab [list] | new [--label name] [url] | <t1|tab-…|label|targetId> | active | close [tab] [--show]
+ardia browse tab [list] | new [--label name] [--profile name] [--background] [--lean] [--instant-motion] [url] | <t1|tab-…|label|targetId> | active | close [tab] [--show]
 ```
 
 | Argument or option | Description |
 | --- | --- |
 | `--label name` | With `new`, label the tab |
+| `--background` | Keep the current session tab selected when creating a new tab |
+| `--profile name`, `--lean`, `--instant-motion` | Apply the same options as [open](#ardia-browse-open) to the new tab |
 | `--show` | Also show the tab in Ardia's window |
 
 ### ardia browse window
@@ -724,8 +776,11 @@ Changes how the session's tab behaves: viewport size, device, location, offline,
 ```text
 ardia browse set viewport <w> <h> [scale] | viewport reset | device <name> | geo <lat> <lng> | offline [on|off] | headers <json>
   | credentials <user> <pass> | media [dark|light|no-preference] [reduced-motion]
+  | lean on|off | motion instant|normal
   | permission geolocation|notifications|camera|microphone|clipboard [more …]
 ```
+
+`set lean on` skips images, fonts and media. `set motion instant` speeds up CSS animations and transitions. Ardia blocks `set permission` because it affects the whole browser. Allow the permission in Ardia when the site asks.
 
 ### ardia browse cookies
 
@@ -857,7 +912,7 @@ ardia browse highlight <sel>
 
 ### ardia browse clipboard
 
-Reads or writes the clipboard through the page, or sends copy or paste to it.
+Use `copy` or `paste` to send the corresponding action to the page. Ardia blocks direct `read` and `write` because they require browser-wide permissions.
 
 ```text
 ardia browse clipboard read | write <text> | copy | paste
@@ -928,11 +983,15 @@ ardia browse a11y [url] [--tags t1,t2] [--selector css]
 
 ### ardia browse cdp
 
-Sends one Chrome DevTools Protocol method and prints the result as JSON.
+Send a Chrome DevTools Protocol method, list or wait for events, inspect attached sessions or reset the connection.
 
 ```text
-ardia browse cdp <Domain.method> [--params <json>|-] [--param k=v]... [--param k:=json]... [--target browser|<tab>]
-  [--timeout 30s]
+ardia browse cdp <Domain.method> ['<json>' | --params <json>|-] [--param k=v]... [--param k:=json]... [--target browser|<tab>]
+  [--cdp-session <sessionId>] [--timeout 30s]
+ardia browse cdp events [--target browser|<tab>] [--cdp-session <sessionId>] [--match <pattern>] [--limit 100] [--since <seq>] [--clear]
+ardia browse cdp wait <Domain.event|Domain.*> [--target browser|<tab>] [--cdp-session <sessionId>] [--since <seq>] [--timeout 10s]
+ardia browse cdp session [--target browser|<tab>]
+ardia browse cdp reset [--target browser|<tab>]
 ```
 
 | Argument or option | Description |
@@ -940,7 +999,10 @@ ardia browse cdp <Domain.method> [--params <json>|-] [--param k=v]... [--param k
 | `--params <json>\|-` | The params, or `-` for stdin |
 | `--param k=v, --param k:=json` | One param (repeatable) |
 | `--target browser\|<tab>` | Another tab, or the browser itself |
-| `--timeout 30s` | How long to wait |
+| `--cdp-session <sessionId>` | Address an attached child session |
+| `--match <pattern>` | Filter events by name |
+| `--since <seq>`, `--limit n`, `--clear` | Start after an event, limit results or clear recorded events |
+| `--timeout 30s` | How long to wait for a method. Event waits default to 10 seconds |
 
 ### ardia browse react
 
@@ -959,13 +1021,14 @@ ardia browse react tree | inspect <id> | renders start | renders stop | suspense
 Streams the tab's screen on a local address with its own token, view only unless `--input`.
 
 ```text
-ardia browse stream enable [--port n] [--input] | disable | status
+ardia browse stream enable [--port n] [--input] [--url-file PATH] | disable | status
 ```
 
 | Argument or option | Description |
 | --- | --- |
 | `--port n` | The port |
 | `--input` | Allow input |
+| `--url-file PATH` | Save the WebSocket URL to a new owner-only file |
 
 ### ardia browse diff
 
@@ -1037,6 +1100,28 @@ ardia browse plugin add <npm-name[@version] | owner/repo[#ref]> [--name n] [--ca
 | `--name n` | Its name |
 | `--capability c` | A capability it gets (repeatable) |
 | `--payload json` | With `run`, the input |
+
+## ardia repl
+
+Keep variables and tab handles between JavaScript calls. Large outputs are available as `$out1`, `$out2` and so on. See [script options and helpers](#ardia-browse-script) or run `ardia guide repl`.
+
+```text
+ardia repl [file.js | '<code>'] [-e '<code>'] [-f file.js] [--close] [--reset] [--timeout 90s] [--out <file>]
+```
+
+## ardia guide
+
+Print the bundled agent guide or a specific reference such as `ardia guide script` or `ardia guide repl`.
+
+## ardia mcp
+
+Run the Model Context Protocol server over stdin and stdout. It offers `browser_repl` and `browser_act`. Use `status` to check client configuration and `--dry-run` to preview changes.
+
+```text
+ardia mcp [--port N] [--session S] [--namespace NS] [--data-dir DIR] [--socket PATH]
+ardia mcp install|uninstall [--client claude|codex|cursor|all] [--command PATH] [--dry-run] [--json]
+ardia mcp status [--client CLIENT] [--json]
+```
 
 ## ardia notes
 
@@ -2027,17 +2112,19 @@ ardia plugins path [--data-dir DIR]
 
 ## ardia computer
 
-Operates native Mac apps (outside the browser) through cua-driver, an open-source tool for driving apps' windows, which ardia bundles at a pinned version. Every command other than the ones below goes to cua-driver unchanged; run `ardia computer help` for its own help. For web pages in Ardia, use `ardia browse`. macOS only.
+Use cua-driver to operate native apps on macOS and x86-64 Linux. Run `ardia computer help` for driver commands. For web pages, use `ardia browse`.
 
 ```text
 ardia computer <cua-driver command> [args]
-ardia computer setup
+ardia computer setup [--route desktop|agent-display]
+ardia computer display on [--size WxH] | off | status | run <program> [args]
 ardia computer mcp-config [--target TARGET]
 ```
 
 | Argument or option | Description |
 | --- | --- |
-| `setup` | Downloads the pinned driver, puts CuaDriver.app in /Applications (macOS ties the Accessibility and Screen Recording permissions to it), links a cua-driver command to this one, then asks for the permissions |
+| `setup` | Install the pinned driver. On macOS, grant the requested permissions. On Linux, choose the desktop or agent display with `--route` |
+| `display` | Manage a headless sway display on Linux |
 | `mcp-config` | Prints the MCP server entry for a tool that uses MCP, pointing at `ardia computer mcp`. `--target` names the tool; see `ardia computer --help` for the values |
 | `help` | cua-driver's own help |
 | `mcp, list-tools, describe <tool>, call <tool> '<json>', permissions status\|grant, doctor, stop` | Common cua-driver commands |
@@ -2065,6 +2152,16 @@ ardia skills install [--target TARGET] [--project] [--no-cua] [--replace] [--aut
 | `--no-cua` | Don't install cua-driver's skill file next to it |
 | `--replace` | replace an ardia folder that ardia didn't install (only that folder) |
 | `--auto` | Install for every supported tool found on this computer (or general when none is), skipping folders ardia didn't write and copies you removed |
+
+### ardia skills status
+
+Shows which installed copies of the skill are current, stale, edited or from another source. Leaves the files unchanged.
+
+```text
+ardia skills status
+```
+
+No options.
 
 ### ardia skills refresh
 

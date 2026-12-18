@@ -33,6 +33,10 @@
         "linux-arm64-standalone": {
           "file": "ardia-cli-0.11.0-linux-arm64.tar.gz",
           "sha256": "bd41d4f3f56a2050e3d48415212fd269410498e916a44b6df96e97b00d98c3e7"
+        },
+        "macos-arm64-standalone": {
+          "file": "ardia-cli-0.11.0-macos-arm64.tar.gz",
+          "sha256": "3a055ca1bcb70a1a7972e1d5d96e7a68b8209fb1a4ceef51d8fb7aef0286d3cf"
         }
       },
       "preselected": true,

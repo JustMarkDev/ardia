@@ -59,11 +59,13 @@ Once the command is linked, choose **Copy Prompt** on its Settings page and past
 
 > Use Ardia to read the title of example.com in a temporary tab, then close it.
 
-Expect **Example Domain**. To try the same read-only task from a terminal:
+Expect **Example Domain**. To try the same read-only task from a terminal with Command Line 0.11.0:
 
 ```bash
 ardia browse script --close -e "return await withTab('https://example.com', p => p.title())"
 ```
+
+If the command reports an unknown flag, check `ardia --version` and update Ardia to get the latest Command Line plugin.
 
 If your agent doesn't see the skill, run `ardia skills status`. After adding an agent, run `ardia skills install --auto` and restart its session. See [multi-step scripts](/cli/browse#multi-step-tasks) for a comparison across pages.
 
@@ -94,7 +96,7 @@ The bundled `ardia` gets in at once. Any other program that connects to Ardia's 
 ## First commands
 
 ```bash
-ardia --help                       # every command
+ardia --help-all                   # every command
 ardia tabs                         # your windows, spaces, pinned tabs and groups
 ardia windows                      # windows and their tabs
 ardia commands                     # Ardia commands you can run
@@ -104,7 +106,7 @@ ardia history --days 1             # what you visited today
 ardia methods                      # everything ardia call can reach
 ```
 
-Every command has its own help: `ardia <command> --help`, and for pages `ardia browse <command> --help`.
+Use `ardia <command> --help` for command options and `ardia browse <command> --help` for page commands. For script examples, run `ardia guide script`.
 
 ## How it reaches the browser
 

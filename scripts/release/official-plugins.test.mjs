@@ -141,10 +141,17 @@ test("Linux gets the pinned command under the app's version, the name its engine
   assert.match(readFileSync(`${out}.sha256`, "utf8"), /^[0-9a-f]{64} {2}ardia-cli-0\.2\.48-linux-x64\.tar\.gz\n$/);
 });
 
-test("Install's linux-x64 plugin folder and the Linux package's standalone command are separate pins, each checked for its own layout", () => {
+test("each CLI platform pins separate plugin and standalone archives for the same release", () => {
   const cli = realPin.plugins.find((plugin) => plugin.name === "cli");
-  assert.equal(cli.artifacts["linux-x64"].file, `cli-plugin-${cli.version}-linux-x64.tar.gz`, "Settings › Plugins installs linux-x64 as a manifest 3 plugin folder");
-  assert.equal(cli.artifacts["linux-x64-standalone"].file, `ardia-cli-${cli.version}-linux-x64.tar.gz`, "linux-cli bundles the standalone command");
+  assert.equal(cli.release, `https://github.com/ardia-browser/plugins/releases/download/cli-v${cli.version}`);
+  for (const platform of ["macos-arm64", "linux-arm64", "linux-x64"]) {
+    assert.equal(cli.artifacts[platform].file, `cli-plugin-${cli.version}-${platform}.tar.gz`);
+    assert.equal(cli.artifacts[`${platform}-standalone`].file, `ardia-cli-${cli.version}-${platform}.tar.gz`);
+  }
+  for (const artifact of Object.values(cli.artifacts)) assert.match(artifact.sha256, /^[0-9a-f]{64}$/);
+});
+
+test("plugin and standalone downloads are checked for their own layout", () => {
   const { dir, artifacts, pin } = scratch();
   run(["--pin", pin, "--from", artifacts, "pin", "cli", "0.3.0"]);
   run(["--pin", pin, "--from", artifacts, "fetch", "cli", "linux-x64", join(dir, "plugin.tar.gz")]);

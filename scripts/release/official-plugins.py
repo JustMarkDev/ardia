@@ -30,6 +30,7 @@ FILE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 RELEASE = re.compile(r"^https://github\.com/[A-Za-z0-9-]+/[A-Za-z0-9._-]+/releases/download/[A-Za-z0-9._-]+$")
 ARTIFACTS = {
     "macos-arm64": "the plugin folder Ardia fetches on Install on macOS",
+    "macos-arm64-standalone": "the macOS arm64 standalone command",
     "linux-arm64": "the Linux arm64 plugin folder",
     "linux-arm64-standalone": "the Linux arm64 standalone command",
     "linux-x64": "the plugin folder Ardia fetches on Install on Linux",
@@ -37,7 +38,7 @@ ARTIFACTS = {
     "installer": "install.sh",
 }
 PLUGIN_FOLDERS = {"macos-arm64", "linux-x64", "linux-arm64"}
-STANDALONE = {"linux-x64-standalone", "linux-arm64-standalone"}
+STANDALONE = {key for key in ARTIFACTS if key.endswith("-standalone")}
 LIMIT = 512 * 1024 * 1024
 DEFAULT_PIN_JOBS = 6
 DOWNLOAD_ATTEMPTS = 3
@@ -49,14 +50,14 @@ COMPONENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 ANCHOR = re.compile(r"^[A-Za-z][A-Za-z0-9]{0,39}$")
 REGISTRY_VERSION = 1
 DESCRIPTION = """Reads and verifies the official plugins pinned in apps/browser/official-plugins.json. Ardia doesn't bundle them:
-Install fetches the pinned macos-arm64 or linux-x64 plugin folder and checks it against the pin the app is signed with.
+Install fetches the pinned plugin folder for the current platform and checks it against the pin the app is signed with.
 Every byte a script takes from a release goes through fetch(), which refuses an artifact whose SHA-256 isn't the pinned
 one, a plugin folder that isn't <name>/ with its plugin.json, and a standalone command that isn't ardia-cli-<version>/.
 
   check                         the pin file is well formed, and apps/cli/install.sh is the pinned installer
   published <name> <artifact>   exits 0 when that artifact has a pinned SHA-256, 1 while it isn't published yet
   describe                      one provenance line per pinned plugin: name, version and the macOS folder's SHA-256
-  fetch <name> <artifact> <out> one pinned artifact (macos-arm64, linux-x64, linux-x64-standalone or installer), verified
+  fetch <name> <artifact> <out> one pinned plugin folder, standalone command or installer, verified
   fixtures <out dir>            every published macos-arm64 artifact, verified, under its own file name: the local
                                 copy the release smoke hands a hidden instance (ARDIA_INSTANCE officialPluginsFrom)
   signed-pin                    prints the pin as export-sign.sh puts it in Info.plist (ArdiaOfficialPlugins): the
