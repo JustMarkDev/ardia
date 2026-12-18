@@ -44,6 +44,27 @@ pub fn icon_extension(content_type: &str, url: &str) -> &'static str {
     }
 }
 
+pub const AUTHORIZATION_NOT_DETERMINED: isize = 0;
+
+pub type StatusAnswer = Box<dyn FnOnce(isize) + Send>;
+pub type Then = Box<dyn FnOnce() + Send>;
+
+pub trait AuthorizationCenter: Clone + Send + 'static {
+    fn authorization_status(&self, answer: StatusAnswer);
+    fn request_authorization(&self, answered: Then);
+}
+
+pub fn post_once_authorized(center: impl AuthorizationCenter, post: Then) {
+    let asker = center.clone();
+    center.authorization_status(Box::new(move |status| {
+        if status == AUTHORIZATION_NOT_DETERMINED {
+            asker.request_authorization(post);
+        } else {
+            post();
+        }
+    }));
+}
+
 #[cfg(target_os = "macos")]
 mod mac {
     use std::cell::RefCell;
@@ -319,16 +340,73 @@ mod mac {
         NSDictionary::from_slices(&key_refs, &value_refs)
     }
 
-    pub fn post_rich(note: &RichNotification, asked: &AtomicBool) {
-        post_rich_with(note, asked, None);
+    pub fn post_rich(note: &RichNotification) {
+        post_rich_with(note, None);
     }
 
-    pub fn post_rich_reporting(
-        note: &RichNotification,
-        asked: &AtomicBool,
-        done: crate::notification::PostDone,
-    ) {
-        post_rich_with(note, asked, Some(done));
+    pub fn post_rich_reporting(note: &RichNotification, done: crate::notification::PostDone) {
+        post_rich_with(note, Some(done));
+    }
+
+    #[derive(Clone, Copy)]
+    struct SystemCenter;
+
+    impl AuthorizationCenter for SystemCenter {
+        fn authorization_status(&self, answer: StatusAnswer) {
+            let Some(center) = center() else {
+                answer(AUTHORIZATION_NOT_DETERMINED);
+                return;
+            };
+            let answer = Mutex::new(Some(answer));
+            let carried = crate::counted::carried();
+            let read = RcBlock::new(move |settings: *mut AnyObject| {
+                let _counting = carried.enter();
+                let status = if settings.is_null() {
+                    AUTHORIZATION_NOT_DETERMINED
+                } else {
+                    unsafe { msg_send![settings, authorizationStatus] }
+                };
+                if let Some(answer) = answer.lock().take() {
+                    answer(status);
+                }
+            });
+            let _: () = unsafe {
+                msg_send![&*center, getNotificationSettingsWithCompletionHandler: &*read]
+            };
+        }
+
+        fn request_authorization(&self, answered: Then) {
+            let Some(center) = center() else {
+                answered();
+                return;
+            };
+            let answered = Mutex::new(Some(answered));
+            let carried = crate::counted::carried();
+            let reply = RcBlock::new(move |_granted: Bool, _error: *mut AnyObject| {
+                let _counting = carried.enter();
+                if let Some(answered) = answered.lock().take() {
+                    answered();
+                }
+            });
+            let _: () = unsafe {
+                msg_send![&*center, requestAuthorizationWithOptions: (1usize << 1) | (1usize << 2), completionHandler: &*reply]
+            };
+        }
+    }
+
+    fn post_rich_with(note: &RichNotification, done: Option<crate::notification::PostDone>) {
+        if objc2::MainThreadMarker::new().is_some() {
+            ensure_installed();
+        }
+        let note = note.clone();
+        let carried = crate::counted::carried();
+        post_once_authorized(
+            SystemCenter,
+            Box::new(move || {
+                let _counting = carried.enter();
+                add_request(&note, done);
+            }),
+        );
     }
 
     unsafe fn error_parts(error: *mut AnyObject) -> (Option<String>, Option<i64>) {
@@ -340,17 +418,10 @@ mod mac {
         (domain.map(|d| d.to_string()), Some(code as i64))
     }
 
-    fn post_rich_with(
-        note: &RichNotification,
-        asked: &AtomicBool,
-        done: Option<crate::notification::PostDone>,
-    ) {
+    fn add_request(note: &RichNotification, done: Option<crate::notification::PostDone>) {
         use crate::notification::{IconPosted, PostReport};
         let mut icon_posted = IconPosted::None;
         let mut done = done;
-        if objc2::MainThreadMarker::new().is_some() {
-            ensure_installed();
-        }
         autoreleasepool(|_| unsafe {
             let Some(center) = center() else {
                 if let Some(done) = done.take() {
@@ -361,10 +432,6 @@ mod mac {
                 }
                 return;
             };
-            if !asked.swap(true, Ordering::AcqRel) {
-                let answered = RcBlock::new(|_granted: Bool, _error: *mut AnyObject| {});
-                let _: () = msg_send![&*center, requestAuthorizationWithOptions: (1usize << 1) | (1usize << 2), completionHandler: &*answered];
-            }
             let content: Option<Retained<AnyObject>> =
                 msg_send![class!(UNMutableNotificationContent), new];
             let Some(content) = content else {
@@ -469,7 +536,73 @@ pub use mac::{activate_on_click, install_hub, post_rich, post_rich_reporting};
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use parking_lot::Mutex;
+
     use super::*;
+
+    #[derive(Clone)]
+    struct FakeCenter {
+        status: isize,
+        steps: Arc<Mutex<Vec<&'static str>>>,
+        unanswered: Arc<Mutex<Option<Then>>>,
+    }
+
+    impl FakeCenter {
+        fn with_status(status: isize) -> Self {
+            Self {
+                status,
+                steps: Arc::default(),
+                unanswered: Arc::default(),
+            }
+        }
+
+        fn post(&self) {
+            let steps = self.steps.clone();
+            post_once_authorized(self.clone(), Box::new(move || steps.lock().push("post")));
+        }
+
+        fn answer(&self) {
+            let answered = self.unanswered.lock().take().expect("an open question");
+            answered();
+        }
+
+        fn steps(&self) -> Vec<&'static str> {
+            self.steps.lock().clone()
+        }
+    }
+
+    impl AuthorizationCenter for FakeCenter {
+        fn authorization_status(&self, answer: StatusAnswer) {
+            self.steps.lock().push("status");
+            answer(self.status);
+        }
+
+        fn request_authorization(&self, answered: Then) {
+            self.steps.lock().push("ask");
+            *self.unanswered.lock() = Some(answered);
+        }
+    }
+
+    #[test]
+    fn an_undecided_app_posts_only_after_macos_answers() {
+        let center = FakeCenter::with_status(AUTHORIZATION_NOT_DETERMINED);
+        center.post();
+        assert_eq!(center.steps(), ["status", "ask"]);
+        center.answer();
+        assert_eq!(center.steps(), ["status", "ask", "post"]);
+    }
+
+    #[test]
+    fn a_decided_app_posts_without_asking_again() {
+        for status in [1, 2, 3] {
+            let center = FakeCenter::with_status(status);
+            center.post();
+            assert_eq!(center.steps(), ["status", "post"], "status {status}");
+            assert!(center.unanswered.lock().is_none());
+        }
+    }
 
     #[test]
     fn responses_map_to_the_old_actions() {

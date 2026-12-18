@@ -109,7 +109,6 @@ const REVIEWED: &[(&str, &str)] = &[
         "native_messaging/macos.rs observe_activation block",
         "per-event",
     ),
-    ("notifications/macos.rs post block", "no-telemetry"),
     ("notifications_freedesktop.rs listen thread", "per-event"),
     ("ntp_extras.rs change thread", "no-telemetry"),
     ("ntp_extras.rs set_sharing thread", "no-telemetry"),
@@ -261,10 +260,6 @@ const REVIEWED: &[(&str, &str)] = &[
     ("webkit/downloads.rs command block", "no-telemetry"),
     ("webkit/dropdown.rs watch block", "per-event"),
     ("webkit/media.rs watch block", "per-event"),
-    (
-        "webkit/notification_hub.rs post_rich_with block",
-        "no-telemetry",
-    ),
     (
         "webkit/notification_hub.rs register_category block",
         "no-telemetry",
