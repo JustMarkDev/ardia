@@ -36,6 +36,7 @@ on:
       - "scripts/ci/rustup.sh"
       - "scripts/ci/tune-runner.sh"
       - "scripts/ci/gpui-plan.py"
+      - "scripts/ci/gpui-tests.py"
       - ".github/actions/rust-env/**"
       - ".github/actions/rust-cache-save/**"
       - ".github/actions/tune-runner/**"
@@ -243,7 +244,7 @@ jobs:
       PACKAGE_BUILD: ${{ needs.identity.outputs.package_build }}
       VERSION: ${{ needs.identity.outputs.version }}
       BUILD: ${{ needs.identity.outputs.build }}
-      USE_RELEASE: ${{ inputs.version != '' && 'true' || 'false' }}
+      APP_PROFILE: ${{ inputs.version != '' && 'release' || 'ci-package' }}
       CARGO_TERM_COLOR: never
       CARGO_INCREMENTAL: "0"
     steps:
@@ -252,18 +253,6 @@ jobs:
         shell: bash
         run: |
           echo "::notice::Windows GPUI skips the build, smoke test and installer: this change touches no Windows packaging, platform, engine or dependency file."
-      - name: Exclude workspace and build tools from Windows Defender
-        if: env.PACKAGE_BUILD == 'true' && runner.os == 'Windows'
-        shell: powershell
-        run: |
-          $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, $env:CARGO_HOME, $env:RUSTUP_HOME, $env:CARGO_TARGET_DIR, (Join-Path $env:USERPROFILE ".cargo"), (Join-Path $env:USERPROFILE ".rustup")) | Where-Object { $_ -and [System.IO.Path]::IsPathRooted($_) } | Select-Object -Unique
-          $processes = @("git.exe", "tar.exe", "zstd.exe", "cargo.exe", "rustc.exe", "rustup.exe", "rustdoc.exe", "clippy-driver.exe", "build-script-build.exe", "lld-link.exe", "link.exe", "cl.exe", "pwsh.exe")
-          try {
-            Add-MpPreference -ExclusionPath $paths -ExclusionProcess $processes -ErrorAction Stop
-            Write-Host "Defender skips $($paths -join ', ') and $($processes.Count) build tools"
-          } catch {
-            Write-Host "Defender exclusions unavailable: $($_.Exception.Message)"
-          }
       - name: Line endings as committed
         if: env.PACKAGE_BUILD == 'true'
         shell: bash
@@ -303,12 +292,22 @@ jobs:
             /.github/actions/tune-runner/
             /crates/
             !/crates/*/tests/*/
-            !/crates/ardia-ui/src/tests/
+            !/crates/*/src/**/tests/
+            !/crates/*/src/**/tests.rs
+            !/crates/*/src/**/*_tests.rs
+            !/crates/ardia-mobile*/src/*
+            /crates/ardia-mobile*/src/lib.rs
             !/crates/ardia-app/resources/*
             /crates/ardia-app/resources/AppIcon.appiconset/
             /crates/ardia-app/resources/app-icons/
             /third_party/gpui/
+            !/third_party/gpui/gpui_apple/src/*
+            !/third_party/gpui/gpui_linux/src/*
+            !/third_party/gpui/gpui_macos/src/*
+            !/third_party/gpui/gpui_wgpu/src/*
+            /third_party/gpui/*/src/gpui_*.rs
             /packages/core-rs/
+            !/packages/core-rs/tests/
             /packages/core/src/tlds.ts
             /packages/core/src/bangList.json
             /apps/browser/official-plugins.json
@@ -317,6 +316,7 @@ jobs:
             /engine/ardiacore/src/ardia/core/**/*.cc
             /engine/ardiacore/src/ardia/core/**/*.mm
             /scripts/ci/gpui-cache-times.py
+            /scripts/ci/gpui-tests.py
             /scripts/ci/rustup.sh
             /scripts/ci/tune-runner.sh
             /scripts/windows/update-verify.ps1
@@ -328,7 +328,7 @@ jobs:
         if: env.PACKAGE_BUILD == 'true'
         uses: ./.github/actions/rust-env
         with:
-          cache_prefix: gpui-win-app-v3-${{ env.SLUG }}
+          cache_prefix: gpui-win-app-v4-${{ env.SLUG }}-${{ env.APP_PROFILE }}
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
           cache_path: |
             ~/.cargo/registry/index
@@ -350,20 +350,13 @@ jobs:
         shell: bash
         env:
           ARDIA_RELEASE_VERSION: ${{ env.VERSION }}
-        run: |
+        run: &windows-build |
           set -euo pipefail
           work="$RUNNER_TEMP/win-build"
           bins="$RUNNER_TEMP/win-bins"
           mkdir -p "$work" "$bins"
-          if [ "$USE_RELEASE" = true ]; then
-            cargo_args=(--release)
-            profile_dir=release
-          else
-            cargo_args=(--profile ci-package)
-            profile_dir=ci-package
-            echo "Fast CI build: compiling ardia-app-host with --profile ci-package (no ThinLTO)" >> "$GITHUB_STEP_SUMMARY"
-          fi
-          cargo build --locked "${cargo_args[@]}" -p ardia-app-host --target "$TARGET" >"$work/app.log" 2>&1 &
+          echo "Building ardia-app-host ($SLUG) with --profile $APP_PROFILE" >> "$GITHUB_STEP_SUMMARY"
+          cargo build --locked --profile "$APP_PROFILE" -p ardia-app-host --target "$TARGET" --message-format=json-render-diagnostics >"$work/app.jsonl" 2>"$work/app.log" &
           app_pid=$!
           pwsh -NoProfile -File scripts/windows/update-verify.ps1 -Cpu "$SLUG" -Out "$bins" >"$work/verify.log" 2>&1 &
           verify_pid=$!
@@ -379,7 +372,12 @@ jobs:
             [ "$rc" = 0 ] || failed=1
           done
           [ "$failed" = 0 ] || exit 1
-          cp "target/$TARGET/$profile_dir/ardia_app_host.dll" "$bins/ardia_app_host.dll"
+          cp "target/$TARGET/$APP_PROFILE/ardia_app_host.dll" "$bins/ardia_app_host.dll"
+      - &prune-windows-cache
+        name: Prune superseded Cargo units
+        if: env.PACKAGE_BUILD == 'true' && steps.env.outputs.save == 'true'
+        shell: bash
+        run: python -I scripts/ci/gpui-tests.py prune-package "$RUNNER_TEMP/win-build/app.jsonl" "$TARGET" "$APP_PROFILE"
       - uses: ./.github/actions/rust-cache-save
         if: env.PACKAGE_BUILD == 'true'
         with:
@@ -428,17 +426,34 @@ jobs:
         shell: bash
         run: |
           echo "::notice::Windows GPUI skips packaging, smoke test and installer: this change touches no Windows packaging, platform, engine or dependency file."
-      - name: Exclude workspace and temp from Windows Defender
-        if: env.PACKAGE_BUILD == 'true' && runner.environment == 'github-hosted'
+      - &start-defender
+        name: Start Windows Defender exclusions
+        if: runner.os == 'Windows' && runner.environment == 'github-hosted'
         shell: powershell
         run: |
-          $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, (Join-Path $env:LOCALAPPDATA "Programs\Ardia"), (Join-Path $env:USERPROFILE ".cache")) | Where-Object { $_ -and [System.IO.Path]::IsPathRooted($_) } | Select-Object -Unique
-          $processes = @("git.exe", "tar.exe", "zstd.exe", "ISCC.exe", "node.exe", "pwsh.exe", "gh.exe", "Ardia.exe", "Ardia-Setup-x64.exe", "unins000.exe")
           try {
+            $script = Join-Path $env:RUNNER_TEMP "defender.ps1"
+            Set-Content -LiteralPath $script -Value @'
+          $ErrorActionPreference = "Stop"
+          $log = Join-Path $env:RUNNER_TEMP "defender.log"
+          try {
+            $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, (Join-Path $env:USERPROFILE ".cache"))
+            $processes = @("git.exe", "tar.exe", "zstd.exe", "node.exe", "pwsh.exe", "gh.exe", "Ardia.exe")
+            if ($env:GITHUB_JOB -ne "gpui-x64-smoke") {
+              $paths += Join-Path $env:LOCALAPPDATA "Programs\Ardia"
+              $processes += @("ISCC.exe", "Ardia-Setup-$env:SLUG.exe", "unins000.exe")
+            }
+            $paths = $paths | Where-Object { $_ -and [System.IO.Path]::IsPathRooted($_) } | Select-Object -Unique
             Add-MpPreference -ExclusionPath $paths -ExclusionProcess $processes -ErrorAction Stop
-            Write-Host "Defender skips $($paths -join ', ') and $($processes.Count) tools"
+            "Defender skips $($paths -join ', ') and $($processes.Count) tools" | Set-Content $log
           } catch {
-            Write-Host "Defender exclusions unavailable: $($_.Exception.Message)"
+            "::warning::Defender exclusions unavailable: $($_.Exception.Message)" | Set-Content $log
+          }
+          '@
+            $worker = Start-Process powershell.exe -ArgumentList "-NoProfile -NonInteractive -File defender.ps1" -WorkingDirectory $env:RUNNER_TEMP -WindowStyle Hidden -PassThru
+            "$($worker.Id) $($worker.StartTime.Ticks)" | Set-Content "$env:RUNNER_TEMP\defender.pid"
+          } catch {
+            Write-Host "::warning::Could not start Defender setup: $($_.Exception.Message)"
           }
       - name: Line endings as committed
         if: env.PACKAGE_BUILD == 'true'
@@ -515,6 +530,22 @@ jobs:
         with:
           path: ~/.cache/ardia-inno-6.7.4
           key: inno-setup-6.7.4-v1
+      - &join-defender
+        name: Wait for Windows Defender exclusions
+        if: runner.os == 'Windows' && runner.environment == 'github-hosted'
+        shell: powershell
+        run: |
+          try {
+            $workerId, $started = (Get-Content "$env:RUNNER_TEMP\defender.pid") -split " "
+            $worker = Get-Process -Id $workerId -ErrorAction SilentlyContinue
+            if ($worker -and $worker.StartTime.Ticks -eq $started -and -not $worker.WaitForExit(15000)) {
+              $worker.Kill()
+              throw "timed out after waiting 15 seconds"
+            }
+            Get-Content "$env:RUNNER_TEMP\defender.log"
+          } catch {
+            Write-Host "::warning::Defender setup unavailable: $($_.Exception.Message)"
+          }
       - name: Fetch Windows engine, prepare Inno Setup and run script tests
         id: prep
         if: env.PACKAGE_BUILD == 'true'
@@ -720,18 +751,7 @@ jobs:
       VERSION: ${{ needs.identity.outputs.version }}
       BUILD: ${{ needs.identity.outputs.build }}
     steps:
-      - name: Exclude workspace and temp from Windows Defender
-        if: runner.environment == 'github-hosted'
-        shell: powershell
-        run: |
-          $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, (Join-Path $env:USERPROFILE ".cache")) | Where-Object { $_ -and [System.IO.Path]::IsPathRooted($_) } | Select-Object -Unique
-          $processes = @("git.exe", "tar.exe", "zstd.exe", "node.exe", "pwsh.exe", "gh.exe", "Ardia.exe")
-          try {
-            Add-MpPreference -ExclusionPath $paths -ExclusionProcess $processes -ErrorAction Stop
-            Write-Host "Defender skips $($paths -join ', ') and $($processes.Count) tools"
-          } catch {
-            Write-Host "Defender exclusions unavailable: $($_.Exception.Message)"
-          }
+      - *start-defender
       - name: Line endings as committed
         shell: bash
         run: |
@@ -774,6 +794,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/engine
           key: engine-win-${{ env.SLUG }}-v1-${{ hashFiles('scripts/windows/engine/prebuilt.json') }}
+      - *join-defender
       - name: Fetch Windows engine
         id: prep
         shell: pwsh
@@ -863,7 +884,7 @@ jobs:
       PACKAGE_BUILD: ${{ needs.identity.outputs.arm64_build }}
       VERSION: ${{ needs.identity.outputs.version }}
       BUILD: ${{ needs.identity.outputs.build }}
-      USE_RELEASE: ${{ inputs.version != '' && 'true' || 'false' }}
+      APP_PROFILE: ${{ inputs.version != '' && 'release' || 'ci-package' }}
       CARGO_TERM_COLOR: never
       CARGO_INCREMENTAL: "0"
     steps:
@@ -872,18 +893,6 @@ jobs:
         shell: bash
         run: |
           echo "::notice::Windows GPUI (arm64) skips runs without full Windows scope. Releases, full Windows changes and the full-ci label build Windows Arm64."
-      - name: Exclude workspace and build tools from Windows Defender
-        if: env.PACKAGE_BUILD == 'true' && runner.os == 'Windows'
-        shell: powershell
-        run: |
-          $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, $env:CARGO_HOME, $env:RUSTUP_HOME, $env:CARGO_TARGET_DIR, (Join-Path $env:USERPROFILE ".cargo"), (Join-Path $env:USERPROFILE ".rustup")) | Where-Object { $_ -and [System.IO.Path]::IsPathRooted($_) } | Select-Object -Unique
-          $processes = @("git.exe", "tar.exe", "zstd.exe", "cargo.exe", "rustc.exe", "rustup.exe", "rustdoc.exe", "clippy-driver.exe", "build-script-build.exe", "lld-link.exe", "link.exe", "cl.exe", "pwsh.exe")
-          try {
-            Add-MpPreference -ExclusionPath $paths -ExclusionProcess $processes -ErrorAction Stop
-            Write-Host "Defender skips $($paths -join ', ') and $($processes.Count) build tools"
-          } catch {
-            Write-Host "Defender exclusions unavailable: $($_.Exception.Message)"
-          }
       - name: Line endings as committed
         if: env.PACKAGE_BUILD == 'true'
         shell: bash
@@ -916,7 +925,7 @@ jobs:
         if: env.PACKAGE_BUILD == 'true'
         uses: ./.github/actions/rust-env
         with:
-          cache_prefix: gpui-win-app-v3-arm64
+          cache_prefix: gpui-win-app-v4-${{ env.SLUG }}-${{ env.APP_PROFILE }}
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
           cache_path: |
             ~/.cargo/registry/index
@@ -954,36 +963,7 @@ jobs:
         shell: bash
         env:
           ARDIA_RELEASE_VERSION: ${{ env.VERSION }}
-        run: |
-          set -euo pipefail
-          work="$RUNNER_TEMP/win-build"
-          bins="$RUNNER_TEMP/win-bins"
-          mkdir -p "$work" "$bins"
-          if [ "$USE_RELEASE" = true ]; then
-            cargo_args=(--release)
-            profile_dir=release
-          else
-            cargo_args=(--profile ci-package)
-            profile_dir=ci-package
-            echo "Fast CI build: compiling ardia-app-host (arm64) with --profile ci-package (no ThinLTO)" >> "$GITHUB_STEP_SUMMARY"
-          fi
-          cargo build --locked "${cargo_args[@]}" -p ardia-app-host --target "$TARGET" >"$work/app.log" 2>&1 &
-          app_pid=$!
-          pwsh -NoProfile -File scripts/windows/update-verify.ps1 -Cpu "$SLUG" -Out "$bins" >"$work/verify.log" 2>&1 &
-          verify_pid=$!
-          failed=0
-          for entry in "app:$app_pid" "verify:$verify_pid"; do
-            name=${entry%%:*}
-            pid=${entry#*:}
-            rc=0
-            wait "$pid" || rc=$?
-            echo "::group::$name"
-            cat "$work/$name.log"
-            echo "::endgroup::"
-            [ "$rc" = 0 ] || failed=1
-          done
-          [ "$failed" = 0 ] || exit 1
-          cp "target/$TARGET/$profile_dir/ardia_app_host.dll" "$bins/ardia_app_host.dll"
+        run: *windows-build
       - name: Stage ARM64 Visual C++ runtime DLLs
         if: ${{ success() && env.PACKAGE_BUILD == 'true' }}
         shell: pwsh
@@ -995,6 +975,7 @@ jobs:
           foreach ($src in $redist.Files.Values) {
             Copy-Item -LiteralPath $src -Destination $dest -Force
           }
+      - *prune-windows-cache
       - uses: ./.github/actions/rust-cache-save
         if: env.PACKAGE_BUILD == 'true'
         with:
@@ -1042,18 +1023,7 @@ jobs:
         shell: bash
         run: |
           echo "::notice::Windows GPUI (arm64) skips runs without full Windows scope. Releases, full Windows changes and the full-ci label build Windows Arm64."
-      - name: Exclude workspace and temp from Windows Defender
-        if: env.PACKAGE_BUILD == 'true' && runner.environment == 'github-hosted'
-        shell: powershell
-        run: |
-          $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, (Join-Path $env:LOCALAPPDATA "Programs\Ardia"), (Join-Path $env:USERPROFILE ".cache")) | Where-Object { $_ -and [System.IO.Path]::IsPathRooted($_) } | Select-Object -Unique
-          $processes = @("git.exe", "tar.exe", "zstd.exe", "ISCC.exe", "node.exe", "pwsh.exe", "gh.exe", "Ardia.exe", "Ardia-Setup-arm64.exe", "unins000.exe")
-          try {
-            Add-MpPreference -ExclusionPath $paths -ExclusionProcess $processes -ErrorAction Stop
-            Write-Host "Defender skips $($paths -join ', ') and $($processes.Count) tools"
-          } catch {
-            Write-Host "Defender exclusions unavailable: $($_.Exception.Message)"
-          }
+      - *start-defender
       - name: Line endings as committed
         if: env.PACKAGE_BUILD == 'true'
         shell: bash
@@ -1104,6 +1074,7 @@ jobs:
         with:
           path: ~/.cache/ardia-inno-6.7.4
           key: inno-setup-6.7.4-v1
+      - *join-defender
       - name: Fetch Windows engine and prepare Inno Setup
         id: prep
         if: env.PACKAGE_BUILD == 'true'

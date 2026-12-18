@@ -1,6 +1,7 @@
 import argparse
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+import filecmp
 import json
 import os
 from pathlib import Path
@@ -257,41 +258,56 @@ def prune_stale_executables(active_executables):
 LEGACY_ARTIFACT = re.compile(r"-([0-9a-f]{16})(?:\.(?:rlib|rmeta|d|dylib|so|a|exe|dll|(?:dll\.)?lib|(?:.+\.)?rcgu\.o))?$")
 
 
-def stale_cargo_units(debug, active):
+def cargo_units(directory, active):
     outputs = {path if path.name == "out" else path.parent for path in active}
+    promoted = {
+        "lib-" + path.stem.removeprefix("lib"): path for path in active
+        if path.parent == directory and path.suffix == ".rlib"
+    }
     deps = {
         match[1] for path in active
-        if path.parent == debug / "deps" and (match := LEGACY_ARTIFACT.search(path.name))
+        if path.parent == directory / "deps" and (match := LEGACY_ARTIFACT.search(path.name))
     }
-    units = {}
-    current = set()
-    replaced = set()
     for pattern in ("build/*/*/fingerprint/*.json", ".fingerprint/*/*.json"):
-        for path in debug.glob(pattern):
+        for path in directory.glob(pattern):
             folder = path.parent
             if folder.name == "fingerprint":
                 unit = folder.parent
                 package, digest = unit.parent.name, unit.name
                 selected = unit / "out" in outputs
+                if library := promoted.get(path.stem):
+                    copy = unit / "out" / library.name
+                    selected = selected or (copy.is_file() and filecmp.cmp(copy, library, shallow=False))
             else:
                 unit = folder
                 package, _, digest = folder.name.rpartition("-")
                 selected = (
                     digest in deps
-                    or debug / "build" / folder.name in outputs
-                    or debug / "build" / folder.name / "out" in outputs
+                    or directory / "build" / folder.name in outputs
+                    or directory / "build" / folder.name / "out" in outputs
                 )
             if not package or not re.fullmatch("[0-9a-f]{16}", digest):
                 continue
-            if unit in units or path.resolve() != path:
+            if path.resolve() != path:
                 raise ValueError(f"ambiguous Cargo fingerprint {path}")
             data = json.loads(path.read_text())
-            key = (package, path.stem, data["profile"], data["compile_kind"])
+            key = (directory, package, path.stem, data["profile"], data["compile_kind"])
             encoded = path.with_suffix("").read_text().strip()
             dependencies = [dep[3] for dep in data["deps"]]
             if not re.fullmatch("[0-9a-f]{16}", encoded) or not all(isinstance(dep, int) for dep in dependencies):
                 raise ValueError(f"unknown Cargo fingerprint format {path}")
             fingerprint = int.from_bytes(bytes.fromhex(encoded), "little")
+            yield unit, key, fingerprint, dependencies, selected
+
+
+def stale_cargo_units(directories, active):
+    units = {}
+    current = set()
+    replaced = set()
+    for directory in directories:
+        for unit, key, fingerprint, dependencies, selected in cargo_units(directory, active):
+            if unit in units:
+                raise ValueError(f"ambiguous Cargo fingerprint {unit}")
             units[unit] = (key, fingerprint, dependencies)
             if selected:
                 current.add(unit)
@@ -310,25 +326,27 @@ def stale_cargo_units(debug, active):
     return {unit for group in candidates.values() for unit in group}
 
 
-def prune_stale_artifacts(active):
+def prune_stale_artifacts(active, directories=None):
     if not active:
         return
     debug = target_root() / "debug"
     try:
-        stale = stale_cargo_units(debug, active)
-        legacy = set()
+        stale = stale_cargo_units(directories or [debug], active)
+        legacy = {}
         for unit in stale:
-            if unit.parent == debug / ".fingerprint":
-                legacy.add(unit.name.rsplit("-", 1)[1])
-                build = debug / "build" / unit.name
+            if unit.parent.name == ".fingerprint":
+                directory = unit.parent.parent
+                legacy.setdefault(directory / "deps", set()).add(unit.name.rsplit("-", 1)[1])
+                build = directory / "build" / unit.name
                 if build.is_dir() and build.resolve() == build:
                     shutil.rmtree(build)
             shutil.rmtree(unit)
-        deps = debug / "deps"
-        if legacy and deps.is_dir() and deps.resolve() == deps:
+        for deps, hashes in legacy.items():
+            if not deps.is_dir() or deps.resolve() != deps:
+                continue
             for path in deps.iterdir():
                 match = LEGACY_ARTIFACT.search(path.name)
-                if match and match[1] in legacy and path.is_file() and not path.is_symlink():
+                if match and match[1] in hashes and path.is_file() and not path.is_symlink():
                     path.unlink()
         for name in ("ardia", "ardia.exe"):
             app = debug / name
@@ -339,6 +357,29 @@ def prune_stale_artifacts(active):
         print(f"==> pruned {len(stale)} superseded Cargo units", flush=True)
     except (OSError, ValueError, KeyError, IndexError, TypeError) as error:
         print(f"==> stopped Cargo cache pruning: {error}", flush=True)
+
+
+def collect_artifacts(message, active):
+    if message.get("reason") == "compiler-artifact":
+        active.update(Path(name) for name in message.get("filenames", ()))
+        if message.get("executable"):
+            active.add(Path(message["executable"]))
+    elif message.get("reason") == "build-script-executed" and message.get("out_dir"):
+        active.add(Path(message["out_dir"]))
+
+
+def prune_package(messages, target, profile):
+    root = target_root()
+    directory = root / target / profile
+    active = set()
+    with messages.open(encoding="utf-8") as stream:
+        for line in stream:
+            message = json.loads(line)
+            if message["reason"] == "build-finished" and message["success"]:
+                prune_stale_artifacts(active, [root / profile, directory])
+                return
+            collect_artifacts(message, active)
+    raise ValueError("missing successful Cargo build")
 
 
 def build_all_tests(
@@ -375,12 +416,7 @@ def build_all_tests(
         if reason == "compiler-artifact" and message.get("executable") and active_executables is not None:
             active_executables.add(Path(message["executable"]))
         if active_artifacts is not None:
-            if reason == "compiler-artifact":
-                active_artifacts.update(Path(name) for name in message.get("filenames", ()))
-                if message.get("executable"):
-                    active_artifacts.add(Path(message["executable"]))
-            elif reason == "build-script-executed" and message.get("out_dir"):
-                active_artifacts.add(Path(message["out_dir"]))
+            collect_artifacts(message, active_artifacts)
         if runtime is not None and is_local_package(message.get("package_id", "")):
             if reason == "build-script-executed" and message.get("out_dir"):
                 runtime.add(Path(message["out_dir"]))
@@ -2221,6 +2257,11 @@ def main():
     parser = argparse.ArgumentParser()
     subparsers = parser.add_subparsers(dest="command", required=True)
 
+    package_cmd = subparsers.add_parser("prune-package")
+    package_cmd.add_argument("messages", type=Path)
+    package_cmd.add_argument("target", choices=("x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"))
+    package_cmd.add_argument("profile", choices=("ci-package", "release"))
+
     linux_cmd = subparsers.add_parser("linux")
     linux_cmd.add_argument("report", type=Path)
     linux_cmd.add_argument("--crates", required=True)
@@ -2274,7 +2315,9 @@ def main():
 
     args = parser.parse_args()
     os.chdir(REPO)
-    if args.command == "linux":
+    if args.command == "prune-package":
+        prune_package(args.messages, args.target, args.profile)
+    elif args.command == "linux":
         run_linux(
             [c for c in args.crates.split(",") if c],
             args.report.resolve(),

@@ -102,6 +102,10 @@ runs:
       if: runner.os == 'Windows' && runner.environment == 'github-hosted'
       shell: powershell
       run: |
+        if ((Get-Service WinDefend -ErrorAction SilentlyContinue).Status -ne "Running") {
+          Write-Host "Windows Defender is not running"
+          return
+        }
         $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, $env:CARGO_HOME, $env:RUSTUP_HOME, $env:CARGO_TARGET_DIR, (Join-Path $env:USERPROFILE ".cargo"), (Join-Path $env:USERPROFILE ".rustup")) | Where-Object { $_ -and [System.IO.Path]::IsPathRooted($_) } | Select-Object -Unique
         $processes = @("tar.exe", "zstd.exe", "cargo.exe", "rustc.exe", "rustup.exe", "rustdoc.exe", "clippy-driver.exe", "build-script-build.exe", "lld-link.exe", "link.exe", "cl.exe")
         try {

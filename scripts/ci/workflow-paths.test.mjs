@@ -914,8 +914,9 @@ test("Windows sparse checkouts keep build inputs separate from packaging and smo
   assert.deepEqual(checkout("gpui-arm64-build"), checkout("gpui-x64-build"));
   for (const id of ["gpui-arm64", "gpui-x64-smoke"]) assert.deepEqual(checkout(id), checkout("gpui-x64"));
   const build = [
-    "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "packages/core-rs/Cargo.toml", "third_party/gpui/gpui/Cargo.toml",
-    "scripts/ci/rustup.sh", "scripts/ci/gpui-cache-times.py", "scripts/windows/vc-runtime.ps1",
+    "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "packages/core-rs/Cargo.toml",
+    ...tracked().filter((path) => /^(crates|third_party\/gpui|packages\/core-rs\/crates)\/[^/]+\/(Cargo\.toml|build\.rs|src\/(lib|main|gpui_\w+)\.rs)$/.test(path)),
+    "scripts/ci/rustup.sh", "scripts/ci/gpui-cache-times.py", "scripts/ci/gpui-tests.py", "scripts/windows/vc-runtime.ps1",
     "scripts/windows/pe-imports.ps1", "scripts/windows/update-verify.ps1", "apps/browser/official-plugins.json",
     "packages/core/src/tlds.ts", "packages/core/src/bangList.json", "crates/ardia-app-host/resources/app-host.rc",
     "crates/ardia-app/resources/app-icons/daylight.png", "crates/ardia-app/resources/AppIcon.appiconset/icon_128x128_2x.png",
@@ -927,8 +928,46 @@ test("Windows sparse checkouts keep build inputs separate from packaging and smo
     "scripts/windows/windows-update.pem", "scripts/verify-packaged-features.mjs", "scripts/lib/instance.mjs",
     "crates/ardia-app/resources/ubo.sh", "crates/ardia-app/resources/extensions/ublock-lite-settings/manifest.json",
   ];
-  assert.deepEqual(selected("gpui-x64-build", [...build, ...packaging, "apps/browser/src/probe.ts"]), build);
+  const excluded = [
+    "apps/browser/src/probe.ts", "crates/ardia-app/src/adopt/tests.rs", "crates/ardia-mobile-sync/src/probe.rs",
+    "crates/ardia-app/src/keep_on_top_tests.rs", "crates/ardia-ui/src/tests/config_matrix.rs", "packages/core-rs/tests/probe.rs",
+    ...["macos", "linux", "apple", "wgpu"].map((platform) => `third_party/gpui/gpui_${platform}/src/fast/probe.rs`),
+  ];
+  assert.deepEqual(selected("gpui-x64-build", [...build, ...packaging, ...excluded]), build);
   assert.deepEqual(selected("gpui-x64", [...packaging, "crates/ardia-app/src/main.rs", "scripts/ci/gpui-plan.py"]), packaging);
+});
+
+test("Windows packaging overlaps Defender with setup and bounds the wait before engine prep", () => {
+  const { jobs } = YAML.parse(workflow("windows.yml"));
+  for (const id of ["gpui-x64", "gpui-arm64", "gpui-x64-smoke"]) {
+    const { steps } = jobs[id];
+    const start = steps.findIndex((step) => step.run?.includes("Start-Process powershell.exe"));
+    const join = steps.findIndex((step) => step.run?.includes("WaitForExit(15000)"));
+    const setup = steps.slice(start + 1, join);
+    assert.ok(start >= 0 && join > start);
+    for (const action of ["checkout", "download-artifact", "cache/restore"]) {
+      assert.ok(setup.some((step) => step.uses?.startsWith(`actions/${action}@`)), `${id} overlaps ${action}`);
+    }
+    assert.match(steps[join + 1].name, /^Fetch Windows engine/);
+    assert.match(steps[join].run, /::warning::/);
+  }
+});
+
+test("Windows builds use their Cargo profile for both cache selection and pruning", () => {
+  const { jobs } = YAML.parse(workflow("windows.yml"));
+  for (const cpu of ["x64", "arm64"]) {
+    const { env, steps } = jobs[`gpui-${cpu}-build`];
+    assert.equal(env.SLUG, cpu);
+    assert.equal(env.APP_PROFILE, "${{ inputs.version != '' && 'release' || 'ci-package' }}");
+    assert.equal(steps.find((step) => step.id === "env").with.cache_prefix, "gpui-win-app-v4-${{ env.SLUG }}-${{ env.APP_PROFILE }}");
+    assert.ok(!steps.some((step) => step.run?.includes("Add-MpPreference")));
+    const build = steps.findIndex((step) => step.id === "build");
+    assert.match(steps[build].run, /--profile "\$APP_PROFILE".*--message-format=json-render-diagnostics/);
+    const prune = steps.findIndex((step) => step.run?.includes("gpui-tests.py prune-package"));
+    assert.ok(prune > build && prune < steps.findIndex((step) => step.uses === "./.github/actions/rust-cache-save"));
+    assert.match(steps[prune].if, /steps\.env\.outputs\.save == 'true'/);
+    assert.match(steps[prune].run, /"\$TARGET" "\$APP_PROFILE"/);
+  }
 });
 
 test("Windows skips installer compression only for unversioned runs", () => {

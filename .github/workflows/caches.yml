@@ -80,6 +80,7 @@ jobs:
           --drop-prefix gpui-lint-windows-v1-
           --drop-prefix gpui-win-app-v3-x64-
           --drop-prefix gpui-win-app-v3-arm64-
+          --drop-prefix gpui-win-app-v4-
           --newest-only gpui-win-verify-v1-x64-
           --newest-only gpui-win-verify-v1-arm64-
           --drop-prefix mobile-core-linux-v1-

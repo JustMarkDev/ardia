@@ -96,6 +96,8 @@ test("the Caches workflow keeps main's newest GitHub-hosted Windows verify cache
   const droppedKeys = [
     `gpui-win-app-v3-x64-rust-1.100.0-main-${lock}-20261207`,
     `gpui-win-app-v3-arm64-rust-1.100.0-main-${lock}-20261207`,
+    `gpui-win-app-v4-x64-ci-package-rust-1.100.0-main-${lock}-b08695860db1`,
+    `gpui-win-app-v4-arm64-release-rust-1.100.0-main-${lock}-b08695860db1`,
     `gpui-windows-v3-rust-1.100.0-main-${lock}-20261207`,
     `gpui-lint-windows-v1-rust-1.100.0-main-${lock}-20261207`,
   ];
