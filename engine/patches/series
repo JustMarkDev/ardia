@@ -176,6 +176,7 @@ chromium chromium-hidden-window-navigate.patch
 chromium chromium-hosted-link-preview.patch linux
 chromium chromium-idle-timers-off.patch mac,linux
 chromium chromium-isolated-world-trusted-events.patch linux,win
+chromium chromium-blink-memory-monitor-off.patch
 
 layer engine/chromium
 layer engine/ardiacore mac

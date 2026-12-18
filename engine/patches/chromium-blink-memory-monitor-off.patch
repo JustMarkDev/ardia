@@ -1,0 +1,37 @@
+Renderers stop pinging their own memory every second for a UMA histogram Ardia never uploads. On the desktop
+HighestPmfReporter is MemoryUsageMonitor's only observer: from renderer start it reads the process's private
+footprint on each 1 s tick to keep the highest value, which it records in
+Memory.Experimental.Renderer.HighestPrivateMemoryFootprint.* at 2, 4, 8 and 16 minutes after the first main-frame
+navigation, and only then stops observing. A renderer whose pages never commit a local main frame, such as one that
+hosts only out-of-process iframes, never stops. With no observer the monitor never starts its timer. OOM reporting
+(CrashMemoryMetricsReporterImpl), MemorySaverController, performance.memory, measureUserAgentSpecificMemory and the
+browser's performance manager read memory on their own and are unchanged.
+
+--- a/third_party/blink/renderer/controller/blink_initializer.cc
++++ b/third_party/blink/renderer/controller/blink_initializer.cc
+@@ -86,11 +86,6 @@
+ 
+ #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+ #include "third_party/blink/renderer/controller/memory_usage_monitor_posix.h"
+-#endif
+-
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ANDROID) || \
+-    BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_WIN)
+-#include "third_party/blink/renderer/controller/highest_pmf_reporter.h"
+ #endif
+ 
+ // #if expression should match the one in InitializeCommon
+@@ -318,13 +313,6 @@
+   }
+ #endif
+   MemorySaverController::Initialize();
+-
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ANDROID) || \
+-    BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_WIN)
+-  // Start reporting the highest private memory footprint after the first
+-  // navigation.
+-  HighestPmfReporter::Initialize(main_thread_task_runner);
+-#endif
+ 
+ #if BUILDFLAG(IS_ANDROID)
+   // Initialize PrivateMemoryFootprintProvider to start providing the value

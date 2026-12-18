@@ -119,6 +119,7 @@ chromium-hidden-document-pip-focus.patch
 chromium-extension-tab-opener.patch
 chromium-hidden-window-navigate.patch
 chromium-isolated-world-trusted-events.patch
+chromium-blink-memory-monitor-off.patch
 chromium-win-rtl-unittest-domsub.patch
 chromium-win-mac-host-sdk-any-toolchain.patch
 chromium-win-app-message-pump.patch
