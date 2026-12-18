@@ -1073,7 +1073,84 @@ const maskLiterals = (code) => {
   return masked;
 };
 
-function topLevelArgs(call) {
+function chromeSymbols(path, code) {
+  const names = new Set();
+  const collect = (expr) => {
+    for (const name of quoted(expr)) if (/^[a-zA-Z0-9_.-]+$/.test(name)) names.add(name);
+  };
+  const masked = maskLiterals(code);
+  const positions = {
+    symbol: [0, 1], sf_symbol: [0, 1], sf: [0, 1], sym: [1], sf_semibold: [1], sym_weight: [1],
+    symbol_icon: [0], symbol_name: [0], card_symbol: [0], from_symbol: [0], fallback_icon: [0],
+    glyph: [0], drawn_glyph: [0], over_glyph: [0], icon: [0], prompt_icon: [1], notice: [1],
+    capture_toast: [2], capture_sticky_toast: [2], notify_toast: [4], push_busy_toast: [2],
+    join_chip: [5], status_line: [1], action_tile: [2], setting_row: [2], "NativeMenuItem::new": [2],
+  };
+  if (path.includes("/bookmarks_bar/")) Object.assign(positions, { chip: [3], action_row: [2] });
+  if (path.endsWith("/site/model.rs")) Object.assign(positions, { ask: [0], noun: [0] });
+  if (path.endsWith("/sidebar/app_menu.rs")) positions.item = [2];
+  if (path.endsWith("/shared_folders/actions.rs")) positions.toast = [4];
+  for (const match of masked.matchAll(/\b(NativeMenuItem::new|\w+)\s*\(/g)) {
+    const name = match[1];
+    if (!Object.hasOwn(positions, name)) continue;
+    const open = match.index + match[0].length - 1;
+    const end = closingParen(masked, open) + 1;
+    const args = topLevelArgs(masked.slice(open, end), code.slice(open, end));
+    for (const i of positions[name]) collect(args[i] ?? "");
+  }
+  for (const match of code.matchAll(/\b(?:icon|symbol|badge)\s*[:=]\s*(?:Some\(\s*)?"[^"]+"/g)) collect(match[0]);
+  for (const match of code.matchAll(/\bconst ((?:\w+_)?(?:ICON|SYMBOL)):\s*&str\s*=\s*"([^"]+)"/g)) {
+    if (match[1].endsWith("_SYMBOL") || match[2].includes(".") || code.includes(`icon: Some(${match[1]}`)) collect(match[0]);
+  }
+  for (const match of code.matchAll(/\bicons:\s*(?:if [^{]+\{[^}]*\}\s*else\s*\{\s*)?vec!\[([^\]]*)\]/g)) collect(match[1]);
+  for (const match of code.matchAll(/\b(?:\w+_SYMBOLS|symbols): &\[\(&str, &[^)]+\)\] = &\[([\s\S]*?)\];/g)) {
+    collect(match[1].replace(/\(\s*"[^"]+",/g, ""));
+  }
+  for (const match of masked.matchAll(/\bfn (?:(?:\w+_)?symbol|autofill_icon)\([^)]*\) -> &'static str\s*\{/g)) {
+    const open = match.index + match[0].length - 1;
+    collect(code.slice(open, closingBrace(masked, open)).replace(/(?:==|!=)\s*"[^"]+"|"[^"]+"\s*=>/g, ""));
+  }
+  for (const match of code.matchAll(/=>\s*\(\s*"[^"]+",\s*colors\./g)) collect(match[0]);
+  for (const match of code.matchAll(/\blet \(message, icon, action\) = ([^;]+);/g)) {
+    for (const [, icon] of match[1].matchAll(/\(\s*"[^"]+",\s*"([^"]+)"/g)) names.add(icon);
+  }
+  return names;
+}
+
+test("chrome symbol scan distinguishes names from labels, menu keys and custom icons", () => {
+  const code = production(`
+    chip(host, "overflow", None, Some("chevron.right.2"), Some("label"));
+    sf_symbol("arrow.right", size);
+    symbol_icon(if muted { "speaker.slash" } else { "speaker.wave.2" }, Icon::Speaker, size, ink);
+    symbol(host.as_ref(), "folder", size, frame, weight, color);
+    button.symbol(Arc::clone(host), "ellipsis.circle");
+    NativeMenuItem::new("open", "Open (a, b)", "arrow.up.forward.app");
+    const TAB_SYMBOLS: &[(&str, &str)] = &[("copy", "link")];
+    symbol_icon(profile.icon.clone(), Icon::Person, size, ink);
+    #[cfg(test)]
+    mod tests { fn rejects_unknown() { symbol_icon("no.such.symbol"); } }
+  `);
+  assert.deepEqual([...chromeSymbols(`${ui}/bookmarks_bar/mod.rs`, code)].sort(), [
+    "arrow.right", "arrow.up.forward.app", "chevron.right.2", "ellipsis.circle",
+    "folder", "link", "speaker.slash", "speaker.wave.2",
+  ]);
+});
+
+test("desktop chrome symbols have bundled SVGs without system symbols", () => {
+  const bundled = new Set(matches(production(read(`${ui}/primitives/icons.rs`)), /^\s*\w+\s*=>\s*"([^"]+)",/gm));
+  const suffixes = matches(production(read(`${ui}/icon_picker/symbols.rs`)), /name\.strip_suffix\("([^"]+)"\)/g);
+  const missing = [];
+  for (const path of [...rust(ui), ...rust(app)]) {
+    const names = chromeSymbols(path, production(read(path)));
+    for (const name of names) {
+      if (bundled.has(name) || suffixes.some((suffix) => name.endsWith(suffix) && bundled.has(name.slice(0, -suffix.length)))) continue;
+      missing.push(`${path}: ${name}`);
+    }
+  }
+  assert.deepEqual(missing, [], "add missing chrome symbols to primitives/icons.rs");
+});
+
+function topLevelArgs(call, raw = call) {
   const args = [];
   let depth = 0;
   let from = 1;
@@ -1081,11 +1158,11 @@ function topLevelArgs(call) {
     if ("([{".includes(call[at])) depth++;
     else if (")]}".includes(call[at])) depth--;
     else if (call[at] === "," && depth === 0) {
-      args.push(call.slice(from, at).trim());
+      args.push(raw.slice(from, at).trim());
       from = at + 1;
     }
   }
-  args.push(call.slice(from, call.length - 1).trim());
+  args.push(raw.slice(from, call.length - 1).trim());
   return args;
 }
 

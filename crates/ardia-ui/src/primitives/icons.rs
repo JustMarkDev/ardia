@@ -1,3 +1,5 @@
+mod element;
+
 use crate::icon_picker::symbols::SymbolWeight;
 pub use crate::primitives::symbol_glyphs::symbol_fit;
 use crate::primitives::symbol_glyphs::{
@@ -11,10 +13,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{
-    App, Bounds, ContentMask, Element, GlobalElementId, Hsla, InspectorElementId, LayoutId, Pixels,
-    SharedString, Style, TimedTransformation, Transformation, TransformationMatrix, Window, size,
-};
+use gpui::{Bounds, ContentMask, Hsla, Pixels, SharedString, TransformationMatrix, Window};
 
 use crate::primitives::icon_glyphs::{glyph, icons};
 
@@ -22,6 +21,7 @@ icons! {
     SidebarLeft => "sidebar.left", "<rect x=\"1.75\" y=\"2.75\" width=\"12.5\" height=\"10.5\" rx=\"2.5\"/><path d=\"M6 2.75v10.5M3.6 5.4h.9M3.6 7.4h.9\"/>";
     ChevronLeft => "chevron.left", "<path d=\"M10 2.75 4.75 8 10 13.25\"/>";
     ChevronRight => "chevron.right", "<path d=\"M6 2.75 11.25 8 6 13.25\"/>";
+    ChevronRightDouble => "chevron.right.2", "<path d=\"M2.5 2.75 7.75 8 2.5 13.25M8.25 2.75 13.5 8 8.25 13.25\"/>";
     ChevronDown => "chevron.down", "<path d=\"M3.25 5.75 8 10.5l4.75-4.75\"/>";
     ChevronUp => "chevron.up", "<path d=\"M3.25 10.25 8 5.5l4.75 4.75\"/>";
     Reload => "arrow.clockwise", "<path d=\"M13.5 8A5.5 5.5 0 1 1 8 2.5c1.54 0 3.02.62 4.12 1.68l1.38 1.32\"/><path d=\"M13.5 2.25V5.5h-3.25\"/>";
@@ -253,6 +253,77 @@ icons! {
     Tree => "tree", "<path d=\"M8 1.5a3.25 3.25 0 0 0-3.15 2.45A3.1 3.1 0 0 0 4.5 10.2h7a3.1 3.1 0 0 0-.35-6.25A3.25 3.25 0 0 0 8 1.5Z\"/><path d=\"M8 14.5V7.25M8 10.25 6 8.5M8 9.25l1.75-1.5\"/>";
     Trophy => "trophy", "<path d=\"M4.25 2h7.5v3.75a3.75 3.75 0 0 1-7.5 0Z\"/><path d=\"M4.25 3.25h-1.5v.75a2.75 2.75 0 0 0 2.1 2.65M11.75 3.25h1.5v.75a2.75 2.75 0 0 1-2.1 2.65M8 9.5v2.25M5.25 14.25h5.5M6.25 14.25l.4-2.5h2.7l.4 2.5\"/>";
     WrenchAndScrewdriver => "wrench.and.screwdriver", "<path d=\"M10.9 1.9a3.1 3.1 0 0 0-3.8 4l-4.6 4.6a1.4 1.4 0 0 0 2 2l4.6-4.6a3.1 3.1 0 0 0 4-3.8l-1.8 1.8-1.6-.4-.4-1.6Z\" stroke-width=\"1.25\"/><path d=\"M2.25 2.25l.9-.4 4.1 4.1M9.6 8.4l4.1 4.1a1.1 1.1 0 0 1-1.55 1.55L8.05 9.95\" stroke-width=\"1.25\"/>";
+    ExitRectangle => "rectangle.portrait.and.arrow.right", "<path d=\"M9 4V3a1.5 1.5 0 0 0-1.5-1.5H3A1.5 1.5 0 0 0 1.5 3v10A1.5 1.5 0 0 0 3 14.5h4.5A1.5 1.5 0 0 0 9 13v-1M6 8h8.5M11.5 5l3 3-3 3\"/>";
+    Save => "square.and.arrow.down", "<path d=\"M2.25 6.5v6a1.75 1.75 0 0 0 1.75 1.75h8a1.75 1.75 0 0 0 1.75-1.75v-6M8 1.5v8.75M4.75 7 8 10.25 11.25 7\"/>";
+    SaveCopy => "square.and.arrow.down.on.square", "<path d=\"M1.5 10V3a1.5 1.5 0 0 1 1.5-1.5h4M4.5 7v6a1.5 1.5 0 0 0 1.5 1.5h7a1.5 1.5 0 0 0 1.5-1.5V7M9.5 2v8.5M7 8l2.5 2.5L12 8\"/>";
+    Translate => "translate", "<path d=\"M1.5 4h8M5.5 1.75V4M8 4Q7 9 1.75 11.75M3.5 6.25q1.25 2.5 3.5 4M8.25 14.25 11.5 6l3.25 8.25M9.5 11.5h4\"/>";
+    Windows => "rectangle.on.rectangle", "<path d=\"M1.25 9.75V3.5a1.5 1.5 0 0 1 1.5-1.5h7.5a1.5 1.5 0 0 1 1.5 1.5\"/><rect x=\"4.25\" y=\"5.25\" width=\"10.5\" height=\"8.75\" rx=\"1.5\"/>";
+    ShareWindow => "rectangle.inset.filled.on.rectangle", "<path d=\"M1.25 9.75V3.5a1.5 1.5 0 0 1 1.5-1.5h7.5a1.5 1.5 0 0 1 1.5 1.5\"/><rect x=\"4.25\" y=\"5.25\" width=\"10.5\" height=\"8.75\" rx=\"1.5\"/><rect x=\"6.25\" y=\"7.25\" width=\"6.5\" height=\"4.75\" rx=\"0.65\" fill=\"#000\" stroke=\"none\"/>";
+    AddWindow => "plus.rectangle.on.rectangle", "<path d=\"M1.25 9.75V3.5a1.5 1.5 0 0 1 1.5-1.5h7.5a1.5 1.5 0 0 1 1.5 1.5\"/><rect x=\"4.25\" y=\"5.25\" width=\"10.5\" height=\"8.75\" rx=\"1.5\"/><path d=\"M7.5 9.5h4M9.5 7.5v4\"/>";
+    WindowOverlay => "macwindow.on.rectangle", "<path d=\"M1.25 9.75V3.5a1.5 1.5 0 0 1 1.5-1.5h7.5a1.5 1.5 0 0 1 1.5 1.5\"/><rect x=\"4.25\" y=\"5.25\" width=\"10.5\" height=\"8.75\" rx=\"1.5\"/><path d=\"M4.25 8.25h10.5\"/>";
+    SplitThree => "rectangle.split.3x1", "<rect x=\"1.75\" y=\"2.75\" width=\"12.5\" height=\"10.5\" rx=\"2\"/><path d=\"M6 2.75v10.5M10 2.75v10.5\"/>";
+    Unsplit => "rectangle.split.2x1.slash", "<path d=\"M1.5 1.5l13 13M5.75 2.75h6.5a2 2 0 0 1 2 2v6M10.25 13.25h-6.5a2 2 0 0 1-2-2v-6M8 2.75v2.5M8 10.75v2.5\"/>";
+    InsetRight => "rectangle.righthalf.inset.filled", "<rect x=\"1.75\" y=\"2.75\" width=\"12.5\" height=\"10.5\" rx=\"2\"/><rect x=\"8\" y=\"4.75\" width=\"4.25\" height=\"6.5\" rx=\"0.75\" fill=\"#000\" stroke=\"none\"/>";
+    InsetBottom => "rectangle.bottomhalf.inset.filled", "<rect x=\"1.75\" y=\"2.75\" width=\"12.5\" height=\"10.5\" rx=\"2\"/><rect x=\"3.75\" y=\"8\" width=\"8.5\" height=\"3.25\" rx=\"0.75\" fill=\"#000\" stroke=\"none\"/>";
+    MoveSplitLeft => "rectangle.lefthalf.inset.filled.arrow.left", "<rect x=\"1.75\" y=\"2.75\" width=\"12.5\" height=\"10.5\" rx=\"2\"/><rect x=\"3.5\" y=\"4.75\" width=\"3\" height=\"6.5\" rx=\"0.75\" fill=\"#000\" stroke=\"none\"/><path d=\"M12.25 8H8.5M10.5 6l-2 2 2 2\"/>";
+    MoveSplitRight => "rectangle.righthalf.inset.filled.arrow.right", "<rect x=\"1.75\" y=\"2.75\" width=\"12.5\" height=\"10.5\" rx=\"2\"/><rect x=\"9.5\" y=\"4.75\" width=\"3\" height=\"6.5\" rx=\"0.75\" fill=\"#000\" stroke=\"none\"/><path d=\"M3.75 8H7.5M5.5 6l2 2-2 2\"/>";
+    RectangleStack => "rectangle.stack", "<rect x=\"1.75\" y=\"6.75\" width=\"12.5\" height=\"7.5\" rx=\"1.5\"/><path d=\"M3.25 4.25h9.5M5 1.75h6\"/>";
+    SquareStack => "square.stack", "<rect x=\"3.25\" y=\"5\" width=\"9.5\" height=\"9.5\" rx=\"2\"/><path d=\"M4.25 2.75h7.5M5.75 1h4.5\"/>";
+    WindowGroup => "rectangle.3.group", "<rect x=\"1.5\" y=\"2.5\" width=\"5\" height=\"11\" rx=\"1\"/><rect x=\"9\" y=\"2.5\" width=\"5.5\" height=\"4.25\" rx=\"1\"/><rect x=\"9\" y=\"9.25\" width=\"5.5\" height=\"4.25\" rx=\"1\"/>";
+    Dock => "dock.rectangle", "<rect x=\"1.75\" y=\"2.75\" width=\"12.5\" height=\"10.5\" rx=\"2\"/><rect x=\"4.25\" y=\"9\" width=\"7.5\" height=\"2.5\" rx=\"1\" fill=\"#000\" stroke=\"none\"/>";
+    App => "app", "<rect x=\"1.75\" y=\"1.75\" width=\"12.5\" height=\"12.5\" rx=\"3.25\"/>";
+    AppBadge => "app.badge", "<path d=\"M7.5 1.75h-2.5A3.25 3.25 0 0 0 1.75 5v6A3.25 3.25 0 0 0 5 14.25h6A3.25 3.25 0 0 0 14.25 11V8.5\"/><circle cx=\"12.25\" cy=\"3.75\" r=\"2.75\" fill=\"#000\" stroke=\"none\"/>";
+    ArrowUpForward => "arrow.up.forward", "<path d=\"M3.75 12.25 12.25 3.75M5.5 3.75h6.75v6.75\"/>";
+    OpenApp => "arrow.up.forward.app", "<rect x=\"1.75\" y=\"1.75\" width=\"12.5\" height=\"12.5\" rx=\"3.25\"/><path d=\"M5.5 10.5l5-5M5.75 5.5h4.75v4.75\"/>";
+    MoveTo => "arrow.up.forward.square", "<rect x=\"2\" y=\"2\" width=\"12\" height=\"12\" rx=\"2\"/><path d=\"M5.5 10.5l5-5M5.75 5.5h4.75v4.75\"/>";
+    XMarkSquare => "xmark.square", "<rect x=\"2\" y=\"2\" width=\"12\" height=\"12\" rx=\"2\"/><path d=\"M5.75 5.75l4.5 4.5M10.25 5.75l-4.5 4.5\"/>";
+    Circle => "circle", "<circle cx=\"8\" cy=\"8\" r=\"6.25\"/>";
+    XMarkCircle => "xmark.circle", "<circle cx=\"8\" cy=\"8\" r=\"6.25\"/><path d=\"M5.75 5.75l4.5 4.5M10.25 5.75l-4.5 4.5\"/>";
+    XMarkCircleFill => "xmark.circle.fill", "<defs><mask id=\"c\"><rect width=\"16\" height=\"16\" fill=\"#fff\"/><path d=\"M5.75 5.75l4.5 4.5M10.25 5.75l-4.5 4.5\"/></mask></defs><g mask=\"url(#c)\"><circle cx=\"8\" cy=\"8\" r=\"6.75\" fill=\"#000\" stroke=\"none\"/></g>";
+    MinusCircle => "minus.circle", "<circle cx=\"8\" cy=\"8\" r=\"6.25\"/><path d=\"M5 8h6\"/>";
+    EllipsisCircle => "ellipsis.circle", "<circle cx=\"8\" cy=\"8\" r=\"6.25\"/><circle cx=\"4.75\" cy=\"8\" r=\"0.9\" fill=\"#000\" stroke=\"none\"/><circle cx=\"8\" cy=\"8\" r=\"0.9\" fill=\"#000\" stroke=\"none\"/><circle cx=\"11.25\" cy=\"8\" r=\"0.9\" fill=\"#000\" stroke=\"none\"/>";
+    ArrowRightCircle => "arrow.right.circle", "<circle cx=\"8\" cy=\"8\" r=\"6.25\"/><path d=\"M4.75 8h6.5M8.5 5.25 11.25 8 8.5 10.75\"/>";
+    UndoCircleFill => "arrow.uturn.backward.circle.fill", "<defs><mask id=\"c\"><rect width=\"16\" height=\"16\" fill=\"#fff\"/><path d=\"M7.25 4.75 4.75 7.25l2.5 2.5M4.75 7.25h4a2.5 2.5 0 0 1 2.5 2.5v1.5\"/></mask></defs><g mask=\"url(#c)\"><circle cx=\"8\" cy=\"8\" r=\"6.75\" fill=\"#000\" stroke=\"none\"/></g>";
+    CheckSealFill => "checkmark.seal.fill", "<defs><mask id=\"c\"><rect width=\"16\" height=\"16\" fill=\"#fff\"/><path d=\"M5 8.25 7.1 10.35 11 6\"/></mask></defs><g mask=\"url(#c)\"><path d=\"M8 1 10 2.25 12.5 2.5 13 5 15 7 14 9.25 14 11.75 11.5 12.5 10 14.75 8 14 6 14.75 4.5 12.5 2 11.75 2 9.25 1 7 3 5 3.5 2.5 6 2.25Z\" fill=\"#000\" stroke=\"none\"/></g>";
+    CheckShield => "checkmark.shield", "<path d=\"M8 1.75 13 3.75v3.9c0 3.15-2.1 5.6-5 6.6-2.9-1-5-3.45-5-6.6v-3.9Z\"/><path d=\"M5 8.25 7.1 10.35 11 6\"/>";
+    CheckShieldFill => "checkmark.shield.fill", "<defs><mask id=\"c\"><rect width=\"16\" height=\"16\" fill=\"#fff\"/><path d=\"M5 8.25 7.1 10.35 11 6\"/></mask></defs><g mask=\"url(#c)\"><path d=\"M8 1.75 13 3.75v3.9c0 3.15-2.1 5.6-5 6.6-2.9-1-5-3.45-5-6.6v-3.9Z\" fill=\"#000\"/></g>";
+    PlayCircleFill => "play.circle.fill", "<defs><mask id=\"c\"><rect width=\"16\" height=\"16\" fill=\"#fff\"/><path d=\"M6.5 5 11.5 8 6.5 11Z\" fill=\"#000\" stroke=\"none\"/></mask></defs><g mask=\"url(#c)\"><circle cx=\"8\" cy=\"8\" r=\"6.75\" fill=\"#000\" stroke=\"none\"/></g>";
+    PlayRectangle => "play.rectangle", "<rect x=\"1.75\" y=\"2.75\" width=\"12.5\" height=\"10.5\" rx=\"2\"/><path d=\"M6.5 5 11.5 8 6.5 11Z\" fill=\"#000\" stroke=\"none\"/>";
+    PlayRectangleFill => "play.rectangle.fill", "<defs><mask id=\"c\"><rect width=\"16\" height=\"16\" fill=\"#fff\"/><path d=\"M6.5 5 11.5 8 6.5 11Z\" fill=\"#000\" stroke=\"none\"/></mask></defs><g mask=\"url(#c)\"><rect x=\"1\" y=\"2\" width=\"14\" height=\"12\" rx=\"2.5\" fill=\"#000\" stroke=\"none\"/></g>";
+    Reset => "arrow.counterclockwise", "<path d=\"M2.5 6A5.75 5.75 0 1 1 2.5 10M2.5 2.25V6h3.75\"/>";
+    PullRequest => "arrow.triangle.pull", "<circle cx=\"3\" cy=\"3\" r=\"1.6\"/><circle cx=\"3\" cy=\"13\" r=\"1.6\"/><circle cx=\"13\" cy=\"13\" r=\"1.6\"/><path d=\"M3 4.6v6.8M13 11.4V6a2.5 2.5 0 0 0-2.5-2.5H7.25M9.5 1.25 7.25 3.5 9.5 5.75\"/>";
+    FolderBadgeMinus => "folder.badge.minus", "<path d=\"M8.5 13.25H3.25a1.5 1.5 0 0 1-1.5-1.5v-7.5a1.5 1.5 0 0 1 1.5-1.5h3l1.5 1.75h5a1.5 1.5 0 0 1 1.5 1.5v3.5M10.5 12.5h4\"/>";
+    CalendarBadgePlus => "calendar.badge.plus", "<path d=\"M8.5 13.75h-5A1.75 1.75 0 0 1 1.75 12V4.75A1.75 1.75 0 0 1 3.5 3h9a1.75 1.75 0 0 1 1.75 1.75V8M5 1.5v3M11 1.5v3M1.75 6.5h12.5M12.25 10v4.5M10 12.25h4.5\"/>";
+    DownloadDoc => "arrow.down.doc", "<path d=\"M9 1.5H4.5A1.5 1.5 0 0 0 3 3v10a1.5 1.5 0 0 0 1.5 1.5h7A1.5 1.5 0 0 0 13 13V5.5ZM9 1.5v4h4\"/><path d=\"M7.75 6.75v5M5.75 9.75l2 2 2-2\"/>";
+    ZippedDoc => "doc.zipper", "<path d=\"M9 1.5H4.5A1.5 1.5 0 0 0 3 3v10a1.5 1.5 0 0 0 1.5 1.5h7A1.5 1.5 0 0 0 13 13V5.5ZM9 1.5v4h4\"/><path d=\"M6 2v1M7 4.5v1M6 7v1\"/><rect x=\"5.75\" y=\"10\" width=\"2\" height=\"2\" rx=\"0.5\"/>";
+    LockDoc => "lock.doc", "<path d=\"M9 1.5H4.5A1.5 1.5 0 0 0 3 3v10a1.5 1.5 0 0 0 1.5 1.5h7A1.5 1.5 0 0 0 13 13V5.5ZM9 1.5v4h4\"/><rect x=\"5.75\" y=\"9\" width=\"4.5\" height=\"3\" rx=\"0.65\"/><path d=\"M6.75 9v-.75a1.25 1.25 0 0 1 2.5 0V9\"/>";
+    LockShield => "lock.shield", "<path d=\"M8 1.75 13 3.75v3.9c0 3.15-2.1 5.6-5 6.6-2.9-1-5-3.45-5-6.6v-3.9Z\"/><rect x=\"5.75\" y=\"7.5\" width=\"4.5\" height=\"3.5\" rx=\"0.8\"/><path d=\"M6.75 7.5V6.25a1.25 1.25 0 0 1 2.5 0V7.5\"/>";
+    DocClipboard => "doc.on.clipboard", "<rect x=\"4.5\" y=\"1.5\" width=\"5\" height=\"2.75\" rx=\"1\"/><path d=\"M4.5 2.75H3a1 1 0 0 0-1 1V13a1 1 0 0 0 1 1h2M9.5 2.75H11a1 1 0 0 1 1 1v.75\"/><rect x=\"7.25\" y=\"6.5\" width=\"6.75\" height=\"8\" rx=\"1\"/><path d=\"M9.5 9.25h2.25M9.5 11.75h1.5\"/>";
+    Paperclip => "paperclip", "<path d=\"M12.5 7.25 6.75 13A3.5 3.5 0 0 1 1.8 8.05l6.1-6.1a2.4 2.4 0 0 1 3.4 3.4L5.25 11.4a1.25 1.25 0 0 1-1.77-1.77L9 4.1\"/>";
+    Printer => "printer", "<rect x=\"4\" y=\"9\" width=\"8\" height=\"5.25\" rx=\"0.5\"/><path d=\"M4 11.5H2.75A1.5 1.5 0 0 1 1.25 10V6.75a1.5 1.5 0 0 1 1.5-1.5h10.5a1.5 1.5 0 0 1 1.5 1.5V10a1.5 1.5 0 0 1-1.5 1.5H12M4 5.25v-3.5h8v3.5M6.5 11.5h3\"/>";
+    Power => "power", "<path d=\"M8 1.5V8M4.5 3.75a5.75 5.75 0 1 0 7 0\"/>";
+    WandStars => "wand.and.stars", "<path d=\"M1.5 3.5l2-2L14 12l-2 2ZM5 7l2-2M11.5 1.5v4M9.5 3.5h4M3.5 10v4M1.5 12h4\"/>";
+    CloudWarning => "exclamationmark.icloud", "<path d=\"M4 13h8a3 3 0 0 0 .25-6 4.5 4.5 0 0 0-8.75-.75A3.4 3.4 0 0 0 4 13Z\"/><path d=\"M8 5.5v2.75M8 10.5v.1\"/>";
+    CloudDownload => "icloud.and.arrow.down", "<path d=\"M5 12.25H4A3 3 0 0 1 3.75 6a4.35 4.35 0 0 1 8.5.5 2.9 2.9 0 0 1-.25 5.75h-1M8 7v7.5M5.5 12l2.5 2.5 2.5-2.5\"/>";
+    SpeakerLoudFill => "speaker.wave.3.fill", "<path d=\"M1 6h2L7 2.5v11L3 10H1Z\" fill=\"#000\" stroke=\"none\"/><path d=\"M9 6.5a2.5 2.5 0 0 1 0 3M11 4.75a5.25 5.25 0 0 1 0 6.5M13 3a8 8 0 0 1 0 10\"/>";
+    QuoteBubbleFill => "quote.bubble.fill", "<defs><mask id=\"c\"><rect width=\"16\" height=\"16\" fill=\"#fff\"/><circle cx=\"5.75\" cy=\"6\" r=\"1.4\" fill=\"#000\" stroke=\"none\"/><circle cx=\"10.25\" cy=\"6\" r=\"1.4\" fill=\"#000\" stroke=\"none\"/><path d=\"M6.25 6.5q0 2-1.5 2.75M10.75 6.5q0 2-1.5 2.75\"/></mask></defs><g mask=\"url(#c)\"><path d=\"M3.5 1.75h9a2.75 2.75 0 0 1 2.75 2.75v5a2.75 2.75 0 0 1-2.75 2.75h-5l-4 2.5v-2.5A2.75 2.75 0 0 1 .75 9.5v-5A2.75 2.75 0 0 1 3.5 1.75Z\" fill=\"#000\" stroke=\"none\"/></g>";
+    BatteryLow => "battery.25", "<rect x=\"1.25\" y=\"4.25\" width=\"12\" height=\"7.5\" rx=\"1.75\"/><path d=\"M15 7v2\"/><rect x=\"2.75\" y=\"5.75\" width=\"2.5\" height=\"4\" rx=\"0.5\" fill=\"#000\" stroke=\"none\"/>";
+    BatteryCharging => "battery.100.bolt", "<rect x=\"1.25\" y=\"4.25\" width=\"12\" height=\"7.5\" rx=\"1.75\"/><path d=\"M15 7v2\"/><path d=\"M8.75 4.75 4.5 8.5H7l-1.25 3L10 7.25H7.5Z\" fill=\"#000\" stroke=\"none\"/>";
+    RadioWaves => "dot.radiowaves.left.and.right", "<path d=\"M4.75 4.75a4.6 4.6 0 0 0 0 6.5M11.25 4.75a4.6 4.6 0 0 1 0 6.5M2.75 2.75a7.5 7.5 0 0 0 0 10.5M13.25 2.75a7.5 7.5 0 0 1 0 10.5\"/><circle cx=\"8\" cy=\"8\" r=\"1.65\" fill=\"#000\" stroke=\"none\"/>";
+    AntennaOff => "antenna.radiowaves.left.and.right.slash", "<path d=\"M1.5 1.5l13 13M8 10.75v3.5M4 6.5a4 4 0 0 0 .75 4.5M11.25 4.75a4.5 4.5 0 0 1 1 4.25M2 4.75a7.25 7.25 0 0 0 1 8.5M13 2.75a7.25 7.25 0 0 1 1.25 8.5\"/>";
+    CableConnector => "cable.connector", "<rect x=\"4.25\" y=\"5.5\" width=\"7.5\" height=\"5.75\" rx=\"1.25\"/><path d=\"M5.75 5.5V1.75h4.5V5.5M8 11.25v3.5M6.75 8.25h2.5\"/>";
+    Processor => "cpu", "<rect x=\"3\" y=\"3\" width=\"10\" height=\"10\" rx=\"1.25\"/><rect x=\"5.75\" y=\"5.75\" width=\"4.5\" height=\"4.5\" rx=\"0.5\"/><path d=\"M5 1v2M8 1v2M11 1v2M5 13v2M8 13v2M11 13v2M1 5h2M1 8h2M1 11h2M13 5h2M13 8h2M13 11h2\"/>";
+    Network => "network", "<circle cx=\"8\" cy=\"8\" r=\"6.25\"/><path d=\"M2 6h12M2 10h12M8 1.75Q2.5 8 8 14.25Q13.5 8 8 1.75Z\"/>";
+    ExternalDrive => "externaldrive", "<rect x=\"1.5\" y=\"8.25\" width=\"13\" height=\"5\" rx=\"1.5\"/><path d=\"M1.75 9 4 3.5q.25-.75 1.25-.75h5.5q1 0 1.25.75L14.25 9M4 10.75h.25M10 10.75h2\"/>";
+    InternalDrive => "internaldrive", "<rect x=\"2.75\" y=\"1.5\" width=\"10.5\" height=\"13\" rx=\"1.75\"/><circle cx=\"8\" cy=\"7.25\" r=\"3\"/><path d=\"M8 7.25l3.25 4.5\"/>";
+    Gyroscope => "gyroscope", "<circle cx=\"8\" cy=\"8\" r=\"5\"/><path d=\"M2 2l12 12M2.5 8.25Q.5 11.5 2 13T8 12M13.5 7.75Q15.5 4.5 14 3T8 4M3 13 13 3\"/>";
+    Headset => "visionpro", "<path d=\"M2 5Q3 3.5 8 3.5T14 5q1.5 2.75.25 6a2.5 2.5 0 0 1-3.75.75L9 10.5q-1-1-2 0l-1.5 1.25A2.5 2.5 0 0 1 1.75 11Q.5 7.75 2 5ZM4 6.5Q8 5 12 6.5\"/>";
+    HandRaised => "hand.raised", "<path d=\"M5 9V3.5a1.1 1.1 0 0 1 2.2 0V7 2.25a1.1 1.1 0 0 1 2.2 0V7 3.25a1.1 1.1 0 0 1 2.2 0V8 5.5a1.1 1.1 0 0 1 2.2 0V10a4.5 4.5 0 0 1-4.5 4.5H8q-2 0-3.5-2L1.75 8.75q-1-2.25 1.25-1.5Z\"/>";
+    Cursor => "cursorarrow", "<path d=\"M2.75 1.5 14 8.25l-5 .75 2.5 4.25-2.5 1.5-2.5-4.5L3 13Z\"/>";
+    PianoKeys => "pianokeys", "<rect x=\"1.75\" y=\"2.75\" width=\"12.5\" height=\"10.5\" rx=\"2\"/><path d=\"M6 2.75v10.5M10 2.75v10.5\"/><rect x=\"4.75\" y=\"3\" width=\"2.5\" height=\"5.75\" rx=\"0.35\" fill=\"#000\" stroke=\"none\"/><rect x=\"8.75\" y=\"3\" width=\"2.5\" height=\"5.75\" rx=\"0.35\" fill=\"#000\" stroke=\"none\"/>";
+    MapPin => "mappin.and.ellipse", "<circle cx=\"8\" cy=\"4\" r=\"2.5\"/><path d=\"M8 6.5v5M4.75 9.25C.25 10 0 14.5 8 14.5S15.75 10 11.25 9.25\"/>";
+    PersonKey => "person.badge.key", "<circle cx=\"6\" cy=\"5\" r=\"2.75\"/><path d=\"M1.5 13.5a4.5 4.5 0 0 1 6.75-3.9M13 10l-4.25 4.25M10.25 12.75l1 1\"/><circle cx=\"13\" cy=\"8.25\" r=\"1.85\"/>";
+    PersonClock => "person.crop.circle.badge.clock", "<path d=\"M7.75 13.75A6 6 0 1 1 13.5 7M3 11.25q1.75-2.5 5-2.25M12 10.5v1.75h1.25\"/><circle cx=\"7.25\" cy=\"5.75\" r=\"1.75\"/><circle cx=\"12\" cy=\"12\" r=\"3\"/>";
 }
 
 pub struct IconElement {
@@ -526,93 +597,6 @@ impl IconElement {
     }
 }
 
-impl Element for IconElement {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn request_layout(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, Self::RequestLayoutState) {
-        let style = Style {
-            size: size(self.size.into(), self.size.into()),
-            flex_shrink: 0.0,
-            ..Style::default()
-        };
-        (window.request_layout(style, [], cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        _bounds: Bounds<Pixels>,
-        _request_layout: &mut Self::RequestLayoutState,
-        _window: &mut Window,
-        _cx: &mut App,
-    ) -> Self::PrepaintState {
-    }
-
-    fn paint(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _request_layout: &mut Self::RequestLayoutState,
-        _prepaint: &mut Self::PrepaintState,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        if self.color.a <= 0.0 {
-            return;
-        }
-        if let Some((glyph, fit)) = self.fitted_symbol(window) {
-            let placed = glyph_bounds(bounds, &glyph, window.scale_factor(), self.centres_ink);
-            let painted = match (&self.pieces, self.spin) {
-                (Some(pieces), _) => {
-                    self.paint_pieces(pieces, glyph, (bounds, placed), fit, window)
-                }
-                (None, spin) => match spin {
-                    Some(turn) => window.paint_animated_image_mask(
-                        placed,
-                        glyph.image,
-                        0,
-                        TimedTransformation::rotation(turn, Transformation::default())
-                            .with_max_fps(30.0),
-                        self.color,
-                        cx,
-                    ),
-                    None => window.paint_image_mask(
-                        placed,
-                        glyph.image,
-                        0,
-                        TransformationMatrix::unit(),
-                        self.color,
-                    ),
-                },
-            };
-            match painted {
-                Ok(()) => return,
-                Err(error) => log::debug!("symbol {} failed to paint: {error}", self.icon.key()),
-            }
-        }
-        let painted = window.paint_svg(
-            bounds,
-            SharedString::new_static(self.icon.key()),
-            Some(self.icon.svg().as_bytes()),
-            TransformationMatrix::unit(),
-            self.color,
-            cx,
-        );
-        if let Err(error) = painted {
-            log::debug!("icon {} failed to paint: {error}", self.icon.key());
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
 
@@ -672,21 +656,11 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn every_icon_has_a_unique_key_and_a_well_formed_svg() {
+    fn every_icon_has_a_unique_key_and_draws_its_own_bundled_glyph() {
         let mut keys = HashSet::new();
         for icon in Icon::ALL {
             assert!(keys.insert(icon.key()), "{icon:?}");
-            let svg = icon.svg();
-            assert!(
-                svg.starts_with("<svg ") && svg.ends_with("</svg>"),
-                "{icon:?}"
-            );
-            assert_eq!(
-                svg.matches('<').count(),
-                svg.matches('>').count(),
-                "{icon:?}"
-            );
-            assert_eq!(svg.matches('"').count() % 2, 0, "{icon:?}");
+            crate::icon_picker::symbols::assert_draws_own_bundled_glyph(icon.symbol_name());
         }
         assert!(Icon::ALL.len() >= 70);
     }

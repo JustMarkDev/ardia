@@ -146,6 +146,12 @@ mod tests {
     }
 
     #[test]
+    fn bookmarks_bar_overflow_and_import_draw_without_system_symbols() {
+        assert_draws_own_bundled_glyph("chevron.right.2");
+        assert_draws_own_bundled_glyph("rectangle.portrait.and.arrow.right");
+    }
+
+    #[test]
     fn colors_pack_as_rgba() {
         assert_eq!(packed_rgba(gpui::white()), 0xffff_ffff);
         assert_eq!(packed_rgba(gpui::black().opacity(0.0)), 0x0000_0000);
