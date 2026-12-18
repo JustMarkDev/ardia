@@ -140,16 +140,16 @@ final class FileIcons {
   }
 }
 
-final class DownloadsPanel {
+final class DownloadsPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate {
   static let listLimit: CGFloat = 368
-  static let firstRows = 12
-  static let laterRows = 16
+  static let rowSpacing: CGFloat = 2
   private(set) static var rowsBuiltBeforeShowing = 0
 
   private(set) var body: DownloadsBody
   private var rows: [String: DownloadRow] = [:]
   private var structure: String
-  private var generation = 0
+  private weak var table: NSTableView?
+  private var heights: [Bool: CGFloat] = [:]
   let press: (String) -> Void
   let secondary: (String) -> Void
   var verify: DownloadRow.Verify = { _, reply in reply(false) }
@@ -169,18 +169,24 @@ final class DownloadsPanel {
   }
 
   func refresh(with next: DownloadsBody) -> Bool {
-    guard Self.structure(of: next) == structure,
+    guard next.items.count == body.items.count, Self.structure(of: next) == structure,
       zip(body.items, next.items).allSatisfy({ $0.path == $1.path && $0.identity == $1.identity })
     else { return false }
     body = next
-    next.items.forEach { rows[$0.id]?.update($0) }
+    if let table {
+      table.enumerateAvailableRowViews { row, index in
+        (row.view(atColumn: 0) as? DownloadRow)?.update(next.items[index])
+      }
+    } else {
+      next.items.forEach { rows[$0.id]?.update($0) }
+    }
     return true
   }
 
   func makeController(glass: Bool) -> NSViewController {
     structure = Self.structure(of: body)
     rows = [:]
-    generation += 1
+    Self.rowsBuiltBeforeShowing = 0
     let header = makeHeader()
     let list = makeList()
     let all = ClosureButton(title: "Show All Downloads")
@@ -211,56 +217,65 @@ final class DownloadsPanel {
       host.edgeInsets = NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
       return host
     }
-    let built = body.items.prefix(Self.firstRows).map(makeRow)
-    built.forEach { rows[$0.0.id] = $0.1 }
-    Self.rowsBuiltBeforeShowing = built.count
-    let stack = verticalStack(built.map { $0.1 }, spacing: 2)
-    stack.arrangedSubviews.forEach { fillWidth($0, of: stack) }
-    let later = body.items.dropFirst(Self.firstRows).map(\.id)
-    if later.isEmpty {
-      stack.layoutSubtreeIfNeeded()
-      guard stack.fittingSize.height > Self.listLimit else { return stack }
-    } else {
-      appendLater(later, to: stack, generation: generation)
+    var height = -Self.rowSpacing
+    for item in body.items {
+      height += rowHeight(item) + Self.rowSpacing
+      if height > Self.listLimit { break }
     }
+    if height <= Self.listLimit {
+      let built = body.items.map { item in
+        let row = rows[item.id] ?? makeRow(item)
+        rows[item.id] = row
+        return row
+      }
+      let stack = verticalStack(built, spacing: Self.rowSpacing)
+      stack.arrangedSubviews.forEach { fillWidth($0, of: stack) }
+      return stack
+    }
+    let table = NSTableView()
+    table.headerView = nil
+    table.backgroundColor = .clear
+    table.style = .plain
+    table.selectionHighlightStyle = .none
+    table.intercellSpacing = NSSize(width: 0, height: Self.rowSpacing)
+    let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("download"))
+    column.resizingMask = .autoresizingMask
+    table.addTableColumn(column)
+    table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
+    table.delegate = self
+    table.dataSource = self
+    self.table = table
     let scroll = NSScrollView()
-    scroll.translatesAutoresizingMaskIntoConstraints = false
     scroll.drawsBackground = false
     scroll.hasVerticalScroller = true
     scroll.autohidesScrollers = true
     scroll.scrollerStyle = .overlay
-    let document = FlippedView()
-    document.translatesAutoresizingMaskIntoConstraints = false
-    document.addSubview(stack)
-    scroll.documentView = document
-    NSLayoutConstraint.activate([
-      stack.leadingAnchor.constraint(equalTo: document.leadingAnchor),
-      stack.trailingAnchor.constraint(equalTo: document.trailingAnchor),
-      stack.topAnchor.constraint(equalTo: document.topAnchor),
-      stack.bottomAnchor.constraint(equalTo: document.bottomAnchor),
-      document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
-      scroll.heightAnchor.constraint(lessThanOrEqualToConstant: Self.listLimit),
-    ])
-    let hug = scroll.heightAnchor.constraint(equalTo: document.heightAnchor)
-    hug.priority = .defaultLow
-    hug.isActive = true
+    scroll.documentView = table
+    scroll.heightAnchor.constraint(equalToConstant: Self.listLimit).isActive = true
     return scroll
   }
 
-  private func appendLater(_ ids: [String], to stack: NSStackView, generation: Int) {
-    DispatchQueue.main.async { [weak self, weak stack] in
-      guard let self, let stack, self.generation == generation else { return }
-      let current = Dictionary(self.body.items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-      for id in ids.prefix(Self.laterRows) {
-        guard let item = current[id] else { continue }
-        let (_, row) = self.makeRow(item)
-        self.rows[id] = row
-        stack.addArrangedSubview(row)
-        fillWidth(row, of: stack)
-      }
-      let rest = Array(ids.dropFirst(Self.laterRows))
-      if !rest.isEmpty { self.appendLater(rest, to: stack, generation: generation) }
-    }
+  func numberOfRows(in tableView: NSTableView) -> Int { body.items.count }
+
+  func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+    rowHeight(body.items[row])
+  }
+
+  private func rowHeight(_ item: DownloadItem) -> CGFloat {
+    let progress = item.progress != nil
+    if let height = heights[progress] { return height }
+    let row = makeRow(item)
+    rows[item.id] = row
+    let height = ceil(row.fittingSize.height)
+    heights[progress] = height
+    return height
+  }
+
+  func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+    let item = body.items[row]
+    guard let measured = rows.removeValue(forKey: item.id) else { return makeRow(item) }
+    measured.update(item)
+    return measured
   }
 
   private func fileIcon(_ item: DownloadItem) -> NSImageView {
@@ -285,7 +300,8 @@ final class DownloadsPanel {
     linkButton(title) { [press = self.press] in press(id) }
   }
 
-  private func makeRow(_ item: DownloadItem) -> (DownloadItem, DownloadRow) {
+  private func makeRow(_ item: DownloadItem) -> DownloadRow {
+    Self.rowsBuiltBeforeShowing += 1
     let icon = fileIcon(item)
     icon.translatesAutoresizingMaskIntoConstraints = false
     icon.alphaValue = item.exists ? 1 : 0.45
@@ -379,6 +395,6 @@ final class DownloadsPanel {
     row.onSecondary = { [secondary = self.secondary] in secondary("row:\(item.id)") }
     row.setAccessibilityElement(true)
     row.setAccessibilityLabel("\(item.name), \(item.status)")
-    return (item, row)
+    return row
   }
 }

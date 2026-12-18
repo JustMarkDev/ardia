@@ -100,10 +100,77 @@ struct NativePopoverProbe {
     }
   }
 
+  static func checkDownloadHistory(_ window: NSWindow) {
+    let items = (0..<240).map { (index: Int) -> DownloadItem in
+      DownloadItem(
+        id: String(index), name: "Report \(index).pdf", status: "2 MB", path: "", identity: nil,
+        progress: index == 0 ? Float(0.5) : nil, paused: false, blocked: false, done: index != 0,
+        exists: true, downloading: index == 0)
+    }
+    for count in [7, 8] {
+      let active = items.prefix(count).map { item in
+        DownloadItem(
+          id: item.id, name: item.name, status: item.status, path: "", identity: nil,
+          progress: 0.5, paused: false, blocked: false, done: false, exists: true, downloading: true)
+      }
+      let body = DownloadsBody(items: active, clearable: true, clear: "clear", all: "all")
+      let panel = DownloadsPanel(body: body, press: { _ in }, secondary: { _ in })
+      window.contentViewController = panel.makeController(glass: false)
+      window.contentView!.layoutSubtreeIfNeeded()
+      precondition(DownloadsPanel.rowsBuiltBeforeShowing <= count, "built active downloads twice")
+    }
+    let body = DownloadsBody(items: items, clearable: true, clear: "clear", all: "all")
+    var actions: [String] = []
+    let panel = DownloadsPanel(body: body, press: { actions.append($0) }, secondary: { _ in })
+    let controller = panel.makeController(glass: false)
+    window.contentViewController = controller
+    window.level = NSWindow.Level(rawValue: -1000000)
+    window.alphaValue = 0
+    window.orderBack(nil)
+    defer { window.orderOut(nil) }
+    func descendants<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
+      if let match = view as? T { return [match] }
+      return view.subviews.flatMap { descendants(type, in: $0) }
+    }
+    let scroll = descendants(NSScrollView.self, in: controller.view).first!
+    let document = scroll.documentView!
+    func shownRows() -> [DownloadRow] {
+      controller.view.layoutSubtreeIfNeeded()
+      let rows = descendants(DownloadRow.self, in: document)
+      precondition(rows.count <= 16, "laid out \(rows.count) download rows for one screen")
+      return rows.filter { !$0.visibleRect.isEmpty }
+    }
+    var drained = false
+    DispatchQueue.main.async { drained = true }
+    while !drained { RunLoop.main.run(mode: .default, before: .distantFuture) }
+    let first = shownRows()
+    precondition(first.contains { $0.accessibilityLabel() == "Report 0.pdf, 2 MB" })
+    var updated = items
+    updated[0] = DownloadItem(
+      id: "0", name: "Report 0.pdf", status: "3 MB", path: "", identity: nil,
+      progress: 0.75, paused: false, blocked: false, done: false, exists: true, downloading: true)
+    precondition(panel.refresh(with: DownloadsBody(items: updated, clearable: true, clear: "clear", all: "all")))
+    precondition(descendants(NSProgressIndicator.self, in: document).first?.doubleValue == 0.75)
+    document.scrollToEndOfDocument(nil)
+    let last = shownRows().first { $0.accessibilityLabel() == "Report 239.pdf, 2 MB" }!
+    let point = last.convert(NSPoint(x: 30, y: last.bounds.midY), to: nil)
+    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+      window.sendEvent(NSEvent.mouseEvent(
+        with: type, location: point, modifierFlags: [], timestamp: 1,
+        windowNumber: window.windowNumber, context: nil, eventNumber: 1,
+        clickCount: 1, pressure: 1)!)
+    }
+    precondition(actions == ["open:239"], "last row actions: \(actions)")
+    withExtendedLifetime(panel) {}
+  }
+
   static func main() {
     let app = PopoverTestApp.shared as! PopoverTestApp
     app.setActivationPolicy(.prohibited)
     precondition(!app.anchor.isVisible)
+    checkDownloadHistory(AnchorWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 300, height: 458),
+      styleMask: [.borderless], backing: .buffered, defer: false))
     checkDownloadGestures(AnchorWindow(
       contentRect: NSRect(x: 0, y: 0, width: 300, height: 150),
       styleMask: [.borderless], backing: .buffered, defer: false))

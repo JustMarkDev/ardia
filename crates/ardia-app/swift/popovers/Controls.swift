@@ -32,10 +32,6 @@ func makeLabel(
   return field
 }
 
-final class FlippedView: NSView {
-  override var isFlipped: Bool { true }
-}
-
 final class FilledView: NSView {
   var fill: NSColor
   init(fill: NSColor, radius: CGFloat) {
