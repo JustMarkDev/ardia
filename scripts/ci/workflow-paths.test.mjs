@@ -257,6 +257,28 @@ test("desktop packaging plans even for foreign OS sources so skipped builds can 
   }
 });
 
+test("desktop workflows explicitly filter blobs for every sparse checkout", () => {
+  for (const name of ["gpui.yml", "linux.yml", "windows.yml"]) {
+    const { jobs } = YAML.parse(workflow(name));
+    for (const [id, job] of Object.entries(jobs)) {
+      for (const step of job.steps ?? []) {
+        if (!step.uses?.startsWith("actions/checkout@") || !step.with?.["sparse-checkout"]) continue;
+        assert.equal(step.with.filter, "blob:none", `${name} ${id}`);
+      }
+    }
+  }
+});
+
+test("GPUI builds, test shards and planner tests check out the same sources", () => {
+  const { jobs } = YAML.parse(workflow("gpui.yml"));
+  const sources = (id) => jobs[id].steps.find((step) => step.uses?.startsWith("actions/checkout@")).with["sparse-checkout"];
+  const paths = sources("macos");
+  assert.ok(paths);
+  for (const id of ["planner-tests", "linux", "linux-test", "bundle", "windows-lint", "windows-build", "windows"]) {
+    assert.equal(sources(id), paths, id);
+  }
+});
+
 test("gpui.yml combines the draft policy and independent macOS scopes", () => {
   const text = workflow("gpui.yml");
   assert.match(text, /^  pull_request:\n    types: \[opened, synchronize, reopened, ready_for_review\]$/m);
