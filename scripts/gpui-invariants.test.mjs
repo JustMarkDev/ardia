@@ -3419,6 +3419,13 @@ test("Linux ardia-launch agrees with the Rust plugin store and legacy CLI instal
   assert.doesNotMatch(programs, /pub fn withdraw[\s\S]*?if keep_copy\s*\{\s*unlink_plugin\(plugin, places\);\s*return;\s*\}/, "keep_copy withdraw must not return before clearing current");
 });
 
+test("extension popups carry the still-selected action tab to the desktop host", () => {
+  const popup = functionBody(production(read(`${app}/extensions.rs`)), "open_extension_popup");
+  assert.match(popup, /if self\.shown_tab\(window\)\.as_ref\(\) != Some\(tab\)\s*\{\s*return;\s*\}[\s\S]*?engine\.open_extension_view\(\s*engine_window,\s*engine_tab,/);
+  const open = functionBody(production(read(`${engine}/desktop_ops.rs`)), "open_extension_view_op");
+  assert.match(open, /"source"\s*:\s*source\b/);
+});
+
 test("inline New Tab search and command bar overlays stay properly ordered against extension popups and popovers", () => {
   const layers = production(read(`${ui}/window/overlay_layers.rs`));
   assert.match(layers, /\bpub const HERO_PANEL_PRIORITY:\s*usize\s*=\s*0;/);

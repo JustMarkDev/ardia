@@ -102,6 +102,8 @@ class WindowsApiV2Tests(unittest.TestCase):
                         create_in_profile.index('BrowserFor(parent, profile)'))
 
         finish = method_body(self.host, 'void Host::FinishOpenExtensionView(')
+        self.assertIn('BrowserOf(Find(source))', finish)
+        self.assertIn('kind == ardia::desktop::DesktopExtensionViewKind::kPopup', finish)
         self.assertIn('DesktopExtensionView::Open(', finish)
         self.assertLess(finish.index('MakeBareExtensionView('), finish.index('view->ShowInactive()'))
 

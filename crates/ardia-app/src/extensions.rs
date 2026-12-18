@@ -1045,8 +1045,12 @@ impl AppCoordinator {
             log::debug!("{extension_id} has no popup on {tab}");
             return;
         };
+        if self.shown_tab(window).as_ref() != Some(tab) {
+            return;
+        }
         let opened = match engine.open_extension_view(
             engine_window,
+            engine_tab,
             &url,
             profile,
             ExtensionViewKind::Popup,
@@ -1476,6 +1480,7 @@ impl AppCoordinator {
             Some(opened) => opened,
             None => match engine.open_extension_view(
                 engine_window,
+                engine_tab,
                 &url,
                 profile,
                 ExtensionViewKind::SidePanel,

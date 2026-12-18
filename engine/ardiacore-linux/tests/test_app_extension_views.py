@@ -44,10 +44,9 @@ class AppExtensionViewTests(unittest.TestCase):
                 hook = re.split(r'\n    (?:hooks\.|return hooks;)', hooks[start:], maxsplit=1)[0]
                 self.assertLess(hook.index(f'ardia::{helper}('),
                                 hook.index('host->NoteExtensionViewBrowser(host->BrowserOf(contents))'))
-        shown = body(self.host, 'Browser* ShownBrowserIn(')
-        self.assertLess(shown.index('extension_view_browsers_.find(window_handle)'),
-                        shown.index('for (const auto& [browser, hosted] : hosted_)'))
-        self.assertIn('acted->second->GetProfile() == profile', shown)
+        finish = body(self.host, 'void FinishOpenExtensionView(')
+        self.assertIn('BrowserOf(FindTab(source))', finish)
+        self.assertIn('kind == AppExtensionViewKind::kPopup', finish)
         closed = body(self.host, 'void OnBrowserClosed(')
         self.assertIn('extension_view_browsers_', closed)
         self.assertIn('extension_view_browsers_.erase(window_handle)', body(self.host, 'void DetachWindow('))

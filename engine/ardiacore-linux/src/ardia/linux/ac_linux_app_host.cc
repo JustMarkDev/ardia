@@ -24,6 +24,7 @@
 #include "ardia/desktop/ac_desktop_engine_api.h"
 #include "ardia/desktop/ac_desktop_engine_ops.h"
 #include "ardia/desktop/ac_desktop_extension_view.h"
+#include "ardia/desktop/ac_desktop_extension_view_policy.h"
 #include "ardia/desktop/ac_desktop_host_core.h"
 #include "ardia/desktop/ac_desktop_profile_ops.h"
 #include "ardia/desktop/ac_desktop_tab_calls.h"
@@ -2820,13 +2821,15 @@ class LinuxAppHost : public BrowserCollectionObserver,
     ResolveDesktopProfile(
         StringArg(args, "profile"), false,
         base::BindOnce(&LinuxAppHost::FinishOpenExtensionView,
-                       weak_factory_.GetWeakPtr(), key, url,
+                       weak_factory_.GetWeakPtr(), key,
+                       StringArg(args, "source"), url,
                        kind == "popup" ? AppExtensionViewKind::kPopup
                                        : AppExtensionViewKind::kSidePanel,
                        window_handle, std::move(reply)));
   }
 
   void FinishOpenExtensionView(std::string key,
+                               std::string source,
                                GURL url,
                                AppExtensionViewKind kind,
                                uint64_t window_handle,
@@ -2844,7 +2847,9 @@ class LinuxAppHost : public BrowserCollectionObserver,
       reply.SendError("tab key already in use");
       return;
     }
-    Browser* browser = ShownBrowserIn(window_handle, profile);
+    Browser* browser = ardia::desktop::ExtensionViewBrowser(
+        hosted_, extension_view_browsers_, window_handle, profile, source,
+        BrowserOf(FindTab(source)), kind == AppExtensionViewKind::kPopup);
     if (!browser) {
       reply.SendDict(base::DictValue().Set("tab", base::Value()));
       return;
@@ -2889,27 +2894,9 @@ class LinuxAppHost : public BrowserCollectionObserver,
     }
   }
 
-  Browser* ShownBrowserIn(uint64_t window_handle, Profile* profile) const {
-    if (auto acted = extension_view_browsers_.find(window_handle);
-        acted != extension_view_browsers_.end()) {
-      auto found = hosted_.find(acted->second);
-      if (found != hosted_.end() && found->second.parent == window_handle &&
-          !found->second.shown.empty() &&
-          acted->second->GetProfile() == profile) {
-        return acted->second;
-      }
-    }
-    for (const auto& [browser, hosted] : hosted_) {
-      if (hosted.parent == window_handle && !hosted.shown.empty() &&
-          browser->GetProfile() == profile) {
-        return browser;
-      }
-    }
-    return nullptr;
-  }
-
   Browser* ExistingBrowserIn(uint64_t window_handle, Profile* profile) const {
-    if (Browser* shown = ShownBrowserIn(window_handle, profile)) {
+    if (Browser* shown = ardia::desktop::ShownBrowserIn(
+            hosted_, extension_view_browsers_, window_handle, profile)) {
       return shown;
     }
     for (const auto& [browser, hosted] : hosted_) {

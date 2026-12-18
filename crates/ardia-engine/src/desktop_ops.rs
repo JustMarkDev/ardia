@@ -586,12 +586,14 @@ impl<T: DesktopTransport> DesktopEngine<T> {
     pub(super) fn open_extension_view_op(
         &self,
         window: EngineWindowId,
+        source: EngineTabId,
         url: &str,
         profile: EngineProfileId,
         kind: ExtensionViewKind,
     ) -> EngineResult<Option<EngineTabId>> {
-        let payload =
-            json!({ "op": "openExtensionView", "url": url, "profile": profile, "kind": kind });
+        let payload = json!({
+            "op": "openExtensionView", "source": source, "url": url, "profile": profile, "kind": kind
+        });
         self.open_by_op(window, profile, true, payload)
     }
 
@@ -1997,6 +1999,7 @@ mod tests {
             .engine
             .open_extension_view(
                 s.window,
+                s.tab,
                 "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/popup.html",
                 s.profile,
                 ExtensionViewKind::Popup,
@@ -2007,6 +2010,7 @@ mod tests {
         assert_eq!((verb.as_str(), native), ("window.op", WINDOW));
         assert_eq!(args["op"], "openExtensionView");
         assert_eq!(args["kind"], "popup");
+        assert_eq!(args["source"], key_of(&s));
         let popup_key = args["key"].as_str().unwrap().to_owned();
 
         answer(&s.host, "tab.op nativeView", json!({ "handle": "65536" }));
@@ -2041,6 +2045,7 @@ mod tests {
             .engine
             .open_extension_view(
                 s.window,
+                s.tab,
                 "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/panel.html",
                 s.profile,
                 ExtensionViewKind::SidePanel,

@@ -12,6 +12,7 @@
 #include "ardia/core/ac_host_visibility.h"
 #include "ardia/core/ac_launch_switches.h"
 #include "ardia/desktop/ac_desktop_engine_api.h"
+#include "ardia/desktop/ac_desktop_extension_view_policy.h"
 #include "ardia/desktop/ac_desktop_tab_calls.h"
 #include "ardia/linux/ac_linux_extensions.h"
 #include "ardia/win/autoplay.h"
@@ -1227,7 +1228,7 @@ void Host::OpenExtensionView(const base::DictValue& args,
     return;
   }
   FinishOpenExtensionView(
-      key, url,
+      key, Text(args, "source"), url,
       kind == "popup" ? ardia::desktop::DesktopExtensionViewKind::kPopup
                       : ardia::desktop::DesktopExtensionViewKind::kSidePanel,
       parent, std::move(reply), profile);
@@ -1235,6 +1236,7 @@ void Host::OpenExtensionView(const base::DictValue& args,
 
 void Host::FinishOpenExtensionView(
     std::string key,
+    std::string source,
     GURL url,
     ardia::desktop::DesktopExtensionViewKind kind,
     HWND parent,
@@ -1253,7 +1255,10 @@ void Host::FinishOpenExtensionView(
     std::move(reply).Run(base::Value(Error("tab key already in use")));
     return;
   }
-  Browser* browser = ShownBrowserIn(parent, profile);
+  Browser* browser = ardia::desktop::ExtensionViewBrowser(
+      hosted_, extension_view_browsers_, parent, profile, source,
+      BrowserOf(Find(source)),
+      kind == ardia::desktop::DesktopExtensionViewKind::kPopup);
   if (!browser) {
     std::move(reply).Run(base::Value(base::DictValue().Set("tab", base::Value())));
     return;
@@ -1299,25 +1304,6 @@ void Host::NoteExtensionViewBrowser(Browser* browser) {
   if (found != hosted_.end() && found->second.parent) {
     extension_view_browsers_[found->second.parent] = browser;
   }
-}
-
-Browser* Host::ShownBrowserIn(HWND parent, Profile* profile) const {
-  if (auto acted = extension_view_browsers_.find(parent);
-      acted != extension_view_browsers_.end()) {
-    auto found = hosted_.find(acted->second);
-    if (found != hosted_.end() && found->second.parent == parent &&
-        !found->second.shown.empty() &&
-        acted->second->GetProfile() == profile) {
-      return acted->second;
-    }
-  }
-  for (const auto& [browser, hosted] : hosted_) {
-    if (hosted.parent == parent && !hosted.shown.empty() &&
-        browser->GetProfile() == profile) {
-      return browser;
-    }
-  }
-  return nullptr;
 }
 
 void Host::ExtensionViewResized(const std::string& key, const gfx::Size& size) {
