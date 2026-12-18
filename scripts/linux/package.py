@@ -343,7 +343,7 @@ def pack_staged(root, destination=None, version=None, deb=None, appimage=None, r
     if flatpak is not None:
         tasks.append(('Flatpak', partial(linux_formats.build_flatpak_from_dir, cpu=cpu), (root, flatpak, version)))
     if flatpak_repo is not None:
-        tasks.append(('Flatpak repo', partial(linux_formats.export_flatpak_repo_from_dir, cpu=cpu), (root, flatpak_repo, version)))
+        tasks.append(('Flatpak repo', partial(linux_formats.export_flatpak_repo_from_dir, cpu=cpu, fast=fast), (root, flatpak_repo, version)))
     if len(tasks) == 1:
         timed(*tasks[0])
     else:
@@ -398,7 +398,7 @@ def main():
     parser.add_argument('--from-stage', type=pathlib.Path, help='pack from a staged runtime directory created with --stage-only')
     parser.add_argument('--cpu', choices=runtime_files.VALID_CPUS, default=runtime_files.TARGET_CPU)
     parser.add_argument('--xz-level', type=int, choices=range(10), help=f'the tarball\'s xz level (default {XZ_LEVEL}, or {FAST_XZ_LEVEL} with --fast)')
-    parser.add_argument('--fast', action='store_true', help='compress every format quickly (xz -0, dpkg-deb zstd -1, AppImage zstd -1, rpm zstd -1), for CI '
+    parser.add_argument('--fast', action='store_true', help='compress every format quickly (xz -0, dpkg-deb zstd -1, AppImage zstd -1, rpm zstd -1, uncompressed local Flatpak repo), for CI '
                                                             'packages that are tested and thrown away; release.sh never passes it')
     parser.add_argument('--content-blocker', type=pathlib.Path, help='prepared uBlock Origin directory from crates/ardia-app/resources/ubo.sh, bundled in lib/ardia/Resources/Extensions/ublock')
     parser.add_argument('--version', help='the Ardia version, written to lib/ardia/VERSION')

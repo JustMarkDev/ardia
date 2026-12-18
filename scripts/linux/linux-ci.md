@@ -184,11 +184,14 @@ package job red after almost every merge.
      the 4.0 ABI is, `apt purge` leaves nothing); a failure fails the job;
   9. uploads the packages, their SHA-256 files and `provenance.txt` as the `linux` artifact, and the smoke report,
      with both smoke videos and their `recorder.log`, as `smoke-gpui-linux-x64`, for 14 days.
-- **Distribution packages.** On full runs `gpui-x64` also builds the `.rpm` and, once the engine loads
-  `libardia_app.so`, the Flatpak (`package.py --flatpak-repo`: `flatpak-builder` exports it to an OSTree repository and
-  the install test installs `dev.ardia.Ardia//stable` from that repository, skipping `flatpak build-bundle`, whose
-  single-threaded LZMA static delta took 150 seconds, #7446; a release still builds and install-tests the single-file
-  `.flatpak` bundle through `release.sh`), and runs `scripts/linux/deb-install-test.sh`,
+- **Distribution packages.** On full non-release runs, the six `gpui-install` jobs start host apt after restoring
+  its cache. Only that step passes eatmydata through sudo. Artifact downloads, other cache restores and container
+  preparation overlap apt, and packaging waits for apt and the engine. The sparse checkout includes the files
+  that `engine/engine-key.sh --platform linux --paths` reads from the working tree.
+  The Flatpak jobs use `package.py --fast --flatpak-repo` to export `dev.ardia.Ardia//stable` to a local
+  `bare-user-only` OSTree repository. This skips archive compression, debug extension generation and the bundle's
+  LZMA compression. Releases keep the default export format, including when `release.sh` defers bundling.
+  The matrix runs `scripts/linux/deb-install-test.sh`,
   `scripts/linux/rpm-install-test.sh` (which signs the `.rpm` and its repository with a key made for the run; pull
   requests never see `LINUX_RPM_GPG_PRIVATE_KEY`) and `scripts/linux/flatpak-install-test.sh` in parallel. The Flatpak test launches Ardia on Xvfb with a scratch data folder
   and drives it over its control socket, as `smoke-gpui.mjs` does, since the GPUI app needs X11 and has no DevTools

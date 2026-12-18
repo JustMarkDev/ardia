@@ -829,12 +829,15 @@ def release_date(version, notes=RELEASE_NOTES):
     return min(built, datetime.datetime.strptime(note['date'], '%Y-%m-%d').replace(tzinfo=datetime.timezone.utc))
 
 
-def write_flatpak_manifest(folder, version, source, screenshots_ref=None, bundle=True, cpu='x64'):
+def write_flatpak_manifest(folder, version, source, screenshots_ref=None, bundle=True, cpu='x64', fast_repo=False):
     rpm_version(version)
     folder.mkdir(parents=True, exist_ok=True)
     manifest = folder / f'{FLATPAK_ID}.json'
     shutil.copyfile(ZYPAK_PATCH, folder / ZYPAK_PATCH.name)
-    manifest.write_text(json.dumps(flatpak_manifest(source, bundle, cpu), indent=2) + '\n')
+    data = flatpak_manifest(source, bundle, cpu)
+    if fast_repo:
+        data['build-options'] = {'no-debuginfo': True}
+    manifest.write_text(json.dumps(data, indent=2) + '\n')
     (folder / f'{FLATPAK_ID}.metainfo.xml').write_text(flatpak_metainfo(version, release_date(version), screenshots_ref))
     (folder / 'cobalt.ini').write_text(COBALT_INI)
     (folder / 'flathub.json').write_text(json.dumps({'only-arches': [RPM_ARCH[check_cpu(cpu)]]}, indent=2) + '\n')
@@ -917,7 +920,7 @@ def run_flatpak_builder(command):
     print(f'flatpak-builder: done in {time.monotonic() - started:.1f}s', file=sys.stderr, flush=True)
 
 
-def build_flatpak_from_source(source, destination, version, work=None, screenshots_ref=None, bundle=True, cpu='x64'):
+def build_flatpak_from_source(source, destination, version, work=None, screenshots_ref=None, bundle=True, cpu='x64', fast_repo=False):
     arch = RPM_ARCH[check_cpu(cpu)]
     for tool in ('flatpak', 'flatpak-builder'):
         if shutil.which(tool) is None:
@@ -932,7 +935,9 @@ def build_flatpak_from_source(source, destination, version, work=None, screensho
         with flatpak_state_lock(state_dir):
             manifest_folder = state_dir / 'manifest'
             shutil.rmtree(manifest_folder, ignore_errors=True)
-            manifest = write_flatpak_manifest(manifest_folder, version, source, screenshots_ref, cpu=cpu)
+            manifest = write_flatpak_manifest(manifest_folder, version, source, screenshots_ref, cpu=cpu, fast_repo=fast_repo)
+            if fast_repo:
+                subprocess.run(['ostree', f'--repo={repo}', 'init', '--mode=bare-user-only'], check=True)
             subprocess.run(['flatpak', 'remote-add', '--user', '--if-not-exists', 'flathub', FLATHUB], check=True)
             run_flatpak_builder([*bus, 'flatpak-builder', f'--arch={arch}', '--user', '--install-deps-from=flathub', '--disable-rofiles-fuse', '--force-clean', '--default-branch=stable',
                                  '--rebuild-on-sdk-change', f'--state-dir={state_dir}', f'--repo={repo}', str(folder / 'build'), str(manifest)])
@@ -957,11 +962,11 @@ def build_flatpak_from_dir(root, destination, version, work=None, screenshots_re
     return build_flatpak_from_source({'dir': str(root)}, destination, version, work=work, screenshots_ref=screenshots_ref, cpu=cpu)
 
 
-def export_flatpak_repo_from_dir(root, repo, version, screenshots_ref=None, cpu='x64'):
+def export_flatpak_repo_from_dir(root, repo, version, screenshots_ref=None, cpu='x64', fast=False):
     root = pathlib.Path(root).resolve()
     repo = pathlib.Path(repo).absolute()
     repo.parent.mkdir(parents=True, exist_ok=True)
-    return build_flatpak_from_source({'dir': str(root)}, repo, version, work=repo.parent, screenshots_ref=screenshots_ref, bundle=False, cpu=cpu)
+    return build_flatpak_from_source({'dir': str(root)}, repo, version, work=repo.parent, screenshots_ref=screenshots_ref, bundle=False, cpu=cpu, fast_repo=fast)
 
 
 def bundle_flatpak_repo(repo, destination, cpu='x64'):

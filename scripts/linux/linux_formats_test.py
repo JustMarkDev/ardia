@@ -1,3 +1,4 @@
+import json
 import pathlib
 import sys
 import tempfile
@@ -34,25 +35,28 @@ class CompressionTest(unittest.TestCase):
 
 
 class FlatpakExportTest(unittest.TestCase):
-    def build(self, scratch, bundle, builder_fails=False, cpu='x64'):
+    def build(self, scratch, bundle, builder_fails=False, cpu='x64', fast=False):
         destination = pathlib.Path(scratch) / ('ardia.flatpak' if bundle else 'out/repo')
 
         def flatpak_builder(command):
             repo = pathlib.Path(next(arg for arg in command if arg.startswith('--repo='))[len('--repo='):])
+            manifest = json.loads(pathlib.Path(command[-1]).read_text())
+            self.assertEqual(manifest.get('build-options'), {'no-debuginfo': True} if fast else None)
             (repo / 'objects').mkdir(parents=True)
             if builder_fails:
                 raise linux_formats.subprocess.CalledProcessError(1, command)
 
         with mock.patch.dict(linux_formats.os.environ, {'ARDIA_FLATPAK_STATE_DIR': str(pathlib.Path(scratch) / 'state'), 'DBUS_SESSION_BUS_ADDRESS': 'unix:path=/bus'}), \
                 mock.patch.object(linux_formats.shutil, 'which', return_value='/usr/bin/tool'), \
-                mock.patch.object(linux_formats, 'write_flatpak_manifest', return_value=pathlib.Path(scratch) / 'manifest.json'), \
                 mock.patch.object(linux_formats, 'run_flatpak_builder', side_effect=flatpak_builder) as builder, \
                 mock.patch.object(linux_formats.subprocess, 'run') as run:
             if bundle:
                 linux_formats.build_flatpak_from_dir(scratch, destination, '0.3.0', work=scratch, cpu=cpu)
             else:
-                linux_formats.export_flatpak_repo_from_dir(scratch, destination, '0.3.0', cpu=cpu)
+                linux_formats.export_flatpak_repo_from_dir(scratch, destination, '0.3.0', cpu=cpu, fast=fast)
         commands = [call.args[0] for call in run.call_args_list]
+        if not fast:
+            self.assertFalse([command for command in commands if command[0] == 'ostree'])
         return destination, builder.call_args.args[0], commands
 
     def test_the_release_bundle_is_the_standard_build_bundle_of_the_exported_repo(self):
@@ -65,7 +69,14 @@ class FlatpakExportTest(unittest.TestCase):
                 self.assertIn(['flatpak', 'build-bundle', f'--arch={arch}', f'--runtime-repo={linux_formats.FLATHUB}',
                                repo, str(destination), linux_formats.FLATPAK_ID, 'stable'], commands)
 
-    def test_the_ci_repo_export_skips_the_bundle_compression(self):
+    def test_fast_install_repo_uses_uncompressed_local_objects(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            destination, builder, commands = self.build(scratch, bundle=False, fast=True)
+            repo = next(arg for arg in builder if arg.startswith('--repo='))
+            self.assertIn(['ostree', repo, 'init', '--mode=bare-user-only'], commands)
+            self.assertTrue((destination / 'objects').is_dir())
+
+    def test_deferred_release_repo_skips_the_bundle_compression(self):
         with tempfile.TemporaryDirectory() as scratch:
             destination, builder, commands = self.build(scratch, bundle=False)
             repo = pathlib.Path(next(arg for arg in builder if arg.startswith('--repo='))[len('--repo='):])

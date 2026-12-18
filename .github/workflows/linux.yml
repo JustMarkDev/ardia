@@ -1340,19 +1340,26 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
-      - uses: ./.github/actions/tune-runner
-        with:
-          eatmydata: "true"
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/actions/tune-runner/
+            /.github/actions/ubo/
+            /apps/browser/assets/offline-game/
+            /apps/browser/assets/offline-game-pipeline/
+            /apps/cli/install.sh
+            /apps/site/src/content/release-notes/
+            /crates/ardia-app/resources/ubo.sh
+            /engine/
+            /packages/ardiacore/ios/page_script.js
+            /packages/ardiacore/prebuilt-engines-linux.tsv
+            /packages/ardiacore/scripts/fetch-engine.sh
+            /packages/core-rs/
+            /scripts/ci/free-disk.sh
+            /scripts/ci/tune-runner.sh
+            /scripts/linux/
       - name: Free disk
         run: scripts/ci/free-disk.sh
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: linux-ci-bins-${{ env.CPU }}
-          path: ${{ runner.temp }}/linux-bins
-      - id: ubo
-        uses: ./.github/actions/ubo
-        with:
-          out_dir: ${{ runner.temp }}/gpui-ubo
       - id: apt-meta
         run: |
           week=$(date -u +%G-%V)
@@ -1366,6 +1373,39 @@ jobs:
           path: ~/.cache/ardia-apt
           key: ${{ steps.apt-meta.outputs.key }}
           restore-keys: apt-v1-ubuntu-24.04-${{ env.MACHINE }}-linux-install-${{ env.FAMILY }}-
+      - uses: ./.github/actions/tune-runner
+        with:
+          eatmydata: "true"
+      - name: Start host install tools
+        id: apt-start
+        run: |
+          set -euo pipefail
+          echo "LD_PRELOAD=" >> "$GITHUB_ENV"
+          case "$FAMILY" in
+            deb) packages=(binutils dpkg fakeroot) ;;
+            rpm) packages=(binutils rpm cpio createrepo-c gnupg openssl) ;;
+            flatpak) packages=(flatpak flatpak-builder ostree elfutils shared-mime-info hicolor-icon-theme gtk-update-icon-cache dbus-x11) ;;
+            *) exit 1 ;;
+          esac
+          rm -f "$RUNNER_TEMP/apt-install.status"
+          nohup bash -s -- "${packages[@]}" xz-utils zstd curl >"$RUNNER_TEMP/apt-install.log" 2>&1 <<'EOF' &
+          if [[ ${LD_PRELOAD:-} == *libeatmydata* ]]; then
+            sudo() { command sudo LD_PRELOAD="${LD_PRELOAD%%:*}" "$@"; }
+            export -f sudo
+          fi
+          rc=0
+          scripts/linux/apt-install.sh "$@" || rc=$?
+          echo "$rc" >"$RUNNER_TEMP/apt-install.status.part"
+          mv "$RUNNER_TEMP/apt-install.status.part" "$RUNNER_TEMP/apt-install.status"
+          EOF
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: linux-ci-bins-${{ env.CPU }}
+          path: ${{ runner.temp }}/linux-bins
+      - id: ubo
+        uses: ./.github/actions/ubo
+        with:
+          out_dir: ${{ runner.temp }}/gpui-ubo
       - id: distro-cache
         if: matrix.suite != 'deb'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -1455,23 +1495,6 @@ jobs:
             flathub_pid=$!
           fi
           (
-            case "$FAMILY" in
-              deb)
-                scripts/linux/apt-install.sh binutils dpkg fakeroot xz-utils zstd curl
-                ;;
-              rpm)
-                scripts/linux/apt-install.sh binutils rpm cpio createrepo-c gnupg openssl xz-utils zstd curl
-                ;;
-              flatpak)
-                scripts/linux/apt-install.sh flatpak flatpak-builder ostree elfutils shared-mime-info hicolor-icon-theme gtk-update-icon-cache dbus-x11 xz-utils zstd curl
-                if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" != 0 ]; then
-                  sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-                fi
-                ;;
-            esac
-          ) >"$logs/apt.log" 2>&1 &
-          apt_pid=$!
-          (
             if ! dir=$(packages/ardiacore/scripts/fetch-engine.sh --arch "$ENGINE_ARCH" --nearest); then
               git fetch --deepen=200 --filter=blob:none origin 2>/dev/null || true
               if ! dir=$(packages/ardiacore/scripts/fetch-engine.sh --arch "$ENGINE_ARCH" --nearest); then
@@ -1482,18 +1505,26 @@ jobs:
             printf '%s\n' "$dir" >"$logs/engine.dir"
           ) >"$logs/engine.log" 2>&1 &
           engine_pid=$!
-          prep_failed=0
-          for entry in "apt:$apt_pid" "engine:$engine_pid"; do
-            name=${entry%%:*}
-            pid=${entry#*:}
-            rc=0
-            wait "$pid" || rc=$?
-            echo "::group::$name"
-            cat "$logs/$name.log"
-            echo "::endgroup::"
-            [ "$rc" = 0 ] || prep_failed=1
-          done
-          [ "$prep_failed" = 0 ] || exit 1
+          status="$RUNNER_TEMP/apt-install.status"
+          deadline=$((SECONDS + 600))
+          until [ -f "$status" ] || (( SECONDS >= deadline )); do sleep 0.5; done
+          cat "$RUNNER_TEMP/apt-install.log"
+          if [ ! -f "$status" ]; then
+            echo "::error::Host install tools did not finish in 10 minutes"
+            exit 1
+          fi
+          apt_rc=$(cat "$status")
+          engine_rc=0
+          wait "$engine_pid" || engine_rc=$?
+          cat "$logs/engine.log"
+          if [ "$apt_rc" != 0 ]; then
+            echo "::error::Host install tools failed with exit code $apt_rc"
+            exit 1
+          fi
+          [ "$engine_rc" = 0 ] || exit "$engine_rc"
+          if [ "$FAMILY" = flatpak ] && [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" != 0 ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
           engine_dir=$(cat "$logs/engine.dir")
           has_loader=false
           if grep -aqs 'ArdiaAppStart' "$engine_dir/chrome"; then has_loader=true; fi

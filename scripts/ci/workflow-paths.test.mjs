@@ -621,12 +621,10 @@ test("Linux verification joins both displays and reports failures in X11 then Wa
   assert.match(readFileSync(summary, "utf8"), /\| x11 \| \d+ \| 41 \|\n\| wayland \| \d+ \| 42 \|/);
 });
 
-test("Windows sparse checkouts keep build inputs separate from packaging and smoke inputs", (t) => {
-  const { jobs } = YAML.parse(workflow("windows.yml"));
-  const dir = mkdtempSync(join(tmpdir(), "windows-checkout-"));
+function sparseSelection(t, checkout) {
+  const dir = mkdtempSync(join(tmpdir(), "sparse-checkout-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const checkout = (id) => jobs[id].steps.find((step) => step.uses?.startsWith("actions/checkout@")).with;
-  const selected = (id, paths) => {
+  return (id, paths) => {
     const rules = join(dir, id);
     assert.equal(checkout(id)["sparse-checkout-cone-mode"], false);
     writeFileSync(rules, checkout(id)["sparse-checkout"]);
@@ -636,6 +634,30 @@ test("Windows sparse checkouts keep build inputs separate from packaging and smo
     assert.equal(result.status, 0, result.stderr);
     return result.stdout.trim().split("\n");
   };
+}
+
+test("Linux install checkout includes the engine key inputs, packaging files and install suites", (t) => {
+  const { steps } = YAML.parse(workflow("linux.yml")).jobs["gpui-install"];
+  const checkout = steps.find((step) => step.uses?.startsWith("actions/checkout@")).with;
+  assert.equal(checkout.filter, "blob:none");
+  const selected = sparseSelection(t, () => checkout);
+  const inputs = [
+    ".github/actions/tune-runner/action.yml", ".github/actions/ubo/action.yml", "scripts/ci/free-disk.sh", "scripts/ci/tune-runner.sh",
+    "crates/ardia-app/resources/ubo.sh", "engine/engine-key.sh", "engine/patches/series.py", "packages/ardiacore/ios/page_script.js",
+    "packages/core-rs/BUILD.gn", "apps/browser/assets/offline-game/index.html", "apps/browser/assets/offline-game-pipeline/build_assets.py",
+    "packages/ardiacore/scripts/fetch-engine.sh", "packages/ardiacore/prebuilt-engines-linux.tsv",
+    "engine/chromium/src/chrome/app/theme/chromium/product_logo_256.png", "apps/site/src/content/release-notes/0.1.0.md",
+    "scripts/linux/apt-install.sh", "scripts/linux/build-gpui.sh", "scripts/linux/package.py", "scripts/linux/linux_formats.py",
+    "scripts/linux/flathub/zypak-bus-wait.patch", "scripts/linux/rpm/test-repo-build.sh", "scripts/linux/install-test-deps.sh",
+    "scripts/linux/deb-install-test.sh", "scripts/linux/rpm-install-test.sh", "scripts/linux/flatpak-install-test.sh",
+  ];
+  assert.deepEqual(selected("gpui-install", [...inputs, "crates/ardia-app/src/main.rs", "third_party/gpui/Cargo.toml"]), inputs);
+});
+
+test("Windows sparse checkouts keep build inputs separate from packaging and smoke inputs", (t) => {
+  const { jobs } = YAML.parse(workflow("windows.yml"));
+  const checkout = (id) => jobs[id].steps.find((step) => step.uses?.startsWith("actions/checkout@")).with;
+  const selected = sparseSelection(t, checkout);
   assert.deepEqual(checkout("gpui-arm64-build"), checkout("gpui-x64-build"));
   for (const id of ["gpui-arm64", "gpui-x64-smoke"]) assert.deepEqual(checkout(id), checkout("gpui-x64"));
   const build = [

@@ -307,6 +307,7 @@ class LinuxGpuiPackageTests(unittest.TestCase):
                 package.package(engine, app_lib, root / 'ardia.tar.xz', version='0.3.0', fast=True, flatpak_repo=root / 'flatpak-repo')
             self.assertEqual(export.call_args.args[1:], (root / 'flatpak-repo', '0.3.0'))
             self.assertEqual(export.call_args.kwargs['cpu'], 'x64')
+            self.assertTrue(export.call_args.kwargs['fast'])
             bundle.assert_not_called()
             with self.assertRaisesRegex(ValueError, 'needs --version'):
                 package.package(engine, app_lib, root / 'other.tar.xz', flatpak_repo=root / 'other-repo')

@@ -196,19 +196,35 @@ test("GPUI Linux jobs isolate eatmydata from tests, smoke, release, and ASan", (
   }
 
   const linux = load("linux.yml");
-  for (const id of ["gpui-verify", "gpui-verify-arm64"]) {
+  for (const id of ["gpui-verify", "gpui-verify-arm64", "gpui-install"]) {
     assert.ok(linux.jobs[id], `linux.yml defines ${id}`);
     const { steps } = linux.jobs[id];
     assert.deepEqual(eatmydataValues(linux.jobs[id]), ["true"]);
-    const start = steps.findIndex((step) => step.id === "runtime-start");
+    const isInstall = id === "gpui-install";
+    const start = steps.findIndex((step) => step.id === (isInstall ? "apt-start" : "runtime-start"));
+    const cache = steps.findIndex((step) => step.id === "apt-cache");
+    assert.ok(cache >= 0 && start > cache);
     assert.equal(steps[start - 1].uses, "./.github/actions/tune-runner");
     assert.match(steps[start].run, /sudo LD_PRELOAD="\${LD_PRELOAD%%:\*}"/);
     assert.match(steps[start].run, /echo "LD_PRELOAD=" >> "\$GITHUB_ENV"/);
-    const wait = steps.findIndex((step) => step.name === "Wait for runtime and display tools");
+    const wait = steps.findIndex((step) => isInstall ? step.id === "install" : step.name === "Wait for runtime and display tools");
     assert.ok(wait > start);
     const overlap = steps.slice(start + 1, wait);
     assert.ok(overlap.some((step) => step.uses?.startsWith("actions/download-artifact@")));
     assert.ok(overlap.some((step) => step.id === "ubo"));
+    if (isInstall) {
+      for (const cache of ["distro-cache", "tools-cache", "engine-cache"]) {
+        assert.ok(overlap.some((step) => step.id === cache), cache);
+      }
+      assert.match(steps[start].run, /nohup bash .* &\n/);
+      assert.match(steps[start].run, /scripts\/linux\/apt-install\.sh .*\|\| rc=\$\?/);
+      const run = steps[wait].run;
+      const join = run.indexOf('status="$RUNNER_TEMP/apt-install.status"');
+      const pack = run.indexOf("python3 scripts/linux/package.py");
+      assert.ok(join >= 0 && pack > join);
+      assert.match(run.slice(join, pack), /cat "\$RUNNER_TEMP\/apt-install.log"[\s\S]*apt_rc=\$\(cat "\$status"\)[\s\S]*if \[ "\$apt_rc" != 0 \]; then[\s\S]*exit 1/);
+      continue;
+    }
     assert.ok(overlap.some((step) => step.id === "prep"));
     assert.ok(wait < steps.findIndex((step) => step.id === "ci-package"));
     assert.ok(wait < steps.findIndex((step) => step.id === "smoke"));
