@@ -99,6 +99,7 @@ pub struct Outcome {
     pub split: Option<SplitId>,
     pub profile: Option<ProfileId>,
     pub closed_windows: Vec<WindowId>,
+    pub replacement_tabs: Vec<TabId>,
     pub bookmark: Option<BookmarkId>,
     pub ended_downloads: Vec<Download>,
     pub counts: Vec<(&'static str, u64)>,

@@ -797,6 +797,24 @@ fn the_last_tab_keeps_its_window_when_the_engine_says_so() {
 
 const HOME: &str = "https://home.example/";
 
+#[test]
+fn closing_across_windows_reports_each_new_replacement_but_no_existing_tab() {
+    let (mut w, first, blank) = world_with(None);
+    let second = w.open();
+    let third = w.open();
+    let page = w.open_tab(&third, "https://page.example/");
+    let existing = w.order(&third)[0].clone();
+    let closed = w.act(Action::CloseTabs {
+        tabs: vec![blank, w.active(&second), page],
+        last_closes_window: false,
+    });
+    assert_eq!(w.active(&third), existing);
+    assert_eq!(
+        closed.replacement_tabs.into_iter().collect::<HashSet<_>>(),
+        HashSet::from([w.active(&first), w.active(&second)])
+    );
+}
+
 fn replacement_home() -> (World, WindowId, TabId) {
     let (mut w, win, blank) = world_with(Some(
         SettingsPatch::new()

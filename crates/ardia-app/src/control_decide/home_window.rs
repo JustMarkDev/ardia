@@ -2,7 +2,7 @@ use ardia_state::actions::Action;
 use ardia_state::{ProfileId, WindowId};
 
 use super::pending_opening::PendingOpening;
-use super::{Gated, Opening, OpeningAsk, Outcome, is_gated_url, passing_gate};
+use super::{Gated, Opening, OpeningAsk, is_gated_url, passing_gate};
 use crate::coordinator::AppCoordinator;
 
 impl AppCoordinator {
@@ -37,7 +37,7 @@ impl AppCoordinator {
         });
         let cancelled = match settled {
             Some(Some(Opening::Cancel)) if new_window => true,
-            Some(Some(Opening::Cancel)) => return Gated::Done(Outcome::default()),
+            Some(Some(Opening::Cancel)) => return Gated::Done(Box::default()),
             Some(Some(Opening::Url(target))) => return Gated::Proceed(open(Some(target))),
             Some(None) => return Gated::Proceed(open(Some(url))),
             None => false,
@@ -53,6 +53,6 @@ impl AppCoordinator {
                 pending.set(PendingOpening::start(self, tab));
             }
         }
-        Gated::Done(outcome)
+        Gated::Done(Box::new(outcome))
     }
 }

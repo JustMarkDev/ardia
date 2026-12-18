@@ -118,7 +118,7 @@ impl AppCoordinator {
             });
         });
         match settled {
-            Some(Some(Opening::Cancel)) => Gated::Done(Outcome::default()),
+            Some(Some(Opening::Cancel)) => Gated::Done(Box::default()),
             Some(Some(Opening::Url(target))) => Gated::Proceed(Action::NewTab {
                 window,
                 tab: NewTab {
@@ -144,7 +144,7 @@ impl AppCoordinator {
                                 .pending_new_tab_openings
                                 .insert(id, Arc::downgrade(&pending));
                         }
-                        Gated::Done(outcome)
+                        Gated::Done(Box::new(outcome))
                     }
                     Err(err) => Gated::Fail(err),
                 }

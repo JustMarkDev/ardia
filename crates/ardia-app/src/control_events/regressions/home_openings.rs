@@ -455,9 +455,17 @@ fn moved_deferred_home_window_tab_never_gains_home_marker() {
         })
         .expect("sleep pin");
     f.pump();
+    let window_openings = || {
+        f.decides()
+            .into_iter()
+            .filter(|ask| {
+                ask["data"]["via"] == "newTab" && ask["data"]["url"] == "https://ask.test/home"
+            })
+            .collect::<Vec<_>>()
+    };
     let open_held = |idx: usize| {
         let _ = f.app.run_command_at("newWindow", None, None, None);
-        f.wait_for(Duration::from_secs(3), |_| f.decides().len() > idx);
+        f.wait_for(Duration::from_secs(3), |_| window_openings().len() > idx);
         let state = f.app.store().snapshot();
         let origin = state.window_order.last().unwrap().clone();
         let tab = state.active_tab(origin.as_str()).unwrap().id.clone();
@@ -515,7 +523,7 @@ fn moved_deferred_home_window_tab_never_gains_home_marker() {
     let approve = |idx: usize| {
         crate::control_decide::answer(
             f.connection,
-            &json!({"decide": f.decides()[idx]["decide"], "answer": null}),
+            &json!({"decide": window_openings()[idx]["decide"], "answer": null}),
         )
         .expect("approve");
         f.pump();

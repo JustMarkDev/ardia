@@ -1423,7 +1423,7 @@ pub fn passing_gate<R>(run: impl FnOnce() -> R) -> R {
 
 pub enum Gated {
     Proceed(Action),
-    Done(Outcome),
+    Done(Box<Outcome>),
     Fail(ardia_state::ActionError),
 }
 
@@ -1488,8 +1488,8 @@ impl AppCoordinator {
                     }
                 });
                 match settled {
-                    None => Gated::Done(Outcome::default()),
-                    Some(Some(Opening::Cancel)) => Gated::Done(Outcome::default()),
+                    None => Gated::Done(Box::default()),
+                    Some(Some(Opening::Cancel)) => Gated::Done(Box::default()),
                     Some(Some(Opening::Url(target))) => {
                         Gated::Proceed(Action::Navigate { tab, input: target })
                     }

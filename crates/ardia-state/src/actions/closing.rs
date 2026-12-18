@@ -664,6 +664,19 @@ impl Tx<'_> {
         closed
     }
 
+    pub(super) fn replacement_tab(
+        &mut self,
+        window: &WindowId,
+        spec: NewTab,
+    ) -> Result<TabId, ActionError> {
+        let shown = !spec.background;
+        let tab = self.new_tab(window, spec)?;
+        if shown {
+            self.out.replacement_tabs.push(tab.clone());
+        }
+        Ok(tab)
+    }
+
     pub(super) fn close_tabs(&mut self, ids: &[TabId], last_closes_window: bool) {
         let front_closed = match ids {
             [only] => self
@@ -817,7 +830,7 @@ impl Tx<'_> {
                     self.close_window(&window, false);
                 }
                 (false, _) => {
-                    let _ = self.new_tab(&window, NewTab::default());
+                    let _ = self.replacement_tab(&window, NewTab::default());
                 }
             }
         }
@@ -1184,7 +1197,7 @@ impl Tx<'_> {
         for (window, profile, shown, replacement) in planned {
             let replacement = match replacement {
                 Some(tab) => tab,
-                None => match self.new_tab(
+                None => match self.replacement_tab(
                     &window,
                     NewTab {
                         profile: Some(profile.clone()),
