@@ -159,6 +159,11 @@ test("every Blacksmith allowlist entry names a job that still runs on that label
   }
 });
 
+test("Mac release signing and packaging stay on free GitHub macOS runners", () => {
+  const { jobs } = YAML.parse(readFileSync(join(WORKFLOWS, "release.yml"), "utf8"));
+  for (const id of ["sign-package", "intel-sign-package"]) assert.deepEqual(runnerLabels(jobs[id]), ["macos-26"]);
+});
+
 test("the land gate and the bots never run on a paid runner", () => {
   const cheap = ["land.yml", "vouch-check-pr.yml", "vouch-manage.yml", "stale.yml", "cla.yml", "pr-shepherd.yml", "caches.yml", "conventions.yml", "checks.yml", "agent-check.yml"];
   for (const name of cheap) assert.equal(BLACKSMITH_ALLOWED[name], undefined, `${name} is allowlisted for Blacksmith`);

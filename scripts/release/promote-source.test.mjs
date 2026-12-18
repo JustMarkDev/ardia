@@ -221,10 +221,10 @@ const evaluate = (name, context) => {
     .replace(/!cancelled\(\)/g, "true");
   return Boolean(new Function("contains", `return (${js});`)((haystack, needle) => String(haystack).includes(needle)));
 };
-const simulate = (inputs, preflightOutputs) => {
+const simulate = (inputs, preflightOutputs, engine = "true") => {
   const pending = new Set(Object.keys(jobs));
   const results = {};
-  const outputs = { preflight: preflightOutputs };
+  const outputs = { preflight: preflightOutputs, "intel-build": { engine }, "intel-sign-package": { engine } };
   while (pending.size) {
     const ready = [...pending].find((name) => [jobs[name].needs ?? []].flat().every((need) => need in results));
     assert.ok(ready, "release.yml's needs graph has a cycle");
@@ -257,7 +257,7 @@ test("promoting skips every build, sign and smoke job and still runs publish, ar
   const results = simulate(promotedInputs, promotedOutputs);
   const ran = Object.keys(results).filter((name) => results[name] === "success").sort();
   assert.deepEqual(ran, ["arch", "aur", "iphone", "preflight", "publish"]);
-  for (const name of ["checks", "checks-macos", "build", "gpui-invariants", "gpui-smoke", "gpui-update-smoke", "intel-build", "intel-launch", "linux", "linux-arm64", "linux-arm64-flatpak", "linux-arm64-sign", "linux-sign", "linux-rpm-sign", "windows", "windows-sign"]) {
+  for (const name of ["checks", "checks-macos", "build", "sign-package", "gpui-invariants", "gpui-smoke", "gpui-update-smoke", "intel-build", "intel-sign-package", "intel-launch", "linux", "linux-arm64", "linux-arm64-flatpak", "linux-arm64-sign", "linux-sign", "linux-rpm-sign", "windows", "windows-sign"]) {
     assert.equal(results[name], "skipped", name);
   }
   const nightly = simulate({ ...promotedInputs, version: "0.2.52-nightly.4" }, promotedOutputs);
@@ -271,10 +271,14 @@ test("promoting skips every build, sign and smoke job and still runs publish, ar
 test("without from_run every build, sign and smoke job runs and publish waits for them", () => {
   const plain = { promoted: "false", source_run_id: "", tag_sha: HEAD };
   const results = simulate({ ...promotedInputs, from_run: "" }, plain);
-  for (const name of ["checks", "checks-macos", "build", "gpui-invariants", "gpui-smoke", "gpui-update-smoke", "intel-build", "linux", "linux-arm64-flatpak", "linux-sign", "windows", "windows-sign", "publish", "arch", "aur"]) {
+  for (const name of ["checks", "checks-macos", "build", "sign-package", "gpui-invariants", "gpui-smoke", "gpui-update-smoke", "intel-build", "intel-sign-package", "intel-launch", "linux", "linux-arm64-flatpak", "linux-sign", "windows", "windows-sign", "publish", "arch", "aur"]) {
     assert.equal(results[name], "success", name);
   }
   const dry = simulate({ ...promotedInputs, from_run: "", dry_run: true }, plain);
+  const armOnly = simulate({ ...promotedInputs, from_run: "" }, plain, "false");
+  assert.equal(armOnly["intel-sign-package"], "skipped");
+  assert.equal(armOnly["intel-launch"], "skipped");
+  assert.equal(armOnly.publish, "success");
   assert.equal(dry.publish, "success");
   assert.equal(dry.arch, "skipped");
 });

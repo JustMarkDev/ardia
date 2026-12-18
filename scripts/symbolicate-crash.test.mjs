@@ -502,20 +502,21 @@ const artifactPaths = (job, verb, artifact) => {
   return [step.match(/\n\s+path: ([^\n]+)/)[1].trim()];
 };
 
-test("the Release workflow carries the app's dSYM from the unified build job through release-symbols to publish", () => {
+test("the Release workflow carries the app's dSYM from the unsigned build through release-symbols to publish", () => {
   const workflow = readFileSync(join(scripts, "../.github/workflows/release.yml"), "utf8");
   const jobs = workflowJobs(workflow);
   assert.match(jobs.build, /--phase build/);
-  assert.match(jobs.build, /scripts\/lib\/pack-symbols\.sh --app "\$app" "\$archive\/dSYMs" "\$DIST\/\$\(app_symbols_name "\$VERSION"\)" "\$DIST\/\$\(app_uuids_name "\$VERSION"\)"/);
-  const symbols = artifactPaths(jobs.build, "upload", "release-symbols");
+  const signer = jobs["sign-package"];
+  assert.match(signer, /scripts\/lib\/pack-symbols\.sh --app "\$app" "\$archive\/dSYMs" "\$DIST\/\$\(app_symbols_name "\$VERSION"\)" "\$DIST\/\$\(app_uuids_name "\$VERSION"\)"/);
+  const symbols = artifactPaths(signer, "upload", "release-symbols");
   const dist = "${{ steps.paths.outputs.dist }}";
   for (const name of ["Ardia-${{ inputs.version }}-symbols.tar.xz", "Ardia-${{ inputs.version }}-uuids.txt"]) {
     assert.ok(symbols.includes(`${dist}/${name}`), `the release-symbols artifact doesn't list ${name}:\n${symbols.join("\n")}`);
   }
-  const buildSteps = jobs.build.split(/\n(?=      - )/);
+  const buildSteps = signer.split(/\n(?=      - )/);
   const buildGate = buildSteps.findIndex((step) => step.includes("name: The app's symbols"));
   const symbolsUpload = buildSteps.findIndex((step) => step.includes("actions/upload-artifact@") && /\n\s+name: release-symbols\n/.test(`${step}\n`));
-  assert.ok(buildGate > 0 && buildGate < symbolsUpload, "build checks the app's symbols before it uploads the release-symbols artifact");
+  assert.ok(buildGate > 0 && buildGate < symbolsUpload, "sign-package checks the app's symbols before it uploads the release-symbols artifact");
   assert.match(buildSteps[buildGate], /for file in "\$DIST\/Ardia-\$VERSION-symbols\.tar\.xz" "\$DIST\/Ardia-\$VERSION-uuids\.txt"; do\n\s+\[ -f "\$file" \] && \[ -s "\$file" \] \|\| \{[^\n]*exit 1; \}/);
   assert.doesNotMatch(buildSteps[buildGate], /\n\s+if:/);
 

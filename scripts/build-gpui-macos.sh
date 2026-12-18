@@ -749,7 +749,9 @@ if [[ $dry -eq 1 ]] || ! otool -l "$contents/MacOS/ardia" | grep "@executable_pa
   run install_name_tool -add_rpath "@executable_path/../Frameworks" "$contents/MacOS/ardia"
 fi
 
-if [[ $link -eq 1 && $bundle_framework -eq 1 ]]; then
+if [[ ${ARDIA_DEFER_SIGNING:-0} == 1 && $brand == release && $release -eq 1 ]]; then
+  say "deferring archive signing"
+elif [[ $link -eq 1 && $bundle_framework -eq 1 ]]; then
   say "signing only the binary (the framework is linked, not bundled)"
   run codesign --force --sign - "$contents/MacOS/ardia"
 else

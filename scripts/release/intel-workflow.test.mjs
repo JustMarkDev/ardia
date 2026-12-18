@@ -37,27 +37,35 @@ test("the Intel engine is fetched with the release checkout's bundler from the t
 const { env, jobs } = YAML.parse(workflow);
 const runStep = (name, stepName) => jobs[name].steps.find((candidate) => candidate.name === stepName);
 
-test("unified Mac release jobs save caches before importing Developer ID and package with single notarization", () => {
+test("only fresh Mac packaging jobs import Developer ID and notarize once per target", () => {
   const identity = /MACOS_CERTIFICATE_P12|MACOS_CERTIFICATE_PASSWORD|MACOS_PROVISIONING_PROFILE/;
   assert.doesNotMatch(JSON.stringify(env), identity);
   const holders = Object.keys(jobs).filter((name) => identity.test(JSON.stringify(jobs[name])));
-  assert.deepEqual(holders.sort(), ["build", "intel-build"]);
+  assert.deepEqual(holders.sort(), ["intel-sign-package", "sign-package"]);
   for (const name of holders) {
     const { steps } = jobs[name];
     for (const s of steps.filter((candidate) => candidate.uses?.startsWith("actions/setup-node@"))) {
       assert.equal(s.with["package-manager-cache"], false);
     }
-    const cacheSave = steps.findIndex((s) => s.uses?.includes("actions/cache/save") && s.with?.path?.includes(".gpui-target"));
+    assert.ok(!steps.some((s) => s.uses?.includes("actions/cache")));
+    const restore = steps.findIndex((s) => s.run?.includes("unpack-build.py"));
+    assert.match(steps[restore].run, /port_build_matches/);
     const keys = steps.findIndex((s) => s.run === ".github/release/signing.sh setup");
     const pack = steps.findIndex((s) => s.run?.includes("scripts/release/notarize.sh"));
-    const cleanup = steps.findIndex((s) => s.run?.includes("security delete-keychain"));
-    assert.ok(cacheSave >= 0 && keys > cacheSave && pack > keys && cleanup > pack);
+    const cleanup = steps.findIndex((s) => s.run === ".github/release/signing.sh cleanup");
+    assert.ok(restore >= 0 && keys > restore && pack > keys && cleanup > pack);
+    assert.equal(steps[keys].env.ALLOW_MISSING_NOTARY, "${{ inputs.dry_run && '1' || '0' }}");
+    const script = steps[pack].run;
+    const prefetch = script.indexOf("prefetch_pid=$!");
+    const notarize = script.indexOf("scripts/release/notarize.sh");
+    const join = script.indexOf('wait "$prefetch_pid"');
+    assert.ok(prefetch > 0 && prefetch < notarize && notarize < join && join < script.indexOf("scripts/release/appcast.sh"));
     assert.equal(steps[pack].if, "steps.signing.outcome == 'success'");
     assert.equal(steps[pack].run.match(/scripts\/release\/notarize\.sh/g)?.length, 1, "single notarization per arch");
     assert.match(steps[pack].run, /xcrun stapler staple "\$app"/);
     assert.ok(steps.some((s) => s.run?.includes("check-sparkle.sh")));
     assert.ok(steps.some((s) => s.run?.includes("check-packages.sh") && s.env.REQUIRE_STAPLE));
-    assert.ok(steps.some((s) => s.with?.name === (name === "build" ? "release-symbols" : "intel-release-symbols")));
+    assert.ok(steps.some((s) => s.with?.name === (name === "sign-package" ? "release-symbols" : "intel-release-symbols")));
   }
 });
 
@@ -66,38 +74,39 @@ test("each identity is removed even on failure before any signed artifact upload
   assert.equal(imports.length, 4);
   for (const { steps } of imports) {
     const setup = steps.findIndex((s) => s.run?.includes(".github/release/signing.sh "));
-    const cleanup = steps.findIndex((s) => s.run?.includes("security delete-keychain"));
+    const cleanup = steps.findIndex((s) => s.run === ".github/release/signing.sh cleanup");
     assert.ok(cleanup > setup);
     assert.equal(steps[cleanup].if, "always()");
-    assert.match(steps[cleanup].run, /rm -rf "\$secrets"/);
     assert.ok(!steps.slice(setup, cleanup).some((s) => s.uses?.includes("upload-artifact")));
   }
 });
 
-test("arm64 smoke jobs run in parallel directly after unified build without downloading symbols", () => {
+test("arm64 smoke jobs run in parallel after signing without downloading symbols", () => {
   assert.equal(jobs["gpui-smoke"].env.GPUI_SMOKE_SCOPE, "carryover");
   assert.equal(jobs["gpui-update-smoke"].env.GPUI_SMOKE_SCOPE, "updates");
   for (const name of ["gpui-invariants", "gpui-smoke", "gpui-update-smoke"]) {
-    assert.deepEqual(jobs[name].needs, ["preflight", "build"]);
+    assert.deepEqual(jobs[name].needs, ["preflight", "sign-package"]);
     assert.ok(jobs[name].steps.some((s) => s.uses?.includes("download-artifact") && s.with.name === "release-zip"));
     assert.ok(!jobs[name].steps.some((s) => s.with?.name === "release-symbols"));
   }
-  assert.deepEqual(jobs["intel-launch"].needs, ["preflight", "intel-build"]);
-  assert.equal(jobs["intel-launch"].if, "${{ needs.intel-build.outputs.engine == 'true' }}");
+  assert.match(jobs["intel-sign-package"].if, /needs.intel-build.outputs.engine == 'true'/);
+  assert.equal(jobs["intel-sign-package"].outputs.engine, "${{ needs.intel-build.outputs.engine }}");
+  assert.deepEqual(jobs["intel-launch"].needs, ["preflight", "intel-sign-package"]);
+  assert.equal(jobs["intel-launch"].if, "${{ needs.intel-sign-package.outputs.engine == 'true' }}");
   assert.ok(jobs["intel-launch"].steps.some((s) => s.with?.name === "intel-release-zip"));
 });
 
 test("publish requires every primary gate or promotion, folds Intel in without blocking Apple Silicon, and downloads in parallel", () => {
   const { publish } = jobs;
   assert.equal(jobs["intel-publish"], undefined);
-  const gates = ["checks", "checks-macos", "build", "gpui-invariants", "gpui-smoke", "gpui-update-smoke"];
-  for (const id of ["preflight", ...gates, "intel-build", "intel-launch"]) assert.ok(publish.needs.includes(id));
+  const gates = ["checks", "checks-macos", "sign-package", "gpui-invariants", "gpui-smoke", "gpui-update-smoke"];
+  for (const id of ["preflight", ...gates, "intel-sign-package", "intel-launch"]) assert.ok(publish.needs.includes(id));
   const required = gates.map((id) => "needs." + id + ".result == 'success'").join(" && ");
   assert.equal(publish.if, "${{ !cancelled() && needs.preflight.result == 'success' && ((" + required + ") || needs.preflight.outputs.promoted == 'true') }}");
   const download = runStep("publish", "Download release artifacts in parallel");
   assert.equal(download.env.SOURCE_RUN_ID, "${{ needs.preflight.outputs.source_run_id || github.run_id }}");
   const intelStep = runStep("publish", "Publish the Intel app");
-  assert.equal(intelStep.if, "${{ (needs.intel-build.result == 'success' && needs.intel-launch.result == 'success') || (needs.preflight.outputs.promoted == 'true' && needs.preflight.outputs.source_has_intel == 'true') }}");
+  assert.equal(intelStep.if, "${{ (needs.intel-sign-package.result == 'success' && needs.intel-launch.result == 'success') || (needs.preflight.outputs.promoted == 'true' && needs.preflight.outputs.source_has_intel == 'true') }}");
   assert.equal(intelStep.env.ARDIA_ARCH, "x86_64");
   assert.match(intelStep.run, /--dry-run/);
 });

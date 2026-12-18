@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 import argparse
-import concurrent.futures
 import hashlib
-import http.client
 import json
 import os
 import re
@@ -13,9 +11,7 @@ import tarfile
 import tempfile
 import threading
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -239,6 +235,10 @@ def stream_to_digest(reader, source, out=None, cancel=None):
 
 
 def download(source, out=None, cancel=None, proxies=None):
+    import http.client
+    import urllib.error
+    import urllib.request
+
     if is_remote_url(source):
         handler = urllib.request.ProxyHandler({}) if is_loopback_http(source) else urllib.request.ProxyHandler(proxies)
         opener = urllib.request.build_opener(handler)
@@ -281,6 +281,9 @@ def download(source, out=None, cancel=None, proxies=None):
 
 
 def fetch(plugin, key, out, origin=None):
+    import http.client
+    import urllib.error
+
     artifact = plugin["artifacts"].get(key)
     if artifact is None:
         fail(f"{plugin['name']} {plugin['version']} pins no {key} artifact")
@@ -511,6 +514,10 @@ def check(pin):
 
 
 def write_pin(name, version, origin=None, path=PIN, write_installer=None, jobs=DEFAULT_PIN_JOBS):
+    import concurrent.futures
+    import urllib.error
+    import urllib.request
+
     if jobs < 1:
         fail(f"bad jobs count: {jobs}")
     pin = load(path)

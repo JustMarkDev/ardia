@@ -85,9 +85,9 @@ For each fix:
      feed (step 5e), and the Homebrew tap's `ardia@nightly` cask when the `HOMEBREW_TAP_TOKEN` secret is set
      (otherwise run `update-tap.sh <version>` yourself, step 5c). Locally the same is `git tag v<version> && git push
      origin main v<version>` and `.claude/skills/release/scripts/publish.sh <version>` after `release.sh`.
-   - Intel Mac: the same run builds the `x86_64` app in `intel-build`, `intel-port-sign` and `intel-sign` when a `mac-x64` engine is published
-     for the commit. After `intel-launch`, `intel-sign` and the independent Apple Silicon `publish` succeed,
-     `intel-publish` adds `Ardia-<version>-x86_64.*`, `appcast-x86_64.xml` and
+   - Intel Mac: the same run builds the `x86_64` app in `intel-build` and `intel-sign-package` when a `mac-x64` engine is published
+     for the commit. After `intel-launch` passes and Apple Silicon publishes,
+     `publish` adds `Ardia-<version>-x86_64.*`, `appcast-x86_64.xml` and
      `Ardia-Nightly-x86_64.dmg` (https://ardia.dev/nightly-intel) to the release and the Intel DMG to the tap's cask
      (the run summary says when it's skipped). Locally: `ARDIA_ARCH=x86_64 scripts/release.sh <version>`, then
      `ARDIA_ARCH=x86_64 .claude/skills/release/scripts/publish.sh <version>` after the Apple Silicon publish
@@ -414,10 +414,9 @@ latest stable has no `appcast.xml` unless `PUBLISH_NEW_FEED=1`. If it stops on a
 `PUBLISH_NEW_FEED=1`, with a local `publish.sh`, is only for a genuinely new feed. A dry run only notes a missing feed.
 It holds the `release-lock` branch while it publishes, so
 it refuses to run alongside another publish, local or CI, naming the holder; `--break-lock` clears a lock older than
-2 h left by a publish that died. Every Mac build hands off its archive to a fresh `port-sign` or
-`intel-port-sign` runner. Developer ID stays off build runners on every ref, including main. Signing and packaging
-jobs never restore build caches or run Cargo. Only `sign`, `intel-sign` and `dmg` use notary credentials.
-The DMG runner never receives the Sparkle key.
+2 h left by a publish that died. Every Mac build hands off its unsigned archive to a fresh `macos-26` runner.
+Only `sign-package` and `intel-sign-package` receive Developer ID, Sparkle and notary credentials.
+These jobs never restore build caches or run Cargo.
 Launch checks run on separate runners (`.agents/guides/releasing-reference.md` › CI releases).
 
 **Smoke-testing CI's build.** Commit the bump, plugin history and notes first, then dispatch with `dry_run=true` (the default):

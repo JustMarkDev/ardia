@@ -102,10 +102,23 @@ identity() {
   echo "SMOKE_SIGNING_IDENTITY=$hash" >> "$GITHUB_ENV"
 }
 
+cleanup() {
+  if [ -f "$keychain" ]; then security delete-keychain "$keychain" || true; fi
+  rm -rf "$secrets"
+  printf '%s=\n' RELEASE_PROVISIONING_PROFILE SPARKLE_KEY_FILE NOTARY_KEY SMOKE_SIGNING_IDENTITY >> "$GITHUB_ENV"
+  [ ! -e "$secrets" ] || { echo "::error::couldn't remove $secrets"; exit 1; }
+  if security find-identity -v -p codesigning | grep 'Developer ID Application: .*(U5L5T3NGVV)' >/dev/null; then
+    echo "::error::a Developer ID identity is still in the keychain search list"
+    exit 1
+  fi
+  echo "signing keychain and key files removed"
+}
+
 case "${1:-}" in
+  cleanup) cleanup ;;
   setup) setup ;;
   codesign) import_identity; setup_profile ;;
   dmg) import_identity; setup_notary ;;
   identity) identity ;;
-  *) echo "usage: .github/release/signing.sh setup | codesign | dmg | identity" >&2; exit 64 ;;
+  *) echo "usage: .github/release/signing.sh setup | codesign | dmg | identity | cleanup" >&2; exit 64 ;;
 esac

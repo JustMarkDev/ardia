@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, readFileSync, chmodSync, mkdirSync, existsSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, chmodSync, mkdirSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -161,4 +161,23 @@ test("an identity is the team's by its certificate's OU, not the name in its par
   const releaseOne = pick([developerId, development], "Developer ID Application");
   assert.equal(releaseOne.stdout.trim(), developerId.hash);
   assert.notEqual(pick([developerId], "Apple Development").status, 0, "a Developer ID identity is never taken for an Apple Development one");
+});
+
+test("signing cleanup deletes the temporary keychain, key files and exported paths", (t) => {
+  const state = mkdtempSync(join(tmpdir(), "signing-cleanup-"));
+  t.after(() => rmSync(state, { recursive: true, force: true }));
+  const secrets = join(state, "release-signing");
+  mkdirSync(secrets);
+  const keychain = join(secrets, "release.keychain-db");
+  writeFileSync(keychain, "");
+  writeFileSync(join(secrets, "sparkle-key"), "");
+  writeFileSync(join(state, "security"), `#!/bin/sh
+echo "$@" >> "$RUNNER_TEMP/calls"
+`, { mode: 0o755 });
+  const env = { ...process.env, RUNNER_TEMP: state, GITHUB_ENV: join(state, "env"), PATH: `${state}:${process.env.PATH}` };
+  const result = spawnSync("bash", [join(dirname(lib), "../../.github/release/signing.sh"), "cleanup"], { env, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(existsSync(secrets), false);
+  assert.equal(readFileSync(join(state, "calls"), "utf8"), `delete-keychain ${keychain}\nfind-identity -v -p codesigning\n`);
+  assert.equal(readFileSync(env.GITHUB_ENV, "utf8"), "RELEASE_PROVISIONING_PROFILE=\nSPARKLE_KEY_FILE=\nNOTARY_KEY=\nSMOKE_SIGNING_IDENTITY=\n");
 });

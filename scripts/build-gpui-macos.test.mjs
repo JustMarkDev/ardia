@@ -142,6 +142,14 @@ function planBuild(t, env, ...extra) {
   });
 }
 
+test("release CI defers ad hoc signing to the packaging runner", onMac, (t) => {
+  for (const defer of ["0", "1"]) {
+    const result = planBuild(t, { ARDIA_DEFER_SIGNING: defer }, "--brand", "release");
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.includes("codesign --force"), defer === "0");
+  }
+});
+
 test("an Intel build compiles for x86_64-apple-darwin and bundles from that target's folder", onMac, (t) => {
   for (const [how, env, extra] of [["--arch", {}, ["--arch", "x86_64"]], ["ARDIA_ARCH", { ARDIA_ARCH: "x86_64" }, []]]) {
     const result = planBuild(t, env, ...extra);

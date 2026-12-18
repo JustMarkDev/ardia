@@ -299,7 +299,7 @@ if [ "$phase" != sign ]; then
 fi
 if [ "$phase" = build ]; then
   echo
-  echo "Built $archive (signed ad hoc); sign it with --phase sign. Official plugins aren't bundled: Install fetches the pinned ones."
+  echo "Built $archive. Official plugins aren't bundled: Install fetches the pinned ones."
   exit 0
 fi
 if [ "$phase" = sign ] && [ -n "$build_input" ]; then

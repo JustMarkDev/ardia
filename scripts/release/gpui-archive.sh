@@ -87,19 +87,6 @@ ditto "$built" "$app"
 mv "$app/Contents/MacOS/ardia" "$app/Contents/MacOS/Ardia"
 rm -rf "$app/Contents/_CodeSignature"
 
-echo "==> Sparkle $sparkle_version"
-tarball="${SPARKLE_TARBALL:-$work/Sparkle-$sparkle_version.tar.xz}"
-if [ -z "${SPARKLE_TARBALL:-}" ]; then
-  curl -fsSL --retry 3 -o "$tarball" "https://github.com/sparkle-project/Sparkle/releases/download/$sparkle_version/Sparkle-$sparkle_version.tar.xz" \
-    || die "couldn't download Sparkle $sparkle_version"
-fi
-[ "$(shasum -a 256 "$tarball" | awk '{ print $1 }')" = "$sparkle_sha" ] || die "$(basename "$tarball") doesn't match its pinned SHA-256"
-mkdir -p "$work/sparkle"
-tar -xJf "$tarball" -C "$work/sparkle" Sparkle.framework
-[ -f "$work/sparkle/Sparkle.framework/Versions/B/Sparkle" ] || die "the Sparkle tarball holds no Sparkle.framework"
-ditto "$work/sparkle/Sparkle.framework" "$app/Contents/Frameworks/Sparkle.framework"
-codesign --verify --deep --strict "$app/Contents/Frameworks/Sparkle.framework" || die "Sparkle.framework's own signature doesn't verify"
-
 echo "==> Info.plist"
 plist="$app/Contents/Info.plist"
 set_string() { plutil -replace "$1" -string "$2" "$plist" || die "couldn't set $1"; }
@@ -144,24 +131,23 @@ dsym="$archive/dSYMs/Ardia.app.dSYM"
 ditto "$dsym_src" "$dsym"
 mv "$dsym/Contents/Resources/DWARF/ardia" "$dsym/Contents/Resources/DWARF/Ardia"
 plutil -replace CFBundleIdentifier -string com.apple.xcode.dsym.com.ardia.browser "$dsym/Contents/Info.plist" 2>/dev/null || true
-codesign --remove-signature "$app/Contents/MacOS/Ardia" 2>/dev/null || true
-strip "$app/Contents/MacOS/Ardia" || die "strip failed on Contents/MacOS/Ardia"
-if [ "$arch" = arm64 ]; then
-  eh_frame="$(size -m "$app/Contents/MacOS/Ardia" 2>/dev/null | awk '/Section __eh_frame:/ && !found { print $3; found = 1 }')"
-  [ "${eh_frame:-0}" -le $((1024 * 1024)) ] \
-    || die "Contents/MacOS/Ardia carries ${eh_frame} bytes of DWARF __eh_frame, not compact unwind: build-gpui-macos.sh --release's unwind flags didn't apply (is RUSTFLAGS or CARGO_ENCODED_RUSTFLAGS set?), which leaves ~9 MB more for Gatekeeper to scan on the first launch after an update (#8235)"
-fi
-binary_uuids="$(dwarfdump --uuid "$app/Contents/MacOS/Ardia" | awk '{ print $2 }' | sort)"
-dsym_uuids="$(dwarfdump --uuid "$dsym/Contents/Resources/DWARF/Ardia" | awk '{ print $2 }' | sort)"
-[ -n "$binary_uuids" ] && [ "$binary_uuids" = "$dsym_uuids" ] || die "the dSYM ($dsym_uuids) isn't the executable's ($binary_uuids)"
-
-echo "==> Sign ad hoc (the sign phase signs it Developer ID)"
-codesign --force --sign - "$app"
-codesign --verify --strict "$app" || die "the archived GPUI app doesn't verify"
 {
   echo "mac app gpui"
   echo "gpui port $port_commit${port_dirty:+ + uncommitted changes}"
   echo "sparkle $sparkle_version"
   [ "$arch" = arm64 ] || echo "arch $arch"
 } >> "$dist/provenance.txt"
+if [ "${ARDIA_DEFER_SIGNING:-0}" != 1 ]; then
+  echo "==> Sparkle $sparkle_version"
+  tarball="${SPARKLE_TARBALL:-$work/Sparkle-$sparkle_version.tar.xz}"
+  if [ -z "${SPARKLE_TARBALL:-}" ]; then
+    curl -fsSL --retry 3 -o "$tarball" "https://github.com/sparkle-project/Sparkle/releases/download/$sparkle_version/Sparkle-$sparkle_version.tar.xz" \
+      || die "couldn't download Sparkle $sparkle_version"
+  fi
+  [ "$(shasum -a 256 "$tarball" | awk '{ print $1 }')" = "$sparkle_sha" ] || die "$(basename "$tarball") doesn't match its pinned SHA-256"
+  mkdir -p "$work/sparkle"
+  tar -xJf "$tarball" -C "$work/sparkle" Sparkle.framework
+  [ -f "$work/sparkle/Sparkle.framework/Versions/B/Sparkle" ] || die "the Sparkle tarball holds no Sparkle.framework"
+  "$root/scripts/release/finish-archive.sh" "$archive" "$work/sparkle"
+fi
 echo "archived $app (GPUI, com.ardia.browser $version build $build, $channel${rust_target:+, $arch})"

@@ -623,6 +623,31 @@ test("Linux GPUI consumers wait only for their own architecture's build", () => 
   }
 });
 
+test("Mac release builds hand each unsigned archive to its matching signing job", () => {
+  const { jobs } = YAML.parse(workflow("release.yml"));
+  for (const [prefix, arch] of [["", "arm64"], ["intel-", "x86_64"]]) {
+    const build = jobs[prefix + "build"];
+    const sign = jobs[prefix + "sign-package"];
+    assert.equal(build.env.ARDIA_ARCH, arch);
+    assert.equal(build.env.ARDIA_DEFER_SIGNING, "1");
+    assert.doesNotMatch(JSON.stringify(build), /secrets\.|signing\.sh|codesign|notarytool|hdiutil|BinaryDelta|pack-symbols|appcast\.sh/);
+    assert.deepEqual(sign.needs, ["preflight", prefix + "build"]);
+    assert.equal(sign.env.ARDIA_ARCH, arch);
+    const upload = build.steps.find((s) => s.uses?.includes("upload-artifact") && s.if !== "failure()");
+    const download = sign.steps.find((s) => s.uses?.includes("download-artifact"));
+    assert.equal(upload.with.name, "unsigned-${{ env.ARDIA_ARCH }}");
+    assert.equal(upload.with["compression-level"], 0);
+    assert.equal(upload.with["retention-days"], 3);
+    assert.equal(download.with.name, upload.with.name);
+    const assets = sign.steps.filter((s) => s.uses?.includes("upload-artifact") && s.if !== "failure()");
+    assert.deepEqual(assets.map((s) => s.with.name), prefix ? ["intel-release-zip", "intel-release-symbols", "intel-release"] : ["release-zip", "release-dmg", "release-symbols", "release"]);
+    for (const asset of assets) {
+      assert.equal(asset.with["retention-days"], 14);
+      assert.ok(jobs.publish.steps.find((s) => s.id === "download").run.includes("fetch " + asset.with.name + " "));
+    }
+  }
+});
+
 test("Linux releases fan out from each compiler to native packaging and Flatpak export on free runners", () => {
   const { jobs, on } = YAML.parse(workflow("linux.yml"));
   const { jobs: release } = YAML.parse(workflow("release.yml"));
