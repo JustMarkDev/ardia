@@ -2882,8 +2882,8 @@ test("the plugin update caller rule sees direct calls and ignores the definition
   assert.deepEqual(callersOf(Object.keys(sources), "update_plugins_for_browser", (path) => sources[path]), ["a.rs#start", "b.rs#elsewhere", "c.rs#extra"]);
 });
 
-const appActivations = /"NSWorkspaceDidActivateApplicationNotification"/g;
-const launchServicesQueries = /\b(?:activationPolicy|processIdentifier|bundleIdentifier|bundleURL|executableURL|localizedName|isTerminated|ownsMenuBar|LSCopy\w*|URLs?ForApplications?ToOpenURL)\b|\.(?:pid|regular|latest_other\w*)\(\)/;
+const appActivations = /"(?:NSWorkspaceDidActivateApplicationNotification|NSApplicationWillBecomeActiveNotification|NSApplicationDidBecomeActiveNotification)"(?:\s*,\s*(\w+))?/g;
+const launchServicesQueries = /\b(?:activationPolicy|processIdentifier|bundleIdentifier|bundleURL|executableURL|localizedName|isTerminated|ownsMenuBar|LSCopy\w*|URLs?ForApplications?ToOpenURL|runningApplications\w*|frontmostApplication|CFPreferences\w*|NSUserDefaults|standardUserDefaults|initWithSuiteName)\b|\.(?:pid|regular|latest_other\w*)\(\)/;
 
 function launchServicesOnActivation(path, source) {
   const uncommented = withoutComments(source);
@@ -2892,7 +2892,7 @@ function launchServicesOnActivation(path, source) {
   const byName = Map.groupBy(fns, (fn) => fn.name);
   const found = [];
   for (const match of uncommented.matchAll(appActivations)) {
-    const start = innermostFn(fns, match.index);
+    const start = byName.get(match[1])?.[0] ?? innermostFn(fns, match.index);
     if (!start) continue;
     const seen = new Set([start]);
     const queue = [start];
@@ -2912,9 +2912,12 @@ function launchServicesOnActivation(path, source) {
   return [...new Set(found)];
 }
 
-test("app activation observers never read the activated app from LaunchServices on the main thread", () => {
+const readsOnlyWhenPipHandsFocusBack = ["crates/ardia-app/src/pip_activation.rs: became_active reaches gives_focus_back"];
+
+test("app activation observers never read LaunchServices or cfprefsd on the main thread", () => {
   const found = [app, webkit, ui].flatMap((dir) => rust(dir).map((path) => launchServicesOnActivation(path, production(read(path))))).flat();
-  assert.deepEqual(found, [], "keep the activated app in little_handoff::recent::RecentApps and read it only when a link or hand-back needs it");
+  assert.deepEqual(found.filter((hit) => !readsOnlyWhenPipHandsFocusBack.includes(hit)), [], "keep the activated app in little_handoff::recent::RecentApps, read Stage Manager from link_activation's stage_manager watcher, match window managers by proc_pidpath, and read LaunchServices only when a link or hand-back needs it");
+  assert.deepEqual(readsOnlyWhenPipHandsFocusBack.filter((hit) => !found.includes(hit)), [], "drop the PiP hand-back exception once it no longer reads LaunchServices");
 });
 
 test("the activation LaunchServices rule follows observers into helpers and ignores unrelated code", () => {
@@ -2925,4 +2928,10 @@ test("the activation LaunchServices rule follows observers into helpers and igno
   assert.deepEqual(launchServicesOnActivation("e.rs", observer("if app.pid() > 0 { h.recent.activated(app) }")), ["e.rs: observe reaches observe"]);
   assert.deepEqual(launchServicesOnActivation("c.rs", observer("h.recent.activated(app, now)") + "fn app_for_link() {\n    is_other(app);\n}\n" + policy), []);
   assert.deepEqual(launchServicesOnActivation("d.rs", observer("note_active(note)") + "fn note_active(app: Retained<AnyObject>) {\n    with(|h| h.recent.activated(app));\n}\n// activationPolicy processIdentifier\n"), []);
+  const own = (name, handler) => `fn install() {\n    observe(\n        "${name}",\n        ${handler},\n    );\n    observe("NSApplicationDidResignActiveNotification", resigned);\n}\nfn resigned() {\n    frontmost();\n}\nfn frontmost() {\n    unsafe { msg_send![workspace, frontmostApplication] }\n}\n`;
+  const prefs = "fn stage_manager_on() -> bool {\n    unsafe { CFPreferencesAppSynchronize(domain) };\n    true\n}\n";
+  const pids = "fn pids_of(bundle: &NSString) {\n    unsafe { msg_send![class!(NSRunningApplication), runningApplicationsWithBundleIdentifier: bundle] };\n}\n";
+  assert.deepEqual(launchServicesOnActivation("f.rs", own("NSApplicationWillBecomeActiveNotification", "will_become_active") + "fn will_become_active() {\n    stage_manager_on();\n}\n" + prefs), ["f.rs: will_become_active reaches stage_manager_on"]);
+  assert.deepEqual(launchServicesOnActivation("g.rs", own("NSApplicationDidBecomeActiveNotification", "became_active") + "fn became_active() {\n    pids_of(bundle);\n}\n" + pids), ["g.rs: became_active reaches pids_of"]);
+  assert.deepEqual(launchServicesOnActivation("h.rs", own("NSApplicationWillBecomeActiveNotification", "will_become_active") + "fn will_become_active() {\n    stage_manager::on();\n}\n"), []);
 });

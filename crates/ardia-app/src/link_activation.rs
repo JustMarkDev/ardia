@@ -6,7 +6,10 @@ pub const ARRIVAL_PAIRING_SECONDS: f64 = 1.0;
 pub const HIDDEN_LIMIT_SECONDS: f64 = 0.5;
 pub const HOLD_LIMIT_SECONDS: f64 = 0.8;
 pub const ACTIVATED_WITHOUT_WINDOWS_FLAG: isize = 0x400;
-pub const WINDOW_MANAGER_BUNDLES: [&str; 2] = ["com.apple.dock", "com.apple.WindowManager"];
+pub const WINDOW_MANAGER_EXECUTABLES: [&str; 2] = [
+    "/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock",
+    "/System/Library/CoreServices/WindowManager.app/Contents/MacOS/WindowManager",
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kept {
@@ -70,9 +73,13 @@ pub fn under_pointer(
     resolve(front_to_back.to_vec(), refresh, clicked_below).0
 }
 
+pub fn window_manager_executable(path: &str) -> bool {
+    WINDOW_MANAGER_EXECUTABLES.contains(&path)
+}
+
 pub fn left_to_window_manager(
     own: i32,
-    window_managers: &HashSet<i32>,
+    mut is_window_manager: impl FnMut(i32) -> bool,
     front_to_back: &[Listed],
     refresh: impl FnMut() -> Vec<Listed>,
     clicked_below: impl FnMut(i64) -> i64,
@@ -84,7 +91,7 @@ pub fn left_to_window_manager(
     let Some(hit) = hit else {
         return false;
     };
-    if window_managers.contains(&hit.owner) {
+    if hit.owner != own && is_window_manager(hit.owner) {
         return true;
     }
     hit.owner == own && list.iter().find(|listed| listed.layer == 0) == Some(&hit)
@@ -229,7 +236,6 @@ pub fn little_opened(
 #[cfg(target_os = "macos")]
 mod mac {
     use std::cell::{Cell, RefCell};
-    use std::collections::HashSet;
     use std::ffi::c_void;
     use std::ptr::NonNull;
     use std::sync::{Arc, Weak as ArcWeak};
@@ -239,7 +245,7 @@ mod mac {
     use objc2::rc::{Retained, Weak};
     use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
     use objc2::{class, msg_send, sel};
-    use objc2_foundation::{NSPoint, NSString};
+    use objc2_foundation::NSPoint;
 
     use super::*;
     use crate::coordinator::AppCoordinator;
@@ -247,6 +253,7 @@ mod mac {
     use crate::counted::token;
     use crate::main_thread::mac::{app, app_active, on_main_thread};
 
+    mod stage_manager;
     mod window_list;
 
     use window_list::on_screen_windows;
@@ -264,12 +271,6 @@ mod mac {
     unsafe extern "C" {
         fn CGWindowListCopyWindowInfo(option: u32, window: u32) -> *const AnyObject;
         fn CFRelease(object: *const c_void);
-        fn CFPreferencesAppSynchronize(application: *const c_void) -> u8;
-        fn CFPreferencesGetAppBooleanValue(
-            key: *const c_void,
-            application: *const c_void,
-            valid: *mut u8,
-        ) -> u8;
         fn getpid() -> i32;
     }
 
@@ -343,6 +344,7 @@ mod mac {
         if INSTALLED.replace(true) {
             return;
         }
+        stage_manager::watch();
         ardia_engine::macos::set_open_urls_observer(link_arrived);
         observe(
             "NSApplicationWillBecomeActiveNotification",
@@ -571,24 +573,11 @@ mod mac {
     }
 
     fn stage_manager_orders_windows() -> bool {
-        if !stage_manager_on() {
+        if !stage_manager::on() {
             return false;
         }
         report(Kept::StageManager);
         true
-    }
-
-    fn stage_manager_on() -> bool {
-        let domain = NSString::from_str("com.apple.WindowManager");
-        let key = NSString::from_str("GloballyEnabled");
-        unsafe {
-            CFPreferencesAppSynchronize(Retained::as_ptr(&domain).cast());
-            CFPreferencesGetAppBooleanValue(
-                Retained::as_ptr(&key).cast(),
-                Retained::as_ptr(&domain).cast(),
-                std::ptr::null_mut(),
-            ) != 0
-        }
     }
 
     fn window_manager_activated(on_screen: &[Listed]) -> bool {
@@ -600,14 +589,10 @@ mod mac {
     }
 
     fn left_to_window_manager_now(on_screen: &[Listed]) -> bool {
-        let managers: HashSet<i32> = WINDOW_MANAGER_BUNDLES
-            .iter()
-            .flat_map(|bundle| pids_of(bundle))
-            .collect();
         let pointer: NSPoint = unsafe { msg_send![class!(NSEvent), mouseLocation] };
         left_to_window_manager(
             unsafe { getpid() },
-            &managers,
+            runs_window_manager,
             on_screen,
             on_screen_windows,
             |below| {
@@ -619,21 +604,15 @@ mod mac {
         )
     }
 
-    fn pids_of(bundle: &str) -> Vec<i32> {
-        let bundle = NSString::from_str(bundle);
-        let apps: Option<Retained<AnyObject>> = unsafe {
-            msg_send![class!(NSRunningApplication), runningApplicationsWithBundleIdentifier: &*bundle]
-        };
-        let Some(apps) = apps else {
-            return Vec::new();
-        };
-        let count: usize = unsafe { msg_send![&*apps, count] };
-        (0..count)
-            .map(|index| {
-                let app: *mut AnyObject = unsafe { msg_send![&*apps, objectAtIndex: index] };
-                unsafe { msg_send![app, processIdentifier] }
-            })
-            .collect()
+    fn runs_window_manager(pid: i32) -> bool {
+        let mut path = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+        let written =
+            unsafe { libc::proc_pidpath(pid, path.as_mut_ptr().cast(), path.len() as u32) };
+        usize::try_from(written)
+            .ok()
+            .filter(|&written| written > 0)
+            .and_then(|written| std::str::from_utf8(&path[..written]).ok())
+            .is_some_and(window_manager_executable)
     }
 
     fn hold() {
@@ -1214,8 +1193,8 @@ mod tests {
         }
     }
 
-    fn managers() -> HashSet<i32> {
-        [DOCK, STAGE_MANAGER].into_iter().collect()
+    fn is_manager(pid: i32) -> bool {
+        [DOCK, STAGE_MANAGER].contains(&pid)
     }
 
     fn listed(scene: &[Placed]) -> Vec<Listed> {
@@ -1225,11 +1204,28 @@ mod tests {
     fn left(scene: &[Placed], at: Option<(f64, f64)>) -> bool {
         left_to_window_manager(
             OWN,
-            &managers(),
+            is_manager,
             &listed(scene),
             Vec::new,
             clicked_below(scene, at.unwrap_or(POINTER)),
         )
+    }
+
+    #[test]
+    fn only_the_system_dock_and_stage_manager_executables_are_window_managers() {
+        assert!(window_manager_executable(
+            "/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock"
+        ));
+        assert!(window_manager_executable(
+            "/System/Library/CoreServices/WindowManager.app/Contents/MacOS/WindowManager"
+        ));
+        assert!(!window_manager_executable(
+            "/System/Library/CoreServices/Dock.app/Contents/XPCServices/DockHelper.xpc/Contents/MacOS/DockHelper"
+        ));
+        assert!(!window_manager_executable(
+            "/Applications/WattDock.app/Contents/MacOS/WattDock"
+        ));
+        assert!(!window_manager_executable(""));
     }
 
     #[test]
@@ -1383,7 +1379,7 @@ mod tests {
         let mut refreshes = 0;
         let held = !left_to_window_manager(
             OWN,
-            &managers(),
+            is_manager,
             &listed(&scene),
             || {
                 refreshes += 1;
@@ -1406,7 +1402,7 @@ mod tests {
         let mut refreshes = 0;
         assert!(left_to_window_manager(
             OWN,
-            &managers(),
+            is_manager,
             &listed(&stale),
             || {
                 refreshes += 1;
@@ -1432,7 +1428,7 @@ mod tests {
         let mut index = 0;
         assert!(left_to_window_manager(
             OWN,
-            &managers(),
+            is_manager,
             &listed(&stale),
             || listed(&refreshed),
             |_| {
@@ -1457,7 +1453,7 @@ mod tests {
     fn an_empty_window_list_holds_nothing() {
         assert!(left_to_window_manager(
             OWN,
-            &managers(),
+            is_manager,
             &[],
             Vec::new,
             |_| 0
