@@ -108,3 +108,18 @@ test("Linux and Windows isolated page worlds skip untrusted UI events in Blink w
   assert.match(agent, /info\.ignore_untrusted_ui_events = true;/);
   assert.match(agent, /const blink::WebString& PageScriptSource\(\)/);
 });
+
+test("Windows enables Canvas2dDeferredFlush by default while honoring explicit disables", () => {
+  const feature = "Canvas2dDeferredFlush";
+  const windows = read("../src/ardia/win/launch_features.h");
+  const main = read("../src/ardia/win/main.cc");
+  assert.equal(cppString(windows, "kCanvas2dDeferredFlush"), feature, `Windows declares ${feature}`);
+  const enable = /AddDefaultEnabledFeatures\(command_line,\s*ardia_win::launch_features::kCanvas2dDeferredFlush\)/;
+  assert.match(body(main, "void AddLaunchSwitches("), enable, "the GPUI host launch enables it");
+  assert.match(body(main, "void BeforeWebUIChromeMain("), enable, "the WebUI shell launch enables it");
+  assert.match(
+    body(main, "void AddDefaultEnabledFeatures("),
+    /launch_features::Merged\([^;]*switches::kDisableFeatures/s,
+    "Windows skips enabling it when explicitly disabled",
+  );
+});

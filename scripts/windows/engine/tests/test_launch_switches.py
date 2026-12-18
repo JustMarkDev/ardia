@@ -257,6 +257,41 @@ int main() {
                              ardia_win::launch_features::kFrozenTabMemoryPoll);
   assert(command_line.GetSwitchValueASCII(switches::kDisableFeatures) ==
          "MemoryMeasurementInFreezingPolicy");
+
+  command_line.InitFromArguments({});
+  AddFeatures(&command_line, switches::kEnableFeatures, "WebContentsDiscard");
+  AddDefaultEnabledFeatures(&command_line,
+                            ardia_win::launch_features::kCanvas2dDeferredFlush);
+  AddDefaultEnabledFeatures(&command_line,
+                            ardia_win::launch_features::kCanvas2dDeferredFlush);
+  assert(command_line.GetSwitchValueASCII(switches::kEnableFeatures) ==
+         "WebContentsDiscard,Canvas2dDeferredFlush");
+  assert(command_line.SwitchCount(switches::kEnableFeatures) == 1);
+
+  for (const std::string_view disable_arg : {
+           std::string_view("--disable-features=Canvas2dDeferredFlush"),
+           std::string_view("--disable-features=Example,Canvas2dDeferredFlush<Trial"),
+       }) {
+    command_line.InitFromArguments({"--enable-features=Example", disable_arg});
+    AddDefaultEnabledFeatures(&command_line,
+                              ardia_win::launch_features::kCanvas2dDeferredFlush);
+    assert(command_line.GetSwitchValueASCII(switches::kEnableFeatures) == "Example");
+    assert(command_line.SwitchCount(switches::kEnableFeatures) == 1);
+    assert(command_line.GetSwitchValueASCII(switches::kDisableFeatures)
+               .find("Canvas2dDeferredFlush") != std::string::npos);
+    assert(command_line.SwitchCount(switches::kDisableFeatures) == 1);
+  }
+
+  command_line.InitFromArguments({
+      "--disable-features=Canvas2dDeferredFlush",
+      "--disable-features=Example",
+  });
+  AddDefaultEnabledFeatures(&command_line,
+                            ardia_win::launch_features::kCanvas2dDeferredFlush);
+  assert(!command_line.HasSwitch(switches::kEnableFeatures));
+  assert(command_line.GetSwitchValueASCII(switches::kDisableFeatures) ==
+         "Canvas2dDeferredFlush,Example");
+  assert(command_line.SwitchCount(switches::kDisableFeatures) == 1);
 }
 """
 
@@ -272,6 +307,7 @@ def launch_helpers(main):
         raise AssertionError('main.cc defines kProfileDiskCacheBytes')
     return '\n'.join([constant.group(0), function(main, 'void AddFeatures('),
                       function(main, 'void AddDefaultDisabledFeatures('),
+                      function(main, 'void AddDefaultEnabledFeatures('),
                       function(main, 'void AddDiskCacheSizeSwitch(')])
 
 
@@ -312,6 +348,10 @@ class LaunchSwitches(unittest.TestCase):
             self.assertRegex(
                 startup,
                 r'AddDefaultDisabledFeatures\(\s*command_line,\s*ardia_win::launch_features::kFrozenTabMemoryPoll\)',
+            )
+            self.assertRegex(
+                startup,
+                r'AddDefaultEnabledFeatures\(\s*command_line,\s*ardia_win::launch_features::kCanvas2dDeferredFlush\)',
             )
 
     def test_disk_cache_size_and_feature_switches_preserve_explicit_overrides(self):

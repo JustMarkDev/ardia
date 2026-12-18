@@ -581,7 +581,10 @@ fn main() {
                     self.assertNotIn('--single-process', switches)
                     self.assertEqual([s for s in switches if s.startswith('--js-flags=')], ['--js-flags=' + js])
                     enabled = [f for s in switches if s.startswith('--enable-features=') for f in s.split('=', 1)[1].split(',')]
-                    canvas = platform == 'Linux' or (platform == 'macOS' and sys.platform == 'darwin')
+                    canvas = (
+                        platform in ('Linux', 'Windows Hosted', 'Windows WebUI')
+                        or (platform == 'macOS' and sys.platform in ('darwin', 'win32'))
+                    )
                     self.assertEqual(enabled.count('Canvas2dDeferredFlush'), int(canvas))
                     lists = [s.split('=', 1)[1] for s in switches if s.startswith('--disable-features=')]
                     self.assertEqual(len(lists), 1)

@@ -166,6 +166,34 @@ void AddDefaultDisabledFeatures(base::CommandLine* command_line,
   }
 }
 
+void AddDefaultEnabledFeatures(base::CommandLine* command_line,
+                               std::string_view features) {
+  size_t disable_count = 0;
+  const std::string existing_disable =
+      ardia_win::launch_features::AllSwitchValues(
+          command_line->argv(), switches::kDisableFeatures,
+          command_line->GetSwitchValueASCII(switches::kDisableFeatures),
+          &disable_count);
+  if (disable_count > 1) {
+    command_line->RemoveSwitch(switches::kDisableFeatures);
+    if (!existing_disable.empty()) {
+      command_line->AppendSwitchASCII(switches::kDisableFeatures,
+                                      existing_disable);
+    }
+  }
+  const std::string existing_enable =
+      ardia_win::launch_features::AllSwitchValues(
+          command_line->argv(), switches::kEnableFeatures,
+          command_line->GetSwitchValueASCII(switches::kEnableFeatures));
+  const std::string merged = ardia_win::launch_features::Merged(
+      switches::kEnableFeatures, existing_enable, features,
+      switches::kDisableFeatures, existing_disable);
+  command_line->RemoveSwitch(switches::kEnableFeatures);
+  if (!merged.empty()) {
+    command_line->AppendSwitchASCII(switches::kEnableFeatures, merged);
+  }
+}
+
 constexpr char kProfileDiskCacheBytes[] = "536870912";
 
 void AddDiskCacheSizeSwitch(base::CommandLine* command_line) {
@@ -311,6 +339,8 @@ void AddLaunchSwitches(base::CommandLine* command_line) {
   AddDiskCacheSizeSwitch(command_line);
   AddFeatures(command_line, switches::kEnableFeatures,
               ardia_win::launch_features::kV8HighPriorityThreads);
+  AddDefaultEnabledFeatures(command_line,
+                            ardia_win::launch_features::kCanvas2dDeferredFlush);
   ardia::desktop_memory::Apply(command_line, AddDefaultDisabledFeatures);
   std::wstring data_dir = Environment(L"ARDIA_DATA_DIR");
   while (!data_dir.empty() &&
@@ -841,6 +871,8 @@ void BeforeWebUIChromeMain(base::CommandLine* command_line) {
   AddDiskCacheSizeSwitch(command_line);
   AddFeatures(command_line, switches::kEnableFeatures,
               ardia_win::launch_features::kV8HighPriorityThreads);
+  AddDefaultEnabledFeatures(command_line,
+                            ardia_win::launch_features::kCanvas2dDeferredFlush);
   ardia::desktop_memory::Apply(command_line, AddDefaultDisabledFeatures);
   if (IsBackgroundLaunch()) {
     command_line->AppendSwitch(ardiacore::kBackgroundSwitch);

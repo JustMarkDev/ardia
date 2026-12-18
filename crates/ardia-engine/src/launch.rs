@@ -122,6 +122,8 @@ impl LaunchOptions {
         if cfg!(target_os = "macos") {
             args.push("--enable-features=AlignWakeUps,TimerSlackMac,Canvas2dDeferredFlush".into());
             args.push(format!("--disable-features={PWA_NAVIGATION_CAPTURING}"));
+        } else if cfg!(target_os = "windows") {
+            args.push("--enable-features=Canvas2dDeferredFlush".into());
         }
         if self.native_share_picker {
             args.push(format!("--enable-features={NATIVE_SHARE_PICKER}"));
@@ -737,15 +739,13 @@ mod tests {
     }
 
     #[test]
-    fn macos_defers_canvas_flush_unless_disabled() {
-        let mut options = hidden_test_launch();
-        let feature = "Canvas2dDeferredFlush".to_owned();
-        let enabled = enabled_features(&options.to_args());
-        assert_eq!(enabled.contains(&feature), cfg!(target_os = "macos"));
+    fn macos_and_windows_defer_canvas_flush_unless_disabled() {
+        let (mut options, f) = (hidden_test_launch(), "Canvas2dDeferredFlush".to_owned());
+        let defer = cfg!(any(target_os = "macos", target_os = "windows"));
+        assert_eq!(enabled_features(&options.to_args()).contains(&f), defer);
         options.passthrough = strings(&["--disable-features=Canvas2dDeferredFlush"]);
         let args = options.to_args();
-        assert!(!enabled_features(&args).contains(&feature));
-        assert!(disabled_features(&args).contains(&feature));
+        assert!(!enabled_features(&args).contains(&f) && disabled_features(&args).contains(&f));
     }
 
     #[test]
