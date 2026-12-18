@@ -127,7 +127,7 @@ pub(super) fn match_command_actions<'a>(
             (score > 0.0).then_some((action, score, exact))
         })
         .collect();
-    hits.sort_by(|a, b| b.1.total_cmp(&a.1));
+    hits.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| b.1.total_cmp(&a.1)));
     hits.truncate(limit);
     hits
 }

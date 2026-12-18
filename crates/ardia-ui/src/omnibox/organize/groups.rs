@@ -1,6 +1,6 @@
 use ardia_state::actions::GroupPatch;
 use ardia_state::groups::{TabGroup, ancestors};
-use ardia_state::omnibox::suggest::{CommandAction, matching_groups};
+use ardia_state::omnibox::suggest::{CommandAction, SuggestOptions, matching_groups};
 use ardia_state::windows::BrowserWindow;
 use ardia_state::{Action, BrowserState, TabId};
 
@@ -26,35 +26,55 @@ fn movable(state: &BrowserState, group: &TabGroup) -> Option<TabId> {
     .then(|| tab.id.clone())
 }
 
-pub(in crate::omnibox) fn actions(
-    state: &BrowserState,
-    window: &str,
-    query: &str,
-) -> Vec<CommandAction> {
+#[derive(Default)]
+pub(in crate::omnibox) struct GroupActions {
+    pub exact_opens: Vec<CommandAction>,
+    pub other: Vec<CommandAction>,
+}
+
+impl GroupActions {
+    pub(in crate::omnibox) fn apply_to<'a>(&'a self, options: &mut SuggestOptions<'a>) {
+        options.exact_group_opens = &self.exact_opens;
+        options.group_actions = &self.other;
+    }
+}
+
+pub(in crate::omnibox) fn actions(state: &BrowserState, window: &str, query: &str) -> GroupActions {
     let Some(window) = state.window(window) else {
-        return Vec::new();
+        return GroupActions::default();
     };
     let groups = state
         .groups
         .values()
         .filter(|g| visible(window, g))
         .map(AsRef::as_ref);
-    let mut rows = Vec::new();
-    for group in matching_groups(query, groups, |g: &TabGroup| g.name.as_str()) {
+    let matches = matching_groups(query, groups, |g: &TabGroup| {
+        let parent = g
+            .parent_id
+            .as_ref()
+            .and_then(|id| state.groups.get(id))
+            .filter(|parent| visible(window, parent))
+            .map(|parent| parent.name.as_str());
+        (g.id.as_str(), g.name.as_str(), parent)
+    });
+    let mut rows = GroupActions::default();
+    for hit in matches {
+        let group = hit.group;
         let row = |prefix: &str, template: &str, icon: &str| CommandAction {
             id: format!("{prefix}{}", group.id),
             title: crate::i18n::fill(template, &[("name", group.name.trim())]),
             keywords: Vec::new(),
-            hint: group
-                .parent_id
-                .as_ref()
-                .and_then(|id| state.groups.get(id))
-                .map(|parent| parent.name.clone()),
+            hint: hit.parent.map(str::to_owned),
             icon: Some(icon.to_owned()),
         };
-        rows.push(row(OPEN, crate::i18n::t("Open {name}"), "folder"));
+        let open = row(OPEN, crate::i18n::t("Open {name}"), "folder");
+        if hit.exact {
+            rows.exact_opens.push(open);
+        } else {
+            rows.other.push(open);
+        }
         if movable(state, group).is_some() {
-            rows.push(if group.pinned {
+            rows.other.push(if group.pinned {
                 row(ADD, crate::i18n::t("Pin to {name}"), "pin")
             } else {
                 row(ADD, crate::i18n::t("Add to {name}"), "plus")

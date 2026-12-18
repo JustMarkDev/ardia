@@ -2,7 +2,7 @@ mod actions;
 use actions::match_command_actions;
 pub use actions::{PreparedAction, match_actions};
 mod groups;
-pub use groups::matching_groups;
+pub use groups::{GroupMatch, matching_groups};
 mod history;
 mod incremental;
 pub use incremental::IncrementalIndex;
@@ -36,6 +36,7 @@ const MAX_INDEXED_SHOWN: usize = 2048;
 const MAX_INDEXED_TITLE: usize = 512;
 const LEADING_PAGE_ROWS: usize = 3;
 const LEADING_ROWS: usize = 5;
+const MAX_ACTION_ROWS: usize = 4;
 const CURRENT_PAGE_DERANK: f64 = 80.0;
 const OPEN_TAB_BONUS: f64 = 6.0;
 const BOOKMARK_BONUS: f64 = 20.0;
@@ -391,6 +392,7 @@ pub struct SuggestOptions<'a> {
     pub remote_sites: &'a [(String, String)],
     pub actions: &'a [CommandAction],
     pub prepared_actions: &'a [Arc<PreparedAction>],
+    pub exact_group_opens: &'a [CommandAction],
     pub group_actions: &'a [CommandAction],
     pub current_tab: Option<&'a TabId>,
     pub current_url: Option<&'a str>,
@@ -413,6 +415,7 @@ impl<'a> SuggestOptions<'a> {
             remote_sites: &[],
             actions: &[],
             prepared_actions: &[],
+            exact_group_opens: &[],
             group_actions: &[],
             current_tab: None,
             current_url: None,
@@ -704,6 +707,15 @@ fn dedupe_remote<'r>(remote: &'r [String], query: &str) -> Vec<&'r str> {
 fn is_subsequence(needle: &str, haystack: &str) -> bool {
     let mut rest = haystack.chars();
     needle.chars().all(|n| rest.any(|h| h == n))
+}
+
+fn match_limit(query_len: usize, exact: usize, short_limit: usize) -> usize {
+    let normal = if query_len >= 4 {
+        short_limit * 2
+    } else {
+        short_limit
+    };
+    normal.max(exact).min(MAX_ACTION_ROWS)
 }
 
 fn action_row(action: &CommandAction) -> Suggestion {
@@ -1051,17 +1063,14 @@ pub fn build_suggestions(
         bang: false,
     };
     let calc = calculate(query);
-    let action_limit = if query.chars().count() >= 4 { 4 } else { 2 };
-    let mut action_hits = match_command_actions(
+    let action_hits = match_command_actions(
         query,
         options.actions,
         options.prepared_actions,
-        action_limit,
-    )
-    .into_iter()
-    .filter(|(_, score, exact)| *exact || *score >= 50.0)
-    .peekable();
-    let exact_action = action_hits.next_if(|(_, _, exact)| *exact);
+        MAX_ACTION_ROWS,
+    );
+    let (exact, other) = action_hits.split_at(action_hits.partition_point(|(_, _, exact)| *exact));
+    let exact_action = exact.first().copied();
     let target = inline.as_ref().map(|i| {
         let (text, url) = inline_target(&q, i.c);
         let saved = segment_cut
@@ -1320,10 +1329,20 @@ pub fn build_suggestions(
     if let Some((action, _, _)) = exact_action.filter(|_| shown_inline.is_some()) {
         out.push(action_row(action));
     }
-    let actions = action_hits.map(|(action, _, _)| action);
-    for action in options
-        .group_actions
+    let action_limit = match_limit(
+        query.chars().count(),
+        options.exact_group_opens.len() + exact.len(),
+        2,
+    );
+    let actions = other
         .iter()
+        .filter(|(_, score, _)| *score >= 50.0)
+        .map(|hit| hit.0);
+    for action in options
+        .exact_group_opens
+        .iter()
+        .chain(exact.iter().skip(1).map(|hit| hit.0))
+        .chain(options.group_actions)
         .chain(actions)
         .take(action_limit - usize::from(exact_action.is_some()))
     {
@@ -1506,6 +1525,7 @@ fn scoped_suggestions(
         remote_sites: &[],
         actions: &[],
         prepared_actions: &[],
+        exact_group_opens: &[],
         group_actions: &[],
         prevent_inline: true,
         limit: SCOPED_SEARCH_POOL,
@@ -1572,6 +1592,7 @@ fn bang_suggestions(
         remote_sites: &[],
         actions: &[],
         prepared_actions: &[],
+        exact_group_opens: &[],
         group_actions: &[],
         ..*options
     };
@@ -2845,6 +2866,50 @@ mod tests {
             assert_eq!(result.items[0], original.items[0]);
             assert_eq!(result.completion, original.completion);
             assert!(result.items.contains(&action_row(&open)));
+        }
+    }
+
+    #[test]
+    fn short_queries_keep_tied_exact_actions_up_to_the_row_budget() {
+        let engines = built_in_engines();
+        let index = SuggestionIndex::default();
+        let mut options = SuggestOptions::new(&engines[0], NOW);
+        let commands = ["one", "two", "three", "four", "five"].map(|id| CommandAction {
+            id: id.into(),
+            title: format!("Move Tab to {id}"),
+            keywords: vec!["UX".into(), "API".into()],
+            hint: None,
+            icon: None,
+        });
+        let secondary = CommandAction {
+            id: "pin".into(),
+            ..commands[0].clone()
+        };
+        options.group_actions = std::slice::from_ref(&secondary);
+        for query in ["UX", "API"] {
+            for count in 2..=commands.len() {
+                for split in 0..=count {
+                    let (opens, actions) = commands[..count].split_at(split);
+                    options.exact_group_opens = opens;
+                    options.actions = actions;
+                    let result = build_suggestions(query, &index, &[], &options);
+                    let ids = result
+                        .items
+                        .iter()
+                        .filter_map(|row| match row {
+                            Suggestion::Action { id, .. } => Some(id.as_str()),
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>();
+                    assert_eq!(ids.len(), count.min(4));
+                    assert!(!ids.contains(&"pin"));
+                    if count <= 4 {
+                        for command in &commands[..count] {
+                            assert!(ids.contains(&command.id.as_str()));
+                        }
+                    }
+                }
+            }
         }
     }
 

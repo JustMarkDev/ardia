@@ -1041,7 +1041,7 @@ impl CommandPanel {
         options.limit = SUGGESTION_LIMIT;
         options.prepared_actions = &self.actions;
         let groups = organize::groups::actions(state, window.as_str(), &self.typed);
-        options.group_actions = &groups;
+        groups.apply_to(&mut options);
         options.current_tab = current_tab;
         options.current_url = current_tab.and(active.map(|t| t.url.as_str()));
         options.prevent_inline = prevent_inline;
@@ -2100,17 +2100,18 @@ mod tests {
             .group
             .unwrap();
         let actions = crate::i18n::with_locale(crate::i18n::Locale::SimplifiedChinese, || {
-            organize::groups::actions(&state, a.as_str(), "资料")
+            organize::groups::actions(&state, a.as_str(), "资料").other
         });
         assert_eq!(actions[0].title, "打开“设计资料”");
         assert_eq!(actions[1].title, "固定到“设计资料”");
-        let mirrored = organize::groups::actions(&state, b.as_str(), "资料");
+        let mirrored = organize::groups::actions(&state, b.as_str(), "资料").other;
         assert_ne!(mirrored[0].id, actions[0].id);
         assert!(organize::groups::run(&state, b.as_str(), &mirrored[0].id).is_some());
         assert!(organize::groups::run(&state, b.as_str(), &actions[0].id).is_none());
         let group = Arc::make_mut(Arc::make_mut(&mut state.groups).get_mut(&id).unwrap());
         group.profile_id = ardia_state::ProfileId::new("other");
-        assert!(organize::groups::actions(&state, a.as_str(), "资料").is_empty());
+        let hidden = organize::groups::actions(&state, a.as_str(), "资料");
+        assert!(hidden.exact_opens.is_empty() && hidden.other.is_empty());
         assert!(organize::groups::run(&state, a.as_str(), &actions[1].id).is_none());
     }
 

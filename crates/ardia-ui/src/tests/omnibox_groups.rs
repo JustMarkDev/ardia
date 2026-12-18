@@ -44,6 +44,57 @@ fn rows(browser: &Browser, cx: &mut TestAppContext) -> Vec<String> {
 }
 
 #[gpui::test]
+fn command_bar_opens_each_short_named_folder_by_its_parent(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    super::support::apply_settings(
+        &browser,
+        cx,
+        ardia_state::settings::SettingsPatch::new().set("newTabOpens", "commandBar"),
+    );
+    let [projects, reference] = ["Projects", "Reference"].map(|parent| {
+        let tab = browser.new_tab(cx, &format!("https://{parent}.test/"));
+        let outer = group(&browser, cx, &tab, parent, true);
+        let inner = group(&browser, cx, &tab, "API", true);
+        (tab, outer, inner)
+    });
+    let current = browser.new_tab(cx, "https://example.org/");
+    for (query, hints, pick, target) in [
+        ("API", &["Projects", "Reference"][..], 0, &projects),
+        ("API", &["Projects", "Reference"][..], 1, &reference),
+        ("Reference API", &["Reference"][..], 0, &reference),
+    ] {
+        browser.activate_tab(cx, &current);
+        browser.keys(cx, "cmd-t");
+        browser.typed(cx, query);
+        let opens = browser.view(cx, |view| {
+            view.panel
+                .result
+                .items
+                .iter()
+                .enumerate()
+                .filter(|(_, item)| crate::omnibox::labels::suggestion_labels(item).0 == "Open API")
+                .map(|(index, item)| (index, crate::omnibox::labels::row_hint(item).unwrap()))
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(
+            opens
+                .iter()
+                .map(|(_, hint)| hint.as_str())
+                .collect::<Vec<_>>(),
+            hints
+        );
+        for _ in 0..opens[pick].0 {
+            browser.keys(cx, "down");
+        }
+        browser.keys(cx, "enter");
+        assert_eq!(browser.active(), target.0);
+        let state = browser.state();
+        assert!(!state.groups[&target.1].collapsed);
+        assert!(!state.groups[&target.2].collapsed);
+    }
+}
+
+#[gpui::test]
 fn omnibox_groups_pin_to_a_nested_folder_then_open_it_from_the_address_bar(
     cx: &mut TestAppContext,
 ) {

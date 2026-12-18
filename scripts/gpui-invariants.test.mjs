@@ -318,6 +318,14 @@ test("the Dev gallery references each shared control variant and color role", ()
   assert.deepEqual(missing, [], "add examples to the native component gallery");
 });
 
+test("omnibox matchers cannot truncate ranked hits directly by query length", () => {
+  const suggest = "crates/ardia-omnibox/src/suggest";
+  for (const path of [`${suggest}.rs`, ...rust(suggest)]) {
+    const source = maskLiterals(production(read(path)));
+    assert.doesNotMatch(source, /\.\s*(?:take|truncate)\s*\(\s*(?:if|match)\b/, `${path} must budget exact ties before capping partial matches`);
+  }
+});
+
 test("desktop internal URLs are routed and native routes render through the GPUI page dispatcher", () => {
   const core = read("packages/core/src/appUrls.ts");
   const appPages = quoted(block(core, /APP_PAGE_HOSTS\s*=\s*\[([^\]]+)\]/, "desktop app URL hosts"));
