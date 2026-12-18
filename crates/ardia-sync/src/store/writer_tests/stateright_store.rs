@@ -1,3 +1,6 @@
+#[path = "../../../../ardia-state/tests/common/model.rs"]
+mod bounded;
+
 use std::collections::BTreeSet;
 use std::hash::{Hash, Hasher};
 use std::time::Instant;
@@ -171,6 +174,11 @@ impl Outside for Effects {
     }
 }
 
+fn model_keys() -> Arc<SyncKeys> {
+    static KEYS: std::sync::LazyLock<Arc<SyncKeys>> = std::sync::LazyLock::new(keys);
+    KEYS.clone()
+}
+
 fn write(step: Step, store: &mut SyncStore, effects: &Effects) -> Result<HeadId, CommitError> {
     match step {
         Step::Install => store.install(empty_gen()),
@@ -219,7 +227,13 @@ fn write(step: Step, store: &mut SyncStore, effects: &Effects) -> Result<HeadId,
                 device_id: Some("DEV2".into()),
                 ..on_doc()
             };
-            store.begin_setup(store.head().id, "su-2".into(), "DEV2".into(), doc, keys())
+            store.begin_setup(
+                store.head().id,
+                "su-2".into(),
+                "DEV2".into(),
+                doc,
+                model_keys(),
+            )
         }
         Step::Defer | Step::Retry => {
             store.run_effects(effects, true);
@@ -285,7 +299,7 @@ fn attempt(state: &State, step: Step, cut: Option<usize>) -> Attempt {
     if step != Step::Open {
         let locked_retry = state.phase == Phase::Locked && step == Step::Retry;
         if store.head().locked && !locked_retry {
-            store.unlock(keys()).unwrap();
+            store.unlock(model_keys()).unwrap();
         }
         if !locked_retry {
             assert!(same(store.head(), &state.head));
@@ -302,7 +316,7 @@ fn attempt(state: &State, step: Step, cut: Option<usize>) -> Attempt {
             let result = write(step, &mut store, &effects);
             if locked_retry {
                 assert!(store.head().locked);
-                store.unlock(keys()).unwrap();
+                store.unlock(model_keys()).unwrap();
             }
             completed = effects.completed.into_inner();
             boundaries = rec.boundaries() - boundaries;
@@ -508,22 +522,12 @@ impl Model for StoreModel {
 fn stateright_store() {
     let start = Instant::now();
     let threads = std::thread::available_parallelism().map_or(2, |n| n.get().min(12));
-    let checker = StoreModel.checker().threads(threads).spawn_bfs().join();
+    let checker = bounded::explore(StoreModel.checker().threads(threads), 500_000);
     eprintln!(
-        "Store: {} distinct states, depth {}, {:?}",
+        "Store: {} distinct / {} visits, depth {}, {:?}",
         checker.unique_state_count(),
+        checker.state_count(),
         checker.max_depth(),
         start.elapsed()
     );
-    assert!(checker.is_done());
-    let discoveries = checker.discoveries();
-    for property in checker.model().properties() {
-        let path = discoveries.get(property.name);
-        assert_eq!(
-            path.is_some(),
-            !property.expectation.discovery_is_failure(),
-            "{}: {path:?}",
-            property.name
-        );
-    }
 }

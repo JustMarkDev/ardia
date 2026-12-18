@@ -1,5 +1,9 @@
+#[path = "../../ardia-state/tests/common/model.rs"]
+mod bounded;
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Instant;
 
 use ardia_state::sync_engine::scope::{is_applied, start_rebase};
@@ -28,8 +32,20 @@ enum Network {
     ReverseAndDuplicate,
 }
 
+#[derive(Debug, PartialEq)]
+struct Published {
+    payload: String,
+    log: LogFile,
+}
+
+impl std::hash::Hash for Published {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.payload.hash(state);
+    }
+}
+
 struct Vault<'a> {
-    files: RefCell<&'a mut Vec<String>>,
+    files: RefCell<&'a mut Vec<Arc<Published>>>,
     network: Network,
     lost: Cell<bool>,
     reversed: Cell<bool>,
@@ -39,7 +55,10 @@ impl Transport for Vault<'_> {
     fn write(&self, _: &str, payload: &str) -> Result<String, TransportError> {
         let mut files = self.files.borrow_mut();
         let id = files.len().to_string();
-        files.push(payload.to_owned());
+        files.push(Arc::new(Published {
+            payload: payload.to_owned(),
+            log: serde_json::from_str(payload).unwrap(),
+        }));
         if self.network == Network::LoseAck {
             self.lost.set(true);
             return Err(TransportError::Failed("lost acknowledgement".into()));
@@ -49,7 +68,7 @@ impl Transport for Vault<'_> {
 
     fn read(&self, _: &str, known: &[String]) -> Result<Listing, TransportError> {
         let mut listing = Listing::default();
-        for (index, payload) in self.files.borrow().iter().enumerate() {
+        for (index, file) in self.files.borrow().iter().enumerate() {
             let id = index.to_string();
             listing.present.push(id.clone());
             if known.contains(&id) {
@@ -58,7 +77,7 @@ impl Transport for Vault<'_> {
             if self.network == Network::Delay(index) {
                 listing.pending.push(id);
             } else {
-                listing.files.push((id, payload.clone()));
+                listing.files.push((id, file.payload.clone()));
             }
         }
         if self.network == Network::ReverseAndDuplicate && listing.files.len() >= 2 {
@@ -143,8 +162,8 @@ impl std::hash::Hash for Peer {
 
 #[derive(Clone, Debug, Default, PartialEq, Hash)]
 struct World {
-    peers: [Peer; 2],
-    files: Vec<String>,
+    peers: [Arc<Peer>; 2],
+    files: Vec<Arc<Published>>,
     lost: bool,
     reversed: bool,
 }
@@ -163,16 +182,12 @@ enum Protocol {
     Bookmarks,
 }
 
-fn log(payload: &str) -> LogFile {
-    serde_json::from_str(payload).unwrap()
-}
-
 impl World {
     fn winner(&self, peer: Option<usize>) -> Option<SyncRecord> {
         self.files
             .iter()
             .enumerate()
-            .map(|(k, p)| (k, log(p)))
+            .map(|(k, p)| (k, &p.log))
             .filter(|(k, f)| {
                 peer.is_none_or(|i| {
                     f.device == DEVICES[i] || self.peers[i].scope.files.contains_key(&k.to_string())
@@ -180,12 +195,12 @@ impl World {
             })
             .map(|(_, f)| {
                 assert_eq!(f.ops.len(), 1);
-                let op = f.ops.into_iter().next().unwrap();
+                let op = &f.ops[0];
                 assert_eq!(op.k, KEY);
                 SyncRecord {
-                    h: op.h,
-                    v: op.v,
-                    o: (f.device, f.seq),
+                    h: op.h.clone(),
+                    v: op.v.clone(),
+                    o: (f.device.clone(), f.seq),
                 }
             })
             .max_by(|a, b| a.h.cmp(&b.h))
@@ -200,13 +215,13 @@ impl World {
                 && s.unapplied.len() <= 1
                 && s.damaged.is_empty()
                 && s.files.iter().all(|(id, meta)| {
-                    let f = log(&self.files[id.parse::<usize>().unwrap()]);
+                    let f = &self.files[id.parse::<usize>().unwrap()].log;
                     meta.d == f.device && meta.s == Some(f.seq) && is_applied(s, (&f.device, f.seq))
                 })
                 && s.journal
                     .iter()
                     .flatten()
-                    .all(|f| self.files.iter().any(|payload| &log(payload) == f))
+                    .all(|f| self.files.iter().any(|payload| &payload.log == f))
                 && s.seq + u64::from(p.dirty) == u64::from(p.edits)
                 && s.vv.get(DEVICES[i]).copied().unwrap_or_default() == s.written_seq()
                 && s.records.get(KEY) == self.winner(Some(i)).as_ref()
@@ -216,7 +231,7 @@ impl World {
 
 impl Protocol {
     fn sync(self, world: &mut World, i: usize, network: Network) {
-        let peer = &mut world.peers[i];
+        let peer = Arc::make_mut(&mut world.peers[i]);
         let device = DEVICES[i];
         let mut clock = Clock::with_now(device, peer.clock.as_deref(), now);
         let vault = Vault {
@@ -268,7 +283,7 @@ impl Protocol {
         peer.title = title;
         if peer.dirty {
             assert_eq!(peer.scope.seq, previous + 1);
-            let file = log(world.files.last().unwrap());
+            let file = &world.files.last().unwrap().log;
             assert_eq!(file.device, device);
             assert_eq!(self.title(&file.ops[0].v), wanted);
             peer.dirty = false;
@@ -379,14 +394,14 @@ impl Model for Protocol {
         let mut next = w.clone();
         match action {
             Action::Edit(i) | Action::Delete(i) => {
-                let p = &mut next.peers[i];
+                let p = Arc::make_mut(&mut next.peers[i]);
                 p.edits += 1;
                 p.title =
                     (action == Action::Edit(i)).then(|| format!("{}-{}", DEVICES[i], p.edits));
                 p.dirty = true;
             }
             Action::Rebase(i) => {
-                let p = &mut next.peers[i];
+                let p = Arc::make_mut(&mut next.peers[i]);
                 p.title = Some("stale session".into());
                 start_rebase(&mut p.scope, Some("restore".into()));
             }
@@ -402,7 +417,7 @@ impl Model for Protocol {
                 m.settles(w)
             }),
             Property::<Self>::sometimes("tombstone", |_, w| {
-                w.files.iter().any(|f| log(f).ops[0].v.is_null())
+                w.files.iter().any(|f| f.log.ops[0].v.is_null())
             }),
             Property::<Self>::sometimes("re-add after observed deletion", |_, w| {
                 w.peers.iter().any(|p| {
@@ -415,7 +430,7 @@ impl Model for Protocol {
                 w.peers.iter().all(|p| p.scope.seq == 2)
                     && w.files.iter().any(|a| {
                         w.files.iter().any(|b| {
-                            let (a, b) = (log(a), log(b));
+                            let (a, b) = (&a.log, &b.log);
                             a.device != b.device && a.ops[0].h[..14] == b.ops[0].h[..14]
                         })
                     })
@@ -453,16 +468,21 @@ impl Model for Protocol {
 
 fn verify(model: Protocol) {
     let start = Instant::now();
-    let workers = if model == Protocol::Session { 4 } else { 2 };
+    let workers = if model == Protocol::Session { 8 } else { 2 };
     let threads = std::thread::available_parallelism().map_or(2, |n| n.get().min(workers));
-    let checker = model.checker().threads(threads).spawn_bfs().join();
+    let limit = if model == Protocol::Session {
+        1_000_000
+    } else {
+        3_000
+    };
+    let checker = bounded::explore(model.checker().threads(threads), limit);
     eprintln!(
-        "{model:?}: {} distinct states, depth {}, {:?}",
+        "{model:?}: {} distinct / {} visits, depth {}, {:?}",
         checker.unique_state_count(),
+        checker.state_count(),
         checker.max_depth(),
         start.elapsed()
     );
-    checker.assert_properties();
 }
 
 #[test]

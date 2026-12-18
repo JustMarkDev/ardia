@@ -129,7 +129,7 @@ fn profiles() {
                 mirrored(&n.s)
                     && n.s.groups.len() > 1
                     && n.s.profiles.len() == 2
-                    && m.next_state(
+                    && m.step(
                         n,
                         Step::Apply(Box::new(Action::DeleteProfile {
                             profile: ProfileId::default_profile(),
@@ -331,7 +331,7 @@ fn layouts() {
             }),
             ("undo clear", |m, n| {
                 !n.s.cleared.is_empty()
-                    && m.next_state(
+                    && m.step(
                         n,
                         Step::Apply(Box::new(Action::UndoClear {
                             window: n.s.window_order[0].clone(),

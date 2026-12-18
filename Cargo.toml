@@ -154,6 +154,15 @@ opt-level = 1
 opt-level = 2
 debug = 0
 
+[profile.test.package.ardia-state]
+opt-level = 2
+
+[profile.test.package.ardia-sync]
+opt-level = 2
+
+[profile.test.package.ardia-sync-merge]
+opt-level = 2
+
 [profile.dev-hot]
 inherits = "dev"
 opt-level = 0

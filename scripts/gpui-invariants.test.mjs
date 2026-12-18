@@ -94,6 +94,14 @@ const production = (text) => {
   return result;
 };
 
+test("Stateright models keep their hot paths optimized under the GPUI test profile", () => {
+  const profiles = read("Cargo.toml").split(/^\[/m);
+  for (const name of ["ardia-state", "ardia-sync", "ardia-sync-merge"]) {
+    const profile = profiles.find((section) => section.startsWith(`profile.test.package.${name}]`));
+    assert.match(profile ?? "", /^opt-level\s*=\s*[23]\s*$/m, `${name} would run unoptimized on GPUI shards`);
+  }
+});
+
 test("Linux and Windows tab PiP can reach a player without a media session", () => {
   for (const host of ["engine/ardiacore-linux/src/ardia/linux/ac_linux_app_host.cc", "scripts/windows/engine/src/ardia/win/tab_calls.cc"]) {
     assert.match(withoutComments(read(host)), /ardia::desktop::DispatchDesktopTabOp\(/, host);

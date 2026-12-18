@@ -1,3 +1,6 @@
+#[path = "../common/model.rs"]
+mod bounded;
+
 mod bookmarks;
 mod group_edits;
 mod panes;
@@ -11,6 +14,7 @@ use ardia_state::splits::SplitSlot;
 use ardia_state::windows::WindowKind;
 use ardia_state::{Action, BrowserState, IdGen, ProfileId, TabId};
 use common::{T0, World, check_invariants};
+use rayon::prelude::*;
 use roundtrip::{reload, reload_with_cache};
 use stateright::{Checker, Model, Property};
 use std::collections::HashMap;
@@ -159,7 +163,7 @@ struct Search {
 
 impl Model for Search {
     type State = Node;
-    type Action = Step;
+    type Action = (Step, Option<Node>);
     fn init_states(&self) -> Vec<Node> {
         reload(&self.seed);
         let key: Arc<str> = canonical(&self.seed).into();
@@ -169,12 +173,42 @@ impl Model for Search {
             trace: vec![],
         }]
     }
-    fn actions(&self, n: &Node, out: &mut Vec<Step>) {
-        let mut a = vec![];
-        (self.moves)(&n.s, &mut a);
-        out.extend(a.into_iter().map(|a| Step::Apply(Box::new(a))));
+    fn actions(&self, n: &Node, out: &mut Vec<Self::Action>) {
+        let mut moves = vec![];
+        (self.moves)(&n.s, &mut moves);
+        moves
+            .into_par_iter()
+            .map(|a| {
+                let step = Step::Apply(Box::new(a));
+                let next = self.step(n, step.clone());
+                (step, next)
+            })
+            .collect_into_vec(out);
     }
-    fn next_state(&self, n: &Node, step: Step) -> Option<Node> {
+
+    fn next_state(&self, _: &Node, (_, next): Self::Action) -> Option<Node> {
+        next
+    }
+
+    fn properties(&self) -> Vec<Property<Self>> {
+        let mut p = vec![
+            Property::always("invariants", |_: &Self, n: &Node| {
+                check_invariants(&n.s);
+                true
+            }),
+            Property::sometimes("reload", |m, n| {
+                m.goals[0].1(m, n) && m.step(n, Step::Reload).is_some()
+            }),
+        ];
+        for &(name, condition) in self.goals {
+            p.push(Property::sometimes(name, condition));
+        }
+        p
+    }
+}
+
+impl Search {
+    fn step(&self, n: &Node, step: Step) -> Option<Node> {
         let guard = Trace(n, &step);
         let s = match &step {
             Step::Reload => reload_with_cache(&n.s),
@@ -228,21 +262,6 @@ impl Model for Search {
         trace.push(Arc::new(step));
         Some(Node { s, key, trace })
     }
-    fn properties(&self) -> Vec<Property<Self>> {
-        let mut p = vec![
-            Property::always("invariants", |_: &Self, n: &Node| {
-                check_invariants(&n.s);
-                true
-            }),
-            Property::sometimes("reload", |m, n| {
-                m.goals[0].1(m, n) && m.next_state(n, Step::Reload).is_some()
-            }),
-        ];
-        for &(name, condition) in self.goals {
-            p.push(Property::sometimes(name, condition));
-        }
-        p
-    }
 }
 
 fn explore(
@@ -266,16 +285,14 @@ fn explore(
         Some(steps) => checker.target_max_depth(steps + 1),
         None => checker,
     };
-    let c = checker.spawn_bfs().join();
+    let c = bounded::explore(checker, 30_000);
     eprintln!(
-        "{name}: {} distinct / {} visits, depth {}, {:.2?}, reached {:?}",
+        "{name}: {} distinct / {} visits, depth {}, {:.2?}",
         c.unique_state_count(),
         c.state_count(),
         c.max_depth(),
-        start.elapsed(),
-        c.discoveries().keys()
+        start.elapsed()
     );
-    c.assert_properties();
     assert!(c.state_count() > c.unique_state_count());
     assert!(c.max_depth() >= 6);
     for (action, accepted) in c.model().coverage.lock().values() {

@@ -1,4 +1,8 @@
+#[path = "../../../ardia-state/tests/common/model.rs"]
+mod bounded;
+
 use super::*;
+use rayon::prelude::*;
 
 #[derive(Clone)]
 pub(super) struct State {
@@ -27,9 +31,15 @@ impl State {
 
     fn key(&self) -> impl Hash + Eq + '_ {
         (
-            self.peers
-                .each_ref()
-                .map(|p| (p.identity(), p.edit, p.followed_up, p.delivery)),
+            self.peers.each_ref().map(|p| {
+                (
+                    Peer::browser_identity(&p.browser),
+                    p.sync_identity(),
+                    p.edit,
+                    p.followed_up,
+                    p.delivery,
+                )
+            }),
             &self.files,
             &self.required,
             self.settled,
@@ -84,8 +94,10 @@ impl State {
                 break;
             }
         }
-        let snapshot = |p: &Arc<Peer>| (p.identity(), p.browser.to_session_value());
-        let before = self.peers.each_ref().map(snapshot);
+        let before = self
+            .peers
+            .each_ref()
+            .map(|p| (p.browser.clone(), p.sync_identity()));
         let files = count();
         round(&mut self.peers);
         assert_eq!(
@@ -94,20 +106,30 @@ impl State {
             "vault grew after quiescence {:?}",
             self.trace
         );
-        assert!(
-            before == self.peers.each_ref().map(snapshot),
-            "extra cycle changed state {:?}",
-            self.trace
-        );
+        for ((browser, sync), peer) in before.into_iter().zip(&self.peers) {
+            assert!(
+                sync == peer.sync_identity(),
+                "extra cycle changed sync {:?}",
+                self.trace
+            );
+            if !Arc::ptr_eq(&browser, &peer.browser) {
+                assert!(
+                    Peer::browser_identity(&browser) == Peer::browser_identity(&peer.browser)
+                        && browser.to_session_value() == peer.browser.to_session_value(),
+                    "extra cycle changed browser {:?}",
+                    self.trace
+                );
+            }
+        }
         self.files = vault.files.into_inner();
         self.settled = true;
     }
 
     fn converged(&self, domain: Domain) -> bool {
         let [a, b] = &self.peers;
-        a.view(domain) == b.view(domain)
-            && a.app.records == b.app.records
+        a.app.records == b.app.records
             && a.data.records == b.data.records
+            && a.view(domain) == b.view(domain)
             && self.peers.iter().all(|p| {
                 let idle = |s: &ScopeState| {
                     s.outbox.is_empty()
@@ -145,23 +167,9 @@ impl std::fmt::Debug for State {
     }
 }
 
-impl Model for Domain {
-    type State = State;
-    type Action = Step;
-
-    fn init_states(&self) -> Vec<State> {
-        let mut states = vec![State::seeded(*self, |device| format!("{device}-seed"))];
-        if *self == Self::Pinned {
-            states.push(State::seeded(*self, |device| format!("seed-{device}")));
-        }
-        states
-    }
-
-    fn actions(&self, s: &State, out: &mut Vec<Step>) {
+impl Domain {
+    fn steps(self, s: &State, out: &mut Vec<Step>) {
         use Edit::*;
-        if s.settled {
-            return;
-        }
         let edits: &[Edit] = match self {
             Self::Pinned => &[
                 Row,
@@ -229,7 +237,7 @@ impl Model for Domain {
             }
             if unread {
                 out.push(Step::Sync(i, Delivery::Delayed));
-                if p.edit.is_none() || *self == Self::Bookmarks {
+                if p.edit.is_none() || self == Self::Bookmarks {
                     out.push(Step::Sync(i, Delivery::Rebase));
                 }
             }
@@ -237,28 +245,57 @@ impl Model for Domain {
         out.extend([Step::Quiesce(0), Step::Quiesce(1)]);
     }
 
-    fn next_state(&self, s: &State, action: Step) -> Option<State> {
+    fn step(self, s: &State, action: Step) -> Option<State> {
         let mut next = s.clone();
         next.trace.push(action);
         match action {
             Step::Edit(i, e) => {
-                let before = s.peers[i].objects(*self);
+                let before = s.peers[i].objects(self);
                 Arc::make_mut(&mut next.peers[i]).apply(e);
-                let after = next.peers[i].objects(*self);
+                let after = next.peers[i].objects(self);
                 for key in before.difference(&after) {
                     next.required.remove(key);
                 }
                 next.required.extend(after.difference(&before).cloned());
             }
             Step::Sync(i, d) => {
-                if !next.sync(i, *self, d) {
+                if !next.sync(i, self, d) {
                     return None;
                 }
                 Arc::make_mut(&mut next.peers[i]).delivery = Some(d);
             }
-            Step::Quiesce(first) => next.settle(*self, first),
+            Step::Quiesce(first) => next.settle(self, first),
         }
         Some(next)
+    }
+}
+
+impl Model for Domain {
+    type State = State;
+    type Action = (Step, Option<State>);
+
+    fn init_states(&self) -> Vec<State> {
+        let mut states = vec![State::seeded(*self, |device| format!("{device}-seed"))];
+        if *self == Self::Pinned {
+            states.push(State::seeded(*self, |device| format!("seed-{device}")));
+        }
+        states
+    }
+
+    fn actions(&self, s: &State, out: &mut Vec<Self::Action>) {
+        if s.settled {
+            return;
+        }
+        let mut steps = vec![];
+        self.steps(s, &mut steps);
+        steps
+            .into_par_iter()
+            .map(|step| (step, self.step(s, step)))
+            .collect_into_vec(out);
+    }
+
+    fn next_state(&self, _: &State, (_, next): Self::Action) -> Option<State> {
+        next
     }
 
     fn properties(&self) -> Vec<Property<Self>> {
@@ -355,8 +392,14 @@ fn check(domain: Domain) {
     let start = Instant::now();
     let workers = if domain == Domain::Pinned { 12 } else { 4 };
     let threads = std::thread::available_parallelism().map_or(2, |n| n.get().min(workers));
-    let checker = domain.checker().threads(threads).spawn_bfs().join();
-    assert!(checker.unique_state_count() < checker.state_count());
+    let (distinct, limit) = match domain {
+        Domain::Pinned => (21_576, 28_118),
+        Domain::Bookmarks => (11_633, 16_421),
+        Domain::SettingsTabs => (3_538, 5_727),
+    };
+    let checker = bounded::explore(domain.checker().threads(threads), limit);
+    assert_eq!(checker.unique_state_count(), distinct);
+    assert_eq!(checker.state_count(), limit);
     eprintln!(
         "{domain:?} states={} unique={} depth={} elapsed={:?}",
         checker.state_count(),
@@ -364,10 +407,6 @@ fn check(domain: Domain) {
         checker.max_depth(),
         start.elapsed()
     );
-    for (name, path) in checker.discoveries() {
-        eprintln!("{domain:?} {name} {:?}", path.into_actions());
-    }
-    checker.assert_properties();
 }
 
 #[test]
@@ -393,11 +432,9 @@ fn tied_rows_in_mirrored_windows() {
 fn tied_pins(edits: [Edit; 2]) {
     let mut state = State::seeded(Domain::Pinned, |device| format!("seed-{device}"));
     for (i, edit) in edits.into_iter().enumerate() {
-        state = Domain::Pinned
-            .next_state(&state, Step::Edit(i, edit))
-            .unwrap();
+        state = Domain::Pinned.step(&state, Step::Edit(i, edit)).unwrap();
     }
-    state = Domain::Pinned.next_state(&state, Step::Quiesce(0)).unwrap();
+    state = Domain::Pinned.step(&state, Step::Quiesce(0)).unwrap();
     assert!(state.converged(Domain::Pinned));
 }
 

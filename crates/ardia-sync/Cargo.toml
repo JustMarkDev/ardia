@@ -53,6 +53,7 @@ ardia-mobile-sync = { path = "../ardia-mobile-sync" }
 ardia-fs = { workspace = true, features = ["test-hooks"] }
 ardia-state = { workspace = true, features = ["test-hooks"] }
 ardia-telemetry = { workspace = true, features = ["test-hooks"] }
+rayon = "1.12"
 stateright = "0.31"
 tempfile = "3"
 

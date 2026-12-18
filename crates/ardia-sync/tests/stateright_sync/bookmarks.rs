@@ -96,7 +96,7 @@ pub(super) fn growth(before: &World, after: &World) {
                     cycle,
                     snapshot_bytes: snapshot_len_of(&head).unwrap(),
                     vault_files: w.files.len(),
-                    vault_bytes: w.files.iter().map(|p| p.len() as u64).sum(),
+                    vault_bytes: w.files.iter().map(|p| p.payload.len() as u64).sum(),
                     journal_files: s.journal.iter().flatten().count(),
                     outbox_ops: s.outbox.len(),
                     unapplied_keys: s.unapplied.len(),

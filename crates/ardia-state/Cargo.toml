@@ -48,6 +48,7 @@ test-hooks = []
 ardia-update-core = { workspace = true, features = ["rustcrypto"] }
 ardia-shell-migration.workspace = true
 proptest = "1"
+rayon = "1.12"
 stateright = "0.31"
 tempfile = "3"
 

@@ -502,8 +502,7 @@ impl Peer {
         }
     }
 
-    fn identity(&self) -> Vec<u8> {
-        let s = &self.browser;
+    fn browser_identity(s: &BrowserState) -> Vec<u8> {
         let windows: Vec<_> = s
             .window_order
             .iter()
@@ -537,11 +536,11 @@ impl Peer {
             &s.persisted.pin_choices,
             &s.persisted.pin_sync,
             s.bookmarks_of(&profile()).map(|t| t.to_value()),
-            &self.doc,
-            self.clock.last(),
-            &self.app,
-            &self.data,
         ))
         .unwrap()
+    }
+
+    fn sync_identity(&self) -> Vec<u8> {
+        serde_json::to_vec(&(&self.doc, self.clock.last(), &self.app, &self.data)).unwrap()
     }
 }
