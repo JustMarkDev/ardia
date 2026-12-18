@@ -145,7 +145,7 @@ pub struct HistoryEntry {
 impl HistoryEntry {
     pub fn frecency(&self, now: Millis) -> f64 {
         let weight = |at: Millis| {
-            let diff = now - at;
+            let diff = now.saturating_sub(at);
             if diff <= -DAY_MS {
                 10.0
             } else if diff < 4 * DAY_MS {
@@ -504,6 +504,21 @@ mod tests {
         assert_eq!(original.title, "First");
         assert_eq!(original.favicon.as_deref(), Some("one"));
         assert_eq!(updated.visit_times, original.visit_times);
+    }
+
+    #[test]
+    fn frecency_handles_extreme_visit_ages() {
+        let mut entry = HistoryEntry {
+            url: "a".into(),
+            title: String::new(),
+            favicon: None,
+            visits: 1,
+            last_visit: -1,
+            visit_times: Vec::new(),
+        };
+        assert_eq!(entry.frecency(i64::MAX), 10.0);
+        entry.visit_times.push(i64::MAX);
+        assert_eq!(entry.frecency(i64::MIN), 10.0);
     }
 
     #[test]

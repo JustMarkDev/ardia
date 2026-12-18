@@ -525,7 +525,8 @@ pub fn next_auto_clean_up_at(
 }
 
 pub fn timer_delay(at: Millis, now: Millis, swept: bool) -> Millis {
-    (at - now).max(if swept { RETRY_FLOOR_MS } else { 0 })
+    at.saturating_sub(now)
+        .max(if swept { RETRY_FLOOR_MS } else { 0 })
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -624,6 +625,13 @@ mod tests {
             }));
         }
         (window, tabs)
+    }
+
+    #[test]
+    fn timer_delay_saturates_before_applying_the_retry_floor() {
+        assert_eq!(timer_delay(i64::MIN, 2, true), RETRY_FLOOR_MS);
+        assert_eq!(timer_delay(i64::MIN, 2, false), 0);
+        assert_eq!(timer_delay(i64::MAX, -1, false), i64::MAX);
     }
 
     #[test]

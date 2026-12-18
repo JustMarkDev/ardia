@@ -123,8 +123,21 @@ impl Download {
         })
     }
 
+    fn progress_bytes(&self) -> Option<(f64, f64)> {
+        if !self.total.is_finite() || self.total <= 0.0 {
+            return None;
+        }
+        let received = if self.received.is_finite() {
+            self.received.clamp(0.0, self.total)
+        } else {
+            0.0
+        };
+        Some((received, self.total))
+    }
+
     pub fn progress(&self) -> Option<f64> {
-        (self.total > 0.0).then(|| (self.received / self.total).clamp(0.0, 1.0))
+        let (received, total) = self.progress_bytes()?;
+        Some(received / total)
     }
 
     pub fn is_private(&self) -> bool {
@@ -534,14 +547,19 @@ impl DownloadList {
     }
 
     pub fn active_progress(&self) -> Option<f64> {
-        let active: Vec<&Download> = self
-            .items
+        let active = self
+            .items()
             .iter()
             .filter(|d| d.is_active() && !d.paused)
-            .map(Arc::as_ref)
-            .collect();
-        let total: f64 = active.iter().map(|d| d.total).sum();
-        (total > 0.0).then(|| active.iter().map(|d| d.received).sum::<f64>() / total)
+            .filter_map(Download::progress_bytes);
+        let scale = active.clone().map(|(_, total)| total).reduce(f64::max)?;
+        let mut received = 0.0;
+        let mut total = 0.0;
+        for (bytes, size) in active {
+            received += bytes / scale;
+            total += size / scale;
+        }
+        Some((received / total).clamp(0.0, 1.0))
     }
 
     pub fn saved(&self) -> Vec<Download> {
@@ -560,6 +578,46 @@ mod tests {
 
     fn real_row() -> Value {
         json!({"offTheRecord": false, "id": "saved-0", "startTime": 1795614276481.391, "filename": "clip.mp4", "dangerous": false, "total": 6315552, "sha256": "dd6b", "mimeType": "video/mp4", "path": "/Users/me/Downloads/clip.mp4", "paused": false, "state": "finished", "url": "https://x.example/clip.mp4", "error": null, "profile": "", "speed": 0, "received": 6315552})
+    }
+
+    #[test]
+    fn active_progress_counts_only_known_sizes_and_bounds_each_download() {
+        let mut list = DownloadList::default();
+        let row = |id: &str, received, total| {
+            let mut d: Download = serde_json::from_value(real_row()).unwrap();
+            d.id = DownloadId::new(id);
+            d.state = DownloadState::Downloading;
+            d.received = received;
+            d.total = total;
+            d
+        };
+        list.upsert(row("unknown", 240.0, 0.0));
+        assert_eq!(list.active_progress(), None);
+        list.upsert(row("known", 208.0, 208.0));
+        assert_eq!(list.active_progress(), Some(1.0));
+        list.upsert(row("known", 104.0, 208.0));
+        assert_eq!(list.active_progress(), Some(0.5));
+        list.upsert(row("over", 500.0, 104.0));
+        assert_eq!(list.active_progress(), Some(2.0 / 3.0));
+        list.upsert(row("known", f64::MAX, f64::MAX));
+        list.upsert(row("over", f64::NAN, f64::MAX));
+        assert_eq!(list.active_progress(), Some(0.5));
+    }
+
+    #[test]
+    fn progress_bounds_invalid_byte_counts() {
+        let mut d: Download = serde_json::from_value(real_row()).unwrap();
+        d.total = 100.0;
+        for received in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0] {
+            d.received = received;
+            assert_eq!(d.progress(), Some(0.0));
+        }
+        d.received = 101.0;
+        assert_eq!(d.progress(), Some(1.0));
+        for total in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            d.total = total;
+            assert_eq!(d.progress(), None);
+        }
     }
 
     #[test]
