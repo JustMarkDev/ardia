@@ -28,6 +28,7 @@ unicode-segmentation = "1"
 unicode-script = "0.5.9"
 parking_lot.workspace = true
 hashbrown = { version = "0.17", default-features = false }
+foldhash = "0.2"
 indexmap = { version = "2", features = ["serde"] }
 sha2.workspace = true
 

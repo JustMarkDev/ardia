@@ -674,6 +674,7 @@ dependencies = [
  "ardia-sync-merge",
  "ardia-theme",
  "ardia-update-core",
+ "foldhash",
  "hashbrown 0.17.2",
  "idna",
  "indexmap",

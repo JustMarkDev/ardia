@@ -28,7 +28,7 @@ pub type HistoryMap = IndexMap<String, Arc<History>>;
 pub type BookmarkMap = IndexMap<String, Arc<BookmarkTree>>;
 pub type ProfileMap = IndexMap<ProfileId, Arc<Profile>>;
 pub type WindowMap = IndexMap<WindowId, Arc<BrowserWindow>>;
-pub type TabMap = IndexMap<TabId, Arc<Tab>>;
+pub use crate::tab_map::TabMap;
 pub type SplitMap = IndexMap<SplitId, Arc<SplitView>>;
 
 type SplitLookup = OnceLock<(Arc<SplitMap>, HashMap<String, SplitId>)>;
@@ -105,31 +105,7 @@ fn to_json<T: serde::Serialize>(value: &T) -> Value {
 }
 
 pub fn changed_tab_ids(now: &TabMap, was: &TabMap) -> Vec<TabId> {
-    if now.len() == was.len() {
-        let mut changed = Vec::new();
-        let aligned = now
-            .iter()
-            .zip(was.iter())
-            .all(|((id, tab), (was_id, before))| {
-                if id != was_id {
-                    return false;
-                }
-                if !Arc::ptr_eq(tab, before) {
-                    changed.push(id.clone());
-                }
-                true
-            });
-        if aligned {
-            return changed;
-        }
-    }
-    let mut changed: Vec<TabId> = now
-        .iter()
-        .filter(|(id, tab)| was.get(*id).is_none_or(|before| !Arc::ptr_eq(tab, before)))
-        .map(|(id, _)| id.clone())
-        .collect();
-    changed.extend(was.keys().filter(|id| !now.contains_key(*id)).cloned());
-    changed
+    now.changed_ids(was)
 }
 
 pub fn section_rank(tab: &Tab, pinned_members: &HashSet<TabId>) -> u8 {
@@ -290,17 +266,20 @@ impl BrowserState {
             profiles.insert(p.id.clone(), Arc::new(p));
         }
         let profile_ok = |p: &ProfileId| profiles.contains_key(p);
-        let mut tabs: TabMap = TabMap::default();
-        for (id, mut tab) in data.tabs {
-            if !data.windows.contains_key(&tab.window_id) || !profile_ok(&tab.profile_id) {
-                discarded += 1;
-                continue;
-            }
-            if tab.pinned_url.is_none() && tab.pin.is_some() {
-                tab.pinned_url = Some(tab.url.clone()).filter(|u| !u.is_empty());
-            }
-            tabs.insert(id, Arc::new(tab));
-        }
+        let mut tabs: TabMap = data
+            .tabs
+            .into_iter()
+            .filter_map(|(id, mut tab)| {
+                if !data.windows.contains_key(&tab.window_id) || !profile_ok(&tab.profile_id) {
+                    discarded += 1;
+                    return None;
+                }
+                if tab.pinned_url.is_none() && tab.pin.is_some() {
+                    tab.pinned_url = Some(tab.url.clone()).filter(|u| !u.is_empty());
+                }
+                Some((id, Arc::new(tab)))
+            })
+            .collect();
         let groups_in: Groups = data
             .groups
             .into_iter()

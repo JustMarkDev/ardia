@@ -611,13 +611,24 @@ proptest! {
     fn any_sequence_of_actions_keeps_the_state_consistent(ops in proptest::collection::vec(op(), 1..90)) {
         let mut w = World::new();
         w.open();
-        for op in &ops {
+        for (step, op) in ops.iter().enumerate() {
             let Some(action) = action(&w.state, op) else { continue };
             let before = w.state.session_json();
             let shown = format!("{action:?}");
+            let held = step.is_multiple_of(2).then(|| {
+                let tabs: Vec<_> = w.state.tabs.iter().map(|(id, tab)| (id.clone(), (**tab).clone())).collect();
+                (w.state.clone(), tabs)
+            });
             match w.try_act(action) {
                 Ok(_) => check_invariants(&w.state),
                 Err(_) => prop_assert_eq!(&w.state.session_json(), &before, "{} failed but changed the state", shown),
+            }
+            if let Some((held, tabs)) = held {
+                prop_assert_eq!(&held.session_json(), &before, "{} changed a snapshot taken before it", shown);
+                prop_assert!(
+                    held.tabs.iter().map(|(id, tab)| (id, &**tab)).eq(tabs.iter().map(|(id, tab)| (id, tab))),
+                    "{} changed a tab in a snapshot taken before it", shown
+                );
             }
         }
         let once = reloaded(&w.state, w.now + 1);
