@@ -6,7 +6,8 @@ usage="usage: apt-install.sh <package>...
   first puts back the package lists and .debs a run saved there, installs from them without touching the mirror, and
   runs apt-get update only when that isn't enough or the lists are older than ARDIA_APT_LISTS_MAX_DAYS (default 6), so
   they never outlive a week's cache key; afterwards it keeps the lists, when they were fetched and every .deb in the
-  folder for the cache to save. Prints how many MB apt fetched and how long each apt command took."
+  folder for the cache to save. Single-install jobs can set ARDIA_APT_OFFLINE=1 to cache just the verified archives
+  and resolve dependencies from them without loading mirror indexes. Prints download sizes and apt command timings."
 [ "$#" -gt 0 ] || { echo "$usage" >&2; exit 2; }
 cache="${ARDIA_APT_CACHE:-}"
 log="$(mktemp "${RUNNER_TEMP:-/tmp}/apt-install.XXXXXX")"
@@ -55,6 +56,60 @@ max_age=$(( ${ARDIA_APT_LISTS_MAX_DAYS:-6} * 86400 ))
 fetched_at=0
 [ -z "$cache" ] || [ ! -f "$cache/lists-fetched" ] || fetched_at="$(cat "$cache/lists-fetched")"
 [[ "$fetched_at" =~ ^[0-9]+$ ]] || fetched_at=0
+archive_manifest() (
+  cd "$cache/debs" || exit 1
+  sha256sum ./*.deb
+)
+
+cache_matches() {
+  local now
+  now=$(date +%s)
+  [[ "$fetched_at" =~ ^[1-9][0-9]{0,10}$ ]] && (( fetched_at <= now && now - fetched_at <= max_age )) || return 1
+  [ -f "$cache/packages" ] && [ "$requested" = "$(cat "$cache/packages")" ] || return 1
+  [ -s "$cache/manifest" ] && archive_manifest | cmp -s - "$cache/manifest"
+}
+
+offline_install() {
+  local deb sources=()
+  for deb in "$cache/debs/"*.deb; do
+    sources+=(--with-source "$deb")
+  done
+  apt_get offline -o Dir::Etc::sourcelist= -o Dir::Etc::sourceparts= \
+    -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache= "${sources[@]}" \
+    install -y --no-install-recommends --no-remove "$@"
+}
+
+if [ -n "$cache" ] && [ "${ARDIA_APT_OFFLINE:-0}" = 1 ]; then
+  apt_command=(env NEEDRESTART_SUSPEND=1 "${apt_command[@]}")
+  requested=$(printf '%s\n' "$@" ${ARDIA_APT_CACHE_EXTRA:+"$ARDIA_APT_CACHE_EXTRA"} | LC_ALL=C sort -u)
+  if cache_matches; then
+    if offline_install "$@"; then
+      exit 0
+    fi
+    if grep -q 'dpkg was interrupted' "$log"; then
+      sudo DEBIAN_FRONTEND=noninteractive dpkg --configure -a || echo "apt: retrying configuration with mirror dependencies"
+    fi
+    set -- --fix-broken --no-remove "$@"
+  fi
+  echo "apt: offline cache unavailable or incomplete, refreshing from the mirror"
+  fetched_at=0
+  update
+  if [ "${ARDIA_APT_CACHE_READ_ONLY:-false}" = true ] || [ -n "${ARDIA_APT_CACHE_EXTRA:-}" ]; then
+    install "$@"
+    exit 0
+  fi
+  mkdir -p "$cache/debs"
+  rm -f "$cache/manifest" "$cache/debs/"*.deb
+  install -o "Dir::Cache::archives=$cache/debs" "$@"
+  sudo chown -R "$(id -u):$(id -g)" "$cache/debs"
+  printf '%s\n' "$fetched_at" > "$cache/lists-fetched"
+  printf '%s\n' "$requested" > "$cache/packages"
+  if compgen -G "$cache/debs/*.deb" >/dev/null; then
+    archive_manifest > "$cache/manifest"
+  fi
+  exit 0
+fi
+
 cached_lists=0
 if [ -n "$cache" ] && [ -d "$cache/lists" ] && [ -n "$(ls -A "$cache/lists" 2>/dev/null)" ]; then
   if [ $(( $(date +%s) - fetched_at )) -le "$max_age" ]; then

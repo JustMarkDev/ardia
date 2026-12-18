@@ -1,6 +1,20 @@
 # Linux CI
 
 The Linux engine builds in the engine workflows. The Linux engine fixture workflow exercises its native host and build fixtures.
+
+## GPUI test runners
+
+Linux shards run prebuilt binaries. They still need the crate sources scanned by the telemetry and UI tests,
+the app tests scanned by the control scope guard, and both font families referenced by `test-fonts.conf`.
+Keep runtime reads in the shard checkout and its `workflow-paths.test.mjs` contract. Rust embeds stay on the builder.
+
+The shards, script tests and verification jobs set `ARDIA_APT_OFFLINE=1` for a single install. Every six days
+a trusted run saves the requested package list and SHA-256 manifest alongside the archives. APT resolves the
+request using only those local sources. A stale or incomplete cache falls back to the Ubuntu mirror.
+Portable shards use `ARDIA_APT_CACHE_EXTRA` to match the full cache while omitting Mesa from the install.
+Keep Mesa whenever `gpui_linux` runs, since its ordinary tests create headless WGPU renderers.
+Packaging jobs with several installs keep the shared package lists instead.
+
 ## Native GPUI packages
 
 The Release workflow calls Linux separately for x64 and arm64. Full CI runs both CPUs. To check one CPU

@@ -440,31 +440,65 @@ jobs:
         with:
           persist-credentials: false
           filter: blob:none
-          sparse-checkout: *gpui-sources
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/actions/tune-runner/action.yml
+            /scripts/ci/tune-runner.sh
+            /scripts/ci/gpui-plan.py
+            /scripts/ci/gpui-tests.py
+            /scripts/linux/apt-install.sh
+            /scripts/linux/install.sh
+            /scripts/linux/package.py
+            /scripts/linux/linux_formats.py
+            /scripts/security/hostile-inputs.mjs
+            /crates/*/Cargo.toml
+            /crates/*/src/
+            /crates/ardia-app/tests/
+            /crates/ardia-app/assets/
+            /crates/ardia-webkit/assets/
+            /crates/ardia-engine/tests/page_script.test.mjs
+            /crates/ardia-mobile-sync/tests/vectors/
+            /crates/ardia-state/tests/fixtures/
+            /crates/ardia-telemetry/*.json
+            /third_party/gpui/*/Cargo.toml
+            /third_party/gpui/gpui/examples/image/exif-orientation-rotate-180.jpg
+            /third_party/gpui/gpui/resources/fonts/
+            /third_party/gpui/gpui_linux/src/linux/test-fonts.conf
+            /extras/plugins/kitchen-sink/
+            /extras/plugins/opencode-sidechat/
+            /extras/plugins/zen-tiling-shell/
+            /packages/ardiacore/ios/page_script.js
+            /packages/import/fixtures/
+            /packages/sync/tests/fixtures/
       - id: apt-meta
+        env:
+          LINUX_OS: ${{ needs.plan.outputs.run_linux_os }}
         run: |
           packages="xvfb xauth libxcb1 libxcb-xkb1 libx11-6 libx11-xcb1 libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 libwayland-cursor0 libwayland-egl1 libfontconfig1 libfreetype6 libvulkan1 mesa-vulkan-drivers libasound2t64 libssl3t64 dbus dbus-x11 gnome-keyring zstd"
           hash=$(tr ' ' '\n' <<<"$packages" | sort -u | sha256sum | cut -c1-16)
+          if [[ "$LINUX_OS" != true && ",$GPUI_CRATES," != *,gpui_linux,* ]]; then
+            packages=${packages/ mesa-vulkan-drivers/}
+            echo "ARDIA_APT_CACHE_EXTRA=mesa-vulkan-drivers" >> "$GITHUB_ENV"
+          fi
           {
             echo "packages=$packages"
             echo "hash=$hash"
-            echo "week=$(date -u +%G-%V)"
+            echo "period=$(( $(date +%s) / (6 * 86400) ))"
           } >> "$GITHUB_OUTPUT"
           echo "ARDIA_APT_CACHE=$HOME/.cache/ardia-apt" >> "$GITHUB_ENV"
       - id: packages
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ardia-apt
-          key: apt-v1-ubuntu-24.04-x86_64-gpui-runtime-${{ steps.apt-meta.outputs.hash }}-${{ steps.apt-meta.outputs.week }}
-          restore-keys: |
-            apt-v1-ubuntu-24.04-x86_64-gpui-runtime-${{ steps.apt-meta.outputs.hash }}-
-            apt-v1-ubuntu-24.04-x86_64-gpui-runtime-
+          key: apt-v1-ubuntu-24.04-x86_64-gpui-runtime-debs-${{ steps.apt-meta.outputs.hash }}-${{ steps.apt-meta.outputs.period }}
       - uses: ./.github/actions/tune-runner
         with:
           eatmydata: "true"
       - name: Start Linux runtime packages
         env:
           PACKAGES: ${{ steps.apt-meta.outputs.packages }}
+          ARDIA_APT_OFFLINE: "1"
+          ARDIA_APT_CACHE_READ_ONLY: ${{ matrix.shard != 1 || github.event_name != 'push' || github.ref != 'refs/heads/main' || steps.packages.outputs.cache-hit == 'true' }}
         run: |
           set -euo pipefail
           echo "LD_PRELOAD=" >> "$GITHUB_ENV"
@@ -521,7 +555,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ardia-apt
-          key: apt-v1-ubuntu-24.04-x86_64-gpui-runtime-${{ steps.apt-meta.outputs.hash }}-${{ steps.apt-meta.outputs.week }}
+          key: apt-v1-ubuntu-24.04-x86_64-gpui-runtime-debs-${{ steps.apt-meta.outputs.hash }}-${{ steps.apt-meta.outputs.period }}
       - name: Portable tests and harnesses
         env:
           REFUSAL_DIALOG_SHOT: ${{ runner.temp }}/refusal-dialog.png

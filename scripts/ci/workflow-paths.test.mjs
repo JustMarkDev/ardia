@@ -304,12 +304,12 @@ test("desktop workflows explicitly filter blobs for every sparse checkout", () =
   }
 });
 
-test("GPUI planner, lint, macOS and Linux jobs share their checkout", () => {
+test("GPUI planner, lint, macOS and Linux build jobs share their checkout", () => {
   const { jobs } = YAML.parse(workflow("gpui.yml"));
   const sources = (id) => jobs[id].steps.find((step) => step.uses?.startsWith("actions/checkout@")).with["sparse-checkout"];
   const paths = sources("macos");
   assert.ok(paths);
-  for (const id of ["planner-tests", "linux", "linux-test", "bundle", "windows-lint"]) {
+  for (const id of ["planner-tests", "linux", "bundle", "windows-lint"]) {
     assert.equal(sources(id), paths, id);
   }
 });
@@ -799,6 +799,52 @@ function sparseSelection(t, checkout) {
     return result.stdout.trim().split("\n");
   };
 }
+
+test("GPUI Linux shards keep runtime source scans, harness manifests and fixtures without build inputs", (t) => {
+  const { steps } = YAML.parse(workflow("gpui.yml")).jobs["linux-test"];
+  const checkout = steps.find((step) => step.uses?.startsWith("actions/checkout@")).with;
+  const selected = sparseSelection(t, () => checkout);
+  const files = tracked();
+  const runtime = [
+    ...files.filter((path) => /^(crates|third_party\/gpui)\/[^/]+\/Cargo\.toml$/.test(path)),
+    ...files.filter((path) => /^crates\/[^/]+\/src\/.*\.rs$|^crates\/ardia-app\/tests\/.*\.rs$/.test(path)),
+    ".github/actions/tune-runner/action.yml", "scripts/ci/tune-runner.sh", "scripts/ci/gpui-plan.py", "scripts/ci/gpui-tests.py",
+    "scripts/linux/apt-install.sh", "scripts/linux/install.sh", "scripts/linux/package.py", "scripts/linux/linux_formats.py",
+    "scripts/security/hostile-inputs.mjs", "crates/ardia-engine/tests/page_script.test.mjs", "crates/ardia-engine/src/page_script.js",
+    "crates/ardia-app/tests/capture_target/target.test.mjs", "crates/ardia-app/src/control_ops/fixtures/challenge_dom.mjs",
+    "crates/ardia-app/tests/fixtures_calendar.json", "crates/ardia-app/assets/capture/target.js", "crates/ardia-webkit/assets/webkit/page_media.js",
+    "crates/ardia-state/src/live/fixtures/github.json", "crates/ardia-state/tests/fixtures/sync-js-interop.json",
+    "crates/ardia-sync/src/store/fixtures/foreign-deviceless/sync-journal-1.nns", "crates/ardia-mobile-sync/tests/vectors/crypto.json",
+    "third_party/gpui/gpui/examples/image/exif-orientation-rotate-180.jpg", "third_party/gpui/gpui_linux/src/linux/test-fonts.conf",
+    "third_party/gpui/gpui/resources/fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf", "third_party/gpui/gpui/resources/fonts/lilex/Lilex-Regular.ttf",
+    "extras/plugins/kitchen-sink/plugin.json", "extras/plugins/opencode-sidechat/plugin.json", "extras/plugins/zen-tiling-shell/src/main.ts",
+    "packages/ardiacore/ios/page_script.js", "packages/import/fixtures/csv/chrome-passwords.csv",
+    "packages/sync/tests/fixtures/windows-interop/mac.json", "packages/sync/tests/fixtures/sync-vectors/expected.json",
+  ];
+  const build = ["Cargo.lock", "apps/browser/official-plugins.json", "scripts/agent/run", "crates/ardia-app/resources/app-icons/daylight.png",
+    "third_party/gpui/gpui_wgpu/src/shaders.wgsl", ".github/workflows/gpui.yml", "packages/core-rs/Cargo.toml"];
+  assert.deepEqual(selected("linux-test", [...runtime, ...build]), runtime);
+});
+
+test("portable Linux shards reuse the full cache but keep Mesa for WGPU tests and attached harnesses", (t) => {
+  const { steps } = YAML.parse(workflow("gpui.yml")).jobs["linux-test"];
+  const meta = steps.find((step) => step.id === "apt-meta");
+  const dir = mkdtempSync(join(tmpdir(), "gpui-packages-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const hashes = new Set();
+  for (const [os, crates, mesa] of [["true", "ardia-app", true], ["false", "ardia-app,gpui_linux", true], ["false", "ardia-app", false]]) {
+    const output = join(dir, "output");
+    writeFileSync(output, "");
+    const result = spawnSync("bash", ["-eo", "pipefail", "-c", meta.run], {
+      env: { ...process.env, GITHUB_OUTPUT: output, GITHUB_ENV: join(dir, "env"), GPUI_CRATES: crates, LINUX_OS: os },
+    });
+    assert.equal(result.status, 0, result.stderr.toString());
+    const data = readFileSync(output, "utf8");
+    assert.equal(data.includes("mesa-vulkan-drivers"), mesa);
+    hashes.add(data.match(/^hash=(.+)$/m)[1]);
+  }
+  assert.equal(hashes.size, 1);
+});
 
 test("GPUI Windows checks out compile inputs on the builder and selectors and runtime fixtures on shards", (t) => {
   const { jobs } = YAML.parse(workflow("gpui.yml"));

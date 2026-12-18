@@ -779,15 +779,18 @@ jobs:
           package-manager-cache: false
       - id: apt-meta
         run: |
-          echo "key=apt-v1-ubuntu-24.04-x86_64-linux-scripts-$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+          echo "key=apt-v1-ubuntu-24.04-x86_64-linux-scripts-debs-$(( $(date +%s) / (6 * 86400) ))" >> "$GITHUB_OUTPUT"
           echo "ARDIA_APT_CACHE=$HOME/.cache/ardia-apt" >> "$GITHUB_ENV"
       - id: apt-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ardia-apt
           key: ${{ steps.apt-meta.outputs.key }}
-          restore-keys: apt-v1-ubuntu-24.04-x86_64-linux-scripts-
       - name: Script test tools
+        env:
+          ARDIA_APT_OFFLINE: "1"
+          ARDIA_APT_EATMYDATA: "1"
+          ARDIA_APT_CACHE_READ_ONLY: ${{ steps.apt-cache.outputs.cache-hit == 'true' || github.event_name == 'pull_request' }}
         run: |
           scripts/linux/apt-install.sh \
             xvfb xauth xcompmgr ffmpeg sway wf-recorder \
@@ -860,18 +863,21 @@ jobs:
         run: scripts/ci/free-disk.sh
       - id: apt-meta
         run: |
-          echo "key=apt-v3-ubuntu-24.04-${{ env.MACHINE }}-linux-verify-$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+          echo "key=apt-v3-ubuntu-24.04-${{ env.MACHINE }}-linux-verify-debs-$(( $(date +%s) / (6 * 86400) ))" >> "$GITHUB_OUTPUT"
           echo "ARDIA_APT_CACHE=$HOME/.cache/ardia-apt" >> "$GITHUB_ENV"
       - id: apt-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ardia-apt
           key: ${{ steps.apt-meta.outputs.key }}
-          restore-keys: apt-v3-ubuntu-24.04-${{ env.MACHINE }}-linux-verify-
       - uses: ./.github/actions/tune-runner
         with:
           eatmydata: "true"
       - name: Start runtime and display tools
+        env:
+          ARDIA_APT_OFFLINE: "1"
+          ARDIA_APT_EATMYDATA: "1"
+          ARDIA_APT_CACHE_READ_ONLY: ${{ steps.apt-cache.outputs.cache-hit == 'true' || github.event_name == 'pull_request' }}
         id: runtime-start
         run: |
           set -euo pipefail

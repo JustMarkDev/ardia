@@ -1,0 +1,87 @@
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+
+SCRIPT = Path(__file__).with_name("apt-install.sh")
+
+
+class AptInstallTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.cache = self.root / "cache"
+        self.log = self.root / "calls"
+        sudo = self.root / "sudo"
+        sudo.write_text('''#!/usr/bin/env bash
+set -eu
+echo "$*" >> "$CALLS"
+case " $* " in
+  *" --with-source "*)
+    if [ "${INTERRUPTED:-}" = yes ]; then echo "E: dpkg was interrupted"; exit 100; fi
+    echo "Local archives"
+    exit "${OFFLINE_RC:-0}" ;;
+  *" install "*)
+    if [[ "$*" == *Dir::Cache::archives=* ]]; then
+      printf package > "$ARDIA_APT_CACHE/debs/tool.deb"
+      printf dependency > "$ARDIA_APT_CACHE/debs/lib.deb"
+    fi
+    exit "${INSTALL_RC:-0}" ;;
+esac
+''')
+        sudo.chmod(0o755)
+
+    def install(self, *packages, status=0, **options):
+        self.log.write_text("")
+        env = dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}", CALLS=str(self.log),
+                   ARDIA_APT_CACHE=str(self.cache), ARDIA_APT_OFFLINE="1", RUNNER_TEMP=str(self.root))
+        env.update(options)
+        result = subprocess.run(["bash", str(SCRIPT), *packages], env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+        return self.log.read_text()
+
+    def test_miss_populates_archives_then_resolves_only_local_sources(self):
+        cold = self.install("xauth", "xvfb")
+        self.assertLess(cold.index(" update "), cold.index(" install "))
+        warm = self.install("xvfb", "xauth", "xvfb")
+        self.assertEqual(len(warm.splitlines()), 1)
+        self.assertIn("Dir::Etc::sourcelist= -o Dir::Etc::sourceparts= ", warm)
+        self.assertEqual(warm.count("--with-source "), 2)
+        self.assertIn("--no-remove", warm)
+        self.assertNotIn(" update ", warm)
+
+    def test_missing_corrupt_stale_and_mismatched_caches_refresh(self):
+        self.install("tool")
+        for path, value in [("debs/lib.deb", None), ("debs/tool.deb", "corrupt"),
+                            ("lists-fetched", "1"), ("packages", "other")]:
+            with self.subTest(path=path):
+                file = self.cache / path
+                if value is None:
+                    file.unlink()
+                else:
+                    file.write_text(value)
+                calls = self.install("tool")
+                self.assertNotIn("--with-source", calls)
+                self.assertIn(" update ", calls)
+                self.assertIn("--with-source", self.install("tool"))
+
+    def test_offline_failure_recovers_or_propagates_mirror_failure(self):
+        self.install("tool")
+        calls = self.install("tool", OFFLINE_RC="100")
+        self.assertLess(calls.index("--with-source"), calls.index(" update "))
+        self.assertLess(calls.index(" update "), calls.rindex(" install "))
+        self.assertIn("--fix-broken --no-remove tool", calls)
+        self.assertIn("--with-source", self.install("tool"))
+        calls = self.install("tool", INTERRUPTED="yes", INSTALL_RC="42", status=42)
+        self.assertLess(calls.index("dpkg --configure -a"), calls.index(" update "))
+
+    def test_portable_subset_reuses_full_cache_without_requesting_mesa(self):
+        self.install("tool", "mesa-vulkan-drivers")
+        calls = self.install("tool", ARDIA_APT_CACHE_EXTRA="mesa-vulkan-drivers", ARDIA_APT_CACHE_READ_ONLY="true")
+        self.assertIn("--with-source", calls)
+        self.assertNotIn("mesa-vulkan-drivers", calls)
+        self.assertIn(" update ", self.install("tool", ARDIA_APT_CACHE_READ_ONLY="true"))
+        self.assertIn("--with-source", self.install("tool", "mesa-vulkan-drivers"))
