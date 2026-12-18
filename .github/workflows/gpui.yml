@@ -1031,13 +1031,13 @@ jobs:
       - id: env
         uses: ./.github/actions/rust-env
         with:
-          cache_prefix: gpui-windows-v3
+          cache_prefix: gpui-windows-v4
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
           use_lld: "true"
       - name: Build the tests once, pack them and run the doctests
         env:
           UNIFY_CRATES: ${{ steps.env.outputs.main_lock_hit == 'true' && needs.plan.outputs.full != 'true' && needs.plan.outputs.windows_unify_crates_csv || '' }}
-          PRUNE_STALE: ${{ steps.env.outputs.save == 'true' && needs.plan.outputs.full == 'true' && '--prune-stale-executables' || '' }}
+          PRUNE_STALE: ${{ steps.env.outputs.save == 'true' && '--prune-stale-executables' || '' }}
         run: |
           extra=()
           [ -n "$UNIFY_CRATES" ] && extra+=(--unify-crates "$UNIFY_CRATES")

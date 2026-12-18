@@ -2966,9 +2966,9 @@ class WindowsArchiveTest(unittest.TestCase):
         cargo = self.scratch_cargo(commands)
         out = self.root / "artifact"
         with patch.object(gpui, "capture", side_effect=cargo), \
-                patch.object(gpui, "prune_stale_executables") as prune, \
+                patch.object(gpui, "prune_stale_artifacts") as prune, \
                 patch.object(gpui, "pack_windows_tests", return_value="") as pack, \
-                patch.object(gpui, "unpack_windows_tests"), contextlib.redirect_stdout(io.StringIO()):
+                patch.object(gpui, "unpack_test_archive"), contextlib.redirect_stdout(io.StringIO()):
             gpui.build_windows_tests(packages, out, run_harnesses="focused", root=self.root,
                                      unify_packages=extra, prune_stale=True)
             executables, standard, _ = gpui.load_windows_tests(
@@ -2990,7 +2990,7 @@ class WindowsArchiveTest(unittest.TestCase):
         packed = {entry[3] for entry in standard} | {exe for exe, _ in executables.values()}
         self.assertEqual(set(pack.call_args.args[0]), packed)
         prune.assert_called_once()
-        self.assertEqual(len(prune.call_args.args[0] - packed), 4)
+        self.assertTrue(any(path.suffix == ".rlib" for path in prune.call_args.args[0]))
         self.assertTrue(packed <= prune.call_args.args[0])
 
     def test_focused_windows_coalesces_portable_collisions_without_packing_them(self):
@@ -3136,7 +3136,7 @@ class WindowsArchiveTest(unittest.TestCase):
         self.assertIn("-T0", piped.call_args.args[1])
         self.assertIn("--long=27", piped.call_args.args[1])
 
-    def test_pack_linux_tests_uses_zstd_level_five(self):
+    def test_linux_archive_uses_the_same_large_zstd_window_when_packing_and_unpacking(self):
         with patch.object(gpui, "pipe") as piped, patch.object(gpui, "zstd_program", return_value="zstd"):
             sample = self.put("target/debug/sample.bin", b"z")
             archive = self.root / "linux-tests.tar.zst"
@@ -3145,9 +3145,16 @@ class WindowsArchiveTest(unittest.TestCase):
         self.assertIn("-5", piped.call_args.args[1])
         self.assertNotIn("-1", piped.call_args.args[1])
         self.assertIn("-T0", piped.call_args.args[1])
-        self.assertIn("--long=27", piped.call_args.args[1])
+        self.assertIn("--long=29", piped.call_args.args[1])
+        self.assertIn("--zstd=ldmMinMatch=32", piped.call_args.args[1])
+        (self.root / gpui.LINUX_TESTS_MANIFEST).write_text(json.dumps({
+            "packages": [], "harnesses": [], "executables": [], "standard": [], "doctests": 0, "ignored_doctests": 0,
+        }))
+        with patch.object(gpui, "pipe") as unpack, patch.object(gpui, "zstd_program", return_value="zstd"):
+            gpui.load_linux_tests(self.root, [], [])
+        self.assertIn("--long=29", unpack.call_args.args[0])
 
-    def test_pack_windows_tests_strips_linux_elf_debug_into_staging_without_mutating_originals(self):
+    def test_pack_linux_tests_strips_unneeded_elf_symbols_without_mutating_originals(self):
         elf_ok = self.put("target/debug/deps/app-1", b"\x7fELForiginal-debug-payload")
         elf_fail = self.put("target/debug/deps/broken-2", b"\x7fELFbroken-payload")
         plain = self.put("target/debug/deps/readme.txt", b"plain-text")
@@ -3177,10 +3184,10 @@ class WindowsArchiveTest(unittest.TestCase):
                 patch.object(gpui, "zstd_program", return_value="zstd"), \
                 patch.object(gpui.subprocess, "run", side_effect=fake_run), \
                 patch.object(gpui, "pipe", side_effect=fake_pipe):
-            gpui.pack_windows_tests([elf_ok, elf_fail, plain], archive, self.root)
+            gpui.pack_linux_tests([elf_ok, elf_fail, plain], archive, self.root)
 
         self.assertEqual(len(strip_calls), 2)
-        self.assertTrue(all(call[1] == "--strip-debug" for call in strip_calls))
+        self.assertTrue(all(call[1] == "--strip-unneeded" for call in strip_calls))
         self.assertEqual(staged_contents["target/debug/deps/app-1"], b"\x7fELFstripped")
         self.assertEqual(staged_contents["target/debug/deps/broken-2"], b"\x7fELFbroken-payload")
         self.assertEqual(staged_contents["target/debug/deps/readme.txt"], b"plain-text")
@@ -3233,7 +3240,7 @@ class WindowsArchiveTest(unittest.TestCase):
 
         with patch.dict(gpui.os.environ, {"CARGO_TARGET_DIR": str(self.root / "target")}, clear=False), \
                 patch.object(gpui, "build_all_tests", side_effect=fake_build), \
-                patch.object(gpui, "pack_windows_tests", side_effect=record_pack(linux_packed)), \
+                patch.object(gpui, "pack_linux_tests", side_effect=record_pack(linux_packed)), \
                 patch.object(gpui, "run_doctests", return_value=(0, 0)), \
                 contextlib.redirect_stdout(io.StringIO()):
             gpui.build_linux_tests(["ardia-app"], self.root / "linux-out", run_harnesses=True, root=self.root)
@@ -3247,7 +3254,8 @@ class WindowsArchiveTest(unittest.TestCase):
                 patch.object(gpui, "run_doctests", return_value=(0, 0)), \
                 contextlib.redirect_stdout(io.StringIO()):
             gpui.build_windows_tests(["ardia-app"], self.root / "win-out", run_harnesses="focused", root=self.root)
-        self.assertEqual(set(win_packed), {lib_bin, active_bin, app_bin})
+        self.assertEqual(set(win_packed), {lib_bin, active_bin})
+        self.assertTrue(app_bin.is_file())
         self.assertNotIn(foreign_bin, win_packed)
         win_manifest = json.loads((self.root / "win-out" / gpui.WINDOWS_TESTS_MANIFEST).read_text())
         self.assertEqual([entry[1] for entry in win_manifest["standard"]], ["ardia_app"])
@@ -3522,6 +3530,54 @@ class WindowsArchiveTest(unittest.TestCase):
         ]:
             self.assertTrue(path.exists(), path)
 
+    def test_windows_saves_prune_only_replaced_units_across_both_cargo_layouts(self):
+        for legacy in (False, True):
+            active, removed, retained = set(), [], []
+            for index, suffix in enumerate(("exe", "dll", "lib", "rlib", "rmeta"), 1):
+                package = f"win{index}_{legacy}"
+                for offset, paths in enumerate((removed, retained)):
+                    number = 10 * index + offset
+                    artifact = self.cargo_unit(package, number, legacy=legacy)
+                    binary = artifact.with_suffix(f".{suffix}")
+                    artifact.rename(binary)
+                    paths.append(binary)
+                    if suffix == "dll":
+                        paths.append(self.put(str(binary) + ".lib"))
+                    if offset:
+                        active.add(binary)
+            untouched = self.cargo_unit("other", 99, legacy=legacy)
+            with self.subTest(legacy=legacy), patch.object(gpui, "target_root", return_value=self.target.parent):
+                gpui.prune_stale_artifacts(active)
+                for path in removed:
+                    self.assertFalse(path.exists(), path)
+                for path in retained + [untouched]:
+                    self.assertTrue(path.exists(), path)
+
+    def test_cargo_recreates_standalone_app_without_relinking_on_warm_test_build(self):
+        manifest = self.put("Cargo.toml", (
+            '[package]\nname="ardia-app"\nversion="0.1.0"\nedition="2021"\n'
+            '[[bin]]\nname="ardia"\npath="src/main.rs"\ntest=false\n'
+        ).encode())
+        self.put("src/main.rs", b"fn main() {}")
+        self.put("src/lib.rs", b"")
+        self.put("tests/integration.rs", b"#[test] fn runs() {}")
+        cargo = self.scratch_cargo([])
+        active = set()
+        with patch.object(gpui, "capture", side_effect=cargo) as capture, \
+                patch.object(gpui, "target_root", return_value=self.target.parent):
+            gpui.build_all_tests([], manifest_names={manifest: "ardia-app"}, active_artifacts=active)
+            app = self.target / ("ardia.exe" if sys.platform == "win32" else "ardia")
+            self.assertIn(app, active)
+            self.assertTrue(app.is_file())
+            gpui.prune_stale_artifacts(active)
+            self.assertFalse(app.exists())
+            warm = [json.loads(line) for line in cargo(capture.call_args.args[0]).splitlines()]
+            self.assertTrue(app.is_file())
+            self.assertTrue(any(record.get("executable") == str(app) for record in warm))
+            for record in warm:
+                if record["reason"] == "compiler-artifact":
+                    self.assertTrue(record["fresh"], record)
+
     def test_incomplete_fingerprint_skips_pruning_before_deleting_anything(self):
         current = self.cargo_unit("core", 1)
         old = self.cargo_unit("core", 2)
@@ -3666,7 +3722,7 @@ class WindowsArchiveTest(unittest.TestCase):
         self.assertEqual(manifest["packages"], ["gpui_windows"])
         self.assertEqual(manifest["harnesses"], ["gpui_platform/attached_windows"])
         self.assertEqual([entry[0] for entry in manifest["standard"]], ["gpui_windows"])
-        with patch.object(gpui, "unpack_windows_tests"):
+        with patch.object(gpui, "unpack_test_archive"):
             gpui.load_windows_tests(win_dir, ["gpui_windows"], list(gpui.WINDOWS_PLATFORM_HARNESSES), root=self.root)
 
         sk_exe = self.root / "target" / "debug" / "deps" / "shadow_knockout-4444444444444444"

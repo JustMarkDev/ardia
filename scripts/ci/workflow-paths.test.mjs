@@ -427,14 +427,20 @@ test("gpui.yml builds the Windows tests once, runs them in shards by the plan's 
   }
 });
 
-test("GPUI macOS prunes every Cargo cache save, including focused test scopes", () => {
-  const { steps } = YAML.parse(workflow("gpui.yml")).jobs.macos;
-  const tests = steps.find((step) => step.env?.PRUNE_STALE);
-  const save = steps.find((step) => step.uses === "./.github/actions/rust-cache-save");
-  assert.equal(tests.env.PRUNE_STALE, "${{ steps.env.outputs.save == 'true' && '--prune-stale-executables' || '' }}");
-  assert.match(tests.run, /args\+=\("\$PRUNE_STALE"\)/);
-  assert.equal(save.with.save, "${{ steps.env.outputs.save }}");
-  assert.ok(steps.indexOf(tests) < steps.indexOf(save));
+test("GPUI macOS and Windows prune every Cargo cache save, including focused test scopes", () => {
+  const { jobs } = YAML.parse(workflow("gpui.yml"));
+  for (const name of ["macos", "windows-build"]) {
+    const { steps } = jobs[name];
+    const tests = steps.find((step) => step.env?.PRUNE_STALE);
+    const save = steps.find((step) => step.uses === "./.github/actions/rust-cache-save");
+    assert.equal(tests.env.PRUNE_STALE, "${{ steps.env.outputs.save == 'true' && '--prune-stale-executables' || '' }}");
+    assert.match(tests.run, /(?:args|extra)\+=\("\$PRUNE_STALE"\)/);
+    assert.equal(save.with.save, "${{ steps.env.outputs.save }}");
+    assert.ok(steps.indexOf(tests) < steps.indexOf(save));
+  }
+  const prefix = jobs["windows-build"].steps.find((step) => step.id === "env").with.cache_prefix;
+  assert.equal(prefix, "gpui-windows-v4");
+  assert.ok(workflow("agent-check.yml").includes(`prefix=${prefix}-rust-`));
 });
 
 test("GPUI desktop test builds leave ardia-ui at opt-level zero", () => {
