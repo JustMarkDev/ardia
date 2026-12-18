@@ -25,31 +25,60 @@ pub(super) fn answer(coordinator: &AppCoordinator) {
             .ok()
             .and_then(|updater| updater.as_ref().map(super::Updater::state))
     });
-    let Some((message, kind, phase, settled)) = state.as_ref().and_then(notice) else {
-        if state.is_some() && SHOWN.with(Cell::get).is_some() {
-            ASKED.with(|asked| asked.set(false));
+    let Some(state) = state else {
+        return;
+    };
+    let notice = notice(&state);
+    let shown = SHOWN.with(Cell::get);
+    match decide(shown, notice.as_ref().map(|notice| notice.2)) {
+        Step::Forget => ASKED.with(|asked| asked.set(false)),
+        Step::Wait => {}
+        Step::Show => {
+            let Some((message, kind, phase, settled)) = notice else {
+                return;
+            };
+            let store = coordinator.store();
+            let Some(window) = crate::menu_bridge::focused_window(&store.snapshot()) else {
+                return;
+            };
+            SHOWN.with(|shown| shown.set(Some(phase)));
+            if settled {
+                ASKED.with(|asked| asked.set(false));
+            }
+            let toast =
+                ardia_ui::popovers::toast::toast(message, kind, None, ardia_state::store::now_ms());
+            coordinator.dispatch_quietly(ardia_state::Action::PushToast { window, toast });
+            ardia_telemetry::counts::count(match phase {
+                SwitchPhase::Waiting | SwitchPhase::Checking => "update_menu_check_started",
+                SwitchPhase::UpToDate | SwitchPhase::NewerThanLatest => {
+                    "update_menu_check_up_to_date"
+                }
+                SwitchPhase::Failed => "update_menu_check_failed",
+                _ => "update_menu_check_found",
+            });
         }
-        return;
-    };
-    if SHOWN.with(Cell::get) == Some(phase) {
-        return;
     }
-    let store = coordinator.store();
-    let Some(window) = crate::menu_bridge::focused_window(&store.snapshot()) else {
-        return;
-    };
-    SHOWN.with(|shown| shown.set(Some(phase)));
-    if settled {
-        ASKED.with(|asked| asked.set(false));
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Step {
+    Show,
+    Wait,
+    Forget,
+}
+
+fn in_progress(phase: SwitchPhase) -> bool {
+    matches!(phase, SwitchPhase::Waiting | SwitchPhase::Checking)
+}
+
+fn decide(shown: Option<SwitchPhase>, now: Option<SwitchPhase>) -> Step {
+    match (shown, now) {
+        (_, None) => Step::Forget,
+        (Some(shown), Some(now)) if shown == now || (in_progress(shown) && in_progress(now)) => {
+            Step::Wait
+        }
+        _ => Step::Show,
     }
-    let toast = ardia_ui::popovers::toast::toast(message, kind, None, ardia_state::store::now_ms());
-    coordinator.dispatch_quietly(ardia_state::Action::PushToast { window, toast });
-    ardia_telemetry::counts::count(match phase {
-        SwitchPhase::Waiting | SwitchPhase::Checking => "update_menu_check_started",
-        SwitchPhase::UpToDate | SwitchPhase::NewerThanLatest => "update_menu_check_up_to_date",
-        SwitchPhase::Failed => "update_menu_check_failed",
-        _ => "update_menu_check_found",
-    });
 }
 
 fn notice(state: &UpdaterState) -> Option<(String, ToastKind, SwitchPhase, bool)> {
@@ -107,6 +136,22 @@ mod tests {
         let failed = notice(&state(SwitchPhase::Failed, None)).expect("a notice");
         assert_eq!(failed.1, ToastKind::Error);
         assert!(failed.3);
+    }
+
+    #[test]
+    fn progress_shows_once_and_the_answer_once() {
+        use SwitchPhase::{Checking, UpToDate, Waiting};
+        assert_eq!(decide(None, Some(Waiting)), Step::Show);
+        assert_eq!(decide(Some(Waiting), Some(Checking)), Step::Wait);
+        assert_eq!(decide(Some(Checking), Some(Checking)), Step::Wait);
+        assert_eq!(decide(Some(Checking), Some(UpToDate)), Step::Show);
+        assert_eq!(decide(None, Some(UpToDate)), Step::Show);
+    }
+
+    #[test]
+    fn a_check_that_ends_without_an_answer_forgets_the_request() {
+        assert_eq!(decide(None, None), Step::Forget);
+        assert_eq!(decide(Some(SwitchPhase::Checking), None), Step::Forget);
     }
 
     #[test]
