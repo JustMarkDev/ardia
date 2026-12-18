@@ -10,7 +10,13 @@ pub fn is_reparse(meta: &std::fs::Metadata) -> bool {
 }
 
 pub(super) mod pointer {
+    use std::ffi::CString;
+    use std::os::fd::{AsFd, AsRawFd};
+    use std::os::unix::ffi::OsStrExt;
     use std::path::Path;
+
+    use super::super::{Swapped, unique_tag};
+    use ardia_fs::atomic;
 
     pub fn read(folder: &Path, name: &str) -> Option<String> {
         let path = folder.join(name);
@@ -29,19 +35,78 @@ pub(super) mod pointer {
     }
 
     pub fn swap(folder: &Path, name: &str, target: &str) -> bool {
-        let path = folder.join(name);
-        if std::fs::symlink_metadata(&path).is_ok_and(|meta| !meta.file_type().is_symlink()) {
-            return false;
+        atomic::open_dir_no_follow(folder).is_ok_and(|dir| {
+            replace_at(&dir, name, target.as_bytes(), None, || {}) == Swapped::Done
+        })
+    }
+
+    pub fn replace_at(
+        dir: &impl AsFd,
+        name: &str,
+        target: &[u8],
+        expected: Option<&[u8]>,
+        before_publish: impl FnOnce(),
+    ) -> Swapped {
+        if name.contains('/') {
+            return Swapped::Failed;
         }
-        let temporary = folder.join(format!(".{name}.{}", super::super::unique_tag()));
-        if std::os::unix::fs::symlink(target, &temporary).is_err() {
-            return false;
+        let previous;
+        let expected = match expected {
+            Some(bytes) => Some(bytes),
+            None => match atomic::read_link_at(dir, name) {
+                Ok(link) => {
+                    previous = link;
+                    Some(previous.as_os_str().as_bytes())
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                Err(_) => return Swapped::Failed,
+            },
+        };
+        let staged = format!(".{name}.{}", unique_tag());
+        let (Ok(temp), Ok(target)) = (CString::new(staged.as_str()), CString::new(target)) else {
+            return Swapped::Failed;
+        };
+        let fd = dir.as_fd().as_raw_fd();
+        if unsafe { libc::symlinkat(target.as_ptr(), fd, temp.as_ptr()) } != 0 {
+            return Swapped::Failed;
         }
-        if std::fs::rename(&temporary, &path).is_err() {
-            let _ = std::fs::remove_file(&temporary);
-            return false;
-        }
-        true
+        let identity = |path: &str| {
+            atomic::fstat_at(dir, path)
+                .ok()
+                .filter(atomic::is_symlink)
+                .map(|stat| (stat.st_dev, stat.st_ino))
+        };
+        let ours = identity(&staged);
+        before_publish();
+        let outcome = if let Some(expected) = expected {
+            let matches = |path: &str, bytes: &[u8]| {
+                atomic::read_link_at(dir, path)
+                    .is_ok_and(|link| link.as_os_str().as_bytes() == bytes)
+            };
+            if !matches(name, expected) {
+                Swapped::Changed
+            } else if !super::super::platform::exchange(fd, &temp, name) {
+                Swapped::Failed
+            } else if matches(&staged, expected) {
+                Swapped::Done
+            } else if ours.is_some()
+                && identity(name) == ours
+                && super::super::platform::exchange(fd, &temp, name)
+                && identity(&staged) == ours
+            {
+                Swapped::Changed
+            } else {
+                log::warn!("a launcher that changed during publication was kept as {staged}");
+                return Swapped::Changed;
+            }
+        } else {
+            if atomic::rename_excl_at(dir, &staged, dir, name).is_ok() {
+                return Swapped::Done;
+            }
+            Swapped::Failed
+        };
+        let _ = atomic::unlink_at(dir, &staged);
+        outcome
     }
 
     pub fn remove(folder: &Path, name: &str) -> bool {

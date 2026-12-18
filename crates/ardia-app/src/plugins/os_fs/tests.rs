@@ -122,6 +122,29 @@ fn a_pointer_swaps_reads_back_and_is_removed() {
     assert!(!pointer::remove(&folder, "current"));
 }
 
+#[cfg(unix)]
+#[test]
+fn a_pointer_publish_never_overwrites_an_entry_that_appears_during_staging() {
+    for existing in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path();
+        let handle = ardia_fs::atomic::open_dir_no_follow(folder).unwrap();
+        let entry = folder.join("current");
+        if existing {
+            assert!(pointer::swap(folder, "current", "old"));
+        }
+        let outcome = pointer::replace_at(&handle, "current", b"new", None, || {
+            if existing {
+                std::fs::remove_file(&entry).unwrap();
+            }
+            std::fs::write(&entry, b"other").unwrap();
+        });
+        assert_ne!(outcome, Swapped::Done);
+        assert_eq!(std::fs::read(entry).unwrap(), b"other");
+        assert_eq!(std::fs::read_dir(folder).unwrap().count(), 1);
+    }
+}
+
 #[test]
 fn a_pointer_never_replaces_a_real_folder() {
     let dir = tempfile::tempdir().unwrap();

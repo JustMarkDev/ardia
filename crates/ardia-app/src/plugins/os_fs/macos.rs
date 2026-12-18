@@ -19,3 +19,10 @@ pub fn live_since(pid: u32, written_secs: u64) -> bool {
 pub fn start_token(pid: u32) -> Option<String> {
     running(pid).map(|info| format!("{}.{:06}", info.pbi_start_tvsec, info.pbi_start_tvusec))
 }
+
+pub(super) fn exchange(dir: std::os::fd::RawFd, staged: &std::ffi::CStr, name: &str) -> bool {
+    let Ok(name) = std::ffi::CString::new(name) else {
+        return false;
+    };
+    unsafe { libc::renameatx_np(dir, staged.as_ptr(), dir, name.as_ptr(), libc::RENAME_SWAP) == 0 }
+}

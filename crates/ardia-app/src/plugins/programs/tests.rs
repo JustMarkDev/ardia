@@ -1037,6 +1037,69 @@ fn a_launcher_replaced_between_the_check_and_the_swap_is_never_overwritten() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn a_failed_pointer_swap_preserves_the_live_link_and_leaves_no_sibling() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path();
+    assert!(pointer::swap(folder, CURRENT, "original"));
+    assert!(!pointer::swap(folder, CURRENT, "invalid\0target"));
+    assert_eq!(pointer::read(folder, CURRENT).as_deref(), Some("original"));
+    assert_eq!(std::fs::read_dir(folder).unwrap().count(), 1);
+}
+
+#[test]
+fn concurrent_readers_always_find_the_launcher_and_both_version_pointers() {
+    use std::sync::mpsc::{TrySendError, sync_channel};
+
+    let s = scratch();
+    let store = s.places.plugin_store("kit");
+    let programs = ["kit", "other"];
+    let versions = ["1.0.0", "2.0.0"].map(|version| {
+        install_version(&s, "kit", version, &programs)
+            .unwrap()
+            .version
+    });
+    let bin = Bin::open(&s.places, false).unwrap();
+    let targets = programs.map(|name| bin.target_bytes(name).unwrap());
+    let entry = bin.entry("kit");
+    let check = || {
+        #[cfg(unix)]
+        let target = os::path_bytes(&std::fs::read_link(&entry).expect("PATH link vanished"));
+        #[cfg(windows)]
+        let target = os::read_launcher(&entry, &bin.store).expect("missing or partial PATH shim");
+        assert!(targets.contains(&target));
+        for name in [CURRENT, PREVIOUS] {
+            let version = pointer::read(&store, name).expect("version pointer vanished");
+            assert!(versions.contains(&version));
+        }
+        #[cfg(unix)]
+        std::fs::metadata(&entry).expect("PATH link stopped resolving");
+    };
+    std::thread::scope(|scope| {
+        let (ready, reads) = sync_channel(1);
+        let reader = scope.spawn(move || {
+            loop {
+                check();
+                if let Err(TrySendError::Disconnected(())) = ready.try_send(()) {
+                    break;
+                }
+            }
+        });
+        for i in 0..256 {
+            let old = i % 2;
+            let new = 1 - old;
+            reads.recv().unwrap();
+            assert!(pointer::swap(&store, PREVIOUS, &versions[new]));
+            assert!(pointer::swap(&store, CURRENT, &versions[old]));
+            assert_eq!(bin.swap("kit", &targets[old], &targets[new]), Swapped::Done);
+        }
+        drop(reads);
+        reader.join().unwrap();
+    });
+    assert!(hidden_leftovers(&s).is_empty());
+}
+
 #[test]
 fn a_checked_launcher_is_swapped_in_place_with_nothing_left_behind() {
     let s = scratch();

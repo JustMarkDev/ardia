@@ -2820,6 +2820,59 @@ if (process.argv.includes("--update-design-baseline")) {
   process.exit(0);
 }
 
+function nonAtomicPluginSwaps(source) {
+  const publish = /\b(?:symlink(?:at|_file|_dir)?|write_launcher|replace_launcher|replace_checked|replace_at|swap_link|swap_pointer|pointer::swap|write_atomic(?:_if)?)\s*\(/;
+  const remove = /\b(?:remove_file|remove_holding|unlink(?:at|_at)?|delete_regular|pointer::remove)\s*\(/;
+  const removeLive = /\b(?:remove_file|unlink|delete_regular)\s*\(\s*&?(?:entry|current|previous|launcher|path|shim)\b/;
+  const moveAside = /\b(?:rename|moved_without_replacing|exclusive_rename_path)\s*\(\s*&?(?:entry|current|previous|launcher|path|shim)\b/;
+  return rustFns(maskLiterals(production(source))).filter(({ body, test }) => {
+    const calls = body.slice(body.indexOf("{") + 1).replace(/\s*::\s*/g, "::");
+    return !test && publish.test(calls) && (moveAside.test(calls) || removeLive.test(calls) || remove.test(calls.slice(0, calls.search(publish))));
+  }).map(({ name }) => name);
+}
+
+test("plugin pointers and CLI PATH shims stay live during atomic replacement", () => {
+  const paths = [...rust(`${app}/plugins`), ...rust(`${app}/cli`)];
+  assert.deepEqual(paths.flatMap((path) => nonAtomicPluginSwaps(read(path)).map((name) => `${path}#${name}`)), [],
+    "publish a staged sibling over the live entry without unlinking or moving it aside");
+});
+
+test("Windows launcher transactions never require ktmw32.dll at app startup", () => {
+  const direct = /\b(?:Create|Commit|Rollback)Transaction\s*\(/;
+  assert.deepEqual(rust(app).filter((path) => direct.test(maskLiterals(production(read(path))))), [],
+    "resolve optional transaction functions at runtime so the Windows app has no static KTM import");
+  const source = production(read(`${app}/plugins/programs/os.rs`));
+  assert.match(source, /load_with_flags\(\s*"ktmw32\.dll"\s*,\s*LOAD_LIBRARY_SEARCH_SYSTEM32\s*,?\s*\)/);
+});
+
+test("a Windows launcher update checks and writes the same file inside one transaction", () => {
+  const code = maskLiterals(production(read(`${app}/plugins/programs/os.rs`)));
+  const publish = rustFns(code).filter(({ name }) => name === "replace_launcher");
+  assert.ok(publish.some(({ body }) => /\breplace_checked\s*\(/.test(body)));
+  const checked = functionBody(code, "replace_checked");
+  assert.match(checked, /CreateFileTransactedW\b[\s\S]*file\.read_exact\b[\s\S]*file\.write_all\b[\s\S]*commit_transaction\s*\(/);
+  assert.doesNotMatch(checked, /\b(?:write_atomic(?:_if)?|rename(?:_entry)?|replace)\s*\(/);
+});
+
+test("Unix pointer creation is exclusive and rollback verifies the displaced link before cleanup", () => {
+  const swap = functionBody(maskLiterals(production(read(`${app}/plugins/os_fs/unix.rs`))), "replace_at");
+  assert.match(swap, /\brename_excl_at\s*\(/);
+  assert.doesNotMatch(swap, /\brename_at\s*\(/);
+  assert.match(swap, /\bexchange\([^)]*\)\s*&&\s*identity\(&staged\)\s*==\s*ours/);
+});
+
+test("the atomic replacement guard rejects both unlink and claim gaps", () => {
+  for (const body of [
+    "fs::remove_file(&current)?; symlink(next, &current)?;",
+    "libc::unlinkat(dir, previous, 0); libc::symlinkat(next, dir, previous);",
+    "pointer::remove(folder, CURRENT); pointer::swap(folder, CURRENT, version);",
+    "os::write_launcher(&staged, target, store); std::fs::rename(&entry, &claimed)?;",
+    "std::fs::remove_file(entry)?; os::write_launcher(entry, target, store);",
+    "symlink(next, &temp)?; fs::remove_file(&current)?; fs::rename(&temp, &current)?;",
+  ]) assert.deepEqual(nonAtomicPluginSwaps(`fn update() { ${body} }`), ["update"]);
+  assert.deepEqual(nonAtomicPluginSwaps("fn update() { symlink(next, &temp)?; fs::rename(&temp, &entry)?; }"), []);
+});
+
 const pluginUpdatePaths = [
   `${app}/plugins/v3/manager_updates.rs`,
   `${app}/plugins/v3/manager_upgrade.rs`,

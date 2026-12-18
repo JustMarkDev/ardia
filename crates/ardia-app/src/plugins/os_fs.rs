@@ -108,8 +108,17 @@ pub fn parse_holder(text: &str) -> Option<(u32, Option<&str>)> {
     fields.next().is_none().then_some((pid, token))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Swapped {
+    Done,
+    Changed,
+    Failed,
+}
+
 pub mod pointer {
     pub use super::platform::pointer::{read, remove, swap};
+    #[cfg(unix)]
+    pub use super::unix::pointer::replace_at;
 
     pub const LIMIT: usize = 4096;
 }

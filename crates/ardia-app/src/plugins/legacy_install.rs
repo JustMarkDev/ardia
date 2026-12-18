@@ -390,26 +390,8 @@ mod os {
     }
 
     pub(super) fn swap_pointer(root: &Root, name: &str, target: &Path) -> bool {
-        let dir = root.as_raw_fd();
-        if stat_at(dir, name).is_some_and(|info| !is_type(&info, libc::S_IFLNK)) {
-            return false;
-        }
-        let temporary = format!(".{name}.{}-{}", std::process::id(), rand_tag());
-        let (Some(temp), Some(final_name), Ok(target)) = (
-            c_name(&temporary),
-            c_name(name),
-            CString::new(target.as_os_str().as_bytes()),
-        ) else {
-            return false;
-        };
-        if unsafe { libc::symlinkat(target.as_ptr(), dir, temp.as_ptr()) } != 0 {
-            return false;
-        }
-        if unsafe { libc::renameat(dir, temp.as_ptr(), dir, final_name.as_ptr()) } != 0 {
-            unsafe { libc::unlinkat(dir, temp.as_ptr(), 0) };
-            return false;
-        }
-        true
+        use crate::plugins::os_fs::{Swapped, pointer};
+        pointer::replace_at(root, name, target.as_os_str().as_bytes(), None, || {}) == Swapped::Done
     }
 
     pub(super) fn has_owned_launcher(root: &Root, version: &str, program: &str) -> bool {

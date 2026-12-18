@@ -6,7 +6,9 @@ use super::folders::PinEntry;
 use super::folders::is_name;
 use super::legacy_install::{self, Adoption, LegacyInstall};
 use super::official::{Pinned, PinnedHasher, discard, instance_value};
-use super::os_fs::{EntryKind, FileLock, is_real_folder, modified_secs, pointer, unique_tag};
+use super::os_fs::{
+    EntryKind, FileLock, Swapped, is_real_folder, modified_secs, pointer, unique_tag,
+};
 use super::records::approval_hash;
 use super::v3::manifest::MANIFEST_FILE;
 use crate::fs_modes::{NO_FOLLOW, NO_WAIT, OpenFlags, UnixMode, mode_of, set_file_mode, set_mode};
@@ -433,7 +435,7 @@ impl Bin {
         name: &str,
         existing: &[u8],
         target: &[u8],
-        before_claim: impl FnOnce(),
+        before_publish: impl FnOnce(),
     ) -> Swapped {
         self.swap_from(
             name,
@@ -441,7 +443,7 @@ impl Bin {
             &self.store,
             target,
             &self.store,
-            before_claim,
+            before_publish,
         )
     }
 
@@ -457,52 +459,17 @@ impl Bin {
         existing_store: &Path,
         target: &[u8],
         target_store: &Path,
-        before_claim: impl FnOnce(),
+        before_publish: impl FnOnce(),
     ) -> Swapped {
-        let entry = self.entry(name);
-        let hidden = format!(".{}.{}", os::launcher_file(name), unique_tag());
-        let staged = self.path.join(&hidden);
-        let claimed = self.path.join(format!("{hidden}.old"));
-        if !os::write_launcher(&staged, target, target_store) {
-            return Swapped::Failed;
-        }
-        let unstaged = |outcome| {
-            let _ = std::fs::remove_file(&staged);
-            outcome
-        };
-        before_claim();
-        if std::fs::rename(&entry, &claimed).is_err() {
-            return unstaged(match self.exists(name) {
-                Some(false) => Swapped::Changed,
-                _ => Swapped::Failed,
-            });
-        }
-        if os::read_launcher(&claimed, existing_store).as_deref() != Some(existing) {
-            if !moved_without_replacing(&claimed, &entry) {
-                log::warn!(
-                    "a launcher that changed while Ardia replaced it was kept as {}",
-                    claimed.display()
-                );
-            }
-            return unstaged(Swapped::Changed);
-        }
-        if moved_without_replacing(&staged, &entry) {
-            let _ = std::fs::remove_file(&claimed);
-            return Swapped::Done;
-        }
-        let taken = self.exists(name) == Some(true);
-        if !moved_without_replacing(&claimed, &entry) {
-            log::warn!(
-                "couldn't put {} back after a launcher swap failed; kept as {}",
-                entry.display(),
-                claimed.display()
-            );
-        }
-        unstaged(if taken {
-            Swapped::Changed
-        } else {
-            Swapped::Failed
-        })
+        os::replace_launcher(
+            &self.path,
+            &os::launcher_file(name),
+            existing,
+            existing_store,
+            target,
+            target_store,
+            before_publish,
+        )
     }
 
     fn remove_holding(&self, name: &str, expected: &[u8]) -> bool {
@@ -711,13 +678,6 @@ fn put_back_launcher(
         }
         None => bin.remove_holding(name, written),
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Swapped {
-    Done,
-    Changed,
-    Failed,
 }
 
 fn moved_without_replacing(from: &Path, to: &Path) -> bool {

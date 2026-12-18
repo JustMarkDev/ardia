@@ -1,5 +1,7 @@
 pub use imp::*;
 
+use super::Swapped;
+
 #[cfg(unix)]
 mod ardia_launcher;
 #[cfg(all(target_os = "linux", test))]
@@ -186,6 +188,27 @@ mod imp {
         std::os::unix::fs::symlink(std::ffi::OsStr::from_bytes(target), entry).is_ok()
     }
 
+    pub fn replace_launcher(
+        bin: &Path,
+        name: &str,
+        existing: &[u8],
+        _existing_store: &Path,
+        target: &[u8],
+        _target_store: &Path,
+        before_publish: impl FnOnce(),
+    ) -> super::Swapped {
+        let Ok(dir) = ardia_fs::atomic::open_dir_no_follow(bin) else {
+            return super::Swapped::Failed;
+        };
+        crate::plugins::os_fs::pointer::replace_at(
+            &dir,
+            name,
+            target,
+            Some(existing),
+            before_publish,
+        )
+    }
+
     pub fn launcher_runs(entry: &Path, _target: &[u8], _store: &Path) -> bool {
         std::fs::metadata(entry).is_ok()
     }
@@ -250,8 +273,9 @@ mod imp {
 #[cfg(windows)]
 mod imp {
     use std::fs::{File, Metadata, OpenOptions};
-    use std::io::{Read, Write};
-    use std::os::windows::io::AsRawHandle;
+    use std::io::{self, Read, Seek, Write};
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use std::path::{Path, PathBuf};
 
     use windows_sys::Win32::Storage::FileSystem as fs;
@@ -265,7 +289,7 @@ mod imp {
     };
     use crate::plugins::os_fs::{is_reparse, pointer};
 
-    const LAUNCHER_LIMIT: u64 = 8192;
+    const LAUNCHER_LIMIT: usize = 8192;
     const RUNNABLE: [&str; 4] = ["exe", "com", "cmd", "bat"];
 
     pub fn system_dirs() -> Vec<PathBuf> {
@@ -347,7 +371,7 @@ mod imp {
     }
 
     pub fn read_launcher(entry: &Path, store: &Path) -> Option<Vec<u8>> {
-        let file = OpenOptions::new()
+        let mut file = OpenOptions::new()
             .read(true)
             .open_flags(NO_FOLLOW)
             .open(entry)
@@ -355,39 +379,141 @@ mod imp {
         if !file.metadata().ok()?.is_file() {
             return None;
         }
-        let mut text = String::new();
-        file.take(LAUNCHER_LIMIT).read_to_string(&mut text).ok()?;
+        let mut buffer = vec![0; LAUNCHER_LIMIT + 1];
+        let count = file.read(&mut buffer).ok()?;
+        if count > LAUNCHER_LIMIT {
+            return None;
+        }
+        let text = std::str::from_utf8(&buffer[..count]).ok()?;
         let base = normalized(store);
         let target =
-            format!("{}/{}", base.trim_end_matches('/'), cmd::marker_of(&text)?).into_bytes();
+            format!("{}/{}", base.trim_end_matches('/'), cmd::marker_of(text)?).into_bytes();
         (launcher_text(&target, store, entry.parent()?)? == text).then_some(target)
     }
 
     pub fn write_launcher(entry: &Path, target: &[u8], store: &Path) -> bool {
-        let Some(text) = entry
-            .parent()
-            .and_then(|bin| launcher_text(target, store, bin))
+        let (Some(bin), Some(name)) = (entry.parent(), entry.file_name().and_then(|s| s.to_str()))
         else {
             return false;
         };
-        let Ok(mut file) = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open_flags(NO_FOLLOW)
-            .open(entry)
-        else {
+        let Some(text) = launcher_text(target, store, bin) else {
             return false;
         };
-        if file
-            .write_all(text.as_bytes())
-            .and_then(|()| file.sync_all())
-            .is_err()
-        {
-            drop(file);
-            let _ = std::fs::remove_file(entry);
-            return false;
+        crate::plugins::beneath::Folder::open(bin)
+            .and_then(|folder| folder.write_atomic(name, text.as_bytes(), false))
+            .is_ok()
+    }
+
+    pub fn replace_launcher(
+        bin: &Path,
+        name: &str,
+        existing: &[u8],
+        existing_store: &Path,
+        target: &[u8],
+        target_store: &Path,
+        before_publish: impl FnOnce(),
+    ) -> super::Swapped {
+        use super::Swapped;
+        let (Ok(folder), Some(text), Some(expected)) = (
+            crate::plugins::beneath::Folder::open(bin),
+            launcher_text(target, target_store, bin),
+            launcher_text(existing, existing_store, bin),
+        ) else {
+            return Swapped::Failed;
+        };
+        before_publish();
+        match replace_checked(&folder, name, expected.as_bytes(), text.as_bytes(), || {
+            Ok(())
+        }) {
+            Ok(true) => Swapped::Done,
+            Ok(false) => Swapped::Changed,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Swapped::Changed,
+            Err(_) => Swapped::Failed,
         }
-        true
+    }
+
+    fn replace_checked(
+        folder: &crate::plugins::beneath::Folder,
+        name: &str,
+        expected: &[u8],
+        replacement: &[u8],
+        before_commit: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<bool> {
+        use crate::plugins::beneath::file_identity;
+        use libloading::os::windows::{LOAD_LIBRARY_SEARCH_SYSTEM32, Library};
+        use std::ptr::{null, null_mut};
+        use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
+        use windows_sys::core::{BOOL, GUID, PCWSTR};
+
+        type CreateTransactionFn = unsafe extern "system" fn(
+            *mut SECURITY_ATTRIBUTES,
+            *mut GUID,
+            u32,
+            u32,
+            u32,
+            u32,
+            PCWSTR,
+        ) -> HANDLE;
+        type CommitTransactionFn = unsafe extern "system" fn(HANDLE) -> BOOL;
+
+        let pinned = folder.open_regular(name)?;
+        let path = folder.path()?.join(name);
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+        let ktm: libloading::Library =
+            unsafe { Library::load_with_flags("ktmw32.dll", LOAD_LIBRARY_SEARCH_SYSTEM32) }
+                .map_err(io::Error::other)?
+                .into();
+        let create_transaction = unsafe { ktm.get::<CreateTransactionFn>(b"CreateTransaction\0") }
+            .map_err(io::Error::other)?;
+        let commit_transaction = unsafe { ktm.get::<CommitTransactionFn>(b"CommitTransaction\0") }
+            .map_err(io::Error::other)?;
+        let raw = unsafe { create_transaction(null_mut(), null_mut(), 0, 0, 0, 0, null()) };
+        if raw == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        let transaction = unsafe { OwnedHandle::from_raw_handle(raw) };
+        let handle = unsafe {
+            fs::CreateFileTransactedW(
+                wide.as_ptr(),
+                fs::FILE_GENERIC_READ | fs::FILE_GENERIC_WRITE,
+                fs::FILE_SHARE_READ,
+                null(),
+                fs::OPEN_EXISTING,
+                fs::FILE_FLAG_OPEN_REPARSE_POINT,
+                null_mut(),
+                transaction.as_raw_handle(),
+                null(),
+                null(),
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        let mut file = unsafe { File::from_raw_handle(handle) };
+        let meta = file.metadata()?;
+        if !meta.is_file()
+            || is_reparse(&meta)
+            || link_count(&file) != Some(1)
+            || file_identity(&file)? != file_identity(&pinned)?
+            || meta.len() != expected.len() as u64
+        {
+            return Ok(false);
+        }
+        let mut actual = vec![0; expected.len()];
+        file.read_exact(&mut actual)?;
+        if actual != expected {
+            return Ok(false);
+        }
+        file.rewind()?;
+        file.write_all(replacement)?;
+        file.set_len(replacement.len() as u64)?;
+        drop(file);
+        before_commit()?;
+        if unsafe { commit_transaction(transaction.as_raw_handle()) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(true)
     }
 
     pub fn launcher_runs(_entry: &Path, target: &[u8], store: &Path) -> bool {
@@ -468,5 +594,47 @@ mod imp {
             )
         };
         (read != 0).then_some(u64::from(info.NumberOfLinks))
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::plugins::beneath::Folder;
+
+        #[test]
+        fn a_verified_launcher_stays_protected_through_commit() {
+            let dir = tempfile::tempdir().unwrap();
+            let root = std::fs::canonicalize(dir.path()).unwrap();
+            let folder = Folder::open(&root).unwrap();
+            let name = "ardia.cmd";
+            let entry = root.join(name);
+            std::fs::write(&entry, b"previous launcher").unwrap();
+            let changed = replace_checked(&folder, name, b"previous launcher", b"next", || {
+                assert_eq!(std::fs::read(&entry).unwrap(), b"previous launcher");
+                assert!(folder.replace(name, b"another installer").is_err());
+                Ok(())
+            });
+            assert!(changed.unwrap());
+            assert_eq!(std::fs::read(&entry).unwrap(), b"next");
+            assert_eq!(folder.all_names().unwrap(), [name]);
+        }
+
+        #[test]
+        fn aborting_a_verified_launcher_update_leaves_the_original_bytes() {
+            let dir = tempfile::tempdir().unwrap();
+            let root = std::fs::canonicalize(dir.path()).unwrap();
+            let folder = Folder::open(&root).unwrap();
+            let entry = root.join("ardia.cmd");
+            std::fs::write(&entry, b"original").unwrap();
+            let result = replace_checked(
+                &folder,
+                "ardia.cmd",
+                b"original",
+                b"longer launcher",
+                || Err(io::ErrorKind::Interrupted.into()),
+            );
+            assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted);
+            assert_eq!(std::fs::read(entry).unwrap(), b"original");
+        }
     }
 }

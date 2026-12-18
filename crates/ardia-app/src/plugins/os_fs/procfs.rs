@@ -46,3 +46,24 @@ pub fn stat_fields(stat: &[u8]) -> Option<impl Iterator<Item = &[u8]>> {
 pub fn is_live_state(state: &[u8]) -> bool {
     !matches!(state, b"Z" | b"X" | b"x")
 }
+
+#[cfg(target_os = "linux")]
+pub(super) fn exchange(dir: std::os::fd::RawFd, staged: &std::ffi::CStr, name: &str) -> bool {
+    let Ok(name) = std::ffi::CString::new(name) else {
+        return false;
+    };
+    unsafe {
+        libc::renameat2(
+            dir,
+            staged.as_ptr(),
+            dir,
+            name.as_ptr(),
+            libc::RENAME_EXCHANGE,
+        ) == 0
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(super) fn exchange(_dir: std::os::fd::RawFd, _staged: &std::ffi::CStr, _name: &str) -> bool {
+    false
+}
