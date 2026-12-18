@@ -1,6 +1,7 @@
 #[cfg(target_os = "macos")]
 mod mac {
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
+    use std::process::Command;
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
@@ -888,15 +889,100 @@ mod mac {
         }
     }
 
-    fn fixture(shape: Shape, name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("ardia-scale-{}-{name}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("the fixture folder");
+    fn fixture(shape: Shape) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().expect("the fixture folder");
         std::fs::write(
-            dir.join("session.json"),
+            dir.path().join("session.json"),
             serde_json::to_vec(&session(shape)).expect("the session serializes"),
         )
         .expect("the session is written");
         dir
+    }
+
+    #[derive(serde::Serialize, serde::Deserialize)]
+    struct OwnerSummary {
+        steady_max_layout_nodes: usize,
+        tab_switch_nodes: usize,
+        profile_swipe_nodes: usize,
+        sidebar_toggle_nodes: usize,
+        problems: Vec<String>,
+    }
+
+    fn measure_owner(label: &str, dir: &Path) {
+        let report = measure(label, dir);
+        let summary = OwnerSummary {
+            steady_max_layout_nodes: report.steady.max_layout_nodes,
+            tab_switch_nodes: report.nodes("tab switch"),
+            profile_swipe_nodes: report.nodes("profile swipe"),
+            sidebar_toggle_nodes: report.nodes("sidebar toggle"),
+            problems: report_problems(&[report]),
+        };
+        std::fs::write(
+            dir.join("summary.json"),
+            serde_json::to_vec(&summary).expect("the owner summary serializes"),
+        )
+        .expect("the owner summary is written");
+    }
+
+    fn owner_problems() -> Vec<String> {
+        let exe = &std::env::current_exe().expect("the scale executable");
+        let slices = [
+            ("owner-sized", fixture(Shape::owner())),
+            ("4x owner", fixture(Shape::owner().times(4))),
+        ];
+        let outputs = std::thread::scope(|scope| {
+            let children = slices.each_ref().map(|(label, dir)| {
+                scope.spawn(move || {
+                    Command::new(exe)
+                        .env("ARDIA_SCALE_OWNER_SLICE", label)
+                        .env("ARDIA_SCALE_OWNER_DIR", dir.path())
+                        .output()
+                })
+            });
+            children.map(|child| child.join().expect("the owner worker"))
+        });
+        for output in outputs.iter().flatten() {
+            eprint!("{}", String::from_utf8_lossy(&output.stderr));
+        }
+        let [small, large] = std::array::from_fn(|i| {
+            let (label, dir) = &slices[i];
+            let output = outputs[i].as_ref().expect("the owner slice starts");
+            assert!(output.status.success(), "{label} failed: {}", output.status);
+            serde_json::from_slice::<OwnerSummary>(
+                &std::fs::read(dir.path().join("summary.json")).expect("the owner summary exists"),
+            )
+            .expect("the owner summary parses")
+        });
+        let mut problems = small.problems;
+        problems.extend(large.problems);
+        let grow = |what: &str, small: usize, large: usize| {
+            (large > small + small / 4 + 64).then(|| {
+                format!(
+                    "{what}: {small} layout nodes at owner size became {large} at 4x; a frame must cost what is on screen, not the profile's size"
+                )
+            })
+        };
+        problems.extend(grow(
+            "redraw",
+            small.steady_max_layout_nodes,
+            large.steady_max_layout_nodes,
+        ));
+        problems.extend(grow(
+            "tab switch",
+            small.tab_switch_nodes,
+            large.tab_switch_nodes,
+        ));
+        problems.extend(grow(
+            "profile swipe",
+            small.profile_swipe_nodes,
+            large.profile_swipe_nodes,
+        ));
+        problems.extend(grow(
+            "sidebar toggle",
+            small.sidebar_toggle_nodes,
+            large.sidebar_toggle_nodes,
+        ));
+        problems
     }
 
     const SCALE_PARTS: &[&str] = &["owner", "auto-hiding-sidebar", "tabs-on-top"];
@@ -904,6 +990,11 @@ mod mac {
     pub fn main() {
         if let Some(dir) = std::env::var_os("ARDIA_SCALE_SESSION_DIR") {
             measure("session", Path::new(&dir));
+            return;
+        }
+        if let Ok(label) = std::env::var("ARDIA_SCALE_OWNER_SLICE") {
+            let dir = std::env::var_os("ARDIA_SCALE_OWNER_DIR").expect("the owner fixture");
+            measure_owner(&label, Path::new(&dir));
             return;
         }
         let part = std::env::var("ARDIA_SCALE_PART").ok();
@@ -915,32 +1006,31 @@ mod mac {
             eprintln!("FAIL ARDIA_SCALE_PART={part:?} is none of {SCALE_PARTS:?}");
             std::process::exit(1);
         }
-        let mut reports = Vec::new();
-        let mut sizes = None;
+        let mut problems = Vec::new();
         if wanted("owner") {
-            let small_dir = fixture(Shape::owner(), "1x");
-            let large_dir = fixture(Shape::owner().times(4), "4x");
-            let small = measure("owner-sized", &small_dir);
-            let large = measure("4x owner", &large_dir);
-            for dir in [&small_dir, &large_dir] {
-                let _ = std::fs::remove_dir_all(dir);
-            }
-            sizes = Some((reports.len(), reports.len() + 1));
-            reports.push(small);
-            reports.push(large);
+            problems.extend(owner_problems());
         }
+        let mut reports = Vec::new();
         if wanted("auto-hiding-sidebar") {
-            let hiding_dir = fixture(Shape::owner().auto_hiding(), "1x-auto-hide");
-            reports.push(measure("owner-sized, auto-hiding sidebar", &hiding_dir));
-            let _ = std::fs::remove_dir_all(&hiding_dir);
+            let dir = fixture(Shape::owner().auto_hiding());
+            reports.push(measure("owner-sized, auto-hiding sidebar", dir.path()));
         }
         if wanted("tabs-on-top") {
-            let top_dir = fixture(Shape::owner().on_top(), "1x-top");
-            reports.push(measure("owner-sized, auto-hiding tabs on top", &top_dir));
-            let _ = std::fs::remove_dir_all(&top_dir);
+            let dir = fixture(Shape::owner().on_top());
+            reports.push(measure("owner-sized, auto-hiding tabs on top", dir.path()));
         }
+        problems.extend(report_problems(&reports));
+        if !problems.is_empty() {
+            for problem in &problems {
+                eprintln!("FAIL {problem}");
+            }
+            std::process::exit(1);
+        }
+    }
+
+    fn report_problems(reports: &[Report]) -> Vec<String> {
         let mut problems = Vec::new();
-        for report in &reports {
+        for report in reports {
             if report.idle.drawn > 0 {
                 problems.push(format!(
                     "{}: an idle window drew {} frames, requested by {}",
@@ -1016,30 +1106,7 @@ mod mac {
                 }
             }
         }
-        let grow = |what: &str, small: usize, large: usize| {
-            (large > small + small / 4 + 64).then(|| {
-                format!(
-                    "{what}: {small} layout nodes at owner size became {large} at 4x; a frame must cost what is on screen, not the profile's size"
-                )
-            })
-        };
-        if let Some((small, large)) = sizes {
-            let (small, large) = (&reports[small], &reports[large]);
-            problems.extend(grow(
-                "redraw",
-                small.steady.max_layout_nodes,
-                large.steady.max_layout_nodes,
-            ));
-            for kind in ["tab switch", "profile swipe", "sidebar toggle"] {
-                problems.extend(grow(kind, small.nodes(kind), large.nodes(kind)));
-            }
-        }
-        if !problems.is_empty() {
-            for problem in &problems {
-                eprintln!("FAIL {problem}");
-            }
-            std::process::exit(1);
-        }
+        problems
     }
 }
 

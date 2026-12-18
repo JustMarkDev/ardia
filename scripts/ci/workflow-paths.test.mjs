@@ -392,6 +392,15 @@ test("gpui.yml builds the Windows tests once, runs them in shards by the plan's 
   }
 });
 
+test("GPUI desktop test builds leave ardia-ui at opt-level zero", () => {
+  const { jobs } = YAML.parse(workflow("gpui.yml"));
+  for (const name of ["linux", "macos", "windows-build"]) {
+    const { env } = jobs[name];
+    assert.equal(env.CARGO_PROFILE_TEST_OPT_LEVEL, "0", name);
+    assert.doesNotMatch(env.GPUI_TEST_EXTRA_CONFIG ?? "", /profile\.test\.package\.ardia-ui\.opt-level/, name);
+  }
+});
+
 test("GPUI runs planner tests alongside builds on pushes and relevant pull requests", (t) => {
   const { jobs } = YAML.parse(workflow("gpui.yml"));
   const { plan, "planner-tests": tests, coverage } = jobs;

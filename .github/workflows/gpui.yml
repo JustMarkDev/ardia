@@ -606,7 +606,6 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: "0"
       CARGO_PROFILE_TEST_OPT_LEVEL: "0"
       CARGO_PROFILE_TEST_CODEGEN_UNITS: "128"
-      GPUI_TEST_EXTRA_CONFIG: profile.test.package.ardia-ui.opt-level=1
       GPUI_CRATES: ${{ needs.plan.outputs.macos_crates_csv }}
     steps:
       - name: Parallel checkout

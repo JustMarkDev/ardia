@@ -818,6 +818,7 @@ dependencies = [
  "serde_json",
  "smallvec",
  "sys-locale",
+ "tempfile",
  "unicode-normalization",
  "unicode-segmentation",
  "usvg",

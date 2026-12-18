@@ -1963,22 +1963,27 @@ def run_macos(
         with ThreadPoolExecutor(max_workers=workers) as pool:
             return set().union(*pool.map(run_batch, runs))
 
-    lanes = [*headless_lanes(executables, headless), *([harness_job(executables, pair)] for pair in own_lane)]
-    passed = run_lanes(lanes, beside=run_selected)
-    clippy_crates = sorted(set(packages) & MACOS_CLIPPY_CRATES) if (macos_clippy and clippy_target_dir is None) else []
-    macos_linting = start_clippy(clippy_crates) if clippy_crates else None
-    try:
+    macos_linting = None
+
+    def run_foreground():
+        nonlocal macos_linting
+        webkit = [[harness_job(executables, pair)] for pair in own_lane]
+        passed = run_lanes(webkit, beside=run_selected)
+        if macos_clippy and clippy_target_dir is None:
+            clippy_crates = sorted(set(packages) & MACOS_CLIPPY_CRATES)
+            if clippy_crates:
+                macos_linting = start_clippy(clippy_crates)
         for pair in serial:
-            exe, manifest_dir = executables[pair]
-            run_harness_binary(exe, manifest_dir)
-        for pair in [*headless, *own_lane, *serial]:
-            passed.add(f"{pair[0]}/{pair[1]}/@harness")
+            run_harness_binary(*executables[pair])
         if attached:
             wait_for_ffmpeg()
         for pair in attached:
-            exe, manifest_dir = executables[pair]
-            run_harness_binary(exe, manifest_dir)
-            passed.add(f"{pair[0]}/{pair[1]}/@harness")
+            run_harness_binary(*executables[pair])
+        return passed
+
+    try:
+        lanes = headless_lanes(executables, headless)
+        passed = run_lanes(lanes, beside=run_foreground) if lanes else run_foreground()
     finally:
         if macos_linting is not None:
             failure = sys.exc_info()[0]
@@ -1991,6 +1996,7 @@ def run_macos(
                     if failure is KeyboardInterrupt:
                         raise
 
+    passed.update(f"{package}/{target}/@harness" for package, target in harnesses)
     result = report(expected, ignored, passed)
     print(
         f"==> macos: {len(result['passed'])} passed (inventory {len(result['expected'])}, "
