@@ -40,6 +40,7 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
+#include "chrome/browser/ardia/ac_page_commands.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
@@ -1135,6 +1136,7 @@ void ShellHostView::ReattachViewports() {
       }
       page->SetWebContents(nullptr);
       page->SetWebContents(contents);
+      ardia::RefreshWebModalDialogs(contents);
       if (focused) {
         page->RequestFocus();
         contents->Focus();

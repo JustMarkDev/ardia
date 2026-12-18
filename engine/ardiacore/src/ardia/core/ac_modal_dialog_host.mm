@@ -179,7 +179,7 @@ WindowHost* ACTabDialogHost::window_host() const {
 
 gfx::NativeView ACTabDialogHost::GetHostView() const {
   WindowHost* host = window_host();
-  return host ? gfx::NativeView(host->host_view()) : gfx::NativeView();
+  return host ? host->GetHostView() : gfx::NativeView();
 }
 
 gfx::Point ACTabDialogHost::GetDialogPosition(const gfx::Size& size) {

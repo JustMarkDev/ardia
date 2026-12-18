@@ -10,6 +10,7 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
+#include "chrome/browser/ardia/ac_page_commands.h"
 #include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
 #include "chrome/browser/media/webrtc/media_stream_capture_indicator.h"
 #include "chrome/browser/ui/tabs/public/tab_dialog_manager.h"
@@ -173,6 +174,9 @@ void NoteTabShownByHost(content::WebContents* contents, bool shown) {
   HostVisibility::CreateForWebContents(contents);
   TraceAutoPictureInPictureInputs(contents, shown ? "host shows tab" : "host hides tab");
   HostVisibility::FromWebContents(contents)->Note(shown);
+  if (shown) {
+    ardia::RefreshWebModalDialogs(contents);
+  }
   VideoUpscalingInputsChanged();
   if (auto* prompts = permissions::PermissionRequestManager::FromWebContents(contents)) {
     prompts->OnVisibilityChanged(contents->GetVisibility());
@@ -183,6 +187,9 @@ void NoteTabShownByHost(content::WebContents* contents, bool shown) {
 void NoteTabInShownSlot(content::WebContents* contents) {
   if (contents && !ShownSlot::FromWebContents(contents)) {
     ShownSlot::CreateForWebContents(contents);
+    if (!ShownByHost(contents).has_value()) {
+      ardia::RefreshWebModalDialogs(contents);
+    }
   }
 }
 

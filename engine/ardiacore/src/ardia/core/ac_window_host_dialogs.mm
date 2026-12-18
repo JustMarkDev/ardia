@@ -14,7 +14,22 @@
 
 namespace ardiacore {
 
+ui::ZOrderLevel WindowHost::GetZOrderLevel() const {
+  return ns_window().level == NSFloatingWindowLevel
+             ? ui::ZOrderLevel::kFloatingWindow
+             : ui::ZOrderLevel::kNormal;
+}
+
 gfx::NativeView WindowHost::GetHostView() const {
+  NSWindow* window = ns_window();
+  const auto level = GetZOrderLevel();
+  if (window && widget_->GetZOrderLevel() != level &&
+      (window.level == NSNormalWindowLevel ||
+       window.level == NSFloatingWindowLevel)) {
+    const auto behavior = window.collectionBehavior;
+    widget_->SetZOrderLevel(level);
+    window.collectionBehavior = behavior;
+  }
   return gfx::NativeView(host_view_);
 }
 

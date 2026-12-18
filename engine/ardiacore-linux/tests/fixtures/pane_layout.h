@@ -196,6 +196,10 @@ inline void WebContentsObserver::Observe(WebContents* contents) {
 }
 }
 
+namespace ardia {
+inline void RefreshWebModalDialogs(content::WebContents*) {}
+}
+
 namespace ardiacore {
 inline content::WebContents* shown_slot = nullptr;
 inline void NoteTabInShownSlot(content::WebContents* contents) { shown_slot = contents; }

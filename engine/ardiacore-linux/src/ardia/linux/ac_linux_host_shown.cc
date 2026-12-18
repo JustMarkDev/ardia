@@ -1,6 +1,7 @@
 #include <optional>
 
 #include "ardia/core/ac_host_visibility.h"
+#include "chrome/browser/ardia/ac_page_commands.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_user_data.h"
 
@@ -24,11 +25,14 @@ WEB_CONTENTS_USER_DATA_KEY_IMPL(HostShown);
 }
 
 void NoteTabShownByHost(content::WebContents* contents, bool shown) {
-  if (!contents) {
+  if (!contents || ShownByHost(contents) == shown) {
     return;
   }
   HostShown::CreateForWebContents(contents);
   HostShown::FromWebContents(contents)->shown = shown;
+  if (shown) {
+    ardia::RefreshWebModalDialogs(contents);
+  }
 }
 
 std::optional<bool> ShownByHost(content::WebContents* contents) {

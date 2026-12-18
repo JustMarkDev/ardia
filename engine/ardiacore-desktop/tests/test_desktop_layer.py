@@ -1280,6 +1280,94 @@ int main() {
 }
 """)
 
+    def test_web_modals_follow_the_live_host_before_navigation_commits(self):
+        source = (REPO / 'engine/chromium/src/chrome/browser/ardia/ac_page_commands.cc').read_text()
+        start = source.index('void RefreshWebModalDialogs(')
+        refresh = source[start:source.index('\n}', start) + 2]
+        self.compile_and_run(r"""
+#include <cassert>
+#include <functional>
+#include <optional>
+
+std::function<void()> pending;
+constexpr int FROM_HERE = 0;
+namespace base {
+template<class T> struct WeakPtr {
+  T* value;
+  T* get() const { return value->alive ? value : nullptr; }
+  explicit operator bool() const { return get(); }
+  T* operator->() const { assert(get()); return get(); }
+};
+template<class F, class T> auto BindOnce(F f, T page) { return [=] { f(page); }; }
+struct SequencedTaskRunner {
+  static SequencedTaskRunner* GetCurrentDefault() {
+    static SequencedTaskRunner runner;
+    return &runner;
+  }
+  void PostNonNestableTask(int, std::function<void()> task) { pending = task; }
+};
+}
+namespace content {
+enum class Visibility { HIDDEN, OCCLUDED, VISIBLE };
+struct WebContents {
+  bool alive = true, active = true, attached = true;
+  std::optional<bool> shown = true;
+  int host = 1, dialog_host = 0;
+  Visibility visibility = Visibility::HIDDEN;
+  base::WeakPtr<WebContents> GetWeakPtr() { return {this}; }
+  Visibility GetVisibility() { return visibility; }
+  void UpdateWebContentsVisibility(Visibility next) {
+    assert(dialog_host == host);
+    visibility = next;
+  }
+};
+}
+namespace ardiacore {
+auto ShownByHost(content::WebContents* page) { return page->shown; }
+}
+namespace web_modal {
+struct WebContentsModalDialogManager {
+  content::WebContents* page;
+  static WebContentsModalDialogManager* FromWebContents(content::WebContents* page) {
+    static WebContentsModalDialogManager manager;
+    manager.page = page;
+    return &manager;
+  }
+  bool IsDialogActive() { return page->active; }
+  bool delegate() { return page->attached; }
+  void UpdateDialogHost() { page->dialog_host = page->host; }
+};
+}
+""" + refresh + r"""
+int main() {
+  using content::Visibility;
+  content::WebContents page;
+  page.active = false;
+  RefreshWebModalDialogs(&page);
+  assert(!pending);
+  page.active = true;
+  RefreshWebModalDialogs(&page);
+  assert(pending && !page.dialog_host);
+  page.host = 2;
+  pending();
+  assert(page.dialog_host == 2 && page.visibility == Visibility::VISIBLE);
+  for (int scenario = 0; scenario < 6; ++scenario) {
+    page = {};
+    RefreshWebModalDialogs(&page);
+    if (scenario == 0) page.alive = false;
+    if (scenario == 1) page.active = false;
+    if (scenario == 2) page.shown = false;
+    if (scenario == 3) page.attached = false;
+    if (scenario == 4) page.visibility = Visibility::OCCLUDED;
+    if (scenario == 5) page.shown.reset();
+    const auto before = page.visibility;
+    pending();
+    assert(page.dialog_host == (scenario < 4 ? 0 : 1));
+    assert(page.visibility == before);
+  }
+}
+""")
+
     def compile_and_run(self, program, *flags):
         compiler = os.environ.get('CXX', 'c++')
         with tempfile.TemporaryDirectory(prefix='ardia-desktop-webui-process-') as scratch:

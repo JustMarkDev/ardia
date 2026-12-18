@@ -3,7 +3,11 @@
 #include <string>
 #include <utility>
 
+#include "ardia/core/ac_host_visibility.h"
 #include "base/functional/bind.h"
+#include "base/location.h"
+#include "base/memory/weak_ptr.h"
+#include "base/task/sequenced_task_runner.h"
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
@@ -33,6 +37,7 @@
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/visibility.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/common/page_zoom.h"
 #include "content/public/common/url_utils.h"
@@ -52,6 +57,32 @@
 #endif
 
 namespace ardia {
+
+void RefreshWebModalDialogs(content::WebContents* contents) {
+  using web_modal::WebContentsModalDialogManager;
+  auto* dialogs = WebContentsModalDialogManager::FromWebContents(contents);
+  if (!dialogs || !dialogs->IsDialogActive()) {
+    return;
+  }
+  base::SequencedTaskRunner::GetCurrentDefault()->PostNonNestableTask(
+      FROM_HERE, base::BindOnce(
+          [](base::WeakPtr<content::WebContents> page) {
+            if (!page || ardiacore::ShownByHost(page.get()) == false) {
+              return;
+            }
+            auto* manager =
+                WebContentsModalDialogManager::FromWebContents(page.get());
+            if (!manager || !manager->delegate() || !manager->IsDialogActive()) {
+              return;
+            }
+            manager->UpdateDialogHost();
+            if (page && ardiacore::ShownByHost(page.get()) == true &&
+                page->GetVisibility() == content::Visibility::HIDDEN) {
+              page->UpdateWebContentsVisibility(content::Visibility::VISIBLE);
+            }
+          },
+          contents->GetWeakPtr()));
+}
 
 std::optional<bool> RunPageCommand(content::WebContents* contents,
                                    int command_id) {

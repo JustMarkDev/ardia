@@ -14,6 +14,7 @@ class WebContents;
 
 namespace ardia {
 
+void RefreshWebModalDialogs(content::WebContents* contents);
 std::optional<bool> RunPageCommand(content::WebContents* contents,
                                    int command_id);
 bool ExecuteChromeCommand(BrowserWindowInterface* browser, int command_id);

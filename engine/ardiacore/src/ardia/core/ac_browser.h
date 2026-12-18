@@ -31,6 +31,7 @@
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
 #include "ui/views/widget/widget_observer.h"
+#include "ui/base/ui_base_types.h"
 #include "ui/base/window_open_disposition.h"
 #include "ui/gfx/geometry/rect.h"
 #include "url/gurl.h"
@@ -148,6 +149,7 @@ class WindowHost : public TabStripModelObserver,
                               const TabStripModelChange& change,
                               const TabStripSelectionChange& selection) override;
 
+  ui::ZOrderLevel GetZOrderLevel() const;
   gfx::NativeView GetHostView() const override;
   gfx::Point GetDialogPosition(const gfx::Size& size) override;
   bool ShouldActivateDialog() const override;

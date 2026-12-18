@@ -2517,6 +2517,37 @@ function hostBody(code, signature) {
   return code.slice(open, closingBrace(code, open) + 1);
 }
 
+test("Little Ardia refreshes pending web modals on desktop host reveal", () => {
+  const core = "engine/ardiacore/src/ardia/core";
+  const hosts = [
+    `${core}/ac_host_visibility.mm`,
+    "engine/ardiacore-linux/src/ardia/linux/ac_linux_host_shown.cc",
+    "scripts/windows/engine/src/ardia/win/host_visibility.cc",
+  ];
+  for (const path of hosts) {
+    const note = hostBody(withoutComments(read(path)), /void NoteTabShownByHost\([^)]*\) \{/);
+    assert.match(note, /if \(shown\) \{\s*ardia::RefreshWebModalDialogs\(contents\);/, path);
+  }
+  const tab = hostBody(read(`${core}/ac_modal_dialog_host.mm`), /ACTabDialogHost::GetHostView\(\) const \{/);
+  assert.match(tab, /host->GetHostView\(\)/, "tab dialogs use the window's synchronized widget level");
+  const dialogs = withoutComments(read(`${core}/ac_window_host_dialogs.mm`));
+  const level = hostBody(dialogs, /WindowHost::GetZOrderLevel\(\) const \{/);
+  assert.match(level, /NSFloatingWindowLevel\s*\? ui::ZOrderLevel::kFloatingWindow\s*: ui::ZOrderLevel::kNormal/);
+  const view = hostBody(dialogs, /WindowHost::GetHostView\(\) const \{/);
+  assert.match(view, /level = GetZOrderLevel\(\);[\s\S]*widget_->SetZOrderLevel\(level\);[\s\S]*return gfx::NativeView\(host_view_\)/);
+  const browser = hostBody(read(`${core}/ac_browser_window.mm`), /ACBrowserWindow::GetZOrderLevel\(\) const \{/);
+  assert.match(browser, /host_->GetZOrderLevel\(\)/, "floating browser windows cannot always report kNormal");
+  for (const path of ["engine/ardiacore-linux/src/ardia/linux/ac_linux_host.cc", "scripts/windows/engine/src/ardia/win/webui/webui_host_view.cc"]) {
+    const attach = hostBody(withoutComments(read(path)), /void ShellHostView::ReattachViewports\(\) \{/);
+    assert.match(attach, /page->SetWebContents\(contents\);\s*ardia::RefreshWebModalDialogs\(contents\);/, path);
+  }
+  const companion = read("engine/patches/chromium-linux-companion-browsers.patch");
+  for (const name of ["GetWebContentsModalDialogHost", "GetWebContentsModalDialogHostFor"]) {
+    const hook = companion.split(`BrowserView::${name}(`)[1]?.split("@@")[0];
+    assert.match(hook, /g_ardia_linux_companion_owner\(browser_\.get\(\)\)[\s\S]*return view->/, name);
+  }
+});
+
 function earlyReturns(body, value) {
   return [...body.matchAll(/\bif \(/g)].flatMap((match) => {
     let at = match.index + match[0].length;

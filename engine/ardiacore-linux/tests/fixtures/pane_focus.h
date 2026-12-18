@@ -136,4 +136,8 @@ class ShellHostView {
   int restacks = 0;
 };
 
+namespace ardia {
+inline void RefreshWebModalDialogs(content::WebContents*) {}
+}
+
 ARDIA_HOST_METHODS

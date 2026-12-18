@@ -227,7 +227,7 @@ void ACBrowserWindow::SetBounds(const gfx::Rect& bounds) {
 }
 
 ui::ZOrderLevel ACBrowserWindow::GetZOrderLevel() const {
-  return ui::ZOrderLevel::kNormal;
+  return host_ ? host_->GetZOrderLevel() : ui::ZOrderLevel::kNormal;
 }
 
 bool ACBrowserWindow::IsOnCurrentWorkspace() const {
