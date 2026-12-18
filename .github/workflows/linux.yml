@@ -1308,7 +1308,9 @@ jobs:
           out_dir: ${{ runner.temp }}/gpui-ubo
       - id: apt-meta
         run: |
-          echo "key=apt-v1-ubuntu-24.04-${{ env.MACHINE }}-linux-install-${{ env.FAMILY }}-$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+          week=$(date -u +%G-%V)
+          echo "week=$week" >> "$GITHUB_OUTPUT"
+          echo "key=apt-v1-ubuntu-24.04-${{ env.MACHINE }}-linux-install-${{ env.FAMILY }}-$week" >> "$GITHUB_OUTPUT"
           echo "ARDIA_APT_CACHE=$HOME/.cache/ardia-apt" >> "$GITHUB_ENV"
           echo "ARDIA_FLATPAK_STATE_DIR=$HOME/.cache/ardia-flatpak-state" >> "$GITHUB_ENV"
       - id: apt-cache
@@ -1317,6 +1319,13 @@ jobs:
           path: ~/.cache/ardia-apt
           key: ${{ steps.apt-meta.outputs.key }}
           restore-keys: apt-v1-ubuntu-24.04-${{ env.MACHINE }}-linux-install-${{ env.FAMILY }}-
+      - id: distro-cache
+        if: matrix.suite != 'deb'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/ardia-distro-${{ matrix.suite }}
+          key: linux-distro-v1-${{ matrix.suite }}-${{ steps.apt-meta.outputs.week }}
+          restore-keys: ${{ github.event_name == 'pull_request' && format('linux-distro-v1-{0}-', matrix.suite) || '' }}
       - id: tools-cache
         if: startsWith(matrix.suite, 'flatpak-')
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -1340,6 +1349,7 @@ jobs:
           key: engine-linux-${{ env.CPU }}-v3-${{ steps.engine-key.outputs.tree }}-${{ hashFiles(format('packages/ardiacore/prebuilt-engines-linux{0}.tsv', env.SUFFIX)) }}
           restore-keys: engine-linux-${{ env.CPU }}-v3-
       - name: Package and run install test suite
+        id: install
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -1350,12 +1360,30 @@ jobs:
           pull_images=()
           case "$SUITE" in
             deb) pull_images=(debian:13 ubuntu:24.04) ;;
-            rpm-fedora) pull_images=(fedora:43 python:3.13-alpine) ;;
-            rpm-alma) pull_images=(almalinux:9 python:3.13-alpine) ;;
-            rpm-opensuse) pull_images=(opensuse/tumbleweed python:3.13-alpine) ;;
-            flatpak-ubuntu) pull_images=(ubuntu:24.04) ;;
-            flatpak-fedora) pull_images=(fedora:43) ;;
+            rpm-fedora) image=fedora:43; cache=libdnf5 ;;
+            rpm-alma) image=almalinux:9; cache=dnf ;;
+            rpm-opensuse) image=opensuse/tumbleweed; cache=zypp/packages ;;
+            flatpak-ubuntu) image=ubuntu:24.04; cache=apt/archives ;;
+            flatpak-fedora) image=fedora:43; cache=libdnf5 ;;
           esac
+          if [ "$FAMILY" = rpm ]; then pull_images=(python:3.13-alpine); fi
+          if [ "$SUITE" != deb ]; then
+            distro="$HOME/.cache/ardia-distro-$SUITE"
+            mkdir -p "$distro"
+            mount="$distro:/var/cache/$cache"
+            prepared="ardia-install-$SUITE"
+            (
+              for attempt in 1 2 3; do
+                docker pull -q "$image" && break
+                [ "$attempt" != 3 ] || exit 1
+                sleep $((attempt * 10))
+              done
+              trap 'docker rm -f "$prepared" >/dev/null 2>&1 || true' EXIT
+              docker run --name "$prepared" -v "$mount" -v "$PWD/scripts/linux/install-test-deps.sh:/deps.sh:ro" "$image" bash /deps.sh "$FAMILY"
+              docker commit --change 'ENV ARDIA_TOOLS_READY=1' "$prepared" "$prepared"
+            ) >"$logs/distro.log" 2>&1 &
+            distro_pid=$!
+          fi
           pull_pids=()
           for img in "${pull_images[@]}"; do
             docker pull -q "$img" >/dev/null 2>&1 &
@@ -1449,25 +1477,30 @@ jobs:
           for entry in "${pull_pids[@]}"; do
             if wait "${entry%%:*}"; then prefetched+=("${entry#*:}"); fi
           done
+          if [ "$SUITE" != deb ]; then
+            rc=0
+            wait "$distro_pid" || rc=$?
+            cat "$logs/distro.log"
+            if [ "$FAMILY" = rpm ] || [ "$has_loader" = true ]; then
+              [ "$rc" = 0 ] || exit "$rc"
+              prefetched+=("$prepared")
+              export ARDIA_RPM_CACHE_MOUNT="$mount"
+              echo "tested=true" >> "$GITHUB_OUTPUT"
+            fi
+          fi
           export ARDIA_PREFETCHED_IMAGES="${prefetched[*]}"
           case "$SUITE" in
             deb)
               timeout -k 1m 15m scripts/linux/deb-install-test.sh "$out/Ardia-$VERSION-linux-$CPU.deb"
               ;;
-            rpm-fedora)
-              timeout -k 1m 25m scripts/linux/rpm-install-test.sh "$out/Ardia-$VERSION-linux-$CPU.rpm" fedora:43
-              ;;
-            rpm-alma)
-              timeout -k 1m 25m scripts/linux/rpm-install-test.sh "$out/Ardia-$VERSION-linux-$CPU.rpm" almalinux:9
-              ;;
-            rpm-opensuse)
-              timeout -k 1m 25m scripts/linux/rpm-install-test.sh "$out/Ardia-$VERSION-linux-$CPU.rpm" opensuse/tumbleweed
+            rpm-*)
+              timeout -k 1m 25m scripts/linux/rpm-install-test.sh "$out/Ardia-$VERSION-linux-$CPU.rpm" "$prepared"
               ;;
             flatpak-ubuntu)
               flatpak_rc=0
               if [ "$has_loader" = true ]; then
                 [ -d "$out/flatpak-repo" ] || { echo "::error::package.py --flatpak-repo left no Flatpak repository at $out/flatpak-repo"; exit 1; }
-                flatpak_args=(--cpu "$CPU" "$out/flatpak-repo" ubuntu:24.04)
+                flatpak_args=(--cpu "$CPU" "$out/flatpak-repo" "$prepared")
                 flatpak_limit=15m
                 if [ "$DRM_CHECK" = true ]; then
                   flatpak_args=(--drm "${flatpak_args[@]}")
@@ -1484,10 +1517,26 @@ jobs:
             flatpak-fedora)
               if [ "$has_loader" = true ]; then
                 [ -d "$out/flatpak-repo" ] || { echo "::error::package.py --flatpak-repo left no Flatpak repository at $out/flatpak-repo"; exit 1; }
-                timeout -k 1m 15m scripts/linux/flatpak-install-test.sh --cpu "$CPU" "$out/flatpak-repo" fedora:43
+                timeout -k 1m 15m scripts/linux/flatpak-install-test.sh --cpu "$CPU" "$out/flatpak-repo" "$prepared"
               fi
               ;;
           esac
+      - id: distro-packages
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.install.outputs.tested == 'true' && steps.distro-cache.outputs.cache-hit != 'true'
+        run: |
+          distro="$HOME/.cache/ardia-distro-$SUITE"
+          sudo find "$distro" -depth ! -type d ! \( -type f \( -name '*.deb' -o -name '*.rpm' \) ! -iname 'ardia-*.rpm' \) -delete
+          sudo find "$distro" -mindepth 1 -type d -empty -delete
+          sudo chown -R "$(id -u):$(id -g)" "$distro"
+          du -sh "$distro"
+          if [ "$(du -sm "$distro" | cut -f1)" -le 250 ] && [ -n "$(ls -A "$distro")" ]; then
+            echo "save=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.distro-packages.outputs.save == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/ardia-distro-${{ matrix.suite }}
+          key: ${{ steps.distro-cache.outputs.cache-primary-key }}
       - if: ${{ success() && (matrix.suite == 'deb' || matrix.suite == 'rpm-fedora' || matrix.suite == 'flatpak-ubuntu') && steps.apt-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:

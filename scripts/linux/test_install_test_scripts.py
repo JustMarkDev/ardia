@@ -34,6 +34,7 @@ while [ $# -gt 0 ]; do
       rest=${{spec#*:}}
       guest=${{rest%%:*}}
       mounts[$guest]=$host
+      if [ "$guest" = /install-test-deps.sh ]; then bash -n "$host" || exit 2; fi
       [ -z "${{MOUNTS_SEEN:-}}" ] || echo "$guest" >> "$MOUNTS_SEEN"
       if [ "$guest" = /work ]; then work_dir=$host; fi
       shift 2 ;;
@@ -119,9 +120,11 @@ class InstallTestScriptTests(unittest.TestCase):
     def test_every_script_the_install_tests_run_in_a_container_parses(self):
         for name, (package, expected) in SCRIPTS.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as scratch:
-                result, seen, _ = run_with_stub_engine(HERE / name, package, pathlib.Path(scratch))
+                result, seen, mounts = run_with_stub_engine(HERE / name, package, pathlib.Path(scratch))
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertEqual(sorted(seen), sorted(expected), result.stdout + result.stderr)
+                if name != 'deb-install-test.sh':
+                    self.assertIn('/install-test-deps.sh', mounts)
 
     @unittest.skipUnless(shutil.which('flatpak'), 'needs flatpak')
     def test_release_bundles_the_exported_flatpak_and_writes_its_checksum(self):
@@ -176,6 +179,10 @@ class InstallTestScriptTests(unittest.TestCase):
             self.assertIn('flatpak ', provenance)
             self.assertFalse((out_arm64 / 'flatpak-repo.tar').exists())
 
+    def test_the_flatpak_test_initializes_the_system_repo_for_fedora(self):
+        script = (HERE / 'flatpak-install-test.sh').read_text()
+        self.assertIn('flatpak remote-add --system --if-not-exists flathub', script)
+
     def test_the_flatpak_test_installs_a_bundle_or_an_exported_repo(self):
         for package, repo, guest, absent in (('ardia.flatpak', False, '/pkg/ardia.flatpak', '/pkg/ardia-repo'),
                                              ('flatpak-repo', True, '/pkg/ardia-repo', '/pkg/ardia.flatpak')):
@@ -205,6 +212,7 @@ class InstallTestScriptTests(unittest.TestCase):
                 root = pathlib.Path(scratch)
                 broken = root / name
                 shutil.copy2(HERE / 'widevine-check.html', root / 'widevine-check.html')
+                shutil.copy2(HERE / 'install-test-deps.sh', root / 'install-test-deps.sh')
                 text = (HERE / name).read_text()
                 if "\ncheck='\n" in text:
                     broken.write_text(text.replace("\ncheck='\n", "\ncheck='\n}\n", 1))

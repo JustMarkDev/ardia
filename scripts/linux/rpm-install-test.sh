@@ -54,9 +54,8 @@ The images default to fedora:43, almalinux:9 (the RHEL family, with curl-minimal
 installed as it ships) and opensuse/tumbleweed; tumbleweed also gets
 apparmor-parser and apparmor-abstractions first, so its run
 covers the profile. dnf retries each download 5
-times, zypper each repository refresh 5 times 30 s apart, from the third try on
-from downloadcontent.opensuse.org rather than a mirror (a Tumbleweed mirror can lag
-a new snapshot), and each install 3 times, and each image pull is tried 3 times,
+times, zypper each repository refresh 5 times alternating the direct openSUSE
+endpoint and mirrors, and each install 3 times, and each image pull is tried 3 times,
 so one network flake does not fail the test. Images named in
 ARDIA_PREFETCHED_IMAGES (space-separated, set by CI after it pulls them) are
 not pulled again. It needs openssl on the host.'
@@ -106,8 +105,10 @@ pids=()
 signed_in_container=0
 cleanup() {
   local index pid
-  for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
-  for pid in "${pids[@]}"; do wait "$pid" 2>/dev/null || true; done
+  if [ "${#pids[@]}" -gt 0 ]; then
+    for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
+    for pid in "${pids[@]}"; do wait "$pid" 2>/dev/null || true; done
+  fi
   for index in "${!images[@]}"; do
     "$engine" rm -f "$tag-server-$index" "$tag-check-$index" >/dev/null 2>&1 || true
     "$engine" network rm "$tag-$index" >/dev/null 2>&1 || true
@@ -220,8 +221,10 @@ check() {
     -v "$served:/srv:ro" -v "$work/tls:/tls:ro" -v "$here/rpm/test-repo-server.py:/server.py:ro" \
     "$server_image" python3 -I /server.py --root /srv --cert /tls/server.pem --key /tls/server.key >/dev/null \
     || { echo "FAIL $image: could not start the test repository"; return 1; }
-  local status=0
+  local status=0 mounts=(-v "$here/install-test-deps.sh:/install-test-deps.sh:ro")
+  if [ -n "${ARDIA_RPM_CACHE_MOUNT:-}" ]; then mounts+=(-v "$ARDIA_RPM_CACHE_MOUNT"); fi
   "$engine" run --rm --name "$tag-check-$index" --network "$network" -e GENERATED_OLDER="$generated_older" \
+    "${mounts[@]}" \
     -v "$signed_new:/pkg/new.rpm:ro" -v "$signed_older:/pkg/older.rpm:ro" -v "$served/ardia.asc:/keys/ardia.asc:ro" \
     -v "$served/keys/foreign.asc:/keys/foreign.asc:ro" -v "$here/rpm/ardia.repo:/expected/ardia.repo:ro" \
     -v "$here/rpm/ardia-zypper.repo:/expected/ardia-zypper.repo:ro" \
@@ -236,6 +239,12 @@ check() {
   "$engine" network rm "$network" >/dev/null 2>&1 || true
   return "$status"
 }
+
+if [ "${#images[@]}" = 1 ]; then
+  echo "== ${images[0]}"
+  check 0 "${images[0]}"
+  exit $?
+fi
 
 for index in "${!images[@]}"; do
   check "$index" "${images[$index]}" >"$work/check-$index.log" 2>&1 &

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { parse } from "yaml";
 import { checkRepo, checkTexts, evaluate, reaching } from "./cache-trust.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -24,6 +25,20 @@ const problems = (text, extra = {}) => checkTexts({ workflows: { "w.yml": text, 
 
 test("no untrusted run in this repository can write a cache a trusted run restores", () => {
   assert.deepEqual(checkRepo(ROOT), []);
+});
+
+test("Linux install containers only save distro packages on main pushes", () => {
+  const { steps } = parse(readFileSync(new URL("../../.github/workflows/linux.yml", import.meta.url), "utf8")).jobs["gpui-install"];
+  const restore = steps.find((step) => step.id === "distro-cache");
+  assert.match(restore.uses, /^actions\/cache\/restore@/);
+  assert.equal(restore.with.key, "linux-distro-v1-${{ matrix.suite }}-${{ steps.apt-meta.outputs.week }}");
+  const save = steps.find((step) => step.uses?.startsWith("actions/cache/save@") && step.with.path === restore.with.path);
+  assert.equal(save.with.key, "${{ steps.distro-cache.outputs.cache-primary-key }}");
+  for (const step of [steps.find((step) => step.id === "distro-packages"), save]) {
+    assert.equal(evaluate(step.if, "pull_request"), false);
+    assert.equal(evaluate(step.if, "workflow_dispatch"), false);
+    assert.match(step.if, /github\.ref == 'refs\/heads\/main' &&/);
+  }
 });
 
 test("the check sees this repository's untrusted events, reusable calls and composite actions", () => {

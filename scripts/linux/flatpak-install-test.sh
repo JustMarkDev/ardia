@@ -68,15 +68,7 @@ engine=$(command -v docker || command -v podman || true)
 
 setup='
 set -euo pipefail
-if command -v apt-get >/dev/null; then
-  export DEBIAN_FRONTEND=noninteractive
-  echo "Acquire::Retries \"5\";" > /etc/apt/apt.conf.d/80-retries
-  apt-get update -qq >/dev/null
-  apt-get install -y -qq flatpak dbus libglib2.0-bin procps xvfb >/dev/null 2>&1
-else
-  printf "%s\n" "retries=5" "max_parallel_downloads=10" "fastestmirror=True" >> /etc/dnf/dnf.conf
-  dnf install -y -q flatpak dbus-daemon glib2 procps-ng util-linux shadow-utils xorg-x11-server-Xvfb >/dev/null 2>&1
-fi
+source /install-test-deps.sh flatpak
 mkdir -p /run/dbus /tmp/.X11-unix
 chmod 1777 /tmp/.X11-unix
 dbus-daemon --system --fork
@@ -102,6 +94,7 @@ if [ -d /pkg/ardia-repo ]; then
 else
   install_args=(--bundle /pkg/ardia.flatpak)
 fi
+echo "Installing Flatpak and Flathub runtime"
 for try in 1 2 3; do
   if [ "$try" = 1 ] && [ -d /pkg/flathub-sideload ]; then
     flatpak remote-modify --user --collection-id=org.flathub.Stable flathub
@@ -481,7 +474,7 @@ run_image() {
     echo "FAIL $image: could not pull it"
     return 1
   fi
-  local extra=()
+  local extra=(-v "${page%/*}/install-test-deps.sh:/install-test-deps.sh:ro")
   [ -z "$with_drm" ] || extra+=(-e DRM=1 -v "$page:/pkg/widevine-check.html:ro")
   [ "${#sideload_mounts[@]}" -eq 0 ] || extra+=("${sideload_mounts[@]}")
   if ! "$engine" run --rm --privileged -e arch="$arch" -e cpu="$cpu" -e CHECK="$check" ${extra[@]+"${extra[@]}"} -v "$package_mount" "$image" bash -c "$setup"; then

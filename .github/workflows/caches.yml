@@ -128,6 +128,12 @@ jobs:
           --newest-only apt-v1-ubuntu-24.04-x86_64-linux-install-deb-
           --newest-only apt-v1-ubuntu-24.04-x86_64-linux-install-rpm-
           --newest-only apt-v1-ubuntu-24.04-x86_64-linux-install-flatpak-
+          --main-only linux-distro-v1-
+          --newest-only linux-distro-v1-rpm-fedora-
+          --newest-only linux-distro-v1-rpm-alma-
+          --newest-only linux-distro-v1-rpm-opensuse-
+          --newest-only linux-distro-v1-flatpak-ubuntu-
+          --newest-only linux-distro-v1-flatpak-fedora-
           --newest-only swiftpm-xcode-
           --newest-only swiftpm-macos26-ardiakit-
           --newest-only swiftpm-macos26-phone-

@@ -273,6 +273,21 @@ test("the Caches workflow prunes at least every half hour, since a cache over th
   assert.ok(Math.max(...gaps) <= 30, `the longest gap between prunes is ${Math.max(...gaps)} minutes`);
 });
 
+test("each Linux install suite keeps only its own latest main package cache", () => {
+  const { newestOnly, mainOnly } = cachesOptions();
+  const suites = ["rpm-fedora", "rpm-alma", "rpm-opensuse", "flatpak-ubuntu", "flatpak-fedora"];
+  const caches = suites.flatMap((suite, i) => {
+    const key = `linux-distro-v1-${suite}-2026-`;
+    return [
+      cache(3 * i, key + "50", MAIN, "2026-12-10"),
+      cache(3 * i + 1, key + "51", MAIN, "2026-12-17"),
+      cache(3 * i + 2, key + "51", "refs/pull/7/merge", "2026-12-18"),
+    ];
+  });
+  const doomed = plan({ caches, openPulls: [7], newestOnly, mainOnly });
+  assert.deepEqual(doomed.map((item) => item.id).sort((a, b) => a - b), suites.flatMap((_, i) => [3 * i, 3 * i + 2]));
+});
+
 test("the Caches workflow drops Blacksmith-only mobile-core prefixes and keeps only the newest release and GitHub-hosted caches", () => {
   const options = cachesOptions();
   const droppedPrefixes = [

@@ -32,9 +32,16 @@ version_of() {
 }
 new=$(version_of "$new_rpm")
 older=$(version_of "$older_rpm")
+wait_for_all() {
+  local pid status=0
+  for pid in "$@"; do wait "$pid" || status=1; done
+  return "$status"
+}
 mkdir -p "$out/keys"
-"$here/new-signing-key.sh" --public "$out/ardia.asc" --private "$out/keys/ardia.key" >/dev/null
-"$here/new-signing-key.sh" --public "$out/keys/foreign.asc" --private "$out/keys/foreign.key" >/dev/null
+"$here/new-signing-key.sh" --public "$out/ardia.asc" --private "$out/keys/ardia.key" >/dev/null &
+signing_key=$!
+"$here/new-signing-key.sh" --public "$out/keys/foreign.asc" --private "$out/keys/foreign.key" >/dev/null &
+wait_for_all "$signing_key" "$!"
 cp "$here/ardia.repo" "$here/ardia-zypper.repo" "$out/"
 
 sign() {
@@ -44,16 +51,19 @@ sign() {
   cp "$source" "$folder/Ardia-$version-linux-$cpu.rpm"
   "$here/sign-release.sh" --cpu "$cpu" --dir "$folder" "$@" >/dev/null
 }
-sign "$out/older" "$older" "$older_rpm" --key "$out/keys/ardia.key" --public-key "$out/ardia.asc"
+sign "$out/older" "$older" "$older_rpm" --key "$out/keys/ardia.key" --public-key "$out/ardia.asc" &
+older_sign=$!
+sign "$out/good/v$new" "$new" "$new_rpm" --key "$out/keys/ardia.key" --public-key "$out/ardia.asc" &
+new_sign=$!
+sign "$out/foreign/v$new" "$new" "$new_rpm" --key "$out/keys/foreign.key" --public-key "$out/keys/foreign.asc" &
+wait_for_all "$older_sign" "$new_sign" "$!"
 find "$out/older" -name "$prefix*" -delete
-sign "$out/good/v$new" "$new" "$new_rpm" --key "$out/keys/ardia.key" --public-key "$out/ardia.asc"
 mkdir -p "$out/tampered"
 cp -al "$out/good/v$new" "$out/tampered/v$new"
 repomd="$out/tampered/v$new/${prefix}repomd.xml"
 rm "$repomd"
 sed 's|<revision>|<revision>0|' "$out/good/v$new/${prefix}repomd.xml" > "$repomd"
 ! cmp -s "$repomd" "$out/good/v$new/${prefix}repomd.xml" || die "the tampered repomd.xml is unchanged"
-sign "$out/foreign/v$new" "$new" "$new_rpm" --key "$out/keys/foreign.key" --public-key "$out/keys/foreign.asc"
 "$here/sign-release.sh" --cpu "$cpu" --dir "$out/foreign/v$new" --key "$out/keys/ardia.key" --public-key "$out/ardia.asc" --repo-only >/dev/null
 for scenario in good tampered foreign; do echo "$new" > "$out/$scenario/latest"; done
 echo "signed $older and $new; repositories: good tampered foreign"
