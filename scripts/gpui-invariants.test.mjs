@@ -757,6 +757,31 @@ function rustFns(code) {
   });
 }
 
+test("tab switch echoes and side effects cannot force a second reconcile", () => {
+  const body = (path, name) => {
+    const fn = rustFns(maskLiterals(production(read(`${app}/${path}.rs`)))).find((item) => item.name === name);
+    assert.ok(fn, name);
+    return fn.body;
+  };
+  const pump = body("coordinator/pump", "pump");
+  assert.match(pump, /if\s+self\.take_dirty\(\)\s*&&\s*self\.is_started\(\)\s*\{\s*self\.reconcile_showing_windows_first\(\)/);
+  assert.match(body("coordinator/pump", "event_needs_reconcile"), /EngineEvent::TabActivated\s*\{[^}]*\}\s*=>\s*false/);
+  const beforeWaiting = body("reconcile", "show_window_tabs").split("WindowTabs::Waiting")[0];
+  assert.match(beforeWaiting, /\.drop_stale_switch\(&window\.id,\s*window\.active_tab\(\)\)/, "retire stale tickets even when the next page is not live");
+  assert.match(body("reconcile", "drop_stale_switch"), /spend_tab_switch\(&mut bridge,\s*window_id,\s*None,\s*active\)/, "keep the current visit's ticket");
+  const activation = body("reconcile", "activate_engine_tab");
+  assert.match(activation, /Err\([^)]+\)\s*=>\s*\{[\s\S]*?\.mark_dirty\(\)/, "retry a refused activation on both switch paths");
+  for (const [path, name] of [
+    ["app_icon_theme", "sync_app_icon_on_update"],
+    ["app_icon_theme", "sync_app_icon_on_stale"],
+    ["cli_active_tab", "report_cli_active_tab"],
+    ["reconcile", "schedule_deferred_activate"],
+    ["coordinator/pump", "post_deferred_activate"],
+  ]) {
+    assert.doesNotMatch(body(path, name), /\.(?:post|post_under|later_under|reconcile)\s*\(/, name);
+  }
+});
+
 function clocklessStripTests(code) {
   const fns = rustFns(code);
   const byName = new Map(fns.map((fn) => [fn.name, fn]));

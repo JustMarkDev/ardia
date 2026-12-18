@@ -24,6 +24,17 @@ impl AppCoordinator {
         token: Token,
         job: impl FnOnce(&AppCoordinator) + Send + 'static,
     ) {
+        self.post_effect_under(token, move |c| {
+            c.require_reconcile();
+            job(c);
+        });
+    }
+
+    pub(crate) fn post_effect_under(
+        &self,
+        token: Token,
+        job: impl FnOnce(&AppCoordinator) + Send + 'static,
+    ) {
         self.post_uncounted(move |c| counting_under(token, || job(c)));
     }
 

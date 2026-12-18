@@ -50,7 +50,8 @@ fn event_needs_reconcile(event: &ardia_engine::EngineEvent) -> bool {
         | EngineEvent::PageOverscroll { .. }
         | EngineEvent::StatusText { .. }
         | EngineEvent::ProgressChanged { .. }
-        | EngineEvent::PageMessage { .. } => false,
+        | EngineEvent::PageMessage { .. }
+        | EngineEvent::TabActivated { .. } => false,
         EngineEvent::Service(service) => !service.is_tab_strip(),
         _ => true,
     }
@@ -141,6 +142,12 @@ impl AppCoordinator {
         self.post_under(crate::counted::token(), job);
     }
 
+    pub(crate) fn post_deferred_activate(&self, window_id: WindowId, seq: u64) {
+        self.post_effect_under(crate::counted::token(), move |app| {
+            app.flush_deferred_activate(&window_id, Some(seq));
+        });
+    }
+
     pub fn queued_jobs(&self) -> usize {
         self.jobs.lock().len()
     }
@@ -159,8 +166,12 @@ impl AppCoordinator {
         std::mem::take(&mut *self.effects.lock())
     }
 
-    pub(crate) fn mark_dirty(&self) {
+    pub(crate) fn require_reconcile(&self) {
         self.dirty.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn mark_dirty(&self) {
+        self.require_reconcile();
         self.wake();
     }
 
@@ -211,7 +222,7 @@ impl AppCoordinator {
         let page_details = update.changes.page_details_only
             && (Topics::TABS | Topics::LIVE).contains(update.changes.topics);
         if structural && !page_details {
-            self.dirty.store(true, Ordering::Release);
+            self.require_reconcile();
         }
         let progress_only = update.changes.progress_only
             && (Topics::TABS | Topics::LIVE).contains(update.changes.topics);
@@ -233,19 +244,10 @@ impl AppCoordinator {
         {
             self.note_menu_change();
         }
-        if !progress_only
-            && update.changes.topics.intersects(
-                Topics::WINDOWS
-                    | Topics::TABS
-                    | Topics::SPLITS
-                    | Topics::FOCUS
-                    | Topics::LIVE
-                    | Topics::SETTINGS,
-            )
-        {
-            self.cli_active_tab_due.store(true, Ordering::Release);
-        }
         let topics = update.changes.topics;
+        if !progress_only {
+            self.note_cli_active_tab_update(topics, update.revision);
+        }
         if topics.intersects(Topics::SETTINGS) {
             self.post(|coordinator| coordinator.sync_control_server());
             self.post(|coordinator| coordinator.note_lifecycle_settings());
@@ -306,7 +308,7 @@ impl AppCoordinator {
             } else {
                 Vec::new()
             };
-            let dirty = self.dirty.swap(false, Ordering::AcqRel);
+            let dirty = self.dirty.load(Ordering::Acquire);
             if events.is_empty() && jobs.is_empty() && urls.is_empty() && !dirty {
                 break;
             }
@@ -316,8 +318,10 @@ impl AppCoordinator {
             let events_need_reconcile = events
                 .iter()
                 .any(|event| event_needs_reconcile(event.get()));
-            let had_jobs_or_urls = !jobs.is_empty() || !urls.is_empty();
             self.apply_counted_events(events);
+            if events_need_reconcile {
+                self.require_reconcile();
+            }
             for job in jobs {
                 job(self);
             }
@@ -325,13 +329,10 @@ impl AppCoordinator {
                 .then(|| crate::links::front_incognito(&self.store.snapshot()))
                 .flatten();
             for url in urls {
+                self.require_reconcile();
                 url.run(|(url, batch)| self.open_url_seen(&url, batch, front_incognito.clone()));
             }
-            let needs_reconcile = dirty
-                || had_jobs_or_urls
-                || events_need_reconcile
-                || self.dirty.swap(false, Ordering::AcqRel);
-            if self.is_started() && needs_reconcile {
+            if self.take_dirty() && self.is_started() {
                 self.reconcile_showing_windows_first();
             }
             if self.windows_waiting_to_show.swap(false, Ordering::AcqRel) {
@@ -341,14 +342,17 @@ impl AppCoordinator {
         }
         if self.is_started() && !showing_windows {
             self.run_launch_tail();
+            if self.app_icon_stale.swap(false, Ordering::AcqRel) {
+                self.sync_app_icon_theme();
+            }
             self.tend_readers();
             self.load_engine_history();
             self.watch_engine_downloads();
             self.load_engine_bookmarks();
             crate::sync_engine::ui_bridge::engine(self);
-            if self.cli_active_tab_due.swap(false, Ordering::AcqRel) {
-                self.report_cli_active_tab();
-            }
+        }
+        if self.is_started() {
+            self.report_cli_active_tab_owed(showing_windows);
         }
         if self.has_pending_work() {
             self.wake();

@@ -214,7 +214,8 @@ impl AppCoordinator {
             if on_owner {
                 self.sync_app_icon_theme();
             } else {
-                self.post(|coordinator| coordinator.sync_app_icon_theme());
+                self.app_icon_stale.store(true, Ordering::Release);
+                self.wake();
             }
         }
     }
@@ -225,7 +226,7 @@ impl AppCoordinator {
             && topics
                 .intersects(Topics::PROFILES | Topics::SETTINGS | Topics::FOCUS | Topics::WINDOWS)
         {
-            self.post(|coordinator| coordinator.sync_app_icon_theme());
+            self.app_icon_stale.store(true, Ordering::Release);
         }
     }
 }

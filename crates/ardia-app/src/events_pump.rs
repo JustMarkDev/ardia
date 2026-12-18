@@ -1970,6 +1970,9 @@ impl AppCoordinator {
         let (chosen, left_closed, trigger) = {
             let mut bridge = self.bridge.lock();
             let previous = bridge.engine_active.insert(window.clone(), tab);
+            if previous != Some(tab) {
+                self.require_reconcile();
+            }
             let inserted = bridge.strip_follow.take_inserted(tab, now);
             if bridge.strip_follow.is_echo(&window, tab, now) || previous == Some(tab) {
                 return;

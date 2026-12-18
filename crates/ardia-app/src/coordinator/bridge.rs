@@ -37,6 +37,7 @@ pub struct TabSwitchTicket {
     pub tab: TabId,
     pub generation: u64,
     pub released: bool,
+    pub activation_retried: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
