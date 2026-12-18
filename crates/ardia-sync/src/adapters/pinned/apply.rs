@@ -4,6 +4,7 @@ use std::sync::Arc;
 use ardia_state::closed::{ParkedGroup, ParkedPins, ParkedTab};
 use ardia_state::groups::{self, Groups, TabGroup};
 use ardia_state::model::{TabPage, TabPin};
+use ardia_state::sync_engine::canon::utf16_order;
 use ardia_state::sync_engine::scope::ApplyRecords;
 use ardia_state::sync_engine::{IndexMap, IndexSet};
 use ardia_state::tabs::Tab;
@@ -70,14 +71,11 @@ struct Slot {
     pos: String,
 }
 
-fn by_slot(a: &Slot, z: &Slot) -> std::cmp::Ordering {
-    a.pos.cmp(&z.pos).then(a.id.cmp(&z.id))
-}
-
+#[derive(Default)]
 struct Ids {
     tab_of_key: HashMap<String, String>,
     group_of_key: HashMap<String, String>,
-    key_of_local: HashMap<String, String>,
+    key_of_local: [HashMap<String, String>; 2],
 }
 
 impl Ids {
@@ -90,27 +88,22 @@ impl Ids {
         if let Some(known) = map.get(key) {
             return known.clone();
         }
-        let id = if taken {
-            if groups {
-                new_group_id().to_string()
-            } else {
-                new_tab_id().to_string()
-            }
-        } else {
-            key.to_owned()
+        let id = match (taken, groups) {
+            (true, true) => new_group_id().to_string(),
+            (true, false) => new_tab_id().to_string(),
+            (false, _) => key.to_owned(),
         };
         map.insert(key.to_owned(), id.clone());
         if id != key {
-            self.key_of_local.insert(id.clone(), key.to_owned());
+            self.key_of_local[usize::from(groups)].insert(id.clone(), key.to_owned());
         }
         id
     }
 
-    fn key_of(&self, id: &str) -> String {
-        self.key_of_local
+    fn key_of<'a>(&'a self, groups: bool, id: &'a str) -> &'a str {
+        self.key_of_local[usize::from(groups)]
             .get(id)
-            .cloned()
-            .unwrap_or_else(|| id.to_owned())
+            .map_or(id, String::as_str)
     }
 }
 
@@ -372,11 +365,7 @@ pub fn pinned_state(
     }
     let new_pin_window = if shown { home.clone() } else { park.clone() };
     let scope: HashSet<WindowId> = [home.clone(), park.clone()].into_iter().collect();
-    let mut ids = Ids {
-        tab_of_key: HashMap::new(),
-        group_of_key: HashMap::new(),
-        key_of_local: HashMap::new(),
-    };
+    let mut ids = Ids::default();
     let pinned_member: HashSet<TabId> = s
         .groups
         .values()
@@ -419,6 +408,13 @@ pub fn pinned_state(
             ids.group_of_key
                 .entry(g.pin_key().to_owned())
                 .or_insert_with(|| g.id.to_string());
+        }
+    }
+    for (groups, map) in [(false, &ids.tab_of_key), (true, &ids.group_of_key)] {
+        for (k, id) in map {
+            if id != k {
+                ids.key_of_local[usize::from(groups)].insert(id.clone(), k.clone());
+            }
         }
     }
     let mut pins: IndexMap<String, PinValue> = IndexMap::new();
@@ -504,7 +500,7 @@ pub fn pinned_state(
         parent_group.insert(id.clone(), parent.filter(|p| p != id && all.contains(p)));
     }
     let mut sorted: Vec<&String> = all.iter().collect();
-    sorted.sort_by_key(|id| ids.key_of(id));
+    sorted.sort_by_key(|id| ids.key_of(true, id));
     let mut rooted: HashSet<String> = HashSet::new();
     for start in sorted {
         let mut path: Vec<String> = Vec::new();
@@ -516,7 +512,7 @@ pub fn pinned_state(
             }
             if let Some(&loop_at) = on_path.get(&cur) {
                 let mut cycle: Vec<String> = path[loop_at..].to_vec();
-                cycle.sort_by_key(|id| ids.key_of(id));
+                cycle.sort_by(|a, b| ids.key_of(true, a).cmp(ids.key_of(true, b)));
                 parent_group.insert(cycle[0].clone(), None);
                 break;
             }
@@ -602,9 +598,14 @@ pub fn pinned_state(
             pos: group_values
                 .get(id)
                 .and_then(|g| g.pos.clone())
-                .unwrap_or_else(|| format!("\u{ffff}{}", ids.key_of(id))),
+                .unwrap_or_else(|| format!("\u{ffff}{}", ids.key_of(true, id))),
         }
     }));
+    let by_slot = |a: &Slot, z: &Slot| {
+        a.pos
+            .cmp(&z.pos)
+            .then_with(|| utf16_order(ids.key_of(a.group, &a.id), ids.key_of(z.group, &z.id)))
+    };
     area_slots.sort_by(by_slot);
     let mut kids: HashMap<String, Vec<Slot>> = HashMap::new();
     let mut placed_groups: HashSet<String> = HashSet::new();
@@ -765,9 +766,7 @@ pub fn pinned_state(
     for id in &group_order {
         let Some(v) = look_of(id) else { continue };
         let old = s.groups.get(id.as_str()).cloned();
-        let look_key = old
-            .as_ref()
-            .map_or_else(|| ids.key_of(id), |o| o.pin_key().to_owned());
+        let look_key = ids.key_of(true, id);
         let color = looked_color(
             v.c.as_ref(),
             base(&format!("{GROUP_LOOK}{look_key}")).as_ref(),
@@ -789,7 +788,7 @@ pub fn pinned_state(
                     Vec::new(),
                     now,
                 );
-                if let Some(key) = ids.key_of_local.get(id) {
+                if let Some(key) = ids.key_of_local[1].get(id) {
                     g.pin_key = Some(key.clone());
                 }
                 g.name = v.n.clone();
@@ -875,7 +874,7 @@ pub fn pinned_state(
         if !s.windows.contains_key(&window_id) {
             continue;
         }
-        let key = ids.key_of(id);
+        let key = ids.key_of(false, id);
         let mut tab = Tab::new(
             TabId::new(id.as_str()),
             window_id.clone(),
@@ -887,16 +886,16 @@ pub fn pinned_state(
         tab.pin = if group.is_some() {
             None
         } else {
-            Some(if marked(&key) {
+            Some(if marked(key) {
                 TabPin::Row
             } else {
-                marked_tile(&base, &key)
+                marked_tile(&base, key)
             })
         };
         tab.custom_title = v.t.clone();
         tab.custom_icon = v.i.clone();
         if key != *id {
-            tab.pin_key = Some(key.clone());
+            tab.pin_key = Some(key.to_owned());
         }
         let home_synced = if group.is_some() {
             synced_home(base(&format!("{PIN_HOME_KEY}{key}")).as_ref())
@@ -905,7 +904,7 @@ pub fn pinned_state(
         };
         tab.pinned_url = home_synced.or_else(|| Some(v.u.clone()).filter(|u| !u.is_empty()));
         tab.page = TabPage::ASLEEP;
-        note(&key, id);
+        note(key, id);
         Arc::make_mut(&mut s.tabs).insert(TabId::new(id.as_str()), Arc::new(tab));
         if let Some(w) = Arc::make_mut(&mut s.windows).get_mut(&window_id) {
             Arc::make_mut(w).tab_ids.push(TabId::new(id.as_str()));

@@ -408,6 +408,100 @@ fn sync_both(folder: &Folder, a: &mut Device, b: &mut Device) {
     }
 }
 
+enum PinEdit {
+    Pin(TabPin),
+    Join,
+    Nest,
+}
+
+fn assert_mirrored_pins_converge(left: PinEdit, right: PinEdit) {
+    let folder = Folder::default();
+    let mut a = Device::base("devZ", "a", "https://a.example/", false);
+    let mut b = Device::base("devB", "b", "https://b.example/", false);
+    let mut expected = Vec::new();
+    if matches!(left, PinEdit::Join) {
+        a.add_regular("a", "seed", "https://seed.example/");
+        a.dispatch(Action::GroupTabs {
+            tabs: vec![TabId::new("seed")],
+            name: "Shared".into(),
+            pinned: true,
+        });
+        expected.push("seed".to_owned());
+    }
+    sync_both(&folder, &mut a, &mut b);
+    let [first, second] =
+        [(&a, "a-home", left), (&b, "b-home", right)].map(|(device, id, edit)| {
+            let tabs = vec![TabId::new(id)];
+            let root = || device.state().groups.keys().next().unwrap().clone();
+            device.dispatch(match edit {
+                PinEdit::Pin(pin) => Action::PinTabs {
+                    tabs,
+                    pin: Some(pin),
+                },
+                PinEdit::Join => Action::AddToGroup {
+                    group: root(),
+                    tabs,
+                },
+                PinEdit::Nest => Action::NewNestedGroup { parent: root() },
+            });
+            device.dispatch(Action::OpenWindow {
+                kind: WindowKind::Main,
+                profile: Some(profile()),
+                url: None,
+                frame: None,
+            });
+            let key = device
+                .pins_by_key()
+                .into_keys()
+                .find(|k| k != "seed")
+                .unwrap();
+            assert_eq!(device.count_key(&key), 2);
+            key
+        });
+    a.sync(&folder);
+    b.sync(&folder);
+    let position = |key: &str| b.live(&format!("{PIN_TAB}{key}"))["pos"].clone();
+    assert_eq!(position(&first), position(&second));
+    expected.extend([first, second]);
+    sync_both(&folder, &mut a, &mut b);
+    let writes = *folder.counter.lock();
+    a.sync(&folder);
+    b.sync(&folder);
+    assert_eq!(*folder.counter.lock(), writes);
+    for device in [&a, &b] {
+        let state = device.state();
+        for window in state.windows.values() {
+            let order: Vec<_> = window
+                .tab_ids
+                .iter()
+                .filter(|id| state.in_pinned_container(id.as_str()))
+                .map(|id| state.tabs[id].pin_key())
+                .collect();
+            assert_eq!(order, expected);
+        }
+    }
+}
+
+#[test]
+fn concurrent_mirrored_rows_converge() {
+    assert_mirrored_pins_converge(PinEdit::Pin(TabPin::Row), PinEdit::Pin(TabPin::Row));
+}
+
+#[test]
+fn concurrent_mirrored_tiles_converge() {
+    assert_mirrored_pins_converge(PinEdit::Pin(TabPin::TILE), PinEdit::Pin(TabPin::TILE));
+}
+
+#[test]
+fn concurrent_mirrored_group_members_converge() {
+    assert_mirrored_pins_converge(PinEdit::Join, PinEdit::Join);
+}
+
+#[test]
+fn concurrent_mirrored_member_and_nested_group_converge() {
+    assert_mirrored_pins_converge(PinEdit::Join, PinEdit::Nest);
+}
+
 fn open_pair() -> (Folder, Device, Device) {
     let url = "https://start.example/";
     let (a, b) = (
