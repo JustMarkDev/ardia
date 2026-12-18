@@ -5,8 +5,10 @@ use std::sync::Arc;
 
 use ardia_engine::{BlockedPopup, DownloadItem, SecurityInfo, Services};
 use ardia_state::actions::PageUpdate;
+use ardia_state::downloads::{DownloadFailureReason, DownloadState};
 use ardia_state::tabs::Tab;
 use ardia_state::{Action, TabId};
+use serde::Deserialize;
 use serde_json::Value;
 
 use super::{certs, downloads, page};
@@ -62,16 +64,22 @@ impl AppCoordinator {
     }
 
     fn webkit_download_changed(&self, engine_profile: &str, item: Value) {
+        let reason = item
+            .get("failureReason")
+            .and_then(|value| DownloadFailureReason::deserialize(value).ok());
         let Ok(item) = serde_json::from_value::<DownloadItem>(item) else {
             return;
         };
         let item = self.note_download_item(item);
         let dir = self.service_dir_for_engine_profile(engine_profile);
         let mut download = crate::events_pump::state_download(dir, &item);
-        self.open_if_done(&download);
+        if download.state == DownloadState::Failed {
+            download.failure_reason = reason;
+        }
         let before = self.store().snapshot();
         let shown = before.downloads.get(download.id.as_str()).cloned();
         let seen_before = shown.is_some() || before.downloads.has_ended(download.id.as_str());
+        self.open_if_done(&download, !seen_before);
         self.note_downloaded_file(shown.as_ref(), &mut download);
         self.dispatch_quietly(Action::UpsertDownload {
             download: Box::new(download.clone()),
@@ -211,6 +219,49 @@ mod tests {
     use super::*;
     use ardia_engine::SecurityLevel;
     use ardia_state::tabs::SecurityState;
+
+    #[test]
+    fn webkit_failure_reports_reach_download_history() {
+        let _sharing = crate::telemetry::test_client::start_isolated(true);
+        let consent = ardia_telemetry::consent_now();
+        let _ = ardia_telemetry::counts::take(consent.as_ref());
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let store = Arc::new(crate::test_fixtures::fresh_store(
+            ardia_state::ids::IdGen::with_launch("wk-failure"),
+        ));
+        let app = AppCoordinator::new(
+            store,
+            Arc::new(ardia_engine::MockBrowserEngine::started()),
+            crate::CoordinatorConfig::default(),
+        );
+        let reason = DownloadFailureReason::DiskFull;
+        let report = downloads::report_json(
+            "wk-download-1",
+            "",
+            "",
+            "",
+            downloads::Phase::Failed(Some(reason)),
+            0,
+            0,
+            0.0,
+            "",
+            "",
+            false,
+            None,
+            0.0,
+        );
+        app.webkit_download_changed("", report.clone());
+        app.webkit_download_changed("", report);
+        assert_eq!(
+            ardia_telemetry::counts::take(consent.as_ref())["download_failed_disk_full"],
+            1
+        );
+        let state = app.store().snapshot();
+        assert_eq!(
+            state.downloads.get("wk-download-1").unwrap().failure_reason,
+            Some(reason)
+        );
+    }
 
     #[test]
     fn security_levels_map_to_tab_states() {

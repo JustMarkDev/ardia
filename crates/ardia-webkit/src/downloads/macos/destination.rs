@@ -1,5 +1,7 @@
 use std::ffi::CString;
+use std::io;
 use std::os::unix::ffi::OsStrExt as _;
+use std::os::unix::fs::DirBuilderExt as _;
 
 use super::*;
 
@@ -18,10 +20,11 @@ pub fn identity(path: &Path) -> Option<FileIdentity> {
     })
 }
 
-fn make_staging(folder: &Path, uuid: &str) -> Option<PathBuf> {
+fn make_staging(target: &Path, uuid: &str) -> io::Result<PathBuf> {
+    let folder = target.parent().ok_or(io::ErrorKind::InvalidInput)?;
     let staging = folder.join(format!("{STAGING_PREFIX}{uuid}"));
-    let raw = CString::new(staging.as_os_str().as_bytes()).ok()?;
-    (unsafe { libc::mkdir(raw.as_ptr(), 0o700) } == 0).then_some(staging)
+    std::fs::DirBuilder::new().mode(0o700).create(&staging)?;
+    Ok(staging)
 }
 
 pub(super) fn drop_staging(key: &str) {
@@ -86,20 +89,22 @@ pub(super) fn decide_destination(
             return;
         }
         let uuid = with_item(&key, |item| item.uuid.clone()).unwrap_or_default();
-        let staging = target
-            .as_ref()
-            .and_then(|t| t.parent().and_then(|folder| make_staging(folder, &uuid)));
-        let (Some(target), Some(staging)) = (target.clone(), staging) else {
-            with_item(&key, |item| {
-                item.phase = if target.is_none() {
-                    Phase::Cancelled
-                } else {
-                    Phase::Failed
-                }
-            });
+        let Some(target) = target else {
+            with_item(&key, |item| item.phase = Phase::Cancelled);
             report(&key);
             reply.give(None);
             return;
+        };
+        let staging = match make_staging(&target, &uuid) {
+            Ok(staging) => staging,
+            Err(error) => {
+                with_item(&key, |item| {
+                    item.phase = Phase::Failed(file_failure(&error))
+                });
+                report(&key);
+                reply.give(None);
+                return;
+            }
         };
         let filename = target
             .file_name()
@@ -179,20 +184,30 @@ pub fn place_checked(
     before_swap: impl FnOnce(),
     after_swap: impl FnOnce(),
 ) -> Option<PathBuf> {
-    let from = CString::new(file.as_os_str().as_bytes()).ok()?;
+    place_result(file, final_path, replacing, before_swap, after_swap).ok()
+}
+
+fn place_result(
+    file: &Path,
+    final_path: &Path,
+    replacing: Option<FileIdentity>,
+    before_swap: impl FnOnce(),
+    after_swap: impl FnOnce(),
+) -> io::Result<PathBuf> {
+    let from = CString::new(file.as_os_str().as_bytes())?;
     if replacing.is_some() && identity(final_path) == replacing {
-        let to = CString::new(final_path.as_os_str().as_bytes()).ok()?;
+        let to = CString::new(final_path.as_os_str().as_bytes())?;
         before_swap();
         if unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_SWAP) } == 0 {
             after_swap();
             if identity(file) == replacing {
                 let _ = std::fs::remove_file(file);
-                return Some(final_path.to_path_buf());
+                return Ok(final_path.to_path_buf());
             }
             ardia_telemetry::counts::count("webkit_download_replace_targets_changed");
             if unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_SWAP) } != 0 {
                 keep_displaced(file, final_path);
-                return Some(final_path.to_path_buf());
+                return Ok(final_path.to_path_buf());
             }
         }
     }
@@ -206,9 +221,9 @@ pub fn settle_staged(
     replacing: Option<FileIdentity>,
     before_swap: impl FnOnce(),
     after_swap: impl FnOnce(),
-) -> Option<PathBuf> {
+) -> io::Result<PathBuf> {
     let ours = identity(file);
-    let placed = place_checked(file, final_path, replacing, before_swap, after_swap);
+    let placed = place_result(file, final_path, replacing, before_swap, after_swap);
     let holds_someone_elses = identity(file).is_some_and(|now| Some(now) != ours);
     if !holds_someone_elses {
         let _ = std::fs::remove_dir_all(staging);
@@ -220,20 +235,21 @@ fn keep_displaced(displaced: &Path, final_path: &Path) -> bool {
     let Ok(from) = CString::new(displaced.as_os_str().as_bytes()) else {
         return false;
     };
-    place_numbered(&from, final_path).is_some()
+    place_numbered(&from, final_path).is_ok()
 }
 
-fn place_numbered(from: &CString, final_path: &Path) -> Option<PathBuf> {
+fn place_numbered(from: &CString, final_path: &Path) -> io::Result<PathBuf> {
     for candidate in placed_candidates(final_path) {
-        let to = CString::new(candidate.as_os_str().as_bytes()).ok()?;
+        let to = CString::new(candidate.as_os_str().as_bytes())?;
         if unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) } == 0 {
-            return Some(candidate);
+            return Ok(candidate);
         }
-        if std::io::Error::last_os_error().raw_os_error() != Some(libc::EEXIST) {
-            return None;
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::AlreadyExists {
+            return Err(error);
         }
     }
-    None
+    Err(io::ErrorKind::AlreadyExists.into())
 }
 
 pub fn mark_downloaded(file: &Path, source: &str, referrer: Option<&str>, private: bool) {

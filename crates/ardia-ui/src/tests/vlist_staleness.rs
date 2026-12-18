@@ -23,6 +23,7 @@ fn sample_download(id: &str, name: &str, state: DownloadState) -> Download {
         path: format!("/nowhere/{name}"),
         filename: name.to_owned(),
         state,
+        failure_reason: None,
         paused: false,
         dangerous: None,
         received: 10.0,

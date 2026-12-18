@@ -16,6 +16,7 @@ fn finished_download() -> ardia_state::downloads::Download {
         filename: "sample.pdf".into(),
         path: "/tmp/sample.pdf".into(),
         state: ardia_state::downloads::DownloadState::Finished,
+        failure_reason: None,
         paused: false,
         dangerous: None,
         received: 13.0,

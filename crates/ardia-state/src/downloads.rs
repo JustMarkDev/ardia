@@ -17,6 +17,21 @@ mod platform;
 
 string_enum!(DownloadState { Downloading = "downloading", Finished = "finished", Failed = "failed", Cancelled = "cancelled" } default Downloading);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DownloadFailureReason {
+    AccessDenied,
+    DiskFull,
+    PathTooLong,
+    InvalidPath,
+    FileTooLarge,
+    File,
+    Blocked,
+    Network,
+    Server,
+    Transient,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Download {
@@ -28,6 +43,12 @@ pub struct Download {
     #[serde(default, deserialize_with = "json::lenient")]
     pub path: String,
     pub state: DownloadState,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "json::lenient_option"
+    )]
+    pub failure_reason: Option<DownloadFailureReason>,
     #[serde(default, deserialize_with = "json::lenient")]
     pub paused: bool,
     #[serde(
@@ -125,6 +146,7 @@ impl Download {
             filename,
             path,
             state,
+            failure_reason,
             paused,
             dangerous,
             received: _,
@@ -144,6 +166,7 @@ impl Download {
             && self.url == *url
             && self.filename == *filename
             && self.path == *path
+            && self.failure_reason == *failure_reason
             && self.paused == *paused
             && self.dangerous == *dangerous
             && self.total == *total
@@ -160,7 +183,9 @@ impl Download {
         let mut out = self.clone();
         if out.state == DownloadState::Downloading {
             out.state = DownloadState::Failed;
+            out.failure_reason = None;
         }
+        out.extra.shift_remove("failureReason");
         out.extra.shift_remove("stagingId");
         out.extra.shift_remove("destination");
         out
@@ -400,6 +425,7 @@ impl DownloadList {
                 d.id = DownloadId::from(format!("saved-{i}"));
                 if d.state == DownloadState::Downloading {
                     d.state = DownloadState::Failed;
+                    d.failure_reason = None;
                     d.staging = None;
                 }
                 Arc::new(d)
@@ -554,9 +580,34 @@ mod tests {
     }
 
     #[test]
+    fn failed_downloads_round_trip_only_known_reasons() {
+        let mut row = json!({"id": "d", "state": "failed"});
+        for (reason, expected) in [
+            (None, None),
+            (Some("diskFull"), Some(DownloadFailureReason::DiskFull)),
+            (Some("unknown /private/path"), None),
+        ] {
+            if let Some(reason) = reason {
+                row["failureReason"] = json!(reason);
+            }
+            assert!(Download::row_is_valid(&row));
+            let download: Download = serde_json::from_value(row.clone()).unwrap();
+            assert_eq!(download.failure_reason, expected);
+            let saved = serde_json::to_value(download.saved()).unwrap();
+            assert_eq!(
+                saved.get("failureReason"),
+                expected.map(|_| json!("diskFull")).as_ref()
+            );
+            assert_eq!(serde_json::from_value::<Download>(saved).unwrap(), download);
+        }
+    }
+
+    #[test]
     fn saved_lists_drop_private_rows_and_fail_unfinished_ones() {
         let mut active: Download = serde_json::from_value(real_row()).unwrap();
         active.state = DownloadState::Downloading;
+        active.failure_reason = Some(DownloadFailureReason::Network);
+        assert_eq!(active.saved().failure_reason, None);
         active.url = "https://x.example/b".into();
         let mut private = active.clone();
         private.off_the_record = Some(true);
@@ -565,6 +616,7 @@ mod tests {
         let list = DownloadList::from_saved(vec![finished.clone(), finished, active, private]);
         assert_eq!(list.len(), 2);
         assert_eq!(list.items()[1].state, DownloadState::Failed);
+        assert_eq!(list.items()[1].failure_reason, None);
         assert_eq!(list.items()[1].id.as_str(), "saved-1");
         let mut list = list;
         let mut live: Download = serde_json::from_value(real_row()).unwrap();

@@ -3733,6 +3733,18 @@
       "detected": false
     },
     {
+      "id": "engine-bridge:downloadFailureReason",
+      "source": "native",
+      "guard": "Only exact Chromium interrupt names and recognized WebKit error domains and codes or file error kinds become a DownloadFailureReason. Unknown values leave the optional failureReason field absent in history and downloads.list. Telemetry counts only fixed categories under consent and receives no file names, URLs, paths or error messages.",
+      "checks": [
+        "crates/ardia-app/src/events_pump/downloads.rs#fn download_failure_reason(",
+        "crates/ardia-webkit/src/downloads/macos/mod.rs#fn failure_phase(",
+        "crates/ardia-state/src/downloads.rs#fn failed_downloads_round_trip_only_known_reasons(",
+        "crates/ardia-app/src/library_actions/tests.rs#fn download_failures_count_once_per_transition_under_consent("
+      ],
+      "detected": false
+    },
+    {
       "id": "engine-bridge:resizeAck",
       "source": "page",
       "guard": "A page decides how long its own resizes take to acknowledge, so the resizeAck timing is page-influenced. ArdiaCore measures it itself (ResizeAckWatch, from Chromium sending a width change to that same widget's next visual-properties ack, dropped on navigation, renderer exit, hiding or a new main frame, and the first ack after a hide that interrupted a resize is discarded rather than reported); the page never supplies the number. decode_bridge_value drops a resizeAck whose ms is missing, not a number, negative or not finite, and ResizeAcks caps a sample at 60 s and forgets it when the tab navigates to a new document, its renderer exits, it closes or is unbound, and an event overflow forgets every sample (resync) or those of unbound tabs. The only effect is choosing which of two layouts a dock slide uses for that page (held at one width or resized every frame); it never reaches the page, the network or telemetry beyond a bucketed timing",

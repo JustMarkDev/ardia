@@ -183,6 +183,32 @@ fn downloads_after_allowing_multiple_downloads_count_as_follow_ups_once_the_wind
 }
 
 #[test]
+fn download_failures_count_once_per_transition_under_consent() {
+    let _started = crate::telemetry::test_client::start_isolated(true);
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let mut download: Download = serde_json::from_value(serde_json::json!({
+        "id": "dl-failure-reason", "state": "downloading"
+    }))
+    .unwrap();
+    let _ = taken("download_failed_disk_full");
+    let mut fail = || {
+        download.state = DownloadState::Downloading;
+        download.failure_reason = None;
+        note_download_flow(&download, false);
+        download.state = DownloadState::Failed;
+        download.failure_reason = Some(ardia_state::downloads::DownloadFailureReason::DiskFull);
+        note_download_flow(&download, false);
+        note_download_flow(&download, false);
+    };
+    ardia_telemetry::counts::counting_under(None, &mut fail);
+    assert_eq!(taken("download_failed_disk_full"), 0);
+    fail();
+    assert_eq!(taken("download_failed_disk_full"), 1);
+    download.state = DownloadState::Cancelled;
+    note_download_flow(&download, false);
+}
+
+#[test]
 fn download_progress_is_counted_each_time_a_running_download_shows_new_numbers() {
     let _started = crate::telemetry::test_client::start(true);
     let (app, engine) = downloads_app("download-progress");

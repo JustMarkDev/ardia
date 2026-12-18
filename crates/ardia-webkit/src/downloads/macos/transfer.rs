@@ -23,7 +23,7 @@ pub(super) fn did_finish(download: &AnyObject) {
         with_item(&key, |item| item.staging = None);
         let placed = settle_staged(&staging, &file, &final_path, replaces, || {}, || {});
         with_item(&key, |item| match &placed {
-            Some(placed) => {
+            Ok(placed) => {
                 item.path = placed.to_string_lossy().into_owned();
                 item.filename = placed
                     .file_name()
@@ -35,13 +35,13 @@ pub(super) fn did_finish(download: &AnyObject) {
                     item.total = meta.len() as i64;
                 }
             }
-            None => item.phase = Phase::Failed,
+            Err(error) => item.phase = Phase::Failed(file_failure(error)),
         });
-        if let Some(placed) = &placed {
+        if let Ok(placed) = &placed {
             mark_downloaded(placed, &url, referrer.as_deref(), private);
         }
     } else {
-        with_item(&key, |item| item.phase = Phase::Failed);
+        with_item(&key, |item| item.phase = Phase::Failed(None));
     }
     drop_staging(&key);
     report(&key);
@@ -52,6 +52,7 @@ pub(super) fn did_fail(download: &AnyObject, error: &AnyObject, resume: Option<&
         return;
     };
     detach(&key);
+    let domain: Retained<NSString> = unsafe { msg_send![error, domain] };
     let code: isize = unsafe { msg_send![error, code] };
     let (drop, resume_now) = with_item(&key, |item| match item.phase {
         Phase::Pausing | Phase::Paused => {
@@ -61,13 +62,9 @@ pub(super) fn did_fail(download: &AnyObject, error: &AnyObject, resume: Option<&
             item.phase = Phase::Paused;
             (false, std::mem::take(&mut item.resume_queued))
         }
-        Phase::Finished | Phase::Failed | Phase::Cancelled => (false, false),
+        Phase::Finished | Phase::Failed(_) | Phase::Cancelled => (false, false),
         Phase::Running | Phase::Resuming => {
-            item.phase = if code == -999 {
-                Phase::Cancelled
-            } else {
-                Phase::Failed
-            };
+            item.phase = failure_phase(&domain.to_string(), code);
             (true, false)
         }
     })
@@ -187,7 +184,7 @@ pub fn command(action: &str, id: &str) {
             let source = resume_source(data.is_some(), &url);
             let host = web.or_else(|| resume_host(&profile, private));
             let (Some(source), Some(host)) = (source, host) else {
-                with_item(id, |item| item.phase = Phase::Failed);
+                with_item(id, |item| item.phase = Phase::Failed(None));
                 drop_staging(id);
                 report(id);
                 return;
@@ -226,7 +223,7 @@ pub fn command(action: &str, id: &str) {
                 },
                 (ResumeSource::Restart(url), _) => {
                     let Some(target) = NSURL::URLWithString(&NSString::from_str(&url)) else {
-                        with_item(id, |item| item.phase = Phase::Failed);
+                        with_item(id, |item| item.phase = Phase::Failed(None));
                         drop_staging(id);
                         report(id);
                         return;

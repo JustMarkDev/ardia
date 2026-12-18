@@ -48,6 +48,41 @@ fn current() -> Option<Services> {
     services().lock().ok().and_then(|s| s.clone())
 }
 
+fn file_failure(error: &std::io::Error) -> Option<DownloadFailureReason> {
+    use DownloadFailureReason::*;
+    use std::io::ErrorKind;
+    Some(match error.kind() {
+        ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => AccessDenied,
+        ErrorKind::StorageFull | ErrorKind::QuotaExceeded => DiskFull,
+        ErrorKind::FileTooLarge => FileTooLarge,
+        _ if error.raw_os_error() == Some(libc::ENAMETOOLONG) => PathTooLong,
+        ErrorKind::InvalidInput | ErrorKind::NotADirectory | ErrorKind::NotFound => InvalidPath,
+        ErrorKind::ResourceBusy | ErrorKind::WouldBlock | ErrorKind::Interrupted => Transient,
+        _ => return None,
+    })
+}
+
+fn failure_phase(domain: &str, code: isize) -> Phase {
+    use DownloadFailureReason::*;
+    Phase::Failed(match (domain, code) {
+        ("NSURLErrorDomain", -999) => return Phase::Cancelled,
+        ("NSURLErrorDomain", -1001 | -1006..=-1003 | -1009 | -2000) => Some(Network),
+        ("NSURLErrorDomain", -1011 | -1013 | -1206..=-1200) => Some(Server),
+        ("NSURLErrorDomain", -1022 | -1104) => Some(Blocked),
+        ("NSURLErrorDomain", -1102) | ("NSCocoaErrorDomain", 257 | 513 | 642) => Some(AccessDenied),
+        ("NSURLErrorDomain", -1100 | -1101) | ("NSCocoaErrorDomain", 258 | 514) => {
+            Some(InvalidPath)
+        }
+        ("NSURLErrorDomain", -3005..=-3000) => Some(File),
+        ("NSCocoaErrorDomain", 640) => Some(DiskFull),
+        ("NSCocoaErrorDomain", 263) => Some(FileTooLarge),
+        ("NSPOSIXErrorDomain", _) => i32::try_from(code)
+            .ok()
+            .and_then(|errno| file_failure(&std::io::Error::from_raw_os_error(errno))),
+        _ => None,
+    })
+}
+
 struct Item {
     uuid: String,
     download: Option<Retained<AnyObject>>,

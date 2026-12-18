@@ -311,6 +311,7 @@ fn the_native_downloads_popover_opens_without_waiting_for_the_disk_and_updates_w
             filename: "report.pdf".into(),
             path: path.to_string_lossy().into_owned(),
             state: ardia_state::downloads::DownloadState::Finished,
+            failure_reason: None,
             paused: false,
             dangerous: None,
             received: 10.0,

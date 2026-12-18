@@ -782,6 +782,13 @@ function rustFns(code) {
   });
 }
 
+test("state_download forwards Chromium's last interrupt reason to the failure allowlist", () => {
+  const functions = rustFns(maskLiterals(production(read(`${app}/events_pump.rs`))));
+  const convert = functions.find(({ name }) => name === "state_download");
+  assert.ok(convert);
+  assert.match(convert.body, /\bfailure_reason:\s*download_failure_reason\(\s*state,\s*item\.error\.as_deref\(\)\s*,?\s*\)/);
+});
+
 test("tab switch echoes and side effects cannot force a second reconcile", () => {
   const body = (path, name) => {
     const fn = rustFns(maskLiterals(production(read(`${app}/${path}.rs`)))).find((item) => item.name === name);

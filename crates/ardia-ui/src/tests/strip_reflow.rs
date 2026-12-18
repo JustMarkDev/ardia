@@ -330,6 +330,7 @@ fn download() -> ardia_state::downloads::Download {
         filename: "a.zip".into(),
         path: "/tmp/a.zip".into(),
         state: ardia_state::downloads::DownloadState::Finished,
+        failure_reason: None,
         paused: false,
         dangerous: None,
         received: 10.0,

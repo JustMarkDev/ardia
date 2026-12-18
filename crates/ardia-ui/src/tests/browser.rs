@@ -329,6 +329,7 @@ impl H {
             filename: name.into(),
             path: path.into(),
             state: DownloadState::Downloading,
+            failure_reason: None,
             paused: false,
             dangerous: None,
             received,

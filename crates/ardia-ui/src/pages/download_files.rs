@@ -290,6 +290,7 @@ mod tests {
                 .to_string_lossy()
                 .into_owned(),
             state: DownloadState::Finished,
+            failure_reason: None,
             paused: false,
             dangerous: None,
             received: 1.0,

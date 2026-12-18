@@ -5,12 +5,13 @@ use crate::persistence::{DataDir, PersistError};
 use serde::Serialize;
 use serde_json::Value;
 
-const ROW_FIELDS: [&str; 16] = [
+const ROW_FIELDS: [&str; 17] = [
     "id",
     "url",
     "filename",
     "path",
     "state",
+    "failureReason",
     "paused",
     "dangerous",
     "received",

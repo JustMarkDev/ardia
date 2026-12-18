@@ -263,8 +263,8 @@ impl AppCoordinator {
         self.bridge.lock().open_when_done.contains(id)
     }
 
-    pub(crate) fn open_if_done(&self, download: &Download) {
-        note_download_flow(download);
+    pub(crate) fn open_if_done(&self, download: &Download, new_live: bool) {
+        note_download_flow(download, new_live);
         if download.state == DownloadState::Downloading {
             return;
         }
@@ -419,7 +419,27 @@ pub(crate) fn note_download_progress(shown: Option<&Download>, listed: Option<&D
     }
 }
 
-fn note_download_flow(download: &Download) {
+fn note_download_failure(download: &Download) {
+    use ardia_telemetry::counts::count;
+    count("downloads_failed");
+    if let Some(reason) = download.failure_reason {
+        use ardia_state::downloads::DownloadFailureReason::*;
+        count(match reason {
+            AccessDenied => "download_failed_access_denied",
+            DiskFull => "download_failed_disk_full",
+            PathTooLong => "download_failed_path_too_long",
+            InvalidPath => "download_failed_invalid_path",
+            FileTooLarge => "download_failed_file_too_large",
+            File => "download_failed_file",
+            Blocked => "download_failed_blocked",
+            Network => "download_failed_network",
+            Server => "download_failed_server",
+            Transient => "download_failed_transient",
+        });
+    }
+}
+
+fn note_download_flow(download: &Download, new_live: bool) {
     use ardia_telemetry::counts::count;
     let now = ardia_state::store::now_ms() as f64;
     settle_follow_ups(now);
@@ -427,6 +447,9 @@ fn note_download_flow(download: &Download) {
     let flows = flows.get_or_insert_with(std::collections::HashMap::new);
     let id = download.id.as_str();
     let Some(before) = flows.get_mut(id) else {
+        if new_live && download.state == DownloadState::Failed {
+            note_download_failure(download);
+        }
         if download.state != DownloadState::Downloading {
             return;
         }
@@ -458,7 +481,7 @@ fn note_download_flow(download: &Download) {
         DownloadState::Downloading => return,
         DownloadState::Failed => {
             before.interrupted = true;
-            count("downloads_failed");
+            note_download_failure(download);
             return;
         }
         _ => {}

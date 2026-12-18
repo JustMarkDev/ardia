@@ -8,7 +8,7 @@ use crate::primitives::tokens::typography::TextRole;
 use crate::primitives::tokens::{Curve, duration, opacity};
 use crate::scale::px;
 use ardia_engine::DownloadCommand;
-use ardia_state::downloads::{Download, DownloadState};
+use ardia_state::downloads::{Download, DownloadFailureReason, DownloadState};
 use ardia_state::windows::Popover;
 use ardia_state::{Action, WindowId};
 use ardia_theme::layout::panel;
@@ -133,7 +133,23 @@ pub fn status_line(download: &Download, exists: bool) -> String {
             download.received
         }),
         DownloadState::Finished => "Deleted".to_owned(),
-        DownloadState::Failed => "Failed to Download".to_owned(),
+        DownloadState::Failed => {
+            use DownloadFailureReason::*;
+            match download.failure_reason {
+                Some(AccessDenied) => "Failed — Permission denied",
+                Some(DiskFull) => "Failed — Disk full",
+                Some(PathTooLong) => "Failed — Path too long",
+                Some(InvalidPath) => "Failed — Invalid path",
+                Some(FileTooLarge) => "Failed — File too large",
+                Some(File) => "Failed — File error",
+                Some(Blocked) => "Failed — Blocked",
+                Some(Network) => "Failed — Network error",
+                Some(Server) => "Failed — Server error",
+                Some(Transient) => "Failed — Try again",
+                None => "Failed to Download",
+            }
+            .to_owned()
+        }
         DownloadState::Cancelled => "Canceled".to_owned(),
         DownloadState::Downloading if awaits_keep(download) => {
             danger_warning(download, false).to_owned()
@@ -1143,6 +1159,21 @@ mod tests {
             "total": 3_000_000.0,
         }))
         .expect("download")
+    }
+
+    #[test]
+    fn failed_downloads_explain_the_cause() {
+        use DownloadFailureReason::*;
+        let mut d = download(DownloadState::Failed);
+        for (reason, label) in [
+            (AccessDenied, "Failed — Permission denied"),
+            (DiskFull, "Failed — Disk full"),
+            (Network, "Failed — Network error"),
+            (Blocked, "Failed — Blocked"),
+        ] {
+            d.failure_reason = Some(reason);
+            assert_eq!(status_line(&d, false), label);
+        }
     }
 
     #[test]

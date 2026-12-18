@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use ardia_state::downloads::DownloadFailureReason;
 use serde_json::{Value, json};
 
 pub const ID_PREFIX: &str = "wk-download-";
@@ -35,13 +36,13 @@ pub enum Phase {
     Paused,
     Resuming,
     Finished,
-    Failed,
+    Failed(Option<DownloadFailureReason>),
     Cancelled,
 }
 
 impl Phase {
     pub fn is_done(self) -> bool {
-        matches!(self, Phase::Finished | Phase::Failed | Phase::Cancelled)
+        matches!(self, Phase::Finished | Phase::Failed(_) | Phase::Cancelled)
     }
 
     pub fn is_paused(self) -> bool {
@@ -52,7 +53,7 @@ impl Phase {
         match self {
             Phase::Running | Phase::Pausing | Phase::Paused | Phase::Resuming => "downloading",
             Phase::Finished => "finished",
-            Phase::Failed => "failed",
+            Phase::Failed(_) => "failed",
             Phase::Cancelled => "cancelled",
         }
     }
@@ -107,12 +108,16 @@ pub fn report_json(
     staging: Option<&str>,
     start_time: f64,
 ) -> Value {
-    json!({
+    let mut report = json!({
         "id": id, "url": url, "filename": filename, "path": path, "state": phase.state(),
         "paused": phase.is_paused(), "received": received as f64, "total": total as f64,
         "speed": speed, "mimeType": mime_type, "profile": profile, "offTheRecord": private,
         "staging": staging, "startTime": start_time,
-    })
+    });
+    if let Phase::Failed(Some(reason)) = phase {
+        report["failureReason"] = json!(reason);
+    }
+    report
 }
 
 pub fn placed_candidates(final_path: &std::path::Path) -> impl Iterator<Item = PathBuf> + '_ {

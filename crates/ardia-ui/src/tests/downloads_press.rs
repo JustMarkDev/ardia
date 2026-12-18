@@ -20,6 +20,7 @@ fn open_downloads_as_a_download_does(browser: &Browser, cx: &mut TestAppContext)
             filename: "1.png".into(),
             path: "/tmp/1.png".into(),
             state: ardia_state::downloads::DownloadState::Finished,
+            failure_reason: None,
             paused: false,
             dangerous: None,
             received: 25.0,

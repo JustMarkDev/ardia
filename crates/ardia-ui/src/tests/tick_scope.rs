@@ -333,6 +333,7 @@ fn download_tick(i: usize) -> Action {
             filename: "big.zip".into(),
             path: "/tmp/big.zip".into(),
             state: ardia_state::downloads::DownloadState::Downloading,
+            failure_reason: None,
             paused: false,
             dangerous: None,
             received: 1_000_000.0 * (i as f64 + 1.0),

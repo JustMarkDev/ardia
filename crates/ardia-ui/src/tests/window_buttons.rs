@@ -360,6 +360,7 @@ fn add_download(browser: &Browser, cx: &mut TestAppContext) {
         filename: "file.zip".into(),
         path: "/tmp/file.zip".into(),
         state: DownloadState::Downloading,
+        failure_reason: None,
         paused: false,
         dangerous: None,
         received: 5e6,

@@ -30,6 +30,7 @@ fn download(id: &str, path: &Path, state: DownloadState, start_time: f64) -> Dow
             .unwrap_or_default(),
         path: path.to_string_lossy().into_owned(),
         state,
+        failure_reason: None,
         paused: false,
         dangerous: None,
         received: 10.0,

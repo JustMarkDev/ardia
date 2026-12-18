@@ -531,6 +531,9 @@ fn a_close_while_saves_are_held_reports_held_back_progress_as_unsaved() {
 #[test]
 fn a_row_whose_extra_repeats_a_field_writes_that_field_once() {
     let mut row = saved_row(1);
+    row.state = ardia_state::downloads::DownloadState::Failed;
+    row.failure_reason = Some(ardia_state::downloads::DownloadFailureReason::DiskFull);
+    row.extra.insert("failureReason".into(), json!("raw error"));
     row.extra
         .insert("url".into(), json!("https://extra.example/kept"));
     let mut list = DownloadList::default();
@@ -541,6 +544,9 @@ fn a_row_whose_extra_repeats_a_field_writes_that_field_once() {
         .unwrap();
     let written = std::fs::read_to_string(dir.path().join(documents::DOWNLOADS)).unwrap();
     assert_eq!(written.matches("\"url\"").count(), 1, "{written}");
+    assert_eq!(written.matches("\"failureReason\"").count(), 1);
+    assert!(written.contains("\"diskFull\""));
+    assert!(!written.contains("raw error"));
     assert!(written.contains("https://extra.example/kept"), "{written}");
     let old_writer = serde_json::to_string(&ardia_state::persistence::versioned(
         json!({ "downloads": list.saved() }),
@@ -579,7 +585,7 @@ type Edit = Box<dyn Fn(&mut Download)>;
 
 #[test]
 fn only_a_progress_tick_skips_saving_download_history() {
-    use ardia_state::downloads::DownloadState;
+    use ardia_state::downloads::{DownloadFailureReason, DownloadState};
     let state = live_state();
     let shown = || Download::clone(state.downloads.get("live").unwrap());
     let mut progress = shown();
@@ -591,6 +597,10 @@ fn only_a_progress_tick_skips_saving_download_history() {
     let transitions: Vec<(&str, Edit)> = vec![
         ("new row", Box::new(move |d| *d = new_row.clone())),
         ("paused", Box::new(|d| d.paused = true)),
+        (
+            "failure reason",
+            Box::new(|d| d.failure_reason = Some(DownloadFailureReason::DiskFull)),
+        ),
         ("dangerous", Box::new(|d| d.dangerous = Some(true))),
         (
             "path",
@@ -1067,6 +1077,9 @@ mod differential {
             "mimeType": "application/octet-stream",
         });
         let fields = row.as_object_mut().unwrap();
+        if STATES[state as usize] == "failed" {
+            fields.insert("failureReason".into(), json!("diskFull"));
+        }
         if private {
             fields.insert("offTheRecord".into(), json!(true));
         }

@@ -154,10 +154,10 @@ impl AppCoordinator {
         crate::app_icon_choice::reclaim_dock_tile();
         let item = self.note_download_item(item);
         let mut download = state_download(profile, &item);
-        self.open_if_done(&download);
         let before = self.store().snapshot();
         let shown = before.downloads.get(&item.id).cloned();
         let seen_before = shown.is_some() || before.downloads.has_ended(&item.id);
+        self.open_if_done(&download, !listed && !seen_before);
         self.note_downloaded_file(shown.as_ref(), &mut download);
         self.dispatch_quietly(Action::UpsertDownload {
             download: Box::new(download.clone()),

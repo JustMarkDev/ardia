@@ -1,6 +1,36 @@
 use super::*;
 
 #[test]
+fn download_errors_use_only_known_domains_and_codes() {
+    use DownloadFailureReason::*;
+    for (errno, reason) in [
+        (libc::EACCES, AccessDenied),
+        (libc::ENOSPC, DiskFull),
+        (libc::ENAMETOOLONG, PathTooLong),
+        (libc::EFBIG, FileTooLarge),
+    ] {
+        assert_eq!(
+            file_failure(&std::io::Error::from_raw_os_error(errno)),
+            Some(reason)
+        );
+    }
+    assert_eq!(
+        failure_phase("NSPOSIXErrorDomain", libc::ENOSPC as isize),
+        Phase::Failed(Some(DiskFull))
+    );
+    assert_eq!(
+        failure_phase("NSCocoaErrorDomain", 513),
+        Phase::Failed(Some(AccessDenied))
+    );
+    assert_eq!(
+        failure_phase("NSURLErrorDomain", -1009),
+        Phase::Failed(Some(Network))
+    );
+    assert_eq!(failure_phase("NSURLErrorDomain", -999), Phase::Cancelled);
+    assert_eq!(failure_phase("other", -1009), Phase::Failed(None));
+}
+
+#[test]
 fn background_progress_changes_coalesce_into_one_tick_and_rearm_after_each_tick() {
     use std::sync::Arc;
     use std::sync::mpsc;
@@ -146,7 +176,7 @@ fn a_file_saved_meanwhile_survives_when_the_replace_cannot_be_undone() {
         .iter()
         .any(|p| std::fs::read_to_string(p).ok().as_deref() == Some("saved meanwhile"));
     assert!(kept, "the file saved meanwhile is still on disk");
-    assert_eq!(placed, Some(target.clone()));
+    assert_eq!(placed.unwrap(), target);
     assert_eq!(std::fs::read_to_string(&target).unwrap(), "download");
 }
 

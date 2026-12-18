@@ -48,24 +48,9 @@ pub const TRASH: &str = crate::platform_copy::TRASH_NOUN;
 
 pub const FILE_MANAGER: &str = crate::platform_copy::FILE_MANAGER;
 
-pub use crate::popovers::downloads::awaits_keep;
-
-pub fn format_bytes(bytes: f64) -> String {
-    if bytes < 0.0 || !bytes.is_finite() {
-        return String::new();
-    }
-    let units = ["B", "KB", "MB", "GB", "TB"];
-    let (mut value, mut unit) = (bytes, 0);
-    while value >= 1000.0 && unit < units.len() - 1 {
-        value /= 1000.0;
-        unit += 1;
-    }
-    if value < 10.0 && unit > 0 {
-        format!("{value:.1} {}", units[unit])
-    } else {
-        format!("{} {}", value.round(), units[unit])
-    }
-}
+pub use crate::popovers::downloads::{
+    awaits_keep, human_bytes as format_bytes, status_line as download_status,
+};
 
 pub(crate) fn format_duration(seconds: f64) -> String {
     if seconds < 60.0 {
@@ -78,51 +63,7 @@ pub(crate) fn format_duration(seconds: f64) -> String {
 }
 
 pub fn danger_warning(download: &Download) -> &'static str {
-    if download.url.starts_with("http:") {
-        "Insecure download blocked"
-    } else {
-        "This type of file can harm your computer"
-    }
-}
-
-pub fn download_status(download: &Download, exists: bool) -> String {
-    match download.state {
-        DownloadState::Finished if exists => format_bytes(if download.total > 0.0 {
-            download.total
-        } else {
-            download.received
-        }),
-        DownloadState::Finished => "Deleted".into(),
-        DownloadState::Failed => "Failed to Download".into(),
-        DownloadState::Cancelled => "Canceled".into(),
-        DownloadState::Downloading if awaits_keep(download) => danger_warning(download).into(),
-        DownloadState::Downloading => {
-            let progress = if download.total > 0.0 {
-                format!(
-                    "{} of {}",
-                    format_bytes(download.received),
-                    format_bytes(download.total)
-                )
-            } else {
-                format_bytes(download.received)
-            };
-            if download.paused {
-                return format!("{progress} — Paused");
-            }
-            if download.speed <= 0.0 {
-                return progress;
-            }
-            let with_speed = format!("{progress}, {}/s", format_bytes(download.speed));
-            if download.total > 0.0 {
-                format!(
-                    "{with_speed} — {}",
-                    format_duration((download.total - download.received) / download.speed)
-                )
-            } else {
-                with_speed
-            }
-        }
-    }
+    crate::popovers::downloads::danger_warning(download, false)
 }
 
 pub use ardia_state::downloads::download_visible_in;
@@ -977,6 +918,7 @@ mod tests {
             filename: "a.zip".into(),
             path: "/nowhere/a.zip".into(),
             state,
+            failure_reason: None,
             paused: false,
             dangerous: None,
             received: 2_500_000.0,
@@ -990,6 +932,13 @@ mod tests {
             file: None,
             extra: Default::default(),
         }
+    }
+
+    #[test]
+    fn failed_downloads_show_the_reason_even_without_a_file() {
+        let mut failed = download(DownloadState::Failed);
+        failed.failure_reason = Some(ardia_state::downloads::DownloadFailureReason::PathTooLong);
+        assert_eq!(download_status(&failed, false), "Failed — Path too long");
     }
 
     #[test]

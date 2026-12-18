@@ -158,6 +158,7 @@ fn finished(id: &str, name: &str) -> Download {
         filename: name.into(),
         path: format!("/nowhere/{name}"),
         state: DownloadState::Finished,
+        failure_reason: None,
         paused: false,
         dangerous: None,
         received: 10.0,

@@ -422,6 +422,7 @@ fn seed_downloads_for_all_profiles(host: &MockUiHost) {
                 path: "/tmp/archive.zip".into(),
                 filename: "archive.zip".into(),
                 state: DownloadState::Finished,
+                failure_reason: None,
                 paused: false,
                 dangerous: None,
                 received: 1024.0,

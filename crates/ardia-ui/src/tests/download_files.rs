@@ -27,6 +27,7 @@ fn finished(id: &str, path: &str) -> Download {
         filename: format!("{id}.zip"),
         path: path.to_owned(),
         state: DownloadState::Finished,
+        failure_reason: None,
         paused: false,
         dangerous: None,
         received: 10.0,

@@ -31,6 +31,7 @@ fn with_download(browser: &Browser, cx: &mut TestAppContext) {
             filename: "file.zip".into(),
             path: "/tmp/file.zip".into(),
             state: ardia_state::downloads::DownloadState::Finished,
+            failure_reason: None,
             paused: false,
             dangerous: None,
             received: 10.0,

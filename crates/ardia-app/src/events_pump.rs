@@ -25,7 +25,10 @@ use crate::tab_offers::is_chromium_new_tab_page;
 use ardia_ui::UiHost;
 use ardia_ui::host_data::HostTopics;
 
+mod downloads;
 mod new_tab_home;
+
+use downloads::download_failure_reason;
 
 pub const SHUTDOWN_FLUSH: Duration = Duration::from_secs(2);
 const VISIT_TITLE_COALESCE: Duration = Duration::from_secs(5);
@@ -233,12 +236,14 @@ pub(crate) fn security_state(level: SecurityLevel) -> SecurityState {
 }
 
 pub fn state_download(profile: Option<String>, item: &DownloadItem) -> Download {
+    let state = DownloadState::from_key(&item.state).unwrap_or_default();
     Download {
         id: DownloadId::new(item.id.as_str()),
         url: item.url.clone(),
         filename: item.filename.clone(),
         path: item.path.clone(),
-        state: DownloadState::from_key(&item.state).unwrap_or_default(),
+        state,
+        failure_reason: download_failure_reason(state, item.error.as_deref()),
         paused: item.paused,
         dangerous: item.dangerous.then_some(true),
         received: if item.received.is_finite() {
