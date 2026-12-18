@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import YAML from "yaml";
 import { citations, DOC } from "./parity-tests.mjs";
 import { LOCK, parseLock } from "./promises.mjs";
+import { SUITES } from "./linux-fixture-scope.mjs";
 
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
 const repoFile = (path) => readFileSync(join(REPO, path), "utf8").replace(/\r\n/g, "\n");
@@ -223,10 +224,13 @@ test("Linux engine fixtures scope a pull request's run to the modules it reaches
   assert.match(scopeJob, /^    permissions:\n      contents: read\n      pull-requests: read$/m, "a re-run can read the pull request's labels as they are now");
   const jobs = YAML.parse(text).jobs;
   assert.equal(jobs.checks["runs-on"], "ubuntu-24.04");
+  const checkout = jobs.scope.steps.find((step) => step.uses?.startsWith("actions/checkout@"));
+  const paths = checkout.with["sparse-checkout"].trim().split("\n");
+  for (const path of [".github/workflows", "scripts/ci", ...SUITES]) assert.ok(paths.includes(path), path);
   const matrix = jobs.scope.steps.find((step) => step.id === "shards");
   const dir = mkdtempSync(join(tmpdir(), "linux-matrix-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  for (const [only, expected] of [["test_cast.py", [1]], ["", [1, 2, 3, 4, 5, 6]]]) {
+  for (const [only, expected] of [["test_cast.py", [1]], ["", [1, 2, 3, 4, 5, 6, 7, 8]]]) {
     const output = join(dir, `shards-${expected.length}`);
     const run = spawnSync("bash", ["-c", matrix.run], { encoding: "utf8", env: { ...process.env, ONLY: only, GITHUB_OUTPUT: output } });
     assert.equal(run.status, 0, run.stderr);
@@ -1240,6 +1244,28 @@ test("the Linux update helper sparse checkout includes its actions, verifier and
     "engine/chromium/src/chrome/app/theme/chromium/product_logo_256.png",
   ]) {
     assert.ok(folders.some((folder) => file.startsWith(folder + "/")), file);
+  }
+});
+
+test("Rust isolates the export builds and restores the same BoringSSL inputs main saves", () => {
+  const jobs = YAML.parse(workflow("rust.yml")).jobs;
+  const exports = jobs["core-linux-exports"];
+  assert.deepEqual(exports.strategy.matrix.suite, ["ffi", "workspace"]);
+  assert.equal(exports.strategy["fail-fast"], false);
+  const checks = exports.steps.filter((step) => step.run?.includes("tests/check_exports.py"));
+  assert.deepEqual(checks.map((step) => step.if), ["matrix.suite == 'ffi'", "matrix.suite == 'ffi'", "matrix.suite == 'workspace'"]);
+  assert.match(checks[1].run, /--all-targets -p ardia-ffi/);
+  assert.match(checks[2].run, /--workspace --all-targets --all-features/);
+  assert.match(exports.steps.find((step) => step.id === "cache").with.key, /matrix.suite/);
+  const { steps } = jobs["core-linux-boringssl"];
+  const setup = steps.find((step) => step.run?.includes("apt-install.sh"));
+  assert.equal(setup.env.ARDIA_APT_OFFLINE, "1");
+  assert.match(setup.run, /apt-install.sh cmake ninja-build clang libclang-dev/);
+  for (const id of ["bindgen", "apt-cache", "boringssl-cache"]) {
+    const restore = steps.find((step) => step.id === id);
+    const save = steps.find((step) => step.uses?.startsWith("actions/cache/save@") && step.with.path === restore.with.path);
+    assert.equal(save.with.key, "${{ steps." + id + ".outputs.cache-primary-key }}");
+    assert.match(save.if, /success\(\).*github.event_name == 'push'.*refs\/heads\/main/);
   }
 });
 

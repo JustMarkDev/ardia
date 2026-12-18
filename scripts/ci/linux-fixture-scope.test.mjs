@@ -262,27 +262,63 @@ test("linux-fixtures.sh splits patches-build-tests per file, ardiacore-desktop-t
   assert.doesNotMatch(run2.stdout, /ardiacore-linux-bootstrap/);
 });
 
-test("all six Linux fixture shards partition the full task list and preserve unittest discovery", () => {
+test("batched Linux fixtures run every listed method once and reuse class setup", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "linux-fixture-methods-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dir = join(root, "engine/ardiacore-linux/tests");
+  mkdirSync(dir, { recursive: true });
+  mkdirSync(join(root, "scripts/engine"), { recursive: true });
+  const script = join(root, "scripts/engine/linux-fixtures.sh");
+  copyFileSync(join(REPO, "scripts/engine/linux-fixtures.sh"), script);
+  for (const name of ["test_import", "test_page_state"]) {
+    writeFileSync(join(dir, `${name}.py`), `import unittest
+class Cases(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with open("calls", "a") as log:
+            print(__name__, file=log)
+    def setUp(self):
+        with open("calls", "a") as log:
+            print(self.id(), file=log)
+    def test_a(self): pass
+    def test_b(self): pass
+    def test_c(self): pass
+    def test_d(self): pass
+`);
+  }
+  const run = spawnSync("bash", [script, "--jobs", "2", "--logs", join(root, "logs")], { encoding: "utf8" });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  const calls = readFileSync(join(dir, "calls"), "utf8").trim().split("\n");
+  const expected = ["test_import", "test_import", "test_page_state"];
+  for (const name of ["test_import", "test_page_state"]) {
+    for (const method of "abcd") expected.push(`${name}.Cases.test_${method}`);
+  }
+  assert.deepEqual(calls.sort(), expected.sort());
+});
+
+test("all eight Linux fixture shards partition the full task list and preserve unittest discovery", () => {
   const list = (...args) => {
     const run = spawnSync("bash", ["scripts/engine/linux-fixtures.sh", "--list", ...args], { cwd: REPO, encoding: "utf8" });
     assert.equal(run.status, 0, run.stderr);
     return run.stdout.trim().split("\n").filter(Boolean);
   };
   const full = list();
-  const shards = Array.from({ length: 6 }, (_, i) => list("--shard", `${i + 1}/6`));
+  const shards = Array.from({ length: 8 }, (_, i) => list("--shard", `${i + 1}/8`));
   assert.deepEqual(shards.flat().sort(), [...full].sort());
   assert.equal(new Set(full.map((row) => row.split(" ")[1])).size, full.length);
-  assert.equal(shards.filter((rows) => rows.some((row) => row.endsWith(" test_sync") || row.endsWith(" test_live"))).length, 1);
-  assert.ok(shards[5].some((row) => row.endsWith(" test_sync")));
-  assert.ok(shards[5].some((row) => row.endsWith(" test_live")));
+  assert.ok(shards.every((rows) => rows.length));
+  assert.ok(shards[7].some((row) => row.includes(" test_sync.")));
+  assert.ok(shards[7].some((row) => row.endsWith(" test_live")));
+  assert.ok(!shards.slice(0, 7).flat().some((row) => / test_(sync|live)(\.|$)/.test(row)));
   assert.ok(shards[0].some((row) => row.startsWith("node ardiacore-linux-bootstrap ")));
-  assert.equal(shards.filter((rows) => rows.some((row) => row.includes(" test_import."))).length, 3);
-  assert.ok(full.some((row) => row.endsWith(" test_import_zen")));
+  for (const prefix of ["test_import.ReaderTests.", "test_utility_close.", "test_cli_track_c.", "test_documents."]) {
+    assert.ok(shards.filter((rows) => rows.some((row) => row.includes(` ${prefix}`))).length > 1, prefix);
+  }
   for (const [dir, modules, depth] of [
-    ["engine/ardiacore-linux/tests", ["test_import", "test_import_followups"], 2],
+    ["engine/ardiacore-linux/tests", ["test_import", "test_import_followups", "test_import_zen", "test_documents", "test_utility_close", "test_sync", "test_page_state", "test_page_host_join", "test_document_close", "test_hand_off"], 3],
     ["engine/patches/build/tests", ["test_linux_engine"], 2],
     ["engine/ardiacore-desktop/tests", ["test_shared_ops"], 3],
-    ["engine/chromium/src/chrome/browser/ardia/tests", ["test_cli_media_lean", "test_cli_fastpaths", "test_cli_agentic_track_b"], 3],
+    ["engine/chromium/src/chrome/browser/ardia/tests", ["test_cli_media_lean", "test_cli_fastpaths", "test_cli_agentic_track_b", "test_cli_track_c"], 3],
   ]) {
     const targets = full.map((row) => row.split(" ")[2]).filter((target) => modules.includes(target.split(".")[0]));
     assert.ok(targets.every((target) => target.split(".").length === depth && !target.endsWith(".py")));

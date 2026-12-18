@@ -13,11 +13,11 @@ key prefix every cache outside main (open pull requests too: a cache only main s
 and for each --newest-only key prefix every cache but the newest one of each branch, since
 a branch cannot restore another branch's cache. With --max-total-gb, it then deletes caches
 until the rest fit in that many GB: other branches' first, since every branch restores main's,
-then main's, each least recently used first.
+then main's ordinary keys, then main's --prefer-main keys, each least recently used first.
 
   scripts/ci/prune-caches.mjs [--dry-run] [--repo <owner/name>] [--drop-prefix <key prefix>]...
                               [--main-only <key prefix>]... [--newest-only <key prefix>]...
-                              [--max-total-gb <GB>]
+                              [--prefer-main <key prefix>]... [--max-total-gb <GB>]
 
 --dry-run lists what would go and deletes nothing.`;
 
@@ -30,7 +30,7 @@ export function pullNumberOf(ref) {
   return found ? Number(found[1]) : null;
 }
 
-export function plan({ caches, openPulls, newestOnly, mainOnly = [], dropPrefixes = [], maxTotalBytes = Infinity }) {
+export function plan({ caches, openPulls, newestOnly, mainOnly = [], preferMain = [], dropPrefixes = [], maxTotalBytes = Infinity }) {
   const open = new Set(openPulls);
   const doomed = new Map();
   for (const cache of caches) {
@@ -61,10 +61,13 @@ export function plan({ caches, openPulls, newestOnly, mainOnly = [], dropPrefixe
   }
   const kept = caches.filter((cache) => !doomed.has(cache.id));
   let total = kept.reduce((sum, cache) => sum + cache.size, 0);
-  const sharedByEveryBranch = (cache) => (cache.ref === MAIN_REF ? 1 : 0);
+  const priority = (cache) => {
+    if (cache.ref !== MAIN_REF) return 0;
+    return preferMain.some((prefix) => cache.key.startsWith(prefix)) ? 2 : 1;
+  };
   const evictionOrder = kept.sort(
     (one, other) =>
-      sharedByEveryBranch(one) - sharedByEveryBranch(other) ||
+      priority(one) - priority(other) ||
       (one.lastAccessedAt || one.createdAt).localeCompare(other.lastAccessedAt || other.createdAt) ||
       one.createdAt.localeCompare(other.createdAt) ||
       one.id - other.id,
@@ -92,7 +95,7 @@ export function sweep(doomed, remove) {
 }
 
 export function parse(argv, env = process.env) {
-  const options = { dryRun: false, repo: env.GITHUB_REPOSITORY || "", newestOnly: [], mainOnly: [], dropPrefixes: [], maxTotalBytes: Infinity, help: false };
+  const options = { dryRun: false, repo: env.GITHUB_REPOSITORY || "", newestOnly: [], mainOnly: [], preferMain: [], dropPrefixes: [], maxTotalBytes: Infinity, help: false };
   const valueAfter = (index, what) => {
     const value = argv[index + 1];
     if (!value || value.startsWith("-")) throw new Error(`${argv[index]} takes ${what}`);
@@ -104,6 +107,7 @@ export function parse(argv, env = process.env) {
     else if (word === "--dry-run") options.dryRun = true;
     else if (word === "--repo") options.repo = valueAfter(index++, "<owner/name>");
     else if (word === "--newest-only") options.newestOnly.push(valueAfter(index++, "a key prefix"));
+    else if (word === "--prefer-main") options.preferMain.push(valueAfter(index++, "a key prefix"));
     else if (word === "--main-only") options.mainOnly.push(valueAfter(index++, "a key prefix"));
     else if (word === "--drop-prefix") options.dropPrefixes.push(valueAfter(index++, "a key prefix"));
     else if (word === "--max-total-gb") {
@@ -149,6 +153,7 @@ function main() {
     openPulls: listOpenPulls(options.repo),
     newestOnly: options.newestOnly,
     mainOnly: options.mainOnly,
+    preferMain: options.preferMain,
     dropPrefixes: options.dropPrefixes,
     maxTotalBytes: options.maxTotalBytes,
   });

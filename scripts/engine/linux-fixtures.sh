@@ -34,73 +34,81 @@ shard = int(sys.argv[1])
 shards = int(sys.argv[2])
 group_order = {"chromium": 0, "patches": 1, "desktop": 2, "node": 3, "module": 4}
 weights = {
-    "ardiacore-linux-test_import_zen": 102,
-    "ardiacore-linux-test_import-ReaderTests": 50,
-    "ardiacore-linux-test_import-FormatTests": 48,
-    "ardiacore-linux-test_import-ScratchSweepTests": 48,
-    "ardiacore-linux-test_import_followups-KeyringTests": 28,
-    "ardiacore-linux-test_import_followups-TabTests": 28,
-    "ardiacore-linux-test_import_followups-CookieAndAutofillTests": 28,
-    "ardiacore-desktop-test_shared_ops-SharedDesktopOpsTests-test_window_tab_and_engine_ops_compile_and_pass_against_stubs": 67,
-    "ardiacore-desktop-test_shared_ops-SharedDesktopOpsTests-test_desktop_tab_observer_media_session_with_sanitizers": 44,
-    "chromium-ardia-test_cli_media_lean-CliMediaLeanTests-test_screenshot_fast_paths_compile_and_pass_under_sanitizers": 68,
-    "chromium-ardia-test_cli_media_lean-CliMediaLeanTests-test_lean_mode_leases_respect_tab_and_frame_policy_under_sanitizers": 17,
-    "chromium-ardia-test_cli_media_lean-CliMediaLeanTests-test_page_script_report_waits_for_commit_and_clears_on_release": 10,
-    "chromium-ardia-test_cli_media_lean-CliMediaLeanTests-test_popup_lands_where_viz_copies_it_under_clip_and_max_edge": 7,
-    "chromium-ardia-test_cli_agentic_track_b-CliAgenticTrackBTests-test_screenshot_som_ref_crop_and_hash_under_sanitizers": 35,
-    "chromium-ardia-test_cli_agentic_track_b-CliAgenticTrackBTests-test_atomic_act_settle_observe_under_sanitizers": 30,
-    "chromium-ardia-test_cli_agentic_track_b-CliAgenticTrackBTests-test_page_delta_and_ref_store_under_sanitizers": 17,
-    "chromium-ardia-test_cli_agentic_track_b-CliAgenticTrackBTests-test_network_ring_and_page_signals_under_sanitizers": 13,
-    "chromium-ardia-test_cli_fastpaths-CliFastpathsTests-test_page_reads_hit_probes_clicks_and_settles_take_their_fast_paths": 57,
-    "chromium-ardia-test_cli_fastpaths-CliFastpathsTests-test_token_commands_dispatch_the_canonical_bytes_they_were_validated_as": 10,
-    "chromium-ardia-test_cli_fastpaths-CliFastpathsTests-test_cdp_session_drops_events_without_copying_them_and_holds_a_queued_byte_budget": 10,
-    "patches-build-test_linux_engine-FetcherTests": 23,
-    "patches-build-test_linux_engine-PublisherTests": 16,
-    "patches-build-test_linux_engine-RuntimeSelectionTests": 7,
-    "patches-build-test_linux_engine-MacDispatchTests": 5,
-    "patches-build-test_linux_engine-UploadTests": 4,
-    "patches-build-test_linux_engine-CpuTests": 3,
-    "ardiacore-linux-test_page_host_join": 52,
-    "ardiacore-linux-test_document_close": 51,
-    "ardiacore-linux-test_documents": 46,
-    "ardiacore-linux-test_page_state": 31,
-    "ardiacore-linux-test_hand_off": 29,
-    "ardiacore-linux-test_utility_close": 29,
-    "ardiacore-linux-test_sync": 27,
-    "ardiacore-linux-test_dialogs": 20,
-    "ardiacore-linux-test_media_policy": 20,
-    "chromium-ardia-test_cli_track_c": 19,
-    "ardiacore-linux-test_live": 18,
-    "ardiacore-linux-test_launch_switches": 18,
-    "ardiacore-linux-test_downloads": 16,
-    "ardiacore-linux-test_calendar": 15,
-    "ardiacore-linux-test_tab_glue": 15,
+    "ardiacore-linux-import-1": 42,
+    "ardiacore-linux-import-2": 41,
+    "ardiacore-desktop-test_shared_ops-SharedDesktopOpsTests-test_window_tab_and_engine_ops_compile_and_pass_against_stubs": 39,
+    "ardiacore-desktop-test_shared_ops-SharedDesktopOpsTests-test_desktop_tab_observer_media_session_with_sanitizers": 22,
+    "chromium-ardia-test_cli_media_lean-CliMediaLeanTests-test_screenshot_fast_paths_compile_and_pass_under_sanitizers": 40,
+    "chromium-ardia-test_cli_media_lean-CliMediaLeanTests-test_lean_mode_leases_respect_tab_and_frame_policy_under_sanitizers": 15,
+    "chromium-ardia-test_cli_media_lean-CliMediaLeanTests-test_page_script_report_waits_for_commit_and_clears_on_release": 4,
+    "chromium-ardia-test_cli_media_lean-CliMediaLeanTests-test_popup_lands_where_viz_copies_it_under_clip_and_max_edge": 2,
+    "chromium-ardia-test_cli_agentic_track_b-CliAgenticTrackBTests-test_screenshot_som_ref_crop_and_hash_under_sanitizers": 41,
+    "chromium-ardia-test_cli_agentic_track_b-CliAgenticTrackBTests-test_atomic_act_settle_observe_under_sanitizers": 24,
+    "chromium-ardia-test_cli_agentic_track_b-CliAgenticTrackBTests-test_page_delta_and_ref_store_under_sanitizers": 11,
+    "chromium-ardia-test_cli_agentic_track_b-CliAgenticTrackBTests-test_network_ring_and_page_signals_under_sanitizers": 12,
+    "chromium-ardia-test_cli_fastpaths-CliFastpathsTests-test_page_reads_hit_probes_clicks_and_settles_take_their_fast_paths": 81,
+    "chromium-ardia-test_cli_fastpaths-CliFastpathsTests-test_token_commands_dispatch_the_canonical_bytes_they_were_validated_as": 4,
+    "chromium-ardia-test_cli_fastpaths-CliFastpathsTests-test_cdp_session_drops_events_without_copying_them_and_holds_a_queued_byte_budget": 8,
+    "patches-build-test_linux_engine-FetcherTests": 14,
+    "patches-build-test_linux_engine-PublisherTests": 9,
+    "patches-build-test_linux_engine-RuntimeSelectionTests": 2,
+    "patches-build-test_linux_engine-MacDispatchTests": 2,
+    "patches-build-test_linux_engine-UploadTests": 2,
+    "patches-build-test_linux_engine-CpuTests": 2,
+    "ardiacore-linux-test_page_host_join": 49,
+    "ardiacore-linux-test_document_close": 36,
+    "ardiacore-linux-test_page_state": 35,
+    "ardiacore-linux-test_hand_off": 46,
+    "ardiacore-linux-test_utility_close-UtilityCloseTests-test_request_targets_renderer_but_ack_and_reject_cannot_cross_windows": 40,
+    "ardiacore-linux-test_utility_close-UtilityCloseTests-test_private_window_close_requests_only_come_from_the_window_or_its_opener": 39,
+    "ardiacore-linux-test_documents": 40,
+    "ardiacore-linux-test_sync": 50,
+    "ardiacore-linux-test_dialogs": 24,
+    "ardiacore-linux-test_media_policy": 14,
+    "chromium-ardia-test_cli_track_c-CliTrackCTests-test_mojo_snapshot_and_hit_probe_parity_and_fallback": 26,
+    "chromium-ardia-test_cli_track_c-CliTrackCTests-test_agent_tab_interceptors_policy_and_host": 2,
+    "chromium-ardia-test_cli_track_c-CliTrackCTests-test_mac_close_uses_the_browser_dialog_until_the_user_answers": 2,
+    "ardiacore-linux-test_live": 27,
+    "ardiacore-linux-test_launch_switches": 7,
+    "ardiacore-linux-test_downloads": 15,
+    "ardiacore-linux-test_calendar": 10,
+    "ardiacore-linux-test_tab_glue": 12,
     "ardiacore-desktop-test_desktop_layer-StandaloneHeaderTests": 13,
-    "patches-build-test_platform_tooling": 13,
-    "ardiacore-linux-test_page_messages": 14,
+    "patches-build-test_platform_tooling": 8,
+    "ardiacore-linux-test_page_messages": 29,
     "chromium-ardia-test_cookies_import": 8,
-    "chromium-ardia-test_site_storage": 11,
+    "chromium-ardia-test_site_storage": 14,
     "ardiacore-linux-test_config_core": 12,
-    "chromium-ardia-test_container_partitions": 9,
-    "chromium-ardia-test_passwords_logins": 7,
-    "chromium-ardia-test_secret_reply": 5,
-    "chromium-ardia-test_reauth_linux": 4,
-    "chromium-ardia-test_passwords_replace": 7,
+    "chromium-ardia-test_container_partitions": 3,
+    "chromium-ardia-test_passwords_logins": 4,
+    "chromium-ardia-test_secret_reply": 6,
+    "chromium-ardia-test_reauth_linux": 5,
+    "chromium-ardia-test_passwords_replace": 9,
     "patches-build-test_browser_lifetime": 2,
-    "ardiacore-linux-test_site_controls": 10,
-    "ardiacore-linux-test_tab_sleep": 10,
+    "ardiacore-linux-test_site_controls": 18,
+    "ardiacore-linux-test_tab_sleep": 8,
     "chromium-ardia-test_passkey_defaults": 3,
-    "patches-build-test_linux_distro_packages": 5,
-    "ardiacore-linux-test_document_validation": 11,
-    "ardiacore-linux-test_page_commands": 8,
+    "patches-build-test_linux_distro_packages": 4,
+    "ardiacore-linux-test_document_validation": 7,
+    "ardiacore-linux-test_page_commands": 14,
     "chromium-ardia-test_linux_port": 2,
-    "ardiacore-desktop-test_desktop_layer-WebUIProcessPolicyTests": 9,
-    "ardiacore-desktop-test_desktop_layer-DesktopProfileOpsTests": 6,
+    "ardiacore-desktop-test_desktop_layer-WebUIProcessPolicyTests": 5,
+    "ardiacore-desktop-test_desktop_layer-DesktopProfileOpsTests": 14,
 }
-toolchain_tasks = {"ardiacore-linux-test_sync", "ardiacore-linux-test_live"}
+shared_builds = {
+    "ardiacore-linux-test_document_close",
+    "ardiacore-linux-test_hand_off",
+    "ardiacore-linux-test_page_host_join",
+    "ardiacore-linux-test_page_state",
+}
+imports = {"ardiacore-linux-test_import", "ardiacore-linux-test_import_followups", "ardiacore-linux-test_import_zen"}
 
-split_classes = {"ardiacore-linux-test_import", "ardiacore-linux-test_import_followups", "patches-build-test_linux_engine"}
-split_methods = {
+split_classes = {"patches-build-test_linux_engine"}
+split_methods = shared_builds | imports | {
+    "ardiacore-linux-test_documents",
+    "ardiacore-linux-test_utility_close",
+    "ardiacore-linux-test_sync",
+    "chromium-ardia-test_cli_track_c",
     "ardiacore-desktop-test_shared_ops",
     "chromium-ardia-test_cli_media_lean",
     "chromium-ardia-test_cli_agentic_track_b",
@@ -131,6 +139,7 @@ def targets(kind, name, path):
     return result or [path.stem]
 
 tasks = []
+import_methods = []
 for kind, prefix, directory in [
     ("chromium", "chromium-ardia", "engine/chromium/src/chrome/browser/ardia/tests"),
     ("patches", "patches-build", "engine/patches/build/tests"),
@@ -139,9 +148,25 @@ for kind, prefix, directory in [
 ]:
     for path in sorted(pathlib.Path(directory).glob("test_*.py")):
         name = f"{prefix}-{path.stem}"
-        for target in targets(kind, name, path):
+        methods = targets(kind, name, path)
+        if name in imports:
+            import_methods.extend(methods)
+            continue
+        if name in shared_builds:
+            tasks.append((kind, name, methods))
+            continue
+        for target in methods:
             label = path.stem if target == path.name else target.replace(".", "-")
-            tasks.append((kind, f"{prefix}-{label}", target))
+            label = f"{prefix}-{label}"
+            if name in split_methods and name in weights:
+                weights[label] = weights[name] / len(methods)
+            tasks.append((kind, label, target))
+
+for i in range(min(2, len(import_methods))):
+    tasks.append(("module", f"ardiacore-linux-import-{i + 1}", import_methods[i::2]))
+
+def needs_toolchain(task):
+    return task[1] == "ardiacore-linux-test_live" or task[1].startswith("ardiacore-linux-test_sync-")
 
 bootstrap = pathlib.Path("engine/ardiacore-linux/tests/bootstrap.test.mjs")
 node_task = ("node", "ardiacore-linux-bootstrap", str(bootstrap)) if bootstrap.is_file() else None
@@ -151,10 +176,10 @@ buckets = [[] for _ in range(shards)]
 remaining = []
 
 if shards > 1:
-    pinned = [task for task in tasks if task[1] in toolchain_tasks]
-    remaining = [task for task in tasks if task[1] not in toolchain_tasks]
+    pinned = [task for task in tasks if needs_toolchain(task)]
+    remaining = [task for task in tasks if not needs_toolchain(task)]
     if pinned:
-        has_sync = any(task[1] == "ardiacore-linux-test_sync" for task in pinned)
+        has_sync = any(task[2].split(".")[0] == "test_sync" for task in pinned)
         loads[shards - 1] += 4 * (20 if has_sync else 15)
         for task in pinned:
             buckets[shards - 1].append(task)
@@ -176,8 +201,15 @@ chosen = sorted(
     key=lambda task: (-weights.get(task[1], 2), group_order[task[0]], task[1]),
 )
 for kind, name, target in chosen:
-    print(f"{kind} {name} {target}")
-' "$1" "$2"
+    if not isinstance(target, list):
+        print(f"{kind} {name} {target}")
+    elif sys.argv[3] == "1":
+        for method in target:
+            label = method.replace(".", "-")
+            print(f"{kind} ardiacore-linux-{label} {method}")
+    else:
+        print(kind, name, *target)
+' "$1" "$2" "$list_only"
 }
 
 if [ -n "$only" ]; then
@@ -269,7 +301,9 @@ if [ -n "$task_list" ]; then
         esac ;;
       desktop) cd engine/ardiacore-desktop/tests && timeout 900 python3 -m unittest "$target" ;;
       node) timeout 900 node --test "$target" ;;
-      module) cd engine/ardiacore-linux/tests && timeout 600 python3 -m unittest "$target" ;;
+      module)
+        shift 3
+        cd engine/ardiacore-linux/tests && timeout 600 python3 -m unittest "$@" ;;
     esac >"$logs/$name.log" 2>&1
     status=$?
     echo "$status $kind $name $(( $(date +%s) - begun )) $(date +%s)"' sh "$logs")

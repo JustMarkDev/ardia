@@ -129,7 +129,7 @@ test("--main-only needs a key prefix", () => {
 });
 
 test("an option that takes a value refuses a missing one or the next flag", () => {
-  for (const flag of ["--repo", "--newest-only", "--main-only", "--drop-prefix"]) {
+  for (const flag of ["--repo", "--newest-only", "--main-only", "--prefer-main", "--drop-prefix"]) {
     assert.throws(() => parse([flag], {}), new RegExp(`${flag} takes`), `${flag} at the end`);
     assert.throws(() => parse([flag, "--dry-run"], {}), new RegExp(`${flag} takes`), `${flag} before --dry-run`);
     assert.throws(() => parse([flag, "-h"], {}), new RegExp(`${flag} takes`), `${flag} before -h`);
@@ -207,6 +207,20 @@ test("budget eviction takes other branches' caches before main's, which every br
   assert.deepEqual(plan({ caches, openPulls: [12], newestOnly: [], maxTotalBytes: 4 * GB }).map((item) => item.id), [2, 1]);
 });
 
+test("main BoringSSL inputs outlast ordinary keys but still count against the cache budget", () => {
+  const options = cachesOptions();
+  const caches = [
+    cache(1, "bindgen-cli-0.73.2-Linux-X64", MAIN, "2026-12-01"),
+    cache(2, "boringssl-build-v1-Linux-X64-abc", MAIN, "2026-12-02"),
+    cache(3, "apt-v2-ubuntu-24.04-x86_64-rust-boringssl-2026-51", MAIN, "2026-12-03"),
+    cache(4, "ordinary", MAIN, "2026-12-04"),
+    cache(5, "bindgen-cli-pr", "refs/pull/7/merge", "2026-12-05"),
+  ];
+  const evicted = (maxTotalBytes) => plan({ ...options, caches, openPulls: [7], maxTotalBytes }).map((item) => item.id);
+  assert.deepEqual(evicted(300), [5, 4]);
+  assert.deepEqual(evicted(100), [5, 4, 1, 2]);
+});
+
 test("--max-total-gb takes a positive number of GB", () => {
   assert.equal(parse(["--max-total-gb", "9"], {}).maxTotalBytes, 9 * GB);
   assert.equal(parse(["--max-total-gb", "9.5"], {}).maxTotalBytes, 9.5 * GB);
@@ -261,7 +275,8 @@ test("the Caches workflow prunes far enough under GitHub's free 10 GB that the l
   const evictedMain = evicted.filter((item) => item.ref === MAIN);
   const newestEvictedMain = evictedMain.map((item) => item.lastAccessedAt).sort().at(-1);
   assert.ok(left.every((item) => item.ref === MAIN), "other branches' caches go before main's");
-  assert.ok(left.every((item) => !newestEvictedMain || item.lastAccessedAt >= newestEvictedMain), "every main cache kept was used more recently than every main cache evicted for space");
+  const ordinary = left.filter((item) => !options.preferMain.some((prefix) => item.key.startsWith(prefix)));
+  assert.ok(ordinary.every((item) => !newestEvictedMain || item.lastAccessedAt >= newestEvictedMain), "ordinary main caches still follow LRU order");
 });
 
 test("the Caches workflow prunes at least every half hour, since a cache over the free tier blocks every save until it runs", () => {

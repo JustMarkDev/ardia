@@ -58,7 +58,7 @@ target=$(rustc -vV | awk '/^host:/ { print $2 }')
 quietly cmake -S "$source_dir" -B "$build_dir" -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_C_COMPILER="$(command -v clang)" -DCMAKE_CXX_COMPILER="$(command -v clang++)" \
   -DBINDGEN_EXECUTABLE="$(command -v bindgen)" -DRUST_BINDINGS="$target"
-quietly ninja -C "$build_dir" crypto ssl rust_wrapper bssl_sys
+quietly cmake --build "$build_dir" --target crypto ssl rust_wrapper bssl_sys
 
 export BORINGSSL_BUILD_DIR="$build_dir"
 export CARGO_TARGET_DIR="$core/target/boringssl-check"

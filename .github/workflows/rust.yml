@@ -374,7 +374,11 @@ jobs:
           key: core-rs-v2-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock', 'packages/core-rs/tests/boringssl/Cargo.lock') }}
 
   core-linux-exports:
-    name: core-rs exports (ubuntu-latest)
+    name: core-rs exports (${{ matrix.suite }})
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [ffi, workspace]
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.core_linux == 'true' }}
     runs-on: ubuntu-24.04
@@ -418,9 +422,9 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             packages/core-rs/target
-          key: core-rs-exports-v2-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock') }}
+          key: core-rs-exports${{ matrix.suite == 'workspace' && '-workspace' || '' }}-v2-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock') }}
           restore-keys: |
-            core-rs-exports-v2-${{ runner.os }}-
+            core-rs-exports${{ matrix.suite == 'workspace' && '-workspace' || '' }}-v2-${{ runner.os }}-
             core-rs-v2-${{ runner.os }}-
             core-rs-${{ runner.os }}-
       - name: Reuse Cargo artifacts for unchanged sources
@@ -431,6 +435,7 @@ jobs:
           CHANNEL: ${{ steps.rustup-key.outputs.channel }}
         run: |
           set -euo pipefail
+          export ARDIA_APT_CACHE_READ_ONLY=true
           log_dir="$RUNNER_TEMP/core-exports-setup"
           mkdir -p "$log_dir"
           (
@@ -463,16 +468,19 @@ jobs:
           echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=${CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS:+$CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS }-C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
           rustc --version && cargo --version
       - name: Exports match headers (ffi)
+        if: matrix.suite == 'ffi'
         run: |
           set -euo pipefail
           cargo build --locked --release -p ardia-ffi -p ardia-update-ffi -p ardia-import-ffi -p ardia-apple-ffi
           python3 -I tests/check_exports.py
       - name: Exports match headers (ffi-all-targets)
+        if: matrix.suite == 'ffi'
         run: |
           set -euo pipefail
           CARGO_PROFILE_RELEASE_OPT_LEVEL=1 CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=64 cargo build --locked --release --all-targets -p ardia-ffi -p ardia-update-ffi -p ardia-import-ffi -p ardia-apple-ffi
           python3 -I tests/check_exports.py
       - name: Exports match headers (workspace-all-features)
+        if: matrix.suite == 'workspace'
         run: |
           set -euo pipefail
           CARGO_PROFILE_RELEASE_OPT_LEVEL=1 CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=64 cargo build --locked --release --workspace --all-targets --all-features
@@ -488,7 +496,7 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             packages/core-rs/target
-          key: core-rs-exports-v2-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock') }}
+          key: ${{ steps.cache.outputs.cache-primary-key }}
 
   core-linux-boringssl:
     name: core-rs BoringSSL (ubuntu-latest)
@@ -507,6 +515,11 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
+          sparse-checkout: |
+            .github/actions/tune-runner
+            packages/core-rs
+            scripts/ci
+            scripts/linux
       - uses: ./.github/actions/tune-runner
         with:
           eatmydata: "true"
@@ -519,6 +532,7 @@ jobs:
         with:
           path: ${{ steps.rustup-key.outputs.path }}
           key: core-rs-rustup-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml') }}
+          restore-keys: rust-toolchain-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustup-key.outputs.channel }}-host-${{ hashFiles('packages/core-rs/rust-toolchain.toml') }}
       - id: bindgen
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -533,8 +547,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ardia-apt
-          key: apt-v1-ubuntu-24.04-x86_64-rust-boringssl-${{ steps.apt.outputs.week }}
-          restore-keys: apt-v1-ubuntu-24.04-x86_64-rust-boringssl-
+          key: apt-v2-ubuntu-24.04-x86_64-rust-boringssl-${{ steps.apt.outputs.week }}
       - id: boringssl-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -544,43 +557,53 @@ jobs:
             packages/core-rs/target/boringssl-check
           key: boringssl-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/tests/boringssl/check.sh', 'packages/core-rs/tests/boringssl/Cargo.lock') }}
           restore-keys: boringssl-build-v1-${{ runner.os }}-${{ runner.arch }}-
-      - name: Toolchain
+      - name: Toolchain and BoringSSL dependencies
         env:
           CHANNEL: ${{ steps.rustup-key.outputs.channel }}
+          ARDIA_APT_OFFLINE: "1"
+          ARDIA_APT_LISTS_MAX_DAYS: "7"
+          ARDIA_APT_EATMYDATA: "1"
+          ARDIA_APT_CACHE_READ_ONLY: ${{ github.event_name != 'push' || steps.apt-cache.outputs.cache-hit == 'true' }}
         run: |
           set -euo pipefail
+          (
+            if ! (command -v cmake >/dev/null && command -v ninja >/dev/null && command -v clang >/dev/null && command -v clang++ >/dev/null && dpkg -s libclang-dev >/dev/null 2>&1); then
+              ../../scripts/linux/apt-install.sh cmake ninja-build clang libclang-dev
+            fi
+          ) &
+          apt_pid=$!
           if ! RUSTUP_AUTO_INSTALL=0 rustup run "$CHANNEL" rustc -vV >/dev/null 2>&1; then
             ../../scripts/ci/rustup.sh toolchain install --profile minimal
           fi
           rustc --version && cargo --version
-      - name: The crypto known answers and the update vectors through the BoringSSL backend
+          wait "$apt_pid"
+      - name: Pinned bindgen CLI
         run: |
-          if ! (command -v cmake >/dev/null && command -v ninja >/dev/null && command -v clang++ >/dev/null && dpkg -s libclang-dev >/dev/null 2>&1); then
-            ../../scripts/linux/apt-install.sh cmake ninja-build clang libclang-dev
-          fi
           bindgen_root="$HOME/.cache/ardia-bindgen-cli-$BINDGEN_CLI_VERSION"
           if [ "$("$bindgen_root/bin/bindgen" --version 2>/dev/null)" != "bindgen $BINDGEN_CLI_VERSION" ]; then
             (cd "$RUNNER_TEMP" && cargo install --locked --force bindgen-cli --version "=$BINDGEN_CLI_VERSION" --root "$bindgen_root")
           fi
-          PATH="$bindgen_root/bin:$PATH" tests/boringssl/check.sh
-      - if: ${{ !cancelled() && github.event_name == 'push' && steps.apt-cache.outputs.cache-hit != 'true' }}
+          echo "$bindgen_root/bin" >> "$GITHUB_PATH"
+      - name: The crypto known answers and the update vectors through the BoringSSL backend
+        run: tests/boringssl/check.sh
+      - if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.apt-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ardia-apt
-          key: apt-v1-ubuntu-24.04-x86_64-rust-boringssl-${{ steps.apt.outputs.week }}
-      - if: ${{ !cancelled() && github.event_name == 'push' && steps.bindgen.outputs.cache-hit != 'true' }}
+          key: ${{ steps.apt-cache.outputs.cache-primary-key }}
+      - if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.bindgen.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ardia-bindgen-cli-${{ env.BINDGEN_CLI_VERSION }}
-          key: bindgen-cli-${{ env.BINDGEN_CLI_VERSION }}-${{ runner.os }}-${{ runner.arch }}
-      - if: ${{ !cancelled() && github.event_name == 'push' && steps.boringssl-cache.outputs.cache-hit != 'true' }}
+          key: ${{ steps.bindgen.outputs.cache-primary-key }}
+      - if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.boringssl-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
             packages/core-rs/target/boringssl-src
             packages/core-rs/target/boringssl-build-clang
             packages/core-rs/target/boringssl-check
-          key: boringssl-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/tests/boringssl/check.sh', 'packages/core-rs/tests/boringssl/Cargo.lock') }}
+          key: ${{ steps.boringssl-cache.outputs.cache-primary-key }}
 
   core-macos:
     name: core-rs (macos-latest)
