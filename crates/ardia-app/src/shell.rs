@@ -425,6 +425,9 @@ pub fn install(
         crate::symbols::warm_from_last_launch(dir);
     }
     coordinator.after_first_windows(|_| crate::symbols::first_windows_shown());
+    let _ = coordinator
+        .background_executor
+        .set(cx.background_executor().clone());
     let executor = cx.foreground_executor().clone();
     coordinator.attach_spawner(move |task| executor.spawn(task).detach());
     crate::dev_hot_tokens::install(cx, coordinator.config().data_dir.as_deref());

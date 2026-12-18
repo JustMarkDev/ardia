@@ -11,6 +11,31 @@ pub(crate) fn carry_consent_with_updates(store: &ardia_state::BrowserStore) {
 }
 
 impl AppCoordinator {
+    pub(crate) fn report_in_background<T: Send + 'static>(
+        &self,
+        reply: ardia_engine::Reply<T>,
+        report: impl FnOnce(T) + Send + 'static,
+    ) {
+        let scope = ardia_telemetry::scope::Carried::here();
+        let token = token();
+        let publish = move |value| scope.run(|| counting_under(token, || report(value)));
+        if let Some(executor) = self.background_executor.get() {
+            executor
+                .spawn(async move {
+                    if let Ok(value) = reply.await {
+                        publish(value);
+                    }
+                })
+                .detach();
+        } else {
+            self.spawn(async move {
+                if let Ok(value) = reply.await {
+                    schedule_under("engine-diagnostic", Duration::ZERO, move || publish(value));
+                }
+            });
+        }
+    }
+
     pub(crate) fn spawn_under(&self, token: Token, task: impl Future<Output = ()> + 'static) {
         let ticket = crate::request_ticket::current();
         self.spawn_uncounted(counting_in(
