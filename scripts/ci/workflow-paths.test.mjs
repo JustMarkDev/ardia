@@ -1088,6 +1088,93 @@ test("Linux deb installs use the weekly distro cache and prefetch both images wh
   assert.match(steps.find((step) => step.id === "distro-packages").if, /steps\.install\.outputs\.tested == 'true' && steps\.distro-cache\.outputs\.cache-hit != 'true'/);
 });
 
+test("Windows configures Git through the environment and selects the newest working Node 24 for the runner", (t) => {
+  const { jobs } = YAML.parse(workflow("windows.yml"));
+  const dir = mkdtempSync(join(tmpdir(), "windows tools "));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const tools = jobs["gpui-x64"].steps.find((step) => step.id === "tools");
+  for (const id of ["gpui-x64", "gpui-x64-smoke", "gpui-arm64", "gpui-x64-build", "gpui-arm64-build"]) {
+    const { steps } = jobs[id];
+    const setup = steps.find((step) => step.run?.includes("GIT_CONFIG_COUNT=4"));
+    assert.ok(setup && steps.indexOf(setup) < steps.findIndex((step) => step.uses?.startsWith("actions/checkout@")));
+    assert.doesNotMatch(setup.run, /git config --(global|system)/);
+    if (setup.id === "tools") assert.equal(setup.run, tools.run);
+    else assert.ok(tools.run.endsWith(setup.run));
+  }
+  for (const path of ["24.9.0/x64", "24.12.1/x64", "24.13.0/x64", "24.8.0/arm64", "25.0.0/x64"]) {
+    const folder = join(dir, "node", path);
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "node.exe"), `#!/bin/bash\nexit ${path.startsWith("24.13") ? 1 : 0}\n`, { mode: 0o755 });
+  }
+  const env = { RUNNER_TOOL_CACHE: dir, GITHUB_ENV: join(dir, "env"), GITHUB_OUTPUT: join(dir, "output"), GITHUB_PATH: join(dir, "path") };
+  for (const [arch, onPath, expected] of [["X64", true, ""], ["X64", false, "24.12.1/x64"], ["ARM64", false, "24.8.0/arm64"], ["X86", false, ""]]) {
+    for (const file of [env.GITHUB_ENV, env.GITHUB_OUTPUT, env.GITHUB_PATH]) writeFileSync(file, "");
+    const stub = `node() { ${onPath}; }\ncygpath() { echo "$2"; }\n`;
+    const result = spawnSync("bash", ["-eo", "pipefail", "-c", stub + tools.run], {
+      encoding: "utf8", env: { ...process.env, ...env, RUNNER_ARCH: arch },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readFileSync(env.GITHUB_PATH, "utf8").trim(), expected && join(dir, "node", expected));
+    assert.equal(readFileSync(env.GITHUB_OUTPUT, "utf8").trim(), onPath || expected ? "node24=true" : "");
+    const settings = Object.fromEntries(readFileSync(env.GITHUB_ENV, "utf8").trim().split("\n").map((line) => line.split("=")));
+    assert.deepEqual(Array.from({ length: Number(settings.GIT_CONFIG_COUNT) }, (_, i) => [settings[`GIT_CONFIG_KEY_${i}`], settings[`GIT_CONFIG_VALUE_${i}`]]),
+      [["core.autocrlf", "false"], ["core.fscache", "true"], ["core.preloadindex", "true"], ["checkout.workers", "0"]]);
+  }
+});
+
+test("Windows reuses only a nonempty exact verifier hit and retains the Cargo fallback on both architectures", (t) => {
+  const { jobs } = YAML.parse(workflow("windows.yml"));
+  for (const cpu of ["x64", "arm64"]) {
+    const { env, steps } = jobs[`gpui-${cpu}-build`];
+    const find = (id) => steps.find((step) => step.id === id);
+    const restore = find("verifier");
+    const check = find("check-verifier");
+    const fallback = find("verify-cache");
+    const build = find("build");
+    assert.ok(steps.indexOf(restore) > steps.findIndex((step) => step.run?.includes("gpui-cache-times.py restore")));
+    assert.match(restore.uses, /^actions\/cache\/restore@/);
+    assert.equal(restore.with["restore-keys"], undefined);
+    for (const input of ["env.SLUG", "env.TARGET", "scripts/windows/update-verify.ps1", ...[
+      "rust-toolchain.toml", "Cargo.lock", "Cargo.toml", "crates/ardia-crypto/**", "crates/ardia-update-core/**", "crates/ardia-update-verify/**",
+    ].map((path) => "packages/core-rs/" + path)]) assert.ok(restore.with.key.includes(input), input);
+    assert.match(check.if, /steps.verifier.outputs.cache-hit == 'true'/);
+    assert.match(fallback.if, /steps.check-verifier.outputs.ready != 'true'/);
+    assert.equal(build.env.VERIFIER_READY, "${{ steps.check-verifier.outputs.ready }}");
+    const save = steps.find((step) => step.uses?.startsWith("actions/cache/save@") && step.with.path === restore.with.path);
+    assert.equal(save.with.key, "${{ steps.verifier.outputs.cache-primary-key }}");
+    assert.match(save.if, /steps.verifier.outputs.cache-hit != 'true'/);
+    for (const event of ["push", "workflow_dispatch", "workflow_call"]) assert.ok(save.if.includes(`github.event_name == '${event}'`));
+    for (const cached of [null, "", "cached"]) {
+      const dir = mkdtempSync(join(tmpdir(), "windows verifier "));
+      t.after(() => rmSync(dir, { recursive: true, force: true }));
+      const binary = restore.with.path.replace("${{ runner.temp }}", dir);
+      mkdirSync(dirname(binary), { recursive: true });
+      if (cached !== null) writeFileSync(binary, cached);
+      const stub = `
+        cargo() {
+          mkdir -p "target/$TARGET/$APP_PROFILE"
+          echo host > "target/$TARGET/$APP_PROFILE/ardia_app_host.dll"
+        }
+        pwsh() {
+          [[ $3 == scripts/windows/update-verify.ps1 && $5 == "$SLUG" && $6 == -Out ]] || return 42
+          echo built > "$7/ardia-update-verify.exe"
+        }
+        touch "$GITHUB_OUTPUT"
+        ${check.run}
+        VERIFIER_READY=$(sed -n 's/^ready=//p' "$GITHUB_OUTPUT")
+      `;
+      const result = spawnSync("bash", ["-eo", "pipefail", "-c", stub + build.run], {
+        cwd: dir, encoding: "utf8", env: { ...process.env, ...env, APP_PROFILE: "ci-package", RUNNER_TEMP: dir,
+          GITHUB_OUTPUT: join(dir, "output"), GITHUB_STEP_SUMMARY: join(dir, "summary") },
+      });
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+      assert.equal(readFileSync(join(dir, "win-bins/ardia-update-verify.exe"), "utf8").trim(), cached || "built");
+      assert.equal(existsSync(join(dir, "win-build/verify.log")), !cached);
+      assert.ok(existsSync(join(dir, "win-bins/ardia_app_host.dll")));
+    }
+  }
+});
+
 test("Windows sparse checkouts keep build inputs separate from packaging and smoke inputs", (t) => {
   const { jobs } = YAML.parse(workflow("windows.yml"));
   const checkout = (id) => jobs[id].steps.find((step) => step.uses?.startsWith("actions/checkout@")).with;
@@ -1288,6 +1375,10 @@ test("Windows packaging overlaps Defender with setup and bounds the wait before 
       assert.equal(step.if, "runner.os == 'Windows' && runner.environment == 'github-hosted'");
     }
     assert.match(steps[start].run, /Add-MpPreference -ExclusionPath \$paths -ExclusionProcess \$processes/);
+    const installer = steps[start].run.match(/if \(\$env:FULL -eq "true"\) \{([^}]+)\}/)?.[1];
+    for (const item of ["[System.IO.Path]::GetTempPath()", "ISCC.exe", "Ardia-Setup-x64.exe", "Ardia-Setup-arm64.exe", "Ardia-Setup-x64.tmp", "Ardia-Setup-arm64.tmp", "unins000.exe"]) {
+      assert.ok(installer?.includes(item), item);
+    }
     assert.doesNotMatch(steps[join].run, /powershell/i);
     for (const action of ["checkout", "download-artifact", "cache/restore"]) {
       assert.ok(setup.some((step) => step.uses?.startsWith(`actions/${action}@`)), `${id} overlaps ${action}`);
