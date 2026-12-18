@@ -1522,6 +1522,7 @@ mod tests {
         };
         for (keys, id) in [
             ("ctrl-shift-a", "searchTabs"),
+            ("f12", "toggleDevTools"),
             ("ctrl-t", "newTab"),
             ("ctrl-w", "closeTab"),
             ("ctrl-shift-t", "reopenClosedTab"),

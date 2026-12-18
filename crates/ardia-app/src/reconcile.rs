@@ -5352,6 +5352,71 @@ mod tests {
     }
 
     #[test]
+    fn desktop_f12_tracks_the_inspected_tab_through_toggles_and_native_close() {
+        for backend in [EngineBackend::Linux, EngineBackend::Windows] {
+            let _scope = ControlScope::isolated();
+            let h = SlotApp::build(backend, false);
+            h.transport.speaks_v2.store(true, Ordering::Relaxed);
+            h.slots(Vec::new());
+            let key = h.show_calls()[0]["key"].clone();
+            let changed = |open: bool| {
+                h.engine_sends(
+                    "bridge",
+                    json!({"event": "devToolsChanged", "key": key, "open": open}),
+                );
+                assert_eq!(h.app.devtools_open(&h.tab), open);
+            };
+            let f12 = |expected: &str| {
+                h.transport.calls.lock().clear();
+                h.app.send(HostCommand::ToggleDevTools(h.tab.clone()));
+                let calls = h.transport.calls.lock();
+                let actions: Vec<_> = calls
+                    .iter()
+                    .filter(|(_, args)| args["key"] == key)
+                    .filter_map(|(verb, args)| match verb.as_str() {
+                        "tab.call" if args["method"] == "showDevTools" => Some("showDevTools"),
+                        "tab.op" if args["op"] == "closeDevTools" => Some("closeDevTools"),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(actions, [expected], "{backend:?}");
+            };
+
+            f12("showDevTools");
+            changed(true);
+            f12("closeDevTools");
+            changed(false);
+            f12("showDevTools");
+            changed(true);
+            changed(false);
+            f12("showDevTools");
+            changed(true);
+
+            let other = h
+                .app
+                .dispatch_action(Action::NewTab {
+                    window: h.window.clone(),
+                    tab: ardia_state::actions::NewTab {
+                        url: Some("https://slot-reconcile.test/other".into()),
+                        ..Default::default()
+                    },
+                })
+                .unwrap()
+                .tab
+                .unwrap();
+            h.pump_all();
+            assert!(h.app.devtools_open(&h.tab));
+            assert!(!h.app.devtools_open(&other));
+            changed(false);
+            assert!(!h.app.devtools_open(&other));
+            changed(true);
+            h.engine_sends("tab", json!({"key": key, "name": "windowClose"}));
+            assert!(!h.app.devtools_open(&h.tab));
+            assert!(!h.app.devtools_open(&other));
+        }
+    }
+
+    #[test]
     fn auto_pip_refocuses_the_selected_desktop_slot() {
         let _scope = ControlScope::isolated();
         for backend in [EngineBackend::Linux, EngineBackend::Windows] {
@@ -5505,6 +5570,7 @@ mod tests {
             (press(0x54, "t", ctrl), "newTab"),
             (press(0x4C, "l", ctrl), "focusCommandBar"),
             (press(0xBC, ",", ctrl), "openSettings"),
+            (press(0x7B, "", Modifiers::NONE), "toggleDevTools"),
             (press(0x57, "w", ctrl), "closeTab"),
             (press(0x54, "T", ctrl | Modifiers::SHIFT), "reopenClosedTab"),
             (press(0x09, "\t", ctrl), "tabSwitcher:forward"),

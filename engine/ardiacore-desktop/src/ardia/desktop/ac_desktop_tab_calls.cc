@@ -29,7 +29,6 @@
 #include "chrome/browser/ardia/ac_engine.h"
 #include "chrome/browser/ardia/ac_page_commands.h"
 #include "chrome/browser/ardia/ac_tab_info_shared.h"
-#include "chrome/browser/devtools/devtools_toggle_action.h"
 #include "chrome/browser/devtools/devtools_window.h"
 #include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
 #include "chrome/browser/resource_coordinator/lifecycle_unit_state.mojom.h"
@@ -577,11 +576,9 @@ bool DispatchDesktopTabOp(content::WebContents* contents,
     return true;
   }
   if (op == "closeDevTools") {
-    if (Browser* browser = DesktopHostCore::BrowserOf(contents);
-        browser &&
-        DevToolsWindow::GetInstanceForInspectedWebContents(contents)) {
-      DevToolsWindow::ToggleDevToolsWindow(browser,
-                                           DevToolsToggleAction::Toggle());
+    if (auto* tools =
+            DevToolsWindow::GetInstanceForInspectedWebContents(contents)) {
+      tools->CloseWindow();
     }
     ReplyOk(reply);
     return true;

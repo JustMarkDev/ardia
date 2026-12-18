@@ -110,7 +110,7 @@ class DesktopTabObserver : public content::WebContentsObserver,
   static double ZoomFactor(content::WebContents* contents);
 
   const std::string& key() const { return key_; }
-  void ReleaseKey() { key_.clear(); }
+  void ReleaseKey(bool notify_close = false);
   const std::string& profile_name() const { return profile_name_; }
   void set_profile_name(std::string profile_name) {
     profile_name_ = std::move(profile_name);
@@ -220,6 +220,7 @@ class DesktopTabObserver : public content::WebContentsObserver,
   DesktopTabObserver(content::WebContents* contents,
                      std::string key,
                      DesktopTabObserverDelegate delegate);
+  void SetDevToolsOpen(bool open);
   void ObserveHelpers();
   void ObserveMediaSession(content::MediaSession* session);
   void UpdateNowPlaying();
@@ -248,6 +249,7 @@ class DesktopTabObserver : public content::WebContentsObserver,
   bool navigation_pending_ = false;
   bool left_by_download_ = false;
   bool discarded_ = false;
+  bool devtools_open_ = false;
   bool fullscreen_ = false;
   bool frozen_ = false;
   int http_status_ = 0;

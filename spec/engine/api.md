@@ -603,8 +603,10 @@ changes:
   profile, `""`), and adopting an offer never mints a profile.
 - Ids in one event must belong together. When an event names a tab key and a window handle, the tab must be in that
   window, or in the window it is being moved to while that `tab.create {key}` is in flight; when it names a tab key and a profile, the tab must be in that profile; a `tab.opened` offer's `opener`
-  must be in the offer's profile. Otherwise the event is dropped (`devToolsChanged`, `passwordPrompt` and
-  `autofillPrompt` carry a tab and a window; `extensionInstallPrompt` a tab and a profile).
+  must be in the offer's profile. Otherwise the event is dropped. Both `passwordPrompt` and `autofillPrompt` carry
+  a tab and a window. An `extensionInstallPrompt` carries a tab and a profile.
+- For `devToolsChanged`, the desktop tab observer sends the inspected tab's `key` and `open` flag. The bridge resolves
+  its current window from that key when `windowHandle` is absent. An explicit handle still has to match.
 - A numeric `tab` or `window` the engine sends itself is ignored, so an engine-side id never names an app tab.
 - A 64-bit field that isn't a number or a decimal string, or a typed payload that doesn't decode, drops the event
   ([Names on the wire](#names-on-the-wire)).

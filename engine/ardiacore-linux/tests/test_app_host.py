@@ -139,6 +139,15 @@ def direct_app_calls(source):
 
 
 class LinuxAppHostTests(unittest.TestCase):
+    def test_devtools_uses_shared_tab_observation_and_close(self):
+        host = (LINUX / 'ac_linux_app_host.cc').read_text()
+        self.assertIn('using AppTabObserver = ardia::desktop::DesktopTabObserver;', host)
+        self.assertIn('AppTabObserver::Attach(tab,', host)
+        self.assertIn('delegate.send = base::BindRepeating(&LinuxAppHost::Emit,', host)
+        self.assertIn('ardia::desktop::DispatchDesktopTabOp(', host)
+        self.assertNotIn('"closeDevTools"', host)
+
+
     def test_copied_engine_api_header_matches_canonical_crate_header(self):
         canonical = (REPO / 'crates/ardia-engine/include/ardia_engine_api.h').read_bytes()
         copied = (LINUX / 'public/ardia_engine_api.h').read_bytes()

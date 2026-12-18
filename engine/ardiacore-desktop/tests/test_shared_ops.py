@@ -1776,16 +1776,19 @@ inline content::WebContents* AddRestoredTab(
 }
 #endif
 ''',
-    'chrome/browser/devtools/devtools_toggle_action.h': '#pragma once\nstruct DevToolsToggleAction { static DevToolsToggleAction Toggle() { return {}; } };\n',
     'chrome/browser/devtools/devtools_window.h': r'''
 #ifndef DEVTOOLS_WINDOW_H_
 #define DEVTOOLS_WINDOW_H_
-class Browser;
-struct DevToolsToggleAction;
+#include <map>
 namespace content { class WebContents; }
 struct DevToolsWindow {
-  static DevToolsWindow* GetInstanceForInspectedWebContents(content::WebContents*) { return nullptr; }
-  static void ToggleDevToolsWindow(Browser*, DevToolsToggleAction) {}
+  static inline void (*ardia_devtools_changed)(content::WebContents*) = nullptr;
+  static inline std::map<content::WebContents*, DevToolsWindow*> windows;
+  static DevToolsWindow* GetInstanceForInspectedWebContents(content::WebContents* tab) {
+    return windows.contains(tab) ? windows.at(tab) : nullptr;
+  }
+  void CloseWindow() { ++closes; }
+  int closes = 0;
 };
 #endif
 ''',
@@ -2283,6 +2286,7 @@ TEST_MAIN = r'''
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/ardia/ac_container_partitions.h"
 #include "chrome/browser/ardia/ac_page_commands.h"
+#include "chrome/browser/devtools/devtools_window.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
 #include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
@@ -2511,6 +2515,22 @@ void TestTabOps() {
   DesktopHostCore::Browsers()[tab1] = &browser;
 
   DesktopTabCallHooks hooks;
+
+  {
+    DevToolsWindow active, background;
+    DevToolsWindow::windows = {{tab0, &active}, {tab1, &background}};
+    auto close = [&] {
+      DesktopTabCallReply reply = base::BindOnce([](base::Value v) {
+        assert(v.GetDict().FindBool("ok") == true);
+      });
+      assert(DispatchDesktopTabOp(tab1, "closeDevTools", base::DictValue(), reply, hooks));
+    };
+    close();
+    DevToolsWindow::windows.erase(tab1);
+    close();
+    assert(active.closes == 0 && background.closes == 1);
+    DevToolsWindow::windows.clear();
+  }
 
   {
     PictureInPictureWindowManager::GetInstance()->active_ = tab1;
@@ -3726,6 +3746,7 @@ OBSERVER_TEST_MAIN = r'''
 #include "base/functional/bind.h"
 #include "base/time/time.h"
 #include "base/task/single_thread_task_runner.h"
+#include "chrome/browser/devtools/devtools_window.h"
 #include "content/public/browser/media_session.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/web_contents.h"
@@ -3767,6 +3788,51 @@ media_session::mojom::MediaSessionInfoPtr MakeInfo(
   info->is_controllable = controllable;
   info->audio_video_states = std::move(av_states);
   return info;
+}
+
+void TestDesktopDevToolsLifetime() {
+  std::vector<SentEvent> sent;
+  DesktopTabObserverDelegate delegate;
+  delegate.send = base::BindRepeating([&](std::string_view topic, base::DictValue payload) {
+    sent.push_back({std::string(topic), std::move(payload)});
+  });
+  auto expect = [&](std::string key, bool open) {
+    assert(sent.size() == 1 && sent.front().topic == "bridge");
+    const auto& event = sent.front().payload;
+    assert(*event.FindString("event") == "devToolsChanged");
+    assert(*event.FindString("key") == key && event.FindBool("open") == open);
+    sent.clear();
+  };
+  DevToolsWindow first, second;
+  auto a = std::make_unique<content::WebContents>(nullptr, 1);
+  auto b = std::make_unique<content::WebContents>(nullptr, 2);
+  auto* observer = DesktopTabObserver::Attach(a.get(), "a", delegate);
+  assert(sent.empty());
+  DevToolsWindow::windows[a.get()] = &first;
+  DevToolsWindow::ardia_devtools_changed(a.get());
+  expect("a", true);
+  DevToolsWindow::ardia_devtools_changed(a.get());
+  DevToolsWindow::windows[b.get()] = &second;
+  DevToolsWindow::ardia_devtools_changed(b.get());
+  assert(sent.empty());
+  DesktopTabObserver::Attach(b.get(), "b", delegate);
+  expect("b", true);
+  DevToolsWindow::windows.erase(a.get());
+  DevToolsWindow::ardia_devtools_changed(a.get());
+  expect("a", false);
+  DevToolsWindow::windows[a.get()] = &first;
+  DevToolsWindow::ardia_devtools_changed(a.get());
+  expect("a", true);
+  observer->ReleaseKey(true);
+  assert(sent.size() == 2 && sent.back().topic == "tab");
+  assert(*sent.back().payload.FindString("name") == "windowClose");
+  sent.pop_back();
+  expect("a", false);
+  DevToolsWindow::ardia_devtools_changed(a.get());
+  assert(sent.empty());
+  b.reset();
+  expect("b", false);
+  DevToolsWindow::windows.clear();
 }
 
 void TestDesktopTabObserverMediaSession() {
@@ -4031,6 +4097,7 @@ void TestMainFrameStartWhileLoadingUpdatesVisibleUrl() {
 }
 
 int main() {
+  TestDesktopDevToolsLifetime();
   TestDesktopTabObserverMediaSession();
   TestFaviconUpdatesIncludeClears();
   TestSubframeLoadsSendNoNavigation();

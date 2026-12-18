@@ -1,0 +1,54 @@
+--- a/chrome/browser/devtools/devtools_window.h
++++ b/chrome/browser/devtools/devtools_window.h
+@@ -326,6 +326,8 @@
+   // content::DevToolsUIBindings::Delegate overrides
+   content::WebContents* GetInspectedWebContents() override;
+   void ActivateWindow() override;
++  void CloseWindow() override;
++  static inline void (*ardia_devtools_changed)(content::WebContents*) = nullptr;
+
+   void MainWebContentRenderFrameHostChanged(
+       content::RenderFrameHost* old_frame,
+@@ -485,10 +487,10 @@
+   void RunFileChooser(content::RenderFrameHost* render_frame_host,
+                       scoped_refptr<content::FileSelectListener> listener,
+                       const blink::mojom::FileChooserParams& params) override;
++  void NotifyArdiaDevToolsChanged();
+   void Close(DevToolsClosedByAction closed_by);
+
+   // content::DevToolsUIBindings::Delegate overrides
+-  void CloseWindow() override;
+   void Inspect(scoped_refptr<content::DevToolsAgentHost> host) override;
+   void SetInspectedPageBounds(const gfx::Rect& rect) override;
+   void InspectElementCompleted() override;
+--- a/chrome/browser/devtools/devtools_window.cc
++++ b/chrome/browser/devtools/devtools_window.cc
+@@ -608,6 +608,7 @@
+   auto it = std::ranges::find(instances, this);
+   CHECK(it != instances.end());
+   instances.erase(it);
++  NotifyArdiaDevToolsChanged();
+
+   if (!close_callback_.is_null()) {
+     std::move(close_callback_).Run();
+@@ -1527,6 +1528,7 @@
+   // There is no inspected_web_contents in case of various workers.
+   if (inspected_web_contents) {
+     Observe(inspected_web_contents);
++    NotifyArdiaDevToolsChanged();
+   }
+
+ #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+@@ -2019,6 +2021,12 @@
+ #endif
+ }
+
++void DevToolsWindow::NotifyArdiaDevToolsChanged() {
++  if (ardia_devtools_changed && GetInspectedWebContents()) {
++    ardia_devtools_changed(GetInspectedWebContents());
++  }
++}
++
+ void DevToolsWindow::CloseWindow() {
+   if (is_docked_) {
+     Close(DevToolsClosedByAction::kCloseButton);

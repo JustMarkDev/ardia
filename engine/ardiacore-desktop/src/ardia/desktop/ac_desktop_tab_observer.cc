@@ -16,6 +16,7 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
 #include "chrome/browser/ardia/ac_tab_info_shared.h"
+#include "chrome/browser/devtools/devtools_window.h"
 #include "chrome/browser/ui/recently_audible_helper.h"
 #include "components/favicon/content/content_favicon_driver.h"
 #include "components/find_in_page/find_notification_details.h"
@@ -151,14 +152,21 @@ DesktopTabObserver* DesktopTabObserver::Attach(
     CreateForWebContents(contents, std::move(key), std::move(delegate));
     observer = FromWebContents(contents);
   } else {
-    const bool key_changed = observer->key_ != key;
-    observer->key_ = std::move(key);
-    observer->delegate_ = std::move(delegate);
-    if (key_changed) {
+    if (observer->key_ != key) {
+      observer->ReleaseKey();
       observer->last_now_playing_.reset();
     }
+    observer->key_ = std::move(key);
+    observer->delegate_ = std::move(delegate);
   }
   if (observer) {
+    DevToolsWindow::ardia_devtools_changed = [](content::WebContents* tab) {
+      if (auto* bound = DesktopTabObserver::FromWebContents(tab)) {
+        bound->SetDevToolsOpen(
+            DevToolsWindow::GetInstanceForInspectedWebContents(tab) != nullptr);
+      }
+    };
+    DevToolsWindow::ardia_devtools_changed(contents);
     observer->ObserveHelpers();
     if (observer->media_session_sample_.active) {
       observer->UpdateNowPlaying();
@@ -248,6 +256,26 @@ void DesktopTabObserver::Send(std::string_view name, base::DictValue data) {
   payload.Set("name", name);
   payload.Set("data", std::move(data));
   delegate_.send.Run("tab", std::move(payload));
+}
+
+void DesktopTabObserver::SetDevToolsOpen(bool open) {
+  if (key_.empty() || !delegate_.send || open == devtools_open_) {
+    return;
+  }
+  devtools_open_ = open;
+  base::DictValue event;
+  event.Set("event", "devToolsChanged");
+  event.Set("key", key_);
+  event.Set("open", open);
+  delegate_.send.Run("bridge", std::move(event));
+}
+
+void DesktopTabObserver::ReleaseKey(bool notify_close) {
+  SetDevToolsOpen(false);
+  if (notify_close) {
+    Send("windowClose", base::DictValue());
+  }
+  key_.clear();
 }
 
 void DesktopTabObserver::NoteNavigation() {
@@ -812,6 +840,7 @@ void DesktopTabObserver::DidToggleFullscreenModeForTab(bool entered_fullscreen,
 }
 
 void DesktopTabObserver::WebContentsDestroyed() {
+  SetDevToolsOpen(false);
   media_session_receiver_.reset();
   media_session_sample_ = {};
   media_position_.reset();

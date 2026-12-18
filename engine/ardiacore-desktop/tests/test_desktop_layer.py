@@ -46,6 +46,20 @@ class DesktopLayerTests(unittest.TestCase):
                 self.assertNotIn('ShownBrowserIn(', opening)
                 self.assertNotIn('.shown.empty()', opening)
 
+    def test_devtools_lifetime_reaches_both_desktop_hosts(self):
+        patches = REPO / 'engine/patches'
+        name = 'chromium-desktop-devtools-lifecycle.patch'
+        self.assertIn(f'chromium {name} linux,win', (patches / 'series').read_text().splitlines())
+        lifecycle = (patches / name).read_text()
+        for edge in ('Observe(inspected_web_contents);', 'instances.erase(it);'):
+            self.assertIn('NotifyArdiaDevToolsChanged();', lifecycle.split(edge, 1)[1].split('@@')[0])
+        observer = (DESKTOP / 'ac_desktop_tab_observer.cc').read_text()
+        self.assertIn('DevToolsWindow::ardia_devtools_changed =', observer)
+        self.assertIn('event.Set("event", "devToolsChanged")', observer)
+        calls = (DESKTOP / 'ac_desktop_tab_calls.cc').read_text()
+        self.assertNotIn('ToggleDevToolsWindow(', calls)
+        self.assertIn('tools->CloseWindow();', calls)
+
     def test_every_source_is_built_exactly_once(self):
         listed = gn_sources((DESKTOP / 'BUILD.gn').read_text())
         self.assertEqual(len(listed), len(set(listed)))

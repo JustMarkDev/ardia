@@ -27,6 +27,14 @@ class WindowsApiV2Tests(unittest.TestCase):
         self.desktop_tab_calls = (DESKTOP / 'ac_desktop_tab_calls.cc').read_text()
         self.extension_view = (DESKTOP / 'ac_desktop_extension_view.cc').read_text()
 
+    def test_devtools_uses_shared_tab_observation_and_close(self):
+        state = (WIN / 'tab_state.cc').read_text()
+        self.assertIn('using TabState = ardia::desktop::DesktopTabObserver;', (WIN / 'tab_state.h').read_text())
+        self.assertIn('TabState::Attach(contents,', state)
+        self.assertIn('delegate.send = base::BindRepeating(&Emit);', state)
+        self.assertIn('ardia::desktop::DispatchDesktopTabOp(', self.tab_calls)
+        self.assertNotIn('"closeDevTools"', self.tab_calls)
+
     def test_windows_engine_api_header_matches_canonical_v2_abi(self):
         self.assertEqual(self.api_header, self.canonical_header)
         self.assertIn('kApiV1', self.api)

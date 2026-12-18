@@ -87,6 +87,7 @@ chromium-linux-page-status.patch
 chromium-linux-wheel-zoom.patch
 chromium-linux-private-links.patch
 chromium-linux-devtools-open-tab.patch
+chromium-desktop-devtools-lifecycle.patch
 chromium-media-session-main-frame-handler.patch
 chromium-pip-user-agent-ignores-page-opt-out.patch
 chromium-widevine-without-cdm.patch

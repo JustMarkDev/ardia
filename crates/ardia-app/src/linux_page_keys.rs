@@ -167,6 +167,9 @@ pub fn keystrokes(event: &KeyEvent) -> Vec<String> {
         return Vec::new();
     }
     let modifiers = event.modifiers;
+    if event.key_code == 0x7B && modifiers.chord() == Modifiers::NONE {
+        return vec!["f12".to_owned()];
+    }
     if modifiers.intersection(Modifiers::CONTROL | Modifiers::OPTION | Modifiers::COMMAND)
         == Modifiers::NONE
     {

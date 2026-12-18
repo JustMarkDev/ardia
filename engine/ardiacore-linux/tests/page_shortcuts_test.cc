@@ -67,6 +67,10 @@ void ModifierReleasesAreReportedButNeverOffered() {
 }
 
 void FocusedDevToolsKeepsOnlyCtrlShiftC() {
+  assert(AsksAppForPageShortcut({.key_code = 0x7B}));
+  assert(AsksAppForPageShortcut({.key_code = 0x7B, .in_devtools = true}));
+  assert(!AsksAppForPageShortcut({.key_code = 0x7B, .shift = true}));
+  assert(!AsksAppForPageShortcut({.key_code = 0x7B, .released = true}));
   PageShortcutPress inspect = Ctrl('C');
   inspect.shift = true;
   assert(AsksAppForPageShortcut(inspect));
