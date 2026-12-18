@@ -54,15 +54,14 @@ test("the bare pod install check reads commands, not messages or comments", () =
   assert.deepEqual(flagged, ["a.yml:1", "a.yml:2", "a.yml:3", "a.yml:4"]);
 });
 
-test("the iOS workflows cache React Native's tarballs from main only", () => {
-  for (const name of ["ios.yml", "ios-release.yml"]) {
+test("the iOS release workflow restores React Native's tarballs without saving from a release", () => {
+  for (const name of ["ios-release.yml"]) {
     const text = readFileSync(join(repo, ".github/workflows", name), "utf8");
     assert.match(text, /scripts\/ci\/pod-install\.sh --cache-key/, `${name} keys the React Native cache on the pinned versions`);
     assert.match(text, /uses: actions\/cache\/restore@[0-9a-f]{40}\n\s+with:\n\s+path: ~\/Library\/Caches\/ReactNative\n/, `${name} restores ~/Library/Caches/ReactNative`);
     assert.doesNotMatch(text, /uses: actions\/cache@[0-9a-f]{40}\n\s+with:\n\s+path: ~\/Library\/Caches\/ReactNative/, `${name} never saves the React Native cache from a pull request`);
     const saves = [...text.matchAll(/- if: (.+)\n\s+uses: actions\/cache\/save@[0-9a-f]{40}\n\s+with:\n\s+path: ~\/Library\/Caches\/ReactNative\n/g)];
-    assert.equal(saves.length, name === "ios.yml" ? 1 : 0, `${name} saves the React Native cache ${name === "ios.yml" ? "once, from main" : "never: a release only restores it"}`);
-    for (const save of saves) assert.match(save[1], /github\.event_name == 'push'/, `${name} saves the React Native cache only on a push to main`);
+    assert.equal(saves.length, 0, `${name} never saves the React Native cache: a release only restores it`);
   }
 });
 

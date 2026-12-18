@@ -33,7 +33,6 @@ Whenever you modify a workflow or CI script, run and update the matching tests:
 | Any runner label (`runs-on`) | `scripts/ci/runners.test.mjs`, `scripts/ci/workflow-paths.test.mjs`, `.agents/guides/ci-runners.md`, `.agents/guides/testing.md` |
 | `.github/workflows/gpui.yml`, `scripts/ci/gpui-plan.py`, `scripts/ci/gpui-tests.py` | `scripts/ci/gpui-tests.test.py`, `scripts/ci/workflow-paths.test.mjs` |
 | `.github/workflows/linux.yml`, `.github/workflows/windows.yml` | `scripts/ci/workflow-paths.test.mjs`, `scripts/ci/gpui-tests.test.py` |
-| `.github/workflows/ios.yml`, `scripts/ci/ios-changes.sh` | `scripts/ci/ios-changes.test.mjs` |
 | `.github/workflows/mobile-core.yml`, `.github/workflows/checks.yml`, `.github/workflows/rust.yml` | `scripts/ci/workflow-paths.test.mjs`, `scripts/ci/runners.test.mjs` |
 | `.github/actions/rust-env/**`, `scripts/ci/metal-toolchain.sh` | `scripts/ci/metal-toolchain.test.mjs`, `scripts/ci/cache-trust.test.mjs` |
 | `.github/workflows/caches.yml` or any `actions/cache/save` | `scripts/ci/prune-caches.test.mjs`, `scripts/ci/cache-trust.test.mjs` |

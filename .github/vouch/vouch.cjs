@@ -58,7 +58,6 @@ const REVIEW_BOT_BLOCKS = [
 const CLOSING_REFERENCE = /(?:^|[^A-Za-z0-9_])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[^\S\n]+#(\d+)/gim;
 const GATED_WORKFLOWS = [
   "mobile-core.yml",
-  "ios.yml",
   "android.yml",
   "arch.yml",
   "linux.yml",

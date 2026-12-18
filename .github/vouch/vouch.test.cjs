@@ -248,7 +248,7 @@ function fakeGithub({
     },
     actions: {
       listWorkflowRuns: record("actions.listWorkflowRuns", ({ head_sha, workflow_id }) => {
-        const found = ({ "ios.yml": runs, "android.yml": androidRuns, "linux-engine-fixtures.yml": linuxEngineRuns, "gpui.yml": gpuiRuns, "engine-ci.yml": engineRuns }[workflow_id] || {})[head_sha] || [];
+        const found = ({ "mobile-core.yml": runs, "android.yml": androidRuns, "linux-engine-fixtures.yml": linuxEngineRuns, "gpui.yml": gpuiRuns, "engine-ci.yml": engineRuns }[workflow_id] || {})[head_sha] || [];
         return { data: { workflow_runs: typeof found === "function" ? found() : found } };
       }),
       listJobsForWorkflowRun: record("actions.listJobsForWorkflowRun", ({ run_id }) => ({ data: jobs[run_id] || [] })),
@@ -646,7 +646,7 @@ test("the run-ci label waits for a run that is still deciding, then starts its s
     eventName: "pull_request_target",
     payload: { action: "labeled", label: { name: "run-ci" }, pull_request: pr(9, "stranger", { sha: "s9" }) },
   });
-  assert.equal(github.named("actions.listWorkflowRuns").filter((call) => call.params.workflow_id === "ios.yml").length, 3);
+  assert.equal(github.named("actions.listWorkflowRuns").filter((call) => call.params.workflow_id === "mobile-core.yml").length, 3);
   assert.deepEqual(github.named("actions.reRunWorkflow").map((call) => call.params.run_id), [900]);
 });
 
@@ -1035,7 +1035,7 @@ test("the workflow simulation reads job conditions the way GitHub Actions does",
 test("an unvouched author's fork pull request runs no job in any pull_request workflow but the gates that decide it", () => {
   const workflows = pullRequestWorkflows();
   const files = workflows.map(({ file }) => file);
-  for (const expected of ["checks.yml", "conventions.yml", "windows-engine-inputs.yml", "engine-ci.yml", "ios.yml", "gpui.yml"]) {
+  for (const expected of ["checks.yml", "conventions.yml", "windows-engine-inputs.yml", "engine-ci.yml", "mobile-core.yml", "gpui.yml"]) {
     assert.ok(files.includes(expected), `the scan finds ${expected}`);
   }
   for (const { file, doc } of workflows) {

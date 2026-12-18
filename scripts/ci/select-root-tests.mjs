@@ -149,7 +149,6 @@ export function selectGlobs({ eventName, fullCi, allGlobs, changedFiles }) {
       selected.add("scripts/gpui-invariants.test.mjs");
       selected.add("scripts/ci/workflow-paths.test.mjs");
     } else if (MOBILE_OR_CLI_PATTERN.test(file)) {
-      selected.add("scripts/ci/ios-changes.test.mjs");
       selected.add("scripts/ci/pod-install.test.mjs");
       selected.add("scripts/ci/voice-pack-android.test.mjs");
       selected.add("scripts/ci/parity-tests.test.mjs");

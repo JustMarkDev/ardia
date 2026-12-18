@@ -73,7 +73,6 @@ Every CI change must preserve these guarantees:
      scripts/ci/runners.test.mjs \
      scripts/ci/cache-trust.test.mjs \
      scripts/ci/workflow-paths.test.mjs \
-     scripts/ci/ios-changes.test.mjs \
      scripts/ci/metal-toolchain.test.mjs \
      scripts/ci/prune-caches.test.mjs \
      .github/land/gate.test.cjs

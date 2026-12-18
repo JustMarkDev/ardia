@@ -28,7 +28,6 @@ const BLACKSMITH_ALLOWED = {
     "windows-lint": "blacksmith-4vcpu-ubuntu-2404",
     "windows-build": "blacksmith-8vcpu-windows-2025",
   },
-  "ios.yml": { app: "blacksmith-6vcpu-macos-27" },
   "mobile-core.yml": {
     xcframework: "blacksmith-6vcpu-macos-27",
   },

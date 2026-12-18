@@ -55,16 +55,6 @@ holds the rest.
   `scripts/gpui-invariants.test.mjs` on every pull request and every push to `main`, with no paths filter and no
   install, so a file in a folder no other workflow watches is checked too. `expiring-skips.yml` runs its expiry part
   every Monday and lists skips past their date, as warnings, in the run's summary.
-- `ios.yml` runs ArdiaKit's tests with `LIBDISPATCH_COOPERATIVE_POOL_STRICT=1`, so Swift's cooperative pool never
-  grows past the runner's cores. A test that blocks a pool thread (a lock wait, a sleep, a semaphore, coordinated
-  file I/O, a JavaScriptCore run) or computes for seconds without suspending holds that thread from every other
-  test, and their waits time out. Run blocking test work through the target's `OffMain` (a dispatch queue bridged
-  back with a continuation), and mark a suite of long synchronous CPU tests `.offPool` (`ArdiaPasswordsTests`), which
-  runs it on a task executor backed by its own dispatch queue. The main-actor sync suites keep their scaffolding
-  (the fake Mac, the fake iCloud, the fill helper) on queues of their own for the same reason, since main is shared
-  by every suite too. Check a change with the whole ArdiaKit suite under that variable and
-  `--maximum-repetitions 20 --repeat-until fail`; `sample` of the `swiftpm-testing-helper` shows which test holds a
-  thread.
 - CI runs on GitHub's free hosted runners; only the GPUI macOS, Xcode 27, engine and release builds on the allowlist
   in [ci-runners.md](ci-runners.md) run on Blacksmith.
 - `linux.yml` starts on what the Linux fixture suites read (the desktop packages' sources, the engine sources, its
@@ -74,7 +64,7 @@ holds the rest.
   deploys from.
 - `gpui.yml` checks the GPUI workspace on Ubuntu and macOS, with native attached tests on macOS, Linux and
   Windows. The PR and release rules are in [GPUI CI](#gpui-ci).
-- The heavy workflows (`ios.yml`, `android.yml`, `linux.yml`, `rust.yml`, `gpui.yml`, `engine-series.yml`) run their vouch
+- The heavy workflows (`mobile-core.yml`, `android.yml`, `linux.yml`, `rust.yml`, `gpui.yml`, `engine-series.yml`) run their vouch
   `gate` job only for pull requests from forks. Pushes, manual runs and branches of this repository skip it and start
   the build at once. A newer push or pull request run cancels the one before it (`engine-series.yml` cancels only
   superseded pull request runs: each push runs on its own); manual and release runs each have their own

@@ -23,7 +23,6 @@ PAID_WORKFLOWS = (
     "gpui.yml",
     "linux.yml",
     "windows.yml",
-    "ios.yml",
     "mobile-core.yml",
     "release.yml",
     "engine-ci.yml",
