@@ -37,6 +37,22 @@ test("GPUI release smoke records failed extraction and returns its failure statu
   assert.deepEqual(readdirSync(dir), ["gpui-ux.log"]);
 });
 
+test("pattern artifact downloads merge into one directory whatever number of artifacts match", () => {
+  const unmerged = [];
+  for (const name of readdirSync(join(REPO, ".github/workflows")).filter((file) => /\.ya?ml$/.test(file))) {
+    const jobs = YAML.parse(workflow(name))?.jobs ?? {};
+    for (const [job, spec] of Object.entries(jobs)) {
+      for (const step of spec.steps ?? []) {
+        const downloads = String(step.uses ?? "").startsWith("actions/download-artifact@");
+        if (downloads && step.with?.pattern !== undefined && step.with?.["merge-multiple"] !== true) {
+          unmerged.push(`${name} ${job} ${step.with.pattern}`);
+        }
+      }
+    }
+  }
+  assert.deepEqual(unmerged, []);
+});
+
 function listAfter(lines, start) {
   const indent = lines[start + 1].match(/^ */)[0];
   const items = [];

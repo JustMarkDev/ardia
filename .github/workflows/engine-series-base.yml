@@ -94,13 +94,14 @@ jobs:
         with:
           pattern: series-base-*
           path: ${{ runner.temp }}/packed
+          merge-multiple: true
       - name: Publish each base and list the series-bases.tsv rows to commit
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ inputs.pr }}
         run: |
           shopt -s nullglob
-          archives=("$RUNNER_TEMP"/packed/*/series-base-*.tar.xz)
+          archives=("$RUNNER_TEMP"/packed/series-base-*.tar.xz)
           [ "${#archives[@]}" -gt 0 ] || { echo "::error::no packed series base to publish"; exit 1; }
           for archive in "${archives[@]}"; do
             python3 -I scripts/engine/series-base-pack.py publish "$archive" --repo "$GITHUB_REPOSITORY"
