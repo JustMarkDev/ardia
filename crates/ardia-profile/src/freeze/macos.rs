@@ -10,9 +10,9 @@ use mach2::thread_act::{thread_get_state, thread_resume, thread_suspend};
 use mach2::traps::mach_task_self;
 use mach2::vm::mach_vm_read_overwrite;
 
-use super::walk::walk;
-use super::watch::{Sampler, Taken, WatchBackend, worker};
-use super::{Images, Range, RawStack, set_images};
+use super::watch::walk::walk;
+use super::watch::{RawStack, Sampler, Taken, WatchBackend, set_images, worker};
+use super::{Images, Range};
 use worker::Timer;
 
 const FRAME_RECORD_BYTES: u64 = 16;
@@ -27,7 +27,7 @@ const HEADER_64_BYTES: usize = size_of::<mach_header>() + size_of::<u32>();
 mod arch {
     use mach2::structs::arm_thread_state64_t;
 
-    use crate::freeze::walk::Registers;
+    use crate::freeze::watch::walk::Registers;
 
     pub type State = arm_thread_state64_t;
 
@@ -52,7 +52,7 @@ mod arch {
 mod arch {
     use mach2::structs::x86_thread_state64_t;
 
-    use crate::freeze::walk::Registers;
+    use crate::freeze::watch::walk::Registers;
 
     pub type State = x86_thread_state64_t;
 

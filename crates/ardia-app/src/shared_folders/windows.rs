@@ -56,7 +56,7 @@ impl Dir {
             Ok(None) => Kind::Missing,
             Ok(Some(meta)) if meta.is_dir() => Kind::Directory,
             Ok(Some(_)) => Kind::File,
-            Err(e) if e.kind() == ErrorKind::InvalidData => Kind::Symlink,
+            Err(e) if e.kind() == ErrorKind::InvalidData => Kind::Other,
             Err(_) => Kind::Blocked,
         }
     }
@@ -225,7 +225,7 @@ pub(super) fn parent_of(parts: &[String], root: &Dir) -> Result<Option<Dir>, Str
     }
     if matches!(
         folder.kind(parts.last().map_or("", String::as_str)),
-        Kind::Blocked | Kind::Symlink
+        Kind::Blocked | Kind::Other
     ) {
         return Err(OUTSIDE.to_owned());
     }
@@ -319,10 +319,6 @@ pub(super) fn remove_empty_directory(parent: &Dir, name: &str) -> Result<(), Str
         let _ = dir.write_atomic(sf::MANIFEST, &manifest, false);
     }
     Ok(())
-}
-
-pub(super) fn binary_plist_as_xml(_data: &[u8]) -> Option<String> {
-    None
 }
 
 #[cfg(test)]

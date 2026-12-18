@@ -87,7 +87,6 @@ impl Dir {
         match self.info(name) {
             Ok(info) if atomic::is_regular(&info) => Kind::File,
             Ok(info) if atomic::is_dir(&info) => Kind::Directory,
-            Ok(info) if atomic::is_symlink(&info) => Kind::Symlink,
             Ok(_) => Kind::Other,
             Err(code) if code == libc::ENOENT => Kind::Missing,
             Err(_) => Kind::Blocked,
@@ -324,7 +323,10 @@ pub(super) fn parent_of(parts: &[String], root: &Dir) -> Result<Option<Dir>, Str
             Err(code) => return Err(errno_text(code)),
         }
     }
-    if current.kind(parts.last().map_or("", String::as_str)) == Kind::Symlink {
+    if current
+        .info(parts.last().map_or("", String::as_str))
+        .is_ok_and(|info| atomic::is_symlink(&info))
+    {
         return Err(OUTSIDE.to_owned());
     }
     Ok(Some(current))
@@ -517,28 +519,6 @@ pub(super) fn remove_empty_directory(parent: &Dir, name: &str) -> Result<(), Str
         return Err(errno_text(code));
     }
     Ok(())
-}
-
-#[cfg(target_os = "macos")]
-pub(super) fn binary_plist_as_xml(data: &[u8]) -> Option<String> {
-    use objc2::msg_send;
-    use objc2::rc::Retained;
-    use objc2::runtime::{AnyClass, AnyObject};
-    use objc2_foundation::NSData;
-    let class = AnyClass::get(c"NSPropertyListSerialization")?;
-    let ns_data = NSData::with_bytes(data);
-    unsafe {
-        let mut problem: *mut AnyObject = std::ptr::null_mut();
-        let plist: Option<Retained<AnyObject>> = msg_send![class, propertyListWithData: &*ns_data, options: 0usize, format: std::ptr::null_mut::<usize>(), error: &mut problem];
-        let plist = plist?;
-        let xml: Option<Retained<NSData>> = msg_send![class, dataWithPropertyList: &*plist, format: 100usize, options: 0usize, error: &mut problem];
-        String::from_utf8(xml?.to_vec()).ok()
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-pub(super) fn binary_plist_as_xml(_data: &[u8]) -> Option<String> {
-    None
 }
 
 #[cfg(test)]

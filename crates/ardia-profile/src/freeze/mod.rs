@@ -1,35 +1,19 @@
-#[cfg(target_os = "macos")]
-mod macos;
-#[cfg(any(target_os = "macos", test))]
-mod walk;
-#[cfg(any(target_os = "macos", test))]
+#[cfg_attr(target_os = "macos", path = "macos.rs")]
+#[cfg_attr(not(target_os = "macos"), path = "stub.rs")]
+mod platform;
+#[cfg_attr(not(any(target_os = "macos", test)), path = "inactive.rs")]
 mod watch;
 
-#[cfg(target_os = "macos")]
-pub(crate) use macos::start;
-#[cfg(test)]
-pub(crate) use watch::reset_for_tests;
-#[cfg(any(target_os = "macos", test))]
-pub(crate) use watch::{busy_began, busy_ended, stop_watching};
+pub(crate) use platform::start;
+pub(crate) use watch::*;
 
 use std::fmt::Write as _;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 use serde_json::{Map, Value, json};
 
-use crate::record::BUSY_SINCE_NS;
-
-#[cfg(not(target_os = "macos"))]
-pub(crate) fn start() -> bool {
-    false
-}
-
-#[cfg(not(any(target_os = "macos", test)))]
-pub(crate) fn stop_watching() {}
-
 pub const MAX_FRAMES: usize = 24;
-pub const MAX_SAMPLES: usize = 3;
 pub const RAW_FIELDS: [&str; 3] = ["freeze_frames", "freeze_images", "freeze_system_cache"];
 const SIGNATURE_FRAMES: usize = 3;
 const ACTIVE_UNKNOWN: u8 = 0;
@@ -136,101 +120,15 @@ impl Images {
             Image::Other => None,
         }
     }
-
-    pub fn resolve(&self, address: u64) -> Frame {
-        [Image::Ardia, Image::Chromium, Image::System]
-            .into_iter()
-            .find_map(|image| {
-                let range = self.range(image)?;
-                (address >= range.low && address < range.high).then(|| Frame {
-                    image,
-                    offset: address - range.low,
-                })
-            })
-            .unwrap_or(NO_FRAME)
-    }
 }
 
 static IMAGES: Mutex<Images> = Mutex::new(Images::NONE);
-
-#[cfg(any(target_os = "macos", test))]
-fn set_images(images: Images) {
-    *IMAGES.lock().unwrap_or_else(PoisonError::into_inner) = images;
-}
 
 fn images() -> Images {
     *IMAGES.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-#[derive(Clone, Copy)]
-struct RawStack {
-    at_ns: u64,
-    len: usize,
-    addresses: [u64; MAX_FRAMES],
-}
-
-impl RawStack {
-    const EMPTY: RawStack = RawStack {
-        at_ns: 0,
-        len: 0,
-        addresses: [0; MAX_FRAMES],
-    };
-
-    fn resolved(&self, images: &Images) -> Stack {
-        let mut stack = Stack::EMPTY;
-        for address in &self.addresses[..self.len] {
-            stack.frames[usize::from(stack.len)] = images.resolve(*address);
-            stack.len += 1;
-        }
-        stack
-    }
-}
-
-#[cfg(any(target_os = "macos", test))]
-impl RawStack {
-    fn push(&mut self, address: u64) -> bool {
-        match self.addresses.get_mut(self.len) {
-            Some(slot) => {
-                *slot = address;
-                self.len += 1;
-                true
-            }
-            None => false,
-        }
-    }
-
-    fn len(&self) -> usize {
-        self.len
-    }
-}
-
-struct Pending {
-    since_ns: u64,
-    active: Option<bool>,
-    taken: u8,
-    stacks: [RawStack; MAX_SAMPLES],
-    #[cfg(any(target_os = "macos", test))]
-    progress: watch::Progress,
-}
-
-impl Pending {
-    const EMPTY: Pending = Pending {
-        since_ns: 0,
-        active: None,
-        taken: 0,
-        stacks: [RawStack::EMPTY; MAX_SAMPLES],
-        #[cfg(any(target_os = "macos", test))]
-        progress: watch::Progress::EMPTY,
-    };
-}
-
-static PENDING: Mutex<Pending> = Mutex::new(Pending::EMPTY);
 static APP_ACTIVE: AtomicU8 = AtomicU8::new(ACTIVE_UNKNOWN);
-static SAMPLING: AtomicBool = AtomicBool::new(false);
-
-fn pending() -> MutexGuard<'static, Pending> {
-    PENDING.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 pub fn set_app_active(active: bool) {
     APP_ACTIVE.store(
@@ -251,30 +149,6 @@ pub(crate) struct Captured {
     pub app_active: Option<bool>,
     pub samples: Option<u8>,
     pub stack: Stack,
-}
-
-pub(crate) fn take(at_ns: u64) -> Captured {
-    let sampling = SAMPLING.load(Ordering::Acquire);
-    let busy = BUSY_SINCE_NS.load(Ordering::SeqCst);
-    let images = images();
-    let mut pending = pending();
-    let ours = pending.since_ns != 0 && (pending.since_ns == at_ns || pending.since_ns == busy);
-    let kept = usize::from(pending.taken);
-    let mut matched = pending.stacks[..kept]
-        .iter()
-        .filter(|stack| ours && stack.at_ns >= at_ns);
-    let first = matched.next().copied();
-    let samples = u8::from(first.is_some()) + u8::try_from(matched.count()).unwrap_or(u8::MAX);
-    let at_mark = ours.then_some(pending.active).flatten();
-    let active = at_mark.or_else(app_active);
-    if pending.since_ns == at_ns {
-        *pending = Pending::EMPTY;
-    }
-    Captured {
-        app_active: active,
-        samples: sampling.then_some(samples),
-        stack: first.map_or(Stack::EMPTY, |raw| raw.resolved(&images)),
-    }
 }
 
 fn fnv1a(text: &str) -> u32 {

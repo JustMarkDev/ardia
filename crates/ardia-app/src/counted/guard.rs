@@ -161,7 +161,7 @@ const REVIEWED: &[(&str, &str)] = &[
         "settings_services.rs fetch_saved_install_id thread",
         "no-telemetry",
     ),
-    ("shared_folders.rs start thread", "per-event"),
+    ("shared_folders/bindings.rs start thread", "per-event"),
     ("shell/effects.rs apply executor", "token-captured"),
     ("shell/effects.rs apply executor", "token-captured"),
     (

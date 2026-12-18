@@ -3,13 +3,13 @@ use super::{MAX_FRAMES, RawStack};
 const ADDRESS_MASK: u64 = 0x0000_7fff_ffff_ffff;
 const FRAME_ALIGN: usize = 16;
 
-pub(super) struct Registers {
+pub(in crate::freeze) struct Registers {
     pub pc: u64,
     pub lr: u64,
     pub fp: usize,
 }
 
-pub(super) fn walk(
+pub(in crate::freeze) fn walk(
     registers: &Registers,
     stack: std::ops::Range<usize>,
     read: impl Fn(usize) -> Option<[u64; 2]>,

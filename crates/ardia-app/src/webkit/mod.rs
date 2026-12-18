@@ -1,4 +1,7 @@
 mod host;
+#[cfg_attr(target_os = "macos", path = "suggestions/macos.rs")]
+#[cfg_attr(not(target_os = "macos"), path = "suggestions/stub.rs")]
+mod suggestions;
 
 #[cfg(target_os = "macos")]
 pub use ardia_webkit::plugin_scripts;

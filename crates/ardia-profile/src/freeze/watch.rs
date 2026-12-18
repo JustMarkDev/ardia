@@ -1,16 +1,126 @@
 #[cfg(test)]
 mod tests;
+pub(super) mod walk;
 #[cfg(target_os = "macos")]
 pub(super) mod worker;
 
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering, fence};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::Thread;
 
 use super::{
-    Captured, MAX_SAMPLES, Pending, RawStack, SAMPLING, Stack, app_active, images, pending,
+    Captured, Frame, IMAGES, Image, Images, MAX_FRAMES, NO_FRAME, Stack, app_active, images,
 };
 use crate::record::{BUSY_SINCE_NS, HANG_EVENT_FLOOR_US};
+
+const MAX_SAMPLES: usize = 3;
+
+impl Images {
+    pub fn resolve(&self, address: u64) -> Frame {
+        [Image::Ardia, Image::Chromium, Image::System]
+            .into_iter()
+            .find_map(|image| {
+                let range = self.range(image)?;
+                (address >= range.low && address < range.high).then(|| Frame {
+                    image,
+                    offset: address - range.low,
+                })
+            })
+            .unwrap_or(NO_FRAME)
+    }
+}
+
+pub(super) fn set_images(images: Images) {
+    *IMAGES.lock().unwrap_or_else(PoisonError::into_inner) = images;
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct RawStack {
+    at_ns: u64,
+    len: usize,
+    addresses: [u64; MAX_FRAMES],
+}
+
+impl RawStack {
+    const EMPTY: RawStack = RawStack {
+        at_ns: 0,
+        len: 0,
+        addresses: [0; MAX_FRAMES],
+    };
+
+    fn resolved(&self, images: &Images) -> Stack {
+        let mut stack = Stack::EMPTY;
+        for address in &self.addresses[..self.len] {
+            stack.frames[usize::from(stack.len)] = images.resolve(*address);
+            stack.len += 1;
+        }
+        stack
+    }
+
+    fn push(&mut self, address: u64) -> bool {
+        match self.addresses.get_mut(self.len) {
+            Some(slot) => {
+                *slot = address;
+                self.len += 1;
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.len
+    }
+}
+
+struct Pending {
+    since_ns: u64,
+    active: Option<bool>,
+    taken: u8,
+    stacks: [RawStack; MAX_SAMPLES],
+    progress: Progress,
+}
+
+impl Pending {
+    const EMPTY: Pending = Pending {
+        since_ns: 0,
+        active: None,
+        taken: 0,
+        stacks: [RawStack::EMPTY; MAX_SAMPLES],
+        progress: Progress::EMPTY,
+    };
+}
+
+static PENDING: Mutex<Pending> = Mutex::new(Pending::EMPTY);
+static SAMPLING: AtomicBool = AtomicBool::new(false);
+
+fn pending() -> MutexGuard<'static, Pending> {
+    PENDING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub(crate) fn take(at_ns: u64) -> Captured {
+    let sampling = SAMPLING.load(Ordering::Acquire);
+    let busy = BUSY_SINCE_NS.load(Ordering::SeqCst);
+    let images = images();
+    let mut pending = pending();
+    let ours = pending.since_ns != 0 && (pending.since_ns == at_ns || pending.since_ns == busy);
+    let kept = usize::from(pending.taken);
+    let mut matched = pending.stacks[..kept]
+        .iter()
+        .filter(|stack| ours && stack.at_ns >= at_ns);
+    let first = matched.next().copied();
+    let samples = u8::from(first.is_some()) + u8::try_from(matched.count()).unwrap_or(u8::MAX);
+    let at_mark = ours.then_some(pending.active).flatten();
+    let active = at_mark.or_else(app_active);
+    if pending.since_ns == at_ns {
+        *pending = Pending::EMPTY;
+    }
+    Captured {
+        app_active: active,
+        samples: sampling.then_some(samples),
+        stack: first.map_or(Stack::EMPTY, |raw| raw.resolved(&images)),
+    }
+}
 
 pub(super) const MARK_NS: u64 = HANG_EVENT_FLOOR_US * 1_000;
 const GAP_NS: u64 = 100_000_000;
@@ -32,14 +142,14 @@ pub(super) trait Sampler {
     fn take(&mut self, out: &mut RawStack) -> Taken;
 }
 
-pub(super) struct Progress {
+struct Progress {
     attempts: u8,
     last_ns: u64,
     live_settled: bool,
 }
 
 impl Progress {
-    pub(super) const EMPTY: Self = Self {
+    const EMPTY: Self = Self {
         attempts: 0,
         last_ns: 0,
         live_settled: false,
@@ -377,7 +487,7 @@ fn report_still_busy(since: u64, now_ns: u64, sampler: &mut impl Sampler) {
 
 #[cfg(test)]
 pub(crate) fn reset_for_tests() {
-    use super::{ACTIVE_UNKNOWN, APP_ACTIVE, Images, set_images};
+    use super::{ACTIVE_UNKNOWN, APP_ACTIVE};
 
     *pending() = Pending::EMPTY;
     APP_ACTIVE.store(ACTIVE_UNKNOWN, Ordering::Relaxed);
