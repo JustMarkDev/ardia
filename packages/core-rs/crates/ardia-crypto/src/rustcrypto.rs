@@ -57,8 +57,9 @@ impl Crypto for RustCrypto {
         buffer: &mut Vec<u8>,
         start: usize,
     ) -> Result<(), CryptoError> {
+        let plain = buffer.get_mut(start..).ok_or(CryptoError::Length)?;
         let tag = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(key))
-            .encrypt_in_place_detached(Nonce::from_slice(nonce), aad, &mut buffer[start..])
+            .encrypt_in_place_detached(Nonce::from_slice(nonce), aad, plain)
             .map_err(|_| CryptoError::Length)?;
         buffer.extend_from_slice(&tag);
         Ok(())

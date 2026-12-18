@@ -77,7 +77,8 @@ pub trait Crypto {
         buffer: &mut Vec<u8>,
         start: usize,
     ) -> Result<(), CryptoError> {
-        let sealed = Self::aes256gcm_seal(key, nonce, aad, &buffer[start..])?;
+        let plain = buffer.get(start..).ok_or(CryptoError::Length)?;
+        let sealed = Self::aes256gcm_seal(key, nonce, aad, plain)?;
         buffer.truncate(start);
         buffer.extend_from_slice(&sealed);
         Ok(())
@@ -126,3 +127,78 @@ pub type Backend = RustCrypto;
 compile_error!(
     "ardia-crypto needs a backend: enable the `rustcrypto` feature, or `boringssl` inside Chromium's GN build"
 );
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct DefaultInPlace;
+
+    impl Crypto for DefaultInPlace {
+        fn sha256(data: &[u8]) -> [u8; DIGEST_BYTES] {
+            Backend::sha256(data)
+        }
+
+        fn hmac_sha256(key: &[u8], parts: &[&[u8]]) -> [u8; DIGEST_BYTES] {
+            Backend::hmac_sha256(key, parts)
+        }
+
+        fn hkdf_sha256(ikm: &[u8], salt: &[u8], info: &[u8], out: &mut [u8]) -> Result<(), CryptoError> {
+            Backend::hkdf_sha256(ikm, salt, info, out)
+        }
+
+        fn aes256gcm_seal(
+            key: &[u8; KEY_BYTES],
+            nonce: &[u8; NONCE_BYTES],
+            aad: &[u8],
+            plain: &[u8],
+        ) -> Result<Vec<u8>, CryptoError> {
+            Backend::aes256gcm_seal(key, nonce, aad, plain)
+        }
+
+        fn aes256gcm_open(
+            key: &[u8; KEY_BYTES],
+            nonce: &[u8; NONCE_BYTES],
+            aad: &[u8],
+            sealed: &[u8],
+        ) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
+            Backend::aes256gcm_open(key, nonce, aad, sealed)
+        }
+
+        fn fill_random(out: &mut [u8]) -> Result<(), CryptoError> {
+            Backend::fill_random(out)
+        }
+
+        #[cfg(feature = "ed25519")]
+        fn ed25519_verify(public_key: &[u8; 32], message: &[u8], signature: &[u8; 64]) -> bool {
+            Backend::ed25519_verify(public_key, message, signature)
+        }
+    }
+
+    fn check_seal_bounds<C: Crypto>() {
+        for original in [b"".as_slice(), b"prefix"] {
+            let mut buffer = original.to_vec();
+            let end = original.len();
+            assert_eq!(
+                C::aes256gcm_seal_in_place(&[0; KEY_BYTES], &[0; NONCE_BYTES], b"", &mut buffer, end + 1),
+                Err(CryptoError::Length)
+            );
+            assert_eq!(buffer, original);
+
+            C::aes256gcm_seal_in_place(&[0; KEY_BYTES], &[0; NONCE_BYTES], b"", &mut buffer, end).unwrap();
+            assert_eq!(&buffer[..end], original);
+            assert_eq!(buffer.len(), end + TAG_BYTES);
+        }
+    }
+
+    #[test]
+    fn default_seal_in_place_checks_start() {
+        check_seal_bounds::<DefaultInPlace>();
+    }
+
+    #[cfg(feature = "rustcrypto")]
+    #[test]
+    fn rustcrypto_seal_in_place_checks_start() {
+        check_seal_bounds::<RustCrypto>();
+    }
+}
