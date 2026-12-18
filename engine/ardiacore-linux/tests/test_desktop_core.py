@@ -73,7 +73,7 @@ class DesktopCoreTests(unittest.TestCase):
 
     def test_the_engine_and_the_gpui_app_agree_on_xdg_settings_desktops_and_link_routers(self):
         core = (LINUX / 'ac_linux_desktop_core.h').read_text()
-        rust = (REPO / 'crates/ardia-app/src/system_setup.rs').read_text()
+        rust = (REPO / 'crates/ardia-app/src/system_setup/mod.rs').read_text()
         for cpp_name, rust_name in (('kXdgSettingsDesktops', 'XDG_SETTINGS_DESKTOPS'), ('kLinkRouters', 'LINK_ROUTERS')):
             cpp_list = re.search(cpp_name + r'\[\] = \{(.*?)\};', core, re.S).group(1)
             rust_list = re.search(rust_name + r': \[[^=]*\] =\s*\[(.*?)\];', rust, re.S).group(1)

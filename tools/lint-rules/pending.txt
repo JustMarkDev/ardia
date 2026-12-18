@@ -33,7 +33,7 @@ process-wide-mutable-static crates/ardia-app/src/engine_cli_counts.rs CLI engine
 process-wide-mutable-static crates/ardia-app/src/extensions.rs extension load-report bookkeeping for this run; per-coordinator, candidate for Bridge
 process-wide-mutable-static crates/ardia-app/src/extensions/staging/mod.rs extension staging bookkeeping for this run; per-coordinator, candidate for Bridge
 process-wide-mutable-static crates/ardia-app/src/import.rs last save time per import folder; per-coordinator, candidate for Bridge
-process-wide-mutable-static crates/ardia-app/src/intro_music.rs the onboarding track playing on the process's one audio output
+process-wide-mutable-static crates/ardia-app/src/intro_music/macos.rs the onboarding track playing on the process's one audio output
 process-wide-mutable-static crates/ardia-app/src/launch_journey.rs the launch timeline of this process run, reported once
 process-wide-mutable-static crates/ardia-app/src/library_actions.rs download flows started from the library; per-coordinator, candidate for Bridge
 process-wide-mutable-static crates/ardia-app/src/link_sources.rs senders of links from other apps waiting to be matched; per-coordinator, candidate for Bridge
@@ -82,7 +82,7 @@ process-wide-mutable-static crates/ardia-webkit/src/telemetry.rs WebKit telemetr
 process-wide-mutable-static crates/ardia-app/src/webui_pages.rs the ardia:// page sampler; per-coordinator, candidate for Bridge
 process-wide-mutable-static crates/ardia-app/src/window_roles.rs ObjC accessibilitySubrole IMP swizzle table for NSWindow classes in the process; process-wide by nature
 smol-timer crates/ardia-app/src/os_secrets/secret_service.rs bounds Secret Service calls on their blocking D-Bus executor, outside GPUI
-process-wide-mutable-static crates/ardia-app/src/system_setup.rs caches the operating system default browser state for all onboarding windows
+process-wide-mutable-static crates/ardia-app/src/system_setup/background.rs caches the operating system default browser state for all onboarding windows
 smol-timer crates/ardia-app/src/notifications_freedesktop.rs bounds D-Bus request time on the notification worker, outside GPUI
 smol-timer crates/ardia-app/src/sync_engine/actions/platform/linux_reauth.rs bounds Polkit D-Bus re-authentication on its blocking executor, outside GPUI
 silent-platform-answer crates/ardia-app/src/settings_services.rs Add Extension from a Link is a text prompt with no Windows or Linux dialog yet (#8231)

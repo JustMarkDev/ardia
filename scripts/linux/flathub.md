@@ -182,7 +182,7 @@ feature completeness.
   reviewers question for any app, so it should stay out of the submission. It is not quick: it needs a wrapper per
   host or the WebExtensions portal, which isn't in xdg-desktop-portal yet.
 - **#3643, default browser.** Not a blocker. The quick, isolated part is UI only: inside a Flatpak (the desktop app
-  already reads `FLATPAK_ID` in `crates/ardia-app/src/system_setup.rs` to resolve its desktop ID), Settings could
+  already reads `FLATPAK_ID` in `crates/ardia-app/src/system_setup/linux.rs` to resolve its desktop ID), Settings could
   replace Set Ardia as Default with a line pointing at the desktop's default-apps settings instead of calling
   `xdg-settings` from inside the sandbox. Reporting whether Ardia is the default from inside the sandbox needs a
   host-side mechanism or portal.

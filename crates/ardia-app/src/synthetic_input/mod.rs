@@ -6,11 +6,8 @@ use serde_json::Value;
 
 mod key_codes;
 mod parser;
-#[cfg(target_os = "macos")]
-#[path = "synthetic_input/macos/mod.rs"]
-mod platform;
-#[cfg(not(target_os = "macos"))]
-#[path = "synthetic_input/fallback.rs"]
+#[cfg_attr(target_os = "macos", path = "macos/mod.rs")]
+#[cfg_attr(not(target_os = "macos"), path = "stub.rs")]
 mod platform;
 
 pub use parser::parse;
@@ -124,9 +121,7 @@ pub struct NativeScroll {
 
 pub(crate) fn needs_appkit_sequence(steps: &[Step]) -> bool {
     steps.iter().any(Step::goes_through_appkit_text_input)
-        || (cfg!(target_os = "macos")
-            && steps.iter().any(|s| s.native().is_some())
-            && steps.iter().any(|s| s.native().is_none()))
+        || platform::needs_mixed_scroll_sequence(steps)
 }
 
 impl Step {
@@ -257,14 +252,6 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn cursor_updates_go_through_appkit() {
-        let steps = parse(&json!({ "type": "cursorUpdate" })).unwrap();
-        assert_eq!(steps, [Step::CursorUpdate]);
-        assert!(steps[0].goes_through_appkit_text_input());
-    }
-
     #[test]
     fn a_click_moves_then_presses_and_releases() {
         let steps = parse(&json!({ "type": "click", "x": 10, "y": 20, "mods": "cmd" })).unwrap();
@@ -304,25 +291,6 @@ mod tests {
         assert_eq!(counts, [(true, 1), (false, 1), (true, 2), (false, 2)]);
         let pressed = parse(&json!({ "type": "down", "x": 10, "y": 20, "clicks": 2 })).unwrap();
         assert!(matches!(pressed[..], [Step::Down { clicks: 2, .. }]));
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn native_scrolls_only_queue_when_no_other_input_needs_to_follow_them() {
-        let steps = parse(&json!({ "actions": [
-            { "type": "scroll", "native": true, "x": 3, "y": 4, "dy": -20 },
-            { "type": "click", "x": 3, "y": 4 },
-            { "type": "scroll", "native": true, "x": 3, "y": 4, "dy": 20 }
-        ]}))
-        .unwrap();
-        assert!(needs_appkit_sequence(&steps));
-        assert!(needs_appkit_sequence(&steps[..4]));
-        assert!(needs_appkit_sequence(&steps[1..]));
-        assert!(!needs_appkit_sequence(&steps[1..4]));
-        assert!(!needs_appkit_sequence(&[
-            steps[0].clone(),
-            steps[4].clone()
-        ]));
     }
 
     #[test]
@@ -397,9 +365,8 @@ mod tests {
         assert!(parse(&json!({ "type": "text", "text": long })).is_err());
     }
 
-    #[test]
-    fn native_keys_carry_appkit_key_codes_and_characters() {
-        let steps = parse(&json!({ "actions": [
+    pub(super) fn native_key_batch() -> Vec<Step> {
+        parse(&json!({ "actions": [
             { "type": "key", "key": "alt-backspace", "native": true },
             { "type": "insert_text", "text": "\u{65E5}", "replacing": [0, 1] },
             { "type": "mark_text", "text": "\u{306B}" },
@@ -407,7 +374,12 @@ mod tests {
             { "type": "click", "x": 4, "y": 5, "clicks": 2, "native": true },
             { "type": "focus_view" }
         ]}))
-        .unwrap();
+        .unwrap()
+    }
+
+    #[test]
+    fn native_keys_carry_appkit_key_codes_and_characters() {
+        let steps = native_key_batch();
         assert_eq!(steps.len(), 10);
         assert!(steps.iter().all(Step::goes_through_appkit_text_input));
         match &steps[0] {
@@ -416,11 +388,6 @@ mod tests {
                 assert_eq!(native_key_code(&keystroke.key), Some(51));
                 let (typed, ignoring) = native_key_characters(keystroke).unwrap();
                 assert_eq!((typed.as_str(), ignoring.as_str()), ("\u{7f}", "\u{7f}"));
-                #[cfg(target_os = "macos")]
-                assert_eq!(
-                    platform::native_key_flags(keystroke),
-                    objc2_app_kit::NSEventModifierFlags::Option
-                );
             }
             other => panic!("expected a native key, got {other:?}"),
         }
@@ -451,15 +418,6 @@ mod tests {
             })
             .collect();
         assert_eq!(clicks, [(1, true), (1, false), (2, true), (2, false)]);
-        #[cfg(target_os = "macos")]
-        {
-            use objc2_app_kit::NSEventModifierFlags as Flags;
-            let left = keystroke("ctrl-shift-left").unwrap();
-            assert_eq!(
-                platform::native_key_flags(&left),
-                Flags::Shift | Flags::Control | Flags::NumericPad | Flags::Function
-            );
-        }
         let ctrl_a = keystroke("ctrl-a").unwrap();
         assert_eq!(native_key_characters(&ctrl_a).unwrap().0, "\u{1}");
         assert!(parse(&json!({ "type": "key", "key": "f13", "native": true })).is_err());

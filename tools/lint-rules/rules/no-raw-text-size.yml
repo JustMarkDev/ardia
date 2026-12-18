@@ -15,7 +15,6 @@ ignores:
   - crates/**/*_tests.rs
   - crates/ardia-app/src/capture/**
   - crates/ardia-app/src/recorder.rs
-  - crates/ardia-app/src/synthetic_input.rs
   - crates/ardia-app/src/synthetic_input/**
   - crates/ardia-app/src/race_lab/**
   - crates/ardia-app/src/menu_test.rs

@@ -1,0 +1,161 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use ardia_ui::{OnboardingSystem, OnboardingSystemChoice};
+use parking_lot::Mutex;
+
+use super::PlatformSystem;
+
+#[derive(Default)]
+struct ProbeCache {
+    generation: u64,
+    queued_apply: u64,
+    published_apply: u64,
+    answer: Option<OnboardingSystem>,
+}
+
+impl ProbeCache {
+    fn refreshed(&mut self, generation: u64, answer: OnboardingSystem) {
+        if self.generation == generation {
+            self.answer = Some(answer);
+        }
+    }
+
+    fn queue_apply(&mut self) -> u64 {
+        self.queued_apply += 1;
+        self.queued_apply
+    }
+
+    fn applied(&mut self, sequence: u64, answer: OnboardingSystem) {
+        if sequence > self.published_apply {
+            self.published_apply = sequence;
+            self.generation += 1;
+            self.answer = Some(answer);
+        }
+    }
+}
+
+static PROBED: Mutex<ProbeCache> = Mutex::new(ProbeCache {
+    generation: 0,
+    queued_apply: 0,
+    published_apply: 0,
+    answer: None,
+});
+static PROBING: AtomicBool = AtomicBool::new(false);
+
+fn refresh() {
+    if PROBING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let generation = PROBED.lock().generation;
+    let started = crate::counted::thread_under(
+        "ardia-default-browser",
+        crate::counted::token(),
+        move || {
+            let answer = super::probe(&PlatformSystem);
+            PROBED.lock().refreshed(generation, answer);
+            PROBING.store(false, Ordering::Release);
+        },
+    );
+    if started.is_err() {
+        PROBING.store(false, Ordering::Release);
+    }
+}
+
+const FIRST_ANSWER_WAIT: std::time::Duration = std::time::Duration::from_millis(1500);
+
+pub fn probed() -> OnboardingSystem {
+    refresh();
+    let started = std::time::Instant::now();
+    loop {
+        if let Some(answer) = PROBED.lock().answer {
+            return answer;
+        }
+        if started.elapsed() >= FIRST_ANSWER_WAIT || !PROBING.load(Ordering::Acquire) {
+            return OnboardingSystem::default();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+pub fn apply(choice: OnboardingSystemChoice, allowed: bool, data_dir: Option<std::path::PathBuf>) {
+    let sequence = PROBED.lock().queue_apply();
+    let started = crate::counted::thread_under(
+        "ardia-default-browser",
+        crate::counted::token(),
+        move || {
+            let calls = PlatformSystem;
+            let before = super::probe(&calls);
+            let applied = super::apply(&calls, choice, before, allowed);
+            let asked_for_trial =
+                allowed && choice.set_default && choice.trial && !before.is_default;
+            let became_default = applied.became_default
+                || (asked_for_trial && super::platform::confirmed_default(&calls));
+            if became_default
+                && choice.trial
+                && let Some(dir) = data_dir
+            {
+                crate::onboarding_doc::record_trial(&dir, ardia_state::store::now_ms());
+            }
+            let answer = super::probe(&calls);
+            PROBED.lock().applied(sequence, answer);
+        },
+    );
+    if let Err(problem) = started {
+        log::warn!("[system] the default-browser choice wasn't applied: {problem}");
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn an_older_apply_cannot_overwrite_a_newer_default_status() {
+    let mut cache = ProbeCache::default();
+    let is_default = OnboardingSystem {
+        is_default: true,
+        ..OnboardingSystem::default()
+    };
+    let old_answer = OnboardingSystem::default();
+
+    let older = cache.queue_apply();
+    let newer = cache.queue_apply();
+    cache.applied(newer, is_default);
+    let published = cache.generation;
+    cache.applied(older, old_answer);
+    assert_eq!(cache.answer, Some(is_default));
+    assert_eq!(cache.generation, published);
+}
+
+#[cfg(test)]
+#[test]
+fn a_refresh_started_before_apply_cannot_overwrite_its_result() {
+    let mut cache = ProbeCache::default();
+    let stale = cache.generation;
+    let is_default = OnboardingSystem {
+        is_default: true,
+        ..OnboardingSystem::default()
+    };
+    let not_default = OnboardingSystem::default();
+
+    let apply = cache.queue_apply();
+    cache.applied(apply, is_default);
+    cache.refreshed(stale, not_default);
+    assert_eq!(cache.answer, Some(is_default));
+
+    cache.refreshed(cache.generation, not_default);
+    assert_eq!(cache.answer, Some(not_default));
+}
+
+#[cfg(test)]
+#[test]
+fn the_desktop_probe_answers_without_a_dock_and_matches_system_probe_login() {
+    use super::{LoginStatus, SystemCalls, login_status_from_probe, probe};
+
+    let calls = PlatformSystem;
+    assert_eq!(calls.in_dock(), None);
+    assert_eq!(calls.login_status(), login_status_from_probe());
+    let probed = probe(&calls);
+    assert!(!probed.dock_available);
+    assert_eq!(
+        probed.login_enabled,
+        login_status_from_probe() == LoginStatus::Enabled
+    );
+}
