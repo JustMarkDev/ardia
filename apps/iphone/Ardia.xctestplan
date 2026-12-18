@@ -30,6 +30,14 @@
       "parallelizable": true,
       "target": {
         "containerPath": "container:ArdiaUI",
+        "identifier": "ArdiaWebTests",
+        "name": "ArdiaWebTests"
+      }
+    },
+    {
+      "parallelizable": true,
+      "target": {
+        "containerPath": "container:ArdiaUI",
         "identifier": "ArdiaPageMenuTests",
         "name": "ArdiaPageMenuTests"
       }

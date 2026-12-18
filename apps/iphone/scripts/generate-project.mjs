@@ -16,7 +16,7 @@ const IDENTITIES = {
   fixture: { bundleRoot: "com.shivamhwp.ardiaupgrade", appGroup: "group.com.shivamhwp.ardiaupgrade", urlScheme: "ardiaupgrade", displayName: "Ardia Upgrade" },
 };
 const DEFAULT_IDENTITY = "isolated";
-const TEST_TARGETS = ["ArdiaDesignTests", "ArdiaShellTests", "ArdiaPageMenuTests", "ArdiaSettingsTests", "ArdiaOnboardingTests", "ArdiaSystemTests"];
+const TEST_TARGETS = ["ArdiaDesignTests", "ArdiaShellTests", "ArdiaWebTests", "ArdiaPageMenuTests", "ArdiaSettingsTests", "ArdiaOnboardingTests", "ArdiaSystemTests"];
 
 const id = (...parts) => createHash("sha256").update(parts.join("/")).digest("hex").slice(0, 24).toUpperCase();
 

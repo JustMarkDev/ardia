@@ -52,6 +52,9 @@ nonisolated public enum PageScripts {
     listen('enterpictureinpicture', null, true);
     listen('leavepictureinpicture', null, true);
     listen('timeupdate', null, false);
+    document.addEventListener('webkitendfullscreen', (event) => {
+      if (event.isTrusted && event.target instanceof HTMLVideoElement) post('videoFullscreenEnded');
+    }, true);
   })();
   """#
 

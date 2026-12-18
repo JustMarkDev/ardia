@@ -1694,6 +1694,18 @@
       "detected": false
     },
     {
+      "id": "iphone-page-media:videoFullscreenEnded",
+      "source": "frame",
+      "guard": "The isolated media script accepts only trusted webkitendfullscreen events from video elements. WebTab checks the sending web view, content world and exact signal. Only the current container can restore that same view after WebKit leaves fullscreen. The signal cannot navigate, select a tab or start playback.",
+      "checks": [
+        "apps/iphone/ArdiaUI/Sources/ArdiaWeb/Host/WebTab.swift#private func receiveMedia",
+        "apps/iphone/ArdiaUI/Sources/ArdiaWeb/Host/WebPageView.swift#func showInline",
+        "apps/iphone/ArdiaUI/Tests/ArdiaWebTests/MediaReporterTests.swift#onlyTrustedVideoExitsRequestAnInlinePageEvenWhenMuted",
+        "apps/iphone/ArdiaUI/Tests/ArdiaWebTests/FullscreenReturnTests.swift#onlyTheCurrentHostCanReclaimThePageAfterExit"
+      ],
+      "detected": false
+    },
+    {
       "id": "phone-page-media:ardiaMedia",
       "source": "main-world",
       "guard": "iPhone: the page media script's messages come from the page world, which the page can rewrite, so WebMedia treats every field as the page's own claim: PageMediaMessage.parse takes only the media, left, hello, gone and undone types with a 6 to 16 character lowercase token, a known state or outcome, and for media and hello a keepsPlaying that must be a real boolean or is dropped; hello and gone only add or remove that token's frame in WebMedia's per-page list of at most 16 known frames, and a hello or report whose keepsPlaying differs from the setting only makes WebMedia send that frame the setting through PageMediaCommand.keepPlaying, so a page can learn the setting but never change it; the answer a frame gives to the departure's depart command is taken only as a whole count from 1 to 1000 (PageMediaDeparture.pausedCount; negative, NaN, infinite, boolean or non-number answers are 0) and the departure run adds counts with saturation, so a page can't overflow it; an undone report takes its generation, resumed and refused only as whole counts (generation 1 to 2^31-1, the others 0 to 1000, through the same reader) and is dropped when none of them counts, and it only ever adds to a usage count once per page and departure; PageMediaReport.parse clamps durations to a week, positions to the duration, rates to 16 and play counts, takes only real booleans, keeps titles and artists to one 200-character line without control, format or separator characters, and artwork only as a plain https address without credentials, spaces or non-ASCII; a message is tied to the page by its web view, never by anything it says. Commands go back only through PageMediaCommand's fixed scripts carrying a checked token, an offered skip length, a departure generation and Ardia's own uptime clock, all integers native made, so nothing the page sent is ever evaluated. The JS side keeps only https artwork, finite numbers and 200-character text (nowPlaying.mediaFromEvent) and never loads artwork for an Incognito tab",

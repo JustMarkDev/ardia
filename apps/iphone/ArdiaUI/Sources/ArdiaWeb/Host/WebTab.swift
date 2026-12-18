@@ -11,6 +11,7 @@ public final class WebTab: NSObject {
   public private(set) var lastShown = ContinuousClock.now
   public private(set) var isPeek: Bool
   weak var session: WebSession?
+  weak var pageContainer: PageContainerView?
 
   private var observations: [NSKeyValueObservation] = []
   private var scrollTracker = ScrollDirectionTracker()
@@ -272,9 +273,13 @@ public final class WebTab: NSObject {
     }
   }
 
-  func movedToWindow(_ inWindow: Bool) {
+  func movedToWindow(_ inWindow: Bool, returningFromFullscreen: Bool = false) {
     screenProbe?.cancel()
     screenProbe = nil
+    if returningFromFullscreen, inWindow, state.hasPainted {
+      if !state.isOnScreen { state.isOnScreen = true }
+      return
+    }
     if state.isOnScreen { state.isOnScreen = false }
     if inWindow { probeScreen() }
   }
@@ -313,6 +318,7 @@ public final class WebTab: NSObject {
   }
 
   private func apply(_ wanted: UIEdgeInsets, to webView: WKWebView, previousTop: CGFloat) {
+    guard webView.fullscreenState == .notInFullscreen else { return }
     if webView.obscuredContentInsets != wanted { webView.obscuredContentInsets = wanted }
     let viewportInset = UIEdgeInsets(top: 0, left: 0, bottom: wanted.bottom, right: 0)
     if webView.minimumViewportInset != viewportInset { webView.setMinimumViewportInset(viewportInset, maximumViewportInset: viewportInset) }
@@ -382,6 +388,11 @@ public final class WebTab: NSObject {
   private func teardown(_ view: WKWebView) {
     observations.forEach { $0.invalidate() }
     observations.removeAll()
+    pageContainer = nil
+    state.isFullscreen = false
+    if view.fullscreenState != .notInFullscreen {
+      view.closeAllMediaPresentations { [weak view] in view?.removeFromSuperview() }
+    }
     view.stopLoading()
     view.navigationDelegate = nil
     view.uiDelegate = nil
@@ -432,7 +443,16 @@ public final class WebTab: NSObject {
     }
     watch(\.fullscreenState) { tab, view in
       let fullscreen = view.fullscreenState != .notInFullscreen
-      if tab.state.isFullscreen != fullscreen { tab.state.isFullscreen = fullscreen }
+      guard tab.state.isFullscreen != fullscreen else { return }
+      tab.state.isFullscreen = fullscreen
+      if !fullscreen { tab.returnFromFullscreen(view) }
+    }
+  }
+
+  private func returnFromFullscreen(_ view: WKWebView) {
+    Task { @MainActor [weak self, weak view] in
+      guard let self, let view, self.webView === view else { return }
+      self.pageContainer?.showInline(view, returningFromFullscreen: true)
     }
   }
 
@@ -511,7 +531,12 @@ public final class WebTab: NSObject {
   }
 
   private func receiveMedia(_ message: WKScriptMessage) {
-    guard message.webView === webView, message.world.name == PageScripts.mediaWorldName, let report = MediaReport.parse(message.body) else { return }
+    guard let webView, message.webView === webView, message.world.name == PageScripts.mediaWorldName else { return }
+    if message.body as? String == "videoFullscreenEnded" {
+      returnFromFullscreen(webView)
+      return
+    }
+    guard let report = MediaReport.parse(message.body) else { return }
     let next = MediaReport.shown(report, replacing: reportedMedia)
     if next != nil { mediaFrame = message.frameInfo }
     let wasFloating = reportedMedia?.inPictureInPicture == true

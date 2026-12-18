@@ -47,6 +47,20 @@ import Testing
     #expect(context.evaluateScript("bodies[2].pip + ',' + bodies[2].state").toString() == "false,paused")
   }
 
+  @Test func onlyTrustedVideoExitsRequestAnInlinePageEvenWhenMuted() throws {
+    let context = try context()
+    context.evaluateScript("""
+      var video = new HTMLVideoElement();
+      video.muted = true;
+      listeners.webkitendfullscreen({target: video, isTrusted: false});
+      listeners.webkitendfullscreen({target: new HTMLMediaElement(), isTrusted: true});
+      listeners.webkitendfullscreen({target: video, isTrusted: true});
+      """)
+    #expect(context.exception == nil)
+    #expect(context.evaluateScript("bodies.length").toInt32() == 1)
+    #expect(context.evaluateScript("bodies[0]").toString() == "videoFullscreenEnded")
+  }
+
   func run(_ command: MediaCommand, on setup: String) throws -> JSContext {
     let context = try context()
     context.evaluateScript(setup)

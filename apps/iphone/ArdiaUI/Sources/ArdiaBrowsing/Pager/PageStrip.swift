@@ -110,6 +110,7 @@ private struct SnapshotFace: View {
         Favicon(image: nil, pageURL: core.url, size: FaviconSize.placeholder)
       }
     }
+    .allowsHitTesting(false)
   }
 }
 #endif
