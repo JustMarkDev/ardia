@@ -9,6 +9,10 @@ license = "Apache-2.0"
 path = "src/gpui_macos.rs"
 doctest = false
 
+[[test]]
+name = "window_zoom"
+harness = false
+
 [features]
 default = ["gpui/default"]
 bench-support = ["gpui/bench-support", "gpui_apple/bench-support"]

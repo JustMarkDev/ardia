@@ -1,7 +1,7 @@
 use crate::{ActivityGuard, App, PlatformDispatcher, PlatformScheduler};
 #[cfg(not(target_family = "wasm"))]
 use futures::channel::mpsc;
-use futures::prelude::*;
+use futures::{future::LocalBoxFuture, prelude::*};
 use gpui_util::{TryFutureExt, TryFutureExtBacktrace};
 use scheduler::Instant;
 use scheduler::Scheduler;
@@ -379,7 +379,12 @@ impl ForegroundExecutor {
     where
         R: 'static,
     {
-        self.inner.spawn(future.boxed_local())
+        self.spawn_boxed(future.boxed_local())
+    }
+
+    #[track_caller]
+    pub(crate) fn spawn_boxed<R: 'static>(&self, future: LocalBoxFuture<'static, R>) -> Task<R> {
+        self.inner.spawn(future)
     }
 
     /// Enqueues the given Task to run on the main thread with the given priority.

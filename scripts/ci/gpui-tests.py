@@ -52,6 +52,7 @@ MACOS_HARNESSES = {
         "framework_load",
     ),
     "ardia-ui": ("scale", "shots"),
+    "gpui_macos": ("window_zoom",),
 }
 NON_MACOS_HARNESSES = {
     "ardia-app": frozenset({"refusal_dialog_attached"}),
@@ -68,7 +69,7 @@ WINDOWS_HARNESSES = (
     ("ardia-app-host", "fake_engine"),
 )
 WINDOWS_PLATFORM_HARNESSES = (("gpui_platform", "attached_windows"),)
-MACOS_HEADLESS_HARNESSES = frozenset({("ardia-ui", "scale"), ("ardia-ui", "shots")})
+MACOS_HEADLESS_HARNESSES = frozenset({("ardia-ui", "scale"), ("ardia-ui", "shots"), ("gpui_macos", "window_zoom")})
 MACOS_OWN_LANE_HARNESSES = frozenset({("ardia-app", "webkit_native"), ("ardia-app", "webkit_tab_stores")})
 MACOS_SCALE_PARTS = ("owner", "auto-hiding-sidebar", "tabs-on-top")
 WINDOWS_RACE_LAB_PREFIX = "race_lab::"
@@ -151,6 +152,8 @@ def expected_macos_harnesses(packages, *, run_visual=False, run_attached=False, 
         harnesses += [("ardia-app", name) for name in MACOS_HARNESSES["ardia-app"]]
     if "ardia-engine" in packages:
         harnesses += [("ardia-engine", name) for name in MACOS_HARNESSES["ardia-engine"]]
+    if "gpui_macos" in packages:
+        harnesses += [("gpui_macos", name) for name in MACOS_HARNESSES["gpui_macos"]]
     if run_visual and "ardia-ui" in packages:
         harnesses += [("ardia-ui", name) for name in MACOS_HARNESSES["ardia-ui"]]
     if run_attached:

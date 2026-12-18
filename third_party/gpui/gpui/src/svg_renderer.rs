@@ -130,6 +130,15 @@ pub struct SvgRenderer {
 #[expect(missing_docs)]
 pub struct ParsedSvg(usvg::Tree);
 
+#[cfg(feature = "svg")]
+impl ParsedSvg {
+    #[expect(missing_docs)]
+    pub fn intrinsic_size(&self) -> Size<f32> {
+        let dimensions = self.0.size();
+        Size::new(dimensions.width(), dimensions.height())
+    }
+}
+
 #[cfg(not(feature = "svg"))]
 #[expect(missing_docs)]
 pub struct ParsedSvg(());
@@ -697,6 +706,16 @@ mod tests {
             )
             .unwrap();
         assert!(!has_image(svg.0.root()), "an embedded image is dropped");
+    }
+
+    #[test]
+    fn parsed_svg_reports_its_declared_size() -> Result<()> {
+        let renderer = SvgRenderer::new(Arc::new(()));
+        let svg = renderer.parse_svg(
+            br#"<svg xmlns="http://www.w3.org/2000/svg" width="48" height="24" viewBox="0 0 8 4"/>"#,
+        )?;
+        assert_eq!(svg.intrinsic_size(), Size::new(48., 24.));
+        Ok(())
     }
 
     #[test]

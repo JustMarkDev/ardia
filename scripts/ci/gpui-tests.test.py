@@ -214,6 +214,22 @@ class CoverageTest(unittest.TestCase):
             selected | {portable}, {"ardia-ui/ardia_ui/ignored"}, selected,
         ))
 
+    def test_focused_macos_runs_window_zoom_once_outside_nextest(self):
+        macos = self.reports / "macos.json"
+        pair = ("gpui_macos", "window_zoom")
+        exe = self.reports / "window_zoom"
+        listed = ({"rust-suites": {}}, set(), set(), {}, [])
+        with patch.object(gpui, "build_all_tests", return_value=({pair: (exe, self.reports)}, [])) as build, \
+                patch.object(gpui, "list_nextest", return_value=listed) as listing, \
+                patch.object(gpui, "run_harness_binary", return_value="") as run, contextlib.redirect_stdout(io.StringIO()):
+            gpui.run_macos(["gpui_macos"], macos)
+        build.assert_called_once()
+        self.assertEqual(build.call_args.args[1], [pair])
+        self.assertEqual(build.call_args.kwargs["target_flags"], ["--lib", "--test", "window_zoom"])
+        self.assertIn(" - (binary_id(=gpui_macos::window_zoom))", listing.call_args.kwargs["filter_expr"])
+        run.assert_called_once_with(exe, self.reports, capture_output=True)
+        self.assertEqual(json.loads(macos.read_text())["passed"], ["gpui_macos/window_zoom/@harness"])
+
     def test_macos_batches_sharing_a_serial_group_cannot_overlap(self):
         for pattern in ("bundle_script::", "secret_service"):
             library = {f"demo/demo/tests::{pattern}one"}
@@ -452,12 +468,13 @@ class DiscoveryTest(unittest.TestCase):
         ))
 
     def test_expected_macos_harnesses_cover_every_workspace_custom_harness(self):
-        crates = sorted(path.name for path in (gpui.REPO / "crates").iterdir() if (path / "Cargo.toml").exists())
+        crates = sorted(gpui.workspace_packages())
         harnesses = gpui.expected_macos_harnesses(crates, run_visual=True, run_attached=True)
         self.assertIn(("ardia-engine", "appkit_main_thread"), harnesses)
         self.assertIn(("ardia-engine", "framework_load"), harnesses)
         self.assertIn(("ardia-app", "webkit_native"), harnesses)
         self.assertIn(("ardia-ui", "shots"), harnesses)
+        self.assertIn(("gpui_macos", "window_zoom"), harnesses)
         self.assertIn(("gpui_platform", "attached_macos"), harnesses)
         self.assertNotIn(("ardia-app", "refusal_dialog_attached"), harnesses)
         self.assertNotIn(("ardia-app-host", "fake_engine"), harnesses)
@@ -2072,6 +2089,9 @@ class ScopeTest(unittest.TestCase):
                 if platform == "macos":
                     expected.add("gpui_apple")
                 self.assertEqual(set(scope["windows_test_crates_csv" if platform == "windows" else f"{platform}_crates_csv"].split(",")), expected)
+            macos = scope["macos_crates_csv"].split(",")
+            harnesses = gpui.expected_macos_harnesses(macos)
+            self.assertEqual(gpui.split_macos_harnesses(harnesses), ([("gpui_macos", "window_zoom")], [], [], []))
         self.assertEqual(gpui.manifest_custom_harnesses("gpui_platform"), {
             "attached_linux", "attached_windows", "attached_macos",
         })
