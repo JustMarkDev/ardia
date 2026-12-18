@@ -2753,9 +2753,14 @@ impl AppCoordinator {
         if let Some(window) = sheltered {
             let placeholder = self.bridge.lock().placeholders.remove(&window);
             if let Some(placeholder) = placeholder {
-                self.dispatch_quietly(Action::CloseTabs {
-                    tabs: vec![placeholder],
-                    last_closes_window: true,
+                let alone = self.store.snapshot().closing_closes_window(&placeholder);
+                self.dispatch_quietly(if alone {
+                    Action::CloseWindow { window }
+                } else {
+                    Action::CloseTabs {
+                        tabs: vec![placeholder],
+                        last_closes_window: false,
+                    }
                 });
             }
             return;

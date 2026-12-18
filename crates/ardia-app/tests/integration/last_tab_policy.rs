@@ -1,9 +1,10 @@
 use ardia_app::CoordinatorConfig;
 use ardia_app::close_warnings::leaves_empty_window;
-use ardia_engine::MockBrowserEngine;
-use ardia_state::actions::Action;
+use ardia_app::control_scope::ControlScope;
+use ardia_engine::{Adoption, BrowserEngine, EngineEvent, EngineTabId, MockBrowserEngine};
+use ardia_state::actions::{Action, NewTab};
 use ardia_state::settings::SettingsPatch;
-use ardia_state::windows::CommandBarState;
+use ardia_state::windows::{CommandBarState, WindowKind};
 use ardia_state::{TabId, WindowId};
 use serde_json::json;
 
@@ -99,4 +100,92 @@ fn a_cmd_w_waiting_on_beforeunload_keeps_the_window_after_the_other_tab_closes()
             .active_tab(window.as_str())
             .is_some_and(|t| state.is_empty_card_tab(t))
     );
+}
+
+fn private_page_sheltered_unadopted(h: &Harness) -> (WindowId, EngineTabId) {
+    let main = h.window();
+    let first_private = h
+        .act(Action::OpenWindow {
+            kind: WindowKind::Incognito,
+            profile: None,
+            url: None,
+            frame: None,
+        })
+        .window
+        .expect("a private window");
+    h.pump();
+    let private_page = h.open(&first_private, "https://private.example/");
+    let private_profile = h
+        .engine
+        .tab_info(h.live(&private_page))
+        .unwrap()
+        .profile
+        .expect("a private engine profile");
+    let main_engine = h.app.engine_window(&main).expect("main window attached");
+    let before = h.windows(WindowKind::Incognito);
+    let stray = h
+        .engine
+        .simulate_extension_tab(main_engine, private_profile, "https://stray.example/")
+        .unwrap();
+    h.engine.force_adoption(stray, Some(Adoption::Busy));
+    h.pump();
+    let shelter = h
+        .windows(WindowKind::Incognito)
+        .into_iter()
+        .find(|w| !before.contains(w))
+        .expect("the private page gets its own private window");
+    (shelter, stray)
+}
+
+#[test]
+fn a_private_page_closing_before_adoption_closes_its_temporary_window_under_never() {
+    let _scope = ControlScope::isolated();
+    let h = harness(Some(false));
+    let (shelter, stray) = private_page_sheltered_unadopted(&h);
+    assert_eq!(h.state().window(shelter.as_str()).unwrap().tab_ids.len(), 1);
+    let closed_windows = h.state().closed.windows.len();
+    h.engine.emit(EngineEvent::TabWillClose { tab: stray });
+    h.pump();
+    let state = h.state();
+    assert!(
+        state.window(shelter.as_str()).is_none(),
+        "the temporary window stayed open with a New Tab"
+    );
+    assert_eq!(state.closed.windows.len(), closed_windows);
+}
+
+#[test]
+fn a_private_page_closing_before_adoption_keeps_other_tabs_in_its_temporary_window() {
+    let _scope = ControlScope::isolated();
+    let h = harness(Some(false));
+    let (shelter, stray) = private_page_sheltered_unadopted(&h);
+    let placeholder = h.state().window(shelter.as_str()).unwrap().tab_ids[0].clone();
+    let kept = h.open(&shelter, "https://kept.example/");
+    h.engine.emit(EngineEvent::TabWillClose { tab: stray });
+    h.pump();
+    let state = h.state();
+    assert!(state.tab(placeholder.as_str()).is_none());
+    assert_eq!(
+        state.window(shelter.as_str()).map(|w| w.tab_ids.clone()),
+        Some(vec![kept])
+    );
+}
+
+#[test]
+fn a_private_page_closing_before_adoption_closes_a_temporary_window_left_with_a_hidden_new_tab() {
+    let _scope = ControlScope::isolated();
+    let h = harness(Some(false));
+    h.settings(SettingsPatch::new().set("newTabOpens", "commandBar"));
+    let (shelter, stray) = private_page_sheltered_unadopted(&h);
+    h.act(Action::NewTab {
+        window: shelter.clone(),
+        tab: NewTab::default(),
+    });
+    let state = h.state();
+    let tabs = &state.window(shelter.as_str()).unwrap().tab_ids;
+    assert_eq!(tabs.len(), 2);
+    assert!(state.hidden_empty_card(state.tab(tabs[1].as_str()).unwrap()));
+    h.engine.emit(EngineEvent::TabWillClose { tab: stray });
+    h.pump();
+    assert!(h.state().window(shelter.as_str()).is_none());
 }

@@ -699,7 +699,7 @@ impl BrowserState {
         tab.is_unloaded() || self.hidden_empty_card(tab)
     }
 
-    fn closing_closes_window(&self, tab: &TabId) -> bool {
+    pub fn closing_closes_window(&self, tab: &TabId) -> bool {
         let Some(listed) = self.tab(tab.as_str()) else {
             return false;
         };
