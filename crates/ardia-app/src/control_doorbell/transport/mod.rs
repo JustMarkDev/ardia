@@ -15,6 +15,7 @@ pub use unix::{peer_hung_up, peer_left};
 pub(super) use windows::PeerHandle;
 
 pub(super) trait IpcTransport {
+    const FULL_CODE: &'static str = "refused";
     const CONNECTION_TOKENS_ONLY: bool;
     const DETACH_ON_STOP: bool;
 

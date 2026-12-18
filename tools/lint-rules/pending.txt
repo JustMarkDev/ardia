@@ -63,7 +63,7 @@ process-wide-mutable-static crates/ardia-app/src/linux_update_kind.rs the progra
 process-wide-mutable-static crates/ardia-app/src/webkit/autofill.rs WebKit autofill book; per-coordinator, candidate for Bridge
 process-wide-mutable-static crates/ardia-webkit/src/certs.rs certificate transport writes for the process's WebKit network session
 process-wide-mutable-static crates/ardia-webkit/src/context_menu.rs WebKit context-menu search engine label and test dump path; per-coordinator, candidate for Bridge
-process-wide-mutable-static crates/ardia-webkit/src/downloads.rs WebKit download services set up once per process
+process-wide-mutable-static crates/ardia-webkit/src/downloads/macos/mod.rs WebKit download services set up once per process
 process-wide-mutable-static crates/ardia-webkit/src/file_panel.rs WebKit file-panel answerer hook installed once per process; candidate for Bridge
 process-wide-mutable-static crates/ardia-app/src/webkit/logins.rs WebKit login book; per-coordinator, candidate for Bridge
 process-wide-mutable-static crates/ardia-app/src/webkit/media.rs WebKit media book; per-coordinator, candidate for Bridge
@@ -86,7 +86,7 @@ process-wide-mutable-static crates/ardia-app/src/system_setup.rs caches the oper
 smol-timer crates/ardia-app/src/notifications_freedesktop.rs bounds D-Bus request time on the notification worker, outside GPUI
 smol-timer crates/ardia-app/src/sync_engine/actions/platform/linux_reauth.rs bounds Polkit D-Bus re-authentication on its blocking executor, outside GPUI
 silent-platform-answer crates/ardia-app/src/settings_services.rs Add Extension from a Link is a text prompt with no Windows or Linux dialog yet (#8231)
-no-pointer-address-map-key crates/ardia-webkit/src/page.rs the plain-Escape set moves off raw web view addresses to an id the view owns (#8631)
+no-pointer-address-map-key crates/ardia-webkit/src/page/macos/lifecycle.rs the plain-Escape set moves off raw web view addresses to an id the view owns (#8631)
 no-pointer-address-map-key crates/ardia-webkit/src/notification_workers.rs worker delegates move off raw data store addresses to an id the store owns (#8631)
 process-wide-mutable-static crates/ardia-app/src/dev_hot_tokens.rs the debug-only dev-tokens.json watcher and its relay into the app: one tokens file per process, feeding the process-wide ardia_theme::dev_tokens store
 no-raw-color-literal crates/ardia-shell/src/style.rs the plugin class compiler maps the CSS keywords white and black and the shadow-* presets to fixed colors; they are plugin author vocabulary, not Ardia chrome, until shadow-* resolves through ardia_theme::tokens::shadow

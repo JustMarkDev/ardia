@@ -651,8 +651,8 @@
       "checks": [
         "crates/ardia-app/src/ipc/devtools.rs#read_devtools_endpoint_for_connection",
         "crates/ardia-app/src/ipc/platform/windows.rs#DEVTOOLS_REVOKE_CALL",
-        "crates/ardia-app/src/control_doorbell.rs#control_token_scope",
-        "crates/ardia-app/src/control_doorbell.rs#revoke_devtools_grant",
+        "crates/ardia-app/src/control_doorbell/coordinator.rs#claim_control_token_scope",
+        "crates/ardia-app/src/control_doorbell/coordinator.rs#revoke_devtools_grant",
         "engine/chromium/src/chrome/browser/ardia/ac_cli_token_grants.cc#GrantFor"
       ],
       "detected": false
@@ -1348,8 +1348,8 @@
       "checks": [
         "crates/ardia-app/src/control_peer/linux.rs#pub fn launched_from_own_install(",
         "crates/ardia-app/src/control_peer/tests/linux.rs#a_launch_from_the_browsers_own_install_folder_is_its_own_code_across_an_update",
-        "crates/ardia-app/src/control_doorbell.rs#a_linux_launch_after_an_update_replaced_the_running_browser_still_hands_off_links",
-        "crates/ardia-app/src/control_doorbell.rs#a_linux_relaunch_can_open_links_without_program_access",
+        "crates/ardia-app/src/control_doorbell/tests/linux.rs#a_linux_launch_after_an_update_replaced_the_running_browser_still_hands_off_links",
+        "crates/ardia-app/src/control_doorbell/tests/linux.rs#a_linux_relaunch_can_open_links_without_program_access",
         "crates/ardia-app/src/launch_open.rs#pub fn opens_launch_links",
         "crates/ardia-app/src/launch_open.rs#fn launch_window_target",
         "crates/ardia-app/src/launch_open.rs#a_launch_window_refuses_scripts_and_bad_params_without_opening_anything",
@@ -1382,8 +1382,8 @@
         "crates/ardia-app/src/control_peer/tests/linux.rs#a_reused_linux_pid_is_never_keyed_as_the_new_process",
         "crates/ardia-app/src/control_peer/tests/linux.rs#hashing_refuses_special_unlinked_and_oversized_files",
         "crates/ardia-app/src/control_peer/tests/linux.rs#linux_names_its_own_executable_by_path_without_reading_it",
-        "crates/ardia-app/src/control_doorbell.rs#a_linux_program_can_be_remembered_and_its_changed_file_is_asked_about_again",
-        "crates/ardia-app/src/control_doorbell.rs#a_deleted_linux_program_is_only_offered_allow_once_and_nothing_is_saved"
+        "crates/ardia-app/src/control_doorbell/tests/linux.rs#a_linux_program_can_be_remembered_and_its_changed_file_is_asked_about_again",
+        "crates/ardia-app/src/control_doorbell/tests/linux.rs#a_deleted_linux_program_is_only_offered_allow_once_and_nothing_is_saved"
       ],
       "detected": false
     },
@@ -1736,11 +1736,11 @@
       "count": 1
     },
     {
-      "id": "rust-webkit-handler:ardia-webkit/src/page.rs",
+      "id": "rust-webkit-handler:ardia-webkit/src/page/macos/mod.rs",
       "source": "page",
       "guard": "route_message hands service kinds to webkit::services::route, then takes only a main-frame body of at most 64 KiB (message_json) that page_message parses as the icons kind (http and https links, at most 16) or the theme kind (an uppercase #RRGGBB colour with a meta, header or background source, else the reported theme is cleared), and a theme never from a document committed as an error page; everything else is dropped",
       "checks": [
-        "crates/ardia-webkit/src/page.rs#fn route_message",
+        "crates/ardia-webkit/src/page/macos/mod.rs#fn route_message",
         "crates/ardia-webkit/src/page.rs#pub fn page_message"
       ],
       "count": 1

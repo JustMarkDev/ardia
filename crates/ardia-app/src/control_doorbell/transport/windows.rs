@@ -6,6 +6,7 @@ use crate::ipc::socket::{Pipe, hang_up};
 pub(in crate::control_doorbell) struct PeerHandle(Pipe);
 
 impl IpcTransport for PeerHandle {
+    const FULL_CODE: &'static str = "busy";
     const CONNECTION_TOKENS_ONLY: bool = true;
     const DETACH_ON_STOP: bool = true;
 
