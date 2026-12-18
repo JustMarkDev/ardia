@@ -1136,7 +1136,7 @@ impl PaneOverlays {
                 ));
             }
         }
-        out.extend(pane_marks(c, page, tab, overlay, Some(stage)));
+        out.extend(pane_marks_layer(c, page, tab, overlay, stage));
         out
     }
 
@@ -1348,7 +1348,7 @@ fn handoff_card(
     page: Rect,
     tab: &TabId,
     card: &HandoffCard,
-    stage: Option<&crate::window::overlay_stage::OverlayStage>,
+    stage: &crate::window::overlay_stage::OverlayStage,
 ) -> AnyElement {
     let p = c.p;
     let answer = |done: bool| {
@@ -1371,7 +1371,7 @@ fn handoff_card(
     ));
     let key = crate::window::overlay_stage::StageKey::Handoff(tab.clone());
     let rect = handoff_rect(c.layout, page, card, None);
-    let top = rect.y + stage.map_or(0.0, |stage| stage.shift(&key));
+    let top = rect.y + stage.shift(&key);
     let panel = p
         .sheet_panel("handoff-card", radius::sheet())
         .debug_selector(|| "handoff-card".into())
@@ -1448,9 +1448,10 @@ fn handoff_card(
                         .child(div().debug_selector(|| "handoff-done".into()).child(done)),
                 ),
         )
-        .children(
-            stage.map(|_| crate::window::overlay_stage::measure(c.window.id.as_str(), key.clone())),
-        );
+        .child(crate::window::overlay_stage::measure(
+            c.window.id.as_str(),
+            key,
+        ));
     stage_appear(panel, format!("handoff-appear:{}", card.id), top)
 }
 
@@ -1459,7 +1460,7 @@ fn handoff_pill(
     page: Rect,
     tab: &TabId,
     card: &HandoffCard,
-    stage: Option<&crate::window::overlay_stage::OverlayStage>,
+    stage: &crate::window::overlay_stage::OverlayStage,
 ) -> AnyElement {
     let p = c.p;
     let answer = |done: bool| {
@@ -1477,7 +1478,7 @@ fn handoff_pill(
         .on_click(c.emit.click(answer(true)));
     let key = crate::window::overlay_stage::StageKey::Handoff(tab.clone());
     let rect = handoff_rect(c.layout, page, card, None);
-    let top = rect.y + stage.map_or(0.0, |stage| stage.shift(&key));
+    let top = rect.y + stage.shift(&key);
     let pill = p
         .control_panel("handoff-pill", capsule(CONTROL_PILL_HEIGHT))
         .debug_selector(|| "handoff-pill".into())
@@ -1522,12 +1523,30 @@ fn handoff_pill(
     stage_appear(pill, format!("handoff-appear:{}", card.id), top)
 }
 
-pub fn pane_marks(
+pub fn pane_marks_layer(
     c: &Chrome,
     page: Rect,
     tab: &TabId,
     overlay: &PageOverlay,
-    stage: Option<&crate::window::overlay_stage::OverlayStage>,
+    stage: &crate::window::overlay_stage::OverlayStage,
+) -> Option<AnyElement> {
+    let marks = pane_marks(c, page, tab, overlay, stage);
+    (!marks.is_empty()).then(|| {
+        div()
+            .id(SharedString::from(format!("pane-marks:{tab}")))
+            .absolute()
+            .inset_0()
+            .children(marks)
+            .into_any_element()
+    })
+}
+
+fn pane_marks(
+    c: &Chrome,
+    page: Rect,
+    tab: &TabId,
+    overlay: &PageOverlay,
+    stage: &crate::window::overlay_stage::OverlayStage,
 ) -> Vec<AnyElement> {
     let mut out = Vec::new();
     if overlay.agent {

@@ -157,3 +157,63 @@ pub(super) fn film_overlays_arriving_and_leaving() {
         film_frames(&mut shot, &name, &mut next, 30);
     }
 }
+
+fn pane_handoff(shot: &mut Shot, tab: &TabId) {
+    shot.host.set_page_overlay(
+        tab.clone(),
+        PageOverlay {
+            handoff: Some(HandoffCard {
+                id: format!("shot-{tab}"),
+                site: "example.com".into(),
+                reason: "Solve the CAPTCHA to continue".into(),
+                hint: None,
+                collapsed: true,
+            }),
+            ..Default::default()
+        },
+    );
+}
+
+pub(super) fn film_handoffs_in_both_split_panes() {
+    let name = "overlay-split-film";
+    let mut shot = open_in("toolbar", |_| {});
+    let left = active_tab(&shot);
+    let right = shot
+        .host
+        .store()
+        .dispatch(Action::NewTab {
+            window: shot.window.clone(),
+            tab: NewTab {
+                url: Some("https://second.example/".into()),
+                ..NewTab::default()
+            },
+        })
+        .expect("a tab")
+        .tab
+        .expect("a tab id");
+    shot.act(Action::SplitTabs {
+        tabs: vec![left.clone(), right.clone()],
+        orientation: ardia_state::model::Orientation::Horizontal,
+    });
+    pane_handoff(&mut shot, &left);
+    pane_handoff(&mut shot, &right);
+    for tab in [&left, &right] {
+        shot.host.dispatch(Action::SetFind {
+            tab: tab.clone(),
+            find: ardia_state::tabs::FindState {
+                open: true,
+                query: "overlay".into(),
+                ..Default::default()
+            },
+        });
+    }
+    shot.act(Action::ActivateTab { tab: right.clone() });
+    shot.settle();
+    let mut next = 0;
+    film_frames(&mut shot, name, &mut next, 15);
+    for focus in [&left, &right, &left] {
+        shot.host
+            .dispatch(Action::ActivateTab { tab: focus.clone() });
+        film_frames(&mut shot, name, &mut next, 24);
+    }
+}

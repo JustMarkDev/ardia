@@ -5303,27 +5303,24 @@ impl BrowserWindowView {
         }
     }
 
-    fn other_pane_marks(&self, c: &Chrome, page: Rect, active: &TabId) -> Vec<AnyElement> {
+    fn other_pane_marks(
+        &self,
+        c: &Chrome,
+        page: Rect,
+        active: &TabId,
+        stage: &crate::window::overlay_stage::OverlayStage,
+    ) -> Vec<AnyElement> {
         self.shown_split_panes()
             .into_iter()
             .filter(|tab| tab != active)
             .filter_map(|tab| {
-                let overlay = self.host.page_overlay(&tab);
-                let marks = crate::window::page_overlays::pane_marks(
+                crate::window::page_overlays::pane_marks_layer(
                     c,
                     self.active_pane(page, &tab),
                     &tab,
-                    &overlay,
-                    None,
-                );
-                (!marks.is_empty()).then(|| {
-                    div()
-                        .id(SharedString::from(format!("pane-marks:{tab}")))
-                        .absolute()
-                        .inset_0()
-                        .children(marks)
-                        .into_any_element()
-                })
+                    &self.host.page_overlay(&tab),
+                    stage,
+                )
             })
             .collect()
     }
@@ -5969,6 +5966,11 @@ impl BrowserWindowView {
         let alert_front = window.is_window_active()
             || self.keeps_calendar_alert_with_pip()
             || super::preview_hooks::alert_active(cx);
+        let handoffs = active_id
+            .as_ref()
+            .filter(|_| !root_replaced)
+            .map(|tab| self.pane_handoffs(tab, pane_overlay.handoff.as_ref()))
+            .unwrap_or_default();
         let stage_claims = self.overlay_claims(
             &chrome,
             overlay_claims::Sources {
@@ -5976,10 +5978,7 @@ impl BrowserWindowView {
                 find_plate,
                 site_panels: &site_panels,
                 sidebar_toggle,
-                handoff: active_id
-                    .as_ref()
-                    .filter(|_| !root_replaced)
-                    .zip(pane_overlay.handoff.as_ref()),
+                handoffs: &handoffs,
                 alert: crate::live::views::alert_claim(
                     &chrome,
                     crate::scale::points(window.viewport_size().width),
@@ -6449,7 +6448,12 @@ impl BrowserWindowView {
                         &self.overlay_stage,
                     ))
                     .children(self.swipe.render(&chrome, pane, swipe_closes, now))
-                    .children(self.other_pane_marks(&chrome, page, tab))
+                    .children(self.other_pane_marks(
+                        &chrome,
+                        page,
+                        tab,
+                        &self.overlay_stage,
+                    ))
                 },
             )
             .when_some(

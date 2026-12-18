@@ -528,6 +528,10 @@ pub fn main() {
             overlay_stage::film_overlays_arriving_and_leaving,
         ),
         (
+            "overlay-split-film",
+            overlay_stage::film_handoffs_in_both_split_panes,
+        ),
+        (
             "middle-click-autoscroll-settings",
             settings::shoot_middle_click_autoscroll_in_settings,
         ),
