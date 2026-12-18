@@ -9,7 +9,7 @@ final class PopoverTestApp: NSApplication {
   lazy var anchor = AnchorWindow(
     contentRect: NSRect(x: 0, y: 0, width: 900, height: 600),
     styleMask: [.titled], backing: .buffered, defer: false)
-  lazy var selected: NSWindow? = anchor
+  var selected: NSWindow?
   override var keyWindow: NSWindow? { selected }
   var events: [String] = []
 }
@@ -167,7 +167,9 @@ struct NativePopoverProbe {
   static func main() {
     let app = PopoverTestApp.shared as! PopoverTestApp
     app.setActivationPolicy(.prohibited)
+    precondition(app.keyWindow == nil)
     precondition(!app.anchor.isVisible)
+    app.selected = app.anchor
     checkDownloadHistory(AnchorWindow(
       contentRect: NSRect(x: 0, y: 0, width: 300, height: 458),
       styleMask: [.borderless], backing: .buffered, defer: false))

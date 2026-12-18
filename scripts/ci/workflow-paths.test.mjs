@@ -1707,18 +1707,22 @@ test("Rust uses Node 24 from PATH or the Ubuntu tool cache before setup-node", (
   const fallback = steps.find((step) => step.uses?.startsWith("actions/setup-node@"));
   assert.equal(fallback.if, "steps.node.outputs.ready != 'true'");
   assert.equal(fallback.with["node-version"], 24);
-  const dir = mkdtempSync(join(tmpdir(), "rust node "));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const bin = join(dir, "node/24.12.0/x64/bin");
-  mkdirSync(bin, { recursive: true });
-  for (const [path, cache, expected] of [[24, 24, ""], [22, 24, bin], [22, 22, null]]) {
-    writeFileSync(join(bin, "node"), "#!/bin/bash\necho v" + cache + ".12.0\n", { mode: 0o755 });
-    const env = { RUNNER_TOOL_CACHE: dir, GITHUB_OUTPUT: join(dir, "output"), GITHUB_PATH: join(dir, "path") };
+  for (const [path, cache] of [[24, 24], [24, 22], [22, 24], [22, 22]]) {
+    const dir = mkdtempSync(join(tmpdir(), "rust node "));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const bin = join(dir, "node/24.12.0/x64/bin");
+    mkdirSync(bin, { recursive: true });
+    const stub = (folder, major) => writeFileSync(join(folder, "node"), "#!/bin/sh\necho v" + major + ".12.0\n", { mode: 0o755 });
+    const pathBin = join(dir, "bin");
+    mkdirSync(pathBin);
+    stub(pathBin, path);
+    stub(bin, cache);
+    const env = { HOME: dir, PATH: pathBin + ":/usr/bin:/bin", RUNNER_TOOL_CACHE: dir, GITHUB_OUTPUT: join(dir, "output"), GITHUB_PATH: join(dir, "path") };
     for (const file of [env.GITHUB_OUTPUT, env.GITHUB_PATH]) writeFileSync(file, "");
-    const result = spawnSync("bash", ["-ec", "node() { echo v" + path + ".0.0; }\n" + probe.run], { encoding: "utf8", env });
+    const result = spawnSync("/bin/bash", ["-exc", probe.run], { encoding: "utf8", env });
     assert.equal(result.status, 0, result.stderr);
-    assert.equal(readFileSync(env.GITHUB_OUTPUT, "utf8").trim(), expected === null ? "" : "ready=true");
-    assert.equal(readFileSync(env.GITHUB_PATH, "utf8").trim(), expected ?? "");
+    assert.equal(readFileSync(env.GITHUB_OUTPUT, "utf8").trim(), path === 24 || cache === 24 ? "ready=true" : "", result.stderr);
+    assert.equal(readFileSync(env.GITHUB_PATH, "utf8").trim(), path !== 24 && cache === 24 ? bin : "");
   }
 });
 

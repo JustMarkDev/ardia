@@ -1,11 +1,38 @@
 import assert from "node:assert/strict";
-import { globSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { globSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import YAML from "yaml";
 import { chooseShards, fileWeight, partitionFiles, readRootTestGlobs, selectGlobs, shardOnePenalty } from "./select-root-tests.mjs";
 
 const allGlobs = readRootTestGlobs();
 const fullShards = [1, 2, 3, 4];
+
+test("release bounds macOS root tests beside sync and leaves Linux fixtures to Ubuntu", (t) => {
+  const { jobs } = YAML.parse(readFileSync(".github/workflows/release.yml", "utf8"));
+  const { run } = jobs["checks-macos"].steps.find((step) => step.name === "Sync and root tests in parallel");
+  const dir = mkdtempSync(join(tmpdir(), "macos-tests-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const result = spawnSync("bash", ["-ec", `pnpm() { echo "$*"; }
+node() { printf '%s\\n' "$@"; }
+${run}`], { encoding: "utf8", env: { ...process.env, RUNNER_TEMP: dir } });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^--filter @ardia\/sync test$/m);
+  const args = readFileSync(join(dir, "checks-macos-logs/root.log"), "utf8").trim().split("\n");
+  assert.ok(args.includes("--test") && args.includes("--test-concurrency=2"), args.join(" "));
+  const files = globSync(args.filter((arg) => !arg.startsWith("-")));
+  assert.ok(!files.some((file) => file.startsWith("scripts/linux/") || file.includes("linux-fixture")));
+  for (const file of globSync(allGlobs)) {
+    if (file.startsWith("scripts/linux/")) continue;
+    if (file.startsWith("scripts/release/") || /process\.platform\s*[!=]==\s*["']darwin["']/.test(readFileSync(file, "utf8"))) {
+      assert.ok(files.includes(file), `missing macOS coverage for ${file}`);
+    }
+  }
+  assert.match(JSON.stringify(jobs.checks), /pnpm run test:portable/);
+  assert.match(JSON.parse(readFileSync("package.json", "utf8")).scripts["test:portable"], /pnpm run test:root/);
+});
 
 test("full runs and unavailable file lists plan four shards", () => {
   for (const input of [

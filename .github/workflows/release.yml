@@ -451,7 +451,14 @@ jobs:
           mkdir -p "$logs"
           pnpm --filter @ardia/sync test >"$logs/sync.log" 2>&1 &
           sync_pid=$!
-          pnpm run test:root >"$logs/root.log" 2>&1 &
+          node --no-warnings --test --test-concurrency=2 \
+            scripts/release/*.test.mjs \
+            scripts/ci/{select-root-tests,workflow-paths,promises}.test.mjs \
+            scripts/{build-gpui-macos,gpui-ux-invariants,native-popover,symbolicate-crash,verify-packaged-features}.test.mjs \
+            scripts/{agent/{locked,run},lib/{app-copy,pid},symbols/symbols,test-lab/test-lab}.test.mjs \
+            scripts/benchmarks/desktop/{pgo-train,quick-gate,speedometer,stable-gate}.test.mjs \
+            engine/engine-key.test.mjs \
+            packages/ardiacore/tests/{engine-match,invisible-window-pin,video-upscaling}.test.mjs >"$logs/root.log" 2>&1 &
           root_pid=$!
           failed=0
           for entry in "sync:$sync_pid" "root:$root_pid"; do

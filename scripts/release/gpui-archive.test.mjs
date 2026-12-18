@@ -125,6 +125,7 @@ test("release archives strip Ardia after capturing dSYM and preserve UUID and co
   compileMachO(releaseDir, "engine-stub", "int main(void) { return 0; }\n", ["-arch", "arm64"]);
   runTool("dsymutil", [ardiaBin, "-o", join(releaseDir, "ardia.dSYM")]);
   const unstrippedArdiaSize = statSync(ardiaBin).size;
+  assert.match(runTool("nm", ["-a", ardiaBin]), /helper_symbol_for_strip_test/);
 
   const sparkleRoot = join(work, "sparkle-src");
   const sparkleVer = join(sparkleRoot, "Sparkle.framework/Versions/B");
@@ -226,7 +227,14 @@ codesign --force --sign - "$app/MacOS/ardia"
   const archivedArdia = join(archivedApp, "Contents/MacOS/Ardia");
   const archivedDsym = join(dist, "Ardia.xcarchive/dSYMs/Ardia.app.dSYM/Contents/Resources/DWARF/Ardia");
 
-  assert.ok(statSync(archivedArdia).size < unstrippedArdiaSize, "archived Ardia should be smaller after stripping");
+  runTool("codesign", ["--verify", "--strict", archivedApp]);
+  const unsignedSize = (binary) => {
+    const copy = join(work, "unsigned");
+    copyFileSync(binary, copy);
+    runTool("codesign", ["--remove-signature", copy]);
+    return statSync(copy).size;
+  };
+  assert.ok(unsignedSize(archivedArdia) < unsignedSize(ardiaBin), "archived Ardia should be smaller after stripping");
 
   const nmArdia = runTool("nm", ["-a", archivedArdia]);
   assert.doesNotMatch(nmArdia, /helper_symbol_for_strip_test/);
