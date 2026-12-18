@@ -709,7 +709,15 @@ impl AppCoordinator {
         self.engine()?.native_window_handle(engine_window).ok()
     }
 
-    fn request_gpui_window(&self, window: &WindowId, kind: WindowKind, host: Option<HostedWindow>) {
+    pub(crate) fn request_gpui_window(
+        &self,
+        window: &WindowId,
+        kind: WindowKind,
+        host: Option<HostedWindow>,
+    ) {
+        if self.holds_chrome_for_page(window, kind, host) {
+            return;
+        }
         let fresh = {
             let mut bridge = self.bridge.lock();
             !bridge.gpui.contains_key(window) && bridge.gpui_requested.insert(window.clone())

@@ -3127,3 +3127,51 @@ test("inline New Tab search and command bar overlays stay properly ordered again
   assert.match(openPopup, /Action::SetCommandBar\s*\{/);
   assert.match(openPopup, /Action::SetPopover\s*\{[\s\S]*?popover:\s*None/);
 });
+
+function pageFirstWindowProblems({ pump, reconcile, pageFirst }) {
+  const problems = [];
+  const adopt = functionBody(pump, "adopt_engine_window") ?? "";
+  const waits = adopt.indexOf("wait_for_first_page(");
+  const opens = adopt.indexOf("open_gpui_window(");
+  if (waits < 0 || opens < 0 || waits > opens) problems.push("adopt_engine_window waits for the first page before it builds the chrome");
+  const request = functionBody(reconcile, "request_gpui_window") ?? "";
+  const held = request.indexOf("holds_chrome_for_page(");
+  const effect = request.indexOf("OpenBrowserWindow");
+  if (held < 0 || effect < 0 || held > effect) problems.push("request_gpui_window asks holds_chrome_for_page before it emits OpenBrowserWindow");
+  const committed = /EngineEvent::DocumentCommitted\s*\{[^}]*\}\s*=>\s*\{([\s\S]*?)\n {12}\}/.exec(pump)?.[1] ?? "";
+  if (!committed.includes("page_committed_in_waiting_window(")) problems.push("a document commit releases the chrome held for its page");
+  const inserted = /EngineEvent::TabInserted\s*\{[^}]*\}\s*=>\s*\{([\s\S]*?)\n {12}\}/.exec(pump)?.[1] ?? "";
+  if (!inserted.includes("note_page_of_waiting_window(")) problems.push("a tab inserted into a waiting window is noted as its page");
+  const wait = /const PAGE_COMMIT_WAIT:\s*Duration\s*=\s*Duration::from_(millis|secs)\(([\d_]+)\)/.exec(pageFirst);
+  if (!wait || durationMs(wait[1], wait[2]) > 48) problems.push("PAGE_COMMIT_WAIT stays within 48 ms");
+  const waiting = functionBody(pageFirst, "wait_for_first_page") ?? "";
+  if (!/self\s*\.clock\(\)\s*\.sleep\(/.test(waiting) || /later_under|thread::sleep|Instant::now\(\)/.test(waiting)) problems.push("the page wait sleeps on the injected clock");
+  return problems;
+}
+
+test("engine-made page windows build their chrome only after their page commits or the page wait ends", () => {
+  const sources = {
+    pump: maskLiterals(production(read(`${app}/events_pump.rs`))),
+    reconcile: maskLiterals(production(read(`${app}/reconcile.rs`))),
+    pageFirst: production(read(`${app}/page_first.rs`)),
+  };
+  assert.deepEqual(pageFirstWindowProblems(sources), []);
+});
+
+test("the page-first window check rejects a chrome build that runs ahead of the page", () => {
+  const sources = {
+    pump: maskLiterals(production(read(`${app}/events_pump.rs`))),
+    reconcile: maskLiterals(production(read(`${app}/reconcile.rs`))),
+    pageFirst: production(read(`${app}/page_first.rs`)),
+  };
+  const broken = (key, from, to) => {
+    assert.ok(sources[key].includes(from), `${key} has ${from}`);
+    return pageFirstWindowProblems({ ...sources, [key]: sources[key].replace(from, to) });
+  };
+  assert.equal(broken("pump", "self.wait_for_first_page(&state_window, kind, window);", "").length, 1);
+  assert.equal(broken("reconcile", "self.holds_chrome_for_page(window, kind, host)", "false").length, 1);
+  assert.equal(broken("pump", "self.page_committed_in_waiting_window(page);", "").length, 1);
+  assert.equal(broken("pump", "self.note_page_of_waiting_window(window, tab);", "").length, 1);
+  assert.equal(broken("pageFirst", "Duration::from_millis(48)", "Duration::from_millis(120)").length, 1);
+  assert.equal(broken("pageFirst", ".clock()", ".later_clock()").length, 1);
+});

@@ -1025,6 +1025,7 @@ impl AppCoordinator {
                 opener,
                 disposition,
             } => {
+                self.note_page_of_waiting_window(window, tab);
                 self.finish_adopting_offer(tab, true);
                 self.on_tab_inserted(window, tab, opener, &disposition)
             }
@@ -1600,6 +1601,7 @@ impl AppCoordinator {
                 self.close_little_page_that_became_download(tab);
             }
             EngineEvent::DocumentCommitted { tab: page } => {
+                self.page_committed_in_waiting_window(page);
                 self.note_document_committed_for_file_arms();
                 let tab = self.state_tab(page);
                 self.drop_app_link_asks_of_left_document(tab.as_ref(), Some(page));
@@ -1894,6 +1896,7 @@ impl AppCoordinator {
                 bridge.engine_popups.insert(state_window.clone());
             }
         }
+        self.wait_for_first_page(&state_window, kind, window);
         self.open_gpui_window(&state_window, kind, window);
         if let Some(native) = self.hosted_native_window(window) {
             crate::window_frames::watch(

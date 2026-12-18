@@ -148,6 +148,7 @@ pub use ardia_import_readers::opened_file;
 mod mac_switcher_keys;
 pub mod os_secrets;
 pub mod page_actions;
+mod page_first;
 pub mod page_icons;
 #[cfg(windows)]
 pub mod page_inert;
