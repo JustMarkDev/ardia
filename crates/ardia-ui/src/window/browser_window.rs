@@ -6254,7 +6254,7 @@ impl BrowserWindowView {
                         .absolute()
                         .inset_0()
                         .child(marked(under))
-                        .child(page_layer)
+                        .child(clipped(div().absolute().inset_0().child(page_layer)))
                         .child(clipped(over(div().absolute().inset_0())))
                 } else {
                     marked(over(under.child(page_layer)))

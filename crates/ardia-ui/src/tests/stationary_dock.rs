@@ -232,6 +232,49 @@ fn the_sidebar_blends_its_tint_without_exposing_page_content(cx: &mut TestAppCon
 }
 
 #[gpui::test]
+fn the_native_page_stays_beside_the_peek_while_it_docks(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    for side in [SidebarSide::Left, SidebarSide::Right] {
+        let browser = open(cx, "sidebar", side);
+        browser.host.set_native_views(
+            browser.active(),
+            Some(ardia_engine::NativeViewHandle(
+                0x4400_0200 as *mut std::ffi::c_void,
+            )),
+            None,
+        );
+        peek_out(&browser, cx);
+        browser.toggle_sidebar(cx);
+        browser.redraw(cx);
+        let mut morphing = 0;
+        for _ in 0..SETTLE_FRAMES {
+            let _ = frame(&browser, cx);
+            if layout_of(&browser, cx).float_morph <= 0.0 {
+                continue;
+            }
+            morphing += 1;
+            let panel = browser.drawn(cx, "peek-sidebar");
+            let shown = browser.update(cx, |_, window, _| {
+                let scene = window.rendered_scene().flatten_groups();
+                let page = scene.attached_native_views().next().expect("native page");
+                page.bounds.intersect(&page.content_mask.bounds)
+            });
+            let panel = panel.scale(browser.update(cx, |_, window, _| window.scale_factor()));
+            let overlap = shown.intersect(&panel);
+            assert!(
+                overlap.size.width.0 <= 1.0,
+                "{side:?} the page shows under the docking sidebar: {shown:?} {panel:?}"
+            );
+        }
+        assert!(
+            morphing > 0,
+            "{side:?} the peek never morphed into the dock"
+        );
+        browser.update(cx, |_, window, _| window.remove_window());
+    }
+}
+
+#[gpui::test]
 fn the_address_glass_keeps_its_identity_through_docking(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
     let browser = open(cx, "sidebar", SidebarSide::Left);

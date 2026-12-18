@@ -3,7 +3,7 @@ use std::time::Duration;
 use ardia_state::settings::SettingsPatch;
 use gpui::{Bounds, Pixels, TestAppContext};
 
-use super::support::{Browser, InWindow, SteppedClock, peeking};
+use super::support::{Browser, SteppedClock, peeking};
 use crate::msg::Msg;
 
 #[derive(Clone, Copy, Debug)]
@@ -21,21 +21,8 @@ fn sidebar_drawn(browser: &Browser, cx: &mut TestAppContext) -> Option<Bounds<Pi
 fn frame(browser: &Browser, cx: &mut TestAppContext, trailing: bool) -> Frame {
     browser.redraw(cx);
     let sidebar = sidebar_drawn(browser, cx);
-    let page_edge = cx.in_window(browser.handle.into(), |_, window, _| {
-        let scale = window.scale_factor();
-        let scene = window.rendered_scene().flatten_groups();
-        let page = scene
-            .attached_native_views()
-            .next()
-            .expect("the native page");
-        let shown = page.bounds.intersect(&page.content_mask.bounds);
-        let edge = if trailing {
-            shown.origin.x + shown.size.width
-        } else {
-            shown.origin.x
-        };
-        edge.0 / scale
-    });
+    let page = browser.drawn(cx, "page");
+    let page_edge = if trailing { page.right() } else { page.left() }.as_f32();
     Frame { sidebar, page_edge }
 }
 
