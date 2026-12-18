@@ -221,7 +221,7 @@ companion or a host.
    browser_widget_->Restore();
  }
  
-@@ -3740,11 +3785,30 @@ std::unique_ptr<FindBar> BrowserView::CreateFindBar() {
+@@ -3746,11 +3791,30 @@ std::unique_ptr<FindBar> BrowserView::CreateFindBar() {
  }
  
  WebContentsModalDialogHost* BrowserView::GetWebContentsModalDialogHost() {
@@ -252,7 +252,7 @@ companion or a host.
    ContentsContainerView* const contents_container_view =
        multi_contents_view_->GetContentsContainerViewFor(web_contents);
    // `contents_container_view` can be null in cases where a modal dialog is
-@@ -5987,6 +6051,10 @@ void BrowserView::PrepareFullscreen(bool fullscreen) {
+@@ -5993,7 +6057,11 @@ void BrowserView::PrepareFullscreen(bool fullscreen) {
  
  void BrowserView::ProcessFullscreen(bool fullscreen, const int64_t display_id) {
    CHECK(!base::FeatureList::IsEnabled(features::kAsyncFullscreenWindowState));
@@ -261,9 +261,10 @@ companion or a host.
 +    return;
 +  }
  
-   if (in_process_fullscreen_) {
+   if (in_process_fullscreen_ || !browser_widget_ ||
+       browser_widget_->IsClosed() || browser_->IsDeleteScheduled()) {
      return;
-@@ -6031,6 +6099,10 @@ void BrowserView::ProcessFullscreen(bool fullscreen, const int64_t display_id) {
+@@ -6044,6 +6112,10 @@ void BrowserView::ProcessFullscreen(bool fullscreen, const int64_t display_id) {
  }
  
  void BrowserView::RequestFullscreen(bool fullscreen, int64_t display_id) {

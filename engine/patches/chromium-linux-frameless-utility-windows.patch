@@ -49,7 +49,7 @@ window is unchanged. The hook is null outside the Linux host.
  
  namespace {
  
-@@ -4312,11 +4324,17 @@
+@@ -4318,11 +4330,17 @@
  }
  
  bool BrowserView::ShouldShowWindowTitle() const {

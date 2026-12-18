@@ -1,7 +1,7 @@
 # Building the engine for Windows
 
-The Windows engine is the same tree as the Mac's (`spec/engine/build.md`): **Chromium 159.0.8154.107**, **Helium**
-0.23.3 (helium-chromium) with **helium-windows** 0.23.3.1 in place of helium-macos, then our patch series. **x64**
+The Windows engine is the same tree as the Mac's (`spec/engine/build.md`): **Chromium 159.0.8154.112**, **Helium**
+0.23.4 (helium-chromium) with **helium-windows** 0.23.4.1 in place of helium-macos, then our patch series. **x64**
 engines are cross-built on a **Linux host**, in **`msi`'s WSL 2 Ubuntu** ([On a Linux host](#on-a-linux-host)):
 Linux is Chromium's supported host for Windows cross builds (`docs/win_cross.md` in the tree). **ARM64** engines
 cannot safely be built on x86_64 hosts (including `msi`'s WSL) while V8's `mksnapshot` arm64 simulator produces
@@ -200,8 +200,8 @@ must not be published, and the repo is public.
 
 ## Helium for Windows
 
-helium-windows 0.23.3.1 (`09d8303`) is Helium's Windows packaging for 0.23.3; its `helium-chromium` submodule is exactly
-the 0.23.3 tag we pin (`5c9af81`). No Windows engine has been built from it yet: the prebuilt in `prebuilt.json` is still Chromium 159.0.8154.58 (its `source` pins Helium 0.23.1, and the release source archive follows it). `prebuilt.json`'s `chromium` may lag the pins like this, never lead them (`upstream-pins.mjs --check`). The weekly Upstream pins workflow reports that lag as the Windows published engine behind ([engine-build.md](build.md#tracking-upstream)). Under 0.21.1.1 (`d6806de`) the submodule sat one commit past the tag (`42da6c5`, only `devutils/set_quilt_vars`), so
+helium-windows 0.23.4.1 (`a2c0cdd`) is Helium's Windows packaging for 0.23.4; its `helium-chromium` submodule is exactly
+the 0.23.4 tag we pin (`e90dedf`). No Windows engine has been built from it yet: the prebuilt in `prebuilt.json` is still Chromium 159.0.8154.107 (its `source` pins Helium 0.23.3, and the release source archive follows it). `prebuilt.json`'s `chromium` may lag the pins like this, never lead them (`upstream-pins.mjs --check`). The weekly Upstream pins workflow reports that lag as the Windows published engine behind ([engine-build.md](build.md#tracking-upstream)). Under 0.21.1.1 (`d6806de`) the submodule sat one commit past the tag (`42da6c5`, only `devutils/set_quilt_vars`), so
 the patches are the same. `helium-pins.ini` pins both. Since 0.23 the Windows patches are in helium-chromium's own
 series, which every platform applies whole (as Helium does), and helium-windows' series keeps only four WinSparkle
 patches and a clang backport. The Windows patches are:
@@ -228,11 +228,11 @@ and helium-windows' own series skips its four `helium/windows/updater/winsparkle
 in place of helium-macos' `sparkle-sources`).
 
 The guard also watches Windows' key storage (`os_crypt`, `DPAPI`, `app_bound`, `elevation_service`). Its reviewed hits
-(`WINDOWS_GUARD_ALLOWED`): Helium's sync backends and private sync coordinator take an `os_crypt_async::OSCryptAsync` / `Encryptor` (no key change; in
+(`WINDOWS_GUARD_ALLOWED`): Helium's sync backends, sync client (`helium/core/sync/provider/sync-client.patch`), and private sync coordinator take an `os_crypt_async::OSCryptAsync` / `Encryptor` (no key change; in
 its copied `components/sync/service/sync_client.cc` and `chrome/browser/sync/private_sync/private_sync_coordinator.{h,cc}`), the event-log
 patch edits the elevation service's build, the installer bundles the elevation service, and the Mac keychain patch
 (`prevent-reset-on-keychain-unavailability`, applied everywhere since 0.23) edits its Mac files inside `IS_MAC`. On
-0.23.3: 45 skips guarded, 419 applied patches and 316 Helium sources checked, 32 allowlisted hits.
+0.23.4: 45 skips guarded, 421 applied patches and 315 Helium sources checked, 35 allowlisted hits.
 
 Resources: Helium's (its icons made with `sips`), then `ardia_resources.txt` as on the Mac, then
 `ardia_resources_win.txt`: the app's `Ardia.ico` as `chrome/app/theme/chromium/win/chromium.ico`. helium-windows'

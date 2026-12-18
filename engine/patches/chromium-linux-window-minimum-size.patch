@@ -11,7 +11,7 @@ instead of the tabbed layout's own minimum.
  
  namespace {
  
-@@ -5261,7 +5263,11 @@
+@@ -5267,7 +5269,11 @@
  
  gfx::Size BrowserView::GetMinimumSize() const {
    auto* const layout = GetBrowserViewLayout();

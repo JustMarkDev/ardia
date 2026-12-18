@@ -13,7 +13,7 @@ and reach the page below.
  
  namespace {
  
-@@ -4923,6 +4925,10 @@
+@@ -4929,6 +4931,10 @@
  bool BrowserView::ShouldDescendIntoChildForEventHandling(
      gfx::NativeView child,
      const gfx::Point& location) {
