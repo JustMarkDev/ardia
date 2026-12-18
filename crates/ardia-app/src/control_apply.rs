@@ -10,6 +10,7 @@ use serde_json::{Map, Value, json};
 use crate::control_apply_closes as closes;
 
 mod open_tabs;
+mod top_level;
 use crate::control_methods::{eligible_kind, eligible_tab, last_focused_eligible};
 use crate::control_ops::{NO_GROUP_ICON, NO_ROW_ICON, Op, result_ref};
 use crate::control_workspace::{
@@ -1493,23 +1494,18 @@ impl<'a> Runner<'a> {
         let anchor_id = dest
             .as_ref()
             .and_then(|d| d.anchor.as_ref())
-            .map(|a| a.id.clone())
-            .unwrap_or_default();
-        self.no_split_tiles(
-            &panes,
-            dest.as_ref().map(|d| &d.placement),
-            &format!("next to Top Apps tile {anchor_id}"),
-        )?;
+            .map(|a| a.id.as_str())
+            .unwrap_or(ids[0].as_str());
         let placement = match (&dest, &group) {
             (Some(dest), _) => Some(dest.placement.clone()),
-            (None, Target::Top) => Some(Placement {
-                pinned: false,
-                row: None,
-                group: Some(None),
-                before: self.besides_own_group(&panes, &to),
-            }),
+            (None, Target::Top) => Some(self.top_placement(&panes, &to)),
             _ => None,
         };
+        self.no_split_tiles(
+            &panes,
+            placement.as_ref(),
+            &format!("next to Top Apps tile {anchor_id}"),
+        )?;
         let mut leaving = self.leaving_tabs(&ids, &to, placement.is_some());
         if placement.is_some() {
             leaving.extend(panes.iter().cloned());
@@ -1521,7 +1517,11 @@ impl<'a> Runner<'a> {
         self.guard_emptied(&leaving, &staying)?;
         let ids = self.moved_into(&ids, &to);
         if let Some(placement) = &placement {
-            self.place_each(&ids, placement);
+            if placement.pinned || placement.group == Some(None) {
+                self.move_top_level(&ids, &to, placement);
+            } else {
+                self.place_each(&ids, placement);
+            }
         }
         let changed = Changed {
             tabs: panes.iter().map(|t| t.to_string()).collect(),

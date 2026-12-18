@@ -2,6 +2,7 @@
 mod common;
 
 mod apply_closes;
+mod apply_moves;
 mod capture_target;
 mod content_blocker;
 mod coordinator;
