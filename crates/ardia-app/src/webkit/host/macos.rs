@@ -143,3 +143,13 @@ pub(crate) fn post_plugin_frame(coordinator: &Weak<AppCoordinator>, owner: &str,
         c.post(move |_| crate::webkit::plugin_scripts::bridge_frame(&owner, &frame));
     }
 }
+
+pub(in crate::webkit) fn install_notification_responder(
+    make: impl FnOnce() -> crate::notifications::Responder,
+) {
+    crate::notifications::install_responder(make());
+}
+
+pub(in crate::webkit) fn activate_on_click(action: &str) {
+    ardia_webkit::notification_hub::activate_on_click(action);
+}

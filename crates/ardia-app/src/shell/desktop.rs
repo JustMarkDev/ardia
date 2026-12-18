@@ -2,12 +2,9 @@ use super::{
     App, AppCoordinator, DownloadsChoice, DownloadsQuestion, Shell, ShellEffect, UnboundedReceiver,
 };
 
-#[cfg(target_os = "linux")]
-#[path = "linux.rs"]
-mod linux;
-#[cfg(windows)]
-#[path = "windows.rs"]
-mod windows;
+#[cfg_attr(target_os = "linux", path = "linux.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
+mod native;
 
 #[derive(Default)]
 pub(super) struct MenuState {}
@@ -79,26 +76,7 @@ impl Shell {
         );
     }
 
-    #[cfg(any(target_os = "linux", windows))]
     pub(super) fn note_app_active(coordinator: &AppCoordinator, active: bool) {
-        if let Some(hub) = crate::calendar::hub() {
-            hub.note_app_active(coordinator.config().background || active);
-        }
-    }
-
-    #[cfg(not(any(target_os = "linux", windows)))]
-    pub(super) fn note_app_active(_: &AppCoordinator, _: bool) {}
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "windows")))]
-impl super::ShellBackend for Shell {
-    fn observe_browser(
-        &self,
-        window: &super::WindowId,
-        _: super::WindowKind,
-        handle: super::AnyWindowHandle,
-        cx: &mut App,
-    ) {
-        crate::host_window::linux::observe(&self.coordinator, window, handle, cx);
+        crate::calendar::note_app_active(coordinator, active);
     }
 }

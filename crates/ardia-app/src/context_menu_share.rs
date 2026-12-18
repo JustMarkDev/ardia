@@ -1,8 +1,4 @@
-#[cfg(target_os = "macos")]
-#[path = "context_menu_share/macos.rs"]
-mod platform;
-#[cfg(not(target_os = "macos"))]
-#[path = "context_menu_share/other.rs"]
+#[cfg_attr(target_os = "macos", path = "context_menu_share/macos.rs")]
 mod platform;
 
 #[cfg(unix)]

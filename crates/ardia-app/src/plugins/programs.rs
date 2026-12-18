@@ -117,18 +117,7 @@ pub fn places_for(
         return Ok(places);
     }
     let home = home.ok_or("Ardia couldn't find your home folder")?;
-    #[cfg(target_os = "macos")]
-    let (store, bin_dir) = (
-        home.join("Library/Application Support/Ardia/Programs"),
-        home.join(".local/bin"),
-    );
-    #[cfg(target_os = "linux")]
-    let (store, bin_dir) = (data_dir.join("Programs"), home.join(".local/bin"));
-    #[cfg(windows)]
-    let (store, bin_dir) = {
-        let _ = home;
-        (data_dir.join("Programs"), data_dir.join("bin"))
-    };
+    let (store, bin_dir) = os::program_dirs(data_dir, home);
     Ok(Places::new(store, bin_dir))
 }
 
@@ -305,7 +294,7 @@ pub fn launcher_owner(target: &[u8], store: &Path) -> Option<String> {
         return None;
     }
     let parts: Vec<&[u8]> = target[base.len()..].split(|b| *b == b'/').collect();
-    if cfg!(target_os = "linux") && parts == [b"cli".as_slice(), launcher::BROWSER.as_bytes()] {
+    if os::USES_BROWSER_LAUNCHER && parts == [b"cli".as_slice(), launcher::BROWSER.as_bytes()] {
         return Some("cli".to_owned());
     }
     if parts.len() < 3
@@ -1416,8 +1405,7 @@ fn withdraw_locked(plugin: &str, places: &Places, keep_copy: bool) {
     if !is_real_folder(&plugin_store) {
         return;
     }
-    #[cfg(target_os = "linux")]
-    if plugin == "cli" {
+    if os::USES_BROWSER_LAUNCHER && plugin == "cli" {
         pointer::remove(&plugin_store, launcher::BROWSER);
     }
     for link in [CURRENT, PREVIOUS] {

@@ -902,8 +902,7 @@ impl AppCoordinator {
         *COORDINATOR
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(self.weak());
-        #[cfg(target_os = "macos")]
-        crate::notifications::install_responder(self.notification_responder());
+        super::host::install_notification_responder(|| self.notification_responder());
     }
 
     fn notification_responder(&self) -> Responder {
@@ -1426,12 +1425,7 @@ impl AppCoordinator {
     }
 
     pub(crate) fn handle_notification_response(&self, response: &NotificationResponse) -> bool {
-        self.handle_notification_response_with_activation(response, |action| {
-            #[cfg(target_os = "macos")]
-            super::notification_hub::activate_on_click(action);
-            #[cfg(not(target_os = "macos"))]
-            let _ = action;
-        })
+        self.handle_notification_response_with_activation(response, super::host::activate_on_click)
     }
 
     fn handle_notification_response_with_activation(

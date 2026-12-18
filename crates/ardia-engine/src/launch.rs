@@ -1,4 +1,7 @@
 mod js_flags;
+#[cfg_attr(target_os = "macos", path = "launch/macos.rs")]
+#[cfg_attr(windows, path = "launch/windows.rs")]
+mod platform;
 mod renderer;
 
 use std::collections::HashSet;
@@ -119,12 +122,7 @@ impl LaunchOptions {
             ENERGY_SAVER_KEEPS_FULL_FRAME_RATE.into(),
             disk_cache_size_switch(),
         ];
-        if cfg!(target_os = "macos") {
-            args.push("--enable-features=AlignWakeUps,TimerSlackMac,Canvas2dDeferredFlush".into());
-            args.push(format!("--disable-features={PWA_NAVIGATION_CAPTURING}"));
-        } else if cfg!(target_os = "windows") {
-            args.push("--enable-features=Canvas2dDeferredFlush".into());
-        }
+        platform::append_features(&mut args);
         if self.native_share_picker {
             args.push(format!("--enable-features={NATIVE_SHARE_PICKER}"));
         }
@@ -447,6 +445,8 @@ pub fn merge_feature_lists(args: &[String]) -> Vec<String> {
 mod tests {
     use super::*;
 
+    const MACOS: bool = cfg!(target_os = "macos");
+
     fn strings(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| s.to_string()).collect()
     }
@@ -741,7 +741,7 @@ mod tests {
     #[test]
     fn macos_and_windows_defer_canvas_flush_unless_disabled() {
         let (mut options, f) = (hidden_test_launch(), "Canvas2dDeferredFlush".to_owned());
-        let defer = cfg!(any(target_os = "macos", target_os = "windows"));
+        let defer = MACOS || cfg!(windows);
         assert_eq!(enabled_features(&options.to_args()).contains(&f), defer);
         options.passthrough = strings(&["--disable-features=Canvas2dDeferredFlush"]);
         let args = options.to_args();
@@ -1060,7 +1060,7 @@ mod tests {
         assert!(!args.contains(&"--ardia-background".to_string()));
         assert_eq!(
             disabled_features(&args).contains(&PWA_NAVIGATION_CAPTURING.to_owned()),
-            cfg!(target_os = "macos"),
+            MACOS,
             "{args:?}"
         );
     }

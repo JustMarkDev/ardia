@@ -1,4 +1,10 @@
 pub use imp::*;
+pub(super) use layout::{USES_BROWSER_LAUNCHER, program_dirs};
+
+#[cfg_attr(target_os = "linux", path = "os/linux.rs")]
+#[cfg_attr(target_os = "macos", path = "os/macos.rs")]
+#[cfg_attr(windows, path = "os/windows.rs")]
+mod layout;
 
 use super::Swapped;
 
@@ -228,11 +234,11 @@ mod imp {
     }
 
     pub fn is_ardia_launcher(path: &Path) -> bool {
-        cfg!(target_os = "linux") && super::ardia_launcher::is_ardia_launcher(path)
+        super::USES_BROWSER_LAUNCHER && super::ardia_launcher::is_ardia_launcher(path)
     }
 
     pub fn browser_launcher(dirs: &[PathBuf], name: &str) -> Option<PathBuf> {
-        if !cfg!(target_os = "linux") || name != "ardia" {
+        if !super::USES_BROWSER_LAUNCHER || name != "ardia" {
             return None;
         }
         dirs.iter()

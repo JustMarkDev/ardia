@@ -6,14 +6,21 @@ use crate::coordinator::AppCoordinator;
 use crate::live::now_ms;
 
 pub(super) const HAS_SYSTEM_SOURCE: bool = false;
+const TRACKS_APP_ACTIVITY: bool = cfg!(any(target_os = "linux", windows));
 
 pub(super) fn system_source() -> Arc<dyn CalendarSource> {
     Arc::new(FixtureSource::new(PathBuf::new(), now_ms()))
 }
 
 pub(super) fn note_initial_activity(hub: &CalendarHub, app: &AppCoordinator) {
-    if cfg!(any(target_os = "linux", windows)) {
+    if TRACKS_APP_ACTIVITY {
         hub.note_app_active(app.config.background || app.platform_focus_window().is_some());
+    }
+}
+
+pub(crate) fn note_app_active(app: &AppCoordinator, active: bool) {
+    if TRACKS_APP_ACTIVITY && let Some(hub) = super::hub() {
+        hub.note_app_active(app.config.background || active);
     }
 }
 

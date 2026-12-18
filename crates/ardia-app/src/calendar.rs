@@ -15,11 +15,7 @@ mod alerts;
 mod meeting_groups;
 mod source;
 
-#[cfg(not(target_os = "macos"))]
-#[path = "calendar/fallback.rs"]
-mod platform;
-#[cfg(target_os = "macos")]
-#[path = "calendar/macos.rs"]
+#[cfg_attr(target_os = "macos", path = "calendar/macos.rs")]
 mod platform;
 
 #[cfg(unix)]

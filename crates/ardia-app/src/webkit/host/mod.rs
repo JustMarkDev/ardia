@@ -2,6 +2,7 @@ use crate::coordinator::AppCoordinator;
 
 #[cfg_attr(target_os = "macos", path = "macos.rs")]
 mod platform;
+pub(super) use platform::{activate_on_click, install_notification_responder};
 pub(crate) use platform::{post_plugin_frame, post_plugin_scripts};
 
 struct Adapter;

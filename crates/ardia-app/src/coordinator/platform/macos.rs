@@ -166,3 +166,21 @@ pub(super) fn safari_access() -> bool {
     std::env::var_os("HOME")
         .is_some_and(|home| crate::import_readers::safari_has_access(std::path::Path::new(&home)))
 }
+
+pub(super) fn can_exit_page_full_screen(app: &AppCoordinator, window: &gpui::Window) -> bool {
+    if ardia_ui::window::keeps_key_look() {
+        return true;
+    }
+    crate::full_screen_menu_bar::watch(app);
+    window.is_visible() && crate::full_screen_menu_bar::on_active_space(window)
+}
+
+pub(super) fn will_exit_page_full_screen(app: &AppCoordinator) {
+    app.hold_auto_pip_for_window_exit();
+}
+
+pub(super) fn settings_pane_shown(pane: Option<&'static str>) {
+    if pane == Some("general") {
+        crate::updater::prepare_install();
+    }
+}

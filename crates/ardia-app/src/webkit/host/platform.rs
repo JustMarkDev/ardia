@@ -23,3 +23,10 @@ impl PageHost for AppCoordinator {
 pub(crate) fn post_plugin_scripts(_: &Weak<AppCoordinator>, _: &str, _: WebKitPlan) {}
 
 pub(crate) fn post_plugin_frame(_: &Weak<AppCoordinator>, _: &str, _: Value) {}
+
+pub(in crate::webkit) fn install_notification_responder(
+    _: impl FnOnce() -> crate::notifications::Responder,
+) {
+}
+
+pub(in crate::webkit) fn activate_on_click(_: &str) {}

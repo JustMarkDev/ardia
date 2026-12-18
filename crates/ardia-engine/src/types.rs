@@ -7,6 +7,11 @@ use serde::de::{self, Deserializer};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(any(target_os = "macos", test))]
+mod retained;
+
 macro_rules! engine_id {
     ($name:ident, $prefix:literal) => {
         #[derive(
@@ -112,17 +117,6 @@ impl NativeView {
         }
     }
 
-    #[cfg(any(target_os = "macos", test))]
-    pub(crate) unsafe fn adopt_retained(
-        handle: NativeViewHandle,
-        ownership: ObjectOwnership,
-    ) -> Self {
-        Self {
-            handle,
-            ownership: (!handle.is_null()).then_some(ownership),
-        }
-    }
-
     pub fn handle(&self) -> NativeViewHandle {
         self.handle
     }
@@ -133,11 +127,6 @@ impl NativeView {
 
     pub fn is_owned(&self) -> bool {
         self.ownership.is_some()
-    }
-
-    #[cfg(target_os = "macos")]
-    pub(crate) fn live_object(&self) -> Option<*mut c_void> {
-        self.ownership.map(|_| self.handle.as_ptr())
     }
 }
 
@@ -183,28 +172,12 @@ impl NativeWindow {
         }
     }
 
-    #[cfg(target_os = "macos")]
-    pub(crate) unsafe fn adopt_retained(
-        handle: NativeWindowHandle,
-        ownership: ObjectOwnership,
-    ) -> Self {
-        Self {
-            handle,
-            ownership: (!handle.is_null()).then_some(ownership),
-        }
-    }
-
     pub fn handle(&self) -> NativeWindowHandle {
         self.handle
     }
 
     pub fn is_owned(&self) -> bool {
         self.ownership.is_some()
-    }
-
-    #[cfg(target_os = "macos")]
-    pub(crate) fn live_object(&self) -> Option<*mut c_void> {
-        self.ownership.map(|_| self.handle.as_ptr())
     }
 }
 
