@@ -134,6 +134,36 @@ impl TrafficLightRequests {
     }
 }
 
+pub(super) fn sharing_indicator(window: &objc2_app_kit::NSWindow) -> Option<Retained<NSView>> {
+    use objc2::{msg_send, runtime::AnyObject, sel};
+    let responds: bool = unsafe { msg_send![window, respondsToSelector: sel!(sharingIndicator)] };
+    if !responds {
+        return None;
+    }
+    let indicator: Option<Retained<AnyObject>> = unsafe { msg_send![window, sharingIndicator] };
+    indicator?.downcast::<NSView>().ok()
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum SharingIndicatorStep {
+    Hide,
+    Show,
+    Keep,
+}
+
+pub(super) fn sharing_indicator_step(
+    lights_alpha: f64,
+    hidden: bool,
+    hidden_by_us: bool,
+) -> SharingIndicatorStep {
+    let lights_shown = lights_alpha >= 1.0;
+    match (lights_shown, hidden) {
+        (false, false) => SharingIndicatorStep::Hide,
+        (true, true) if hidden_by_us => SharingIndicatorStep::Show,
+        _ => SharingIndicatorStep::Keep,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -144,6 +174,17 @@ mod tests {
         traffic_light_request_without_frame,
     };
     use gpui::{DevicePixels, point, px, size};
+
+    #[test]
+    fn the_sharing_pill_hides_with_the_window_buttons_and_returns_only_if_we_hid_it() {
+        use SharingIndicatorStep::{Hide, Keep, Show};
+        assert_eq!(sharing_indicator_step(1.0, false, false), Keep);
+        assert_eq!(sharing_indicator_step(0.4, false, false), Hide);
+        assert_eq!(sharing_indicator_step(0.0, false, false), Hide);
+        assert_eq!(sharing_indicator_step(0.0, true, true), Keep);
+        assert_eq!(sharing_indicator_step(1.0, true, true), Show);
+        assert_eq!(sharing_indicator_step(1.0, true, false), Keep);
+    }
 
     struct Frame;
 
