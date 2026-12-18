@@ -1437,3 +1437,5 @@ fn compact_reuses_head_arcs_and_preserves_state_across_reopen() {
     assert_eq!(*reopened.head().sgens, *before_sgens);
     assert_eq!(reopened.head().clock, before_clock);
 }
+
+mod stateright_store;
