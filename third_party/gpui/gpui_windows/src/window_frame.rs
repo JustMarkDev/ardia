@@ -140,13 +140,13 @@ pub(crate) fn set_corner_preference(
     }
 }
 
-pub(crate) fn choose_chrome_appearance(appearance: Option<WindowAppearance>) {
+pub(crate) fn choose_chrome_appearance(appearance: Option<WindowAppearance>) -> bool {
     let chosen = match appearance {
         None => FOLLOW_SYSTEM,
         Some(appearance) if is_dark(appearance) => CHOSE_DARK,
         Some(_) => CHOSE_LIGHT,
     };
-    CHOSEN_CHROME.store(chosen, Ordering::Relaxed);
+    CHOSEN_CHROME.swap(chosen, Ordering::Relaxed) != chosen
 }
 
 pub(crate) fn chrome_is_dark(system: WindowAppearance) -> bool {
@@ -251,6 +251,18 @@ mod tests {
 
     fn composition_enabled() -> bool {
         unsafe { DwmIsCompositionEnabled() }.is_ok_and(|enabled| enabled.as_bool())
+    }
+
+    #[test]
+    fn choosing_the_same_chrome_appearance_again_reports_no_change() {
+        choose_chrome_appearance(Some(WindowAppearance::Dark));
+        assert!(!choose_chrome_appearance(Some(
+            WindowAppearance::VibrantDark
+        )));
+        assert!(choose_chrome_appearance(Some(WindowAppearance::Light)));
+        assert!(!choose_chrome_appearance(Some(WindowAppearance::Light)));
+        assert!(choose_chrome_appearance(None));
+        assert!(!choose_chrome_appearance(None));
     }
 
     #[test]

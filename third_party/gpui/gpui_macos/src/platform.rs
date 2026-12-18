@@ -922,6 +922,13 @@ impl Platform for MacPlatform {
                 };
                 NSAppearance::appearanceNamed(name)
             });
+            let current: Option<Retained<NSAppearance>> = msg_send![app, appearance];
+            if crate::window_appearance::same_appearance(
+                current.as_deref(),
+                ns_appearance.as_deref(),
+            ) {
+                return;
+            }
             let _: () = msg_send![app, setAppearance: ns_appearance.as_deref()];
             crate::window::bump_appearance_generation();
         }

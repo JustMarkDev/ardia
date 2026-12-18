@@ -13,7 +13,7 @@ use super::{Chord, wanted};
 use crate::coordinator::AppCoordinator;
 use crate::main_thread::mac::app_active;
 use ardia_state::shortcuts::ShiftLayer;
-use search::{HotKeyRole, HotKeys, wanted_search};
+use search::{HotKeyRole, HotKeys, WantedKeys, wanted_search};
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -209,6 +209,7 @@ struct HotKey {
     handler: bool,
     watching: bool,
     layout: Option<Vec<Option<String>>>,
+    wanted: Option<WantedKeys>,
 }
 
 impl HotKey {
@@ -312,7 +313,11 @@ fn watch_activation() {
 }
 
 fn reset_input_source(coordinator: Option<&AppCoordinator>) {
-    HOT_KEY.with(|h| h.borrow_mut().layout = None);
+    HOT_KEY.with(|h| {
+        let mut hot_key = h.borrow_mut();
+        hot_key.layout = None;
+        hot_key.wanted = None;
+    });
     SHIFT_LAYER.with(|layer| layer.borrow_mut().take());
     SHIFT_LAYER_EPOCH.with(|epoch| epoch.set(epoch.get().wrapping_add(1)));
     if let Some(coordinator) = coordinator {
@@ -335,10 +340,7 @@ fn refresh() {
     };
     let state = coordinator.store().snapshot();
     let active = app_active();
-    let keys = HotKeys::of(
-        wanted(&state, active, cached_layout),
-        wanted_search(&state, active, cached_layout),
-    );
+    let keys = wanted_keys(&state, active);
     HOT_KEY.with(|h| {
         let mut hot_key = h.borrow_mut();
         for role in HotKeyRole::ALL {
@@ -350,6 +352,25 @@ fn refresh() {
             register(&mut hot_key, role, role.chord(keys));
         }
     });
+}
+
+fn wanted_keys(state: &ardia_state::BrowserState, active: bool) -> HotKeys {
+    let known = HOT_KEY.with(|h| {
+        h.borrow()
+            .wanted
+            .as_ref()
+            .filter(|wanted| wanted.answers(state, active))
+            .map(|wanted| wanted.keys)
+    });
+    if let Some(keys) = known {
+        return keys;
+    }
+    let keys = HotKeys::of(
+        wanted(state, active, cached_layout),
+        wanted_search(state, active, cached_layout),
+    );
+    HOT_KEY.with(|h| h.borrow_mut().wanted = Some(WantedKeys::new(state, active, keys)));
+    keys
 }
 
 fn register(hot_key: &mut HotKey, role: HotKeyRole, want: Option<Chord>) {
@@ -443,10 +464,36 @@ pub(crate) fn input_source_changed(coordinator: &AppCoordinator) {
 #[cfg(test)]
 mod tests {
     use super::{
-        hold_shift_layer, live_layout, live_shift_layer, reset_input_source, shift_layer_epoch,
+        HOT_KEY, HotKeys, WantedKeys, hold_shift_layer, live_layout, live_shift_layer,
+        reset_input_source, shift_layer_epoch,
     };
     use crate::global_hotkey::{LAYOUT_KEY_CODES, key_code};
     use ardia_state::shortcuts::Key;
+
+    #[test]
+    fn wanted_keys_stay_until_settings_profiles_or_activation_change() {
+        let state = ardia_state::BrowserState::default();
+        let kept = WantedKeys::new(&state, false, HotKeys::default());
+        assert!(kept.answers(&state, false));
+        assert!(!kept.answers(&state, true));
+        let mut resettled = state.clone();
+        assert!(kept.answers(&resettled, false));
+        resettled.settings = std::sync::Arc::new((*state.settings).clone());
+        assert!(!kept.answers(&resettled, false));
+        let mut reordered = state.clone();
+        reordered.profile_order = std::sync::Arc::new((*state.profile_order).clone());
+        assert!(!kept.answers(&reordered, false));
+    }
+
+    #[test]
+    fn input_source_change_forgets_the_wanted_keys() {
+        let state = ardia_state::BrowserState::default();
+        HOT_KEY.with(|h| {
+            h.borrow_mut().wanted = Some(WantedKeys::new(&state, false, HotKeys::default()))
+        });
+        reset_input_source(None);
+        assert!(HOT_KEY.with(|h| h.borrow().wanted.is_none()));
+    }
 
     #[test]
     fn input_source_change_drops_the_cached_shift_layer_and_bumps_the_epoch() {

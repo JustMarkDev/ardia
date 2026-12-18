@@ -7,8 +7,8 @@ use crate::scale::px;
 use ardia_state::ProfileId;
 use base64::Engine as _;
 use gpui::{
-    AnyElement, FontWeight, Image, ImageFormat, IntoElement, ObjectFit, RenderImage, SharedString,
-    div, img, prelude::*,
+    AnyElement, FontWeight, ImageFormat, IntoElement, ObjectFit, RenderImage, SharedString, div,
+    img, prelude::*,
 };
 
 use crate::host::UiHost;
@@ -170,6 +170,8 @@ pub(crate) use pinned_site_icons::pinned_site_mark;
 pub use pinned_site_icons::{PinnedFace, pinned_tile_face};
 
 mod data_uri;
+mod encoded;
+pub use encoded::{ENCODED_DATA_URIS_KEPT, MAX_ENCODED_DATA_URI_BYTES, encoded_data_uri};
 mod page_icon;
 pub use page_icon::PageKind;
 use page_icon::{page_icon, shows_page_icon};
@@ -320,14 +322,6 @@ fn data_uri_raster(uri: &str) -> Option<image::RgbaImage> {
     } else {
         super::web_image::thumbnail(&bytes, DATA_URI_SIDE)
     }
-}
-
-pub fn encoded_data_uri(uri: &str) -> Option<Arc<Image>> {
-    let raster = data_uri_raster(uri)?;
-    let mut png = std::io::Cursor::new(Vec::new());
-    raster.write_to(&mut png, image::ImageFormat::Png).ok()?;
-    let image = Image::from_bytes(ImageFormat::Png, png.into_inner());
-    Some(Arc::new(image))
 }
 
 pub const FAVICON_TONES_KEPT: usize = 4096;

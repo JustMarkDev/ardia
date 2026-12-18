@@ -451,12 +451,20 @@ test("gpui.yml builds the Windows tests once, runs them in shards by the plan's 
   assert.equal(linux.match(/^      GPUI_TEST_PROFILE: (.+)$/m)?.[1], overrides, "the one-off cargo test steps reuse the binaries gpui-tests.py built");
   const gpuiTests = repoFile("scripts/ci/gpui-tests.py");
   const checks = gpuiTests.match(/^GPUI_WINDOWS_CHECKS = \(\n((?: {4}[^\n]*\n)+)\)/m)?.[1] ?? "";
+  const windowsChecks = [...checks.matchAll(/^ {4}\("([^"]+)", "([^"]+)", (\([^)]*\)), (\d+)\),$/gm)]
+    .map(([, , selector, options, count]) => [selector, options, Number(count)]);
+  const windowFrame = repoFile("third_party/gpui/gpui_windows/src/window_frame.rs");
+  assert.equal(
+    windowsChecks.find(([selector]) => selector === "window_frame::")?.[2],
+    windowFrame.match(/^[ \t]*#\[test\][ \t]*$/gm)?.length ?? 0,
+    "GPUI_WINDOWS_CHECKS must match the number of tests in window_frame.rs",
+  );
   assert.deepEqual(
-    [...checks.matchAll(/^ {4}\("([^"]+)", "([^"]+)", (\([^)]*\)), (\d+)\),$/gm)].map(([, , selector, options, count]) => [selector, options, Number(count)]),
+    windowsChecks,
     [
       ["window_icon::", "()", 7],
       ["foreign_window_shade::", '("--test-threads=1",)', 11],
-      ["window_frame::", '("--test-threads=1",)', 8],
+      ["window_frame::", '("--test-threads=1",)', 9],
       ["taskbar_icon::", '("--test-threads=1",)', 7],
       ["dialog::tests::", '("--include-ignored", "--test-threads=1")', 13],
       ["fast::layers::tests::a_knocked_out_shadow", "()", 1],

@@ -866,7 +866,9 @@ impl Platform for WindowsPlatform {
     }
 
     fn set_window_appearance(&self, appearance: Option<WindowAppearance>) {
-        crate::window_frame::choose_chrome_appearance(appearance);
+        if !crate::window_frame::choose_chrome_appearance(appearance) {
+            return;
+        }
         let system = system_appearance().log_err().unwrap_or_default();
         let build = crate::window_frame::windows_build();
         for window in self.raw_window_handles.read().iter() {

@@ -59,6 +59,21 @@ pub(crate) fn is_dark(appearance: &NSAppearance) -> bool {
     }
 }
 
+pub(crate) fn same_appearance(
+    current: Option<&NSAppearance>,
+    wanted: Option<&NSAppearance>,
+) -> bool {
+    match (current, wanted) {
+        (None, None) => true,
+        (Some(current), Some(wanted)) => {
+            let current: Option<Retained<NSString>> = unsafe { msg_send![current, name] };
+            let wanted: Option<Retained<NSString>> = unsafe { msg_send![wanted, name] };
+            matches!((current, wanted), (Some(current), Some(wanted)) if current.isEqualToString(&wanted))
+        }
+        _ => false,
+    }
+}
+
 fn is_dark_by_best_match(appearance: &NSAppearance, dark_aqua: &NSString) -> bool {
     let names = aqua_match_names();
     appearance
@@ -90,6 +105,19 @@ mod tests {
             );
         }
         assert_eq!(window_appearance_from_native(None), WindowAppearance::Light);
+    }
+
+    #[test]
+    fn same_appearance_compares_names_and_nil() {
+        let named = |name: &NSString| NSAppearance::appearanceNamed(name).unwrap();
+        let (aqua, dark) =
+            unsafe { (named(NSAppearanceNameAqua), named(NSAppearanceNameDarkAqua)) };
+        let aqua_again = unsafe { named(NSAppearanceNameAqua) };
+        assert!(same_appearance(None, None));
+        assert!(same_appearance(Some(&aqua), Some(&aqua_again)));
+        assert!(!same_appearance(Some(&aqua), Some(&dark)));
+        assert!(!same_appearance(None, Some(&dark)));
+        assert!(!same_appearance(Some(&aqua), None));
     }
 
     #[test]

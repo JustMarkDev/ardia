@@ -1,8 +1,11 @@
+use std::sync::Arc;
+
 use crate::global_hotkey::{
     CARBON_OPTION, CARBON_SHIFT, Chord, KeyLayout, SEARCH_COMMAND, chord, fixed_key_code,
 };
 use ardia_state::{
-    BrowserState,
+    BrowserState, ProfileId,
+    settings::Settings,
     shortcuts::{Key, Platform, Shortcut},
 };
 
@@ -46,6 +49,30 @@ impl HotKeys {
             little: little.filter(|chord| Some(*chord) != search),
             search,
         }
+    }
+}
+
+pub struct WantedKeys {
+    settings: Arc<Settings>,
+    profile_order: Arc<Vec<ProfileId>>,
+    app_active: bool,
+    pub keys: HotKeys,
+}
+
+impl WantedKeys {
+    pub fn new(state: &BrowserState, app_active: bool, keys: HotKeys) -> Self {
+        WantedKeys {
+            settings: Arc::clone(&state.settings),
+            profile_order: Arc::clone(&state.profile_order),
+            app_active,
+            keys,
+        }
+    }
+
+    pub fn answers(&self, state: &BrowserState, app_active: bool) -> bool {
+        self.app_active == app_active
+            && Arc::ptr_eq(&self.settings, &state.settings)
+            && Arc::ptr_eq(&self.profile_order, &state.profile_order)
     }
 }
 
