@@ -335,7 +335,7 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
       this._activeElement = element;
     }
     get pointerLockElement() {
-      return null;
+      return this._pointerLockElement ?? null;
     }
     get fullscreenElement() {
       return null;
@@ -2684,6 +2684,69 @@ test("a pane cached as small is measured again on the next wheel gesture after i
 });
 
 const linuxScriptPath = new NativeURL("../../../packages/ardiacore/ios/page_script.js", import.meta.url);
+
+for (const scriptPath of [defaultScriptPath, linuxScriptPath]) {
+  const platform = scriptPath === defaultScriptPath ? "GPUI" : "Linux";
+  test(`${platform} ordinary same-origin frames do no background scanning or teardown IPC`, () => {
+    let maps = 0;
+    class CountedMap extends WeakMap {
+      constructor() {
+        super();
+        maps++;
+      }
+    }
+    const env = loadPageScript({ scriptPath, top: false, overrides: { WeakMap: CountedMap } });
+    const { Event, MouseEvent, HTMLElement } = env.sandbox;
+    const target = new HTMLElement({ localName: "button" });
+    env.receive("fieldProvider", "null");
+    assert.equal(env.listenerTypes(env.sandbox).filter((type) => type === "click").length, 1);
+    for (let i = 0; i < 100; i++) {
+      for (const type of ["focusin", "input", "focusout"]) {
+        env.dispatchAlong([env.sandbox, env.document, target], new Event(type, { target, isTrusted: false }));
+      }
+      env.sandbox.dispatchEvent(new MouseEvent("click", { target, isTrusted: false }));
+    }
+    env.sandbox.dispatchEvent(new Event("pagehide"));
+    assert.deepEqual(env.messages.map((m) => m.kind), ["hello"]);
+    assert.ok(maps <= 3, "only display capture and DRM need maps before a field provider is enabled");
+    assert.deepEqual(env.observed, []);
+    assert.deepEqual(env.pendingDelays(), []);
+    assert.equal(env.frames.length, 0);
+    assert.equal(env.layoutReads(), 0);
+  });
+
+  test(`${platform} a frame that took pointer lock still releases its hold on trusted teardown`, () => {
+    const env = loadPageScript({ scriptPath, top: false });
+    const { Event } = env.sandbox;
+    env.document._pointerLockElement = env.document.body;
+    env.document.dispatchEvent(new Event("pointerlockchange"));
+    env.sandbox.dispatchEvent(new Event("pagehide", { isTrusted: false }));
+    assert.deepEqual(env.messages.map((m) => m.kind), ["hello", "exclusive"]);
+    env.sandbox.dispatchEvent(new Event("pagehide"));
+    assert.deepEqual(env.messages.map((m) => m.kind), ["hello", "exclusive", "peekGone"]);
+  });
+
+  test(`${platform} provider focus reports are top-frame only and coalesce deferred reads`, () => {
+    for (const top of [true, false]) {
+      const env = loadPageScript({ scriptPath, top });
+      env.flushTimers();
+      vm.runInContext("WeakSet = WeakMap = Set = class { constructor() { throw new Error('replaced after installation'); } }", env.context);
+      env.receive("fieldProvider", JSON.stringify({ login: true, generation: 1 }));
+      for (let i = 0; i < 10; i++) {
+        env.sandbox.dispatchEvent(new env.sandbox.Event("focus"));
+        env.document.dispatchEvent(new env.sandbox.Event("focusin", { target: env.document.body }));
+      }
+      assert.deepEqual(env.pendingDelays(), top ? [0] : []);
+      env.flushTimers();
+      env.receive("fieldFocusQuery", JSON.stringify({ query: "check" }));
+      assert.deepEqual(env.messages.filter((m) => m.kind === "fieldFocus").map((m) => m.data.query), top ? [undefined, "check"] : []);
+      env.receive("fieldProvider", "null");
+      env.sandbox.dispatchEvent(new env.sandbox.Event("blur"));
+      env.document.dispatchEvent(new env.sandbox.Event("focusout", { target: env.document.body }));
+      assert.deepEqual(env.pendingDelays(), []);
+    }
+  });
+}
 
 test("Linux ignores synthetic wheel input before a programmatic scroll", () => {
   const page = scrollingPage(linuxScriptPath);

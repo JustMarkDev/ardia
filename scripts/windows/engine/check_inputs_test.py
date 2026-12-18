@@ -458,7 +458,7 @@ class SelectorTest(unittest.TestCase):
 
 
 class GnDefinesTest(unittest.TestCase):
-    def eval_gn_defines(self, script, extra_env=None, extra_args=()):
+    def eval_gn_defines(self, script, extra_env=None, extra_args=(), config_dir=HERE):
         with tempfile.TemporaryDirectory(prefix='win-gn-defines-') as cb:
             env = {k: v for k, v in os.environ.items()
                    if k not in (
@@ -469,18 +469,24 @@ class GnDefinesTest(unittest.TestCase):
             env['AC_CHROMIUM_BUILD'] = cb
             if extra_env:
                 env.update(extra_env)
-            return subprocess.run(['bash', '-c', script, 'bash', HERE, *extra_args], env=env, text=True, capture_output=True)
+            return subprocess.run(['bash', '-c', script, 'bash', config_dir, *extra_args], env=env, text=True, capture_output=True)
 
-    def test_windows_gn_defines_enables_official_pgo_and_thin_lto_for_each_cpu(self):
-        for win_cpu, expected_cpu in ((None, 'x64'), ('x64', 'x64'), ('arm64', 'arm64')):
-            with self.subTest(win_cpu=win_cpu):
-                extra = {} if win_cpu is None else {'WIN_CPU': win_cpu}
+    def test_desktop_gn_defines_enable_official_pgo_and_thin_lto(self):
+        targets = [(platform, cpu) for platform in ('mac', 'linux', 'win') for cpu in ('x64', 'arm64')]
+        for platform, cpu in [*targets, ('win', None)]:
+            with self.subTest(platform=platform, cpu=cpu):
+                if platform == 'win':
+                    config_dir = HERE
+                    extra = {'WIN_CPU': cpu} if cpu else {}
+                else:
+                    config_dir = os.path.join(REPO, 'engine', 'patches', 'build')
+                    extra = {'AC_TARGET_OS': platform, 'AC_TARGET_CPU': cpu}
                 result = self.eval_gn_defines(
                     'set -euo pipefail; source "$1/env.sh"; source "$1/gn_defines.sh"; '
                     'printf "%s\\n" "${_gn_args[@]}"; '
                     '"$2" -c \'import os; print("EXPORTED_GN_DEFINES=" + os.environ["GN_DEFINES"])\'',
                     extra,
-                    extra_args=(sys.executable,),
+                    extra_args=(sys.executable,), config_dir=config_dir,
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 lines = result.stdout.splitlines()
@@ -492,13 +498,9 @@ class GnDefinesTest(unittest.TestCase):
                 for expected in (
                     'is_official_build=true',
                     'chrome_pgo_phase=2',
-                    'target_os="win"',
-                    f'target_cpu="{expected_cpu}"',
-                    'enable_cdm_host_verification=false',
-                    'enable_cdm_storage_id=true',
-                    'enable_rlz=true',
+                    f'target_os="{platform}"',
+                    f'target_cpu="{cpu or "x64"}"',
                     'enable_widevine=true',
-                    'enable_swiftshader=false',
                     'proprietary_codecs=true',
                     'ffmpeg_branding="Chrome"',
                     'is_debug=false',
@@ -510,9 +512,13 @@ class GnDefinesTest(unittest.TestCase):
                     'enable_resource_allowlist_generation=false',
                 ):
                     self.assertIn(expected, args)
-                self.assertNotIn('use_thin_lto=false', args)
-                self.assertNotIn('is_official_build=false', args)
-                self.assertNotIn('chrome_pgo_phase=0', args)
+                if platform == 'win':
+                    for expected in ('enable_cdm_host_verification=false', 'enable_cdm_storage_id=true',
+                                     'enable_rlz=true', 'enable_swiftshader=false'):
+                        self.assertIn(expected, args)
+                flags = dict(arg.split('=', 1) for arg in args)
+                for key in ('is_clang', 'use_lld', 'use_thin_lto', 'thin_lto_enable_optimizations'):
+                    self.assertEqual(flags.get(key, 'true'), 'true', f'{platform} overrides {key}')
 
     def test_windows_gn_defines_preserves_pgo_phase_overrides_and_propagates_errors(self):
         phase1 = self.eval_gn_defines(

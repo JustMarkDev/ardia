@@ -63,6 +63,7 @@ function resolver(file, member, seedNames) {
   const aliases = new Set();
   const holders = new Map();
   const passedKeys = new Set();
+  const passedAliases = new Set();
   const holderHas = (expression, key) => {
     const e = unwrap(expression);
     return !!e && ts.isIdentifier(e) && !!holders.get(symbolOf(e))?.has(key);
@@ -95,49 +96,64 @@ function resolver(file, member, seedNames) {
       }
       if (ts.isObjectLiteralExpression(node) && !(ts.isVariableDeclaration(node.parent) && node.parent.initializer === node))
         for (const key of holdingKeys(node)) changed = add(passedKeys, key) || changed;
+      if (ts.isCallExpression(node)) {
+        for (const argument of node.arguments) {
+          const value = unwrap(argument);
+          if (!ts.isIdentifier(value)) continue;
+          for (const key of holders.get(symbolOf(value)) ?? []) changed = add(passedKeys, key) || changed;
+        }
+      }
       if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(node.left) && refersTo(node.right))
         changed = add(aliases, symbolOf(node.left)) || changed;
       if (ts.isBindingElement(node) && ts.isIdentifier(node.name) && ts.isObjectBindingPattern(node.parent)) {
         const key = propertyKey(node.propertyName) ?? node.name.text;
         const declaration = node.parent.parent;
         const from = ts.isVariableDeclaration(declaration) ? declaration.initializer : null;
-        if (key === member || passedKeys.has(key) || (from && holderHas(from, key))) changed = add(aliases, symbolOf(node.name)) || changed;
+        if (key === member || (from && holderHas(from, key))) changed = add(aliases, symbolOf(node.name)) || changed;
+        else if (passedKeys.has(key)) {
+          passedAliases.add(symbolOf(node.name));
+          changed = add(aliases, symbolOf(node.name)) || changed;
+        }
       }
     });
   }
   return (node, { members }) => {
     const e = unwrap(node);
-    if (!e) return false;
-    if (members && memberName(e) === member) return true;
-    if (isAlias(e)) return true;
-    return ts.isPropertyAccessExpression(e) && holderHas(e.expression, e.name.text);
+    if (!e) return null;
+    if (members && memberName(e) === member) return "member";
+    if (isAlias(e)) return passedAliases.has(symbolOf(e)) ? "argument" : "alias";
+    if (ts.isPropertyAccessExpression(e) && holderHas(e.expression, e.name.text)) return "property";
+    return null;
   };
 }
 
 function calls(file, member, { seedNames = [], members = true } = {}) {
   const targets = resolver(file, member, seedNames);
-  const isTarget = (node) => targets(node, { members });
   const applies = resolver(file, "apply", ["apply"]);
   const found = [];
+  const record = (node, args) => {
+    const target = targets(node, { members });
+    if (!target) return false;
+    const name = literalText(args[0] && unwrap(args[0]));
+    found.push({ name, computed: name === null, viaArgument: target === "argument" });
+    return true;
+  };
   each(file, (node) => {
     if (!ts.isCallExpression(node)) return;
     const callee = unwrap(node.expression);
     const args = node.arguments;
-    if (isTarget(callee)) return void found.push(args);
+    if (record(callee, args)) return;
     const viaName = memberName(callee);
-    if ((viaName === "call" || viaName === "apply") && isTarget(callee.expression)) {
+    if (viaName === "call" || viaName === "apply") {
       const rest = viaName === "call" ? args.slice(1) : args[1] && ts.isArrayLiteralExpression(unwrap(args[1])) ? unwrap(args[1]).elements : [];
-      return void found.push(rest);
+      if (record(callee.expression, rest)) return;
     }
-    if (applies(callee, { members: true }) && args.length >= 3 && isTarget(args[0])) {
+    if (applies(callee, { members: true }) && args.length >= 3) {
       const list = unwrap(args[2]);
-      return void found.push(ts.isArrayLiteralExpression(list) ? list.elements : []);
+      record(args[0], ts.isArrayLiteralExpression(list) ? list.elements : []);
     }
   });
-  return found.map((list) => {
-    const name = literalText(list[0] && unwrap(list[0]));
-    return { name, computed: name === null };
-  });
+  return found;
 }
 
 const remembered = new Map();

@@ -51,8 +51,9 @@ Counted per file.
 **`page_script.js`, parsed the same way:**
 - listeners: `addEventListener` called as a member, optionally, as the global `addEventListener(…)`, or through an
   alias bound as above (for example `const { addEventListener: listen } = EventTarget.prototype`), called directly, with
-  `.call`, or with `apply(alias, target, [name, …])`/`Reflect.apply`. A literal event name gets its own row; every call,
-  computed names included, counts toward the pinned total.
+  `.call`, or with `apply(alias, target, [name, …])`/`Reflect.apply`. A literal event name gets its own row.
+  The table counts aliases destructured from object arguments separately, whether the caller passes the object
+  inline or through a variable. Both counts include computed names.
 - messages: calls to a function named `send` or `post`, or to an alias of one bound as above, including a property of
   a locally declared object (`const bridge = { publish: send }; bridge.publish(…)`). A literal kind (string or template
   literal without substitutions) gets its own row; every call counts toward the pinned total.

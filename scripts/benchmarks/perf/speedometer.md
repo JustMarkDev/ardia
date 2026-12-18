@@ -25,6 +25,60 @@ node scripts/benchmarks/desktop/speedometer.mjs run --suite <Speedometer checkou
 node scripts/benchmarks/desktop/speedometer.mjs report --out <dir> --md <file>
 ```
 
+### Isolating page scripts and content blocking
+
+Use two names for the same scratch Helium app. The page script evaluates to a function. Invoke it with a
+no-op host callback or the preload will measure only parsing. To test a specific baseline, set `BASE` to its
+commit and `SCRATCH` to a short private directory outside the suite checkout.
+
+```
+git show "$BASE:crates/ardia-engine/src/page_script.js" > "$SCRATCH/preload.js"
+printf '\n(() => {});\n' >> "$SCRATCH/preload.js"
+node scripts/benchmarks/desktop/speedometer.mjs run --suite "$SUITE" --out "$SCRATCH/out" --rounds 6 \
+  --app "ardia-main=$MAIN" --app "ardia-candidate=$CANDIDATE" --app "ardia-tier=$CANDIDATE" \
+  --args 'ardia-tier=--js-flags=--invocation-count-for-maglev=200 --invocation-count-for-turbofan=1500' \
+  --app "ardia-noubo=$NO_UBO" \
+  --app "helium=$HELIUM" --app "helium-script=$HELIUM" --preload "helium-script=$SCRATCH/preload.js"
+```
+
+This prices script execution without native message handling or host replies. Measure the full path by
+comparing the two Ardia builds with the same framework. For `NO_UBO`, make a separate disposable copy of
+`MAIN` without `Contents/Resources/Extensions/ublock`. Verify the extension process is absent and check
+extension CPU in the run report. Keep uBO in both shipping builds. The `ardia-tier` diagnostic halves the
+[desktop V8 invocation thresholds](https://github.com/v8/v8/blob/ac27cdef9f6b34eb0df0842974001cc4fcca4dbc/src/flags/flag-definitions.h#L1124-L1148)
+on the candidate only. Verify both flags on its renderer command line. Resuming a run checks the bundled
+uBO files as well as the app and framework binaries.
+
+## Results (2026-12-18, #11264)
+
+Apple M6 Mac mini, 12 cores, 24 GB, macOS 27.2.1 (26B131), 1920×1080 at 60 Hz. WebKit `release/3.1`
+`1386415be8`, Chromium 159.0.8154.107 on both sides. Ardia 0.3.0 release builds used the same prebuilt
+framework `4cd9c1ed086c` and differed only in the embedded page script. Helium was 0.23.3.1. All 61 runs
+completed on the first attempt. Compare within each session.
+
+The final session used the harness at `89fb2fec14` and five rotated rounds. Replace the two diagnostic
+Ardia arms above with a second Helium preload using the candidate script. Load ranged from 1.62 to 3.18.
+
+| Build | Median | Mean ± SD | Paired points vs Helium, mean [95% t interval] |
+|---|---:|---:|---:|
+| Main `4f6f90f287` | 81.49 | 81.47 ± 0.11 | −0.27 [−0.38, −0.16] |
+| Candidate `89fb2fec14` | 81.59 | 81.61 ± 0.12 | −0.13 [−0.44, +0.18] |
+| Helium | 81.77 | 81.74 ± 0.17 | — |
+| Helium with main script | 80.89 | 80.92 ± 0.15 | −0.82 [−1.02, −0.61] |
+| Helium with candidate script | 81.12 | 81.10 ± 0.19 | −0.64 [−0.85, −0.43] |
+
+The candidate was +0.14 [−0.13, +0.40] points against main. On Helium the script change was +0.18
+[−0.13, +0.48]. Neither establishes a speedup. The 20% goal required 98.12. The largest median gaps against
+Helium were TodoMVC-jQuery (38.43 vs 37.54 ms) and Editor-TipTap (23.88 vs 24.91 ms). Against main,
+TodoMVC-Lit improved by 0.09 ms and Editor-CodeMirror slowed by 0.07 ms on average. These are exploratory
+comparisons across 20 suites, with no correction for multiple testing.
+
+The earlier six-round session used `4f2a038736` before the click listener change. Main, candidate and Helium
+scored 81.13, 81.27 and 81.24 (medians). The main script on Helium cost 1.22 [0.17, 2.26] points. Main
+with uBO scored +0.72 [−0.04, +1.48] points against the same build without it. Earlier V8 tiering lost
+1.56 [0.98, 2.13] points against that candidate and raised median renderer CPU from 10.81 to 14.63 seconds.
+Both diagnostic settings stayed out of the product.
+
 ## Results (2026-12-12)
 
 mini2: Mac mini (Mac18,5), Apple M6, 12 cores, 24 GB, macOS 27.0 (26A425), 1920x1080 at 60 Hz, on AC. Three sessions
@@ -96,7 +150,7 @@ ArdiaCore's script readiness waits. It deserves its own page-load measurement.
   `disable_fieldtrial_testing_config=true` in both, no field trial seed for any fresh profile.
   `enable_swiftshader=false` only drops the software GL fallback.
 
-## Where a win has to come from: PGO
+## Testing an Ardia-trained PGO profile
 
 Ardia's engine is built with Google's stock profile (`checkout_pgo_profiles` in `01-sync.sh`,
 `chrome_pgo_phase=2`). Helium trains its own (`imputnet/helium` `devutils/pgo/`: an instrumented
@@ -212,6 +266,26 @@ suite slower, no JetStream or MotionMark regression past their own spread, and n
 gates; then the profile is published beside the engine and `gn_defines.sh`'s `pgo_data_path` points release builds at
 it. Until then `Release_GN_arm64` keeps Google's profile.
 
+### Desktop release configuration (Chromium 159.0.8154.107)
+
+Engine CI runs [the platform GN writers](../../engine/ci/tree.sh#L226-L239) before building. The
+[shared arguments](../../../engine/patches/build/gn_defines.sh) and [Windows overlay](../../windows/engine/gn_defines.sh)
+set `is_official_build=true`, `chrome_pgo_phase=2`, `is_debug=false`, `is_component_build=false` and
+`dcheck_always_on=false` for all six desktop targets. Both sync scripts request Google's profiles.
+[Chromium selects](https://github.com/chromium/chromium/blob/2a7b1f031fc4b877e64bbd3fd319b8ebe3d95db2/build/config/compiler/pgo/BUILD.gn#L61-L159)
+`mac-arm` or `mac`, `win-arm64` or `win64`, and `linux` for either Linux CPU. An empty `pgo_data_path`
+selects that stock profile. The official Clang builds inherit
+[ThinLTO](https://github.com/chromium/chromium/blob/2a7b1f031fc4b877e64bbd3fd319b8ebe3d95db2/build/config/compiler/compiler.gni#L70-L94)
+and [its optimization passes](https://github.com/chromium/chromium/blob/2a7b1f031fc4b877e64bbd3fd319b8ebe3d95db2/build/config/compiler/BUILD.gn#L118-L127).
+The [release guard](../../windows/engine/check_inputs_test.py#L474) checks the expanded arguments and
+rejects overrides that disable them. It does not inspect linked binaries.
+
+Helium 0.23.3.1 uses [shared flags](https://github.com/imputnet/helium-chromium/blob/5c9af81ba70cb5e73c0030d39a55edf4b95bedc8/flags.gn)
+with the same Blink and V8 symbol level (0). Its [Mac](https://github.com/imputnet/helium-macos/blob/d6a2a06c2554c94515d7b16badcbbc8d8ef192a5/devutils/shared.sh#L110-L114)
+and [Windows](https://github.com/imputnet/helium-windows/blob/09d8303230ed702d73c9b6f5236c35f7e11be000/scripts/gn.py#L50-L67)
+release scripts select a custom profile when available. Its [Linux script](https://github.com/imputnet/helium-linux/blob/83f1451d2e01c4ac05805efda5a3232b807dcd61/scripts/shared.sh#L133-L145)
+can explicitly turn PGO off when a profile is unavailable. Only macOS was timed here.
+
 ### Other build flags (audit, Chromium 158/159, macOS arm64)
 
 - `chrome_pgo_phase=1` already adds `-mllvm -vp-counters-per-site=6` on mac arm64 (more indirect-call targets per
@@ -224,6 +298,3 @@ it. Until then `Release_GN_arm64` keeps Google's profile.
 - `temporal_pgo_profile` is marked experimental in `pgo.gni`; not adopted.
 - `enable_separate_pgo` follows `enable_separate_renderer_binary`, false on mac. If it is ever turned on, phase 2 also
   needs `<name>_renderer.profdata` beside `pgo_data_path`, trained from the renderer's own raw profiles.
-- Helium's `flags.gn` sets `chrome_pgo_phase=0`, and its macOS build script (`devutils/shared.sh`) appends
-  `chrome_pgo_phase=2` to every non-dev build; the rest of its flags that reach the renderer match `gn_defines.sh` (above). Helium additionally sets
-  `enable_mdns=false`, `enable_service_discovery=false` (no page-performance effect) and `symbol_level=1`.

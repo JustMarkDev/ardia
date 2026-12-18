@@ -44,12 +44,13 @@
         return apply(fn, this, arguments);
       } catch (e) {}
     };
+  const scheduleLater = setTimeout;
   const later = (fn, ms) => {
     let queued = false;
     return () => {
       if (queued) return;
       queued = true;
-      setTimeout(() => {
+      scheduleLater(() => {
         queued = false;
         guard(fn)();
       }, ms);
@@ -605,7 +606,7 @@
 
   const fieldProviderKit = (env) => {
     const { document, send, guard, later, onReady, revealed, addListener, apply, FrameMutationObserver, setTimeout, addEventListener, requestAnimationFrame, isTop } = env;
-    const { charCodeAt, promiseThen, imul, Detector, detect, toRGBA } = env.intrinsics;
+    const { charCodeAt, promiseThen, imul, Detector, detect, toRGBA, Set, WeakSet, WeakMap } = env.intrinsics;
     const USERNAME_TOKEN = /(^|\s)(username|email|webauthn)(\s|$)/i;
     const ONE_TIME_CODE = /(^|\s)one-time-code(\s|$)/i;
     const USERNAME_HINT = /user|e-?mail|login|account/i;
@@ -916,18 +917,20 @@
       const field = wants(kind) ? kind : null;
       if (field !== reportedFocus) sendFocus(field);
     });
-    const reportFocusSoon = () => setTimeout(reportFocus, 0);
+    const reportFocusSoon = later(reportFocus, 0);
     const focusQuery = guard((query) => {
       if (!isTop || !config || typeof query !== "string" || !query || query.length > 64) return;
       const kind = loginFieldKind(deepActive(document, 0), revealed());
       sendFocus(wants(kind) ? kind : null, query);
     });
     const focusGained = () => {
+      if (!config) return;
       reportFocus();
       reportFocusSoon();
     };
     const focusLost = guard(() => {
-      if (isTop && config && reportedFocus !== null) sendFocus(null);
+      if (!config) return;
+      if (reportedFocus !== null) sendFocus(null);
       reportFocusSoon();
     });
     const codeKey = (url) => {
@@ -1009,22 +1012,24 @@
     const listen = () => {
       if (listening) return;
       listening = true;
-      watchDocument(document);
+      if (isTop) {
+        watchDocument(document);
+        addEventListener("focus", focusGained, true);
+        addEventListener("blur", focusLost, true);
+        document.addEventListener("focusin", () => findsCodes() && scanSoon(), true);
+        document.addEventListener("load", (e) => findsCodes() && e.target && e.target.localName === "img" && scanSoon(), true);
+        document.addEventListener("visibilitychange", () => findsCodes() && scanSoon());
+        addEventListener("pageshow", (e) => e.isTrusted && e.persisted && forgetFound());
+      }
       document.addEventListener("focusin", updateKey, true);
-      document.addEventListener("focusin", () => findsCodes() && scanSoon(), true);
       document.addEventListener(
         "focusout",
         guard((e) => {
-          setTimeout(() => document.activeElement !== e.target && updateKey(), 0);
+          if (config) setTimeout(() => document.activeElement !== e.target && updateKey(), 0);
         }),
         true,
       );
       document.addEventListener("input", noteInput, true);
-      document.addEventListener("load", (e) => findsCodes() && e.target && e.target.localName === "img" && scanSoon(), true);
-      document.addEventListener("visibilitychange", () => findsCodes() && scanSoon());
-      addEventListener("pageshow", (e) => e.isTrusted && e.persisted && forgetFound());
-      addEventListener("focus", focusGained, true);
-      addEventListener("blur", focusLost, true);
       addEventListener("scroll", () => keyField && requestAnimationFrame(() => (placeKey(), placeHint())), { passive: true, capture: true });
       addEventListener("resize", () => keyField && requestAnimationFrame(() => (placeKey(), placeHint())));
       addEventListener("pagehide", hideHint);
@@ -1100,6 +1105,9 @@
     const Detector = typeof scope.BarcodeDetector === "function" ? scope.BarcodeDetector : null;
     const detect = Detector && Detector.prototype ? Detector.prototype.detect : null;
     return {
+      Set,
+      WeakSet,
+      WeakMap,
       charCodeAt: String.prototype.charCodeAt,
       promiseThen: Promise.prototype.then,
       imul: Math.imul,
@@ -1111,7 +1119,7 @@
   const nativeMutationObserver = window.MutationObserver;
   const nativeAddListener = EventTarget.prototype.addEventListener;
   const fieldIntrinsics = fieldProviderIntrinsics(window);
-  const fieldProviders = fieldProviderKit({
+  const fieldEnvironment = {
     document,
     send,
     guard,
@@ -1126,10 +1134,14 @@
     requestAnimationFrame,
     isTop,
     intrinsics: fieldIntrinsics,
-  });
-  handlers.fieldProvider = fieldProviders.configure;
-  handlers.fieldFocusQuery = (message) => fieldProviders.focusQuery(message && message.query);
-  handlers.fieldProviderHint = fieldProviders.hint;
+  };
+  let fieldProviders;
+  const getFieldProviders = () => (fieldProviders ??= fieldProviderKit(fieldEnvironment));
+  handlers.fieldProvider = (state) => {
+    if (state || fieldProviders) getFieldProviders().configure(state);
+  };
+  handlers.fieldFocusQuery = (message) => fieldProviders?.focusQuery(message && message.query);
+  handlers.fieldProviderHint = (state) => fieldProviders?.hint(state);
   const { addEventListener: listen, removeEventListener: unlisten } = EventTarget.prototype;
   const typedByUser = new WeakSet();
   let revealedField = null;
@@ -1141,7 +1153,6 @@
     '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8Z"/><circle cx="8" cy="8" r="2.1"/></svg>';
   const EYE_SLASH =
     '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M6.2 3.8A6.6 6.6 0 0 1 8 3.5c4.1 0 6.5 4.5 6.5 4.5a11 11 0 0 1-1.7 2.2M4.3 4.9C2.5 6.1 1.5 8 1.5 8s2.4 4.5 6.5 4.5c1.2 0 2.3-.4 3.2-.9"/><path d="M6.6 6.6a2.1 2.1 0 0 0 2.8 2.8"/><path d="M2 2l12 12"/></svg>';
-  const { hasOwnToggle } = fieldProviders;
   const placeEye = () => {
     if (!eyeHost || !eyeField) return;
     const r = eyeField.getBoundingClientRect();
@@ -1209,7 +1220,7 @@
       syncEyeInput();
       return;
     }
-    if (eyeField !== el && hasOwnToggle(el)) {
+    if (eyeField !== el && getFieldProviders().hasOwnToggle(el)) {
       hideEye();
       syncEyeInput();
       return;
@@ -1910,7 +1921,6 @@
       Object.defineProperty(window, "open", { ...openDescriptor, value: open });
     }
     addEventListener("pageshow", guard((e) => e.isTrusted && persisted(e) && send("peekHello", {})));
-    addEventListener("pagehide", guard((e) => e.isTrusted && send("peekGone", {})));
   } catch (e) {}
 
   try {
@@ -2121,7 +2131,13 @@
     if (config.fieldProvider !== undefined) handlers.fieldProvider(config.fieldProvider);
   };
   send("hello", { top: isTop, url: location.href });
-  const tellExclusive = guard(() => send("exclusive", { held: !!(document.pointerLockElement || document.fullscreenElement) }));
+  let hadExclusive = false;
+  const tellExclusive = guard(() => {
+    const held = !!(document.pointerLockElement || document.fullscreenElement);
+    hadExclusive ||= held;
+    send("exclusive", { held });
+  });
+  addEventListener("pagehide", guard((e) => e.isTrusted && hadExclusive && send("peekGone", {})));
   document.addEventListener("pointerlockchange", tellExclusive);
   document.addEventListener("fullscreenchange", tellExclusive);
 

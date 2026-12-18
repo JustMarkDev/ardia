@@ -208,6 +208,16 @@ test("a rebuild at the same path and version is a different build", () => {
   assert.notEqual(rebuiltEngine, first);
   writeFileSync(join(app, "Contents/MacOS/Fake"), "host 2");
   assert.notEqual(appFingerprint(app), rebuiltEngine);
+  const withoutBlocker = appFingerprint(app);
+  const blocker = join(app, "Contents/Resources/Extensions/ublock");
+  mkdirSync(join(blocker, "js"), { recursive: true });
+  writeFileSync(join(blocker, "manifest.json"), "{}");
+  const script = join(blocker, "js/contentscript.js");
+  writeFileSync(script, "a");
+  const enabled = appFingerprint(app);
+  assert.notEqual(enabled, withoutBlocker);
+  writeFileSync(script, "b");
+  assert.notEqual(appFingerprint(app), enabled);
 });
 
 test("the suite's identity follows its files, not its git metadata", () => {

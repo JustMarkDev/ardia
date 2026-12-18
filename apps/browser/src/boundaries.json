@@ -551,10 +551,19 @@
     {
       "id": "page-script-listener-count:page_script.js",
       "source": "page",
-      "guard": "Every listener in the page script; each event type has its own row. The count changes when a listener is added, so a new one gets reviewed",
-      "count": 68,
+      "guard": "Page script listener calls excluding aliases supplied through object arguments. Each event type has its own row.",
+      "count": 62,
       "checks": [
         "packages/ardiacore/ios/page_script.js"
+      ]
+    },
+    {
+      "id": "page-script-listener-count:page_script.js#object-arguments",
+      "source": "page",
+      "guard": "Listener aliases supplied through object arguments, including the deferred field provider. Each event type has its own row.",
+      "count": 6,
+      "checks": [
+        "packages/ardiacore/ios/page_script.js#fieldEnvironment"
       ]
     },
     {

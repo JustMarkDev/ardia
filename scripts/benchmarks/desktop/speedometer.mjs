@@ -16,7 +16,7 @@ export const USAGE = `Speedometer 3.x across Chromium browsers, interleaved and 
   --suite <dir>          a checkout of github.com/WebKit/Speedometer (branch release/3.1), served locally
   --out <dir>            results: runs.jsonl (one line per finished run), load.log, each run's profile. Running again
                          with the same --out resumes it, and refuses when any saved run, passed or failed, was
-                         measured with another app, build (its executable and framework binaries), suite checkout
+                         measured with another app, build (executable, frameworks and bundled uBO), suite checkout
                          (its files), --iterations, --suites, --settle, --env, --args or --preload
   --app <name>=<path>    repeatable. A name starting with "ardia" launches as Ardia (ARDIA_BACKGROUND=1,
                          ARDIA_DATA_DIR, ARDIA_REMOTE_DEBUGGING_PORT); any other as a Chromium browser with
@@ -149,7 +149,9 @@ export function appFingerprint(app) {
     ? readdirSync(frameworks).filter((n) => n.endsWith(".framework")).sort()
       .map((n) => join(frameworks, n, "Versions/Current", n.slice(0, -".framework".length))).filter((f) => existsSync(f))
     : [];
-  return hashFiles([executable, ...engines].map((f) => realpathSync(f)), "");
+  const blocker = join(app, "Contents/Resources/Extensions/ublock");
+  const scripts = existsSync(blocker) ? filesUnder(blocker) : [];
+  return hashFiles([executable, ...engines, ...scripts].map((f) => realpathSync(f)), realpathSync(app));
 }
 
 export function realPathOf(path) {
