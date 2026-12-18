@@ -144,6 +144,7 @@ pub fn post_native_scrolls(window_number: isize, scrolls: &[NativeScroll]) -> us
         ) -> *mut c_void;
         fn CGEventSetIntegerValueField(event: *mut c_void, field: u32, value: i64);
         fn CGEventSetDoubleValueField(event: *mut c_void, field: u32, value: f64);
+        fn CGEventSetFlags(event: *mut c_void, flags: u64);
         fn CGEventSetTimestamp(event: *mut c_void, timestamp: u64);
     }
     unsafe extern "C" {
@@ -208,6 +209,7 @@ pub fn post_native_scrolls(window_number: isize, scrolls: &[NativeScroll]) -> us
         }
         unsafe {
             CGEventSetTimestamp(event, clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
+            CGEventSetFlags(event, modifier_flags(scroll.modifiers).bits() as u64);
             CGEventSetIntegerValueField(event, IS_CONTINUOUS, 1);
             CGEventSetDoubleValueField(event, FIXED_DELTA_Y, f64::from(scroll.dy));
             CGEventSetDoubleValueField(event, FIXED_DELTA_X, f64::from(scroll.dx));

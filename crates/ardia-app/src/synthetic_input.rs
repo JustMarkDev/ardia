@@ -116,6 +116,7 @@ pub struct NativeScroll {
     pub y: f32,
     pub dx: f32,
     pub dy: f32,
+    pub modifiers: Modifiers,
     pub phase: gpui::ScrollPhase,
     pub momentum: gpui::ScrollPhase,
 }
@@ -205,6 +206,7 @@ impl Step {
             Step::NativeScroll(scroll) => PlatformInput::Scroll(ScrollEvent {
                 position: point(px(scroll.x), px(scroll.y)),
                 delta: ScrollDelta::Pixels(point(px(scroll.dx), px(scroll.dy))),
+                modifiers: scroll.modifiers,
                 gesture_phase: scroll.phase,
                 momentum_phase: scroll.momentum,
                 ..ScrollEvent::default()
@@ -299,7 +301,7 @@ mod tests {
     #[test]
     fn a_native_scroll_keeps_its_gesture_and_momentum_phases() {
         let steps = parse(&json!({ "actions": [
-            { "type": "scroll", "native": true, "x": 3, "y": 4, "dx": 12, "phase": "began" },
+            { "type": "scroll", "native": true, "x": 3, "y": 4, "dx": 12, "phase": "began", "mods": "cmd" },
             { "type": "scroll", "native": true, "x": 3, "y": 4, "dx": 5, "momentum": "changed" },
             { "type": "scroll", "x": 3, "y": 4, "dx": 5, "phase": "mayBegin" }
         ]}))
@@ -311,6 +313,7 @@ mod tests {
                 y: 4.0,
                 dx: 12.0,
                 dy: 0.0,
+                modifiers: Modifiers::command(),
                 phase: gpui::ScrollPhase::Began,
                 momentum: gpui::ScrollPhase::None,
             })

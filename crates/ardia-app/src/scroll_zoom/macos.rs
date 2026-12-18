@@ -3,7 +3,7 @@ use std::sync::{Mutex, OnceLock, Weak};
 
 use ardia_state::TabId;
 
-use super::{Phase, arm, coordinator, scrolled, wheel_delta};
+use super::{Phase, Scroll, ScrollDevice, arm, coordinator, scrolled, wheel_delta};
 use crate::coordinator::AppCoordinator;
 
 fn tab_in_window(
@@ -279,13 +279,28 @@ pub fn install(coordinator_ref: Weak<AppCoordinator>) {
                     && shown.timestamp() - touch_state.1.get() < 0.5;
                 let trackpad =
                     raw_phase != NSEventPhase::empty() && (fingers || from_trackpad(shown));
-                let delta = wheel_delta(shown.hasPreciseScrollingDeltas(), shown.scrollingDeltaY());
+                let precise = shown.hasPreciseScrollingDeltas();
+                let delta = wheel_delta(precise, shown.scrollingDeltaY());
                 let pointer = if command && hits_page(shown) {
                     tab_under_event(shown)
                 } else {
                     None
                 };
-                if scrolled(command, trackpad, phase, momentum, delta, pointer) {
+                let scroll = Scroll {
+                    command,
+                    device: if trackpad {
+                        ScrollDevice::Trackpad
+                    } else if precise {
+                        ScrollDevice::Precise
+                    } else {
+                        ScrollDevice::Notched
+                    },
+                    phase,
+                    momentum,
+                    at: std::time::Duration::try_from_secs_f64(shown.timestamp())
+                        .unwrap_or_default(),
+                };
+                if scrolled(scroll, delta, pointer) {
                     crate::scroll_phase::cancel_for_event_window(shown);
                     std::ptr::null_mut()
                 } else {
