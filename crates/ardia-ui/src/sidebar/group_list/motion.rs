@@ -291,6 +291,16 @@ pub(super) fn expanding(group: &GroupId) -> bool {
     })
 }
 
+pub(crate) fn fold_in_motion() -> bool {
+    DRAWING_FOLDS.with_borrow(|folds| {
+        folds.as_ref().is_some_and(|folds| {
+            folds
+                .values()
+                .any(|fold| crate::sidebar::motion_clock::since(fold.at) < FOLD)
+        })
+    })
+}
+
 pub(crate) fn forget_window(window: WindowId, cx: &mut App) {
     if cx.has_global::<GroupUis>() {
         cx.global_mut::<GroupUis>().0.remove(&window);

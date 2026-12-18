@@ -109,7 +109,8 @@ impl VerticalTarget {
             drawn: list_motion::row_rect(window, row),
             rest: list_motion::row_rest(window, row),
             row_moving: list_motion::shift(window, row).is_some()
-                || list_motion::appearing(window, row).is_some(),
+                || list_motion::appearing(window, row).is_some()
+                || crate::sidebar::group_list::motion::fold_in_motion(),
             list_changing: list_motion::list_changed(window),
         }
     }

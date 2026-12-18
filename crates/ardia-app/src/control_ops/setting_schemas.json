@@ -1401,7 +1401,7 @@
   "schema": {
    "type": "boolean"
   },
-  "default": false,
+  "default": true,
   "writable": true,
   "synced": true
  },
