@@ -5,6 +5,7 @@ import os
 import pathlib
 import shutil
 import subprocess
+import tempfile
 import unittest
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
@@ -50,6 +51,24 @@ class LinuxWorkflowPathTests(unittest.TestCase):
         self.assertIn('crates/ardia-app-host', crates)
         missed = [crate for crate in crates if not any(fnmatch.fnmatchcase(f'{crate}/Cargo.toml', glob) for glob in paths)]
         self.assertEqual(missed, [], 'add these crates to the Linux workflow paths in .github/workflows/linux.yml')
+
+    def test_only_versioned_builds_use_the_release_profile(self):
+        workflow = (REPO / '.github/workflows/linux.yml').read_text()
+        build = workflow.split('      - name: Build binaries\n', 1)[1].split('          ) >"$work/app.log"', 1)[0]
+        command = build.split('          (\n', 1)[1]
+        for release, fast in (('false', '0'), ('false', '1'), ('true', '0')):
+            with self.subTest(release=release, fast=fast), tempfile.TemporaryDirectory() as scratch:
+                root = pathlib.Path(scratch)
+                script = root / 'scripts/linux/build-gpui.sh'
+                script.parent.mkdir(parents=True)
+                script.write_text('#!/bin/sh\necho "$FAST_CI $CARGO_INCREMENTAL $*"\n')
+                script.chmod(0o755)
+                env = dict(os.environ, RELEASE_MODE=release, FAST_CI=fast, CPU='x64', work=scratch,
+                           CARGO_INCREMENTAL='0', STICKY_ROOT='/sticky')
+                subprocess.run(['bash', '-euc', command], cwd=root, env=env, check=True)
+                profile = ' --profile ci-package' if release == 'false' else ''
+                self.assertEqual((root / 'app-lib.path').read_text().strip(),
+                                 f'{fast} {int(release == "false")} app-lib --cpu x64{profile} --target-dir /sticky/target')
 
     def test_only_fast_ci_packages_skip_the_glibc_baseline(self):
         workflow = (REPO / '.github/workflows/linux.yml').read_text()

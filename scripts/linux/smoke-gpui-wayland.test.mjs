@@ -5,7 +5,7 @@ import vm from "node:vm";
 import { inflateSync } from "node:zlib";
 import { FIELD_BOX, FULL_SCREEN_KEYS, GRAIN_MIN_TEXTURE, NEW_TAB_KEYS, PAGE_COLOR, FIELD_COLOR, SMOKE_PAGE, TYPED_TEXT, VIRTUAL_POINTER_MANAGER, captureBacktrace, checkWaylandMappings, displayLaunch, encodePng, findPage, grainLook, pageBackAt, holdVirtualPointer, menuBoxOverPage, pageShare, ESCAPE_KEYS, latestViewport, fillsOutput, libwaylandPaths, parseArgs, sameViewport, parsePpm, runSmoke, sidebarGrainBox, startSway, swayConfig, swayEnv, texture } from "./smoke-gpui.mjs";
 import { describe, test } from "node:test";
-import { makeTempDir, alive, OUTPUT, PAGE_RECT, FIELD_RECT, script, fakeSway, fakeSwaymsg, fakeWtype, fakeGrim, waylandApp, waylandOptions, withEnv, failingWaylandSmoke } from "./smoke-gpui-fixtures.mjs";
+import { makeTempDir, alive, OUTPUT, PAGE_RECT, FIELD_RECT, script, fakeSway, fakeSwaymsg, fakeWtype, fakeGrim, waylandApp, waylandOptions, withEnv, failingWaylandSmoke, deafChromeOptions } from "./smoke-gpui-fixtures.mjs";
 
 test("parseArgs takes --wayland", () => {
   assert.equal(parseArgs(["--app", "/tmp/app", "--out", "/tmp/out"]).wayland, false);
@@ -577,8 +577,9 @@ test("the grain stage measures a box inside the sidebar and tells grain from a f
 });
 
 test("an app that hears no input while no web page is open fails the Wayland smoke before any page opens", async (t) => {
-  const { dir } = await failingWaylandSmoke(t, (dir) => ({ wtype: fakeWtype(dir, { deafChrome: true }), stageTimeoutMs: 250 }), /chrome input: wtype typed Ctrl\+T into Ardia while no web page was open, but it still has 0 tab\(s\)/);
+  const { dir } = await failingWaylandSmoke(t, deafChromeOptions, /chrome input: wtype typed Ctrl\+T into Ardia while no web page was open, but it still has 0 tab\(s\)/);
   assert.equal(existsSync(join(dir, "page-origin")), false);
+  assert.equal(existsSync(join(dir, "chrome-polled")), true);
   assert.equal(existsSync(join(dir, "idle-keyboard")), false);
 });
 });

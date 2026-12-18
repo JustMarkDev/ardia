@@ -8,7 +8,7 @@ Linux shards run prebuilt binaries. They still need the crate sources scanned by
 the app tests scanned by the control scope guard, and both font families referenced by `test-fonts.conf`.
 Keep runtime reads in the shard checkout and its `workflow-paths.test.mjs` contract. Rust embeds stay on the builder.
 
-The shards, script tests and verification jobs set `ARDIA_APT_OFFLINE=1` for a single install. Every six days
+The shards, script tests, RPM host setup and verification jobs set `ARDIA_APT_OFFLINE=1` for a single install. Every six days
 a trusted run saves the requested package list and SHA-256 manifest alongside the archives. APT resolves the
 request using only those local sources. A stale or incomplete cache falls back to the Ubuntu mirror.
 Portable shards use `ARDIA_APT_CACHE_EXTRA` to match the full cache while omitting Mesa from the install.
@@ -164,6 +164,9 @@ package job red after almost every merge.
   On failure it uploads every check's log.
 - **`gpui-x64` and `gpui-arm64`.** The paid runners compile `libardia_app_host.so` and `ardia-update-verify`
   in parallel, then upload `linux-ci-bins-<cpu>`. Each architecture starts its own consumers immediately.
+  Unversioned builds use the `ci-package` profile. Versioned builds keep the separate `release` profile.
+  Only the short smoke run sets `FAST_CI=1` to link against the host. Full CI and releases use cargo-zigbuild
+  and enforce glibc 2.28 so the same library can run on AlmaLinux 9.
 - **Releases.** On free native Ubuntu runners, `release-packages-<cpu>` and `release-flatpak-<cpu>` independently
   stage the same binaries, exact engine, pinned CLI and uBlock Origin with `release.sh`. The first builds and checks
   the native packages while the second exports the Flatpak repository. Both bundles run on free x64 Ubuntu.
@@ -211,6 +214,9 @@ package job red after almost every merge.
   its cache. Only that step passes eatmydata through sudo. Artifact downloads, other cache restores and container
   preparation overlap apt, and packaging waits for apt and the engine. The sparse checkout includes the files
   that `engine/engine-key.sh --platform linux --paths` reads from the working tree.
+  The weekly AlmaLinux and Fedora RPM caches keep distribution repository metadata alongside the RPMs
+  when both fit in 250 MiB. On an exact hit DNF tries the cached tools and dependencies first, then refreshes
+  from mirrors if needed. The signed Ardia repository always refreshes for each test scenario.
   The Flatpak jobs use `package.py --fast --flatpak-repo` to export `dev.ardia.Ardia//stable` to a local
   `bare-user-only` OSTree repository. This skips archive compression, debug extension generation and the bundle's
   LZMA compression. Releases keep the default export format, including when `release.sh` defers bundling.

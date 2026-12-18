@@ -4,7 +4,7 @@ import net from "node:net";
 import { join } from "node:path";
 import { NEW_TAB_KEYS, PAGE_TYPING_KEYS, TYPED_TEXT, focusedSwayView, parseArgs, runSmoke, tryConnectUnix, verifyWaylandChromeInput } from "./smoke-gpui.mjs";
 import { test } from "node:test";
-import { WTYPE_MODIFIER_KEYS, wtypeKeycodes, makeTempDir, alive, fakeSway, fakeSwaymsg, fakeWtype, swayTree, waylandApp, waylandOptions, failingWaylandSmoke, typingDoneClock } from "./smoke-gpui-fixtures.mjs";
+import { WTYPE_MODIFIER_KEYS, wtypeKeycodes, makeTempDir, alive, fakeSway, fakeSwaymsg, fakeWtype, swayTree, waylandApp, waylandOptions, failingWaylandSmoke, deafChromeOptions, typingDoneClock } from "./smoke-gpui-fixtures.mjs";
 
 test("a nearest engine's input gap with no web page open is a warning, and the smoke goes on to the page", async (t) => {
   const dir = makeTempDir(t);
@@ -12,7 +12,7 @@ test("a nearest engine's input gap with no web page open is a warning, and the s
   const procRoot = join(dir, "proc");
   const runtime = waylandApp(dir, procRoot);
   writeFileSync(join(runtime, "libwayland-client.so.0"), "so");
-  const res = await runSmoke({ ...waylandOptions(dir, out, procRoot, { wtype: fakeWtype(dir, { deafChrome: true }) }), allowChromeInputGap: true });
+  const res = await runSmoke({ ...waylandOptions(dir, out, procRoot, deafChromeOptions(dir)), allowChromeInputGap: true });
   assert.equal(res.ok, true, res.results.join("\n"));
   assert.ok(res.results.some((line) => /^WARN  chrome input: .* \(allowed by --allow-chrome-input-gap\)$/.test(line)), res.results.join("\n"));
   assert.ok(res.results.some((line) => line.startsWith("PASS  keyboard: wtype typed")), res.results.join("\n"));

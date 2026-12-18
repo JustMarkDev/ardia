@@ -2396,7 +2396,7 @@ export async function runSmoke(options) {
         if (!Array.isArray(listed)) throw new Error("chrome input: list_tabs did not return a tab list");
         return listed;
       };
-      await verifyWaylandChromeInput({ sway, keyboardReady, listTabs, exited: () => exitInfo, results, allowGap: options.allowChromeInputGap, tools: { swaymsg: options.swaymsg, wtype: options.wtype, stageTimeoutMs: options.stageTimeoutMs } });
+      await verifyWaylandChromeInput({ sway, keyboardReady, listTabs, exited: () => exitInfo, results, allowGap: options.allowChromeInputGap, tools: { swaymsg: options.swaymsg, wtype: options.wtype, stageTimeoutMs: options.stageTimeoutMs, chromeClock: options.chromeClock } });
     }
 
     let reqId = Math.max(startupId, 3);

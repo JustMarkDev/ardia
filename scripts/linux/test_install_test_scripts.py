@@ -123,6 +123,35 @@ class InstallTestScriptTests(unittest.TestCase):
     def setUp(self):
         self.assertEqual(MISSING_TOOLS, [], 'ARDIA_REQUIRE_HOST_TOOLS=1 but the host lacks these tools')
 
+    def test_dnf_cache_only_install_and_mirror_fallback(self):
+        command = '''
+source "$1" rpm
+dnf() {
+  echo "$*" >> calls
+  if [ "$1" = --cacheonly ]; then return "$offline"; fi
+  return "$online"
+}
+install findutils
+install which
+'''
+        for hit, offline, online, modes in (
+            ('true', 0, 1, ['--cacheonly', '--cacheonly']),
+            ('true', 1, 0, ['--cacheonly', '--refresh', 'online']),
+            ('true', 1, 42, ['--cacheonly', '--refresh']),
+            ('false', 1, 0, ['online', 'online']),
+        ):
+            with self.subTest(hit=hit, offline=offline, online=online), tempfile.TemporaryDirectory() as scratch:
+                env = dict(PATH=scratch, ARDIA_TOOLS_READY='1', ARDIA_DNF_CACHE_HIT=hit, offline=str(offline), online=str(online))
+                result = subprocess.run([shutil.which('bash'), '-c', command, 'test', HERE / 'install-test-deps.sh'],
+                                        cwd=scratch, env=env, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 42 if online == 42 else 0, result.stderr)
+                calls = (pathlib.Path(scratch) / 'calls').read_text().splitlines()
+                self.assertEqual([next((arg for arg in line.split() if arg in ('--cacheonly', '--refresh')), 'online')
+                                  for line in calls], modes)
+                for line in calls:
+                    self.assertIn('--setopt=tsflags=nodocs', line)
+                    self.assertIn('--setopt=keepcache=True', line)
+
     def test_every_script_the_install_tests_run_in_a_container_parses(self):
         for name, (package, expected) in SCRIPTS.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as scratch:

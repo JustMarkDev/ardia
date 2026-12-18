@@ -320,8 +320,8 @@ jobs:
           work="$RUNNER_TEMP/linux-build"
           mkdir -p "$work"
           (
-            if [ "$FAST_CI" = 1 ]; then
-              app_lib=$(CARGO_INCREMENTAL=1 FAST_CI=1 scripts/linux/build-gpui.sh app-lib --cpu "$CPU" --profile ci-package --target-dir "$STICKY_ROOT/target")
+            if [ "$RELEASE_MODE" != true ]; then
+              app_lib=$(CARGO_INCREMENTAL=1 scripts/linux/build-gpui.sh app-lib --cpu "$CPU" --profile ci-package --target-dir "$STICKY_ROOT/target")
             else
               app_lib=$(scripts/linux/build-gpui.sh app-lib --cpu "$CPU" --target-dir "$STICKY_ROOT/target")
             fi
@@ -1234,7 +1234,7 @@ jobs:
         run: |
           week=$(date -u +%G-%V)
           echo "week=$week" >> "$GITHUB_OUTPUT"
-          echo "key=apt-v1-ubuntu-24.04-${{ env.MACHINE }}-linux-install-${{ env.FAMILY }}-$week" >> "$GITHUB_OUTPUT"
+          echo "key=apt-v1-ubuntu-24.04-${{ env.MACHINE }}-linux-install-${{ env.FAMILY }}-$week${{ env.FAMILY == 'rpm' && '-offline' || '' }}" >> "$GITHUB_OUTPUT"
           echo "ARDIA_APT_CACHE=$HOME/.cache/ardia-apt" >> "$GITHUB_ENV"
           echo "ARDIA_FLATPAK_STATE_DIR=$HOME/.cache/ardia-flatpak-state" >> "$GITHUB_ENV"
       - id: apt-cache
@@ -1248,6 +1248,9 @@ jobs:
           eatmydata: "true"
       - name: Start host install tools
         id: apt-start
+        env:
+          ARDIA_APT_OFFLINE: ${{ env.FAMILY == 'rpm' && '1' || '0' }}
+          ARDIA_APT_CACHE_READ_ONLY: ${{ env.FAMILY == 'rpm' && (steps.apt-cache.outputs.cache-hit == 'true' || github.event_name == 'pull_request') }}
         run: |
           set -euo pipefail
           echo "LD_PRELOAD=" >> "$GITHUB_ENV"
@@ -1280,7 +1283,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ardia-distro-${{ matrix.suite }}
-          key: linux-distro-v1-${{ matrix.suite }}-${{ steps.apt-meta.outputs.week }}
+          key: linux-distro-v1-${{ matrix.suite }}-${{ steps.apt-meta.outputs.week }}${{ (matrix.suite == 'rpm-alma' || matrix.suite == 'rpm-fedora') && '-repodata' || '' }}
           restore-keys: ${{ github.event_name == 'pull_request' && format('linux-distro-v1-{0}-', matrix.suite) || '' }}
       - id: tools-cache
         if: startsWith(matrix.suite, 'flatpak-')
@@ -1308,6 +1311,7 @@ jobs:
         id: install
         env:
           GH_TOKEN: ${{ github.token }}
+          ARDIA_DNF_CACHE_HIT: ${{ env.FAMILY == 'rpm' && steps.distro-cache.outputs.cache-hit == 'true' }}
         run: |
           set -euo pipefail
           chmod +x "$RUNNER_TEMP/linux-bins/ardia-update-verify"
@@ -1335,7 +1339,7 @@ jobs:
                 sleep $((attempt * 10))
               done
               trap 'docker rm -f "$prepared" >/dev/null 2>&1 || true' EXIT
-              docker run --name "$prepared" -v "$mount" -v "$PWD/scripts/linux/install-test-deps.sh:/deps.sh:ro" "$image" bash /deps.sh "$FAMILY"
+              docker run --name "$prepared" -e ARDIA_DNF_CACHE_HIT -v "$mount" -v "$PWD/scripts/linux/install-test-deps.sh:/deps.sh:ro" "$image" bash /deps.sh "$FAMILY"
               docker commit --change 'ENV ARDIA_TOOLS_READY=1' "$prepared" "$prepared"
             ) >"$logs/distro.log" 2>&1 &
             distro_pid=$!
@@ -1474,7 +1478,14 @@ jobs:
         if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && matrix.suite == 'deb')) && github.ref == 'refs/heads/main' && steps.install.outputs.tested == 'true' && steps.distro-cache.outputs.cache-hit != 'true'
         run: |
           distro="$HOME/.cache/ardia-distro-$SUITE"
-          sudo find "$distro" -depth ! -type d ! \( -type f \( -name '*.deb' -o -name '*.rpm' \) ! -iname 'ardia-*.rpm' \) -delete
+          keep=(-name '*.deb' -o -name '*.rpm')
+          if [[ "$SUITE" = rpm-alma || "$SUITE" = rpm-fedora ]]; then
+            keep+=(-o -path "$distro/*/repodata/*" ! -path "$distro/ardia-*/repodata/*")
+          fi
+          sudo find "$distro" -depth ! -type d ! \( -type f \( "${keep[@]}" \) ! -iname 'ardia-*.rpm' \) -delete
+          if [[ "$FAMILY" = rpm ]] && [ "$(sudo du -sm "$distro" | cut -f1)" -gt 250 ]; then
+            sudo find "$distro" -type f -path '*/repodata/*' -delete
+          fi
           sudo find "$distro" -mindepth 1 -type d -empty -delete
           sudo chown -R "$(id -u):$(id -g)" "$distro"
           du -sh "$distro"

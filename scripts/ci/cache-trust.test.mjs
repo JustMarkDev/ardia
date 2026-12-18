@@ -31,7 +31,7 @@ test("Linux install containers save on main pushes and allow main dispatches for
   const { steps } = parse(readFileSync(new URL("../../.github/workflows/linux.yml", import.meta.url), "utf8")).jobs["gpui-install"];
   const restore = steps.find((step) => step.id === "distro-cache");
   assert.match(restore.uses, /^actions\/cache\/restore@/);
-  assert.equal(restore.with.key, "linux-distro-v1-${{ matrix.suite }}-${{ steps.apt-meta.outputs.week }}");
+  assert.equal(restore.with.key, "linux-distro-v1-${{ matrix.suite }}-${{ steps.apt-meta.outputs.week }}${{ (matrix.suite == 'rpm-alma' || matrix.suite == 'rpm-fedora') && '-repodata' || '' }}");
   const save = steps.find((step) => step.uses?.startsWith("actions/cache/save@") && step.with.path === restore.with.path);
   assert.equal(save.with.key, "${{ steps.distro-cache.outputs.cache-primary-key }}");
   for (const step of [steps.find((step) => step.id === "distro-packages"), save]) {
