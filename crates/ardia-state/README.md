@@ -1,0 +1,19 @@
+# State verification
+
+Run the bounded proofs from the repository root with Kani 0.68.0. Use a separate target directory for each checkout. Leave the compiler wrapper disabled for Kani so Cargo queries the bundled toolchain directly.
+
+```sh
+export CARGO_TARGET_DIR=target/kani-state
+RUSTC_WRAPPER='' cargo kani -p ardia-state -Z stubbing --target-dir "$CARGO_TARGET_DIR" --output-format terse -j 3
+RUSTFLAGS='--edition=2024 -Copt-level=1' kani --target-dir "$CARGO_TARGET_DIR" --output-format terse crates/ardia-state/proofs/unload.rs
+```
+
+The Cargo command runs 16 harnesses. Append `--harness pair_shares` to select one. Keep unwinding assertions enabled. For a failing assertion, append `-Z concrete-playback --concrete-playback print` and check the input against native Rust.
+
+- Split proofs cover arbitrary pairs, invalid three-pane sizes, extreme values, three-pane combinations of 1 and 2, and resizing a pane or stack.
+- Group depth uses a single group with no parent, a self-reference or a missing parent. Layout checks cover all three-node parent graphs with valid indices and chains at and just beyond the depth limit.
+- The URI proof checks every offset into three arbitrary bytes. The clock proof checks acceptance and numeric value for four ASCII base-36 counter digits. Kani-only entry points expose the private parsers in the browsing and sync crates.
+- Frame and individual progress checks use arbitrary floating-point inputs. Aggregate progress combines an unknown-size download with a completed byte count for a known size. Frecency covers the fallback visit time. The cleanup timer varies both timestamps and the retry flag.
+- Map fixtures replace OS entropy with symbolic hash state and use a deterministic hasher for parent lookups. The proofs check sequential operations and omit teardown of large fixtures.
+
+The standalone command runs the seventeenth proof. It includes the production group unload decision with a model of one window, one visible pane and two group members. It varies tab availability, collapsed state and both minus-button modes. The single-element set checks that only one tab is visible.

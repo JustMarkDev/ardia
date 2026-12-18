@@ -1,7 +1,5 @@
-use crate::ids::{GroupId, ProfileId, TabId, WindowId};
 use crate::json::{self, Fields};
-use crate::macros::string_enum;
-use crate::model::Millis;
+use crate::{GroupId, Millis, ProfileId, TabId, WindowId, macros::string_enum};
 use indexmap::IndexMap;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
@@ -1143,3 +1141,6 @@ mod tests {
         assert!(innermost.capacity() < tabs.len() * 4);
     }
 }
+
+#[cfg(kani)]
+mod proofs;

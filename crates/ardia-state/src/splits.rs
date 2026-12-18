@@ -868,3 +868,6 @@ mod tests {
         assert_eq!(view.flipped().orientation, Orientation::Vertical);
     }
 }
+
+#[cfg(kani)]
+mod proofs;

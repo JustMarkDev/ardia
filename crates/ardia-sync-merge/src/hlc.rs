@@ -51,6 +51,11 @@ fn digits(text: &str, lengths: std::ops::RangeInclusive<usize>) -> Option<u64> {
     .then(|| parse36(text))
 }
 
+#[cfg(kani)]
+pub fn counter_for_proof(text: &str) -> Option<u64> {
+    digits(text, COUNTER_DIGITS..=OLDEST_COUNTER_DIGITS)
+}
+
 fn parse_hlc(h: &str) -> Option<(u64, u64)> {
     let mut parts = h.splitn(3, '.');
     let wall = digits(parts.next()?, WALL_DIGITS..=WALL_DIGITS)?;

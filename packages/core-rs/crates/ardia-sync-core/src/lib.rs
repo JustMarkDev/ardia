@@ -16,3 +16,6 @@ pub use keys::{
     new_file_id, SyncKeys, SyncKeysWith, LOCAL_SCOPE_TAG, MAGIC, NONCE_BYTES, PADDING, PASSWORD_PADDING,
     PASSWORD_VERSION, SALT, TAG_BYTES,
 };
+
+#[cfg(kani)]
+mod proofs;

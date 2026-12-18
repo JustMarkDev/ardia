@@ -343,6 +343,11 @@ fn hex_byte(bytes: &[u8], at: usize) -> Option<u8> {
     Some(high * 16 + low)
 }
 
+#[cfg(kani)]
+pub fn hex_byte_for_proof(bytes: &[u8], at: usize) -> Option<u8> {
+    hex_byte(bytes, at)
+}
+
 #[must_use]
 pub fn decode_uri(text: &str) -> Option<String> {
     let bytes = text.as_bytes();

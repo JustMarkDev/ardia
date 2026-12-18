@@ -881,3 +881,6 @@ mod tests {
         assert_eq!(ids(&list), ["b", "a"]);
     }
 }
+
+#[cfg(kani)]
+mod proofs;

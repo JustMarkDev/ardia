@@ -214,3 +214,7 @@ impl<C: Crypto> SyncKeysWith<C> {
         ))
     }
 }
+
+#[cfg(kani)]
+#[path = "proofs/keys.rs"]
+mod proofs;

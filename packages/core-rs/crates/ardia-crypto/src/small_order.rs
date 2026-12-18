@@ -84,3 +84,6 @@ mod tests {
         assert!(has_small_order_key_or_r(&key, &signature));
     }
 }
+
+#[cfg(kani)]
+mod proofs;

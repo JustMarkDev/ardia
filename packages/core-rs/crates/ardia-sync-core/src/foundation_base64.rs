@@ -56,3 +56,7 @@ pub fn decode(text: &str) -> Option<Vec<u8>> {
     }
     Some(out)
 }
+
+#[cfg(kani)]
+#[path = "proofs/base64.rs"]
+mod proofs;

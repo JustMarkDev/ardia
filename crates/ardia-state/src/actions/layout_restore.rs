@@ -1,8 +1,6 @@
 use super::*;
 use crate::model::TileFolder;
-use crate::saved_layout::{
-    LayoutPin, LayoutSlot, MAX_LAYOUT_GROUPS, MAX_LAYOUT_TABS, RestoredLayout, SavedLayout,
-};
+use crate::saved_layout::{self, LayoutPin, LayoutSlot, RestoredLayout, SavedLayout};
 use crate::splits::SplitSlot;
 
 struct Checked {
@@ -278,10 +276,10 @@ impl Tx<'_> {
         if tabs == 0 {
             return Err(ActionError::Invalid("a layout needs at least one tab"));
         }
-        if tabs > MAX_LAYOUT_TABS {
+        if tabs > saved_layout::MAX_LAYOUT_TABS {
             return Err(ActionError::Invalid("a layout holds at most 500 tabs"));
         }
-        if layout.groups.len() > MAX_LAYOUT_GROUPS {
+        if layout.groups.len() > saved_layout::MAX_LAYOUT_GROUPS {
             return Err(ActionError::Invalid("a layout holds at most 256 groups"));
         }
         if layout.folders.len() > tabs || layout.splits.len() > tabs {
@@ -558,7 +556,7 @@ impl Tx<'_> {
         &self,
         id: &TabId,
         profile: &ProfileId,
-        spec: &crate::saved_layout::LayoutTab,
+        spec: &saved_layout::LayoutTab,
         pinned: bool,
     ) -> Option<String> {
         let key = spec
@@ -696,3 +694,6 @@ impl Tx<'_> {
             .map_or_else(|| id.clone(), |t| t.id.clone())
     }
 }
+
+#[cfg(kani)]
+mod proofs;

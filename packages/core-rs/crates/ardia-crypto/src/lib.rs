@@ -202,3 +202,6 @@ mod tests {
         check_seal_bounds::<RustCrypto>();
     }
 }
+
+#[cfg(kani)]
+pub mod proofs;

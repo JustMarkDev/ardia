@@ -137,3 +137,7 @@ mod tests {
         assert_eq!(tokens[1].as_str(), "ä".repeat(300));
     }
 }
+
+#[cfg(kani)]
+#[path = "proofs/phrase.rs"]
+mod proofs;
