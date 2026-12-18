@@ -50,6 +50,14 @@ class CliTrackCTests(unittest.TestCase):
             start = delegate.index(signature)
             method = delegate[start:delegate.index("\n}", start) + 2].replace("ACWebContentsDelegate::", "")
             method = "content::JavaScriptDialogManager* " + method
+        patch = (ROOT.parents[4] / "patches/chromium-agent-tab-interceptors.patch").read_text()
+        hook = patch.split("BrowserWebContentsDelegate::GetJavaScriptDialogManager(", 1)[1]
+        hook = hook.split("   if (content::JavaScriptDialogManager* interceptor", 1)[0]
+        routing = "\n".join(line[1:] for line in hook.splitlines() if line.startswith("+"))
+        dispatch = ""
+        if "  delegate_->RunBeforeUnloadConfirm(" in patch:
+            hunk = patch.split("  delegate_->RunBeforeUnloadConfirm(", 1)[0].rsplit("@@", 1)[1]
+            dispatch = "\n".join(line[1:] for line in hunk.splitlines() if line.startswith("+"))
         with tempfile.TemporaryDirectory() as directory:
             scenario = pathlib.Path(directory) / "close.cc"
             scenario.write_text("""
@@ -64,28 +72,87 @@ struct TabBridge {
   bool asking_before_leaving() const { return asking; }
   static TabBridge* FromWebContents(content::WebContents* tab);
 };
-struct content::WebContents { TabBridge bridge; };
+struct content::WebContents {
+  TabBridge bridge;
+  static WebContents* FromRenderFrameHost(WebContents* frame) { return frame; }
+};
 TabBridge* TabBridge::FromWebContents(content::WebContents* tab) { return &tab->bridge; }
 namespace javascript_dialogs {
+struct AppModalDialogController {
+  content::WebContents* tab;
+  bool is_before_unload_dialog() const { return true; }
+  auto* web_contents() const { return tab; }
+};
+struct AppModalDialogQueue {
+  AppModalDialogController* active = nullptr;
+  static AppModalDialogQueue* GetInstance() {
+    static AppModalDialogQueue queue;
+    return &queue;
+  }
+  auto* active_dialog() { return active; }
+};
 struct TabModalDialogManager {
   static auto* FromWebContents(content::WebContents*) { return &content::browser; }
 };
 }
+namespace base {
+template<class T> struct AutoReset {
+  T* slot;
+  T previous;
+  AutoReset(T* target, T value) : slot(target), previous(*target) { *slot = value; }
+  ~AutoReset() { *slot = previous; }
+};
+}
+auto g_ardia_agent_javascript_dialog_manager = +[](content::WebContents*) { return &content::agent; };
+content::WebContents* g_ardia_window_close_dialog = nullptr;
 struct BrowserWebContentsDelegate {
-  auto* GetJavaScriptDialogManager(content::WebContents*) { return &content::agent; }
+  bool closing = false;
+  bool is_attempting_to_close_browser() const { return closing; }
+  BrowserWebContentsDelegate* unload_controller_ = this;
+  auto* GetJavaScriptDialogManager(content::WebContents* source) {
+""" + routing + """
+    return &content::browser;
+  }
 };
 struct ACWebContentsDelegate : BrowserWebContentsDelegate {
 """ + method + """
 };
+struct Frame : content::WebContents {
+  bool unload_ack_is_for_navigation_ = false;
+  template<class Show> void Confirm(Frame* beforeunload_initiator, Show show) {
+    using content::WebContents;
+""" + dispatch + """
+    show();
+  }
+};
 int main() {
   ACWebContentsDelegate delegate;
-  content::WebContents tab, other;
+  Frame tab, other;
   auto manager = [&] { return delegate.GetJavaScriptDialogManager(&tab); };
   assert(manager() == &content::agent);
   tab.bridge.asking = true;
   assert(manager() == &content::browser);
   assert(delegate.GetJavaScriptDialogManager(&other) == &content::agent);
   tab.bridge.asking = false;
+  assert(manager() == &content::agent);
+  tab.Confirm(&tab, [&] { assert(manager() == &content::agent); });
+  javascript_dialogs::AppModalDialogController dialog{&tab};
+  auto* queue = javascript_dialogs::AppModalDialogQueue::GetInstance();
+  delegate.closing = true;
+  assert(manager() == &content::agent);
+  tab.Confirm(&tab, [&] {
+    assert(manager() == &content::browser);
+    assert(delegate.GetJavaScriptDialogManager(&other) == &content::agent);
+    queue->active = &dialog;
+  });
+  assert(manager() == &content::browser);
+  assert(delegate.GetJavaScriptDialogManager(&other) == &content::agent);
+  queue->active = nullptr;
+  assert(manager() == &content::agent);
+  tab.unload_ack_is_for_navigation_ = true;
+  tab.Confirm(&tab, [&] { assert(manager() == &content::agent); });
+  tab.Confirm(nullptr, [&] { assert(manager() == &content::agent); });
+  delegate.closing = false;
   assert(manager() == &content::agent);
   std::cout << "close passed";
 }

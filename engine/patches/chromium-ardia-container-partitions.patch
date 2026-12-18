@@ -23,7 +23,7 @@
  #include "base/trace_event/trace_event.h"
  #include "chrome/app/chrome_command_ids.h"
  #include "chrome/browser/actor/actor_util.h"
-@@ -84,6 +85,8 @@
+@@ -86,6 +87,8 @@
  #include "content/public/browser/render_process_host.h"
  #include "content/public/browser/render_widget_host_view.h"
  #include "content/public/browser/site_instance.h"
@@ -32,7 +32,7 @@
  #include "content/public/browser/weak_document_ptr.h"
  #include "content/public/browser/web_contents.h"
  #include "content/public/common/drop_data.h"
-@@ -606,6 +609,13 @@
+@@ -608,6 +611,13 @@
      content::PreloadingTriggerType trigger_type) {
    Profile* profile =
        Profile::FromBrowserContext(web_contents.GetBrowserContext());
