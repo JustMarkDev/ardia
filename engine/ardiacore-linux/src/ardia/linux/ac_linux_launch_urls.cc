@@ -8,6 +8,7 @@
 #include "base/command_line.h"
 #include "base/files/file_path.h"
 #include "base/logging.h"
+#include "base/nix/xdg_util.h"
 #include "base/no_destructor.h"
 #include "url/gurl.h"
 
@@ -62,7 +63,12 @@ bool TakeLinuxLaunchUrls(const base::CommandLine& command_line, const std::vecto
     return true;
   }
   if (!linux_open_urls::ShellTakesLaunch(launch)) return false;
-  if (Pending().Add(launch.urls) != launch.urls.size()) {
+  auto activation = linux_open_urls::LinkActivation(
+      command_line.GetSwitchValueNative(base::nix::kXdgActivationTokenSwitch),
+      command_line.GetSwitchValueNative(base::nix::kDesktopStartupIdSwitch),
+      command_line.HasSwitch(ardiacore::kBackgroundSwitch) || command_line.HasSwitch("background") ||
+          command_line.HasSwitch("open-in-background"));
+  if (Pending().Add(launch.urls, std::move(activation)) != launch.urls.size()) {
     LOG(WARNING) << "Ardia dropped links from another app: too many are waiting for a window";
   }
   if (Sink().arrived) Sink().arrived.Run();
@@ -79,7 +85,7 @@ bool LinuxOpenUrlsPending() {
   return !Pending().empty() || WindowRequested();
 }
 
-std::vector<std::string> TakeLinuxOpenUrls() {
+std::vector<linux_open_urls::LinkBatch> TakeLinuxOpenUrls() {
   return Pending().Take();
 }
 

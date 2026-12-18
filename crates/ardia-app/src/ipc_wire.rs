@@ -88,10 +88,10 @@ pub(crate) fn answer_wire_parsed_with(
 ) -> String {
     let _counting = crate::counted::carried().enter();
     let (answer, mutating) = match parsed {
-        Ok(crate::control_protocol::Request { id, method, params }) => {
-            let mutating = crate::control_protocol::mutates(&method);
+        Ok(parsed) => {
+            let mutating = crate::control_protocol::mutates(&parsed.method);
             (
-                answer_parsed(connection, request, id, method, params, coordinator, peer),
+                answer_parsed(connection, request, parsed, coordinator, peer),
                 mutating,
             )
         }
@@ -108,14 +108,13 @@ fn answer_request(
     peer: Option<&dyn Fn() -> Peer>,
 ) -> (Value, bool) {
     let _counting = crate::counted::carried().enter();
-    let crate::control_protocol::Request { id, method, params } =
-        match crate::control_protocol::parse_request(line) {
-            Ok(request) => request,
-            Err((id, problem)) => return (reply(id, Err(problem)), false),
-        };
-    let mutating = crate::control_protocol::mutates(&method);
+    let parsed = match crate::control_protocol::parse_request(line) {
+        Ok(request) => request,
+        Err((id, problem)) => return (reply(id, Err(problem)), false),
+    };
+    let mutating = crate::control_protocol::mutates(&parsed.method);
     (
-        answer_parsed(connection, request, id, method, params, coordinator, peer),
+        answer_parsed(connection, request, parsed, coordinator, peer),
         mutating,
     )
 }
@@ -133,12 +132,16 @@ fn post_under(
 fn answer_parsed(
     connection: u64,
     request: u64,
-    id: Value,
-    method: String,
-    params: Value,
+    parsed: crate::control_protocol::Request,
     coordinator: &Weak<AppCoordinator>,
     peer: Option<&dyn Fn() -> Peer>,
 ) -> Value {
+    let crate::control_protocol::Request {
+        id,
+        method,
+        params,
+        activation,
+    } = parsed;
     if method == "profile"
         && (params.is_null() || params.is_object())
         && (connection == 0
@@ -269,7 +272,7 @@ fn answer_parsed(
         let serving = abandoned.clone();
         post_under(&coordinator, ticket, move |coordinator| {
             let answer = crate::control_events::serving(request, serving, || {
-                coordinator.answer_control_from(connection, &method, &params)
+                coordinator.answer_control_with_activation(connection, &method, &params, activation)
             });
             let _ = sender.send(answer);
         });

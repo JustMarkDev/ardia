@@ -466,6 +466,108 @@ fn a_window_the_engine_asks_for_after_launch_starts_its_page_in_the_pass_that_op
 }
 
 #[test]
+fn external_activation_follows_the_routed_window_unless_focus_is_suppressed() {
+    use ardia_engine::LinkActivation;
+
+    for (hidden, background, little) in [
+        (false, false, false),
+        (false, false, true),
+        (true, false, false),
+        (false, true, false),
+        (false, true, true),
+        (true, false, true),
+    ] {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, mock) = unstarted_app_with(
+            "external-focus",
+            CoordinatorConfig {
+                background: hidden,
+                ..Default::default()
+            },
+        );
+        app.start();
+        app.pump();
+        app.dispatch_action(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("openLinksInLittleArdia", little),
+            from_sync: false,
+        })
+        .unwrap();
+        let original = app.focused_window().unwrap();
+        app.take_effects();
+        let url = "https://link.example/";
+        mock.emit(EngineEvent::OpenUrls {
+            urls: vec![url.into()],
+            sender: None,
+            activation: if background {
+                LinkActivation::Background
+            } else {
+                LinkActivation::Token("external".into())
+            },
+        });
+        app.pump();
+        let state = app.store.snapshot();
+        let tab = state.tabs.values().find(|t| t.url == url).unwrap();
+        assert_eq!(tab.window_id != original, little);
+        if background {
+            assert_eq!(state.focus_order.first(), Some(&original));
+        }
+        if little {
+            assert_eq!(
+                app.should_focus_browser_window(&tab.window_id),
+                !hidden && !background
+            );
+            assert_eq!(
+                app.window_presentation(&tab.window_id),
+                if hidden || background {
+                    super::Presentation::ShowInactive
+                } else {
+                    super::Presentation::Activate
+                }
+            );
+        }
+        let effects = app.take_effects();
+        assert!(
+            !effects
+                .iter()
+                .any(|e| matches!(e, ShellEffect::FocusWindow { .. }))
+        );
+        let activated: Vec<_> = effects
+            .into_iter()
+            .filter_map(|e| match e {
+                ShellEffect::FocusWindowWithToken { window, token } => Some((window, token)),
+                _ => None,
+            })
+            .collect();
+        if hidden || background {
+            assert!(activated.is_empty());
+        } else {
+            assert_eq!(activated, [(tab.window_id.clone(), "external".to_owned())]);
+        }
+    }
+}
+
+#[test]
+fn a_background_launch_with_no_windows_shows_the_first_main_window_inactive() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let (app, _) = unstarted_app("background-launch");
+    app.open_launch_urls(
+        &serde_json::json!({"urls": ["https://first.example/", "https://second.example/"]}),
+        ardia_engine::LinkActivation::Background,
+    )
+    .unwrap();
+    let state = app.store.snapshot();
+    assert_eq!(state.windows.len(), 1);
+    let window = state.main_window_for(None).unwrap();
+    assert_eq!(state.windows[window].tab_ids.len(), 2);
+    assert!(state.focus_order.is_empty());
+    assert!(!app.should_focus_browser_window(window));
+    assert_eq!(
+        app.window_presentation(window),
+        super::Presentation::ShowInactive
+    );
+}
+
+#[test]
 fn switching_to_a_tab_in_another_window_and_closing_after_asking() {
     let (app, _) = plain_app();
     let here = open_window(&app, WindowKind::Main, None, Some("https://here.example/"));

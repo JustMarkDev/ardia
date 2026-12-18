@@ -290,7 +290,7 @@ impl AppCoordinator {
                         ardia_ui::settings::SettingsDestination::cards(listed.profile_id.clone())
                     }
                 };
-                self.effect(crate::coordinator::ShellEffect::OpenSettings(Some(
+                self.effect(crate::coordinator::ShellEffect::open_settings(Some(
                     destination,
                 )));
             }

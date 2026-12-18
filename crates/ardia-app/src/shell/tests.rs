@@ -247,6 +247,84 @@ fn a_shown_settings_window_never_stands_in_for_a_minimized_or_closed_browser_win
 }
 
 #[gpui::test]
+fn a_second_launch_link_keeps_the_first_links_token_until_the_window_opens(
+    cx: &mut gpui::TestAppContext,
+) {
+    use std::sync::Arc;
+
+    use crate::ShellEffect;
+    use ardia_engine::{LinkActivation, MockBrowserEngine};
+
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let store = Arc::new(crate::test_fixtures::fresh_store(
+        ardia_state::ids::IdGen::with_launch("pending-activation"),
+    ));
+    let app = crate::AppCoordinator::new(
+        store,
+        Arc::new(MockBrowserEngine::started()),
+        crate::CoordinatorConfig::default(),
+    );
+    let mut shell = super::Shell::new(app.clone(), super::ShellMode::Standalone);
+    app.open_launch_urls(
+        &serde_json::json!({"urls": ["https://first.example/", "https://second.example/"]}),
+        LinkActivation::Token("launch".into()),
+    )
+    .unwrap();
+    let state = app.store().snapshot();
+    assert_eq!(state.windows.len(), 1);
+    let window = state.main_window_for(None).unwrap().clone();
+    assert_eq!(state.windows[&window].tab_ids.len(), 2);
+    let effects: Vec<_> = app
+        .take_effects()
+        .into_iter()
+        .filter(|e| {
+            matches!(
+                e,
+                ShellEffect::FocusWindowWithToken { .. } | ShellEffect::FocusWindow { .. }
+            )
+        })
+        .collect();
+    assert_eq!(
+        effects,
+        [
+            ShellEffect::FocusWindowWithToken {
+                window: window.clone(),
+                token: "launch".into()
+            },
+            ShellEffect::FocusWindow {
+                window: window.clone()
+            },
+        ]
+    );
+    cx.update(|cx| {
+        for effect in effects {
+            shell.apply(effect, cx);
+        }
+        assert_eq!(
+            shell.pending_focus,
+            Some((window.clone(), Some("launch".into())))
+        );
+        shell.apply(
+            ShellEffect::FocusWindowWithToken {
+                window: window.clone(),
+                token: "newer".into(),
+            },
+            cx,
+        );
+        assert_eq!(shell.pending_focus, Some((window, Some("newer".into()))));
+        app.open_home_window_now(None);
+        let other = app.store().snapshot().window_order.last().unwrap().clone();
+        shell.apply(
+            ShellEffect::FocusWindow {
+                window: other.clone(),
+            },
+            cx,
+        );
+        assert_eq!(shell.pending_focus, Some((other, None)));
+    });
+}
+
+#[gpui::test]
 fn the_last_window_quits_only_when_no_window_opened_before_the_check_ran(
     cx: &mut gpui::TestAppContext,
 ) {
@@ -433,6 +511,60 @@ fn presenting_the_first_window_leaves_activation_to_the_launcher(cx: &mut gpui::
         Vec::<bool>::new(),
         "a launch with open -g stays in the background, as the old app did"
     );
+}
+
+#[gpui::test]
+fn external_settings_links_only_activate_the_window_when_requested(cx: &mut gpui::TestAppContext) {
+    use std::sync::Arc;
+
+    use ardia_engine::{LinkActivation, MockBrowserEngine};
+
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let store = Arc::new(crate::test_fixtures::fresh_store(
+        ardia_state::ids::IdGen::with_launch("settings-link"),
+    ));
+    let app = crate::AppCoordinator::new(
+        store,
+        Arc::new(MockBrowserEngine::started()),
+        crate::CoordinatorConfig::default(),
+    );
+    let mut shell = super::Shell::new(app.clone(), super::ShellMode::Standalone);
+    let settings: gpui::AnyWindowHandle = cx.add_window(|_, _| gpui::Empty).into();
+    let browser: gpui::AnyWindowHandle = cx.add_window(|_, _| gpui::Empty).into();
+    shell
+        .utility
+        .insert(super::UtilityWindowKind::Settings, settings);
+    browser
+        .update(cx, |_, window, _| window.activate_window())
+        .unwrap();
+
+    for (activation, expected, activates) in [
+        (LinkActivation::Background, browser, false),
+        (LinkActivation::Normal, settings, true),
+    ] {
+        assert!(app.open_url_activated(
+            "ardia://settings",
+            crate::links::Batch::SINGLE,
+            activation
+        ));
+        let effect = app
+            .take_effects()
+            .into_iter()
+            .find(|effect| matches!(effect, crate::ShellEffect::OpenSettings { .. }))
+            .expect("a settings link opens Settings");
+        assert_eq!(
+            effect,
+            crate::ShellEffect::OpenSettings {
+                destination: None,
+                activate: activates
+            }
+        );
+        cx.update(|cx| {
+            shell.apply(effect, cx);
+            assert_eq!(cx.active_window(), Some(expected));
+        });
+        assert_eq!(cx.app_activations().len(), usize::from(activates));
+    }
 }
 
 #[gpui::test]

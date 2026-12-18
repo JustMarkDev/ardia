@@ -108,6 +108,22 @@ pub fn open_placeholder(
     title: &str,
     host: Option<ExternalWindowHandle>,
 ) -> anyhow::Result<AnyWindowHandle> {
+    let focus = window
+        .as_ref()
+        .map_or(!coordinator.config().background, |id| {
+            coordinator.should_focus_browser_window(id)
+        });
+    open_placeholder_with_focus(cx, coordinator, window, title, host, focus)
+}
+
+fn open_placeholder_with_focus(
+    cx: &mut App,
+    coordinator: &Arc<AppCoordinator>,
+    window: Option<WindowId>,
+    title: &str,
+    host: Option<ExternalWindowHandle>,
+    focus: bool,
+) -> anyhow::Result<AnyWindowHandle> {
     let bounds = host
         .is_none()
         .then(|| WindowBounds::Windowed(Bounds::centered(None, size(px(1100.), px(740.)), cx)));
@@ -117,7 +133,7 @@ pub fn open_placeholder(
             title: Some(SharedString::from(title.to_owned())),
             ..TitlebarOptions::default()
         }),
-        focus: !coordinator.config().background,
+        focus,
         show: true,
         host_window: host,
         app_id: Some(ardia_ui::window::WindowClass::Main.app_id()),
@@ -165,7 +181,7 @@ pub struct Shell {
     presented_browser: bool,
     opened_browser: bool,
     onboarding_waits: Option<UtilityWindowKind>,
-    pending_focus: Option<WindowId>,
+    pending_focus: Option<(WindowId, Option<String>)>,
     interface_scale: f32,
 }
 
@@ -309,8 +325,7 @@ impl Shell {
             log::debug!("{window}'s engine window closed before it could show");
             return;
         }
-        let background = self.coordinator.config().background
-            || (host.is_none() && !self.coordinator.should_focus_browser_window(&window));
+        let background = !self.coordinator.should_focus_browser_window(&window);
         let target = OpenWindowTarget {
             window_id: window.clone(),
             host_window: external(host),
@@ -372,9 +387,10 @@ impl Shell {
             }
             opening
         });
-        if self.pending_focus.as_ref() == Some(&window) {
-            self.pending_focus = None;
-            Self::focus_window(handle, cx);
+        if let Some((_, token)) = self.pending_focus.take_if(|(id, _)| id == &window) {
+            if !background {
+                Self::focus_window(handle, token.as_deref(), cx);
+            }
         } else if host.is_some() {
             self.present(&window, handle, opening.as_ref(), cx);
         }

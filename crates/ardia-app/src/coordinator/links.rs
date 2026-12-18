@@ -1,5 +1,6 @@
 use std::sync::atomic::Ordering;
 
+use ardia_engine::LinkActivation;
 use ardia_state::TabId;
 use ardia_state::actions::{Action, ActionError, PageUpdate};
 use ardia_state::air_traffic::OpenAs;
@@ -7,7 +8,7 @@ use ardia_state::windows::WindowKind;
 
 use super::{AppCoordinator, ShellEffect};
 use crate::links::{
-    AppLinkAction, Batch, LinkPlan, admit_incoming_url, app_link_action, plan_link,
+    AppLinkAction, Batch, LinkOrigin, LinkPlan, admit_incoming_url, app_link_action, plan_link,
 };
 
 impl AppCoordinator {
@@ -135,8 +136,17 @@ impl AppCoordinator {
     }
 
     pub fn open_url_at(&self, url: &str, batch: Batch) -> bool {
+        self.open_url_activated(url, batch, LinkActivation::Normal)
+    }
+
+    pub(crate) fn open_url_activated(
+        &self,
+        url: &str,
+        batch: Batch,
+        activation: LinkActivation,
+    ) -> bool {
         let front_incognito = crate::links::front_incognito(&self.store.snapshot());
-        self.open_url_seen(url, batch, front_incognito)
+        self.open_url_seen(url, batch, front_incognito, activation)
     }
 
     pub(crate) fn open_url_seen(
@@ -144,6 +154,7 @@ impl AppCoordinator {
         url: &str,
         batch: Batch,
         front_incognito: Option<crate::links::FrontIncognito>,
+        activation: LinkActivation,
     ) -> bool {
         self.link_batches.lock().arrived();
         let state = self.store.snapshot();
@@ -162,7 +173,10 @@ impl AppCoordinator {
         if let Some(dir) = self.config.data_dir.as_deref() {
             crate::link_sources::note(dir, &source);
         }
-        let return_to = crate::little_handoff::app_for_link(source.bundle_id.as_deref());
+        let origin = LinkOrigin {
+            return_to: crate::little_handoff::app_for_link(source.bundle_id.as_deref()),
+            activation,
+        };
         drop(state);
         let ask = crate::control_decide::OpeningAsk {
             url: url.clone(),
@@ -191,11 +205,14 @@ impl AppCoordinator {
                     batch,
                     Some(Box::new(move |me: &AppCoordinator, _| {
                         ardia_telemetry::counts::count("incoming_links_settings");
-                        me.effect(ShellEffect::OpenSettings(destination));
+                        me.effect(ShellEffect::OpenSettings {
+                            destination,
+                            activate: origin.activation != LinkActivation::Background,
+                        });
                     })),
                 );
             }
-            me.route_external_link(url, source, batch, return_to, front_incognito);
+            me.route_external_link(url, source, batch, origin, front_incognito);
         });
         true
     }
@@ -205,7 +222,7 @@ impl AppCoordinator {
         url: String,
         source: ardia_state::air_traffic::LinkSource,
         batch: Batch,
-        return_to: Option<crate::little_handoff::LinkReturn>,
+        origin: LinkOrigin,
         front_incognito: Option<crate::links::FrontIncognito>,
     ) {
         let state = self.store.snapshot();
@@ -216,7 +233,7 @@ impl AppCoordinator {
         ) {
             let plan = plan_link(&state, &url, &source, batch, None);
             let windowed = decision.open == OpenAs::Window;
-            return self.settle_planned_link(url, plan, batch, return_to, windowed);
+            return self.settle_planned_link(url, plan, batch, origin, windowed);
         }
         let routed_source = source.clone();
         let link = url.clone();
@@ -239,7 +256,7 @@ impl AppCoordinator {
                     state.route_link(&url, &source).open == OpenAs::Window,
                 ),
             };
-            me.settle_planned_link(url, plan, batch, return_to, windowed);
+            me.settle_planned_link(url, plan, batch, origin, windowed);
         });
     }
 
@@ -248,14 +265,14 @@ impl AppCoordinator {
         url: String,
         plan: LinkPlan,
         batch: Batch,
-        return_to: Option<crate::little_handoff::LinkReturn>,
+        origin: LinkOrigin,
         windowed: bool,
     ) {
         self.settle_link(
             batch,
             Some(Box::new(
                 move |me: &AppCoordinator, opened: &crate::links::BatchOpened| {
-                    me.open_planned_link(url, plan, batch, return_to, opened, windowed)
+                    me.open_planned_link(url, plan, batch, origin, opened, windowed)
                 },
             )),
         );
@@ -266,7 +283,7 @@ impl AppCoordinator {
         url: String,
         plan: LinkPlan,
         batch: Batch,
-        return_to: Option<crate::little_handoff::LinkReturn>,
+        origin: LinkOrigin,
         opened: &crate::links::BatchOpened,
         skip_capture: bool,
     ) {
@@ -282,7 +299,7 @@ impl AppCoordinator {
             return;
         };
         let opened = opened.clone();
-        if !skip_capture && self.capture_external_link(&url, &plan, batch, &return_to, &opened) {
+        if !skip_capture && self.capture_external_link(&url, &plan, batch, &origin, &opened) {
             return;
         }
         let state = self.store.snapshot();
@@ -303,6 +320,7 @@ impl AppCoordinator {
                     window: window.clone(),
                     tab: ardia_state::NewTab {
                         url: Some(url),
+                        background: origin.activation == LinkActivation::Background,
                         profile: Some(profile.clone()),
                         index,
                         after,
@@ -310,7 +328,8 @@ impl AppCoordinator {
                     },
                 });
                 let tab = outcome.and_then(|o| o.tab);
-                if tab.is_some() && private_window.is_some() {
+                let opened_tab = tab.is_some();
+                if opened_tab && private_window.is_some() {
                     ardia_telemetry::counts::count("external_links_front_incognito");
                 }
                 if let Some(tab) = tab.as_ref()
@@ -329,18 +348,29 @@ impl AppCoordinator {
                 {
                     ardia_telemetry::counts::count("air_traffic_group_links");
                 }
-                self.dispatch_quietly(Action::FocusWindow {
-                    window: window.clone(),
-                });
-                self.effect(ShellEffect::FocusWindow { window });
+                if opened_tab && origin.activation != LinkActivation::Background {
+                    self.dispatch_quietly(Action::FocusWindow {
+                        window: window.clone(),
+                    });
+                    self.focus_link_window(window, origin.activation, false);
+                }
             }
             LinkPlan::NewWindow { kind, profile } => {
-                let outcome = self.dispatch_quietly(Action::OpenWindow {
-                    kind,
-                    profile: Some(profile.clone()),
-                    url: Some(url),
-                    frame: None,
-                });
+                let outcome =
+                    self.dispatch_quietly(if origin.activation == LinkActivation::Background {
+                        Action::OpenBackgroundWindow {
+                            kind,
+                            profile: profile.clone(),
+                            url,
+                        }
+                    } else {
+                        Action::OpenWindow {
+                            kind,
+                            profile: Some(profile.clone()),
+                            url: Some(url),
+                            frame: None,
+                        }
+                    });
                 if let Some(outcome) = outcome {
                     if kind == WindowKind::Main
                         && let Some(window) = outcome.window.as_ref()
@@ -365,15 +395,36 @@ impl AppCoordinator {
                             opened.remember(window.clone(), private, tab.clone());
                         }
                     }
-                    if kind == WindowKind::LittleArdia
-                        && let Some(window) = outcome.window
-                    {
-                        crate::little_handoff::link_opened(&window, return_to);
+                    if let Some(window) = outcome.window {
+                        if kind == WindowKind::LittleArdia {
+                            crate::little_handoff::link_opened(&window, origin.return_to);
+                        }
+                        self.focus_link_window(window, origin.activation, true);
                     }
                 }
             }
         }
         self.mark_dirty();
+    }
+
+    fn focus_link_window(
+        &self,
+        window: ardia_state::WindowId,
+        activation: LinkActivation,
+        new_window: bool,
+    ) {
+        if self.config.background {
+            return;
+        }
+        match activation {
+            LinkActivation::Token(token) => {
+                self.effect(ShellEffect::FocusWindowWithToken { window, token })
+            }
+            LinkActivation::Normal if !new_window => {
+                self.effect(ShellEffect::FocusWindow { window })
+            }
+            _ => {}
+        }
     }
 
     pub(super) fn note_leaving_new_tab(&self, tab: &TabId) {

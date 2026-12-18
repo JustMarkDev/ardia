@@ -481,6 +481,16 @@ impl<'a> Tx<'a> {
         }
     }
 
+    fn open_window(
+        &mut self,
+        kind: WindowKind,
+        profile: Option<ProfileId>,
+        url: Option<String>,
+        frame: Option<Frame>,
+    ) -> Result<WindowId, ActionError> {
+        self.open_window_with_focus(kind, profile, url, frame, true)
+    }
+
     fn run(&mut self, action: Action) -> Result<(), ActionError> {
         match action {
             Action::OpenWindow {
@@ -489,6 +499,9 @@ impl<'a> Tx<'a> {
                 url,
                 frame,
             } => self.open_window(kind, profile, url, frame).map(|_| ()),
+            Action::OpenBackgroundWindow { kind, profile, url } => self
+                .open_window_with_focus(kind, Some(profile), Some(url), None, false)
+                .map(|_| ()),
             Action::CloseWindow { window } => {
                 self.require_window(&window)?;
                 let kept = self.close_window(&window, true);

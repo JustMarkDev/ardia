@@ -18,6 +18,7 @@ pub struct Request {
     pub id: Value,
     pub method: String,
     pub params: Value,
+    pub activation: ardia_engine::LinkActivation,
 }
 
 fn usable_id(id: &Value) -> bool {
@@ -53,17 +54,12 @@ fn whole_numbers(value: &mut Value) -> bool {
 }
 
 pub fn parse_request(line: &[u8]) -> Result<Request, (Value, ControlError)> {
+    let bad = |id, message: &str| (id, ControlError::new("bad_request", message));
     let Ok(doc) = serde_json::from_slice::<Value>(line) else {
-        return Err((
-            Value::Null,
-            ControlError::new("bad_request", "The line isn't JSON."),
-        ));
+        return Err(bad(Value::Null, "The line isn't JSON."));
     };
     let Value::Object(mut doc) = doc else {
-        return Err((
-            Value::Null,
-            ControlError::new("bad_request", "A request is a JSON object."),
-        ));
+        return Err(bad(Value::Null, "A request is a JSON object."));
     };
     let id = doc.get("id").cloned().unwrap_or(Value::Null);
     if !usable_id(&id) {
@@ -78,10 +74,7 @@ pub fn parse_request(line: &[u8]) -> Result<Request, (Value, ControlError)> {
         ));
     }
     let Some(method) = doc.get("method").and_then(Value::as_str).map(str::to_owned) else {
-        return Err((
-            id,
-            ControlError::new("bad_request", "A request needs a method."),
-        ));
+        return Err(bad(id, "A request needs a method."));
     };
     let params = match doc.remove("params") {
         None => Value::Object(Map::new()),
@@ -92,13 +85,20 @@ pub fn parse_request(line: &[u8]) -> Result<Request, (Value, ControlError)> {
             params
         }
         Some(_) => {
-            return Err((
-                id,
-                ControlError::new("bad_request", "params must be an object."),
-            ));
+            return Err(bad(id, "params must be an object."));
         }
     };
-    Ok(Request { id, method, params })
+    let activation = if matches!(method.as_str(), "open_url" | OPEN_URLS) {
+        ardia_engine::LinkActivation::from_wire(doc.get("activationToken"), doc.get("focus"))
+    } else {
+        Default::default()
+    };
+    Ok(Request {
+        id,
+        method,
+        params,
+        activation,
+    })
 }
 
 pub fn hello(version: &str) -> Value {

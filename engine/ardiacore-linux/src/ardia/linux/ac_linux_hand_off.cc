@@ -560,10 +560,21 @@ std::vector<std::string> Candidates(const Launch& launch) {
   return launch.candidate_urls ? launch.candidate_urls() : std::vector<std::string>();
 }
 
+void FinishLinkRequest(std::string& request, const ardia::linux_open_urls::Activation& activation) {
+  request.push_back('}');
+  if (activation.background) {
+    request.append(",\"focus\":false");
+  } else if (!activation.token.empty()) {
+    request.append(",\"activationToken\":");
+    AppendJsonString(request, activation.token);
+  }
+  request.append("}\n");
+}
+
 std::optional<std::string> FirstRequest(const Launch& launch) {
   const Plan plan = PlanLaunch(launch.argv, Candidates(launch));
   if (plan.kind != Plan::Kind::kLinks || plan.takeable.urls.empty()) return std::nullopt;
-  return LinksRequest(1, plan.takeable.urls);
+  return LinksRequest(1, plan.takeable.urls, launch.activation);
 }
 
 bool AskFirst(Graced& graced, Descriptor socket, const std::string& request, Pacer& pacer, int64_t end) {
@@ -640,12 +651,13 @@ Sent Deliver(int connection,
              std::string& buffer,
              Pacer& pacer,
              int64_t deadline,
-             size_t first_id = 1) {
+             size_t first_id = 1,
+             ardia::linux_open_urls::Activation activation = {}) {
   Sent sent;
   size_t id = first_id;
-  if (SentAsOneBatch(urls)) {
-    const Asked asked =
-        Ask(connection, first_sent ? std::string() : OpenUrlsRequest(id, urls), id, urls.size(), buffer, pacer, deadline);
+  if (SentAsOneBatch(urls, activation)) {
+    const auto request = first_sent ? std::string() : OpenUrlsRequest(id, urls, activation);
+    const Asked asked = Ask(connection, request, id, urls.size(), buffer, pacer, deadline);
     ++id;
     first_sent = false;
     if (!asked.problem.empty()) {
@@ -672,8 +684,9 @@ Sent Deliver(int connection,
   }
   for (size_t index = 0; index < urls.size(); ++index, ++id) {
     const bool written = index == 0 && first_sent;
-    const Asked asked =
-        Ask(connection, written ? std::string() : OpenUrlRequest(id, urls[index]), id, 0, buffer, pacer, deadline);
+    const auto request = written ? std::string() : OpenUrlRequest(id, urls[index], activation);
+    activation.token.clear();
+    const Asked asked = Ask(connection, request, id, 0, buffer, pacer, deadline);
     if (!asked.problem.empty()) {
       sent.problem = asked.problem;
       return sent;
@@ -792,8 +805,8 @@ Outcome Hand(const Launch& launch,
     }
   }
   const Takeable& takeable = plan.takeable;
-  const Sent sent =
-      Deliver(reach.socket.get(), takeable.urls, graced.first_sent, graced.buffer, pacer, deadline, first_id);
+  const Sent sent = Deliver(reach.socket.get(), takeable.urls, graced.first_sent, graced.buffer, pacer, deadline,
+                            first_id, launch.activation);
   if (sent.opened < takeable.asked) {
     const std::string why = sent.problem.empty() ? Shortfall(takeable) : sent.problem;
     if (sent.opened == 0) return refuse(why);
@@ -1058,17 +1071,19 @@ Takeable TakeableUrls(const std::vector<std::string>& candidates) {
   return takeable;
 }
 
-std::string OpenUrlRequest(size_t id, std::string_view url) {
+std::string OpenUrlRequest(size_t id, std::string_view url,
+                           const ardia::linux_open_urls::Activation& activation) {
   std::string request = "{\"id\":" + std::to_string(id) + ",\"method\":\"open_url\",\"params\":{\"url\":";
   AppendJsonString(request, url);
-  request.append("}}\n");
+  FinishLinkRequest(request, activation);
   return request;
 }
 
-std::string OpenUrlsRequest(size_t id, const std::vector<std::string>& urls) {
+std::string OpenUrlsRequest(size_t id, const std::vector<std::string>& urls,
+                            const ardia::linux_open_urls::Activation& activation) {
   std::string request = "{\"id\":" + std::to_string(id) + ",\"method\":\"open_urls\",\"params\":{\"urls\":";
   AppendJsonStrings(request, urls);
-  request.append("}}\n");
+  FinishLinkRequest(request, activation);
   return request;
 }
 
@@ -1080,13 +1095,15 @@ std::string OpenWindowRequest(size_t id, bool private_window, const std::vector<
   return request;
 }
 
-bool SentAsOneBatch(const std::vector<std::string>& urls) {
-  return urls.size() > 1 && OpenUrlsRequest(1, urls).size() <= kLineLimit;
+bool SentAsOneBatch(const std::vector<std::string>& urls,
+                    const ardia::linux_open_urls::Activation& activation) {
+  return urls.size() > 1 && OpenUrlsRequest(1, urls, activation).size() <= kLineLimit;
 }
 
-std::string LinksRequest(size_t id, const std::vector<std::string>& urls) {
-  if (SentAsOneBatch(urls)) return OpenUrlsRequest(id, urls);
-  return urls.empty() ? std::string() : OpenUrlRequest(id, urls.front());
+std::string LinksRequest(size_t id, const std::vector<std::string>& urls,
+                         const ardia::linux_open_urls::Activation& activation) {
+  if (SentAsOneBatch(urls, activation)) return OpenUrlsRequest(id, urls, activation);
+  return urls.empty() ? std::string() : OpenUrlRequest(id, urls.front(), activation);
 }
 
 Plan PlanLaunch(const std::vector<std::string>& argv, const std::vector<std::string>& candidates) {

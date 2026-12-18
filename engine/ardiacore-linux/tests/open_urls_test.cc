@@ -90,20 +90,27 @@ void Window() {
 }
 
 void Pending() {
+  assert(open_urls::LinkActivation("xdg", "fallback", false).token == "xdg");
+  assert(open_urls::LinkActivation("", "fallback", false).token == "fallback");
+  assert(open_urls::LinkActivation("bad\n", "fallback", false).token == "fallback");
+  assert(open_urls::LinkActivation(std::string(1025, 'x'), "", false).token.empty());
+  assert(open_urls::LinkActivation("xdg", "fallback", true).token.empty());
   open_urls::Inbox inbox;
   assert(inbox.empty() && inbox.pending() == 0 && inbox.Take().empty());
-  assert(inbox.Add({"https://one.example/", "https://two.example/"}) == 2);
-  assert(inbox.Add({"https://three.example/"}) == 1);
+  assert(inbox.Add({"https://one.example/", "https://two.example/"}, {"first"}) == 2);
+  assert(inbox.Add({"https://three.example/"}, {"second"}) == 1);
   assert(!inbox.empty() && inbox.pending() == 3);
-  const std::vector<std::string> taken = inbox.Take();
-  assert((taken == std::vector<std::string>{"https://one.example/", "https://two.example/", "https://three.example/"}));
+  const auto taken = inbox.Take();
+  assert(taken.size() == 2 && taken[0].activation.token == "first" && taken[1].activation.token == "second");
+  assert((taken[0].urls == std::vector<std::string>{"https://one.example/", "https://two.example/"}));
+  assert(taken[1].urls.front() == "https://three.example/");
   assert(inbox.empty() && inbox.Take().empty());
 
   assert(inbox.Add(std::vector<std::string>(open_urls::kPendingUrls - 1, "https://many.example/")) == open_urls::kPendingUrls - 1);
   assert(inbox.Add({"https://last.example/", "https://dropped.example/"}) == 1);
   assert(inbox.Add({"https://dropped.example/"}) == 0);
   assert(inbox.pending() == open_urls::kPendingUrls);
-  assert(inbox.Take().back() == "https://last.example/");
+  assert(inbox.Take().back().urls.back() == "https://last.example/");
   assert(inbox.Add({"https://again.example/"}) == 1);
 }
 

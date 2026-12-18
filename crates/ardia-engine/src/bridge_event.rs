@@ -62,6 +62,41 @@ fn list(event: &Value, field: &str) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum LinkActivation {
+    #[default]
+    Normal,
+    Background,
+    Token(String),
+}
+
+impl LinkActivation {
+    pub fn valid_token(token: &str) -> bool {
+        (1..=1024).contains(&token.len()) && token.bytes().all(|byte| byte.is_ascii_graphic())
+    }
+
+    pub fn from_wire(token: Option<&Value>, focus: Option<&Value>) -> Self {
+        if !cfg!(target_os = "linux") {
+            return Self::Normal;
+        }
+        if focus.and_then(Value::as_bool) == Some(false) {
+            return Self::Background;
+        }
+        token
+            .and_then(Value::as_str)
+            .filter(|t| Self::valid_token(t))
+            .map_or(Self::Normal, |t| Self::Token(t.to_owned()))
+    }
+
+    pub fn take_for_link(&mut self) -> Self {
+        if *self == Self::Background {
+            Self::Background
+        } else {
+            std::mem::take(self)
+        }
+    }
+}
+
 fn url_sender(event: &Value) -> Option<crate::events::UrlSender> {
     let text = |field: &str| {
         event
@@ -263,6 +298,7 @@ pub fn decode_bridge_value(event: &Value) -> Option<EngineEvent> {
         },
         "windowClosed" => EngineEvent::WindowClosed { window: window? },
         "openUrls" => EngineEvent::OpenUrls {
+            activation: LinkActivation::from_wire(event.get("activationToken"), event.get("focus")),
             urls: list(event, "urls")
                 .iter()
                 .filter_map(|url| url.as_str().map(str::to_owned))
@@ -533,6 +569,25 @@ mod tests {
 
     fn window(raw: u64) -> EngineWindowId {
         EngineWindowId::from_raw(raw).unwrap()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn external_links_accept_only_bounded_activation_tokens_and_honor_no_focus() {
+        for (token, focus, expected) in [
+            (json!("xdg"), true, LinkActivation::Token("xdg".into())),
+            (json!("xdg"), false, LinkActivation::Background),
+            (json!("bad\n"), true, LinkActivation::Normal),
+            (json!("a".repeat(1025)), true, LinkActivation::Normal),
+            (json!(42), true, LinkActivation::Normal),
+        ] {
+            let event = decoded(
+                json!({"event":"openUrls","urls":["https://a/"],"activationToken":token,"focus":focus}),
+            );
+            assert!(
+                matches!(event, Some(EngineEvent::OpenUrls { activation, .. }) if activation == expected)
+            );
+        }
     }
 
     fn decoded(value: Value) -> Option<EngineEvent> {
@@ -879,6 +934,7 @@ mod tests {
         assert_eq!(
             decoded(json!({"event": "openUrls", "urls": ["https://a", 3]})),
             Some(EngineEvent::OpenUrls {
+                activation: Default::default(),
                 urls: vec!["https://a".into()],
                 sender: None
             })
@@ -888,6 +944,7 @@ mod tests {
                 json!({"event": "openUrls", "urls": ["https://b"], "bundleId": "com.hnc.Discord", "appName": "Discord"})
             ),
             Some(EngineEvent::OpenUrls {
+                activation: Default::default(),
                 urls: vec!["https://b".into()],
                 sender: Some(crate::events::UrlSender {
                     bundle_id: Some("com.hnc.Discord".into()),

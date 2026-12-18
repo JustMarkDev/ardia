@@ -568,13 +568,21 @@ pub(super) fn forward_recording(
     urls: &[String],
     deliveries: &mut [LinkDelivery],
     wait: Duration,
+    activation: ardia_engine::LinkActivation,
 ) -> io::Result<()> {
     let stream = connect_patiently(socket, wait)?;
     stream.set_read_timeout(Some(Duration::from_secs(10)))?;
     stream.set_write_timeout(Some(Duration::from_secs(10)))?;
     let mut reader = io::BufReader::new(stream.try_clone()?);
     let mut writer = stream;
-    forward_lines_before(&mut reader, &mut writer, urls, deliveries, || true);
+    forward_lines_before(
+        &mut reader,
+        &mut writer,
+        urls,
+        deliveries,
+        activation,
+        || true,
+    );
     Ok(())
 }
 

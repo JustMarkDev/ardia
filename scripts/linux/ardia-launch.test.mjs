@@ -332,6 +332,18 @@ test("a Wayland platform chosen by switch or ARDIA_OZONE_PLATFORM shares the dis
   }
 });
 
+test("the packaged browser inherits both desktop activation variables for external links", (t) => {
+  for (const appImage of [false, true]) {
+    const env = { XDG_ACTIVATION_TOKEN: "click-123", DESKTOP_STARTUP_ID: "legacy_TIME42", WAYLAND_DISPLAY: "wayland-1" };
+    if (appImage) Object.assign(env, { APPDIR: "ROOT", APPIMAGE: "ROOT/Ardia.AppImage" });
+    const lines = launch(t, ["https://example.com/"], {
+      env, appLibrary: true, sharedWayland: true,
+      setup: (root) => executable(join(root, "lib/ardia/ardia"), 'echo "$XDG_ACTIVATION_TOKEN $DESKTOP_STARTUP_ID"'),
+    });
+    assert.deepEqual(lines, ["click-123 legacy_TIME42"]);
+  }
+});
+
 test("switches after -- are positional, so they choose no platform and don't count as --no-sandbox", (t) => {
   assert.deepEqual(launch(t, ["--", "--ozone-platform=wayland"], { appLibrary: true }), ["browser --ozone-platform=x11", "browser --", "browser --ozone-platform=wayland"]);
   assert.deepEqual(launch(t, ["--ozone-platform=wayland", "--", "page"], { appLibrary: true, sharedWayland: true }), [...SHARED, "browser --", "browser page"]);

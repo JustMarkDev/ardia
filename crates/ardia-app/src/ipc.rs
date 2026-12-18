@@ -66,6 +66,16 @@ impl AppCoordinator {
         method: &str,
         params: &Value,
     ) -> Result<Value, ControlError> {
+        self.answer_control_with_activation(connection, method, params, Default::default())
+    }
+
+    pub(crate) fn answer_control_with_activation(
+        &self,
+        connection: u64,
+        method: &str,
+        params: &Value,
+        activation: ardia_engine::LinkActivation,
+    ) -> Result<Value, ControlError> {
         if !params.is_null() && !params.is_object() {
             return Err(ControlError::new(
                 "bad_request",
@@ -154,13 +164,15 @@ impl AppCoordinator {
                 }
                 let url = text(params, "url")
                     .ok_or_else(|| ControlError::new("bad_request", "open_url needs a url"))?;
-                if !crate::links::is_openable(url) || !self.open_url(url) {
+                if !crate::links::is_openable(url)
+                    || !self.open_url_activated(url, crate::links::Batch::SINGLE, activation)
+                {
                     return Err(ControlError::new("bad_request", "that url can't be opened"));
                 }
                 Ok(json!({ "opened": true }))
             }
             crate::control_protocol::OPEN_QUEUED => self.open_queued(params),
-            crate::control_protocol::OPEN_URLS => self.open_launch_urls(params),
+            crate::control_protocol::OPEN_URLS => self.open_launch_urls(params, activation),
             crate::control_protocol::OPEN_WINDOW => self.open_launch_window(params),
             "new_tab" => {
                 use crate::control_tabs::{Param, Ty, schema_problem};

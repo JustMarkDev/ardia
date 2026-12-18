@@ -1405,7 +1405,11 @@ impl AppCoordinator {
             EngineEvent::Download(DownloadEvent::Removed { id, .. }) => {
                 self.engine_download_removed(id);
             }
-            EngineEvent::OpenUrls { urls, sender } => {
+            EngineEvent::OpenUrls {
+                urls,
+                sender,
+                mut activation,
+            } => {
                 if let Some(sender) = sender {
                     crate::link_sources::remember(
                         &urls,
@@ -1423,6 +1427,7 @@ impl AppCoordinator {
                         url,
                         crate::links::Batch { index, len, id },
                         front_incognito.clone(),
+                        activation.take_for_link(),
                     );
                 }
             }
@@ -3370,7 +3375,7 @@ impl AppCoordinator {
         if let Some(destination) =
             ardia_ui::settings::SettingsDestination::from_app_url(url, profile)
         {
-            self.effect(ShellEffect::OpenSettings(destination));
+            self.effect(ShellEffect::open_settings(destination));
             return true;
         }
         let Some(kind) = ardia_ui::UtilityWindowKind::from_app_url(url) else {

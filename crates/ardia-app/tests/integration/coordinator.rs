@@ -953,6 +953,7 @@ fn little_ardia_promotion_hooks_and_air_traffic_routing() {
     h.pump();
     assert_eq!(h.windows(WindowKind::Main).len(), 2);
     h.engine.emit(EngineEvent::OpenUrls {
+        activation: Default::default(),
         urls: vec!["https://apple-event.example".into()],
         sender: None,
     });
@@ -997,6 +998,7 @@ fn little_ardia_promotion_hooks_and_air_traffic_routing() {
     ] {
         h.switch_profile(&main, &personal);
         h.engine.emit(EngineEvent::OpenUrls {
+            activation: Default::default(),
             urls: vec![url.into()],
             sender: Some(ardia_engine::UrlSender {
                 bundle_id: Some("com.tinyspeck.slackmacgap".into()),

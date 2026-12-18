@@ -1013,16 +1013,17 @@ impl Tx<'_> {
         adopted
     }
 
-    pub(super) fn open_window(
+    pub(super) fn open_window_with_focus(
         &mut self,
         kind: WindowKind,
         profile: Option<ProfileId>,
         url: Option<String>,
         frame: Option<Frame>,
+        focus: bool,
     ) -> Result<WindowId, ActionError> {
         let blank_little =
             kind == WindowKind::LittleArdia && url.as_deref().is_none_or(str::is_empty);
-        let (id, profile_id) = self.open_bare_window(kind, profile, frame);
+        let (id, profile_id) = self.open_bare_window(kind, profile, frame, focus);
         if kind.has_tabs() {
             let tab = self.new_tab(
                 &id,
@@ -1153,6 +1154,7 @@ impl Tx<'_> {
         kind: WindowKind,
         profile: Option<ProfileId>,
         frame: Option<Frame>,
+        focus: bool,
     ) -> (WindowId, ProfileId) {
         let id = self.ids.window();
         let focused = (kind != WindowKind::LittleArdia)
@@ -1170,7 +1172,7 @@ impl Tx<'_> {
             .or(focused)
             .filter(|p| self.s.profiles.contains_key(p))
             .unwrap_or_else(|| self.s.last_active_profile());
-        if kind != WindowKind::LittleArdia {
+        if focus && kind != WindowKind::LittleArdia {
             self.s.last_profile_id = Some(base.clone());
         }
         let profile_id = if kind == WindowKind::Incognito {
@@ -1182,8 +1184,11 @@ impl Tx<'_> {
         w.frame = frame;
         Arc::make_mut(&mut self.s.windows).insert(id.clone(), Arc::new(w));
         Arc::make_mut(&mut self.s.window_order).push(id.clone());
-        Arc::make_mut(&mut self.s.focus_order).insert(0, id.clone());
-        self.note_window(&id, Topics::WINDOWS | Topics::FOCUS);
+        if focus {
+            Arc::make_mut(&mut self.s.focus_order).insert(0, id.clone());
+            self.out.changes.note(Topics::FOCUS, false);
+        }
+        self.note_window(&id, Topics::WINDOWS);
         if kind == WindowKind::Main {
             self.adopt_parked_pins(&id, &profile_id);
         }

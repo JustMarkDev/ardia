@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "ardia/linux/ac_linux_open_urls.h"
 #include "base/command_line.h"
 #include "base/functional/callback.h"
 
@@ -24,7 +25,7 @@ void SetLinuxOpenUrlsSink(LinuxOpenUrlsSink sink);
 bool TakeLinuxLaunchUrls(const base::CommandLine& command_line, const std::vector<GURL>& urls, bool process_startup);
 base::CommandLine LinuxLaunchWithoutUrls(const base::CommandLine& command_line);
 bool LinuxOpenUrlsPending();
-std::vector<std::string> TakeLinuxOpenUrls();
+std::vector<linux_open_urls::LinkBatch> TakeLinuxOpenUrls();
 bool TakeLinuxWindowRequest();
 
 }

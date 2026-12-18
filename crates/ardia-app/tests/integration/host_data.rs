@@ -1896,7 +1896,8 @@ fn ardia_engine_urls_translate_to_chrome_scheme_for_chromium() {
         );
         assert!(!h.app.take_effects().iter().any(|effect| matches!(
             effect,
-            ShellEffect::OpenSettings(_) | ShellEffect::OpenUtility(UtilityWindowKind::Settings)
+            ShellEffect::OpenSettings { .. }
+                | ShellEffect::OpenUtility(UtilityWindowKind::Settings)
         )));
     }
 

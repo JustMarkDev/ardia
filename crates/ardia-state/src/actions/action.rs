@@ -77,6 +77,11 @@ pub enum Action {
         url: Option<String>,
         frame: Option<Frame>,
     },
+    OpenBackgroundWindow {
+        kind: WindowKind,
+        profile: ProfileId,
+        url: String,
+    },
     CloseWindow {
         window: WindowId,
     },

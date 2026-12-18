@@ -10,8 +10,10 @@
 
 #include "ardia/linux/ac_linux_hand_off.h"
 #include "base/command_line.h"
+#include "base/environment.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
+#include "base/nix/xdg_util.h"
 #include "base/no_destructor.h"
 #include "chrome/common/chrome_result_codes.h"
 #include "components/url_formatter/url_fixer.h"
@@ -24,6 +26,7 @@ namespace {
 struct HandOffLaunch {
   std::string data_dir;
   std::vector<std::string> argv;
+  ardia::linux_open_urls::Activation activation;
 };
 
 HandOffLaunch& Launch() {
@@ -119,7 +122,7 @@ linux_hand_off::ProfileProbe Probe() {
 }
 
 linux_hand_off::Launch CoreLaunch() {
-  return linux_hand_off::Launch{Launch().data_dir, Launch().argv, &CandidateUrls};
+  return linux_hand_off::Launch{Launch().data_dir, Launch().argv, &CandidateUrls, std::move(Launch().activation)};
 }
 
 int Report(const linux_hand_off::Outcome& outcome) {
@@ -146,6 +149,13 @@ int Report(const linux_hand_off::Outcome& outcome) {
 void SetLinuxHandOffLaunch(std::string data_dir, std::vector<std::string> launch_argv) {
   Launch().data_dir = std::move(data_dir);
   Launch().argv = std::move(launch_argv);
+  const auto env = base::Environment::Create();
+  const auto& command = *base::CommandLine::ForCurrentProcess();
+  Launch().activation = ardia::linux_open_urls::LinkActivation(
+      env->GetVar(base::nix::kXdgActivationTokenEnvVar).value_or(""),
+      env->GetVar(base::nix::kDesktopStartupIdEnvVar).value_or(""),
+      command.HasSwitch("ardia-background") || command.HasSwitch("background") ||
+          command.HasSwitch("open-in-background"));
 }
 
 int ClaimArdiaEngine(const base::FilePath& user_data_dir) {

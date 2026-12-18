@@ -962,14 +962,24 @@ impl WaylandClientState {
         )
     }
 
-    fn consume_startup_activation_token(&mut self, surface: &wl_surface::WlSurface) {
-        let Some(startup_activation_token) = self.startup_activation_token.take() else {
-            return;
-        };
-        let Some(activation) = self.globals.activation.as_ref() else {
-            return;
-        };
-        activation.activate(startup_activation_token, surface);
+    fn consume_startup_activation_token(&mut self, surface: &wl_surface::WlSurface, focus: bool) {
+        if let Some(token) = self.startup_activation_token.take() {
+            activate_surface(
+                self.globals.activation.as_ref().filter(|_| focus),
+                token,
+                surface,
+            );
+        }
+    }
+}
+
+pub(super) fn activate_surface(
+    activation: Option<&xdg_activation_v1::XdgActivationV1>,
+    token: String,
+    surface: &wl_surface::WlSurface,
+) {
+    if let Some(activation) = activation {
+        activation.activate(token, surface);
     }
 }
 
@@ -2176,6 +2186,7 @@ impl WaylandConnection {
         let appearance = state.common.borrow().appearance;
         let compositor_gpu = state.compositor_gpu.take();
 
+        let focus = params.focus && params.show;
         let (window, surface_id) = WaylandWindow::new(
             handle,
             state.globals.clone(),
@@ -2190,7 +2201,7 @@ impl WaylandConnection {
         )?;
 
         if window.0.toplevel().is_some() {
-            state.consume_startup_activation_token(&window.0.surface());
+            state.consume_startup_activation_token(&window.0.surface(), focus);
         }
         state.windows.insert(surface_id, window.0.clone());
 
@@ -4209,7 +4220,35 @@ mod tests {
     delegate_noop!(SeatProbe: ignore wl_data_device_manager::WlDataDeviceManager);
     delegate_noop!(SeatProbe: ignore zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDeviceManagerV1);
 
-    fn requests_sent(server: &mut std::os::unix::net::UnixStream) -> Vec<(u32, u32)> {
+    delegate_noop!(SeatProbe: ignore wl_compositor::WlCompositor);
+    delegate_noop!(SeatProbe: ignore wl_surface::WlSurface);
+    delegate_noop!(SeatProbe: ignore xdg_activation_v1::XdgActivationV1);
+
+    #[test]
+    fn a_forwarded_token_activates_the_target_surface_without_minting_another() {
+        let (client, mut server) = std::os::unix::net::UnixStream::pair().unwrap();
+        let connection = Connection::from_socket(client).unwrap();
+        let queue = connection.new_event_queue::<SeatProbe>();
+        let qh = queue.handle();
+        let registry = connection.display().get_registry(&qh, ());
+        let compositor: wl_compositor::WlCompositor = registry.bind(1, 1, &qh, ());
+        let activation: xdg_activation_v1::XdgActivationV1 = registry.bind(2, 1, &qh, ());
+        let surface = compositor.create_surface(&qh, ());
+        connection.flush().unwrap();
+        requests_sent(&mut server);
+        activate_surface(None, "ignored".into(), &surface);
+        activate_surface(Some(&activation), "outside".into(), &surface);
+        connection.flush().unwrap();
+        let mut expected = Vec::new();
+        for word in [activation.id().protocol_id(), (24 << 16) | 2, 8] {
+            expected.extend_from_slice(&word.to_ne_bytes());
+        }
+        expected.extend_from_slice(b"outside\0");
+        expected.extend_from_slice(&surface.id().protocol_id().to_ne_bytes());
+        assert_eq!(request_bytes(&mut server), expected);
+    }
+
+    fn request_bytes(server: &mut std::os::unix::net::UnixStream) -> Vec<u8> {
         use std::io::Read as _;
         server.set_nonblocking(true).unwrap();
         let mut bytes = Vec::new();
@@ -4222,6 +4261,11 @@ mod tests {
                 Err(error) => panic!("reading the client's requests: {error}"),
             }
         }
+        bytes
+    }
+
+    fn requests_sent(server: &mut std::os::unix::net::UnixStream) -> Vec<(u32, u32)> {
+        let bytes = request_bytes(server);
         let word = |at: usize| u32::from_ne_bytes(bytes[at..at + 4].try_into().unwrap());
         let mut requests = Vec::new();
         let mut at = 0;

@@ -30,6 +30,18 @@ bool ShellTakesUrl(std::string_view url);
 bool ShellTakesLaunch(const Launch& launch);
 bool ShellOpensWindowFor(const Launch& launch);
 
+struct Activation {
+  std::string token;
+  bool background = false;
+};
+
+Activation LinkActivation(std::string_view xdg, std::string_view desktop, bool background);
+
+struct LinkBatch {
+  std::vector<std::string> urls;
+  Activation activation;
+};
+
 class Inbox {
  public:
   Inbox();
@@ -37,13 +49,14 @@ class Inbox {
   Inbox(const Inbox&) = delete;
   Inbox& operator=(const Inbox&) = delete;
 
-  size_t Add(const std::vector<std::string>& urls);
-  std::vector<std::string> Take();
-  bool empty() const { return urls_.empty(); }
-  size_t pending() const { return urls_.size(); }
+  size_t Add(const std::vector<std::string>& urls, Activation activation = {});
+  std::vector<LinkBatch> Take();
+  bool empty() const { return batches_.empty(); }
+  size_t pending() const { return pending_; }
 
  private:
-  std::vector<std::string> urls_;
+  size_t pending_ = 0;
+  std::vector<LinkBatch> batches_;
 };
 
 }

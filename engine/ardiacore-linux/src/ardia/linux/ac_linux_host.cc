@@ -4919,7 +4919,9 @@ void DeliverOpenUrls() {
   }
   if (!chosen) return;
   base::ListValue urls;
-  for (std::string& url : ardia::TakeLinuxOpenUrls()) urls.Append(std::move(url));
+  for (auto& batch : ardia::TakeLinuxOpenUrls()) {
+    for (auto& url : batch.urls) urls.Append(std::move(url));
+  }
   if (urls.empty()) return;
   chosen->Event("ArdiaShell", "onOpenURLs", base::Value(base::DictValue().Set("urls", std::move(urls))));
 }

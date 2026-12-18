@@ -11,6 +11,7 @@ use parking_lot::{Mutex, RwLock};
 use serde_json::Value;
 use smallvec::SmallVec;
 
+use crate::LinkActivation;
 use crate::types::*;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -301,6 +302,7 @@ pub enum EngineEvent {
     Download(DownloadEvent),
     Service(ServiceEvent),
     OpenUrls {
+        activation: LinkActivation,
         urls: Vec<String>,
         sender: Option<UrlSender>,
     },
@@ -479,7 +481,15 @@ impl EngineEvent {
                 items.iter().map(value_weight).sum()
             }
             Service(service) => service.topic.len() + value_weight(&service.payload),
-            OpenUrls { urls, .. } => urls.iter().map(String::len).sum(),
+            OpenUrls {
+                urls, activation, ..
+            } => {
+                urls.iter().map(String::len).sum::<usize>()
+                    + match activation {
+                        LinkActivation::Token(token) => token.len(),
+                        _ => 0,
+                    }
+            }
             ExtensionFilesDropped { paths, .. } => paths
                 .iter()
                 .map(|path| std::mem::size_of::<String>() + path.len())

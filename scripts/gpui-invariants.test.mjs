@@ -2499,6 +2499,39 @@ test("the extension tab home rule rejects every guard it targets when that guard
 
 const waylandClient = "third_party/gpui/gpui_linux/src/linux/wayland/client.rs";
 
+test("Wayland external links forward the launch token to the routed surface", () => {
+  const linux = "engine/ardiacore-linux/src/ardia/linux";
+  const fn = (path, name) => rustFns(production(read(path))).find((item) => item.name === name)?.body ?? "";
+  const launch = withoutComments(read(`${linux}/ac_linux_launch_urls.cc`));
+  assert.match(launch, /LinkActivation\([\s\S]*kXdgActivationTokenSwitch[\s\S]*kDesktopStartupIdSwitch[\s\S]*Pending\(\)\.Add\(launch.urls, std::move\(activation\)\)/);
+  assert.match(read(`${linux}/ac_linux_app_host.cc`), /payload\.Set\("activationToken", std::move\(batch.activation.token\)\)/);
+  assert.match(read(`${linux}/ac_linux_hand_off.cc`), /LinksRequest\(1, plan\.takeable\.urls, launch\.activation\)/);
+  assert.match(fn(`${app}/instance/mod.rs`, "hand_off_with"), /launch_activation\([^]*?platform::forward_recording\([^]*?wait,\s*activation,/);
+  assert.match(fn(`${app}/instance/mod.rs`, "send_link"), /request\["activationToken"\] = Value::String\(token\)/);
+  assert.match(fn(`${app}/control_protocol.rs`, "parse_request"), /LinkActivation::from_wire\(doc.get\("activationToken"\)/);
+  assert.match(fn(`${app}/ipc_wire.rs`, "answer_parsed"), /answer_control_with_activation\(\s*connection,\s*&method,\s*&params,\s*activation/);
+  assert.match(fn(`${app}/ipc.rs`, "answer_control_with_activation"), /open_url_activated\(url, crate::links::Batch::SINGLE, activation\)/);
+  assert.match(production(read("crates/ardia-engine/src/bridge_event.rs")), /"openUrls" => EngineEvent::OpenUrls \{\s*activation: LinkActivation::from_wire\(\s*event.get\("activationToken"\)/);
+  assert.match(fn(`${app}/events_pump.rs`, "apply_event"), /EngineEvent::OpenUrls[^]*?activation\.take_for_link\(\)/);
+  const routed = fn(`${app}/coordinator/links.rs`, "open_planned_link");
+  assert.deepEqual(matches(routed, /self\.focus_link_window\(window, origin\.activation, (true|false)\)/g), ["false", "true"]);
+  assert.match(fn(`${app}/coordinator/links.rs`, "focus_link_window"), /if self.config.background \{\s*return;[^]*?LinkActivation::Token\(token\)[^]*?FocusWindowWithToken \{ window, token \}/);
+  assert.match(routed, /LinkPlan::NewWindow[^]*?if origin\.activation == LinkActivation::Background \{\s*Action::OpenBackgroundWindow/);
+  assert.match(fn(`${state}/actions/mod.rs`, "run"), /Action::OpenBackgroundWindow[^]*?\.open_window_with_focus\(kind, Some\(profile\), Some\(url\), None, false\)/);
+  assert.match(fn(`${state}/actions/window_ops.rs`, "open_bare_window"), /if focus \{\s*Arc::make_mut\(&mut self\.s\.focus_order\)\.insert/);
+  assert.match(fn(`${app}/shell.rs`, "open_browser_window"), /let background = !self\.coordinator\.should_focus_browser_window\(&window\)/);
+  const request = fn(`${app}/shell/effects.rs`, "request_focus");
+  assert.match(request, /if background \{[^]*?else \{\s*Self::focus_window\(handle, token.as_deref\(\), cx\)/);
+  assert.match(request, /pending_focus\.take\(\)\.filter\(\|\(id, _\)\| id == &window\)[^]*?token\.or_else\(\|\| pending\.and_then\(\|\(_, token\)\| token\)\)[^]*?pending_focus = Some\(\(window, token\)\)/);
+  const focus = fn(`${app}/shell/utility.rs`, "focus_window");
+  assert.match(focus, /window\.activate_window_with_token\(token\)/);
+  assert.doesNotMatch(focus, /window\.activate_window\(\)/);
+  const wayland = fn(waylandClient.replace("client.rs", "window.rs"), "activate_with_token");
+  assert.match(wayland, /activate_surface\(\s*state.globals.activation.as_ref\(\),\s*token.to_owned\(\),\s*&state.surface/);
+  assert.doesNotMatch(wayland, /get_activation_token|self\.activate\(/);
+  assert.match(fn(waylandClient, "activate_surface"), /activation\.activate\(token, surface\)/);
+});
+
 test("the Wayland smoke gets its keyboard acknowledgement only after GPUI dispatches modifiers to the focused window", () => {
   const source = withoutComments(read(waylandClient));
   const modifiers = source.slice(source.indexOf("wl_keyboard::Event::Modifiers"), source.indexOf("wl_keyboard::Event::Key {"));

@@ -149,7 +149,7 @@ impl AppCoordinator {
                     Some(section) => {
                         let destination =
                             ardia_ui::settings::SettingsDestination::from_section(section, profile);
-                        self.effect(ShellEffect::OpenSettings(destination));
+                        self.effect(ShellEffect::open_settings(destination));
                     }
                     None => self.effect(ShellEffect::OpenUtility(UtilityWindowKind::Settings)),
                 }

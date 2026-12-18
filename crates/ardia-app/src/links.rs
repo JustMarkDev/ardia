@@ -34,6 +34,12 @@ impl LinkPlan {
     }
 }
 
+#[derive(Clone)]
+pub(crate) struct LinkOrigin {
+    pub return_to: Option<crate::little_handoff::LinkReturn>,
+    pub activation: ardia_engine::LinkActivation,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Batch {
     pub index: usize,
@@ -1275,19 +1281,19 @@ mod tests {
             let opened: Vec<ShellEffect> = app
                 .take_effects()
                 .into_iter()
-                .filter(|e| matches!(e, ShellEffect::OpenSettings(_)))
+                .filter(|e| matches!(e, ShellEffect::OpenSettings { .. }))
                 .collect();
             assert_eq!(
                 opened,
                 [
-                    ShellEffect::OpenSettings(
+                    ShellEffect::open_settings(
                         ardia_ui::settings::SettingsDestination::from_section("passwords", None)
                     ),
-                    ShellEffect::OpenSettings(None),
-                    ShellEffect::OpenSettings(Some(ardia_ui::settings::SettingsDestination::pane(
-                        Pane::Appearance
-                    ))),
-                    ShellEffect::OpenSettings(
+                    ShellEffect::open_settings(None),
+                    ShellEffect::open_settings(Some(
+                        ardia_ui::settings::SettingsDestination::pane(Pane::Appearance)
+                    )),
+                    ShellEffect::open_settings(
                         ardia_ui::settings::SettingsDestination::from_section("webEngine", None)
                     ),
                 ]
@@ -1353,11 +1359,11 @@ mod tests {
             let opened: Vec<ShellEffect> = app
                 .take_effects()
                 .into_iter()
-                .filter(|e| matches!(e, ShellEffect::OpenSettings(_)))
+                .filter(|e| matches!(e, ShellEffect::OpenSettings { .. }))
                 .collect();
             assert_eq!(
                 opened,
-                [ShellEffect::OpenSettings(Some(
+                [ShellEffect::open_settings(Some(
                     ardia_ui::settings::SettingsDestination::passwords(work)
                 ))]
             );
@@ -1376,7 +1382,7 @@ mod tests {
             let opened: Vec<ShellEffect> = app
                 .take_effects()
                 .into_iter()
-                .filter(|e| matches!(e, ShellEffect::OpenSettings(_)))
+                .filter(|e| matches!(e, ShellEffect::OpenSettings { .. }))
                 .collect();
             let active_profile = app.focused_window().and_then(|w| {
                 app.store()
@@ -1387,18 +1393,18 @@ mod tests {
             assert_eq!(
                 opened,
                 [
-                    ShellEffect::OpenSettings(Some(ardia_ui::settings::SettingsDestination::pane(
-                        Pane::Advanced
-                    ))),
-                    ShellEffect::OpenSettings(
+                    ShellEffect::open_settings(Some(
+                        ardia_ui::settings::SettingsDestination::pane(Pane::Advanced)
+                    )),
+                    ShellEffect::open_settings(
                         ardia_ui::settings::SettingsDestination::from_section(
                             "passwords",
                             active_profile,
                         )
                     ),
-                    ShellEffect::OpenSettings(Some(ardia_ui::settings::SettingsDestination::pane(
-                        Pane::General
-                    ))),
+                    ShellEffect::open_settings(Some(
+                        ardia_ui::settings::SettingsDestination::pane(Pane::General)
+                    )),
                 ]
             );
         }

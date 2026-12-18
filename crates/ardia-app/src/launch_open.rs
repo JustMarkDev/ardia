@@ -288,7 +288,11 @@ impl LaunchProgress {
 }
 
 impl AppCoordinator {
-    pub(crate) fn open_launch_urls(&self, params: &Value) -> Result<Value, ControlError> {
+    pub(crate) fn open_launch_urls(
+        &self,
+        params: &Value,
+        mut activation: ardia_engine::LinkActivation,
+    ) -> Result<Value, ControlError> {
         if let Some(problem) = crate::control_methods::params_problem(OPEN_URLS, params, &["urls"])
         {
             return Err(problem);
@@ -302,7 +306,7 @@ impl AppCoordinator {
         let id = self.new_link_batch();
         let mut opened = 0;
         for (index, url) in openable.into_iter().enumerate() {
-            if self.open_url_at(url, Batch { index, len, id }) {
+            if self.open_url_activated(url, Batch { index, len, id }, activation.take_for_link()) {
                 opened += 1;
             }
         }
@@ -439,7 +443,7 @@ impl AppCoordinator {
             return false;
         };
         ardia_telemetry::counts::count("incoming_links_settings");
-        self.effect(ShellEffect::OpenSettings(destination));
+        self.effect(ShellEffect::open_settings(destination));
         true
     }
 
@@ -723,7 +727,7 @@ mod tests {
         let panes = app
             .take_effects()
             .into_iter()
-            .filter(|e| matches!(e, ShellEffect::OpenSettings(_)))
+            .filter(|e| matches!(e, ShellEffect::OpenSettings { .. }))
             .count();
         assert_eq!(panes, 3);
     }
@@ -1109,16 +1113,16 @@ mod tests {
         let settings: Vec<ShellEffect> = app
             .take_effects()
             .into_iter()
-            .filter(|e| matches!(e, ShellEffect::OpenSettings(_)))
+            .filter(|e| matches!(e, ShellEffect::OpenSettings { .. }))
             .collect();
         assert_eq!(
             settings,
             [
-                ShellEffect::OpenSettings(ardia_ui::settings::SettingsDestination::from_section(
+                ShellEffect::open_settings(ardia_ui::settings::SettingsDestination::from_section(
                     "passwords",
                     None
                 )),
-                ShellEffect::OpenSettings(None),
+                ShellEffect::open_settings(None),
             ]
         );
 
@@ -1358,7 +1362,7 @@ mod tests {
         assert!(
             app.take_effects()
                 .iter()
-                .any(|e| matches!(e, crate::coordinator::ShellEffect::OpenSettings(_)))
+                .any(|e| matches!(e, crate::coordinator::ShellEffect::OpenSettings { .. }))
         );
         let next = forwarded(&app,json!({"private":false,"more":false,"continuation":first["continuation"],"urls":["https://a.test/","https://b.test/","ardia://settings","https://c.test/"]})).unwrap();
         assert_eq!(next["accepted"], json!([0, 2, 3]));

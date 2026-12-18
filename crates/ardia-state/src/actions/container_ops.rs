@@ -187,7 +187,7 @@ impl Tx<'_> {
             Some(window) => window,
             None => {
                 let (window, _) =
-                    self.open_bare_window(WindowKind::Main, Some(profile.clone()), None);
+                    self.open_bare_window(WindowKind::Main, Some(profile.clone()), None, true);
                 self.out.window = Some(window.clone());
                 window
             }

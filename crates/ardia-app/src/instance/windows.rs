@@ -143,6 +143,7 @@ pub(super) fn forward_recording(
     urls: &[String],
     deliveries: &mut [LinkDelivery],
     wait: Duration,
+    _: ardia_engine::LinkActivation,
 ) -> io::Result<()> {
     use crate::ipc::socket::identity;
 
@@ -175,11 +176,18 @@ pub(crate) fn forward_pipe_links(
     loop {
         let mut reader = io::BufReader::new(pipe.clone());
         let mut writer = pipe.clone();
-        let attempt = forward_lines_before(&mut reader, &mut writer, urls, deliveries, || {
-            let now = Instant::now();
-            pipe.set_deadline((now + LINK_WAIT).min(deadline));
-            now < deadline
-        });
+        let attempt = forward_lines_before(
+            &mut reader,
+            &mut writer,
+            urls,
+            deliveries,
+            Default::default(),
+            || {
+                let now = Instant::now();
+                pipe.set_deadline((now + LINK_WAIT).min(deadline));
+                now < deadline
+            },
+        );
         match attempt {
             LinkAttempt::Done => return Ok(()),
             LinkAttempt::Unsent if deliveries.contains(&LinkDelivery::Opened) => {

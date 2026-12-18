@@ -21,6 +21,10 @@ pub enum ShellEffect {
     FocusWindow {
         window: WindowId,
     },
+    FocusWindowWithToken {
+        window: WindowId,
+        token: String,
+    },
     DockReopened,
     ActivateNotification {
         window: WindowId,
@@ -32,7 +36,10 @@ pub enum ShellEffect {
         kind: UtilityWindowKind,
         command: String,
     },
-    OpenSettings(Option<ardia_ui::settings::SettingsDestination>),
+    OpenSettings {
+        destination: Option<ardia_ui::settings::SettingsDestination>,
+        activate: bool,
+    },
     #[cfg(not(target_os = "macos"))]
     ChooseSyncFolder {
         id: uuid::Uuid,
@@ -106,6 +113,17 @@ pub enum ShellEffect {
     ArrangeInFront,
     ToggleLittleSearch,
     TrimMemory,
+}
+
+impl ShellEffect {
+    pub(crate) fn open_settings(
+        destination: Option<ardia_ui::settings::SettingsDestination>,
+    ) -> Self {
+        Self::OpenSettings {
+            destination,
+            activate: true,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

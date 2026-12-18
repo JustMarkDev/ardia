@@ -330,7 +330,9 @@ impl AppCoordinator {
                 .flatten();
             for url in urls {
                 self.require_reconcile();
-                url.run(|(url, batch)| self.open_url_seen(&url, batch, front_incognito.clone()));
+                url.run(|(url, batch)| {
+                    self.open_url_seen(&url, batch, front_incognito.clone(), Default::default())
+                });
             }
             if self.take_dirty() && self.is_started() {
                 self.reconcile_showing_windows_first();

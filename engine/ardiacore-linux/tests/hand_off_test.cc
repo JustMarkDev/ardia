@@ -357,6 +357,12 @@ void EarlierQuits(const std::string& directory) {
 }
 
 void Requests() {
+  auto launch = LaunchFor("folder", {"https://a/"});
+  launch.activation.token = "abc\"123";
+  assert(hand_off::FirstRequest(launch) ==
+         "{\"id\":1,\"method\":\"open_url\",\"params\":{\"url\":\"https://a/\"},\"activationToken\":\"abc\\\"123\"}\n");
+  launch.activation.background = true;
+  assert(hand_off::FirstRequest(launch)->ends_with(",\"focus\":false}\n"));
   assert(hand_off::OpenUrlRequest(1, "https://example.com/") ==
          "{\"id\":1,\"method\":\"open_url\",\"params\":{\"url\":\"https://example.com/\"}}\n");
   assert(hand_off::OpenUrlRequest(12, std::string("a\"b\\c\nd\x01\x7f", 9)) ==

@@ -1261,13 +1261,13 @@ class LinuxAppHost : public BrowserCollectionObserver,
       return;
     }
     const bool window_requested = ardia::TakeLinuxWindowRequest();
-    base::ListValue urls;
-    for (std::string& url : ardia::TakeLinuxOpenUrls()) {
-      urls.Append(std::move(url));
-    }
-    if (!urls.empty()) {
+    for (auto& batch : ardia::TakeLinuxOpenUrls()) {
+      base::ListValue urls;
+      for (auto& url : batch.urls) urls.Append(std::move(url));
       base::DictValue payload;
       payload.Set("event", "openUrls");
+      if (batch.activation.background) payload.Set("focus", false);
+      if (!batch.activation.token.empty()) payload.Set("activationToken", std::move(batch.activation.token));
       payload.Set("urls", std::move(urls));
       Emit("bridge", std::move(payload));
     }

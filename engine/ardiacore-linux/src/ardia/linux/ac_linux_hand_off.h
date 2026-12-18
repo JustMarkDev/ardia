@@ -12,6 +12,8 @@
 #include <string_view>
 #include <vector>
 
+#include "ardia/linux/ac_linux_open_urls.h"
+
 namespace ardiacore::linux_hand_off {
 
 inline constexpr std::string_view kMarker = "Ardia hand-off: ";
@@ -95,11 +97,15 @@ struct Takeable {
 };
 
 Takeable TakeableUrls(const std::vector<std::string>& candidates);
-std::string OpenUrlRequest(size_t id, std::string_view url);
-std::string OpenUrlsRequest(size_t id, const std::vector<std::string>& urls);
+std::string OpenUrlRequest(size_t id, std::string_view url,
+                           const ardia::linux_open_urls::Activation& activation = {});
+std::string OpenUrlsRequest(size_t id, const std::vector<std::string>& urls,
+                            const ardia::linux_open_urls::Activation& activation = {});
 std::string OpenWindowRequest(size_t id, bool private_window, const std::vector<std::string>& urls);
-bool SentAsOneBatch(const std::vector<std::string>& urls);
-std::string LinksRequest(size_t id, const std::vector<std::string>& urls);
+bool SentAsOneBatch(const std::vector<std::string>& urls,
+                    const ardia::linux_open_urls::Activation& activation = {});
+std::string LinksRequest(size_t id, const std::vector<std::string>& urls,
+                         const ardia::linux_open_urls::Activation& activation = {});
 
 struct Plan {
   enum class Kind { kLinks, kWindow, kRefuse };
@@ -149,6 +155,7 @@ struct Launch {
   std::string data_dir;
   std::vector<std::string> argv;
   std::function<std::vector<std::string>()> candidate_urls;
+  ardia::linux_open_urls::Activation activation = {};
 };
 
 struct ProfileLock {

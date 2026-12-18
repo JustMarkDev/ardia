@@ -260,24 +260,18 @@ pub fn open_settings_window(
     host: Arc<dyn UiHost>,
     cx: &mut App,
 ) -> anyhow::Result<AnyWindowHandle> {
-    let placement = UtilityPlacement::centered(settings::SETTINGS_SIZE);
-    open_settings(host, placement, true, cx)
+    open_settings_window_with_focus(host, None, true, cx)
 }
 
-pub fn open_settings_window_unshown(
+pub fn open_settings_window_with_focus(
     host: Arc<dyn UiHost>,
-    placement: UtilityPlacement,
+    placement: Option<UtilityPlacement>,
+    focus: bool,
     cx: &mut App,
 ) -> anyhow::Result<AnyWindowHandle> {
-    open_settings(host, placement, false, cx)
-}
-
-fn open_settings(
-    host: Arc<dyn UiHost>,
-    placement: UtilityPlacement,
-    show: bool,
-    cx: &mut App,
-) -> anyhow::Result<AnyWindowHandle> {
+    let show = placement.is_none();
+    let placement =
+        placement.unwrap_or_else(|| UtilityPlacement::centered(settings::SETTINGS_SIZE));
     let mut options = utility_options(
         window::WindowClass::Settings,
         "Settings",
@@ -287,6 +281,7 @@ fn open_settings(
         cx,
     );
     options.show = show;
+    options.focus = focus;
     options.kind = window::floating_kind_on(crate::platform::current(cx));
     options.window_decorations = Some(window::client_frame::wanted_decorations(
         host.store().snapshot().settings.window_buttons,
