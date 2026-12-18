@@ -34,13 +34,19 @@ pub const SWITCHER_CONTEXT: &str = "TabSwitcher";
 pub const SWITCHER_KEYS: [&str; 6] = ["escape", "enter", "left", "right", "cmd-w", "ctrl-w"];
 pub const LITTLE_CONTEXT: &str = "LittleArdia";
 pub const SETTINGS_CONTEXT: &str = "SettingsWindow";
+pub const DEVTOOLS_CONTEXT: &str = "DockedDevTools";
 pub const PAGE_FULL_SCREEN_CONTEXT: &str = "PageFullScreen";
 
 const RESERVED_OVER_A_FULL_SCREEN_PAGE: &[&str] = &["std:toggleFullScreen:"];
 
+pub const COPY_URL_COMMAND: &str = Command::CopyUrl.key();
 pub const SAFE_MODE_COMMAND: &str = "chromeSafeMode";
 pub const PAGE_ESCAPE_COMMAND: &str = "chromePageEscape";
 pub const SAFE_MODE_KEYS: &str = safe_mode_keys_on(Platform::current());
+
+pub fn is_devtools_picker(map: &ShortcutMap, shortcut: &Shortcut) -> bool {
+    map.defaults(COPY_URL_COMMAND).contains(shortcut)
+}
 
 pub const fn safe_mode_keys_on(platform: Platform) -> &'static str {
     if platform.is_mac() {
@@ -53,6 +59,7 @@ pub const fn safe_mode_keys_on(platform: Platform) -> &'static str {
 const RESERVED: &[&str] = &[
     SAFE_MODE_COMMAND,
     PAGE_ESCAPE_COMMAND,
+    COPY_URL_COMMAND,
     "newTab",
     "closeTab",
     "newWindow",
@@ -90,7 +97,7 @@ pub const MENU_RESERVED: &[&str] = &[
     "nextProfile",
     "previousProfile",
     "searchTabs",
-    "copyUrl",
+    COPY_URL_COMMAND,
     "devTools",
     "toggleDevTools",
 ];
@@ -607,38 +614,32 @@ fn command_bindings_on(
                         }
                     }
                 };
-                match (page_scoped && reserved, page_scoped && over_full_page) {
-                    (true, _) => {
-                        if let Some(clear) = scoped(name, false) {
-                            load(
-                                Box::new(RunReservedCommand::new(source.id.clone())),
-                                clear,
-                                &mut out,
-                            );
-                        }
-                        if let Some(full) = scoped(name, true) {
-                            load(Box::new(RunCommand::new(source.id.clone())), full, &mut out);
-                        }
+                let reserved_action = || Box::new(RunReservedCommand::new(source.id.clone()));
+                if page_scoped && reserved {
+                    let clear =
+                        if source.id == COPY_URL_COMMAND && is_devtools_picker(map, shortcut) {
+                            scoped(&format!("{name} && !{DEVTOOLS_CONTEXT}"), false)
+                        } else {
+                            scoped(name, false)
+                        };
+                    if let Some(clear) = clear {
+                        load(reserved_action(), clear, &mut out);
                     }
-                    (false, true) => {
-                        load(
-                            action_for_on(platform, &source.id),
-                            Rc::clone(predicate),
-                            &mut out,
-                        );
-                        if let Some(full) = scoped(name, true) {
-                            load(
-                                Box::new(RunReservedCommand::new(source.id.clone())),
-                                full,
-                                &mut late,
-                            );
-                        }
+                    if let Some(full) = scoped(name, true) {
+                        load(Box::new(RunCommand::new(source.id.clone())), full, &mut out);
                     }
-                    (false, false) => load(
+                } else {
+                    load(
                         action_for_on(platform, &source.id),
                         Rc::clone(predicate),
                         &mut out,
-                    ),
+                    );
+                    if page_scoped
+                        && over_full_page
+                        && let Some(full) = scoped(name, true)
+                    {
+                        load(reserved_action(), full, &mut late);
+                    }
                 }
             }
         }
@@ -1827,6 +1828,43 @@ mod tests {
         }
     }
 
+    #[gpui::test]
+    fn copy_url_reservation_follows_the_binding_except_for_the_devtools_picker(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        for (platform, default_key, new_key) in [
+            (Platform::Mac, "cmd-shift-c", "cmd-shift-y"),
+            (Platform::Linux, "ctrl-shift-c", "ctrl-shift-y"),
+            (Platform::Windows, "ctrl-shift-c", "ctrl-shift-y"),
+        ] {
+            let sources = default_sources(platform, &[]);
+            let mut overrides = Default::default();
+            let rebound = Shortcut::parse_glyphs("⇧⌘Y").unwrap();
+            for custom in [false, true] {
+                if custom {
+                    ardia_state::shortcuts::set_override(&mut overrides, "copyUrl", Some(&rebound));
+                }
+                let map = ShortcutMap::resolve(&sources, &overrides);
+                cx.update(|cx| {
+                    install_on(platform, &sources, &map, 0, cx);
+                    for context in [BROWSER_CONTEXT, LITTLE_CONTEXT] {
+                        let mut stack = vec![gpui::KeyContext::parse(context).unwrap()];
+                        let reserved = |keys: &'static str, contexts: &[gpui::KeyContext]| {
+                            let stroke = gpui::Keystroke::parse(keys).unwrap();
+                            reserved_command_for(&stroke, contexts, cx).as_deref()
+                                == Some("copyUrl")
+                        };
+                        assert_eq!(reserved(default_key, &stack), !custom);
+                        assert_eq!(reserved(new_key, &stack), custom);
+                        stack.push(gpui::KeyContext::parse(DEVTOOLS_CONTEXT).unwrap());
+                        assert!(!reserved(default_key, &stack));
+                        assert_eq!(reserved(new_key, &stack), custom);
+                    }
+                });
+            }
+        }
+    }
+
     #[test]
     fn without_a_menu_bar_a_page_never_takes_the_macs_menu_reserved_shortcuts() {
         for platform in [Platform::Windows, Platform::Linux] {
@@ -1848,12 +1886,7 @@ mod tests {
                 assert!(!is_reserved_on(platform, id), "{id} on {platform:?}");
             }
         }
-        for id in [
-            "toggleSidebar",
-            "copyUrl",
-            "devTools",
-            "tabSwitcher:forward",
-        ] {
+        for id in ["toggleSidebar", "devTools", "tabSwitcher:forward"] {
             assert!(!is_reserved_on(Platform::Mac, id), "{id} on the Mac");
         }
     }

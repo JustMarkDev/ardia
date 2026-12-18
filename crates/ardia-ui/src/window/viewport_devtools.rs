@@ -155,8 +155,12 @@ pub(crate) fn panes(
         .size_full()
         .relative()
         .child(
-            pane("viewport-devtools", tab, split.devtools)
-                .child(div().size_full().child(docked.view)),
+            pane("viewport-devtools", tab, split.devtools).child(
+                div()
+                    .size_full()
+                    .key_context(crate::keybindings::DEVTOOLS_CONTEXT)
+                    .child(docked.view),
+            ),
         )
         .child(
             pane("viewport-page", tab, split.page)

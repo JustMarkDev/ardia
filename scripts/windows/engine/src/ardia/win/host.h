@@ -74,6 +74,7 @@ class Host : public TabStripModelObserver,
   void ParentMoved(HWND parent);
   void ParentActivated(HWND parent);
   void ExtensionViewFocusChanged(HWND window, bool focused);
+  bool DockedDevToolsFocused(HWND window) const;
   bool HandOverWindowCommand(HWND window, WPARAM command, LPARAM point);
   void HoldPagePlace(HWND window, WINDOWPOS& change);
   void PageMoved(HWND window, const WINDOWPOS& change);

@@ -479,6 +479,53 @@ test("desktop settings panes, sections and deep-link targets have a native count
   for (const section of baseline.settingsLinks) assert.ok(settingsTargets().has(section.toLowerCase()), `Settings destination ${section}`);
 });
 
+test("Copy URL is reserved before a page can cancel keydown on both Mac dispatch paths", () => {
+  const bindings = production(read(`${ui}/keybindings.rs`));
+  for (const list of ["RESERVED", "MENU_RESERVED"]) {
+    const body = block(bindings, new RegExp(`const ${list}: [^=]+ = &\\[([^\\]]+)`), list);
+    assert.match(body, /\bCOPY_URL_COMMAND\b/, `${list} must include Copy URL`);
+  }
+  const preflight = production(read(`${app}/mac_switcher_keys.rs`));
+  assert.match(preflight, /map\.command_for\(&pressed\)[\s\S]*COPY_URL_COMMAND => Some\(COPY_URL_COMMAND\)/);
+});
+
+test("Mac preflight yields only the default Copy URL binding to focused docked DevTools", () => {
+  const bindings = production(read(`${ui}/keybindings.rs`));
+  assert.match(bindings, /fn is_devtools_picker[^{]+\{\s*map\.defaults\(COPY_URL_COMMAND\)\.contains\(shortcut\)/);
+  assert.match(bindings, /is_devtools_picker\(map, shortcut\)[^}]+\{name\} && !\{DEVTOOLS_CONTEXT\}/);
+  const preflight = production(read(`${app}/mac_switcher_keys.rs`));
+  assert.match(preflight, /COPY_URL_COMMAND if is_devtools_picker\(&map, &pressed\) && devtools_focused\(\) => None,\s*COPY_URL_COMMAND => Some\(COPY_URL_COMMAND\)/);
+  assert.match(production(read(`${app}/policy.rs`)), /mac_page_command\([\s\S]*?self\.docked_devtools_focused\(engine_window\)/);
+  const mac = production(read(`${app}/coordinator/platform/macos.rs`));
+  assert.match(mac, /fn docked_devtools_focused[\s\S]*?hosted\.get\(&window\)[\s\S]*?firstResponder\(\)[\s\S]*?devtools\.values\(\)[\s\S]*?isDescendantOf/);
+});
+
+test("Windows hosted pages resolve Copy URL with Chromium's docked DevTools focus", () => {
+  const hook = production(read(`${app}/page_keys.rs`));
+  const host = read("scripts/windows/engine/src/ardia/win/host.cc");
+  const message = block(hook, /RegisterWindowMessageW\(windows_sys::w!\("([^"]+)"\)/, "Windows focus query");
+  assert.ok(host.includes(`RegisterWindowMessageW(L"${message}")`));
+  assert.match(host, /message == devtools_focus\) \{\s*return Host::Get\(\)->DockedDevToolsFocused\(window\)/);
+  assert.match(host, /DevToolsWindow::GetInTabWebContents[\s\S]*?Contains\(focused\)/);
+  assert.match(hook, /SendMessageW\(root, \*DEVTOOLS_FOCUS,/);
+  assert.match(hook, /COPY_URL_COMMAND && docked_devtools_focused\(target\)[\s\S]*?DEVTOOLS_CONTEXT[\s\S]*?reserved_command_for\(&keystroke, &contexts, cx\)/);
+});
+
+test("every docked DevTools view keeps the element picker ahead of Copy URL", () => {
+  const mounts = new Set();
+  for (const path of rust(ui)) {
+    const code = production(read(path));
+    if (!code.includes("devtools") && !code.includes("docked.view")) continue;
+    for (const { at, calls } of divChains(blankLiterals(code))) {
+      if (!calls.some(({ name, args }) => name === "child" && /^(?:devtools|docked\.view)(?:\.clone\(\))?$/.test(args.trim()))) continue;
+      mounts.add(path);
+      assert.ok(calls.some(({ name, args }) => name === "key_context" && /\bDEVTOOLS_CONTEXT\b/.test(args)),
+        `${path}:${code.slice(0, at).split("\n").length} needs DEVTOOLS_CONTEXT on the DevTools view`);
+    }
+  }
+  for (const path of ["content/web_slot.rs", "window/viewport_devtools.rs"]) assert.ok(mounts.has(`${ui}/${path}`), path);
+});
+
 test("desktop default shortcuts and native menu actions are registered in GPUI", () => {
   const rustCatalog = read(`${state}/commands.rs`);
   const ids = new Map([...rustCatalog.matchAll(/^    (\w+) = "([^"]+)",/gm)].map(([, variant, id]) => [variant, id]));

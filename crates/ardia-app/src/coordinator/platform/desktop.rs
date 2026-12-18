@@ -16,6 +16,10 @@ pub(super) struct State {
 }
 
 impl AppCoordinator {
+    pub(crate) fn docked_devtools_focused(&self, _: ardia_engine::EngineWindowId) -> bool {
+        false
+    }
+
     pub(crate) fn choose_sync_folder(
         &self,
         prompt: &'static str,

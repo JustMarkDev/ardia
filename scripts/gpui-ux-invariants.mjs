@@ -475,6 +475,18 @@ async function checkWidth(instance, probe, width, fixture, data, runFull, failur
       await input([{ type: "click", x: frame[2] / 2, y: frame[3] / 2, native: true }], little.id);
       await until("native click focuses the fixture input", () =>
         page.eval('document.activeElement.id === "fixture-input"', { timeout: 2_000 }));
+      await recordCheck(failures, "Copy URL preempts a focused editor's keydown handler", async () => {
+        await page.eval(`window.editorKeys = [];
+          document.activeElement.addEventListener("keydown", event => {
+            if (event.code !== "KeyC" && event.code !== "KeyX") return;
+            event.preventDefault();
+            window.editorKeys.push(event.code);
+          })`);
+        await input(["cmd-shift-c", "x"].map(key => ({ type: "key", key, native: true })), little.id);
+        const keys = await until("the next key reaches the editor", () =>
+          page.eval('window.editorKeys.includes("KeyX") && window.editorKeys', { timeout: 2_000 }));
+        assert.deepEqual(keys, ["KeyX"]);
+      });
       await input([{ type: "key", key: "escape", native: true }], little.id);
     } finally {
       page.close();

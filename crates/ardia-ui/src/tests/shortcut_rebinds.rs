@@ -162,6 +162,21 @@ fn copy_url_copies_the_peek_while_its_page_has_the_keyboard(cx: &mut TestAppCont
             .is_some_and(|handle| handle.is_focused(window))
     });
     assert!(page_focused, "the peek page has the keyboard");
-    browser.keys(cx, "cmd-shift-c");
+    let before_page = |keys: &'static str| {
+        cx.simulate_key_down_before_native_view(
+            browser.handle.into(),
+            gpui::KeyDownEvent {
+                keystroke: gpui::Keystroke::parse(keys).unwrap(),
+                is_held: false,
+                prefer_character_input: false,
+            },
+        )
+    };
+    assert!(!before_page("cmd-c"), "the page can copy its selection");
+    assert!(
+        before_page("cmd-shift-c"),
+        "a page that calls preventDefault() on keydown must never receive Copy URL"
+    );
+    cx.run_until_parked();
     assert_eq!(copied(cx).as_deref(), Some(PEEK_URL));
 }

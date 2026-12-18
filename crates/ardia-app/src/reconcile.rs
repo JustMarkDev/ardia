@@ -5738,6 +5738,89 @@ mod tests {
     }
 
     #[test]
+    fn copy_url_preempts_page_keydown_even_when_rebound() {
+        use ardia_engine::{KeyEvent, KeyEventKind, Modifiers};
+        use ardia_state::shortcuts::Shortcut;
+
+        let _scope = crate::control_scope::ControlScope::isolated();
+        for (backend, primary, c, f8, function) in [
+            (EngineBackend::Mac, Modifiers::COMMAND, 8, 100, "\u{f70b}"),
+            (EngineBackend::Linux, Modifiers::CONTROL, 0x43, 0x77, ""),
+        ] {
+            let h = SlotApp::build(backend, false);
+            let engine_window = h.app.engine_window(&h.window).expect("attached");
+            let policy = crate::policy::AppPolicy::new(Arc::downgrade(&h.app), Vec::new());
+            let copy = KeyEvent {
+                key_code: c,
+                characters_ignoring_modifiers: "C".into(),
+                modifiers: primary | Modifiers::SHIFT,
+                ..KeyEvent::default()
+            };
+            let rebound = KeyEvent {
+                key_code: f8,
+                characters_ignoring_modifiers: function.into(),
+                ..KeyEvent::default()
+            };
+            let preflight = |event: &KeyEvent, taken| {
+                h.app.take_effects();
+                let handled = ardia_engine::policy::decide(
+                    &policy,
+                    &|| true,
+                    &json!({"question": "preHandleKey", "window": engine_window.get(), "event": event}),
+                );
+                assert_eq!(handled, Some(taken), "{backend:?} {event:?}");
+                let effects = h.app.take_effects();
+                if taken {
+                    assert!(
+                        matches!(
+                            effects.as_slice(),
+                            [ShellEffect::RunCommand { window, command, .. } |
+                             ShellEffect::RunPageShortcut { window, command, .. }]
+                                if window == &h.window && command == "copyUrl"
+                        ),
+                        "{effects:?}"
+                    );
+                } else {
+                    assert!(effects.is_empty(), "{effects:?}");
+                }
+                if backend == EngineBackend::Mac && event.kind == KeyEventKind::Down {
+                    let in_devtools = crate::mac_switcher_keys::mac_page_command(
+                        &h.app,
+                        &h.app.store().snapshot(),
+                        &h.window,
+                        event,
+                        || true,
+                    );
+                    assert_eq!(
+                        in_devtools,
+                        (taken && event.key_code == f8).then_some("copyUrl")
+                    );
+                }
+            };
+            preflight(&copy, true);
+            preflight(
+                &KeyEvent {
+                    kind: KeyEventKind::Up,
+                    ..copy.clone()
+                },
+                false,
+            );
+            preflight(&rebound, false);
+            let f8 = Shortcut::parse_glyphs("F8").unwrap();
+            for shortcut in [Some(f8), None] {
+                h.app
+                    .dispatch_action(Action::SetShortcut {
+                        id: "copyUrl".into(),
+                        shortcut,
+                    })
+                    .unwrap();
+                preflight(&copy, false);
+                preflight(&rebound, shortcut.is_some());
+            }
+        }
+    }
+
+    #[test]
     fn mac_page_key_preflight_returns_only_away_pins_before_a_link_can_open() {
         use ardia_engine::{KeyEvent, Modifiers};
         use ardia_state::actions::{NewTab, PageUpdate};

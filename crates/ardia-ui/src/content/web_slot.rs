@@ -948,22 +948,24 @@ pub(crate) fn web_slot(
             page
         };
     };
+    let frame = div()
+        .size_full()
+        .rounded_t(px(corners.top))
+        .rounded_b(px(corners.bottom))
+        .overflow_hidden();
     if let (Some(devtools), Some(layout)) = (&devtools, devtools_layout)
         && layout.devtools.width > 0.0
         && layout.devtools.height > 0.0
     {
         let dt = layout.devtools;
         let pg = layout.page;
-        return div()
-            .size_full()
+        return frame
             .relative()
-            .rounded_t(px(corners.top))
-            .rounded_b(px(corners.bottom))
-            .overflow_hidden()
             .child(
                 div()
                     .id(SharedString::from(format!("devtools-pane:{}", tab.id)))
                     .debug_selector(|| "devtools-pane".into())
+                    .key_context(crate::keybindings::DEVTOOLS_CONTEXT)
                     .absolute()
                     .left(gpui::px(dt.x as f32))
                     .top(gpui::px(dt.y as f32))
@@ -985,12 +987,8 @@ pub(crate) fn web_slot(
             )
             .into_any_element();
     }
-    div()
-        .size_full()
+    frame
         .flex()
-        .rounded_t(px(corners.top))
-        .rounded_b(px(corners.bottom))
-        .overflow_hidden()
         .child(
             div()
                 .flex_1()
@@ -1004,6 +1002,7 @@ pub(crate) fn web_slot(
             this.child(
                 div()
                     .flex_none()
+                    .key_context(crate::keybindings::DEVTOOLS_CONTEXT)
                     .w(relative(DOCKED_DEVTOOLS_SHARE))
                     .h_full()
                     .border_l(px(1.))

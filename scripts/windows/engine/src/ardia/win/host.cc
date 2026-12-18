@@ -40,6 +40,7 @@
 #include "base/time/time.h"
 #include "base/win/windows_version.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/devtools/devtools_window.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/ui/browser.h"
@@ -65,6 +66,7 @@
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
+#include "ui/aura/client/focus_client.h"
 #include "ui/aura/window.h"
 #include "ui/aura/window_tree_host.h"
 #include "ui/base/base_window.h"
@@ -278,6 +280,11 @@ LRESULT CALLBACK PageProcedure(HWND window,
                                LPARAM l_param,
                                UINT_PTR id,
                                DWORD_PTR data) {
+  static const UINT devtools_focus =
+      ::RegisterWindowMessageW(L"Ardia.DockedDevToolsFocused");
+  if (devtools_focus && message == devtools_focus) {
+    return Host::Get()->DockedDevToolsFocused(window);
+  }
   if (message == WM_SYSCOMMAND &&
       Host::Get()->HandOverWindowCommand(window, w_param, l_param)) {
     return 0;
@@ -1702,6 +1709,23 @@ void Host::ApplyWantedKeyboard(HWND parent) {
     return;
   }
   GiveKeyboard(browser, contents, true, false);
+}
+
+bool Host::DockedDevToolsFocused(HWND window) const {
+  for (const auto& [browser, hosted] : hosted_) {
+    if (hosted.shown.empty() || WindowOf(browser) != window) {
+      continue;
+    }
+    content::WebContents* contents = Find(hosted.shown);
+    content::WebContents* tools =
+        contents ? DevToolsWindow::GetInTabWebContents(contents, nullptr) : nullptr;
+    aura::Window* view = tools ? tools->GetNativeView() : nullptr;
+    aura::Window* root = view ? view->GetRootWindow() : nullptr;
+    auto* focus = root ? aura::client::GetFocusClient(root) : nullptr;
+    aura::Window* focused = focus ? focus->GetFocusedWindow() : nullptr;
+    return focused && view->Contains(focused);
+  }
+  return false;
 }
 
 std::string Host::KeyboardPage() const {

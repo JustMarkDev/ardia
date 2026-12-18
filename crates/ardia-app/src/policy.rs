@@ -291,18 +291,22 @@ impl AppCoordinator {
             return false;
         };
         let state = self.store().snapshot();
-        if state.fullscreen_tab(window.as_str()).is_some()
-            || !state
-                .window(window.as_str())
-                .is_some_and(|w| w.kind.shows_sidebar())
-        {
+        let Some(kind) = state.window(window.as_str()).map(|w| w.kind) else {
+            return false;
+        };
+        if !kind.has_tabs() || state.fullscreen_tab(window.as_str()).is_some() {
             return false;
         }
         let Some(command) =
-            crate::mac_switcher_keys::mac_page_command(self, &state, &window, event)
+            crate::mac_switcher_keys::mac_page_command(self, &state, &window, event, || {
+                self.docked_devtools_focused(engine_window)
+            })
         else {
             return false;
         };
+        if kind == WindowKind::LittleArdia && !ardia_ui::little_ardia::handles_command(command) {
+            return false;
+        }
         if command.starts_with("tabSwitcher:") {
             ardia_telemetry::counts::count("mac_page_tab_switcher_taken");
         }
@@ -378,10 +382,7 @@ impl AppCoordinator {
             EngineBackend::Linux => Platform::Linux,
             EngineBackend::Mac | EngineBackend::Mock => return false,
         };
-        let keys = match reach {
-            PageKeyReach::Reserved => crate::linux_page_keys::keystrokes(event),
-            PageKeyReach::Unhandled => crate::linux_page_keys::unhandled_keystrokes(event),
-        };
+        let keys = crate::linux_page_keys::keystrokes(event);
         if keys.is_empty() {
             return false;
         }

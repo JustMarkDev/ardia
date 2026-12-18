@@ -167,11 +167,9 @@ pub fn keystrokes(event: &KeyEvent) -> Vec<String> {
         return Vec::new();
     }
     let modifiers = event.modifiers;
-    if event.key_code == 0x7B && modifiers.chord() == Modifiers::NONE {
-        return vec!["f12".to_owned()];
-    }
-    if modifiers.intersection(Modifiers::CONTROL | Modifiers::OPTION | Modifiers::COMMAND)
-        == Modifiers::NONE
+    if !(0x70..=0x87).contains(&event.key_code)
+        && modifiers.intersection(Modifiers::CONTROL | Modifiers::OPTION | Modifiers::COMMAND)
+            == Modifiers::NONE
     {
         return Vec::new();
     }
@@ -212,24 +210,6 @@ pub const CHROMIUM_RUNS_ON_LINUX_PAGES: &[&str] = &[
 pub fn chromium_keeps_unhandled(command: &str) -> bool {
     CHROMIUM_FINDS_IN_LINUX_PAGES.contains(&command)
         || CHROMIUM_RUNS_ON_LINUX_PAGES.contains(&command)
-}
-
-pub fn unhandled_keystrokes(event: &KeyEvent) -> Vec<String> {
-    let keys = keystrokes(event);
-    if !keys.is_empty() || event.kind != KeyEventKind::Down {
-        return keys;
-    }
-    match event.key_code {
-        0x70..=0x87 => named_key(event.key_code)
-            .map(|key| {
-                vec![format!(
-                    "{}{key}",
-                    prefix(Modifiers::NONE, event.modifiers.contains(Modifiers::SHIFT))
-                )]
-            })
-            .unwrap_or_default(),
-        _ => Vec::new(),
-    }
 }
 
 #[cfg(test)]
@@ -273,24 +253,18 @@ mod tests {
     }
 
     #[test]
-    fn a_key_the_page_left_alone_also_reads_as_a_bare_function_key() {
+    fn bare_and_shifted_function_keys_can_be_rebound_to_reserved_commands() {
+        assert_eq!(keystrokes(&press(0x75, "", Modifiers::NONE)), ["f6"]);
+        assert_eq!(keystrokes(&press(0x74, "", Modifiers::SHIFT)), ["shift-f5"]);
         assert_eq!(
-            unhandled_keystrokes(&press(0x75, "", Modifiers::NONE)),
-            ["f6"]
-        );
-        assert_eq!(
-            unhandled_keystrokes(&press(0x74, "", Modifiers::SHIFT)),
-            ["shift-f5"]
-        );
-        assert_eq!(
-            unhandled_keystrokes(&press(0x4A, "j", Modifiers::CONTROL)),
+            keystrokes(&press(0x4A, "j", Modifiers::CONTROL)),
             ["ctrl-j"]
         );
-        assert!(unhandled_keystrokes(&press(0x4A, "j", Modifiers::NONE)).is_empty());
-        assert!(unhandled_keystrokes(&press(0x0D, "\r", Modifiers::SHIFT)).is_empty());
+        assert!(keystrokes(&press(0x4A, "j", Modifiers::NONE)).is_empty());
+        assert!(keystrokes(&press(0x0D, "\r", Modifiers::SHIFT)).is_empty());
         let mut released = press(0x75, "", Modifiers::NONE);
         released.kind = KeyEventKind::Up;
-        assert!(unhandled_keystrokes(&released).is_empty());
+        assert!(keystrokes(&released).is_empty());
     }
 
     #[test]
