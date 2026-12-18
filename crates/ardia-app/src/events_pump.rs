@@ -1502,6 +1502,7 @@ impl AppCoordinator {
                 ardia_engine::ServiceTopic::ExtensionsAction => {
                     if self.extension_action_needs_list(&service) {
                         self.extensions_changed(service.profile.as_deref());
+                        self.mark_dirty();
                     } else {
                         self.extension_actions_changed();
                     }

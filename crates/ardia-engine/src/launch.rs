@@ -120,7 +120,7 @@ impl LaunchOptions {
             disk_cache_size_switch(),
         ];
         if cfg!(target_os = "macos") {
-            args.push("--enable-features=AlignWakeUps,TimerSlackMac".into());
+            args.push("--enable-features=AlignWakeUps,TimerSlackMac,Canvas2dDeferredFlush".into());
             args.push(format!("--disable-features={PWA_NAVIGATION_CAPTURING}"));
         }
         if self.native_share_picker {
@@ -734,6 +734,18 @@ mod tests {
         for built_in in ENABLED_FEATURES.split(',') {
             assert!(well_formed_enable_entry(built_in), "{built_in}");
         }
+    }
+
+    #[test]
+    fn macos_defers_canvas_flush_unless_disabled() {
+        let mut options = hidden_test_launch();
+        let feature = "Canvas2dDeferredFlush".to_owned();
+        let enabled = enabled_features(&options.to_args());
+        assert_eq!(enabled.contains(&feature), cfg!(target_os = "macos"));
+        options.passthrough = strings(&["--disable-features=Canvas2dDeferredFlush"]);
+        let args = options.to_args();
+        assert!(!enabled_features(&args).contains(&feature));
+        assert!(disabled_features(&args).contains(&feature));
     }
 
     #[test]

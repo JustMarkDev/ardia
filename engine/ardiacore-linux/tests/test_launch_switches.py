@@ -3,6 +3,7 @@ import pathlib
 import runpy
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from support import SOURCE, DESKTOP_SOURCE, REPO
@@ -579,6 +580,9 @@ fn main() {
                     self.assertNotIn('--disable-site-isolation-trials', switches)
                     self.assertNotIn('--single-process', switches)
                     self.assertEqual([s for s in switches if s.startswith('--js-flags=')], ['--js-flags=' + js])
+                    enabled = [f for s in switches if s.startswith('--enable-features=') for f in s.split('=', 1)[1].split(',')]
+                    canvas = platform == 'Linux' or (platform == 'macOS' and sys.platform == 'darwin')
+                    self.assertEqual(enabled.count('Canvas2dDeferredFlush'), int(canvas))
                     lists = [s.split('=', 1)[1] for s in switches if s.startswith('--disable-features=')]
                     self.assertEqual(len(lists), 1)
                     self.assertCountEqual([f for f in lists[0].split(',') if f.startswith('PartitionAlloc')], disabled)
