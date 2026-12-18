@@ -34,6 +34,8 @@ on:
       - "scripts/security/hostile-inputs.mjs"
       - ".github/workflows/rust.yml"
       - ".github/actions/tune-runner/**"
+      - "scripts/ci/core-smoke.sh"
+      - "scripts/ci/gpui-cache-times.py"
       - "scripts/ci/rustup.sh"
       - "scripts/ci/tune-runner.sh"
       - "scripts/linux/apt-install.sh"
@@ -63,7 +65,13 @@ jobs:
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
-          sparse-checkout: .github
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/TEAM.td
+            /.github/VOUCHED.td
+            /.github/vouch/
       - id: vouch
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         with:
@@ -91,6 +99,11 @@ jobs:
         if: github.event_name == 'push'
         with:
           persist-credentials: false
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/workflows/rust.yml
       - id: filter
         if: github.event_name != 'pull_request' || github.event.pull_request.changed_files < 3000
         continue-on-error: true
@@ -109,6 +122,8 @@ jobs:
               - "scripts/security/hostile-inputs.mjs"
               - ".github/workflows/rust.yml"
               - ".github/actions/tune-runner/**"
+              - "scripts/ci/core-smoke.sh"
+              - "scripts/ci/gpui-cache-times.py"
               - "scripts/ci/rustup.sh"
               - "scripts/ci/tune-runner.sh"
             core_macos:
@@ -119,6 +134,8 @@ jobs:
               - "scripts/security/hostile-inputs.mjs"
               - ".github/workflows/rust.yml"
               - ".github/actions/tune-runner/**"
+              - "scripts/ci/core-smoke.sh"
+              - "scripts/ci/gpui-cache-times.py"
               - "scripts/ci/rustup.sh"
               - "scripts/ci/tune-runner.sh"
             core_windows:
@@ -129,6 +146,7 @@ jobs:
               - "scripts/security/hostile-inputs.mjs"
               - ".github/workflows/rust.yml"
               - ".github/actions/tune-runner/**"
+              - "scripts/ci/gpui-cache-times.py"
               - "scripts/ci/rustup.sh"
               - "scripts/ci/tune-runner.sh"
             update_helper:
@@ -161,6 +179,32 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/actions/tune-runner/
+            /.github/workflows/release.yml
+            /engine/ardiacore-linux/copies.tsv
+            /engine/ardiacore-linux/src/ardia/linux/ac_linux_import_formats.cc
+            /engine/ardiacore-linux/src/ardia/linux/ac_linux_import_formats.h
+            /engine/ardiacore-linux/src/ardia/linux/ac_linux_self_update_policy.h
+            /engine/ardiacore-linux/src/ardia/linux/ac_linux_sync_keys.cc
+            /engine/ardiacore-linux/src/ardia/linux/ac_linux_sync_keys.h
+            /engine/ardiacore-linux/tests/fixtures/import_base.h
+            /engine/chromium/src/chrome/app/theme/chromium/product_logo_256.png
+            /packages/core-rs/
+            /packages/phone/android/src/main/java/com/ardia/sync/core/Wordlist.kt
+            /packages/sync/ios/Core/Wordlist.swift
+            /packages/sync/tests/fixtures/
+            /scripts/ci/core-smoke.sh
+            /scripts/ci/gpui-cache-times.py
+            /scripts/ci/rustup.sh
+            /scripts/ci/tune-runner.sh
+            /scripts/linux/
+            /scripts/security/hostile-inputs.mjs
+            /scripts/windows/sign-update.mjs
+            /scripts/windows/sign-update.test.mjs
+            /scripts/windows/windows-update.pem
       - uses: ./.github/actions/tune-runner
         with:
           eatmydata: "true"
@@ -171,10 +215,12 @@ jobs:
           echo "channel=$channel" >> "$GITHUB_OUTPUT"
       - id: rustup-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
+        with: &linux-rustup
           path: ${{ steps.rustup-key.outputs.path }}
-          key: core-rs-rustup-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml') }}
-          restore-keys: rust-toolchain-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustup-key.outputs.channel }}-host-${{ hashFiles('packages/core-rs/rust-toolchain.toml') }}
+          key: core-rs-rustup-v1-${{ runner.os }}-${{ runner.arch }}-rustfmt-clippy-llvm-tools-x86_64-unknown-linux-musl-${{ hashFiles('packages/core-rs/rust-toolchain.toml') }}
+          restore-keys: |
+            core-rs-rustup-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml') }}
+            rust-toolchain-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustup-key.outputs.channel }}-host-${{ hashFiles('packages/core-rs/rust-toolchain.toml') }}
       - id: apt
         working-directory: .
         run: |
@@ -182,10 +228,9 @@ jobs:
           echo "ARDIA_APT_CACHE=$HOME/.cache/ardia-apt" >> "$GITHUB_ENV"
       - id: apt-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
+        with: &mold-cache
           path: ~/.cache/ardia-apt
-          key: apt-v1-ubuntu-24.04-x86_64-rust-mold-${{ steps.apt.outputs.week }}
-          restore-keys: apt-v1-ubuntu-24.04-x86_64-rust-mold-
+          key: apt-v1-ubuntu-24.04-x86_64-rust-mold-offline-${{ steps.apt.outputs.week }}
       - id: cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -203,6 +248,9 @@ jobs:
       - name: Toolchain and mold linker
         env:
           ARDIA_APT_EATMYDATA: "1"
+          ARDIA_APT_OFFLINE: "1"
+          ARDIA_APT_LISTS_MAX_DAYS: "7"
+          ARDIA_APT_CACHE_READ_ONLY: ${{ github.event_name != 'push' || steps.apt-cache.outputs.cache-hit == 'true' }}
           CHANNEL: ${{ steps.rustup-key.outputs.channel }}
         run: |
           set -euo pipefail
@@ -213,6 +261,7 @@ jobs:
             if ! command -v mold >/dev/null 2>&1; then
               ../../scripts/linux/apt-install.sh mold
             fi
+            echo "mold ready in ${SECONDS}s"
           ) >"$log_dir/mold.log" 2>&1 &
           mold_pid=$!
           (
@@ -231,6 +280,7 @@ jobs:
             if ! grep -q '^x86_64-unknown-linux-musl$' <<<"$targets"; then
               ../../scripts/ci/rustup.sh target add x86_64-unknown-linux-musl
             fi
+            echo "Rust toolchain ready in ${SECONDS}s"
           ) >"$log_dir/rustup.log" 2>&1 &
           rustup_pid=$!
           mold_rc=0
@@ -243,16 +293,16 @@ jobs:
           [ "$rustup_rc" -eq 0 ] || exit "$rustup_rc"
           echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=${CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS:+$CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS }-C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
           rustc --version && cargo --version
-      - if: ${{ !cancelled() && github.event_name == 'push' && steps.apt-cache.outputs.cache-hit != 'true' }}
+      - if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.apt-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ardia-apt
-          key: apt-v1-ubuntu-24.04-x86_64-rust-mold-${{ steps.apt.outputs.week }}
-      - if: ${{ !cancelled() && steps.rustup-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          key: ${{ steps.apt-cache.outputs.cache-primary-key }}
+      - if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.rustup-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ steps.rustup-key.outputs.path }}
-          key: core-rs-rustup-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml') }}
+          key: ${{ steps.rustup-cache.outputs.cache-primary-key }}
       - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c
         with:
           tool: cargo-nextest@0.9.114
@@ -260,6 +310,23 @@ jobs:
         run: cargo fmt --check
       - name: Clippy
         run: cargo clippy --locked --all-targets --all-features -- -D warnings
+      - id: node
+        run: |
+          if [[ $(node --version 2>/dev/null) == v24.* ]]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          elif [[ -n ${RUNNER_TOOL_CACHE:-} ]]; then
+            for exe in "$RUNNER_TOOL_CACHE"/node/24.*/x64/bin/node; do
+              if [[ -x $exe && $("$exe" --version) == v24.* ]]; then
+                echo "${exe%/*}" >> "$GITHUB_PATH"
+                echo "ready=true" >> "$GITHUB_OUTPUT"
+                break
+              fi
+            done
+          fi
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        if: steps.node.outputs.ready != 'true'
+        with:
+          node-version: 24
       - name: Test, vectors and header drift
         run: |
           cargo nextest run --locked --all-features
@@ -268,99 +335,8 @@ jobs:
         run: |
           cargo build --locked --release -p ardia-ffi -p ardia-update-ffi -p ardia-import-ffi -p ardia-apple-ffi -p ardia-update-verify
           cargo build --locked -p ardia-ffi
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        with:
-          node-version: 24
       - name: Static library smoke, sync keys, updater and import cross-checks
-        run: |
-          set -euo pipefail
-          log_dir="$RUNNER_TEMP/core-linux-checks"
-          mkdir -p "$log_dir"
-          names=(
-            "C and C++ smoke against the static library"
-            "Linux's sync keys, linked to the core, against the shared vectors"
-            "Linux updater, engine policy, OpenSSL and TypeScript against the shared update vectors"
-            "Windows updater verifier and signing script against the shared update vectors and hostile inputs"
-            "Rust through the C ABI and the Linux C++ Netscape HTML parsers against the shared vectors and hostile inputs"
-          )
-          logs=(
-            "$log_dir/smoke.log"
-            "$log_dir/linux-sync.log"
-            "$log_dir/linux-update.log"
-            "$log_dir/windows-update.log"
-            "$log_dir/import-netscape.log"
-          )
-          pids=()
-          (
-            set -euo pipefail
-            smoke_dir="$RUNNER_TEMP/core-check-smoke"
-            mkdir -p "$smoke_dir"
-            extra=(-lpthread -ldl -lm)
-            cc -std=c11 -Wall -Wextra -Werror -pedantic -I include tests/c/smoke.c target/release/libardia_core.a "${extra[@]}" -o "$smoke_dir/ardia-core-smoke"
-            "$smoke_dir/ardia-core-smoke"
-            c++ -std=c++17 -Wall -Wextra -Werror -pedantic -I include tests/cpp/smoke.cc target/release/libardia_core.a "${extra[@]}" -o "$smoke_dir/ardia-core-smoke-cpp"
-            "$smoke_dir/ardia-core-smoke-cpp"
-            cc -std=c11 -Wall -Wextra -Werror -pedantic -I include tests/c/update_smoke.c target/release/libardia_update.a "${extra[@]}" -o "$smoke_dir/ardia-update-smoke"
-            "$smoke_dir/ardia-update-smoke"
-            c++ -std=c++17 -Wall -Wextra -Werror -pedantic -I include tests/cpp/update_smoke.cc target/release/libardia_update.a "${extra[@]}" -o "$smoke_dir/ardia-update-smoke-cpp"
-            "$smoke_dir/ardia-update-smoke-cpp"
-            cc -std=c11 -Wall -Wextra -Werror -pedantic -I include tests/c/import_smoke.c target/release/libardia_import.a "${extra[@]}" -o "$smoke_dir/ardia-import-smoke"
-            "$smoke_dir/ardia-import-smoke"
-            c++ -std=c++17 -Wall -Wextra -Werror -pedantic -I include tests/cpp/import_smoke.cc target/release/libardia_import.a "${extra[@]}" -o "$smoke_dir/ardia-import-smoke-cpp"
-            "$smoke_dir/ardia-import-smoke-cpp"
-            sanitize=("-fsanitize=address,undefined" -fno-omit-frame-pointer -fno-sanitize-recover=all -g)
-            cc -std=c11 -Wall -Wextra -Werror -pedantic "${sanitize[@]}" -I include tests/c/import_smoke.c target/release/libardia_import.a "${extra[@]}" -o "$smoke_dir/ardia-import-smoke-asan"
-            LD_PRELOAD="" "$smoke_dir/ardia-import-smoke-asan"
-            c++ -std=c++17 -Wall -Wextra -Werror -pedantic "${sanitize[@]}" -I include tests/cpp/import_smoke.cc target/release/libardia_import.a "${extra[@]}" -o "$smoke_dir/ardia-import-smoke-cpp-asan"
-            LD_PRELOAD="" "$smoke_dir/ardia-import-smoke-cpp-asan"
-            cc -std=c11 -Wall -Wextra -Werror -pedantic -I include tests/c/smoke.c target/release/libardia_apple.a "${extra[@]}" -o "$smoke_dir/ardia-apple-smoke"
-            "$smoke_dir/ardia-apple-smoke"
-            cc -std=c11 -Wall -Wextra -Werror -pedantic -I include tests/c/import_smoke.c target/release/libardia_apple.a "${extra[@]}" -o "$smoke_dir/ardia-apple-import-smoke"
-            "$smoke_dir/ardia-apple-import-smoke"
-          ) >"${logs[0]}" 2>&1 &
-          pids+=($!)
-          (
-            set -euo pipefail
-            sync_dir="$RUNNER_TEMP/core-check-linux-sync"
-            mkdir -p "$sync_dir"
-            TMPDIR="$sync_dir" ARDIA_REQUIRE_LINUX_CROSSCHECK=1 python3 -I tests/linux-sync/test_linux_sync.py -v
-          ) >"${logs[1]}" 2>&1 &
-          pids+=($!)
-          (
-            set -euo pipefail
-            linux_upd_dir="$RUNNER_TEMP/core-check-linux-update"
-            mkdir -p "$linux_upd_dir"
-            TMPDIR="$linux_upd_dir" ARDIA_REQUIRE_LINUX_CROSSCHECK=1 python3 -I tests/linux-update/test_linux_update.py -v
-          ) >"${logs[2]}" 2>&1 &
-          pids+=($!)
-          (
-            set -euo pipefail
-            win_upd_dir="$RUNNER_TEMP/core-check-windows-update"
-            mkdir -p "$win_upd_dir"
-            TMPDIR="$win_upd_dir" ARDIA_REQUIRE_WINDOWS_CROSSCHECK=1 python3 -I tests/windows-update/test_windows_update.py -v
-            TMPDIR="$win_upd_dir" node --test ../../scripts/windows/sign-update.test.mjs
-          ) >"${logs[3]}" 2>&1 &
-          pids+=($!)
-          (
-            set -euo pipefail
-            netscape_dir="$RUNNER_TEMP/core-check-import-netscape"
-            mkdir -p "$netscape_dir"
-            TMPDIR="$netscape_dir" ARDIA_REQUIRE_IMPORT_CROSSCHECK=rust,linux python3 -I tests/import-netscape/test_import_netscape.py -v
-          ) >"${logs[4]}" 2>&1 &
-          pids+=($!)
-          failed=0
-          for i in "${!pids[@]}"; do
-            rc=0
-            wait "${pids[$i]}" || rc=$?
-            echo "::group::${names[$i]} (exit $rc)"
-            cat "${logs[$i]}"
-            echo "::endgroup::"
-            if [ "$rc" -ne 0 ]; then
-              echo "::error::${names[$i]} failed with exit code $rc"
-              failed=1
-            fi
-          done
-          exit "$failed"
+        run: bash ../../scripts/ci/core-smoke.sh linux
       - name: Record cached source timestamps
         if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' && github.event_name == 'push' }}
         working-directory: .
@@ -393,6 +369,17 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/actions/tune-runner/
+            /packages/core-rs/
+            /scripts/ci/gpui-cache-times.py
+            /scripts/ci/rustup.sh
+            /scripts/ci/tune-runner.sh
+            /scripts/linux/apt-install.sh
+            /scripts/linux/linux-update.pem
+            /scripts/windows/windows-update.pem
       - uses: ./.github/actions/tune-runner
         with:
           eatmydata: "true"
@@ -402,20 +389,14 @@ jobs:
           echo "path=~/.rustup/toolchains/$channel-*" >> "$GITHUB_OUTPUT"
           echo "channel=$channel" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: ${{ steps.rustup-key.outputs.path }}
-          key: core-rs-rustup-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml') }}
-          restore-keys: rust-toolchain-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustup-key.outputs.channel }}-host-${{ hashFiles('packages/core-rs/rust-toolchain.toml') }}
+        with: *linux-rustup
       - id: apt
         working-directory: .
         run: |
           echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
           echo "ARDIA_APT_CACHE=$HOME/.cache/ardia-apt" >> "$GITHUB_ENV"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: ~/.cache/ardia-apt
-          key: apt-v1-ubuntu-24.04-x86_64-rust-mold-${{ steps.apt.outputs.week }}
-          restore-keys: apt-v1-ubuntu-24.04-x86_64-rust-mold-
+        with: *mold-cache
       - id: cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -434,10 +415,12 @@ jobs:
       - name: Toolchain and mold linker
         env:
           ARDIA_APT_EATMYDATA: "1"
+          ARDIA_APT_OFFLINE: "1"
+          ARDIA_APT_LISTS_MAX_DAYS: "7"
+          ARDIA_APT_CACHE_READ_ONLY: "true"
           CHANNEL: ${{ steps.rustup-key.outputs.channel }}
         run: |
           set -euo pipefail
-          export ARDIA_APT_CACHE_READ_ONLY=true
           log_dir="$RUNNER_TEMP/core-exports-setup"
           mkdir -p "$log_dir"
           (
@@ -445,6 +428,7 @@ jobs:
             if ! command -v mold >/dev/null 2>&1; then
               ../../scripts/linux/apt-install.sh mold
             fi
+            echo "mold ready in ${SECONDS}s"
           ) >"$log_dir/mold.log" 2>&1 &
           mold_pid=$!
           (
@@ -457,6 +441,7 @@ jobs:
             if ! grep -q '^llvm-tools' <<<"$installed"; then
               ../../scripts/ci/rustup.sh component add llvm-tools
             fi
+            echo "Rust toolchain ready in ${SECONDS}s"
           ) >"$log_dir/rustup.log" 2>&1 &
           rustup_pid=$!
           mold_rc=0
@@ -517,11 +502,14 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
           sparse-checkout: |
-            .github/actions/tune-runner
-            packages/core-rs
-            scripts/ci
-            scripts/linux
+            /.github/actions/tune-runner/
+            /packages/core-rs/
+            /scripts/ci/rustup.sh
+            /scripts/ci/tune-runner.sh
+            /scripts/linux/apt-install.sh
       - uses: ./.github/actions/tune-runner
         with:
           eatmydata: "true"
@@ -531,10 +519,7 @@ jobs:
           echo "path=~/.rustup/toolchains/$channel-*" >> "$GITHUB_OUTPUT"
           echo "channel=$channel" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: ${{ steps.rustup-key.outputs.path }}
-          key: core-rs-rustup-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml') }}
-          restore-keys: rust-toolchain-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustup-key.outputs.channel }}-host-${{ hashFiles('packages/core-rs/rust-toolchain.toml') }}
+        with: *linux-rustup
       - id: bindgen
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -622,6 +607,20 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/actions/tune-runner/
+            /engine/ardiacore-linux/src/ardia/linux/ac_linux_import_formats.cc
+            /engine/ardiacore-linux/src/ardia/linux/ac_linux_import_formats.h
+            /engine/ardiacore-linux/tests/fixtures/import_base.h
+            /packages/core-rs/
+            /packages/import/ios/Core/
+            /scripts/ci/core-smoke.sh
+            /scripts/ci/gpui-cache-times.py
+            /scripts/ci/rustup.sh
+            /scripts/ci/tune-runner.sh
+            /scripts/security/hostile-inputs.mjs
       - uses: ./.github/actions/tune-runner
       - id: rustup-key
         run: |
@@ -668,58 +667,7 @@ jobs:
         with:
           node-version: 24
       - name: Apple smoke and Chromium/Netscape import cross-checks
-        run: |
-          set -euo pipefail
-          log_dir="$RUNNER_TEMP/core-macos-checks"
-          mkdir -p "$log_dir"
-          names=(
-            "Apple static library C smoke"
-            "Rust through the C ABI and Swift Chromium bookmark parsers against the shared import vectors and hostile inputs"
-            "Rust through the C ABI, Swift and Linux C++ Netscape HTML parsers against the shared vectors and hostile inputs"
-          )
-          logs=(
-            "$log_dir/apple-smoke.log"
-            "$log_dir/import-bookmarks.log"
-            "$log_dir/import-netscape.log"
-          )
-          pids=()
-          (
-            set -euo pipefail
-            apple_dir="$RUNNER_TEMP/core-check-apple-smoke"
-            mkdir -p "$apple_dir"
-            cc -std=c11 -Wall -Wextra -Werror -pedantic -I include tests/c/smoke.c target/release/libardia_apple.a -o "$apple_dir/ardia-apple-smoke"
-            "$apple_dir/ardia-apple-smoke"
-            cc -std=c11 -Wall -Wextra -Werror -pedantic -I include tests/c/import_smoke.c target/release/libardia_apple.a -o "$apple_dir/ardia-apple-import-smoke"
-            "$apple_dir/ardia-apple-import-smoke"
-          ) >"${logs[0]}" 2>&1 &
-          pids+=($!)
-          (
-            set -euo pipefail
-            bookmarks_dir="$RUNNER_TEMP/core-check-import-bookmarks"
-            mkdir -p "$bookmarks_dir"
-            TMPDIR="$bookmarks_dir" ARDIA_REQUIRE_IMPORT_CROSSCHECK=rust,swift python3 -I tests/import-bookmarks/test_import_bookmarks.py -v
-          ) >"${logs[1]}" 2>&1 &
-          pids+=($!)
-          (
-            set -euo pipefail
-            netscape_dir="$RUNNER_TEMP/core-check-import-netscape"
-            mkdir -p "$netscape_dir"
-            TMPDIR="$netscape_dir" ARDIA_REQUIRE_IMPORT_CROSSCHECK=rust,swift,linux python3 -I tests/import-netscape/test_import_netscape.py -v
-          ) >"${logs[2]}" 2>&1 &
-          pids+=($!)
-          failed=0
-          for i in "${!pids[@]}"; do
-            rc=0
-            wait "${pids[$i]}" || rc=$?
-            echo "::group::${names[$i]} (exit $rc)"
-            cat "${logs[$i]}"
-            echo "::endgroup::"
-            if [ "$rc" -ne 0 ]; then
-              echo "::error::${names[$i]} failed with exit code $rc"
-              failed=1
-            fi
-          done
-          exit "$failed"
+        run: bash ../../scripts/ci/core-smoke.sh macos
       - name: Record cached source timestamps
         if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' && github.event_name == 'push' }}
         working-directory: .
@@ -783,6 +731,17 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/actions/tune-runner/
+            /packages/core-rs/
+            /scripts/ci/gpui-cache-times.py
+            /scripts/ci/rustup.sh
+            /scripts/ci/tune-runner.sh
+            /scripts/linux/linux-update.pem
+            /scripts/security/hostile-inputs.mjs
+            /scripts/windows/windows-update.pem
       - uses: ./.github/actions/tune-runner
       - id: rustup-key
         run: |
@@ -863,13 +822,15 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
           filter: blob:none
+          sparse-checkout-cone-mode: false
           sparse-checkout: |
-            .github/actions/tune-runner
-            .github/actions/linux-update-verify
-            scripts/ci
-            scripts/linux
-            packages/core-rs
-            engine/chromium/src/chrome/app/theme/chromium
+            /.github/actions/tune-runner/
+            /.github/actions/linux-update-verify/
+            /scripts/ci/rustup.sh
+            /scripts/ci/tune-runner.sh
+            /scripts/linux/
+            /packages/core-rs/
+            /engine/chromium/src/chrome/app/theme/chromium/product_logo_256.png
       - uses: ./.github/actions/tune-runner
         with:
           eatmydata: "true"

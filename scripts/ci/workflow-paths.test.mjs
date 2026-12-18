@@ -1630,24 +1630,129 @@ test("the path globs these tests use read like GitHub's", () => {
   assert.equal(relative(REPO, dirname(fileURLToPath(import.meta.url))), "scripts/ci");
 });
 
-test("the Linux update helper sparse checkout includes its actions, verifier and package inputs", () => {
-  const { steps } = YAML.parse(workflow("rust.yml")).jobs["linux-update-helper"];
-  const checkout = steps.find((step) => step.uses?.startsWith("actions/checkout@")).with;
-  assert.equal(checkout.filter, "blob:none");
-  const folders = checkout["sparse-checkout"].trim().split("\n");
-  const actions = steps.filter((step) => step.uses?.startsWith("./")).map((step) => step.uses.slice(2) + "/action.yml");
-  for (const file of [
-    ...actions,
-    "scripts/ci/tune-runner.sh",
-    "scripts/ci/rustup.sh",
-    "scripts/linux/update-helper-test.sh",
-    "scripts/linux/arch/PKGBUILD",
-    "scripts/linux/linux_formats_test.py",
-    "packages/core-rs/Cargo.lock",
-    "packages/core-rs/crates/ardia-update-verify/src/main.rs",
-    "engine/chromium/src/chrome/app/theme/chromium/product_logo_256.png",
-  ]) {
-    assert.ok(folders.some((folder) => file.startsWith(folder + "/")), file);
+test("Rust sparse checkouts include each job's actions, build inputs and cross-platform fixtures", (t) => {
+  const { jobs } = YAML.parse(workflow("rust.yml"));
+  const checkout = (id) => jobs[id].steps.find((step) => step.uses?.startsWith("actions/checkout@")).with;
+  const selected = sparseSelection(t, checkout);
+  const keys = ["scripts/linux/linux-update.pem", "scripts/windows/windows-update.pem"];
+  const logo = "engine/chromium/src/chrome/app/theme/chromium/product_logo_256.png";
+  const hostile = "scripts/security/hostile-inputs.mjs";
+  const imports = ["scripts/ci/core-smoke.sh", hostile, "engine/ardiacore-linux/tests/fixtures/import_base.h",
+    "engine/ardiacore-linux/src/ardia/linux/ac_linux_import_formats.cc", "engine/ardiacore-linux/src/ardia/linux/ac_linux_import_formats.h"];
+  const inputs = {
+    gate: [".github/vouch/vouch.cjs", ".github/TEAM.td", ".github/VOUCHED.td"],
+    changes: [".github/workflows/rust.yml"],
+    "core-linux": [...keys, ...imports, logo, ".github/workflows/release.yml", "scripts/windows/sign-update.test.mjs",
+      "scripts/windows/sign-update.mjs", "scripts/linux/package.py", "scripts/linux/update-verify.sh", "engine/ardiacore-linux/copies.tsv",
+      "engine/ardiacore-linux/src/ardia/linux/ac_linux_sync_keys.cc", "engine/ardiacore-linux/src/ardia/linux/ac_linux_sync_keys.h",
+      "engine/ardiacore-linux/src/ardia/linux/ac_linux_self_update_policy.h", "packages/sync/tests/fixtures/sync-vectors/expected.json",
+      "packages/sync/ios/Core/Wordlist.swift", "packages/phone/android/src/main/java/com/ardia/sync/core/Wordlist.kt"],
+    "core-linux-exports": [...keys, "packages/core-rs/tests/check_exports.py"],
+    "core-linux-boringssl": ["packages/core-rs/tests/boringssl/check.sh"],
+    "core-macos": [...imports, "packages/import/ios/Core/NetscapeBookmarks.swift"],
+    "core-windows": [...keys, hostile],
+    "linux-update-helper": [logo, "scripts/linux/update-helper-test.sh", "scripts/linux/arch/PKGBUILD", "scripts/linux/linux_formats_test.py",
+      "packages/core-rs/crates/ardia-update-verify/src/main.rs"],
+  };
+  for (const [id, { steps }] of Object.entries(jobs)) {
+    assert.equal(checkout(id).filter, "blob:none");
+    assert.equal(checkout(id)["persist-credentials"], false);
+    const required = [...inputs[id], ...steps.filter((step) => step.uses?.startsWith("./")).map((step) => step.uses.slice(2) + "/action.yml")];
+    if (steps.some((step) => step.uses === "./.github/actions/tune-runner")) {
+      required.push("scripts/ci/tune-runner.sh", "scripts/ci/rustup.sh", "packages/core-rs/Cargo.lock", "packages/core-rs/rust-toolchain.toml");
+    }
+    for (const file of ["scripts/ci/gpui-cache-times.py", "scripts/linux/apt-install.sh"]) {
+      if (steps.some((step) => step.run?.includes(file))) required.push(file);
+    }
+    assert.deepEqual(selected(id, [...required, "apps/site/package.json", "crates/ardia-app/src/main.rs", "third_party/gpui/Cargo.toml", "engine/patches/series"]), required, id);
+  }
+});
+
+test("Rust on Linux shares a complete toolchain and offline mold archives from successful main setup", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "rust-setup-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { jobs } = YAML.parse(workflow("rust.yml"));
+  const { steps } = jobs["core-linux"];
+  const toolchain = steps.find((step) => step.id === "rustup-cache");
+  const apt = steps.find((step) => step.id === "apt-cache");
+  assert.match(toolchain.with.key, /rustfmt-clippy-llvm-tools-x86_64-unknown-linux-musl-.*rust-toolchain\.toml/);
+  assert.match(apt.with.key, /rust-mold-offline-.*outputs.week/);
+  for (const restore of [toolchain, apt]) {
+    const save = steps.find((step) => step.uses?.startsWith("actions/cache/save@") && step.with.path === restore.with.path);
+    assert.equal(save.with.key, "${{ steps." + restore.id + ".outputs.cache-primary-key }}");
+    assert.match(save.if, /success\(\).*github.event_name == 'push'.*refs\/heads\/main/);
+    const exports = jobs["core-linux-exports"].steps.filter((step) => step.with?.path === restore.with.path);
+    assert.equal(exports.length, 1);
+    assert.equal(exports[0].with.key, restore.with.key);
+    assert.match(exports[0].uses, /^actions\/cache\/restore@/);
+  }
+  for (const id of ["core-linux", "core-linux-exports"]) {
+    const setup = jobs[id].steps.find((step) => step.run?.includes("apt-install.sh mold"));
+    assert.equal(setup.env.ARDIA_APT_OFFLINE, "1");
+    assert.match(setup.env.ARDIA_APT_CACHE_READ_ONLY, id === "core-linux" ? /github.event_name != 'push'.*cache-hit/ : /^true$/);
+    const warm = [
+      "mold() { :; }", "rustc() { :; }", "cargo() { :; }",
+      'rustup() { case "$1" in component) printf "rustfmt\\nclippy\\nllvm-tools-preview\\n" ;; target) echo x86_64-unknown-linux-musl ;; run) return 0 ;; *) return 1 ;; esac; }',
+    ];
+    const result = spawnSync("bash", ["-ec", [...warm, setup.run].join("\n")], {
+      cwd: dir, encoding: "utf8", env: { ...process.env, RUNNER_TEMP: dir, GITHUB_ENV: join(dir, "env"), CHANNEL: "test" },
+    });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+  }
+});
+
+test("Rust uses Node 24 from PATH or the Ubuntu tool cache before setup-node", (t) => {
+  const { steps } = YAML.parse(workflow("rust.yml")).jobs["core-linux"];
+  const probe = steps.find((step) => step.id === "node");
+  const fallback = steps.find((step) => step.uses?.startsWith("actions/setup-node@"));
+  assert.equal(fallback.if, "steps.node.outputs.ready != 'true'");
+  assert.equal(fallback.with["node-version"], 24);
+  const dir = mkdtempSync(join(tmpdir(), "rust node "));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const bin = join(dir, "node/24.12.0/x64/bin");
+  mkdirSync(bin, { recursive: true });
+  for (const [path, cache, expected] of [[24, 24, ""], [22, 24, bin], [22, 22, null]]) {
+    writeFileSync(join(bin, "node"), "#!/bin/bash\necho v" + cache + ".12.0\n", { mode: 0o755 });
+    const env = { RUNNER_TOOL_CACHE: dir, GITHUB_OUTPUT: join(dir, "output"), GITHUB_PATH: join(dir, "path") };
+    for (const file of [env.GITHUB_OUTPUT, env.GITHUB_PATH]) writeFileSync(file, "");
+    const result = spawnSync("bash", ["-ec", "node() { echo v" + path + ".0.0; }\n" + probe.run], { encoding: "utf8", env });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readFileSync(env.GITHUB_OUTPUT, "utf8").trim(), expected === null ? "" : "ready=true");
+    assert.equal(readFileSync(env.GITHUB_PATH, "utf8").trim(), expected ?? "");
+  }
+});
+
+test("Rust smoke suites isolate outputs and report every failure in launch order", (t) => {
+  const { jobs } = YAML.parse(workflow("rust.yml"));
+  const dir = mkdtempSync(join(tmpdir(), "core smoke "));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const stub = (name, body) => writeFileSync(join(dir, name), [
+    "#!/bin/bash", "set -eu",
+    'if [[ $1 == -I && $2 == - ]]; then PATH="$ORIGINAL_PATH" exec python3 "$@"; fi',
+    'echo "suite=$(basename "$TMPDIR") $*"', body,
+  ].join("\n"), { mode: 0o755 });
+  stub("node", "exit 23");
+  stub("python3", 'if [[ $2 == tests/import-* ]]; then echo "$ARDIA_REQUIRE_IMPORT_CROSSCHECK"; fi');
+  for (const compiler of ["cc", "c++"]) stub(compiler, 'if [[ $TMPDIR == */apple-core ]]; then exit 17; fi\nln -s /usr/bin/true "$TMPDIR/smoke"');
+  for (const platform of ["linux", "macos"]) {
+    const step = jobs["core-" + platform].steps.find((step) => step.run?.includes("core-smoke.sh"));
+    const result = spawnSync("bash", ["-ec", step.run], {
+      cwd: join(REPO, "packages/core-rs"), encoding: "utf8", timeout: 30000,
+      env: { ...process.env, RUNNER_TEMP: dir, ORIGINAL_PATH: process.env.PATH, PATH: dir + ":" + process.env.PATH },
+    });
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    const groups = [...result.stdout.matchAll(/^::group::(\S+) \(exit \d+\)\nsuite=(\S+)/gm)];
+    assert.deepEqual(groups.map((match) => match[1]), groups.map((match) => match[2]));
+    assert.match(result.stdout, /::group::import-netscape-LinuxNetscapeBookmarks /);
+    assert.match(result.stdout, /::error::apple-core failed with exit code 17\n::group::apple-import \(exit 0\)/);
+    if (platform === "linux") {
+      assert.match(result.stdout, /::error::windows-sign failed with exit code 23[\s\S]*::group::import-cpp-asan .*\n.*-fsanitize=address,undefined/);
+      assert.match(result.stdout, /^rust,linux$/m);
+    } else {
+      assert.match(result.stdout, /::group::import-bookmarks-SwiftChromiumBookmarks /);
+      assert.match(result.stdout, /^rust,swift,linux$/m);
+      assert.match(result.stdout, /^rust,swift$/m);
+    }
   }
 });
 
