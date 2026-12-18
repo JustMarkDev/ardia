@@ -2935,3 +2935,29 @@ test("the activation LaunchServices rule follows observers into helpers and igno
   assert.deepEqual(launchServicesOnActivation("g.rs", own("NSApplicationDidBecomeActiveNotification", "became_active") + "fn became_active() {\n    pids_of(bundle);\n}\n" + pids), ["g.rs: became_active reaches pids_of"]);
   assert.deepEqual(launchServicesOnActivation("h.rs", own("NSApplicationWillBecomeActiveNotification", "will_become_active") + "fn will_become_active() {\n    stage_manager::on();\n}\n"), []);
 });
+
+function rawViewportDockCalls(source) {
+  const page = functionBody(maskLiterals(production(source)), "page");
+  if (!page) return ["missing fn page"];
+  const issues = [];
+  if (/\bdock_during\s*\([^;]*\bspan\.viewport\b/.test(page)) {
+    issues.push("dock_during reads live span.viewport instead of resting_list_viewport");
+  }
+  if (!/\bresting_list_viewport\s*\(\s*span\.viewport\s*,\s*[^)]*slot_expansion\b/.test(page)) {
+    issues.push("page does not restore sidebar_player::slot_expansion before dock_during");
+  }
+  return issues;
+}
+
+test("sidebar docking uses the resting viewport so hover-expanded footer slots cannot oscillate New Tab", () => {
+  const sidebarMod = read(`${ui}/sidebar/mod.rs`);
+  assert.deepEqual(rawViewportDockCalls(sidebarMod), []);
+  const player = maskLiterals(production(read(`${ui}/media/sidebar_player.rs`)));
+  const slotFrame = functionBody(player, "slot_frame");
+  assert.ok(slotFrame && /\bplayer_slot_probe\s*\([^)]*docked\b/.test(slotFrame), "slot_frame probes docked resting expansion for both single-profile and shared cards");
+  assert.deepEqual(rawViewportDockCalls("fn page() { dock_during(was_docked, span.viewport - measured_room, height, folding); }"), [
+    "dock_during reads live span.viewport instead of resting_list_viewport",
+    "page does not restore sidebar_player::slot_expansion before dock_during",
+  ]);
+  assert.deepEqual(rawViewportDockCalls("fn page() { let resting = resting_list_viewport(span.viewport, slot_expansion(w, p)); dock_during(was_docked, resting - measured_room, height, folding); }"), []);
+});

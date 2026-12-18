@@ -181,6 +181,10 @@ pub fn dock_at_rest(docked: bool, viewport: f32, rows: f32) -> bool {
     docked_after(docked, slack.max(0.0))
 }
 
+pub fn resting_list_viewport(viewport: f32, transient_expansion: f32) -> f32 {
+    viewport + transient_expansion.max(0.0)
+}
+
 pub fn dock_during(docked: bool, viewport: f32, rows: f32, folding: Option<f32>) -> bool {
     let rest = dock_at_rest(docked, viewport, rows + folding.unwrap_or(0.0));
     if folding.is_none() || rest == docked || docked {
@@ -1195,12 +1199,19 @@ fn page(c: &Chrome, profile: &ProfileId, page_height: f32, top_apps_anchored: bo
         crate::scale::points(b.top() - handle.bounds().top())
     });
     let folding = crate::sidebar::group_list::fold_deficit(c.state, c.window.id.as_str(), profile);
+    let resting_viewport = resting_list_viewport(
+        span.viewport,
+        crate::media::sidebar_player::slot_expansion(c.window.id.as_str(), profile),
+    );
     let docked = !new_tab_at_top(c)
         && new_tab_shown()
         && match rows_height {
-            Some(height) if span.viewport > 0.0 => {
-                dock_during(was_docked, span.viewport - measured_room, height, folding)
-            }
+            Some(height) if resting_viewport > 0.0 => dock_during(
+                was_docked,
+                resting_viewport - measured_room,
+                height,
+                folding,
+            ),
             _ => was_docked,
         };
     if docked != was_docked {
@@ -2239,6 +2250,20 @@ mod tests {
         );
         assert!(docked_after(false, 11.0) && !docked_after(false, 12.0));
         assert!(docked_after(true, 0.5) && !docked_after(true, 1.0));
+        assert_eq!(resting_list_viewport(406.0, 94.0), 500.0);
+        assert_eq!(resting_list_viewport(406.0, -10.0), 406.0);
+        assert!(!dock_during(
+            false,
+            resting_list_viewport(406.0, 94.0),
+            430.0,
+            None
+        ));
+        assert!(dock_during(
+            false,
+            resting_list_viewport(406.0, 0.0),
+            430.0,
+            None
+        ));
         let fb = |a, h, i| {
             let b = field_buttons(a, h, i);
             (b.leading, b.page, b.site_controls)

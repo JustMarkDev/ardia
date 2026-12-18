@@ -338,14 +338,15 @@ pub fn reveal(p: f32, pin: f32) -> Reveal {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct SlotTop {
+struct SlotMetrics {
     points: f32,
     window: gpui::Pixels,
+    expansion: gpui::Pixels,
 }
 
 crate::window::forget::window_state! {
     static MOTIONS: HashMap<String, Motion> where |key: &String, window: &str| crate::window::forget::owns_after(key, "sidebar-player:", window);
-    static PLAYER_SLOTS: HashMap<(String, ProfileId), SlotTop>;
+    static PLAYER_SLOTS: HashMap<(String, ProfileId), SlotMetrics>;
     static SHOWN_PROFILE: HashMap<String, ProfileId>;
 }
 
@@ -477,21 +478,33 @@ fn forget_player_slot(window: &str, profile: &ProfileId) {
     });
 }
 
-fn player_slot_probe(window: &str, profile: &ProfileId) -> AnyElement {
+fn player_slot_probe(window: &str, profile: &ProfileId, docked: bool) -> AnyElement {
     let key = (window.to_owned(), profile.clone());
     gpui::canvas(
         move |bounds, _, _| {
-            let top = SlotTop {
+            let expansion =
+                (bounds.size.height - px(resting_slot_height(docked))).max(gpui::Pixels::ZERO);
+            let metrics = SlotMetrics {
                 points: crate::scale::points(bounds.top()),
                 window: bounds.top(),
+                expansion,
             };
-            PLAYER_SLOTS.with(|slots| slots.borrow_mut().insert(key, top));
+            PLAYER_SLOTS.with(|slots| slots.borrow_mut().insert(key, metrics));
         },
         |_, _, _, _| {},
     )
     .absolute()
     .inset_0()
     .into_any_element()
+}
+
+pub fn slot_expansion(window: &str, profile: &ProfileId) -> f32 {
+    PLAYER_SLOTS.with(|slots| {
+        slots
+            .borrow()
+            .get(&(window.to_owned(), profile.clone()))
+            .map_or(0.0, |slot| crate::scale::points(slot.expansion))
+    })
 }
 
 struct OnSlot {
@@ -610,20 +623,24 @@ fn card_width(c: &Chrome) -> f32 {
     (c.layout.sidebar_width - 2.0 * ardia_theme::layout::sidebar::INSET).max(0.0)
 }
 
+fn resting_slot_height(docked: bool) -> f32 {
+    SIDEBAR_PLAYER_HEIGHT + if docked { 0.0 } else { SLOT_PAD }
+}
+
 fn slot_frame(window: &str, profile: &ProfileId, docked: bool, inner: AnyElement) -> AnyElement {
     div()
         .flex_none()
         .relative()
         .pt(px(SLOT_PAD))
         .when(!docked, |this| this.pb(px(SLOT_PAD)))
-        .child(player_slot_probe(window, profile))
+        .child(player_slot_probe(window, profile, docked))
         .child(inner)
         .into_any_element()
 }
 
 pub fn player_height(c: &Chrome, profile: &ProfileId, docked: bool) -> f32 {
     if c.host.sidebar_player_tab(&c.window.id, profile).is_some() {
-        SIDEBAR_PLAYER_HEIGHT + if docked { 0.0 } else { SLOT_PAD }
+        resting_slot_height(docked)
     } else {
         0.0
     }
