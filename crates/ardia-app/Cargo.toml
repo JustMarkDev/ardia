@@ -109,6 +109,8 @@ ashpd = { version = "0.13", default-features = false, features = ["async-io", "s
 oo7 = { git = "https://github.com/zed-industries/oo7", rev = "731c1215edb6905876c6137ab300428c7b8d7c13", version = "0.6", default-features = false, features = ["async-std", "native_crypto"] }
 async-io = "2"
 futures-lite = "2"
+inotify = { version = "0.11", default-features = false }
+mio = { version = "1", features = ["os-ext"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "windows"))'.dependencies]
 raw-window-handle = "0.6"

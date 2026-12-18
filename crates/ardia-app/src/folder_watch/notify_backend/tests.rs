@@ -6,6 +6,8 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+static WATCH_REBUILD_STRESS: Mutex<()> = Mutex::new(());
+
 fn to_s(path: &Path) -> String {
     path.to_str().unwrap().to_owned()
 }
@@ -92,12 +94,14 @@ fn a_watcher_whose_delivery_thread_died_is_not_live() {
 
 #[test]
 fn rescan_and_partial_registration_retry() {
+    let _guard = WATCH_REBUILD_STRESS.lock();
     let (dir, first) = tmp_sub("plugins");
     let second = dir.path().join("themes");
     mkdir(&second);
     let (watcher, rx, roots) = watch_channel(&[first.clone(), second.clone()]);
     noticed(&watcher.shared, Ok(rescan_event()));
     expect_hit(&rx, &roots, "rescan");
+    drop(watcher);
 
     let roots = [first, second.clone()].map(|p| Root::new(to_s(&p)));
     fs::remove_dir(&second).unwrap();
@@ -126,7 +130,13 @@ fn a_missing_folder_watches_its_parent_alone_until_it_appears() {
     let (watcher, rx, roots) = watch_channel(std::slice::from_ref(&missing));
     {
         let state = watcher.shared.state.lock();
+        #[cfg(windows)]
         assert!(state.streams.contains(&config));
+        #[cfg(target_os = "linux")]
+        {
+            assert!(state.watcher.is_none());
+            assert!(!inotify_masks(&config).is_empty());
+        }
         assert!(
             !state
                 .streams
@@ -182,6 +192,7 @@ fn a_missing_folder_watches_its_parent_alone_until_it_appears() {
 
 #[test]
 fn repeated_rescans_rebuild_the_watch_at_a_growing_gap() {
+    let _guard = WATCH_REBUILD_STRESS.lock();
     let (_dir, folder) = tmp_sub("plugins");
     let (watcher, rx, roots) = watch_channel(std::slice::from_ref(&folder));
     let offset = held_clock(&watcher);
@@ -211,6 +222,7 @@ fn repeated_rescans_rebuild_the_watch_at_a_growing_gap() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_held_back_rescan_repairs_the_watch_at_its_deadline() {
+    let _guard = WATCH_REBUILD_STRESS.lock();
     let (_dir, nested) = tmp_sub("plugins/nested");
     let nested = fs::canonicalize(nested).unwrap();
     let (watcher, rx) = changed_paths_channel(&[nested.parent().unwrap().to_path_buf()]);
@@ -234,6 +246,7 @@ fn a_held_back_rescan_repairs_the_watch_at_its_deadline() {
 #[cfg(target_os = "linux")]
 #[test]
 fn an_overdue_repair_runs_even_while_ordinary_writes_are_queued() {
+    let _guard = WATCH_REBUILD_STRESS.lock();
     let (_dir, nested) = tmp_sub("plugins/nested");
     let nested = fs::canonicalize(nested).unwrap();
     let root = nested.parent().unwrap().to_path_buf();
@@ -317,12 +330,52 @@ fn an_overdue_repair_runs_even_while_ordinary_writes_are_queued() {
 }
 
 #[cfg(target_os = "linux")]
+fn inotify_masks(folder: &Path) -> Vec<u32> {
+    use std::os::unix::fs::MetadataExt;
+    let inode = format!(" ino:{:x} ", fs::metadata(folder).unwrap().ino());
+    fs::read_dir("/proc/self/fdinfo")
+        .unwrap()
+        .flatten()
+        .filter_map(|fd| fs::read_to_string(fd.path()).ok())
+        .flat_map(|info| {
+            info.lines()
+                .filter(|line| line.starts_with("inotify ") && line.contains(&inode))
+                .filter_map(|line| {
+                    line.split_once(" mask:")?
+                        .1
+                        .split(' ')
+                        .next()
+                        .map(str::to_owned)
+                })
+                .collect::<Vec<_>>()
+        })
+        .map(|mask| u32::from_str_radix(&mask, 16).unwrap())
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn a_shallow_watch_keeps_the_ancestors_of_a_deeper_root() {
     let (dir, _) = tmp_sub("a/b/c/d");
     let top = fs::canonicalize(dir.path()).unwrap().join("a");
     let leaf = top.join("b/c/d");
     let (_watcher, rx) = changed_paths_channel(&[top.join("missing"), leaf.clone()]);
+    let traffic =
+        (inotify::WatchMask::OPEN | inotify::WatchMask::MODIFY | inotify::WatchMask::CLOSE_WRITE)
+            .bits();
+    for ancestor in [top.clone(), top.join("b"), top.join("b/c")] {
+        let masks = inotify_masks(&ancestor);
+        assert!(
+            !masks.is_empty() && masks.iter().all(|mask| mask & traffic == 0),
+            "{} should ignore opens and writes: {masks:x?}",
+            ancestor.display()
+        );
+    }
+    assert!(
+        inotify_masks(&leaf)
+            .iter()
+            .any(|mask| mask & traffic == traffic)
+    );
     fs::write(top.join("sibling.json"), "{}").unwrap();
     fs::write(top.join("b/sibling.json"), "{}").unwrap();
     assert!(rx.recv_timeout(Duration::from_millis(250)).is_err());
@@ -338,15 +391,129 @@ fn a_shallow_watch_keeps_the_ancestors_of_a_deeper_root() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn an_ancestor_relay_stops_at_startup_and_while_events_keep_coming() {
+    use crate::folder_watch::linux::Ancestors;
+    let _guard = WATCH_REBUILD_STRESS.lock();
+    let wait = Duration::from_secs(10);
+    let ended = Err(mpsc::RecvTimeoutError::Disconnected);
+    let (dir, _) = tmp_sub("plugins");
+    let top = dir.path().to_path_buf();
+    let quiet = |path: PathBuf| streams::StreamWatch {
+        path,
+        mode: WatchMode::NonRecursive,
+        is_root: false,
+    };
+    let missing = quiet(top.join("missing"));
+    for _ in 0..64 {
+        let (running, end) = mpsc::channel::<()>();
+        let (relay, unwatched) =
+            Ancestors::watch(vec![missing.clone(), quiet(top.clone())], move |_| {
+                let _ = &running;
+            });
+        assert_eq!(unwatched, std::slice::from_ref(&missing));
+        drop(relay.unwrap());
+        assert_eq!(end.recv_timeout(wait), ended);
+    }
+
+    let (seen, events) = mpsc::channel();
+    let churn = top.join("churn");
+    let made = AtomicBool::new(false);
+    let (relay, _) = Ancestors::watch(vec![quiet(top.clone())], move |_| {
+        let _ = if made.fetch_xor(true, Ordering::Relaxed) {
+            fs::remove_dir(&churn)
+        } else {
+            fs::create_dir(&churn)
+        };
+        let _ = seen.send(());
+    });
+    let relay = relay.unwrap();
+    mkdir(top.join("first"));
+    for _ in 0..8 {
+        events.recv_timeout(wait).unwrap();
+    }
+    assert!(relay.live());
+    drop(relay);
+    let deadline = Instant::now() + wait;
+    while events.recv_timeout(wait) != ended {
+        assert!(Instant::now() < deadline, "the relay kept draining events");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn an_unwatched_ancestor_is_not_live_and_the_same_roots_repair_it() {
+    let _guard = WATCH_REBUILD_STRESS.lock();
+    let (dir, folder) = tmp_sub("config/plugins");
+    let config = dir.path().join("config");
+    let moved = dir.path().join("moved");
+    let other = dir.path().join("themes");
+    mkdir(&other);
+    let roots = vec![Root::new(&folder), Root::new(&other)];
+    fs::rename(&config, &moved).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let watcher = FolderWatcher::new(Box::new(move |hits| {
+        let _ = tx.send(hits);
+    }));
+    held_clock(&watcher);
+    let register = || {
+        FolderWatcher::set_roots(
+            &watcher.shared,
+            &mut watcher.shared.state.lock(),
+            roots.clone(),
+            false,
+        );
+    };
+    register();
+    {
+        let state = watcher.shared.state.lock();
+        assert_eq!(state.streams, std::slice::from_ref(&roots[1].stream));
+        assert_eq!(state.gaps, 2, "both the ancestor and the root went away");
+    }
+    assert!(!watcher.watching());
+    register();
+    let marker = PathBuf::from("restart-marker");
+    watcher.shared.state.lock().streams.push(marker.clone());
+    register();
+    assert!(watcher.shared.state.lock().streams.contains(&marker));
+    fs::rename(&moved, &config).unwrap();
+    let affected = [to_s(&folder)];
+    expect_hit(&rx, &affected, "return of the missing ancestor");
+    assert!(watcher.watching());
+    assert!(!watcher.shared.state.lock().streams.contains(&marker));
+    fs::rename(&config, &moved).unwrap();
+    expect_hit(&rx, &affected, "rename of the repaired ancestor");
+    drop(watcher);
+
+    let (_dir, folder) = tmp_sub("plugins");
+    let (watcher, _rx, roots) = watch_channel(&[folder]);
+    watcher
+        .shared
+        .state
+        .lock()
+        .ancestors
+        .as_ref()
+        .unwrap()
+        .fail();
+    assert!(!watcher.watching());
+    watcher.watch(roots);
+    assert!(watcher.watching());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn a_partial_watch_retries_no_sooner_than_the_rescan_gap() {
+    let _guard = WATCH_REBUILD_STRESS.lock();
     let (dir, first) = tmp_sub("plugins");
     let broken = dir.path().join("themes");
     std::os::unix::fs::symlink(dir.path().join("nowhere"), &broken).unwrap();
     let watcher = FolderWatcher::new(Box::new(|_| {}));
     let offset = held_clock(&watcher);
     let paths = vec![first, broken];
+    let start = watcher.shared.clock.now();
+    let repair = || watcher.shared.state.lock().backoff.repair;
     watcher.watch_paths(paths.clone());
     assert!(!watcher.watching());
+    assert_eq!(repair(), Some(start + Duration::from_secs(1)));
     let marker = PathBuf::from("restart-marker");
     let restarted = || {
         let mut state = watcher.shared.state.lock();
@@ -374,8 +541,16 @@ fn a_partial_watch_retries_no_sooner_than_the_rescan_gap() {
     assert!(overflow());
     *offset.lock() = Duration::from_secs(3);
     assert!(ordinary_retry());
+    assert_eq!(repair(), Some(start + Duration::from_secs(7)));
     *offset.lock() = Duration::from_millis(3001);
     assert!(!ordinary_retry());
+    *offset.lock() = Duration::from_secs(7);
+    watcher.flush();
+    watcher.flush();
+    assert!(restarted());
+    assert_eq!(repair(), Some(start + Duration::from_secs(15)));
+    watcher.stop();
+    assert_eq!(repair(), None);
 }
 
 #[cfg(target_os = "linux")]
@@ -498,6 +673,7 @@ fn linux_non_utf8_rescan_failed_root_and_reanchoring() {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
 
+    let _guard = WATCH_REBUILD_STRESS.lock();
     let dir = tempfile::tempdir().unwrap();
     let folder = dir
         .path()
@@ -515,6 +691,7 @@ fn linux_non_utf8_rescan_failed_root_and_reanchoring() {
         || rx.try_recv().is_ok(),
         "manifest change under non-UTF-8 folder",
     );
+    drop(watcher);
 
     let (dir, child) = tmp_sub("plugins/nested");
     let (watcher, rx, roots) = watch_channel(&[dir.path().join("plugins")]);
@@ -527,23 +704,36 @@ fn linux_non_utf8_rescan_failed_root_and_reanchoring() {
     expect_hit(&rx, &roots, "rescan");
     fs::write(child.join("plugin.json"), "{}").unwrap();
     expect_hit(&rx, &roots, "write under rearmed root");
+    drop(watcher);
 
     let (_dir, folder) = tmp_sub("plugins");
     let watched = to_s(&folder);
     let root = Root::new(watched.clone());
     fs::remove_dir(&folder).unwrap();
-    let watcher = FolderWatcher::new(Box::new(|_| {}));
+    let (tx, rx) = mpsc::channel();
+    let watcher = FolderWatcher::new(Box::new(move |hits| {
+        let _ = tx.send(hits);
+    }));
+    held_clock(&watcher);
     FolderWatcher::set_roots(
         &watcher.shared,
         &mut watcher.shared.state.lock(),
-        vec![root],
+        vec![root.clone()],
         false,
     );
-    assert!(watcher.shared.state.lock().watcher.is_some());
+    assert!(watcher.shared.state.lock().ancestors.is_some());
+    assert!(!inotify_masks(root.stream.parent().unwrap()).is_empty());
     assert!(!watcher.watching());
     mkdir(&folder);
+    expect_hit(
+        &rx,
+        std::slice::from_ref(&watched),
+        "the folder reappeared under its watched ancestor",
+    );
+    assert!(watcher.watching());
     watcher.watch(vec![watched]);
     assert!(watcher.watching());
+    drop(watcher);
 
     let (dir, folder) = tmp_sub("config/addons/plugins");
     let (watcher, rx, roots) = watch_channel(std::slice::from_ref(&folder));
@@ -554,6 +744,7 @@ fn linux_non_utf8_rescan_failed_root_and_reanchoring() {
     mkdir(&folder);
     expect_hit(&rx, &roots, "leaf replacement");
     verify_live_write(&watcher, &rx, &roots, &folder, "replacement leaf write");
+    drop(watcher);
 
     let (_dir, folder) = tmp_sub("plugins");
     let roots = vec![to_s(&folder)];

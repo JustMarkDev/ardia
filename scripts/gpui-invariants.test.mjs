@@ -3786,6 +3786,9 @@ test("folder_watch only attaches RecursiveMode::Recursive through streams::watch
   const ancestors = functionBody(streams, "ancestor_paths");
   assert.ok(ancestors, "streams::ancestor_paths exists");
   assert.doesNotMatch(ancestors, /WatchMode::Recursive\s*,/, "ancestor watches stay NonRecursive");
+  assert.match(restart, /state\.gaps = plan\.len\(\)/, "notify_backend::restart must count every planned watch as a gap until it is registered");
+  assert.match(functionBody(backend, "watching"), /state\.covered\(\)/, "watching() must report false while any planned root or ancestor watch is missing");
+  assert.match(functionBody(backend, "set_roots"), /!state\.covered\(\)/, "set_roots must retry the same roots while any planned watch is missing");
 });
 
 test("Linux ardia-launch agrees with the Rust plugin store and legacy CLI install paths", () => {

@@ -37,6 +37,12 @@ impl Backoff {
         self.repair.is_some_and(|due| due <= now)
     }
 
+    pub(super) fn schedule_repair(&mut self, now: Instant) {
+        if self.allows(now) {
+            self.repair = Some(now + FIRST_GAP);
+        }
+    }
+
     pub(super) fn rebuilt(&mut self, now: Instant) {
         self.gap = match self.rebuilt {
             Some(_) => (self.gap * 2).min(GAP_CEILING),
