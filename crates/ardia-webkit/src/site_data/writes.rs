@@ -64,27 +64,3 @@ pub fn verified_cookie_writes(
     result.landed_cookies = Some(landed);
     result
 }
-
-#[cfg(any(target_os = "macos", test, feature = "test-hooks"))]
-pub async fn write_webkit_storage<F: Future<Output = u64>>(
-    mut result: WebKitWritten,
-    storage: BTreeMap<String, StorageChange>,
-    still: impl Fn() -> bool,
-    mut write: impl FnMut(&str, &StorageChange) -> F,
-) -> WebKitWritten {
-    for (origin, change) in storage {
-        if !still() {
-            break;
-        }
-        let wanted = (change.set.len() + change.remove.len() + change.remove_if.len()) as u64;
-        if wanted == 0 {
-            continue;
-        }
-        let written = write(&origin, &change).await;
-        result.storage += written;
-        if written >= wanted {
-            result.storage_origins.insert(origin);
-        }
-    }
-    result
-}

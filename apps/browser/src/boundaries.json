@@ -3209,7 +3209,7 @@
       "source": "plugin",
       "guard": "Linux opens descendants beneath a held folder with openat2 and refuses symbolic links and mount crossings. Windows opens plain names relative to a held handle, refuses named streams and every reparse point that can redirect (links, junctions and any tag other than a cloud-file placeholder), reopens a cloud-file placeholder through its own validated handle so reading it hydrates the same file, and applies the same size limits as the other platforms.",
       "checks": [
-        "crates/ardia-fs/src/beneath.rs#fn open_relative",
+        "crates/ardia-fs/src/beneath/linux.rs#fn open_relative",
         "crates/ardia-fs/src/beneath_windows.rs#fn entry",
         "crates/ardia-fs/src/beneath_windows.rs#fn name_utf16"
       ],

@@ -2,11 +2,16 @@ use objc2::runtime::AnyObject;
 use objc2::{class, msg_send};
 use objc2_foundation::NSPoint;
 
-use ardia_engine::NativeViewHandle;
+use super::{AppCoordinator, TabId};
+
+pub(super) const SUPPORTED: bool = true;
 
 const SCROLL_WHEEL: usize = 22;
 
-pub(super) fn forward_current_scroll(page: NativeViewHandle) {
+pub(super) fn forward_current_scroll(app: &AppCoordinator, tab: &TabId) {
+    let Some(page) = app.tab_views(tab).and_then(|views| views.page_view) else {
+        return;
+    };
     let view = page.0.cast::<AnyObject>();
     if view.is_null() {
         return;

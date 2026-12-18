@@ -244,7 +244,6 @@
     "crates/ardia-webkit/src/autofill.rs": 700,
     "crates/ardia-webkit/src/certs.rs": 622,
     "crates/ardia-webkit/src/content_rules/mac.rs": 1051,
-    "crates/ardia-webkit/src/media.rs": 805,
     "crates/ardia-webkit/src/page_safety.rs": 3398,
     "crates/ardia-webkit/src/page_text.rs": 807,
     "crates/ardia-webkit/src/site_data/native.rs": 1019,

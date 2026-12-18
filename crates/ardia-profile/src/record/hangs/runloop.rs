@@ -1,5 +1,3 @@
-#![cfg(any(target_os = "macos", test))]
-
 use std::sync::atomic::{
     AtomicU64,
     Ordering::{Acquire, Relaxed, Release, SeqCst},

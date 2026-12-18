@@ -18,11 +18,24 @@ mod cookies;
 mod drm_storage;
 mod ledger;
 mod merge;
-#[cfg(target_os = "macos")]
-pub mod native;
-#[cfg_attr(target_os = "macos", path = "site_data/macos.rs")]
-mod platform;
 mod writes;
+
+cfg_select! {
+    target_os = "macos" => {
+        pub mod native;
+        #[path = "site_data/macos.rs"]
+        mod platform;
+        mod storage;
+        pub use storage::*;
+    }
+    _ => {
+        mod platform;
+        #[cfg(any(test, feature = "test-hooks"))]
+        mod storage;
+        #[cfg(any(test, feature = "test-hooks"))]
+        pub use storage::*;
+    }
+}
 
 pub use cookies::*;
 pub use drm_storage::{
@@ -474,25 +487,4 @@ pub fn remember_domain(host: &str, domain: &str) {
 pub struct WebKitRead {
     pub cookies: Vec<PageCookie>,
     pub storage: BTreeMap<String, Option<StorageItems>>,
-}
-
-#[cfg(any(target_os = "macos", test, feature = "test-hooks"))]
-pub async fn finish_webkit_read<F: Future<Output = Option<StorageItems>>>(
-    cookies: Vec<PageCookie>,
-    origins: impl IntoIterator<Item = (String, String)>,
-    still: &StillWanted,
-    mut read_storage: impl FnMut(String) -> F,
-) -> Option<WebKitRead> {
-    if !still() {
-        return None;
-    }
-    let mut storage = BTreeMap::new();
-    for (origin, root) in origins {
-        let items = read_storage(root).await;
-        if !still() {
-            return None;
-        }
-        storage.insert(origin, items);
-    }
-    Some(WebKitRead { cookies, storage })
 }

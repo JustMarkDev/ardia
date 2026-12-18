@@ -5,13 +5,22 @@ use std::time::Instant;
 
 use ardia_state::WindowId;
 
-#[cfg(target_os = "macos")]
-#[path = "little_handoff/macos.rs"]
-pub(crate) mod mac;
 pub mod recent;
 
-#[cfg(target_os = "macos")]
-pub(crate) use mac::activate as activate_other_app;
+cfg_select! {
+    target_os = "macos" => {
+        #[path = "little_handoff/macos.rs"]
+        pub(crate) mod mac;
+        pub(crate) use mac::activate as activate_other_app;
+        mod app_links;
+        pub(crate) use app_links::opens_link_over_other_spaces;
+    }
+    test => {
+        mod app_links;
+        pub(crate) use app_links::opens_link_over_other_spaces;
+    }
+    _ => {}
+}
 
 pub const IGNORED_SCHEMES: [&str; 4] = ["http", "https", "file", "x-apple.systempreferences"];
 pub const ACTIVATION_WINDOW_SECONDS: f64 = 3.0;
@@ -172,11 +181,6 @@ pub fn forget_opening(window: &WindowId) {
     });
 }
 
-#[cfg(any(target_os = "macos", test))]
-pub(crate) fn opens_link_over_other_spaces(window: &WindowId, background: bool) -> bool {
-    !background && PENDING.with(|p| p.borrow().link_opens.contains_key(window))
-}
-
 pub fn take_opening(window: &WindowId) -> Opening {
     PENDING.with(|p| {
         let mut pending = p.borrow_mut();
@@ -236,29 +240,6 @@ pub fn engine_close_asked(
 
 pub fn app_link_opened_from(tab: Option<ardia_state::TabId>) {
     crate::host_window::handoff_app_link_opened_from(tab);
-}
-
-impl crate::coordinator::AppCoordinator {
-    #[cfg(any(target_os = "macos", test))]
-    pub(crate) fn close_little_ardia_for_app_link(&self, window: &WindowId) {
-        let little = self
-            .store()
-            .snapshot()
-            .window(window.as_str())
-            .is_some_and(|w| w.kind == ardia_state::windows::WindowKind::LittleArdia);
-        let closing = self.engine_window(window).is_some_and(|engine_window| {
-            self.bridge
-                .lock()
-                .closing_windows
-                .contains_key(&engine_window)
-        });
-        if !little || closing {
-            return;
-        }
-        log::info!("a page in Little Ardia opened another app, so its window closes");
-        ardia_telemetry::counts::count("little_ardia_app_link_closes");
-        ardia_ui::UiHost::request_window_close(self, window.clone());
-    }
 }
 
 #[cfg(test)]

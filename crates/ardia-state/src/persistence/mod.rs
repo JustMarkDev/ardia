@@ -11,11 +11,10 @@ mod platform;
 #[path = "non_unix.rs"]
 mod platform;
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-#[path = "rename_exclusive.rs"]
-mod rename;
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
-#[path = "rename_unsupported.rs"]
+#[cfg_attr(
+    any(target_os = "macos", target_os = "linux"),
+    path = "rename_exclusive.rs"
+)]
 mod rename;
 
 #[cfg(windows)]
@@ -686,8 +685,7 @@ mod tests {
                 "hard links unsupported",
             ))
         };
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
-        {
+        if rename::SUPPORTS_NO_REPLACE {
             let aside = data
                 .keep_aside_with("session.json", 42, unsupported, rename_no_replace)
                 .unwrap()

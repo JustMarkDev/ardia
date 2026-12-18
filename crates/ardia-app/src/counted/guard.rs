@@ -274,7 +274,7 @@ const REVIEWED: &[(&str, &str)] = &[
         "no-telemetry",
     ),
     ("webkit/dropdown/macos.rs watch block", "per-event"),
-    ("webkit/media.rs watch block", "per-event"),
+    ("webkit/media/macos.rs watch block", "per-event"),
     (
         "webkit/notification_hub/macos.rs register_category block",
         "no-telemetry",

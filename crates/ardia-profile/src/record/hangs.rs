@@ -13,16 +13,16 @@ use super::{
 use crate::freeze::{self, Stack};
 use crate::trace;
 
-#[cfg(any(target_os = "macos", test))]
-#[path = "hangs/runloop.rs"]
-mod platform;
-#[cfg(not(any(target_os = "macos", test)))]
-#[path = "hangs/fallback.rs"]
-mod platform;
-
-use platform::StillBusyEvents;
-#[cfg(any(target_os = "macos", test))]
-pub(crate) use platform::*;
+cfg_select! {
+    any(target_os = "macos", test) => {
+        mod runloop;
+        pub(crate) use runloop::*;
+    }
+    _ => {
+        mod fallback;
+        use fallback::StillBusyEvents;
+    }
+}
 
 pub const STALL_FLOOR_US: u64 = 250_000;
 const MAX_HANGS: usize = 16;

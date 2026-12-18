@@ -1,8 +1,8 @@
 mod full_page;
 mod lookup;
+#[cfg_attr(target_os = "macos", path = "macos.rs")]
+mod platform;
 mod save;
-#[cfg(target_os = "macos")]
-mod scroll;
 mod sessions;
 mod visible_page;
 
@@ -34,7 +34,7 @@ pub const FAILED_SYMBOL: &str = "exclamationmark.triangle";
 const SETTLED_SCROLL: Duration = Duration::from_millis(150);
 
 pub fn captures_page(url: &str) -> bool {
-    cfg!(target_os = "macos") && !url.is_empty() && !ardia_ui::pages::is_internal(url)
+    platform::SUPPORTED && !url.is_empty() && !ardia_ui::pages::is_internal(url)
 }
 
 fn picture_of(frame: CaptureFrame) -> Option<sessions::Taken> {
@@ -211,12 +211,7 @@ impl AppCoordinator {
         let Some(tab) = self.bridge.lock().capture.tab_of(window) else {
             return;
         };
-        #[cfg(target_os = "macos")]
-        if let Some(view) = self.tab_views(&tab).and_then(|views| views.page_view) {
-            scroll::forward_current_scroll(view);
-        }
-        #[cfg(not(target_os = "macos"))]
-        let _ = tab;
+        platform::forward_current_scroll(self, &tab);
         let settle = self.bridge.lock().capture.note_scroll(window);
         self.take_capture_frame(window);
         let window = window.clone();

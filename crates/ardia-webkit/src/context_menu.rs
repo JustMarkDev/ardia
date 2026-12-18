@@ -4,14 +4,21 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 mod builder;
-#[cfg(target_os = "macos")]
-pub(crate) mod mac;
-#[cfg(any(test, feature = "test-hooks", target_os = "macos"))]
-mod video_frame;
 
 pub use builder::build;
-#[cfg(any(test, feature = "test-hooks", target_os = "macos"))]
-pub use video_frame::{SaveFrameOutcome, finish_video_frame_capture, finish_video_frame_save};
+
+cfg_select! {
+    target_os = "macos" => {
+        pub(crate) mod mac;
+        mod video_frame;
+        pub use video_frame::*;
+    }
+    any(test, feature = "test-hooks") => {
+        mod video_frame;
+        pub use video_frame::*;
+    }
+    _ => {}
+}
 
 pub const LABEL_LIMIT: usize = 50;
 const LABEL_MIN_WORD_CUT: usize = 25;
