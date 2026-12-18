@@ -574,6 +574,92 @@ test("the wall-clock pattern catches sleeps, elapsed reads and Instant::now", ()
   assert.doesNotMatch("let a = motion_clock::now(); motion_clock::since(a);", wallClock);
 });
 
+const engine = "crates/ardia-engine/src";
+const telemetry = "crates/ardia-telemetry/src";
+const SUBSECOND_POLL_MS = 1000;
+const timerDuration = String.raw`(?:std::time::)?Duration::from_(millis|secs|micros)\(\s*([\d_]+)\s*\)`;
+const durationConst = new RegExp(String.raw`\bconst\s+(\w+)\s*:\s*(?:std::time::)?Duration\s*=\s*${timerDuration}`, "g");
+const executorTimer = new RegExp(String.raw`(?:\.timer|\bTimer::after|\btokio::time::(?:sleep|interval))\(\s*(?:${timerDuration}|(?:\w+::)*([A-Z][A-Z0-9_]+))\s*\)`, "g");
+const durationMs = (unit, count) => ({ micros: 0.001, millis: 1, secs: 1000 })[unit] * Number(count.replace(/_/g, ""));
+
+function durationConsts(code) {
+  return new Map([...code.matchAll(durationConst)].map((m) => [m[1], durationMs(m[2], m[3])]));
+}
+
+function sharedDurationConsts(codes) {
+  const shared = new Map();
+  for (const code of codes) {
+    for (const [name, ms] of durationConsts(code)) shared.set(name, shared.has(name) && shared.get(name) !== ms ? null : ms);
+  }
+  return shared;
+}
+
+function braceBlockEnd(code, open) {
+  for (let at = open, depth = 0; at < code.length; at++) {
+    if (code[at] === "{") depth++;
+    else if (code[at] === "}" && --depth === 0) return at;
+  }
+  return code.length;
+}
+
+function subsecondPollingLoops(code, shared = new Map()) {
+  const local = durationConsts(code);
+  const seen = new Set();
+  const found = [];
+  for (const loop of code.matchAll(/\b(?:loop\s*\{|while\b[^{;]*\{)/g)) {
+    const open = loop.index + loop[0].length - 1;
+    const body = code.slice(open, braceBlockEnd(code, open));
+    for (const timer of body.matchAll(executorTimer)) {
+      const at = open + timer.index;
+      if (seen.has(at)) continue;
+      seen.add(at);
+      const ms = timer[3] ? (local.get(timer[3]) ?? shared.get(timer[3])) : durationMs(timer[1], timer[2]);
+      if (ms == null || ms >= SUBSECOND_POLL_MS) continue;
+      const before = code.slice(0, at);
+      const owner = matches(before, /\bfn\s+(\w+)\s*(?=[(<])/g).at(-1) ?? "<module>";
+      found.push({ owner, line: before.split("\n").length });
+    }
+  }
+  return found;
+}
+
+test("idle app, UI, engine and sync code never polls an executor timer faster than once a second", () => {
+  const approved = {
+    "crates/ardia-app/src/shell/pump.rs#keep_pumping": 1,
+    "crates/ardia-ui/src/plugins/inspector/view.rs#new": 1,
+    "crates/ardia-ui/src/primitives/text_input.rs#drag_select_to": 1,
+    "crates/ardia-ui/src/sidebar/drag.rs#auto_scroll": 1,
+    "crates/ardia-ui/src/sidebar/drag.rs#retarget_after_relift": 1,
+    "crates/ardia-ui/src/window/browser_window.rs#cover_then_toggle": 1,
+    "crates/ardia-ui/src/window/browser_window.rs#wait_for_page_focus": 1,
+  };
+  const paths = [app, ui, engine, sync, webkit, telemetry].flatMap(rust);
+  const codes = new Map(paths.map((path) => [path, production(read(path))]));
+  const shared = sharedDurationConsts(codes.values());
+  const found = new Map();
+  for (const [path, code] of codes) {
+    for (const { owner, line } of subsecondPollingLoops(code, shared)) {
+      const key = `${path}#${owner}`;
+      found.set(key, [...(found.get(key) ?? []), line]);
+    }
+  }
+  const extra = [...found].filter(([key, lines]) => (approved[key] ?? 0) !== lines.length);
+  assert.deepEqual(extra.map(([key, lines]) => `${key} at line(s) ${lines.join(", ")}`), [],
+    "wake on the event itself (a channel, a notify, a platform callback), or poll no faster than once a second with the slowest pace the feature allows");
+  assert.deepEqual(Object.keys(approved).filter((key) => !found.has(key)), [], "remove unused polling exemptions");
+});
+
+test("the polling rule rejects short executor timers in loops and allows slow or one-shot ones", () => {
+  const polling = "const POLL: Duration = Duration::from_millis(250);\nfn watch(cx: &mut App) {\n    loop {\n        cx.background_executor().timer(POLL).await;\n    }\n}\n";
+  assert.deepEqual(subsecondPollingLoops(polling), [{ owner: "watch", line: 4 }]);
+  const literal = "fn watch() {\n    while alive() {\n        executor.timer(Duration::from_millis(16)).await;\n    }\n}\n";
+  assert.deepEqual(subsecondPollingLoops(literal), [{ owner: "watch", line: 3 }]);
+  const shared = "fn watch() {\n    loop {\n        smol::Timer::after(super::TICK).await;\n    }\n}\n";
+  assert.deepEqual(subsecondPollingLoops(shared, new Map([["TICK", 100]])), [{ owner: "watch", line: 3 }]);
+  assert.deepEqual(subsecondPollingLoops(polling.replace("from_millis(250)", "from_secs(5)")), []);
+  assert.deepEqual(subsecondPollingLoops("fn once() {\n    executor.timer(Duration::from_millis(16)).await;\n}\n"), []);
+});
+
 test("the tour, onboarding, toolbar and tab motion tests step the motion clock instead of the wall clock", () => {
   const paths = [
     "onboarding/tour.rs",

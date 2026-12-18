@@ -134,3 +134,39 @@ fn web_pages_keep_v8s_memory_reducer_unless_a_switch_asks() {
     asked.extra_switches = strings(&["--js-flags=--no-memory-reducer"]);
     assert_eq!(js_flags(&asked.to_args()), asked.extra_switches);
 }
+
+const HANG_WATCHERS: [&str; 2] = ["EnableHangWatcher", "EnableHangWatcherOnGpuProcess"];
+
+#[test]
+fn every_process_starts_without_chromium_hang_watcher_unless_a_forwarded_switch_asks() {
+    for options in [LaunchOptions::new("/tmp/x"), hidden_test_launch()] {
+        let args = options.to_args();
+        for watcher in HANG_WATCHERS {
+            assert!(
+                disabled_features(&args).contains(&watcher.to_owned()),
+                "{args:?}"
+            );
+            assert!(
+                !enabled_features(&args)
+                    .iter()
+                    .any(|entry| feature_name(entry) == watcher),
+                "{args:?}"
+            );
+        }
+    }
+    let mut asked = hidden_test_launch();
+    asked.passthrough = strings(&[&format!("--enable-features={}", HANG_WATCHERS[0])]);
+    let args = asked.to_args();
+    assert!(
+        enabled_features(&args).contains(&HANG_WATCHERS[0].to_owned()),
+        "{args:?}"
+    );
+    assert!(
+        !disabled_features(&args).contains(&HANG_WATCHERS[0].to_owned()),
+        "{args:?}"
+    );
+    assert!(
+        disabled_features(&args).contains(&HANG_WATCHERS[1].to_owned()),
+        "{args:?}"
+    );
+}
