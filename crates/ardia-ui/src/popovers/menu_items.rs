@@ -94,14 +94,6 @@ fn copy_items(tabs: &[&Tab], titles: (&str, &str), shortcuts: [Option<String>; 2
     primary.alternate(alternate).entry()
 }
 
-fn away_from_pin(tab: &Tab) -> bool {
-    tab.pinned_url.as_deref().is_some_and(|pinned| {
-        !pinned.is_empty()
-            && !tab.url.is_empty()
-            && !crate::sidebar::away_title::same_page(&clean_url(&tab.url), &clean_url(pinned))
-    })
-}
-
 fn pinned_section_title(state: &BrowserState, tab: &Tab) -> String {
     let name = state
         .profile(tab.profile_id.as_str())
@@ -542,7 +534,7 @@ fn facts(state: &BrowserState, window: &BrowserWindow, tab: &Tab) -> Facts {
 }
 
 fn pin_items(state: &BrowserState, tab: &Tab, f: &Facts) -> Vec<MenuEntry> {
-    let reset = (f.housed && away_from_pin(tab)).then(|| {
+    let reset = (f.housed && ardia_state::actions::left_home(tab)).then(|| {
         MenuItem::new("backToPin", "Reset Pinned Tab")
             .icon(Icon::Undo)
             .shortcut(hint_when(f.active, state, "returnToPinnedUrl"))
@@ -897,11 +889,7 @@ fn customize(state: &BrowserState, tab: &Tab, housed: bool, unread: Vec<MenuEntr
     }
     names.extend(crate::sidebar::tile_letters::menu_items(state, tab));
     if housed {
-        let away = tab.pinned_url.as_deref().is_some_and(|home| {
-            !home.is_empty()
-                && !tab.url.is_empty()
-                && !ardia_state::tabs::same_page_key(&tab.url, home)
-        });
+        let away = ardia_state::actions::left_home(tab);
         names.push(MenuEntry::Separator);
         names.push(
             MenuItem::new("replacePin", "Replace Pinned URL with Current")

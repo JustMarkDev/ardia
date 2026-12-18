@@ -83,7 +83,7 @@ pub(crate) fn mac_page_command(
         SWITCHER_BACKWARD => Some(SWITCHER_BACKWARD),
         "returnToPinnedUrl" => {
             let tab = state.shown_page(window.as_str())?;
-            if !ardia_state::actions::away_from_home(tab) {
+            if !ardia_state::actions::left_home(tab) {
                 return None;
             }
             app.bridge

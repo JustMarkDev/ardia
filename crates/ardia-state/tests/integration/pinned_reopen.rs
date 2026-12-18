@@ -2,10 +2,11 @@ use std::sync::Arc;
 
 use crate::common;
 use crate::common::{World, check_invariants};
-use ardia_state::actions::{Action, PageUpdate, same_address};
+use ardia_state::actions::{Action, PageUpdate, keeps_last_page, left_home, same_address};
 use ardia_state::model::{TabPage, TabPin};
+use ardia_state::tabs::Tab;
 use ardia_state::windows::WindowKind;
-use ardia_state::{TabId, WindowId};
+use ardia_state::{ProfileId, TabId, WindowId};
 
 const HOME: &str = "https://app.example.com/#/home";
 const AWAY: &str = "https://app.example.com/#/settings";
@@ -157,6 +158,75 @@ fn addresses_that_differ_only_in_their_fragment_differ_and_a_trailing_slash_does
     assert!(same_address("https://a.com/", "https://a.com"));
     assert!(same_address("https://a.com/x#", "https://a.com/x"));
     assert!(same_address("https://a.com/x#top", "https://a.com/x#top"));
+}
+
+fn pinned_tab(url: &str, home: &str) -> Tab {
+    let mut tab = Tab::new(
+        TabId::new("t"),
+        WindowId::new("w"),
+        ProfileId::default_profile(),
+        url,
+        0,
+    );
+    tab.pinned_url = Some(home.to_owned());
+    tab
+}
+
+#[test]
+fn a_hash_route_leaves_home_and_a_page_anchor_or_tracking_tag_does_not() {
+    let inbox = "https://mail.google.com/mail/u/0/#inbox";
+    let away = |url: &str, home: &str| left_home(&pinned_tab(url, home));
+    assert!(away(
+        "https://mail.google.com/mail/u/0/#inbox/FMfcgzQZT",
+        inbox
+    ));
+    assert!(away("https://mail.google.com/mail/u/0/#sent", inbox));
+    assert!(!away(inbox, inbox));
+    assert!(away(
+        "https://app.example.com/#/settings",
+        "https://app.example.com/"
+    ));
+    assert!(away(
+        "https://app.example.com/#!/settings",
+        "https://app.example.com/"
+    ));
+    assert!(!away(
+        "https://app.example.com/#/",
+        "https://app.example.com/"
+    ));
+    assert!(!away(
+        "https://app.example.com/#!/",
+        "https://app.example.com/"
+    ));
+    assert!(!away(
+        "https://app.example.com/",
+        "https://app.example.com/#/"
+    ));
+    assert!(!away(
+        "https://en.wikipedia.org/wiki/Cat#Diet",
+        "https://en.wikipedia.org/wiki/Cat"
+    ));
+    assert!(!away("https://a.com/x?utm_source=feed", "https://a.com/x"));
+    assert!(away("https://a.com/y", "https://a.com/x"));
+}
+
+#[test]
+fn a_pinned_tab_at_a_page_anchor_still_goes_home_or_keeps_that_page_when_closed() {
+    let home = "https://en.wikipedia.org/wiki/Cat";
+    let anchor = "https://en.wikipedia.org/wiki/Cat#Diet";
+
+    let mut w = World::new();
+    let (_, p) = pinned_at(&mut w, home, anchor);
+    assert_eq!(close(&mut w, &p), [("pinned_closes_back_to_pinned_url", 1)]);
+    assert_eq!(w.state.tabs[&p].url, home);
+
+    let mut w = World::new();
+    reopen_setting(&mut w, false);
+    let (_, p) = pinned_at(&mut w, home, anchor);
+    assert!(keeps_last_page(&w.state.settings, &w.state.tabs[&p]));
+    assert_eq!(close(&mut w, &p), [("pinned_closes_kept_last_page", 1)]);
+    assert_eq!(w.state.tabs[&p].url, anchor);
+    check_invariants(&w.state);
 }
 
 fn two_pins(w: &mut World) -> (WindowId, TabId) {

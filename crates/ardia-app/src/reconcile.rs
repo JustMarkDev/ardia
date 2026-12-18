@@ -5677,15 +5677,21 @@ mod tests {
             h.pump_all();
             focus_link(&tab, "main", true);
             assert!(!pre_handle(), "a pin at home keeps the link activation");
-            h.app
-                .dispatch_action(Action::UpdatePage {
-                    tab: tab.clone(),
-                    update: PageUpdate {
-                        url: Some(away.into()),
-                        ..Default::default()
-                    },
-                })
-                .unwrap();
+            let visit = |url: &str| {
+                h.app
+                    .dispatch_action(Action::UpdatePage {
+                        tab: tab.clone(),
+                        update: PageUpdate {
+                            url: Some(url.into()),
+                            ..Default::default()
+                        },
+                    })
+                    .unwrap();
+            };
+            visit("https://mail.test/?utm_source=feed#inbox");
+            focus_link(&tab, "main", true);
+            assert!(!pre_handle(), "tracking tags keep the link activation");
+            visit(away);
             focus_link(&tab, "main", false);
             assert!(!pre_handle(), "the editor keeps its submit shortcut");
             focus_link(&tab, "child", true);

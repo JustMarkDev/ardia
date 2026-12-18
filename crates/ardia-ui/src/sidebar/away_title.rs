@@ -16,18 +16,12 @@ pub struct AwayTitle {
     pub renamed: bool,
 }
 
-pub fn same_page(a: &str, b: &str) -> bool {
-    ardia_state::tabs::same_page_key(a, b)
-}
-
 pub fn away_from_pin(tab: &Tab) -> bool {
-    tab.pinned_url
-        .as_deref()
-        .is_some_and(|pinned| away_from_url(&tab.url, pinned))
+    ardia_state::actions::left_home(tab)
 }
 
 pub fn away_from_url(url: &str, pinned: &str) -> bool {
-    !pinned.is_empty() && !url.is_empty() && !same_page(url, pinned)
+    ardia_state::actions::left_pinned_page(url, pinned)
 }
 
 pub fn page_title(tab: &Tab) -> String {

@@ -98,7 +98,7 @@ impl AppCoordinator {
             .clone()
             .filter(|home| !home.is_empty())
             .ok_or(ActionError::Invalid("this tab has no pinned address"))?;
-        if ardia_state::actions::same_address(&listed.url, &home) {
+        if !listed.url.is_empty() && !ardia_state::actions::left_pinned_page(&listed.url, &home) {
             return Err(ActionError::Invalid(
                 "the tab is already at its pinned address",
             ));

@@ -727,6 +727,41 @@ fn a_tile_away_from_home_offers_reset_and_replace(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_gmail_tile_on_an_open_email_offers_reset_and_replace(cx: &mut TestAppContext) {
+    use ardia_state::model::TabPin;
+    let browser = Browser::open(cx);
+    let a = browser.new_tab(cx, "https://mail.google.com/mail/u/0/#inbox");
+    browser.new_tab(cx, "https://b.com/");
+    browser.act(
+        cx,
+        ardia_state::Action::SetPin {
+            tab: a.clone(),
+            pin: Some(TabPin::TILE),
+        },
+    );
+    browser.act(
+        cx,
+        ardia_state::Action::UpdatePage {
+            tab: a.clone(),
+            update: ardia_state::PageUpdate {
+                url: Some("https://mail.google.com/mail/u/0/#inbox/FMfcgzQZTabcdef".into()),
+                ..ardia_state::PageUpdate::default()
+            },
+        },
+    );
+    let state = browser.state();
+    let lines = deep(&tab_or_selection(&state, &window_of(&browser, &state), &a));
+    assert!(
+        lines.contains(&"Reset Pinned Tab [arrow.uturn.backward]".to_owned()),
+        "{lines:#?}"
+    );
+    assert!(
+        lines.contains(&"  Replace Pinned URL with Current [pin]".to_owned()),
+        "{lines:#?}"
+    );
+}
+
+#[gpui::test]
 fn a_keyed_menu_customizes_only_its_target_and_unmount_restores_native(cx: &mut TestAppContext) {
     use crate::chrome_slots::{self, Composition, Contribution, SlotId};
     use gpui::{InteractiveElement, IntoElement, Styled, div};
