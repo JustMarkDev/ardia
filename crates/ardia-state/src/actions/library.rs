@@ -3,7 +3,12 @@ use crate::ids::DownloadId;
 
 impl Tx<'_> {
     pub(super) fn upsert_download(&mut self, download: Box<Download>) -> Result<(), ActionError> {
-        let listed = self.s.downloads.get(download.id.as_str()).is_some();
+        let shown = self.s.downloads.get(download.id.as_str());
+        if shown == Some(&*download) {
+            return Ok(());
+        }
+        let listed = shown.is_some();
+        let progress = shown.is_some_and(|shown| shown.differs_only_in_progress(&download));
         let ended = self.s.downloads.has_ended(download.id.as_str());
         if !listed
             && let Some(session) = crate::downloads::download_session(self.s, &download)
@@ -19,7 +24,11 @@ impl Tx<'_> {
             return Ok(());
         }
         Arc::make_mut(&mut self.s.downloads).upsert(*download);
-        self.out.changes.note(Topics::DOWNLOADS, false);
+        if progress {
+            self.out.changes.note_download_progress();
+        } else {
+            self.out.changes.note(Topics::DOWNLOADS, false);
+        }
         Ok(())
     }
 

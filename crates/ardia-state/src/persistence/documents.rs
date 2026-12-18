@@ -1,7 +1,6 @@
 use crate::air_traffic::{self, AirTrafficConfig, SourceApp};
 use crate::bookmarks::{BookmarkNode, BookmarkTree};
 use crate::closed::ParkedPins;
-use crate::downloads::{Download, DownloadList};
 use crate::json::{self, Fields};
 use crate::model::Millis;
 use crate::omnibox::typed_redirects::{self, TypedRedirects};
@@ -12,6 +11,10 @@ use crate::sync::{self, SyncDoc};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+mod download_history;
+
+pub use download_history::{load_downloads, save_downloads};
 
 pub const DOWNLOADS: &str = "downloads.json";
 pub const DOWNLOADS_VERSION: u64 = 3;
@@ -226,36 +229,6 @@ fn write_versioned_serializable<T: Serialize>(
     let bytes = serde_json::to_vec(body).map_err(std::io::Error::other)?;
     dir.write_atomic(name, &bytes)?;
     Ok(Some(bytes.len()))
-}
-
-pub fn load_downloads(dir: &DataDir) -> (DownloadList, bool) {
-    let found = usable(read_versioned(dir, DOWNLOADS, "version", DOWNLOADS_VERSION));
-    let whole = found
-        .as_ref()
-        .is_none_or(|doc| doc.get("downloads").is_some_and(Value::is_array));
-    let rows = found
-        .and_then(|mut doc| doc.shift_remove("downloads"))
-        .map(|rows| json::take_rows(Some(rows)))
-        .unwrap_or_default();
-    let listed = rows.len();
-    let parsed: Vec<Download> = rows
-        .into_iter()
-        .filter(Download::row_is_valid)
-        .filter_map(|row| serde_json::from_value::<Download>(row).ok())
-        .map(|d| d.saved())
-        .collect();
-    let refused = !whole || parsed.len() < listed;
-    (DownloadList::from_saved(parsed), refused)
-}
-
-pub fn save_downloads(dir: &DataDir, list: &DownloadList) -> Result<Option<usize>, PersistError> {
-    write_versioned_sized(
-        dir,
-        DOWNLOADS,
-        "version",
-        DOWNLOADS_VERSION,
-        serde_json::json!({ "downloads": list.saved() }),
-    )
 }
 
 pub fn load_typed_redirects(dir: &DataDir) -> TypedRedirects {

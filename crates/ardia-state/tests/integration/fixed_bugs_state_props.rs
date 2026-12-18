@@ -802,7 +802,8 @@ proptest! {
             list.upsert(dl);
         }
         let saved = list.saved();
-        for pair in list.items().windows(2) {
+        let live: Vec<&Download> = list.items().iter().collect();
+        for pair in live.windows(2) {
             prop_assert!(
                 pair[0].start_time >= pair[1].start_time,
                 "live download list not newest-first: {:?} < {:?}",
@@ -812,7 +813,8 @@ proptest! {
         }
         let reloaded_list = DownloadList::from_saved(saved);
         prop_assert_eq!(reloaded_list.len(), starts.len());
-        for pair in reloaded_list.items().windows(2) {
+        let reloaded: Vec<&Download> = reloaded_list.items().iter().collect();
+        for pair in reloaded.windows(2) {
             prop_assert!(
                 pair[0].start_time >= pair[1].start_time,
                 "reloaded download list not newest-first: {:?} < {:?}",

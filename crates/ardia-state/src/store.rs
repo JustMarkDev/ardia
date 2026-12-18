@@ -83,7 +83,7 @@ impl Dirty {
     fn of(changes: &ChangeSet) -> Dirty {
         Dirty {
             session: changes.persists_session(),
-            downloads: changes.topics.intersects(Topics::DOWNLOADS),
+            downloads: changes.persists_downloads(),
             bookmarks: changes.topics.intersects(Topics::BOOKMARKS),
             air_traffic: changes.topics.intersects(Topics::AIR_TRAFFIC),
             typed_redirects: changes.topics.intersects(Topics::TYPED_REDIRECTS),
@@ -119,6 +119,7 @@ struct SaveQueue {
     closed: bool,
     held: bool,
     saves: u64,
+    download_progress_saved: u64,
     download_history: DownloadHistoryWrites,
     pin_backups: PinBackupStats,
 }
@@ -135,6 +136,7 @@ struct Shared {
     state: ardia_profile::strict::RwLock<Arc<BrowserState>>,
     revision: AtomicU64,
     pin_revision: AtomicU64,
+    download_progress: AtomicU64,
     ids: IdGen,
     listeners: RwLock<Listeners>,
     pending: Mutex<VecDeque<Update>>,
@@ -257,6 +259,7 @@ impl BrowserStore {
             state: ardia_profile::strict::RwLock::new(Arc::new(state)),
             revision: AtomicU64::new(0),
             pin_revision: AtomicU64::new(0),
+            download_progress: AtomicU64::new(0),
             ids,
             listeners: RwLock::new(Listeners::default()),
             commit_hooks: RwLock::new(Vec::new()),
@@ -677,6 +680,7 @@ impl BrowserStore {
 
     fn schedule_save(&self, changes: &ChangeSet) {
         let dirty = Dirty::of(changes);
+        self.shared.count_download_progress(changes);
         let delay = if dirty.session
             && changes.cosmetic_only
             && !dirty.downloads
@@ -821,7 +825,7 @@ impl BrowserStore {
         if self.persister.is_none() {
             return crate::settled::Settled::DONE;
         }
-        queue.shutdown = true;
+        self.shared.begin_shutdown(&mut queue);
         self.shared.wake.notify_all();
         while !queue.stopped {
             if self
@@ -881,37 +885,6 @@ impl BrowserStore {
             .as_ref()
             .is_some_and(|fence| fence.is_closed())
     }
-
-    pub fn flush(&self, timeout: Duration) -> bool {
-        if self.persister.is_none() {
-            return true;
-        }
-        let deadline = Instant::now() + timeout;
-        let mut queue = self.shared.queue.lock();
-        if queue.held || queue.abandoned {
-            return false;
-        }
-        if queue.stopped {
-            return !queue.dirty.any() && !queue.saving;
-        }
-        if !queue.dirty.any() && !queue.saving {
-            return true;
-        }
-        queue.flush_requested += 1;
-        let ticket = queue.flush_requested;
-        self.shared.wake.notify_one();
-        while queue.flush_done < ticket && !queue.abandoned && !queue.stopped {
-            if self
-                .shared
-                .saved
-                .wait_until(&mut queue, deadline)
-                .timed_out()
-            {
-                return !queue.abandoned && queue.flush_succeeded >= ticket;
-            }
-        }
-        !queue.abandoned && queue.flush_succeeded >= ticket
-    }
 }
 
 impl Drop for BrowserStore {
@@ -919,7 +892,7 @@ impl Drop for BrowserStore {
         let Some(persister) = self.persister.take() else {
             return;
         };
-        self.shared.queue.lock().shutdown = true;
+        self.shared.begin_shutdown(&mut self.shared.queue.lock());
         self.shared.wake.notify_one();
         let _ = persister.join();
     }
@@ -933,6 +906,8 @@ struct SaveOutcome {
     pin_backup_failed: bool,
 }
 
+mod download_progress;
+mod flush;
 mod save;
 use save::save_dirty;
 
@@ -984,12 +959,13 @@ fn save_until_shutdown(shared: &Shared, mut files: SessionFiles, mut pin_guard: 
                 queue.shutdown,
             )
         };
-        let outcome = if dirty.any() {
-            let (state, revision) = {
+        let (outcome, progress) = if dirty.any() {
+            let (state, revision, progress) = {
                 let state = shared.state.read();
                 (
                     Arc::clone(&state),
                     shared.pin_revision.load(Ordering::Relaxed),
+                    shared.download_progress(),
                 )
             };
             let saved = catch_unwind(AssertUnwindSafe(|| {
@@ -1012,18 +988,22 @@ fn save_until_shutdown(shared: &Shared, mut files: SessionFiles, mut pin_guard: 
                 pin_backup_failed: false,
             });
             *shared.last_error.lock() = outcome.error.clone();
-            outcome
+            (outcome, progress)
         } else {
-            SaveOutcome {
+            let outcome = SaveOutcome {
                 failed: Dirty::default(),
                 error: None,
                 downloads_written: None,
                 pin_backup: PinBackupOutcome::None,
                 pin_backup_failed: false,
-            }
+            };
+            (outcome, 0)
         };
         let mut queue = shared.queue.lock();
         queue.saving = false;
+        if dirty.downloads && !outcome.failed.downloads {
+            queue.download_progress_saved = progress;
+        }
         if let Some(bytes) = outcome.downloads_written {
             queue.download_history.writes += 1;
             queue.download_history.bytes += bytes as u64;

@@ -6,6 +6,7 @@ use crate::windows::WindowKind;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashSet;
+use std::sync::Arc;
 
 #[cfg(unix)]
 #[path = "downloads/unix.rs"]
@@ -115,6 +116,44 @@ impl Download {
 
     pub fn is_active(&self) -> bool {
         self.state == DownloadState::Downloading
+    }
+
+    pub(crate) fn differs_only_in_progress(&self, next: &Download) -> bool {
+        let Download {
+            id,
+            url,
+            filename,
+            path,
+            state,
+            paused,
+            dangerous,
+            received: _,
+            total,
+            speed: _,
+            mime_type,
+            profile,
+            off_the_record,
+            staging,
+            start_time,
+            file,
+            extra,
+        } = next;
+        self.state == DownloadState::Downloading
+            && *state == DownloadState::Downloading
+            && self.id == *id
+            && self.url == *url
+            && self.filename == *filename
+            && self.path == *path
+            && self.paused == *paused
+            && self.dangerous == *dangerous
+            && self.total == *total
+            && self.mime_type == *mime_type
+            && self.profile == *profile
+            && self.off_the_record == *off_the_record
+            && self.staging == *staging
+            && self.start_time == *start_time
+            && self.file == *file
+            && self.extra == *extra
     }
 
     pub fn saved(&self) -> Download {
@@ -291,9 +330,50 @@ fn finite_start(download: &Download) -> Option<f64> {
     download.start_time.filter(|t| t.is_finite())
 }
 
+pub type DownloadIter<'a> =
+    std::iter::Map<std::slice::Iter<'a, Arc<Download>>, fn(&Arc<Download>) -> &Download>;
+
+#[derive(Clone, Copy, Debug)]
+pub struct DownloadRows<'a>(&'a [Arc<Download>]);
+
+impl<'a> DownloadRows<'a> {
+    pub fn iter(self) -> DownloadIter<'a> {
+        self.0.iter().map(Arc::as_ref as _)
+    }
+
+    pub fn len(self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn first(self) -> Option<&'a Download> {
+        self.0.first().map(Arc::as_ref)
+    }
+}
+
+impl<'a> IntoIterator for DownloadRows<'a> {
+    type Item = &'a Download;
+    type IntoIter = DownloadIter<'a>;
+
+    fn into_iter(self) -> DownloadIter<'a> {
+        self.iter()
+    }
+}
+
+impl std::ops::Index<usize> for DownloadRows<'_> {
+    type Output = Download;
+
+    fn index(&self, index: usize) -> &Download {
+        &self.0[index]
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DownloadList {
-    items: Vec<Download>,
+    items: Vec<Arc<Download>>,
     ended: HashSet<DownloadId>,
     removed: HashSet<DownloadId>,
 }
@@ -322,7 +402,7 @@ impl DownloadList {
                     d.state = DownloadState::Failed;
                     d.staging = None;
                 }
-                d
+                Arc::new(d)
             })
             .collect();
         DownloadList {
@@ -332,8 +412,8 @@ impl DownloadList {
         }
     }
 
-    pub fn items(&self) -> &[Download] {
-        &self.items
+    pub fn items(&self) -> DownloadRows<'_> {
+        DownloadRows(&self.items)
     }
 
     pub fn len(&self) -> usize {
@@ -345,13 +425,13 @@ impl DownloadList {
     }
 
     pub fn get(&self, id: &str) -> Option<&Download> {
-        self.items.iter().find(|d| d.id == id)
+        self.items.iter().find(|d| d.id == id).map(Arc::as_ref)
     }
 
     pub fn upsert(&mut self, download: Download) {
         if let Some(index) = self.items.iter().position(|d| d.id == download.id) {
             if finite_start(&self.items[index]) == finite_start(&download) {
-                self.items[index] = download;
+                self.items[index] = Arc::new(download);
                 return;
             }
             self.items.remove(index);
@@ -364,7 +444,7 @@ impl DownloadList {
                 .map_or(0, |last_newer| last_newer + 1),
             None => 0,
         };
-        self.items.insert(at, download);
+        self.items.insert(at, Arc::new(download));
     }
 
     pub fn remove(&mut self, id: &str) -> bool {
@@ -418,11 +498,13 @@ impl DownloadList {
     }
 
     pub fn forget_ended(&mut self, gone: impl Fn(&Download) -> bool) -> Vec<Download> {
-        let (forgotten, kept): (Vec<Download>, Vec<Download>) =
-            std::mem::take(&mut self.items).into_iter().partition(gone);
+        let (forgotten, kept): (Vec<Arc<Download>>, Vec<Arc<Download>>) =
+            std::mem::take(&mut self.items)
+                .into_iter()
+                .partition(|d| gone(d));
         self.items = kept;
         self.ended.extend(forgotten.iter().map(|d| d.id.clone()));
-        forgotten
+        forgotten.into_iter().map(Arc::unwrap_or_clone).collect()
     }
 
     pub fn active_progress(&self) -> Option<f64> {
@@ -430,6 +512,7 @@ impl DownloadList {
             .items
             .iter()
             .filter(|d| d.is_active() && !d.paused)
+            .map(Arc::as_ref)
             .collect();
         let total: f64 = active.iter().map(|d| d.total).sum();
         (total > 0.0).then(|| active.iter().map(|d| d.received).sum::<f64>() / total)
@@ -439,7 +522,7 @@ impl DownloadList {
         self.items
             .iter()
             .filter(|d| !d.is_private())
-            .map(Download::saved)
+            .map(|d| d.saved())
             .collect()
     }
 }
@@ -590,8 +673,8 @@ mod tests {
         let mut updated_oldest = oldest;
         updated_oldest.received = 123.0;
         list.upsert(updated_oldest);
-        fn names(items: &[Download]) -> Vec<&str> {
-            items.iter().map(|d| d.filename.as_str()).collect()
+        fn names<'a>(items: impl IntoIterator<Item = &'a Download>) -> Vec<&'a str> {
+            items.into_iter().map(|d| d.filename.as_str()).collect()
         }
         assert_eq!(
             names(list.items()),

@@ -82,7 +82,7 @@ impl EngineFeed {
             }
             EngineEvent::WillShutDown => {
                 shutting_down.store(true, Ordering::Release);
-                if !store.flush(SHUTDOWN_FLUSH) {
+                if !store.flush_before_quit(SHUTDOWN_FLUSH) {
                     log::warn!("the session didn't finish saving before the engine shut down");
                 }
             }

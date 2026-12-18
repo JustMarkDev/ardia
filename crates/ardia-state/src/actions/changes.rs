@@ -46,6 +46,13 @@ impl BitOr for Topics {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DownloadChange {
+    #[default]
+    Rows,
+    ProgressOnly,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChangeSet {
     pub topics: Topics,
@@ -60,6 +67,7 @@ pub struct ChangeSet {
     pub in_memory: bool,
     pub page_details_only: bool,
     pub progress_only: bool,
+    pub download_change: DownloadChange,
 }
 
 impl Default for ChangeSet {
@@ -77,6 +85,7 @@ impl Default for ChangeSet {
             in_memory: false,
             page_details_only: false,
             progress_only: false,
+            download_change: DownloadChange::Rows,
         }
     }
 }
@@ -155,6 +164,20 @@ impl ChangeSet {
         if topics.intersects(Topics::SESSION) && !cosmetic {
             self.cosmetic_only = false;
         }
+        if topics.intersects(Topics::DOWNLOADS) {
+            self.download_change = DownloadChange::Rows;
+        }
+    }
+
+    pub(super) fn note_download_progress(&mut self) {
+        if !self.topics.intersects(Topics::DOWNLOADS) {
+            self.download_change = DownloadChange::ProgressOnly;
+        }
+        self.topics = self.topics | Topics::DOWNLOADS;
+    }
+
+    pub fn persists_downloads(&self) -> bool {
+        self.topics.intersects(Topics::DOWNLOADS) && self.download_change == DownloadChange::Rows
     }
 
     pub fn is_empty(&self) -> bool {
@@ -225,7 +248,13 @@ impl ChangeSet {
         let first = self.is_empty();
         self.page_details_only = other.page_details_only && (first || self.page_details_only);
         self.progress_only = other.progress_only && (first || self.progress_only);
+        let persists_downloads = self.persists_downloads() || other.persists_downloads();
         self.topics = self.topics | other.topics;
+        self.download_change = if self.topics.intersects(Topics::DOWNLOADS) && !persists_downloads {
+            DownloadChange::ProgressOnly
+        } else {
+            DownloadChange::Rows
+        };
         self.cosmetic_only &= other.cosmetic_only;
         self.in_memory |= other.in_memory;
         extend_unique(&mut self.tabs, &other.tabs);
