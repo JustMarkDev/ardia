@@ -1,3 +1,6 @@
+#[cfg_attr(target_os = "macos", path = "offscreen/macos.rs")]
+mod host;
+
 use std::time::{Duration, Instant};
 
 use ardia_engine::{Adoption, EngineTabId, EngineWindowId, Rect, WindowCommand};
@@ -138,40 +141,6 @@ fn configure_window(
         .is_ok()
 }
 
-fn host_page(
-    engine: &std::sync::Arc<dyn ardia_engine::BrowserEngine>,
-    window: EngineWindowId,
-    tab: EngineTabId,
-) {
-    #[cfg(target_os = "macos")]
-    {
-        use objc2::msg_send;
-        use objc2::runtime::AnyObject;
-        use objc2_foundation::NSRect;
-        let (Ok(page), Ok(host)) = (
-            engine.native_view_handle(tab),
-            engine.window_host_view(window),
-        ) else {
-            return;
-        };
-        let page = page.handle().as_ptr().cast::<AnyObject>();
-        let host = host.handle().as_ptr().cast::<AnyObject>();
-        if page.is_null() || host.is_null() {
-            return;
-        }
-        unsafe {
-            let _: () = msg_send![page, removeFromSuperview];
-            let bounds: NSRect = msg_send![host, bounds];
-            let _: () = msg_send![page, setFrame: bounds];
-            let _: () = msg_send![page, setAutoresizingMask: 18usize];
-            let _: () = msg_send![page, setHidden: false];
-            let _: () = msg_send![host, addSubview: page];
-        }
-    }
-    #[cfg(not(target_os = "macos"))]
-    let _ = (engine, window, tab);
-}
-
 async fn adoption(
     engine: &std::sync::Arc<dyn ardia_engine::BrowserEngine>,
     window: EngineWindowId,
@@ -223,7 +192,7 @@ fn take_off_screen(
     c.hidden_tab_added(window, engine_tab);
     c.unbind_tab(tab);
     if c.config.hosts_native_windows {
-        host_page(&engine, window, engine_tab);
+        host::host_page(&engine, window, engine_tab);
     }
     c.dispatch_action(Action::ForgetTabs {
         tabs: vec![tab.clone()],

@@ -93,10 +93,7 @@ impl Shell {
                 }
                 self.show_utility(UtilityWindowKind::Settings, activate, cx);
             }
-            #[cfg(not(target_os = "macos"))]
-            ShellEffect::ChooseSyncFolder { id, prompt } => {
-                self.choose_sync_folder(id, prompt, cx);
-            }
+            ShellEffect::Platform(effect) => effect.apply(self, cx),
             ShellEffect::ChoosePath { id, request } => {
                 if self.coordinator.pending_path_picker(id) {
                     let picker = request.picker();
@@ -128,10 +125,6 @@ impl Shell {
             ShellEffect::OpenPluginSettings(name) => {
                 ardia_ui::settings::request_plugin_page(&name, cx);
                 self.open_utility(UtilityWindowKind::Settings, cx);
-            }
-            #[cfg(target_os = "linux")]
-            ShellEffect::UpdateNotice(notice, carried) => {
-                self.show_update_notice(notice, carried, cx)
             }
             ShellEffect::Confirm(request) => {
                 let coordinator = self.coordinator.clone();
@@ -393,8 +386,6 @@ impl Shell {
             ShellEffect::DismissControlPeer { ask } => crate::control_doorbell::dismiss(ask, cx),
             ShellEffect::DisplayOptions(options) => options.apply(cx),
             ShellEffect::SystemReduceMotion(on) => cx.set_reduce_motion(on),
-            #[cfg(not(target_os = "macos"))]
-            ShellEffect::ApplyAppIcon => self.apply_app_icon(cx),
             ShellEffect::ScreenLocked => crate::screen_lock::locked(&self.coordinator, cx),
             ShellEffect::ToggleKeepOnTop { window } => {
                 let flipped = self.coordinator.gpui_window(&window).and_then(|handle| {

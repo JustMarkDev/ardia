@@ -56,9 +56,12 @@ fn boot_applies_app_icon(saved: Option<&str>) -> bool {
     app.start();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     assert!(crate::app_icon_choice::loaded_by(deadline));
-    app.take_effects()
-        .iter()
-        .any(|effect| matches!(effect, ShellEffect::ApplyAppIcon))
+    app.take_effects().iter().any(|effect| {
+        matches!(
+            effect,
+            ShellEffect::Platform(crate::shell::PlatformEffect::ApplyAppIcon)
+        )
+    })
 }
 
 #[cfg(not(target_os = "macos"))]

@@ -402,9 +402,8 @@ pub(crate) fn show(notice: UpdateNotice) {
     if coordinator.config().background {
         return log::info!("[updater] {}: {}", notice.title, notice.message);
     }
-    coordinator.effect(crate::coordinator::ShellEffect::UpdateNotice(
-        notice,
-        crate::counted::carried(),
+    coordinator.effect(crate::coordinator::ShellEffect::Platform(
+        crate::shell::PlatformEffect::UpdateNotice(notice, crate::counted::carried()),
     ));
 }
 

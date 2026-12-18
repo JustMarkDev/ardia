@@ -35,6 +35,7 @@ pub use dock::{FLOATING_WINDOW_LEVEL, ShownWindow, floats_over_the_app};
 use downloads::DownloadsChoice;
 pub use downloads::DownloadsQuestion;
 pub(crate) use images::{ImageFetchLimiter, MAX_GPUI_IMAGE_BYTES, check_decoded_image_dimensions};
+pub use platform::PlatformEffect;
 #[cfg(target_os = "macos")]
 pub use platform::{gpui_dock_menu, gpui_menus, localize_menus};
 

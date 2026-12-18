@@ -316,7 +316,7 @@ mod mac {
 
     use super::*;
 
-    const FULL_SCREEN_MASK: u64 = crate::host_window::macos::FULL_SCREEN_MASK as u64;
+    const FULL_SCREEN_MASK: u64 = crate::host_window::backend::FULL_SCREEN_MASK as u64;
     const DOCK_WINDOW_LEVEL_KEY: i32 = 10;
     const POP_UP_MENU_WINDOW_LEVEL_KEY: i32 = 11;
     const POP_UP_MENU_WINDOW_LEVEL: isize = 101;
@@ -1144,7 +1144,7 @@ mod mac {
         watch: Option<(SidebarEdgeWatch, SidebarEdgeSink)>,
         background: bool,
     ) {
-        let native = crate::host_window::macos::ns_window_of(window);
+        let native = crate::host_window::backend::ns_window_of(window);
         WATCHER.with(|cell| {
             let mut watcher = cell.borrow_mut();
             watcher.background = background;

@@ -1,8 +1,8 @@
 use super::stored;
 use crate::control_peer::{
-    ControlPeer, Policy, Verdict, acts_for_others, alive, launched_from_own_install, linux,
-    own_executable, peer_token, remember_own_executable, resolve, resolve_self, started_of,
-    token_for,
+    ControlPeer, Policy, Verdict, acts_for_others, alive, backend as linux,
+    launched_from_own_install, own_executable, peer_token, remember_own_executable, resolve,
+    resolve_self, started_of, token_for,
 };
 
 #[test]
@@ -99,7 +99,7 @@ pub(crate) mod programs {
 
     use sha2::{Digest, Sha256};
 
-    use crate::control_peer::{PeerToken, linux, token_for};
+    use crate::control_peer::{PeerToken, backend as linux, token_for};
 
     pub(crate) struct Program {
         child: Child,

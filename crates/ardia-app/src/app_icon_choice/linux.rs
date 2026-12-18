@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use ardia_state::persistence::DataDir;
 
-use super::desktop::PreparedIcon;
+use super::PreparedIcon;
 
 pub(super) fn prepare(
     image: Arc<image::RgbaImage>,

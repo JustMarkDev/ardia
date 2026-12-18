@@ -13,7 +13,7 @@ use crate::{AppCoordinator, page_inert, page_keys};
 
 impl PopupHostBridge for NativePopupHostBridge {
     fn page_surface(&self, window: &gpui::Window) -> Option<HostWindowHandle> {
-        crate::host_window::windows::page_surface(window)
+        crate::host_window::backend::page_surface(window)
     }
 
     fn watch_keys(&self, owner: HostWindowHandle, handle: gpui::AnyWindowHandle, cx: &gpui::App) {
@@ -71,7 +71,7 @@ impl PopupHostBridge for NativePopupHostBridge {
             .find(|(id, _)| id == tab)?
             .1;
         let mut point = POINT::default();
-        let scale = crate::host_window::windows::window_scale(hwnd)?;
+        let scale = crate::host_window::backend::window_scale(hwnd)?;
         if unsafe { GetCursorPos(&mut point) == 0 || ScreenToClient(hwnd, &mut point) == 0 } {
             return None;
         }

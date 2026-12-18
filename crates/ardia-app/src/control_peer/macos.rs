@@ -317,3 +317,7 @@ fn resolve_code_checked(code: &Owned, pid: i32) -> (ControlPeer, bool) {
         complete,
     )
 }
+
+pub(super) fn own_executable() -> Option<String> {
+    None
+}

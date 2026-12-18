@@ -1,3 +1,4 @@
+#[path = "macos/bundle.rs"]
 mod bundle;
 
 use std::ffi::c_void;
@@ -444,4 +445,5 @@ fn rasterize(image: &AnyObject, pixels: isize) -> Option<Vec<u8>> {
 }
 
 #[cfg(test)]
+#[path = "macos/tests.rs"]
 mod tests;

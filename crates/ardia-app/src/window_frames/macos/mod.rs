@@ -25,7 +25,7 @@ use ardia_state::windows::WindowKind;
 
 use super::{FrameChange, FrameSink, Rect};
 
-use crate::host_window::macos::FULL_SCREEN_MASK;
+use crate::host_window::backend::FULL_SCREEN_MASK;
 
 #[repr(C)]
 struct DispatchQueue {

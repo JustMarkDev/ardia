@@ -20,13 +20,7 @@ fn params() -> Value {
 }
 
 pub fn platform() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "macos"
-    } else if cfg!(target_os = "windows") {
-        "windows"
-    } else {
-        "linux"
-    }
+    std::env::consts::OS
 }
 
 pub struct UpdatesBuild {

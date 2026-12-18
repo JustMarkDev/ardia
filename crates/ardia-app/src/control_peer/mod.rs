@@ -1,22 +1,15 @@
 use crate::control_approvals::StoredApproval;
 
-#[cfg(target_os = "linux")]
-mod linux;
+#[cfg(not(target_os = "macos"))]
+#[cfg_attr(target_os = "linux", path = "linux.rs")]
+#[cfg_attr(not(target_os = "linux"), path = "stub.rs")]
+mod backend;
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
-mod stub;
-
-#[cfg(target_os = "linux")]
-use linux::own_executable;
-#[cfg(target_os = "linux")]
-pub use linux::{
-    alive, launched_from_own_install, peer_token, remember_own_executable, resolve, resolve_self,
-};
 #[cfg(target_os = "macos")]
-pub use macos::{alive, peer_token, resolve, resolve_self, signed_for_distribution};
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
-pub use stub::{alive, resolve, resolve_self};
+use macos as backend;
+
+pub use backend::*;
 
 pub const TEST_ENV: &str = "ARDIA_TEST";
 pub const DOORBELL_TEST_KEY: &str = "controlDoorbell";
@@ -293,16 +286,6 @@ impl PeerToken {
 }
 
 pub const BROWSER_EXECUTABLES: &[&str] = &["ardia", "chrome"];
-
-#[cfg(not(target_os = "linux"))]
-fn own_executable() -> Option<String> {
-    None
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn signed_for_distribution() -> bool {
-    false
-}
 
 pub fn start_time_in_stat(stat: &str) -> Option<u64> {
     let after_name = &stat[stat.rfind(')')? + 1..];

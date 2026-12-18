@@ -221,9 +221,9 @@ mod tests {
     #[cfg(target_os = "windows")]
     #[test]
     fn windows_11_rounds_8_points_and_windows_10_stays_square() {
-        assert_eq!(crate::host_window::windows::windowed_radius(22000), 8.0);
-        assert_eq!(crate::host_window::windows::windowed_radius(26100), 8.0);
-        assert_eq!(crate::host_window::windows::windowed_radius(19045), 0.0);
-        assert!(crate::host_window::windows::build() > 0);
+        assert_eq!(crate::host_window::backend::windowed_radius(22000), 8.0);
+        assert_eq!(crate::host_window::backend::windowed_radius(26100), 8.0);
+        assert_eq!(crate::host_window::backend::windowed_radius(19045), 0.0);
+        assert!(crate::host_window::backend::build() > 0);
     }
 }

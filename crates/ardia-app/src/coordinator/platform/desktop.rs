@@ -7,6 +7,7 @@ use ardia_ui::{UiHost, UtilityWindowKind};
 use parking_lot::Mutex;
 
 use super::{AppCoordinator, ShellEffect};
+use crate::shell::PlatformEffect;
 
 type SyncFolderReply = crate::counted::Counted<std::sync::mpsc::SyncSender<Option<String>>>;
 
@@ -35,7 +36,10 @@ impl AppCoordinator {
         }
         pickers.insert(id, crate::counted::Counted::new(sender));
         drop(pickers);
-        self.effect(ShellEffect::ChooseSyncFolder { id, prompt });
+        self.effect(ShellEffect::Platform(PlatformEffect::ChooseSyncFolder {
+            id,
+            prompt,
+        }));
         Some((id, receiver))
     }
 
@@ -62,7 +66,7 @@ impl AppCoordinator {
         let me = self.weak();
         crate::app_icon_choice::load(self.config.data_dir.clone(), move |changed| {
             if changed && let Some(coordinator) = me.upgrade() {
-                coordinator.effect(ShellEffect::ApplyAppIcon);
+                coordinator.effect(ShellEffect::Platform(PlatformEffect::ApplyAppIcon));
                 coordinator
                     .signal
                     .emit(ardia_ui::host_data::HostTopics::SYNC);
@@ -71,7 +75,7 @@ impl AppCoordinator {
     }
 
     pub(super) fn apply_app_icon(&self) {
-        self.effect(ShellEffect::ApplyAppIcon);
+        self.effect(ShellEffect::Platform(PlatformEffect::ApplyAppIcon));
     }
 
     pub(super) fn open_meadow_view(

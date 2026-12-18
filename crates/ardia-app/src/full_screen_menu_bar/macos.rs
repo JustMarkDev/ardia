@@ -3,7 +3,7 @@ use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::sync::Once;
 
-use crate::host_window::macos::ns_window_ptr;
+use crate::host_window::backend::ns_window_ptr;
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool};

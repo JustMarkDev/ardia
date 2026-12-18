@@ -11,26 +11,17 @@ use ardia_ui::host::UtilityWindowKind;
 
 use crate::coordinator::AppCoordinator;
 
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-pub(crate) mod linux;
-#[cfg(target_os = "macos")]
-pub(crate) mod macos;
-#[cfg(target_os = "windows")]
-pub(crate) mod windows;
-#[cfg(any(target_os = "windows", test))]
+#[cfg_attr(target_os = "macos", path = "macos.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
+#[cfg_attr(not(any(target_os = "macos", windows)), path = "linux.rs")]
+pub(crate) mod backend;
+#[cfg(any(windows, test))]
 mod windows_frame;
 
 #[cfg(test)]
 mod conformance;
 #[cfg(test)]
 pub mod fake;
-
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-use linux as backend;
-#[cfg(target_os = "macos")]
-use macos as backend;
-#[cfg(target_os = "windows")]
-use windows as backend;
 
 pub const MAX_FRAME_COORDINATE: f64 = 100_000.0;
 
@@ -246,7 +237,7 @@ impl AppCoordinator {
     pub(crate) fn unregister_gpui_bridge(&self, window: &WindowId) -> bool {
         let mut bridge = self.bridge.lock();
         bridge.app_windows.remove(window);
-        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        #[cfg(not(any(target_os = "macos", windows)))]
         bridge.gpui_geometry.remove(window);
         bridge.gpui.remove(window).is_some()
     }
@@ -267,7 +258,7 @@ pub(crate) fn gpui_window_handle(window: &gpui::Window) -> HostWindowHandle {
     HostWindowHandle::from_raw(window.window_handle().window_id().as_u64() as usize)
 }
 
-#[cfg(any(not(any(target_os = "macos", target_os = "windows")), test))]
+#[cfg(any(not(any(target_os = "macos", windows)), test))]
 pub(crate) fn linux_corner_sample(
     window: HostWindowHandle,
     fullscreen: bool,
@@ -286,7 +277,7 @@ pub(crate) fn linux_corner_sample(
     }
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(windows)]
 pub(crate) fn state_geometry(
     coordinator: &AppCoordinator,
     window: &WindowId,

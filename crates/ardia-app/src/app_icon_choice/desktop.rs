@@ -6,11 +6,11 @@ use ardia_state::persistence::DataDir;
 use ardia_state::settled::Settled;
 
 use super::VARIANTS;
-#[cfg(not(target_os = "windows"))]
-use super::linux as backend;
-#[cfg(target_os = "windows")]
-use super::windows as backend;
 use crate::control_scope::{ControlScope, PerScope};
+
+#[cfg_attr(windows, path = "windows.rs")]
+#[cfg_attr(not(windows), path = "linux.rs")]
+mod backend;
 
 pub fn current() -> &'static str {
     super::checked(saved().as_deref())
@@ -361,4 +361,5 @@ pub fn bundle_icon_png() -> Option<Vec<u8>> {
 }
 
 #[cfg(test)]
+#[path = "desktop/tests.rs"]
 mod tests;

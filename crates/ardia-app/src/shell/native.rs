@@ -8,6 +8,6 @@ impl ShellBackend for Shell {
         handle: AnyWindowHandle,
         cx: &mut App,
     ) {
-        crate::host_window::linux::observe(&self.coordinator, window, handle, cx);
+        crate::host_window::backend::observe(&self.coordinator, window, handle, cx);
     }
 }

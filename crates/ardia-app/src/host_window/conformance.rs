@@ -351,7 +351,7 @@ fn linux_geometry_follows_gpui_bounds_and_visibility(cx: &mut gpui::TestAppConte
         let handle =
             crate::shell::open_placeholder(cx, &app, Some(id.clone()), "Ardia", None).unwrap();
         app.register_gpui_window(id.clone(), handle);
-        super::linux::observe(&app, &id, handle, cx);
+        super::backend::observe(&app, &id, handle, cx);
         handle
     });
     assert!(super::is_visible(&app, &id));

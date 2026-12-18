@@ -12,6 +12,15 @@ mod tests;
 pub(super) use menu::MenuState;
 pub use menu::{gpui_dock_menu, gpui_menus, localize_menus};
 
+#[derive(Clone, Debug, PartialEq)]
+pub enum PlatformEffect {}
+
+impl PlatformEffect {
+    pub(super) fn apply(self, _: &mut Shell, _: &mut App) {
+        match self {}
+    }
+}
+
 pub(super) fn install_shift_layer(cx: &mut App) {
     ardia_ui::keybindings::set_shift_layer(crate::global_hotkey::live_shift_layer(), cx);
 }

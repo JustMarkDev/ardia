@@ -9,7 +9,7 @@ use crate::coordinator::{AppCoordinator, ShellEffect};
 mod platform;
 
 #[cfg(target_os = "macos")]
-pub(crate) use crate::host_window::macos::ns_window_of;
+pub(crate) use crate::host_window::backend::ns_window_of;
 pub use platform::{install, window_number_of};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

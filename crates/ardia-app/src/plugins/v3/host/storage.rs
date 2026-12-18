@@ -4,6 +4,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 
+use ardia_platform::OsKind;
 use ardia_shell::{HostModule, Signature};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
@@ -63,13 +64,9 @@ pub fn wipe_profile_storage(data_dir: &Path, profile_id: &str) -> (usize, bool) 
 }
 
 fn profile_key(profile: &str) -> String {
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
-    {
-        profile.to_ascii_lowercase()
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    {
-        profile.to_owned()
+    match OsKind::current() {
+        OsKind::Mac | OsKind::Windows => profile.to_ascii_lowercase(),
+        OsKind::Linux => profile.to_owned(),
     }
 }
 
@@ -879,8 +876,10 @@ mod tests {
 
         let reloaded = ScopedStores::with_gate(dir.path().to_path_buf(), Arc::clone(&gate));
         assert!(reloaded.store(Some("work")).is_err());
-        #[cfg(any(target_os = "macos", target_os = "windows"))]
-        assert!(reloaded.store(Some("Work")).is_err());
+        assert_eq!(
+            reloaded.store(Some("Work")).is_err(),
+            !OsKind::current().is_linux()
+        );
 
         assert!(
             reloaded

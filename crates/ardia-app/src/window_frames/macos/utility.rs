@@ -8,7 +8,7 @@ use super::{
     Aux, BOOK, Due, after, forget_aux, forget_aux_registration, main_screen, next_registration,
     observe, on_main_thread, prune_dead, run_on_main, save_aux, saved_string, screens, weak_window,
 };
-use crate::host_window::macos::FULL_SCREEN_MASK;
+use crate::host_window::backend::FULL_SCREEN_MASK;
 use crate::window_frames;
 
 unsafe fn visible_size(window: *mut AnyObject) -> Option<[f64; 2]> {
@@ -228,11 +228,12 @@ fn restore_and_watch_aux(native: *mut AnyObject, kind: UtilityWindowKind) {
 }
 
 pub fn utility_native(window: &mut gpui::Window) -> Option<NativeWindowHandle> {
-    crate::host_window::macos::ns_window_ptr(window).map(|native| NativeWindowHandle(native.cast()))
+    crate::host_window::backend::ns_window_ptr(window)
+        .map(|native| NativeWindowHandle(native.cast()))
 }
 
 pub fn remember_utility_frame(window: &mut gpui::Window, kind: UtilityWindowKind) {
-    if let Some(native) = crate::host_window::macos::ns_window_ptr(window) {
+    if let Some(native) = crate::host_window::backend::ns_window_ptr(window) {
         restore_and_watch_aux(native, kind);
     }
 }
