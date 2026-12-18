@@ -215,12 +215,23 @@ test("Linux engine fixtures start on every crate source a fixture module reads, 
   }
 });
 
-test("Linux engine fixtures scope a pull request's run to the modules it reaches and run everything on main, by hand and with full-ci", () => {
+test("Linux engine fixtures scope a pull request's run to the modules it reaches and run everything on main, by hand and with full-ci", (t) => {
   const text = workflow("linux-engine-fixtures.yml");
   const scopeJob = text.match(/^  scope:\n((?: {4}[^\n]*\n|\n)+)/m)?.[1];
   assert.ok(scopeJob, "the workflow has its scope job");
   assert.match(scopeJob, /^          persist-credentials: false\n          fetch-depth: 2$/m, "the merge commit's first parent is there to diff against");
   assert.match(scopeJob, /^    permissions:\n      contents: read\n      pull-requests: read$/m, "a re-run can read the pull request's labels as they are now");
+  const jobs = YAML.parse(text).jobs;
+  assert.equal(jobs.checks["runs-on"], "ubuntu-24.04");
+  const matrix = jobs.scope.steps.find((step) => step.id === "shards");
+  const dir = mkdtempSync(join(tmpdir(), "linux-matrix-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const [only, expected] of [["test_cast.py", [1]], ["", [1, 2, 3, 4, 5, 6]]]) {
+    const output = join(dir, `shards-${expected.length}`);
+    const run = spawnSync("bash", ["-c", matrix.run], { encoding: "utf8", env: { ...process.env, ONLY: only, GITHUB_OUTPUT: output } });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(readFileSync(output, "utf8").trim(), `shards=${JSON.stringify(expected)}`);
+  }
   const step = scopeJob.match(/^      - id: scope\n((?: {8}[^\n]*\n)+)/m)?.[1];
   assert.ok(step, "the scope job has a scope step");
   assert.match(step, /^        if: github\.event_name == 'pull_request'\n        continue-on-error: true\n/m);

@@ -42,21 +42,28 @@ runs:
         path: ~/.cache/ardia-apt
         key: ${{ steps.apt.outputs.prefix }}${{ steps.apt.outputs.week }}
         restore-keys: ${{ steps.apt.outputs.prefix }}
-    - name: Ubuntu packages
+    - id: packages
+      name: Ubuntu packages
       shell: bash
       env:
         PACKAGES: ${{ steps.apt.outputs.packages }}
+        INSTALL_NODE: ${{ inputs.install_node }}
+        ARDIA_APT_EATMYDATA: "1"
+        ARDIA_APT_CACHE_READ_ONLY: ${{ steps.apt-cache.outputs.cache-hit == 'true' || github.event_name == 'pull_request' }}
       run: |
         set -euo pipefail
         read -ra packages <<<"$PACKAGES"
-        scripts/linux/apt-install.sh "${packages[@]}"
-    - name: Sandbox
-      shell: bash
-      run: |
-        if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" != 0 ]; then
-          echo "::notice::Ubuntu restricts unprivileged user namespaces; allowing them on this throwaway runner so Chromium's sandbox and the private polkitd fixtures can start"
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+        if [ "$INSTALL_NODE" != true ]; then
+          exec scripts/linux/apt-install.sh "${packages[@]}"
         fi
+        dir=$(mktemp -d "$RUNNER_TEMP/linux-setup.XXXXXX")
+        echo "dir=$dir" >> "$GITHUB_OUTPUT"
+        nohup bash -c '
+          rc=0
+          scripts/linux/apt-install.sh "$@" || rc=$?
+          echo "$rc" > "$0/status.part"
+          mv "$0/status.part" "$0/status"
+        ' "$dir" "${packages[@]}" >"$dir/log" 2>&1 </dev/null &
     - if: inputs.install_node == 'true'
       uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
     - if: inputs.install_node == 'true'
@@ -64,6 +71,27 @@ runs:
       with:
         node-version: 24
         cache: pnpm
+    - name: Wait for Ubuntu packages
+      if: ${{ !cancelled() && steps.packages.outputs.dir != '' }}
+      shell: bash
+      env:
+        DIR: ${{ steps.packages.outputs.dir }}
+      run: |
+        set -euo pipefail
+        until [ -f "$DIR/status" ] || (( SECONDS >= 600 )); do sleep 0.2; done
+        cat "$DIR/log"
+        if [ ! -f "$DIR/status" ]; then
+          echo "::error::Ubuntu package installation did not finish within 10 minutes"
+          exit 1
+        fi
+        exit "$(cat "$DIR/status")"
+    - name: Sandbox
+      shell: bash
+      run: |
+        if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" != 0 ]; then
+          echo "::notice::Ubuntu restricts unprivileged user namespaces; allowing them on this throwaway runner so Chromium's sandbox and the private polkitd fixtures can start"
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+        fi
     - name: Workspace
       if: inputs.install_node == 'true'
       shell: bash

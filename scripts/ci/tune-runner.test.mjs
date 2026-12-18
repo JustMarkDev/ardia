@@ -247,3 +247,36 @@ test("tune-runner composite action resolves the script from github.workspace so 
   assert.match(action, /working-directory: \$\{\{ github\.workspace \}\}/);
   assert.match(action, /"\$GITHUB_WORKSPACE\/scripts\/ci\/tune-runner\.sh"/);
 });
+
+test("Linux setup joins apt after Node setup and propagates package failures before sandbox and workspace steps", (t) => {
+  const { steps } = YAML.parse(readFileSync(join(REPO, ".github/actions/linux-setup/action.yml"), "utf8")).runs;
+  const start = steps.findIndex((step) => step.id === "packages");
+  const wait = steps.findIndex((step) => step.name === "Wait for Ubuntu packages");
+  const overlap = steps.slice(start + 1, wait);
+  assert.deepEqual(overlap.map((step) => step.uses.split("@")[0]), ["pnpm/action-setup", "actions/setup-node"]);
+  assert.ok(overlap.every((step) => step.if === "inputs.install_node == 'true'"));
+  assert.ok(wait < steps.findIndex((step) => step.name === "Sandbox"));
+  assert.ok(wait < steps.findIndex((step) => step.name === "Workspace"));
+  assert.equal(steps[start].env.ARDIA_APT_EATMYDATA, "1");
+  assert.match(steps[start].env.ARDIA_APT_CACHE_READ_ONLY, /steps\.apt-cache\.outputs\.cache-hit == 'true' \|\| github\.event_name == 'pull_request'/);
+  const dir = mkdtempSync(join(tmpdir(), "linux-setup-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, "scripts/linux"), { recursive: true });
+  writeFileSync(join(dir, "scripts/linux/apt-install.sh"), '#!/bin/bash\necho "$@"\nexit "$APT_RC"\n', { mode: 0o755 });
+  for (const installNode of ["true", "false"]) {
+    for (const rc of [0, 42]) {
+      const output = join(dir, "output");
+      writeFileSync(output, "");
+      const env = { ...process.env, RUNNER_TEMP: dir, GITHUB_OUTPUT: output, PACKAGES: "clang curl", INSTALL_NODE: installNode, APT_RC: String(rc) };
+      const run = (script) => spawnSync("bash", ["-c", script], { cwd: dir, env, encoding: "utf8", timeout: 10000 });
+      let result = run(steps[start].run);
+      if (installNode === "true") {
+        assert.equal(result.status, 0, result.stderr);
+        env.DIR = readFileSync(output, "utf8").trim().slice("dir=".length);
+        result = run(steps[wait].run);
+      }
+      assert.equal(result.status, rc, result.stderr);
+      assert.equal(result.stdout.trim(), "clang curl");
+    }
+  }
+});

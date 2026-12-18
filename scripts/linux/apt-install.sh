@@ -27,10 +27,15 @@ apt_options=(
   -o DPkg::Options::=--force-unsafe-io
 )
 
+apt_command=(apt-get)
+if [ "${ARDIA_APT_EATMYDATA:-0}" = 1 ] && [ -x /usr/bin/eatmydata ]; then
+  apt_command=(/usr/bin/eatmydata apt-get)
+fi
+
 apt_get() {
   local action=$1 started=$SECONDS status=0
   shift
-  { sudo DEBIAN_FRONTEND=noninteractive apt-get "${apt_options[@]}" -q "$@"; } >"$log" 2>&1 || status=$?
+  { sudo DEBIAN_FRONTEND=noninteractive "${apt_command[@]}" "${apt_options[@]}" -q "$@"; } >"$log" 2>&1 || status=$?
   grep -E '^(Need to get|Fetched|E:|Err:|W: Failed)' "$log" | sed 's/^/    /' || true
   echo "  apt-get $action: $((SECONDS - started)) s (exit $status)"
   [ "$status" = 0 ] || tail -20 "$log" | sed 's/^/    /'
@@ -72,7 +77,7 @@ else
   install "$@"
 fi
 
-if [ -n "$cache" ]; then
+if [ -n "$cache" ] && [ "${ARDIA_APT_CACHE_READ_ONLY:-false}" != true ]; then
   sudo apt-get -qq autoclean
   rm -rf "$cache/debs" "$cache/lists"
   mkdir -p "$cache/debs" "$cache/lists"

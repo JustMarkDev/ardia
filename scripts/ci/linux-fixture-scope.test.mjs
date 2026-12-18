@@ -261,3 +261,45 @@ test("linux-fixtures.sh splits patches-build-tests per file, ardiacore-desktop-t
   assert.match(run2.stdout, /^ok    \d+s  ardiacore-desktop-tests$/m);
   assert.doesNotMatch(run2.stdout, /ardiacore-linux-bootstrap/);
 });
+
+test("all six Linux fixture shards partition the full task list and preserve unittest discovery", () => {
+  const list = (...args) => {
+    const run = spawnSync("bash", ["scripts/engine/linux-fixtures.sh", "--list", ...args], { cwd: REPO, encoding: "utf8" });
+    assert.equal(run.status, 0, run.stderr);
+    return run.stdout.trim().split("\n").filter(Boolean);
+  };
+  const full = list();
+  const shards = Array.from({ length: 6 }, (_, i) => list("--shard", `${i + 1}/6`));
+  assert.deepEqual(shards.flat().sort(), [...full].sort());
+  assert.equal(new Set(full.map((row) => row.split(" ")[1])).size, full.length);
+  assert.equal(shards.filter((rows) => rows.some((row) => row.endsWith(" test_sync") || row.endsWith(" test_live"))).length, 1);
+  assert.ok(shards[5].some((row) => row.endsWith(" test_sync")));
+  assert.ok(shards[5].some((row) => row.endsWith(" test_live")));
+  assert.ok(shards[0].some((row) => row.startsWith("node ardiacore-linux-bootstrap ")));
+  assert.equal(shards.filter((rows) => rows.some((row) => row.includes(" test_import."))).length, 3);
+  assert.ok(full.some((row) => row.endsWith(" test_import_zen")));
+  for (const [dir, modules, depth] of [
+    ["engine/ardiacore-linux/tests", ["test_import", "test_import_followups"], 2],
+    ["engine/patches/build/tests", ["test_linux_engine"], 2],
+    ["engine/ardiacore-desktop/tests", ["test_shared_ops"], 3],
+    ["engine/chromium/src/chrome/browser/ardia/tests", ["test_cli_media_lean", "test_cli_fastpaths", "test_cli_agentic_track_b"], 3],
+  ]) {
+    const targets = full.map((row) => row.split(" ")[2]).filter((target) => modules.includes(target.split(".")[0]));
+    assert.ok(targets.every((target) => target.split(".").length === depth && !target.endsWith(".py")));
+    const check = spawnSync("python3", ["-B", "-c", `
+import sys, unittest
+def cases(suite):
+    for item in suite:
+        if isinstance(item, unittest.TestSuite):
+            yield from cases(item)
+        else:
+            yield item.id()
+loader = unittest.TestLoader()
+expected = sorted(cases(loader.loadTestsFromNames(sys.argv[1].split())))
+actual = sorted(cases(loader.loadTestsFromNames(sys.argv[2:])))
+assert not loader.errors, loader.errors
+assert expected and expected == actual, (expected, actual)
+`, modules.join(" "), ...targets], { cwd: join(REPO, dir), encoding: "utf8" });
+    assert.equal(check.status, 0, check.stderr);
+  }
+});
