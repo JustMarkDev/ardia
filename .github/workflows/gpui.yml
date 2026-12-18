@@ -1006,16 +1006,37 @@ jobs:
       run:
         shell: bash
     steps:
-      - name: Exclude workspace and Cargo from Windows Defender
-        shell: powershell
+      - name: Start Windows Defender exclusions
+        shell: bash
         run: |
-          $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, $env:CARGO_HOME, $env:RUSTUP_HOME, $env:CARGO_TARGET_DIR, (Join-Path $env:USERPROFILE ".cargo"), (Join-Path $env:USERPROFILE ".rustup")) | Where-Object { $_ -and [System.IO.Path]::IsPathRooted($_) } | Select-Object -Unique
-          $processes = @("git.exe", "tar.exe", "zstd.exe", "python.exe", "cargo.exe", "rustc.exe", "rustup.exe", "rustdoc.exe", "lld-link.exe", "link.exe", "cl.exe")
+          trap 'echo "::warning::Could not start Defender setup"; exit 0' ERR
+          cd "$RUNNER_TEMP"
+          rm -f defender.pid defender.status defender.log
+          cat > defender-exclusions.ps1 <<'PS1'
+          $ErrorActionPreference = "Stop"
           try {
+            if ((Get-Service WinDefend -ErrorAction SilentlyContinue).Status -ne "Running") {
+              "Windows Defender is not running"
+              return
+            }
+            $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, $env:CARGO_HOME, $env:RUSTUP_HOME, $env:CARGO_TARGET_DIR, (Join-Path $env:USERPROFILE ".cargo"), (Join-Path $env:USERPROFILE ".rustup")) | Where-Object { $_ -and [System.IO.Path]::IsPathRooted($_) } | Select-Object -Unique
+            $processes = @("git.exe", "tar.exe", "zstd.exe", "python.exe", "cargo.exe", "rustc.exe", "rustup.exe", "rustdoc.exe", "lld-link.exe", "link.exe", "cl.exe")
             Add-MpPreference -ExclusionPath $paths -ExclusionProcess $processes -ErrorAction Stop
+            "Defender skips $($paths -join ', ') and $($processes.Count) tools"
           } catch {
-            Write-Host "Defender exclusions unavailable: $($_.Exception.Message)"
+            "::warning::Defender exclusions unavailable: $($_.Exception.Message)"
           }
+          PS1
+          cat > defender-worker.sh <<'BASH'
+          set -e
+          trap 'echo "$?" > defender.status.part && mv defender.status.part defender.status' EXIT
+          exec > defender.log 2>&1
+          winpid=$(cat "/proc/$$/winpid")
+          echo "$$ $winpid" > defender.pid.part
+          mv defender.pid.part defender.pid
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File defender-exclusions.ps1
+          BASH
+          nohup bash defender-worker.sh >/dev/null 2>&1 </dev/null &
       - name: Fast Git checkout
         run: |
           git config --global core.autocrlf false
@@ -1058,9 +1079,18 @@ jobs:
             /scripts/ci/tune-runner.sh
             /crates/
             !/crates/ardia-app/resources/*
-            /crates/ardia-app/resources/AppIcon.appiconset/
+            /crates/ardia-app/resources/AppIcon.appiconset/icon_128x128_2x.png
+            /crates/ardia-app/resources/AppIcon.appiconset/icon_512x512_2x.png
             /crates/ardia-app/resources/app-icons/
             /third_party/gpui/
+            !/third_party/gpui/gpui_apple/src/*
+            !/third_party/gpui/gpui_apple/test-fonts/
+            !/third_party/gpui/gpui_linux/src/*
+            !/third_party/gpui/gpui_linux/tests/fonts/
+            !/third_party/gpui/gpui_macos/src/*
+            !/third_party/gpui/gpui_wgpu/src/*
+            /third_party/gpui/*/src/gpui_*.rs
+            /third_party/gpui/gpui_apple/src/fast/rounded_clip_shader.rs
             /packages/core-rs/
             /packages/core/src/tlds.ts
             /packages/core/src/bangList.json
@@ -1075,6 +1105,31 @@ jobs:
             /scripts/linux/rpm/*.repo
             /scripts/release/windows-feeds.sh
             /scripts/windows/sign-update.mjs
+      - name: Wait for Windows Defender exclusions
+        shell: bash
+        run: |
+          trap 'echo "::warning::Defender setup unavailable"; exit 0' ERR
+          cd "$RUNNER_TEMP"
+          SECONDS=0
+          while [[ ! -f defender.status && $SECONDS -lt 15 ]]; do
+            sleep 0.25
+          done
+          if [[ -f defender.log ]]; then
+            cat defender.log || echo "::warning::Could not read Defender setup log"
+          fi
+          if [[ -f defender.status ]]; then
+            result=$(<defender.status)
+            if [[ "$result" != 0 ]]; then
+              echo "::warning::Defender setup exited with status $result"
+            fi
+          else
+            echo "::warning::Defender setup timed out after waiting 15 seconds"
+            if [[ -f defender.pid ]] && read -r pid winpid < defender.pid &&
+               [[ $pid =~ ^[1-9][0-9]*$ && $winpid =~ ^[1-9][0-9]*$ ]] &&
+               [[ $(cat "/proc/$pid/winpid" 2>/dev/null) == "$winpid" ]]; then
+              taskkill.exe //PID "$winpid" //T //F || echo "::warning::Could not stop Defender setup"
+            fi
+          fi
       - uses: ./.github/actions/tune-runner
       - id: env
         uses: ./.github/actions/rust-env

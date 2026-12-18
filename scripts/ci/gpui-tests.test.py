@@ -3966,6 +3966,42 @@ class WindowsArchiveTest(unittest.TestCase):
                 for path in retained + [untouched]:
                     self.assertTrue(path.exists(), path)
 
+    def test_windows_compiler_pruning_keeps_host_library_tests_and_build_script_outputs_fresh(self):
+        manifest = self.put("Cargo.toml", (
+            '[package]\nname="ardia-app-host"\nversion="0.1.0"\nedition="2021"\n'
+            '[lib]\ncrate-type=["cdylib","rlib"]\n'
+            '[[test]]\nname="fake_engine"\nharness=false\n'
+        ).encode())
+        self.put("src/lib.rs", b"#[test] fn launch() {}")
+        self.put("tests/fake_engine.rs", b"fn main() {}")
+        self.put("build.rs", (
+            'fn main() { let dir = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());'
+            'std::fs::write(dir.join("generated.d"), "required").unwrap(); }'
+        ).encode())
+        cargo = self.scratch_cargo([])
+        active = set()
+        pair = ("ardia-app-host", "fake_engine")
+        with patch.dict(os.environ, CARGO_INCREMENTAL="0"), patch.object(gpui, "capture", side_effect=cargo) as capture:
+            harnesses, tests = gpui.build_all_tests(
+                [], [pair], manifest_names={manifest: pair[0]}, active_artifacts=active,
+            )
+            self.assertIn(pair, harnesses)
+            self.assertIn("ardia_app_host", {entry[1] for entry in tests})
+            self.assertTrue(any(path.suffix in {".dylib", ".so", ".dll"} for path in active))
+            generated = next(self.target.rglob("generated.d"))
+            disposable = [path for path in self.target.rglob("*.d") if path != generated]
+            disposable.append(self.put("target/debug/deps/demo.rcgu.o"))
+            self.assertGreater(len(disposable), 1)
+            gpui.prune_windows_compiler_outputs(self.target)
+            self.assertTrue(generated.exists())
+            self.assertFalse(any(path.exists() for path in disposable))
+            for path in active:
+                self.assertTrue(path.exists(), path)
+            warm = [json.loads(line) for line in cargo(capture.call_args.args[0]).splitlines()]
+            for record in warm:
+                if record["reason"] == "compiler-artifact":
+                    self.assertTrue(record["fresh"], record)
+
     def test_cargo_recreates_standalone_app_without_relinking_on_warm_test_build(self):
         manifest = self.put("Cargo.toml", (
             '[package]\nname="ardia-app"\nversion="0.1.0"\nedition="2021"\n'

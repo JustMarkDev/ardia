@@ -930,10 +930,19 @@ test("GPUI Windows checks out compile inputs on the builder and selectors and ru
   ];
   const unrelated = ["assets/brand/icon.png", "apps/browser/src/probe.ts", "scripts/agent/run", ".github/workflows/gpui.yml"];
   const trackedPaths = new Set(files);
-  const embeds = inputs.flatMap((input) => input.reads).filter((path) => trackedPaths.has(path));
-  const required = [...new Set([...shared, ...sources, ...build, ...embeds])];
-  assert.deepEqual(selected("windows-build", [...required, ...unrelated]), required);
-  const selectors = sources.filter((path) => !path.startsWith("packages/") && !/^third_party\/gpui\/gpui_(apple|macos|linux|wgpu)\//.test(path));
+  const foreign = (path) => /^third_party\/gpui\/gpui_(apple|macos|linux|wgpu)\//.test(path);
+  const embeds = inputs.filter((input) => !foreign(input.file)).flatMap((input) => input.reads).filter((path) => trackedPaths.has(path));
+  const roots = sources.filter((path) => !foreign(path) || /\/(Cargo\.toml|src\/gpui_\w+\.rs|tests\/[^/]+\.rs)$/.test(path));
+  const required = [...new Set([...shared, ...roots, ...build, ...embeds,
+    "third_party/gpui/gpui_apple/src/fast/rounded_clip_shader.rs", "third_party/gpui/gpui_wgpu/src/gpui_wgpu.rs",
+    "crates/ardia-app/resources/AppIcon.appiconset/icon_128x128_2x.png",
+    "crates/ardia-app/resources/AppIcon.appiconset/icon_512x512_2x.png",
+  ])];
+  const excluded = files.filter((path) => (
+    (foreign(path) && /\/(src|test-fonts|tests\/fonts)\//.test(path)) || path.includes("/resources/AppIcon.appiconset/")
+  ) && !required.includes(path));
+  assert.deepEqual(selected("windows-build", [...required, ...excluded, ...unrelated]), required);
+  const selectors = sources.filter((path) => !path.startsWith("packages/") && !foreign(path));
   const tests = [...shared, ...selectors, ...runtime];
   assert.deepEqual(selected("windows", [...tests, ...build, ...unrelated]), tests);
 });
@@ -995,6 +1004,24 @@ test("Windows sparse checkouts keep build inputs separate from packaging and smo
   ];
   assert.deepEqual(selected("gpui-x64-build", [...build, ...packaging, ...excluded]), build);
   assert.deepEqual(selected("gpui-x64", [...packaging, "crates/ardia-app/src/main.rs", "scripts/ci/gpui-plan.py"]), packaging);
+});
+
+test("GPUI Windows overlaps the bounded Defender worker with checkout before restoring Cargo", () => {
+  const { steps } = YAML.parse(workflow("gpui.yml")).jobs["windows-build"];
+  const packaging = YAML.parse(workflow("windows.yml")).jobs["gpui-x64"].steps;
+  const start = steps.findIndex((step) => step.name === "Start Windows Defender exclusions");
+  const checkout = steps.findIndex((step) => step.uses?.startsWith("actions/checkout@"));
+  const wait = steps.findIndex((step) => step.name === "Wait for Windows Defender exclusions");
+  const rust = steps.findIndex((step) => step.uses === "./.github/actions/rust-env");
+  assert.ok(start >= 0 && start < checkout && checkout < wait && wait < rust);
+  assert.equal(steps[start].shell, "bash");
+  assert.match(steps[start].run, /Get-Service WinDefend/);
+  assert.match(steps[start].run, /Add-MpPreference -ExclusionPath \$paths -ExclusionProcess \$processes/);
+  assert.match(steps[start].run, /"cargo.exe", "rustc.exe"/);
+  const worker = (step) => step.run.slice(step.run.indexOf("cat > defender-worker.sh"));
+  assert.equal(worker(steps[start]), worker(packaging.find((step) => step.name === steps[start].name)));
+  assert.equal(steps[wait].run, packaging.find((step) => step.name === steps[wait].name).run);
+  assert.equal(steps[rust].with.use_lld, "true");
 });
 
 test("Windows packaging overlaps Defender with setup and bounds the wait before engine prep", () => {

@@ -459,6 +459,39 @@ test("rust-env keys Blacksmith main caches by Rust workspace git tree OIDs and k
   }
 });
 
+test("rust-env reports the Windows linker and prefers PATH, LLVM, then bundled LLD", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "windows linker "));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const llvm = join(dir, "Program Files/LLVM/bin");
+  const bin = join(dir, "bin");
+  for (const path of [llvm, bin, join(dir, "lib")]) mkdirSync(path, { recursive: true });
+  const script = runBlock(step(/name: Rust toolchain\n/).text).replaceAll("/c/Program Files/LLVM/bin", llvm);
+  writeExecutable(join(bin, "cat"), '#!/bin/bash\nexec /bin/cat "$@"\n');
+  writeExecutable(join(bin, "rustc"), '#!/bin/bash\necho "$HOME/lib"\n');
+  writeExecutable(join(bin, "cygpath"), '#!/bin/bash\necho "$2"\n');
+  writeFileSync(join(dir, "rust-toolchain.status"), "0");
+  const env = {
+    RUNNER_OS: "Windows", USE_LLD: "true", USE_MOLD: "false", HOME: dir, RUNNER_TEMP: dir,
+    PATH: bin, GITHUB_PATH: join(dir, "path"), GITHUB_ENV: join(dir, "env"),
+  };
+  const run = (linker, message) => {
+    writeFileSync(env.GITHUB_ENV, "");
+    const result = spawnSync("/bin/bash", ["-c", script], { encoding: "utf8", env });
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(result.stdout.includes(message), result.stdout);
+    assert.equal(readFileSync(env.GITHUB_ENV, "utf8"), linker ?
+      `CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=${linker}\nCARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_LINKER=${linker}\n` : "");
+  };
+  run("", "::warning::No lld-link or bundled rust-lld found");
+  writeExecutable(join(bin, "rust-lld.exe"), "#!/bin/bash\n");
+  run(`${dir}/lib/../bin/rust-lld.exe`, "rust-lld.exe (bundled, link flavor)");
+  writeExecutable(join(llvm, "lld-link.exe"), "#!/bin/bash\n");
+  writeExecutable(join(llvm, "lld-link"), "#!/bin/bash\n");
+  run("lld-link", `Windows MSVC linker: ${llvm}/lld-link`);
+  writeExecutable(join(bin, "lld-link"), "#!/bin/bash\n");
+  run("lld-link", `Windows MSVC linker: ${bin}/lld-link`);
+});
+
 test("rust-env excludes Windows Defender using native powershell instead of pwsh", () => {
   const defender = step(/name: Exclude Rust and the workspace from Windows Defender\n/);
   assert.match(defender.text, /^ {6}shell: powershell$/m);

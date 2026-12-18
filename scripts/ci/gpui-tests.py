@@ -394,6 +394,31 @@ def prune_stale_artifacts(active, directories=None):
         print(f"==> stopped Cargo cache pruning: {error}", flush=True)
 
 
+def prune_windows_compiler_outputs(debug):
+    sizes = {suffix: 0 for suffix in (".exe", ".dll", ".rlib", ".rmeta", "other")}
+    reclaimed = 0
+    for folder in (debug / "deps", *debug.glob("build/*/*/out")):
+        if not folder.is_dir() or folder.resolve() != folder:
+            continue
+        if folder.name == "out" and (
+            not (folder.parent / "fingerprint").is_dir() or (folder.parent / "run").exists()
+        ):
+            continue
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                if not entry.is_file(follow_symlinks=False):
+                    continue
+                size = entry.stat().st_size
+                if entry.name.endswith((".d", ".rcgu.o")):
+                    os.unlink(entry.path)
+                    reclaimed += size
+                else:
+                    suffix = os.path.splitext(entry.name)[1]
+                    sizes[suffix if suffix in sizes else "other"] += size
+    retained = ", ".join(f"{suffix} {size / 2**20:.1f} MiB" for suffix, size in sizes.items())
+    print(f"==> Windows compiler outputs: pruned {reclaimed / 2**20:.1f} MiB, retained {retained}", flush=True)
+
+
 def collect_artifacts(message, active):
     if message.get("reason") == "compiler-artifact":
         active.update(Path(name) for name in message.get("filenames", ()))
@@ -1932,6 +1957,10 @@ def build_windows_tests(
     doctests = run_doctests(pkg_flags, doc_packages, root=root) if doc_packages else (0, 0)
     if prune_stale:
         prune_stale_artifacts(active)
+        try:
+            prune_windows_compiler_outputs(target_root(root) / "debug")
+        except OSError as error:
+            print(f"==> stopped Windows compiler output pruning: {error}", flush=True)
     manifest = windows_tests_manifest(packages, harnesses, executables, standard, doctests, root, doctests_ran=bool(doc_packages))
     manifest["portable_packages"] = sorted(portable_packages)
     (out_dir / WINDOWS_TESTS_MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")

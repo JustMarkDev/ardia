@@ -327,8 +327,20 @@ runs:
             export PATH="/c/Program Files/LLVM/bin:$PATH"
           fi
           if command -v lld-link >/dev/null; then
-            echo "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=lld-link" >> "$GITHUB_ENV"
-            echo "CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_LINKER=lld-link" >> "$GITHUB_ENV"
+            linker=lld-link
+            echo "Windows MSVC linker: $(command -v lld-link)"
+          else
+            bundled="$(cygpath -u "$(rustc --print target-libdir)")/../bin/rust-lld.exe"
+            if [ -x "$bundled" ]; then
+              linker=$(cygpath -m "$bundled")
+              echo "Windows MSVC linker: $linker (bundled, link flavor)"
+            else
+              echo "::warning::No lld-link or bundled rust-lld found, using the default MSVC linker (link.exe)"
+            fi
+          fi
+          if [ -n "$linker" ]; then
+            echo "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$linker" >> "$GITHUB_ENV"
+            echo "CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_LINKER=$linker" >> "$GITHUB_ENV"
           fi
         fi
         rustc --version
