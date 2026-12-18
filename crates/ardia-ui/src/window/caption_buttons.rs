@@ -214,6 +214,7 @@ impl WindowFrame {
 
 pub fn titled_by_desktop(window: &Window) -> bool {
     window.window_decorations() == Decorations::Server
+        && super::client_frame::server_supplies_titlebar()
 }
 
 pub fn sides(platform: Platform, maximized: bool, frame: WindowFrame) -> Sides {

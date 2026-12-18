@@ -915,6 +915,18 @@ test("sidebar headers and tab strips take full screen from the live window frame
 
 const drawsCaptionButtons = /caption_buttons::(?:caption_buttons|window_controls|window_controls_at|strip_peek_window_controls|corner_captions)\(/;
 
+test("a server decoration alone never decides who supplies Linux window buttons", () => {
+  const source = maskLiterals(production(read(`${ui}/window/caption_buttons.rs`)));
+  const title = functionBody(source, "titled_by_desktop");
+  assert.ok(title);
+  assert.doesNotMatch(title, /^\{\s*window\.window_decorations\(\)\s*==\s*Decorations::Server\s*\}$/, "Wayland can negotiate Server without drawing a title bar");
+  for (const name of ["sides", "placement", "metrics_of"]) {
+    const body = functionBody(source, name);
+    assert.ok(body, name);
+    assert.doesNotMatch(body, /\bDecorations::Server\b|\.window_decorations\s*\(/, `${name} must follow the shared WindowFrame policy`);
+  }
+});
+
 test("every UI window that draws caption buttons redraws when the desktop's button layout changes", () => {
   const drawing = rust(ui).filter((path) => !path.endsWith("/window/caption_buttons.rs") && drawsCaptionButtons.test(production(read(path))));
   assert.ok(drawing.length >= 3, `expected the browser, Settings and Little Ardia windows to draw caption buttons, found ${drawing}`);

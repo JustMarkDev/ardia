@@ -1457,20 +1457,17 @@ longer reached from the GPUI app.
     With the address bar in a left sidebar and both groups, the right group sits at the sidebar's right end of the row
     atop it (`windowControlsInset`). A change wakes every window-settings hook (`onWindowChromeChange`). Traffic
     lights and Hidden ignore the layout.
-  - **Who draws the title bar.** In the GPUI app the browser, Settings and Little Ardia windows ask for client-side
-    decorations while Settings › Appearance › Window buttons is Native or Traffic lights, so Ardia draws the whole
-    frame, and server-side while it is From the desktop (`hidden`), so the desktop's own title bar and buttons take
-    over (`crates/ardia-ui/src/window/client_frame.rs`, `wanted_decorations`). A change of the setting asks again for
-    every open window (`follow_decorations`). The desktop has the last word, and each window follows its answer
-    (`WindowFrame` in `crates/ardia-ui/src/window/caption_buttons.rs`, from GPUI's `window_decorations()`): where it
-    decorates the window anyway (GPUI reports `Decorations::Server`: Hyprland, a tiled Sway window or a KWin
-    "no titlebar" rule, which draw no buttons, and on X11 a session with no compositor), Ardia draws no minimize,
-    maximize or close, as with Hidden, and the `…` stays where Hidden puts it, so a window never shows two rows of
-    controls (#8768, #7352). GNOME on Wayland has no xdg-decoration, so Ardia always draws the frame there, and From
-    the desktop shows no buttons at all. There is no list of desktop names: the old web UI's `XDG_CURRENT_DESKTOP`
-    tiling list and its `window_buttons_tiling_desktop` snapshot field are gone. Each window redraws when the
-    compositor's answer changes (the decoration configure fires GPUI's appearance callback). On Wayland, GPUI reports
-    the requested mode until the compositor's first answer arrives.
+  - **Who draws the title bar.** The browser, Settings and Little Ardia ask for client decorations for Native and
+    Traffic lights and server decorations for From the desktop (`hidden`). A setting change updates every open window
+    (`wanted_decorations` and `follow_decorations` in `crates/ardia-ui/src/window/client_frame.rs`). From the desktop
+    leaves the buttons entirely to the desktop. KDE Plasma can then draw one title bar, while GNOME on Wayland
+    without xdg-decoration shows no buttons (#8768, #7352).
+    On Wayland, xdg-decoration reports who owns the frame. Hyprland can answer `Server` without drawing any buttons.
+    Ardia keeps Native or Traffic lights in that case (#11507). A compositor that forces its own visible title bar
+    despite a client request can show two sets. Choose From the desktop there. On X11 without a compositor, GPUI
+    falls back to a window manager frame and Ardia suppresses its own buttons. `WindowFrame` in
+    `crates/ardia-ui/src/window/caption_buttons.rs` keeps layout and drawing in agreement. Resize edges and corner
+    radii always follow the actual decorations. A decoration configure fires GPUI's appearance callback to redraw.
   - **Resize edges.** A window that draws its own frame, isn't maximized or full screen and can be resized gets
     resize edges: 5 pt along each side and 10 pt squares at the corners, inside the window, skipping any edge the
     compositor reports as tiled (`resize_edges`). A press starts the compositor's own resize

@@ -58,7 +58,9 @@ These options are in **Settings › Appearance › Look**:
 
 ## Window buttons (Linux)
 
-On Linux, **Settings › Appearance › Window buttons** lets you choose who draws the window's buttons. **Native** (minimize, maximize and close in your desktop's order) and **Traffic lights** are Ardia's own, on a frame Ardia draws itself. **From the desktop** hands the title bar and its buttons to your desktop, where it draws them: KDE Plasma and most X11 window managers do, while GNOME, Hyprland and tiling desktops draw none, so there the window has no buttons.
+On Linux, choose **Settings › Appearance › Window buttons**. **Native** shows minimize, maximize and close in your desktop's order. **Traffic lights** puts the controls at the top left. Both work on Wayland even when the compositor manages the frame without drawing buttons, as on Hyprland.
+
+**From the desktop** leaves the buttons to your window manager. Choose it for KDE Plasma's own title bar. On desktops that draw no title bar, this option hides the buttons. On X11 without a compositor, the window manager always handles the title bar.
 
 ## Size and text
 
