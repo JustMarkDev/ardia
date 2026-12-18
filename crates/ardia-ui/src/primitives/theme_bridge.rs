@@ -5,7 +5,7 @@ use gpui::{
     ColorSpace, DEFAULT_GRAIN_SEED, GrainTexture, Hsla, Pixels, Point, Rgba, point, px,
 };
 
-pub const TRAFFIC_LIGHT_BUTTON: f32 = 14.0;
+pub const TRAFFIC_LIGHT_BUTTON: f32 = crate::window::caption_buttons::LIGHT;
 pub const TUCKED_TRAFFIC_LIGHTS_X: f32 = -120.0;
 
 pub const fn rgba(color: RgbaColor) -> Rgba {
@@ -584,9 +584,16 @@ pub fn blend_backdrops(
 }
 
 pub fn traffic_light_origin(center: [f32; 2]) -> Point<Pixels> {
-    let half = TRAFFIC_LIGHT_BUTTON / 2.0;
-    let scale = crate::scale::current();
-    point(px(center[0] * scale - half), px(center[1] * scale - half))
+    let half = px(TRAFFIC_LIGHT_BUTTON / 2.0);
+    point(
+        crate::scale::px(center[0]) - half,
+        crate::scale::px(center[1]) - half,
+    )
+}
+
+pub(crate) fn mac_traffic_lights_end(first_x: f32, gap: f32) -> f32 {
+    use crate::window::caption_buttons::LIGHT_PITCH;
+    first_x + (2.0 * LIGHT_PITCH + TRAFFIC_LIGHT_BUTTON / 2.0 + gap) / crate::scale::current()
 }
 
 pub fn tucked_traffic_lights(center_y: f32) -> Point<Pixels> {
@@ -1075,18 +1082,36 @@ mod tests {
         assert_eq!(fill.under, over(rgba(treatment.base_tint), panel));
     }
 
-    #[test]
-    fn mac_window_buttons_scale_the_center_but_keep_the_native_radius() {
-        for scale in [0.8, 0.9, 1.0, 1.1, 1.5] {
-            crate::scale::set(scale);
-            let origin = traffic_light_origin([1000.0, 24.0]);
-            assert_eq!(
-                origin,
-                point(px(1000.0 * scale - 7.0), px(24.0 * scale - 7.0))
-            );
-            assert!(tucked_traffic_lights(24.0).x + px(60.0) < px(0.0));
-        }
-        crate::scale::set(1.0);
+    #[gpui::test]
+    fn mac_window_buttons_scale_the_center_but_keep_the_native_radius(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::window::caption_buttons::WindowFrame;
+        use ardia_state::shortcuts::Platform;
+        use ardia_theme::layout::lights;
+
+        let _mac = crate::tests::support::DrawnPlatform::on(cx, Platform::Mac);
+        crate::scale::for_each_test_scale(|scale| {
+            for [x, y] in [
+                lights::CENTER,
+                lights::center(9.0, true),
+                lights::SETTINGS_CENTER,
+                lights::LITTLE_ARDIA_CENTER,
+            ] {
+                let origin = traffic_light_origin([x, y]);
+                assert_eq!(origin, point(px(x * scale - 7.0), px(y * scale - 7.0)));
+                let tucked = tucked_traffic_lights(y);
+                assert_eq!(tucked.y, origin.y);
+                assert!(tucked.x + px(60.0) < px(0.0));
+            }
+            let green = traffic_light_origin(lights::LITTLE_ARDIA_CENTER).x + px(60.0);
+            let back = crate::scale::px(crate::little_ardia::nav_left(WindowFrame::OWN));
+            assert!(close(
+                f32::from(back - green),
+                (59.0 * scale - 53.0).max(6.0)
+            ));
+            assert_eq!(crate::little_ardia::nav_left(WindowFrame::own(true)), 79.0);
+        });
     }
 
     #[test]

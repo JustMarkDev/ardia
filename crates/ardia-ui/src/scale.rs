@@ -76,6 +76,22 @@ pub fn logical_point(real: Point<Pixels>) -> (f32, f32) {
 }
 
 #[cfg(test)]
+pub(crate) fn for_each_test_scale(mut check: impl FnMut(f32)) {
+    struct Restore(f32);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            INTERFACE_SCALE.with(|cell| cell.set(self.0));
+        }
+    }
+
+    let _restore = Restore(current());
+    for scale in [0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5] {
+        INTERFACE_SCALE.with(|cell| cell.set(scale));
+        check(scale);
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -91,6 +107,7 @@ mod tests {
             logical_size(gpui::size(gpui::px(300.0), gpui::px(150.0))),
             (200.0, 100.0)
         );
+        assert_eq!(sanitize(0.75), 0.8);
         set(9.0);
         assert_eq!(current(), INTERFACE_SCALE_MAX as f32);
         set(f32::NAN);

@@ -1734,15 +1734,16 @@ pub fn fits_below_saved(fitted: [f32; 2], saved: [f64; 2]) -> bool {
 }
 
 pub fn nav_left(frame: crate::window::caption_buttons::WindowFrame) -> f32 {
-    let after_lights = ardia_theme::layout::lights::LITTLE_ARDIA_CENTER[0]
-        + 2.0 * TRAFFIC_LIGHT_PITCH
-        + NAV_CENTER_PAST_ZOOM
-        - SMALL_BAR_BUTTON / 2.0;
-    let after_buttons = crate::window::caption_buttons::utility_row_right(
-        ardia_theme::layout::lights::LITTLE_ARDIA_CENTER,
-        crate::window::caption_buttons::platform(),
-        frame,
-    ) + SMALL_BAR_GAP * 3.0;
+    let first = ardia_theme::layout::lights::LITTLE_ARDIA_CENTER;
+    let platform = crate::window::caption_buttons::platform();
+    let after_lights =
+        first[0] + 2.0 * TRAFFIC_LIGHT_PITCH + NAV_CENTER_PAST_ZOOM - SMALL_BAR_BUTTON / 2.0;
+    let gap = SMALL_BAR_GAP * 3.0;
+    let after_buttons = if platform == ardia_state::shortcuts::Platform::Mac && !frame.full_screen {
+        crate::primitives::theme_bridge::mac_traffic_lights_end(first[0], gap)
+    } else {
+        crate::window::caption_buttons::utility_row_right(first, platform, frame) + gap
+    };
     after_lights.max(after_buttons)
 }
 

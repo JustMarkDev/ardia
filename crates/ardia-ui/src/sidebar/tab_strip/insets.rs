@@ -1,9 +1,19 @@
+use crate::primitives::theme_bridge::mac_traffic_lights_end;
 use crate::sidebar::strip_layout::{CONTROLS_INSET, LIGHTS_GAP, TRAFFIC_LIGHTS_WIDTH};
 use crate::window::caption_buttons::WindowFrame;
 
+pub(super) fn strip_lights_width() -> f32 {
+    if crate::window::caption_buttons::platform() == ardia_state::shortcuts::Platform::Mac {
+        let first = ardia_theme::layout::lights::TOP_STRIP_CENTER[0];
+        TRAFFIC_LIGHTS_WIDTH.max(mac_traffic_lights_end(first, 0.0))
+    } else {
+        TRAFFIC_LIGHTS_WIDTH
+    }
+}
+
 pub fn strip_left(frame: WindowFrame, menu: bool) -> f32 {
     if !frame.full_screen {
-        TRAFFIC_LIGHTS_WIDTH + LIGHTS_GAP
+        strip_lights_width() + LIGHTS_GAP
     } else if menu {
         full_screen_menu_right(frame) + LIGHTS_GAP
     } else {

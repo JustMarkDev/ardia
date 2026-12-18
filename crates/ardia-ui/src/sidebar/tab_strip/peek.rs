@@ -4,9 +4,9 @@ use std::collections::HashMap;
 use ardia_state::WindowId;
 use gpui::{AnyElement, IntoElement, ParentElement, Styled, canvas, div, prelude::*};
 
+use super::insets::strip_lights_width;
 use crate::scale::px;
 use crate::sidebar::peek_backdrop::SidebarBackdrop;
-use crate::sidebar::strip_layout::TRAFFIC_LIGHTS_WIDTH;
 use crate::window::backdrop_fallback::PanelFallback;
 use crate::window::chrome::Chrome;
 use crate::window::layout::{ChromeLayout, Rect};
@@ -114,7 +114,7 @@ pub(super) fn forget(window: &WindowId) {
 }
 
 pub fn over_peek_edge(x: f32, y: f32, window_width: f32) -> bool {
-    (TRAFFIC_LIGHTS_WIDTH..window_width).contains(&x) && (0.0..PEEK_HOVER_HEIGHT).contains(&y)
+    (strip_lights_width()..window_width).contains(&x) && (0.0..PEEK_HOVER_HEIGHT).contains(&y)
 }
 
 fn over_peek(position: gpui::Point<gpui::Pixels>, rest: Rect, window_width: f32) -> bool {
@@ -125,7 +125,7 @@ fn over_peek(position: gpui::Point<gpui::Pixels>, rest: Rect, window_width: f32)
 
 pub fn over_peek_panel(x: f32, y: f32, rest: Rect) -> bool {
     let on_panel = (rest.x..=rest.right()).contains(&x) && (rest.y..rest.bottom()).contains(&y);
-    let bridging_from_the_edge = (TRAFFIC_LIGHTS_WIDTH.max(rest.x)..=rest.right()).contains(&x)
+    let bridging_from_the_edge = (strip_lights_width().max(rest.x)..=rest.right()).contains(&x)
         && (0.0..rest.y).contains(&y);
     on_panel || bridging_from_the_edge
 }
@@ -444,7 +444,7 @@ pub fn strip_peek(
                 .id("strip-peek-edge")
                 .debug_selector(|| "strip-peek-edge".into())
                 .absolute()
-                .left(px(TRAFFIC_LIGHTS_WIDTH))
+                .left(px(strip_lights_width()))
                 .right_0()
                 .top_0()
                 .h(px(PEEK_HOVER_HEIGHT))

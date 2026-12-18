@@ -65,6 +65,8 @@ pub const FULL_SCREEN_TOGGLE_X: f32 = 29.0;
 pub fn toggle_x(window_full_screen: bool) -> f32 {
     if window_full_screen {
         FULL_SCREEN_TOGGLE_X
+    } else if crate::window::caption_buttons::platform() == Platform::Mac {
+        TOOLS_TOGGLE_X.max(mac_lights_end() + TOOLS_PLATE / 2.0)
     } else {
         TOOLS_TOGGLE_X
     }
@@ -171,8 +173,7 @@ fn header_menu(c: &Chrome) -> bool {
 }
 
 pub(crate) fn mac_lights_end() -> f32 {
-    use crate::window::caption_buttons::{LIGHT, LIGHT_PITCH};
-    lights::X + (2.0 * LIGHT_PITCH + LIGHT / 2.0 + 6.0) / crate::scale::current()
+    crate::primitives::theme_bridge::mac_traffic_lights_end(lights::X, 6.0)
 }
 
 pub(crate) fn mac_lights_lead() -> f32 {
@@ -180,8 +181,8 @@ pub(crate) fn mac_lights_lead() -> f32 {
     (LIGHT / 2.0 + 6.0) / crate::scale::current()
 }
 
-fn mac_toggle_x() -> f32 {
-    TOOLS_TOGGLE_X.max(mac_lights_end() + TOOLS_PLATE / 2.0)
+fn mac_indicator_overhang() -> f32 {
+    (mac_lights_end() - INDICATOR_X).max(0.0)
 }
 
 fn dia_leading_overhang(c: &Chrome) -> f32 {
@@ -189,7 +190,7 @@ fn dia_leading_overhang(c: &Chrome) -> f32 {
         if c.layout.trailing {
             return 0.0;
         }
-        return (mac_lights_end() - INDICATOR_X).max(0.0);
+        return mac_indicator_overhang();
     }
     if corner_over_peek(c.layout).is_some()
         && strip_slot_empty(Platform::Linux, c.layout.window_frame)
@@ -550,6 +551,9 @@ fn nav_left_bound(toggle: bool, window_full_screen: bool) -> f32 {
     match (toggle, window_full_screen) {
         (true, _) => toggle_x(window_full_screen),
         (false, true) => FULL_SCREEN_TOGGLE_X - TOOLS_PITCH,
+        (false, false) if crate::window::caption_buttons::platform() == Platform::Mac => {
+            NAV_LEFT_WITHOUT_TOGGLE + mac_indicator_overhang()
+        }
         (false, false) => NAV_LEFT_WITHOUT_TOGGLE,
     }
 }
@@ -613,14 +617,17 @@ fn nav_last_center(width: f32) -> f32 {
 struct ArcNav {
     toggle: bool,
     at: f32,
+    indicator_left: f32,
     buttons: Vec<HeaderButton>,
     step: f32,
     plate: f32,
 }
 
-fn arc_incognito_left(toggle: bool, at: f32) -> f32 {
+fn arc_incognito_left(toggle: bool, at: f32, native: bool) -> f32 {
     if toggle {
         (at + TOOLS_PLATE / 2.0 + 6.0).max(INDICATOR_X)
+    } else if native {
+        INDICATOR_X + mac_indicator_overhang()
     } else {
         INDICATOR_X
     }
@@ -656,14 +663,10 @@ fn arc_nav_layout(c: &Chrome, show_incognito: bool) -> ArcNav {
     let toggle = shows_arc_toggle(c);
     let clear = arc_lights_hidden(c);
     let native = !clear && crate::window::caption_buttons::platform() == Platform::Mac;
-    let at = if native {
-        mac_toggle_x()
-    } else {
-        toggle_x(clear)
-    };
+    let at = toggle_x(clear);
+    let indicator_left = arc_incognito_left(toggle, at, native);
     let (buttons, step, plate) = if show_incognito {
-        let left = arc_incognito_left(toggle, at);
-        nav_buttons_fitting_from(width, left + INDICATOR_ICON_WIDTH + 6.0)
+        nav_buttons_fitting_from(width, indicator_left + INDICATOR_ICON_WIDTH + 6.0)
     } else if native {
         let left = if toggle {
             at + TOOLS_PLATE / 2.0 + TOOLS_TOGGLE_GAP
@@ -681,13 +684,14 @@ fn arc_nav_layout(c: &Chrome, show_incognito: bool) -> ArcNav {
     ArcNav {
         toggle,
         at,
+        indicator_left,
         plate,
         buttons,
         step,
     }
 }
 
-fn header_tools(c: &Chrome, show_incognito: bool) -> Vec<AnyElement> {
+fn header_tools(c: &Chrome, nav: ArcNav) -> Vec<AnyElement> {
     let p = c.p;
     let width = c.layout.sidebar_width;
     let minimal = minimal_parts_hidden(c);
@@ -697,7 +701,8 @@ fn header_tools(c: &Chrome, show_incognito: bool) -> Vec<AnyElement> {
         buttons,
         step,
         plate,
-    } = arc_nav_layout(c, show_incognito);
+        ..
+    } = nav;
     let right = c.layout.trailing;
     let last = nav_last_center(nav_width(c));
     let y = arc_row_y(c);
@@ -832,26 +837,23 @@ pub fn header(c: &Chrome) -> AnyElement {
     if arc {
         let show_incognito = crate::content::toolbar::incognito_cue_placement(c)
             == crate::content::toolbar::IncognitoCuePlacement::SidebarHeader;
-        let ArcNav {
-            toggle: has_toggle,
-            at,
-            buttons,
-            step,
-            plate,
-        } = arc_nav_layout(c, show_incognito);
-        let left = arc_incognito_left(has_toggle, at);
+        let nav = arc_nav_layout(c, show_incognito);
+        let left = nav.indicator_left;
         let has_nav = c.active.is_some()
             && !minimal_parts_hidden(c)
             && !ardia_theme::theme_look::hides("navButtons")
-            && !buttons.is_empty();
+            && !nav.buttons.is_empty();
         let right_bound = if has_nav {
-            nav_last_center(nav_width(c)) - (buttons.len() - 1) as f32 * step - plate / 2.0 - 6.0
+            nav_last_center(nav_width(c))
+                - (nav.buttons.len() - 1) as f32 * nav.step
+                - nav.plate / 2.0
+                - 6.0
         } else {
             nav_width(c) - HEADER_RIGHT
         };
         let room = (right_bound - left).max(0.0);
         return base
-            .children(header_tools(c, show_incognito))
+            .children(header_tools(c, nav))
             .when(show_incognito, |this| {
                 this.child(
                     div()
@@ -994,7 +996,7 @@ mod tests {
     #[test]
     fn the_incognito_icon_fits_beside_the_sidebar_button_in_the_narrowest_sidebar() {
         let width = ardia_theme::layout::SIDEBAR_MIN_WIDTH;
-        let left = arc_incognito_left(true, TOOLS_TOGGLE_X);
+        let left = arc_incognito_left(true, TOOLS_TOGGLE_X, true);
         let (buttons, _, _) = nav_buttons_fitting_from(width, left + INDICATOR_ICON_WIDTH + 6.0);
         assert!(buttons.is_empty());
         let room = width - HEADER_RIGHT - left;
@@ -1034,7 +1036,7 @@ mod tests {
 
     #[test]
     fn incognito_header_keeps_reload_before_back_and_forward() {
-        let left = arc_incognito_left(true, TOOLS_TOGGLE_X) + INDICATOR_ICON_WIDTH + 6.0;
+        let left = arc_incognito_left(true, TOOLS_TOGGLE_X, true) + INDICATOR_ICON_WIDTH + 6.0;
         let (one, _, _) = nav_buttons_fitting_from(left + TOOLS_EDGE + TOOLS_PLATE, left);
         assert_eq!(one, vec![HeaderButton::Reload]);
         let (two, _, _) = nav_buttons_fitting_from(left + TOOLS_EDGE + 2.0 * TOOLS_PLATE, left);
@@ -1093,12 +1095,78 @@ mod tests {
         assert_eq!(full.len(), 3);
     }
 
-    #[test]
-    fn mac_single_row_nav_fits_without_overlapping_lights_or_toggle() {
-        for scale in [0.8_f32, 0.9, 1.0, 1.1] {
-            crate::scale::set(scale);
+    #[gpui::test]
+    fn header_controls_clear_the_green_light_in_window_points(cx: &mut gpui::TestAppContext) {
+        use crate::primitives::theme_bridge::traffic_light_origin;
+        use crate::window::layout::{LayoutInput, chrome_layout};
+        use ardia_state::model::EffectiveLayout::{ArcSidebar, Sidebar};
+
+        for platform in [Platform::Mac, Platform::Linux, Platform::Windows] {
+            let _platform = crate::tests::support::DrawnPlatform::on(cx, platform);
+            crate::scale::for_each_test_scale(|scale| {
+                assert_eq!(toggle_x(true), 29.0);
+                if platform != Platform::Mac {
+                    assert_eq!(toggle_x(false), 102.75);
+                    assert_eq!(nav_left_bound(false, false), 63.75);
+                    assert_eq!(arc_incognito_left(false, toggle_x(false), false), 84.0);
+                    return;
+                }
+                let overhang = mac_indicator_overhang();
+                assert_eq!(nav_left_bound(false, false), 63.75 + overhang);
+                let indicator = arc_incognito_left(false, toggle_x(false), true);
+                assert_eq!(indicator, 84.0 + overhang);
+                let room = indicator_room(236.0, false) - overhang;
+                assert!((indicator + room - 228.0).abs() < 0.001);
+                for (layout, trailing, dock) in [
+                    (ArcSidebar, false, 1.0),
+                    (ArcSidebar, true, 1.0),
+                    (ArcSidebar, false, 0.0),
+                    (ArcSidebar, true, 0.0),
+                    (Sidebar, false, 1.0),
+                    (Sidebar, false, 0.0),
+                    (Sidebar, true, 1.0),
+                ] {
+                    let chrome = chrome_layout(LayoutInput {
+                        trailing,
+                        dock,
+                        peek: 1.0 - dock,
+                        ..LayoutInput::for_tests(layout)
+                    });
+                    let panel = chrome.shown_sidebar().unwrap();
+                    let (x, y) = if layout == Sidebar && trailing {
+                        (0.0, 0.0)
+                    } else {
+                        (panel.x, panel.y)
+                    };
+                    let origin = traffic_light_origin(chrome.lights.unwrap());
+                    let green = f32::from(origin.x) + 60.0;
+                    let center_y = if layout == ArcSidebar { 24.0 } else { 30.0 };
+                    assert_eq!(f32::from(origin.y), (y + center_y) * scale - 7.0);
+                    assert_eq!(f32::from(origin.x), (x + 25.0) * scale - 7.0);
+                    let gap = |left| f32::from(px(x + left)) - green;
+                    assert!((gap(mac_lights_end()) - 6.0).abs() < 0.001);
+                    if layout == ArcSidebar {
+                        let expected = (62.75 * scale - 53.0).max(6.0);
+                        let toggle = toggle_x(false) - TOOLS_PLATE / 2.0;
+                        assert!((gap(toggle) - expected).abs() < 0.001);
+                    } else if trailing {
+                        let toolbar = chrome.card.x + chrome.toolbar_lights_inset();
+                        assert!((gap(toolbar) - 6.0).abs() < 0.001);
+                    } else {
+                        let expected = (59.0 * scale - 53.0).max(6.0);
+                        assert!((gap(INDICATOR_X + overhang) - expected).abs() < 0.001);
+                    }
+                }
+            });
+        }
+    }
+
+    #[gpui::test]
+    fn mac_single_row_nav_fits_without_overlapping_lights_or_toggle(cx: &mut gpui::TestAppContext) {
+        let _mac = crate::tests::support::DrawnPlatform::on(cx, Platform::Mac);
+        crate::scale::for_each_test_scale(|scale| {
             let lights_end = mac_lights_end();
-            let toggle_center = mac_toggle_x();
+            let toggle_center = toggle_x(false);
             for toggle in [false, true] {
                 let left_bound = if toggle {
                     toggle_center + TOOLS_PLATE / 2.0 + TOOLS_TOGGLE_GAP
@@ -1138,7 +1206,6 @@ mod tests {
                     );
                 }
             }
-        }
-        crate::scale::set(1.0);
+        });
     }
 }

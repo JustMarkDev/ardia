@@ -897,6 +897,16 @@ test("the click chain rule rejects the raw double-click reads it targets", () =>
   }
 });
 
+test("native traffic lights scale both center coordinates before subtracting the fixed radius", () => {
+  const source = maskLiterals(production(read(`${ui}/primitives/theme_bridge.rs`)));
+  const body = functionBody(source, "traffic_light_origin")?.replace(/\s+/g, "");
+  assert.ok(body, "traffic_light_origin exists");
+  for (const axis of [0, 1]) {
+    assert.ok(body.includes(`crate::scale::px(center[${axis}])-`), "scale each axis before subtracting the AppKit radius");
+  }
+  assert.doesNotMatch(body, /(?<!scale::)px\(center\[/);
+});
+
 test("sidebar headers and tab strips take full screen from the live window frame", () => {
   const files = ["header.rs", "tab_strip.rs"].map((name) => `${ui}/sidebar/${name}`);
   const stale = files.filter((path) => /\.\s*is_full_screen\s*\(/.test(maskLiterals(production(read(path)))));
