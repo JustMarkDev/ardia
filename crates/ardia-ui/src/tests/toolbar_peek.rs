@@ -1,5 +1,3 @@
-use std::time::Instant;
-
 use ardia_state::Action;
 use ardia_state::model::TabLayout;
 use ardia_state::settings::SettingsPatch;
@@ -8,6 +6,7 @@ use gpui::{Modifiers, TestAppContext, point, px};
 use super::support::{Browser, InWindow, SteppedClock};
 use crate::UiHost;
 use crate::content::auto_hide::{GLIDE, PEEK_DELAY, STRIP_HEIGHT, UNPEEK_DELAY, with_motion};
+use crate::sidebar::motion_clock;
 
 #[gpui::test]
 fn the_hovered_toolbar_paints_and_takes_input_above_the_page(cx: &mut TestAppContext) {
@@ -20,6 +19,7 @@ fn the_hovered_compact_toolbar_paints_and_takes_input_above_the_page(cx: &mut Te
 }
 
 fn assert_toolbar_peek(cx: &mut TestAppContext, compact: bool) {
+    let _clock = SteppedClock::start();
     let browser = Browser::open(cx);
     let tab = browser.active();
     browser.host.set_native_views(
@@ -40,8 +40,8 @@ fn assert_toolbar_peek(cx: &mut TestAppContext, compact: bool) {
     browser.redraw(cx);
     with_motion(&browser.window, |motion| {
         assert!(motion.collapsed);
-        motion.start = Some(Instant::now() - GLIDE);
     });
+    motion_clock::advance(GLIDE);
     browser.redraw(cx);
 
     let page = browser.drawn(cx, "page");
@@ -60,8 +60,8 @@ fn assert_toolbar_peek(cx: &mut TestAppContext, compact: bool) {
     );
     with_motion(&browser.window, |motion| {
         assert!(motion.hover_since.is_some());
-        motion.hover_since = Some(Instant::now() - PEEK_DELAY);
     });
+    motion_clock::advance(PEEK_DELAY);
     browser.redraw(cx);
     assert_eq!(browser.bounds(cx, "toolbar"), Some(full));
     assert_eq!(browser.bounds(cx, "page"), Some(page));
@@ -103,8 +103,8 @@ fn assert_toolbar_peek(cx: &mut TestAppContext, compact: bool) {
     visual.simulate_mouse_move(page.center(), None, Modifiers::none());
     with_motion(&browser.window, |motion| {
         assert!(motion.leave_at.is_some());
-        motion.leave_at = Some(Instant::now() - UNPEEK_DELAY);
     });
+    motion_clock::advance(UNPEEK_DELAY);
     browser.redraw(cx);
     assert!(browser.bounds(cx, "toolbar").is_none());
     assert_eq!(browser.bounds(cx, "page"), Some(page));
@@ -116,6 +116,7 @@ fn assert_toolbar_peek(cx: &mut TestAppContext, compact: bool) {
 
 #[gpui::test]
 fn the_toolbar_can_shrink_above_a_bookmarks_bar(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let browser = Browser::open(cx);
     browser.patch(
         cx,
@@ -136,9 +137,7 @@ fn the_toolbar_can_shrink_above_a_bookmarks_bar(cx: &mut TestAppContext) {
     let bookmarks = browser.drawn(cx, "bookmarks-bar");
     browser.host.scroll_toolbar_down(&browser.active());
     browser.redraw(cx);
-    with_motion(&browser.window, |motion| {
-        motion.start = Some(Instant::now() - GLIDE);
-    });
+    motion_clock::advance(GLIDE);
     browser.redraw(cx);
 
     assert!(browser.bounds(cx, "toolbar").is_none());
@@ -165,7 +164,7 @@ fn scrolling_down_glides_the_toolbar_shut_on_its_own_frames(cx: &mut TestAppCont
         cx.run_until_parked();
         let mut frames = 0;
         for _ in 0..30 {
-            crate::sidebar::motion_clock::advance(GLIDE / 8);
+            motion_clock::advance(GLIDE / 8);
             frames += cx.in_window(browser.handle.into(), |_, window, cx| {
                 window.simulate_next_frame(cx)
             });
@@ -180,7 +179,7 @@ fn scrolling_down_glides_the_toolbar_shut_on_its_own_frames(cx: &mut TestAppCont
         browser.host.reveal_toolbar(&tab);
         cx.run_until_parked();
         for _ in 0..30 {
-            crate::sidebar::motion_clock::advance(GLIDE / 8);
+            motion_clock::advance(GLIDE / 8);
             cx.in_window(browser.handle.into(), |_, window, cx| {
                 window.simulate_next_frame(cx)
             });
@@ -192,7 +191,7 @@ fn scrolling_down_glides_the_toolbar_shut_on_its_own_frames(cx: &mut TestAppCont
 }
 
 fn assert_settled(browser: &Browser, cx: &mut TestAppContext) {
-    crate::sidebar::motion_clock::advance(GLIDE);
+    motion_clock::advance(GLIDE);
     let frames = cx.in_window(browser.handle.into(), |_, window, cx| {
         window.simulate_next_frame(cx)
     });
@@ -241,7 +240,7 @@ fn page_frame(browser: &Browser, cx: &mut TestAppContext) -> PageFrame {
 fn glide_frames(browser: &Browser, cx: &mut TestAppContext) -> Vec<PageFrame> {
     let mut frames = vec![page_frame(browser, cx)];
     for _ in 0..40 {
-        crate::sidebar::motion_clock::advance(GLIDE / 32);
+        motion_clock::advance(GLIDE / 32);
         cx.in_window(browser.handle.into(), |_, window, cx| {
             window.simulate_next_frame(cx)
         });

@@ -1,12 +1,10 @@
-use std::time::Instant;
-
 use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, TabId};
 use gpui::{Bounds, Pixels, ScrollDelta, ScrollEvent, TestAppContext, point, px};
 
-use super::support::{Browser, float_the_sidebar};
+use super::support::{Browser, SteppedClock, float_the_sidebar};
 use super::theme_layout::wear;
-use crate::content::auto_hide::{GLIDE, STRIP_HEIGHT, with_motion};
+use crate::content::auto_hide::{GLIDE, STRIP_HEIGHT};
 use crate::scale::points;
 use crate::sidebar::scroll_edge;
 use crate::window::layout::ChromeLayout;
@@ -182,6 +180,7 @@ fn an_arc_sidebar_whose_theme_hides_the_field_clips_scrolled_rows_below_its_head
 
 #[gpui::test]
 fn a_dia_sidebar_lifts_its_scrolled_list_to_the_full_toolbar_line(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     for compact in [false, true] {
         let browser = open_with_overflowing_tabs(cx);
         set(
@@ -215,9 +214,7 @@ fn a_dia_sidebar_lifts_its_scrolled_list_to_the_full_toolbar_line(cx: &mut TestA
 
         browser.host.scroll_toolbar_down(&browser.active());
         browser.redraw(cx);
-        with_motion(&browser.window, |motion| {
-            motion.start = Some(Instant::now() - GLIDE);
-        });
+        crate::sidebar::motion_clock::advance(GLIDE);
         settle(&browser, cx);
         let collapsed = layout(&browser, cx);
         assert_eq!(collapsed.toolbar, STRIP_HEIGHT, "compact {compact}");

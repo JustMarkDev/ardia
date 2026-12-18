@@ -574,8 +574,20 @@ test("the wall-clock pattern catches sleeps, elapsed reads and Instant::now", ()
   assert.doesNotMatch("let a = motion_clock::now(); motion_clock::since(a);", wallClock);
 });
 
-test("the tour, onboarding and top-strip motion tests step the motion clock instead of the wall clock", () => {
-  const paths = [`${ui}/onboarding/tour.rs`, `${ui}/tests/tool_tour.rs`, `${ui}/tests/onboarding_swipe.rs`, `${ui}/tests/pinned_folder_minus.rs`, `${ui}/tests/split_pane_replace.rs`, `${ui}/tests/strip_modes.rs`];
+test("the tour, onboarding, toolbar and tab motion tests step the motion clock instead of the wall clock", () => {
+  const paths = [
+    "onboarding/tour.rs",
+    "tests/tool_tour.rs",
+    "tests/onboarding_swipe.rs",
+    "tests/pinned_folder_minus.rs",
+    "tests/split_pane_replace.rs",
+    "tests/strip_modes.rs",
+    "tests/toolbar_motion.rs",
+    "tests/toolbar_peek.rs",
+    "tests/sidebar_scroll_clip.rs",
+    "tests/stationary_dock.rs",
+    "tests/stationary_strip.rs",
+  ].map((path) => `${ui}/${path}`);
   const offenders = paths.filter((path) => wallClock.test(withoutComments(read(path))));
   assert.deepEqual(offenders, [], "use motion_clock::step_by_hand and motion_clock::advance so a loaded machine cannot move the card between a click's aim and its press");
 });

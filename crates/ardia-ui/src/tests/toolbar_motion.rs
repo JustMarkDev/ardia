@@ -1,8 +1,11 @@
 use std::time::Duration;
 
+use ardia_state::model::TabLayout;
 use ardia_state::settings::SettingsPatch;
+use ardia_state::shortcuts::Platform;
 use gpui::TestAppContext;
 
+use super::corner_plate_overlays::{Drawn, desktops};
 use super::support::{Browser, SteppedClock};
 
 const STEP: Duration = Duration::from_millis(8);
@@ -53,6 +56,42 @@ fn largest_step(values: &[f32]) -> f32 {
         .windows(2)
         .map(|pair| (pair[1] - pair[0]).abs())
         .fold(0.0, f32::max)
+}
+
+#[gpui::test]
+fn the_url_field_glides_as_caption_buttons_move_to_the_corner(cx: &mut TestAppContext) {
+    for (desktop, platform, buttons) in
+        desktops()
+            .into_iter()
+            .chain([("macOS", Platform::Mac, None)])
+    {
+        let left = buttons.is_some_and(|layout| layout.left.iter().any(Option::is_some));
+        let _drawn = Drawn::on(platform, buttons);
+        let _clock = SteppedClock::start();
+        for layout in [TabLayout::Sidebar, TabLayout::Top] {
+            let browser = Browser::open(cx);
+            browser.patch(cx, SettingsPatch::new().set("addressBar", "toolbar"));
+            browser.set_tab_layout(cx, layout);
+            browser.redraw(cx);
+            for hiding in [true, false] {
+                let frames = through_a_dock_slide(&browser, cx, |browser, cx| {
+                    f32::from(browser.drawn(cx, "url-field").right())
+                });
+                let case = format!("{desktop}, {layout:?}, hiding={hiding}");
+                let moves = match platform {
+                    Platform::Windows => true,
+                    Platform::Linux => left || layout == TabLayout::Top,
+                    Platform::Mac => false,
+                };
+                if moves {
+                    glides(&case, &frames);
+                } else {
+                    assert_eq!(largest_step(&frames), 0.0, "{case}: {frames:?}");
+                }
+            }
+            browser.remove_window(cx);
+        }
+    }
 }
 
 #[gpui::test]

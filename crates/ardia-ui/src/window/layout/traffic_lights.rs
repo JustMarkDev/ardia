@@ -98,6 +98,22 @@ impl ChromeLayout {
         self.lights.is_some() && toolbar_owns_lights(self.trailing, self.layout)
     }
 
+    pub(crate) fn toolbar_corner_share(&self) -> f32 {
+        if let Some(strip) = self.strip {
+            let handoff = self
+                .caption_corner
+                .map_or(self.frame.inset, |corner| corner[1]);
+            let travel = (strip.bottom() - handoff).max(1.0);
+            ((strip.bottom() - self.card.y) / travel).clamp(0.0, 1.0)
+        } else if let Some(clip) = self.sidebar_clip.filter(|_| self.sidebar_width > 0.0) {
+            1.0 - clip.w / self.sidebar_width
+        } else if self.peek.is_some() && self.float_morph == 0.0 {
+            1.0
+        } else {
+            self.float_morph
+        }
+    }
+
     pub fn toolbar_lights_inset(&self) -> f32 {
         if self.lights_in_toolbar() {
             (crate::sidebar::header::mac_lights_end() - self.card.x).max(0.0)
