@@ -289,21 +289,39 @@ jobs:
           } >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         if: env.PACKAGE_BUILD == 'true'
-        with:
+        with: &windows-build-checkout
           persist-credentials: false
           fetch-depth: 1
           filter: blob:none
+          sparse-checkout-cone-mode: false
           sparse-checkout: |
-            .github/actions
-            crates
-            third_party
-            packages/core-rs
-            packages/core
-            apps/browser
-            engine/chromium/src/chrome/browser/ardia
-            engine/ardiacore/src/ardia/core
-            scripts/ci
-            scripts/windows
+            /Cargo.toml
+            /Cargo.lock
+            /rust-toolchain.toml
+            /.github/actions/rust-env/
+            /.github/actions/rust-cache-save/
+            /.github/actions/tune-runner/
+            /crates/
+            !/crates/*/tests/*/
+            !/crates/ardia-ui/src/tests/
+            !/crates/ardia-app/resources/*
+            /crates/ardia-app/resources/AppIcon.appiconset/
+            /crates/ardia-app/resources/app-icons/
+            /third_party/gpui/
+            /packages/core-rs/
+            /packages/core/src/tlds.ts
+            /packages/core/src/bangList.json
+            /apps/browser/official-plugins.json
+            /engine/chromium/src/chrome/browser/ardia/**/*.cc
+            /engine/chromium/src/chrome/browser/ardia/**/*.mm
+            /engine/ardiacore/src/ardia/core/**/*.cc
+            /engine/ardiacore/src/ardia/core/**/*.mm
+            /scripts/ci/gpui-cache-times.py
+            /scripts/ci/rustup.sh
+            /scripts/ci/tune-runner.sh
+            /scripts/windows/update-verify.ps1
+            /scripts/windows/vc-runtime.ps1
+            /scripts/windows/pe-imports.ps1
       - uses: ./.github/actions/tune-runner
         if: env.PACKAGE_BUILD == 'true'
       - id: env
@@ -447,14 +465,27 @@ jobs:
           } >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         if: env.PACKAGE_BUILD == 'true'
-        with:
+        with: &windows-package-checkout
           persist-credentials: false
           fetch-depth: 1
           filter: blob:none
+          sparse-checkout-cone-mode: false
           sparse-checkout: |
-            .github/actions
-            scripts
-            crates/ardia-app/resources
+            /version.env
+            /.github/actions/tune-runner/
+            /.github/actions/ubo/
+            /scripts/ci/tune-runner.sh
+            /scripts/lib/instance.mjs
+            /scripts/lib/launchEnv.mjs
+            /scripts/lib/pid.mjs
+            /scripts/verify-packaged-features.mjs
+            /scripts/windows/*.ps1
+            /scripts/windows/installer/
+            /scripts/windows/engine/prebuilt.json
+            /scripts/windows/engine/inputs/Ardia.ico
+            /scripts/windows/windows-update.pem
+            /crates/ardia-app/resources/ubo.sh
+            /crates/ardia-app/resources/extensions/ublock-lite-settings/
       - uses: ./.github/actions/tune-runner
         if: env.PACKAGE_BUILD == 'true'
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
@@ -724,14 +755,7 @@ jobs:
             echo "GIT_CONFIG_VALUE_3=0"
           } >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-          fetch-depth: 1
-          filter: blob:none
-          sparse-checkout: |
-            .github/actions
-            scripts
-            crates/ardia-app/resources
+        with: *windows-package-checkout
       - uses: ./.github/actions/tune-runner
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
@@ -885,21 +909,7 @@ jobs:
           } >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         if: env.PACKAGE_BUILD == 'true'
-        with:
-          persist-credentials: false
-          fetch-depth: 1
-          filter: blob:none
-          sparse-checkout: |
-            .github/actions
-            crates
-            third_party
-            packages/core-rs
-            packages/core
-            apps/browser
-            engine/chromium/src/chrome/browser/ardia
-            engine/ardiacore/src/ardia/core
-            scripts/ci
-            scripts/windows
+        with: *windows-build-checkout
       - uses: ./.github/actions/tune-runner
         if: env.PACKAGE_BUILD == 'true'
       - id: env
@@ -1069,14 +1079,7 @@ jobs:
           } >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         if: env.PACKAGE_BUILD == 'true'
-        with:
-          persist-credentials: false
-          fetch-depth: 1
-          filter: blob:none
-          sparse-checkout: |
-            .github/actions
-            scripts
-            crates/ardia-app/resources
+        with: *windows-package-checkout
       - uses: ./.github/actions/tune-runner
         if: env.PACKAGE_BUILD == 'true'
       - if: env.PACKAGE_BUILD == 'true'

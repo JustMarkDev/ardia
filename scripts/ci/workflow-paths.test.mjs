@@ -569,6 +569,61 @@ test("Linux GPUI consumers wait only for their own architecture's build", () => 
   }
 });
 
+test("Windows sparse checkouts keep build inputs separate from packaging and smoke inputs", (t) => {
+  const { jobs } = YAML.parse(workflow("windows.yml"));
+  const dir = mkdtempSync(join(tmpdir(), "windows-checkout-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const checkout = (id) => jobs[id].steps.find((step) => step.uses?.startsWith("actions/checkout@")).with;
+  const selected = (id, paths) => {
+    const rules = join(dir, id);
+    assert.equal(checkout(id)["sparse-checkout-cone-mode"], false);
+    writeFileSync(rules, checkout(id)["sparse-checkout"]);
+    const result = spawnSync("git", ["sparse-checkout", "check-rules", "--no-cone", "--rules-file", rules], {
+      cwd: REPO, input: paths.join("\n") + "\n", encoding: "utf8",
+    });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim().split("\n");
+  };
+  assert.deepEqual(checkout("gpui-arm64-build"), checkout("gpui-x64-build"));
+  for (const id of ["gpui-arm64", "gpui-x64-smoke"]) assert.deepEqual(checkout(id), checkout("gpui-x64"));
+  const build = [
+    "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "packages/core-rs/Cargo.toml", "third_party/gpui/gpui/Cargo.toml",
+    "scripts/ci/rustup.sh", "scripts/ci/gpui-cache-times.py", "scripts/windows/vc-runtime.ps1",
+    "scripts/windows/pe-imports.ps1", "scripts/windows/update-verify.ps1", "apps/browser/official-plugins.json",
+    "packages/core/src/tlds.ts", "packages/core/src/bangList.json", "crates/ardia-app-host/resources/app-host.rc",
+    "crates/ardia-app/resources/app-icons/daylight.png", "crates/ardia-app/resources/AppIcon.appiconset/icon_128x128_2x.png",
+    "engine/chromium/src/chrome/browser/ardia/subdir/service.cc", "engine/ardiacore/src/ardia/core/service.mm",
+  ];
+  const packaging = [
+    "scripts/windows/installer/Ardia.iss", "scripts/windows/engine/inputs/Ardia.ico", "scripts/windows/engine/prebuilt.json",
+    "scripts/windows/installer-check.ps1", "scripts/lib/pid.mjs", "scripts/lib/launchEnv.mjs",
+    "scripts/windows/windows-update.pem", "scripts/verify-packaged-features.mjs", "scripts/lib/instance.mjs",
+    "crates/ardia-app/resources/ubo.sh", "crates/ardia-app/resources/extensions/ublock-lite-settings/manifest.json",
+  ];
+  assert.deepEqual(selected("gpui-x64-build", [...build, ...packaging, "apps/browser/src/probe.ts"]), build);
+  assert.deepEqual(selected("gpui-x64", [...packaging, "crates/ardia-app/src/main.rs", "scripts/ci/gpui-plan.py"]), packaging);
+});
+
+test("Windows skips installer compression only for unversioned runs", () => {
+  const { jobs } = YAML.parse(workflow("windows.yml"));
+  for (const cpu of ["x64", "arm64"]) {
+    const installer = jobs[`gpui-${cpu}`].steps.find((step) => step.id === "installer");
+    assert.equal(installer.env.RELEASE_VERSION, "${{ inputs.version }}");
+    assert.deepEqual(installer.run.split("\n").filter((line) => line.includes("FastCompression")), [
+      "if (-not $env:RELEASE_VERSION) { $installerParams.FastCompression = $true }",
+    ]);
+  }
+  const make = repoFile("scripts/windows/make-installer.ps1");
+  assert.deepEqual(make.split("\n").filter((line) => /\/D(CompressionLevel|SolidCompressionMode|NoLzmaThreads)/.test(line)), [
+    '  if ($FastCompression) { $isccArgs += @("/DCompressionLevel=none", "/DSolidCompressionMode=no", "/DNoLzmaThreads") }',
+  ]);
+  const template = repoFile("scripts/windows/installer/Ardia.iss");
+  assert.match(template, /^#define CompressionLevel "lzma2\/max"$/m);
+  assert.match(template, /^#define SolidCompressionMode "yes"$/m);
+  assert.match(template, /^Compression=\{#CompressionLevel\}$/m);
+  assert.match(template, /^SolidCompression=\{#SolidCompressionMode\}$/m);
+});
+
 test("linux.yml and windows.yml skip the package build of a regular pull request on a free runner and keep the job green", () => {
   for (const [name, jobs] of [
     ["linux.yml", [["gpui-x64", "package_build", "blacksmith-8vcpu-ubuntu-2404"], ["gpui-arm64", "package_build", "blacksmith-16vcpu-ubuntu-2404-arm"]]],

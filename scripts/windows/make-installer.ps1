@@ -60,7 +60,7 @@ try {
   Write-GpuiManifest $sourceRoot $manifest
   Write-Host "make-installer: GPUI ships $(@(Get-Content -LiteralPath $manifest | Where-Object { $_ }).Count) files of its own, listed in $($GpuiLayout.Manifest)"
   $isccArgs = @("/Q", "/DSource=$sourceRoot", "/DOut=$outRoot", "/DCpu=$Cpu", "/DAllowed=$($allowed[$Cpu])", "/DVersion=$Version", "/DIcon=$icon", "/DRetiredList=$retired", "/DKeptList=$kept", "/DShellManifest=$manifest")
-  if ($FastCompression) { $isccArgs += @("/DCompressionLevel=zip/1", "/DSolidCompressionMode=no", "/DNoLzmaThreads") }
+  if ($FastCompression) { $isccArgs += @("/DCompressionLevel=none", "/DSolidCompressionMode=no", "/DNoLzmaThreads") }
   $isccArgs += $script
   & $iscc @isccArgs
   if ($LASTEXITCODE -ne 0) { throw "ISCC exited with $LASTEXITCODE" }
