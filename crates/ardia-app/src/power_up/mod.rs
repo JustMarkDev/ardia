@@ -1,12 +1,6 @@
-#[cfg(target_os = "macos")]
-#[path = "power_up/macos.rs"]
+#[cfg_attr(target_os = "macos", path = "macos.rs")]
+#[cfg_attr(not(target_os = "macos"), path = "stub.rs")]
 mod platform;
-#[cfg(not(target_os = "macos"))]
-#[path = "power_up/other.rs"]
-mod platform;
-
-#[cfg(target_os = "macos")]
-mod metal;
 
 use platform::{Job, work};
 use std::collections::VecDeque;
@@ -214,13 +208,3 @@ mod tests {
         assert_eq!(halo_colors(&one), [one[0], one[0]]);
     }
 }
-
-#[cfg(all(test, target_os = "macos"))]
-#[path = "power_up/tests/glow_pixels.rs"]
-mod glow_pixels;
-#[cfg(all(test, target_os = "macos"))]
-#[path = "power_up/tests/glow_timing.rs"]
-mod glow_timing;
-#[cfg(all(test, target_os = "macos"))]
-#[path = "power_up/tests/rays.rs"]
-mod rays;

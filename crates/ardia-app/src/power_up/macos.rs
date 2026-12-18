@@ -2,7 +2,20 @@ use std::sync::Arc;
 #[cfg(test)]
 use std::time::Instant;
 
-use super::{Clip, PowerUpRequest, metal};
+use super::*;
+
+#[path = "metal.rs"]
+mod metal;
+
+#[cfg(test)]
+#[path = "tests/glow_pixels.rs"]
+mod glow_pixels;
+#[cfg(test)]
+#[path = "tests/glow_timing.rs"]
+mod glow_timing;
+#[cfg(test)]
+#[path = "tests/rays.rs"]
+mod rays;
 
 pub(super) const RENDERED_AHEAD: usize = 2;
 

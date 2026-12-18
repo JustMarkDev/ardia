@@ -131,7 +131,7 @@ const REVIEWED: &[(&str, &str)] = &[
     ("plugins/official/fetch.rs download thread", "no-telemetry"),
     ("plugins/v3/mod.rs watch_theme executor", "no-telemetry"),
     ("plugins/v3/ui.rs install executor", "per-event"),
-    ("power_up.rs start thread", "no-telemetry"),
+    ("power_up/mod.rs start thread", "no-telemetry"),
     ("profiling.rs watch_app_active block", "no-telemetry"),
     ("recorder.rs drive executor", "per-event"),
     ("report.rs finish_trace thread", "no-telemetry"),
@@ -213,8 +213,8 @@ const REVIEWED: &[(&str, &str)] = &[
         "per-event",
     ),
     ("tab_lifecycle.rs start_tab_lifecycle thread", "per-event"),
-    ("telemetry.rs warm_off_main thread", "no-telemetry"),
-    ("telemetry.rs warm_off_main thread", "no-telemetry"),
+    ("telemetry/mod.rs warm_off_main thread", "no-telemetry"),
+    ("telemetry/mod.rs warm_off_main thread", "no-telemetry"),
     ("text_services.rs install executor", "per-event"),
     ("webkit/certs.rs save_transport thread", "no-telemetry"),
     (
@@ -359,7 +359,7 @@ const REVIEWED_QUEUES: &[(&str, &str)] = &[
     ("plugins/v3/inspector/audit.rs entries", "data"),
     ("plugins/v3/inspector/ledger.rs tail", "data"),
     ("plugins/v3/journal.rs pending", "data"),
-    ("power_up.rs frames", "data"),
+    ("power_up/mod.rs frames", "data"),
     ("program_control.rs queue", "token-captured"),
     ("shell/images.rs waiters", "data"),
     ("strip_follow.rs echoes", "data"),
@@ -377,7 +377,7 @@ const REVIEWED_QUEUES: &[(&str, &str)] = &[
     ("control_events.rs held_navigations", "token-captured"),
     ("control_events.rs pending_replay", "token-captured"),
     ("import_run/mod.rs Pending", "data"),
-    ("power_up.rs WORKER", "no-telemetry"),
+    ("power_up/mod.rs WORKER", "no-telemetry"),
     ("recorder.rs PENDING_CLOSE", "data"),
     ("recorder.rs withheld", "data"),
     ("report.rs queue", "no-telemetry"),
@@ -404,11 +404,11 @@ const REVIEWED_SAMPLES: &[(&str, &str)] = &[
     ("gpu_access.rs watch_later current", "current-period"),
     ("live/mod.rs worker current", "current-period"),
     (
-        "telemetry.rs share_native_consent current",
+        "telemetry/macos.rs share_native_consent current",
         "current-period",
     ),
-    ("telemetry.rs start current", "current-period"),
-    ("telemetry.rs start current", "current-period"),
+    ("telemetry/mod.rs start current", "current-period"),
+    ("telemetry/mod.rs start current", "current-period"),
 ];
 
 const PIN_IGNORING: &[&str] = &["consent_now(", "consent_epoch(", "current_period("];

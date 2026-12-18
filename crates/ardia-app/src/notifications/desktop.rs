@@ -6,11 +6,7 @@ pub fn system(background: bool, responder: Option<Responder>) -> Arc<dyn Notifie
     if background {
         return Arc::new(Silent);
     }
-    #[cfg(target_os = "linux")]
-    let notifier = super::freedesktop::DesktopNotifications::answering(responder, None);
-    #[cfg(windows)]
-    let notifier = super::toast::DesktopNotifications::answering(responder);
-    Arc::new(notifier)
+    Arc::new(super::notifier(responder))
 }
 
 pub const MAX_TITLE_BYTES: usize = 1024;
@@ -48,10 +44,10 @@ pub(super) struct PostCancellation(std::sync::atomic::AtomicU8);
 
 impl PostCancellation {
     const WAITING: u8 = 0;
-    const CANCELLED: u8 = 1;
+    pub(super) const CANCELLED: u8 = 1;
     const COMMITTED: u8 = 3;
 
-    fn advance(&self, state: u8) -> bool {
+    pub(super) fn advance(&self, state: u8) -> bool {
         use std::sync::atomic::Ordering::Relaxed;
         self.0
             .compare_exchange(Self::WAITING, state, Relaxed, Relaxed)
@@ -66,23 +62,11 @@ impl PostCancellation {
         self.advance(Self::COMMITTED)
     }
 
+    pub(super) fn state(&self) -> u8 {
+        self.0.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     pub(super) fn explicitly_cancelled(&self) -> bool {
-        self.0.load(std::sync::atomic::Ordering::Relaxed) == Self::CANCELLED
-    }
-}
-
-#[cfg(target_os = "linux")]
-impl PostCancellation {
-    const REMOVED: u8 = 2;
-
-    pub(super) fn remove(&self) {
-        self.advance(Self::REMOVED);
-    }
-
-    pub(super) fn cancelled(&self) -> bool {
-        matches!(
-            self.0.load(std::sync::atomic::Ordering::Relaxed),
-            Self::CANCELLED | Self::REMOVED
-        )
+        self.state() == Self::CANCELLED
     }
 }

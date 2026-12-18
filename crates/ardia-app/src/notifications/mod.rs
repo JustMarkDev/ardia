@@ -1,27 +1,15 @@
 pub use ardia_webkit::notification::*;
 
-#[cfg(any(target_os = "linux", windows))]
-mod desktop;
-#[cfg(any(target_os = "linux", windows))]
-pub use desktop::*;
+#[cfg_attr(target_os = "linux", path = "linux.rs")]
+#[cfg_attr(target_os = "macos", path = "macos.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
+#[cfg_attr(
+    not(any(target_os = "linux", target_os = "macos", windows)),
+    path = "stub.rs"
+)]
+mod platform;
 
-#[cfg(target_os = "linux")]
-#[path = "notifications_freedesktop.rs"]
-pub mod freedesktop;
-
-#[cfg(windows)]
-#[path = "notifications_toast.rs"]
-pub mod toast;
-
-#[cfg(target_os = "macos")]
-mod macos;
-#[cfg(target_os = "macos")]
-pub use macos::{install_responder, system};
-
-#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
-pub fn system(_background: bool, _responder: Option<Responder>) -> std::sync::Arc<dyn Notifier> {
-    std::sync::Arc::new(Silent)
-}
+pub use platform::*;
 
 pub type PostFailure = PostDone;
 

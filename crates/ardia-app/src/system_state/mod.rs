@@ -1,21 +1,16 @@
-#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
-#[path = "system_state/fallback.rs"]
+#[cfg_attr(target_os = "linux", path = "linux.rs")]
+#[cfg_attr(target_os = "macos", path = "macos.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
+#[cfg_attr(
+    not(any(target_os = "linux", target_os = "macos", windows)),
+    path = "stub.rs"
+)]
 mod platform;
-#[cfg(target_os = "linux")]
-#[path = "system_state/linux.rs"]
-mod platform;
-#[cfg(target_os = "macos")]
-#[path = "system_state/macos.rs"]
-mod platform;
-#[cfg(windows)]
-#[path = "system_state/windows.rs"]
-mod platform;
+
 #[cfg(any(windows, test))]
 mod windows_values;
 
-#[cfg(target_os = "linux")]
-pub(crate) use platform::kib_bytes;
-pub use platform::{read, trim_process_memory};
+pub use platform::*;
 #[cfg(any(windows, test))]
 pub(crate) use windows_values::{windows_memory_pressure, windows_power_state};
 
@@ -235,18 +230,6 @@ mod tests {
         assert!(!low_power_forced(false, Some("lowPowerMode")));
     }
 
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn this_mac_reports_its_memory() {
-        let state = read();
-        assert!(state.physical_memory > 1 << 30);
-        assert!(
-            state
-                .battery_level
-                .is_none_or(|level| (0.0..=1.5).contains(&level))
-        );
-    }
-
     #[test]
     fn watch_hub_notifies_only_on_state_change_and_unsubscribes() {
         let initial = SystemState {
@@ -437,17 +420,5 @@ mod tests {
         assert_eq!(windows_power_state(0, 2, 18, 1), (true, Some(0.18), true));
         assert_eq!(windows_power_state(1, 255, 100, 1), (false, None, true));
         assert_eq!(windows_power_state(0, 1, 101, 0), (true, None, false));
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn this_windows_pc_reports_its_memory() {
-        let state = read();
-        assert!(state.physical_memory > 1 << 30);
-        assert!(
-            state
-                .battery_level
-                .is_none_or(|level| (0.0..=1.0).contains(&level))
-        );
     }
 }

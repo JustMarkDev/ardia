@@ -309,3 +309,15 @@ pub(super) fn start_notifications() -> bool {
     std::mem::forget(low_power_block);
     true
 }
+
+#[cfg(test)]
+#[test]
+fn this_mac_reports_its_memory() {
+    let state = read();
+    assert!(state.physical_memory > 1 << 30);
+    assert!(
+        state
+            .battery_level
+            .is_none_or(|level| (0.0..=1.5).contains(&level))
+    );
+}

@@ -152,7 +152,7 @@ pub fn read() -> SystemState {
     }
 }
 
-pub fn start_notifications() -> bool {
+pub(super) fn start_notifications() -> bool {
     let Some(low) = low_memory_handle() else {
         return false;
     };
@@ -221,4 +221,16 @@ pub fn trim_process_memory(_engine_trimmed: bool) {
             HeapCompact(heap, 0);
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn this_windows_pc_reports_its_memory() {
+    let state = read();
+    assert!(state.physical_memory > 1 << 30);
+    assert!(
+        state
+            .battery_level
+            .is_none_or(|level| (0.0..=1.0).contains(&level))
+    );
 }

@@ -37,7 +37,7 @@ class NotificationTests(unittest.TestCase):
 
     def test_the_reply_and_event_shapes_are_the_macs(self):
         notifications = (
-            (REPO / 'crates/ardia-app/src/notifications.rs').read_text()
+            (REPO / 'crates/ardia-app/src/notifications/mod.rs').read_text()
             + '\n'
             + (REPO / 'crates/ardia-webkit/src/notification.rs').read_text()
         )
