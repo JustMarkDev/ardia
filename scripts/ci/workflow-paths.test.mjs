@@ -319,6 +319,8 @@ test("gpui.yml builds GPUI Linux once on an 8-vCPU Blacksmith runner with mold a
   const linuxTest = text.match(/^  linux-test:\n((?: {4}[^\n]*\n|\n)+)/m)?.[1];
   assert.ok(linuxTest, "gpui.yml has a linux-test shard job");
   assert.match(linuxTest, /^    runs-on: ubuntu-24\.04$/m);
+  assert.match(linuxTest, /^        shard: \$\{\{ fromJSON\(needs\.plan\.outputs\.linux_shards\) \}\}$/m);
+  assert.match(linuxTest, /^          SHARD: \$\{\{ matrix\.shard \}\}\/\$\{\{ strategy\.job-total \}\}$/m);
   assert.match(linuxTest, /^          name: gpui-report-linux-\$\{\{ matrix\.shard \}\}$/m);
   const lint = text.match(/^  lint:\n((?: {4}[^\n]*\n|\n)+)/m)?.[1];
   assert.match(lint, /^    runs-on: blacksmith-4vcpu-ubuntu-2404$/m);

@@ -458,15 +458,28 @@ jobs:
           restore-keys: |
             apt-v1-ubuntu-24.04-x86_64-gpui-runtime-${{ steps.apt-meta.outputs.hash }}-
             apt-v1-ubuntu-24.04-x86_64-gpui-runtime-
+      - uses: ./.github/actions/tune-runner
+        with:
+          eatmydata: "true"
       - name: Start Linux runtime packages
         env:
           PACKAGES: ${{ steps.apt-meta.outputs.packages }}
         run: |
           set -euo pipefail
+          echo "LD_PRELOAD=" >> "$GITHUB_ENV"
           log="$RUNNER_TEMP/apt-runtime.log"
           status="$RUNNER_TEMP/apt-runtime.status"
           runner="$RUNNER_TEMP/apt-runtime.sh"
           rm -f "$log" "$status" "$status.part"
+          if [[ ${LD_PRELOAD:-} == *libeatmydata* ]]; then
+            bin=$(mktemp -d "$RUNNER_TEMP/apt-bin.XXXXXX")
+            cat >"$bin/sudo" <<'EOF'
+          #!/bin/bash
+          exec /usr/bin/sudo LD_PRELOAD="${LD_PRELOAD%%:*}" "$@"
+          EOF
+            chmod +x "$bin/sudo"
+            export PATH="$bin:$PATH"
+          fi
           cat >"$runner" <<'EOF'
           rc=0
           read -ra pkgs <<<"$PACKAGES"

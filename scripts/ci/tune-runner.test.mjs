@@ -177,17 +177,22 @@ test("tune-runner.sh detects Windows CPU fallback and skips Linux sysctls", () =
   );
 });
 
-test("durability test, live smoke, release, and ASan jobs never enable eatmydata so LD_PRELOAD stays clean", () => {
+test("GPUI shards clear eatmydata after package setup and smoke, release, and ASan jobs keep it disabled", () => {
   const load = (name) => YAML.parse(readFileSync(join(REPO, ".github/workflows", name), "utf8"));
   const eatmydataValues = (job) =>
     (job.steps || [])
       .filter((step) => step && step.uses === "./.github/actions/tune-runner")
       .map((step) => String(step.with?.eatmydata ?? "false"));
 
-  const gpui = load("gpui.yml");
-  assert.ok(gpui.jobs["linux-test"], "gpui.yml defines linux-test");
-  for (const val of eatmydataValues(gpui.jobs["linux-test"])) {
-    assert.equal(val, "false", "gpui.yml linux-test must not preload eatmydata");
+  const shards = load("gpui.yml").jobs["linux-test"];
+  assert.deepEqual(eatmydataValues(shards), ["true"]);
+  const tune = shards.steps.findIndex((step) => step.uses === "./.github/actions/tune-runner");
+  const install = shards.steps[tune + 1];
+  assert.equal(install.name, "Start Linux runtime packages");
+  assert.match(install.run, /sudo LD_PRELOAD="\$\{LD_PRELOAD%%:\*\}"/);
+  assert.match(install.run, /echo "LD_PRELOAD=" >> "\$GITHUB_ENV"/);
+  for (const name of ["Portable tests and harnesses", "Linux shadow knockout"]) {
+    assert.ok(shards.steps.findIndex((step) => step.name === name) > tune + 1);
   }
 
   const linux = load("linux.yml");

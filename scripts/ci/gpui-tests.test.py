@@ -1018,6 +1018,10 @@ class RunnerTest(unittest.TestCase):
         self.assertCountEqual((j.identity(n) for shard in shards for j in shard for n in j.names), expected)
         weights = [sum(j.weight for j in shard) for shard in shards]
         self.assertLessEqual(max(weights) - min(weights), 4)
+        full_shards = [gpui.shard_libtest_jobs(jobs, i, 8) for i in range(1, 9)]
+        self.assertCountEqual((j.identity(n) for shard in full_shards for j in shard for n in j.names), expected)
+        full_weights = [sum(j.weight for j in shard) for shard in full_shards]
+        self.assertLessEqual(max(full_weights), min(full_weights) * 1.03)
         leaders = set(sweeps + [titlebar])
         outliers = set(ui + state)
         for shard in shards:
@@ -2172,15 +2176,14 @@ class ScopeTest(unittest.TestCase):
         self.assertTrue(all(full[f"run_{flag}"] for flag in flags))
         self.assertFalse(full["macos_all_tests"])
         self.assertEqual(full["windows_tests"], "focused")
-        self.assertEqual(full["linux_shards"], list(range(1, 6)))
+        self.assertEqual(full["linux_shards"], list(range(1, 9)))
         self.assertEqual(full["windows_shards"], [1])
-        self.assertEqual(self.planner.shard_list({"a"}, 5), [1])
-        self.assertEqual(self.planner.shard_list({"a", "b"}, 5), [1])
-        self.assertEqual(self.planner.shard_list({"a", "b", "c"}, 5), [1, 2, 3])
-        self.assertEqual(self.planner.shard_list({"a", "b", "c", "d", "e"}, 5), [1, 2, 3, 4, 5])
-        self.assertEqual(self.planner.shard_list({"a", "b", "c", "d", "e", "f"}, 5), [1, 2, 3, 4, 5])
-        self.assertEqual(self.planner.shard_list({"ardia-app"}, 5), list(range(1, 6)))
-        self.assertEqual(self.planner.shard_list({"ardia-ui"}, 5), list(range(1, 6)))
+        for size, count in ((1, 1), (2, 1), (3, 3), (6, 6), (8, 8), (9, 8)):
+            names = {f"crate-{i}" for i in range(size)}
+            self.assertEqual(self.planner.shard_list(names, self.planner.LINUX_SHARDS), list(range(1, count + 1)))
+        for name in ("ardia-app", "ardia-ui"):
+            self.assertEqual(self.planner.shard_list({name}, self.planner.LINUX_SHARDS), list(range(1, 9)))
+        self.assertEqual(self.planner.shard_list({"ardia-app"}, self.planner.WINDOWS_SHARDS), list(range(1, 6)))
         self.assertIn("ardia-state", full["windows_test_crates_csv"])
         self.assertNotIn("gpui_macos", full["windows_test_crates_csv"])
 
