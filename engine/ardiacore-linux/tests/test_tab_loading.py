@@ -763,6 +763,172 @@ int main() {{
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn('isolated world trusted events passed', result.stdout)
 
+    def test_selector_token_collector_fast_path_and_staleness(self):
+        patch_path = SOURCE.parents[1] / 'patches/chromium-selector-token-collector-fast-path.patch'
+        patch = patch_path.read_text()
+        for snippet in (
+            '+  DEFINE_STATIC_LOCAL(WeakPersistent<const Document>, doc, ());',
+            '+  DEFINE_STATIC_LOCAL(WeakPersistent<HeliumSelectorTokenCollector>, collector, ());',
+            '+  if (LastCachedCollector().Get() == this) {',
+            '+    LastCachedDocument().Clear();',
+            '+  if (impl == recent_class_values_[0] || impl == recent_class_values_[1] ||',
+            '+  recent_class_values_[0] = nullptr;',
+        ):
+            self.assertIn(snippet, patch)
+
+        harness = r'''
+#include <cstdint>
+#include <cstdio>
+#include <set>
+#include <string>
+#include <vector>
+
+template <typename T>
+struct WeakSlot {
+  T* ptr = nullptr;
+  T* Get() const { return ptr; }
+  void Clear() { ptr = nullptr; }
+  WeakSlot& operator=(T* p) {
+    ptr = p;
+    return *this;
+  }
+};
+
+struct Document {};
+struct Collector;
+bool g_active = false;
+WeakSlot<const Document> g_last_doc;
+WeakSlot<Collector> g_last_collector;
+
+struct Collector {
+  Document* doc = nullptr;
+  bool active = false;
+  std::set<std::string> seen_classes;
+  std::set<std::string> seen_ids;
+  const std::string* recent_class_values[4] = {};
+  const std::string* recent_ids[2] = {};
+  uint8_t recent_class_next = 0;
+  uint8_t recent_id_next = 0;
+  std::vector<std::string> queued;
+
+  void Start() {
+    Stop();
+    g_active = true;
+    active = true;
+    g_last_doc = doc;
+    g_last_collector = this;
+  }
+
+  void Stop() {
+    if (g_last_collector.Get() == this) {
+      g_last_doc.Clear();
+      g_last_collector.Clear();
+    }
+    active = false;
+    ForgetHistory();
+  }
+
+  void ForgetHistory() {
+    seen_classes.clear();
+    seen_ids.clear();
+    for (auto& slot : recent_class_values) slot = nullptr;
+    for (auto& slot : recent_ids) slot = nullptr;
+  }
+
+  void AddClass(const std::string* token) {
+    if (!token || token->empty()) return;
+    for (const auto* slot : recent_class_values) {
+      if (slot == token) return;
+    }
+    const bool is_new = seen_classes.insert(*token).second;
+    recent_class_values[recent_class_next & 3] = token;
+    ++recent_class_next;
+    if (is_new) queued.push_back(*token);
+  }
+
+  void AddId(const std::string* token) {
+    if (!token || token->empty()) return;
+    if (token == recent_ids[0] || token == recent_ids[1]) return;
+    const bool is_new = seen_ids.insert(*token).second;
+    recent_ids[recent_id_next & 1] = token;
+    ++recent_id_next;
+    if (is_new) queued.push_back(*token);
+  }
+};
+
+Collector* ActiveFor(Document* doc, Collector* supplement) {
+  if (!g_active) return nullptr;
+  if (g_last_doc.Get() == doc) {
+    Collector* cached = g_last_collector.Get();
+    if (cached && cached->active) return cached;
+    g_last_doc.Clear();
+    g_last_collector.Clear();
+  }
+  if (supplement && supplement->active) {
+    g_last_doc = doc;
+    g_last_collector = supplement;
+    return supplement;
+  }
+  return nullptr;
+}
+
+int main() {
+  Document d1, d2;
+  Collector c1, c2;
+  c1.doc = &d1;
+  c2.doc = &d2;
+  c1.Start();
+  if (ActiveFor(&d1, &c1) != &c1) return 1;
+
+  std::string a = "ad-a", b = "ad-b", c = "ad-c", d = "ad-d", e = "ad-e";
+  std::string i1 = "id-1", i2 = "id-2", i3 = "id-3";
+  c1.AddClass(&a);
+  c1.AddClass(&b);
+  c1.AddClass(&c);
+  c1.AddClass(&d);
+  c1.AddClass(&a);
+  c1.AddClass(&e);
+  c1.AddClass(&a);
+  if (c1.queued.size() != 5) return 2;
+
+  c1.AddId(&i1);
+  c1.AddId(&i2);
+  c1.AddId(&i1);
+  c1.AddId(&i3);
+  c1.AddId(&i1);
+  if (c1.queued.size() != 8) return 3;
+
+  c1.ForgetHistory();
+  c1.AddClass(&a);
+  c1.AddId(&i1);
+  if (c1.queued.size() != 10) return 4;
+
+  g_last_doc.Clear();
+  g_last_collector.Clear();
+  if (ActiveFor(&d1, nullptr) != nullptr) return 5;
+
+  c2.Start();
+  if (ActiveFor(&d2, &c2) != &c2) return 6;
+  c2.Stop();
+  if (g_last_doc.Get() != nullptr || g_last_collector.Get() != nullptr) return 7;
+
+  std::printf("selector token collector fast path passed\n");
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory(prefix='ardia-selector-fast-') as directory:
+            source = Path(directory) / 'sel.cc'
+            binary = Path(directory) / 'sel'
+            source.write_text(harness)
+            build = subprocess.run(
+                [os.environ.get('CXX', 'c++'), '-std=c++20', '-Wall', '-Wextra', '-Werror',
+                 '-fsanitize=address,undefined', str(source), '-o', str(binary)],
+                capture_output=True, text=True, timeout=60)
+            self.assertEqual(build.returncode, 0, build.stderr)
+            result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn('selector token collector fast path passed', result.stdout)
+
     def test_lazy_subframe_input_hook_and_config_buffering(self):
         patch_path = SOURCE.parents[1] / 'patches/chromium-lazy-subframe-input-hook.patch'
         patch = patch_path.read_text()

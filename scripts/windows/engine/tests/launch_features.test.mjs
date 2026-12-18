@@ -164,3 +164,17 @@ test("Windows official ThinLTO chrome_dll splits cold code into a dedicated sect
   assert.match(patch, /\+        "-mllvm:-hot-cold-split",/);
   assert.match(patch, /\+        "-mllvm:-enable-cold-section",/);
 });
+
+test("HeliumSelectorTokenCollector fast-path patch registers for all desktop platforms", () => {
+  const series = read("../../../../engine/patches/series");
+  assert.match(series, /^chromium chromium-selector-token-collector-fast-path\.patch$/m);
+  const accepted = read("../accepted-patches.txt");
+  assert.match(accepted, /^chromium-selector-token-collector-fast-path\.patch$/m);
+  const patch = read("../../../../engine/patches/chromium-selector-token-collector-fast-path.patch");
+  assert.match(patch, /\+  DEFINE_STATIC_LOCAL\(WeakPersistent<const Document>, doc, \(\)\);/);
+  assert.match(patch, /\+  DEFINE_STATIC_LOCAL\(WeakPersistent<HeliumSelectorTokenCollector>, collector, \(\)\);/);
+  assert.match(patch, /\+  if \(LastCachedCollector\(\)\.Get\(\) == this\) \{/);
+  assert.match(patch, /\+  const StringImpl\* recent_class_values_\[4\] = \{\};/);
+  assert.match(patch, /\+  const StringImpl\* recent_ids_\[2\] = \{\};/);
+  assert.doesNotMatch(patch, /!element\.IsSVGElement\(\)/);
+});

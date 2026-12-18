@@ -1,0 +1,146 @@
+diff --git a/third_party/blink/renderer/core/dom/helium_selector_token_collector.cc b/third_party/blink/renderer/core/dom/helium_selector_token_collector.cc
+--- a/third_party/blink/renderer/core/dom/helium_selector_token_collector.cc
++++ b/third_party/blink/renderer/core/dom/helium_selector_token_collector.cc
+@@ -22,6 +22,7 @@
+ #include "third_party/blink/renderer/platform/heap/persistent.h"
+ #include "third_party/blink/renderer/platform/weborigin/security_origin.h"
+ #include "third_party/blink/renderer/platform/wtf/functional.h"
++#include "third_party/blink/renderer/platform/wtf/std_lib_extras.h"
+ #include "v8/include/v8-container.h"
+ #include "v8/include/v8-function-callback.h"
+ #include "v8/include/v8-function.h"
+@@ -33,6 +34,16 @@ namespace blink {
+ namespace {
+ 
+ bool g_active = false;
++
++WeakPersistent<const Document>& LastCachedDocument() {
++  DEFINE_STATIC_LOCAL(WeakPersistent<const Document>, doc, ());
++  return doc;
++}
++
++WeakPersistent<HeliumSelectorTokenCollector>& LastCachedCollector() {
++  DEFINE_STATIC_LOCAL(WeakPersistent<HeliumSelectorTokenCollector>, collector, ());
++  return collector;
++}
+ constexpr wtf_size_t kMaxRetainedNames = 1 << 18;
+ constexpr size_t kMaxRetainedBytes = 4 << 20;
+ constexpr wtf_size_t kMaxPendingNames = 1 << 16;
+@@ -91,9 +102,24 @@ HeliumSelectorTokenCollector* HeliumSelectorTokenCollector::ActiveFor(
+     return nullptr;
+   }
+ 
+-  auto* collector = Supplement<Document>::From<HeliumSelectorTokenCollector>(
+-      element.GetDocument());
+-  return collector && collector->script_state_ ? collector : nullptr;
++  Document& doc = element.GetDocument();
++  if (LastCachedDocument().Get() == &doc) {
++    HeliumSelectorTokenCollector* cached = LastCachedCollector().Get();
++    if (cached && cached->script_state_) {
++      return cached;
++    }
++    LastCachedDocument().Clear();
++    LastCachedCollector().Clear();
++  }
++
++  auto* collector =
++      Supplement<Document>::From<HeliumSelectorTokenCollector>(doc);
++  if (collector && collector->script_state_) {
++    LastCachedDocument() = &doc;
++    LastCachedCollector() = collector;
++    return collector;
++  }
++  return nullptr;
+ }
+ 
+ void HeliumSelectorTokenCollector::InstallIfAllowed(
+@@ -151,10 +177,16 @@ void HeliumSelectorTokenCollector::Start(ScriptState* script_state,
+   g_active = true;
+   script_state_ = script_state;
+   callback_.Reset(script_state->GetIsolate(), callback);
++  LastCachedDocument() = GetSupplementable();
++  LastCachedCollector() = this;
+   ScanDocument();
+ }
+ 
+ void HeliumSelectorTokenCollector::Stop() {
++  if (LastCachedCollector().Get() == this) {
++    LastCachedDocument().Clear();
++    LastCachedCollector().Clear();
++  }
+   script_state_ = nullptr;
+   callback_.Reset();
+   ForgetHistory();
+@@ -187,8 +219,17 @@ void HeliumSelectorTokenCollector::AddClassValue(const AtomicString& value) {
+     return;
+   }
+ 
++  const StringImpl* impl = value.Impl();
++  if (impl == recent_class_values_[0] || impl == recent_class_values_[1] ||
++      impl == recent_class_values_[2] || impl == recent_class_values_[3]) {
++    return;
++  }
++
+   ForgetHistoryIfFull();
+-  if (!seen_class_values_.insert(value).is_new_entry) {
++  const bool is_new = seen_class_values_.insert(value).is_new_entry;
++  recent_class_values_[recent_class_next_ & 3] = impl;
++  ++recent_class_next_;
++  if (!is_new) {
+     return;
+   }
+ 
+@@ -209,8 +250,16 @@ void HeliumSelectorTokenCollector::AddId(const AtomicString& value) {
+     return;
+   }
+ 
++  const StringImpl* impl = value.Impl();
++  if (impl == recent_ids_[0] || impl == recent_ids_[1]) {
++    return;
++  }
++
+   ForgetHistoryIfFull();
+-  if (!seen_ids_.insert(value).is_new_entry) {
++  const bool is_new = seen_ids_.insert(value).is_new_entry;
++  recent_ids_[recent_id_next_ & 1] = impl;
++  ++recent_id_next_;
++  if (!is_new) {
+     return;
+   }
+ 
+@@ -263,6 +312,12 @@ void HeliumSelectorTokenCollector::ForgetHistory() {
+   seen_class_values_.clear();
+   seen_classes_.clear();
+   seen_ids_.clear();
++  recent_class_values_[0] = nullptr;
++  recent_class_values_[1] = nullptr;
++  recent_class_values_[2] = nullptr;
++  recent_class_values_[3] = nullptr;
++  recent_ids_[0] = nullptr;
++  recent_ids_[1] = nullptr;
+   retained_bytes_ = 0;
+ }
+ 
+diff --git a/third_party/blink/renderer/core/dom/helium_selector_token_collector.h b/third_party/blink/renderer/core/dom/helium_selector_token_collector.h
+--- a/third_party/blink/renderer/core/dom/helium_selector_token_collector.h
++++ b/third_party/blink/renderer/core/dom/helium_selector_token_collector.h
+@@ -5,6 +5,8 @@
+ #ifndef THIRD_PARTY_BLINK_RENDERER_CORE_DOM_HELIUM_SELECTOR_TOKEN_COLLECTOR_H_
+ #define THIRD_PARTY_BLINK_RENDERER_CORE_DOM_HELIUM_SELECTOR_TOKEN_COLLECTOR_H_
+ 
++#include <cstdint>
++
+ #include "third_party/blink/renderer/core/core_export.h"
+ #include "third_party/blink/renderer/core/execution_context/execution_context_lifecycle_observer.h"
+ #include "third_party/blink/renderer/platform/bindings/trace_wrapper_v8_reference.h"
+@@ -75,6 +77,10 @@ class CORE_EXPORT HeliumSelectorTokenCollector final
+   size_t scan_backlog_bytes_ = 0;
+   bool delivery_scheduled_ = false;
+   bool rescan_ = false;
++  const StringImpl* recent_class_values_[4] = {};
++  const StringImpl* recent_ids_[2] = {};
++  uint8_t recent_class_next_ = 0;
++  uint8_t recent_id_next_ = 0;
+   bool scanning_ = false;
+ };
+ 
