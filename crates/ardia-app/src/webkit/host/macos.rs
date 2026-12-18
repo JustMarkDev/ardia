@@ -1,20 +1,15 @@
-use crate::coordinator::AppCoordinator;
-#[cfg(target_os = "macos")]
 use ardia_state::TabId;
 use ardia_webkit::host::{Host, PageHost};
 
-struct Adapter;
-
-pub(super) fn install() {
-    ardia_webkit::host::install(&Adapter);
-}
+use super::{Adapter, capture};
+use crate::coordinator::AppCoordinator;
+use crate::webkit::{context_menu::OpenMode, media, notifications, telemetry};
 
 impl Host for Adapter {
     fn coordinator(&self) -> Option<std::sync::Arc<dyn PageHost>> {
-        Some(super::notifications::coordinator()?)
+        Some(notifications::coordinator()?)
     }
 
-    #[cfg(target_os = "macos")]
     fn native(&self) -> &dyn ardia_webkit::host::NativeHost {
         self
     }
@@ -22,14 +17,9 @@ impl Host for Adapter {
 
 impl PageHost for AppCoordinator {
     fn capture(&self, profile: String, origin: String, id: u64) {
-        self.post(move |c| {
-            c.load_webkit_answers(&profile, &origin, move |c| {
-                c.webkit_capture_answers_loaded(id)
-            })
-        });
+        capture(self, profile, origin, id);
     }
 
-    #[cfg(target_os = "macos")]
     fn can_go_back(&self, tab: &TabId) -> bool {
         self.store()
             .snapshot()
@@ -37,42 +27,30 @@ impl PageHost for AppCoordinator {
             .is_some_and(|t| t.live.can_go_back)
     }
 
-    #[cfg(target_os = "macos")]
     fn search_engine(&self) -> (String, String) {
         let engine = self.store().snapshot().default_search_engine();
         (engine.name, engine.id)
     }
 
-    #[cfg(target_os = "macos")]
     fn load_answers(&self, profile: String, origin: String, done: Box<dyn FnOnce() + Send>) {
         self.post(move |c| c.load_webkit_answers(&profile, &origin, move |_| done()));
     }
 
-    #[cfg(target_os = "macos")]
     fn load_policy(&self, profile: String, origin: String, done: Box<dyn FnOnce() + Send>) {
         self.post(move |c| c.load_webkit_policy(&profile, &origin, done));
     }
 
-    #[cfg(target_os = "macos")]
     fn display(&self, tab: TabId, origin: String, frame_origin: String) {
         self.post(move |c| c.webkit_display_request(&tab, origin, frame_origin));
     }
 
-    #[cfg(target_os = "macos")]
     fn drop_capture(&self, tab: TabId, ids: Vec<String>) {
         self.post(move |c| c.webkit_capture_dropped(&tab, ids));
     }
 }
 
-#[cfg(target_os = "macos")]
 impl ardia_webkit::host::NativeHost for Adapter {
-    fn selection_open_mode(
-        &self,
-        platform: bool,
-        shift: bool,
-        alt: bool,
-    ) -> super::context_menu::OpenMode {
-        use super::context_menu::OpenMode;
+    fn selection_open_mode(&self, platform: bool, shift: bool, alt: bool) -> OpenMode {
         use ardia_ui::pages::bookmarks::open::OpenMode as Mode;
         match ardia_ui::site::selection_open_mode(platform, shift, alt) {
             Mode::Current => OpenMode::Current,
@@ -85,7 +63,7 @@ impl ardia_webkit::host::NativeHost for Adapter {
     }
 
     fn page_gone(&self, tab: &TabId) -> bool {
-        super::media::page_gone(tab)
+        media::page_gone(tab)
     }
 
     fn held(&self, handle: ardia_engine::NativeViewHandle, held: bool) {
@@ -93,7 +71,7 @@ impl ardia_webkit::host::NativeHost for Adapter {
         if let native_views::HeldRelease::Deferred(moved) =
             native_views::set_held_elsewhere(handle, held)
         {
-            super::telemetry::note_webkit_count_for(moved.as_ref(), "fullscreenMovedWithTab");
+            telemetry::note_webkit_count_for(moved.as_ref(), "fullscreenMovedWithTab");
         }
     }
 
@@ -118,19 +96,19 @@ impl ardia_webkit::host::NativeHost for Adapter {
     }
 
     fn forget_asks(&self, tab: &TabId) -> Vec<String> {
-        super::notifications::forget_asks(tab)
+        notifications::forget_asks(tab)
     }
 
     fn prime(&self, profile: &str) {
-        super::notifications::prime(profile);
+        notifications::prime(profile);
     }
 
     fn worker_notification(
         &self,
-        note: super::notifications::WorkerNote,
+        note: notifications::WorkerNote,
         register: ardia_webkit::host::RegisterWorker,
     ) {
-        super::notifications::worker_notification(note, register);
+        notifications::worker_notification(note, register);
     }
 
     fn open_worker_window(
@@ -140,6 +118,6 @@ impl ardia_webkit::host::NativeHost for Adapter {
         held: &str,
         url: &str,
     ) -> bool {
-        super::notifications::open_worker_window(profile, origin, held, url)
+        notifications::open_worker_window(profile, origin, held, url)
     }
 }

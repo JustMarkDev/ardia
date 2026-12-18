@@ -1808,12 +1808,12 @@
       "count": 1
     },
     {
-      "id": "rust-webkit-handler:ardia-app/src/meadow.rs",
+      "id": "rust-webkit-handler:ardia-app/src/meadow/macos.rs",
       "source": "page",
       "guard": "Only Ardia's own bundled Meadow page (written from meadow::PAGE) posts here; the handler takes a dictionary whose state is a string and records it with said, and drops any other shape",
       "checks": [
-        "crates/ardia-app/src/meadow.rs#unsafe extern \"C-unwind\" fn received",
-        "crates/ardia-app/src/meadow.rs#pub fn said"
+        "crates/ardia-app/src/meadow/macos.rs#unsafe extern \"C-unwind\" fn received",
+        "crates/ardia-app/src/meadow/mod.rs#pub fn said"
       ],
       "count": 1
     },
@@ -3714,7 +3714,7 @@
         "crates/ardia-app/src/plugins/v3/inspector/ledger.rs#pub const MAX_TRACKED",
         "crates/ardia-app/src/plugins/v3/inspector/ledger.rs#pub fn inert(",
         "crates/ardia-app/src/plugins/v3/inspector/mod.rs#pub fn kill(",
-        "crates/ardia-app/src/plugins/v3/inspector/proc_stats.rs#pub fn sample("
+        "crates/ardia-app/src/plugins/v3/inspector/proc_stats/mod.rs#pub fn sample("
       ],
       "detected": false
     },

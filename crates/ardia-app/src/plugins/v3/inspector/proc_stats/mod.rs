@@ -1,24 +1,10 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-#[cfg(target_os = "macos")]
-#[path = "proc_stats_macos.rs"]
-mod os;
-
-#[cfg(target_os = "linux")]
-#[path = "proc_stats_linux.rs"]
-mod os;
-
-#[cfg(windows)]
-#[path = "proc_stats_windows.rs"]
-mod os;
-
-#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
-mod os {
-    pub fn sample(_pid: u32) -> Option<super::Sample> {
-        None
-    }
-}
+#[cfg_attr(target_os = "macos", path = "macos.rs")]
+#[cfg_attr(target_os = "linux", path = "linux.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
+mod platform;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Sample {
@@ -30,7 +16,7 @@ pub fn sample(pid: u32) -> Option<Sample> {
     if pid == 0 {
         return None;
     }
-    os::sample(pid)
+    platform::sample(pid)
 }
 
 #[derive(Default)]
@@ -78,28 +64,30 @@ pub fn parse_linux_statm(text: &str) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
-    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-    fn spin_until_cpu_grows(pid: u32, from: Duration) -> Option<Sample> {
-        let deadline = Instant::now() + Duration::from_millis(2000);
-        let mut work: u64 = 0;
-        while Instant::now() < deadline {
-            let burst = Instant::now() + Duration::from_millis(20);
-            while Instant::now() < burst {
-                work = std::hint::black_box(work.wrapping_mul(31).wrapping_add(7));
-            }
-            let now = sample(pid)?;
-            if now.cpu_time > from {
-                return Some(now);
-            }
-        }
-        None
-    }
+    use super::{
+        CpuMeter, Duration, Instant, Sample, cpu_ceiling, parse_linux_stat, parse_linux_statm,
+        sample,
+    };
 
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     #[test]
     fn the_current_process_reports_memory_and_growing_cpu_time() {
+        fn spin_until_cpu_grows(pid: u32, from: Duration) -> Option<Sample> {
+            let deadline = Instant::now() + Duration::from_millis(2000);
+            let mut work: u64 = 0;
+            while Instant::now() < deadline {
+                let burst = Instant::now() + Duration::from_millis(20);
+                while Instant::now() < burst {
+                    work = std::hint::black_box(work.wrapping_mul(31).wrapping_add(7));
+                }
+                let now = sample(pid)?;
+                if now.cpu_time > from {
+                    return Some(now);
+                }
+            }
+            None
+        }
+
         let pid = std::process::id();
         let first = sample(pid).expect("the current process can be sampled");
         assert!(first.rss_bytes > 0, "{first:?}");

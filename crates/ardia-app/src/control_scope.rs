@@ -17,7 +17,7 @@ mod tests {
         "import.rs FOLDER_SAVES",
         "library_actions.rs DOWNLOAD_FLOWS",
         "link_sources.rs SENDERS",
-        "meadow.rs EVENTS",
+        "meadow/mod.rs EVENTS",
         "os_secrets/secret_service.rs RETIRED_SERVICES",
         "plugins/official/tree.rs TREE_HASHES",
         "plugins/official.rs VERIFIED_STAMPS",

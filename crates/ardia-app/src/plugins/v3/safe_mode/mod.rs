@@ -2,6 +2,12 @@ use std::path::Path;
 
 use super::crash_guard::{self, Verdict};
 
+#[cfg_attr(target_os = "macos", path = "macos.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
+mod platform;
+
+pub use platform::shift_held_now;
+
 pub const SAFE_MODE_ON: &str =
     "Safe Mode is on. Turn it off in Settings › Plugins or the Plugin Inspector first.";
 pub const SAFE_MODE_ENV: &str = "ARDIA_SAFE_MODE";
@@ -102,39 +108,12 @@ pub fn decide_with(
     reason
 }
 
-#[cfg(target_os = "macos")]
-#[link(name = "CoreGraphics", kind = "framework")]
-unsafe extern "C" {
-    fn CGEventSourceFlagsState(state: i32) -> u64;
-}
-
-#[cfg(target_os = "macos")]
-const COMBINED_SESSION_STATE: i32 = 0;
-
-#[cfg(target_os = "macos")]
-const SHIFT_FLAG: u64 = 0x0002_0000;
-
-#[cfg(target_os = "macos")]
-pub fn shift_held_now() -> bool {
-    let flags = unsafe { CGEventSourceFlagsState(COMBINED_SESSION_STATE) };
-    flags & SHIFT_FLAG != 0
-}
-
-#[cfg(windows)]
-pub fn shift_held_now() -> bool {
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_SHIFT};
-    let state = unsafe { GetAsyncKeyState(i32::from(VK_SHIFT)) };
-    state < 0
-}
-
-#[cfg(not(any(target_os = "macos", windows)))]
-pub fn shift_held_now() -> bool {
-    false
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        LaunchAsk, SafeModeReason, Verdict, crash_guard, decide_at_launch, decide_with, env_asks,
+        launch_reason,
+    };
 
     #[test]
     fn the_flag_wins_then_shift_then_the_crash_guard() {

@@ -107,7 +107,7 @@ const REVIEWED: &[(&str, &str)] = &[
     ),
     ("mouse_gestures/mac.rs install block", "per-event"),
     ("mouse_gestures/mac.rs observe block", "per-event"),
-    ("mouse_shortcuts.rs install block", "per-event"),
+    ("mouse_shortcuts/macos.rs install block", "per-event"),
     (
         "native_messaging/macos.rs observe_activation block",
         "per-event",
@@ -315,7 +315,7 @@ const REVIEWED: &[(&str, &str)] = &[
     ("window_frames/macos/mod.rs watch block", "per-event"),
     ("window_frames/macos/mod.rs watch block", "per-event"),
     ("window_roles.rs answer_for_class block", "no-telemetry"),
-    ("meadow.rs cover_later dispatch", "no-telemetry"),
+    ("meadow/macos.rs cover_later dispatch", "no-telemetry"),
 ];
 
 const QUEUE_REASONS: &[&str] = &[
