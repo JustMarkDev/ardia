@@ -30,7 +30,8 @@ still owns lib/ardia/chrome, which is how a helper from before the binary
 was renamed ardia tells what kind of install it is updating. Images are
 pulled in the background (up to 3 attempts each, skipping any listed in
 ARDIA_PREFETCHED_IMAGES) while the test releases are built, and all image
-containers run in parallel.
+containers run in parallel. Set ARDIA_UPDATE_APT_CACHE to an absolute
+directory to reuse Debian 13 and Ubuntu 24.04 package downloads between runs.
 
   --work DIR            build the releases and fixtures in DIR (default: a
                         temporary directory, removed afterwards)
@@ -287,8 +288,22 @@ expect() {
   local label=$1 wanted=$2 got=$3
   if [[ "$got" == "$wanted" ]]; then ok "$label: $got"; else bad "$label: wanted '$wanted', got '$got'"; fi
 }
+if [[ -d /cached-debs ]]; then
+  if [[ -f /etc/apt/sources.list.d/ubuntu.sources ]]; then
+    sed -i 's/^Components: main .*/Components: main/' /etc/apt/sources.list.d/ubuntu.sources
+  fi
+  rm -f /etc/apt/apt.conf.d/docker-clean
+  mkdir -p /var/cache/apt/archives
+  find /cached-debs -maxdepth 1 -name '*.deb' -exec cp -t /var/cache/apt/archives {} +
+fi
 apt-get update -qq
-apt-get install -y -qq --no-install-recommends pkexec xz-utils >/dev/null
+echo "apt indexes ready at ${SECONDS}s"
+apt-get install -y -q --no-install-recommends pkexec xz-utils "/work/pkgs/$OLD/Ardia-$OLD-linux-x64.deb" >/tmp/apt.log 2>&1 || { cat /tmp/apt.log; exit 1; }
+grep -E '^(Need to get|Fetched|[0-9]+ upgraded)' /tmp/apt.log || true
+echo "deb installed at ${SECONDS}s"
+if [[ -d /cached-debs ]]; then
+  find /var/cache/apt/archives -maxdepth 1 -name '*.deb' -exec cp -u -t /cached-debs {} +
+fi
 useradd -m -u 1234 tester
 helper=/usr/lib/ardia/ardia-update
 cases=/home/tester/cases
@@ -369,7 +384,6 @@ refusals() {
 }
 
 echo "-- deb"
-apt-get install -y -qq "/work/pkgs/$OLD/Ardia-$OLD-linux-x64.deb" >/tmp/apt.log 2>&1 || { cat /tmp/apt.log; exit 1; }
 expect "deb helper mode and owner" "755 root" "$(stat -c '%a %U' "$helper")"
 expect "deb key mode" "644" "$(stat -c '%a' /usr/lib/ardia/linux-update.pem)"
 expect "deb verifier mode and owner" "755 root" "$(stat -c '%a %U' "$verifier")"
@@ -424,7 +438,7 @@ stage valid
 expect "deb refuses a replay of the installed release" "failed notNewer" "$(as_pkexec "$helper" install "$cases/valid")"
 apt-get purge -y -qq ardia >/dev/null 2>&1
 
-echo "-- tarball"
+echo "-- tarball at ${SECONDS}s"
 mkdir -p /tmp/old
 tar -xJf "/work/pkgs/$OLD/Ardia-$OLD-linux-x64.tar.xz" -C /tmp/old
 /tmp/old/ardia/install.sh --prefix /usr
@@ -494,7 +508,7 @@ swap_key
 stage valid
 expect "tarball refuses a replay of the installed release" "failed notNewer" "$(as_pkexec "$helper" install "$cases/valid")"
 
-echo "-- appimage"
+echo "-- appimage at ${SECONDS}s"
 apps=/home/tester/Apps
 mnt=/home/tester/mnt
 mkdir -p "$apps" "$mnt"
@@ -551,6 +565,7 @@ cat > "$work/check-arch.sh" <<'CHECK'
 set -euo pipefail
 sed -i 's/^#*ParallelDownloads.*/ParallelDownloads = 10/' /etc/pacman.conf
 pacman -Syu --noconfirm --needed fakeroot >/tmp/pacman.log 2>&1 || { cat /tmp/pacman.log; exit 1; }
+echo "pacman ready at ${SECONDS}s"
 useradd -m builder
 cp -r /work/arch /home/builder/build
 chown -R builder:builder /home/builder/build
@@ -566,14 +581,22 @@ CHECK
 
 run_check() {
   local index=$1 image=$2 script
+  local -a mounts=(-v "$work:/work:ro")
+  if [[ -n "${ARDIA_UPDATE_APT_CACHE:-}" && ( "$image" == ubuntu:24.04 || "$image" == debian:13 ) ]]; then
+    local cache="$ARDIA_UPDATE_APT_CACHE/${image/:/-}"
+    mkdir -p "$cache"
+    mounts+=(-v "$cache:/cached-debs")
+  fi
   case "$image" in
     archlinux*) script=check-arch.sh ;;
     *) script=check-debian.sh ;;
   esac
-  if ! "$engine" run --rm --name "$tag-check-$index" -e OLD="$OLD" -e NEW="$NEW" -v "$work:/work:ro" "$image" bash /work/"$script"; then
+  echo "container starting at ${SECONDS}s"
+  if ! "$engine" run --rm --name "$tag-check-$index" -e OLD="$OLD" -e NEW="$NEW" "${mounts[@]}" "$image" bash /work/"$script"; then
     echo "FAIL $image"
     return 1
   fi
+  echo "container finished at ${SECONDS}s"
 }
 
 pull_ok=()

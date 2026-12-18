@@ -692,6 +692,27 @@ test("the path globs these tests use read like GitHub's", () => {
   assert.equal(relative(REPO, dirname(fileURLToPath(import.meta.url))), "scripts/ci");
 });
 
+test("the Linux update helper sparse checkout includes its actions, verifier and package inputs", () => {
+  const { steps } = YAML.parse(workflow("rust.yml")).jobs["linux-update-helper"];
+  const checkout = steps.find((step) => step.uses?.startsWith("actions/checkout@")).with;
+  assert.equal(checkout.filter, "blob:none");
+  const folders = checkout["sparse-checkout"].trim().split("\n");
+  const actions = steps.filter((step) => step.uses?.startsWith("./")).map((step) => step.uses.slice(2) + "/action.yml");
+  for (const file of [
+    ...actions,
+    "scripts/ci/tune-runner.sh",
+    "scripts/ci/rustup.sh",
+    "scripts/linux/update-helper-test.sh",
+    "scripts/linux/arch/PKGBUILD",
+    "scripts/linux/linux_formats_test.py",
+    "packages/core-rs/Cargo.lock",
+    "packages/core-rs/crates/ardia-update-verify/src/main.rs",
+    "engine/chromium/src/chrome/app/theme/chromium/product_logo_256.png",
+  ]) {
+    assert.ok(folders.some((folder) => file.startsWith(folder + "/")), file);
+  }
+});
+
 test("Rust workflow scopes update helper files deeply and honors the fork vouch gate", () => {
   const text = workflow("rust.yml");
   const filters = changeFilters(text);

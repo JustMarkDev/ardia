@@ -837,6 +837,14 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: |
+            .github/actions/tune-runner
+            .github/actions/linux-update-verify
+            scripts/ci
+            scripts/linux
+            packages/core-rs
+            engine/chromium/src/chrome/app/theme/chromium
       - uses: ./.github/actions/tune-runner
         with:
           eatmydata: "true"
@@ -844,24 +852,29 @@ jobs:
         with:
           node-version: 24
       - uses: ./.github/actions/linux-update-verify
-      - id: apt
+      - name: Packaging tools
         run: |
-          echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
-          echo "ARDIA_APT_CACHE=$HOME/.cache/ardia-apt" >> "$GITHUB_ENV"
+          for tool in dpkg-deb readelf xz openssl; do
+            if ! command -v "$tool" >/dev/null; then
+              scripts/linux/apt-install.sh dpkg-dev binutils xz-utils openssl
+              break
+            fi
+          done
+      - id: apt
+        run: echo "key=update-helper-debs-v1-$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
       - id: apt-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
-          path: ~/.cache/ardia-apt
-          key: apt-v1-ubuntu-24.04-x86_64-rust-update-helper-${{ steps.apt.outputs.week }}
-          restore-keys: apt-v1-ubuntu-24.04-x86_64-rust-update-helper-
-      - name: Packaging tools
-        run: scripts/linux/apt-install.sh dpkg-dev binutils xz-utils openssl
-      - if: ${{ !cancelled() && github.event_name == 'push' && steps.apt-cache.outputs.cache-hit != 'true' }}
+          path: ${{ runner.temp }}/update-helper-debs
+          key: ${{ steps.apt.outputs.key }}
+      - name: Install, upgrade and refuse in fresh containers
+        env:
+          ARDIA_UPDATE_APT_CACHE: ${{ runner.temp }}/update-helper-debs
+        run: scripts/linux/update-helper-test.sh
+      - if: ${{ github.event_name == 'push' && steps.apt-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
-          path: ~/.cache/ardia-apt
-          key: apt-v1-ubuntu-24.04-x86_64-rust-update-helper-${{ steps.apt.outputs.week }}
-      - name: Install, upgrade and refuse in fresh containers
-        run: scripts/linux/update-helper-test.sh
+          path: ${{ runner.temp }}/update-helper-debs
+          key: ${{ steps.apt.outputs.key }}
       - name: Linux package dependencies
         run: python3 -I scripts/linux/linux_formats_test.py
