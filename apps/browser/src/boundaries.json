@@ -3341,7 +3341,7 @@
       "source": "native",
       "guard": "The macOS app reads the arguments of its own direct children (proc_listpids by parent, rechecked by parent pid and start time) through sysctl KERN_PROCARGS2: argv_of keeps only argv[0..argc] from the NUL-separated buffer and drops the executable path and the environment, so a path or an environment value can never read as a switch; a short, truncated or malformed buffer, a zero or negative argc, or a failed read gives nothing and isn't cached, so the next tick reads that child again. gpu_access::reading_of matches whole switches after argv[0] and takes a GPU helper only with --type=gpu-process and a numeric --gpu-recent-crash-count; the result only shows a notice and counts numbers",
       "checks": [
-        "crates/ardia-app/src/child_cpu.rs#pub fn argv_of",
+        "crates/ardia-app/src/child_cpu/mod.rs#pub fn argv_of",
         "crates/ardia-app/src/gpu_access.rs#pub fn reading_of"
       ],
       "detected": false

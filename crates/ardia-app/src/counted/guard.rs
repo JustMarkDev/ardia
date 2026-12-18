@@ -62,7 +62,7 @@ const REVIEWED: &[(&str, &str)] = &[
     ("folder_watch/macos.rs post dispatch", "per-event"),
     ("folder_watch/macos.rs post dispatch", "per-event"),
     (
-        "full_screen_menu_bar.rs observe_space_changes block",
+        "full_screen_menu_bar/macos.rs observe_space_changes block",
         "per-event",
     ),
     ("global_hotkey/macos.rs watch_activation block", "per-event"),
@@ -119,7 +119,7 @@ const REVIEWED: &[(&str, &str)] = &[
         "page_keys.rs give_back_if_untouched executor",
         "no-telemetry",
     ),
-    ("page_swipe.rs hit_chain block", "per-event"),
+    ("page_swipe/macos.rs hit_chain block", "per-event"),
     ("page_window_drag.rs install block", "per-event"),
     ("peek_links.rs watch_mouse block", "per-event"),
     ("pip_activation.rs observe_app block", "per-event"),
@@ -174,7 +174,10 @@ const REVIEWED: &[(&str, &str)] = &[
     ("shell.rs prewarm_ui_fonts executor", "no-telemetry"),
     ("sidebar_edge.rs start block", "per-event"),
     ("sidebar_edge.rs update_global block", "per-event"),
-    ("symbols.rs warm_from_last_launch thread", "no-telemetry"),
+    (
+        "symbols/mod.rs warm_from_last_launch thread",
+        "no-telemetry",
+    ),
     (
         "sync_engine/actions/macos.rs pick_folder block",
         "no-telemetry",
@@ -347,7 +350,7 @@ const REVIEWED_QUEUES: &[(&str, &str)] = &[
     ("linux_page_keys.rs held", "data"),
     ("notifications_freedesktop.rs early", "data"),
     ("notifications_freedesktop.rs shown", "data"),
-    ("page_swipe.rs queued", "data"),
+    ("page_swipe/mod.rs queued", "data"),
     ("page_window_drag.rs queued", "data"),
     ("plugins/v3/event_journal.rs disk_tx", "data"),
     ("plugins/v3/event_journal.rs events", "data"),

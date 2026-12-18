@@ -504,7 +504,7 @@ test("app and UI timers and loops never add a dedicated worker thread", () => {
     "report.rs#send": 1,
     "scripting.rs#ticks": 1,
     "shutdown_watchdog.rs#arm": 1,
-    "symbols.rs#warm_from_last_launch": 1,
+    "symbols/mod.rs#warm_from_last_launch": 1,
     "tab_lifecycle.rs#start_tab_lifecycle": 1,
     "webkit/notifications.rs#show_web_notification": 1,
   };
@@ -559,7 +559,7 @@ test("app and UI files that spawn threads keep their thread::sleep budget", () =
     "report.rs": 1,
     "scripting.rs": 1,
     "shutdown_watchdog.rs": 1,
-    "symbols.rs": 1,
+    "symbols/mod.rs": 1,
     "crates/ardia-sync/src/lib.rs": 2,
     "crates/ardia-webkit/src/page_safety.rs": 1,
   }, "use counted::schedule_under or counted::sleep_under instead of a sleeping thread");

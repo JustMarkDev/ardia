@@ -4,6 +4,8 @@ use crate::system_state::kib_bytes;
 
 use crate::child_cpu::collect_descendants;
 
+pub use super::stub::{gpu_processes, sample, sample_with_footprint};
+
 const MAX_CHILDREN: usize = 1024;
 const MAX_DEPTH: u8 = 4;
 

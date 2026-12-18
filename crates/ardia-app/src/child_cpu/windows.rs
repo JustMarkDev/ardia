@@ -15,6 +15,8 @@ use windows_sys::Win32::System::Threading::{
 
 use crate::child_cpu::{bytes_from_memory_counters, collect_descendants};
 
+pub use super::stub::{gpu_processes, sample, sample_with_footprint};
+
 const MAX_CHILDREN: usize = 1024;
 const MAX_DEPTH: u8 = 3;
 
@@ -152,4 +154,14 @@ pub fn process_tree_footprint_bytes() -> Option<u64> {
         verified.insert(pid, (Some(process), child_created));
     }
     Some(total)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::child_cpu::process_tree_footprint_bytes;
+
+    #[test]
+    fn windows_process_tree_footprint_includes_this_process() {
+        assert!(process_tree_footprint_bytes().is_some_and(|bytes| bytes > 0));
+    }
 }

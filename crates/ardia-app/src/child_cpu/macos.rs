@@ -383,3 +383,61 @@ fn add_descendants(total: &mut u64, seen: &mut HashSet<i32>, mut queue: VecDeque
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::child_cpu::{
+        gpu_processes, process_tree_footprint_bytes, sample, sample_and_share_footprint,
+        take_shared_footprint,
+    };
+
+    #[test]
+    fn sampling_this_process_works_without_children() {
+        assert!(sample().is_some());
+        assert!(gpu_processes().is_empty());
+        assert!(process_tree_footprint_bytes().is_some_and(|bytes| bytes > 0));
+    }
+
+    #[test]
+    fn one_shared_pass_reads_the_same_tree_as_the_separate_probes() {
+        let mut child = std::process::Command::new("/bin/sleep")
+            .arg("5")
+            .spawn()
+            .expect("spawn child");
+        let separate_rows = sample().expect("separate sample");
+        let separate_bytes = process_tree_footprint_bytes().expect("separate footprint");
+        let (rows, shared) = sample_and_share_footprint();
+        let shared_bytes = process_tree_footprint_bytes().expect("shared footprint");
+        drop(shared);
+        let again = sample().expect("sample after the shared pass");
+        let _ = child.kill();
+        let _ = child.wait();
+        let pid = child.id() as i32;
+        let rows = rows.expect("shared sample");
+        assert!(rows.iter().all(|row| row.pid != pid));
+        assert!(again.iter().all(|row| row.pid != pid));
+        assert_eq!(rows.len(), separate_rows.len());
+        assert!(shared_bytes > 0);
+        let drift = shared_bytes.abs_diff(separate_bytes);
+        assert!(
+            drift < separate_bytes / 2,
+            "shared {shared_bytes} vs separate {separate_bytes}"
+        );
+        assert_eq!(take_shared_footprint(), None);
+    }
+
+    #[test]
+    fn sampling_caches_child_classification_across_ticks() {
+        let mut child = std::process::Command::new("/bin/sleep")
+            .arg("5")
+            .spawn()
+            .expect("spawn child");
+        let first = sample().expect("first sample");
+        let second = sample().expect("second sample");
+        let _ = child.kill();
+        let _ = child.wait();
+        let pid = child.id() as i32;
+        assert!(first.iter().all(|row| row.pid != pid));
+        assert!(second.iter().all(|row| row.pid != pid));
+    }
+}
