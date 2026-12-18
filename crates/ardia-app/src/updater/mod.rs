@@ -6,6 +6,7 @@ use ardia_ui::host::{PendingUpdate, UpdateChannel, UpdaterState};
 use crate::update_cadence::{self, Cadence};
 
 mod channel;
+mod menu_check;
 mod pending;
 mod schedule;
 mod skip;
@@ -206,6 +207,7 @@ pub(crate) fn start_for(coordinator: &std::sync::Arc<crate::coordinator::AppCoor
             coordinator
                 .signal
                 .emit(ardia_ui::host_data::HostTopics::UPDATES);
+            menu_check::answer(&coordinator);
         }
     });
     let scratch = coordinator.config.scratch;
@@ -520,7 +522,7 @@ impl Updater {
                 notify_updates();
                 return;
             }
-            if sparkle.can_check() {
+            if sparkle.can_check() || sparkle.session_in_progress() {
                 self.switch
                     .handle(SwitchEvent::ManualStarted(self.channel()));
                 notify_updates();
@@ -541,8 +543,6 @@ pub fn check_for_updates_from_menu(coordinator: &crate::coordinator::AppCoordina
         configured
     });
     if configured && !background {
-        coordinator.effect(crate::coordinator::ShellEffect::OpenSettings(Some(
-            ardia_ui::settings::SettingsDestination::updates(),
-        )));
+        menu_check::asked_from_menu(coordinator);
     }
 }
