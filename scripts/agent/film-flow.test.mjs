@@ -24,11 +24,13 @@ import {
   MAX_DATA_DIR_BYTES,
   SCENARIOS,
   UsageError,
+  assertMotionCoverage,
   buildPlan,
   computeSyncOffsets,
   executePlan,
   getScenario,
   makeBadgePng,
+  motionIntervals,
   parseArgs,
   pickTapVideo,
 } from "./film-flow-lib.mjs";
@@ -580,7 +582,51 @@ test("output paths and keyframe paths inside the run scratch directory are rejec
   }
 });
 
-test("before/after side-by-side filter graph trims each side to a shared action-relative time origin when readiness differs", async () => {
+test("motion coverage rejects sparse sources and local stalls even in otherwise dense captures", () => {
+  const check = (times) => assertMotionCoverage("source.mov", [{ label: "swipe", startSec: 0, endSec: 1 }], { probe: () => times });
+  const full = Array.from({ length: 120 }, (_, i) => i / 120);
+  assert.throws(() => check(Array.from({ length: 32 }, (_, i) => i * 7.306 / 32)), /swipe .*5 frames .*minimum 30/);
+  assert.throws(() => check(full.filter((time) => time <= 0.4 || time >= 0.6)), /longest gap 200ms/);
+  assert.throws(() => check(full.slice(24)), /longest gap 200ms/);
+  assert.throws(() => check(full.slice(0, 97)), /longest gap 200ms/);
+  assert.throws(() => check(full.filter((_, i) => i % 6 === 0)), /20 frames .*minimum 30/);
+});
+
+test("motion coverage permits idle holds before, between and after actions and skips static clips", () => {
+  const times = Array.from({ length: 15 }, (_, i) => i / 60);
+  const probe = () => [0, ...times.map((t) => 2 + t), ...times.map((t) => 5 + t), 9];
+  const coverage = assertMotionCoverage("source.mov", [{ startSec: 2, endSec: 2.25 }, { startSec: 5, endSec: 5.25 }], { probe });
+  assert.deepEqual(coverage.map((sample) => sample.frames), [15, 15]);
+  assert.deepEqual(assertMotionCoverage("static.mov", [], { probe: assert.fail }), []);
+});
+
+test("motion coverage uses distinct source slots before frame tap pads a constant-rate movie", () => {
+  const dir = makeShortFixtureHome();
+  try {
+    const video = join(dir, "window-0-0.mp4");
+    const log = join(dir, "window-0-0.frames.txt");
+    const probe = () => Array.from({ length: 60 }, (_, i) => i / 60);
+    const slots = probe().map((time, i) => `${(time * 1000).toFixed(3)} slot ${i - i % 3} dropped 0`);
+    writeFileSync(log, slots.join("\n"));
+    assert.throws(() => assertMotionCoverage(video, [{ startSec: 0, endSec: 1 }], { probe }), /frames\.txt .*20 frames .*minimum 30/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("late redraws cannot stand in for a missing sidebar transition", () => {
+  const motions = [{ label: "expand", startMs: 2000, durationMs: 150 }];
+  const frames = Array.from({ length: 9 }, (_, i) =>
+    `${1300 + i * 17} slot ${78 + i} dropped 0 capture_unix_ms ${2300 + i * 17}`).join("\n");
+  assert.throws(() => motionIntervals(frames, motions, 0.35), /within 150ms of expand/);
+  assert.throws(() => motionIntervals("0 slot 0 dropped 0\n400 slot 24 dropped 0", motions, 0.35), /Ambiguous legacy/);
+});
+
+for (const pattern of ["matching bursts", "continuous redraws", "extra burst"]) {
+  test(`sidebar compares timestamped frames with legacy ${pattern}`, () => checkSidebarComparison(pattern));
+}
+
+async function checkSidebarComparison(pattern) {
   assert.deepEqual(computeSyncOffsets({ beforeAnchorSec: 1.05, afterAnchorSec: 2.45, leadInSec: 0.35 }), {
     beforeTrimSec: 0.7,
     afterTrimSec: 2.1,
@@ -614,6 +660,11 @@ test("before/after side-by-side filter graph trims each side to a shared action-
       scratchBase,
     ]);
     const plan = buildPlan(options, { runId: "sync1", home: fixtureHome });
+    await assert.rejects(executePlan(plan, {
+      prefersReducedMotion: () => false,
+      checkFrameProbe: () => { throw new Error("missing ffprobe"); },
+      prepareAppCopy: assert.fail,
+    }), /missing ffprobe/);
 
     let clockMs = 1_700_000_000_000;
     let sideIndex = 0;
@@ -621,14 +672,25 @@ test("before/after side-by-side filter graph trims each side to a shared action-
     let currentPolls = 0;
     const sideFramesLogs = [];
     const ffmpegCalls = [];
+    const motions = [];
+    let checks = 0;
 
     const result = await executePlan(plan, {
+      prefersReducedMotion: () => false,
+      checkFrameProbe: () => { checks += 1; },
+      assertMotionCoverage: (video, intervals) => {
+        assert.equal(ffmpegCalls.length, 0);
+        assert.equal(video, sideFramesLogs.at(-1).logPath.replace(".frames.txt", ".mp4"));
+        assertMotionCoverage(video, intervals, { probe: () => Array.from({ length: 180 }, (_, i) => i / DEFAULT_FPS) });
+        motions.push(intervals.map(({ label, startSec, endSec }) => [label, Math.round(startSec * 1000), Math.round(endSec * 1000)]));
+      },
       now: () => clockMs,
       waitMs: async (ms) => {
         clockMs += ms;
       },
       prepareAppCopy: (_src, copyDir) => createFakeApp(join(copyDir, "Ardia.app")),
       launchApp: async ({ env }) => {
+        assert.equal(checks, 1);
         sideIndex += 1;
         currentPolls = 0;
         const firstFrameWallMs = clockMs + 100;
@@ -638,7 +700,10 @@ test("before/after side-by-side filter graph trims each side to a shared action-
         sideFramesLogs.push({
           logPath: join(env.ARDIA_FRAME_TAP, "window-0-0.frames.txt"),
           firstFrameWallMs,
+          inputSlots: [],
         });
+        const stamp = sideIndex === 2 ? ` capture_unix_ms ${firstFrameWallMs}` : "";
+        writeFileSync(sideFramesLogs.at(-1).logPath, `0.000 slot 0 dropped 0${stamp}\n`);
       },
       connectSocket: async () => ({
         request: async (_id, method) => {
@@ -648,11 +713,27 @@ test("before/after side-by-side filter graph trims each side to a shared action-
             const needed = statusPolls[sideIndex - 1];
             return currentPolls >= needed ? { started: true, windows: 1 } : { started: false, windows: 0 };
           }
-          if (method === "quit") {
-            const info = sideFramesLogs[sideIndex - 1];
-            const durationMs = clockMs - info.firstFrameWallMs;
-            writeFileSync(info.logPath, `0.000 slot 0 dropped 0\n${durationMs.toFixed(3)} slot 120 dropped 0\n`);
-            const mtimeSec = clockMs / 1000;
+          const info = sideFramesLogs[sideIndex - 1];
+          const currentSlot = Math.round((clockMs - info.firstFrameWallMs) * DEFAULT_FPS / 1000);
+          if (method === "input") {
+            if (!info.inputSlots.length) info.inputSlots.push(12);
+            const delay = sideIndex === 2 ? 8 : 0;
+            info.inputSlots.push(...Array.from({ length: 9 }, (_, i) => currentSlot + delay + i));
+          }
+          if (method === "input" || method === "quit") {
+            const timestamped = sideIndex === 2;
+            let slots = [0, ...info.inputSlots, ...(method === "quit" ? [currentSlot] : [])];
+            if (!timestamped && method === "quit") {
+              if (pattern === "continuous redraws") slots = Array.from({ length: currentSlot + 1 }, (_, i) => i);
+              if (pattern === "extra burst") slots.splice(-1, 0, currentSlot - 12, currentSlot - 11);
+            }
+            const lines = slots.map((slot) => {
+              const ms = slot * 1000 / DEFAULT_FPS;
+              const stamp = timestamped ? ` capture_unix_ms ${info.firstFrameWallMs + Math.floor(ms)}` : "";
+              return `${ms.toFixed(3)} slot ${slot} dropped 0${stamp}\n`;
+            });
+            writeFileSync(info.logPath, lines.join(""));
+            const mtimeSec = (clockMs + 200) / 1000;
             utimesSync(info.logPath, mtimeSec, mtimeSec);
             return { quitting: true };
           }
@@ -675,22 +756,33 @@ test("before/after side-by-side filter graph trims each side to a shared action-
         }),
     });
 
+    const matched = pattern === "matching bursts";
+    assert.deepEqual(motions, [
+      [["collapse-sidebar", 550, 700], ["expand-sidebar", 1050, 1200]],
+      [["collapse-sidebar", 1433, 1583], ["expand-sidebar", 1933, 2083]],
+    ].slice(matched ? 0 : 1));
     const sync = result.videos[0].sync;
     assert.equal(sync.anchorAction, "collapse-sidebar");
     assert.equal(sync.anchorOutputSec, 0.35);
     assert.equal(sync.beforeTrimSec, 0.2);
-    assert.equal(sync.afterTrimSec, 0.95);
+    assert.equal(sync.afterTrimSec, 1.083);
+    assert.deepEqual(result.videos[0].motion.before.map((m) => m.firstCaptureAfterRequestMs), [null, null]);
+    assert.ok(result.videos[0].motion.before.every((m) => m.inferred));
+    assert.ok(result.videos[0].motion.before.every((m) => m.coverage === (matched ? "inferred" : "unverified")));
+    if (!matched) assert.ok(result.videos[0].motion.before.every((m) => m.startSec === null && m.endSec === null));
+    assert.ok(result.videos[0].motion.after.every((m) => m.coverage === "verified"));
+    assert.deepEqual(result.videos[0].motion.after.map((m) => m.firstCaptureAfterRequestMs), [133, 133]);
 
     const filterIdx = ffmpegCalls[0].indexOf("-filter_complex");
     const filterGraph = ffmpegCalls[0][filterIdx + 1];
-    assert.match(filterGraph, /^\[0:v\]trim=start=0\.2,setpts=PTS-STARTPTS,fps=60,setsar=1\[left_t\];\[1:v\]trim=start=0\.95,setpts=PTS-STARTPTS,fps=60,setsar=1\[right_t\];/);
-    assert.ok(filterGraph.indexOf("trim=start=0.95") < filterGraph.indexOf("scale2ref="));
+    assert.match(filterGraph, /^\[0:v\]trim=start=0\.2,setpts=PTS-STARTPTS,fps=60,setsar=1\[left_t\];\[1:v\]trim=start=1\.083,setpts=PTS-STARTPTS,fps=60,setsar=1\[right_t\];/);
+    assert.ok(filterGraph.indexOf("trim=start=1.083") < filterGraph.indexOf("scale2ref="));
     assert.ok(filterGraph.indexOf("scale2ref=") < filterGraph.indexOf("hstack=inputs=2:shortest=1"));
   } finally {
     rmSync(work, { recursive: true, force: true });
     rmSync(fixtureHome, { recursive: true, force: true });
   }
-});
+}
 
 test("page overlay keyframes follow both recordings' actions despite unequal RPC delays", async () => {
   const home = makeShortFixtureHome();
@@ -987,6 +1079,9 @@ test("executePlan supports --mode both by running dark and light passes, concate
     const result = await executePlan(plan, {
       now: () => (tick += 50),
       waitMs: async () => {},
+      prefersReducedMotion: () => true,
+      checkFrameProbe: assert.fail,
+      assertMotionCoverage: assert.fail,
       prepareAppCopy: (_src, copyDir) => createFakeApp(join(copyDir, "Ardia.app")),
       launchApp: async ({ env }) => {
         const seeded = JSON.parse(readFileSync(join(env.ARDIA_DATA_DIR, "session.json"), "utf8"));

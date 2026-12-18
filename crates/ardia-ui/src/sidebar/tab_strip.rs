@@ -3048,6 +3048,7 @@ fn new_tab_buttons(c: &Chrome, count: Option<AnyElement>) -> AnyElement {
                 .on_mouse_down(MouseButton::Right, menu(c.emit.clone()))
                 .child(
                     IconButton::new("strip-new-tab-button", Icon::Plus, c.p)
+                        .observed_control(crate::press_telemetry::dead_click::NEW_TAB)
                         .square(ITEM_HEIGHT, tab_radius())
                         .glyph(NEW_TAB_ICON)
                         .color(row_look::tokens_of(c).new_tab_icon)

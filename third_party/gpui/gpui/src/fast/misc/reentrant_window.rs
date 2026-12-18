@@ -205,7 +205,7 @@ impl ReentrantWindowCallbacks {
         let dispatch = this.dispatch.clone();
         dispatch(event, &mut |event| {
             this.update_window("dispatching input", |window, cx| {
-                window.dispatch_event(event, cx)
+                window.dispatch_platform_event(event, cx)
             })
             .unwrap_or_default()
         })
@@ -268,7 +268,7 @@ impl ReentrantWindowCallbacks {
                 let dispatch = self.dispatch.clone();
                 dispatch(event, &mut |event| {
                     self.update_window("dispatching input", |window, cx| {
-                        window.dispatch_event(event, cx)
+                        window.dispatch_platform_event(event, cx)
                     })
                     .unwrap_or_default()
                 });

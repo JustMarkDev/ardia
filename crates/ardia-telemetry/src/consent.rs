@@ -35,6 +35,10 @@ pub fn consent_now() -> Option<Consent> {
     scope::here(|scope| scope.period.read_recursive().clone())
 }
 
+pub fn try_consent_now() -> Option<Consent> {
+    scope::here(|scope| scope.period.try_read()?.clone())
+}
+
 pub fn consent_epoch() -> String {
     consent_now()
         .map(|consent| consent.epoch().to_owned())

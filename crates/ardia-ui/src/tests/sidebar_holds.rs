@@ -632,6 +632,35 @@ fn a_pages_sidebar_field_shows_them_too_without_counting_empty_tab_presses(
 }
 
 #[gpui::test]
+fn sidebar_site_controls_share_the_click_policy_in_both_positions(cx: &mut TestAppContext) {
+    for (mode, selector) in [("always", "field-site"), ("hover", "field-site-trailing")] {
+        let browser = Browser::open(cx);
+        setting(&browser, cx, "addressBar", "sidebar");
+        setting(&browser, cx, "addressBarButtons", mode);
+        browser.new_tab(cx, "https://example.com/");
+        browser.redraw(cx);
+        if mode == "hover" {
+            point_at(&browser, cx, "arc-address-actions");
+        }
+        let pressed = std::rc::Rc::new(std::cell::Cell::new(None));
+        let _watch = browser.visual(cx).update(|window, _| {
+            let pressed = pressed.clone();
+            window.on_control_click(move |event, _, _| {
+                if let gpui::ControlClick::Pressed(tag) = event {
+                    pressed.set(Some(tag));
+                }
+            })
+        });
+        browser.click(cx, selector);
+        assert_eq!(
+            pressed.get(),
+            Some(crate::press_telemetry::dead_click::SITE_CONTROLS),
+            "{selector}"
+        );
+    }
+}
+
+#[gpui::test]
 fn sidebar_address_field_keeps_url_clickable_on_left_and_reveals_capped_actions_on_right(
     cx: &mut TestAppContext,
 ) {

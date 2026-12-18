@@ -427,6 +427,9 @@ impl Bar<'_> {
         let row = self.row;
         let ink = &self.ink;
         IconButton::new(id, glyph, self.c.p)
+            .when(id == "url-site-controls", |button| {
+                button.observed_control(crate::press_telemetry::dead_click::SITE_CONTROLS)
+            })
             .selector(id)
             .square(row.field_button, row.field_button_radius)
             .glyph(FIELD_GLYPH)
@@ -1789,6 +1792,7 @@ fn stock_pane_bar(
                         .glyph(toolbar::GLYPH)
                         .color(bar.ink.icon)
                         .fills(bar.ink.hover, bar.ink.pressed)
+                        .observed_control(crate::press_telemetry::dead_click::SIDEBAR_TOGGLE)
                         .tooltip(tip, c.p)
                         .on_click(c.emit.click(Msg::command("toggleSidebar"))),
                     ),

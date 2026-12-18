@@ -27,6 +27,7 @@ pub fn downloads_button(c: &Chrome, spot: ButtonSpot) -> AnyElement {
         &p,
     )
     .debug_selector(|| "downloads-button".into())
+    .observe_control_click(crate::press_telemetry::dead_click::DOWNLOADS)
     .on_mouse_down(MouseButton::Left, {
         let window_id = c.window.id.clone();
         move |event, _, cx| {

@@ -515,7 +515,10 @@ fn header(c: &Chrome, group: &Arc<TabGroup>, state: HeaderState) -> AnyElement {
         .a11y_button(label.clone())
         .aria_expanded(!collapsed)
         .debug_selector(|| "group-header".into())
-        .when(!renaming, |this| this.on_click(c.emit.click(toggle)))
+        .when(!renaming, |this| {
+            this.observe_control_click(crate::press_telemetry::dead_click::GROUP_TOGGLE)
+                .on_click(c.emit.click(toggle))
+        })
         .when_some(
             drag_source,
             |this, (payload, source, tab, group, label, tile, height, drops)| {

@@ -5,14 +5,7 @@ use flate2::Compression;
 use flate2::write::GzEncoder;
 use serde_json::Value;
 
-pub const COUNT_EVENTS: [&str; 6] = [
-    "usage_counts",
-    "tab_presses",
-    "perf_omnibox",
-    "perf_memory",
-    "telemetry_local_store",
-    "password_import",
-];
+pub use ardia_telemetry::local::COUNT_EVENTS;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Exported {

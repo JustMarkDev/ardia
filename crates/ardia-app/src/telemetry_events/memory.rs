@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -41,15 +42,27 @@ fn mb(bytes: f64) -> i64 {
 
 pub fn memory_fields(tasks: &[Task]) -> Option<Map<String, Value>> {
     let (mut total, mut browser, mut gpu, mut renderers) = (0.0, 0.0, 0.0, 0);
-    for task in tasks {
-        let memory = task.memory.max(0.0);
+    let mut count = |kind: &str, memory: f64| {
         total += memory;
-        match task.kind.as_str() {
+        match kind {
             "browser" => browser += memory,
             "gpu" => gpu += memory,
             "renderer" => renderers += 1,
             _ => {}
         }
+    };
+    let mut processes = HashMap::with_capacity(tasks.len());
+    for task in tasks {
+        let memory = task.memory.max(0.0);
+        if let Some(pid) = task.pid.filter(|pid| *pid > 0) {
+            let (_, peak) = processes.entry(pid).or_insert((task.kind.as_str(), memory));
+            *peak = peak.max(memory);
+        } else {
+            count(&task.kind, memory);
+        }
+    }
+    for (kind, memory) in processes.into_values() {
+        count(kind, memory);
     }
     if total <= 0.0 {
         return None;

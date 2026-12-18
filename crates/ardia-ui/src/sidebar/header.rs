@@ -742,6 +742,7 @@ fn header_tools(c: &Chrome, show_incognito: bool) -> Vec<AnyElement> {
                         p,
                     )
                     .size(ardia_theme::tokens::icon_button::TOOLBAR)
+                    .observed_control(crate::press_telemetry::dead_click::SIDEBAR_TOGGLE)
                     .tooltip(
                         with_shortcut("Hide Tabs", hint(c.state, "toggleSidebar")),
                         p,

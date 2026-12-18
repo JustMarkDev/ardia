@@ -1,8 +1,10 @@
+mod cadence;
 mod frames;
 mod hangs;
 #[cfg(test)]
 mod test_support;
 
+pub use cadence::*;
 pub use frames::*;
 pub use hangs::*;
 #[cfg(test)]
@@ -524,6 +526,7 @@ pub fn static_bytes() -> usize {
         + std::mem::size_of_val(&INPUT_STATS)
         + std::mem::size_of_val(&OPENS)
         + frames::window_bytes()
+        + cadence::cadence_bytes()
         + std::mem::size_of::<[ActionRow; MAX_ACTIONS]>()
         + hangs::recent_bytes()
         + MAX_LABELS * std::mem::size_of::<&str>()

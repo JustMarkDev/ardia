@@ -16,6 +16,7 @@ pub struct Totals {
     pub spans: Vec<Snapshot>,
     pub frames: Vec<Vec<Snapshot>>,
     pub frame_counts: Vec<[u64; 3]>,
+    pub fps: [record::WindowFps; FrameSlot::COUNT],
     pub inputs: Vec<Vec<InputTotals>>,
     pub stalls: [u64; 6],
     pub longest_stall_us: u64,
@@ -40,6 +41,7 @@ impl InputTotals {
 
 pub fn totals() -> Totals {
     Totals {
+        fps: record::fps_totals(),
         spans: SPANS.iter().map(|h| h.snapshot()).collect(),
         frames: FRAMES
             .iter()
@@ -101,6 +103,7 @@ pub fn snapshot_json(mode: &str, started: Option<Instant>) -> Value {
         entry.insert("frames".into(), drawn.into());
         entry.insert("late".into(), late.into());
         entry.insert("dropped".into(), dropped.into());
+        now.fps[index].write(&Default::default(), &mut entry, "");
         for metric in FrameMetric::ALL {
             entry.insert(
                 metric.name().into(),
@@ -324,11 +327,12 @@ pub fn perf_event(previous: &Totals, now: &Totals, interval: Duration) -> Map<St
     }
     for slot in FrameSlot::ALL {
         let index = *slot as usize;
+        let prefix = format!("frame_{}", slot.name());
+        now.fps[index].write(&previous.fps[index], &mut fields, &format!("{prefix}_"));
         let drawn = now.frame_counts[index][0].saturating_sub(previous.frame_counts[index][0]);
         if drawn == 0 {
             continue;
         }
-        let prefix = format!("frame_{}", slot.name());
         fields.insert(format!("{prefix}_frames"), drawn.into());
         fields.insert(
             format!("{prefix}_late"),
@@ -445,6 +449,8 @@ pub fn freeze_event(hang: &Hang, uptime: Duration) -> Map<String, Value> {
 pub const PERF_EVENT: &str = "perf_gpui";
 pub const OMNIBOX_EVENT: &str = "perf_omnibox";
 pub const FREEZE_EVENT: &str = "app_freeze";
+pub const FPS_EVENT: &str = "app_fps_drop";
+pub const SLOW_FRAME_EVENT: &str = "app_slow_frame";
 
 pub struct Telemetry {
     epoch: Option<String>,
@@ -482,6 +488,7 @@ impl Telemetry {
     ) -> Vec<(&'static str, Map<String, Value>)> {
         let hangs = record::take_queued_hangs();
         let Some(epoch) = epoch.filter(|epoch| !epoch.is_empty()) else {
+            record::report_fps(false);
             self.epoch = None;
             self.baseline = None;
             self.consent_since_ns = 0;
@@ -491,9 +498,11 @@ impl Telemetry {
             self.epoch = Some(epoch.to_owned());
             self.consent_since_ns = record::ns_at(now);
             self.baseline = Some((record::begin_period(period_totals), now));
-            return Vec::new();
+            record::report_fps(true);
+            return record::take_fps_events(self.consent_since_ns);
         }
         let mut events = Vec::new();
+        events.extend(record::take_fps_events(self.consent_since_ns));
         let uptime = now.saturating_duration_since(self.started);
         for hang in hangs
             .iter()

@@ -167,6 +167,7 @@ impl ButtonActivity {
 #[derive(IntoElement)]
 pub struct IconButton {
     id: ElementId,
+    observed_control: u16,
     icon: Icon,
     glyph: f32,
     square: f32,
@@ -270,6 +271,7 @@ impl IconButton {
     pub fn new(id: impl Into<ElementId>, icon: Icon, p: &Palette) -> Self {
         IconButton {
             id: id.into(),
+            observed_control: crate::press_telemetry::dead_click::ICON_BUTTON,
             icon,
             glyph: ROW_GLYPH,
             square: 30.,
@@ -435,6 +437,11 @@ impl IconButton {
         self
     }
 
+    pub(crate) fn observed_control(mut self, tag: u16) -> Self {
+        self.observed_control = tag;
+        self
+    }
+
     pub fn on_context_menu(
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -455,9 +462,7 @@ impl IconButton {
             (true, None, true) => self.color.opacity(DISABLED_OPACITY),
         }
     }
-}
 
-impl IconButton {
     fn stock(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let enabled = self.activity.enabled();
         let ink = self.ink();
@@ -497,6 +502,7 @@ impl IconButton {
         let label = self.label.or(tip);
         let selector = self.selector;
         block_disabled_mouse(clicks(element, handler, label), enabled)
+            .observe_control_click(self.observed_control)
             .when_some(keyboard, |this, (focus, _)| keyboard_only(this, &focus))
             .when_some(description, |this, text| this.aria_description(text))
             .when_some(selector, |this, name| {

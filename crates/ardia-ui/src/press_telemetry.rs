@@ -1,3 +1,5 @@
+pub(crate) mod dead_click;
+
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};

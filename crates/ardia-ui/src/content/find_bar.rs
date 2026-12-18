@@ -493,6 +493,7 @@ pub fn find_bar(
         })
         .child(
             find_button("find-close", Icon::XMark, c, live)
+                .observed_control(crate::press_telemetry::dead_click::FIND_CLOSE)
                 .tooltip("Done (Esc)", p)
                 .on_click(c.emit.click(Msg::FindIn(pane.tab.clone(), FindMsg::Close))),
         );

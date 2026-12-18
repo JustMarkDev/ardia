@@ -562,6 +562,9 @@ fn dots(c: &Chrome, side_room: f32, position: f32) -> AnyElement {
                 0.,
             )
             .a11y_toggled(c.window.profile_id == *id)
+            .when(c.window.profile_id != *id, |this| {
+                this.observe_control_click(crate::press_telemetry::dead_click::PROFILE_SWITCH)
+            })
             .relative()
             .flex_none()
             .left(px(offsets.get(index).copied().unwrap_or(0.0)))

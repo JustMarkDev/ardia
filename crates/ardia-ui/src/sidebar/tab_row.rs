@@ -744,6 +744,7 @@ pub fn close_button(c: &Chrome, tab: &Tab) -> IconButton {
         control.tooltip,
         c.p,
     )
+    .observed_control(crate::press_telemetry::dead_click::TAB_CLOSE)
     .on_click(c.emit.click(Msg::PressTabClose(tab.id.clone())))
 }
 
@@ -2221,6 +2222,7 @@ pub fn new_tab_row(c: &Chrome, at_list_end: bool) -> AnyElement {
                 .child(
                     new_tab_button
                         .a11y_button(crate::i18n::t("New Tab"))
+                        .observe_control_click(crate::press_telemetry::dead_click::NEW_TAB)
                         .flex_1()
                         .map(|row| {
                             TabControl::content_inset(

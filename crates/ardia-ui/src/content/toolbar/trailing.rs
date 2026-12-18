@@ -327,6 +327,7 @@ fn extension_actions(
         .when(items.overflow, |this| {
             this.child(
                 IconButton::new("toolbar-extensions", Icon::PuzzleExtension, c.p)
+                    .observed_control(crate::press_telemetry::dead_click::EXTENSIONS)
                     .selector("toolbar-extensions")
                     .square(row.extension_button, row.button_radius)
                     .glyph(EXTENSION_GLYPH)

@@ -18,7 +18,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Once, OnceLock};
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use std::{ptr, slice};
 
 const FILM_FPS: f64 = 60.0;
@@ -111,6 +111,7 @@ impl FilmBuffer {
 
 struct TappedFrame {
     at: Instant,
+    captured_at: SystemTime,
     buffer: FilmBuffer,
 }
 
@@ -292,6 +293,7 @@ impl FrameTap {
             return;
         }
         let at = Instant::now();
+        let captured_at = SystemTime::now();
         let frames = segment.frames.clone();
         let dropped = self.dropped.clone();
         let pending = Cell::new(Some(buffer));
@@ -306,7 +308,11 @@ impl FrameTap {
                     let _ = recycle.try_send(buffer);
                     return;
                 }
-                match frames.try_send(TappedFrame { at, buffer }) {
+                match frames.try_send(TappedFrame {
+                    at,
+                    captured_at,
+                    buffer,
+                }) {
                     Ok(()) => {}
                     Err(TrySendError::Full(frame)) => {
                         dropped.fetch_add(1, Ordering::Relaxed);
@@ -532,10 +538,15 @@ fn write_segment(
         let paced = pacer.place(frame.at, previous.is_some());
         let _ = writeln!(
             log,
-            "{:.3} slot {} dropped {}",
+            "{:.3} slot {} dropped {} capture_unix_ms {}",
             paced.since_start_ms,
             paced.slot,
-            dropped.load(Ordering::Relaxed)
+            dropped.load(Ordering::Relaxed),
+            frame
+                .captured_at
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis()
         );
         let _ = log.flush();
         if let Some((_, stdin)) = encoder.as_mut() {

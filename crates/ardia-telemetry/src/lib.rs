@@ -150,6 +150,24 @@ pub fn capture_for(
     client().is_some_and(|client| client.capture(event, &props, consent, CaptureOptions::default()))
 }
 
+pub fn capture_urgent_for(
+    event: &'static str,
+    props: Map<String, Value>,
+    consent: &Consent,
+) -> bool {
+    client().is_some_and(|client| {
+        client.capture(
+            event,
+            &props,
+            Some(consent),
+            CaptureOptions {
+                urgent: true,
+                ..Default::default()
+            },
+        )
+    })
+}
+
 pub fn capture_raw_for(
     event: &'static str,
     props: Map<String, Value>,

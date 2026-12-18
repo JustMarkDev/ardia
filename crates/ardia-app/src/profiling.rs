@@ -125,6 +125,10 @@ fn submit(event: &'static str, mut fields: Map<String, Value>, epoch: &str) {
         return;
     }
     match event {
+        ardia_profile::report::FPS_EVENT | ardia_profile::report::SLOW_FRAME_EVENT => {
+            ardia_telemetry::capture_urgent_for(event, fields, &gathered);
+            return;
+        }
         "app_freeze" => {
             let sends_now = freeze_sends_now(&fields);
             crate::telemetry_events::freeze_context(&mut fields);

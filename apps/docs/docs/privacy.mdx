@@ -24,13 +24,13 @@ Ardia asks during setup whether you'd like to help. You can change your mind any
 
 <Steps>
   <Step title="Open the setting">
-    Go to **Settings › General › Crash reports**.
+    Open **Settings › General** and find **Privacy**.
   </Step>
   <Step title="Turn sharing on or off">
-    Turn **Share anonymous crash reports** on or off. Turning it off stops sending at once and deletes anything waiting to be sent.
+    Turn **Share anonymous crash reports and usage stats** on or off. Turning it off stops sending at once and deletes anything waiting to be sent.
   </Step>
   <Step title="See every item">
-    Click **Details** to see your anonymous ID, what's kept on this computer, and the full **What's Sent** list.
+    Click **What's sent** to see your anonymous ID, what stays on this computer and what Ardia sends.
   </Step>
 </Steps>
 
@@ -38,7 +38,7 @@ When sharing is on, reports go to ardia.dev with a random ID made on your comput
 
 ### What's sent while sharing is on
 
-The **What's Sent** list in **Details** spells out every item. In short:
+The **What's sent** page lists every item. These are the main categories.
 
 <Accordion title="With everything">
   - A random install ID, made on your computer once and kept through updates.
@@ -60,7 +60,11 @@ The **What's Sent** list in **Details** spells out every item. In short:
 </Accordion>
 
 <Accordion title="Speed">
-  How long launches, new tabs, tab switches, page loads and the command bar take, and memory use once an hour.
+  - How long launches, new tabs, tab switches, page loads and the command bar take, plus hourly summaries of memory use and frame rates.
+  - Individual reports of missed refreshes and slow frames. These can include the window type, activity, frame timings, target and measured FPS, whether frames were submitted or displayed, and the component and line in Ardia’s code that requested the frame.
+  - Suspected unresponsive clicks on Ardia controls. These reports include the window and control type, number of attempts, wait time and suspected reason. They exclude private windows and clicks on web pages.
+
+  The reports use the same random install and session IDs listed above. They don't include what you typed, page contents, button labels or pointer positions.
 </Accordion>
 
 ### Even with sharing off
@@ -85,11 +89,11 @@ Ardia keeps the last 7 days of what it records (at most 8 MB) on your computer, 
 
 - It never leaves your computer unless sharing is on, or you attach it to a problem report.
 - With sharing off, these records carry no install ID.
-- To see it, open **Settings › General › Crash reports › Details** and click **View My Data**. Ardia saves a copy to your Downloads folder.
+- To see it, open **Settings › General › Privacy › What's sent** and click **View My Data**. Ardia saves a copy to your Downloads folder.
 
 ## Your anonymous ID
 
-In **Details**, **Your anonymous ID** shows how you appear to us: a made-up name and colors, generated from your random ID. The name is never stored or sent.
+On **What's sent**, **Your anonymous ID** shows a made-up name and colors generated from your random ID. The name is never stored or sent.
 
 Click **Reset My Anonymous ID** to get a new one. Anything sent from then on can't be tied to what was sent before, and the copy kept on your computer is deleted.
 
@@ -97,7 +101,7 @@ Click **Reset My Anonymous ID** to get a new one. Anything sent from then on can
 
 When you send a problem report (**Help › Report a Problem…**), you write it and choose what to attach. If you record the problem, the recording shows only Ardia's windows, is at most 60 seconds, and blacks out web pages unless you choose **Include web pages**. You can watch it before you send.
 
-If sharing is off, the report form offers to share crash reports and usage for 14 days to help confirm a fix. Sharing then turns itself off when the 14 days are over, and **Details** shows the end date with a **Stop Now** button.
+If sharing is off, the report form offers to share crash reports and usage for 14 days to help confirm a fix. Sharing then turns itself off when the 14 days are over, and **What's sent** shows the end date with a **Stop Now** button.
 
 ## Who else Ardia talks to
 

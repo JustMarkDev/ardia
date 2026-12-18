@@ -38,6 +38,7 @@ static NO_ARIA: AriaProperties = AriaProperties {
     column_index: None,
     row_count: None,
     column_count: None,
+    control_click: None,
     pressable: false,
     disabled: false,
     busy: false,

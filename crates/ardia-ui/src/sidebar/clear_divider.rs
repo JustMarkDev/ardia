@@ -114,6 +114,7 @@ fn fold_button(c: &Chrome, collapsed: bool) -> AnyElement {
     };
     divider_action(c, "pinned-fold", label, Msg::command("togglePinnedFold"))
         .aria_expanded(!collapsed)
+        .observe_control_click(crate::press_telemetry::dead_click::PINNED_FOLD)
         .pr(px(ACTION_GAP))
         .child(hover_glyph(
             c,

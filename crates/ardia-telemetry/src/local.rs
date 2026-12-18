@@ -5,6 +5,18 @@ use crate::gate::WriteGate;
 use crate::ids::{now_ms, utc_day, valid_day};
 use crate::store;
 
+pub const COUNT_EVENTS: [&str; 9] = [
+    "app_fps_drop",
+    "app_slow_frame",
+    crate::perf::dead_click::EVENT,
+    "usage_counts",
+    "tab_presses",
+    "perf_omnibox",
+    "perf_memory",
+    "telemetry_local_store",
+    "password_import",
+];
+
 pub const LOCAL_MAX_BYTES: u64 = 8 * 1_048_576;
 pub const LOCAL_KEEP_DAYS: i64 = 7;
 const KEEP_MS: i64 = LOCAL_KEEP_DAYS * 86_400_000;
@@ -100,6 +112,12 @@ impl LocalStore {
 
     pub fn due(&self) -> Option<Instant> {
         self.due
+    }
+
+    pub(crate) fn flush_by(&mut self, deadline: Instant) {
+        if let Some(due) = self.due.as_mut() {
+            *due = (*due).min(deadline);
+        }
     }
 
     pub fn record(&mut self, day: String, line: String) {

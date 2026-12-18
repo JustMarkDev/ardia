@@ -1,7 +1,11 @@
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use ardia_profile::{FrameSlot, InputKind, InputLatency, PresentedFrame, WindowFrames};
+use ardia_profile::{
+    FrameActivity, FrameCadence, FrameSlot, InputKind, InputLatency, PresentedFrame, WindowFrames,
+};
 use gpui::{
     AnyElement, App, Bounds, DispatchPhase, Element, GlobalElementId, InputLatencyKind,
     InputLatencySample, InspectorElementId, IntoElement, LayoutId, MouseDownEvent, Pixels,
@@ -49,26 +53,111 @@ pub fn input_latency(sample: &InputLatencySample) -> InputLatency {
     }
 }
 
+pub fn watch_main_window(id: &str, window: &Window, cx: &App) {
+    watch(FrameSlot::Main, Some(id.to_owned()), window, cx);
+}
+
 pub fn watch_window(slot: FrameSlot, window: &Window, cx: &App) {
+    watch(slot, None, window, cx);
+}
+
+fn watch(slot: FrameSlot, browser: Option<String>, window: &Window, cx: &App) {
     if !ardia_profile::ENABLED {
         return;
     }
     let id = window.window_handle().window_id().as_u64();
     watch_window_with(
         Rc::new(RefCell::new(WindowFrames::new(slot, id))),
+        browser,
         window,
         cx,
     );
 }
 
-fn watch_window_with(frames: Rc<RefCell<WindowFrames>>, window: &Window, cx: &App) {
+fn redraw_activity(
+    input: Option<(&str, Instant)>,
+    submitted_at: Instant,
+    animated: bool,
+) -> FrameActivity {
+    input
+        .filter(|(_, when)| {
+            submitted_at.saturating_duration_since(*when) < Duration::from_millis(250)
+                && FrameCadence::in_current_period(*when)
+        })
+        .and_then(|(kind, _)| FrameActivity::from_input(kind))
+        .unwrap_or(if animated {
+            FrameActivity::Animation
+        } else {
+            FrameActivity::Redraw
+        })
+}
+
+fn frame_budget(display: Option<Duration>, minimum: Option<Duration>) -> Option<Duration> {
+    display.map(|interval| interval.max(minimum.unwrap_or_default()))
+}
+
+fn watch_window_with(
+    frames: Rc<RefCell<WindowFrames>>,
+    browser: Option<String>,
+    window: &Window,
+    cx: &App,
+) {
     let slot = frames.borrow().slot();
+    let cadence = Arc::new(FrameCadence::new(slot));
+    let monitor = Arc::clone(&cadence);
+    let displayed = window.on_display_time(Arc::new(move |id, at| monitor.displayed(id, at)));
+    let visibility = Arc::clone(&cadence);
     window
-        .on_frame_presented(move |timing, _, _| {
+        .observe_window_visibility(move |_, window, _| {
+            window.take_frame_input();
+            visibility.end_demand();
+        })
+        .detach();
+    window
+        .on_frame_activity(move |event, window, cx| {
+            let drawable = displayed.as_ref().and_then(|slot| slot.take());
+            let input = window.take_frame_input();
+            let Some(event) = event else {
+                cadence.end_demand();
+                return;
+            };
+            let work = (event.started_at..event.submitted_at, event.work);
+            let measured = displayed.is_none() || drawable.is_some();
+            let refresh = if measured && window.is_visible() {
+                frame_budget(window.refresh_interval(cx), event.minimum_interval)
+            } else {
+                None
+            };
+            let Some(timing) = &event.timing else {
+                cadence.submit_frame(
+                    refresh,
+                    FrameActivity::Animation,
+                    true,
+                    None,
+                    work,
+                    drawable,
+                );
+                return;
+            };
             let frame = presented_frame(timing);
-            if crate::sidebar::drag::lifted_anywhere() {
+            let dragging = browser.as_deref().is_some_and(|id| {
+                crate::sidebar::drag::with_drag(id, |drag| drag.grip.lift.is_lifted())
+            });
+            if dragging {
                 ardia_profile::record(ardia_profile::Span::SidebarDragFrame, frame.draw());
             }
+            let animated = window.has_pending_animation();
+            let activity = if browser
+                .as_deref()
+                .is_some_and(crate::sidebar::pager::active)
+            {
+                FrameActivity::ProfileSwipe
+            } else if dragging {
+                FrameActivity::TabDrag
+            } else {
+                redraw_activity(input, timing.submitted_at, animated)
+            };
+            cadence.submit_frame(refresh, activity, animated, event.origin, work, drawable);
             if let Ok(mut frames) = frames.try_borrow_mut() {
                 frames.presented(&frame);
             }
@@ -96,7 +185,8 @@ fn listen<const SLOT: u8>(window: &mut Window) {
             if phase.capture()
                 && let Some(slot) = FrameSlot::from_index(SLOT as usize)
             {
-                ardia_profile::note_input(slot, window.window_handle().window_id().as_u64());
+                let id = window.window_handle().window_id().as_u64();
+                ardia_profile::note_input(slot, id);
             }
         },
     );
@@ -156,11 +246,36 @@ impl Element for ProfiledRoot {
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
-
     use gpui::{AppContext as _, DrawPhases, Render, TestAppContext, div};
 
     use super::*;
+
+    #[test]
+    fn frame_budget_respects_pacing_without_inventing_a_display() {
+        let display = Some(Duration::from_micros(16_667));
+        let inactive = Some(Duration::from_micros(33_333));
+        assert_eq!(frame_budget(display, inactive), inactive);
+        assert_eq!(frame_budget(display, None), display);
+        assert_eq!(
+            frame_budget(display, Some(Duration::from_millis(8))),
+            display
+        );
+        assert_eq!(frame_budget(None, inactive), None);
+    }
+
+    #[test]
+    fn unrelated_animation_cannot_renew_a_completed_interaction() {
+        ardia_profile::now_ns();
+        let at = Instant::now();
+        let scroll = Some(("scroll", at));
+        assert_eq!(redraw_activity(scroll, at, true), FrameActivity::Scroll);
+        assert_eq!(redraw_activity(None, at, true), FrameActivity::Animation);
+        assert_eq!(
+            redraw_activity(scroll, at + Duration::from_millis(250), true),
+            FrameActivity::Animation
+        );
+        assert_eq!(redraw_activity(None, at, false), FrameActivity::Redraw);
+    }
 
     #[test]
     fn a_presented_frame_keeps_gpui_phases_and_hand_off() {
@@ -230,13 +345,29 @@ mod tests {
         let watched = frames.clone();
         let window = cx.update(|cx| {
             cx.open_window(Default::default(), move |window, cx| {
-                watch_window_with(watched, window, cx);
+                watch_window_with(watched, None, window, cx);
                 cx.new(|_| Plain)
             })
             .expect("a test window")
         });
         cx.run_until_parked();
         assert_eq!(Rc::strong_count(&frames), 2, "one subscription holds it");
+        window
+            .update(cx, |_, window, cx| {
+                let key = gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+                    keystroke: gpui::Keystroke::parse("escape").unwrap(),
+                    is_held: false,
+                    prefer_character_input: false,
+                });
+                assert!(window.dispatch_event(key, cx).invalidated);
+            })
+            .expect("the window is open");
+        cx.simulate_window_visibility_change(window.into(), gpui::WindowVisibility::Hidden);
+        window
+            .update(cx, |_, window, _| {
+                assert!(window.take_frame_input().is_none())
+            })
+            .expect("hiding the window clears demand without waiting for a frame");
         window
             .update(cx, |_, window, _| window.remove_window())
             .expect("the window is open");

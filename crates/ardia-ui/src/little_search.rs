@@ -126,8 +126,18 @@ pub fn open(
     background: bool,
     cx: &mut App,
 ) -> anyhow::Result<AnyWindowHandle> {
-    crate::scale::sync(&host.store().snapshot(), cx);
+    let state = host.store().snapshot();
+    crate::scale::sync(&state, cx);
+    let regular = !state.last_active_profile().is_incognito();
     let handle = cx.open_window(options(background, cx), move |window, cx| {
+        if regular {
+            crate::profiled::watch_window(ardia_profile::FrameSlot::Little, window, cx);
+            crate::press_telemetry::dead_click::watch(
+                window,
+                Some(host.store()),
+                crate::press_telemetry::dead_click::Surface::LittleSearch,
+            );
+        }
         #[cfg(target_os = "macos")]
         window.set_native_titlebar_visibility(false);
         cx.new(|cx| LittleSearchView::new(host, window, cx))

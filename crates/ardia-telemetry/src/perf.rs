@@ -6,6 +6,15 @@ use serde_json::{Map, Value, json};
 use crate::consent::{self, Consent, PeriodTally};
 
 pub const JOURNEYS_EVENT: &str = "perf_journeys";
+pub mod dead_click {
+    use std::time::Duration;
+
+    pub const EVENT: &str = "app_suspected_dead_click";
+    pub const GRACE: Duration = Duration::from_millis(1500);
+    pub const RETRY: Duration = Duration::from_secs(2);
+    pub const COOLDOWN: Duration = Duration::from_secs(30);
+}
+
 pub const BUCKET_BOUNDS_MS: [u32; 9] = [8, 16, 33, 50, 100, 250, 500, 1000, 5000];
 pub const BUCKETS: usize = BUCKET_BOUNDS_MS.len() + 1;
 pub const MAX_SAMPLES: usize = 500;

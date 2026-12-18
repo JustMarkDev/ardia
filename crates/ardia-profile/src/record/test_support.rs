@@ -54,6 +54,7 @@ pub(crate) fn has_culprit() -> bool {
 }
 
 pub(crate) fn reset_for_tests() {
+    cadence::reset();
     TEST_CLOCK_NS.store(0, Relaxed);
     for histogram in SPANS
         .iter()

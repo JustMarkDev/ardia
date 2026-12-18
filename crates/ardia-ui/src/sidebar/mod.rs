@@ -676,16 +676,18 @@ fn field_control(
     tip: SharedString,
     msg: Msg,
 ) -> AnyElement {
+    let site_controls = matches!(
+        msg,
+        Msg::TogglePopover(ardia_state::windows::Popover::SiteControls)
+    );
     field_control_button(c, id, glyph, active, tip)
+        .when(site_controls, |button| {
+            button.observed_control(crate::press_telemetry::dead_click::SITE_CONTROLS)
+        })
         .on_click({
             let emit = c.emit.clone();
-            let opens_site = !active
-                && matches!(
-                    msg,
-                    Msg::TogglePopover(ardia_state::windows::Popover::SiteControls)
-                );
             move |_, window, cx| {
-                if opens_site {
+                if site_controls && !active {
                     ardia_telemetry::counts::count("site_controls_opens_from_sidebar_field");
                 }
                 emit.send(msg.clone(), window, cx);

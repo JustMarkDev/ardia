@@ -160,6 +160,7 @@ impl ToggleMotion {
 #[derive(IntoElement)]
 pub struct Toggle {
     id: ElementId,
+    observed_control: Option<u16>,
     on: bool,
     disabled: bool,
     look: ToggleLook,
@@ -173,6 +174,7 @@ impl Toggle {
     pub fn new(id: impl Into<ElementId>, on: bool, p: &Palette) -> Self {
         Toggle {
             id: id.into(),
+            observed_control: None,
             on,
             disabled: false,
             look: ToggleLook::Form,
@@ -212,6 +214,11 @@ impl Toggle {
 
     pub fn label(mut self, label: impl Into<SharedString>) -> Self {
         self.label = Some(label.into());
+        self
+    }
+
+    pub(crate) fn observed_control(mut self, tag: Option<u16>) -> Self {
+        self.observed_control = tag;
         self
     }
 
@@ -264,6 +271,10 @@ impl RenderOnce for Toggle {
         let corner = capsule(m.height);
         keyboard_only(div().id(self.id), &focus)
             .a11y_maybe(Role::Switch, self.label)
+            .when_some(
+                self.observed_control.filter(|_| !asks_first),
+                |this, tag| this.observe_control_click(tag),
+            )
             .aria_disabled(self.disabled)
             .a11y_toggled(on)
             .flex_none()
