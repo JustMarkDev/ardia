@@ -148,6 +148,7 @@ fn the_hover_card_fades_in_and_out_as_one_layer(cx: &mut TestAppContext) {
 struct CardGlass {
     surface_alpha: Option<f32>,
     tiles: Vec<f32>,
+    outlined_tiles: usize,
     under_metal: usize,
     on_tiles: usize,
 }
@@ -179,6 +180,20 @@ fn card_glass(browser: &Browser, cx: &mut TestAppContext, card: Bounds<Pixels>) 
         CardGlass {
             surface_alpha: surface.map(|group| group.alpha),
             tiles: tiles.iter().map(|region| region.alpha).collect(),
+            outlined_tiles: surface.map_or(0, |group| {
+                let content = group.content.borrow();
+                tiles
+                    .iter()
+                    .filter(|tile| {
+                        content.quads.iter().any(|quad| {
+                            quad.bounds == tile.bounds
+                                && quad.border_widths.left.0 >= scale
+                                && quad.border_color.l < 0.5
+                                && quad.border_color.a >= 0.1
+                        })
+                    })
+                    .count()
+            }),
             under_metal: scene
                 .liquid_glass_regions
                 .iter()
@@ -240,7 +255,9 @@ fn the_hover_card_is_one_native_glass_surface_above_the_page_through_the_whole_f
     browser.act(
         cx,
         ardia_state::Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("glassTintAmount", 0.5),
+            patch: ardia_state::settings::SettingsPatch::new()
+                .set("appearance", "light")
+                .set("glassTintAmount", 0.5),
             from_sync: false,
         },
     );
@@ -293,6 +310,11 @@ fn the_hover_card_is_one_native_glass_surface_above_the_page_through_the_whole_f
             .iter()
             .all(|alpha| (alpha - strength).abs() < 1e-5),
         "{rest:?}"
+    );
+    assert_eq!(
+        rest.outlined_tiles,
+        rest.tiles.len(),
+        "each light glass action needs a dark edge even over white: {rest:?}"
     );
     assert_tiles_ride_on_the_card_glass(&rest, &rest, "rest");
     assert!(

@@ -486,6 +486,12 @@ impl RenderOnce for ActionTile {
             look.hover
         };
         let glass = self.glass.take();
+        let outline = glass
+            .as_ref()
+            .map(Look::surface)
+            .filter(|surface| !surface.dark)
+            .map(|surface| (surface.p.pinned_resting_stroke, BORDER_WIDTH))
+            .or_else(|| look.outline.map(|color| (color, hairline::PANEL)));
         let layers = if let Some(look) = glass.as_ref() {
             vec![crate::primitives::glass_states::stateful_glass(
                 look,
@@ -537,8 +543,8 @@ impl RenderOnce for ActionTile {
             .when(interactive_tile, |this| this.cursor_pointer())
             .when(glass.is_some(), |this| this.group(GLASS_CONTROL_GROUP))
             .children(layers)
-            .when_some(look.outline, |this, color| {
-                this.child(border_layer(color, hairline::PANEL, corner))
+            .when_some(outline, |this, (color, width)| {
+                this.child(border_layer(color, width, corner))
             })
             .when_some(glyph, |this, glyph| {
                 this.child(div().relative().flex().child(glyph))
