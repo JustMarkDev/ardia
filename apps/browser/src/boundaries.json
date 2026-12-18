@@ -2744,11 +2744,13 @@
     {
       "id": "rust-external-drop:ardia-ui/src/primitives/file_drag.rs",
       "source": "other-app",
-      "guard": "Outbound only: dragging a finished download out of the Downloads circle, panel or page hands another app or a web page the file path the downloads list already holds. dragged_file takes only absolute paths with no . or .. segment; when the drag starts verified_file checks off the UI thread, by opening the path without following a symlink (O_NOFOLLOW, or a reparse point on Windows) and reading the open file, that it is a regular file and the file the download recorded (same device and inode) or, with nothing recorded, that no folder on the way is a symlink; that answer belongs to that one drag (finish_check drops answers from earlier drags), outbound offers the path only once it passed, and a failed check stops the drag. The circle drags its own PrivateFileDrag type, so it never takes another app's file drop. Nothing another app sends is read here",
+      "guard": "Outbound only: dragging a finished download out of the Downloads circle, panel or page hands another app or a web page the file path the downloads list already holds. dragged_file takes only absolute paths with no . or .. segment; when the drag starts verified_file checks off the UI thread, by opening the path without following a symlink (O_NOFOLLOW, or a reparse point on Windows) and reading the open file, that it is a regular file and the file the download recorded (same device and inode) or, with nothing recorded, that no folder on the way is a symlink; that answer belongs to that one drag (finish_check drops answers from earlier drags), outbound offers the path only once it passed, and a failed check stops the drag. The native macOS row calls the same verified_file check off the main thread and only starts a copy drag for the same held press. The circle drags its own PrivateFileDrag type, so it never takes another app's file drop. Nothing another app sends is read here",
       "checks": [
         "crates/ardia-ui/src/primitives/file_drag.rs#pub fn outbound",
         "crates/ardia-ui/src/primitives/file_drag.rs#pub fn dragged_file",
-        "crates/ardia-ui/src/primitives/file_drag.rs#pub fn verified_file"
+        "crates/ardia-ui/src/primitives/file_drag.rs#pub fn verified_file",
+        "crates/ardia-app/src/native_popover.rs#fn verify_download",
+        "crates/ardia-app/swift/popovers/DownloadsPanel.swift#override func mouseDragged"
       ],
       "count": 3
     },

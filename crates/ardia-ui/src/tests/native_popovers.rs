@@ -300,6 +300,7 @@ fn the_native_downloads_popover_opens_without_waiting_for_the_disk_and_updates_w
     std::fs::create_dir_all(&dir).expect("dir");
     let path = dir.join("report.pdf");
     std::fs::write(&path, b"x").expect("the file");
+    let identity = ardia_state::downloads::FileIdentity::of(path.to_str().unwrap()).unwrap();
     let browser = Browser::open(cx);
     browser.host.set_native_popovers(true);
     browser.upsert_download(
@@ -320,7 +321,7 @@ fn the_native_downloads_popover_opens_without_waiting_for_the_disk_and_updates_w
             off_the_record: None,
             staging: None,
             start_time: Some(1_000.0),
-            file: None,
+            file: Some(identity),
             extra: Default::default(),
         },
     );
@@ -330,6 +331,11 @@ fn the_native_downloads_popover_opens_without_waiting_for_the_disk_and_updates_w
     browser.redraw(cx);
     let opened = shown(&browser);
     assert_eq!(opened.len(), 1);
+    assert_eq!(
+        opened[0]["body"]["items"][0]["identity"],
+        serde_json::to_string(&identity).unwrap(),
+        "the native drag must recheck the file recorded at download time"
+    );
     assert_eq!(
         popover_rows(&opened[0]),
         [("report".to_owned(), true)],

@@ -23,7 +23,7 @@ pub fn prepare() -> bool {
     }
 }
 
-#[cfg(popover_shim)]
+#[cfg(all(target_os = "macos", popover_shim))]
 mod swift {
     use std::ffi::{CStr, CString, c_char, c_void};
     use std::sync::OnceLock;
@@ -32,9 +32,10 @@ mod swift {
     use futures::channel::mpsc;
 
     type Event = extern "C" fn(*mut c_void, *const c_char);
+    type VerifyDownload = extern "C" fn(*const c_char, *const c_char) -> bool;
 
     struct Api {
-        show: unsafe extern "C" fn(*const c_char, *mut c_void, Event),
+        show: unsafe extern "C" fn(*const c_char, *mut c_void, VerifyDownload, Event),
         update: unsafe extern "C" fn(*const c_char),
         close: unsafe extern "C" fn(),
         size: unsafe extern "C" fn(*const c_char, *mut f64, *mut f64),
@@ -53,7 +54,7 @@ mod swift {
         vec![BUNDLED.to_owned()]
     }
 
-    #[cfg(all(test, target_os = "macos", debug_assertions))]
+    #[cfg(debug_assertions)]
     #[test]
     fn debug_popovers_prefer_the_rebuilt_library_before_the_bundle() {
         let rebuilt = CString::new(env!("ARDIA_POPOVERS_DYLIB")).unwrap();
@@ -74,7 +75,7 @@ mod swift {
             .find(|handle| !handle.is_null())?;
         unsafe {
             Some(Api {
-                show: resolve(handle, c"ardia_popover_show")?,
+                show: resolve(handle, c"ardia_popover_show_with_file_check")?,
                 update: resolve(handle, c"ardia_popover_update")?,
                 close: resolve(handle, c"ardia_popover_close")?,
                 size: resolve(handle, c"ardia_popover_downloads_size")?,
@@ -99,11 +100,51 @@ mod swift {
         API.get().is_none_or(Option::is_some)
     }
 
+    extern "C" fn verify_download(path: *const c_char, identity: *const c_char) -> bool {
+        if path.is_null() {
+            return false;
+        }
+        let Ok(path) = unsafe { CStr::from_ptr(path) }.to_str() else {
+            return false;
+        };
+        let recorded = if identity.is_null() {
+            None
+        } else {
+            let bytes = unsafe { CStr::from_ptr(identity) }.to_bytes();
+            let Ok(file) = serde_json::from_slice(bytes) else {
+                return false;
+            };
+            Some(file)
+        };
+        ardia_ui::primitives::file_drag::verified_file(path.as_ref(), recorded).is_some()
+    }
+
+    #[test]
+    fn native_drag_rechecks_the_download_before_sharing_its_url() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().canonicalize().unwrap().join("report.pdf");
+        std::fs::write(&path, b"original").unwrap();
+        let name = CString::new(path.to_str().unwrap()).unwrap();
+        let file = ardia_state::downloads::FileIdentity::of(path.to_str().unwrap()).unwrap();
+        let identity = CString::new(serde_json::to_string(&file).unwrap()).unwrap();
+        assert!(verify_download(name.as_ptr(), identity.as_ptr()));
+        assert!(verify_download(name.as_ptr(), std::ptr::null()));
+        assert!(!verify_download(name.as_ptr(), c"invalid".as_ptr()));
+        std::fs::rename(&path, path.with_extension("old")).unwrap();
+        assert!(!verify_download(name.as_ptr(), identity.as_ptr()));
+        std::fs::write(&path, b"replacement").unwrap();
+        assert!(!verify_download(name.as_ptr(), identity.as_ptr()));
+    }
+
     extern "C" fn event(context: *mut c_void, text: *const c_char) {
         if context.is_null() || text.is_null() {
             return;
         }
         let text = unsafe { CStr::from_ptr(text) }.to_string_lossy();
+        if text == "download-drag" {
+            ardia_telemetry::counts::count("download_files_dragged_out");
+            return;
+        }
         let Some(parsed) = PopoverEvent::parse(&text) else {
             return;
         };
@@ -124,7 +165,7 @@ mod swift {
         let api = api()?;
         let (sender, receiver) = mpsc::unbounded();
         let context = Box::into_raw(Box::new(sender)).cast::<c_void>();
-        unsafe { (api.show)(c_text(json).as_ptr(), context, event) };
+        unsafe { (api.show)(c_text(json).as_ptr(), context, verify_download, event) };
         Some(receiver)
     }
 

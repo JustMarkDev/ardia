@@ -18,6 +18,7 @@ struct NativeRow {
     name: String,
     status: String,
     path: String,
+    identity: Option<String>,
     progress: Option<f32>,
     #[serde(flatten)]
     held: Held,
@@ -119,6 +120,9 @@ pub fn native_wanted(c: &Chrome) -> crate::native_popover::Wanted {
                     status_line(download, exists)
                 },
                 path: download.path.clone(),
+                identity: download
+                    .file
+                    .map(|file| serde_json::to_string(&file).unwrap_or_default()),
                 progress: (downloading && !blocked).then_some(progress.max(PROGRESS_MIN)),
                 held: Held {
                     paused: download.paused,
