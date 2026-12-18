@@ -11,17 +11,21 @@ gpui_current="$(sed -n 's/^UBO_VERSION="\(.*\)"$/\1/p' "$gpui_pin")"
 [ -n "$current" ] || { echo "error: no UBO_VERSION in $pin" >&2; exit 1; }
 [ -n "$gpui_current" ] || { echo "error: no UBO_VERSION in $gpui_pin" >&2; exit 1; }
 
-release="$(curl -fsSL --retry 3 -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$repo/releases/latest")"
+releases="$(curl -fsSL --retry 3 -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$repo/releases?per_page=30")"
 read -r latest url digest < <(python3 -I -c '
-import json, sys
-r = json.load(sys.stdin)
+import json, re, sys
+key = lambda v: tuple(int(p) for p in re.split(r"[.-]", v))
+stable = [r for r in json.load(sys.stdin) if not r.get("prerelease") and not r.get("draft") and re.fullmatch(r"\d+(?:[.-]\d+)*", r["tag_name"])]
+if not stable:
+    sys.exit("error: no stable release found")
+r = max(stable, key=lambda r: key(r["tag_name"]))
 zips = [a for a in r["assets"] if a["name"] == "uBlock0_%s.chromium.zip" % r["tag_name"]]
-if r.get("prerelease") or r.get("draft") or len(zips) != 1:
-    sys.exit("error: the latest release has no single chromium zip")
+if len(zips) != 1:
+    sys.exit("error: the newest release %s has no single chromium zip" % r["tag_name"])
 a = zips[0]
 digest = (a.get("digest") or "").removeprefix("sha256:")
 print(r["tag_name"], a["browser_download_url"], digest or "-")
-' <<< "$release")
+' <<< "$releases")
 
 if [ "$latest" = "$current" ] && [ "$latest" = "$gpui_current" ]; then
   echo "uBO $current is the latest release"
