@@ -1,6 +1,7 @@
 use parking_lot::RwLock;
 
-use super::{AcEngineSetEventSink, PendingRequests, SERVICE_REPLIES, ServiceSink, service_event};
+use super::{ServiceSink, service_event};
+use crate::abi::{AcEngineSetEventSink, PendingRequests, SERVICE_REPLIES};
 use crate::events::EventBus;
 
 pub(crate) fn service_replies() -> &'static PendingRequests {

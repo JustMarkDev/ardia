@@ -11,17 +11,9 @@ use crate::reply::{Completion, CompletionStatus, PendingRequests, Reply};
 use crate::services::{SecretValue, ServiceArgs, ServiceName, decode_reply};
 use crate::types::{DownloadEvent, DownloadItem, ServiceEvent, decode};
 
-#[cfg(any(target_os = "macos", test))]
-#[path = "abi/direct.rs"]
-mod platform;
-#[cfg(not(any(target_os = "macos", test)))]
-#[path = "abi/dispatch.rs"]
+#[cfg_attr(any(target_os = "macos", test), path = "abi/direct.rs")]
 mod platform;
 
-#[cfg(target_os = "macos")]
-mod macos;
-#[cfg(target_os = "macos")]
-pub(crate) use macos::{SERVICE_SINK, install_service_sink, service_replies};
 pub(crate) use platform::*;
 
 pub type AcEngineReply = unsafe extern "C" fn(context: *mut c_void, json: *const c_char);

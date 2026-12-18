@@ -9,6 +9,12 @@ use super::{
 };
 use crate::events::EventBus;
 
+#[cfg(target_os = "macos")]
+#[path = "macos.rs"]
+mod macos;
+#[cfg(target_os = "macos")]
+pub(crate) use macos::{SERVICE_SINK, install_service_sink, service_replies};
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum ServiceRoute {
     Dispatch(AcEngineDispatch),

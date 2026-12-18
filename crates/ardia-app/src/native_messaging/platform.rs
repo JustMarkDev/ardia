@@ -1,6 +1,13 @@
-use super::{Probe, TargetDirectory, probe};
+use super::{Probe, probe};
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+#[cfg(target_os = "macos")]
+pub use super::macos::sync_at_launch;
+
+pub(super) struct TargetDirectory {
+    pub(super) path: PathBuf,
+}
 
 impl TargetDirectory {
     pub(super) fn open(

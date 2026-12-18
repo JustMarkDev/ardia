@@ -1,7 +1,36 @@
-use super::{linux_config_root, sync_linux_hosts};
-use crate::native_messaging::{HOSTS_DIR, LAUNCH_PROBE};
+use super::linux::{linux_config_root, open_private_folder, sync_linux_hosts};
+use super::{HOSTS_DIR, LAUNCH_PROBE, Probe};
 use parking_lot::Mutex;
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+pub(super) struct TargetDirectory {
+    pub(super) path: PathBuf,
+    _dir_fd: std::fs::File,
+}
+
+impl TargetDirectory {
+    pub(super) fn open(
+        target_dir: &Path,
+        hosts: &BTreeMap<String, Vec<u8>>,
+        unusable: usize,
+    ) -> Result<Self, Probe> {
+        use std::os::fd::AsRawFd;
+        let dir_fd = open_private_folder(target_dir).map_err(|error| {
+            log::warn!("Couldn't open Ardia's native messaging directory: {error}");
+            Probe {
+                found: hosts.len(),
+                missing: hosts.len(),
+                unusable,
+                ..Probe::default()
+            }
+        })?;
+        Ok(Self {
+            path: PathBuf::from(format!("/proc/self/fd/{}", dir_fd.as_raw_fd())),
+            _dir_fd: dir_fd,
+        })
+    }
+}
 
 pub struct LinuxHostWatch {
     watcher: crate::folder_watch::FolderWatcher,

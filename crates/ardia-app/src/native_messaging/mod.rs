@@ -9,15 +9,12 @@ use serde_json::{Map, Value, json};
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(not(target_os = "linux"))]
-mod private_folder;
+#[cfg_attr(target_os = "linux", path = "linux/platform.rs")]
+mod platform;
 mod stamp;
 mod system;
 
-#[cfg(target_os = "linux")]
-pub use linux::watch::{LinuxHostWatch, sync_at_launch};
-#[cfg(target_os = "macos")]
-pub use macos::sync_at_launch;
+pub use platform::*;
 use stamp::{TargetFingerprint, observe_target};
 pub use system::{
     CHROME_SYSTEM_DIR, KnownHost, Places, SYSTEM_REGISTERED, built_in_manifest, known_hosts,
@@ -303,12 +300,6 @@ fn still_ours(path: &Path, recorded: Option<&BTreeSet<String>>, legacy: bool) ->
             None => legacy,
         },
     }
-}
-
-struct TargetDirectory {
-    path: PathBuf,
-    #[cfg(target_os = "linux")]
-    _dir_fd: std::fs::File,
 }
 
 fn sync_manifests(

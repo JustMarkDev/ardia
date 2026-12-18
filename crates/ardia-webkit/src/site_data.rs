@@ -21,7 +21,6 @@ mod merge;
 #[cfg(target_os = "macos")]
 pub mod native;
 #[cfg_attr(target_os = "macos", path = "site_data/macos.rs")]
-#[cfg_attr(not(target_os = "macos"), path = "site_data/stub.rs")]
 mod platform;
 mod writes;
 

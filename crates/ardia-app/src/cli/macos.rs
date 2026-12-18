@@ -3,6 +3,8 @@ use std::path::{Path, PathBuf};
 use super::mac_data_folder;
 pub(super) use super::unix::home;
 
+pub(super) const KEEP_LINUX_WEBUI_PROFILE: bool = false;
+
 pub fn prewarm_env_at_launch() -> crate::update_prewarm::PrewarmEnv {
     prewarm_env(&|name| std::env::var(name).ok(), std::env::vars_os())
 }

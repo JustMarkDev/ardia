@@ -49,30 +49,6 @@ impl<A: RunningApp> RecentApps<A> {
     }
 }
 
-#[cfg(target_os = "macos")]
-mod mac {
-    use objc2::msg_send;
-    use objc2::rc::Retained;
-    use objc2::runtime::AnyObject;
-
-    const REGULAR_POLICY: isize = 0;
-
-    impl super::RunningApp for Retained<AnyObject> {
-        fn same(&self, other: &Self) -> bool {
-            Retained::as_ptr(self) == Retained::as_ptr(other)
-        }
-
-        fn pid(&self) -> i32 {
-            unsafe { msg_send![&**self, processIdentifier] }
-        }
-
-        fn regular(&self) -> bool {
-            let policy: isize = unsafe { msg_send![&**self, activationPolicy] };
-            policy == REGULAR_POLICY
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;

@@ -2,20 +2,16 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use ardia_engine::LaunchOptions;
+use ardia_platform::OsKind;
 
 use crate::cli_args::{
     is_cocoa_default, is_single_dash_launch_window, is_single_dash_user_data_dir,
 };
 
 mod folders;
-#[cfg(target_os = "macos")]
-#[path = "macos.rs"]
-mod platform;
-#[cfg(target_os = "windows")]
-#[path = "windows.rs"]
-mod platform;
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-#[path = "linux.rs"]
+#[cfg_attr(target_os = "macos", path = "macos.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
+#[cfg_attr(all(unix, not(target_os = "macos")), path = "linux.rs")]
 mod platform;
 #[cfg(unix)]
 mod unix;
@@ -25,9 +21,7 @@ pub use folders::{
     DEV_DATA_FOLDER, ENGINE_STATE_FILE, EngineFolderChoice, LINUX_WEBUI_FOLDER, default_data_dir,
     kept_engine_dir_for, linux_webui_profile, mac_data_folder, resolved_folder,
 };
-pub use platform::{main_bundle_id, same_folder};
-#[cfg(target_os = "macos")]
-pub use platform::{prewarm_env, prewarm_env_at_launch};
+pub use platform::*;
 use urls::open_url_arg;
 
 pub const DATA_DIR_ENV: &str = "ARDIA_DATA_DIR";
@@ -144,7 +138,7 @@ pub fn is_dev_build_for(
 pub fn is_dev_build() -> bool {
     is_dev_build_for(
         cfg!(debug_assertions),
-        cfg!(target_os = "macos"),
+        OsKind::current().is_mac(),
         main_bundle_id().as_deref(),
         option_env!("ARDIA_RELEASE_VERSION"),
     )
@@ -350,7 +344,7 @@ pub fn parse(
     let data_dir = named.unwrap_or(installed);
     let kept_engine_dir = kept_engine_dir_for(
         EngineFolderChoice {
-            linux: cfg!(target_os = "linux"),
+            linux: platform::KEEP_LINUX_WEBUI_PROFILE,
             scratch,
             data_dir_from_env,
             named_engine_dir: named_engine.as_deref(),
@@ -419,7 +413,7 @@ impl LaunchConfig {
     }
 
     pub fn chromium_data_dir(&self) -> PathBuf {
-        self.chromium_data_dir_for(cfg!(target_os = "windows"))
+        self.chromium_data_dir_for(OsKind::current().is_windows())
     }
 
     pub fn socket_path(&self) -> PathBuf {
