@@ -1,10 +1,11 @@
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use ardia_state::model::TabPin;
 use ardia_state::{Action, GroupId, ProfileId, TabId};
 use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
 
-use super::support::{Browser, id_selector as selector, order, pin_of};
+use super::support::{Browser, FRAME, SteppedClock, id_selector as selector, order, pin_of};
+use crate::sidebar::motion_clock;
 
 fn row(tab: &TabId) -> &'static str {
     selector("tab-row", tab.as_str())
@@ -55,14 +56,10 @@ fn fold(browser: &Browser, cx: &mut TestAppContext, group: &GroupId, collapsed: 
     );
 }
 
-fn frames(browser: &Browser, cx: &mut TestAppContext, for_ms: u64) {
-    let until = Instant::now() + Duration::from_millis(for_ms);
-    while Instant::now() < until {
-        std::thread::sleep(Duration::from_millis(16));
-        cx.executor().advance_clock(Duration::from_millis(16));
-        browser.update(cx, |_, window, _| window.refresh());
-        browser.visual(cx).run_until_parked();
-    }
+fn advance(cx: &mut TestAppContext, by: Duration) {
+    assert!(motion_clock::stepped());
+    motion_clock::advance(by);
+    cx.executor().advance_clock(by);
 }
 
 fn lift_at(visual: &mut VisualTestContext, from: gpui::Point<gpui::Pixels>) {
@@ -84,9 +81,10 @@ fn move_to(visual: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>, times:
 
 fn rest_on(visual: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>) {
     move_to(visual, at, 2);
-    std::thread::sleep(Duration::from_millis(
-        crate::sidebar::drag::SPLIT_HOLD_DEBOUNCE_MS + 40,
-    ));
+    advance(
+        visual,
+        Duration::from_millis(crate::sidebar::drag::SPLIT_HOLD_DEBOUNCE_MS + 40),
+    );
     visual.simulate_mouse_move(
         at + point(px(1.), px(0.)),
         MouseButton::Left,
@@ -123,7 +121,7 @@ fn page_to(browser: &Browser, profile: &ProfileId) {
         .position(|p| p == profile)
         .expect("listed");
     crate::sidebar::pager::with_pager(browser.window.as_str(), |pager| {
-        pager.page_to(profile, index, Instant::now(), true)
+        pager.page_to(profile, index, motion_clock::now(), true)
     });
     crate::UiHost::dispatch(
         &*browser.host,
@@ -135,15 +133,17 @@ fn page_to(browser: &Browser, profile: &ProfileId) {
 }
 
 fn wait_out_paging(browser: &Browser, cx: &mut TestAppContext) {
-    let window = browser.window.as_str().to_owned();
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while crate::sidebar::pager::paging(&window) && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(16));
-        cx.executor().advance_clock(Duration::from_millis(16));
-        browser.update(cx, |_, window, _| window.refresh());
-        browser.visual(cx).run_until_parked();
+    let deadline = motion_clock::now() + Duration::from_secs(3);
+    while crate::sidebar::pager::paging(browser.window.as_str()) {
+        assert!(motion_clock::now() < deadline, "pager never came to rest");
+        advance(cx, FRAME);
+        browser.redraw(cx);
     }
-    frames(browser, cx, 100);
+    let until = motion_clock::now() + Duration::from_millis(100);
+    while motion_clock::now() < until {
+        advance(cx, FRAME);
+        browser.redraw(cx);
+    }
 }
 
 #[gpui::test]
@@ -197,6 +197,7 @@ fn shift_clicking_a_selected_row_keeps_the_range(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_tab_rested_on_a_pinned_split_row_joins_it_pinned(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let browser = Browser::open(cx);
     browser.hold_makes(cx, "split");
     let p = browser.new_tab(cx, "https://p.test/");
@@ -226,6 +227,7 @@ fn a_tab_rested_on_a_pinned_split_row_joins_it_pinned(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_tab_split_onto_a_pinned_row_takes_the_rows_lane(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let browser = Browser::open(cx);
     browser.hold_makes(cx, "split");
     let p = browser.new_tab(cx, "https://p.test/");
@@ -255,6 +257,7 @@ fn a_tab_split_onto_a_pinned_row_takes_the_rows_lane(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_outgoing_profiles_collapsed_group_takes_no_drop(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let browser = Browser::open(cx);
     let g1 = browser.new_tab(cx, "https://g1.test/");
     let g2 = browser.new_tab(cx, "https://g2.test/");
@@ -272,6 +275,7 @@ fn the_outgoing_profiles_collapsed_group_takes_no_drop(cx: &mut TestAppContext) 
     lift_at(&mut visual, from.center());
     move_to(&mut visual, neutral, 2);
     page_to(&browser, &work);
+    advance(cx, FRAME);
     let mut visual = browser.visual(cx);
     visual.run_until_parked();
     assert!(crate::sidebar::pager::paging(browser.window.as_str()));
@@ -384,6 +388,7 @@ fn work_with_pinned_row(browser: &Browser, cx: &mut TestAppContext) -> (ProfileI
 
 #[gpui::test]
 fn a_drag_that_pages_to_another_profile_aims_without_a_new_move(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let browser = Browser::open(cx);
     let d = browser.new_tab(cx, "https://d.test/");
     browser.new_tab(cx, "https://e.test/");
@@ -414,6 +419,7 @@ fn a_drag_that_pages_to_another_profile_aims_without_a_new_move(cx: &mut TestApp
 
 #[gpui::test]
 fn a_tab_dropped_among_another_profiles_pinned_rows_is_pinned_there(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let browser = Browser::open(cx);
     let d = browser.new_tab(cx, "https://d.test/");
     browser.new_tab(cx, "https://e.test/");
@@ -439,6 +445,7 @@ fn a_tab_dropped_among_another_profiles_pinned_rows_is_pinned_there(cx: &mut Tes
 
 #[gpui::test]
 fn a_full_split_refusal_shows_the_source_row_once_the_ghost_lands(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let browser = Browser::open(cx);
     browser.hold_makes(cx, "split");
     let a = browser.new_tab(cx, "https://a.test/");
@@ -459,7 +466,7 @@ fn a_full_split_refusal_shows_the_source_row_once_the_ghost_lands(cx: &mut TestA
     );
     visual.run_until_parked();
     assert!(browser.state().split_of(d.as_str()).is_none());
-    std::thread::sleep(Duration::from_millis(250));
+    advance(cx, Duration::from_millis(250));
     browser.redraw(cx);
     browser.settle_rows(cx);
     let window = browser.window.as_str();
@@ -518,6 +525,7 @@ fn a_pinned_section_of_only_live_folders_folds_and_a_new_pin_opens_it(cx: &mut T
 
 #[gpui::test]
 fn a_top_app_held_on_another_profiles_tab_moves_there_without_a_split(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let browser = Browser::open(cx);
     browser.hold_makes(cx, "split");
     let top_app = browser.new_tab(cx, "https://mail.test/");
