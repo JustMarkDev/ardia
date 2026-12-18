@@ -4248,10 +4248,7 @@ pub fn first_tab_clear_of_card(layout: &crate::window::layout::ChromeLayout, str
 }
 
 pub fn tab_strip(c: &Chrome, rect: Rect) -> AnyElement {
-    let frame = c
-        .layout
-        .window_frame
-        .with_full_screen(c.window.is_full_screen());
+    let frame = c.layout.window_frame;
     let platform = crate::window::caption_buttons::platform();
     let left = if crate::window::caption_buttons::strip_slot_empty(platform, frame) {
         strip_left(frame.with_full_screen(true), false)

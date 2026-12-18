@@ -890,6 +890,12 @@ test("the click chain rule rejects the raw double-click reads it targets", () =>
   }
 });
 
+test("sidebar headers and tab strips take full screen from the live window frame", () => {
+  const files = ["header.rs", "tab_strip.rs"].map((name) => `${ui}/sidebar/${name}`);
+  const stale = files.filter((path) => /\.\s*is_full_screen\s*\(/.test(maskLiterals(production(read(path)))));
+  assert.deepEqual(stale, [], "use c.layout.window_frame instead of persisted full screen state");
+});
+
 const drawsCaptionButtons = /caption_buttons::(?:caption_buttons|window_controls|window_controls_at|strip_peek_window_controls|corner_captions)\(/;
 
 test("every UI window that draws caption buttons redraws when the desktop's button layout changes", () => {

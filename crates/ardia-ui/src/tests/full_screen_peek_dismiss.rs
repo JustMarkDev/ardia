@@ -1,11 +1,14 @@
-use ardia_state::model::EffectiveLayout;
+use ardia_state::model::{EffectiveLayout, TabLayout};
 use ardia_state::settings::SettingsPatch;
+use ardia_state::windows::WindowKind;
 use ardia_state::{Action, PageUpdate};
 use gpui::{Modifiers, Pixels, Point, TestAppContext, point, px};
 
-use super::support::Browser;
+use super::support::{Browser, DrawnPlatform, SteppedClock, window_of};
 use crate::sidebar::edge_peek::SidebarEdgeEvent;
+use crate::sidebar::header::{FULL_SCREEN_TOGGLE_X, TOOLS_TOGGLE_X};
 use crate::window::caption_buttons::draw_as;
+use crate::window::full_screen_restore::FullScreenRestore;
 use ardia_state::shortcuts::Platform;
 
 fn peeking(browser: &Browser) -> bool {
@@ -109,6 +112,81 @@ fn full_screen_video_with_peek(
     enter_page_full_screen(&browser, cx);
     let edge = reveal_at_edge(&browser, cx);
     (browser, edge)
+}
+
+fn assert_live_frame(browser: &Browser, cx: &mut TestAppContext, full: bool) {
+    let layout = browser.view(cx, |view| view.chrome_layout().unwrap());
+    assert_eq!(layout.window_frame.full_screen, full);
+    assert_eq!(layout.lights.is_none(), full);
+    assert_ne!(window_of(browser, &browser.state()).is_full_screen(), full);
+}
+
+#[gpui::test]
+fn live_frame_keeps_arc_clear_of_lights_during_restore(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let _platform = DrawnPlatform::on(cx, Platform::Mac);
+    let browser = Browser::open(cx);
+    put_address_in_sidebar(&browser, cx);
+    let first = browser.host.open_window(WindowKind::Main, None).unwrap();
+    cx.update(|cx| {
+        cx.global_mut::<FullScreenRestore>().arm(
+            vec![first, browser.window.clone()],
+            None,
+            crate::sidebar::motion_clock::now(),
+        );
+    });
+    browser.act(
+        cx,
+        Action::SetFullScreen {
+            window: browser.window.clone(),
+            on: true,
+            display: None,
+        },
+    );
+    browser.redraw(cx);
+    assert_live_frame(&browser, cx, false);
+    let header = browser.drawn(cx, "sidebar-header");
+    let toggle = browser.drawn(cx, "arc-sidebar-toggle");
+    assert!((toggle.center().x - header.left() - px(TOOLS_TOGGLE_X)).abs() < px(1.0));
+    assert!(toggle.left() >= header.left() + px(crate::sidebar::header::mac_lights_end()));
+}
+
+#[gpui::test]
+fn live_frame_reclaims_the_arc_lights_gap_over_full_screen_video(cx: &mut TestAppContext) {
+    let _platform = DrawnPlatform::on(cx, Platform::Mac);
+    let (browser, _) = full_screen_video_with_peek(cx, true, true);
+    assert_live_frame(&browser, cx, true);
+    let header = browser.drawn(cx, "sidebar-header");
+    let toggle = browser.drawn(cx, "arc-sidebar-toggle");
+    assert!((toggle.center().x - header.left() - px(FULL_SCREEN_TOGGLE_X)).abs() < px(1.0));
+}
+
+#[gpui::test]
+fn live_frame_centres_the_dia_profile_over_full_screen_video(cx: &mut TestAppContext) {
+    let _platform = DrawnPlatform::on(cx, Platform::Mac);
+    let browser = Browser::open(cx);
+    browser.create_profile(cx, "Work", None);
+    browser.new_tab(cx, "https://www.youtube.com/watch?v=video");
+    enter_page_full_screen(&browser, cx);
+    reveal_at_edge(&browser, cx);
+    assert_live_frame(&browser, cx, true);
+    let header = browser.drawn(cx, "sidebar-header");
+    let profile = browser.drawn(cx, "profile-indicator");
+    assert!((profile.center().x - header.center().x).abs() < px(1.0));
+}
+
+#[gpui::test]
+fn live_frame_reclaims_the_strip_lights_gap_in_a_private_window(cx: &mut TestAppContext) {
+    let _platform = DrawnPlatform::on(cx, Platform::Mac);
+    let browser = Browser::open_kind(cx, WindowKind::Incognito, |_| {});
+    browser.set_tab_layout(cx, TabLayout::Top);
+    browser.redraw(cx);
+    let windowed = browser.drawn(cx, "tab-strip-clip");
+    browser.update(cx, |_, window, _| window.toggle_fullscreen());
+    browser.redraw(cx);
+    assert_live_frame(&browser, cx, true);
+    let full = browser.drawn(cx, "tab-strip-clip");
+    assert!(full.left() < windowed.left());
 }
 
 fn assert_dismissed(browser: &Browser, cx: &mut TestAppContext, hidden: bool, how: &str) {

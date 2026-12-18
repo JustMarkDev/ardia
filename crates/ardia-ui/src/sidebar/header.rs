@@ -154,7 +154,7 @@ fn caption_row(c: &Chrome) -> f32 {
     if c.layout.layout == ardia_state::model::EffectiveLayout::ArcSidebar {
         (c.layout.header - sidebar::HEADER).max(0.0)
     } else {
-        crate::window::layout::caption_row_height(true, window_frame(c))
+        crate::window::layout::caption_row_height(true, c.layout.window_frame)
     }
 }
 
@@ -166,14 +166,8 @@ fn header_menu(c: &Chrome) -> bool {
     crate::window::caption_buttons::header_menu(
         c.layout,
         crate::window::caption_buttons::platform(),
-        window_frame(c),
+        c.layout.window_frame,
     )
-}
-
-fn window_frame(c: &Chrome) -> crate::window::caption_buttons::WindowFrame {
-    c.layout
-        .window_frame
-        .with_full_screen(c.window.is_full_screen())
 }
 
 pub(crate) fn mac_lights_end() -> f32 {
@@ -192,18 +186,20 @@ fn mac_toggle_x() -> f32 {
 
 fn dia_leading_overhang(c: &Chrome) -> f32 {
     if crate::window::caption_buttons::platform() == Platform::Mac {
-        if c.layout.trailing || c.window.is_full_screen() {
+        if c.layout.trailing {
             return 0.0;
         }
         return (mac_lights_end() - INDICATOR_X).max(0.0);
     }
-    if corner_over_peek(c.layout).is_some() && strip_slot_empty(Platform::Linux, window_frame(c)) {
+    if corner_over_peek(c.layout).is_some()
+        && strip_slot_empty(Platform::Linux, c.layout.window_frame)
+    {
         return sidebar::INSET - INDICATOR_X;
     }
     crate::window::caption_buttons::leading_overhang(
         crate::window::caption_buttons::platform(),
         crate::window::caption_buttons::Spot::DiaSidebar,
-        window_frame(c),
+        c.layout.window_frame,
     )
 }
 
@@ -596,13 +592,13 @@ fn arc_lights_hidden(c: &Chrome) -> bool {
     use crate::window::caption_buttons::{Spot, placement, platform};
     let platform = platform();
     if platform == Platform::Mac {
-        return c.window.is_full_screen();
+        return c.layout.window_frame.full_screen;
     }
     if platform == Platform::Linux {
-        let placed = placement(platform, Spot::of(c.layout), false, window_frame(c));
+        let placed = placement(platform, Spot::of(c.layout), false, c.layout.window_frame);
         return placed.caption_row || placed.spot.is_empty();
     }
-    c.window.is_full_screen() && !crate::sidebar::app_menu::shown_on(platform)
+    c.layout.window_frame.full_screen && !crate::sidebar::app_menu::shown_on(platform)
 }
 
 pub fn nav_plate(step: f32, first_from_toggle: Option<f32>) -> f32 {
@@ -868,7 +864,7 @@ pub fn header(c: &Chrome) -> AnyElement {
             .into_any_element();
     }
     let profile_shown = !ardia_theme::theme_look::hides("profile");
-    let centred = c.window.is_full_screen() || c.layout.lights_in_toolbar();
+    let centred = c.layout.window_frame.full_screen || c.layout.lights_in_toolbar();
     let sides = if centred { 2.0 } else { 1.0 };
     let menu_room = header_menu_room(c);
     let actions_here = !downloads_in_footer(c);
