@@ -47,6 +47,7 @@ impl PageFullScreen {
         takes_window: bool,
         window_full: bool,
         now: Instant,
+        can_exit: impl FnOnce() -> bool,
     ) -> Step {
         let was_full = std::mem::replace(&mut self.window_was_full, window_full);
         if self.leaving.as_ref() != page {
@@ -57,9 +58,7 @@ impl PageFullScreen {
                 return Step::Stay;
             }
             self.asked = None;
-            if window_full != target {
-                self.entered = window_full && self.entered;
-            }
+            self.entered = window_full;
         } else if was_full && !window_full {
             self.entered = false;
             if let Some(tab) = page {
@@ -74,8 +73,7 @@ impl PageFullScreen {
                 self.asked = Some((true, now));
                 Step::EnterWindow
             }
-            (false, true) if self.entered && page.is_none() => {
-                self.entered = false;
+            (false, true) if self.entered && page.is_none() && can_exit() => {
                 self.asked = Some((false, now));
                 Step::LeaveWindow
             }
@@ -337,14 +335,53 @@ mod tests {
     fn a_page_going_full_screen_takes_the_window_and_gives_it_back() {
         let now = Instant::now();
         let mut fs = PageFullScreen::default();
-        assert_eq!(fs.step(None, true, false, now), Step::Stay);
-        assert_eq!(fs.step(Some(&tab()), true, false, now), Step::EnterWindow);
-        assert_eq!(fs.step(Some(&tab()), true, false, now), Step::Stay);
-        assert_eq!(fs.step(Some(&tab()), true, true, now), Step::Stay);
+        assert_eq!(fs.step(None, true, false, now, || true), Step::Stay);
+        assert_eq!(
+            fs.step(Some(&tab()), true, false, now, || true),
+            Step::EnterWindow
+        );
+        assert_eq!(fs.step(Some(&tab()), true, false, now, || true), Step::Stay);
+        assert_eq!(fs.step(Some(&tab()), true, true, now, || true), Step::Stay);
         assert!(fs.entered_for_page());
-        assert_eq!(fs.step(None, true, true, now), Step::LeaveWindow);
-        assert_eq!(fs.step(None, true, true, now), Step::Stay);
-        assert_eq!(fs.step(None, true, false, now), Step::Stay);
+        assert_eq!(fs.step(None, true, true, now, || true), Step::LeaveWindow);
+        assert_eq!(fs.step(None, true, true, now, || true), Step::Stay);
+        assert_eq!(fs.step(None, true, false, now, || true), Step::Stay);
+        assert!(!fs.entered_for_page());
+    }
+
+    #[test]
+    fn a_page_that_left_for_pip_waits_for_its_space_before_exiting_the_window() {
+        let now = Instant::now();
+        let mut fs = PageFullScreen::default();
+        assert_eq!(
+            fs.step(Some(&tab()), true, false, now, || true),
+            Step::EnterWindow
+        );
+        assert_eq!(fs.step(Some(&tab()), true, true, now, || true), Step::Stay);
+        assert_eq!(fs.step(None, false, true, now, || false), Step::Stay);
+        let back = now + ASK_TIMEOUT * 2;
+        assert_eq!(fs.step(None, false, true, back, || false), Step::Stay);
+        assert!(fs.entered_for_page());
+        assert_eq!(fs.step(None, false, true, back, || true), Step::LeaveWindow);
+        assert!(fs.entered_for_page());
+        assert_eq!(fs.step(None, false, false, back, || true), Step::Stay);
+        assert!(!fs.entered_for_page());
+    }
+
+    #[test]
+    fn a_refused_exit_still_belongs_to_the_page_when_its_space_returns() {
+        let now = Instant::now();
+        let mut fs = PageFullScreen::default();
+        assert_eq!(
+            fs.step(Some(&tab()), true, false, now, || true),
+            Step::EnterWindow
+        );
+        assert_eq!(fs.step(Some(&tab()), true, true, now, || true), Step::Stay);
+        assert_eq!(fs.step(None, false, true, now, || true), Step::LeaveWindow);
+        assert_eq!(fs.step(None, false, true, now, || true), Step::Stay);
+        let back = now + ASK_TIMEOUT;
+        assert_eq!(fs.step(None, false, true, back, || true), Step::LeaveWindow);
+        assert_eq!(fs.step(None, false, false, back, || true), Step::Stay);
         assert!(!fs.entered_for_page());
     }
 
@@ -352,34 +389,34 @@ mod tests {
     fn a_window_already_full_screen_stays_full_screen_when_the_page_leaves() {
         let now = Instant::now();
         let mut fs = PageFullScreen::default();
-        assert_eq!(fs.step(None, true, true, now), Step::Stay);
-        assert_eq!(fs.step(Some(&tab()), true, true, now), Step::Stay);
+        assert_eq!(fs.step(None, true, true, now, || true), Step::Stay);
+        assert_eq!(fs.step(Some(&tab()), true, true, now, || true), Step::Stay);
         assert!(!fs.entered_for_page());
-        assert_eq!(fs.step(None, true, true, now), Step::Stay);
+        assert_eq!(fs.step(None, true, true, now, || true), Step::Stay);
     }
 
     #[test]
     fn leaving_window_full_screen_by_hand_ends_the_page_full_screen() {
         let now = Instant::now();
         let mut fs = PageFullScreen::default();
-        fs.step(Some(&tab()), true, false, now);
-        fs.step(Some(&tab()), true, true, now);
+        fs.step(Some(&tab()), true, false, now, || true);
+        fs.step(Some(&tab()), true, true, now, || true);
         assert_eq!(
-            fs.step(Some(&tab()), true, false, now),
+            fs.step(Some(&tab()), true, false, now, || true),
             Step::ExitPage(tab())
         );
-        assert_eq!(fs.step(Some(&tab()), true, false, now), Step::Stay);
-        assert_eq!(fs.step(None, true, false, now), Step::Stay);
+        assert_eq!(fs.step(Some(&tab()), true, false, now, || true), Step::Stay);
+        assert_eq!(fs.step(None, true, false, now, || true), Step::Stay);
     }
 
     #[test]
     fn leaving_a_window_that_was_already_full_screen_ends_the_page_too() {
         let now = Instant::now();
         let mut fs = PageFullScreen::default();
-        fs.step(None, true, true, now);
-        fs.step(Some(&tab()), true, true, now);
+        fs.step(None, true, true, now, || true);
+        fs.step(Some(&tab()), true, true, now, || true);
         assert_eq!(
-            fs.step(Some(&tab()), true, false, now),
+            fs.step(Some(&tab()), true, false, now, || true),
             Step::ExitPage(tab())
         );
     }
@@ -388,8 +425,11 @@ mod tests {
     fn pages_that_bring_their_own_full_screen_window_leave_this_one_alone() {
         let now = Instant::now();
         let mut fs = PageFullScreen::default();
-        assert_eq!(fs.step(Some(&tab()), false, false, now), Step::Stay);
-        assert_eq!(fs.step(None, false, false, now), Step::Stay);
+        assert_eq!(
+            fs.step(Some(&tab()), false, false, now, || true),
+            Step::Stay
+        );
+        assert_eq!(fs.step(None, false, false, now, || true), Step::Stay);
     }
 
     #[test]
@@ -442,9 +482,15 @@ mod tests {
     fn a_refused_transition_is_asked_again_after_the_limit() {
         let now = Instant::now();
         let mut fs = PageFullScreen::default();
-        assert_eq!(fs.step(Some(&tab()), true, false, now), Step::EnterWindow);
+        assert_eq!(
+            fs.step(Some(&tab()), true, false, now, || true),
+            Step::EnterWindow
+        );
         let later = now + ASK_TIMEOUT + Duration::from_millis(1);
-        assert_eq!(fs.step(Some(&tab()), true, false, later), Step::EnterWindow);
+        assert_eq!(
+            fs.step(Some(&tab()), true, false, later, || true),
+            Step::EnterWindow
+        );
     }
 
     #[test]

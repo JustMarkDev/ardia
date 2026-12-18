@@ -4053,9 +4053,13 @@ impl BrowserWindowView {
         let full = self.window_full_screen(window);
         self.full_screen_counts
             .note(page.as_ref(), entry_kind(takes_window, full));
-        let step =
-            self.page_full_screen
-                .step(page.as_ref(), takes_window, full, motion_clock::now());
+        let step = self.page_full_screen.step(
+            page.as_ref(),
+            takes_window,
+            full,
+            motion_clock::now(),
+            || self.host.can_exit_page_full_screen(window),
+        );
         use crate::window::page_full_screen::Step;
         match step {
             Step::Stay => {}
@@ -4166,8 +4170,10 @@ impl BrowserWindowView {
                         1,
                     );
                 }
-                let moved =
-                    transitions != started_transitions || page.is_some() != on || other_page;
+                let moved = transitions != started_transitions
+                    || page.is_some() != on
+                    || other_page
+                    || (!on && !view.host.can_exit_page_full_screen(window));
                 match view.cover_turns.finish(turn, moved) {
                     CoverOutcome::Apply => {}
                     CoverOutcome::Retry => {
@@ -4186,6 +4192,9 @@ impl BrowserWindowView {
                     }
                 }
                 let toggles = view.window_full_screen(window) != on;
+                if !on && toggles {
+                    view.host.will_exit_page_full_screen();
+                }
                 view.set_window_full_screen(on, window, cx);
                 if on && toggles {
                     view.cover_turns.count_window_start(motion_clock::now());

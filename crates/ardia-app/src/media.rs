@@ -119,16 +119,10 @@ impl FullScreenPipHold {
             .iter()
             .any(|window| !windows.contains(window));
         self.full_screen_windows = windows;
-        if entered || left {
-            let move_for = if entered {
-                AUTO_PIP_FULL_SCREEN_ENTRY
-            } else {
-                AUTO_PIP_FULL_SCREEN_TAIL
-            };
-            let still_moving = self.moving_for(now).unwrap_or_default();
-            self.window_moves_since = Some(now);
-            self.window_moves_for = move_for.max(still_moving);
-            self.recheck_asked = false;
+        if entered {
+            self.hold_for(now, AUTO_PIP_FULL_SCREEN_ENTRY);
+        } else if left {
+            self.hold_for(now, AUTO_PIP_FULL_SCREEN_TAIL);
         }
         match self.moving_for(now) {
             Some(rest) => {
@@ -149,6 +143,12 @@ impl FullScreenPipHold {
                 }
             }
         }
+    }
+
+    pub(crate) fn hold_for(&mut self, now: std::time::Instant, duration: std::time::Duration) {
+        self.window_moves_for = duration.max(self.moving_for(now).unwrap_or_default());
+        self.window_moves_since = Some(now);
+        self.recheck_asked = false;
     }
 
     fn moving_for(&self, now: std::time::Instant) -> Option<std::time::Duration> {
@@ -772,12 +772,13 @@ impl AppCoordinator {
             .filter(|window| state.fullscreen_tab(window.as_str()).is_some())
             .cloned()
             .collect();
+        let now = self.clock_now();
         let step = self
             .bridge
             .lock()
             .media
             .full_screen_pip_hold
-            .note(full_screen_windows, std::time::Instant::now());
+            .note(full_screen_windows, now);
         if step.began && state.settings.auto_picture_in_picture {
             ardia_telemetry::counts::count("auto_pip_held_for_page_full_screen");
         }
@@ -923,6 +924,23 @@ mod full_screen_pip_hold_tests {
         );
         let done = hold.note(windows(&[]), left + AUTO_PIP_FULL_SCREEN_TAIL);
         assert!(!done.held && done.recheck_after.is_none());
+    }
+
+    #[test]
+    fn a_delayed_native_exit_gets_a_fresh_hold_after_the_page_left() {
+        let start = Instant::now();
+        let mut hold = FullScreenPipHold::default();
+        hold.note(windows(&["video"]), start);
+        let left = start + AUTO_PIP_FULL_SCREEN_ENTRY;
+        hold.note(Vec::new(), left);
+        let back = left + AUTO_PIP_FULL_SCREEN_TAIL * 2;
+        assert!(!hold.note(Vec::new(), back).held);
+        hold.hold_for(back, AUTO_PIP_FULL_SCREEN_TAIL);
+        let exiting = hold.note(Vec::new(), back);
+        assert!(exiting.held && !exiting.began);
+        assert_eq!(exiting.recheck_after, Some(AUTO_PIP_FULL_SCREEN_TAIL));
+        assert_eq!(hold.note(Vec::new(), back).recheck_after, None);
+        assert!(!hold.note(Vec::new(), back + AUTO_PIP_FULL_SCREEN_TAIL).held);
     }
 
     #[test]

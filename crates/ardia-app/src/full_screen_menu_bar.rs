@@ -68,12 +68,12 @@ mod platform {
     use std::ptr::NonNull;
     use std::sync::Once;
 
+    use crate::host_window::macos::ns_window_ptr;
     use block2::RcBlock;
     use objc2::rc::Retained;
     use objc2::runtime::{AnyObject, Bool};
     use objc2::{class, msg_send};
     use objc2_foundation::{MainThreadMarker, NSEdgeInsets, NSPoint, NSRect, NSString};
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
     use super::{MenuBarSample, ScreenPoint, ScreenRect};
 
@@ -187,21 +187,18 @@ mod platform {
         }
     }
 
+    pub fn on_active_space(window: &gpui::Window) -> bool {
+        ns_window_ptr(window)
+            .is_none_or(|ns_window| unsafe { msg_send![ns_window, isOnActiveSpace] })
+    }
+
     pub fn shown_over(window: &gpui::Window) -> bool {
         if MainThreadMarker::new().is_none() {
             return false;
         }
-        let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        let Some(ns_window) = ns_window_ptr(window) else {
             return false;
         };
-        let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
-            return false;
-        };
-        let view = appkit.ns_view.as_ptr().cast::<AnyObject>();
-        let ns_window: *mut AnyObject = unsafe { msg_send![view, window] };
-        if ns_window.is_null() {
-            return false;
-        }
         let on_active_space: Bool = unsafe { msg_send![ns_window, isOnActiveSpace] };
         if !on_active_space.as_bool() {
             return false;
@@ -244,9 +241,17 @@ mod platform {
     }
 }
 
-pub fn shown_over(window: &gpui::Window, on_change: impl Fn() + 'static) -> bool {
-    platform::watch(on_change);
-    platform::shown_over(window)
+#[cfg(target_os = "macos")]
+pub use platform::on_active_space;
+pub use platform::shown_over;
+
+pub fn watch(coordinator: &crate::coordinator::AppCoordinator) {
+    let me = coordinator.weak();
+    platform::watch(move || {
+        if let Some(me) = me.upgrade() {
+            me.signal.emit(ardia_ui::host_data::HostTopics::MENU_BAR);
+        }
+    });
 }
 
 #[cfg(test)]

@@ -1000,12 +1000,22 @@ impl UiHost for AppCoordinator {
     }
 
     fn menu_bar_shown_over(&self, window: &gpui::Window) -> bool {
-        let me = self.weak();
-        crate::full_screen_menu_bar::shown_over(window, move || {
-            if let Some(me) = me.upgrade() {
-                me.signal.emit(ardia_ui::host_data::HostTopics::MENU_BAR);
-            }
-        })
+        crate::full_screen_menu_bar::watch(self);
+        crate::full_screen_menu_bar::shown_over(window)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn can_exit_page_full_screen(&self, window: &gpui::Window) -> bool {
+        if ardia_ui::window::keeps_key_look() {
+            return true;
+        }
+        crate::full_screen_menu_bar::watch(self);
+        window.is_visible() && crate::full_screen_menu_bar::on_active_space(window)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn will_exit_page_full_screen(&self) {
+        self.hold_auto_pip_for_window_exit();
     }
 
     fn window_corner(&self, window: &gpui::Window) -> Option<ardia_ui::WindowCorner> {
