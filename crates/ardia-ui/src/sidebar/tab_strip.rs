@@ -3992,8 +3992,15 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
     let end_out_store = end_store.clone();
     let p = *c.p;
     let ring = (left - 4.0, frame.right - 4.0);
-    let swipe: crate::sidebar::SwipeHandler =
-        std::rc::Rc::new(crate::sidebar::swipe_handler(c, page_width + flare * 2.0));
+    let index = super::paging_index(c);
+    super::pager::with_pager(window_id, |pager| {
+        pager.sync(&c.window.profile_id, index, now)
+    });
+    let swipe: crate::sidebar::SwipeHandler = std::rc::Rc::new(crate::sidebar::swipe_handler(
+        c,
+        page_width + flare * 2.0,
+        index,
+    ));
     div()
         .id(if frame.floating {
             "tab-strip-floating"

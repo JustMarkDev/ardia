@@ -9,7 +9,6 @@ use super::{Entry, Sections, build_sections};
 
 struct SectionsMemo {
     window: Arc<BrowserWindow>,
-    shows: ProfileId,
     tabs: Arc<ardia_state::state::TabMap>,
     groups: Arc<ardia_state::groups::Groups>,
     splits: Arc<ardia_state::state::SplitMap>,
@@ -52,46 +51,29 @@ pub fn shared_sections_for(
     };
     let shows = profile.unwrap_or(&view.profile_id);
     SECTIONS.with_borrow_mut(|memo| {
-        let asked = |m: &SectionsMemo| m.sections.profile.as_ref() == profile;
-        let same_page = |m: &SectionsMemo| &m.shows == shows;
-        let picks: [&dyn Fn(&SectionsMemo) -> bool; 2] = [&asked, &same_page];
-        for pick in picks {
-            let Some(index) = memo.iter().rposition(|m| m.window.id == view.id && pick(m)) else {
-                continue;
-            };
+        if let Some(index) = memo
+            .iter()
+            .rposition(|m| m.window.id == view.id && m.sections.profile.as_ref() == Some(shows))
+        {
             let mut previous = memo.remove(index);
             if previous.keeps(view, shows, state) {
                 previous.window = Arc::clone(view);
-                if previous.sections.profile.as_ref() == profile {
-                    let sections = Rc::clone(&previous.sections);
-                    memo.push(previous);
-                    return sections;
-                }
-                let alias = Rc::new(Sections {
-                    profile: profile.cloned(),
-                    ..(*previous.sections).clone()
-                });
-                let entry = previous.with_sections(Rc::clone(&alias));
+                let sections = Rc::clone(&previous.sections);
                 memo.push(previous);
-                push_bounded(memo, entry);
-                return alias;
-            }
-            if &previous.shows != shows {
-                memo.push(previous);
+                return sections;
             }
         }
         let generation = next_generation();
         let sections = Rc::new(Sections {
             generation,
             structural_generation: generation,
-            profile: profile.cloned(),
-            ..build_sections(state, window, profile)
+            profile: Some(shows.clone()),
+            ..build_sections(state, window, Some(shows))
         });
         push_bounded(
             memo,
             SectionsMemo {
                 window: Arc::clone(view),
-                shows: shows.clone(),
                 tabs: Arc::clone(&state.tabs),
                 groups: Arc::clone(&state.groups),
                 splits: Arc::clone(&state.splits),
@@ -118,35 +100,22 @@ fn next_generation() -> u64 {
 }
 
 impl SectionsMemo {
-    fn with_sections(&self, sections: Rc<Sections>) -> SectionsMemo {
-        SectionsMemo {
-            window: Arc::clone(&self.window),
-            shows: self.shows.clone(),
-            tabs: Arc::clone(&self.tabs),
-            groups: Arc::clone(&self.groups),
-            splits: Arc::clone(&self.splits),
-            hides_empty_cards: self.hides_empty_cards,
-            sections,
-        }
-    }
-
     fn keeps(
         &mut self,
         view: &Arc<BrowserWindow>,
         shows: &ProfileId,
         state: &BrowserState,
     ) -> bool {
-        let same_rows = &self.shows == shows
-            && (Arc::ptr_eq(&self.window, view)
-                || crate::window::active_switch::sections_keep_across(&self.window, view, state));
+        let same_rows = Arc::ptr_eq(&self.window, view)
+            || crate::window::active_switch::sections_keep_across(&self.window, view, state);
         same_rows
             && Arc::ptr_eq(&self.groups, &state.groups)
             && Arc::ptr_eq(&self.splits, &state.splits)
             && self.hides_empty_cards == state.new_tab_opens_bar()
-            && self.refresh_tabs(state)
+            && self.refresh_tabs(state, shows)
     }
 
-    fn refresh_tabs(&mut self, state: &BrowserState) -> bool {
+    fn refresh_tabs(&mut self, state: &BrowserState, shows: &ProfileId) -> bool {
         if Arc::ptr_eq(&self.tabs, &state.tabs) {
             return true;
         }
@@ -162,7 +131,7 @@ impl SectionsMemo {
             if old.profile_id != new.profile_id || old.pin != new.pin {
                 return false;
             }
-            if new.profile_id == self.shows {
+            if &new.profile_id == shows {
                 if new.live.peek != old.live.peek
                     || state.hidden_empty_card(new) != state.hidden_empty_card(old)
                     || new.live_item.is_some() != old.live_item.is_some()

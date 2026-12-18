@@ -7,7 +7,6 @@ use ardia_state::settings::Settings;
 use ardia_state::{BrowserState, ProfileId, TabId};
 
 use crate::coordinator::AppCoordinator;
-use crate::system_state::MemoryPressure;
 
 mod folders;
 
@@ -16,7 +15,6 @@ use folders::dir_identity_match;
 pub(crate) use folders::{ContainerWork, folder_known_missing, same_folder, same_profile_folder};
 
 pub const CHECK_EVERY_MS: Millis = 60_000;
-pub const KEEP_HOT_PROFILES: usize = 2;
 pub const RELEASE_EVERY_MS: Millis = 60_000;
 const SETTLE: Duration = Duration::from_secs(5);
 const PERSONAL: &str = "";
@@ -100,49 +98,17 @@ pub fn engine_profile_count(state: &BrowserState) -> usize {
 pub struct IdleProfiles {
     pub(crate) idle_since: HashMap<String, Millis>,
     shown: HashSet<String>,
-    left_at: HashMap<String, Millis>,
 }
 
 impl IdleProfiles {
     pub fn note_shown(&mut self, in_use: &HashSet<String>, now: Millis) {
         for profile in self.shown.difference(in_use) {
             self.idle_since.insert(profile.clone(), now);
-            self.left_at.insert(profile.clone(), now);
         }
         for profile in in_use {
             self.idle_since.remove(profile);
-            self.left_at.remove(profile);
         }
         self.shown = in_use.clone();
-    }
-
-    pub fn kept_hot(&self, in_use: &HashSet<String>) -> HashSet<String> {
-        let room = KEEP_HOT_PROFILES.saturating_sub(in_use.len());
-        let mut recent: Vec<(&String, Millis)> = self
-            .left_at
-            .iter()
-            .filter(|(profile, _)| !in_use.contains(*profile))
-            .map(|(profile, at)| (profile, *at))
-            .collect();
-        recent.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
-        recent
-            .into_iter()
-            .take(room)
-            .map(|(profile, _)| profile.clone())
-            .collect()
-    }
-
-    pub fn to_unload(
-        &self,
-        mut due: Vec<String>,
-        in_use: &HashSet<String>,
-        pressure: MemoryPressure,
-    ) -> Vec<String> {
-        if pressure == MemoryPressure::Normal {
-            let kept = self.kept_hot(in_use);
-            due.retain(|profile| !kept.contains(profile));
-        }
-        due
     }
 
     pub fn ready(
@@ -155,13 +121,11 @@ impl IdleProfiles {
         let Some(delay) = delay else {
             self.idle_since.clear();
             self.shown.clear();
-            self.left_at.clear();
             return Vec::new();
         };
         self.note_shown(in_use, now);
         self.idle_since
             .retain(|profile, _| loaded.contains(profile));
-        self.left_at.retain(|profile, _| loaded.contains(profile));
         let mut due: Vec<String> = Vec::new();
         for profile in loaded {
             if in_use.contains(profile) {
@@ -341,14 +305,7 @@ impl AppCoordinator {
                     ardia_telemetry::counts::count("profiles_kept_for_cli");
                 }
             }
-            let pressure = bridge
-                .lifecycle
-                .system
-                .map(|system| system.memory_pressure)
-                .unwrap_or_default();
-            let book = &mut bridge.lifecycle.profiles;
-            let due = book.idle.ready(&loaded, &in_use, now, delay);
-            book.idle.to_unload(due, &in_use, pressure)
+            book.idle.ready(&loaded, &in_use, now, delay)
         };
         for folder in due {
             self.unload_idle_profile(&folder, now, false);
@@ -401,20 +358,12 @@ impl AppCoordinator {
             return UnloadOutcome::Busy("notDue".into());
         }
         {
-            let mut bridge = self.bridge.lock();
-            if !bridge.lifecycle.profiles.idle.due(&folder, now, delay) {
-                return UnloadOutcome::Busy("notDue".into());
-            }
-            if settled
-                && bridge.lifecycle.system.unwrap_or_default().memory_pressure
-                    == MemoryPressure::Normal
+            let bridge = self.bridge.lock();
+            let lifecycle = &bridge.lifecycle;
+            if !lifecycle.profiles.idle.due(&folder, now, delay)
+                || lifecycle.profile_visited_since_wake(&folder)
             {
-                let loaded = bridge.loaded_idle_candidates(&state);
-                let idle = &mut bridge.lifecycle.profiles.idle;
-                idle.left_at.retain(|profile, _| loaded.contains(profile));
-                if idle.kept_hot(&in_use).contains(&folder) {
-                    return UnloadOutcome::Busy("keptHot".into());
-                }
+                return UnloadOutcome::Busy("notDue".into());
             }
         }
         let Some(engine) = self.engine().filter(|engine| engine.is_started()) else {
@@ -1267,91 +1216,58 @@ mod tests {
     }
 
     #[test]
-    fn the_two_most_recent_profiles_stay_loaded_unless_memory_is_tight() {
-        let mut idle = IdleProfiles::default();
-        let delay = Some(FIVE_MIN);
-        let loaded = set(&["work", "play", "side"]);
-        idle.note_shown(&set(&["work"]), 0);
-        idle.note_shown(&set(&["play"]), 60_000);
-        idle.note_shown(&set(&["side"]), 2 * 60_000);
-        let personal = set(&[""]);
-        idle.note_shown(&personal, 3 * 60_000);
-        let due = idle.ready(&loaded, &personal, 20 * 60_000, delay);
-        assert_eq!(due, ["play", "side", "work"]);
-        assert_eq!(idle.kept_hot(&personal), set(&["side"]));
-        assert_eq!(
-            idle.to_unload(due.clone(), &personal, MemoryPressure::Normal),
-            ["play", "work"]
-        );
-        for pressure in [MemoryPressure::Warning, MemoryPressure::Critical] {
-            assert_eq!(idle.to_unload(due.clone(), &personal, pressure), due);
-        }
-
-        let two_shown = set(&["", "side"]);
-        let due = idle.ready(&loaded, &two_shown, 30 * 60_000, delay);
-        assert_eq!(due, ["play", "work"]);
-        assert!(idle.kept_hot(&two_shown).is_empty());
-        assert_eq!(
-            idle.to_unload(due.clone(), &two_shown, MemoryPressure::Normal),
-            due
-        );
-
-        let mut fresh = IdleProfiles::default();
-        let never_shown = fresh.ready(&loaded, &personal, 0, delay);
-        assert!(never_shown.is_empty());
-        let due = fresh.ready(&loaded, &personal, FIVE_MIN, delay);
-        assert_eq!(due, ["play", "side", "work"]);
-        assert_eq!(
-            fresh.to_unload(due.clone(), &personal, MemoryPressure::Normal),
-            due
-        );
-
-        assert!(idle.ready(&loaded, &personal, 40 * 60_000, None).is_empty());
-        assert!(idle.kept_hot(&personal).is_empty());
-    }
-
-    #[test]
-    fn a_settling_unload_rechecks_memory_pressure_before_releasing_a_hot_profile() {
+    fn the_last_profile_stays_warm_until_the_default_idle_timeout_even_at_normal_pressure() {
         let _scope = ControlScope::isolated();
         let h = Harness::new(0);
         let work = h.create_profile("Work");
-        let side = h.create_profile("Side");
+        h.pump();
+        let app = h.app();
+        let engine = app.resolve_profile(&work).unwrap();
+        let state = h.snap();
+        let folder = h.canonical(&work);
+        let in_use = profiles_in_use(&state);
+        let left = 1_000_000;
+        {
+            let mut bridge = app.bridge.lock();
+            bridge.lifecycle.system = Some(crate::system_state::SystemState::default());
+            let idle = &mut bridge.lifecycle.profiles.idle;
+            idle.note_shown(&HashSet::from([folder]), left - 1);
+            idle.note_shown(&in_use, left);
+        }
+        let due = left + 15 * 60_000;
+        app.check_idle_profiles(&state, due - 1);
+        assert_eq!(h.ep(&work), Some(engine));
+        app.check_idle_profiles(&state, due);
+        assert!(h.ep(&work).is_none() && !h.alive(engine));
+    }
+
+    #[test]
+    fn a_pending_unload_respects_a_return_visit_and_the_new_idle_deadline() {
+        let _scope = ControlScope::isolated();
+        let h = Harness::new(0);
+        let work = h.create_profile("Work");
         h.enable_unload();
         h.pump();
         let app = h.app();
         assert!(app.resolve_profile(&work).is_some());
-        assert!(app.resolve_profile(&side).is_some());
         let folder = h.canonical(&work);
-        let newer = h.canonical(&side);
+        let work_only = HashSet::from([folder.clone()]);
         let in_use = profiles_in_use(&h.snap());
         {
             let mut bridge = app.bridge.lock();
-            bridge.lifecycle.system = Some(crate::system_state::SystemState {
-                memory_pressure: MemoryPressure::Warning,
-                ..Default::default()
-            });
             let idle = &mut bridge.lifecycle.profiles.idle;
-            idle.note_shown(&HashSet::from([folder.clone()]), 0);
-            idle.note_shown(&HashSet::from([newer.clone()]), 1);
-            idle.note_shown(&in_use, 2);
+            idle.note_shown(&work_only, 0);
+            idle.note_shown(&in_use, 1);
+            idle.note_shown(&work_only, 1 + FIVE_MIN);
+            idle.note_shown(&in_use, 2 + FIVE_MIN);
         }
         assert_eq!(
-            h.unload_idle(&newer, 2 + FIVE_MIN, true),
-            UnloadOutcome::Unloaded
-        );
-        assert!(h.ep(&side).is_none());
-        app.bridge.lock().lifecycle.system = Some(crate::system_state::SystemState::default());
-        assert_eq!(
-            h.unload_idle(&folder, 2 + FIVE_MIN, true),
-            UnloadOutcome::Busy("keptHot".into())
+            h.unload_idle(&folder, 3 + FIVE_MIN, true),
+            UnloadOutcome::Busy("notDue".into())
         );
         assert!(h.ep(&work).is_some());
-        app.bridge.lock().lifecycle.system = Some(crate::system_state::SystemState {
-            memory_pressure: MemoryPressure::Critical,
-            ..Default::default()
-        });
         assert_eq!(
-            h.unload_idle(&folder, 2 + FIVE_MIN, true),
+            h.unload_idle(&folder, 2 + 2 * FIVE_MIN, true),
             UnloadOutcome::Unloaded
         );
     }

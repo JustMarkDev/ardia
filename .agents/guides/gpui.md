@@ -35,6 +35,12 @@ Hard-won rules and pitfalls for the Rust/GPUI desktop app in `crates/` and `thir
 - In one 60 Hz control run for #9202, moving dispatch 6 ms later in a separate diagnostic shifted the second callback median from 15.6 to 8.25 ms. Both groups held the outgoing page for 9 ms. Keep diagnostic changes to dispatch timing out of gate comparisons.
 - A pending switch ticket belongs to a single visit. When a pump drains several activations, leaving a tab must retire its old ticket even if the last activation returns to that tab. The menu can use the final selection.
 
+## Measuring profile swipes
+
+- Filter production `profile_switched` by `via = 'swipe'`. Its `switch_ms` clock starts when the window sees the new profile and ends on the second frame callback. It misses work before the switch and the rest of the slide. Compare the same installations across builds and separate the first report of each session from later ones. The main frame field on `perf_gpui` is `frame_main_frame_p95_ms`. Check that it exists before converting it to a number.
+- Run `ARDIA_MOTION_DUMP=1 cargo test -p ardia-ui --lib a_sidebar_swipe_releases_the_pager -- --nocapture` for a phased swipe with a stepped 60 Hz display clock. The frame count measures how long the pager keeps animating after release. The elapsed time measures work in the test harness. Use the interleaved desktop quick gate for native main-thread timing.
+- The profile spring needs both displacement below 0.0005 pages and speed below 0.01 pages per second to stop drawing. Eleven decay time constants in 250 ms meet both bounds for a one-page slide from rest. Capping the velocity toward the target at angular frequency times distance keeps a fast release from crossing the target.
+
 ## Rendering, Color, Shadows, and Glass
 
 - **macOS window zoom**. AppKit can run the entire zoom or restore before the main run loop reaches its next before-waiting observer. Reserve a Metal drawable large enough for both sizes before zooming. Keep GPUI layout at the actual window size and present each non-nested resize with its Core Animation transaction. Return to the final drawable size after zoom. The offscreen `--layout-cycle` test checks frame ordering, reuse and parking. Check both directions in a single-window recording because endpoint screenshots miss the snap.

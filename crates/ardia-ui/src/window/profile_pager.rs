@@ -1,11 +1,9 @@
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ardia_state::{BrowserState, ProfileId};
 use ardia_theme::motion::rubber_band;
-use gpui::{BackdropLayerSpec, TouchPhase, WindowAppearance};
+use gpui::{BackdropLayerSpec, TouchPhase};
 
-use crate::look::Look;
 use crate::window::motion::{Curve, Motion};
 
 pub const PAGER_SETTLE: Duration = Duration::from_millis(250);
@@ -54,30 +52,6 @@ pub fn page_offset(travel: f32, width: f32, has_previous: bool, has_next: bool) 
     } else {
         rubber_band(f64::from(-travel)) as f32 / width
     }
-}
-
-pub fn neighbour_backdrop(
-    state: &BrowserState,
-    window: &str,
-    profile: &ProfileId,
-    appearance: WindowAppearance,
-    active: bool,
-    frame: [f32; 4],
-    viewport: [f32; 2],
-) -> Option<(BackdropLayerSpec, gpui::BackdropGradients)> {
-    let mut shown = state.clone();
-    let mut windows = (*shown.windows).clone();
-    let listed = windows.get_mut(window)?;
-    let mut moved = (**listed).clone();
-    moved.profile_id = profile.clone();
-    *listed = Arc::new(moved);
-    shown.windows = Arc::new(windows);
-    let look = Look::new(&shown, window, appearance);
-    let [width, height, x, y] = frame;
-    Some((
-        look.backdrop_in(active, [width, height], [x, y]),
-        look.backdrop_gradients(viewport),
-    ))
 }
 
 impl ProfilePager {

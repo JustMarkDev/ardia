@@ -214,17 +214,42 @@ pub(super) fn schedule_tick(window_state: &Rc<Mutex<MacWindowState>>, metal_fram
     };
     let lock = window_state.lock();
     let foreground_executor = lock.foreground_executor.clone();
-    let background_executor = lock.background_executor.clone();
+    let wait = wait_for_tick(
+        &lock.background_executor,
+        delay,
+        metal_frames.arm_gesture_frame(delay),
+    );
     drop(lock);
     let window_state = Rc::downgrade(window_state);
     let timer = foreground_executor.spawn(async move {
-        background_executor.timer(delay).await;
-        layout_writes::after_callbacks().await;
-        if let Some(window_state) = window_state.upgrade() {
+        if wait.await
+            && let Some(window_state) = window_state.upgrade()
+        {
             tick(&window_state);
         }
     });
     metal_frames.set_gesture_timer(timer);
+}
+
+fn wait_for_tick(
+    executor: &gpui::BackgroundExecutor,
+    delay: std::time::Duration,
+    frame: Option<futures::channel::oneshot::Receiver<()>>,
+) -> impl Future<Output = bool> + use<> {
+    let timer = frame
+        .is_none()
+        .then(|| executor.scheduler_executor().scheduler().timer(delay));
+    async move {
+        if let Some(frame) = frame {
+            if frame.await.is_err() {
+                return false;
+            }
+        } else if let Some(timer) = timer {
+            timer.await;
+        }
+        layout_writes::after_callbacks().await;
+        true
+    }
 }
 
 fn tick(window_state: &Rc<Mutex<MacWindowState>>) {
@@ -260,4 +285,28 @@ fn tick(window_state: &Rc<Mutex<MacWindowState>>) {
         return;
     }
     present_if_due(window_state, &metal_frames);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use futures::FutureExt;
+    use std::time::Duration;
+
+    #[gpui::test]
+    fn a_busy_main_turn_does_not_delay_the_next_refresh(cx: &mut gpui::TestAppContext) {
+        let refresh = Duration::from_secs_f64(1. / 120.);
+        let wait = wait_for_tick(&cx.background_executor, refresh, None);
+        cx.background_executor.advance_clock(refresh);
+        cx.run_until_parked();
+        assert_eq!(wait.now_or_never(), Some(true));
+    }
+
+    #[gpui::test]
+    fn a_superseded_frame_does_not_fire_the_new_tick(cx: &mut gpui::TestAppContext) {
+        let (sender, receiver) = futures::channel::oneshot::channel();
+        let wait = wait_for_tick(&cx.background_executor, Duration::ZERO, Some(receiver));
+        drop(sender);
+        assert_eq!(wait.now_or_never(), Some(false));
+    }
 }

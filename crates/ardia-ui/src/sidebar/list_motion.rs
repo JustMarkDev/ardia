@@ -556,7 +556,7 @@ fn observe(
         PLACE_LOG.with_borrow_mut(|log| {
             if let Some(log) = log {
                 log.push(PlaceShot {
-                    tab: key.1.clone(),
+                    key: key.clone(),
                     top,
                     left,
                     width: place.width,
@@ -583,7 +583,7 @@ fn observe(
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlaceShot {
-    tab: TabId,
+    key: (String, TabId),
     top: f32,
     left: f32,
     width: f32,
@@ -605,7 +605,9 @@ pub fn replay_places(window: &str, shots: &[PlaceShot], moved: Point<f32>) {
     PLACES.with(|places| {
         let mut places = places.borrow_mut();
         for shot in shots {
-            if let Some(place) = places.get_mut(&(window.to_owned(), shot.tab.clone())) {
+            if shot.key.0 == window
+                && let Some(place) = places.get_mut(&shot.key)
+            {
                 place.top = shot.top + moved.y;
                 place.left = shot.left + moved.x;
                 place.width = shot.width;
@@ -943,7 +945,7 @@ mod tests {
         let ((), empty) = capture_places(|| ());
         assert!(empty.is_empty());
         let shot = |tab: &str| PlaceShot {
-            tab: TabId::from(tab),
+            key: (window.to_owned(), TabId::from(tab)),
             top: 40.0,
             left: 8.0,
             width: 200.0,

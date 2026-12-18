@@ -51,6 +51,7 @@
 //! is added latency under contention, not incorrectness.)
 
 mod gesture_mode;
+mod gesture_timer;
 mod input_latency;
 mod metal_frame_source;
 mod vsync_clock;
@@ -373,6 +374,7 @@ struct GestureFrames {
     wanted: Cell<bool>,
     tick_at: Cell<Option<f64>>,
     timer: RefCell<Option<gpui::Task<()>>>,
+    frame_timer: RefCell<Option<gesture_timer::GestureTimer>>,
     refresh_interval: Cell<f64>,
     frame_started: Cell<f64>,
     frame_committed: RefCell<Arc<AtomicU64>>,
@@ -474,6 +476,15 @@ impl MetalFrames {
         }
     }
 
+    pub(crate) fn continue_gesture_motion(&self) {
+        if let Some(gesture) = &self.gesture {
+            gesture
+                .presenter
+                .borrow_mut()
+                .continue_motion(host_time_seconds());
+        }
+    }
+
     pub fn enter_material_motion_mode(
         &self,
         renderer: &mut crate::renderer::Renderer,
@@ -522,6 +533,7 @@ impl MetalFrames {
             gesture.presenter.borrow_mut().abandon();
             gesture.wanted.set(false);
             gesture.timer.take();
+            gesture.frame_timer.take();
             gesture.tick_at.set(None);
         }
     }
@@ -717,6 +729,22 @@ impl MetalFrames {
         }
         gesture.tick_at.set(Some(at));
         Some(Duration::from_secs_f64((at - now).max(0.001)))
+    }
+
+    pub(crate) fn arm_gesture_frame(
+        &self,
+        delay: Duration,
+    ) -> Option<futures::channel::oneshot::Receiver<()>> {
+        let gesture = self.gesture.as_ref()?;
+        if !gesture.wanted.get() {
+            return None;
+        }
+        let mut timer = gesture.frame_timer.borrow_mut();
+        Some(
+            timer
+                .get_or_insert_with(gesture_timer::GestureTimer::new)
+                .arm(delay),
+        )
     }
 
     pub fn set_gesture_timer(&self, timer: gpui::Task<()>) {

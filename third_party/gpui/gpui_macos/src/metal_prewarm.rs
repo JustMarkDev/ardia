@@ -74,6 +74,43 @@ mod tests {
         assert!(!claim(&started));
         assert!(!claim(&started));
     }
+
+    #[test]
+    fn first_path_after_prewarm_builds_no_pipelines() -> anyhow::Result<()> {
+        use gpui::{
+            Bounds, ContentMask, DevicePixels, PaintedPath, PathBuilder, Scene, point, px, size,
+        };
+
+        assert!(
+            std::thread::spawn(|| warm(renderer::prewarm_primary) && warm_background())
+                .join()
+                .unwrap()
+        );
+        let mut path = PathBuilder::fill();
+        path.move_to(point(px(1.), px(1.)));
+        path.line_to(point(px(15.), px(1.)));
+        path.line_to(point(px(1.), px(15.)));
+        path.close();
+        let mut scene = Scene::default();
+        scene.insert_primitive(PaintedPath::new(
+            path.build().unwrap(),
+            1.,
+            ContentMask {
+                bounds: Bounds::new(point(px(0.), px(0.)), size(px(16.), px(16.))),
+            },
+            gpui::red().into(),
+        ));
+        scene.finish();
+        for deep_color in [false, true] {
+            let mut renderer = renderer::new_renderer(Default::default(), false, true, deep_color)?;
+            let image =
+                renderer.render_scene_to_image(&scene, size(DevicePixels(16), DevicePixels(16)))?;
+            assert!(image.get_pixel(3, 3).0[0] > 200);
+            assert_eq!(renderer.pipeline_builds(), 0);
+        }
+        Ok(())
+    }
+
     #[test]
     fn first_masked_frame_after_prewarm_builds_no_pipelines() -> anyhow::Result<()> {
         use gpui::{Bounds, ContentMask, DevicePixels, ScaledPixels, Scene, point, size};

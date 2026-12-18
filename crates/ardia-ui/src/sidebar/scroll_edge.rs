@@ -116,12 +116,13 @@ fn edge_of(key: &str, window: &str) -> bool {
 }
 
 pub fn handle(key: &str) -> ScrollHandle {
-    HANDLES.with(|handles| {
-        handles
-            .borrow_mut()
-            .entry(key.to_owned())
-            .or_default()
-            .clone()
+    HANDLES.with_borrow_mut(|handles| {
+        if let Some(handle) = handles.get(key) {
+            return handle.clone();
+        }
+        let handle = ScrollHandle::default();
+        handles.insert(key.to_owned(), handle.clone());
+        handle
     })
 }
 

@@ -4828,6 +4828,7 @@ impl Window {
     #[allow(missing_docs)]
     #[track_caller]
     pub fn request_interactive_frame(&self) {
+        self.platform_window.continue_gesture_motion();
         self.hold_interactive_motion();
         self.request_animation_frame();
     }

@@ -505,6 +505,38 @@ mod tests {
     }
 
     #[test]
+    fn warming_the_current_page_and_reading_its_rows_share_one_list_after_updates() {
+        let mut world = World::new();
+        let window = world.window("https://a.example");
+        let tab = tab(&mut world, &window, "https://b.example");
+        let profile = world
+            .state
+            .window(window.as_str())
+            .unwrap()
+            .profile_id
+            .clone();
+        let page =
+            |state: &BrowserState| shared_sections_for(state, window.as_str(), Some(&profile));
+        let shown = shared_sections(&world.state, window.as_str());
+        let warm = page(&world.state);
+        assert!(Rc::ptr_eq(&shown, &warm));
+
+        world.act(Action::UpdatePage {
+            tab,
+            update: ardia_state::actions::PageUpdate {
+                title: Some("Updated".into()),
+                ..Default::default()
+            },
+        });
+        let changed = page(&world.state);
+        assert_ne!(changed.generation, shown.generation);
+        assert!(Rc::ptr_eq(
+            &changed,
+            &shared_sections(&world.state, window.as_str())
+        ));
+    }
+
+    #[test]
     fn detail_changes_refresh_rows_without_rebuilding_other_windows_or_list_geometry() {
         let mut world = World::new();
         let first = world.window("https://a.example");

@@ -720,15 +720,20 @@ pub fn prewarm_primary() -> Result<()> {
 #[allow(missing_docs)]
 pub fn prewarm_secondary() -> Result<()> {
     let shared = SharedMetal::get()?;
-    shared
-        .pipelines(drawable_pixel_format(false))?
-        .groups(shared)?;
-    shared.prewarm_format(MTLPixelFormat::R8Unorm)
+    let pipelines = shared.pipelines(drawable_pixel_format(false))?;
+    pipelines.groups(shared)?;
+    shared.prewarm_format(MTLPixelFormat::R8Unorm)?;
+    pipelines.path_tiles(shared, false)?;
+    Ok(())
 }
 
 #[allow(missing_docs)]
 pub fn prewarm_deep_color() -> Result<()> {
-    SharedMetal::get()?.prewarm_format(drawable_pixel_format(true))
+    let shared = SharedMetal::get()?;
+    let format = drawable_pixel_format(true);
+    shared.prewarm_format(format)?;
+    shared.pipelines(format)?.path_tiles(shared, false)?;
+    Ok(())
 }
 
 #[allow(missing_docs)]
@@ -2787,13 +2792,7 @@ impl MetalRenderer {
             return Ok(());
         }
 
-        state.pipeline(pipelines.lazy(
-            self.shared,
-            &pipelines.path_tiles,
-            "path_tile",
-            false,
-            state.clipped,
-        )?);
+        state.pipeline(pipelines.path_tiles(self.shared, state.clipped)?);
         state.vertex(
             PathTileInputIndex::Tiles as usize,
             *instance_bindings.path_tiles,
@@ -3121,6 +3120,10 @@ impl Pipelines {
                 Some(clipped),
             )
         })
+    }
+
+    fn path_tiles(&self, shared: &SharedMetal, clipped: bool) -> Result<&Pipeline> {
+        self.lazy(shared, &self.path_tiles, "path_tile", false, clipped)
     }
 
     fn groups(&self, shared: &SharedMetal) -> Result<&GroupPipelines> {

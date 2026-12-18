@@ -106,7 +106,12 @@ impl DragSource {
             emit: c.emit.clone(),
             host: Arc::clone(c.host),
             ui: c.ui.clone(),
-            profile: c.sections.profile.clone(),
+            profile: c
+                .sections
+                .profile
+                .as_ref()
+                .filter(|profile| *profile != &c.window.profile_id)
+                .cloned(),
             rename_input: c.rename_input.clone(),
             toast_focus: c.toast_focus.cloned(),
         }

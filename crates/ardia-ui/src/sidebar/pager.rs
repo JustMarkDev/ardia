@@ -64,7 +64,7 @@ impl Default for Pager {
     fn default() -> Self {
         Pager {
             profile: None,
-            swipe: SwipePager::new(TRACKING_SCALE, 0.0),
+            swipe: SwipePager::profiles(),
             pages: None,
             index: 0,
             wheel: profile_wheel(),
@@ -427,6 +427,49 @@ mod tests {
         }
         assert!(1.0 - critically_damped(0.0, 1.0, 0.0, 0.25).0 < 0.02);
         assert!(1.0 - critically_damped(0.0, 1.0, 0.0, 0.4).0 < 0.001);
+    }
+
+    #[test]
+    fn a_profile_slide_finishes_redrawing_within_a_quarter_second() {
+        let start = crate::sidebar::motion_clock::now();
+        let mut pager = Pager::default();
+        pager.sync(&ProfileId::new("a"), Some(0), start);
+        pager.page_to(&ProfileId::new("b"), 1, start, true);
+        let halfway = pager.position(start + Duration::from_millis(100));
+        assert!((0.9..1.0).contains(&halfway), "{halfway}");
+        assert_eq!(pager.position(start + Duration::from_millis(250)), 1.0);
+        assert!(!pager.moving());
+    }
+
+    #[test]
+    fn fast_profile_flicks_stop_at_the_target_without_reversing() {
+        let start = crate::sidebar::motion_clock::now();
+        let ms = Duration::from_millis;
+        for direction in [-1.0, 1.0] {
+            let mut pager = Pager::default();
+            pager.sync(&ProfileId::new("a"), Some(1), start);
+            pager.swipe(Phase::Started, -320.0 * direction, 0.0, 200.0, 3, start);
+            pager.swipe(
+                Phase::Moved,
+                -76.0 * direction,
+                0.0,
+                200.0,
+                3,
+                start + ms(8),
+            );
+            let lift = start + ms(9);
+            let target = 1.0 + direction;
+            let outcome = pager.swipe(Phase::Ended, 0.0, 0.0, 200.0, 3, lift);
+            assert_eq!(outcome.target, Some(target as usize));
+            let mut previous = pager.position(lift);
+            for tick in 1..=30 {
+                let position = pager.position(lift + ms(tick * 8));
+                assert!((position - previous) * direction >= 0.0);
+                assert!((target - position) * direction >= 0.0, "{position}");
+                previous = position;
+            }
+            assert!(!pager.moving());
+        }
     }
 
     #[test]

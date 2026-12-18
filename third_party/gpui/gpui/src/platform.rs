@@ -1422,6 +1422,8 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     }
     #[allow(missing_docs)]
     fn begin_material_motion(&self) {}
+    #[allow(missing_docs)]
+    fn continue_gesture_motion(&self) {}
 
     fn frame_waker(&self) -> Option<Rc<dyn Fn()>> {
         None

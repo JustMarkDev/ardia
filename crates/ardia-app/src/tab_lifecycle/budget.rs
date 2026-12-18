@@ -205,7 +205,7 @@ pub(super) fn memory_excess(
 
 impl AppCoordinator {
     pub(super) fn sweep_if_due(&self, state: &BrowserState, now: Millis, pressure_rose: bool) {
-        let (rules, over_budget) = {
+        let (rules, excess) = {
             let bridge = self.bridge.lock();
             let book = &bridge.lifecycle;
             let Some(system) = book.system else {
@@ -223,11 +223,11 @@ impl AppCoordinator {
             let awake = Self::awake_tab_count(&bridge, state);
             (
                 rules,
-                Self::memory_excess_with_room(&bridge, state, &system, awake) > 0,
+                Self::memory_excess_with_room(&bridge, state, &system, awake),
             )
         };
         let awake = self.awake_engine_tabs(state);
-        if awake.len() <= rules.tabs && !over_budget {
+        if awake.len() <= rules.tabs && excess == 0 {
             return;
         }
         let read = {
@@ -238,10 +238,23 @@ impl AppCoordinator {
             book.memory_reads += 1;
             book.memory_reads
         };
-        if over_budget {
+        if excess == 0 {
+            self.sweep(state, &awake, &rules, now, None);
+            return;
+        }
+        let shown = self.shown_family(state);
+        if awake.iter().any(|tab| {
+            sleep_veto(&self.sleep_facts(state, tab, &shown, now), now, &rules).is_none()
+        }) {
             self.read_tab_memory(now, read, false);
         } else {
-            self.sweep(state, &awake, &rules, now, None);
+            self.sweep(
+                state,
+                &awake,
+                &rules,
+                now,
+                Some((&TabMemory::new(), excess)),
+            );
         }
     }
 

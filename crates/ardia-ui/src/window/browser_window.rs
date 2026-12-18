@@ -57,7 +57,7 @@ use crate::window::native_views::NativeViews;
 use crate::window::page_full_screen::entry_kind;
 use crate::window::page_overlays::{OverlayInput, PaneOverlayMsg, PaneOverlays, shows_empty_card};
 use crate::window::panes::{CardSpec, PaneSlot, SidebarSpec, TabStripSpec};
-use crate::window::profile_pager::{PagerOutcome, ProfilePager, neighbour_backdrop};
+use crate::window::profile_pager::{PagerOutcome, ProfilePager};
 use crate::window::retiring_page::{RETIRING_SUFFIX, retiring_slot, retiring_swap, shows_retiring};
 use crate::window::switch_hold::{SwitchHold, WaitingFor};
 
@@ -2856,12 +2856,8 @@ impl BrowserWindowView {
             self.backdrop_spec(window, cx),
             self.look.backdrop_gradients(viewport),
         );
-        let (Some(from), Some(to)) = (
-            self.page_look(&lower, &current, own, window, cx, viewport),
-            self.page_look(&upper, &current, own, window, cx, viewport),
-        ) else {
-            return;
-        };
+        let from = self.page_look(&lower, &current, own, window, cx, viewport);
+        let to = self.page_look(&upper, &current, own, window, cx, viewport);
         let (spec, gradients) = crate::window::backdrop::blend_looks(
             (&from.0, &from.1),
             (&to.0, &to.1),
@@ -2881,24 +2877,25 @@ impl BrowserWindowView {
         window: &Window,
         cx: &App,
         viewport: [f32; 2],
-    ) -> Option<(gpui::BackdropLayerSpec, gpui::BackdropGradients)> {
+    ) -> (gpui::BackdropLayerSpec, gpui::BackdropGradients) {
         if profile == current {
-            return Some(own);
+            return own;
         }
         if let Some(kept) = self.pager.page_look(profile) {
-            return Some(kept);
+            return kept;
         }
-        let look = neighbour_backdrop(
-            &self.state,
-            self.window_id.as_str(),
-            profile,
-            window.appearance(),
-            crate::window::looks_active_in(window, cx),
-            backdrop_frame(window, self.layout.as_ref()),
-            viewport,
-        )?;
-        self.pager.keep_page_look(profile.clone(), look);
-        Some(look)
+        let look = self.look.of_profile(&self.state, profile);
+        let [width, height, x, y] = backdrop_frame(window, self.layout.as_ref());
+        let backdrop = (
+            look.backdrop_in(
+                crate::window::looks_active_in(window, cx),
+                [width, height],
+                [x, y],
+            ),
+            look.backdrop_gradients(viewport),
+        );
+        self.pager.keep_page_look(profile.clone(), backdrop);
+        backdrop
     }
 
     fn pane_overlay(&mut self, msg: PaneOverlayMsg, window: &mut Window, cx: &mut Context<Self>) {

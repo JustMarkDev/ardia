@@ -229,18 +229,15 @@ pub fn listed_row(state: &ardia_state::BrowserState, window_key: &str, tab: &Tab
     }
 }
 
-fn away_now(window_key: &str, pill_key: &str, row: &TabId) -> bool {
-    let view = scroll_edge::handle(pill_key).bounds();
-    list_motion::row_top(window_key, row)
-        .and_then(|top| {
-            row_away(
-                top,
-                sidebar::row_height() * crate::scale::current(),
-                f32::from(view.origin.y),
-                f32::from(view.bottom()),
-            )
-        })
-        .is_some()
+fn away_side(window_key: &str, view: gpui::Bounds<Pixels>, row: &TabId) -> Option<Side> {
+    list_motion::row_top(window_key, row).and_then(|top| {
+        row_away(
+            top,
+            sidebar::row_height() * crate::scale::current(),
+            f32::from(view.origin.y),
+            f32::from(view.bottom()),
+        )
+    })
 }
 
 fn settle_wake(
@@ -266,10 +263,10 @@ fn settle_wake(
                         .timer(until.saturating_duration_since(crate::sidebar::motion_clock::now()))
                         .await;
                     let _ = cx.update(|window, cx| {
-                        if row
-                            .as_ref()
-                            .is_some_and(|row| away_now(&window_key, &pill_key, row))
-                        {
+                        if row.as_ref().is_some_and(|row| {
+                            away_side(&window_key, scroll_edge::handle(&pill_key).bounds(), row)
+                                .is_some()
+                        }) {
                             redraw.run(window, cx);
                         }
                     });
@@ -289,67 +286,57 @@ fn page_key(c: &Chrome) -> String {
     format!("{}:{profile}", c.window.id)
 }
 
-pub fn active_on_page(c: &Chrome, slot_key: &str, active: Option<&TabId>) -> bool {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Snapshot {
+    Hidden,
+    Visible(Side),
+}
+
+pub(super) fn snapshot(
+    c: &Chrome,
+    slot_key: &str,
+    view: gpui::Bounds<Pixels>,
+    active: Option<&TabId>,
+) -> Option<Snapshot> {
     let now = crate::sidebar::motion_clock::now();
     let still = crate::sidebar::motion_clock::still();
-    let (active_pill, quiet) = PILLS.with(|cell| {
-        let pills = cell.borrow();
-        let Some(state) = pills.get(slot_key) else {
-            return (false, false);
-        };
-        let visible = state
-            .transition
-            .as_ref()
-            .is_some_and(|tr| !tr.finished_exit(now, still));
-        let selected_changed = state.selected.is_some() && state.selected.as_ref() != active;
-        let quiet = selected_changed || state.quiet_until.is_some_and(|until| now < until);
-        (visible, quiet)
-    });
-    if active_pill {
-        return true;
-    }
-    if quiet {
-        return false;
-    }
-    let Some(active) = active else {
-        return false;
-    };
-    let handle = scroll_edge::handle(slot_key);
-    let view = handle.bounds();
-    let scale = crate::scale::current();
-    let row = listed_row(c.state, c.window.id.as_str(), active);
-    let Some(top) = list_motion::row_top(c.window.id.as_str(), &row) else {
-        return false;
-    };
-    row_away(
-        top,
-        sidebar::row_height() * scale,
-        f32::from(view.origin.y),
-        f32::from(view.bottom()),
-    )
-    .is_some()
+    let window = c.window.id.as_str();
+    PILLS.with_borrow(|pills| {
+        let state = pills.get(slot_key);
+        let transition = state.and_then(|s| s.transition.as_ref());
+        if transition.is_some_and(|tr| tr.running(now, still)) {
+            return None;
+        }
+        let quiet = state.is_some_and(|s| {
+            (s.selected.is_some() && s.selected.as_ref() != active)
+                || s.quiet_until.is_some_and(|until| now < until)
+        });
+        let wanted = active.filter(|_| !quiet).and_then(|tab| {
+            let row = listed_row(c.state, window, tab);
+            away_side(window, view, &row).map(|side| (tab, side))
+        });
+        match (transition.filter(|tr| tr.entering), wanted) {
+            (None, None) => Some(Snapshot::Hidden),
+            (Some(tr), Some((tab, side))) if &tr.tab == tab && tr.side == side => {
+                Some(Snapshot::Visible(side))
+            }
+            _ => None,
+        }
+    })
 }
 
 pub fn selected_row_pill(c: &Chrome, inner: f32) -> Option<AnyElement> {
     let window_key = c.window.id.as_str().to_owned();
     let pill_key = page_key(c);
     let handle = scroll_edge::handle(&pill_key);
-    let view = handle.bounds();
-    let scale = crate::scale::current();
     let active = c.active.map(|t| t.id.clone());
     let now = crate::sidebar::motion_clock::now();
     let listed = active
         .as_ref()
         .map(|tab| listed_row(c.state, &window_key, tab));
-    let side = listed.as_ref().and_then(|row| {
-        let top = list_motion::row_top(&window_key, row)?;
-        row_away(
-            top,
-            sidebar::row_height() * scale,
-            f32::from(view.origin.y),
-            f32::from(view.bottom()),
-        )
-    });
+    let side = listed
+        .as_ref()
+        .and_then(|row| away_side(&window_key, handle.bounds(), row));
     let still = crate::sidebar::motion_clock::still();
     let transition = PILLS.with(|cell| {
         let mut pills = cell.borrow_mut();

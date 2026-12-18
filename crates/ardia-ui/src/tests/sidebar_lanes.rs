@@ -282,6 +282,7 @@ fn the_outgoing_profiles_collapsed_group_takes_no_drop(cx: &mut TestAppContext) 
     let over = header.center();
     move_to(&mut visual, over, 2);
     move_to(&mut visual, over + point(px(1.), px(0.)), 1);
+    assert!(crate::sidebar::pager::paging(browser.window.as_str()));
     visual.simulate_mouse_up(
         over + point(px(1.), px(0.)),
         MouseButton::Left,

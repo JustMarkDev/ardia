@@ -49,8 +49,6 @@ impl RestMark {
 
 pub(super) struct CachedPageSnapshot {
     pub(super) key: PageSnapKey,
-    pub(super) profile: ProfileId,
-    pub(super) settled: bool,
     pub(super) scale: u32,
     pub(super) epoch: (u64, u64),
     pub(super) snapshot: Rc<gpui::SceneSnapshot>,
@@ -62,24 +60,10 @@ pub(super) struct CachedPageSnapshot {
 }
 
 struct Stamped<T> {
+    profile: ProfileId,
     stamp: u64,
     places: Rc<Vec<PlaceShot>>,
     entry: T,
-}
-
-pub(super) trait Retained {
-    fn profile(&self) -> &ProfileId;
-    fn settled(&self) -> bool;
-}
-
-impl Retained for CachedPageSnapshot {
-    fn profile(&self) -> &ProfileId {
-        &self.profile
-    }
-
-    fn settled(&self) -> bool {
-        self.settled
-    }
 }
 
 crate::window::forget::window_state! {
@@ -102,9 +86,10 @@ pub(super) fn stage_places(slot: &str, places: Vec<PlaceShot>) {
     STAGED_PLACES.with_borrow_mut(|staged| staged.insert(slot.to_owned(), places));
 }
 
-pub(super) fn keep(slot: String, entry: CachedPageSnapshot) {
+pub(super) fn keep(slot: String, profile: ProfileId, entry: CachedPageSnapshot) {
     let places = STAGED_PLACES.with_borrow_mut(|staged| staged.remove(&slot));
-    PAGE_SNAPSHOTS.with_borrow_mut(|map| insert(map, slot, places.unwrap_or_default(), entry));
+    PAGE_SNAPSHOTS
+        .with_borrow_mut(|map| insert(map, slot, profile, places.unwrap_or_default(), entry));
 }
 
 pub(super) fn replay_places(slot: &str, moved: Point<Pixels>) {
@@ -136,12 +121,14 @@ pub(super) fn rest(window: &str, current: &ProfileId, order: &[ProfileId]) {
 fn insert<T>(
     map: &mut HashMap<String, Stamped<T>>,
     slot: String,
+    profile: ProfileId,
     places: Vec<PlaceShot>,
     entry: T,
 ) {
     map.insert(
         slot,
         Stamped {
+            profile,
             stamp: next_stamp(),
             places: Rc::new(places),
             entry,
@@ -149,23 +136,21 @@ fn insert<T>(
     );
 }
 
-fn keep_at_rest<T: Retained>(
+fn keep_at_rest<T>(
     map: &mut HashMap<String, Stamped<T>>,
     window: &str,
     current: &ProfileId,
     order: &[ProfileId],
 ) {
-    map.retain(|slot, kept| {
-        !owns(slot, window) || (kept.entry.settled() && order.contains(kept.entry.profile()))
-    });
+    map.retain(|slot, kept| !owns(slot, window) || order.contains(&kept.profile));
     let mut others: Vec<(u64, String)> = map
         .iter()
-        .filter(|(slot, kept)| owns(slot, window) && kept.entry.profile() != current)
+        .filter(|(slot, kept)| owns(slot, window) && &kept.profile != current)
         .map(|(slot, kept)| (kept.stamp, slot.clone()))
         .collect();
     let holds_current = map
         .iter()
-        .any(|(slot, kept)| owns(slot, window) && kept.entry.profile() == current);
+        .any(|(slot, kept)| owns(slot, window) && &kept.profile == current);
     let room = KEPT_AT_REST.saturating_sub(usize::from(holds_current));
     others.sort_unstable_by_key(|other| std::cmp::Reverse(other.0));
     for (_, slot) in others.into_iter().skip(room) {
@@ -177,30 +162,13 @@ fn keep_at_rest<T: Retained>(
 mod tests {
     use super::*;
 
-    struct Page {
-        profile: ProfileId,
-        settled: bool,
-    }
-
-    impl Retained for Page {
-        fn profile(&self) -> &ProfileId {
-            &self.profile
-        }
-
-        fn settled(&self) -> bool {
-            self.settled
-        }
-    }
-
-    fn page(map: &mut HashMap<String, Stamped<Page>>, window: &str, profile: &str, settled: bool) {
+    fn page(map: &mut HashMap<String, Stamped<()>>, window: &str, profile: &str) {
         insert(
             map,
             format!("{window}:{profile}"),
+            ProfileId::new(profile),
             Vec::new(),
-            Page {
-                profile: ProfileId::new(profile),
-                settled,
-            },
+            (),
         );
     }
 
@@ -208,17 +176,90 @@ mod tests {
         names.iter().map(|name| ProfileId::new(*name)).collect()
     }
 
-    fn kept(map: &HashMap<String, Stamped<Page>>) -> Vec<String> {
+    fn kept(map: &HashMap<String, Stamped<()>>) -> Vec<String> {
         let mut slots: Vec<String> = map.keys().cloned().collect();
         slots.sort();
         slots
     }
 
+    #[gpui::test]
+    fn a_sliding_page_waits_for_its_icon_then_stays_warm_at_rest(cx: &mut gpui::TestAppContext) {
+        use crate::primitives::site_icons::SiteIcon;
+        use crate::tests::support::{Browser, MacGlass, SteppedClock, row_selector, swipe_event};
+        use gpui::{PlatformInput, ScrollPhase};
+
+        let _clock = SteppedClock::start();
+        let browser = Browser::open(cx);
+        let mut visual = browser.visual(cx);
+        visual.composite_mac_glass(true);
+        browser.create_profile(cx, "Work", None);
+        let work = browser.state().profile_order[1].clone();
+        browser.act(
+            cx,
+            ardia_state::Action::NewTab {
+                window: browser.window.clone(),
+                tab: ardia_state::NewTab {
+                    profile: Some(work.clone()),
+                    background: true,
+                    url: Some("https://app.slack.com/".into()),
+                    ..Default::default()
+                },
+            },
+        );
+        browser.settle_rows(cx);
+        let window = browser.window.as_str();
+        let tab = browser.state().view_tabs(window, Some(&work))[0].id.clone();
+        let slot = format!("{window}:{work}");
+        let icon = gpui::ImageSource::Image(SiteIcon::Slack.image(false));
+        let sidebar = browser.drawn(cx, "sidebar");
+        let at = sidebar.center();
+        let dx = -f32::from(sidebar.size.width) * 0.8;
+        visual.simulate_mouse_move(at, None, gpui::Modifiers::none());
+        visual.simulate_event(swipe_event(at, 0.0, ScrollPhase::Began));
+        visual.update(|window, cx| {
+            icon.remove_asset(cx);
+            let before = window.pending_asset_loads();
+            window.dispatch_event(
+                PlatformInput::Scroll(swipe_event(at, dx, ScrollPhase::Changed)),
+                cx,
+            );
+            window.refresh();
+            window.draw(cx).clear(cx);
+            assert!(window.pending_asset_loads() > before && icon.is_asset_cached(cx));
+            assert!(
+                cached(&slot, |_| Some(())).is_none(),
+                "the first layout is missing its icon"
+            );
+        });
+        cx.run_until_parked();
+        browser.redraw(cx);
+        let row = browser.drawn(cx, row_selector(&tab));
+        visual.update(|window, _| {
+            let row = row.scale(window.scale_factor());
+            assert!(
+                window
+                    .rendered_scene()
+                    .flatten_groups()
+                    .polychrome_sprites
+                    .iter()
+                    .any(|sprite| row.contains(&sprite.bounds.center())),
+                "the decoded site icon is visible on the incoming page"
+            );
+        });
+        let warm = cached(&slot, |entry| Some(Rc::clone(&entry.snapshot))).expect("settled page");
+        visual.simulate_event(swipe_event(at, 0.0, ScrollPhase::Cancelled));
+        browser.settle_rows(cx);
+        assert_eq!(
+            cached(&slot, |entry| Some(Rc::ptr_eq(&entry.snapshot, &warm))),
+            Some(true)
+        );
+    }
+
     #[test]
     fn a_settled_pair_stays_warm_at_rest_for_the_next_swipe() {
         let mut map = HashMap::new();
-        page(&mut map, "w", "a", true);
-        page(&mut map, "w", "b", true);
+        page(&mut map, "w", "a");
+        page(&mut map, "w", "b");
         keep_at_rest(
             &mut map,
             "w",
@@ -231,10 +272,10 @@ mod tests {
     #[test]
     fn rest_keeps_the_current_page_and_the_newest_neighbour_only() {
         let mut map = HashMap::new();
-        page(&mut map, "w", "c", true);
-        page(&mut map, "w", "a", true);
-        page(&mut map, "w", "b", true);
-        page(&mut map, "w", "d", true);
+        page(&mut map, "w", "c");
+        page(&mut map, "w", "a");
+        page(&mut map, "w", "b");
+        page(&mut map, "w", "d");
         keep_at_rest(
             &mut map,
             "w",
@@ -247,9 +288,9 @@ mod tests {
     #[test]
     fn rest_without_a_current_page_keeps_the_two_newest() {
         let mut map = HashMap::new();
-        page(&mut map, "w", "a", true);
-        page(&mut map, "w", "c", true);
-        page(&mut map, "w", "d", true);
+        page(&mut map, "w", "a");
+        page(&mut map, "w", "c");
+        page(&mut map, "w", "d");
         keep_at_rest(
             &mut map,
             "w",
@@ -260,11 +301,10 @@ mod tests {
     }
 
     #[test]
-    fn removed_profiles_and_unsettled_recordings_are_dropped_at_rest() {
+    fn removed_profiles_are_dropped_at_rest() {
         let mut map = HashMap::new();
-        page(&mut map, "w", "gone", true);
-        page(&mut map, "w", "a", false);
-        page(&mut map, "w", "b", true);
+        page(&mut map, "w", "gone");
+        page(&mut map, "w", "b");
         keep_at_rest(&mut map, "w", &ProfileId::new("b"), &order(&["a", "b"]));
         assert_eq!(kept(&map), ["w:b"]);
     }
@@ -272,10 +312,10 @@ mod tests {
     #[test]
     fn rest_in_one_window_leaves_other_windows_alone() {
         let mut map = HashMap::new();
-        page(&mut map, "w", "a", true);
-        page(&mut map, "w1", "a", false);
-        page(&mut map, "w1", "b", true);
-        page(&mut map, "w1", "c", true);
+        page(&mut map, "w", "a");
+        page(&mut map, "w1", "a");
+        page(&mut map, "w1", "b");
+        page(&mut map, "w1", "c");
         keep_at_rest(&mut map, "w", &ProfileId::new("a"), &order(&["a"]));
         assert_eq!(kept(&map), ["w1:a", "w1:b", "w1:c", "w:a"]);
     }

@@ -88,6 +88,182 @@ fn a_released_partial_sidebar_swipe_settles_on_interactive_frames(cx: &mut TestA
     );
 }
 
+#[gpui::test]
+fn five_profiles_with_121_tabs_follow_every_120hz_swipe_frame(cx: &mut TestAppContext) {
+    assert_swipe_frames(cx, true);
+}
+
+#[gpui::test]
+fn five_profiles_with_121_tabs_follow_every_120hz_swipe_frame_with_fallback_backdrop(
+    cx: &mut TestAppContext,
+) {
+    assert_swipe_frames(cx, false);
+}
+
+fn assert_swipe_frames(cx: &mut TestAppContext, native_backdrop: bool) {
+    use super::support::{MacGlass, row_selector, swipe_event};
+    use crate::UiHost;
+    use crate::sidebar::{motion_clock, tab_row::rows_built};
+    use std::time::Duration;
+
+    let _clock = SteppedClock::start();
+    let browser = Browser::open_with(cx, |host| {
+        let store = host.store();
+        for name in ["Work", "Travel", "Projects", "School"] {
+            store
+                .dispatch(Action::CreateProfile {
+                    name: name.into(),
+                    color: None,
+                    icon: None,
+                })
+                .unwrap();
+        }
+        let state = store.snapshot();
+        let window = &state.window_order[0];
+        for profile in state.profile_order.iter() {
+            for index in 0..24 {
+                store
+                    .dispatch(Action::NewTab {
+                        window: window.clone(),
+                        tab: ardia_state::NewTab {
+                            profile: Some(profile.clone()),
+                            url: Some(format!("https://site{index}.test/")),
+                            background: true,
+                            ..Default::default()
+                        },
+                    })
+                    .unwrap();
+            }
+        }
+        for profile in state.profile_order[..2].iter().rev() {
+            let tab = store.snapshot().view_tabs(window.as_str(), Some(profile))[0]
+                .id
+                .clone();
+            store.dispatch(Action::ActivateTab { tab }).unwrap();
+        }
+    });
+    let mut visual = browser.visual(cx);
+    if native_backdrop {
+        visual.composite_mac_glass(true);
+    } else {
+        visual.set_composites_visual_effects(false);
+    }
+    browser.settle_rows(cx);
+    let state = browser.state();
+    assert_eq!(state.tabs.len(), 121);
+    let work = &state.profile_order[1];
+    let row = row_selector(&state.windows[&browser.window].active_tab_ids[work]);
+    let sidebar = browser.drawn(cx, "sidebar");
+    let at = sidebar.center();
+    let dx = -f32::from(sidebar.size.width) / 10.0;
+    let tick = Duration::from_secs_f64(1.0 / 120.0);
+    visual.simulate_mouse_move(at, None, Modifiers::none());
+    visual.simulate_event(swipe_event(at, 0.0, gpui::ScrollPhase::Began));
+    let first_raster = browser.view(cx, |view| view.backdrop().fallback_image().cloned());
+    assert_eq!(first_raster.is_some(), !native_backdrop);
+    let mut last_x = f32::INFINITY;
+    let mut built = Vec::new();
+    let mut epochs = Vec::new();
+    for frame in 0..20 {
+        let before = rows_built();
+        if frame == 12 {
+            visual.simulate_event(swipe_event(at, 0.0, gpui::ScrollPhase::Ended));
+        }
+        motion_clock::advance(tick);
+        cx.executor().advance_clock(tick);
+        if frame < 12 {
+            visual.simulate_event(swipe_event(at, dx, gpui::ScrollPhase::Changed));
+        }
+        cx.simulate_display_frame(browser.handle.into());
+        cx.run_until_parked();
+        let x = f32::from(browser.drawn(cx, row).left());
+        built.push(rows_built() - before);
+        epochs.push(visual.update(|window, _| window.scene_snapshot_epoch()));
+        assert!(
+            x < last_x,
+            "frame {frame} stalled at {x} after {last_x}, rows rebuilt: {built:?}"
+        );
+        last_x = x;
+    }
+    assert_eq!(&browser.profile(), work);
+    if std::env::var_os("ARDIA_MOTION_DUMP").is_some() {
+        eprintln!(
+            "120Hz swipe native_backdrop={native_backdrop} rows rebuilt per frame: {built:?}, snapshot epochs: {epochs:?}"
+        );
+    }
+    assert!(
+        built[3..12]
+            .iter()
+            .chain(&built[15..])
+            .all(|&rows| rows == 0),
+        "steady tracking and spring frames should reuse both pages: {built:?}, epochs: {epochs:?}"
+    );
+    if let Some(first) = first_raster {
+        browser.update(cx, |view, window, _| {
+            assert!(window.has_image_atlas_entry(&first));
+            let latest = view.backdrop().fallback_image().expect("sliding raster");
+            assert!(first.as_bytes(0) != latest.as_bytes(0), "the tint changed");
+            assert!(window.has_image_atlas_entry(latest));
+        });
+        browser.settle_rows(cx);
+        cx.simulate_display_frame(browser.handle.into());
+        browser.update(cx, |view, window, _| {
+            assert!(!window.has_image_atlas_entry(&first));
+            let current = view.backdrop().fallback_image().expect("settled raster");
+            assert!(window.has_image_atlas_entry(current));
+        });
+    }
+}
+
+#[gpui::test]
+fn long_swipes_retire_rasters_in_batches_and_release_the_last_batch_on_exit(
+    cx: &mut TestAppContext,
+) {
+    use super::support::swipe_event;
+    use gpui::ScrollPhase;
+    use std::sync::Arc;
+
+    let _clock = SteppedClock::start();
+    for native in [false, true] {
+        let (browser, _, _) = with_work_profile(cx);
+        let mut visual = browser.visual(cx);
+        visual.set_composites_visual_effects(false);
+        let at = browser.drawn(cx, "sidebar").center();
+        let raster = |cx: &mut TestAppContext| {
+            browser.view(cx, |view| {
+                Arc::downgrade(view.backdrop().fallback_image().expect("fallback raster"))
+            })
+        };
+        let first = raster(cx);
+        visual.simulate_mouse_move(at, None, Modifiers::none());
+        visual.simulate_event(swipe_event(at, 0.0, ScrollPhase::Began));
+        let mut step = |cx: &mut TestAppContext| {
+            let tick = std::time::Duration::from_secs_f64(1.0 / 120.0);
+            crate::sidebar::motion_clock::advance(tick);
+            cx.executor().advance_clock(tick);
+            visual.simulate_event(swipe_event(at, -7.0, ScrollPhase::Changed));
+            cx.simulate_display_frame(browser.handle.into());
+            cx.run_until_parked();
+        };
+        for _ in 0..36 {
+            step(cx);
+        }
+        assert!(first.upgrade().is_none(), "the first batch was released");
+        let recent = raster(cx);
+        step(cx);
+        assert!(recent.upgrade().is_some());
+        assert!(!recent.ptr_eq(&raster(cx)), "the previous tint was retired");
+        if native {
+            visual.set_composites_visual_effects(true);
+            browser.redraw(cx);
+            cx.simulate_display_frame(browser.handle.into());
+            assert!(recent.upgrade().is_none(), "native effects took over");
+        }
+        browser.remove_window(cx);
+        assert!(recent.upgrade().is_none(), "closed mid-swipe");
+    }
+}
+
 fn assert_page_follows_the_card(page_x: f32, visible_x: f32) {
     if crate::content::held_viewport::HELD_PAGES_FOLLOW_THE_CARD {
         assert_eq!(page_x, visible_x, "the page isn't glued to the card edge");

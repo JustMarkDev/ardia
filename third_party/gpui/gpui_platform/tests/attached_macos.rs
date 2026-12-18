@@ -2606,6 +2606,17 @@ mod macos {
         let host = display_link_host();
         let (window, _) = open_hosted(&platform, 110, &host, None);
         set_host_visible(&host, true);
+        let state = window.debug_state();
+        if state["frame_source"]["kind"] == "CAMetalDisplayLink"
+            && state["present_mode"]["direct_present"] == true
+        {
+            let mut scene = Scene::default();
+            scene.finish();
+            assert!(window.draw_first_frame(&scene));
+            let first = window.debug_state();
+            assert_eq!(first["frame_source"]["attached"], false, "{first}");
+            assert_eq!(first["renderer"]["display_link_attached"], false, "{first}");
+        }
         start_link_burst(&*window);
         assert_eq!(window.debug_state()["frame_source"]["attached"], true);
         let _: () = unsafe { msg_send![&*host, close] };

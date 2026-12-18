@@ -266,7 +266,7 @@ fn warm(coordinator: &AppCoordinator) {
         return;
     };
     let cold_start = Arc::new(ColdStart::default());
-    {
+    let folder_watch = {
         let mut bridge = coordinator.bridge.lock();
         if bridge.sync_init.closed
             || !can_build(coordinator)
@@ -277,7 +277,8 @@ fn warm(coordinator: &AppCoordinator) {
         }
         bridge.sync_init.building = true;
         bridge.sync_init.cold_start = Some(cold_start.clone());
-    }
+        bridge.sync_init.folder_watch.clone()
+    };
     let scratch = coordinator.config.scratch;
     let store = coordinator.store.clone();
     let me = coordinator.weak();
@@ -298,7 +299,10 @@ fn warm(coordinator: &AppCoordinator) {
                 super::device_name(),
                 super::this_device_details(crate::cli::current_app_version()),
             );
-            ardia_telemetry::counts::counting_under(consent.clone(), || engine.prepare());
+            ardia_telemetry::counts::counting_under(consent.clone(), || {
+                engine.prepare();
+                folder_watch.start(&engine);
+            });
             let shared =
                 crate::shared_folders::SharedFolders::new(&data_dir, scratch, store, me.clone());
             ardia_telemetry::counts::add_for(
@@ -308,7 +312,7 @@ fn warm(coordinator: &AppCoordinator) {
             );
             ardia_telemetry::counts::add_for(consent.as_ref(), "sync_cold_inits", 1);
             if let Some(coordinator) = me.upgrade() {
-                coordinator.post(move |coordinator| install(coordinator, engine, shared));
+                coordinator.post_under(consent, move |app| install(app, engine, shared));
             }
         });
     if let Err(problem) = spawned {
@@ -362,10 +366,8 @@ fn install(
         let mut bridge = coordinator.bridge.lock();
         bridge.sync_engine = Some(engine.clone());
         bridge.shared_folders = Some(shared.clone());
-        bridge.sync_init.folder_watch.start(&engine);
         std::mem::take(&mut bridge.sync_init.choices)
     };
-    super::folder_watch::SyncFolderWatch::sync_coordinator(coordinator, &engine);
     for choice in held {
         apply_choice(&engine, choice);
     }
@@ -407,7 +409,6 @@ pub fn shutdown_saving_choices_by(
             bridge.sync_init.folder_watch.stop_handle(),
         )
     };
-    super::folder_watch::SyncFolderWatch::stop(folder_watcher);
     if let Some(engine) = running(coordinator) {
         engine.host().stop_waiting_for_main();
     }
@@ -420,6 +421,7 @@ pub fn shutdown_saving_choices_by(
         restore_choices(coordinator, saved.remaining);
         (saved.ok, saved.unretried_error)
     };
+    super::folder_watch::SyncFolderWatch::stop(folder_watcher);
     let cold_start_settled = if built_in_time {
         Settled::DONE
     } else {
@@ -722,6 +724,51 @@ mod deferred_choice_tests {
     use crate::sync_engine::keys::FileKeyStore;
     use crate::sync_engine::store::RealFs;
     use ardia_state::{BrowserState, BrowserStore, IdGen};
+
+    #[test]
+    fn the_sync_folder_is_watched_before_the_main_thread_installs_the_engine() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let data = tempfile::tempdir().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(
+            data.path().join("sync.json"),
+            serde_json::json!({"v": 1, "enabled": true, "folder": folder.path(), "deviceId": "dev-1"})
+                .to_string(),
+        )
+        .unwrap();
+        let app = AppCoordinator::new(
+            Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch(
+                "sync-watch",
+            ))),
+            Arc::new(ardia_engine::MockBrowserEngine::started()),
+            crate::CoordinatorConfig {
+                data_dir: Some(data.path().to_owned()),
+                scratch: true,
+                ..Default::default()
+            },
+        );
+        warm(&app);
+        let cold = app.bridge.lock().sync_init.cold_start.clone().unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        assert!(cold.wait_by(deadline));
+        assert!(running(&app).is_none());
+        let watch = app.bridge.lock().sync_init.folder_watch.clone();
+        assert_eq!(watch.watched().as_deref(), folder.path().to_str());
+        let (saved, receipt) = std::sync::mpsc::channel();
+        let during_save = watch.clone();
+        choose_then(
+            &app,
+            SyncChoice::Type("history".into(), false),
+            Some(ChoiceAck::new(move |landed| {
+                saved.send((landed, during_save.watched())).unwrap();
+            })),
+        );
+        shutdown_by(&app, deadline);
+        let (landed, watched) = receipt.try_recv().unwrap();
+        assert!(landed);
+        assert_eq!(watched.as_deref(), folder.path().to_str());
+        assert!(watch.watched().is_none());
+    }
 
     #[test]
     fn store_watcher_releases_cleared_history() {

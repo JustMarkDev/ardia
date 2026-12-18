@@ -199,6 +199,7 @@ pub fn visible_slots(position: f32, pages: usize) -> Vec<usize> {
 struct PageSnapKey {
     sections_gen: u64,
     active: Option<ardia_state::TabId>,
+    selected_pill: selected_pill::Snapshot,
     scroll_y: u32,
     width: u32,
     height: u32,
@@ -1550,6 +1551,7 @@ impl Element for CachedSlidingPage {
             gpui::AvailableSpace::Definite(bounds.size.width),
             gpui::AvailableSpace::Definite(bounds.size.height),
         );
+        let assets_before = window.pending_asset_loads();
         element.layout_as_root(available, window, cx);
         if a11y_active {
             element.prepaint_at(bounds.origin, window, cx);
@@ -1558,7 +1560,6 @@ impl Element for CachedSlidingPage {
         let capture_mask = slide_capture_mask(bounds);
         let window_key = self.slot_key.split(':').next().unwrap_or("");
         let settle_before = crate::primitives::virtual_list::settle_generation();
-        let assets_before = window.pending_asset_loads();
         let (((_, dropped_deferred), debug_bounds), places) = list_motion::capture_places(|| {
             window.capture_debug_bounds(|window| {
                 window.prepaint_inert_for_snapshot(capture_mask, |window| {
@@ -1631,10 +1632,9 @@ impl Element for CachedSlidingPage {
                 {
                     page_snapshots::keep(
                         self.slot_key.clone(),
+                        self.profile.clone(),
                         CachedPageSnapshot {
                             key: self.snap_key.clone(),
-                            profile: self.profile.clone(),
-                            settled: window.pending_asset_loads() == 0,
                             scale,
                             epoch,
                             snapshot: std::rc::Rc::clone(&snapshot),
@@ -1746,14 +1746,16 @@ fn pages(
             && !motion_busy(c.window.id.as_str())
             && !crate::sidebar::drag::active(c)
             && !crate::sidebar::hover_card::has_overlay(c.window.id.as_str())
-            && !crate::sidebar::selected_pill::active_on_page(
-                c,
-                &slot_key,
-                page_active_tab.map(|t| &t.id),
-            )
             && !crate::sidebar::live_folders::has_folders(c, &profile)
             && c.host.sidebar_player_tab(&c.window.id, &profile).is_none();
-        if can_snapshot {
+        if can_snapshot
+            && let Some(selected_pill) = selected_pill::snapshot(
+                c,
+                &slot_key,
+                handle.bounds(),
+                page_active_tab.map(|t| &t.id),
+            )
+        {
             let scroll_y = crate::scale::points(handle.offset().y).to_bits();
             let (sections_gen, active, dark, glass, text_bits, accent_bits, other_holder) =
                 if profile == current {
@@ -1785,6 +1787,7 @@ fn pages(
             let snap_key = PageSnapKey {
                 sections_gen,
                 active,
+                selected_pill,
                 scroll_y,
                 width: width.to_bits(),
                 height: page_height.to_bits(),
@@ -1951,20 +1954,20 @@ fn pages(
 pub(crate) fn swipe_handler(
     c: &Chrome,
     width: f32,
+    index: Option<usize>,
 ) -> impl Fn(&gpui::ScrollEvent, &mut Window, &mut App) + 'static {
     let emit = c.emit.clone();
     let window_id = c.window.id.clone();
     let order = c.state.profile_order.clone();
     let current = c.window.profile_id.clone();
-    let enabled = c.window.kind != WindowKind::Incognito && order.len() > 1;
+    let index = index.filter(|_| order.len() > 1);
     let redraw = crate::window::panes::redraw_here_keeping_parts();
     let state = std::sync::Arc::clone(c.state);
     move |event, window, cx| {
-        if !enabled {
+        let Some(index) = index else {
             return;
-        }
+        };
         let now = crate::sidebar::motion_clock::now();
-        let index = order.iter().position(|id| *id == current).unwrap_or(0);
         let (dx, dy) = match event.delta {
             ScrollDelta::Pixels(delta) => {
                 (crate::scale::points(delta.x), crate::scale::points(delta.y))
