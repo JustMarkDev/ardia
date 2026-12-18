@@ -185,6 +185,19 @@ fn shown(window: gpui::WindowId, tab: &TabId) -> Option<Bounds<Pixels>> {
     measure(window, tab).map(|measure| measure.shown)
 }
 
+pub(crate) fn shown_rect(
+    window: gpui::WindowId,
+    tab: &TabId,
+) -> Option<crate::window::layout::Rect> {
+    let bounds = shown(window, tab)?;
+    Some(crate::window::layout::Rect::new(
+        crate::scale::points(bounds.origin.x),
+        crate::scale::points(bounds.origin.y),
+        crate::scale::points(bounds.size.width),
+        crate::scale::points(bounds.size.height),
+    ))
+}
+
 fn record_bounds(
     window: gpui::WindowId,
     tab: &TabId,

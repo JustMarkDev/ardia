@@ -5969,7 +5969,7 @@ impl BrowserWindowView {
         }
         let find_target = self.find_target().map(|tab| tab.id.clone());
         let find_plate = crate::window::caption_buttons::page_corner_plate(&layout);
-        let finds = self.find_bounds(page, stock_shown, find_target.as_ref());
+        let finds = self.find_bounds(page, stock_shown, find_target.as_ref(), find_plate);
         let alert_front = window.is_window_active()
             || self.keeps_calendar_alert_with_pip()
             || super::preview_hooks::alert_active(cx);

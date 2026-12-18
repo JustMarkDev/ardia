@@ -161,3 +161,18 @@ fn place_caps_live_mounts_per_window() {
     assert_eq!(report(window).capped, 4);
     forget(window);
 }
+
+#[test]
+fn a_viewport_scrolled_above_its_clip_anchors_overlays_to_its_visible_top() {
+    let window = gpui::WindowId::from(7_000_004);
+    let tab = TabId::new("scrolled-up");
+    open(window);
+    begin_frame(window, vec![tab.clone()], Vec::new(), gpui::black(), false);
+    let _ = place(window, &tab, 0.);
+    let scroller = bounds(0., 40., 400., 500.).unwrap();
+    let scrolled_up = bounds(0., -120., 400., 300.).unwrap();
+    assert!(record_bounds(window, &tab, scrolled_up, scroller));
+    let pane = shown_rect(window, &tab).expect("a visible viewport has a shown rect");
+    assert_eq!((pane.x, pane.y, pane.w, pane.h), (0., 40., 400., 140.));
+    forget(window);
+}
