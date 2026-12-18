@@ -808,6 +808,25 @@ function rustFns(code) {
   });
 }
 
+test("site permission writes invalidate cached frame autoplay decisions", () => {
+  const mutator = /\.\s*(?:set_setting|sites\s*\(\s*\)\s*\.\s*reset)\s*\(/;
+  for (const path of rust(app)) {
+    const source = production(read(path));
+    assert.doesNotMatch(source, /"ac_site_settings_(?:set|reset)"/, path);
+    const code = maskLiterals(source);
+    if (!mutator.test(code) && !/(?:\.\s*sites|\bset_private_choice)\s*\(/.test(code)) continue;
+    for (const { name, body } of rustFns(code)) {
+      if (/\bset_private_choice\s*\(/.test(body)) assert.match(body, /\.invalidate_autoplay\(\)/, path);
+      const sites = matches(body, /\blet\s+(?:mut\s+)?(\w+)\s*=\s*[^;]+\.\s*sites\s*\(\s*\)\s*;/g);
+      if (!mutator.test(body) && !sites.some((name) => new RegExp(String.raw`\b${name}\s*\.\s*reset\s*\(`).test(body))) continue;
+      assert.equal(`${path}::${name}`, `${app}/site/changes.rs::write_site_setting`, "route site permission writes through write_site_setting");
+      assert.match(body, /\.begin_site_change\(\)/);
+    }
+  }
+  const site = maskLiterals(production(read(`${app}/site/changes.rs`)));
+  assert.match(site, /fn begin_site_change\b[^{]*\{\s*self\.invalidate_autoplay\(\)/);
+});
+
 test("state_download forwards Chromium's last interrupt reason to the failure allowlist", () => {
   const functions = rustFns(maskLiterals(production(read(`${app}/events_pump.rs`))));
   const convert = functions.find(({ name }) => name === "state_download");

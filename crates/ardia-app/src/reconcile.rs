@@ -1254,6 +1254,7 @@ impl AppCoordinator {
                 .values()
                 .any(|window| &window.profile_id == profile)
         };
+        let previous_paths = bridge.profile_paths.len();
         bridge.profiles.retain_private(open_private);
         bridge
             .profile_keys
@@ -1261,6 +1262,9 @@ impl AppCoordinator {
         bridge
             .profile_paths
             .retain(|profile, _| !profile.is_incognito() || open_private(profile));
+        if bridge.profile_paths.len() != previous_paths {
+            bridge.media.autoplay.clear();
+        }
         bridge
             .profile_failures
             .retain(|profile, _| !profile.is_incognito() || open_private(profile));
@@ -1979,10 +1983,7 @@ impl AppCoordinator {
             if let Some(id) = loaded {
                 {
                     let mut bridge = self.bridge.lock();
-                    if bridge.profiles.engine_of(profile) != Some(id) {
-                        bridge.profile_paths.remove(profile);
-                    }
-                    bridge.profiles.insert(profile.clone(), id);
+                    bridge.bind_loaded_profile(profile, id);
                     bridge.profile_keys.insert(profile.clone(), folder);
                     bridge.profile_failures.remove(profile);
                     bridge.lifecycle.profiles.orphaned.remove(&wanted);
@@ -2193,10 +2194,7 @@ impl AppCoordinator {
                         }
                     };
                     if still_matches {
-                        if bridge.profiles.engine_of(profile) != Some(id) {
-                            bridge.profile_paths.remove(profile);
-                        }
-                        bridge.profiles.insert(profile.clone(), id);
+                        bridge.bind_loaded_profile(profile, id);
                         bridge.profile_failures.remove(profile);
                         bridge.lifecycle.profiles.orphaned.remove(&canonical);
                         bridge
@@ -3139,11 +3137,21 @@ impl crate::coordinator::Bridge {
         self.tab_icons.remove(tab);
     }
 
+    fn bind_loaded_profile(&mut self, profile: &ProfileId, id: EngineProfileId) {
+        if self.profiles.engine_of(profile) != Some(id)
+            && self.profile_paths.remove(profile).is_some()
+        {
+            self.media.autoplay.clear();
+        }
+        self.profiles.insert(profile.clone(), id);
+    }
+
     pub(crate) fn profile_generation(&self, profile: &ProfileId) -> u64 {
         self.profile_generations.get(profile).copied().unwrap_or(0)
     }
 
     pub(crate) fn bump_profile_generation(&mut self, profile: &ProfileId) -> u64 {
+        self.media.autoplay.clear();
         let next = self.profile_generation(profile).wrapping_add(1);
         self.profile_generations.insert(profile.clone(), next);
         next

@@ -99,6 +99,7 @@ impl AppCoordinator {
         note(profile, origin, kind, answer);
         self.webkit_answers_changed(profile, origin);
         if site_settings::is_private(profile) {
+            self.invalidate_autoplay();
             return;
         }
         let (Some(engine), Some(dir)) = (self.engine(), self.webkit_engine_profile_dir(profile))
@@ -110,9 +111,11 @@ impl AppCoordinator {
             Some(false) => "block",
             None => "default",
         };
-        let reply = Services::new(engine.as_ref(), &dir)
-            .sites()
-            .set_setting(origin, kind, value);
+        let reply = self.write_site_setting(
+            Services::new(engine.as_ref(), &dir),
+            origin,
+            Some((kind, value)),
+        );
         self.spawn(async move {
             if let Err(problem) = reply.await {
                 log::warn!("the WebKit site choice wasn't saved: {problem}");

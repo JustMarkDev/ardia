@@ -16,6 +16,7 @@ impl AppCoordinator {
         crate::window_frames::flush_all();
         self.flush_all_deferred_visits();
         if first {
+            self.invalidate_autoplay();
             crate::control_events::emit_quitting();
         }
         self.wake_lifecycle();
@@ -402,6 +403,7 @@ impl AppCoordinator {
         self.system_quit.lock().will_shut_down();
         self.take_quit_attempt(|open| !open.handed_to_engine);
         self.shutting_down.store(true, Ordering::Release);
+        self.invalidate_autoplay();
         crate::webkit::page::flush_history();
     }
 

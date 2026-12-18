@@ -79,6 +79,7 @@ impl AppCoordinator {
             return reply;
         }
         let carry_profile = self.store().snapshot().engine_profile(&profile);
+        let change = self.begin_site_change();
         let holds_carries = request.site_data || request.history;
         let carries_settled =
             holds_carries.then(|| crate::webkit::site_data::begin_site_data_clear(&carry_profile));
@@ -117,6 +118,7 @@ impl AppCoordinator {
         let consent = crate::counted::token();
         let webkit_profile = self.offers_webkit().then(|| carry_profile.clone());
         self.spawn_under(consent.clone(), async move {
+            let _change = change;
             let carries_drained = match carries_settled {
                 Some(settled) => settled.await,
                 None => true,

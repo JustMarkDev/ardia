@@ -100,6 +100,7 @@ impl crate::coordinator::AppCoordinator {
         if !is_private(&profile) {
             return false;
         }
+        self.invalidate_autoplay();
         set_private_choice(&profile, &origin, kind, value);
         true
     }

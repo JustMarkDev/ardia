@@ -1,12 +1,13 @@
+mod autoplay;
 mod pip;
+
+pub use autoplay::autoplay_blocked;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use ardia_engine::{
-    BrowserEngine, EngineEvent, EngineTabId, PageMessage, PipKind, Services, TabCommand,
-};
+use ardia_engine::{BrowserEngine, EngineEvent, EngineTabId, PageMessage, PipKind, TabCommand};
 use ardia_state::actions::{Action, PageUpdate};
 use ardia_state::model::PageKind;
 use ardia_state::tabs::Tab;
@@ -25,33 +26,6 @@ use crate::coordinator::AppCoordinator;
 
 pub(crate) fn can_resume_discarded_page(tab: &Tab) -> bool {
     tab.live.discarded && !matches!(tab.page.kind, PageKind::Asleep | PageKind::Frozen { .. })
-}
-
-fn url_origin(url: &str) -> String {
-    url::Url::parse(url)
-        .ok()
-        .map(|u| u.origin().ascii_serialization())
-        .filter(|o| o != "null")
-        .unwrap_or_default()
-}
-
-pub fn autoplay_blocked(settings: &Value, everywhere: bool) -> bool {
-    let settings = settings
-        .get("settings")
-        .filter(|inner| inner.is_object())
-        .unwrap_or(settings);
-    let autoplay = settings.get("autoplay").filter(|entry| entry.is_object());
-    let blocked = autoplay
-        .and_then(|entry| entry.get("value"))
-        .and_then(Value::as_str)
-        == Some("block");
-    let default = autoplay.is_none_or(|entry| {
-        entry
-            .get("isDefault")
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
-    });
-    blocked || (everywhere && default)
 }
 
 const WAKE_TO_PLAY: Duration = Duration::from_secs(20);
@@ -75,6 +49,7 @@ pub struct MediaState {
     pub video_upscaling_applied: Option<bool>,
     pub pip_close_pauses_video_applied: Option<bool>,
     pub pip_glass_applied: Option<bool>,
+    pub(crate) autoplay: autoplay::AutoplayCache,
     pub autoplay_blocked_at: HashMap<TabId, std::time::Instant>,
     pub full_screen_refused_at: HashMap<TabId, std::time::Instant>,
     pub full_screen_pip_hold: FullScreenPipHold,
@@ -309,48 +284,6 @@ impl AppCoordinator {
             }
             _ => {}
         }
-    }
-
-    fn answer_autoplay(&self, tab: &TabId, message: &PageMessage) {
-        let state = self.store.snapshot();
-        let Some(listed) = state.tab(tab.as_str()) else {
-            return;
-        };
-        let origin = message
-            .origin
-            .clone()
-            .filter(|origin| message.main_frame && !origin.is_empty())
-            .unwrap_or_else(|| url_origin(&listed.url));
-        if !origin.starts_with("http") {
-            return;
-        }
-        let (Some(engine), Some(dir)) =
-            (self.engine(), self.service_profile_dir(&listed.profile_id))
-        else {
-            return;
-        };
-        let everywhere = state.settings.block_autoplay_everywhere;
-        let reply = Services::new(engine.as_ref(), &dir)
-            .sites()
-            .settings(&origin);
-        let me = self.weak();
-        let tab = tab.clone();
-        let frame = message.frame_id.clone();
-        self.spawn(async move {
-            let settings = match reply.await {
-                Ok(value) => value,
-                Err(problem) => {
-                    log::debug!("autoplay settings didn't load: {problem}");
-                    Value::Null
-                }
-            };
-            if !autoplay_blocked(&settings, everywhere) {
-                return;
-            }
-            if let Some(me) = me.upgrade() {
-                me.send_page_config(&tab, &frame);
-            }
-        });
     }
 
     fn send_page_config(&self, tab: &TabId, frame: &str) {

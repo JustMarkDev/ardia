@@ -103,9 +103,11 @@ fn set(c: &AppCoordinator, _: u64, p: Value, done: Done) {
     let t = or_done!(engine_target(c, &p), done);
     let kind = p["type"].as_str().unwrap_or_default().to_owned();
     let value = p["value"].as_str().unwrap_or_default().to_owned();
-    let write = Services::new(t.engine.as_ref(), &t.dir)
-        .sites()
-        .set_setting(&origin, &kind, &value);
+    let write = c.write_site_setting(
+        Services::new(t.engine.as_ref(), &t.dir),
+        &origin,
+        Some((&kind, &value)),
+    );
     let engine = t.engine.clone();
     let dir = t.dir.clone();
     later(c, done, async move {
@@ -133,9 +135,7 @@ fn set(c: &AppCoordinator, _: u64, p: Value, done: Done) {
 fn reset(c: &AppCoordinator, _: u64, p: Value, done: Done) {
     let origin = or_done!(origin_of(p.get("origin")), done);
     let t = or_done!(engine_target(c, &p), done);
-    let reply = Services::new(t.engine.as_ref(), &t.dir)
-        .sites()
-        .reset(&origin);
+    let reply = c.write_site_setting(Services::new(t.engine.as_ref(), &t.dir), &origin, None);
     later(c, done, async move {
         reply.await.map_err(engine_failed)?;
         Ok(json!({ "ok": true }))

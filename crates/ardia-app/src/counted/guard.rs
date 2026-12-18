@@ -352,6 +352,7 @@ const REVIEWED_QUEUES: &[(&str, &str)] = &[
     ("link_clicks.rs tabs", "no-telemetry"),
     ("link_sources.rs SENDERS", "data"),
     ("little_handoff/recent.rs newest_first", "data"),
+    ("media/autoplay.rs entries", "data"),
     ("media_artwork.rs order", "data"),
     ("linux_page_keys.rs held", "data"),
     ("notifications_freedesktop.rs early", "data"),
