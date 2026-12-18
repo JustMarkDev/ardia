@@ -12,6 +12,8 @@ inline constexpr char kEventCapability[] = "ArdiaShell.onOpenURLs";
 inline constexpr char kListenCall[] = "ArdiaShell.listenForOpenURLs";
 inline constexpr const char* kOpenUrlCapabilities[] = {"ArdiaShell.onOpenURLs", "ArdiaShell.listenForOpenURLs"};
 
+inline constexpr char kAddedNoStartupWindow[] = "ardia-added-no-startup-window";
+
 inline constexpr size_t kUrlBytes = 32 * 1024;
 inline constexpr size_t kLaunchUrls = 64;
 inline constexpr size_t kPendingUrls = 256;
@@ -29,6 +31,7 @@ bool SchemeGoesToShell(std::string_view url);
 bool ShellTakesUrl(std::string_view url);
 bool ShellTakesLaunch(const Launch& launch);
 bool ShellOpensWindowFor(const Launch& launch);
+bool ChromiumOpensWebApp(bool background, std::string_view app_id, bool has_app_url);
 
 struct Activation {
   std::string token;

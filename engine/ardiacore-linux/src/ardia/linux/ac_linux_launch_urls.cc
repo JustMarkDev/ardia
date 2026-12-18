@@ -10,7 +10,9 @@
 #include "base/logging.h"
 #include "base/nix/xdg_util.h"
 #include "base/no_destructor.h"
+#include "content/public/browser/child_process_security_policy.h"
 #include "url/gurl.h"
+#include "url/url_constants.h"
 
 namespace ardia {
 
@@ -24,6 +26,13 @@ linux_open_urls::Inbox& Pending() {
 LinuxOpenUrlsSink& Sink() {
   static base::NoDestructor<LinuxOpenUrlsSink> sink;
   return *sink;
+}
+
+bool IsAppUrl(const base::CommandLine& command_line) {
+  const GURL url(command_line.GetSwitchValueASCII("app"));
+  if (url.is_empty() || !url.is_valid()) return false;
+  return url.SchemeIsHTTPOrHTTPS() || url.SchemeIs(url::kFileScheme) ||
+         content::ChildProcessSecurityPolicy::GetInstance()->IsWebSafeScheme(url.GetScheme());
 }
 
 bool& WindowRequested() {
@@ -78,6 +87,16 @@ bool TakeLinuxLaunchUrls(const base::CommandLine& command_line, const std::vecto
 base::CommandLine LinuxLaunchWithoutUrls(const base::CommandLine& command_line) {
   base::CommandLine launch(command_line.GetProgram());
   for (const auto& [name, value] : command_line.GetSwitches()) launch.AppendSwitchNative(name, value);
+  return launch;
+}
+
+base::CommandLine LinuxLaunchForChromium(const base::CommandLine& command_line) {
+  base::CommandLine launch(command_line);
+  launch.RemoveSwitch(linux_open_urls::kAddedNoStartupWindow);
+  const bool background = ardiacore::BackgroundInstance() || launch.HasSwitch(ardiacore::kBackgroundSwitch);
+  if (linux_open_urls::ChromiumOpensWebApp(background, launch.GetSwitchValueASCII("app-id"), IsAppUrl(launch))) {
+    launch.RemoveSwitch("no-startup-window");
+  }
   return launch;
 }
 

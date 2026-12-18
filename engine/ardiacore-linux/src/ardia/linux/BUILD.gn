@@ -75,6 +75,7 @@ source_set("open_urls") {
   deps = [
     "//ardia/core:launch_switches",
     "//base",
+    "//content/public/browser",
     "//url",
   ]
 }

@@ -46,6 +46,10 @@ void Policy() {
   assert(!open_urls::SwitchKeepsChromiumOpening("user-data-dir"));
   assert(!open_urls::SwitchKeepsChromiumOpening("--incognito"));
   assert(!open_urls::SwitchKeepsChromiumOpening(""));
+  assert(open_urls::ChromiumOpensWebApp(false, "mldnpnnoiloahfhddhobgjeophloidmo", false));
+  assert(open_urls::ChromiumOpensWebApp(false, "", true));
+  assert(!open_urls::ChromiumOpensWebApp(false, "", false));
+  assert(!open_urls::ChromiumOpensWebApp(true, "mldnpnnoiloahfhddhobgjeophloidmo", true));
 }
 
 void Instances() {

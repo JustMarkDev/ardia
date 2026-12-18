@@ -64,7 +64,21 @@
    return ProcessCmdLineImpl(cmd_line, cur_dir,
                              chrome::startup::IsProcessStartup::kYes,
                              profile_info, last_opened_profiles);
-@@ -1605,6 +1637,13 @@
+@@ -1087,6 +1119,13 @@
+     chrome::startup::IsProcessStartup process_startup,
+     StartupProfileInfo profile_info,
+     const Profiles& last_opened_profiles) {
++#if BUILDFLAG(IS_LINUX)
++  if (command_line.HasSwitch(ardia::linux_open_urls::kAddedNoStartupWindow)) {
++    return ProcessCmdLineImpl(ardia::LinuxLaunchForChromium(command_line),
++                              cur_dir, process_startup, profile_info,
++                              last_opened_profiles);
++  }
++#endif
+   CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M162);
+   CHECK_NE(profile_info.mode, StartupProfileMode::kError,
+            base::NotFatalUntil::M162);
+@@ -1605,6 +1644,13 @@
      return;
    }
  

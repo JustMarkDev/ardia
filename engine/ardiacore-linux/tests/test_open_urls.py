@@ -47,6 +47,10 @@ class OpenUrlsTests(unittest.TestCase):
         self.assertEqual(patch.count('ArdiaShellTakesLaunchUrls('), 3)
         startup = patch[patch.index('"StartupBrowserCreator::Start"'):]
         self.assertIn('+    return ProcessCmdLineImpl(ardia::LinuxLaunchWithoutUrls(cmd_line), cur_dir,', startup)
+        launch = patch[patch.index('     const Profiles& last_opened_profiles) {'):]
+        self.assertIn('+  if (command_line.HasSwitch(ardia::linux_open_urls::kAddedNoStartupWindow)) {\n'
+                      '+    return ProcessCmdLineImpl(ardia::LinuxLaunchForChromium(command_line),', launch)
+        self.assertLess(launch.index('LinuxLaunchForChromium'), launch.index('CHECK_CURRENTLY_ON'))
         running = patch[patch.rindex('+#if BUILDFLAG(IS_LINUX)'):]
         self.assertIn('+      ArdiaShellTakesLaunchUrls(command_line, cur_dir, profile, false)) {\n+    return;', running)
         self.assertLess(running.index('ArdiaShellTakesLaunchUrls'), running.index('Profiles last_opened_profiles;'))
@@ -55,6 +59,15 @@ class OpenUrlsTests(unittest.TestCase):
         series = (PATCHES / 'series').read_text().splitlines()
         self.assertIn('chromium chromium-linux-open-urls.patch linux', series)
         self.assertLess(series.index('chromium chromium-linux-open-urls.patch linux'), series.index('layer engine/chromium'))
+
+    def test_app_urls_use_chromium_validation_instead_of_shell_link_syntax(self):
+        glue = (LINUX / 'ac_linux_launch_urls.cc').read_text()
+        policy = glue[glue.index('bool IsAppUrl('):glue.index('\n}', glue.index('bool IsAppUrl('))]
+        self.assertIn('GURL url(command_line.GetSwitchValueASCII("app"))', policy)
+        self.assertIn('if (url.is_empty() || !url.is_valid()) return false;', policy)
+        self.assertIn('url.SchemeIsHTTPOrHTTPS() || url.SchemeIs(url::kFileScheme) ||', policy)
+        self.assertIn('ChildProcessSecurityPolicy::GetInstance()->IsWebSafeScheme(url.GetScheme())', policy)
+        self.assertIn('ChromiumOpensWebApp(background, launch.GetSwitchValueASCII("app-id"), IsAppUrl(launch))', glue)
 
     def test_the_glue_decides_from_the_core_and_strips_only_the_urls(self):
         glue = (LINUX / 'ac_linux_launch_urls.cc').read_text()
