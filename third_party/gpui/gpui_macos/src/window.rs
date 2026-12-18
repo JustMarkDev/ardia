@@ -779,6 +779,7 @@ pub(crate) struct MacWindowState {
     pub(crate) synthetic_drag_counter: usize,
     traffic_light_position: Option<Point<Pixels>>,
     traffic_light_alpha: f64,
+    sharing_indicator_hidden_by_us: bool,
     native_titlebar_visible: bool,
     traffic_light_frames: Option<TrafficLightFrames>,
     traffic_lights_await_sheet_end: bool,
@@ -1005,7 +1006,8 @@ impl MacWindowState {
         self.traffic_lights_await_sheet_end
     }
 
-    fn fade_traffic_lights(&self) {
+    fn fade_traffic_lights(&mut self) {
+        self.sync_sharing_indicator();
         let Some(buttons) = self.traffic_light_buttons() else {
             return;
         };
@@ -1013,6 +1015,27 @@ impl MacWindowState {
             if button.alphaValue() != self.traffic_light_alpha {
                 button.setAlphaValue(self.traffic_light_alpha);
             }
+        }
+    }
+
+    fn sync_sharing_indicator(&mut self) {
+        let Some(indicator) = traffic_lights::sharing_indicator(self.native_window()) else {
+            return;
+        };
+        match traffic_lights::sharing_indicator_step(
+            self.traffic_light_alpha,
+            indicator.isHidden(),
+            self.sharing_indicator_hidden_by_us,
+        ) {
+            traffic_lights::SharingIndicatorStep::Hide => {
+                indicator.setHidden(true);
+                self.sharing_indicator_hidden_by_us = true;
+            }
+            traffic_lights::SharingIndicatorStep::Show => {
+                indicator.setHidden(false);
+                self.sharing_indicator_hidden_by_us = false;
+            }
+            traffic_lights::SharingIndicatorStep::Keep => {}
         }
     }
 
@@ -1950,6 +1973,7 @@ impl MacWindow {
                 delivered_appearance: None,
                 pending_traffic_light_layout: false,
                 traffic_light_alpha: 1.0,
+                sharing_indicator_hidden_by_us: false,
                 title_generation: 0,
                 edited_generation: 0,
                 document_path_generation: 0,
@@ -3570,6 +3594,9 @@ impl PlatformWindow for MacWindow {
         let mut state = self.0.lock();
         let alpha = f64::from(alpha.clamp(0.0, 1.0));
         if state.traffic_light_alpha == alpha {
+            if !layout_writes::in_layout_or_display_callback() {
+                state.sync_sharing_indicator();
+            }
             return;
         }
         state.traffic_light_alpha = alpha;
