@@ -4,7 +4,8 @@ param(
   [string]$ExpectedVersion = "",
   [int]$TimeoutSeconds = 90,
   [switch]$NoFeatures,
-  [string[]]$FeaturesKnown = @()
+  [string[]]$FeaturesKnown = @(),
+  [string]$ReadyFile = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -135,7 +136,7 @@ function Invoke-PipeRequest([System.IO.StreamWriter]$writer, [System.IO.StreamRe
   while (-not $readTask.IsCompleted) {
     Pump-Http
     if ((Get-Date) -gt $deadline) { throw "control pipe timed out waiting for reply to $method" }
-    Start-Sleep -Milliseconds 50
+    $null = $readTask.Wait(50)
   }
   $line = $readTask.GetAwaiter().GetResult()
   if (-not $line) { throw "control pipe closed while waiting for reply to $method" }
@@ -234,6 +235,7 @@ try {
   }
   $results.Add("PASS  new_tab + list_tabs -> loaded $($loadedTab.id) ($($loadedTab.url), title='$($loadedTab.title)', hits=$($script:smokeHits), total tabs=$($tabs.Count))")
 
+  if ($ReadyFile) { [System.IO.File]::WriteAllText($ReadyFile, "") }
   if (-not $NoFeatures) {
     $verifier = Join-Path (Split-Path -Parent $PSScriptRoot) "verify-packaged-features.mjs"
     $featuresOut = Join-Path $outRoot "features"

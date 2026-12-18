@@ -1045,8 +1045,12 @@ test("Linux deb installs use the weekly distro cache and prefetch both images wh
 test("Windows sparse checkouts keep build inputs separate from packaging and smoke inputs", (t) => {
   const { jobs } = YAML.parse(workflow("windows.yml"));
   const checkout = (id) => jobs[id].steps.find((step) => step.uses?.startsWith("actions/checkout@")).with;
-  const selected = sparseSelection(t, checkout);
+  const expansion = (id) => jobs[id].steps.find((step) => step.env?.WINDOWS_SOURCES);
+  const selected = sparseSelection(t, (id) => ({
+    ...checkout(id), "sparse-checkout": checkout(id)["sparse-checkout"] + (expansion(id)?.env.WINDOWS_SOURCES ?? ""),
+  }));
   assert.deepEqual(checkout("gpui-arm64-build"), checkout("gpui-x64-build"));
+  assert.deepEqual(expansion("gpui-arm64-build"), expansion("gpui-x64-build"));
   for (const id of ["gpui-arm64", "gpui-x64-smoke"]) assert.deepEqual(checkout(id), checkout("gpui-x64"));
   const build = [
     "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "packages/core-rs/Cargo.toml",
@@ -1064,12 +1068,100 @@ test("Windows sparse checkouts keep build inputs separate from packaging and smo
     "crates/ardia-app/resources/ubo.sh", "crates/ardia-app/resources/extensions/ublock-lite-settings/manifest.json",
   ];
   const excluded = [
+    "packages/core-rs/crates/ardia-sync-vectors/tests/foundation-base64.json", "third_party/gpui/gpui_linux/tests/fonts/Han.ttf",
+    "third_party/gpui/gpui/src/fast/tests/layers_lists.rs", "third_party/gpui/gpui_apple/test-fonts/sbix-test/SbixTest.ttf",
     "apps/browser/src/probe.ts", "crates/ardia-app/src/adopt/tests.rs", "crates/ardia-mobile-sync/src/probe.rs",
     "crates/ardia-app/src/keep_on_top_tests.rs", "crates/ardia-ui/src/tests/config_matrix.rs", "packages/core-rs/tests/probe.rs",
     ...["macos", "linux", "apple", "wgpu"].map((platform) => `third_party/gpui/gpui_${platform}/src/fast/probe.rs`),
   ];
   assert.deepEqual(selected("gpui-x64-build", [...build, ...packaging, ...excluded]), build);
   assert.deepEqual(selected("gpui-x64", [...packaging, "crates/ardia-app/src/main.rs", "scripts/ci/gpui-plan.py"]), packaging);
+});
+
+test("Windows checks out the build tree alongside cache restore and joins before reusing timestamps", (t) => {
+  const { jobs } = YAML.parse(workflow("windows.yml"));
+  for (const cpu of ["x64", "arm64"]) {
+    const { steps } = jobs[`gpui-${cpu}-build`];
+    const start = steps.findIndex((step) => step.env?.WINDOWS_SOURCES);
+    const restore = steps.findIndex((step) => step.id === "env");
+    const finish = steps.findIndex((step) => step.run?.includes("gpui-cache-times.py restore"));
+    assert.ok(start >= 0 && start < restore && restore < finish && finish < steps.findIndex((step) => step.id === "verify-cache"));
+    assert.equal(steps[restore].with.restore_times, "false");
+    assert.equal(steps[finish].if, steps[start].if);
+    if (cpu !== "x64") continue;
+    const dir = mkdtempSync(join(tmpdir(), "windows checkout "));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const run = (cmd, args, options = {}) => {
+      const result = spawnSync(cmd, args, {
+        encoding: "utf8", cwd: dir, timeout: 10000,
+        env: { ...process.env, ...steps[start].env, RUNNER_TEMP: dir, GITHUB_SHA: "example" }, ...options,
+      });
+      assert.equal(result.status, 0, result.error?.message ?? result.stdout + result.stderr);
+    };
+    run("git", ["init", "-q"]);
+    const source = "crates/ardia-app/src/main.rs";
+    for (const path of [source, "Cargo.lock", "scripts/ci/gpui-cache-times.py"]) {
+      mkdirSync(dirname(join(dir, path)), { recursive: true });
+      writeFileSync(join(dir, path), path);
+    }
+    run("git", ["add", "."]);
+    run("git", ["-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "fixture"]);
+    const rules = steps.find((step) => step.uses?.startsWith("actions/checkout@")).with["sparse-checkout"];
+    run("git", ["sparse-checkout", "set", "--no-cone", "--stdin"], { input: rules });
+    assert.ok(existsSync(join(dir, "Cargo.lock")) && !existsSync(join(dir, source)));
+    run("bash", ["-c", steps[start].run]);
+    const finishScript = `python() { test -f ${source} && echo restored > restored; }\n${steps[finish].run}`;
+    run("bash", ["-c", finishScript]);
+    assert.ok(existsSync(join(dir, "restored")));
+    rmSync(join(dir, "restored"));
+    writeFileSync(join(dir, "sources.status"), "42\n");
+    run("bash", ["-c", `if ( ${finishScript} ); then exit 1; fi`]);
+    assert.ok(!existsSync(join(dir, "restored")));
+  }
+});
+
+test("Windows starts Peek after smoke navigation, joins both processes and reports both failures", (t) => {
+  const { jobs } = YAML.parse(workflow("windows.yml"));
+  const smoke = (job) => jobs[job].steps.find((step) => step.name === "Smoke test and Peek clicks");
+  const { run } = smoke("gpui-x64-smoke");
+  assert.equal(smoke("gpui-x64").run, run);
+  const script = repoFile("scripts/windows/smoke-gpui.ps1");
+  assert.match(script, /ARDIA_BACKGROUND"\] = "1"[\s\S]*if \(-not \$loadedTab\)[\s\S]*WriteAllText\(\$ReadyFile[\s\S]*& node @featureArgs/);
+  for (const [smokeCode, peekCode] of [[0, 0], [0, 42], [17, 0], [17, 42]]) {
+    const dir = mkdtempSync(join(tmpdir(), "windows smoke "));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const summary = join(dir, "summary");
+    const stub = `
+      pwsh() {
+        [[ $4 == -App && $6 == -Out ]] || return 88
+        mkdir -p "$7"
+        name=\${7##*/}
+        echo "$name" > "$7/$name.md"
+        if [[ $3 == scripts/windows/smoke-gpui.ps1 ]]; then
+          [[ $8 == -ExpectedVersion && $9 == 1.2.3 && \${10} == -ReadyFile ]] || return 89
+          if [[ $SMOKE_CODE == 17 && $PEEK_CODE == 0 ]]; then return 17; fi
+          touch "\${11}"
+          read -r -t 5 < signal || return 90
+          return "$SMOKE_CODE"
+        fi
+        [[ $3 == scripts/windows/peek-clicks-gpui.ps1 ]] || return 91
+        if [[ $SMOKE_CODE != 17 || $PEEK_CODE != 0 ]]; then
+          [[ -f smoke.ready ]] || return 92
+          echo started > signal
+        fi
+        return "$PEEK_CODE"
+      }
+      mkfifo signal
+    `;
+    const result = spawnSync("bash", ["-c", stub + run], {
+      encoding: "utf8", cwd: dir, timeout: 10000,
+      env: { ...process.env, RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: summary, VERSION: "1.2.3", SMOKE_CODE: smokeCode, PEEK_CODE: peekCode },
+    });
+    assert.equal(result.status, smokeCode || peekCode ? 1 : 0, result.error?.message ?? result.stdout + result.stderr);
+    assert.ok(result.stdout.includes(`smoke-gpui (exit ${smokeCode})`), result.stdout);
+    assert.ok(result.stdout.includes(`peek-clicks (exit ${peekCode})`), result.stdout);
+    assert.equal(readFileSync(summary, "utf8"), "smoke-gpui\npeek-clicks\n");
+  }
 });
 
 test("Windows cache saves report the debug tree and preserve Cargo and generated outputs", (t) => {
@@ -1139,6 +1231,12 @@ test("Windows packaging overlaps Defender with setup and bounds the wait before 
     assert.doesNotMatch(steps[join].run, /powershell/i);
     for (const action of ["checkout", "download-artifact", "cache/restore"]) {
       assert.ok(setup.some((step) => step.uses?.startsWith(`actions/${action}@`)), `${id} overlaps ${action}`);
+    }
+    if (id !== "gpui-arm64") {
+      const node = setup.find((step) => step.uses?.startsWith("actions/setup-node@"));
+      assert.match(setup.find((step) => step.id === "tools").run, /process.versions.node.*=== '24'/);
+      assert.match(node.if, /steps.tools.outputs.node24 != 'true'/);
+      assert.equal(node.with["node-version"], 24);
     }
     assert.match(steps[join + 1].name, /^Fetch Windows engine/);
     assert.match(steps[join].run, /::warning::/);
@@ -1220,6 +1318,7 @@ test("Windows builds use their Cargo profile for both cache selection and prunin
     assert.ok(prune > build && prune < steps.findIndex((step) => step.uses === "./.github/actions/rust-cache-save"));
     assert.match(steps[prune].if, /steps\.env\.outputs\.save == 'true'/);
     assert.match(steps[prune].run, /"\$TARGET" "\$APP_PROFILE"/);
+    assert.ok(steps[prune].run.includes('du -sh "target/$APP_PROFILE" "target/$TARGET/$APP_PROFILE"'));
   }
 });
 

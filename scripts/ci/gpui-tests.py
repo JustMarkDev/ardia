@@ -396,10 +396,17 @@ def prune_stale_artifacts(active, directories=None, *, unused_lib_tests=()):
         print(f"==> stopped Cargo cache pruning: {error}", flush=True)
 
 
-def prune_windows_compiler_outputs(debug):
+def prune_windows_compiler_outputs(directory, package_artifacts=None):
+    promoted = {
+        path.name: path for path in package_artifacts or ()
+        if path.parent == directory and path.suffix in {".dll", ".lib", ".rlib", ".so", ".dylib"}
+    }
     sizes = {suffix: 0 for suffix in (".exe", ".dll", ".rlib", ".rmeta", "other")}
     reclaimed = 0
-    for folder in (debug / "deps", *debug.glob("build/*/*/out")):
+    folders = [directory / "deps", *directory.glob("build/*/*/out")]
+    if package_artifacts is not None:
+        folders.append(directory)
+    for folder in folders:
         if not folder.is_dir() or folder.resolve() != folder:
             continue
         if folder.name == "out" and (
@@ -411,6 +418,12 @@ def prune_windows_compiler_outputs(debug):
                 if not entry.is_file(follow_symlinks=False):
                     continue
                 size = entry.stat().st_size
+                if folder != directory and entry.name in promoted:
+                    path = promoted[entry.name]
+                    if path.is_file() and (path.samefile(entry.path) or filecmp.cmp(path, entry.path, shallow=False)):
+                        path.unlink()
+                        reclaimed += size
+                        del promoted[entry.name]
                 if entry.name.endswith((".d", ".rcgu.o", ".rcgu.obj")):
                     os.unlink(entry.path)
                     reclaimed += size
@@ -418,7 +431,7 @@ def prune_windows_compiler_outputs(debug):
                     suffix = os.path.splitext(entry.name)[1]
                     sizes[suffix if suffix in sizes else "other"] += size
     retained = ", ".join(f"{suffix} {size / 2**20:.1f} MiB" for suffix, size in sizes.items())
-    print(f"==> Windows compiler outputs: pruned {reclaimed / 2**20:.1f} MiB, retained {retained}", flush=True)
+    print(f"==> Windows compiler outputs in {directory}: pruned {reclaimed / 2**20:.1f} MiB, retained {retained}", flush=True)
 
 
 def collect_artifacts(message, active):
@@ -439,6 +452,8 @@ def prune_package(messages, target, profile):
             message = json.loads(line)
             if message["reason"] == "build-finished" and message["success"]:
                 prune_stale_artifacts(active, [root / profile, directory])
+                for tree in (root / profile, directory):
+                    prune_windows_compiler_outputs(tree, active)
                 return
             collect_artifacts(message, active)
     raise ValueError("missing successful Cargo build")

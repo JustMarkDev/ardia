@@ -291,6 +291,16 @@ jobs:
             /.github/actions/rust-env/
             /.github/actions/rust-cache-save/
             /.github/actions/tune-runner/
+            /scripts/ci/gpui-cache-times.py
+            /scripts/ci/gpui-tests.py
+            /scripts/ci/rustup.sh
+            /scripts/ci/tune-runner.sh
+      - &start-windows-sources
+        name: Check out Windows sources during Rust cache restore
+        if: env.PACKAGE_BUILD == 'true'
+        shell: bash
+        env:
+          WINDOWS_SOURCES: |
             /crates/
             !/crates/*/tests/*/
             !/crates/*/src/**/tests/
@@ -299,9 +309,13 @@ jobs:
             !/crates/ardia-mobile*/src/*
             /crates/ardia-mobile*/src/lib.rs
             !/crates/ardia-app/resources/*
-            /crates/ardia-app/resources/AppIcon.appiconset/
+            /crates/ardia-app/resources/AppIcon.appiconset/icon_128x128_2x.png
+            /crates/ardia-app/resources/AppIcon.appiconset/icon_512x512_2x.png
             /crates/ardia-app/resources/app-icons/
             /third_party/gpui/
+            !/third_party/gpui/gpui_apple/test-fonts/
+            !/third_party/gpui/gpui_linux/tests/fonts/
+            !/third_party/gpui/*/src/**/tests/
             !/third_party/gpui/gpui_apple/src/*
             !/third_party/gpui/gpui_linux/src/*
             !/third_party/gpui/gpui_macos/src/*
@@ -309,6 +323,7 @@ jobs:
             /third_party/gpui/*/src/gpui_*.rs
             /packages/core-rs/
             !/packages/core-rs/tests/
+            !/packages/core-rs/crates/*/tests/
             /packages/core/src/tlds.ts
             /packages/core/src/bangList.json
             /apps/browser/official-plugins.json
@@ -317,13 +332,19 @@ jobs:
             /engine/ardiacore/src/ardia/core/**/*.cc
             /engine/ardiacore/src/ardia/core/**/*.mm
             /engine/ardiacore-desktop/src/ardia/desktop/renderer/favicon_links.js
-            /scripts/ci/gpui-cache-times.py
-            /scripts/ci/gpui-tests.py
-            /scripts/ci/rustup.sh
-            /scripts/ci/tune-runner.sh
             /scripts/windows/update-verify.ps1
             /scripts/windows/vc-runtime.ps1
             /scripts/windows/pe-imports.ps1
+        run: |
+          set -euo pipefail
+          rm -f "$RUNNER_TEMP/sources.status"
+          cat > "$RUNNER_TEMP/sources.sh" <<'BASH'
+          rc=0
+          GIT_TERMINAL_PROMPT=0 git -c core.sparseCheckoutCone=false sparse-checkout add --stdin <<< "$WINDOWS_SOURCES" || rc=$?
+          echo "$rc" > "$RUNNER_TEMP/sources.part"
+          mv "$RUNNER_TEMP/sources.part" "$RUNNER_TEMP/sources.status"
+          BASH
+          nohup bash "$RUNNER_TEMP/sources.sh" > "$RUNNER_TEMP/sources.log" 2>&1 </dev/null &
       - uses: ./.github/actions/tune-runner
         if: env.PACKAGE_BUILD == 'true'
       - id: env
@@ -339,6 +360,24 @@ jobs:
             target
           target: ${{ env.TARGET }}
           use_lld: "true"
+          restore_times: "false"
+      - &windows-python
+        if: env.PACKAGE_BUILD == 'true'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - &join-windows-sources
+        name: Finish Windows checkout and restore source timestamps
+        if: env.PACKAGE_BUILD == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          status="$RUNNER_TEMP/sources.status"
+          until [[ -f "$status" || $SECONDS -ge 300 ]]; do sleep 0.25; done
+          cat "$RUNNER_TEMP/sources.log"
+          [[ -f "$status" ]] || { echo "::error::Windows source checkout timed out"; exit 1; }
+          [[ $(<"$status") == 0 ]] || { echo "::error::Windows source checkout failed"; exit 1; }
+          python -I scripts/ci/gpui-cache-times.py restore "$GITHUB_SHA" target/gpui-source-times.json
       - id: verify-cache
         if: env.PACKAGE_BUILD == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -379,7 +418,10 @@ jobs:
         name: Prune superseded Cargo units
         if: env.PACKAGE_BUILD == 'true' && steps.env.outputs.save == 'true'
         shell: bash
-        run: python -I scripts/ci/gpui-tests.py prune-package "$RUNNER_TEMP/win-build/app.jsonl" "$TARGET" "$APP_PROFILE"
+        run: |
+          set -euo pipefail
+          python -I scripts/ci/gpui-tests.py prune-package "$RUNNER_TEMP/win-build/app.jsonl" "$TARGET" "$APP_PROFILE"
+          du -sh "target/$APP_PROFILE" "target/$TARGET/$APP_PROFILE" || true
       - uses: ./.github/actions/rust-cache-save
         if: env.PACKAGE_BUILD == 'true'
         with:
@@ -462,10 +504,14 @@ jobs:
           powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File defender-exclusions.ps1
           BASH
           nohup bash defender-worker.sh >/dev/null 2>&1 </dev/null &
-      - name: Line endings as committed
+      - name: Configure Git and check for Node 24
+        id: tools
         if: env.PACKAGE_BUILD == 'true'
         shell: bash
         run: |
+          if node -e "process.exit(process.versions.node.split('.')[0] === '24' ? 0 : 1)"; then
+            echo "node24=true" >> "$GITHUB_OUTPUT"
+          fi
           git config --global core.autocrlf false
           git config --global core.fscache true
           git config --global core.preloadindex true
@@ -511,7 +557,7 @@ jobs:
       - uses: ./.github/actions/tune-runner
         if: env.PACKAGE_BUILD == 'true'
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        if: env.PACKAGE_BUILD == 'true'
+        if: env.PACKAGE_BUILD == 'true' && steps.tools.outputs.node24 != 'true'
         with:
           node-version: 24
           package-manager-cache: false
@@ -665,26 +711,39 @@ jobs:
       - name: Smoke test and Peek clicks
         if: ${{ !cancelled() && steps.assemble.outcome == 'success' && env.SMOKE == 'true' }}
         timeout-minutes: 30
-        shell: pwsh
-        run: |
-          $smokeCode = 0
-          $peekCode = 0
-          try {
-            scripts/windows/smoke-gpui.ps1 -App "${{ runner.temp }}/ArdiaGPUI" -Out "${{ runner.temp }}/smoke-gpui" -ExpectedVersion $env:VERSION
-            $smokeCode = $LASTEXITCODE
-          } finally {
-            if (Test-Path "${{ runner.temp }}/smoke-gpui/smoke-gpui.md") { Get-Content "${{ runner.temp }}/smoke-gpui/smoke-gpui.md" >> $env:GITHUB_STEP_SUMMARY }
+        shell: bash
+        run: &windows-smoke |
+          set -euo pipefail
+          app="$RUNNER_TEMP/ArdiaGPUI"
+          ready="$RUNNER_TEMP/smoke.ready"
+          rm -f "$ready"
+          pwsh -NoProfile -File scripts/windows/smoke-gpui.ps1 -App "$app" -Out "$RUNNER_TEMP/smoke-gpui" -ExpectedVersion "$VERSION" -ReadyFile "$ready" > "$RUNNER_TEMP/smoke-gpui.log" 2>&1 &
+          smoke=$!
+          run_peek_clicks() {
+            while [[ ! -f "$ready" ]] && kill -0 "$smoke" 2>/dev/null; do
+              if (( SECONDS >= 300 )); then echo "Smoke navigation timed out before Peek could start"; return 1; fi
+              sleep 0.1
+            done
+            pwsh -NoProfile -File scripts/windows/peek-clicks-gpui.ps1 -App "$app" -Out "$RUNNER_TEMP/peek-clicks"
           }
-          if ($smokeCode -eq 0) {
-            try {
-              scripts/windows/peek-clicks-gpui.ps1 -App "${{ runner.temp }}/ArdiaGPUI" -Out "${{ runner.temp }}/peek-clicks"
-              $peekCode = $LASTEXITCODE
-            } finally {
-              if (Test-Path "${{ runner.temp }}/peek-clicks/peek-clicks.md") { Get-Content "${{ runner.temp }}/peek-clicks/peek-clicks.md" >> $env:GITHUB_STEP_SUMMARY }
-            }
-          }
-          if ($smokeCode -ne 0) { exit $smokeCode }
-          if ($peekCode -ne 0) { exit $peekCode }
+          run_peek_clicks > "$RUNNER_TEMP/peek-clicks.log" 2>&1 &
+          peek=$!
+          failed=0
+          for entry in "smoke-gpui:$smoke" "peek-clicks:$peek"; do
+            name=${entry%%:*}
+            rc=0
+            wait "${entry#*:}" || rc=$?
+            echo "::group::$name (exit $rc)"
+            cat "$RUNNER_TEMP/$name.log"
+            echo "::endgroup::"
+            summary="$RUNNER_TEMP/$name/$name.md"
+            if [[ -f "$summary" ]]; then cat "$summary" >> "$GITHUB_STEP_SUMMARY"; fi
+            if (( rc != 0 )); then
+              echo "::error::$name exited with status $rc"
+              failed=1
+            fi
+          done
+          exit "$failed"
       - name: Make the GPUI installer
         id: installer
         if: ${{ !cancelled() && steps.assemble.outcome == 'success' && env.FULL == 'true' }}
@@ -770,9 +829,13 @@ jobs:
       BUILD: ${{ needs.identity.outputs.build }}
     steps:
       - *start-defender
-      - name: Line endings as committed
+      - name: Configure Git and check for Node 24
+        id: tools
         shell: bash
         run: |
+          if node -e "process.exit(process.versions.node.split('.')[0] === '24' ? 0 : 1)"; then
+            echo "node24=true" >> "$GITHUB_OUTPUT"
+          fi
           git config --global core.autocrlf false
           git config --global core.fscache true
           git config --global core.preloadindex true
@@ -796,6 +859,7 @@ jobs:
         with: *windows-package-checkout
       - uses: ./.github/actions/tune-runner
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        if: steps.tools.outputs.node24 != 'true'
         with:
           node-version: 24
           package-manager-cache: false
@@ -842,26 +906,8 @@ jobs:
       - name: Smoke test and Peek clicks
         if: ${{ !cancelled() && steps.assemble.outcome == 'success' }}
         timeout-minutes: 30
-        shell: pwsh
-        run: |
-          $smokeCode = 0
-          $peekCode = 0
-          try {
-            scripts/windows/smoke-gpui.ps1 -App "${{ runner.temp }}/ArdiaGPUI" -Out "${{ runner.temp }}/smoke-gpui" -ExpectedVersion $env:VERSION
-            $smokeCode = $LASTEXITCODE
-          } finally {
-            if (Test-Path "${{ runner.temp }}/smoke-gpui/smoke-gpui.md") { Get-Content "${{ runner.temp }}/smoke-gpui/smoke-gpui.md" >> $env:GITHUB_STEP_SUMMARY }
-          }
-          if ($smokeCode -eq 0) {
-            try {
-              scripts/windows/peek-clicks-gpui.ps1 -App "${{ runner.temp }}/ArdiaGPUI" -Out "${{ runner.temp }}/peek-clicks"
-              $peekCode = $LASTEXITCODE
-            } finally {
-              if (Test-Path "${{ runner.temp }}/peek-clicks/peek-clicks.md") { Get-Content "${{ runner.temp }}/peek-clicks/peek-clicks.md" >> $env:GITHUB_STEP_SUMMARY }
-            }
-          }
-          if ($smokeCode -ne 0) { exit $smokeCode }
-          if ($peekCode -ne 0) { exit $peekCode }
+        shell: bash
+        run: *windows-smoke
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -937,6 +983,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         if: env.PACKAGE_BUILD == 'true'
         with: *windows-build-checkout
+      - *start-windows-sources
       - uses: ./.github/actions/tune-runner
         if: env.PACKAGE_BUILD == 'true'
       - id: env
@@ -952,6 +999,9 @@ jobs:
             target
           target: aarch64-pc-windows-msvc
           use_lld: "true"
+          restore_times: "false"
+      - *windows-python
+      - *join-windows-sources
       - id: verify-cache
         if: env.PACKAGE_BUILD == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9

@@ -3954,6 +3954,13 @@ class WindowsArchiveTest(unittest.TestCase):
         def outputs(log):
             return {Path(name) for line in log.splitlines() for name in json.loads(line).get("filenames", ())}
 
+        promoted = {
+            path for path in outputs(current)
+            if path.parent == self.target.parent / target / "ci-package" and path.suffix in {".dll", ".rlib", ".dylib", ".so"}
+        }
+        self.assertTrue(promoted)
+        for path in promoted:
+            self.assertFalse(path.exists(), path)
         obsolete = outputs(old) - outputs(current)
         self.assertTrue(obsolete)
         for path in obsolete:
@@ -3961,6 +3968,8 @@ class WindowsArchiveTest(unittest.TestCase):
         for message in map(json.loads, cargo(command).splitlines()):
             if message["reason"] == "compiler-artifact":
                 self.assertTrue(message["fresh"], message)
+        for path in promoted:
+            self.assertTrue(path.is_file(), path)
 
     def test_package_pruning_preserves_host_dependencies_of_untouched_target_units(self):
         root = self.target.parent
@@ -3975,7 +3984,16 @@ class WindowsArchiveTest(unittest.TestCase):
             current = self.cargo_unit("core", 6, legacy=True)
             script = self.cargo_unit("core", 7, "run-build-script-build")
             old_script = self.cargo_unit("core", 8, "run-build-script-build")
+            disposable = [self.put(tree / name) for tree in (root / profile, self.target) for name in (
+                "ardia_app_host.d", "deps/foo.d", "deps/foo.rcgu.obj",
+            )]
+            generated = self.put(self.target / "build/native/1234/out/generated.d")
+            dll = self.put(self.target / "deps/ardia_app_host.dll")
+            promoted = self.target / dll.name
+            os.link(dll, promoted)
+            library = self.put(self.target / "ardia_app_host.dll.lib")
             log = self.put("app.jsonl", ("\n".join([
+                self.message("compiler-artifact", "host", filenames=[str(promoted), str(library)]),
                 self.message("compiler-artifact", "macro", filenames=[str(host)], fresh=True),
                 self.message("compiler-artifact", "core", filenames=[str(current)]),
                 self.message("build-script-executed", "core", out_dir=str(script.parent)),
@@ -3987,9 +4005,9 @@ class WindowsArchiveTest(unittest.TestCase):
                 with log.open("a") as stream:
                     print(json.dumps({"reason": "build-finished", "success": True}), file=stream)
                 gpui.prune_package(log, target, profile)
-            for path in (host, shared, untouched, current, script):
+            for path in (host, shared, untouched, current, script, generated, library, dll):
                 self.assertTrue(path.is_file(), path)
-            for path in (obsolete, stale, old_script):
+            for path in (obsolete, stale, old_script, promoted, *disposable):
                 self.assertFalse(path.exists(), path)
 
     def test_windows_saves_prune_only_replaced_units_across_both_cargo_layouts(self):

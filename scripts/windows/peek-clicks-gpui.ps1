@@ -175,7 +175,7 @@ function Invoke-Control([string]$method, [hashtable]$params) {
   while (-not $readTask.IsCompleted) {
     Pump-Http
     if ((Get-Date) -gt $deadline) { throw "control pipe timed out waiting for reply to $method" }
-    Start-Sleep -Milliseconds 50
+    $null = $readTask.Wait(50)
   }
   $line = $readTask.GetAwaiter().GetResult()
   if (-not $line) { throw "control pipe closed while waiting for reply to $method" }
