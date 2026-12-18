@@ -572,6 +572,72 @@ fn shared_work(session: Value) -> Harness {
 }
 
 #[test]
+fn a_parked_shared_tile_keeps_the_latest_home_icon_after_the_holder_closes() {
+    check_parked_home_icon(false);
+    check_parked_home_icon(true);
+}
+
+fn check_parked_home_icon(split: bool) {
+    let mut session = session_with_parked_shared_apps();
+    session["windows"][0]["tabIds"] = json!(["active"]);
+    session["tabs"].as_array_mut().unwrap().truncate(1);
+    session["parkedPins"] = json!({});
+    let mut h = shared_work(session);
+    let tile = h.htab("mail.test");
+    let update = |icon: &str| Action::UpdatePage {
+        tab: tile.clone(),
+        update: PageUpdate {
+            favicon: Some(Some(icon.into())),
+            ..Default::default()
+        },
+    };
+    h.w.act(update("https://mail.test/old.ico"));
+    h.pin(&tile, TabPin::TILE);
+    let personal = ProfileId::default_profile();
+    let parked = &h.s().persisted.parked_pins[&personal].tabs[0];
+    assert_eq!(
+        parked
+            .snapshot
+            .pinned_favicon
+            .as_ref()
+            .unwrap()
+            .icon
+            .as_deref(),
+        Some("https://mail.test/old.ico")
+    );
+    if split {
+        let chat = h.htab("chat.test");
+        h.pin(&chat, TabPin::TILE);
+        h.split(&[&tile, &chat], Orientation::Horizontal);
+        assert!(h.s().split_of(tile.as_str()).is_some());
+    }
+    h.w.act(update("https://mail.test/new.ico"));
+    let latest = h.s().tabs[&tile].pinned_favicon.clone().unwrap();
+    assert_eq!(latest.icon.as_deref(), Some("https://mail.test/new.ico"));
+    let parked = &h.s().persisted.parked_pins[&personal].tabs;
+    let mail = parked
+        .iter()
+        .find(|p| p.id == h.s().tabs[&tile].pin_key())
+        .unwrap();
+    assert_eq!(mail.snapshot.pinned_favicon.as_ref(), Some(&latest));
+    h.close_this();
+    h.w.act(Action::OpenWindow {
+        kind: WindowKind::Main,
+        profile: Some(personal.clone()),
+        url: None,
+        frame: None,
+    });
+    let adopted = h
+        .s()
+        .tabs
+        .values()
+        .find(|t| t.profile_id == personal && t.pin_home() == "https://mail.test/")
+        .unwrap();
+    assert_eq!(adopted.pinned_favicon.as_ref(), Some(&latest));
+    h.check();
+}
+
+#[test]
 fn shared_top_apps_are_visible_before_visiting_a_restored_background_space() {
     let personal = ProfileId::default_profile();
     let mut h = shared_work(session_with_parked_shared_apps());

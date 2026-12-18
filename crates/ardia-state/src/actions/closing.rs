@@ -429,6 +429,7 @@ impl Tx<'_> {
                 e.url = kept.url.clone();
                 e.title = kept.title.clone();
                 e.favicon = kept.favicon.clone();
+                e.pinned_favicon = kept.pinned_favicon.clone();
                 if matches!(
                     e.page.kind,
                     PageKind::Idle | PageKind::Asleep | PageKind::Frozen { .. }

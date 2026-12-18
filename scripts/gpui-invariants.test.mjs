@@ -1175,7 +1175,9 @@ test("an explicit favicon clear cannot restore the last badge from pin or page h
   const pinned = production(read(`${ui}/primitives/favicon/pinned_site_icons.rs`));
   const tile = rustFns(pinned).find(({ name }) => name === "pinned_tile_face");
   assert.doesNotMatch(tile.body, /\.remove\(&tab\.id\)|known\.icon\.map\(face\)/);
-  assert.match(tile.body, /return Some\(face\(known\.icon\)\)/, "a cleared pin still represents its home site on redirects");
+  assert.match(tile.body, /return Some\(face\(known\.icon(?:\.clone\(\))?\)\)/, "a cleared pin still represents its home site on redirects");
+  const remember = rustFns(production(read(`${state}/tabs/pins.rs`))).find(({ name }) => name === "remember_pinned_favicon");
+  assert.match(remember.body, /if icon\.is_none\(\) && !self\.favicon_cleared\(\)/, "an explicit clear records a cleared home icon");
   const chrome = production(read(`${ui}/window/chrome.rs`));
   assert.match(chrome, /if face\.icon\.is_none\(\)\s*\{\s*return face\.favicon;/, "a cleared home mark bypasses history");
   const icons = production(read(`${ui}/primitives/favicon/page_icon.rs`));

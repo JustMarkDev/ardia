@@ -58,7 +58,7 @@ fn top_app_sig(x: &Section) -> String {
     tiles_sig(&top_app_items(x))
 }
 
-fn is_parked_tile(p: &ParkedTab) -> bool {
+pub(super) fn is_parked_tile(p: &ParkedTab) -> bool {
     p.group_id.is_none() && p.snapshot.pin != Some(TabPin::Row)
 }
 
@@ -73,6 +73,7 @@ fn parked_tile_tab(p: &ParkedTab, profile: &ProfileId) -> Tab {
     );
     tab.title = snap.title.clone();
     tab.favicon = snap.favicon.clone();
+    tab.pinned_favicon = snap.pinned_favicon.clone();
     tab.pin = Some(snap.pin.clone().unwrap_or(TabPin::TILE));
     tab.custom_title = snap.custom_title.clone();
     tab.custom_icon = snap.custom_icon.clone();
@@ -154,6 +155,7 @@ fn parked_entries(old: &[ParkedTab], tiles: &[Item], profile: &ProfileId) -> Vec
                     kept.snapshot.tile_letters = tab.tile_letters.clone();
                     kept.snapshot.reopen_at_pinned_url = tab.reopen_at_pinned_url;
                     kept.snapshot.pinned_url = tab.pinned_url.clone();
+                    kept.snapshot.pinned_favicon = tab.pinned_favicon.clone();
                     kept
                 }
                 _ => {

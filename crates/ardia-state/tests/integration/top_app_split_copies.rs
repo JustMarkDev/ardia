@@ -33,6 +33,39 @@ fn copy_beside(w: &World, anchor: &TabId, original: &TabId) -> TabId {
 }
 
 #[test]
+fn a_split_tile_updates_the_home_icon_of_its_sleeping_copy_without_sharing_the_page() {
+    let mut w = World::new();
+    let first = w.open();
+    let mail = top_app(&mut w, &first, "https://mail.test/");
+    let chat = top_app(&mut w, &first, "https://chat.test/");
+    let second = w.open();
+    w.act(Action::SplitTabs {
+        tabs: vec![mail.clone(), chat],
+        orientation: ardia_state::model::Orientation::Horizontal,
+    });
+    let copy = w
+        .order(&second)
+        .into_iter()
+        .find(|id| w.state.tabs[id].pin_key() == mail.as_str())
+        .unwrap();
+    assert!(w.state.tabs[&copy].page.is_asleep());
+    assert!(w.state.split_of(mail.as_str()).is_some());
+    w.act(Action::UpdatePage {
+        tab: mail.clone(),
+        update: PageUpdate {
+            favicon: Some(Some("https://cdn.test/mail.ico".into())),
+            ..Default::default()
+        },
+    });
+    let home = w.state.tabs[&mail].pinned_favicon.as_ref().unwrap();
+    assert_eq!(w.state.tabs[&copy].pinned_favicon.as_ref(), Some(home));
+    assert!(w.state.tabs[&copy].page.is_asleep());
+    assert!(w.state.tabs[&copy].favicon.is_none());
+    assert!(ardia_state::pin_share::holder_of(&w.state, &copy).is_none());
+    check_invariants(&w.state);
+}
+
+#[test]
 fn a_top_app_dropped_into_split_view_splits_a_copy_and_stays_pinned() {
     let mut w = World::new();
     let win = w.open();

@@ -168,6 +168,80 @@ fn resting_tile_face(browser: &Browser, cx: &mut TestAppContext) -> Favicon {
 }
 
 #[gpui::test]
+fn a_redirected_tile_keeps_its_icon_across_a_restart(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let tile = browser.new_tab(cx, CALENDAR);
+    pin_tile(&browser, cx, &tile);
+    browser.act(cx, Action::ToggleReopenAtPinnedUrl { tab: tile.clone() });
+    icon_arrives(&browser, cx, &tile, CALENDAR_ICON);
+    browser.redraw(cx);
+    commit(&browser, cx, &tile, SIGN_IN);
+    icon_arrives(&browser, cx, &tile, SIGN_IN_ICON);
+
+    let browser = browser.reopened(cx);
+    let restored = browser.state().tabs[&tile].clone();
+    assert_eq!(restored.reopen_at_pinned_url, Some(false));
+    assert_eq!(restored.url, SIGN_IN);
+    assert_eq!(restored.favicon.as_deref(), Some(SIGN_IN_ICON));
+    let cold_face =
+        std::thread::spawn(move || pinned_tile_face(&restored).and_then(|face| face.icon))
+            .join()
+            .unwrap();
+    assert_eq!(cold_face.as_deref(), Some(CALENDAR_ICON));
+}
+
+#[gpui::test]
+fn a_redirected_tile_keeps_its_icon_before_the_first_draw(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let calendar = flat_icon([66, 133, 244]);
+    browser
+        .host
+        .set_favicon_image(CALENDAR_ICON, calendar.clone());
+    browser
+        .host
+        .set_favicon_image(SIGN_IN_ICON, flat_icon([234, 67, 53]));
+    let tile = browser.dispatch_new_tab(CALENDAR);
+    browser.host.set_icon_theme(tile.clone(), blurred());
+    let store = browser.host.store();
+    store
+        .dispatch(Action::SetPin {
+            tab: tile.clone(),
+            pin: Some(TabPin::TILE),
+        })
+        .unwrap();
+    for (url, icon) in [(CALENDAR, CALENDAR_ICON), (SIGN_IN, SIGN_IN_ICON)] {
+        store
+            .dispatch(Action::UpdatePage {
+                tab: tile.clone(),
+                update: PageUpdate {
+                    url: Some(url.to_owned()),
+                    favicon: Some(Some(icon.to_owned())),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+    }
+    assert_eq!(selected_tile_face(&browser, cx), Favicon::Image(calendar));
+}
+
+#[gpui::test]
+fn a_redirected_tile_does_not_learn_a_carried_sign_in_icon(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let tile = browser.new_tab(cx, CALENDAR);
+    icon_arrives(&browser, cx, &tile, CALENDAR_ICON);
+    pin_tile(&browser, cx, &tile);
+    browser.redraw(cx);
+    commit(&browser, cx, &tile, SIGN_IN);
+    icon_arrives(&browser, cx, &tile, SIGN_IN_ICON);
+    commit(&browser, cx, &tile, CALENDAR_WEEK);
+    browser.redraw(cx);
+    commit(&browser, cx, &tile, SIGN_IN);
+    let state = browser.state();
+    let face = pinned_tile_face(&state.tabs[&tile]).unwrap();
+    assert_eq!(face.icon.as_deref(), Some(CALENDAR_ICON));
+}
+
+#[gpui::test]
 fn a_loaded_top_app_follows_badge_swaps_and_an_explicit_clear(cx: &mut TestAppContext) {
     use crate::primitives::favicon::{cached_data_uri, prime_data_uri};
 

@@ -230,6 +230,11 @@ impl ChangeSet {
         if !std::sync::Arc::ptr_eq(&before.groups, &after.groups) {
             self.note(Topics::GROUPS, false);
         }
+        if !std::sync::Arc::ptr_eq(&before.persisted, &after.persisted)
+            && before.persisted.parked_pins != after.persisted.parked_pins
+        {
+            self.note(Topics::PINS, false);
+        }
     }
 
     pub fn touches_tab(&self, id: &str) -> bool {

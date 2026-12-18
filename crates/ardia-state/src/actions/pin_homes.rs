@@ -68,7 +68,95 @@ pub fn pin_home_of(tab: &Tab, housed: bool) -> Option<String> {
         .or_else(|| Some(tab.url.clone()).filter(|u| !u.is_empty()))
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum IconSource {
+    Reported,
+    Inherited,
+}
+
+impl BrowserState {
+    pub(crate) fn inherit_tile_icon(&mut self, holder: &mut Arc<Tab>, copies: &[Arc<Tab>]) {
+        let Some(icon) = holder.fallback_pinned_favicon(copies) else {
+            return;
+        };
+        Arc::make_mut(holder).pinned_favicon = Some(icon);
+        Arc::make_mut(&mut self.tabs).insert(holder.id.clone(), holder.clone());
+        self.share_tile_icon(holder, IconSource::Inherited);
+    }
+
+    fn share_tile_icon(&mut self, holder: &Tab, source: IconSource) -> (Vec<TabId>, bool) {
+        if (self.windows.len() < 2 && self.persisted.top_apps_merged.is_empty())
+            || !holder.page.has_page()
+            || holder.profile_id.is_incognito()
+            || !crate::pin_share::is_regular(self.windows.get(&holder.window_id))
+        {
+            return (Vec::new(), false);
+        }
+        let needs_icon = |known: &Option<Arc<crate::tabs::PinnedFavicon>>| {
+            known.is_none() || (source == IconSource::Reported && known != &holder.pinned_favicon)
+        };
+        let parked: Vec<_> = self
+            .persisted
+            .parked_pins
+            .iter()
+            .filter(|(profile, _)| {
+                crate::pin_share::top_apps_shared(self, &holder.profile_id, profile)
+            })
+            .filter_map(|(profile, pins)| {
+                let index = pins.tabs.iter().position(|p| {
+                    p.id == holder.pin_key()
+                        && super::top_app_mirror::is_parked_tile(p)
+                        && p.snapshot.container_id == holder.container_id
+                        && p.snapshot.pinned_url == holder.pinned_url
+                        && needs_icon(&p.snapshot.pinned_favicon)
+                })?;
+                Some((profile.clone(), index))
+            })
+            .collect();
+        let copies: Vec<_> = self
+            .tabs
+            .values()
+            .filter(|copy| {
+                copy.page.is_asleep()
+                    && crate::pin_share::is_top_app(copy)
+                    && copy.pin_key() == holder.pin_key()
+                    && copy.container_id == holder.container_id
+                    && copy.pinned_url == holder.pinned_url
+                    && needs_icon(&copy.pinned_favicon)
+                    && !copy.profile_id.is_incognito()
+                    && crate::pin_share::is_regular(self.windows.get(&copy.window_id))
+                    && crate::pin_share::family_of(self, holder, copy)
+            })
+            .map(|copy| copy.id.clone())
+            .collect();
+        let changed_park = !parked.is_empty();
+        if changed_park {
+            let pins = &mut Arc::make_mut(&mut self.persisted).parked_pins;
+            for (profile, index) in parked {
+                pins[&profile].tabs[index].snapshot.pinned_favicon = holder.pinned_favicon.clone();
+            }
+        }
+        for id in &copies {
+            if let Some(copy) = Arc::make_mut(&mut self.tabs).get_mut(id) {
+                Arc::make_mut(copy).pinned_favicon = holder.pinned_favicon.clone();
+            }
+        }
+        (copies, changed_park)
+    }
+}
+
 impl Tx<'_> {
+    pub(super) fn update_shared_tile_icons(&mut self, id: &TabId) {
+        let holder = self.s.tabs[id].clone();
+        let (copies, parked) = self.s.share_tile_icon(&holder, IconSource::Reported);
+        if parked {
+            self.out.changes.note(Topics::PINS, false);
+        }
+        for copy in copies {
+            self.note_tab(&copy, Topics::TABS, true);
+        }
+    }
+
     pub(super) fn pop_out_top_app(&mut self, id: &TabId) -> Result<(), ActionError> {
         let source = self.require_listed_tab(id)?;
         let home = source.pin_home();
@@ -167,8 +255,16 @@ impl Tx<'_> {
                 return None;
             }
             let home = pin_home_of(t, housed);
-            (home != t.pinned_url || (housed && t.live.new_tab_home.is_some()))
-                .then(|| (t.id.clone(), home, housed))
+            let tile = crate::pin_share::is_top_app(t);
+            let changed_pin = if tile {
+                prev.tabs
+                    .get(&t.id)
+                    .is_some_and(|old| !crate::pin_share::is_top_app(old) || old.pinned_url != home)
+            } else {
+                t.pinned_favicon.is_some()
+            };
+            (home != t.pinned_url || (housed && t.live.new_tab_home.is_some()) || changed_pin)
+                .then(|| (t.id.clone(), home, housed, changed_pin))
         };
         let homed: Vec<_> = if groups_changed {
             self.s.tabs.values().filter_map(rehome).collect()
@@ -179,9 +275,18 @@ impl Tx<'_> {
                 .filter_map(rehome)
                 .collect()
         };
-        for (id, home, housed) in homed {
+        for (id, home, housed, changed_pin) in homed {
             if let Some(t) = self.tab_mut(&id) {
                 t.pinned_url = home;
+                if changed_pin {
+                    t.pinned_favicon = t.pinned_favicon.take().filter(|known| {
+                        crate::pin_share::is_top_app(t)
+                            && known.host == crate::omnibox::url::host_of(t.pin_home())
+                    });
+                    if t.pinned_favicon.is_none() {
+                        t.remember_pinned_favicon();
+                    }
+                }
                 if housed {
                     t.live.new_tab_home = None;
                 }

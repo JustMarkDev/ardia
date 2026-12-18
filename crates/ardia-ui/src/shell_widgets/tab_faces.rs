@@ -558,6 +558,13 @@ mod tests {
         drawn.pin = Some(ardia_state::model::TabPin::TILE);
         drawn.pinned_url = Some(notion.to_owned());
         drawn.favicon = Some(notion_icon.to_owned());
+        drawn.pinned_favicon = Some(
+            ardia_state::tabs::PinnedFavicon {
+                host: ardia_state::omnibox::url::host_of(notion),
+                icon: Some(notion_icon.to_owned()),
+            }
+            .into(),
+        );
         assert_eq!(pinned_tile_face(&drawn), None);
         let remembered = favicon_of(notion, Some(notion_icon), None, "");
 
@@ -578,6 +585,12 @@ mod tests {
         assert_eq!(TabFace::tile(&stale).favicon, TabFace::of(&away).favicon);
         let loading = props("tile-9023", notion, None);
         assert_eq!(TabFace::tile(&loading).favicon, remembered);
+        let returning = props("tile-9023", notion, Some(google_icon));
+        assert_eq!(TabFace::tile(&returning).favicon, remembered);
+        assert_eq!(
+            TabFace::of(&returning).favicon,
+            favicon_of(notion, Some(google_icon), None, "")
+        );
         let unseen = props("tile-unseen", google, Some(google_icon));
         assert_eq!(TabFace::tile(&unseen).tile_letter(), "N");
         assert_eq!(TabFace::tile(&unseen).favicon, TabFace::of(&unseen).favicon);

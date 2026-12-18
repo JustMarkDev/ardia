@@ -100,6 +100,7 @@ fn with_edits(target: &Tab, was: &Tab, now: &Tab) -> Option<Tab> {
     let mut out = target.clone();
     if before[0] != after[0] {
         out.pinned_url = now.pinned_url.clone();
+        out.pinned_favicon = now.pinned_favicon.clone();
     }
     if before[1] != after[1] {
         out.custom_title = now.custom_title.clone();
@@ -317,10 +318,7 @@ pub(super) fn sidebar_signature(
 }
 
 pub(crate) fn pin_home(tab: &Tab) -> &str {
-    tab.pinned_url
-        .as_deref()
-        .filter(|u| !u.is_empty())
-        .unwrap_or(tab.url.as_str())
+    tab.pin_home()
 }
 
 pub(super) fn is_regular(w: Option<&Arc<BrowserWindow>>) -> bool {
@@ -831,6 +829,7 @@ impl Tx<'_> {
             String::new()
         };
         t.favicon = if at_source { src.favicon.clone() } else { None };
+        t.pinned_favicon = src.pinned_favicon.clone();
         t.pin = if tile {
             Some(src.pin.clone().unwrap_or(TabPin::TILE))
         } else {
@@ -952,6 +951,7 @@ impl Tx<'_> {
                         e.custom_icon = src.custom_icon.clone();
                         e.tile_letters = src.tile_letters.clone();
                         e.reopen_at_pinned_url = src.reopen_at_pinned_url;
+                        e.pinned_favicon = src.pinned_favicon.clone();
                         e.pinned_url = pinned_url;
                         if relocate {
                             e.url = home;
@@ -1036,6 +1036,7 @@ impl Tx<'_> {
             let _ = self.edit_tab(id, Topics::TABS, false, |e| {
                 e.pin = None;
                 e.pinned_url = None;
+                e.pinned_favicon = None;
                 e.pin_key = None;
             });
         }
@@ -1420,6 +1421,68 @@ mod tests {
         )
         .ok();
         assert_eq!(tiles(&s, &w1), tiles(&s, &w2));
+    }
+
+    #[test]
+    fn the_pinned_icon_follows_a_redirected_tile_into_asleep_and_frozen_copies() {
+        let ids = IdGen::new(0);
+        let mut s = BrowserState::from_session(
+            crate::persistence::session::SessionData::fresh(Default::default()),
+            0,
+        );
+        let first = open(&mut s, &ids);
+        let home = "https://mail.example/";
+        let mail = pin(&mut s, &ids, &first, home);
+        let update = |url: &str, icon: &str| Action::UpdatePage {
+            tab: mail.clone(),
+            update: crate::PageUpdate {
+                url: Some(url.into()),
+                favicon: Some(Some(icon.into())),
+                ..Default::default()
+            },
+        };
+        s.apply(
+            Action::ToggleReopenAtPinnedUrl { tab: mail.clone() },
+            1,
+            &ids,
+        )
+        .unwrap();
+        s.apply(update(home, "https://cdn.example/mail.png"), 2, &ids)
+            .unwrap();
+        s.apply(
+            update("https://login.example/", "https://login.example/icon.png"),
+            3,
+            &ids,
+        )
+        .unwrap();
+        let second = open(&mut s, &ids);
+        let copy = s.windows[&second]
+            .tab_ids
+            .iter()
+            .find(|id| s.tabs[*id].pin.is_some())
+            .unwrap()
+            .clone();
+        let icon = |s: &BrowserState| s.tabs[&copy].pinned_favicon.clone().unwrap();
+        assert_eq!(s.tabs[&copy].url, "https://login.example/");
+        assert_eq!(
+            icon(&s).icon.as_deref(),
+            Some("https://cdn.example/mail.png")
+        );
+        s.apply(update(home, "https://cdn.example/unread.png"), 4, &ids)
+            .unwrap();
+        assert_eq!(
+            icon(&s).icon.as_deref(),
+            Some("https://cdn.example/unread.png")
+        );
+        s.apply(Action::ActivateTab { tab: copy.clone() }, 5, &ids)
+            .unwrap();
+        assert!(matches!(s.tabs[&copy].page.kind, PageKind::Frozen { .. }));
+        s.apply(update(home, "https://cdn.example/read.png"), 6, &ids)
+            .unwrap();
+        assert_eq!(
+            icon(&s).icon.as_deref(),
+            Some("https://cdn.example/read.png")
+        );
     }
 
     #[test]

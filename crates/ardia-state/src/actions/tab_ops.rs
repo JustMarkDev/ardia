@@ -440,12 +440,7 @@ impl Tx<'_> {
         if tab.profile_id.is_incognito() && pin.is_some() {
             return Err(ActionError::Invalid("incognito tabs can't be pinned"));
         }
-        let home = pin.as_ref().map(|_| {
-            tab.pinned_url
-                .clone()
-                .filter(|h| !h.is_empty())
-                .unwrap_or_else(|| tab.url.clone())
-        });
+        let home = pin.as_ref().map(|_| tab.pin_home().to_owned());
         if pin.is_some() {
             let gone = HashSet::from([id.clone()]);
             let left = groups::leave_groups(&self.s.groups, &gone);
@@ -748,8 +743,10 @@ impl Tx<'_> {
             self.settle_peeks(&HashSet::from([id.clone()]));
         }
         let persisted = update.url.as_ref().is_some_and(|u| *u != tab.url);
+        let tile_icon = update.favicon.is_some() && crate::pin_share::is_top_app(&tab);
         let cosmetic = update.title.as_ref().is_some_and(|t| *t != tab.title)
-            || update.favicon.as_ref().is_some_and(|f| *f != tab.favicon);
+            || update.favicon.as_ref().is_some_and(|f| *f != tab.favicon)
+            || tile_icon;
         let restore_taken =
             matches!(update.engine_tab_id, Some(Some(_))) && tab.page.pending_restore().is_some();
         let gains_page = update.url.is_some() && !tab.page.has_page();
@@ -780,6 +777,7 @@ impl Tx<'_> {
             if let Some(favicon) = update.favicon {
                 t.favicon = favicon;
                 t.live.favicon_navigation = update.favicon_navigation;
+                t.remember_pinned_favicon();
             }
             let live = &mut t.live;
             if let Some(v) = update.loading {
@@ -822,6 +820,9 @@ impl Tx<'_> {
                 live.fullscreen = v;
             }
         })?;
+        if tile_icon && tab.pinned_favicon != self.s.tabs[id].pinned_favicon {
+            self.update_shared_tile_icons(id);
+        }
         if filled_blank_little {
             self.edit_window(&window_id, Topics::CHROME, |w| {
                 w.chrome.command_bar.open = false;
@@ -983,11 +984,9 @@ impl Tx<'_> {
 
     pub(super) fn return_to_pinned(&mut self, id: &TabId) -> Result<(), ActionError> {
         let tab = self.require_tab(id)?;
-        let home = tab
-            .pinned_url
-            .clone()
-            .filter(|h| !h.is_empty())
-            .ok_or(ActionError::Invalid("this tab has no pinned address"))?;
+        let Some(home) = tab.pinned_url.clone().filter(|h| !h.is_empty()) else {
+            return Err(ActionError::Invalid("this tab has no pinned address"));
+        };
         if let Some(t) = self.tab_mut(id) {
             t.page = TabPage::loaded_at(&home);
             t.url = home;

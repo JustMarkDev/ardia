@@ -287,6 +287,7 @@ impl Tx<'_> {
             e.move_to_window(&tb.window_id);
             e.pin = tb.pin.clone();
             e.pinned_url = tb.pinned_url.clone();
+            e.pinned_favicon = tb.pinned_favicon.clone();
             e.pin_key = key_field(a.as_str(), &key);
             if moved && e.page.has_page() && e.page.nav.is_some() && !e.url.is_empty() {
                 e.page.nav = Some(e.url.clone());
@@ -296,6 +297,7 @@ impl Tx<'_> {
             e.move_to_window(&ta.window_id);
             e.pin = ta.pin.clone();
             e.pinned_url = ta.pinned_url.clone();
+            e.pinned_favicon = ta.pinned_favicon.clone();
             e.pin_key = key_field(b.as_str(), &key);
         });
         let touched: Vec<SplitId> = self
