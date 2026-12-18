@@ -79,7 +79,7 @@ jobs:
         run: .agent-check-tools/scripts/ci/xcode-cache-build.sh
       - id: cargo-cache
         env:
-          PREFIX: ${{ inputs.runner == 'ubuntu' && 'gpui-linux-v3' || 'gpui-macos-v2' }}
+          PREFIX: ${{ inputs.runner == 'ubuntu' && 'gpui-linux-v3' || 'gpui-macos-v3' }}
           XCODE: ${{ steps.xcode.outputs.build }}
         run: |
           channel=""

@@ -146,12 +146,12 @@ class CoverageTest(unittest.TestCase):
         selected = {f"ardia-ui/ardia_ui/{native}", "ardia-hotpatch/ardia-hotpatch/hotpatch"}
         active = set()
 
-        def build(flags, expected, *, target_flags=("--lib", "--bins", "--tests"), active_executables, **options):
+        def build(flags, expected, *, target_flags=("--lib", "--bins", "--tests"), active_artifacts, **options):
             self.assertNotIn("--tests", target_flags)
             builds.append(["--locked", *flags, *target_flags])
             exe = self.reports / target_flags[-1]
             active.add(exe)
-            active_executables.add(exe)
+            active_artifacts.add(exe)
             return {pair: (exe, self.reports) for pair in expected}, []
 
         def listing(command):
@@ -191,7 +191,7 @@ class CoverageTest(unittest.TestCase):
             stack.enter_context(patch.object(gpui, "invoke", side_effect=run))
             stack.enter_context(patch.object(gpui, "wait_for_ffmpeg"))
             harness_run = stack.enter_context(patch.object(gpui, "run_harness_binary"))
-            prune = stack.enter_context(patch.object(gpui, "prune_stale_executables"))
+            prune = stack.enter_context(patch.object(gpui, "prune_stale_artifacts"))
             gpui.run_macos(packages, macos, run_attached=True, prune_stale=True)
             incomplete = self.write("linux", [], [], shard=(1, 1))
             with self.assertRaisesRegex(ValueError, portable):
@@ -264,7 +264,7 @@ class CoverageTest(unittest.TestCase):
             gpui.run_macos(packages, macos, all_tests=True, unify_packages=["gpui_apple"])
             gpui.verify(macos)
         discover.assert_not_called()
-        build.assert_called_once_with(flags, [], require_translate_shim=False, active_executables=None)
+        build.assert_called_once_with(flags, [], require_translate_shim=False, active_artifacts=None)
         for command in (listing, run):
             command.assert_called_once()
             self.assertEqual(command.call_args.args[0], full)
@@ -3407,6 +3407,128 @@ class WindowsArchiveTest(unittest.TestCase):
         self.assertIn("gpui", mixed["macos_unify_crates_csv"].split(","))
         self.assertIn("gpui_apple", mixed["macos_unify_crates_csv"].split(","))
         self.assertNotIn("ardia-engine", mixed["macos_unify_crates_csv"].split(","))
+
+    def test_partial_save_prunes_replaced_cargo_outputs_and_keeps_both_packages_fresh(self):
+        self.put("Cargo.toml", b'[workspace]\nresolver="2"\nmembers=["changed", "untouched", "common"]\n')
+        self.put("common/Cargo.toml", b'[package]\nname="common"\nversion="0.1.0"\nedition="2021"\n[features]\nnew=[]\n')
+        self.put("common/src/lib.rs", b"")
+        manifests = {}
+        for package in ("changed", "untouched"):
+            manifest = self.put(f"{package}/Cargo.toml", (
+                f'[package]\nname="{package}"\nversion="0.1.0"\nedition="2021"\n'
+                '[dependencies]\ncommon={path="../common"}\n[features]\nnew=["common/new"]\n'
+            ).encode())
+            manifests[manifest] = package
+            self.put(f"{package}/src/lib.rs", b"")
+            self.put(f"{package}/tests/shared.rs", b"")
+            self.put(f"{package}/build.rs", b'fn main() { println!("cargo:rerun-if-changed=build.rs"); }')
+
+        with patch.dict(os.environ, CARGO_INCREMENTAL="0"):
+            cargo = self.scratch_cargo([])
+        messages = []
+
+        def capture(command):
+            raw = cargo(command)
+            messages.extend(json.loads(line) for line in raw.splitlines())
+            return raw
+
+        def build(package, *flags):
+            messages.clear()
+            artifacts = set()
+            gpui.build_all_tests(["-p", package, *flags], manifest_names=manifests, active_artifacts=artifacts)
+            self.assertTrue(any(path.name == "out" for path in artifacts))
+            self.assertTrue(any(path.suffix == ".rlib" for path in artifacts))
+            return artifacts
+
+        with patch.object(gpui, "capture", side_effect=capture), patch.object(gpui, "target_root", return_value=self.target.parent), \
+                contextlib.redirect_stdout(io.StringIO()):
+            old = build("changed")
+            untouched = build("untouched")
+            current = build("changed", "--features", "new")
+            active = build("changed", "--features", "new")
+            self.assertEqual(active, current)
+            gpui.prune_stale_artifacts(active)
+            self.assertTrue((old & untouched) - current)
+            self.assertTrue(old - current - untouched)
+            for path in old - current - untouched:
+                self.assertFalse(path.exists(), path)
+            for path in current | untouched:
+                self.assertTrue(path.exists(), path)
+            for package, flags in (("changed", ["--features", "new"]), ("untouched", [])):
+                build(package, *flags)
+                for record in messages:
+                    if record["reason"] == "compiler-artifact":
+                        self.assertTrue(record["fresh"], record)
+
+    def cargo_unit(self, package, number, name="lib-core", dependencies=(), profile=1, legacy=False):
+        digest = f"{number:016x}"
+        unit = self.target / "build" / package / digest
+        folder = self.target / ".fingerprint" / f"{package}-{digest}" if legacy else unit / "fingerprint"
+        self.put(folder / name, number.to_bytes(8, "little").hex().encode())
+        self.put(folder / f"{name}.json", json.dumps({
+            "profile": profile, "compile_kind": 0, "deps": [[0, "core", False, dep] for dep in dependencies],
+        }).encode())
+        if legacy:
+            return self.put(self.target / "deps" / f"lib{package}-{digest}.rlib")
+        return self.put(unit / "out" / f"{package}-{digest}")
+
+    def test_save_preserves_transitive_dependencies_clippy_profiles_and_all_active_batches(self):
+        old_script = self.cargo_unit("core", 1, "build-script-build")
+        old_lib = self.cargo_unit("core", 2, dependencies=[1])
+        consumer = self.cargo_unit("untouched", 3, dependencies=[2])
+        clippy = self.cargo_unit("core", 4, profile=2)
+        script = self.cargo_unit("core", 5, "build-script-build")
+        first = self.cargo_unit("core", 6, dependencies=[5])
+        second = self.cargo_unit("core", 7, dependencies=[5])
+        stale = self.cargo_unit("core", 8)
+        other_test = self.cargo_unit("core", 9, "test-integration-test-other")
+        stale_test = self.cargo_unit("core", 10, "test-lib-core")
+        test = self.cargo_unit("core", 11, "test-lib-core")
+        active = {first, second, script, test}
+        with patch.object(gpui, "target_root", return_value=self.target.parent):
+            gpui.prune_stale_artifacts(active)
+        for path in active | {old_lib, old_script, consumer, clippy, other_test}:
+            self.assertTrue(path.is_file(), path)
+        for path in (stale, stale_test):
+            self.assertFalse(path.parent.parent.exists(), path)
+
+    def test_legacy_save_removes_only_superseded_dependency_hash_and_sidecars(self):
+        current = self.cargo_unit("core", 1, legacy=True)
+        old = self.cargo_unit("core", 2, legacy=True)
+        other = self.cargo_unit("untouched", 3, legacy=True)
+        self.cargo_unit("core", 4, "build-script-build", legacy=True)
+        current_script = self.put(self.target / "build/core-0000000000000004/build-script-build")
+        self.cargo_unit("core", 5, "build-script-build", legacy=True)
+        old_script = self.put(self.target / "build/core-0000000000000005/build-script-build")
+        sidecars = [self.put(old.parent / name) for name in (
+            "libcore-0000000000000002.rmeta", "core-0000000000000002.d", "core-0000000000000002.0.rcgu.o",
+        )]
+        with patch.object(gpui, "target_root", return_value=self.target.parent):
+            gpui.prune_stale_artifacts({current, current_script})
+        for path in [
+            old,
+            *sidecars,
+            old_script.parent,
+            self.target / ".fingerprint/core-0000000000000002",
+            self.target / ".fingerprint/core-0000000000000005",
+        ]:
+            self.assertFalse(path.exists(), path)
+        for path in [
+            current,
+            current_script,
+            other,
+            self.target / ".fingerprint/core-0000000000000001",
+            self.target / ".fingerprint/core-0000000000000004",
+        ]:
+            self.assertTrue(path.exists(), path)
+
+    def test_incomplete_fingerprint_skips_pruning_before_deleting_anything(self):
+        current = self.cargo_unit("core", 1)
+        old = self.cargo_unit("core", 2)
+        self.put("target/debug/build/consumer/0000000000000003/fingerprint/lib-consumer.json", b"{")
+        with patch.object(gpui, "target_root", return_value=self.target.parent):
+            gpui.prune_stale_artifacts({current})
+        self.assertTrue(old.exists())
 
     def test_prune_stale_executables_removes_only_superseded_same_stem_binaries(self):
         deps = self.root / "target" / "debug" / "deps"

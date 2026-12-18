@@ -33,6 +33,10 @@ runs:
           find "$dir" -maxdepth 4 -type d \( -name incremental -o -name doc -o -name '*.dSYM' \) -prune -exec rm -rf {} + 2>/dev/null || true
           find "$dir" -type f \( -name '*.pdb' -o -name '*.ilk' -o -name '*.exp' \) -delete 2>/dev/null || true
         done
+        if [ "$RUNNER_OS" = macOS ]; then
+          find target/debug/build -type d -path '*/out/*.dSYM' -prune -exec rm -rf {} + 2>/dev/null || true
+          du -sh ~/.cargo/registry/index ~/.cargo/registry/cache ~/.cargo/git/db target/debug/* target/debug/.fingerprint 2>/dev/null || true
+        fi
         du -sh target 2>/dev/null || true
     - name: Record cached source timestamps
       if: inputs.save == 'true' && inputs.record_times == 'true'

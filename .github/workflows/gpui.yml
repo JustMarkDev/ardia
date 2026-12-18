@@ -618,9 +618,12 @@ jobs:
       - uses: ./.github/actions/tune-runner
       - id: brew-meta
         if: needs.plan.outputs.macos_attached == 'true'
-        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+        run: |
+          if [ ! -x /opt/homebrew/bin/ffmpeg ] || [ ! -x /opt/homebrew/bin/ffprobe ]; then
+            echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+          fi
       - id: brew-cache
-        if: needs.plan.outputs.macos_attached == 'true'
+        if: steps.brew-meta.outputs.week != ''
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/Library/Caches/Homebrew/downloads
@@ -653,7 +656,7 @@ jobs:
       - id: env
         uses: ./.github/actions/rust-env
         with:
-          cache_prefix: gpui-macos-v2
+          cache_prefix: gpui-macos-v3
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
           components: clippy
           nextest: "true"
@@ -666,7 +669,7 @@ jobs:
           GPUI_FFMPEG_STATUS: ${{ needs.plan.outputs.macos_attached == 'true' && format('{0}/ffmpeg-install.status', runner.temp) || '' }}
           GPUI_FFMPEG_LOG: ${{ needs.plan.outputs.macos_attached == 'true' && format('{0}/ffmpeg-install.log', runner.temp) || '' }}
           UNIFY_CRATES: ${{ steps.env.outputs.main_lock_hit == 'true' && needs.plan.outputs.full != 'true' && needs.plan.outputs.macos_unify_crates_csv || '' }}
-          PRUNE_STALE: ${{ steps.env.outputs.save == 'true' && needs.plan.outputs.full == 'true' && '--prune-stale-executables' || '' }}
+          PRUNE_STALE: ${{ steps.env.outputs.save == 'true' && '--prune-stale-executables' || '' }}
         run: |
           args=(macos "$RUNNER_TEMP/macos.json" --crates "$GPUI_CRATES" --macos-clippy)
           [ -n "$ALL_TESTS" ] && args+=("$ALL_TESTS")
@@ -682,7 +685,7 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 7
-      - if: ${{ needs.plan.outputs.macos_attached == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.brew-cache.outputs.cache-hit != 'true' }}
+      - if: ${{ steps.brew-meta.outputs.week != '' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.brew-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/Library/Caches/Homebrew/downloads

@@ -251,6 +251,87 @@ def prune_stale_executables(active_executables):
     return pruned, reclaimed
 
 
+LEGACY_ARTIFACT = re.compile(r"-([0-9a-f]{16})(?:\.(?:rlib|rmeta|d|dylib|so|a|(?:.+\.)?rcgu\.o))?$")
+
+
+def stale_cargo_units(debug, active):
+    outputs = {path if path.name == "out" else path.parent for path in active}
+    deps = {
+        match[1] for path in active
+        if path.parent == debug / "deps" and (match := LEGACY_ARTIFACT.search(path.name))
+    }
+    units = {}
+    current = set()
+    replaced = set()
+    for pattern in ("build/*/*/fingerprint/*.json", ".fingerprint/*/*.json"):
+        for path in debug.glob(pattern):
+            folder = path.parent
+            if folder.name == "fingerprint":
+                unit = folder.parent
+                package, digest = unit.parent.name, unit.name
+                selected = unit / "out" in outputs
+            else:
+                unit = folder
+                package, _, digest = folder.name.rpartition("-")
+                selected = (
+                    digest in deps
+                    or debug / "build" / folder.name in outputs
+                    or debug / "build" / folder.name / "out" in outputs
+                )
+            if not package or not re.fullmatch("[0-9a-f]{16}", digest):
+                continue
+            if unit in units or path.resolve() != path:
+                raise ValueError(f"ambiguous Cargo fingerprint {path}")
+            data = json.loads(path.read_text())
+            key = (package, path.stem, data["profile"], data["compile_kind"])
+            encoded = path.with_suffix("").read_text().strip()
+            dependencies = [dep[3] for dep in data["deps"]]
+            if not re.fullmatch("[0-9a-f]{16}", encoded) or not all(isinstance(dep, int) for dep in dependencies):
+                raise ValueError(f"unknown Cargo fingerprint format {path}")
+            fingerprint = int.from_bytes(bytes.fromhex(encoded), "little")
+            units[unit] = (key, fingerprint, dependencies)
+            if selected:
+                current.add(unit)
+                replaced.add(key)
+
+    candidates = {}
+    needed = []
+    for unit, (key, fingerprint, dependencies) in units.items():
+        if key in replaced and unit not in current:
+            candidates.setdefault(fingerprint, []).append(unit)
+        else:
+            needed.extend(dependencies)
+    while needed:
+        for unit in candidates.pop(needed.pop(), ()):
+            needed.extend(units[unit][2])
+    return {unit for group in candidates.values() for unit in group}
+
+
+def prune_stale_artifacts(active):
+    if not active:
+        return
+    debug = target_root() / "debug"
+    try:
+        stale = stale_cargo_units(debug, active)
+        legacy = set()
+        for unit in stale:
+            if unit.parent == debug / ".fingerprint":
+                legacy.add(unit.name.rsplit("-", 1)[1])
+                build = debug / "build" / unit.name
+                if build.is_dir() and build.resolve() == build:
+                    shutil.rmtree(build)
+            shutil.rmtree(unit)
+        deps = debug / "deps"
+        if legacy and deps.is_dir() and deps.resolve() == deps:
+            for path in deps.iterdir():
+                match = LEGACY_ARTIFACT.search(path.name)
+                if match and match[1] in legacy and path.is_file() and not path.is_symlink():
+                    path.unlink()
+        print(f"==> pruned {len(stale)} superseded Cargo units", flush=True)
+    except (OSError, ValueError, KeyError, IndexError, TypeError) as error:
+        print(f"==> stopped Cargo cache pruning: {error}", flush=True)
+
+
 def build_all_tests(
     flags,
     expected_harnesses=(),
@@ -259,6 +340,7 @@ def build_all_tests(
     runtime=None,
     runtime_packages=None,
     active_executables=None,
+    active_artifacts=None,
     target_flags=("--lib", "--bins", "--tests"),
     manifest_names=None,
 ):
@@ -283,6 +365,13 @@ def build_all_tests(
         reason = message.get("reason")
         if reason == "compiler-artifact" and message.get("executable") and active_executables is not None:
             active_executables.add(Path(message["executable"]))
+        if active_artifacts is not None:
+            if reason == "compiler-artifact":
+                active_artifacts.update(Path(name) for name in message.get("filenames", ()))
+                if message.get("executable"):
+                    active_artifacts.add(Path(message["executable"]))
+            elif reason == "build-script-executed" and message.get("out_dir"):
+                active_artifacts.add(Path(message["out_dir"]))
         if runtime is not None and is_local_package(message.get("package_id", "")):
             if reason == "build-script-executed" and message.get("out_dir"):
                 runtime.add(Path(message["out_dir"]))
@@ -1849,7 +1938,7 @@ def build_macos_tests(packages, harnesses, all_tests, unify_packages, active):
     if all_tests:
         flags = package_flags(set(packages) | set(unify_packages or ()), harnesses)
         executables, _ = build_all_tests(
-            flags, harnesses, require_translate_shim=("ardia-app" in packages), active_executables=active,
+            flags, harnesses, require_translate_shim=("ardia-app" in packages), active_artifacts=active,
         )
         return executables, [["--locked", *flags, "--lib", "--bins", "--tests"]], {}
 
@@ -1861,7 +1950,7 @@ def build_macos_tests(packages, harnesses, all_tests, unify_packages, active):
     for batch, targets, expected in focused_test_batches(workspace, packages, harnesses, selectors, platform="macos"):
         flags = package_flags(batch, expected)
         built, _ = build_all_tests(
-            flags, expected, target_flags=targets, manifest_names=manifest_names, active_executables=active,
+            flags, expected, target_flags=targets, manifest_names=manifest_names, active_artifacts=active,
             require_translate_shim=(
                 "ardia-app" in packages and "ardia-app" in batch
                 and ("--lib" in targets or any(pkg == "ardia-app" for pkg, _ in expected))
@@ -1908,8 +1997,6 @@ def run_macos(
                 except KeyboardInterrupt:
                     if failure is KeyboardInterrupt:
                         raise
-    if prune_stale:
-        prune_stale_executables(active)
     if clippy_target_dir is not None and not beside:
         finish_clippy(start_clippy(packages, clippy_target_dir))
     allowed_packages = set(packages)
@@ -1996,6 +2083,8 @@ def run_macos(
                     if failure is KeyboardInterrupt:
                         raise
 
+    if prune_stale:
+        prune_stale_artifacts(active)
     passed.update(f"{package}/{target}/@harness" for package, target in harnesses)
     result = report(expected, ignored, passed)
     print(

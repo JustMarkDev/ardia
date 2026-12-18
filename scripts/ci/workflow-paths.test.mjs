@@ -427,6 +427,16 @@ test("gpui.yml builds the Windows tests once, runs them in shards by the plan's 
   }
 });
 
+test("GPUI macOS prunes every Cargo cache save, including focused test scopes", () => {
+  const { steps } = YAML.parse(workflow("gpui.yml")).jobs.macos;
+  const tests = steps.find((step) => step.env?.PRUNE_STALE);
+  const save = steps.find((step) => step.uses === "./.github/actions/rust-cache-save");
+  assert.equal(tests.env.PRUNE_STALE, "${{ steps.env.outputs.save == 'true' && '--prune-stale-executables' || '' }}");
+  assert.match(tests.run, /args\+=\("\$PRUNE_STALE"\)/);
+  assert.equal(save.with.save, "${{ steps.env.outputs.save }}");
+  assert.ok(steps.indexOf(tests) < steps.indexOf(save));
+});
+
 test("GPUI desktop test builds leave ardia-ui at opt-level zero", () => {
   const { jobs } = YAML.parse(workflow("gpui.yml"));
   for (const name of ["linux", "macos", "windows-build"]) {

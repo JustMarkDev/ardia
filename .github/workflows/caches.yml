@@ -99,8 +99,9 @@ jobs:
           --newest-only boringssl-build-v1-
           --drop-prefix gpui-lint-linux-v1-
           --drop-prefix gpui-linux-v3-
-          --main-only gpui-macos-v2-
-          --newest-only gpui-macos-v2-
+          --drop-prefix gpui-macos-v2-
+          --main-only gpui-macos-v3-
+          --newest-only gpui-macos-v3-
           --main-only gpui-macos-clippy-v2-
           --newest-only gpui-macos-clippy-v2-
           --main-only gpui-bundle-macos-v2-
