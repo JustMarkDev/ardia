@@ -94,13 +94,14 @@ pub fn read_regular(path: &Path) -> Read {
 
 #[derive(Default)]
 struct Shown {
-    name: Option<ThemeName>,
-    last_good: HashMap<String, ThemeRoles>,
+    choice: Option<(ThemeName, PathBuf)>,
+    last_good: HashMap<PathBuf, ThemeRoles>,
     problems: Vec<String>,
 }
 
 pub struct ConfigTheme {
     config_dir: PathBuf,
+    cli_dir: Option<PathBuf>,
     on_change: Box<dyn Fn() + Send + Sync>,
     shown: Mutex<Shown>,
     reconciling: Mutex<()>,
@@ -125,6 +126,7 @@ impl ConfigTheme {
     pub fn new(config_dir: PathBuf, on_change: impl Fn() + Send + Sync + 'static) -> Self {
         ConfigTheme {
             config_dir,
+            cli_dir: None,
             on_change: Box::new(on_change),
             shown: Mutex::new(Shown::default()),
             reconciling: Mutex::new(()),
@@ -136,6 +138,15 @@ impl ConfigTheme {
             settings_hook: Mutex::new(None),
             folder_hook: Mutex::new(None),
         }
+    }
+
+    fn with_linux_cli(mut self, config_home: Option<PathBuf>) -> Self {
+        let root = config_home
+            .filter(|path| path.is_absolute())
+            .map(|home| home.join("ardia"))
+            .unwrap_or_else(|| self.config_dir.clone());
+        self.cli_dir = Some(root.join("config"));
+        self
     }
 
     pub fn on_folder_changed(&self, hook: impl Fn() + Send + Sync + 'static) {
@@ -188,15 +199,36 @@ impl ConfigTheme {
     }
 
     pub fn shown_name(&self) -> Option<ThemeName> {
-        self.shown.lock().name.clone()
+        self.shown
+            .lock()
+            .choice
+            .as_ref()
+            .map(|(name, _)| name.clone())
     }
 
     fn named(
         &self,
         problems: &mut Vec<String>,
         settings: &mut Option<serde_json::Map<String, Value>>,
+    ) -> Option<(ThemeName, PathBuf)> {
+        let name = Self::named_in(&self.config_dir, problems, settings)?;
+        if let Some(cli) = &self.cli_dir
+            && !settings
+                .as_ref()
+                .is_some_and(|doc| doc.contains_key("theme"))
+        {
+            let name = Self::named_in(cli, problems, &mut None)?;
+            return Some((name, cli.clone()));
+        }
+        Some((name, self.config_dir.clone()))
+    }
+
+    fn named_in(
+        dir: &Path,
+        problems: &mut Vec<String>,
+        settings: &mut Option<serde_json::Map<String, Value>>,
     ) -> Option<ThemeName> {
-        let path = self.config_dir.join(CONFIG_FILE);
+        let path = dir.join(CONFIG_FILE);
         let text = match read_regular(&path) {
             Read::Missing => return Some(ThemeName::Own),
             Read::Problem(why) => {
@@ -228,28 +260,26 @@ impl ConfigTheme {
     }
 
     fn roles_of(
-        &self,
+        dir: &Path,
         name: &ThemeName,
-        last_good: &mut HashMap<String, ThemeRoles>,
+        last_good: &mut HashMap<PathBuf, ThemeRoles>,
         problems: &mut Vec<String>,
     ) -> Option<ThemeRoles> {
-        let key = name.key();
-        let (file, text) = match name {
-            ThemeName::Own => return None,
-            ThemeName::File(theme) => {
-                let file = format!("themes/{theme}.json");
-                match read_regular(&self.config_dir.join(&file)) {
-                    Read::Missing => {
-                        problems.push(format!("{CONFIG_FILE}: theme {theme} has no file {file}"));
-                        return None;
-                    }
-                    Read::Problem(why) => {
-                        problems.push(format!("{file}: {why}"));
-                        return last_good.get(&key).cloned();
-                    }
-                    Read::Text(text) => (file, text),
-                }
+        let ThemeName::File(theme) = name else {
+            return None;
+        };
+        let file = format!("themes/{theme}.json");
+        let key = dir.join(&file);
+        let text = match read_regular(&key) {
+            Read::Missing => {
+                problems.push(format!("{CONFIG_FILE}: theme {theme} has no file {file}"));
+                return None;
             }
+            Read::Problem(why) => {
+                problems.push(format!("{file}: {why}"));
+                return last_good.get(&key).cloned();
+            }
+            Read::Text(text) => text,
         };
         let parsed = theme_file::parse_theme_file(&file, &text);
         problems.extend(parsed.problems);
@@ -277,9 +307,9 @@ impl ConfigTheme {
         if let Some(doc) = &settings {
             problems.extend(self.read_settings(doc));
         }
-        let (name, mut last_good) = {
+        let ((name, dir), mut last_good) = {
             let mut shown = self.shown.lock();
-            let Some(name) = named.or_else(|| shown.name.clone()) else {
+            let Some(choice) = named.or_else(|| shown.choice.clone()) else {
                 if shown.problems != problems {
                     for problem in &problems {
                         log::warn!("[config] {problem}");
@@ -290,10 +320,10 @@ impl ConfigTheme {
                 self.tell_problems(&problems);
                 return false;
             };
-            shown.name = Some(name.clone());
-            (name, std::mem::take(&mut shown.last_good))
+            shown.choice = Some(choice.clone());
+            (choice, std::mem::take(&mut shown.last_good))
         };
-        let roles = self.roles_of(&name, &mut last_good, &mut problems);
+        let roles = Self::roles_of(&dir, &name, &mut last_good, &mut problems);
         self.follow_links(&name);
         let key = name.key();
         let mut shown = self.shown.lock();
@@ -346,16 +376,14 @@ impl ConfigTheme {
     }
 
     pub(crate) fn watch_paths(&self, name: &ThemeName) -> Vec<String> {
-        let mut paths = vec![self.config_dir.clone(), self.config_dir.join("themes")];
-        let mut linked = vec![
-            self.config_dir.join(CONFIG_FILE),
-            self.config_dir.join("themes"),
-        ];
-        match name {
-            ThemeName::File(theme) => {
-                linked.push(self.config_dir.join(format!("themes/{theme}.json")));
+        let mut paths = Vec::new();
+        let mut linked = Vec::new();
+        for dir in std::iter::once(&self.config_dir).chain(&self.cli_dir) {
+            paths.extend([dir.clone(), dir.join("themes")]);
+            linked.extend([dir.join(CONFIG_FILE), dir.join("themes")]);
+            if let ThemeName::File(theme) = name {
+                linked.push(dir.join(format!("themes/{theme}.json")));
             }
-            ThemeName::Own => {}
         }
         for path in linked {
             if let Ok(real) = std::fs::canonicalize(&path) {
@@ -486,12 +514,16 @@ pub(crate) fn read_at_launch(theme: &ConfigTheme, coordinator: &Weak<AppCoordina
 
 pub fn wired(coordinator: &Arc<AppCoordinator>, config_dir: PathBuf) -> Arc<ConfigTheme> {
     let signal: Weak<AppCoordinator> = Arc::downgrade(coordinator);
-    let theme = Arc::new(ConfigTheme::new(config_dir, move || {
+    let mut theme = ConfigTheme::new(config_dir, move || {
         if let Some(c) = signal.upgrade() {
             c.theme_stale();
             c.signal.emit(HostTopics::PLUGINS);
         }
-    }));
+    });
+    if cfg!(target_os = "linux") && !coordinator.config.scratch {
+        theme = theme.with_linux_cli(std::env::var_os("ARDIA_CONFIG_HOME").map(PathBuf::from));
+    }
+    let theme = Arc::new(theme);
     let sizer: Weak<AppCoordinator> = Arc::downgrade(coordinator);
     theme.on_sidebar_width(move |width| {
         if let Some(c) = sizer.upgrade() {
@@ -597,6 +629,53 @@ pub(crate) fn isolated_base_theme() -> BaseThemeGuard {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn linux_cli_theme_follows_the_config_that_selected_it() {
+        let _isolated = isolated_base_theme();
+        let root = tempfile::tempdir().unwrap();
+        let cli = root.path().join("config");
+        let theme = ConfigTheme::new(root.path().to_owned(), || {}).with_linux_cli(None);
+        let primary = root.path().join(CONFIG_FILE);
+        std::fs::write(&primary, r#"{"settings":{}}"#).unwrap();
+        assert!(!theme.reconcile());
+        std::fs::create_dir_all(cli.join("themes")).unwrap();
+        std::fs::write(cli.join(CONFIG_FILE), r#"{"theme":"custom"}"#).unwrap();
+        let file = cli.join("themes/custom.json");
+        let border = json!(["#00000000", "#00000000"]);
+        let colors = json!({"tabSelectedBorder": border});
+        let doc = json!({"dark": colors, "light": colors});
+        std::fs::write(&file, doc.to_string()).unwrap();
+        assert!(theme.reconcile());
+        for dark in [true, false] {
+            let roles = theme_file::base_roles(dark);
+            assert!(roles.tab_selected_border.iter().all(|color| color.a == 0.0));
+            assert_eq!(
+                roles.tab_selected,
+                ardia_theme::tokens::roles(dark).tab_selected
+            );
+        }
+        let paths = theme.watch_paths(&theme.shown_name().unwrap());
+        for path in [&cli, &cli.join("themes")] {
+            assert!(paths.contains(&path.to_string_lossy().into_owned()));
+        }
+        std::fs::write(&file, "{}").unwrap();
+        assert!(theme.reconcile());
+        std::fs::write(&file, doc.to_string()).unwrap();
+        assert!(theme.reconcile());
+        std::fs::write(&primary, r#"{"theme":null}"#).unwrap();
+        assert!(theme.reconcile());
+        assert_eq!(theme.shown_name(), Some(ThemeName::Own));
+        std::fs::write(&primary, r#"{"theme":"custom"}"#).unwrap();
+        std::fs::create_dir(root.path().join("themes")).unwrap();
+        let local = root.path().join("themes/custom.json");
+        std::fs::write(&local, "{").unwrap();
+        assert!(!theme.reconcile());
+        assert!(!theme.problems().is_empty());
+        std::fs::write(&local, "{}").unwrap();
+        assert!(!theme.reconcile());
+        assert!(theme.problems().is_empty());
+    }
 
     #[test]
     fn theme_weights_map_only_the_names_a_theme_changes() {

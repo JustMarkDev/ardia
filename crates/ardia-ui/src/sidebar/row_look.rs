@@ -337,11 +337,13 @@ pub fn row_fill_for(look: &Look, quiet: bool, active: bool, selected: bool) -> R
             }),
             hover: None,
             pressed: None,
-            border: (!quiet).then_some(Hairline {
-                top: p.tab_selected_border,
-                bottom: p.tab_selected_border_bottom,
-                width: sidebar::ROW_SELECTED_HAIRLINE,
-            }),
+            border: (!quiet
+                && (p.tab_selected_border.a > 0.0 || p.tab_selected_border_bottom.a > 0.0))
+                .then_some(Hairline {
+                    top: p.tab_selected_border,
+                    bottom: p.tab_selected_border_bottom,
+                    width: sidebar::ROW_SELECTED_HAIRLINE,
+                }),
             glow: !quiet,
         };
     }
@@ -692,6 +694,56 @@ mod tests {
             [[0x14, 0x16, 0x17, 255]; 2]
         );
         assert!(favicon_lift_on(&look, &favicon, pill).chip.is_some());
+    }
+
+    #[test]
+    fn transparent_selected_tab_borders_leave_the_fill_intact() {
+        use ardia_state::settings::{InterfaceStyle, SelectedTabGlowSetting};
+        use ardia_theme::theme_file::{base_theme_here, parse_theme_file};
+        use gpui::WindowAppearance::{Dark, Light};
+
+        let colors = serde_json::json!({"tabSelectedBorder": ["#00000000", "#00000000"]});
+        let doc = serde_json::json!({"dark": colors, "light": colors});
+        let parsed = parse_theme_file("custom.json", &doc.to_string());
+        assert!(parsed.problems.is_empty());
+        for style in [InterfaceStyle::Classic, InterfaceStyle::Glass] {
+            let mut state = crate::mock::fresh_state();
+            let settings = std::sync::Arc::make_mut(&mut state.settings);
+            settings.interface_style = style;
+            settings.element_outlines = false;
+            settings.selected_tab_glow = SelectedTabGlowSetting::Off;
+            for appearance in [Dark, Light] {
+                let _stock = base_theme_here(None);
+                let look = Look::new(&state, "missing", appearance);
+                assert_eq!(look.glass, style == InterfaceStyle::Glass);
+                assert_eq!(look.dark, appearance == Dark);
+                let stock = row_fill_for(look.ink(), false, true, false);
+                let roles = ardia_theme::tokens::roles(look.ink().dark);
+                let [top, bottom] = roles.tab_selected_border.map(hsla);
+                assert_eq!(
+                    stock.border,
+                    Some(Hairline {
+                        top,
+                        bottom,
+                        width: sidebar::ROW_SELECTED_HAIRLINE
+                    })
+                );
+                assert!(stock.rest.unwrap().a > 0.0);
+
+                let _custom = base_theme_here(parsed.roles.clone());
+                let look = Look::new(&state, "missing", appearance);
+                let row = row_fill_for(look.ink(), false, true, false);
+                assert_eq!(row.rest, stock.rest);
+                assert_eq!(row.border, None);
+                assert!(selected_glow_for(look.ink(), &state.settings, false).is_empty());
+
+                let mut gradient = look.ink().clone();
+                gradient.p.tab_selected_border_bottom = bottom;
+                let partial = row_fill_for(&gradient, false, true, false).border.unwrap();
+                assert!(partial.top.is_transparent());
+                assert_eq!(partial.bottom, bottom);
+            }
+        }
     }
 
     #[test]
