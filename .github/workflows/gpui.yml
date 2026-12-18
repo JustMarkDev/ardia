@@ -1038,6 +1038,7 @@ jobs:
     steps:
       - &start-defender
         name: Start Windows Defender exclusions
+        if: runner.environment == 'github-hosted'
         shell: bash
         run: |
           trap 'echo "::warning::Could not start Defender setup"; exit 0' ERR
@@ -1075,14 +1076,6 @@ jobs:
           nohup bash defender-worker.sh >/dev/null 2>&1 </dev/null &
       - name: Fast Git checkout
         run: |
-          git config --global core.autocrlf false
-          git config --global core.fscache true
-          git config --global core.preloadindex true
-          git config --global checkout.workers 0
-          git config --system core.autocrlf false 2>/dev/null || true
-          git config --system core.fscache true 2>/dev/null || true
-          git config --system core.preloadindex true 2>/dev/null || true
-          git config --system checkout.workers 0 2>/dev/null || true
           {
             echo "GIT_CONFIG_COUNT=4"
             echo "GIT_CONFIG_KEY_0=core.autocrlf"
@@ -1113,6 +1106,9 @@ jobs:
             /scripts/ci/gpui-tests.py
             /scripts/ci/rustup.sh
             /scripts/ci/tune-runner.sh
+      - name: Check out Windows sources during Rust cache restore
+        env:
+          WINDOWS_SOURCES: |
             /crates/
             !/crates/ardia-app/resources/*
             /crates/ardia-app/resources/AppIcon.appiconset/icon_128x128_2x.png
@@ -1141,8 +1137,19 @@ jobs:
             /scripts/linux/rpm/*.repo
             /scripts/release/windows-feeds.sh
             /scripts/windows/sign-update.mjs
+        run: |
+          set -euo pipefail
+          rm -f "$RUNNER_TEMP/sources.status"
+          cat > "$RUNNER_TEMP/sources.sh" <<'BASH'
+          rc=0
+          GIT_TERMINAL_PROMPT=0 git -c core.sparseCheckoutCone=false sparse-checkout add --stdin <<< "$WINDOWS_SOURCES" || rc=$?
+          echo "$rc" > "$RUNNER_TEMP/sources.part"
+          mv "$RUNNER_TEMP/sources.part" "$RUNNER_TEMP/sources.status"
+          BASH
+          nohup bash "$RUNNER_TEMP/sources.sh" > "$RUNNER_TEMP/sources.log" 2>&1 </dev/null &
       - &join-defender
         name: Wait for Windows Defender exclusions
+        if: runner.environment == 'github-hosted'
         shell: bash
         run: |
           trap 'echo "::warning::Defender setup unavailable"; exit 0' ERR
@@ -1174,6 +1181,19 @@ jobs:
           cache_prefix: gpui-windows-v4
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
           use_lld: "true"
+          restore_times: "false"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - name: Finish Windows checkout and restore source timestamps
+        run: |
+          set -euo pipefail
+          status="$RUNNER_TEMP/sources.status"
+          until [[ -f "$status" || $SECONDS -ge 300 ]]; do sleep 0.25; done
+          cat "$RUNNER_TEMP/sources.log"
+          [[ -f "$status" ]] || { echo "::error::Windows source checkout timed out"; exit 1; }
+          [[ $(<"$status") == 0 ]] || { echo "::error::Windows source checkout failed"; exit 1; }
+          python -I scripts/ci/gpui-cache-times.py restore "$GITHUB_SHA" target/gpui-source-times.json
       - name: Build the tests once, pack them and run the doctests
         env:
           UNIFY_CRATES: ${{ steps.env.outputs.main_lock_hit == 'true' && needs.plan.outputs.full != 'true' && needs.plan.outputs.windows_unify_crates_csv || '' }}

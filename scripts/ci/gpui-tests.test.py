@@ -3903,6 +3903,49 @@ class WindowsArchiveTest(unittest.TestCase):
             for path in (fresh, protected, stamp):
                 self.assertTrue(path.exists(), path)
 
+    def test_sticky_removes_only_orphans_across_both_build_script_layouts(self):
+        build = self.target / "build"
+        fingerprints = self.target / ".fingerprint"
+        compiled = self.put(build / "core-0000000000000001/build-script-build")
+        generated = self.put(build / "core-0000000000000002/out/generated")
+        self.put(fingerprints / compiled.parent.name / "build-script-build-script-build")
+        self.put(fingerprints / generated.parent.parent.name / "run-build-script-build-script-build")
+        orphan = self.put(build / "core-0000000000000003/out/generated")
+        fresh_orphan = self.put(build / "core-000000000000000a/out/generated")
+        modern = self.cargo_unit("core-0000000000000004", 5)
+        stale = self.put(build / "core/0000000000000006/out/generated")
+        recent = self.put(build / "core/0000000000000007/out/generated")
+        unknown = self.put(build / "other/out/data")
+        outside = self.put("outside/out/data")
+        link = build / "core-0000000000000008"
+        link.symlink_to(outside.parent.parent, target_is_directory=True)
+        dangling = self.put(build / "core-0000000000000009/out/generated")
+        (fingerprints / dangling.parent.parent.name).symlink_to(self.root / "missing")
+        for path in (compiled.parent, generated.parent.parent, orphan.parent.parent, modern.parent.parent, stale.parent.parent):
+            os.utime(path, (1, 1))
+        with patch.object(gpui.time, "time", return_value=86402), patch.object(gpui.subprocess, "run"):
+            gpui.prune_sticky(self.root)
+        for path in (orphan, stale):
+            self.assertFalse(path.parent.parent.exists(), path)
+        for path in (compiled, generated, fresh_orphan, modern, recent, unknown, outside, link, dangling):
+            self.assertTrue(path.exists(), path)
+
+    def test_sticky_skips_orphan_build_pruning_without_fingerprint_tree(self):
+        orphan = self.put(self.target / "build/core-0000000000000003/out/generated")
+        os.utime(orphan.parent.parent, (1, 1))
+        with patch.object(gpui.time, "time", return_value=86402), patch.object(gpui.subprocess, "run"):
+            gpui.prune_sticky(self.root)
+        self.assertTrue(orphan.exists())
+
+    def test_sticky_build_sizes_report_only_five_largest_directories(self):
+        build = self.target / "build"
+        for index in range(1, 7):
+            self.put(build / f"crate {index}/data", b"x" * (index * 65536))
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            gpui.prune_sticky(self.root)
+        self.assertEqual(re.findall(r"crate (\d)", output.getvalue()), list("65432"))
+
     def test_sticky_retires_old_versions_but_retains_dependencies_and_recent_variants(self):
         for legacy in (True, False):
             self.target = self.root / ("target" if legacy else "core-rs-target") / "debug"
@@ -4122,6 +4165,30 @@ class WindowsArchiveTest(unittest.TestCase):
                 if record["reason"] == "compiler-artifact":
                     self.assertTrue(record["fresh"], record)
 
+    def test_windows_orphan_exes_require_no_fingerprint_or_active_artifact(self):
+        deps = self.target / "deps"
+        active, untouched, orphan, linked = [
+            self.put(deps / f"test_name-{index:016x}.exe") for index in range(1, 5)
+        ]
+        self.put(self.target / ".fingerprint/other-package-0000000000000002/test-integration-test-test_name")
+        symlink = deps / "link-0000000000000005.exe"
+        symlink.symlink_to(linked)
+        untracked = self.put(deps / "helper.exe")
+        nested = self.cargo_unit("demo", 6).with_suffix(".exe")
+        self.put(nested)
+        alias = self.put(deps / "demo-0000000000000006.exe")
+        active.write_bytes(b"x" * 2**20)
+        orphan.write_bytes(b"x" * 2**19)
+        gpui.prune_windows_compiler_outputs(self.target)
+        self.assertTrue(orphan.exists())
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            gpui.prune_windows_compiler_outputs(self.target, test_artifacts={active, linked})
+        self.assertIn("1.0 MiB active, 0.5 MiB orphaned and removed", output.getvalue())
+        self.assertFalse(orphan.exists())
+        for path in (active, untouched, linked, symlink, untracked, nested, alias):
+            self.assertTrue(path.exists(), path)
+
     def test_windows_compiler_pruning_keeps_host_library_tests_and_build_script_outputs_fresh(self):
         manifest = self.put("Cargo.toml", (
             '[package]\nname="ardia-app-host"\nversion="0.1.0"\nedition="2021"\n'
@@ -4149,7 +4216,8 @@ class WindowsArchiveTest(unittest.TestCase):
             disposable.append(self.put("target/debug/deps/demo.rcgu.o"))
             disposable.append(self.put("target/debug/deps/demo.rcgu.obj"))
             self.assertGreater(len(disposable), 1)
-            gpui.prune_windows_compiler_outputs(self.target)
+            gpui.prune_orphaned_build_units(self.target, float("inf"))
+            gpui.prune_windows_compiler_outputs(self.target, test_artifacts=active)
             self.assertTrue(generated.exists())
             self.assertFalse(any(path.exists() for path in disposable))
             for path in active:

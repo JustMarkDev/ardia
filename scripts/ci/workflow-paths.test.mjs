@@ -1006,7 +1006,9 @@ test("portable Linux shards reuse the full cache but keep Mesa for WGPU tests an
 test("GPUI Windows checks out compile inputs on the builder and selectors and runtime fixtures on shards", (t) => {
   const { jobs } = YAML.parse(workflow("gpui.yml"));
   const checkout = (id) => jobs[id].steps.find((step) => step.uses?.startsWith("actions/checkout@")).with;
-  const selected = sparseSelection(t, checkout);
+  const selected = sparseSelection(t, (id) => ({
+    ...checkout(id), "sparse-checkout": checkout(id)["sparse-checkout"] + (jobs[id].steps.find((step) => step.env?.WINDOWS_SOURCES)?.env.WINDOWS_SOURCES ?? ""),
+  }));
   const files = tracked();
   const { inputs, members } = embeddedInputs();
   const sources = files.filter((path) => members.some((dir) => path === `${dir}/Cargo.toml` ||
@@ -1124,15 +1126,23 @@ test("Windows sparse checkouts keep build inputs separate from packaging and smo
 
 test("Windows checks out the build tree alongside cache restore and joins before reusing timestamps", (t) => {
   const { jobs } = YAML.parse(workflow("windows.yml"));
-  for (const cpu of ["x64", "arm64"]) {
-    const { steps } = jobs[`gpui-${cpu}-build`];
+  const gpui = YAML.parse(workflow("gpui.yml")).jobs["windows-build"];
+  for (const job of [jobs["gpui-x64-build"], jobs["gpui-arm64-build"], gpui]) {
+    const { steps } = job;
     const start = steps.findIndex((step) => step.env?.WINDOWS_SOURCES);
     const restore = steps.findIndex((step) => step.id === "env");
     const finish = steps.findIndex((step) => step.run?.includes("gpui-cache-times.py restore"));
-    assert.ok(start >= 0 && start < restore && restore < finish && finish < steps.findIndex((step) => step.id === "verify-cache"));
+    const build = steps.findIndex((step) => step.id === "verify-cache" || step.run?.includes("gpui-tests.py windows-build"));
+    assert.ok(start >= 0 && start < restore && restore < finish && finish < build);
     assert.equal(steps[restore].with.restore_times, "false");
     assert.equal(steps[finish].if, steps[start].if);
-    if (cpu !== "x64") continue;
+    if (job === jobs["gpui-arm64-build"]) continue;
+    if (job === gpui) {
+      const fast = steps.find((step) => step.name === "Fast Git checkout");
+      assert.doesNotMatch(fast.run, /git config/);
+      assert.match(fast.run, /GIT_CONFIG_COUNT=4/);
+      assert.ok(steps.slice(restore + 1, finish).some((step) => step.uses?.startsWith("actions/setup-python@")));
+    }
     const dir = mkdtempSync(join(tmpdir(), "windows checkout "));
     t.after(() => rmSync(dir, { recursive: true, force: true }));
     const run = (cmd, args, options = {}) => {
@@ -1160,6 +1170,9 @@ test("Windows checks out the build tree alongside cache restore and joins before
     rmSync(join(dir, "restored"));
     writeFileSync(join(dir, "sources.status"), "42\n");
     run("bash", ["-c", `if ( ${finishScript} ); then exit 1; fi`]);
+    assert.ok(!existsSync(join(dir, "restored")));
+    rmSync(join(dir, "sources.status"));
+    run("bash", ["-c", `SECONDS=300; if ( ${finishScript} ); then exit 1; fi`]);
     assert.ok(!existsSync(join(dir, "restored")));
   }
 });
@@ -1239,6 +1252,9 @@ test("GPUI Windows overlaps bounded Defender setup with checkout and the shard d
   const rust = steps.findIndex((step) => step.uses === "./.github/actions/rust-env");
   assert.ok(start >= 0 && start < checkout && checkout < wait && wait < rust);
   assert.equal(steps[start].shell, "bash");
+  assert.equal(steps[start].if, "runner.environment == 'github-hosted'");
+  assert.equal(steps[wait].if, steps[start].if);
+  assert.equal(jobs.windows["runs-on"], "windows-latest");
   assert.match(steps[start].run, /Get-Service WinDefend/);
   assert.match(steps[start].run, /Add-MpPreference -ExclusionPath \$paths -ExclusionProcess \$processes/);
   assert.match(steps[start].run, /"cargo.exe", "rustc.exe"/);

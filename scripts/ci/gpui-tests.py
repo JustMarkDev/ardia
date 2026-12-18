@@ -393,6 +393,9 @@ def prune_stale_artifacts(active, directories=None, *, unused_lib_tests=(), cuto
                 match = LEGACY_ARTIFACT.search(path.name)
                 if match and match[1] in hashes and path.is_file() and not path.is_symlink():
                     path.unlink()
+        if cutoff is not None:
+            for directory in directories or [debug]:
+                prune_orphaned_build_units(directory, cutoff)
         for name in ("ardia", "ardia.exe"):
             app = debug / name
             if app in active and app.is_file() and any(
@@ -409,6 +412,43 @@ def sticky_children(directory):
         for path in directory.iterdir():
             if not path.is_symlink():
                 yield path
+
+
+def prune_orphaned_build_units(profile, cutoff):
+    fingerprints = profile / ".fingerprint"
+    if fingerprints.is_symlink() or not fingerprints.is_dir():
+        return
+    removed = 0
+    for package in sticky_children(profile / "build"):
+        if not package.is_dir() or os.path.lexists(fingerprints / package.name):
+            continue
+        units = [path for path in package.iterdir() if re.fullmatch("[0-9a-f]{16}", path.name)]
+        if not units and re.fullmatch(".+-[0-9a-f]{16}", package.name) and package.stat().st_mtime < cutoff:
+            shutil.rmtree(package)
+            removed += 1
+        for unit in units:
+            if unit.is_symlink() or not unit.is_dir() or unit.stat().st_mtime >= cutoff:
+                continue
+            if os.path.lexists(unit / "fingerprint") or os.path.lexists(fingerprints / f"{package.name}-{unit.name}"):
+                continue
+            if not (unit / "out").is_symlink() and (unit / "out").is_dir():
+                shutil.rmtree(unit)
+                removed += 1
+    if removed:
+        print(f"==> pruned {removed} orphaned build units in {profile}", flush=True)
+
+
+def report_build_sizes(build):
+    if not build.is_dir() or build.resolve() != build:
+        return
+    result = subprocess.run(["du", "-k", "-d", "1", build], stdout=subprocess.PIPE, text=True, check=True)
+    sizes = []
+    for line in result.stdout.splitlines():
+        size, _, path = line.partition("\t")
+        if size.isdecimal() and Path(path).parent == build:
+            sizes.append((int(size), Path(path).name))
+    for size, name in sorted(sizes, reverse=True)[:5]:
+        print(f"==> {size / 1024:.1f} MiB in {build / name}", flush=True)
 
 
 def evict_sticky_entries(root, profiles, budget):
@@ -475,9 +515,10 @@ def prune_sticky(root, *, budget=20 * 2**30):
     subprocess.run(["df", "-h", root], check=True)
     if profiles:
         subprocess.run(["du", "-h", "-d", "1", *profiles], check=True)
+        report_build_sizes(root / "target/debug/build")
 
 
-def prune_windows_compiler_outputs(directory, package_artifacts=None):
+def prune_windows_compiler_outputs(directory, package_artifacts=None, *, test_artifacts=None):
     promoted = {
         path.name: path for path in package_artifacts or ()
         if path.parent == directory and path.suffix in {".dll", ".lib", ".rlib", ".so", ".dylib"}
@@ -485,6 +526,13 @@ def prune_windows_compiler_outputs(directory, package_artifacts=None):
     sizes = {suffix: 0 for suffix in (".exe", ".dll", ".rlib", ".rmeta", "other")}
     reclaimed = 0
     folders = [directory / "deps", *directory.glob("build/*/*/out")]
+    active_exe_bytes = 0
+    orphan_exe_bytes = 0
+    fingerprints = directory / ".fingerprint"
+    live_hashes = None
+    if test_artifacts and fingerprints.is_dir() and fingerprints.resolve() == fingerprints:
+        live_hashes = {path.name.rsplit("-", 1)[-1] for path in fingerprints.iterdir()}
+        live_hashes.update(folder.parent.name for folder in folders[1:])
     if package_artifacts is not None:
         folders.append(directory)
     for folder in folders:
@@ -499,6 +547,16 @@ def prune_windows_compiler_outputs(directory, package_artifacts=None):
                 if not entry.is_file(follow_symlinks=False):
                     continue
                 size = entry.stat().st_size
+                if test_artifacts and entry.name.endswith(".exe"):
+                    if Path(entry.path) in test_artifacts:
+                        active_exe_bytes += size
+                    elif folder == directory / "deps" and live_hashes is not None:
+                        match = HASHED_EXECUTABLE.fullmatch(entry.name)
+                        if match and match[2] not in live_hashes:
+                            os.unlink(entry.path)
+                            reclaimed += size
+                            orphan_exe_bytes += size
+                            continue
                 if folder != directory and entry.name in promoted:
                     path = promoted[entry.name]
                     if path.is_file() and (path.samefile(entry.path) or filecmp.cmp(path, entry.path, shallow=False)):
@@ -513,6 +571,9 @@ def prune_windows_compiler_outputs(directory, package_artifacts=None):
                     sizes[suffix if suffix in sizes else "other"] += size
     retained = ", ".join(f"{suffix} {size / 2**20:.1f} MiB" for suffix, size in sizes.items())
     print(f"==> Windows compiler outputs in {directory}: pruned {reclaimed / 2**20:.1f} MiB, retained {retained}", flush=True)
+    if test_artifacts:
+        print(f"==> Windows .exe files: {active_exe_bytes / 2**20:.1f} MiB active, "
+              f"{orphan_exe_bytes / 2**20:.1f} MiB orphaned and removed", flush=True)
 
 
 def collect_artifacts(message, active):
@@ -2110,9 +2171,10 @@ def build_windows_tests(
     doctests = run_doctests(pkg_flags, doc_packages, root=root) if doc_packages else (0, 0)
     if prune_stale:
         unused = allowed - {entry[0] for entry in standard} if run_harnesses == "focused" else set()
+        active.update(path for path in files if path.suffix == ".exe")
         prune_stale_artifacts(active, unused_lib_tests=unused)
         try:
-            prune_windows_compiler_outputs(target_root(root) / "debug")
+            prune_windows_compiler_outputs(target_root(root) / "debug", test_artifacts=active)
         except OSError as error:
             print(f"==> stopped Windows compiler output pruning: {error}", flush=True)
     manifest = windows_tests_manifest(packages, harnesses, executables, standard, doctests, root, doctests_ran=bool(doc_packages))
