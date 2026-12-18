@@ -916,7 +916,7 @@ test("GPUI Windows checks out compile inputs on the builder and selectors and ru
     (path.endsWith(".rs") && (path.startsWith(`${dir}/src/`) || path.startsWith(`${dir}/tests/`)))));
   const shared = ["scripts/ci/gpui-plan.py", "scripts/ci/gpui-tests.py", "third_party/gpui/gpui_windows/src/shaders.hlsl"];
   const build = [
-    "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "scripts/ci/gpui-cache-times.py", "scripts/ci/rustup.sh",
+    "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "scripts/ci/gpui-cache-times.py", "scripts/ci/gpui-rustdoc.rs", "scripts/ci/rustup.sh",
     "scripts/ci/tune-runner.sh", ".github/actions/rust-env/toolchain.sh", ".github/actions/rust-cache-save/action.yml",
     ".github/actions/tune-runner/action.yml", "crates/ardia-app/resources/app-icons/daylight.png", "packages/core-rs/Cargo.toml",
     "crates/ardia-app/swift/translate/ArdiaTranslate.swift", "crates/ardia-app-host/resources/app-host.manifest.xml",

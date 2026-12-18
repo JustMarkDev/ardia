@@ -306,15 +306,14 @@ whenever `gpui_windows` is tested, and the last shard runs the attached harnesse
 fails when the build or any shard failed, and checks the shard reports: one report from every shard, one shared
 test inventory, and every listed test passed on exactly one shard. A chunk that takes a minute or more prints its
 test names.
-Linux already runs every portable test, so a pull request runs only the Windows tests its diff can change
-(`windows_tests` from `scripts/ci/gpui-plan.py`). `all`, every test and harness of the Windows crates in scope
-(four shards on `main`, release tags, and `full-ci`; one shard when a pull request changes Windows-specific files,
-Windows-gated hunks, parent modules, `cfg!` fallbacks, or `build.rs` target branches so ungated behavior tests in
-the affected crates run on Windows); `focused` (`--harnesses focused`), one shard of Windows-specific tests
-(including `not(unix)` and `cfg!` fallback branches) plus `gpui_windows` and `attached_windows` when a shared PR
-touches workspace, GPUI, or desktop harness files without Windows-specific code — focused runs skip doctests, while
-full runs still run them on shard 1; `none`, no Windows runner and a passing `GPUI Windows shards`
-notice, for the rest. `main`, release tags, explicit `--full` runs and a pull request labelled `full-ci` (read live on a re-run) run `all` across four shards; a workspace-wide PR plan (such as a `Cargo.lock` change) sets `full = true` for crate scope while keeping one `focused` Windows shard unless Windows-specific code changed.
+The planner compares the Windows and Linux crate sets for each run. In `focused` mode, Linux covers
+all portable crates and Windows runs native tests, including `gpui_windows`. In `mixed` mode, Windows
+also runs the full suite for the portable crates outside that run's Linux scope (`--portable-crates`).
+In `all` mode, Windows covers every selected crate. In `none` mode the Windows runners skip the run.
+The same split applies to doctests. Keep Cargo's package and feature flags identical to the library test
+build, including packages added for cache compatibility. Narrowing the package list can change dependency
+features and force a second build. When only some packages need doctests, `gpui-rustdoc.rs` forwards
+just those packages to rustdoc. Cargo's explicit `--doc` can invoke rustdoc even for `doctest = false`.
 `GPUI Linux (x64) build` builds once, packs `gpui-linux-tests` and runs doctests. Full runs and scopes
 containing `ardia-app` or `ardia-ui` use 12 free `ubuntu-24.04` shards. Other scopes use one shard for
 one or two crates, then one per crate up to 12. The first shard reports doctests and the last runs the
