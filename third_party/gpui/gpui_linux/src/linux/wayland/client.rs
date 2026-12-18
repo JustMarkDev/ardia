@@ -3027,6 +3027,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
 
                 if let Some(focused_window) = focused_window {
                     focused_window.handle_input(input);
+                    log::debug!(target: "gpui_wayland_keyboard", "focused keyboard received modifiers");
                 }
 
                 if group != old_layout {

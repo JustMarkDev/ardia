@@ -257,7 +257,7 @@ test("Enter in the smoke page's field asks for full screen and the page reports 
   page.document.fullscreenElement = null;
   page.change();
   assert.deepEqual(page.fullScreens().map(({ on }) => on), ["true", "false"]);
-  assert.deepEqual(FULL_SCREEN_KEYS, ["-s", "1000", "-k", "Return", "-"]);
+  assert.deepEqual(FULL_SCREEN_KEYS, ["-k", "Return", "-"]);
 });
 
 test("a refused full screen reaches the smoke as a refusal with its reason", async () => {
@@ -426,7 +426,7 @@ test("the Wayland smoke runs Ardia on sway with no X display, sees its page draw
   assert.deepEqual(JSON.parse(readFileSync(join(dir, "settings.json"), "utf8")), { newTabOpens: "commandBar" });
   assert.deepEqual(chromeKeys.args, NEW_TAB_KEYS);
   assert.equal(chromeKeys.wayland, "wayland-1");
-  assert.deepEqual(wtype.args, ["-s", "1000", "-k", "Shift_L", "-s", "200", "-d", "30", TYPED_TEXT, "-"]);
+  assert.deepEqual(wtype.args, ["-k", "Shift_L", "-s", "200", "-d", "30", TYPED_TEXT, "-"]);
   assert.equal(wtype.wayland, "wayland-1");
   assert.deepEqual(readFileSync(join(dir, "wayland.log"), "utf8").trim().split("\n"), ["bind wl_seat v1", `bind ${VIRTUAL_POINTER_MANAGER} v1`, "create_virtual_pointer seat=wl_seat", "destroy virtual pointer"]);
   const summary = readFileSync(join(out, "smoke-gpui.md"), "utf8");
@@ -579,5 +579,6 @@ test("the grain stage measures a box inside the sidebar and tells grain from a f
 test("an app that hears no input while no web page is open fails the Wayland smoke before any page opens", async (t) => {
   const { dir } = await failingWaylandSmoke(t, (dir) => ({ wtype: fakeWtype(dir, { deafChrome: true }), stageTimeoutMs: 250 }), /chrome input: wtype typed Ctrl\+T into Ardia while no web page was open, but it still has 0 tab\(s\)/);
   assert.equal(existsSync(join(dir, "page-origin")), false);
+  assert.equal(existsSync(join(dir, "idle-keyboard")), false);
 });
 });

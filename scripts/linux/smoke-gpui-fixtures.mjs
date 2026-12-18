@@ -212,15 +212,15 @@ function fullScreenOnScreen(dir) {
 })()`;
 }
 
-function swayTree({ mapped, pid = 4242, rect = OUTPUT }) {
-  const view = { id: 7, type: "con", name: "Ardia", focused: true, pid, app_id: "ardia", visible: true, rect, nodes: [], floating_nodes: [] };
+function swayTree({ mapped, pid = 4242, appId = "ardia", rect = OUTPUT }) {
+  const view = { id: 7, type: "con", name: "Ardia", focused: true, pid, app_id: appId, visible: true, rect, nodes: [], floating_nodes: [] };
   const workspace = { id: 4, type: "workspace", name: "1", focused: !mapped, rect, nodes: mapped ? [view] : [], floating_nodes: [] };
   const scratch = { id: 2, type: "output", name: "__i3", focused: false, nodes: [{ id: 3, type: "workspace", name: "__i3_scratch", focused: false, nodes: [], floating_nodes: [] }], floating_nodes: [] };
   const output = { id: 5, type: "output", name: "HEADLESS-1", focused: false, rect, nodes: [workspace], floating_nodes: [] };
   return { id: 1, type: "root", name: "root", focused: false, rect, nodes: [scratch, output], floating_nodes: [] };
 }
 
-function fakeSwaymsg(dir, { output = OUTPUT, clicks = 1, mapAfter = 0 } = {}) {
+function fakeSwaymsg(dir, { output = OUTPUT, clicks = 1, mapAfter = 0, appId } = {}) {
   return script(join(dir, "swaymsg"), `import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 const args = process.argv.slice(2);
 if (args.includes("get_outputs")) {
@@ -233,7 +233,7 @@ if (args.includes("get_tree")) {
   appendFileSync(polls, JSON.stringify({ args, swaysock: process.env.SWAYSOCK, wayland: process.env.WAYLAND_DISPLAY }) + "\\n");
   const mapped = seen >= ${mapAfter};
   if (mapped) writeFileSync(${JSON.stringify(join(dir, "window-mapped"))}, "mapped");
-  console.log(JSON.stringify(mapped ? ${JSON.stringify(swayTree({ mapped: true }))} : ${JSON.stringify(swayTree({ mapped: false }))}));
+  console.log(JSON.stringify(mapped ? ${JSON.stringify(swayTree({ mapped: true, appId }))} : ${JSON.stringify(swayTree({ mapped: false }))}));
   process.exit(0);
 }
 const fullScreen = ${fullScreenOnScreen(dir)};
@@ -278,7 +278,15 @@ const args = process.argv.slice(2);
 const wtypeKeycodes = ${wtypeKeycodes.toString()};
 const modifierKeys = new Set(${JSON.stringify(WTYPE_MODIFIER_KEYS)});
 const claimsFile = ${JSON.stringify(join(dir, "claimed-keycodes"))};
+const keyboard = ${JSON.stringify(join(dir, "idle-keyboard"))};
+if (args.length === 1 && args[0] === "-") {
+  writeFileSync(keyboard, String(process.pid));
+  await new Promise((resolve) => process.stdin.on("end", resolve).resume());
+  rmSync(keyboard);
+  process.exit(0);
+}
 appendFileSync(${JSON.stringify(join(dir, "wtype.log"))}, JSON.stringify({ args, wayland: process.env.WAYLAND_DISPLAY, runtime: process.env.XDG_RUNTIME_DIR }) + "\\n");
+if (!existsSync(keyboard)) throw new Error("the seat lost its keyboard before input");
 const fullScreenMark = ${JSON.stringify(join(dir, "full-screen"))};
 const pageEvent = (query) => fetch(readFileSync(${JSON.stringify(join(dir, "page-origin"))}, "utf8") + "/event?" + query);
 if (args.includes("Return")) {
@@ -395,6 +403,13 @@ function waylandApp(dir, procRoot, { strayLibrary = false, loadsAt = PAGE_RECT }
       `import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 appendFileSync(process.argv[1] + ".env", JSON.stringify({ wayland: process.env.WAYLAND_DISPLAY ?? null, socket: process.env.WAYLAND_SOCKET ?? null, display: process.env.DISPLAY ?? null, session: process.env.XDG_SESSION_TYPE, runtime: process.env.XDG_RUNTIME_DIR, args: process.argv.slice(2) }));
+const keyboard = ${JSON.stringify(join(dir, "idle-keyboard"))};
+const mapped = ${JSON.stringify(join(dir, "window-mapped"))};
+const seat = setInterval(() => {
+  if (!existsSync(keyboard) || !existsSync(mapped)) return;
+  clearInterval(seat);
+  if (process.env.ARDIA_LOG?.includes("gpui_wayland_keyboard=debug")) console.error("focused keyboard received modifiers");
+}, 10);
 const proc = join(${JSON.stringify(procRoot)}, String(process.pid));
 const library = realpathSync(join(dirname(process.argv[1]), "libwayland-client.so.0"));
 mkdirSync(proc, { recursive: true });

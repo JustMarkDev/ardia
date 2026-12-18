@@ -179,6 +179,11 @@ package job red after almost every merge.
      screen) waits until grim shows the page back where it was, never only for the page's own viewport report: the
      hosted page reports its new size before the app's next commit moves its subsurface, and sway routes the warp,
      and the button that follows it, by the layout it shows at that moment.
+
+     Headless sway can focus a window with no keyboard on the seat. The smoke keeps an idle `wtype -` connected
+     across the input checks so the seat keeps a keyboard between chords. Before the first Ctrl+T it waits for
+     sway to focus `ardia` and for GPUI to dispatch the initial modifiers to a focused window after binding the
+     keyboard. The GPUI debug event carries no key or modifier values.
   4. On a full run or a release, write the Flathub files for that tarball (`linux_formats.py flathub`, screenshots
      pinned to the run's commit), lint the manifest with Flathub's `flatpak-builder-lint` (its image pinned by digest)
      and validate the metainfo offline with that image's `appstreamcli`; a failure fails a full run and only warns

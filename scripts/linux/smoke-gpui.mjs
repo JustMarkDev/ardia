@@ -28,6 +28,8 @@ Verifies a packaged Linux GPUI Ardia build end to end under Xvfb, or natively on
        again (x11-menu.png, x11-menu-page-click.png; scripts/linux/x11_click.py clicks through XTEST), then with
        New Tab set to the command bar Ctrl+T over the page shows the bar over it and a click on the page closes it
        (x11-command-bar.png, x11-command-bar-page-click.png; x11_click.py --keys types the chord)
+     - with --wayland, keep a virtual keyboard attached, wait for sway focus and GPUI's initial modifiers,
+       then type Ctrl+T once and check the tab count grows before opening the smoke page
      - with --wayland, the page on screen: grim finds the smoke page's colour pattern filling its viewport
        (wayland-page.png beside smoke-gpui.md), swaymsg clicks its field through the seat's cursor and the
        page counts exactly one click, wtype types into it through a virtual keyboard and the page sees the
@@ -343,6 +345,10 @@ export function checkLayout(layout, { requireUbo = false } = {}) {
 
 const controlError = (message, code) => Object.assign(new Error(message), { code });
 
+class ControlReplyTimeout extends Error {
+  code = "timeout";
+}
+
 class UnixControlClient {
   constructor(socket) {
     this.socket = socket;
@@ -396,7 +402,7 @@ class UnixControlClient {
     return new Promise((resolvePromise, rejectPromise) => {
       const timer = setTimeout(() => {
         this.waiters.delete(id);
-        rejectPromise(controlError(`control socket timed out waiting for reply to ${method}`, "timeout"));
+        rejectPromise(new ControlReplyTimeout(`control socket timed out waiting for reply to ${method}`));
       }, timeoutMs);
       this.waiters.set(id, {
         method,
@@ -1025,8 +1031,8 @@ export function texture({ width, pixels }, box) {
   return pairs ? change / pairs : 0;
 }
 
-export const ESCAPE_KEYS = ["-s", "1000", "-k", "Escape"];
-export const FULL_SCREEN_KEYS = ["-s", "1000", "-k", "Return", "-"];
+export const ESCAPE_KEYS = ["-k", "Escape"];
+export const FULL_SCREEN_KEYS = ["-k", "Return", "-"];
 
 export function fillsOutput(viewport, output) {
   if (!viewport || !output) return false;
@@ -1090,9 +1096,9 @@ async function waitUntil(test, timeoutMs, what, exited, now = Date.now) {
   }
 }
 
-export const NEW_TAB_KEYS = ["-s", "1000", "-M", "ctrl", "-k", "t", "-m", "ctrl"];
+export const NEW_TAB_KEYS = ["-M", "ctrl", "-k", "t", "-m", "ctrl"];
 
-export const PAGE_TYPING_KEYS = ["-s", "1000", "-k", "Shift_L", "-s", "200", "-d", "30", TYPED_TEXT, "-"];
+export const PAGE_TYPING_KEYS = ["-k", "Shift_L", "-s", "200", "-d", "30", TYPED_TEXT, "-"];
 
 const SWAY_VIEW_TYPES = new Set(["con", "floating_con"]);
 
@@ -1135,8 +1141,8 @@ export async function waitForSwayFocusedView({ sway, exited, timeoutMs, swaymsg 
       }
       if (tree) {
         const view = focusedSwayView(tree);
-        if (view) return view;
-        last = describeSwayFocus(tree);
+        if (view?.appId === "ardia") return view;
+        last = view ? `focus is on pid ${view.pid}, app_id ${view.appId}` : describeSwayFocus(tree);
       }
     } catch (error) {
       last = error.message.slice(0, 300);
@@ -1146,32 +1152,65 @@ export async function waitForSwayFocusedView({ sway, exited, timeoutMs, swaymsg 
   }
 }
 
-export async function verifyWaylandChromeInput({ sway, listTabs, exited, results, allowGap = false, tools = {} }) {
-  const env = clientEnv(sway);
-  const view = await waitForSwayFocusedView({ sway, exited, timeoutMs: tools.stageTimeoutMs ?? 30_000, swaymsg: tools.swaymsg ?? "swaymsg" });
-  if (view.missing) {
-    const gap = `chrome input: ${view.missing}, so wtype has no window to type Ctrl+T into`;
-    if (!allowGap) throw new Error(gap);
-    results.push(`WARN  ${gap} (allowed by --allow-chrome-input-gap)`);
-    return;
+function holdVirtualKeyboard(sway, wtype = "wtype") {
+  const child = spawn(wtype, ["-"], { env: clientEnv(sway), stdio: ["pipe", "ignore", "pipe"] });
+  let failure;
+  let stderr = "";
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", (chunk) => { stderr += chunk; });
+  child.on("error", (error) => { failure = error; });
+  const stopped = new Promise((resolve) => child.once("close", resolve));
+  return {
+    check() {
+      if (failure) throw failure;
+      if (child.exitCode !== null || child.signalCode !== null) throw new Error(`wtype released the idle keyboard early (${child.signalCode ?? child.exitCode}) ${stderr.trim()}`);
+    },
+    async close() {
+      child.stdin.end();
+      const timer = setTimeout(() => child.kill("SIGKILL"), 2_000);
+      await stopped;
+      clearTimeout(timer);
+    },
+  };
+}
+
+export async function verifyWaylandChromeInput({ sway, keyboardReady, listTabs, exited, results, allowGap = false, tools = {} }) {
+  const gap = (reason) => {
+    if (!allowGap) throw new Error(`chrome input: ${reason}`);
+    results.push(`WARN  chrome input: ${reason} (allowed by --allow-chrome-input-gap)`);
+  };
+  const timeoutMs = tools.stageTimeoutMs ?? 30_000;
+  const view = await waitForSwayFocusedView({ sway, exited, timeoutMs, swaymsg: tools.swaymsg });
+  if (view.missing) return gap(`${view.missing}, so wtype has no window to type Ctrl+T into`);
+  results.push(`PASS  chrome input: sway focused Ardia's window (pid ${view.pid}, app_id ${view.appId}) before any key was typed`);
+  const now = tools.chromeClock ?? (() => performance.now());
+  const readyDeadline = now() + timeoutMs;
+  while (!keyboardReady()) {
+    const exit = exited();
+    if (exit) throw new Error(`Ardia exited (code=${exit.code}) while waiting for GPUI keyboard focus`);
+    if (now() >= readyDeadline) return gap(`GPUI did not receive modifiers on a focused keyboard within ${timeoutMs} ms, so Ctrl+T was not sent`);
+    await waitTick(100);
   }
-  results.push(`PASS  chrome input: sway focused Ardia's window (pid ${view.pid}${view.appId ? `, app_id ${view.appId}` : ""}) before any key was typed`);
+  results.push("PASS  chrome input: GPUI received modifiers on the focused Wayland keyboard");
   const before = (await listTabs()).length;
-  await runTool(tools.wtype ?? "wtype", NEW_TAB_KEYS, env, "wtype", 30_000);
+  await runTool(tools.wtype ?? "wtype", NEW_TAB_KEYS, clientEnv(sway), "wtype");
+  const deadline = now() + (tools.stageTimeoutMs ?? 15_000);
   let count = before;
-  const deadline = Date.now() + (tools.stageTimeoutMs ?? 15_000);
-  while (Date.now() < deadline) {
-    if (exited()) throw new Error(`Ardia exited (code=${exited().code}) while waiting for Ctrl+T to open a tab`);
-    count = (await listTabs()).length;
+  for (;;) {
+    const exit = exited();
+    if (exit) throw new Error(`Ardia exited (code=${exit.code}) while waiting for Ctrl+T to open a tab`);
+    const remaining = deadline - now();
+    if (remaining <= 0) break;
+    try {
+      count = (await listTabs(Math.ceil(remaining))).length;
+    } catch (error) {
+      if (error instanceof ControlReplyTimeout) break;
+      throw error;
+    }
     if (count > before) break;
-    await waitTick(150);
+    await waitTick(Math.min(150, Math.max(0, deadline - now())));
   }
-  if (count <= before) {
-    const gap = `chrome input: wtype typed Ctrl+T into Ardia while no web page was open, but it still has ${count} tab(s), so the app read none of its Wayland input`;
-    if (!allowGap) throw new Error(gap);
-    results.push(`WARN  ${gap} (allowed by --allow-chrome-input-gap)`);
-    return;
-  }
+  if (count <= before) return gap(`wtype typed Ctrl+T into Ardia while no web page was open, but it still has ${count} tab(s) (started with ${before})`);
   results.push(`PASS  chrome input: with no web page open, wtype typed Ctrl+T into Ardia and it opened a tab (${before} -> ${count})`);
 }
 
@@ -2084,6 +2123,7 @@ export async function runSmoke(options) {
   let quitSent = false;
   let exited = null;
   let sway = null;
+  let keyboard = null;
   let swayStarting = null;
   let swayRuntime = null;
   const recording = recordingSlot(results, options.recorderStopMs);
@@ -2112,6 +2152,7 @@ export async function runSmoke(options) {
     (tornDown ??= (async () => {
       try {
         await settleRecording(false);
+        if (keyboard) await keyboard.close();
         if (client) client.close();
         if (family) await family.stop();
         if (server) await server.close().catch(() => {});
@@ -2226,6 +2267,7 @@ export async function runSmoke(options) {
 
     const cdpPort = options.features ? await freePort() : null;
     const baseEnv = { ...process.env, ARDIA_BACKGROUND: "1", ARDIA_DATA_DIR: dataDir, RUST_LOG: "info", [RUN_MARKER]: randomUUID() };
+    if (sway) baseEnv.ARDIA_LOG = "info,gpui_wayland_keyboard=debug";
     const { command, args, ardiaArgs, env, xvfb, compositor } = displayLaunch(
       { xvfb: options.xvfb, wayland: sway, noSandbox: options.noSandbox, compositor: options.compositor, remoteDebuggingPort: cdpPort },
       layout.launcher,
@@ -2342,12 +2384,19 @@ export async function runSmoke(options) {
 
     let chromeId = 1000;
     if (sway) {
-      const listTabs = async () => {
-        chromeId += 1;
-        const listed = await client.request(chromeId, "list_tabs", {});
-        return Array.isArray(listed) ? listed : [];
+      const keyboardStart = stderrText.length;
+      keyboard = holdVirtualKeyboard(sway, options.wtype);
+      const keyboardReady = () => {
+        keyboard.check();
+        return stderrText.includes("focused keyboard received modifiers", keyboardStart);
       };
-      await verifyWaylandChromeInput({ sway, listTabs, exited: () => exitInfo, results, allowGap: options.allowChromeInputGap, tools: { swaymsg: options.swaymsg, wtype: options.wtype, stageTimeoutMs: options.stageTimeoutMs } });
+      const listTabs = async (budget) => {
+        chromeId += 1;
+        const listed = await client.request(chromeId, "list_tabs", {}, budget);
+        if (!Array.isArray(listed)) throw new Error("chrome input: list_tabs did not return a tab list");
+        return listed;
+      };
+      await verifyWaylandChromeInput({ sway, keyboardReady, listTabs, exited: () => exitInfo, results, allowGap: options.allowChromeInputGap, tools: { swaymsg: options.swaymsg, wtype: options.wtype, stageTimeoutMs: options.stageTimeoutMs } });
     }
 
     let reqId = Math.max(startupId, 3);
@@ -2387,7 +2436,9 @@ export async function runSmoke(options) {
         reqId += 1;
         return set;
       };
+      keyboard.check();
       await verifyWaylandPage({ sway, server, outRoot, runtime: layout.runtime, pids: () => (family ? family.pids() : []), exited: () => exitInfo, results, setSettings, setLook, tools });
+      keyboard.check();
     } else {
       const display = xDisplay();
       const paint = await waitForPaint(display, options.sampleScreen ?? sampleScreenWithX11, Date.now() + (options.paintSeconds ?? 30) * 1000);
