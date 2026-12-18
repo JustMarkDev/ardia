@@ -1,5 +1,7 @@
 assert(is_win)
 
+import("//mojo/public/tools/bindings/mojom.gni")
+
 declare_args() {
   ardia_linux_compile_probe = false
 }
@@ -19,6 +21,33 @@ action("webui_bootstrap") {
     rebase_path(sources[0], root_build_dir),
     "--output",
     rebase_path(outputs[0], root_build_dir),
+  ]
+}
+
+mojom("page_links_mojom") {
+  sources = [ "mojom/page_links.mojom" ]
+}
+
+source_set("page_agent") {
+  sources = [
+    "page_links_internal.h",
+    "page_links_script.h",
+    "page_theme_script.h",
+    "renderer/win_page_agent.cc",
+    "renderer/win_page_agent.h",
+  ]
+  deps = [
+    ":page_links_mojom",
+    "//base",
+    "//chrome/common",
+    "//content/public/renderer",
+    "//gin",
+    "//mojo/public/cpp/bindings",
+    "//third_party/blink/public:blink",
+    "//third_party/blink/public/common",
+    "//ui/gfx/geometry",
+    "//url",
+    "//v8",
   ]
 }
 
@@ -73,9 +102,7 @@ source_set("win") {
     "page_links_internal.h",
     "page_links_peek.cc",
     "page_links_session.cc",
-    "page_links_script.h",
     "page_theme.h",
-    "page_theme_script.h",
     "private_sessions.cc",
     "private_sessions.h",
     "profile_op_policy.h",
@@ -139,6 +166,7 @@ source_set("win") {
 
   deps = [
     ":launch_switches",
+    ":page_links_mojom",
     ":webui_bootstrap",
     "//ardia/desktop",
     "//third_party/icu",

@@ -275,6 +275,7 @@ inline constexpr char kThemeScript[] = R"JS((() => {
     clearTimeout(routeSettle);
     routeSettle = setTimeout(() => whenIdle(scheduleTheme), ROUTE_SETTLE_MS);
   });
+  api.resend = guard(resendTheme);
   let scrollSampleQueued = false;
   let scrolledPastTop = false;
   let scrollSettle = 0;

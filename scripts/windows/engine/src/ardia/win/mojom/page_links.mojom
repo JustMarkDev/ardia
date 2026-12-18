@@ -1,0 +1,13 @@
+module ardia_win.mojom;
+
+interface PageLinksHost {
+  Ready(bool need_config);
+  Send(string payload);
+};
+
+interface PageLinksAgent {
+  Configure(string json);
+  Sync(string json, bool rebind);
+  ResampleTheme();
+  Refuse(string json);
+};

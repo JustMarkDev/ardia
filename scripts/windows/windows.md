@@ -385,18 +385,19 @@ The bullets below that name the React Native app describe what it did, for an up
   Enter in the find field, so the bar ignores a submit within 250 ms of the Enter it came from (`submitRepeatsKey`).
   `find_opens` and `find_steps` in the hourly `usage_counts` count it on every platform. The engine's `find` call still
   ignores `findNext` (#1425), so reopening the bar on the same words moves one match on.
-- Peek opens as on the Mac. The engine host keeps a DevTools session of its own on each page and puts the Peek part of
-  ArdiaCore's page script into an isolated world of every web frame (`page_links.cc`): the page can't see the script
-  or its binding. It is registered for each new document (`Page.addScriptToEvaluateOnNewDocument` in that world, with
-  the binding scoped to it), so it is in place before a page that just woke from sleep or came by a cross-process
-  navigation takes input (engine `windows-engine-20261117-9`, #2198; the `engine links:` self-checks). A click on a link with the Peek key (`webView.setPeekModifier`), the Split key
+- Peek opens as on the Mac. At document start, `WinPageAgent` installs the link script in an isolated world in every
+  HTTP, HTTPS and file frame. Only the outermost main frame runs the theme sampler. The page can't see the script or
+  its binding. Frames sharing the primary main frame's process talk to the watched tab's `PageLinks` over associated
+  Mojo interfaces without opening DevTools; cross-process iframes are not bound to `PageLinksHost` yet, preserving the
+  prior DevTools session's trust boundary. The host sends the current settings when the script is ready and syncs live
+  same-process frames on tab adoption, renderer startup, prerender activation and back/forward cache restore.
+  A click on a link with the Peek key (`webView.setPeekModifier`), the Split key
   (`setSplitLinkModifier`), or a plain click to another site on a tab that peeks those (`setPeekOtherSiteTabs`), is
   cancelled and reported; the host checks it against the last real left mouse-up over that page and sends the Mac's
   `openWindow` (`peek` or `split`), or falls back as the Mac does. A tab the page opens itself carries `fromClick` only
   when the link script saw the user's own plain click on a `target=_blank` link to that address in the last two
   seconds, so a script's `window.open()` or `anchor.click()` never becomes a Peek, even during a user activation
   (ArdiaCore's page script also counts a `window.open()` during an activation; Windows doesn't).
-  Cross-site iframes run in their own process and their own DevTools target, so links in them don't peek yet.
   The Peek card's background is a surface painted beneath the Peek's page, so a Peek's page (`temporary`) keeps a
   cover that encloses it whole; anything over part of it still cuts it. A Peek belongs to its tab (#1361): while
   another tab shows, its card stays mounted and unseen, its page is hidden, and `PageCoverGate` (a plain pass-through
@@ -626,14 +627,13 @@ fuzz, and `chromium-win-ardia-layer-calls-mac-only`, `-external-protocol-dialog`
 `mac` line `chromium-safe-storage-one-key-for-every-data-dir`). The 35 Chromium files they touch pass `clang-cl
 -fsyntax-only` with their targets' flags.
 
-Nothing changes for the React Native Windows shell. A taken hook is a null pointer (or a `false` flag) until the
-desktop host sets it, which only the WebUI shell will. Guards that would change behavior on their own stay
-`IS_LINUX`, so Windows compiles stock code there:
+Shared hooks start as null pointers or `false` flags until a host sets them. The normal Windows host registers
+the page agent's browser interface for watched tabs. Other hooks and guards vary by patch.
 
 | Patch | On Windows |
 | --- | --- |
 | `-private-links`, `-navigation-hold-hook`, `-devtools-open-tab`, `-pip-in-window`, `-web-store-uninstall`, `-media-player-pip`, `-geolocation`, `-document-close` (its GN deps) | guards widened to `IS_LINUX \|\| IS_WIN` (`is_linux \|\| is_win`); null hooks, so stock until set |
-| `-page-agent` | the browser-side binder and `ISOLATED_WORLD_ID_ARDIA_PAGE` widened; the renderer agent (`//ardia/linux:page_agent`) stays Linux until Windows builds it |
+| `-page-agent` | `//ardia/win:page_agent` uses the shared browser-side binder and `ISOLATED_WORLD_ID_ARDIA_PAGE` for links and theme sampling |
 | `-shell-above-input`, `-companion-browsers`, `-window-minimum-size`, `-page-prompts`, `-page-status`, `-wheel-zoom`, `-unhandled-key`, `-action-popup-hook`, `-thin-scroll-bars` | no guards: null hooks |
 | `-background-windows` | taken without its launch-config half, now `chromium-linux-launch-config.patch` (`linux`); its `--ardia-background` check stays Linux |
 | `-auto-pip` | hooks taken; the feature switches it adds in `BasicStartupComplete` stay Linux |

@@ -13,7 +13,6 @@ namespace ardia_win {
 
 TabState* BindTab(content::WebContents* contents, std::string key) {
   if (!contents) return nullptr;
-  PageLinks::Watch(contents);
   WatchAutoplay(contents);
   ardia::desktop::DesktopTabObserverDelegate delegate;
   delegate.send = base::BindRepeating(&Emit);
@@ -36,7 +35,8 @@ TabState* BindTab(content::WebContents* contents, std::string key) {
         if (!links) return;
         if (!handle->IsSameDocument())
           links->FrameCommitted(handle->GetRenderFrameHost(),
-                                handle->IsServedFromBackForwardCache());
+                                handle->IsServedFromBackForwardCache() ||
+                                    handle->IsPrerenderedPageActivation());
         else
           links->ResampleTheme();
       },
@@ -51,7 +51,9 @@ TabState* BindTab(content::WebContents* contents, std::string key) {
       },
       base::Unretained(contents));
   delegate.watch_escape_shortcut = true;
-  return TabState::Attach(contents, std::move(key), std::move(delegate));
+  TabState* state = TabState::Attach(contents, std::move(key), std::move(delegate));
+  PageLinks::Watch(contents);
+  return state;
 }
 
 }

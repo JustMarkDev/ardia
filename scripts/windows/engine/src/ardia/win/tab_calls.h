@@ -17,8 +17,6 @@ namespace ardia_win {
 using ExtensionBrowserHook =
     base::RepeatingCallback<void(content::WebContents*)>;
 
-void UnmarkEngineDevTools(content::WebContents* contents);
-
 const content::DevToolsAgentHostClient* EngineDevToolsClient(
     content::WebContents* contents);
 

@@ -6,7 +6,6 @@
 #include "ardia/win/host.h"
 #include "ardia/win/page_links_internal.h"
 #include "ardia/win/tab_state.h"
-#include "base/json/json_writer.h"
 #include "base/logging.h"
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/web_contents.h"
@@ -16,7 +15,9 @@ namespace ardia_win {
 
 using namespace links;
 
-void PageLinks::PeekLink(const base::DictValue& data, int context, bool main) {
+void PageLinks::PeekLink(const base::DictValue& data,
+                         content::GlobalRenderFrameHostId frame_id,
+                         bool main) {
   const GURL url(Field(data, "url", kLongestUrl));
   const std::string key = Field(data, "key", 8);
   const bool other_site = key == kOtherSiteKey;
@@ -49,7 +50,7 @@ void PageLinks::PeekLink(const base::DictValue& data, int context, bool main) {
   }
   if (!refused.empty()) {
     LOG(WARNING) << "[ardia links] no peek: " << refused;
-    FallBack(data, url, context, refused);
+    FallBack(data, url, frame_id, refused);
     return;
   }
   up.used_seq = up.seq;
@@ -83,7 +84,7 @@ void PageLinks::PeekLink(const base::DictValue& data, int context, bool main) {
 
 void PageLinks::FallBack(const base::DictValue& data,
                          const GURL& url,
-                         int context,
+                         content::GlobalRenderFrameHostId frame_id,
                          const std::string& reason) {
   const std::string key = Field(data, "key", 8);
   if (key == kOtherSiteKey) {
@@ -91,7 +92,7 @@ void PageLinks::FallBack(const base::DictValue& data,
     refusal.Set("url", url.spec());
     refusal.Set("reason", reason);
     refusal.Set("follow", true);
-    Refuse(context, std::move(refusal));
+    Refuse(frame_id, std::move(refusal));
     return;
   }
   const int page_flag = LinkKeyFlags(key);
@@ -124,7 +125,7 @@ void PageLinks::FallBack(const base::DictValue& data,
     refusal.Set("url", url.spec());
     refusal.Set("reason", reason);
     refusal.Set("download", true);
-    Refuse(context, std::move(refusal));
+    Refuse(frame_id, std::move(refusal));
     return;
   }
   base::DictValue payload;
@@ -132,11 +133,6 @@ void PageLinks::FallBack(const base::DictValue& data,
   payload.Set("disposition", "background");
   payload.Set("userGesture", true);
   OpenWindow(std::move(payload));
-}
-
-void PageLinks::Refuse(int context, base::DictValue refusal) {
-  Evaluate(context, "ardiaPeek.refused(" +
-                        base::WriteJson(refusal).value_or("null") + ");");
 }
 
 void PageLinks::OpenWindow(base::DictValue payload) {

@@ -8,6 +8,7 @@ const header = read("../src/ardia/win/page_theme_script.h");
 const themeScript = header.slice(header.indexOf('R"JS(') + 5, header.indexOf(')JS"'));
 const macScript = read("../../../../crates/ardia-engine/src/page_script.js");
 const linkSession = read("../src/ardia/win/page_links_session.cc");
+const pageAgent = read("../src/ardia/win/renderer/win_page_agent.cc");
 const linkHeard = read("../src/ardia/win/page_links.cc");
 const tabState = read("../src/ardia/win/tab_state.cc");
 const desktopObserver = read("../../../../engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_tab_observer.cc");
@@ -316,8 +317,39 @@ test("a theme-color in a head that replaced the first one is still followed", ()
   ]);
 });
 
-test("the link session installs the sampler, caps messages and hands samples to the tab", () => {
-  assert.match(linkSession, /kLinkScript\) \+ "\\n" \+ kThemeScript/);
+test("resend sends the cached colour again when a tab is adopted", () => {
+  const env = page({ headerColor: "rgb(26, 43, 60)" });
+  env.run();
+  env.flush();
+  assert.deepEqual(env.themes(), [{ color: "#1A2B3C", source: "header" }]);
+  env.api().resend();
+  env.flush();
+  assert.deepEqual(env.themes(), [
+    { color: "#1A2B3C", source: "header" },
+    { color: "#1A2B3C", source: "header" },
+  ]);
+});
+
+test("the Windows renderer installs links in web frames and samples only the outermost page without DevTools", () => {
+  assert.doesNotMatch(linkSession, /DevToolsAgentHost|Page\.enable|Runtime\.enable|Runtime\.addBinding|Page\.addScriptToEvaluateOnNewDocument|Runtime\.evaluate/);
+  assert.match(pageAgent, /FromUtf8\(kLinkScript\)[\s\S]*?ExecuteScriptInIsolatedWorldAndReturnValue\(\s*ISOLATED_WORLD_ID_ARDIA_PAGE/);
+  const main = pageAgent.match(/if \(frame->IsOutermostMainFrame\(\)\) \{([\s\S]*?)\n    \}/)?.[1];
+  assert.match(main, /FromUtf8\(kThemeScript\)[\s\S]*?ExecuteScriptInIsolatedWorldAndReturnValue\(\s*ISOLATED_WORLD_ID_ARDIA_PAGE/);
+  assert.equal(pageAgent.match(/kThemeScript/g)?.length, 1);
+  assert.match(pageAgent, /Utf8Length\(isolate\) > links::kLongestMessage[\s\S]*?return;[\s\S]*?gin::V8ToString/);
+  assert.match(pageAgent, /json->size\(\) > links::kLongestMessage[\s\S]*?v8::JSON::Parse/);
+  assert.match(pageAgent, /IsPrerendering\(\)[\s\S]*?AddPostPrerenderingActivationStep/);
+  assert.match(pageAgent, /void SendFromJS\(gin::Arguments\* args\) \{\n\s+if \(Prerendering\(\)\) return;/);
+  assert.match(pageAgent, /if \(had_context && !resend_fn_\.IsEmpty\(\) && !Prerendering\(\)\) \{\n\s+Call\(resend_fn_, nullptr\);/);
+  assert.match(pageAgent, /void Sync\(const std::string& json, bool rebind\) override \{\n\s+auto alive = weak_factory_\.GetWeakPtr\(\);\n\s+if \(rebind\) host_\.reset\(\);/);
+  assert.match(pageAgent, /mojom::PageLinksHost\* GetHost\(\) \{\n\s+if \(!host_\.is_bound\(\)\) \{/);
+  assert.match(linkSession, /void PageLinks::ReattachForTest\(\) \{[\s\S]*?receivers_\.reset\(\);[\s\S]*?receivers_ = std::make_unique[\s\S]*?awaiting_reattach_ = true;[\s\S]*?SyncAllFrames\(true\);/);
+  assert.doesNotMatch(linkSession, /void PageLinks::ReattachForTest\(\) \{[\s\S]*?Note\("links attached"\)/);
+  assert.match(linkHeard, /frame->IsErrorDocument\(\)/);
+  assert.match(linkHeard, /PageLinks::FromWebContents\(contents\)->SyncAllFrames\(true\);/);
+});
+
+test("the link host caps messages before parsing and hands main-frame samples to the tab", () => {
   assert.match(linkHeard, /payload\.size\(\) > kLongestMessage/);
   assert.ok(linkHeard.indexOf("kLongestMessage") < linkHeard.indexOf("JSONReader::ReadDict(payload"), "the cap runs before parsing");
   assert.match(linkHeard, /\*kind == "theme" && frame->IsInPrimaryMainFrame\(\)/);

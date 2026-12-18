@@ -54,7 +54,6 @@
 #include "chrome/common/content_restriction.h"
 #include "chrome/common/pref_names.h"
 #include "components/blocked_content/popup_blocker_tab_helper.h"
-#include "components/performance_manager/public/decorators/page_live_state_decorator.h"
 #include "components/performance_manager/public/graph/graph.h"
 #include "components/performance_manager/public/graph/page_node.h"
 #include "components/performance_manager/public/performance_manager.h"
@@ -807,11 +806,6 @@ constexpr NamedMethod kMethods[] = {
     {"externalAppForget", &ExternalAppForgetCall},
 };
 
-}
-
-void UnmarkEngineDevTools(content::WebContents* contents) {
-  performance_manager::PageLiveStateDecorator::SetIsDevToolsOpen(contents,
-                                                                 false);
 }
 
 const content::DevToolsAgentHostClient* EngineDevToolsClient(

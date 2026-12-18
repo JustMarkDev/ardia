@@ -2007,7 +2007,8 @@ void Host::EmitOpened(base::DictValue payload,
   PageLinks* links = opener ? PageLinks::FromWebContents(opener) : nullptr;
   const bool linked = request && request->clicked() && links &&
                       links->TakeNewTabLink(
-                          {request->url(), contents->GetVisibleURL()});
+                          {request->url(), contents->GetVisibleURL()},
+                          request->initiator_frame());
   if (request && !linked && tries < kOpenRequestTries &&
       (!request->started() || request->clicked())) {
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
