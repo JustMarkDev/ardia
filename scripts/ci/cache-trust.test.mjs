@@ -27,6 +27,18 @@ test("no untrusted run in this repository can write a cache a trusted run restor
   assert.deepEqual(checkRepo(ROOT), []);
 });
 
+test("GPUI macOS lint uses its own main cache under the Rust save policy", () => {
+  const { jobs } = parse(readFileSync(new URL("../../.github/workflows/gpui.yml", import.meta.url), "utf8"));
+  const { steps } = jobs["macos-lint"];
+  const rust = steps.find((step) => step.uses === "./.github/actions/rust-env");
+  assert.equal(rust.with.cache_prefix, "gpui-macos-clippy-v2");
+  assert.equal(rust.with.fallback_cache_prefix, undefined);
+  const save = steps.find((step) => step.uses === "./.github/actions/rust-cache-save");
+  for (const key of ["key_prefix", "lock", "save", "main_scope"]) {
+    assert.equal(save.with[key], "${{ steps.env.outputs." + key + " }}");
+  }
+});
+
 test("Linux install containers save on main pushes and allow main dispatches for deb only", () => {
   const { steps } = parse(readFileSync(new URL("../../.github/workflows/linux.yml", import.meta.url), "utf8")).jobs["gpui-install"];
   const restore = steps.find((step) => step.id === "distro-cache");

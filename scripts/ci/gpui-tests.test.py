@@ -1604,6 +1604,29 @@ class RunnerTest(unittest.TestCase):
         totals = [load + sum(job.weight for job in shard) for load, shard in zip(loads, shards)]
         self.assertLessEqual(abs(totals[0] - totals[1]), gpui.LIBTEST_CHUNK_TESTS)
 
+    def test_two_windows_shards_balance_the_386_test_run_with_serial_harnesses(self):
+        sizes = {
+            "ardia-app": 169, "ardia-app-host": 2, "ardia-engine": 4, "ardia-fs": 14,
+            "ardia-import-readers": 2, "ardia-platform": 1, "ardia-shell": 1, "ardia-sync": 7,
+            "ardia-ui": 11, "gpui": 7, "gpui_windows": 163,
+        }
+        jobs = [
+            gpui.LibtestJob(pkg, pkg, Path(pkg), self.scratch, chunk)
+            for pkg, size in sizes.items()
+            for chunk in gpui.libtest_chunks([f"test{i}" for i in range(size)], gpui.LIBTEST_CHUNK_TESTS)
+        ]
+        jobs.append(gpui.LibtestJob("ardia-app", "integration", Path("integration"), self.scratch, list("abcd")))
+        jobs.append(gpui.LibtestJob("ardia-app", "ardia-app", Path("app"), self.scratch, ["shutdown_exit::test"]))
+        self.assertEqual((sum(len(job.names) for job in jobs), len(jobs)), (386, 102))
+        harnesses = gpui.windows_harnesses("focused", sizes)
+        loads = gpui.windows_shard_initial_loads(harnesses, sizes, 2)
+        self.assertEqual(loads, [23 * gpui.WINDOWS_TWO_SHARD_TESTS_PER_SECOND, 13 * gpui.WINDOWS_TWO_SHARD_TESTS_PER_SECOND])
+        shards = [gpui.shard_libtest_jobs(jobs, i, 2, initial_loads=loads) for i in (1, 2)]
+        self.assertCountEqual(shards[0] + shards[1], jobs)
+        attached, other = [sum(len(job.names) for job in shard) for shard in shards]
+        self.assertLess(attached, 128)
+        self.assertLessEqual(abs((23.5 + attached * 9.5 / 128) - (12.6 + other * 18 / 258)), 2)
+
     def test_windows_shards_split_every_chunk_exactly_once_and_share_one_build(self):
         jobs = [
             gpui.LibtestJob("ardia-app", "ardia_app", Path("a.exe"), self.scratch, [f"race_lab::r{i}"], race=True)
@@ -2063,7 +2086,7 @@ class RunnerTest(unittest.TestCase):
         result = json.loads((self.scratch / "hotpatch.json").read_text())
         self.assertIn(name, result["passed"])
         self.assertIn("ardia-hotpatch", gpui.MACOS_ONLY_TEST_CRATES)
-        self.assertIn("ardia-hotpatch", gpui.MACOS_CLIPPY_CRATES)
+        self.assertIn("ardia-hotpatch", gpui.planner_cfg_helpers().MACOS_CLIPPY_CRATES)
 
     def test_macos_scale_parts_match_the_parts_the_harness_knows(self):
         source = (gpui.REPO / "crates" / "ardia-ui" / "tests" / "scale.rs").read_text(encoding="utf-8")
@@ -3947,6 +3970,19 @@ class WindowsArchiveTest(unittest.TestCase):
         if legacy:
             return self.put(self.target / "deps" / f"lib{package}-{digest}.rlib")
         return self.put(unit / "out" / f"{package}-{digest}")
+
+    def test_lint_cache_prunes_superseded_units_and_keeps_live_dependencies(self):
+        old, needed, current = [self.cargo_unit("demo", number) for number in range(1, 4)]
+        consumer = self.cargo_unit("consumer", 4, dependencies=[2])
+        for path in (old, needed):
+            os.utime(path.parent.parent / "fingerprint/lib-core.json", (1, 1))
+        subprocess.run(
+            [sys.executable, "-I", str(gpui.REPO / "scripts/ci/gpui-tests.py"), "prune-lint"],
+            env={**os.environ, "CARGO_TARGET_DIR": str(self.target.parent)}, check=True,
+        )
+        self.assertFalse(old.exists())
+        for path in (needed, current, consumer):
+            self.assertTrue(path.exists(), path)
 
     def test_sticky_retention_covers_host_cross_and_verifier_targets_without_following_links(self):
         protected = self.put("cargo/registry/keep")

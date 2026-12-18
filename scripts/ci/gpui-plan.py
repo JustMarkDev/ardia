@@ -55,6 +55,7 @@ MOBILE_ONLY = frozenset({"ardia-mobile", "ardia-mobile-store", "ardia-uniffi-bin
 MOBILE_ONLY_PATHS = ("crates/ardia-mobile/*", "crates/ardia-mobile-store/*", "crates/ardia-uniffi-bindgen/*")
 ALL_OS = frozenset(BACKENDS)
 ALL_BUILDS = frozenset((os_name, test) for os_name in ALL_OS for test in (False, True))
+MACOS_CLIPPY_CRATES = frozenset({"ardia-webkit", "ardia-engine", "ardia-app", "ardia-hotpatch"})
 LINUX_SHARDS = 12
 WINDOWS_SHARDS = 5
 BRACE_TOKEN = re.compile(r'''[{}"']|/[*/]|b?r#*"|b"''')
@@ -798,6 +799,10 @@ def shard_list(names, max_shards, *, full=False):
     return list(range(1, count + 1))
 
 
+def macos_clippy_crates(packages):
+    return sorted(MACOS_CLIPPY_CRATES.intersection(packages))
+
+
 def plan(packages, paths, full=False, changes=None, land=False):
     packages = {path: pkg for path, pkg in packages.items() if pkg["name"] not in MOBILE_ONLY}
     paths = [path for path in paths if not matches(path, MOBILE_ONLY_PATHS)]
@@ -863,6 +868,7 @@ def plan(packages, paths, full=False, changes=None, land=False):
     ) if windows_any else set()
     linux_names = names_for("linux", linux_scope)
     macos_names = names_for("macos", macos_scope)
+    macos_lint = macos_clippy_crates(macos_names)
     windows_names = names_for("windows", windows_scope)
     if windows_any:
         windows_names.update(pkg["name"] for pkg in packages.values() if pkg["name"] == "gpui_windows")
@@ -891,6 +897,7 @@ def plan(packages, paths, full=False, changes=None, land=False):
         "linux_crates_csv": ",".join(sorted(linux_names)),
         "linux_unify_crates_csv": ",".join(sorted(linux_unify_names)),
         "linux_shards": linux_shards,
+        "macos_lint_crates_csv": ",".join(macos_lint) or "none",
         "macos_crates_csv": ",".join(sorted(macos_names)),
         "macos_unify_crates_csv": ",".join(sorted(macos_unify_names)),
         "windows_test_crates_csv": ",".join(sorted(windows_names)),
@@ -905,6 +912,7 @@ def plan(packages, paths, full=False, changes=None, land=False):
         "run_linux_portable": linux,
         "run_linux_os": linux_os,
         "run_macos": macos,
+        "run_macos_lint": bool(macos_lint),
         "run_macos_bundle": bundle,
         "run_windows_lint": windows_lint,
         "run_windows_tests": windows_tests_run,

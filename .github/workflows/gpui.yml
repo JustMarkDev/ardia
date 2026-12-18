@@ -24,6 +24,7 @@ on:
       - "scripts/windows/**"
       - "scripts/release/windows-*"
       - "scripts/ci/gpui-plan.py"
+      - "scripts/ci/gpui-plan.test.py"
       - "**/resources/**"
       - "**/icons/**"
       - "**/*.icns"
@@ -119,12 +120,14 @@ jobs:
       windows_unify_crates_csv: ${{ steps.scope.outputs.windows_unify_crates_csv }}
       windows_shards: ${{ steps.scope.outputs.windows_shards }}
       macos_crates_csv: ${{ steps.scope.outputs.macos_crates_csv }}
+      macos_lint_crates_csv: ${{ steps.scope.outputs.macos_lint_crates_csv }}
       macos_unify_crates_csv: ${{ steps.scope.outputs.macos_unify_crates_csv }}
       full: ${{ steps.scope.outputs.full }}
       run_planner_tests: ${{ steps.scope.outputs.run_planner_tests }}
       run_linux_portable: ${{ steps.scope.outputs.run_linux_portable }}
       run_linux_os: ${{ steps.scope.outputs.run_linux_os }}
       run_macos: ${{ steps.draft.outputs.macos == 'true' && steps.scope.outputs.run_macos == 'true' }}
+      run_macos_lint: ${{ steps.draft.outputs.macos == 'true' && steps.scope.outputs.run_macos_lint == 'true' }}
       run_macos_bundle: ${{ steps.draft.outputs.macos == 'true' && steps.scope.outputs.run_macos_bundle == 'true' }}
       macos_all_tests: ${{ steps.scope.outputs.macos_all_tests }}
       run_windows_lint: ${{ steps.scope.outputs.run_windows_lint }}
@@ -223,6 +226,7 @@ jobs:
             packages/sync
             scripts
             third_party
+      - run: python3 -IB scripts/ci/gpui-plan.test.py
       - run: python3 -IB scripts/ci/gpui-tests.test.py
 
   lint:
@@ -660,7 +664,8 @@ jobs:
     steps:
       - name: Parallel checkout
         run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - &macos-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           filter: blob:none
@@ -680,7 +685,8 @@ jobs:
             /scripts/ci/tune-runner.sh
             /scripts/ci/xcode-cache-build.sh
       - uses: ./.github/actions/tune-runner
-      - name: Check out macOS sources during Rust cache restore
+      - &start-macos-sources
+        name: Check out macOS sources during Rust cache restore
         env:
           MACOS_SOURCES: *gpui-sources
         run: |
@@ -738,11 +744,11 @@ jobs:
         with:
           cache_prefix: gpui-macos-v3
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
-          components: clippy
           nextest: "true"
           metal: "true"
           restore_times: "false"
-      - name: Finish macOS checkout and restore source timestamps
+      - &finish-macos-sources
+        name: Finish macOS checkout and restore source timestamps
         run: |
           set -euo pipefail
           status="$RUNNER_TEMP/sources.status"
@@ -751,7 +757,7 @@ jobs:
           [[ -f "$status" ]] || { echo "::error::macOS source checkout timed out"; exit 1; }
           [[ $(<"$status") == 0 ]] || { echo "::error::macOS source checkout failed"; exit 1; }
           python3 -I scripts/ci/gpui-cache-times.py restore "$GITHUB_SHA" target/gpui-source-times.json
-      - name: Clippy and native tests
+      - name: Native tests
         env:
           GPUI_MACOS_WARM: ${{ steps.env.outputs.main_lock_hit }}
           ALL_TESTS: ${{ needs.plan.outputs.macos_all_tests == 'true' && '--all-tests' || '' }}
@@ -765,7 +771,7 @@ jobs:
           . scripts/lib/releases.sh
           MACOSX_DEPLOYMENT_TARGET="$(app_version_setting ARDIA_MIN_MACOS)"
           export MACOSX_DEPLOYMENT_TARGET
-          args=(macos "$RUNNER_TEMP/macos.json" --crates "$GPUI_CRATES" --macos-clippy)
+          args=(macos "$RUNNER_TEMP/macos.json" --crates "$GPUI_CRATES")
           [ -n "$ALL_TESTS" ] && args+=("$ALL_TESTS")
           [ -n "$VISUAL" ] && args+=("$VISUAL")
           [ -n "$ATTACHED" ] && args+=("$ATTACHED")
@@ -791,13 +797,52 @@ jobs:
         with:
           path: ~/.cache/gpui-film-tools
           key: ${{ steps.brew-cache.outputs.cache-primary-key }}
-      - uses: ./.github/actions/rust-cache-save
+      - &save-macos-cache
+        uses: ./.github/actions/rust-cache-save
         with:
           key_prefix: ${{ steps.env.outputs.key_prefix }}
           lock: ${{ steps.env.outputs.lock }}
           save: ${{ steps.env.outputs.save }}
           main_scope: ${{ steps.env.outputs.main_scope }}
           crates: ${{ env.GPUI_CRATES }}
+
+  macos-lint:
+    name: GPUI lint (macOS)
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_macos_lint == 'true' }}
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_DEV_OPT_LEVEL: "0"
+      GPUI_CRATES: ${{ needs.plan.outputs.macos_lint_crates_csv }}
+    steps:
+      - name: Parallel checkout
+        run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
+      - *macos-checkout
+      - uses: ./.github/actions/tune-runner
+      - *start-macos-sources
+      - id: env
+        uses: ./.github/actions/rust-env
+        with:
+          cache_prefix: gpui-macos-clippy-v2
+          lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          components: clippy
+          metal: "true"
+          restore_times: "false"
+      - *finish-macos-sources
+      - name: macOS Clippy
+        run: |
+          . scripts/lib/releases.sh
+          MACOSX_DEPLOYMENT_TARGET="$(app_version_setting ARDIA_MIN_MACOS)"
+          export MACOSX_DEPLOYMENT_TARGET
+          scripts/gpui-checks.sh --crates "$GPUI_CRATES" clippy
+      - name: Prune superseded Clippy artifacts
+        if: steps.env.outputs.save == 'true'
+        run: python3 -I scripts/ci/gpui-tests.py prune-lint
+      - *save-macos-cache
 
   bundle:
     name: GPUI macOS bundle
@@ -1278,14 +1323,6 @@ jobs:
       - *start-defender
       - name: Fast Git checkout
         run: |
-          git config --global core.autocrlf false
-          git config --global core.fscache true
-          git config --global core.preloadindex true
-          git config --global checkout.workers 0
-          git config --system core.autocrlf false 2>/dev/null || true
-          git config --system core.fscache true 2>/dev/null || true
-          git config --system core.preloadindex true 2>/dev/null || true
-          git config --system checkout.workers 0 2>/dev/null || true
           {
             echo "GIT_CONFIG_COUNT=4"
             echo "GIT_CONFIG_KEY_0=core.autocrlf"
@@ -1304,6 +1341,11 @@ jobs:
           filter: blob:none
           sparse-checkout-cone-mode: false
           sparse-checkout: |
+            /scripts/ci/gpui-plan.py
+            /scripts/ci/gpui-tests.py
+      - name: Check out Windows sources during test download
+        env:
+          WINDOWS_SOURCES: |
             /scripts/ci/gpui-plan.py
             /scripts/ci/gpui-tests.py
             /crates/*/Cargo.toml
@@ -1325,11 +1367,29 @@ jobs:
             /scripts/linux/install.sh
             /scripts/linux/package.py
             /scripts/linux/linux_formats.py
+        run: |
+          set -euo pipefail
+          rm -f "$RUNNER_TEMP/sources.status"
+          cat > "$RUNNER_TEMP/sources.sh" <<'BASH'
+          rc=0
+          GIT_TERMINAL_PROMPT=0 git sparse-checkout set --no-cone --stdin <<< "$WINDOWS_SOURCES" || rc=$?
+          echo "$rc" > "$RUNNER_TEMP/sources.part"
+          mv "$RUNNER_TEMP/sources.part" "$RUNNER_TEMP/sources.status"
+          BASH
+          nohup bash "$RUNNER_TEMP/sources.sh" > "$RUNNER_TEMP/sources.log" 2>&1 </dev/null &
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: gpui-windows-tests
           path: ${{ runner.temp }}/gpui-windows-tests
       - *join-defender
+      - name: Finish Windows shard checkout
+        run: |
+          set -euo pipefail
+          status="$RUNNER_TEMP/sources.status"
+          until [[ -f "$status" || $SECONDS -ge 300 ]]; do sleep 0.25; done
+          cat "$RUNNER_TEMP/sources.log"
+          [[ -f "$status" ]] || { echo "::error::Windows source checkout timed out"; exit 1; }
+          [[ $(<"$status") == 0 ]] || { echo "::error::Windows source checkout failed"; exit 1; }
       - name: Map the build workspace path for compiled-in test paths
         shell: powershell
         run: |
@@ -1408,7 +1468,7 @@ jobs:
 
   coverage:
     name: GPUI crates
-    needs: [plan, planner-tests, lint, linux, linux-shards, macos, bundle, windows-lint, windows-shards]
+    needs: [plan, planner-tests, lint, linux, linux-shards, macos, macos-lint, bundle, windows-lint, windows-shards]
     if: ${{ always() && !cancelled() && needs.plan.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -1418,6 +1478,7 @@ jobs:
           PLANNER_TESTS_RESULT: ${{ needs.planner-tests.result }}
           LINT_RESULT: ${{ needs.lint.result }}
           MACOS_RESULT: ${{ needs.macos.result }}
+          MACOS_LINT_RESULT: ${{ needs.macos-lint.result }}
           LINUX_RESULT: ${{ needs.linux.result }}
           LINUX_SHARDS_RESULT: ${{ needs.linux-shards.result }}
           BUNDLE_RESULT: ${{ needs.bundle.result }}
@@ -1426,6 +1487,7 @@ jobs:
           NEED_PLANNER_TESTS: ${{ needs.plan.outputs.run_planner_tests }}
           NEED_LINUX: ${{ needs.plan.outputs.run_linux_portable }}
           NEED_MACOS: ${{ needs.plan.outputs.run_macos }}
+          NEED_MACOS_LINT: ${{ needs.plan.outputs.run_macos_lint }}
           NEED_BUNDLE: ${{ needs.plan.outputs.run_macos_bundle == 'true' && (github.event_name != 'push' || github.ref_type == 'tag') }}
           NEED_WINDOWS_LINT: ${{ needs.plan.outputs.run_windows_lint }}
         run: |
@@ -1448,6 +1510,7 @@ jobs:
           check_job "GPUI Linux (x64)" "$NEED_LINUX" "$LINUX_RESULT"
           check_job "GPUI Linux shards" true "$LINUX_SHARDS_RESULT"
           check_job "GPUI macOS (native)" "$NEED_MACOS" "$MACOS_RESULT"
+          check_job "GPUI lint (macOS)" "$NEED_MACOS_LINT" "$MACOS_LINT_RESULT"
           check_job "GPUI macOS bundle" "$NEED_BUNDLE" "$BUNDLE_RESULT"
           check_job "GPUI lint (Windows)" "$NEED_WINDOWS_LINT" "$WINDOWS_LINT_RESULT"
           check_job "GPUI Windows shards" true "$WINDOWS_SHARDS_RESULT"

@@ -153,13 +153,13 @@ WINDOWS_HARNESS_WEIGHTS = {
     ("ardia-app-host", "fake_engine"): 120,
 }
 WINDOWS_CHECKS_WEIGHT = 360
-WINDOWS_TWO_SHARD_TESTS_PER_SECOND = 16
+WINDOWS_TWO_SHARD_TESTS_PER_SECOND = 18
 WINDOWS_TWO_SHARD_HARNESS_SECONDS = {
-    ("gpui_platform", "attached_windows"): 20,
-    ("ardia-app", "refusal_dialog_attached"): 4,
-    ("ardia-app-host", "fake_engine"): 4,
+    ("gpui_platform", "attached_windows"): 23,
+    ("ardia-app", "refusal_dialog_attached"): 5,
+    ("ardia-app-host", "fake_engine"): 5,
 }
-WINDOWS_TWO_SHARD_CHECKS_SECONDS = 2
+WINDOWS_TWO_SHARD_CHECKS_SECONDS = 3
 LIBTEST_SECRET_SERVICE_WEIGHT = 8
 LIBTEST_CHUNK_CHARS = 12000
 LIBTEST_SLOW_SECONDS = 5
@@ -168,7 +168,6 @@ LIBTEST_OUTCOME = re.compile(r"^test (\S+)(?: - [a-z ]+)? \.\.\. (ok|FAILED|igno
 UTF8_OUTPUT = {"encoding": "utf-8", "errors": "replace"}
 LIBTEST_LIST_SUMMARY = re.compile(r"^(\d+) tests?, \d+ benchmarks?$", re.MULTILINE)
 MACOS_ATTACHED_HARNESSES = frozenset({("gpui_platform", "attached_macos")})
-MACOS_CLIPPY_CRATES = frozenset({"ardia-webkit", "ardia-engine", "ardia-app", "ardia-hotpatch"})
 MACOS_ONLY_TEST_CRATES = frozenset({"gpui_macos", "gpui_apple", "ardia-webkit", "ardia-hotpatch"})
 LINUX_TESTS_MANIFEST = "manifest.json"
 LINUX_TESTS_ARCHIVE = "linux-tests.tar.zst"
@@ -2584,7 +2583,7 @@ def run_macos(
         expected.add(f"{package}/{target}/@harness")
 
     headless, own_lane, serial, attached = split_macos_harnesses([pair for pair in harnesses if pair not in completed])
-    clippy_crates = sorted(set(packages) & MACOS_CLIPPY_CRATES) if macos_clippy and clippy_target_dir is None else []
+    clippy_crates = planner_cfg_helpers().macos_clippy_crates(packages) if macos_clippy and clippy_target_dir is None else []
     macos_linting = None
 
     def run_batch(batch):
@@ -2703,6 +2702,7 @@ def main():
     parser = argparse.ArgumentParser()
     subparsers = parser.add_subparsers(dest="command", required=True)
 
+    subparsers.add_parser("prune-lint")
     sticky_cmd = subparsers.add_parser("prune-sticky")
     sticky_cmd.add_argument("root", type=Path)
 
@@ -2764,7 +2764,9 @@ def main():
 
     args = parser.parse_args()
     os.chdir(REPO)
-    if args.command == "prune-sticky":
+    if args.command == "prune-lint":
+        prune_stale_artifacts(set(), cutoff=time.time() - 86400)
+    elif args.command == "prune-sticky":
         prune_sticky(args.root)
     elif args.command == "prune-package":
         prune_package(args.messages, args.target, args.profile)
