@@ -275,7 +275,7 @@ test("the Caches workflow prunes at least every half hour, since a cache over th
 
 test("each Linux install suite keeps only its own latest main package cache", () => {
   const { newestOnly, mainOnly } = cachesOptions();
-  const suites = ["rpm-fedora", "rpm-alma", "rpm-opensuse", "flatpak-ubuntu", "flatpak-fedora"];
+  const suites = ["deb", "rpm-fedora", "rpm-alma", "rpm-opensuse", "flatpak-ubuntu", "flatpak-fedora"];
   const caches = suites.flatMap((suite, i) => {
     const key = `linux-distro-v1-${suite}-2026-`;
     return [

@@ -1407,7 +1407,6 @@ jobs:
         with:
           out_dir: ${{ runner.temp }}/gpui-ubo
       - id: distro-cache
-        if: matrix.suite != 'deb'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ardia-distro-${{ matrix.suite }}
@@ -1569,7 +1568,9 @@ jobs:
           export ARDIA_PREFETCHED_IMAGES="${prefetched[*]}"
           case "$SUITE" in
             deb)
+              export ARDIA_DEB_APT_CACHE_DIR="$HOME/.cache/ardia-distro-$SUITE"
               timeout -k 1m 15m scripts/linux/deb-install-test.sh "$out/Ardia-$VERSION-linux-$CPU.deb"
+              echo "tested=true" >> "$GITHUB_OUTPUT"
               ;;
             rpm-*)
               timeout -k 1m 25m scripts/linux/rpm-install-test.sh "$out/Ardia-$VERSION-linux-$CPU.rpm" "$prepared"
@@ -1600,7 +1601,7 @@ jobs:
               ;;
           esac
       - id: distro-packages
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.install.outputs.tested == 'true' && steps.distro-cache.outputs.cache-hit != 'true'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && matrix.suite == 'deb')) && github.ref == 'refs/heads/main' && steps.install.outputs.tested == 'true' && steps.distro-cache.outputs.cache-hit != 'true'
         run: |
           distro="$HOME/.cache/ardia-distro-$SUITE"
           sudo find "$distro" -depth ! -type d ! \( -type f \( -name '*.deb' -o -name '*.rpm' \) ! -iname 'ardia-*.rpm' \) -delete
@@ -1610,7 +1611,7 @@ jobs:
           if [ "$(du -sm "$distro" | cut -f1)" -le 250 ] && [ -n "$(ls -A "$distro")" ]; then
             echo "save=true" >> "$GITHUB_OUTPUT"
           fi
-      - if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.distro-packages.outputs.save == 'true'
+      - if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && matrix.suite == 'deb')) && github.ref == 'refs/heads/main' && steps.distro-packages.outputs.save == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ardia-distro-${{ matrix.suite }}

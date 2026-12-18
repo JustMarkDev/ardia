@@ -27,7 +27,7 @@ test("no untrusted run in this repository can write a cache a trusted run restor
   assert.deepEqual(checkRepo(ROOT), []);
 });
 
-test("Linux install containers only save distro packages on main pushes", () => {
+test("Linux install containers save on main pushes and allow main dispatches for deb only", () => {
   const { steps } = parse(readFileSync(new URL("../../.github/workflows/linux.yml", import.meta.url), "utf8")).jobs["gpui-install"];
   const restore = steps.find((step) => step.id === "distro-cache");
   assert.match(restore.uses, /^actions\/cache\/restore@/);
@@ -36,8 +36,15 @@ test("Linux install containers only save distro packages on main pushes", () => 
   assert.equal(save.with.key, "${{ steps.distro-cache.outputs.cache-primary-key }}");
   for (const step of [steps.find((step) => step.id === "distro-packages"), save]) {
     assert.equal(evaluate(step.if, "pull_request"), false);
-    assert.equal(evaluate(step.if, "workflow_dispatch"), false);
-    assert.match(step.if, /github\.ref == 'refs\/heads\/main' &&/);
+    const ready = step.if.replace("steps.install.outputs.tested", "'true'")
+      .replace("steps.distro-cache.outputs.cache-hit", "'false'").replace("steps.distro-packages.outputs.save", "'true'");
+    const main = ready.replace("github.ref", "'refs/heads/main'");
+    for (const suite of ["deb", "rpm-fedora", "flatpak-ubuntu"]) {
+      const condition = main.replace("matrix.suite", `'${suite}'`);
+      assert.equal(evaluate(condition, "push"), true);
+      assert.equal(evaluate(condition, "workflow_dispatch"), suite === "deb");
+    }
+    assert.equal(evaluate(ready.replace("github.ref", "'refs/heads/topic'"), "workflow_dispatch"), false);
   }
 });
 

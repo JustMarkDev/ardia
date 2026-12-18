@@ -686,6 +686,17 @@ test("Linux install checkout includes the engine key inputs, packaging files and
   assert.deepEqual(selected("gpui-install", [...inputs, "crates/ardia-app/src/main.rs", "third_party/gpui/Cargo.toml"]), inputs);
 });
 
+test("Linux deb installs use the weekly distro cache and prefetch both images while packaging", () => {
+  const { steps } = YAML.parse(workflow("linux.yml")).jobs["gpui-install"];
+  const restore = steps.find((step) => step.id === "distro-cache");
+  assert.equal(restore.if, undefined);
+  assert.equal(restore.with.path, "~/.cache/ardia-distro-${{ matrix.suite }}");
+  const run = steps.find((step) => step.id === "install").run;
+  assert.match(run, /deb\) pull_images=\(debian:13 ubuntu:24\.04\)[\s\S]*docker pull -q "\$img".* &[\s\S]*package\.py .* --deb /);
+  assert.match(run, /export ARDIA_DEB_APT_CACHE_DIR="\$HOME\/\.cache\/ardia-distro-\$SUITE"\s+timeout .*deb-install-test\.sh .*\n\s+echo "tested=true" >> "\$GITHUB_OUTPUT"/);
+  assert.match(steps.find((step) => step.id === "distro-packages").if, /steps\.install\.outputs\.tested == 'true' && steps\.distro-cache\.outputs\.cache-hit != 'true'/);
+});
+
 test("Windows sparse checkouts keep build inputs separate from packaging and smoke inputs", (t) => {
   const { jobs } = YAML.parse(workflow("windows.yml"));
   const checkout = (id) => jobs[id].steps.find((step) => step.uses?.startsWith("actions/checkout@")).with;

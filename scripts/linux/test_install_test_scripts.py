@@ -23,6 +23,7 @@ work_dir=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -e)
+      if [ "$2" = KEEP_APT_ARCHIVES=1 ]; then keep_archives=1; fi
       if [[ "$2" == CHECK=* ]]; then
         bash -n -c "${{2#CHECK=}}" || exit 2
         echo CHECK >> "$SCRIPTS_SEEN"
@@ -43,6 +44,11 @@ while [ $# -gt 0 ]; do
     bash)
       if [ "$2" = -c ]; then
         bash -n -c "$3" || exit 2
+        if [ -n "${{mounts[/pkg/ardia.deb]:-}}" ]; then
+          if [ -n "${{mounts[/var/cache/apt/archives]:-}}" ]; then [ "${{keep_archives:-}}" = 1 ] || exit 64; fi
+          echo "${{mounts[/var/cache/apt/archives]:-}}" > "$HOME/$image.cache"
+          printf '%s' "$3" > "$HOME/$image.check"
+        fi
         echo bash -c >> "$SCRIPTS_SEEN"
         if [ -n "$work_dir" ] && [[ "$3" == *test-repo-build.sh* ]]; then
           mkdir -p "$work_dir/served/good/v1.0.0" "$work_dir/served/older" "$work_dir/served/keys"
@@ -66,7 +72,7 @@ while [ $# -gt 0 ]; do
     python3)
       echo python3 >> "$SCRIPTS_SEEN"
       exit 0 ;;
-    *) shift ;;
+    *) image=$1; shift ;;
   esac
 done
 exit 64
@@ -78,7 +84,7 @@ SCRIPTS = {
 }
 
 
-def run_with_stub_engine(script, package, root, repo=False):
+def run_with_stub_engine(script, package, root, repo=False, **env):
     tools = root / 'bin'
     tools.mkdir()
     for name in HOST_TOOLS:
@@ -100,7 +106,7 @@ def run_with_stub_engine(script, package, root, repo=False):
     result = subprocess.run(
         ['/usr/bin/env', 'bash', str(script), str(root / package)],
         cwd=root,
-        env={'PATH': str(tools), 'HOME': str(root), 'SCRIPTS_SEEN': str(seen), 'MOUNTS_SEEN': str(mounts)},
+        env={'PATH': str(tools), 'HOME': str(root), 'SCRIPTS_SEEN': str(seen), 'MOUNTS_SEEN': str(mounts), **env},
         capture_output=True,
         text=True,
         timeout=60,
@@ -123,8 +129,29 @@ class InstallTestScriptTests(unittest.TestCase):
                 result, seen, mounts = run_with_stub_engine(HERE / name, package, pathlib.Path(scratch))
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertEqual(sorted(seen), sorted(expected), result.stdout + result.stderr)
-                if name != 'deb-install-test.sh':
+                if name == 'deb-install-test.sh':
+                    self.assertNotIn('/var/cache/apt/archives', mounts)
+                else:
                     self.assertIn('/install-test-deps.sh', mounts)
+
+    def test_deb_apt_archives_are_kept_separately_for_each_image(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = pathlib.Path(scratch)
+            cache = root / 'apt archives'
+            result, _, _ = run_with_stub_engine(HERE / 'deb-install-test.sh', 'ardia.deb', root, ARDIA_DEB_APT_CACHE_DIR=str(cache))
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            for image in ('debian:13', 'ubuntu:24.04'):
+                archives = cache / image.replace(':', '-')
+                self.assertEqual((root / f'{image}.cache').read_text().strip(), str(archives.resolve()))
+                self.assertTrue(archives.is_dir())
+                check = (root / f'{image}.check').read_text()
+                setup, install = check.split('apt-get update -qq')
+                self.assertIn('force-unsafe-io > /etc/dpkg/dpkg.cfg.d/99-unsafe-io', setup)
+                self.assertIn('rm -f /etc/apt/apt.conf.d/docker-clean', setup)
+                self.assertIn('APT::Keep-Downloaded-Packages "true";', setup.splitlines())
+                self.assertIn('Binary::apt::APT::Keep-Downloaded-Packages "true";', setup.splitlines())
+                self.assertLess(install.index('apt-get satisfy'), install.index('snapshot >/tmp/before'))
+                self.assertIn('diff -u /tmp/before /tmp/after', install)
 
     @unittest.skipUnless(shutil.which('flatpak'), 'needs flatpak')
     def test_release_bundles_the_exported_flatpak_and_writes_its_checksum(self):

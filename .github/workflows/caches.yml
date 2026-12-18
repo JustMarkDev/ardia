@@ -129,6 +129,7 @@ jobs:
           --newest-only apt-v1-ubuntu-24.04-x86_64-linux-install-rpm-
           --newest-only apt-v1-ubuntu-24.04-x86_64-linux-install-flatpak-
           --main-only linux-distro-v1-
+          --newest-only linux-distro-v1-deb-
           --newest-only linux-distro-v1-rpm-fedora-
           --newest-only linux-distro-v1-rpm-alma-
           --newest-only linux-distro-v1-rpm-opensuse-

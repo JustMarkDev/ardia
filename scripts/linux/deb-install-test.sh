@@ -16,7 +16,8 @@ ubuntu:24.04; ubuntu:24.04 also gets the apparmor package first, so its run
 covers the profile. apt retries each download 5 times and each image pull is
 tried 3 times, so one network flake does not fail the test. Images named in
 ARDIA_PREFETCHED_IMAGES (space-separated, set by CI after it pulls them) are
-not pulled again.'
+not pulled again. Set ARDIA_DEB_APT_CACHE_DIR to retain downloaded packages
+in separate debian-13 and ubuntu-24.04 directories for the default images.'
 
 case "${1:-}" in
   -h|--help) echo "$usage"; exit 0 ;;
@@ -33,6 +34,14 @@ engine=$(command -v docker || command -v podman || true)
 check='
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
+echo force-unsafe-io > /etc/dpkg/dpkg.cfg.d/99-unsafe-io
+if [ "${KEEP_APT_ARCHIVES:-}" = 1 ]; then
+  rm -f /etc/apt/apt.conf.d/docker-clean
+  cat >/etc/apt/apt.conf.d/99-keep-archives <<EOF
+APT::Keep-Downloaded-Packages "true";
+Binary::apt::APT::Keep-Downloaded-Packages "true";
+EOF
+fi
 echo "Acquire::Retries \"5\";" > /etc/apt/apt.conf.d/80-retries
 fail() { echo "FAIL $*"; exit 1; }
 snapshot() {
@@ -42,10 +51,11 @@ snapshot() {
   find /var/lib/dpkg/info -name "ardia*" | sort
 }
 apt-get update -qq
+echo "apt-get update finished at ${SECONDS}s"
 if [ "$WITH_APPARMOR" = 1 ]; then apt-get install -y -qq --no-install-recommends apparmor >/dev/null; fi
 apt-get satisfy -y -qq --no-install-recommends "$(dpkg-deb -f /pkg/ardia.deb Depends)" >/tmp/deps.log 2>&1 \
   || { cat /tmp/deps.log; fail "the dependencies do not resolve"; }
-echo "ok   dependencies resolve"
+echo "ok   dependencies resolve at ${SECONDS}s"
 version=$(dpkg-deb -f /pkg/ardia.deb Version)
 dpkg-deb -R /pkg/ardia.deb /tmp/prerename
 lib=/tmp/prerename/usr/lib/ardia
@@ -159,6 +169,7 @@ apt-get purge -y -qq ardia >/dev/null
 snapshot >/tmp/after
 diff -u /tmp/before /tmp/after || fail "apt purge changed the files above"
 echo "ok   apt purge leaves nothing behind"
+echo "Install suite finished at ${SECONDS}s"
 '
 
 logs=$(mktemp -d)
@@ -180,7 +191,13 @@ for i in "${!images[@]}"; do
       echo "FAIL $image: could not pull it"
       exit 1
     fi
-    if ! "$engine" run --rm -e WITH_APPARMOR=$with_apparmor -v "$deb:/pkg/ardia.deb:ro" "$image" bash -c "$check"; then
+    args=(--rm -e WITH_APPARMOR=$with_apparmor -v "$deb:/pkg/ardia.deb:ro")
+    if [ -n "${ARDIA_DEB_APT_CACHE_DIR:-}" ] && [[ "$image" == debian:13 || "$image" == ubuntu:24.04 ]]; then
+      archives="$ARDIA_DEB_APT_CACHE_DIR/${image/:/-}"
+      mkdir -p "$archives"
+      args+=(-e KEEP_APT_ARCHIVES=1 -v "$(realpath "$archives"):/var/cache/apt/archives")
+    fi
+    if ! "$engine" run "${args[@]}" "$image" bash -c "$check"; then
       echo "FAIL $image"
       exit 1
     fi
