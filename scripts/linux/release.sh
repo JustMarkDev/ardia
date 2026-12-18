@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-usage='usage: scripts/linux/release.sh <version> [--cpu x64|arm64] [--engine exact|nearest|<dir>] [--app-lib <path>] [--ubo-dir <dir>] [--update-verify <path>] [--out <dir>] [--update-key <pem>] [--defer-flatpak-bundle <repo-dir>] [--allow-dirty] [--skip-smoke]
+usage='usage: scripts/linux/release.sh <version> [--cpu x64|arm64] [--engine exact|nearest|<dir>] [--app-lib <path>] [--ubo-dir <dir>] [--update-verify <path>] [--out <dir>] [--update-key <pem>] [--defer-flatpak-bundle <repo-dir> | --flatpak-only <repo-dir> | --external-flatpak] [--allow-dirty] [--skip-smoke]
 
 Builds the Linux GPUI release of Ardia <version> (a -nightly.<n> version is
 a nightly), the Linux counterpart of scripts/release.sh: it fetches the engine,
@@ -31,6 +31,8 @@ manifest Ardia-<version>-linux-update.txt (scripts/linux/sign-update.mjs).
   --defer-flatpak-bundle DIR
                        export the Flatpak OSTree repository to DIR instead of
                        running flatpak build-bundle synchronously
+  --flatpak-only DIR   stage the same release inputs and export only the Flatpak repository
+  --external-flatpak   package the other formats while a separate job builds the Flatpak
   --allow-dirty        build with uncommitted changes (a test build, never a release)
   --skip-smoke         skip scripts/linux/smoke-gpui.mjs
   -h, --help           show this help'
@@ -89,6 +91,7 @@ ubo_dir=""
 update_verify=""
 out=""
 defer_flatpak_repo=""
+flatpak_mode=all
 allow_dirty=0
 skip_smoke=0
 update_key=${LINUX_UPDATE_KEY_FILE:-}
@@ -102,7 +105,16 @@ while [ $# -gt 0 ]; do
     --update-verify) [ $# -ge 2 ] || die "--update-verify needs a file"; update_verify=$2; shift 2 ;;
     --out) [ $# -ge 2 ] || die "--out needs a directory"; out=$2; shift 2 ;;
     --update-key) [ $# -ge 2 ] || die "--update-key needs a PEM file"; update_key=$2; shift 2 ;;
-    --defer-flatpak-bundle) [ $# -ge 2 ] || die "--defer-flatpak-bundle needs a directory"; defer_flatpak_repo=$2; shift 2 ;;
+    --defer-flatpak-bundle|--flatpak-only|--external-flatpak)
+      [ "$flatpak_mode" = all ] || die "choose one Flatpak mode"
+      flatpak_mode=$1
+      shift
+      if [ "$flatpak_mode" != --external-flatpak ]; then
+        [ -n "${1:-}" ] || die "$flatpak_mode needs a directory"
+        defer_flatpak_repo=$1
+        shift
+      fi
+      ;;
     --allow-dirty) allow_dirty=1; shift ;;
     --skip-smoke) skip_smoke=1; shift ;;
     -*) echo "$usage" >&2; exit 64 ;;
@@ -172,6 +184,9 @@ release_output_entry() {
   return 1
 }
 
+if [ "$flatpak_mode" = --flatpak-only ]; then
+  [ -n "$out" ] && [ ! -e "$out" ] || die "--flatpak-only requires a fresh --out directory"
+fi
 out=${out:-$root/dist/$version/linux$suffix}
 if [ -e "$out" ]; then
   [ -d "$out" ] || die "$out is not a directory"
@@ -271,6 +286,10 @@ stage_args=(
   --stage-only "$stage_root"
 )
 python3 scripts/linux/package.py "${stage_args[@]}" "${cli_args[@]}" >/dev/null
+if [ "$flatpak_mode" = --flatpak-only ]; then
+  python3 scripts/linux/linux_formats.py from-dir --cpu "$cpu" --dir "$stage_root" --version "$version" --flatpak-repo "$defer_flatpak_repo"
+  exit 0
+fi
 start_bg "$out/package-build.log" python3 scripts/linux/package.py \
   --from-stage "$stage_root" \
   --version "$version" \
@@ -298,7 +317,9 @@ else
 fi
 flatpak_built=1
 flatpak_pid=""
-if command -v flatpak >/dev/null && command -v flatpak-builder >/dev/null; then
+if [ "$flatpak_mode" = --external-flatpak ]; then
+  defer_flatpak_repo="linux-flatpak-export-$cpu"
+elif command -v flatpak >/dev/null && command -v flatpak-builder >/dev/null; then
   if [ -n "$defer_flatpak_repo" ]; then
     if [ -e "$defer_flatpak_repo" ]; then
       [ -d "$defer_flatpak_repo" ] || die "--defer-flatpak-bundle $defer_flatpak_repo is not a directory"

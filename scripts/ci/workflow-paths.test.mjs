@@ -607,7 +607,6 @@ test("Linux GPUI consumers wait only for their own architecture's build", () => 
     ["gpui-verify", "gpui-x64", ["gate", "identity"]],
     ["gpui-install", "gpui-x64", ["gate", "identity"]],
     ["gpui-verify-arm64", "gpui-arm64", ["gate", "identity"]],
-    ["release-flatpak-arm64", "gpui-arm64", ["identity"]],
   ]) {
     assert.deepEqual(jobs[id].needs, [...prerequisites, build], id);
     assert.ok(jobs[id].if.includes(`needs.${build}.result == 'success'`), id);
@@ -618,6 +617,115 @@ test("Linux GPUI consumers wait only for their own architecture's build", () => 
     assert.equal(jobs[arm64].env.CPU, "arm64");
     assert.doesNotMatch(JSON.stringify([jobs[x64], jobs[arm64]]), /matrix\.cpu/);
   }
+});
+
+test("Linux releases fan out from each compiler to native packaging and Flatpak export on free runners", () => {
+  const { jobs, on } = YAML.parse(workflow("linux.yml"));
+  const { jobs: release } = YAML.parse(workflow("release.yml"));
+  for (const key of ["version", "build"]) assert.equal(on.workflow_call.outputs[key].value, "${{ jobs.identity.outputs." + key + " }}");
+  for (const [cpu, runner] of [["x64", "ubuntu-24.04"], ["arm64", "ubuntu-24.04-arm"]]) {
+    const build = jobs[`gpui-${cpu}`];
+    assert.equal(build.name, `Linux GPUI (${cpu})`);
+    assert.doesNotMatch(JSON.stringify(build.steps), /apt-install\.sh|release\.sh|flatpak|fetch-engine|actions\/ubo|actions\/cache/);
+    const upload = build.steps[build.steps.findIndex((step) => step.id === "build") + 1];
+    assert.equal(upload.with.name, "linux-ci-bins-${{ env.CPU }}");
+    assert.doesNotMatch(upload.if, /RELEASE_MODE/);
+    const packages = jobs[`release-packages-${cpu}`];
+    const flatpak = jobs[`release-flatpak-${cpu}`];
+    for (const job of [packages, flatpak]) {
+      assert.equal(job["runs-on"], runner);
+      assert.deepEqual(job.needs, ["identity", `gpui-${cpu}`]);
+      assert.ok(job.if.includes("inputs.version != ''") && job.if.includes(`needs.gpui-${cpu}.result == 'success'`));
+      assert.equal(job.env.CPU, cpu);
+      assert.equal(job.steps.find((step) => step.uses?.startsWith("actions/download-artifact@")).with.name, upload.with.name);
+      assert.ok(job.steps.some((step) => step.run?.includes('chmod +x "$RUNNER_TEMP/linux-bins/ardia-update-verify"')));
+    }
+    const verify = packages.steps.find((step) => step.id === "release-build").run;
+    assert.match(verify, /--external-flatpak/);
+    const staged = packages.steps.find((step) => step.with?.name === `linux-release-${cpu}`);
+    assert.match(staged.if, /steps\.release-build\.outputs\.wayland == 'success'/);
+    assert.match(staged.with.path, /provenance\.txt/);
+    assert.match(verify, /timed smoke-tar[\s\S]+timed smoke-wayland/);
+    assert.doesNotMatch(verify, /--nearest|bundle-flatpak|--allow-host-glibc/);
+    assert.ok(flatpak.steps.some((step) => step.run?.includes("--flatpak-only")));
+    const bundle = cpu === "x64" ? flatpak : jobs["release-bundle-arm64"];
+    assert.equal(bundle["runs-on"], "ubuntu-24.04");
+    assert.ok(bundle.steps.some((step) => step.run?.includes("scripts/linux/bundle-release.sh")));
+    if (cpu === "arm64") assert.deepEqual(bundle.needs, ["identity", "release-flatpak-arm64"]);
+    const assemble = jobs[`release-assemble-${cpu}`];
+    assert.ok(assemble.needs.includes(`release-packages-${cpu}`));
+    assert.ok(assemble.needs.includes(cpu === "x64" ? "release-flatpak-x64" : "release-bundle-arm64"));
+  }
+  assert.equal(jobs["release-assemble-x64"].steps, jobs["release-assemble-arm64"].steps);
+  assert.match(jobs["release-bundle-arm64"].if, /!inputs\.defer_flatpak/);
+  assert.ok(!release["linux-arm64"].with.defer_flatpak);
+  assert.doesNotMatch(JSON.stringify(release["linux-arm64-flatpak"]), /bundle-flatpak/);
+  for (const [id, name] of [["linux-sign", "linux"], ["linux-rpm-sign", "linux-rpm-unsigned"], ["linux-arm64-sign", "linux-arm64"], ["linux-arm64-flatpak", "linux-arm64-flatpak"]]) {
+    assert.equal(release[id].steps.find((step) => step.uses?.startsWith("actions/download-artifact@")).with.name, name);
+    assert.ok(release.publish.needs.includes(id));
+  }
+});
+
+test("Linux release assembly preserves package checksums and replaces deferred Flatpak provenance on success or omission", (t) => {
+  const { jobs } = YAML.parse(workflow("linux.yml"));
+  const { steps } = jobs["release-assemble-x64"];
+  const uploads = new Map(steps.filter((step) => step.uses?.startsWith("actions/upload-artifact@")).map((step) => [step.with.name, step.with.path]));
+  const linux = uploads.get("linux${{ env.SUFFIX }}").split("\n");
+  for (const format of [".tar.xz", ".deb", ".rpm", ".AppImage", ".flatpak", ".src.tar.gz", ".tar.gz"]) {
+    const asset = linux.find((path) => path.endsWith(format) && (format !== ".tar.gz" || path.includes("/ardia-cli-")));
+    assert.ok(asset && linux.includes(asset + ".sha256"), format);
+  }
+  assert.match(uploads.get("linux-arm64-flatpak-repo"), /\*\.sha256[\s\S]*provenance.txt[\s\S]*flatpak-repo.tar/);
+  assert.match(uploads.get("linux-arm64-flatpak"), /\.flatpak\.sha256[\s\S]*flatpak-provenance.txt/);
+  assert.match(uploads.get("linux-rpm-unsigned"), /\.rpm\.sha256/);
+  assert.match(uploads.get("linux-manifest${{ env.SUFFIX }}"), /\*\.sha256[\s\S]*provenance.txt/);
+  const dir = mkdtempSync(join(tmpdir(), "linux-release-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const exportRun = jobs["release-flatpak-x64"].steps.find((step) => step.name === "Export the native Flatpak repository").run;
+  const extractEngine = exportRun.match(/python3 -I - "\$ENGINE_DIR" >"\$RUNNER_TEMP\/flatpak-engine\.txt" <<'PY'\n[\s\S]+?\nPY/)?.[0];
+  assert.ok(extractEngine, "Flatpak export records its resolved engine identity");
+  const engineDir = join(dir, "engine");
+  mkdirSync(engineDir);
+  writeFileSync(join(engineDir, "manifest.json"), JSON.stringify({ engine_key: "k123", source_commit: "c456", chromium_version: "136.0.0.1" }));
+  const recorded = spawnSync("bash", ["-euo", "pipefail", "-c", extractEngine], {
+    cwd: dir,
+    env: { ...process.env, ENGINE_DIR: engineDir, RUNNER_TEMP: dir },
+  });
+  assert.equal(recorded.status, 0, recorded.stderr.toString());
+  const matchingEngine = readFileSync(join(dir, "flatpak-engine.txt"), "utf8");
+  assert.equal(matchingEngine, "engine_key=k123\nengine_commit=c456\nchromium=136.0.0.1\n");
+  const finalize = steps.find((step) => step.name === "Finalize Flatpak provenance").run;
+  const baseProvenance = [
+    "engine key k123 (exact, this commit's k123), from /tmp/eng",
+    "engine source commit c456",
+    "chromium 136.0.0.1",
+    "package def  tarball",
+    "flatpak deferred: repo",
+    "cli ghi  cli",
+    "",
+  ].join("\n");
+  for (const line of ["flatpak abc  Ardia-1.0.0-linux-x64.flatpak", "flatpak dropped: build failed"]) {
+    writeFileSync(join(dir, "provenance.txt"), baseProvenance);
+    writeFileSync(join(dir, "flatpak-provenance.txt"), line + "\n");
+    writeFileSync(join(dir, "flatpak-engine.txt"), matchingEngine);
+    const result = spawnSync("bash", ["-c", finalize], { cwd: dir });
+    assert.equal(result.status, 0, result.stderr.toString());
+    assert.equal(readFileSync(join(dir, "provenance.txt"), "utf8"), baseProvenance.replace("flatpak deferred: repo\n", "") + `${line}\n`);
+  }
+  writeFileSync(join(dir, "provenance.txt"), baseProvenance);
+  writeFileSync(join(dir, "flatpak-provenance.txt"), "flatpak abc  Ardia-1.0.0-linux-x64.flatpak\n");
+  writeFileSync(join(dir, "flatpak-engine.txt"), "engine_key=other\nengine_commit=c456\nchromium=136.0.0.1\n");
+  writeFileSync(join(dir, "Ardia-1.0.0-linux-x64.flatpak"), "bundle");
+  writeFileSync(join(dir, "Ardia-1.0.0-linux-x64.flatpak.sha256"), "abc  Ardia-1.0.0-linux-x64.flatpak\n");
+  const mismatch = spawnSync("bash", ["-c", finalize], { cwd: dir, env: { ...process.env, GITHUB_RUN_ID: "42" } });
+  assert.equal(mismatch.status, 0, mismatch.stderr.toString());
+  assert.equal(existsSync(join(dir, "Ardia-1.0.0-linux-x64.flatpak")), false);
+  assert.match(readFileSync(join(dir, "provenance.txt"), "utf8"), /flatpak dropped: engine identity did not match the native release in run 42/);
+  rmSync(join(dir, "flatpak-provenance.txt"), { force: true });
+  writeFileSync(join(dir, "provenance.txt"), baseProvenance);
+  const missing = spawnSync("bash", ["-c", finalize], { cwd: dir, env: { ...process.env, GITHUB_RUN_ID: "43" } });
+  assert.equal(missing.status, 0, missing.stderr.toString());
+  assert.match(readFileSync(join(dir, "provenance.txt"), "utf8"), /flatpak dropped: Flatpak build failed in run 43/);
 });
 
 test("Linux verification joins both displays and reports failures in X11 then Wayland order", (t) => {

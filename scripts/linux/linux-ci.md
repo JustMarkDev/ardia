@@ -148,19 +148,23 @@ package job red after almost every merge.
     `engine/ardiacore-linux/tests`.
 
   On failure it uploads every check's log.
-- **`gpui-x64`.** In order, it:
-  1. reads the version from `version.env` (the `identity` job), or takes the release's version;
-  2. restores the uBlock Origin that the `ubo` job prepared with `crates/ardia-app/resources/ubo.sh`;
-  3. builds `libardia_app_host.so` from `crates/ardia-app-host` against glibc 2.28 with
-     `scripts/linux/build-gpui.sh`, and `ardia-update-verify` beside it, at once;
-  4. fetches the engine (cached per engine key and table): the exact one for a release, else the nearest;
-  5. runs `scripts/linux/package.py --out <engine> --app-lib <libardia_app_host.so>
+- **`gpui-x64` and `gpui-arm64`.** The paid runners compile `libardia_app_host.so` and `ardia-update-verify`
+  in parallel, then upload `linux-ci-bins-<cpu>`. Each architecture starts its own consumers immediately.
+- **Releases.** On free native Ubuntu runners, `release-packages-<cpu>` and `release-flatpak-<cpu>` independently
+  stage the same binaries, exact engine, pinned CLI and uBlock Origin with `release.sh`. The first builds and checks
+  the native packages while the second exports the Flatpak repository. Both bundles run on free x64 Ubuntu.
+  The x64 export job also runs the Flatpak install and DRM tests alongside bundling. The arm64 export job passes
+  its repository to `release-bundle-arm64`. The assembly jobs join the results and record the bundle checksum or
+  omission in provenance. The release caller checks the arm64 bundle before publishing.
+- **Packaging and verification.** The free jobs run these checks according to the selected depth and CPU.
+  1. Restore uBlock Origin and fetch the exact engine for a release or the nearest for CI.
+  2. Run `scripts/linux/package.py --out <engine> --app-lib <libardia_app_host.so>
      --content-blocker <uBlock Origin> --update-verify <path> --deb <path>
      --rpm <path> --appimage <path> --fast` (a release runs `scripts/linux/release.sh`, which also adds `--version` and
      the pinned `ardia` command). `--fast` compresses every format at its quickest level (`xz -0`, a zstd `-1` `.deb`,
      AppImage and `.rpm`), since CI packages are tested and thrown away; `release.sh` never passes it, so releases keep
-     `xz -6`, `dpkg-deb -Zxz`, zstd 19 squashfs and `w19T.zstdio`. package.py prints how long each format took;
-  6. runs `scripts/linux/smoke-gpui.mjs` on the tarball under Xvfb and, at the same time, on a headless sway with
+     `xz -6`, `dpkg-deb -Zxz`, zstd 19 squashfs and `w19T.zstdio`. package.py prints how long each format took.
+  3. Run `scripts/linux/smoke-gpui.mjs` on the tarball under Xvfb and, at the same time, on a headless sway with
      `--wayland` (each with its own display, scratch data folder and output folder): the layout, then `hello`, `status`, a loaded tab,
      that tab's solid-colour page on the X screen (`scripts/linux/screen_color.py` reads the root window; a tab can
      finish loading while its page never draws) and `quit` over `ArdiaControl.sock` (layout only while the engine
@@ -174,15 +178,15 @@ package job red after almost every merge.
      still stops the recorder and keeps what it filmed. A Wayland stage that aims the cursor after a layout change (leaving full
      screen) waits until grim shows the page back where it was, never only for the page's own viewport report: the
      hosted page reports its new size before the app's next commit moves its subsurface, and sway routes the warp,
-     and the button that follows it, by the layout it shows at that moment;
-  7. on a full run or a release, writes the Flathub files for that tarball (`linux_formats.py flathub`, screenshots
-     pinned to the run's commit), lints the manifest with Flathub's `flatpak-builder-lint` (its image pinned by digest)
-     and validates the metainfo offline with that image's `appstreamcli`; a failure fails a full run and only warns
-     in a release, which doesn't ship these files;
-  8. installs the `.deb` with `scripts/linux/deb-install-test.sh` in Debian 13 and Ubuntu 24.04 containers
+     and the button that follows it, by the layout it shows at that moment.
+  4. On a full run or a release, write the Flathub files for that tarball (`linux_formats.py flathub`, screenshots
+     pinned to the run's commit), lint the manifest with Flathub's `flatpak-builder-lint` (its image pinned by digest)
+     and validate the metainfo offline with that image's `appstreamcli`; a failure fails a full run and only warns
+     in a release, which doesn't ship these files.
+  5. Install the `.deb` with `scripts/linux/deb-install-test.sh` in Debian 13 and Ubuntu 24.04 containers
      (dependencies resolve, every library is found, `chrome-sandbox` is setuid root, the AppArmor profile only where
-     the 4.0 ABI is, `apt purge` leaves nothing); a failure fails the job;
-  9. uploads the packages, their SHA-256 files and `provenance.txt` as the `linux` artifact, and the smoke report,
+     the 4.0 ABI is, `apt purge` leaves nothing); a failure blocks CI or drops the release .deb.
+  6. Upload the packages, their SHA-256 files and `provenance.txt` as the `linux` artifact, and the smoke report,
      with both smoke videos and their `recorder.log`, as `smoke-gpui-linux-x64`, for 14 days.
 - **Distribution packages.** On full non-release runs, the six `gpui-install` jobs start host apt after restoring
   its cache. Only that step passes eatmydata through sudo. Artifact downloads, other cache restores and container

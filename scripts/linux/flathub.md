@@ -216,5 +216,5 @@ scripts/linux/flatpak-install-test.sh flathub-submission/ardia.flatpak
 ```
 
 The only remaining note is appstream's pedantic `cid-contains-uppercase-letter`: the id is `dev.ardia.Ardia`, as
-Flathub's own naming rules allow, and Flathub ignores pedantic notes. The Linux workflow's `gpui-x64` job lints the
-manifest with the same image (pinned by digest) and validates the metainfo offline on every full run.
+Flathub's own naming rules allow, and Flathub ignores pedantic notes. The Linux workflow's `gpui-install` and `release-packages-x64` jobs lint the
+manifest with the same image (pinned by digest) and validate the metainfo offline on every full run.
