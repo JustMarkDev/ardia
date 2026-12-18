@@ -3,6 +3,8 @@ description: Restores the pinned Rust toolchain main cached and the Cargo cache 
 inputs:
   cache_prefix:
     required: true
+  fallback_cache_prefix:
+    default: ""
   lock_hash:
     required: true
   cache_path:
@@ -61,6 +63,7 @@ runs:
       shell: bash
       env:
         PREFIX: ${{ inputs.cache_prefix }}
+        FALLBACK_PREFIX: ${{ inputs.fallback_cache_prefix }}
         XCODE: ${{ steps.xcode.outputs.build }}
         LOCK: ${{ inputs.lock_hash }}
         TOOLCHAIN: ${{ inputs.toolchain }}
@@ -70,8 +73,7 @@ runs:
         if [ -z "$channel" ] && [ -f rust-toolchain.toml ]; then
           channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
         fi
-        base=$PREFIX
-        if [ -n "$XCODE" ]; then base="$base-$XCODE"; fi
+        suffix="${XCODE:+-$XCODE}-rust-${channel:-default}"
         if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then
           main_scope="main-$LOCK-$(date -u +%Y%m%d)"
         else
@@ -94,8 +96,11 @@ runs:
           fi
         fi
         {
-          echo "base=$base-rust-${channel:-default}"
-          echo "legacy=$base-$LOCK"
+          echo "base=$PREFIX$suffix"
+          if [ -n "${FALLBACK_PREFIX:-}" ]; then
+            echo "fallback_base=$FALLBACK_PREFIX$suffix"
+          fi
+          echo "legacy=$PREFIX${XCODE:+-$XCODE}-$LOCK"
           echo "main_scope=$main_scope"
         } >> "$GITHUB_OUTPUT"
     - name: Exclude Rust and the workspace from Windows Defender
@@ -199,6 +204,8 @@ runs:
           ${{ steps.key.outputs.base }}-main-${{ inputs.lock_hash }}-
           ${{ steps.key.outputs.base }}-main-
           ${{ steps.key.outputs.legacy }}-main-
+          ${{ steps.key.outputs.fallback_base && format('{0}-main-{1}-', steps.key.outputs.fallback_base, inputs.lock_hash) || '' }}
+          ${{ steps.key.outputs.fallback_base && format('{0}-main-', steps.key.outputs.fallback_base) || '' }}
     - id: policy
       shell: bash
       env:
@@ -255,7 +262,7 @@ runs:
                 why="main has no cache of this toolchain in this runner's cache yet"
               else
                 save=true
-                why="this pull request changes the lockfile or toolchain"
+                why="the restored cache belongs to a different job or lockfile"
               fi
               ;;
             *)

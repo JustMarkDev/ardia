@@ -328,6 +328,50 @@ test("gpui.yml combines the draft policy and independent macOS scopes", () => {
   assert.match(text, /case "\$labels" in \*'"full-ci"'\* \| \*'"land"'\*\) ;; \*\) macos=false ;; esac/);
 });
 
+test("GPUI bundles can reuse native main artifacts and still save their own PR cache", (t) => {
+  const { macos, bundle } = YAML.parse(workflow("gpui.yml")).jobs;
+  const inputs = (job) => job.steps.find((step) => step.id === "env").with;
+  assert.equal(inputs(bundle).fallback_cache_prefix, inputs(macos).cache_prefix);
+  assert.equal(inputs(bundle).lock_hash, inputs(macos).lock_hash);
+  for (const name of ["CARGO_INCREMENTAL", "CARGO_PROFILE_DEV_DEBUG", "CARGO_PROFILE_DEV_OPT_LEVEL", "CARGO_PROFILE_DEV_CODEGEN_UNITS"]) {
+    assert.equal(macos.env[name], bundle.env[name], name);
+  }
+  assert.match(macos.steps.find((step) => step.env?.GPUI_MACOS_WARM).run, /MACOSX_DEPLOYMENT_TARGET=.*app_version_setting ARDIA_MIN_MACOS/);
+
+  const action = YAML.parse(repoFile(".github/actions/rust-env/action.yml"));
+  const step = (id) => action.runs.steps.find((item) => item.id === id);
+  assert.equal(step("key").env.FALLBACK_PREFIX, "${{ inputs.fallback_cache_prefix }}");
+  assert.equal(step("policy").env.BASE, "${{ steps.key.outputs.base }}");
+  assert.equal(bundle.steps.find((item) => item.uses === "./.github/actions/rust-cache-save").with.key_prefix, "${{ steps.env.outputs.key_prefix }}");
+  const dir = mkdtempSync(join(tmpdir(), "gpui-bundle-cache-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const output = join(dir, "outputs");
+  function run(id, env) {
+    writeFileSync(output, "");
+    const result = spawnSync("bash", ["-c", step(id).run], {
+      cwd: dir, encoding: "utf8",
+      env: { PATH: process.env.PATH, GITHUB_OUTPUT: output, RUNNER_ENVIRONMENT: "self-hosted", LOCK: "abc", ...env },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    return Object.fromEntries(readFileSync(output, "utf8").trim().split("\n").map((line) => line.split("=")));
+  }
+  const key = (FALLBACK_PREFIX) => run("key", { PREFIX: inputs(bundle).cache_prefix, FALLBACK_PREFIX, XCODE: "27A9275", TOOLCHAIN: "1.100.0" });
+  assert.equal(key(action.inputs.fallback_cache_prefix.default).fallback_base, undefined);
+  const { base, fallback_base } = key(inputs(bundle).fallback_cache_prefix);
+  assert.equal(base, "gpui-bundle-macos-v2-27A9275-rust-1.100.0");
+  assert.equal(fallback_base, "gpui-macos-v3-27A9275-rust-1.100.0");
+  const restore = step("cache").with["restore-keys"].trim().split("\n");
+  assert.match(restore.at(-3), /outputs\.legacy/);
+  assert.match(restore.at(-2), /fallback_base && format\('\{0\}-main-\{1\}-', steps.key.outputs.fallback_base, inputs.lock_hash\)/);
+  assert.match(restore.at(-1), /fallback_base && format\('\{0\}-main-', steps.key.outputs.fallback_base\)/);
+  const policy = (MATCHED, SAME_REPO = "true") => run("policy", {
+    BASE: base, MATCHED, EVENT: "pull_request", SAME_REPO, HIT: "false", RESTORE_CARGO_CACHE: "true",
+  });
+  assert.deepEqual(policy(`${fallback_base}-main-abc-tree`), { save: "true", main_lock_hit: "false" });
+  assert.deepEqual(policy(`${base}-main-abc-tree`), { save: "false", main_lock_hit: "true" });
+  assert.equal(policy(`${fallback_base}-main-abc-tree`, "false").save, "false");
+});
+
 test("gpui.yml uploads a dmg of the selected macOS bundle and GPUI crates requires it", () => {
   const text = workflow("gpui.yml");
   const bundle = text.match(/^  bundle:\n((?: {4}[^\n]*\n|\n)+)/m)?.[1];

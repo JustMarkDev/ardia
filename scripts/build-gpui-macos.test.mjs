@@ -22,7 +22,7 @@ function dryRun(t, ...extra) {
   return result.stdout;
 }
 
-function makeFakeTools(binDir, { failActool = false } = {}) {
+function makeFakeTools(binDir, { failActool = false, build = false } = {}) {
   const writeTool = (name, body) => {
     const file = join(binDir, name);
     writeFileSync(file, `#!/usr/bin/env bash\nset -euo pipefail\n${body}\n`);
@@ -53,6 +53,15 @@ exit 1`,
   writeTool("install_name_tool", `exit 0`);
   writeTool("codesign", `exit 0`);
   writeTool("curl", `exit 1`);
+  if (build) {
+    writeTool("cargo", `cd "$CARGO_TARGET_DIR"
+for dir in gpui-ubol-webkit gpui-hsts-preload gpui-ubo/ubo; do
+  until [[ -d "$dir" ]]; do
+    (( SECONDS < 10 )) || { echo "Cargo never saw $dir" >&2; exit 1; }
+    sleep 0.05
+  done
+done`);
+  }
 }
 
 function realPackage(t, extra, opts = {}) {
@@ -67,14 +76,22 @@ function realPackage(t, extra, opts = {}) {
   writeFileSync(join(debugDir, "ardia"), "stub-ardia");
   chmodSync(join(debugDir, "ardia"), 0o755);
   makeFakeTools(binDir, opts);
-  const result = spawnSync("bash", [bundler, "--no-framework", "--skip-build", "--out", out, ...extra], {
+  const result = spawnSync("bash", [bundler, "--no-framework", ...(opts.build ? [] : ["--skip-build"]), "--out", out, ...extra], {
     cwd: root,
     encoding: "utf8",
-    env: { ...process.env, CARGO_TARGET_DIR: target, PATH: `${binDir}:${process.env.PATH}` },
+    env: { ...process.env, CI: "1", CARGO_TARGET_DIR: target, PATH: `${binDir}:${process.env.PATH}` },
   });
   assert.equal(result.status, 0, result.stderr);
   return { app: join(out, "Ardia.app"), stderr: result.stderr };
 }
+
+test("Cargo sees all three resource builds and failed downloads still warn and package offline", onMac, (t) => {
+  const { app, stderr } = realPackage(t, [], { build: true });
+  assert.match(stderr, /the WebKit content rules could not be built; WebKit tabs have no ad blocking/);
+  assert.match(stderr, /the HSTS preload list could not be built; WebKit tabs upgrade only known hosts/);
+  assert.match(stderr, /uBlock Origin could not be prepared; the app has no content blocker/);
+  assert.ok(existsSync(join(app, "Contents/MacOS/ardia")));
+});
 
 function plistValue(app, key) {
   const result = spawnSync("/usr/libexec/PlistBuddy", ["-c", `Print :${key}`, join(app, "Contents/Info.plist")], {

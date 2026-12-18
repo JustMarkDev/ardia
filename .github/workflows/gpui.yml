@@ -635,6 +635,8 @@ jobs:
       CARGO_TERM_COLOR: never
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_DEV_OPT_LEVEL: "0"
+      CARGO_PROFILE_DEV_CODEGEN_UNITS: "128"
       CARGO_PROFILE_TEST_DEBUG: "0"
       CARGO_PROFILE_TEST_OPT_LEVEL: "0"
       CARGO_PROFILE_TEST_CODEGEN_UNITS: "128"
@@ -707,6 +709,9 @@ jobs:
           UNIFY_CRATES: ${{ steps.env.outputs.main_lock_hit == 'true' && needs.plan.outputs.full != 'true' && needs.plan.outputs.macos_unify_crates_csv || '' }}
           PRUNE_STALE: ${{ steps.env.outputs.save == 'true' && '--prune-stale-executables' || '' }}
         run: |
+          . scripts/lib/releases.sh
+          MACOSX_DEPLOYMENT_TARGET="$(app_version_setting ARDIA_MIN_MACOS)"
+          export MACOSX_DEPLOYMENT_TARGET
           args=(macos "$RUNNER_TEMP/macos.json" --crates "$GPUI_CRATES" --macos-clippy)
           [ -n "$ALL_TESTS" ] && args+=("$ALL_TESTS")
           [ -n "$VISUAL" ] && args+=("$VISUAL")
@@ -766,6 +771,7 @@ jobs:
         uses: ./.github/actions/rust-env
         with:
           cache_prefix: gpui-bundle-macos-v2
+          fallback_cache_prefix: gpui-macos-v3
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
           metal: "true"
       - run: GPUI_CHECKS_OUT="$RUNNER_TEMP/gpui-app" scripts/gpui-checks.sh bundle

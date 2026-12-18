@@ -532,6 +532,35 @@ build_icon() {
   rm -rf "$(dirname "$iconset")"
 }
 
+cleanup() {
+  [[ $dry -eq 1 ]] && return 0
+  wait
+  if [[ -n "$staging_root" && -d "$staging_root" ]]; then
+    rm -rf "$staging_root"
+  fi
+  if [[ $holding_swap -eq 1 ]]; then
+    rmdir "$swap_lock" 2>/dev/null || true
+  fi
+}
+trap cleanup EXIT
+
+ubol_command=(env UBOL_VENDOR_DIR="$ubol_vendor" bash "$crate/resources/ubol-webkit.sh")
+ubol_pid=""
+hsts_command=(env HSTS_VENDOR_DIR="$hsts_vendor" bash "$crate/resources/hsts-preload.sh")
+hsts_pid=""
+ubo_command=(env UBO_VENDOR_DIR="$ubo_vendor" bash "$crate/resources/ubo.sh")
+ubo_pid=""
+
+wait_or_prepare() {
+  local pid="$1"
+  shift
+  if [[ -n "$pid" ]]; then
+    wait "$pid"
+  else
+    "$@"
+  fi
+}
+
 if [[ $skip_build -eq 0 ]]; then
   say "building ardia-app ($profile${rust_target:+, $rust_target})"
   if [[ -n "$rust_target" ]] && command -v rustup >/dev/null; then
@@ -558,6 +587,14 @@ if [[ $skip_build -eq 0 ]]; then
   fi
   deployment_target="${MACOSX_DEPLOYMENT_TARGET:-$(app_version_setting ARDIA_MIN_MACOS)}"
   [[ -n "$deployment_target" ]] || fail "version.env has no ARDIA_MIN_MACOS for the binaries to link for"
+  if [[ $dry -eq 0 ]]; then
+    "${ubol_command[@]}" &
+    ubol_pid=$!
+    "${hsts_command[@]}" &
+    hsts_pid=$!
+    "${ubo_command[@]}" &
+    ubo_pid=$!
+  fi
   run ${slot[@]+"${slot[@]}"} env ${empty_rustflags_unset[@]+"${empty_rustflags_unset[@]}"} CARGO_TARGET_DIR="$target_dir" ${release_rustflags[@]+"${release_rustflags[@]}"} ARDIA_LINK_CHROMIUM_FRAMEWORK="$link_fw" MACOSX_DEPLOYMENT_TARGET="$deployment_target" cargo "${cargo_flags[@]}" --manifest-path "$repo/Cargo.toml"
 fi
 if [[ $dry -eq 0 && ! -x "$binary" ]]; then
@@ -584,17 +621,6 @@ if [[ $dry -eq 0 && $dev_fast -eq 0 ]]; then
     printf 'build-gpui-macos: warning: no node, so the pre-main library check (scripts/release/gpui-premain-dylibs.mjs) was skipped\n' >&2
   fi
 fi
-
-cleanup() {
-  [[ $dry -eq 1 ]] && return 0
-  if [[ -n "$staging_root" && -d "$staging_root" ]]; then
-    rm -rf "$staging_root"
-  fi
-  if [[ $holding_swap -eq 1 ]]; then
-    rmdir "$swap_lock" 2>/dev/null || true
-  fi
-}
-trap cleanup EXIT
 
 take_swap_lock() {
   local tries=0
@@ -625,21 +651,21 @@ for shim in libardia_translate.dylib libardia_popovers.dylib; do
   fi
 done
 embed_webkit_rules() {
-  if ! UBOL_VENDOR_DIR="$ubol_vendor" bash "$crate/resources/ubol-webkit.sh"; then
+  if ! wait_or_prepare "$ubol_pid" "${ubol_command[@]}"; then
     printf 'build-gpui-macos: warning: the WebKit content rules could not be built; WebKit tabs have no ad blocking\n' >&2
   elif [[ -f "$ubol_vendor/rules/rulesets.json" ]]; then
     rsync -a --delete "$ubol_vendor/rules/" "$contents/Resources/ContentRules/"
   fi
-  if ! HSTS_VENDOR_DIR="$hsts_vendor" bash "$crate/resources/hsts-preload.sh"; then
+  if ! wait_or_prepare "$hsts_pid" "${hsts_command[@]}"; then
     printf 'build-gpui-macos: warning: the HSTS preload list could not be built; WebKit tabs upgrade only known hosts\n' >&2
   elif [[ -d "$hsts_vendor/hosts" ]]; then
     rsync -a --delete "$hsts_vendor/hosts/" "$contents/Resources/HSTS/"
   fi
 }
 if [[ $dry -eq 1 ]]; then
-  run env UBOL_VENDOR_DIR="$ubol_vendor" bash "$crate/resources/ubol-webkit.sh"
+  run "${ubol_command[@]}"
   run rsync -a --delete "$ubol_vendor/rules/" "$contents/Resources/ContentRules/"
-  run env HSTS_VENDOR_DIR="$hsts_vendor" bash "$crate/resources/hsts-preload.sh"
+  run "${hsts_command[@]}"
   run rsync -a --delete "$hsts_vendor/hosts/" "$contents/Resources/HSTS/"
 else
   embed_webkit_rules
@@ -704,7 +730,7 @@ fi
 
 embed_ublock() {
   local extensions="$contents/Resources/Extensions"
-  if ! UBO_VENDOR_DIR="$ubo_vendor" bash "$crate/resources/ubo.sh"; then
+  if ! wait_or_prepare "$ubo_pid" "${ubo_command[@]}"; then
     printf 'build-gpui-macos: warning: uBlock Origin could not be prepared; the app has no content blocker\n' >&2
     return 0
   fi
@@ -717,7 +743,7 @@ embed_ublock() {
 }
 
 if [[ $dry -eq 1 ]]; then
-  run env UBO_VENDOR_DIR="$ubo_vendor" bash "$crate/resources/ubo.sh"
+  run "${ubo_command[@]}"
   run rsync -a --delete "$ubo_vendor/ubo/ext/" "$contents/Resources/Extensions/ublock/"
 else
   embed_ublock
