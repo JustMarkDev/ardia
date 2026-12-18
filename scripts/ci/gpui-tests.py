@@ -335,7 +335,7 @@ def cargo_units(directory, active):
             yield unit, key, fingerprint, dependencies, selected
 
 
-def stale_cargo_units(directories, active):
+def stale_cargo_units(directories, active, unused_lib_tests=()):
     units = {}
     current = set()
     replaced = set()
@@ -351,7 +351,9 @@ def stale_cargo_units(directories, active):
     candidates = {}
     needed = []
     for unit, (key, fingerprint, dependencies) in units.items():
-        if key in replaced and unit not in current:
+        _, package, target, _, _ = key
+        unused = package in unused_lib_tests and target.startswith("test-lib-")
+        if (key in replaced or unused) and unit not in current:
             candidates.setdefault(fingerprint, []).append(unit)
         else:
             needed.extend(dependencies)
@@ -361,12 +363,12 @@ def stale_cargo_units(directories, active):
     return {unit for group in candidates.values() for unit in group}
 
 
-def prune_stale_artifacts(active, directories=None):
+def prune_stale_artifacts(active, directories=None, *, unused_lib_tests=()):
     if not active:
         return
     debug = target_root() / "debug"
     try:
-        stale = stale_cargo_units(directories or [debug], active)
+        stale = stale_cargo_units(directories or [debug], active, unused_lib_tests)
         legacy = {}
         for unit in stale:
             if unit.parent.name == ".fingerprint":
@@ -409,7 +411,7 @@ def prune_windows_compiler_outputs(debug):
                 if not entry.is_file(follow_symlinks=False):
                     continue
                 size = entry.stat().st_size
-                if entry.name.endswith((".d", ".rcgu.o")):
+                if entry.name.endswith((".d", ".rcgu.o", ".rcgu.obj")):
                     os.unlink(entry.path)
                     reclaimed += size
                 else:
@@ -857,12 +859,57 @@ def text_has_platform_cfg(text, platform):
     return False
 
 
+def preceding_outer_attrs(text, pos):
+    cursor = pos
+    while cursor > 0:
+        end = cursor
+        while end > 0 and text[end - 1].isspace():
+            end -= 1
+        if end == 0 or text[end - 1] != "]":
+            break
+        depth = 0
+        idx = end - 1
+        while idx >= 0:
+            ch = text[idx]
+            if ch == "]":
+                depth += 1
+            elif ch == "[":
+                depth -= 1
+                if depth == 0:
+                    break
+            idx -= 1
+        if depth != 0 or idx == 0 or text[idx - 1] != "#":
+            break
+        cursor = idx - 1
+    return text[cursor:pos]
+
+
+def windows_modules_may_have_tests(prefixes, mod_prefixes, inline):
+    sources = list(inline)
+    starts = tuple(prefixes)
+    for path, bases in mod_prefixes.items():
+        for base in bases:
+            if (base + "::").startswith(starts):
+                sources.append((base, path.read_text(encoding="utf-8")))
+    resolved = {base + "::" for base, _ in sources}
+    if not prefixes <= resolved:
+        return True
+    for base, text in sources:
+        if re.search(r"!|#(?!\[(?:cfg\(|path\s*=))", text):
+            return True
+        for child in re.findall(r"\bmod\s+(\w+)\s*;", text):
+            if f"{base}::{child}::" not in resolved:
+                return True
+    return False
+
+
 def scan_source_tree(root, platform):
     planner = planner_cfg_helpers()
     cfg_attr = re.compile(r'#(!?)\[cfg(_attr)?\(([^\]]+)\)\]')
     mod_after = re.compile(r'\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*[;{]')
     prefixes = set()
     direct_tests = set()
+    inline = []
     if not root.exists():
         return prefixes, direct_tests
     files = [root] if root.is_file() else sorted(root.rglob("*.rs"))
@@ -884,7 +931,8 @@ def scan_source_tree(root, platform):
                 attrs, name = match.groups()
                 if "cfg_attr" not in attrs:
                     continue
-                if any(targets != planner.ALL_OS and selects_platform(targets, platform) for _, targets in planner.module_paths(attrs)):
+                paths = planner.module_paths(attrs, test_only=platform == "windows")
+                if any(targets != planner.ALL_OS and selects_platform(targets, platform) for _, targets in paths):
                     prefixes.update(f"{owner}::" for owner in owners(match.start(), name))
         for match in cfg_attr.finditer(text):
             inner, conditional, condition = match.groups()
@@ -894,12 +942,17 @@ def scan_source_tree(root, platform):
                 condition = planner.first_arg(condition)
             if not selects_platform(planner.cfg_platforms(condition), platform):
                 continue
+            if platform == "windows" and "test" in condition and ("windows", True) not in planner.cfg_builds(condition):
+                continue
             if inner:
                 prefixes.update(f"{base}::" if base else "" for base in bases)
                 break
             followed = mod_after.match(text, match.end())
             if followed:
-                prefixes.update(f"{owner}::" for owner in owners(match.start(), followed.group(1)))
+                for owner in owners(match.start(), followed.group(1)):
+                    prefixes.add(f"{owner}::")
+                    if platform == "windows" and followed[0].endswith("{"):
+                        inline.append((owner, preceding_outer_attrs(text, match.start()) + followed[0][:-1] + brace_body(text, followed.end() - 1)))
         if "macro_rules!" in text and f'cfg!(target_os = "{platform}")' in text:
             prefixes.update(f"{base}::" if base else "" for base in bases)
         for match in TEST_FN.finditer(text):
@@ -913,6 +966,9 @@ def scan_source_tree(root, platform):
             body = brace_body(text, open_pos) if open_pos != -1 else ""
             if text_has_platform_cfg(body, platform) or (platform == "windows" and re.search(r'include_str!\("[^"]*scripts/(windows/|release/windows-)', body)):
                 direct_tests.update((owner, fn_name) for owner in owners(match.start()))
+    if platform == "windows" and root.name == "src" and prefixes and "" not in prefixes and not direct_tests:
+        if not windows_modules_may_have_tests(prefixes, mod_prefixes, inline):
+            prefixes.clear()
     return prefixes, direct_tests
 
 
@@ -1956,7 +2012,8 @@ def build_windows_tests(
     print(pack_windows_tests(files, archive, root), end="", flush=True)
     doctests = run_doctests(pkg_flags, doc_packages, root=root) if doc_packages else (0, 0)
     if prune_stale:
-        prune_stale_artifacts(active)
+        unused = allowed - {entry[0] for entry in standard} if run_harnesses == "focused" else set()
+        prune_stale_artifacts(active, unused_lib_tests=unused)
         try:
             prune_windows_compiler_outputs(target_root(root) / "debug")
         except OSError as error:

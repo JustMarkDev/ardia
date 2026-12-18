@@ -1012,7 +1012,8 @@ jobs:
       run:
         shell: bash
     steps:
-      - name: Start Windows Defender exclusions
+      - &start-defender
+        name: Start Windows Defender exclusions
         shell: bash
         run: |
           trap 'echo "::warning::Could not start Defender setup"; exit 0' ERR
@@ -1025,8 +1026,13 @@ jobs:
               "Windows Defender is not running"
               return
             }
-            $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, $env:CARGO_HOME, $env:RUSTUP_HOME, $env:CARGO_TARGET_DIR, (Join-Path $env:USERPROFILE ".cargo"), (Join-Path $env:USERPROFILE ".rustup")) | Where-Object { $_ -and [System.IO.Path]::IsPathRooted($_) } | Select-Object -Unique
-            $processes = @("git.exe", "tar.exe", "zstd.exe", "python.exe", "cargo.exe", "rustc.exe", "rustup.exe", "rustdoc.exe", "lld-link.exe", "link.exe", "cl.exe")
+            $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP)
+            $processes = @("git.exe", "tar.exe", "zstd.exe", "python.exe")
+            if ($env:GITHUB_JOB -eq "windows-build") {
+              $paths += @($env:CARGO_HOME, $env:RUSTUP_HOME, $env:CARGO_TARGET_DIR, (Join-Path $env:USERPROFILE ".cargo"), (Join-Path $env:USERPROFILE ".rustup"))
+              $processes += @("cargo.exe", "rustc.exe", "rustup.exe", "rustdoc.exe", "lld-link.exe", "link.exe", "cl.exe")
+            }
+            $paths = $paths | Where-Object { $_ -and [System.IO.Path]::IsPathRooted($_) } | Select-Object -Unique
             Add-MpPreference -ExclusionPath $paths -ExclusionProcess $processes -ErrorAction Stop
             "Defender skips $($paths -join ', ') and $($processes.Count) tools"
           } catch {
@@ -1111,7 +1117,8 @@ jobs:
             /scripts/linux/rpm/*.repo
             /scripts/release/windows-feeds.sh
             /scripts/windows/sign-update.mjs
-      - name: Wait for Windows Defender exclusions
+      - &join-defender
+        name: Wait for Windows Defender exclusions
         shell: bash
         run: |
           trap 'echo "::warning::Defender setup unavailable"; exit 0' ERR
@@ -1186,16 +1193,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - name: Exclude the workspace from Windows Defender
-        shell: powershell
-        run: |
-          $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP) | Where-Object { $_ -and [System.IO.Path]::IsPathRooted($_) } | Select-Object -Unique
-          $processes = @("git.exe", "tar.exe", "zstd.exe", "python.exe")
-          try {
-            Add-MpPreference -ExclusionPath $paths -ExclusionProcess $processes -ErrorAction Stop
-          } catch {
-            Write-Host "Defender exclusions unavailable: $($_.Exception.Message)"
-          }
+      - *start-defender
       - name: Fast Git checkout
         run: |
           git config --global core.autocrlf false
@@ -1249,6 +1247,7 @@ jobs:
         with:
           name: gpui-windows-tests
           path: ${{ runner.temp }}/gpui-windows-tests
+      - *join-defender
       - name: Map the build workspace path for compiled-in test paths
         shell: powershell
         run: |

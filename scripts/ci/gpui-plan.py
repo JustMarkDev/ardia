@@ -440,8 +440,10 @@ def module_path_builds(attributes):
         yield None, remaining
 
 
-def module_paths(attributes):
+def module_paths(attributes, *, test_only=False):
     for path, builds in module_path_builds(attributes):
+        if test_only:
+            builds = {build for build in builds if build[1]}
         yield path, build_platforms(builds)
 
 

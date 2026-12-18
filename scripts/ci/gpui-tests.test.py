@@ -410,6 +410,49 @@ class DiscoveryTest(unittest.TestCase):
             sync, "ardia_sync", "store::migrate::tests::discarding_never_follows_a_linked_legacy_copy",
         ))
 
+    def test_windows_ignores_production_fallbacks_but_keeps_test_only_backends(self):
+        with tempfile.TemporaryDirectory() as directory:
+            src = Path(directory) / "src"
+            src.mkdir()
+            (src / "lib.rs").write_text(
+                '#[cfg_attr(not(any(target_os = "macos", test)), path = "stub.rs")]\nmod watch;\n'
+                '#[cfg(not(any(target_os = "macos", test)))] mod worker {}\n'
+                '#[cfg(any(target_os = "macos", test))] mod worker { #[test] fn shared() {} }\n'
+                '#[cfg_attr(all(windows, test), path = "native.rs")]\nmod backend;\n'
+                '#[cfg(all(windows, test))] mod extra { #[test] fn added() {} }\n'
+            )
+            (src / "watch.rs").write_text("#[test] fn portable() {}")
+            (src / "stub.rs").touch()
+            (src / "native.rs").write_text("#[test] fn native() {}")
+            self.assertEqual(gpui.scan_source_tree(src, "windows")[0], {"backend::", "extra::"})
+
+    def test_windows_skips_only_resolved_test_free_modules(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            src = root / "crates/demo/src"
+            src.mkdir(parents=True)
+            (src / "lib.rs").write_text(
+                '#[cfg_attr(windows, path = "backend.rs")]\nmod platform;\n'
+                '#[cfg(not(unix))] mod fallback { fn stub() {} }\n'
+                '#[test] fn portable() {}\n'
+            )
+            (src / "backend.rs").write_text('#[path = "win.rs"]\nmod nested;\n')
+
+            def selected():
+                return gpui.focused_target(gpui.discover_selectors("demo", root, platform="windows"), "demo")
+
+            self.assertTrue(selected())
+            for body in ("#[test] fn new_test() {}", "#[gpui::test] fn native() {}", "make_cases!();",
+                         'include!("other.rs");', "#[cfg_attr(windows, test)] fn conditional() {}"):
+                with self.subTest(body=body):
+                    (src / "win.rs").write_text(body)
+                    self.assertTrue(selected())
+            (src / "win.rs").write_text("fn stub() {}")
+            self.assertFalse(selected())
+            with (src / "lib.rs").open("a") as lib:
+                lib.write("#[cfg(windows)] mod extra { #[test] fn added() {} }\n")
+            self.assertTrue(selected())
+
     def test_focused_windows_includes_tests_that_read_windows_release_inputs(self):
         selectors = gpui.discover_selectors("ardia-app", platform="windows")
         self.assertTrue(gpui.is_selected(
@@ -3279,7 +3322,10 @@ class WindowsArchiveTest(unittest.TestCase):
                 manifest += '[[bin]]\nname = "win_bin"\npath = "src/main.rs"\n'
                 self.put("crates/win-bin/src/main.rs", selected + b"fn main() {}\n")
             else:
-                self.put(f"crates/{pkg}/src/lib.rs", selected if pkg in ("ardia-app", "cache-lib") else b"")
+                source = selected if pkg in ("ardia-app", "cache-lib") else b""
+                if pkg == "portable":
+                    source = b'#[cfg(windows)] mod platform { fn stub() {} }\n#[test] fn portable() {}\n'
+                self.put(f"crates/{pkg}/src/lib.rs", source)
             self.put(f"crates/{pkg}/Cargo.toml", manifest.encode())
         self.put("crates/gpui_windows/tests/backend.rs", b"#[test] fn backend() {}\n")
         self.put("crates/cache-lib/tests/integration.rs", b"#[test] fn portable() {}")
@@ -3312,6 +3358,7 @@ class WindowsArchiveTest(unittest.TestCase):
         packed = {entry[3] for entry in standard} | {exe for exe, _ in executables.values()}
         self.assertEqual(set(pack.call_args.args[0]), packed)
         prune.assert_called_once()
+        self.assertIn("portable", prune.call_args.kwargs["unused_lib_tests"])
         self.assertTrue(any(path.suffix == ".rlib" for path in prune.call_args.args[0]))
         self.assertTrue(packed <= prune.call_args.args[0])
 
@@ -3320,13 +3367,15 @@ class WindowsArchiveTest(unittest.TestCase):
         packages = ["covered", "uncovered"]
         for pkg in packages:
             manifest = f'[package]\nname = "{pkg}"\nversion = "0.1.0"\nedition = "2021"\n'
-            self.put(f"crates/{pkg}/src/lib.rs", b'#[cfg(windows)] #[test] fn native() {}')
+            source = b'#[cfg(windows)] #[test] fn native() {}'
             if pkg == "uncovered":
+                source = b'#[cfg(windows)] mod platform { fn stub() {} }\n#[test] fn portable() {}'
                 manifest += '[features]\npreview = []\n[[bin]]\nname = "preview"\nrequired-features = ["preview"]\n'
                 self.put("crates/uncovered/src/bin/preview.rs", b'compile_error!("optional binary");')
                 self.put("crates/uncovered/tests/portable.rs", b'#[test] fn portable() {}')
             else:
                 self.put("crates/covered/tests/skipped.rs", b'compile_error!("already covered");')
+            self.put(f"crates/{pkg}/src/lib.rs", source)
             self.put(f"crates/{pkg}/Cargo.toml", manifest.encode())
         commands = []
         out = self.root / "artifact"
@@ -3966,6 +4015,27 @@ class WindowsArchiveTest(unittest.TestCase):
                 for path in retained + [untouched]:
                     self.assertTrue(path.exists(), path)
 
+    def test_retiring_a_windows_libtest_keeps_its_library_and_integration_test_fresh(self):
+        self.put("Cargo.toml", b'[package]\nname="demo"\nversion="0.1.0"\nedition="2021"\n')
+        self.put("src/lib.rs", b"#[test] fn portable() {}")
+        self.put("tests/attached.rs", b"#[test] fn attached() {}")
+        cargo = self.scratch_cargo([])
+        command = ["cargo", "test", "--no-run", "--message-format=json", "--test", "attached"]
+        with patch.object(gpui, "target_root", return_value=self.target.parent):
+            full = [json.loads(line) for line in cargo([*command, "--lib"]).splitlines()]
+            retired = next(Path(item["executable"]) for item in full if item.get("executable")
+                           and "lib" in item["target"]["kind"])
+            active = set()
+            for line in cargo(command).splitlines():
+                gpui.collect_artifacts(json.loads(line), active)
+            gpui.prune_stale_artifacts(active, unused_lib_tests={"demo"})
+            self.assertFalse(retired.exists())
+            self.assertTrue(active and all(path.exists() for path in active))
+            for line in cargo(command).splitlines():
+                record = json.loads(line)
+                if record["reason"] == "compiler-artifact":
+                    self.assertTrue(record["fresh"], record)
+
     def test_windows_compiler_pruning_keeps_host_library_tests_and_build_script_outputs_fresh(self):
         manifest = self.put("Cargo.toml", (
             '[package]\nname="ardia-app-host"\nversion="0.1.0"\nedition="2021"\n'
@@ -3991,6 +4061,7 @@ class WindowsArchiveTest(unittest.TestCase):
             generated = next(self.target.rglob("generated.d"))
             disposable = [path for path in self.target.rglob("*.d") if path != generated]
             disposable.append(self.put("target/debug/deps/demo.rcgu.o"))
+            disposable.append(self.put("target/debug/deps/demo.rcgu.obj"))
             self.assertGreater(len(disposable), 1)
             gpui.prune_windows_compiler_outputs(self.target)
             self.assertTrue(generated.exists())
@@ -4372,6 +4443,17 @@ class WindowsArchiveTest(unittest.TestCase):
             gpui.run_libtest_jobs(jobs, workers=1, race_limit=1, run_job=fake_run)
         self.assertTrue(stopped.is_set())
         self.assertEqual(ran, ["first"])
+
+    def test_scan_source_tree_keeps_windows_inline_mod_with_preceding_macro_attr(self):
+        src = self.root / "src"
+        src.mkdir(parents=True, exist_ok=True)
+        (src / "lib.rs").write_text(
+            "#[custom_test_gen]\n#[cfg(windows)]\nmod generated {\n    fn helper() {}\n}\n",
+            encoding="utf-8",
+        )
+        prefixes, direct = gpui.scan_source_tree(src, "windows")
+        self.assertEqual(prefixes, {"generated::"})
+        self.assertEqual(direct, set())
 
 
 if __name__ == "__main__":

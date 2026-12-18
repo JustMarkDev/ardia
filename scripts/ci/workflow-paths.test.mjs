@@ -1072,8 +1072,30 @@ test("Windows sparse checkouts keep build inputs separate from packaging and smo
   assert.deepEqual(selected("gpui-x64", [...packaging, "crates/ardia-app/src/main.rs", "scripts/ci/gpui-plan.py"]), packaging);
 });
 
-test("GPUI Windows overlaps the bounded Defender worker with checkout before restoring Cargo", () => {
-  const { steps } = YAML.parse(workflow("gpui.yml")).jobs["windows-build"];
+test("Windows cache saves report the debug tree and preserve Cargo and generated outputs", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "gpui-win-save-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { steps } = YAML.parse(repoFile(".github/actions/rust-cache-save/action.yml")).runs;
+  const prune = steps.find((step) => step.name === "Prune transient Cargo artifacts");
+  assert.equal(prune.if, "inputs.save == 'true'");
+  const keep = ["deps/host.dll", "deps/test.exe", "deps/libcore.rlib", ".fingerprint/lib", "build/native/out/generated.d"];
+  const drop = ["ardia.d", "ardia.rcgu.o", "ardia.rcgu.obj", "deps/test.pdb"];
+  for (const file of [...keep, ...drop]) {
+    const path = join(dir, "target/debug", file);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, file);
+  }
+  const result = spawnSync("bash", ["-eo", "pipefail", "-c", prune.run], {
+    cwd: dir, encoding: "utf8", env: { ...process.env, HOME: dir, RUNNER_OS: "Windows" },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  for (const file of [...keep, ...drop]) assert.equal(existsSync(join(dir, "target/debug", file)), keep.includes(file), file);
+  for (const folder of ["deps", "build", ".fingerprint"]) assert.ok(result.stdout.includes("target/debug/" + folder));
+});
+
+test("GPUI Windows overlaps bounded Defender setup with checkout and the shard download", () => {
+  const { jobs } = YAML.parse(workflow("gpui.yml"));
+  const { steps } = jobs["windows-build"];
   const packaging = YAML.parse(workflow("windows.yml")).jobs["gpui-x64"].steps;
   const start = steps.findIndex((step) => step.name === "Start Windows Defender exclusions");
   const checkout = steps.findIndex((step) => step.uses?.startsWith("actions/checkout@"));
@@ -1088,6 +1110,17 @@ test("GPUI Windows overlaps the bounded Defender worker with checkout before res
   assert.equal(worker(steps[start]), worker(packaging.find((step) => step.name === steps[start].name)));
   assert.equal(steps[wait].run, packaging.find((step) => step.name === steps[wait].name).run);
   assert.equal(steps[rust].with.use_lld, "true");
+  const shard = jobs.windows.steps;
+  const launch = shard.findIndex((step) => step.name === steps[start].name);
+  const join = shard.findIndex((step) => step.name === steps[wait].name);
+  const clone = shard.findIndex((step) => step.uses?.startsWith("actions/checkout@"));
+  const download = shard.findIndex((step) => step.uses?.startsWith("actions/download-artifact@"));
+  const map = shard.findIndex((step) => step.name?.startsWith("Map the build workspace"));
+  const tests = shard.findIndex((step) => step.name === "Tests and harnesses");
+  assert.ok(launch === 0 && launch < clone && clone < download && download < join && join < map && map < tests);
+  assert.deepEqual(shard[launch], steps[start]);
+  assert.deepEqual(shard[join], steps[wait]);
+  assert.match(shard[launch].run, /if \(\$env:GITHUB_JOB -eq "windows-build"\) \{\s+\$paths \+= .*CARGO_HOME.*\s+\$processes \+= .*cargo\.exe/);
 });
 
 test("Windows packaging overlaps Defender with setup and bounds the wait before engine prep", () => {

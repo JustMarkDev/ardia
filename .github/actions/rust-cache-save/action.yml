@@ -35,6 +35,10 @@ runs:
         done
         if [ "$RUNNER_OS" = macOS ]; then
           find target/debug/build -type d -path '*/out/*.dSYM' -prune -exec rm -rf {} + 2>/dev/null || true
+        elif [ "$RUNNER_OS" = Windows ]; then
+          rm -f target/debug/*.d target/debug/*.rcgu.o target/debug/*.rcgu.obj || true
+        fi
+        if [ "$RUNNER_OS" = macOS ] || [ "$RUNNER_OS" = Windows ]; then
           du -sh ~/.cargo/registry/index ~/.cargo/registry/cache ~/.cargo/git/db target/debug/* target/debug/.fingerprint 2>/dev/null || true
         fi
         du -sh target 2>/dev/null || true
