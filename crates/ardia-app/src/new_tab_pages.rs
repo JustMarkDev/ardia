@@ -369,6 +369,10 @@ impl AppCoordinator {
     }
 
     pub(crate) fn open_home_window_now(&self, profile: Option<ProfileId>) {
+        self.try_open_home_window(profile);
+    }
+
+    pub(crate) fn try_open_home_window(&self, profile: Option<ProfileId>) -> bool {
         let state = self.store().snapshot();
         let place = NewTabPlace {
             profile: home_window_profile(&state, profile.clone()),
@@ -387,12 +391,16 @@ impl AppCoordinator {
                     self.note_new_tab_page_opened(tab, &choice);
                 }
                 if choice.waits
-                    && let (Some(window), Some(tab)) = (outcome.window, outcome.tab)
+                    && let (Some(window), Some(tab)) = (&outcome.window, &outcome.tab)
                 {
-                    self.settle_new_tab_page(&window, &tab);
+                    self.settle_new_tab_page(window, tab);
                 }
+                outcome.window.is_some()
             }
-            Err(problem) => log::debug!("OpenWindow changed nothing: {problem}"),
+            Err(problem) => {
+                log::debug!("OpenWindow changed nothing: {problem}");
+                false
+            }
         }
     }
 

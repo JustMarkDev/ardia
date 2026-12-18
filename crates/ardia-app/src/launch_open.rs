@@ -360,6 +360,14 @@ impl AppCoordinator {
         Ok((private, targets))
     }
 
+    fn open_launch_home(&self) -> Result<(), ControlError> {
+        if !self.try_open_home_window(None) {
+            return Err(ControlError::new("failed", "No window opened."));
+        }
+        ardia_telemetry::counts::count(WINDOWS_OPENED);
+        Ok(())
+    }
+
     pub(crate) fn open_launch_window_then(
         &self,
         params: &Value,
@@ -368,9 +376,10 @@ impl AppCoordinator {
         match self.launch_targets(params) {
             Err(problem) => done(Err(problem)),
             Ok((false, targets)) if targets.is_empty() => {
-                self.open_home_window_now(None);
-                ardia_telemetry::counts::count(WINDOWS_OPENED);
-                done(Ok(json!({"opened":true,"links":0})));
+                done(
+                    self.open_launch_home()
+                        .map(|()| json!({"opened":true,"links":0})),
+                );
             }
             Ok((private, targets)) => {
                 self.start_launch_window(private, targets, WINDOWS_OPENED, done)
@@ -1195,6 +1204,36 @@ mod tests {
             switch_windows_counted(),
             2,
             "only windows that opened are counted"
+        );
+    }
+
+    #[test]
+    fn launch_handoff_confirms_a_blank_window_when_the_home_link_is_vetoed() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let dir = tempfile::tempdir().unwrap();
+        let app = app_with_hooks(
+            dir.path(),
+            json!({"hooks":[
+                {"name":"Block","on":"tab.opening","match":["*://home.test/*"],"cancel":true}
+            ]}),
+        );
+        app.dispatch_action(ardia_state::actions::Action::UpdateSettings {
+            patch: SettingsPatch::new().set("newTabUrl", "https://home.test/"),
+            from_sync: false,
+        })
+        .unwrap();
+        settle(&app);
+        let before = windows(&app, WindowKind::Main).len();
+        let reply = forwarded(&app, json!({"private":false,"more":false,"urls":[]})).unwrap();
+        assert_eq!(reply, json!({"accepted":[]}));
+        let main = windows(&app, WindowKind::Main);
+        assert_eq!(main.len(), before + 1);
+        assert!(
+            !main
+                .last()
+                .unwrap()
+                .1
+                .contains(&"https://home.test/".to_owned())
         );
     }
 

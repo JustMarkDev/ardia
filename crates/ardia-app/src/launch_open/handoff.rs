@@ -119,8 +119,7 @@ impl Destination {
                 self.progress
                     .open_decided(app, true, None, None, WINDOWS_OPENED)?;
             } else {
-                app.open_home_window_now(None);
-                ardia_telemetry::counts::count(WINDOWS_OPENED);
+                app.open_launch_home()?;
             }
         }
         for (index, input) in urls.into_iter().enumerate() {
