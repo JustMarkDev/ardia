@@ -31,14 +31,18 @@ holds the rest.
 
 - `checks.yml` starts only on the paths one of its jobs reads, and a `which checks run` job (`dorny/paths-filter`)
   picks the jobs from the change: `typecheck and tests` for workspace packages and `repository, vouch and stale tests`
-  (`test:root`, no install) for `scripts/`, `engine/`, `.github/`, `.claude/`, `packages/ardiacore/tests/`, the site,
+  (`test:root`) for `scripts/`, `engine/`, `.github/`, `.claude/`, `packages/ardiacore/tests/`, the site,
   the release notes, `spec/dia-parity.md` and any test file (for the promises lock and the parity citations). A
   docs-only change (other than the parity doc), phone-app, dashboard or videos change starts none of them, unless it
   touches a test file. When the filter can't tell (an API error, a force push it can't diff, a pull request of 3,000
   files or more) or the `which checks run` job fails, every job runs. `scripts/ci/workflow-paths.test.mjs` keeps the
   trigger paths and the filters in step, follows the meadow check's site imports, and fails when a Linux fixture or a
   root test names a file its job doesn't start on. A newer push cancels the run before it, on `main` too.
-- `test:root` runs its files 12 at a time (`--test-concurrency=12` in `package.json`), so its wall time is the
+- Checks runs the full root suite on four Ubuntu shards. Scoped PRs use one or two. When changing the full count,
+  update both coverage checks in `release.yml`. Refresh `HEAVY_SECONDS` in `scripts/ci/select-root-tests.mjs` from
+  the median per-file timings in several full runs. Each shard computes the whole partition independently, so the
+  shard 1 allowance uses fixed weights for four workers per runner, independent of local CPU availability.
+- Local `test:root` runs its files 12 at a time (`--test-concurrency=12` in `package.json`), so its wall time is the
   slowest file's. A root test file stays under about 30 s on a 4-vCPU runner: shrink a script's budgets through an
   environment variable it reads (`AC_LOCKED_SLICE` under `AC_LOCK_ROOT`, `APPCAST_DELTA_FETCH_PAUSE_SECONDS`) or an
   options field a module takes (`stageTimeoutMs` in the Wayland smoke's `runSmoke` options, set by `waylandOptions`),

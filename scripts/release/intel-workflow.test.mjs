@@ -115,12 +115,32 @@ test("failed Intel dry runs report validation without claiming publication", (t)
   assert.equal(readFileSync(summary, "utf8").trim(), "- Intel Mac validation failed. Apple Silicon validation succeeded.");
 });
 
+const repositoryShards = [1, 2, 3, 4].map((n) => `repository, vouch and stale tests (${n}/4)`);
+
+test("macOS release checks only reuse main coverage with all four repository shards", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "macos-coverage-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const output = join(dir, "output");
+  const script = runStep("preflight", "Check main push coverage for checks-macos").run;
+  const ghStub = 'gh() { if [[ "$*" == *"/jobs?"* ]]; then echo "$JOBS"; else echo 123; fi; }';
+  for (const omit of [...repositoryShards, ""]) {
+    const jobs = repositoryShards.filter((name) => name !== omit).join("\n");
+    writeFileSync(output, "");
+    const result = spawnSync("bash", ["-c", `${ghStub}\n${script}`], {
+      encoding: "utf8",
+      env: { ...process.env, RUNNER_TEMP: dir, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "test/test", GITHUB_SHA: "test", JOBS: jobs },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readFileSync(output, "utf8").trim(), `run=${Boolean(omit)}`, omit);
+  }
+});
+
 test("reusing main checks requires all repository shards and accepts skipped typecheck when prior main run passed", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "release-coverage-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const output = join(dir, "output");
   const script = jobs.checks.steps[0].run;
-  const shards = [1, 2].map((n) => "repository, vouch and stale tests (" + n + "/2)\tsuccess");
+  const shards = repositoryShards.map((name) => `${name}\tsuccess`);
   const full = ["typecheck and tests\tsuccess", ...shards];
   const ghStub = [
     'gh() {',

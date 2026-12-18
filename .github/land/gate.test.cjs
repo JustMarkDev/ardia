@@ -23,6 +23,17 @@ test("a head whose checks passed, that Greptile reviewed and nothing holds is re
   assert.deepEqual(evalGate({ contexts: green() }), { state: "success", reasons: [] });
 });
 
+test("Land evaluates every repository shard in the same Checks suite", () => {
+  const shards = [1, 2, 3, 4].map((n) => run("Checks", `repository, vouch and stale tests (${n}/4)`, { suiteId: 1 }));
+  const contexts = [conventions(), greptile(), ...shards];
+  assert.equal(evalGate({ contexts }).state, "success");
+  for (const shard of shards) {
+    shard.conclusion = "FAILURE";
+    assert.equal(evalGate({ contexts }).state, "failure", shard.name);
+    shard.conclusion = "SUCCESS";
+  }
+});
+
 test("a head Greptile hasn't reviewed waits, which is what let a PR merge unreviewed", () => {
   const verdict = evalGate({ contexts: [conventions(), run("Checks", "repository, vouch and stale tests")] });
   assert.equal(verdict.state, "pending");

@@ -389,7 +389,7 @@ Engine CI has published the engine and merged its `engine-tables/*` PR if `engin
   found" from a failed request, and a failed one stops the job instead of passing for "not published". So a dry run on a commit catches
   whatever would stop the real run on it.
 - **checks** reuses the Ubuntu checks only when a successful main push of the exact dispatched commit ran
-  typecheck and all three repository shards successfully. Missing coverage or an API error runs the full suite.
+  typecheck and all four repository shards successfully. Missing coverage or an API error runs the full suite.
   **checks-macos** still runs sync and root tests in parallel. The GPUI workflow alone doesn't prove those ran.
 - **build** and **intel-build** compile in parallel without signing credentials. Both upload the ad hoc
   archive and provenance with compression disabled. Main and alternate builds use separate Cargo caches.
