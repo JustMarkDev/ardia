@@ -21,6 +21,8 @@ use parking_lot::Mutex;
 const SWITCH: &str = "ARDIA_GPUI_METAL_ARCHIVE";
 const EXTENSION: &str = "metalarchive";
 const FLUSH_DELAY: Duration = Duration::from_secs(3);
+const SERIALIZE_RETAINS_A_FREED_ERROR: std::ops::Range<(isize, isize, isize)> =
+    (26, 0, 0)..(26, 6, 0);
 const SCRATCH_ROOTS: [&str; 4] = [
     "/tmp",
     "/private/tmp",
@@ -62,15 +64,22 @@ pub(super) fn build(
 
 impl Archive {
     fn open(device: &ProtocolObject<dyn MTLDevice>, shader_source: &[u8]) -> Option<Self> {
+        let process = objc2_foundation::NSProcessInfo::processInfo();
+        let version = process.operatingSystemVersion();
+        if !archive_supported_on_os(
+            version.majorVersion,
+            version.minorVersion,
+            version.patchVersion,
+        ) {
+            return None;
+        }
         let directory = archive_directory(
             std::env::var_os(SWITCH).as_deref(),
             std::env::var_os("ARDIA_DATA_DIR").as_deref(),
             bundle_identifier().as_deref(),
             std::env::var_os("HOME").as_deref(),
         )?;
-        let os_version = objc2_foundation::NSProcessInfo::processInfo()
-            .operatingSystemVersionString()
-            .to_string();
+        let os_version = process.operatingSystemVersionString().to_string();
         let path = directory.join(archive_name(
             &device.name().to_string(),
             fingerprint(shader_source, &os_version),
@@ -154,10 +163,15 @@ impl Archive {
         let writer = load(&self.device, self.path.is_file().then_some(&*self.path))
             .or_else(|| load(&self.device, None))
             .ok_or_else(|| anyhow::anyhow!("creating a Metal binary archive"))?;
+        let mut added = false;
         for descriptor in pending {
-            if let Err(error) = writer.addRenderPipelineFunctionsWithDescriptor_error(descriptor) {
-                log::debug!("archiving a Metal pipeline: {error}");
+            match writer.addRenderPipelineFunctionsWithDescriptor_error(descriptor) {
+                Ok(()) => added = true,
+                Err(error) => log::debug!("archiving a Metal pipeline: {error}"),
             }
+        }
+        if !added {
+            return Ok(());
         }
         let staging = self
             .path
@@ -211,6 +225,10 @@ fn prune(directory: &Path, keep: &Path) {
             let _ = fs::remove_file(path);
         }
     }
+}
+
+fn archive_supported_on_os(major: isize, minor: isize, patch: isize) -> bool {
+    !SERIALIZE_RETAINS_A_FREED_ERROR.contains(&(major, minor, patch))
 }
 
 fn bundle_identifier() -> Option<String> {
@@ -377,6 +395,68 @@ mod tests {
     }
 
     #[test]
+    fn the_archive_stays_off_where_metal_retains_a_freed_serialize_error() {
+        for (major, minor, patch) in [(26, 0, 0), (26, 0, 1), (26, 3, 0), (26, 3, 2), (26, 5, 9)] {
+            assert!(
+                !archive_supported_on_os(major, minor, patch),
+                "{major}.{minor}.{patch}"
+            );
+        }
+        for (major, minor, patch) in [
+            (14, 6, 1),
+            (15, 7, 3),
+            (26, 6, 0),
+            (26, 7, 3),
+            (27, 0, 0),
+            (27, 2, 0),
+        ] {
+            assert!(
+                archive_supported_on_os(major, minor, patch),
+                "{major}.{minor}.{patch}"
+            );
+        }
+    }
+
+    fn scratch_archive(
+        device: &Retained<ProtocolObject<dyn MTLDevice>>,
+        name: &str,
+    ) -> anyhow::Result<(Archive, PathBuf)> {
+        let directory = std::env::temp_dir().join(format!(
+            "gpui-apple-archive-{}-{:x}",
+            std::process::id(),
+            fingerprint(name.as_bytes(), "")
+        ));
+        let _ = fs::remove_dir_all(&directory);
+        fs::create_dir_all(&directory)?;
+        let archive = Archive {
+            path: directory.join("device-0.metalarchive"),
+            registry_id: device.registryID(),
+            device: device.clone(),
+            lookup: None,
+            pending: Mutex::new(Vec::new()),
+            writing: Mutex::new(()),
+            scheduled: AtomicBool::new(true),
+        };
+        Ok((archive, directory))
+    }
+
+    #[test]
+    fn an_archive_with_nothing_new_is_never_serialized() -> anyhow::Result<()> {
+        let device = objc2_metal::MTLCreateSystemDefaultDevice()
+            .ok_or_else(|| anyhow::anyhow!("no Metal device"))?;
+        if load(&device, None).is_none() {
+            return Ok(());
+        }
+        let (archive, directory) = scratch_archive(&device, "nothing-new")?;
+        let written = archive.write(&[]);
+        let left = fs::read_dir(&directory)?.count();
+        let _ = fs::remove_dir_all(&directory);
+        written?;
+        assert_eq!(left, 0);
+        Ok(())
+    }
+
+    #[test]
     fn a_pipeline_round_trips_through_a_serialized_archive() -> anyhow::Result<()> {
         use objc2_metal::MTLLibrary as _;
         let device = objc2_metal::MTLCreateSystemDefaultDevice()
@@ -407,22 +487,7 @@ mod tests {
         );
         unsafe { descriptor.colorAttachments().objectAtIndexedSubscript(0) }
             .setPixelFormat(objc2_metal::MTLPixelFormat::BGRA8Unorm);
-        let directory = std::env::temp_dir().join(format!(
-            "gpui-apple-archive-{}-{:x}",
-            std::process::id(),
-            fingerprint(b"round-trip", "")
-        ));
-        let _ = fs::remove_dir_all(&directory);
-        fs::create_dir_all(&directory)?;
-        let archive = Archive {
-            path: directory.join("device-0.metalarchive"),
-            registry_id: device.registryID(),
-            device: device.clone(),
-            lookup: None,
-            pending: Mutex::new(Vec::new()),
-            writing: Mutex::new(()),
-            scheduled: AtomicBool::new(true),
-        };
+        let (archive, directory) = scratch_archive(&device, "round-trip")?;
         archive.build(&device, &descriptor)?;
         fs::write(directory.join("stale.metalarchive"), b"stale")?;
         archive.flush();
