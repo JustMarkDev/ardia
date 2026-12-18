@@ -234,6 +234,32 @@ fn the_corner_sampler_sees_a_square_scrim() {
 }
 
 #[gpui::test]
+fn a_pinned_pip_badge_raises_its_video_without_selecting_the_tab(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    let tab = pinned_playing(&browser, cx, "https://video.example.com/watch", true);
+    browser.patch(
+        cx,
+        ardia_state::settings::SettingsPatch::new().set("showTopAppBadges", true),
+    );
+    browser.host.set_media_pip_open(&tab, true);
+    rest(&browser, cx);
+    let shown = browser.active();
+    assert_ne!(shown, tab);
+    browser.click(cx, leak(format!("tile-pip:{tab}")));
+    assert_eq!(browser.active(), shown);
+    let calls = browser.host.calls();
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|call| matches!(call, HostCall::EnterPip(at) if *at == tab))
+            .count(),
+        1
+    );
+    assert!(!calls.iter().any(|call| matches!(call, HostCall::Pip(_))));
+}
+
+#[gpui::test]
 fn a_video_hover_player_offers_picture_in_picture_and_switches_to_exit(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
     let browser = Browser::open(cx);

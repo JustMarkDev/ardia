@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <tuple>
 
 #include "ardia/desktop/ac_desktop_media_policy.h"
 #include "base/strings/utf_string_conversions.h"
@@ -272,7 +271,9 @@ std::optional<size_t> ChooseLinuxPictureInPicturePlayer(const std::vector<LinuxP
     }
     const auto& player = players[index];
     const auto& chosen = players[*best];
-    const auto rank = [](const LinuxPictureInPicturePlayer& p) { return std::tuple(!p.muted, p.main_frame, p.playing, p.area); };
+    const auto rank = [](const LinuxPictureInPicturePlayer& p) {
+      return ardia::desktop_media::PictureInPictureRank(p.muted, p.main_frame, p.playing, p.area);
+    };
     if (rank(player) > rank(chosen)) best = index;
   }
   return best;

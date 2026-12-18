@@ -3368,6 +3368,10 @@ extern "C" ArdiaBridgeStatus ardia_bridge_tab_async(uint64_t tabId, const char *
     } else if ([op isEqualToString:@"askBeforeLeaving"]) {
       [tab askBeforeLeaving:^(BOOL leave) { [done finish:@{@"leave" : @(leave)}]; }];
     } else if ([op isEqualToString:@"enterPip"]) {
+      if ([[ACPiPSource existingForTab:tab] raisePictureInPicture]) {
+        [done finish:@{@"route" : @"session", @"opened" : @YES}];
+        return ARDIA_BRIDGE_OK;
+      }
       ACPiPStamp *stamp = ardia_pip::BeginPictureInPictureRequest(tab);
       __weak ArdiaCoreTab *weakTab = tab;
       [tab enterPictureInPictureForClickAt:Num(args, @"clickTime")

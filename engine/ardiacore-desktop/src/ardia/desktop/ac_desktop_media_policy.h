@@ -8,6 +8,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 namespace ardia::desktop_media {
@@ -69,6 +70,13 @@ inline bool AllowedArtworkUrl(std::string_view url) {
   }
   return url.starts_with("https://") || url.starts_with("http://") ||
          url.starts_with("data:image/");
+}
+
+inline auto PictureInPictureRank(bool muted,
+                                 bool main_frame,
+                                 bool playing,
+                                 int64_t area) {
+  return std::tuple(!muted, main_frame, playing, area);
 }
 
 struct DesktopArtworkCandidate {

@@ -130,6 +130,7 @@ pub enum HostCall {
         window: WindowId,
         command: String,
     },
+    EnterPip(TabId),
     Pip(TabId),
     Cast(TabId),
     Share(TabId),
@@ -1913,9 +1914,8 @@ impl UiHost for MockUiHost {
             HostCommand::ShowDevToolsPanel(tab, panel) => {
                 self.record(HostCall::DevToolsPanel(tab, panel))
             }
-            HostCommand::EnterPip(tab) | HostCommand::ToggleMediaPip(tab) => {
-                self.record(HostCall::Pip(tab))
-            }
+            HostCommand::EnterPip(tab) => self.record(HostCall::EnterPip(tab)),
+            HostCommand::ToggleMediaPip(tab) => self.record(HostCall::Pip(tab)),
             HostCommand::Media(tab, action) => {
                 self.media
                     .lock()

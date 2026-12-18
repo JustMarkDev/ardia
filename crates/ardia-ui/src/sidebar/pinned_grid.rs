@@ -30,7 +30,7 @@ use ardia_state::unread::tab_unread;
 
 use crate::look::Look;
 use crate::msg::{MenuTarget, Msg};
-use crate::primitives::controls::TabControl;
+use crate::primitives::controls::{TabControl, tooltip};
 use crate::primitives::favicon::{Favicon, render_favicon};
 use crate::primitives::glass::{GlassState, pinned_grid_glass_group};
 use crate::primitives::glass_states::{GLASS_CONTROL_GROUP, grouped_tile_glass};
@@ -327,12 +327,28 @@ fn status(
             .absolute()
             .inset_0()
             .when(pip_frame.visible(), |this| {
+                let selector = row_key("tile-pip", tab.id.as_str());
+                let title = "Show Picture in Picture";
+                let badge = TabControl::action(
+                    selector.clone(),
+                    title,
+                    box_h,
+                    row_look::TILE_STATUS_RADIUS,
+                )
+                .debug_selector(move || selector.to_string())
+                .when(pip_open, |this| {
+                    let host = Arc::clone(c.host);
+                    let id = tab.id.clone();
+                    this.tooltip(tooltip(title.into(), c.p))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            host.send(crate::HostCommand::EnterPip(id.clone()));
+                        })
+                });
                 this.child(
-                    row_look::at_tile_corner(div().absolute(), corners.pip)
+                    row_look::at_tile_corner(badge.absolute(), corners.pip)
                         .w(px(box_w))
-                        .h(px(box_h))
-                        .flex()
-                        .items_center()
                         .justify_center()
                         .opacity(pip_frame.presence)
                         .scale(pip_frame.scale())

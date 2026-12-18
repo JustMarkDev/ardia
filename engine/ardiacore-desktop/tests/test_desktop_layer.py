@@ -15,7 +15,7 @@ WIN = REPO / 'scripts/windows/engine/src/ardia/win'
 CHROMIUM_HEADERS = ('ac_desktop_document_reducer.h', 'ac_desktop_engine_api.h',
                     'ac_desktop_engine_ops.h', 'ac_desktop_extension_view.h',
                     'ac_desktop_host_core.h',
-                    'ac_desktop_platform.h', 'ac_desktop_profile_ops.h',
+                    'ac_desktop_pip.h', 'ac_desktop_platform.h', 'ac_desktop_profile_ops.h',
                     'ac_desktop_sleep_core.h', 'ac_desktop_tab_observer.h',
                     'ac_desktop_tab_calls.h', 'ac_desktop_tab_policy.h',
                     'ac_desktop_window_ops.h')

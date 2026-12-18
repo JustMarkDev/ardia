@@ -30,6 +30,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)seekPictureInPictureBy:(double)seconds;
 - (void)noteMediaFrame:(NSString *)frame main:(BOOL)main;
 - (void)setHostShown:(BOOL)shown;
+- (BOOL)raisePictureInPicture;
 - (void)keepBrowserKeyOnEntry:(NSWindow *)pip;
 - (void)setInPictureInPicture:(BOOL)active;
 - (void)reconsiderSight;

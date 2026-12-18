@@ -123,6 +123,7 @@ extern "C" void ardia_bridge_set_consent_epoch(const char *epoch) {
   BOOL _hostShown;
   __weak NSWindow *_shownWindow;
   __weak NSWindow *_keyBeforeHide;
+  __weak NSWindow *_pipWindow;
   BOOL _reported;
   BOOL _mountWaitOver;
   BOOL _openedByUser;
@@ -203,7 +204,18 @@ extern "C" void ardia_bridge_set_consent_epoch(const char *epoch) {
   [self reconsiderSightForHost:YES];
 }
 
+- (BOOL)raisePictureInPicture {
+  if (!_inPictureInPicture) return NO;
+  NSWindow *window = _pipWindow;
+  if (window && !ardia_host::Background()) {
+    [[ArdiaPiPController forWindow:window] unstash];
+    [window orderFront:nil];
+  }
+  return YES;
+}
+
 - (void)keepBrowserKeyOnEntry:(NSWindow *)pip {
+  _pipWindow = pip;
   NSWindow *browser = _keyBeforeHide;
   _keyBeforeHide = nil;
   if (!browser || !NSApp.isActive || NSApp.keyWindow != pip || NSApp.modalWindow || ardia_host::Background()) return;
@@ -236,6 +248,7 @@ extern "C" void ardia_bridge_set_consent_epoch(const char *epoch) {
   if (active && !_inPictureInPicture) _openedByUser = self.seenNow || _appAsked || !_hiddenWithAutoOn;
   if (active) [self noteAppAsked:NO];
   if (!active || _requestStamp) _keyBeforeHide = nil;
+  if (!active) _pipWindow = nil;
   _inPictureInPicture = active;
 }
 

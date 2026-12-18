@@ -44,6 +44,10 @@ impl Harness {
     fn build(store: Arc<BrowserStore>, setup: impl FnOnce(&MockBrowserEngine)) -> Self {
         let engine = Arc::new(MockBrowserEngine::started());
         setup(&engine);
+        Self::start(store, engine)
+    }
+
+    fn start(store: Arc<BrowserStore>, engine: Arc<MockBrowserEngine>) -> Self {
         let shared: Arc<dyn BrowserEngine> = engine.clone();
         let app = AppCoordinator::new(store, shared, CoordinatorConfig::default());
         let wakes = Arc::new(AtomicUsize::new(0));
@@ -1465,6 +1469,42 @@ fn prompts_resync_refusals_and_generation_guards() {
     });
     h.pump();
     assert_eq!(shown(), 0);
+}
+
+#[test]
+fn tab_pip_opens_on_the_source_and_a_show_request_does_not_toggle_it_off() {
+    for backend in [
+        EngineBackend::Mac,
+        EngineBackend::Linux,
+        EngineBackend::Windows,
+    ] {
+        let h = Harness::start(
+            Arc::new(fresh_store("pip")),
+            Arc::new(MockBrowserEngine::started().reporting(backend)),
+        );
+        let window = h.window();
+        let video = h.open(&window, "https://video.test/watch");
+        let source = h.live(&video);
+        h.app.send(HostCommand::ToggleMediaPip(video.clone()));
+        h.pump();
+        assert!(h.app.media_pip_open(&video), "{backend:?}");
+
+        let other = h.open(&window, "https://other.test/");
+        h.engine.take_calls();
+        h.app.send(HostCommand::EnterPip(video.clone()));
+        h.pump();
+        assert!(
+            h.calls().contains(&MockCall::EnterPip(source)),
+            "{backend:?}"
+        );
+        assert!(h.app.media_pip_open(&video));
+        assert!(!h.app.media_pip_open(&other));
+        assert_eq!(h.active(&window), other);
+
+        h.app.send(HostCommand::ToggleMediaPip(video.clone()));
+        h.pump();
+        assert!(!h.app.media_pip_open(&video));
+    }
 }
 
 #[test]

@@ -7,9 +7,11 @@
 #include <utility>
 #include <vector>
 
+#include "ardia/core/ac_content_hooks.h"
 #include "ardia/desktop/ac_desktop_engine_api.h"
 #include "ardia/desktop/ac_desktop_host_core.h"
 #include "ardia/desktop/ac_desktop_media_policy.h"
+#include "ardia/desktop/ac_desktop_pip.h"
 #include "ardia/desktop/ac_desktop_sleep_core.h"
 #include "ardia/desktop/ac_desktop_tab_observer.h"
 #include "base/functional/bind.h"
@@ -35,6 +37,7 @@
 #include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/exclusive_access/exclusive_access_manager.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/views/overlay/video_overlay_window_views.h"
 #include "chrome/common/chrome_isolated_world_ids.h"
 #include "components/autofill/content/browser/content_autofill_client.h"
 #include "components/autofill/content/browser/content_autofill_driver.h"
@@ -49,11 +52,13 @@
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/page.h"
 #include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/video_picture_in_picture_window_controller.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_user_data.h"
 #include "services/media_session/public/mojom/media_session.mojom.h"
 #include "third_party/blink/public/common/page/page_zoom.h"
 #include "ui/base/page_transition_types.h"
+#include "ui/views/widget/widget.h"
 #include "url/gurl.h"
 
 namespace ardia::desktop {
@@ -96,6 +101,41 @@ void CallTabDevTools(content::WebContents* contents,
             std::move(done).Run(base::Value(std::move(answer)));
           },
           std::move(reply)));
+}
+
+bool RequestPlayerPictureInPicture(content::WebContents* contents) {
+  const auto candidates = content::ArdiaLinuxPictureInPictureCandidates(contents);
+  if (candidates.empty()) {
+    return false;
+  }
+  const auto main = contents->GetPrimaryMainFrame()->GetGlobalId();
+  const auto chosen = std::ranges::max_element(
+      candidates, {}, [main](const auto& player) {
+        return desktop_media::PictureInPictureRank(
+            player.muted, player.id.frame_routing_id == main, player.playing, 0);
+      });
+  return content::ArdiaLinuxRequestPictureInPicture(contents, chosen->id);
+}
+
+void RaisePictureInPicture(content::WebContents* contents,
+                           PictureInPictureWindowManager* manager) {
+  if (!manager || manager->GetWebContents() != contents) {
+    return;
+  }
+  views::Widget* window = nullptr;
+  if (auto* child = manager->GetChildWebContents()) {
+    if (auto native = child->GetTopLevelNativeWindow()) {
+      window = views::Widget::GetWidgetForNativeWindow(native);
+    }
+  } else if (contents->HasPictureInPictureVideo()) {
+    auto* controller = content::PictureInPictureWindowController::
+        GetOrCreateVideoPictureInPictureController(contents);
+    window = static_cast<VideoOverlayWindowViews*>(
+        controller->GetWindowForTesting());
+  }
+  if (window && !window->IsClosed()) {
+    window->Activate();
+  }
 }
 
 bool SessionHasVideo(const media_session::mojom::MediaSessionInfo& info) {
@@ -599,20 +639,27 @@ bool DispatchDesktopTabOp(content::WebContents* contents,
         (manager && manager->GetWebContents() == contents);
     base::DictValue result;
     if (already_open) {
+      RaisePictureInPicture(contents, manager);
       result.Set("route", "session");
       result.Set("opened", true);
     } else {
       content::MediaSession* session =
           content::MediaSession::GetIfExists(contents);
-      const media_session::mojom::MediaSessionInfoPtr info =
-          session ? session->GetMediaSessionInfoSync() : nullptr;
-      if (session && SessionIsActive(info) && SessionHasVideo(*info)) {
+      result.Set("opened", false);
+      if (session &&
+          content::ArdiaMainFrameHandlesEnterPictureInPicture(contents)) {
         session->EnterPictureInPicture();
         result.Set("route", "session");
-        result.Set("opened", false);
+      } else if (RequestPlayerPictureInPicture(contents)) {
+        result.Set("route", "element");
       } else {
-        result.Set("route", "none");
-        result.Set("opened", false);
+        const auto info = session ? session->GetMediaSessionInfoSync() : nullptr;
+        if (SessionIsActive(info) && SessionHasVideo(*info)) {
+          session->EnterPictureInPicture();
+          result.Set("route", "session");
+        } else {
+          result.Set("route", "none");
+        }
       }
     }
     ReplyDict(reply, std::move(result));

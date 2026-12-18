@@ -94,6 +94,31 @@ const production = (text) => {
   return result;
 };
 
+test("Linux and Windows tab PiP can reach a player without a media session", () => {
+  for (const host of ["engine/ardiacore-linux/src/ardia/linux/ac_linux_app_host.cc", "scripts/windows/engine/src/ardia/win/tab_calls.cc"]) {
+    assert.match(withoutComments(read(host)), /ardia::desktop::DispatchDesktopTabOp\(/, host);
+  }
+  const desktop = withoutComments(read("engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_tab_calls.cc"));
+  const enter = block(desktop, /if \(op == "enterPip"\) \{([\s\S]*?)\n  \}/, "desktop enterPip");
+  assert.match(enter, /ArdiaMainFrameHandlesEnterPictureInPicture\(contents\)[\s\S]*?session->EnterPictureInPicture\(\);/);
+  assert.match(enter, /else if \(RequestPlayerPictureInPicture\(contents\)\)/);
+  const player = block(desktop, /bool RequestPlayerPictureInPicture\([^{]+\{([\s\S]*?)\n\}/, "player PiP");
+  assert.doesNotMatch(player, /MediaSession|SessionIsActive|SessionHasVideo/);
+  assert.match(player, /ArdiaLinuxPictureInPictureCandidates\(contents\)[\s\S]*?ArdiaLinuxRequestPictureInPicture\(contents,/);
+});
+
+test("the pinned tab PiP badge raises its own window without activating the tab", () => {
+  const grid = production(read(`${ui}/sidebar/pinned_grid.rs`));
+  const badge = block(grid, /"tile-pip"([\s\S]*?)Icon::PictureInPicture/, "pinned PiP action");
+  assert.match(badge, /on_mouse_down\(MouseButton::Left,[^;]*?stop_propagation\(\)/);
+  assert.match(badge, /on_click\([\s\S]*?stop_propagation\(\);[\s\S]*?HostCommand::EnterPip\(/);
+  assert.match(production(read(`${app}/coordinator/host_commands.rs`)), /HostCommand::EnterPip\(tab\) => self\.enter_pip\(tab\)[\s\S]*?engine\.enter_pip\(engine_tab,/);
+  assert.match(withoutComments(read("crates/ardia-engine/src/macos/bridge.mm")), /@"enterPip"\]\) \{\s*if \(\[\[ACPiPSource existingForTab:tab\] raisePictureInPicture\]\)/);
+  const desktop = withoutComments(read("engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_tab_calls.cc"));
+  assert.match(desktop, /if \(already_open\) \{\s*RaisePictureInPicture\(contents, manager\);/);
+  assert.match(block(desktop, /void RaisePictureInPicture\([^{]+\{([\s\S]*?)\n\}/, "raise PiP"), /manager->GetWebContents\(\) != contents[\s\S]*?window->Activate\(\);/);
+});
+
 test("macOS frames leave the display cycle to AppKit and use guarded subtree layout", () => {
   const dir = "third_party/gpui/gpui_macos/src";
   for (const path of rust(dir)) {
