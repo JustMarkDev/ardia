@@ -878,6 +878,29 @@ test("Linux releases fan out from each compiler to native packaging and Flatpak 
   }
 });
 
+test("Missing Linux release tool status blocks native packaging but only drops Flatpak export", (t) => {
+  const { jobs } = YAML.parse(workflow("linux.yml"));
+  for (const kind of ["packages", "flatpak"]) {
+    const { steps } = jobs[`release-${kind}-x64`];
+    const wait = steps.find((step) => step.id === "apt-wait");
+    const dir = mkdtempSync(join(tmpdir(), "linux-apt-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const output = join(dir, "output");
+    writeFileSync(output, "");
+    writeFileSync(join(dir, "apt-release.log"), "installing");
+    const result = spawnSync("bash", ["-ec", `sleep() { SECONDS=1000; }\n${wait.run}`], {
+      env: { ...process.env, ...wait.env, RUNNER_TEMP: dir, GITHUB_OUTPUT: output },
+      timeout: 5000,
+    });
+    assert.equal(result.status, kind === "flatpak" ? 0 : 1);
+    assert.equal(readFileSync(output, "utf8"), "");
+    if (kind === "flatpak") {
+      assert.match(readFileSync(join(dir, "flatpak-build.log"), "utf8"), /did not finish/);
+      assert.equal(steps.find((step) => step.run?.includes("--flatpak-only")).if, "steps.apt-wait.outputs.finished == 'true'");
+    }
+  }
+});
+
 test("Linux release assembly preserves package checksums and replaces deferred Flatpak provenance on success or omission", (t) => {
   const { jobs } = YAML.parse(workflow("linux.yml"));
   const { steps } = jobs["release-assemble-x64"];

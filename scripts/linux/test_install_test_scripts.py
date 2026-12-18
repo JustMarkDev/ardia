@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import pathlib
@@ -201,6 +202,72 @@ install 'libgtk-3.so.0()(64bit)' '(curl or curl-minimal)'
                 self.assertIn('Binary::apt::APT::Keep-Downloaded-Packages "true";', setup.splitlines())
                 self.assertLess(install.index('apt-get satisfy'), install.index('snapshot >/tmp/before'))
                 self.assertIn('diff -u /tmp/before /tmp/after', install)
+
+    @unittest.skipIf([name for name in ('sha256sum', 'timeout') if shutil.which(name) is None] and not TOOLS_REQUIRED,
+                     'needs sha256sum and timeout')
+    def test_release_runs_both_install_checks_alongside_bundling_and_requires_all_three(self):
+        for failure in ('none', 'ubuntu', 'fedora', 'bundle', 'empty'):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as scratch:
+                root = pathlib.Path(scratch)
+                (root / 'repo').mkdir()
+                scripts = root / 'scripts/linux'
+                scripts.mkdir(parents=True)
+                install = scripts / 'flatpak-install-test.sh'
+                install.write_text('''#!/usr/bin/env bash
+set -eu
+case "$*" in
+  "--drm --cpu x64 repo ubuntu:24.04") distro=ubuntu ;;
+  "--cpu x64 repo fedora:43") distro=fedora ;;
+  *) echo "unexpected arguments: $*" >&2; exit 64 ;;
+esac
+echo "$distro start"
+echo "$ARDIA_PREFETCHED_IMAGES" > "$distro.started"
+read -r -t 5 signal <> "$distro.pipe"
+echo "$distro $signal" >&2
+if [ "$distro" = fedora ]; then echo done > fedora.finished; fi
+[ "$FAIL" != "$distro" ]
+''')
+                install.chmod(0o755)
+                for distro in ('ubuntu', 'fedora'):
+                    os.mkfifo(root / f'{distro}.pipe')
+                (scripts / 'linux_formats.py').write_text('''
+import os, pathlib, signal, sys, time
+signal.alarm(5)
+assert sys.argv[1:-1] == ['bundle-flatpak', '--cpu', 'x64', '--repo', 'repo', '--destination']
+while not all(pathlib.Path(d + '.started').exists() for d in ('ubuntu', 'fedora')):
+    time.sleep(0.01)
+pathlib.Path('fedora.pipe').write_text('finished\\n')
+while not pathlib.Path('fedora.finished').exists():
+    time.sleep(0.01)
+pathlib.Path('ubuntu.pipe').write_text('finished\\n')
+pathlib.Path(sys.argv[-1]).write_bytes(b'' if os.environ['FAIL'] == 'empty' else b'bundle')
+sys.exit(int(os.environ['FAIL'] == 'bundle'))
+''')
+                package = root / 'Ardia-0.3.0-linux-x64.flatpak'
+                checksum = root / (package.name + '.sha256')
+                checksum.write_text('stale')
+                env = dict(os.environ, CPU='x64', VERSION='0.3.0', GITHUB_RUN_ID='42', GITHUB_STEP_SUMMARY=str(root / 'summary'),
+                           FAIL=failure, ARDIA_PREFETCHED_IMAGES='ubuntu:24.04 fedora:43')
+                result = subprocess.run([HERE / 'bundle-release.sh', 'repo', '.'], cwd=root, env=env,
+                                        capture_output=True, text=True, timeout=15)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(result.stdout.splitlines()[:4], ['ubuntu start', 'ubuntu finished', 'fedora start', 'fedora finished'])
+                for distro in ('ubuntu', 'fedora'):
+                    self.assertEqual((root / f'{distro}.started').read_text().strip(), env['ARDIA_PREFETCHED_IMAGES'])
+                provenance = (root / 'flatpak-provenance.txt').read_text()
+                if failure == 'none':
+                    digest = hashlib.sha256(package.read_bytes()).hexdigest()
+                    self.assertEqual(checksum.read_text(), f'{digest}  {package.name}\n')
+                    self.assertEqual(provenance, 'flatpak ' + checksum.read_text())
+                    self.assertFalse((root / 'summary').exists())
+                else:
+                    reason = ('flatpak build-bundle failed' if failure in ('bundle', 'empty')
+                              else 'it failed scripts/linux/flatpak-install-test.sh')
+                    self.assertFalse(package.exists())
+                    self.assertFalse(checksum.exists())
+                    self.assertEqual(provenance, f'flatpak dropped: {reason} in run 42\n')
+                    self.assertIn(f'::error::{reason} in run 42', result.stdout)
+                    self.assertIn(f'({reason} in run 42)', (root / 'summary').read_text())
 
     @unittest.skipUnless(shutil.which('flatpak'), 'needs flatpak')
     def test_release_bundles_the_exported_flatpak_and_writes_its_checksum(self):

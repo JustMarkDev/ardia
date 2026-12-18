@@ -437,15 +437,56 @@ jobs:
       XZ_OPT: -T0
       ZSTD_NBTHREADS: "0"
     steps: &release_packages_steps
+      - &release_parallel_checkout
+        name: Parallel checkout
+        run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - &release_checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - &release_tune
-        uses: ./.github/actions/tune-runner
       - &prepare_binary_runner
         name: Free disk and ensure zstd is available
         run: *prepare_binary_tools
+      - id: apt-meta
+        run: |
+          echo "key=apt-v1-ubuntu-24.04-${{ env.MACHINE }}-linux-gpui-$(date -u +%G-%V)-true-true-rpmsign1" >> "$GITHUB_OUTPUT"
+          echo "ARDIA_APT_CACHE=$HOME/.cache/ardia-apt" >> "$GITHUB_ENV"
+      - id: apt-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/ardia-apt
+          key: ${{ steps.apt-meta.outputs.key }}
+          restore-keys: apt-v1-ubuntu-24.04-${{ env.MACHINE }}-linux-gpui-
+      - &release_tune
+        uses: ./.github/actions/tune-runner
+        with:
+          eatmydata: "true"
+      - name: Runtime and packaging tools (release)
+        env: &release_apt_env
+          ARDIA_APT_CACHE_READ_ONLY: ${{ steps.apt-cache.outputs.cache-hit == 'true' || github.event_name == 'pull_request' }}
+        run: |
+          echo "LD_PRELOAD=" >> "$GITHUB_ENV"
+          rm -f "$RUNNER_TEMP/apt-release.status"
+          nohup env -u LD_PRELOAD ARDIA_APT_EATMYDATA=1 bash -s >"$RUNNER_TEMP/apt-release.log" 2>&1 <<'EOF' &
+          required=(
+            xvfb xauth libvulkan1 mesa-vulkan-drivers bubblewrap gnome-keyring
+            libx11-xcb1 libxcb-xinput0 libxcb-xkb1 libxcursor1 libxi6 libxinerama1 libxkbcommon-x11-0
+            libwayland-client0 libwayland-cursor0 libwayland-egl1 libfontconfig1 libfreetype6
+            libnss3 libnspr4 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64 libcups2t64 libdbus-1-3
+            libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxrandr2 libxtst6 libxkbcommon0
+            libgbm1 libdrm2 libexpat1 libcairo2 libpango-1.0-0 libudev1 libasound2t64 libglib2.0-0t64
+            libgtk-3-0t64 libsecret-1-0 binutils dpkg fakeroot xz-utils zstd curl openssl dbus-x11
+            desktop-file-utils rpm cpio gdb xcompmgr ffmpeg sway grim wtype wf-recorder
+          )
+          rc=0
+          scripts/linux/apt-install.sh "${required[@]}" || rc=$?
+          if [ "$rc" = 0 ]; then
+            scripts/linux/apt-install.sh createrepo-c gnupg || true
+            if [ "$CPU" = x64 ]; then scripts/linux/apt-install.sh flatpak || true; fi
+          fi
+          echo "$rc" >"$RUNNER_TEMP/apt-release.status.part"
+          mv "$RUNNER_TEMP/apt-release.status.part" "$RUNNER_TEMP/apt-release.status"
+          EOF
       - &download_bins
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
@@ -486,40 +527,39 @@ jobs:
           engine=$(packages/ardiacore/scripts/fetch-engine.sh --arch "$ENGINE_ARCH")
           python3 -I scripts/linux/runtime_files.py serves --cpu "$CPU" --engine "$engine" --key "${{ steps.engine-key.outputs.tree }}"
           echo "ENGINE_DIR=$engine" >> "$GITHUB_ENV"
-      - id: apt-meta
-        run: |
-          echo "key=apt-v1-ubuntu-24.04-${{ env.MACHINE }}-linux-gpui-$(date -u +%G-%V)-true-true-rpmsign1" >> "$GITHUB_OUTPUT"
-          echo "ARDIA_APT_CACHE=$HOME/.cache/ardia-apt" >> "$GITHUB_ENV"
-      - id: apt-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: ~/.cache/ardia-apt
-          key: ${{ steps.apt-meta.outputs.key }}
-          restore-keys: apt-v1-ubuntu-24.04-${{ env.MACHINE }}-linux-gpui-
-      - name: Runtime and packaging tools (release)
-        run: |
-          scripts/linux/apt-install.sh \
-            xvfb xauth libvulkan1 mesa-vulkan-drivers bubblewrap gnome-keyring \
-            libx11-xcb1 libxcb-xinput0 libxcb-xkb1 libxcursor1 libxi6 libxinerama1 libxkbcommon-x11-0 \
-            libwayland-client0 libwayland-cursor0 libwayland-egl1 libfontconfig1 libfreetype6 \
-            libnss3 libnspr4 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64 libcups2t64 libdbus-1-3 \
-            libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxrandr2 libxtst6 libxkbcommon0 \
-            libgbm1 libdrm2 libexpat1 libcairo2 libpango-1.0-0 libudev1 libasound2t64 libglib2.0-0t64 \
-            libgtk-3-0t64 libsecret-1-0 binutils dpkg fakeroot xz-utils zstd curl openssl dbus-x11 \
-            desktop-file-utils rpm cpio gdb xcompmgr ffmpeg sway grim wtype wf-recorder
-          scripts/linux/apt-install.sh createrepo-c gnupg || true
-          if [ "$CPU" = x64 ]; then
-            scripts/linux/apt-install.sh flatpak || true
-          fi
-          if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" != 0 ]; then
-            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          fi
       - id: appimage-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ardia-appimage
           key: linux-appimage-v1-${{ env.CPU }}-${{ hashFiles('scripts/linux/linux_formats.py') }}
           restore-keys: linux-appimage-v1-${{ env.CPU }}-
+      - name: Wait for release tools
+        id: apt-wait
+        run: &release_apt_wait |
+          status="$RUNNER_TEMP/apt-release.status"
+          deadline=$((SECONDS + 600))
+          until [ -f "$status" ] || (( SECONDS >= deadline )); do sleep 0.5; done
+          if [ -f "$RUNNER_TEMP/apt-release.log" ]; then cat "$RUNNER_TEMP/apt-release.log"; fi
+          if [ ! -f "$status" ]; then
+            if [ "${FLATPAK_ONLY:-}" = true ]; then
+              echo "::warning::Flatpak tools did not finish in 10 minutes, skipping export" | tee "$RUNNER_TEMP/flatpak-build.log"
+              exit 0
+            fi
+            echo "::error::Release tools did not finish in 10 minutes"
+            exit 1
+          fi
+          rc=$(cat "$status")
+          if [ "$rc" = optional ]; then
+            echo "::warning::Flatpak tools install failed, trying export with available tools"
+          elif [ "$rc" != 0 ]; then
+            exit "$rc"
+          else
+            echo "installed=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "finished=true" >> "$GITHUB_OUTPUT"
+          if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" != 0 ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
       - name: Package and verify Linux GPUI release
         id: release-build
         timeout-minutes: 45
@@ -701,7 +741,8 @@ jobs:
             failed=1
           fi
           exit "$failed"
-      - if: ${{ success() && steps.apt-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
+      - &release_apt_save
+        if: ${{ success() && steps.apt-wait.outputs.installed == 'true' && steps.apt-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ardia-apt
@@ -1536,9 +1577,31 @@ jobs:
     timeout-minutes: 60
     env: *release_x64
     steps: &release_flatpak_steps
+      - *release_parallel_checkout
       - *release_checkout
-      - *release_tune
       - *prepare_binary_runner
+      - id: apt-meta
+        run: |
+          echo "key=apt-v1-ubuntu-24.04-${{ env.MACHINE }}-linux-install-flatpak-$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+          echo "ARDIA_APT_CACHE=$HOME/.cache/ardia-apt" >> "$GITHUB_ENV"
+      - id: apt-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/ardia-apt
+          key: ${{ steps.apt-meta.outputs.key }}
+          restore-keys: apt-v1-ubuntu-24.04-${{ env.MACHINE }}-linux-install-flatpak-
+      - *release_tune
+      - name: Start Flatpak release tools
+        env: *release_apt_env
+        run: |
+          echo "LD_PRELOAD=" >> "$GITHUB_ENV"
+          rm -f "$RUNNER_TEMP/apt-release.status"
+          nohup env -u LD_PRELOAD ARDIA_APT_EATMYDATA=1 bash -s >"$RUNNER_TEMP/apt-release.log" 2>&1 <<'EOF' &
+          rc=0
+          scripts/linux/apt-install.sh flatpak flatpak-builder ostree elfutils shared-mime-info hicolor-icon-theme gtk-update-icon-cache dbus-x11 || rc=optional
+          echo "$rc" >"$RUNNER_TEMP/apt-release.status.part"
+          mv "$RUNNER_TEMP/apt-release.status.part" "$RUNNER_TEMP/apt-release.status"
+          EOF
       - *download_bins
       - *extract_bins
       - *release_node
@@ -1559,15 +1622,23 @@ jobs:
             linux-tools-v2${{ env.SUFFIX }}-main-
             linux-tools-v1${{ env.SUFFIX }}-main-full-
             linux-tools-v1${{ env.SUFFIX }}-main-
+      - name: Wait for Flatpak tools
+        id: apt-wait
+        env:
+          FLATPAK_ONLY: "true"
+        run: *release_apt_wait
       - name: Export the native Flatpak repository
+        if: steps.apt-wait.outputs.finished == 'true'
         run: |
           set -euo pipefail
           repo="$RUNNER_TEMP/linux-flatpak-repo"
           export ARDIA_FLATPAK_STATE_DIR="$HOME/.cache/ardia-flatpak-state"
-          if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" != 0 ]; then
-            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          if [ "$CPU" = x64 ]; then
+            timeout -k 10s 3m docker pull -q ubuntu:24.04 &
+            ubuntu_pid=$!
+            timeout -k 10s 3m docker pull -q fedora:43 &
+            fedora_pid=$!
           fi
-          scripts/linux/apt-install.sh flatpak flatpak-builder ostree elfutils shared-mime-info hicolor-icon-theme gtk-update-icon-cache dbus-x11 || true
           if ! timeout -k 1m 20m scripts/linux/release.sh "$VERSION" --cpu "$CPU" --engine "$ENGINE_DIR" \
             --app-lib "$RUNNER_TEMP/linux-bins/libardia_app_host.so" --update-verify "$RUNNER_TEMP/linux-bins/ardia-update-verify" \
             --ubo-dir "${{ steps.ubo.outputs.ext_dir }}" --out "$RUNNER_TEMP/flatpak-stage" --flatpak-only "$repo" \
@@ -1583,6 +1654,12 @@ jobs:
           print(f"chromium={data.get('chromium_version') or 'unknown'}")
           PY
           cat "$RUNNER_TEMP/flatpak-build.log"
+          if [ "$CPU" = x64 ]; then
+            prefetched=()
+            if wait "$ubuntu_pid"; then prefetched+=(ubuntu:24.04); fi
+            if wait "$fedora_pid"; then prefetched+=(fedora:43); fi
+            echo "ARDIA_PREFETCHED_IMAGES=${prefetched[*]}" >> "$GITHUB_ENV"
+          fi
           if [ "$CPU" = arm64 ] && [ -d "$repo" ]; then
             tar -cf "$RUNNER_TEMP/flatpak-repo.tar" -C "$repo" .
           fi
@@ -1614,6 +1691,7 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
+      - *release_apt_save
       - if: ${{ success() && steps.tools-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
