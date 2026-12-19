@@ -1,3 +1,4 @@
+#[path = "macos/own_code.rs"]
 mod own_code;
 
 use std::collections::HashMap;

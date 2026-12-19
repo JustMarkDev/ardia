@@ -1,11 +1,7 @@
 mod devtools;
 mod menu;
 
-#[cfg(not(target_os = "macos"))]
-#[path = "app_commands/fallback.rs"]
-mod platform;
-#[cfg(target_os = "macos")]
-#[path = "app_commands/macos.rs"]
+#[cfg_attr(target_os = "macos", path = "app_commands/macos.rs")]
 mod platform;
 
 pub use menu::{

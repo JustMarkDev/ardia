@@ -1,8 +1,6 @@
 use std::os::unix::fs::PermissionsExt;
 
 use super::linux::{linux_config_root, open_private_folder, sync_linux_hosts};
-#[cfg(target_os = "macos")]
-use super::macos::sync_at_launch_with;
 use super::stamp::warm::{LaunchSyncOutcome, sync_hosts_if_stale, warm_launch_probe};
 use super::system::{app_bundle_of, known};
 use super::*;
@@ -918,6 +916,8 @@ fn mac_sync_repairs_an_owned_group_writable_hosts_directory() {
 #[cfg(target_os = "macos")]
 #[test]
 fn launch_sync_writes_manifests_synchronously_before_returning_and_hits_warm_stamp() {
+    use super::macos::sync_at_launch_with;
+
     static TEST_SERIAL: Mutex<()> = Mutex::new(());
     let _serial = TEST_SERIAL.lock();
 

@@ -12,7 +12,6 @@ pub type Answer = Box<dyn FnOnce(Option<PathBuf>, bool) + Send>;
 pub type Resolver = Arc<dyn Fn(String, Answer) + Send + Sync>;
 
 #[cfg_attr(target_os = "macos", path = "macos.rs")]
-#[cfg_attr(not(target_os = "macos"), path = "stub.rs")]
 mod platform;
 
 #[cfg(target_os = "macos")]

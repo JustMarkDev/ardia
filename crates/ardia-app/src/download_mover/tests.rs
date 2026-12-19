@@ -222,16 +222,31 @@ fn link_dir(from: &Path, to: &Path) {
 }
 
 #[cfg(target_os = "macos")]
-fn quarantine(path: &str, set: bool) -> bool {
-    let c = std::ffi::CString::new(path).unwrap();
-    let (k, v) = (c"com.apple.quarantine".as_ptr(), b"0083;00000000;Ardia;");
-    unsafe {
-        if set {
-            libc::setxattr(c.as_ptr(), k, v.as_ptr().cast(), v.len(), 0, 0) == 0
-        } else {
-            libc::getxattr(c.as_ptr(), k, std::ptr::null_mut(), 0, 0, 0) > 0
+#[test]
+fn moving_a_download_preserves_its_quarantine_attribute() {
+    fn quarantine(path: &str, set: bool) -> bool {
+        let c = std::ffi::CString::new(path).unwrap();
+        let (k, v) = (c"com.apple.quarantine".as_ptr(), b"0083;00000000;Ardia;");
+        unsafe {
+            if set {
+                libc::setxattr(c.as_ptr(), k, v.as_ptr().cast(), v.len(), 0, 0) == 0
+            } else {
+                libc::getxattr(c.as_ptr(), k, std::ptr::null_mut(), 0, 0, 0) > 0
+            }
         }
     }
+
+    let (f, m) = Fixture::start();
+    let path = f.finished(&m, "report.pdf", "first");
+    assert!(quarantine(&path, true));
+    let moved = f.at("Downloads/Sorted/2026/report.pdf");
+    let MoveResult::Moved { path: landed, .. } = m.move_download(&path, "~/Downloads/Sorted/2026")
+    else {
+        panic!("expected moved download");
+    };
+    assert_eq!(landed, moved);
+    assert!(!exists(&path));
+    assert!(quarantine(&landed, false));
 }
 
 fn pause_at(
@@ -296,14 +311,10 @@ fn refuses_unsafe_downloads_disallowed_folders_and_symlinks() {
 fn moves_collisions_approved_folders_relaunch_and_safe_names() {
     let (f, m) = Fixture::start();
     let path = f.finished(&m, "report.pdf", "first");
-    #[cfg(target_os = "macos")]
-    quarantine(&path, true);
     let res = m.move_download(&path, "~/Downloads/Sorted/2026");
     let moved = f.at("Downloads/Sorted/2026/report.pdf");
     assert!(res.reason() == "ok" && res.landed() == Some(moved.as_str()));
     assert!(text(&moved) == "first" && !exists(&path));
-    #[cfg(target_os = "macos")]
-    assert!(quarantine(&moved, false));
     let MoveResult::Moved { event: Some(e), .. } = &res else {
         panic!("expected moved event");
     };

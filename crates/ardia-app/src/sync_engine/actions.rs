@@ -240,10 +240,7 @@ pub fn phrase_problem(answer: &SyncAnswer) -> Option<&PhraseProblem> {
     }
 }
 
-#[cfg(target_os = "macos")]
-#[path = "actions/macos.rs"]
-pub mod platform;
-#[cfg(not(target_os = "macos"))]
+#[cfg_attr(target_os = "macos", path = "actions/macos.rs")]
 pub mod platform;
 
 #[cfg(all(test, unix))]

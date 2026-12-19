@@ -510,7 +510,7 @@ class DiscoveryTest(unittest.TestCase):
         ))
         self.assertTrue(gpui.is_selected(
             app_selectors, "ardia_app",
-            "control_peer::macos::a_failed_lookup_with_a_null_pointer_is_an_unknown_peer_and_releases_nothing",
+            "control_peer::backend::a_failed_lookup_with_a_null_pointer_is_an_unknown_peer_and_releases_nothing",
         ))
         self.assertTrue(gpui.is_selected(
             app_selectors, "integration", "macos_integration::private_pasteboard::concealed_type",
@@ -2685,7 +2685,7 @@ class ScopeTest(unittest.TestCase):
     def test_focused_windows_reuses_main_features_and_splits_app_work_only(self):
         packages = self.planner.cargo_packages()
         full = self.planner.plan(packages, [], full=True)
-        app = "crates/ardia-app/src/app_commands/fallback.rs"
+        app = "crates/ardia-app/src/app_commands/platform.rs"
         paths = [app, "third_party/gpui/gpui_macos/src/platform.rs", "crates/ardia-webkit/src/host/macos.rs"]
         mixed = self.planner.plan(packages, paths, changes={app: {"windows", "linux"}})
         self.assertEqual(mixed["windows_tests"], "focused")
@@ -3422,6 +3422,9 @@ class WindowsArchiveTest(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve()
         self.target = self.root / "target" / "debug"
+        target_env = patch.dict(os.environ, CARGO_TARGET_DIR=str(self.target.parent))
+        target_env.start()
+        self.addCleanup(target_env.stop)
 
     def put(self, relative, data=b"x"):
         path = self.root / relative
@@ -3854,8 +3857,7 @@ class WindowsArchiveTest(unittest.TestCase):
                 return ""
             return inner
 
-        with patch.dict(gpui.os.environ, {"CARGO_TARGET_DIR": str(self.root / "target")}, clear=False), \
-                patch.object(gpui, "build_all_tests", side_effect=fake_build), \
+        with patch.object(gpui, "build_all_tests", side_effect=fake_build), \
                 patch.object(gpui, "pack_linux_tests", side_effect=record_pack(linux_packed)), \
                 patch.object(gpui, "run_doctests", return_value=(0, 0)), \
                 contextlib.redirect_stdout(io.StringIO()):
@@ -4956,8 +4958,7 @@ class WindowsArchiveTest(unittest.TestCase):
         artifact("gpui_platform", "platform", "cdylib", "libextra.so")
         artifact("gpui_linux", "shadow_knockout", "test", "deps/shadow")
         out = self.root / "artifact"
-        with patch.dict(os.environ, {"CARGO_TARGET_DIR": str(self.target.parent)}), \
-                patch.object(gpui, "capture", return_value="\n".join(messages)) as cargo, \
+        with patch.object(gpui, "capture", return_value="\n".join(messages)) as cargo, \
                 patch.object(gpui, "workspace_manifest_names", return_value=manifests), \
                 patch.object(gpui, "pack_linux_tests", return_value="") as pack, \
                 patch.object(gpui, "run_doctests", return_value=(2, 1)) as docs, contextlib.redirect_stdout(io.StringIO()):

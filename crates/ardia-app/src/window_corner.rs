@@ -218,7 +218,7 @@ mod tests {
         );
     }
 
-    #[cfg(target_os = "windows")]
+    #[cfg(windows)]
     #[test]
     fn windows_11_rounds_8_points_and_windows_10_stays_square() {
         assert_eq!(crate::host_window::backend::windowed_radius(22000), 8.0);

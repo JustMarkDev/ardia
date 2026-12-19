@@ -1,8 +1,4 @@
-#[cfg(not(target_os = "macos"))]
-#[path = "dialogs/gpui.rs"]
-mod platform;
-#[cfg(target_os = "macos")]
-#[path = "dialogs/macos.rs"]
+#[cfg_attr(target_os = "macos", path = "dialogs/macos.rs")]
 mod platform;
 
 use ardia_state::WindowId;

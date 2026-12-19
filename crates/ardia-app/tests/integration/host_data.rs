@@ -11,6 +11,7 @@ use ardia_engine::{
     BrowserEngine, CastDialog, CastSink, EngineEvent, EngineTabId, GlobalCommand, HostPolicy,
     KeyEvent, KeyEventKind, MockBrowserEngine, Modifiers, ServiceEvent, TabCommand,
 };
+use ardia_platform::OsKind;
 use ardia_state::actions::{Action, NewTab};
 use ardia_state::settings::SettingsPatch;
 use ardia_state::tabs::FindState;
@@ -1545,13 +1546,14 @@ fn imports_stream_dedup_cancel_and_detect_browsers() {
     );
 
     let home = tempfile::tempdir().unwrap();
-    let local = cfg!(windows).then(|| home.path().join("redirected-local"));
-    let chrome = home.path().join(if cfg!(target_os = "macos") {
-        "Library/Application Support/Google/Chrome"
-    } else if cfg!(windows) {
-        "redirected-local/Google/Chrome/User Data"
-    } else {
-        ".config/google-chrome"
+    let os = OsKind::current();
+    let local = os
+        .is_windows()
+        .then(|| home.path().join("redirected-local"));
+    let chrome = home.path().join(match os {
+        OsKind::Mac => "Library/Application Support/Google/Chrome",
+        OsKind::Windows => "redirected-local/Google/Chrome/User Data",
+        OsKind::Linux => ".config/google-chrome",
     });
     for sub in ["Default", "Profile 1", "Profile 2"] {
         std::fs::create_dir_all(chrome.join(sub)).unwrap();

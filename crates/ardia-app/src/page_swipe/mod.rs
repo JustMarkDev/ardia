@@ -15,7 +15,6 @@ use parking_lot::Mutex;
 use crate::coordinator::AppCoordinator;
 
 #[cfg_attr(target_os = "macos", path = "macos.rs")]
-#[cfg_attr(not(target_os = "macos"), path = "stub.rs")]
 mod platform;
 
 pub use platform::*;

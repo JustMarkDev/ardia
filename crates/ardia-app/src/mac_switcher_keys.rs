@@ -76,10 +76,7 @@ pub(crate) fn mac_page_command(
     {
         return None;
     }
-    #[cfg(target_os = "macos")]
     let map = state.shortcut_map_on(Platform::Mac, &crate::global_hotkey::live_shift_layer());
-    #[cfg(not(target_os = "macos"))]
-    let map = state.shortcut_map(Platform::Mac);
     match map.command_for(&pressed)? {
         COPY_URL_COMMAND if is_devtools_picker(&map, &pressed) && devtools_focused() => None,
         COPY_URL_COMMAND => Some(COPY_URL_COMMAND),

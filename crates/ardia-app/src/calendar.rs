@@ -504,7 +504,7 @@ mod tests {
             assert_eq!(fixture_requested(value), fixture, "{value:?}");
             assert_eq!(
                 source_for(fixture_requested(value)),
-                cfg!(target_os = "macos") || fixture,
+                ardia_platform::OsKind::current().is_mac() || fixture,
                 "{value:?}"
             );
         }

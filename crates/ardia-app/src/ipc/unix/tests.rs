@@ -126,7 +126,6 @@ fn a_write_to_a_program_that_stopped_reading_ends_when_its_approval_runs_out() {
     assert!(rest.len() < 4 << 20);
 }
 
-#[cfg(target_os = "macos")]
 fn add_acl(path: &Path, entry: &str) {
     let added = std::process::Command::new("/bin/chmod")
         .arg("+a")
@@ -199,8 +198,9 @@ fn one_server_holds_the_socket_lock_until_it_stops() {
     );
     drop(first);
     std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o644)).expect("loosened");
-    #[cfg(target_os = "macos")]
-    add_acl(&lock, "everyone allow read");
+    if ardia_platform::OsKind::current().is_mac() {
+        add_acl(&lock, "everyone allow read");
+    }
     let again = claim(&socket).expect("the lock is free once the first stops");
     assert_eq!(
         std::fs::symlink_metadata(&lock).expect("lock").mode() & 0o7777,
@@ -228,8 +228,10 @@ fn stale_unreadable_owned_lock_recovers_and_healthy_detects_missing_socket() {
     let socket = folder.join("ArdiaControl.sock");
     let lock = lock_path(&socket);
     std::fs::write(&lock, b"").expect("lock");
-    #[cfg(target_os = "macos")]
-    std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o000)).expect("unreadable");
+    if ardia_platform::OsKind::current().is_mac() {
+        std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o000))
+            .expect("unreadable");
+    }
     let store = Arc::new(crate::test_fixtures::fresh_store(
         ardia_state::ids::IdGen::with_launch("ipc-stale-lock"),
     ));

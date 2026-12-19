@@ -5,7 +5,6 @@ use std::path::Path;
 mod unix;
 
 #[cfg_attr(target_os = "macos", path = "os_fs/macos.rs")]
-#[cfg_attr(all(unix, not(target_os = "macos")), path = "os_fs/procfs.rs")]
 #[cfg_attr(windows, path = "os_fs/windows.rs")]
 #[cfg_attr(not(any(unix, windows)), path = "os_fs/unsupported.rs")]
 mod platform;

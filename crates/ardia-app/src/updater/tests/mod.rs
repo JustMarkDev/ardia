@@ -1,6 +1,6 @@
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(target_os = "windows")]
+#[cfg(windows)]
 mod windows;
 
 use super::schedule::TICK_GENERATION;

@@ -2,10 +2,6 @@ use ardia_state::downloads::FileIdentity;
 
 #[cfg_attr(target_os = "linux", path = "unix/linux.rs")]
 #[cfg_attr(target_os = "macos", path = "unix/macos.rs")]
-#[cfg_attr(
-    not(any(target_os = "macos", target_os = "linux")),
-    path = "unix/stub.rs"
-)]
 pub(super) mod platform;
 
 pub(super) fn open_without_following(path: &str) -> Option<std::fs::File> {

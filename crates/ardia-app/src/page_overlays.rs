@@ -360,7 +360,7 @@ mod tests {
                 .is_err()
         );
         let folder = tempfile::tempdir().unwrap();
-        let program = if cfg!(target_os = "macos") {
+        let program = if ardia_platform::OsKind::current().is_mac() {
             let bundle = folder.path().join("Ardia.app");
             std::fs::create_dir(&bundle).unwrap();
             bundle

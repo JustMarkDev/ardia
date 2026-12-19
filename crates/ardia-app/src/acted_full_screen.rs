@@ -1,8 +1,5 @@
-#[cfg(all(not(kani), target_os = "macos"))]
-#[path = "acted_full_screen/macos.rs"]
-mod platform;
-#[cfg(all(not(kani), not(target_os = "macos")))]
-#[path = "acted_full_screen/other.rs"]
+#[cfg(not(kani))]
+#[cfg_attr(target_os = "macos", path = "acted_full_screen/macos.rs")]
 mod platform;
 
 #[cfg(not(kani))]

@@ -1,7 +1,6 @@
 use std::sync::{Arc, OnceLock};
 
 #[cfg_attr(target_os = "macos", path = "host/macos.rs")]
-#[cfg_attr(not(target_os = "macos"), path = "host/stub.rs")]
 mod platform;
 
 pub use platform::*;

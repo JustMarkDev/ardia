@@ -1,12 +1,8 @@
 use crate::control_approvals::StoredApproval;
 
-#[cfg(not(target_os = "macos"))]
+#[cfg_attr(target_os = "macos", path = "macos.rs")]
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
 mod backend;
-#[cfg(target_os = "macos")]
-mod macos;
-#[cfg(target_os = "macos")]
-use macos as backend;
 
 pub use backend::*;
 
@@ -422,9 +418,7 @@ pub(crate) mod tests {
     use super::*;
 
     #[cfg(target_os = "linux")]
-    mod linux;
-    #[cfg(target_os = "linux")]
-    pub(crate) use linux::programs;
+    pub(crate) mod linux;
 
     #[test]
     fn a_linux_peer_token_carries_its_start_time_so_a_reused_pid_isnt_the_same_peer() {

@@ -5,11 +5,7 @@ use serde_json::Value;
 
 #[cfg(any(target_os = "macos", test))]
 mod inputs;
-#[cfg(all(target_os = "macos", not(test)))]
-#[path = "pick/macos.rs"]
-mod platform;
-#[cfg(any(not(target_os = "macos"), test))]
-#[path = "pick/fallback.rs"]
+#[cfg_attr(all(target_os = "macos", not(test)), path = "pick/macos.rs")]
 mod platform;
 
 #[derive(Default)]
