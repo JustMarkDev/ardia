@@ -109,8 +109,9 @@ execution environment.
   GPUI Linux prefixes outright (`--drop-prefix`), since only Blacksmith saves those now.
   Paid Windows GPUI test and packaging builds set `cache_toolchain: "false"` so retried rustup runs alongside the
   Cargo restore. Keep the ARM64 target on the cross-build. The job log's `Cargo cache:` line explains the save decision.
-- On warm focused macOS builds, `attached_macos` overlaps nextest, nonactivating WebKit and headless harnesses.
-  Keep tests that can take focus or show foreground windows in the serial group after the attached harness joins.
+- On warm focused macOS builds, `attached_macos` runs while Cargo compiles the rest of the batch. Join it before
+  running nextest, WebKit, headless or foreground tests so Core Animation can service its run loop on time.
+  Keep tests that can take focus or show foreground windows in the serial group.
   On cache saves, use Cargo's active artifacts and fingerprints to identify orphan binaries. A focused run omits
   other valid test binaries, and build-script output directories can contain generated files named like compiler scratch.
 - `scripts/agent/run` on CI restores the Cargo cache the GPUI workflow saved on `main` for the same runner. On

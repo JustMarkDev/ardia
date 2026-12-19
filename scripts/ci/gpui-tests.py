@@ -2687,6 +2687,13 @@ def run_macos_tests(
         expected.add(f"{package}/{target}/@harness")
 
     headless, own_lane, serial, attached = split_macos_harnesses(harnesses)
+    if pending:
+        early, future = pending
+        future.result()
+        for pair in attached:
+            if early != harnesses[pair]:
+                run_harness_binary(*harnesses[pair])
+
     clippy_crates = planner_cfg_helpers().macos_clippy_crates(packages) if macos_clippy and clippy_target_dir is None else []
     macos_linting = None
 
@@ -2708,12 +2715,6 @@ def run_macos_tests(
     def run_foreground():
         webkit = [[harness_job(harnesses, pair)] for pair in own_lane]
         passed = run_lanes(webkit, beside=run_selected)
-        if pending:
-            early, future = pending
-            future.result()
-            for pair in attached:
-                if early != harnesses[pair]:
-                    run_harness_binary(*harnesses[pair])
         for pair in serial:
             run_harness_binary(*harnesses[pair])
         if attached and not pending:

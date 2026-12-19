@@ -2005,7 +2005,7 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(len(set(paths)), 2)
         self.assertFalse(any(path.exists() for path in paths))
 
-    def test_warm_macos_runs_attached_during_build_and_clippy_during_prebuilt_nextest(self):
+    def test_warm_macos_overlaps_attached_with_build_and_joins_before_test_lanes(self):
         pair = ("gpui_platform", "attached_macos")
         serial = ("ardia-app", "native_windows")
         parallel = [("ardia-app", "webkit_native"), ("ardia-app", "webkit_tab_stores"), ("gpui_macos", "window_zoom")]
@@ -2019,7 +2019,7 @@ class RunnerTest(unittest.TestCase):
                             ("interrupt", KeyboardInterrupt), ("attached", ValueError)):
             with self.subTest(case=case), contextlib.ExitStack() as stack, contextlib.redirect_stdout(io.StringIO()):
                 together = threading.Barrier(2, timeout=5)
-                overlap = threading.Barrier(len(parallel) + 2, timeout=5)
+                overlap = threading.Barrier(len(parallel) + 1, timeout=5)
                 finished = threading.Event()
                 self.events.clear()
 
@@ -2039,20 +2039,19 @@ class RunnerTest(unittest.TestCase):
                     if exe.name == pair[1]:
                         self.note("attached")
                         together.wait()
-                        overlap.wait()
                         if case == "attached":
                             raise ValueError("attached failed")
-                        if case in ("nextest", "interrupt"):
-                            self.assertTrue(options["cancelled"].wait(5))
                         finished.set()
                     elif exe.name in ("rebuilt", serial[1]):
                         self.assertTrue(finished.is_set())
                         self.note(exe.name)
                     else:
+                        self.assertTrue(finished.is_set(), exe.name)
                         overlap.wait()
                     return ""
 
                 def nextest(args, *rest, **options):
+                    self.assertTrue(finished.is_set(), "nextest")
                     self.assertEqual(args[0], "--binaries-metadata")
                     self.assertEqual(Path(args[1]).read_text(), "metadata")
                     self.note("nextest")
@@ -2073,24 +2072,31 @@ class RunnerTest(unittest.TestCase):
                 stack.enter_context(patch.object(gpui, "run_harness_binary", side_effect=harness))
                 stack.enter_context(patch.object(gpui, "list_nextest", return_value=listed))
                 metadata = stack.enter_context(patch.object(gpui, "capture", return_value="metadata"))
-                stack.enter_context(patch.object(gpui, "run_nextest", side_effect=nextest))
+                lanes = stack.enter_context(patch.object(gpui, "run_lanes", wraps=gpui.run_lanes))
+                run = stack.enter_context(patch.object(gpui, "run_nextest", side_effect=nextest))
                 stack.enter_context(patch.object(gpui, "start_clippy", side_effect=lambda pkgs: self.note("clippy") or "lint"))
                 finish = stack.enter_context(patch.object(gpui, "finish_clippy"))
                 output = self.scratch / f"warm-{case}.json"
                 message = "attached failed" if case == "attached" else "nextest failed"
                 with self.assertRaisesRegex(error, message) if error else contextlib.nullcontext():
                     gpui.run_macos(["ardia-app"], output, run_attached=True, macos_clippy=True)
+                expected = ["prebuild", "ffmpeg", "attached"]
+                if case == "attached":
+                    lanes.assert_not_called()
+                    run.assert_not_called()
+                    self.assertEqual(self.events, expected)
+                    self.assertFalse(output.exists())
+                    continue
                 metadata.assert_called_once_with([
                     "cargo", "nextest", "list", *gpui.cargo_profile_flags(), "--locked", *flags, "--lib", *target,
                     "--list-type", "binaries-only", "--message-format", "json",
                 ])
-                expected = ["prebuild", "ffmpeg", "attached", "clippy", "nextest"]
                 if case == "changed":
                     expected.append("rebuilt")
+                expected.extend(["clippy", "nextest"])
                 if not error:
                     expected.append(serial[1])
                 self.assertEqual(self.events, expected)
-                self.assertEqual(finished.is_set(), case != "attached")
                 if error:
                     finish.assert_called_once_with("lint", cancel=True)
                     self.assertFalse(output.exists())
