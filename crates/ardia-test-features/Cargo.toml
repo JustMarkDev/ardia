@@ -5,6 +5,12 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[[test]]
+name = "focused_attached_windows"
+path = "../../third_party/gpui/gpui_platform/tests/attached_windows.rs"
+harness = false
+required-features = ["focused-windows"]
+
 [target.'cfg(any(target_os = "macos", windows))'.dev-dependencies]
 ardia-telemetry = { workspace = true, features = ["test-hooks"] }
 ardia-platform = { workspace = true, features = ["test-hooks"] }
@@ -16,6 +22,7 @@ ardia-state = { workspace = true, features = ["test-hooks"] }
 gpui = { workspace = true, features = ["test-support"] }
 
 [features]
+focused-windows = ["harnesses"]
 harnesses = ["dep:ardia-app", "dep:ardia-theme", "dep:gpui_platform", "dep:scheduler", "dep:util_macros", "dep:objc2-quartz-core", "dep:gpui_windows", "dep:windows"]
 
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]
@@ -38,6 +45,8 @@ gpui_windows = { optional = true, path = "../../third_party/gpui/gpui_windows" }
 windows = { optional = true, version = "0.62", features = ["Win32_Storage_Xps"] }
 
 [target.'cfg(windows)'.dev-dependencies]
+image = { version = "0.25.1", default-features = false, features = ["png"] }
+raw-window-handle = "0.6"
 windows-sys = { version = "0.61", features = ["Win32_System_CorrelationVector"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]

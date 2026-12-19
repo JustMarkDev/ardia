@@ -122,9 +122,14 @@ execution environment.
   Cargo restore. Launch the worker directly with Git Bash and `nohup`, redirecting all three standard streams so
   the launch step can return immediately. The worker writes its own log and atomically publishes the status that
   the join step checks. Keep the ARM64 target on the cross-build. The job log's `Cargo cache:` line explains the save decision.
+- A mixed change can narrow macOS Clippy to native inputs. Keep the full affected set for native test
+  discovery. Linux covers portable tests, but a portable dependency can also reach macOS-only tests
+  in UI, WebKit, sync and import readers. Verification only sees the inventories the jobs actually list.
 - On a warm macOS or Windows test build, select `ardia-test-features` alongside the requested packages.
-  Its example-only manifest contributes dev-dependency features to Cargo resolution without matching
-  `--lib`, `--bins` or `--tests`. Keep its features aligned with the desktop tests when dependencies change.
+  Its manifest contributes dev-dependency features without a library or binary target. Warm focused
+  Windows app builds enable `focused-windows` to compile the existing `attached_windows` source through
+  this package when `gpui_platform` is outside the scope. Cargo applies `--lib` to every selected package.
+  Keep the harness dependencies aligned with `gpui_platform` when dependencies change.
   Check a full build followed by a focused one in the same target directory using Cargo JSON artifacts.
   No third-party library should rebuild, and only requested packages should produce library tests.
 - Native macOS, bundle and both release jobs defer Metal installation when the active profile contains a

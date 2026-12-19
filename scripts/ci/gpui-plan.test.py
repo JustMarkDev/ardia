@@ -97,6 +97,43 @@ class MacosLintTest(unittest.TestCase):
         self.assertTrue(scope["run_macos_lint"])
         self.assertEqual(scope["macos_lint_crates_csv"], "ardia-app,ardia-engine,ardia-hotpatch,ardia-webkit")
 
+    def test_mixed_local_file_change_keeps_native_inventory_and_warm_features(self):
+        packages = planner.cargo_packages()
+        portable = "crates/ardia-omnibox/src/local_file.rs"
+        native = "crates/ardia-app/src/shared_folders/macos.rs"
+        for land in (False, True):
+            scope = planner.plan(packages, [portable, native], changes={native: {"macos"}}, land=land)
+            self.assertTrue(scope["run_linux_portable"] and scope["run_macos"])
+            self.assertFalse(scope["macos_all_tests"])
+            self.assertEqual(scope["macos_lint_crates_csv"], "ardia-app")
+            self.assertEqual(scope["warm_macos_lint_crates_csv"], "ardia-app,ardia-test-features")
+            unified = scope["macos_unify_crates_csv"].split(",")
+            self.assertIn("ardia-app", unified)
+            self.assertIn("gpui_macos", unified)
+            self.assertNotIn("ardia-omnibox", unified)
+            self.assertIn("ardia-omnibox", scope["linux_crates_csv"].split(","))
+            self.assertEqual(scope["macos_crates_csv"].split(","), [
+                "ardia-app", "ardia-browsing-core", "ardia-dev-dylib", "ardia-import-readers",
+                "ardia-omnibox", "ardia-state", "ardia-sync", "ardia-ui", "ardia-webkit",
+            ])
+
+    def test_macos_inputs_follow_cfg_land_workspace_and_standalone_runs(self):
+        native = "crates/ardia-app/src/view_mac.rs"
+        engine = "crates/ardia-engine/src/lib.rs"
+        for path in (engine, "crates/ardia-webkit/src/lib.rs", "crates/ardia-ui/src/lib.rs"):
+            paths = [native, path]
+            for changes, land, included in (({}, False, False), ({path: {"macos"}}, False, True),
+                                            ({}, True, True), ({path: {"windows"}}, True, False)):
+                scope = planner.plan(self.packages, paths, changes=changes, land=land)
+                self.assertEqual(path.split("/")[1] in scope["macos_unify_crates_csv"].split(","), included)
+                self.assertIn("ardia-app", scope["macos_unify_crates_csv"].split(","))
+        for paths, full in (([native], False), ([native, engine], True), (["Cargo.toml"], False)):
+            scope = planner.plan(self.packages, paths, full=full)
+            self.assertEqual(scope["macos_all_tests"], paths == [native])
+            self.assertIn("ardia-app", scope["macos_crates_csv"].split(","))
+            if scope["full"]:
+                self.assertEqual(scope["macos_crates_csv"].split(","), sorted(p["name"] for p in self.packages.values()))
+
     def test_macos_only_builds_the_host_for_direct_stub_edits(self):
         packages = planner.cargo_packages()
         stub = "crates/ardia-app-host/src/unsupported.rs"

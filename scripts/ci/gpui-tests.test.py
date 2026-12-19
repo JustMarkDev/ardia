@@ -336,7 +336,12 @@ class CoverageTest(unittest.TestCase):
 
     def test_profiled_app_outliers_each_precede_full_chunks_only_on_macos(self):
         outliers = gpui.MACOS_APP_SINGLETON_WEIGHTS
-        self.assertEqual(len(outliers), 6)
+        self.assertEqual(len(outliers), 13)
+        self.assertEqual(sorted(outliers, key=outliers.get, reverse=True)[:3], [
+            "import_readers::adversarial_tests::macos::adversarial_sqlite_and_plist_importers_cover_all_five_browsers_without_leaks",
+            "power_up::platform::glow_timing::the_intro_shows_every_old_app_frame_in_sixtieths_and_pauses_through_a_stall",
+            "platform::update_prewarm::tests::an_incomplete_teardown_keeps_parked_installs_until_their_own_deadline",
+        ])
         ordinary = [f"ordinary_{index}" for index in range(48)]
         names = ordinary + list(outliers)
         standard = [("ardia-app", "ardia_app", ("lib",), Path("app"), self.reports)]
@@ -732,6 +737,7 @@ class DiscoveryTest(unittest.TestCase):
         self.assertIn(("gpui_platform", "attached_macos"), harnesses)
         self.assertNotIn(("ardia-app", "refusal_dialog_attached"), harnesses)
         self.assertNotIn(("ardia-app-host", "fake_engine"), harnesses)
+        self.assertNotIn(("ardia-test-features", "focused_attached_windows"), harnesses)
 
     def test_unclassified_custom_harness_with_toml_comments_and_single_quotes_fails(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -4310,11 +4316,39 @@ class WindowsArchiveTest(unittest.TestCase):
                 messages = [json.loads(line) for line in output.getvalue().splitlines() if line.startswith("{")]
                 self.assertEqual([msg["fresh"] for msg in messages if msg.get("target", {}).get("name") == "ardia_theme"], [True])
 
+    def test_focused_windows_builds_the_mixed_app_scope_in_one_cargo_batch(self):
+        workspace = gpui.workspace_packages()
+        packages = [
+            "ardia-app", "ardia-app-host", "ardia-import-readers", "ardia-sync", "ardia-ui", "ardia-webkit", "gpui_windows",
+        ]
+        harnesses = gpui.windows_harnesses("focused", packages)
+        selectors = gpui.focused_selectors(packages, "windows", {"gpui_windows"})
+        batches = list(gpui.focused_test_batches(
+            workspace, packages, harnesses, selectors, platform="windows", unify_packages=set(workspace),
+        ))
+        self.assertEqual(batches, [(set(packages) | {"ardia-test-features"}, [
+            "--lib", "--test", "fake_engine", "--test", "focused_attached_windows", "--test", "integration",
+            "--test", "refusal_dialog_attached",
+        ], list(gpui.WINDOWS_HARNESSES))])
+        sources = [
+            Path(target["src_path"]).resolve()
+            for pkg, name in (gpui.WINDOWS_ATTACHED, gpui.WINDOWS_FOCUSED_ATTACHED)
+            for target in workspace[pkg]["targets"] if target["name"] == name
+        ]
+        self.assertEqual(len(sources), 2)
+        self.assertEqual(sources[0], sources[1])
+        self.assertNotEqual(gpui.WINDOWS_ATTACHED[1], gpui.WINDOWS_FOCUSED_ATTACHED[1])
+
     def test_focused_windows_cargo_builds_only_selected_targets_and_packs_the_shard_scope(self):
         self.put("Cargo.toml", b'[workspace]\nresolver = "2"\nmembers = ["crates/*"]\n')
         packages = ["ardia-app", "ardia-app-host", "gpui_windows", "win-bin", "portable"]
         extra = ["cache-lib", "unused"]
         self.feature_unifier('cache-lib = { path = "../cache-lib" }')
+        unifier = self.root / "crates/ardia-test-features/Cargo.toml"
+        unifier.write_text(unifier.read_text().replace("harnesses=[]", 'harnesses=[]\nfocused-windows=["harnesses"]') + (
+            '[[test]]\nname="focused_attached_windows"\nharness=false\nrequired-features=["focused-windows"]\n'
+            'path="../gpui_platform/tests/attached_windows.rs"\n'
+        ))
         harnesses = gpui.windows_harnesses("focused", packages)
         selected = b'#[cfg(windows)]\n#[test]\nfn native() {}\n'
         unwanted = b'compile_error!("unselected target");\n'
@@ -4357,15 +4391,15 @@ class WindowsArchiveTest(unittest.TestCase):
             executables, standard, _ = gpui.load_windows_tests(
                 out, packages, harnesses, root=self.root, require_doctests=False,
             )
-        self.assertEqual(len(commands), 2)
-        self.assertIn("--lib", commands[0])
-        self.assertNotIn("--lib", commands[1])
-        for index, command in enumerate(commands):
-            self.assertIn("ardia-app/attached-harness", command)
-            expected = {"ardia-test-features", "ardia-app", "ardia-app-host", "gpui_windows", "win-bin"}
-            if index:
-                expected.add("gpui_platform")
-            self.assertEqual({command[i + 1] for i, flag in enumerate(command) if flag == "-p"}, expected)
+        self.assertEqual(len(commands), 1)
+        command = commands[0]
+        self.assertIn("--lib", command)
+        self.assertIn("ardia-app/attached-harness", command)
+        self.assertIn("ardia-test-features/focused-windows", command)
+        self.assertEqual({command[i + 1] for i, flag in enumerate(command) if flag == "-p"}, {
+            "ardia-test-features", "ardia-app", "ardia-app-host", "gpui_windows", "win-bin",
+        })
+        self.assertEqual(executables[("gpui_platform", "attached_windows")][1], self.root / "crates/gpui_platform")
         self.assertEqual({entry[:3] for entry in standard}, {
             ("gpui_windows", "gpui_windows", ("lib",)), ("gpui_windows", "backend", ("test",)),
             ("ardia-app", "ardia_app", ("lib",)), ("ardia-app", "integration", ("test",)),

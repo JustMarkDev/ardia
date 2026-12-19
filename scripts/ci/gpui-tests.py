@@ -105,18 +105,21 @@ MACOS_HARNESSES = {
 NON_MACOS_HARNESSES = {
     "ardia-app": frozenset({"refusal_dialog_attached"}),
     "ardia-app-host": frozenset({"fake_engine"}),
+    "ardia-test-features": frozenset({"focused_attached_windows"}),
 }
 LINUX_HARNESSES = (
     ("gpui_platform", "attached_linux"),
     ("ardia-app", "refusal_dialog_attached"),
     ("ardia-app-host", "fake_engine"),
 )
+WINDOWS_ATTACHED = ("gpui_platform", "attached_windows")
 WINDOWS_HARNESSES = (
-    ("gpui_platform", "attached_windows"),
+    WINDOWS_ATTACHED,
     ("ardia-app", "refusal_dialog_attached"),
     ("ardia-app-host", "fake_engine"),
 )
-WINDOWS_PLATFORM_HARNESSES = (("gpui_platform", "attached_windows"),)
+WINDOWS_FOCUSED_ATTACHED = ("ardia-test-features", "focused_attached_windows")
+WINDOWS_PLATFORM_HARNESSES = (WINDOWS_ATTACHED,)
 MACOS_HEADLESS_HARNESSES = frozenset({("ardia-ui", "scale"), ("ardia-ui", "shots"), ("gpui_macos", "window_zoom")})
 MACOS_OWN_LANE_HARNESSES = frozenset({("ardia-app", "webkit_native"), ("ardia-app", "webkit_tab_stores")})
 MACOS_SCALE_PARTS = ("owner", "auto-hiding-sidebar", "tabs-on-top")
@@ -135,6 +138,13 @@ LIBTEST_MACOS_CHUNK_TESTS = 24
 MACOS_INTEGRATION_CHUNK_TESTS = 8
 MACOS_APP_SINGLETON_WEIGHTS = {
     "import_readers::adversarial_tests::macos::adversarial_sqlite_and_plist_importers_cover_all_five_browsers_without_leaks": 520,
+    "power_up::platform::glow_timing::the_intro_shows_every_old_app_frame_in_sixtieths_and_pauses_through_a_stall": 460,
+    "platform::update_prewarm::tests::an_incomplete_teardown_keeps_parked_installs_until_their_own_deadline": 310,
+    "app_icon_choice::platform::tests::concurrent_macos_bundle_icon_writes_serialize_without_crashing": 220,
+    "platform::update_prewarm::tests::launch_services_unregistration_finishes_before_the_install_proceeds": 150,
+    "power_up::platform::glow_pixels::the_page_glow_is_as_smooth_as_the_old_apps_in_a_deep_color_window": 145,
+    "power_up::platform::rays::the_page_glow_carries_the_old_apps_rays": 140,
+    "platform::native_ui::file_icon_tests::a_file_icon_is_drawn_as_png_bytes": 108,
     "power_up::platform::rays::the_rays_play_on_the_old_apps_sixtieths": 105,
     "platform::update_prewarm::tests::a_leader_that_exits_first_still_takes_its_descendants_down_before_proceed": 97,
     "config_settings::tests::config_settings_apply_at_start_win_when_the_file_changes_and_report_problems": 89,
@@ -2575,11 +2585,18 @@ def focused_named_batches(workspace, unified, named, *, library_scope, platform,
 
 def focused_test_batches(workspace, packages, harnesses, selectors, *, platform, root=REPO, unify_packages=()):
     allowed = set(packages)
+    features = test_feature_packages(unify_packages)
+    cargo_harnesses = {pair: pair for pair in harnesses}
+    if (
+        platform == "windows" and features and "ardia-app" in allowed
+        and "gpui_platform" not in allowed and WINDOWS_ATTACHED in cargo_harnesses
+    ):
+        cargo_harnesses[WINDOWS_ATTACHED] = WINDOWS_FOCUSED_ATTACHED
     libs = set()
     defaults = set()
     unified = set()
     named = {}
-    for pkg, target in harnesses:
+    for pkg, target in cargo_harnesses.values():
         named.setdefault(pkg, set()).add(("--test", target))
     for pkg, selected in selectors.items():
         targets = workspace[pkg]["targets"]
@@ -2611,13 +2628,12 @@ def focused_test_batches(workspace, packages, harnesses, selectors, *, platform,
     unified.update(libs, named)
     if defaults:
         yield frozenset(defaults), [], [pair for pair in harnesses if pair[0] in defaults]
-    features = test_feature_packages(unify_packages)
-    library_scope = unified & allowed if features else unified
+    library_scope = unified & (allowed | features) if features else unified
     batches = focused_named_batches(
         workspace, unified, named, library_scope=library_scope if libs & allowed else set(), platform=platform, root=root,
     )
     for batch, targets in batches.items():
-        expected = [pair for pair in harnesses if pair[0] in batch and ("--test", pair[1]) in targets]
+        expected = [pair for pair, (pkg, target) in cargo_harnesses.items() if pkg in batch and ("--test", target) in targets]
         yield batch | features, [arg for target in targets for arg in target], expected
 
 
@@ -2641,15 +2657,21 @@ def build_focused_windows_tests(packages, harnesses, *, unify_packages=(), porta
         workspace, packages, harnesses, selectors, platform="windows", root=root, unify_packages=unify_packages,
     ):
         flags = package_flags(batch, [pair for pair in WINDOWS_HARNESSES if pair[0] in batch])
+        cargo_harnesses = {pair: pair for pair in expected}
+        if WINDOWS_FOCUSED_ATTACHED[1] in targets:
+            flags += ["--features", "ardia-test-features/focused-windows"]
+            cargo_harnesses[WINDOWS_ATTACHED] = WINDOWS_FOCUSED_ATTACHED
         if not targets or "--lib" in targets:
             library_packages.update(batch)
         built, entries = build_all_tests(
-            flags, expected, target_flags=targets, manifest_names=manifest_names, **options,
+            flags, list(cargo_harnesses.values()), target_flags=targets, manifest_names=manifest_names, **options,
         )
-        executables.update((pair, built[pair]) for pair in expected)
+        for pair, cargo_pair in cargo_harnesses.items():
+            exe, folder = built[cargo_pair]
+            executables[pair] = (exe, folder if pair == cargo_pair else package_dir(pair[0], root))
         for entry in entries:
             pkg, target, kinds, exe, _ = entry
-            if "test" in kinds and (pkg, target) in expected:
+            if "test" in kinds and (pkg, target) in cargo_harnesses.values():
                 continue
             if pkg in allowed and focused_target(selectors[pkg], target):
                 standard.append(entry)
