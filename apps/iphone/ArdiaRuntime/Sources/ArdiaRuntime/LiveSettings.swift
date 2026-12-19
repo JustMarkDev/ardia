@@ -127,7 +127,7 @@ public final class LiveSettings: SettingsServices {
     let devices = (coordinator.view?.devices ?? []).filter { !$0.isCurrent }.map { device in
       SyncDeviceRow(
         id: device.id, name: device.name, kind: Self.kind(device),
-        lastSeen: device.lastSeen.map { Date(unixMilliseconds: $0).formatted(.relative(presentation: .named)) })
+        lastSeen: device.lastSeen.map { Date(unixMilliseconds: $0).formatted(.relative(presentation: .numeric, unitsStyle: .narrow)) })
     }
     return SyncSummary(
       isEnabled: coordinator.isEnabled,

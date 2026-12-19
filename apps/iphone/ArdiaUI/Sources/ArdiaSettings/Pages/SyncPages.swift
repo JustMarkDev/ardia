@@ -103,10 +103,16 @@ struct SyncPage: View {
     if !sync.devices.isEmpty {
       Section(String(localized: "Devices")) {
         ForEach(sync.devices) { device in
-          LabeledContent {
-            if let seen = device.lastSeen { Text(seen) }
-          } label: {
+          HStack(spacing: Spacing.small) {
             TileLabel(title: device.name, systemImage: device.systemImage, tint: SettingsTint.neutral)
+              .lineLimit(1)
+            Spacer(minLength: Spacing.small)
+            if let seen = device.lastSeen {
+              Text(seen)
+                .foregroundStyle(SemanticColor.supporting.scheme.style)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+            }
           }
         }
       }

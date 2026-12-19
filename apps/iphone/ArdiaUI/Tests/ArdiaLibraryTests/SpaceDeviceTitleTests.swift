@@ -1,3 +1,4 @@
+import ArdiaDesign
 import ArdiaLibrary
 import Foundation
 import Testing
@@ -52,5 +53,19 @@ import Testing
     #expect(DeviceKind.mac(named: "Mac Pro") == .desktop)
     #expect(DeviceKind.mac(named: "shivam’s MacBook Pro") == .laptop)
     #expect(DeviceKind.mac(named: "Workstation") == .laptop)
+  }
+
+  @Test("Space device selection prefers a Mac over a phone and honors explicit picks")
+  func spaceDeviceSelection() {
+    let link = SpaceLink(id: "t1", url: "https://example.com", title: "Example", host: "example.com")
+    let phone = SpaceDevice(id: "phone", name: "iPhone", kind: .phone, links: [link], lastSeen: now.addingTimeInterval(-120))
+    let mac = SpaceDevice(id: "mac", name: "shivam’s MacBook Pro", kind: .laptop, links: [link], lastSeen: now.addingTimeInterval(-120))
+    let emptyMac = SpaceDevice(id: "empty", name: "Empty Mac", kind: .laptop, links: [], lastSeen: now)
+    let page = SpacePage(id: "main", name: "main", look: .defaultLook, devices: [emptyMac, phone, mac])
+    #expect(page.activeDevices.map(\.id) == ["phone", "mac"])
+    #expect(page.selectedDevice(id: nil)?.id == "mac")
+    #expect(page.selectedDevice(id: "phone")?.id == "phone")
+    #expect(page.selectedDevice(id: "missing")?.id == "mac")
+    #expect(mac.menuTitle(now: now).hasPrefix("shivam’s MacBook Pro · "))
   }
 }

@@ -59,6 +59,10 @@ nonisolated public struct SpaceDevice: Identifiable, Hashable, Sendable {
     self.lastSeen = lastSeen
   }
 
+  public func menuTitle(now: Date) -> String {
+    seen(now: now).map { "\(name) · \($0)" } ?? name
+  }
+
   public func sectionTitle(showsName: Bool, now: Date) -> String {
     switch (showsName, seen(now: now)) {
     case (true, let when?): "\(name) · \(when)"
@@ -184,6 +188,16 @@ nonisolated public struct SpacePage: Identifiable, Hashable, Sendable {
 
   public func bookmarkRows(open: Set<String>) -> [SpaceTreeRow] {
     SpaceTreeRow.rows(bookmarks, open: open, parent: "bookmarks")
+  }
+
+  public var activeDevices: [SpaceDevice] {
+    devices.filter { !$0.links.isEmpty }
+  }
+
+  public func selectedDevice(id: String?) -> SpaceDevice? {
+    let active = activeDevices
+    if let id, let match = active.first(where: { $0.id == id }) { return match }
+    return active.first(where: { $0.kind != .phone }) ?? active.first
   }
 
   public var isEmpty: Bool {
