@@ -90,16 +90,6 @@ fn note_location_access(outcome: &'static str, consent: crate::counted::Token) {
     );
 }
 
-#[cfg(target_os = "macos")]
-pub(crate) fn location_answered(access: SystemAccess) {
-    let Some(outcome) = location_outcome(access, true) else {
-        return;
-    };
-    if let Some(consent) = LOCATION_ASKED.lock().take() {
-        note_location_access(outcome, consent);
-    }
-}
-
 static TOLD_ABOUT_NOTIFICATIONS: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn notifications_allowed(answer: Box<dyn FnOnce(bool) + Send>) {

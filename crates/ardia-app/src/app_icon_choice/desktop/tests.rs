@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use super::{load, note, saved_by};
-use crate::app_icon_choice::{current, set, shown, taskbar};
+use super::{load, note, saved_by, taskbar};
+use crate::app_icon_choice::{current, set, shown};
 
 fn launch_in(dir: &std::path::Path) {
     let (loaded, wait) = std::sync::mpsc::channel();

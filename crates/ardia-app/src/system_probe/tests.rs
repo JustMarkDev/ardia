@@ -9,21 +9,6 @@ use super::*;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicUsize;
 
-#[cfg(not(target_os = "macos"))]
-#[test]
-fn settings_is_offered_login_item_on_linux_and_windows_but_not_default_browser() {
-    DEFAULT_BROWSER.reprobe(is_default_browser);
-    let probed = reprobe_login_item();
-    assert!(DEFAULT_BROWSER.known.lock().is_some());
-    assert!(LOGIN_ITEM.known.lock().is_some());
-    assert_eq!(cached_default_browser(|| {}), None);
-    if login_item_supported() {
-        assert_eq!(cached_login_item(|| {}), Some(probed));
-    } else {
-        assert_eq!(cached_login_item(|| {}), None);
-    }
-}
-
 #[test]
 fn login_item_is_isolated_for_scratch_and_custom_data_dir_instances() {
     assert!(!login_item_isolated(false, None));

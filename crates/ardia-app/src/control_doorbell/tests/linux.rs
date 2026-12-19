@@ -130,7 +130,7 @@ fn admit_answering(
 
 #[test]
 fn a_linux_program_can_be_remembered_and_its_changed_file_is_asked_about_again() {
-    use crate::control_peer::tests::linux::programs;
+    use crate::control_peer::linux_tests::programs;
     let _scope = crate::control_scope::ControlScope::isolated();
     let data = tempfile::tempdir().expect("data");
     let folder = tempfile::tempdir().expect("folder");
@@ -199,7 +199,7 @@ fn a_linux_program_can_be_remembered_and_its_changed_file_is_asked_about_again()
 
 #[test]
 fn a_deleted_linux_program_is_only_offered_allow_once_and_nothing_is_saved() {
-    use crate::control_peer::tests::linux::programs;
+    use crate::control_peer::linux_tests::programs;
     let _scope = crate::control_scope::ControlScope::isolated();
     let data = tempfile::tempdir().expect("data");
     let folder = tempfile::tempdir().expect("folder");

@@ -33,6 +33,11 @@ pub fn ns_window_ptr(window: &gpui::Window) -> Option<*mut AnyObject> {
     (!ns_window.is_null()).then_some(ns_window)
 }
 
+pub(crate) fn sheet_parent(window: &gpui::Window) -> Option<ardia_engine::NativeWindow> {
+    let ns_window = ns_window_ptr(window)?;
+    unsafe { ardia_engine::macos::retain_window(ns_window.cast()) }
+}
+
 pub fn ns_window_of(window: &gpui::Window) -> Option<Retained<AnyObject>> {
     let ns_window = ns_window_ptr(window)?;
     unsafe { Retained::retain(ns_window) }

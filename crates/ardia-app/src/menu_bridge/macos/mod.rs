@@ -30,6 +30,30 @@ pub(super) fn share_url(app: &AppCoordinator, tab: &TabId, url: &str) -> bool {
     false
 }
 
+impl AppCoordinator {
+    pub(crate) fn menu_extensions(&self, state: &BrowserState) -> Vec<MenuEntry> {
+        let Some(window) = focused_window(state) else {
+            return Vec::new();
+        };
+        let Some((profile, private)) = self.extension_profile(&window) else {
+            return Vec::new();
+        };
+        let bridge = self.bridge.lock();
+        bridge
+            .extension_lists
+            .get(&profile)
+            .into_iter()
+            .flat_map(|items| items.iter())
+            .filter(|(item, incognito)| item.enabled && item.has_action && (!private || *incognito))
+            .map(|(item, _)| MenuEntry {
+                id: item.id.clone(),
+                title: item.name.clone(),
+                current: false,
+            })
+            .collect()
+    }
+}
+
 fn menu_bookmark_rows(
     tree: &ardia_state::bookmarks::BookmarkTree,
     folder: &str,
@@ -345,4 +369,36 @@ pub fn retitle(bar: &mut MenuBar, titles: &[(&str, &str)]) {
 
 pub fn menu_bar(context: &MenuContext) -> MenuBar {
     dia_menu_bar(context)
+}
+
+#[test]
+fn the_menu_does_not_queue_work_for_an_unloaded_extension_list() {
+    use ardia_state::ids::IdGen;
+    use ardia_state::persistence::session::{LoadOptions, SessionData};
+    use std::sync::Arc;
+
+    let state = ardia_state::BrowserState::from_session(
+        SessionData::fresh(LoadOptions::default()),
+        1_795_000_000_000,
+    );
+    let store = Arc::new(ardia_state::BrowserStore::in_memory(
+        state,
+        IdGen::with_launch("menu-extension-list"),
+    ));
+    let engine = Arc::new(ardia_engine::MockBrowserEngine::started());
+    let coordinator = AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
+    coordinator.set_waker(|| {});
+    coordinator.start();
+    for _ in 0..12 {
+        coordinator.poll_parked();
+        if coordinator.pump().rounds == 0 && coordinator.poll_parked() == 0 {
+            break;
+        }
+    }
+    let state = coordinator.store.snapshot();
+    assert!(crate::menu_bridge::focused_window(&state).is_some());
+    coordinator.bridge.lock().extension_lists.clear();
+
+    assert!(coordinator.menu_extensions(&state).is_empty());
+    assert!(coordinator.bridge.lock().snapshots_pending.is_empty());
 }

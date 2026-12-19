@@ -467,7 +467,7 @@ mod mac {
         }
     }
 
-    use crate::mouse_shortcuts::ns_window_of;
+    use crate::host_window::backend::ns_window_of;
 
     fn content_view(window: &AnyObject) -> Option<Retained<AnyObject>> {
         unsafe {

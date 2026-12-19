@@ -93,55 +93,6 @@ impl PathPickers {
 }
 
 impl AppCoordinator {
-    pub(crate) fn choose_path(&self, request: PathRequest) -> oneshot::Receiver<Picked> {
-        #[cfg(target_os = "macos")]
-        {
-            use ardia_engine::macos::dialogs::FilePanel;
-            let panel = match &request {
-                PathRequest::OpenFile { extensions } => FilePanel {
-                    extensions: extensions.clone(),
-                    ..FilePanel::default()
-                },
-                PathRequest::OpenFolder => FilePanel::open_folder(None, None),
-                PathRequest::Save { name } => {
-                    let extension = std::path::Path::new(name)
-                        .extension()
-                        .map(|ext| ext.to_string_lossy().into_owned());
-                    let extensions: Vec<&str> = extension.iter().map(String::as_str).collect();
-                    FilePanel::save(name, &extensions)
-                }
-            };
-            let shown = panel.show(None);
-            let (answer, reply) = oneshot::channel();
-            self.spawn(async move {
-                let picked = shown
-                    .await
-                    .map(|paths| paths.into_iter().next())
-                    .map_err(|error| match error {
-                        ardia_engine::EngineError::Service { message, .. } => message,
-                        other => other.to_string(),
-                    });
-                let _ = answer.send(picked);
-            });
-            reply
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            if self.config.background || self.is_shutting_down() {
-                log::info!(
-                    "a hidden or closing instance doesn't show the {} picker",
-                    request.picker()
-                );
-                let (answer, reply) = oneshot::channel();
-                let _ = answer.send(Ok(None));
-                return reply;
-            }
-            let (id, reply) = self.bridge.lock().path_pickers.ask();
-            self.effect(crate::coordinator::ShellEffect::ChoosePath { id, request });
-            reply
-        }
-    }
-
     pub(crate) fn pending_path_picker(&self, id: u64) -> bool {
         self.bridge.lock().path_pickers.is_waiting(id)
     }

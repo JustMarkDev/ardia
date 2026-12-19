@@ -414,11 +414,8 @@ pub fn acts_for_others(path: &str) -> bool {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
-
-    #[cfg(target_os = "linux")]
-    pub(crate) mod linux;
 
     #[test]
     fn a_linux_peer_token_carries_its_start_time_so_a_reused_pid_isnt_the_same_peer() {
@@ -661,7 +658,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn stored(key: &str, until: Option<f64>) -> StoredApproval {
+    pub(super) fn stored(key: &str, until: Option<f64>) -> StoredApproval {
         StoredApproval {
             key: key.into(),
             name: "agent".into(),

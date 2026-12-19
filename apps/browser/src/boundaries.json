@@ -2321,7 +2321,7 @@
         "crates/ardia-app/src/ipc.rs#pub(crate) fn control_admits",
         "crates/ardia-app/src/control_ops.rs#pub fn openable_url",
         "crates/ardia-app/src/ipc.rs#fn alias_url",
-        "crates/ardia-app/tests/integration/coordinator.rs#the_socket_aliases_take_only_what_tabs_navigate_takes",
+        "crates/ardia-app/tests/integration/coordinator/macos.rs#the_socket_aliases_take_only_what_tabs_navigate_takes",
         "crates/ardia-app/src/control_ops/tab_engine.rs#pub fn checked_input",
         "crates/ardia-app/src/control_ops/tab_engine_act.rs#pub fn checked_act_params",
         "crates/ardia-app/src/control_ops/redact.rs#pub fn redact_text",

@@ -4,8 +4,6 @@ mod platform;
 use ardia_state::WindowId;
 use ardia_ui::{Confirmation, NativeMenuItem};
 use futures::channel::oneshot;
-#[cfg(target_os = "macos")]
-pub(crate) use platform::sheet_parent;
 
 use crate::coordinator::AppCoordinator;
 

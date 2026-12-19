@@ -10,7 +10,7 @@ pub(super) fn prepare(
     dir: Option<&DataDir>,
     id: &str,
 ) -> PreparedIcon {
-    let taskbar = dir.and_then(|dir| crate::app_icon_choice::taskbar::write(dir, id));
+    let taskbar = dir.and_then(|dir| super::taskbar::write(dir, id));
     PreparedIcon {
         image,
         taskbar_failed: dir.is_some() && taskbar.is_none(),

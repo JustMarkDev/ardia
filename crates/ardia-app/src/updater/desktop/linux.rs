@@ -9,7 +9,7 @@ use crate::linux_update_kind as kind;
 use crate::linux_updates::{self as updates, Backend, Install, Offer, Ready, Session};
 use crate::net::Transport;
 use crate::updater::{display_version, pending_update};
-use crate::updater_progress::DesktopLabels;
+use crate::updater_progress::desktop::DesktopLabels;
 
 const LABELS: DesktopLabels = DesktopLabels {
     platform: "Linux",

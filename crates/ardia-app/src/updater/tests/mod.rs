@@ -529,7 +529,7 @@ fn retire_ready_clears_only_ready_phase_and_stale_desktop_sessions_are_rejected(
     check.handle(E::RetireReady);
     assert_eq!(phase(&check), Some(P::Found));
 
-    crate::updater_progress::deliver_desktop_progress(
+    crate::updater_progress::desktop::deliver_desktop_progress(
         Some(1),
         1,
         STABLE,
@@ -543,10 +543,17 @@ fn retire_ready_clears_only_ready_phase_and_stale_desktop_sessions_are_rejected(
     );
 
     set_pending(None);
-    crate::updater_progress::deliver_desktop_progress(None, 1, STABLE, "0.2.53".into(), 750, 1000);
+    crate::updater_progress::desktop::deliver_desktop_progress(
+        None,
+        1,
+        STABLE,
+        "0.2.53".into(),
+        750,
+        1000,
+    );
     assert_eq!(pending_update(), None);
 
-    crate::updater_progress::deliver_desktop_progress(
+    crate::updater_progress::desktop::deliver_desktop_progress(
         Some(2),
         1,
         STABLE,
@@ -556,7 +563,7 @@ fn retire_ready_clears_only_ready_phase_and_stale_desktop_sessions_are_rejected(
     );
     assert_eq!(pending_update(), None);
 
-    crate::updater_progress::deliver_desktop_progress(
+    crate::updater_progress::desktop::deliver_desktop_progress(
         Some(2),
         2,
         STABLE,

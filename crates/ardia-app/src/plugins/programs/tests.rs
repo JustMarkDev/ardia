@@ -3,7 +3,7 @@ use super::*;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
 #[cfg(target_os = "linux")]
-pub use super::os::launcher_fixtures;
+pub use super::os::ardia_launcher::fixtures as launcher_fixtures;
 
 pub struct Scratch {
     pub dir: tempfile::TempDir,
@@ -218,7 +218,7 @@ fn conflicts_are_refused_with_the_old_copy() {
 #[cfg(target_os = "linux")]
 #[test]
 fn both_path_orders_reach_ardias_own_launcher() {
-    use os::launcher_fixtures::{executable, installed_stub, runtime};
+    use launcher_fixtures::{executable, installed_stub, runtime};
     let _started = crate::telemetry::test_client::start_isolated(true);
     let counted = || {
         ardia_telemetry::counts::take(ardia_telemetry::consent_now().as_ref())

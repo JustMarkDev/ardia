@@ -16,6 +16,10 @@ pub(super) struct State {
     sync_pickers: Mutex<HashMap<uuid::Uuid, SyncFolderReply>>,
 }
 
+pub(super) fn press_uptime_seconds() -> Option<f64> {
+    None
+}
+
 impl AppCoordinator {
     pub(crate) const USES_PAGE_SCRIPT_TINT: bool = false;
     pub(crate) const SUPPORTS_APP_SHIMS: bool = false;

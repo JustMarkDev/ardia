@@ -519,6 +519,14 @@ class DiscoveryTest(unittest.TestCase):
         self.assertTrue(gpui.is_selected(
             app_selectors, "integration", "control_areas::files::a_webkit_upload_arm_answers_only_its_own_tabs_file_chooser",
         ))
+        for target, test in (
+            ("integration", "coordinator::macos::the_control_socket_speaks_json_lines"),
+            ("ardia_app", "menu_bridge::native::the_menu_does_not_queue_work_for_an_unloaded_extension_list"),
+            ("ardia_app", "native_messaging::tests::macos::mac_sync_repairs_an_owned_group_writable_hosts_directory"),
+            ("ardia_app", "sync_engine::folder_watch::tests::macos::failed_switch_to_a_new_folder_drops_the_old_stream_and_retries"),
+            ("ardia_app", "telemetry_events::platform::native::freeze_and_suggest_mappings_match_the_old_tables"),
+        ):
+            self.assertTrue(gpui.is_selected(app_selectors, target, test), test)
         self.assertFalse(gpui.is_selected(
             app_selectors, "integration", "control_areas::bookmarks_answer_like_the_old_socket",
         ))

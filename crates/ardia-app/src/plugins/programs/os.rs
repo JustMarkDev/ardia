@@ -1,7 +1,6 @@
 pub use imp::*;
 pub(super) use layout::{USES_BROWSER_LAUNCHER, program_dirs};
 
-#[cfg_attr(target_os = "linux", path = "os/linux.rs")]
 #[cfg_attr(target_os = "macos", path = "os/macos.rs")]
 #[cfg_attr(windows, path = "os/windows.rs")]
 mod layout;
@@ -9,9 +8,7 @@ mod layout;
 use super::Swapped;
 
 #[cfg(unix)]
-mod ardia_launcher;
-#[cfg(all(target_os = "linux", test))]
-pub use ardia_launcher::fixtures as launcher_fixtures;
+pub(super) mod ardia_launcher;
 
 #[cfg(any(windows, test))]
 pub mod cmd {

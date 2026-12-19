@@ -21,6 +21,15 @@ pub(super) struct State {
     settings_window: Mutex<Option<(gpui::WindowId, isize)>>,
 }
 
+pub(super) fn press_uptime_seconds() -> Option<f64> {
+    let mut now = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    (unsafe { libc::clock_gettime(libc::CLOCK_UPTIME_RAW, &mut now) } == 0)
+        .then(|| now.tv_sec as f64 + now.tv_nsec as f64 / 1e9)
+}
+
 impl AppCoordinator {
     pub(crate) const USES_PAGE_SCRIPT_TINT: bool = true;
     pub(crate) const SUPPORTS_APP_SHIMS: bool = true;

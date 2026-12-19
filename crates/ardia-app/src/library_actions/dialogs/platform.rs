@@ -3,8 +3,43 @@ use ardia_ui::Confirmation;
 use futures::channel::oneshot;
 
 use crate::coordinator::AppCoordinator;
+use crate::path_picker::{PathRequest, Picked};
 
 impl AppCoordinator {
+    pub(crate) fn choose_path(&self, request: PathRequest) -> oneshot::Receiver<Picked> {
+        if self.config.background || self.is_shutting_down() {
+            log::info!(
+                "a hidden or closing instance doesn't show the {} picker",
+                request.picker()
+            );
+            let (answer, reply) = oneshot::channel();
+            let _ = answer.send(Ok(None));
+            return reply;
+        }
+        let (id, reply) = self.bridge.lock().path_pickers.ask();
+        self.effect(crate::coordinator::ShellEffect::ChoosePath { id, request });
+        reply
+    }
+
+    pub(crate) fn show_text_prompt(
+        &self,
+        window: &WindowId,
+        prompt: ardia_ui::TextPrompt,
+        shown_in: &mut gpui::Window,
+        cx: &mut gpui::App,
+    ) -> oneshot::Receiver<Option<String>> {
+        let (answer, reply) = oneshot::channel();
+        if self.a_person_can_see_questions() {
+            return ardia_ui::prompt_text(shown_in, cx, &prompt);
+        }
+        log::info!(
+            "a hidden instance doesn't show {:?} in {window:?}",
+            prompt.title
+        );
+        let _ = answer.send(None);
+        reply
+    }
+
     pub(super) fn prompt_attached(
         &self,
         window: &mut gpui::Window,

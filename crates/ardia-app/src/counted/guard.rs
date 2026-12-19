@@ -44,7 +44,7 @@ const REVIEWED: &[(&str, &str)] = &[
         "control_holds.rs keep_refreshing_cli_holds thread",
         "per-event",
     ),
-    ("control_signals.rs add_observer block", "per-event"),
+    ("control_signals/macos.rs add_observer block", "per-event"),
     ("control_signals.rs watch_user_idle thread", "per-event"),
     ("coordinator/ui_host.rs intro_music thread", "no-telemetry"),
     (
@@ -70,7 +70,7 @@ const REVIEWED: &[(&str, &str)] = &[
     ),
     ("global_hotkey/macos.rs watch_activation block", "per-event"),
     ("gpu_access/macos.rs new block", "per-event"),
-    ("held_keys.rs install block", "no-telemetry"),
+    ("held_keys/macos.rs install block", "no-telemetry"),
     ("hidden_frames.rs nudge_on_demand executor", "per-event"),
     ("import.rs save_imported_folders thread", "no-telemetry"),
     (
@@ -127,7 +127,7 @@ const REVIEWED: &[(&str, &str)] = &[
     ),
     ("page_swipe/macos.rs hit_chain block", "per-event"),
     ("page_window_drag/macos.rs install block", "per-event"),
-    ("peek_links.rs watch_mouse block", "per-event"),
+    ("peek_links/macos.rs install block", "per-event"),
     ("pip_activation/macos.rs observe_app block", "per-event"),
     ("pip_activation/macos.rs observe_keys block", "no-telemetry"),
     (

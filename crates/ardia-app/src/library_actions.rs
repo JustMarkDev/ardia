@@ -13,8 +13,6 @@ mod files;
 mod files;
 
 pub use browsing_data::browsing_data_kinds;
-#[cfg(target_os = "macos")]
-pub(crate) use dialogs::sheet_parent;
 pub use file_icons::*;
 pub(crate) use files::exclusive_rename_path;
 #[cfg(all(unix, any(test, not(target_os = "macos"))))]

@@ -5,7 +5,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool, NSObject};
 use objc2::{AnyThread, MainThreadMarker, class, define_class, msg_send};
 
-use super::{SettingsNotice, SystemAccess};
+use super::{LOCATION_ASKED, SettingsNotice, SystemAccess, location_outcome, note_location_access};
 use crate::coordinator::AppCoordinator;
 use ardia_state::WindowId;
 
@@ -14,6 +14,15 @@ unsafe extern "C" {}
 
 #[link(name = "UserNotifications", kind = "framework")]
 unsafe extern "C" {}
+
+fn location_answered(access: SystemAccess) {
+    let Some(outcome) = location_outcome(access, true) else {
+        return;
+    };
+    if let Some(consent) = LOCATION_ASKED.lock().take() {
+        note_location_access(outcome, consent);
+    }
+}
 
 thread_local! {
     static MANAGER: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
@@ -28,7 +37,7 @@ define_class!(
     impl LocationDelegate {
         #[unsafe(method(locationManagerDidChangeAuthorization:))]
         fn authorization_changed(&self, _manager: &AnyObject) {
-            super::location_answered(location_access());
+            location_answered(location_access());
         }
     }
 );

@@ -24,7 +24,7 @@ thread_local! {
     static SHOWN: RefCell<HashMap<u64, ShownSheet>> = RefCell::new(HashMap::new());
 }
 
-use crate::mouse_shortcuts::ns_window_of;
+use crate::host_window::backend::ns_window_of;
 
 fn visible(window: &AnyObject) -> bool {
     unsafe {

@@ -168,7 +168,7 @@ mod harness {
         let app = host.application().run_embedded(|_| {});
 
         let (answered, shown) = open_dialog(&host, &app);
-        #[cfg(target_os = "linux")]
+        #[cfg(not(windows))]
         if let Some(path) = std::env::var_os(os::SHOT_ENV) {
             host.capture(&shown, std::path::Path::new(&path));
         }

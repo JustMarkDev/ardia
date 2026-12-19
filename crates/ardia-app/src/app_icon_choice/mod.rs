@@ -1,7 +1,5 @@
 #[cfg_attr(target_os = "macos", path = "macos.rs")]
 mod platform;
-#[cfg(any(windows, all(test, not(target_os = "macos"))))]
-mod taskbar;
 
 cfg_select! {
     not(target_os = "macos") => {

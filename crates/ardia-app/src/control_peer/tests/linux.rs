@@ -1,4 +1,4 @@
-use super::stored;
+use crate::control_peer::tests::stored;
 use crate::control_peer::{
     ControlPeer, Policy, Verdict, acts_for_others, alive, backend as linux,
     launched_from_own_install, own_executable, peer_token, remember_own_executable, resolve,

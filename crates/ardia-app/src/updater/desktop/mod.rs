@@ -13,8 +13,8 @@ use super::{
 };
 use crate::coordinator::AppCoordinator;
 use crate::net::Transport;
-pub(crate) use crate::updater_progress::later_on;
-use crate::updater_progress::{
+pub(crate) use crate::updater_progress::desktop::later_on;
+use crate::updater_progress::desktop::{
     DesktopLabels, desktop_progress_reporter, note_desktop_failed, note_desktop_ready,
     note_desktop_up_to_date,
 };
@@ -282,7 +282,7 @@ pub fn later(after: Duration, job: impl FnOnce() + Send + 'static) {
 }
 
 pub fn now_secs() -> i64 {
-    crate::updater_progress::now_secs()
+    crate::updater_progress::desktop::now_secs()
 }
 
 pub fn read_feed(b: String, c: UpdateChannel, g: u64, _f: String, _a: Vec<String>) {
@@ -292,7 +292,7 @@ pub fn read_feed(b: String, c: UpdateChannel, g: u64, _f: String, _a: Vec<String
 fn drop_offer<D: DesktopUpdateDriver>() {
     D::clear_offer();
     set_pending(None);
-    crate::updater_progress::retire_desktop_ready();
+    crate::updater_progress::desktop::retire_desktop_ready();
 }
 
 fn drop_offer_from_another_channel<D: DesktopUpdateDriver>(current: UpdateChannel) {
@@ -309,7 +309,7 @@ fn remember_offer<D: DesktopUpdateDriver>(
 ) {
     let shown = display_version(D::offer_version(offer));
     D::record_offer(channel, install, offer);
-    set_pending(Some(crate::updater_progress::pending_offer(
+    set_pending(Some(crate::updater_progress::desktop::pending_offer(
         shown.clone(),
         downloaded,
     )));
@@ -537,56 +537,50 @@ impl<D: DesktopUpdateDriver> DesktopSparkle<D> {
     }
 }
 
-#[cfg(any(target_os = "linux", windows))]
-mod active {
-    use std::sync::Arc;
+cfg_select! {
+    any(target_os = "linux", windows) => {
+        use driver::ActiveDriver;
 
-    use ardia_ui::host::UpdateChannel;
+        pub(crate) type Sparkle = DesktopSparkle<ActiveDriver>;
 
-    use super::driver::ActiveDriver;
-    use crate::coordinator::AppCoordinator;
+        pub const STARTS_ON_LAUNCH: bool = true;
+        pub(crate) fn prepare_install() {}
+        pub fn reject_prewarm() {}
+        pub fn stop_prewarm() {}
+        pub fn can_offer_restart(_backend: Option<&Sparkle>) -> bool {
+            crate::updater::pending_update().is_some_and(|pending| pending.downloaded)
+        }
 
-    pub(crate) type Sparkle = super::DesktopSparkle<ActiveDriver>;
+        pub fn attach(coordinator: &Arc<AppCoordinator>) {
+            attach_desktop(coordinator);
+        }
 
-    pub const STARTS_ON_LAUNCH: bool = true;
-    pub(crate) fn prepare_install() {}
-    pub fn reject_prewarm() {}
-    pub fn stop_prewarm() {}
-    pub fn can_offer_restart(_backend: Option<&Sparkle>) -> bool {
-        crate::updater::pending_update().is_some_and(|pending| pending.downloaded)
+        pub fn held_update_dropped() {
+            held_update_dropped_with::<ActiveDriver>();
+        }
+
+        pub fn remember_install_failure(build: u64) {
+            remember_install_failure_with::<ActiveDriver>(build);
+        }
+
+        pub fn after_launch(coordinator: &AppCoordinator) {
+            after_launch_with::<ActiveDriver>(coordinator);
+        }
+
+        pub fn channel_switched(channel: UpdateChannel) {
+            channel_switched_with::<ActiveDriver>(channel);
+        }
+
+        pub fn info_string(key: &str) -> Option<String> {
+            info_string_with::<ActiveDriver>(key, false)
+        }
+
+        pub fn info_string_peek(key: &str) -> Option<String> {
+            info_string_with::<ActiveDriver>(key, true)
+        }
     }
-
-    pub fn attach(coordinator: &Arc<AppCoordinator>) {
-        super::attach_desktop(coordinator);
-    }
-
-    pub fn held_update_dropped() {
-        super::held_update_dropped_with::<ActiveDriver>();
-    }
-
-    pub fn remember_install_failure(build: u64) {
-        super::remember_install_failure_with::<ActiveDriver>(build);
-    }
-
-    pub fn after_launch(coordinator: &AppCoordinator) {
-        super::after_launch_with::<ActiveDriver>(coordinator);
-    }
-
-    pub fn channel_switched(channel: UpdateChannel) {
-        super::channel_switched_with::<ActiveDriver>(channel);
-    }
-
-    pub fn info_string(key: &str) -> Option<String> {
-        super::info_string_with::<ActiveDriver>(key, false)
-    }
-
-    pub fn info_string_peek(key: &str) -> Option<String> {
-        super::info_string_with::<ActiveDriver>(key, true)
-    }
+    _ => {}
 }
-
-#[cfg(any(target_os = "linux", windows))]
-pub use active::*;
 
 #[cfg(all(test, windows))]
 pub(crate) use driver::{INSTALL_FAILED_KEY, attach_for_test, deliver, held_for_quit};

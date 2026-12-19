@@ -10,7 +10,7 @@ use crate::page_overlays::distance_from_bottom;
 
 impl PopupHostBridge for NativePopupHostBridge {
     fn popup_menu(&self, items: &[NativeMenuItem], bounds: MenuBounds, answer: MenuAnswer) {
-        crate::native_ui::mac::popup(items, bounds, answer);
+        crate::native_ui::platform::popup(items, bounds, answer);
     }
 
     fn prepare_popovers(&self) -> bool {

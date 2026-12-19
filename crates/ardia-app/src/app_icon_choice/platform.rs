@@ -8,6 +8,10 @@ use ardia_state::settled::Settled;
 use super::VARIANTS;
 use crate::control_scope::{ControlScope, PerScope};
 
+#[cfg(any(windows, test))]
+#[path = "taskbar.rs"]
+mod taskbar;
+
 #[cfg_attr(windows, path = "windows.rs")]
 #[cfg_attr(not(windows), path = "linux.rs")]
 mod backend;

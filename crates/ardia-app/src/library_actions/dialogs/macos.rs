@@ -3,29 +3,84 @@ use ardia_ui::Confirmation;
 use futures::channel::oneshot;
 
 use crate::coordinator::AppCoordinator;
-
-pub(crate) fn sheet_parent(window: &gpui::Window) -> Option<ardia_engine::NativeWindow> {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    let handle = HasWindowHandle::window_handle(window).ok()?;
-    let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
-        return None;
-    };
-    let view = appkit.ns_view.as_ptr().cast::<objc2::runtime::AnyObject>();
-    let ns_window: *mut objc2::runtime::AnyObject = unsafe { objc2::msg_send![view, window] };
-    if ns_window.is_null() {
-        return None;
-    }
-    unsafe { ardia_engine::macos::retain_window(ns_window.cast()) }
-}
+use crate::path_picker::{PathRequest, Picked};
 
 impl AppCoordinator {
+    pub(crate) fn choose_path(&self, request: PathRequest) -> oneshot::Receiver<Picked> {
+        use ardia_engine::macos::dialogs::FilePanel;
+        let panel = match &request {
+            PathRequest::OpenFile { extensions } => FilePanel {
+                extensions: extensions.clone(),
+                ..FilePanel::default()
+            },
+            PathRequest::OpenFolder => FilePanel::open_folder(None, None),
+            PathRequest::Save { name } => {
+                let extension = std::path::Path::new(name)
+                    .extension()
+                    .map(|ext| ext.to_string_lossy().into_owned());
+                let extensions: Vec<&str> = extension.iter().map(String::as_str).collect();
+                FilePanel::save(name, &extensions)
+            }
+        };
+        let shown = panel.show(None);
+        let (answer, reply) = oneshot::channel();
+        self.spawn(async move {
+            let picked = shown
+                .await
+                .map(|paths| paths.into_iter().next())
+                .map_err(|error| match error {
+                    ardia_engine::EngineError::Service { message, .. } => message,
+                    other => other.to_string(),
+                });
+            let _ = answer.send(picked);
+        });
+        reply
+    }
+
+    pub(crate) fn show_text_prompt(
+        &self,
+        window: &WindowId,
+        prompt: ardia_ui::TextPrompt,
+        _: &mut gpui::Window,
+        _: &mut gpui::App,
+    ) -> oneshot::Receiver<Option<String>> {
+        let (answer, reply) = oneshot::channel();
+        use ardia_engine::macos::dialogs::Alert;
+        let alert = Alert::prompt(
+            &prompt.title,
+            &prompt.message,
+            &prompt.value,
+            &prompt.placeholder,
+            &prompt.confirm,
+        );
+        let parent = self
+            .config
+            .hosts_native_windows
+            .then(|| self.engine_window(window))
+            .flatten()
+            .and_then(|engine_window| {
+                self.engine()
+                    .and_then(|engine| engine.native_window_handle(engine_window).ok())
+            });
+        let shown = alert.show(parent.as_ref());
+        self.spawn_under(crate::counted::token(), async move {
+            let typed = shown
+                .await
+                .ok()
+                .filter(|response| response.chose(0))
+                .and_then(|response| response.entered_text().map(str::to_owned));
+            let _ = answer.send(typed);
+        });
+        reply
+    }
+
     pub(super) fn prompt_attached(
         &self,
         window: &mut gpui::Window,
         _: &mut gpui::App,
         question: Confirmation,
     ) -> oneshot::Receiver<bool> {
-        self.ask_with_parent(sheet_parent(window), question)
+        self.ask_with_parent(crate::host_window::backend::sheet_parent(window), question)
     }
 
     pub(super) fn prompt_in_window(
