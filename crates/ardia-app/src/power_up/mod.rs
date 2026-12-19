@@ -1,6 +1,3 @@
-#[cfg_attr(target_os = "macos", path = "macos.rs")]
-mod platform;
-
 use platform::{Job, work};
 use std::collections::VecDeque;
 use std::sync::Arc;

@@ -24,8 +24,6 @@ mod dock;
 mod downloads;
 mod effects;
 mod images;
-#[cfg_attr(target_os = "macos", path = "shell/macos.rs")]
-mod platform;
 mod pump;
 mod utility;
 

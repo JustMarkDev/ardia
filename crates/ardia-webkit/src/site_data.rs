@@ -12,30 +12,7 @@ use futures::future::LocalBoxFuture;
 use parking_lot::Mutex;
 use serde_json::Value;
 
-use super::telemetry::{self, SiteDataSkip};
-
-mod cookies;
-mod drm_storage;
-mod ledger;
-mod merge;
-mod writes;
-
-cfg_select! {
-    target_os = "macos" => {
-        pub mod native;
-        #[path = "site_data/macos.rs"]
-        mod platform;
-        mod storage;
-        pub use storage::*;
-    }
-    _ => {
-        mod platform;
-        #[cfg(any(test, feature = "test-hooks"))]
-        mod storage;
-        #[cfg(any(test, feature = "test-hooks"))]
-        pub use storage::*;
-    }
-}
+use crate::telemetry::{self, SiteDataSkip};
 
 pub use cookies::*;
 pub use drm_storage::{
@@ -74,7 +51,7 @@ pub const RECENT_LIMIT: usize = 30;
 pub type Base = BTreeMap<String, String>;
 
 pub fn web_origin(url: &str) -> Option<String> {
-    super::site_settings::origin_of(url)
+    crate::site_settings::origin_of(url)
 }
 
 pub fn host_of_origin(origin: &str) -> String {
@@ -171,7 +148,7 @@ impl Drop for WriteClaim {
 pub async fn settle_clears(profile: &str) {
     let began = Instant::now();
     while clearing_now(profile) && began.elapsed() < CLEAR_WAIT {
-        let _ = super::site_sync::sleeper(super::site_sync::UNDER_WAY_POLL).await;
+        let _ = crate::site_sync::sleeper(crate::site_sync::UNDER_WAY_POLL).await;
     }
 }
 
@@ -197,7 +174,7 @@ pub fn begin_site_data_clear(profile: &str) -> LocalBoxFuture<'static, bool> {
                 telemetry::note_site_data_skip(SiteDataSkip::ClearWaitTimeout);
                 return false;
             }
-            let _ = super::site_sync::sleeper(super::site_sync::UNDER_WAY_POLL).await;
+            let _ = crate::site_sync::sleeper(crate::site_sync::UNDER_WAY_POLL).await;
         }
         true
     })

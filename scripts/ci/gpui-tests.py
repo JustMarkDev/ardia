@@ -126,10 +126,10 @@ MACOS_SCALE_PARTS = ("owner", "auto-hiding-sidebar", "tabs-on-top")
 WINDOWS_RACE_LAB_PREFIX = "race_lab::"
 WINDOWS_RACE_LAB_THREADS = 2
 MACOS_ISOLATED_TESTS = (
-    "ardia-app/ardia_app/native_messaging::tests::macos::launch_sync_writes_manifests_synchronously_before_returning_and_hits_warm_stamp",
-    "ardia-app/ardia_app/power_up::platform::glow_timing::",
+    "ardia-app/ardia_app/platform::messaging::tests::macos::launch_sync_writes_manifests_synchronously_before_returning_and_hits_warm_stamp",
+    "ardia-app/ardia_app/platform::power_up::platform::glow_timing::",
     "ardia-app/integration/dev_hot_tokens::",
-    "ardia-app/integration/macos_integration::dev_hot_tokens::",
+    "ardia-app/integration/platform::dev_hot_tokens::",
     "ardia-app/integration/profile_move_decline::",
     "gpui_macos/gpui_macos/metal_prewarm::tests::first_",
     "gpui_macos/gpui_macos/window::layout_writes::",
@@ -138,28 +138,28 @@ LIBTEST_CHUNK_TESTS = 4
 LIBTEST_MACOS_CHUNK_TESTS = 24
 MACOS_INTEGRATION_CHUNK_TESTS = 8
 MACOS_APP_SINGLETON_WEIGHTS = {
-    "import_readers::adversarial_tests::macos::adversarial_sqlite_and_plist_importers_cover_all_five_browsers_without_leaks": 520,
-    "power_up::platform::glow_timing::the_intro_shows_every_old_app_frame_in_sixtieths_and_pauses_through_a_stall": 460,
+    "platform::adversarial_tests::macos::adversarial_sqlite_and_plist_importers_cover_all_five_browsers_without_leaks": 520,
+    "platform::power_up::platform::glow_timing::the_intro_shows_every_old_app_frame_in_sixtieths_and_pauses_through_a_stall": 460,
     "platform::update_prewarm::tests::an_incomplete_teardown_keeps_parked_installs_until_their_own_deadline": 310,
-    "app_icon_choice::platform::tests::concurrent_macos_bundle_icon_writes_serialize_without_crashing": 220,
+    "platform::app_icon_choice::platform::tests::concurrent_macos_bundle_icon_writes_serialize_without_crashing": 220,
     "platform::update_prewarm::tests::launch_services_unregistration_finishes_before_the_install_proceeds": 150,
-    "power_up::platform::glow_pixels::the_page_glow_is_as_smooth_as_the_old_apps_in_a_deep_color_window": 145,
-    "power_up::platform::rays::the_page_glow_carries_the_old_apps_rays": 140,
+    "platform::power_up::platform::glow_pixels::the_page_glow_is_as_smooth_as_the_old_apps_in_a_deep_color_window": 145,
+    "platform::power_up::platform::rays::the_page_glow_carries_the_old_apps_rays": 140,
     "platform::native_ui::file_icon_tests::a_file_icon_is_drawn_as_png_bytes": 108,
-    "power_up::platform::rays::the_rays_play_on_the_old_apps_sixtieths": 105,
+    "platform::power_up::platform::rays::the_rays_play_on_the_old_apps_sixtieths": 105,
     "platform::update_prewarm::tests::a_leader_that_exits_first_still_takes_its_descendants_down_before_proceed": 97,
     "platform::config_settings_tests::config_settings_apply_at_start_win_when_the_file_changes_and_report_problems": 89,
     "platform::update_prewarm::tests::install_hold_timeout_proceeds_only_after_the_whole_group_is_gone": 59,
     "platform::update_prewarm::tests::prewarm_timeout_kills_the_child": 43,
 }
 MACOS_LIBTEST_WEIGHTS = (
-    ("macos_integration::bundle_script::packaging_without_chromium_", 1130),
-    ("macos_integration::bundle_script::two_builds_", 500),
-    ("macos_integration::toast_icons::the_copied_check_reveal_", 330),
-    ("import_readers::adversarial_tests::macos::adversarial_sqlite_", 290),
+    ("platform::bundle_script::packaging_without_chromium_", 1130),
+    ("platform::bundle_script::two_builds_", 500),
+    ("platform::toast_icons::the_copied_check_reveal_", 330),
+    ("platform::adversarial_tests::macos::adversarial_sqlite_", 290),
     ("update_prewarm::tests::an_incomplete_teardown_", 280),
-    ("power_up::platform::glow_timing::", 70),
-    ("macos_integration::control_files::", 60),
+    ("platform::power_up::platform::glow_timing::", 70),
+    ("platform::control_files::", 60),
 )
 LIBTEST_RACE_CHUNK_TESTS = 1
 CONTROL_WRITE_ORDERINGS = "race_lab::control_writes::class6_a_reply_only_writes_while_its_request_is_still_the_latest"
@@ -1418,12 +1418,16 @@ def resolve_mod_prefixes(root, files, platform=None):
         if not declarations:
             continue
         folder = owner.parent if owner.stem in {"mod", "lib", "main"} else owner.with_suffix("")
-        spans = inline_mod_spans(text)
+        scopes = [
+            (match.end() - 1, brace_end(text, match.end() - 1), match[1], planner.attributes_before(text, match.start()))
+            for match in planner.MODULE.finditer(text) if match[2] == "{"
+        ]
         for match in declarations:
             name = match[1]
             attrs = planner.attributes_before(text, match.start())
-            enclosing = enclosing_mod_parts(spans, match.start())
-            scope = folder.joinpath(*enclosing)
+            ancestors = [(name, attrs) for start, end, name, attrs in scopes if start < match.start() < end]
+            enclosing = [name for name, _ in ancestors]
+            scope = Path(planner.inline_module_scope(owner, folder, ancestors))
             for rel, platforms in planner.module_paths(attrs):
                 if not platforms or (platform and platform not in platforms):
                     continue

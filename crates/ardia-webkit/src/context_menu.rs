@@ -3,22 +3,7 @@ use std::path::PathBuf;
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
-mod builder;
-
 pub use builder::build;
-
-cfg_select! {
-    target_os = "macos" => {
-        pub(crate) mod mac;
-        mod video_frame;
-        pub use video_frame::*;
-    }
-    any(test, feature = "test-hooks") => {
-        mod video_frame;
-        pub use video_frame::*;
-    }
-    _ => {}
-}
 
 pub const LABEL_LIMIT: usize = 50;
 const LABEL_MIN_WORD_CUT: usize = 25;

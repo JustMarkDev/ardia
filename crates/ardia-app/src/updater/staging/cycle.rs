@@ -12,7 +12,7 @@ use crate::updater::{
 };
 
 impl Updater {
-    pub(in crate::updater) fn answer_now(&mut self) -> bool {
+    pub(crate) fn answer_now(&mut self) -> bool {
         let Some(sparkle) = &self.sparkle else {
             return false;
         };
@@ -30,7 +30,7 @@ impl Updater {
         true
     }
 
-    pub(in crate::updater) fn cycle_finished(&mut self, failed: bool, session: Option<u64>) {
+    pub(crate) fn cycle_finished(&mut self, failed: bool, session: Option<u64>) {
         clear_install_when_ready_for(session);
         if !failed {
             DROP_FAILURES.with(|failures| failures.set(0));

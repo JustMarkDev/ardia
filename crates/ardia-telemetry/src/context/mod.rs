@@ -4,6 +4,9 @@ use serde_json::{Map, Value, json};
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
 mod platform;
 
+#[cfg_attr(target_os = "macos", path = "macos.rs")]
+pub(crate) mod runtime;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Environment {
     Dev,

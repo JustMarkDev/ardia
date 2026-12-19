@@ -55,7 +55,7 @@ class MacosLintTest(unittest.TestCase):
 
     def test_package_builds_ignore_test_and_mac_inputs_but_keep_production_sources(self):
         for platform in ("windows", "linux"):
-            paths = ["crates/ardia-app-host/tests/fake_engine.rs", "crates/ardia-engine/src/tests.rs",
+            paths = ["crates/ardia-app-host/tests/fake_engine/main.rs", "crates/ardia-engine/src/tests.rs",
                      f"crates/ardia-engine/src/{platform}_tests.rs", "engine/ardiacore-linux/tests/test.py",
                      "crates/ardia-engine/src/macos/bridge.mm", "engine/Panel.swift", "engine/View.mm"]
             self.assertEqual(planner.package_cfg_candidates(platform, paths), [])

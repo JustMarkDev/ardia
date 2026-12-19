@@ -1,8 +1,3 @@
-#[cfg_attr(target_os = "macos", path = "macos.rs")]
-mod platform;
-#[cfg_attr(not(any(target_os = "macos", test)), path = "inactive.rs")]
-mod watch;
-
 pub(crate) use platform::start;
 pub(crate) use watch::*;
 

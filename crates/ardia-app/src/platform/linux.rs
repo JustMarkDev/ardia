@@ -121,3 +121,11 @@ pub(crate) use crate::relaunch::RelaunchFlags as UpdateFlags;
 pub(crate) fn update_flags(config: &crate::coordinator::CoordinatorConfig) -> UpdateFlags {
     config.relaunch_flags.clone()
 }
+
+#[path = "../updater"]
+pub mod updater {
+    #[path = "desktop/active.rs"]
+    pub(crate) mod platform;
+
+    include!("../updater/mod.rs");
+}

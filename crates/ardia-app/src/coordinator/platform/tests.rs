@@ -1,4 +1,4 @@
-use super::super::{CoordinatorConfig, ShellEffect, tests::unstarted_app_with};
+use crate::coordinator::{CoordinatorConfig, ShellEffect, tests::unstarted_app_with};
 
 #[test]
 fn booting_applies_the_app_icon_only_when_a_saved_pick_changes_it() {

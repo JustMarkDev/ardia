@@ -5,7 +5,6 @@ mod apply_closes;
 mod apply_moves;
 mod capture_target;
 mod content_blocker;
-mod coordinator;
 #[cfg(debug_assertions)]
 mod dev_hot_tokens;
 mod download_watch;
@@ -41,8 +40,8 @@ mod typed_redirects;
 mod usage_counts;
 mod window_stack_props;
 
-#[cfg(target_os = "macos")]
-mod macos_integration;
+#[cfg_attr(target_os = "macos", path = "macos_integration/mod.rs")]
+mod platform;
 
 mod chaos_support;
 #[path = "chaos_support/isolation.rs"]
@@ -56,8 +55,6 @@ mod gpui_chaos_native_contracts;
 mod challenge;
 #[cfg(unix)]
 mod control_areas;
-#[cfg(unix)]
-mod control_doorbell;
 #[cfg(unix)]
 mod socket_methods;
 #[cfg(unix)]

@@ -1,9 +1,3 @@
-#[cfg(test)]
-mod tests;
-pub(super) mod walk;
-#[cfg(target_os = "macos")]
-pub(super) mod worker;
-
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering, fence};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::Thread;

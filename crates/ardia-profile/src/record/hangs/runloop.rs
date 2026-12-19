@@ -7,13 +7,13 @@ use crate::freeze;
 use crate::names::{FrameMetric, FrameSlot, Span};
 use crate::record::{
     CULPRIT, CULPRIT_US, Culprit, Deciding, INPUT_WAIT_NS, LABELS, SPANS, began_in_period,
-    current_period, current_span, now_ns,
+    current_period, current_span,
 };
 
 use super::{BUSY_SINCE_NS, HANGS, Hang, REPORTED_UNTIL_NS, STALL_FLOOR_US, stall};
 
 pub const MAX_STILL_BUSY_EVENTS: usize = 2;
-pub(in crate::record) static BUSY_PERIOD: AtomicU64 = AtomicU64::new(0);
+pub(in crate::platform::record) static BUSY_PERIOD: AtomicU64 = AtomicU64::new(0);
 
 pub(super) struct StillBusyEvents {
     queued_ever: usize,
@@ -43,7 +43,7 @@ impl Culprit {
     }
 }
 
-pub(in crate::record) fn take_culprit() -> Option<Culprit> {
+pub(in crate::platform::record) fn take_culprit() -> Option<Culprit> {
     CULPRIT_US.store(0, Relaxed);
     Culprit::decode(CULPRIT.swap(0, Relaxed))
 }
@@ -52,12 +52,7 @@ fn label(index: u32) -> Option<&'static str> {
     LABELS.lock().ok()?.get(index as usize).copied()
 }
 
-#[cfg(target_os = "macos")]
-pub(crate) fn main_busy_began_now() {
-    main_busy_began_reading(now_ns, |_| now_ns());
-}
-
-fn main_busy_began_reading(clock: impl FnOnce() -> u64, after: impl FnOnce(u64) -> u64) {
+pub(crate) fn main_busy_began_reading(clock: impl FnOnce() -> u64, after: impl FnOnce(u64) -> u64) {
     let period = current_period();
     let at_ns = clock();
     INPUT_WAIT_NS.store(0, Relaxed);
@@ -77,7 +72,7 @@ pub(crate) fn main_busy_began_while_a_period_begins() -> u64 {
     let mut began = 0;
     main_busy_began_reading(
         || {
-            began = now_ns();
+            began = crate::record::now_ns();
             crate::record::period_began_at(began);
             began
         },

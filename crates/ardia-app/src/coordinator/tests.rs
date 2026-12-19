@@ -22,7 +22,7 @@ fn unstarted_app(launch: &str) -> (Arc<AppCoordinator>, Arc<MockBrowserEngine>) 
     unstarted_app_with(launch, CoordinatorConfig::default())
 }
 
-pub(super) fn unstarted_app_with(
+pub(crate) fn unstarted_app_with(
     launch: &str,
     config: CoordinatorConfig,
 ) -> (Arc<AppCoordinator>, Arc<MockBrowserEngine>) {

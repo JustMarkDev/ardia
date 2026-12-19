@@ -34,3 +34,39 @@ pub(crate) fn schedule_orphan_sweep(_has_drained: bool) {}
 pub(crate) mod exports {
     pub use super::{dropdown, file_panel, link_menu, notification_hub, site_settings};
 }
+
+#[path = "context_menu"]
+pub mod context_menu {
+    mod builder;
+    #[cfg(any(test, feature = "test-hooks"))]
+    mod video_frame;
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub use video_frame::*;
+
+    include!("context_menu.rs");
+}
+
+#[path = "page"]
+pub mod page {
+    #[cfg(any(test, kani))]
+    mod first_load;
+    mod platform;
+
+    include!("page/mod.rs");
+}
+
+#[path = "site_data"]
+pub mod site_data {
+    mod cookies;
+    mod drm_storage;
+    mod ledger;
+    mod merge;
+    mod platform;
+    #[cfg(any(test, feature = "test-hooks"))]
+    mod storage;
+    mod writes;
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub use storage::*;
+
+    include!("site_data.rs");
+}

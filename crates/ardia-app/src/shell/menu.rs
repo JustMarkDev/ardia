@@ -86,7 +86,7 @@ impl Shell {
         true
     }
 
-    pub(in crate::shell) async fn wait_for_pump(
+    pub(in crate::platform::app_shell) async fn wait_for_pump(
         &mut self,
         wakes: &mut UnboundedReceiver<()>,
         mut flush: impl FnMut(&mut Self),
@@ -141,7 +141,7 @@ pub(super) struct ShortcutKey {
 }
 
 #[derive(Default)]
-pub(in crate::shell) struct MenuState {
+pub(in crate::platform::app_shell) struct MenuState {
     pub(super) signature: Option<(u64, Option<ShortcutKey>)>,
     pub(super) shortcuts: Option<(ShortcutKey, ardia_state::shortcuts::ShortcutMap)>,
     pub(super) pending: Option<PendingMenu>,
@@ -153,7 +153,7 @@ pub(in crate::shell) struct MenuState {
 }
 
 impl MenuState {
-    pub(in crate::shell) fn invalidate(&mut self) {
+    pub(in crate::platform::app_shell) fn invalidate(&mut self) {
         self.signature = None;
         self.sync_key = None;
     }
@@ -210,7 +210,7 @@ impl Shell {
         }
     }
 
-    pub(in crate::shell) fn sync_menu(&mut self, cx: &mut App) {
+    pub(in crate::platform::app_shell) fn sync_menu(&mut self, cx: &mut App) {
         self.sync_menu_with(cx, install_hosted);
     }
 

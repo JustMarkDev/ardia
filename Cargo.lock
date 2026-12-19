@@ -670,6 +670,7 @@ dependencies = [
  "ardia-browsing-core",
  "ardia-import-core",
  "ardia-omnibox",
+ "ardia-platform",
  "ardia-profile",
  "ardia-shell-migration",
  "ardia-sync-core",

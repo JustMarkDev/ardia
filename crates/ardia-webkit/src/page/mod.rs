@@ -4,12 +4,7 @@ use ardia_engine::Rgba;
 use ardia_state::TabId;
 use sha2::{Digest, Sha256};
 
-use super::WebKitSink;
-
-#[cfg(any(target_os = "macos", test, kani))]
-mod first_load;
-#[cfg_attr(target_os = "macos", path = "macos/mod.rs")]
-mod platform;
+use crate::WebKitSink;
 
 pub use platform::presentation::*;
 pub use platform::{

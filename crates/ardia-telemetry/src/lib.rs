@@ -2,7 +2,9 @@ pub mod choice;
 pub mod client;
 pub mod consent;
 pub mod context;
-pub mod counted;
+pub use context::runtime::counted;
+#[path = "counted.rs"]
+mod counted_shared;
 pub mod counts;
 pub mod crash;
 pub mod daily;

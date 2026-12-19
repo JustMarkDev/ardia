@@ -13,10 +13,10 @@ pub enum Platform {
 
 impl Platform {
     pub const fn current() -> Self {
-        cfg_select! {
-            target_os = "macos" => Platform::Mac,
-            windows => Platform::Windows,
-            _ => Platform::Linux,
+        match ardia_platform::OsKind::current() {
+            ardia_platform::OsKind::Mac => Self::Mac,
+            ardia_platform::OsKind::Windows => Self::Windows,
+            ardia_platform::OsKind::Linux => Self::Linux,
         }
     }
 

@@ -203,8 +203,8 @@ pub(crate) mod webkit {
     pub use ardia_webkit::dropdown;
 }
 
-pub use backend::os_secrets;
 pub(crate) use backend::*;
+pub use backend::{os_secrets, updater};
 
 pub(crate) fn gpui_window_handle(window: &gpui::Window) -> ardia_platform::HostWindowHandle {
     ardia_platform::HostWindowHandle::from_raw(window.window_handle().window_id().as_u64() as usize)
@@ -236,3 +236,55 @@ pub mod shell {
 pub mod spawn {
     pub use crate::spawn_shared::*;
 }
+
+#[path = "../app_icon_choice"]
+pub mod app_icon_choice {
+    #[path = "platform.rs"]
+    mod platform;
+
+    include!("../app_icon_choice/mod.rs");
+}
+
+#[path = "../power_up"]
+pub mod power_up {
+    #[path = "platform.rs"]
+    mod platform;
+
+    include!("../power_up/mod.rs");
+}
+
+#[path = "../coordinator/platform/mod.rs"]
+pub(crate) mod coordinator_platform;
+
+#[path = "../shell"]
+pub mod app_shell {
+    #[path = "platform.rs"]
+    mod platform;
+
+    include!("../shell/mod.rs");
+}
+
+#[cfg(test)]
+#[path = "../import_readers/adversarial_tests.rs"]
+mod adversarial_tests;
+
+#[cfg(unix)]
+#[path = "../native_messaging"]
+pub mod messaging {
+    pub(crate) mod stamp {
+        #[cfg(test)]
+        pub(crate) mod warm;
+
+        include!("../native_messaging/stamp.rs");
+    }
+    #[cfg(test)]
+    mod tests;
+
+    include!("../native_messaging/mod.rs");
+}
+
+#[path = "../file_arms/mod.rs"]
+pub mod file_arms;
+
+#[path = "../sync_engine/folder_watch.rs"]
+pub(crate) mod sync_folder_watch;

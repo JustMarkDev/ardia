@@ -66,3 +66,35 @@ pub(crate) mod exports {
         dropdown, file_panel, link_menu, notification_hub, plugin_scripts, site_settings,
     };
 }
+
+pub mod context_menu {
+    mod builder;
+    pub(crate) mod mac;
+    mod video_frame;
+    pub use video_frame::*;
+
+    include!("context_menu.rs");
+}
+
+pub mod page {
+    mod first_load;
+    #[path = "macos/mod.rs"]
+    mod platform;
+
+    include!("page/mod.rs");
+}
+
+pub mod site_data {
+    mod cookies;
+    mod drm_storage;
+    mod ledger;
+    mod merge;
+    pub mod native;
+    #[path = "macos.rs"]
+    mod platform;
+    mod storage;
+    mod writes;
+    pub use storage::*;
+
+    include!("site_data.rs");
+}

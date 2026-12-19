@@ -7,3 +7,18 @@ mod menu_find;
 mod menu_marks;
 mod private_pasteboard;
 mod toast_icons;
+
+#[path = "../coordinator"]
+mod coordinator {
+    #[path = "macos.rs"]
+    mod platform;
+
+    include!("../coordinator.rs");
+}
+
+#[path = "."]
+mod control_doorbell {
+    mod real_peers;
+
+    include!("../control_doorbell.rs");
+}

@@ -55,12 +55,12 @@ impl Drop for FinishColdStart {
 #[derive(Default)]
 pub struct SyncInit {
     building: bool,
-    pub(super) closed: bool,
+    pub(crate) closed: bool,
     waiters: Vec<Waiter>,
     choices: Vec<HeldChoice>,
     cold_start: Option<Arc<ColdStart>>,
     drain_save: Arc<parking_lot::Mutex<()>>,
-    pub(super) folder_watch: super::folder_watch::SyncFolderWatch,
+    pub(crate) folder_watch: super::folder_watch::SyncFolderWatch,
 }
 
 impl SyncInit {

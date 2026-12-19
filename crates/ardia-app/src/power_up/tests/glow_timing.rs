@@ -164,7 +164,7 @@ fn no_glow_pass_reaches_the_gpu_once_the_exit_hook_ran() {
     let ran = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            "power_up::platform::glow_timing::after_exit_case",
+            "platform::power_up::platform::glow_timing::after_exit_case",
             "--test-threads=1",
         ])
         .env(AFTER_EXIT, "1")

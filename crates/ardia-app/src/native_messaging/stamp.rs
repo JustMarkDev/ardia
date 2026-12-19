@@ -6,9 +6,6 @@ use super::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-#[cfg(any(target_os = "macos", test))]
-pub(crate) mod warm;
-
 const STAMP_VERSION: u32 = 1;
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

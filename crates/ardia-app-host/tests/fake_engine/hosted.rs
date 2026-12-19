@@ -1,11 +1,6 @@
-fn main() {
-    cfg_select! {
-        any(target_os = "linux", windows) => fake_engine::run(),
-        _ => eprintln!("fake_engine: the app library is hosted by the Linux and Windows engines only"),
-    }
-}
+pub use fake_engine::run;
 
-#[cfg(any(target_os = "linux", windows))]
+#[path = "."]
 mod fake_engine {
     use std::ffi::{CStr, CString, c_char, c_void};
     use std::path::PathBuf;

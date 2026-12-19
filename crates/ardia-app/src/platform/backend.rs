@@ -97,3 +97,11 @@ pub(crate) fn publish_staged(
 pub(crate) use update_relaunch::take_update;
 #[cfg(test)]
 pub(crate) use update_relaunch::{UpdateFlags, update_flags};
+
+#[path = "../updater"]
+pub mod updater {
+    #[path = "platform.rs"]
+    pub(crate) mod platform;
+
+    include!("../updater/mod.rs");
+}

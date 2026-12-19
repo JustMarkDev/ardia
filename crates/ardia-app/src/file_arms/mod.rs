@@ -1,6 +1,4 @@
 pub mod paths;
-#[cfg(all(test, target_os = "macos"))]
-mod tests;
 
 use std::collections::{HashMap, HashSet};
 

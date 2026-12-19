@@ -9,17 +9,14 @@ use ardia_state::windows::WindowKind;
 use ardia_ui::host_data::{ImportBrowserProfile, ImportPlan, StageState};
 use serde_json::{Value, json};
 
-use super::firefox;
-use super::{
+use crate::coordinator::AppCoordinator;
+use crate::import::{ImportRequest, stages_for};
+use crate::import_readers::firefox;
+use crate::import_readers::{
     HistoryEntry, ImportedTab, MAXIMUM_TIMESTAMP_MS, PinNode, SpaceSuggestion, arc_extras,
     arc_sidebar, chromium_sessions, dia_tabs,
 };
-use crate::coordinator::AppCoordinator;
-use crate::import::{ImportRequest, stages_for};
 use crate::import_run::{ReadProfile, read_plan_reading};
-
-#[cfg(target_os = "macos")]
-mod macos;
 
 const MAX_TREE_DEPTH: usize = 64;
 const LARGE_HISTORY_ROWS: usize = 6_500;
@@ -771,7 +768,7 @@ fn large_history_import_batches_cleanly_cancels_promptly_and_allows_subsequent_i
         kinds: vec!["history".into(), "bookmarks".into(), "tabs".into()],
         ..Default::default()
     };
-    let read = super::sqlite::with_staging_root(staging_dir.path(), || {
+    let read = crate::import_readers::sqlite::with_staging_root(staging_dir.path(), || {
         read_plan_reading(&cancelled_plan, None, &pre_cancelled, None, false, &|| {
             Some(Err("stopped".into()))
         })

@@ -175,9 +175,9 @@ const REVIEWED: &[(&str, &str)] = &[
         "token-captured",
     ),
     ("shell/images.rs install executor", "no-telemetry"),
-    ("shell.rs install executor", "per-event"),
-    ("shell.rs install executor", "token-captured"),
-    ("shell.rs prewarm_ui_fonts executor", "no-telemetry"),
+    ("shell/mod.rs install executor", "per-event"),
+    ("shell/mod.rs install executor", "token-captured"),
+    ("shell/mod.rs prewarm_ui_fonts executor", "no-telemetry"),
     ("sidebar_edge/macos.rs start block", "per-event"),
     ("sidebar_edge/macos.rs update_global block", "per-event"),
     (

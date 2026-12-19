@@ -25,7 +25,7 @@ fn capture_fingerprint(
     Some(LaunchFingerprint::from_parts(source, target))
 }
 
-pub(in crate::native_messaging) fn warm_launch_probe(
+pub(in crate::platform::messaging) fn warm_launch_probe(
     user_data_dir: &Path,
     places: &Places,
 ) -> Option<Probe> {

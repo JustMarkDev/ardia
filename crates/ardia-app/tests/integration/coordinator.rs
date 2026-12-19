@@ -26,9 +26,6 @@ use serde_json::{Value, json};
 
 use crate::common::fresh_store;
 
-#[cfg_attr(target_os = "macos", path = "coordinator/macos.rs")]
-mod platform;
-
 struct Harness {
     engine: Arc<MockBrowserEngine>,
     app: Arc<AppCoordinator>,

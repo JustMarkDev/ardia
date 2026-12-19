@@ -897,9 +897,6 @@ fn unknown_linux_config_root_keeps_existing_registrations() {
     assert_eq!(manifest(&s, name), Some(before));
 }
 
-#[cfg(target_os = "macos")]
-mod macos;
-
 #[test]
 fn stamp_invalidates_and_syncs_synchronously_across_source_and_target_changes() {
     let mut s = scratch();

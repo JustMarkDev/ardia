@@ -77,3 +77,11 @@ pub(crate) fn observe_contrast(_: std::sync::Weak<crate::coordinator::AppCoordin
 
 pub(crate) use update_relaunch::take_update;
 pub(crate) use update_relaunch::{UpdateFlags, update_flags};
+
+#[path = "../updater"]
+pub mod updater {
+    #[path = "desktop/active.rs"]
+    pub(crate) mod platform;
+
+    include!("../updater/mod.rs");
+}

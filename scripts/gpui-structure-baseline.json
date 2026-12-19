@@ -267,7 +267,7 @@
     "crates/ardia-app/src/plugins/v3/grants.rs::Effective": 11,
     "crates/ardia-app/src/plugins/v3/host/browser.rs::TabInfo": 11,
     "crates/ardia-app/src/program_control.rs::Applied": 4,
-    "crates/ardia-app/src/shell.rs::Shell": 5,
+    "crates/ardia-app/src/shell/mod.rs::Shell": 5,
     "crates/ardia-app/src/shell/dock.rs::ShownWindow": 6,
     "crates/ardia-app/src/shell/menu.rs::MenuSyncKey": 4,
     "crates/ardia-app/src/sidebar_edge.rs::Fake": 4,

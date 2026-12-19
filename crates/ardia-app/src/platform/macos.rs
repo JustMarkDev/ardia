@@ -385,3 +385,79 @@ pub mod spawn {
     pub use super::pty;
     pub use crate::spawn_shared::*;
 }
+
+#[path = "../app_icon_choice"]
+pub mod app_icon_choice {
+    #[path = "macos.rs"]
+    mod platform;
+
+    include!("../app_icon_choice/mod.rs");
+}
+
+#[path = "../power_up"]
+pub mod power_up {
+    #[path = "macos.rs"]
+    mod platform;
+
+    include!("../power_up/mod.rs");
+}
+
+#[path = "../coordinator/platform/macos.rs"]
+pub(crate) mod coordinator_platform;
+
+#[path = "../shell"]
+pub mod app_shell {
+    #[path = "macos.rs"]
+    mod platform;
+
+    include!("../shell/mod.rs");
+}
+
+#[path = "../file_arms"]
+pub mod file_arms {
+    #[cfg(test)]
+    mod tests;
+
+    include!("../file_arms/mod.rs");
+}
+
+#[cfg(test)]
+#[path = "../import_readers/adversarial_tests"]
+mod adversarial_tests {
+    mod macos;
+
+    include!("../import_readers/adversarial_tests.rs");
+}
+
+#[cfg(unix)]
+#[path = "../native_messaging"]
+pub mod messaging {
+    pub(crate) mod stamp {
+        pub(crate) mod warm;
+
+        include!("../native_messaging/stamp.rs");
+    }
+    #[cfg(test)]
+    mod tests {
+        mod macos;
+
+        include!("../native_messaging/tests.rs");
+    }
+
+    include!("../native_messaging/mod.rs");
+}
+
+#[path = "../updater"]
+pub mod updater {
+    #[path = "macos.rs"]
+    pub(crate) mod platform;
+
+    include!("../updater/mod.rs");
+}
+
+#[path = "../sync_engine/folder_watch/active.rs"]
+pub(crate) mod sync_folder_watch;
+
+#[cfg(test)]
+#[path = "../shared_folders/bindings/round_tests/macos.rs"]
+mod shared_folder_tests;

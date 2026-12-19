@@ -5,7 +5,6 @@ use std::time::Duration;
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 
-pub(crate) mod stamp;
 mod system;
 
 pub use crate::platform::native_messaging::*;
@@ -432,6 +431,3 @@ pub fn launch_props() -> Map<String, Value> {
         .map(|probe| probe.props())
         .unwrap_or_default()
 }
-
-#[cfg(test)]
-mod tests;

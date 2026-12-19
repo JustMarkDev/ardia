@@ -41,7 +41,7 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Wind
 
 [[test]]
 name = "fake_engine"
-path = "tests/fake_engine.rs"
+path = "tests/fake_engine/main.rs"
 harness = false
 
 [lints]
