@@ -2568,6 +2568,20 @@ class ScopeTest(unittest.TestCase):
         self.assertIn("ardia-state", full["windows_test_crates_csv"])
         self.assertNotIn("gpui_macos", full["windows_test_crates_csv"])
 
+    def test_focused_lint_can_match_main_clippy_packages_on_each_target(self):
+        packages = self.planner.cargo_packages()
+        full = self.planner.plan(packages, [], full=True)
+        for path, focused_key, main_key in (
+            ("crates/ardia-app/src/view_mac.rs", "macos_lint_crates_csv", "main_macos_lint_crates_csv"),
+            ("crates/ardia-app/src/lib.rs", "crates_csv", "main_lint_crates_csv"),
+            ("crates/ardia-app/src/windows/view.rs", "windows_lint_crates_csv", "main_lint_crates_csv"),
+        ):
+            with self.subTest(path=path):
+                scope = self.planner.plan(packages, [path])
+                self.assertIn("ardia-app", scope[focused_key].split(","))
+                self.assertNotEqual(scope[focused_key], full[focused_key])
+                self.assertEqual(scope[main_key], full[focused_key])
+
     def test_focused_windows_reuses_main_features_and_splits_app_work_only(self):
         packages = self.planner.cargo_packages()
         full = self.planner.plan(packages, [], full=True)

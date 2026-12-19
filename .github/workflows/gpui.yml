@@ -110,6 +110,8 @@ jobs:
     outputs:
       crates: ${{ steps.scope.outputs.crates }}
       crates_csv: ${{ steps.scope.outputs.crates_csv }}
+      main_lint_crates_csv: ${{ steps.scope.outputs.main_lint_crates_csv }}
+      main_macos_lint_crates_csv: ${{ steps.scope.outputs.main_macos_lint_crates_csv }}
       linux_crates_csv: ${{ steps.scope.outputs.linux_crates_csv }}
       linux_unify_crates_csv: ${{ steps.scope.outputs.linux_unify_crates_csv }}
       linux_shards: ${{ steps.scope.outputs.linux_shards }}
@@ -289,6 +291,7 @@ jobs:
           node-version: 24
       - name: Rustfmt, pattern lint, and Clippy
         env:
+          GPUI_CRATES: &warm-lint-crates ${{ steps.env.outputs.main_lock_hit == 'true' && env.GPUI_CRATES != 'none' && needs.plan.outputs.main_lint_crates_csv || env.GPUI_CRATES }}
           FULL: ${{ needs.plan.outputs.full }}
           RUN_CLIPPY: ${{ needs.plan.outputs.run_linux_portable }}
           ARDIA_DESIGN_BASE: HEAD^1
@@ -338,10 +341,14 @@ jobs:
           echo "::endgroup::"
           rm -rf "$logs"
           [ "$fmt_rc" = 0 ] && [ "$lint_rc" = 0 ] && [ "$clippy_rc" = 0 ]
-      - name: Record lint sticky disk timestamps
+      - name: Record lint sticky disk timestamps and lock
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.run_linux_portable == 'true'
-        run: |
+        env: &sticky-lock
+          LOCK: ${{ steps.env.outputs.lock }}
+        run: &record-sticky-cache |
+          : "${LOCK:?Missing sticky disk lock hash}"
           python3 -I scripts/ci/gpui-cache-times.py record "$GITHUB_SHA" "$CARGO_TARGET_DIR/gpui-source-times.json"
+          printf '%s\n' "$LOCK" > "$CARGO_TARGET_DIR/gpui-lock-hash"
       - name: Bound sticky disk usage
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: python3 -I scripts/ci/gpui-tests.py prune-sticky "${CARGO_TARGET_DIR%/target}"
@@ -433,12 +440,8 @@ jobs:
           retention-days: 7
       - name: Record Linux build sticky disk timestamps and lock
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        env:
-          LOCK: ${{ steps.env.outputs.lock }}
-        run: |
-          : "${LOCK:?Missing Linux build lock hash}"
-          python3 -I scripts/ci/gpui-cache-times.py record "$GITHUB_SHA" "$CARGO_TARGET_DIR/gpui-source-times.json"
-          printf '%s\n' "$LOCK" > "$CARGO_TARGET_DIR/gpui-lock-hash"
+        env: *sticky-lock
+        run: *record-sticky-cache
       - name: Bound sticky disk usage
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: python3 -I scripts/ci/gpui-tests.py prune-sticky "${CARGO_TARGET_DIR%/target}"
@@ -834,6 +837,8 @@ jobs:
           restore_times: "false"
       - *finish-macos-sources
       - name: macOS Clippy
+        env:
+          GPUI_CRATES: ${{ steps.env.outputs.main_lock_hit == 'true' && env.GPUI_CRATES != 'none' && needs.plan.outputs.main_macos_lint_crates_csv || env.GPUI_CRATES }}
         run: |
           . scripts/lib/releases.sh
           MACOSX_DEPLOYMENT_TARGET="$(app_version_setting ARDIA_MIN_MACOS)"
@@ -1076,6 +1081,8 @@ jobs:
           fi
           cargo xwin check --locked --workspace --all-targets --target x86_64-pc-windows-msvc ${excludes[@]+"${excludes[@]}"}
       - name: Clippy
+        env:
+          GPUI_CRATES: *warm-lint-crates
         run: |
           if [ "$GPUI_CRATES" = none ] || [ -z "$GPUI_CRATES" ]; then
             echo "no touched crates to lint"
@@ -1087,10 +1094,10 @@ jobs:
             pkgs+=(-p "$crate")
           done
           cargo xwin clippy --locked --no-deps --target x86_64-pc-windows-msvc "${pkgs[@]}" --all-targets -- -D warnings
-      - name: Record Windows lint sticky disk timestamps
+      - name: Record Windows lint sticky disk timestamps and lock
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: |
-          python3 -I scripts/ci/gpui-cache-times.py record "$GITHUB_SHA" "$CARGO_TARGET_DIR/gpui-source-times.json"
+        env: *sticky-lock
+        run: *record-sticky-cache
       - name: Bound sticky disk usage
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: python3 -I scripts/ci/gpui-tests.py prune-sticky "${CARGO_TARGET_DIR%/target}"

@@ -349,6 +349,33 @@ test("macOS Clippy runs only in the scoped lint job with Metal and a separate pr
   assert.equal(steps[save].with.crates, "${{ env.GPUI_CRATES }}");
 });
 
+test("GPUI Clippy matches main packages only for nonempty scopes on matching caches", () => {
+  const { jobs } = YAML.parse(workflow("gpui.yml"));
+  for (const [id, scoped, main] of [
+    ["macos-lint", "macos_lint_crates_csv", "main_macos_lint_crates_csv"],
+    ["lint", "crates_csv", "main_lint_crates_csv"],
+    ["windows-lint", "windows_lint_crates_csv", "main_lint_crates_csv"],
+  ]) {
+    const { env, steps } = jobs[id];
+    const setup = steps.find((step) => step.id === "env");
+    const clippy = steps.find((step) => step.run?.includes(" clippy --locked") || step.run?.includes('--crates "$GPUI_CRATES" clippy'));
+    assert.ok(steps.indexOf(clippy) > steps.indexOf(setup), id);
+    assert.equal(jobs.plan.outputs[main], "${{ steps.scope.outputs." + main + " }}");
+    assert.equal(env.GPUI_CRATES, "${{ needs.plan.outputs." + scoped + " }}");
+    assert.equal(clippy.env.GPUI_CRATES, "${{ steps.env.outputs.main_lock_hit == 'true' && env.GPUI_CRATES != 'none' && needs.plan.outputs." + main + " || env.GPUI_CRATES }}");
+    if (id === "macos-lint") {
+      assert.equal(env.CARGO_INCREMENTAL, "0");
+      continue;
+    }
+    const record = steps.find((step) => step.run?.includes("gpui-lock-hash"));
+    assert.equal(setup.with.restore_cargo_cache, "false");
+    assert.equal(record.env.LOCK, "${{ steps.env.outputs.lock }}");
+    assert.match(record.if, /^github.event_name == 'push' && github.ref == 'refs\/heads\/main'/);
+    assert.ok(steps.indexOf(record) > steps.indexOf(clippy));
+    assert.equal(record.run, jobs.linux.steps.find((step) => step.run?.includes("gpui-lock-hash")).run);
+  }
+});
+
 test("GPUI bundles can reuse native main artifacts and still save their own PR cache", (t) => {
   const { macos, bundle } = YAML.parse(workflow("gpui.yml")).jobs;
   const inputs = (job) => job.steps.find((step) => step.id === "env").with;

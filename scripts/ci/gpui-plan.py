@@ -803,8 +803,13 @@ def macos_clippy_crates(packages):
     return sorted(MACOS_CLIPPY_CRATES.intersection(packages))
 
 
+def lint_crates_csv(names):
+    return ",".join(sorted(name for name in names if not name.startswith("gpui"))) or "none"
+
+
 def plan(packages, paths, full=False, changes=None, land=False):
     packages = {path: pkg for path, pkg in packages.items() if pkg["name"] not in MOBILE_ONLY}
+    workspace_names = {pkg["name"] for pkg in packages.values()}
     paths = [path for path in paths if not matches(path, MOBILE_ONLY_PATHS)]
     changes = {path: platforms for path, platforms in (changes or {}).items() if not matches(path, MOBILE_ONLY_PATHS)}
     only = {path: platform_path(path) for path in paths}
@@ -897,17 +902,19 @@ def plan(packages, paths, full=False, changes=None, land=False):
         "linux_crates_csv": ",".join(sorted(linux_names)),
         "linux_unify_crates_csv": ",".join(sorted(linux_unify_names)),
         "linux_shards": linux_shards,
+        "main_lint_crates_csv": lint_crates_csv(workspace_names),
+        "main_macos_lint_crates_csv": ",".join(macos_clippy_crates(workspace_names)) or "none",
         "macos_lint_crates_csv": ",".join(macos_lint) or "none",
         "macos_crates_csv": ",".join(sorted(macos_names)),
         "macos_unify_crates_csv": ",".join(sorted(macos_unify_names)),
         "windows_test_crates_csv": ",".join(sorted(windows_names)),
         "windows_portable_crates_csv": ",".join(sorted(windows_portable)) if windows_tests == "mixed" else "",
         "windows_unify_crates_csv": ",".join(sorted(windows_unify_names)),
-        "windows_lint_crates_csv": ",".join(sorted(name for name in windows_names if not name.startswith("gpui"))) or "none",
+        "windows_lint_crates_csv": lint_crates_csv(windows_names),
         "windows_tests": windows_tests,
         "windows_shards": windows_shards,
         "crates": sorted(packages[p]["name"] for p in selected),
-        "crates_csv": ",".join(sorted(name for name in linux_names if not name.startswith("gpui"))) or "none",
+        "crates_csv": lint_crates_csv(linux_names),
         "full": workspace,
         "run_linux_portable": linux,
         "run_linux_os": linux_os,
