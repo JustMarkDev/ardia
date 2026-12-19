@@ -30,24 +30,6 @@ fn missing_helper_backs_off_until_a_new_settle() {
     }
 }
 
-#[cfg(target_os = "macos")]
-#[test]
-fn helper_exit_wakes_the_gpu_check() {
-    use std::process::{Command, Stdio};
-
-    let mut child = Command::new("/bin/cat")
-        .stdin(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let (send, recv) = std::sync::mpsc::channel();
-    let _watch = ExitWatch::new(child.id() as i32, move || {
-        let _ = send.send(());
-    });
-    drop(child.stdin.take());
-    child.wait().unwrap();
-    recv.recv_timeout(Duration::from_secs(10)).unwrap();
-}
-
 #[test]
 fn the_software_only_gpu_helper_reads_as_a_fallback() {
     let reading = reading_of(&software_only("--gpu-recent-crash-count=1"));

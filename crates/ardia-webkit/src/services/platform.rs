@@ -1,4 +1,5 @@
-use super::{TabId, Value};
+use ardia_state::TabId;
+use serde_json::Value;
 
 pub fn is_main_frame(_: &TabId, key: &str) -> bool {
     key.is_empty()

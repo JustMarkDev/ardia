@@ -58,25 +58,7 @@ fn keep_profile_tabs_pref(store: &ardia_state::BrowserStore, profile: &ProfileId
     }
 }
 
-pub fn haptic_alignment() {
-    #[cfg(target_os = "macos")]
-    {
-        use objc2::msg_send;
-        use objc2::runtime::{AnyClass, AnyObject};
-        const ALIGNMENT: isize = 1;
-        const NOW: usize = 1;
-        let Some(class) = AnyClass::get(c"NSHapticFeedbackManager") else {
-            return;
-        };
-        let performer: *mut AnyObject = unsafe { msg_send![class, defaultPerformer] };
-        if performer.is_null() {
-            return;
-        }
-        let _: () = unsafe {
-            msg_send![performer, performFeedbackPattern: ALIGNMENT, performanceTime: NOW]
-        };
-    }
-}
+pub use crate::native_ui::platform::haptic_alignment;
 
 #[cfg(test)]
 mod tests {

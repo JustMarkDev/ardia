@@ -15,8 +15,6 @@ pub mod host;
 pub mod link_menu;
 pub mod logins;
 pub mod media;
-#[cfg(all(test, target_os = "macos"))]
-mod native_audit;
 pub mod notification;
 pub mod notification_hub;
 pub mod notification_workers;
@@ -26,6 +24,8 @@ pub mod page_file;
 pub mod page_text;
 pub mod passkeys;
 pub mod permissions;
+#[cfg_attr(target_os = "macos", path = "macos.rs")]
+mod platform;
 pub mod plugin_bridge;
 #[cfg(target_os = "macos")]
 pub mod plugin_scripts;

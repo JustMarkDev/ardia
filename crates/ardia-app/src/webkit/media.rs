@@ -365,24 +365,6 @@ impl AppCoordinator {
         });
     }
 
-    #[cfg(target_os = "macos")]
-    pub(crate) fn webkit_focus_held_full_screen(&self, pip_key_window: Option<usize>) -> bool {
-        let state = self.store().snapshot();
-        let Some(window_id) = crate::menu_bridge::focused_window(&state) else {
-            return false;
-        };
-        let Some(window) = state.window(window_id.as_str()) else {
-            return false;
-        };
-        let owner = self
-            .engine_window(&window.id)
-            .and_then(|engine_window| self.hosted_native_window(engine_window))
-            .map(|native| native.handle());
-        crate::reconcile::shown_tabs(&state, window)
-            .iter()
-            .any(|tab| crate::webkit::page::focus_fullscreen_window(tab, owner, pip_key_window))
-    }
-
     pub(crate) fn webkit_reconsider_sight(&self) {
         let tabs: Vec<TabId> = with_book(|book| book.tabs.keys().cloned().collect());
         for tab in tabs {

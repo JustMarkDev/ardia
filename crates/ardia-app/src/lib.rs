@@ -73,16 +73,12 @@ pub mod full_screen_menu_bar;
 pub mod global_hotkey;
 pub mod gpu_access;
 pub mod handoff;
-#[cfg_attr(target_os = "macos", path = "held_keys/macos.rs")]
-pub mod held_keys;
 pub mod hidden_frames;
 pub mod hidden_pages;
 pub mod hidden_windows;
 pub mod history_sync;
 pub mod host_window;
 pub mod hosted_desktop;
-#[cfg(target_os = "macos")]
-pub mod hosted_input;
 mod icon_loader;
 pub mod idle_profiles;
 pub mod import;
@@ -140,8 +136,6 @@ pub mod native_ui;
 pub mod net;
 pub mod new_tab_links;
 pub mod new_tab_pages;
-#[cfg(target_os = "macos")]
-pub mod note_center;
 pub mod notifications;
 pub mod ntp_extras;
 pub mod onboarding_doc;
@@ -247,6 +241,7 @@ pub mod webui_pages;
 #[cfg(test)]
 mod webui_pages_tests;
 
+pub use boot::platform::*;
 pub use boot::run;
 pub use coordinator::{
     AppCoordinator, CoordinatorConfig, HostedWindow, Presentation, PumpReport, ShellEffect,

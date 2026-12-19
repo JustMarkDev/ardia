@@ -302,6 +302,43 @@ pub fn move_to_trash(path: &str) -> super::Trashed {
     }
 }
 
+pub fn haptic_alignment() {
+    use objc2::msg_send;
+    use objc2::runtime::{AnyClass, AnyObject};
+    const ALIGNMENT: isize = 1;
+    const NOW: usize = 1;
+    let Some(class) = AnyClass::get(c"NSHapticFeedbackManager") else {
+        return;
+    };
+    let performer: *mut AnyObject = unsafe { msg_send![class, defaultPerformer] };
+    if performer.is_null() {
+        return;
+    }
+    let _: () =
+        unsafe { msg_send![performer, performFeedbackPattern: ALIGNMENT, performanceTime: NOW] };
+}
+
+pub fn start_dictation() {
+    use objc2::runtime::AnyObject;
+    use objc2::sel;
+
+    #[link(name = "AppKit", kind = "framework")]
+    unsafe extern "C" {
+        static NSApp: *mut AnyObject;
+    }
+
+    if unsafe { libc::pthread_main_np() } == 0 {
+        return;
+    }
+    let app = unsafe { NSApp };
+    if app.is_null() {
+        return;
+    }
+    let none: *mut AnyObject = std::ptr::null_mut();
+    let _: bool =
+        unsafe { objc2::msg_send![app, sendAction: sel!(startDictation:), to: none, from: none] };
+}
+
 #[cfg(test)]
 mod file_icon_tests {
     #[test]

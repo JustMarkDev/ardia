@@ -46,3 +46,33 @@ pub fn same_folder(a: &Path, b: &Path) -> bool {
 pub(super) fn native_share_picker() -> bool {
     ardia_engine::launch::native_share_picker_on(crate::telemetry::os_version().as_deref())
 }
+
+#[test]
+fn prewarm_env_is_read_once_from_the_launch_environment() {
+    let captured = prewarm_env(
+        &|name| match name {
+            "HOME" => Some("/Users/x".to_owned()),
+            crate::update_prewarm::DISABLE_ENV => Some("1".to_owned()),
+            _ => None,
+        },
+        [
+            ("PATH".into(), "/usr/bin".into()),
+            ("DYLD_INSERT_LIBRARIES".into(), "/tmp/x.dylib".into()),
+        ],
+    );
+    assert!(captured.disabled);
+    assert_eq!(
+        captured.caches.as_deref(),
+        Some(Path::new("/Users/x/Library/Caches"))
+    );
+    assert!(captured.child_env.iter().any(|(key, _)| key == "PATH"));
+    assert!(
+        captured
+            .child_env
+            .iter()
+            .all(|(key, _)| !key.to_string_lossy().starts_with("DYLD_"))
+    );
+    let enabled = prewarm_env(&|_| None, std::iter::empty());
+    assert!(!enabled.disabled);
+    assert_eq!(enabled.caches, None);
+}

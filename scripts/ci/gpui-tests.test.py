@@ -521,6 +521,11 @@ class DiscoveryTest(unittest.TestCase):
         ))
         for target, test in (
             ("integration", "coordinator::macos::the_control_socket_speaks_json_lines"),
+            ("ardia_app", "boot::platform::hosted_input::tests::window_cycle_uses_the_physical_key_across_keyboard_layouts"),
+            ("ardia_app", "bundle_icon::platform::tests::a_bare_flag_repair_clears_only_the_flag_and_never_while_an_icon_file_exists"),
+            ("ardia_app", "cli::platform::prewarm_env_is_read_once_from_the_launch_environment"),
+            ("ardia_app", "gpu_access::platform::helper_exit_wakes_the_gpu_check"),
+            ("ardia_app", "menu_bridge::native::tests::a_focused_page_never_takes_the_old_apps_reserved_shortcuts"),
             ("ardia_app", "menu_bridge::native::the_menu_does_not_queue_work_for_an_unloaded_extension_list"),
             ("ardia_app", "native_messaging::tests::macos::mac_sync_repairs_an_owned_group_writable_hosts_directory"),
             ("ardia_app", "sync_engine::folder_watch::tests::macos::failed_switch_to_a_new_folder_drops_the_old_stream_and_retries"),
@@ -537,6 +542,17 @@ class DiscoveryTest(unittest.TestCase):
         self.assertFalse(gpui.is_selected(
             app_selectors, "ardia_app", "race_lab::wakes::wakes_once",
         ))
+
+    def test_discovers_webkit_macos_adapter_tests(self):
+        selectors = gpui.discover_selectors("ardia-webkit")
+        for test in (
+            "file_panel::mac::raw_accept_strings_are_bounded_before_copying",
+            "platform::content_rules::tests::native_classes_match_their_protocols",
+            "platform::downloads::tests::download_errors_use_only_known_domains_and_codes",
+            "platform::page_file::writer::tests::write_file_in_background_writes_off_caller_thread_and_reports_errors",
+            "platform::services::native_classes_match_their_protocols",
+        ):
+            self.assertTrue(gpui.is_selected(selectors, "ardia_webkit", test), test)
 
     def test_expected_macos_harnesses_cover_every_workspace_custom_harness(self):
         crates = sorted(gpui.workspace_packages())

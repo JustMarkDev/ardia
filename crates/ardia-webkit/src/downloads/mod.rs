@@ -11,15 +11,7 @@ pub type Reporter = Arc<dyn Fn(String, Value) + Send + Sync>;
 pub type Answer = Box<dyn FnOnce(Option<PathBuf>, bool) + Send>;
 pub type Resolver = Arc<dyn Fn(String, Answer) + Send + Sync>;
 
-#[cfg_attr(target_os = "macos", path = "macos.rs")]
-mod platform;
-
-#[cfg(target_os = "macos")]
-pub use platform::{
-    FileIdentity, adopt, answer_waiting_destinations, identity, mark_downloaded, place_checked,
-    release_private_hosts,
-};
-pub use platform::{command, count, install};
+pub use crate::platform::downloads::*;
 
 pub fn handles(id: &str) -> bool {
     id.starts_with(ID_PREFIX)

@@ -8,12 +8,8 @@ use serde_json::Value;
 use crate::coordinator::{AppCoordinator, ShellEffect};
 
 mod commands;
-#[cfg(target_os = "macos")]
-#[path = "menu_bridge/macos/mod.rs"]
+#[cfg_attr(target_os = "macos", path = "menu_bridge/macos/mod.rs")]
 pub mod native;
-#[cfg(not(target_os = "macos"))]
-#[path = "menu_bridge/portable.rs"]
-mod native;
 
 pub const IDC_VIEW_SOURCE: i32 = 35002;
 pub const IDC_PRINT: i32 = 35003;

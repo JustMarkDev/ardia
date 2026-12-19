@@ -368,6 +368,18 @@ pub(crate) mod mac {
             let _: () = msg_send![panel, cancel: None::<&AnyObject>];
         }
     }
+
+    #[test]
+    fn raw_accept_strings_are_bounded_before_copying() {
+        use objc2::runtime::AnyObject;
+        use objc2_foundation::{NSArray, NSString};
+
+        let sample = NSString::from_str(".txt");
+        let items: Vec<&NSString> = vec![&*sample; 10_000];
+        let array = NSArray::from_slice(&items);
+        let raw: &AnyObject = &array;
+        assert_eq!(read_strings(raw).len(), MAX_ACCEPTED_RAW);
+    }
 }
 
 #[cfg(test)]
@@ -421,18 +433,5 @@ mod tests {
         assert_eq!(frame_origin("http", "::1", 8080), "http://[::1]:8080");
         assert_eq!(frame_origin("file", "", 0), "");
         assert_eq!(frame_origin("https", "", 0), "");
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn raw_accept_strings_are_bounded_before_copying() {
-        use objc2::runtime::AnyObject;
-        use objc2_foundation::{NSArray, NSString};
-
-        let sample = NSString::from_str(".txt");
-        let items: Vec<&NSString> = vec![&*sample; 10_000];
-        let array = NSArray::from_slice(&items);
-        let raw: &AnyObject = &array;
-        assert_eq!(mac::read_strings(raw).len(), MAX_ACCEPTED_RAW);
     }
 }

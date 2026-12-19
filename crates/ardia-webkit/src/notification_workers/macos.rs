@@ -11,7 +11,7 @@ use objc2::{
 use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString, NSURL, NSUUID};
 use objc2_web_kit::{WKWebView, WKWebsiteDataStore};
 
-use super::{WORKERS_KEPT, WorkerNote, shared_policy};
+use crate::notification_workers::{WORKERS_KEPT, WorkerNote, shared_policy};
 
 use crate::site_answers::{self, NOTIFICATIONS};
 

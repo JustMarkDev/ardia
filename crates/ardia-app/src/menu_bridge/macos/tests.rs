@@ -1,4 +1,5 @@
-use super::*;
+use crate::menu_bridge::tests::{routed_app, unrouted};
+use crate::menu_bridge::*;
 
 #[test]
 fn untitled_bookmarks_and_folders_keep_a_name_in_the_bookmarks_menu() {
@@ -677,4 +678,33 @@ fn duplicate_menu_rows_share_one_hidden_alias_per_key() {
             .as_deref(),
         Some("ctrl-cmd-b")
     );
+}
+
+#[test]
+fn a_focused_page_never_takes_the_old_apps_reserved_shortcuts() {
+    use crate::policy::{mac_safe_mode_chord, reserved_chords};
+    use ardia_engine::{KeyChord, Modifiers};
+    let bar = ardia_engine::macos::menu::dia_menu_bar(&Default::default());
+    let reserved = reserved_chords(&bar);
+    for (chord, what) in [
+        (KeyChord::new("\u{9}", Modifiers::CONTROL), "⌃Tab"),
+        (
+            KeyChord::new("\u{9}", Modifiers::CONTROL | Modifiers::SHIFT),
+            "⌃⇧Tab",
+        ),
+        (
+            KeyChord::new("c", Modifiers::SHIFT | Modifiers::COMMAND),
+            "⇧⌘C",
+        ),
+        (
+            KeyChord::new("a", Modifiers::SHIFT | Modifiers::COMMAND),
+            "⇧⌘A",
+        ),
+        (mac_safe_mode_chord(), "⌥⇧⌘R"),
+    ] {
+        assert!(
+            reserved.contains(&chord),
+            "{what} isn't reserved: {reserved:?}"
+        );
+    }
 }

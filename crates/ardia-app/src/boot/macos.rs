@@ -16,6 +16,16 @@ use crate::hosted_input::GpuiInputRoutes;
 use crate::menu_bridge::native;
 use crate::policy::reserved_chords;
 use crate::shell::{self, ShellMode};
+pub use crate::spawn::pty::enter_if_requested as enter_pty_if_requested;
+
+#[path = "../held_keys/macos.rs"]
+pub mod held_keys;
+
+#[path = "../hosted_input.rs"]
+pub mod hosted_input;
+
+#[path = "../note_center.rs"]
+pub mod note_center;
 
 pub(super) fn configure_prewarm() {
     crate::update_prewarm::configure(cli::prewarm_env_at_launch());
@@ -299,4 +309,44 @@ fn run(config: LaunchConfig, engine: Arc<MacEngine>, adopts: bool) -> anyhow::Re
     drop(boot);
     drop(hooks);
     Ok(exit?)
+}
+
+pub(crate) fn watch_appkit() {
+    use crate::launch_journey::{mark_appkit_did_finish, mark_appkit_will_finish};
+    use block2::RcBlock;
+    use objc2::rc::Retained;
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send};
+    use objc2_foundation::NSString;
+
+    static WATCHING: AtomicBool = AtomicBool::new(false);
+    if WATCHING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let center: Option<Retained<AnyObject>> =
+        unsafe { msg_send![class!(NSNotificationCenter), defaultCenter] };
+    let Some(center) = center else {
+        return;
+    };
+    let observe = |name: &str, mark: fn()| {
+        let name = NSString::from_str(name);
+        let carried = crate::counted::carried();
+        let block = RcBlock::new(move |_: *mut AnyObject| {
+            let _counting = carried.enter();
+            mark();
+        });
+        let observer: Option<Retained<AnyObject>> = unsafe {
+            msg_send![&*center, addObserverForName: &*name, object: std::ptr::null::<AnyObject>(), queue: std::ptr::null::<AnyObject>(), usingBlock: &*block]
+        };
+        std::mem::forget(observer);
+        std::mem::forget(block);
+    };
+    observe(
+        "NSApplicationWillFinishLaunchingNotification",
+        mark_appkit_will_finish,
+    );
+    observe(
+        "NSApplicationDidFinishLaunchingNotification",
+        mark_appkit_did_finish,
+    );
 }

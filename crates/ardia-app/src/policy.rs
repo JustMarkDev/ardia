@@ -756,39 +756,6 @@ pub fn reserved_chords(bar: &ardia_engine::macos::menu::MenuBar) -> Vec<KeyChord
         .collect()
 }
 
-#[cfg(all(test, target_os = "macos"))]
-mod reserved_tests {
-    use super::*;
-    use ardia_engine::Modifiers;
-
-    #[test]
-    fn a_focused_page_never_takes_the_old_apps_reserved_shortcuts() {
-        let bar = ardia_engine::macos::menu::dia_menu_bar(&Default::default());
-        let reserved = reserved_chords(&bar);
-        for (chord, what) in [
-            (KeyChord::new("\u{9}", Modifiers::CONTROL), "⌃Tab"),
-            (
-                KeyChord::new("\u{9}", Modifiers::CONTROL | Modifiers::SHIFT),
-                "⌃⇧Tab",
-            ),
-            (
-                KeyChord::new("c", Modifiers::SHIFT | Modifiers::COMMAND),
-                "⇧⌘C",
-            ),
-            (
-                KeyChord::new("a", Modifiers::SHIFT | Modifiers::COMMAND),
-                "⇧⌘A",
-            ),
-            (mac_safe_mode_chord(), "⌥⇧⌘R"),
-        ] {
-            assert!(
-                reserved.contains(&chord),
-                "{what} isn't reserved: {reserved:?}"
-            );
-        }
-    }
-}
-
 #[cfg(test)]
 mod safe_mode_key_tests {
     use super::*;

@@ -1,14 +1,9 @@
 use ardia_ui::{OnboardingSystem, OnboardingSystemChoice};
 
-#[cfg_attr(target_os = "linux", path = "linux.rs")]
 #[cfg_attr(target_os = "macos", path = "macos.rs")]
-#[cfg_attr(windows, path = "windows.rs")]
 mod platform;
 
 pub use platform::*;
-
-#[cfg(any(target_os = "linux", windows))]
-pub mod background;
 
 pub const PROBE_URL: &str = "https://example.com";
 pub const DOCK_DOMAIN: &str = "com.apple.dock";

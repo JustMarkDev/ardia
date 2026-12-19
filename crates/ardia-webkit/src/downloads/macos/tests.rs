@@ -58,7 +58,7 @@ fn background_progress_changes_coalesce_into_one_tick_and_rearm_after_each_tick(
 #[test]
 fn native_classes_match_their_protocols() {
     use objc2::ClassType as _;
-    crate::native_audit::assert_signatures(
+    crate::platform::native_audit::assert_signatures(
         DownloadDelegate::class(),
         &[
             (

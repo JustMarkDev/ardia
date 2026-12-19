@@ -1,5 +1,5 @@
 #[cfg_attr(target_os = "macos", path = "boot/macos.rs")]
-mod platform;
+pub(crate) mod platform;
 
 #[cfg(any(unix, windows))]
 mod ipc;

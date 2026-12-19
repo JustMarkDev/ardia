@@ -32,31 +32,6 @@ impl crate::coordinator::AppCoordinator {
         }
     }
 
-    #[cfg(target_os = "macos")]
-    pub(crate) fn load_webkit_policy(
-        &self,
-        profile: &str,
-        origin: &str,
-        then: impl FnOnce() + 'static,
-    ) {
-        let (Some(engine), Some(dir)) = (self.engine(), self.webkit_engine_profile_dir(profile))
-        else {
-            return then();
-        };
-        let reply = ardia_engine::Services::new(engine.as_ref(), &dir)
-            .sites()
-            .settings(origin);
-        let profile = profile.to_owned();
-        let origin = origin.to_owned();
-        self.spawn(async move {
-            match reply.await {
-                Ok(rules) => remember_policy(&profile, &origin, &rules),
-                Err(problem) => log::debug!("WebKit site settings didn't load: {problem}"),
-            }
-            then();
-        });
-    }
-
     pub(crate) fn webkit_page_profile(&self, tab: &ardia_state::TabId) -> Option<(String, String)> {
         let state = self.store().snapshot();
         let listed = state.tab(tab.as_str())?;

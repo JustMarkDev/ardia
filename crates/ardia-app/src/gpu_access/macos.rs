@@ -57,3 +57,21 @@ pub(super) fn in_sight(app: &AppCoordinator, window: &WindowId) -> bool {
     };
     shown && !minimized
 }
+
+#[test]
+fn helper_exit_wakes_the_gpu_check() {
+    use std::process::{Command, Stdio};
+    use std::time::Duration;
+
+    let mut child = Command::new("/bin/cat")
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let (send, recv) = std::sync::mpsc::channel();
+    let _watch = ExitWatch::new(child.id() as i32, move || {
+        let _ = send.send(());
+    });
+    drop(child.stdin.take());
+    child.wait().unwrap();
+    recv.recv_timeout(Duration::from_secs(10)).unwrap();
+}

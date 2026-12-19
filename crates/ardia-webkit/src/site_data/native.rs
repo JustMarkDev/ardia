@@ -1059,7 +1059,7 @@ mod tests {
     #[test]
     fn native_classes_match_their_protocols() {
         use objc2::ClassType as _;
-        crate::native_audit::assert_conforms(
+        crate::platform::native_audit::assert_conforms(
             super::ReaderDelegate::class(),
             &[c"WKNavigationDelegate"],
         );

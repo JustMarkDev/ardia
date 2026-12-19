@@ -11,8 +11,8 @@ use objc2::{class, msg_send, sel};
 use objc2_foundation::{NSData, NSError, NSRect, NSString, NSURL};
 use objc2_web_kit::WKWebView;
 
-use super::InspectorPanel;
 use crate::page;
+use crate::page_file::InspectorPanel;
 
 mod writer;
 #[cfg(any(test, feature = "test-hooks"))]

@@ -1,9 +1,6 @@
 use std::sync::{Arc, OnceLock};
 
-#[cfg_attr(target_os = "macos", path = "host/macos.rs")]
-mod platform;
-
-pub use platform::*;
+pub use crate::platform::host::*;
 
 static HOST: OnceLock<&'static dyn Host> = OnceLock::new();
 
@@ -12,5 +9,9 @@ pub fn install(host: &'static dyn Host) {
 }
 
 pub(crate) fn coordinator() -> Option<Arc<dyn PageHost>> {
-    HOST.get()?.coordinator()
+    installed()?.coordinator()
+}
+
+pub(crate) fn installed() -> Option<&'static dyn Host> {
+    HOST.get().copied()
 }

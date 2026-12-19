@@ -51,7 +51,7 @@ fn refresh() {
         "ardia-default-browser",
         crate::counted::token(),
         move || {
-            let answer = super::probe(&PlatformSystem);
+            let answer = crate::system_setup::probe(&PlatformSystem);
             PROBED.lock().refreshed(generation, answer);
             PROBING.store(false, Ordering::Release);
         },
@@ -84,19 +84,19 @@ pub fn apply(choice: OnboardingSystemChoice, allowed: bool, data_dir: Option<std
         crate::counted::token(),
         move || {
             let calls = PlatformSystem;
-            let before = super::probe(&calls);
-            let applied = super::apply(&calls, choice, before, allowed);
+            let before = crate::system_setup::probe(&calls);
+            let applied = crate::system_setup::apply(&calls, choice, before, allowed);
             let asked_for_trial =
                 allowed && choice.set_default && choice.trial && !before.is_default;
             let became_default = applied.became_default
-                || (asked_for_trial && super::platform::confirmed_default(&calls));
+                || (asked_for_trial && super::driver::confirmed_default(&calls));
             if became_default
                 && choice.trial
                 && let Some(dir) = data_dir
             {
                 crate::onboarding_doc::record_trial(&dir, ardia_state::store::now_ms());
             }
-            let answer = super::probe(&calls);
+            let answer = crate::system_setup::probe(&calls);
             PROBED.lock().applied(sequence, answer);
         },
     );
@@ -147,7 +147,7 @@ fn a_refresh_started_before_apply_cannot_overwrite_its_result() {
 #[cfg(test)]
 #[test]
 fn the_desktop_probe_answers_without_a_dock_and_matches_system_probe_login() {
-    use super::{LoginStatus, SystemCalls, login_status_from_probe, probe};
+    use crate::system_setup::{LoginStatus, SystemCalls, login_status_from_probe, probe};
 
     let calls = PlatformSystem;
     assert_eq!(calls.in_dock(), None);

@@ -3952,7 +3952,7 @@ test("Linux ardia-launch agrees with the Rust plugin store and legacy CLI instal
   const launcher = read("scripts/linux/ardia-launch");
   const v3Programs = production(read(`${app}/plugins/v3/programs.rs`));
   const programs = production(read(`${app}/plugins/programs.rs`));
-  const linuxCli = production(read(`${app}/cli/linux.rs`));
+  const linuxCli = production(read(`${app}/cli/platform.rs`));
   const legacy = production(read(`${app}/plugins/legacy_install.rs`));
   const official = JSON.parse(read("apps/browser/official-plugins.json"));
 

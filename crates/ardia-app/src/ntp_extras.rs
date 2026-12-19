@@ -285,30 +285,7 @@ impl AppCoordinator {
     }
 }
 
-pub fn start_dictation() {
-    #[cfg(target_os = "macos")]
-    {
-        use objc2::runtime::AnyObject;
-        use objc2::sel;
-
-        #[link(name = "AppKit", kind = "framework")]
-        unsafe extern "C" {
-            static NSApp: *mut AnyObject;
-        }
-
-        if unsafe { libc::pthread_main_np() } == 0 {
-            return;
-        }
-        let app = unsafe { NSApp };
-        if app.is_null() {
-            return;
-        }
-        let none: *mut AnyObject = std::ptr::null_mut();
-        let _: bool = unsafe {
-            objc2::msg_send![app, sendAction: sel!(startDictation:), to: none, from: none]
-        };
-    }
-}
+pub use crate::native_ui::platform::start_dictation;
 
 #[cfg(test)]
 mod tests {

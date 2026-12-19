@@ -11,8 +11,10 @@ use objc2_web_kit::{
     WKUserScript, WKUserScriptInjectionTime, WKWebView,
 };
 
-use super::*;
 use crate::WebKitEvent;
+use crate::services::*;
+use ardia_state::TabId;
+use serde_json::Value;
 
 thread_local! {
     static FRAMES: RefCell<HashMap<(TabId, String), Retained<WKFrameInfo>>> = RefCell::new(HashMap::new());
@@ -133,7 +135,7 @@ pub fn message_json(body: &AnyObject) -> Option<Value> {
 fn frame_origin(frame: &WKFrameInfo) -> Option<String> {
     unsafe {
         let origin = frame.securityOrigin();
-        super::origin_of(
+        origin_of(
             &origin.protocol().to_string(),
             &origin.host().to_string(),
             origin.port(),
@@ -353,5 +355,8 @@ pub fn is_main_frame(tab: &TabId, key: &str) -> bool {
 #[test]
 fn native_classes_match_their_protocols() {
     use objc2::ClassType as _;
-    crate::native_audit::assert_conforms(AutofillHandler::class(), &[c"WKScriptMessageHandler"]);
+    crate::platform::native_audit::assert_conforms(
+        AutofillHandler::class(),
+        &[c"WKScriptMessageHandler"],
+    );
 }

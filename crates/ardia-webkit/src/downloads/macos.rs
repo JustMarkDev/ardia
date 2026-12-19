@@ -13,7 +13,8 @@ use objc2::{MainThreadMarker, MainThreadOnly, Message as _, define_class, msg_se
 use objc2_foundation::{NSString, NSURL};
 use objc2_web_kit::WKWebView;
 
-use super::{DownloadFailureReason, ID_PREFIX, Phase, Reporter, Resolver, report_json};
+use crate::downloads::{ID_PREFIX, Phase, Reporter, Resolver, report_json};
+use ardia_state::downloads::DownloadFailureReason;
 
 #[path = "macos/destination.rs"]
 mod destination;
@@ -473,7 +474,7 @@ pub fn adopt(download: &AnyObject, profile: &str, private: bool, web: &WKWebView
         sampled_at: Instant::now(),
         sampled_bytes: 0,
         reported_at: None,
-        started: super::super::certs::now_seconds() * 1000.0,
+        started: crate::certs::now_seconds() * 1000.0,
     };
     ITEMS.with(|items| items.borrow_mut().insert(key.clone(), item));
     attach(&key, download);

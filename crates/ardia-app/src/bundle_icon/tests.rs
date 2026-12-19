@@ -1,9 +1,6 @@
 use super::*;
 use std::sync::atomic::Ordering;
 
-#[cfg(target_os = "macos")]
-mod macos;
-
 #[test]
 fn steps_and_states_match_the_old_writer() {
     let ours = |id: &str| Disk::Ours(id.into());

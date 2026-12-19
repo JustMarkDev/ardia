@@ -2,8 +2,6 @@ use std::sync::Arc;
 
 use ardia_state::TabId;
 
-use super::HOST;
-
 pub trait PageHost: Send + Sync {
     fn capture(&self, profile: String, origin: String, id: u64);
     fn can_go_back(&self, tab: &TabId) -> bool;
@@ -20,7 +18,7 @@ pub trait Host: Sync {
 }
 
 pub(crate) fn current() -> Option<&'static dyn NativeHost> {
-    Some(HOST.get()?.native())
+    Some(crate::host::installed()?.native())
 }
 
 pub type RegisterWorker =

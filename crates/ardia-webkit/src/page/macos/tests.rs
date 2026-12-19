@@ -1,12 +1,15 @@
 #[test]
 fn native_classes_match_their_protocols() {
     use objc2::ClassType as _;
-    crate::native_audit::assert_conforms(
+    crate::platform::native_audit::assert_conforms(
         super::PageDelegate::class(),
         &[c"WKNavigationDelegate", c"WKUIDelegate", c"_WKFindDelegate"],
     );
-    crate::native_audit::assert_conforms(super::Bridge::class(), &[c"WKScriptMessageHandler"]);
-    crate::native_audit::assert_signatures(
+    crate::platform::native_audit::assert_conforms(
+        super::Bridge::class(),
+        &[c"WKScriptMessageHandler"],
+    );
+    crate::platform::native_audit::assert_signatures(
         super::PageDelegate::class(),
         &[
             ("_webView:didCountMatches:forString:", "v@:@Q@"),
@@ -30,7 +33,7 @@ fn native_classes_match_their_protocols() {
             ("_webViewFullscreenMayReturnToInline:", "v@:@"),
         ],
     );
-    crate::native_audit::assert_signatures(
+    crate::platform::native_audit::assert_signatures(
         super::ArdiaWKWebView::class(),
         &[
             ("hitTest:", "@@:{CGPoint=dd}"),

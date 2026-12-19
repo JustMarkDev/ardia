@@ -1,4 +1,4 @@
-use super::{Reporter, Resolver};
+use crate::downloads::{Reporter, Resolver};
 
 pub fn install(_: Reporter, _: Resolver) {}
 

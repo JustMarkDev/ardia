@@ -86,3 +86,7 @@ pub fn set_custom_icon_flag(bundle: &Path) {
     };
     assert_eq!(set, 0);
 }
+
+#[cfg(test)]
+#[path = "tests/macos.rs"]
+mod tests;

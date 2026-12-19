@@ -11,7 +11,6 @@ use crate::cli_args::{
 mod folders;
 #[cfg_attr(target_os = "macos", path = "macos.rs")]
 #[cfg_attr(windows, path = "windows.rs")]
-#[cfg_attr(all(unix, not(target_os = "macos")), path = "linux.rs")]
 mod platform;
 #[cfg(unix)]
 mod unix;

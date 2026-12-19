@@ -127,6 +127,7 @@ pub(crate) trait DesktopUpdateDriver: 'static {
     }
 }
 
+#[derive(Default)]
 pub(crate) struct Attached {
     pub(crate) coordinator: Weak<AppCoordinator>,
     pub(crate) data_dir: Option<PathBuf>,
@@ -175,13 +176,8 @@ pub(super) fn set_attached_for_test(data_dir: Option<PathBuf>) {
     });
     ATTACHED.with(|attached| {
         *attached.borrow_mut() = data_dir.map(|data_dir| Attached {
-            coordinator: Weak::new(),
             data_dir: Some(data_dir),
-            scratch: false,
-            named_data_dir: false,
-            background: false,
-            #[cfg(target_os = "linux")]
-            relaunch_flags: Default::default(),
+            ..Default::default()
         })
     });
 }

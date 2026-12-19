@@ -12,10 +12,7 @@ use super::site_data::{
     self, Base, Ledger, PageCookie, cookie_fingerprint, cookie_key, host_of_origin, needs_carry,
 };
 
-#[cfg_attr(target_os = "macos", path = "macos.rs")]
-mod platform;
-
-pub use platform::*;
+pub use crate::platform::site_sync::*;
 
 pub const PUSH_DELAY: Duration = Duration::from_millis(400);
 pub const SETTLE_PUSH: Duration = Duration::from_millis(3_000);

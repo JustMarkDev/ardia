@@ -1,10 +1,7 @@
 use ardia_state::TabId;
 use serde_json::Value;
 
-#[cfg_attr(target_os = "macos", path = "macos.rs")]
-mod platform;
-
-pub use platform::*;
+pub use crate::platform::services::*;
 
 const SHARED_PAGE_SCRIPT_BLOCKS: [(&str, &str, &str); 5] = [
     (

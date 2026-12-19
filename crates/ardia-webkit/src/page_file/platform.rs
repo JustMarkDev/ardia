@@ -1,4 +1,4 @@
-use super::InspectorPanel;
+use crate::page_file::InspectorPanel;
 
 pub fn print(_: &ardia_state::TabId) -> bool {
     false

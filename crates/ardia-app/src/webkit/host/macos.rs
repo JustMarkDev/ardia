@@ -153,3 +153,31 @@ pub(in crate::webkit) fn install_notification_responder(
 pub(in crate::webkit) fn activate_on_click(action: &str) {
     ardia_webkit::notification_hub::activate_on_click(action);
 }
+
+impl AppCoordinator {
+    pub(crate) fn load_webkit_policy(
+        &self,
+        profile: &str,
+        origin: &str,
+        then: impl FnOnce() + 'static,
+    ) {
+        let (Some(engine), Some(dir)) = (self.engine(), self.webkit_engine_profile_dir(profile))
+        else {
+            return then();
+        };
+        let reply = ardia_engine::Services::new(engine.as_ref(), &dir)
+            .sites()
+            .settings(origin);
+        let profile = profile.to_owned();
+        let origin = origin.to_owned();
+        self.spawn(async move {
+            match reply.await {
+                Ok(rules) => {
+                    crate::webkit::site_settings::remember_policy(&profile, &origin, &rules)
+                }
+                Err(problem) => log::debug!("WebKit site settings didn't load: {problem}"),
+            }
+            then();
+        });
+    }
+}

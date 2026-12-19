@@ -1,9 +1,6 @@
 use super::page_text::safe_download_name;
 
-#[cfg_attr(target_os = "macos", path = "macos/mod.rs")]
-mod platform;
-
-pub use platform::*;
+pub use crate::platform::page_file::*;
 
 pub const WEB_ARCHIVE_EXTENSION: &str = "webarchive";
 pub const SAVING_SUFFIX: &str = ".ardia-saving";

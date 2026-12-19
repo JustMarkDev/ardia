@@ -3,6 +3,11 @@ use std::sync::Arc;
 use crate::cli::{EngineChoice, LaunchConfig};
 use crate::coordinator::AppCoordinator;
 
+#[path = "../held_keys.rs"]
+pub mod held_keys;
+
+pub fn enter_pty_if_requested() {}
+
 pub(super) fn configure_prewarm() {}
 
 pub(super) fn start_gpu_access(_: &Arc<AppCoordinator>) {}
@@ -19,3 +24,5 @@ pub(super) fn launch(config: LaunchConfig, adopts: bool) -> anyhow::Result<i32> 
     }
     super::launch_standalone(config, adopts)
 }
+
+pub(crate) fn watch_appkit() {}
