@@ -13,6 +13,7 @@ const GROUPS = {
   telemetry: "../../telemetry/hexclave.deploy.ts",
   feedback: "../hexclave.deploy.ts",
   site: "../../site/hexclave.deploy.ts",
+  docs: "../../docs/hexclave.deploy.ts",
   dashboard: "../../dashboard/hexclave.deploy.ts",
 };
 

@@ -54,10 +54,6 @@ processors:
           - delete_key(attributes, "timestamp")
           - set(time, Now()) where time_unix_nano == 0
 
-  batch:
-    timeout: 2s
-    send_batch_size: 2000
-
 exporters:
   clickhouse:
     endpoint: tcp://${env:CLICKHOUSE_HOST}:9000?dial_timeout=10s
@@ -73,7 +69,11 @@ exporters:
       max_elapsed_time: 10m
     sending_queue:
       enabled: true
-      queue_size: 5000
+      sizer: items
+      queue_size: 10000000
+      batch:
+        min_size: 2000
+        flush_timeout: 2s
 
 service:
   extensions: [health_check]
@@ -85,5 +85,5 @@ service:
   pipelines:
     logs:
       receivers: [otlp]
-      processors: [memory_limiter, attributes/request, transform/geoip-opt-out, geoip, transform/clean, batch]
+      processors: [memory_limiter, attributes/request, transform/geoip-opt-out, geoip, transform/clean]
       exporters: [clickhouse]
