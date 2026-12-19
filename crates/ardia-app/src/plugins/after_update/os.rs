@@ -1,7 +1,12 @@
 pub use imp::*;
 
 #[cfg(unix)]
+#[cfg_attr(target_os = "macos", path = "os/macos.rs")]
+mod group;
+
+#[cfg(unix)]
 mod imp {
+    use super::group::members;
     use std::io::{Error, ErrorKind, Result};
     use std::os::unix::process::CommandExt;
     use std::process::{Child, Command};
@@ -79,46 +84,6 @@ mod imp {
                 outcome => return outcome,
             }
         }
-    }
-
-    #[cfg(target_os = "macos")]
-    fn members(group: i32) -> Vec<i32> {
-        const MEMBERS_CAP: usize = 4096;
-        let mut pids = vec![0 as libc::pid_t; MEMBERS_CAP];
-        let size = (pids.len() * std::mem::size_of::<libc::pid_t>()) as libc::c_int;
-        let listed = unsafe { libc::proc_listpgrppids(group, pids.as_mut_ptr().cast(), size) };
-        if listed < 0 {
-            return Vec::new();
-        }
-        pids.into_iter().filter(|pid| *pid > 0).collect()
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    fn members(group: i32) -> Vec<i32> {
-        let Ok(entries) = std::fs::read_dir("/proc") else {
-            return Vec::new();
-        };
-        entries
-            .flatten()
-            .filter_map(|entry| entry.file_name().to_str()?.parse::<i32>().ok())
-            .filter(|pid| {
-                std::fs::read(format!("/proc/{pid}/stat"))
-                    .is_ok_and(|stat| live_in_group(&stat, group))
-            })
-            .collect()
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    pub fn live_in_group(stat: &[u8], group: i32) -> bool {
-        use crate::plugins::os_fs::{is_live_state, stat_fields};
-        let Some(mut fields) = stat_fields(stat) else {
-            return false;
-        };
-        let (Some(state), Some(pgrp)) = (fields.next(), fields.nth(1)) else {
-            return false;
-        };
-        is_live_state(state)
-            && std::str::from_utf8(pgrp).is_ok_and(|pgrp| pgrp.parse::<i32>() == Ok(group))
     }
 }
 

@@ -3,8 +3,9 @@ use super::{
 };
 
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
-#[cfg_attr(windows, path = "windows.rs")]
 mod native;
+#[cfg(windows)]
+mod windows;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlatformEffect {
@@ -13,11 +14,7 @@ pub enum PlatformEffect {
         prompt: &'static str,
     },
     ApplyAppIcon,
-    #[cfg(target_os = "linux")]
-    UpdateNotice(
-        crate::linux_update_kind::UpdateNotice,
-        crate::counted::Carried,
-    ),
+    UpdateNotice(native::UpdateNotice, crate::counted::Carried),
 }
 
 impl PlatformEffect {
@@ -25,7 +22,6 @@ impl PlatformEffect {
         match self {
             Self::ChooseSyncFolder { id, prompt } => shell.choose_sync_folder(id, prompt, cx),
             Self::ApplyAppIcon => shell.apply_app_icon(cx),
-            #[cfg(target_os = "linux")]
             Self::UpdateNotice(notice, carried) => shell.show_update_notice(notice, carried, cx),
         }
     }

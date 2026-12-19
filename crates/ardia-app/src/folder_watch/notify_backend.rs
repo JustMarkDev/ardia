@@ -7,16 +7,22 @@ use parking_lot::Mutex;
 use std::path::PathBuf;
 use std::sync::{Arc, Weak, mpsc};
 
+#[path = "backoff.rs"]
+mod backoff;
+#[cfg_attr(windows, path = "windows.rs")]
+#[cfg_attr(not(windows), path = "linux.rs")]
+mod platform;
+
 const FLUSH_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 struct State {
     watcher: Option<notify::RecommendedWatcher>,
     #[cfg(not(windows))]
-    ancestors: Option<super::linux::Ancestors>,
+    ancestors: Option<platform::Ancestors>,
     streams: Vec<PathBuf>,
     gaps: usize,
     roots: Vec<Root>,
-    backoff: super::backoff::Backoff,
+    backoff: backoff::Backoff,
 }
 
 impl State {
@@ -314,7 +320,7 @@ impl FolderWatcher {
             .then(start);
         #[cfg(not(windows))]
         let plan = {
-            let (relay, plan) = super::linux::Ancestors::watch(plan, noticing.clone());
+            let (relay, plan) = platform::Ancestors::watch(plan, noticing.clone());
             state.ancestors = relay;
             plan
         };
@@ -455,4 +461,5 @@ impl Drop for FolderWatcher {
 }
 
 #[cfg(test)]
+#[path = "notify_backend/tests.rs"]
 mod tests;

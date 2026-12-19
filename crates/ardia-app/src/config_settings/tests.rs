@@ -1,21 +1,6 @@
-#[cfg(target_os = "macos")]
-use std::sync::Arc;
-#[cfg(target_os = "macos")]
-use std::time::{Duration, Instant};
-
-#[cfg(target_os = "macos")]
-use ardia_engine::{BrowserEngine, MockBrowserEngine};
-#[cfg(target_os = "macos")]
-use ardia_state::Action;
-#[cfg(target_os = "macos")]
-use ardia_state::ids::IdGen;
-#[cfg(target_os = "macos")]
-use ardia_state::settings::SettingsPatch;
 use serde_json::json;
 
 use super::*;
-#[cfg(target_os = "macos")]
-use crate::coordinator::{AppCoordinator, CoordinatorConfig};
 
 fn read_doc(doc: Value) -> ConfigSettings {
     let settings = Settings::default();
@@ -142,28 +127,34 @@ fn omnibox_providers_keep_their_good_entries_and_name_the_bad_ones() {
     assert_eq!(entries[1]["rows"].as_array().unwrap().len(), 1);
 }
 
-#[cfg(target_os = "macos")]
-fn pump(app: &AppCoordinator) {
-    for _ in 0..12 {
-        if app.pump().rounds == 0 && app.poll_parked() == 0 {
-            break;
-        }
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn until(app: &AppCoordinator, what: &str, done: impl Fn(&AppCoordinator) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(15);
-    while !done(app) {
-        assert!(Instant::now() < deadline, "timed out waiting for {what}");
-        pump(app);
-        std::thread::sleep(Duration::from_millis(10));
-    }
-}
-
 #[test]
 #[cfg(target_os = "macos")]
 fn config_settings_apply_at_start_win_when_the_file_changes_and_report_problems() {
+    use crate::coordinator::{AppCoordinator, CoordinatorConfig};
+    use ardia_engine::{BrowserEngine, MockBrowserEngine};
+    use ardia_state::Action;
+    use ardia_state::ids::IdGen;
+    use ardia_state::settings::SettingsPatch;
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    fn pump(app: &AppCoordinator) {
+        for _ in 0..12 {
+            if app.pump().rounds == 0 && app.poll_parked() == 0 {
+                break;
+            }
+        }
+    }
+
+    fn until(app: &AppCoordinator, what: &str, done: impl Fn(&AppCoordinator) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while !done(app) {
+            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            pump(app);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     let _scope = crate::control_scope::ControlScope::isolated();
     let dir = tempfile::tempdir().unwrap();
     let data = std::fs::canonicalize(dir.path()).unwrap();

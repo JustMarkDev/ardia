@@ -144,6 +144,8 @@ pub(crate) fn deliver(
     );
 }
 
+pub(super) use WindowsDriver as ActiveDriver;
+
 pub(crate) struct WindowsDriver;
 
 impl DesktopUpdateDriver for WindowsDriver {

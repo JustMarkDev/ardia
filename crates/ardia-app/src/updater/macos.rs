@@ -9,6 +9,24 @@ use super::{
     set_pending,
 };
 
+pub const STARTS_ON_LAUNCH: bool = true;
+
+pub(crate) fn prepare_install() {
+    if !super::retries_stopped()
+        && pending_update().is_some_and(|update| update.downloaded)
+        && !super::staging::staged_action_waiting()
+        && !super::staging::INSTALLING.with(|slot| slot.borrow().is_some())
+    {
+        super::UPDATER.with(|cell| {
+            if let Ok(slot) = cell.try_borrow()
+                && let Some(sparkle) = slot.as_ref().and_then(|updater| updater.sparkle.as_ref())
+            {
+                sparkle.refresh_prewarm();
+            }
+        });
+    }
+}
+
 pub const STAGE_DOWNLOADED: isize = 1;
 pub const STAGE_INSTALLING: isize = 2;
 pub const CHOICE_SKIP: isize = 0;

@@ -190,45 +190,6 @@ mod on_unix {
         }
     }
 
-    #[cfg(target_os = "macos")]
-    fn rename_into_dir(
-        src: &std::ffi::CStr,
-        dir_fd: std::os::fd::RawFd,
-        name: &std::ffi::CStr,
-    ) -> bool {
-        unsafe {
-            libc::renameatx_np(
-                libc::AT_FDCWD,
-                src.as_ptr(),
-                dir_fd,
-                name.as_ptr(),
-                libc::RENAME_EXCL,
-            ) == 0
-        }
-    }
-
-    #[cfg(target_os = "linux")]
-    fn rename_into_dir(
-        src: &std::ffi::CStr,
-        dir_fd: std::os::fd::RawFd,
-        name: &std::ffi::CStr,
-    ) -> bool {
-        unsafe {
-            libc::renameat2(
-                libc::AT_FDCWD,
-                src.as_ptr(),
-                dir_fd,
-                name.as_ptr(),
-                libc::RENAME_NOREPLACE,
-            ) == 0
-        }
-    }
-
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    fn rename_into_dir(_: &std::ffi::CStr, _: std::os::fd::RawFd, _: &std::ffi::CStr) -> bool {
-        false
-    }
-
     fn entry_exists_in_dir(dir_fd: std::os::fd::RawFd, name: &std::ffi::CStr) -> bool {
         let mut stat: libc::stat = unsafe { std::mem::zeroed() };
         unsafe {
@@ -308,7 +269,7 @@ mod on_unix {
                 return Err(elsewhere);
             }
             drop(written);
-            if rename_into_dir(&c_src, files_fd.as_raw_fd(), &c_chosen) {
+            if crate::library_actions::rename_into_dir(&c_src, files_fd.as_raw_fd(), &c_chosen) {
                 return Ok(files.join(&chosen));
             }
             unsafe { libc::unlinkat(info_fd.as_raw_fd(), c_info.as_ptr(), 0) };

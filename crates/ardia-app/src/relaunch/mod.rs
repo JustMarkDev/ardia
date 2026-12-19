@@ -17,7 +17,7 @@ pub(crate) fn names_data_dir(config: &CoordinatorConfig) -> bool {
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) use unix::package_launcher;
+pub(crate) use unix::platform::package_launcher;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RelaunchTarget {

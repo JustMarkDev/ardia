@@ -1,5 +1,5 @@
-use super::paths::{Root, paths_touch};
-use super::streams::{StreamWatch, WatchMode};
+use crate::folder_watch::paths::{Root, paths_touch};
+use crate::folder_watch::streams::{StreamWatch, WatchMode};
 use inotify::{EventMask, Inotify, WatchDescriptor, WatchMask};
 use notify::event::{CreateKind, Flag, MetadataKind, ModifyKind, RemoveKind, RenameMode};
 use notify::{Event, EventKind};

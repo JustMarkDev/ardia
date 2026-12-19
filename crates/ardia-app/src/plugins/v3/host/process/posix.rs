@@ -32,17 +32,8 @@ pub(super) fn open_pair() -> Result<(OwnedFd, OwnedFd), String> {
     Ok((master, unsafe { OwnedFd::from_raw_fd(slave) }))
 }
 
-#[cfg(target_os = "linux")]
-#[path = "linux.rs"]
+#[cfg_attr(target_os = "linux", path = "linux.rs")]
 mod parent;
-#[cfg(not(target_os = "linux"))]
-mod parent {
-    pub(super) fn die_with_parent() -> std::io::Result<()> {
-        Ok(())
-    }
-
-    pub(in super::super) fn configure_pipes(_command: &mut std::process::Command) {}
-}
 
 pub(super) use parent::configure_pipes;
 

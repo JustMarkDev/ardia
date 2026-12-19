@@ -1,4 +1,4 @@
-use super::paths::{Root, paths_touch};
+use crate::folder_watch::paths::{Root, paths_touch};
 use std::path::Path;
 
 impl Root {

@@ -26,22 +26,16 @@ pub use crate::updater_progress::{
 
 #[cfg(target_os = "macos")]
 pub(crate) mod driver;
-#[cfg(target_os = "macos")]
-#[path = "macos.rs"]
+
+#[cfg_attr(target_os = "macos", path = "macos.rs")]
+#[cfg_attr(any(target_os = "linux", windows), path = "desktop/mod.rs")]
 pub(crate) mod platform;
 
-#[cfg(any(target_os = "linux", target_os = "windows", test))]
-#[path = "desktop/mod.rs"]
-pub(crate) mod updater_desktop;
-#[cfg(any(target_os = "linux", target_os = "windows"))]
-pub(crate) use updater_desktop as platform;
+#[cfg(all(test, not(any(target_os = "linux", windows))))]
+mod desktop;
 
-#[cfg(target_os = "linux")]
-pub(crate) use crate::linux_update_kind::present_notice;
-
-#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-#[path = "unsupported.rs"]
-mod platform;
+pub use platform::STARTS_ON_LAUNCH;
+pub(crate) use platform::prepare_install;
 
 #[cfg(test)]
 mod tests;
@@ -113,12 +107,6 @@ pub fn peek_backend_start() -> Option<BackendStart> {
         })
     })
 }
-
-pub const STARTS_ON_LAUNCH: bool = cfg!(any(
-    target_os = "macos",
-    target_os = "windows",
-    target_os = "linux"
-));
 
 pub fn build_configured() -> bool {
     configured_from(platform::info_string)
@@ -230,23 +218,6 @@ pub(crate) fn command(isolated: bool, background: bool, command: UpdateCommand) 
         UpdateCommand::Check => with(isolated, background, Updater::check_now),
         UpdateCommand::PrepareInstall => prepare_install(),
         UpdateCommand::Install => with(isolated, background, Updater::install_now),
-    }
-}
-
-pub(crate) fn prepare_install() {
-    #[cfg(target_os = "macos")]
-    if !retries_stopped()
-        && pending_update().is_some_and(|update| update.downloaded)
-        && !staging::staged_action_waiting()
-        && !staging::INSTALLING.with(|slot| slot.borrow().is_some())
-    {
-        UPDATER.with(|cell| {
-            if let Ok(slot) = cell.try_borrow()
-                && let Some(sparkle) = slot.as_ref().and_then(|updater| updater.sparkle.as_ref())
-            {
-                sparkle.refresh_prewarm();
-            }
-        });
     }
 }
 

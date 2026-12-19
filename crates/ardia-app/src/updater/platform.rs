@@ -1,3 +1,5 @@
+pub const STARTS_ON_LAUNCH: bool = false;
+pub(crate) fn prepare_install() {}
 pub fn reject_prewarm() {}
 pub fn stop_prewarm() {}
 pub fn can_offer_restart(_backend: Option<&Sparkle>) -> bool {

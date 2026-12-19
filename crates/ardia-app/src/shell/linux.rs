@@ -33,10 +33,12 @@ impl ShellBackend for Shell {
     }
 }
 
+pub use crate::linux_update_kind::UpdateNotice;
+
 impl Shell {
-    pub(in crate::shell) fn show_update_notice(
+    pub(super) fn show_update_notice(
         &mut self,
-        notice: crate::linux_update_kind::UpdateNotice,
+        notice: UpdateNotice,
         carried: crate::counted::Carried,
         cx: &mut App,
     ) {
@@ -48,7 +50,7 @@ impl Shell {
             .unwrap_or_default();
         let palette = move |appearance| ardia_ui::look::Look::new(&state, &shown_in, appearance).p;
         let coordinator = Arc::downgrade(&self.coordinator);
-        crate::updater::present_notice(cx, notice, carried, palette, move |url| {
+        crate::linux_update_kind::present_notice(cx, notice, carried, palette, move |url| {
             coordinator
                 .upgrade()
                 .ok_or_else(|| "Ardia is quitting".to_owned())?

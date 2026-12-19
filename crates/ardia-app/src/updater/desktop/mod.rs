@@ -20,10 +20,10 @@ use crate::updater_progress::{
 };
 use crate::windows_updates::{Failure, Prefs};
 
-#[cfg(target_os = "linux")]
-mod linux;
-#[cfg(windows)]
-mod windows;
+#[cfg(any(target_os = "linux", windows))]
+#[cfg_attr(windows, path = "windows.rs")]
+#[cfg_attr(not(windows), path = "linux.rs")]
+mod driver;
 
 const AUTOMATIC_CHECKS_KEY: &str = "SUEnableAutomaticChecks";
 const AUTOMATIC_DOWNLOADS_KEY: &str = "SUAutomaticallyUpdate";
@@ -537,15 +537,13 @@ mod active {
 
     use ardia_ui::host::UpdateChannel;
 
-    #[cfg(target_os = "linux")]
-    use super::linux::LinuxDriver as ActiveDriver;
-    #[cfg(windows)]
-    use super::windows::WindowsDriver as ActiveDriver;
-
+    use super::driver::ActiveDriver;
     use crate::coordinator::AppCoordinator;
 
     pub(crate) type Sparkle = super::DesktopSparkle<ActiveDriver>;
 
+    pub const STARTS_ON_LAUNCH: bool = true;
+    pub(crate) fn prepare_install() {}
     pub fn reject_prewarm() {}
     pub fn stop_prewarm() {}
     pub fn can_offer_restart(_backend: Option<&Sparkle>) -> bool {
@@ -582,10 +580,10 @@ mod active {
 }
 
 #[cfg(any(target_os = "linux", windows))]
-pub(crate) use active::*;
+pub use active::*;
 
 #[cfg(all(test, windows))]
-pub(crate) use windows::{INSTALL_FAILED_KEY, attach_for_test, deliver, held_for_quit};
+pub(crate) use driver::{INSTALL_FAILED_KEY, attach_for_test, deliver, held_for_quit};
 
 #[cfg(test)]
 mod tests {

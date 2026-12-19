@@ -30,6 +30,8 @@ impl From<Session> for SessionOutcome<Offer, Ready> {
     }
 }
 
+pub(super) use LinuxDriver as ActiveDriver;
+
 pub(crate) struct LinuxDriver;
 
 impl DesktopUpdateDriver for LinuxDriver {

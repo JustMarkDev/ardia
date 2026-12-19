@@ -1,6 +1,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use super::unix::bundle::*;
 use super::unix::*;
 use super::*;
 use crate::cli::LaunchConfig;
@@ -250,6 +251,8 @@ fn a_missing_relative_or_empty_target_is_not_offered() {
 #[test]
 fn linux_uses_the_running_package_and_rejects_unsafe_images() {
     use std::os::unix::fs::PermissionsExt;
+
+    use super::unix::platform::linux_program;
 
     let dir = tempfile::tempdir().unwrap();
     let mount = dir.path().join("mount");

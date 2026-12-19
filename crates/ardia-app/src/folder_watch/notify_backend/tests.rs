@@ -27,7 +27,7 @@ fn watch_channel(paths: &[PathBuf]) -> (FolderWatcher, mpsc::Receiver<Vec<String
     (watcher, rx, roots)
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(not(windows))]
 fn changed_paths_channel(paths: &[PathBuf]) -> (FolderWatcher, mpsc::Receiver<Vec<String>>) {
     let (tx, rx) = mpsc::channel();
     let watcher = FolderWatcher::with_changed_paths(
@@ -55,7 +55,6 @@ fn expect_hit(rx: &mpsc::Receiver<Vec<String>>, roots: &[String], what: &str) {
     assert_eq!(rx.recv_timeout(Duration::from_secs(5)).expect(what), roots);
 }
 
-#[cfg(any(target_os = "linux", windows))]
 fn verify_live_write(
     watcher: &FolderWatcher,
     rx: &mpsc::Receiver<Vec<String>>,
@@ -132,7 +131,7 @@ fn a_missing_folder_watches_its_parent_alone_until_it_appears() {
         let state = watcher.shared.state.lock();
         #[cfg(windows)]
         assert!(state.streams.contains(&config));
-        #[cfg(target_os = "linux")]
+        #[cfg(not(windows))]
         {
             assert!(state.watcher.is_none());
             assert!(!inotify_masks(&config).is_empty());
@@ -219,7 +218,7 @@ fn repeated_rescans_rebuild_the_watch_at_a_growing_gap() {
     verify_live_write(&watcher, &rx, &roots, &folder, "write after the storm");
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(not(windows))]
 #[test]
 fn a_held_back_rescan_repairs_the_watch_at_its_deadline() {
     let _guard = WATCH_REBUILD_STRESS.lock();
@@ -243,7 +242,7 @@ fn a_held_back_rescan_repairs_the_watch_at_its_deadline() {
     );
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(not(windows))]
 #[test]
 fn an_overdue_repair_runs_even_while_ordinary_writes_are_queued() {
     let _guard = WATCH_REBUILD_STRESS.lock();
@@ -329,7 +328,7 @@ fn an_overdue_repair_runs_even_while_ordinary_writes_are_queued() {
     );
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(not(windows))]
 fn inotify_masks(folder: &Path) -> Vec<u32> {
     use std::os::unix::fs::MetadataExt;
     let inode = format!(" ino:{:x} ", fs::metadata(folder).unwrap().ino());
@@ -353,7 +352,7 @@ fn inotify_masks(folder: &Path) -> Vec<u32> {
         .collect()
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(not(windows))]
 #[test]
 fn a_shallow_watch_keeps_the_ancestors_of_a_deeper_root() {
     let (dir, _) = tmp_sub("a/b/c/d");
@@ -389,10 +388,10 @@ fn a_shallow_watch_keeps_the_ancestors_of_a_deeper_root() {
     );
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(not(windows))]
 #[test]
 fn an_ancestor_relay_stops_at_startup_and_while_events_keep_coming() {
-    use crate::folder_watch::linux::Ancestors;
+    use super::platform::Ancestors;
     let _guard = WATCH_REBUILD_STRESS.lock();
     let wait = Duration::from_secs(10);
     let ended = Err(mpsc::RecvTimeoutError::Disconnected);
@@ -439,7 +438,7 @@ fn an_ancestor_relay_stops_at_startup_and_while_events_keep_coming() {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(not(windows))]
 #[test]
 fn an_unwatched_ancestor_is_not_live_and_the_same_roots_repair_it() {
     let _guard = WATCH_REBUILD_STRESS.lock();
@@ -499,7 +498,7 @@ fn an_unwatched_ancestor_is_not_live_and_the_same_roots_repair_it() {
     assert!(watcher.watching());
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(not(windows))]
 #[test]
 fn a_partial_watch_retries_no_sooner_than_the_rescan_gap() {
     let _guard = WATCH_REBUILD_STRESS.lock();
@@ -553,7 +552,7 @@ fn a_partial_watch_retries_no_sooner_than_the_rescan_gap() {
     assert_eq!(repair(), None);
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(not(windows))]
 #[test]
 fn an_overlapping_missing_root_keeps_recursive_coverage_under_its_parent() {
     let (dir, _) = tmp_sub("a/b");
@@ -667,7 +666,7 @@ fn windows_missing_casing_and_directory_replacement_keep_watch_live() {
     verify_live_write(&watcher, &rx, &roots, &folder, "replacement folder write");
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(not(windows))]
 #[test]
 fn linux_non_utf8_rescan_failed_root_and_reanchoring() {
     use std::ffi::OsStr;

@@ -379,21 +379,6 @@ fn a_wait_interrupted_by_a_signal_is_retried_not_taken_as_an_exit() {
     assert_eq!(calls, 1);
 }
 
-#[cfg(all(unix, not(target_os = "macos")))]
-#[test]
-fn a_linux_group_counts_only_its_live_members() {
-    let running = b"4242 (my (step) 1) S 1 4242 4242 0 -1";
-    assert!(os::live_in_group(running, 4242));
-    assert!(!os::live_in_group(running, 7));
-    let zombie = b"4243 (step) Z 4242 4242 4242 0 -1";
-    assert!(!os::live_in_group(zombie, 4242));
-    let dead = b"4244 (step) X 4242 4242 4242 0 -1";
-    assert!(!os::live_in_group(dead, 4242));
-    assert!(!os::live_in_group(b"4245 (step", 4242));
-    let not_utf8 = b"4246 (\xff\xfe) S 4242 4242 4242 0 -1";
-    assert!(os::live_in_group(not_utf8, 4242));
-}
-
 #[cfg(unix)]
 #[test]
 fn a_group_whose_leader_exited_is_seen_as_exited_and_empty() {

@@ -1,17 +1,12 @@
 use ardia_state::downloads::FileIdentity;
 
-#[cfg(target_os = "linux")]
-#[path = "unix/linux.rs"]
-mod platform;
-#[cfg(target_os = "macos")]
-#[path = "unix/macos.rs"]
-mod platform;
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
-mod platform {
-    pub(super) fn exclusive_rename(_: &std::ffi::CStr, _: &std::ffi::CStr) -> bool {
-        false
-    }
-}
+#[cfg_attr(target_os = "linux", path = "unix/linux.rs")]
+#[cfg_attr(target_os = "macos", path = "unix/macos.rs")]
+#[cfg_attr(
+    not(any(target_os = "macos", target_os = "linux")),
+    path = "unix/stub.rs"
+)]
+pub(super) mod platform;
 
 pub(super) fn open_without_following(path: &str) -> Option<std::fs::File> {
     let mut options = std::fs::OpenOptions::new();
