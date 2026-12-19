@@ -88,6 +88,13 @@ impl<P: Pending, L: Supersedes> DeferredPresents<P, L> {
         }
     }
 
+    pub(super) fn revise_layouts(&mut self, revise: impl FnMut(&mut L)) {
+        self.carried
+            .iter_mut()
+            .chain(self.pending.iter_mut().map(|(_, layout)| layout))
+            .for_each(revise);
+    }
+
     fn carry(&mut self, layout: L) {
         self.carried = Some(match self.carried.take() {
             Some(older) => layout.over(older),

@@ -334,6 +334,16 @@ test("macOS link frames already bound to chrome surfaces keep their display driv
   assert.match(draw, /set_chrome_transaction\(chrome_transaction\)[\s\S]*?let presents_material_changes = [^;]*&& !\(link_callback && this\.renderer\.uses_chrome_surfaces\(\)\);/);
 });
 
+test("a tab switch wakes its page while earlier chrome frames wait for the GPU", () => {
+  const views = rustFns(maskLiterals(production(read("third_party/gpui/gpui_macos/src/window/native_views.rs"))));
+  const wake = views.find((fn) => fn.name === "wake_behind")?.body;
+  assert.ok(wake, "wake_behind");
+  assert.doesNotMatch(wake, /deferred_presents\s*\.\s*(?:is_empty|len|holds_layouts?)\s*\(/, "standard-refresh chrome frames are nearly always pending, so gating the wake on them refuses most tab switch wakes");
+  assert.match(wake, /target\.warming = true;[\s\S]*?deferred_presents\s*\.revise_layouts\(\|layout\| layout\.forget_placement\(id\)\)/, "layouts planned before the wake must not hide, show or move the woken page when they present");
+  const forget = views.find((fn) => fn.name === "forget_placement")?.body;
+  assert.match(forget ?? "", /placements\.retain\(\|\(placed, _, _\)\| \*placed != id\)/, "every queued placement of the woken page goes, so the wake's alpha 0 and warming state stand");
+});
+
 test("visible IOSurface frames keep their cadence budget without a drawable ID", () => {
   const profile = maskLiterals(production(read("crates/ardia-ui/src/profiled.rs")));
   const watch = rustFns(profile).find((fn) => fn.name === "watch_window_with").body;
