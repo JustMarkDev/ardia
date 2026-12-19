@@ -86,6 +86,7 @@ on:
       - "packages/core-rs/crates/ardia-update-core/**"
       - "packages/core-rs/crates/ardia-update-verify/**"
       - ".github/workflows/linux-engine-fixtures.yml"
+      - ".github/actions/rust-env/toolchain.sh"
       - "scripts/ci/rustup.sh"
       - "scripts/ci/tune-runner.sh"
       - ".github/actions/linux-setup/**"
@@ -103,13 +104,18 @@ permissions:
   contents: read
 
 env:
+  GIT_CONFIG_COUNT: "2"
+  GIT_CONFIG_KEY_0: http.lowSpeedLimit
+  GIT_CONFIG_VALUE_0: "1000"
+  GIT_CONFIG_KEY_1: http.lowSpeedTime
+  GIT_CONFIG_VALUE_1: "30"
   TURBO_TELEMETRY_DISABLED: 1
 
 jobs:
   gate:
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: read
@@ -117,9 +123,11 @@ jobs:
       run: ${{ steps.vouch.outputs.run }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 6
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
+          filter: blob:none
           sparse-checkout: .github
       - id: vouch
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
@@ -134,7 +142,7 @@ jobs:
     needs: gate
     if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: read
@@ -143,9 +151,11 @@ jobs:
       shards: ${{ steps.shards.outputs.shards }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 6
         with:
           persist-credentials: false
           fetch-depth: 2
+          filter: blob:none
           sparse-checkout: |
             .github/workflows
             scripts/ci
@@ -192,9 +202,56 @@ jobs:
       - name: Parallel checkout
         run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 6
         with:
           persist-credentials: false
           fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/*/
+            /.github/
+            /.claude/skills
+            /.agents/skills/release/scripts/
+            /apps/browser/
+            /apps/cli/install.sh
+            /apps/site/public/rpm/
+            /apps/site/src/content/release-notes/
+            /crates/ardia-app/src/*.rs
+            /crates/ardia-app/src/content_blocker/scripts.rs
+            /crates/ardia-app/src/live/
+            /crates/ardia-app/src/notifications/
+            /crates/ardia-app/src/system_setup/
+            /crates/ardia-app/src/telemetry/
+            /crates/ardia-engine/include/
+            /crates/ardia-engine/src/bridge_event.rs
+            /crates/ardia-engine/src/launch.rs
+            /crates/ardia-engine/src/launch/
+            /crates/ardia-engine/src/macos/bridge.mm
+            /crates/ardia-omnibox/src/bangs.rs
+            /crates/ardia-state/src/commands.rs
+            /crates/ardia-state/src/live/
+            /crates/ardia-theme/src/layout.rs
+            /crates/ardia-ui/src/keybindings.rs
+            /crates/ardia-ui/src/report/state.rs
+            /crates/ardia-ui/src/sidebar/tab_switcher.rs
+            /crates/ardia-ui/src/window/browser_window.rs
+            /crates/ardia-ui/src/window/commands.rs
+            /crates/ardia-webkit/src/notification.rs
+            /engine/
+            /infra/feedback/lib/
+            /infra/site/nginx.conf
+            /packages/*/package.json
+            /packages/*/tsconfig.json
+            /packages/ardiacore/
+            /packages/core/
+            /packages/core-rs/
+            /packages/sync/
+            /patches/
+            /scripts/
+            /spec/engine/
+            /third_party/liquid-glass/
       - uses: ./.github/actions/tune-runner
       - id: shard-needs
         name: Determine shard toolchain needs
@@ -217,6 +274,14 @@ jobs:
             echo "need_node=$need_node"
             echo "need_core_rs=$need_core_rs"
           } >> "$GITHUB_OUTPUT"
+      - name: Start the Rust fixture toolchain
+        if: steps.shard-needs.outputs.need_core_rs == 'true'
+        working-directory: packages/core-rs
+        run: |
+          export RUST_TOOLCHAIN_LOG="$RUNNER_TEMP/rust-toolchain.log"
+          export RUST_TOOLCHAIN_STATUS="$RUNNER_TEMP/rust-toolchain.status"
+          rm -f "$RUST_TOOLCHAIN_STATUS" "$RUST_TOOLCHAIN_STATUS.part"
+          nohup bash ../../.github/actions/rust-env/toolchain.sh >/dev/null 2>&1 </dev/null &
       - id: linux-setup
         uses: ./.github/actions/linux-setup
         with:
@@ -234,9 +299,13 @@ jobs:
       - name: The Rust sync core the host tests link
         if: steps.shard-needs.outputs.need_core_rs == 'true'
         run: |
+          status="$RUNNER_TEMP/rust-toolchain.status"
+          until [ -f "$status" ] || (( SECONDS >= 900 )); do sleep 0.2; done
+          if [ -f "$RUNNER_TEMP/rust-toolchain.log" ]; then cat "$RUNNER_TEMP/rust-toolchain.log"; fi
+          if [ ! -f "$status" ]; then echo "::error::Rust fixture toolchain timed out"; exit 1; fi
+          [ "$(cat "$status")" = 0 ] || exit 1
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           cd packages/core-rs
-          ../../scripts/ci/rustup.sh toolchain install
           PATH="$HOME/.cargo/bin:$PATH" cargo build --locked -p ardia-ffi
       - name: Stock Chromium
         run: |

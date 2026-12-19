@@ -34,6 +34,7 @@ on:
       - "scripts/security/hostile-inputs.mjs"
       - ".github/workflows/rust.yml"
       - ".github/actions/tune-runner/**"
+      - "scripts/ci/linux-node24.sh"
       - "scripts/ci/core-smoke.sh"
       - "scripts/ci/gpui-cache-times.py"
       - "scripts/ci/rustup.sh"
@@ -50,11 +51,18 @@ concurrency:
   group: rust-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
+env:
+  GIT_CONFIG_COUNT: "2"
+  GIT_CONFIG_KEY_0: http.lowSpeedLimit
+  GIT_CONFIG_VALUE_0: "1000"
+  GIT_CONFIG_KEY_1: http.lowSpeedTime
+  GIT_CONFIG_VALUE_1: "30"
+
 jobs:
   gate:
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: read
@@ -62,6 +70,7 @@ jobs:
       run: ${{ steps.vouch.outputs.run }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 6
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
@@ -85,7 +94,7 @@ jobs:
     needs: gate
     if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: read
@@ -96,6 +105,7 @@ jobs:
       update_helper: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.update_helper == 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 6
         if: github.event_name == 'push'
         with:
           persist-credentials: false
@@ -122,6 +132,7 @@ jobs:
               - "scripts/security/hostile-inputs.mjs"
               - ".github/workflows/rust.yml"
               - ".github/actions/tune-runner/**"
+              - "scripts/ci/linux-node24.sh"
               - "scripts/ci/core-smoke.sh"
               - "scripts/ci/gpui-cache-times.py"
               - "scripts/ci/rustup.sh"
@@ -176,6 +187,7 @@ jobs:
         working-directory: packages/core-rs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 6
         with:
           persist-credentials: false
           fetch-depth: 1
@@ -196,6 +208,7 @@ jobs:
             /packages/phone/android/src/main/java/com/ardia/sync/core/Wordlist.kt
             /packages/sync/ios/Core/Wordlist.swift
             /packages/sync/tests/fixtures/
+            /scripts/ci/linux-node24.sh
             /scripts/ci/core-smoke.sh
             /scripts/ci/gpui-cache-times.py
             /scripts/ci/rustup.sh
@@ -322,18 +335,7 @@ jobs:
       - name: Clippy
         run: cargo clippy --locked --all-targets --all-features -- -D warnings
       - id: node
-        run: |
-          if [[ $(node --version 2>/dev/null) == v24.* ]]; then
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-          elif [[ -n ${RUNNER_TOOL_CACHE:-} ]]; then
-            for exe in "$RUNNER_TOOL_CACHE"/node/24.*/x64/bin/node; do
-              if [[ -x $exe && $("$exe" --version) == v24.* ]]; then
-                echo "${exe%/*}" >> "$GITHUB_PATH"
-                echo "ready=true" >> "$GITHUB_OUTPUT"
-                break
-              fi
-            done
-          fi
+        run: bash ../../scripts/ci/linux-node24.sh
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         if: steps.node.outputs.ready != 'true'
         with:
@@ -377,6 +379,7 @@ jobs:
         working-directory: packages/core-rs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 6
         with:
           persist-credentials: false
           fetch-depth: 1
@@ -510,6 +513,7 @@ jobs:
         working-directory: packages/core-rs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 6
         with:
           persist-credentials: false
           fetch-depth: 1
@@ -615,6 +619,7 @@ jobs:
         working-directory: packages/core-rs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 6
         with:
           persist-credentials: false
           fetch-depth: 1
@@ -728,17 +733,18 @@ jobs:
           git config --system core.preloadindex true 2>/dev/null || true
           git config --system checkout.workers 0 2>/dev/null || true
           {
-            echo "GIT_CONFIG_COUNT=4"
-            echo "GIT_CONFIG_KEY_0=core.autocrlf"
-            echo "GIT_CONFIG_VALUE_0=false"
-            echo "GIT_CONFIG_KEY_1=core.fscache"
-            echo "GIT_CONFIG_VALUE_1=true"
-            echo "GIT_CONFIG_KEY_2=core.preloadindex"
-            echo "GIT_CONFIG_VALUE_2=true"
-            echo "GIT_CONFIG_KEY_3=checkout.workers"
-            echo "GIT_CONFIG_VALUE_3=0"
+            echo "GIT_CONFIG_COUNT=6"
+            echo "GIT_CONFIG_KEY_2=core.autocrlf"
+            echo "GIT_CONFIG_VALUE_2=false"
+            echo "GIT_CONFIG_KEY_3=core.fscache"
+            echo "GIT_CONFIG_VALUE_3=true"
+            echo "GIT_CONFIG_KEY_4=core.preloadindex"
+            echo "GIT_CONFIG_VALUE_4=true"
+            echo "GIT_CONFIG_KEY_5=checkout.workers"
+            echo "GIT_CONFIG_VALUE_5=0"
           } >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 6
         with:
           persist-credentials: false
           fetch-depth: 1
@@ -840,6 +846,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 6
         with:
           persist-credentials: false
           fetch-depth: 1

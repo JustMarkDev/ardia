@@ -315,7 +315,10 @@ jobs:
           components: clippy rustfmt
           linux_packages: "true"
           use_mold: "true"
+      - id: node
+        run: bash scripts/ci/linux-node24.sh
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        if: steps.node.outputs.ready != 'true'
         with:
           node-version: 24
       - name: Rustfmt, pattern lint, and Clippy
