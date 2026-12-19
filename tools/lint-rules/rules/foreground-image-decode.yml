@@ -1,7 +1,7 @@
 id: foreground-image-decode
 language: rust
 severity: error
-message: "Decode images on a worker before dispatching pixels to the foreground or setting the Dock icon."
+message: "Decode images and look up app paths on a worker before dispatching pixels to the foreground or setting the Dock icon."
 ignores:
   - third_party/**
   - "**/tests/**"
@@ -17,7 +17,7 @@ rule:
         - kind: call_expression
           has:
             field: function
-            regex: '(^|::)(image::(open|load_from_memory(_with_format)?)|image_from_png|decode_png|picture_fitted|encoded_data_uri|parse_list|with_action_states|NSImage::initWithData|downscale_png|render_preview|(active_)?theme_preview_png|bundle_icon_png|data_uri_raster|decode_logos|image_of|preview|running_(app_)?icon|file_icon_png)$'
+            regex: '(^|::)(image::(open|load_from_memory(_with_format)?)|image_from_png|decode_png|picture_fitted|encoded_data_uri|parse_list|with_action_states|NSImage::initWithData|downscale_png|render_preview|(active_)?theme_preview_png|bundle_icon_png|data_uri_raster|decode_logos|image_of|preview|running_(app_)?icon|file_icon_png|browser_app_path|app_path_for_bundle|app_path|app_icons::bundle_id)$'
         - kind: macro_invocation
           regex: 'msg_send!\[[^]]*initWithData:'
     - inside:

@@ -1742,8 +1742,7 @@ impl UiHost for AppCoordinator {
     }
 
     fn browser_icon(&self, browser_id: &str, points: f32) -> Option<Arc<gpui::Image>> {
-        let path = crate::app_icons::browser_app_path(browser_id)?;
-        self.file_icon(&path, points)
+        self.cached_browser_icon(browser_id, points)
     }
 
     fn app_icon_for_pid(&self, pid: i32, points: f32) -> Option<Arc<gpui::Image>> {

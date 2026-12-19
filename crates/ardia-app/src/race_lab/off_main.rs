@@ -688,6 +688,146 @@ mod icons {
         assert!(ask(&lab).is_some());
     }
 
+    static BROWSER_APP_FOUND_ON: std::sync::Mutex<Option<std::thread::ThreadId>> =
+        std::sync::Mutex::new(None);
+    static BROWSER_ICON_DRAWN_ON: std::sync::Mutex<Option<std::thread::ThreadId>> =
+        std::sync::Mutex::new(None);
+    static BROWSER_APP_OPEN: AtomicBool = AtomicBool::new(false);
+    static BROWSER_APP_FINDS: AtomicUsize = AtomicUsize::new(0);
+    static BROWSER_ICON_DRAWS: AtomicUsize = AtomicUsize::new(0);
+
+    fn find_browser_app_when_let_go(browser: &str) -> Option<String> {
+        *BROWSER_APP_FOUND_ON.lock().expect("found on") = Some(std::thread::current().id());
+        BROWSER_APP_FINDS.fetch_add(1, Ordering::AcqRel);
+        hold(&BROWSER_APP_OPEN);
+        Some(format!("/Applications/{browser}.app"))
+    }
+
+    fn draw_browser_app_icon(path: &str, _: f64) -> Option<Vec<u8>> {
+        assert_eq!(path, "/Applications/off-main-browser.app");
+        *BROWSER_ICON_DRAWN_ON.lock().expect("drawn on") = Some(std::thread::current().id());
+        BROWSER_ICON_DRAWS.fetch_add(1, Ordering::AcqRel);
+        Some(PNG.to_vec())
+    }
+
+    #[test]
+    fn a_browser_icon_finds_its_app_and_draws_off_the_calling_thread_once_and_announces() {
+        let lab = Lab::new(LabOptions::default());
+        let (announce, announced) = std::sync::mpsc::channel();
+        let _listening =
+            lab.app
+                .signal
+                .subscribe(ardia_ui::host_data::HostTopics::FILE_ICONS, move |_| {
+                    let _ = announce.send(());
+                });
+        let ask = |lab: &Lab| {
+            lab.app.browser_icon_drawn_by(
+                "off-main-browser",
+                32.0,
+                find_browser_app_when_let_go,
+                draw_browser_app_icon,
+            )
+        };
+        assert!(
+            ask(&lab).is_none(),
+            "a cold import row returns at once and finds the app elsewhere"
+        );
+        lab.settle_until("the app lookup starts", |_| {
+            BROWSER_APP_FINDS.load(Ordering::Acquire) == 1
+        });
+        for _ in 0..8 {
+            assert!(
+                ask(&lab).is_none(),
+                "the row keeps its bundled icon meanwhile"
+            );
+        }
+        assert_eq!(lab.app.file_icons_waiting(), 0, "repeat asks don't queue");
+        BROWSER_APP_OPEN.store(true, Ordering::Release);
+        lab.settle_until("the icon is cached", |lab| {
+            lab.app.browser_icon_kept("off-main-browser", 32.0) == Some(true)
+        });
+        assert!(ask(&lab).is_some());
+        assert!(
+            announced.try_recv().is_ok(),
+            "the import window hears the icon landed"
+        );
+        assert_eq!(
+            BROWSER_APP_FINDS.load(Ordering::Acquire),
+            1,
+            "looked up once"
+        );
+        assert_eq!(BROWSER_ICON_DRAWS.load(Ordering::Acquire), 1, "drawn once");
+        let caller = std::thread::current().id();
+        let found_on = BROWSER_APP_FOUND_ON
+            .lock()
+            .expect("found on")
+            .expect("the app was looked up");
+        let drawn_on = BROWSER_ICON_DRAWN_ON
+            .lock()
+            .expect("drawn on")
+            .expect("the icon was drawn");
+        assert_ne!(
+            found_on, caller,
+            "the app path is never looked up on the render thread"
+        );
+        assert_ne!(drawn_on, caller);
+    }
+
+    static BROWSER_APP_TRIES: AtomicUsize = AtomicUsize::new(0);
+    static BROWSER_ICON_TRIES: AtomicUsize = AtomicUsize::new(0);
+
+    fn find_browser_app_after_one_miss(browser: &str) -> Option<String> {
+        if BROWSER_APP_TRIES.fetch_add(1, Ordering::AcqRel) == 0 {
+            return None;
+        }
+        Some(format!("/Applications/{browser}.app"))
+    }
+
+    fn draw_browser_app_icon_after_one_failure(_: &str, _: f64) -> Option<Vec<u8>> {
+        if BROWSER_ICON_TRIES.fetch_add(1, Ordering::AcqRel) == 0 {
+            return None;
+        }
+        Some(PNG.to_vec())
+    }
+
+    #[test]
+    fn a_missing_browser_app_or_failed_draw_falls_back_then_is_tried_again_later() {
+        let lab = Lab::new(LabOptions::default());
+        let time = lab.hold_time();
+        let ask = |lab: &Lab| {
+            lab.app.browser_icon_drawn_by(
+                "retried-browser",
+                16.0,
+                find_browser_app_after_one_miss,
+                draw_browser_app_icon_after_one_failure,
+            )
+        };
+        assert!(ask(&lab).is_none());
+        lab.settle_until("the missing app is recorded", |lab| {
+            lab.app.browser_icon_failed("retried-browser", 16.0)
+        });
+        assert!(ask(&lab).is_none(), "a missing app shows the bundled icon");
+        assert_eq!(lab.app.file_icons_waiting(), 0);
+        assert_eq!(BROWSER_APP_TRIES.load(Ordering::Acquire), 1);
+        assert_eq!(BROWSER_ICON_TRIES.load(Ordering::Acquire), 0);
+        time.advance(&lab, FILE_ICON_RETRY);
+        assert!(ask(&lab).is_none());
+        lab.settle_until("the failed draw is recorded", |lab| {
+            BROWSER_ICON_TRIES.load(Ordering::Acquire) == 1
+                && lab.app.browser_icon_failed("retried-browser", 16.0)
+        });
+        assert!(ask(&lab).is_none(), "a failed draw shows the bundled icon");
+        assert_eq!(BROWSER_APP_TRIES.load(Ordering::Acquire), 2);
+        time.advance(&lab, FILE_ICON_RETRY);
+        assert!(ask(&lab).is_none());
+        lab.settle_until("the icon is drawn on a later try", |lab| {
+            lab.app.browser_icon_kept("retried-browser", 16.0) == Some(true)
+        });
+        assert_eq!(BROWSER_APP_TRIES.load(Ordering::Acquire), 3);
+        assert_eq!(BROWSER_ICON_TRIES.load(Ordering::Acquire), 2);
+        assert!(ask(&lab).is_some());
+    }
+
     static LATE_OPEN: AtomicBool = AtomicBool::new(false);
     static LATE_STARTED: AtomicBool = AtomicBool::new(false);
 

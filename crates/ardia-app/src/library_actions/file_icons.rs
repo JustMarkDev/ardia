@@ -11,16 +11,19 @@ pub const FILE_ICON_RETRY: Duration = Duration::from_secs(10);
 
 pub(crate) type DrawFileIcon = fn(&str, f64) -> Option<Vec<u8>>;
 pub(crate) type DrawRunningAppIcon = fn(i32, f64) -> Option<Vec<u8>>;
+pub(crate) type FindBrowserApp = fn(&str) -> Option<String>;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum IconKey {
     File(String, u32),
     RunningApp(i32, u32),
+    BrowserApp(String, u32),
 }
 
 pub(crate) enum IconSubject {
     File(String, DrawFileIcon),
     RunningApp(i32, DrawRunningAppIcon),
+    BrowserApp(String, FindBrowserApp, DrawFileIcon),
 }
 
 impl IconSubject {
@@ -28,6 +31,9 @@ impl IconSubject {
         match self {
             IconSubject::File(path, _) => IconKey::File(path.clone(), points.to_bits()),
             IconSubject::RunningApp(pid, _) => IconKey::RunningApp(*pid, points.to_bits()),
+            IconSubject::BrowserApp(browser, _, _) => {
+                IconKey::BrowserApp(browser.clone(), points.to_bits())
+            }
         }
     }
 
@@ -35,6 +41,9 @@ impl IconSubject {
         match self {
             IconSubject::File(path, draw) => draw(path, f64::from(points)),
             IconSubject::RunningApp(pid, draw) => draw(*pid, f64::from(points)),
+            IconSubject::BrowserApp(browser, find, draw) => {
+                find(browser).and_then(|path| draw(&path, f64::from(points)))
+            }
         }
     }
 }
@@ -168,6 +177,28 @@ impl AppCoordinator {
         self.running_app_icon_drawn_by(pid, points, crate::platform::app_icons::running_icon)
     }
 
+    pub fn cached_browser_icon(&self, browser: &str, points: f32) -> Option<Arc<gpui::Image>> {
+        self.browser_icon_drawn_by(
+            browser,
+            points,
+            crate::app_icons::browser_app_path,
+            crate::native_ui::file_icon_png,
+        )
+    }
+
+    pub(crate) fn browser_icon_drawn_by(
+        &self,
+        browser: &str,
+        points: f32,
+        find: FindBrowserApp,
+        draw: DrawFileIcon,
+    ) -> Option<Arc<gpui::Image>> {
+        self.system_icon(
+            IconSubject::BrowserApp(browser.to_owned(), find, draw),
+            points,
+        )
+    }
+
     pub(crate) fn file_icon_drawn_by(
         &self,
         path: &str,
@@ -268,6 +299,11 @@ impl AppCoordinator {
     }
 
     #[cfg(test)]
+    pub(crate) fn browser_icon_kept(&self, browser: &str, points: f32) -> Option<bool> {
+        self.system_icon_kept(&IconKey::BrowserApp(browser.to_owned(), points.to_bits()))
+    }
+
+    #[cfg(test)]
     fn system_icon_kept(&self, key: &IconKey) -> Option<bool> {
         match self.bridge.lock().file_icons.entries.get(key)? {
             FileIconEntry::Drawn(_) => Some(true),
@@ -283,6 +319,11 @@ impl AppCoordinator {
     #[cfg(test)]
     pub(crate) fn running_app_icon_failed(&self, pid: i32, points: f32) -> bool {
         self.system_icon_failed(&IconKey::RunningApp(pid, points.to_bits()))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn browser_icon_failed(&self, browser: &str, points: f32) -> bool {
+        self.system_icon_failed(&IconKey::BrowserApp(browser.to_owned(), points.to_bits()))
     }
 
     #[cfg(test)]
@@ -489,5 +530,36 @@ mod tests {
             icons.look(&app_key(7), now),
             IconLookup::Hit(None)
         ));
+    }
+
+    fn no_browser_app(_: &str) -> Option<String> {
+        None
+    }
+
+    fn browser_app_at(browser: &str) -> Option<String> {
+        Some(format!("/Applications/{browser}.app"))
+    }
+
+    fn drawn_path(path: &str, points: f64) -> Option<Vec<u8>> {
+        Some(format!("{path}@{points}").into_bytes())
+    }
+
+    #[test]
+    fn a_browser_icon_finds_its_app_and_draws_it_in_one_job() {
+        let found = IconSubject::BrowserApp("chrome".to_owned(), browser_app_at, drawn_path);
+        assert_eq!(
+            found.draw(32.0),
+            Some(b"/Applications/chrome.app@32".to_vec())
+        );
+        let missing = IconSubject::BrowserApp("chrome".to_owned(), no_browser_app, drawn_path);
+        assert_eq!(missing.draw(32.0), None);
+        assert_eq!(
+            found.key(32.0),
+            IconKey::BrowserApp("chrome".to_owned(), 32.0f32.to_bits())
+        );
+        assert_ne!(
+            found.key(32.0),
+            IconKey::File("chrome".to_owned(), 32.0f32.to_bits())
+        );
     }
 }
