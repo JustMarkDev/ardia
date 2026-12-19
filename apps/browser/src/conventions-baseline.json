@@ -37,5 +37,6 @@
     "scripts/benchmarks/desktop/processes.test.mjs": 1,
     "scripts/release/cli-bootstrap-smoke.sh": 5
   },
+  "bash-rc": {},
   "expiring-skip": {}
 }

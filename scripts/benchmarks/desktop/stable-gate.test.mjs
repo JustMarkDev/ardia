@@ -259,7 +259,7 @@ test("INT or TERM from the lock stops the running bench's whole group, sweeps it
       const out = join(scratch, "o");
       const calls = join(scratch, "calls");
       const roundPid = join(scratch, "round.pid");
-      const gate = spawn("bash", [script, candidate, "--control", control, "--out", out], {
+      const gate = spawn("bash", ["--norc", script, candidate, "--control", control, "--out", out], {
         env: { PATH: `${join(scratch, "bin")}:${process.env.PATH}`, HOME: scratch, SG_CALLS: calls, STABLE_GATE_LOCKED: "1", SG_ROUND_PID: roundPid },
       });
       let stderr = "";

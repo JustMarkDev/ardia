@@ -215,7 +215,7 @@ test("the command's exit status comes back", HANDS_OVER, (t) => {
 
 test("only ASCII command words reach the command, whatever the locale", HANDS_OVER, async (t) => {
   for (const locale of ["C", "C.UTF-8", "en_US.UTF-8"]) {
-    const installed = spawnSync("bash", ["-c", ":"], { env: { PATH: process.env.PATH, LC_ALL: locale }, encoding: "utf8" }).stderr === "";
+    const installed = spawnSync("bash", ["--norc", "-c", ":"], { env: { PATH: process.env.PATH, LC_ALL: locale }, encoding: "utf8" }).stderr === "";
     await t.test(locale, { skip: !installed && `${locale} isn't installed here` }, (st) => {
       assert.deepEqual(launch(st, ["café"], { env: { LC_ALL: locale } }), ["browser café"]);
       assert.deepEqual(launch(st, ["tabs"], { env: { LC_ALL: locale } }), ["command tabs"]);

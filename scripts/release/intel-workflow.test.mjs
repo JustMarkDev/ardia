@@ -191,7 +191,7 @@ test("failed Intel dry runs report validation without claiming publication", (t)
   const summary = join(dir, "summary");
   const report = runStep("publish", "Report missing Intel assets");
   assert.equal(report.if, "${{ failure() && steps.publish-arm64.outcome == 'success' }}");
-  const result = spawnSync("bash", ["-ec", report.run], {
+  const result = spawnSync("bash", ["--norc", "-ec", report.run], {
     env: { DRY_RUN: "true", GITHUB_STEP_SUMMARY: summary },
   });
   assert.equal(result.status, 0);

@@ -369,6 +369,32 @@ export function jsSleeps(code, codeAndStrings) {
   return found;
 }
 
+const BASH_SPAWN = /\b(?:spawnSync|execFileSync|spawn|execFile)\s*\(\s*(["'`])(?:\/bin\/)?bash\1/g;
+const NORC_FLAG = /(["'`])--norc\1/;
+
+function closingBracket(code, open) {
+  let depth = 0;
+  for (let k = open; k < code.length; k++) {
+    if (code[k] === "(" || code[k] === "[" || code[k] === "{") depth++;
+    else if ((code[k] === ")" || code[k] === "]" || code[k] === "}") && --depth === 0) return k;
+  }
+  return code.length;
+}
+
+export function jsRcShells(code, codeAndStrings) {
+  let found = 0;
+  for (const match of codeAndStrings.matchAll(BASH_SPAWN)) {
+    const open = match.index + match[0].indexOf("(");
+    const call = code.slice(open, closingBracket(code, open) + 1);
+    const env = /\benv\s*:\s*\{/.exec(call);
+    if (!env) continue;
+    const brace = env.index + env[0].length - 1;
+    const literal = call.slice(brace, closingBracket(call, brace) + 1);
+    if (!literal.includes("...") && !NORC_FLAG.test(codeAndStrings.slice(open, open + call.length))) found++;
+  }
+  return found;
+}
+
 const NOT_FUNCTION_HEAD = /\b(?:if|for|while|switch|catch|with|return|typeof|await|yield|in|of)\s*$/;
 
 function functionStart(code, at) {

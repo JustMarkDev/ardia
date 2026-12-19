@@ -316,7 +316,7 @@ test("GPUI planner, Windows lint, macOS and Linux build jobs share their checkou
   for (const step of [first, retry]) assert.equal(step["timeout-minutes"], 6);
   assert.ok(jobs.lint.steps.some((step) => step.env?.ARDIA_DESIGN_BASE === "HEAD^1"));
   const check = jobs["windows-lint"].steps.find((step) => step.name === "Check workspace");
-  const result = spawnSync("bash", ["-ec", 'cargo() { echo "$*"; }\n' + check.run], { env: { GPUI_CRATES: "ardia-app" }, encoding: "utf8" });
+  const result = spawnSync("bash", ["--norc", "-ec", 'cargo() { echo "$*"; }\n' + check.run], { env: { GPUI_CRATES: "ardia-app" }, encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
   for (const name of ["ardia-mobile", "ardia-mobile-store", "ardia-uniffi-bindgen"]) {
     assert.ok(result.stdout.trim().split("--exclude ").slice(1).map((arg) => arg.trim()).includes(name));
@@ -523,7 +523,7 @@ test("unavailable OverlayFS disables incremental writes and never unmounts the b
   const dir = mkdtempSync(join(tmpdir(), "gpui-overlay-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const envFile = join(dir, "env");
-  const result = spawnSync("bash", ["-c", `
+  const result = spawnSync("bash", ["--norc", "-c", `
     sudo() { echo "$1"; return 1; }
     findmnt() { return 1; }
     source scripts/ci/gpui-linux-sticky.sh prepare "$RUNNER_TEMP/cache" success
@@ -558,7 +558,7 @@ test("GPUI Linux unifies focused builds only on a matching main sticky disk stam
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const output = join(dir, "outputs");
   function run(script, lock) {
-    const result = spawnSync("bash", ["-eo", "pipefail", "-c", script], {
+    const result = spawnSync("bash", ["--norc", "-eo", "pipefail", "-c", script], {
       cwd: dir, encoding: "utf8",
       env: { PATH: process.env.PATH, CARGO_TARGET_DIR: dir, GITHUB_OUTPUT: output, LOCK: lock, RESTORE_CARGO_CACHE: "false" },
     });
@@ -710,7 +710,7 @@ test("GPUI runs planner tests alongside builds on pushes and relevant pull reque
       'python3() { echo "$*"; }',
       scope,
     ].join("\n");
-    const result = spawnSync("bash", ["-eo", "pipefail", "-c", script], {
+    const result = spawnSync("bash", ["--norc", "-eo", "pipefail", "-c", script], {
       encoding: "utf8", env: { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/" + ref, BEFORE: before,
         FULL_CI: String(full), LOCAL: String(local), FETCH: String(fetch), GITHUB_OUTPUT: join(dir, "output") },
     });
@@ -734,7 +734,7 @@ test("GPUI runs planner tests alongside builds on pushes and relevant pull reque
   ]) {
     const output = join(dir, "output");
     writeFileSync(output, "");
-    const result = spawnSync("bash", ["-eo", "pipefail", "-c", commands], {
+    const result = spawnSync("bash", ["--norc", "-eo", "pipefail", "-c", commands], {
       encoding: "utf8", env: { GITHUB_EVENT_NAME: event, CHANGED: changed, GITHUB_OUTPUT: output, LAND: String(override === "LAND"), FULL_CI: String(override === "FULL_CI") },
     });
     assert.equal(result.status, 0, result.stderr);
@@ -761,7 +761,7 @@ test("GPUI lint (Linux) runs fmt, pattern lint and clippy in parallel and fails 
   for (const [fmt, lint, check, clippy] of [[0, 0, 0, 0], [1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]) {
     const tmp = mkdtempSync(join(tmpdir(), "gpui-lint-test-"));
     try {
-      const result = spawnSync("bash", ["-eo", "pipefail", "-c", harness], {
+      const result = spawnSync("bash", ["--norc", "-eo", "pipefail", "-c", harness], {
         encoding: "utf8",
         env: {
           PATH: process.env.PATH,
@@ -791,7 +791,7 @@ test("GPUI lint (Linux) runs fmt, pattern lint and clippy in parallel and fails 
   ]) {
     const tmp = mkdtempSync(join(tmpdir(), "gpui-lint-mode-"));
     try {
-      const result = spawnSync("bash", ["-eo", "pipefail", "-c", harness], {
+      const result = spawnSync("bash", ["--norc", "-eo", "pipefail", "-c", harness], {
         encoding: "utf8",
         env: {
           PATH: process.env.PATH,

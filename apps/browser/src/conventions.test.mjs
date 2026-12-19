@@ -9,6 +9,7 @@ import {
   ACCEPTED_RISK_LISTS,
   annotationSkipMarkers,
   helpExempt,
+  jsRcShells,
   jsSkipMarkers,
   jsSleeps,
   listMarkers,
@@ -21,7 +22,7 @@ import {
 } from "../scripts/conventions/houseRules.mjs";
 import { embeddedToSource, scanHashSimple, scanMarkup, scanPowerShell, scanPython, scanShell, scanYaml } from "../scripts/conventions/scanners.mjs";
 
-const RULES = ["native-loops", "size", "env", "naming", "comments", "file-names", "bare-sleep", "expiring-skip"];
+const RULES = ["native-loops", "size", "env", "naming", "comments", "file-names", "bare-sleep", "bash-rc", "expiring-skip"];
 const SIZE_CAP = { js: 400, native: 600 };
 const GENERATED = new Set([
   "packages/phone/ios/ArdiaKit/Sources/ArdiaShared/Scripts/ardia-core.js",
@@ -467,6 +468,9 @@ function houseRules(path, src, lang, parts, add, markers) {
     }
     add("bare-sleep", path, sleeps);
   }
+  if (TEST_FILE.test(path)) {
+    for (const part of parts) if (part.lang === "js") add("bash-rc", path, jsRcShells(part.code, part.codeAndStrings));
+  }
   const found = skipMarkers(path, src, lang, parts);
   add("expiring-skip", path, found.filter((marker) => !marker.date).length);
   markers?.push(...found.filter((marker) => marker.date || marker.never || marker.invalid).map((marker) => ({ ...marker, path })));
@@ -814,6 +818,24 @@ if (ARGS.includes("--expired")) {
     const found = violationsOf(path, src);
     return { comments: found.comments ?? 0, sleeps: found["bare-sleep"] ?? 0, skips: found["expiring-skip"] ?? 0 };
   };
+  test("a test's bash spawn with a bare env literal must pass --norc", () => {
+    const rc = (src, path = "scripts/ci/hello.test.mjs") => violationsOf(path, src)["bash-rc"] ?? 0;
+    assert.equal(rc(`spawnSync("bash", ["-ec", 'f() { (:); }\\n' + step], { env: { A: "1" }, encoding: "utf8" });\n`), 1);
+    assert.equal(rc('spawnSync("/bin/bash", ["-c", s], {\n  encoding: "utf8",\n  env: { HOME: dir, PATH: p },\n});\n'), 1);
+    assert.equal(rc('spawnSync("bash", ["--norc", "-ec", step], { env: { A: "1" } });\n'), 0);
+    assert.equal(rc('spawnSync("bash", ["-c", s], { env: { ...process.env, A: "1" } });\n'), 0);
+    assert.equal(rc('spawnSync("bash", ["-c", s], { env, encoding: "utf8" });\n'), 0);
+    assert.equal(rc('spawnSync("sh", ["-c", s], { env: { A: "1" } });\n'), 0);
+    assert.equal(rc('spawnSync("bash", ["-c", s], { env: { A: "1" } });\n', "scripts/ci/hello.mjs"), 0);
+  });
+  test("bash spawned over a socket stdin with no SHLVL sources ~/.bashrc unless --norc", (t) => {
+    const home = mkdtempSync(`${tmpdir()}/bash-rc-`);
+    t.after(() => rmSync(home, { recursive: true, force: true }));
+    writeFileSync(`${home}/.bashrc`, "echo sourced >&2\n");
+    const run = (args) => spawnSync("bash", [...args, "-c", "true"], { env: { HOME: home, PATH: process.env.PATH }, encoding: "utf8" }).stderr;
+    assert.equal(run([]), "sourced\n");
+    assert.equal(run(["--norc"]), "");
+  });
   test("a shell # starts a comment only at a word start, outside quotes, heredocs and expansions", () => {
     const src = [
       "#!/bin/bash",
