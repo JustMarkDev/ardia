@@ -546,7 +546,7 @@ def prune_sticky(root, *, budget=20 * 2**30):
         report_build_sizes(root / "target/debug/build")
 
 
-def orphan_windows_executable(path, directory, live_hashes):
+def orphan_executable(path, directory, live_hashes):
     match = HASHED_EXECUTABLE.fullmatch(path.name)
     if not match:
         return False
@@ -561,19 +561,23 @@ def orphan_windows_executable(path, directory, live_hashes):
     return not os.path.lexists(fingerprint) or (fingerprint.is_dir() and not any(fingerprint.iterdir()))
 
 
-def prune_windows_compiler_outputs(directory, package_artifacts=None, *, test_artifacts=None):
+def prune_compiler_outputs(directory, package_artifacts=None, *, test_artifacts=None, macos=False):
+    if macos and not test_artifacts:
+        return
+    platform = "macOS" if macos else "Windows"
+    executable = "executables" if macos else ".exe"
     promoted = {
         path.name: path for path in package_artifacts or ()
         if path.parent == directory and path.suffix in {".dll", ".lib", ".rlib", ".so", ".dylib"}
     }
-    sizes = {suffix: 0 for suffix in (".exe", ".dll", ".rlib", ".rmeta", "other")}
+    sizes = {suffix: 0 for suffix in (executable, ".dylib" if macos else ".dll", ".rlib", ".rmeta", "other")}
     reclaimed = 0
     folders = [directory / "deps", *directory.glob("build/*/*/out")]
     other = Counter()
     sidecars = Counter()
     inactive_exes = Counter()
     strip_symbols = (
-        test_artifacts and os.environ.get("CARGO_INCREMENTAL") == "0"
+        not macos and test_artifacts and os.environ.get("CARGO_INCREMENTAL") == "0"
         and os.environ.get("CARGO_PROFILE_TEST_DEBUG") == "0"
     )
     active_exe_bytes = 0
@@ -583,7 +587,7 @@ def prune_windows_compiler_outputs(directory, package_artifacts=None, *, test_ar
     if test_artifacts and fingerprints.is_dir() and fingerprints.resolve() == fingerprints:
         live_hashes = {path.name.rsplit("-", 1)[-1] for path in fingerprints.iterdir()}
         live_hashes.update(folder.parent.name for folder in folders[1:])
-    if package_artifacts is not None:
+    if package_artifacts is not None or macos:
         folders.append(directory)
     for folder in folders:
         if not folder.is_dir() or folder.resolve() != folder:
@@ -594,6 +598,8 @@ def prune_windows_compiler_outputs(directory, package_artifacts=None, *, test_ar
             if os.path.lexists(folder.parent / "run") or fingerprint.is_symlink() or folder in (test_artifacts or ()):
                 continue
             compiler_output = fingerprint.is_dir()
+            if macos and compiler_output and any(fingerprint.glob("run-build-script-*")):
+                continue
             if not compiler_output and not test_artifacts:
                 continue
         with os.scandir(folder) as entries:
@@ -601,12 +607,15 @@ def prune_windows_compiler_outputs(directory, package_artifacts=None, *, test_ar
                 if not entry.is_file(follow_symlinks=False):
                     continue
                 suffix = os.path.splitext(entry.name)[1]
-                size = entry.stat().st_size
-                if test_artifacts and suffix == ".exe":
+                stat = entry.stat()
+                size = stat.st_size
+                if macos and not suffix and stat.st_mode & 0o111:
+                    suffix = executable
+                if test_artifacts and suffix == executable:
                     path = Path(entry.path)
                     if path in test_artifacts:
                         active_exe_bytes += size
-                    elif orphan_windows_executable(path, directory, live_hashes):
+                    elif folder != directory and orphan_executable(path, directory, live_hashes):
                         os.unlink(entry.path)
                         reclaimed += size
                         orphan_exe_bytes += size
@@ -628,7 +637,7 @@ def prune_windows_compiler_outputs(directory, package_artifacts=None, *, test_ar
                         path.unlink()
                         reclaimed += size
                         del promoted[entry.name]
-                if entry.name.endswith((".d", ".rcgu.o", ".rcgu.obj")):
+                if entry.name.endswith((".d", ".rcgu.o", ".rcgu.obj")) and not (macos and Path(entry.path) in test_artifacts):
                     os.unlink(entry.path)
                     reclaimed += size
                 elif suffix in sizes:
@@ -637,15 +646,15 @@ def prune_windows_compiler_outputs(directory, package_artifacts=None, *, test_ar
                     other[suffix or "(no extension)"] += size
                     sizes["other"] += size
     retained = ", ".join(f"{suffix} {size / 2**20:.1f} MiB" for suffix, size in sizes.items())
-    print(f"==> Windows compiler outputs in {directory}: pruned {reclaimed / 2**20:.1f} MiB, retained {retained}", flush=True)
+    print(f"==> {platform} compiler outputs in {directory}: pruned {reclaimed / 2**20:.1f} MiB, retained {retained}", flush=True)
     for label, counts in (
-        ("retained other", other), ("removed test sidecars", sidecars), ("retained inactive .exe", inactive_exes),
+        ("retained other", other), ("removed test sidecars", sidecars), (f"retained inactive {executable}", inactive_exes),
     ):
         if counts:
             top = ", ".join(f"{ext} {size / 2**20:.1f} MiB" for ext, size in counts.most_common(8))
-            print(f"==> Windows {label}: {top}", flush=True)
+            print(f"==> {platform} {label}: {top}", flush=True)
     if test_artifacts:
-        print(f"==> Windows .exe files: {active_exe_bytes / 2**20:.1f} MiB active, "
+        print(f"==> {platform} {executable}: {active_exe_bytes / 2**20:.1f} MiB active, "
               f"{orphan_exe_bytes / 2**20:.1f} MiB orphaned and removed", flush=True)
 
 
@@ -668,7 +677,7 @@ def prune_package(messages, target, profile):
             if message["reason"] == "build-finished" and message["success"]:
                 prune_stale_artifacts(active, [root / profile, directory])
                 for tree in (root / profile, directory):
-                    prune_windows_compiler_outputs(tree, active)
+                    prune_compiler_outputs(tree, active)
                 return
             collect_artifacts(message, active)
     raise ValueError("missing successful Cargo build")
@@ -784,14 +793,19 @@ def stop_active_processes():
             pass
 
 
-def run_logged(command, *, cwd, env, timeout, label, capture_output=True):
+def run_logged(command, *, cwd, env, timeout, label, capture_output=True, cancelled=None):
     group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
     with tempfile.TemporaryFile() if capture_output else nullcontext() as log:
         process = subprocess.Popen(
             command, cwd=cwd, env=env, stdout=log, stderr=subprocess.STDOUT if capture_output else None, **group,
         )
         with ACTIVE_PROCESSES_LOCK:
-            ACTIVE_PROCESSES.add(process)
+            stop = cancelled is not None and cancelled.is_set()
+            if not stop:
+                ACTIVE_PROCESSES.add(process)
+        if stop:
+            kill_test_tree(process)
+            return process.returncode, ""
         try:
             code = process.wait(timeout=timeout)
         except (subprocess.TimeoutExpired, KeyboardInterrupt) as error:
@@ -814,7 +828,7 @@ def run_logged(command, *, cwd, env, timeout, label, capture_output=True):
         return code, log.read().decode(**UTF8_OUTPUT)
 
 
-def run_harness_binary(exe, manifest_dir, *, xvfb_display=None, capture_output=False, env_extra=None):
+def run_harness_binary(exe, manifest_dir, *, xvfb_display=None, capture_output=False, env_extra=None, cancelled=None):
     env = os.environ.copy()
     env["CARGO_MANIFEST_DIR"] = str(manifest_dir)
     env.update(env_extra or {})
@@ -826,7 +840,7 @@ def run_harness_binary(exe, manifest_dir, *, xvfb_display=None, capture_output=F
         print("+", *command, flush=True)
     returncode, output = run_logged(
         command, cwd=manifest_dir, env=env, timeout=HARNESS_TIMEOUT,
-        label=f"harness {exe.name}", capture_output=capture_output,
+        label=f"harness {exe.name}", capture_output=capture_output, cancelled=cancelled,
     )
     if returncode != 0:
         raise ValueError(f"harness {exe.name} failed (exit {returncode}):\n{output}")
@@ -2268,7 +2282,7 @@ def build_windows_tests(
             full_windows=full_windows and run_harnesses == "focused",
         )
         try:
-            prune_windows_compiler_outputs(target_root(root) / "debug", test_artifacts=active)
+            prune_compiler_outputs(target_root(root) / "debug", test_artifacts=active)
         except OSError as error:
             print(f"==> stopped Windows compiler output pruning: {error}", flush=True)
     manifest = windows_tests_manifest(packages, harnesses, executables, standard, doctests, root, doctests_ran=bool(doc_packages))
@@ -2415,15 +2429,17 @@ def start_clippy(packages, target_dir=None):
     return process, log
 
 
-def wait_for_ffmpeg():
+def wait_for_ffmpeg(cancelled=None):
     status_env = os.environ.get("GPUI_FFMPEG_STATUS", "").strip()
     if not status_env:
         return
     status_path = Path(status_env)
     log_env = os.environ.get("GPUI_FFMPEG_LOG", "").strip()
     deadline = time.monotonic() + 600
+    cancelled = cancelled or threading.Event()
     while not status_path.is_file() and time.monotonic() < deadline:
-        time.sleep(0.5)
+        if cancelled.wait(0.5):
+            return
     if log_env:
         log_path = Path(log_env)
         if log_path.is_file():
@@ -2484,50 +2500,38 @@ def headless_lanes(executables, headless):
     return lanes
 
 
-def build_macos_tests(packages, harnesses, all_tests, unify_packages, active):
+def build_macos_tests(packages, harnesses, all_tests, unify_packages, active, start_attached):
     if all_tests:
         flags = package_flags(set(packages) | set(unify_packages or ()), harnesses)
         executables, _ = build_all_tests(
             flags, harnesses, require_translate_shim=("ardia-app" in packages), active_artifacts=active,
         )
-        return executables, [["--locked", *flags, "--lib", "--bins", "--tests"]], {}, set()
+        return executables, [["--locked", *flags, "--lib", "--bins", "--tests"]], {}, None
 
     workspace = workspace_packages()
     manifest_names = workspace_manifest_names(workspace)
     selectors = focused_selectors(packages, unify_packages, "macos", MACOS_ONLY_TEST_CRATES)
     executables = {}
     batches = []
-    completed = set()
+    pending = None
+    pair = ("gpui_platform", "attached_macos")
     for batch, targets, expected in focused_test_batches(workspace, packages, harnesses, selectors, platform="macos"):
         flags = package_flags(batch, expected)
-
-        def build_batch():
-            return build_all_tests(
-                flags, expected, target_flags=targets, manifest_names=manifest_names, active_artifacts=active,
-                require_translate_shim=(
-                    "ardia-app" in packages and "ardia-app" in batch
-                    and ("--lib" in targets or any(pkg == "ardia-app" for pkg, _ in expected))
-                ),
-            )
-
-        pair = ("gpui_platform", "attached_macos")
-        if pair in expected and "ardia-app" in batch and os.environ.get("GPUI_MACOS_WARM") == "true":
+        if pair in expected and "ardia-app" in batch and os.environ.get("GPUI_MACOS_WARM") == "true" and pending is None:
             early, _ = build_all_tests(
                 flags, [pair], target_flags=["--test", pair[1]], manifest_names=manifest_names,
             )
-
-            def run_attached():
-                wait_for_ffmpeg()
-                return run_harness_binary(*early[pair])
-
-            built, _ = run_lanes([[run_attached]], beside=build_batch)
-            if early[pair] == built[pair]:
-                completed.add(pair)
-        else:
-            built, _ = build_batch()
+            pending = early[pair], start_attached(early[pair])
+        built, _ = build_all_tests(
+            flags, expected, target_flags=targets, manifest_names=manifest_names, active_artifacts=active,
+            require_translate_shim=(
+                "ardia-app" in packages and "ardia-app" in batch
+                and ("--lib" in targets or any(pkg == "ardia-app" for pkg, _ in expected))
+            ),
+        )
         executables.update(built)
         batches.append(["--locked", *flags, *targets])
-    return executables, batches, selectors, completed
+    return executables, batches, selectors, pending
 
 
 def macos_batch_workers(selections):
@@ -2549,9 +2553,30 @@ def prebuilt_macos_runs(runs, directory):
     return prepared
 
 
-def run_macos(
+def run_macos(packages, output, **options):
+    cancelled = threading.Event()
+
+    def run_attached(executable):
+        wait_for_ffmpeg(cancelled)
+        if not cancelled.is_set():
+            run_harness_binary(*executable, cancelled=cancelled)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        def start_attached(executable):
+            return pool.submit(run_attached, executable)
+
+        try:
+            run_macos_tests(packages, output, start_attached, **options)
+        except BaseException:
+            cancelled.set()
+            stop_active_processes()
+            raise
+
+
+def run_macos_tests(
     packages,
     output,
+    start_attached,
     *,
     all_tests=False,
     run_visual=False,
@@ -2566,7 +2591,9 @@ def run_macos(
     linting = start_clippy(packages, clippy_target_dir) if beside else None
     active = set() if prune_stale else None
     try:
-        executables, batches, selectors, completed = build_macos_tests(packages, harnesses, all_tests, unify_packages, active)
+        executables, batches, selectors, pending = build_macos_tests(
+            packages, harnesses, all_tests, unify_packages, active, start_attached,
+        )
     finally:
         if linting is not None:
             failure = sys.exc_info()[0]
@@ -2614,7 +2641,7 @@ def run_macos(
     for package, target in harnesses:
         expected.add(f"{package}/{target}/@harness")
 
-    headless, own_lane, serial, attached = split_macos_harnesses([pair for pair in harnesses if pair not in completed])
+    headless, own_lane, serial, attached = split_macos_harnesses(harnesses)
     clippy_crates = planner_cfg_helpers().macos_clippy_crates(packages) if macos_clippy and clippy_target_dir is None else []
     macos_linting = None
 
@@ -2636,12 +2663,18 @@ def run_macos(
     def run_foreground():
         webkit = [[harness_job(executables, pair)] for pair in own_lane]
         passed = run_lanes(webkit, beside=run_selected)
+        if pending:
+            early, future = pending
+            future.result()
+            for pair in attached:
+                if early != executables[pair]:
+                    run_harness_binary(*executables[pair])
         for pair in serial:
             run_harness_binary(*executables[pair])
-        if attached:
+        if attached and not pending:
             wait_for_ffmpeg()
-        for pair in attached:
-            run_harness_binary(*executables[pair])
+            for pair in attached:
+                run_harness_binary(*executables[pair])
         return passed
 
     try:
@@ -2665,6 +2698,10 @@ def run_macos(
 
     if prune_stale:
         prune_stale_artifacts(active)
+        try:
+            prune_compiler_outputs(target_root() / "debug", test_artifacts=active, macos=True)
+        except OSError as error:
+            print(f"==> stopped macOS compiler output pruning: {error}", flush=True)
     passed.update(f"{package}/{target}/@harness" for package, target in harnesses)
     result = report(expected, ignored, passed)
     print(

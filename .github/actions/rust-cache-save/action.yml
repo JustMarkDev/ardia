@@ -1,5 +1,5 @@
 name: Save Rust cache
-description: When rust-env decided this run saves, records unchanged source timestamps, prunes transient artifacts, and saves the Cargo cache under a PR-scoped key, a daily main key on GitHub-hosted runners or a 6-hour main key on Blacksmith.
+description: When rust-env decided this run saves, records unchanged source timestamps, prunes transient artifacts, and saves the Cargo cache under a PR-scoped key, a daily main key on GitHub-hosted runners or a source tree key with a 6-hour fallback on Blacksmith.
 inputs:
   key_prefix:
     required: true
@@ -28,13 +28,15 @@ runs:
       if: inputs.save == 'true'
       shell: bash
       run: |
-        for dir in target; do
-          [ -d "$dir" ] || continue
-          find "$dir" -maxdepth 4 -type d \( -name incremental -o -name doc -o -name '*.dSYM' \) -prune -exec rm -rf {} + 2>/dev/null || true
-          find "$dir" -type f \( -name '*.pdb' -o -name '*.ilk' -o -name '*.exp' \) -delete 2>/dev/null || true
-        done
+        if [ -d target ]; then
+          find target -maxdepth 4 -type d \( -name incremental -o -name doc -o -name '*.dSYM' \) -prune -exec rm -rf {} + 2>/dev/null || true
+          find target -type f \( -name '*.pdb' -o -name '*.ilk' -o -name '*.exp' \) -delete 2>/dev/null || true
+        fi
         if [ "$RUNNER_OS" = macOS ]; then
           find target/debug/build -type d -path '*/out/*.dSYM' -prune -exec rm -rf {} + 2>/dev/null || true
+          if [ -d target/debug/build ]; then
+            du -sk target/debug/build/* 2>/dev/null | sort -rn | sed -n '1,12p' || true
+          fi
         elif [ "$RUNNER_OS" = Windows ]; then
           rm -f target/debug/*.d target/debug/*.rcgu.o target/debug/*.rcgu.obj || true
         fi

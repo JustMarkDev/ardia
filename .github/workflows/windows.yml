@@ -68,6 +68,13 @@ on:
 permissions:
   contents: read
 
+env:
+  GIT_CONFIG_COUNT: "2"
+  GIT_CONFIG_KEY_0: http.lowSpeedLimit
+  GIT_CONFIG_VALUE_0: "1000"
+  GIT_CONFIG_KEY_1: http.lowSpeedTime
+  GIT_CONFIG_VALUE_1: "30"
+
 concurrency:
   group: windows-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
@@ -76,7 +83,7 @@ jobs:
   gate:
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: read
@@ -84,6 +91,7 @@ jobs:
       run: ${{ steps.vouch.outputs.run }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 6
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
@@ -101,7 +109,7 @@ jobs:
     needs: gate
     if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: read
@@ -113,6 +121,7 @@ jobs:
       arm64_build: ${{ steps.depth.outputs.arm64_build }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 6
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -207,6 +216,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 6
         with:
           persist-credentials: false
           filter: blob:none
@@ -260,17 +270,18 @@ jobs:
         shell: bash
         run: |
           {
-            echo "GIT_CONFIG_COUNT=4"
-            echo "GIT_CONFIG_KEY_0=core.autocrlf"
-            echo "GIT_CONFIG_VALUE_0=false"
-            echo "GIT_CONFIG_KEY_1=core.fscache"
-            echo "GIT_CONFIG_VALUE_1=true"
-            echo "GIT_CONFIG_KEY_2=core.preloadindex"
-            echo "GIT_CONFIG_VALUE_2=true"
-            echo "GIT_CONFIG_KEY_3=checkout.workers"
-            echo "GIT_CONFIG_VALUE_3=0"
+            echo "GIT_CONFIG_COUNT=6"
+            echo "GIT_CONFIG_KEY_2=core.autocrlf"
+            echo "GIT_CONFIG_VALUE_2=false"
+            echo "GIT_CONFIG_KEY_3=core.fscache"
+            echo "GIT_CONFIG_VALUE_3=true"
+            echo "GIT_CONFIG_KEY_4=core.preloadindex"
+            echo "GIT_CONFIG_VALUE_4=true"
+            echo "GIT_CONFIG_KEY_5=checkout.workers"
+            echo "GIT_CONFIG_VALUE_5=0"
           } >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 6
         if: env.PACKAGE_BUILD == 'true'
         with: &windows-build-checkout
           persist-credentials: false
@@ -345,6 +356,7 @@ jobs:
         uses: ./.github/actions/rust-env
         with:
           cache_prefix: gpui-win-app-v4-${{ env.SLUG }}-${{ env.APP_PROFILE }}
+          cache_toolchain: "false"
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
           cache_path: |
             ~/.cargo/registry/index
@@ -561,17 +573,18 @@ jobs:
           BASH
           nohup bash node24.sh >node24.log 2>&1 </dev/null &
           {
-            echo "GIT_CONFIG_COUNT=4"
-            echo "GIT_CONFIG_KEY_0=core.autocrlf"
-            echo "GIT_CONFIG_VALUE_0=false"
-            echo "GIT_CONFIG_KEY_1=core.fscache"
-            echo "GIT_CONFIG_VALUE_1=true"
-            echo "GIT_CONFIG_KEY_2=core.preloadindex"
-            echo "GIT_CONFIG_VALUE_2=true"
-            echo "GIT_CONFIG_KEY_3=checkout.workers"
-            echo "GIT_CONFIG_VALUE_3=0"
+            echo "GIT_CONFIG_COUNT=6"
+            echo "GIT_CONFIG_KEY_2=core.autocrlf"
+            echo "GIT_CONFIG_VALUE_2=false"
+            echo "GIT_CONFIG_KEY_3=core.fscache"
+            echo "GIT_CONFIG_VALUE_3=true"
+            echo "GIT_CONFIG_KEY_4=core.preloadindex"
+            echo "GIT_CONFIG_VALUE_4=true"
+            echo "GIT_CONFIG_KEY_5=checkout.workers"
+            echo "GIT_CONFIG_VALUE_5=0"
           } >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 6
         if: env.PACKAGE_BUILD == 'true'
         with: &windows-package-checkout
           persist-credentials: false
@@ -883,6 +896,7 @@ jobs:
         shell: bash
         run: *windows-tools
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 6
         with: *windows-package-checkout
       - uses: ./.github/actions/tune-runner
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
@@ -990,6 +1004,7 @@ jobs:
           echo "::notice::Windows GPUI (arm64) skips runs without full Windows scope. Releases, full Windows changes and the full-ci label build Windows Arm64."
       - *windows-git
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 6
         if: env.PACKAGE_BUILD == 'true'
         with: *windows-build-checkout
       - *start-windows-sources
@@ -1000,6 +1015,7 @@ jobs:
         uses: ./.github/actions/rust-env
         with:
           cache_prefix: gpui-win-app-v4-${{ env.SLUG }}-${{ env.APP_PROFILE }}
+          cache_toolchain: "false"
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
           cache_path: |
             ~/.cargo/registry/index
@@ -1097,6 +1113,7 @@ jobs:
       - *start-defender
       - *windows-git
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 6
         if: env.PACKAGE_BUILD == 'true'
         with: *windows-package-checkout
       - uses: ./.github/actions/tune-runner

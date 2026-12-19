@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import YAML from "yaml";
 
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
 const SCRIPT = join(REPO, ".github/actions/rust-env/toolchain.sh");
@@ -276,6 +277,13 @@ test("the toolchain cache key names the runner, the pinned channel and the targe
 test("GPUI Windows starts retried rustup alongside Cargo without a serial toolchain cache", () => {
   const workflow = readFileSync(join(REPO, ".github/workflows/gpui.yml"), "utf8");
   assert.match(workflow, /cache_prefix: gpui-windows-v4\s+cache_toolchain: "false"/);
+  const { jobs } = YAML.parse(readFileSync(join(REPO, ".github/workflows/windows.yml"), "utf8"));
+  for (const cpu of ["x64", "arm64"]) {
+    const rust = jobs[`gpui-${cpu}-build`].steps.find((step) => step.uses === "./.github/actions/rust-env");
+    assert.equal(rust.with.cache_toolchain, "false");
+    assert.match(rust.with.cache_prefix, /^gpui-win-app-v4-/);
+    assert.equal(rust.with.target, cpu === "arm64" ? "aarch64-pc-windows-msvc" : "${{ env.TARGET }}");
+  }
   assert.match(ACTION, /cache_toolchain:\s+default: "true"/);
   assert.match(step(/- id: rustup-key\n/).text, /if: inputs.cache_toolchain == 'true'/);
   assert.doesNotMatch(ACTION, /rust-toolchain\.tar|windows_toolchain_archive/);

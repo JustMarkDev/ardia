@@ -101,20 +101,23 @@ execution environment.
   files hash>`, restoring the newest one when the hash changes. Only pushes to `main` save it.
 - `core-rs` keeps its Cargo registry and `target` in the Actions cache, keyed by the toolchain and lockfiles.
 - The GPUI jobs keep their Cargo registry and `target` through `.github/actions/rust-env` and `rust-cache-save`, keyed
-  `<prefix>-rust-<toolchain>-{main-<lockfiles hash>-<UTC day or commit> | pr-<N>-<lockfiles hash>}`. A run restores
+  `<prefix>-rust-<toolchain>-{main-<lockfiles hash>-<UTC day or source tree> | pr-<N>-<lockfiles hash>}`. A run restores
   main's cache of its own lockfile first and then main's newest cache of the same toolchain (`<prefix>-rust-<toolchain>-main-`,
   never a pull request's), so a `Cargo.lock` bump rebuilds only the crates it changed. `rust-env` picks the save policy
   from `RUNNER_ENVIRONMENT`. Blacksmith runners (Linux, macOS and Windows x64) don't report `github-hosted`, so they save on every
-  `main` push (keyed by commit) and on pull requests that change the lockfile. Blacksmith's Linux and Windows runners keep those in
+  new `main` source tree and on pull requests that change the lockfile. Blacksmith's Linux and Windows runners keep those in
   Blacksmith's own cache, and its macOS runners keep them in GitHub's repository cache (30 GB since December 2026).
   GitHub-hosted runners (`windows-11-arm`, `core-rs`) share that cache, so there pull requests only restore, and `main` saves one cache per UTC day and
   lockfile (keyed by day, so concurrent `main` runs race for one entry and the loser skips). The Windows GPUI
   tests compile once in `GPUI Windows (x64) build` on `blacksmith-8vcpu-windows-2025`, which alone restores and saves that cache; its shards unpack the build's archive on free `windows-latest`. The `Caches` workflow keeps only `main`'s newest copy of each, one prefix per architecture
   (`--main-only` and `--newest-only` in `caches.yml`, checked by `scripts/ci/prune-caches.test.mjs`), and deletes the
-  GPUI Linux prefixes outright (`--drop-prefix`), since only Blacksmith saves those now. A full GitHub cache budget turns
-  every save read-only ("Cache reservation failed: You have reached your configured budget"), which is why the
-  `rust-toolchain-v1-Windows-X64` entry never saved; the Linux caches leaving it is what frees that room. The job log's
-  `Cargo cache:` line says what was restored and why the run saves or not.
+  GPUI Linux prefixes outright (`--drop-prefix`), since only Blacksmith saves those now.
+  Paid Windows GPUI test and packaging builds set `cache_toolchain: "false"` so retried rustup runs alongside the
+  Cargo restore. Keep the ARM64 target on the cross-build. The job log's `Cargo cache:` line explains the save decision.
+- On warm focused macOS builds, `attached_macos` overlaps nextest, nonactivating WebKit and headless harnesses.
+  Keep tests that can take focus or show foreground windows in the serial group after the attached harness joins.
+  On cache saves, use Cargo's active artifacts and fingerprints to identify orphan binaries. A focused run omits
+  other valid test binaries, and build-script output directories can contain generated files named like compiler scratch.
 - `scripts/agent/run` on CI restores the Cargo cache the GPUI workflow saved on `main` for the same runner. On
   `ubuntu-24.04` the GPUI Linux job's cache now lives in Blacksmith's cache, out of its reach, so that run builds from
   scratch like it already relinked everything (the GPUI job's linker flag is part of every crate's fingerprint). The

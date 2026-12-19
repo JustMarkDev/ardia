@@ -1226,7 +1226,7 @@ test("Linux deb installs use the weekly distro cache and prefetch both images wh
 });
 
 test("Windows configures Git through the environment and selects the newest working Node 24 for the runner", (t) => {
-  const { jobs } = YAML.parse(workflow("windows.yml"));
+  const { env: gitEnv, jobs } = YAML.parse(workflow("windows.yml"));
   const dir = mkdtempSync(join(tmpdir(), "windows tools "));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const tools = jobs["gpui-x64"].steps.find((step) => step.run?.includes("nohup bash node24.sh"));
@@ -1234,7 +1234,7 @@ test("Windows configures Git through the environment and selects the newest work
   assert.ok(tools);
   for (const id of ["gpui-x64", "gpui-x64-smoke", "gpui-arm64", "gpui-x64-build", "gpui-arm64-build"]) {
     const { steps } = jobs[id];
-    const setup = steps.find((step) => step.run?.includes("GIT_CONFIG_COUNT=4"));
+    const setup = steps.find((step) => step.run?.includes("GIT_CONFIG_COUNT=6"));
     assert.ok(setup && steps.indexOf(setup) < steps.findIndex((step) => step.uses?.startsWith("actions/checkout@")));
     assert.doesNotMatch(setup.run, /git config --(global|system)/);
     if (id === "gpui-x64" || id === "gpui-x64-smoke") {
@@ -1269,9 +1269,9 @@ test("Windows configures Git through the environment and selects the newest work
     assert.equal(result.status, 0, result.stderr);
     assert.equal(readFileSync(env.GITHUB_PATH, "utf8").trim(), expected && join(dir, "node", expected));
     assert.equal(readFileSync(env.GITHUB_OUTPUT, "utf8").trim(), onPath || expected ? "node24=true" : "");
-    const settings = Object.fromEntries(readFileSync(env.GITHUB_ENV, "utf8").trim().split("\n").map((line) => line.split("=")));
+    const settings = { ...gitEnv, ...Object.fromEntries(readFileSync(env.GITHUB_ENV, "utf8").trim().split("\n").map((line) => line.split("="))) };
     assert.deepEqual(Array.from({ length: Number(settings.GIT_CONFIG_COUNT) }, (_, i) => [settings[`GIT_CONFIG_KEY_${i}`], settings[`GIT_CONFIG_VALUE_${i}`]]),
-      [["core.autocrlf", "false"], ["core.fscache", "true"], ["core.preloadindex", "true"], ["checkout.workers", "0"]]);
+      [["http.lowSpeedLimit", "1000"], ["http.lowSpeedTime", "30"], ["core.autocrlf", "false"], ["core.fscache", "true"], ["core.preloadindex", "true"], ["checkout.workers", "0"]]);
   }
 });
 
@@ -1475,29 +1475,35 @@ test("Windows starts Peek after smoke navigation, joins both processes and repor
   }
 });
 
-test("Windows cache saves report the debug tree and preserve Cargo and generated outputs", (t) => {
+for (const os of ["macOS", "Windows"]) test(`${os} cache saves report the debug tree and preserve Cargo and generated outputs`, (t) => {
   const dir = mkdtempSync(join(tmpdir(), "gpui-win-save-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const { steps } = YAML.parse(repoFile(".github/actions/rust-cache-save/action.yml")).runs;
   const prune = steps.find((step) => step.name === "Prune transient Cargo artifacts");
   assert.equal(prune.if, "inputs.save == 'true'");
   const keep = ["deps/host.dll", "deps/test.exe", "deps/libcore.rlib", ".fingerprint/lib", "build/native/out/generated.d"];
-  const drop = ["ardia.d", "ardia.rcgu.o", "ardia.rcgu.obj", "deps/test.pdb"];
+  const drop = ["deps/test.pdb"];
+  if (os === "Windows") drop.push("ardia.d", "ardia.rcgu.o", "ardia.rcgu.obj");
+  else {
+    keep.push("build/demo/123/out/demo-123", "build/demo/123/out/libdemo.dylib", "build/demo/123/fingerprint/test-lib-demo");
+    drop.push("build/demo/123/out/demo.dSYM/symbols");
+  }
   for (const file of [...keep, ...drop]) {
     const path = join(dir, "target/debug", file);
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, file);
   }
   const result = spawnSync("bash", ["-eo", "pipefail", "-c", prune.run], {
-    cwd: dir, encoding: "utf8", env: { ...process.env, HOME: dir, RUNNER_OS: "Windows" },
+    cwd: dir, encoding: "utf8", env: { ...process.env, HOME: dir, RUNNER_OS: os },
   });
   assert.equal(result.status, 0, result.stderr);
+  if (os === "macOS") assert.match(result.stdout, /target\/debug\/build\/demo/);
   for (const file of [...keep, ...drop]) assert.equal(existsSync(join(dir, "target/debug", file)), keep.includes(file), file);
   for (const folder of ["deps", "build", ".fingerprint"]) assert.ok(result.stdout.includes("target/debug/" + folder));
 });
 
-test("GPUI checkouts allow time for retries and pass Git low-speed limits to promisor fetches", (t) => {
-  const { env, jobs } = YAML.parse(workflow("gpui.yml"));
+for (const file of ["gpui.yml", "windows.yml"]) test(`${file} checkouts allow time for retries and pass Git low-speed limits to promisor fetches`, (t) => {
+  const { env, jobs } = YAML.parse(workflow(file));
   const dir = mkdtempSync(join(tmpdir(), "gpui-git-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   for (const [id, job] of Object.entries(jobs)) {

@@ -796,9 +796,6 @@ jobs:
           [ -n "$UNIFY_CRATES" ] && args+=(--unify-crates "$UNIFY_CRATES")
           [ -n "$PRUNE_STALE" ] && args+=("$PRUNE_STALE")
           python3 -I scripts/ci/gpui-tests.py "${args[@]}"
-          if [ -n "$PRUNE_STALE" ] && [ -d target/debug/build ]; then
-            du -sk target/debug/build/* | sort -rn | sed -n '1,12p'
-          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: gpui-report-macos

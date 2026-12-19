@@ -194,6 +194,7 @@ class CoverageTest(unittest.TestCase):
             stack.enter_context(patch.object(gpui, "wait_for_ffmpeg"))
             harness_run = stack.enter_context(patch.object(gpui, "run_harness_binary"))
             prune = stack.enter_context(patch.object(gpui, "prune_stale_artifacts"))
+            compiler = stack.enter_context(patch.object(gpui, "prune_compiler_outputs"))
             gpui.run_macos(packages, macos, run_attached=True, prune_stale=True)
             incomplete = self.write("linux", [], [], shard=(1, 1))
             with self.assertRaisesRegex(ValueError, portable):
@@ -209,6 +210,7 @@ class CoverageTest(unittest.TestCase):
         self.assertEqual(lists, builds)
         self.assertCountEqual(runs, builds)
         prune.assert_called_once_with(active)
+        compiler.assert_called_once_with(gpui.target_root() / "debug", test_artifacts=active, macos=True)
         self.assertEqual(len(active), 1)
         harness_run.assert_called_once()
         selected.add("gpui_platform/attached_macos/@harness")
@@ -1944,7 +1946,7 @@ class RunnerTest(unittest.TestCase):
 
         with contextlib.ExitStack() as stack, contextlib.redirect_stdout(io.StringIO()):
             stack.enter_context(patch.object(gpui, "expected_macos_harnesses", return_value=[]))
-            stack.enter_context(patch.object(gpui, "build_macos_tests", return_value=({}, batches, dict.fromkeys(packages), set())))
+            stack.enter_context(patch.object(gpui, "build_macos_tests", return_value=({}, batches, dict.fromkeys(packages), None)))
             stack.enter_context(patch.object(gpui, "list_nextest", side_effect=listed))
             stack.enter_context(patch.object(gpui, "capture", side_effect=capture))
             stack.enter_context(patch.object(gpui, "start_clippy", side_effect=start))
@@ -1958,14 +1960,20 @@ class RunnerTest(unittest.TestCase):
 
     def test_warm_macos_runs_attached_during_build_and_clippy_during_prebuilt_nextest(self):
         pair = ("gpui_platform", "attached_macos")
+        serial = ("ardia-app", "native_windows")
+        parallel = [("ardia-app", "webkit_native"), ("ardia-app", "webkit_tab_stores"), ("gpui_macos", "window_zoom")]
+        pairs = [pair, serial, *parallel]
         target = ["--test", pair[1]]
-        flags = gpui.package_flags(["ardia-app"], [pair])
+        flags = gpui.package_flags(["ardia-app"], pairs)
         suite = {"package-name": "ardia-app", "binary-name": "ardia_app", "testcases": {"a": {"ignored": False}}}
         selected = {"ardia-app/ardia_app/a"}
         listed = ({"rust-suites": {"app": suite}}, selected.copy(), set(), {}, ["app"])
-        for fail in (None, ValueError, KeyboardInterrupt):
-            with self.subTest(fail=fail), contextlib.ExitStack() as stack, contextlib.redirect_stdout(io.StringIO()):
+        for case, error in (("success", None), ("changed", None), ("nextest", ValueError),
+                            ("interrupt", KeyboardInterrupt), ("attached", ValueError)):
+            with self.subTest(case=case), contextlib.ExitStack() as stack, contextlib.redirect_stdout(io.StringIO()):
                 together = threading.Barrier(2, timeout=5)
+                overlap = threading.Barrier(len(parallel) + 2, timeout=5)
+                finished = threading.Event()
                 self.events.clear()
 
                 def build(packages, expected, *, target_flags, **kwargs):
@@ -1975,50 +1983,105 @@ class RunnerTest(unittest.TestCase):
                     else:
                         self.assertEqual(target_flags, ["--lib", *target])
                         together.wait()
-                    return self.executables(expected), []
+                    built = self.executables(expected)
+                    if case == "changed" and target_flags != target:
+                        built[pair] = (Path("rebuilt"), self.scratch)
+                    return built, []
 
-                def harness(*args):
-                    self.note("attached")
-                    together.wait()
+                def harness(exe, *args, **options):
+                    if exe.name == pair[1]:
+                        self.note("attached")
+                        together.wait()
+                        overlap.wait()
+                        if case == "attached":
+                            raise ValueError("attached failed")
+                        if case in ("nextest", "interrupt"):
+                            self.assertTrue(options["cancelled"].wait(5))
+                        finished.set()
+                    elif exe.name in ("rebuilt", serial[1]):
+                        self.assertTrue(finished.is_set())
+                        self.note(exe.name)
+                    else:
+                        overlap.wait()
                     return ""
 
                 def nextest(args, *rest, **options):
                     self.assertEqual(args[0], "--binaries-metadata")
                     self.assertEqual(Path(args[1]).read_text(), "metadata")
                     self.note("nextest")
-                    if fail:
-                        raise fail("nextest failed")
+                    overlap.wait()
+                    if case in ("nextest", "interrupt"):
+                        raise error("nextest failed")
                     return selected.copy()
 
                 stack.enter_context(patch.dict(os.environ, GPUI_MACOS_WARM="true"))
-                stack.enter_context(patch.object(gpui, "expected_macos_harnesses", return_value=[pair]))
+                stack.enter_context(patch.object(gpui, "expected_macos_harnesses", return_value=pairs))
                 stack.enter_context(patch.object(gpui, "workspace_packages", return_value={}))
                 stack.enter_context(patch.object(gpui, "focused_selectors", return_value={"ardia-app": None}))
                 stack.enter_context(patch.object(gpui, "focused_test_batches", return_value=[
-                    (["ardia-app", pair[0]], ["--lib", *target], [pair]),
+                    (["ardia-app", pair[0]], ["--lib", *target], pairs),
                 ]))
                 stack.enter_context(patch.object(gpui, "build_all_tests", side_effect=build))
-                stack.enter_context(patch.object(gpui, "wait_for_ffmpeg", side_effect=lambda: self.note("ffmpeg")))
+                stack.enter_context(patch.object(gpui, "wait_for_ffmpeg", side_effect=lambda cancelled: self.note("ffmpeg")))
                 stack.enter_context(patch.object(gpui, "run_harness_binary", side_effect=harness))
                 stack.enter_context(patch.object(gpui, "list_nextest", return_value=listed))
                 metadata = stack.enter_context(patch.object(gpui, "capture", return_value="metadata"))
                 stack.enter_context(patch.object(gpui, "run_nextest", side_effect=nextest))
                 stack.enter_context(patch.object(gpui, "start_clippy", side_effect=lambda pkgs: self.note("clippy") or "lint"))
                 finish = stack.enter_context(patch.object(gpui, "finish_clippy"))
-                output = self.scratch / f"warm-{fail.__name__ if fail else 'success'}.json"
-                with self.assertRaisesRegex(fail, "nextest failed") if fail else contextlib.nullcontext():
+                output = self.scratch / f"warm-{case}.json"
+                message = "attached failed" if case == "attached" else "nextest failed"
+                with self.assertRaisesRegex(error, message) if error else contextlib.nullcontext():
                     gpui.run_macos(["ardia-app"], output, run_attached=True, macos_clippy=True)
                 metadata.assert_called_once_with([
                     "cargo", "nextest", "list", *gpui.cargo_profile_flags(), "--locked", *flags, "--lib", *target,
                     "--list-type", "binaries-only", "--message-format", "json",
                 ])
-                self.assertEqual(self.events, ["prebuild", "ffmpeg", "attached", "clippy", "nextest"])
-                if fail:
+                expected = ["prebuild", "ffmpeg", "attached", "clippy", "nextest"]
+                if case == "changed":
+                    expected.append("rebuilt")
+                if not error:
+                    expected.append(serial[1])
+                self.assertEqual(self.events, expected)
+                self.assertEqual(finished.is_set(), case != "attached")
+                if error:
                     finish.assert_called_once_with("lint", cancel=True)
                     self.assertFalse(output.exists())
                 else:
                     finish.assert_called_once_with("lint")
-                    self.assertCountEqual(json.loads(output.read_text())["passed"], [*selected, "gpui_platform/attached_macos/@harness"])
+                    self.assertCountEqual(json.loads(output.read_text())["passed"], [*selected, *(f"{pkg}/{name}/@harness" for pkg, name in pairs)])
+
+    def test_macos_listing_failure_cancels_attached_even_during_spawn(self):
+        pair = ("gpui_platform", "attached_macos")
+        spawning = threading.Event()
+        cancelled = threading.Event()
+        executable = self.executables([pair])[pair]
+
+        def built(packages, harnesses, all_tests, unify, active, start):
+            return {pair: executable}, [[]], {}, (executable, start(executable))
+
+        def listing(*args, **kwargs):
+            self.assertTrue(spawning.wait(5))
+            raise ValueError("listing failed")
+
+        def spawn(*args, **kwargs):
+            spawning.set()
+            self.assertTrue(cancelled.wait(5))
+            return process
+
+        with contextlib.ExitStack() as stack, contextlib.redirect_stdout(io.StringIO()):
+            stack.enter_context(patch.object(gpui, "expected_macos_harnesses", return_value=[pair]))
+            stack.enter_context(patch.object(gpui, "build_macos_tests", side_effect=built))
+            stack.enter_context(patch.object(gpui, "standard_nextest_filter", return_value=""))
+            stack.enter_context(patch.object(gpui, "wait_for_ffmpeg"))
+            stack.enter_context(patch.object(gpui, "list_nextest", side_effect=listing))
+            process = stack.enter_context(patch.object(subprocess, "Popen", side_effect=spawn)).return_value
+            kill = stack.enter_context(patch.object(gpui, "kill_test_tree"))
+            stack.enter_context(patch.object(gpui, "stop_active_processes", side_effect=cancelled.set))
+            with self.assertRaisesRegex(ValueError, "listing failed"):
+                gpui.run_macos(["ardia-app"], self.scratch / "failed.json", run_attached=True)
+            kill.assert_called_once_with(process)
+            self.assertNotIn(process, gpui.ACTIVE_PROCESSES)
 
     def test_macos_follow_up_scheduling_and_timeout(self):
         pair = ("ardia-ui", "scale")
@@ -4371,9 +4434,9 @@ class WindowsArchiveTest(unittest.TestCase):
         library = self.put(orphan.with_suffix(".rlib"))
         link = orphan.parent / "linked-0000000000000002.exe"
         link.symlink_to(active)
-        gpui.prune_windows_compiler_outputs(self.target)
+        gpui.prune_compiler_outputs(self.target)
         self.assertTrue(orphan.exists())
-        gpui.prune_windows_compiler_outputs(self.target, test_artifacts={active, protected.parent})
+        gpui.prune_compiler_outputs(self.target, test_artifacts={active, protected.parent})
         for path in (orphan, empty):
             self.assertFalse(path.exists(), path)
         for path in (active, generated, legacy, unknown, protected, helper, mismatch, library, link):
@@ -4390,7 +4453,7 @@ class WindowsArchiveTest(unittest.TestCase):
             output = io.StringIO()
             with patch.dict(os.environ, CARGO_INCREMENTAL=incremental, CARGO_PROFILE_TEST_DEBUG=debug), \
                     contextlib.redirect_stdout(output):
-                gpui.prune_windows_compiler_outputs(self.target, test_artifacts={exe, *sidecars})
+                gpui.prune_compiler_outputs(self.target, test_artifacts={exe, *sidecars})
             self.assertIn("retained other: .lib 1.0 MiB", output.getvalue())
             for path in sidecars:
                 self.assertEqual(path.exists(), incremental != "0" or debug != "0")
@@ -4412,18 +4475,51 @@ class WindowsArchiveTest(unittest.TestCase):
         alias = self.put(deps / "demo-0000000000000006.exe")
         active.write_bytes(b"x" * 2**20)
         orphan.write_bytes(b"x" * 2**19)
-        gpui.prune_windows_compiler_outputs(self.target)
+        gpui.prune_compiler_outputs(self.target)
         self.assertTrue(orphan.exists())
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
-            gpui.prune_windows_compiler_outputs(self.target, test_artifacts={active, linked})
+            gpui.prune_compiler_outputs(self.target, test_artifacts={active, linked})
         self.assertIn("1.0 MiB active, 0.5 MiB orphaned and removed", output.getvalue())
         self.assertIn("retained inactive .exe", output.getvalue())
         self.assertFalse(orphan.exists())
         for path in (active, untouched, linked, symlink, untracked, nested, alias):
             self.assertTrue(path.exists(), path)
 
+    def test_macos_prunes_only_unowned_executables_and_compiler_scratch(self):
+        deps = self.target / "deps"
+        active, other, orphan, data = [self.put(deps / f"demo-{i:016x}") for i in range(1, 5)]
+        fingerprint = self.put(self.target / f".fingerprint/other-{2:016x}/test-lib-other")
+        nested = self.put(self.target / f"build/demo/{5:016x}/out/demo-{5:016x}")
+        generated = self.put(self.target / f"build/demo/{6:016x}/out/demo-{6:016x}")
+        self.put(generated.parent.parent / "run/stdout")
+        live = self.cargo_unit("demo", 7, "test-lib-demo")
+        helper = self.put(nested.parent / "helper")
+        script = self.cargo_unit("demo", 9, "run-build-script-build")
+        link = deps / f"demo-{8:016x}"
+        link.symlink_to(active)
+        for path in (active, other, orphan, nested, generated, live, helper):
+            path.chmod(0o755)
+        keep = [active, other, data, fingerprint, generated, live, helper, link, self.put(generated.with_suffix(".d"))]
+        keep.append(self.put(script.with_suffix(".d")))
+        keep.extend(self.put(live.with_suffix(ext)) for ext in (".rlib", ".rmeta", ".dylib"))
+        drop = [orphan, nested, self.put(self.target / "demo.d"), self.put(active.with_suffix(".d")),
+                self.put(live.with_suffix(".rcgu.o"))]
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            gpui.prune_compiler_outputs(self.target, test_artifacts={active}, macos=True)
+        for path in keep + drop:
+            self.assertEqual(path.exists(), path in keep, path)
+        self.assertIn("macOS compiler outputs", output.getvalue())
+        self.assertIn("macOS retained inactive executables", output.getvalue())
+        self.assertIn("orphaned and removed", output.getvalue())
+
     def test_windows_compiler_pruning_keeps_host_library_tests_and_build_script_outputs_fresh(self):
+        self.check_compiler_cache(macos=False)
+
+    def test_macos_compiler_pruning_keeps_host_library_tests_and_build_script_outputs_fresh(self):
+        self.check_compiler_cache(macos=True)
+
+    def check_compiler_cache(self, *, macos):
         manifest = self.put("Cargo.toml", (
             '[package]\nname="ardia-app-host"\nversion="0.1.0"\nedition="2021"\n'
             '[lib]\ncrate-type=["cdylib","rlib"]\n'
@@ -4451,7 +4547,7 @@ class WindowsArchiveTest(unittest.TestCase):
             disposable.append(self.put("target/debug/deps/demo.rcgu.obj"))
             self.assertGreater(len(disposable), 1)
             gpui.prune_orphaned_build_units(self.target, float("inf"))
-            gpui.prune_windows_compiler_outputs(self.target, test_artifacts=active)
+            gpui.prune_compiler_outputs(self.target, test_artifacts=active, macos=macos)
             self.assertTrue(generated.exists())
             self.assertFalse(any(path.exists() for path in disposable))
             for path in active:
@@ -4460,7 +4556,6 @@ class WindowsArchiveTest(unittest.TestCase):
             for record in warm:
                 if record["reason"] == "compiler-artifact":
                     self.assertTrue(record["fresh"], record)
-
     def test_cargo_recreates_standalone_app_without_relinking_on_warm_test_build(self):
         manifest = self.put("Cargo.toml", (
             '[package]\nname="ardia-app"\nversion="0.1.0"\nedition="2021"\n'
