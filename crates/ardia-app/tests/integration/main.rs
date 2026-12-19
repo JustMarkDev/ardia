@@ -6,6 +6,8 @@ mod apply_moves;
 mod capture_target;
 mod content_blocker;
 mod coordinator;
+#[cfg(debug_assertions)]
+mod dev_hot_tokens;
 mod download_watch;
 mod drain;
 mod drain_store_stuck;

@@ -498,6 +498,9 @@ class DiscoveryTest(unittest.TestCase):
         ))
         app_selectors = gpui.discover_selectors("ardia-app")
         self.assertTrue(gpui.is_selected(
+            app_selectors, "integration", "dev_hot_tokens::a_saved_tokens_file_applies_and_wakes_a_reload_within_the_ceiling",
+        ))
+        self.assertTrue(gpui.is_selected(
             app_selectors, "ardia_app",
             "control_peer::macos::a_failed_lookup_with_a_null_pointer_is_an_unknown_peer_and_releases_nothing",
         ))

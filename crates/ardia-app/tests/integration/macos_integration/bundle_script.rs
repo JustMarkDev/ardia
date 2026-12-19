@@ -15,11 +15,15 @@ fn target_dir() -> PathBuf {
 }
 
 fn run(args: &[&str], cwd: &Path) -> Output {
+    run_with_target(args, cwd, &target_dir())
+}
+
+fn run_with_target(args: &[&str], cwd: &Path, target: &Path) -> Output {
     Command::new("bash")
         .arg(script())
         .args(args)
         .current_dir(cwd)
-        .env("CARGO_TARGET_DIR", target_dir())
+        .env("CARGO_TARGET_DIR", target)
         .env_remove("ARDIACORE_FRAMEWORK")
         .output()
         .expect("bash runs the script")
@@ -57,21 +61,39 @@ fn leftovers(out: &Path) -> Vec<String> {
 #[test]
 fn two_builds_into_one_folder_both_finish_with_a_signed_app() {
     let scratch = tempfile::tempdir().unwrap();
-    let out = scratch.path().join("shared");
-    let target = out.to_str().unwrap().to_owned();
-    let builds: Vec<_> = (0..2)
-        .map(|_| {
-            let target = target.clone();
-            let cwd = scratch.path().to_path_buf();
-            std::thread::spawn(move || {
-                run(&["--skip-build", "--no-framework", "--out", &target], &cwd)
-            })
-        })
-        .collect();
-    for build in builds {
-        let output = build.join().unwrap();
-        assert!(output.status.success(), "{}", text(&output));
+    let target = scratch.path().join("target");
+    std::fs::create_dir_all(target.join("debug")).unwrap();
+    let fixture = Command::new("lipo")
+        .args(["/usr/bin/true", "-thin", "x86_64", "-output"])
+        .arg(target.join("debug/ardia"))
+        .output()
+        .unwrap();
+    assert!(fixture.status.success(), "{}", text(&fixture));
+    for cache in [
+        "gpui-app-icon",
+        "gpui-ubo",
+        "gpui-ubol-webkit",
+        "gpui-hsts-preload",
+    ] {
+        let shared = target_dir().join(cache);
+        std::fs::create_dir_all(&shared).unwrap();
+        std::os::unix::fs::symlink(shared, target.join(cache)).unwrap();
     }
+    let out = scratch.path().join("shared");
+    let args = [
+        "--skip-build",
+        "--no-framework",
+        "--out",
+        out.to_str().unwrap(),
+    ];
+    std::thread::scope(|scope| {
+        let builds =
+            [(); 2].map(|_| scope.spawn(|| run_with_target(&args, scratch.path(), &target)));
+        for build in builds {
+            let output = build.join().unwrap();
+            assert!(output.status.success(), "{}", text(&output));
+        }
+    });
     let app = out.join("Ardia.app");
     assert!(app.join("Contents/MacOS/ardia").is_file());
     assert!(

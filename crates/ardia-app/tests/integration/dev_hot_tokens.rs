@@ -1,5 +1,3 @@
-#![cfg(debug_assertions)]
-
 use std::sync::Arc;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -160,7 +158,26 @@ fn call(
 #[test]
 fn dev_tokens_set_applies_and_reloads_windows_within_the_ceiling() {
     let _alone = ONE_AT_A_TIME.lock();
-    unsafe { std::env::set_var(dev_hot_tokens::SWITCH, "1") };
+    if std::env::var(dev_hot_tokens::SWITCH).as_deref() != Ok("1") {
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "dev_hot_tokens::dev_tokens_set_applies_and_reloads_windows_within_the_ceiling",
+                "--nocapture",
+            ])
+            .env(dev_hot_tokens::SWITCH, "1")
+            .output()
+            .unwrap();
+        let report = String::from_utf8_lossy(&child.stdout);
+        print!("{report}");
+        assert!(
+            child.status.success(),
+            "{}",
+            String::from_utf8_lossy(&child.stderr)
+        );
+        assert!(report.contains("1 passed"), "{report}");
+        return;
+    }
     let app = coordinator();
     let mut cx = gpui::TestAppContext::single();
     cx.update(dev_hot_tokens::start_relay);

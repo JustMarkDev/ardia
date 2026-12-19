@@ -2702,7 +2702,7 @@
         "crates/ardia-app/src/control_ops/dev.rs#pub fn refusal",
         "crates/ardia-app/src/dev_hot_tokens/mod.rs#pub fn allowed",
         "crates/ardia-app/src/dev_hot_tokens/tests.rs#fn dev_tokens_methods_are_refused_without_the_hot_reload_switch",
-        "crates/ardia-app/tests/dev_hot_tokens.rs#fn dev_tokens_set_applies_and_reloads_windows_within_the_ceiling"
+        "crates/ardia-app/tests/integration/dev_hot_tokens.rs#fn dev_tokens_set_applies_and_reloads_windows_within_the_ceiling"
       ],
       "count": 3
     },

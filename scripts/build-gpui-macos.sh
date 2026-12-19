@@ -643,7 +643,9 @@ fi
 staging="$staging_root/Ardia.app"
 contents="$staging/Contents"
 run mkdir -p "$contents/MacOS" "$contents/Frameworks" "$contents/Resources"
-run cp "$binary" "$contents/MacOS/ardia"
+if [[ $dry -eq 1 ]] || ! cp -c "$binary" "$contents/MacOS/ardia" 2>/dev/null; then
+  run cp "$binary" "$contents/MacOS/ardia"
+fi
 for shim in libardia_translate.dylib libardia_popovers.dylib; do
   shim_dylib="$(dirname "$binary")/$shim"
   if [[ -f "$shim_dylib" ]]; then
