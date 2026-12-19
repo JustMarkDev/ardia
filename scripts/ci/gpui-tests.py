@@ -1842,7 +1842,7 @@ def linux_libtest_jobs(standard, packages):
 
 def macos_libtest_jobs(standard, packages, *, focused=False, selectors=None):
     if focused and selectors is None:
-        selectors = focused_selectors(packages, (), "macos", MACOS_ONLY_TEST_CRATES)
+        selectors = focused_selectors(packages, "macos", MACOS_ONLY_TEST_CRATES)
     return unix_libtest_jobs(standard, packages, macos=True, selectors=selectors if focused else None)
 
 
@@ -2384,7 +2384,24 @@ def windows_tests_manifest(packages, harnesses, executables, standard, doctests,
 LIBRARY_KINDS = {"lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"}
 
 
-def focused_named_batches(workspace, unified, named, *, include_lib, platform, root):
+def test_feature_packages(unify_packages):
+    return {"ardia-test-features"} if unify_packages else set()
+
+
+def build_scoped_tests(packages, harnesses, unify_packages, *, require_translate_shim=False, **options):
+    features = test_feature_packages(unify_packages)
+    external = [pair for pair in harnesses if features and pair[0] not in packages]
+    selected = [pair for pair in harnesses if pair not in external]
+    flags = package_flags(set(packages) | features, selected)
+    executables, standard = build_all_tests(flags, selected, require_translate_shim=require_translate_shim, **options)
+    if external:
+        targets = [arg for _, name in external for arg in ("--test", name)]
+        built, _ = build_all_tests(package_flags(features, external), external, target_flags=targets, **options)
+        executables.update((pair, built[pair]) for pair in external)
+    return executables, standard, flags
+
+
+def focused_named_batches(workspace, unified, named, *, library_scope, platform, root):
     targets = set().union(*named.values())
     blocked = {pair: set() for pair in targets}
     disabled_libs = set()
@@ -2410,14 +2427,14 @@ def focused_named_batches(workspace, unified, named, *, include_lib, platform, r
                 ):
                     blocked[pair].add(pkg)
 
-    batches = {frozenset(unified - disabled_libs): [("--lib",)]} if include_lib else {}
+    batches = {frozenset(library_scope - disabled_libs): [("--lib",)]} if library_scope else {}
     for pair in sorted(targets):
         batch = frozenset(unified - blocked[pair])
         batches.setdefault(batch, []).append(pair)
     return batches
 
 
-def focused_test_batches(workspace, packages, harnesses, selectors, *, platform, root=REPO):
+def focused_test_batches(workspace, packages, harnesses, selectors, *, platform, root=REPO, unify_packages=()):
     allowed = set(packages)
     libs = set()
     defaults = set()
@@ -2455,30 +2472,34 @@ def focused_test_batches(workspace, packages, harnesses, selectors, *, platform,
     unified.update(libs, named)
     if defaults:
         yield frozenset(defaults), [], [pair for pair in harnesses if pair[0] in defaults]
-    batches = focused_named_batches(workspace, unified, named, include_lib=bool(libs & allowed), platform=platform, root=root)
+    features = test_feature_packages(unify_packages)
+    library_scope = unified & allowed if features else unified
+    batches = focused_named_batches(
+        workspace, unified, named, library_scope=library_scope if libs & allowed else set(), platform=platform, root=root,
+    )
     for batch, targets in batches.items():
         expected = [pair for pair in harnesses if pair[0] in batch and ("--test", pair[1]) in targets]
-        yield batch, [arg for target in targets for arg in target], expected
+        yield batch | features, [arg for target in targets for arg in target], expected
 
 
-def focused_selectors(packages, unify_packages, platform, native, *, root=REPO):
+def focused_selectors(packages, platform, native, *, root=REPO):
     return {
         pkg: None if pkg in native else discover_selectors(pkg, root=root, platform=platform)
-        for pkg in sorted(set(packages) | set(unify_packages or ()))
+        for pkg in sorted(set(packages))
     }
 
 
 def build_focused_windows_tests(packages, harnesses, *, unify_packages=(), portable_packages=(), root=REPO, **options):
     workspace = workspace_packages()
     manifest_names = workspace_manifest_names(workspace)
-    selectors = focused_selectors(packages, unify_packages, "windows", {"gpui_windows", *portable_packages}, root=root)
+    selectors = focused_selectors(packages, "windows", {"gpui_windows", *portable_packages}, root=root)
     standard = []
     executables = {}
     allowed = set(packages)
     library_packages = set(portable_packages)
     runtime = options.get("runtime")
     for batch, targets, expected in focused_test_batches(
-        workspace, packages, harnesses, selectors, platform="windows", root=root,
+        workspace, packages, harnesses, selectors, platform="windows", root=root, unify_packages=unify_packages,
     ):
         flags = package_flags(batch, [pair for pair in WINDOWS_HARNESSES if pair[0] in batch])
         if not targets or "--lib" in targets:
@@ -2514,7 +2535,7 @@ def windows_test_scope(packages, run_harnesses, portable_packages, root=REPO):
 
 
 def portable_windows_tests(standard, packages, root):
-    selectors = focused_selectors(packages, (), "windows", {"gpui_windows"}, root=root)
+    selectors = focused_selectors(packages, "windows", {"gpui_windows"}, root=root)
     return {
         exe for pkg, target, _, exe, _ in standard
         if pkg in selectors and not focused_target(selectors[pkg], target)
@@ -2550,9 +2571,7 @@ def build_windows_tests(
             packages, harnesses, unify_packages=extra_packages, portable_packages=portable_packages, root=root, **options,
         )
     else:
-        build_harnesses = windows_harnesses("all") if extra_packages else harnesses
-        pkg_flags = package_flags(allowed | extra_packages, build_harnesses)
-        executables, standard = build_all_tests(pkg_flags, harnesses, **options)
+        executables, standard, pkg_flags = build_scoped_tests(packages, harnesses, extra_packages, **options)
     custom = {(pkg, target) for pkg in runtime_pkgs for target in manifest_custom_harnesses(pkg, root=root)}
     dead_harnesses = {
         exe for pair, (exe, _) in executables.items()
@@ -2818,20 +2837,21 @@ def headless_lanes(executables, headless):
 
 def build_macos_tests(packages, harnesses, all_tests, unify_packages, active, start_attached):
     if all_tests:
-        flags = package_flags(set(packages) | set(unify_packages or ()), harnesses)
-        executables, standard = build_all_tests(
-            flags, harnesses, require_translate_shim=("ardia-app" in packages), active_artifacts=active,
+        executables, standard, _ = build_scoped_tests(
+            packages, harnesses, unify_packages, require_translate_shim=("ardia-app" in packages), active_artifacts=active,
         )
         return executables, standard, {}, None
 
     workspace = workspace_packages()
     manifest_names = workspace_manifest_names(workspace)
-    selectors = focused_selectors(packages, unify_packages, "macos", MACOS_ONLY_TEST_CRATES)
+    selectors = focused_selectors(packages, "macos", MACOS_ONLY_TEST_CRATES)
     executables = {}
     standard = []
     pending = None
     pair = ("gpui_platform", "attached_macos")
-    for batch, targets, expected in focused_test_batches(workspace, packages, harnesses, selectors, platform="macos"):
+    for batch, targets, expected in focused_test_batches(
+        workspace, packages, harnesses, selectors, platform="macos", unify_packages=unify_packages,
+    ):
         flags = package_flags(batch, expected)
         if pair in expected and "ardia-app" in batch and os.environ.get("GPUI_MACOS_WARM") == "true" and pending is None:
             early, _ = build_all_tests(

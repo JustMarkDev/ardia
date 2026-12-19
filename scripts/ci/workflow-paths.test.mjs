@@ -401,7 +401,7 @@ test("GPUI bundles can reuse native main artifacts and still save their own PR c
   const check = bundle.steps[bundle.steps.findIndex((step) => step.id === "env") + 1];
   assert.equal(check.name, "Check cached Metal shaders");
   assert.equal(check.run, macos.steps.find((step) => step.name === check.name).run);
-  assert.equal(check.env.MAIN_LOCK_HIT, "${{ steps.env.outputs.main_lock_hit == 'true' || steps.env.outputs.fallback_lock_hit == 'true' }}");
+  assert.doesNotMatch(check.run, /MAIN_LOCK_HIT/);
   assert.equal(check.env.XCODE, "${{ steps.env.outputs.xcode_build }}");
   assert.equal(check.env.METAL_STAMP, "target/gpui-metal-inputs.sha256");
   const save = bundle.steps.find((step) => step.uses === "./.github/actions/rust-cache-save");
@@ -1045,7 +1045,7 @@ test("Mac release builds overlap engine and Metal setup and join both before arc
     assert.equal(prepare.if, steps[index("save-gpui-cache")].if);
     assert.match(prepare.if, /success\(\).*steps.gpui-cache.outputs.cache-hit != 'true'/);
     assert.equal(prepare.env.XCODE, metal.env.XCODE);
-    for (const [step, command] of [[metal, "verify"], [prepare, "record"]]) {
+    for (const [step, command] of [[metal, "cached"], [prepare, "record"]]) {
       assert.ok(step.run.includes('metal-inputs.py ' + command + ' "$GPUI_TARGET_DIR/gpui-metal-inputs.sha256" --root "$GPUI_TREE" --profile "$METAL_PROFILE"'));
     }
   }
@@ -1776,7 +1776,7 @@ test("macOS and Windows check out the build tree alongside cache restore and joi
     assert.equal(steps[restore].with.restore_times, "false");
     assert.equal(steps[finish].if, steps[start].if);
     if (job === macos) {
-      const check = steps.findIndex((step) => step.run?.includes("metal-inputs.py verify"));
+      const check = steps.findIndex((step) => step.run?.includes("metal-inputs.py cached"));
       assert.ok(finish < check && check < build);
       assert.equal(steps[restore].with.metal, "if-needed");
       assert.equal(steps[check].env.XCODE, "${{ steps.env.outputs.xcode_build }}");
@@ -1970,7 +1970,8 @@ test("GPUI Windows overlaps bounded Defender setup with checkout and the shard d
   const rust = steps.findIndex((step) => step.uses === "./.github/actions/rust-env");
   assert.ok(start >= 0 && start < checkout && checkout < wait && wait < rust);
   assert.equal(steps[start].shell, "bash");
-  assert.equal(steps[start].if, "runner.environment == 'github-hosted'");
+  assert.equal(steps[start].if, undefined);
+  assert.equal(jobs["windows-build"]["runs-on"], "blacksmith-8vcpu-windows-2025");
   assert.equal(steps[wait].if, steps[start].if);
   assert.equal(jobs.windows["runs-on"], "windows-latest");
   assert.match(steps[start].run, /Get-Service WinDefend.*Status -ne "Running".*\s+"Windows Defender is not running"\s+return/);

@@ -830,9 +830,8 @@ jobs:
         env:
           XCODE: ${{ steps.env.outputs.xcode_build }}
           METAL_STAMP: ${{ steps.env.outputs.metal_stamp }}
-          MAIN_LOCK_HIT: ${{ steps.env.outputs.main_lock_hit }}
         run: &check-metal |
-          if [[ "$MAIN_LOCK_HIT" != true || ! -x scripts/ci/metal-fallback/xcrun ]] || ! python3 -I scripts/ci/metal-inputs.py verify "$METAL_STAMP"; then
+          if [[ ! -x scripts/ci/metal-fallback/xcrun ]] || ! python3 -I scripts/ci/metal-inputs.py cached "$METAL_STAMP"; then
             scripts/ci/metal-toolchain.sh
           else
             echo "$GITHUB_WORKSPACE/scripts/ci/metal-fallback" >> "$GITHUB_PATH"
@@ -961,7 +960,6 @@ jobs:
         env:
           XCODE: ${{ steps.env.outputs.xcode_build }}
           METAL_STAMP: &bundle-metal-stamp target/gpui-metal-inputs.sha256
-          MAIN_LOCK_HIT: ${{ steps.env.outputs.main_lock_hit == 'true' || steps.env.outputs.fallback_lock_hit == 'true' }}
         run: *check-metal
       - run: GPUI_CHECKS_OUT="$RUNNER_TEMP/gpui-app" scripts/gpui-checks.sh bundle
       - name: Package the app as a dmg
@@ -1217,7 +1215,6 @@ jobs:
     steps:
       - &start-defender
         name: Start Windows Defender exclusions
-        if: runner.environment == 'github-hosted'
         shell: bash
         run: |
           trap 'echo "::warning::Could not start Defender setup"; exit 0' ERR
@@ -1321,7 +1318,6 @@ jobs:
         run: *expand-sources
       - &join-defender
         name: Wait for Windows Defender exclusions
-        if: runner.environment == 'github-hosted'
         shell: bash
         run: |
           trap 'echo "::warning::Defender setup unavailable"; exit 0' ERR

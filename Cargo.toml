@@ -26,6 +26,7 @@ members = [
   "crates/ardia-mobile",
   "crates/ardia-uniffi-bindgen",
   "crates/ardia-hotpatch",
+  "crates/ardia-test-features",
   "crates/ardia-dev-dylib",
   "third_party/gpui/gpui",
   "third_party/gpui/gpui_macos",

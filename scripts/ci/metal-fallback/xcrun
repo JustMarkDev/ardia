@@ -1,6 +1,20 @@
 #!/bin/bash
 set -eu
-if [[ ${1:-} == -sdk && ${3:-} == metal ]]; then
-  "$GITHUB_WORKSPACE/scripts/ci/metal-toolchain.sh"
+if [[ ${1:-} == -sdk && ( ${3:-} == metal || ${3:-} == metallib ) && ! -f "$RUNNER_TEMP/metal-toolchain.ready" ]]; then
+  python3 -I - "$RUNNER_TEMP" "$GITHUB_WORKSPACE/scripts/ci/metal-toolchain.sh" >&2 <<'PY'
+import fcntl
+from pathlib import Path
+import subprocess
+import sys
+
+ready = Path(sys.argv[1]) / "metal-toolchain.ready"
+with ready.with_suffix(".lock").open("a") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    if not ready.is_file():
+        result = subprocess.run([sys.argv[2]], pass_fds=(lock.fileno(),))
+        if result.returncode:
+            sys.exit(result.returncode)
+        ready.touch()
+PY
 fi
 exec /usr/bin/xcrun "$@"

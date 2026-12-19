@@ -232,12 +232,12 @@ done
 echo "$url" >> "$STUB_LOG/curl.log"
 echo "$max" >> "$STUB_LOG/curl-max-time.log"
 if [ -n "\${STUB_CURL_STALL:-}" ]; then
-  if [ -f "$STUB_LOG/curl-failed-once" ]; then
+  if [ -f "\${out%/*}/curl-failed-once" ]; then
     wait_for="$(awk -v s="$STUB_CURL_STALL" -v m="$max" 'BEGIN { print (s + 0 < m + 0) ? s : m }')"
-    sleep "$wait_for"
+    staging="\${out%/*}" sleep "$wait_for"
     exit 28
   fi
-  touch "$STUB_LOG/curl-failed-once"
+  touch "\${out%/*}/curl-failed-once"
   exit 22
 fi
 source="$CURL_FIXTURES/\${url##*/}"
@@ -573,19 +573,30 @@ test("appcast.sh: the fetch budgets are whole decimal seconds, a download needs 
 test("appcast.sh: a retry gets only what's left of the budget, so stalls can't overrun it", () => {
   const live = lengthsMatch(published);
   const h = harness({ version: "0.3.1", build: 25, base: feed(live), fixtures: servedZips(live) });
+  const clock = join(h.log, "clock.sh");
+  writeFileSync(clock, `
+perl() {
+  if [ -n "\${staging:-}" ] && [ -f "$staging/ms" ]; then cat "$staging/ms"; else echo 0; fi
+}
+sleep() {
+  awk -v now="$(perl)" -v delay="$1" 'BEGIN { printf "%.0f", now + delay * 1000 }' > "$staging/ms"
+}
+`);
   const started = Date.now();
   const { status, out } = h.run({
+    BASH_ENV: clock,
     APPCAST_TEST_FRACTIONAL_SECONDS: "1",
     APPCAST_DELTA_FETCH_SECONDS: "0.80",
     APPCAST_DELTA_FETCH_MIN_SECONDS: "0.50",
     APPCAST_DELTA_FETCH_PAUSE_SECONDS: "0.05",
-    STUB_CURL_STALL: "0.25",
+    STUB_CURL_STALL: "0.26",
   });
   const seconds = (Date.now() - started) / 1000;
   assert.equal(status, 0, out);
   assert.ok(seconds < 10, `took ${seconds} s`);
   const limits = readFileSync(join(h.log, "curl-max-time.log"), "utf8").trim().split("\n").map(Number);
   assert.ok(limits.length >= 2 && limits.length <= 4, `each attempt starts only with 0.50 s or more left: ${limits}`);
+  assert.deepEqual(limits.toSorted(), [0.75, 0.75, 0.80, 0.80]);
   assert.ok(limits.every((limit) => limit >= 0.50 && limit <= 0.80), `every attempt stays within the remaining budget: ${limits}`);
   assert.ok(Math.min(...limits) <= Math.max(...limits) - 0.04, `a retry gets only what's left: ${limits}`);
   assert.match(out, /warning: out of time for earlier zips/);

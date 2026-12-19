@@ -597,7 +597,7 @@ jobs:
           set -euo pipefail
           . .github/release/mac-setup.sh
           if [[ -n "$MATCHED" && -x scripts/ci/metal-fallback/xcrun ]] &&
-            python3 -I scripts/ci/metal-inputs.py verify "$GPUI_TARGET_DIR/gpui-metal-inputs.sha256" --root "$GPUI_TREE" --profile "$METAL_PROFILE"; then
+            python3 -I scripts/ci/metal-inputs.py cached "$GPUI_TARGET_DIR/gpui-metal-inputs.sha256" --root "$GPUI_TREE" --profile "$METAL_PROFILE"; then
             echo "$GITHUB_WORKSPACE/scripts/ci/metal-fallback" >> "$GITHUB_PATH"
             echo 0 > "$prep/metal.rc"
           else

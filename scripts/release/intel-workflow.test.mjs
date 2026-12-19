@@ -189,7 +189,7 @@ test("release Cargo caches scope on main, fall back to main read-only, and hash 
       const metal = steps.find((s) => s.id === "metal");
       for (const s of [hashStep, rust, start, restore, metal, save]) assert.match(s.if, /steps.engine.outputs.available == 'true'/);
       assert.ok(steps.indexOf(rust) < steps.indexOf(start) && steps.indexOf(start) < steps.indexOf(restore));
-      assert.match(metal.run, /metal-inputs.py verify/);
+      assert.match(metal.run, /metal-inputs.py cached/);
       assert.equal(jobs[name].env.METAL_PROFILE, "x86_64-apple-darwin/release");
       assert.equal(rust.with["restore-keys"], toolchainKey("host"));
       assert.equal(rustSave.with.key, "${{ steps.rustup-cache.outputs.cache-primary-key }}");

@@ -124,7 +124,7 @@ runs:
           echo "main_scope=$main_scope"
         } >> "$GITHUB_OUTPUT"
     - name: Exclude Rust and the workspace from Windows Defender
-      if: runner.os == 'Windows' && runner.environment == 'github-hosted'
+      if: runner.os == 'Windows'
       shell: powershell
       run: |
         if ((Get-Service WinDefend -ErrorAction SilentlyContinue).Status -ne "Running") {

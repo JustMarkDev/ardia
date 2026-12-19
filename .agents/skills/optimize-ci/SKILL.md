@@ -48,7 +48,7 @@ Work top-down from the audit's Pareto table:
 1. **Overlap serial setup**: Start independent downloads (`scripts/ci/metal-toolchain.sh`, `brew install`, `sdkmanager`, `rustup`, `docker pull`) in the background before `actions/cache/restore` and join before first use.
 2. **Parallelize independent verification**: Run smoke tests, distro install tests (`deb`, `rpm`, `flatpak`, `flathub-lint`), and DMG packaging/notarization concurrently instead of serially.
 3. **Shard long free-runner suites**: Split multi-minute CPU-bound suites across free `ubuntu-24.04` or `windows-latest` runners (`--shard i/N`) with a verification aggregator.
-4. **Windows Defender exclusions**: Run `Add-MpPreference` before `actions/checkout` on GitHub-hosted `windows-latest` runners (Blacksmith Windows 2025 images do not ship Defender).
+4. **Windows Defender exclusions**: Start GPUI exclusions before checkout on both GitHub-hosted and Blacksmith Windows. Check the WinDefend service at runtime and keep unavailable exclusions non-fatal.
 5. **Check cache hit lines**: Inspect `Cargo cache: restored ...` and `Cache not found` in logs. Cold hits usually mean aborted `main` saves, mismatched lockfile/Xcode keys, or a full GitHub repository cache.
 
 ## Step 3: Enforce repo invariants

@@ -53,6 +53,8 @@ class MetalInputsTest(unittest.TestCase):
                 out.mkdir(parents=True)
                 for file in ("shaders.metallib", "shaders.stamp"):
                     (out / file).write_text(profile)
+                self.assertEqual(run("cached", *args), 0)
+                self.assertEqual(run("cached"), 1)
                 self.assertEqual(run("record", *args), 0)
                 self.assertEqual(run("verify", *args), 0)
                 self.assertNotEqual(run("verify", "--root", root), 0)
@@ -65,6 +67,64 @@ class MetalInputsTest(unittest.TestCase):
                     path.unlink()
                     self.assertEqual(run("verify", *args), 1)
                     path.write_bytes(data)
+
+    def test_cached_requires_one_complete_pair_in_the_same_directory_and_xcode(self):
+        for layout in ("gpui_apple/abcd", "gpui_apple-abcd"):
+            with self.subTest(layout=layout), tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, XCODE="27A1"):
+                stamp = Path(directory) / "inputs"
+                out = stamp.parent / "debug/build" / layout / "out"
+                other = out.parent.parent / "other" / "out"
+                for folder in (out, other):
+                    folder.mkdir(parents=True)
+                (out / "shaders.metallib").write_bytes(b"library")
+                (other / "shaders.stamp").write_bytes(b"stamp")
+                self.assertEqual(self.metal.main("cached", stamp), 1)
+                (out / "shaders.stamp").write_bytes(b"stamp")
+                self.assertEqual(self.metal.main("cached", stamp), 0)
+                self.assertFalse(stamp.exists())
+                with patch.dict(os.environ, XCODE=""):
+                    self.assertEqual(self.metal.main("cached", stamp), 1)
+                for path in out.iterdir():
+                    path.write_bytes(b"")
+                    self.assertEqual(self.metal.main("cached", stamp), 1)
+                    path.write_bytes(b"restored")
+
+    def test_fallback_serializes_installation_and_retries_after_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            installer = root / "scripts/ci/metal-toolchain.sh"
+            installer.parent.mkdir(parents=True)
+            installer.write_text('#!/bin/bash\necho setup\necho attempt >> "$RUNNER_TEMP/log"\nexit "$RESULT"\n')
+            installer.chmod(0o755)
+            fallback = root / "xcrun"
+            source = Path(self.metal.__file__).with_name("metal-fallback") / "xcrun"
+            fallback.write_text(source.read_text().replace('exec /usr/bin/xcrun', 'printf "%s\\n"'))
+            fallback.chmod(0o755)
+            env = dict(os.environ, GITHUB_WORKSPACE=directory, RUNNER_TEMP=directory, RESULT="7")
+            ready = root / "metal-toolchain.ready"
+            args = [fallback, "-sdk", "macosx", "metallib", "a path"]
+            probe = subprocess.run([fallback, "metal", "--version"], env=env, capture_output=True, check=True)
+            self.assertEqual(probe.stdout, b"metal\n--version\n")
+            self.assertFalse((root / "log").exists())
+            failed = subprocess.run(args, env=env, capture_output=True)
+            self.assertEqual((failed.returncode, failed.stdout, failed.stderr), (7, b"", b"setup\n"))
+            self.assertFalse(ready.exists())
+            env["RESULT"] = "0"
+            workers = []
+            for tool in ["metal", "metallib"] * 6:
+                args[3] = tool
+                workers.append((tool, subprocess.Popen(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)))
+            errors = []
+            for tool, worker in workers:
+                stdout, stderr = worker.communicate(timeout=15)
+                self.assertEqual(worker.returncode, 0, stderr)
+                self.assertEqual(stdout, f"-sdk\nmacosx\n{tool}\na path\n".encode())
+                errors.append(stderr)
+            self.assertEqual(b"".join(errors), b"setup\n")
+            self.assertTrue(ready.is_file())
+            installer.unlink()
+            subprocess.run(args, env=env, check=True, capture_output=True)
+            self.assertEqual((root / "log").read_text().splitlines(), ["attempt", "attempt"])
 
     def test_only_complete_matching_caches_skip_metal(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, XCODE="27A1"):

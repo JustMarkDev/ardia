@@ -789,6 +789,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "ardia-test-features"
+version = "0.3.0"
+dependencies = [
+ "ardia-app",
+ "ardia-fs",
+ "ardia-import-readers",
+ "ardia-platform",
+ "ardia-state",
+ "ardia-sync",
+ "ardia-telemetry",
+ "ardia-theme",
+ "ardia-webkit",
+ "gpui",
+ "gpui_platform",
+ "gpui_windows",
+ "mio",
+ "objc2-quartz-core 0.3.2",
+ "object 0.40.0",
+ "scheduler",
+ "util_macros",
+ "windows 0.62.2",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "ardia-theme"
 version = "0.3.0"
 dependencies = [
