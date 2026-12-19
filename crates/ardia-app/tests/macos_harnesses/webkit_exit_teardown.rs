@@ -1,14 +1,7 @@
-mod common;
-
-#[cfg(not(target_os = "macos"))]
-fn main() {}
-
-#[cfg(target_os = "macos")]
-fn main() {
+pub(crate) fn run() {
     std::process::exit(macos::run());
 }
 
-#[cfg(target_os = "macos")]
 mod macos {
     use std::cell::RefCell;
     use std::ffi::c_void;
@@ -419,6 +412,7 @@ mod macos {
         scratch: &Path,
     ) -> std::io::Result<(Option<ExitStatus>, String)> {
         let mut child = Command::new(std::env::current_exe()?)
+            .arg("webkit_exit_teardown")
             .env(CHILD_SCRATCH, scratch)
             .env(CHILD_SCENARIO, scenario.name())
             .env("ARDIA_DATA_DIR", scratch)

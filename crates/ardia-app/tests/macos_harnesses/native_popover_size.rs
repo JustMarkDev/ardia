@@ -1,4 +1,3 @@
-#[cfg(target_os = "macos")]
 mod mac {
     use ardia_app::native_popover::{downloads_open_work, downloads_panel_size};
 
@@ -117,10 +116,6 @@ mod mac {
     }
 }
 
-#[cfg(target_os = "macos")]
-fn main() {
+pub(crate) fn run() {
     mac::main();
 }
-
-#[cfg(not(target_os = "macos"))]
-fn main() {}

@@ -264,7 +264,7 @@ test("desktop packaging plans even for foreign OS sources so skipped builds can 
   for (const name of ["linux.yml", "windows.yml"]) {
     const text = workflow(name);
     const triggers = triggerPaths(text, "pull_request");
-    for (const path of ["crates/ardia-engine/src/macos/probe.mm", "crates/ardia-app/swift/translate/Probe.swift", "crates/ardia-app/src/probe_macos.rs", "crates/ardia-app/tests/macos_integration/probe.rs", "third_party/gpui/gpui_macos/src/probe.rs", "crates/ardia-app/src/probe.rs", "third_party/gpui/gpui_linux/src/probe.rs", "third_party/gpui/gpui_windows/src/probe.rs", "scripts/ci/gpui-plan.py"]) {
+    for (const path of ["crates/ardia-engine/src/macos/probe.mm", "crates/ardia-app/swift/translate/Probe.swift", "crates/ardia-app/src/probe_macos.rs", "crates/ardia-app/tests/macos_integration/probe.rs", "crates/ardia-app/tests/macos_harnesses/probe.rs", "third_party/gpui/gpui_macos/src/probe.rs", "crates/ardia-app/src/probe.rs", "third_party/gpui/gpui_linux/src/probe.rs", "third_party/gpui/gpui_windows/src/probe.rs", "scripts/ci/gpui-plan.py"]) {
       assert.ok(matched(triggers, path), path);
     }
     assert.match(text, /sparse-checkout: \|\n +version.env\n +scripts\/ci\/gpui-plan.py/);

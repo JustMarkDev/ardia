@@ -802,7 +802,7 @@ test("the wall-clock pattern catches sleeps, elapsed reads and Instant::now", ()
 });
 
 test("hosted input waits for events without fixed sleeps", () => {
-  const source = maskLiterals(withoutComments(read("crates/ardia-app/tests/hosted_input.rs")));
+  const source = maskLiterals(withoutComments(read("crates/ardia-app/tests/macos_harnesses/hosted_input.rs")));
   const route = functionBody(source, "gpui_routes_input_through_a_plain_host_window");
   const fixedWait = /\b(?:run_main_queue|sleep|pump)\s*\([^;]*?\)|\brunUntilDate\s*:/;
   const fixed = route?.match(fixedWait) ?? source.match(fixedWait);
@@ -812,7 +812,7 @@ test("hosted input waits for events without fixed sleeps", () => {
 });
 
 test("a pending WebKit navigation waits for the request before sampling the document", () => {
-  const source = maskLiterals(withoutComments(read("crates/ardia-app/tests/webkit_native.rs")));
+  const source = maskLiterals(withoutComments(read("crates/ardia-app/tests/macos_harnesses/webkit_native.rs")));
   const upload = functionBody(source, "uploads_reach_the_page");
   assert.match(upload, /\bwait\([^;]*\bserver\s*\.\s*pending\b[^;]*;[^]*?\bpage::committed_document\(tab\)[^]*?\bpage::stop\(tab\)/,
     "wait for the held request because isLoading can be true before it reaches the server");

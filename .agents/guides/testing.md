@@ -313,6 +313,9 @@ one or two crates, then one per crate up to 12. The first shard reports doctests
 attached harnesses. `GPUI Linux shards` verifies every listed test passed exactly once across all reports.
 When tuning `LIBTEST_SINGLETON_WEIGHTS`, put specific names before broader prefixes. The log reports
 elapsed time for the whole chunk. Split suspected outliers before attributing that time to one test.
+The ten macOS app harnesses share one Cargo target. Run one with
+`cargo test --locked -p ardia-app --test macos_harnesses -- <name>`. Each invocation starts a separate
+process on its own AppKit main thread. A harness that relaunches itself must pass its name to the child.
 macOS runs `webkit_native`, `webkit_tab_stores` and each `scale` part (`ARDIA_SCALE_PART`: owner with
 4x, auto-hiding sidebar, tabs on top) in a lane of its own beside nextest, runs the
 other standalone harnesses after it one at a time, and runs Clippy beside the test build (after it on a runner

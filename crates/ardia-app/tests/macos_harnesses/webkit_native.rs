@@ -1,14 +1,7 @@
-mod common;
-
-#[cfg(not(target_os = "macos"))]
-fn main() {}
-
-#[cfg(target_os = "macos")]
-fn main() {
+pub(crate) fn run() {
     std::process::exit(macos::run());
 }
 
-#[cfg(target_os = "macos")]
 mod macos {
     use std::collections::HashSet;
     use std::io::{BufRead, BufReader, Read, Write};
@@ -60,7 +53,7 @@ mod macos {
 <script>for (const field of document.querySelectorAll("input")) field.addEventListener("change", () => { document.body.dataset[field.id] = [...field.files].map((f) => f.name).join(","); });</script>"#;
     const THEME: &str = r##"<!doctype html><html><head><title>Theme removal</title><meta name="theme-color" content="#2E86DE"></head><body style="margin:0;background:#1E5A3C;min-height:1000px">Theme removal</body></html>"##;
     const LONG_PROMPT: &str = r#"<!doctype html><title>long-prompt</title><script>addEventListener("load", () => setTimeout(() => { const value = "https://example.com/" + "reading-list/".repeat(12) + "end"; const kept = prompt("Edit Pinned Page", value) === value; const cancelled = prompt("Edit Pinned Page", value) === null; document.title = kept && cancelled ? "prompt-kept-then-cancelled" : "prompt-mismatch"; }, 0));</script>"#;
-    const PICKER: &str = include_str!("../assets/content_blocker/element_picker.js");
+    const PICKER: &str = include_str!("../../assets/content_blocker/element_picker.js");
 
     fn picker_page() -> String {
         let nested = |depth: usize, inner: &str| {

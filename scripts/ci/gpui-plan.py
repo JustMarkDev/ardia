@@ -21,10 +21,7 @@ MAC_SOURCES = ("crates/*.mm", "third_party/*.mm", "engine/*.mm", "crates/*.swift
 MAC_ONLY = (
     "third_party/gpui/gpui_macos/*", "third_party/gpui/gpui_apple/*",
     "crates/ardia-app/swift/*", "crates/ardia-app/tests/macos_integration/*", "crates/ardia-app/tests/integration/macos_integration/*",
-    "crates/ardia-app/tests/native_windows.rs", "crates/ardia-app/tests/webkit_*.rs",
-    "crates/ardia-app/tests/applescript_main_thread.rs", "crates/ardia-app/tests/hosted_input.rs",
-    "crates/ardia-app/tests/password_popover.rs", "crates/ardia-app/tests/quit_question_attached.rs",
-    "crates/ardia-app/tests/window_layers.rs",
+    "crates/ardia-app/tests/macos_harnesses/*",
     "crates/ardia-engine/tests/appkit_main_thread.rs", "crates/ardia-engine/tests/framework_load.rs",
     "*/macos/*", "*_macos.rs", "*_mac.rs",
     *MAC_SOURCES,

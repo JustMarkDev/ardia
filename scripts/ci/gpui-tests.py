@@ -46,19 +46,20 @@ TEST_FN = re.compile(
 )
 TEST_ATTR = re.compile(r'#\[(?:[\w:]+::)?test\b')
 BRACE_TOKEN = re.compile(r'''[{}"']|/[*/]|b?r#*"|b"''')
+MACOS_APP_CASES = (
+    "applescript_main_thread",
+    "hosted_input",
+    "native_popover_size",
+    "native_windows",
+    "password_popover",
+    "quit_question_attached",
+    "webkit_exit_teardown",
+    "webkit_native",
+    "webkit_tab_stores",
+    "window_layers",
+)
 MACOS_HARNESSES = {
-    "ardia-app": (
-        "applescript_main_thread",
-        "hosted_input",
-        "native_popover_size",
-        "native_windows",
-        "password_popover",
-        "quit_question_attached",
-        "webkit_exit_teardown",
-        "webkit_native",
-        "webkit_tab_stores",
-        "window_layers",
-    ),
+    "ardia-app": ("macos_harnesses",),
     "ardia-engine": (
         "appkit_main_thread",
         "framework_load",
@@ -828,11 +829,14 @@ def run_logged(command, *, cwd, env, timeout, label, capture_output=True, cancel
         return code, log.read().decode(**UTF8_OUTPUT)
 
 
-def run_harness_binary(exe, manifest_dir, *, xvfb_display=None, capture_output=False, env_extra=None, cancelled=None):
+def run_harness_binary(exe, manifest_dir, selector=None, *, xvfb_display=None, capture_output=False, env_extra=None, cancelled=None):
     env = os.environ.copy()
     env["CARGO_MANIFEST_DIR"] = str(manifest_dir)
     env.update(env_extra or {})
     command = [str(exe)]
+    if selector is not None:
+        command.append(selector)
+    label = f"harness {selector or exe.name}"
     if xvfb_display is not None:
         env["GPUI_ATTACHED_REQUIRE_DISPLAY"] = "1"
         command = ["xvfb-run", "-n", str(xvfb_display), "-s", "-screen 0 1280x1024x24", *command]
@@ -840,10 +844,10 @@ def run_harness_binary(exe, manifest_dir, *, xvfb_display=None, capture_output=F
         print("+", *command, flush=True)
     returncode, output = run_logged(
         command, cwd=manifest_dir, env=env, timeout=HARNESS_TIMEOUT,
-        label=f"harness {exe.name}", capture_output=capture_output, cancelled=cancelled,
+        label=label, capture_output=capture_output, cancelled=cancelled,
     )
     if returncode != 0:
-        raise ValueError(f"harness {exe.name} failed (exit {returncode}):\n{output}")
+        raise ValueError(f"{label} failed (exit {returncode}):\n{output}")
     return f"+ {' '.join(command)}\n{output}" if capture_output else ""
 
 
@@ -1456,8 +1460,7 @@ def run_lanes(lanes, *, beside=None):
 
 
 def harness_job(executables, pair, **options):
-    exe, manifest_dir = executables[pair]
-    return lambda: run_harness_binary(exe, manifest_dir, capture_output=True, **options)
+    return lambda: run_harness_binary(*executables[pair], capture_output=True, **options)
 
 
 def run_portable(
@@ -2508,6 +2511,17 @@ def finish_clippy(clippy, *, cancel=False):
         raise ValueError(f"clippy failed (exit {code})")
 
 
+def macos_harness_commands(targets, executables):
+    commands = {}
+    for pair in targets:
+        if pair == ("ardia-app", "macos_harnesses"):
+            for name in MACOS_APP_CASES:
+                commands[("ardia-app", name)] = (*executables[pair], name)
+        else:
+            commands[pair] = executables[pair]
+    return commands
+
+
 def split_macos_harnesses(harnesses):
     headless = [pair for pair in harnesses if pair in MACOS_HEADLESS_HARNESSES]
     own_lane = [pair for pair in harnesses if pair in MACOS_OWN_LANE_HARNESSES]
@@ -2616,13 +2630,13 @@ def run_macos_tests(
     unify_packages=None,
     prune_stale=False,
 ):
-    harnesses = expected_macos_harnesses(packages, run_visual=run_visual, run_attached=run_attached)
+    targets = expected_macos_harnesses(packages, run_visual=run_visual, run_attached=run_attached)
     beside = clippy_target_dir is not None and (os.cpu_count() or 1) >= CLIPPY_BESIDE_BUILD_MIN_CPUS
     linting = start_clippy(packages, clippy_target_dir) if beside else None
     active = set() if prune_stale else None
     try:
         executables, batches, selectors, pending = build_macos_tests(
-            packages, harnesses, all_tests, unify_packages, active, start_attached,
+            packages, targets, all_tests, unify_packages, active, start_attached,
         )
     finally:
         if linting is not None:
@@ -2643,7 +2657,7 @@ def run_macos_tests(
     runs = []
     for flags in batches:
         data, inventory, skipped, identities, allowed_binaries = list_nextest(
-            flags, allowed_packages=allowed_packages, custom_harnesses=harnesses, filter_expr=base_filter,
+            flags, allowed_packages=allowed_packages, custom_harnesses=targets, filter_expr=base_filter,
             selectors=None if all_tests else selectors,
         )
         expected.update(inventory)
@@ -2668,6 +2682,7 @@ def run_macos_tests(
                 )
             runs.append((flags, identities, expr, selected))
 
+    harnesses = macos_harness_commands(targets, executables)
     for package, target in harnesses:
         expected.add(f"{package}/{target}/@harness")
 
@@ -2691,20 +2706,20 @@ def run_macos_tests(
             return set().union(*pool.map(run_batch, runs))
 
     def run_foreground():
-        webkit = [[harness_job(executables, pair)] for pair in own_lane]
+        webkit = [[harness_job(harnesses, pair)] for pair in own_lane]
         passed = run_lanes(webkit, beside=run_selected)
         if pending:
             early, future = pending
             future.result()
             for pair in attached:
-                if early != executables[pair]:
-                    run_harness_binary(*executables[pair])
+                if early != harnesses[pair]:
+                    run_harness_binary(*harnesses[pair])
         for pair in serial:
-            run_harness_binary(*executables[pair])
+            run_harness_binary(*harnesses[pair])
         if attached and not pending:
             wait_for_ffmpeg()
             for pair in attached:
-                run_harness_binary(*executables[pair])
+                run_harness_binary(*harnesses[pair])
         return passed
 
     try:
@@ -2712,7 +2727,7 @@ def run_macos_tests(
             if clippy_crates:
                 runs = prebuilt_macos_runs(runs, Path(tmp))
                 macos_linting = start_clippy(clippy_crates)
-            lanes = headless_lanes(executables, headless)
+            lanes = headless_lanes(harnesses, headless)
             passed = run_lanes(lanes, beside=run_foreground) if lanes else run_foreground()
     finally:
         if macos_linting is not None:

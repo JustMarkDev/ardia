@@ -102,7 +102,8 @@ def rust_files_built_off_macos(planner, root):
             harness for package, harness in gpui.MACOS_ATTACHED_HARNESSES if package == found.group(1)
         }
         for start in crate_roots(crate, files):
-            macos = start.parent == crate / "tests" and start.stem in harnesses
+            target = start.parent if start.name == "main.rs" else start
+            macos = target.parent == crate / "tests" and target.stem in harnesses
             walk(start, frozenset({"macos"}) if macos else planner.ALL_OS, start.parent)
     owned = {crate for crate in crates if names.get(crate) and names[crate].group(1) in built_off_macos}
     problems = []
@@ -522,7 +523,7 @@ class DiscoveryTest(unittest.TestCase):
         harnesses = gpui.expected_macos_harnesses(crates, run_visual=True, run_attached=True)
         self.assertIn(("ardia-engine", "appkit_main_thread"), harnesses)
         self.assertIn(("ardia-engine", "framework_load"), harnesses)
-        self.assertIn(("ardia-app", "webkit_native"), harnesses)
+        self.assertIn(("ardia-app", "macos_harnesses"), harnesses)
         self.assertIn(("ardia-ui", "shots"), harnesses)
         self.assertIn(("gpui_macos", "window_zoom"), harnesses)
         self.assertIn(("gpui_platform", "attached_macos"), harnesses)
@@ -1839,10 +1840,53 @@ class RunnerTest(unittest.TestCase):
                 gpui.run_lanes([[broken], [lambda: finished.append("two") or ""]], beside=lambda: finished.append("doc"))
         self.assertEqual(sorted(finished), ["doc", "two"])
 
+    def test_macos_harnesses_have_distinct_objc_classes_and_relaunch_with_a_selector(self):
+        directory = gpui.REPO / "crates/ardia-app/tests/macos_harnesses"
+        classes = []
+        for path in directory.glob("*.rs"):
+            source = path.read_text()
+            classes.extend(re.findall(r'#\[name = "(\w+)"\]', source))
+            if "std::env::current_exe()" in source:
+                self.assertIn(f'.arg("{path.stem}")', source)
+        self.assertCountEqual(classes, set(classes))
+
+    def test_macos_app_builds_one_target_and_dispatches_each_case_in_its_own_process(self):
+        directory = gpui.REPO / "crates/ardia-app/tests/macos_harnesses"
+        names = sorted(path.stem for path in directory.glob("*.rs") if path.name != "main.rs")
+        self.assertEqual(len(names), 10)
+        self.assertEqual(list(gpui.MACOS_APP_CASES), names)
+        dispatch = (directory / "main.rs").read_text()
+        self.assertCountEqual(re.findall(r'Some\("(\w+)"\) => \1::run\(\)', dispatch), names)
+        target = ("ardia-app", "macos_harnesses")
+        exe = Path(sys.executable)
+        for name in names:
+            (self.scratch / name).write_text(
+                "import os\nwith open(__file__ + '.pid', 'x') as output: output.write(str(os.getpid()))"
+            )
+        report = self.scratch / "macos.json"
+        workspace = {"ardia-app": {"manifest_path": str(directory.parents[1] / "Cargo.toml"), "targets": []}}
+        with patch.object(gpui, "workspace_packages", return_value=workspace), \
+                patch.object(gpui, "focused_selectors", return_value={"ardia-app": {}}), \
+                patch.object(gpui, "build_all_tests", return_value=({target: (exe, self.scratch)}, [])) as build, \
+                patch.object(gpui, "list_nextest", return_value=({"rust-suites": {}}, set(), set(), {}, [])) as listing, \
+                contextlib.redirect_stdout(io.StringIO()):
+            gpui.run_macos(["ardia-app"], report)
+        build.assert_called_once()
+        self.assertEqual(build.call_args.args[1], [target])
+        self.assertEqual(build.call_args.kwargs["target_flags"], ["--test", "macos_harnesses"])
+        self.assertEqual(listing.call_args.kwargs["custom_harnesses"], [target])
+        self.assertIn("binary_id(=ardia-app::macos_harnesses)", listing.call_args.kwargs["filter_expr"])
+        self.assertEqual(len({(self.scratch / f"{name}.pid").read_text() for name in names}), len(names))
+        result = json.loads(report.read_text())
+        for key in ("expected", "passed"):
+            self.assertCountEqual(result[key], [f"ardia-app/{name}/@harness" for name in names])
+
     def test_macos_runs_each_webkit_harness_in_its_own_lane_beside_nextest(self):
-        harnesses = gpui.expected_macos_harnesses(
+        targets = gpui.expected_macos_harnesses(
             ["ardia-app", "ardia-engine", "ardia-ui"], run_visual=True, run_attached=True,
         )
+        executables = self.executables(targets)
+        harnesses = gpui.macos_harness_commands(targets, executables)
         headless, own_lane, serial, attached = gpui.split_macos_harnesses(harnesses)
         self.assertEqual(sorted(own_lane), [("ardia-app", "webkit_native"), ("ardia-app", "webkit_tab_stores")])
         self.assertEqual(sorted(headless), [("ardia-ui", "scale"), ("ardia-ui", "shots")])
@@ -1868,8 +1912,8 @@ class RunnerTest(unittest.TestCase):
             self.note(("nextest",))
             return {"ardia-app/ardia_app/a"}
 
-        def harness(exe, manifest_dir, **options):
-            if exe.name in ("webkit_native", "webkit_tab_stores"):
+        def harness(exe, manifest_dir, selector=None, **options):
+            if selector in ("webkit_native", "webkit_tab_stores"):
                 concurrent.wait()
                 self.assertTrue(clippy_started.wait(5), "Clippy waited for WebKit")
             if exe.name in ("scale", "shots"):
@@ -1879,7 +1923,7 @@ class RunnerTest(unittest.TestCase):
                 if part in (None, "owner"):
                     headless_started.wait()
                 self.assertTrue(attached_started.wait(5), "headless blocked the attached harness")
-            self.note(("harness", exe.name))
+            self.note(("harness", selector or exe.name))
             if exe.name == "attached_macos":
                 attached_started.set()
             return ""
@@ -1890,7 +1934,7 @@ class RunnerTest(unittest.TestCase):
             return "lint"
 
         with contextlib.ExitStack() as stack, contextlib.redirect_stdout(io.StringIO()):
-            stack.enter_context(patch.object(gpui, "build_all_tests", return_value=(self.executables(harnesses), [])))
+            stack.enter_context(patch.object(gpui, "build_all_tests", return_value=(executables, [])))
             stack.enter_context(patch.object(gpui, "list_nextest", return_value=listed))
             stack.enter_context(patch.object(gpui, "capture", return_value="metadata"))
             stack.enter_context(patch.object(gpui, "run_nextest", side_effect=nextest))
@@ -2569,7 +2613,7 @@ class ScopeTest(unittest.TestCase):
             ({"macos"}, [
                 "crates/ardia-app/src/view_mac.rs",
                 "third_party/gpui/gpui_macos/src/lib.rs",
-                "crates/ardia-app/tests/native_windows.rs",
+                "crates/ardia-app/tests/macos_harnesses/native_windows.rs",
                 "crates/ardia-app/tests/macos_integration/main.rs",
             ]),
             ({"windows_lint", "windows_tests"}, [

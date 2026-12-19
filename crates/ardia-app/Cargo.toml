@@ -135,58 +135,13 @@ objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std"
 gpui_macos = { workspace = true, features = ["font-kit"] }
 
 [[test]]
-name = "applescript_main_thread"
-path = "tests/applescript_main_thread.rs"
-harness = false
-
-[[test]]
-name = "hosted_input"
-path = "tests/hosted_input.rs"
-harness = false
-
-[[test]]
-name = "webkit_native"
-path = "tests/webkit_native.rs"
-harness = false
-
-[[test]]
-name = "webkit_tab_stores"
-path = "tests/webkit_tab_stores.rs"
-harness = false
-
-[[test]]
-name = "webkit_exit_teardown"
-path = "tests/webkit_exit_teardown.rs"
-harness = false
-
-[[test]]
-name = "password_popover"
-path = "tests/password_popover.rs"
-harness = false
-
-[[test]]
-name = "native_windows"
-path = "tests/native_windows.rs"
+name = "macos_harnesses"
+path = "tests/macos_harnesses/main.rs"
 harness = false
 
 [[test]]
 name = "refusal_dialog_attached"
 path = "tests/refusal_dialog_attached.rs"
-harness = false
-
-[[test]]
-name = "quit_question_attached"
-path = "tests/quit_question_attached.rs"
-harness = false
-
-[[test]]
-name = "window_layers"
-path = "tests/window_layers.rs"
-harness = false
-
-[[test]]
-name = "native_popover_size"
-path = "tests/native_popover_size.rs"
 harness = false
 
 [lints]

@@ -98,6 +98,14 @@ class MacosLintTest(unittest.TestCase):
                 self.assertEqual(scope["macos_lint_crates_csv"], expected)
                 self.assertEqual(scope["run_macos_lint"], expected != "none")
 
+    def test_macos_dispatcher_and_cases_only_select_the_native_app(self):
+        for name in ("main.rs", "native_popover_size.rs", "webkit_native.rs"):
+            scope = planner.plan(self.packages, [f"crates/ardia-app/tests/macos_harnesses/{name}"])
+            self.assertTrue(scope["run_macos"])
+            self.assertEqual(scope["macos_crates_csv"], "ardia-app")
+            self.assertFalse(scope["run_linux_portable"] or scope["run_linux_os"])
+            self.assertFalse(scope["run_windows_lint"] or scope["run_windows_tests"])
+
     def test_native_tests_can_run_without_clippy(self):
         del self.packages["crates/ardia-app"]
         scope = planner.plan(self.packages, ["crates/ardia-ui/src/window_mac.rs"])

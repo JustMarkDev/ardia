@@ -1,12 +1,7 @@
-#[cfg(not(target_os = "macos"))]
-fn main() {}
-
-#[cfg(target_os = "macos")]
-fn main() {
+pub(crate) fn run() {
     macos::run();
 }
 
-#[cfg(target_os = "macos")]
 mod macos {
     use std::cell::{Cell, RefCell};
     use std::ffi::CStr;

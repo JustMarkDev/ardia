@@ -1,14 +1,7 @@
-mod common;
-
-#[cfg(not(target_os = "macos"))]
-fn main() {}
-
-#[cfg(target_os = "macos")]
-fn main() {
+pub(crate) fn run() {
     std::process::exit(macos::run());
 }
 
-#[cfg(target_os = "macos")]
 mod macos {
     use std::sync::Arc;
 
@@ -995,7 +988,7 @@ mod macos {
             define_class!(
                 #[unsafe(super(NSWindow))]
                 #[thread_kind = MainThreadOnly]
-                #[name = "FakeWebCoreFullScreenWindow"]
+                #[name = "ArdiaNativeTestFullScreenWindow"]
                 struct FakeFullScreenWindow;
 
                 unsafe impl NSObjectProtocol for FakeFullScreenWindow {}

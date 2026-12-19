@@ -1,7 +1,3 @@
-#[cfg(target_os = "macos")]
-mod common;
-
-#[cfg(target_os = "macos")]
 mod mac {
     use std::sync::Arc;
     use std::time::Duration;
@@ -237,10 +233,6 @@ mod mac {
     }
 }
 
-#[cfg(target_os = "macos")]
-fn main() {
+pub(crate) fn run() {
     mac::main();
 }
-
-#[cfg(not(target_os = "macos"))]
-fn main() {}

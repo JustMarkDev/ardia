@@ -277,7 +277,7 @@
     "crates/ardia-app/src/updater/mod.rs::Updater": 5,
     "crates/ardia-app/src/user_scripts.rs::Inner": 9,
     "crates/ardia-app/src/webkit/media.rs::TabMedia": 4,
-    "crates/ardia-app/tests/webkit_native.rs::PromptField": 4,
+    "crates/ardia-app/tests/macos_harnesses/webkit_native.rs::PromptField": 4,
     "crates/ardia-engine/src/macos/dialogs.rs::FilePanel": 4,
     "crates/ardia-engine/src/macos/menu.rs::CommandItem": 4,
     "crates/ardia-engine/src/mock.rs::MockState": 18,
