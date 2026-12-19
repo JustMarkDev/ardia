@@ -58,7 +58,7 @@ test("each Rust target and nextest runner retains its own newest version on main
     "rust-toolchain-v2-Linux-X64-host-", "rust-toolchain-v2-Linux-X64-aarch64-linux-android-",
     "rust-toolchain-v2-Linux-X64-x86_64-pc-windows-msvc-", "rust-toolchain-v2-Windows-X64-host-",
     "rust-toolchain-v2-macOS-ARM64-host-", "rust-toolchain-v2-macOS-ARM64-aarch64-apple-ios-",
-    "rust-toolchain-v2-macOS-ARM64-aarch64-apple-ios-sim-",
+    "rust-toolchain-v2-macOS-ARM64-aarch64-apple-ios-sim-", "rust-toolchain-v2-macOS-ARM64-x86_64-apple-darwin-",
     "nextest-v1-Linux-X64-", "nextest-v1-macOS-ARM64-", "nextest-v1-Windows-X64-",
   ];
   const caches = prefixes.flatMap((prefix, i) => [

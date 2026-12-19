@@ -510,6 +510,7 @@ jobs:
     timeout-minutes: 150
     env:
       ARDIA_ARCH: arm64
+      METAL_PROFILE: release
       TREE: ${{ needs.preflight.outputs.tree }}
       GPUI_TARGET_DIR: ${{ github.workspace }}/.gpui-target
       ARDIA_DEFER_SIGNING: "1"
@@ -534,7 +535,7 @@ jobs:
           echo "dist=$dist" >> "$GITHUB_OUTPUT"
       - id: xcode
         run: scripts/ci/xcode-cache-build.sh
-      - name: Start toolchain, Metal and engine setup in parallel
+      - name: Validate the GPUI checkout
         env:
           PORT_SHA: ${{ needs.preflight.outputs.port_sha }}
         run: |
@@ -547,36 +548,33 @@ jobs:
           [ "$(git -C "$tree" rev-parse HEAD)" = "$PORT_SHA" ] || { echo "::error::the port checkout isn't the commit preflight checked ($PORT_SHA)"; exit 1; }
           [ -f "$tree/crates/ardia-app/Cargo.toml" ] || { echo "::error::no crates/ardia-app at the port commit $PORT_SHA"; exit 1; }
           echo "GPUI_TREE=$tree" >> "$GITHUB_ENV"
-          mkdir -p "$RUNNER_TEMP/prep"
-          nohup bash -s "$GITHUB_WORKSPACE" "$tree" "$RUNNER_TEMP/prep" >/dev/null 2>&1 <<'RUSTUP' &
-            rc=0
-            {
-              "$1/scripts/ci/rustup.sh"
-              export PATH="$HOME/.cargo/bin:$PATH"
-              if ! (cd "$2" && RUSTUP_AUTO_INSTALL=0 rustup show active-toolchain); then (cd "$2" && "$1/scripts/ci/rustup.sh" toolchain install); fi
-            } >"$3/rustup.log" 2>&1 || rc=$?
-            printf "%s\n" "$rc" >"$3/rustup.rc.part" && mv "$3/rustup.rc.part" "$3/rustup.rc"
-          RUSTUP
-          nohup bash -s "$GITHUB_WORKSPACE" "$RUNNER_TEMP/prep" >/dev/null 2>&1 <<'METAL' &
-            rc=0
-            "$1/scripts/ci/metal-toolchain.sh" >"$2/metal.log" 2>&1 || rc=$?
-            printf "%s\n" "$rc" >"$2/metal.rc.part" && mv "$2/metal.rc.part" "$2/metal.rc"
-          METAL
-          nohup bash -s "$RUNNER_TEMP/engines" "$tree" "$RUNNER_TEMP/prep" >/dev/null 2>&1 <<'ENGINE' &
-            rc=0
-            export ARDIA_ENGINE_CACHE="$1"
-            if framework=$("$2/scripts/build-gpui-macos.sh" --release --print-framework 2>"$3/engine.err"); then
-              printf "%s\n" "$framework" >"$3/engine.out"
-            else
-              rc=$?
-            fi
-            printf "%s\n" "$rc" >"$3/engine.rc.part" && mv "$3/engine.rc.part" "$3/engine.rc"
-          ENGINE
       - id: cargo-inputs
         run: &cargo-inputs |
           set -euo pipefail
           cd "$GPUI_TREE"
           shasum -a 256 Cargo.lock rust-toolchain.toml | shasum -a 256 | awk '{ print "hash=" $1 }' >> "$GITHUB_OUTPUT"
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          if [[ $channel =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || $channel =~ ^(stable|beta|nightly)-[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+            home=${RUSTUP_HOME:-\~/.rustup}
+            {
+              echo "channel=$channel"
+              echo "path=$home/toolchains/$channel-*"
+              openssl dgst -sha256 -binary rust-toolchain.toml | shasum -a 256 | awk '{ print "toolchain_hash=" $1 }'
+            } >> "$GITHUB_OUTPUT"
+          fi
+      - id: rustup-cache
+        if: steps.cargo-inputs.outputs.channel != ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ steps.cargo-inputs.outputs.path }}
+          key: &rust-host rust-toolchain-v2-macOS-ARM64-host-${{ steps.cargo-inputs.outputs.channel }}-${{ steps.cargo-inputs.outputs.toolchain_hash }}
+      - name: Start toolchain and engine setup in parallel
+        run: |
+          set -euo pipefail
+          . .github/release/mac-setup.sh
+          start_rustup
+          export ARDIA_ENGINE_CACHE="$RUNNER_TEMP/engines"
+          start_bg engine "$GPUI_TREE/scripts/build-gpui-macos.sh" --release --print-framework
       - id: gpui-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -591,6 +589,20 @@ jobs:
             gpui-release-target-arm64-v4-true-${{ steps.xcode.outputs.build }}-${{ steps.cargo-inputs.outputs.hash }}-
             gpui-release-target-arm64-v4-${{ needs.preflight.outputs.cache_scope }}-${{ steps.xcode.outputs.build }}-
             gpui-release-target-arm64-v4-true-${{ steps.xcode.outputs.build }}-
+      - id: metal
+        env: &release-metal-env
+          XCODE: ${{ steps.xcode.outputs.build }}
+          MATCHED: ${{ steps.gpui-cache.outputs.cache-matched-key }}
+        run: &release-metal |
+          set -euo pipefail
+          . .github/release/mac-setup.sh
+          if [[ -n "$MATCHED" && -x scripts/ci/metal-fallback/xcrun ]] &&
+            python3 -I scripts/ci/metal-inputs.py verify "$GPUI_TARGET_DIR/gpui-metal-inputs.sha256" --root "$GPUI_TREE" --profile "$METAL_PROFILE"; then
+            echo "$GITHUB_WORKSPACE/scripts/ci/metal-fallback" >> "$GITHUB_PATH"
+            echo 0 > "$prep/metal.rc"
+          else
+            start_bg metal scripts/ci/metal-toolchain.sh
+          fi
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
@@ -601,18 +613,9 @@ jobs:
           PORT_SHA: ${{ needs.preflight.outputs.port_sha }}
         run: |
           set -euo pipefail
-          prep="$RUNNER_TEMP/prep"
-          wait_bg() {
-            local name="$1" deadline=$((SECONDS + 900))
-            until [ -f "$prep/$name.rc" ] || (( SECONDS > deadline )); do sleep 0.2; done
-            [ -f "$prep/$name.rc" ] || { echo "::error::$name timed out"; exit 1; }
-            [ ! -f "$prep/$name.log" ] || cat "$prep/$name.log"
-            [ "$(cat "$prep/$name.rc")" = 0 ] || { [ ! -f "$prep/$name.err" ] || cat "$prep/$name.err" >&2; echo "::error::$name failed"; exit 1; }
-          }
+          . .github/release/mac-setup.sh
           (cd "$GPUI_TREE" && python3 -I "$GITHUB_WORKSPACE/scripts/ci/gpui-cache-times.py" restore "$PORT_SHA" "$GPUI_TARGET_DIR/gpui-source-times.json") &
           p_times=$!
-          wait_bg rustup
-          wait_bg metal
           wait_bg engine
           framework=$(cat "$prep/engine.out")
           [ -n "$framework" ] || { echo "::error::no published engine for the GPUI app's engine key: publish it with scripts/publish-engine.sh"; exit 1; }
@@ -637,6 +640,8 @@ jobs:
           wait "$p_times"
           wait "$p_elig"
           wait "$p_sym"
+          wait_bg rustup
+          wait_bg metal
           echo "- GPUI port: \`$(git -C "$GPUI_TREE" rev-parse HEAD)\`, engine \`${key:0:12}\`" >> "$GITHUB_STEP_SUMMARY"
       - name: Build
         run: |
@@ -647,12 +652,19 @@ jobs:
             export APPCAST_BASE=none
           fi
           scripts/release.sh "${args[@]}"
-      - name: Record cached source timestamps
+      - id: prepare-cache
         if: ${{ success() && steps.gpui-cache.outputs.cache-hit != 'true' }}
-        env:
+        env: &release-cache-env
           PORT_SHA: ${{ needs.preflight.outputs.port_sha }}
-        run: (cd "$GPUI_TREE" && python3 -I "$GITHUB_WORKSPACE/scripts/ci/gpui-cache-times.py" record "$PORT_SHA" "$GPUI_TARGET_DIR/gpui-source-times.json")
-      - if: ${{ success() && steps.gpui-cache.outputs.cache-hit != 'true' }}
+          XCODE: ${{ steps.xcode.outputs.build }}
+        run: &prepare-release-cache |
+          set -euo pipefail
+          (cd "$GPUI_TREE" && python3 -I "$GITHUB_WORKSPACE/scripts/ci/gpui-cache-times.py" record "$PORT_SHA" "$GPUI_TARGET_DIR/gpui-source-times.json")
+          python3 -I scripts/ci/metal-inputs.py record "$GPUI_TARGET_DIR/gpui-metal-inputs.sha256" --root "$GPUI_TREE" --profile "$METAL_PROFILE"
+          find "$GPUI_TARGET_DIR" -type d \( -name incremental -o -name doc -o \( -name '*.dSYM' ! -name ardia.dSYM ! -name 'ardia-*.dSYM' \) \) -prune -exec rm -rf {} +
+          find "$GPUI_TARGET_DIR" -type f \( -name '*.d' -o -name '*.rcgu.o' \) -delete
+      - id: save-gpui-cache
+        if: ${{ success() && steps.gpui-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
@@ -1265,6 +1277,7 @@ jobs:
       engine: ${{ steps.engine.outputs.available }}
     env:
       ARDIA_ARCH: x86_64
+      METAL_PROFILE: x86_64-apple-darwin/release
       TREE: ${{ needs.preflight.outputs.tree }}
       GPUI_TARGET_DIR: ${{ github.workspace }}/.gpui-target
       ARDIA_DEFER_SIGNING: "1"
@@ -1316,30 +1329,33 @@ jobs:
       - id: xcode
         if: steps.engine.outputs.available == 'true'
         run: scripts/ci/xcode-cache-build.sh
-      - name: Start Intel toolchain and Metal setup in parallel
-        if: steps.engine.outputs.available == 'true'
-        run: |
-          set -euo pipefail
-          [ -f "$GPUI_TREE/crates/ardia-app/Cargo.toml" ] || { echo "::error::no crates/ardia-app at the port commit"; exit 1; }
-          mkdir -p "$RUNNER_TEMP/prep"
-          nohup bash -s "$GITHUB_WORKSPACE" "$GPUI_TREE" "$RUNNER_TEMP/prep" >/dev/null 2>&1 <<'RUSTUP' &
-            rc=0
-            {
-              "$1/scripts/ci/rustup.sh"
-              export PATH="$HOME/.cargo/bin:$PATH"
-              if ! (cd "$2" && RUSTUP_AUTO_INSTALL=0 rustup show active-toolchain); then (cd "$2" && "$1/scripts/ci/rustup.sh" toolchain install); fi
-              (cd "$2" && "$1/scripts/ci/rustup.sh" target add x86_64-apple-darwin)
-            } >"$3/rustup.log" 2>&1 || rc=$?
-            printf "%s\n" "$rc" >"$3/rustup.rc.part" && mv "$3/rustup.rc.part" "$3/rustup.rc"
-          RUSTUP
-          nohup bash -s "$GITHUB_WORKSPACE" "$RUNNER_TEMP/prep" >/dev/null 2>&1 <<'METAL' &
-            rc=0
-            "$1/scripts/ci/metal-toolchain.sh" >"$2/metal.log" 2>&1 || rc=$?
-            printf "%s\n" "$rc" >"$2/metal.rc.part" && mv "$2/metal.rc.part" "$2/metal.rc"
-          METAL
       - id: cargo-inputs
         if: steps.engine.outputs.available == 'true'
         run: *cargo-inputs
+      - id: rustup-cache
+        if: steps.engine.outputs.available == 'true' && steps.cargo-inputs.outputs.channel != ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ steps.cargo-inputs.outputs.path }}
+          key: rust-toolchain-v2-macOS-ARM64-x86_64-apple-darwin-${{ steps.cargo-inputs.outputs.channel }}-${{ steps.cargo-inputs.outputs.toolchain_hash }}
+          restore-keys: *rust-host
+      - name: Start Intel toolchain and engine setup in parallel
+        if: steps.engine.outputs.available == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PORT_SHA: ${{ needs.preflight.outputs.port_sha }}
+        run: |
+          set -euo pipefail
+          . .github/release/mac-setup.sh
+          [ -f "$GPUI_TREE/crates/ardia-app/Cargo.toml" ] || { echo "::error::no crates/ardia-app at the port commit"; exit 1; }
+          key=$("$GPUI_TREE/engine/engine-key.sh" --platform macos)
+          git cat-file -e "$PORT_SHA^{commit}" 2>/dev/null || git fetch --no-tags --depth 1 origin "$PORT_SHA"
+          release_key=$(engine/engine-key.sh --platform macos "$PORT_SHA")
+          [ "$release_key" = "$key" ] || { echo "::error::the release checkout keys the port commit $PORT_SHA as ${release_key:0:12}, the port keys itself ${key:0:12}"; exit 1; }
+          echo "ARDIACORE_FRAMEWORK_ENGINE=$key" >> "$GITHUB_ENV"
+          start_rustup x86_64-apple-darwin
+          export ARDIA_ENGINE_CACHE="$RUNNER_TEMP/engines"
+          start_bg engine "$GITHUB_WORKSPACE/scripts/build-gpui-macos.sh" --release --arch x86_64 --engine-commit "$PORT_SHA" --print-framework
       - id: gpui-cache
         if: steps.engine.outputs.available == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -1355,6 +1371,10 @@ jobs:
             gpui-release-target-x86_64-v3-true-${{ steps.xcode.outputs.build }}-${{ steps.cargo-inputs.outputs.hash }}-
             gpui-release-target-x86_64-v3-${{ needs.preflight.outputs.cache_scope }}-${{ steps.xcode.outputs.build }}-
             gpui-release-target-x86_64-v3-true-${{ steps.xcode.outputs.build }}-
+      - id: metal
+        if: steps.engine.outputs.available == 'true'
+        env: *release-metal-env
+        run: *release-metal
       - if: steps.engine.outputs.available == 'true'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
@@ -1367,15 +1387,13 @@ jobs:
           PORT_SHA: ${{ needs.preflight.outputs.port_sha }}
         run: |
           set -euo pipefail
-          export ARDIA_ENGINE_CACHE="$RUNNER_TEMP/engines"
-          key=$("$GPUI_TREE/engine/engine-key.sh" --platform macos)
-          git cat-file -e "$PORT_SHA^{commit}" 2>/dev/null || git fetch --no-tags --depth 1 origin "$PORT_SHA"
-          release_key=$(engine/engine-key.sh --platform macos "$PORT_SHA")
-          [ "$release_key" = "$key" ] || { echo "::error::the release checkout keys the port commit $PORT_SHA as ${release_key:0:12}, the port keys itself ${key:0:12}"; exit 1; }
+          . .github/release/mac-setup.sh
+          key="$ARDIACORE_FRAMEWORK_ENGINE"
           (cd "$GPUI_TREE" && python3 -I "$GITHUB_WORKSPACE/scripts/ci/gpui-cache-times.py" restore "$PORT_SHA" "$GPUI_TARGET_DIR/gpui-source-times.json") &
           p_times=$!
-          framework=$("$GITHUB_WORKSPACE/scripts/build-gpui-macos.sh" --release --arch x86_64 --engine-commit "$PORT_SHA" --print-framework) \
-            || { echo "::error::couldn't fetch the Intel engine $ARDIACORE_ENGINE_TABLE lists for the GPUI app's engine key"; exit 1; }
+          wait_bg engine
+          framework=$(cat "$prep/engine.out")
+          [ -n "$framework" ] || { echo "::error::couldn't fetch the Intel engine $ARDIACORE_ENGINE_TABLE lists for the GPUI app's engine key"; exit 1; }
           engine_tag=$(awk '{ print $2; exit }' "$(dirname "$framework")/.complete")
           { echo "ARDIACORE_FRAMEWORK=$framework"; echo "ARDIACORE_FRAMEWORK_ENGINE=$key"; echo "ENGINE_TAG=$engine_tag"; } >> "$GITHUB_ENV"
           scripts/engine/ci/release-eligible.sh --dir "$(dirname "$framework")" &
@@ -1387,14 +1405,8 @@ jobs:
             fi
           ) &
           p_sym=$!
-          prep="$RUNNER_TEMP/prep"
-          for name in rustup metal; do
-            deadline=$((SECONDS + 900))
-            until [ -f "$prep/$name.rc" ] || (( SECONDS > deadline )); do sleep 0.2; done
-            [ -f "$prep/$name.rc" ] || { echo "::error::$name timed out"; exit 1; }
-            [ ! -f "$prep/$name.log" ] || cat "$prep/$name.log"
-            [ "$(cat "$prep/$name.rc")" = 0 ] || { echo "::error::$name failed"; exit 1; }
-          done
+          wait_bg rustup
+          wait_bg metal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           wait "$p_times"
           wait "$p_elig"
@@ -1406,12 +1418,12 @@ jobs:
           args=("$VERSION" --phase build)
           if [ "$DRY_RUN" = true ]; then args+=(--rc); fi
           scripts/release.sh "${args[@]}"
-      - name: Record cached source timestamps
+      - id: prepare-cache
         if: ${{ success() && steps.engine.outputs.available == 'true' && steps.gpui-cache.outputs.cache-hit != 'true' }}
-        env:
-          PORT_SHA: ${{ needs.preflight.outputs.port_sha }}
-        run: (cd "$GPUI_TREE" && python3 -I "$GITHUB_WORKSPACE/scripts/ci/gpui-cache-times.py" record "$PORT_SHA" "$GPUI_TARGET_DIR/gpui-source-times.json")
-      - if: ${{ success() && steps.engine.outputs.available == 'true' && steps.gpui-cache.outputs.cache-hit != 'true' }}
+        env: *release-cache-env
+        run: *prepare-release-cache
+      - id: save-gpui-cache
+        if: ${{ success() && steps.engine.outputs.available == 'true' && steps.gpui-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
@@ -1420,6 +1432,12 @@ jobs:
             ~/.cargo/git/db
             .gpui-target
           key: *cargo-x86-64
+      - id: save-rustup-cache
+        if: needs.preflight.outputs.cache_scope == 'true' && steps.rustup-cache.outcome == 'success' && steps.rustup-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ steps.cargo-inputs.outputs.path }}
+          key: ${{ steps.rustup-cache.outputs.cache-primary-key }}
       - *clean-checkout
       - *mac-archive
       - *mac-upload

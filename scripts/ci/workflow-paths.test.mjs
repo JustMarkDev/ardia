@@ -1020,6 +1020,37 @@ test("appcast generation and Intel launch check out their scripts without build 
   assert.deepEqual(selected("intel-launch", [...launch, ...excluded]), launch);
 });
 
+test("Mac release builds overlap engine and Metal setup and join both before archiving", () => {
+  const { jobs } = YAML.parse(workflow("release.yml"));
+  for (const [id, profile] of [["build", "release"], ["intel-build", "x86_64-apple-darwin/release"]]) {
+    const { env, steps } = jobs[id];
+    assert.equal(env.METAL_PROFILE, profile);
+    const index = (id) => steps.findIndex((s) => s.id === id);
+    const start = steps.findIndex((s) => s.run?.includes("start_bg engine"));
+    const setup = steps.findIndex((s) => s.uses?.startsWith("actions/setup-node@"));
+    const build = steps.findIndex((s) => s.name === "Build");
+    assert.ok(index("cargo-inputs") >= 0 && index("cargo-inputs") < index("rustup-cache") && index("rustup-cache") < start);
+    assert.ok(start < index("gpui-cache") && index("gpui-cache") + 1 === index("metal") && index("metal") < setup);
+    assert.equal(steps.filter((s) => s.run?.includes("metal-toolchain.sh")).length, 1);
+    const metal = steps[index("metal")];
+    assert.equal(metal.env.MATCHED, "${{ steps.gpui-cache.outputs.cache-matched-key }}");
+    assert.equal(metal.env.XCODE, "${{ steps.xcode.outputs.build }}");
+    assert.match(metal.run, /-n "\$MATCHED" && -x scripts\/ci\/metal-fallback\/xcrun/);
+    assert.match(metal.run, /start_bg metal scripts\/ci\/metal-toolchain.sh/);
+    const finish = steps.findIndex((s) => s.run?.includes("wait_bg engine"));
+    assert.ok(setup < finish && finish < build);
+    for (const task of ["rustup", "metal"]) assert.ok(steps[finish].run.includes("wait_bg " + task));
+    assert.ok(build < index("prepare-cache") && index("prepare-cache") < index("save-gpui-cache"));
+    const prepare = steps[index("prepare-cache")];
+    assert.equal(prepare.if, steps[index("save-gpui-cache")].if);
+    assert.match(prepare.if, /success\(\).*steps.gpui-cache.outputs.cache-hit != 'true'/);
+    assert.equal(prepare.env.XCODE, metal.env.XCODE);
+    for (const [step, command] of [[metal, "verify"], [prepare, "record"]]) {
+      assert.ok(step.run.includes('metal-inputs.py ' + command + ' "$GPUI_TARGET_DIR/gpui-metal-inputs.sha256" --root "$GPUI_TREE" --profile "$METAL_PROFILE"'));
+    }
+  }
+});
+
 test("Mac release builds hand each unsigned archive to its matching signing job", () => {
   const { jobs } = YAML.parse(workflow("release.yml"));
   for (const [prefix, arch] of [["", "arm64"], ["intel-", "x86_64"]]) {

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -26,7 +27,17 @@ test("the Intel engine is fetched with the release checkout's bundler from the t
   const check = step(build, "Intel engine");
   assert.match(check, /echo "ARDIACORE_ENGINE_TABLE=\$table" >> "\$GITHUB_ENV"/);
   assert.match(check, /\$GITHUB_WORKSPACE\/packages\/ardiacore\/prebuilt-engines-mac-x64\.tsv/);
-  const fetch = step(build, "Fetch the Intel engine");
+  assert.match(check, /git -C "\$tree" rev-parse HEAD\)" = "\$PORT_SHA"/);
+  const fetch = step(build, "Start Intel toolchain and engine setup in parallel");
+  assert.ok(fetch.indexOf('git fetch') < fetch.indexOf('release_key='));
+  assert.ok(fetch.indexOf('[ "$release_key" = "$key" ]') < fetch.indexOf("start_bg engine"));
+  assert.match(fetch, /key=\$\("\$GPUI_TREE\/engine\/engine-key.sh" --platform macos\)/);
+  assert.match(fetch, /start_rustup x86_64-apple-darwin/);
+  const finish = step(build, "Fetch the Intel engine");
+  assert.match(finish, /wait_bg engine\s+framework=\$\(cat "\$prep\/engine.out"\)/);
+  assert.match(finish, /release-eligible.sh --dir/);
+  assert.match(finish, /engine-symbols-published.sh --cpu x64 "\$engine_tag" "\$framework"/);
+  for (const pid of ["p_times", "p_elig", "p_sym"]) assert.ok(finish.includes('wait "$' + pid + '"'));
   assert.match(fetch, /PORT_SHA: \$\{\{ needs\.preflight\.outputs\.port_sha \}\}/);
   assert.match(fetch, /git fetch --no-tags --depth 1 origin "\$PORT_SHA"/);
   assert.match(fetch, /release_key=\$\(engine\/engine-key\.sh --platform macos "\$PORT_SHA"\)\n\s+\[ "\$release_key" = "\$key" \]/);
@@ -144,23 +155,48 @@ test("release Cargo caches scope on main, fall back to main read-only, and hash 
       });
       assert.equal(result.status, 0, result.stderr);
       const value = readFileSync(output, "utf8").trim();
-      assert.match(value, /^hash=[0-9a-f]{64}$/);
-      return value;
+      const fields = Object.fromEntries(value.split("\n").map((line) => line.split("=")));
+      assert.match(fields.hash, /^[0-9a-f]{64}$/);
+      const toolchain = readFileSync(join(tree, "rust-toolchain.toml"));
+      const digest = createHash("sha256").update(toolchain).digest();
+      assert.equal(fields.toolchain_hash, createHash("sha256").update(digest).digest("hex"));
+      assert.equal(fields.channel, toolchain.toString().match(/channel = "(.*)"/)[1]);
+      assert.equal(fields.path, (process.env.RUSTUP_HOME || "~/.rustup") + "/toolchains/" + fields.channel + "-*");
+      return fields.hash;
     };
     for (const tree of [dir, port]) {
       writeFileSync(join(tree, "Cargo.lock"), "lock");
-      writeFileSync(join(tree, "rust-toolchain.toml"), "toolchain");
+      writeFileSync(join(tree, "rust-toolchain.toml"), 'channel = "1.100.0"');
     }
     const original = hash(dir);
     assert.equal(hash(port), original);
     for (const input of ["Cargo.lock", "rust-toolchain.toml"]) {
-      writeFileSync(join(port, input), "changed");
+      writeFileSync(join(port, input), 'channel = "1.100.1"');
       assert.equal(hash(dir), original);
       assert.notEqual(hash(port), original);
       writeFileSync(join(port, input), readFileSync(join(dir, input)));
     }
     const restore = steps.find((s) => s.id === "gpui-cache");
-    const save = steps.find((s) => s.uses?.startsWith("actions/cache/save@"));
+    const save = steps.find((s) => s.id === "save-gpui-cache");
+    assert.match(save.uses, /^actions\/cache\/save@/);
+    const rust = steps.find((s) => s.id === "rustup-cache");
+    const rustSave = steps.find((s) => s.id === "save-rustup-cache");
+    const toolchainKey = (target) => "rust-toolchain-v2-macOS-ARM64-" + target + "-${{ steps.cargo-inputs.outputs.channel }}-${{ steps.cargo-inputs.outputs.toolchain_hash }}";
+    assert.equal(rust.with.key, toolchainKey(name === "build" ? "host" : "x86_64-apple-darwin"));
+    assert.equal(rust.with.path, "${{ steps.cargo-inputs.outputs.path }}");
+    if (name === "intel-build") {
+      const start = steps.find((s) => s.run?.includes("start_bg engine"));
+      const metal = steps.find((s) => s.id === "metal");
+      for (const s of [hashStep, rust, start, restore, metal, save]) assert.match(s.if, /steps.engine.outputs.available == 'true'/);
+      assert.ok(steps.indexOf(rust) < steps.indexOf(start) && steps.indexOf(start) < steps.indexOf(restore));
+      assert.match(metal.run, /metal-inputs.py verify/);
+      assert.equal(jobs[name].env.METAL_PROFILE, "x86_64-apple-darwin/release");
+      assert.equal(rust.with["restore-keys"], toolchainKey("host"));
+      assert.equal(rustSave.with.key, "${{ steps.rustup-cache.outputs.cache-primary-key }}");
+      assert.equal(rustSave.with.path, rust.with.path);
+    } else {
+      assert.equal(rustSave, undefined);
+    }
     const scoped = prefix + "-${{ needs.preflight.outputs.cache_scope }}-${{ steps.xcode.outputs.build }}-";
     const main = prefix + "-true-${{ steps.xcode.outputs.build }}-";
     const locked = "${{ steps.cargo-inputs.outputs.hash }}-";

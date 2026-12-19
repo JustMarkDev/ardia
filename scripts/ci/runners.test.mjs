@@ -173,7 +173,11 @@ test("GPUI macOS lint stays on free macos-26", () => {
 
 test("Mac release signing and packaging stay on free GitHub macOS runners", () => {
   const { jobs } = YAML.parse(readFileSync(join(WORKFLOWS, "release.yml"), "utf8"));
-  for (const id of ["sign-package", "intel-sign-package"]) assert.deepEqual(runnerLabels(jobs[id]), ["macos-26"]);
+  for (const id of ["build", "intel-build"]) {
+    assert.deepEqual(runnerLabels(jobs[id]), ["blacksmith-12vcpu-macos-27"]);
+    assert.equal(jobs[id].env.ARDIA_DEFER_SIGNING, "1");
+  }
+  for (const id of ["sign-package", "intel-sign-package", "appcast-deltas"]) assert.deepEqual(runnerLabels(jobs[id]), ["macos-26"]);
 });
 
 test("the land gate and the bots never run on a paid runner", () => {

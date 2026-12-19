@@ -122,7 +122,9 @@ test("the native and bundle jobs skip the installer on verified hits and install
   const invoke = (...args) => execFileSync("bash", ["-ec", 'exec() { echo "$@"; }; source "$0"', fallback, ...args], { env, encoding: "utf8" });
   assert.equal(invoke("--show-sdk-path").trim(), "/usr/bin/xcrun --show-sdk-path");
   assert.deepEqual(read("calls"), []);
-  assert.equal(invoke("-sdk", "macosx", "metal", "-c").trim(), "/usr/bin/xcrun -sdk macosx metal -c");
+  const compile = ["-sdk", "macosx", "metal", "-gline-tables-only", "-mmacosx-version-min=14.0", "-MO", "-c", "shaders.metal", "-include", "scene.h", "-o", "shaders.air"];
+  assert.equal(invoke(...compile).trim(), ["/usr/bin/xcrun", ...compile].join(" "));
+  assert.equal(invoke("-sdk", "macosx", "metallib", "shaders.air", "-o", "shaders.metallib").trim(), "/usr/bin/xcrun -sdk macosx metallib shaders.air -o shaders.metallib");
   assert.equal(read("fetches")[0], "1");
   rmSync(join(dir, "state/mounted"));
   assert.match(run(bundleCheck), /Reusing cached GPUI Metal shaders/);
@@ -142,4 +144,42 @@ test("the native and bundle jobs skip the installer on verified hits and install
   writeFileSync(join(bin, "python3"), "#!/bin/bash\nexit 2\n", { mode: 0o755 });
   run(bundleCheck);
   assert.equal(read("fetches")[0], "5");
+});
+
+test("release Metal setup skips verified hits and propagates a background install failure", (t) => {
+  const { dir, bin, read } = stubs(t, { failedFetches: 4 });
+  const { jobs } = YAML.parse(readFileSync(join(repo, ".github/workflows/release.yml"), "utf8"));
+  const target = join(dir, ".gpui-target");
+  mkdirSync(join(dir, "prep"));
+  const env = {
+    ...process.env, PATH: bin + ":" + process.env.PATH, XCODE: "27A1", MATCHED: "main",
+    RUNNER_TEMP: dir, GITHUB_WORKSPACE: repo, GITHUB_PATH: join(dir, "paths"), GPUI_TREE: repo, GPUI_TARGET_DIR: target,
+  };
+  for (const job of [jobs.build, jobs["intel-build"]]) {
+    env.METAL_PROFILE = job.env.METAL_PROFILE;
+    const out = join(target, env.METAL_PROFILE, "build/gpui_apple/hash/out");
+    mkdirSync(out, { recursive: true });
+    for (const name of ["shaders.metallib", "shaders.stamp"]) writeFileSync(join(out, name), "shader");
+    const record = job.steps.find((s) => s.id === "prepare-cache").run.split("\n").find((line) => line.includes("metal-inputs.py record"));
+    execFileSync("bash", ["-ec", record], { cwd: repo, env });
+    const check = job.steps.find((s) => s.id === "metal").run + "\nwait_bg metal";
+    const run = (extra) => {
+      rmSync(join(dir, "prep/metal.rc"), { force: true });
+      return spawnSync("bash", ["-ec", check], { cwd: repo, env: { ...env, ...extra }, encoding: "utf8", timeout: 15000 });
+    };
+    const warm = run({});
+    assert.equal(warm.status, 0, warm.stderr);
+    assert.match(warm.stdout, /Reusing cached GPUI Metal shaders/);
+    assert.equal(readFileSync(env.GITHUB_PATH, "utf8").trim().split("\n").at(-1), join(repo, "scripts/ci/metal-fallback"));
+    if (job === jobs.build) {
+      assert.deepEqual(read("calls"), []);
+      const cold = run({ MATCHED: "" });
+      assert.equal(cold.status, 1);
+      assert.match(cold.stdout, /metal failed/);
+    } else {
+      const changed = run({ XCODE: "27A2" });
+      assert.equal(changed.status, 0, changed.stderr);
+      assert.equal(read("fetches")[0], "5");
+    }
+  }
 });
