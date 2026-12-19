@@ -9,9 +9,9 @@
 
 use crate::{
     Along as _, AnyElement, App, AvailableSpace, Axis, Bounds, ContentMask, DispatchPhase, Edges,
-    Element, EntityId, FocusHandle, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId,
-    Overflow, Pixels, Point, ScrollDelta, ScrollEvent, Size, Style, StyleRefinement, Styled,
-    Window, point, px, size,
+    Element, FocusHandle, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, Overflow,
+    Pixels, Point, ScrollDelta, ScrollEvent, Size, Style, StyleRefinement, Styled, Window, point,
+    px, size,
 };
 use collections::VecDeque;
 use refineable::Refineable as _;
@@ -904,7 +904,7 @@ impl StateInner {
         scroll_top: &ListOffset,
         height: Pixels,
         delta: Point<Pixels>,
-        current_view: EntityId,
+        wheel: &crate::fast::layers::lists::ListWheel,
         window: &mut Window,
         cx: &mut App,
     ) {
@@ -955,8 +955,7 @@ impl StateInner {
             );
         }
 
-        crate::fast::layers::invalidate::note_list_scrolled(window, &self.version, current_view);
-        cx.notify(current_view);
+        wheel.notify(window, &self.version, cx);
     }
 
     pub(crate) fn logical_scroll_top(&self) -> ListOffset {
@@ -1740,7 +1739,7 @@ impl Element for List {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let current_view = window.current_view();
+        let wheel = crate::fast::layers::lists::ListWheel::new(window, &self.state);
 
         // Register the scroll listener before painting children so that, in
         // the bubble phase (which runs in reverse registration order),
@@ -1760,7 +1759,7 @@ impl Element for List {
                     &scroll_top,
                     height,
                     pixel_delta,
-                    current_view,
+                    &wheel,
                     window,
                     cx,
                 )

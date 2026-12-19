@@ -3612,3 +3612,142 @@ fn activation_rebuilds_views_that_read_keys_released_while_inactive() {
         "shift released while inactive rebuilds the reader on activation"
     );
 }
+
+struct Drawn {
+    prepaints: usize,
+}
+
+struct DrawingPart {
+    drawn: Entity<Drawn>,
+}
+
+impl Render for DrawingPart {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let drawn = self.drawn.clone();
+        div().size(px(20.)).child(
+            crate::canvas(
+                move |_, _, cx| drawn.update(cx, |drawn, _| drawn.prepaints += 1),
+                |_, _, _, _| {},
+            )
+            .size_full(),
+        )
+    }
+}
+
+struct PlainPart {
+    value: u32,
+}
+
+impl Render for PlainPart {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size(px(20.)).bg(crate::rgb(self.value))
+    }
+}
+
+struct Elsewhere {
+    prepaints: usize,
+}
+
+struct ElsewhereWriter {
+    elsewhere: Entity<Elsewhere>,
+}
+
+impl Render for ElsewhereWriter {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let elsewhere = self.elsewhere.clone();
+        div().size(px(20.)).child(
+            crate::canvas(
+                move |_, _, cx| elsewhere.update(cx, |elsewhere, _| elsewhere.prepaints += 1),
+                |_, _, _, _| {},
+            )
+            .size_full(),
+        )
+    }
+}
+
+struct DrawnHost {
+    drawn: Entity<Drawn>,
+    writer: Entity<DrawingPart>,
+    other: Entity<PlainPart>,
+    renders: Rc<Cell<usize>>,
+}
+
+impl Render for DrawnHost {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.renders.set(self.renders.get() + 1);
+        let drawn = self.drawn.read(cx);
+        let width = px(40. + drawn.prepaints.min(1) as f32);
+        let part = || StyleRefinement::default().w(px(20.)).h(px(20.));
+        div()
+            .flex()
+            .w(width)
+            .child(crate::AnyView::from(self.writer.clone()).cached(part()))
+            .child(crate::AnyView::from(self.other.clone()).cached(part()))
+    }
+}
+
+#[test]
+fn a_view_whose_parts_write_its_model_as_they_draw_is_drawn_around_another_part() {
+    let mut cx = TestAppContext::single();
+    let renders = Rc::new(Cell::new(0));
+    let window = cx.add_window({
+        let renders = renders.clone();
+        move |_, cx| {
+            let drawn = cx.new(|_| Drawn { prepaints: 0 });
+            DrawnHost {
+                writer: cx.new(|_| DrawingPart {
+                    drawn: drawn.clone(),
+                }),
+                other: cx.new(|_| PlainPart { value: 0x100 }),
+                drawn,
+                renders,
+            }
+        }
+    });
+    let draw = |cx: &mut TestAppContext| {
+        cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap()
+    };
+    draw(&mut cx);
+    draw(&mut cx);
+
+    let (writer, other, drawn) = window
+        .read_with(&cx, |host, _| {
+            (host.writer.clone(), host.other.clone(), host.drawn.clone())
+        })
+        .unwrap();
+    let before = drawn.read_with(&cx, |drawn, _| drawn.prepaints);
+    cx.update(|cx| {
+        window.update(cx, |_, _, cx| cx.notify()).unwrap();
+        writer.update(cx, |_, cx| cx.notify());
+    });
+    let after = drawn.read_with(&cx, |drawn, _| drawn.prepaints);
+    assert!(
+        after > before,
+        "the part wrote the model as it was prepainted"
+    );
+    let built = renders.get();
+
+    let elsewhere = cx.new(|_| Elsewhere { prepaints: 0 });
+    let writer_window = cx.add_window(|_, _| ElsewhereWriter {
+        elsewhere: elsewhere.clone(),
+    });
+    cx.update_window(writer_window.into(), |_, window, cx| {
+        window.draw(cx).clear(cx)
+    })
+    .unwrap();
+    assert!(elsewhere.read_with(&cx, |elsewhere, _| elsewhere.prepaints) > 0);
+
+    for value in 1..=3 {
+        other.update(&mut cx, |other, cx| {
+            other.value = 0x100 + value;
+            cx.notify();
+        });
+        draw(&mut cx);
+    }
+    assert_eq!(
+        renders.get(),
+        built,
+        "the host is drawn from last frame around the other part"
+    );
+}

@@ -86,6 +86,14 @@ pub(crate) fn begin_dispatch(window: &mut Window, cx: &App, event: &PlatformInpu
     window.fast_layers.wheel = WheelDispatch(before);
 }
 
+pub(super) fn keep_notify_uncredited(window: &mut Window, view: EntityId) {
+    if let Some(before) = window.fast_layers.wheel.0.as_mut()
+        && let Some((_, notifies, _)) = before.counts.iter_mut().find(|(id, _, _)| *id == view)
+    {
+        *notifies += 1;
+    }
+}
+
 /// Counts, once the event [`begin_dispatch`] saw has been dispatched, the
 /// notifications its listeners sent each view a container of which it
 /// scrolled as notifications for the scroll, if nothing else changed.

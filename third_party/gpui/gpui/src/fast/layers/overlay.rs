@@ -116,9 +116,7 @@ pub(crate) fn split(
         .iter()
         .zip(&in_overlay)
         .filter(|(_, in_overlay)| !**in_overlay)
-        .map(|(operation, _)| {
-            crate::fast::layers::scene::translate_operation(operation, crate::Point::default())
-        })
+        .map(|(operation, _)| operation.clone())
         .collect();
     Some((tiles, overlay))
 }

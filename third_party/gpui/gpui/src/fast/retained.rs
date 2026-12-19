@@ -302,6 +302,8 @@ pub(crate) struct RetainedState {
     /// Room to sort out the layout keys a spliced view keeps, kept from one
     /// splice to the next. See [`crate::fast::splice`].
     pub(crate) splice_keys: FxHashSet<u64>,
+    pub(crate) retryable_splice: bool,
+    pub(crate) splice_layer_undo: Vec<crate::fast::layers::reuse::UndoPrepaint>,
     /// Where in the write generation each view rendered this frame began to
     /// render: what it writes from then on is part of building it, not a
     /// change of what it read. See [`note_rendering`].
@@ -338,6 +340,8 @@ impl RetainedState {
             notified_entities: FxHashSet::default(),
             view_retention: std::env::var("GPUI_VIEW_RETENTION").map_or(true, |value| value != "0"),
             splice_keys: FxHashSet::default(),
+            retryable_splice: false,
+            splice_layer_undo: Vec::new(),
             rendering_since: FxHashMap::default(),
             render_writes: FxHashMap::default(),
             installed_input_focus: None,
@@ -973,6 +977,7 @@ impl Window {
             self.rendered_frame.retained.records[previous].rem_dependent,
         );
         self.reuse_prepaint(prepaint_range.clone());
+        self.keep_splice_replay_source(&prepaint_range, &start);
         let end = self.prepaint_index();
         if !layout_reused {
             cx.replay_dependencies(&self.rendered_frame.retained.records[previous].dependencies);
@@ -1697,7 +1702,7 @@ pub(crate) fn begin_deferred_paint(
 /// last frame, and a cached view in it would be built again on the next frame
 /// that builds the deferred draw, though nothing it reads changed.
 #[derive(Clone, Default)]
-pub(crate) struct DeferredRecords(Range<usize>);
+pub(crate) struct DeferredRecords(pub(super) Range<usize>);
 
 /// The prepaint of one deferred draw, for the records it leaves to be noted
 /// as its own. See [`DeferredRecords`].
@@ -2276,9 +2281,12 @@ impl<V: View> ViewElement<V> {
                     if window.retained_context_matches(previous, bounds)
                         && window.splice_layout_holds(&splice)
                     {
-                        return window.splice_prepaint(global_id, splice, cx);
+                        if let Some(prepaint) = window.splice_prepaint(global_id, splice, cx) {
+                            return prepaint;
+                        }
+                    } else {
+                        window.abandon_splice(splice);
                     }
-                    window.abandon_splice(splice);
                     self.build_at_retained_layout(previous, global_id, bounds, window, cx)
                 }
                 ViewLayout::Cached {
@@ -2296,13 +2304,14 @@ impl<V: View> ViewElement<V> {
                             layout.as_ref().and_then(|layout| layout.parent_layout_key),
                         );
                         let previous = splice.previous();
-                        let prepaint = window.splice_prepaint(global_id, splice, cx);
-                        if let ViewPrepaint::Spliced(spliced) = &prepaint {
-                            window.keep_cached_layout_states(previous, spliced.index());
-                            window.next_frame.retained.records[spliced.index()].rebuild =
-                                rebuild.map(Rc::new);
+                        if let Some(prepaint) = window.splice_prepaint(global_id, splice, cx) {
+                            if let ViewPrepaint::Spliced(spliced) = &prepaint {
+                                window.keep_cached_layout_states(previous, spliced.index());
+                                window.next_frame.retained.records[spliced.index()].rebuild =
+                                    rebuild.map(Rc::new);
+                            }
+                            return prepaint;
                         }
-                        return prepaint;
                     }
                     if !window.dirty_views.contains(&entity_id)
                         && let Some(previous) = window.reusable_cached(global_id, cx)

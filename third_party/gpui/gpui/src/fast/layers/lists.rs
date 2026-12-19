@@ -19,13 +19,6 @@
 //! since the row was painted, as [`crate::fast::layers::reuse`] carries a
 //! div's content; a row whose hovers changed is rendered again, alone.
 //!
-//! The layer's content is one part per row (see
-//! [`crate::fast::layers::scene::LayerContent`]), in the order of the rows,
-//! and each row's tiles are hashed once, when it is painted: a frame adding
-//! or changing rows hands the renderer the other rows as they were and
-//! combines the hashes of the tiles they reach. Rows that left the overscan
-//! are dropped a batch at a time (see [`retained_rows`]).
-//!
 //! The list elements call in here from a few hooks:
 //!
 //! - `uniform_list`: [`measure_item`], [`snap_item_offset`],
@@ -47,7 +40,7 @@
 use crate::{
     AnyElement, App, AvailableSpace, Bounds, ContentMask, ElementId, EntityId, GlobalElementId,
     Hitbox, HitboxId, PaintIndex, Pixels, Point, PrepaintStateIndex, Rgba, ScaledPixels, Scene,
-    Size, TextStyle, TileCoord, Window,
+    Size, TextStyle, Window,
     fast::{
         dependencies::{DependencyRecording, RenderDependencies, StateVersion},
         layers::{
@@ -57,7 +50,7 @@ use crate::{
             record::LayerRecord,
             reuse,
             scene::{LayerContent, LayerPart, move_primitive},
-            tiles::{combine_tile_hashes, dirty_tiles, part_tile_hashes},
+            tiles::{part_bounds, part_tile_hashes},
         },
     },
     point, px,
@@ -145,12 +138,8 @@ impl LayerRows {
         visited: &mut collections::FxHashSet<*const crate::Scene>,
     ) {
         for row in self.rows.values() {
-            row.part.scene.collect_live_atlas_tiles(live, visited);
-            for primitive in &*row.overlay {
-                crate::scene::collect_primitive_atlas_tiles(primitive, live, visited);
-            }
-            if let Some(whole) = &row.whole {
-                whole.collect_live_atlas_tiles(live, visited);
+            for operation in row.part.operations() {
+                crate::scene::collect_operation_atlas_tiles(operation, live, visited);
             }
         }
     }
@@ -262,15 +251,6 @@ struct Row {
     slot: Bounds<ScaledPixels>,
     /// What painting the row drew, in content space.
     part: LayerPart,
-    /// The hash of what the row draws over each tile it reaches.
-    tile_hashes: Vec<(TileCoord, u64)>,
-    /// What the row drew that its tiles cannot hold, in content space, in
-    /// drawing order: its paths and what it drew over them
-    /// (`fast::layers::overlay`), drawn over the tiles.
-    overlay: Rc<[Primitive]>,
-    /// Everything the row drew, the overlay included, when it has one: what
-    /// drawing the row into the frame draws.
-    whole: Option<Rc<Scene>>,
     /// The layer's translation when the row was painted: its hitboxes, and
     /// the positions its closures and element states hold, are window
     /// positions at it.
@@ -459,12 +439,6 @@ struct RowPrepaint {
 
 /// A list's rows being painted.
 struct PaintState {
-    /// The opaque colour under the viewport, if there is one; the rows are
-    /// painted into the frame otherwise.
-    background: Option<Rgba>,
-    /// Whether rows are painted into the layer's scene, which the frame's is
-    /// then swapped out for.
-    swapped: bool,
     /// The frame's scene, swapped out for the layer's.
     scene: Option<Box<Scene>>,
     /// Where the rows' paint records begin in the frame, those carried
@@ -485,7 +459,7 @@ struct RowPaint {
     row: usize,
     hover_fill: Option<HoverFill>,
     /// The row's operations in the layer's scene.
-    operations: Range<usize>,
+    operations: Vec<PaintOperation>,
     paint: Range<PaintIndex>,
     hovers: Vec<(HitboxId, bool)>,
     /// Where in the log of the entities read what painting the row read
@@ -1197,6 +1171,23 @@ fn carry_prepaint_rows(window: &mut Window, id: &GlobalElementId) {
     // A tooltip shows where its element was when it was requested; a scroll
     // hides tooltips (spec §7, rule 5).
     let tooltips = layer.rows.last_translation == Some(translation);
+    if window.retained_state.retryable_splice && !carried.is_empty() {
+        let sources: Vec<_> = carried
+            .iter()
+            .filter_map(|ix| Some((*ix, layer.rows.rows.get(ix)?.prepaint.clone())))
+            .collect();
+        window.retained_state.splice_layer_undo.push((
+            id.clone(),
+            Box::new(move |layer| {
+                for (ix, source) in sources {
+                    if let Some(row) = layer.rows.rows.get_mut(&ix) {
+                        row.prepaint = source;
+                    }
+                }
+                layer.rows.frame = None;
+            }),
+        ));
+    }
     let mut rows = mem::take(&mut layer.rows.rows);
     for ix in &carried {
         let Some(row) = rows.get_mut(ix) else {
@@ -1700,31 +1691,15 @@ fn drawn_alike(a: &Row, b: &Row) -> bool {
             ScaledPixels(-row.slot.origin.y.0),
         );
         let operations: Vec<PaintOperation> = row
-            .whole_part()
-            .scene
-            .paint_operations
+            .part
+            .operations()
             .iter()
             .map(|operation| crate::fast::layers::scene::translate_operation(operation, to_row))
             .collect();
         let (tiles, _) = part_tile_hashes(&operations, paint::TILE_SIZE);
         tiles.first().map_or(0, |(_, hash)| *hash)
     }
-    a.part.scene.paint_operations.len() == b.part.scene.paint_operations.len()
-        && a.overlay.len() == b.overlay.len()
-        && hash(a) == hash(b)
-}
-
-impl Row {
-    /// The part drawing everything the row drew, overlay included.
-    fn whole_part(&self) -> LayerPart {
-        match &self.whole {
-            Some(whole) => LayerPart {
-                bounds: None,
-                scene: whole.clone(),
-            },
-            None => self.part.clone(),
-        }
-    }
+    a.part.operations().len() == b.part.operations().len() && hash(a) == hash(b)
 }
 
 /// The parts of `range` outside every one of `spans`.
@@ -1785,6 +1760,26 @@ fn list_id(window: &mut Window, version: &StateVersion) -> GlobalElementId {
     id
 }
 
+pub(crate) struct ListWheel {
+    view: EntityId,
+    placement: Option<GlobalElementId>,
+}
+
+impl ListWheel {
+    pub(crate) fn new(window: &mut Window, state: &crate::ListState) -> Self {
+        Self {
+            view: window.current_view(),
+            placement: (COMPILED && !paint::inside_layer(window))
+                .then(|| list_id(window, &state.0.borrow().version)),
+        }
+    }
+
+    pub(crate) fn notify(&self, window: &mut Window, version: &StateVersion, cx: &mut App) {
+        invalidate::note_list_scrolled(window, version, self.placement.as_ref(), self.view);
+        cx.notify(self.view);
+    }
+}
+
 /// What the ids of the elements and views inside the scroll container `id`
 /// start with: `id`, or for a `list`, which has no id of its own, the id of
 /// the elements around it (see [`list_id`]).
@@ -1831,10 +1826,19 @@ pub(crate) fn begin_list(
     state: &crate::StateInner,
     bounds: Bounds<Pixels>,
 ) {
-    if !COMPILED || !LIST_LAYERS || paint::inside_layer(window) || !list_layers_active(window, cx) {
+    if !COMPILED {
         return;
     }
     let version = state.version.clone();
+    if paint::inside_layer(window) {
+        let id = list_id(window, &version);
+        crate::fast::dependencies::note_state_read(cx, &version);
+        invalidate::forget_list(window, &id);
+        return;
+    }
+    if !LIST_LAYERS || !list_layers_active(window, cx) {
+        return;
+    }
     let id = list_id(window, &version);
     let viewport = window.content_mask().bounds.intersect(&bounds);
     let scroll_top = state.scroll_top(&state.logical_scroll_top());
@@ -2578,14 +2582,8 @@ pub(crate) fn begin_paint_rows(window: &mut Window, cx: &mut App, id: Option<&Gl
     }
     let region = rows_region(frame);
     let has_rows = !frame.slots.is_empty();
-    let background = if has_rows {
-        Some(replayed_background(window))
-    } else {
-        None
-    };
+    let recording_only = frame.list.is_some();
     let mut state = PaintState {
-        background,
-        swapped: background.is_some(),
         scene: has_rows.then(|| {
             paint::layer_mut(window, id)
                 .rows
@@ -2600,14 +2598,16 @@ pub(crate) fn begin_paint_rows(window: &mut Window, cx: &mut App, id: Option<&Gl
         spans: Vec::new(),
         hover_fill: None,
     };
-    if state.swapped {
+    if let Some(scene) = state.scene.as_deref_mut() {
+        scene.fast_purpose = if recording_only {
+            crate::fast::scene::ScenePurpose::RowRecording
+        } else {
+            crate::fast::scene::ScenePurpose::Draw
+        };
         window
             .content_mask_stack
             .push(ContentMask { bounds: region });
-        mem::swap(
-            &mut window.next_frame.scene,
-            state.scene.as_deref_mut().expect("painting rows"),
-        );
+        mem::swap(&mut window.next_frame.scene, scene);
         state.recording = Some(cx.begin_recording_dependencies());
         state.reads_start = reads_len();
     }
@@ -2678,7 +2678,6 @@ pub(crate) fn paint_row(
         // A row of a list nested in a row being painted.
         return f(window, cx);
     }
-    let swapped = paint.swapped;
     let row = match ix {
         Some(row) => row,
         None => {
@@ -2694,7 +2693,7 @@ pub(crate) fn paint_row(
             // The layer keeps the row as it is.
             return;
         }
-        if !swapped {
+        if frame.slots.is_empty() {
             return f(window, cx);
         }
         // Into the frame, around the layer's scene and painted region.
@@ -2705,10 +2704,14 @@ pub(crate) fn paint_row(
         window.content_mask_stack.extend(region);
         return;
     }
-    if !swapped {
-        return f(window, cx);
+    let outer = mem::take(&mut window.next_frame.scene.paint_operations);
+    if let Some(previous) = held.get(&row) {
+        window
+            .next_frame
+            .scene
+            .paint_operations
+            .reserve_exact(previous.part.operations().len());
     }
-    let start = window.next_frame.scene.paint_operations.len();
     window.take_hover_reads();
     let hovers_start = window.retained_state.hover_dependencies.len();
     let paint_start = window.paint_index();
@@ -2720,14 +2723,14 @@ pub(crate) fn paint_row(
     }
     set_current_row(window, &id, None);
     let paint_end = window.paint_index();
-    let end = window.next_frame.scene.paint_operations.len();
+    let operations = mem::replace(&mut window.next_frame.scene.paint_operations, outer);
     window.take_hover_reads();
     let hovers = window.retained_state.hover_dependencies[hovers_start..].to_vec();
     if let Some(paint) = frame_mut(window, &id).and_then(|frame| frame.paint.as_mut()) {
         paint.spans.push(RowPaint {
             row,
             hover_fill: paint.hover_fill.take(),
-            operations: start..end,
+            operations,
             paint: paint_start..paint_end,
             hovers,
             reads: reads_start..reads_len(),
@@ -2783,8 +2786,19 @@ pub(crate) fn end_paint_rows(window: &mut Window, cx: &mut App, id: Option<&Glob
     let Some(mut paint) = frame.paint.take() else {
         return;
     };
+    let records = paint.records_start..window.paint_index();
+    let mut rendered_operations = if paint.recording.is_some() {
+        let count = window.next_frame.scene.paint_operations.len();
+        mem::swap(
+            &mut window.next_frame.scene,
+            paint.scene.as_deref_mut().expect("painting rows"),
+        );
+        window.content_mask_stack.pop();
+        count
+    } else {
+        0
+    };
     window.fast_layers.painting = None;
-    let records = paint.records_start.clone()..window.paint_index();
     if frame.slots.is_empty() {
         match frame.mode {
             Mode::Extend => {
@@ -2807,8 +2821,6 @@ pub(crate) fn end_paint_rows(window: &mut Window, cx: &mut App, id: Option<&Glob
                     paint::composite_at(window, id, frame.translation);
                     return;
                 }
-                // Rows are dropped: the content changes.
-                paint.background = Some(replayed_background(window));
             }
             // No row to paint: the layer holds nothing.
             Mode::Repaint => {
@@ -2820,29 +2832,6 @@ pub(crate) fn end_paint_rows(window: &mut Window, cx: &mut App, id: Option<&Glob
             }
         }
     }
-    let Some(background) = paint.background else {
-        // The rows were painted into the frame: so is what the layer held.
-        let layer = window.fast_layers.layers.get_mut(id).unwrap();
-        if let Some(record) = layer.record.take()
-            && frame.mode == Mode::Extend
-        {
-            let kept: Vec<Rc<Scene>> = layer
-                .rows
-                .rows
-                .iter()
-                .filter(|(ix, _)| frame.carried.binary_search(ix).is_ok())
-                .map(|(_, row)| Row::whole_part(row).scene)
-                .collect();
-            drop(record);
-            for scene in kept {
-                paint::draw_into_frame(window, &scene.paint_operations, frame.translation);
-            }
-        }
-        clear_rows(window, id, &frame);
-        policy::defer_unbaked(window, id);
-        return;
-    };
-
     // What painting each row read is the row's, as what prepainting it read
     // is (see [`finish_prepaint`]).
     let owner = invalidate::owner_view(window);
@@ -2862,21 +2851,7 @@ pub(crate) fn end_paint_rows(window: &mut Window, cx: &mut App, id: Option<&Glob
         }
         None => RenderDependencies::default(),
     };
-    if paint.swapped {
-        mem::swap(
-            &mut window.next_frame.scene,
-            paint.scene.as_deref_mut().expect("painting rows"),
-        );
-        window.content_mask_stack.pop();
-    }
     let rendered_rows: Vec<usize> = paint.spans.iter().map(|span| span.row).collect();
-    let mut operations = paint
-        .scene
-        .as_mut()
-        .map(|scene| mem::take(&mut scene.paint_operations))
-        .unwrap_or_default();
-    let rendered_operations = operations.len();
-
     let scale_factor = window.scale_factor();
     let translation = frame.translation;
     let to_content = point(
@@ -2884,7 +2859,6 @@ pub(crate) fn end_paint_rows(window: &mut Window, cx: &mut App, id: Option<&Glob
         ScaledPixels(-translation.y.0),
     );
     let views = invalidate::content_views(window, &frame.prepaint_range);
-    let viewport = window.snapped_content_mask().bounds;
     let mut row_prepaints = mem::take(&mut frame.row_prepaints);
     let row_views: FxHashMap<usize, Rc<[EntityId]>> = row_prepaints
         .iter()
@@ -2914,17 +2888,19 @@ pub(crate) fn end_paint_rows(window: &mut Window, cx: &mut App, id: Option<&Glob
                 .iter()
                 .filter(|span| !rows.rows.contains_key(&span.row))
                 .count();
-            rows.rows
-                .retain(|row, _| frame.carried.binary_search(row).is_ok());
-            if rows.rerendered {
-                for row in rows.rows.values_mut() {
-                    row.suspect = true;
+            let mut carried = frame.carried.iter().copied().peekable();
+            rows.rows.retain(|ix, row| {
+                while carried.peek().is_some_and(|next| next < ix) {
+                    carried.next();
                 }
-            }
+                row.suspect |= rows.rerendered;
+                carried.next_if_eq(ix).is_some()
+            });
             count_extended_frame(for_hover);
         }
     }
     for span in paint.spans {
+        rendered_operations += span.operations.len();
         let Some(slot) = frame.slots.get(&span.row) else {
             continue;
         };
@@ -2933,11 +2909,8 @@ pub(crate) fn end_paint_rows(window: &mut Window, cx: &mut App, id: Option<&Glob
             origin: slot.origin + to_content,
             size: slot.size,
         };
-        // Each row's operations are taken, in content space, once.
-        let mut row_operations: Vec<PaintOperation> = operations[span.operations]
-            .iter_mut()
-            .map(|operation| mem::replace(operation, PaintOperation::EndLayer))
-            .collect();
+        let mut row_operations = span.operations;
+        row_operations.shrink_to_fit();
         for operation in &mut row_operations {
             match operation {
                 PaintOperation::Primitive(primitive) => move_primitive(primitive, to_content),
@@ -2953,18 +2926,15 @@ pub(crate) fn end_paint_rows(window: &mut Window, cx: &mut App, id: Option<&Glob
                 }
             }
         }
-        let (row_operations, overlay, whole) =
-            match crate::fast::layers::overlay::split(&row_operations) {
-                Some((tiles, overlay)) => {
-                    let mut whole = Scene::default();
-                    whole.paint_operations = row_operations;
-                    (tiles, Rc::from(overlay), Some(Rc::new(whole)))
-                }
-                None => (row_operations, Rc::from([]), None),
-            };
-        let (tile_hashes, reach) = part_tile_hashes(&row_operations, paint::TILE_SIZE);
-        let mut scene = Scene::default();
-        scene.paint_operations = row_operations;
+        let reach = if row_operations
+            .iter()
+            .any(|op| matches!(op, PaintOperation::Primitive(Primitive::Path(_))))
+            || crate::fast::layers::scene::holds_composited_effects(&row_operations)
+        {
+            None
+        } else {
+            Some(part_bounds(&row_operations).unwrap_or_default())
+        };
         let (prepaint, hitboxes, layout_keys, layout_states, read, prepaint_writes) =
             match row_prepaints.iter_mut().rev().find(|p| p.row == span.row) {
                 Some(prepainted) => {
@@ -3028,13 +2998,10 @@ pub(crate) fn end_paint_rows(window: &mut Window, cx: &mut App, id: Option<&Glob
             span.row,
             Row {
                 slot,
-                part: LayerPart {
-                    bounds: Some(reach.unwrap_or_default()),
-                    scene: Rc::new(scene),
+                part: LayerPart::Row {
+                    bounds: reach,
+                    operations: Rc::new(row_operations),
                 },
-                tile_hashes,
-                overlay,
-                whole,
                 translation,
                 hitboxes,
                 hovers: span.hovers,
@@ -3052,7 +3019,6 @@ pub(crate) fn end_paint_rows(window: &mut Window, cx: &mut App, id: Option<&Glob
         );
     }
     if let Some(mut scene) = paint.scene {
-        scene.paint_operations = operations;
         scene.clear();
         rows.paint_scene = Some(scene);
     }
@@ -3093,7 +3059,7 @@ pub(crate) fn end_paint_rows(window: &mut Window, cx: &mut App, id: Option<&Glob
     let visible_operations: usize = rows
         .rows
         .range(frame.visible.clone())
-        .map(|(_, row)| row.part.scene.paint_operations.len())
+        .map(|(_, row)| row.part.operations().len())
         .sum();
     // Rows are of any height, one of them taller than the viewport or a few
     // pixels tall: how tall the rows rendered are against the rows shown,
@@ -3118,26 +3084,9 @@ pub(crate) fn end_paint_rows(window: &mut Window, cx: &mut App, id: Option<&Glob
     // The content: the rows in order, each with the paths it paints, which
     // are replayed in order with the rest (see [`paint::replays`]): nothing
     // is drawn over the content.
-    let content = LayerContent::from_parts(rows.rows.values().map(Row::whole_part));
-    let mut region = Bounds {
-        origin: viewport.origin + to_content,
-        size: viewport.size,
-    };
-    for row in rows.rows.values() {
-        region = region.union(&row.slot);
-    }
-    let hashes = combine_tile_hashes(
-        rows.rows.values().map(|row| row.tile_hashes.as_slice()),
-        paint::TILE_SIZE,
-        region,
-    );
-
+    let content = LayerContent::from_parts(rows.rows.values_mut().map(|row| &mut row.part));
     let old = layer.record.take();
     let generation = layer.next_generation();
-    let dirty = match &old {
-        Some(old) if old.background == background => dirty_tiles(&old.tile_hashes, &hashes),
-        _ => paint::all_tiles(&hashes),
-    };
     let dependencies = match (&old, frame.mode) {
         (Some(old), Mode::Extend) => old
             .dependencies
@@ -3162,7 +3111,6 @@ pub(crate) fn end_paint_rows(window: &mut Window, cx: &mut App, id: Option<&Glob
             ),
         })
     });
-    let dirtied = dirty.len();
     layer.record = Some(LayerRecord {
         content,
         generation,
@@ -3172,9 +3120,9 @@ pub(crate) fn end_paint_rows(window: &mut Window, cx: &mut App, id: Option<&Glob
         translation,
         prepaint_range: frame.prepaint_range.clone(),
         paint_range: records.clone(),
-        tile_hashes: hashes,
-        dirty_tiles: dirty,
-        background,
+        tile_hashes: FxHashMap::default(),
+        dirty_tiles: Vec::new(),
+        background: Rgba::default(),
         hovers: Rc::from([]),
         dependencies,
         views,
@@ -3201,7 +3149,7 @@ pub(crate) fn end_paint_rows(window: &mut Window, cx: &mut App, id: Option<&Glob
         Mode::Extend => work,
     };
     policy::note_work(window, id, work);
-    paint::insert_layer(window, id, translation, dirtied);
+    paint::insert_layer(window, id, translation, 0);
 }
 
 /// Notes, for the layer of the list `id`, where the records of its rows lie
@@ -3255,20 +3203,6 @@ fn clear_rows(window: &mut Window, id: &GlobalElementId, frame: &RowsFrame) {
         layer.rows.clear();
         layer.rows.visible = Some((frame_number, frame.visible.clone()));
     }
-}
-
-/// What a list's layer records as its background: what the frame painted
-/// under the list, or none to clear with. Its rows are replayed over what is
-/// under them (see [`paint::replays`]), not composited from tiles cleared
-/// with it, so a background that cannot be baked does not keep the list off
-/// its layer.
-fn replayed_background(window: &Window) -> Rgba {
-    paint::bake_background(window).unwrap_or(Rgba {
-        r: 0.,
-        g: 0.,
-        b: 0.,
-        a: 0.,
-    })
 }
 
 struct HoverFill {
@@ -3435,9 +3369,7 @@ impl LayerRows {
             }
             let now = shown.hovered == Some(fill.hitbox);
             fill.state.borrow_mut().element = now;
-            let PaintOperation::Primitive(Primitive::Quad(base)) =
-                &row.part.scene.paint_operations[0]
-            else {
+            let PaintOperation::Primitive(Primitive::Quad(base)) = &row.part.operations()[0] else {
                 unreachable!()
             };
             let color = if now { fill.highlight } else { fill.normal };
@@ -3507,7 +3439,7 @@ impl Row {
         };
         matches!(&*self.hitboxes, [hitbox] if hitbox.id == fill.hitbox && hitbox.behavior == crate::HitboxBehavior::Normal)
             && self.hovers.iter().all(|(id, _)| *id == fill.hitbox)
-            && matches!(self.part.scene.paint_operations.first(), Some(PaintOperation::Primitive(Primitive::Quad(q)))
+            && matches!(self.part.operations().first(), Some(PaintOperation::Primitive(Primitive::Quad(q)))
                 if q.bounds == self.slot && q.border_widths == crate::Edges::default()
                     && (q.background == fill.normal || q.background == fill.highlight)
                     && q.content_mask.bounds.intersect(&q.bounds) == q.bounds)
