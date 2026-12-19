@@ -45,6 +45,45 @@ def in_tree_crates(names):
 
 
 class LinuxWorkflowPathTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('ostree'), 'needs ostree')
+    def test_flatpak_cache_keeps_the_zypak_checkout_and_drops_browser_objects(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            home = pathlib.Path(scratch)
+            state = home / '.cache/ardia-flatpak-state'
+            flatpak = home / '.local/share/flatpak'
+            tree = home / 'tree'
+            disposable = [state / name for name in ('rofiles', 'downloads', 'ccache', 'manifest')] + [flatpak / 'repo/tmp/staging']
+            keep = [state / 'git', state / 'checksums', flatpak / 'runtime', flatpak / 'app']
+            for directory in disposable + keep + [tree]:
+                directory.mkdir(parents=True)
+                (directory / 'data').write_text('cached')
+
+            def ostree(*args):
+                return subprocess.check_output(['ostree', f'--repo={state / "cache"}', *args], stderr=subprocess.PIPE, text=True).strip()
+
+            ostree('init', '--mode=bare-user-only')
+            branch = 'aarch64-dev.ardia.Ardia.json'
+            commits = {}
+            for stage in ('init', 'build-zypak', 'build-ardia', 'cleanup', 'finish', 'screenshots'):
+                (tree / stage).write_text(stage)
+                commits[stage] = ostree('commit', f'--branch={branch}/{stage}', f'--subject={stage}', f'--tree=dir={tree}')
+            browser = ostree('ls', '-C', f'{branch}/build-ardia', '/build-ardia').split()[-2]
+            ostree('show', browser)
+            env = dict(os.environ, HOME=scratch, GITHUB_ACTIONS='true')
+            subprocess.run([REPO / 'scripts/linux/prune-flatpak-cache.sh'], env=env, check=True)
+            self.assertEqual(set(ostree('refs').splitlines()), {f'{branch}/init', f'{branch}/build-zypak'})
+            for stage in ('init', 'build-zypak'):
+                self.assertEqual(ostree('rev-parse', f'{branch}/{stage}'), commits[stage])
+            self.assertEqual(ostree('cat', f'{branch}/build-zypak', '/build-zypak'), 'build-zypak')
+            for obj in (browser, commits['build-ardia']):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    ostree('show', obj)
+            ostree('fsck')
+            for directory in keep:
+                self.assertEqual((directory / 'data').read_text(), 'cached')
+            for directory in disposable:
+                self.assertFalse(directory.exists())
+
     def test_release_apt_installs_required_tools_before_optional_tools(self):
         workflow = (REPO / '.github/workflows/linux.yml').read_text()
 

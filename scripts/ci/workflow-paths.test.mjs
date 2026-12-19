@@ -1164,6 +1164,21 @@ test("GPUI Windows checks out compile inputs on the builder and selectors and ru
   assert.deepEqual(selected("windows", [...tests, ...build, ...unrelated]), tests);
 });
 
+test("Linux parallel checkout bounds slow transfers and stalled promisor connections", () => {
+  const { jobs } = YAML.parse(workflow("linux.yml"));
+  for (const id of ["gpui-x64", "gpui-arm64", "gpui-scripts", "gpui-verify", "gpui-verify-arm64", "gpui-install",
+    "release-packages-x64", "release-packages-arm64", "release-flatpak-x64", "release-flatpak-arm64"]) {
+    const { steps } = jobs[id];
+    const checkout = steps.findIndex((step) => step.uses?.startsWith("actions/checkout@"));
+    const setup = steps[checkout - 1];
+    assert.equal(setup.name, "Parallel checkout", id);
+    for (const setting of ["checkout.workers 0", "http.lowSpeedLimit 1000", "http.lowSpeedTime 30"]) {
+      for (const scope of ["system", "global"]) assert.ok(setup.run.includes(`git config --${scope} ${setting}`), id);
+    }
+    if (steps[checkout].with.filter === "blob:none") assert.equal(steps[checkout]["timeout-minutes"], 3);
+  }
+});
+
 test("Linux verify and install checkouts include engine key inputs, packaging, smoke and install suites", (t) => {
   const { jobs } = YAML.parse(workflow("linux.yml"));
   const checkout = (id) => jobs[id].steps.find((step) => step.uses?.startsWith("actions/checkout@")).with;

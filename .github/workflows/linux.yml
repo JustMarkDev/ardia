@@ -260,7 +260,10 @@ jobs:
           echo "::notice::Linux GPUI skips the build, packaging and smoke test: this change touches no Linux packaging, platform, engine or dependency file."
       - name: Parallel checkout
         if: env.PACKAGE_BUILD == 'true'
-        run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
+        run: &parallel_checkout |
+          sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
+          sudo git config --system http.lowSpeedLimit 1000 2>/dev/null || git config --global http.lowSpeedLimit 1000
+          sudo git config --system http.lowSpeedTime 30 2>/dev/null || git config --global http.lowSpeedTime 30
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         if: env.PACKAGE_BUILD == 'true'
         with:
@@ -437,9 +440,9 @@ jobs:
       XZ_OPT: -T0
       ZSTD_NBTHREADS: "0"
     steps: &release_packages_steps
-      - &release_parallel_checkout
+      - &parallel_checkout_step
         name: Parallel checkout
-        run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
+        run: *parallel_checkout
       - &release_checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -840,8 +843,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Parallel checkout
-        run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
+      - *parallel_checkout_step
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
@@ -855,7 +857,7 @@ jobs:
           package-manager-cache: false
       - id: apt-meta
         run: |
-          echo "key=apt-v1-ubuntu-24.04-x86_64-linux-scripts-debs-$(( $(date +%s) / (6 * 86400) ))" >> "$GITHUB_OUTPUT"
+          echo "key=apt-v1-ubuntu-24.04-x86_64-linux-scripts-debs-ostree-$(( $(date +%s) / (6 * 86400) ))" >> "$GITHUB_OUTPUT"
           echo "ARDIA_APT_CACHE=$HOME/.cache/ardia-apt" >> "$GITHUB_ENV"
       - id: apt-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -870,7 +872,7 @@ jobs:
         run: |
           scripts/linux/apt-install.sh \
             xvfb xauth xcompmgr ffmpeg sway wf-recorder \
-            binutils dpkg fakeroot xz-utils zstd rpm cpio gnupg openssl libwayland-client0
+            binutils dpkg fakeroot xz-utils zstd rpm cpio gnupg openssl libwayland-client0 ostree
       - name: Run Linux script tests
         run: |
           set -euo pipefail
@@ -929,9 +931,9 @@ jobs:
       XZ_OPT: -T0
       ZSTD_NBTHREADS: "0"
     steps: &gpui_verify_steps
-      - name: Parallel checkout
-        run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
+      - *parallel_checkout_step
       - &binary_checkout
+        timeout-minutes: 3
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
@@ -1295,8 +1297,7 @@ jobs:
       XZ_OPT: -T0
       ZSTD_NBTHREADS: "0"
     steps:
-      - name: Parallel checkout
-        run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
+      - *parallel_checkout_step
       - *binary_checkout
       - *prepare_binary_runner
       - id: apt-meta
@@ -1352,17 +1353,13 @@ jobs:
       - id: tools-cache
         if: startsWith(matrix.suite, 'flatpak-')
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: |
+        with: &flatpak_cache_restore
+          path: &flatpak_cache_paths |
             ~/.local/share/flatpak
             ~/.cache/ardia-flatpak-state
             !~/.cache/ardia-flatpak-state/build
-          key: linux-tools-v2${{ env.SUFFIX }}-main-full-${{ hashFiles('scripts/linux/linux_formats.py', 'scripts/linux/build-gpui.sh') }}
-          restore-keys: |
-            linux-tools-v2${{ env.SUFFIX }}-main-full-
-            linux-tools-v2${{ env.SUFFIX }}-main-
-            linux-tools-v1${{ env.SUFFIX }}-main-full-
-            linux-tools-v1${{ env.SUFFIX }}-main-
+          key: linux-tools-v2${{ env.SUFFIX }}-main-full-${{ hashFiles('scripts/linux/linux_formats.py', 'scripts/linux/flathub/zypak-bus-wait.patch', 'scripts/linux/prune-flatpak-cache.sh') }}
+          restore-keys: linux-tools-v2${{ env.SUFFIX }}-main-full-
       - id: engine-key
         run: echo "tree=$(engine/engine-key.sh --platform linux)" >> "$GITHUB_OUTPUT"
       - id: engine-cache
@@ -1560,14 +1557,16 @@ jobs:
         with:
           path: ~/.cache/ardia-apt
           key: ${{ steps.apt-meta.outputs.key }}
-      - if: ${{ success() && matrix.suite == 'flatpak-ubuntu' && steps.tools-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
+      - id: prune-tools
+        if: ${{ success() && matrix.suite == 'flatpak-ubuntu' && steps.tools-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
+        continue-on-error: true
+        run: scripts/linux/prune-flatpak-cache.sh
+      - &flatpak_cache_save
+        if: ${{ success() && steps.prune-tools.outcome == 'success' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
-          path: |
-            ~/.local/share/flatpak
-            ~/.cache/ardia-flatpak-state
-            !~/.cache/ardia-flatpak-state/build
-          key: linux-tools-v2${{ env.SUFFIX }}-main-full-${{ hashFiles('scripts/linux/linux_formats.py', 'scripts/linux/build-gpui.sh') }}
+          path: *flatpak_cache_paths
+          key: ${{ steps.tools-cache.outputs.cache-primary-key }}
 
   release-flatpak-x64:
     name: Linux GPUI release Flatpak export (x64)
@@ -1577,7 +1576,7 @@ jobs:
     timeout-minutes: 60
     env: *release_x64
     steps: &release_flatpak_steps
-      - *release_parallel_checkout
+      - *parallel_checkout_step
       - *release_checkout
       - *prepare_binary_runner
       - id: apt-meta
@@ -1611,17 +1610,7 @@ jobs:
       - *release_engine
       - id: tools-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: |
-            ~/.local/share/flatpak
-            ~/.cache/ardia-flatpak-state
-            !~/.cache/ardia-flatpak-state/build
-          key: linux-tools-v2${{ env.SUFFIX }}-main-full-${{ hashFiles('scripts/linux/linux_formats.py', 'scripts/linux/build-gpui.sh') }}
-          restore-keys: |
-            linux-tools-v2${{ env.SUFFIX }}-main-full-
-            linux-tools-v2${{ env.SUFFIX }}-main-
-            linux-tools-v1${{ env.SUFFIX }}-main-full-
-            linux-tools-v1${{ env.SUFFIX }}-main-
+        with: *flatpak_cache_restore
       - name: Wait for Flatpak tools
         id: apt-wait
         env:
@@ -1692,14 +1681,11 @@ jobs:
           compression-level: 0
           retention-days: 1
       - *release_apt_save
-      - if: ${{ success() && steps.tools-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: |
-            ~/.local/share/flatpak
-            ~/.cache/ardia-flatpak-state
-            !~/.cache/ardia-flatpak-state/build
-          key: linux-tools-v2${{ env.SUFFIX }}-main-full-${{ hashFiles('scripts/linux/linux_formats.py', 'scripts/linux/build-gpui.sh') }}
+      - id: prune-tools
+        if: ${{ success() && steps.tools-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
+        continue-on-error: true
+        run: scripts/linux/prune-flatpak-cache.sh
+      - *flatpak_cache_save
 
   release-flatpak-arm64:
     name: Linux GPUI release Flatpak export (arm64)

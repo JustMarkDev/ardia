@@ -39,6 +39,32 @@ test("GPUI macOS lint uses its own main cache under the Rust save policy", () =>
   }
 });
 
+test("Linux saves the restored Flatpak paths only after a trusted cache miss and successful pruning", () => {
+  const { jobs } = parse(readFileSync(new URL("../../.github/workflows/linux.yml", import.meta.url), "utf8"));
+  for (const id of ["gpui-install", "release-flatpak-x64", "release-flatpak-arm64"]) {
+    const { steps } = jobs[id];
+    const restore = steps.find((step) => step.id === "tools-cache");
+    const prune = steps.find((step) => step.id === "prune-tools");
+    const save = steps[steps.indexOf(prune) + 1];
+    assert.equal(restore.with["restore-keys"], "linux-tools-v2${{ env.SUFFIX }}-main-full-");
+    assert.ok(restore.with.key.startsWith(restore.with["restore-keys"]));
+    assert.ok(restore.with.key.includes(prune.run));
+    assert.equal(prune.run, "scripts/linux/prune-flatpak-cache.sh");
+    assert.match(save.uses, /^actions\/cache\/save@/);
+    assert.equal(save.with.path, restore.with.path);
+    assert.equal(save.with.key, "${{ steps.tools-cache.outputs.cache-primary-key }}");
+    for (const step of [prune, save]) assert.equal(evaluate(step.if, "pull_request"), false);
+    const miss = prune.if.replace("success()", "true").replace("steps.tools-cache.outputs.cache-hit", "'false'");
+    assert.equal(evaluate(miss.replace("matrix.suite", "'flatpak-ubuntu'"), "push"), true);
+    if (id === "gpui-install") assert.equal(evaluate(miss.replace("matrix.suite", "'flatpak-fedora'"), "push"), false);
+    assert.equal(evaluate(prune.if.replace("steps.tools-cache.outputs.cache-hit", "'true'"), "push"), false);
+    for (const outcome of ["success", "failure", "skipped"]) {
+      const condition = save.if.replace("success()", "true").replace("steps.prune-tools.outcome", `'${outcome}'`);
+      assert.equal(evaluate(condition, "workflow_dispatch"), outcome === "success");
+    }
+  }
+});
+
 test("Linux install containers save on main pushes and allow main dispatches for deb only", () => {
   const { steps } = parse(readFileSync(new URL("../../.github/workflows/linux.yml", import.meta.url), "utf8")).jobs["gpui-install"];
   const restore = steps.find((step) => step.id === "distro-cache");
