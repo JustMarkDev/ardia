@@ -1,10 +1,13 @@
 use std::{env, process};
 
 fn main() {
-    if env::args_os().any(|arg| arg == "--test") {
-        let package = env::var("CARGO_PKG_NAME").unwrap();
+    if let Ok(package) = env::var("CARGO_PKG_NAME") {
         let selected = env::var("GPUI_DOCTEST_PACKAGES").unwrap();
-        if !selected.split(',').any(|name| name == package) {
+        if !selected.split(',').any(|name| name == package)
+            && env::args_os()
+                .skip(1)
+                .any(|arg| arg == "--test" || arg.as_encoded_bytes().starts_with(b"@"))
+        {
             return;
         }
     }

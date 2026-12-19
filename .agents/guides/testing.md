@@ -302,11 +302,12 @@ The shard scheduler assigns heavier chunks first to the least loaded shard, acco
 and Windows harnesses. A sweep that runs for a minute holds one core while every other test finishes
 around it. Split such a sweep into one test per case or part, with a test that proves the parts still cover every case (`config_matrix`,
 `nested_fold` and `command_routes` show the pattern). Windows runs `race_lab::` chunks first and two at a time.
-The 4-vCPU Windows runner is the slowest GPUI lane, so `GPUI Windows (x64) build` compiles the test binaries
+On the 8-vCPU Windows runner, `GPUI Windows (x64) build` compiles the test binaries
 once (`gpui-tests.py windows-build`), packs every test, harness and non-test binary, workspace cdylib and
 workspace build-script `OUT_DIR` (the `gpui_windows` debug shaders, the `fake_engine` DLL) into one zstd tar beside a
-`manifest.json` of their repo-relative paths, then runs the doctests (after the pack, so a doctest rebuild can't
-change a file tar is reading), uploads the archive as `gpui-windows-tests`, and saves the cache. The `GPUI Windows (x64) shard k` matrix jobs then run no Rust toolchain: each unpacks the archive
+`manifest.json` of their repo-relative paths, uploads the archive as `gpui-windows-tests`, and saves the cache.
+Windows and Linux pack the built executables while Cargo runs doctests. Both operations must finish before
+pruning the target or writing the manifest. The `GPUI Windows (x64) shard k` matrix jobs then run no Rust toolchain: each unpacks the archive
 into the same `D:\a\ardia\ardia` checkout (the binaries carry compiled-in `CARGO_MANIFEST_DIR` and `OUT_DIR`
 paths, so the manifest refuses any other root), lists the same chunks and runs chunk `k` of every `n`
 (`--archive ... --shard k/n`). Shard 1 reports the build's doctests, the second shard (or a lone one) runs the
@@ -332,6 +333,8 @@ The same split applies to doctests. Keep Cargo's package and feature flags ident
 build, including packages added for cache compatibility. Narrowing the package list can change dependency
 features and force a second build. When only some packages need doctests, `gpui-rustdoc.rs` forwards
 just those packages to rustdoc. Cargo's explicit `--doc` can invoke rustdoc even for `doctest = false`.
+Long Windows command lines can put `--test` inside an `@file`. Filter those invocations too. Keep rustdoc for
+possible code blocks, included or generated docs, and sources outside the crate.
 `GPUI Linux (x64) build` builds once, packs `gpui-linux-tests` and runs doctests. Full runs and scopes
 containing `ardia-app` or `ardia-ui` use 12 free `ubuntu-24.04` shards. Other scopes use one shard for
 one or two crates, then one per crate up to 12. The first shard reports doctests and the last runs the
@@ -341,7 +344,9 @@ elapsed time for the whole chunk. Split suspected outliers before attributing th
 The ten macOS app harnesses share one Cargo target. Run one with
 `cargo test --locked -p ardia-app --test macos_harnesses -- <name>`. Each invocation starts a separate
 process on its own AppKit main thread. A harness that relaunches itself must pass its name to the child.
-Finish `attached_macos` before starting any test lanes. Run `webkit_native`, `webkit_tab_stores` and
+As Cargo reports linked executables, finish `attached_macos` before starting any test lanes. During the
+build, up to two workers draw from the same weighted libtest queue used after Cargo exits. Up to three
+harness lanes run alongside them. Duplicate Cargo messages must never schedule a second run. Run `webkit_native`, `webkit_tab_stores` and
 each `scale` part (`ARDIA_SCALE_PART` selects owner with 4x, auto-hiding sidebar or tabs on top)
 in separate lanes alongside libtest and one sequential lane for the remaining foreground harnesses.
 Reserve one core per foreground lane including WebKit, with at least one libtest worker.

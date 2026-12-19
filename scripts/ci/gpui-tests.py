@@ -123,7 +123,7 @@ MACOS_SCALE_PARTS = ("owner", "auto-hiding-sidebar", "tabs-on-top")
 WINDOWS_RACE_LAB_PREFIX = "race_lab::"
 WINDOWS_RACE_LAB_THREADS = 2
 MACOS_ISOLATED_TESTS = (
-    "ardia-app/ardia_app/native_messaging::tests::launch_sync_writes_manifests_synchronously_before_returning_and_hits_warm_stamp",
+    "ardia-app/ardia_app/native_messaging::tests::macos::launch_sync_writes_manifests_synchronously_before_returning_and_hits_warm_stamp",
     "ardia-app/ardia_app/power_up::platform::glow_timing::",
     "ardia-app/integration/dev_hot_tokens::",
     "ardia-app/integration/profile_move_decline::",
@@ -133,6 +133,14 @@ MACOS_ISOLATED_TESTS = (
 LIBTEST_CHUNK_TESTS = 4
 LIBTEST_MACOS_CHUNK_TESTS = 24
 MACOS_INTEGRATION_CHUNK_TESTS = 8
+MACOS_APP_SINGLETON_WEIGHTS = {
+    "import_readers::adversarial_tests::macos::adversarial_sqlite_and_plist_importers_cover_all_five_browsers_without_leaks": 520,
+    "power_up::platform::rays::the_rays_play_on_the_old_apps_sixtieths": 105,
+    "platform::update_prewarm::tests::a_leader_that_exits_first_still_takes_its_descendants_down_before_proceed": 97,
+    "config_settings::tests::config_settings_apply_at_start_win_when_the_file_changes_and_report_problems": 89,
+    "platform::update_prewarm::tests::install_hold_timeout_proceeds_only_after_the_whole_group_is_gone": 59,
+    "platform::update_prewarm::tests::prewarm_timeout_kills_the_child": 43,
+}
 MACOS_LIBTEST_WEIGHTS = (
     ("macos_integration::bundle_script::packaging_without_chromium_", 1130),
     ("macos_integration::bundle_script::two_builds_", 500),
@@ -940,7 +948,7 @@ def build_all_tests(
                 harnesses[(pkg_name, target["name"])] = (exe, manifest.parent)
             standard.append((pkg_name, target["name"], kinds, exe, manifest.parent))
             if on_executable is not None:
-                on_executable((pkg_name, target["name"]), (exe, manifest.parent))
+                on_executable((pkg_name, target["name"]), (exe, manifest.parent), kinds)
 
     if on_executable is None:
         for line in capture(command).splitlines():
@@ -1144,7 +1152,7 @@ def run_harness_binary(exe, manifest_dir, selector=None, *, xvfb_display=None, c
 
 TOML_HELPER = (
     "import json, sys, tomllib; "
-    "json.dump(tomllib.loads(sys.stdin.read()).get('test', []), sys.stdout, default=str)"
+    "json.dump(tomllib.loads(sys.stdin.read()), sys.stdout, default=str)"
 )
 TOML_CMD = None
 
@@ -1185,15 +1193,19 @@ def resolve_tomllib_cmd():
     raise ValueError("parsing Cargo.toml requires Python 3.11+ (tomllib)")
 
 
-def parse_toml_test_entries(text):
+def parse_manifest(text):
     if tomllib is not None:
-        return tomllib.loads(text).get("test", [])
+        return tomllib.loads(text)
     result = subprocess.run(
         resolve_tomllib_cmd(), input=text, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     )
     if result.returncode != 0:
         raise ValueError(f"failed to parse Cargo.toml via tomllib: {result.stderr.strip()}")
     return json.loads(result.stdout)
+
+
+def parse_toml_test_entries(text):
+    return parse_manifest(text).get("test", [])
 
 
 def package_dir(package, root=REPO):
@@ -1678,19 +1690,29 @@ def report(expected=(), ignored=(), passed=(), doctests=0, ignored_doctests=0):
     }
 
 
+DOC_SOURCE = re.compile(
+    r"//[/!][^\n]*(?:```|~~~)|//[/!](?: {4}| *\t)|/\*[*!]|"
+    r"\bdoc\s*=|\binclude\s*!|\bpath\s*=\s*(?:r#*)?\"(?:/|[^\"]*\.\./)"
+)
+
+
 def package_has_doctests(package, root=REPO):
     crate_dir = package_dir(package, root)
     manifest = crate_dir / "Cargo.toml"
     if not manifest.is_file():
         return False
-    text = manifest.read_text(encoding="utf-8")
-    if tomllib is not None:
-        lib = tomllib.loads(text).get("lib")
-        if isinstance(lib, dict) and lib.get("doctest") is False:
-            return False
-    elif re.search(r"^\s*doctest\s*=\s*false\b", text, re.MULTILINE):
+    lib = parse_manifest(manifest.read_text(encoding="utf-8")).get("lib", {})
+    if lib.get("doctest") is False:
         return False
-    return (crate_dir / "src" / "lib.rs").is_file() or bool(re.search(r"^\s*\[lib\]", text, re.MULTILINE))
+    source = crate_dir / lib.get("path", "src/lib.rs")
+    if not source.is_file():
+        return bool(lib)
+    if not source.resolve().is_relative_to(crate_dir.resolve()):
+        return True
+    for path in crate_dir.rglob("*.rs"):
+        if DOC_SOURCE.search(path.read_text(encoding="utf-8")):
+            return True
+    return False
 
 
 def run_doctests(pkg_flags, packages, *, root=REPO):
@@ -1867,10 +1889,10 @@ def libtest_env(manifest_dir):
     return env
 
 
-def list_libtests(exe, manifest_dir, *, ignored=False):
+def list_libtests(exe, manifest_dir, *, ignored=False, cancelled=None):
     options = ["--list", *(["--ignored"] if ignored else [])]
     returncode, output = run_logged(
-        [str(exe), *options], cwd=manifest_dir, env=libtest_env(manifest_dir),
+        [str(exe), *options], cwd=manifest_dir, env=libtest_env(manifest_dir), cancelled=cancelled,
         timeout=LIBTEST_CHUNK_TIMEOUT, label=f"{exe.name} {' '.join(options)}",
     )
     if returncode != 0:
@@ -1900,23 +1922,28 @@ def linux_libtest_jobs(standard, packages):
     return unix_libtest_jobs(standard, packages, macos=False)
 
 
-def macos_libtest_jobs(standard, packages, *, focused=False, selectors=None):
+def macos_libtest_jobs(standard, packages, *, focused=False, selectors=None, cancelled=None):
     if focused and selectors is None:
         selectors = focused_selectors(packages, "macos", MACOS_ONLY_TEST_CRATES)
-    jobs, expected, ignored = unix_libtest_jobs(standard, packages, macos=True, selectors=selectors if focused else None)
+    jobs, expected, ignored = unix_libtest_jobs(
+        standard, packages, macos=True, selectors=selectors if focused else None, cancelled=cancelled,
+    )
     for job in jobs:
         if job.package == "ardia-app":
+            if job.target == "ardia_app" and len(job.names) == 1:
+                job.weight = MACOS_APP_SINGLETON_WEIGHTS.get(job.names[0], job.weight)
             for pattern, weight in MACOS_LIBTEST_WEIGHTS:
                 if weight > job.weight and any(pattern in name for name in job.names):
                     job.weight = weight
     return jobs, expected, ignored
 
 
-def unix_libtest_jobs(standard, packages, *, macos, selectors=None):
+def unix_libtest_jobs(standard, packages, *, macos, selectors=None, cancelled=None):
     serial_patterns = nextest_serial_groups(serial_bundle_script=macos).values()
     chunk_size = LIBTEST_MACOS_CHUNK_TESTS if macos else LIBTEST_CHUNK_TESTS
     allowed = set(packages)
-    custom = {(pkg, target) for pkg in packages for target in manifest_custom_harnesses(pkg)}
+    integrations = {pkg for pkg, _, kinds, *_ in standard if "test" in kinds and pkg in allowed}
+    custom = {(pkg, target) for pkg in integrations for target in manifest_custom_harnesses(pkg)}
     jobs, expected, ignored = [], set(), set()
     runnable = 0
     binaries_by_name = sorted(standard, key=lambda entry: (entry[0], entry[1], entry[2], entry[3].name))
@@ -1927,8 +1954,9 @@ def unix_libtest_jobs(standard, packages, *, macos, selectors=None):
         if not focused_target(selection, target):
             continue
         runnable += 1
-        skipped = set(list_libtests(exe, manifest_dir, ignored=True))
-        names = [name for name in list_libtests(exe, manifest_dir) if name not in skipped]
+        options = {"cancelled": cancelled} if cancelled is not None else {}
+        skipped = set(list_libtests(exe, manifest_dir, ignored=True, **options))
+        names = [name for name in list_libtests(exe, manifest_dir, **options) if name not in skipped]
         ignored |= {f"{pkg}/{target}/{name}" for name in skipped}
         expected |= {f"{pkg}/{target}/{name}" for name in names}
         if selection is not None:
@@ -1938,6 +1966,7 @@ def unix_libtest_jobs(standard, packages, *, macos, selectors=None):
         singletons = [
             name for name in names if name not in serial_set and (
                 is_singleton_libtest(name) or (macos and f"{pkg}/{target}/{name}".startswith(MACOS_ISOLATED_TESTS))
+                or (macos and (pkg, target) == ("ardia-app", "ardia_app") and name in MACOS_APP_SINGLETON_WEIGHTS)
             )
         ]
         isolated = serial_set | set(singletons)
@@ -2019,79 +2048,107 @@ def run_libtest_job(job, *, cancelled=None):
     )
 
 
-def run_libtest_jobs(jobs, *, workers, race_limit, race_first=True, run_job=None, reserved_lanes=(), cancelled=None):
-    pending = sorted(jobs, key=lambda job: (race_first and not job.race, -job.weight, -len(job.names)))
-    ready = threading.Condition()
-    running_races = [0]
-    passed, failures = set(), []
-    total, done = len(pending), [0]
+class LibtestQueue:
+    def __init__(self, race_limit, race_first=True, cancelled=None):
+        self.ready = threading.Condition()
+        self.pending = []
+        self.race_limit = race_limit
+        self.race_first = race_first
+        self.cancelled = cancelled
+        self.running_races = self.total = self.done = 0
+        self.passed = set()
+        self.failures = []
 
-    def take():
-        with ready:
-            while pending and not (cancelled and cancelled.is_set()):
-                for index, job in enumerate(pending):
-                    if not job.race or running_races[0] < race_limit:
-                        del pending[index]
-                        running_races[0] += job.race
-                        return job
-                ready.wait()
+    def add(self, jobs):
+        with self.ready:
+            self.total += len(jobs)
+            self.pending.extend(jobs)
+            self.pending.sort(key=lambda job: (self.race_first and not job.race, -job.weight, -len(job.names)))
+            self.ready.notify_all()
+
+    def take(self):
+        with self.ready:
+            while self.pending and not (self.cancelled and self.cancelled.is_set()):
+                for index, job in enumerate(self.pending):
+                    if not job.race or self.running_races < self.race_limit:
+                        self.running_races += job.race
+                        return self.pending.pop(index)
+                self.ready.wait()
             return None
 
-    def work(lane=None):
+    def work(self, lane=None, run_job=None):
         if lane is not None:
             try:
                 lane.exception()
             except CancelledError:
                 return
-        while True:
-            job = take()
-            if job is None:
-                return
+        while job := self.take():
             started = time.monotonic()
             outcome = "ok"
             try:
-                names = run_job(job) if run_job else run_libtest_job(job, cancelled=cancelled)
+                names = run_job(job) if run_job else run_libtest_job(job, cancelled=self.cancelled)
             except (OSError, ValueError, subprocess.SubprocessError) as error:
                 outcome = "FAILED"
-                with ready:
-                    failures.append(str(error))
-                    if pending and isinstance(error, subprocess.TimeoutExpired):
-                        print(f"Timeout cancelled {len(pending)} queued chunks. Waiting for active workers.", flush=True)
-                        pending.clear()
+                if self.cancelled is not None:
+                    raise
+                with self.ready:
+                    self.failures.append(str(error))
+                    if self.pending and isinstance(error, subprocess.TimeoutExpired):
+                        print(f"Timeout cancelled {len(self.pending)} queued chunks. Waiting for active workers.", flush=True)
+                        self.pending.clear()
             else:
-                with ready:
-                    passed.update(names)
+                with self.ready:
+                    self.passed.update(names)
             finally:
-                with ready:
-                    running_races[0] -= job.race
-                    done[0] += 1
+                with self.ready:
+                    self.running_races -= job.race
+                    self.done += 1
                     elapsed = time.monotonic() - started
                     slow = f": {' '.join(job.names)}" if elapsed >= LIBTEST_SLOW_SECONDS else ""
                     print(
-                        f"[{done[0]}/{total}] {outcome} {job.package}/{job.target} "
+                        f"[{self.done}/{self.total}] {outcome} {job.package}/{job.target} "
                         f"{len(job.names)} test(s) in {elapsed:.1f}s{slow}",
                         flush=True,
                     )
-                    ready.notify_all()
+                    self.ready.notify_all()
 
-    threads = [threading.Thread(target=work) for _ in range(max(1, workers))]
-    threads.extend(threading.Thread(target=work, args=(lane,)) for lane in reserved_lanes)
+
+def run_libtest_jobs(jobs, *, workers, race_limit, race_first=True, run_job=None, reserved_lanes=(), cancelled=None):
+    if isinstance(jobs, LibtestQueue):
+        queue = jobs
+    else:
+        queue = LibtestQueue(race_limit, race_first, cancelled)
+        queue.add(jobs)
+
+    def work(lane=None):
+        try:
+            queue.work(lane, run_job)
+        except BaseException as error:
+            with queue.ready:
+                queue.failures.append(str(error))
+                queue.pending.clear()
+                queue.ready.notify_all()
+            if cancelled is not None:
+                cancelled.set()
+            stop_active_processes()
+
+    threads = [threading.Thread(target=work, args=(lane,)) for lane in [None] * workers + list(reserved_lanes)]
     for thread in threads:
         thread.start()
     try:
         for thread in threads:
             thread.join()
     except KeyboardInterrupt:
-        with ready:
-            pending.clear()
-            ready.notify_all()
+        with queue.ready:
+            queue.pending.clear()
+            queue.ready.notify_all()
         stop_active_processes()
         for thread in threads:
             thread.join()
         raise
-    if failures:
-        raise ValueError("\n".join(failures))
-    return passed
+    if queue.failures:
+        raise ValueError("\n".join(queue.failures))
+    return queue.passed
 
 
 def finish_portable(platform, output, harnesses, expected, ignored, passed, doctests, ignored_doctests, extra=None):
@@ -2137,6 +2194,17 @@ def linux_build_harnesses(packages, harnesses, unify_packages):
     return [pair for pair in LINUX_HARNESSES if pair[0] in scope]
 
 
+def pack_with_doctests(pack, files, archive, base, flags, packages, root):
+    if not packages:
+        print(pack(files, archive, base), end="", flush=True)
+        return 0, 0
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        packed = pool.submit(pack, files, archive, base)
+        counts = run_doctests(flags, packages, root=root)
+        print(packed.result(), end="", flush=True)
+        return counts
+
+
 def build_linux_tests(
     packages,
     out_dir,
@@ -2172,8 +2240,7 @@ def build_linux_tests(
     files = runtime_files(so_files | {exe for exe, _ in needed_executables.values()} | {entry[3] for entry in standard})
     out_dir.mkdir(parents=True, exist_ok=True)
     archive = out_dir / LINUX_TESTS_ARCHIVE
-    print(pack_linux_tests(files, archive, target_base), end="", flush=True)
-    doctests = run_doctests(pkg_flags, packages, root=root)
+    doctests = pack_with_doctests(pack_linux_tests, files, archive, target_base, pkg_flags, packages, root)
     if prune_stale:
         prune_stale_artifacts(active)
         prune_stale_executables(active)
@@ -2659,8 +2726,7 @@ def build_windows_tests(
     files = runtime_files(runtime | {exe for exe, _ in executables.values()} | {entry[3] for entry in standard})
     out_dir.mkdir(parents=True, exist_ok=True)
     archive = out_dir / WINDOWS_TESTS_ARCHIVE
-    print(pack_windows_tests(files, archive, root), end="", flush=True)
-    doctests = run_doctests(pkg_flags, doc_packages, root=root) if doc_packages else (0, 0)
+    doctests = pack_with_doctests(pack_windows_tests, files, archive, root, pkg_flags, doc_packages, root)
     if prune_stale:
         active.update(path for path in files if path.suffix == ".exe")
         focused_packages = runtime_pkgs | extra_packages if focused else set()
@@ -2894,22 +2960,22 @@ def split_macos_harnesses(harnesses):
     return headless, own_lane, serial, attached
 
 
-def headless_lanes(executables, headless):
+def headless_lanes(executables, headless, **options):
     lanes = []
     for pair in headless:
         if pair == ("ardia-ui", "scale") and "ARDIA_SCALE_SESSION_DIR" not in os.environ:
             lanes += [
-                [harness_job(executables, pair, env_extra={"ARDIA_SCALE_PART": part})]
+                [harness_job(executables, pair, env_extra={"ARDIA_SCALE_PART": part}, **options)]
                 for part in MACOS_SCALE_PARTS
             ]
         else:
-            lanes.append([harness_job(executables, pair)])
+            lanes.append([harness_job(executables, pair, **options)])
     return lanes
 
 
 def build_macos_tests(packages, harnesses, all_tests, unify_packages, active, streaming):
     options = {"active_artifacts": active}
-    if streaming and (MACOS_APP_HARNESS in harnesses or MACOS_ATTACHED_HARNESSES.intersection(harnesses)):
+    if streaming:
         options.update(on_executable=streaming.linked, cancelled=streaming.cancelled)
     if all_tests:
         executables, standard, _ = build_scoped_tests(
@@ -2920,6 +2986,8 @@ def build_macos_tests(packages, harnesses, all_tests, unify_packages, active, st
     workspace = workspace_packages()
     manifest_names = workspace_manifest_names(workspace)
     selectors = focused_selectors(packages, "macos", MACOS_ONLY_TEST_CRATES)
+    if streaming:
+        streaming.selectors = selectors
     executables = {}
     standard = []
     for batch, targets, expected in focused_test_batches(
@@ -2938,25 +3006,33 @@ def build_macos_tests(packages, harnesses, all_tests, unify_packages, active, st
     return executables, standard, selectors
 
 
-class MacosHarnesses:
-    def __init__(self, pool, targets):
+class MacosTests:
+    def __init__(self, pool, listing, workers, packages, targets):
         self.pool = pool
+        self.listing = listing
+        self.workers = workers
+        self.packages = packages
         self.targets = targets
         self.cancelled = threading.Event()
         self.errors = []
         self.executables = {}
         self.attached = None
+        self.deferred = []
         self.lanes = {}
+        self.visual = {}
+        self.selectors = None
+        self.listed = {}
+        self.binaries = {}
+        self.queue = LibtestQueue(1, cancelled=self.cancelled)
+        self.early = []
 
-    def run(self, jobs, *, attached=False):
+    def run(self, task, *args):
         try:
-            if attached:
-                wait_for_ffmpeg(self.cancelled)
-            elif self.attached:
-                self.attached.result()
-            if not self.cancelled.is_set():
-                return run_lane(jobs)
-            return ""
+            if self.cancelled.is_set():
+                if self.errors:
+                    raise self.errors[0]
+                raise CancelledError()
+            return task(*args)
         except BaseException as error:
             if not self.cancelled.is_set():
                 self.errors.append(error)
@@ -2964,25 +3040,92 @@ class MacosHarnesses:
                 stop_active_processes()
             raise
 
-    def linked(self, pair, executable):
-        app = MACOS_APP_HARNESS
-        if pair not in self.targets or (pair != app and pair not in MACOS_ATTACHED_HARNESSES):
+    def guard_lane(self, lane):
+        return [lambda job=job: self.run(job) for job in lane]
+
+    def run_attached(self, pair):
+        wait_for_ffmpeg(self.cancelled)
+        return run_harness_binary(*self.executables[pair], capture_output=True, cancelled=self.cancelled)
+
+    def start(self, pair, executable, kinds):
+        if self.attached:
+            self.attached.result()
+        if "test" in kinds and pair in self.targets and pair in MACOS_HEADLESS_HARNESSES:
+            for lane in headless_lanes(self.executables, [pair], cancelled=self.cancelled):
+                self.visual.setdefault(pair, []).append((lane, self.pool.submit(self.run, run_lane, lane)))
+        elif "test" in kinds and pair == MACOS_APP_HARNESS:
+            commands = macos_harness_commands([pair], self.executables)
+            _, own, serial, _ = split_macos_harnesses(commands)
+            for lane in [serial, *([item] for item in own)]:
+                jobs = [harness_job(commands, item, cancelled=self.cancelled) for item in lane]
+                self.lanes[lane[0]] = (lane, self.pool.submit(self.run, run_lane, jobs))
+        else:
+            entry = (*pair, kinds, *executable)
+            result = macos_libtest_jobs(
+                [entry], [pair[0]], focused=self.selectors is not None, selectors=self.selectors, cancelled=self.cancelled,
+            )
+            jobs = result[0]
+            if jobs:
+                self.queue.add(jobs)
+                self.early.extend(self.workers.submit(self.run, self.queue.work) for _ in range(min(2, len(jobs))))
+            return result
+
+    def linked(self, pair, executable, kinds=("test",)):
+        harness = "test" in kinds and pair in self.targets
+        if harness:
+            if pair in self.executables:
+                if self.executables[pair] != executable:
+                    raise ValueError(f"conflicting harness binaries for {pair}")
+                return
+            self.executables[pair] = executable
+            if pair in MACOS_ATTACHED_HARNESSES:
+                self.attached = self.pool.submit(self.run, self.run_attached, pair)
+                for task in self.deferred:
+                    self.schedule(*task)
+                self.deferred.clear()
+                return
+            if pair != MACOS_APP_HARNESS and pair not in MACOS_HEADLESS_HARNESSES:
+                return
+        elif pair[0] not in self.packages:
             return
-        if pair in self.executables:
-            if self.executables[pair] != executable:
-                raise ValueError(f"conflicting harness binaries for {pair}")
-            return
-        self.executables[pair] = executable
-        if pair in MACOS_ATTACHED_HARNESSES:
-            job = harness_job(self.executables, pair, cancelled=self.cancelled)
-            self.attached = self.pool.submit(self.run, [job], attached=True)
-        if app not in self.executables or (MACOS_ATTACHED_HARNESSES.intersection(self.targets) and not self.attached):
-            return
-        commands = macos_harness_commands([app], self.executables)
-        _, own, serial, _ = split_macos_harnesses(commands)
-        for lane in [serial, *([pair] for pair in own)]:
-            jobs = [harness_job(commands, pair, cancelled=self.cancelled) for pair in lane]
-            self.lanes[lane[0]] = (lane, self.pool.submit(self.run, jobs))
+        if MACOS_ATTACHED_HARNESSES.intersection(self.targets) and not self.attached:
+            self.deferred.append((pair, executable, kinds))
+        else:
+            self.schedule(pair, executable, kinds)
+
+    def schedule(self, pair, executable, kinds):
+        key = (*pair, kinds)
+        if self.binaries.setdefault(key, executable) != executable:
+            raise ValueError(f"conflicting test binaries for {key}")
+        entry = (*key, *executable)
+        if entry not in self.listed:
+            self.listed[entry] = self.listing.submit(self.run, self.start, pair, executable, kinds)
+
+    def inventory(self, standard, packages, all_tests, selectors):
+        results = [future.result() for future in self.listed.values()]
+        if self.errors:
+            raise self.errors[0]
+        remaining = [entry for entry in standard if entry not in self.listed]
+        jobs, expected, ignored = macos_libtest_jobs(remaining, packages, focused=not all_tests, selectors=selectors)
+        if self.early:
+            self.queue.add(jobs)
+        for result in results:
+            if result is not None:
+                chunks, names, skipped = result
+                jobs.extend(chunks)
+                expected.update(names)
+                ignored.update(skipped)
+        return jobs, expected, ignored
+
+    def headless(self, commands, pairs):
+        lanes = []
+        for pair in pairs:
+            if pair not in self.visual:
+                lanes.extend(headless_lanes(commands, [pair], cancelled=self.cancelled))
+            else:
+                for lane, future in self.visual[pair]:
+                    lanes.append(lane if future.cancel() else [future.result])
+        return lanes
 
     def lane(self, commands, pairs):
         jobs = []
@@ -2999,8 +3142,10 @@ class MacosHarnesses:
 
 def run_macos(packages, output, *, run_visual=False, run_attached=False, **options):
     targets = expected_macos_harnesses(packages, run_visual=run_visual, run_attached=run_attached)
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        streaming = MacosHarnesses(pool, targets)
+    cpus = os.cpu_count() or 4
+    with ThreadPoolExecutor(max_workers=min(3, max(1, cpus // 2))) as pool, \
+            ThreadPoolExecutor(max_workers=min(2, cpus)) as workers, ThreadPoolExecutor(max_workers=1) as listing:
+        streaming = MacosTests(pool, listing, workers, packages, targets)
         try:
             run_macos_tests(packages, output, streaming, **options)
         except BaseException:
@@ -3045,7 +3190,7 @@ def run_macos_tests(
         finish_clippy(start_clippy(packages, clippy_target_dir))
     if streaming.errors:
         raise streaming.errors[0]
-    jobs, expected, ignored = macos_libtest_jobs(standard, packages, focused=not all_tests, selectors=selectors)
+    jobs, expected, ignored = streaming.inventory(standard, packages, all_tests, selectors)
     selected = {job.identity(name) for job in jobs for name in job.names}
 
     harnesses = macos_harness_commands(targets, executables)
@@ -3066,9 +3211,14 @@ def run_macos_tests(
     workers = max(1, cpus - len(foreground_lanes))
 
     def run_selected(*reserved_lanes):
+        early = [future for future in streaming.early if not future.cancel()]
+        busy = [future for future in early if not future.done()]
         actual = run_libtest_jobs(
-            jobs, workers=workers, race_limit=1, reserved_lanes=reserved_lanes, cancelled=streaming.cancelled,
+            streaming.queue if streaming.early else jobs, workers=max(0, workers - len(busy)), race_limit=1,
+            reserved_lanes=(*reserved_lanes, *busy), cancelled=streaming.cancelled,
         ) if jobs else set()
+        for future in early:
+            future.result()
         if actual != selected:
             raise ValueError(f"macos: missing {sorted(selected - actual)}, unexpected {sorted(actual - selected)}")
         return actual
@@ -3080,8 +3230,10 @@ def run_macos_tests(
             wait_for_ffmpeg()
             for pair in attached:
                 run_harness_binary(*harnesses[pair])
-        lanes = foreground_lanes + headless_lanes(harnesses, headless)
-        passed = run_lanes(lanes, beside=run_selected, reserved=cpus - workers)
+        lanes = foreground_lanes + streaming.headless(harnesses, headless)
+        passed = run_lanes([streaming.guard_lane(lane) for lane in lanes], beside=run_selected, reserved=cpus - workers)
+        if streaming.errors:
+            raise streaming.errors[0]
     finally:
         if macos_linting is not None:
             failure = sys.exc_info()[0]
