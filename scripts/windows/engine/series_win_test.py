@@ -194,6 +194,7 @@ class LedgerTest(unittest.TestCase):
         work = os.path.join(self.scratch, 'ardia-layer')
         build.prepare_layer(work)
         calls = set(build.engine_calls(work))
+        self.assertIn('ac_registrable_domains', calls)
         defined = set()
         for rel in build.windows_sources(build.ardia_build_file()):
             if not rel.endswith('.cc'):

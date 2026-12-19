@@ -1,4 +1,4 @@
-use ardia_engine::Services;
+use ardia_engine::{EngineError, Services};
 use ardia_ui::site::model::ContentBlockerCommand;
 use serde_json::{Map, Value, json};
 
@@ -210,12 +210,9 @@ fn allow_ads(c: &AppCoordinator, _: u64, p: Value, done: Done) {
         .registrable_domains(&[site.clone(), probe]);
     let weak = c.weak();
     later(c, done, async move {
-        let reply = check.await.map_err(|e| {
-            if e.to_string().contains("unknown") {
-                refused(NOT_HERE_YET)
-            } else {
-                failed("Ardia couldn't check whether that's one site; try again.")
-            }
+        let reply = check.await.map_err(|e| match e {
+            EngineError::MissingService(_) => refused(NOT_HERE_YET),
+            _ => failed("Ardia couldn't check whether that's one site; try again."),
         })?;
         let domains: Vec<Option<String>> = reply
             .get("domains")

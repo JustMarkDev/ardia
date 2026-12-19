@@ -123,6 +123,7 @@ ac_passwords_replace.cc
 ac_process.cc
 ac_reauth.cc
 ac_reauth.h
+ac_registrable_domains.cc
 ac_scripts_policy.cc
 ac_scripts_policy.h
 ac_search_engines.cc

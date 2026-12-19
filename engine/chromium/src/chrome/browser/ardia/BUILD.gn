@@ -128,6 +128,7 @@ ardia_sources = [
   "ac_passwords_replace.cc",
   "ac_process.cc",
   "ac_reauth.h",
+  "ac_registrable_domains.cc",
   "ac_scripts_policy.cc",
   "ac_scripts_policy.h",
   "ac_search_engines.cc",
@@ -172,7 +173,6 @@ if (!is_win) {
     "ac_extension_grants.cc",
     "ac_local_storage.cc",
     "ac_passwords_page.cc",
-    "ac_registrable_domains.cc",
     "ac_sync_owner.cc",
     "ac_web_apps.cc",
   ]
