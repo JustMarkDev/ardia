@@ -97,3 +97,4 @@ ambient-loop-frame-request crates/ardia-ui/src/live/card.rs the CI pending pulse
 ambient-loop-frame-request crates/ardia-ui/src/live/views.rs the calendar refresh pulse gets with_max_fps (#11961)
 ambient-loop-frame-request crates/ardia-ui/src/sidebar/live_folders/glyphs.rs the live-folder spinner is throttled after the live_folders rework in #11922 (#11961)
 ambient-loop-frame-request crates/ardia-ui/src/settings/strip_mode_previews.rs the strip-mode preview loops get with_max_fps (#11962)
+no-rename-swap crates/ardia-webkit/src/downloads/macos/destination.rs replacing a download moves to a plain rename over the destination (#12124)

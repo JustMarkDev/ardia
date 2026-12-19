@@ -15,7 +15,8 @@ pub(crate) mod pointer {
     use std::os::unix::ffi::OsStrExt;
     use std::path::Path;
 
-    use super::super::{Swapped, unique_tag};
+    use super::super::platform::publish_staged;
+    use super::super::{Published, Swapped, unique_tag};
     use ardia_fs::atomic;
 
     pub fn read(folder: &Path, name: &str) -> Option<String> {
@@ -85,19 +86,26 @@ pub(crate) mod pointer {
             };
             if !matches(name, expected) {
                 Swapped::Changed
-            } else if !super::super::platform::exchange(fd, &temp, name) {
-                Swapped::Failed
-            } else if matches(&staged, expected) {
-                Swapped::Done
-            } else if ours.is_some()
-                && identity(name) == ours
-                && super::super::platform::exchange(fd, &temp, name)
-                && identity(&staged) == ours
-            {
-                Swapped::Changed
             } else {
-                log::warn!("a launcher that changed during publication was kept as {staged}");
-                return Swapped::Changed;
+                match publish_staged(fd, &temp, name) {
+                    Published::Failed => Swapped::Failed,
+                    Published::Replaced => return Swapped::Done,
+                    Published::Exchanged if matches(&staged, expected) => Swapped::Done,
+                    Published::Exchanged
+                        if ours.is_some()
+                            && identity(name) == ours
+                            && publish_staged(fd, &temp, name) == Published::Exchanged
+                            && identity(&staged) == ours =>
+                    {
+                        Swapped::Changed
+                    }
+                    Published::Exchanged => {
+                        log::warn!(
+                            "a launcher that changed during publication was kept as {staged}"
+                        );
+                        return Swapped::Changed;
+                    }
+                }
             }
         } else {
             if atomic::rename_excl_at(dir, &staged, dir, name).is_ok() {

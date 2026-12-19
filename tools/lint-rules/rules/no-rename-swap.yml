@@ -1,0 +1,13 @@
+id: no-rename-swap
+language: rust
+severity: error
+message: "RENAME_SWAP is not atomic for concurrent lookups on APFS: a reader resolving the live name can get ENOENT while it runs, and more often once the swapped-out entry is unlinked"
+note: "Publish a live name with a plain rename over it (renameat), which keeps the name resolvable for every reader; on Linux RENAME_EXCHANGE through the platform adapter is lookup-atomic."
+files:
+  - crates/**/*.rs
+ignores:
+  - third_party/**
+rule:
+  any:
+    - pattern: libc::RENAME_SWAP
+    - pattern: ::libc::RENAME_SWAP

@@ -3838,7 +3838,15 @@ test("Unix pointer creation is exclusive and rollback verifies the displaced lin
   const swap = functionBody(maskLiterals(production(read(`${app}/plugins/os_fs/unix.rs`))), "replace_at");
   assert.match(swap, /\brename_excl_at\s*\(/);
   assert.doesNotMatch(swap, /\brename_at\s*\(/);
-  assert.match(swap, /\bexchange\([^)]*\)\s*&&\s*identity\(&staged\)\s*==\s*ours/);
+  assert.match(swap, /\bpublish_staged\([^)]*\)\s*==\s*Published::Exchanged\s*&&\s*identity\(&staged\)\s*==\s*ours/);
+  assert.match(swap, /Published::Replaced\s*=>\s*return\s+Swapped::Done/);
+});
+
+test("macOS publishes a live plugin pointer with one rename over it, never RENAME_SWAP", () => {
+  const publish = functionBody(maskLiterals(production(read(`${app}/plugins/os_fs/macos.rs`))), "publish_staged");
+  assert.match(publish, /\blibc::renameat\s*\(/);
+  assert.match(publish, /Published::Replaced/);
+  assert.doesNotMatch(publish, /RENAME_SWAP|Published::Exchanged/);
 });
 
 test("the atomic replacement guard rejects both unlink and claim gaps", () => {

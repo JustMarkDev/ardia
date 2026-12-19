@@ -24,9 +24,17 @@ pub fn start_token(pid: u32) -> Option<String> {
     running(pid).map(|info| format!("{}.{:06}", info.pbi_start_tvsec, info.pbi_start_tvusec))
 }
 
-pub(crate) fn exchange(dir: std::os::fd::RawFd, staged: &std::ffi::CStr, name: &str) -> bool {
+pub(crate) fn publish_staged(
+    dir: std::os::fd::RawFd,
+    staged: &std::ffi::CStr,
+    name: &str,
+) -> crate::plugins::os_fs::Published {
     let Ok(name) = std::ffi::CString::new(name) else {
-        return false;
+        return crate::plugins::os_fs::Published::Failed;
     };
-    unsafe { libc::renameatx_np(dir, staged.as_ptr(), dir, name.as_ptr(), libc::RENAME_SWAP) == 0 }
+    if unsafe { libc::renameat(dir, staged.as_ptr(), dir, name.as_ptr()) } == 0 {
+        crate::plugins::os_fs::Published::Replaced
+    } else {
+        crate::plugins::os_fs::Published::Failed
+    }
 }

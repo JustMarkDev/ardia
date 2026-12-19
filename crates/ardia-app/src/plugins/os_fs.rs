@@ -98,6 +98,13 @@ pub enum Swapped {
     Failed,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Published {
+    Exchanged,
+    Replaced,
+    Failed,
+}
+
 pub mod pointer {
     pub use super::platform::pointer::{read, remove, swap};
     #[cfg(unix)]
