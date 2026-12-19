@@ -9,7 +9,11 @@ pub(super) fn reduce_motion() -> bool {
     false
 }
 
-#[cfg(target_os = "linux")]
-pub(super) use super::desktop::portal::follow as observe;
-#[cfg(not(target_os = "linux"))]
-pub(super) fn observe(_: std::sync::Weak<crate::coordinator::AppCoordinator>) {}
+cfg_select! {
+    target_os = "linux" => {
+        pub(super) use super::desktop::portal::follow as observe;
+    }
+    _ => {
+        pub(super) fn observe(_: std::sync::Weak<crate::coordinator::AppCoordinator>) {}
+    }
+}

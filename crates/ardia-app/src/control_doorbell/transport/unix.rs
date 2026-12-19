@@ -65,14 +65,22 @@ pub fn peer_left(stream: &UnixStream) -> bool {
     !matches!(error, Some(libc::EAGAIN | libc::EINTR))
 }
 
+const PROBE_FLAGS: libc::c_int = cfg_select! {
+    any(target_os = "linux", target_os = "android") => { libc::MSG_DONTWAIT | libc::MSG_NOSIGNAL }
+    _ => { libc::MSG_DONTWAIT }
+};
+
 pub fn peer_hung_up(stream: &UnixStream) -> bool {
     use std::os::fd::AsRawFd;
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    let flags = libc::MSG_DONTWAIT | libc::MSG_NOSIGNAL;
-    #[cfg(not(any(target_os = "linux", target_os = "android")))]
-    let flags = libc::MSG_DONTWAIT;
     let nothing = 0u8;
-    let sent = unsafe { libc::send(stream.as_raw_fd(), (&nothing as *const u8).cast(), 0, flags) };
+    let sent = unsafe {
+        libc::send(
+            stream.as_raw_fd(),
+            (&nothing as *const u8).cast(),
+            0,
+            PROBE_FLAGS,
+        )
+    };
     sent < 0
         && matches!(
             std::io::Error::last_os_error().raw_os_error(),

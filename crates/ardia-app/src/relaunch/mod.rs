@@ -16,8 +16,17 @@ pub(crate) fn names_data_dir(config: &CoordinatorConfig) -> bool {
     config.scratch || config.data_dir_from_env
 }
 
-#[cfg(target_os = "linux")]
-pub(crate) use unix::platform::package_launcher;
+cfg_select! {
+    target_os = "linux" => {
+        use crate::linux_update_kind::take_relaunch as take_update;
+        pub(crate) use unix::platform::package_launcher;
+    }
+    _ => {
+        fn take_update(_: bool) -> Option<RelaunchTarget> {
+            None
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RelaunchTarget {
@@ -34,7 +43,7 @@ impl RelaunchTarget {
         Self::new(
             program,
             config.data_dir.as_deref()?,
-            if cfg!(target_os = "macos") {
+            if ardia_platform::OsKind::current().is_mac() {
                 config.scratch
             } else {
                 names_data_dir(config)
@@ -85,8 +94,7 @@ impl RelaunchTarget {
 
 pub(crate) fn if_chosen(app: &AppCoordinator) {
     let committed = app.quit_relaunches();
-    #[cfg(target_os = "linux")]
-    if let Some(update) = crate::linux_update_kind::take_relaunch(committed) {
+    if let Some(update) = take_update(committed) {
         match update.start() {
             Ok(()) => ardia_telemetry::counts::count("linux_update_relaunches"),
             Err(problem) => log::warn!("[updater] couldn't relaunch into the update: {problem}"),

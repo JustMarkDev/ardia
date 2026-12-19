@@ -1,5 +1,3 @@
-#![cfg(any(test, target_os = "linux"))]
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct DesktopAccess {
     increase_contrast: bool,

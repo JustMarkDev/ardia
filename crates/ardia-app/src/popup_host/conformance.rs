@@ -69,12 +69,10 @@ fn contract(host: &dyn super::PopupHostBridge, os: OsKind) {
 
 #[test]
 fn native_host_matches_the_current_desktop() {
-    let expected = if cfg!(target_os = "macos") {
-        OsKind::Mac
-    } else if cfg!(target_os = "windows") {
-        OsKind::Windows
-    } else {
-        OsKind::Linux
+    let expected = match std::env::consts::OS {
+        "macos" => OsKind::Mac,
+        "windows" => OsKind::Windows,
+        _ => OsKind::Linux,
     };
     contract(&NativePopupHostBridge, expected);
     assert_eq!(

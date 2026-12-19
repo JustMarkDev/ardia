@@ -1,9 +1,17 @@
-#[cfg(target_os = "linux")]
-#[path = "linux.rs"]
+#[cfg_attr(target_os = "linux", path = "linux.rs")]
+#[cfg_attr(not(target_os = "linux"), path = "fcntl.rs")]
 mod socket;
-#[cfg(not(target_os = "linux"))]
-#[path = "fcntl.rs"]
-mod socket;
+
+cfg_select! {
+    target_os = "macos" => {
+        fn set_address_length(addr: &mut libc::sockaddr_un, len: libc::socklen_t) {
+            addr.sun_len = len as u8;
+        }
+    }
+    _ => {
+        fn set_address_length(_: &mut libc::sockaddr_un, _: libc::socklen_t) {}
+    }
+}
 
 use std::time::{Duration, Instant};
 
@@ -25,10 +33,7 @@ fn unix_sockaddr(path: &std::path::Path) -> Result<(libc::sockaddr_un, libc::soc
     }
     let addr_len =
         (std::mem::offset_of!(libc::sockaddr_un, sun_path) + bytes.len() + 1) as libc::socklen_t;
-    #[cfg(target_os = "macos")]
-    {
-        addr.sun_len = addr_len as u8;
-    }
+    set_address_length(&mut addr, addr_len);
     Ok((addr, addr_len))
 }
 

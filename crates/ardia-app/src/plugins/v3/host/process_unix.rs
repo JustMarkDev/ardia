@@ -1,8 +1,5 @@
-#[cfg(target_os = "macos")]
-#[path = "process/macos.rs"]
-mod platform;
-#[cfg(not(target_os = "macos"))]
-#[path = "process/posix.rs"]
+#[cfg_attr(target_os = "macos", path = "process/macos.rs")]
+#[cfg_attr(not(target_os = "macos"), path = "process/posix.rs")]
 mod platform;
 
 use std::fs::File;
