@@ -407,6 +407,10 @@ android {
     }
 }
 
+composeCompiler {
+    stabilityConfigurationFiles.add(layout.projectDirectory.file("compose-stability.conf"))
+}
+
 val mobileCore = project(":ardia-mobile")
 
 tasks.withType<Test>().configureEach {

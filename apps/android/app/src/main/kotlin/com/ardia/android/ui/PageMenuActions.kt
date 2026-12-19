@@ -1,6 +1,17 @@
 package com.ardia.android.ui
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.print.PrintAttributes
+import android.print.PrintManager
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.WebView
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.core.graphics.drawable.IconCompat
+import java.util.UUID
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
@@ -42,8 +53,49 @@ object PageMenuWords {
     const val HIDDEN_SHOWN = "Hidden Items Shown"
     const val HIDDEN_ITEMS = "Hidden Items"
     const val REVOKE = "Revoke"
+    const val PRINT = "Print"
+    const val ADD_TO_HOME_SCREEN = "Add to Home Screen"
+    const val PRINT_UNAVAILABLE = "Couldn't Print Page"
+    const val SHORTCUT_ADDED = "Added to Home Screen"
+    const val SHORTCUT_UNAVAILABLE = "Couldn't Add to Home Screen"
 
     fun showHidden(count: Int): String = "Show Hidden Items ($count)"
+}
+
+private fun findWebView(view: View?): WebView? {
+    if (view == null) return null
+    if (view is WebView) return view
+    if (view is ViewGroup) {
+        for (i in 0 until view.childCount) {
+            findWebView(view.getChildAt(i))?.let { return it }
+        }
+    }
+    return null
+}
+
+fun printPage(context: Context, page: Page?, url: String, title: String): Boolean {
+    if (page == null || !BrowserUrl.isWeb(url)) return false
+    val web = findWebView(page.view.value) ?: return false
+    val manager = context.getSystemService(Context.PRINT_SERVICE) as? PrintManager ?: return false
+    val jobName = title.trim().ifEmpty { BrowserUrl.rawHost(url) ?: url }
+    return runCatching {
+        manager.print(jobName, web.createPrintDocumentAdapter(jobName), PrintAttributes.Builder().build()) != null
+    }.getOrDefault(false)
+}
+
+fun pinPageToHomeScreen(context: Context, page: Page?, url: String, title: String): Boolean {
+    if (!BrowserUrl.isWeb(url) || !ShortcutManagerCompat.isRequestPinShortcutSupported(context)) return false
+    val label = title.trim().ifEmpty { BrowserUrl.rawHost(url) ?: url }.take(80)
+    val icon = page?.state?.value?.favicon?.let(IconCompat::createWithBitmap)
+        ?: IconCompat.createWithResource(context, context.applicationInfo.icon)
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage(context.packageName)
+    val shortcut = ShortcutInfoCompat.Builder(context, "page-${UUID.randomUUID()}")
+        .setShortLabel(label)
+        .setLongLabel(label)
+        .setIcon(icon)
+        .setIntent(intent)
+        .build()
+    return runCatching { ShortcutManagerCompat.requestPinShortcut(context, shortcut, null) }.getOrDefault(false)
 }
 
 object TranslationConsent {

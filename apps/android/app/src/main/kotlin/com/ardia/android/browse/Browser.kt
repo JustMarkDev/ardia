@@ -249,7 +249,6 @@ class Browser(
         engine.onPageMedia = { payload -> nowPlaying.take(NativePictureInPicture.media(payload)) }
         carryEngineMediaSettings(store, PageMediaSettingsStore(context).current)
         scope.launch { store.settingValues.map(::mediaSettingsOf).distinctUntilChanged().collect(::setMediaSettings) }
-        runAutoArchive()
         scope.launch {
             combine(store.snapshot, surfaceState) { snapshot, surface -> snapshot to surface }.collect { (snapshot, surface) ->
                 val peek = peekState.value ?: return@collect
@@ -283,8 +282,7 @@ class Browser(
     fun visibleTabs(privately: Boolean = incognitoState.value): List<Tab> {
         val snapshot = store.snapshot.value
         if (privately) return snapshot.privates
-        val ordered = runCatching { store.tabs.deckOrder() }.getOrDefault(snapshot.open)
-        return ordered.filter { !it.isPrivate }
+        return store.deckOrderFor(snapshot).filter { !it.isPrivate }
     }
 
     fun tab(id: String?): Tab? = id?.let { wanted -> store.snapshot.value.let { s -> s.open.firstOrNull { it.id == wanted } ?: s.privates.firstOrNull { it.id == wanted } } }
@@ -339,16 +337,14 @@ class Browser(
     fun showDeck() {
         endPeek(lingers = false)
         val page = shownPageState.value
-        if (page != null) {
-            capture(page)
-            saveState(page)
-        }
+        if (page != null) capture(page)
         closeTransient()
         searchState.value = null
         frozenSwipeState.value = null
         expandGroupOf(store.snapshot.value.selectedId)
         surfaceState.value = Surface.Deck
         engine.show(null)
+        if (page != null) scope.launch { saveState(page) }
     }
 
     private val spacesRequested = MutableStateFlow(false)

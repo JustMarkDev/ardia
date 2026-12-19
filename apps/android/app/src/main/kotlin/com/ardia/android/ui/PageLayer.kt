@@ -410,7 +410,23 @@ fun BrowsingBar(
     val webView = page?.view?.collectAsState()?.value as? WebView
     val density by rememberUpdatedState(LocalDensity.current.density)
     val line = remember(snapshot, tab.id) { if (tab.isPrivate) snapshot.privates else snapshot.open.filter { !it.isPrivate } }
-    val model = barModel(browser, state, tab.url, tab.faviconUrl, tab.isPrivate, line.size)
+    val model = remember(
+        state.url,
+        tab.url,
+        state.title,
+        state.favicon,
+        state.faviconUrl,
+        tab.faviconUrl,
+        state.isLoading,
+        state.progress,
+        state.canGoBack,
+        state.canGoForward,
+        state.security,
+        tab.isPrivate,
+        line.size,
+    ) {
+        barModel(browser, state, tab.url, tab.faviconUrl, tab.isPrivate, line.size)
+    }
     val collapses = (settings[SettingKey.COLLAPSE_BOTTOM_BAR] as? SettingValue.Bool)?.v1 ?: true
     val scrollTracker = remember(tab.id) { ScrollFoldTracker() }
     val scrollMemo = remember(tab.id) { ScrollMemo(page?.scrollRevision?.value ?: 0L) }
@@ -453,15 +469,17 @@ fun BrowsingBar(
         }
     }
     val scrollDirection = if (trackingRoot) trackedDirection else engineDirection
-    val presentation = browsingBarPresentation(
-        collapses = collapses,
-        scrollDirection = scrollDirection,
-        fullscreen = fullscreen != null,
-        finding = finding,
-        failed = state.failure != null,
-        pillTapped = pillTapped,
-        atTop = state.isScrolledToTop,
-    )
+    val presentation = remember(collapses, scrollDirection, fullscreen != null, finding, state.failure != null, pillTapped, state.isScrolledToTop) {
+        browsingBarPresentation(
+            collapses = collapses,
+            scrollDirection = scrollDirection,
+            fullscreen = fullscreen != null,
+            finding = finding,
+            failed = state.failure != null,
+            pillTapped = pillTapped,
+            atTop = state.isScrolledToTop,
+        )
+    }
     if (presentation == BarPresentation.HIDDEN && !finding) return
     val collapsed = presentation == BarPresentation.FOLDED
     ReportBarCollapsed(browser, collapsed)

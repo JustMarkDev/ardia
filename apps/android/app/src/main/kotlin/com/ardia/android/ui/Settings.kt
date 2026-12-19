@@ -37,6 +37,8 @@ import com.ardia.android.telemetry.TelemetryWords
 import com.ardia.android.telemetry.WhatsSentPane
 import com.ardia.android.update.AppUpdates
 import com.ardia.design.ArdiaSymbols
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 internal enum class SettingsPane(val title: String) {
     Root("Settings"),
@@ -49,6 +51,7 @@ internal enum class SettingsPane(val title: String) {
     Search("Search"),
     SearchEngine("Search Engine"),
     CustomSiteSearches(SiteSearchWords.title),
+    AirTraffic("Air Traffic Control"),
     PictureInPicture("Picture in Picture"),
     SiteSettings("Site Settings"),
     FilterLists(FilterListWords.title),
@@ -59,10 +62,26 @@ internal enum class SettingsPane(val title: String) {
     PinchToSummarize("Pinch to Summarize"),
     ClearData("Clear Browsing Data"),
     About("About Ardia"),
+    Licenses("Open Source Licenses"),
     WhatsSent(TelemetryWords.whatsSent),
     AppIcon(AppIconWords.title),
     Debug(DesignGalleryWords.debug),
     DesignSystem(DesignGalleryWords.title),
+}
+
+internal object SettingsNav {
+    private val target = MutableStateFlow<SettingsPane?>(null)
+    val pending = target.asStateFlow()
+
+    fun request(pane: SettingsPane) {
+        target.value = pane
+    }
+
+    fun take(): SettingsPane? {
+        val next = target.value ?: return null
+        target.value = null
+        return next
+    }
 }
 
 internal fun MutableList<SettingsPane>.selectCategory(category: SettingsPane): Boolean {
@@ -92,6 +111,12 @@ fun SettingsScreen(browser: Browser) {
             stack.clear()
             stack.addAll(listOf(SettingsPane.Root, SettingsPane.General, SettingsPane.About))
         }
+    }
+    val navPending by SettingsNav.pending.collectAsState()
+    LaunchedEffect(navPending) {
+        val next = SettingsNav.take() ?: return@LaunchedEffect
+        stack.clear()
+        stack.addAll(listOf(SettingsPane.Root, next))
     }
     val directive = calculatePaneScaffoldDirective(currentWindowAdaptiveInfoV2())
     val strategy = rememberListDetailSceneStrategy<SettingsPane>(
@@ -178,6 +203,10 @@ private fun SettingsDestination(
         DesignSystemGallery(back = pop)
         return
     }
+    if (pane == SettingsPane.AirTraffic) {
+        AirTrafficPane(browser, onClose = pop)
+        return
+    }
     SettingsFrame(
         title = pane.title,
         back = if (hideBack) null else pop,
@@ -209,11 +238,12 @@ private fun SettingsDestination(
             SettingsPane.BrowseForMe -> com.ardia.android.reading.BrowseForMeSettingsPane(browser.reading)
             SettingsPane.PinchToSummarize -> PinchToSummarizePane(browser)
             SettingsPane.ClearData -> ClearDataPane(browser, syncOffered = sync != null, done = pop)
-            SettingsPane.About -> AboutPane(browser, syncOffered = sync != null)
+            SettingsPane.About -> AboutPane(browser, syncOffered = sync != null, open = push)
+            SettingsPane.Licenses -> LicensesPane(browser)
             SettingsPane.WhatsSent -> WhatsSentPane()
             SettingsPane.AppIcon -> AppIconPane(browser)
             SettingsPane.Debug -> DebugPane(push)
-            SettingsPane.Root, SettingsPane.DesignSystem -> Unit
+            SettingsPane.Root, SettingsPane.DesignSystem, SettingsPane.AirTraffic -> Unit
         }
     }
 }

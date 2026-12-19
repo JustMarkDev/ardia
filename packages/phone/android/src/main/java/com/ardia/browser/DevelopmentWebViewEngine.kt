@@ -424,7 +424,7 @@ class DevelopmentWebViewEngine(
         }
     }
 
-    internal fun prepareNewWebView() { prepareProfiles(); spare.prepare() }
+    fun prepareNewWebView() { prepareProfiles(); spare.prepare() }
 
     @SuppressLint("RequiresFeature")
     internal fun createWebView(isPrivate: Boolean): WebView {

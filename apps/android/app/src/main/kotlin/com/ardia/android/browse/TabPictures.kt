@@ -9,12 +9,17 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import com.ardia.browser.Page
 import kotlin.math.sqrt
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 class TabPictures(context: Context) {
     private val folder = File(context.filesDir, "pictures").apply { mkdirs() }
@@ -36,7 +41,12 @@ class TabPictures(context: Context) {
         }
     }
 
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val generations = ConcurrentHashMap<String, Long>()
+    private val nextGeneration = AtomicLong(0L)
+
     suspend fun save(id: String, bitmap: Bitmap): String? {
+        generations[id] = nextGeneration.incrementAndGet()
         memory.put(id, bitmap.asImageBitmap())
         revisionState.value += 1
         return withContext(Dispatchers.IO) {
@@ -55,9 +65,13 @@ class TabPictures(context: Context) {
     }
 
     fun forget(id: String) {
+        val gen = nextGeneration.incrementAndGet()
+        generations[id] = gen
         memory.remove(id)
-        File(folder, "$id.webp").delete()
         revisionState.value += 1
+        ioScope.launch {
+            if (generations[id] == gen) File(folder, "$id.webp").delete()
+        }
     }
 
     companion object {

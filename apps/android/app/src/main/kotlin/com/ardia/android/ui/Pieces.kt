@@ -37,10 +37,15 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ardia.browser.BrowserUrl
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import androidx.compose.ui.platform.LocalDensity
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import com.ardia.design.Corners
 
@@ -107,25 +112,45 @@ fun BarIconButton(
 object FaviconCache {
     private val memory = LruCache<String, ImageBitmap>(128)
     private val missing = HashSet<String>()
+    private val inFlight = ConcurrentHashMap<String, Deferred<ImageBitmap?>>()
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val client by lazy { OkHttpClient.Builder().callTimeout(8, TimeUnit.SECONDS).build() }
 
-    fun cached(url: String): ImageBitmap? = memory.get(url)
+    private fun keyOf(url: String, longestSide: Int): String = if (longestSide > 0) "$url#$longestSide" else url
+
+    fun cached(url: String, longestSide: Int = 0): ImageBitmap? = memory.get(keyOf(url, longestSide)) ?: memory.get(url)
 
     suspend fun load(url: String, longestSide: Int = 0): ImageBitmap? {
-        memory.get(url)?.let { return it }
-        if (synchronized(missing) { url in missing }) return null
-        val loaded = withContext(Dispatchers.IO) {
-            runCatching {
-                client.newCall(Request.Builder().url(url).build()).execute().use { response ->
-                    if (!response.isSuccessful) return@use null
-                    val bytes = response.body?.bytes() ?: return@use null
-                    if (bytes.size > MOST_BYTES) return@use null
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, sampledFor(bytes, longestSide))?.asImageBitmap()
+        val key = keyOf(url, longestSide)
+        cached(url, longestSide)?.let { return it }
+        if (synchronized(missing) { key in missing }) return null
+        val deferred = inFlight.computeIfAbsent(key) {
+            ioScope.async {
+                try {
+                    var permanentlyMissing = false
+                    val loaded = runCatching {
+                        client.newCall(Request.Builder().url(url).build()).execute().use { response ->
+                            if (!response.isSuccessful) {
+                                if (response.code in 400..499) permanentlyMissing = true
+                                return@use null
+                            }
+                            val bytes = response.body?.bytes() ?: return@use null
+                            if (bytes.size > MOST_BYTES) return@use null
+                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, sampledFor(bytes, longestSide))?.asImageBitmap()
+                        }
+                    }.getOrNull()
+                    if (loaded != null) {
+                        memory.put(key, loaded)
+                    } else if (permanentlyMissing) {
+                        synchronized(missing) { missing.add(key) }
+                    }
+                    loaded
+                } finally {
+                    inFlight.remove(key)
                 }
-            }.getOrNull()
+            }
         }
-        if (loaded == null) synchronized(missing) { missing.add(url) } else memory.put(url, loaded)
-        return loaded
+        return deferred.await()
     }
 
     private fun sampledFor(bytes: ByteArray, longestSide: Int): BitmapFactory.Options? {
@@ -150,9 +175,10 @@ fun fallbackFavicon(pageUrl: String?): String? {
 @Composable
 fun Favicon(iconUrl: String?, pageUrl: String?, size: Dp = 16.dp, live: ImageBitmap? = null) {
     val source = iconUrl ?: fallbackFavicon(pageUrl)
-    var image by remember(source) { mutableStateOf(source?.let(FaviconCache::cached)) }
-    LaunchedEffect(source) {
-        if (image == null && source != null) image = FaviconCache.load(source)
+    val longestSide = with(LocalDensity.current) { size.roundToPx() * 2 }
+    var image by remember(source, longestSide) { mutableStateOf(source?.let { FaviconCache.cached(it, longestSide) }) }
+    LaunchedEffect(source, longestSide) {
+        if (image == null && source != null) image = FaviconCache.load(source, longestSide)
     }
     val shown = live ?: image
     if (shown != null) {

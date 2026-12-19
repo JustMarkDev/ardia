@@ -55,6 +55,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
@@ -245,7 +246,7 @@ fun TabDeck(
     val incognito by browser.incognito.collectAsState()
     val snapshot by browser.snapshot.collectAsState()
     val values by browser.store.settingValues.collectAsState()
-    val grid = (values[SettingKey.DECK_GRID] as? SettingValue.Bool)?.v1 == true && !materialYouOn(values)
+    val grid = (values[SettingKey.DECK_GRID] as? SettingValue.Bool)?.v1 == true
     val pictureRevision by browser.pictures.revision.collectAsState()
     var query by remember(incognito) { mutableStateOf("") }
     var lastDeck by remember { mutableStateOf<Pair<List<Tab>, String?>?>(null) }
@@ -504,10 +505,10 @@ private fun TabGrid(
     val density = LocalDensity.current
     val focus = tabs.indexOfFirst { it.id == selectedId }.takeIf { it >= 0 } ?: tabs.lastIndex
     val state = rememberLazyGridState(initialFirstVisibleItemIndex = g.rowStart(focus))
-    var selectedFrame by remember(selectedId, g) { mutableStateOf<DeckRect?>(null) }
+    val selectedFrameRef = remember(selectedId, g) { arrayOfNulls<DeckRect>(1) }
     BackHandler(enabled = backEnabled) {
         browser.back { tab ->
-            val frame = selectedFrame
+            val frame = selectedFrameRef[0]
             val visible = state.layoutInfo.visibleItemsInfo.any { it.key == tab.id }
             if (tab.id == selectedId && visible && frame != null) {
                 onOpenTab(tab, frame, g.corner, 6f)
@@ -521,38 +522,48 @@ private fun TabGrid(
         val placed = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == focus } ?: return@LaunchedEffect
         state.scrollBy(placed.offset.y - (viewport - with(density) { g.rowHeight.dp.toPx() }) / 2f)
     }
+    val surfaceColor = MaterialTheme.colorScheme.surface
+    val flatBackdrop = LocalMaterialDesign.current || incognito
     val fade = with(density) { TabGridGeometry.TOP_FADE.dp.toPx() }
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(g.columns),
-        state = state,
-        modifier = Modifier
+    val gridModifier = if (flatBackdrop) {
+        Modifier.fillMaxSize()
+    } else {
+        Modifier
             .fillMaxSize()
-            .padding(top = top)
             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-            .drawWithContent {
-                drawContent()
-                drawRect(Brush.verticalGradient(0f to Color.Transparent, fade / size.height to Color.Black), blendMode = BlendMode.DstIn)
-            },
-        contentPadding = PaddingValues(start = TabGridGeometry.SIDE.dp, end = TabGridGeometry.SIDE.dp, top = TabGridGeometry.TOP_PADDING.dp, bottom = bottom),
-        horizontalArrangement = Arrangement.spacedBy(TabGridGeometry.SPACING.dp),
-        verticalArrangement = Arrangement.spacedBy(TabGridGeometry.ROW_SPACING.dp),
-    ) {
-        items(tabs, key = { it.id }) { tab ->
-            GridTile(
-                browser = browser,
-                tab = tab,
-                g = g,
-                selected = tab.id == selectedId,
-                onSelectedFrame = { selectedFrame = it },
-                hidden = tab.id == hiddenTabId,
-                exiting = exiting,
-                transition = transition,
-                onOpenTab = onOpenTab,
-                pictureRevision = pictureRevision,
-                groupName = groupNames[tab.id],
-                groups = groups,
-                onNewGroup = onNewGroup,
-                modifier = Modifier.animateItem(),
+            .drawWithCache {
+                val mask = Brush.verticalGradient(0f to Color.Transparent, (fade / size.height).coerceIn(0f, 1f) to Color.Black)
+                onDrawWithContent {
+                    drawContent()
+                    drawRect(mask, blendMode = BlendMode.DstIn)
+                }
+            }
+    }
+    Box(Modifier.fillMaxSize().padding(top = top)) {
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(g.columns),
+            state = state,
+            modifier = gridModifier,
+            contentPadding = PaddingValues(start = TabGridGeometry.SIDE.dp, end = TabGridGeometry.SIDE.dp, top = TabGridGeometry.TOP_PADDING.dp, bottom = bottom),
+            horizontalArrangement = Arrangement.spacedBy(TabGridGeometry.SPACING.dp),
+            verticalArrangement = Arrangement.spacedBy(TabGridGeometry.ROW_SPACING.dp),
+        ) {
+            items(tabs, key = { it.id }) { tab ->
+                GridTile(
+                    browser = browser,
+                    tab = tab,
+                    g = g,
+                    selected = tab.id == selectedId,
+                    onSelectedFrame = { selectedFrameRef[0] = it },
+                    hidden = tab.id == hiddenTabId,
+                    exiting = exiting,
+                    transition = transition,
+                    onOpenTab = onOpenTab,
+                    pictureRevision = pictureRevision,
+                    groupName = groupNames[tab.id],
+                    groups = groups,
+                    onNewGroup = onNewGroup,
+                    modifier = Modifier.animateItem(),
             ) {
                 if (canClose) {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -560,11 +571,21 @@ private fun TabGrid(
                 }
             }
         }
-        item(key = GRID_NEW_TAB) {
-            GridNewTab(g, incognito, Modifier.animateItem()) {
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                if (incognito) browser.newIncognitoTab() else browser.newTab()
+            item(key = GRID_NEW_TAB) {
+                GridNewTab(g, incognito, Modifier.animateItem()) {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    if (incognito) browser.newIncognitoTab() else browser.newTab()
+                }
             }
+        }
+        if (flatBackdrop) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(TabGridGeometry.TOP_FADE.dp)
+                    .align(Alignment.TopCenter)
+                    .background(remember(surfaceColor) { Brush.verticalGradient(listOf(surfaceColor, Color.Transparent)) }),
+            )
         }
     }
 }
@@ -599,7 +620,7 @@ private fun GridTile(
     LaunchedEffect(exiting, swipe) {
         if (exiting) swipe.snapTo(0f)
     }
-    var tileBounds by remember(tab.id) { mutableStateOf<DeckRect?>(null) }
+    val tileBoundsRef = remember(tab.id) { arrayOfNulls<DeckRect>(1) }
     var picture by remember(tab.id) { mutableStateOf<ImageBitmap?>(browser.pictures.cached(tab.id)) }
     LaunchedEffect(tab.snapshotFile, pictureRevision) {
         picture = browser.pictures.load(tab.id, tab.snapshotFile) ?: picture
@@ -667,7 +688,7 @@ private fun GridTile(
                     .onGloballyPositioned { coords ->
                         val pos = coords.positionInRoot()
                         val rect = DeckRect(pos.x, pos.y, coords.size.width.toFloat(), coords.size.height.toFloat())
-                        tileBounds = rect
+                        tileBoundsRef[0] = rect
                         if (selected) onSelectedFrame(rect.takeUnless { coords.boundsInRoot().isEmpty })
                         transition.retargetCard(tab.id, rect, g.corner)
                     }
@@ -693,7 +714,7 @@ private fun GridTile(
                     ) {
                         if (!exiting) {
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            val rect = tileBounds
+                            val rect = tileBoundsRef[0]
                             if (rect != null) onOpenTab(tab, rect, g.corner, 6f) else browser.showTab(tab.id)
                         }
                     },

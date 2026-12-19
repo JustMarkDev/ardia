@@ -123,6 +123,8 @@ class ArdiaRustApp : Application(), SyncOwner {
             sync.received.collect { notices -> browser.notice(if (notices.size == 1) "Tab from ${notices[0].device}" else "${notices.size} tabs from your devices") }
         }
         scope.launch { store.maintain() }
+        scope.launch(Dispatchers.IO) { browser.runAutoArchive() }
+        browser.engine.prepareNewWebView()
         AppUpdates.start(this, scope, browser::openSettings)
     }
 
@@ -134,7 +136,7 @@ class ArdiaRustApp : Application(), SyncOwner {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         val ready = launchState.value as? Launch.Ready ?: return
-        ready.browser.store.core.trimMemory()
+        scope.launch(Dispatchers.IO) { ready.browser.store.core.trimMemory() }
         if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) ready.browser.engine.discardBackgroundPages()
     }
 }

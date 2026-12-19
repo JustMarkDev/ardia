@@ -73,6 +73,7 @@ private fun homeRows(sync: AndroidSync?, canAskDefault: Boolean) = listOfNotNull
     RootEntry(SettingsPane.Tabs, SettingsBadgeTints.amber, ArdiaSymbols.squareOnSquare, "tab view grid stack archive inactive archived export open"),
     RootEntry(SettingsPane.Appearance, SettingsBadgeTints.peach, null, "color light dark mode interface style classic material you wallpaper dynamic colors bar tint"),
     RootEntry(SettingsPane.Search, SettingsBadgeTints.sky, ArdiaSymbols.magnifyingglass, "engine suggestions"),
+    RootEntry(SettingsPane.AirTraffic, SettingsBadgeTints.teal, ArdiaSymbols.paperplaneFill, "links routing rules spaces incognito external apps"),
     RootEntry(SettingsPane.PictureInPicture, SettingsBadgeTints.pink, ArdiaSymbols.pipEnter, "PiP video keep playing in the background mini player skip length"),
     RootEntry(SettingsPane.SiteSettings, SettingsBadgeTints.teal, ArdiaSymbols.globe, "content blocking adblock ads trackers cookie banners trusted sites permissions camera microphone location swipe navigate collapse bottom bar"),
     RootEntry(SettingsPane.Experimental, SettingsBadgeTints.purple, ArdiaSymbols.sparkles),
@@ -98,7 +99,8 @@ private fun settingsRows(browser: Browser, sync: AndroidSync?, query: String): L
     val nested = buildList {
         add(RootEntry(SettingsPane.ClearData, SettingsBadgeTints.pink, ArdiaSymbols.trash, "privacy delete history cookies cache archived tabs"))
         add(RootEntry(SettingsPane.WhatsSent, SettingsBadgeTints.blue, ArdiaSymbols.handRaisedFill, "privacy telemetry anonymous usage stats analytics"))
-        add(RootEntry(SettingsPane.About, SettingsBadgeTints.blue, ArdiaSymbols.info, "version build release notes source code$updates"))
+        add(RootEntry(SettingsPane.About, SettingsBadgeTints.blue, ArdiaSymbols.info, "version build release notes source code licenses$updates"))
+        add(RootEntry(SettingsPane.Licenses, SettingsBadgeTints.blue, ArdiaSymbols.docText, "open source acknowledgements third party notices"))
         if (!material) add(RootEntry(SettingsPane.Theme, SettingsBadgeTints.peach, ArdiaSymbols.paintpaletteFill, "edit custom colors"))
         if (appIcon != null) add(RootEntry(SettingsPane.AppIcon, SettingsBadgeTints.peach, ArdiaSymbols.squareStack))
         add(RootEntry(SettingsPane.SearchEngine, SettingsBadgeTints.sky, ArdiaSymbols.magnifyingglass, engines))

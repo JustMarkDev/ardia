@@ -168,20 +168,18 @@ internal fun GeneralPane(browser: Browser, open: (SettingsPane) -> Unit) {
 @Composable
 internal fun TabsPane(browser: Browser) {
     val context = LocalContext.current
-    val interval = settingText(browser, SettingKey.AUTO_ARCHIVE_INTERVAL, "day")
+    val interval = settingText(browser, SettingKey.AUTO_ARCHIVE_INTERVAL, "never")
     val values by browser.store.settingValues.collectAsState()
-    val material = materialYouOn(values)
-    val chosen = (values[SettingKey.DECK_GRID] as? SettingValue.Bool)?.v1 == true
-    val grid = chosen && !material
+    val grid = (values[SettingKey.DECK_GRID] as? SettingValue.Bool)?.v1 == true
     val showGrid: (Boolean) -> Unit = { next ->
-        if (next != chosen) {
+        if (next != grid) {
             browser.store.setFlag(SettingKey.DECK_GRID, next)
             if (next) NativeTelemetry.countPublic(Counted.DeckGridShown, browser.incognito.value)
         }
     }
-    SettingsGroup(header = "Tab view", footer = if (material) "Grid is available with Material You off." else "How your open tabs are laid out. Swipe up on the bottom bar to see them.") {
-        item { SettingsCheckRow("Stack", !grid, enabled = !material) { showGrid(false) } }
-        item { SettingsCheckRow("Grid", grid, enabled = !material) { showGrid(true) } }
+    SettingsGroup(header = "Tab view", footer = "How your open tabs are laid out. Swipe up on the bottom bar to see them.") {
+        item { SettingsCheckRow("Stack", !grid) { showGrid(false) } }
+        item { SettingsCheckRow("Grid", grid) { showGrid(true) } }
     }
     SettingsGroup(header = "Clean up", footer = "Moves tabs you haven't used in this long to the Archive.") {
         item {
@@ -558,7 +556,7 @@ private val aboutLinks = listOf(
 )
 
 @Composable
-internal fun AboutPane(browser: Browser, syncOffered: Boolean) {
+internal fun AboutPane(browser: Browser, syncOffered: Boolean, open: (SettingsPane) -> Unit) {
     val scheme = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         ArdiaLogoMark(Modifier.size(88.dp))
@@ -577,6 +575,37 @@ internal fun AboutPane(browser: Browser, syncOffered: Boolean) {
                     leading = { SettingsIconBadge(vector, tint) },
                     opensOutside = true,
                 ) {
+                    browser.closeSettings()
+                    browser.openTab(url, TabOrigin.LINK, isPrivate = false)
+                }
+            }
+        }
+        item {
+            SettingsNavRow(
+                SettingsPane.Licenses.title,
+                leading = { SettingsIconBadge(ArdiaSymbols.docText, SettingsBadgeTints.amber) },
+            ) { open(SettingsPane.Licenses) }
+        }
+    }
+}
+
+private val openSourceLibraries = listOf(
+    Triple("AndroidX & Jetpack Compose", "Apache-2.0", "https://developer.android.com/jetpack"),
+    Triple("Kotlin & Coroutines", "Apache-2.0", "https://kotlinlang.org"),
+    Triple("Rust Standard Library", "MIT / Apache-2.0", "https://www.rust-lang.org"),
+    Triple("UniFFI", "MPL-2.0", "https://mozilla.github.io/uniffi-rs"),
+    Triple("SQLite", "Public Domain", "https://www.sqlite.org"),
+    Triple("OkHttp", "Apache-2.0", "https://square.github.io/okhttp"),
+    Triple("RE2J", "BSD-3-Clause", "https://github.com/google/re2j"),
+    Triple("Chromium / Android WebView", "BSD-3-Clause", "https://www.chromium.org"),
+)
+
+@Composable
+internal fun LicensesPane(browser: Browser) {
+    SettingsGroup(footer = "Ardia is built with these open source projects. Tap any entry to view its project page.") {
+        openSourceLibraries.forEach { (name, license, url) ->
+            item {
+                SettingsNavRow(name, value = license, opensOutside = true) {
                     browser.closeSettings()
                     browser.openTab(url, TabOrigin.LINK, isPrivate = false)
                 }

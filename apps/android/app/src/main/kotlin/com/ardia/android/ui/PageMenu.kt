@@ -1,9 +1,13 @@
 package com.ardia.android.ui
 
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.os.Build
+import android.os.PersistableBundle
+import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
@@ -78,9 +82,15 @@ import com.ardia.design.LocalReduceMotion
 import com.ardia.mobile.Tab
 import kotlinx.coroutines.launch
 
-fun copyLink(context: Context, url: String) {
+fun copyLink(context: Context, url: String, isPrivate: Boolean = false) {
     val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
-    clipboard.setPrimaryClip(ClipData.newPlainText("Link", url))
+    val clip = ClipData.newPlainText("Link", url)
+    if (isPrivate && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        clip.description.extras = PersistableBundle().apply {
+            putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+        }
+    }
+    clipboard.setPrimaryClip(clip)
 }
 
 fun shareLink(context: Context, url: String, title: String?) {
@@ -102,7 +112,6 @@ fun PageMenuSheet(browser: Browser, tab: Tab, page: Page?) {
     val scope = rememberCoroutineScope()
     val state = page?.state?.collectAsState()?.value ?: PageState(url = tab.url, title = tab.title)
     val url = state.url ?: tab.url
-    val blocking by browser.blocking.overview.collectAsState()
     val sendTargets = rememberSendToDeviceTargets(browser, tab, url)
     val readingMenu = rememberReadingMenuState(browser.reading, page)
     val dismiss: (() -> Unit) -> Unit = { then ->
@@ -115,7 +124,6 @@ fun PageMenuSheet(browser: Browser, tab: Tab, page: Page?) {
     var pane by remember { mutableStateOf(PageMenuPane.Main) }
     var askingTranslate by remember { mutableStateOf(false) }
     val isWeb = com.ardia.browser.BrowserUrl.isWeb(url)
-    val dark = rememberAdaptiveDark(browser, url, tab.isPrivate)
     val readingList = rememberReadingList(browser, url, state.title.ifBlank { tab.title }, tab.isPrivate)
     val (hiddenHost, hiddenCount) = rememberHiddenCount(browser, url)
     val translate = { dismiss { TranslationConsent.translate(context, page, url, tab.isPrivate) } }
@@ -192,7 +200,7 @@ fun PageMenuSheet(browser: Browser, tab: Tab, page: Page?) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     TonalAction(ArdiaSymbols.docOnDoc, "Copy Link", Modifier.weight(1f)) {
-                        copyLink(context, url)
+                        copyLink(context, url, tab.isPrivate)
                         feedback = "Link Copied"
                     }
                     TonalAction(ArdiaSymbols.squareAndArrowUp, "Share", Modifier.weight(1f)) {
@@ -205,19 +213,6 @@ fun PageMenuSheet(browser: Browser, tab: Tab, page: Page?) {
                 MenuGroup {
                     item { MenuRow(ArdiaSymbols.plus, if (tab.isPrivate) "New Incognito Tab" else "New Tab") { dismiss(browser::newTab) } }
                     if (!tab.isPrivate) item { MenuRow(ArdiaSymbols.eyes, "New Incognito Tab") { dismiss(browser::newIncognitoTab) } }
-                    if (blocking.isEnabled && page != null && com.ardia.browser.BrowserUrl.isWeb(url)) {
-                        item {
-                            MenuSwitchRow(ArdiaSymbols.handRaisedFill, "Content Blockers", browser.blocking.blockersEnabled(url, tab.isPrivate)) { enabled ->
-                                browser.blocking.setBlockersEnabled(url, enabled, tab.isPrivate)?.let { message ->
-                                    feedback = message
-                                    page.reload()
-                                }
-                            }
-                        }
-                    }
-                    item { MenuSwitchRow(ArdiaSymbols.laptopcomputer, "Desktop Site", state.isDesktopSite) { page?.setDesktopSite(it) } }
-                    item { ZoomRow(state.pageZoom, onOut = { page?.zoomOut() }, onIn = { page?.zoomIn() }, onReset = { page?.setPageZoom(1.0) }) }
-                    if (isWeb) item { NavRow(ArdiaSymbols.info, PageMenuWords.SITE_SETTINGS) { pane = PageMenuPane.Site } }
                     if (page != null && TranslationConsent.offered(url)) {
                         item {
                             MenuRow(ArdiaSymbols.globe, PageMenuWords.TRANSLATE) {
@@ -225,7 +220,6 @@ fun PageMenuSheet(browser: Browser, tab: Tab, page: Page?) {
                             }
                         }
                     }
-                    if (dark.offered) item { MenuSwitchRow(ArdiaSymbols.moonFill, PageMenuWords.ADAPTIVE_DARK, dark.on, dark::set) }
                     if (readingList.offered) {
                         item {
                             MenuRow(
@@ -246,9 +240,32 @@ fun PageMenuSheet(browser: Browser, tab: Tab, page: Page?) {
                             }
                         }
                     }
+                    if (isWeb && page != null) {
+                        item {
+                            MenuRow(ArdiaSymbols.docText, PageMenuWords.PRINT) {
+                                dismiss {
+                                    if (!printPage(context, page, url, state.title.ifBlank { tab.title })) {
+                                        browser.notice(PageMenuWords.PRINT_UNAVAILABLE)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (!tab.isPrivate && isWeb && ShortcutManagerCompat.isRequestPinShortcutSupported(context)) {
+                        item {
+                            MenuRow(ArdiaSymbols.plus, PageMenuWords.ADD_TO_HOME_SCREEN) {
+                                dismiss {
+                                    if (!pinPageToHomeScreen(context, page, url, state.title.ifBlank { tab.title })) {
+                                        browser.notice(PageMenuWords.SHORTCUT_UNAVAILABLE)
+                                    }
+                                }
+                            }
+                        }
+                    }
                     item { MenuRow(ArdiaSymbols.arrowUpForwardAppFill, "Open in App") { dismiss { browser.openExternally(url) } } }
                     sendToDeviceRows(browser, tab, url, state.title.ifBlank { tab.title }, sendTargets, dismiss)
                     readingMenuRows(browser.reading, page, readingMenu, dismiss)
+                    if (isWeb) item { NavRow(ArdiaSymbols.info, PageMenuWords.SITE_SETTINGS) { pane = PageMenuPane.Site } }
                 }
                 MenuGroup {
                     item { MenuRow(ArdiaSymbols.clockArrowCirclepath, "History") { dismiss { browser.openLibrary(com.ardia.android.browse.LibrarySection.History) } } }
@@ -402,7 +419,7 @@ fun LinkMenuSheet(browser: Browser, menu: LinkMenu) {
                     if (!privately) item { MenuRow(ArdiaSymbols.eyes, "Open in Incognito Tab") { browser.openLink(link, true, background = false) } }
                     item {
                         MenuRow(ArdiaSymbols.docOnDoc, "Copy Link") {
-                            copyLink(context, link)
+                            copyLink(context, link, privately)
                             browser.dismissLinkMenu()
                         }
                     }
@@ -423,7 +440,7 @@ fun LinkMenuSheet(browser: Browser, menu: LinkMenu) {
                     }
                     item {
                         MenuRow(ArdiaSymbols.docOnDoc, "Copy Image Link") {
-                            copyLink(context, target.url)
+                            copyLink(context, target.url, privately)
                             browser.dismissLinkMenu()
                         }
                     }

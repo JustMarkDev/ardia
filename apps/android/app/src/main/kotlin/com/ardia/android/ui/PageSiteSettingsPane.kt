@@ -66,25 +66,19 @@ fun PageSiteSettingsPane(
             }
             item { MenuSwitchRow(ArdiaSymbols.laptopcomputer, "Desktop Site", state.isDesktopSite) { page?.setDesktopSite(it) } }
             item { ZoomRow(state.pageZoom, onOut = { page?.zoomOut() }, onIn = { page?.zoomIn() }, onReset = { page?.setPageZoom(1.0) }) }
-        }
-        if (dark.offered) {
-            MenuGroup {
+            if (dark.offered) {
                 item { MenuSwitchRow(ArdiaSymbols.moonFill, PageMenuWords.ADAPTIVE_DARK, dark.on, dark::set) }
                 if (dark.overridden) item { MenuRow(ArdiaSymbols.arrowUturnBackward, PageMenuWords.RESET_DEFAULT, onClick = dark::reset) }
             }
         }
-        if (host != null && page != null) {
+        if (host != null && page != null && hiddenCount > 0) {
             MenuGroup {
-                item { DetailRow(ArdiaSymbols.squareOnSquareDashed, PageMenuWords.HIDDEN_ITEMS, hiddenCount.toString()) }
-                if (hiddenCount > 0) {
-                    item {
-                        MenuRow(ArdiaSymbols.squareOnSquare, PageMenuWords.showHidden(hiddenCount)) {
-                            ElementZapController.of(browser).showHidden(host, page)
-                            feedback(PageMenuWords.HIDDEN_SHOWN)
-                        }
+                item {
+                    MenuRow(ArdiaSymbols.squareOnSquare, PageMenuWords.showHidden(hiddenCount)) {
+                        ElementZapController.of(browser).showHidden(host, page)
+                        feedback(PageMenuWords.HIDDEN_SHOWN)
                     }
                 }
-                item { MenuRow(ArdiaSymbols.eraserFill, PageMenuWords.HIDE_ITEMS) { dismiss { ElementZapController.of(browser).start(page) } } }
             }
         }
         if (siteGrants.isNotEmpty()) {
@@ -101,7 +95,14 @@ fun PageSiteSettingsPane(
             }
         }
         MenuGroup {
-            item { NavRow(ArdiaSymbols.gearshape, PageMenuWords.ALL_SITE_SETTINGS) { dismiss(browser::openSettings) } }
+            item {
+                NavRow(ArdiaSymbols.gearshape, PageMenuWords.ALL_SITE_SETTINGS) {
+                    dismiss {
+                        SettingsNav.request(SettingsPane.SiteSettings)
+                        browser.openSettings()
+                    }
+                }
+            }
         }
     }
 }
@@ -139,20 +140,6 @@ internal fun NavRow(vector: ImageVector, title: String, onClick: () -> Unit) {
         Symbol(vector, tint = scheme.onSurfaceVariant)
         Text(title, modifier = Modifier.weight(1f), style = MaterialType.bodyLarge, color = scheme.onSurface)
         Symbol(ArdiaSymbols.chevronRight, tint = scheme.onSurfaceVariant)
-    }
-}
-
-@Composable
-private fun DetailRow(vector: ImageVector, title: String, detail: String) {
-    val scheme = MaterialTheme.colorScheme
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = Bar.field + Spacing.tight).padding(horizontal = Spacing.page),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Spacing.page),
-    ) {
-        Symbol(vector, tint = scheme.onSurfaceVariant)
-        Text(title, modifier = Modifier.weight(1f), style = MaterialType.bodyLarge, color = scheme.onSurface)
-        Text(detail, style = MaterialType.bodyLarge, color = scheme.onSurfaceVariant)
     }
 }
 
