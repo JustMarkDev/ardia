@@ -95,10 +95,12 @@ test("a download that never mounts fails after 30 s with the Xcode build", (t) =
   assert.equal(read("sleeps").length, 6);
 });
 
-test("the native job skips the installer on verified hits and installs for cold or changed shaders", (t) => {
+test("the native and bundle jobs skip the installer on verified hits and install for cold or changed shaders", (t) => {
   const { dir, bin, read } = stubs(t, {});
   const config = (file) => YAML.parse(readFileSync(join(repo, ".github", file), "utf8"));
-  const check = config("workflows/gpui.yml").jobs.macos.steps.find((step) => step.run?.includes("metal-inputs.py needed"));
+  const { macos, bundle } = config("workflows/gpui.yml").jobs;
+  const [check, bundleCheck] = [macos, bundle].map((job) => job.steps.find((step) => step.run?.includes("metal-inputs.py verify")));
+  assert.equal(bundleCheck.run, check.run);
   const save = config("actions/rust-cache-save/action.yml").runs.steps.find((step) => step.run?.includes("metal-inputs.py record"));
   const stamp = "target/gpui-metal-inputs.sha256";
   const output = config("actions/rust-env/action.yml").outputs.metal_stamp.value;
@@ -123,6 +125,7 @@ test("the native job skips the installer on verified hits and installs for cold 
   assert.equal(invoke("-sdk", "macosx", "metal", "-c").trim(), "/usr/bin/xcrun -sdk macosx metal -c");
   assert.equal(read("fetches")[0], "1");
   rmSync(join(dir, "state/mounted"));
+  assert.match(run(bundleCheck), /Reusing cached GPUI Metal shaders/);
   env.MAIN_LOCK_HIT = "false";
   run(check);
   assert.equal(read("fetches")[0], "2");
@@ -135,4 +138,8 @@ test("the native job skips the installer on verified hits and installs for cold 
   rmSync(join(dir, "target"), { recursive: true });
   run(check);
   assert.equal(read("fetches")[0], "4");
+  rmSync(join(dir, "state/mounted"));
+  writeFileSync(join(bin, "python3"), "#!/bin/bash\nexit 2\n", { mode: 0o755 });
+  run(bundleCheck);
+  assert.equal(read("fetches")[0], "5");
 });

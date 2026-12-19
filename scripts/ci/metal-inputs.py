@@ -22,7 +22,9 @@ def digest(stamp):
     for pattern in ("gpui_apple/*/out", "gpui_apple-*/out"):
         for folder in build.glob(pattern):
             pair = [folder / name for name in ("shaders.metallib", "shaders.stamp")]
-            if all(path.is_file() and path.stat().st_size for path in pair):
+            if any(path.exists() for path in pair):
+                if not all(path.is_file() and path.stat().st_size for path in pair):
+                    return None
                 outputs[str(folder.relative_to(build))] = [hashlib.sha256(path.read_bytes()).hexdigest() for path in pair]
     if not outputs:
         return None
@@ -33,25 +35,26 @@ def digest(stamp):
 
 
 def main(command, stamp):
+    if command not in ("record", "verify"):
+        raise SystemExit("expected record or verify")
     try:
-        if command == "needed" and not stamp.is_file():
+        if command == "record":
+            stamp.unlink(missing_ok=True)
+            value = digest(stamp)
+            if value:
+                stamp.write_bytes((value + "\n").encode())
             return 0
-        value = digest(stamp)
-        if command == "needed":
+        if stamp.is_file():
+            value = digest(stamp)
             if value and stamp.read_bytes() == (value + "\n").encode():
                 print("Reusing cached GPUI Metal shaders")
-                return 1
-        elif command == "record":
-            stamp.unlink(missing_ok=True)
-            if value:
-                stamp.write_text(value + "\n")
-        else:
-            raise SystemExit("expected record or needed")
+                return 0
     except OSError as error:
         print(f"Cannot verify cached Metal shaders: {error}", file=sys.stderr)
         if command == "record":
             stamp.unlink(missing_ok=True)
-    return 0
+            return 0
+    return 1
 
 
 if __name__ == "__main__":

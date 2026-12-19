@@ -57,6 +57,8 @@ outputs:
     value: ${{ steps.key.outputs.main_scope }}
   save:
     value: ${{ steps.policy.outputs.save }}
+  fallback_lock_hit:
+    value: ${{ steps.policy.outputs.fallback_lock_hit }}
   main_lock_hit:
     value: ${{ steps.policy.outputs.main_lock_hit }}
 runs:
@@ -238,6 +240,7 @@ runs:
       shell: bash
       env:
         BASE: ${{ steps.key.outputs.base }}
+        FALLBACK_BASE: ${{ steps.key.outputs.fallback_base }}
         LOCK: ${{ inputs.lock_hash }}
         HIT: ${{ steps.cache.outputs.cache-hit || steps.main-cache.outputs.cache-hit }}
         MATCHED: ${{ steps.main-cache.outputs.cache-matched-key || steps.cache.outputs.cache-matched-key }}
@@ -264,8 +267,10 @@ runs:
           echo "main_lock_hit=$main_lock_hit" >> "$GITHUB_OUTPUT"
           exit 0
         fi
-        if [[ "$MATCHED" == "$BASE-main-$LOCK-"* ]]; then
+        if [[ -n "$LOCK" && "$MATCHED" == "$BASE-main-$LOCK-"* ]]; then
           main_lock_hit=true
+        elif [[ -n "$LOCK" && -n "${FALLBACK_BASE:-}" && "$MATCHED" == "$FALLBACK_BASE-main-$LOCK-"* ]]; then
+          echo "fallback_lock_hit=true" >> "$GITHUB_OUTPUT"
         fi
         why="the exact key is already saved"
         if [ "$HIT" != true ]; then

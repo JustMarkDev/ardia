@@ -47,6 +47,7 @@ on:
       - "tools/lint-rules/**"
       - "scripts/agent/deadline"
       - "scripts/ci/metal-inputs.py"
+      - "scripts/ci/metal-inputs.test.py"
       - "scripts/ci/metal-fallback/xcrun"
       - "scripts/ci/metal-toolchain.sh"
       - "scripts/ci/rustup.sh"
@@ -252,6 +253,7 @@ jobs:
             tools/lint-rules
       - run: python3 -IB scripts/ci/gpui-plan.test.py
       - run: python3 -IB scripts/ci/gpui-tests.test.py
+      - run: python3 -IB scripts/ci/metal-inputs.test.py
 
   lint:
     name: GPUI lint (Linux)
@@ -824,8 +826,8 @@ jobs:
           XCODE: ${{ steps.env.outputs.xcode_build }}
           METAL_STAMP: ${{ steps.env.outputs.metal_stamp }}
           MAIN_LOCK_HIT: ${{ steps.env.outputs.main_lock_hit }}
-        run: |
-          if [[ "$MAIN_LOCK_HIT" != true ]] || python3 -I scripts/ci/metal-inputs.py needed "$METAL_STAMP"; then
+        run: &check-metal |
+          if [[ "$MAIN_LOCK_HIT" != true || ! -x scripts/ci/metal-fallback/xcrun ]] || ! python3 -I scripts/ci/metal-inputs.py verify "$METAL_STAMP"; then
             scripts/ci/metal-toolchain.sh
           else
             echo "$GITHUB_WORKSPACE/scripts/ci/metal-fallback" >> "$GITHUB_PATH"
@@ -948,7 +950,13 @@ jobs:
           cache_prefix: gpui-bundle-macos-v2
           fallback_cache_prefix: gpui-macos-v3
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
-          metal: "true"
+          metal: "false"
+      - name: Check cached Metal shaders
+        env:
+          XCODE: ${{ steps.env.outputs.xcode_build }}
+          METAL_STAMP: &bundle-metal-stamp target/gpui-metal-inputs.sha256
+          MAIN_LOCK_HIT: ${{ steps.env.outputs.main_lock_hit == 'true' || steps.env.outputs.fallback_lock_hit == 'true' }}
+        run: *check-metal
       - run: GPUI_CHECKS_OUT="$RUNNER_TEMP/gpui-app" scripts/gpui-checks.sh bundle
       - name: Package the app as a dmg
         if: github.event_name == 'pull_request'
@@ -1014,6 +1022,8 @@ jobs:
           lock: ${{ steps.env.outputs.lock }}
           save: ${{ steps.env.outputs.save }}
           main_scope: ${{ steps.env.outputs.main_scope }}
+          metal_stamp: *bundle-metal-stamp
+          xcode_build: ${{ steps.env.outputs.xcode_build }}
 
   windows-lint:
     name: GPUI lint (Windows)

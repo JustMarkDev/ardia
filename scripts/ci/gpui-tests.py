@@ -340,7 +340,7 @@ def workspace_executable_targets():
     return declared
 
 
-def cargo_units(directory, active):
+def cargo_units(directory, active, *, test_cache=False):
     outputs = {path if path.name == "out" else path.parent for path in active}
     promoted = {
         "lib-" + path.stem.removeprefix("lib"): path for path in active
@@ -363,9 +363,12 @@ def cargo_units(directory, active):
                 selected = unit / "out" in outputs
                 if artifact := promoted.get(path.stem):
                     copy = unit / "out" / artifact.name.replace("-", "_")
-                    selected = selected or (copy.is_file() and (
+                    if copy.is_file() and (
                         copy.samefile(artifact) or filecmp.cmp(copy, artifact, shallow=False)
-                    ))
+                    ):
+                        selected = True
+                        if package == "ardia-app" and path.stem == "bin-ardia":
+                            active.add(copy)
             else:
                 unit = folder
                 package, _, digest = folder.name.rpartition("-")
@@ -379,7 +382,7 @@ def cargo_units(directory, active):
             if path.resolve() != path:
                 raise ValueError(f"ambiguous Cargo fingerprint {path}")
             data = json.loads(path.read_text())
-            key = (directory, package, path.stem, data["profile"], data["compile_kind"])
+            key = (directory, package, path.stem, None if test_cache else data["profile"], data["compile_kind"])
             encoded = path.with_suffix("").read_text().strip()
             dependencies = [dep[3] for dep in data["deps"]]
             if not re.fullmatch("[0-9a-f]{16}", encoded) or not all(isinstance(dep, int) for dep in dependencies):
@@ -388,26 +391,29 @@ def cargo_units(directory, active):
             yield unit, key, fingerprint, dependencies, selected, path
 
 
-def stale_cargo_units(directories, active, focused_packages=(), *, cutoff=None, full_windows=False, declared=None):
+def stale_cargo_units(directories, active, focused_packages=(), *, cutoff=None, full_windows=False, test_cache=False):
+    declared = workspace_executable_targets() if test_cache else {}
     units = {}
     current = set()
     replaced = set()
     newest = {}
     for directory in directories:
-        for unit, key, fingerprint, dependencies, selected, path in cargo_units(directory, active):
+        for unit, key, fingerprint, dependencies, selected, path in cargo_units(directory, active, test_cache=test_cache):
             if unit in units:
                 raise ValueError(f"ambiguous Cargo fingerprint {unit}")
             units[unit] = (key, fingerprint, dependencies)
-            if cutoff is not None:
+            if cutoff is not None or test_cache:
                 modified = path.stat().st_mtime
                 if key not in newest or modified > newest[key][0]:
                     newest[key] = (modified, unit)
-                selected = modified >= cutoff
+                if cutoff is not None:
+                    selected = modified >= cutoff
             if selected:
                 current.add(unit)
                 replaced.add(key)
-    current.update(unit for _, unit in newest.values())
-    replaced.update(newest)
+    if cutoff is not None:
+        current.update(unit for _, unit in newest.values())
+        replaced.update(newest)
 
     if full_windows and not current:
         raise ValueError("no active Windows Cargo units found")
@@ -416,11 +422,12 @@ def stale_cargo_units(directories, active, focused_packages=(), *, cutoff=None, 
     needed = []
     for unit, (key, fingerprint, dependencies) in units.items():
         _, package, target, _, _ = key
-        deleted = (declared and package in declared and target.startswith((*TEST_TARGETS, "bin-"))
+        deleted = (package in declared and target.startswith((*TEST_TARGETS, "bin-"))
                    and target not in declared[package])
         unused = package in focused_packages and target.startswith(TEST_TARGETS)
-        if (full_windows or key in replaced or unused or deleted) and unit not in current:
-            reasons[unit] = "deleted targets" if deleted else "superseded" if key in replaced else "unselected"
+        superseded = key in replaced or (test_cache and unit != newest[key][1])
+        if (full_windows or superseded or unused or deleted) and unit not in current:
+            reasons[unit] = "deleted targets" if deleted else "superseded" if superseded else "unselected"
             candidates.setdefault(fingerprint, []).append(unit)
         else:
             needed.extend(dependencies)
@@ -437,7 +444,7 @@ def prune_stale_artifacts(active, directories=None, *, focused_packages=(), cuto
     try:
         stale = stale_cargo_units(
             directories or [debug], active, focused_packages, cutoff=cutoff, full_windows=full_windows,
-            declared=workspace_executable_targets() if test_cache else None,
+            test_cache=test_cache,
         )
         removed = Counter()
 
@@ -472,7 +479,7 @@ def prune_stale_artifacts(active, directories=None, *, focused_packages=(), cuto
         for name in ("ardia", "ardia.exe"):
             app = debug / name
             if app in active and app.is_file() and any(
-                output.is_file() for output in debug.glob(f"build/ardia-app/*/out/{name}")
+                output in active and output.is_file() for output in debug.glob(f"build/ardia-app/*/out/{name}")
             ):
                 removed["promoted app"] += app.stat().st_size
                 app.unlink()

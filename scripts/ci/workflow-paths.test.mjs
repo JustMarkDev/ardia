@@ -395,6 +395,18 @@ test("GPUI bundles can reuse native main artifacts and still save their own PR c
   assert.equal(inputs(macos).nextest, undefined);
   assert.equal(inputs(bundle).fallback_cache_prefix, inputs(macos).cache_prefix);
   assert.equal(inputs(bundle).lock_hash, inputs(macos).lock_hash);
+  assert.equal(inputs(bundle).metal, "false");
+  const checkout = bundle.steps.find((step) => step.uses?.startsWith("actions/checkout@"));
+  assert.match(checkout.with["sparse-checkout"], /^scripts$/m);
+  const check = bundle.steps[bundle.steps.findIndex((step) => step.id === "env") + 1];
+  assert.equal(check.name, "Check cached Metal shaders");
+  assert.equal(check.run, macos.steps.find((step) => step.name === check.name).run);
+  assert.equal(check.env.MAIN_LOCK_HIT, "${{ steps.env.outputs.main_lock_hit == 'true' || steps.env.outputs.fallback_lock_hit == 'true' }}");
+  assert.equal(check.env.XCODE, "${{ steps.env.outputs.xcode_build }}");
+  assert.equal(check.env.METAL_STAMP, "target/gpui-metal-inputs.sha256");
+  const save = bundle.steps.find((step) => step.uses === "./.github/actions/rust-cache-save");
+  assert.equal(save.with.metal_stamp, check.env.METAL_STAMP);
+  assert.equal(save.with.xcode_build, check.env.XCODE);
   for (const name of ["CARGO_INCREMENTAL", "CARGO_PROFILE_DEV_DEBUG", "CARGO_PROFILE_DEV_OPT_LEVEL", "CARGO_PROFILE_DEV_CODEGEN_UNITS", "CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS"]) {
     assert.equal(macos.env[name], bundle.env[name], name);
   }
@@ -408,7 +420,9 @@ test("GPUI bundles can reuse native main artifacts and still save their own PR c
   const step = (id) => action.runs.steps.find((item) => item.id === id);
   assert.equal(step("key").env.FALLBACK_PREFIX, "${{ inputs.fallback_cache_prefix }}");
   assert.equal(step("policy").env.BASE, "${{ steps.key.outputs.base }}");
-  assert.equal(bundle.steps.find((item) => item.uses === "./.github/actions/rust-cache-save").with.key_prefix, "${{ steps.env.outputs.key_prefix }}");
+  assert.equal(save.with.key_prefix, "${{ steps.env.outputs.key_prefix }}");
+  assert.equal(step("policy").env.FALLBACK_BASE, "${{ steps.key.outputs.fallback_base }}");
+  assert.equal(action.outputs.fallback_lock_hit.value, "${{ steps.policy.outputs.fallback_lock_hit }}");
   const dir = mkdtempSync(join(tmpdir(), "gpui-bundle-cache-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const output = join(dir, "outputs");
@@ -431,11 +445,15 @@ test("GPUI bundles can reuse native main artifacts and still save their own PR c
   assert.match(restore.at(-2), /fallback_base && format\('\{0\}-main-\{1\}-', steps.key.outputs.fallback_base, inputs.lock_hash\)/);
   assert.match(restore.at(-1), /fallback_base && format\('\{0\}-main-', steps.key.outputs.fallback_base\)/);
   const policy = (MATCHED, env = {}) => run("policy", {
-    BASE: base, MATCHED, EVENT: "pull_request", SAME_REPO: "true", HIT: "false", RESTORE_CARGO_CACHE: "true", ...env,
+    BASE: base, FALLBACK_BASE: fallback_base, MATCHED, EVENT: "pull_request", SAME_REPO: "true", HIT: "false", RESTORE_CARGO_CACHE: "true", ...env,
   });
   assert.deepEqual(policy(`${base}-main-abc-tree`), { save: "false", main_lock_hit: "true" });
   assert.deepEqual(policy(`${base}-pr-11811-abc`, { HIT: "true" }), { save: "false", main_lock_hit: "false" });
-  for (const key of ["", `${base}-main-other-tree`, `${fallback_base}-main-abc-tree`]) {
+  const fallback = `${fallback_base}-main-abc-tree`;
+  assert.deepEqual(policy(fallback), { save: "true", main_lock_hit: "false", fallback_lock_hit: "true" });
+  assert.equal(policy(fallback, { SAME_REPO: "false" }).save, "false");
+  assert.equal(policy(fallback, { RUNNER_ENVIRONMENT: "github-hosted" }).save, "false");
+  for (const key of ["", `${base}-main-other-tree`, `${fallback_base}-main-abcd-tree`, `${fallback_base}-pr-11811-abc`]) {
     assert.deepEqual(policy(key), { save: "true", main_lock_hit: "false" });
     assert.equal(policy(key, { SAME_REPO: "false" }).save, "false");
     assert.equal(policy(key, { RUNNER_ENVIRONMENT: "github-hosted" }).save, "false");
@@ -691,6 +709,7 @@ test("GPUI runs planner tests alongside builds on pushes and relevant pull reque
   assert.equal(tests["runs-on"], "ubuntu-24.04");
   assert.ok(tests.steps.some((step) => step.run === "python3 -IB scripts/ci/gpui-tests.test.py"));
   assert.ok(tests.steps.some((step) => step.run === "python3 -IB scripts/ci/gpui-plan.test.py"));
+  assert.ok(tests.steps.some((step) => step.run === "python3 -IB scripts/ci/metal-inputs.test.py"));
   assert.equal(coverage.steps[0].env.PLANNER_TESTS_RESULT, "${{ needs.planner-tests.result }}");
   assert.equal(coverage.steps[0].env.NEED_PLANNER_TESTS, "${{ needs.plan.outputs.run_planner_tests }}");
   const dir = mkdtempSync(join(tmpdir(), "gpui-scope-"));
@@ -1726,7 +1745,7 @@ test("macOS and Windows check out the build tree alongside cache restore and joi
     assert.equal(steps[restore].with.restore_times, "false");
     assert.equal(steps[finish].if, steps[start].if);
     if (job === macos) {
-      const check = steps.findIndex((step) => step.run?.includes("metal-inputs.py needed"));
+      const check = steps.findIndex((step) => step.run?.includes("metal-inputs.py verify"));
       assert.ok(finish < check && check < build);
       assert.equal(steps[restore].with.metal, "if-needed");
       assert.equal(steps[check].env.XCODE, "${{ steps.env.outputs.xcode_build }}");

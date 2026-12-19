@@ -2381,64 +2381,6 @@ class RunnerTest(unittest.TestCase):
         listing.assert_not_called()
 
 
-class MetalInputsTest(unittest.TestCase):
-    def setUp(self):
-        spec = importlib.util.spec_from_file_location("metal_inputs", Path(__file__).with_name("metal-inputs.py"))
-        self.metal = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(self.metal)
-
-    def test_build_script_inputs(self):
-        source = (gpui.REPO / self.metal.APPLE / "build.rs").read_text()
-        paths = {"Cargo.toml"}
-        for value in re.findall(r'cargo::?rerun-if-changed=([^"]+)', source):
-            if value == "{rel_path}":
-                array = re.search(r'let relative_src_paths = \[(.*?)\];', source, re.S).group(1)
-                paths.update(re.findall(r'"([^"]+)"', array))
-            elif value.startswith("{"):
-                paths.add(re.search(r'let ' + re.escape(value[1:-1]) + r' = "([^"]+)";', source).group(1))
-            else:
-                paths.add(value)
-        self.assertEqual(set(self.metal.FILES), paths)
-        variables = re.findall(r'cargo::?rerun-if-env-changed=([^"]+)', source)
-        self.assertEqual(set(self.metal.ENV), {"XCODE", *variables})
-
-    def test_only_complete_matching_caches_skip_metal(self):
-        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, XCODE="27A1"):
-            root = Path(directory)
-            with patch.object(self.metal, "ROOT", root), contextlib.redirect_stderr(io.StringIO()):
-                (root / self.metal.APPLE).mkdir(parents=True)
-                files = [root / self.metal.APPLE / name for name in self.metal.FILES]
-                files.extend([root / "Cargo.lock", root / "rust-toolchain.toml"])
-                for path in files:
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                    path.write_bytes(b"input")
-                stamp = root / "target/gpui-metal-inputs.sha256"
-                for layout in ("gpui_apple/abcd", "gpui_apple-abcd"):
-                    out = stamp.parent / "debug/build" / layout / "out"
-                    out.mkdir(parents=True)
-                    pair = [out / name for name in ("shaders.metallib", "shaders.stamp")]
-                    for path in pair:
-                        path.write_bytes(b"shader")
-                    self.assertEqual(self.metal.main("needed", stamp), 0)
-                    self.assertEqual(self.metal.main("record", stamp), 0)
-                    self.assertEqual(self.metal.main("needed", stamp), 1)
-                    for path in files + pair:
-                        data = path.read_bytes()
-                        path.write_bytes(b"changed")
-                        self.assertEqual(self.metal.main("needed", stamp), 0, path)
-                        path.unlink()
-                        self.assertEqual(self.metal.main("needed", stamp), 0, path)
-                        path.write_bytes(data)
-                    for key in self.metal.ENV:
-                        with patch.dict(os.environ, {key: "changed"}):
-                            self.assertEqual(self.metal.main("needed", stamp), 0, key)
-                    for path in pair:
-                        path.write_bytes(b"")
-                        self.assertEqual(self.metal.main("needed", stamp), 0)
-                        self.metal.main("record", stamp)
-                        self.assertFalse(stamp.exists())
-
-
 class CacheTimeTest(unittest.TestCase):
     def test_regular_files_restore_on_hosts_without_symlink_timestamp_support(self):
         spec = importlib.util.spec_from_file_location("gpui_cache_times", Path(__file__).with_name("gpui-cache-times.py"))
@@ -4435,14 +4377,17 @@ class WindowsArchiveTest(unittest.TestCase):
         script = self.cargo_unit("helper", 1, "build-script-build")
         lib = self.cargo_unit("core", 2, dependencies=[1])
         live = self.cargo_unit("ardia-app", 3, "bin-ardia", dependencies=[2]).parent / "ardia.exe"
-        old = self.cargo_unit("ardia-app", 4, "bin-ardia").parent / "ardia.exe"
+        old = self.cargo_unit("ardia-app", 4, "bin-ardia", profile=2).parent / "ardia.exe"
         inactive = self.cargo_unit("portable", 5, "lib-portable")
         test = self.cargo_unit("demo", 6, "test-lib-demo")
         self.put(live, b"active")
         self.put(old, b"unused")
         promoted = self.put(self.target / "ardia.exe", b"active")
-        with patch.object(gpui, "target_root", return_value=self.target.parent):
-            gpui.prune_stale_artifacts({promoted, test})
+        with patch.object(gpui, "workspace_executable_targets", return_value={}):
+            active = {promoted, test}
+            gpui.prune_stale_artifacts(active, test_cache=True)
+            self.assertIn(live, active)
+            self.assertFalse(old.exists())
             self.assertTrue(inactive.exists())
             self.put(promoted, b"active")
             gpui.prune_stale_artifacts({promoted, test}, full_windows=True)
@@ -4677,6 +4622,70 @@ class WindowsArchiveTest(unittest.TestCase):
         self.assertIn("macOS compiler outputs", output.getvalue())
         self.assertIn("macOS retained inactive executables", output.getvalue())
         self.assertIn("orphaned and removed", output.getvalue())
+
+    def test_native_test_cache_prunes_old_profiles_and_repromotes_the_live_app_without_compiling(self):
+        self.put("Cargo.toml", (
+            '[package]\nname="ardia-app"\nversion="0.1.0"\nedition="2021"\n'
+            '[[bin]]\nname="ardia"\npath="src/main.rs"\ntest=false\n'
+            '[dependencies]\nhelper={path="helper"}\n'
+        ).encode())
+        self.put("helper/Cargo.toml", b'[package]\nname="helper"\nversion="0.1.0"\nedition="2021"\n')
+        self.put("helper/src/lib.rs", b'pub fn answer() -> u32 { 42 }')
+        self.put("src/main.rs", b'fn main() { println!("{}", helper::answer()); }')
+        self.put("tests/other.rs", b'#[test] fn other() { assert_eq!(helper::answer(), 42); }')
+        self.put("tests/run.rs", (
+            b'#[test] fn runs() { let output = std::process::Command::new(env!("CARGO_BIN_EXE_ardia")).output().unwrap();'
+            b'assert!(output.status.success()); assert_eq!(output.stdout, b"42\\n"); }'
+        ))
+        cargo = self.scratch_cargo([])
+        app = self.target / ("ardia.exe" if sys.platform == "win32" else "ardia")
+        originals = f"build/ardia-app/*/out/{app.name}"
+
+        def artifacts(*args):
+            records = [json.loads(line) for line in cargo(["cargo", *args, "--message-format=json"]).splitlines()
+                       if line.startswith("{")]
+            return [record for record in records if record["reason"] == "compiler-artifact"]
+
+        with patch.object(gpui, "capture", side_effect=cargo), patch.dict(os.environ, CARGO_INCREMENTAL="0"):
+            dev = artifacts("build", "--config", "profile.dev.opt-level=0")
+            helper = next(Path(r["filenames"][0]) for r in dev if r["target"]["name"] == "helper")
+            first = artifacts("test", "--no-run", "--config", "profile.test.opt-level=0")
+            self.assertTrue(any(r["fresh"] and str(helper) in r["filenames"] for r in first))
+            old, = self.target.glob(originals)
+            self.assertGreater(old.stat().st_size, 0)
+            command = ["test", "--test", "run", "--config", "profile.test.opt-level=2"]
+            active = set()
+            for record in artifacts(*command, "--no-run"):
+                gpui.collect_artifacts(record, active)
+            self.assertIn(app, active)
+            live, = set(self.target.glob(originals)) - {old}
+            self.assertNotIn(live, active)
+            self.assertNotIn(helper, active)
+            gpui.prune_stale_artifacts(active, test_cache=True)
+            gpui.prune_compiler_outputs(self.target, test_artifacts=active, macos=sys.platform != "win32")
+            self.assertFalse(old.parent.parent.exists())
+            self.assertFalse(app.exists())
+            self.assertIn(live, active)
+            self.assertTrue(live.is_file())
+            self.assertTrue(helper.is_file())
+            for flags in (["--no-run"], []):
+                warm = artifacts(*command, *flags)
+                self.assertTrue(any(r.get("executable") == str(app) for r in warm))
+                for record in warm:
+                    self.assertTrue(record["fresh"], record)
+                self.assertTrue(app.is_file())
+
+    def test_native_test_cache_keeps_newest_unselected_and_all_reachable_profiles(self):
+        for legacy in (False, True):
+            package = f"other-{legacy}"
+            paths = [self.cargo_unit(package, i, "test-lib-other", profile=i, legacy=legacy) for i in range(1, 4)]
+            for i, path in enumerate(paths, 1):
+                folder = self.target / ".fingerprint" / f"{package}-{i:016x}" if legacy else path.parent.parent / "fingerprint"
+                os.utime(folder / "test-lib-other.json", (i, i))
+            active = self.cargo_unit("current", 4, dependencies=[1], legacy=legacy)
+            with patch.object(gpui, "workspace_executable_targets", return_value={}):
+                gpui.prune_stale_artifacts({active}, test_cache=True)
+            self.assertEqual([path.exists() for path in paths], [True, False, True])
 
     def test_native_cache_retires_deleted_targets_and_keeps_focused_and_full_builds_fresh(self):
         self.put("Cargo.toml", b'[workspace]\nresolver="2"\nmembers=["app","other"]\n')
