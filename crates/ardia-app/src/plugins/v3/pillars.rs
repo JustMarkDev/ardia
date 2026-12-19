@@ -243,7 +243,9 @@ impl Pillars {
     }
 
     fn webkit_inbound(&self) -> Option<Inbound> {
-        if !cfg!(target_os = "macos") || self.manifest.capabilities.scripts.is_none() {
+        if !ardia_platform::OsKind::current().is_mac()
+            || self.manifest.capabilities.scripts.is_none()
+        {
             return None;
         }
         let bridge = self.bridge.as_ref()?;

@@ -2,7 +2,7 @@ use crate::adopt::{Choice, Dialog};
 use std::path::PathBuf;
 
 pub(in crate::adopt) fn cache_root(named: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
-    if cfg!(target_os = "windows") {
+    if ardia_platform::OsKind::current().is_windows() {
         Some(named("LOCALAPPDATA")?.join("Ardia GPUI").join("Cache"))
     } else {
         Some(

@@ -1,10 +1,6 @@
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
 #[cfg_attr(target_os = "macos", path = "macos.rs")]
 #[cfg_attr(windows, path = "windows.rs")]
-#[cfg_attr(
-    not(any(target_os = "linux", target_os = "macos", windows)),
-    path = "stub.rs"
-)]
 mod platform;
 
 #[cfg(any(windows, test))]
@@ -217,8 +213,8 @@ mod tests {
 
     #[test]
     fn only_a_scratch_mac_test_instance_can_fake_low_power_mode() {
-        let test_build =
-            cfg!(target_os = "macos") && !crate::control_peer::signed_for_distribution();
+        let test_build = ardia_platform::OsKind::current().is_mac()
+            && !crate::control_peer::signed_for_distribution();
         assert_eq!(low_power_forced(true, Some("lowPowerMode")), test_build);
         assert_eq!(
             low_power_forced(true, Some("appMenu, lowPowerMode=1")),

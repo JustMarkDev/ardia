@@ -492,13 +492,12 @@ fn scratch_instances_only_link_inside_their_data_folder() {
     let home = Path::new("/Users/nobody");
     let real = places_for(&data, false, Some(home), None).unwrap();
     assert_eq!(real.bin_dir, home.join(".local/bin"));
-    #[cfg(target_os = "macos")]
-    assert_eq!(
-        real.store,
+    let expected_store = if ardia_platform::OsKind::current().is_mac() {
         home.join("Library/Application Support/Ardia/Programs")
-    );
-    #[cfg(not(target_os = "macos"))]
-    assert_eq!(real.store, data.join("Programs"));
+    } else {
+        data.join("Programs")
+    };
+    assert_eq!(real.store, expected_store);
     assert_eq!(real.confined, None);
 }
 

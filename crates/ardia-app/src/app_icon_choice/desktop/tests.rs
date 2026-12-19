@@ -103,7 +103,8 @@ fn the_window_icon_is_prepared_off_the_ui_thread_and_skipped_once_the_desktop_re
             assert_eq!((icon.image.width(), icon.image.height()), (128, 128));
             assert_eq!(
                 icon.taskbar,
-                cfg!(target_os = "windows")
+                ardia_platform::OsKind::current()
+                    .is_windows()
                     .then(|| data.path().join(taskbar::file_name("noir-flat")))
             );
         }

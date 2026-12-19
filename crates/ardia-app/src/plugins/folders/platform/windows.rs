@@ -1,10 +1,5 @@
 use std::path::{Path, PathBuf};
 
-#[cfg(target_arch = "x86_64")]
-pub const PLATFORM_ARTIFACT: &str = "windows-x64";
-#[cfg(target_arch = "aarch64")]
-pub const PLATFORM_ARTIFACT: &str = "windows-arm64";
-
 pub(in crate::plugins::folders) fn named_home() -> Option<std::ffi::OsString> {
     std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))
 }

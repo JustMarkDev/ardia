@@ -244,7 +244,7 @@ pub fn config_dir_for(data_dir: &Path, scratch: bool) -> PathBuf {
     if scratch {
         return data_dir.join("config");
     }
-    let config_home = std::env::var_os("XDG_CONFIG_HOME").filter(|_| cfg!(target_os = "linux"));
+    let config_home = platform::config_home();
     user_config_dir(config_home.as_deref(), home_dir().as_deref())
         .unwrap_or_else(|| data_dir.join("config"))
 }

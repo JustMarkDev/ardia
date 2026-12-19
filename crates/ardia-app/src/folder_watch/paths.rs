@@ -86,7 +86,7 @@ fn existing_ancestor(path: &Path) -> (PathBuf, PathBuf) {
     }
     let stream = std::fs::canonicalize(at)
         .ok()
-        .filter(|path| !cfg!(target_os = "macos") || path.to_str().is_some())
+        .filter(|path| !ardia_platform::OsKind::current().is_mac() || path.to_str().is_some())
         .unwrap_or_else(|| at.to_path_buf());
     let rest = path.strip_prefix(at).unwrap_or(Path::new(""));
     let real = if rest.as_os_str().is_empty() {

@@ -776,7 +776,7 @@ fn an_installed_linux_launch_keeps_the_earlier_linux_apps_chromium_profile_in_pl
         &[relaunch_switch.as_str(), "--", "--user-data-dir=/elsewhere"],
         &[("HOME", home_text.as_str())],
     );
-    if cfg!(target_os = "linux") {
+    if OsKind::current().is_linux() {
         assert_eq!(relaunch.kept_engine_dir, Some(earlier.clone()));
         assert_eq!(installed.kept_engine_dir, Some(earlier.clone()));
         assert_eq!(installed.chromium_data_dir(), earlier);

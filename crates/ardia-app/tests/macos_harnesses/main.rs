@@ -1,29 +1,13 @@
 #[cfg(target_os = "macos")]
-mod applescript_main_thread;
+mod cases;
 #[cfg(target_os = "macos")]
 #[path = "../common/mod.rs"]
 mod common;
-#[cfg(target_os = "macos")]
-mod hosted_input;
-#[cfg(target_os = "macos")]
-mod native_popover_size;
-#[cfg(target_os = "macos")]
-mod native_windows;
-#[cfg(target_os = "macos")]
-mod password_popover;
-#[cfg(target_os = "macos")]
-mod quit_question_attached;
-#[cfg(target_os = "macos")]
-mod webkit_exit_teardown;
-#[cfg(target_os = "macos")]
-mod webkit_native;
-#[cfg(target_os = "macos")]
-mod webkit_tab_stores;
-#[cfg(target_os = "macos")]
-mod window_layers;
 
 #[cfg(target_os = "macos")]
 fn main() {
+    use cases::*;
+
     match std::env::args().nth(1).as_deref() {
         Some("applescript_main_thread") => applescript_main_thread::run(),
         Some("hosted_input") => hosted_input::run(),

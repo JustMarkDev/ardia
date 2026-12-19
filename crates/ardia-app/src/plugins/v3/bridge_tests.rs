@@ -360,7 +360,7 @@ fn turning_off_the_kitchen_sink_leaves_no_extension_style_theme_or_thread_behind
         "companion and page scripts join the user's extension"
     );
     assert_eq!(engine.ids("Profile 1").len(), 2);
-    let bridged = usize::from(cfg!(target_os = "macos"));
+    let bridged = usize::from(ardia_platform::OsKind::current().is_mac());
     assert_eq!(
         env.webkit.lock().get("plugin:kitchen-sink"),
         Some(&(3 + bridged)),

@@ -1,16 +1,10 @@
 #[cfg_attr(target_os = "macos", path = "macos.rs")]
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
 #[cfg_attr(windows, path = "windows.rs")]
-#[cfg_attr(
-    not(any(target_os = "macos", target_os = "linux", windows)),
-    path = "stub.rs"
-)]
 mod platform;
 
 pub use ardia_import_readers::chromium_secrets::*;
-#[cfg(target_os = "macos")]
-pub use platform::keychain_secret;
-pub use platform::unlock;
+pub use platform::*;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeychainItem {

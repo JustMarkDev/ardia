@@ -124,7 +124,15 @@ fn every_platform_installs_a_plugin_folder_never_the_standalone_command() {
         "windows-x64",
         "windows-arm64",
     ];
-    assert!(platforms.contains(&PLATFORM_ARTIFACT));
+    let arch = match std::env::consts::ARCH {
+        "aarch64" => "arm64",
+        "x86_64" => "x64",
+        other => panic!("unsupported plugin architecture {other}"),
+    };
+    assert_eq!(
+        PLATFORM_ARTIFACT,
+        format!("{}-{arch}", std::env::consts::OS)
+    );
     let linux = parse_pin_for(PIN_TEXT, "linux-x64");
     assert!(
         linux.iter().any(|entry| entry.name == "cli"),
