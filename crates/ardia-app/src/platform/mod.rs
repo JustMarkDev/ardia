@@ -148,6 +148,9 @@ pub(crate) mod scroll_phase;
 pub(crate) mod scroll_phase_cancel;
 #[path = "../scroll_zoom/platform.rs"]
 pub(crate) mod scroll_zoom;
+#[cfg(test)]
+#[path = "../scroll_zoom/device_kinds/mod.rs"]
+pub(crate) mod scroll_zoom_device_kinds;
 #[path = "../sidebar_edge/platform.rs"]
 pub(crate) mod sidebar_edge;
 #[cfg(unix)]

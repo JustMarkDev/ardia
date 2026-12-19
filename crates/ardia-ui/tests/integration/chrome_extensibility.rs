@@ -1351,12 +1351,7 @@ fn a_plugin_chord_reaches_its_plugin_while_a_native_page_holds_keyboard_focus(
     cx.simulate_native_view_focused(window, page);
     cx.run_until_parked();
 
-    let mod_alt_y = if cfg!(target_os = "macos") {
-        "cmd-alt-y"
-    } else {
-        "ctrl-alt-y"
-    };
-    for keys in [mod_alt_y, "ctrl-alt-s"] {
+    for keys in [crate::common::primary_keys::ALT_Y, "ctrl-alt-s"] {
         assert!(
             cx.simulate_key_down_before_native_view(window, key_down(keys)),
             "{keys} is taken before the focused page sees it"

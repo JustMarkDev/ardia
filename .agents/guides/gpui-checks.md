@@ -116,7 +116,7 @@ See [Strict mode](../../scripts/benchmarks/perf/README.md#gpui-strict-mode-debug
 
 ## 4. Scale gate (frames per interaction)
 
-`crates/ardia-ui/tests/scale.rs` opens a real browser window on the headless GPUI platform with a generated session
+`crates/ardia-ui/tests/scale/cases.rs` opens a real browser window on the headless GPUI platform with a generated session
 the size of a heavy profile (4 spaces, 50 tabs, 18 groups, tiles and pinned rows each, two spaces ending on a new tab
 page) and again at 4x, delivers display frames the way the display link does (one 8.3 ms step of the animation clock
 per frame) and counts, per interaction, the frames drawn before the window goes quiet, the time each took and the

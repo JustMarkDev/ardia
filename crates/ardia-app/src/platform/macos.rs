@@ -243,6 +243,8 @@ pub(crate) mod scroll_phase;
 pub(crate) mod scroll_phase_cancel;
 #[path = "../scroll_zoom/macos.rs"]
 pub(crate) mod scroll_zoom;
+#[path = "../scroll_zoom/device_kinds/mod.rs"]
+pub(crate) mod scroll_zoom_device_kinds;
 #[path = "../sidebar_edge/macos.rs"]
 pub(crate) mod sidebar_edge;
 #[path = "../ipc/unix/macos.rs"]

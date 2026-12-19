@@ -1,4 +1,3 @@
-#[cfg(target_os = "macos")]
 mod mac {
     use std::path::Path;
     use std::process::Command;
@@ -1110,10 +1109,4 @@ mod mac {
     }
 }
 
-#[cfg(target_os = "macos")]
-fn main() {
-    mac::main();
-}
-
-#[cfg(not(target_os = "macos"))]
-fn main() {}
+pub use mac::main as run;

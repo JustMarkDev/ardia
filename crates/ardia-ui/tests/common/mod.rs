@@ -14,6 +14,13 @@ use ardia_ui::{
 };
 use gpui::{Bounds, Pixels, TestAppContext, VisualTestContext, WindowHandle};
 
+pub mod primary_keys {
+    const MAC: bool = ardia_state::platform::Platform::current().is_mac();
+
+    pub const FOCUS_URL: &str = if MAC { "cmd-l" } else { "ctrl-l" };
+    pub const ALT_Y: &str = if MAC { "cmd-alt-y" } else { "ctrl-alt-y" };
+}
+
 pub struct SteppedClock;
 
 impl SteppedClock {

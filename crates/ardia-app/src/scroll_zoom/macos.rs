@@ -5,7 +5,7 @@ use ardia_state::TabId;
 use dispatch2::{DispatchQoS, DispatchQueue, DispatchRetained, GlobalQueueIdentifier};
 
 use crate::coordinator::AppCoordinator;
-use crate::scroll_zoom::device_kinds::{DeviceKinds, answer, trackpad_without_waiting};
+use crate::platform::scroll_zoom_device_kinds::{DeviceKinds, answer, trackpad_without_waiting};
 use crate::scroll_zoom::{Phase, Scroll, ScrollDevice, arm, coordinator, scrolled, wheel_delta};
 
 fn tab_in_window(

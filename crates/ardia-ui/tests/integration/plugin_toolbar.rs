@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use crate::common::Opened;
+use crate::common::{Opened, primary_keys};
 use ardia_state::windows::WindowKind;
 use ardia_state::{Action, model::TabLayout, settings::SettingsPatch};
 use ardia_ui::chrome_slots::{self, Composition, Contribution, SlotId};
@@ -100,12 +100,9 @@ fn plugin_result_replacement_keeps_the_native_popup_and_input(cx: &mut TestAppCo
         )
     });
     browser.settle(cx);
-    let keys = if cfg!(target_os = "macos") {
-        "cmd-l"
-    } else {
-        "ctrl-l"
-    };
-    browser.visual(cx).simulate_keystrokes(keys);
+    browser
+        .visual(cx)
+        .simulate_keystrokes(primary_keys::FOCUS_URL);
     cx.run_until_parked();
     browser.visual(cx).simulate_input("ardia");
     for _ in 0..20 {
@@ -224,11 +221,7 @@ fn a_custom_field_without_a_native_slot_still_accepts_typing_and_escape(cx: &mut
     browser.settle(cx);
     browser
         .visual(cx)
-        .simulate_keystrokes(if cfg!(target_os = "macos") {
-            "cmd-l"
-        } else {
-            "ctrl-l"
-        });
+        .simulate_keystrokes(primary_keys::FOCUS_URL);
     browser.settle(cx);
     assert!(browser.bounds(cx, "custom-input").is_some());
     browser.visual(cx).simulate_input("ardia");
@@ -445,11 +438,7 @@ fn a_closing_panel_draws_plugin_results_without_accepting_clicks(cx: &mut TestAp
     browser.settle(cx);
     browser
         .visual(cx)
-        .simulate_keystrokes(if cfg!(target_os = "macos") {
-            "cmd-l"
-        } else {
-            "ctrl-l"
-        });
+        .simulate_keystrokes(primary_keys::FOCUS_URL);
     browser.visual(cx).simulate_input("ardia");
     let frame = |cx: &mut TestAppContext| {
         let step = Duration::from_millis(16);

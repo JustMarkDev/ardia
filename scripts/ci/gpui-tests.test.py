@@ -665,6 +665,18 @@ class DiscoveryTest(unittest.TestCase):
             ui_selectors, "ardia_ui", "tests::strip_reveal::opening_a_wide_group_reveals_the_selected_member_not_the_group_start",
         ))
 
+    def test_primary_shortcuts_keep_their_focused_macos_coverage(self):
+        mac = gpui.discover_selectors("ardia-ui")
+        windows = gpui.discover_selectors("ardia-ui", platform="windows")
+        for name in (
+            "chrome_extensibility::a_plugin_chord_reaches_its_plugin_while_a_native_page_holds_keyboard_focus",
+            "plugin_toolbar::plugin_result_replacement_keeps_the_native_popup_and_input",
+            "plugin_toolbar::a_custom_field_without_a_native_slot_still_accepts_typing_and_escape",
+            "plugin_toolbar::a_closing_panel_draws_plugin_results_without_accepting_clicks",
+        ):
+            self.assertTrue(gpui.is_selected(mac, "integration", name), name)
+            self.assertFalse(gpui.is_selected(windows, "integration", name), name)
+
     def test_discovers_native_platform_and_windows_engine_tests(self):
         for platform, name in (("macos", "mac"), ("windows", "windows")):
             self.assertTrue(gpui.is_selected(
@@ -2940,7 +2952,7 @@ class RunnerTest(unittest.TestCase):
         self.assertIn("ardia-hotpatch", gpui.planner_cfg_helpers().MACOS_CLIPPY_CRATES)
 
     def test_macos_scale_parts_match_the_parts_the_harness_knows(self):
-        source = (gpui.REPO / "crates" / "ardia-ui" / "tests" / "scale.rs").read_text(encoding="utf-8")
+        source = (gpui.REPO / "crates" / "ardia-ui" / "tests" / "scale" / "cases.rs").read_text(encoding="utf-8")
         declared = re.search(r"const SCALE_PARTS: &\[&str\] = &\[([^\]]*)\];", source)
         self.assertIsNotNone(declared)
         self.assertEqual(tuple(re.findall(r'"([^"]+)"', declared.group(1))), gpui.MACOS_SCALE_PARTS)

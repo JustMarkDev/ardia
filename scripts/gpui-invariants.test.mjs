@@ -2011,6 +2011,44 @@ const maskLiterals = (code) => {
   return masked;
 };
 
+function checkTargetOs(paths, limits, source = read) {
+  const counts = new Map();
+  for (const path of paths) {
+    if (path.startsWith(`${ui}/`)) continue;
+    const text = source(path);
+    const code = path.endsWith(".rs") ? maskLiterals(withoutComments(text.replace(/\\(?=\r?\n)/g, " "))) : text;
+    const count = code.match(/^.*\btarget_os\b.*$/gm)?.length ?? 0;
+    if (count) counts.set(path, count);
+  }
+  const problems = [];
+  for (const path of new Set([...counts.keys(), ...Object.keys(limits)])) {
+    const count = counts.get(path) ?? 0;
+    const limit = limits[path] ?? 0;
+    if (count > limit) problems.push(`${path} has ${count} target_os lines, allowed ${limit}`);
+    if (count < limit) problems.push(`${path} dropped to ${count}, lower targetOsLines in scripts/gpui-invariants-baseline.json`);
+  }
+  assert.deepEqual(problems, [], "Route OS behavior through platform/{macos,linux,windows}.rs or ardia_platform::OsKind");
+}
+
+test("target_os stays confined to existing platform routers and dependency tables", () => {
+  const paths = execFileSync("git", ["grep", "--untracked", "-Ilz", "-e", "target_os", "--", "crates/"], { cwd: root, encoding: "utf8" })
+    .split("\0").filter(Boolean).sort();
+  checkTargetOs(paths, baseline.targetOsLines);
+});
+
+test("the target_os ratchet rejects new and growing routers and requires shrinking stale limits", () => {
+  const path = "crates/demo/tests/integration.rs";
+  const gate = '#[cfg(target_os = "macos")]\n';
+  const check = (text, limit = 0) => checkTargetOs([path], limit ? { [path]: limit } : {}, () => text);
+  const fixture = `const TEXT: &str = "a\\\nb";\nconst SAMPLE: &str = r#"${gate}"#;`;
+  check(fixture);
+  check(fixture + gate, 1);
+  check(gate, 1);
+  assert.throws(() => check(gate), /1 target_os lines, allowed 0/);
+  assert.throws(() => check(gate + 'let mac = cfg!(target_os = "macos");', 1), /2 target_os lines, allowed 1/);
+  assert.throws(() => checkTargetOs([], { [path]: 1 }), /lower targetOsLines/);
+});
+
 function chromeSymbols(path, code) {
   const names = new Set();
   const collect = (expr) => {
@@ -4412,7 +4450,7 @@ test("event monitors never walk the IOKit registry on the main thread", () => {
   const dirs = [app, webkit, ui, "third_party/gpui/gpui_macos/src"];
   const files = new Map(dirs.flatMap((dir) => rust(dir)).map((path) => [path.replaceAll("\\", "/"), production(read(path))]));
   const found = [...files.entries()].flatMap(([path, source]) => ioKitWalksFromEventMonitors(path, source, files));
-  assert.deepEqual(found, [], "an NSEvent monitor runs on the main thread for every matching event: classify HID devices from a cache filled on a background queue (scroll_zoom::device_kinds) and hand misses to exec_async, never walk IORegistry inline (#11945)");
+  assert.deepEqual(found, [], "an NSEvent monitor runs on the main thread for every matching event: classify HID devices from a cache filled on a background queue (platform::scroll_zoom_device_kinds) and hand misses to exec_async, never walk IORegistry inline (#11945)");
 });
 
 test("the IOKit event-monitor rule follows handlers into helpers and exempts background hand-offs", () => {
