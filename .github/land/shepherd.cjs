@@ -348,7 +348,7 @@ async function siblingsOutsideRead(github, repo, prs, byHead, visualCache, uiSur
       }
       const extra = nodes
         .filter((node) => node.state === "OPEN" && node.headRefOid === head && !known.has(node.number))
-        .map((node) => ({ number: node.number, head: node.headRefOid, base: node.baseRefName, baseOid: node.baseRefOid || "", isDraft: node.isDraft, labels: node.labels.nodes.filter(Boolean).map((item) => item.name), labelsComplete: node.labels.nodes.every(Boolean) && node.labels.totalCount <= node.labels.nodes.length, issue: gate.issueFacts(node), visual: gate.visualFacts(node), uiSurface: gate.uiSurfaceFacts(node) }));
+        .map((node) => ({ number: node.number, head: node.headRefOid, base: node.baseRefName, baseOid: node.baseRefOid || "", isDraft: node.isDraft, labels: node.labels.nodes.filter(Boolean).map((item) => item.name), labelsComplete: node.labels.nodes.every(Boolean) && node.labels.totalCount <= node.labels.nodes.length, issue: gate.issueFacts(node), visual: gate.visualFacts(node), uiSurface: gate.uiSurfaceFacts(node), codex: gate.codexFacts(node) }));
       if (extra.length) found.set(head, extra);
     });
   }

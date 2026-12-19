@@ -9,18 +9,23 @@ const ANCHOR_VOUCH_JOB = "gate";
 const RETIRED_WORKFLOWS = new Map([["Linked issue", "pull_request_target"]]);
 const ISSUE_EXEMPT_BOTS = new Set(["dependabot"]);
 const TRUSTED = "vouch:trusted";
-const GREPTILE_APP = "greptile-apps";
-const GREPTILE_CHECK = "Greptile Review";
+const CODEX_APP = "chatgpt-codex-connector";
+const CODEX_WAIVED = "codex-waived";
+const CODEX_UNFINISHED = "Codex hasn't finished reviewing this head";
+const CODEX_STATE = /<!--\s*codex-review-state:v1\s+(\{[\s\S]*?\})\s*-->/;
+const CODEX_RUNNING = new Set(["queued", "pending", "running", "in_progress", "started"]);
+const ADVISORY_REVIEW_APPS = new Set(["coderabbitai", "greptile-apps"]);
+const ADVISORY_REVIEW_STATUSES = new Set(["CodeRabbit"]);
+const COMMENT_PAGE = 50;
 const HOLD = "hold";
 const LAND = "land";
-const GREPTILE_WAIVED = "greptile-waived";
 const UI_APPROVED = "ui-approved";
 const UNVOUCHED = "vouch:unvouched";
 const DENOUNCED = "vouch:denounced";
 const LABEL_SPECS = [
   { name: LAND, color: "0e8a16", description: "The author says this PR is done: the Land gate may pass and auto-merge may land it" },
   { name: HOLD, color: "d93f0b", description: "Don't merge yet: the Land gate fails while this label is on" },
-  { name: GREPTILE_WAIVED, color: "ededed", description: "Land without a Greptile review of the head" },
+  { name: CODEX_WAIVED, color: "ededed", description: "Land without a passing Codex review of the head" },
   { name: UI_APPROVED, color: "5319e7", description: "UI approved by a human contributor or maintainer. Agents need an explicit request in chat." },
 ];
 const FAILED_CONCLUSIONS = new Set(["FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE", "STALE"]);
@@ -95,7 +100,9 @@ const ISSUE_FIELDS = `baseRefName baseRefOid body author { __typename login } ba
 
 const VISUAL_FIELDS = `bodyHTML files(first: ${FILE_PAGE}) { totalCount pageInfo { hasNextPage endCursor } nodes { path } }`;
 
-const FACT_FIELDS = `${ISSUE_FIELDS} ${VISUAL_FIELDS}`;
+const CODEX_FIELDS = `comments(first: ${COMMENT_PAGE}) { totalCount nodes { author { __typename login } body } }`;
+
+const FACT_FIELDS = `${ISSUE_FIELDS} ${VISUAL_FIELDS} ${CODEX_FIELDS}`;
 
 const PULL_FIELDS = `
   number state isDraft headRefOid updatedAt ${FACT_FIELDS}
@@ -829,6 +836,48 @@ function safeCode(text) {
   return `\`${String(text).replace(/[\r\n\t\x00-\x1f\x7f`]/g, " ")}\``;
 }
 
+function codexReviewOf(comment) {
+  if (!comment || !comment.author || comment.author.__typename !== "Bot" || comment.author.login !== CODEX_APP) return null;
+  const marker = CODEX_STATE.exec(String(comment.body || ""));
+  if (!marker) return null;
+  try {
+    const review = JSON.parse(marker[1]).code_review;
+    return review && typeof review === "object" ? review : null;
+  } catch {
+    return null;
+  }
+}
+
+function codexFacts(node) {
+  const comments = node && node.comments;
+  if (!comments || !Array.isArray(comments.nodes)) return null;
+  const head = node.headRefOid;
+  const reviews = comments.nodes.map(codexReviewOf).filter(Boolean);
+  const current = reviews.filter((review) => review.commit_sha === head);
+  const review = current[current.length - 1] || reviews[reviews.length - 1] || null;
+  const complete = comments.nodes.every(Boolean) && (comments.totalCount === undefined || comments.totalCount <= comments.nodes.length);
+  return { head, review, complete };
+}
+
+function codexReason(codex) {
+  const ask = `comment \`@codex review\`, or add \`${CODEX_WAIVED}\` to land without it`;
+  const review = codex && codex.review;
+  if (!review || !review.commit_sha || !review.status) {
+    const unread = codex && !codex.complete ? `: its review summary wasn't in the first ${COMMENT_PAGE} comments` : !codex ? ": its comments couldn't be read" : "";
+    return { wait: `${CODEX_UNFINISHED}${unread} (${ask})` };
+  }
+  if (review.commit_sha !== codex.head) return { wait: `${CODEX_UNFINISHED}: its last review was of ${safeCode(String(review.commit_sha).slice(0, 9))} (${ask})` };
+  if (CODEX_RUNNING.has(review.status)) return { wait: `${CODEX_UNFINISHED}: its review is ${safeCode(review.status)}` };
+  if (review.status !== "completed") return { fail: `Codex's review of this head ended ${safeCode(review.status)}: ${ask}` };
+  if (review.has_unresolved_findings === true) return { fail: `Codex left unresolved findings on this head: fix and resolve them, ${ask}` };
+  if (review.has_unresolved_findings === false || review.has_any_findings === false) return {};
+  return { wait: `${CODEX_UNFINISHED}: its review didn't say whether its findings are resolved (${ask})` };
+}
+
+function isAdvisoryReview(context) {
+  return context.kind === "check" ? ADVISORY_REVIEW_APPS.has(context.app) : ADVISORY_REVIEW_STATUSES.has(context.name);
+}
+
 function visualReason(visual) {
   if (visual && ["shown", "unneeded", "exempt"].includes(visual.state)) return {};
   if (!visual || visual.state === "unknown" || visual.state === "lookup") {
@@ -841,7 +890,7 @@ function visualReason(visual) {
   return { fail: `${NO_PROOF} (attach a before/after video or screenshots in the PR body)${changes}` };
 }
 
-function evaluate({ isDraft = false, labels = [], contexts = [], suites = [], complete = true, labelsComplete = true, suitesComplete = true, issue = null, visual = null, uiSurface: surface = null }) {
+function evaluate({ isDraft = false, labels = [], contexts = [], suites = [], complete = true, labelsComplete = true, suitesComplete = true, issue = null, visual = null, uiSurface: surface = null, codex = null }) {
   const names = new Set(labels);
   const failures = [];
   const waits = [];
@@ -864,9 +913,7 @@ function evaluate({ isDraft = false, labels = [], contexts = [], suites = [], co
   if (!labelsComplete) waits.push(`More than ${LABEL_PAGE} labels, so a hold could be missed`);
   if (!suitesComplete) waits.push(`More than ${SUITE_PAGE} check suites and the rest couldn't be read`);
 
-  const waived = names.has(GREPTILE_WAIVED);
-  const isGreptile = (context) => context.kind === "check" && context.app === GREPTILE_APP && context.name === GREPTILE_CHECK;
-  const latest = latestContexts(contexts).filter((context) => !(waived && isGreptile(context)));
+  const latest = latestContexts(contexts).filter((context) => !isAdvisoryReview(context));
   const failed = new Set();
   const running = new Set();
   for (const context of latest) {
@@ -898,13 +945,10 @@ function evaluate({ isDraft = false, labels = [], contexts = [], suites = [], co
   if (!anchor.length) waits.push(`${ANCHOR_WORKFLOW} hasn't started on this head (a fork's workflows wait for a maintainer's approval)`);
   else if (anchor.every((context) => context.status === "COMPLETED") && !anchor.some((context) => context.conclusion === "SUCCESS")) failures.push(`${ANCHOR_WORKFLOW} didn't run on this head`);
 
-  if (!waived) {
-    const greptile = latest.filter(isGreptile);
-    if (!greptile.length) waits.push(`Greptile hasn't reviewed this head (add \`${GREPTILE_WAIVED}\` to land without it)`);
-    else if (greptile.every((context) => context.status === "COMPLETED") && !greptile.every((context) => context.conclusion === "SUCCESS")) {
-      const conclusion = greptile.map((context) => context.conclusion || "no result").join(", ").toLowerCase();
-      failures.push(`Greptile's review ended ${conclusion}: ask it to review again, or add \`${GREPTILE_WAIVED}\``);
-    }
+  if (!names.has(CODEX_WAIVED)) {
+    const reviewed = codexReason(codex);
+    if (reviewed.fail) failures.push(reviewed.fail);
+    if (reviewed.wait) waits.push(reviewed.wait);
   }
 
   const state = failures.length ? "failure" : waits.length ? "pending" : "success";
@@ -940,7 +984,7 @@ function gateTitle(verdict) {
 }
 
 function gateSummary(verdict) {
-  if (verdict.state === "success") return "Every check passed, it closes an issue, any UI change shows its proof, Greptile reviewed this head and nothing holds it. Auto-merge lands it once its conversations are resolved.";
+  if (verdict.state === "success") return "Every check passed, it closes an issue, any UI change shows its proof, Codex reviewed this head and nothing holds it. Auto-merge lands it once its conversations are resolved.";
   return verdict.reasons.map((reason) => `- ${reason}`).join("\n");
 }
 
@@ -980,6 +1024,7 @@ function toPull(node, contexts, complete) {
     issue: issueFacts(node),
     visual: visualFacts(node),
     uiSurface: uiSurfaceFacts(node),
+    codex: codexFacts(node),
   };
 }
 
@@ -1166,6 +1211,7 @@ function eventTargets(eventName, payload) {
   if (eventName === "pull_request_target") return { sha: payload.pull_request.head.sha, numbers: [payload.pull_request.number] };
   if (eventName === "workflow_run") return { sha: payload.workflow_run.head_sha, numbers: listedNumbers(payload.workflow_run.pull_requests, payload.workflow_run.head_sha) };
   if (eventName === "check_run") return { sha: payload.check_run.head_sha, numbers: listedNumbers(payload.check_run.pull_requests, payload.check_run.head_sha) };
+  if (eventName === "issue_comment") return { pull: payload.issue && payload.issue.pull_request ? payload.issue.number : null };
   return { sweep: true };
 }
 
@@ -1201,6 +1247,14 @@ async function run({ github, context, core, sha = "", numbers = "" }) {
     return;
   }
   const target = eventTargets(context.eventName, context.payload);
+  if ("pull" in target) {
+    if (!target.pull) return;
+    const data = await github.graphql(PULL_REVISIONS_QUERY, { owner: repo.owner, name: repo.repo, number: target.pull });
+    const node = data && data.repository && data.repository.pullRequest;
+    if (!node || !node.headRefOid) return;
+    await gateHead(github, repo, node.headRefOid, [target.pull], core);
+    return;
+  }
   if (target.sweep) {
     const ref = (context.payload.repository && context.payload.repository.default_branch) || "main";
     const dispatch = (head, known = []) => github.rest.actions.createWorkflowDispatch({ owner: repo.owner, repo: repo.repo, workflow_id: "land.yml", ref, inputs: { sha: head, numbers: known.slice(0, 20).join(",") } });
@@ -1219,11 +1273,11 @@ module.exports = {
   HEAD_UNREAD,
   GATE_UNCONFIRMED,
   confirmedVerdict,
-  GREPTILE_APP,
-  GREPTILE_CHECK,
+  CODEX_APP,
+  CODEX_UNFINISHED,
   HOLD,
   LAND,
-  GREPTILE_WAIVED,
+  CODEX_WAIVED,
   UI_APPROVED,
   UI_SURFACE_NEEDS_APPROVAL,
   UI_SURFACE_UNCHECKED,
@@ -1234,6 +1288,8 @@ module.exports = {
   ISSUE_FIELDS,
   VISUAL_FIELDS,
   FACT_FIELDS,
+  CODEX_FIELDS,
+  COMMENT_PAGE,
   isIpAllowListError,
   tolerateIpAllowList,
   pullRequestsOf,
@@ -1245,6 +1301,7 @@ module.exports = {
   visualFacts,
   resolveVisual,
   uiSurfaceFacts,
+  codexFacts,
   resolveUiSurface,
   resolveFacts,
   normalizeContext,

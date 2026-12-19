@@ -80,7 +80,7 @@ Every CI change must preserve these guarantees:
    ```
 3. Push with an explicit refspec (`git push -u origin HEAD:refs/heads/<branch>`) and open a PR with `Closes #<issue>` and no attribution lines.
 4. Measure the live PR run's step timings with `audit.py --steps <workflow.yml> --sha "$(git rev-parse HEAD)"` (or `--run-id <id>`) to confirm expected latency and cache hits before merging.
-5. Address CodeRabbit comments in one batched push, add `land` (plus `greptile-waived` if Greptile OSS credits are neutral) once all checks pass, and squash-merge when `Land gate` turns green.
+5. Address Codex comments in one batched push, add `land` (plus `codex-waived` only if Codex is down) once all checks pass, and squash-merge when `Land gate` turns green.
 
 ## Reference
 

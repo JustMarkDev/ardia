@@ -348,8 +348,8 @@ issue.
   failing check before and the passing one after. You don't need a local build to open the PR: push it, let CI
   build and test it (once a maintainer starts it, if you aren't vouched), and add screenshots or a video once you
   or a maintainer can build it.
-- **Handle the review bots.** Greptile reviews every PR, and CodeRabbit joins once a maintainer starts it. Fix or
-  answer each comment and resolve its thread.
+- **Handle the review bots.** Codex reviews every PR and must finish on your latest push before it can land;
+  CodeRabbit and Greptile may comment too. Fix or answer each comment and resolve its thread.
 - **`ready` and `incomplete`.** A PR is `ready` when it has a screenshot or video, no open bot threads, no conflicts
   with `main` and no failed check (the Land gate doesn't count: it only says whether a maintainer can land the PR).
   Otherwise it is `incomplete`. The labels update on every push and once a day;
