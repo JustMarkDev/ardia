@@ -206,6 +206,14 @@ test("macOS display notifications cannot interrupt a pending Metal frame", () =>
   assert.doesNotMatch(commit, /has_follow_up/, "a missed link deadline must reach the direct presenter");
 });
 
+test("drag pointer input and drag cancels wake a frame the platform still owes", () => {
+  const dispatch = rustFns(production(read("third_party/gpui/gpui/src/window.rs"))).find((fn) => fn.name === "dispatch_mouse_event").body;
+  assert.match(dispatch, /let drag_frame_owed = cx\.active_drag\.is_some\(\)\s*&& \(event\.is::<MouseMoveEvent>\(\) \|\| event\.is::<MouseUpEvent>\(\)\)\s*&& self\.invalidator\.is_dirty\(\);/);
+  assert.match(dispatch, /if drag_frame_owed \{\s*self\.invalidator\.wake_platform\(\);\s*\}/);
+  const stop = rustFns(production(read("third_party/gpui/gpui/src/app.rs"))).find((fn) => fn.name === "stop_active_drag").body;
+  assert.match(stop, /let frame_owed = window\.invalidator\.is_dirty\(\);\s*window\.request_redraw\(\);\s*if frame_owed \{\s*window\.invalidator\.wake_platform\(\);\s*\}/);
+});
+
 test("macOS link frames already bound to chrome surfaces keep their display driver", () => {
   const window = maskLiterals(production(read("third_party/gpui/gpui_macos/src/window.rs")));
   const draw = rustFns(window).find((fn) => fn.name === "draw_scene").body;

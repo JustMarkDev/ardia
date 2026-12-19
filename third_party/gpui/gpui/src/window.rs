@@ -72,6 +72,8 @@ pub(crate) mod a11y;
 mod catch_panic_tests;
 mod control_click;
 #[cfg(test)]
+mod drag_frame_tests;
+#[cfg(test)]
 mod input_frame_tests;
 mod liquid_glass;
 mod native_view;
@@ -10832,6 +10834,9 @@ impl Window {
     fn dispatch_mouse_event(&mut self, event: &dyn Any, cx: &mut App) {
         crate::fast::dependencies::read_pointer(self);
         self.mouse_hit_test = self.pointer_hit_test(&self.rendered_frame);
+        let drag_frame_owed = cx.active_drag.is_some()
+            && (event.is::<MouseMoveEvent>() || event.is::<MouseUpEvent>())
+            && self.invalidator.is_dirty();
 
         #[cfg(any(feature = "inspector", debug_assertions))]
         if self.is_inspector_picking(cx) {
@@ -10881,6 +10886,9 @@ impl Window {
                 cx.ambient_changed::<crate::fast::dependencies::ambient::ActiveDrag>();
                 self.request_redraw();
             }
+        }
+        if drag_frame_owed {
+            self.invalidator.wake_platform();
         }
 
         // Auto-release pointer capture on mouse up

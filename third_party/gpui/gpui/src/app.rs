@@ -3607,7 +3607,11 @@ impl App {
                 self.platform_owned_drag = None;
             }
             self.ambient_changed::<crate::fast::dependencies::ambient::ActiveDrag>();
+            let frame_owed = window.invalidator.is_dirty();
             window.request_redraw();
+            if frame_owed {
+                window.invalidator.wake_platform();
+            }
             true
         } else {
             false
