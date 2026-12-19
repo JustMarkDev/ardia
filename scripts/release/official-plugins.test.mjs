@@ -312,6 +312,90 @@ test("a Windows plugin folder whose program Windows can't run, or that lacks it,
   run([...args, "fetch", "cli", "linux-x64", join(dir, "linux.tar.gz")]);
 });
 
+function loadingElf({ align = 0x10000, machine = "EM_AARCH64" } = {}) {
+  const make = `import sys; sys.path.insert(0, sys.argv[1]); import elf_fixture; sys.stdout.buffer.write(elf_fixture.elf_loading(align=int(sys.argv[2]), machine=getattr(elf_fixture, sys.argv[3])))`;
+  return execFileSync("python3", ["-I", "-c", make, join(root, "scripts/linux"), String(align), machine]);
+}
+
+function linuxRelease(artifacts, platform, files) {
+  const manifest = { manifest: 3, id: "cli", version: "0.3.0", contributes: { programs: [{ name: "ardia", path: "bin/ardia", claim: true }] } };
+  tarball(artifacts, `cli-plugin-0.3.0-${platform}.tar.gz`, "cli", { "plugin.json": JSON.stringify(manifest), "bin/ardia-launcher.sh": "#!/bin/sh\n", ...files });
+  tarball(artifacts, `ardia-cli-0.3.0-${platform}.tar.gz`, "ardia-cli-0.3.0", { "bin/ardia-launcher.sh": "#!/bin/sh\n", ...files });
+}
+
+function sha256Of(path) {
+  return createHash("sha256").update(readFileSync(path)).digest("hex");
+}
+
+test("a linux-arm64 plugin folder or command with an ELF built for 4K or 16K pages is refused by pin, fetch and linux-cli, naming the linker fix", () => {
+  const { dir, artifacts, pin } = scratch();
+  const args = ["--pin", pin, "--from", artifacts];
+  const aligned = { "bin/ardia": loadingElf(), "bin/ardia-core": loadingElf(), "bin/ardia-libc.so": loadingElf(), "libexec/esbuild": loadingElf() };
+  linuxRelease(artifacts, "linux-arm64", aligned);
+  linuxRelease(artifacts, "linux-x64", { "bin/ardia": loadingElf({ align: 0x1000, machine: "EM_X86_64" }) });
+  run([...args, "pin", "cli", "0.3.0"]);
+  for (const key of ["linux-arm64", "linux-arm64-standalone", "linux-x64", "linux-x64-standalone"]) run([...args, "fetch", "cli", key, join(dir, `${key}.tar.gz`)]);
+  run([...args, "linux-cli", "--cpu", "arm64", "0.2.48", join(dir, "ardia-cli-0.2.48-linux-arm64.tar.gz")]);
+  const good = readFileSync(pin, "utf8");
+
+  linuxRelease(artifacts, "linux-arm64", { ...aligned, "libexec/esbuild": loadingElf({ align: 0x1000 }), "bin/ardia-libc.so": loadingElf({ align: 0x4000 }) });
+  const refused = run([...args, "pin", "cli", "0.3.0"], { ok: false });
+  assert.match(refused, /cli-plugin-0\.3\.0-linux-arm64\.tar\.gz, cli 0\.3\.0's linux-arm64 \(the Linux arm64 plugin folder\), has ELFs built for smaller pages/);
+  assert.match(refused, /would not load on arm64 kernels with 64K pages; link them with -z max-page-size=0x10000/);
+  assert.match(refused, /cli\/libexec\/esbuild aligns a loadable segment to 0x1000 bytes/);
+  assert.match(refused, /cli\/bin\/ardia-libc\.so aligns a loadable segment to 0x4000 bytes/);
+  assert.doesNotMatch(refused, /cli\/bin\/ardia |ardia-core|launcher|plugin\.json/);
+  assert.equal(readFileSync(pin, "utf8"), good, "a release with an ELF built for 4K pages leaves the pin as it was");
+
+  const forced = JSON.parse(good);
+  for (const key of ["linux-arm64", "linux-arm64-standalone"]) forced.plugins[0].artifacts[key].sha256 = sha256Of(join(artifacts, forced.plugins[0].artifacts[key].file));
+  writeFileSync(pin, JSON.stringify(forced));
+  const plugin = join(dir, "refused-plugin.tar.gz");
+  const fetched = run([...args, "fetch", "cli", "linux-arm64", plugin], { ok: false });
+  assert.match(fetched, /pinned as cli's linux-arm64 \(the Linux arm64 plugin folder\), has ELFs built for smaller pages: .*-z max-page-size=0x10000: /);
+  assert.match(fetched, /cli\/bin\/ardia-libc\.so aligns a loadable segment to 0x4000 bytes/);
+  assert.match(fetched, /cli\/libexec\/esbuild aligns a loadable segment to 0x1000 bytes/);
+  assert.match(run([...args, "fetch", "cli", "linux-arm64-standalone", join(dir, "refused-standalone.tar.gz")], { ok: false }), /ardia-cli-0\.3\.0\/libexec\/esbuild aligns a loadable segment to 0x1000 bytes/);
+  const cli = join(dir, "ardia-cli-0.2.49-linux-arm64.tar.gz");
+  assert.match(run([...args, "linux-cli", "--cpu", "arm64", "0.2.49", cli], { ok: false }), /-z max-page-size=0x10000/);
+  for (const path of [plugin, `${plugin}.partial`, join(dir, "refused-standalone.tar.gz"), cli]) assert.equal(existsSync(path), false, `${path} is left behind`);
+  run([...args, "fetch", "cli", "linux-x64", join(dir, "x64-again.tar.gz")]);
+  run([...args, "fetch", "cli", "macos-arm64", join(dir, "macos.tar.gz")]);
+});
+
+test("a macOS release checkout without scripts/linux still signs, verifies and fetches non-Linux artifacts, and a Linux check names the missing folder", () => {
+  const { dir, artifacts, pin } = scratch();
+  run(["--pin", pin, "--from", artifacts, "pin", "cli", "0.3.0"]);
+  const sparse = join(dir, "sparse");
+  for (const path of ["scripts/release/official-plugins.py", "apps/browser/official-plugins.json", "apps/browser/official-plugins-history.json", "apps/cli/install.sh"]) {
+    mkdirSync(dirname(join(sparse, path)), { recursive: true });
+    writeFileSync(join(sparse, path), readFileSync(join(root, path)));
+  }
+  const sparseRun = (args, ok = true) => {
+    const result = spawnSync("python3", ["-I", join(sparse, "scripts/release/official-plugins.py"), ...args], { encoding: "utf8", cwd: sparse });
+    if (ok) assert.equal(result.status, 0, result.stderr);
+    else assert.notEqual(result.status, 0, result.stdout);
+    assert.doesNotMatch(result.stderr, /Traceback|ModuleNotFoundError/);
+    return result.stdout + result.stderr;
+  };
+  assert.match(sparseRun(["--help"]), /history-check/);
+  sparseRun(["check"]);
+  sparseRun(["describe"]);
+  const signed = JSON.parse(sparseRun(["signed-pin"]));
+  assert.equal(signed.plugins[0].name, realPin.plugins[0].name);
+  sparseRun(["verify-registry", sparseRun(["registry"]).trim()]);
+  const history = JSON.parse(readFileSync(historyFile, "utf8"));
+  const macos = realPin.plugins[0].artifacts["macos-arm64"].sha256;
+  const upcoming = history.plugins[realPin.plugins[0].name].filter((entry) => entry.artifact === macos && entry.version === realPin.plugins[0].version).at(-1).release;
+  assert.match(sparseRun(["history-check", "--upcoming", upcoming]), /matches the pinned plugins/);
+  const args = ["--pin", pin, "--from", artifacts];
+  sparseRun([...args, "fetch", "cli", "macos-arm64", join(dir, "macos.tar.gz")]);
+  sparseRun([...args, "fetch", "cli", "installer", join(dir, "install.sh")]);
+  sparseRun([...args, "fixtures", join(dir, "fixtures")]);
+  assert.match(sparseRun([...args, "fetch", "cli", "linux-x64", join(dir, "linux.tar.gz")], false), /needs .*scripts\/linux\/runtime_files\.py, which this checkout lacks .*add scripts\/linux to its sparse checkout/);
+  assert.equal(existsSync(join(dir, "linux.tar.gz")), false);
+});
+
 test("pin fetches artifacts concurrently, preserves deterministic key order and SHA-256s, and retries transient HTTP errors", async () => {
   const { dir, artifacts, pin } = scratch();
   tarball(artifacts, "ardia-cli-0.3.0-linux-arm64.tar.gz", "ardia-cli-0.3.0", { "bin/ardia": "#!/bin/sh\necho arm64\n" });

@@ -15,6 +15,7 @@ import urllib.parse
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+LINUX_SCRIPTS = ROOT / "scripts/linux"
 PIN = ROOT / "apps/browser/official-plugins.json"
 HISTORY = ROOT / "apps/browser/official-plugins-history.json"
 FETCHED_ERA_MARKER = "packages/shell/ios/PluginCore/OfficialInstaller.swift"
@@ -45,6 +46,7 @@ CLI_SIBLINGS = {
     "linux-x64-standalone": ("linux-arm64-standalone", "windows-x64-standalone", "windows-arm64-standalone"),
 }
 STANDALONE = {key for key in ARTIFACTS if key.endswith("-standalone")}
+LINUX_CPUS = {"linux-x64": "x64", "linux-x64-standalone": "x64", "linux-arm64": "arm64", "linux-arm64-standalone": "arm64"}
 LIMIT = 512 * 1024 * 1024
 DEFAULT_PIN_JOBS = 6
 DOWNLOAD_ATTEMPTS = 3
@@ -313,7 +315,7 @@ def fetch(plugin, key, out, origin=None):
     if got != artifact["sha256"]:
         partial.unlink(missing_ok=True)
         fail(f"{artifact['file']} has SHA-256 {got}, not the pinned {artifact['sha256']}")
-    problem = layout_problem(plugin, key, partial)
+    problem = layout_problem(plugin, key, partial) or page_size_problem(key, partial)
     if problem:
         partial.unlink(missing_ok=True)
         fail(f"{artifact['file']}, pinned as {plugin['name']}'s {key} ({ARTIFACTS[key]}), {problem}")
@@ -362,6 +364,32 @@ def layout_problem(plugin, key, path):
         return f"has a {top}/plugin.json that isn't {plugin['name']} {plugin['version']}"
     if key in WINDOWS_FOLDERS:
         return windows_program_problem(top, declared, files)
+    return None
+
+
+def linux_runtime_files():
+    if str(LINUX_SCRIPTS) not in sys.path:
+        sys.path.insert(0, str(LINUX_SCRIPTS))
+    try:
+        import runtime_files
+    except ImportError as error:
+        fail(f"checking a Linux artifact's ELF page sizes needs {LINUX_SCRIPTS}/runtime_files.py, which this checkout lacks ({error}): add scripts/linux to its sparse checkout")
+    return runtime_files
+
+
+def page_size_problem(key, path):
+    cpu = LINUX_CPUS.get(key)
+    if cpu is None:
+        return None
+    runtime_files = linux_runtime_files()
+    try:
+        with tarfile.open(path, "r:gz") as archive:
+            problems = [f"{member.name} {problem}" for member in archive if (problem := runtime_files.packed_page_size_problem(archive, member, cpu))]
+        runtime_files.refuse_page_size_problems(problems, cpu)
+    except (OSError, EOFError, tarfile.TarError) as error:
+        return f"isn't a gzipped tar ({error})"
+    except ValueError as error:
+        return f"has ELFs built for smaller pages: {error}"
     return None
 
 
@@ -587,6 +615,7 @@ def write_pin(name, version, origin=None, path=PIN, write_installer=None, jobs=D
     had_prior_installer = False
     staged_pin = None
     cancel = threading.Event()
+    page_checked = tempfile.TemporaryDirectory(prefix="official-plugins-pin-")
     try:
         if installer_target is not None:
             installer_target.parent.mkdir(parents=True, exist_ok=True)
@@ -599,6 +628,8 @@ def write_pin(name, version, origin=None, path=PIN, write_installer=None, jobs=D
             if not required and not is_remote_url(source) and not Path(source).exists():
                 return None
             out_path = staged_installer if (key == "installer" and staged_installer is not None) else None
+            if key in LINUX_CPUS:
+                out_path = Path(page_checked.name) / key
             try:
                 return download(source, out_path, cancel=cancel, proxies=proxies)
             except urllib.error.HTTPError as error:
@@ -631,6 +662,10 @@ def write_pin(name, version, origin=None, path=PIN, write_installer=None, jobs=D
         if first_error is not None:
             filename, error = first_error
             fail(f"{filename}: {error}")
+        for key, filename, _source, _required in plan:
+            problem = page_size_problem(key, Path(page_checked.name) / key) if key in results else None
+            if problem:
+                fail(f"{filename}, {name} {version}'s {key} ({ARTIFACTS[key]}), {problem}")
         for key, filename, _source, _required in plan:
             if key not in results:
                 continue
@@ -671,6 +706,7 @@ def write_pin(name, version, origin=None, path=PIN, write_installer=None, jobs=D
                     installer_target.unlink(missing_ok=True)
             raise
     finally:
+        page_checked.cleanup()
         if staged_installer is not None:
             staged_installer.unlink(missing_ok=True)
         if installer_backup is not None:

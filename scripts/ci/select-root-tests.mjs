@@ -59,6 +59,7 @@ const FULL_RUN_FILES = new Set([
 const TEST_FILE_PATTERN = /\.test\.[cm]?[jt]sx?$|(?:-test\.mjs|Tests\.swift|Test\.kt)$|(?:^|\/)test_[^/]+\.py$/;
 const GPUI_CORE_PATTERN = /^(?:crates|third_party\/gpui)\//;
 const GPUI_MANIFEST_FILES = new Set(["Cargo.toml", "Cargo.lock", "clippy.toml", "version.env"]);
+const OFFICIAL_PLUGINS_LINUX_IMPORTS = new Set(["scripts/linux/runtime_files.py", "scripts/linux/elf_fixture.py"]);
 const UBO_SOURCE_PATTERN = /^crates\/(?:ardia-app\/resources\/ubo\.sh|ardia-app\/src\/content_blocker\/|ardia-ui\/src\/settings\/data\.rs)/;
 const MOBILE_OR_CLI_PATTERN = /^apps\/(?:phone|android|iphone|cli)\//;
 const DOT_CONFIG_PATTERN = /^\.(?:github|agents|claude|config)\//;
@@ -170,6 +171,7 @@ export function selectGlobs({ eventName, fullCi, allGlobs, changedFiles }) {
     } else if (file.startsWith("scripts/linux/")) {
       selected.add("scripts/linux/*.test.mjs");
       selected.add("scripts/gpui-invariants.test.mjs");
+      if (OFFICIAL_PLUGINS_LINUX_IMPORTS.has(file)) selected.add("scripts/release/official-plugins.test.mjs");
     } else if (file.startsWith("scripts/release/")) {
       selected.add("scripts/release/*.test.mjs");
       selected.add("scripts/release-notes-paths.test.mjs");

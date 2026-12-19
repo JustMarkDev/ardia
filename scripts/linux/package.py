@@ -111,7 +111,7 @@ def check_cli(tarball, version, installer=CLI_INSTALLER, cpu=runtime_files.TARGE
     try:
         with tarfile.open(tarball, 'r:gz') as packed:
             names = packed.getnames()
-            page_problems = [f'{tarball.name}:{member.name} {problem}' for member in packed.getmembers() if (problem := packed_elf_page_problem(packed, member, cpu))]
+            page_problems = [f'{tarball.name}:{member.name} {problem}' for member in packed.getmembers() if (problem := runtime_files.packed_page_size_problem(packed, member, cpu))]
     except (tarfile.TarError, OSError, EOFError) as error:
         raise ValueError(f'{tarball.name} is not a gzipped tarball: {error}') from None
     runtime_files.refuse_page_size_problems(page_problems, cpu)
@@ -121,16 +121,6 @@ def check_cli(tarball, version, installer=CLI_INSTALLER, cpu=runtime_files.TARGE
     if f'{top}/bin/ardia' not in names:
         raise ValueError(f'{tarball.name} has no {top}/bin/ardia')
     return digest
-
-
-def packed_elf_page_problem(packed, member, cpu):
-    if not member.isfile():
-        return None
-    handle = packed.extractfile(member)
-    if handle.read(4) != b'\x7fELF':
-        return None
-    handle.seek(0)
-    return runtime_files.segments_problem(runtime_files.read_load_segments(handle), cpu)
 
 
 def add_cli(runtime, tarball, digest, installer=CLI_INSTALLER):

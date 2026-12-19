@@ -199,6 +199,7 @@ jobs:
               "pin": [
                 "apps/browser/official-plugins.json",
                 "scripts/release/official-plugins.py",
+                "scripts/linux/runtime_files.py",
                 ".github/workflows/checks.yml"
               ],
               "vault": [

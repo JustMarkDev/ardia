@@ -190,3 +190,10 @@ test("the named-path contract reads literal, relative and folder paths and flags
     "notes/b.txt never starts the repository job",
   ]);
 });
+
+test("a change to the Linux ELF checks official-plugins.py imports runs the official plugins tests", () => {
+  for (const file of ["scripts/linux/runtime_files.py", "scripts/linux/elf_fixture.py"]) {
+    assert.ok(selectGlobs({ eventName: "pull_request", allGlobs: [], changedFiles: [file] }).globs.includes("scripts/release/official-plugins.test.mjs"), file);
+  }
+  assert.ok(!selectGlobs({ eventName: "pull_request", allGlobs: [], changedFiles: ["scripts/linux/x11_click.py"] }).globs.includes("scripts/release/official-plugins.test.mjs"));
+});

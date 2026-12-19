@@ -429,6 +429,16 @@ def page_size_problem(path, cpu=TARGET_CPU):
     return segments_problem(load_segments(path), cpu)
 
 
+def packed_page_size_problem(packed, member, cpu=TARGET_CPU):
+    if not member.isfile():
+        return None
+    handle = packed.extractfile(member)
+    if handle.read(4) != b'\x7fELF':
+        return None
+    handle.seek(0)
+    return segments_problem(read_load_segments(handle), cpu)
+
+
 def refuse_page_size_problems(problems, cpu=TARGET_CPU):
     page = LARGEST_PAGE_SIZES[check_cpu(cpu)]
     if problems:
