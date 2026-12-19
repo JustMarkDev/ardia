@@ -390,14 +390,19 @@ Engine CI has published the engine and merged its `engine-tables/*` PR if `engin
   whatever would stop the real run on it.
 - **checks** reuses the Ubuntu checks only when a successful main push of the exact dispatched commit ran
   typecheck and all four repository shards successfully. Missing coverage or an API error runs the full suite.
-  **checks-macos** still runs sync and root tests in parallel. The GPUI workflow alone doesn't prove those ran.
+  **checks-macos** runs on Ubuntu and requires the **macos-tests** matrix to pass unless preflight reuses main
+  coverage. The matrix runs native sync and four root test shards on separate Macs. Preflight recognizes a
+  successful native sync step in either the matrix or the previous combined job. A reuse verdict alone never
+  proves native sync ran.
 - **build** and **intel-build** compile in parallel on Blacksmith without signing credentials. They upload
   `Ardia.xcarchive` with its dSYMs and `provenance.txt` in uncompressed tar files to keep symlinks and executable
   bits intact. The `unsigned-arm64` and `unsigned-x86_64` artifacts expire after three days.
 - **sign-package** and **intel-sign-package** run on fresh GitHub `macos-26` machines. Each reads the port commit
   as data, validates the archive with `.github/release/unpack-build.py`, checks the port, engine key and target
   architecture, then finishes the archive with the pinned Sparkle SDK. `ARDIA_ARCH` selects the target, including
-  the Intel feed and symbol filenames on Apple Silicon. Neither job restores build caches or runs Cargo.
+  the Intel feed and symbol filenames on Apple Silicon. The depth-one sparse checkout includes the engine key's
+  inputs and both engine tables. A different port needs an unfiltered depth-one refetch so Git has its blobs
+  even when the release checkout omitted them. Neither job restores build caches or runs Cargo.
   Only these jobs receive Developer ID, Sparkle and notary credentials. After signing and verifying the app they
   pack symbols and prefetch earlier ZIPs in parallel with DMG creation and notarization. They submit the signed
   DMG once, staple the DMG and exported app, then make the ZIP and appcast. Only dry runs may omit notary credentials.

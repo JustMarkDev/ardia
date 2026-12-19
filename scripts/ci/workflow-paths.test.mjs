@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, posix, relative } from "node:path";
 import { test } from "node:test";
@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import YAML from "yaml";
 import { citations, DOC } from "./parity-tests.mjs";
 import { LOCK, parseLock } from "./promises.mjs";
+import { readRootTestGlobs } from "./select-root-tests.mjs";
 import { SUITES } from "./linux-fixture-scope.mjs";
 
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
@@ -825,6 +826,111 @@ test("Linux GPUI consumers wait only for their own architecture's build", () => 
     assert.equal(jobs[x64].env.CPU, "x64");
     assert.equal(jobs[arm64].env.CPU, "arm64");
     assert.doesNotMatch(JSON.stringify([jobs[x64], jobs[arm64]]), /matrix\.cpu/);
+  }
+});
+
+test("Mac release shards run sync once and every release and Darwin root test exactly once", () => {
+  const { jobs } = YAML.parse(workflow("release.yml"));
+  const job = jobs["macos-tests"];
+  assert.equal(job["runs-on"], "macos-26");
+  assert.equal(job.strategy["fail-fast"], false);
+  assert.equal(job.if, "${{ needs.preflight.outputs.promoted != 'true' && needs.preflight.outputs.run_checks_macos != 'false' }}");
+  const suites = job.strategy.matrix.suite;
+  assert.deepEqual(suites, ["sync", "smoke", "release", "tools", "desktop"]);
+  const sync = job.steps.find((step) => step.run === "pnpm --filter @ardia/sync test");
+  assert.equal(sync.if, "matrix.suite == 'sync'");
+  const coverage = jobs.preflight.steps.find((step) => step.id === "macos-coverage").run;
+  assert.ok(coverage.includes(`if .name == "${job.name.replace("${{ matrix.suite }}", "sync")}" then .steps[] | select(.name == "${sync.name}")`));
+  assert.ok(coverage.includes('elif .name == "checks-macos" then .steps[] | select(.name == "Sync and root tests in parallel")'));
+  const root = job.steps.find((step) => step.name === "Mac root tests");
+  assert.equal(root.if, "matrix.suite != 'sync'");
+  assert.equal(root.env.SUITE, "${{ matrix.suite }}");
+  const files = suites.slice(1).flatMap((SUITE) => {
+    const result = spawnSync("bash", ["-ec", 'node() { printf "%s\\n" "$@"; }\n' + root.run], {
+      cwd: REPO, encoding: "utf8", env: { ...process.env, SUITE },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const args = result.stdout.trim().split("\n");
+    assert.deepEqual(args.slice(0, 3), ["--no-warnings", "--test", "--test-concurrency=2"]);
+    assert.ok(args.length > 3, SUITE);
+    return args.slice(3);
+  });
+  const expected = globSync(readRootTestGlobs(join(REPO, "package.json")), { cwd: REPO }).filter((file) =>
+    !file.startsWith("scripts/linux/") && (file.startsWith("scripts/release/") ||
+      ["scripts/ci/select-root-tests.test.mjs", "scripts/ci/workflow-paths.test.mjs"].includes(file) ||
+      /process\.platform\s*[!=]==\s*["']darwin["']/.test(repoFile(file))));
+  assert.deepEqual(files.sort(), expected.sort());
+  assert.match(JSON.stringify(jobs.checks), /pnpm run test:portable/);
+  assert.match(JSON.parse(repoFile("package.json")).scripts["test:portable"], /pnpm run test:root/);
+});
+
+test("the Mac release gate accepts only a successful matrix or explicit main reuse", () => {
+  const { jobs } = YAML.parse(workflow("release.yml"));
+  const gate = jobs["checks-macos"];
+  assert.deepEqual(gate.needs, ["preflight", "macos-tests"]);
+  assert.equal(gate["runs-on"], "ubuntu-24.04");
+  assert.equal(gate.if, "${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.promoted != 'true' }}");
+  const [step] = gate.steps;
+  assert.deepEqual(step.env, { RUN_TESTS: "${{ needs.preflight.outputs.run_checks_macos }}", RESULT: "${{ needs.macos-tests.result }}" });
+  for (const RUN_TESTS of ["true", "false", ""]) {
+    for (const RESULT of ["success", "skipped", "failure", "cancelled", ""]) {
+      const result = spawnSync("bash", ["-ec", step.run], { env: { ...process.env, RUN_TESTS, RESULT } });
+      assert.equal(result.status === 0, RESULT === (RUN_TESTS === "false" ? "skipped" : "success"), `${RUN_TESTS} ${RESULT}`);
+    }
+  }
+});
+
+test("preflight and both signing jobs expand sparse checkouts for release videos before reading notes", () => {
+  const { jobs } = YAML.parse(workflow("release.yml"));
+  for (const id of ["preflight", "sign-package", "intel-sign-package"]) {
+    const { steps } = jobs[id];
+    const checkout = steps.findIndex((step) => step.uses?.startsWith("actions/checkout@"));
+    const video = steps.findIndex((step) => step.run?.includes("git sparse-checkout add"));
+    const notes = steps.findIndex((step) => step.run?.includes("scripts/release/preflight.mjs"));
+    assert.ok(checkout >= 0 && checkout < video && video < notes, id);
+    for (const VERSION of ["0.2.46", "0.1.0"]) {
+      const run = spawnSync("bash", ["-ec", 'git() { echo "$*"; }\n' + steps[video].run], {
+        cwd: REPO, encoding: "utf8", env: { ...process.env, VERSION },
+      });
+      assert.equal(run.status, 0, run.stderr);
+      assert.equal(run.stdout.trim(), VERSION === "0.2.46" ? "sparse-checkout add apps/site/public/release-videos" : "");
+    }
+  }
+});
+
+test("both sparse Mac signing checkouts include the port key, packaging, Sparkle and signing inputs", (t) => {
+  const { jobs } = YAML.parse(workflow("release.yml"));
+  const checkout = (id) => jobs[id].steps.find((step) => step.uses?.startsWith("actions/checkout@"));
+  const selected = sparseSelection(t, (id) => checkout(id).with);
+  const files = tracked();
+  const required = [
+    "version.env", "NOTICE", ...files.filter((path) => path.startsWith("LICENSE")),
+    ".claude/skills", ".agents/skills/release/scripts/appcast.py", ".agents/skills/release/scripts/ed25519.swift",
+    ".github/release/unpack-build.py", ".github/release/signing.sh", ".github/release/check-sparkle.sh",
+    "apps/browser/official-plugins.json", "apps/browser/official-plugins-history.json", "apps/cli/install.sh",
+    ...files.filter((path) => path.startsWith("apps/site/src/content/release-notes/")),
+    "crates/ardia-app/resources/Info.plist",
+    "crates/ardia-app/resources/release/Info.plist", "crates/ardia-app/resources/release/Ardia.entitlements",
+    "crates/ardia-app/resources/release/Ardia-ICloudPasskeys.entitlements", "scripts/dmg/DS_Store", "scripts/dmg/background.tiff",
+    "packages/ardiacore/prebuilt-engines.tsv", "packages/ardiacore/prebuilt-engines-mac-x64.tsv",
+    ...files.filter((path) => /^(scripts\/(lib|release)|packages\/ardiacore\/scripts|engine|apps\/browser\/assets\/offline-game(-pipeline)?)\//.test(path)),
+    ...files.filter((path) => path.startsWith("engine/") && path.endsWith("/copies.tsv"))
+      .flatMap((path) => repoFile(path).trim().split("\n").map((line) => line.split("\t")[0])),
+  ];
+  for (const id of ["sign-package", "intel-sign-package"]) {
+    const step = checkout(id);
+    assert.equal(step.with.filter, "blob:none");
+    assert.equal(step.with["fetch-depth"], 1);
+    assert.equal(step.with["persist-credentials"], false);
+    assert.equal(step["timeout-minutes"], 6);
+    assert.ok(jobs[id]["timeout-minutes"] > step["timeout-minutes"]);
+    assert.deepEqual(step.env, {
+      GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "http.lowSpeedLimit", GIT_CONFIG_VALUE_0: "1000",
+      GIT_CONFIG_KEY_1: "http.lowSpeedTime", GIT_CONFIG_VALUE_1: "30",
+    });
+    assert.deepEqual(selected(id, [...required, "crates/ardia-app/src/main.rs", "third_party/gpui/Cargo.toml", "apps/site/public/release-videos/release-0246.mp4"]), required);
+    const restore = jobs[id].steps.find((item) => item.run?.includes("port_build_matches"));
+    assert.match(restore.run, /GIT_NO_LAZY_FETCH=1 git cat-file -e "\$PORT_SHA\^\{commit\}" .*\|\| git fetch --no-tags --depth 1 --refetch --no-filter origin "\$PORT_SHA"\nport_build_matches/);
   }
 });
 

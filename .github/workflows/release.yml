@@ -96,6 +96,15 @@ jobs:
             .github/workflows/gpui.yml
             .agents/skills/release
             .claude
+      - &release-videos
+        name: Include videos for release notes that reference one
+        run: |
+          . scripts/lib/releases.sh
+          channel_of "$VERSION" >/dev/null
+          notes="apps/site/src/content/release-notes/$VERSION.md"
+          if [ -f "$notes" ] && grep -q '^video:' "$notes"; then
+            git sparse-checkout add apps/site/public/release-videos
+          fi
       - id: macos-coverage
         name: Check main push coverage for checks-macos
         env:
@@ -128,7 +137,11 @@ jobs:
                   if [ "$cmp" != ahead ] && [ "$cmp" != identical ]; then
                     continue
                   fi
-                  sync_ran=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$rel_id/jobs?per_page=100" --jq '.jobs[] | select(.name == "checks-macos" and .conclusion == "success") | .steps[] | select(.name == "Sync and root tests in parallel" and .conclusion == "success") | .name' 2>/dev/null || true)
+                  sync_ran=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$rel_id/jobs?per_page=100" --jq '
+                    .jobs[] | select(.conclusion == "success") |
+                    if .name == "macos-tests (sync)" then .steps[] | select(.name == "Native sync tests")
+                    elif .name == "checks-macos" then .steps[] | select(.name == "Sync and root tests in parallel")
+                    else empty end | select(.conclusion == "success") | .name' 2>/dev/null || true)
                   if [ -n "$sync_ran" ]; then
                     echo ok
                     break
@@ -404,36 +417,32 @@ jobs:
           done
           exit "$failed"
 
-  checks-macos:
+  macos-tests:
     needs: preflight
-    if: ${{ needs.preflight.outputs.promoted != 'true' }}
-    runs-on: ${{ needs.preflight.outputs.run_checks_macos == 'true' && 'macos-26' || 'ubuntu-24.04' }}
+    if: ${{ needs.preflight.outputs.promoted != 'true' && needs.preflight.outputs.run_checks_macos != 'false' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [sync, smoke, release, tools, desktop]
+    name: macos-tests (${{ matrix.suite }})
+    runs-on: macos-26
     timeout-minutes: 30
     steps:
-      - name: Covered by main checks
-        if: needs.preflight.outputs.run_checks_macos != 'true'
-        run: echo "Reusing test:root from Checks on main; packages/sync and packages/core-rs unchanged"
       - name: Parallel checkout
-        if: needs.preflight.outputs.run_checks_macos == 'true'
         run: git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        if: needs.preflight.outputs.run_checks_macos == 'true'
         with:
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
-        if: needs.preflight.outputs.run_checks_macos == 'true'
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        if: needs.preflight.outputs.run_checks_macos == 'true'
         with:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-        if: needs.preflight.outputs.run_checks_macos == 'true'
       - name: Ensure timeout is available
-        if: needs.preflight.outputs.run_checks_macos == 'true'
         run: scripts/ci/ensure-timeout.sh
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        if: needs.preflight.outputs.run_checks_macos == 'true'
+        if: matrix.suite == 'sync'
         with:
           path: |
             ~/.cargo/registry/index
@@ -443,35 +452,48 @@ jobs:
           restore-keys: |
             core-rs-v2-${{ runner.os }}-
             core-rs-${{ runner.os }}-
-      - name: Sync and root tests in parallel
-        if: needs.preflight.outputs.run_checks_macos == 'true'
+      - name: Native sync tests
+        if: matrix.suite == 'sync'
+        run: pnpm --filter @ardia/sync test
+      - name: Mac root tests
+        if: matrix.suite != 'sync'
+        env:
+          SUITE: ${{ matrix.suite }}
         run: |
           set -euo pipefail
-          logs="$RUNNER_TEMP/checks-macos-logs"
-          mkdir -p "$logs"
-          pnpm --filter @ardia/sync test >"$logs/sync.log" 2>&1 &
-          sync_pid=$!
-          node --no-warnings --test --test-concurrency=2 \
-            scripts/release/*.test.mjs \
-            scripts/ci/{select-root-tests,workflow-paths,promises}.test.mjs \
-            scripts/{build-gpui-macos,gpui-ux-invariants,native-popover,symbolicate-crash,verify-packaged-features}.test.mjs \
-            scripts/{agent/{locked,run},lib/{app-copy,pid},symbols/symbols,test-lab/test-lab}.test.mjs \
-            scripts/benchmarks/desktop/{pgo-train,quick-gate,speedometer,stable-gate}.test.mjs \
-            engine/engine-key.test.mjs \
-            packages/ardiacore/tests/{engine-match,invisible-window-pin,video-upscaling}.test.mjs >"$logs/root.log" 2>&1 &
-          root_pid=$!
-          failed=0
-          for entry in "sync:$sync_pid" "root:$root_pid"; do
-            name=${entry%%:*}
-            pid=${entry#*:}
-            rc=0
-            wait "$pid" || rc=$?
-            echo "::group::$name"
-            cat "$logs/$name.log"
-            echo "::endgroup::"
-            [ "$rc" = 0 ] || failed=1
-          done
-          exit "$failed"
+          shopt -s extglob
+          case "$SUITE" in
+            smoke) set -- scripts/release/{appcast,gpui-smoke,preflight,publish}.test.mjs ;;
+            release) set -- scripts/release/!(appcast|gpui-smoke|preflight|publish).test.mjs ;;
+            tools)
+              set -- scripts/{agent/{locked,run},lib/{app-copy,pid},symbols/symbols,test-lab/test-lab}.test.mjs \
+                scripts/benchmarks/desktop/{pgo-train,quick-gate,speedometer,stable-gate}.test.mjs ;;
+            desktop)
+              set -- scripts/ci/{select-root-tests,workflow-paths,promises}.test.mjs \
+                scripts/{build-gpui-macos,gpui-ux-invariants,native-popover,symbolicate-crash,verify-packaged-features}.test.mjs \
+                engine/engine-key.test.mjs \
+                packages/ardiacore/tests/{engine-match,invisible-window-pin,video-upscaling}.test.mjs ;;
+            *) exit 1 ;;
+          esac
+          node --no-warnings --test --test-concurrency=2 "$@"
+
+  checks-macos:
+    needs: [preflight, macos-tests]
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.promoted != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require all macOS tests or main coverage
+        env:
+          RUN_TESTS: ${{ needs.preflight.outputs.run_checks_macos }}
+          RESULT: ${{ needs.macos-tests.result }}
+        run: |
+          if [ "$RUN_TESTS" = false ]; then
+            [ "$RESULT" = skipped ] || exit 1
+            echo "Reusing main repository and native sync coverage"
+          else
+            [ "$RESULT" = success ]
+          fi
 
   build:
     needs: preflight
@@ -680,8 +702,43 @@ jobs:
         run: git config --global checkout.workers 0
       - &mac-checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 6
+        env:
+          GIT_CONFIG_COUNT: "2"
+          GIT_CONFIG_KEY_0: http.lowSpeedLimit
+          GIT_CONFIG_VALUE_0: "1000"
+          GIT_CONFIG_KEY_1: http.lowSpeedTime
+          GIT_CONFIG_VALUE_1: "30"
         with:
           persist-credentials: false
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.gitignore
+            /version.env
+            /LICENSE*
+            /NOTICE
+            /.github/release/
+            /.claude/skills
+            /.agents/skills/release/scripts/
+            /scripts/lib/
+            /scripts/release/
+            /scripts/dmg/
+            /apps/site/src/content/release-notes/
+            /apps/browser/official-plugins*.json
+            /apps/cli/install.sh
+            /crates/ardia-app/resources/Info.plist
+            /crates/ardia-app/resources/release/
+            /packages/ardiacore/scripts/
+            /packages/ardiacore/prebuilt-engines.tsv
+            /packages/ardiacore/prebuilt-engines-mac-x64.tsv
+            /engine/
+            /apps/browser/assets/offline-game/
+            /apps/browser/assets/offline-game-pipeline/
+            /packages/ardiacore/ios/page_script.js
+            /packages/core-rs/
+      - *release-videos
       - &mac-node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
@@ -719,7 +776,7 @@ jobs:
             [ "$(plutil -extract SUFeedURL raw "$built_app/Contents/Info.plist")" = https://ardia.dev/appcast-x86_64.xml ]
           fi
           [ "$(plutil -extract ArdiaGpuiCommit raw "$built_app/Contents/Info.plist")" = "$PORT_SHA" ]
-          git cat-file -e "$PORT_SHA^{commit}" 2>/dev/null || git fetch --no-tags --depth 1 origin "$PORT_SHA"
+          GIT_NO_LAZY_FETCH=1 git cat-file -e "$PORT_SHA^{commit}" 2>/dev/null || git fetch --no-tags --depth 1 --refetch --no-filter origin "$PORT_SHA"
           port_build_matches "$GITHUB_WORKSPACE" "$PORT_SHA" "$DIST/provenance.txt" 0
           echo "ARDIACORE_FRAMEWORK_ENGINE=$(provenance_line "$DIST/provenance.txt" "engine key")" >> "$GITHUB_ENV"
           sdk="$(scripts/release/sparkle.sh)"
@@ -1275,6 +1332,7 @@ jobs:
     steps:
       - *mac-parallel
       - *mac-checkout
+      - *release-videos
       - *mac-node
       - *mac-paths
       - *mac-download
