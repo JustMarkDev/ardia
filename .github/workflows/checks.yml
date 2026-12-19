@@ -86,9 +86,6 @@ jobs:
     if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: read
     outputs:
       code: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.code == 'true' }}
       repo: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.repo == 'true' }}
@@ -99,109 +96,108 @@ jobs:
       repo_shards: ${{ steps.shard-plan.outcome == 'success' && ((steps.shard-plan.outputs.repo_shards == '[1]' && '[1]') || (steps.shard-plan.outputs.repo_shards == '[1,2]' && '[1, 2]') || (steps.shard-plan.outputs.repo_shards == '[1,2,3]' && '[1, 2, 3]') || '[1, 2, 3, 4]') || '[1, 2, 3, 4]' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        if: github.event_name == 'push'
-        with:
-          persist-credentials: false
-          filter: blob:none
-          sparse-checkout: .github
-      - id: filter
-        if: github.event_name != 'pull_request' || github.event.pull_request.changed_files < 3000
-        continue-on-error: true
-        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d
-        with:
-          filters: |
-            code:
-              - ".gitattributes"
-              - "apps/browser/**"
-              - "apps/site/src/assets/**"
-              - "apps/site/src/scripts/meadowApp.ts"
-              - "apps/site/src/scripts/meadow/**"
-              - "apps/site/src/data/heroPoster.ts"
-              - "apps/site/src/data/heroFrames.mjs"
-              - "packages/**"
-              - "engine/ardiacore/src/**"
-              - "engine/ardiacore-linux/src/**"
-              - "engine/ardiacore-desktop/src/**"
-              - "engine/patches/**"
-              - "spec/engine/build.md"
-              - "scripts/lib/**"
-              - "scripts/security/**"
-              - "package.json"
-              - "pnpm-lock.yaml"
-              - "pnpm-workspace.yaml"
-              - "turbo.json"
-              - "tsconfig.base.json"
-              - ".nvmrc"
-              - "patches/**"
-              - ".github/workflows/checks.yml"
-            repo:
-              - "packages/**"
-              - "spec/privacy.md"
-              - "scripts/benchmarks/perf/vs-browsers.md"
-              - "apps/browser/src/**"
-              - "crates/**"
-              - "third_party/gpui/**/*.rs"
-              - "third_party/gpui/**/Cargo.toml"
-              - "Cargo.toml"
-              - "Cargo.lock"
-              - "scripts/**"
-              - "extras/**"
-              - "apps/site/**"
-              - "apps/cli/**"
-              - "apps/docs/**"
-              - "apps/android/scripts/android-version.ts"
-              - "apps/browser/official-plugins.json"
-              - "apps/browser/official-plugins-history.json"
-              - "apps/browser/assets/offline-game/**"
-              - "apps/browser/assets/offline-game-pipeline/**"
-              - "engine/**"
-              - "apps/site/src/content/release-notes/**"
-              - "infra/site/**"
-              - "infra/telemetry/collector/config.yaml"
-              - "infra/docs/**"
-              - "infra/hexclave-cli/**"
-              - ".agents/**"
-              - ".claude/**"
-              - ".github/**"
-              - "package.json"
-              - ".nvmrc"
-              - "spec/dia-parity.md"
-              - "**/*.test.*"
-              - "**/*-test.mjs"
-              - "**/*Tests.swift"
-              - "**/test_*.py"
-              - "**/*Test.kt"
-            docs:
-              - "apps/docs/**"
-              - "infra/docs/**"
-              - "infra/hexclave-cli/**"
-              - ".github/workflows/checks.yml"
-            pin:
-              - "apps/browser/official-plugins.json"
-              - "scripts/release/official-plugins.py"
-              - ".github/workflows/checks.yml"
-            vault:
-              - "apps/vault/**"
-              - "extras/plugins/cloud-vault/**"
-              - "infra/vault/**"
-              - ".github/workflows/checks.yml"
-            translate:
-              - "crates/ardia-app/src/translate/**"
-              - ".github/workflows/checks.yml"
-      - id: shard-checkout
-        if: github.event_name == 'pull_request' && github.event.pull_request.changed_files < 3000 && !contains(github.event.pull_request.labels.*.name, 'full-ci') && (steps.filter.outcome != 'success' || steps.filter.outputs.repo == 'true')
-        continue-on-error: true
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           filter: blob:none
           fetch-depth: 2
           sparse-checkout: |
-            package.json
-            scripts/ci/select-root-tests.mjs
+            /package.json
+            /scripts/ci/select-root-tests.mjs
           sparse-checkout-cone-mode: false
+      - id: filter
+        if: github.event_name != 'pull_request' || github.event.pull_request.changed_files < 3000
+        continue-on-error: true
+        env:
+          FILTERS: |
+            {
+              "code": [
+                ".gitattributes",
+                "apps/browser/**",
+                "apps/site/src/assets/**",
+                "apps/site/src/scripts/meadowApp.ts",
+                "apps/site/src/scripts/meadow/**",
+                "apps/site/src/data/heroPoster.ts",
+                "apps/site/src/data/heroFrames.mjs",
+                "packages/**",
+                "engine/ardiacore/src/**",
+                "engine/ardiacore-linux/src/**",
+                "engine/ardiacore-desktop/src/**",
+                "engine/patches/**",
+                "spec/engine/build.md",
+                "scripts/lib/**",
+                "scripts/security/**",
+                "package.json",
+                "pnpm-lock.yaml",
+                "pnpm-workspace.yaml",
+                "turbo.json",
+                "tsconfig.base.json",
+                ".nvmrc",
+                "patches/**",
+                ".github/workflows/checks.yml"
+              ],
+              "repo": [
+                "packages/**",
+                "spec/privacy.md",
+                "scripts/benchmarks/perf/vs-browsers.md",
+                "apps/browser/src/**",
+                "crates/**",
+                "third_party/gpui/**/*.rs",
+                "third_party/gpui/**/Cargo.toml",
+                "Cargo.toml",
+                "Cargo.lock",
+                "scripts/**",
+                "extras/**",
+                "apps/site/**",
+                "apps/cli/**",
+                "apps/docs/**",
+                "apps/android/scripts/android-version.ts",
+                "apps/browser/official-plugins.json",
+                "apps/browser/official-plugins-history.json",
+                "apps/browser/assets/offline-game/**",
+                "apps/browser/assets/offline-game-pipeline/**",
+                "engine/**",
+                "apps/site/src/content/release-notes/**",
+                "infra/site/**",
+                "infra/telemetry/collector/config.yaml",
+                "infra/docs/**",
+                "infra/hexclave-cli/**",
+                ".agents/**",
+                ".claude/**",
+                ".github/**",
+                "package.json",
+                ".nvmrc",
+                "spec/dia-parity.md",
+                "**/*.test.*",
+                "**/*-test.mjs",
+                "**/*Tests.swift",
+                "**/test_*.py",
+                "**/*Test.kt"
+              ],
+              "docs": [
+                "apps/docs/**",
+                "infra/docs/**",
+                "infra/hexclave-cli/**",
+                ".github/workflows/checks.yml"
+              ],
+              "pin": [
+                "apps/browser/official-plugins.json",
+                "scripts/release/official-plugins.py",
+                ".github/workflows/checks.yml"
+              ],
+              "vault": [
+                "apps/vault/**",
+                "extras/plugins/cloud-vault/**",
+                "infra/vault/**",
+                ".github/workflows/checks.yml"
+              ],
+              "translate": [
+                "crates/ardia-app/src/translate/**",
+                ".github/workflows/checks.yml"
+              ]
+            }
+        run: node scripts/ci/select-root-tests.mjs --scope
       - id: shard-plan
-        if: steps.shard-checkout.outcome == 'success'
+        if: github.event_name == 'pull_request' && steps.filter.outcome == 'success' && steps.filter.outputs.repo == 'true' && !contains(github.event.pull_request.labels.*.name, 'full-ci')
         continue-on-error: true
         env:
           EVENT_NAME: ${{ github.event_name }}

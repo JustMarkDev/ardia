@@ -303,9 +303,20 @@ jobs:
         with:
           path: ${{ steps.rustup-key.outputs.path }}
           key: ${{ steps.rustup-cache.outputs.cache-primary-key }}
-      - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c
+      - id: nextest-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cargo/bin/cargo-nextest${{ runner.os == 'Windows' && '.exe' || '' }}
+          key: nextest-v1-${{ runner.os }}-${{ runner.arch }}-0.9.114
+      - if: steps.nextest-cache.outputs.cache-hit != 'true'
+        uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c
         with:
           tool: cargo-nextest@0.9.114
+      - if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.nextest-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cargo/bin/cargo-nextest${{ runner.os == 'Windows' && '.exe' || '' }}
+          key: ${{ steps.nextest-cache.outputs.cache-primary-key }}
       - name: Format
         run: cargo fmt --check
       - name: Clippy
@@ -786,9 +797,20 @@ jobs:
         with:
           path: ${{ steps.rustup-key.outputs.path }}
           key: core-rs-rustup-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml') }}
-      - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c
+      - id: nextest-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cargo/bin/cargo-nextest${{ runner.os == 'Windows' && '.exe' || '' }}
+          key: nextest-v1-${{ runner.os }}-${{ runner.arch }}-0.9.114
+      - if: steps.nextest-cache.outputs.cache-hit != 'true'
+        uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c
         with:
           tool: cargo-nextest@0.9.114
+      - if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.nextest-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cargo/bin/cargo-nextest${{ runner.os == 'Windows' && '.exe' || '' }}
+          key: ${{ steps.nextest-cache.outputs.cache-primary-key }}
       - name: Test and release static libraries
         env:
           TMP: ${{ runner.temp }}

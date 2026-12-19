@@ -23,6 +23,7 @@ const HEAVY_SECONDS = {
   "scripts/agent/guard-git-ci.test.mjs": 27,
   "scripts/release/appcast.test.mjs": 27,
   "scripts/agent/guard-git-checks.test.mjs": 27,
+  "scripts/ci/workflow-paths.test.mjs": 25,
   "scripts/agent/locked.test.mjs": 16,
   "packages/ardiacore/tests/ubo-hiding-cleanup.test.mjs": 14,
   "engine/engine-key.test.mjs": 13,
@@ -30,7 +31,6 @@ const HEAVY_SECONDS = {
   "scripts/agent/deadline.test.mjs": 12,
   "scripts/ci/linux-fixture-scope.test.mjs": 12,
   "scripts/linux/smoke-gpui-record.test.mjs": 11,
-  "scripts/ci/workflow-paths.test.mjs": 10,
   "scripts/benchmarks/desktop/processes.test.mjs": 10,
   "scripts/linux/drm-check.test.mjs": 10,
   "scripts/release/smoke-harness.test.mjs": 9,
@@ -80,7 +80,7 @@ export function globToRegExp(glob) {
     .replace(/\*/g, "[^/]*")
     .replace(/\u0000/g, ".*")
     .replace(/\u0001/g, "(?:.*/)?");
-  return new RegExp(`^${escaped}$`);
+  return new RegExp(`^${escaped}$`, "s");
 }
 
 export function selectGlobs({ eventName, fullCi, allGlobs, changedFiles }) {
@@ -197,9 +197,38 @@ export function selectGlobs({ eventName, fullCi, allGlobs, changedFiles }) {
 }
 
 function readChangedFiles() {
-  const diff = spawnSync("git", ["diff", "--name-only", "HEAD^1", "HEAD"], { encoding: "utf8" });
-  if (diff.status !== 0) return null;
-  return diff.stdout.split("\n").map((line) => line.trim()).filter(Boolean);
+  let event;
+  try {
+    event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
+  } catch {
+    return null;
+  }
+  const git = (...args) => spawnSync("git", args, {
+    encoding: "utf8", env: { ...process.env, GIT_NO_LAZY_FETCH: "1" },
+  });
+  let base;
+  if (process.env.GITHUB_EVENT_NAME === "pull_request") {
+    if (event.pull_request?.changed_files >= 3000) return null;
+    const head = git("rev-parse", "--verify", "HEAD^2");
+    if (head.status !== 0 || head.stdout.trim() !== event.pull_request?.head?.sha) return null;
+    base = "HEAD^1";
+  } else if (process.env.GITHUB_EVENT_NAME === "push" && !event.forced && /^[0-9a-f]{40}$/.test(event.before)) {
+    base = event.before;
+  } else {
+    return null;
+  }
+  const diff = git("diff", "--no-renames", "--name-only", "-z", base, "HEAD", "--");
+  return diff.status === 0 && diff.stdout ? diff.stdout.split("\0").filter(Boolean) : null;
+}
+
+function runScope() {
+  const files = readChangedFiles();
+  const filters = JSON.parse(process.env.FILTERS);
+  for (const [name, globs] of Object.entries(filters)) {
+    const patterns = globs.map(globToRegExp);
+    const run = !files || files.some((file) => patterns.some((pattern) => pattern.test(file)));
+    appendFileSync(process.env.GITHUB_OUTPUT, `${name}=${run}\n`);
+  }
 }
 
 function expandFromGitTree(globs) {
@@ -352,12 +381,14 @@ async function runTests() {
 
 const isMain = process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
 if (isMain) {
-  if (process.argv.includes("--plan")) {
+  if (process.argv.includes("--scope")) {
+    runScope();
+  } else if (process.argv.includes("--plan")) {
     runPlan();
   } else if (process.argv.includes("--run")) {
     await runTests();
   } else {
-    console.error("Usage: node scripts/ci/select-root-tests.mjs <--plan|--run>");
+    console.error("Usage: node scripts/ci/select-root-tests.mjs <--scope|--plan|--run>");
     process.exit(64);
   }
 }

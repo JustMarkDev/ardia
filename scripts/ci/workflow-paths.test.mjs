@@ -74,16 +74,8 @@ function triggerPaths(text, event) {
 }
 
 function changeFilters(text) {
-  const lines = text.split("\n");
-  const blockAt = lines.findIndex((line) => /^ +filters: \|$/.test(line));
-  assert.ok(blockAt >= 0, "the changes job has a paths-filter block");
-  const nameIndent = lines[blockAt + 1].match(/^ */)[0];
-  const filters = {};
-  for (let at = blockAt + 1; at < lines.length && lines[at].startsWith(nameIndent); at++) {
-    const name = lines[at].slice(nameIndent.length).match(/^([a-z_-]+):$/);
-    if (name) filters[name[1]] = listAfter(lines, at);
-  }
-  return filters;
+  const filter = YAML.parse(text).jobs.changes.steps.find((step) => step.id === "filter");
+  return filter.env?.FILTERS ? JSON.parse(filter.env.FILTERS) : YAML.parse(filter.with.filters);
 }
 
 const covers = (outer, inner) => outer === inner || (outer.endsWith("/**") && inner.startsWith(outer.slice(0, -2)));
@@ -2062,6 +2054,23 @@ test("Rust sparse checkouts include each job's actions, build inputs and cross-p
       if (steps.some((step) => step.run?.includes(file))) required.push(file);
     }
     assert.deepEqual(selected(id, [...required, "apps/site/package.json", "crates/ardia-app/src/main.rs", "third_party/gpui/Cargo.toml", "engine/patches/series"]), required, id);
+  }
+});
+
+test("Rust restores pinned nextest binaries and fills misses only on main pushes", () => {
+  const { jobs } = YAML.parse(workflow("rust.yml"));
+  for (const id of ["core-linux", "core-windows"]) {
+    const { steps } = jobs[id];
+    const index = steps.findIndex((step) => step.uses?.startsWith("taiki-e/install-action@") && step.with.tool.startsWith("cargo-nextest@"));
+    const [restore, install, save] = steps.slice(index - 1, index + 2);
+    assert.match(restore.uses, /^actions\/cache\/restore@/);
+    assert.equal(restore.id, "nextest-cache");
+    assert.equal(restore.with.key, "nextest-v1-${{ runner.os }}-${{ runner.arch }}-" + install.with.tool.split("@")[1]);
+    assert.equal(restore.with.path, "~/.cargo/bin/cargo-nextest${{ runner.os == 'Windows' && '.exe' || '' }}");
+    assert.equal(install.if, "steps.nextest-cache.outputs.cache-hit != 'true'");
+    assert.match(save.uses, /^actions\/cache\/save@/);
+    assert.equal(save.if, "${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.nextest-cache.outputs.cache-hit != 'true' }}");
+    assert.deepEqual(save.with, { path: restore.with.path, key: "${{ steps.nextest-cache.outputs.cache-primary-key }}" });
   }
 });
 
