@@ -3,6 +3,9 @@ valid:
   - "fn tick() -> Instant { crate::sidebar::motion_clock::now() }"
   - "#[cfg(test)] mod tests { fn t() { let at = Instant::now(); } }"
   - "#[test] fn glides() { let at = std::time::Instant::now(); }"
+  - "fn start() { START.get_or_init(motion_clock::now); }"
 invalid:
   - "fn start(&mut self) { self.start = Some(Instant::now()); }"
   - "fn step(&mut self) { let now = std::time::Instant::now(); }"
+  - "fn sample() { START.get_or_init(Instant::now).elapsed(); }"
+  - "fn sample() { START.get_or_init(std::time::Instant::now); }"

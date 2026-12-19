@@ -43,16 +43,10 @@ fn with_unlocked<S, L, R>(
     acquire(prepared)
 }
 
-pub(super) const IMMEDIATE_DRAWABLE_WAIT: Duration = Duration::from_millis(17);
-pub(super) const FRAME_DRAWABLE_WAIT: Duration = Duration::from_millis(4);
-
-fn frame_drawable_wait(in_live_resize: bool, has_frame_driver: bool) -> Duration {
-    if in_live_resize || !has_frame_driver {
-        IMMEDIATE_DRAWABLE_WAIT
-    } else {
-        FRAME_DRAWABLE_WAIT
-    }
-}
+#[cfg(test)]
+use super::drawable_budget::FRAME_DRAWABLE_WAIT;
+pub(super) use super::drawable_budget::IMMEDIATE_DRAWABLE_WAIT;
+use super::drawable_budget::frame_drawable_wait;
 
 #[derive(Clone, Default)]
 pub(super) struct Acquisition {

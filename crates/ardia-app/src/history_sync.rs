@@ -1,6 +1,8 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(test)]
+use std::time::Instant;
 
 use ardia_engine::{EngineError, EngineResult, ServiceEvent, Services};
 use ardia_state::actions::Action;
@@ -196,7 +198,7 @@ fn merge_delta(
 ) -> Option<Arc<History>> {
     let empty = History::default();
     let delta = current.changed_since(expected.unwrap_or(&empty))?;
-    if !delta.removed.is_empty() || delta.changed.is_empty() {
+    if !load::can_rebase(delta.removed.len(), delta.changed.len()) {
         return None;
     }
     let history = Arc::make_mut(&mut built);
@@ -243,15 +245,8 @@ pub(crate) async fn history_worker<T: Send + 'static>(
     receive.await.map_err(|_| EngineError::Cancelled)
 }
 
-pub(crate) enum HistoryLoadState {
-    Pending(Arc<()>),
-    Carrying {
-        ticket: Arc<()>,
-        deleted: HashSet<String>,
-    },
-    Ready,
-    RetryAt(Instant),
-}
+mod load;
+pub(crate) use load::HistoryLoadState;
 
 struct HistoryLoad {
     profile: ProfileId,
@@ -290,12 +285,10 @@ impl HistoryLoad {
     }
 
     fn owns_ticket(&self, bridge: &crate::coordinator::Bridge) -> bool {
-        match bridge.history_loaded.get(&self.profile) {
-            Some(HistoryLoadState::Pending(ticket) | HistoryLoadState::Carrying { ticket, .. }) => {
-                Arc::ptr_eq(ticket, &self.ticket)
-            }
-            _ => false,
-        }
+        bridge
+            .history_loaded
+            .get(&self.profile)
+            .is_some_and(|state| state.owns(&self.ticket))
     }
 
     fn current(&self, app: &AppCoordinator) -> bool {
@@ -412,15 +405,17 @@ impl HistoryLoad {
             }
             deleted = {
                 let mut bridge = app.bridge.lock();
-                let Some(HistoryLoadState::Carrying { ticket, deleted }) =
-                    bridge.history_loaded.get_mut(&self.profile)
+                let Some(batch) = bridge
+                    .history_loaded
+                    .get_mut(&self.profile)
+                    .and_then(|state| state.take_deletions(&self.ticket))
                 else {
                     return Ok(());
                 };
-                if !Arc::ptr_eq(ticket, &self.ticket) || deleted.is_empty() {
+                if batch.is_empty() {
                     return Ok(());
                 }
-                std::mem::take(deleted)
+                batch
             };
             expected = app.store.snapshot().history_of(&self.profile).cloned();
             previous = source;
@@ -678,6 +673,12 @@ mod tests {
 
     #[test]
     fn deletion_during_alias_carry_preserves_unrelated_state_only_visits() {
+        for mask in 0..8 {
+            check_alias_carry(mask);
+        }
+    }
+
+    fn check_alias_carry(mask: u8) {
         use futures::task::LocalSpawnExt;
 
         let (app, profile, _) = history_app();
@@ -702,7 +703,10 @@ mod tests {
             Arc::new(destination),
         );
         app.carry_alias_history(&app.store.snapshot(), &profile, Arc::new(previous));
-        for url in [shared, removed] {
+        for (index, url) in [shared, removed, kept].into_iter().enumerate() {
+            if mask & (1 << index) == 0 {
+                continue;
+            }
             app.engine_history_changed(&ServiceEvent {
                 topic: "history.changed".into(),
                 profile: Some("Default".into()),
@@ -713,10 +717,10 @@ mod tests {
         pool.run();
         let state = app.store.snapshot();
         let history = state.history_of(&profile).unwrap();
-        assert!(history.get(kept).is_some());
         assert!(history.get("https://existing.example/").is_some());
-        assert!(history.get(removed).is_none());
-        assert!(history.get(shared).is_none());
+        for (index, url) in [shared, removed, kept].into_iter().enumerate() {
+            assert_eq!(history.get(url).is_none(), mask & (1 << index) != 0);
+        }
         assert!(HistoryLoad::begin(&app, &state, &profile).is_some());
     }
 
@@ -815,6 +819,56 @@ mod tests {
         assert_eq!(delta.removed, ["https://old.example/"]);
         assert_eq!(delta.changed.len(), 1);
         assert!(merge_delta(built, Some(&base), &current).is_none());
+    }
+
+    #[test]
+    fn concurrent_deletions_never_restore_a_page_or_lose_state_only_visits() {
+        let urls = [
+            "https://a.example/",
+            "https://b.example/",
+            "https://c.example/",
+        ];
+        for removed in 0..8 {
+            for added in 0..8 {
+                let mut base = History::default();
+                for url in urls {
+                    base.record_visit(url, "local", None, 1);
+                }
+                let built = build_history(
+                    br#"{"entries":[{"u":"https://a.example/","v":[2]}]}"#.to_vec(),
+                    Some(&base),
+                )
+                .unwrap();
+                let mut current = base.clone();
+                for (index, url) in urls.iter().enumerate() {
+                    if removed & (1 << index) != 0 {
+                        assert!(current.remove(url));
+                    }
+                    if added & (1 << index) != 0 {
+                        current.record_visit(
+                            &format!("https://new{index}.example/"),
+                            "new",
+                            None,
+                            3,
+                        );
+                    }
+                }
+                let merged = merge_delta(built, Some(&base), &current);
+                let result = merged.as_deref().unwrap_or(&current);
+                for (index, url) in urls.iter().enumerate() {
+                    assert_eq!(result.get(url).is_none(), removed & (1 << index) != 0);
+                }
+                for entry in current.entries() {
+                    assert!(
+                        result
+                            .get(&entry.url)
+                            .unwrap()
+                            .visit_times
+                            .contains(&entry.last_visit)
+                    );
+                }
+            }
+        }
     }
 
     #[test]

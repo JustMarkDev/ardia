@@ -1,13 +1,19 @@
-use std::sync::{Arc, OnceLock};
-use std::time::Instant;
+#[cfg(kani)]
+use crate::{HistoryDirection, PageSwipe, ScrollPhase, SwipePhase, TabId, WindowId};
+#[cfg(not(kani))]
+use {
+    crate::window::{
+        page_overlays::HistoryDirection,
+        swipe_overlay::{PageSwipe, SwipePhase},
+    },
+    ardia_state::{TabId, WindowId},
+    gpui::ScrollPhase,
+};
 
-use ardia_state::{TabId, WindowId};
-use gpui::{AnyElement, ScrollDelta, ScrollEvent, ScrollPhase, div, prelude::*};
-
-use crate::host::UiHost;
-use crate::window::layout::Rect;
-use crate::window::page_overlays::HistoryDirection;
-use crate::window::swipe_overlay::{PageSwipe, SwipePhase};
+#[cfg(not(kani))]
+mod input;
+#[cfg(not(kani))]
+pub use input::{input_seconds, pane_at, swipe_area};
 
 pub const START_DISTANCE: f32 = 4.0;
 pub const START_DOMINANCE: f32 = 1.5;
@@ -26,56 +32,6 @@ pub struct ScrollInput {
     pub dy: f32,
     pub precise: bool,
     pub time: f64,
-}
-
-impl ScrollInput {
-    pub fn of(event: &ScrollEvent, time: f64) -> Self {
-        let (dx, dy, precise) = match event.delta {
-            ScrollDelta::Pixels(delta) => (f32::from(delta.x), f32::from(delta.y), true),
-            ScrollDelta::Lines(delta) => (delta.x, delta.y, false),
-        };
-        ScrollInput {
-            phase: event.gesture_phase,
-            momentum: event.momentum_phase,
-            dx,
-            dy,
-            precise,
-            time,
-        }
-    }
-}
-
-pub fn input_seconds() -> f64 {
-    static START: OnceLock<Instant> = OnceLock::new();
-    START.get_or_init(Instant::now).elapsed().as_secs_f64()
-}
-
-pub fn pane_at(panes: &[(TabId, Rect)], x: f32, y: f32) -> Option<&TabId> {
-    panes
-        .iter()
-        .find(|(_, rect)| rect.contains(x, y))
-        .map(|(tab, _)| tab)
-}
-
-pub fn swipe_area(
-    host: Arc<dyn UiHost>,
-    window: WindowId,
-    panes: Vec<(TabId, Rect)>,
-    content: AnyElement,
-) -> AnyElement {
-    div()
-        .id("page-swipes")
-        .absolute()
-        .inset_0()
-        .child(content)
-        .on_scroll(move |event, _, cx| {
-            let (x, y) = crate::scale::logical_point(event.position);
-            let input = ScrollInput::of(event, input_seconds());
-            if host.page_scroll(&window, pane_at(&panes, x, y), input) {
-                cx.stop_propagation();
-            }
-        })
-        .into_any_element()
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -257,13 +213,13 @@ impl SwipeTracker {
             Verdict::Track => {
                 self.state = State::Idle;
                 self.outcome = Some(Outcome::TrackedAfterRelease);
-                [
+                match (
                     self.emit(SwipePhase::Began, 0.0, lookup),
                     self.emit(SwipePhase::Ended, self.released, lookup),
-                ]
-                .into_iter()
-                .flatten()
-                .collect()
+                ) {
+                    (Some(begin), Some(end)) => vec![begin, end],
+                    _ => Vec::new(),
+                }
             }
         }
     }
@@ -304,6 +260,7 @@ impl SwipeTracker {
         if self.state == State::Tracking && Self::outlives_gesture(input) {
             self.dropped = self.emit(SwipePhase::Cancelled, 0.0, lookup);
             self.state = State::Idle;
+            #[cfg(not(kani))]
             ardia_telemetry::counts::count("page_swipe_ends_dropped");
         }
         let same_flick_momentum = input.phase == ScrollPhase::None
@@ -414,6 +371,9 @@ impl SwipeTracker {
         dx: f32,
         lookup: &mut impl SwipeLookup,
     ) -> Option<(WindowId, PageSwipe)> {
+        if self.state == State::Releasing {
+            self.state = State::Idle;
+        }
         if dx.abs() < DISCRETE_MIN {
             return None;
         }
@@ -427,6 +387,10 @@ impl SwipeTracker {
         }) {
             return None;
         }
+        if self.tracking() {
+            self.dropped = self.emit(SwipePhase::Cancelled, 0.0, lookup);
+        }
+        self.state = State::Idle;
         Some((
             begin.window,
             PageSwipe {
@@ -598,6 +562,7 @@ impl SwipeTracker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::{ScrollDelta, ScrollEvent};
 
     struct Lookup {
         begin: Option<SwipeBegin>,
@@ -743,6 +708,20 @@ mod tests {
             tracker.take_dropped().is_none(),
             "a gesture that ends normally drops nothing"
         );
+    }
+
+    #[test]
+    fn discrete_swipe_replaces_a_drag_with_one_cancellation() {
+        let mut lookup = Lookup::page(None);
+        let mut tracker = tracked(&mut lookup);
+        let mut next = Lookup::page(None);
+        assert!(tracker.discrete(100.0, &mut next).is_some());
+        assert_eq!(
+            tracker.take_dropped().unwrap().1.phase,
+            SwipePhase::Cancelled
+        );
+        assert!(tracker.take_dropped().is_none());
+        assert!(!tracker.tracking());
     }
 
     #[test]
@@ -1220,3 +1199,7 @@ mod tests {
         assert_eq!(tracker.settle(&mut lookup).len(), 2);
     }
 }
+
+#[cfg(any(test, kani))]
+#[cfg_attr(kani, path = "swipe_tracker/proofs.rs")]
+mod proofs;

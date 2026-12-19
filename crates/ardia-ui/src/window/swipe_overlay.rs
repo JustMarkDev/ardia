@@ -1,3 +1,7 @@
+mod context;
+pub use context::swipe_context_changed;
+mod activity;
+use activity::Activity;
 use std::time::{Duration, Instant};
 
 use ardia_state::{BrowserState, TabId, WindowId};
@@ -255,7 +259,7 @@ pub struct Shown {
 #[derive(Clone, Debug)]
 pub struct SwipeOverlay {
     shown: Option<Shown>,
-    active: bool,
+    activity: Activity,
     pane_height: f32,
     height: f32,
     width: f32,
@@ -284,7 +288,7 @@ impl Default for SwipeOverlay {
     fn default() -> Self {
         SwipeOverlay {
             shown: None,
-            active: false,
+            activity: Activity::Inactive,
             pane_height: 0.0,
             height: 0.0,
             width: CAPSULE_SIZE,
@@ -325,15 +329,17 @@ impl SwipeOverlay {
     }
 
     pub fn list_open(&self) -> bool {
-        self.active && self.shown.as_ref().is_some_and(|s| s.list.is_some())
+        self.activity
+            .list_open(self.shown.as_ref().is_some_and(|s| s.list.is_some()))
     }
 
     pub fn engaged(&self) -> bool {
-        self.active
+        self.activity.tracking()
     }
 
     pub fn abandon(&mut self, host: &dyn UiHost, window: &WindowId, now: Instant) -> bool {
-        if !self.active {
+        if !self.activity.tracking() {
+            host.cancel_pending_page_swipes(window);
             return false;
         }
         let mut out = SwipeEffects::default();
@@ -341,16 +347,6 @@ impl SwipeOverlay {
         host.note_swipe_list(window, SwipeList::Abandoned);
         ardia_telemetry::counts::count("swipe_overlays_abandoned");
         true
-    }
-
-    pub fn outlived_by(
-        &self,
-        before: &BrowserState,
-        after: &BrowserState,
-        window: &WindowId,
-    ) -> bool {
-        self.active
-            && swipe_context_changed(before, after, window, self.shown.as_ref().map(|s| &s.tab))
     }
 
     fn reset(
@@ -365,7 +361,7 @@ impl SwipeOverlay {
         let mut previous = std::mem::take(self);
         let mut leaving = std::mem::take(&mut previous.leaving);
         if previous.shown.is_some() && !motion_clock::still() {
-            if previous.active {
+            if previous.activity.tracking() {
                 previous.dismiss(Duration::ZERO, &mut SwipeEffects::default(), now);
             }
             leaving.push(previous);
@@ -376,7 +372,7 @@ impl SwipeOverlay {
             pane_height,
             items,
             leaving,
-            active: true,
+            activity: Activity::Tracking,
             top: Sprung::at(height / 2.0 - CAPSULE_SIZE / 2.0),
             shown: Some(Shown {
                 tab: tab.clone(),
@@ -447,7 +443,11 @@ impl SwipeOverlay {
     }
 
     fn present_list(&mut self, out: &mut SwipeEffects, now: Instant) {
-        if !self.active || self.list_open() || !self.confirmed() || self.items.len() < 2 {
+        if !self.activity.tracking()
+            || self.list_open()
+            || !self.confirmed()
+            || self.items.len() < 2
+        {
             return;
         }
         let fit = list_fit(self.height);
@@ -515,16 +515,17 @@ impl SwipeOverlay {
     }
 
     fn dismiss(&mut self, delay: Duration, out: &mut SwipeEffects, now: Instant) {
-        let was_open = self.list_open();
+        let closed = self
+            .activity
+            .dismiss(self.shown.as_ref().is_some_and(|s| s.list.is_some()));
         self.idle_at = None;
-        self.active = false;
         let fade = self.fade.value(now);
         let scale = self.scale.value(now);
         self.fade = delayed(fade, 0.0, delay, now);
         self.scale = delayed(scale, 0.01, delay, now);
         self.gone_at = Some(now + delay + duration::BASE);
-        if was_open {
-            out.list_open = Some(false);
+        if closed.is_some() {
+            out.list_open = closed;
         }
     }
 
@@ -557,7 +558,7 @@ impl SwipeOverlay {
                 out.list_open = Some(false);
             }
         }
-        if !self.active || self.shown.as_ref().is_none_or(|s| s.tab != event.tab) {
+        if !self.activity.tracking() || self.shown.as_ref().is_none_or(|s| s.tab != event.tab) {
             return out;
         }
         let direction = event.direction;
@@ -712,26 +713,6 @@ pub fn items_for<'a>(
             host.back_to_new_tab(tab),
         )
     }
-}
-
-pub fn swipe_context_changed(
-    before: &BrowserState,
-    after: &BrowserState,
-    window: &WindowId,
-    swiped: Option<&TabId>,
-) -> bool {
-    let context = |state: &BrowserState| {
-        (
-            state.active_tab(window.as_str()).map(|tab| tab.id.clone()),
-            state.window(window.as_str()).map(|w| w.profile_id.clone()),
-        )
-    };
-    let swiped_gone = swiped.is_some_and(|tab| {
-        after
-            .tab(tab.as_str())
-            .is_none_or(|tab| &tab.window_id != window)
-    });
-    swiped_gone || context(before) != context(after)
 }
 
 pub fn back_closes(state: &BrowserState, host: &dyn UiHost, tab: Option<&TabId>) -> bool {
@@ -1018,6 +999,8 @@ mod tests {
         ));
         o.dismiss(Duration::ZERO, &mut SwipeEffects::default(), now);
         assert!(!o.outlived_by(&before, &after, &window));
+        assert!(o.input_stale(&before, &after, &window));
+        assert!(!o.input_stale(&before, &before, &window));
     }
 
     #[test]

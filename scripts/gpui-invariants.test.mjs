@@ -4187,7 +4187,7 @@ test("every SwipeOverlay owner dismisses a stuck history list on Escape, page pr
     assert.match(text, press, `${path} dismisses the swipe on a page press`);
     const activation = block(text, /observe_window_activation\(window, \|this, window, cx\| \{([\s\S]*?)\n            \}\),/, `${path} activation observer`);
     assert.match(activation, new RegExp(`if !window\\.is_window_active\\(\\) \\{\\s*this\\.${abandon}\\(cx\\);`), `${path} dismisses the swipe when the window resigns key`);
-    assert.match(text, new RegExp(`let swipe_outlived = self\\s*\\.(?:history_)?swipe\\s*\\.outlived_by\\(&self\\.state, &next, &self\\.window_id\\);\\s*self\\.state = next;\\s*if swipe_outlived \\{\\s*self\\.${abandon}\\(cx\\);`), `${path} dismisses the swipe when the tab or profile changes`);
+    assert.match(text, new RegExp(`let swipe_outlived = self\\s*\\.(?:history_)?swipe\\s*\\.input_stale\\(&self\\.state, &next, &self\\.window_id\\);\\s*self\\.state = next;\\s*if swipe_outlived \\{\\s*self\\.${abandon}\\(cx\\);`), `${path} dismisses the swipe when the tab or profile changes`);
   }
   const tracker = withoutComments(read("crates/ardia-ui/src/window/swipe_tracker.rs"));
   assert.match(tracker, /pub fn scroll\([^)]*\) -> Handled \{\s*if self\.state == State::Tracking && Self::outlives_gesture\(input\) \{\s*self\.dropped = self\.emit\(SwipePhase::Cancelled/, "a dropped Ended or Cancelled is replaced by a Cancelled on the next input");

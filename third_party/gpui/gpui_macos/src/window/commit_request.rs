@@ -1,4 +1,8 @@
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(kani)]
+use std::time::Duration as Instant;
+#[cfg(not(kani))]
+use std::time::Instant;
 
 #[derive(Debug, Default)]
 pub(super) struct CommitRequest {

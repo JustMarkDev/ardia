@@ -216,6 +216,14 @@ impl LittleSwipe {
         false
     }
 
+    pub fn interrupt(&mut self) -> bool {
+        if !matches!(self.motion, SwipeMotion::Following) {
+            return false;
+        }
+        self.reset();
+        true
+    }
+
     pub fn reset(&mut self) {
         *self = LittleSwipe::default();
     }
@@ -370,6 +378,22 @@ mod tests {
         let spreading = zoomed_corner(1.0 + SPREAD_STARTS, 900.0, 640.0, 8.0, 10.0, 16.0).unwrap();
         assert!((spreading - 10.0).abs() < 1e-2);
         assert_eq!(zoomed_corner(1.02, 900.0, 640.0, 0.0, 10.0, 16.0), None);
+    }
+
+    #[test]
+    fn interruption_restores_the_window_without_aborting_a_committed_close() {
+        let now = Instant::now();
+        let mut s = LittleSwipe::default();
+        s.on_swipe(&swipe(SwipePhase::Began, 0.0), false, false, now);
+        s.on_swipe(&swipe(SwipePhase::Changed, 60.0), false, false, now);
+        assert!(s.offset(now) > 0.0);
+        assert!(s.interrupt());
+        assert_eq!(s.offset(now), 0.0);
+        assert_eq!(LittleSwipe::opacity(s.offset(now)), 1.0);
+        assert!(!s.interrupt());
+        s.on_swipe(&swipe(SwipePhase::Swipe, 0.0), false, false, now);
+        assert!(!s.interrupt());
+        assert!(s.left(now + Duration::from_secs(1)));
     }
 
     #[test]

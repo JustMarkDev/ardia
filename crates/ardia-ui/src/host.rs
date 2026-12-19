@@ -1,3 +1,4 @@
+use crate::window::swipe_overlay::{PageSwipe, SwipeHaptic, SwipeList};
 use std::sync::Arc;
 
 use ardia_engine::{
@@ -950,14 +951,13 @@ pub trait UiHost: Send + Sync + 'static {
         None
     }
 
-    fn take_page_swipes(
-        &self,
-        _window_id: &WindowId,
-    ) -> Vec<crate::window::swipe_overlay::PageSwipe> {
+    fn take_page_swipes(&self, _window_id: &WindowId) -> Vec<PageSwipe> {
         Vec::new()
     }
 
-    fn note_swipe_list(&self, _: &WindowId, _: crate::window::swipe_overlay::SwipeList) {}
+    fn cancel_pending_page_swipes(&self, _: &WindowId) {}
+
+    fn note_swipe_list(&self, _: &WindowId, _: SwipeList) {}
 
     fn take_user_zooms(&self, _window_id: &WindowId) -> Vec<TabId> {
         Vec::new()
@@ -972,7 +972,7 @@ pub trait UiHost: Send + Sync + 'static {
         false
     }
 
-    fn swipe_haptic(&self, _haptic: crate::window::swipe_overlay::SwipeHaptic) {}
+    fn swipe_haptic(&self, _haptic: SwipeHaptic) {}
 
     fn frozen_picture(&self, _window_id: &WindowId) -> Option<Arc<Image>> {
         None

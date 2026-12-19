@@ -1,0 +1,27 @@
+# Desktop transition proofs
+
+Run from the repository root with Kani 0.68.0 installed.
+
+```sh
+export CARGO_TARGET_DIR="$PWD/target/kani-transitions"
+RUSTC_WRAPPER='' cargo kani --manifest-path crates/ardia-ui/proofs/Cargo.toml --target-dir "$CARGO_TARGET_DIR" --output-format terse
+```
+
+For a failing harness, add `--harness NAME -Z concrete-playback --concrete-playback=print` and omit `--output-format terse`. Preserve the failing input before fixing the transition. The matching Rust tests run in the owning crates with ordinary `cargo test` on their supported platforms.
+
+The small proof crate compiles the production modules by path. It supplies scalar IDs, event types, a duration measured from a fixed origin in place of the platform instant, and a layout callback boundary so Kani can run without AppKit or the full UI dependency graph. Keep these adapters free of transition logic.
+
+| Harness | Scope |
+| --- | --- |
+| frame_progress | Four events over a visible window with an initially paused link. Includes request, commit, draw, miss, chrome draw, visibility, detach, parking, resize, retry, pause, display notification and pending acquisition. A pending commit at 64 Hz must wait exactly two refresh intervals. A second yield at the deadline must still allow a layer commit. |
+| acquisition_budget | Every resize, frame driver and pending state with symbolic failure counts. |
+| monitor_ownership | Five monitor deliveries. A page hit and the GPUI delivery of the same begin must have one owner. |
+| released_page_flick | Both directions and both orders of the first update and overscroll after the begin ACK. Includes interrupted and uninterrupted releases. |
+| dropped_end | Every pair of signed byte movements followed by a new MayBegin. A dropped end must produce exactly one cancellation for a tracked gesture. |
+| list_dismissal | Four steps of activation, list presentation, folding or dismissal, including retained rows during a fade. |
+| landing_after_profile_removal | Home indices 0 through 3 and new counts 2 through 5, with cancellation or either fast release direction. |
+| profile_lift | Both axis decisions, direction changes and both terminal phases. |
+| immediate_profile_follow | Both hold states and every byte-sized destination. Rust tests also sample animated follow slides at fixed times. |
+| deletion_during_load | Ticket replacement, deletion batch ownership, and byte-sized visit and deletion masks. Rust tests also run the async alias carry for every subset of three URLs and exercise the history merge. |
+
+Progress assumes the run loop runs again. Kani checks the sequential decisions, including the eligibility of a fallback. It cannot establish timer delivery, GPU presentation, pixel freshness, callback cadence or thread scheduling. A chrome frame here means the renderer reported a successful draw.

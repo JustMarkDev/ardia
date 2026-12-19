@@ -79,9 +79,12 @@ mod deferred_presents;
 mod drawable_parking;
 pub(crate) mod external_drag_source;
 use external_drag_source::ExternalDragSource;
+mod drawable_budget;
 mod external_drop;
 mod first_frame;
 mod frame_drawable;
+#[cfg(test)]
+mod frame_sequences;
 pub(crate) mod gesture_forwarding;
 mod gesture_present;
 pub(crate) mod hosted;
@@ -98,7 +101,7 @@ mod underlay;
 mod visual_effect;
 
 pub(crate) const WINDOW_STATE_IVAR: &CStr = c"windowState";
-const PRESENT_RETRIES: u32 = 3;
+use drawable_budget::PRESENT_RETRIES;
 
 static RESTORES_WORKSPACE_AT_LAUNCH_DEFAULT: Once = Once::new();
 

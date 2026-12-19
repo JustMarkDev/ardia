@@ -301,11 +301,11 @@ impl SwipePager {
 
     pub fn drop_gesture(&mut self) {
         self.gesture = None;
+        self.holding = false;
     }
 
     pub fn reset(&mut self, at: f32) {
-        self.gesture = None;
-        self.holding = false;
+        self.drop_gesture();
         self.place(at);
     }
 
@@ -726,3 +726,7 @@ mod tests {
         assert_eq!(triggered, Some(1));
     }
 }
+
+#[cfg(any(test, kani))]
+#[cfg_attr(kani, path = "swipe_pager/proofs.rs")]
+mod proofs;

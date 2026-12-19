@@ -293,7 +293,7 @@ impl LittleArdiaWindowView {
         let next = self.host.store().snapshot();
         let swipe_outlived = self
             .history_swipe
-            .outlived_by(&self.state, &next, &self.window_id);
+            .input_stale(&self.state, &next, &self.window_id);
         self.state = next;
         if swipe_outlived {
             self.abandon_history_swipe(cx);

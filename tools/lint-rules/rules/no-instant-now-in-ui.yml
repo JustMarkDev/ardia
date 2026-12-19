@@ -17,5 +17,7 @@ rule:
     - any:
         - pattern: Instant::now()
         - pattern: std::time::Instant::now()
+        - pattern: $CLOCK.get_or_init(Instant::now)
+        - pattern: $CLOCK.get_or_init(std::time::Instant::now)
     - not:
         matches: in-test-code

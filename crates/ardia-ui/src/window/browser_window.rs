@@ -1019,7 +1019,7 @@ impl BrowserWindowView {
             || shown_before
                 .as_ref()
                 .is_none_or(|shown| !super::card_change::same_page_tabs(&self.state, &next, shown));
-        let swipe_outlived = self.swipe.outlived_by(&self.state, &next, &self.window_id);
+        let swipe_outlived = self.swipe.input_stale(&self.state, &next, &self.window_id);
         self.state = next;
         if swipe_outlived {
             self.abandon_swipe(cx);

@@ -32,10 +32,12 @@ impl LittleArdiaWindowView {
         let abandoned =
             self.history_swipe
                 .abandon(self.host.as_ref(), &self.window_id, motion_clock::now());
-        if abandoned {
+        self.swipe_closing = false;
+        let interrupted = self.swipe.interrupt();
+        if abandoned || interrupted {
             cx.notify();
         }
-        abandoned
+        abandoned || interrupted
     }
 
     pub(super) fn history_swipe(

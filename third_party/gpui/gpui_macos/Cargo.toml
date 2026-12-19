@@ -71,3 +71,6 @@ uuid = { version = "1.1", features = ["v4"] }
 
 [lints.cargo]
 missing_lints_inheritance = "allow"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }

@@ -1,0 +1,96 @@
+#![cfg(kani)]
+#![allow(dead_code)]
+
+type TabId = u8;
+type WindowId = u8;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ScrollPhase {
+    None,
+    MayBegin,
+    Began,
+    Changed,
+    Stationary,
+    Ended,
+    Cancelled,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HistoryDirection {
+    Back,
+    Forward,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SwipePhase {
+    Began,
+    Changed,
+    Ended,
+    Cancelled,
+    Swipe,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct PageSwipe {
+    tab: TabId,
+    phase: SwipePhase,
+    direction: HistoryDirection,
+    distance: f32,
+    dy: f32,
+    velocity: f32,
+}
+
+#[path = "../src/sidebar/pager/landing.rs"]
+mod landing;
+#[path = "../../ardia-app/src/page_swipe/owner.rs"]
+mod owner;
+#[path = "../src/swipe_pager.rs"]
+mod swipe_pager;
+#[path = "../src/window/swipe_tracker.rs"]
+mod swipe_tracker;
+
+extern crate self as gpui;
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TouchPhase {
+    Started,
+    Moved,
+    Ended,
+    Cancelled,
+}
+
+#[path = "../../../third_party/gpui/gpui_macos/src/window/drawable_budget.rs"]
+mod drawable_budget;
+use drawable_budget::PRESENT_RETRIES;
+mod layout_writes {
+    pub fn in_layout_or_display_callback() -> bool {
+        false
+    }
+}
+#[path = "../../../third_party/gpui/gpui_macos/src/window/commit_request.rs"]
+mod commit_request;
+#[path = "../../../third_party/gpui/gpui_macos/src/display_link/demand.rs"]
+mod demand;
+mod display_link {
+    pub(crate) use crate::demand::FrameDemand;
+}
+#[path = "../../../third_party/gpui/gpui_macos/src/window/frame_sequences.rs"]
+mod frame_sequences;
+
+#[kani::proof]
+#[kani::unwind(6)]
+fn frame_progress() {
+    frame_sequences::check(kani::any());
+}
+
+#[path = "../src/window/swipe_overlay/activity.rs"]
+mod activity;
+#[path = "../src/window/profile_pager/intent.rs"]
+mod intent;
+
+#[path = "../../ardia-app/src/history_sync/load.rs"]
+mod load;
+
+#[kani::proof]
+fn acquisition_budget() {
+    frame_sequences::acquisition(kani::any(), kani::any(), kani::any(), kani::any());
+}

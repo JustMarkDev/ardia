@@ -20,39 +20,8 @@ mod platform;
 
 pub use platform::*;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Owner {
-    #[default]
-    Gpui,
-    Page,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Source {
-    Gpui,
-    Page { hit_page: bool },
-}
-
-impl Owner {
-    pub fn takes(&mut self, source: Source, phase: ScrollPhase) -> bool {
-        if phase == ScrollPhase::Began
-            && let Source::Page { hit_page } = source
-        {
-            *self = if hit_page { Owner::Page } else { Owner::Gpui };
-        }
-        let takes = match source {
-            Source::Gpui => *self == Owner::Gpui,
-            Source::Page { .. } => *self == Owner::Page,
-        };
-        if takes
-            && matches!(source, Source::Page { .. })
-            && matches!(phase, ScrollPhase::Ended | ScrollPhase::Cancelled)
-        {
-            *self = Owner::Gpui;
-        }
-        takes
-    }
-}
+mod owner;
+pub use owner::{Owner, Source};
 
 #[derive(Default)]
 pub struct PageSwipes {
@@ -306,7 +275,12 @@ impl AppCoordinator {
         let Some((window, swipe)) = tracker.discrete(dx, &mut lookup) else {
             return false;
         };
+        if let Some((old, cancelled)) = tracker.take_dropped() {
+            lists.remove(&old);
+            enqueue(queued, old, cancelled);
+        }
         enqueue(queued, window, swipe);
+        guard.owner = Owner::default();
         drop(guard);
         self.signal.emit(HostTopics::PAGE);
         true
@@ -368,6 +342,7 @@ impl AppCoordinator {
             }
             SwipeList::Abandoned => {
                 if guard.tracker.forget(window) {
+                    guard.owner = Owner::default();
                     ardia_telemetry::counts::count("page_swipes_forgotten");
                 }
                 guard.queued.remove(window);

@@ -446,7 +446,6 @@ mod tests {
         "content/stop_breathing.rs",
         "settings/section_telemetry.rs",
         "settings/updates.rs",
-        "window/swipe_tracker.rs",
     ];
 
     fn reads_the_wall_clock(product: &str) -> bool {
