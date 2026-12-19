@@ -17,6 +17,8 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 use std::collections::HashSet;
 
+mod unchanged;
+
 pub const SESSION: &str = "session.json";
 const RECOVERY_SESSION: &str = "session-recovery.json";
 pub const DAILY_BACKUP: &str = "session-backup-";
@@ -700,6 +702,7 @@ pub struct SessionFiles {
     recovering: bool,
     premigration: Option<String>,
     next_daily_check: Millis,
+    written: crate::persistence::written::Written,
 }
 
 impl SessionFiles {
@@ -715,6 +718,7 @@ impl SessionFiles {
             recovering: false,
             premigration: None,
             next_daily_check: 0,
+            written: Default::default(),
         }
     }
 
@@ -798,15 +802,6 @@ impl SessionFiles {
         }
     }
 
-    pub fn write_session(&mut self, json: &str, now: Millis) -> Result<(), PersistError> {
-        self.write_session_with(
-            json,
-            now,
-            |dir, target, at| dir.keep_aside(target, at),
-            |dir, target, bytes| dir.write_atomic(target, bytes),
-        )
-    }
-
     fn write_session_with<F, W>(
         &mut self,
         json: &str,
@@ -845,6 +840,7 @@ impl SessionFiles {
             self.prune(MIGRATION_BACKUP, MIGRATION_BACKUPS_KEPT, &name, now);
         }
         write_primary(&self.dir, &self.target, json.as_bytes())?;
+        self.written.wrote(json.as_bytes());
         if self.target == SESSION && self.recovery_present {
             if self.keep_recovery_aside && keep_aside(&self.dir, RECOVERY_SESSION, now).is_ok() {
                 self.keep_recovery_aside = false;
@@ -911,6 +907,31 @@ mod tests {
             format!("{{\"backupAt\":{at},\"session\":{session}}}").as_bytes(),
         )
         .unwrap();
+    }
+
+    #[test]
+    fn an_unchanged_session_is_not_written_again_until_its_bytes_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = DataDir::new(dir.path());
+        let path = dir.path().join(SESSION);
+        let mut files = SessionFiles::new(data_dir.clone(), SESSION.to_owned());
+        assert!(files.write_session("{\"a\":1}", NOW).unwrap());
+        std::fs::write(&path, b"left alone").unwrap();
+        assert!(!files.write_session("{\"a\":1}", NOW).unwrap());
+        assert_eq!(std::fs::read(&path).unwrap(), b"left alone");
+        assert!(files.write_session("{\"a\":2}", NOW).unwrap());
+        assert_eq!(std::fs::read(&path).unwrap(), b"{\"a\":2}");
+        files.premigration = Some("{}".into());
+        assert!(
+            files.write_session("{\"a\":2}", NOW).unwrap(),
+            "a pending migration backup still writes"
+        );
+        assert!(data_dir.fence().close(std::time::Duration::from_secs(1)));
+        assert!(
+            files.write_session("{\"a\":2}", NOW).is_err(),
+            "a closed folder still refuses the save instead of reporting it written"
+        );
+        assert!(!files.holds("{\"a\":2}"));
     }
 
     #[test]

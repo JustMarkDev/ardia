@@ -1,0 +1,13 @@
+id: session-write-outside-session-files
+valid:
+  - "fn f(dir: &DataDir, bytes: &[u8]) { dir.write_atomic(DOWNLOADS, bytes); }"
+  - "fn f(dir: &DataDir, bytes: &[u8]) { dir.write_atomic(RECOVERY_SESSION, bytes); }"
+  - "fn f(files: &mut SessionFiles, json: &str) { files.write_session(json, 0); }"
+  - "#[cfg(test)] mod tests { fn f(dir: &DataDir) { dir.write_atomic(SESSION, b\"{}\"); } }"
+  - "#[test] fn seeds_a_session() { let dir = DataDir::new(\"x\"); dir.write_atomic(SESSION, b\"{}\"); }"
+invalid:
+  - "fn f(dir: &DataDir, bytes: &[u8]) { dir.write_atomic(SESSION, bytes); }"
+  - "fn f(dir: &DataDir, bytes: &[u8]) { dir.write_atomic(session::SESSION, bytes); }"
+  - "fn f(dir: &DataDir, bytes: &[u8]) { dir.write_atomic(crate::persistence::session::SESSION, bytes); }"
+  - "fn f(dir: &DataDir, bytes: &[u8]) { dir.write_atomic(\"session.json\", bytes); }"
+  - "fn f(dir: &DataDir, bytes: &[u8]) -> bool { dir.create_new(SESSION, bytes).unwrap_or(false) }"

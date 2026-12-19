@@ -14,80 +14,10 @@ pub const RETRY_FLOOR_MS: Millis = 1000;
 pub const MAX_CLEANED: usize = crate::closed::MAX_CLEANED;
 const HIDDEN_REPLACES_CLEANED_AFTER_MS: Millis = 24 * 60 * 60 * 1000;
 
-#[derive(Clone, Debug, Default)]
-#[cfg_attr(test, derive(PartialEq))]
-pub struct Deselected {
-    at: HashMap<std::sync::Arc<str>, Millis>,
-}
+mod deselected;
+mod times;
 
-fn family_of(t: &Tab) -> (&str, &str) {
-    (t.profile_id.as_str(), t.pin_key())
-}
-
-impl Deselected {
-    pub fn note(&mut self, s: &BrowserState, ids: &[TabId], at: Millis) {
-        if s.tabs
-            .values()
-            .any(|t| t.profile_id.as_str().contains('\u{1}'))
-        {
-            self.note_by_encoded_keys(s, ids, at);
-            return;
-        }
-        let open_families: HashSet<(&str, &str)> = s.tabs.values().map(|t| family_of(t)).collect();
-        self.at.retain(|key, _| {
-            s.tabs.contains_key(&**key)
-                || key
-                    .split_once('\u{1}')
-                    .is_some_and(|family| open_families.contains(&family))
-        });
-        let left: Vec<&Tab> = ids
-            .iter()
-            .filter_map(|id| s.tabs.get(id))
-            .map(|t| &**t)
-            .collect();
-        if left.is_empty() {
-            return;
-        }
-        let left_families: HashSet<(&str, &str)> = left.iter().map(|t| family_of(t)).collect();
-        for t in &left {
-            self.at.insert(std::sync::Arc::from(family_key(t)), at);
-        }
-        for t in s.tabs.values() {
-            if left_families.contains(&family_of(t)) {
-                self.at.insert(std::sync::Arc::from(t.id.as_str()), at);
-            }
-        }
-    }
-
-    fn note_by_encoded_keys(&mut self, s: &BrowserState, ids: &[TabId], at: Millis) {
-        let open: HashSet<String> = s
-            .tabs
-            .values()
-            .flat_map(|t| [t.id.as_str().to_owned(), family_key(t)])
-            .collect();
-        self.at.retain(|key, _| open.contains(&**key));
-        let left: HashSet<String> = ids
-            .iter()
-            .filter_map(|id| s.tabs.get(id))
-            .map(|t| family_key(t))
-            .collect();
-        if left.is_empty() {
-            return;
-        }
-        for key in &left {
-            self.at.insert(std::sync::Arc::from(key.as_str()), at);
-        }
-        for t in s.tabs.values() {
-            if left.contains(&family_key(t)) {
-                self.at.insert(std::sync::Arc::from(t.id.as_str()), at);
-            }
-        }
-    }
-
-    fn of(&self, key: &str) -> Millis {
-        self.at.get(key).copied().unwrap_or(0)
-    }
-}
+pub use deselected::Deselected;
 
 pub fn active_tab_in(
     s: &BrowserState,
@@ -123,43 +53,18 @@ pub fn deselected_tabs(s: &BrowserState, prev: &BrowserState) -> Vec<TabId> {
 }
 
 pub fn settle(next: &mut BrowserState, prev: &BrowserState, now: Millis) -> bool {
-    settle_changes(next, prev, now, false)
+    settle_changes(next, prev, now)
 }
 
-pub(crate) fn settle_changes(
-    next: &mut BrowserState,
-    prev: &BrowserState,
-    now: Millis,
-    plain: bool,
-) -> bool {
-    if !plain {
-        next.lookups.independent_tab_families = false;
-    }
+pub(crate) fn settle_changes(next: &mut BrowserState, prev: &BrowserState, now: Millis) -> bool {
     if std::sync::Arc::ptr_eq(&next.windows, &prev.windows) {
         return false;
     }
     let left = deselected_tabs(next, prev);
     if !left.is_empty() {
-        if next.lookups.independent_tab_families {
-            let deselected = std::sync::Arc::make_mut(&mut next.deselected);
-            for id in &left {
-                if let Some(tab) = next.tabs.get(id) {
-                    deselected
-                        .at
-                        .insert(std::sync::Arc::from(family_key(tab)), now);
-                    deselected.at.insert(std::sync::Arc::from(id.as_str()), now);
-                }
-            }
-        } else {
-            let mut deselected = (*next.deselected).clone();
-            deselected.note(next, &left, now);
-            next.deselected = std::sync::Arc::new(deselected);
-            next.lookups.independent_tab_families = plain
-                && next
-                    .tabs
-                    .values()
-                    .all(|t| t.pin_key.is_none() && !t.profile_id.as_str().contains('\u{1}'));
-        }
+        let mut deselected = (*next.deselected).clone();
+        deselected.note(next, &left, now);
+        next.deselected = std::sync::Arc::new(deselected);
     }
     let gone = next
         .closed

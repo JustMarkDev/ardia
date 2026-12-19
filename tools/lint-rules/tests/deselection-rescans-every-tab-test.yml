@@ -1,0 +1,11 @@
+id: deselection-rescans-every-tab
+valid:
+  - "impl Families { fn of(tabs: &TabMap) -> Self { for t in tabs.values() {} todo!() } }"
+  - "impl Deselected { fn note_fully(&mut self, s: &BrowserState) { s.tabs.values().any(|t| t.pinned()); } }"
+  - "impl Deselected { fn note_by_encoded_keys(&mut self, s: &BrowserState) { for t in s.tabs.values() {} } }"
+  - "impl Deselected { fn note_within(&mut self, f: &Families, s: &BrowserState, ids: &[TabId]) { for t in ids.iter().filter_map(|id| s.tabs.get(id)) {} } }"
+  - "#[cfg(test)] mod tests { fn f(s: &BrowserState) { s.tabs.values().count(); } }"
+invalid:
+  - "impl Deselected { fn note_within(&mut self, s: &BrowserState) { for t in s.tabs.values() {} } }"
+  - "impl Deselected { fn note(&mut self, s: &BrowserState) { let open: Vec<_> = s.tabs.iter().collect(); } }"
+  - "impl Families { fn fit(&self, tabs: &TabMap) -> bool { tabs.keys().all(|id| self.tabs.contains_key(id)) } }"

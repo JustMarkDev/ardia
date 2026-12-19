@@ -119,6 +119,7 @@ struct SaveQueue {
     closed: bool,
     held: bool,
     saves: u64,
+    session_writes: u64,
     download_progress_saved: u64,
     download_history: DownloadHistoryWrites,
     pin_backups: PinBackupStats,
@@ -762,6 +763,10 @@ impl BrowserStore {
         self.shared.queue.lock().saves
     }
 
+    pub fn session_writes(&self) -> u64 {
+        self.shared.queue.lock().session_writes
+    }
+
     pub fn download_history_writes(&self) -> DownloadHistoryWrites {
         self.shared.queue.lock().download_history
     }
@@ -904,6 +909,7 @@ struct SaveOutcome {
     downloads_written: Option<usize>,
     pin_backup: PinBackupOutcome,
     pin_backup_failed: bool,
+    session_written: bool,
 }
 
 mod download_progress;
@@ -986,6 +992,7 @@ fn save_until_shutdown(shared: &Shared, mut files: SessionFiles, mut pin_guard: 
                 downloads_written: None,
                 pin_backup: PinBackupOutcome::None,
                 pin_backup_failed: false,
+                session_written: false,
             });
             *shared.last_error.lock() = outcome.error.clone();
             (outcome, progress)
@@ -996,6 +1003,7 @@ fn save_until_shutdown(shared: &Shared, mut files: SessionFiles, mut pin_guard: 
                 downloads_written: None,
                 pin_backup: PinBackupOutcome::None,
                 pin_backup_failed: false,
+                session_written: false,
             };
             (outcome, 0)
         };
@@ -1024,6 +1032,9 @@ fn save_until_shutdown(shared: &Shared, mut files: SessionFiles, mut pin_guard: 
         }
         if dirty.any() {
             queue.saves += 1;
+        }
+        if outcome.session_written {
+            queue.session_writes += 1;
         }
         queue.flush_done = queue.flush_done.max(ticket);
         if outcome.failed.any() {

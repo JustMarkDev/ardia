@@ -3,6 +3,7 @@ pub mod guard;
 pub mod migrations;
 pub mod pin_guard;
 pub mod session;
+pub(crate) mod written;
 
 #[cfg(unix)]
 #[path = "unix.rs"]

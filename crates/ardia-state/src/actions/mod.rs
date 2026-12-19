@@ -1121,7 +1121,7 @@ impl BrowserState {
         plain: bool,
     ) -> Outcome {
         let next = self;
-        if crate::auto_clean_up::settle_changes(next, prev, now, plain) {
+        if crate::auto_clean_up::settle_changes(next, prev, now) {
             out.changes.note(Topics::CLOSED, false);
         }
         if let Some(groups) = crate::shown_tabs::settle_shown_tabs(next, prev) {

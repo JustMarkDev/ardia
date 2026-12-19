@@ -1,0 +1,20 @@
+id: deselection-rescans-every-tab
+language: rust
+severity: error
+message: "walks every tab while noting a deselection, which a tab switch runs each time: at 500 tabs it is most of the switch"
+note: "Answer from the family index (Families::members) after Families::fit confirms it still matches the tabs; only the full rebuild (note_fully, note_by_encoded_keys, Families::of) may walk every tab."
+files:
+  - crates/ardia-state/src/auto_clean_up/deselected.rs
+rule:
+  all:
+    - kind: call_expression
+      regex: '(^|\.)tabs\s*\.\s*(values|iter|keys|values_mut|iter_mut|into_values)\(\)$'
+    - not:
+        inside:
+          stopBy: end
+          kind: function_item
+          has:
+            field: name
+            regex: ^(note_fully|note_by_encoded_keys|of)$
+    - not:
+        matches: in-test-code

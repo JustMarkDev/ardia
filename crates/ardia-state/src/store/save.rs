@@ -14,6 +14,7 @@ pub(super) fn save_dirty(
     let mut downloads_written = None;
     let mut pin_backup = PinBackupOutcome::None;
     let mut pin_backup_failed = false;
+    let mut session_written = false;
     let mut note = |ok: Result<(), String>, flag: &mut bool| {
         if let Err(e) = ok {
             *flag = true;
@@ -32,7 +33,8 @@ pub(super) fn save_dirty(
                 pin_backup = outcome;
                 let json = state.session_json();
                 match files.write_session(&json, now) {
-                    Ok(()) => {
+                    Ok(wrote) => {
+                        session_written = wrote;
                         if !unchanged {
                             pin_guard.commit(Arc::clone(state));
                             pin_guard.saved_revision = revision;
@@ -100,5 +102,6 @@ pub(super) fn save_dirty(
         downloads_written,
         pin_backup,
         pin_backup_failed,
+        session_written,
     }
 }

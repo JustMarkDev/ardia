@@ -1,0 +1,26 @@
+id: session-write-outside-session-files
+language: rust
+severity: error
+message: "writes session.json without SessionFiles, so its record of the bytes on disk goes stale and a later save it skips as unchanged can leave this write in place"
+note: "Save the session through SessionFiles::write_session (or BrowserStore), which writes it and remembers the bytes in one place."
+files:
+  - crates/**/src/**/*.rs
+ignores:
+  - crates/ardia-state/src/persistence/session.rs
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - crates/**/test_support.rs
+  - third_party/**
+rule:
+  all:
+    - any:
+        - pattern: $DIR.write_atomic($NAME, $BYTES)
+        - pattern: $DIR.create_new($NAME, $BYTES)
+    - has:
+        field: arguments
+        has:
+          nthChild: 1
+          regex: '^((\w+::)*SESSION|"session\.json")$'
+    - not:
+        matches: in-test-code
