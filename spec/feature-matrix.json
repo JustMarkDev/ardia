@@ -1,0 +1,1752 @@
+{
+  "version": 1,
+  "trackingIssue": 11724,
+  "statusLegend": {
+    "shared": "Implemented in shared Rust core and wired on this platform",
+    "implemented": "Implemented natively on this platform",
+    "desktop-only:<reason>": "Intentionally desktop-only with explicit justification",
+    "tracked:#N": "Not yet on this platform; tracked by an open GitHub issue #N"
+  },
+  "features": {
+    "adaptive-dark-mode": {
+      "title": "Adaptive Dark Mode (Night Shade)",
+      "core": "ardia-browsing-core",
+      "desktop": "shared",
+      "iphone": "shared",
+      "android": "shared"
+    },
+    "air-traffic-control": {
+      "title": "Air Traffic Control link routing",
+      "core": "ardia-browsing-core",
+      "desktop": "shared",
+      "iphone": "shared",
+      "android": "shared"
+    },
+    "auto-archive-tabs": {
+      "title": "Auto-archive inactive tabs",
+      "core": "ardia-browsing-core",
+      "desktop": "shared",
+      "iphone": "shared",
+      "android": "shared"
+    },
+    "bookmarks": {
+      "title": "Bookmarks",
+      "core": "ardia-mobile-store",
+      "desktop": "implemented",
+      "iphone": "shared",
+      "android": "shared"
+    },
+    "cloud-sync": {
+      "title": "Encrypted E2E sync (Spaces, Tabs, History, Bookmarks, Logins)",
+      "core": "ardia-sync-merge, ardia-sync-protocol",
+      "desktop": "shared",
+      "iphone": "shared",
+      "android": "shared"
+    },
+    "content-blocking": {
+      "title": "Ad, tracker, and cookie banner blocking",
+      "core": "ardia-content-rules",
+      "desktop": "implemented",
+      "iphone": "shared",
+      "android": "shared"
+    },
+    "custom-site-searches": {
+      "title": "Custom site searches & bangs",
+      "core": "ardia-omnibox",
+      "desktop": "shared",
+      "iphone": "shared",
+      "android": "shared"
+    },
+    "downloads": {
+      "title": "Downloads manager",
+      "core": "ardia-mobile-store",
+      "desktop": "implemented",
+      "iphone": "shared",
+      "android": "shared"
+    },
+    "duplicate-tabs": {
+      "title": "Duplicate tab detection",
+      "core": "ardia-browsing-core",
+      "desktop": "shared",
+      "iphone": "shared",
+      "android": "shared"
+    },
+    "element-zap": {
+      "title": "Hide Distracting Items (Element Zap)",
+      "core": "ardia-mobile-store",
+      "desktop": "implemented",
+      "iphone": "shared",
+      "android": "shared"
+    },
+    "find-in-page": {
+      "title": "Find in Page",
+      "core": "platform-native",
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "implemented"
+    },
+    "history": {
+      "title": "Browsing history",
+      "core": "ardia-browsing-core, ardia-mobile-store",
+      "desktop": "shared",
+      "iphone": "shared",
+      "android": "shared"
+    },
+    "incognito": {
+      "title": "Incognito / Private browsing",
+      "core": "ardia-mobile-store",
+      "desktop": "implemented",
+      "iphone": "shared",
+      "android": "shared"
+    },
+    "link-peek": {
+      "title": "Link Peek overlay",
+      "core": "platform-native",
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "implemented"
+    },
+    "media-mini-player": {
+      "title": "Media Mini Player & background audio",
+      "core": "platform-native",
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "implemented"
+    },
+    "omnibox": {
+      "title": "Omnibox URL safety, ranking, and inline completion",
+      "core": "ardia-omnibox",
+      "desktop": "shared",
+      "iphone": "shared",
+      "android": "shared"
+    },
+    "page-translation": {
+      "title": "Page translation",
+      "core": "platform-native",
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "implemented"
+    },
+    "password-autofill": {
+      "title": "Synced password vault and autofill",
+      "core": "ardia-sync-merge, ardia-crypto",
+      "desktop": "shared",
+      "iphone": "shared",
+      "android": "shared"
+    },
+    "picture-in-picture": {
+      "title": "Automatic Picture in Picture on tab switch",
+      "core": "platform-native",
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "tracked:#11988"
+    },
+    "reader-mode": {
+      "title": "Reader Mode",
+      "core": "platform-native",
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "implemented"
+    },
+    "reading-list": {
+      "title": "Reading List",
+      "core": "ardia-mobile-store",
+      "desktop": "tracked:#11987",
+      "iphone": "shared",
+      "android": "shared"
+    },
+    "spaces": {
+      "title": "Spaces / Profiles",
+      "core": "ardia-sync-merge, ardia-mobile-store",
+      "desktop": "shared",
+      "iphone": "shared",
+      "android": "shared"
+    },
+    "tab-groups-and-tidy": {
+      "title": "Tab groups and Tidy Tabs",
+      "core": "ardia-mobile-store",
+      "desktop": "implemented",
+      "iphone": "shared",
+      "android": "shared"
+    },
+    "themes": {
+      "title": "Space and custom themes",
+      "core": "ardia-theme, ardia-browsing-core",
+      "desktop": "shared",
+      "iphone": "shared",
+      "android": "shared"
+    }
+  },
+  "settings": {
+    "adaptTextToColor": {
+      "desktop": "shared",
+      "iphone": "shared",
+      "android": "shared",
+      "mobileBasis": "shared-ardia-theme-ink"
+    },
+    "adaptiveDarkMode": {
+      "desktop": "shared",
+      "iphone": "shared",
+      "android": "shared",
+      "mobileKey": "browsing.nightShade"
+    },
+    "adaptiveDarkModeSites": {
+      "desktop": "shared",
+      "iphone": "shared",
+      "android": "shared",
+      "mobileKey": "browsing.adaptiveDarkSites"
+    },
+    "addressBar": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "addressBarAction": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "addressBarButtons": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "afterClosingTab": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "allowJavaScriptFromAppleEvents": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-cli-and-automation",
+      "android": "desktop-only:desktop-cli-and-automation"
+    },
+    "appIconTintWithTheme": {
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "implemented",
+      "mobileBasis": "alternate-app-icon-tint"
+    },
+    "appLinksFirst": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "appearance": {
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "implemented",
+      "mobileKey": "settings.schemeChoice"
+    },
+    "autoGroupMeetingTabs": {
+      "desktop": "implemented",
+      "iphone": "tracked:#11987",
+      "android": "tracked:#11987"
+    },
+    "autoHideTabs": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-specific-preference",
+      "android": "desktop-only:desktop-specific-preference"
+    },
+    "autoPictureInPicture": {
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "tracked:#11988",
+      "mobileKey": "media.autoPictureInPicture"
+    },
+    "balancedTopApps": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "batterySaverWhen": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-session-and-resource-policy",
+      "android": "desktop-only:desktop-session-and-resource-policy"
+    },
+    "blockAutoplayEverywhere": {
+      "desktop": "implemented",
+      "iphone": "tracked:#11987",
+      "android": "tracked:#11987"
+    },
+    "blockNotificationRequests": {
+      "desktop": "implemented",
+      "iphone": "tracked:#11987",
+      "android": "tracked:#11987"
+    },
+    "bookmarksBar": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "bookmarksImportDismissed": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "borderlessMode": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-windowing",
+      "android": "desktop-only:desktop-windowing"
+    },
+    "busyTabWarnings": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-session-and-resource-policy",
+      "android": "desktop-only:desktop-session-and-resource-policy"
+    },
+    "cleanUpInactiveTabsAfterMinutes": {
+      "desktop": "shared",
+      "iphone": "shared",
+      "android": "shared",
+      "mobileKey": "tabs.autoArchiveInterval"
+    },
+    "cliControl": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-cli-and-automation",
+      "android": "desktop-only:desktop-cli-and-automation"
+    },
+    "cliPrivateWindows": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-windowing",
+      "android": "desktop-only:desktop-windowing"
+    },
+    "closedTopAppTiles": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "cmdClickCreatesTabGroup": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
+      "android": "desktop-only:desktop-pointer-and-keyboard-ux"
+    },
+    "commandBarHistory": {
+      "desktop": "shared",
+      "iphone": "shared",
+      "android": "shared",
+      "mobileBasis": "built-in-omnibox-history"
+    },
+    "commandBarPlacement": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
+      "android": "desktop-only:desktop-pointer-and-keyboard-ux"
+    },
+    "commandBarStart": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
+      "android": "desktop-only:desktop-pointer-and-keyboard-ux"
+    },
+    "commandScrollZoom": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
+      "android": "desktop-only:desktop-pointer-and-keyboard-ux"
+    },
+    "compactToolbar": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "containerIndicator": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "copyUrlHintsShown": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
+      "android": "desktop-only:desktop-pointer-and-keyboard-ux"
+    },
+    "customSearchEngines": {
+      "desktop": "shared",
+      "iphone": "tracked:#11986",
+      "android": "tracked:#11986"
+    },
+    "customSearchUrl": {
+      "desktop": "implemented",
+      "iphone": "tracked:#11986",
+      "android": "tracked:#11986"
+    },
+    "customSiteSearches": {
+      "desktop": "shared",
+      "iphone": "shared",
+      "android": "shared",
+      "mobileKey": "search.customSiteSearches"
+    },
+    "defaultPageZoom": {
+      "desktop": "implemented",
+      "iphone": "tracked:#11987",
+      "android": "tracked:#11987"
+    },
+    "defaultProfileId": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "developerModeSites": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-extensions",
+      "android": "desktop-only:desktop-extensions"
+    },
+    "dragWindowFromAnySite": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-windowing",
+      "android": "desktop-only:desktop-windowing"
+    },
+    "elementOutlines": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
+      "android": "desktop-only:desktop-pointer-and-keyboard-ux"
+    },
+    "engineMode": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-dual-engine",
+      "android": "desktop-only:desktop-dual-engine"
+    },
+    "engineSwitchAsksAboutUnsavedWork": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-dual-engine",
+      "android": "desktop-only:desktop-dual-engine"
+    },
+    "engineSwitchCarriesSiteData": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-dual-engine",
+      "android": "desktop-only:desktop-dual-engine"
+    },
+    "engineSwitchKeepsPage": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-dual-engine",
+      "android": "desktop-only:desktop-dual-engine"
+    },
+    "extendWebsiteColor": {
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "implemented",
+      "mobileKey": "settings.barMatchesPage"
+    },
+    "extensionSearchEngines": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-extensions",
+      "android": "desktop-only:desktop-extensions"
+    },
+    "extensionSidePanelWidth": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-extensions",
+      "android": "desktop-only:desktop-extensions"
+    },
+    "fadeUnloadedTabs": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "folderStyle": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "glassTintAmount": {
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "desktop-only:liquid-glass-apple-only",
+      "mobileKey": "settings.glassClarity"
+    },
+    "glassTintWithTheme": {
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "desktop-only:liquid-glass-apple-only",
+      "mobileKey": "settings.barTint"
+    },
+    "hideToolbarWhileScrolling": {
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "implemented",
+      "mobileKey": "settings.collapseBottomBar"
+    },
+    "interfaceScale": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
+      "android": "desktop-only:desktop-pointer-and-keyboard-ux"
+    },
+    "interfaceStyle": {
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "implemented",
+      "mobileKey": "settings.interfaceStyle"
+    },
+    "keepActiveSites": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-session-and-resource-policy",
+      "android": "desktop-only:desktop-session-and-resource-policy"
+    },
+    "language": {
+      "desktop": "implemented",
+      "iphone": "tracked:#11986",
+      "android": "tracked:#11986"
+    },
+    "launchActions": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-session-and-resource-policy",
+      "android": "desktop-only:desktop-session-and-resource-policy"
+    },
+    "littleArdiaOpensNewTabLinks": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-little-ardia",
+      "android": "desktop-only:desktop-little-ardia"
+    },
+    "littleArdiaShortcutFromAnyApp": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-little-ardia",
+      "android": "desktop-only:desktop-little-ardia"
+    },
+    "littleArdiaSize": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-little-ardia",
+      "android": "desktop-only:desktop-little-ardia"
+    },
+    "liveFolderIcon": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "loadProfilesWhenOpened": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-session-and-resource-policy",
+      "android": "desktop-only:desktop-session-and-resource-policy"
+    },
+    "memorySaver": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-session-and-resource-policy",
+      "android": "desktop-only:desktop-session-and-resource-policy"
+    },
+    "memorySaverMode": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-session-and-resource-policy",
+      "android": "desktop-only:desktop-session-and-resource-policy"
+    },
+    "middleClickAutoscroll": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
+      "android": "desktop-only:desktop-pointer-and-keyboard-ux"
+    },
+    "minimalismMode": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "minimalismPinnedIcons": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "mouseButtonsSwitchProfiles": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
+      "android": "desktop-only:desktop-pointer-and-keyboard-ux"
+    },
+    "mouseGestures": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
+      "android": "desktop-only:desktop-pointer-and-keyboard-ux"
+    },
+    "mouseShortcuts": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
+      "android": "desktop-only:desktop-pointer-and-keyboard-ux"
+    },
+    "mutedSites": {
+      "desktop": "implemented",
+      "iphone": "tracked:#11987",
+      "android": "tracked:#11987"
+    },
+    "neverTranslateSites": {
+      "desktop": "implemented",
+      "iphone": "tracked:#11986",
+      "android": "tracked:#11986"
+    },
+    "newTabButtonPosition": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "newTabLinksOpenIn": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-session-and-resource-policy",
+      "android": "desktop-only:desktop-session-and-resource-policy"
+    },
+    "newTabOpens": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "newTabPosition": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "newTabUrl": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "offerWebKitForProtectedVideo": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-dual-engine",
+      "android": "desktop-only:desktop-dual-engine"
+    },
+    "omniboxProviders": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-session-and-resource-policy",
+      "android": "desktop-only:desktop-session-and-resource-policy"
+    },
+    "openLinksInApps": {
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "implemented",
+      "mobileKey": "browsing.appLinks"
+    },
+    "openLinksInLittleArdia": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-little-ardia",
+      "android": "desktop-only:desktop-little-ardia"
+    },
+    "optShiftClickOpensInGroup": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
+      "android": "desktop-only:desktop-pointer-and-keyboard-ux"
+    },
+    "pageEngine": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-dual-engine",
+      "android": "desktop-only:desktop-dual-engine"
+    },
+    "pageFrame": {
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "implemented",
+      "mobileKey": "browsing.pageBorder"
+    },
+    "pageFrameZeroInFullScreen": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-windowing",
+      "android": "desktop-only:desktop-windowing"
+    },
+    "pageFrameZeroWhenTabsHidden": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-windowing",
+      "android": "desktop-only:desktop-windowing"
+    },
+    "pageScrollBars": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
+      "android": "desktop-only:desktop-pointer-and-keyboard-ux"
+    },
+    "peekButtons": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
+      "android": "desktop-only:desktop-pointer-and-keyboard-ux"
+    },
+    "peekLinksToOtherSites": {
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "implemented",
+      "mobileBasis": "built-in-link-peek"
+    },
+    "peekModifier": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
+      "android": "desktop-only:desktop-pointer-and-keyboard-ux"
+    },
+    "pinnedTabsReopenAtPinnedUrl": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "pipClosePausesVideo": {
+      "desktop": "implemented",
+      "iphone": "tracked:#11988",
+      "android": "tracked:#11988"
+    },
+    "playingNowAcrossProfiles": {
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "implemented",
+      "mobileKey": "media.miniPlayerEverySpace"
+    },
+    "popupsOpenAsTabs": {
+      "desktop": "implemented",
+      "iphone": "tracked:#11987",
+      "android": "tracked:#11987"
+    },
+    "pressMotion": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
+      "android": "desktop-only:desktop-pointer-and-keyboard-ux"
+    },
+    "protectedVideoInWebKit": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-dual-engine",
+      "android": "desktop-only:desktop-dual-engine"
+    },
+    "readerFont": {
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "implemented",
+      "mobileKey": "reader.serif"
+    },
+    "readerTextSize": {
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "implemented",
+      "mobileKey": "reader.sizeStep"
+    },
+    "restoreSession": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-session-and-resource-policy",
+      "android": "desktop-only:desktop-session-and-resource-policy"
+    },
+    "restoreTabsUnloaded": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-session-and-resource-policy",
+      "android": "desktop-only:desktop-session-and-resource-policy"
+    },
+    "searchEngine": {
+      "desktop": "shared",
+      "iphone": "shared",
+      "android": "shared",
+      "mobileKey": "browsing.searchEngine"
+    },
+    "searchSuggestions": {
+      "desktop": "shared",
+      "iphone": "shared",
+      "android": "shared",
+      "mobileKey": "browsing.searchSuggestions"
+    },
+    "selectedTabGlow": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "selectedTopApp": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "separateDownloadFolders": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-session-and-resource-policy",
+      "android": "desktop-only:desktop-session-and-resource-policy"
+    },
+    "shareTabsAcrossWindows": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-windowing",
+      "android": "desktop-only:desktop-windowing"
+    },
+    "shortcuts": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
+      "android": "desktop-only:desktop-pointer-and-keyboard-ux"
+    },
+    "showBookmarks": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "showClearButton": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "showCliPill": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-specific-preference",
+      "android": "desktop-only:desktop-specific-preference"
+    },
+    "showFullUrl": {
+      "desktop": "implemented",
+      "iphone": "tracked:#11986",
+      "android": "tracked:#11986"
+    },
+    "showFullUrlInTabHoverMenu": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
+      "android": "desktop-only:desktop-pointer-and-keyboard-ux"
+    },
+    "showProfileDots": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "showSelectionSearch": {
+      "desktop": "implemented",
+      "iphone": "tracked:#11986",
+      "android": "tracked:#11986"
+    },
+    "showSidebarButton": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "showTabHoverMenu": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
+      "android": "desktop-only:desktop-pointer-and-keyboard-ux"
+    },
+    "showTabMenuButton": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-specific-preference",
+      "android": "desktop-only:desktop-specific-preference"
+    },
+    "showTopAppBadges": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "showUnreadCounts": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "sidebarMediaControls": {
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "implemented",
+      "mobileKey": "media.miniPlayer"
+    },
+    "sidebarSide": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "sidebarTextContrast": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "sidebarTextSize": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "sidebarWidth": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "sleepUnusedTabsAfter": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-session-and-resource-policy",
+      "android": "desktop-only:desktop-session-and-resource-policy"
+    },
+    "slidingTabHighlight": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "spacesFollowAppearance": {
+      "desktop": "shared",
+      "iphone": "shared",
+      "android": "shared",
+      "mobileKey": "settings.schemeChoice"
+    },
+    "splitLinkModifier": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
+      "android": "desktop-only:desktop-pointer-and-keyboard-ux"
+    },
+    "strikeSleepingTabs": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "suggestCleanUp": {
+      "desktop": "implemented",
+      "iphone": "tracked:#11987",
+      "android": "tracked:#11987"
+    },
+    "swipeBetweenTabs": {
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "implemented",
+      "mobileBasis": "built-in-bar-tab-swipe"
+    },
+    "tabCornerRadius": {
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "implemented",
+      "mobileKey": "browsing.pageCornerRadius"
+    },
+    "tabHold": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
+      "android": "desktop-only:desktop-pointer-and-keyboard-ux"
+    },
+    "tabLayout": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "tabReorderHaptics": {
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "tracked:#11987",
+      "mobileBasis": "built-in-iphone-haptics"
+    },
+    "tabStripMode": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "tabSwitcherOrder": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "tabSwitcherProfiles": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "tabSwitcherView": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "tidyTabs": {
+      "desktop": "shared",
+      "iphone": "shared",
+      "android": "shared",
+      "mobileBasis": "built-in-tab-groups"
+    },
+    "topAppFolders": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "undoReopensClosedTab": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
+      "android": "desktop-only:desktop-pointer-and-keyboard-ux"
+    },
+    "unloadProfilesAfter": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-session-and-resource-policy",
+      "android": "desktop-only:desktop-session-and-resource-policy"
+    },
+    "unreadHiddenSites": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "videoUpscaling": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-dual-engine",
+      "android": "desktop-only:desktop-dual-engine"
+    },
+    "warnBeforeClosingLastTab": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "warnBeforeClosingTabGroup": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "warnBeforeClosingWindow": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-windowing",
+      "android": "desktop-only:desktop-windowing"
+    },
+    "warnBeforeMovingTabsToProfile": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-specific-preference",
+      "android": "desktop-only:desktop-specific-preference"
+    },
+    "warnBeforeQuitting": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-windowing",
+      "android": "desktop-only:desktop-windowing"
+    },
+    "webKitFraudWarnings": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-dual-engine",
+      "android": "desktop-only:desktop-dual-engine"
+    },
+    "websiteEngines": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-dual-engine",
+      "android": "desktop-only:desktop-dual-engine"
+    },
+    "windowButtons": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-windowing",
+      "android": "desktop-only:desktop-windowing"
+    }
+  },
+  "commands": {
+    "addBookmarkToFolder": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-desktop-tabs",
+      "android": "desktop-only:desktop-sidebar-and-desktop-tabs"
+    },
+    "addExtension": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-extensions-and-plugins",
+      "android": "desktop-only:desktop-extensions-and-plugins"
+    },
+    "addFolderToSidebar": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-desktop-tabs",
+      "android": "desktop-only:desktop-sidebar-and-desktop-tabs"
+    },
+    "autofill": {
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "implemented"
+    },
+    "back": {
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "implemented"
+    },
+    "bookmarkAllTabs": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-specific-command",
+      "android": "desktop-only:desktop-specific-command"
+    },
+    "bookmarkPage": {
+      "desktop": "shared",
+      "iphone": "shared",
+      "android": "shared"
+    },
+    "capture": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-workflow-command",
+      "android": "desktop-only:desktop-workflow-command"
+    },
+    "captureFullPage": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-workflow-command",
+      "android": "desktop-only:desktop-workflow-command"
+    },
+    "captureVisiblePage": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-workflow-command",
+      "android": "desktop-only:desktop-workflow-command"
+    },
+    "caretBrowsing": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-specific-command",
+      "android": "desktop-only:desktop-specific-command"
+    },
+    "cast": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-specific-command",
+      "android": "desktop-only:desktop-specific-command"
+    },
+    "changeTabIcon": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-specific-command",
+      "android": "desktop-only:desktop-specific-command"
+    },
+    "cleanUpTabs": {
+      "desktop": "shared",
+      "iphone": "shared",
+      "android": "shared"
+    },
+    "clearBrowsingData": {
+      "desktop": "shared",
+      "iphone": "shared",
+      "android": "shared"
+    },
+    "clearRecentlyClosed": {
+      "desktop": "shared",
+      "iphone": "shared",
+      "android": "shared"
+    },
+    "closeAllTabs": {
+      "desktop": "shared",
+      "iphone": "shared",
+      "android": "shared"
+    },
+    "closeDuplicateTabs": {
+      "desktop": "shared",
+      "iphone": "shared",
+      "android": "shared"
+    },
+    "closePeek": {
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "implemented"
+    },
+    "closeTab": {
+      "desktop": "shared",
+      "iphone": "shared",
+      "android": "shared"
+    },
+    "closeTabGroup": {
+      "desktop": "shared",
+      "iphone": "shared",
+      "android": "shared"
+    },
+    "copyDiagnostics": {
+      "desktop": "implemented",
+      "iphone": "tracked:#11987",
+      "android": "tracked:#11987"
+    },
+    "copyLastFreeze": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-specific-command",
+      "android": "desktop-only:desktop-specific-command"
+    },
+    "copyUrl": {
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "implemented"
+    },
+    "copyUrlAsMarkdown": {
+      "desktop": "implemented",
+      "iphone": "tracked:#11987",
+      "android": "tracked:#11987"
+    },
+    "devTools": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-devtools-and-engine",
+      "android": "desktop-only:desktop-devtools-and-engine"
+    },
+    "downloads": {
+      "desktop": "shared",
+      "iphone": "shared",
+      "android": "shared"
+    },
+    "duplicateTab": {
+      "desktop": "shared",
+      "iphone": "shared",
+      "android": "shared"
+    },
+    "emailPageLocation": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-specific-command",
+      "android": "desktop-only:desktop-specific-command"
+    },
+    "exportBookmarks": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-specific-command",
+      "android": "desktop-only:desktop-specific-command"
+    },
+    "findAndReplace": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-specific-command",
+      "android": "desktop-only:desktop-specific-command"
+    },
+    "findInPage": {
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "implemented"
+    },
+    "findNext": {
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "implemented"
+    },
+    "findPrevious": {
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "implemented"
+    },
+    "focusCommandBar": {
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "implemented"
+    },
+    "focusNextPane": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-windowing-and-splits",
+      "android": "desktop-only:desktop-windowing-and-splits"
+    },
+    "focusPreviousPane": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-windowing-and-splits",
+      "android": "desktop-only:desktop-windowing-and-splits"
+    },
+    "forceReload": {
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "implemented"
+    },
+    "forward": {
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "implemented"
+    },
+    "hideElement": {
+      "desktop": "shared",
+      "iphone": "shared",
+      "android": "shared"
+    },
+    "importBrowserData": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-specific-command",
+      "android": "desktop-only:desktop-specific-command"
+    },
+    "inspectElements": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-specific-command",
+      "android": "desktop-only:desktop-specific-command"
+    },
+    "installPageAsApp": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-specific-command",
+      "android": "desktop-only:desktop-specific-command"
+    },
+    "javaScriptConsole": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-specific-command",
+      "android": "desktop-only:desktop-specific-command"
+    },
+    "jumpToSelection": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-specific-command",
+      "android": "desktop-only:desktop-specific-command"
+    },
+    "keyboardShortcuts": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-specific-command",
+      "android": "desktop-only:desktop-specific-command"
+    },
+    "manageBookmarks": {
+      "desktop": "shared",
+      "iphone": "shared",
+      "android": "shared"
+    },
+    "manageExtensions": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-extensions-and-plugins",
+      "android": "desktop-only:desktop-extensions-and-plugins"
+    },
+    "managePlugins": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-extensions-and-plugins",
+      "android": "desktop-only:desktop-extensions-and-plugins"
+    },
+    "mergeAllWindows": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-windowing-and-splits",
+      "android": "desktop-only:desktop-windowing-and-splits"
+    },
+    "moveSplitPaneDown": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-windowing-and-splits",
+      "android": "desktop-only:desktop-windowing-and-splits"
+    },
+    "moveSplitPaneLeft": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-windowing-and-splits",
+      "android": "desktop-only:desktop-windowing-and-splits"
+    },
+    "moveSplitPaneRight": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-windowing-and-splits",
+      "android": "desktop-only:desktop-windowing-and-splits"
+    },
+    "moveSplitPaneUp": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-windowing-and-splits",
+      "android": "desktop-only:desktop-windowing-and-splits"
+    },
+    "moveTabDown": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-specific-command",
+      "android": "desktop-only:desktop-specific-command"
+    },
+    "moveTabToProfile": {
+      "desktop": "shared",
+      "iphone": "shared",
+      "android": "shared"
+    },
+    "moveTabToWindow": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-windowing-and-splits",
+      "android": "desktop-only:desktop-windowing-and-splits"
+    },
+    "moveTabUp": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-specific-command",
+      "android": "desktop-only:desktop-specific-command"
+    },
+    "newGroupWithTabs": {
+      "desktop": "shared",
+      "iphone": "shared",
+      "android": "shared"
+    },
+    "newIncognitoWindow": {
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "implemented"
+    },
+    "newLittleArdia": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-little-ardia",
+      "android": "desktop-only:desktop-little-ardia"
+    },
+    "newProfile": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-specific-command",
+      "android": "desktop-only:desktop-specific-command"
+    },
+    "newTab": {
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "implemented"
+    },
+    "newTabInGroup": {
+      "desktop": "shared",
+      "iphone": "shared",
+      "android": "shared"
+    },
+    "newWindow": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-windowing-and-splits",
+      "android": "desktop-only:desktop-windowing-and-splits"
+    },
+    "nextProfile": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-specific-command",
+      "android": "desktop-only:desktop-specific-command"
+    },
+    "nextTab": {
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "implemented"
+    },
+    "openBookmark": {
+      "desktop": "shared",
+      "iphone": "shared",
+      "android": "shared"
+    },
+    "openExtension": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-extensions-and-plugins",
+      "android": "desktop-only:desktop-extensions-and-plugins"
+    },
+    "openFile": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-specific-command",
+      "android": "desktop-only:desktop-specific-command"
+    },
+    "openInApp": {
+      "desktop": "implemented",
+      "iphone": "tracked:#8377",
+      "android": "implemented"
+    },
+    "openPeekAsTab": {
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "implemented"
+    },
+    "openProfileMenu": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-desktop-tabs",
+      "android": "desktop-only:desktop-sidebar-and-desktop-tabs"
+    },
+    "openSettings": {
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "implemented"
+    },
+    "openSplitPane": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-windowing-and-splits",
+      "android": "desktop-only:desktop-windowing-and-splits"
+    },
+    "openSplitPaneBelow": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-windowing-and-splits",
+      "android": "desktop-only:desktop-windowing-and-splits"
+    },
+    "pinExtensions": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-extensions-and-plugins",
+      "android": "desktop-only:desktop-extensions-and-plugins"
+    },
+    "pluginInspector": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-extensions-and-plugins",
+      "android": "desktop-only:desktop-extensions-and-plugins"
+    },
+    "previousProfile": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-specific-command",
+      "android": "desktop-only:desktop-specific-command"
+    },
+    "previousTab": {
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "implemented"
+    },
+    "print": {
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "tracked:#11988"
+    },
+    "printWithSystemDialog": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-specific-command",
+      "android": "desktop-only:desktop-specific-command"
+    },
+    "releaseNotes": {
+      "desktop": "implemented",
+      "iphone": "tracked:#11987",
+      "android": "tracked:#11987"
+    },
+    "reload": {
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "implemented"
+    },
+    "renameTab": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-specific-command",
+      "android": "desktop-only:desktop-specific-command"
+    },
+    "reopenClosedTab": {
+      "desktop": "shared",
+      "iphone": "shared",
+      "android": "shared"
+    },
+    "reopenClosedWindow": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-windowing-and-splits",
+      "android": "desktop-only:desktop-windowing-and-splits"
+    },
+    "reportProblem": {
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "implemented"
+    },
+    "restoreArcFolders": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-desktop-tabs",
+      "android": "desktop-only:desktop-sidebar-and-desktop-tabs"
+    },
+    "restoreClosed": {
+      "desktop": "shared",
+      "iphone": "shared",
+      "android": "shared"
+    },
+    "returnToPinnedUrl": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-desktop-tabs",
+      "android": "desktop-only:desktop-sidebar-and-desktop-tabs"
+    },
+    "savePage": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-specific-command",
+      "android": "desktop-only:desktop-specific-command"
+    },
+    "searchTabs": {
+      "desktop": "shared",
+      "iphone": "shared",
+      "android": "shared"
+    },
+    "searchWithLittleArdia": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-little-ardia",
+      "android": "desktop-only:desktop-little-ardia"
+    },
+    "selectLastTab": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-specific-command",
+      "android": "desktop-only:desktop-specific-command"
+    },
+    "selectTab": {
+      "desktop": "shared",
+      "iphone": "shared",
+      "android": "shared"
+    },
+    "setAppearance": {
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "implemented"
+    },
+    "setBookmarksBar": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-desktop-tabs",
+      "android": "desktop-only:desktop-sidebar-and-desktop-tabs"
+    },
+    "setTabLayout": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-desktop-tabs",
+      "android": "desktop-only:desktop-sidebar-and-desktop-tabs"
+    },
+    "share": {
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "implemented"
+    },
+    "showHiddenElements": {
+      "desktop": "shared",
+      "iphone": "shared",
+      "android": "shared"
+    },
+    "showHistory": {
+      "desktop": "shared",
+      "iphone": "shared",
+      "android": "shared"
+    },
+    "showOnboarding": {
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "implemented"
+    },
+    "sortTabs": {
+      "desktop": "implemented",
+      "iphone": "tracked:#11987",
+      "android": "tracked:#11987"
+    },
+    "std:arrangeWindowsInFront:": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:macos-standard-responder",
+      "android": "desktop-only:macos-standard-responder"
+    },
+    "std:closeWindow:": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:macos-standard-responder",
+      "android": "desktop-only:macos-standard-responder"
+    },
+    "std:copy:": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:macos-standard-responder",
+      "android": "desktop-only:macos-standard-responder"
+    },
+    "std:cut:": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:macos-standard-responder",
+      "android": "desktop-only:macos-standard-responder"
+    },
+    "std:hide:": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:macos-standard-responder",
+      "android": "desktop-only:macos-standard-responder"
+    },
+    "std:hideOtherApplications:": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:macos-standard-responder",
+      "android": "desktop-only:macos-standard-responder"
+    },
+    "std:miniaturizeAll:": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:macos-standard-responder",
+      "android": "desktop-only:macos-standard-responder"
+    },
+    "std:paste:": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:macos-standard-responder",
+      "android": "desktop-only:macos-standard-responder"
+    },
+    "std:pasteAndMatchStyle:": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:macos-standard-responder",
+      "android": "desktop-only:macos-standard-responder"
+    },
+    "std:performMiniaturize:": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:macos-standard-responder",
+      "android": "desktop-only:macos-standard-responder"
+    },
+    "std:performZoom:": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:macos-standard-responder",
+      "android": "desktop-only:macos-standard-responder"
+    },
+    "std:quit:": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:macos-standard-responder",
+      "android": "desktop-only:macos-standard-responder"
+    },
+    "std:redo:": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:macos-standard-responder",
+      "android": "desktop-only:macos-standard-responder"
+    },
+    "std:selectAll:": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:macos-standard-responder",
+      "android": "desktop-only:macos-standard-responder"
+    },
+    "std:toggleFullScreen:": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:macos-standard-responder",
+      "android": "desktop-only:macos-standard-responder"
+    },
+    "std:undo:": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:macos-standard-responder",
+      "android": "desktop-only:macos-standard-responder"
+    },
+    "std:unhideAllApplications:": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:macos-standard-responder",
+      "android": "desktop-only:macos-standard-responder"
+    },
+    "stop": {
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "implemented"
+    },
+    "switchProfile": {
+      "desktop": "shared",
+      "iphone": "shared",
+      "android": "shared"
+    },
+    "tabSwitcher": {
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "implemented"
+    },
+    "taskManager": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-specific-command",
+      "android": "desktop-only:desktop-specific-command"
+    },
+    "tidyPins": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-desktop-tabs",
+      "android": "desktop-only:desktop-sidebar-and-desktop-tabs"
+    },
+    "toggleAdaptiveDarkMode": {
+      "desktop": "shared",
+      "iphone": "shared",
+      "android": "shared"
+    },
+    "toggleAdaptiveDarkModeForSite": {
+      "desktop": "shared",
+      "iphone": "shared",
+      "android": "shared"
+    },
+    "toggleAddressBar": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-desktop-tabs",
+      "android": "desktop-only:desktop-sidebar-and-desktop-tabs"
+    },
+    "toggleBookmarksBar": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-desktop-tabs",
+      "android": "desktop-only:desktop-sidebar-and-desktop-tabs"
+    },
+    "toggleCompactToolbar": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-desktop-tabs",
+      "android": "desktop-only:desktop-sidebar-and-desktop-tabs"
+    },
+    "toggleDevTools": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-devtools-and-engine",
+      "android": "desktop-only:desktop-devtools-and-engine"
+    },
+    "toggleFullUrl": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-desktop-tabs",
+      "android": "desktop-only:desktop-sidebar-and-desktop-tabs"
+    },
+    "toggleJavaScriptFromAppleEvents": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-devtools-and-engine",
+      "android": "desktop-only:desktop-devtools-and-engine"
+    },
+    "toggleMinimalism": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-desktop-tabs",
+      "android": "desktop-only:desktop-sidebar-and-desktop-tabs"
+    },
+    "toggleMute": {
+      "desktop": "implemented",
+      "iphone": "tracked:#11987",
+      "android": "tracked:#11987"
+    },
+    "toggleOpenLinksInLittleArdia": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-little-ardia",
+      "android": "desktop-only:desktop-little-ardia"
+    },
+    "togglePageEngine": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-devtools-and-engine",
+      "android": "desktop-only:desktop-devtools-and-engine"
+    },
+    "togglePin": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-desktop-tabs",
+      "android": "desktop-only:desktop-sidebar-and-desktop-tabs"
+    },
+    "togglePinnedFold": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-desktop-tabs",
+      "android": "desktop-only:desktop-sidebar-and-desktop-tabs"
+    },
+    "togglePinnedRow": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-desktop-tabs",
+      "android": "desktop-only:desktop-sidebar-and-desktop-tabs"
+    },
+    "toggleReader": {
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "implemented"
+    },
+    "toggleSidebar": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-desktop-tabs",
+      "android": "desktop-only:desktop-sidebar-and-desktop-tabs"
+    },
+    "toggleSidebarSide": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-desktop-tabs",
+      "android": "desktop-only:desktop-sidebar-and-desktop-tabs"
+    },
+    "toggleTabLayout": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-desktop-tabs",
+      "android": "desktop-only:desktop-sidebar-and-desktop-tabs"
+    },
+    "toolTour": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-specific-command",
+      "android": "desktop-only:desktop-specific-command"
+    },
+    "undoClearTabs": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-specific-command",
+      "android": "desktop-only:desktop-specific-command"
+    },
+    "useSelectionForFind": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-specific-command",
+      "android": "desktop-only:desktop-specific-command"
+    },
+    "videoTour": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-specific-command",
+      "android": "desktop-only:desktop-specific-command"
+    },
+    "viewSource": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-specific-command",
+      "android": "desktop-only:desktop-specific-command"
+    },
+    "zoomIn": {
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "implemented"
+    },
+    "zoomOut": {
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "implemented"
+    },
+    "zoomReset": {
+      "desktop": "implemented",
+      "iphone": "implemented",
+      "android": "implemented"
+    }
+  }
+}

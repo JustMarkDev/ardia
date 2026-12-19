@@ -263,6 +263,9 @@ always the replacement identity.
   dictionaries, export options and `release-ios` arguments match Expo's. Change the contract only with the owner's
   agreement: a changed bundle id, app group, scheme, icon name or widget kind strands existing users' data, links,
   icons or placed widgets.
+- `spec/feature-matrix.json` and `scripts/parity-check.mjs` (Conventions CI) track Desktop ↔ iPhone ↔ Android feature,
+  setting, and command parity. When adding or wiring a mobile setting or capability through `crates/ardia-mobile`,
+  update its status in `spec/feature-matrix.json` and run `node scripts/parity-check.mjs`.
 - `scripts/release-ios <build> [--version] [--unsigned | --no-upload | --development [--lab]] [--no-default-browser]`
   takes the Expo script's arguments and runs its checks, plus the identity in every bundle, extension points,
   background tasks, alternate icons, privacy manifests, per-extension dSYMs and the app group in every signature. It

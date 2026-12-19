@@ -58,6 +58,7 @@ jobs:
           node --no-warnings --test --test-concurrency=4
           apps/browser/src/conventions.test.mjs
           apps/iphone/scripts/release-parity.test.mjs
+          scripts/parity-check.test.mjs
           apps/iphone/scripts/asc.test.mjs
           extras/plugins/opencode-sidechat/test/session.test.ts
           extras/plugins/zen-tiling-shell/test/tiling.test.ts

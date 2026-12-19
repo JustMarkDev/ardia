@@ -21,12 +21,14 @@ on:
       - "packages/core/src/androidRelease.ts"
       - "scripts/phonon/**"
       - "crates/ardia-mobile/**"
+      - "crates/ardia-browsing-core/**"
       - "crates/ardia-mobile-store/**"
       - "crates/ardia-mobile-sync/**"
       - "crates/ardia-omnibox/**"
       - "crates/ardia-theme/**"
       - "crates/ardia-content-rules/**"
       - "crates/ardia-sync-merge/**"
+      - "crates/ardia-sync-protocol/**"
       - "crates/ardia-uniffi-bindgen/**"
       - "packages/core-rs/Cargo.toml"
       - "packages/core-rs/crates/ardia-ffi/**"
@@ -56,7 +58,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  MOBILE_CRATES: -p ardia-mobile -p ardia-content-rules -p ardia-mobile-store -p ardia-mobile-sync -p ardia-omnibox -p ardia-sync-merge -p ardia-uniffi-bindgen
+  MOBILE_CRATES: -p ardia-mobile -p ardia-browsing-core -p ardia-content-rules -p ardia-mobile-store -p ardia-mobile-sync -p ardia-omnibox -p ardia-sync-merge -p ardia-sync-protocol -p ardia-uniffi-bindgen
 
 jobs:
   gate:
@@ -141,12 +143,14 @@ jobs:
               - "packages/core/src/tlds.ts"
               - "packages/core/src/bangList.json"
               - "crates/ardia-mobile/**"
+              - "crates/ardia-browsing-core/**"
               - "crates/ardia-mobile-store/**"
               - "crates/ardia-mobile-sync/**"
               - "crates/ardia-omnibox/**"
               - "crates/ardia-theme/**"
               - "crates/ardia-content-rules/**"
               - "crates/ardia-sync-merge/**"
+              - "crates/ardia-sync-protocol/**"
               - "crates/ardia-uniffi-bindgen/**"
               - "packages/core-rs/Cargo.toml"
               - "packages/core-rs/crates/ardia-ffi/**"
