@@ -4984,6 +4984,109 @@ class WindowsArchiveTest(unittest.TestCase):
             return self.put(self.target / "deps" / f"lib{package}-{digest}.rlib")
         return self.put(unit / "out" / f"{package}-{digest}")
 
+    def test_native_cache_propagates_replacement_only_through_inactive_consumers(self):
+        for legacy, focused, selected in itertools.product((False, True), repeat=3):
+            with self.subTest(legacy=legacy, focused=focused, selected=selected):
+                self.target = self.root / str((legacy, focused, selected)) / "debug"
+
+                def unit(package, number, target, *deps):
+                    return self.cargo_unit(package, number, target, dependencies=deps, legacy=legacy)
+
+                old = unit("ui", 1, "lib-ui")
+                metadata = self.put(old.with_suffix(".rmeta"))
+                new = unit("ui", 2, "lib-ui")
+                bridge = unit("bridge", 3, "lib-bridge", 1)
+                stale = unit("shots", 4, "test-integration-test-shots", 3, 5)
+                shared = unit("shared", 5, "lib-shared")
+                live = unit("other", 6, "lib-other", 2, 5)
+                untouched = unit("other", 7, "test-lib-other", 6)
+                active = unit("app", 8, "test-lib-app", 5)
+                for stamp, path in enumerate((old, new), 1):
+                    folder = self.target / ".fingerprint" / f"ui-{stamp:016x}" if legacy else path.parent.parent / "fingerprint"
+                    os.utime(folder / "lib-ui.json", (stamp, stamp))
+                with patch.object(gpui, "workspace_executable_targets", return_value={}):
+                    gpui.prune_stale_artifacts(
+                        {active, new} if selected else {active}, [self.target],
+                        focused_packages=set() if focused else {"app"}, test_cache=True,
+                    )
+                for path in (old, metadata, bridge, stale):
+                    self.assertFalse(path.exists(), path)
+                for path in (active, new, shared, live, untouched):
+                    self.assertTrue(path.exists(), path)
+
+    def test_native_cache_protects_active_closure_before_propagating_deleted_and_superseded_units(self):
+        for full_windows in (False, True):
+            self.target = self.root / str(full_windows) / "debug"
+            old = self.cargo_unit("core", 1)
+            new = self.cargo_unit("core", 2)
+            bridge = self.cargo_unit("bridge", 3, dependencies=[1])
+            active = self.cargo_unit("app", 4, "test-lib-app", dependencies=[3])
+            sibling = self.cargo_unit("other", 5, "test-lib-other", dependencies=[1])
+            deleted = self.cargo_unit("gone", 6, "bin-gone")
+            inactive = self.cargo_unit("test", 7, "test-integration-test-test", dependencies=[6])
+            with patch.object(gpui, "workspace_executable_targets", return_value={"gone": set()}):
+                gpui.prune_stale_artifacts({active, new}, [self.target], full_windows=full_windows, test_cache=True)
+            for path in (old, new, bridge, active):
+                self.assertTrue(path.exists(), path)
+            self.assertEqual(sibling.exists(), not full_windows)
+            for path in (deleted, inactive):
+                self.assertFalse(path.exists(), path)
+
+    def test_native_cache_keeps_consumers_when_a_fingerprint_has_a_live_provider(self):
+        old = self.cargo_unit("core", 1)
+        new = self.cargo_unit("core", 2)
+        consumer = self.cargo_unit("app", 3, "test-lib-app", dependencies=[1])
+        self.put(new.parent.parent / "fingerprint/lib-core", (1).to_bytes(8, "little").hex().encode())
+        with patch.object(gpui, "workspace_executable_targets", return_value={}):
+            gpui.prune_stale_artifacts({new}, test_cache=True)
+        for path in (old, new, consumer):
+            self.assertTrue(path.exists(), path)
+
+    def test_focused_cache_drops_only_tests_cargo_would_relink_after_in_place_library_rebuild(self):
+        self.put("Cargo.toml", b'[workspace]\nresolver="2"\nmembers=["app","helper","extra","focused"]\n')
+        for package in ("helper", "extra"):
+            self.put(f"{package}/Cargo.toml", f'[package]\nname="{package}"\nversion="0.1.0"\nedition="2021"'.encode())
+            self.put(f"{package}/src/lib.rs", b"pub fn run() {}")
+        self.put("app/Cargo.toml", (
+            '[package]\nname="app"\nversion="0.1.0"\nedition="2021"\n'
+            '[dependencies]\nhelper={path="../helper"}\n[dev-dependencies]\nextra={path="../extra"}\n'
+        ).encode())
+        self.put("app/src/lib.rs", b"pub fn run() { helper::run(); }")
+        self.put("app/tests/stale-test.rs", b"#[test] fn runs() { helper::run(); extra::run(); }")
+        self.put("app/tests/other.rs", b"#[test] fn runs() { app::run(); }")
+        self.put("focused/Cargo.toml", (
+            '[package]\nname="focused"\nversion="0.1.0"\nedition="2021"\n[dependencies]\nhelper={path="../helper"}\n'
+        ).encode())
+        self.put("focused/src/lib.rs", b"pub fn run() { helper::run(); }")
+        cargo = self.scratch_cargo([])
+
+        def build(package="app"):
+            active = set()
+            rebuilt = []
+            for line in cargo(["cargo", "test", "--no-run", "--message-format=json", "-p", package]).splitlines():
+                message = json.loads(line)
+                gpui.collect_artifacts(message, active)
+                if message["reason"] == "compiler-artifact" and not message["fresh"]:
+                    rebuilt.append(message["target"]["name"])
+            return active, rebuilt
+
+        with patch.object(gpui, "capture", side_effect=cargo), patch.dict(os.environ, CARGO_INCREMENTAL="0"):
+            baseline, _ = build()
+            stale, = [path for path in baseline if path.name.startswith("stale_test-")
+                      and gpui.HASHED_EXECUTABLE.fullmatch(path.name)]
+            extra, = [path for path in baseline if path.name.startswith("libextra-") and path.suffix == ".rlib"]
+            active, _ = build("focused")
+            self.assertNotIn(extra, active)
+            for prune in (False, True):
+                os.utime(stale, (1, 1))
+                if prune:
+                    gpui.prune_stale_artifacts(active, test_cache=True)
+                    gpui.prune_compiler_outputs(self.target, test_artifacts=active, macos=sys.platform != "win32")
+                    self.assertFalse(stale.exists())
+                    for path in baseline - {stale}:
+                        self.assertTrue(path.exists(), path)
+                self.assertEqual(build(), (baseline, ["stale-test"]))
+
     def test_lint_cache_prunes_superseded_units_and_keeps_live_dependencies(self):
         old, needed, current = [self.cargo_unit("demo", number) for number in range(1, 4)]
         consumer = self.cargo_unit("consumer", 4, dependencies=[2])

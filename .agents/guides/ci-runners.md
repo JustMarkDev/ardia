@@ -140,8 +140,11 @@ execution environment.
   running libtest chunks, WebKit, headless or foreground tests so Core Animation can service its run loop on time.
   Keep tests that can take focus or show foreground windows in the serial group.
   On macOS and Windows test cache saves, compare Cargo fingerprint stems with workspace metadata to retire
-  deleted test and binary targets. Group profile variants by target and compile kind. Keep every selected unit,
-  the newest variant of each untouched target and all their transitive inputs. A full
+  deleted test and binary targets. Keep every selected unit and its transitive inputs. Before retaining
+  untouched targets, propagate deleted and superseded inputs to inactive consumers. A different profile,
+  feature set or source path can still be needed by another target. Cargo can also rebuild a library in
+  place without changing its fingerprint. An inactive test older than a directly linked workspace rlib
+  will relink anyway. Keep fresh integration tests warm and check Cargo JSON for extra rebuilds. A full
   macOS build can drop unselected tests in the packages it built. Cargo reports promoted binaries under
   `debug/` but needs the matching unhashed executable in `build/<crate>/<hash>/out/` to avoid relinking.
   On macOS, remove inactive promoted binaries only when the corresponding bin output matches byte for byte.

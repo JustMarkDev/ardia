@@ -462,20 +462,90 @@ def cargo_units(directory, active, *, test_cache=False):
             if not re.fullmatch("[0-9a-f]{16}", encoded) or not all(isinstance(dep, int) for dep in dependencies):
                 raise ValueError(f"unknown Cargo fingerprint format {path}")
             fingerprint = int.from_bytes(bytes.fromhex(encoded), "little")
-            yield unit, key, fingerprint, dependencies, selected, path
+            variant = (key, data["profile"], data.get("features"), data.get("path"))
+            if path.stem.startswith("run-build-script-"):
+                variant += (tuple(dependencies),)
+            yield unit, key, fingerprint, dependencies, selected, path, variant
+
+
+def cargo_dependency_closure(units, providers, roots):
+    live = set(roots)
+    pending = list(live)
+    while pending:
+        for dependency in units[pending.pop()][2]:
+            for provider in providers.get(dependency, ()):
+                if provider not in live:
+                    live.add(provider)
+                    pending.append(provider)
+    return live
+
+
+def hashed_cargo_output(unit, name, suffix):
+    if unit.parent.name == ".fingerprint":
+        folder, digest = unit.parent.parent / "deps", unit.name.rsplit("-", 1)[1]
+    else:
+        folder, digest = unit / "out", unit.name
+    return folder / f"{name.replace('-', '_')}-{digest}{suffix}"
+
+
+def outdated_test_binaries(units, providers, current, active, declared):
+    linked = {}
+    for unit in current:
+        (_, package, target, _, _), fingerprint, _ = units[unit]
+        if package in declared and target.startswith("lib-") and len(providers[fingerprint]) == 1:
+            library = hashed_cargo_output(unit, "lib" + target[4:], ".rlib")
+            if library in active and library.is_file():
+                linked[fingerprint] = library.stat().st_mtime_ns
+    referenced = {dep for _, _, deps in units.values() for dep in deps}
+    for unit, (key, fingerprint, dependencies) in units.items():
+        _, package, target, _, _ = key
+        if unit in current or fingerprint in referenced or package not in declared or not target.startswith(TEST_TARGETS):
+            continue
+        name = next(target[len(prefix):] for prefix in TEST_TARGETS if target.startswith(prefix))
+        binary = hashed_cargo_output(unit, name, ".exe" if sys.platform == "win32" else "")
+        if binary.is_file() and not binary.is_symlink():
+            modified = binary.stat().st_mtime_ns
+            if any(linked.get(dep, 0) > modified for dep in dependencies):
+                yield unit
+
+
+def propagate_stale_dependencies(units, providers, current, reasons, variants):
+    live = cargo_dependency_closure(units, providers, current)
+    consumers = {}
+    for unit, (_, _, dependencies) in units.items():
+        for dependency in dependencies:
+            consumers.setdefault(dependency, []).append(unit)
+    retained = {variants[unit] for unit in units if unit not in reasons}
+    stale = {
+        unit for unit, reason in reasons.items()
+        if reason == "deleted targets" or (reason == "superseded" and variants[unit] in retained)
+    } - live
+    pending = list(stale)
+    while pending:
+        fingerprint = units[pending.pop()][1]
+        if not all(provider in stale for provider in providers[fingerprint]):
+            continue
+        for unit in consumers.pop(fingerprint, ()):
+            if unit not in stale and unit not in live:
+                reasons[unit] = "superseded"
+                stale.add(unit)
+                pending.append(unit)
 
 
 def stale_cargo_units(directories, active, focused_packages=(), *, cutoff=None, full_windows=False, test_cache=False):
     declared = workspace_executable_targets() if test_cache else {}
     units = {}
+    variants = {}
     current = set()
     replaced = set()
     newest = {}
     for directory in directories:
-        for unit, key, fingerprint, dependencies, selected, path in cargo_units(directory, active, test_cache=test_cache):
+        records = cargo_units(directory, active, test_cache=test_cache)
+        for unit, key, fingerprint, dependencies, selected, path, variant in records:
             if unit in units:
                 raise ValueError(f"ambiguous Cargo fingerprint {unit}")
             units[unit] = (key, fingerprint, dependencies)
+            variants[unit] = variant
             if cutoff is not None or test_cache:
                 modified = path.stat().st_mtime
                 if key not in newest or modified > newest[key][0]:
@@ -491,10 +561,10 @@ def stale_cargo_units(directories, active, focused_packages=(), *, cutoff=None, 
 
     if full_windows and not current:
         raise ValueError("no active Windows Cargo units found")
-    candidates = {}
+    providers = {}
     reasons = {}
-    needed = []
     for unit, (key, fingerprint, dependencies) in units.items():
+        providers.setdefault(fingerprint, []).append(unit)
         _, package, target, _, _ = key
         deleted = (package in declared and target.startswith((*TEST_TARGETS, "bin-"))
                    and target not in declared[package])
@@ -502,13 +572,15 @@ def stale_cargo_units(directories, active, focused_packages=(), *, cutoff=None, 
         superseded = key in replaced or (test_cache and unit != newest[key][1])
         if (full_windows or superseded or unused or deleted) and unit not in current:
             reasons[unit] = "deleted targets" if deleted else "superseded" if superseded else "unselected"
-            candidates.setdefault(fingerprint, []).append(unit)
-        else:
-            needed.extend(dependencies)
-    while needed:
-        for unit in candidates.pop(needed.pop(), ()):
-            needed.extend(units[unit][2])
-    return {unit: reasons[unit] for group in candidates.values() for unit in group}
+    native_cache = test_cache and not full_windows and cutoff is None
+    if native_cache:
+        propagate_stale_dependencies(units, providers, current, reasons, variants)
+    live = cargo_dependency_closure(units, providers, units.keys() - reasons.keys())
+    stale = {unit: reason for unit, reason in reasons.items() if unit not in live}
+    if native_cache:
+        for unit in outdated_test_binaries(units, providers, current, active, declared):
+            stale.setdefault(unit, "superseded")
+    return stale
 
 
 def prune_stale_artifacts(active, directories=None, *, focused_packages=(), cutoff=None, full_windows=False, test_cache=False):
