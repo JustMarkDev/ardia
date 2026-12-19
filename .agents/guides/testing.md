@@ -66,6 +66,11 @@ holds the rest.
   `intel-launch` stays on `blacksmith-6vcpu-macos-27` for Rosetta 2 (#10622).
   Linux x64 uses 8 vCPUs for all `ci-package` builds, including full CI, and 16 vCPUs for versioned releases.
   Each non-release Linux display smoke runs on its own free runner.
+  Versioned Linux builds fan out to three free native packaging jobs per CPU. The tar lane runs X11 and
+  Wayland and publishes Arch and CLI assets. On x64, Debian runs the Widevine and Debian smokes alongside
+  its install test, while RPM and AppImage share the third runner. Keep each runner within two browser slots.
+  To run `python3 -m unittest discover -s scripts/linux -p 'test_*.py'` on macOS, put Bash 5 and Python 3.12+
+  on PATH for the container fixture's associative arrays and the tar extraction filter.
 - `linux.yml` starts on what the Linux fixture suites read (the desktop packages' sources, the engine sources, its
   scripts, and the few Mac files the parity fixtures compare against, which `workflow-paths.test.mjs` finds in the
   suites and checks), not on the rest of the Mac, iPhone, Android or Windows native code; `windows-engine-inputs.yml`
@@ -291,6 +296,10 @@ Windows attached checks are skipped when every changed path is macOS-only. Pushe
 `gpui.yml`'s paths, and every release tag, run the full GPUI matrix; a newer main push cancels the run before it.
 Release preflight requires a passing full run for the commit being built, or, when gpui.yml skipped that commit
 because it touches none of those paths, for the newest main commit before it with the same GPUI sources.
+
+For warm macOS and Windows test builds, `gpui-tests.py` uses the extra unification scope to select
+`ardia-test-features`. Inspect the actual Cargo package flags and dev-dependencies before trimming
+`UNIFY_CRATES`. For example, `ardia-sync` tests use `ardia-mobile-sync` for phone interoperability.
 
 macOS lists the compiled test binaries directly. Linux and Windows shards list the archived binaries.
 All three run exact-name libtest chunks. macOS groups up to 24 tests per process, Linux and Windows up to four.

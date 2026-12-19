@@ -150,6 +150,29 @@ test("the check waits for the CDM with component updates on, restarts, and passe
   assert.ok(existsSync(join(out, "fetch.stderr.log")) && existsSync(join(out, "play.stderr.log")));
 });
 
+test("the Debian package check extracts the launcher and runs both Widevine launches", async (t) => {
+  const dir = makeTempDir(t);
+  const pkg = join(dir, "ardia.deb");
+  writeFileSync(pkg, fakeApp() + '\n"Ardia hand-off: ";\n', { mode: 0o755 });
+  writeFileSync(join(dir, "dpkg-deb"), `#!/bin/sh
+set -eu
+test "$1" = -x
+runtime="$3/usr/lib/ardia"
+mkdir -p "$runtime"
+cp "$2" "$runtime/ardia"
+touch "$runtime/libardia_app.so"
+printf '#!/bin/sh\\nexec ./ardia "$@"\\n' >"$runtime/chrome"
+chmod +x "$runtime/chrome"
+cp "$runtime/chrome" "$runtime/ardia-launch"
+`, { mode: 0o755 });
+  const path = process.env.PATH;
+  t.after(() => { process.env.PATH = path; });
+  process.env.PATH = `${dir}:${path}`;
+  const { results } = await runCheck(checkOptions(null, join(dir, "out"), { pkg }));
+  assert.ok(results.some((line) => line.includes("the component updater installed Widevine CDM")));
+  assert.ok(results.some((line) => line.includes("after a restart, Shaka's Angel One stream played")));
+});
+
 test("a CDM that never arrives fails the check at its deadline without a second launch", async (t) => {
   const dir = makeTempDir(t);
   const { app, trace } = fakeInstall(dir, { installs: false });

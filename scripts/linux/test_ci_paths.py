@@ -161,6 +161,34 @@ case " $* " in *" $MISSING "*) exit 42 ;; esac
                 self.assertEqual((root / 'app-lib.path').read_text().strip(),
                                  f'{fast} {int(release == "false")} app-lib --cpu x64{profile} --target-dir /sticky/target')
 
+    def test_native_lanes_partition_the_default_release_formats_and_provenance(self):
+        script = (REPO / 'scripts/linux/release.sh').read_text()
+        select = script[script.index('builds_lane()'):script.index('start_bg "$out/package-build.log"')]
+        provenance = script[script.index('write_provenance()'):script.index('\nif [ "$skip_smoke" = 0 ]')]
+        fixture = """
+            out=. version=1.0.0 channel=stable cpu=x64 dirty= exact=1 head_key=k engine=/engine app_lib=app
+            package_name=tar.xz deb_name=deb rpm_name=rpm appimage_name=AppImage srcpkg_name=arch cli_name=cli
+            flatpak_built=1 defer_flatpak_repo=external rpm_dropped= cli_args=(--cli cli)
+            git() { echo commit; }
+            sha256sum() { echo abc; }
+            python3() { echo 'plugin cli pinned'; }
+            for file in tar.xz deb rpm AppImage arch cli; do echo abc > "$file.sha256"; done
+        """
+        for lane, flags, rows in (
+            ('tar', ['--destination', './tar.xz'], ['package', 'flatpak', 'arch']),
+            ('deb', ['--deb', './deb'], ['deb']),
+            ('rpm-appimage', ['--appimage', './AppImage'], ['rpm', 'appimage']),
+            ('all', ['--destination', './tar.xz', '--deb', './deb', '--appimage', './AppImage'],
+             ['package', 'deb', 'rpm', 'appimage', 'flatpak', 'arch']),
+        ):
+            with self.subTest(lane=lane), tempfile.TemporaryDirectory() as scratch:
+                command = fixture + select + 'echo "${formats[@]}"\n' + provenance
+                result = subprocess.run(['bash', '-euc', command], cwd=scratch, env=dict(os.environ, lane=lane),
+                                        capture_output=True, text=True, check=True, timeout=5)
+                self.assertEqual(result.stdout.split(), flags)
+                lines = (pathlib.Path(scratch) / 'provenance.txt').read_text().splitlines()
+                self.assertEqual([line.split()[0] for line in lines[6:]], rows + ['cli'])
+
     def test_only_fast_ci_packages_skip_the_glibc_baseline(self):
         workflow = (REPO / '.github/workflows/linux.yml').read_text()
         self.assertEqual(workflow.count("FAST_CI: ${{ (env.FULL != 'true' && env.RELEASE_MODE != 'true') && '1' || '0' }}"), 1)

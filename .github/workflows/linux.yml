@@ -445,7 +445,7 @@ jobs:
     strategy: &release_lanes
       fail-fast: false
       matrix:
-        lane: [tar-deb, rpm-appimage]
+        lane: [tar, deb, rpm-appimage]
     needs: [identity, gpui-x64]
     if: ${{ !cancelled() && inputs.version != '' && needs.identity.result == 'success' && needs.gpui-x64.result == 'success' }}
     runs-on: ubuntu-24.04
@@ -635,19 +635,18 @@ jobs:
           browser_slot=(python3 -I scripts/linux/browser_slot.py --dir "$RUNNER_TEMP/browser-slots" --)
           echo "release checks share $(python3 -I scripts/linux/browser_slot.py --print-slots) browser slots"
           tests_pid=""
-          if [ "$CPU" = x64 ] && [ "$LANE" = tar-deb ]; then
+          if [ "$CPU" = x64 ] && [ "$LANE" = tar ]; then
             (
               node --test scripts/linux/ardia-launch.test.mjs scripts/linux/ardia-update.test.mjs scripts/linux/sign-update.test.mjs scripts/linux/smoke-gpui.test.mjs scripts/linux/smoke-gpui-wayland.test.mjs scripts/linux/smoke-gpui-wayland-input.test.mjs scripts/linux/smoke-gpui-record.test.mjs scripts/linux/smoke.test.mjs scripts/linux/drm-check.test.mjs scripts/linux/release-assets.test.mjs scripts/linux/browser-slot.test.mjs scripts/verify-packaged-features.test.mjs
               ARDIA_REQUIRE_HOST_TOOLS=1 python3 -m unittest discover -s scripts/linux -p 'test_*.py' -v
               python3 -m unittest discover -s engine/patches/build/tests -p 'test_linux_distro_packages.py' -v
             ) >"$logs/tests.log" 2>&1 &
             tests_pid=$!
-          fi
-          if [ "$CPU" = x64 ]; then
+            timeout 240 docker pull -q "$FLATHUB_LINT" >/dev/null 2>&1 || true &
+          elif [ "$CPU" = x64 ]; then
             install_images=(ubuntu:24.04)
-            if [ "$LANE" = tar-deb ]; then
+            if [ "$LANE" = deb ]; then
               install_images+=(debian:13)
-              timeout 240 docker pull -q "$FLATHUB_LINT" >/dev/null 2>&1 || true &
             else
               install_images+=(fedora:43 almalinux:9 opensuse/tumbleweed python:3.13-alpine)
             fi
@@ -688,19 +687,20 @@ jobs:
           flathub_pid=""
           deb_pid=""
           rpm_install_pid=""
-          if [ "$LANE" = tar-deb ]; then
+          if [ "$LANE" = tar ]; then
             timed smoke-tar tar.xz "${browser_slot[@]}" timeout -k 30s 10m node scripts/linux/smoke-gpui.mjs --package "$tar_pkg" --out "$out/smoke" --expected-version "$VERSION" --require-ubo &
             smoke_tar_pid=$!
             timed smoke-wayland tar.xz "${browser_slot[@]}" timeout -k 30s 10m node scripts/linux/smoke-gpui.mjs --wayland --record --package "$tar_pkg" --out "$RUNNER_TEMP/smoke-gpui-wayland" --expected-version "$VERSION" --require-ubo &
             wayland_pid=$!
           fi
-          if [ "$CPU" = x64 ] && [ "$LANE" = tar-deb ]; then
+          if [ "$CPU" = x64 ] && [ "$LANE" = deb ]; then
             timed smoke-deb deb "${browser_slot[@]}" timeout -k 30s 10m node scripts/linux/smoke-gpui.mjs --package "$deb_pkg" --out "$out/smoke-deb" --expected-version "$VERSION" --require-ubo --no-features --no-menu &
             smoke_deb_pid=$!
             timed deb deb timeout -k 1m 15m scripts/linux/deb-install-test.sh "$deb_pkg" &
             deb_pid=$!
-            timed drm tar.xz "${browser_slot[@]}" timeout -k 30s 20m node scripts/linux/drm-check.mjs --package "$tar_pkg" --out "$RUNNER_TEMP/drm" &
+            timed drm deb "${browser_slot[@]}" timeout -k 30s 20m node scripts/linux/drm-check.mjs --package "$deb_pkg" --out "$RUNNER_TEMP/drm" &
             drm_pid=$!
+          elif [ "$CPU" = x64 ] && [ "$LANE" = tar ]; then
             (
               wait_format tar.xz
               started=$SECONDS rc=0
@@ -799,6 +799,8 @@ jobs:
           fi
           if [ "$LANE" = rpm-appimage ]; then
             mv "$out/provenance.txt" "$out/rpm-provenance.txt"
+          elif [ "$LANE" = deb ]; then
+            mv "$out/provenance.txt" "$out/deb-provenance.txt"
           elif [ "$wayland_rc" = 0 ]; then
             echo "wayland=success" >> "$GITHUB_OUTPUT"
           else
@@ -811,17 +813,17 @@ jobs:
           [ "$smoke_app_rc" = 0 ] || failed=1
           [ "$wayland_rc" = 0 ] || failed=1
           if [ -n "$drm_pid" ] && [ "$drm_rc" != 0 ]; then
-            echo "::error::Widevine video doesn't play in Ardia-$VERSION-linux-$CPU.tar.xz (drm-check.md above), and every Linux package shares its engine"
+            echo "::error::Widevine video doesn't play in Ardia-$VERSION-linux-$CPU.deb (drm-check.md above), and every Linux package shares its engine"
             failed=1
           fi
           exit "$failed"
       - &release_apt_save
-        if: ${{ success() && steps.apt-meta.outputs.lane != 'rpm-appimage' && steps.apt-wait.outputs.installed == 'true' && steps.apt-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
+        if: ${{ success() && (steps.apt-meta.outputs.lane == 'tar' || steps.apt-meta.outputs.lane == '') && steps.apt-wait.outputs.installed == 'true' && steps.apt-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ardia-apt
           key: ${{ steps.apt-meta.outputs.key }}
-      - if: ${{ success() && matrix.lane == 'tar-deb' && steps.engine-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
+      - if: ${{ success() && matrix.lane == 'tar' && steps.engine-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: apps/browser/build-ardiacore/prebuilt-${{ env.ENGINE_ARCH }}
@@ -831,21 +833,31 @@ jobs:
         with:
           path: ~/.cache/ardia-appimage
           key: linux-appimage-v1-${{ env.CPU }}-${{ hashFiles('scripts/linux/linux_formats.py') }}
-      - if: ${{ matrix.lane == 'tar-deb' && steps.release-build.outcome == 'success' && steps.release-build.outputs.wayland == 'success' }}
+      - if: ${{ matrix.lane == 'tar' && steps.release-build.outcome == 'success' && steps.release-build.outputs.wayland == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: linux-native-${{ env.CPU }}-tar-deb
+          name: linux-native-${{ env.CPU }}-tar
           overwrite: true
           path: |
             ${{ runner.temp }}/linux/Ardia-${{ inputs.version }}-linux-${{ env.CPU }}.tar.xz
             ${{ runner.temp }}/linux/Ardia-${{ inputs.version }}-linux-${{ env.CPU }}.tar.xz.sha256
-            ${{ runner.temp }}/linux/Ardia-${{ inputs.version }}-linux-${{ env.CPU }}.deb
-            ${{ runner.temp }}/linux/Ardia-${{ inputs.version }}-linux-${{ env.CPU }}.deb.sha256
             ${{ runner.temp }}/linux/ardia-bin-${{ inputs.version }}${{ env.SUFFIX }}.src.tar.gz
             ${{ runner.temp }}/linux/ardia-bin-${{ inputs.version }}${{ env.SUFFIX }}.src.tar.gz.sha256
             ${{ runner.temp }}/linux/ardia-cli-${{ inputs.version }}-linux-${{ env.CPU }}.tar.gz
             ${{ runner.temp }}/linux/ardia-cli-${{ inputs.version }}-linux-${{ env.CPU }}.tar.gz.sha256
             ${{ runner.temp }}/linux/provenance.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+      - if: ${{ matrix.lane == 'deb' && steps.release-build.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: linux-native-${{ env.CPU }}-deb
+          overwrite: true
+          path: |
+            ${{ runner.temp }}/linux/Ardia-${{ inputs.version }}-linux-${{ env.CPU }}.deb
+            ${{ runner.temp }}/linux/Ardia-${{ inputs.version }}-linux-${{ env.CPU }}.deb.sha256
+            ${{ runner.temp }}/linux/deb-provenance.txt
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
@@ -866,7 +878,7 @@ jobs:
       - if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: smoke-gpui-linux-${{ env.CPU }}${{ matrix.lane == 'rpm-appimage' && '-rpm-appimage' || '' }}
+          name: smoke-gpui-linux-${{ env.CPU }}${{ matrix.lane != 'tar' && format('-{0}', matrix.lane) || '' }}
           overwrite: true
           path: |
             ${{ runner.temp }}/smoke-gpui-wayland
@@ -1812,8 +1824,10 @@ jobs:
             grep -E '^(version |commit |engine |chromium |app lib |cli )' "$1" | sed 's/), from .*/)/'
           }
           test -s provenance.txt
-          test -s rpm-provenance.txt
-          diff -u <(identity provenance.txt) <(identity rpm-provenance.txt)
+          for lane in deb rpm; do
+            test -s "$lane-provenance.txt"
+            diff -u <(identity provenance.txt) <(identity "$lane-provenance.txt")
+          done
           verify_asset() {
             local file=$1
             test -s "$file"
@@ -1822,9 +1836,11 @@ jobs:
             awk -v name="$file" 'NF == 2 && $1 ~ /^[0-9a-f]{64}$/ && $2 == name { ok = 1 } END { exit !ok }' "$file.sha256"
             sha256sum -c "$file.sha256"
           }
-          for format in tar.xz deb rpm AppImage; do
+          verify_asset "Ardia-$VERSION-linux-$CPU.tar.xz"
+          verify_asset "Ardia-$VERSION-linux-$CPU.AppImage"
+          for format in deb rpm; do
             file="Ardia-$VERSION-linux-$CPU.$format"
-            if grep -q "^$format dropped:" provenance.txt rpm-provenance.txt; then
+            if grep -q "^$format dropped:" "$format-provenance.txt"; then
               test ! -e "$file" && test ! -e "$file.sha256" || exit 1
             else
               verify_asset "$file"
@@ -1837,9 +1853,12 @@ jobs:
           else
             verify_asset "$cli_file"
           fi
-          grep -m1 '^rpm ' rpm-provenance.txt >formats.txt
+          grep -q '^package ' provenance.txt
+          grep '^deb [0-9a-f]*  ' deb-provenance.txt >formats.txt
+          grep -m1 '^rpm ' rpm-provenance.txt >>formats.txt
           grep '^appimage ' rpm-provenance.txt >>formats.txt
-          sed '/^deb [0-9a-f]*  /r formats.txt' provenance.txt >provenance.tmp
+          sed '/^package /r formats.txt' provenance.txt >provenance.tmp
+          sed -n '/^deb dropped:/p' deb-provenance.txt >>provenance.tmp
           if ! grep -q '^rpm dropped:' formats.txt; then
             sed -n '/^rpm dropped:/p' rpm-provenance.txt >>provenance.tmp
           fi

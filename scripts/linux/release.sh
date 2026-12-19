@@ -33,7 +33,7 @@ manifest Ardia-<version>-linux-update.txt (scripts/linux/sign-update.mjs).
                        running flatpak build-bundle synchronously
   --flatpak-only DIR   stage the same release inputs and export only the Flatpak repository
   --external-flatpak   package the other formats while a separate job builds the Flatpak
-  --ci-lane tar-deb|rpm-appimage
+  --ci-lane tar|deb|rpm-appimage
                        build one native lane for external verification and assembly
   --allow-dirty        build with uncommitted changes (a test build, never a release)
   --skip-smoke         skip scripts/linux/smoke-gpui.mjs
@@ -119,7 +119,7 @@ while [ $# -gt 0 ]; do
       fi
       ;;
     --ci-lane)
-      case ${2:-} in tar-deb|rpm-appimage) lane=$2 ;; *) die "invalid --ci-lane" ;; esac
+      case ${2:-} in tar|deb|rpm-appimage) lane=$2 ;; *) die "invalid --ci-lane" ;; esac
       shift 2 ;;
     --allow-dirty) allow_dirty=1; shift ;;
     --skip-smoke) skip_smoke=1; shift ;;
@@ -304,13 +304,20 @@ pack=(python3 scripts/linux/package.py --from-stage "$stage_root" --version "$ve
 if [ "$lane" != all ]; then
   pack+=(--ready-dir "$out")
 fi
+builds_lane() {
+  [ "$lane" = all ] || [ "$lane" = "$1" ]
+}
 formats=()
 built_names=()
-if [ "$lane" != rpm-appimage ]; then
-  formats+=(--destination "$out/$package_name" --deb "$out/$deb_name")
-  built_names+=("$package_name" "$deb_name")
+if builds_lane tar; then
+  formats+=(--destination "$out/$package_name")
+  built_names+=("$package_name")
 fi
-if [ "$lane" != tar-deb ]; then
+if builds_lane deb; then
+  formats+=(--deb "$out/$deb_name")
+  built_names+=("$deb_name")
+fi
+if builds_lane rpm-appimage; then
   formats+=(--appimage "$out/$appimage_name")
   built_names+=("$appimage_name")
 fi
@@ -327,9 +334,9 @@ for tool in rpmbuild rpm rpm2cpio cpio; do
   command -v "$tool" >/dev/null || missing_rpm_tools+=" $tool"
 done
 rpm_pid=""
-if [ -n "$missing_rpm_tools" ] && [ "$lane" != tar-deb ]; then
+if [ -n "$missing_rpm_tools" ] && builds_lane rpm-appimage; then
   drop_rpm "building it needs${missing_rpm_tools}"
-elif [ "$lane" != tar-deb ]; then
+elif builds_lane rpm-appimage; then
   start_bg "$out/rpm-build.log" timeout -k 1m 10m "${pack[@]}" --rpm "$out/$rpm_name"
   rpm_pid="$bg_pid"
 fi
@@ -363,7 +370,7 @@ if [ "$pkg_rc" != 0 ]; then
   cat "$out/package-build.log" >&2
   die "packaging ${built_names[*]} failed ($out/package-build.log)"
 fi
-if [ "$lane" != rpm-appimage ]; then
+if builds_lane tar; then
   srcpkg=$(mktemp -d)
   scripts/linux/arch/update-pkgbuild.sh "$version" "$arch_flag" "$out/$package_name" --out "$srcpkg/ardia-bin" >/dev/null \
     || die "writing the Arch PKGBUILD for $package_name failed (above)"
@@ -402,7 +409,7 @@ fi
 rm -rf "$stage_dir"
 stage_dir=""
 [ ${#cli_args[@]} -eq 0 ] || built_names+=("$cli_name")
-[ "$lane" = tar-deb ] || [ -n "$rpm_dropped" ] || built_names+=("$rpm_name")
+if builds_lane rpm-appimage && [ -z "$rpm_dropped" ]; then built_names+=("$rpm_name"); fi
 [ "$flatpak_built" = 0 ] || [ -n "$defer_flatpak_repo" ] || built_names+=("$flatpak_name")
 for built in "${built_names[@]}"; do
   (cd "$out" && sha256sum "$built" > "$built.sha256")
@@ -416,11 +423,13 @@ write_provenance() {
     echo "engine source commit ${engine_commit:-unknown}"
     echo "chromium ${chromium_version:-unknown}"
     echo "app lib $(sha256sum "$app_lib" | cut -d' ' -f1)  libardia_app.so"
-    if [ "$lane" != rpm-appimage ]; then
+    if builds_lane tar; then
       echo "package $(cut -d' ' -f1 "$out/$package_name.sha256")  $package_name"
+    fi
+    if builds_lane deb; then
       echo "deb $(cut -d' ' -f1 "$out/$deb_name.sha256")  $deb_name"
     fi
-    if [ "$lane" != tar-deb ]; then
+    if builds_lane rpm-appimage; then
       if [ -z "$rpm_dropped" ]; then
         echo "rpm $(cut -d' ' -f1 "$out/$rpm_name.sha256")  $rpm_name"
       else
@@ -428,7 +437,7 @@ write_provenance() {
       fi
       echo "appimage $(cut -d' ' -f1 "$out/$appimage_name.sha256")  $appimage_name"
     fi
-    if [ "$lane" != rpm-appimage ]; then
+    if builds_lane tar; then
       if [ "$flatpak_built" = 1 ] && [ -z "$defer_flatpak_repo" ]; then
         echo "flatpak $(cut -d' ' -f1 "$out/$flatpak_name.sha256")  $flatpak_name"
       elif [ "$flatpak_built" = 1 ]; then
