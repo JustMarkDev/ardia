@@ -7,6 +7,7 @@ use crate::settings::subpages::Detail;
 pub const EXTENSIONS_ROW: &str = "profiles.extensions";
 pub const ADDRESS_BAR_ACTION_ROW: &str = "appearance.addressBarAction";
 pub const UPDATES_ROW: &str = "general.autoUpdate";
+pub const WHATS_SENT_ROW: &str = "general.crashDetails";
 pub const BUNDLED_CONTENT_BLOCKER_ID: &str = "blockjmkbacgjkknlgpkjjiijinjdanf";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,6 +62,13 @@ impl SettingsDestination {
     pub fn updates() -> Self {
         SettingsDestination {
             reveal: Some(UPDATES_ROW),
+            ..Self::pane(Pane::General)
+        }
+    }
+
+    pub fn whats_sent() -> Self {
+        SettingsDestination {
+            reveal: Some(WHATS_SENT_ROW),
             ..Self::pane(Pane::General)
         }
     }
