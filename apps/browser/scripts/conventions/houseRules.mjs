@@ -217,10 +217,45 @@ export function shellMkdirLocks(code) {
     if (word !== "mkdir") continue;
     const segmentStart = Math.max(...[";", "&", "|", "(", ")", "\n", "{", "}", "`"].map((stop) => code.lastIndexOf(stop, at - 1))) + 1;
     const segmentEnd = code.slice(at).search(/[;&|()\n{}`]/);
-    const args = code.slice(at + word.length, segmentEnd < 0 ? code.length : at + segmentEnd);
-    if (/(?:^|\s)(?:if|elif|while|until)(?:\s+!)?\s+$/.test(code.slice(segmentStart, at)) && !/(?:^|\s)-\w*p/.test(args)) found++;
+    const end = segmentEnd < 0 ? code.length : at + segmentEnd;
+    const args = code.slice(at + word.length, end);
+    if (/(?:^|\s)-\w*p/.test(args)) continue;
+    const condition = /(?:^|\s)(?:if|elif|while|until)(?:\s+!)?\s+$/.test(code.slice(segmentStart, at));
+    const testAndSet = /(?:^|\s)2>\s*\/dev\/null(?=\s|$)/.test(args) && /^\s*(?:&&|\|\|(?!\s*(?:true|:)\s*(?:$|[;\n)}])))/.test(code.slice(end));
+    if (condition || testAndSet) found++;
   }
   return found;
+}
+
+const SHELL_DASH_C = /(?:^|[\s;&|(`])(?:[\w./-]*\/)?(?:ba|da|z|k)?sh\s+(?:-[A-Za-z]+\s+)*-[A-Za-z]*c[A-Za-z]*\s+/g;
+
+export function shellInlineScripts({ src, code, codeAndStrings, strings }) {
+  const byStart = new Map(strings.map((string, index) => [string.start, index]));
+  const literalAfterQuote = (quoteAt) => {
+    let index = byStart.get(quoteAt + 1);
+    if (index === undefined) return null;
+    if (src[quoteAt] === "'") return src.slice(strings[index].start, strings[index].end);
+    while (index < strings.length - 1 && src[strings[index].end] !== '"') index++;
+    return src.slice(quoteAt + 1, strings[index].end);
+  };
+  const scripts = [];
+  const names = new Set();
+  for (const match of code.matchAll(SHELL_DASH_C)) {
+    const after = match.index + match[0].length;
+    if (src[after] === "'" || src[after] === '"') {
+      const variable = /^"?\$\{?([A-Za-z_]\w*)\}?"?(?=\s|$)/.exec(codeAndStrings.slice(after));
+      if (variable) names.add(variable[1]);
+      else scripts.push(literalAfterQuote(after));
+    } else {
+      const variable = /^\$\{?([A-Za-z_]\w*)\}?/.exec(code.slice(after));
+      if (variable) names.add(variable[1]);
+    }
+  }
+  for (const name of names) {
+    const assignment = new RegExp(String.raw`(?:^|[\s;&|(])(?:(?:local|declare|typeset|readonly|export)\s+(?:-\w+\s+)*)?${name}=(?=['"])`, "g");
+    for (const match of code.matchAll(assignment)) scripts.push(literalAfterQuote(match.index + match[0].length));
+  }
+  return scripts.filter((script) => script !== null);
 }
 
 export function powershellSleeps(code) {

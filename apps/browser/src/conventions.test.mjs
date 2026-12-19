@@ -17,6 +17,7 @@ import {
   pythonSkipMarkers,
   pythonSleeps,
   resolveMarker,
+  shellInlineScripts,
   shellMkdirLocks,
   shellSleeps,
   swiftSkipMarkers,
@@ -458,6 +459,12 @@ function skipMarkers(path, src, lang, parts) {
   return markers.map((marker) => resolveMarker(src, marker));
 }
 
+function mkdirLocksIn(part, depth = 0) {
+  let found = shellMkdirLocks(part.code);
+  if (depth < 4) for (const script of shellInlineScripts(part)) found += mkdirLocksIn(scanFile(script, "shell", { embedded: true }).parts[0], depth + 1);
+  return found;
+}
+
 function houseRules(path, src, lang, parts, add, markers) {
   if (CHECKER_FILES.has(path)) return;
   if (!NO_SLEEP_RULE.test(path)) {
@@ -472,7 +479,7 @@ function houseRules(path, src, lang, parts, add, markers) {
   if (TEST_FILE.test(path)) {
     for (const part of parts) if (part.lang === "js") add("bash-rc", path, jsRcShells(part.code, part.codeAndStrings));
   }
-  for (const part of parts) if (part.lang === "shell") add("mkdir-lock", path, shellMkdirLocks(part.code));
+  for (const part of parts) if (part.lang === "shell") add("mkdir-lock", path, mkdirLocksIn(part));
   const found = skipMarkers(path, src, lang, parts);
   add("expiring-skip", path, found.filter((marker) => !marker.date).length);
   markers?.push(...found.filter((marker) => marker.date || marker.never || marker.invalid).map((marker) => ({ ...marker, path })));
@@ -839,6 +846,21 @@ if (ARGS.includes("--expired")) {
     assert.equal(locks('if ! mkdir -p "$out"; then exit 1; fi\n'), 0);
     assert.equal(locks('mkdir "$dir"\nmkdir -p "$out" || exit 1\n'), 0);
     assert.equal(locks('lockf -s -k -t 60 "$out/.swap.lockf" mv "$a" "$b"\n'), 0);
+  });
+  test("a bare mkdir lock counts inside a bash -c or sh -c script and as a silenced mkdir that branches (#12208)", () => {
+    const locks = (src, path = "scripts/hello.sh") => violationsOf(path, `#!/bin/bash\n${src}`)["mkdir-lock"] ?? 0;
+    assert.equal(locks(`script='\n  if mkdir "$1" 2>/dev/null; then exit 0; fi\n  exit 1\n'\nflock -w 10 "$x" bash -c "$script" _ "$lock"\n`), 1);
+    assert.equal(locks(`  local script\n  script='until mkdir "$1"; do :; done'\n  lockf -s -t 10 "$x" bash -c "$script"\n`), 1);
+    assert.equal(locks(`sh -c 'while ! mkdir "$0"; do :; done' "$lock"\n`), 1);
+    assert.equal(locks(`/bin/bash -euc "if mkdir \\"\\$1\\"; then :; fi" _ "$lock"\n`), 1);
+    assert.equal(locks(`bash -c "\${inner}"\ninner="if mkdir x; then :; fi"\n`), 1);
+    assert.equal(locks('mkdir "$lock" 2>/dev/null && printf "%s\\n" "$$" > "$lock/pid"\n'), 1);
+    assert.equal(locks('mkdir "$lock" 2>/dev/null || exit 1\n'), 1);
+    assert.equal(locks('mkdir "$dir" 2>/dev/null || true\nmkdir "$dir" 2>/dev/null || :\n'), 0);
+    assert.equal(locks('mkdir "$target" && : >"$target/marker" || return 1\nmkdir "$staged" || fail "no"\n'), 0);
+    assert.equal(locks(`script='mkdir -p "$1" && touch "$1/a"'\nbash -c "$script" _ "$out"\n`), 0);
+    assert.equal(locks(`printf '%s' 'if mkdir x; then :; fi'\nnote='if mkdir y; then :; fi'\n`), 0);
+    assert.equal(locks("jobs:\n  a:\n    steps:\n      - run: |\n          bash -c 'if mkdir \"$L\"; then :; fi'\n", ".github/workflows/hello.yml"), 1);
   });
   test("bash spawned over a socket stdin with no SHLVL sources ~/.bashrc unless --norc", (t) => {
     const home = mkdtempSync(`${tmpdir()}/bash-rc-`);

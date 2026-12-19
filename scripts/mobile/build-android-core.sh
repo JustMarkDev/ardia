@@ -4,7 +4,7 @@
 # ABIs: arm64-v8a, x86_64, armeabi-v7a, x86 (default: the abis line of packages/mobile-core/android/core.properties).
 # --host also builds this machine's library into core/host for JVM unit tests; --host-only builds just that.
 # --check builds nothing and fails when an output is missing or older than the Rust inputs; --print-hash prints their hash.
-# Honors CARGO_TARGET_DIR, ARDIA_MOBILE_PROFILE, ANDROID_NDK_HOME, ANDROID_HOME and TMPDIR. One build at a time per checkout.
+# Honors CARGO_TARGET_DIR, ARDIA_MOBILE_PROFILE, ANDROID_NDK_HOME, ANDROID_HOME and TMPDIR. One build at a time per checkout, under a kernel lock on packages/mobile-core/android/.core.lockf.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd -P)"
@@ -125,60 +125,59 @@ case "$(uname -s)" in
   Darwin) host_lib=libardia_mobile.dylib ;;
   *) host_lib=libardia_mobile.so ;;
 esac
-lock="$module/.core.lock"
-locked=0
 cleanup() {
   rm -rf "$work"
-  if [[ $locked -eq 1 ]]; then rm -rf "$lock"; fi
 }
 trap cleanup EXIT
 
-pidless_lock_grace=10
+lock="$module/.core.lockf"
 
-try_acquire_lock() {
-  local script
-  script='
-    lock="$1"; pid="$2"; grace="$3"
-    if mkdir "$lock" 2>/dev/null; then
-      printf "%s\n" "$pid" > "$lock/pid" && exit 0
-      rm -rf "$lock" 2>/dev/null || true
-      exit 1
-    fi
-    holder="$(cat "$lock/pid" 2>/dev/null || true)"
-    stale=1
-    if [[ -n "$holder" ]]; then
-      ! kill -0 "$holder" 2>/dev/null && stale=0
-    else
-      modified="$(stat -c %Y "$lock" 2>/dev/null || stat -f %m "$lock" 2>/dev/null || true)"
-      if [[ "$modified" =~ ^[0-9]+$ ]] && (( $(date +%s) - modified >= grace )); then
-        stale=0
-      fi
-    fi
-    if [[ $stale -eq 0 ]] && rm -rf "$lock" 2>/dev/null && mkdir "$lock" 2>/dev/null; then
-      printf "%s\n" "$pid" > "$lock/pid" && exit 0
-      rm -rf "$lock" 2>/dev/null || true
-    fi
-    exit 1
-  '
-  if command -v flock >/dev/null 2>&1; then
-    flock -w 10 "$lock.break" bash -c "$script" _ "$lock" "$$" "$pidless_lock_grace"
-  elif command -v lockf >/dev/null 2>&1; then
-    lockf -s -t 10 "$lock.break" bash -c "$script" _ "$lock" "$$" "$pidless_lock_grace"
-  else
-    mkdir "$lock" 2>/dev/null && printf "%s\n" "$$" > "$lock/pid"
-  fi
+create_lock_file() {
+  perl -MFcntl -e '
+    sysopen(my $file, $ARGV[0], O_RDWR | O_CREAT | O_NOFOLLOW, 0644) or exit 3;
+    exit(-f $file ? 0 : 3);
+  ' "$lock"
+}
+
+hold_lock() {
+  perl -MFcntl=:DEFAULT,:flock,:mode -e '
+    my ($path, $wait, $pid) = @ARGV;
+    open(my $held, "+<&=", 9) or exit 1;
+    my @named = lstat $path;
+    my @opened = stat $held;
+    exit 3 unless @named && @opened && S_ISREG($named[2]) && S_ISREG($opened[2]);
+    exit 3 unless $named[0] == $opened[0] && $named[1] == $opened[1];
+    if ($wait == 0) {
+      flock($held, LOCK_EX | LOCK_NB) or exit 75;
+    } else {
+      $SIG{ALRM} = sub { exit 75 };
+      alarm $wait;
+      flock($held, LOCK_EX) or exit($!{EINTR} ? 75 : 1);
+      alarm 0;
+    }
+    truncate($held, 0) or exit 1;
+    sysseek($held, 0, 0) or exit 1;
+    syswrite($held, "$pid\n") or exit 1;
+  ' "$lock" "$1" "$$"
 }
 
 acquire_lock() {
-  local waited=0 holder
-  until try_acquire_lock; do
-    holder="$(cat "$lock/pid" 2>/dev/null || true)"
-    if ((waited % 30 == 0)); then echo "waiting for another Android core build (pid ${holder:-?})" >&2; fi
-    if ((waited >= 1800)); then echo "error: gave up after 30 minutes waiting for $lock" >&2; exit 1; fi
-    waited=$((waited + 1))
-    sleep 1
-  done
-  locked=1
+  local status=0 holder
+  create_lock_file && exec 9<>"$lock" || status=3
+  [[ $status -ne 0 ]] || hold_lock 0 || status=$?
+  if [[ $status -eq 75 ]]; then
+    holder="$(cat "$lock" 2>/dev/null || true)"
+    [[ "$holder" =~ ^[0-9]+$ ]] || holder=""
+    echo "waiting for another Android core build (pid ${holder:-?}) under $lock" >&2
+    status=0
+    hold_lock 1800 || status=$?
+    [[ $status -ne 75 ]] || { echo "error: gave up after 30 minutes waiting for $lock" >&2; exit 1; }
+  fi
+  if [[ $status -eq 3 ]]; then
+    echo "error: refusing the Android core build lock $lock: it isn't a regular file (a symlink, folder or other file type); move it aside and run again" >&2
+    exit 1
+  fi
+  [[ $status -eq 0 ]] || { echo "error: couldn't take the Android core build lock $lock (perl exit $status)" >&2; exit 1; }
 }
 
 source_hash() {
@@ -246,7 +245,7 @@ use_pinned_toolchain
 if [[ $check -eq 0 ]]; then
   acquire_lock
 fi
-wanted="$(source_hash)"
+wanted="$(exec 9<&-; source_hash)"
 ndk_stamp="$wanted ndk=$ndk_revision api=$min_sdk profile=$profile"
 
 if [[ $check -eq 1 ]]; then
@@ -299,7 +298,7 @@ stamped=()
 for abi in ${todo[@]+"${todo[@]}"}; do
   triple="$(triple_for "$abi")"
   if ! rustup target list --installed 2>/dev/null | grep -Fx "$triple" >/dev/null; then
-    scripts/ci/rustup.sh target add "$triple"
+    scripts/ci/rustup.sh target add "$triple" 9<&-
   fi
   cc="$toolchain/bin/$(clang_for "$triple")"
   upper="$(tr 'a-z-' 'A-Z_' <<<"$triple")"
@@ -312,7 +311,7 @@ for abi in ${todo[@]+"${todo[@]}"}; do
     "RANLIB_${lower}=$toolchain/bin/llvm-ranlib" \
     "CFLAGS_${lower}=-ffile-prefix-map=$ndk=/ndk -ffile-prefix-map=$cargo_home=/cargo -ffile-prefix-map=$target_dir=/target -ffile-prefix-map=$root=/ardia" \
     cargo rustc --locked --profile "$profile" --target "$triple" -p ardia-mobile --lib --crate-type cdylib -- \
-      -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-soname,libardia_mobile.so
+      -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-soname,libardia_mobile.so 9<&-
   built="$target_dir/$triple/$profile_dir/libardia_mobile.so"
   mkdir -p "$out/jniLibs/$abi"
   cp "$built" "$out/jniLibs/$abi/libardia_mobile.so.tmp"
@@ -323,7 +322,7 @@ for abi in ${todo[@]+"${todo[@]}"}; do
 done
 
 if [[ $build_host -eq 1 ]]; then
-  host_artifact="$(cargo rustc --locked -p ardia-mobile --lib --crate-type cdylib --message-format=json-render-diagnostics |
+  host_artifact="$(exec 9<&-; cargo rustc --locked -p ardia-mobile --lib --crate-type cdylib --message-format=json-render-diagnostics |
     python3 -I -c '
 import json, os, sys
 paths = [path for event in map(json.loads, sys.stdin)
@@ -354,7 +353,7 @@ if [[ $build_kotlin -eq 1 ]]; then
     exit 1
   fi
   cargo run --locked -p ardia-uniffi-bindgen --bin uniffi-bindgen -- generate --language kotlin --no-format \
-    --config "$module/uniffi.toml" --out-dir "$work/kotlin" "$source_lib"
+    --config "$module/uniffi.toml" --out-dir "$work/kotlin" "$source_lib" 9<&-
   [[ -f "$work/kotlin/com/ardia/mobile/ardia_mobile.kt" ]] || { echo "error: uniffi-bindgen wrote no Kotlin" >&2; exit 1; }
   rm -rf "$out/kotlin"
   mv "$work/kotlin" "$out/kotlin"
@@ -364,7 +363,7 @@ fi
 
 if ((${#depfiles[@]})); then
   record_inputs ${depfiles[@]+"${depfiles[@]}"}
-  wanted="$(source_hash)"
+  wanted="$(exec 9<&-; source_hash)"
   ndk_stamp="$wanted ndk=$ndk_revision api=$min_sdk profile=$profile"
 fi
 for name in ${stamped[@]+"${stamped[@]}"}; do
