@@ -1,4 +1,4 @@
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use ardia_state::model::EffectiveLayout;
 use ardia_theme::motion::Spring;
@@ -9,7 +9,50 @@ use crate::window::browser_window::BrowserWindowView;
 use crate::window::layout::ChromeLayout;
 use crate::window::motion::{DockMove, PEEK_MOVE};
 
+#[derive(Clone, Debug)]
+pub(super) struct DockSlide {
+    duration: Duration,
+    resize_ack: Option<Duration>,
+    held_counted: bool,
+}
+
 impl BrowserWindowView {
+    pub(super) fn refresh_dock_resize_ack(&mut self, now: Instant) {
+        if self.dock.running(now) {
+            let ack = self.single_page_resize_ack();
+            if let Some(slide) = &mut self.dock_slide {
+                slide.resize_ack = ack;
+            }
+        }
+    }
+
+    pub(crate) fn dock_holds_page(&mut self, now: Instant) -> bool {
+        if !self.dock.running(now)
+            || self.state.effective_layout(self.window_id.as_str()) == EffectiveLayout::TopStrip
+        {
+            return false;
+        }
+        let Some(slide) = self.dock_slide.as_mut() else {
+            return false;
+        };
+        if slide.resize_ack.is_none_or(|ack| ack <= slide.duration) {
+            return false;
+        }
+        if !slide.held_counted {
+            slide.held_counted = true;
+            ardia_telemetry::counts::count("sidebar_slides_held_page_width");
+        }
+        true
+    }
+
+    fn single_page_resize_ack(&self) -> Option<Duration> {
+        let tabs = self.visible_tabs();
+        let [tab] = tabs.as_slice() else {
+            return None;
+        };
+        self.host.resize_ack_latency(&tab.id)
+    }
+
     pub(super) fn move_dock(
         &mut self,
         movement: DockMove,
@@ -48,6 +91,20 @@ impl BrowserWindowView {
                 self.dock.go_spring(target, Spring::SIDEBAR_DOCK, now);
             }
         }
+        self.dock_slide = self.dock.ends_at().map(|end| {
+            let resize_ack = self.single_page_resize_ack();
+            if let Some(ack) = resize_ack {
+                ardia_telemetry::perf::sample(
+                    "sidebar_slide_page_resize_ack",
+                    ack.as_secs_f64() * 1000.0,
+                );
+            }
+            DockSlide {
+                duration: end.saturating_duration_since(now),
+                resize_ack,
+                held_counted: false,
+            }
+        });
         if target > 0.5 {
             self.peek.snap(0.0);
         }

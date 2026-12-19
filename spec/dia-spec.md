@@ -333,8 +333,9 @@ screen capture (frames 8–33 ms apart, most 17), so timings are ±1 frame. Edge
 - Hiding and showing the docked sidebar (its button, ⌘S): the sidebar holds still and the card slides over it, clipping
   it at the card's edge, on one critically damped spring for both directions and both layouts
   (`Spring::SIDEBAR_DOCK`, response 0.215 s, no overshoot; #10664 traced a 120 Hz reference to ~43 % at 50 ms, ~79 % at
-  100 ms, ~98 % at 200 ms). A press mid-slide turns it back from where it is at the speed it had. The page keeps its
-  width for the whole slide, glued to the card's edge, and is laid out once when the card lands.
+  100 ms, ~98 % at 200 ms). A press mid-slide turns it back from where it is at the speed it had. The page follows the
+  card's edge and resizes with it on each frame. Split panes always resize together. A single page can skip
+  intermediate layouts at its undocked width if its last resize took longer than the slide.
 - Ours (`ardia_theme::motion`: `PEEK_IN_MS`, `Spring::SIDEBAR_DOCK`; `crates/ardia-ui/src/window/dock_motion.rs`),
   behind `sidebarSlide`.
 

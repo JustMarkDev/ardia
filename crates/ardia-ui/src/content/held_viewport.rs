@@ -309,11 +309,11 @@ impl BrowserWindowView {
         &mut self,
         layout: &mut ChromeLayout,
         active: Option<&TabId>,
-        dock: bool,
+        now: std::time::Instant,
         panel: bool,
         window: &Window,
     ) -> Option<Rect> {
-        let nat = layout.native_page(dock, panel);
+        let nat = layout.native_page(self.dock_holds_page(now), panel);
         let held = (nat.w > layout.page().w).then_some(nat);
         if let Some(tab) = active.filter(|t| self.state.split_of(t.as_str()).is_none()) {
             crate::content::split_view::note_whole(&self.window_id, tab);
@@ -324,6 +324,13 @@ impl BrowserWindowView {
             let sp = active.and_then(|t| self.state.split_of(t.as_str()));
             let (g, r) = (layout.frame.split_gap, Raster::new(sc));
             layout.card = quantize_held_card(layout.card, h, sp.map(std::sync::Arc::as_ref), g, r);
+        } else if self.dock.running(now) && layout.layout != EffectiveLayout::TopStrip {
+            let r = Raster::new(sc);
+            let card = &mut layout.card;
+            let left = r.device_dots(card.x);
+            let right = r.device_dots(card.right());
+            card.x = r.points(left);
+            card.w = r.points(right - left);
         }
         self.layout = Some(*layout);
         held

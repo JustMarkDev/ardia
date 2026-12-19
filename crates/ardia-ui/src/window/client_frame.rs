@@ -128,7 +128,8 @@ pub(super) fn slide_page(
         0.0
     };
     let inset = (clearance - crate::scale::px(layout.frame.inset)) * hidden;
-    if inset <= px(0.) || edge > layout.frame.card_left_at(1.0 - hidden, sidebar.w) + 0.01 {
+    let half_pixel = crate::scale::points(px(0.5 / window.scale_factor()));
+    if inset <= px(0.) || edge > layout.frame.card_left_at(1.0 - hidden, sidebar.w) + half_pixel {
         return page;
     }
     div()
