@@ -132,6 +132,10 @@ fn stale_publication_after_invalidation_is_rejected() {
 #[test]
 fn every_preview_is_a_downscaled_rgba8_png() {
     let side = PREVIEW_PIXELS as u32;
+    let preview = |id: &str| {
+        let variant = VARIANTS.iter().find(|variant| variant.id == id)?;
+        Some(render_preview(variant, 0))
+    };
     for variant in &VARIANTS {
         let image = preview(variant.id).expect("every variant has a preview");
         assert!(image.bytes.starts_with(b"\x89PNG"));
@@ -146,4 +150,71 @@ fn every_preview_is_a_downscaled_rgba8_png() {
     let flat_img = preview("default-flat").expect("default-flat preview");
     assert_ne!(default_img.bytes, plum_img.bytes);
     assert_ne!(default_img.bytes, flat_img.bytes);
+}
+
+type RenderLog = Vec<(&'static str, std::thread::ThreadId)>;
+static RENDERED_ON: crate::control_scope::PerScope<RenderLog> =
+    crate::control_scope::PerScope::new();
+
+fn tiny_preview(variant: &Variant, _: u64) -> Arc<gpui::Image> {
+    RENDERED_ON.with(|log| log.push((variant.id, std::thread::current().id())));
+    Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, vec![1]))
+}
+
+fn ready_signal() -> (Ready, std::sync::mpsc::Receiver<()>) {
+    let (send, receive) = std::sync::mpsc::channel();
+    (Box::new(move || send.send(()).expect("ready")), receive)
+}
+
+#[test]
+fn a_cold_picker_renders_placeholders_and_every_preview_arrives_from_a_worker() {
+    static COLD: Previews = Previews::new(tiny_preview);
+    let caller = std::thread::current().id();
+    let (ready, arrived) = ready_signal();
+    let cold = COLD.choices(ready);
+    assert_eq!(cold.len(), VARIANTS.len());
+    assert!(cold.iter().all(|choice| choice.preview.is_none()));
+    arrived
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("the worker announces the previews");
+    let (ready, _) = ready_signal();
+    let warm = COLD.choices(ready);
+    assert!(warm.iter().all(|choice| choice.preview.is_some()));
+    let rendered = RENDERED_ON.with(|log| log.clone());
+    assert!(rendered.iter().any(|(id, _)| *id == "default"));
+    assert!(rendered.iter().all(|(_, thread)| *thread != caller));
+}
+
+fn restyled_mid_render(variant: &Variant, bits: u64) -> Arc<gpui::Image> {
+    if variant.artwork.is_none() {
+        RESTYLED.clear_default();
+    }
+    tiny_preview(variant, bits)
+}
+
+static RESTYLED: Previews = Previews::new(restyled_mid_render);
+
+#[test]
+fn a_default_preview_rendered_before_a_restyle_is_dropped() {
+    let (ready, arrived) = ready_signal();
+    RESTYLED.warm(vec![(&VARIANTS[0], 0), (&VARIANTS[1], 0)], Some(ready));
+    arrived
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("the worker finishes");
+    assert!(RESTYLED.cached(("default", 0)).is_none());
+    assert!(RESTYLED.cached((VARIANTS[1].id, 0)).is_some());
+}
+
+#[test]
+fn a_default_preview_cannot_land_after_a_restyle_that_raced_its_store() {
+    static RACED: Previews = Previews::new(tiny_preview);
+    let epoch = RACED.default_epoch().expect("epoch");
+    RACED.clear_default();
+    let image = Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, vec![2]));
+    assert!(!RACED.store(("default", 0), epoch, Arc::clone(&image)));
+    assert!(RACED.cached(("default", 0)).is_none());
+    assert!(RACED.store((VARIANTS[1].id, 0), epoch, image));
+    let fresh = RACED.default_epoch().expect("epoch");
+    let image = Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, vec![3]));
+    assert!(RACED.store(("default", 0), fresh, image));
 }

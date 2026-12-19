@@ -1283,6 +1283,7 @@ impl AppCoordinator {
                 }
                 ardia_telemetry::counts::count("extension_install_prompts");
                 self.note_password_app_prompt(profile, tab, prompt);
+                let _ = self.install_icon(&prompt.request_id, &prompt.icon);
                 self.bridge.lock().prompts.hold(event);
                 self.signal.emit(HostTopics::EXTENSIONS);
             }

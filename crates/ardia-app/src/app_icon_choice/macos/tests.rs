@@ -52,7 +52,8 @@ fn install_finder_icon(bundle: &Path) -> crate::bundle_icon::IconProbe {
 
 #[test]
 fn dock_pixels_are_cached_as_premultiplied_rgba() {
-    use super::{CGDataProvider, CGImage, WinterIconThemeKey, tinted_pixels};
+    use super::{CGImage, WinterIconThemeKey, tinted_pixels};
+    use objc2_core_graphics::CGDataProvider;
     let _scope = crate::control_scope::ControlScope::isolated();
     let key = WinterIconThemeKey {
         r: 61,

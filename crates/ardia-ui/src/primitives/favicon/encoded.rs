@@ -34,6 +34,26 @@ pub fn encoded_data_uri(uri: &str) -> Option<Arc<Image>> {
     encoded
 }
 
+pub enum PreparedImage<T> {
+    Pending,
+    Unreadable,
+    Ready(T),
+}
+
+impl<T> PreparedImage<T> {
+    pub fn known(image: Option<T>) -> Self {
+        image.map_or(PreparedImage::Unreadable, PreparedImage::Ready)
+    }
+}
+
+pub fn prepared_data_uri(uri: &str) -> PreparedImage<Arc<Image>> {
+    let key = super::data_uri::data_key(uri);
+    match encoded_data_uris().lock().get(&key) {
+        Some(known) => PreparedImage::known(known.clone()),
+        None => PreparedImage::Pending,
+    }
+}
+
 fn encode_data_uri(uri: &str) -> Option<Arc<Image>> {
     let raster = data_uri_raster(uri)?;
     let mut png = std::io::Cursor::new(Vec::new());

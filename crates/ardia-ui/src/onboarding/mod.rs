@@ -182,6 +182,7 @@ impl OnboardingWindowView {
             host.host_signal(),
             crate::host_data::HostTopics::PLUGINS
                 | crate::host_data::HostTopics::FILE_ICONS
+                | crate::host_data::HostTopics::APP_ICONS
                 | crate::host_data::HostTopics::IMPORT,
             window,
             cx,

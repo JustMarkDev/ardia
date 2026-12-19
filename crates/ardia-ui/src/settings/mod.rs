@@ -389,6 +389,7 @@ impl SettingsWindowView {
         let host_link = HostLink::new(
             host.host_signal(),
             HostTopics::SYNC
+                | HostTopics::APP_ICONS
                 | HostTopics::PLUGINS
                 | HostTopics::PEOPLE
                 | HostTopics::UPDATES
@@ -926,6 +927,10 @@ impl SettingsWindowView {
     }
 
     fn on_host_data(&mut self, topics: HostTopics, window: &mut Window, cx: &mut Context<Self>) {
+        if topics == HostTopics::APP_ICONS {
+            cx.notify();
+            return;
+        }
         let blocker = self.host.content_blocker();
         let blocker_changed = blocker != self.last_blocker;
         self.last_blocker = blocker;

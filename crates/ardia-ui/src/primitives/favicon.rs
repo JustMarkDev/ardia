@@ -171,7 +171,10 @@ pub use pinned_site_icons::{PinnedFace, pinned_tile_face};
 
 mod data_uri;
 mod encoded;
-pub use encoded::{ENCODED_DATA_URIS_KEPT, MAX_ENCODED_DATA_URI_BYTES, encoded_data_uri};
+pub use encoded::{
+    ENCODED_DATA_URIS_KEPT, MAX_ENCODED_DATA_URI_BYTES, PreparedImage, encoded_data_uri,
+    prepared_data_uri,
+};
 mod page_icon;
 pub use page_icon::{PageKind, resolve_listed_favicon};
 use page_icon::{page_icon, shows_page_icon};

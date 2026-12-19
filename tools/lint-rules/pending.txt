@@ -15,7 +15,6 @@ unscoped-test-counts crates/ardia-app/src/screen_capture/previews.rs moves to te
 unscoped-test-counts crates/ardia-app/src/live/tests.rs moves to test_client::start_isolated with its counting threads carrying the scope (#5019)
 unscoped-test-counts crates/ardia-app/src/download_watch.rs moves to test_client::start_isolated with its counting threads carrying the scope (#5019)
 process-wide-mutable-static crates/ardia-app/src/app_icon_choice/platform.rs prepared window icons shared by every window in the process
-process-wide-mutable-static crates/ardia-app/src/app_icon_choice/mod.rs decoded previews of the bundled app icons, read-only once loaded and the same for every coordinator
 process-wide-mutable-static crates/ardia-app/src/app_icons/mod.rs app icon paths and pids looked up from the system, one answer per Mac process
 process-wide-mutable-static crates/ardia-app/src/automation_rules.rs rule run slots shared by every coordinator; per-coordinator, candidate for coordinator::Bridge
 process-wide-mutable-static crates/ardia-app/src/automations.rs app-link and recent-app registries and the connecting flag; per-coordinator, candidate for Bridge

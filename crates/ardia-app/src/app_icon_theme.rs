@@ -124,10 +124,6 @@ pub(crate) fn active_theme_bits() -> u64 {
     with_active_theme(|slot| slot.load(Ordering::Acquire))
 }
 
-fn active_theme_key() -> Option<WinterIconThemeKey> {
-    unpack_theme(active_theme_bits())
-}
-
 pub(crate) fn theme_override_for(
     saved: &'static str,
     theme: Option<&str>,
@@ -147,16 +143,16 @@ pub(crate) fn active_theme_override() -> Option<WinterIconThemeKey> {
         crate::app_icon_choice::current(),
         platform_icon_theme().as_deref(),
         platform_bundle_icon_name().as_deref(),
-        active_theme_key(),
+        unpack_theme(active_theme_bits()),
     )
 }
 
-pub(crate) fn active_theme_preview_png(side: u32) -> Option<Vec<u8>> {
+pub(crate) fn theme_preview_png(theme_bits: u64, side: u32) -> Option<Vec<u8>> {
     let key = theme_override_for(
         "default",
         platform_icon_theme().as_deref(),
         platform_bundle_icon_name().as_deref(),
-        active_theme_key(),
+        unpack_theme(theme_bits),
     )?;
     themed_icon_png(key, side)
 }
@@ -196,6 +192,15 @@ impl AppCoordinator {
         ardia_theme::winter_icon::theme_seed(&look, dark)
     }
 
+    pub(crate) fn app_icon_choices(&self) -> Vec<ardia_ui::AppIconChoice> {
+        let me = self.weak();
+        crate::app_icon_choice::choices(move || {
+            if let Some(me) = me.upgrade() {
+                me.signal.emit(ardia_ui::host_data::HostTopics::APP_ICONS);
+            }
+        })
+    }
+
     pub(crate) fn sync_app_icon_theme(&self) {
         if sync_theme(self.app_icon_theme_seed()) {
             self.signal.emit(ardia_ui::host_data::HostTopics::SYNC);
@@ -233,7 +238,12 @@ impl AppCoordinator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app_icon_choice::preview;
+    use crate::app_icon_choice::{VARIANTS, render_preview};
+
+    fn preview(id: &str) -> Option<std::sync::Arc<gpui::Image>> {
+        let variant = VARIANTS.iter().find(|variant| variant.id == id)?;
+        Some(render_preview(variant, active_theme_bits()))
+    }
 
     const NATIVE_BUNDLE_ICON_1024: &[u8] = include_bytes!(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -388,7 +398,7 @@ mod tests {
     }
 
     fn shown_hue() -> Option<(u8, u8, u8)> {
-        active_theme_key().map(|key| (key.r, key.g, key.b))
+        unpack_theme(active_theme_bits()).map(|key| (key.r, key.g, key.b))
     }
 
     fn hue_of(color: ardia_theme::ProfileColor) -> Option<(u8, u8, u8)> {

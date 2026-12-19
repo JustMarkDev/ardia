@@ -9,11 +9,8 @@ use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{AnyObject, Bool, NSObject};
 use objc2::{AnyThread, class, define_class, msg_send, sel};
 use objc2_app_kit::NSImage;
-use objc2_core_foundation::{CFData, CFRetained};
-use objc2_core_graphics::{
-    CGBitmapInfo, CGColorRenderingIntent, CGColorSpace, CGDataProvider, CGImage, CGImageAlphaInfo,
-    kCGColorSpaceSRGB,
-};
+use objc2_core_foundation::CFRetained;
+use objc2_core_graphics::CGImage;
 use objc2_foundation::{NSData, NSPoint, NSRect, NSSize, NSString};
 
 use super::{
@@ -105,34 +102,8 @@ fn bundle_path() -> Option<PathBuf> {
 const DOCK_ICON_PIXELS: u32 = 512;
 
 fn dock_pixels(bytes: &[u8]) -> Option<CFRetained<CGImage>> {
-    let mut pixels = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
-        .ok()?
-        .into_rgba8();
-    let (width, height) = (pixels.width() as usize, pixels.height() as usize);
-    for pixel in pixels.pixels_mut() {
-        let alpha = u16::from(pixel[3]);
-        for channel in &mut pixel.0[..3] {
-            *channel = ((u16::from(*channel) * alpha + 127) / 255) as u8;
-        }
-    }
-    let data = CFData::from_bytes(pixels.as_raw());
-    let provider = CGDataProvider::with_cf_data(Some(&data))?;
-    let space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }))?;
-    unsafe {
-        CGImage::new(
-            width,
-            height,
-            8,
-            32,
-            width * 4,
-            Some(&space),
-            CGBitmapInfo(CGImageAlphaInfo::PremultipliedLast.0),
-            Some(&provider),
-            std::ptr::null(),
-            true,
-            CGColorRenderingIntent::RenderingIntentDefault,
-        )
-    }
+    let pixels = image::load_from_memory_with_format(bytes, image::ImageFormat::Png).ok()?;
+    crate::native_ui::platform::premultiplied_image(pixels.into_rgba8())
 }
 
 fn dock_image(pixels: &CGImage) -> Retained<NSImage> {

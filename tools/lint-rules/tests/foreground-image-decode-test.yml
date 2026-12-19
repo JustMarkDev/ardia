@@ -4,6 +4,8 @@ valid:
   - 'fn dock() { std::thread::spawn(move || { let pixels = image::load_from_memory(&png); }); }'
   - 'fn show() { draw_dock(draw, fallback, move || dock_pixels(bytes)); }'
   - 'async fn fetch() { prepare_in_background(pool, name, move || parse_list(&value, false)).await; }'
+  - 'fn install_icon() { prepare_in_background(pool, name, move || encoded_data_uri(&uri).is_some()); }'
+  - 'fn menu_image() { NSImage::initWithCGImage_size(NSImage::alloc(), &pixels, size); }'
 invalid:
   - 'fn build_extension_list() { with_action_states(&visible, &states); }'
   - 'fn prepare_action_icons() { state.icon.as_deref().and_then(image_of); }'
@@ -14,3 +16,9 @@ invalid:
   - 'async fn follow() { image::load_from_memory(bytes); }'
   - 'fn dock() { std::thread::spawn(move || { DispatchQueue::main().exec_async(move || { png.and_then(image_from_png); }); }); }'
   - 'fn switch_tab() { NSImage::initWithData(NSImage::alloc(), &data); }'
+  - 'fn menu_image() { NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(&icon.bytes)); }'
+  - 'fn install_prompt_for() { image_of(&prompt.icon); }'
+  - 'fn install_icon() { encoded_data_uri(uri); }'
+  - 'fn app_icons() { downscale_png(bytes, side); }'
+  - 'fn choices() { render_preview(variant, bits); }'
+  - 'fn choices() { VARIANTS.iter().map(|variant| preview(variant.id)).collect() }'

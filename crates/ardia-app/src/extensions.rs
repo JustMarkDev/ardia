@@ -5,7 +5,7 @@ use ardia_engine::{EngineTabId, ExtensionActionStates, ExtensionViewKind, Servic
 use ardia_state::extension_rules::ExtensionInstallSource;
 use ardia_state::{ProfileId, TabId, WindowId};
 use ardia_ui::host_data::{ExtensionItem, ExtensionList, ExtensionPopupView, HostTopics};
-use ardia_ui::primitives::favicon::encoded_data_uri;
+use ardia_ui::primitives::favicon::{PreparedImage, encoded_data_uri, prepared_data_uri};
 use serde_json::{Value, json};
 
 use crate::coordinator::AppCoordinator;
@@ -1634,13 +1634,58 @@ impl AppCoordinator {
                 (owner == Some(window)).then(|| prompt.clone())
             })?
         };
+        let icon = self.install_icon(&prompt.request_id, &prompt.icon);
         Some(ardia_ui::host_data::ExtensionInstallView {
             request_id: prompt.request_id,
             name: prompt.name,
             kind: prompt.kind,
-            icon: image_of(&prompt.icon),
+            icon,
             permissions: prompt.permissions,
         })
+    }
+
+    pub(crate) fn install_icon(&self, request_id: &str, uri: &str) -> Option<Arc<gpui::Image>> {
+        if !uri.starts_with("data:") {
+            return None;
+        }
+        match prepared_data_uri(uri) {
+            PreparedImage::Ready(image) => return Some(image),
+            PreparedImage::Unreadable => return None,
+            PreparedImage::Pending => {}
+        }
+        if !self
+            .bridge
+            .lock()
+            .install_icons
+            .insert(request_id.to_owned())
+        {
+            return None;
+        }
+        let owned = uri.to_owned();
+        let prepared = crate::counted::prepare_in_background(
+            self.background_executor.get(),
+            "extension-install-icon",
+            move || encoded_data_uri(&owned).is_some(),
+        );
+        let me = self.weak();
+        let request = request_id.to_owned();
+        self.spawn(async move {
+            let _ = prepared.await;
+            let Some(me) = me.upgrade() else {
+                return;
+            };
+            let held = {
+                let mut bridge = me.bridge.lock();
+                bridge.install_icons.remove(&request);
+                bridge
+                    .prompts
+                    .holds(&ardia_engine::PromptKey::ExtensionInstall(request))
+            };
+            if held {
+                me.signal.emit(HostTopics::EXTENSIONS);
+            }
+        });
+        None
     }
 
     pub(crate) fn drop_tab_held_prompts(&self, tab: EngineTabId) {
@@ -2887,5 +2932,67 @@ mod tests {
             .unwrap_or(0);
         assert_eq!(trailing, 1);
         drop(started);
+    }
+
+    fn hold_install_prompt(app: &AppCoordinator, request_id: &str, icon: &str) {
+        app.bridge
+            .lock()
+            .prompts
+            .hold(ardia_engine::EngineEvent::ExtensionInstallPrompt {
+                profile: None,
+                tab: None,
+                prompt: ardia_engine::ExtensionInstallPrompt {
+                    request_id: request_id.into(),
+                    icon: icon.into(),
+                    ..Default::default()
+                },
+            });
+    }
+
+    fn drive_until(app: &AppCoordinator, mut done: impl FnMut() -> bool) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !done() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the icon worker stalled"
+            );
+            app.poll_parked();
+            std::thread::yield_now();
+        }
+        app.poll_parked();
+    }
+
+    #[test]
+    fn an_install_prompt_icon_is_prepared_on_a_worker_and_only_announced_while_held() {
+        let world = crate::tab_lifecycle::tests::World::new(0);
+        let app = &world.app;
+        let (announce, announced) = std::sync::mpsc::channel();
+        let _listening = app.signal.subscribe(HostTopics::EXTENSIONS, move |_| {
+            let _ = announce.send(());
+        });
+        let fresh = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'><rect width='8' height='8' fill='%23a1b2c3'/></svg>";
+        hold_install_prompt(app, "fresh", fresh);
+        assert!(app.install_icon("fresh", fresh).is_none());
+        drive_until(app, || announced.try_recv().is_ok());
+        assert!(app.install_icon("fresh", fresh).is_some());
+
+        let cancelled = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'><rect width='8' height='8' fill='%23c3b2a1'/></svg>";
+        assert!(app.install_icon("cancelled", cancelled).is_none());
+        drive_until(app, || app.bridge.lock().install_icons.is_empty());
+        assert!(matches!(
+            prepared_data_uri(cancelled),
+            PreparedImage::Ready(_)
+        ));
+        assert!(announced.try_recv().is_err());
+
+        let broken = "data:image/png;base64,@@@";
+        hold_install_prompt(app, "broken", broken);
+        assert!(app.install_icon("broken", broken).is_none());
+        drive_until(app, || announced.try_recv().is_ok());
+        assert!(app.install_icon("broken", broken).is_none());
+        assert!(matches!(
+            prepared_data_uri(broken),
+            PreparedImage::Unreadable
+        ));
     }
 }

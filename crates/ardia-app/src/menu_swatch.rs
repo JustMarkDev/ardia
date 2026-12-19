@@ -6,7 +6,7 @@ fn coverage(distance: f64, radius: f64) -> f64 {
     (radius - distance + 0.5).clamp(0.0, 1.0)
 }
 
-pub fn png(rgb: u32) -> Vec<u8> {
+pub fn pixels(rgb: u32) -> image::RgbaImage {
     let side = SWATCH_POINTS as u32 * SCALE;
     let scale = f64::from(SCALE);
     let centre = f64::from(side) / 2.0;
@@ -38,28 +38,21 @@ pub fn png(rgb: u32) -> Vec<u8> {
             (alpha * 255.0).round() as u8,
         ]);
     }
-    let mut out = Vec::new();
-    let encoded = image::DynamicImage::ImageRgba8(pixels)
-        .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png);
-    if encoded.is_err() {
-        return Vec::new();
-    }
-    out
+    pixels
 }
 
 #[cfg(target_os = "macos")]
 pub fn image(rgb: u32) -> Option<objc2::rc::Retained<objc2_app_kit::NSImage>> {
     use objc2::AllocAnyThread;
     use objc2_app_kit::NSImage;
-    use objc2_foundation::{NSData, NSSize};
-    let bytes = png(rgb);
-    if bytes.is_empty() {
-        return None;
-    }
-    let data = NSData::with_bytes(&bytes);
-    let image = NSImage::initWithData(NSImage::alloc(), &data)?;
-    image.setSize(NSSize::new(SWATCH_POINTS, SWATCH_POINTS));
-    Some(image)
+    use objc2_foundation::NSSize;
+    let pixels = crate::native_ui::platform::premultiplied_image(pixels(rgb))?;
+    let size = NSSize::new(SWATCH_POINTS, SWATCH_POINTS);
+    Some(NSImage::initWithCGImage_size(
+        NSImage::alloc(),
+        &pixels,
+        size,
+    ))
 }
 
 #[cfg(test)]
@@ -68,8 +61,7 @@ mod tests {
 
     #[test]
     fn the_swatch_is_a_filled_circle_with_clear_corners() {
-        let bytes = png(0x3366cc);
-        let decoded = image::load_from_memory(&bytes).expect("png").to_rgba8();
+        let decoded = pixels(0x3366cc);
         assert_eq!(decoded.dimensions(), (24, 24));
         assert_eq!(decoded.get_pixel(0, 0)[3], 0);
         let centre = decoded.get_pixel(12, 12);

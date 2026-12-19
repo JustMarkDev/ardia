@@ -3,12 +3,12 @@ mod platform;
 
 pub use platform::api::*;
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use crate::app_icon_theme::{
-    active_theme_bits, active_theme_preview_png, downscale_png, shrink_premultiplied,
+    active_theme_bits, downscale_png, shrink_premultiplied, theme_preview_png,
 };
 
 pub const DEFAULTS_KEY: &str = "ACAppIcon";
@@ -125,16 +125,8 @@ pub static VARIANTS: [Variant; 14] = [
     },
 ];
 
-pub(crate) fn choices() -> Vec<ardia_ui::AppIconChoice> {
-    VARIANTS
-        .iter()
-        .map(|variant| ardia_ui::AppIconChoice {
-            id: variant.id.to_owned(),
-            name: variant.name.to_owned(),
-            flat: variant.flat,
-            preview: preview(variant.id),
-        })
-        .collect()
+pub(crate) fn choices(ready: impl FnOnce() + Send + 'static) -> Vec<ardia_ui::AppIconChoice> {
+    PREVIEWS.choices(Box::new(ready))
 }
 
 pub fn checked(saved: Option<&str>) -> &'static str {
@@ -144,16 +136,156 @@ pub fn checked(saved: Option<&str>) -> &'static str {
 }
 
 type PreviewKey = (&'static str, u64);
+type Ready = Box<dyn FnOnce() + Send>;
+type Render = fn(&Variant, u64) -> Arc<gpui::Image>;
 
-fn previews() -> &'static Mutex<HashMap<PreviewKey, Arc<gpui::Image>>> {
-    static PREVIEWS: OnceLock<Mutex<HashMap<PreviewKey, Arc<gpui::Image>>>> = OnceLock::new();
-    PREVIEWS.get_or_init(|| Mutex::new(HashMap::new()))
+struct PreviewQueue {
+    wanted: Vec<(&'static Variant, u64)>,
+    ready: Vec<Ready>,
+    running: bool,
+}
+
+struct PreviewImages {
+    by_key: BTreeMap<PreviewKey, Arc<gpui::Image>>,
+    default_epoch: u64,
+}
+
+struct Previews {
+    images: Mutex<PreviewImages>,
+    queue: Mutex<PreviewQueue>,
+    render: Render,
+}
+
+static PREVIEWS: Previews = Previews::new(render_preview);
+
+fn key_of(variant: &'static Variant) -> PreviewKey {
+    (
+        variant.id,
+        variant.artwork.map_or_else(active_theme_bits, |_| 0),
+    )
+}
+
+impl Previews {
+    const fn new(render: Render) -> Self {
+        Previews {
+            images: Mutex::new(PreviewImages {
+                by_key: BTreeMap::new(),
+                default_epoch: 0,
+            }),
+            queue: Mutex::new(PreviewQueue {
+                wanted: Vec::new(),
+                ready: Vec::new(),
+                running: false,
+            }),
+            render,
+        }
+    }
+
+    fn cached(&self, key: PreviewKey) -> Option<Arc<gpui::Image>> {
+        self.images.lock().ok()?.by_key.get(&key).cloned()
+    }
+
+    fn default_epoch(&self) -> Option<u64> {
+        Some(self.images.lock().ok()?.default_epoch)
+    }
+
+    fn store(&self, key: PreviewKey, epoch: u64, image: Arc<gpui::Image>) -> bool {
+        let Ok(mut images) = self.images.lock() else {
+            return false;
+        };
+        if key.0 == "default" && images.default_epoch != epoch {
+            return false;
+        }
+        images.by_key.entry(key).or_insert(image);
+        true
+    }
+
+    fn choices(&'static self, ready: Ready) -> Vec<ardia_ui::AppIconChoice> {
+        let mut missing = Vec::new();
+        let choices = VARIANTS
+            .iter()
+            .map(|variant| {
+                let key = key_of(variant);
+                let preview = self.cached(key);
+                if preview.is_none() {
+                    missing.push((variant, key.1));
+                }
+                ardia_ui::AppIconChoice {
+                    id: variant.id.to_owned(),
+                    name: variant.name.to_owned(),
+                    flat: variant.flat,
+                    preview,
+                }
+            })
+            .collect();
+        if !missing.is_empty() {
+            self.warm(missing, Some(ready));
+        }
+        choices
+    }
+
+    fn clear_default(&self) {
+        if let Ok(mut images) = self.images.lock() {
+            images.default_epoch = images.default_epoch.wrapping_add(1);
+            images.by_key.retain(|(id, _), _| *id != "default");
+        }
+    }
+
+    fn warm(&'static self, wanted: Vec<(&'static Variant, u64)>, ready: Option<Ready>) {
+        let Ok(mut queue) = self.queue.lock() else {
+            return;
+        };
+        queue.wanted.extend(wanted);
+        queue.ready.extend(ready);
+        if std::mem::replace(&mut queue.running, true) {
+            return;
+        }
+        drop(queue);
+        let carried = crate::counted::carried();
+        let started = std::thread::Builder::new()
+            .name("ardia-icon-previews".into())
+            .spawn(move || {
+                let _counting = carried.enter();
+                self.fill();
+            });
+        if started.is_err()
+            && let Ok(mut queue) = self.queue.lock()
+        {
+            queue.running = false;
+        }
+    }
+
+    fn fill(&self) {
+        loop {
+            let Ok(mut queue) = self.queue.lock() else {
+                return;
+            };
+            if queue.wanted.is_empty() {
+                queue.running = false;
+                let ready = std::mem::take(&mut queue.ready);
+                drop(queue);
+                ready.into_iter().for_each(|ready| ready());
+                return;
+            }
+            let wanted = std::mem::take(&mut queue.wanted);
+            drop(queue);
+            for (variant, bits) in wanted {
+                let key = (variant.id, bits);
+                if self.cached(key).is_some() {
+                    continue;
+                }
+                let Some(epoch) = self.default_epoch() else {
+                    continue;
+                };
+                let image = (self.render)(variant, bits);
+                self.store(key, epoch, image);
+            }
+        }
+    }
 }
 
 pub(crate) fn clear_default_preview() {
-    if let Ok(mut cache) = previews().lock() {
-        cache.retain(|(id, _), _| *id != "default");
-    }
+    PREVIEWS.clear_default();
 }
 
 pub(crate) fn platform_icon_theme() -> Option<String> {
@@ -192,48 +324,27 @@ pub fn taskbar_ico(id: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-pub fn preview(id: &str) -> Option<Arc<gpui::Image>> {
-    let variant = VARIANTS.iter().find(|variant| variant.id == id)?;
-    let key = (
-        variant.id,
-        variant.artwork.map_or_else(active_theme_bits, |_| 0),
-    );
-    if let Ok(cache) = previews().lock()
-        && let Some(found) = cache.get(&key)
-    {
-        return Some(Arc::clone(found));
-    }
+pub(crate) fn render_preview(variant: &Variant, theme_bits: u64) -> Arc<gpui::Image> {
     let side = PREVIEW_PIXELS as u32;
     let bytes = match variant.artwork {
         Some(bytes) => downscale_png(bytes, side).unwrap_or_else(|| bytes.to_vec()),
-        None => active_theme_preview_png(side)
+        None => theme_preview_png(theme_bits, side)
             .or_else(platform::bundle_icon_png)
             .or_else(|| downscale_png(DEFAULT_ARTWORK, side))
             .unwrap_or_else(|| DEFAULT_ARTWORK.to_vec()),
     };
-    let image = Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes));
-    if let Ok(mut cache) = previews().lock() {
-        let entry = cache.entry(key).or_insert_with(|| Arc::clone(&image));
-        return Some(Arc::clone(entry));
-    }
-    Some(image)
+    Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes))
 }
 
-static PREVIEWS_WARMING: AtomicBool = AtomicBool::new(false);
-
 pub fn warm_previews() {
-    if PREVIEWS_WARMING.swap(true, Ordering::AcqRel) {
-        return;
+    let wanted: Vec<_> = VARIANTS
+        .iter()
+        .map(|variant| (variant, key_of(variant).1))
+        .filter(|(variant, bits)| PREVIEWS.cached((variant.id, *bits)).is_none())
+        .collect();
+    if !wanted.is_empty() {
+        PREVIEWS.warm(wanted, None);
     }
-    let carried = crate::counted::carried();
-    let _ = std::thread::Builder::new()
-        .name("ardia-icon-previews".into())
-        .spawn(move || {
-            let _counting = carried.enter();
-            for variant in VARIANTS.iter().skip(1) {
-                let _ = preview(variant.id);
-            }
-        });
 }
 
 pub const DEV_BUNDLE_ICON: &str = "AppIcon-Dev";

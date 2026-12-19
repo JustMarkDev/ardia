@@ -665,7 +665,7 @@ impl UiHost for AppCoordinator {
     }
 
     fn app_icons(&self) -> Vec<ardia_ui::AppIconChoice> {
-        crate::app_icon_choice::choices()
+        self.app_icon_choices()
     }
 
     fn current_app_icon(&self) -> Option<String> {

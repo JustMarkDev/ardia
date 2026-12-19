@@ -30,6 +30,7 @@ impl HostTopics {
     pub const MENU_CLOSED: HostTopics = HostTopics(1 << 11);
     pub const MENU_BAR: HostTopics = HostTopics(1 << 12);
     pub const PAGE_PRESSED: HostTopics = HostTopics(1 << 13);
+    pub const APP_ICONS: HostTopics = HostTopics(1 << 14);
     pub const ALL: HostTopics = HostTopics(u16::MAX);
 
     pub fn contains(self, other: HostTopics) -> bool {
