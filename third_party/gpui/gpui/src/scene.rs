@@ -958,8 +958,14 @@ impl Scene {
             }
             return;
         }
-        if self.paint_transform.is_none() && self.fade_ramps.is_empty() {
-            self.try_insert_primitive(primitive);
+        if self.fade_ramps.is_empty() {
+            if let Some(transform) = self.paint_transform {
+                transform.apply(primitive, &mut |piece| {
+                    self.try_insert_primitive(piece);
+                });
+            } else {
+                self.try_insert_primitive(primitive);
+            }
             return;
         }
         let mut pieces = SmallVec::<[Primitive; 1]>::new();

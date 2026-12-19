@@ -1051,8 +1051,9 @@ impl UiHost for AppCoordinator {
         AppCoordinator::media_artwork(self, profile, url)
     }
 
-    fn any_media_pip_open(&self) -> bool {
-        !self.bridge.lock().media.book.pip_open.is_empty()
+    fn media_pip_tabs(&self) -> ardia_ui::host::PipTabs {
+        let bridge = self.bridge.lock();
+        bridge.media.book.pip_open.iter().cloned().collect()
     }
 
     fn media_pip_open(&self, tab_id: &TabId) -> bool {

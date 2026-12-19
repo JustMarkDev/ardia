@@ -1670,8 +1670,8 @@ impl UiHost for MockUiHost {
         &self.store
     }
 
-    fn any_media_pip_open(&self) -> bool {
-        !self.recorded.lock().media_pips.is_empty()
+    fn media_pip_tabs(&self) -> crate::host::PipTabs {
+        self.recorded.lock().media_pips.iter().cloned().collect()
     }
 
     fn media_pip_open(&self, tab_id: &TabId) -> bool {

@@ -38,6 +38,7 @@ pub mod scroll_hold;
 pub mod search_tabs;
 pub mod selected_pill;
 mod slots;
+mod snapshot_key;
 pub mod sort_tabs;
 pub mod split_rules;
 pub mod strip_counts;
@@ -84,6 +85,7 @@ pub use empty_field::{EmptyFieldButtons, empty_field_buttons};
 use page_snapshots::CachedPageSnapshot;
 pub use slots::sidebar_body;
 use slots::{rows, tile_grid};
+use snapshot_key::SnapshotKey;
 
 pub use crate::sidebar::footer::{
     FOOTER_BOTTOM_GAP, SWITCHER_ICON, SWITCHER_ICON_CELL, SwitcherLevels, switcher_band_top,
@@ -1483,8 +1485,6 @@ fn slide_capture_mask(page: Bounds<Pixels>) -> Bounds<Pixels> {
 }
 
 type CachedPageHandle = (
-    u32,
-    (u64, u64),
     std::rc::Rc<gpui::SceneSnapshot>,
     Bounds<Pixels>,
     std::rc::Rc<Vec<Bounds<Pixels>>>,
@@ -1508,7 +1508,7 @@ enum SlidingPrepaint {
 struct CachedSlidingPage {
     slot_key: String,
     profile: ProfileId,
-    snap_key: PageSnapKey,
+    snap_key: SnapshotKey<PageSnapKey, crate::host::PipTabs>,
     cached: Option<CachedPageHandle>,
     element: Option<AnyElement>,
 }
@@ -1542,18 +1542,10 @@ impl Element for CachedSlidingPage {
         let scale = window.scale_factor().to_bits();
         let epoch = window.scene_snapshot_epoch();
         let a11y_active = window.is_a11y_active();
-        if let Some((
-            cached_scale,
-            cached_epoch,
-            _,
-            scroll_bounds,
-            scroll_child_bounds,
-            debug_bounds,
-            _,
-            captured_at,
-        )) = &self.cached
+        if let Some((_, scroll_bounds, scroll_child_bounds, debug_bounds, _, captured_at)) =
+            &self.cached
         {
-            if !a11y_active && *cached_scale == scale && *cached_epoch == epoch {
+            if self.snap_key.can_replay(scale, epoch, a11y_active) {
                 let moved = bounds.origin - *captured_at;
                 scroll_edge::handle(&self.slot_key).set_bounds_translated(
                     *scroll_bounds,
@@ -1657,9 +1649,11 @@ impl Element for CachedSlidingPage {
                         self.slot_key.clone(),
                         self.profile.clone(),
                         CachedPageSnapshot {
-                            key: self.snap_key.clone(),
-                            scale,
-                            epoch,
+                            key: SnapshotKey {
+                                scale,
+                                epoch,
+                                ..self.snap_key.clone()
+                            },
                             snapshot: std::rc::Rc::clone(&snapshot),
                             scroll_bounds,
                             scroll_child_bounds: std::rc::Rc::clone(&scroll_child_bounds),
@@ -1675,7 +1669,7 @@ impl Element for CachedSlidingPage {
                 window.replay_scene_snapshot_translated(&snapshot, Point::default(), clip);
             }
             Some(SlidingPrepaint::Cached) => {
-                if let Some((_, _, snapshot, _, _, _, painted_log, captured_at)) = &self.cached {
+                if let Some((snapshot, _, _, _, painted_log, captured_at)) = &self.cached {
                     let moved = bounds.origin - *captured_at;
                     paint_log::replay_translated(painted_log, moved, clip);
                     window.replay_scene_snapshot_translated(snapshot, moved, clip);
@@ -1738,7 +1732,13 @@ fn pages(
         None => vec![None],
     };
     let sliding = slots.len() > 1 || pager::paging(c.window.id.as_str());
-    let snapshot_pages = sliding && !c.host.any_media_pip_open();
+    let pip_tabs = if sliding {
+        let mut tabs = c.host.media_pip_tabs();
+        tabs.sort_unstable();
+        tabs
+    } else {
+        Default::default()
+    };
     let anchored_profile = anchored_top_apps(c, &slots, page_height);
     let top_apps_anchored = anchored_profile.is_some();
     if !sliding {
@@ -1774,7 +1774,7 @@ fn pages(
             }
         });
         let chrome = other_chrome.as_ref().unwrap_or(c);
-        let can_snapshot = snapshot_pages
+        let can_snapshot = sliding
             && !slots::page_requires_live_render(c.window.id.as_str())
             && !c.ui.a11y_active
             && c.ui.rename.is_none()
@@ -1797,7 +1797,7 @@ fn pages(
                 selected_pill::snapshot(c, &slot_key, handle.bounds(), chrome.active.map(|t| &t.id))
         {
             let scroll_y = crate::scale::points(handle.offset().y).to_bits();
-            let mut snap_key = PageSnapKey {
+            let content = PageSnapKey {
                 sections_gen: chrome.sections.generation,
                 active: chrome.active.map(|t| t.id.clone()),
                 selected_pill,
@@ -1827,14 +1827,15 @@ fn pages(
                     &c.window.chrome.selection,
                 ),
             };
+            let mut snap_key = SnapshotKey {
+                content,
+                pip_tabs: pip_tabs.clone(),
+                scale: c.ui.scale_bits,
+                epoch: window.scene_snapshot_epoch(),
+            };
             let cached = page_snapshots::cached(&slot_key, |entry| {
-                let valid = entry.key == snap_key
-                    && entry.scale == c.ui.scale_bits
-                    && entry.epoch == window.scene_snapshot_epoch();
-                valid.then(|| {
+                (entry.key == snap_key).then(|| {
                     (
-                        entry.scale,
-                        entry.epoch,
                         std::rc::Rc::clone(&entry.snapshot),
                         entry.scroll_bounds,
                         std::rc::Rc::clone(&entry.scroll_child_bounds),
@@ -1850,10 +1851,10 @@ fn pages(
                     &profile,
                     page_height,
                     top_apps_anchored,
-                    Some(&mut snap_key),
+                    Some(&mut snap_key.content),
                 )
             });
-            let docked = snap_key.docked;
+            let docked = snap_key.content.docked;
             let slide = CachedSlidingPage {
                 slot_key,
                 profile: profile.clone(),
@@ -1861,7 +1862,7 @@ fn pages(
                 cached,
                 element,
             };
-            if slide.snap_key.player_height != 0 {
+            if slide.snap_key.content.player_height != 0 {
                 let rows = div()
                     .size_full()
                     .flex()

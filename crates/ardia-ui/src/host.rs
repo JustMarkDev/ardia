@@ -16,6 +16,8 @@ pub use dispatched_new_tab::DispatchedNewTab;
 
 mod dispatched_new_tab;
 
+pub type PipTabs = smallvec::SmallVec<[TabId; 1]>;
+
 pub const SETTINGS_WINDOW_ID: &str = "settings";
 
 use crate::host_data::{
@@ -454,7 +456,7 @@ pub trait UiHost: Send + Sync + 'static {
         None
     }
 
-    fn any_media_pip_open(&self) -> bool;
+    fn media_pip_tabs(&self) -> PipTabs;
 
     fn media_pip_open(&self, _tab_id: &TabId) -> bool {
         false

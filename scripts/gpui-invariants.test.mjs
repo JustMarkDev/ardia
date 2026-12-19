@@ -94,6 +94,20 @@ const production = (text) => {
   return result;
 };
 
+test("sliding snapshots key PiP badges by tab instead of disabling reuse globally", () => {
+  for (const path of rust("crates")) {
+    const text = read(path);
+    if (!/media_pip|pip_tabs/.test(text)) continue;
+    const code = maskLiterals(production(text));
+    assert.doesNotMatch(code, /\bany_media_pip_open\s*\(/, path);
+    for (const { name, body } of rustFns(code)) {
+      if (!/\bmedia_pip_tabs\s*\(/.test(body) || !/\bsnapshot\w*\b/.test(body)) continue;
+      assert.doesNotMatch(body, /\b(?:media_pip_tabs\s*\(\s*\)|pip_tabs)\s*\.\s*(?:is_empty|len)\s*\(/, path);
+      assert.match(body, /\bSnapshotKey\s*\{[^}]*\bpip_tabs\b/, path + "::" + name);
+    }
+  }
+});
+
 test("a page swipe still waiting on the page's answer survives the fingers lifting", () => {
   const tracker = withoutComments(read("crates/ardia-ui/src/window/swipe_tracker.rs")).split("#[cfg(test)]")[0];
   const release = tracker.slice(tracker.indexOf("if self.state != State::Tracking {"));
