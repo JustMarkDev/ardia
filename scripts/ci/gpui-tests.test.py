@@ -335,6 +335,21 @@ class CoverageTest(unittest.TestCase):
             ui_weight = max(job.weight for job in jobs if job.package == "ardia-ui")
             self.assertTrue(all(job.weight > ui_weight for job in jobs if set(job.names).intersection(files)))
 
+    def test_macos_folder_watch_waits_start_before_ordinary_app_chunks(self):
+        waits = [f"platform::folder_watch::tests::{name}" for name in (
+            "nested_missing_target_ignores_sibling_subdirs_and_delivers_after_step_down",
+            "writes_beside_a_missing_folder_are_ignored_until_it_appears",
+            "writing_into_a_watched_folder_reports_that_folder",
+        )]
+        names = [f"ordinary_{index}" for index in range(93)] + waits
+        standard = [("ardia-app", "ardia_app", ("lib",), Path("app"), self.reports)]
+        with patch.object(gpui, "list_libtests", side_effect=[[], names]):
+            jobs, _, _ = gpui.macos_libtest_jobs(standard, ["ardia-app"])
+        queue = gpui.LibtestQueue(1)
+        queue.add(jobs)
+        self.assertEqual([queue.take().names[-1] for _ in waits], waits)
+        self.assertEqual([job.names for job in jobs], gpui.libtest_chunks(names, 24))
+
     def test_profiled_app_outliers_each_precede_full_chunks_only_on_macos(self):
         outliers = gpui.MACOS_APP_SINGLETON_WEIGHTS
         self.assertEqual(len(outliers), 13)
@@ -2414,7 +2429,10 @@ class RunnerTest(unittest.TestCase):
         harnesses = gpui.macos_harness_commands(targets, executables)
         headless, own_lane, serial, attached = gpui.split_macos_harnesses(harnesses)
         self.assertEqual(sorted(own_lane), [("ardia-app", "webkit_native"), ("ardia-app", "webkit_tab_stores")])
-        self.assertEqual(sorted(headless), [("ardia-ui", "scale"), ("ardia-ui", "shots")])
+        self.assertEqual(sorted(headless), [
+            ("ardia-engine", "appkit_main_thread"), ("ardia-engine", "framework_load"),
+            ("ardia-ui", "scale"), ("ardia-ui", "shots"),
+        ])
         self.assertEqual(attached, [("gpui_platform", "attached_macos")])
         self.assertEqual(sorted(headless + own_lane + serial + attached), sorted(harnesses))
         self.assertIn(("ardia-app", "hosted_input"), serial)
@@ -2439,7 +2457,7 @@ class RunnerTest(unittest.TestCase):
             name = selector or exe.name
             if name in ("webkit_native", "webkit_tab_stores", foreground[0]):
                 concurrent.wait()
-            if exe.name in ("scale", "shots"):
+            if exe.name in {name for _, name in headless}:
                 part = options.get("env_extra", {}).get("ARDIA_SCALE_PART")
                 if exe.name == "scale":
                     self.note(("scale part", part))
@@ -2478,7 +2496,7 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(order[:3], ["clippy", "ffmpeg", "attached_macos"])
         self.assertEqual([name for name in order if name in foreground], foreground)
         self.assertCountEqual(order[3:-1], [
-            "libtest", "webkit_native", "webkit_tab_stores", *foreground, "shots",
+            "libtest", "webkit_native", "webkit_tab_stores", *foreground, "shots", "appkit_main_thread", "framework_load",
             *(["scale"] * (1 if scale_session is not None else len(gpui.MACOS_SCALE_PARTS))),
         ])
         self.assertEqual(order[-1], "finished")
@@ -2703,7 +2721,7 @@ class RunnerTest(unittest.TestCase):
     def test_streamed_visual_and_libtests_share_one_inventory_across_build_exit(self):
         pairs = sorted(gpui.MACOS_HEADLESS_HARNESSES)
         attached = ("gpui_platform", "attached_macos")
-        packages = ["ardia-ui", "gpui_macos", "ardia-app"]
+        packages = ["ardia-ui", "gpui_macos", "ardia-app", "ardia-engine"]
         standard = [
             ("ardia-app", "integration", ("test",), Path("integration"), self.scratch),
             ("ardia-ui", "ardia_ui", ("lib",), Path("ui"), self.scratch),
@@ -2718,6 +2736,7 @@ class RunnerTest(unittest.TestCase):
                 release = threading.Event()
                 two = threading.Event()
                 visual = threading.Event()
+                engines = {name: threading.Event() for name in gpui.MACOS_HARNESSES["ardia-engine"]}
                 four = threading.Barrier(4, timeout=10)
                 lock = threading.Lock()
                 serial = threading.Lock()
@@ -2728,6 +2747,8 @@ class RunnerTest(unittest.TestCase):
                     else:
                         self.assertTrue(attached not in order or attached_done.is_set())
                         visual.set()
+                        if exe.name in engines:
+                            engines[exe.name].set()
                     calls.append(options.get("env_extra", {}).get("ARDIA_SCALE_PART", exe.name))
                     return ""
 
@@ -2760,6 +2781,7 @@ class RunnerTest(unittest.TestCase):
                         for pkg, target, kinds, exe, folder in standard:
                             on_executable((pkg, target), (exe, folder), kinds)
                     self.assertTrue(visual.wait(10))
+                    self.assertTrue(all(event.wait(10) for event in engines.values()))
                     self.assertTrue(two.wait(10))
                     self.assertEqual(len(ran), 2)
                     release.set()
@@ -5684,7 +5706,9 @@ class WindowsArchiveTest(unittest.TestCase):
                        if line.startswith("{")]
             return [record for record in records if record["reason"] == "compiler-artifact"]
 
-        with patch.object(gpui, "capture", side_effect=cargo), patch.dict(os.environ, CARGO_INCREMENTAL="0"):
+        profiles = {f"CARGO_PROFILE_{name}_{key}": value for name in ("DEV", "TEST")
+                    for key, value in (("DEBUG", "0"), ("CODEGEN_UNITS", "128"))}
+        with patch.object(gpui, "capture", side_effect=cargo), patch.dict(os.environ, profiles, CARGO_INCREMENTAL="0"):
             dev = artifacts("build", "--config", "profile.dev.opt-level=0")
             helper = next(Path(r["filenames"][0]) for r in dev if r["target"]["name"] == "helper")
             first = artifacts("test", "--no-run", "--config", "profile.test.opt-level=0")

@@ -366,7 +366,10 @@ The ten macOS app harnesses share one Cargo target. Run one with
 process on its own AppKit main thread. A harness that relaunches itself must pass its name to the child.
 As Cargo reports linked executables, finish `attached_macos` before starting any test lanes. During the
 build, up to two workers draw from the same weighted libtest queue used after Cargo exits. Up to three
-harness lanes run alongside them. Duplicate Cargo messages must never schedule a second run. Run `webkit_native`, `webkit_tab_stores` and
+harness lanes run alongside them. Both engine harnesses stream after the attached barrier. Each runs in
+its own process. `framework_load` never starts Chromium and `appkit_main_thread` orders its background
+window behind other windows with activation prohibited. Move any future foreground checks to the serial lane.
+Duplicate Cargo messages must never schedule a second run. Run `webkit_native`, `webkit_tab_stores` and
 each `scale` part (`ARDIA_SCALE_PART` selects owner with 4x, auto-hiding sidebar or tabs on top)
 in separate lanes alongside libtest and one sequential lane for the remaining foreground harnesses.
 Reserve one core per foreground lane including WebKit, with at least one libtest worker.

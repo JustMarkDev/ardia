@@ -120,7 +120,13 @@ WINDOWS_HARNESSES = (
 )
 WINDOWS_FOCUSED_ATTACHED = ("ardia-test-features", "focused_attached_windows")
 WINDOWS_PLATFORM_HARNESSES = (WINDOWS_ATTACHED,)
-MACOS_HEADLESS_HARNESSES = frozenset({("ardia-ui", "scale"), ("ardia-ui", "shots"), ("gpui_macos", "window_zoom")})
+MACOS_HEADLESS_HARNESSES = frozenset({
+    ("ardia-engine", "appkit_main_thread"),
+    ("ardia-engine", "framework_load"),
+    ("ardia-ui", "scale"),
+    ("ardia-ui", "shots"),
+    ("gpui_macos", "window_zoom"),
+})
 MACOS_OWN_LANE_HARNESSES = frozenset({("ardia-app", "webkit_native"), ("ardia-app", "webkit_tab_stores")})
 MACOS_SCALE_PARTS = ("owner", "auto-hiding-sidebar", "tabs-on-top")
 WINDOWS_RACE_LAB_PREFIX = "race_lab::"
@@ -158,6 +164,9 @@ MACOS_LIBTEST_WEIGHTS = (
     ("platform::toast_icons::the_copied_check_reveal_", 330),
     ("platform::adversarial_tests::macos::adversarial_sqlite_", 290),
     ("update_prewarm::tests::an_incomplete_teardown_", 280),
+    ("platform::folder_watch::tests::nested_missing_target_", 170),
+    ("platform::folder_watch::tests::writes_beside_a_missing_folder_", 150),
+    ("platform::folder_watch::tests::writing_into_a_watched_folder_", 80),
     ("platform::power_up::platform::glow_timing::", 70),
     ("platform::control_files::", 60),
 )

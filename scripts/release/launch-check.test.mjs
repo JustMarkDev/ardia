@@ -46,6 +46,23 @@ test("release scripts and workflows only invoke local scripts that exist", () =>
   assert.deepEqual(missing, []);
 });
 
+const fakeClient = `
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+if (process.argv[1]?.endsWith("verify-packaged-features.mjs")) throw new Error("unexpected CLI entry");
+export const CHECK_CLIENT_NAME = "ardia-feature-check";
+export const SOCKET_NAME = "ArdiaControl.sock";
+export function buildCheckClient(socket, dir) {
+  if (process.env.FAKE_CLIENT_FAIL === "1") throw new Error("client failed");
+  const client = join(dir, CHECK_CLIENT_NAME);
+  writeFileSync(client, socket);
+  return client;
+}
+export function seedControlApproval(data, client) {
+  writeFileSync(join(data, "approval"), client);
+}
+`;
+
 test("launch-check.sh launches, runs the packaged feature checks, quits cleanly, and verifies codesign", () => {
   const fixture = mkdtempSync(join(tmpdir(), "ac-launch-check-"));
   mkdirSync(join(fixture, "scripts/release"), { recursive: true });
@@ -63,6 +80,7 @@ import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 const events = ${JSON.stringify(events)};
 export async function launch(app, opts) {
+  if (!existsSync(join(opts.data, "approval"))) throw new Error("approval missing before launch");
   appendFileSync(events, \`launch:\${app}:\${opts.js}:\${opts.ready}\\n\`);
   writeFileSync(join(opts.data, "instance.json"), JSON.stringify({ pid: 4242, port: 49152 }));
   return { pid: 4242, port: 49152, data: opts.data, log: join(opts.data, "app.out.log") };
@@ -80,17 +98,21 @@ export function attach(dir) {
 }
 `);
   writeFileSync(join(fixture, "scripts/verify-packaged-features.mjs"), `
-import { appendFileSync, existsSync, realpathSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+${fakeClient}
+import { appendFileSync, readFileSync } from "node:fs";
+import { dirname } from "node:path";
 const events = ${JSON.stringify(events)};
 export function seedSession(dir) {
   appendFileSync(events, "seed\\n");
 }
-if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
-  const args = process.argv.slice(2);
+export async function main(args, client) {
   const flag = (name) => args[args.indexOf(name) + 1];
+  const socket = flag("--attach-socket");
+  if (!args.includes("--check-client") || readFileSync(client, "utf8") !== socket ||
+      readFileSync(join(dirname(socket), "approval"), "utf8") !== client) throw new Error("wrong client");
   appendFileSync(events, \`features:\${flag("--cdp-port")}:\${flag("--platform")}:\${flag("--timeout-seconds")}:\${flag("--attach-socket").endsWith("ArdiaControl.sock")}\\n\`);
-  process.exit(process.env.FAKE_FEATURES_FAIL === "1" ? 1 : 0);
+  if (process.env.FAKE_FEATURES_FAIL === "throw") throw new Error("cannot write feature report");
+  return process.env.FAKE_FEATURES_FAIL === "1" ? 1 : 0;
 }
 `);
   writeFileSync(join(fixture, "scripts/release/gpui-premain-dylibs.mjs"), `
@@ -140,9 +162,19 @@ process.exit(process.env.FAKE_PREMAIN_FAIL === "1" ? 1 : 0);
   assert.match(premainFail.stderr, /loads a library from outside the OS before main\(\)/);
   assert.deepEqual(readFileSync(events, "utf8").trim().split("\n"), [`premain:${join(fixture, "Ardia.app")}`]);
 
-  const featuresFail = runCheck({ FAKE_FEATURES_FAIL: "1" });
-  assert.notEqual(featuresFail.status, 0);
-  assert.match(featuresFail.stderr, /failed its packaged feature checks, uBlock Origin blocking among them/);
+  writeFileSync(events, "");
+  const clientFail = runCheck({ FAKE_CLIENT_FAIL: "1" });
+  assert.notEqual(clientFail.status, 0);
+  assert.match(clientFail.stderr, /could not prepare the signed feature check client/);
+  assert.deepEqual(readFileSync(events, "utf8").trim().split("\n"), [`premain:${join(fixture, "Ardia.app")}`]);
+
+  for (const failure of ["1", "throw"]) {
+    writeFileSync(events, "");
+    const featuresFail = runCheck({ FAKE_FEATURES_FAIL: failure });
+    assert.notEqual(featuresFail.status, 0);
+    assert.match(featuresFail.stderr, /failed its packaged feature checks, uBlock Origin blocking among them/);
+    assert.match(readFileSync(events, "utf8"), /quit:true\ncodesign:--verify --deep --strict /);
+  }
 });
 
 test("launch-check.sh runs an Intel app under Rosetta, and without Rosetta checks its x86_64 slice instead of launching", () => {
@@ -169,9 +201,11 @@ export function attach() { return { async quit() { appendFileSync(${JSON.stringi
 `);
   writeFileSync(join(fixture, "scripts/verify-packaged-features.mjs"), `
 import { appendFileSync } from "node:fs";
+${fakeClient}
 export function seedSession() {}
-if (process.argv.includes("--timeout-seconds")) {
-  appendFileSync(${JSON.stringify(events)}, "timeout:" + process.argv[process.argv.indexOf("--timeout-seconds") + 1] + "\\n");
+export async function main(args) {
+  appendFileSync(${JSON.stringify(events)}, "timeout:" + args[args.indexOf("--timeout-seconds") + 1] + "\\n");
+  return 0;
 }
 `);
   writeFileSync(join(fixture, "scripts/release/gpui-premain-dylibs.mjs"), "");

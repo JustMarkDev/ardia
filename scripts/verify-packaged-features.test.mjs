@@ -27,6 +27,8 @@ import {
   EXTENSIONS_PROBE,
   UBO_ID,
   spawnPlan,
+  checkBlocking,
+  FIXTURE_TITLE,
   checkExtensionsPage,
   checkSettingsPage,
   classify,
@@ -676,6 +678,7 @@ test("runFeatureChecks writes a report from features.status and extensions.list"
     assert.equal(report.ok, true);
     const written = JSON.parse(readFileSync(join(out, "features.json"), "utf8"));
     assert.equal(written.results.length, 4);
+    assert.ok(written.results.every((row) => row.elapsedMs >= 0 && row.elapsedMs <= written.elapsedMs));
     assert.match(readFileSync(join(out, "features.md"), "utf8"), /copy.platform \| PASS \|/);
     assert.deepEqual(JSON.parse(readFileSync(join(out, "features-status.json"), "utf8")), status);
 
@@ -948,6 +951,40 @@ test("a malformed /json/list fails extensions.listed even when the control socke
 });
 
 const liveTimers = () => process.getActiveResourcesInfo().filter((kind) => kind === "Timeout").length;
+
+test("the blank target opens during uBlock startup, sends no request before readiness and closes on either outcome", async () => {
+  for (const ready of [true, false]) {
+    const events = [];
+    let failed;
+    const open = async () => {
+      events.push("open");
+      return {
+        session: {
+          on: (name, callback) => { if (name === "Network.loadingFailed") failed = callback; },
+          send: async (method) => events.push(method),
+          eval: async () => {
+            events.push("fetch");
+            failed({ errorText: "net::ERR_BLOCKED_BY_CLIENT" });
+            return ["loaded", "failed"];
+          },
+        },
+        navigate: async (url) => events.push(url),
+        evaluate: async () => FIXTURE_TITLE,
+        close: async () => events.push("close"),
+      };
+    };
+    const load = async () => ({
+      async uboReady() {
+        events.push("ready");
+        if (!ready) throw new Error("startup failed");
+        return "100 ms";
+      },
+    });
+    const verdict = await checkBlocking({ cdpPort: 1, fixture: { url: "fixture" }, deadline: Date.now() + 5000, open, load });
+    assert.equal(verdict.ok, ready);
+    assert.deepEqual(events, ["open", "ready", ...(ready ? ["Network.enable", "fixture", "fetch"] : []), "close"]);
+  }
+});
 
 test("uboReady and DevTools sends leave no timer holding Node open until their deadline once they answer", async () => {
   const devtools = await silentDevtools({

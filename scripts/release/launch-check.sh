@@ -7,6 +7,25 @@ app="${1:?$usage}"
 arch="$(mac_arch)" || exit 1
 
 echo "==> Launch check"
+check_data="$(mktemp -d "${TMPDIR:-/tmp}/ac-release.XXXXXX")"
+client_pid=""
+client_dir=""
+cleanup_setup() {
+  if [ -n "$client_pid" ]; then wait "$client_pid" || true; fi
+  if [ -n "$client_dir" ]; then rm -rf "$client_dir"; fi
+  rm -rf "$check_data"
+}
+trap cleanup_setup EXIT
+client_dir="$(mktemp -d "${TMPDIR:-/tmp}/ardia-check-client.XXXXXX")"
+node --input-type=module -e '
+import { pathToFileURL } from "node:url";
+import { realpathSync } from "node:fs";
+import { join } from "node:path";
+const [, , verifier, data, dir] = process.argv;
+const { buildCheckClient, seedControlApproval, SOCKET_NAME } = await import(pathToFileURL(verifier).href);
+seedControlApproval(data, buildCheckClient(join(data, SOCKET_NAME), realpathSync(dir)));
+' prepare-client "$root/scripts/verify-packaged-features.mjs" "$check_data" "$client_dir" &
+client_pid=$!
 node "$root/scripts/release/gpui-premain-dylibs.mjs" "$app" || die "the app's executable loads a library from outside the OS before main(), which stalls a cold launch (scripts/release/gpui-premain-dylibs.mjs)"
 host_arch="${LAUNCH_CHECK_HOST_ARCH:-$(uname -m)}"
 features_timeout=90
@@ -24,7 +43,8 @@ if [ "$arch" = x86_64 ] && [ "$host_arch" != x86_64 ]; then
   features_timeout=180
   launch_timeout=180
 fi
-check_data="$(mktemp -d "${TMPDIR:-/tmp}/ac-release.XXXXXX")"
+wait "$client_pid" || die "could not prepare the signed feature check client"
+client_pid=""
 cleanup() {
   node --input-type=module -e '
 import { pathToFileURL } from "node:url";
@@ -32,7 +52,7 @@ const { attach } = await import(pathToFileURL(process.argv[1]).href);
 try { await attach(process.argv[2]).quit({ graceful: false }); } catch {}
 ' "$root/scripts/lib/instance.mjs" "$check_data" >/dev/null 2>&1 || true
   ardia_ls_forget "$app"
-  rm -rf "$check_data"
+  cleanup_setup
 }
 trap cleanup EXIT
 app_log_tail() {
@@ -40,18 +60,30 @@ app_log_tail() {
   echo "==> last lines of $check_data/app.out.log" >&2
   tail -n 60 "$check_data/app.out.log" >&2
 }
-launched="$(node --input-type=module -e '
-import { pathToFileURL } from "node:url";
-const { launch } = await import(pathToFileURL(process.argv[1]).href);
-const { seedSession } = await import(pathToFileURL(process.argv[2]).href);
-seedSession(process.argv[4]);
-const instance = await launch(process.argv[3], { data: process.argv[4], js: "none", ready: false, arch: process.argv[5], startTimeout: Number(process.argv[6]) * 1000 });
-console.log(`pid ${instance.pid} port ${instance.port} data ${instance.data} log ${instance.log}`);
-' "$root/scripts/lib/instance.mjs" "$root/scripts/verify-packaged-features.mjs" "$app" "$check_data" "$arch" "$launch_timeout")" || { app_log_tail; die "the app didn't start within ${launch_timeout} s"; }
-check_port="$(sed -n 's/^pid [0-9]* port \([0-9]*\) .*/\1/p' <<<"$launched")"
 features_out="${LAUNCH_CHECK_OUT:-${RUNNER_TEMP:-$check_data}/packaged-features-$arch}"
-features_ok=0
-if node "$root/scripts/verify-packaged-features.mjs" --attach-socket "$check_data/ArdiaControl.sock" --check-client --cdp-port "$check_port" --platform macos --app "$app" --out "$features_out" --timeout-seconds "$features_timeout"; then features_ok=1; fi
+result=0
+node --input-type=module -e '
+import { pathToFileURL } from "node:url";
+import { realpathSync } from "node:fs";
+import { join } from "node:path";
+const [, lib, verifier, app, data, arch, timeout, out, seconds, clientDir] = process.argv;
+const { launch } = await import(pathToFileURL(lib).href);
+const { seedSession, main, SOCKET_NAME, CHECK_CLIENT_NAME } = await import(pathToFileURL(verifier).href);
+seedSession(data);
+const start = Date.now();
+const instance = await launch(app, { data, js: "none", ready: false, arch, startTimeout: Number(timeout) * 1000 });
+console.log("Launch to owned DevTools port:", Date.now() - start, "ms");
+try {
+  const client = join(realpathSync(clientDir), CHECK_CLIENT_NAME);
+  const code = await main(["--attach-socket", join(data, SOCKET_NAME), "--check-client", "--cdp-port", String(instance.port),
+    "--platform", "macos", "--app", app, "--out", out, "--timeout-seconds", seconds], client);
+  if (code !== 0) process.exitCode = 2;
+} catch (error) {
+  console.error(error);
+  process.exitCode = 2;
+}
+' "$root/scripts/lib/instance.mjs" "$root/scripts/verify-packaged-features.mjs" "$app" "$check_data" "$arch" "$launch_timeout" "$features_out" "$features_timeout" "$client_dir" || result=$?
+if [ "$result" != 0 ] && [ "$result" != 2 ]; then app_log_tail; die "the app didn't start within ${launch_timeout} s"; fi
 node --input-type=module -e '
 import { pathToFileURL } from "node:url";
 const { attach } = await import(pathToFileURL(process.argv[1]).href);
@@ -59,4 +91,4 @@ const instance = attach(process.argv[2]);
 await instance.quit({ graceful: true });
 ' "$root/scripts/lib/instance.mjs" "$check_data" >/dev/null || die "the app quit before the check ended"
 codesign --verify --deep --strict "$app" || die "running the app changed its bundle"
-[ "$features_ok" = 1 ] || die "the exported app failed its packaged feature checks, uBlock Origin blocking among them ($features_out/features.md)"
+[ "$result" = 0 ] || die "the exported app failed its packaged feature checks, uBlock Origin blocking among them ($features_out/features.md)"

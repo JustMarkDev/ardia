@@ -579,19 +579,24 @@ export function judgeUboMissing(reach, targets, waited) {
   return { ok: false, symptom: "ubo-missing", detail: `${waited}; DevTools answered (${reach.browser}) and listed ${targets.length} targets, none of them uBlock Origin` };
 }
 
-async function checkBlocking({ cdpPort, fixture, out, deadline }) {
+export async function checkBlocking({ cdpPort, fixture, out, deadline, open = openPage, load = devtoolsLib }) {
+  const opening = open(cdpPort, deadline).catch(() => null);
   let ready;
   try {
-    const { uboReady } = await devtoolsLib();
+    const { uboReady } = await load();
     const until = deadline - Math.min(5000, Math.max(0, deadline - Date.now()) / 4);
     ready = await uboReady(cdpPort, { seconds: left(until) / 1000, until });
   } catch (error) {
+    await (await opening)?.close();
     const reach = await devtoolsReach(cdpPort, deadline);
     const targets = reach.ok ? await cdpTargets(cdpPort, deadline).catch((problem) => ({ error: problem.cause?.code ?? problem.message })) : null;
     return judgeUboMissing(reach, targets, error.message);
   }
+  const readyAt = Date.now();
+  let first = await opening;
   return attempt(deadline, 1000, async () => {
-    const page = await openPage(cdpPort, deadline);
+    const page = first ?? await open(cdpPort, deadline);
+    first = null;
     try {
       const failures = [];
       page.session.on("Network.loadingFailed", (event) => failures.push(event.errorText));
@@ -603,11 +608,11 @@ async function checkBlocking({ cdpPort, fixture, out, deadline }) {
         `Promise.all([fetch("/first-party.json", { cache: "no-store" }).then((r) => r.ok ? "loaded" : "status " + r.status, () => "failed"), fetch(${JSON.stringify(AD_URL)}, { mode: "no-cors", cache: "no-store" }).then(() => "loaded", () => "failed")])`,
         { timeout: left(deadline, 15_000) },
       );
-      await sleep(Math.min(300, left(deadline)));
+      if (!failures.some((text) => /ERR_BLOCKED_BY_CLIENT/.test(text))) await sleep(Math.min(300, left(deadline)));
       const [own, ad] = answer ?? [];
       const blocked = failures.find((text) => /ERR_BLOCKED_BY_CLIENT/.test(text));
       if (own === "loaded" && ad === "failed" && blocked) {
-        return { ok: true, symptom: null, detail: `uBlock Origin ready (${ready}); the fixture's first-party request loaded and its ad request was blocked (${blocked})` };
+        return { ok: true, symptom: null, detail: `uBlock Origin ready (${ready}); ${Date.now() - readyAt} ms from readiness to proof; the fixture's first-party request loaded and its ad request was blocked (${blocked})` };
       }
       const file = await screenshot(page.session, join(out, "features-adblock.blocks.png"), deadline);
       return { ok: false, symptom: own === "loaded" && ad === "loaded" ? "not-blocked" : null, detail: `the ad request wasn't blocked (first-party ${own}, ad ${ad}, network failures: ${failures.join(", ") || "none"})`, screenshot: file };
@@ -723,8 +728,10 @@ async function checkWebUIPage({ cdpPort, out, deadline, open = openPage, attempt
 
 async function checkExtensionsListed({ control, cdpPort, deadline }) {
   const seen = await pollUntil(async () => {
-    const list = await control.call("extensions.list", {}, left(deadline, 30_000));
-    const targets = await cdpTargets(cdpPort, deadline).catch(() => null);
+    const [list, targets] = await Promise.all([
+      control.call("extensions.list", {}, left(deadline, 30_000)),
+      cdpTargets(cdpPort, deadline).catch(() => null),
+    ]);
     return { list, targets };
   }, { timeoutMs: left(deadline), everyMs: 1000, settled: (value) => value.targets !== null && judgeExtensionsList(value.list, value.targets).ok, fatal: permanentControlError });
   if (!seen.value) return unanswered(`extensions.list didn't answer: ${seen.error?.message ?? "no reply"}`);
@@ -746,7 +753,7 @@ export async function runFeatureChecks({ control, cdpPort, platform, out, app = 
   const gaps = knownGaps(platform, { extra: known, enforceAll, resourcesHash });
   const verdicts = new Map();
   const settle = (id, run) => (wanted(id)
-    ? Promise.resolve().then(run).catch((error) => unanswered(error.message)).then((verdict) => verdicts.set(id, verdict))
+    ? Promise.resolve().then(run).catch((error) => unanswered(error.message)).then((verdict) => verdicts.set(id, { ...verdict, elapsedMs: Date.now() - started }))
     : null);
   const fixture = await startFixture();
   let reach = null;
@@ -762,8 +769,8 @@ export async function runFeatureChecks({ control, cdpPort, platform, out, app = 
       const settings = await status;
       return settings.value ? judge(settings.value) : unanswered(`features.status didn't answer: ${settings.error?.message ?? "no reply"}`);
     };
-    reach = await devtoolsReach(cdpPort, Math.min(deadline, Date.now() + 5000));
-    await Promise.all([
+    [reach] = await Promise.all([
+      devtoolsReach(cdpPort, Math.min(deadline, Date.now() + 5000)),
       settle("adblock.settings", fromStatus((value) => judgeBlockerSettings(value.adBlocker))),
       settle("adblock.blocks", () => checkBlocking({ cdpPort, fixture, out, deadline })),
       settle("updates.configured", fromStatus((value) => judgeUpdates(value.updates, updatesExpectation({ platform, app, expect: expectUpdates }), expectedVersion))),
@@ -782,6 +789,7 @@ export async function runFeatureChecks({ control, cdpPort, platform, out, app = 
       status: verdict.ok ? "PASS" : "FAIL",
       symptom: verdict.symptom ?? null,
       detail: verdict.detail,
+      elapsedMs: verdict.elapsedMs,
       ...(verdict.screenshot ? { screenshot: basename(verdict.screenshot) } : {}),
     };
   });
@@ -1111,7 +1119,7 @@ async function waitStarted(control) {
   if (!started.settled) throw new Error(`Ardia never reported a started window: ${started.error?.message ?? JSON.stringify(started.value)}`);
 }
 
-export async function main(argv = process.argv.slice(2)) {
+export async function main(argv = process.argv.slice(2), preparedClient = null) {
   let options;
   try {
     options = parseArgs(argv);
@@ -1135,7 +1143,9 @@ export async function main(argv = process.argv.slice(2)) {
     let cdpPort = options.cdpPort;
     if (attached) {
       endpoints = controlEndpoints(options);
-      if (options.checkClient) {
+      if (options.checkClient && preparedClient) {
+        client = preparedClient;
+      } else if (options.checkClient) {
         clientDir = realpathSync(mkdtempSync(join(tmpdir(), "ardia-check-client-")));
         client = buildCheckClient(endpoints[0], clientDir);
         seedControlApproval(options.attachData ?? dirname(options.attachSocket), client);
@@ -1147,7 +1157,9 @@ export async function main(argv = process.argv.slice(2)) {
       endpoints = await launchScratch(options, scratch);
     }
     control = client ? clientControl(client) : await connectFirst(endpoints);
+    const starting = Date.now();
     await waitStarted(control);
+    console.log(`Control handshake and started window: ${Date.now() - starting} ms`);
     const report = await runFeatureChecks({
       control,
       cdpPort,
@@ -1161,6 +1173,7 @@ export async function main(argv = process.argv.slice(2)) {
       enforceAll: options.enforceAll,
       timeoutSeconds: options.timeoutSeconds,
     });
+    console.log("Probe completion times (ms)", Object.fromEntries(report.results.map(({ id, elapsedMs }) => [id, elapsedMs])));
     const text = markdown(report);
     process.stdout.write(text);
     if (process.env.GITHUB_STEP_SUMMARY) {
