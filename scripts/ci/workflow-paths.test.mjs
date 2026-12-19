@@ -326,7 +326,7 @@ test("GPUI planner, Windows lint, macOS and Linux build jobs share their checkou
 test("gpui.yml combines the draft policy and independent macOS scopes", () => {
   const text = workflow("gpui.yml");
   assert.match(text, /^  pull_request:\n    types: \[opened, synchronize, reopened, ready_for_review\]$/m);
-  for (const [name, runner, output] of [["GPUI macOS \\(native\\)", "blacksmith-12vcpu-macos-27", "run_macos"], ["GPUI macOS bundle", "blacksmith-6vcpu-macos-27", "run_macos_bundle"], ["GPUI lint \\(macOS\\)", "macos-26", "run_macos_lint"]]) {
+  for (const [name, runner, output] of [["GPUI macOS \\(native\\)", "blacksmith-6vcpu-macos-27", "run_macos"], ["GPUI macOS bundle", "blacksmith-6vcpu-macos-27", "run_macos_bundle"], ["GPUI lint \\(macOS\\)", "macos-26", "run_macos_lint"]]) {
     assert.match(text, new RegExp('name: ' + name + '\\n    needs: plan\\n    if: [^\\n]*outputs\\.' + output + " == 'true' [^\\n]*\\n    runs-on: " + runner));
     assert.ok(text.includes(output + ": $" + "{{ steps.draft.outputs.macos == 'true' && steps.scope.outputs." + output + " == 'true' }}"));
   }
@@ -2118,11 +2118,17 @@ test("linux.yml and windows.yml skip the package build of a regular pull request
   }
 });
 
-test("gpui.yml runs a main push only on its pull request paths, every release tag in full, and coalesces main runs while cancelling stale pull requests", () => {
+test("gpui.yml cancels superseded pull requests and main pushes but isolates every release tag run", () => {
+  assert.deepEqual(YAML.parse(workflow("gpui.yml")).concurrency, {
+    group: "gpui-${{ github.ref_type == 'tag' && github.run_id || github.ref }}",
+    "cancel-in-progress": "${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type != 'tag') }}",
+  });
+});
+
+test("gpui.yml runs a main push only on its pull request paths and every release tag in full", () => {
   const text = workflow("gpui.yml");
   assert.match(text, /^  pull_request:\n    types: [^\n]*\n    paths: &gpui$/m);
   assert.match(text, /^  push:\n    branches: \[main\]\n    tags: \["v\*"\]\n    paths: \*gpui$/m, "GitHub doesn't apply path filters to tag pushes, so a release tag runs everything");
-  assert.match(text, /^  group: gpui-\$\{\{ github\.ref_type == 'tag' && github\.run_id \|\| github\.ref \}\}\n  cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}$/m);
   const triggers = triggerPaths(text, "pull_request");
   for (const path of ["apps/iphone/App/Assets.xcassets/Icon.png", "apps/site/icons/file", "apps/phone/android/resources/image", "packages/phone/app.icns"]) {
     assert.ok(!matched(triggers, path), path);

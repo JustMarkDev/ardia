@@ -34,14 +34,14 @@ Work top-down from the audit's Pareto table:
 
 ### Cost levers (Blacksmith spend)
 1. **Free-runner offload**: Move unpack/test-only, verification, and light jobs onto free GitHub runners (`ubuntu-24.04`, `windows-latest`, `windows-11-arm`, `macos-26`). Example: compile Windows GPUI tests once on Blacksmith, then unpack and execute shards on free `windows-latest` via an NTFS junction at the build root.
-2. **Coalesce `main` pushes**: Use `cancel-in-progress: ${{ github.event_name == 'pull_request' }}` on paid workflows. Stale PR pushes still cancel immediately, while active `main` runs finish saving caches and intermediate queued bursts drop at `$0`.
+2. **Cancel superseded runs**: In `gpui.yml`, cancel stale PRs and `main` pushes. Give each release tag run its own concurrency group and exclude tags from cancellation. For workflows that need an active `main` run to finish saving caches, cancel only stale PRs.
 3. **Draft PR gating**: Skip heavy paid platform/packaging builds on draft PRs (trigger on `ready_for_review`; allow `full-ci` and `land` overrides) while keeping fast lint and Linux portable tests running for immediate feedback.
-4. **Eliminate duplicate cross-OS coverage**: Never re-run portable test suites on expensive macOS (`$0.16/min`) when Linux already runs them in the same workflow and the coverage aggregator verifies the union (`macos_passed | linux_passed`).
+4. **Eliminate duplicate cross-OS coverage**: Never re-run portable test suites on paid macOS when Linux already runs them in the same workflow and the coverage aggregator verifies the union (`macos_passed | linux_passed`).
 5. **Scope triggers and architectures**:
    - Exclude test-only paths (`*/tests/*`) from app bundle/packaging triggers.
    - Exclude mobile-only crates (`crates/ardia-mobile*`, `crates/ardia-uniffi-bindgen`) from desktop GPUI plans.
    - Gate `arm64` packaging builds to `main`, releases, `full-ci`, and `arm64`-specific path edits.
-6. **Right-size Blacksmith runners**: Match vCPU tier to actual parallelism. I/O-bound packaging, lint, and short builds rarely scale past 8–16 vCPU. Always check **billed-minute units** (`ceil(seconds / 60) * rate`), not just hourly rate—for example, `GPUI macOS (native)` Rust builds slow down more than 2x from 12→6 vCPU and cost more on 6 vCPU.
+6. **Right-size Blacksmith runners**: Match vCPU tier to actual parallelism. I/O-bound packaging, lint, and short builds rarely scale past 8–16 vCPU. Always check **billed cost** (`ceil(seconds / 60) * rate`) and critical-path timing. Recheck runner sizing when test selection or caching changes the workload, as in `GPUI macOS (native)` (#11898).
 7. **Cache budget hygiene**: GitHub's repository cache (30 GB limit; pruned to at most 7.5 GB by `.github/workflows/caches.yml`, with room for the largest observed save under the free 10 GB tier) turns read-only when full, causing cold builds across all GitHub-hosted jobs. Keep Blacksmith Linux/Windows cache prefixes dropped from GitHub (`--drop-prefix` in `.github/workflows/caches.yml`) and save large Gradle/SDK caches only on `main`.
 
 ### Latency levers (wall-clock speed)

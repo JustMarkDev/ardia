@@ -81,7 +81,7 @@ env:
 
 concurrency:
   group: gpui-${{ github.ref_type == 'tag' && github.run_id || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type != 'tag') }}
 
 jobs:
   gate:
@@ -687,7 +687,7 @@ jobs:
     name: GPUI macOS (native)
     needs: plan
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_macos == 'true' }}
-    runs-on: blacksmith-12vcpu-macos-27
+    runs-on: blacksmith-6vcpu-macos-27
     timeout-minutes: 45
     env:
       CARGO_TERM_COLOR: never
