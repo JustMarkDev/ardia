@@ -330,6 +330,53 @@ struct CoreRuntimeTests {
     await runtime.close()
   }
 
+  @Test("The runtime returns consecutive navigation changes and stops at a revision without a change")
+  func recentTabsChanges() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let opened = try runtime.apply(.open(url: "https://a.example/", isPrivate: false, fromAnotherApp: false), nowMs: 1)
+    let id = try #require(opened.selectedId)
+    var events = runtime.mobileEvents().makeAsyncIterator()
+    let first = try await runtime.commitNavigation(navigation(id, to: "https://a.example/one", at: 2))
+    let firstEvent = await tabsChange(at: first.revision, in: &events) ?? nil
+    let firstChange = try #require(firstEvent)
+    let second = try await runtime.commitNavigation(navigation(id, to: "https://a.example/two", at: 3))
+    let secondEvent = await tabsChange(at: second.revision, in: &events) ?? nil
+    let secondChange = try #require(secondEvent)
+    #expect(runtime.tabsChanges(after: opened.revision, through: second.revision) == [firstChange, secondChange])
+
+    let gap = try runtime.apply(.open(url: "https://b.example/", isPrivate: false, fromAnotherApp: false), nowMs: 4)
+    let missing = await tabsChange(at: gap.revision, in: &events)
+    #expect(missing == .some(nil))
+    let third = try await runtime.commitNavigation(navigation(id, to: "https://a.example/three", at: 5))
+    let thirdEvent = await tabsChange(at: third.revision, in: &events) ?? nil
+    let thirdChange = try #require(thirdEvent)
+    #expect(runtime.tabsChanges(after: second.revision, through: third.revision) == nil)
+    #expect(runtime.tabsChanges(after: gap.revision, through: third.revision) == [thirdChange])
+    await runtime.close()
+    #expect(runtime.tabsChanges(after: gap.revision, through: third.revision) == nil)
+  }
+
+  @Test("Typed changes that arrive out of order still chain by revision once both are in")
+  func outOfOrderTabsChanges() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let base = runtime.tabsRevision
+    func change(_ revision: UInt64) -> TabsChange {
+      TabsChange(
+        revision: revision, opened: nil, reopenedIds: [], endedPageIds: [], selectedId: nil, upserted: [], removedIds: [],
+        clearArchived: false, archivedCount: 0, canReopen: false)
+    }
+    runtime.receive(.tabsChanged(revision: base + 2, change: change(base + 2)))
+    #expect(runtime.tabsChanges(after: base, through: base + 2) == nil)
+    #expect(runtime.tabsChanges(after: base + 1, through: base + 2) == [change(base + 2)])
+    runtime.receive(.tabsChanged(revision: base + 1, change: change(base + 1)))
+    #expect(runtime.tabsChanges(after: base, through: base + 2) == [change(base + 1), change(base + 2)])
+    await runtime.close()
+  }
+
   @Test("A navigation commit's event patches the cached tabs, and stale or gapped events never serve old tabs")
   func commitEventPatchesCache() async throws {
     let scratch = try Scratch()
