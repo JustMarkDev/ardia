@@ -1,0 +1,17 @@
+id: group-warning-members
+language: rust
+severity: error
+message: "Keep the affected tab IDs in group warnings so a reply cannot approve new members."
+files:
+  - crates/ardia-app/src/close_warnings.rs
+  - crates/ardia-app/src/close_warnings/**/*.rs
+rule:
+  all:
+    - kind: field_initializer
+    - regex: '^closing:\s*(Vec::new\(\)|vec!\[\]|Default::default\(\))$'
+    - inside:
+        stopBy: end
+        kind: function_item
+        has:
+          field: name
+          regex: 'group.*warning'

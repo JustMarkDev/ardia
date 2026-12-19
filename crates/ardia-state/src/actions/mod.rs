@@ -1136,6 +1136,11 @@ impl BrowserState {
             out.changes.note_settled(next, &settled);
             *next = settled;
         }
+        for window in &out.changes.windows {
+            if changes::settle_selection(next, window) {
+                out.changes.topics = out.changes.topics | Topics::CHROME;
+            }
+        }
         if changes::settle_cast_popovers(
             prev,
             next,

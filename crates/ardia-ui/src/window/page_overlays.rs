@@ -2690,6 +2690,25 @@ mod tests {
     }
 
     #[test]
+    fn history_loses_its_owner_once_and_never_reopens_on_return() {
+        let layout = layout_of(EffectiveLayout::Sidebar, 1.0, 0.0);
+        let owner = TabId::from("tab");
+        let other = TabId::from("other");
+        for mut path in 0..81 {
+            let mut overlays = opened_in(HistoryPlacement::of(&layout));
+            let mut open = true;
+            for _ in 0..4 {
+                let active = [None, Some(&owner), Some(&other)][path % 3];
+                path /= 3;
+                let lost = active != Some(&owner);
+                assert_eq!(overlays.close_history_of(active), open && lost);
+                open &= !lost;
+                assert_eq!(overlays.history_open(), open);
+            }
+        }
+    }
+
+    #[test]
     fn a_toolbar_history_menu_ignores_a_floating_sidebar_and_closes_when_the_toolbar_folds() {
         let hidden = layout_of(EffectiveLayout::Sidebar, 0.0, 0.0);
         let floating = layout_of(EffectiveLayout::Sidebar, 0.0, 1.0);

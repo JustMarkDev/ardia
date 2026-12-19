@@ -11,6 +11,7 @@ use futures::channel::oneshot;
 use crate::coordinator::AppCoordinator;
 
 mod dialog_test;
+mod membership;
 #[cfg_attr(target_os = "macos", path = "close_warnings/macos.rs")]
 mod platform;
 
@@ -342,7 +343,7 @@ fn group_warning(state: &BrowserState, group: &str) -> Option<Warning> {
         },
         confirm: "Close Group".to_owned(),
         suppression: ASK_AGAIN,
-        closing: Vec::new(),
+        closing: membership::group_members(&g.tab_ids),
     })
 }
 
@@ -394,7 +395,7 @@ fn group_move_warning(
         message: MOVE_MESSAGE.to_owned(),
         confirm: "Move Group".to_owned(),
         suppression: MOVE_ASK_AGAIN,
-        closing: Vec::new(),
+        closing: membership::group_members(&g.tab_ids),
     })
 }
 
@@ -422,7 +423,7 @@ pub fn closes_unnamed_tabs(
         return false;
     };
     warning_for(state, &next, action)
-        .is_some_and(|fresh| fresh.closing.iter().any(|tab| !named.contains(tab)))
+        .is_some_and(|fresh| membership::has_unnamed(named, &fresh.closing))
 }
 
 pub fn home_after_declined_move(
@@ -794,6 +795,68 @@ mod tests {
             closes_unnamed_tabs(&w.state, &w.ids, &close, &named),
             "a tab opened while the warning was up is asked about"
         );
+    }
+
+    #[test]
+    fn group_replies_cover_only_members_present_when_asked() {
+        for moving in [false, true] {
+            for remove in [false, true] {
+                for add in [false, true] {
+                    let mut w = World::new();
+                    let window = w.window(&[
+                        "https://a.example",
+                        "https://b.example",
+                        "https://c.example",
+                        "https://d.example",
+                    ]);
+                    let tabs = w.tabs(&window);
+                    let group = w
+                        .act(Action::CreateGroup {
+                            tabs: tabs[..3].to_vec(),
+                            name: "Work".into(),
+                        })
+                        .group
+                        .unwrap();
+                    let action = if moving {
+                        let profile = w
+                            .act(Action::CreateProfile {
+                                name: "Other".into(),
+                                color: None,
+                                icon: None,
+                            })
+                            .profile
+                            .unwrap();
+                        Action::MoveGroupToProfile {
+                            group: group.clone(),
+                            profile,
+                            background: false,
+                            place: None,
+                        }
+                    } else {
+                        Action::CloseGroup {
+                            group: group.clone(),
+                        }
+                    };
+                    let named = w.warning(&action).unwrap().closing;
+                    if remove {
+                        w.act(Action::RemoveFromGroups {
+                            tabs: vec![tabs[0].clone()],
+                        });
+                    }
+                    if add {
+                        w.act(Action::AddToGroup {
+                            group,
+                            tabs: vec![tabs[3].clone()],
+                        });
+                    }
+                    assert_eq!(
+                        closes_unnamed_tabs(&w.state, &w.ids, &action, &named),
+                        add,
+                        "{action:?}, remove={remove}, add={add}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

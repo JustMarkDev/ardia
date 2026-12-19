@@ -598,7 +598,6 @@ impl Tx<'_> {
                 } else {
                     win.tab_ids.retain(|t| !gone.contains(t));
                 }
-                win.chrome.selection.retain(|t| !gone.contains(t));
                 for (profile, source) in returned {
                     win.chrome.strip_detours.shift_remove(&profile);
                     win.chrome.strip_returns.insert(profile, source);

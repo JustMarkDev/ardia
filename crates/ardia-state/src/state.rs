@@ -170,6 +170,46 @@ fn sanitized_splits(splits: IndexMap<SplitId, SplitView>, tabs: &TabMap) -> (Spl
     (out, discarded)
 }
 
+fn preferred_main<T>(candidates: impl Iterator<Item = (T, bool)>) -> Option<T> {
+    let mut first = None;
+    for (id, matches) in candidates {
+        if matches {
+            return Some(id);
+        }
+        if first.is_none() {
+            first = Some(id);
+        }
+    }
+    first
+}
+
+#[cfg(any(kani, test))]
+fn check_adoption(order: [u8; 3]) {
+    let candidates = order
+        .iter()
+        .enumerate()
+        .filter_map(|(id, &kind)| (kind != 0).then_some((id, kind == 2)));
+    let expected = order
+        .iter()
+        .position(|&kind| kind == 2)
+        .or_else(|| order.iter().position(|&kind| kind == 1));
+    assert_eq!(preferred_main(candidates), expected);
+}
+
+#[cfg(kani)]
+#[kani::proof]
+#[kani::unwind(5)]
+fn adoption_order() {
+    check_adoption(kani::any::<[u8; 3]>().map(|kind| kind % 3));
+}
+
+#[test]
+fn adoption_prefers_the_first_matching_main_before_falling_back() {
+    for path in 0..27 {
+        check_adoption([path % 3, path / 3 % 3, path / 9]);
+    }
+}
+
 impl BrowserState {
     pub fn tab_diff_snapshot(&self) -> Self {
         static EMPTY: std::sync::LazyLock<BrowserState> =
@@ -951,24 +991,11 @@ impl BrowserState {
     }
 
     pub fn main_window_for(&self, profile: Option<&ProfileId>) -> Option<&WindowId> {
-        let order: Vec<&WindowId> = self
-            .focus_order
-            .iter()
-            .chain(self.window_order.iter())
-            .filter(|id| {
-                self.windows
-                    .get(*id)
-                    .is_some_and(|w| w.kind == WindowKind::Main)
-            })
-            .collect();
-        profile
-            .and_then(|p| {
-                order
-                    .iter()
-                    .find(|id| &self.windows[**id].profile_id == p)
-                    .copied()
-            })
-            .or_else(|| order.first().copied())
+        let order = self.focus_order.iter().chain(self.window_order.iter());
+        preferred_main(order.filter_map(|id| {
+            let w = self.windows.get(id)?;
+            (w.kind == WindowKind::Main).then_some((id, profile.is_none_or(|p| p == &w.profile_id)))
+        }))
     }
 
     pub fn app_dark(&self, system_dark: bool) -> bool {

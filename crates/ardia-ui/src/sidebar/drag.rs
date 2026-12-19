@@ -92,6 +92,7 @@ mod cross_window;
 mod drop_hooks;
 mod edge_glow;
 mod ghost_face;
+mod pane_order;
 mod row_spots;
 pub use cross_window::{land_cross, note_cross_move};
 mod tile_landing;
@@ -175,16 +176,8 @@ impl PaneDrag {
     }
 
     pub fn order_at(&self, index: usize) -> Vec<TabId> {
-        let Some(dragged) = self.dragged() else {
-            return self.panes.to_vec();
-        };
-        let mut order: Vec<TabId> = self
-            .panes
-            .iter()
-            .filter(|p| *p != dragged)
-            .cloned()
-            .collect();
-        order.insert(index.min(order.len()), dragged.clone());
+        let mut order = self.panes.to_vec();
+        pane_order::reorder(&mut order, self.from, index);
         order
     }
 

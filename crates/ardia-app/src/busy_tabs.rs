@@ -1334,6 +1334,52 @@ mod tests {
     }
 
     #[test]
+    fn stale_sleep_replies_do_not_discard_a_new_page() {
+        let _started = crate::telemetry::test_client::start(true);
+        let consent = ardia_telemetry::consent_now();
+        for flags in 0..8 {
+            let world = World::new(1);
+            let tab = world.hidden[0].clone();
+            let engine_tab = world.engine_tab(&tab);
+            let chrome_tab = world.engine.tab_info(engine_tab).unwrap().tab_id;
+            world
+                .engine
+                .set_service_handler("ac_tasks_list", move |_, _| {
+                    Ok(json!({ "tasks": [{ "pid": PID, "tabIds": [chrome_tab] }] }))
+                });
+            let now = ardia_state::store::now_ms();
+            hidden_since(&world, &tab, now - 10 * 60_000);
+            heat_up(&world, now - 3 * 60_000);
+            world.pump();
+            let generation = world.app.bridge.lock().lifecycle.busy.generation;
+            world.app.warn_for_busy(vec![PID], now, generation);
+            world.pump();
+            let id = {
+                let mut bridge = world.app.bridge.lock();
+                let busy = &mut bridge.lifecycle.busy;
+                let (&id, warning) = busy.warnings.iter_mut().next().unwrap();
+                if flags & 1 != 0 {
+                    warning
+                        .warned_urls
+                        .insert(tab, "https://old.example/".into());
+                }
+                if flags & 2 != 0 {
+                    busy.generation += 1;
+                }
+                if flags & 4 != 0 {
+                    busy.heat.clear();
+                }
+                id
+            };
+            taken(consent.as_ref());
+            answer(&world, id, BUSY_TAB_SLEEP);
+            let counts = taken(consent.as_ref());
+            assert_eq!(field(&counts, "busy_tab_slept"), u64::from(flags == 0));
+            assert_eq!(field(&counts, "busy_tab_sleep_moot"), u64::from(flags != 0));
+        }
+    }
+
+    #[test]
     fn a_busy_tab_warning_its_owner_lookups_and_each_answer_are_counted_like_the_old_app() {
         let started = crate::telemetry::test_client::start(true);
         let consent = ardia_telemetry::consent_now();

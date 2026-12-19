@@ -23,5 +23,10 @@ The small proof crate compiles the production modules by path. It supplies scala
 | profile_lift | Both axis decisions, direction changes and both terminal phases. |
 | immediate_profile_follow | Both hold states and every byte-sized destination. Rust tests also sample animated follow slides at fixed times. |
 | deletion_during_load | Ticket replacement, deletion batch ownership, and byte-sized visit and deletion masks. Rust tests also run the async alias carry for every subset of three URLs and exercise the history merge. |
+| window_lifetime | Reentry and closure at one native address. Every map access must use that address. The Rust test runs the same traces with the production hash maps. |
+| restore_progress | Two queued fullscreen windows, varying closure, observer, completion and whether the focus target draws. |
+| group_confirmation | Two symbolic group members before and after a confirmation prompt. |
+| pane_drop | Zero to three panes and arbitrary machine-word drag endpoints. |
+| pane_focus | Clicked and active tab identities, including an absent active tab and a replacement root. |
 
 Progress assumes the run loop runs again. Kani checks the sequential decisions, including the eligibility of a fallback. It cannot establish timer delivery, GPU presentation, pixel freshness, callback cadence or thread scheduling. A chrome frame here means the renderer reported a successful draw.

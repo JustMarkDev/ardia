@@ -1,4 +1,8 @@
+#[cfg(kani)]
+type TabId = u8;
+#[cfg(not(kani))]
 use ardia_state::TabId;
+#[cfg(not(kani))]
 use gpui::{App, InteractiveElement, MouseButton, MouseDownEvent, Window};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -20,6 +24,37 @@ pub fn clicked_viewport(tab: &TabId, active: Option<&TabId>, root_replaced: bool
     }
 }
 
+#[cfg(any(kani, test))]
+fn check_focus(tab: TabId, active: Option<TabId>, replaced: bool) {
+    let click = clicked_viewport(&tab, active.as_ref(), replaced);
+    let expected = if replaced {
+        Some(&tab)
+    } else {
+        active.as_ref()
+    };
+    assert_eq!(click.focused.0, tab);
+    assert_eq!(click.focused.1.as_ref(), expected);
+    assert_eq!(click.activate.is_some(), expected != active.as_ref());
+    assert_eq!(click.activate.as_ref().or(active.as_ref()), expected);
+}
+
+#[cfg(kani)]
+#[kani::proof]
+fn pane_focus() {
+    check_focus(kani::any(), kani::any(), kani::any());
+}
+
+#[test]
+fn focus_survives_exactly_the_activation_it_requests() {
+    let tab = TabId::from("pane");
+    for active in [None, Some(tab.clone()), Some(TabId::from("other"))] {
+        for replaced in [false, true] {
+            check_focus(tab.clone(), active.clone(), replaced);
+        }
+    }
+}
+
+#[cfg(not(kani))]
 pub fn activates_on_press<E: InteractiveElement>(shell: E, tab: &TabId) -> E {
     let tab = tab.clone();
     shell.capture_any_mouse_down(

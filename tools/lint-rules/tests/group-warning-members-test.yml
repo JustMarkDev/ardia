@@ -1,0 +1,7 @@
+id: group-warning-members
+valid:
+  - "fn group_warning() { Warning { closing: g.tab_ids.clone() } }"
+  - "fn quit_warning() { Warning { closing: Vec::new() } }"
+invalid:
+  - "fn group_warning() { Some(Warning { closing: Vec::new() }) }"
+  - "fn group_move_warning() { Warning { closing: vec![] } }"

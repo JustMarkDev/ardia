@@ -1,6 +1,8 @@
 #![cfg(kani)]
 #![allow(dead_code)]
 
+mod desktop;
+
 type TabId = u8;
 type WindowId = u8;
 

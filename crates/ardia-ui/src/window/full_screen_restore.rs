@@ -1,6 +1,11 @@
+#[cfg(kani)]
+use super::{Instant, WindowId};
 use std::collections::VecDeque;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(not(kani))]
+use std::time::Instant;
 
+#[cfg(not(kani))]
 use ardia_state::{BrowserState, WindowId};
 
 pub const OPEN_TIMEOUT: Duration = Duration::from_secs(5);
@@ -25,8 +30,10 @@ pub struct FullScreenRestore {
     toggled: bool,
 }
 
+#[cfg(not(kani))]
 impl gpui::Global for FullScreenRestore {}
 
+#[cfg(not(kani))]
 pub fn saved_order(state: &BrowserState) -> Vec<WindowId> {
     let mut saved: Vec<_> = state
         .window_order
@@ -74,6 +81,9 @@ impl FullScreenRestore {
     }
 
     pub fn step(&mut self, me: &WindowId, full: bool, now: Instant) -> Turn {
+        let waited = self
+            .turn_since
+            .is_some_and(|since| now.saturating_duration_since(since) >= OPEN_TIMEOUT);
         let Some(front) = self.queue.front().cloned() else {
             match &self.focus {
                 _ if !self.toggled => {}
@@ -82,31 +92,32 @@ impl FullScreenRestore {
                     self.toggled = false;
                     return Turn::Refocus;
                 }
+                Some(_) if waited => self.toggled = false,
                 Some(_) => {}
             }
             return Turn::Record;
         };
+        if front == *me && full {
+            self.next_turn(now);
+            return Turn::Record;
+        }
+        if self
+            .entering
+            .is_some_and(|at| now.saturating_duration_since(at) >= ENTER_TIMEOUT)
+        {
+            self.next_turn(now);
+            return Turn::GiveUp(front);
+        }
         if front == *me {
             return match self.entering {
-                _ if full => {
-                    self.next_turn(now);
-                    Turn::Record
-                }
                 None => {
                     self.entering = Some(now);
                     self.toggled = true;
                     Turn::Enter
                 }
-                Some(at) if now.saturating_duration_since(at) >= ENTER_TIMEOUT => {
-                    self.next_turn(now);
-                    Turn::GiveUp(front)
-                }
                 Some(_) => Turn::Hold,
             };
         }
-        let waited = self
-            .turn_since
-            .is_some_and(|since| now.saturating_duration_since(since) >= OPEN_TIMEOUT);
         if self.entering.is_none() && waited {
             self.next_turn(now);
             return Turn::GiveUp(front);
@@ -119,12 +130,60 @@ impl FullScreenRestore {
     }
 }
 
+#[cfg(any(test, kani))]
+fn check_restore(now: Instant, front: WindowId, other: WindowId, flags: u8) {
+    let mut restore = FullScreenRestore::default();
+    let focus = if flags & 1 == 0 { &front } else { &other };
+    restore.arm(vec![front.clone(), other.clone()], Some(focus.clone()), now);
+    assert!(restore.armed());
+    assert_eq!(restore.step(&front, false, now), Turn::Enter);
+    let closed = flags & 2 != 0;
+    let observer = if flags & 4 == 0 && !closed {
+        &front
+    } else {
+        &other
+    };
+    let full = flags & 8 != 0;
+    restore.retain(|id| !closed || *id != front, now);
+    let result = restore.step(observer, full, now + ENTER_TIMEOUT);
+    if !closed {
+        if *observer == front && full {
+            assert_eq!(result, Turn::Record);
+        } else {
+            assert_eq!(result, Turn::GiveUp(front.clone()));
+        }
+    }
+    let later = now + ENTER_TIMEOUT + OPEN_TIMEOUT;
+    restore.step(&other, true, later);
+    let tick = if flags & 16 != 0 && !closed {
+        &front
+    } else {
+        &other
+    };
+    restore.step(tick, true, later + OPEN_TIMEOUT);
+    assert!(!restore.busy());
+}
+
+#[cfg(kani)]
+#[kani::proof]
+#[kani::unwind(5)]
+fn restore_progress() {
+    check_restore(Instant(Duration::ZERO), 1, 2, kani::any::<u8>() & 31);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn id(name: &str) -> WindowId {
         WindowId::new(name)
+    }
+
+    #[test]
+    fn other_windows_can_finish_restore_when_the_owner_stops_drawing() {
+        for flags in 0..32 {
+            check_restore(Instant::now(), id("front"), id("other"), flags);
+        }
     }
 
     #[test]
