@@ -8,6 +8,8 @@ pub const EXTENSIONS_ROW: &str = "profiles.extensions";
 pub const ADDRESS_BAR_ACTION_ROW: &str = "appearance.addressBarAction";
 pub const UPDATES_ROW: &str = "general.autoUpdate";
 pub const WHATS_SENT_ROW: &str = "general.crashDetails";
+pub const CONTENT_BLOCKING_ROW: &str = "general.blockAds";
+pub const ENGINE_MODE_ROW: &str = "general.engineMode";
 pub const BUNDLED_CONTENT_BLOCKER_ID: &str = "blockjmkbacgjkknlgpkjjiijinjdanf";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,6 +71,20 @@ impl SettingsDestination {
     pub fn whats_sent() -> Self {
         SettingsDestination {
             reveal: Some(WHATS_SENT_ROW),
+            ..Self::pane(Pane::General)
+        }
+    }
+
+    pub fn content_blocking() -> Self {
+        SettingsDestination {
+            reveal: Some(CONTENT_BLOCKING_ROW),
+            ..Self::pane(Pane::General)
+        }
+    }
+
+    pub fn engine_mode() -> Self {
+        SettingsDestination {
+            reveal: Some(ENGINE_MODE_ROW),
             ..Self::pane(Pane::General)
         }
     }
@@ -280,6 +296,9 @@ impl SettingsDestination {
             (_, Some(EXTENSIONS_ROW)) => "settings_opens_to_extensions",
             (_, Some(ADDRESS_BAR_ACTION_ROW)) => "settings_opens_to_address_bar_action",
             (_, Some(UPDATES_ROW)) => "settings_opens_to_updates",
+            (_, Some(WHATS_SENT_ROW)) => "settings_opens_to_whats_sent",
+            (_, Some(CONTENT_BLOCKING_ROW)) => "settings_opens_to_content_blocking",
+            (_, Some(ENGINE_MODE_ROW)) => "settings_opens_to_engine_mode",
             (None, _) if self.profile.is_some() => "settings_opens_to_profile",
             _ => match self.pane {
                 Pane::General => "settings_opens_to_general",
@@ -387,6 +406,38 @@ mod tests {
     }
 
     #[test]
+    fn every_revealing_destination_scrolls_to_a_row_on_its_own_pane() {
+        let settings = ardia_state::settings::Settings::default();
+        let system = crate::settings::rows::System {
+            webkit: true,
+            updater: true,
+            ..Default::default()
+        };
+        let profile = ProfileId::new("p");
+        let revealing = [
+            SettingsDestination::address_bar_action(),
+            SettingsDestination::updates(),
+            SettingsDestination::whats_sent(),
+            SettingsDestination::content_blocking(),
+            SettingsDestination::engine_mode(),
+            SettingsDestination::extensions(profile.clone()),
+            SettingsDestination::from_section("privacy", None).expect("privacy"),
+            SettingsDestination::from_section("extensions", Some(profile)).expect("extensions"),
+        ];
+        for destination in revealing {
+            let id = destination.reveal.expect("names a row");
+            let row = crate::settings::rows::find(id)
+                .unwrap_or_else(|| panic!("{id} is not a settings row"));
+            assert_eq!(row.pane, destination.pane, "{id}");
+            assert!(
+                crate::settings::panes::block_index(&settings, &system, row.pane, id).is_some(),
+                "{id} would leave {:?} at the top instead of scrolling to it",
+                destination.pane
+            );
+        }
+    }
+
+    #[test]
     fn every_destination_counts_under_its_own_name() {
         let profile = ProfileId::new("p");
         let mut names: Vec<&str> = Pane::ALL
@@ -405,6 +456,9 @@ mod tests {
                 SettingsDestination::plugin("p").count_name(),
                 SettingsDestination::address_bar_action().count_name(),
                 SettingsDestination::updates().count_name(),
+                SettingsDestination::whats_sent().count_name(),
+                SettingsDestination::content_blocking().count_name(),
+                SettingsDestination::engine_mode().count_name(),
             ])
             .collect();
         let all = names.len();

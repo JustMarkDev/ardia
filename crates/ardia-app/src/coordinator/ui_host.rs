@@ -361,9 +361,7 @@ impl UiHost for AppCoordinator {
         if command == ardia_ui::popovers::toast::ENGINE_VIDEO_SETTINGS_ACTION {
             crate::webkit::telemetry::note_engine_mode_video_notice(true);
             self.effect(ShellEffect::open_settings(Some(
-                ardia_ui::settings::SettingsDestination::pane(
-                    ardia_ui::settings::rows::Pane::General,
-                ),
+                ardia_ui::settings::SettingsDestination::engine_mode(),
             )));
             return true;
         }

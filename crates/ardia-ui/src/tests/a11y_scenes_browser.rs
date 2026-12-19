@@ -114,7 +114,7 @@ pub fn share_permission(cx: &mut TestAppContext) -> Vec<Node> {
     tree(cx, browser.handle.into())
 }
 
-fn ntp_with(cx: &mut TestAppContext, extras: NtpExtras) -> Browser {
+pub(super) fn ntp_with(cx: &mut TestAppContext, extras: NtpExtras) -> Browser {
     let browser = Browser::open_with(cx, |host| {
         host.stage(|staged| staged.ntp_extras = Some(extras))
     });

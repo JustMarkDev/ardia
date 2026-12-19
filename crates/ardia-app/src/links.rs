@@ -1403,7 +1403,7 @@ mod tests {
                         )
                     ),
                     ShellEffect::open_settings(Some(
-                        ardia_ui::settings::SettingsDestination::pane(Pane::General)
+                        ardia_ui::settings::SettingsDestination::engine_mode()
                     )),
                 ]
             );

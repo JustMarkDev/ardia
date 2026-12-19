@@ -4,7 +4,7 @@ use ardia_state::tabs::Tab;
 use gpui::Image;
 
 use crate::msg::{FindMsg, MenuTarget, Msg};
-use crate::settings::rows::Pane;
+use crate::settings::SettingsDestination;
 use crate::site::SiteMsg;
 use crate::site::SiteUi;
 use crate::site::controls::{
@@ -193,7 +193,9 @@ fn rows(c: &Chrome, ui: &SiteUi, tab: &Tab, data: &SitePanel) -> Vec<RowSpec> {
                 &tab.id,
                 SiteAnswer::SetBlocking(b.allowed),
             )])),
-            Some(_) => Some(Run::Msgs(closing(vec![Msg::SettingsAt(Pane::General)]))),
+            Some(_) => Some(Run::Msgs(closing(vec![Msg::SettingsTo(
+                SettingsDestination::content_blocking(),
+            )]))),
         },
     });
     if crate::content::developer_bar::DEVELOPER_BAR_IN_CORE

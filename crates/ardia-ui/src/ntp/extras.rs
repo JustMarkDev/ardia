@@ -980,6 +980,7 @@ fn ask_body_with_link(emit: Emit) -> impl IntoElement {
     let pressed = emit.clone();
     div()
         .id("ntp-telemetry-ask-body")
+        .debug_selector(|| "ntp-telemetry-ask-body".into())
         .role(crate::primitives::a11y::Role::Group)
         .a11y_synthetic_children(|builder| {
             let mut link = gpui::accesskit::Node::new(crate::primitives::a11y::Role::Link);

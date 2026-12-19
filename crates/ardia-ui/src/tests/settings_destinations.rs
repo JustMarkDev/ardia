@@ -18,7 +18,7 @@ use crate::popovers::extension_menus::{extension_entries, overflow_entries};
 use crate::popovers::toast::{ENGINE_VIDEO_SETTINGS_ACTION, open_settings_action};
 use crate::settings::data::SettingsQuery;
 use crate::settings::destination::{
-    ADDRESS_BAR_ACTION_ROW, EXTENSIONS_ROW, UPDATES_ROW, WHATS_SENT_ROW,
+    ADDRESS_BAR_ACTION_ROW, CONTENT_BLOCKING_ROW, EXTENSIONS_ROW, UPDATES_ROW, WHATS_SENT_ROW,
 };
 use crate::settings::rows::Pane;
 use crate::settings::subpages::Detail;
@@ -305,6 +305,118 @@ fn the_updates_destination_scrolls_to_the_updates_section(cx: &mut TestAppContex
         scrolls_to.is_some(),
         "the Updates row is in General's list to scroll to"
     );
+}
+
+fn telemetry_ask(cx: &mut TestAppContext) -> Browser {
+    super::a11y_scenes_browser::ntp_with(
+        cx,
+        ardia_state::ntp_extras::NtpExtras {
+            check_in: false,
+            telemetry: ardia_state::ntp_extras::TelemetryChoice {
+                sharing: false,
+                decided: false,
+                ask_done: false,
+            },
+            existing_user: true,
+            release_notes: None,
+        },
+    )
+}
+
+fn settings_opened(browser: &Browser) -> bool {
+    browser
+        .host
+        .calls()
+        .contains(&HostCall::Utility(UtilityWindowKind::Settings))
+}
+
+fn click_whats_sent(browser: &Browser, cx: &mut TestAppContext) {
+    let body = browser.drawn(cx, "ntp-telemetry-ask-body");
+    let last_line = body.bottom() - gpui::px(6.);
+    let mut x = body.right() - gpui::px(1.);
+    while x > body.left() && !settings_opened(browser) {
+        browser.click_at(cx, gpui::point(x, last_line));
+        x -= gpui::px(4.);
+    }
+    assert!(
+        settings_opened(browser),
+        "clicking What's Sent in the New Tab ask opens Settings"
+    );
+}
+
+fn assert_shows_row_in_view(
+    settings: WindowHandle<SettingsWindowView>,
+    row: &'static str,
+    pane: Pane,
+    cx: &mut TestAppContext,
+) {
+    assert_eq!(settings.read_with(cx, |v, _| v.pane()).expect("open"), pane);
+    assert_eq!(
+        settings
+            .read_with(cx, |v, _| v.detail().cloned())
+            .expect("open"),
+        None
+    );
+    assert_eq!(
+        settings.read_with(cx, |v, _| v.flashed()).expect("open"),
+        Some(row)
+    );
+    let mut visual = gpui::VisualTestContext::from_window(settings.into(), cx);
+    visual.update(|window, _| window.refresh());
+    visual.run_until_parked();
+    let height = visual.update(|window, _| window.viewport_size().height);
+    let selector: &'static str = Box::leak(format!("setting:{row}").into_boxed_str());
+    let shown = visual
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{row} is scrolled into view, not left below the fold"));
+    assert!(
+        shown.top() >= gpui::px(0.) && shown.bottom() <= height,
+        "{row} sits inside the window: {shown:?} in a {height:?} tall window"
+    );
+}
+
+#[gpui::test]
+fn clicking_whats_sent_in_the_new_tab_ask_reveals_the_whats_sent_row(cx: &mut TestAppContext) {
+    let _clock = super::support::SteppedClock::start();
+    let browser = telemetry_ask(cx);
+    click_whats_sent(&browser, cx);
+    let settings = open_settings_for(&browser.host, cx);
+    assert_shows_row_in_view(settings, WHATS_SENT_ROW, Pane::General, cx);
+}
+
+#[gpui::test]
+fn pressing_whats_sent_with_assistive_tech_reveals_the_whats_sent_row(cx: &mut TestAppContext) {
+    let _clock = super::support::SteppedClock::start();
+    let browser = telemetry_ask(cx);
+    assert!(super::a11y_scenes_browser::press(
+        cx,
+        browser.handle.into(),
+        gpui::accesskit::Role::Link,
+        ardia_state::ntp_extras::WHATS_SENT,
+    ));
+    assert!(settings_opened(&browser));
+    let settings = open_settings_for(&browser.host, cx);
+    assert_shows_row_in_view(settings, WHATS_SENT_ROW, Pane::General, cx);
+}
+
+#[gpui::test]
+fn blocking_turned_off_in_settings_opens_to_the_content_blocking_rows(cx: &mut TestAppContext) {
+    let item = crate::site::menus::blocking_item(
+        &ardia_state::TabId::new("t1"),
+        crate::site::model::ReloadBlocker::OffInSettings,
+    );
+    let MenuEntry::Item(item) = item else {
+        panic!("blocking is a menu item");
+    };
+    assert_eq!(
+        item.msgs,
+        vec![Msg::SettingsTo(SettingsDestination::content_blocking())]
+    );
+    let browser = Browser::open(cx);
+    let settings = open_settings_for(&browser.host, cx);
+    send(&browser, cx, item.msgs[0].clone());
+    cx.run_until_parked();
+    assert_shows_row_in_view(settings, CONTENT_BLOCKING_ROW, Pane::General, cx);
 }
 
 #[gpui::test]

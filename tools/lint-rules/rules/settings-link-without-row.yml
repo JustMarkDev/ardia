@@ -1,0 +1,34 @@
+id: settings-link-without-row
+language: rust
+severity: error
+message: "a link into Settings › General that names no row opens the long General page at its top"
+note: "Open a SettingsDestination that reveals the row the link is about (SettingsDestination::whats_sent(), ::content_blocking(), ::engine_mode(), ::updates(), or a new one with reveal set) and send it with Msg::SettingsTo."
+files:
+  - crates/ardia-ui/src/**
+  - crates/ardia-app/src/**
+  - crates/ardia-shell/src/**
+ignores:
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - third_party/**
+rule:
+  all:
+    - any:
+        - kind: call_expression
+          all:
+            - has:
+                field: function
+                regex: '(^|::)(SettingsAt|SettingsDestination::pane)$'
+            - has:
+                field: arguments
+                regex: 'Pane::General\s*,?\s*\)$'
+        - kind: token_tree
+          regex: '(SettingsAt|SettingsDestination::pane)\s*\(\s*([\w:]+::)?Pane::General\s*,?\s*\)'
+          not:
+            has:
+              kind: token_tree
+              stopBy: end
+              regex: '(SettingsAt|SettingsDestination::pane)\s*\(\s*([\w:]+::)?Pane::General\s*,?\s*\)'
+    - not:
+        matches: in-test-code

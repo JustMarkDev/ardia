@@ -1,0 +1,14 @@
+id: settings-link-without-row
+valid:
+  - "fn link() -> Msg { Msg::SettingsTo(SettingsDestination::whats_sent()) }"
+  - "fn link() -> Msg { Msg::SettingsAt(Pane::Automations) }"
+  - "fn open(pane: Pane) -> SettingsDestination { SettingsDestination::pane(pane) }"
+  - "fn open() -> SettingsDestination { SettingsDestination::pane(Pane::Shortcuts) }"
+  - "fn links() -> Vec<Msg> { vec![Msg::SettingsTo(SettingsDestination::content_blocking())] }"
+  - "#[cfg(test)] mod tests { fn t() { assert_eq!(m, Msg::SettingsAt(Pane::General)); } }"
+invalid:
+  - "fn link() -> Msg { Msg::SettingsAt(Pane::General) }"
+  - "fn link() -> Msg { Msg::SettingsAt(crate::settings::rows::Pane::General) }"
+  - "fn open() -> SettingsDestination { SettingsDestination::pane(Pane::General) }"
+  - "fn open() -> SettingsDestination { ardia_ui::settings::SettingsDestination::pane(ardia_ui::settings::rows::Pane::General,) }"
+  - "fn links() -> Vec<Msg> { closing(vec![Msg::SettingsAt(Pane::General)]) }"
