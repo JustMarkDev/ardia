@@ -1,6 +1,6 @@
-use super::input_wait;
+use crate::profiling::input_wait;
 
-pub(super) fn watch_input_waits() {
+pub(crate) fn watch_input_waits() {
     use std::ptr::NonNull;
     use std::sync::Once;
 
@@ -35,7 +35,7 @@ pub(super) fn watch_input_waits() {
     });
 }
 
-pub(super) fn watch_app_active() {
+pub(crate) fn watch_app_active() {
     use std::ptr::NonNull;
     use std::sync::Once;
 

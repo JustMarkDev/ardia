@@ -1,4 +1,4 @@
-pub(super) fn members(group: i32) -> Vec<i32> {
+pub(crate) fn members(group: i32) -> Vec<i32> {
     let Ok(entries) = std::fs::read_dir("/proc") else {
         return Vec::new();
     };

@@ -1,10 +1,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-#[cfg_attr(target_os = "macos", path = "macos.rs")]
-#[cfg_attr(target_os = "linux", path = "linux.rs")]
-#[cfg_attr(windows, path = "windows.rs")]
-mod platform;
+use crate::platform::proc_stats as platform;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Sample {

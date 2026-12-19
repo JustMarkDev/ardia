@@ -3,10 +3,7 @@ use std::path::PathBuf;
 
 use parking_lot::Mutex;
 
-#[cfg_attr(target_os = "macos", path = "secrets/macos.rs")]
-#[cfg_attr(target_os = "linux", path = "secrets/linux.rs")]
-#[cfg_attr(windows, path = "secrets/windows.rs")]
-mod keychain;
+use crate::platform::plugin_secrets as keychain;
 
 pub const PLUGIN_KEYCHAIN_SERVICE: &str = "Ardia Connected Accounts";
 pub const EARLIER_PLUGIN_KEYCHAIN_SERVICE: &str = "Ardia Plugins";

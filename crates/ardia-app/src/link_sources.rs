@@ -7,10 +7,7 @@ use ardia_state::link_routing::source_app_key;
 use ardia_state::persistence::documents::{MAX_RECENT_APPS, load_recent_apps, save_recent_apps};
 use parking_lot::Mutex;
 
-#[cfg_attr(target_os = "macos", path = "link_sources/macos.rs")]
-mod platform;
-
-pub use platform::current_sender;
+pub use crate::platform::link_sources::current_sender;
 
 const REMEMBERED: usize = 64;
 

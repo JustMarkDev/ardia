@@ -6,7 +6,7 @@ use windows_sys::Win32::System::Threading::{
     GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 
-use super::Sample;
+use crate::plugins::v3::inspector::proc_stats::Sample;
 
 struct Opened(HANDLE);
 

@@ -1,10 +1,7 @@
-#[cfg_attr(target_os = "macos", path = "macos.rs")]
-mod platform;
-
-pub use platform::install;
+pub use crate::platform::layout_write_counts::install;
 
 #[cfg(any(target_os = "macos", test))]
-fn burst_field(writer: &str) -> Option<&'static str> {
+pub(crate) fn burst_field(writer: &str) -> Option<&'static str> {
     match writer {
         "traffic" => Some("layout_write_bursts_traffic"),
         "glass" => Some("layout_write_bursts_glass"),

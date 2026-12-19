@@ -10,10 +10,7 @@ use ardia_ui::primitives::text_editing::{FieldEditState, focused_field};
 
 use crate::coordinator::AppCoordinator;
 
-#[cfg_attr(target_os = "macos", path = "macos.rs")]
-mod platform;
-
-pub use platform::{forward_redo, forward_undo, key_responder_edits_text};
+pub use crate::platform::undo_reopen::{forward_redo, forward_undo, key_responder_edits_text};
 
 pub fn front_window_edits_text(state: &BrowserState, field_is_idle: bool) -> bool {
     let Some(front) = state

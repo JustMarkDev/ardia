@@ -1,4 +1,4 @@
-use super::{Premain, elapsed_ms, filetime_to_unix_us, unix_now_us};
+use crate::premain::{Premain, elapsed_ms, filetime_to_unix_us, unix_now_us};
 
 fn windows_process_times() -> Option<(i64, Option<i64>)> {
     use windows_sys::Win32::Foundation::FILETIME;
@@ -31,6 +31,6 @@ pub fn sample(_cpu_ms: Option<i64>) -> Option<Premain> {
     Some(Premain { wall_ms, cpu_ms })
 }
 
-pub(super) fn process_start_us() -> Option<i64> {
+pub(crate) fn process_start_us() -> Option<i64> {
     Some(windows_process_times()?.0)
 }

@@ -3,8 +3,7 @@ use std::sync::Arc;
 
 use parking_lot::Mutex;
 
-#[cfg_attr(target_os = "macos", path = "macos.rs")]
-mod platform;
+use crate::platform::app_icons as platform;
 
 pub fn bundle_id(browser: &str) -> Option<&'static str> {
     if browser == "safari-export" {

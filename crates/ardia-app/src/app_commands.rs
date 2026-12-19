@@ -1,14 +1,11 @@
 mod devtools;
 mod menu;
 
-#[cfg_attr(target_os = "macos", path = "app_commands/macos.rs")]
-mod platform;
-
+pub use crate::platform::app_commands::*;
 pub use menu::{
     deferred_fullscreen_deadline_fires, defers_until_webkit_full_screen_exits,
     is_settings_menu_command, leaves_webkit_full_screen,
 };
-pub use platform::*;
 
 use ardia_engine::TabAction;
 use ardia_state::windows::WindowKind;

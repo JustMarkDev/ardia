@@ -1,4 +1,6 @@
-use super::{EARLIER_PLUGIN_KEYCHAIN_SERVICE, PLUGIN_KEYCHAIN_SERVICE, read_moving_earlier};
+use crate::plugins::secrets::{
+    EARLIER_PLUGIN_KEYCHAIN_SERVICE, PLUGIN_KEYCHAIN_SERVICE, read_moving_earlier,
+};
 use security_framework::passwords::{
     delete_generic_password, get_generic_password, set_generic_password,
 };

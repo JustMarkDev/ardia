@@ -1,7 +1,7 @@
 use std::sync::Weak;
 
-use super::coordinator;
 use crate::coordinator::AppCoordinator;
+use crate::mouse_shortcuts::coordinator;
 
 pub fn window_number_of(_window: &gpui::Window) -> Option<isize> {
     None

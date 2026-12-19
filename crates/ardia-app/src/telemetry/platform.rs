@@ -10,8 +10,8 @@ pub fn memory_gb() -> Option<u64> {
     None
 }
 
-pub(super) fn recorded_engine_match() -> Option<String> {
+pub(crate) fn recorded_engine_match() -> Option<String> {
     None
 }
 
-pub(super) fn share_native_consent() {}
+pub(crate) fn share_native_consent() {}

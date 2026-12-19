@@ -1,4 +1,4 @@
-pub(super) fn order_window_inactive(native: ardia_engine::NativeWindowHandle) -> bool {
+pub(crate) fn order_window_inactive(native: ardia_engine::NativeWindowHandle) -> bool {
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send};
     let window = native.0.cast::<AnyObject>();
@@ -44,7 +44,7 @@ fn order_window_inactive_with(
     true
 }
 
-pub(super) fn flush_ca_transaction() {
+pub(crate) fn flush_ca_transaction() {
     use objc2::{class, msg_send};
     unsafe {
         let _: () = msg_send![class!(CATransaction), flush];

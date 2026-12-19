@@ -3,7 +3,7 @@ use std::path::Path;
 use ardia_import_readers::chromium_secrets::{Key, derive_key};
 use zeroize::Zeroizing;
 
-use super::{KeychainItem, keychain_items};
+use crate::import_readers::chromium_secrets::{KeychainItem, keychain_items};
 
 pub fn keychain_secret(items: &[KeychainItem]) -> Result<Zeroizing<Vec<u8>>, String> {
     use security_framework::passwords::get_generic_password;

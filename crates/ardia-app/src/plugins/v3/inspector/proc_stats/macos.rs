@@ -1,7 +1,7 @@
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use super::Sample;
+use crate::plugins::v3::inspector::proc_stats::Sample;
 
 #[allow(deprecated)]
 fn ticks_to_nanos() -> f64 {

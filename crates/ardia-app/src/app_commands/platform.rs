@@ -1,6 +1,6 @@
-pub(super) use crate::native_ui::shell::open_link as open_external;
+pub(crate) use crate::native_ui::shell::open_link as open_external;
 
-pub(super) fn info_string(_key: &str) -> Option<String> {
+pub(crate) fn info_string(_key: &str) -> Option<String> {
     None
 }
 

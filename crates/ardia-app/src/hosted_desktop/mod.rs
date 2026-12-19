@@ -10,8 +10,7 @@ use crate::cli::{self, CliOutcome, LaunchConfig};
 use crate::coordinator::AppCoordinator;
 use crate::shell::{self, ShellMode};
 
-#[cfg_attr(target_os = "linux", path = "linux.rs")]
-mod platform;
+use crate::platform::hosted_desktop as platform;
 
 struct Hosted {
     instance: crate::instance::InstanceLock,

@@ -1,4 +1,4 @@
-use super::burst_field;
+use crate::layout_write_counts::burst_field;
 
 pub fn install() {
     gpui_macos::observe_layout_write_bursts(Some(count_burst));

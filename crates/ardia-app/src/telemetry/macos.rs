@@ -1,4 +1,4 @@
-use super::ENGINE_MATCH_KEY;
+use crate::telemetry::ENGINE_MATCH_KEY;
 
 pub fn os_version() -> Option<String> {
     let name = c"kern.osproductversion";
@@ -45,7 +45,7 @@ pub fn boot_time_ms() -> Option<i64> {
     None
 }
 
-pub(super) fn recorded_engine_match() -> Option<String> {
+pub(crate) fn recorded_engine_match() -> Option<String> {
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send};
@@ -84,6 +84,6 @@ pub fn memory_gb() -> Option<u64> {
     None
 }
 
-pub(super) fn share_native_consent() {
+pub(crate) fn share_native_consent() {
     ardia_engine::macos::platform::set_consent_epoch(&ardia_telemetry::consent_epoch());
 }

@@ -1,7 +1,4 @@
-#[cfg_attr(target_os = "linux", path = "linux.rs")]
-#[cfg_attr(target_os = "macos", path = "macos.rs")]
-#[cfg_attr(windows, path = "windows.rs")]
-mod platform;
+use crate::platform::premain as platform;
 
 pub use platform::*;
 
@@ -57,7 +54,7 @@ pub fn filetime_to_unix_us(filetime: u64) -> Option<i64> {
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-fn unix_now_us() -> Option<i64> {
+pub(crate) fn unix_now_us() -> Option<i64> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .ok()?;
@@ -65,7 +62,7 @@ fn unix_now_us() -> Option<i64> {
 }
 
 #[cfg(any(target_os = "linux", test))]
-fn unix_start_us(started_us: i64, boottime_us: i64, unix_us: i64) -> Option<i64> {
+pub(crate) fn unix_start_us(started_us: i64, boottime_us: i64, unix_us: i64) -> Option<i64> {
     if started_us <= 0 || started_us > boottime_us {
         return None;
     }

@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use super::{Sample, parse_linux_stat, parse_linux_statm};
+use crate::plugins::v3::inspector::proc_stats::{Sample, parse_linux_stat, parse_linux_statm};
 
 fn positive(value: libc::c_long) -> Option<u64> {
     u64::try_from(value).ok().filter(|value| *value > 0)

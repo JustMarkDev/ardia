@@ -3,10 +3,7 @@ use gpui::{AnyWindowHandle, App};
 
 use crate::coordinator::{AppCoordinator, Presentation};
 
-#[cfg_attr(target_os = "macos", path = "macos.rs")]
-mod platform;
-
-use platform::{flush_ca_transaction, order_window_inactive};
+use crate::platform::window_present::{flush_ca_transaction, order_window_inactive};
 
 impl AppCoordinator {
     pub(crate) fn window_presentation(&self, window: &WindowId) -> Presentation {

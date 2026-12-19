@@ -237,11 +237,8 @@ pub fn decide(
 
 static WATCHING_MOUSE: std::sync::Once = std::sync::Once::new();
 
-#[cfg_attr(target_os = "macos", path = "peek_links/macos.rs")]
-mod platform;
-
 pub fn watch_mouse() {
-    WATCHING_MOUSE.call_once(platform::install);
+    WATCHING_MOUSE.call_once(crate::platform::peek_links::install);
 }
 
 pub fn watching_mouse() -> bool {

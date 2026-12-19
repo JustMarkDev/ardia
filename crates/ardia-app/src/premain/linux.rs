@@ -1,4 +1,6 @@
-use super::{Premain, elapsed_ms, stat_start_ticks, ticks_to_us, unix_now_us, unix_start_us};
+use crate::premain::{
+    Premain, elapsed_ms, stat_start_ticks, ticks_to_us, unix_now_us, unix_start_us,
+};
 
 fn linux_process_times_us() -> Option<(i64, i64)> {
     let stat = crate::posix::read_lossy("/proc/self/stat")?;
@@ -22,7 +24,7 @@ pub fn sample(cpu_ms: Option<i64>) -> Option<Premain> {
     Some(Premain { wall_ms, cpu_ms })
 }
 
-pub(super) fn process_start_us() -> Option<i64> {
+pub(crate) fn process_start_us() -> Option<i64> {
     let (started_us, now_us) = linux_process_times_us()?;
     unix_start_us(started_us, now_us, unix_now_us()?)
 }

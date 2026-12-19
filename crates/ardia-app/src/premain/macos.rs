@@ -1,4 +1,4 @@
-use super::{Premain, elapsed_ms, unix_now_us};
+use crate::premain::{Premain, elapsed_ms, unix_now_us};
 
 pub fn process_start_us() -> Option<i64> {
     let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };

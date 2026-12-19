@@ -1,9 +1,5 @@
+pub(super) use crate::platform::program_layout::{USES_BROWSER_LAUNCHER, program_dirs};
 pub use imp::*;
-pub(super) use layout::{USES_BROWSER_LAUNCHER, program_dirs};
-
-#[cfg_attr(target_os = "macos", path = "os/macos.rs")]
-#[cfg_attr(windows, path = "os/windows.rs")]
-mod layout;
 
 use super::Swapped;
 

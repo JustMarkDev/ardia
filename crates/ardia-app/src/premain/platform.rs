@@ -1,6 +1,6 @@
-use super::Premain;
+use crate::premain::Premain;
 
-pub(super) fn process_start_us() -> Option<i64> {
+pub(crate) fn process_start_us() -> Option<i64> {
     None
 }
 

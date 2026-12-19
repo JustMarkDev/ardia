@@ -1,5 +1,6 @@
-use super::{AppCoordinator, TabId};
+use crate::coordinator::AppCoordinator;
+use ardia_state::TabId;
 
-pub(super) const SUPPORTED: bool = false;
+pub(crate) const SUPPORTED: bool = false;
 
-pub(super) fn forward_current_scroll(_: &AppCoordinator, _: &TabId) {}
+pub(crate) fn forward_current_scroll(_: &AppCoordinator, _: &TabId) {}

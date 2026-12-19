@@ -13,9 +13,8 @@ use windows_sys::Win32::System::Threading::{
     PROCESS_QUERY_LIMITED_INFORMATION,
 };
 
-use super::counters::{bytes_from_memory_counters, collect_descendants};
-
-pub use super::stub::{gpu_processes, sample, sample_with_footprint};
+use crate::platform::child_counters::{bytes_from_memory_counters, collect_descendants};
+pub use crate::platform::child_cpu_stub::{gpu_processes, sample, sample_with_footprint};
 
 const MAX_CHILDREN: usize = 1024;
 const MAX_DEPTH: u8 = 3;

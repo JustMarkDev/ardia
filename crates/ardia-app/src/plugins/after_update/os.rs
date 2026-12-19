@@ -1,12 +1,8 @@
 pub use imp::*;
 
 #[cfg(unix)]
-#[cfg_attr(target_os = "macos", path = "os/macos.rs")]
-mod group;
-
-#[cfg(unix)]
 mod imp {
-    use super::group::members;
+    use crate::platform::process_group::members;
     use std::io::{Error, ErrorKind, Result};
     use std::os::unix::process::CommandExt;
     use std::process::{Child, Command};

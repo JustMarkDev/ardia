@@ -1,10 +1,10 @@
 mod full_page;
 mod lookup;
-#[cfg_attr(target_os = "macos", path = "macos.rs")]
-mod platform;
 mod save;
 mod sessions;
 mod visible_page;
+
+use crate::platform::capture as platform;
 
 use std::sync::Arc;
 use std::time::Duration;

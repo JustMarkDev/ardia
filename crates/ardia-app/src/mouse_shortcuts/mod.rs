@@ -5,10 +5,7 @@ use ardia_state::{TabId, WindowId};
 
 use crate::coordinator::{AppCoordinator, ShellEffect};
 
-#[cfg_attr(target_os = "macos", path = "macos.rs")]
-mod platform;
-
-pub use platform::{install, window_number_of};
+pub use crate::platform::mouse_shortcuts::{install, window_number_of};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MouseEventKind {
@@ -102,7 +99,7 @@ fn page_presses() -> &'static Mutex<PagePresses> {
     PRESSES.get_or_init(|| Mutex::new(PagePresses::default()))
 }
 
-fn coordinator() -> &'static OnceLock<Weak<AppCoordinator>> {
+pub(crate) fn coordinator() -> &'static OnceLock<Weak<AppCoordinator>> {
     static COORDINATOR: OnceLock<Weak<AppCoordinator>> = OnceLock::new();
     &COORDINATOR
 }

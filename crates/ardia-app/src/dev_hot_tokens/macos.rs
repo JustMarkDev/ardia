@@ -11,11 +11,11 @@ use dispatch2::{
 };
 use parking_lot::Mutex;
 
-use super::{OnApplied, reload_windows};
+use crate::dev_hot_tokens::{OnApplied, reload_windows};
 
 static WATCHER: Mutex<Option<Watcher>> = Mutex::new(None);
 
-pub(super) fn watch_file(path: &Path) {
+pub(crate) fn watch_file(path: &Path) {
     let on_applied: OnApplied = Arc::new(|outcome| match outcome {
         Ok(_) => {
             if let Err(problem) = reload_windows() {
@@ -181,7 +181,7 @@ impl Files {
         let Ok(text) = std::fs::read_to_string(&self.path) else {
             return;
         };
-        if let Some(outcome) = super::apply_file_text(&text) {
+        if let Some(outcome) = crate::dev_hot_tokens::apply_file_text(&text) {
             (self.on_applied)(outcome);
         }
     }

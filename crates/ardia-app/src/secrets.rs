@@ -3,6 +3,8 @@ use std::path::PathBuf;
 
 use parking_lot::Mutex;
 
+use crate::platform::account_secrets as keychain;
+
 pub const KEYCHAIN_SERVICE: &str = "Ardia Connected Accounts";
 pub const ISOLATED_FILE: &str = "Connected Accounts.json";
 
@@ -126,137 +128,6 @@ impl SecretStore {
             }
             None => keychain::delete(account),
         }
-    }
-}
-
-#[cfg(target_os = "macos")]
-mod keychain {
-    use security_framework::passwords::{
-        delete_generic_password, get_generic_password, set_generic_password,
-    };
-
-    use super::{KEYCHAIN_SERVICE, SecretRead};
-
-    const NOT_FOUND: i32 = -25300;
-
-    pub fn read(account: &str) -> SecretRead {
-        match get_generic_password(KEYCHAIN_SERVICE, account) {
-            Ok(bytes) => match String::from_utf8(bytes) {
-                Ok(value) if !value.is_empty() => SecretRead::Found(value),
-                Ok(_) => SecretRead::Missing,
-                Err(_) => SecretRead::Error,
-            },
-            Err(e) if e.code() == NOT_FOUND => SecretRead::Missing,
-            Err(_) => SecretRead::Error,
-        }
-    }
-
-    pub fn set(account: &str, secret: &str) -> bool {
-        set_generic_password(KEYCHAIN_SERVICE, account, secret.as_bytes()).is_ok()
-    }
-
-    pub fn delete(account: &str) -> bool {
-        match delete_generic_password(KEYCHAIN_SERVICE, account) {
-            Ok(()) => true,
-            Err(e) => e.code() == NOT_FOUND,
-        }
-    }
-}
-
-#[cfg(target_os = "linux")]
-mod keychain {
-    use super::SecretRead;
-    use crate::os_secrets::secret_service::{self, CONNECTED_ACCOUNTS};
-
-    pub fn read(account: &str) -> SecretRead {
-        match secret_service::lookup(&CONNECTED_ACCOUNTS, account) {
-            Ok(Some(bytes)) => match std::str::from_utf8(&bytes) {
-                Ok(value) if !value.is_empty() => SecretRead::Found(value.to_owned()),
-                Ok(_) => SecretRead::Missing,
-                Err(_) => SecretRead::Error,
-            },
-            Ok(None) => SecretRead::Missing,
-            Err(failure) => {
-                log::warn!("[secrets] a connected account couldn't be read: {failure}");
-                SecretRead::Error
-            }
-        }
-    }
-
-    pub fn set(account: &str, secret: &str) -> bool {
-        secret_service::store(&CONNECTED_ACCOUNTS, account, secret.as_bytes())
-            .inspect_err(|failure| {
-                log::warn!("[secrets] a connected account couldn't be saved: {failure}")
-            })
-            .is_ok()
-    }
-
-    pub fn delete(account: &str) -> bool {
-        secret_service::clear(&CONNECTED_ACCOUNTS, account)
-            .inspect_err(|failure| {
-                log::warn!("[secrets] a connected account couldn't be removed: {failure}")
-            })
-            .is_ok()
-    }
-}
-
-#[cfg(windows)]
-mod keychain {
-    use super::SecretRead;
-    use crate::os_secrets::sealed_folder::CONNECTED_ACCOUNTS;
-
-    fn folder() -> crate::os_secrets::sealed_folder::SealedFolder {
-        crate::os_secrets::real_folder(CONNECTED_ACCOUNTS)
-    }
-
-    pub fn read(account: &str) -> SecretRead {
-        match folder().load(account) {
-            Ok(Some(bytes)) => match std::str::from_utf8(&bytes) {
-                Ok(value) if !value.is_empty() => SecretRead::Found(value.to_owned()),
-                Ok(_) => SecretRead::Missing,
-                Err(_) => SecretRead::Error,
-            },
-            Ok(None) => SecretRead::Missing,
-            Err(problem) => {
-                log::warn!("[secrets] a connected account couldn't be read: {problem}");
-                SecretRead::Error
-            }
-        }
-    }
-
-    pub fn set(account: &str, secret: &str) -> bool {
-        folder()
-            .save(account, secret.as_bytes())
-            .inspect_err(|problem| {
-                log::warn!("[secrets] a connected account couldn't be saved: {problem}")
-            })
-            .is_ok()
-    }
-
-    pub fn delete(account: &str) -> bool {
-        folder()
-            .delete(account)
-            .inspect_err(|problem| {
-                log::warn!("[secrets] a connected account couldn't be removed: {problem}")
-            })
-            .is_ok()
-    }
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
-mod keychain {
-    use super::SecretRead;
-
-    pub fn read(_account: &str) -> SecretRead {
-        SecretRead::Missing
-    }
-
-    pub fn set(_account: &str, _secret: &str) -> bool {
-        false
-    }
-
-    pub fn delete(_account: &str) -> bool {
-        false
     }
 }
 

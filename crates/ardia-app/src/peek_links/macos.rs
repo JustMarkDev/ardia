@@ -1,8 +1,10 @@
 use std::time::Instant;
 
-use super::{KEY_COMMAND, KEY_CONTROL, KEY_OPTION, KEY_SHIFT, note_mouse_down, note_mouse_up};
+use crate::peek_links::{
+    KEY_COMMAND, KEY_CONTROL, KEY_OPTION, KEY_SHIFT, note_mouse_down, note_mouse_up,
+};
 
-pub(super) fn install() {
+pub(crate) fn install() {
     use block2::RcBlock;
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;

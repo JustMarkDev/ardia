@@ -1,4 +1,4 @@
-pub(super) fn members(group: i32) -> Vec<i32> {
+pub(crate) fn members(group: i32) -> Vec<i32> {
     const MEMBERS_CAP: usize = 4096;
     let mut pids = vec![0 as libc::pid_t; MEMBERS_CAP];
     let size = (pids.len() * std::mem::size_of::<libc::pid_t>()) as libc::c_int;

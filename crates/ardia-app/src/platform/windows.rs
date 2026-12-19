@@ -1,0 +1,16 @@
+#[path = "../secrets/windows.rs"]
+pub(crate) mod account_secrets;
+#[path = "../child_cpu/counters.rs"]
+pub(crate) mod child_counters;
+#[path = "../child_cpu/windows.rs"]
+pub(crate) mod child_cpu;
+#[path = "../hosted_desktop/platform.rs"]
+pub(crate) mod hosted_desktop;
+#[path = "../plugins/secrets/windows.rs"]
+pub(crate) mod plugin_secrets;
+#[path = "../premain/windows.rs"]
+pub(crate) mod premain;
+#[path = "../plugins/v3/inspector/proc_stats/windows.rs"]
+pub(crate) mod proc_stats;
+#[path = "../plugins/programs/os/windows.rs"]
+pub(crate) mod program_layout;
