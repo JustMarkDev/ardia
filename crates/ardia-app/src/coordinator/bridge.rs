@@ -299,8 +299,7 @@ pub struct Bridge {
     pub leave_states: HashMap<EngineTabId, LeaveState>,
     pub strays: HashMap<WindowId, EngineTabId>,
     pub gpui: HashMap<WindowId, AnyWindowHandle>,
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    pub(crate) gpui_geometry: HashMap<WindowId, ardia_platform::WindowGeometry>,
+    pub(crate) gpui_geometry: crate::platform::host_window::GeometryCache,
     pub(crate) app_windows: HashMap<WindowId, ardia_platform::HostWindowHandle>,
     pub gpui_requested: HashSet<WindowId>,
     pub cast_routes: Vec<CastRoute>,

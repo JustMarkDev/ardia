@@ -53,24 +53,6 @@ pub fn filetime_to_unix_us(filetime: u64) -> Option<i64> {
     (filetime > FILETIME_UNIX_EPOCH).then(|| (filetime - FILETIME_UNIX_EPOCH) / 10)
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-pub(crate) fn unix_now_us() -> Option<i64> {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()?;
-    i64::try_from(now.as_micros()).ok()
-}
-
-#[cfg(any(target_os = "linux", test))]
-pub(crate) fn unix_start_us(started_us: i64, boottime_us: i64, unix_us: i64) -> Option<i64> {
-    if started_us <= 0 || started_us > boottime_us {
-        return None;
-    }
-    unix_us
-        .checked_sub(boottime_us - started_us)
-        .filter(|us| *us > 0)
-}
-
 pub fn process_start_ms() -> Option<i64> {
     platform::process_start_us().map(|us| us / 1000)
 }
@@ -78,6 +60,7 @@ pub fn process_start_ms() -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::platform::uptime::unix_start_us;
 
     #[test]
     fn off_cpu_time_is_wall_time_less_cpu_time() {

@@ -1,16 +1,7 @@
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
 mod socket;
 
-cfg_select! {
-    target_os = "macos" => {
-        fn set_address_length(addr: &mut libc::sockaddr_un, len: libc::socklen_t) {
-            addr.sun_len = len as u8;
-        }
-    }
-    _ => {
-        fn set_address_length(_: &mut libc::sockaddr_un, _: libc::socklen_t) {}
-    }
-}
+use crate::platform::set_address_length;
 
 use std::time::{Duration, Instant};
 

@@ -3,15 +3,16 @@ use objc2::runtime::{AnyObject, Bool, NSObject};
 use objc2::{DefinedClass, define_class, msg_send};
 use objc2_foundation::NSError;
 
-use super::platform::{
+use super::{
     CHOICE_DISMISS, CHOICE_INSTALL, STAGE_DOWNLOADED, STAGE_INSTALLING, item_build, item_channel,
     item_version, newer_than_latest_from_error, skip_keeping_skips,
 };
-use super::{
-    PendingUpdate, StagedAnswer, SwitchEvent, answer_for_staged, current_channel, note_later,
+use crate::updater::{
+    self, PendingUpdate, StagedAnswer, SwitchEvent, answer_for_staged, current_channel, note_later,
     pending_update, set_pending,
 };
 
+#[path = "driver/session.rs"]
 mod session;
 
 pub(crate) struct SendChoiceReply(pub(crate) block2::RcBlock<dyn Fn(isize)>);
@@ -78,8 +79,8 @@ define_class!(
             *self.ivars().retry_termination.borrow_mut() = None;
             *self.ivars().check_cancel.borrow_mut() = Some(cancellation.copy());
             note_later(SwitchEvent::ManualStarted(current_channel()));
-            super::settle_now();
-            super::notify_updates();
+            updater::settle_now();
+            updater::notify_updates();
         }
 
         #[unsafe(method(showUpdateFoundWithAppcastItem:state:reply:))]
@@ -96,7 +97,7 @@ define_class!(
             *self.ivars().shown_version.borrow_mut() = (!version.is_empty()).then(|| version.clone());
             *self.ivars().shown_channel.borrow_mut() = channel.clone();
             if stage != STAGE_INSTALLING
-                && !super::on_channel(channel.as_deref(), current_channel())
+                && !updater::on_channel(channel.as_deref(), current_channel())
             {
                 self.ivars().superseded.set(true);
                 if user.as_bool() {
@@ -132,20 +133,20 @@ define_class!(
                     }
                     StagedAnswer::Keep => {
                         crate::update_prewarm::warm(&build);
-                        if !super::staging::dropping(&build) {
+                        if !updater::staging::dropping(&build) {
                             set_pending(Some(PendingUpdate::ready(version)));
                         }
                         return reply.call((CHOICE_DISMISS,));
                     }
-                    StagedAnswer::Ask if super::take_install_when_ready() => {
-                        super::note_installing_build(build.clone());
+                    StagedAnswer::Ask if updater::take_install_when_ready() => {
+                        updater::note_installing_build(build.clone());
                         set_pending(Some(PendingUpdate::ready(version.clone())));
                         note_later(SwitchEvent::Installing {
                             channel: current_channel(),
                             version: (!version.is_empty()).then_some(version),
                         });
-                        super::settle_now();
-                        super::notify_updates();
+                        updater::settle_now();
+                        updater::notify_updates();
                         let reply = SendChoiceReply(reply.copy());
                         let hold =
                             crate::update_prewarm::before_install(&build, move |outcome| {
@@ -156,13 +157,13 @@ define_class!(
                     }
                     StagedAnswer::Ask => {
                         crate::update_prewarm::warm_for_prompt(&build);
-                        super::record_staged_ready(&build, &version, channel.as_deref());
+                        updater::record_staged_ready(&build, &version, channel.as_deref());
                         note_later(SwitchEvent::Ready {
                             channel: current_channel(),
                             version: (!version.is_empty()).then_some(version),
                         });
-                        super::settle_now();
-                        super::notify_updates();
+                        updater::settle_now();
+                        updater::notify_updates();
                         return reply.call((CHOICE_DISMISS,));
                     }
                 }
@@ -189,8 +190,8 @@ define_class!(
                         version: shown,
                     });
                 }
-                super::settle_now();
-                super::notify_updates();
+                updater::settle_now();
+                updater::notify_updates();
                 return reply.call((CHOICE_INSTALL,));
             }
             if pending_update().is_none_or(|pending| !pending.downloaded && !pending.in_progress())
@@ -223,15 +224,15 @@ define_class!(
             *self.ivars().check_cancel.borrow_mut() = None;
             *self.ivars().download_cancel.borrow_mut() = None;
             *self.ivars().retry_termination.borrow_mut() = None;
-            super::set_install_when_ready(false);
+            updater::set_install_when_ready(false);
             if pending_update().is_some_and(|pending| !pending.downloaded) {
                 set_pending(None);
             }
             note_later(SwitchEvent::NotFound {
                 newer_than_latest: newer_than_latest_from_error(error),
             });
-            super::settle_now();
-            super::notify_updates();
+            updater::settle_now();
+            updater::notify_updates();
             acknowledgement.call(());
         }
 
@@ -241,22 +242,22 @@ define_class!(
             *self.ivars().download_cancel.borrow_mut() = None;
             *self.ivars().ready_reply.borrow_mut() = None;
             *self.ivars().retry_termination.borrow_mut() = None;
-            super::set_install_when_ready(false);
+            updater::set_install_when_ready(false);
             log::warn!("[updater] {}", error.localizedDescription());
             if pending_update().is_some_and(|pending| {
-                pending.in_progress() || (pending.downloaded && super::staged().is_none())
+                pending.in_progress() || (pending.downloaded && updater::staged().is_none())
             }) {
                 set_pending(None);
             }
-            if super::staged().is_none() {
+            if updater::staged().is_none() {
                 note_later(SwitchEvent::RetireReady);
             }
             note_later(SwitchEvent::Finished {
                 failed: true,
                 session: None,
             });
-            super::settle_now();
-            super::notify_updates();
+            updater::settle_now();
+            updater::notify_updates();
             acknowledgement.call(());
         }
 
@@ -274,8 +275,8 @@ define_class!(
                 channel: current_channel(),
                 version: (!version.is_empty()).then_some(version),
             });
-            super::settle_now();
-            super::notify_updates();
+            updater::settle_now();
+            updater::notify_updates();
         }
 
         #[unsafe(method(showDownloadDidReceiveExpectedContentLength:))]
@@ -326,8 +327,8 @@ define_class!(
                 channel: current_channel(),
                 version: (!version.is_empty()).then_some(version),
             });
-            super::settle_now();
-            super::notify_updates();
+            updater::settle_now();
+            updater::notify_updates();
         }
 
         #[unsafe(method(showExtractionReceivedProgress:))]
@@ -358,36 +359,36 @@ define_class!(
                 .shown_build
                 .borrow()
                 .clone()
-                .or_else(|| super::staged().map(|staged| staged.build))
+                .or_else(|| updater::staged().map(|staged| staged.build))
                 .filter(|build| !build.is_empty());
             let channel = self.active_channel();
             if self.ivars().superseded.get()
-                || !super::on_channel(channel.as_deref(), current_channel())
+                || !updater::on_channel(channel.as_deref(), current_channel())
             {
                 if let Some(previous) = self.ivars().ready_reply.borrow_mut().take() {
                     previous.reply.call(CHOICE_DISMISS);
                 }
                 self.ivars().pending_install.reject();
                 crate::update_prewarm::reject();
-                super::platform::clear_staged_for_skip(build.unwrap_or_default());
+                super::clear_staged_for_skip(build.unwrap_or_default());
                 skip_keeping_skips(reply);
-                super::settle_now();
-                super::notify_updates();
+                updater::settle_now();
+                updater::notify_updates();
                 return;
             }
             let version = self.active_version();
-            if super::take_install_when_ready() {
+            if updater::take_install_when_ready() {
                 if let Some(previous) = self.ivars().ready_reply.borrow_mut().take() {
                     previous.reply.call(CHOICE_DISMISS);
                 }
-                super::note_installing_build(build.clone().unwrap_or_default());
+                updater::note_installing_build(build.clone().unwrap_or_default());
                 set_pending(Some(PendingUpdate::ready(version.clone())));
                 note_later(SwitchEvent::Installing {
                     channel: current_channel(),
                     version: (!version.is_empty()).then_some(version),
                 });
-                super::settle_now();
-                super::notify_updates();
+                updater::settle_now();
+                updater::notify_updates();
                 let reply = SendChoiceReply(reply.copy());
                 if let Some(build) = build.as_deref() {
                     let hold = crate::update_prewarm::before_install(build, move |outcome| {
@@ -415,8 +416,8 @@ define_class!(
                 channel: current_channel(),
                 version: (!version.is_empty()).then_some(version),
             });
-            super::settle_now();
-            super::notify_updates();
+            updater::settle_now();
+            updater::notify_updates();
         }
 
         #[unsafe(method(showInstallingUpdateWithApplicationTerminated:retryTerminatingApplication:))]
@@ -441,8 +442,8 @@ define_class!(
                     version: shown,
                 });
             }
-            super::settle_now();
-            super::notify_updates();
+            updater::settle_now();
+            updater::notify_updates();
         }
 
         #[unsafe(method(showUpdateInstalledAndRelaunched:acknowledgement:))]
@@ -466,14 +467,14 @@ define_class!(
                     channel: current_channel(),
                     version: (!version.is_empty()).then_some(version),
                 });
-                super::settle_now();
-                super::notify_updates();
+                updater::settle_now();
+                updater::notify_updates();
             }
         }
 
         #[unsafe(method(dismissUpdateInstallation))]
         fn dismiss_installation(&self) {
-            super::set_install_when_ready(false);
+            updater::set_install_when_ready(false);
             self.ivars().pending_install.clear();
             *self.ivars().ready_reply.borrow_mut() = None;
             *self.ivars().retry_termination.borrow_mut() = None;
@@ -486,19 +487,19 @@ define_class!(
             self.ivars().download.borrow_mut().reset();
             self.ivars().extract.borrow_mut().reset();
             if pending_update().is_some_and(|pending| {
-                pending.in_progress() || (pending.downloaded && super::staged().is_none())
+                pending.in_progress() || (pending.downloaded && updater::staged().is_none())
             }) {
                 set_pending(None);
             }
-            if super::staged().is_none() {
+            if updater::staged().is_none() {
                 note_later(SwitchEvent::RetireReady);
             }
             if self.ivars().showing_standard.replace(false) {
                 let _: () =
                     unsafe { msg_send![&*self.ivars().standard, dismissUpdateInstallation] };
             }
-            super::settle_now();
-            super::notify_updates();
+            updater::settle_now();
+            updater::notify_updates();
         }
     }
 );

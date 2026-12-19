@@ -6,6 +6,8 @@ pub(crate) mod child_counters;
 pub(crate) mod child_cpu;
 #[path = "../import_readers/chromium_secrets/linux.rs"]
 pub(crate) mod chromium_secrets;
+#[path = "../cli/platform.rs"]
+pub(crate) mod cli;
 #[path = "../system_contrast/linux.rs"]
 pub(crate) mod contrast_portal;
 #[path = "../control_peer/linux.rs"]
@@ -20,8 +22,14 @@ pub(crate) mod hosted_desktop;
 pub(crate) mod ipc_launch;
 #[path = "../system_probe/linux_login.rs"]
 pub(crate) mod linux_login;
+#[path = "../native_messaging/linux/platform.rs"]
+pub(crate) mod native_messaging;
 #[path = "../notifications/linux.rs"]
 pub(crate) mod notifications;
+#[path = "../plugins/os_fs/linux.rs"]
+mod plugin_exchange;
+#[path = "../plugins/os_fs/platform.rs"]
+pub(crate) mod plugin_fs;
 #[path = "../plugins/secrets/linux.rs"]
 pub(crate) mod plugin_secrets;
 #[path = "../popup_host/platform.rs"]
@@ -30,6 +38,9 @@ mod popup_host;
 pub(crate) mod premain;
 #[path = "../plugins/v3/inspector/proc_stats/linux.rs"]
 pub(crate) mod proc_stats;
+#[cfg(test)]
+#[path = "../plugins/v3/inspector/proc_stats/live_tests.rs"]
+mod proc_stats_tests;
 #[path = "../plugins/v3/host/process/linux.rs"]
 pub(crate) mod process_parent;
 #[path = "../plugins/programs/os/layout.rs"]
@@ -38,12 +49,18 @@ pub(crate) mod program_layout;
 pub(crate) mod safe_mode;
 #[path = "../system_setup/linux.rs"]
 pub(crate) mod setup_driver;
+#[path = "../sync_engine/keys/adopting.rs"]
+pub(crate) mod sync_key_adoption;
 #[path = "../sync_engine/keys/linux.rs"]
 pub(crate) mod sync_keys;
+#[path = "../sync_engine/actions/platform/linux_reauth.rs"]
+pub(crate) mod sync_reauth;
 #[path = "../system_probe/linux.rs"]
 pub(crate) mod system_probe;
 #[path = "../system_state/linux.rs"]
 pub(crate) mod system_state;
+#[path = "../premain/uptime.rs"]
+pub(crate) mod uptime;
 
 #[path = "../linux_update_kind.rs"]
 pub mod linux_update_kind;
@@ -58,3 +75,4 @@ pub(crate) mod launch {
 pub(crate) const DESKTOP_OS: Option<ardia_platform::OsKind> = Some(ardia_platform::OsKind::Linux);
 
 pub(crate) use contrast_portal::follow as observe_contrast;
+pub(crate) use plugin_exchange::exchange;

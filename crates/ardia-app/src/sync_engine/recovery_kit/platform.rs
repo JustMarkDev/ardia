@@ -1,7 +1,9 @@
+use ardia_state::platform_copy::PLATFORM;
 use qrcodegen::{QrCode, QrCodeEcc};
 
-use super::{PLATFORM, STEPS, WARNING, hidden_words};
-use super::{intro_on, moving_text_on, moving_title_on};
+use crate::sync_engine::recovery_kit::{
+    STEPS, WARNING, hidden_words, intro_on, moving_text_on, moving_title_on,
+};
 
 const PAGE_W: f64 = 612.0;
 const PAGE_H: f64 = 792.0;
@@ -328,8 +330,8 @@ pub fn preview_png(width: f64, scale: f64, date: &str, device: &str) -> Option<V
 
 #[cfg(test)]
 mod tests {
-    use super::super::png_size;
     use super::*;
+    use crate::sync_engine::recovery_kit::png_size;
 
     #[test]
     fn the_portable_pdf_is_a_well_formed_letter_page() {

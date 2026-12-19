@@ -4,6 +4,8 @@ pub(crate) mod account_secrets;
 pub(crate) mod child_counters;
 #[path = "../child_cpu/windows.rs"]
 pub(crate) mod child_cpu;
+#[path = "../cli/windows.rs"]
+pub(crate) mod cli;
 #[path = "../control_peer/backend.rs"]
 pub(crate) mod control_peer;
 #[cfg(test)]
@@ -14,10 +16,15 @@ pub(crate) mod hosted_desktop;
 #[path = "../ipc/platform/launch.rs"]
 pub(crate) mod ipc_launch;
 #[cfg(test)]
+#[path = "../plugins/os_fs/lease_tests.rs"]
+mod lease_tests;
+#[cfg(test)]
 #[path = "../system_probe/linux_login.rs"]
 pub(crate) mod linux_login;
 #[path = "../notifications/windows.rs"]
 pub(crate) mod notifications;
+#[path = "../plugins/os_fs/windows.rs"]
+pub(crate) mod plugin_fs;
 #[path = "../plugins/secrets/windows.rs"]
 pub(crate) mod plugin_secrets;
 #[path = "../popup_host/windows.rs"]
@@ -26,18 +33,28 @@ mod popup_host;
 pub(crate) mod premain;
 #[path = "../plugins/v3/inspector/proc_stats/windows.rs"]
 pub(crate) mod proc_stats;
+#[cfg(test)]
+#[path = "../plugins/v3/inspector/proc_stats/live_tests.rs"]
+mod proc_stats_tests;
 #[path = "../plugins/programs/os/windows.rs"]
 pub(crate) mod program_layout;
 #[path = "../plugins/v3/safe_mode/windows.rs"]
 pub(crate) mod safe_mode;
 #[path = "../system_setup/windows.rs"]
 pub(crate) mod setup_driver;
+#[path = "../sync_engine/keys/adopting.rs"]
+pub(crate) mod sync_key_adoption;
 #[path = "../sync_engine/keys/windows.rs"]
 pub(crate) mod sync_keys;
+#[path = "../sync_engine/actions/platform/reauth.rs"]
+pub(crate) mod sync_reauth;
 #[path = "../system_probe/windows.rs"]
 pub(crate) mod system_probe;
 #[path = "../system_state/windows.rs"]
 pub(crate) mod system_state;
+#[cfg(test)]
+#[path = "../premain/uptime.rs"]
+pub(crate) mod uptime;
 
 pub(crate) use crate::boot::platform as launch;
 

@@ -1,15 +1,15 @@
 use std::sync::Arc;
 
-use super::{CalendarHub, CalendarSource};
+use crate::calendar::{CalendarHub, CalendarSource};
 use crate::coordinator::AppCoordinator;
 
-pub(super) const HAS_SYSTEM_SOURCE: bool = true;
+pub(crate) const HAS_SYSTEM_SOURCE: bool = true;
 
-pub(super) fn system_source() -> Arc<dyn CalendarSource> {
+pub(crate) fn system_source() -> Arc<dyn CalendarSource> {
     Arc::new(eventkit::EventKitSource::new())
 }
 
-pub(super) fn note_initial_activity(_hub: &CalendarHub, _app: &AppCoordinator) {}
+pub(crate) fn note_initial_activity(_hub: &CalendarHub, _app: &AppCoordinator) {}
 
 pub fn open_privacy_settings() {
     let _ = std::process::Command::new("/usr/bin/open")

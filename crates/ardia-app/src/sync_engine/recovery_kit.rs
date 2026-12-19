@@ -5,8 +5,7 @@ use ardia_state::platform_copy::PLATFORM;
 
 mod files;
 mod page;
-#[cfg_attr(target_os = "macos", path = "recovery_kit/macos.rs")]
-mod platform;
+use crate::platform::recovery_kit as platform;
 
 pub use files::TempKit;
 use files::{still_running, write_private_atomic};

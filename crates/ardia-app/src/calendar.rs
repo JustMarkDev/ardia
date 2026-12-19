@@ -15,8 +15,7 @@ mod alerts;
 mod meeting_groups;
 mod source;
 
-#[cfg_attr(target_os = "macos", path = "calendar/macos.rs")]
-mod platform;
+use crate::platform::calendar as platform;
 
 #[cfg(unix)]
 #[path = "calendar/unix.rs"]

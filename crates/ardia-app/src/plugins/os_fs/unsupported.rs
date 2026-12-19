@@ -1,8 +1,12 @@
+pub(crate) mod process {
+    pub use super::{live_since as process_live_since, start_token as process_start_token};
+}
+
 pub fn is_reparse(meta: &std::fs::Metadata) -> bool {
     meta.file_type().is_symlink()
 }
 
-pub(super) mod pointer {
+pub(crate) mod pointer {
     use std::path::Path;
 
     pub fn read(folder: &Path, name: &str) -> Option<String> {

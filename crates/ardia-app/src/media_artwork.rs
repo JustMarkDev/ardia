@@ -252,15 +252,6 @@ mod tests {
         assert!(decode_artwork(&truncated).is_none());
     }
 
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn avif_artwork_like_youtubes_thumbnails_decodes() {
-        let avif = include_bytes!("../tests/fixtures/artwork-16x9.avif");
-        let image = decode_artwork(avif).expect("YouTube serves its hqdefault.jpg art as AVIF");
-        let (width, height) = side_of(&image);
-        assert!(width > height, "{width}x{height}");
-    }
-
     #[test]
     fn each_artwork_loads_once_and_failures_wait_before_retrying() {
         let mut cache = ArtworkCache::default();

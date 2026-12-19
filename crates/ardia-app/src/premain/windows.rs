@@ -1,4 +1,8 @@
-use crate::premain::{Premain, elapsed_ms, filetime_to_unix_us, unix_now_us};
+#[path = "now.rs"]
+mod now;
+use now::unix_now_us;
+
+use crate::premain::{Premain, elapsed_ms, filetime_to_unix_us};
 
 fn windows_process_times() -> Option<(i64, Option<i64>)> {
     use windows_sys::Win32::Foundation::FILETIME;

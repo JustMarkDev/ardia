@@ -1,20 +1,24 @@
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak as ArcWeak};
 use std::time::{Duration, Instant};
 
+use ardia_state::WindowId;
 use block2::{Block, RcBlock};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
 use objc2::{class, msg_send, sel};
 use objc2_foundation::NSString;
 
-use super::recent::{RecentApps, RunningApp};
-use super::*;
 use crate::coordinator::AppCoordinator;
 use crate::counted::main_queue::later_under;
 use crate::counted::token;
+use crate::little_handoff::recent::{RecentApps, RunningApp};
+use crate::little_handoff::{
+    ACTIVATION_WINDOW_SECONDS, Closed, LinkReturn, Returns, is_app_link, note_departure,
+};
 use crate::main_thread::mac::{app, app_active, on_main_thread};
 
 const USER_CANCELLED: isize = 3072;
@@ -84,7 +88,7 @@ fn running(bundle: &str) -> Option<Retained<AnyObject>> {
 }
 
 fn is_other(app: &Retained<AnyObject>) -> bool {
-    super::recent::other_process(app.pid()) && app.regular()
+    crate::little_handoff::recent::other_process(app.pid()) && app.regular()
 }
 
 fn bundle_of(app: &AnyObject) -> Option<String> {

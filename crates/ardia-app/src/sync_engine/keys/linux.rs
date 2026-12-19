@@ -1,4 +1,4 @@
-use crate::sync_engine::keys::adopting::{AdoptingKeyStore, SecureKeyStore};
+use crate::platform::sync_key_adoption::{AdoptingKeyStore, SecureKeyStore};
 use crate::sync_engine::keys::{
     FileKeyStore, KeyStore, hex_decode, hex_encode, plain_account, uses_keychain,
 };

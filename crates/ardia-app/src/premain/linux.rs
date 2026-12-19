@@ -1,6 +1,9 @@
-use crate::premain::{
-    Premain, elapsed_ms, stat_start_ticks, ticks_to_us, unix_now_us, unix_start_us,
-};
+#[path = "now.rs"]
+mod now;
+use now::unix_now_us;
+
+use crate::platform::uptime::unix_start_us;
+use crate::premain::{Premain, elapsed_ms, stat_start_ticks, ticks_to_us};
 
 fn linux_process_times_us() -> Option<(i64, i64)> {
     let stat = crate::posix::read_lossy("/proc/self/stat")?;

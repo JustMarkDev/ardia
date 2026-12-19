@@ -1,16 +1,16 @@
-use super::linux::{linux_config_root, open_private_folder, sync_linux_hosts};
-use super::{HOSTS_DIR, LAUNCH_PROBE, Probe};
+use crate::native_messaging::linux::{linux_config_root, open_private_folder, sync_linux_hosts};
+use crate::native_messaging::{HOSTS_DIR, LAUNCH_PROBE, Probe};
 use parking_lot::Mutex;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-pub(super) struct TargetDirectory {
-    pub(super) path: PathBuf,
+pub(crate) struct TargetDirectory {
+    pub(crate) path: PathBuf,
     _dir_fd: std::fs::File,
 }
 
 impl TargetDirectory {
-    pub(super) fn open(
+    pub(crate) fn open(
         target_dir: &Path,
         hosts: &BTreeMap<String, Vec<u8>>,
         unusable: usize,

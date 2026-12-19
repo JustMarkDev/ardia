@@ -246,9 +246,10 @@ impl Step {
 
 #[cfg(test)]
 mod tests {
-    use super::key_codes::{native_key_characters, native_key_code};
+    use super::key_codes::native_key_code;
     use super::parser::keystroke;
     use super::*;
+    use crate::platform::synthetic_input_characters::native_key_characters;
     use serde_json::json;
 
     #[test]

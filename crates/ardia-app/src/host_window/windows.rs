@@ -1,3 +1,7 @@
+#[path = "native_geometry.rs"]
+mod native_geometry;
+pub(crate) use native_geometry::GeometryCache;
+
 use std::sync::{Arc, OnceLock};
 
 use ardia_platform::{

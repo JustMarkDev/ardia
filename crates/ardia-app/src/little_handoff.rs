@@ -7,21 +7,6 @@ use ardia_state::WindowId;
 
 pub mod recent;
 
-cfg_select! {
-    target_os = "macos" => {
-        #[path = "little_handoff/macos.rs"]
-        pub(crate) mod mac;
-        pub(crate) use mac::activate as activate_other_app;
-        mod app_links;
-        pub(crate) use app_links::opens_link_over_other_spaces;
-    }
-    test => {
-        mod app_links;
-        pub(crate) use app_links::opens_link_over_other_spaces;
-    }
-    _ => {}
-}
-
 pub const IGNORED_SCHEMES: [&str; 4] = ["http", "https", "file", "x-apple.systempreferences"];
 pub const ACTIVATION_WINDOW_SECONDS: f64 = 3.0;
 pub const CLOSE_RETURN_SECONDS: f64 = 1.5;
@@ -179,6 +164,10 @@ pub fn forget_opening(window: &WindowId) {
         pending.link_opens.remove(window);
         pending.summons.remove(window);
     });
+}
+
+pub fn opens_link_over_other_spaces(window: &WindowId, background: bool) -> bool {
+    !background && PENDING.with(|p| p.borrow().link_opens.contains_key(window))
 }
 
 pub fn take_opening(window: &WindowId) -> Opening {

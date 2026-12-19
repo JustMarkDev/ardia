@@ -24,9 +24,6 @@ pub use crate::updater_progress::{
     SWITCH_RETRY_EVERY, SWITCH_RETRY_LIMIT, SwitchCheck, SwitchEvent, SwitchRetry, SwitchStep,
 };
 
-#[cfg(target_os = "macos")]
-pub(crate) mod driver;
-
 #[cfg_attr(target_os = "macos", path = "macos.rs")]
 #[cfg_attr(any(target_os = "linux", windows), path = "desktop/mod.rs")]
 pub(crate) mod platform;

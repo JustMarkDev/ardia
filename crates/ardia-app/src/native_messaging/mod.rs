@@ -6,15 +6,11 @@ use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 
 #[cfg(any(target_os = "linux", test))]
-mod linux;
-#[cfg(target_os = "macos")]
-mod macos;
-#[cfg_attr(target_os = "linux", path = "linux/platform.rs")]
-mod platform;
-mod stamp;
+pub(crate) mod linux;
+pub(crate) mod stamp;
 mod system;
 
-pub use platform::*;
+pub use crate::platform::native_messaging::*;
 use stamp::{TargetFingerprint, observe_target};
 pub use system::{
     CHROME_SYSTEM_DIR, KnownHost, Places, SYSTEM_REGISTERED, built_in_manifest, known_hosts,
@@ -410,7 +406,7 @@ fn sync_manifests(
     }
 }
 
-fn probe(dir: &Path, hosts: &BTreeMap<String, Vec<u8>>, unusable: usize) -> Probe {
+pub(crate) fn probe(dir: &Path, hosts: &BTreeMap<String, Vec<u8>>, unusable: usize) -> Probe {
     let managed = read_managed(dir);
     let mut probe = Probe {
         found: hosts.len(),
@@ -430,7 +426,7 @@ fn probe(dir: &Path, hosts: &BTreeMap<String, Vec<u8>>, unusable: usize) -> Prob
     probe
 }
 
-static LAUNCH_PROBE: Mutex<Option<Probe>> = Mutex::new(None);
+pub(crate) static LAUNCH_PROBE: Mutex<Option<Probe>> = Mutex::new(None);
 
 pub fn launch_props() -> Map<String, Value> {
     LAUNCH_PROBE

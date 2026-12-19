@@ -1,3 +1,8 @@
+pub(crate) mod process {
+    pub(crate) use super::strip_verbatim_str;
+    pub use super::{live_since as process_live_since, start_token as process_start_token};
+}
+
 pub(crate) fn strip_verbatim_str(text: &str) -> String {
     if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
         return format!(r"\\{unc}");
@@ -14,8 +19,8 @@ pub fn is_reparse(meta: &std::fs::Metadata) -> bool {
         != 0
 }
 
-pub(super) mod pointer {
-    use super::super::pointer::LIMIT;
+pub(crate) mod pointer {
+    use crate::plugins::os_fs::pointer::LIMIT;
     use std::path::Path;
 
     pub fn read(folder: &Path, name: &str) -> Option<String> {
@@ -51,7 +56,9 @@ const WINDOWS_EPOCH_DIFF_SECS: u64 = 11_644_473_600;
 pub fn live_since(pid: u32, written_secs: u64) -> bool {
     started_ticks(pid)
         .and_then(|ticks| (ticks / 10_000_000).checked_sub(WINDOWS_EPOCH_DIFF_SECS))
-        .is_some_and(|started| started <= written_secs.saturating_add(super::START_SLACK_SECS))
+        .is_some_and(|started| {
+            started <= written_secs.saturating_add(crate::plugins::os_fs::START_SLACK_SECS)
+        })
 }
 
 pub fn start_token(pid: u32) -> Option<String> {

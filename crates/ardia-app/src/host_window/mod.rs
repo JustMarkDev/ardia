@@ -236,7 +236,6 @@ impl AppCoordinator {
     pub(crate) fn unregister_gpui_bridge(&self, window: &WindowId) -> bool {
         let mut bridge = self.bridge.lock();
         bridge.app_windows.remove(window);
-        #[cfg(not(any(target_os = "macos", windows)))]
         bridge.gpui_geometry.remove(window);
         bridge.gpui.remove(window).is_some()
     }

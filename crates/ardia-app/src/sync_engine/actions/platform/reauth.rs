@@ -1,8 +1,5 @@
-use super::ActionContext;
+use crate::sync_engine::actions::ActionContext;
 
-pub(in crate::sync_engine::actions) fn confirm_disclosure(
-    _engine: &ActionContext,
-    reason: &str,
-) -> bool {
-    super::super::owner_check::confirm(reason)
+pub(crate) fn confirm_disclosure(_engine: &ActionContext, reason: &str) -> bool {
+    crate::sync_engine::owner_check::confirm(reason)
 }

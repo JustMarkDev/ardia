@@ -2272,6 +2272,44 @@ function macForkLines(source) {
     .map(({ index }) => code.slice(0, index).split("\n").length);
 }
 
+function mountedPaths(sourcePath, source) {
+  const base = posix.dirname(sourcePath);
+  return matches(withoutComments(source), /#\s*\[\s*(?:cfg_attr\s*\([^,\]]*,\s*)?path\s*=\s*"([^"]+)"\s*\)?\s*\]/g)
+    .map((rel) => posix.normalize(posix.join(base, rel)));
+}
+
+function nonMacPlatformFiles(allFiles, readSource) {
+  const lib = withoutComments(readSource(`${app}/lib.rs`));
+  if (!/#\s*\[\s*cfg_attr\s*\(\s*target_os\s*=\s*"macos"\s*,\s*path\s*=\s*"platform\/macos\.rs"\s*\)\s*\]\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+platform\s*;/.test(lib)) {
+    return new Set();
+  }
+  const nonMacEntry = new Set([
+    `${app}/platform/mod.rs`,
+    `${app}/platform/linux.rs`,
+    `${app}/platform/windows.rs`,
+    `${app}/platform/backend.rs`,
+  ]);
+  const candidates = new Set();
+  for (const entry of nonMacEntry) {
+    if (!allFiles.includes(entry)) continue;
+    candidates.add(entry);
+    for (const target of mountedPaths(entry, readSource(entry))) candidates.add(target);
+  }
+  for (const path of allFiles) {
+    if (nonMacEntry.has(path)) continue;
+    const source = withoutComments(readSource(path));
+    for (const target of mountedPaths(path, source)) candidates.delete(target);
+    const dir = path.endsWith("/mod.rs") || path.endsWith("/lib.rs")
+      ? posix.dirname(path)
+      : path.slice(0, -3);
+    for (const name of matches(source, /\bmod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;/g)) {
+      candidates.delete(`${dir}/${name}.rs`);
+      candidates.delete(`${dir}/${name}/mod.rs`);
+    }
+  }
+  return candidates;
+}
+
 test("the macOS fork guard only exempts the gated block", () => {
   const hook = "unsafe { command.pre_exec(setup); }";
   assert.deepEqual(macForkLines(`#[cfg(target_os = "linux")]\n${hook}\n${hook}`), [3]);
@@ -2279,10 +2317,26 @@ test("the macOS fork guard only exempts the gated block", () => {
   assert.deepEqual(macForkLines(`#[cfg(test)] mod tests { ${hook} }\nfn live() { libc::fork(); }`), [2]);
   assert.deepEqual(macForkLines(`#[cfg(any(target_os = "linux", target_os = "macos"))]\n${hook}`), [2]);
   assert.deepEqual(macForkLines('let s = "cmd.pre_exec(f)";\ncmd\n .pre_exec (f);'), [3]);
+  const sample = new Map([
+    [`${app}/lib.rs`, '#[cfg_attr(target_os = "macos", path = "platform/macos.rs")]\nmod platform;'],
+    [`${app}/platform/mod.rs`, '#[path = "../x/posix.rs"]\nmod p;\n#[path = "../x/shared.rs"]\nmod s;'],
+    [`${app}/platform/linux.rs`, '#[path = "../x/linux.rs"]\nmod l;'],
+    [`${app}/platform/macos.rs`, '#[path = "../x/shared.rs"]\nmod s;'],
+    [`${app}/x/posix.rs`, hook],
+    [`${app}/x/linux.rs`, hook],
+    [`${app}/x/shared.rs`, hook],
+  ]);
+  const nonMac = nonMacPlatformFiles([...sample.keys()], (p) => sample.get(p));
+  assert.equal(nonMac.has(`${app}/x/posix.rs`), true);
+  assert.equal(nonMac.has(`${app}/x/linux.rs`), true);
+  assert.equal(nonMac.has(`${app}/x/shared.rs`), false);
 });
 
 test("macOS app spawns stay off fork and pre_exec in the Chromium process", () => {
-  const offenders = files(app, (path) => path.endsWith(".rs") && !path.endsWith("/tests.rs"))
+  const appFiles = files(app, (path) => path.endsWith(".rs") && !path.endsWith("/tests.rs"));
+  const nonMac = nonMacPlatformFiles(appFiles, read);
+  const offenders = appFiles
+    .filter((path) => !nonMac.has(path))
     .flatMap((path) => macForkLines(read(path)).map((line) => `${path}:${line}`));
   assert.deepEqual(offenders, [], "pre_exec forces fork in a multithreaded macOS process. Use posix_spawn-compatible commands");
 });

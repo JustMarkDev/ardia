@@ -1169,16 +1169,6 @@ pub(crate) mod tests {
         );
     }
 
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn an_avif_icon_decodes_like_the_engine_accepts_it() {
-        let avif = include_bytes!("../tests/fixtures/artwork-16x9.avif");
-        let entry = prepare(avif).expect("the engine hands AVIF icons over, so they must decode");
-        let (width, height) = decoded_side(&entry);
-        assert_eq!(width, ICON_RASTER_SIDE);
-        assert!(height < width);
-    }
-
     #[test]
     fn icons_reach_gpui_only_as_small_static_frames() {
         let outside = "<svg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' viewBox='0 0 16 16'><rect width='16' height='16' fill='#08f'/><image width='16' height='16' xlink:href='file:///etc/hosts'/></svg>";

@@ -1,6 +1,6 @@
-use super::adopting::{AdoptingKeyStore, SecureKeyStore};
 use super::*;
 use crate::os_secrets::sealed_folder::{MixingSealer, Sealer};
+use crate::platform::sync_key_adoption::{AdoptingKeyStore, SecureKeyStore};
 use parking_lot::Mutex;
 use zeroize::Zeroizing;
 

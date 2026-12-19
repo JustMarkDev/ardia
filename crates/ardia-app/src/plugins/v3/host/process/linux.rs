@@ -8,7 +8,6 @@ pub(crate) fn die_with_parent() -> std::io::Result<()> {
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
 pub(crate) fn configure_pipes(command: &mut Command) {
     unsafe {
         command.pre_exec(die_with_parent);

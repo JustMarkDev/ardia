@@ -1,5 +1,3 @@
-#[cfg(any(test, target_os = "macos"))]
-mod dispatch;
 pub mod strokes;
 
 #[cfg_attr(target_os = "macos", path = "mouse_gestures/mac.rs")]

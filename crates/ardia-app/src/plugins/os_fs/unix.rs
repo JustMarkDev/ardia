@@ -9,7 +9,7 @@ pub fn is_reparse(meta: &std::fs::Metadata) -> bool {
     meta.file_type().is_symlink()
 }
 
-pub(super) mod pointer {
+pub(crate) mod pointer {
     use std::ffi::CString;
     use std::os::fd::{AsFd, AsRawFd};
     use std::os::unix::ffi::OsStrExt;

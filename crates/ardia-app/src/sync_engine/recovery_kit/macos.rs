@@ -6,7 +6,9 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Bool};
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
-use super::{INTRO, MOVING_TEXT, MOVING_TITLE, STEPS, WARNING, hidden_words};
+use crate::sync_engine::recovery_kit::{
+    INTRO, MOVING_TEXT, MOVING_TITLE, STEPS, WARNING, hidden_words,
+};
 
 #[repr(C)]
 pub struct CGContext([u8; 0]);

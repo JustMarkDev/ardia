@@ -318,7 +318,7 @@ fn gives_focus_back(scene: Scene) -> bool {
     }
     if app
         .as_ref()
-        .is_some_and(|app| crate::little_handoff::activate_other_app(app))
+        .is_some_and(|app| crate::platform::little_handoff::activate(app))
     {
         with(|w| w.leaving.gave_focus_back_at = Some(now));
         note_hand_back(false, consent.as_ref());

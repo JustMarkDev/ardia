@@ -7,13 +7,11 @@ use ardia_platform::OsKind;
 use crate::cli_args::{
     is_cocoa_default, is_single_dash_launch_window, is_single_dash_user_data_dir,
 };
+use crate::platform::cli as platform;
 
 mod folders;
-#[cfg_attr(target_os = "macos", path = "macos.rs")]
-#[cfg_attr(windows, path = "windows.rs")]
-mod platform;
 #[cfg(unix)]
-mod unix;
+pub(crate) mod unix;
 mod urls;
 
 pub use folders::{

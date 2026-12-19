@@ -367,7 +367,7 @@ fn close_in(
     c.spawn(async move {
         let mut taken_away = false;
         let answer = loop {
-            match futures::future::select(&mut reply, question_poll()).await {
+            match futures::future::select(&mut reply, crate::platform::question_poll(POLL)).await {
                 futures::future::Either::Left((answer, _)) => break answer.unwrap_or_default(),
                 futures::future::Either::Right((Err(_), _)) => {
                     if !taken_away && !serving.serving() {
@@ -417,19 +417,6 @@ fn close_in(
         });
         watch_close(&coordinator, w, serving, Box::new(finish));
     });
-}
-
-fn question_poll() -> futures::channel::oneshot::Receiver<()> {
-    cfg_select! {
-        target_os = "macos" => {
-            let (done, wait) = futures::channel::oneshot::channel();
-            crate::counted::main_queue::later_under(crate::counted::token(), POLL, move || {
-                let _ = done.send(());
-            });
-            wait
-        }
-        _ => timer(POLL),
-    }
 }
 
 fn closing_tabs(c: &AppCoordinator, window: &WindowId) -> bool {

@@ -13,6 +13,8 @@ use crate::host_window::{CornerSample, KeyWindowOcclusion, MAX_FRAME_COORDINATE}
 use crate::platform::gpui_window_handle;
 use crate::platform::window_corners::linux_corner_sample;
 
+pub(crate) type GeometryCache = std::collections::HashMap<WindowId, WindowGeometry>;
+
 pub fn capabilities() -> HostCapabilities {
     HostCapabilities::for_os(OsKind::Linux)
 }

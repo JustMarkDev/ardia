@@ -1,4 +1,5 @@
 use super::*;
+use crate::updater::platform::driver;
 
 #[test]
 fn quiet_driver_streams_progress_and_installs_ready_reply_without_sparkle_modal() {

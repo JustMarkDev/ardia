@@ -529,6 +529,17 @@ class DiscoveryTest(unittest.TestCase):
                 lib.write("#[cfg(windows)] mod extra { #[test] fn added() {} }\n")
             self.assertTrue(selected())
 
+    def test_linux_adapters_keep_their_focused_tests(self):
+        selectors = gpui.discover_selectors("ardia-app", platform="linux")
+        for test in (
+            "platform::backend::plugin_fs::a_linux_lease_holds_for_any_live_process_whatever_the_clock_did",
+            "platform::backend::proc_stats_tests::the_current_process_reports_memory_and_growing_cpu_time",
+            "platform::backend::sync_reauth::tests::polkit_result_signature_and_authorization_rules_match_spec",
+            "platform::backend::sync_reauth::tests::the_engine_answers_for_the_owner_and_polkit_runs_only_when_it_cannot",
+            "platform::recovery_kit::tests::the_portable_pdf_is_a_well_formed_letter_page",
+        ):
+            self.assertTrue(gpui.is_selected(selectors, "ardia_app", test), test)
+
     def test_focused_windows_includes_tests_that_read_windows_release_inputs(self):
         selectors = gpui.discover_selectors("ardia-app", platform="windows")
         self.assertTrue(gpui.is_selected(
@@ -538,6 +549,9 @@ class DiscoveryTest(unittest.TestCase):
             selectors, "ardia_app", "plugins::v3::host::process::os::tests::pathext_decides_which_extensions_windows_can_launch",
         ))
         for test in (
+            "platform::backend::lease_tests::a_lease_written_before_this_process_started_belongs_to_a_reused_pid",
+            "platform::backend::proc_stats_tests::the_current_process_reports_memory_and_growing_cpu_time",
+            "platform::recovery_kit::tests::the_portable_pdf_is_a_well_formed_letter_page",
             "platform::backend::system_state::this_windows_pc_reports_its_memory",
             "platform::doorbell_prompt::tests::the_desktop_prompt_offers_the_mac_choices_with_the_last_one_as_cancel",
             "platform::native_shell::tests::windows::a_failed_com_start_never_leaves_an_apartment_it_never_entered",
@@ -594,9 +608,13 @@ class DiscoveryTest(unittest.TestCase):
             ("ardia_app", "boot::platform::hosted_input::tests::window_cycle_uses_the_physical_key_across_keyboard_layouts"),
             ("ardia_app", "platform::bundle_icon::tests::a_bare_flag_repair_clears_only_the_flag_and_never_while_an_icon_file_exists"),
             ("ardia_app", "platform::update_prewarm::tests::spawning_after_stop_starts_nothing"),
-            ("ardia_app", "cli::platform::prewarm_env_is_read_once_from_the_launch_environment"),
+            ("ardia_app", "platform::avif_tests::an_avif_icon_decodes_like_the_engine_accepts_it"),
+            ("ardia_app", "platform::avif_tests::avif_artwork_like_youtubes_thumbnails_decodes"),
+            ("ardia_app", "platform::cli::prewarm_env_is_read_once_from_the_launch_environment"),
             ("ardia_app", "platform::gpu_access::helper_exit_wakes_the_gpu_check"),
             ("ardia_app", "platform::global_hotkey::tests::wanted_keys_stay_until_settings_profiles_or_activation_change"),
+            ("ardia_app", "platform::lease_tests::a_lease_written_before_this_process_started_belongs_to_a_reused_pid"),
+            ("ardia_app", "platform::proc_stats_tests::the_current_process_reports_memory_and_growing_cpu_time"),
             ("ardia_app", "platform::menu_catalog::tests::the_bar_lists_commands_actions_and_one_row_for_each_built_menu"),
             ("ardia_app", "platform::native_ui::file_icon_tests::a_file_icon_is_drawn_as_png_bytes"),
             ("ardia_app", "platform::native_shell::links::tests::hands_web_and_mail_links_to_the_desktop"),

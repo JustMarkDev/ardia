@@ -1,8 +1,4 @@
-use super::{PENDING, WindowId};
-
-pub(crate) fn opens_link_over_other_spaces(window: &WindowId, background: bool) -> bool {
-    !background && PENDING.with(|p| p.borrow().link_opens.contains_key(window))
-}
+use ardia_state::WindowId;
 
 impl crate::coordinator::AppCoordinator {
     pub(crate) fn close_little_ardia_for_app_link(&self, window: &WindowId) {

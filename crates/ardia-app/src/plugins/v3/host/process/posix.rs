@@ -34,7 +34,6 @@ pub(crate) fn open_pair() -> Result<(OwnedFd, OwnedFd), String> {
     Ok((master, unsafe { OwnedFd::from_raw_fd(slave) }))
 }
 
-#[cfg(not(target_os = "macos"))]
 pub(crate) fn configure_pty(command: &mut Command, slave: &OwnedFd) -> Result<(), String> {
     command
         .stdout(Stdio::from(dup_file(slave)?))

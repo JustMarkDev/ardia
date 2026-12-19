@@ -8,7 +8,7 @@ use oo7::zbus;
 use oo7::zbus::zvariant::{Signature, Type, Value};
 use serde::Deserialize;
 
-use super::ActionContext;
+use crate::sync_engine::actions::ActionContext;
 
 const POLKIT_SERVICE: &str = "org.freedesktop.PolicyKit1";
 const POLKIT_PATH: &str = "/org/freedesktop/PolicyKit1/Authority";
@@ -183,10 +183,7 @@ fn decide(answer: EngineAnswer, polkit: impl FnOnce() -> bool) -> bool {
     }
 }
 
-pub(in crate::sync_engine::actions) fn confirm_disclosure(
-    context: &ActionContext,
-    reason: &str,
-) -> bool {
+pub(crate) fn confirm_disclosure(context: &ActionContext, reason: &str) -> bool {
     crate::sync_engine::owner_check::confirm_with_evaluator(reason, |_| {
         let answer = ask_engine(context);
         log::info!("[sync] device owner check on Linux: the engine answered {answer:?}");

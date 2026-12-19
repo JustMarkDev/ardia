@@ -1,3 +1,7 @@
+#[path = "native_geometry.rs"]
+mod native_geometry;
+pub(crate) use native_geometry::GeometryCache;
+
 use std::sync::Arc;
 
 use ardia_platform::{
@@ -406,33 +410,33 @@ pub fn accessibility_subrole(handle: HostWindowHandle) -> Option<String> {
 }
 
 pub fn caller_app_for_link(sent_by: Option<&str>) -> Option<CallerApp> {
-    crate::little_handoff::mac::app_for_link(sent_by).map(|(id, pid)| CallerApp::new(id, pid))
+    crate::platform::little_handoff::app_for_link(sent_by).map(|(id, pid)| CallerApp::new(id, pid))
 }
 
 pub fn handoff_install(coordinator: &Arc<AppCoordinator>) {
-    crate::little_handoff::mac::install(coordinator);
+    crate::platform::little_handoff::install(coordinator);
 }
 
 pub fn handoff_opened(window: &WindowId, link_from: Option<&crate::little_handoff::LinkReturn>) {
-    crate::little_handoff::mac::opened(window, link_from);
+    crate::platform::little_handoff::opened(window, link_from);
 }
 
 pub fn handoff_close_asked(coordinator: &AppCoordinator, window: &WindowId) {
-    crate::little_handoff::mac::close_asked(coordinator, window);
+    crate::platform::little_handoff::close_asked(coordinator, window);
 }
 
 pub fn handoff_close_cancelled(window: &WindowId) {
-    crate::little_handoff::mac::close_cancelled(window);
+    crate::platform::little_handoff::close_cancelled(window);
 }
 
 pub fn handoff_closed(window: &WindowId) {
-    crate::little_handoff::mac::closed(window);
+    crate::platform::little_handoff::closed(window);
 }
 
 pub fn handoff_disarm(window: &WindowId) {
-    crate::little_handoff::mac::disarm(window);
+    crate::platform::little_handoff::disarm(window);
 }
 
 pub fn handoff_app_link_opened_from(tab: Option<ardia_state::TabId>) {
-    crate::little_handoff::mac::app_link_opened_from(tab);
+    crate::platform::little_handoff::app_link_opened_from(tab);
 }

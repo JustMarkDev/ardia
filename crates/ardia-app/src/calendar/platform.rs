@@ -3,28 +3,28 @@ use std::sync::Arc;
 
 use ardia_platform::OsKind;
 
-use super::{CalendarHub, CalendarSource, FixtureSource};
+use crate::calendar::{CalendarHub, CalendarSource, FixtureSource};
 use crate::coordinator::AppCoordinator;
 use crate::live::now_ms;
 
-pub(super) const HAS_SYSTEM_SOURCE: bool = false;
+pub(crate) const HAS_SYSTEM_SOURCE: bool = false;
 const TRACKS_APP_ACTIVITY: bool = matches!(
     crate::platform::DESKTOP_OS,
     Some(OsKind::Linux | OsKind::Windows)
 );
 
-pub(super) fn system_source() -> Arc<dyn CalendarSource> {
+pub(crate) fn system_source() -> Arc<dyn CalendarSource> {
     Arc::new(FixtureSource::new(PathBuf::new(), now_ms()))
 }
 
-pub(super) fn note_initial_activity(hub: &CalendarHub, app: &AppCoordinator) {
+pub(crate) fn note_initial_activity(hub: &CalendarHub, app: &AppCoordinator) {
     if TRACKS_APP_ACTIVITY {
         hub.note_app_active(app.config.background || app.platform_focus_window().is_some());
     }
 }
 
 pub(crate) fn note_app_active(app: &AppCoordinator, active: bool) {
-    if TRACKS_APP_ACTIVITY && let Some(hub) = super::hub() {
+    if TRACKS_APP_ACTIVITY && let Some(hub) = crate::calendar::hub() {
         hub.note_app_active(app.config.background || active);
     }
 }

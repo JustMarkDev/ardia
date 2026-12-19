@@ -54,12 +54,6 @@ fn a_holder_is_known_by_its_start_and_not_by_the_wall_clock() {
     assert_eq!(parse_holder(""), None);
 }
 
-#[cfg(any(target_os = "macos", windows))]
-#[test]
-fn a_lease_written_before_this_process_started_belongs_to_a_reused_pid() {
-    assert!(!process_live_since(std::process::id(), 0));
-}
-
 #[test]
 fn a_pid_of_zero_or_one_that_never_existed_is_not_live() {
     assert!(!process_live_since(0, now_secs()));

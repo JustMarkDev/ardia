@@ -3,11 +3,13 @@ use objc2::runtime::{AnyClass, AnyObject, Bool, NSObject};
 use objc2::{AnyThread, DefinedClass, class, define_class, msg_send};
 use objc2_foundation::{NSError, NSSet, NSString};
 
-use super::driver::QuietDriver;
+#[path = "driver.rs"]
+pub(crate) mod driver;
 use super::{
     SwitchEvent, allowed_channels, current_channel, display_version, note_later, pending_update,
     set_pending,
 };
+use driver::QuietDriver;
 
 pub const STARTS_ON_LAUNCH: bool = true;
 

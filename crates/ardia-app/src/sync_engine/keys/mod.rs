@@ -1,9 +1,6 @@
 pub use ardia_sync::keys::*;
 use std::path::{Path, PathBuf};
 
-#[cfg(any(target_os = "linux", windows, test))]
-pub(crate) mod adopting;
-
 pub use crate::platform::sync_keys::*;
 
 #[cfg(all(test, not(windows)))]

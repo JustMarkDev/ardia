@@ -7,6 +7,8 @@ pub(crate) mod child_counters;
 pub(crate) mod child_cpu;
 #[path = "../import_readers/chromium_secrets/platform.rs"]
 pub(crate) mod chromium_secrets;
+#[path = "../cli/platform.rs"]
+pub(crate) mod cli;
 #[path = "../control_peer/backend.rs"]
 pub(crate) mod control_peer;
 #[cfg(test)]
@@ -19,8 +21,14 @@ pub(crate) mod ipc_launch;
 #[cfg(test)]
 #[path = "../system_probe/linux_login.rs"]
 pub(crate) mod linux_login;
+#[cfg(unix)]
+#[path = "../native_messaging/platform.rs"]
+pub(crate) mod native_messaging;
 #[path = "../notifications/platform.rs"]
 pub(crate) mod notifications;
+#[cfg_attr(unix, path = "../plugins/os_fs/platform.rs")]
+#[cfg_attr(not(unix), path = "../plugins/os_fs/unsupported.rs")]
+pub(crate) mod plugin_fs;
 #[path = "../plugins/secrets/keychain.rs"]
 pub(crate) mod plugin_secrets;
 #[path = "../popup_host/platform.rs"]
@@ -36,15 +44,28 @@ pub(crate) mod process_parent;
 pub(crate) mod program_layout;
 #[path = "../plugins/v3/safe_mode/platform.rs"]
 pub(crate) mod safe_mode;
+#[cfg(test)]
+#[path = "../sync_engine/keys/adopting.rs"]
+pub(crate) mod sync_key_adoption;
 #[path = "../sync_engine/keys/backend.rs"]
 pub(crate) mod sync_keys;
+#[path = "../sync_engine/actions/platform/reauth.rs"]
+pub(crate) mod sync_reauth;
 #[path = "../system_probe/platform.rs"]
 pub(crate) mod system_probe;
 #[path = "../system_state/platform.rs"]
 pub(crate) mod system_state;
+#[cfg(test)]
+#[path = "../premain/uptime.rs"]
+pub(crate) mod uptime;
 
 pub(crate) use crate::boot::platform as launch;
 
 pub(crate) const DESKTOP_OS: Option<ardia_platform::OsKind> = None;
 
 pub(crate) fn observe_contrast(_: std::sync::Weak<crate::coordinator::AppCoordinator>) {}
+
+#[cfg(unix)]
+pub(crate) fn exchange(_dir: std::os::fd::RawFd, _staged: &std::ffi::CStr, _name: &str) -> bool {
+    false
+}

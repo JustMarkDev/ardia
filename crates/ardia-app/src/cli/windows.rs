@@ -4,13 +4,13 @@ pub fn main_bundle_id() -> Option<String> {
     None
 }
 
-pub(super) fn home(env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
+pub(crate) fn home(env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
     env("HOME")
         .or_else(|| env("USERPROFILE"))
         .map(PathBuf::from)
 }
 
-pub(super) fn default_data_dir(home: &Path, env: &dyn Fn(&str) -> Option<String>) -> PathBuf {
+pub(crate) fn default_data_dir(home: &Path, env: &dyn Fn(&str) -> Option<String>) -> PathBuf {
     env("LOCALAPPDATA")
         .filter(|dir| !dir.is_empty())
         .map(PathBuf::from)
@@ -20,7 +20,7 @@ pub(super) fn default_data_dir(home: &Path, env: &dyn Fn(&str) -> Option<String>
 
 pub fn same_folder(a: &Path, b: &Path) -> bool {
     let resolved = |path: &Path| {
-        let path = super::resolved_folder(path);
+        let path = crate::cli::resolved_folder(path);
         let text = path.to_string_lossy();
         if let Some(stripped) = text.strip_prefix(r"\\?\") {
             return PathBuf::from(stripped);
@@ -32,6 +32,6 @@ pub fn same_folder(a: &Path, b: &Path) -> bool {
     first.to_string_lossy().to_lowercase() == second.to_string_lossy().to_lowercase()
 }
 
-pub(super) fn native_share_picker() -> bool {
+pub(crate) fn native_share_picker() -> bool {
     false
 }

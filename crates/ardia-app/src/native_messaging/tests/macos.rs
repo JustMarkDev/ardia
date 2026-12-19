@@ -1,5 +1,5 @@
 use super::*;
-use crate::native_messaging::macos::sync_at_launch_with;
+use crate::platform::native_messaging::sync_at_launch_with;
 
 #[test]
 fn mac_sync_repairs_an_owned_group_writable_hosts_directory() {

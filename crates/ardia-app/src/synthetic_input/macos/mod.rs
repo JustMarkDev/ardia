@@ -2,8 +2,9 @@ use gpui::{Keystroke, Modifiers, MouseButton};
 use objc2_app_kit::NSEventType;
 use serde_json::Value;
 
-use super::key_codes::{native_key_characters, native_key_code};
+use super::key_codes::native_key_code;
 use super::{NativeKey, NativeMouse, NativeScroll, NativeText, Step};
+use crate::platform::synthetic_input_characters::native_key_characters;
 
 mod native_view;
 

@@ -1,5 +1,9 @@
-use super::stamp::warm::{LaunchSyncOutcome, sync_hosts_if_stale};
-use super::{ACTIVATION_RESYNC_DELAY, LAUNCH_PROBE, Places, sync_hosts};
+#[path = "platform.rs"]
+mod directory;
+pub(crate) use directory::TargetDirectory;
+
+use crate::native_messaging::stamp::warm::{LaunchSyncOutcome, sync_hosts_if_stale};
+use crate::native_messaging::{ACTIVATION_RESYNC_DELAY, LAUNCH_PROBE, Places, sync_hosts};
 use parking_lot::Mutex;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,7 +16,7 @@ pub fn sync_at_launch(user_data_dir: &Path) {
     sync_at_launch_with(user_data_dir, &Places::default(), true);
 }
 
-pub(super) fn sync_at_launch_with(
+pub(crate) fn sync_at_launch_with(
     user_data_dir: &Path,
     places: &Places,
     observe: bool,

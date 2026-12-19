@@ -7,11 +7,16 @@ pub(crate) mod adopt;
 pub(crate) mod app_commands;
 #[path = "../app_icons/platform.rs"]
 pub(crate) mod app_icons;
+#[cfg(test)]
+#[path = "../little_handoff/app_links.rs"]
+mod app_links;
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
 #[cfg_attr(windows, path = "windows.rs")]
 mod backend;
 #[path = "../bundle_icon/platform.rs"]
 pub(crate) mod bundle_icon;
+#[path = "../calendar/platform.rs"]
+pub(crate) mod calendar;
 #[path = "../capture/platform.rs"]
 pub(crate) mod capture;
 #[path = "../child_cpu/stub.rs"]
@@ -30,8 +35,14 @@ pub(crate) mod dialogs;
 pub(crate) mod doorbell_prompt;
 #[path = "../full_screen_menu_bar/platform.rs"]
 pub(crate) mod full_screen_menu_bar;
+#[cfg(test)]
+#[path = "../mouse_gestures/dispatch.rs"]
+mod gesture_dispatch;
 #[path = "../global_hotkey/platform.rs"]
 pub(crate) mod global_hotkey;
+#[cfg(test)]
+#[path = "../global_hotkey/shortcut.rs"]
+mod global_shortcut;
 #[path = "../gpu_access/platform.rs"]
 pub(crate) mod gpu_access;
 #[path = "../host_window/gpui.rs"]
@@ -45,6 +56,9 @@ pub(crate) mod host_window;
 pub(crate) mod intro_music;
 #[path = "../layout_write_counts/platform.rs"]
 pub(crate) mod layout_write_counts;
+#[cfg(test)]
+#[path = "../layout_write_counts/fields.rs"]
+pub(crate) mod layout_write_counts_fields;
 #[path = "../link_sources/platform.rs"]
 pub(crate) mod link_sources;
 #[path = "../control_ops/menus/catalog.rs"]
@@ -77,12 +91,17 @@ pub(crate) mod private_pasteboard;
 pub(crate) mod process_group;
 #[path = "../profiling/platform.rs"]
 pub(crate) mod profiling;
+#[path = "../sync_engine/recovery_kit/platform.rs"]
+pub(crate) mod recovery_kit;
 #[path = "../screen_capture/platform.rs"]
 pub(crate) mod screen_capture;
 #[path = "../scroll_bars/platform.rs"]
 pub(crate) mod scroll_bars;
 #[path = "../scroll_phase/platform.rs"]
 pub(crate) mod scroll_phase;
+#[cfg(test)]
+#[path = "../scroll_phase/cancel.rs"]
+pub(crate) mod scroll_phase_cancel;
 #[path = "../scroll_zoom/platform.rs"]
 pub(crate) mod scroll_zoom;
 #[cfg(unix)]
@@ -92,6 +111,9 @@ pub(crate) mod socket_access;
 pub(crate) mod staged_copies;
 #[path = "../symbols/platform.rs"]
 pub(crate) mod symbols;
+#[cfg(test)]
+#[path = "../synthetic_input/characters.rs"]
+pub(crate) mod synthetic_input_characters;
 #[path = "../system_contrast/platform.rs"]
 pub(crate) mod system_contrast;
 #[path = "../system_permissions/platform.rs"]
@@ -125,3 +147,15 @@ pub(crate) fn gpui_window_handle(window: &gpui::Window) -> ardia_platform::HostW
 }
 
 pub(crate) fn observe_screen_lock(_locked: impl Fn() + 'static) {}
+
+#[cfg(unix)]
+pub(crate) fn set_address_length(_: &mut libc::sockaddr_un, _: libc::socklen_t) {}
+
+pub(crate) use crate::control_ops::targets::timer as question_poll;
+
+pub(crate) fn decode_thumbnail_bgra(
+    _: &[u8],
+    _: crate::tab_pictures::PictureFit,
+) -> Option<image::RgbaImage> {
+    None
+}

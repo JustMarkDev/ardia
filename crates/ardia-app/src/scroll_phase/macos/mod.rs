@@ -139,7 +139,7 @@ fn deliver_cancel(tracked: Rc<TrackedView>, counts_on_success: &[&'static str]) 
     let responds: Bool = unsafe { msg_send![&*view, respondsToSelector: short_circuit] };
     let (window_number, screen_point, window_top_left, screen_height) =
         window_event_geometry(&window, tracked.location.get());
-    crate::scroll_phase::dispatch_cancel_events(
+    crate::platform::scroll_phase_cancel::dispatch_cancel_events(
         responds.as_bool(),
         || build_cancel_scroll_cgevent(window_number, screen_point, window_top_left, screen_height),
         || {

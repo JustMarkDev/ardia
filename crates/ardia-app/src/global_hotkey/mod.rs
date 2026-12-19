@@ -125,12 +125,6 @@ pub fn wanted(
 }
 
 impl AppCoordinator {
-    #[cfg(any(test, target_os = "macos"))]
-    pub(crate) fn open_little_ardia_from_shortcut(&self) {
-        ardia_telemetry::counts::count("little_ardia_global_shortcut_opens");
-        self.summon_little_ardia(None, "little_ardia_global_shortcut_behind");
-    }
-
     pub(crate) fn toggle_little_search(&self) {
         self.effect(crate::coordinator::ShellEffect::ToggleLittleSearch);
     }
@@ -143,7 +137,7 @@ impl AppCoordinator {
         self.summon_little_ardia(Some(url), "little_ardia_search_result_behind");
     }
 
-    fn summon_little_ardia(&self, url: Option<String>, behind: &'static str) {
+    pub(crate) fn summon_little_ardia(&self, url: Option<String>, behind: &'static str) {
         let summon = !self.config().background && !platform::app_in_front();
         let summoned = match self.dispatch_action(Action::OpenWindow {
             kind: WindowKind::LittleArdia,
