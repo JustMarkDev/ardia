@@ -5,13 +5,11 @@ fn main() {
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 fn main() {
-    fake::run();
+    fake_engine::run();
 }
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
-mod fake {
-    #[cfg(target_os = "windows")]
-    use std::cell::RefCell;
+mod fake_engine {
     use std::ffi::{CStr, CString, c_char, c_void};
     use std::path::PathBuf;
     use std::sync::Mutex;
@@ -21,6 +19,10 @@ mod fake {
     use ardia_engine::abi::{AcEngineEvent, AcEngineReply};
     use ardia_engine::engine_api::*;
     use serde_json::{Value, json};
+
+    #[cfg_attr(target_os = "linux", path = "linux.rs")]
+    #[cfg_attr(windows, path = "windows.rs")]
+    mod platform;
 
     #[derive(Clone, Debug)]
     struct HostCall {
@@ -50,13 +52,6 @@ mod fake {
     static NEXT_TAB: AtomicU64 = AtomicU64::new(100);
     static UI_THREAD: Mutex<Option<std::thread::ThreadId>> = Mutex::new(None);
     static OFF_THREAD: Mutex<Vec<String>> = Mutex::new(Vec::new());
-
-    #[cfg(target_os = "linux")]
-    type Watch = (u64, i32, u32, FdReadyFn, usize);
-    #[cfg(target_os = "linux")]
-    static WATCHES: Mutex<Vec<Watch>> = Mutex::new(Vec::new());
-    #[cfg(target_os = "linux")]
-    static NEXT_WATCH: AtomicU64 = AtomicU64::new(1);
 
     fn note(what: &str) {
         if ASKING.load(Ordering::Acquire) {
@@ -180,51 +175,6 @@ mod fake {
         ARDIA_ENGINE_OK
     }
 
-    #[cfg(target_os = "linux")]
-    unsafe extern "C" fn watch_fd(
-        fd: i32,
-        interest: u32,
-        ready: FdReadyFn,
-        context: *mut c_void,
-    ) -> u64 {
-        note("watchFd");
-        let id = NEXT_WATCH.fetch_add(1, Ordering::Relaxed);
-        WATCHES
-            .lock()
-            .unwrap()
-            .push((id, fd, interest, ready, context as usize));
-        id
-    }
-
-    #[cfg(target_os = "linux")]
-    unsafe extern "C" fn unwatch_fd(watch: u64) {
-        note("unwatchFd");
-        WATCHES.lock().unwrap().retain(|(id, ..)| *id != watch);
-    }
-
-    #[cfg(target_os = "linux")]
-    unsafe extern "C" fn display() -> *const ArdiaEngineDisplay {
-        use std::sync::OnceLock;
-        struct Shared(ArdiaEngineDisplay);
-        unsafe impl Send for Shared {}
-        unsafe impl Sync for Shared {}
-        static DISPLAY: OnceLock<Shared> = OnceLock::new();
-        static NAME: OnceLock<CString> = OnceLock::new();
-        let name = NAME.get_or_init(|| {
-            CString::new(std::env::var("DISPLAY").unwrap_or_default()).unwrap_or_default()
-        });
-        &DISPLAY
-            .get_or_init(|| {
-                Shared(ArdiaEngineDisplay {
-                    size: std::mem::size_of::<ArdiaEngineDisplay>() as u32,
-                    kind: ARDIA_ENGINE_SURFACE_X11,
-                    name: name.as_ptr(),
-                    native_display: std::ptr::null_mut(),
-                })
-            })
-            .0
-    }
-
     unsafe extern "C" fn attach_window(surface: *const ArdiaEngineWindowSurface) -> i32 {
         note("attachWindow");
         if surface.is_null() {
@@ -290,18 +240,9 @@ mod fake {
             engine_call: Some(engine_call),
             test_gate_refusal: Some(test_gate_refusal),
             post_task: Some(post_task),
-            #[cfg(target_os = "linux")]
-            watch_fd: Some(watch_fd),
-            #[cfg(not(target_os = "linux"))]
-            watch_fd: None,
-            #[cfg(target_os = "linux")]
-            unwatch_fd: Some(unwatch_fd),
-            #[cfg(not(target_os = "linux"))]
-            unwatch_fd: None,
-            #[cfg(target_os = "linux")]
-            display: Some(display),
-            #[cfg(not(target_os = "linux"))]
-            display: None,
+            watch_fd: platform::WATCH_FD,
+            unwatch_fd: platform::UNWATCH_FD,
+            display: platform::DISPLAY,
             attach_window: Some(attach_window),
             detach_window: Some(detach_window),
             set_question_handler: Some(set_question_handler),
@@ -310,11 +251,8 @@ mod fake {
     }
 
     fn library_path() -> PathBuf {
-        let (prefix, suffix) = if cfg!(windows) {
-            ("ardia_app_host", ".dll")
-        } else {
-            ("libardia_app_host", ".so")
-        };
+        let prefix = format!("{}ardia_app_host", std::env::consts::DLL_PREFIX);
+        let suffix = std::env::consts::DLL_SUFFIX;
         let exe = std::env::current_exe().expect("the harness knows where it is");
         let mut folders = Vec::new();
         for dir in exe.ancestors().skip(1) {
@@ -331,7 +269,7 @@ mod fake {
             .filter(|entry| {
                 let name = entry.file_name();
                 let name = name.to_string_lossy();
-                name.starts_with(prefix) && name.ends_with(suffix)
+                name.starts_with(&prefix) && name.ends_with(suffix)
             })
             .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
             .max_by_key(|(modified, _)| *modified)
@@ -358,272 +296,9 @@ mod fake {
         }
     }
 
-    #[cfg(target_os = "linux")]
     fn turn() {
         run_due_tasks();
-        let watches: Vec<Watch> = WATCHES.lock().unwrap().clone();
-        let mut fds: Vec<libc::pollfd> = watches
-            .iter()
-            .map(|(_, fd, interest, ..)| libc::pollfd {
-                fd: *fd,
-                events: if interest & ARDIA_ENGINE_FD_WRITABLE != 0 {
-                    libc::POLLIN | libc::POLLOUT
-                } else {
-                    libc::POLLIN
-                },
-                revents: 0,
-            })
-            .collect();
-        let ready = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, 5) };
-        if ready <= 0 {
-            return;
-        }
-        for (pollfd, (id, fd, _, callback, context)) in fds.iter().zip(watches) {
-            let live = WATCHES.lock().unwrap().iter().any(|(w, ..)| *w == id);
-            if pollfd.revents != 0 && live {
-                let mut conditions = 0;
-                if pollfd.revents & libc::POLLIN != 0 {
-                    conditions |= ARDIA_ENGINE_FD_READABLE;
-                }
-                if pollfd.revents & libc::POLLOUT != 0 {
-                    conditions |= ARDIA_ENGINE_FD_WRITABLE;
-                }
-                unsafe { callback(context as *mut c_void, fd, conditions) };
-            }
-        }
-    }
-
-    #[cfg(target_os = "windows")]
-    fn turn() {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{
-            DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage,
-        };
-        run_due_tasks();
-        let pre_translate = PRE_TRANSLATE.with(|slot| *slot.borrow());
-        let mut message: MSG = unsafe { std::mem::zeroed() };
-        let mut handled = 0;
-        while handled < 64
-            && unsafe { PeekMessageW(&mut message, std::ptr::null_mut(), 0, 0, PM_REMOVE) } != 0
-        {
-            handled += 1;
-            let consumed =
-                pre_translate.is_some_and(|pre| unsafe { pre((&raw const message).cast()) } != 0);
-            if !consumed {
-                unsafe {
-                    TranslateMessage(&message);
-                    DispatchMessageW(&message);
-                }
-            }
-        }
-        if handled == 0 {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    }
-
-    #[cfg(target_os = "windows")]
-    thread_local! {
-        static PRE_TRANSLATE: RefCell<Option<ArdiaAppPreTranslateMessageFn>> = const { RefCell::new(None) };
-    }
-
-    #[cfg(target_os = "windows")]
-    fn resize_natively(window: u64, width: u32, height: u32) {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{
-            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetWindowPos,
-        };
-        let resized = unsafe {
-            SetWindowPos(
-                window as usize as _,
-                std::ptr::null_mut(),
-                0,
-                0,
-                width as i32,
-                height as i32,
-                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER,
-            )
-        };
-        assert_ne!(resized, 0);
-    }
-
-    #[cfg(target_os = "linux")]
-    fn resize_natively(window: u64, width: u32, height: u32) {
-        use x11rb::connection::Connection;
-        use x11rb::protocol::xproto::{ConfigureWindowAux, ConnectionExt};
-        let (connection, _) = x11rb::connect(None).expect("an X connection for the resize");
-        connection
-            .configure_window(
-                window.try_into().unwrap(),
-                &ConfigureWindowAux::new().width(width).height(height),
-            )
-            .expect("send the resize")
-            .check()
-            .expect("resize succeeded");
-        connection.flush().expect("flush the resize");
-    }
-
-    #[cfg(target_os = "windows")]
-    fn client_size(window: u64) -> [f64; 2] {
-        use windows_sys::Win32::Foundation::RECT;
-        use windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect;
-        let mut rect = RECT::default();
-        assert_ne!(unsafe { GetClientRect(window as usize as _, &mut rect) }, 0);
-        [
-            f64::from(rect.right - rect.left),
-            f64::from(rect.bottom - rect.top),
-        ]
-    }
-
-    #[cfg(target_os = "linux")]
-    fn client_size(window: u64) -> [f64; 2] {
-        use x11rb::protocol::xproto::ConnectionExt;
-        let (connection, _) = x11rb::connect(None).expect("an X connection for the client size");
-        let geometry = connection
-            .get_geometry(window.try_into().unwrap())
-            .expect("request the client size")
-            .reply()
-            .expect("read the client size");
-        [f64::from(geometry.width), f64::from(geometry.height)]
-    }
-
-    #[cfg(target_os = "windows")]
-    fn close_natively(window: u64) {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
-        let posted = unsafe { PostMessageW(window as usize as _, WM_CLOSE, 0, 0) };
-        assert_ne!(posted, 0, "WM_CLOSE reached the window");
-    }
-
-    #[cfg(target_os = "linux")]
-    fn close_natively(window: u64) {
-        use x11rb::connection::Connection;
-        use x11rb::protocol::xproto::{ClientMessageEvent, ConnectionExt, EventMask};
-        let (connection, _) = x11rb::connect(None).expect("an X connection for the close");
-        let atom = |name: &[u8]| {
-            connection
-                .intern_atom(false, name)
-                .expect("intern")
-                .reply()
-                .expect("an atom")
-                .atom
-        };
-        let protocols = atom(b"WM_PROTOCOLS");
-        let delete = atom(b"WM_DELETE_WINDOW");
-        let window = u32::try_from(window).expect("an XID fits 32 bits");
-        let event = ClientMessageEvent::new(32, window, protocols, [delete, 0, 0, 0, 0]);
-        connection
-            .send_event(false, window, EventMask::NO_EVENT, event)
-            .expect("send the close")
-            .check()
-            .expect("the close was sent");
-        connection.flush().expect("flush the close");
-    }
-
-    #[cfg(target_os = "windows")]
-    unsafe fn load_like_the_engine(
-        path: &std::path::Path,
-    ) -> Result<libloading::Library, libloading::Error> {
-        use libloading::os::windows::{LOAD_WITH_ALTERED_SEARCH_PATH, Library};
-        unsafe { Library::load_with_flags(path, LOAD_WITH_ALTERED_SEARCH_PATH) }.map(Into::into)
-    }
-
-    #[cfg(target_os = "windows")]
-    fn unresolved_imports(path: &std::path::Path) -> String {
-        let Ok(image) = std::fs::read(path) else {
-            return String::new();
-        };
-        let u16_at = |at: usize| {
-            image
-                .get(at..at + 2)
-                .map(|b| u16::from_le_bytes([b[0], b[1]]))
-        };
-        let u32_at = |at: usize| {
-            image
-                .get(at..at + 4)
-                .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-        };
-        let u64_at = |at: usize| {
-            image
-                .get(at..at + 8)
-                .map(|b| u64::from_le_bytes(b.try_into().unwrap()))
-        };
-        let text_at = |at: usize| {
-            image.get(at..).map(|rest| {
-                let end = rest.iter().position(|b| *b == 0).unwrap_or(rest.len());
-                String::from_utf8_lossy(&rest[..end]).into_owned()
-            })
-        };
-        let Some(nt) = u32_at(0x3c).map(|v| v as usize) else {
-            return String::new();
-        };
-        let (Some(sections), Some(optional_size)) = (u16_at(nt + 6), u16_at(nt + 20)) else {
-            return String::new();
-        };
-        let optional = nt + 24;
-        let Some(import_rva) = u32_at(optional + 112 + 8) else {
-            return String::new();
-        };
-        let table = optional + optional_size as usize;
-        let offset_of = |rva: u32| {
-            (0..sections as usize).find_map(|index| {
-                let header = table + index * 40;
-                let virtual_size = u32_at(header + 8)?;
-                let virtual_address = u32_at(header + 12)?;
-                let raw = u32_at(header + 20)?;
-                (rva >= virtual_address && rva < virtual_address + virtual_size.max(1))
-                    .then(|| (rva - virtual_address + raw) as usize)
-            })
-        };
-        let mut missing = Vec::new();
-        let Some(mut descriptor) = offset_of(import_rva) else {
-            return String::new();
-        };
-        while let (Some(lookup), Some(name_rva)) = (u32_at(descriptor), u32_at(descriptor + 12)) {
-            if name_rva == 0 {
-                break;
-            }
-            let dll = offset_of(name_rva).and_then(text_at).unwrap_or_default();
-            let library = unsafe { libloading::Library::new(&dll) };
-            let mut thunk = offset_of(if lookup != 0 {
-                lookup
-            } else {
-                u32_at(descriptor + 16).unwrap_or(0)
-            });
-            while let Some(at) = thunk {
-                let Some(entry) = u64_at(at).filter(|entry| *entry != 0) else {
-                    break;
-                };
-                if entry & (1 << 63) == 0
-                    && let Some(name) = offset_of(entry as u32).and_then(|at| text_at(at + 2))
-                {
-                    let found = library.as_ref().is_ok_and(|library| {
-                        let mut symbol = name.clone().into_bytes();
-                        symbol.push(0);
-                        unsafe { library.get::<*const ()>(&symbol) }.is_ok()
-                    });
-                    if !found {
-                        missing.push(format!("{dll}!{name}"));
-                    }
-                }
-                thunk = Some(at + 8);
-            }
-            descriptor += 20;
-        }
-        if missing.is_empty() {
-            String::new()
-        } else {
-            format!("; imports this system lacks: {}", missing.join(", "))
-        }
-    }
-
-    #[cfg(target_os = "linux")]
-    fn unresolved_imports(_: &std::path::Path) -> String {
-        String::new()
-    }
-
-    #[cfg(target_os = "linux")]
-    unsafe fn load_like_the_engine(
-        path: &std::path::Path,
-    ) -> Result<libloading::Library, libloading::Error> {
-        use libloading::os::unix::{Library, RTLD_LOCAL, RTLD_NOW};
-        unsafe { Library::open(Some(path), RTLD_NOW | RTLD_LOCAL) }.map(Into::into)
+        platform::pump_events();
     }
 
     fn pump_until(what: &str, seconds: u64, mut done: impl FnMut() -> bool) {
@@ -678,9 +353,8 @@ mod fake {
     }
 
     pub fn run() {
-        if cfg!(target_os = "linux")
-            && std::env::var_os("DISPLAY").is_none_or(|display| display.is_empty())
-        {
+        #[cfg(target_os = "linux")]
+        if std::env::var_os("DISPLAY").is_none_or(|display| display.is_empty()) {
             assert!(
                 std::env::var_os("GPUI_ATTACHED_REQUIRE_DISPLAY").is_none(),
                 "fake_engine needs an X server (run it under xvfb-run)"
@@ -695,11 +369,11 @@ mod fake {
         }
         *UI_THREAD.lock().unwrap() = Some(std::thread::current().id());
         let path = library_path();
-        let library = unsafe { load_like_the_engine(&path) }.unwrap_or_else(|e| {
+        let library = unsafe { platform::load_like_the_engine(&path) }.unwrap_or_else(|e| {
             panic!(
                 "{} didn't load: {e:?}{}",
                 path.display(),
-                unresolved_imports(&path)
+                platform::unresolved_imports(&path)
             )
         });
         let abi: ArdiaAppAbiVersionFn = *unsafe { library.get(b"ArdiaAppAbiVersion\0") }.unwrap();
@@ -707,27 +381,7 @@ mod fake {
         let stop: ArdiaAppStopFn = *unsafe { library.get(b"ArdiaAppStop\0") }.unwrap();
         let failure: ArdiaAppStartFailureTextFn =
             *unsafe { library.get(b"ArdiaAppStartFailureText\0") }.unwrap();
-        #[cfg(target_os = "windows")]
-        {
-            let pre: ArdiaAppPreTranslateMessageFn =
-                *unsafe { library.get(b"ArdiaAppPreTranslateMessage\0") }.unwrap();
-            assert_eq!(
-                unsafe { pre(std::ptr::null()) },
-                0,
-                "a null message is never consumed"
-            );
-            PRE_TRANSLATE.with(|slot| *slot.borrow_mut() = Some(pre));
-        }
-        #[cfg(target_os = "linux")]
-        {
-            assert!(
-                unsafe {
-                    library.get::<ArdiaAppPreTranslateMessageFn>(b"ArdiaAppPreTranslateMessage\0")
-                }
-                .is_err(),
-                "pre-translate is a Windows export"
-            );
-        }
+        platform::check_pre_translate(&library);
 
         assert_eq!(unsafe { abi() }, ARDIA_APP_ABI_VERSION);
         let table = table();
@@ -744,12 +398,11 @@ mod fake {
             !ATTACHED.lock().unwrap().is_empty()
         });
         let (kind, handle) = ATTACHED.lock().unwrap()[0];
-        let expected_kind = if cfg!(windows) {
-            ARDIA_ENGINE_SURFACE_WIN32
-        } else {
-            ARDIA_ENGINE_SURFACE_X11
-        };
-        assert_eq!(kind, expected_kind, "the surface names the window system");
+        assert_eq!(
+            kind,
+            platform::SURFACE_KIND,
+            "the surface names the window system"
+        );
         assert_ne!(handle, 0, "the surface names a real window");
         eprintln!("fake_engine: window {handle} attached");
 
@@ -811,14 +464,14 @@ mod fake {
             .expect("the tab was shown with a physical frame in its GPUI window");
         assert!(width > 0.0 && height > 0.0);
         assert!(x > 0.0 || y > 0.0);
-        let [before_width, before_height] = client_size(tab_window);
+        let [before_width, before_height] = platform::client_size(tab_window);
         assert!(width < before_width && height < before_height);
         assert!(x + width <= before_width && y + height <= before_height);
         *REJECT_SLOT_ONCE.lock().unwrap() = Some((tab_window, key.clone(), [x, y, width, height]));
-        resize_natively(tab_window, 937, 657);
+        platform::resize_natively(tab_window, 937, 657);
         let mut after_size = [before_width, before_height];
         pump_until("the resized client bounds to apply", 15, || {
-            after_size = client_size(tab_window);
+            after_size = platform::client_size(tab_window);
             after_size[0] != before_width && after_size[1] != before_height
         });
         let [after_width, after_height] = after_size;
@@ -918,7 +571,7 @@ mod fake {
             .map(|(_, handle)| *handle)
             .collect();
         for window in &windows {
-            close_natively(*window);
+            platform::close_natively(*window);
         }
         pump_until("every closed window to detach", 30, || {
             let detached = DETACHED.lock().unwrap();
@@ -966,10 +619,7 @@ mod fake {
         drop(held);
         TASKS.lock().unwrap().clear();
         #[cfg(target_os = "linux")]
-        assert!(
-            WATCHES.lock().unwrap().is_empty(),
-            "stop unwatches every fd"
-        );
+        platform::assert_no_watches();
         let quiet = Instant::now() + Duration::from_millis(300);
         while Instant::now() < quiet {
             turn();

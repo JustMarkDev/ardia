@@ -476,9 +476,9 @@
         "crates/ardia-engine/src/policy.rs#pub fn from_question",
         "crates/ardia-app/src/file_arms/mod.rs#pub fn answer_chooser",
         "crates/ardia-app/src/control_ops/files.rs#pub fn answer_armed_webkit_panel",
-        "crates/ardia-app/tests/integration/control_areas.rs#files_arm_upload_answers_only_the_armed_tabs_own_document",
-        "crates/ardia-app/tests/integration/control_areas.rs#files_arm_upload_ends_when_its_tab_leaves_the_armed_document",
-        "crates/ardia-app/tests/integration/control_areas.rs#a_webkit_upload_arm_answers_only_its_own_tabs_file_chooser"
+        "crates/ardia-app/tests/integration/control_areas/files.rs#files_arm_upload_answers_only_the_armed_tabs_own_document",
+        "crates/ardia-app/tests/integration/control_areas/files.rs#files_arm_upload_ends_when_its_tab_leaves_the_armed_document",
+        "crates/ardia-app/tests/integration/control_areas/files.rs#a_webkit_upload_arm_answers_only_its_own_tabs_file_chooser"
       ]
     },
     {

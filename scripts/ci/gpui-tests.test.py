@@ -504,7 +504,10 @@ class DiscoveryTest(unittest.TestCase):
             app_selectors, "integration", "macos_integration::private_pasteboard::concealed_type",
         ))
         self.assertTrue(gpui.is_selected(
-            app_selectors, "integration", "control_areas::a_webkit_upload_arm_answers_only_its_own_tabs_file_chooser",
+            app_selectors, "integration", "control_areas::files::a_webkit_upload_arm_answers_only_its_own_tabs_file_chooser",
+        ))
+        self.assertFalse(gpui.is_selected(
+            app_selectors, "integration", "control_areas::bookmarks_answer_like_the_old_socket",
         ))
         self.assertTrue(gpui.is_selected(
             app_selectors, "ardia_app",
@@ -3292,6 +3295,16 @@ class ScopeTest(unittest.TestCase):
         self.assertEqual(self.plan("crates/ardia-ui/src/lib.rs")["crates"], ["ardia-app", "ardia-ui"])
         self.assertTrue(self.plan("crates/ardia-ui/src/lib.rs")["macos_visual"])
         self.assertEqual(len(self.plan("crates/ardia-state/src/lib.rs")["crates"]), 3)
+
+    def test_fake_engine_adapters_scope_to_their_own_platform(self):
+        crate = "crates/ardia-app-host"
+        harness = f"{crate}/tests/fake_engine"
+        adapters = {f"{harness}/{os}.rs": {os} for os in ("linux", "windows")}
+        paths = [f"{harness}.rs", *adapters]
+        sources = {path: (gpui.REPO / path).read_text() for path in paths}
+        reached = self.planner.module_allowed_os("HEAD", crate, paths, self.planner.brace_end, contents=sources)
+        for path, expected in adapters.items():
+            self.assertEqual(reached.get(path), expected, path)
 
     def test_ardia_platform_os_modules_scope_to_their_own_platform(self):
         self.packages["crates/ardia-platform"] = {"name": "ardia-platform", "dependencies": []}
