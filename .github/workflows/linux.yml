@@ -588,11 +588,13 @@ jobs:
             echo "$((SECONDS - started)) $rc" >"$logs/$kind.time"
             return "$rc"
           }
+          browser_slot=(python3 -I scripts/linux/browser_slot.py --dir "$RUNNER_TEMP/browser-slots" --)
+          echo "release checks share $(python3 -I scripts/linux/browser_slot.py --print-slots) browser slots"
           tests_pid=""
           pull_pids=()
           if [ "$CPU" != arm64 ]; then
             (
-              node --test scripts/linux/ardia-launch.test.mjs scripts/linux/ardia-update.test.mjs scripts/linux/sign-update.test.mjs scripts/linux/smoke-gpui.test.mjs scripts/linux/smoke-gpui-wayland.test.mjs scripts/linux/smoke-gpui-wayland-input.test.mjs scripts/linux/smoke-gpui-record.test.mjs scripts/linux/smoke.test.mjs scripts/linux/drm-check.test.mjs scripts/linux/release-assets.test.mjs scripts/verify-packaged-features.test.mjs
+              node --test scripts/linux/ardia-launch.test.mjs scripts/linux/ardia-update.test.mjs scripts/linux/sign-update.test.mjs scripts/linux/smoke-gpui.test.mjs scripts/linux/smoke-gpui-wayland.test.mjs scripts/linux/smoke-gpui-wayland-input.test.mjs scripts/linux/smoke-gpui-record.test.mjs scripts/linux/smoke.test.mjs scripts/linux/drm-check.test.mjs scripts/linux/release-assets.test.mjs scripts/linux/browser-slot.test.mjs scripts/verify-packaged-features.test.mjs
               ARDIA_REQUIRE_HOST_TOOLS=1 python3 -m unittest discover -s scripts/linux -p 'test_*.py' -v
               python3 -m unittest discover -s engine/patches/build/tests -p 'test_linux_distro_packages.py' -v
             ) >"$logs/tests.log" 2>&1 &
@@ -617,9 +619,9 @@ jobs:
           deb_pkg="$out/Ardia-$VERSION-linux-$CPU.deb"
           rpm_pkg="$out/Ardia-$VERSION-linux-$CPU.rpm"
           appimage_pkg="$out/Ardia-$VERSION-linux-$CPU.AppImage"
-          timed smoke-tar timeout -k 30s 10m node scripts/linux/smoke-gpui.mjs --package "$tar_pkg" --out "$out/smoke" --expected-version "$VERSION" --require-ubo &
+          timed smoke-tar "${browser_slot[@]}" timeout -k 30s 10m node scripts/linux/smoke-gpui.mjs --package "$tar_pkg" --out "$out/smoke" --expected-version "$VERSION" --require-ubo &
           smoke_tar_pid=$!
-          timed smoke-wayland timeout -k 30s 10m node scripts/linux/smoke-gpui.mjs --wayland --record --package "$tar_pkg" --out "$RUNNER_TEMP/smoke-gpui-wayland" --expected-version "$VERSION" --require-ubo &
+          timed smoke-wayland "${browser_slot[@]}" timeout -k 30s 10m node scripts/linux/smoke-gpui.mjs --wayland --record --package "$tar_pkg" --out "$RUNNER_TEMP/smoke-gpui-wayland" --expected-version "$VERSION" --require-ubo &
           wayland_pid=$!
           smoke_deb_pid=""
           smoke_rpm_pid=""
@@ -629,15 +631,15 @@ jobs:
           deb_pid=""
           rpm_install_pid=""
           if [ "$CPU" != arm64 ]; then
-            timed smoke-deb timeout -k 30s 10m node scripts/linux/smoke-gpui.mjs --package "$deb_pkg" --out "$out/smoke-deb" --expected-version "$VERSION" --require-ubo --no-features --no-menu &
+            timed smoke-deb "${browser_slot[@]}" timeout -k 30s 10m node scripts/linux/smoke-gpui.mjs --package "$deb_pkg" --out "$out/smoke-deb" --expected-version "$VERSION" --require-ubo --no-features --no-menu &
             smoke_deb_pid=$!
             if [ -f "$rpm_pkg" ]; then
-              timed smoke-rpm timeout -k 30s 10m node scripts/linux/smoke-gpui.mjs --package "$rpm_pkg" --out "$out/smoke-rpm" --expected-version "$VERSION" --require-ubo --no-features --no-menu &
+              timed smoke-rpm "${browser_slot[@]}" timeout -k 30s 10m node scripts/linux/smoke-gpui.mjs --package "$rpm_pkg" --out "$out/smoke-rpm" --expected-version "$VERSION" --require-ubo --no-features --no-menu &
               smoke_rpm_pid=$!
             fi
-            timed smoke-appimage timeout -k 30s 10m node scripts/linux/smoke-gpui.mjs --package "$appimage_pkg" --out "$out/smoke-appimage" --expected-version "$VERSION" --require-ubo --no-features --no-menu &
+            timed smoke-appimage "${browser_slot[@]}" timeout -k 30s 10m node scripts/linux/smoke-gpui.mjs --package "$appimage_pkg" --out "$out/smoke-appimage" --expected-version "$VERSION" --require-ubo --no-features --no-menu &
             smoke_app_pid=$!
-            timed drm timeout -k 30s 20m node scripts/linux/drm-check.mjs --package "$tar_pkg" --out "$RUNNER_TEMP/drm" &
+            timed drm "${browser_slot[@]}" timeout -k 30s 20m node scripts/linux/drm-check.mjs --package "$tar_pkg" --out "$RUNNER_TEMP/drm" &
             drm_pid=$!
             prefetched=()
             for entry in "${pull_pids[@]}"; do
@@ -880,7 +882,7 @@ jobs:
           logs="$RUNNER_TEMP/script-test-logs"
           mkdir -p "$logs"
           (
-            node --test scripts/linux/ardia-launch.test.mjs scripts/linux/ardia-update.test.mjs scripts/linux/sign-update.test.mjs scripts/linux/smoke-gpui.test.mjs scripts/linux/smoke-gpui-wayland.test.mjs scripts/linux/smoke-gpui-wayland-input.test.mjs scripts/linux/smoke-gpui-record.test.mjs scripts/linux/smoke.test.mjs scripts/linux/drm-check.test.mjs scripts/linux/release-assets.test.mjs scripts/verify-packaged-features.test.mjs
+            node --test scripts/linux/ardia-launch.test.mjs scripts/linux/ardia-update.test.mjs scripts/linux/sign-update.test.mjs scripts/linux/smoke-gpui.test.mjs scripts/linux/smoke-gpui-wayland.test.mjs scripts/linux/smoke-gpui-wayland-input.test.mjs scripts/linux/smoke-gpui-record.test.mjs scripts/linux/smoke.test.mjs scripts/linux/drm-check.test.mjs scripts/linux/release-assets.test.mjs scripts/linux/browser-slot.test.mjs scripts/verify-packaged-features.test.mjs
           ) >"$logs/node.log" 2>&1 &
           node_pid=$!
           (
