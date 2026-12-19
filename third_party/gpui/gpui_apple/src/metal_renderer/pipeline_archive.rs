@@ -21,8 +21,7 @@ use parking_lot::Mutex;
 const SWITCH: &str = "ARDIA_GPUI_METAL_ARCHIVE";
 const EXTENSION: &str = "metalarchive";
 const FLUSH_DELAY: Duration = Duration::from_secs(3);
-const SERIALIZE_RETAINS_A_FREED_ERROR: std::ops::Range<(isize, isize, isize)> =
-    (26, 0, 0)..(26, 6, 0);
+const FIRST_OS_WITH_OWNED_SERIALIZE_ERROR: (isize, isize, isize) = (26, 6, 0);
 const SCRATCH_ROOTS: [&str; 4] = [
     "/tmp",
     "/private/tmp",
@@ -228,7 +227,7 @@ fn prune(directory: &Path, keep: &Path) {
 }
 
 fn archive_supported_on_os(major: isize, minor: isize, patch: isize) -> bool {
-    !SERIALIZE_RETAINS_A_FREED_ERROR.contains(&(major, minor, patch))
+    (major, minor, patch) >= FIRST_OS_WITH_OWNED_SERIALIZE_ERROR
 }
 
 fn bundle_identifier() -> Option<String> {
@@ -396,20 +395,22 @@ mod tests {
 
     #[test]
     fn the_archive_stays_off_where_metal_retains_a_freed_serialize_error() {
-        for (major, minor, patch) in [(26, 0, 0), (26, 0, 1), (26, 3, 0), (26, 3, 2), (26, 5, 9)] {
+        for (major, minor, patch) in [
+            (14, 6, 1),
+            (15, 5, 0),
+            (15, 7, 3),
+            (26, 0, 0),
+            (26, 0, 1),
+            (26, 3, 0),
+            (26, 3, 2),
+            (26, 5, 9),
+        ] {
             assert!(
                 !archive_supported_on_os(major, minor, patch),
                 "{major}.{minor}.{patch}"
             );
         }
-        for (major, minor, patch) in [
-            (14, 6, 1),
-            (15, 7, 3),
-            (26, 6, 0),
-            (26, 7, 3),
-            (27, 0, 0),
-            (27, 2, 0),
-        ] {
+        for (major, minor, patch) in [(26, 6, 0), (26, 7, 3), (27, 0, 0), (27, 2, 0)] {
             assert!(
                 archive_supported_on_os(major, minor, patch),
                 "{major}.{minor}.{patch}"
