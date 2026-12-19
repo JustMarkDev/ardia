@@ -3,7 +3,7 @@ use std::sync::Arc;
 use ardia_state::commands::Command;
 use serde_json::{Value, json};
 
-use super::super::{NATIVE_ITEMS_NEED_VISIBLE, PRIVATE_WINDOW_OPEN, find_row};
+use crate::control_ops::menus::{NATIVE_ITEMS_NEED_VISIBLE, PRIVATE_WINDOW_OPEN, find_row};
 use crate::control_ops::table;
 use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;

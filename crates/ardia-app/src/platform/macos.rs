@@ -3,6 +3,8 @@ pub(crate) mod account_secrets;
 #[cfg(not(kani))]
 #[path = "../acted_full_screen/macos.rs"]
 pub(crate) mod acted_full_screen;
+#[path = "../adopt/platform/macos.rs"]
+pub(crate) mod adopt;
 #[path = "../app_commands/macos.rs"]
 pub(crate) mod app_commands;
 #[path = "../app_icons/macos.rs"]
@@ -18,8 +20,12 @@ pub(crate) mod child_counters;
 pub(crate) mod child_cpu;
 #[path = "../import_readers/chromium_secrets/macos.rs"]
 pub(crate) mod chromium_secrets;
+#[path = "../close_warnings/macos.rs"]
+pub(crate) mod close_warnings;
 #[path = "../context_menu_share/macos.rs"]
 pub(crate) mod context_menu_share;
+#[path = "../control_peer/macos.rs"]
+pub(crate) mod control_peer;
 #[path = "../control_signals/macos.rs"]
 pub(crate) mod control_signals;
 #[cfg(test)]
@@ -31,10 +37,16 @@ pub(crate) mod dev_hot_tokens;
 pub(crate) mod dia_tabs;
 #[path = "../library_actions/dialogs/macos.rs"]
 pub(crate) mod dialogs;
+#[path = "../control_doorbell/macos.rs"]
+pub(crate) mod doorbell_prompt;
 #[path = "../library_actions/unix/macos.rs"]
 pub(crate) mod file_rename;
 #[path = "../full_screen_menu_bar/macos.rs"]
 pub(crate) mod full_screen_menu_bar;
+#[path = "../global_hotkey/macos.rs"]
+pub(crate) mod global_hotkey;
+#[path = "../gpu_access/macos.rs"]
+pub(crate) mod gpu_access;
 #[cfg(test)]
 #[path = "../host_window/gpui.rs"]
 pub(crate) mod gpui_window;
@@ -42,6 +54,10 @@ pub(crate) mod gpui_window;
 pub(crate) mod host_window;
 #[path = "../hosted_desktop/platform.rs"]
 pub(crate) mod hosted_desktop;
+#[path = "../intro_music/macos.rs"]
+pub(crate) mod intro_music;
+#[path = "../ipc/platform/launch.rs"]
+pub(crate) mod ipc_launch;
 #[path = "../layout_write_counts/macos.rs"]
 pub(crate) mod layout_write_counts;
 #[path = "../link_sources/macos.rs"]
@@ -51,10 +67,16 @@ pub(crate) mod link_sources;
 pub(crate) mod linux_login;
 #[path = "../meadow/macos.rs"]
 pub mod meadow;
+#[path = "../control_ops/menus/macos.rs"]
+pub mod menu_catalog;
 #[path = "../content_blocker/menu_pick/macos.rs"]
 pub(crate) mod menu_pick;
 #[path = "../mouse_shortcuts/macos.rs"]
 pub(crate) mod mouse_shortcuts;
+#[path = "../native_ui/shell/macos.rs"]
+pub(crate) mod native_shell;
+#[path = "../native_ui/macos.rs"]
+pub(crate) mod native_ui;
 #[path = "../notifications/macos.rs"]
 pub(crate) mod notifications;
 #[path = "../control_ops/offscreen/macos.rs"]
@@ -89,12 +111,18 @@ pub(crate) mod program_layout;
 pub(crate) mod safe_mode;
 #[path = "../screen_capture/macos.rs"]
 pub(crate) mod screen_capture;
+#[path = "../scroll_bars/macos.rs"]
+pub(crate) mod scroll_bars;
 #[path = "../scroll_phase/macos/mod.rs"]
 pub(crate) mod scroll_phase;
 #[path = "../scroll_zoom/macos.rs"]
 pub(crate) mod scroll_zoom;
+#[path = "../ipc/unix/macos.rs"]
+pub(crate) mod socket_access;
 #[path = "../updater/staged_copies/macos.rs"]
 pub(crate) mod staged_copies;
+#[path = "../symbols/macos.rs"]
+pub(crate) mod symbols;
 #[path = "../sync_engine/keys/macos.rs"]
 pub(crate) mod sync_keys;
 #[path = "../system_contrast/macos.rs"]
@@ -105,8 +133,12 @@ pub(crate) mod system_permissions;
 pub(crate) mod system_probe;
 #[path = "../system_setup/macos.rs"]
 pub(crate) mod system_setup;
+#[path = "../system_state/macos.rs"]
+pub(crate) mod system_state;
 #[path = "../telemetry/macos.rs"]
 pub(crate) mod telemetry;
+#[path = "../text_services/macos.rs"]
+pub(crate) mod text_services;
 #[path = "../undo_reopen/macos.rs"]
 pub(crate) mod undo_reopen;
 #[cfg(test)]
@@ -132,3 +164,15 @@ pub(crate) mod launch {
 }
 
 pub(crate) const DESKTOP_OS: Option<ardia_platform::OsKind> = Some(ardia_platform::OsKind::Mac);
+
+pub(crate) fn observe_screen_lock(locked: impl Fn() + 'static) {
+    use crate::note_center::{Center, Queue, observe_forever};
+    let block =
+        block2::RcBlock::new(move |_: std::ptr::NonNull<objc2::runtime::AnyObject>| locked());
+    observe_forever(
+        Center::Distributed,
+        "com.apple.screenIsLocked",
+        Queue::Main,
+        &block,
+    );
+}

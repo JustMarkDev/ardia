@@ -1,5 +1,4 @@
-#[cfg_attr(target_os = "macos", path = "gpu_access/macos.rs")]
-mod platform;
+use crate::platform::gpu_access as platform;
 
 use std::sync::{Arc, Weak};
 use std::time::Duration;

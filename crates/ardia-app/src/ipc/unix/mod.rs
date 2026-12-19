@@ -15,8 +15,7 @@ use crate::plugins::os_fs::FileLock;
 
 mod connection;
 mod folder;
-#[cfg_attr(target_os = "macos", path = "macos.rs")]
-mod platform;
+use crate::platform::socket_access as platform;
 
 pub use connection::{ExpiringWriter, expired, read_timeout};
 pub use folder::{ancestor_problem, folder_problem, lock_path};

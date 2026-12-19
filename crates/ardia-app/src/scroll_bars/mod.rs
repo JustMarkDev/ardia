@@ -4,15 +4,14 @@ use ardia_state::settings::PageScrollBars;
 
 use crate::coordinator::AppCoordinator;
 
-#[cfg_attr(target_os = "macos", path = "macos.rs")]
-mod platform;
+use crate::platform::scroll_bars as platform;
 
 pub use platform::set;
 
 pub const LEGACY_STYLE: isize = 0;
 pub const OVERLAY_STYLE: isize = 1;
 
-static THIN: AtomicBool = AtomicBool::new(false);
+pub(crate) static THIN: AtomicBool = AtomicBool::new(false);
 
 pub fn thin() -> bool {
     THIN.load(Ordering::Acquire)

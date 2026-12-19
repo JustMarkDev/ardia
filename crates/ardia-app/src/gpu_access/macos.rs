@@ -1,15 +1,17 @@
-use super::{AppCoordinator, GpuReading, WindowId};
+use crate::coordinator::AppCoordinator;
+use crate::gpu_access::GpuReading;
+use ardia_state::WindowId;
 
-pub(super) type Hardware = i32;
+pub(crate) type Hardware = i32;
 
-pub(super) fn hardware(pid: i32, reading: GpuReading) -> Option<Hardware> {
+pub(crate) fn hardware(pid: i32, reading: GpuReading) -> Option<Hardware> {
     (!reading.fell_back()).then_some(pid)
 }
 
-pub(super) struct ExitWatch(dispatch2::DispatchRetained<dispatch2::DispatchSource>);
+pub(crate) struct ExitWatch(dispatch2::DispatchRetained<dispatch2::DispatchSource>);
 
 impl ExitWatch {
-    pub(super) fn new(pid: Hardware, exited: impl Fn() + Send + Sync + 'static) -> Self {
+    pub(crate) fn new(pid: Hardware, exited: impl Fn() + Send + Sync + 'static) -> Self {
         use block2::RcBlock;
         use dispatch2::{
             _dispatch_source_type_proc, DispatchObject, DispatchSource,
@@ -36,7 +38,7 @@ impl Drop for ExitWatch {
     }
 }
 
-pub(super) fn in_sight(app: &AppCoordinator, window: &WindowId) -> bool {
+pub(crate) fn in_sight(app: &AppCoordinator, window: &WindowId) -> bool {
     use objc2::msg_send;
     use objc2::runtime::AnyObject;
     let Some(engine_window) = app.engine_window(window) else {

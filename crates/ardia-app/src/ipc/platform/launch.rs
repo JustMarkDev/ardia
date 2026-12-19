@@ -1,5 +1,5 @@
-use super::AppCoordinator;
+use crate::coordinator::AppCoordinator;
 
-pub(in crate::ipc) fn refuses_launch_only(_: &AppCoordinator, _: u64, _: &str) -> bool {
+pub(crate) fn refuses_launch_only(_: &AppCoordinator, _: u64, _: &str) -> bool {
     false
 }

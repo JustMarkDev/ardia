@@ -1,9 +1,10 @@
 use crate::control_peer::tests::stored;
 use crate::control_peer::{
-    ControlPeer, Policy, Verdict, acts_for_others, alive, backend as linux,
-    launched_from_own_install, own_executable, peer_token, remember_own_executable, resolve,
-    resolve_self, started_of, token_for,
+    ControlPeer, Policy, Verdict, acts_for_others, alive, launched_from_own_install,
+    own_executable, peer_token, remember_own_executable, resolve, resolve_self, started_of,
+    token_for,
 };
+use crate::platform::control_peer as linux;
 
 #[test]
 fn the_install_folder_is_the_one_the_app_started_from_not_where_an_update_moved_it() {
@@ -99,7 +100,8 @@ pub(crate) mod programs {
 
     use sha2::{Digest, Sha256};
 
-    use crate::control_peer::{PeerToken, backend as linux, token_for};
+    use super::linux;
+    use crate::control_peer::{PeerToken, token_for};
 
     pub(crate) struct Program {
         child: Child,

@@ -64,7 +64,7 @@ pub fn chosen_folder(
 }
 
 pub fn google_drive_offered() -> bool {
-    cfg!(target_os = "macos")
+    crate::platform_copy::PLATFORM.is_mac()
         && option_env!("ARDIA_GOOGLE_DRIVE_MAC_LAB") == Some("1")
         && option_env!("ARDIA_GOOGLE_DRIVE_MAC_CLIENT_ID").is_some_and(|s| !s.is_empty())
         && option_env!("ARDIA_GOOGLE_DRIVE_MAC_CLIENT_SECRET").is_some_and(|s| !s.is_empty())

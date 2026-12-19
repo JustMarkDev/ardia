@@ -11,8 +11,8 @@ use objc2::runtime::{AnyClass, AnyObject, Bool, Sel};
 use objc2::{MainThreadMarker, class, msg_send, sel};
 use objc2_foundation::{NSPoint, NSRange, NSString};
 
-use super::super::{utf8_to_utf16, utf16_range_to_utf8};
 use crate::coordinator::AppCoordinator;
+use crate::text_services::{utf8_to_utf16, utf16_range_to_utf8};
 
 mod responder;
 pub use responder::{FieldEditActions, install_responder_hooks};

@@ -5,19 +5,6 @@ use ardia_ui::host_data::HostTopics;
 use crate::coordinator::AppCoordinator;
 
 impl AppCoordinator {
-    #[cfg(target_os = "macos")]
-    pub(crate) fn hold_auto_pip_for_window_exit(&self) {
-        if let Some(engine) = self.engine() {
-            let now = self.clock_now();
-            self.bridge
-                .lock()
-                .media
-                .full_screen_pip_hold
-                .hold_for(now, super::AUTO_PIP_FULL_SCREEN_TAIL);
-            self.apply_auto_pip_for(&self.store.snapshot(), &engine);
-        }
-    }
-
     pub(super) fn note_pip_changed(&self, tab: EngineTabId, state: &PipState) {
         let Some(tab) = self.engine_media_tab(tab) else {
             return;

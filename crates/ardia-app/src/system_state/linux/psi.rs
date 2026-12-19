@@ -5,8 +5,8 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, Ordering};
 
-use super::super::MemoryPressure;
 use super::read_at_start;
+use crate::system_state::MemoryPressure;
 
 const OWN_CGROUP: &str = "/proc/self/cgroup";
 const CGROUP_MOUNT: &str = "/sys/fs/cgroup";

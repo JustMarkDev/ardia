@@ -1,6 +1,7 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use crate::intro_music;
 use objc2::msg_send;
 use objc2::runtime::{AnyClass, AnyObject};
 
@@ -61,8 +62,8 @@ fn stop_engine(engine: usize) {
     }
 }
 
-pub(super) fn play(muted: bool) {
-    let cues = super::Cues::intro();
+pub(crate) fn play(muted: bool) {
+    let cues = intro_music::Cues::intro();
     stop_now();
     let session = {
         let mut s = SESSION.lock().unwrap_or_else(|e| e.into_inner());
@@ -71,9 +72,9 @@ pub(super) fn play(muted: bool) {
     };
     let requested = Instant::now();
     std::thread::spawn(move || {
-        let mix = super::synthesize(cues, super::SAMPLE_RATE);
+        let mix = intro_music::synthesize(cues, intro_music::SAMPLE_RATE);
         let frames = mix.left.len();
-        let offset = (requested.elapsed().as_secs_f64() * super::SAMPLE_RATE) as usize;
+        let offset = (requested.elapsed().as_secs_f64() * intro_music::SAMPLE_RATE) as usize;
         if offset >= frames {
             return;
         }
@@ -91,7 +92,7 @@ pub(super) fn play(muted: bool) {
                 return;
             }
             let format_alloc: *mut AnyObject = msg_send![format_class, alloc];
-            let format: *mut AnyObject = msg_send![format_alloc, initStandardFormatWithSampleRate: super::SAMPLE_RATE, channels: 2u32];
+            let format: *mut AnyObject = msg_send![format_alloc, initStandardFormatWithSampleRate: intro_music::SAMPLE_RATE, channels: 2u32];
             let count = (frames - offset) as u32;
             let buffer_alloc: *mut AnyObject = msg_send![buffer_class, alloc];
             let buffer: *mut AnyObject =
@@ -104,7 +105,7 @@ pub(super) fn play(muted: bool) {
             if channels.is_null() {
                 return;
             }
-            let fade_in = ((0.06 * super::SAMPLE_RATE) as usize).min(count as usize);
+            let fade_in = ((0.06 * intro_music::SAMPLE_RATE) as usize).min(count as usize);
             for (ch, source) in [&mix.left, &mix.right].into_iter().enumerate() {
                 let out = std::slice::from_raw_parts_mut(*channels.add(ch), count as usize);
                 out.copy_from_slice(&source[offset..]);
@@ -114,15 +115,15 @@ pub(super) fn play(muted: bool) {
                     }
                 }
             }
-            let _: () = msg_send![reverb, loadFactoryPreset: super::LARGE_HALL];
-            let _: () = msg_send![reverb, setWetDryMix: super::WET_DRY];
+            let _: () = msg_send![reverb, loadFactoryPreset: intro_music::LARGE_HALL];
+            let _: () = msg_send![reverb, setWetDryMix: intro_music::WET_DRY];
             let _: () = msg_send![engine, attachNode: player];
             let _: () = msg_send![engine, attachNode: reverb];
             let mixer: *mut AnyObject = msg_send![engine, mainMixerNode];
             let _: () = msg_send![engine, connect: player, to: reverb, format: format];
             let _: () = msg_send![engine, connect: reverb, to: mixer, format: format];
             let _: () =
-                msg_send![mixer, setOutputVolume: if muted { 0.0f32 } else { super::VOLUME }];
+                msg_send![mixer, setOutputVolume: if muted { 0.0f32 } else { intro_music::VOLUME }];
             let mut error: *mut AnyObject = std::ptr::null_mut();
             let started: bool = msg_send![engine, startAndReturnError: &mut error];
             if !started {
@@ -157,7 +158,7 @@ pub(super) fn play(muted: bool) {
 }
 
 fn count_seconds(frames: usize) -> f64 {
-    frames as f64 / super::SAMPLE_RATE
+    frames as f64 / intro_music::SAMPLE_RATE
 }
 
 pub fn set_muted(muted: bool) {
@@ -172,8 +173,8 @@ pub fn set_muted(muted: bool) {
     std::thread::spawn(move || {
         ramp(
             mixer,
-            if muted { super::VOLUME } else { 0.0 },
-            if muted { 0.0 } else { super::VOLUME },
+            if muted { intro_music::VOLUME } else { 0.0 },
+            if muted { 0.0 } else { intro_music::VOLUME },
             0.25,
         )
     });
@@ -186,7 +187,7 @@ pub fn stop(fade: f64) {
         std::thread::spawn(move || {
             ramp(
                 p.mixer,
-                if p.muted { 0.0 } else { super::VOLUME },
+                if p.muted { 0.0 } else { intro_music::VOLUME },
                 0.0,
                 fade,
             );

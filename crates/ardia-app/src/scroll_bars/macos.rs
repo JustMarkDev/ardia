@@ -6,7 +6,7 @@ use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
 use objc2::{class, msg_send, sel};
 use objc2_foundation::NSString;
 
-use super::{THIN, thin};
+use crate::scroll_bars::{self, THIN, thin};
 
 type Preferred = unsafe extern "C-unwind" fn(&AnyClass, Sel) -> isize;
 
@@ -29,12 +29,12 @@ fn show_scroll_bars() -> Option<String> {
 unsafe extern "C-unwind" fn preferred(class: &AnyClass, cmd: Sel) -> isize {
     let system = match SYSTEM.get().copied().flatten() {
         Some(system) => unsafe { system(class, cmd) },
-        None => super::LEGACY_STYLE,
+        None => scroll_bars::LEGACY_STYLE,
     };
     if !THIN.load(Ordering::Acquire) {
         return system;
     }
-    super::style(true, show_scroll_bars().as_deref(), system)
+    scroll_bars::style(true, show_scroll_bars().as_deref(), system)
 }
 
 fn install() -> bool {
@@ -67,7 +67,7 @@ fn preferred_style() -> isize {
     unsafe { msg_send![class!(NSScroller), preferredScrollerStyle] }
 }
 
-pub(super) fn can_apply() -> bool {
+pub(crate) fn can_apply() -> bool {
     objc2_foundation::MainThreadMarker::new().is_some()
 }
 

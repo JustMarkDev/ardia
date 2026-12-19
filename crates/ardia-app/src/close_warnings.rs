@@ -12,8 +12,7 @@ use crate::coordinator::AppCoordinator;
 
 mod dialog_test;
 mod membership;
-#[cfg_attr(target_os = "macos", path = "close_warnings/macos.rs")]
-mod platform;
+use crate::platform::close_warnings as platform;
 
 pub use dialog_test::{read_pick, test_answer};
 
@@ -76,11 +75,16 @@ pub struct WarningAnswer {
 #[derive(Clone, Default)]
 pub struct WarningAsk(std::sync::Arc<std::sync::atomic::AtomicU64>);
 
-const NO_SHEET: u64 = u64::MAX;
+pub(crate) const NO_SHEET: u64 = u64::MAX;
 
 impl WarningAsk {
-    fn had_none(&self) {
-        self.0.store(NO_SHEET, std::sync::atomic::Ordering::Release);
+    pub(crate) fn showing(&self, request: Option<u64>) {
+        self.0
+            .store(request.unwrap_or(0), std::sync::atomic::Ordering::Release);
+    }
+
+    pub(crate) fn had_none(&self) {
+        self.showing(Some(NO_SHEET));
     }
 
     fn request(&self) -> u64 {

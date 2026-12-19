@@ -4,7 +4,9 @@ use objc2_app_kit::NSView;
 use serde_json::Value;
 
 use super::CONFIRMATION;
-use super::inputs::{NativeInput, RecentInputs};
+#[path = "inputs.rs"]
+mod inputs;
+use inputs::{NativeInput, RecentInputs};
 
 #[derive(Default)]
 pub(super) struct Observer {

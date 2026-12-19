@@ -2,8 +2,7 @@ pub mod shell;
 
 pub use shell::{Opening, move_to_trash, open_file_path, reveal_path};
 
-#[cfg_attr(target_os = "macos", path = "macos.rs")]
-pub(crate) mod platform;
+pub(crate) use crate::platform::native_ui as platform;
 
 pub use platform::file_icon_png;
 

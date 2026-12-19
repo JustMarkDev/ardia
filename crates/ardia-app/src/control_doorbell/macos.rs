@@ -9,7 +9,7 @@ use objc2::runtime::AnyObject;
 use objc2::{class, msg_send};
 use objc2_foundation::NSString;
 
-use super::{PromptResult, Question, shown_window_unavailable};
+use crate::control_doorbell::{PromptResult, Question, shown_window_unavailable};
 use crate::coordinator::AppCoordinator;
 
 const FIRST_BUTTON: isize = 1000;
@@ -90,7 +90,7 @@ pub fn present(
 unsafe fn build(question: &Question) -> Retained<AnyObject> {
     unsafe {
         let alert: Retained<AnyObject> = msg_send![class!(NSAlert), new];
-        let title = NSString::from_str(super::TITLE);
+        let title = NSString::from_str(crate::control_doorbell::TITLE);
         let message = NSString::from_str(&question.message());
         let _: () = msg_send![&*alert, setMessageText: &*title];
         let _: () = msg_send![&*alert, setInformativeText: &*message];

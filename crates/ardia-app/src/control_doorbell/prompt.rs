@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::{PromptResult, Question, TITLE, shown_window_unavailable};
+use crate::control_doorbell::{PromptResult, Question, TITLE, shown_window_unavailable};
 use crate::coordinator::AppCoordinator;
 
 struct OpenPrompt {

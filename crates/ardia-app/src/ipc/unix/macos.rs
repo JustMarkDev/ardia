@@ -5,7 +5,7 @@ use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 
-use super::Access;
+use crate::ipc::socket::Access;
 
 const ACL_TYPE_EXTENDED: c_int = 0x0000_0100;
 const ACL_FIRST_ENTRY: c_int = 0;
@@ -121,13 +121,13 @@ pub fn clear(fd: c_int) -> bool {
     cleared
 }
 
-pub(super) fn ignores_ownership(fd: std::os::raw::c_int) -> Option<bool> {
+pub(crate) fn ignores_ownership(fd: std::os::raw::c_int) -> Option<bool> {
     let mut volume: libc::statfs = unsafe { std::mem::zeroed() };
     (unsafe { libc::fstatfs(fd, &mut volume) } == 0)
         .then_some(volume.f_flags & libc::MNT_IGNORE_OWNERSHIP as u32 != 0)
 }
 
-pub(super) fn repair_owned_lock_mode(path: &Path) -> bool {
+pub(crate) fn repair_owned_lock_mode(path: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt;
     let Ok(meta) = std::fs::symlink_metadata(path) else {
         return false;
@@ -148,7 +148,7 @@ pub(super) fn repair_owned_lock_mode(path: &Path) -> bool {
     }
 }
 
-pub(super) fn peer_uid(stream: &UnixStream) -> Option<libc::uid_t> {
+pub(crate) fn peer_uid(stream: &UnixStream) -> Option<libc::uid_t> {
     let mut uid: libc::uid_t = 0;
     let mut gid: libc::gid_t = 0;
     (unsafe { libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) } == 0).then_some(uid)

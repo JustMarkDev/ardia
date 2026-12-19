@@ -1,6 +1,8 @@
 #[cfg(not(kani))]
 #[path = "../acted_full_screen/platform.rs"]
 pub(crate) mod acted_full_screen;
+#[path = "../adopt/platform/desktop.rs"]
+pub(crate) mod adopt;
 #[path = "../app_commands/platform.rs"]
 pub(crate) mod app_commands;
 #[path = "../app_icons/platform.rs"]
@@ -14,6 +16,8 @@ pub(crate) mod bundle_icon;
 pub(crate) mod capture;
 #[path = "../child_cpu/stub.rs"]
 pub(crate) mod child_cpu_stub;
+#[path = "../close_warnings/platform.rs"]
+pub(crate) mod close_warnings;
 #[path = "../context_menu_share/platform.rs"]
 pub(crate) mod context_menu_share;
 #[path = "../control_signals/platform.rs"]
@@ -22,8 +26,14 @@ pub(crate) mod control_signals;
 pub(crate) mod dev_hot_tokens;
 #[path = "../library_actions/dialogs/platform.rs"]
 pub(crate) mod dialogs;
+#[path = "../control_doorbell/prompt.rs"]
+pub(crate) mod doorbell_prompt;
 #[path = "../full_screen_menu_bar/platform.rs"]
 pub(crate) mod full_screen_menu_bar;
+#[path = "../global_hotkey/platform.rs"]
+pub(crate) mod global_hotkey;
+#[path = "../gpu_access/platform.rs"]
+pub(crate) mod gpu_access;
 #[path = "../host_window/gpui.rs"]
 pub(crate) mod gpui_window;
 #[path = "../hidden_pages/stub.rs"]
@@ -31,14 +41,22 @@ mod hidden_pages;
 #[cfg_attr(windows, path = "../host_window/windows.rs")]
 #[cfg_attr(not(windows), path = "../host_window/backend.rs")]
 pub(crate) mod host_window;
+#[path = "../intro_music/platform.rs"]
+pub(crate) mod intro_music;
 #[path = "../layout_write_counts/platform.rs"]
 pub(crate) mod layout_write_counts;
 #[path = "../link_sources/platform.rs"]
 pub(crate) mod link_sources;
+#[path = "../control_ops/menus/catalog.rs"]
+pub mod menu_catalog;
 #[path = "../content_blocker/menu_pick/platform.rs"]
 pub(crate) mod menu_pick;
 #[path = "../mouse_shortcuts/platform.rs"]
 pub(crate) mod mouse_shortcuts;
+#[path = "../native_ui/shell/platform.rs"]
+pub(crate) mod native_shell;
+#[path = "../native_ui/platform.rs"]
+pub(crate) mod native_ui;
 #[path = "../control_ops/offscreen/host.rs"]
 pub(crate) mod offscreen;
 #[path = "../page_swipe/platform.rs"]
@@ -61,12 +79,19 @@ pub(crate) mod process_group;
 pub(crate) mod profiling;
 #[path = "../screen_capture/platform.rs"]
 pub(crate) mod screen_capture;
+#[path = "../scroll_bars/platform.rs"]
+pub(crate) mod scroll_bars;
 #[path = "../scroll_phase/platform.rs"]
 pub(crate) mod scroll_phase;
 #[path = "../scroll_zoom/platform.rs"]
 pub(crate) mod scroll_zoom;
+#[cfg(unix)]
+#[path = "../ipc/unix/platform.rs"]
+pub(crate) mod socket_access;
 #[path = "../updater/staged_copies/plist.rs"]
 pub(crate) mod staged_copies;
+#[path = "../symbols/platform.rs"]
+pub(crate) mod symbols;
 #[path = "../system_contrast/platform.rs"]
 pub(crate) mod system_contrast;
 #[path = "../system_permissions/platform.rs"]
@@ -75,6 +100,8 @@ pub(crate) mod system_permissions;
 pub(crate) mod system_setup;
 #[path = "../telemetry/platform.rs"]
 pub(crate) mod telemetry;
+#[path = "../text_services/platform.rs"]
+pub(crate) mod text_services;
 #[path = "../undo_reopen/platform.rs"]
 pub(crate) mod undo_reopen;
 #[cfg(any(not(windows), test))]
@@ -96,3 +123,5 @@ pub(crate) use backend::*;
 pub(crate) fn gpui_window_handle(window: &gpui::Window) -> ardia_platform::HostWindowHandle {
     ardia_platform::HostWindowHandle::from_raw(window.window_handle().window_id().as_u64() as usize)
 }
+
+pub(crate) fn observe_screen_lock(_locked: impl Fn() + 'static) {}

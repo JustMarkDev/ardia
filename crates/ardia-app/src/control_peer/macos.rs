@@ -9,7 +9,7 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2_foundation::{NSData, NSNumber, NSString, NSURL};
 
-use super::{ControlPeer, PeerToken, Signer, developer_name};
+use crate::control_peer::{ControlPeer, PeerToken, Signer, developer_name};
 use crate::control_scope::PerScope;
 pub use own_code::{resolve_self, signed_for_distribution};
 
@@ -98,7 +98,7 @@ fn a_failed_lookup_with_a_null_pointer_is_an_unknown_peer_and_releases_nothing()
         before,
         "no wrapper is ever made for a null pointer"
     );
-    let unknown = super::ControlPeer::unknown(42);
+    let unknown = ControlPeer::unknown(42);
     assert_eq!(unknown.name(), "An unknown program");
 }
 
@@ -319,6 +319,6 @@ fn resolve_code_checked(code: &Owned, pid: i32) -> (ControlPeer, bool) {
     )
 }
 
-pub(super) fn own_executable() -> Option<String> {
+pub(crate) fn own_executable() -> Option<String> {
     None
 }

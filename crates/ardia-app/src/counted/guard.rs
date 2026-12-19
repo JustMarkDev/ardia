@@ -147,7 +147,7 @@ const REVIEWED: &[(&str, &str)] = &[
         "saved_history.rs restore_saved_history thread",
         "no-telemetry",
     ),
-    ("screen_lock.rs observe block", "per-event"),
+    ("platform/macos.rs observe_screen_lock block", "per-event"),
     ("scripting.rs ticks thread", "no-telemetry"),
     ("scripting/mac.rs install executor", "token-captured"),
     ("scroll_phase/macos/mod.rs install block", "per-event"),

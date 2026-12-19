@@ -1,8 +1,6 @@
 use crate::control_approvals::StoredApproval;
 
-#[cfg_attr(target_os = "macos", path = "macos.rs")]
-#[cfg_attr(target_os = "linux", path = "linux.rs")]
-mod backend;
+use crate::platform::control_peer as backend;
 
 pub use backend::*;
 
@@ -414,7 +412,7 @@ pub fn acts_for_others(path: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -658,7 +656,7 @@ mod tests {
         }
     }
 
-    pub(super) fn stored(key: &str, until: Option<f64>) -> StoredApproval {
+    pub(crate) fn stored(key: &str, until: Option<f64>) -> StoredApproval {
         StoredApproval {
             key: key.into(),
             name: "agent".into(),

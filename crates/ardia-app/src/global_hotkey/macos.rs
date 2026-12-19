@@ -9,8 +9,8 @@ use objc2_foundation::MainThreadMarker;
 
 mod search;
 
-use super::{Chord, wanted};
 use crate::coordinator::AppCoordinator;
+use crate::global_hotkey::{self, Chord, wanted};
 use crate::main_thread::mac::app_active;
 use ardia_state::shortcuts::ShiftLayer;
 use search::{HotKeyRole, HotKeys, WantedKeys, wanted_search};
@@ -115,7 +115,10 @@ pub fn live_shift_layer() -> ShiftLayer {
         layer
             .borrow_mut()
             .get_or_insert_with(|| {
-                super::main_keys_shift_layer(&live_layout(), &translated_layout(SHIFT_KEY_STATE))
+                global_hotkey::main_keys_shift_layer(
+                    &live_layout(),
+                    &translated_layout(SHIFT_KEY_STATE),
+                )
             })
             .clone()
     })
@@ -131,7 +134,7 @@ fn translated_layout(modifier_state: u32) -> Vec<Option<String>> {
     } else {
         (KEY_ACTION_DOWN, NO_DEAD_KEYS)
     };
-    let mut typed = vec![None; usize::from(super::LAYOUT_KEY_CODES)];
+    let mut typed = vec![None; usize::from(global_hotkey::LAYOUT_KEY_CODES)];
     if MainThreadMarker::new().is_none() && !cfg!(test) {
         return typed;
     }
@@ -419,7 +422,7 @@ fn register(hot_key: &mut HotKey, role: HotKeyRole, want: Option<Chord>) {
     hot_key.slot(role).registered = Some((chord, reference as usize));
 }
 
-pub(super) fn sync(coordinator: &AppCoordinator) {
+pub(crate) fn sync(coordinator: &AppCoordinator) {
     if MainThreadMarker::new().is_none() {
         return;
     }
@@ -445,7 +448,7 @@ pub fn window_cycle_key() -> Option<char> {
     chars.next().is_none().then_some(c)
 }
 
-pub(super) fn app_in_front() -> bool {
+pub(crate) fn app_in_front() -> bool {
     app_active()
 }
 

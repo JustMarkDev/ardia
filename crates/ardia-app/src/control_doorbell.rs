@@ -10,8 +10,7 @@ use crate::control_peer::{ControlPeer, HALF_HOUR_SECONDS, PeerToken, Policy};
 use crate::coordinator::AppCoordinator;
 
 mod coordinator;
-#[cfg_attr(target_os = "macos", path = "control_doorbell/macos.rs")]
-mod prompt;
+use crate::platform::doorbell_prompt as prompt;
 mod queue;
 mod transport;
 #[cfg(unix)]

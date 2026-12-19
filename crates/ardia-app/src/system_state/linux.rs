@@ -5,7 +5,7 @@ use std::os::unix::fs::FileExt;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use super::{MemoryPressure, SystemState};
+use crate::system_state::{MemoryPressure, SystemState};
 
 #[path = "linux/psi.rs"]
 mod psi;
@@ -14,7 +14,7 @@ use psi::{
     store_level, sync_sources, worse,
 };
 
-pub(super) const CAN_FORCE_LOW_POWER: bool = false;
+pub(crate) const CAN_FORCE_LOW_POWER: bool = false;
 const POWER_POLL_WAIT_MS: u64 = 5_000;
 
 pub fn trim_process_memory(_engine_trimmed: bool) {
@@ -306,7 +306,7 @@ impl Watcher {
     fn run(mut self) {
         loop {
             self.sample_psi();
-            if let Some(hub) = super::WATCH_HUB.get() {
+            if let Some(hub) = crate::system_state::WatchHub::existing() {
                 hub.refresh_with(read);
             }
             let deadline = Instant::now() + Duration::from_millis(self.next_timeout_ms());
@@ -451,7 +451,7 @@ impl Watcher {
     }
 }
 
-pub(super) fn start_notifications() -> bool {
+pub(crate) fn start_notifications() -> bool {
     let uevents = uevent_socket();
     let profile = open_profile();
     let psi: Vec<PsiSource> = own_pressure_files()
@@ -478,8 +478,8 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    use super::super::WatchHub;
     use super::*;
+    use crate::system_state::WatchHub;
 
     fn supply(root: &Path, name: &str, attributes: &[(&str, &str)]) {
         let dir = root.join(name);
@@ -780,7 +780,7 @@ mod tests {
                 supply(root, name, &[(key, value)]);
             }
             hub.refresh_with(snapshot);
-            let state = *hub.state.lock();
+            let state = hub.snapshot();
             seen.push((
                 state.on_battery,
                 state.low_battery(),

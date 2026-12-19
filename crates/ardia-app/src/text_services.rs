@@ -1,14 +1,9 @@
-use std::sync::Arc;
-
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui::App;
 use parking_lot::Mutex;
 
-use crate::coordinator::AppCoordinator;
-
-#[cfg_attr(target_os = "macos", path = "text_services/macos.rs")]
-mod platform;
+use crate::platform::text_services as platform;
 
 pub use platform::*;
 
@@ -74,7 +69,7 @@ fn apply(command: FieldCommand, cx: &mut App) {
     let _ = window.update(cx, |_, window, cx| window.dispatch_action(action, cx));
 }
 
-fn install_commands(cx: &mut App) {
+pub(crate) fn install_commands(cx: &mut App) {
     let (sender, receiver): (
         UnboundedSender<FieldCommand>,
         UnboundedReceiver<FieldCommand>,

@@ -1,6 +1,6 @@
 pub use desktop::DesktopSystem as PlatformSystem;
 
-pub(super) fn confirmed_default(_calls: &PlatformSystem) -> bool {
+pub(crate) fn confirmed_default(_calls: &PlatformSystem) -> bool {
     false
 }
 

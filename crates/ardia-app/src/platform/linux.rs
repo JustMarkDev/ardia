@@ -8,12 +8,16 @@ pub(crate) mod child_cpu;
 pub(crate) mod chromium_secrets;
 #[path = "../system_contrast/linux.rs"]
 pub(crate) mod contrast_portal;
+#[path = "../control_peer/linux.rs"]
+pub(crate) mod control_peer;
 #[path = "../system_contrast/desktop.rs"]
 pub(crate) mod desktop_contrast;
 #[path = "../library_actions/unix/linux.rs"]
 pub(crate) mod file_rename;
 #[path = "../hosted_desktop/linux.rs"]
 pub(crate) mod hosted_desktop;
+#[path = "../ipc/platform/linux.rs"]
+pub(crate) mod ipc_launch;
 #[path = "../system_probe/linux_login.rs"]
 pub(crate) mod linux_login;
 #[path = "../notifications/linux.rs"]
@@ -32,10 +36,14 @@ pub(crate) mod process_parent;
 pub(crate) mod program_layout;
 #[path = "../plugins/v3/safe_mode/platform.rs"]
 pub(crate) mod safe_mode;
+#[path = "../system_setup/linux.rs"]
+pub(crate) mod setup_driver;
 #[path = "../sync_engine/keys/linux.rs"]
 pub(crate) mod sync_keys;
 #[path = "../system_probe/linux.rs"]
 pub(crate) mod system_probe;
+#[path = "../system_state/linux.rs"]
+pub(crate) mod system_state;
 
 #[path = "../linux_update_kind.rs"]
 pub mod linux_update_kind;

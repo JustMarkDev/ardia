@@ -1,7 +1,7 @@
 use crate::adopt::{Choice, Dialog};
 use std::path::PathBuf;
 
-pub(in crate::adopt) fn cache_root(named: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
+pub(crate) fn cache_root(named: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
     Some(
         named("HOME")?
             .join("Library/Caches")
@@ -11,7 +11,7 @@ pub(in crate::adopt) fn cache_root(named: impl Fn(&str) -> Option<PathBuf>) -> O
     )
 }
 
-pub(in crate::adopt) fn executable_of(pid: u32) -> Option<PathBuf> {
+pub(crate) fn executable_of(pid: u32) -> Option<PathBuf> {
     let mut buffer = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
     let written = unsafe {
         libc::proc_pidpath(
@@ -27,7 +27,7 @@ pub(in crate::adopt) fn executable_of(pid: u32) -> Option<PathBuf> {
     String::from_utf8(buffer).ok().map(PathBuf::from)
 }
 
-pub(in crate::adopt) fn ask(dialog: &Dialog) -> Choice {
+pub(crate) fn ask(dialog: &Dialog) -> Choice {
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send};
@@ -60,7 +60,7 @@ pub(in crate::adopt) fn ask(dialog: &Dialog) -> Choice {
     }
 }
 
-pub(in crate::adopt) fn copy_text(text: &str) {
+pub(crate) fn copy_text(text: &str) {
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send};
@@ -75,7 +75,7 @@ pub(in crate::adopt) fn copy_text(text: &str) {
     }
 }
 
-pub(in crate::adopt) fn alert(title: &str, detail: &str) {
+pub(crate) fn alert(title: &str, detail: &str) {
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send};

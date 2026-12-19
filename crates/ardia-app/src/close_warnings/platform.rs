@@ -1,13 +1,14 @@
 use futures::channel::oneshot;
 
-use super::{AppCoordinator, CANCEL, Warning, WarningAnswer, WarningAsk, WarningKind};
+use crate::close_warnings::{CANCEL, Warning, WarningAnswer, WarningAsk, WarningKind};
+use crate::coordinator::AppCoordinator;
 
-pub(super) fn take_away(_request: u64) -> bool {
+pub(crate) fn take_away(_request: u64) -> bool {
     false
 }
 
 impl AppCoordinator {
-    pub(super) fn show_warning(
+    pub(crate) fn show_warning(
         &self,
         warning: &Warning,
         sheet_only: bool,

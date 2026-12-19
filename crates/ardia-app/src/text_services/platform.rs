@@ -1,7 +1,9 @@
-use super::{App, AppCoordinator, Arc};
+use crate::coordinator::AppCoordinator;
+use gpui::App;
+use std::sync::Arc;
 
 pub fn install(cx: &mut App, coordinator: Arc<AppCoordinator>) {
-    super::install_commands(cx);
+    crate::text_services::install_commands(cx);
     if coordinator.backend() == ardia_engine::EngineBackend::Linux {
         cx.set_global(ardia_ui::primitives::text_input::EngineClipboard(
             std::rc::Rc::new(move || {

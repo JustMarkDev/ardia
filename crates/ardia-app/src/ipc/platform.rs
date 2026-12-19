@@ -1,7 +1,6 @@
 use super::{AppCoordinator, ControlError};
 
-#[cfg_attr(target_os = "linux", path = "platform/linux.rs")]
-mod launch;
+use crate::platform::ipc_launch as launch;
 #[cfg(windows)]
 mod windows;
 

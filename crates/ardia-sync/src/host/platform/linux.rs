@@ -1,4 +1,4 @@
-use super::parse_linux_os_release;
+use super::os_release::parse_linux_os_release;
 
 pub(crate) fn os_label() -> Option<String> {
     if let Ok(contents) = std::fs::read_to_string("/etc/os-release")

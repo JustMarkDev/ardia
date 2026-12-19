@@ -13,12 +13,10 @@ pub enum Platform {
 
 impl Platform {
     pub const fn current() -> Self {
-        if cfg!(target_os = "macos") {
-            Platform::Mac
-        } else if cfg!(target_os = "windows") {
-            Platform::Windows
-        } else {
-            Platform::Linux
+        cfg_select! {
+            target_os = "macos" => Platform::Mac,
+            windows => Platform::Windows,
+            _ => Platform::Linux,
         }
     }
 

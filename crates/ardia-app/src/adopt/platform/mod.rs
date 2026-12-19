@@ -1,5 +1,4 @@
-#[cfg_attr(target_os = "macos", path = "macos.rs")]
-mod desktop;
+use crate::platform::adopt as desktop;
 
 #[cfg(unix)]
 #[path = "unix.rs"]

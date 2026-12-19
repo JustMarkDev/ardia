@@ -3,7 +3,7 @@ use std::cell::RefCell;
 use ardia_engine::NativeViewHandle;
 use serde_json::Value;
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(test)]
 mod inputs;
 #[cfg_attr(all(target_os = "macos", not(test)), path = "pick/macos.rs")]
 mod platform;

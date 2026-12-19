@@ -1,4 +1,4 @@
-use super::{Opening, Trashed};
+use crate::native_ui::{Opening, Trashed};
 
 #[cfg(any(test, unix))]
 #[path = "freedesktop.rs"]
@@ -15,7 +15,7 @@ pub(crate) mod recycle;
 #[cfg_attr(windows, path = "windows.rs")]
 mod os;
 
-pub(super) use os::{move_to_trash, open_file, reveal};
+pub(crate) use os::{move_to_trash, open_file, reveal};
 
 pub fn open_link(link: &str, background: bool) {
     if !background

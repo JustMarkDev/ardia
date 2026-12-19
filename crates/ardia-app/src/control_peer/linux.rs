@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
-use super::{
+use crate::control_peer::{
     BROWSER_EXECUTABLES, ControlPeer, PeerToken, start_time_in_stat, started_of, token_for,
 };
 use crate::control_scope::PerScope;
@@ -27,7 +27,7 @@ pub fn remember_own_executable() {
     own_executable();
 }
 
-pub(super) fn own_executable() -> Option<String> {
+pub(crate) fn own_executable() -> Option<String> {
     OWN_EXECUTABLE
         .get_or_init(|| {
             std::fs::read_link("/proc/self/exe")
@@ -167,7 +167,7 @@ fn same_file(running: &std::fs::File, path: &str) -> bool {
 }
 
 fn keyed_by_its_file(path: &str) -> bool {
-    !super::acts_for_others(path)
+    !crate::control_peer::acts_for_others(path)
         && !own_executable().is_some_and(|own| launched_from_own_install(&own, path))
 }
 
@@ -229,7 +229,7 @@ pub(super) fn copies_a_runner(
             let path = entry.path();
             let Some(candidate) = path
                 .to_str()
-                .filter(|candidate| super::acts_for_others(candidate))
+                .filter(|candidate| crate::control_peer::acts_for_others(candidate))
             else {
                 return false;
             };

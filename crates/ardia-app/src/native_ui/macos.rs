@@ -407,14 +407,14 @@ pub fn popup(
         menu.popUpMenuPositioningItem_atLocation_inView(None, NSEvent::mouseLocation(), None);
     }
     let on_close = CHOSEN.with(Cell::get);
-    super::after_menu_actions(
+    crate::native_ui::after_menu_actions(
         move |read| crate::counted::main_queue::later_under(token, Duration::ZERO, read),
         Box::new(move || {
             let chosen = CHOSEN.with(Cell::get);
             if on_close < 0 && chosen >= 0 {
-                ardia_telemetry::counts::count(super::PICKS_AFTER_CLOSE);
+                ardia_telemetry::counts::count(crate::native_ui::PICKS_AFTER_CLOSE);
             }
-            answer(super::picked(&ids, chosen))
+            answer(crate::native_ui::picked(&ids, chosen))
         }),
     );
 }
@@ -444,11 +444,11 @@ pub fn file_icon_png(path: &str, points: f64) -> Option<Vec<u8>> {
     Some(png.to_vec())
 }
 
-pub fn move_to_trash(path: &str) -> super::Trashed {
+pub fn move_to_trash(path: &str) -> crate::native_ui::Trashed {
     let manager = NSFileManager::defaultManager();
     let ns_path = NSString::from_str(path);
     if !manager.fileExistsAtPath(&ns_path) {
-        return super::Trashed::NotMoved;
+        return crate::native_ui::Trashed::NotMoved;
     }
     let url = NSURL::fileURLWithPath(&ns_path);
     let mut landed: Option<Retained<NSURL>> = None;
@@ -456,9 +456,9 @@ pub fn move_to_trash(path: &str) -> super::Trashed {
         .trashItemAtURL_resultingItemURL_error(&url, Some(&mut landed))
         .is_err()
     {
-        return super::Trashed::NotMoved;
+        return crate::native_ui::Trashed::NotMoved;
     }
-    super::Trashed::Moved {
+    crate::native_ui::Trashed::Moved {
         landed: landed
             .and_then(|landed| landed.path())
             .map(|path| std::path::PathBuf::from(path.to_string())),

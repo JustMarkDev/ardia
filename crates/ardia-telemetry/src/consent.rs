@@ -152,20 +152,20 @@ pub(crate) fn publish_period_in(scope: &Scope, sharing: bool, epoch: Option<&str
 }
 
 pub fn engine_clock_ms() -> i64 {
-    #[cfg(target_os = "macos")]
-    {
-        let mut time = libc::timespec {
-            tv_sec: 0,
-            tv_nsec: 0,
-        };
-        let status = unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut time) };
-        if status != 0 {
-            return i64::MAX;
+    cfg_select! {
+        target_os = "macos" => {
+            let mut time = libc::timespec {
+                tv_sec: 0,
+                tv_nsec: 0,
+            };
+            let status = unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut time) };
+            if status != 0 {
+                return i64::MAX;
+            }
+            time.tv_sec * 1_000 + time.tv_nsec / 1_000_000
         }
-        time.tv_sec * 1_000 + time.tv_nsec / 1_000_000
+        _ => crate::ids::now_ms(),
     }
-    #[cfg(not(target_os = "macos"))]
-    crate::ids::now_ms()
 }
 
 pub fn consent_for_engine_count(at: f64) -> Option<Consent> {

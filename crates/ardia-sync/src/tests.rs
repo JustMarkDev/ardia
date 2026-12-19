@@ -1430,20 +1430,23 @@ fn windows_and_linux_os_version_helpers_format_cleanly() {
         );
     }
     assert_eq!(
-        super::host::parse_linux_os_release(
+        super::host::os_release::parse_linux_os_release(
             "NAME=\"Ubuntu\"\nPRETTY_NAME=\"Ubuntu 24.04.1 LTS\"\n"
         ),
         Some("Linux (Ubuntu 24.04.1 LTS)".to_owned())
     );
     assert_eq!(
-        super::host::format_linux_os_label("Linux Mint 22"),
+        super::host::os_release::format_linux_os_label("Linux Mint 22"),
         "Linux Mint 22"
     );
     assert_eq!(
-        super::host::parse_linux_os_release("NAME=Arch Linux\n"),
+        super::host::os_release::parse_linux_os_release("NAME=Arch Linux\n"),
         Some("Linux (Arch Linux)".to_owned())
     );
-    assert_eq!(super::host::parse_linux_os_release("ID=custom\n"), None);
+    assert_eq!(
+        super::host::os_release::parse_linux_os_release("ID=custom\n"),
+        None
+    );
 }
 
 #[test]

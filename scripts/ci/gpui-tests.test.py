@@ -536,6 +536,13 @@ class DiscoveryTest(unittest.TestCase):
         self.assertTrue(gpui.is_selected(
             selectors, "ardia_app", "plugins::v3::host::process::os::tests::pathext_decides_which_extensions_windows_can_launch",
         ))
+        for test in (
+            "platform::backend::system_state::this_windows_pc_reports_its_memory",
+            "platform::doorbell_prompt::tests::the_desktop_prompt_offers_the_mac_choices_with_the_last_one_as_cancel",
+            "platform::native_shell::tests::windows::a_failed_com_start_never_leaves_an_apartment_it_never_entered",
+            "platform::native_shell::helpers::tests::a_helper_no_thread_could_watch_is_reaped_where_it_was_started",
+        ):
+            self.assertTrue(gpui.is_selected(selectors, "ardia_app", test), test)
         self.assertFalse(gpui.is_selected(selectors, "ardia_app", "race_lab::wakes::wakes_once"))
 
     def test_discovers_macos_modules_and_direct_tests(self):
@@ -573,7 +580,7 @@ class DiscoveryTest(unittest.TestCase):
         ))
         self.assertTrue(gpui.is_selected(
             app_selectors, "ardia_app",
-            "control_peer::backend::a_failed_lookup_with_a_null_pointer_is_an_unknown_peer_and_releases_nothing",
+            "platform::control_peer::a_failed_lookup_with_a_null_pointer_is_an_unknown_peer_and_releases_nothing",
         ))
         self.assertTrue(gpui.is_selected(
             app_selectors, "integration", "macos_integration::private_pasteboard::concealed_type",
@@ -587,7 +594,15 @@ class DiscoveryTest(unittest.TestCase):
             ("ardia_app", "platform::bundle_icon::tests::a_bare_flag_repair_clears_only_the_flag_and_never_while_an_icon_file_exists"),
             ("ardia_app", "platform::update_prewarm::tests::spawning_after_stop_starts_nothing"),
             ("ardia_app", "cli::platform::prewarm_env_is_read_once_from_the_launch_environment"),
-            ("ardia_app", "gpu_access::platform::helper_exit_wakes_the_gpu_check"),
+            ("ardia_app", "platform::gpu_access::helper_exit_wakes_the_gpu_check"),
+            ("ardia_app", "platform::global_hotkey::tests::wanted_keys_stay_until_settings_profiles_or_activation_change"),
+            ("ardia_app", "platform::menu_catalog::tests::the_bar_lists_commands_actions_and_one_row_for_each_built_menu"),
+            ("ardia_app", "platform::native_ui::file_icon_tests::a_file_icon_is_drawn_as_png_bytes"),
+            ("ardia_app", "platform::native_shell::links::tests::hands_web_and_mail_links_to_the_desktop"),
+            ("ardia_app", "platform::scroll_bars::tests::choosing_thin_makes_nsscroller_prefer_overlay_and_system_gives_it_back"),
+            ("ardia_app", "platform::symbols::tests::renders_system_symbols_as_png"),
+            ("ardia_app", "platform::system_state::this_mac_reports_its_memory"),
+            ("ardia_app", "platform::text_services::mac::word_tests::double_click_takes_appkit_s_word"),
             ("ardia_app", "menu_bridge::native::tests::a_focused_page_never_takes_the_old_apps_reserved_shortcuts"),
             ("ardia_app", "menu_bridge::native::the_menu_does_not_queue_work_for_an_unloaded_extension_list"),
             ("ardia_app", "native_messaging::tests::macos::mac_sync_repairs_an_owned_group_writable_hosts_directory"),
@@ -2198,7 +2213,7 @@ class RunnerTest(unittest.TestCase):
         names = sorted(path.stem for path in directory.glob("*.rs") if path.name != "main.rs")
         self.assertEqual(len(names), 10)
         self.assertEqual(list(gpui.MACOS_APP_CASES), names)
-        dispatch = (directory / "main.rs").read_text()
+        dispatch = (directory / "cases/mod.rs").read_text()
         self.assertCountEqual(re.findall(r'Some\("(\w+)"\) => \1::run\(\)', dispatch), names)
         target = ("ardia-app", "macos_harnesses")
         exe = Path(sys.executable)

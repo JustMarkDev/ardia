@@ -8,8 +8,8 @@ pub fn live_shift_layer() -> ShiftLayer {
     ShiftLayer::us()
 }
 
-pub(super) fn app_in_front() -> bool {
+pub(crate) fn app_in_front() -> bool {
     true
 }
 
-pub(super) fn sync(_: &AppCoordinator) {}
+pub(crate) fn sync(_: &AppCoordinator) {}

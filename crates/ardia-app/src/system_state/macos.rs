@@ -4,9 +4,9 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool};
 use objc2::{class, msg_send};
 
-use super::{MemoryPressure, SystemState};
+use crate::system_state::{MemoryPressure, SystemState};
 
-pub(super) const CAN_FORCE_LOW_POWER: bool = true;
+pub(crate) const CAN_FORCE_LOW_POWER: bool = true;
 
 unsafe extern "C" {
     fn malloc_zone_pressure_relief(zone: *mut c_void, goal: usize) -> usize;
@@ -219,19 +219,19 @@ unsafe extern "C" {
 }
 
 extern "C" fn refresh_from_source(_context: *mut c_void) {
-    if let Some(hub) = super::WATCH_HUB.get() {
+    if let Some(hub) = crate::system_state::WatchHub::existing() {
         hub.refresh_with(read);
     }
 }
 
-pub(super) fn start_notifications() -> bool {
+pub(crate) fn start_notifications() -> bool {
     let queue =
         unsafe { dispatch_queue_create(c"com.ardia.system-state".as_ptr(), std::ptr::null()) };
     if queue.is_null() {
         return false;
     }
     let power_block = block2::RcBlock::new(|_token: i32| {
-        if let Some(hub) = super::WATCH_HUB.get() {
+        if let Some(hub) = crate::system_state::WatchHub::existing() {
             hub.refresh_with(read);
         }
     });

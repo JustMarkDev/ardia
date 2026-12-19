@@ -6,8 +6,7 @@ use super::table::{SocketMethod, method};
 use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;
 
-#[cfg_attr(target_os = "macos", path = "menus/macos.rs")]
-pub mod catalog;
+pub use crate::platform::menu_catalog as catalog;
 
 pub const NO_SUCH_MENU: &str = "There's no open menu with that id; menus.open lists them.";
 pub const PRIVATE_WINDOW_OPEN: &str =

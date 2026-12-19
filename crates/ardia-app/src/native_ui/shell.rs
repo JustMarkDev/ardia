@@ -2,8 +2,7 @@ use std::path::Path;
 
 use super::Trashed;
 
-#[cfg_attr(target_os = "macos", path = "shell/macos.rs")]
-mod platform;
+use crate::platform::native_shell as platform;
 
 #[cfg(not(target_os = "macos"))]
 pub use platform::open_link;

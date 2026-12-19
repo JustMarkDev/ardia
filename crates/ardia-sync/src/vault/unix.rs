@@ -4,7 +4,7 @@ use super::{ICLOUD_SUFFIX, NewFolderError, Vault, is_dir, missing};
 use ardia_fs::{atomic, beneath::Folder, file_coordination, posix};
 use ardia_state::sync_engine::{TransportError, sync_core::vault};
 use std::os::fd::{AsRawFd, OwnedFd};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Identity {
@@ -60,16 +60,6 @@ fn is_empty(folder: &OwnedFd) -> bool {
     empty
 }
 
-fn replacement_folder(_parent: &Path) -> Option<PathBuf> {
-    #[cfg(target_os = "macos")]
-    if let Some(found) = super::macos::replacement_folder(_parent.to_str()?) {
-        return Some(found);
-    }
-    let staging = std::env::temp_dir().join(format!(".ardia-sync-new-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir(&staging).ok()?;
-    Some(staging)
-}
-
 impl Vault {
     pub(super) fn open_chain(&self) -> std::io::Result<Folder> {
         Folder::open_chosen(&self.folder)?.folder_at(self.keys.chain_tag())
@@ -101,7 +91,7 @@ impl Vault {
         if RENAME_UNSUPPORTED.with(std::cell::Cell::get) {
             return self.create_chain_in_place();
         }
-        let Some(staging) = replacement_folder(&parent) else {
+        let Some(staging) = crate::vault_cloud::replacement_folder(&parent) else {
             return self.create_chain_in_place();
         };
         let staged = staging.join(name);

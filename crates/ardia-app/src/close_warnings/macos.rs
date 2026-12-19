@@ -1,21 +1,15 @@
 use ardia_engine::macos::dialogs::Alert;
 use futures::channel::oneshot;
 
-use super::{AppCoordinator, CANCEL, NO_SHEET, Warning, WarningAnswer, WarningAsk};
+use crate::close_warnings::{CANCEL, NO_SHEET, Warning, WarningAnswer, WarningAsk};
+use crate::coordinator::AppCoordinator;
 
-impl WarningAsk {
-    fn showing(&self, request: Option<u64>) {
-        self.0
-            .store(request.unwrap_or(0), std::sync::atomic::Ordering::Release);
-    }
-}
-
-pub(super) fn take_away(request: u64) -> bool {
+pub(crate) fn take_away(request: u64) -> bool {
     request != 0 && request != NO_SHEET && Alert::take_away(request).is_ok()
 }
 
 impl AppCoordinator {
-    pub(super) fn show_warning(
+    pub(crate) fn show_warning(
         &self,
         warning: &Warning,
         sheet_only: bool,

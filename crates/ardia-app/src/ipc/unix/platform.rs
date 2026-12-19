@@ -1,4 +1,4 @@
-use super::Access;
+use crate::ipc::socket::Access;
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -15,15 +15,15 @@ pub fn clear(_: std::os::raw::c_int) -> bool {
     false
 }
 
-pub(super) fn ignores_ownership(_: std::os::raw::c_int) -> Option<bool> {
+pub(crate) fn ignores_ownership(_: std::os::raw::c_int) -> Option<bool> {
     Some(false)
 }
 
-pub(super) fn repair_owned_lock_mode(_path: &Path) -> bool {
+pub(crate) fn repair_owned_lock_mode(_path: &Path) -> bool {
     false
 }
 
-pub(super) fn peer_uid(stream: &UnixStream) -> Option<libc::uid_t> {
+pub(crate) fn peer_uid(stream: &UnixStream) -> Option<libc::uid_t> {
     let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
     let mut length = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
     let got = unsafe {

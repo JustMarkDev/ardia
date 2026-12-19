@@ -66,11 +66,11 @@ unsafe fn ns_string(text: &str) -> *mut AnyObject {
     unsafe { msg_send![class!(NSString), stringWithUTF8String: text.as_ptr()] }
 }
 
-pub(super) fn render(request: &SymbolRequest<'_>) -> Option<Vec<u8>> {
+pub(crate) fn render(request: &SymbolRequest<'_>) -> Option<Vec<u8>> {
     autoreleasepool(|_| unsafe { draw(request) })
 }
 
-pub(super) fn mask(raster: &SymbolRaster<'_>, fit: f32) -> Option<SymbolMask> {
+pub(crate) fn mask(raster: &SymbolRaster<'_>, fit: f32) -> Option<SymbolMask> {
     autoreleasepool(|_| unsafe { draw_mask(raster, fit) })
 }
 
@@ -261,7 +261,7 @@ pub fn image_view_ink_width(
         });
         let _: () = msg_send![rep, release];
         let _: () = msg_send![view, release];
-        super::ink_width(&alpha?, wide, raster.scale)
+        crate::symbols::ink_width(&alpha?, wide, raster.scale)
     })
 }
 

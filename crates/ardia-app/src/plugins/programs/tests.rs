@@ -2,7 +2,7 @@ use super::*;
 #[cfg(unix)]
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 pub use super::os::ardia_launcher::fixtures as launcher_fixtures;
 
 pub struct Scratch {

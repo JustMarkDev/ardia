@@ -21,9 +21,11 @@ use windows_sys::Win32::System::Threading::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::DEVICE_NOTIFY_CALLBACK;
 
-use super::{MemoryPressure, SystemState, windows_memory_pressure, windows_power_state};
+use crate::system_state::{
+    MemoryPressure, SystemState, windows_memory_pressure, windows_power_state,
+};
 
-pub(super) const CAN_FORCE_LOW_POWER: bool = false;
+pub(crate) const CAN_FORCE_LOW_POWER: bool = false;
 
 const NORMAL_MEMORY_RECHECK_SECS: i64 = 60;
 const ELEVATED_MEMORY_RECHECK_SECS: i64 = 30;
@@ -96,7 +98,7 @@ unsafe extern "system" fn power_callback(
     _kind: u32,
     _setting: *const c_void,
 ) -> u32 {
-    if let Some(hub) = super::WATCH_HUB.get() {
+    if let Some(hub) = crate::system_state::WatchHub::existing() {
         hub.refresh_with(read);
     }
     ERROR_SUCCESS
@@ -108,9 +110,9 @@ unsafe extern "system" fn memory_wait_callback(
     _wait: PTP_WAIT,
     _result: u32,
 ) {
-    let pressure = if let Some(hub) = super::WATCH_HUB.get() {
+    let pressure = if let Some(hub) = crate::system_state::WatchHub::existing() {
         hub.refresh_with(read);
-        hub.state.lock().memory_pressure
+        hub.snapshot().memory_pressure
     } else {
         MemoryPressure::Normal
     };
@@ -152,7 +154,7 @@ pub fn read() -> SystemState {
     }
 }
 
-pub(super) fn start_notifications() -> bool {
+pub(crate) fn start_notifications() -> bool {
     let Some(low) = low_memory_handle() else {
         return false;
     };

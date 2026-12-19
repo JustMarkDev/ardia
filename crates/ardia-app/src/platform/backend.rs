@@ -7,11 +7,15 @@ pub(crate) mod child_counters;
 pub(crate) mod child_cpu;
 #[path = "../import_readers/chromium_secrets/platform.rs"]
 pub(crate) mod chromium_secrets;
+#[path = "../control_peer/backend.rs"]
+pub(crate) mod control_peer;
 #[cfg(test)]
 #[path = "../system_contrast/desktop.rs"]
 mod desktop_contrast;
 #[path = "../hosted_desktop/platform.rs"]
 pub(crate) mod hosted_desktop;
+#[path = "../ipc/platform/launch.rs"]
+pub(crate) mod ipc_launch;
 #[cfg(test)]
 #[path = "../system_probe/linux_login.rs"]
 pub(crate) mod linux_login;
@@ -36,6 +40,8 @@ pub(crate) mod safe_mode;
 pub(crate) mod sync_keys;
 #[path = "../system_probe/platform.rs"]
 pub(crate) mod system_probe;
+#[path = "../system_state/platform.rs"]
+pub(crate) mod system_state;
 
 pub(crate) use crate::boot::platform as launch;
 

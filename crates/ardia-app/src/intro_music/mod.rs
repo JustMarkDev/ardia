@@ -1,7 +1,6 @@
 use std::f64::consts::PI;
 
-#[cfg_attr(target_os = "macos", path = "macos.rs")]
-mod platform;
+use crate::platform::intro_music as platform;
 
 pub use platform::{set_muted, stop};
 

@@ -1,4 +1,4 @@
-use super::{ControlPeer, PeerToken};
+use crate::control_peer::{ControlPeer, PeerToken};
 
 pub fn alive(_: &PeerToken) -> bool {
     false
@@ -12,7 +12,7 @@ pub fn resolve_self() -> ControlPeer {
     ControlPeer::unknown(std::process::id() as i32)
 }
 
-pub(super) fn own_executable() -> Option<String> {
+pub(crate) fn own_executable() -> Option<String> {
     None
 }
 
