@@ -4,8 +4,9 @@ set -euo pipefail
 usage="usage: [ARDIA_ARCH=arm64|x86_64] scripts/release/package.sh <dist> <version> <identity> [--zip-only|--dmg-only]  (the update zip and the signed DMG of <dist>/export/Ardia.app, named Ardia-<version>-x86_64 for the Intel app)"
 dist="${1:?$usage}"
 version="${2:?$usage}"
-identity="${3:?$usage}"
+identity="${3:-}"
 mode="${4:-all}"
+[ "$mode" = --zip-only ] || : "${identity:?$usage}"
 case "$mode" in all | --zip-only | --dmg-only) ;; *) echo "error: unknown mode $mode ($usage)" >&2; exit 1 ;; esac
 . "$(dirname "$0")/lib.sh"
 . "$root/scripts/lib/hdiutil.sh"

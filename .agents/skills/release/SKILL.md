@@ -406,7 +406,7 @@ onto the published feed, creates the release as latest with the DMG, zip and app
 `releases/latest/download/appcast.xml` and `https://ardia.dev/appcast.xml` list the version, and updates the tap when it has `HOMEBREW_TAP_TOKEN` (else run `update-tap.sh <version>`). Locally:
 `git tag v<version> && git push origin main v<version>`, then `.claude/skills/release/scripts/publish.sh <version>`.
 The release also ships up to three Sparkle deltas (`Ardia<build>-<earlier build>.delta`) that `appcast.sh` builds
-from the newest earlier zips; when none come out the sign job warns and the release goes on, so mention it in the
+from the newest earlier zips; when none come out the appcast job warns and the release goes on, so mention it in the
 report (`.agents/guides/releasing-reference.md` › Deltas). `publish.sh` stops when the live feed is listed but won't download, and when the
 latest stable has no `appcast.xml` unless `PUBLISH_NEW_FEED=1`. If it stops on a missing feed, re-upload the last good
 `appcast.xml` (the last publishing run's `release` artifact) to the latest stable release with
@@ -416,7 +416,7 @@ It holds the `release-lock` branch while it publishes, so
 it refuses to run alongside another publish, local or CI, naming the holder; `--break-lock` clears a lock older than
 2 h left by a publish that died. Every Mac build hands off its unsigned archive to a fresh `macos-26` runner.
 Only `sign-package` and `intel-sign-package` receive Developer ID and notary credentials.
-Only `appcast-deltas` and `intel-sign-package` receive `SPARKLE_ED_PRIVATE_KEY`.
+Only `appcast-deltas` and `intel-appcast-deltas` receive `SPARKLE_ED_PRIVATE_KEY`.
 These jobs never restore build caches or run Cargo.
 Launch checks run on separate runners (`.agents/guides/releasing-reference.md` › CI releases).
 

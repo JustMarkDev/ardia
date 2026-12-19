@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-usage="usage: scripts/lib/export-developer-id.sh <archived Ardia.app> <exported Ardia.app> <provisioning profile> <entitlements> <identity> <bundle id>"
+usage="usage: scripts/lib/export-developer-id.sh <archived Ardia.app> <exported Ardia.app> <provisioning profile> <entitlements> <identity> <bundle id> [release dist]"
 source_app="${1:?$usage}"
 app="${2:?$usage}"
 profile="${3:?$usage}"
@@ -59,12 +59,22 @@ mkdir -p "$(dirname "$app")"
 ditto "$source_app" "$app"
 cp "$profile" "$app/Contents/embedded.provisionprofile"
 while IFS= read -r -d '' code; do
+  if [ -n "${7:-}" ]; then
+    case "$code" in
+      "$app/Contents/Frameworks/libardia_translate.dylib"|"$app/Contents/Frameworks/libardia_popovers.dylib") continue ;;
+      "$app/Contents/Frameworks/Sparkle.framework"|"$app/Contents/Frameworks/Sparkle.framework/"*) ;;
+      *) die "unexpected nested code in the archive: $code" ;;
+    esac
+  fi
   id="$(identifier "$code")"
   [ -n "$id" ] || die "$code isn't signed"
   sign --preserve-metadata=identifier,entitlements,flags,runtime -r="$(requirement "$id")" "$code"
 done < <(find "$app/Contents" -depth -not -path "*/Chromium Framework.framework/*" -not -name "Chromium Framework.framework" \
   \( -type d \( -name "*.xpc" -o -name "*.app" -o -name "*.appex" -o -name "*.framework" -o -name "*.plugin" \) \
   -o -type f \( -name "*.dylib" -o -path "*.framework/Versions/*/Autoupdate" \) \) -print0)
+if [ -n "${7:-}" ]; then
+  bash "$(dirname "$0")/../release/prepare-export.sh" "$7" "$app" "$identity"
+fi
 sign --options runtime --entitlements "$work/app.entitlements" -r="$(requirement "$bundle_id")" "$app"
 codesign --verify --strict "$app"
 echo "exported $app with $(basename "$profile") ($app_id)"

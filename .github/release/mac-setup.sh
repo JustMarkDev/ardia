@@ -13,6 +13,7 @@ start_rustup() {
 start_bg() {
   local name="$1"
   shift
+  mkdir -p "$prep"
   nohup bash -s "$prep/$name.rc" "$@" >"$prep/$name.out" 2>"$prep/$name.log" <<'RUN' &
     status=$1
     shift

@@ -43,7 +43,7 @@ const runCheck = (script, setup) => {
   }
 };
 
-for (const name of ["build", "intel-build", "sign-package", "appcast-deltas", "intel-sign-package"]) {
+for (const name of ["build", "intel-build", "sign-package", "appcast-deltas", "intel-sign-package", "intel-appcast-deltas"]) {
   test(`${name} passes the clean-tree check with an explicit gpui_ref checked out into gpui/`, () => {
     const result = runCheck(checkFor(name), (workspace) => {
       repo(join(workspace, "gpui"));

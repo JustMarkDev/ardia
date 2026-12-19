@@ -21,6 +21,7 @@ binary_uuids="$(dwarfdump --uuid "$app/Contents/MacOS/Ardia" | awk '{ print $2 }
 dsym_uuids="$(dwarfdump --uuid "$dsym/Contents/Resources/DWARF/Ardia" | awk '{ print $2 }' | sort)"
 [ -n "$binary_uuids" ] && [ "$binary_uuids" = "$dsym_uuids" ] || die "the dSYM ($dsym_uuids) isn't the executable's ($binary_uuids)"
 
+[ "${3:-}" != --developer-id ] || exit 0
 echo "==> Sign ad hoc (the sign phase signs it Developer ID)"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app" || die "the archived GPUI app doesn't verify"

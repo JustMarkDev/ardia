@@ -91,7 +91,7 @@ every copy on Stable sees only stable items. A copy on Nightly allows `nightly` 
   it to the new latest release with `gh release upload v<version> -R ardia-browser/ardia --clobber appcast-x86_64.xml`.
   When the only usable copy predates later Intel publishes, restoring it leaves their updates out of the feed: the
   next Intel publish merges onto it, but builds that only those missing items listed are gone from it. Never use
-  the `intel-release` artifact: `intel-sign-package` makes it before `publish` merges the live feed, so it lacks the
+  the `intel-release` artifact: `intel-appcast-deltas` makes it before `publish` merges the live feed, so it lacks the
   updates published since. An
   Intel publish never falls back to an older stable's feed on its own: when the latest release has no
   `appcast-x86_64.xml` but an older stable does, it stops until the feed is restored there, or until
@@ -396,23 +396,25 @@ Engine CI has published the engine and merged its `engine-tables/*` PR if `engin
   proves native sync ran.
 - **build** and **intel-build** compile in parallel on Blacksmith without signing credentials. Each hashes the
   active GPUI checkout's lockfile and toolchain. Only releases dispatched on `main` write the shared cache.
-  Other refs can restore it and save under their own scope. Both builds upload
-  `Ardia.xcarchive` with its dSYMs and `provenance.txt` in uncompressed tar files to keep symlinks and executable
-  bits intact. The `unsigned-arm64` and `unsigned-x86_64` artifacts expire after three days.
+  Other refs can restore it and save under their own scope. While saving the cache, both jobs pack
+  `Ardia.xcarchive` with its dSYMs and `provenance.txt` into `build.tar.zst`. The signing runner
+  accepts legacy plain tar and caps zstd output at 4 GiB before validating members. The `unsigned-arm64` and `unsigned-x86_64` artifacts expire after three days.
 - **sign-package** and **intel-sign-package** run on fresh GitHub `macos-26` machines. Each reads the port commit
   as data, validates the archive with `.github/release/unpack-build.py`, checks the port, engine key and target
   architecture, then finishes the archive with the pinned Sparkle SDK. `ARDIA_ARCH` selects the target, including
   the Intel feed and symbol filenames on Apple Silicon. The depth-one sparse checkout includes the engine key's
   inputs and both engine tables. A different port needs an unfiltered depth-one refetch so Git has its blobs
   even when the release checkout omitted them. Neither job restores build caches or runs Cargo.
+  The CI archive stays unsigned until export. Only the pinned Sparkle framework supplies existing signing
+  metadata. Export signs Chromium and the Swift libraries before sealing the app. Local archives keep their ad-hoc signatures.
   Only these two jobs receive Developer ID and notary credentials. They pack symbols in
-  parallel with DMG creation and notarization, submit the signed DMG once, staple the DMG and exported app, then make
-  the ZIP. `sign-package` uploads `release-zip`, `release-dmg`, `release-symbols` and `release-meta` immediately so
-  `gpui-invariants`, `gpui-smoke` and `appcast-deltas` start in parallel. `intel-sign-package` prefetches earlier
-  Intel ZIPs during notarization and generates `appcast-x86_64.xml` inline. Only dry runs may omit notary credentials.
-- **appcast-deltas** uses `release-zip` and the exact base feed and notes from `release-meta` on
-  `macos-26`. It uploads the arm64 deltas, `appcast.xml`, notes and provenance as `release`.
-  Only this job and `intel-sign-package` receive `SPARKLE_ED_PRIVATE_KEY`.
+  parallel with DMG creation and notarization, submit the signed DMG once, staple the DMG and exported app, then remove
+  credentials and check the DMG while creating and checking the ZIP. `sign-package` uploads `release-zip`, `release-dmg`, `release-symbols` and `release-meta` immediately so
+  `gpui-invariants`, `gpui-smoke` and `appcast-deltas` start in parallel. Only dry runs may omit notary credentials.
+- **appcast-deltas** and **intel-appcast-deltas** use each target's signed ZIP, base feed and notes on
+  `macos-26`. Only these jobs receive `SPARKLE_ED_PRIVATE_KEY`. The Intel job runs alongside `intel-launch`
+  and carries the checked DMG from `intel-release-meta` into `intel-release` with the verified feed,
+  deltas, release notes and provenance. The Apple Silicon job uploads the feed, deltas, notes and provenance as `release`.
   `signing.sh cleanup` runs even on failure, before uploads. Package checks verify the layout, signatures and
   tickets on the DMG and ZIP app for notarized builds. Sparkle checks verify the ZIP and every delta against
   the public key in the app. Signed release artifacts stay available for 14 days.
@@ -420,7 +422,7 @@ Engine CI has published the engine and merged its `engine-tables/*` PR if `engin
   **gpui-update-smoke** runs once **appcast-deltas** finishes `appcast.xml` and deltas. **intel-launch** checks the
   Intel build under Rosetta or verifies its slice when unavailable.
 - **publish** requires the Apple Silicon packages, **appcast-deltas**, all three smoke and invariant jobs and both checks, or a verified
-  promotion. It publishes Intel assets after Apple Silicon when **intel-sign-package** and **intel-launch** passed
+  promotion. It publishes Intel assets after Apple Silicon when **intel-sign-package**, **intel-appcast-deltas** and **intel-launch** passed
   or the promoted run includes Intel. An invalid Intel artifact fails dry-run validation. A failed Intel upload leaves the
   Apple Silicon release live. Before creating anything, `publish.sh` refuses a build that isn't
   above every other build in the merged feed, and a stable whose version isn't above the
@@ -564,7 +566,7 @@ releases (`v<version>`, nightlies included) as well as the `engine-*` ones, newe
 straight to one. `release.sh` packs `Ardia.app.dSYM` from the archive's `dSYMs` through `scripts/lib/pack-symbols.sh
 --app` after `verify.sh`, and refuses an app whose executable's UUID no dSYM in the archive carries. `publish.sh`
 uploads the two files and refuses a `dist` that lacks either one, dry runs included. A local release always has them. In
-CI the build job's `build.tar` carries the whole `Ardia.xcarchive`, dSYMs included, `unpack-build.py` keeps them, the
+CI the build job's `build.tar.zst` carries the whole `Ardia.xcarchive`, dSYMs included, `unpack-build.py` keeps them, the
 signing job packs the pair, checks both exist and uploads them in `release-symbols` or `intel-release-symbols`, and the publish job checks them again
 after the download, before it tags; `scripts/symbolicate-crash.test.mjs` fails if that chain loses them. Releases from
 before the app's symbols were uploaded have none: the build artifact that held their archive has expired. Their

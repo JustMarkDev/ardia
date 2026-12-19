@@ -1015,7 +1015,7 @@ test("appcast generation and Intel launch check out their scripts without build 
     "scripts/lib/launchservices.sh", "scripts/release/lib.sh", "scripts/release/keychains.sh",
     "scripts/release/sparkle.sh", "scripts/release/sparkle-delta.sh", "scripts/release/appcast.sh",
   ];
-  assert.deepEqual(selected("appcast-deltas", [...sparkle, ...excluded]), sparkle);
+  for (const id of ["appcast-deltas", "intel-appcast-deltas"]) assert.deepEqual(selected(id, [...sparkle, ...excluded]), sparkle);
   const intelLaunchCheckout = checkout("intel-launch");
   assert.equal(intelLaunchCheckout.with.filter, "blob:none");
   assert.equal(intelLaunchCheckout.with["fetch-depth"], 1);
@@ -1029,6 +1029,16 @@ test("appcast generation and Intel launch check out their scripts without build 
   assert.deepEqual(selected("intel-launch", [...launch, ...excluded]), launch);
 });
 
+test("Mac release checkouts omit unrelated media and restore referenced videos before building", (t) => {
+  const { jobs } = YAML.parse(workflow("release.yml"));
+  const selected = sparseSelection(t, (id) => jobs[id].steps.find((s) => s.uses?.startsWith("actions/checkout@")).with);
+  const required = ["Cargo.toml", "rust-toolchain.toml", ".github/release/pack-build.sh", "scripts/release.sh", "apps/site/src/content/release-notes/0.2.46.md", "apps/browser/official-plugins.json", ...embeddedInputs().inputs.flatMap((input) => input.reads)];
+  for (const id of ["build", "intel-build"]) {
+    assert.deepEqual(selected(id, [...required, "apps/videos/test.mp4", "apps/site/public/release-videos/release-0246.mp4"]), required);
+    assert.equal(jobs[id].steps[2].run, jobs["sign-package"].steps[2].run);
+  }
+});
+
 test("Mac release builds overlap engine and Metal setup and join both before archiving", () => {
   const { jobs } = YAML.parse(workflow("release.yml"));
   for (const [id, profile] of [["build", "release"], ["intel-build", "x86_64-apple-darwin/release"]]) {
@@ -1038,7 +1048,9 @@ test("Mac release builds overlap engine and Metal setup and join both before arc
     const start = steps.findIndex((s) => s.run?.includes("start_bg engine"));
     const setup = steps.findIndex((s) => s.uses?.startsWith("actions/setup-node@"));
     const build = steps.findIndex((s) => s.name === "Build");
-    assert.ok(index("cargo-inputs") >= 0 && index("cargo-inputs") < index("rustup-cache") && index("rustup-cache") < start);
+    const rust = steps.findIndex((s) => s.run?.includes("start_rustup"));
+    assert.ok(index("cargo-inputs") >= 0 && index("cargo-inputs") < start && start < index("rustup-cache"));
+    assert.ok(index("rustup-cache") < rust && rust < index("gpui-cache"));
     assert.ok(start < index("gpui-cache") && index("gpui-cache") + 1 === index("metal") && index("metal") < setup);
     assert.equal(steps.filter((s) => s.run?.includes("metal-toolchain.sh")).length, 1);
     const metal = steps[index("metal")];
@@ -1075,28 +1087,36 @@ test("Mac release builds hand each unsigned archive to its matching signing job"
     assert.equal(upload.with.name, "unsigned-${{ env.ARDIA_ARCH }}");
     assert.equal(upload.with["compression-level"], 0);
     assert.equal(upload.with["retention-days"], 3);
+    assert.equal(upload.with.path, "${{ runner.temp }}/build.tar.zst");
+    const pack = build.steps.findIndex((s) => s.run?.includes("start_bg archive bash .github/release/pack-build.sh"));
+    const save = build.steps.findIndex((s) => s.id === "save-gpui-cache");
+    const join = build.steps.findIndex((s) => s.run?.includes("wait_bg archive"));
+    assert.ok(pack > 0 && pack < save && save < join && join < build.steps.indexOf(upload));
+    assert.match(repoFile(".github/release/pack-build.sh"), /COPYFILE_DISABLE=1 tar --no-mac-metadata -cf - .* Ardia.xcarchive provenance.txt \|\s+zstd -T0 -3 -o "\$RUNNER_TEMP\/build.tar.zst"/);
+    for (const job of [build, sign]) assert.ok(job.steps.some((s) => s.run?.includes("command -v zstd")));
     assert.equal(download.with.name, upload.with.name);
     const assets = sign.steps.filter((s) => s.uses?.includes("upload-artifact") && s.if !== "failure()");
-    assert.deepEqual(assets.map((s) => s.with.name), prefix ? ["intel-release-zip", "intel-release-symbols", "intel-release"] : ["release-zip", "release-dmg", "release-symbols", "release-meta"]);
+    assert.deepEqual(assets.map((s) => s.with.name), prefix ? ["intel-release-zip", "intel-release-symbols", "intel-release-meta"] : ["release-zip", "release-dmg", "release-symbols", "release-meta"]);
     for (const asset of assets) {
-      if (asset.with.name === "release-meta") {
+      if (asset.with.name === prefix + "release-meta") {
         assert.equal(asset.with["retention-days"], 3);
         assert.deepEqual(asset.with.path.trim().split("\n").map((file) => posix.basename(file)), [
-          "base-feed.xml", "headline.txt", "notes-body.md", "release-notes.md", "provenance.txt",
+          ...(prefix ? ["Ardia-${{ inputs.version }}-x86_64.dmg"] : []), "base-feed.xml", "headline.txt", "notes-body.md", "release-notes.md", "provenance.txt",
         ]);
       } else {
         assert.equal(asset.with["retention-days"], 14);
         assert.ok(jobs.publish.steps.find((s) => s.id === "download").run.includes("fetch " + asset.with.name + " "));
       }
     }
+    const deltas = jobs[prefix + "appcast-deltas"];
+    const deltaDownloads = deltas.steps.filter((s) => s.uses?.includes("download-artifact")).map((s) => s.with.name);
+    assert.deepEqual(deltaDownloads, [prefix + "release-zip", prefix + "release-meta"]);
+    const deltaUploads = deltas.steps.filter((s) => s.uses?.includes("upload-artifact") && s.if !== "failure()");
+    assert.deepEqual(deltaUploads.map((s) => s.with.name), [prefix + "release"]);
+    assert.equal(deltaUploads[0].with["retention-days"], 14);
+    if (prefix) assert.match(deltaUploads[0].with.path, /-x86_64\.dmg[\s\S]*\*\.delta[\s\S]*appcast-x86_64\.xml/);
+    assert.ok(jobs.publish.steps.find((s) => s.id === "download").run.includes("fetch " + prefix + "release "));
   }
-  const deltas = jobs["appcast-deltas"];
-  const deltaDownloads = deltas.steps.filter((s) => s.uses?.includes("download-artifact")).map((s) => s.with.name);
-  assert.deepEqual(deltaDownloads, ["release-zip", "release-meta"]);
-  const deltaUploads = deltas.steps.filter((s) => s.uses?.includes("upload-artifact") && s.if !== "failure()");
-  assert.deepEqual(deltaUploads.map((s) => s.with.name), ["release"]);
-  assert.equal(deltaUploads[0].with["retention-days"], 14);
-  assert.ok(jobs.publish.steps.find((s) => s.id === "download").run.includes("fetch release "));
 });
 
 test("Linux releases fan out from each compiler to native packaging and Flatpak export on free runners", () => {

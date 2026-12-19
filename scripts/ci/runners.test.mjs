@@ -177,7 +177,7 @@ test("Mac release signing and packaging stay on free GitHub macOS runners", () =
     assert.deepEqual(runnerLabels(jobs[id]), ["blacksmith-12vcpu-macos-27"]);
     assert.equal(jobs[id].env.ARDIA_DEFER_SIGNING, "1");
   }
-  for (const id of ["sign-package", "intel-sign-package", "appcast-deltas"]) assert.deepEqual(runnerLabels(jobs[id]), ["macos-26"]);
+  for (const id of ["sign-package", "intel-sign-package", "appcast-deltas", "intel-appcast-deltas"]) assert.deepEqual(runnerLabels(jobs[id]), ["macos-26"]);
 });
 
 test("the land gate and the bots never run on a paid runner", () => {

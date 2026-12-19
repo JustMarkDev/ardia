@@ -1,11 +1,14 @@
+from contextlib import contextmanager
 import os
 import plistlib
 import re
 import stat
+import subprocess
 import sys
 import tarfile
+import tempfile
 
-USAGE = "usage: python3 -I .github/release/unpack-build.py <build.tar> <new dir> <version>"
+USAGE = "usage: python3 -I .github/release/unpack-build.py <build.tar[.zst]> <new dir> <version>"
 
 if len(sys.argv) != 4:
     sys.exit(USAGE)
@@ -14,6 +17,7 @@ VERSION_PATTERN = r"[0-9]+\.[0-9]+\.[0-9]+(-nightly\.[0-9]+)?"
 if not re.fullmatch(VERSION_PATTERN, version):
     sys.exit(USAGE)
 
+MAX_BYTES = 4 << 30
 ARCHIVE = "Ardia.xcarchive"
 APP = f"{ARCHIVE}/Products/Applications/Ardia.app"
 TOP_FILES = {"provenance.txt"}
@@ -52,10 +56,35 @@ def check_name(name):
     fail(f"member {shown(name)} isn't part of a build (the archive, provenance.txt)")
 
 
+@contextmanager
+def build_tar(path):
+    with open(path, "rb") as source:
+        if not path.endswith(".zst"):
+            yield source
+            return
+        with tempfile.TemporaryFile() as decoded:
+            try:
+                decoder = subprocess.Popen(["zstd", "-dq", "-M64MB", "-c"], stdin=source, stdout=subprocess.PIPE)
+            except FileNotFoundError:
+                fail("zstd is required to read build.tar.zst")
+            with decoder:
+                while chunk := decoder.stdout.read(1 << 20):
+                    if decoded.tell() + len(chunk) > MAX_BYTES:
+                        decoder.kill()
+                        fail("decompressed archive exceeds 4 GiB")
+                    decoded.write(chunk)
+                if decoder.wait() != 0:
+                    fail("invalid zstd stream")
+            decoded.seek(0)
+            yield decoded
+
+
 if os.path.lexists(dest):
     fail(f"{dest} already exists: unpack into a new directory")
-with tarfile.open(tar_path, "r:") as tar:
+with build_tar(tar_path) as stream, tarfile.open(fileobj=stream, mode="r:") as tar:
     members = tar.getmembers()
+    if sum(member.size for member in members) > MAX_BYTES:
+        fail("archive members exceed 4 GiB")
     seen = set()
     links = {}
     for member in members:
