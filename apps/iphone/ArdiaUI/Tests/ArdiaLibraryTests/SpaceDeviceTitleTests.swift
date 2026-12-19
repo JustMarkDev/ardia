@@ -68,4 +68,28 @@ import Testing
     #expect(page.selectedDevice(id: "missing")?.id == "mac")
     #expect(mac.menuTitle(now: now).hasPrefix("shivam’s MacBook Pro · "))
   }
+
+  @Test("SpacesState collects unique active devices across pages and filters open links by device")
+  func spacesStateDevicesAndFiltering() {
+    let linkA = SpaceLink(id: "a", url: "https://a.example", title: "A", host: "a.example")
+    let linkB = SpaceLink(id: "b", url: "https://b.example", title: "B", host: "b.example")
+    let linkC = SpaceLink(id: "c", url: "https://c.example", title: "C", host: "c.example")
+    let home = SpacePage(id: "home", name: "Home", look: .defaultLook, devices: [
+      SpaceDevice(id: "phone", name: "iPhone", kind: .phone, links: [linkA]),
+      SpaceDevice(id: "mbp", name: "MacBook Pro", kind: .laptop, links: [linkB]),
+    ])
+    let work = SpacePage(id: "work", name: "Work", look: .defaultLook, devices: [
+      SpaceDevice(id: "mbp", name: "MacBook Pro", kind: .laptop, links: [linkC]),
+      SpaceDevice(id: "studio", name: "Mac Studio", kind: .desktop, links: [linkA]),
+      SpaceDevice(id: "empty", name: "Empty Mac", kind: .laptop, links: []),
+    ])
+    let state = SpacesState(sync: .on(attention: nil), pages: [home, work], currentId: "home")
+    #expect(state.availableDevices.map(\.id) == ["phone", "mbp", "studio"])
+    #expect(state.selectedDevice(id: nil)?.id == "mbp")
+    #expect(state.selectedDevice(id: "studio")?.id == "studio")
+    #expect(state.selectedDevice(id: "missing")?.id == "mbp")
+    #expect(home.openLinks(forDevice: "mbp").map(\.id) == ["b"])
+    #expect(home.openLinks(forDevice: "studio").isEmpty)
+    #expect(work.openLinks(forDevice: "studio").map(\.id) == ["a"])
+  }
 }

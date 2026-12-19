@@ -13,6 +13,7 @@ struct SpacesSheet: View {
   @Environment(\.colorScheme) private var scheme
   @State private var state: SpacesState?
   @State private var page: String?
+  @State private var deviceID: String?
 
   var body: some View {
     VStack(spacing: 0) {
@@ -32,7 +33,9 @@ struct SpacesSheet: View {
     .task {
       let next = await store.source.spaces()
       state = next
-      page = next.pages.first { $0.id == (page ?? next.currentId) }?.id ?? next.pages.first?.id
+      let opened = next.pages.first { $0.id == (page ?? next.currentId) } ?? next.pages.first
+      page = opened?.id
+      deviceID = (opened?.selectedDevice(id: deviceID) ?? next.selectedDevice(id: deviceID))?.id
     }
     .onChange(of: page) { _, next in
       guard let next, spaceDirectory?.currentSpaceID != next else { return }
@@ -59,10 +62,27 @@ struct SpacesSheet: View {
     currentSpace?.look ?? app.spaceLook
   }
 
+  private var devices: [SpaceDevice] {
+    guard let state, case .on = state.sync else { return [] }
+    return state.availableDevices
+  }
+
+  private var currentDevice: SpaceDevice? {
+    guard let state, case .on = state.sync else { return nil }
+    return state.selectedDevice(id: deviceID)
+  }
+
+  private var deviceSelection: Binding<String?> {
+    Binding(
+      get: { currentDevice?.id },
+      set: { next in withAnimation(Motion.layout.animation(reduceMotion: reduceMotion)) { deviceID = next } }
+    )
+  }
+
   private var header: some View {
     HStack(spacing: Spacing.tight) {
       VStack(alignment: .leading, spacing: Spacing.scale[2]) {
-        SpacesTitle(pages: pages, current: currentSpace, selection: pageSelection)
+        SpacesDeviceTitle(devices: devices, current: currentDevice, fallbackTitle: currentSpace?.name ?? String(localized: "Spaces"), selection: deviceSelection)
         if case .on(let attention?) = state?.sync {
           Label(attention.message, systemImage: attention.systemImage)
             .textRole(.tiny)
@@ -108,13 +128,6 @@ struct SpacesSheet: View {
     .padding(.vertical, Spacing.tight)
   }
 
-  private var pageSelection: Binding<String?> {
-    Binding(
-      get: { currentSpace?.id },
-      set: { next in withAnimation(Motion.layout.animation(reduceMotion: reduceMotion)) { page = next } }
-    )
-  }
-
   @ViewBuilder
   private var content: some View {
     if let state {
@@ -138,7 +151,7 @@ struct SpacesSheet: View {
         } else {
           TabView(selection: $page) {
             ForEach(state.pages) { space in
-              SpacePageView(space: space)
+              SpacePageView(space: space, selectedDeviceID: currentDevice?.id)
                 .tag(Optional(space.id))
             }
           }
@@ -152,29 +165,28 @@ struct SpacesSheet: View {
   }
 }
 
-struct SpacesTitle: View {
-  let pages: [SpacePage]
-  let current: SpacePage?
+struct SpacesDeviceTitle: View {
+  let devices: [SpaceDevice]
+  let current: SpaceDevice?
+  let fallbackTitle: String
   let selection: Binding<String?>
 
   var body: some View {
-    if pages.count > 1, let current {
+    if devices.count > 1, let current {
       Menu {
-        ForEach(pages) { space in
-          let selected = space.id == current.id
+        ForEach(devices) { device in
+          let selected = device.id == current.id
           Button {
-            selection.wrappedValue = space.id
+            selection.wrappedValue = device.id
           } label: {
-            Label(space.name, systemImage: selected ? "checkmark" : (space.symbol ?? "square.stack"))
+            Label(device.name, systemImage: selected ? "checkmark" : device.kind.systemImage)
           }
         }
       } label: {
         HStack(spacing: Spacing.tight) {
-          if let symbol = current.symbol {
-            Image(systemName: symbol)
-              .textRole(.supporting)
-              .foregroundStyle(SemanticColor.icon.scheme.style)
-          }
+          Image(systemName: current.kind.systemImage)
+            .textRole(.supporting)
+            .foregroundStyle(SemanticColor.icon.scheme.style)
           Text(current.name)
             .textRole(.label)
             .lineLimit(1)
@@ -190,17 +202,27 @@ struct SpacesTitle: View {
       }
       .menuIndicator(.hidden)
       .tint(SemanticColor.text.color)
-      .accessibilityLabel(Text("Space"))
+      .accessibilityLabel(Text("Device"))
       .accessibilityValue(Text(current.name))
-      .accessibilityHint(Text("Switch to another Space"))
-    } else {
-      Group {
-        if let current { Text(current.name) } else { Text("Spaces") }
+      .accessibilityHint(Text("Switch to another device"))
+    } else if let current {
+      HStack(spacing: Spacing.tight) {
+        Image(systemName: current.kind.systemImage)
+          .textRole(.supporting)
+          .foregroundStyle(SemanticColor.icon.scheme.style)
+        Text(current.name)
+          .textRole(.label)
+          .lineLimit(1)
       }
-      .textRole(.label)
-      .lineLimit(1)
+      .foregroundStyle(SemanticColor.text.scheme.style)
       .frame(minHeight: HitTarget.minimum)
       .accessibilityAddTraits(.isHeader)
+    } else {
+      Text(fallbackTitle)
+        .textRole(.label)
+        .lineLimit(1)
+        .frame(minHeight: HitTarget.minimum)
+        .accessibilityAddTraits(.isHeader)
     }
   }
 }
@@ -217,6 +239,7 @@ struct SpacesBackdrop: View {
 
 struct SpacePageView: View {
   let space: SpacePage
+  let selectedDeviceID: String?
 
   @Environment(AppModel.self) private var app
   @Environment(LibraryStore.self) private var store
@@ -243,11 +266,17 @@ struct SpacePageView: View {
   }
 
   var body: some View {
+    let pinnedTree = SpaceTreeRow.rows(space.pinnedTabs, open: open, parent: "pinned")
+    let hasPinned = !space.pinned.isEmpty || !space.folders.isEmpty || !pinnedTree.isEmpty
+    let openLinks = space.openLinks(forDevice: selectedDeviceID)
     ScrollView {
       VStack(alignment: .leading, spacing: Spacing.medium) {
-        if space.isEmpty {
-          ContentUnavailableView("Empty Space", systemImage: "square.dashed")
-            .frame(minHeight: 200)
+        if !hasPinned && openLinks.isEmpty {
+          ContentUnavailableView(
+            space.isEmpty ? "Empty Space" : "No Open Tabs",
+            systemImage: space.isEmpty ? "square.dashed" : "macwindow"
+          )
+          .frame(minHeight: 200)
         }
         if !space.pinned.isEmpty || !space.folders.isEmpty {
           tileGrid
@@ -256,7 +285,6 @@ struct SpacePageView: View {
           folderDrawer(folder)
             .transition(.opacity.combined(with: .move(edge: .top)))
         }
-        let pinnedTree = SpaceTreeRow.rows(space.pinnedTabs, open: open, parent: "pinned")
         if !pinnedTree.isEmpty {
           VStack(alignment: .leading, spacing: 0) {
             ForEach(pinnedTree) { item in
@@ -264,8 +292,6 @@ struct SpacePageView: View {
             }
           }
         }
-        let hasPinned = !space.pinned.isEmpty || !space.folders.isEmpty || !pinnedTree.isEmpty
-        let openLinks = space.activeDevices.flatMap(\.links)
         if !openLinks.isEmpty {
           VStack(alignment: .leading, spacing: Spacing.small) {
             if hasPinned {

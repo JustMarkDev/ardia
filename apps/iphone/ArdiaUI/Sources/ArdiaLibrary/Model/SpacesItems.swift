@@ -200,6 +200,11 @@ nonisolated public struct SpacePage: Identifiable, Hashable, Sendable {
     return active.first(where: { $0.kind != .phone }) ?? active.first
   }
 
+  public func openLinks(forDevice id: String?) -> [SpaceLink] {
+    guard let id else { return activeDevices.flatMap(\.links) }
+    return activeDevices.first { $0.id == id }?.links ?? []
+  }
+
   public var isEmpty: Bool {
     pinned.isEmpty && folders.isEmpty && pinnedTabs.isEmpty && bookmarks.isEmpty && devices.allSatisfy(\.links.isEmpty)
   }
@@ -248,5 +253,22 @@ nonisolated public struct SpacesState: Hashable, Sendable {
     self.sync = sync
     self.pages = pages
     self.currentId = currentId
+  }
+
+  public var availableDevices: [SpaceDevice] {
+    var seen: Set<String> = []
+    var result: [SpaceDevice] = []
+    for page in pages {
+      for device in page.activeDevices where seen.insert(device.id).inserted {
+        result.append(device)
+      }
+    }
+    return result
+  }
+
+  public func selectedDevice(id: String?) -> SpaceDevice? {
+    let devices = availableDevices
+    if let id, let match = devices.first(where: { $0.id == id }) { return match }
+    return devices.first(where: { $0.kind != .phone }) ?? devices.first
   }
 }
