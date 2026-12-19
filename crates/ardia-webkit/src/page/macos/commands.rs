@@ -1,3 +1,9 @@
+use std::sync::{Arc, LazyLock};
+
+use objc2::rc::autoreleasepool;
+use objc2_core_graphics::CGImage;
+
+use super::super::picture_queue::{Drain, PICTURES_WAITING, PictureQueue};
 use super::*;
 
 pub fn load(tab: &TabId, url: &str) {
@@ -313,11 +319,15 @@ pub fn picture(tab: &TabId, scale: f64, done: Pictured) {
     }
     let slot = Cell::new(Some(done));
     let carried = crate::counted::carried();
+    let taken = tab.clone();
     let reply = RcBlock::new(move |image: *mut NSImage, _error: *mut NSError| {
         let _counting = carried.enter();
-        let bytes = unsafe { image.as_ref() }.and_then(picture_jpeg);
-        if let Some(done) = slot.take() {
-            done(bytes);
+        let Some(done) = slot.take() else {
+            return;
+        };
+        match unsafe { image.as_ref() }.and_then(snapshot_pixels) {
+            Some(pixels) => pictures().push(taken.clone(), pixels, done),
+            None => done(None),
         }
     });
     unsafe {
@@ -327,13 +337,53 @@ pub fn picture(tab: &TabId, scale: f64, done: Pictured) {
     }
 }
 
-fn picture_jpeg(image: &NSImage) -> Option<Vec<u8>> {
-    let tiff = image.TIFFRepresentation()?;
-    let bitmap = NSBitmapImageRep::imageRepWithData(&tiff)?;
-    let jpeg = unsafe {
-        bitmap.representationUsingType_properties(NSBitmapImageFileType::JPEG, &NSDictionary::new())
-    }?;
-    Some(jpeg.to_vec())
+pub(super) fn forget_pictures(tab: &TabId) {
+    pictures().cancel(tab);
+}
+
+fn pictures() -> &'static Arc<PictureQueue<Retained<CGImage>>> {
+    static PICTURES: LazyLock<Arc<PictureQueue<Retained<CGImage>>>> = LazyLock::new(|| {
+        Arc::new(PictureQueue::new(
+            PICTURES_WAITING,
+            Box::new(jpeg_of),
+            Box::new(start_picture_worker),
+        ))
+    });
+    &PICTURES
+}
+
+fn start_picture_worker(drain: Drain) -> bool {
+    crate::counted::thread_under("webkit-tab-picture", crate::counted::token(), drain).is_ok()
+}
+
+fn snapshot_pixels(image: &NSImage) -> Option<Retained<CGImage>> {
+    let pixels =
+        unsafe { image.CGImageForProposedRect_context_hints(std::ptr::null_mut(), None, None) }?;
+    let drawn = CGImage::width(Some(&pixels)) > 0 && CGImage::height(Some(&pixels)) > 0;
+    drawn.then_some(pixels)
+}
+
+fn jpeg_of(pixels: Retained<CGImage>) -> Option<Vec<u8>> {
+    autoreleasepool(|_| {
+        let bitmap = NSBitmapImageRep::initWithCGImage(NSBitmapImageRep::alloc(), &pixels);
+        let jpeg = unsafe {
+            bitmap.representationUsingType_properties(
+                NSBitmapImageFileType::JPEG,
+                &NSDictionary::new(),
+            )
+        }?;
+        Some(jpeg.to_vec())
+    })
+}
+
+#[cfg(test)]
+pub(super) fn snapshot_pixels_for_test(image: &NSImage) -> Option<Retained<CGImage>> {
+    snapshot_pixels(image)
+}
+
+#[cfg(test)]
+pub(super) fn jpeg_of_for_test(pixels: Retained<CGImage>) -> Option<Vec<u8>> {
+    jpeg_of(pixels)
 }
 
 pub fn set_visible(tab: &TabId, visible: bool) {

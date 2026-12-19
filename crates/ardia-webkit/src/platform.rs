@@ -50,6 +50,8 @@ pub mod context_menu {
 pub mod page {
     #[cfg(any(test, kani))]
     mod first_load;
+    #[cfg(test)]
+    mod picture_queue;
     mod platform;
 
     include!("page/mod.rs");

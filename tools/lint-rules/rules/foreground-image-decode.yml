@@ -9,6 +9,15 @@ ignores:
 rule:
   all:
     - any:
+        - kind: call_expression
+          has:
+            field: function
+            regex: '(^|::|\.)(picture_jpeg|jpeg_of|representationUsingType_properties|TIFFRepresentation|NSBitmapImageRep::(imageRepWithData|initWithCGImage))$'
+        - kind: identifier
+          not:
+            inside:
+              kind: function_item
+          regex: '^(picture_jpeg|jpeg_of)$'
         - kind: identifier
           not:
             inside:
@@ -27,6 +36,10 @@ rule:
     - inside:
         stopBy: end
         any:
+          - kind: function_item
+            has:
+              field: name
+              regex: '^(picture|snapshot_pixels)$'
           - kind: async_block
           - kind: function_item
             any:

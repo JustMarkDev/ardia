@@ -486,6 +486,7 @@ pub fn committed_document(tab: &TabId) -> Option<(i32, String)> {
 }
 
 pub fn close(tab: &TabId) {
+    super::commands::forget_pictures(tab);
     if let Some(page) = PAGES.with(|pages| pages.borrow_mut().remove(tab)) {
         retire(page);
     }
