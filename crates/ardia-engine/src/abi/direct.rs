@@ -3,17 +3,13 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use parking_lot::RwLock;
 
-use super::{
-    AcEngineCall, AcEngineDispatch, Reply, SecretValue, ServiceArgs, ServiceCall, ServiceName,
-    call_service_secret_for, decode_service_event, text_of,
+use crate::abi::{
+    AcEngineCall, AcEngineDispatch, ServiceCall, call_service_secret_for, decode_service_event,
+    text_of,
 };
 use crate::events::EventBus;
-
-#[cfg(target_os = "macos")]
-#[path = "macos.rs"]
-mod macos;
-#[cfg(target_os = "macos")]
-pub(crate) use macos::{SERVICE_SINK, install_service_sink, service_replies};
+use crate::reply::Reply;
+use crate::services::{SecretValue, ServiceArgs, ServiceName};
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum ServiceRoute {
@@ -22,7 +18,7 @@ pub(crate) enum ServiceRoute {
 }
 
 impl ServiceRoute {
-    pub(super) unsafe fn invoke(self, call: ServiceCall<'_>) {
+    pub(crate) unsafe fn invoke(self, call: ServiceCall<'_>) {
         match self {
             Self::Dispatch(dispatch) => unsafe { call.dispatch(dispatch) },
             Self::Direct(direct) => unsafe {
@@ -47,10 +43,16 @@ pub(crate) fn call_service_secret(
 }
 
 pub(crate) struct ServiceSink {
-    pub(super) bus: RwLock<Option<EventBus>>,
+    bus: RwLock<Option<EventBus>>,
 }
 
 impl ServiceSink {
+    pub(crate) const fn new() -> Self {
+        Self {
+            bus: RwLock::new(None),
+        }
+    }
+
     pub(crate) fn attach(&self, bus: EventBus) {
         *self.bus.write() = Some(bus);
     }

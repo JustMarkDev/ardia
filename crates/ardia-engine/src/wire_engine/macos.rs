@@ -1,7 +1,7 @@
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use super::{field, typed};
+use crate::wire_engine::{field, typed};
 use crate::{EngineError, EngineResult, EngineTabId};
 
 pub(crate) fn typed_mac<T: DeserializeOwned>(value: Value) -> EngineResult<T> {

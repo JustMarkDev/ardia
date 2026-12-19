@@ -1,4 +1,3 @@
-#[cfg(target_os = "macos")]
 mod appkit {
     use std::ffi::c_void;
     use std::path::PathBuf;
@@ -2021,7 +2020,4 @@ mod appkit {
     }
 }
 
-fn main() {
-    #[cfg(target_os = "macos")]
-    std::process::exit(appkit::run());
-}
+pub(super) use appkit::run;

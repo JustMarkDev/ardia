@@ -3,9 +3,6 @@ use serde_json::{Value, json};
 
 use crate::{EngineError, EngineProfileId, EngineResult, EngineTabId, EngineWindowId, Reply, Size};
 
-#[cfg(target_os = "macos")]
-pub(crate) mod macos;
-
 #[derive(Clone, Copy)]
 pub(crate) enum WireTarget {
     Engine,

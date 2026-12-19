@@ -1,4 +1,4 @@
-use super::{AcEngineDispatch, ServiceCall};
+use crate::abi::{AcEngineDispatch, ServiceCall};
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum ServiceRoute {
@@ -6,7 +6,7 @@ pub(crate) enum ServiceRoute {
 }
 
 impl ServiceRoute {
-    pub(super) unsafe fn invoke(self, call: ServiceCall<'_>) {
+    pub(crate) unsafe fn invoke(self, call: ServiceCall<'_>) {
         let Self::Dispatch(dispatch) = self;
         unsafe { call.dispatch(dispatch) };
     }

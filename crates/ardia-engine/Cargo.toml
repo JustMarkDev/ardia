@@ -41,12 +41,12 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std"
 
 [[test]]
 name = "framework_load"
-path = "tests/framework_load.rs"
+path = "tests/framework_load/main.rs"
 harness = false
 
 [[test]]
 name = "appkit_main_thread"
-path = "tests/appkit_main_thread.rs"
+path = "tests/appkit_main_thread/main.rs"
 harness = false
 
 [lints]

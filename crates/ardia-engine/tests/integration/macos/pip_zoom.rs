@@ -1,4 +1,3 @@
-#[cfg(target_os = "macos")]
 #[test]
 fn pip_magnification_keeps_one_session_and_respects_the_video_bounds() {
     let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));

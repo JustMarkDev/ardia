@@ -549,6 +549,13 @@ class LaunchSwitchTests(unittest.TestCase):
         rust = self.root / 'mac'
         subprocess.run(['rustc', '--edition=2024', '-Adead_code', '-Ccodegen-units=1', '-', '-o', rust],
                        cwd=self.root, check=True, text=True, input="""
+#[path = "."]
+mod platform {
+    #[cfg_attr(target_os = "macos", path = "launch/macos.rs")]
+    #[cfg_attr(windows, path = "launch/windows.rs")]
+    #[cfg_attr(not(any(target_os = "macos", windows)), path = "launch/platform.rs")]
+    pub(crate) mod launch;
+}
 mod launch;
 fn main() {
     let mut options = launch::LaunchOptions::new("/tmp/Chromium");

@@ -1316,7 +1316,7 @@
       "checks": [
         "engine/ardiacore-linux/src/ardia/linux/ac_linux_open_urls.cc#Activation LinkActivation(",
         "engine/ardiacore-linux/src/ardia/linux/ac_linux_launch_urls.cc#linux_open_urls::LinkActivation(",
-        "crates/ardia-engine/src/bridge_event.rs#external_links_accept_only_bounded_activation_tokens_and_honor_no_focus",
+        "crates/ardia-engine/src/platform/linux.rs#external_links_accept_only_bounded_activation_tokens_and_honor_no_focus",
         "crates/ardia-app/src/coordinator/tests.rs#external_activation_follows_the_routed_window_unless_focus_is_suppressed",
         "engine/ardiacore-linux/src/ardia/linux/ac_linux_hand_off.cc#Outcome ClaimEngine(",
         "engine/ardiacore-linux/src/ardia/linux/ac_linux_hand_off.cc#Outcome HandOffAfterSingleton(",

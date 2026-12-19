@@ -22,7 +22,7 @@ MAC_ONLY = (
     "third_party/gpui/gpui_macos/*", "third_party/gpui/gpui_apple/*",
     "crates/ardia-app/swift/*", "crates/ardia-app/tests/macos_integration/*", "crates/ardia-app/tests/integration/macos_integration/*",
     "crates/ardia-app/tests/macos_harnesses/*",
-    "crates/ardia-engine/tests/appkit_main_thread.rs", "crates/ardia-engine/tests/framework_load.rs",
+    "crates/ardia-engine/tests/appkit_main_thread/*", "crates/ardia-engine/tests/framework_load/*",
     "*/macos/*", "*_macos.rs", "*_mac.rs",
     *MAC_SOURCES,
     "scripts/build-gpui-macos*", "scripts/ci/gpui-film-tools.sh",

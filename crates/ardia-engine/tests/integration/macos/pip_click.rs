@@ -1,4 +1,3 @@
-#[cfg(target_os = "macos")]
 #[test]
 fn pip_double_click_in_the_centre_goes_back_to_the_tab_and_a_handle_click_untucks() {
     let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));

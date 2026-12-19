@@ -6,13 +6,8 @@ use crate::abi::{
     AcEngineCall, AcEngineDispatch, AcEngineSetEventSink, DISPATCH_SYMBOL, SET_EVENT_SINK_SYMBOL,
 };
 use crate::error::{EngineError, EngineResult};
+use crate::platform::loader as platform;
 use crate::services::ServiceName;
-
-#[cfg_attr(target_os = "macos", path = "macos.rs")]
-#[cfg_attr(all(unix, not(target_os = "macos")), path = "linux.rs")]
-#[cfg_attr(windows, path = "windows.rs")]
-#[cfg_attr(not(any(unix, windows)), path = "stub.rs")]
-mod platform;
 
 pub const MAC_FRAMEWORK_ENV: &str = "ARDIACORE_FRAMEWORK";
 pub const MAC_FRAMEWORK_NAME: &str = "Chromium Framework";

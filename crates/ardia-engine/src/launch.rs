@@ -1,11 +1,10 @@
 mod js_flags;
-#[cfg_attr(target_os = "macos", path = "launch/macos.rs")]
-#[cfg_attr(windows, path = "launch/windows.rs")]
-mod platform;
 mod renderer;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
+
+use crate::platform::launch as platform;
 
 pub const BACKGROUND_ENV: &str = "ARDIA_BACKGROUND";
 pub const DATA_DIR_ENV: &str = "ARDIA_DATA_DIR";
@@ -445,7 +444,10 @@ pub fn merge_feature_lists(args: &[String]) -> Vec<String> {
 mod tests {
     use super::*;
 
-    const MACOS: bool = cfg!(target_os = "macos");
+    const MACOS: bool = matches!(
+        crate::loader::Platform::current(),
+        crate::loader::Platform::Mac
+    );
 
     fn strings(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| s.to_string()).collect()

@@ -76,7 +76,7 @@ impl LinkActivation {
     }
 
     pub fn from_wire(token: Option<&Value>, focus: Option<&Value>) -> Self {
-        if !cfg!(target_os = "linux") {
+        if !crate::platform::XDG_ACTIVATION {
             return Self::Normal;
         }
         if focus.and_then(Value::as_bool) == Some(false) {
@@ -569,25 +569,6 @@ mod tests {
 
     fn window(raw: u64) -> EngineWindowId {
         EngineWindowId::from_raw(raw).unwrap()
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn external_links_accept_only_bounded_activation_tokens_and_honor_no_focus() {
-        for (token, focus, expected) in [
-            (json!("xdg"), true, LinkActivation::Token("xdg".into())),
-            (json!("xdg"), false, LinkActivation::Background),
-            (json!("bad\n"), true, LinkActivation::Normal),
-            (json!("a".repeat(1025)), true, LinkActivation::Normal),
-            (json!(42), true, LinkActivation::Normal),
-        ] {
-            let event = decoded(
-                json!({"event":"openUrls","urls":["https://a/"],"activationToken":token,"focus":focus}),
-            );
-            assert!(
-                matches!(event, Some(EngineEvent::OpenUrls { activation, .. }) if activation == expected)
-            );
-        }
     }
 
     fn decoded(value: Value) -> Option<EngineEvent> {

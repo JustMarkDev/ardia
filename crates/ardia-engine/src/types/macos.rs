@@ -1,10 +1,10 @@
 use std::ffi::c_void;
 
-use super::{NativeView, NativeWindow, NativeWindowHandle, ObjectOwnership};
+use crate::types::{NativeView, NativeWindow, NativeWindowHandle, ObjectOwnership};
 
 impl NativeView {
     pub(crate) fn live_object(&self) -> Option<*mut c_void> {
-        self.ownership.map(|_| self.handle.as_ptr())
+        self.is_owned().then(|| self.handle().as_ptr())
     }
 }
 
@@ -13,13 +13,10 @@ impl NativeWindow {
         handle: NativeWindowHandle,
         ownership: ObjectOwnership,
     ) -> Self {
-        Self {
-            handle,
-            ownership: (!handle.is_null()).then_some(ownership),
-        }
+        unsafe { Self::from_parts(handle, (!handle.is_null()).then_some(ownership)) }
     }
 
     pub(crate) fn live_object(&self) -> Option<*mut c_void> {
-        self.ownership.map(|_| self.handle.as_ptr())
+        self.is_owned().then(|| self.handle().as_ptr())
     }
 }

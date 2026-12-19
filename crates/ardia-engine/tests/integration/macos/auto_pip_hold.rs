@@ -1,4 +1,3 @@
-#[cfg(target_os = "macos")]
 #[test]
 fn a_picture_in_picture_closed_while_away_holds_chromes_sight_until_the_person_is_back() {
     let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));

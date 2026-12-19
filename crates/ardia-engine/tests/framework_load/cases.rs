@@ -1,4 +1,3 @@
-#[cfg(target_os = "macos")]
 mod mac {
     use ardia_engine::abi::{DISPATCH_SYMBOL, SET_EVENT_SINK_SYMBOL};
     use ardia_engine::loader::{
@@ -230,7 +229,4 @@ mod mac {
     }
 }
 
-fn main() {
-    #[cfg(target_os = "macos")]
-    std::process::exit(mac::run());
-}
+pub(super) use mac::run;

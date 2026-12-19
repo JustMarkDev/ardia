@@ -11,10 +11,7 @@ use crate::reply::{Completion, CompletionStatus, PendingRequests, Reply};
 use crate::services::{SecretValue, ServiceArgs, ServiceName, decode_reply};
 use crate::types::{DownloadEvent, DownloadItem, ServiceEvent, decode};
 
-#[cfg_attr(any(target_os = "macos", test), path = "abi/direct.rs")]
-mod platform;
-
-pub(crate) use platform::*;
+pub(crate) use crate::platform::services::*;
 
 pub type AcEngineReply = unsafe extern "C" fn(context: *mut c_void, json: *const c_char);
 pub type AcEngineCall = unsafe extern "C" fn(
@@ -38,7 +35,7 @@ pub type AcEngineSetEventSink =
 pub const SET_EVENT_SINK_SYMBOL: &str = "ac_engine_set_event_sink";
 pub const DISPATCH_SYMBOL: &str = "ac_engine_call";
 
-static SERVICE_REPLIES: LazyLock<PendingRequests> = LazyLock::new(PendingRequests::new);
+pub(crate) static SERVICE_REPLIES: LazyLock<PendingRequests> = LazyLock::new(PendingRequests::new);
 pub(crate) static HOST_REPLIES: LazyLock<PendingRequests> = LazyLock::new(PendingRequests::new);
 
 pub(crate) fn text_of(text: *const c_char) -> Option<String> {
@@ -220,16 +217,16 @@ pub(crate) fn call_service_secret_for(
     invoke_service(owner, route, name, profile_dir, args)
 }
 
-struct ServiceCall<'a> {
+pub(crate) struct ServiceCall<'a> {
     name: &'a ServiceName,
-    profile: &'a CStr,
-    args: &'a CStr,
-    reply: AcEngineReply,
-    context: *mut c_void,
+    pub(crate) profile: &'a CStr,
+    pub(crate) args: &'a CStr,
+    pub(crate) reply: AcEngineReply,
+    pub(crate) context: *mut c_void,
 }
 
 impl ServiceCall<'_> {
-    unsafe fn dispatch(self, dispatch: AcEngineDispatch) {
+    pub(crate) unsafe fn dispatch(self, dispatch: AcEngineDispatch) {
         let name = CString::new(self.name.as_str()).expect("service names are validated");
         unsafe {
             dispatch(
@@ -355,7 +352,7 @@ pub(crate) mod tests {
     use crate::events::EventBus;
     use crate::services::ServiceArgs;
     use futures::executor::block_on;
-    use parking_lot::{Mutex, RwLock};
+    use parking_lot::Mutex;
     use serde_json::json;
     use std::sync::{Arc, LazyLock};
 
@@ -668,9 +665,7 @@ pub(crate) mod tests {
 
     #[test]
     fn sink_trampoline_publishes_to_the_attached_bus() {
-        static SINK: ServiceSink = ServiceSink {
-            bus: RwLock::new(None),
-        };
+        static SINK: ServiceSink = ServiceSink::new();
         let bus = EventBus::new();
         let events = bus.subscribe();
         SINK.attach(bus);

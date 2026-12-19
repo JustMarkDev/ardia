@@ -7,11 +7,6 @@ use serde::de::{self, Deserializer};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-#[cfg(target_os = "macos")]
-mod macos;
-#[cfg(any(target_os = "macos", test))]
-mod retained;
-
 macro_rules! engine_id {
     ($name:ident, $prefix:literal) => {
         #[derive(
@@ -111,10 +106,14 @@ pub struct NativeView {
 
 impl NativeView {
     pub fn borrowed(handle: NativeViewHandle) -> Self {
-        Self {
-            handle,
-            ownership: None,
-        }
+        unsafe { Self::from_parts(handle, None) }
+    }
+
+    pub(crate) unsafe fn from_parts(
+        handle: NativeViewHandle,
+        ownership: Option<ObjectOwnership>,
+    ) -> Self {
+        Self { handle, ownership }
     }
 
     pub fn handle(&self) -> NativeViewHandle {
@@ -166,10 +165,14 @@ pub struct NativeWindow {
 
 impl NativeWindow {
     pub fn borrowed(handle: NativeWindowHandle) -> Self {
-        Self {
-            handle,
-            ownership: None,
-        }
+        unsafe { Self::from_parts(handle, None) }
+    }
+
+    pub(crate) unsafe fn from_parts(
+        handle: NativeWindowHandle,
+        ownership: Option<ObjectOwnership>,
+    ) -> Self {
+        Self { handle, ownership }
     }
 
     pub fn handle(&self) -> NativeWindowHandle {
