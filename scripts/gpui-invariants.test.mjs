@@ -4294,6 +4294,75 @@ test("the activation LaunchServices rule follows observers into helpers and igno
   assert.deepEqual(launchServicesOnActivation("pip_activation/macos.rs", parentMethod.get("pip_activation/macos.rs"), parentMethod), ["pip_activation/macos.rs: became_active reaches hand_back"]);
 });
 
+const eventMonitors = /\badd(?:Local|Global)MonitorForEventsMatchingMask/g;
+const ioKitRegistryWalks = /\bIO(?:RegistryEntry\w*|ServiceGetMatchingServices?|ServiceMatching|ServiceNameMatching|IteratorNext|ObjectGetClass|ObjectCopyClass|HIDManager\w*|HIDDevice\w*|ServiceAddMatchingNotification)\s*\(/;
+const backgroundHandOffs = /\b(?:exec_async|exec_async_f|dispatch_async_f|thread::spawn|background_spawn|spawn_blocking|unblock)\s*\(|\bthread::Builder::new\(\)[^;]*?\.spawn\s*\(/g;
+
+function withoutBackgroundHandOffs(body) {
+  let out = body;
+  for (const match of body.matchAll(backgroundHandOffs)) {
+    const open = match.index + match[0].length - 1;
+    let close = open;
+    for (let depth = 0; close < body.length; close++) {
+      if (body[close] === "(") depth++;
+      else if (body[close] === ")" && --depth === 0) break;
+    }
+    out = out.slice(0, open + 1) + out.slice(open + 1, close).replace(/[^\n]/g, " ") + out.slice(close);
+  }
+  return out;
+}
+
+function ioKitWalksFromEventMonitors(path, source, files = null) {
+  const uncommented = withoutComments(source);
+  const code = maskLiterals(uncommented);
+  const entryFns = fnBodiesWithImpl(code);
+  const byName = Map.groupBy(collectModuleBodies(path, uncommented, code, files), (fn) => fn.name);
+  const found = [];
+  for (const match of code.matchAll(eventMonitors)) {
+    const start = innermostFn(entryFns, match.index);
+    if (!start) continue;
+    const seen = new Set([start]);
+    const queue = [start];
+    while (queue.length) {
+      const fn = queue.shift();
+      const body = withoutBackgroundHandOffs(fn.body);
+      if (ioKitRegistryWalks.test(body)) found.push(`${path}: ${start.name} reaches ${fn.name}`);
+      for (const token of body.matchAll(/\b\w+\b/g)) {
+        for (const callee of byName.get(token[0]) ?? []) {
+          if (!seen.has(callee)) {
+            seen.add(callee);
+            queue.push(callee);
+          }
+        }
+      }
+    }
+  }
+  return [...new Set(found)];
+}
+
+test("event monitors never walk the IOKit registry on the main thread", () => {
+  const dirs = [app, webkit, ui, "third_party/gpui/gpui_macos/src"];
+  const files = new Map(dirs.flatMap((dir) => rust(dir)).map((path) => [path.replaceAll("\\", "/"), production(read(path))]));
+  const found = [...files.entries()].flatMap(([path, source]) => ioKitWalksFromEventMonitors(path, source, files));
+  assert.deepEqual(found, [], "an NSEvent monitor runs on the main thread for every matching event: classify HID devices from a cache filled on a background queue (scroll_zoom::device_kinds) and hand misses to exec_async, never walk IORegistry inline (#11945)");
+});
+
+test("the IOKit event-monitor rule follows handlers into helpers and exempts background hand-offs", () => {
+  const monitor = (handler) => `fn install() {\n    let handler = RcBlock::new(move |event| { ${handler}; event });\n    let _m: Option<Retained<AnyObject>> = unsafe { msg_send![class!(NSEvent), addLocalMonitorForEventsMatchingMask: mask, handler: &*handler] };\n}\n`;
+  const walk = "fn walk(sender: u64) -> bool {\n    let matching = unsafe { IORegistryEntryIDMatching(sender) };\n    unsafe { IOServiceGetMatchingService(0, matching) } != 0\n}\n";
+  assert.deepEqual(ioKitWalksFromEventMonitors("a.rs", monitor("classify(event)") + "fn classify(event: &NSEvent) -> bool {\n    walk(sender_of(event))\n}\n" + walk), ["a.rs: install reaches walk"]);
+  assert.deepEqual(ioKitWalksFromEventMonitors("b.rs", monitor("unsafe { IORegistryEntryGetParentEntry(entry, plane, &mut parent) }")), ["b.rs: install reaches install"]);
+  assert.deepEqual(ioKitWalksFromEventMonitors("c.rs", monitor("classify(event)") + "fn classify(event: &NSEvent) -> bool {\n    cached(sender_of(event), || queue().exec_async(move || { remember(walk(sender)); }))\n}\n" + walk), []);
+  assert.deepEqual(ioKitWalksFromEventMonitors("d.rs", monitor("classify(event)") + "fn classify(event: &NSEvent) -> bool {\n    std::thread::Builder::new().name(n).spawn(move || walk(sender)).ok();\n    false\n}\n" + walk), []);
+  assert.deepEqual(ioKitWalksFromEventMonitors("e.rs", monitor("classify(event)") + "fn classify(event: &NSEvent) -> bool {\n    queue().exec_sync(|| { walk(sender); });\n    false\n}\n" + walk), ["e.rs: install reaches walk"]);
+  assert.deepEqual(ioKitWalksFromEventMonitors("f.rs", monitor("scrolled(event)") + walk), []);
+  const multi = new Map([
+    ["mac/mod.rs", "mod hid;\n" + monitor("hid::classify(event)")],
+    ["mac/hid.rs", "pub(super) fn classify(event: &NSEvent) -> bool {\n    unsafe { IOIteratorNext(services) } != 0\n}\n"],
+  ]);
+  assert.deepEqual(ioKitWalksFromEventMonitors("mac/mod.rs", multi.get("mac/mod.rs"), multi), ["mac/mod.rs: install reaches classify"]);
+});
+
 function rawViewportDockCalls(source) {
   const page = functionBody(maskLiterals(production(source)), "page");
   if (!page) return ["missing fn page"];

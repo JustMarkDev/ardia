@@ -1,5 +1,8 @@
 pub use crate::platform::scroll_zoom::*;
 
+#[cfg(any(test, target_os = "macos"))]
+pub(crate) mod device_kinds;
+
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock, Weak};

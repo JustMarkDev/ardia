@@ -1,9 +1,11 @@
-use std::collections::HashMap;
+use std::ffi::{CStr, c_char, c_void};
 use std::sync::{Mutex, OnceLock, Weak};
 
 use ardia_state::TabId;
+use dispatch2::{DispatchQoS, DispatchQueue, DispatchRetained, GlobalQueueIdentifier};
 
 use crate::coordinator::AppCoordinator;
+use crate::scroll_zoom::device_kinds::{DeviceKinds, answer, trackpad_without_waiting};
 use crate::scroll_zoom::{Phase, Scroll, ScrollDevice, arm, coordinator, scrolled, wheel_delta};
 
 fn tab_in_window(
@@ -122,28 +124,112 @@ pub(crate) fn page_view_under(
     }
 }
 
-fn from_trackpad(event: &objc2_app_kit::NSEvent) -> bool {
-    use std::ffi::{CStr, c_char, c_void};
+#[link(name = "IOKit", kind = "framework")]
+unsafe extern "C" {
+    fn IORegistryEntryIDMatching(entry_id: u64) -> *mut c_void;
+    fn IOServiceMatching(name: *const c_char) -> *mut c_void;
+    fn IOServiceGetMatchingService(main_port: u32, matching: *mut c_void) -> u32;
+    fn IOServiceGetMatchingServices(main_port: u32, matching: *mut c_void, found: *mut u32) -> i32;
+    fn IOIteratorNext(iterator: u32) -> u32;
+    fn IORegistryEntryGetRegistryEntryID(entry: u32, entry_id: *mut u64) -> i32;
+    fn IOObjectGetClass(object: u32, class_name: *mut c_char) -> i32;
+    fn IORegistryEntryGetParentEntry(entry: u32, plane: *const c_char, parent: *mut u32) -> i32;
+    fn IOObjectRelease(object: u32) -> i32;
+}
 
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    fn CFRelease(cf: *const c_void);
+}
+
+fn known_kinds() -> &'static Mutex<DeviceKinds> {
+    static KINDS: OnceLock<Mutex<DeviceKinds>> = OnceLock::new();
+    KINDS.get_or_init(Mutex::default)
+}
+
+fn registry_queue() -> &'static DispatchQueue {
+    static QUEUE: OnceLock<DispatchRetained<DispatchQueue>> = OnceLock::new();
+    QUEUE.get_or_init(|| {
+        let utility = DispatchQueue::global_queue(GlobalQueueIdentifier::QualityOfService(
+            DispatchQoS::Utility,
+        ));
+        DispatchQueue::new_with_target("ardia.scroll-zoom.hid-devices", None, Some(&utility))
+    })
+}
+
+fn trackpad_above(mut entry: u32) -> bool {
+    let mut trackpad = false;
+    let mut depth = 0;
+    while entry != 0 && depth < 4 {
+        let mut name = [0 as c_char; 128];
+        if unsafe { IOObjectGetClass(entry, name.as_mut_ptr()) } == 0 {
+            let class = unsafe { CStr::from_ptr(name.as_ptr()) }.to_string_lossy();
+            if class.contains("Trackpad") {
+                trackpad = true;
+            }
+            if trackpad || class.contains("EventDriver") {
+                break;
+            }
+        }
+        let mut parent = 0u32;
+        if unsafe { IORegistryEntryGetParentEntry(entry, c"IOService".as_ptr(), &mut parent) } != 0
+        {
+            parent = 0;
+        }
+        unsafe { IOObjectRelease(entry) };
+        entry = parent;
+        depth += 1;
+    }
+    if entry != 0 {
+        unsafe { IOObjectRelease(entry) };
+    }
+    trackpad
+}
+
+fn sender_walks_to_trackpad(sender: u64) -> bool {
+    let matching = unsafe { IORegistryEntryIDMatching(sender) };
+    if matching.is_null() {
+        return false;
+    }
+    trackpad_above(unsafe { IOServiceGetMatchingService(0, matching) })
+}
+
+fn hid_event_service_kinds() -> Vec<(u64, bool)> {
+    let mut kinds = Vec::new();
+    let matching = unsafe { IOServiceMatching(c"IOHIDEventService".as_ptr()) };
+    if matching.is_null() {
+        return kinds;
+    }
+    let mut services = 0u32;
+    if unsafe { IOServiceGetMatchingServices(0, matching, &mut services) } != 0 {
+        return kinds;
+    }
+    let mut entry = unsafe { IOIteratorNext(services) };
+    while entry != 0 {
+        let mut sender = 0u64;
+        let named = unsafe { IORegistryEntryGetRegistryEntryID(entry, &mut sender) } == 0;
+        let trackpad = trackpad_above(entry);
+        if named && sender != 0 {
+            kinds.push((sender, trackpad));
+        }
+        entry = unsafe { IOIteratorNext(services) };
+    }
+    unsafe { IOObjectRelease(services) };
+    kinds
+}
+
+fn warm_device_kinds() {
+    registry_queue().exec_async(|| {
+        for (sender, trackpad) in hid_event_service_kinds() {
+            answer(known_kinds(), sender, trackpad);
+        }
+    });
+}
+
+fn from_trackpad(event: &objc2_app_kit::NSEvent) -> bool {
     type CopyHidFn = unsafe extern "C" fn(*const c_void) -> *const c_void;
     type SenderIdFn = unsafe extern "C" fn(*const c_void) -> u64;
 
-    #[link(name = "IOKit", kind = "framework")]
-    unsafe extern "C" {
-        fn IORegistryEntryIDMatching(entry_id: u64) -> *mut c_void;
-        fn IOServiceGetMatchingService(main_port: u32, matching: *mut c_void) -> u32;
-        fn IOObjectGetClass(object: u32, class_name: *mut c_char) -> i32;
-        fn IORegistryEntryGetParentEntry(entry: u32, plane: *const c_char, parent: *mut u32)
-        -> i32;
-        fn IOObjectRelease(object: u32) -> i32;
-    }
-
-    #[link(name = "CoreFoundation", kind = "framework")]
-    unsafe extern "C" {
-        fn CFRelease(cf: *const c_void);
-    }
-
-    static TRACKPADS: OnceLock<Mutex<HashMap<u64, bool>>> = OnceLock::new();
     static SYMBOLS: OnceLock<Option<(CopyHidFn, SenderIdFn)>> = OnceLock::new();
 
     let Some(&(copy_hid, sender_of)) = SYMBOLS
@@ -178,48 +264,11 @@ fn from_trackpad(event: &objc2_app_kit::NSEvent) -> bool {
     if sender == 0 {
         return false;
     }
-    let cache = TRACKPADS.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Ok(known) = cache.lock()
-        && let Some(&cached) = known.get(&sender)
-    {
-        return cached;
-    }
-    let mut trackpad = false;
-    unsafe {
-        let matching = IORegistryEntryIDMatching(sender);
-        let mut entry = if matching.is_null() {
-            0
-        } else {
-            IOServiceGetMatchingService(0, matching)
-        };
-        let mut depth = 0;
-        while entry != 0 && depth < 4 {
-            let mut name = [0 as c_char; 128];
-            if IOObjectGetClass(entry, name.as_mut_ptr()) == 0 {
-                let class = CStr::from_ptr(name.as_ptr()).to_string_lossy();
-                if class.contains("Trackpad") {
-                    trackpad = true;
-                }
-                if trackpad || class.contains("EventDriver") {
-                    break;
-                }
-            }
-            let mut parent = 0u32;
-            if IORegistryEntryGetParentEntry(entry, c"IOService".as_ptr(), &mut parent) != 0 {
-                parent = 0;
-            }
-            IOObjectRelease(entry);
-            entry = parent;
-            depth += 1;
-        }
-        if entry != 0 {
-            IOObjectRelease(entry);
-        }
-    }
-    if let Ok(mut known) = cache.lock() {
-        known.insert(sender, trackpad);
-    }
-    trackpad
+    trackpad_without_waiting(known_kinds(), sender, || {
+        registry_queue().exec_async(move || {
+            answer(known_kinds(), sender, sender_walks_to_trackpad(sender));
+        });
+    })
 }
 
 pub fn install(coordinator_ref: Weak<AppCoordinator>) {
@@ -233,6 +282,7 @@ pub fn install(coordinator_ref: Weak<AppCoordinator>) {
     if coordinator().set(coordinator_ref).is_err() {
         return;
     }
+    warm_device_kinds();
     let touch_state: std::rc::Rc<(Cell<usize>, Cell<f64>)> =
         std::rc::Rc::new((Cell::new(0), Cell::new(0.0)));
     let handler = RcBlock::new(move |event: std::ptr::NonNull<NSEvent>| -> *mut NSEvent {
@@ -322,7 +372,14 @@ pub fn install(coordinator_ref: Weak<AppCoordinator>) {
 
 #[cfg(test)]
 mod tests {
-    use super::from_trackpad;
+    use super::{from_trackpad, hid_event_service_kinds, sender_walks_to_trackpad};
+
+    #[test]
+    fn every_warmed_hid_service_classifies_the_same_as_a_walk_from_its_sender_id() {
+        for (sender, trackpad) in hid_event_service_kinds() {
+            assert_eq!(sender_walks_to_trackpad(sender), trackpad, "{sender:#x}");
+        }
+    }
 
     #[test]
     fn a_native_scroll_event_without_a_device_can_be_classified() {
