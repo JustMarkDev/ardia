@@ -3,6 +3,7 @@ mod bounded;
 
 mod bookmarks;
 mod group_edits;
+mod lifecycle;
 mod panes;
 mod profiles;
 mod roundtrip;

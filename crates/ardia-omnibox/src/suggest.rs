@@ -629,18 +629,30 @@ fn typed_end(text: &str, q: &str) -> Option<usize> {
     rest.is_empty().then_some(text.len())
 }
 
-fn segment_end(q: &str, c: &Candidate) -> Option<usize> {
-    let path = c.url.strip_prefix(c.origin.as_deref()?)?;
-    let host_len = c.shown.display.find('/')?;
-    let typed = typed_end(&c.shown.display, q)?;
-    let slash = typed + c.shown.display[typed..].find(['/', '?', '#'])?;
-    let folder = &c.shown.display[..=slash];
+fn address_break(text: &str) -> Option<usize> {
+    text.bytes().position(|b| matches!(b, b'/' | b'?' | b'#'))
+}
+
+fn path_start(display: &str) -> Option<usize> {
+    address_break(display).filter(|&at| display.as_bytes()[at] == b'/')
+}
+
+fn folder_end(display: &str, path: &str, q: &str) -> Option<usize> {
+    let host_len = path_start(display)?;
+    let typed = typed_end(display, q)?;
+    let slash = typed + address_break(&display[typed..])?;
+    let folder = &display[..=slash];
     let folder_path = &folder[host_len..];
     (folder.ends_with('/')
-        && !folder.contains(['?', '#'])
+        && folder.bytes().all(|b| b != b'?' && b != b'#')
         && path.len() > folder_path.len()
         && path.starts_with(folder_path))
     .then_some(slash)
+}
+
+fn segment_end(q: &str, c: &Candidate) -> Option<usize> {
+    let path = c.url.strip_prefix(c.origin.as_deref()?)?;
+    folder_end(&c.shown.display, path, q)
 }
 
 struct Segment<'c> {
@@ -653,7 +665,7 @@ struct Segment<'c> {
 
 fn segment_of<'c>(q: &str, c: &'c Candidate) -> Option<(&'c str, Option<usize>, bool)> {
     let typed = typed_end(&c.shown.display, q)?;
-    let host_len = c.shown.display.find('/').unwrap_or(0);
+    let host_len = path_start(&c.shown.display).unwrap_or(0);
     if let Some(cut) = segment_end(q, c) {
         return Some((&c.shown.display[host_len..cut], Some(cut), true));
     }
@@ -1610,6 +1622,12 @@ fn bang_suggestions(
         ..Default::default()
     }
 }
+
+#[cfg(kani)]
+mod proofs;
+
+#[cfg(test)]
+mod state_space;
 
 #[cfg(test)]
 mod tests {

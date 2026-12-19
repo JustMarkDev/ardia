@@ -515,6 +515,9 @@ fn restore_tidy_block<T: PartialEq>(order: &mut Vec<T>, block: &[T], before: Opt
 }
 
 #[cfg(test)]
+mod state_space;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::actions::{Action, NewTab};

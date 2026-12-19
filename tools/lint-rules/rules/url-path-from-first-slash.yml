@@ -1,0 +1,17 @@
+id: url-path-from-first-slash
+language: rust
+severity: error
+message: "an address's path starts at its first '/' only when no '?' or '#' comes before it, so find('/') can land inside the query and slice past the host"
+note: "Find the end of the host at the first '/', '?' or '#' and check that it is a '/', as suggest::path_start does."
+files:
+  - crates/ardia-omnibox/src/**/*.rs
+ignores:
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/state_space.rs
+  - crates/**/proofs.rs
+rule:
+  all:
+    - pattern: $TEXT.find('/')
+    - not:
+        matches: in-test-code

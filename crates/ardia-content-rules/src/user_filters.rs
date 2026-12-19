@@ -902,4 +902,31 @@ mod tests {
         assert_eq!(search.rejected(), vec![2]);
         assert_eq!(url_filter_patterns("|http://x|"), vec!["^http://x$"]);
     }
+
+    #[test]
+    fn bisect_isolates_exactly_the_failing_filters_for_every_mix() {
+        for count in 0..=10usize {
+            for failing in 0u32..1 << count {
+                let mut search = Bisect::new(count);
+                let mut checks = 0;
+                while let Some(range) = search.next() {
+                    let compiled = range.clone().all(|at| failing & 1 << at == 0);
+                    search.record(range, compiled);
+                    checks += 1;
+                    assert!(checks <= search.limit, "{count} {failing:b}");
+                }
+                let expected: Vec<usize> = (0..count).filter(|at| failing & 1 << at != 0).collect();
+                assert_eq!(search.rejected(), expected, "{count} {failing:b}");
+            }
+        }
+    }
+
+    #[test]
+    fn bisect_ignores_ranges_it_did_not_hand_out() {
+        let mut search = Bisect::new(4);
+        search.record(0..9, false);
+        search.record(1..3, false);
+        assert_eq!(search.next(), Some(0..4));
+        assert_eq!(search.rejected(), vec![0, 1, 2, 3]);
+    }
 }

@@ -1,0 +1,8 @@
+id: url-path-from-first-slash
+valid:
+  - "fn f(d: &str) -> Option<usize> { d.find(['/', '?', '#']).filter(|&at| d[at..].starts_with('/')) }"
+  - "fn f(d: &str) -> Option<usize> { d.rfind('/') }"
+  - "#[cfg(test)]\nmod tests {\n    fn t(d: &str) -> Option<usize> { d.find('/') }\n}"
+invalid:
+  - "fn f(d: &str) -> usize { d.find('/').unwrap_or(0) }"
+  - "fn f(c: &Candidate) -> Option<usize> { c.shown.display.find('/') }"
