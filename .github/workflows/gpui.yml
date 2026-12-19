@@ -280,11 +280,59 @@ jobs:
           persist-credentials: false
           fetch-depth: 2
           filter: blob:none
-          sparse-checkout: *gpui-sources
+          sparse-checkout-cone-mode: false
+          sparse-checkout: &linux-bootstrap |
+            /Cargo.toml
+            /Cargo.lock
+            /rust-toolchain.toml
+            /.github/actions/rust-env/
+            /.github/actions/tune-runner/
+            /scripts/ci/free-disk.sh
+            /scripts/ci/gpui-cache-times.py
+            /scripts/ci/gpui-linux-dev-packages.sh
+            /scripts/ci/gpui-linux-sticky.sh
+            /scripts/ci/gpui-tests.py
+            /scripts/ci/rustup.sh
+            /scripts/ci/tune-runner.sh
+            /scripts/linux/apt-install.sh
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         if: steps.checkout.outcome == 'failure'
         timeout-minutes: 6
         with: *lint-checkout
+      - &start-linux-sources
+        name: Check out Linux sources during sticky disk and Rust setup
+        env:
+          GPUI_SOURCES: *gpui-sources
+        run: &expand-sources |
+          set -euo pipefail
+          rm -f "$RUNNER_TEMP/sources.status"
+          cat > "$RUNNER_TEMP/sources.sh" <<'BASH'
+          export GIT_TERMINAL_PROMPT=0
+          if [[ -n "${GPUI_SOURCES:-}" ]]; then
+            args=(sparse-checkout set --cone --stdin)
+          elif [[ "${GITHUB_JOB:-}" == windows-build ]]; then
+            args=(-c core.sparseCheckoutCone=false sparse-checkout add --stdin)
+          else
+            args=(sparse-checkout set --no-cone --stdin)
+          fi
+          limit=(/usr/bin/timeout -k 5 55)
+          if [[ ! -x /usr/bin/timeout ]]; then
+            limit=(perl -e 'alarm 55; exec @ARGV')
+          fi
+          for attempt in 1 2 3; do
+            rc=0
+            if gitdir=$(git rev-parse --git-dir); then
+              rm -f "$gitdir/index.lock" "$gitdir/info/sparse-checkout.lock"
+            fi
+            "${limit[@]}" git "${args[@]}" <<< "${GPUI_SOURCES:-$WINDOWS_SOURCES}" || rc=$?
+            [[ $rc == 0 ]] && break
+            echo "Sparse checkout attempt $attempt failed ($rc)"
+            [[ $attempt == 3 ]] || sleep "$attempt"
+          done
+          echo "$rc" > "$RUNNER_TEMP/sources.part"
+          mv "$RUNNER_TEMP/sources.part" "$RUNNER_TEMP/sources.status"
+          BASH
+          nohup bash "$RUNNER_TEMP/sources.sh" > "$RUNNER_TEMP/sources.log" 2>&1 </dev/null &
       - uses: ./.github/actions/tune-runner
         with:
           eatmydata: "true"
@@ -315,10 +363,21 @@ jobs:
           cache_prefix: gpui-lint-linux-v1
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
           restore_cargo_cache: "false"
+          restore_times: "false"
           times_file: /home/runner/.gpui-cache/lint/target/gpui-source-times.json
           components: clippy rustfmt
           linux_packages: "true"
           use_mold: "true"
+      - &finish-linux-sources
+        name: Finish Linux checkout and restore source timestamps
+        run: |
+          set -euo pipefail
+          status="$RUNNER_TEMP/sources.status"
+          until [[ -f "$status" || $SECONDS -ge 300 ]]; do sleep 0.25; done
+          cat "$RUNNER_TEMP/sources.log"
+          [[ -f "$status" ]] || { echo "::error::Linux source checkout timed out"; exit 1; }
+          [[ $(<"$status") == 0 ]] || { echo "::error::Linux source checkout failed"; exit 1; }
+          python3 -I scripts/ci/gpui-cache-times.py restore "$GITHUB_SHA" "$CARGO_TARGET_DIR/gpui-source-times.json"
       - id: node
         run: bash scripts/ci/linux-node24.sh
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
@@ -417,7 +476,9 @@ jobs:
         with:
           persist-credentials: false
           filter: blob:none
-          sparse-checkout: *gpui-sources
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *linux-bootstrap
+      - *start-linux-sources
       - uses: ./.github/actions/tune-runner
         with:
           eatmydata: "true"
@@ -453,9 +514,11 @@ jobs:
             ~/.cargo/git/db
             target
           restore_cargo_cache: "false"
+          restore_times: "false"
           times_file: /home/runner/.gpui-cache/linux/target/gpui-source-times.json
           linux_packages: "true"
           use_mold: "true"
+      - *finish-linux-sources
       - name: Build and archive Linux tests
         env:
           HARNESSES: ${{ needs.plan.outputs.run_linux_os == 'true' && '--harnesses' || '' }}
@@ -738,37 +801,8 @@ jobs:
       - &start-macos-sources
         name: Check out macOS sources during Rust cache restore
         env:
-          MACOS_SOURCES: *gpui-sources
-        run: &expand-sources |
-          set -euo pipefail
-          rm -f "$RUNNER_TEMP/sources.status"
-          cat > "$RUNNER_TEMP/sources.sh" <<'BASH'
-          export GIT_TERMINAL_PROMPT=0
-          if [[ -n "${MACOS_SOURCES:-}" ]]; then
-            args=(sparse-checkout set --cone --stdin)
-          elif [[ "${GITHUB_JOB:-}" == windows-build ]]; then
-            args=(-c core.sparseCheckoutCone=false sparse-checkout add --stdin)
-          else
-            args=(sparse-checkout set --no-cone --stdin)
-          fi
-          limit=(/usr/bin/timeout -k 5 55)
-          if [[ ! -x /usr/bin/timeout ]]; then
-            limit=(perl -e 'alarm 55; exec @ARGV')
-          fi
-          for attempt in 1 2 3; do
-            rc=0
-            if gitdir=$(git rev-parse --git-dir); then
-              rm -f "$gitdir/index.lock" "$gitdir/info/sparse-checkout.lock"
-            fi
-            "${limit[@]}" git "${args[@]}" <<< "${MACOS_SOURCES:-$WINDOWS_SOURCES}" || rc=$?
-            [[ $rc == 0 ]] && break
-            echo "Sparse checkout attempt $attempt failed ($rc)"
-            [[ $attempt == 3 ]] || sleep "$attempt"
-          done
-          echo "$rc" > "$RUNNER_TEMP/sources.part"
-          mv "$RUNNER_TEMP/sources.part" "$RUNNER_TEMP/sources.status"
-          BASH
-          nohup bash "$RUNNER_TEMP/sources.sh" > "$RUNNER_TEMP/sources.log" 2>&1 </dev/null &
+          GPUI_SOURCES: *gpui-sources
+        run: *expand-sources
       - id: brew-meta
         if: needs.plan.outputs.macos_attached == 'true'
         run: |
@@ -1052,7 +1086,9 @@ jobs:
         with:
           persist-credentials: false
           filter: blob:none
-          sparse-checkout: *gpui-sources
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *linux-bootstrap
+      - *start-linux-sources
       - uses: ./.github/actions/tune-runner
         with:
           eatmydata: "true"
@@ -1136,9 +1172,11 @@ jobs:
           cache_prefix: gpui-lint-windows-xwin-v1
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
           restore_cargo_cache: "false"
+          restore_times: "false"
           times_file: /home/runner/.gpui-cache/windows-lint/target/gpui-source-times.json
           components: clippy
           target: x86_64-pc-windows-msvc
+      - *finish-linux-sources
       - name: Wait for cross-compile tools
         run: |
           set -euo pipefail
@@ -1231,7 +1269,7 @@ jobs:
             $processes = @("git.exe", "tar.exe", "zstd.exe", "python.exe")
             if ($env:GITHUB_JOB -eq "windows-build") {
               $paths += @($env:CARGO_HOME, $env:RUSTUP_HOME, $env:CARGO_TARGET_DIR, (Join-Path $env:USERPROFILE ".cargo"), (Join-Path $env:USERPROFILE ".rustup"))
-              $processes += @("cargo.exe", "rustc.exe", "rustup.exe", "rustdoc.exe", "lld-link.exe", "link.exe", "cl.exe")
+              $processes += @("cargo.exe", "rustc.exe", "rustup.exe", "rustdoc.exe", "clippy-driver.exe", "build-script-build.exe", "lld-link.exe", "link.exe", "cl.exe")
             }
             $paths = $paths | Where-Object { $_ -and [System.IO.Path]::IsPathRooted($_) } | Select-Object -Unique
             Add-MpPreference -ExclusionPath $paths -ExclusionProcess $processes -ErrorAction Stop
@@ -1348,6 +1386,7 @@ jobs:
         with:
           cache_prefix: gpui-windows-v4
           cache_toolchain: "false"
+          skip_defender: "true"
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
           use_lld: "true"
           restore_times: "false"

@@ -172,7 +172,8 @@ class CoverageTest(unittest.TestCase):
             self.assertEqual(exe.name, "hotpatch")
             return [] if ignored else ["hotpatch"]
 
-        def run(jobs, *, workers, race_limit):
+        def run(jobs, *, workers, race_limit, reserved_lanes):
+            self.assertFalse(reserved_lanes)
             self.assertEqual(race_limit, 1)
             runs.extend(job.identity(name) for job in jobs for name in job.names)
             return set(runs)
@@ -239,12 +240,69 @@ class CoverageTest(unittest.TestCase):
         self.assertCountEqual([name for job in jobs for name in job.names], names)
         for name in isolated:
             self.assertIn([name], [job.names for job in jobs if not job.race])
-        self.assertEqual([len(job.names) for job in jobs if len(job.names) > 1], [24, 24])
+        self.assertEqual([len(job.names) for job in jobs if len(job.names) > 1], [8] * 6)
+        with patch.object(gpui, "list_libtests", side_effect=[[], ordinary]):
+            library = [("ardia-app", "ardia_app", ("lib",), Path("app"), self.reports)]
+            batches, _, _ = gpui.macos_libtest_jobs(library, ["ardia-app"])
+        self.assertEqual([len(job.names) for job in batches], [24, 24])
         with patch.object(gpui, "list_libtests", side_effect=[[], ordinary]):
             linux, _, _ = gpui.linux_libtest_jobs(standard, ["ardia-app"])
         self.assertEqual([len(job.names) for job in linux], [4] * 12)
         self.assertEqual(expected, {f"ardia-app/integration/{name}" for name in names})
         self.assertFalse(ignored)
+
+    def test_macos_starts_heavy_integration_chunks_first_without_changing_inventory(self):
+        bundle = "macos_integration::bundle_script::"
+        packaging = bundle + "packaging_without_chromium_makes_a_signed_app"
+        concurrent = bundle + "two_builds_into_one_folder_both_finish_with_a_signed_app"
+        files = [f"control_areas::files::case_{i}" for i in range(8)]
+        toast = "macos_integration::toast_icons::the_copied_check_reveal_blends"
+        ordinary = [toast] + [f"menu_marks::case_{i}" for i in range(18)]
+        serial = [bundle + "help", packaging, concurrent]
+        isolated = "dev_hot_tokens::reload"
+        names = sorted(files + ordinary + serial + [isolated, "portable"])
+        ui = [f"ui_{i}" for i in range(48)]
+        app = ["import_readers::adversarial_tests::macos::adversarial_sqlite_and_plist_importers",
+               "platform::update_prewarm::tests::an_incomplete_teardown_keeps_parked_installs"]
+        standard = [
+            ("ardia-app", "ardia_app", ("lib",), Path("lib"), self.reports),
+            ("ardia-app", "integration", ("test",), Path("app"), self.reports),
+            ("ardia-ui", "ardia_ui", ("lib",), Path("ui"), self.reports),
+        ]
+        selectors = {
+            "ardia-app": {"integration": (["control_", "macos_", "menu_", "dev_"], []), "ardia_app": ([""], [])},
+            "ardia-ui": None,
+        }
+        for focused in (False, True):
+            with patch.object(gpui, "list_libtests", side_effect=[[], app, ["ignored"], names + ["ignored"], [], ui]):
+                jobs, expected, ignored = gpui.macos_libtest_jobs(standard, list(selectors), focused=focused, selectors=selectors)
+            inventory = {f"ardia-app/integration/{n}" for n in names} | {f"ardia-ui/ardia_ui/{n}" for n in ui}
+            inventory.update(f"ardia-app/ardia_app/{n}" for n in app)
+            self.assertEqual(expected, inventory)
+            self.assertEqual(ignored, {"ardia-app/integration/ignored"})
+            selected = inventory - ({"ardia-app/integration/portable"} if focused else set())
+            self.assertCountEqual([job.identity(n) for job in jobs for n in job.names], selected)
+            self.assertCountEqual([job.names for job in jobs if job.race], [[n] for n in serial])
+            self.assertIn([isolated], [job.names for job in jobs])
+            order = []
+            first_wave = threading.Barrier(3, timeout=5)
+
+            def run(job):
+                order.append(job)
+                if len(order) <= 3:
+                    first_wave.wait()
+                return {job.identity(n) for n in job.names}
+
+            with contextlib.redirect_stdout(io.StringIO()):
+                passed = gpui.run_libtest_jobs(jobs[::-1], workers=3, race_limit=1, run_job=run)
+            self.assertEqual(passed, selected)
+            self.assertEqual([job.names for job in order if job.race], [[packaging], [concurrent], [bundle + "help"]])
+            first = {name for job in order[:3] for name in job.names}
+            self.assertTrue({packaging, toast, *app} <= first)
+            self.assertTrue(first.intersection(files))
+            self.assertTrue(all(len(job.names) <= 8 for job in jobs if job.target == "integration"))
+            ui_weight = max(job.weight for job in jobs if job.package == "ardia-ui")
+            self.assertTrue(all(job.weight > ui_weight for job in jobs if set(job.names).intersection(files)))
 
     def test_macos_empty_focus_never_falls_back_to_workspace_tests(self):
         with patch.object(gpui, "build_all_tests", return_value=({}, [])) as build, \
@@ -2081,6 +2139,36 @@ class RunnerTest(unittest.TestCase):
         result = json.loads((self.scratch / "linux.json").read_text())
         self.assertEqual(result["passed"], ["ardia-app/ardia_app/a"])
 
+    def test_foreground_worker_joins_libtests_only_after_its_whole_lane_finishes(self):
+        for fails in (False, True):
+            started = threading.Event()
+            finished = threading.Event()
+            overlap = threading.Barrier(2, timeout=5)
+            jobs = [gpui.LibtestJob("app", "lib", Path("app"), self.scratch, [n]) for n in ("a", "b")]
+
+            def harness():
+                self.assertTrue(started.wait(5))
+                finished.set()
+                if fails:
+                    raise ValueError("harness failed")
+                return ""
+
+            def run(job):
+                if job.names == ["a"]:
+                    started.set()
+                else:
+                    self.assertTrue(finished.is_set())
+                overlap.wait()
+                return set(job.names)
+
+            def beside(*lanes):
+                return gpui.run_libtest_jobs(jobs, workers=1, race_limit=1, reserved_lanes=lanes, run_job=run)
+
+            with contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaisesRegex(ValueError, "harness failed") if fails else contextlib.nullcontext():
+                    self.assertEqual(gpui.run_lanes([[lambda: "", harness]], beside=beside, reserved=1), {"a", "b"})
+            self.assertFalse(overlap.broken)
+
     def test_a_failed_lane_still_waits_for_the_others_and_reports_every_failure(self):
         def broken():
             raise ValueError("harness one failed")
@@ -2156,6 +2244,7 @@ class RunnerTest(unittest.TestCase):
         standard = [("ardia-app", "ardia_app", ("lib",), Path("app"), self.scratch)]
 
         def libtest(*args, **kwargs):
+            self.assertEqual(len(kwargs.pop("reserved_lanes")), 3)
             self.assertEqual(kwargs, {"workers": 3, "race_limit": 1})
             headless_started.wait()
             concurrent.wait()
@@ -2181,10 +2270,11 @@ class RunnerTest(unittest.TestCase):
 
         run_lanes = gpui.run_lanes
 
-        def check_lanes(lanes, *, beside):
+        def check_lanes(lanes, *, beside, reserved):
+            self.assertEqual(reserved, 3)
             self.assertEqual(self.events, [("clippy",), ("ffmpeg",), ("harness", "attached_macos")])
             self.assertEqual([len(lane) for lane in lanes if len(lane) > 1], [len(serial)])
-            return run_lanes(lanes, beside=beside)
+            return run_lanes(lanes, beside=beside, reserved=reserved)
 
         with contextlib.ExitStack() as stack, contextlib.redirect_stdout(io.StringIO()):
             stack.enter_context(patch.object(gpui.os, "cpu_count", return_value=6))
@@ -2223,7 +2313,8 @@ class RunnerTest(unittest.TestCase):
             self.note(exe.name)
             return ["bundle_script::a"]
 
-        def run(jobs, *, workers, race_limit):
+        def run(jobs, *, workers, race_limit, reserved_lanes):
+            self.assertFalse(reserved_lanes)
             self.assertEqual(self.events, [*packages, "clippy"])
             self.assertEqual([job.exe for job in jobs], [Path(pkg) for pkg in packages])
             self.assertTrue(all(job.race for job in jobs))
@@ -2404,7 +2495,7 @@ class RunnerTest(unittest.TestCase):
         for fails in (False, True):
             events = []
 
-            def lanes(lanes, beside):
+            def lanes(lanes, beside, reserved):
                 result = beside()
                 self.assertEqual(len(lanes), 1)
                 gpui.run_lane(lanes[0])

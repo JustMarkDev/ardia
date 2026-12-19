@@ -1,6 +1,6 @@
 import argparse
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 import filecmp
 import json
@@ -132,6 +132,16 @@ MACOS_ISOLATED_TESTS = (
 )
 LIBTEST_CHUNK_TESTS = 4
 LIBTEST_MACOS_CHUNK_TESTS = 24
+MACOS_INTEGRATION_CHUNK_TESTS = 8
+MACOS_LIBTEST_WEIGHTS = (
+    ("macos_integration::bundle_script::packaging_without_chromium_", 1130),
+    ("macos_integration::bundle_script::two_builds_", 500),
+    ("macos_integration::toast_icons::the_copied_check_reveal_", 330),
+    ("import_readers::adversarial_tests::macos::adversarial_sqlite_", 290),
+    ("update_prewarm::tests::an_incomplete_teardown_", 280),
+    ("power_up::platform::glow_timing::", 70),
+    ("control_areas::files::", 60),
+)
 LIBTEST_RACE_CHUNK_TESTS = 1
 CONTROL_WRITE_ORDERINGS = "race_lab::control_writes::class6_a_reply_only_writes_while_its_request_is_still_the_latest"
 WINDOWS_RACE_WEIGHTS = {CONTROL_WRITE_ORDERINGS: 5400}
@@ -1669,13 +1679,13 @@ def run_lane(jobs):
     return "".join(output)
 
 
-def run_lanes(lanes, *, beside=None):
+def run_lanes(lanes, *, beside=None, reserved=0):
     lanes = [lane for lane in lanes if lane]
     if not lanes and beside is None:
         return None
     with ThreadPoolExecutor(max_workers=len(lanes) + 1) as pool:
-        beside_future = pool.submit(beside) if beside is not None else None
         futures = [pool.submit(run_lane, lane) for lane in lanes]
+        beside_future = pool.submit(beside, *futures[:reserved]) if beside is not None else None
         errors = []
         result = None
         try:
@@ -1843,7 +1853,13 @@ def linux_libtest_jobs(standard, packages):
 def macos_libtest_jobs(standard, packages, *, focused=False, selectors=None):
     if focused and selectors is None:
         selectors = focused_selectors(packages, "macos", MACOS_ONLY_TEST_CRATES)
-    return unix_libtest_jobs(standard, packages, macos=True, selectors=selectors if focused else None)
+    jobs, expected, ignored = unix_libtest_jobs(standard, packages, macos=True, selectors=selectors if focused else None)
+    for job in jobs:
+        if job.package == "ardia-app":
+            for pattern, weight in MACOS_LIBTEST_WEIGHTS:
+                if weight > job.weight and any(pattern in name for name in job.names):
+                    job.weight = weight
+    return jobs, expected, ignored
 
 
 def unix_libtest_jobs(standard, packages, *, macos, selectors=None):
@@ -1881,7 +1897,8 @@ def unix_libtest_jobs(standard, packages, *, macos, selectors=None):
             for chunk in libtest_chunks(serial, LIBTEST_RACE_CHUNK_TESTS)
         ]
         jobs += [LibtestJob(pkg, target, exe, manifest_dir, [name]) for name in singletons]
-        jobs += [LibtestJob(pkg, target, exe, manifest_dir, chunk) for chunk in libtest_chunks(rest, chunk_size)]
+        size = MACOS_INTEGRATION_CHUNK_TESTS if macos and (pkg, target) == ("ardia-app", "integration") else chunk_size
+        jobs += [LibtestJob(pkg, target, exe, manifest_dir, chunk) for chunk in libtest_chunks(rest, size)]
     if not expected and not macos:
         raise ValueError(
             f"linux: zero tests listed across {runnable} test binaries of {', '.join(sorted(allowed))}"
@@ -1952,7 +1969,7 @@ def run_libtest_job(job):
     )
 
 
-def run_libtest_jobs(jobs, *, workers, race_limit, race_first=True, run_job=None):
+def run_libtest_jobs(jobs, *, workers, race_limit, race_first=True, run_job=None, reserved_lanes=()):
     run_job = run_job or run_libtest_job
     pending = sorted(jobs, key=lambda job: (race_first and not job.race, -job.weight, -len(job.names)))
     ready = threading.Condition()
@@ -1971,7 +1988,12 @@ def run_libtest_jobs(jobs, *, workers, race_limit, race_first=True, run_job=None
                 ready.wait()
             return None
 
-    def work():
+    def work(lane=None):
+        if lane is not None:
+            try:
+                lane.exception()
+            except CancelledError:
+                return
         while True:
             job = take()
             if job is None:
@@ -2004,6 +2026,7 @@ def run_libtest_jobs(jobs, *, workers, race_limit, race_first=True, run_job=None
                     ready.notify_all()
 
     threads = [threading.Thread(target=work) for _ in range(max(1, workers))]
+    threads.extend(threading.Thread(target=work, args=(lane,)) for lane in reserved_lanes)
     for thread in threads:
         thread.start()
     try:
@@ -2945,9 +2968,11 @@ def run_macos_tests(
     if serial:
         foreground_lanes.append([harness_job(harnesses, pair) for pair in serial])
 
-    def run_selected():
-        workers = max(1, (os.cpu_count() or 4) - len(foreground_lanes))
-        actual = run_libtest_jobs(jobs, workers=workers, race_limit=1) if jobs else set()
+    cpus = os.cpu_count() or 4
+    workers = max(1, cpus - len(foreground_lanes))
+
+    def run_selected(*reserved_lanes):
+        actual = run_libtest_jobs(jobs, workers=workers, race_limit=1, reserved_lanes=reserved_lanes) if jobs else set()
         if actual != selected:
             raise ValueError(f"macos: missing {sorted(selected - actual)}, unexpected {sorted(actual - selected)}")
         return actual
@@ -2960,7 +2985,7 @@ def run_macos_tests(
             for pair in attached:
                 run_harness_binary(*harnesses[pair])
         lanes = foreground_lanes + headless_lanes(harnesses, headless)
-        passed = run_lanes(lanes, beside=run_selected)
+        passed = run_lanes(lanes, beside=run_selected, reserved=cpus - workers)
     finally:
         if macos_linting is not None:
             failure = sys.exc_info()[0]

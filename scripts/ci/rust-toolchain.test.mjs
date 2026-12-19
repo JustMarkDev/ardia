@@ -625,9 +625,10 @@ test("rust-env reports the Windows linker and prefers PATH, LLVM, then bundled L
   run("lld-link", `Windows MSVC linker: ${bin}/lld-link`);
 });
 
-test("rust-env configures Defender on hosted and self-hosted Windows using native PowerShell", () => {
+test("rust-env defaults to native PowerShell for Defender on hosted and self-hosted Windows", () => {
   const defender = step(/name: Exclude Rust and the workspace from Windows Defender\n/);
-  assert.match(defender.text, /^ {6}if: runner\.os == 'Windows'$/m);
+  assert.equal(YAML.parse(ACTION).inputs.skip_defender.default, "false");
+  assert.match(defender.text, /^ {6}if: runner\.os == 'Windows' && inputs\.skip_defender != 'true'$/m);
   assert.match(defender.text, /^ {6}shell: powershell$/m);
   assert.doesNotMatch(defender.text, /^ {6}shell: pwsh$/m);
 });

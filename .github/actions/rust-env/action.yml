@@ -36,6 +36,8 @@ inputs:
     default: "true"
   restore_cargo_cache:
     default: "true"
+  skip_defender:
+    default: "false"
   restore_times:
     default: "true"
   times_file:
@@ -124,7 +126,7 @@ runs:
           echo "main_scope=$main_scope"
         } >> "$GITHUB_OUTPUT"
     - name: Exclude Rust and the workspace from Windows Defender
-      if: runner.os == 'Windows'
+      if: runner.os == 'Windows' && inputs.skip_defender != 'true'
       shell: powershell
       run: |
         if ((Get-Service WinDefend -ErrorAction SilentlyContinue).Status -ne "Running") {
