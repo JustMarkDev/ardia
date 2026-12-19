@@ -339,6 +339,7 @@ const REVIEWED_QUEUES: &[(&str, &str)] = &[
     ("app_link_tabs.rs notes", "no-telemetry"),
     ("app_link_tabs.rs openings", "no-telemetry"),
     ("capture/save.rs items", "data"),
+    ("content_blocker/hold.rs held", "data"),
     ("control_doorbell/queue.rs queued", "token-captured"),
     ("control_events.rs queues", "data"),
     ("control_ops/devtools.rs CLOSED_UNSEEN", "data"),

@@ -27,6 +27,16 @@ fn harness() -> (
     Arc<AppCoordinator>,
     tempfile::TempDir,
 ) {
+    harness_with(|_| {})
+}
+
+fn harness_with(
+    prepare: impl FnOnce(&AppCoordinator),
+) -> (
+    Arc<MockBrowserEngine>,
+    Arc<AppCoordinator>,
+    tempfile::TempDir,
+) {
     let engine = Arc::new(MockBrowserEngine::started());
     let allowed = Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
     let seen = Arc::clone(&allowed);
@@ -54,6 +64,7 @@ fn harness() -> (
     );
     let extension = scratch_extension();
     app.set_content_blocker_extension(Some(extension_path(&extension)));
+    prepare(&app);
     app.start();
     app.pump();
     (engine, app, extension)
@@ -99,8 +110,8 @@ fn allowing_a_site_writes_the_whitelist_and_refreshes_the_state() {
 
 #[test]
 fn the_hidden_blocker_window_closes_once_its_page_goes_idle() {
-    let (engine, app, _extension) = harness();
-    app.set_content_blocker_idle(Duration::from_millis(20));
+    let (engine, app, _extension) =
+        harness_with(|app| app.set_content_blocker_idle(Duration::from_millis(20)));
     app.refresh_content_blocker();
     pump_until(&app, |app| app.content_blocker().is_some());
     let made: Vec<_> = engine
@@ -213,7 +224,6 @@ struct SlowLaunch {
     answers_from: Arc<std::sync::atomic::AtomicUsize>,
     now: Arc<parking_lot::Mutex<Instant>>,
     started: Instant,
-    ready_at: Arc<parking_lot::Mutex<Option<Instant>>>,
 }
 
 impl SlowLaunch {
@@ -222,17 +232,22 @@ impl SlowLaunch {
     }
 
     fn with_extension(answers_from: usize, extension: Option<tempfile::TempDir>) -> SlowLaunch {
-        SlowLaunch::build(answers_from, extension, false)
+        SlowLaunch::build(answers_from, extension, false, None)
     }
 
-    fn warming_through_the_launch_window() -> SlowLaunch {
-        SlowLaunch::build(0, Some(scratch_extension()), true)
+    fn waking_after(after: Duration) -> SlowLaunch {
+        SlowLaunch::build(0, Some(scratch_extension()), false, Some(after))
+    }
+
+    fn warming_through_the_launch_window(waking_after: Duration) -> SlowLaunch {
+        SlowLaunch::build(0, Some(scratch_extension()), true, Some(waking_after))
     }
 
     fn build(
         answers_from: usize,
         extension: Option<tempfile::TempDir>,
         warm_spends_window: bool,
+        wakes_after: Option<Duration>,
     ) -> SlowLaunch {
         use std::sync::atomic::{AtomicUsize, Ordering};
         let engine = Arc::new(MockBrowserEngine::started());
@@ -241,14 +256,14 @@ impl SlowLaunch {
         let (counted, threshold) = (Arc::clone(&reads), Arc::clone(&answers_from));
         let started = Instant::now();
         let now = Arc::new(parking_lot::Mutex::new(started));
-        let ready_at = Arc::new(parking_lot::Mutex::new(None::<Instant>));
-        let (clock, wakes) = (Arc::clone(&now), Arc::clone(&ready_at));
+        let wakes = wakes_after.map(|after| started + after);
+        let clock = Arc::clone(&now);
         engine.set_evaluator(move |_, code| {
             if !code.contains("chrome-extension://") {
                 return Ok(None);
             }
             if !code.contains("fetch('/assets/assets.json')") {
-                if warm_spends_window && code.contains("Promise.resolve().then(() => (null))") {
+                if warm_spends_window && code.contains("listsSettled") {
                     let mut now = clock.lock();
                     *now = (*now).max(started + LAUNCH_READ_FOR);
                     return Ok(Some(json!({"error": "uBlock Origin: timed out"})));
@@ -260,7 +275,7 @@ impl SlowLaunch {
                 assert!(code.contains("selectedFilterLists.includes(ublock.userFiltersPath)"));
                 assert!(code.contains("userFilters: text"));
             }
-            let asleep = wakes.lock().is_some_and(|at| *clock.lock() < at);
+            let asleep = wakes.is_some_and(|at| *clock.lock() < at);
             if read < threshold.load(Ordering::SeqCst) || asleep {
                 return Ok(Some(
                     json!({"error": format!("uBlock Origin: timed out ({read})")}),
@@ -284,7 +299,6 @@ impl SlowLaunch {
             answers_from,
             now,
             started,
-            ready_at,
         };
         launch.hold_clock();
         launch
@@ -306,10 +320,6 @@ impl SlowLaunch {
 
     fn elapsed(&self) -> Duration {
         self.now.lock().saturating_duration_since(self.started)
-    }
-
-    fn wakes_after(&self, after: Duration) {
-        *self.ready_at.lock() = Some(self.started + after);
     }
 
     fn wait_for_next_launch_read(&self) -> Option<Instant> {
@@ -418,8 +428,7 @@ fn waking_past_the_recovery_window_skips_a_queued_read() {
 #[test]
 fn a_blocker_that_wakes_after_the_launch_window_reaches_settings_without_a_refresh() {
     let wake_after = LAUNCH_READ_FOR + Duration::from_secs(14);
-    let launch = SlowLaunch::start(0);
-    launch.wakes_after(wake_after);
+    let launch = SlowLaunch::waking_after(wake_after);
     let timeline = launch.run_launch_read();
     let (last, ready) = *timeline.last().expect("read at least once");
     assert!(ready, "{timeline:?}");
@@ -442,8 +451,7 @@ fn a_blocker_that_wakes_after_the_launch_window_reaches_settings_without_a_refre
 #[test]
 fn a_warm_up_that_spends_the_launch_window_still_reads_the_blocker_once_it_answers() {
     let wake_after = LAUNCH_READ_FOR + Duration::from_secs(5);
-    let launch = SlowLaunch::warming_through_the_launch_window();
-    launch.wakes_after(wake_after);
+    let launch = SlowLaunch::warming_through_the_launch_window(wake_after);
     launch.wait(|view| {
         view.stats.error.as_deref() == Some("the launch read timed out")
             || view.stats.error.as_deref() == Some("uBlock Origin: timed out (1)")
@@ -463,8 +471,7 @@ fn a_warm_up_that_spends_the_launch_window_still_reads_the_blocker_once_it_answe
 #[test]
 fn settings_recovers_a_slow_blocker_after_background_reads_have_stopped() {
     let wake_after = LAUNCH_RECOVERY_FOR + Duration::from_secs(44);
-    let launch = SlowLaunch::start(0);
-    launch.wakes_after(wake_after);
+    let launch = SlowLaunch::waking_after(wake_after);
     let timeline = launch.run_launch_read();
     assert!(
         timeline
@@ -734,5 +741,414 @@ fn a_slow_webkit_user_filters_read_does_not_delay_settings_state() {
     assert!(
         saw_ready_before_user_filters.load(Ordering::SeqCst),
         "settings view must publish before the WebKit user filters read runs"
+    );
+}
+
+const RESTORED: &str = "https://news.example/article";
+const OPENED_LATER: &str = "https://news.example/home";
+
+struct RestoredLaunch {
+    engine: Arc<MockBrowserEngine>,
+    app: Arc<AppCoordinator>,
+    _extension: tempfile::TempDir,
+    awake: Arc<std::sync::atomic::AtomicBool>,
+    reloading: Arc<std::sync::atomic::AtomicBool>,
+    reloading_after_copy: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl RestoredLaunch {
+    fn start(
+        store: ardia_state::BrowserStore,
+        clock: Option<Arc<parking_lot::Mutex<Instant>>>,
+    ) -> RestoredLaunch {
+        RestoredLaunch::start_with(store, clock, |_| {})
+    }
+
+    fn start_with(
+        store: ardia_state::BrowserStore,
+        clock: Option<Arc<parking_lot::Mutex<Instant>>>,
+        prepare: impl FnOnce(&MockBrowserEngine),
+    ) -> RestoredLaunch {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let engine = Arc::new(MockBrowserEngine::started());
+        let awake = Arc::new(AtomicBool::new(false));
+        let reloading = Arc::new(AtomicBool::new(false));
+        let reloading_after_copy = Arc::new(AtomicBool::new(false));
+        let copied = Arc::new(AtomicBool::new(false));
+        let (ready, reloads, reloads_after_copy) = (
+            Arc::clone(&awake),
+            Arc::clone(&reloading),
+            Arc::clone(&reloading_after_copy),
+        );
+        engine.set_evaluator(move |_, code| {
+            if !code.contains("chrome-extension://") {
+                return Ok(None);
+            }
+            if ready.load(Ordering::SeqCst) && code.contains("const want = ") {
+                copied.store(true, Ordering::SeqCst);
+            }
+            let reload_pending = reloads.load(Ordering::SeqCst)
+                || (reloads_after_copy.load(Ordering::SeqCst) && copied.load(Ordering::SeqCst));
+            if !ready.load(Ordering::SeqCst) || (code.contains("listsSettled") && reload_pending) {
+                return Ok(Some(json!({"error": "uBlock Origin: no reply"})));
+            }
+            if code.contains("fetch('/assets/assets.json')") {
+                return Ok(Some(json!({"value": {
+                    "lists": [{"id": "easylist", "title": "EasyList", "group": "ads", "enabled": true, "filters": 10}],
+                    "networkFilters": 10, "cosmeticFilters": 2, "enabled": true, "allowedHosts": []
+                }})));
+            }
+            if code.contains("whitelist: [...t.whitelist].sort()") {
+                return Ok(Some(json!({"value": {"lists": ["easylist"], "whitelist": []}})));
+            }
+            Ok(Some(json!({"value": Value::Null})))
+        });
+        let shared: Arc<dyn BrowserEngine> = engine.clone();
+        let app = AppCoordinator::new(Arc::new(store), shared, CoordinatorConfig::default());
+        if let Some(now) = clock {
+            app.set_clock(move || *now.lock());
+        }
+        let extension = scratch_extension();
+        app.set_content_blocker_extension(Some(extension_path(&extension)));
+        prepare(&engine);
+        app.start();
+        RestoredLaunch {
+            engine,
+            app,
+            _extension: extension,
+            awake,
+            reloading,
+            reloading_after_copy,
+        }
+    }
+
+    fn restored_request(&self) -> ardia_engine::mock::navigation::MockRequest {
+        self.request_for(RESTORED)
+    }
+
+    fn request_for(&self, url: &str) -> ardia_engine::mock::navigation::MockRequest {
+        pump_until(&self.app, |app| {
+            app.poll_parked();
+            self.engine
+                .requests()
+                .iter()
+                .any(|request| request.url == url)
+        });
+        self.engine
+            .requests()
+            .into_iter()
+            .find(|request| request.url == url)
+            .expect("the page asked for its address")
+    }
+
+    fn evaluated_in(&self, marker: &str, profile: ardia_engine::EngineProfileId) -> bool {
+        self.engine.calls().iter().any(|call| {
+            matches!(call, MockCall::Evaluate(tab, code)
+                if code.contains(marker)
+                    && self.engine.tab_info(*tab).is_ok_and(|info| info.profile == Some(profile)))
+        })
+    }
+
+    fn evaluated(&self, marker: &str) -> bool {
+        self.engine
+            .calls()
+            .iter()
+            .any(|call| matches!(call, MockCall::Evaluate(_, code) if code.contains(marker)))
+    }
+
+    fn releases(
+        &self,
+        profile: ardia_engine::EngineProfileId,
+    ) -> Vec<ardia_engine::ProfileCommand> {
+        self.engine
+            .calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                MockCall::Profile(
+                    id,
+                    command @ (ardia_engine::ProfileCommand::ReleaseNavigationHold { .. }
+                    | ardia_engine::ProfileCommand::ReleaseNavigationHoldReady),
+                ) if id == profile => Some(command),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn still_held_while_asleep(&self, profile: ardia_engine::EngineProfileId) {
+        let until = Instant::now() + Duration::from_millis(600);
+        while Instant::now() < until {
+            self.app.pump();
+            self.app.poll_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            self.engine.holds_navigations(profile),
+            "the hold ended before uBlock Origin answered: {:?}",
+            self.releases(profile)
+        );
+        assert!(self.releases(profile).is_empty());
+    }
+
+    fn wake_and_wait_for_ready(&self, profile: ardia_engine::EngineProfileId) {
+        self.awake.store(true, std::sync::atomic::Ordering::SeqCst);
+        pump_until(&self.app, |app| {
+            app.poll_parked();
+            !self.engine.holds_navigations(profile)
+                && app
+                    .content_blocker()
+                    .is_some_and(|view| view.stats.ready && view.stats.error.is_none())
+        });
+        assert_eq!(
+            self.releases(profile),
+            vec![ardia_engine::ProfileCommand::ReleaseNavigationHoldReady]
+        );
+    }
+}
+
+fn store_restoring_in(
+    launch: &str,
+    secondary: bool,
+) -> (ardia_state::BrowserStore, ardia_state::ProfileId) {
+    use ardia_state::actions::Action;
+    use ardia_state::windows::WindowKind;
+    let store = fresh_store(launch);
+    let profile = if secondary {
+        store
+            .dispatch(Action::CreateProfile {
+                name: "Work".into(),
+                color: None,
+                icon: None,
+            })
+            .expect("a second profile")
+            .profile
+            .expect("its id")
+    } else {
+        ardia_state::ProfileId::from(store.snapshot().settings.default_profile_id.clone())
+    };
+    store
+        .dispatch(Action::OpenWindow {
+            kind: WindowKind::Main,
+            profile: Some(profile.clone()),
+            url: Some(RESTORED.into()),
+            frame: None,
+        })
+        .expect("the window to restore");
+    (store, profile)
+}
+
+#[test]
+fn a_page_restored_at_launch_asks_for_its_address_only_after_ublock_origin_is_ready() {
+    let (store, profile) = store_restoring_in("blocker-restore", false);
+    let launch = RestoredLaunch::start(store, None);
+    let request = launch.restored_request();
+    assert_eq!(launch.app.engine_profile(&profile), Some(request.profile));
+    assert!(
+        request.held,
+        "the restored page asked for {RESTORED} before uBlock Origin was ready"
+    );
+    launch.still_held_while_asleep(request.profile);
+    launch.wake_and_wait_for_ready(request.profile);
+}
+
+#[test]
+fn a_secondary_profile_restored_alone_waits_for_ublock_origin_and_the_blocker_reports_ready() {
+    let (store, work) = store_restoring_in("blocker-secondary", true);
+    assert!(store.snapshot().settings.load_profiles_when_opened);
+    let home = ardia_state::ProfileId::from(store.snapshot().settings.default_profile_id.clone());
+    let launch = RestoredLaunch::start(store, None);
+    let request = launch.restored_request();
+    assert_eq!(launch.app.engine_profile(&work), Some(request.profile));
+    assert_eq!(
+        launch.app.engine_profile(&home),
+        None,
+        "only the secondary profile opens"
+    );
+    assert!(
+        request.held,
+        "the secondary profile asked for {RESTORED} before uBlock Origin was ready"
+    );
+    launch.still_held_while_asleep(request.profile);
+    launch.wake_and_wait_for_ready(request.profile);
+}
+
+#[test]
+fn a_ublock_origin_that_never_answers_lets_the_restored_page_go_after_the_hold_limit() {
+    use ardia_app::content_blocker::NAVIGATION_HOLD_FOR;
+    let (store, _) = store_restoring_in("blocker-stuck", false);
+    let started = Instant::now();
+    let now = Arc::new(parking_lot::Mutex::new(started));
+    let launch = RestoredLaunch::start(store, Some(Arc::clone(&now)));
+    let request = launch.restored_request();
+    assert!(request.held);
+    let advance = |to: Duration| {
+        *now.lock() = started + to;
+        let reading = Arc::clone(&now);
+        launch.app.set_clock(move || *reading.lock());
+        for _ in 0..20 {
+            launch.app.pump();
+            launch.app.poll_parked();
+        }
+    };
+    advance(NAVIGATION_HOLD_FOR - Duration::from_millis(1));
+    assert!(launch.engine.holds_navigations(request.profile));
+    advance(NAVIGATION_HOLD_FOR);
+    pump_until(&launch.app, |app| {
+        app.poll_parked();
+        !launch.engine.holds_navigations(request.profile)
+    });
+    assert!(matches!(
+        launch.releases(request.profile).as_slice(),
+        [ardia_engine::ProfileCommand::ReleaseNavigationHold { .. }]
+    ));
+}
+
+#[test]
+fn the_default_profile_opened_while_its_ublock_origin_warms_for_a_secondary_one_waits_too() {
+    use ardia_state::actions::Action;
+    use ardia_state::windows::WindowKind;
+    let (store, work) = store_restoring_in("blocker-default-later", true);
+    let home = ardia_state::ProfileId::from(store.snapshot().settings.default_profile_id.clone());
+    let launch = RestoredLaunch::start(store, None);
+    let restored = launch.restored_request();
+    assert_eq!(launch.app.engine_profile(&work), Some(restored.profile));
+    pump_until(&launch.app, |app| {
+        app.poll_parked();
+        launch.evaluated("listsSettled")
+    });
+    launch
+        .app
+        .dispatch_action(Action::OpenWindow {
+            kind: WindowKind::Main,
+            profile: Some(home.clone()),
+            url: Some(OPENED_LATER.into()),
+            frame: None,
+        })
+        .expect("the default profile's window");
+    let opened = launch.request_for(OPENED_LATER);
+    assert_eq!(launch.app.engine_profile(&home), Some(opened.profile));
+    assert_ne!(opened.profile, restored.profile);
+    assert!(
+        opened.held,
+        "the default profile asked for {OPENED_LATER} while its uBlock Origin was still warming"
+    );
+    launch.still_held_while_asleep(opened.profile);
+    launch.wake_and_wait_for_ready(opened.profile);
+    pump_until(&launch.app, |app| {
+        app.poll_parked();
+        !launch.engine.holds_navigations(restored.profile)
+    });
+    assert_eq!(
+        launch.releases(restored.profile),
+        vec![ardia_engine::ProfileCommand::ReleaseNavigationHoldReady]
+    );
+}
+
+#[test]
+fn a_secondary_profile_waits_for_the_lists_it_copied_to_finish_reloading() {
+    use std::sync::atomic::Ordering;
+    let (store, work) = store_restoring_in("blocker-reloading", true);
+    let launch = RestoredLaunch::start(store, None);
+    launch.reloading_after_copy.store(true, Ordering::SeqCst);
+    let restored = launch.restored_request();
+    assert_eq!(launch.app.engine_profile(&work), Some(restored.profile));
+    assert!(restored.held);
+    launch.awake.store(true, Ordering::SeqCst);
+    pump_until(&launch.app, |app| {
+        app.poll_parked();
+        launch.evaluated("const want = ") && launch.evaluated("listsSettled")
+    });
+    launch.still_held_while_asleep(restored.profile);
+    launch.reloading_after_copy.store(false, Ordering::SeqCst);
+    pump_until(&launch.app, |app| {
+        app.poll_parked();
+        !launch.engine.holds_navigations(restored.profile)
+    });
+    assert_eq!(
+        launch.releases(restored.profile),
+        vec![ardia_engine::ProfileCommand::ReleaseNavigationHoldReady]
+    );
+}
+
+#[test]
+fn a_secondary_profile_that_stood_in_for_the_default_takes_its_settings_once_the_default_opens() {
+    use ardia_state::actions::Action;
+    use ardia_state::windows::WindowKind;
+    use std::sync::atomic::Ordering;
+    const FOLLOW: &str = "const want = ";
+    const READ: &str = "whitelist: [...t.whitelist].sort()";
+    let (store, work) = store_restoring_in("blocker-stand-in", true);
+    let home = ardia_state::ProfileId::from(store.snapshot().settings.default_profile_id.clone());
+    let launch = RestoredLaunch::start_with(store, None, |engine| {
+        let default = engine
+            .default_profile()
+            .expect("the engine's default profile");
+        engine
+            .release_profile(default)
+            .expect("the engine starts without a live default");
+    });
+    launch.awake.store(true, Ordering::SeqCst);
+    let restored = launch.restored_request();
+    assert_eq!(launch.app.engine_profile(&work), Some(restored.profile));
+    assert!(restored.held);
+    pump_until(&launch.app, |app| {
+        app.poll_parked();
+        !launch.engine.holds_navigations(restored.profile)
+            && app
+                .content_blocker()
+                .is_some_and(|view| view.stats.ready && view.stats.error.is_none())
+    });
+    launch
+        .app
+        .dispatch_action(Action::OpenWindow {
+            kind: WindowKind::Main,
+            profile: Some(home.clone()),
+            url: Some(OPENED_LATER.into()),
+            frame: None,
+        })
+        .expect("the default profile's window");
+    let opened = launch.request_for(OPENED_LATER);
+    assert_eq!(launch.app.engine_profile(&home), Some(opened.profile));
+    pump_until(&launch.app, |app| {
+        app.poll_parked();
+        launch.evaluated_in(FOLLOW, restored.profile) || launch.evaluated_in(FOLLOW, opened.profile)
+    });
+    assert!(
+        !launch.evaluated_in(FOLLOW, opened.profile),
+        "the default profile took the secondary profile's settings"
+    );
+    assert!(launch.evaluated_in(READ, opened.profile));
+    pump_until(&launch.app, |app| {
+        app.poll_parked();
+        launch.evaluated_in("fetch('/assets/assets.json')", opened.profile)
+    });
+    assert_eq!(
+        launch.releases(opened.profile),
+        vec![ardia_engine::ProfileCommand::ReleaseNavigationHoldReady]
+    );
+}
+
+#[test]
+fn a_warm_up_that_resumes_a_pending_reload_keeps_the_page_held_until_the_lists_settle() {
+    use std::sync::atomic::Ordering;
+    let (store, profile) = store_restoring_in("blocker-warm-reload", false);
+    let launch = RestoredLaunch::start(store, None);
+    launch.reloading.store(true, Ordering::SeqCst);
+    let restored = launch.restored_request();
+    assert_eq!(launch.app.engine_profile(&profile), Some(restored.profile));
+    assert!(restored.held);
+    launch.awake.store(true, Ordering::SeqCst);
+    pump_until(&launch.app, |app| {
+        app.poll_parked();
+        launch.evaluated("listsSettled")
+    });
+    launch.still_held_while_asleep(restored.profile);
+    launch.reloading.store(false, Ordering::SeqCst);
+    pump_until(&launch.app, |app| {
+        app.poll_parked();
+        !launch.engine.holds_navigations(restored.profile)
+    });
+    assert_eq!(
+        launch.releases(restored.profile),
+        vec![ardia_engine::ProfileCommand::ReleaseNavigationHoldReady]
     );
 }

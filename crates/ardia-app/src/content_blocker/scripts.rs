@@ -133,6 +133,8 @@ pub fn prelude(failing: bool, extension_id: &str, left_ms: u64, expression: &str
 
 pub const READ: &str = "Promise.all([lists(), trusted()]).then(([l, t]) => ({lists: selected(l).sort(), imported: imported(l), whitelist: [...t.whitelist].sort(), autoUpdate: l.autoUpdate !== false}))";
 
+pub const LISTS_SETTLED: &str = "(function listsSettled() { return pendingReload().then((asked) => asked && !expired ? new Promise((done) => setTimeout(done, 100)).then(listsSettled) : null); })()";
+
 pub const FOLLOW: &str = r#"Promise.all([lists(), trusted()]).then(([l, t]) => {
   const want = %@;
   if (!Array.isArray(want.lists) || !Array.isArray(want.whitelist)) throw new Error('no settings to copy');

@@ -1,0 +1,24 @@
+id: navigation-hold-outside-book
+language: rust
+severity: error
+message: "Hold or release a profile's navigations only through hold_blocker_navigations and send_navigation_release, so every profile is held at launch and every hold ends once."
+ignores:
+  - third_party/**
+  - crates/ardia-engine/**
+  - "**/tests/**"
+  - "**/tests.rs"
+rule:
+  all:
+    - any:
+        - kind: scoped_identifier
+        - kind: scoped_type_identifier
+    - regex: '(^|::)ProfileCommand::(HoldNavigationsUntilRulesetsOf|ReleaseNavigationHold|ReleaseNavigationHoldReady)$'
+    - not:
+        inside:
+          stopBy: end
+          kind: function_item
+          has:
+            field: name
+            regex: ^(hold_blocker_navigations|send_navigation_release)$
+    - not:
+        matches: in-test-code

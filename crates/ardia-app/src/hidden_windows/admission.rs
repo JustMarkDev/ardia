@@ -49,20 +49,14 @@ pub(super) fn admit<P: Copy, W>(
     Admission::Create
 }
 
-pub(crate) fn finish_hold<P: Eq>(held: &mut Option<P>, profile: P, loaded: bool) -> bool {
-    held.take_if(|owner| *owner == profile).is_some() && loaded
-}
-
 #[cfg(any(test, kani))]
 fn check(events: [u8; 5]) {
     let mut creating = None;
-    let mut held = Some(false);
     let mut creating_blocker = false;
     let mut loaded = true;
     let mut swiping = false;
     let mut was_swiping = false;
     let mut ready = false;
-    let mut released = false;
     for event in events {
         match event {
             0 => swiping = true,
@@ -73,18 +67,6 @@ fn check(events: [u8; 5]) {
             }
             3 => {
                 ready |= creating.take() == Some(false) && loaded && creating_blocker;
-            }
-            4 | 8 | 9 => {
-                let other = event == 8;
-                let failed = event == 9;
-                if ready || other || failed || !loaded {
-                    let release = finish_hold(&mut held, other, loaded);
-                    assert!(release == (loaded && !other && !released));
-                    if release {
-                        assert!(ready || failed);
-                        released = true;
-                    }
-                }
             }
             _ => {
                 let other = event == 5;
@@ -118,14 +100,13 @@ fn check(events: [u8; 5]) {
                 }
             }
         }
-        assert!(!loaded || held.is_some() != released);
     }
 }
 
 #[cfg(kani)]
 #[kani::proof]
 #[kani::unwind(6)]
-fn swipes_and_navigation() {
+fn swipes_and_admission() {
     check(kani::any());
 }
 
@@ -169,9 +150,6 @@ fn only_the_owner_can_resume_after_settling() {
         assert!(resumed == Admission::Create && creating == Some(request));
         assert!(admit(&mut creating, owner, Some(owner), false) == Admission::Wait);
     }
-    let mut held = Some(owner);
-    assert!(finish_hold(&mut held, request, !closing) == (request == owner && !closing));
-    assert!(finish_hold(&mut held, owner, !closing) == (request != owner && !closing));
 }
 
 #[test]

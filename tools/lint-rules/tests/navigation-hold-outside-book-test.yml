@@ -1,0 +1,9 @@
+id: navigation-hold-outside-book
+valid:
+  - 'fn hold_blocker_navigations() { engine.profile_command(id, ProfileCommand::HoldNavigationsUntilRulesetsOf { extension_id }); }'
+  - 'fn send_navigation_release() { let command = ProfileCommand::ReleaseNavigationHoldReady; }'
+  - 'fn send_navigation_release() { let command = ProfileCommand::ReleaseNavigationHold { reason }; }'
+invalid:
+  - 'fn content_blocker_extension_loaded() { if hold { engine.profile_command(id, ProfileCommand::HoldNavigationsUntilRulesetsOf { extension_id }); } }'
+  - 'fn inherit_default() { self.spawn(async move { engine.profile_command(profile, ProfileCommand::ReleaseNavigationHoldReady); }); }'
+  - 'fn warm() { let _ = engine.profile_command(id, ProfileCommand::ReleaseNavigationHold { reason }); }'

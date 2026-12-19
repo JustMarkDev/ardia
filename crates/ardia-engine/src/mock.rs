@@ -5,7 +5,7 @@ use parking_lot::{Mutex, RwLock};
 use serde_json::{Value, json};
 
 mod capture_fixtures;
-mod navigation;
+pub mod navigation;
 mod services;
 
 use crate::BrowserEngine;
@@ -156,6 +156,7 @@ struct MockState {
     opening_tabs: HashMap<EngineTabId, (i32, Vec<EngineEvent>)>,
     defer_component_loads: bool,
     component_loads: Vec<HeldComponentLoad>,
+    navigations: navigation::MockNavigations,
     offers: HashMap<String, (TabOffer, EngineProfileId)>,
 }
 
@@ -267,6 +268,7 @@ impl MockState {
                 current: true,
             });
         }
+        self.note_request(profile, url);
         self.tabs.insert(id, tab);
         if let Some(entry) = self.windows.get_mut(&window) {
             entry.tabs.push(id);
@@ -1432,6 +1434,7 @@ impl BrowserEngine for MockBrowserEngine {
             },
             _ => {}
         }
+        state.note_hold(profile, &command);
         state.calls.push(MockCall::Profile(profile, command));
         Ok(())
     }
@@ -1485,11 +1488,7 @@ impl BrowserEngine for MockBrowserEngine {
         if busy {
             return Ok("busy".into());
         }
-        state
-            .profiles
-            .get_mut(&profile)
-            .expect("checked above")
-            .released = true;
+        state.mark_released(profile);
         Ok("released".into())
     }
 
@@ -1799,6 +1798,7 @@ impl BrowserEngine for MockBrowserEngine {
                 })
                 .collect();
             entry.index = entry.history.len().saturating_sub(1);
+            state.note_request(profile, &last);
             if !last.is_empty() {
                 state.finish_load(tab, &mut events);
             }
@@ -2029,6 +2029,7 @@ impl BrowserEngine for MockBrowserEngine {
                         current: true,
                     });
                     entry.index = entry.history.len() - 1;
+                    state.note_tab_request(tab, url);
                     state.finish_load(tab, &mut events);
                 }
                 TabCommand::GoBack | TabCommand::GoForward | TabCommand::GoToOffset { .. } => {
