@@ -259,6 +259,7 @@ test("arm64 Linux requires its own standalone command pin", () => {
   run([...args, "pin", "cli", "0.3.0"]);
   assert.match(JSON.parse(readFileSync(pin)).plugins[0].artifacts["linux-arm64"].sha256, /^[0-9a-f]{64}$/);
   run([...args, "linux-cli", "--cpu", "arm64", "0.2.48", out]);
+  assert.equal(readFileSync(out).readUInt32LE(4), 0, "the two release lanes need identical CLI archives regardless of build time");
   assert.equal(execFileSync("tar", ["-xOzf", out, "ardia-cli-0.2.48/bin/ardia"], { encoding: "utf8" }), "arm64");
 });
 

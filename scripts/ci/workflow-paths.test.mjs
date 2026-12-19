@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { chmodSync, existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, posix, relative } from "node:path";
 import { test } from "node:test";
@@ -1130,10 +1131,24 @@ test("Linux releases fan out from each compiler to native packaging and Flatpak 
     }
     const verify = packages.steps.find((step) => step.id === "release-build").run;
     assert.match(verify, /--external-flatpak/);
-    const staged = packages.steps.find((step) => step.with?.name === `linux-release-${cpu}`);
-    assert.match(staged.if, /steps\.release-build\.outputs\.wayland == 'success'/);
-    assert.match(staged.with.path, /provenance\.txt/);
-    assert.match(verify, /timed smoke-tar[\s\S]+timed smoke-wayland/);
+    assert.deepEqual(packages.strategy, { "fail-fast": false, matrix: { lane: ["tar-deb", "rpm-appimage"] } });
+    assert.match(verify, /--ci-lane "\$LANE"/);
+    const native = jobs[`release-native-${cpu}`];
+    assert.equal(native["runs-on"], "ubuntu-24.04");
+    assert.deepEqual(native.needs, ["identity", `release-packages-${cpu}`]);
+    assert.ok(native.if.includes(`needs.release-packages-${cpu}.result == 'success'`));
+    for (const lane of packages.strategy.matrix.lane) {
+      const name = "linux-native-${{ env.CPU }}-" + lane;
+      const staged = packages.steps.find((step) => step.with?.name === name);
+      assert.ok(staged.if.includes(`matrix.lane == '${lane}'`));
+      assert.match(staged.if, /steps\.release-build\.outcome == 'success'/);
+      if (lane === "tar-deb") assert.match(staged.if, /steps\.release-build\.outputs\.wayland == 'success'/);
+      assert.match(staged.with.path, /provenance\.txt/);
+      const download = native.steps.find((step) => step.uses?.startsWith("actions/download-artifact@"));
+      assert.equal(download.with.pattern, "linux-native-${{ env.CPU }}-*");
+      assert.equal(download.with["merge-multiple"], true);
+    }
+    assert.match(verify, /timed smoke-tar tar\.xz[\s\S]+timed smoke-wayland tar\.xz/);
     assert.doesNotMatch(verify, /--nearest|bundle-flatpak|--allow-host-glibc/);
     assert.ok(flatpak.steps.some((step) => step.run?.includes("--flatpak-only")));
     const bundle = cpu === "x64" ? flatpak : jobs["release-bundle-arm64"];
@@ -1141,7 +1156,7 @@ test("Linux releases fan out from each compiler to native packaging and Flatpak 
     assert.ok(bundle.steps.some((step) => step.run?.includes("scripts/linux/bundle-release.sh")));
     if (cpu === "arm64") assert.deepEqual(bundle.needs, ["identity", "release-flatpak-arm64"]);
     const assemble = jobs[`release-assemble-${cpu}`];
-    assert.ok(assemble.needs.includes(`release-packages-${cpu}`));
+    assert.ok(assemble.needs.includes(`release-native-${cpu}`));
     assert.ok(assemble.needs.includes(cpu === "x64" ? "release-flatpak-x64" : "release-bundle-arm64"));
   }
   assert.equal(jobs["release-assemble-x64"].steps, jobs["release-assemble-arm64"].steps);
@@ -1152,6 +1167,127 @@ test("Linux releases fan out from each compiler to native packaging and Flatpak 
     assert.equal(release[id].steps.find((step) => step.uses?.startsWith("actions/download-artifact@")).with.name, name);
     assert.ok(release.publish.needs.includes(id));
   }
+});
+
+test("Native release checks start on complete formats in either order and keep the release gates", (t) => {
+  const { jobs } = YAML.parse(workflow("linux.yml"));
+  const run = jobs["release-packages-x64"].steps.find((step) => step.id === "release-build").run.replace("${{ steps.ubo.outputs.ext_dir }}", "ubo");
+  const fixture = `
+    nproc() { echo 4; }
+    node() { touch "$logs/unit"; }
+    docker() { return 0; }
+    python3() { if [ -n "\${kind:-}" ]; then check; fi; }
+    timeout() { if [ -n "\${kind:-}" ]; then check; fi; }
+    check() {
+      test -f "$out/.ready-$format" || exit 42
+      touch "$logs/$kind.started"
+      [ "$kind" != "$FAIL" ]
+    }
+    function scripts/linux/release.sh {
+      mkdir "$out"
+      touch "$out/provenance.txt"
+      for format in $ORDER; do
+        touch "$out/Ardia-$VERSION-linux-$CPU.$format" "$out/.ready-$format"
+        for kind in $EXPECTED; do
+          case "$format:$kind" in
+            tar.xz:smoke-tar|tar.xz:smoke-wayland|tar.xz:drm|deb:deb|deb:smoke-deb|rpm:rpm|rpm:smoke-rpm|AppImage:smoke-appimage)
+              until [ -f "$logs/$kind.started" ]; do sleep 0.02; done ;;
+          esac
+        done
+      done
+    }
+  `;
+  for (const [lane, order, fail, status] of [
+    ["tar-deb", "tar.xz deb", "deb", 0], ["tar-deb", "deb tar.xz", "smoke-wayland", 1],
+    ["rpm-appimage", "rpm AppImage", "rpm", 0], ["rpm-appimage", "AppImage rpm", "smoke-appimage", 1],
+    ["rpm-appimage", "AppImage", "", 0],
+  ]) {
+    const dir = mkdtempSync(join(tmpdir(), "linux-lane-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    writeFileSync(join(dir, "chrome"), "ArdiaAppStart ardia-shared-wayland-display");
+    writeFileSync(join(dir, "libwayland-client.so.0"), "");
+    const expected = lane === "tar-deb" ? "smoke-tar smoke-wayland drm deb smoke-deb" : order.includes("rpm") ? "rpm smoke-rpm smoke-appimage" : "smoke-appimage";
+    const result = spawnSync("bash", ["-c", fixture + run], {
+      cwd: dir, encoding: "utf8", timeout: 10000,
+      env: { ...process.env, LANE: lane, CPU: "x64", VERSION: "1.0.0", GITHUB_SHA: "sha", ENGINE_DIR: dir, RUNNER_TEMP: dir,
+        GITHUB_RUN_ID: "42", GITHUB_STEP_SUMMARY: join(dir, "summary"), GITHUB_OUTPUT: join(dir, "output"), FLATHUB_LINT: "lint",
+        FAIL: fail, ORDER: order, EXPECTED: expected },
+    });
+    assert.equal(result.status, status, result.stdout + result.stderr);
+    const logs = readdirSync(join(dir, "release-verify-logs"));
+    assert.deepEqual(logs.filter((name) => name.endsWith(".started")).sort(), expected.split(" ").map((kind) => kind + ".started").sort());
+    for (const name of ["unit", "flathub-lint.time"]) assert.equal(logs.includes(name), lane === "tar-deb");
+    if (fail === "rpm" || fail === "deb") assert.equal(existsSync(join(dir, "linux", "Ardia-1.0.0-linux-x64." + fail)), false);
+  }
+});
+
+test("Native assembly joins matching provenance and verifies every surviving package", (t) => {
+  const { jobs } = YAML.parse(workflow("linux.yml"));
+  const steps = jobs["release-native-x64"].steps;
+  assert.equal(steps, jobs["release-native-arm64"].steps);
+  const merge = steps.find((step) => step.name === "Merge native release provenance").run;
+  const dir = mkdtempSync(join(tmpdir(), "linux-native-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  let pathEnv = process.env.PATH || "";
+  if (spawnSync("sha256sum", ["--version"]).status !== 0) {
+    const bin = join(dir, ".bin");
+    mkdirSync(bin);
+    const shim = join(bin, "sha256sum");
+    writeFileSync(shim, "#!/bin/sh\nexec shasum -a 256 \"$@\"\n");
+    chmodSync(shim, 0o755);
+    pathEnv = `${bin}:${pathEnv}`;
+  }
+  const writeAsset = (name, body = "asset") => {
+    writeFileSync(join(dir, name), body);
+    writeFileSync(join(dir, name + ".sha256"), `${createHash("sha256").update(body).digest("hex")}  ${name}\n`);
+  };
+  const base = "version 1.0.0, stable, linux-x64, gpui\ncommit abc\nengine key e (exact), from /a\nengine source commit s\nchromium 136\napp lib def\n";
+  const tail = "flatpak deferred: repo\narch a\ncli b\n";
+  const run = (rpm, { identity = base, cli = "cli b", cpu = "x64", suffix = "" } = {}) => {
+    writeFileSync(join(dir, "provenance.txt"), base.replace("linux-x64", `linux-${cpu}`) + "package a\ndeb b  fixture.deb\nflatpak deferred: repo\narch a\n" + cli + "\n");
+    writeFileSync(join(dir, "rpm-provenance.txt"), identity.replace("linux-x64", `linux-${cpu}`).replace("/a", "/b") + rpm + "\nappimage c\n" + cli + "\n");
+    return spawnSync("bash", ["-c", merge], {
+      cwd: dir,
+      encoding: "utf8",
+      env: { ...process.env, PATH: pathEnv, CPU: cpu, SUFFIX: suffix, VERSION: "1.0.0" },
+    });
+  };
+  for (const format of ["tar.xz", "deb", "AppImage", "rpm"]) {
+    writeAsset("Ardia-1.0.0-linux-x64." + format);
+  }
+  writeAsset("ardia-bin-1.0.0.src.tar.gz");
+  writeAsset("ardia-cli-1.0.0-linux-x64.tar.gz");
+  const result = run("rpm d");
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(join(dir, "provenance.txt"), "utf8"), base + "package a\ndeb b  fixture.deb\nrpm d\nappimage c\n" + tail);
+  assert.notEqual(run("rpm d", { identity: base.replace("commit s", "commit other") }).status, 0);
+  const debSidecar = join(dir, "Ardia-1.0.0-linux-x64.deb.sha256");
+  const validDebSidecar = readFileSync(debSidecar, "utf8");
+  writeFileSync(debSidecar, readFileSync(join(dir, "Ardia-1.0.0-linux-x64.tar.xz.sha256"), "utf8"));
+  assert.notEqual(run("rpm d").status, 0);
+  writeFileSync(debSidecar, validDebSidecar);
+  rmSync(join(dir, "ardia-bin-1.0.0.src.tar.gz"));
+  rmSync(join(dir, "ardia-bin-1.0.0.src.tar.gz.sha256"));
+  assert.notEqual(run("rpm d").status, 0);
+  writeAsset("ardia-bin-1.0.0.src.tar.gz");
+  rmSync(join(dir, "ardia-cli-1.0.0-linux-x64.tar.gz"));
+  rmSync(join(dir, "ardia-cli-1.0.0-linux-x64.tar.gz.sha256"));
+  assert.notEqual(run("rpm d").status, 0);
+  writeAsset("ardia-cli-1.0.0-linux-x64.tar.gz");
+  const rpm = join(dir, "Ardia-1.0.0-linux-x64.rpm");
+  writeFileSync(rpm, "changed");
+  assert.notEqual(run("rpm d").status, 0);
+  rmSync(rpm);
+  rmSync(rpm + ".sha256");
+  assert.notEqual(run("rpm d").status, 0);
+  assert.equal(run("rpm dropped: build failed").status, 0);
+  assert.equal(readFileSync(join(dir, "provenance.txt"), "utf8").match(/rpm dropped:/g).length, 1);
+  for (const format of ["tar.xz", "deb", "AppImage", "rpm"]) {
+    writeAsset("Ardia-1.0.0-linux-arm64." + format);
+  }
+  writeAsset("ardia-bin-1.0.0-arm64.src.tar.gz");
+  const armDrop = run("rpm d", { cli: "cli dropped: no pinned Linux arm64 command", cpu: "arm64", suffix: "-arm64" });
+  assert.equal(armDrop.status, 0, armDrop.stderr);
 });
 
 test("Missing Linux release tool status blocks native packaging but only drops Flatpak export", (t) => {

@@ -33,6 +33,8 @@ manifest Ardia-<version>-linux-update.txt (scripts/linux/sign-update.mjs).
                        running flatpak build-bundle synchronously
   --flatpak-only DIR   stage the same release inputs and export only the Flatpak repository
   --external-flatpak   package the other formats while a separate job builds the Flatpak
+  --ci-lane tar-deb|rpm-appimage
+                       build one native lane for external verification and assembly
   --allow-dirty        build with uncommitted changes (a test build, never a release)
   --skip-smoke         skip scripts/linux/smoke-gpui.mjs
   -h, --help           show this help'
@@ -92,6 +94,7 @@ update_verify=""
 out=""
 defer_flatpak_repo=""
 flatpak_mode=all
+lane=all
 allow_dirty=0
 skip_smoke=0
 update_key=${LINUX_UPDATE_KEY_FILE:-}
@@ -115,6 +118,9 @@ while [ $# -gt 0 ]; do
         shift
       fi
       ;;
+    --ci-lane)
+      case ${2:-} in tar-deb|rpm-appimage) lane=$2 ;; *) die "invalid --ci-lane" ;; esac
+      shift 2 ;;
     --allow-dirty) allow_dirty=1; shift ;;
     --skip-smoke) skip_smoke=1; shift ;;
     -*) echo "$usage" >&2; exit 64 ;;
@@ -122,6 +128,10 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -n "$version" ] || { echo "$usage" >&2; exit 64; }
+if [ "$lane" != all ]; then
+  [ "$skip_smoke" = 1 ] && [ "$flatpak_mode" = --external-flatpak ] && [ -z "$update_key" ] || die "--ci-lane requires external smoke, Flatpak and signing"
+  [ -n "$out" ] && [ ! -e "$out" ] || die "--ci-lane requires a fresh --out directory"
+fi
 case $cpu in
   x64) suffix=""; engine_arch=linux-x86_64; arch_flag=--package ;;
   arm64) suffix=-arm64; engine_arch=linux-arm64; arch_flag=--arm64-package ;;
@@ -290,13 +300,21 @@ if [ "$flatpak_mode" = --flatpak-only ]; then
   python3 scripts/linux/linux_formats.py from-dir --cpu "$cpu" --dir "$stage_root" --version "$version" --flatpak-repo "$defer_flatpak_repo"
   exit 0
 fi
-start_bg "$out/package-build.log" python3 scripts/linux/package.py \
-  --from-stage "$stage_root" \
-  --version "$version" \
-  --cpu "$cpu" \
-  --destination "$out/$package_name" \
-  --deb "$out/$deb_name" \
-  --appimage "$out/$appimage_name"
+pack=(python3 scripts/linux/package.py --from-stage "$stage_root" --version "$version" --cpu "$cpu")
+if [ "$lane" != all ]; then
+  pack+=(--ready-dir "$out")
+fi
+formats=()
+built_names=()
+if [ "$lane" != rpm-appimage ]; then
+  formats+=(--destination "$out/$package_name" --deb "$out/$deb_name")
+  built_names+=("$package_name" "$deb_name")
+fi
+if [ "$lane" != tar-deb ]; then
+  formats+=(--appimage "$out/$appimage_name")
+  built_names+=("$appimage_name")
+fi
+start_bg "$out/package-build.log" "${pack[@]}" "${formats[@]}"
 pkg_pid="$bg_pid"
 rpm_dropped=""
 drop_rpm() {
@@ -309,10 +327,10 @@ for tool in rpmbuild rpm rpm2cpio cpio; do
   command -v "$tool" >/dev/null || missing_rpm_tools+=" $tool"
 done
 rpm_pid=""
-if [ -n "$missing_rpm_tools" ]; then
+if [ -n "$missing_rpm_tools" ] && [ "$lane" != tar-deb ]; then
   drop_rpm "building it needs${missing_rpm_tools}"
-else
-  start_bg "$out/rpm-build.log" timeout -k 1m 10m python3 scripts/linux/linux_formats.py from-dir --cpu "$cpu" --dir "$stage_root" --version "$version" --rpm "$out/$rpm_name"
+elif [ "$lane" != tar-deb ]; then
+  start_bg "$out/rpm-build.log" timeout -k 1m 10m "${pack[@]}" --rpm "$out/$rpm_name"
   rpm_pid="$bg_pid"
 fi
 flatpak_built=1
@@ -343,15 +361,18 @@ wait "$pkg_pid" || pkg_rc=$?
 clear_bg "$pkg_pid"
 if [ "$pkg_rc" != 0 ]; then
   cat "$out/package-build.log" >&2
-  die "packaging $package_name, $deb_name and $appimage_name failed ($out/package-build.log)"
+  die "packaging ${built_names[*]} failed ($out/package-build.log)"
 fi
-srcpkg=$(mktemp -d)
-scripts/linux/arch/update-pkgbuild.sh "$version" "$arch_flag" "$out/$package_name" --out "$srcpkg/ardia-bin" >/dev/null \
-  || die "writing the Arch PKGBUILD for $package_name failed (above)"
-tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$SOURCE_DATE_EPOCH" -C "$srcpkg" -cf - ardia-bin \
-  | gzip -n -9 > "$out/$srcpkg_name"
-rm -rf "$srcpkg"
-srcpkg=""
+if [ "$lane" != rpm-appimage ]; then
+  srcpkg=$(mktemp -d)
+  scripts/linux/arch/update-pkgbuild.sh "$version" "$arch_flag" "$out/$package_name" --out "$srcpkg/ardia-bin" >/dev/null \
+    || die "writing the Arch PKGBUILD for $package_name failed (above)"
+  tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$SOURCE_DATE_EPOCH" -C "$srcpkg" -cf - ardia-bin \
+    | gzip -n -9 > "$out/$srcpkg_name"
+  rm -rf "$srcpkg"
+  srcpkg=""
+  built_names+=("$srcpkg_name")
+fi
 if [ -n "$rpm_pid" ]; then
   rpm_rc=0
   wait "$rpm_pid" || rpm_rc=$?
@@ -380,9 +401,8 @@ if [ -n "$flatpak_pid" ]; then
 fi
 rm -rf "$stage_dir"
 stage_dir=""
-built_names=("$package_name" "$deb_name" "$appimage_name" "$srcpkg_name")
 [ ${#cli_args[@]} -eq 0 ] || built_names+=("$cli_name")
-[ -n "$rpm_dropped" ] || built_names+=("$rpm_name")
+[ "$lane" = tar-deb ] || [ -n "$rpm_dropped" ] || built_names+=("$rpm_name")
 [ "$flatpak_built" = 0 ] || [ -n "$defer_flatpak_repo" ] || built_names+=("$flatpak_name")
 for built in "${built_names[@]}"; do
   (cd "$out" && sha256sum "$built" > "$built.sha256")
@@ -396,22 +416,28 @@ write_provenance() {
     echo "engine source commit ${engine_commit:-unknown}"
     echo "chromium ${chromium_version:-unknown}"
     echo "app lib $(sha256sum "$app_lib" | cut -d' ' -f1)  libardia_app.so"
-    echo "package $(cut -d' ' -f1 "$out/$package_name.sha256")  $package_name"
-    echo "deb $(cut -d' ' -f1 "$out/$deb_name.sha256")  $deb_name"
-    if [ -z "$rpm_dropped" ]; then
-      echo "rpm $(cut -d' ' -f1 "$out/$rpm_name.sha256")  $rpm_name"
-    else
-      echo "rpm dropped: $rpm_dropped"
+    if [ "$lane" != rpm-appimage ]; then
+      echo "package $(cut -d' ' -f1 "$out/$package_name.sha256")  $package_name"
+      echo "deb $(cut -d' ' -f1 "$out/$deb_name.sha256")  $deb_name"
     fi
-    echo "appimage $(cut -d' ' -f1 "$out/$appimage_name.sha256")  $appimage_name"
-    if [ "$flatpak_built" = 1 ] && [ -z "$defer_flatpak_repo" ]; then
-      echo "flatpak $(cut -d' ' -f1 "$out/$flatpak_name.sha256")  $flatpak_name"
-    elif [ "$flatpak_built" = 1 ]; then
-      echo "flatpak deferred: $defer_flatpak_repo"
-    else
-      echo "flatpak dropped: building it failed or tools unavailable (flatpak-build.log)"
+    if [ "$lane" != tar-deb ]; then
+      if [ -z "$rpm_dropped" ]; then
+        echo "rpm $(cut -d' ' -f1 "$out/$rpm_name.sha256")  $rpm_name"
+      else
+        echo "rpm dropped: $rpm_dropped"
+      fi
+      echo "appimage $(cut -d' ' -f1 "$out/$appimage_name.sha256")  $appimage_name"
     fi
-    echo "arch $(cut -d' ' -f1 "$out/$srcpkg_name.sha256")  $srcpkg_name"
+    if [ "$lane" != rpm-appimage ]; then
+      if [ "$flatpak_built" = 1 ] && [ -z "$defer_flatpak_repo" ]; then
+        echo "flatpak $(cut -d' ' -f1 "$out/$flatpak_name.sha256")  $flatpak_name"
+      elif [ "$flatpak_built" = 1 ]; then
+        echo "flatpak deferred: $defer_flatpak_repo"
+      else
+        echo "flatpak dropped: building it failed or tools unavailable (flatpak-build.log)"
+      fi
+      echo "arch $(cut -d' ' -f1 "$out/$srcpkg_name.sha256")  $srcpkg_name"
+    fi
     if [ ${#cli_args[@]} -eq 0 ]; then
       echo "cli dropped: no pinned Linux arm64 command"
     else
@@ -466,6 +492,10 @@ if [ -n "$update_key" ]; then
 else
   node scripts/linux/sign-update.mjs --cpu "$cpu" --unsigned --dir "$out" --version "$version" >/dev/null \
     || die "writing $update_name failed (above)"
+fi
+
+if [ "$lane" != all ]; then
+  exit 0
 fi
 
 echo

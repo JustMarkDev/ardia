@@ -169,8 +169,10 @@ package job red after almost every merge.
   Only the short smoke run sets `FAST_CI=1` to link against the host. Full CI and releases use cargo-zigbuild
   and enforce glibc 2.28 so the same library can run on AlmaLinux 9.
 - **Releases.** On free native Ubuntu runners, `release-packages-<cpu>` and `release-flatpak-<cpu>` independently
-  stage the same binaries, exact engine, pinned CLI and uBlock Origin with `release.sh`. The first builds and checks
-  the native packages while the second exports the Flatpak repository. Both bundles run on free x64 Ubuntu.
+  stage the same binaries, exact engine, pinned CLI and uBlock Origin with `release.sh`. The native matrix splits
+  tarball and deb from RPM and AppImage. Each check waits for its format's completion marker before taking a
+  browser slot or starting its timeout. On free x64 Ubuntu, `release-native-<cpu>` checks both lanes' identities
+  and checksums and merges provenance while Flatpak exports and bundles run independently.
   These 4-vCPU runners render every Ardia on llvmpipe, so the package smokes and the DRM check each run
   through [`browser_slot.py`](browser_slot.py), which lets half the CPUs' worth of Ardias run at once (two
   here) and queues the rest. Started all at once, six Ardias starve each other's control servers and page loads.
@@ -185,7 +187,7 @@ package job red after almost every merge.
      --rpm <path> --appimage <path> --fast` (a release runs `scripts/linux/release.sh`, which also adds `--version` and
      the pinned `ardia` command). `--fast` compresses every format at its quickest level (`xz -0`, a zstd `-1` `.deb`,
      AppImage and `.rpm`), since CI packages are tested and thrown away; `release.sh` never passes it, so releases keep
-     `xz -6`, `dpkg-deb -Zxz`, zstd 19 squashfs and `w19T.zstdio`. package.py prints how long each format took.
+     `xz -6`, `dpkg-deb -Zxz`, zstd 19 squashfs and `w9T.zstdio`. package.py prints how long each format took.
   3. For unversioned CI, separate X11 and Wayland jobs package the same compiled binaries and run
      `scripts/linux/smoke-gpui.mjs` under Xvfb and headless sway (`--wayland`) respectively. Only X11 builds
      the AppImage and runs optional DRM verification. Each job checks the layout, then `hello`, `status`, a loaded tab,

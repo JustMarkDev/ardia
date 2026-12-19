@@ -115,7 +115,15 @@ test("Linux saves the restored Flatpak paths only after a trusted cache miss and
     assert.equal(save.with.path, restore.with.path);
     assert.equal(save.with.key, "${{ steps.tools-cache.outputs.cache-primary-key }}");
     for (const step of [prune, save]) assert.equal(evaluate(step.if, "pull_request"), false);
-    const miss = prune.if.replace("success()", "true").replace("steps.tools-cache.outputs.cache-hit", "'false'");
+    let miss = prune.if.replace("success()", "true").replace("steps.tools-cache.outputs.cache-hit", "'false'");
+    if (id !== "gpui-install") {
+      const recheck = steps.find((step) => step.id === "tools-recheck");
+      assert.equal(recheck.with["lookup-only"], true);
+      assert.equal(recheck.with.key, save.with.key);
+      assert.equal(recheck.with.path, save.with.path);
+      assert.equal(evaluate(miss.replace("steps.tools-recheck.outputs.cache-hit", "'true'"), "push"), false);
+      miss = miss.replace("steps.tools-recheck.outputs.cache-hit", "'false'");
+    }
     assert.equal(evaluate(miss.replace("matrix.suite", "'flatpak-ubuntu'"), "push"), true);
     if (id === "gpui-install") assert.equal(evaluate(miss.replace("matrix.suite", "'flatpak-fedora'"), "push"), false);
     assert.equal(evaluate(prune.if.replace("steps.tools-cache.outputs.cache-hit", "'true'"), "push"), false);

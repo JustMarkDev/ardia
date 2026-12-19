@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import gzip
 import hashlib
 import json
 import os
@@ -546,7 +547,7 @@ def linux_cli(pin, app_version, out, origin=None, cpu="x64"):
         fetched = fetch(plugin, f"linux-{cpu}-standalone", Path(scratch) / "pinned.tar.gz", origin)
         old, new = f"ardia-cli-{plugin['version']}", f"ardia-cli-{app_version}"
         renamed = lambda name: new + name[len(old):] if name == old or name.startswith(old + "/") else fail(f"{name!r} isn't inside {old}/")
-        with tarfile.open(fetched, "r:gz") as source, tarfile.open(out, "w:gz") as target:
+        with tarfile.open(fetched, "r:gz") as source, gzip.GzipFile(out, "wb", mtime=0) as archive, tarfile.open(fileobj=archive, mode="w") as target:
             for member in source.getmembers():
                 if member.name.startswith("/") or ".." in member.name.split("/"):
                     fail(f"{member.name!r} has an absolute or .. path")
