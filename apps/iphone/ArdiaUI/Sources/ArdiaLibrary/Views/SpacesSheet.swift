@@ -13,7 +13,6 @@ struct SpacesSheet: View {
   @Environment(\.colorScheme) private var scheme
   @State private var state: SpacesState?
   @State private var page: String?
-  @State private var deviceID: String?
 
   var body: some View {
     VStack(spacing: 0) {
@@ -60,30 +59,10 @@ struct SpacesSheet: View {
     currentSpace?.look ?? app.spaceLook
   }
 
-  private var currentDevices: [SpaceDevice] {
-    currentSpace?.activeDevices ?? []
-  }
-
-  private var selectedDevice: SpaceDevice? {
-    currentSpace?.selectedDevice(id: deviceID)
-  }
-
-  private var deviceSelection: Binding<String?> {
-    Binding(
-      get: { selectedDevice?.id },
-      set: { next in withAnimation(Motion.layout.animation(reduceMotion: reduceMotion)) { deviceID = next } }
-    )
-  }
-
   private var header: some View {
     HStack(spacing: Spacing.tight) {
       VStack(alignment: .leading, spacing: Spacing.scale[2]) {
-        HStack(spacing: Spacing.tight) {
-          if let device = selectedDevice {
-            SpacesDeviceBadge(devices: currentDevices, selected: device, selection: deviceSelection)
-          }
-          SpacesTitle(pages: pages, current: currentSpace, selection: pageSelection)
-        }
+        SpacesTitle(pages: pages, current: currentSpace, selection: pageSelection)
         if case .on(let attention?) = state?.sync {
           Label(attention.message, systemImage: attention.systemImage)
             .textRole(.tiny)
@@ -159,7 +138,7 @@ struct SpacesSheet: View {
         } else {
           TabView(selection: $page) {
             ForEach(state.pages) { space in
-              SpacePageView(space: space, device: space.selectedDevice(id: deviceID))
+              SpacePageView(space: space)
                 .tag(Optional(space.id))
             }
           }
@@ -169,53 +148,6 @@ struct SpacesSheet: View {
     } else {
       ProgressView()
         .frame(maxHeight: .infinity)
-    }
-  }
-}
-
-struct SpacesDeviceBadge: View {
-  let devices: [SpaceDevice]
-  let selected: SpaceDevice
-  let selection: Binding<String?>
-
-  @Environment(\.glassClarity) private var clarity
-
-  var body: some View {
-    if devices.count > 1 {
-      Menu {
-        ForEach(devices) { device in
-          let isCurrent = device.id == selected.id
-          Button {
-            selection.wrappedValue = device.id
-          } label: {
-            Label(device.menuTitle(now: .now), systemImage: isCurrent ? "checkmark" : device.kind.systemImage)
-          }
-        }
-      } label: {
-        HStack(spacing: Spacing.scale[2]) {
-          Image(systemName: selected.kind.systemImage)
-            .textRole(.supporting)
-          Image(systemName: "chevron.down")
-            .textRole(.tiny)
-            .fontWeight(.semibold)
-            .accessibilityHidden(true)
-        }
-        .foregroundStyle(SemanticColor.icon.scheme.style)
-        .padding(.horizontal, Spacing.small)
-        .frame(minHeight: HitTarget.minimum)
-        .contentShape(.capsule)
-        .clarityGlass(clarity.glass.interactive(), clarity: clarity, in: .capsule)
-      }
-      .menuIndicator(.hidden)
-      .tint(SemanticColor.text.color)
-      .accessibilityLabel(Text("Device"))
-      .accessibilityValue(Text(selected.spokenTitle(showsName: false, now: .now)))
-      .accessibilityHint(Text("Switch to another device"))
-    } else {
-      Image(systemName: selected.kind.systemImage)
-        .textRole(.supporting)
-        .foregroundStyle(SemanticColor.icon.scheme.style)
-        .accessibilityLabel(Text(selected.spokenTitle(showsName: false, now: .now)))
     }
   }
 }
@@ -285,7 +217,6 @@ struct SpacesBackdrop: View {
 
 struct SpacePageView: View {
   let space: SpacePage
-  let device: SpaceDevice?
 
   @Environment(AppModel.self) private var app
   @Environment(LibraryStore.self) private var store
@@ -334,7 +265,8 @@ struct SpacePageView: View {
           }
         }
         let hasPinned = !space.pinned.isEmpty || !space.folders.isEmpty || !pinnedTree.isEmpty
-        if let device {
+        let openLinks = space.activeDevices.flatMap(\.links)
+        if !openLinks.isEmpty {
           VStack(alignment: .leading, spacing: Spacing.small) {
             if hasPinned {
               Rectangle()
@@ -343,7 +275,7 @@ struct SpacePageView: View {
                 .padding(.horizontal, Spacing.small)
             }
             VStack(alignment: .leading, spacing: 0) {
-              ForEach(device.links) { link in
+              ForEach(openLinks) { link in
                 compactRow(link)
               }
             }

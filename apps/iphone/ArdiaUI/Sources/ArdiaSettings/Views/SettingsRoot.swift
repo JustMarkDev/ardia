@@ -178,8 +178,10 @@ struct SettingsPageView: View {
 struct SettingsHome: View {
   let services: any SettingsServices
   let open: (SettingsRootRow) -> Void
+  @Environment(\.glassClarity) private var clarity
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var query = ""
+  @FocusState private var searchFocused: Bool
   var metrics = SettingsTileMetrics()
 
   var body: some View {
@@ -189,6 +191,7 @@ struct SettingsHome: View {
       LazyVStack(spacing: 0) {
         ForEach(rows) { row in
           Button {
+            searchFocused = false
             open(row)
           } label: {
             HStack(spacing: Spacing.tight) {
@@ -235,9 +238,11 @@ struct SettingsHome: View {
       }
       .sharedBackgroundVisibility(.hidden)
     }
-    .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: Text("Search Settings"))
-    .textInputAutocapitalization(.never)
-    .autocorrectionDisabled()
+    .safeAreaInset(edge: .bottom, spacing: 0) {
+      searchField
+        .padding(.horizontal, Spacing.page)
+        .padding(.vertical, Spacing.hairline)
+    }
   }
 
   @ViewBuilder private func rowLabel(_ row: SettingsRootRow, searching: Bool) -> some View {
@@ -258,6 +263,39 @@ struct SettingsHome: View {
     } else {
       label
     }
+  }
+
+  private var searchField: some View {
+    HStack(spacing: Spacing.tight) {
+      Image(systemName: "magnifyingglass")
+        .accessibilityHidden(true)
+      TextField("Search Settings", text: $query)
+        .foregroundStyle(SemanticColor.text.scheme.style)
+        .textInputAutocapitalization(.never)
+        .autocorrectionDisabled()
+        .submitLabel(.search)
+        .focused($searchFocused)
+        .onSubmit { searchFocused = false }
+        .frame(minHeight: HitTarget.minimum)
+      if !query.isEmpty {
+        Button {
+          query = ""
+        } label: {
+          Image(systemName: "xmark.circle.fill")
+            .frame(width: HitTarget.minimum, height: HitTarget.minimum)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.ardiaGlyphOnGlass)
+        .transition(reduceMotion ? .opacity : .scale(scale: 0.8).combined(with: .opacity))
+        .accessibilityLabel("Clear Search")
+      }
+    }
+    .textRole(.body)
+    .foregroundStyle(SemanticColor.supporting.scheme.style)
+    .padding(.leading, Spacing.page)
+    .padding(.trailing, query.isEmpty ? Spacing.page : Spacing.hairline)
+    .animation(reduceMotion ? Motion.fade : Motion.snap.animation, value: query.isEmpty)
+    .clarityGlass(clarity.glass.interactive(), clarity: clarity, in: .capsule)
   }
 
   @ViewBuilder private var syncStatus: some View {
