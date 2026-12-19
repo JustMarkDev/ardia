@@ -1,0 +1,493 @@
+diff -ruN a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -33,6 +33,12 @@
+     "std",
+     "dep:brotli",
+ ]
++# Patched: the browser build fetches the bundle beside the app instead (install_embedded_bundle),
++# so app_bg.wasm carries neither its 250 KB nor brotli's decoder. Native builds keep it embedded.
++external-cmaps = [
++    "std",
++    "dep:brotli",
++]
+ std = []
+ 
+ [lib]
+diff -ruN a/src/bcmap/embedded.rs b/src/bcmap/embedded.rs
+--- a/src/bcmap/embedded.rs
++++ b/src/bcmap/embedded.rs
+@@ -1,10 +1,17 @@
+ use std::ops::Range;
++
++#[cfg(feature = "embed-cmaps")]
+ use std::sync::LazyLock;
++#[cfg(all(feature = "external-cmaps", not(feature = "embed-cmaps")))]
++use std::sync::OnceLock;
+ 
++#[cfg(all(feature = "external-cmaps", not(feature = "embed-cmaps")))]
++use super::BCMAP_FILE_HEADER_SIZE;
+ use super::huffman::{self, HuffmanTable};
+ use super::reader::Reader;
+ use crate::CMapName;
+ 
++#[cfg(feature = "embed-cmaps")]
+ pub(super) static BUNDLE: LazyLock<Bundle> = LazyLock::new(|| {
+     // We already know the bundle is valid, so we can skip validation and just
+     // unwrap everywhere.
+@@ -43,6 +50,10 @@
+     }
+ });
+ 
++/// The bundle installed from the page's fetch (`external-cmaps`), once.
++#[cfg(all(feature = "external-cmaps", not(feature = "embed-cmaps")))]
++static EXTERNAL: OnceLock<Bundle> = OnceLock::new();
++
+ pub(super) struct Bundle {
+     data: Vec<u8>,
+     pub(super) delta_table: HuffmanTable,
+@@ -50,6 +61,76 @@
+     entries: Vec<Range<usize>>,
+ }
+ 
++/// The bundle to read: compiled in, or (in the browser) installed from its fetch. `None` until
++/// then, which every caller treats as "no embedded cmaps", never as a panic.
++pub(super) fn bundle() -> Option<&'static Bundle> {
++    #[cfg(feature = "embed-cmaps")]
++    {
++        Some(&BUNDLE)
++    }
++    #[cfg(all(feature = "external-cmaps", not(feature = "embed-cmaps")))]
++    {
++        EXTERNAL.get()
++    }
++}
++
++/// Install the cmap bundle from its compressed bytes (`assets/cmaps.brotli`).
++///
++/// Returns `false` when the bytes are corrupt or too large, and never panics; a second call
++/// keeps the bundle already installed.
++#[cfg(all(feature = "external-cmaps", not(feature = "embed-cmaps")))]
++pub fn install_embedded_bundle(compressed: &[u8]) -> bool {
++    if EXTERNAL.get().is_some() {
++        return true;
++    }
++    let Some(bundle) = decompress(compressed).and_then(parse_bundle) else {
++        return false;
++    };
++    EXTERNAL.set(bundle).is_ok()
++}
++
++/// The decompressed bundle, at most 16 MiB: every cmap here together is under 4 MiB, and a
++/// corrupt length must not be able to ask for more than the page can spare.
++#[cfg(all(feature = "external-cmaps", not(feature = "embed-cmaps")))]
++fn decompress(compressed: &[u8]) -> Option<Vec<u8>> {
++    use std::io::Read as _;
++
++    const MAX: u64 = 16 << 20;
++    let mut out = Vec::new();
++    brotli::Decompressor::new(compressed, 16 * 1024).take(MAX + 1).read_to_end(&mut out).ok()?;
++    if out.len() as u64 > MAX {
++        return None;
++    }
++    Some(out)
++}
++
++/// The bundle's tables and entries, validated: every read is fallible, so corrupt input is
++/// refused rather than trusted.
++#[cfg(all(feature = "external-cmaps", not(feature = "embed-cmaps")))]
++fn parse_bundle(decompressed: Vec<u8>) -> Option<Bundle> {
++    let mut reader = Reader::new(&decompressed);
++    let huff_size = reader.read_u32()? as usize;
++    let huff_data = reader.read_bytes(huff_size)?;
++    let (delta_table, count_table) = huffman::decode_tables(huff_data)?;
++
++    let mut entries = Vec::new();
++    while !reader.at_end() {
++        let start = reader.position();
++        // Skip file magic and version.
++        reader.read_bytes(6)?;
++        let file_len = reader.read_u32()? as usize;
++        reader.read_bytes(file_len.checked_sub(BCMAP_FILE_HEADER_SIZE)?)?;
++        entries.push(start..start.checked_add(file_len)?);
++    }
++
++    Some(Bundle {
++        data: decompressed,
++        delta_table,
++        count_table,
++        entries,
++    })
++}
++
+ /// Load the data for a cmap file, by name.
+ pub fn load_embedded(name: CMapName<'_>) -> Option<&'static [u8]> {
+     // Get the index of the font of the cmap in the bundle. They are sorted
+@@ -123,7 +204,8 @@
+         CMapName::Custom(_) => return None,
+     };
+ 
+-    let range = BUNDLE.entries.get(idx)?;
++    let bundle = bundle()?;
++    let range = bundle.entries.get(idx)?;
+ 
+-    Some(&BUNDLE.data[range.clone()])
+-}
++    Some(&bundle.data[range.clone()])
++}
+\ No newline at end of file
+diff -ruN a/src/bcmap/mod.rs b/src/bcmap/mod.rs
+--- a/src/bcmap/mod.rs
++++ b/src/bcmap/mod.rs
+@@ -6,13 +6,17 @@
+ pub(crate) mod embedded;
+ pub(crate) mod huffman;
+ pub(crate) mod reader;
++#[cfg(all(test, feature = "external-cmaps", not(feature = "embed-cmaps")))]
++mod tests;
+ 
+ use alloc::boxed::Box;
+ use alloc::vec::Vec;
+ 
+ pub use embedded::load_embedded;
++#[cfg(all(feature = "external-cmaps", not(feature = "embed-cmaps")))]
++pub use embedded::install_embedded_bundle;
+ 
+-use crate::bcmap::embedded::BUNDLE;
++use crate::bcmap::embedded::bundle;
+ use crate::{
+     BfRange, CMap, CMapName, CharacterCollection, CidFamily, CidRange, CodespaceRange, Metadata,
+     PartitionedRanges, Range, WritingMode, parse,
+@@ -66,14 +70,15 @@
+ 
+     let file_len = reader.read_u32()? as usize;
+ 
+-    let delta_table = &BUNDLE.delta_table;
+-    let count_table = &BUNDLE.count_table;
++    let bundle = bundle()?;
++    let delta_table = &bundle.delta_table;
++    let count_table = &bundle.count_table;
+ 
+     let mut cmap_name = None;
+     let mut character_collection = None;
+     let mut writing_mode = None;
+     let mut base: Option<Box<CMap>> = None;
+-    let mut _codespace_ranges = Vec::new();
++    let mut codespace_ranges = Vec::new();
+     let mut cid_ranges = PartitionedRanges::new();
+     let mut notdef_ranges = PartitionedRanges::new();
+     let mut bf_entries = Vec::new();
+@@ -123,7 +128,7 @@
+                 };
+             }
+             SEGMENT_CODESPACE => {
+-                parse_codespace(payload, &mut _codespace_ranges)?;
++                parse_codespace(payload, &mut codespace_ranges)?;
+             }
+             SEGMENT_NOTDEF => {
+                 parse_notdef(payload, &mut notdef_ranges)?;
+@@ -194,7 +199,7 @@
+             name: cmap_name,
+             writing_mode,
+         },
+-        _codespace_ranges,
++        codespace_ranges,
+         cid_ranges,
+         notdef_ranges,
+         bf_entries,
+diff -ruN a/src/bcmap/tests.rs b/src/bcmap/tests.rs
+--- a/src/bcmap/tests.rs
++++ b/src/bcmap/tests.rs
+@@ -0,0 +1,12 @@
++#[cfg(all(test, feature = "external-cmaps", not(feature = "embed-cmaps")))]
++mod tests {
++    use crate::{CMap, CMapName, install_embedded_bundle, load_embedded};
++
++    #[test]
++    fn the_bundle_installs_from_its_asset_and_loads() {
++        assert!(!install_embedded_bundle(b"not a bundle"));
++        assert!(install_embedded_bundle(include_bytes!("../../assets/cmaps.brotli")));
++        let data = load_embedded(CMapName::H).expect("the H cmap after installing the bundle");
++        assert!(CMap::parse(data, load_embedded).is_some());
++    }
++}
+\ No newline at end of file
+diff -ruN a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -15,17 +15,26 @@
+ 
+ extern crate alloc;
+ 
+-#[cfg(feature = "embed-cmaps")]
++#[cfg(any(feature = "embed-cmaps", feature = "external-cmaps"))]
+ mod bcmap;
+ mod parse;
+ 
+-#[cfg(feature = "embed-cmaps")]
++#[cfg(any(feature = "embed-cmaps", feature = "external-cmaps"))]
+ pub use bcmap::load_embedded;
+ 
++/// Install the bundle of binary cmaps from its compressed bytes (the `external-cmaps` feature).
++///
++/// The bytes are the same asset `embed-cmaps` compiles in (`assets/cmaps.brotli`); the browser
++/// fetches it beside app_bg.wasm and calls this once. Returns `false` for anything corrupt, and
++/// never panics. Calls after the first are a no-op on the installed bundle.
++#[cfg(all(feature = "external-cmaps", not(feature = "embed-cmaps")))]
++pub use bcmap::install_embedded_bundle;
++
+ /// Look up an embedded binary cmap by name.
+ ///
+-/// Returns `None` when the `embed-cmaps` feature is not enabled.
+-#[cfg(not(feature = "embed-cmaps"))]
++/// Returns `None` when neither the `embed-cmaps` nor the `external-cmaps` feature is enabled
++/// (or, with the latter, before [`install_embedded_bundle`] has been called).
++#[cfg(not(any(feature = "embed-cmaps", feature = "external-cmaps")))]
+ pub fn load_embedded(_name: CMapName<'_>) -> Option<&'static [u8]> {
+     None
+ }
+@@ -359,9 +368,7 @@
+ #[derive(Debug, Clone)]
+ pub struct CMap {
+     metadata: Metadata,
+-    // Note that we don't actually use this, because Acrobat _seems_ to ignore
+-    // it, too.
+-    _codespace_ranges: Vec<CodespaceRange>,
++    codespace_ranges: Vec<CodespaceRange>,
+     cid_ranges: PartitionedRanges,
+     notdef_ranges: PartitionedRanges,
+     bf_entries: Vec<BfRange>,
+@@ -400,7 +407,11 @@
+                 name: Some(Vec::from(name)),
+                 writing_mode: Some(writing_mode),
+             },
+-            _codespace_ranges: Vec::new(),
++            codespace_ranges: alloc::vec![CodespaceRange {
++                number_bytes: 2,
++                low: 0x0000,
++                high: 0xFFFF,
++            }],
+             cid_ranges: {
+                 let mut r = PartitionedRanges::new();
+                 r.push(
+@@ -426,6 +437,26 @@
+         &self.metadata
+     }
+ 
++    /// Return the cmap referenced via `usecmap`, if any.
++    pub fn base(&self) -> Option<&Self> {
++        self.base.as_deref()
++    }
++
++    /// Return the codespace ranges declared by this cmap.
++    pub fn codespace_ranges(&self) -> &[CodespaceRange] {
++        &self.codespace_ranges
++    }
++
++    /// Return the CID ranges declared by this cmap for codes of the given byte length.
++    pub fn cid_ranges(&self, byte_len: u8) -> &[CidRange] {
++        self.cid_ranges.get(byte_len).unwrap_or_default()
++    }
++
++    /// Return the `.notdef` ranges declared by this cmap for codes of the given byte length.
++    pub fn notdef_ranges(&self, byte_len: u8) -> &[CidRange] {
++        self.notdef_ranges.get(byte_len).unwrap_or_default()
++    }
++
+     /// Look up the CID code of a character code.
+     ///
+     /// Returns `None` if the code does not match any range for the given byte length.
+@@ -536,6 +567,23 @@
+     pub(crate) cid_start: Cid,
+ }
+ 
++impl CidRange {
++    /// Return the first character code of the range.
++    pub fn start(&self) -> u32 {
++        self.range.start
++    }
++
++    /// Return the last character code of the range (inclusive).
++    pub fn end(&self) -> u32 {
++        self.range.end
++    }
++
++    /// Return the CID that the first character code maps to.
++    pub fn cid_start(&self) -> Cid {
++        self.cid_start
++    }
++}
++
+ impl HasRange for CidRange {
+     fn range(&self) -> &Range {
+         &self.range
+@@ -589,13 +637,29 @@
+ 
+ /// A codespace range defining valid character code byte sequences.
+ #[derive(Debug, Clone)]
+-#[allow(dead_code)]
+-pub(crate) struct CodespaceRange {
++pub struct CodespaceRange {
+     pub(crate) number_bytes: u8,
+     pub(crate) low: u32,
+     pub(crate) high: u32,
+ }
+ 
++impl CodespaceRange {
++    /// Return the number of bytes of the character codes in this range.
++    pub fn byte_len(&self) -> u8 {
++        self.number_bytes
++    }
++
++    /// Return the lower bound of the range.
++    pub fn low(&self) -> u32 {
++        self.low
++    }
++
++    /// Return the upper bound of the range.
++    pub fn high(&self) -> u32 {
++        self.high
++    }
++}
++
+ /// A Unicode value decoded from a cmap.
+ #[derive(Debug, Clone, PartialEq, Eq)]
+ pub enum BfString {
+@@ -1271,6 +1335,89 @@
+             Some(BfString::Char('\u{007F}'))
+         );
+     }
++
++    #[test]
++    fn raw_ranges() {
++        let base_data = br#"
++1 begincodespacerange
++<00> <80>
++endcodespacerange
++1 begincidrange
++<20> <7E> 1
++endcidrange
++"#;
++
++        let child_data = br#"
++/Base usecmap
++1 begincodespacerange
++<8140> <9FFC>
++endcodespacerange
++1 begincidrange
++<8140> <817E> 633
++endcidrange
++1 beginnotdefrange
++<8180> <81FC> 7
++endnotdefrange
++"#;
++
++        let cmap = CMap::parse(child_data, |name| {
++            (name.to_bytes() == b"Base").then_some(base_data.as_slice())
++        })
++        .unwrap();
++
++        let codespace = cmap.codespace_ranges();
++        assert_eq!(codespace.len(), 1);
++        assert_eq!(
++            (
++                codespace[0].byte_len(),
++                codespace[0].low(),
++                codespace[0].high()
++            ),
++            (2, 0x8140, 0x9FFC)
++        );
++
++        let cid = cmap.cid_ranges(2);
++        assert_eq!(cid.len(), 1);
++        assert_eq!(
++            (cid[0].start(), cid[0].end(), cid[0].cid_start()),
++            (0x8140, 0x817E, 633)
++        );
++        assert!(cmap.cid_ranges(1).is_empty());
++        assert!(cmap.cid_ranges(5).is_empty());
++
++        let notdef = cmap.notdef_ranges(2);
++        assert_eq!(notdef.len(), 1);
++        assert_eq!(
++            (notdef[0].start(), notdef[0].end(), notdef[0].cid_start()),
++            (0x8180, 0x81FC, 7)
++        );
++
++        let base = cmap.base().unwrap();
++        assert!(base.base().is_none());
++        assert_eq!(base.codespace_ranges()[0].byte_len(), 1);
++        let base_cid = base.cid_ranges(1);
++        assert_eq!(
++            (
++                base_cid[0].start(),
++                base_cid[0].end(),
++                base_cid[0].cid_start()
++            ),
++            (0x20, 0x7E, 1)
++        );
++
++        for identity in [CMap::identity_h(), CMap::identity_v()] {
++            let codespace = identity.codespace_ranges();
++            assert_eq!(codespace.len(), 1);
++            assert_eq!(
++                (
++                    codespace[0].byte_len(),
++                    codespace[0].low(),
++                    codespace[0].high()
++                ),
++                (2, 0x0000, 0xFFFF)
++            );
++        }
++    }
+ }
+ 
+ #[cfg(all(test, feature = "embed-cmaps"))]
+diff -ruN a/src/parse.rs b/src/parse.rs
+--- a/src/parse.rs
++++ b/src/parse.rs
+@@ -3,7 +3,7 @@
+ 
+ use hayro_postscript::{Number, Scanner, Token};
+ 
+-#[cfg(feature = "embed-cmaps")]
++#[cfg(any(feature = "embed-cmaps", feature = "external-cmaps"))]
+ use crate::bcmap;
+ use crate::{
+     BfRange, CMap, CMapName, CharacterCollection, CidFamily, CidRange, CodespaceRange,
+@@ -26,7 +26,7 @@
+     }
+ 
+     // Check if it's in our custom embedded cmap format.
+-    #[cfg(feature = "embed-cmaps")]
++    #[cfg(any(feature = "embed-cmaps", feature = "external-cmaps"))]
+     if data.starts_with(b"bcmap") {
+         return bcmap::parse(data, get_cmap, depth);
+     }
+@@ -36,7 +36,7 @@
+         buf: Vec::new(),
+         get_cmap,
+     };
+-    let mut _codespace_ranges = Vec::new();
++    let mut codespace_ranges = Vec::new();
+     let mut ranges = PartitionedRanges::new();
+     let mut notdef_ranges = PartitionedRanges::new();
+     let mut bf_entries = Vec::new();
+@@ -80,7 +80,7 @@
+         } else {
+             match name.as_str() {
+                 Some("begincodespacerange") => {
+-                    parse_codespace_range(&mut scanner, &mut _codespace_ranges, &mut ctx)?;
++                    parse_codespace_range(&mut scanner, &mut codespace_ranges, &mut ctx)?;
+                 }
+                 Some("begincidrange") => {
+                     parse_range(&mut scanner, &mut ranges, &mut ctx, "endcidrange")?;
+@@ -148,7 +148,7 @@
+ 
+     Some(CMap {
+         metadata,
+-        _codespace_ranges,
++        codespace_ranges,
+         cid_ranges: ranges,
+         notdef_ranges,
+         bf_entries,

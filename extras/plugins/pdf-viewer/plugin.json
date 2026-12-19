@@ -1,0 +1,103 @@
+{
+  "manifest": 3,
+  "id": "pdf-viewer",
+  "name": "Darkline PDF",
+  "version": "1.0.0",
+  "description": "Reads, searches, marks up, fills and signs PDFs in a calm native viewer, rendered offline by the Darkline engine.",
+  "main": "src/main.ts",
+  "capabilities": {
+    "process": true,
+    "fs": true,
+    "net": true,
+    "tabs": true,
+    "chrome": true,
+    "uiOverrides": true,
+    "shortcuts": true,
+    "clipboard": true,
+    "storage": true,
+    "theme": true,
+    "privateWindows": true
+  },
+  "contributes": {
+    "slots": [
+      {
+        "slot": "page.root",
+        "key": "pdf-viewer/open",
+        "mode": "replace",
+        "view": "src/viewer.tsx"
+      }
+    ],
+    "commands": [
+      {
+        "id": "pdf-viewer.openFile",
+        "title": "Open PDF…"
+      },
+      {
+        "id": "pdf-viewer.toggleOriginal",
+        "title": "Toggle Original PDF Viewer"
+      },
+      {
+        "id": "pdf-viewer.find",
+        "title": "Find in PDF"
+      },
+      {
+        "id": "pdf-viewer.toggleSidebar",
+        "title": "Toggle PDF Sidebar"
+      },
+      {
+        "id": "pdf-viewer.toggleReadMode",
+        "title": "Toggle PDF Read Mode"
+      },
+      {
+        "id": "pdf-viewer.save",
+        "title": "Save PDF"
+      },
+      {
+        "id": "pdf-viewer.print",
+        "title": "Print PDF"
+      },
+      {
+        "id": "pdf-viewer.zoomIn",
+        "title": "Zoom In PDF"
+      },
+      {
+        "id": "pdf-viewer.zoomOut",
+        "title": "Zoom Out PDF"
+      },
+      {
+        "id": "pdf-viewer.fitWidth",
+        "title": "Fit PDF to Width"
+      },
+      {
+        "id": "pdf-viewer.fitPage",
+        "title": "Fit PDF to Page"
+      },
+      {
+        "id": "pdf-viewer.runOcr",
+        "title": "Run Offline OCR on Page"
+      }
+    ],
+    "shortcuts": [
+      {
+        "command": "pdf-viewer.openFile",
+        "keys": "mod-alt-o"
+      },
+      {
+        "command": "pdf-viewer.toggleOriginal",
+        "keys": "mod-alt-shift-o"
+      },
+      {
+        "command": "pdf-viewer.toggleSidebar",
+        "keys": "mod-alt-shift-s"
+      },
+      {
+        "command": "pdf-viewer.toggleReadMode",
+        "keys": "mod-alt-shift-m"
+      },
+      {
+        "command": "pdf-viewer.find",
+        "keys": "mod-alt-shift-f"
+      }
+    ]
+  }
+}

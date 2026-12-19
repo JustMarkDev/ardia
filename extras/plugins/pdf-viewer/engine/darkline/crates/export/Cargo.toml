@@ -1,0 +1,56 @@
+[package]
+name = "reader-export"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "PDF to plain text, Markdown, Word and Excel: a deterministic pipeline from the text layer to headings, paragraphs, lists, code, tables, figures and footnotes."
+
+[lib]
+# No unit tests or doctests (rustdoc costs a second a crate in cargo test).
+test = false
+doctest = false
+
+[features]
+default = ["threads"]
+# Pages read on all cores (reader-core's threads).
+threads = ["reader-core/threads", "reader-ops?/threads"]
+# Figures' images saved as files beside the output (`files::ImageFiles`), through reader-ops.
+files = ["dep:reader-ops", "dep:png"]
+# The report's JSON schema (the CLI's `reader.export/1`).
+serde = ["dep:serde", "dep:schemars"]
+# A flow as JSON (`reader.flow/1`: reader_flow's and `darkline export --to json`'s), and the
+# document's figures (`reader.figures/1`: reader_figures').
+json = ["dep:serde_json"]
+# Word (.docx): WordprocessingML in a zip, figures drawn as PNG.
+docx = ["dep:zip", "dep:png"]
+# Excel (.xlsx): the tables as worksheets, through rust_xlsxwriter.
+xlsx = ["dep:rust_xlsxwriter"]
+# Replacing matches' text in place (`replace`), through reader-ops' edits: the agents', the
+# desktop's and the phones' replace.
+edit = ["dep:reader-ops"]
+# Page images (PNG, JPEG, WebP), image extraction and image bundles, portable and UI-free.
+images = ["dep:png", "dep:jpeg-encoder", "dep:image-webp", "dep:zip", "dep:reader-ops"]
+
+[dependencies]
+reader-core = { path = "../core", default-features = false }
+reader-ops = { path = "../ops", default-features = false, optional = true }
+png = { version = "0.18", optional = true }
+jpeg-encoder = { version = "0.6", optional = true }
+image-webp = { version = "0.2", default-features = false, optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+schemars = { version = "1", optional = true }
+serde_json = { version = "1", optional = true }
+zip = { version = "9", default-features = false, features = ["deflate-flate2"], optional = true }
+rust_xlsxwriter = { version = "0.105", default-features = false, optional = true }
+
+[dev-dependencies]
+# The xlsx test opens the export to read its worksheet.
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+
+# The browser: a workbook reads the clock for its creation time as it is made, and std has none on
+# wasm32 (SystemTime::now() panics there). rust_xlsxwriter's `wasm` feature reads the page's date
+# through js_sys::Date instead; only wasm32 gets it, so native, iOS and Android add nothing to the
+# build. js-sys and wasm-bindgen are the page's already (apps/desktop).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+rust_xlsxwriter = { version = "0.105", default-features = false, features = ["wasm"], optional = true }

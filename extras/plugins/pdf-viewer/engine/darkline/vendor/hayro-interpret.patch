@@ -1,0 +1,2631 @@
+diff -ruN a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -34,6 +34,11 @@
+ ]
+ embed-cmaps = ["hayro-cmap/embed-cmaps"]
+ embed-fonts = ["hayro-font/embed-fonts"]
++# Patched: the browser fetches the cmaps and the fourteen standard fonts beside app_bg.wasm and
++# installs them through hayro-cmap/hayro-font; the interpreter's defaults read them when they
++# arrive, and render without them (no panic) until then.
++external-cmaps = ["hayro-cmap/external-cmaps"]
++external-fonts = ["hayro-font/external-fonts"]
+ 
+ [lib]
+ name = "hayro_interpret"
+diff -ruN a/src/context.rs b/src/context.rs
+--- a/src/context.rs
++++ b/src/context.rs
+@@ -91,7 +91,9 @@
+         state: State<'a>,
+         nesting_depth: u32,
+     ) -> Self {
+-        let ocg_state = {
++        let ocg_state = if let Some(visibility) = settings.ocg_visibility.clone() {
++            OcgState::from_visibility(visibility)
++        } else {
+             let root_ref = xref.root_id();
+             xref.get::<Dict<'_>>(root_ref)
+                 .map(|catalog| OcgState::from_catalog(&catalog))
+diff -ruN a/src/font/mod.rs b/src/font/mod.rs
+--- a/src/font/mod.rs
++++ b/src/font/mod.rs
+@@ -95,6 +95,7 @@
+ pub struct GlyphRun<'run, 'a> {
+     pub(crate) glyphs: &'run [PositionedGlyph<'a>],
+     pub(crate) writing_mode: WritingMode,
++    pub(crate) font_dict: Option<&'run hayro_syntax::object::Dict<'a>>,
+ }
+ 
+ impl<'run, 'a> GlyphRun<'run, 'a> {
+@@ -107,6 +108,12 @@
+     pub fn writing_mode(&self) -> WritingMode {
+         self.writing_mode
+     }
++
++    /// Return the font dictionary the run was shown with (`None` for the fallback font), for
++    /// its `/BaseFont` and `/FontDescriptor`.
++    pub fn font_dict(&self) -> Option<&'run hayro_syntax::object::Dict<'a>> {
++        self.font_dict
++    }
+ }
+ 
+ /// A type3 glyph.
+diff -ruN a/src/font/type3.rs b/src/font/type3.rs
+--- a/src/font/type3.rs
++++ b/src/font/type3.rs
+@@ -1,4 +1,4 @@
+-use crate::context::Context;
++use crate::context::{Context, MAX_NESTED_INTERPRETATION_DEPTH};
+ use crate::device::Device;
+ use crate::font::{GlyphRun, Type3Glyph, UNITS_PER_EM};
+ use crate::interpret::state::TextState;
+@@ -19,6 +19,14 @@
+     paint: &Paint<'a>,
+     device: &mut impl Device<'a>,
+ ) -> Option<()> {
++    // A glyph's program is a full content stream: it can show text with this same font, so it
++    // recurses the way a form does. The cap forms use applies here too; past it the glyph isn't
++    // drawn. The recursion's depth is the document's to choose, and a stack overflow is a process
++    // abort that `catch_unwind` cannot catch.
++    if glyph.nesting_depth >= MAX_NESTED_INTERPRETATION_DEPTH {
++        return None;
++    }
++
+     let mut state = glyph.state.clone();
+     let root_transform = transform
+         * glyph_transform
+diff -ruN a/src/function/mod.rs b/src/function/mod.rs
+--- a/src/function/mod.rs
++++ b/src/function/mod.rs
+@@ -19,6 +19,10 @@
+ 
+ pub(crate) const MAX_COMPONENTS: usize = 32;
+ 
++/// Patched: cap nested stitching-function depth so neither indirect nor inline Type 3 chains can
++/// overflow the stack on smaller thread or wasm stacks.
++pub(crate) const MAX_FUNCTION_DEPTH: usize = 64;
++
+ #[derive(Debug, Clone, Copy, PartialEq)]
+ pub(crate) struct Interval {
+     pub(crate) min: f32,
+@@ -73,6 +77,13 @@
+ impl Function {
+     /// Create a new function.
+     pub fn new(obj: &Object<'_>) -> Option<Self> {
++        Self::new_with_depth(obj, 0)
++    }
++
++    pub(crate) fn new_with_depth(obj: &Object<'_>, depth: usize) -> Option<Self> {
++        if depth >= MAX_FUNCTION_DEPTH {
++            return None;
++        }
+         let (dict, stream) = dict_or_stream(obj)?;
+         let function_type = dict.get::<u8>(FUNCTION_TYPE)?;
+         let domain = read_intervals(dict, DOMAIN)?;
+@@ -100,7 +111,7 @@
+                 (FunctionType::Type2(function), num_outputs)
+             }
+             3 => {
+-                let function = Type3::new(dict, domain[0])?;
++                let function = Type3::new(dict, domain[0], depth + 1)?;
+                 let num_outputs = function.num_outputs();
+ 
+                 (FunctionType::Type3(function), num_outputs)
+diff -ruN a/src/function/type0.rs b/src/function/type0.rs
+--- a/src/function/type0.rs
++++ b/src/function/type0.rs
+@@ -72,9 +72,16 @@
+             stride = stride.checked_mul(size as usize)?;
+         }
+ 
++        // Patched: bound the derived `Vec<f32>` samples buffer by the decode limit before
++        // decoding the stream. At 1 bit per sample, each decoded byte expands 32x into `f32`
++        // values, so a bounded stream could otherwise allocate up to 32x `max_decoded_len()`.
++        if stride.checked_mul(size_of::<f32>())? > hayro_syntax::max_decoded_len() {
++            return None;
++        }
++
+         let decoded = stream.decoded_data().ok()?;
+ 
+-        if decoded.len() * 8 / usize::from(bits_per_sample) < stride {
++        if (decoded.len() as u64) * 8 / u64::from(bits_per_sample) < stride as u64 {
+             return None;
+         }
+ 
+diff -ruN a/src/function/type3.rs b/src/function/type3.rs
+--- a/src/function/type3.rs
++++ b/src/function/type3.rs
+@@ -14,11 +14,11 @@
+ 
+ impl Type3 {
+     /// Create a new type 3 function.
+-    pub(crate) fn new(dict: &Dict<'_>, domain: Interval) -> Option<Self> {
++    pub(crate) fn new(dict: &Dict<'_>, domain: Interval, depth: usize) -> Option<Self> {
+         let functions = dict
+             .get::<Array<'_>>(FUNCTIONS)?
+             .iter::<Object<'_>>()
+-            .map(|o| Function::new(&o))
++            .map(|o| Function::new_with_depth(&o, depth))
+             .collect::<Option<Vec<_>>>()?;
+ 
+         let num_outputs = functions.first().map(Function::num_outputs)?;
+diff -ruN a/src/function/type4.rs b/src/function/type4.rs
+--- a/src/function/type4.rs
++++ b/src/function/type4.rs
+@@ -244,12 +244,13 @@
+                 one_f!(|n: f32| n.floor());
+             }
+             PostScriptOp::Idiv => {
+-                two_f!(|n1: f32, n2: f32| {
+-                    let n1 = n1 as i32;
+-                    let n2 = n2 as i32;
+-
+-                    (n1 / n2) as f32
+-                });
++                let n2 = arg_stack.pop()?;
++                let n1 = arg_stack.pop()?;
++                // PostScript `idiv` truncates to integers; a zero divisor is undefined and
++                // `i32::MIN / -1` overflows. Either must refuse the evaluation, not panic: a
++                // function's stream is untrusted.
++                let quotient = (n1.as_f32() as i32).checked_div(n2.as_f32() as i32)?;
++                arg_stack.push(Argument::Float(quotient as f32))?;
+             }
+             PostScriptOp::Ln => {
+                 one_f!(|n: f32| n.ln());
+@@ -409,12 +410,23 @@
+     Some(())
+ }
+ 
++/// The deepest nested `{ ... }` procedure a type 4 function may contain. A legitimate
++/// PostScript calculator function never nests anywhere near this.
++const MAX_PROCEDURE_DEPTH: usize = 50;
++
+ fn parse_procedure(data: &[u8]) -> Option<Vec<PostScriptOp>> {
+     let mut r = Reader::new(data);
+-    parse_procedure_inner(&mut r)
++    parse_procedure_inner(&mut r, 0)
+ }
+ 
+-fn parse_procedure_inner(r: &mut Reader<'_>) -> Option<Vec<PostScriptOp>> {
++fn parse_procedure_inner(r: &mut Reader<'_>, depth: usize) -> Option<Vec<PostScriptOp>> {
++    // Nested `{ ... }` procedures recurse, and a function's stream is untrusted: past
++    // `MAX_PROCEDURE_DEPTH` the function is refused rather than parsed deeper, so a stream of
++    // nested braces cannot overflow the stack (a `catch_unwind` cannot catch that).
++    if depth >= MAX_PROCEDURE_DEPTH {
++        return None;
++    }
++
+     let mut stack = ParseStack::new();
+ 
+     let mut ops = vec![];
+@@ -429,7 +441,7 @@
+ 
+             break;
+         } else if r.peek_byte()? == b'{' {
+-            stack.push(parse_procedure_inner(r)?);
++            stack.push(parse_procedure_inner(r, depth + 1)?);
+         } else {
+             let op = PostScriptOp::from_reader(r, &mut stack)?;
+             ops.push(op);
+diff -ruN a/src/interpret/appearance.rs b/src/interpret/appearance.rs
+--- a/src/interpret/appearance.rs
++++ b/src/interpret/appearance.rs
+@@ -0,0 +1,650 @@
++//! Appearances for annotations that have none (no `/AP`), drawn as PDFium and pdf.js draw them:
++//! the basic markup annotations from their geometry and colors (square, circle, line, polyline,
++//! polygon, ink, highlight, underline, strikeout, squiggly, a note's icon, free text), and form
++//! fields from their values (text and combo box fields, check boxes and radio buttons, with their
++//! background and border). Each is a small content stream in default user space, interpreted
++//! with the form's resources (`/DR`) or, for fonts it lacks, the standard ones.
++//!
++//! Two media annotations get their document-defined static look here as well: a Sound annotation
++//! its standard Speaker or Mic icon (ISO 32000-2 12.5.6.16), and a Movie annotation its
++//! `/Movie /Poster` image when that is a stream (12.5.6.17). Screen and RichMedia have no
++//! default appearance: without `/AP` they draw nothing, and an app supplies its own chrome.
++
++use crate::BlendMode;
++use crate::context::Context;
++use crate::device::Device;
++use crate::interpret::interpret;
++use crate::interpret::state::TextStateFont;
++use crate::util::RectExt;
++use crate::x_object::ImageXObject;
++use core::fmt::Write;
++use hayro_syntax::content::TypedIter;
++use hayro_syntax::object::{Array, Dict, Name, Object, Rect};
++use hayro_syntax::page::Resources;
++use hayro_syntax::reader::{Reader, ReaderContext, ReaderExt};
++use kurbo::Affine;
++
++/// Fonts for appearance text the form's resources don't have.
++const STANDARD: &[u8] = b"<< /Font << /Helv << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >> /ZaDb << /Type /Font /Subtype /Type1 /BaseFont /ZapfDingbats >> >> >>";
++
++const MULTILINE: u32 = 1 << 12;
++const PASSWORD: u32 = 1 << 13;
++const RADIO: u32 = 1 << 15;
++const PUSHBUTTON: u32 = 1 << 16;
++const COMBO: u32 = 1 << 17;
++const COMB: u32 = 1 << 24;
++
++struct Out<'a> {
++    s: String,
++    resources: Option<Dict<'a>>,
++    opacity: f32,
++    multiply: bool,
++}
++
++/// Draws an appearance for `annot`, which has no `/AP`, if it's a kind drawn without one.
++pub(crate) fn draw<'a>(
++    annot: &Dict<'a>,
++    page_resources: &Resources<'a>,
++    context: &mut Context<'a>,
++    device: &mut impl Device<'a>,
++) {
++    let Some(subtype) = annot.get::<Name<'_>>(b"Subtype".as_slice()) else { return };
++    let Some(rect) = annot.get::<Rect>(b"Rect".as_slice()).map(|r| r.to_kurbo()) else { return };
++    let mut out = Out { s: String::new(), resources: None, opacity: annot.get::<f32>(b"CA".as_slice()).unwrap_or(1.0).clamp(0.0, 1.0), multiply: false };
++    match &*subtype {
++        b"Square" | b"Circle" => shape(annot, rect, subtype.as_ref() == b"Circle", &mut out.s),
++        b"Line" => {
++            if let Some(l) = numbers(annot, b"L") && l.len() >= 4 {
++                stroke_setup(annot, &mut out.s, false);
++                let _ = write!(out.s, "{} {} m {} {} l S\n", l[0], l[1], l[2], l[3]);
++            }
++        }
++        b"PolyLine" | b"Polygon" => {
++            if let Some(v) = numbers(annot, b"Vertices") && v.len() >= 4 {
++                let closed = subtype.as_ref() == b"Polygon";
++                let fill = closed && color(annot, b"IC", true, &mut out.s);
++                let stroke = stroke_setup(annot, &mut out.s, false);
++                polyline(&v, &mut out.s);
++                out.s.push_str(match (closed, fill, stroke) {
++                    (true, true, true) => "b\n",
++                    (true, true, false) => "f\n",
++                    (true, false, _) => "s\n",
++                    _ => "S\n",
++                });
++            }
++        }
++        b"Ink" => {
++            if let Some(list) = annot.get::<Array<'_>>(b"InkList".as_slice()) {
++                stroke_setup(annot, &mut out.s, true);
++                for stroke in list.iter::<Array<'_>>() {
++                    let v: Vec<f32> = stroke.iter::<f32>().collect();
++                    if v.len() >= 2 {
++                        let v = if v.len() == 2 { [v[0], v[1], v[0], v[1]].to_vec() } else { v };
++                        polyline(&v, &mut out.s);
++                        out.s.push_str("S\n");
++                    }
++                }
++            }
++        }
++        b"Highlight" | b"Underline" | b"StrikeOut" | b"Squiggly" => {
++            out.multiply = subtype.as_ref() == b"Highlight";
++            text_marks(annot, subtype.as_ref(), &mut out.s);
++        }
++        b"Text" => note(annot, rect, &mut out.s),
++        b"FreeText" => free_text(annot, rect, context, &mut out),
++        b"Widget" => widget(annot, rect, context, &mut out),
++        b"Sound" => sound_icon(annot, rect, &mut out.s),
++        b"Movie" => {
++            movie_poster(annot, rect, page_resources, context, device, out.opacity);
++            return;
++        }
++        // ISO 32000-2 12.5.6.18 and 13.7.2: no `/AP` means no static appearance at all.
++        b"Screen" | b"RichMedia" => return,
++        _ => return,
++    }
++    if out.s.is_empty() {
++        return;
++    }
++    let resources = out.resources.take().or_else(standard);
++    let Some(resources) = resources else { return };
++    context.save_state();
++    context.fill_paint_mut().alpha = out.opacity;
++    context.stroke_paint_mut().alpha = out.opacity;
++    if out.multiply {
++        context.compositing_mut().blend_mode = BlendMode::Multiply;
++    }
++    interpret(TypedIter::new(out.s.as_bytes()), &Resources::new(resources), context, device);
++    context.restore_state(device);
++}
++
++fn standard<'a>() -> Option<Dict<'a>> {
++    Reader::new(STANDARD).read_with_context::<Dict<'static>>(&ReaderContext::dummy())
++}
++
++fn numbers(d: &Dict<'_>, key: &[u8]) -> Option<Vec<f32>> {
++    Some(d.get::<Array<'_>>(key)?.iter::<f32>().collect())
++}
++
++/// Sets the fill (or stroke) color from a color array: false when there's none to paint with.
++fn color(d: &Dict<'_>, key: &[u8], fill: bool, s: &mut String) -> bool {
++    let Some(c) = numbers(d, key) else { return false };
++    let op = match (c.len(), fill) {
++        (1, true) => "g",
++        (1, false) => "G",
++        (3, true) => "rg",
++        (3, false) => "RG",
++        (4, true) => "k",
++        (4, false) => "K",
++        _ => return false,
++    };
++    for v in &c {
++        let _ = write!(s, "{v} ");
++    }
++    let _ = writeln!(s, "{op}");
++    true
++}
++
++/// The border width: `/BS /W`, else `/Border`'s third entry, else 1.
++fn border_width(d: &Dict<'_>) -> f32 {
++    d.get::<Dict<'_>>(b"BS".as_slice())
++        .and_then(|bs| bs.get::<f32>(b"W".as_slice()))
++        .or_else(|| numbers(d, b"Border").and_then(|b| b.get(2).copied()))
++        .unwrap_or(1.0)
++        .max(0.0)
++}
++
++/// Stroke color (black when there's no `/C`), width and, for ink, round caps and joins: false
++/// when the stroke paints nothing.
++fn stroke_setup(d: &Dict<'_>, s: &mut String, round: bool) -> bool {
++    let w = border_width(d);
++    let painted = if d.get::<Array<'_>>(b"C".as_slice()).is_some() { color(d, b"C", false, s) } else {
++        s.push_str("0 G\n");
++        true
++    };
++    let _ = writeln!(s, "{w} w");
++    if round {
++        s.push_str("1 J 1 j\n");
++    }
++    painted && w > 0.0
++}
++
++fn polyline(v: &[f32], s: &mut String) {
++    for (i, p) in v.chunks_exact(2).enumerate() {
++        let _ = writeln!(s, "{} {} {}", p[0], p[1], if i == 0 { "m" } else { "l" });
++    }
++}
++
++fn ellipse(r: kurbo::Rect, s: &mut String) {
++    const K: f64 = 0.552_284_75;
++    let (cx, cy, rx, ry) = (r.center().x, r.center().y, r.width() / 2.0, r.height() / 2.0);
++    let _ = writeln!(s, "{} {} m", cx + rx, cy);
++    let _ = writeln!(s, "{} {} {} {} {} {} c", cx + rx, cy + ry * K, cx + rx * K, cy + ry, cx, cy + ry);
++    let _ = writeln!(s, "{} {} {} {} {} {} c", cx - rx * K, cy + ry, cx - rx, cy + ry * K, cx - rx, cy);
++    let _ = writeln!(s, "{} {} {} {} {} {} c", cx - rx, cy - ry * K, cx - rx * K, cy - ry, cx, cy - ry);
++    let _ = writeln!(s, "{} {} {} {} {} {} c h", cx + rx * K, cy - ry, cx + rx, cy - ry * K, cx + rx, cy);
++}
++
++fn shape(d: &Dict<'_>, rect: kurbo::Rect, circle: bool, s: &mut String) {
++    let w = border_width(d) as f64;
++    let mut r = rect;
++    if let Some(rd) = numbers(d, b"RD") && rd.len() == 4 {
++        r = kurbo::Rect::new(r.x0 + rd[0] as f64, r.y0 + rd[3] as f64, r.x1 - rd[2] as f64, r.y1 - rd[1] as f64);
++    }
++    let r = r.inset(-w / 2.0);
++    if r.width() <= 0.0 || r.height() <= 0.0 {
++        return;
++    }
++    let fill = color(d, b"IC", true, s);
++    let stroke = stroke_setup(d, s, false);
++    if !fill && !stroke {
++        s.clear();
++        return;
++    }
++    if circle {
++        ellipse(r, s);
++    } else {
++        let _ = writeln!(s, "{} {} {} {} re", r.x0, r.y0, r.width(), r.height());
++    }
++    s.push_str(match (fill, stroke) {
++        (true, true) => "B\n",
++        (true, false) => "f\n",
++        _ => "S\n",
++    });
++}
++
++/// Highlights fill each quadrilateral; underline, strikeout and squiggly draw along it.
++fn text_marks(d: &Dict<'_>, kind: &[u8], s: &mut String) {
++    let Some(q) = numbers(d, b"QuadPoints") else { return };
++    if !color(d, b"C", kind == b"Highlight", s) {
++        if kind == b"Highlight" { s.push_str("1 1 0 rg\n") } else { s.push_str("0 G\n") }
++    }
++    // Patched: a squiggly underline's zigzags share 100000 points (2 MB of content; a page of
++    // squiggled lines takes a fifth of that), then the rest are straight: they were up to 2001
++    // points a quadrilateral, written out before any is drawn (20000 of them were 1.2 GB).
++    let mut points = 100_000_usize;
++    for p in q.chunks_exact(8) {
++        // Upper left, upper right, lower left, lower right, as written in practice.
++        let (ul, ur, ll, lr) = ((p[0], p[1]), (p[2], p[3]), (p[4], p[5]), (p[6], p[7]));
++        let h = ((ul.0 - ll.0).powi(2) + (ul.1 - ll.1).powi(2)).sqrt();
++        let lerp = |a: (f32, f32), b: (f32, f32), t: f32| (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
++        match kind {
++            b"Highlight" => {
++                let _ = writeln!(s, "{} {} m {} {} l {} {} l {} {} l h f", ul.0, ul.1, ur.0, ur.1, lr.0, lr.1, ll.0, ll.1);
++            }
++            b"Squiggly" => {
++                let _ = writeln!(s, "{} w", (h / 18.0).max(0.5));
++                let (a, b) = (lerp(ll, ul, 0.05), lerp(lr, ur, 0.05));
++                let len = ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt();
++                let n = ((len / (h / 4.0).max(1.0)) as usize).clamp(1, 2000).min(points.max(1));
++                points = points.saturating_sub(n);
++                let up = lerp((0.0, 0.0), (ul.0 - ll.0, ul.1 - ll.1), 0.12);
++                for i in 0..=n {
++                    let p = lerp(a, b, i as f32 / n as f32);
++                    let (x, y) = if i % 2 == 1 { (p.0 + up.0, p.1 + up.1) } else { p };
++                    let _ = writeln!(s, "{x} {y} {}", if i == 0 { "m" } else { "l" });
++                }
++                s.push_str("S\n");
++            }
++            _ => {
++                let t = if kind == b"Underline" { 0.08 } else { 0.5 };
++                let (a, b) = (lerp(ll, ul, t), lerp(lr, ur, t));
++                let _ = writeln!(s, "{} w {} {} m {} {} l S", (h / 14.0).max(0.75), a.0, a.1, b.0, b.1);
++            }
++        }
++    }
++}
++
++/// A note's icon: a page with a folded corner and three lines, at the top left of its rect.
++fn note(d: &Dict<'_>, r: kurbo::Rect, s: &mut String) {
++    let (x, y, n) = (r.x0, r.y1 - 20.0, 20.0);
++    if !color(d, b"C", true, s) {
++        s.push_str("1 0.9 0.3 rg\n");
++    }
++    let _ = writeln!(s, "0.2 G 0.6 w 1 j {} {} m {} {} l {} {} l {} {} l {} {} l h B", x + 2.0, y + n - 1.0, x + n - 6.0, y + n - 1.0, x + n - 2.0, y + n - 5.0, x + n - 2.0, y + 1.0, x + 2.0, y + 1.0);
++    for k in 0..3 {
++        let ly = y + n - 7.0 - 3.5 * k as f64;
++        let _ = writeln!(s, "{} {} m {} {} l S", x + 5.0, ly, x + n - 5.0, ly);
++    }
++}
++
++/// ISO 32000-2 12.5.6.16: a Sound annotation without an appearance gets the reader's icon for
++/// its `/Name`, `Mic` for a microphone and Speaker (the default) otherwise, at its top left.
++fn sound_icon(d: &Dict<'_>, r: kurbo::Rect, s: &mut String) {
++    if r.width() <= 0.0 || r.height() <= 0.0 {
++        return;
++    }
++    let (x, y) = (r.x0, r.y1 - 20.0);
++    s.push_str("0 g 0 G\n");
++    if d.get::<Name<'_>>(b"Name".as_slice()).as_deref() == Some(b"Mic") {
++        // Capsule, cradle and stand.
++        ellipse(kurbo::Rect::new(x + 7.0, y + 10.0, x + 13.0, y + 18.0), s);
++        s.push_str("f\n");
++        let _ = writeln!(s, "0.8 w 1 J {} {} m {} {} {} {} {} {} c S", x + 6.0, y + 9.0, x + 6.0, y + 5.0, x + 14.0, y + 5.0, x + 14.0, y + 9.0);
++        let _ = writeln!(s, "{} {} m {} {} l S", x + 10.0, y + 5.0, x + 10.0, y + 2.0);
++        let _ = writeln!(s, "{} {} m {} {} l S", x + 7.0, y + 2.0, x + 13.0, y + 2.0);
++    } else {
++        // Box, cone and two sound waves.
++        let _ = writeln!(s, "{} {} 4 4 re f", x + 2.0, y + 8.0);
++        let _ = writeln!(s, "{} {} m {} {} l {} {} l {} {} l h f", x + 6.0, y + 8.0, x + 11.0, y + 4.0, x + 11.0, y + 16.0, x + 6.0, y + 12.0);
++        let _ = writeln!(s, "0.8 w 1 J {} {} m {} {} l {} {} l S", x + 13.0, y + 7.0, x + 15.0, y + 10.0, x + 13.0, y + 13.0);
++        let _ = writeln!(s, "{} {} m {} {} l {} {} l S", x + 15.0, y + 5.0, x + 18.0, y + 10.0, x + 15.0, y + 15.0);
++    }
++}
++
++/// A Movie annotation's `/Movie /Poster` when it is an image XObject stream (ISO 32000-2
++/// 12.5.6.17 and 13.4): the still shown without an `/AP`. `Poster true` means "take it from the
++/// movie file", which the player does; this renderer doesn't decode video frames.
++fn movie_poster<'a>(
++    d: &Dict<'a>,
++    rect: kurbo::Rect,
++    resources: &Resources<'a>,
++    context: &mut Context<'a>,
++    device: &mut impl Device<'a>,
++    opacity: f32,
++) {
++    let Some(Object::Stream(stream)) = d
++        .get::<Dict<'a>>(b"Movie".as_slice())
++        .and_then(|m| m.get::<Object<'a>>(b"Poster".as_slice()))
++    else {
++        return;
++    };
++    let (w, h) = (rect.width(), rect.height());
++    if !(w > 0.0 && h > 0.0) {
++        return;
++    }
++    let warning_sink = context.settings.warning_sink.clone();
++    let transfer_function = context.compositing().transfer_function.clone();
++    let cache = context.interpreter_cache.object_cache.clone();
++    let Some(image) = ImageXObject::new(
++        &stream,
++        |name| context.get_color_space(resources, name),
++        &warning_sink,
++        &cache,
++        transfer_function,
++    ) else {
++        return;
++    };
++    // The poster keeps its aspect ratio in the annotation's rect, centred; `contain` never
++    // overflows, so it needs no clip.
++    let (iw, ih) = (image.width() as f64, image.height() as f64);
++    if !(iw > 0.0 && ih > 0.0) {
++        return;
++    }
++    let scale = (w / iw).min(h / ih);
++    let (pw, ph) = (iw * scale, ih * scale);
++    let affine = Affine::new([
++        pw,
++        0.0,
++        0.0,
++        ph,
++        rect.x0 + (w - pw) / 2.0,
++        rect.y0 + (h - ph) / 2.0,
++    ]);
++    context.save_state();
++    context.fill_paint_mut().alpha = opacity;
++    context.pre_concat_affine(affine);
++    context.push_root_transform();
++    image.draw(context, device);
++    context.pop_root_transform();
++    context.restore_state(device);
++}
++
++/// A `/DA` string's font name, size and color operator.
++struct Da {
++    font: Vec<u8>,
++    size: f32,
++    color: String,
++}
++
++fn parse_da(da: &[u8]) -> Da {
++    let text = String::from_utf8_lossy(da);
++    let tokens: Vec<&str> = text.split_whitespace().collect();
++    let mut out = Da { font: b"Helv".to_vec(), size: 0.0, color: String::from("0 g") };
++    for (i, t) in tokens.iter().enumerate() {
++        match *t {
++            "Tf" if i >= 2 => {
++                out.font = tokens[i - 2].trim_start_matches('/').as_bytes().to_vec();
++                out.size = tokens[i - 1].parse().unwrap_or(0.0);
++            }
++            "g" | "rg" | "k" => {
++                let n = match *t { "g" => 1, "rg" => 3, _ => 4 };
++                if i >= n && tokens[i - n..i].iter().all(|x| x.parse::<f32>().is_ok()) {
++                    out.color = tokens[i - n..=i].join(" ");
++                }
++            }
++            _ => {}
++        }
++    }
++    out
++}
++
++/// A text string's characters (UTF-16 with its byte order mark, else PDFDocEncoding as Latin-1).
++fn decode(b: &[u8]) -> String {
++    if b.starts_with(&[0xFE, 0xFF]) {
++        let units: Vec<u16> = b[2..].chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
++        char::decode_utf16(units).map(|c| c.unwrap_or('?')).collect()
++    } else {
++        b.iter().map(|&c| c as char).collect()
++    }
++}
++
++/// Characters as a simple font's codes (Latin-1; others as `?`).
++fn codes(t: &str) -> Vec<u8> {
++    t.chars().map(|c| if (c as u32) < 0x100 && (c >= ' ' || c == '\t') { c as u8 } else { b'?' }).collect()
++}
++
++fn pdf_string(codes: &[u8], s: &mut String) {
++    s.push('(');
++    for &c in codes {
++        match c {
++            b'(' | b')' | b'\\' => {
++                s.push('\\');
++                s.push(c as char);
++            }
++            0x20..=0x7E => s.push(c as char),
++            _ => {
++                let _ = write!(s, "\\{c:03o}");
++            }
++        }
++    }
++    s.push(')');
++}
++
++/// The value of `key` on the field or the nearest ancestor that has it.
++fn inherited<'a>(d: &Dict<'a>, key: &[u8]) -> Option<Object<'a>> {
++    let mut cur = Some(d.clone());
++    for _ in 0..64 {
++        let c = cur?;
++        if let Some(v) = c.get::<Object<'a>>(key) {
++            return Some(v);
++        }
++        cur = c.get::<Dict<'a>>(b"Parent".as_slice());
++    }
++    None
++}
++
++fn inherited_bytes(d: &Dict<'_>, key: &[u8]) -> Option<Vec<u8>> {
++    match inherited(d, key)? {
++        Object::String(s) => Some(s.as_bytes().to_vec()),
++        Object::Name(n) => Some(n.to_vec()),
++        _ => None,
++    }
++}
++
++fn inherited_number(d: &Dict<'_>, key: &[u8]) -> Option<f64> {
++    match inherited(d, key)? {
++        Object::Number(n) => Some(n.as_f64()),
++        _ => None,
++    }
++}
++
++fn acro_form<'a>(context: &Context<'a>) -> Option<Dict<'a>> {
++    context.xref.get::<Dict<'a>>(context.xref.root_id())?.get::<Dict<'a>>(b"AcroForm".as_slice())
++}
++
++/// A text measurer for a font of `resources` (or the standard ones), in points at `size`.
++struct Measure<'a> {
++    font: Option<TextStateFont<'a>>,
++    size: f32,
++}
++
++impl Measure<'_> {
++    fn width(&self, codes: &[u8]) -> f32 {
++        self.scaled(self.advances(0.0, codes))
++    }
++
++    /// `codes`' advances added to `sum` one by one, as `width` adds them: a line measured a word
++    /// at a time comes to what measuring it whole does.
++    fn advances(&self, sum: f32, codes: &[u8]) -> f32 {
++        match &self.font {
++            Some(f) => codes.iter().fold(sum, |s, &c| s + f.code_advance(u32::from(c)).x as f32),
++            None => sum + codes.len() as f32,
++        }
++    }
++
++    fn scaled(&self, advances: f32) -> f32 {
++        match &self.font {
++            Some(_) => advances * self.size / 1000.0,
++            None => advances * self.size * 0.5,
++        }
++    }
++}
++
++/// The font a `/DA` names, from `dr` or the standard fonts: its resources, the name to use and a
++/// measurer for it.
++fn da_font<'a>(da: &Da, dr: Option<Dict<'a>>, context: &mut Context<'a>) -> (Option<Dict<'a>>, Vec<u8>, Option<TextStateFont<'a>>) {
++    let in_dr = dr.as_ref().and_then(|r| r.get::<Dict<'a>>(b"Font".as_slice())).and_then(|f| f.get::<Dict<'a>>(da.font.as_slice()));
++    // A simple font only: the codes written are Latin-1.
++    let simple = in_dr.as_ref().is_some_and(|f| matches!(f.get::<Name<'_>>(b"Subtype".as_slice()).as_deref(), Some(b"Type1" | b"TrueType" | b"MMType1")));
++    if simple && let (Some(dr), Some(f)) = (dr, in_dr) {
++        let font = context.resolve_font(&f);
++        return (Some(dr), da.font.clone(), font);
++    }
++    let std = standard();
++    let f = std.as_ref().and_then(|r| r.get::<Dict<'a>>(b"Font".as_slice())).and_then(|f| f.get::<Dict<'a>>(b"Helv".as_slice()));
++    let font = f.and_then(|f| context.resolve_font(&f));
++    (std, b"Helv".to_vec(), font)
++}
++
++/// Lines of `text` broken to fit `width` at word boundaries (and at its own line breaks).
++// Patched: the line's measure is kept as it grows, a word's advances added to it, and the line
++// grows in place: it was copied and measured again with each word, quadratic in a line's length,
++// before any of it was drawn (one line of 40000 words: still going after 10 s; now 22 ms).
++fn wrap(text: &str, width: f32, m: &Measure<'_>) -> Vec<String> {
++    let mut lines = Vec::new();
++    for para in text.split(['\r', '\n']) {
++        let mut line = String::new();
++        let mut advances = 0.0;
++        for word in para.split(' ') {
++            let word_codes = codes(word);
++            if line.is_empty() {
++                line.push_str(word);
++                advances = m.advances(0.0, &word_codes);
++                continue;
++            }
++            let with = m.advances(m.advances(advances, b" "), &word_codes);
++            if m.scaled(with) > width {
++                lines.push(core::mem::replace(&mut line, String::from(word)));
++                advances = m.advances(0.0, &word_codes);
++            } else {
++                line.push(' ');
++                line.push_str(word);
++                advances = with;
++            }
++        }
++        lines.push(line);
++    }
++    lines
++}
++
++fn free_text<'a>(d: &Dict<'a>, r: kurbo::Rect, context: &mut Context<'a>, out: &mut Out<'a>) {
++    let s = &mut out.s;
++    let w = d.get::<Dict<'_>>(b"BS".as_slice()).and_then(|bs| bs.get::<f32>(b"W".as_slice())).unwrap_or(0.0);
++    if w > 0.0 {
++        if !color(d, b"C", false, s) {
++            s.push_str("0 G\n");
++        }
++        let _ = writeln!(s, "{w} w {} {} {} {} re S", r.x0 + w as f64 / 2.0, r.y0 + w as f64 / 2.0, r.width() - w as f64, r.height() - w as f64);
++    }
++    let text = d.get::<hayro_syntax::object::String<'_>>(b"Contents".as_slice()).map(|t| decode(t.as_bytes())).unwrap_or_default();
++    if text.is_empty() {
++        return;
++    }
++    let da = parse_da(&d.get::<hayro_syntax::object::String<'_>>(b"DA".as_slice()).map(|t| t.as_bytes().to_vec()).unwrap_or_default());
++    let dr = acro_form(context).and_then(|a| a.get::<Dict<'a>>(b"DR".as_slice()));
++    let (res, name, font) = da_font(&da, dr, context);
++    out.resources = res;
++    let size = if da.size > 0.0 { da.size } else { 12.0 };
++    let m = Measure { font, size };
++    let pad = 2.0 + w;
++    let q = d.get::<i32>(b"Q".as_slice()).unwrap_or(0);
++    let s = &mut out.s;
++    let _ = writeln!(s, "q {} {} {} {} re W n BT /{} {size} Tf {}", r.x0, r.y0, r.width(), r.height(), String::from_utf8_lossy(&name), da.color);
++    let inner = r.width() as f32 - 2.0 * pad;
++    let mut y = r.y1 as f32 - pad - size * 0.8;
++    for line in wrap(&text, inner, &m) {
++        let c = codes(&line);
++        let x = r.x0 as f32 + pad + match q { 1 => (inner - m.width(&c)) / 2.0, 2 => inner - m.width(&c), _ => 0.0 };
++        let _ = write!(s, "1 0 0 1 {x} {y} Tm ");
++        pdf_string(&c, s);
++        s.push_str(" Tj\n");
++        y -= size * 1.15;
++    }
++    s.push_str("ET Q\n");
++}
++
++fn widget<'a>(d: &Dict<'a>, r: kurbo::Rect, context: &mut Context<'a>, out: &mut Out<'a>) {
++    let (w, h) = (r.width() as f32, r.height() as f32);
++    if w <= 0.0 || h <= 0.0 {
++        return;
++    }
++    let mk = d.get::<Dict<'a>>(b"MK".as_slice());
++    let bw = mk.as_ref().filter(|m| m.get::<Array<'_>>(b"BC".as_slice()).is_some()).map(|_| border_width(d)).unwrap_or(0.0);
++    let ft = inherited_bytes(d, b"FT").unwrap_or_default();
++    let ff = inherited_number(d, b"Ff").unwrap_or(0.0) as u32;
++    let form = acro_form(context);
++    let mut s = String::new();
++    let _ = writeln!(s, "q 1 0 0 1 {} {} cm", r.x0, r.y0);
++    // Background and border.
++    if let Some(mk) = &mk {
++        if color(mk, b"BG", true, &mut s) {
++            let _ = writeln!(s, "0 0 {w} {h} re f");
++        }
++        if bw > 0.0 && color(mk, b"BC", false, &mut s) {
++            let _ = writeln!(s, "{bw} w {} {} {} {} re S", bw / 2.0, bw / 2.0, w - bw, h - bw);
++        }
++    }
++    let pad = 2.0 * bw.max(1.0);
++    match ft.as_slice() {
++        b"Btn" if ff & PUSHBUTTON == 0 => {
++            let on = d.get::<Name<'_>>(b"AS".as_slice()).is_some_and(|n| n.as_ref() != b"Off");
++            if on {
++                let radio = ff & RADIO != 0;
++                let ch = mk.as_ref().and_then(|m| m.get::<hayro_syntax::object::String<'_>>(b"CA".as_slice())).and_then(|c| c.as_bytes().first().copied()).unwrap_or(if radio { b'l' } else { b'4' });
++                let da = parse_da(&inherited_bytes(d, b"DA").unwrap_or_default());
++                let res = standard();
++                let font = res.as_ref().and_then(|r| r.get::<Dict<'a>>(b"Font".as_slice())).and_then(|f| f.get::<Dict<'a>>(b"ZaDb".as_slice())).and_then(|f| context.resolve_font(&f));
++                let size = if da.size > 0.0 { da.size } else { (w.min(h) - 2.0 * pad).max(1.0) * 0.8 };
++                let m = Measure { font, size };
++                let x = (w - m.width(&[ch])) / 2.0;
++                let y = (h - size * 0.7) / 2.0;
++                let _ = write!(s, "BT /ZaDb {size} Tf {} 1 0 0 1 {x} {y} Tm ", da.color);
++                pdf_string(&[ch], &mut s);
++                s.push_str(" Tj ET\n");
++                out.resources = res;
++            }
++        }
++        b"Tx" | b"Ch" if ft.as_slice() == b"Tx" || ff & COMBO != 0 => {
++            let value = match inherited(d, b"V") {
++                Some(Object::String(t)) => decode(t.as_bytes()),
++                Some(Object::Array(a)) => a.iter::<hayro_syntax::object::String<'_>>().next().map(|t| decode(t.as_bytes())).unwrap_or_default(),
++                Some(Object::Name(n)) => decode(n.as_ref()),
++                _ => String::new(),
++            };
++            if !value.is_empty() {
++                let da_bytes = inherited_bytes(d, b"DA").or_else(|| form.as_ref().and_then(|f| f.get::<hayro_syntax::object::String<'_>>(b"DA".as_slice())).map(|t| t.as_bytes().to_vec())).unwrap_or_default();
++                let da = parse_da(&da_bytes);
++                let dr = form.as_ref().and_then(|f| f.get::<Dict<'a>>(b"DR".as_slice()));
++                let (res, name, font) = da_font(&da, dr, context);
++                out.resources = res;
++                let multiline = ft.as_slice() == b"Tx" && ff & MULTILINE != 0;
++                let size = if da.size > 0.0 { da.size } else if multiline { 12.0 } else { ((h - 2.0 * pad) * 0.7).clamp(1.0, 12.0) };
++                let m = Measure { font, size };
++                let q = inherited_number(d, b"Q").map(|q| q as i32).or_else(|| form.as_ref().and_then(|f| f.get::<i32>(b"Q".as_slice()))).unwrap_or(0);
++                let text = if ft.as_slice() == b"Tx" && ff & PASSWORD != 0 { value.chars().map(|_| '*').collect() } else { value };
++                let inner = w - 2.0 * pad;
++                let _ = writeln!(s, "{bw} {bw} {} {} re W n BT /{} {size} Tf {}", w - 2.0 * bw, h - 2.0 * bw, String::from_utf8_lossy(&name), da.color);
++                let max_len = inherited_number(d, b"MaxLen").unwrap_or(0.0).max(0.0) as u32;
++                if ft.as_slice() == b"Tx" && ff & COMB != 0 && max_len > 0 && !multiline {
++                    // One character a cell.
++                    let cell = w / max_len as f32;
++                    let y = (h - size * 0.78) / 2.0 + size * 0.1;
++                    for (i, c) in codes(&text).into_iter().take(max_len as usize).enumerate() {
++                        let x = cell * i as f32 + (cell - m.width(&[c])) / 2.0;
++                        let _ = write!(s, "1 0 0 1 {x} {y} Tm ");
++                        pdf_string(&[c], &mut s);
++                        s.push_str(" Tj\n");
++                    }
++                } else {
++                    let lines = if multiline { wrap(&text, inner, &m) } else { vec![text.replace(['\r', '\n'], " ")] };
++                    let mut y = if multiline { h - pad - size * 0.8 } else { (h - size * 0.78) / 2.0 + size * 0.1 };
++                    for line in lines {
++                        let c = codes(&line);
++                        let x = pad + match q { 1 => (inner - m.width(&c)) / 2.0, 2 => inner - m.width(&c), _ => 0.0 };
++                        let _ = write!(s, "1 0 0 1 {x} {y} Tm ");
++                        pdf_string(&c, &mut s);
++                        s.push_str(" Tj\n");
++                        y -= size * 1.15;
++                    }
++                }
++                s.push_str("ET\n");
++            }
++        }
++        _ => {}
++    }
++    s.push_str("Q\n");
++    // Nothing but the frame and restore: nothing to draw.
++    if s.lines().count() > 2 {
++        out.s = s;
++    }
++}
+diff -ruN a/src/interpret/mod.rs b/src/interpret/mod.rs
+--- a/src/interpret/mod.rs
++++ b/src/interpret/mod.rs
+@@ -8,6 +8,7 @@
+ };
+ use crate::interpret::state::handle_gs;
+ use crate::interpret::text::TextRenderingMode;
++use crate::ocg::is_ocmd_dict;
+ use crate::pattern::{Pattern, ShadingPattern};
+ use crate::shading::Shading;
+ use crate::util::RectExt;
+@@ -15,14 +16,15 @@
+ use bitflags::bitflags;
+ use hayro_syntax::content::TypedIter;
+ use hayro_syntax::content::ops::TypedInstruction;
+-use hayro_syntax::object::dict::keys::{ANNOTS, AP, AS, F, N, OC, RECT};
+-use hayro_syntax::object::{Array, Dict, Name, Object, Rect, Stream, dict_or_stream};
++use hayro_syntax::object::dict::keys::{ANNOTS, AP, AS, F, N, OC, RECT, SUBTYPE};
++use hayro_syntax::object::{Array, Dict, MaybeRef, Name, Object, Rect, Stream, dict_or_stream};
+ use hayro_syntax::page::{Page, Resources};
+ use kurbo::{Affine, Point, Shape};
+ use rustc_hash::FxHashMap;
+ use smallvec::smallvec;
+ use std::sync::Arc;
+ 
++mod appearance;
+ pub(crate) mod path;
+ pub(crate) mod stack;
+ pub(crate) mod state;
+@@ -94,24 +96,37 @@
+     pub warning_sink: WarningSinkFn,
+     /// Which parts of a page should be rendered.
+     pub render_content: RenderContent,
++    /// Annotations not to draw, by their place in the page's `/Annots` (every entry counting):
++    /// one an editor draws itself while it's moved or typed in.
++    pub hidden_annotations: Vec<usize>,
++    /// The layer state to draw with, when the caller has already resolved it.
++    ///
++    /// When this is set, the interpreter uses it instead of reading the catalog's
++    /// `/OCProperties`, so switching a layer doesn't pay for a catalog lookup or a set copy.
++    /// Two states that differ only in the order they were built have the same
++    /// [fingerprint](crate::OcgVisibility::fingerprint), and `None` means the document's own
++    /// default configuration decides.
++    pub ocg_visibility: Option<Arc<crate::OcgVisibility>>,
+ }
+ 
+ impl Default for InterpreterSettings {
+     fn default() -> Self {
+         Self {
+-            #[cfg(not(feature = "embed-fonts"))]
++            #[cfg(not(any(feature = "embed-fonts", feature = "external-fonts")))]
+             font_resolver: Arc::new(|_| None),
+-            #[cfg(feature = "embed-fonts")]
++            #[cfg(any(feature = "embed-fonts", feature = "external-fonts"))]
+             font_resolver: Arc::new(|query| match query {
+-                crate::font::FontQuery::Standard(s) => Some(s.get_font_data()),
+-                crate::font::FontQuery::Fallback(f) => Some(f.pick_standard_font().get_font_data()),
++                crate::font::FontQuery::Standard(s) => s.try_get_font_data(),
++                crate::font::FontQuery::Fallback(f) => f.pick_standard_font().try_get_font_data(),
+             }),
+-            #[cfg(feature = "embed-cmaps")]
++            #[cfg(any(feature = "embed-cmaps", feature = "external-cmaps"))]
+             cmap_resolver: Arc::new(hayro_cmap::load_embedded),
+-            #[cfg(not(feature = "embed-cmaps"))]
++            #[cfg(not(any(feature = "embed-cmaps", feature = "external-cmaps")))]
+             cmap_resolver: Arc::new(|_| None),
+             warning_sink: Arc::new(|_| {}),
+             render_content: RenderContent::all(),
++            hidden_annotations: Vec::new(),
++            ocg_visibility: None,
+         }
+     }
+ }
+@@ -124,6 +139,9 @@
+         const PAGE = 1 << 0;
+         /// The annotations of the page.
+         const ANNOTATIONS = 1 << 1;
++        /// The annotations a viewer shows at one size whatever the zoom: notes (`Text`, drawn
++        /// so by ISO 32000-2 12.5.6.4) and their pop-ups. Without it, an app draws its own.
++        const NO_ZOOM = 1 << 2;
+     }
+ }
+ 
+@@ -156,8 +174,24 @@
+     if render_content.contains(RenderContent::ANNOTATIONS)
+         && let Some(annot_arr) = page.raw().get::<Array<'_>>(ANNOTS)
+     {
+-        for annot in annot_arr.iter::<Dict<'_>>() {
+-            interpret_annotation(&annot, resources, context, device);
++        if context.settings.hidden_annotations.is_empty() {
++            for annot in annot_arr.iter::<Dict<'_>>() {
++                interpret_annotation(&annot, resources, context, device);
++            }
++        } else {
++            for (index, item) in annot_arr.raw_iter().enumerate() {
++                if context.settings.hidden_annotations.contains(&index) {
++                    continue;
++                }
++                let annot = match item {
++                    MaybeRef::Ref(r) => page.xref().get::<Dict<'_>>(r.into()),
++                    MaybeRef::NotRef(Object::Dict(d)) => Some(d),
++                    MaybeRef::NotRef(_) => None,
++                };
++                if let Some(annot) = annot {
++                    interpret_annotation(&annot, resources, context, device);
++                }
++            }
+         }
+     }
+ }
+@@ -174,76 +208,195 @@
+         return;
+     }
+ 
+-    if let Some(apx) = appearance_stream(annot).and_then(|o| FormXObject::new(&o)) {
+-        let Some(rect) = annot.get::<Rect>(RECT) else {
+-            return;
+-        };
+-
+-        let annot_rect = rect.to_kurbo();
+-        // 12.5.5. Appearance streams
+-        // "The algorithm outlined in this subclause shall be used
+-        // to map from the coordinate system of the appearance XObject."
+-
+-        // 1) The appearance’s bounding box (specified by its BBox entry)
+-        // shall be transformed, using Matrix, to produce a
+-        // quadrilateral with arbitrary orientation. The transformed
+-        // appearance box is the smallest upright rectangle that
+-        // encompasses this quadrilateral.
+-        let transformed_rect = (apx.matrix
+-            * kurbo::Rect::new(
+-                apx.bbox[0] as f64,
+-                apx.bbox[1] as f64,
+-                apx.bbox[2] as f64,
+-                apx.bbox[3] as f64,
+-            )
+-            .to_path(0.1))
+-        .bounding_box();
+-
+-        // 2) A matrix A shall be computed that scales and translates
+-        // the transformed appearance box to align with the edges
+-        // of the annotation’s rectangle (specified by the Rect entry).
+-        // A maps the lower-left corner (the corner with the smallest
+-        // x and y coordinates) and the upper-right corner (the
+-        // corner with the greatest x and y coordinates) of the
+-        // transformed appearance box to the corresponding corners
+-        // of the annotation’s rectangle.
+-        let sx = annot_rect.width() / transformed_rect.width();
+-        let sy = annot_rect.height() / transformed_rect.height();
+-        let affine = Affine::new([
+-            sx,
+-            0.0,
+-            0.0,
+-            sy,
+-            annot_rect.x0 - sx * transformed_rect.x0,
+-            annot_rect.y0 - sy * transformed_rect.y0,
+-        ]);
+-
+-        // 3) Matrix shall be concatenated with A to form a matrix
+-        // AA that maps from the appearance’s coordinate system to
+-        // the annotation’s rectangle in default user space.
+-        context.save_state();
+-        context.pre_concat_affine(affine);
+-        context.push_root_transform();
++    if !context.settings.render_content.contains(RenderContent::NO_ZOOM)
++        && matches!(annot.get::<Name<'_>>(SUBTYPE).as_deref(), Some(b"Text" | b"Popup"))
++    {
++        return;
++    }
+ 
+-        apx.draw(resources, context, device);
+-        context.pop_root_transform();
+-        context.restore_state(device);
++    // An annotation on an optional layer that's off isn't there to draw.
++    if !annotation_visible(annot, context) {
++        return;
++    }
++
++    let Some(rect) = annot.get::<Rect>(RECT) else {
++        return;
++    };
++
++    if let Some(stream) = appearance_stream(annot) {
++        if stream.dict().get::<Name<'_>>(SUBTYPE).as_deref() == Some(b"Image") {
++            // Some writers attach the image itself to `/AP /N` instead of a form that draws it.
++            draw_image_appearance(&stream, rect.to_kurbo(), resources, context, device);
++        } else if let Some(apx) = FormXObject::new(&stream) {
++            draw_form_appearance(&apx, rect.to_kurbo(), resources, context, device);
++        } else {
++            (context.settings.warning_sink)(InterpreterWarning::UnresolvedAnnotationAppearance);
++        }
+     } else if annot.get::<Dict<'_>>(AP).is_some() {
+         (context.settings.warning_sink)(InterpreterWarning::UnresolvedAnnotationAppearance);
++    } else {
++        // No appearance at all: the kinds readers draw from their data get one.
++        appearance::draw(annot, resources, context, device);
++    }
++}
++
++/// Whether the annotation's optional content (its `/OC`, a group or a membership dictionary) is
++/// on: an annotation on a layer that's off must not be drawn, as its content would not be.
++fn annotation_visible(annot: &Dict<'_>, context: &Context<'_>) -> bool {
++    let Some(oc) = annot.get::<Dict<'_>>(OC) else {
++        return true;
++    };
++    context
++        .ocg_state
++        .oc_visible(&oc, annot.get_ref(OC).map(Into::into))
++}
++
++/// Draw a form XObject appearance by the mapping in ISO 32000-2 12.5.5.
++fn draw_form_appearance<'a>(
++    apx: &FormXObject<'a>,
++    annot_rect: kurbo::Rect,
++    resources: &Resources<'a>,
++    context: &mut Context<'a>,
++    device: &mut impl Device<'a>,
++) {
++    // 12.5.5. Appearance streams
++    // "The algorithm outlined in this subclause shall be used
++    // to map from the coordinate system of the appearance XObject."
++
++    // 1) The appearance’s bounding box (specified by its BBox entry)
++    // shall be transformed, using Matrix, to produce a
++    // quadrilateral with arbitrary orientation. The transformed
++    // appearance box is the smallest upright rectangle that
++    // encompasses this quadrilateral.
++    let transformed_rect = (apx.matrix
++        * kurbo::Rect::new(
++            apx.bbox[0] as f64,
++            apx.bbox[1] as f64,
++            apx.bbox[2] as f64,
++            apx.bbox[3] as f64,
++        )
++        .to_path(0.1))
++    .bounding_box();
++
++    let (bw, bh) = (transformed_rect.width(), transformed_rect.height());
++    let (rw, rh) = (annot_rect.width(), annot_rect.height());
++    // The print path skips zero-area boxes the same way. A degenerate `/BBox` or `/Rect` has no
++    // scale that maps one to the other, and dividing by it would put `inf`/`NaN` in the matrix.
++    // Written as a positive test so that NaN is rejected too.
++    if !(bw.is_finite()
++        && bh.is_finite()
++        && rw.is_finite()
++        && rh.is_finite()
++        && bw > 1e-9
++        && bh > 1e-9
++        && rw > 1e-9
++        && rh > 1e-9)
++    {
++        return;
++    }
++
++    // 2) A matrix A shall be computed that scales and translates
++    // the transformed appearance box to align with the edges
++    // of the annotation’s rectangle (specified by the Rect entry).
++    // A maps the lower-left corner (the corner with the smallest
++    // x and y coordinates) and the upper-right corner (the
++    // corner with the greatest x and y coordinates) of the
++    // transformed appearance box to the corresponding corners
++    // of the annotation’s rectangle.
++    let sx = rw / bw;
++    let sy = rh / bh;
++    let affine = Affine::new([
++        sx,
++        0.0,
++        0.0,
++        sy,
++        annot_rect.x0 - sx * transformed_rect.x0,
++        annot_rect.y0 - sy * transformed_rect.y0,
++    ]);
++
++    // 3) Matrix shall be concatenated with A to form a matrix
++    // AA that maps from the appearance’s coordinate system to
++    // the annotation’s rectangle in default user space.
++    context.save_state();
++    context.pre_concat_affine(affine);
++    context.push_root_transform();
++
++    apx.draw(resources, context, device);
++    context.pop_root_transform();
++    context.restore_state(device);
++}
++
++/// Draw an image XObject that's itself an annotation's normal appearance. An image draws into
++/// the unit square, so the annotation's rectangle is the whole of it.
++fn draw_image_appearance<'a>(
++    stream: &Stream<'a>,
++    annot_rect: kurbo::Rect,
++    resources: &Resources<'a>,
++    context: &mut Context<'a>,
++    device: &mut impl Device<'a>,
++) {
++    let (w, h) = (annot_rect.width(), annot_rect.height());
++    if !(w.is_finite() && h.is_finite() && w > 1e-9 && h > 1e-9) {
++        return;
+     }
++    let warning_sink = context.settings.warning_sink.clone();
++    let transfer_function = context.compositing().transfer_function.clone();
++    let cache = context.interpreter_cache.object_cache.clone();
++    let Some(image) = ImageXObject::new(
++        stream,
++        |name| context.get_color_space(resources, name),
++        &warning_sink,
++        &cache,
++        transfer_function,
++    ) else {
++        (context.settings.warning_sink)(InterpreterWarning::UnresolvedAnnotationAppearance);
++        return;
++    };
++
++    context.save_state();
++    context.pre_concat_affine(Affine::new([w, 0.0, 0.0, h, annot_rect.x0, annot_rect.y0]));
++    context.push_root_transform();
++    image.draw(context, device);
++    context.pop_root_transform();
++    context.restore_state(device);
+ }
+ 
++/// The normal appearance stream of `annot`, with the state subdictionary picked deterministically:
++/// `/AS`, the only state that isn't `Off`, `Off`, then the first state by name. The print
++/// flattener picks in the same order, so a page prints as it is shown.
+ fn appearance_stream<'a>(annot: &Dict<'a>) -> Option<Stream<'a>> {
+     match annot.get::<Dict<'_>>(AP)?.get::<Object<'_>>(N)? {
+         Object::Stream(stream) => Some(stream),
+-        Object::Dict(states) => annot
+-            .get::<Name<'_>>(AS)
+-            .and_then(|state| states.get::<Stream<'_>>(state))
+-            .or_else(|| states.get::<Stream<'_>>(b"Off")),
++        Object::Dict(states) => {
++            let state = appearance_state(annot, &states)?;
++            states.get::<Stream<'_>>(state.as_ref())
++        }
+         _ => None,
+     }
+ }
+ 
++fn appearance_state<'a>(annot: &Dict<'a>, states: &Dict<'a>) -> Option<Name<'a>> {
++    if let Some(name) = annot.get::<Name<'a>>(AS) {
++        if states.contains_key(name.as_ref()) {
++            return Some(name);
++        }
++    }
++    let mut off = None;
++    let mut on = Vec::new();
++    for (key, _) in states.entries() {
++        if key.as_ref() == b"Off" {
++            off = Some(key);
++        } else {
++            on.push(key);
++        }
++    }
++    if on.len() == 1 {
++        return on.pop();
++    }
++    on.sort_by(|a, b| a.as_ref().cmp(b.as_ref()));
++    off.or_else(|| on.into_iter().next())
++}
++
+ /// Interpret the instructions from `ops` and render them into the device.
+ pub fn interpret<'a>(
+     mut ops: TypedIter<'_>,
+@@ -252,6 +405,7 @@
+     device: &mut impl Device<'a>,
+ ) {
+     let num_states = context.num_states();
++    let ocg_scope = context.ocg_state.push_scope();
+     let mut font_dict_cache = FxHashMap::<Name<'a>, Dict<'a>>::default();
+ 
+     context.save_state();
+@@ -493,36 +647,48 @@
+                 // 1. A Name that references an entry in the Resources/Properties dictionary
+                 // 2. An inline property-list dictionary
+ 
+-                let properties = bdc
+-                    .1
++                let named = bdc.1.clone().into_name();
++
++                let properties = named
+                     .clone()
+-                    .into_name()
+                     .and_then(|name| resources.properties.get::<Dict<'_>>(name))
+                     .or_else(|| dict_or_stream(bdc.1).map(|(props, _)| props.clone()));
+ 
+-                let oc = bdc
+-                    .1
+-                    .clone()
+-                    .into_name()
+-                    .and_then(|name| {
+-                        let r = resources.properties.get_ref(name.as_ref())?;
+-                        let d = resources
+-                            .properties
+-                            .get::<Dict<'_>>(name)
+-                            .unwrap_or_default();
+-                        Some((d, r))
++                // ISO 32000-2 8.11.3.2: optional content marked-content sequences use tag `/OC`,
++                // referencing a group or membership dictionary in `/Resources /Properties` (indirect
++                // or direct) or inline. Non-`/OC` tags only gate if their inline dict carries `/OC`.
++                let is_oc_tag = bdc.0.as_ref() == b"OC";
++                let oc = if is_oc_tag && let Some(name) = named {
++                    let id = resources.properties.get_ref(name.as_ref()).map(Into::into);
++                    match resources.properties.get::<Dict<'_>>(name) {
++                        Some(dict) => Some((dict, id)),
++                        None => id.map(|id| (Dict::default(), Some(id))),
++                    }
++                } else if named.is_none() {
++                    dict_or_stream(bdc.1).and_then(|(props, _)| {
++                        if is_oc_tag && is_ocmd_dict(props) {
++                            Some((props.clone(), None))
++                        } else if let Some(oc) = props.get::<Dict<'_>>(OC) {
++                            Some((oc, props.get_ref(OC).map(Into::into)))
++                        } else {
++                            None
++                        }
+                     })
+-                    .or_else(|| {
+-                        let (props, _) = dict_or_stream(bdc.1)?;
+-                        let r = props.get_ref(OC)?;
+-                        let d = props.get::<Dict<'_>>(OC).unwrap_or_default();
+-                        Some((d, r))
+-                    });
+-
+-                if let Some((dict, oc_ref)) = oc {
+-                    context.ocg_state.begin_ocg(&dict, oc_ref.into());
+                 } else {
+-                    context.ocg_state.begin_marked_content();
++                    None
++                };
++
++                match oc {
++                    Some((dict, oc_ref)) => {
++                        if is_ocmd_dict(&dict) {
++                            context.ocg_state.begin_ocmd(&dict);
++                        } else if let Some(oc_ref) = oc_ref {
++                            context.ocg_state.begin_single_oc(oc_ref);
++                        } else {
++                            context.ocg_state.begin_marked_content();
++                        }
++                    }
++                    None => context.ocg_state.begin_marked_content(),
+                 }
+ 
+                 device.begin_marked_content(bdc.0, properties.as_ref());
+@@ -573,17 +739,23 @@
+                 // 2) In case it's `None` because we were unable to resolve the font
+                 // (for whatever reason), leave it as `None`. Better showing no
+                 // text at all than garbage text.
++                let mut dict = None;
+                 let font = if let Some(font_dict) = font_dict_cache.get(name).cloned() {
+-                    context.resolve_font(&font_dict)
++                    let font = context.resolve_font(&font_dict);
++                    dict = Some(font_dict);
++                    font
+                 } else if let Some(font_dict) = resources.get_font(name) {
+                     font_dict_cache.insert(name.clone(), font_dict.clone());
+-                    context.resolve_font(&font_dict)
++                    let font = context.resolve_font(&font_dict);
++                    dict = Some(font_dict);
++                    font
+                 } else {
+                     context.fallback_font()
+                 };
+ 
+                 context.text_state_mut().font_size = t.1.as_f32();
+                 context.text_state_mut().font = font;
++                context.text_state_mut().font_dict = dict;
+             }
+             TypedInstruction::ShowText(s) => {
+                 if context.text_state().font.is_none() {
+@@ -754,4 +926,7 @@
+     while context.num_states() > num_states {
+         context.restore_state(device);
+     }
++
++    // Whatever this stream left open, including an unclosed `BDC`, ends here.
++    context.ocg_state.pop_scope(ocg_scope);
+ }
+diff -ruN a/src/interpret/state.rs b/src/interpret/state.rs
+--- a/src/interpret/state.rs
++++ b/src/interpret/state.rs
+@@ -127,6 +127,9 @@
+     pub(crate) horizontal_scaling: f32,
+     pub(crate) leading: f32,
+     pub(crate) font: Option<TextStateFont<'a>>,
++    /// The dictionary `font` was resolved from (none for the fallback), for devices that want
++    /// the font's name and descriptor (`GlyphRun::font_dict`).
++    pub(crate) font_dict: Option<Dict<'a>>,
+     pub(crate) font_size: f32,
+     pub(crate) rise: f32,
+     pub(crate) render_mode: TextRenderingMode,
+@@ -226,6 +229,7 @@
+             horizontal_scaling: 100.0,
+             leading: 0.0,
+             font: None,
++            font_dict: None,
+             // Not in the specification, but we just define it so we don't need to use an option.
+             font_size: 1.0,
+             render_mode: TextRenderingMode::default(),
+@@ -367,6 +371,7 @@
+             let font = context.resolve_font(&font_dict);
+             context.text_state_mut().font_size = size;
+             context.text_state_mut().font = font;
++            context.text_state_mut().font_dict = Some(font_dict);
+         }
+         "D" => {
+             let arr = dict.get::<Array<'_>>(key)?;
+diff -ruN a/src/interpret/text.rs b/src/interpret/text.rs
+--- a/src/interpret/text.rs
++++ b/src/interpret/text.rs
+@@ -91,6 +91,7 @@
+         let run = GlyphRun {
+             glyphs: &ctx.glyph_scratch,
+             writing_mode,
++            font_dict: ctx.text_state().font_dict.as_ref(),
+         };
+ 
+         let clip_path = if matches!(
+diff -ruN a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -51,9 +51,11 @@
+ pub use device::*;
+ pub use function::{Function, TransferFunction};
+ pub use hayro_cmap;
++pub use hayro_font;
+ pub use hayro_syntax;
+ pub use interpret::*;
+ pub use kurbo;
++pub use ocg::OcgVisibility;
+ pub use types::*;
+ pub use util::{RectExt, TransformExt};
+ pub use x_object::soft_mask::*;
+diff -ruN a/src/ocg.rs b/src/ocg.rs
+--- a/src/ocg.rs
++++ b/src/ocg.rs
+@@ -1,17 +1,139 @@
+-use hayro_syntax::object::dict::keys::{BASE_STATE, D, OCGS, OCMD, OCPROPERTIES, OFF, ON, P, TYPE};
+-use hayro_syntax::object::{Array, Dict, Name, ObjectIdentifier};
+-use std::collections::HashSet;
++use hayro_syntax::object::dict::keys::{
++    AS, BASE_STATE, D, OCGS, OCMD, OCPROPERTIES, OFF, ON, P, TYPE,
++};
++use hayro_syntax::object::{Array, Dict, MaybeRef, Name, Object, ObjectIdentifier};
++use rustc_hash::FxHashSet;
++use std::sync::{Arc, OnceLock};
++
++/// The set of optional content groups that are switched off, as one resolved layer state.
++///
++/// A renderer that has already resolved the document's layers passes one of these in
++/// [`InterpreterSettings::ocg_visibility`](crate::InterpreterSettings::ocg_visibility), so the
++/// interpreter never reads the catalog's `/OCProperties` again. The
++/// [`fingerprint`](Self::fingerprint) tells caches whether two states are the same.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct OcgVisibility {
++    inactive: FxHashSet<ObjectIdentifier>,
++    fingerprint: u64,
++}
++
++impl OcgVisibility {
++    /// A visibility state in which every optional content group is on.
++    ///
++    /// The empty state is created once and shared.
++    pub fn all_visible() -> Arc<Self> {
++        static ALL_VISIBLE: OnceLock<Arc<OcgVisibility>> = OnceLock::new();
++
++        ALL_VISIBLE
++            .get_or_init(|| {
++                Arc::new(Self {
++                    inactive: FxHashSet::default(),
++                    fingerprint: 0,
++                })
++            })
++            .clone()
++    }
++
++    /// Create a visibility state from the groups that are off.
++    ///
++    /// The order of the iterator doesn't matter: the groups are sorted before the
++    /// [`fingerprint`](Self::fingerprint) is computed, so two states of the same set get the
++    /// same fingerprint.
++    pub fn from_inactive(inactive: impl IntoIterator<Item = ObjectIdentifier>) -> Self {
++        let mut ids = inactive.into_iter().collect::<Vec<_>>();
++        ids.sort_unstable();
++        ids.dedup();
++
++        let fingerprint = if ids.is_empty() {
++            0
++        } else {
++            // FNV-1a, 64-bit, over each identifier's object and generation number in a fixed
++            // byte order: a cache key that doesn't depend on the platform or the hash seed.
++            let mut hash = 0xcbf2_9ce4_8422_2325u64;
++            for id in &ids {
++                for byte in id
++                    .obj_number
++                    .to_le_bytes()
++                    .into_iter()
++                    .chain(id.gen_number.to_le_bytes())
++                {
++                    hash ^= u64::from(byte);
++                    hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
++                }
++            }
++
++            // Zero means "nothing is off", which is only true for an empty set.
++            if hash == 0 { 1 } else { hash }
++        };
++
++        Self {
++            inactive: ids.into_iter().collect(),
++            fingerprint,
++        }
++    }
++
++    /// The fingerprint of this state, for cache keys. `0` means every group is on.
++    pub fn fingerprint(&self) -> u64 {
++        self.fingerprint
++    }
++
++    /// Whether the optional content group `id` is on.
++    pub fn is_active(&self, id: ObjectIdentifier) -> bool {
++        self.fingerprint == 0 || !self.inactive.contains(&id)
++    }
++
++    /// Whether every optional content group is on.
++    pub fn is_all_visible(&self) -> bool {
++        self.fingerprint == 0
++    }
++
++    /// Whether the optional content described by `props` is shown.
++    ///
++    /// `props` is an optional content group dictionary (with `ref_id` its reference), or an
++    /// optional content membership dictionary, in which case its `/OCGs`, `/P` and `/VE` decide.
++    /// The same test the interpreter applies to marked content and annotations, so a viewer can
++    /// ask it about a link or an annotation's `/OC` without drawing anything.
++    pub fn evaluate_oc_dict(&self, props: &Dict<'_>, ref_id: Option<ObjectIdentifier>) -> bool {
++        evaluate_oc_dict_with(&|id| self.is_active(id), props, ref_id)
++    }
++}
++
++/// Whether a property dictionary is an optional content membership dictionary (`/OCMD`).
++///
++/// `/Type` is optional in an inline dictionary, so `/OCGs` or `/VE` also identify one.
++pub(crate) fn is_ocmd_dict(props: &Dict<'_>) -> bool {
++    props.get::<Name<'_>>(TYPE).as_deref() == Some(OCMD)
++        || props.contains_key(OCGS)
++        || props.contains_key(b"VE")
++}
++
++pub(crate) enum InactiveSet {
++    Shared(Arc<OcgVisibility>),
++    Owned(FxHashSet<ObjectIdentifier>),
++}
+ 
+ pub(crate) struct OcgState {
+-    inactive_ocgs: HashSet<ObjectIdentifier>,
++    inactive: InactiveSet,
+     visibility_stack: Vec<bool>,
++    /// Marked-content frames below this index belong to an enclosing scope.
++    base_depth: usize,
+ }
+ 
+ impl OcgState {
+     fn dummy() -> Self {
+         Self {
+-            inactive_ocgs: HashSet::default(),
++            inactive: InactiveSet::Owned(FxHashSet::default()),
++            visibility_stack: vec![],
++            base_depth: 0,
++        }
++    }
++
++    /// Use a visibility state that was resolved elsewhere: no catalog lookup and no set copy.
++    pub(crate) fn from_visibility(visibility: Arc<OcgVisibility>) -> Self {
++        Self {
++            inactive: InactiveSet::Shared(visibility),
+             visibility_stack: vec![],
++            base_depth: 0,
+         }
+     }
+ 
+@@ -20,11 +142,19 @@
+             return Self::dummy();
+         };
+ 
+-        let Some(config) = oc_properties.get::<Dict<'_>>(D) else {
++        // `/D` is one configuration dictionary, but some writers put it in an array with the
++        // default configuration first.
++        let config = oc_properties.get::<Dict<'_>>(D).or_else(|| {
++            oc_properties
++                .get::<Array<'_>>(D)
++                .and_then(|configs| configs.iter::<Dict<'_>>().next())
++        });
++
++        let Some(config) = config else {
+             return Self::dummy();
+         };
+ 
+-        let mut inactive = HashSet::new();
++        let mut inactive = FxHashSet::default();
+ 
+         let base_state = config
+             .get::<Name<'_>>(BASE_STATE)
+@@ -41,74 +171,57 @@
+             }
+         }
+ 
+-        let mut read_ocg_array = |key, insert_active: bool| {
+-            if let Some(arr) = config.get::<Array<'_>>(key) {
+-                for item in arr.raw_iter() {
+-                    if let Some(ref_) = item.as_obj_ref() {
+-                        let id: ObjectIdentifier = ref_.into();
+-                        if insert_active {
+-                            inactive.remove(&id);
+-                        } else {
+-                            inactive.insert(id);
++        {
++            let mut read_ocg_array = |key, insert_active: bool| {
++                if let Some(arr) = config.get::<Array<'_>>(key) {
++                    for item in arr.raw_iter() {
++                        if let Some(ref_) = item.as_obj_ref() {
++                            let id: ObjectIdentifier = ref_.into();
++                            if insert_active {
++                                inactive.remove(&id);
++                            } else {
++                                inactive.insert(id);
++                            }
+                         }
+                     }
+                 }
+-            }
+-        };
++            };
++
++            read_ocg_array(ON, true);
++            read_ocg_array(OFF, false);
++        }
+ 
+-        read_ocg_array(ON, true);
+-        read_ocg_array(OFF, false);
++        apply_view_usage(&config, &mut inactive);
+ 
+         Self {
+-            inactive_ocgs: inactive,
++            inactive: InactiveSet::Owned(inactive),
+             visibility_stack: Vec::new(),
++            base_depth: 0,
++        }
++    }
++
++    fn is_ocg_active(&self, id: ObjectIdentifier) -> bool {
++        match &self.inactive {
++            InactiveSet::Shared(visibility) => visibility.is_active(id),
++            InactiveSet::Owned(inactive) => !inactive.contains(&id),
+         }
+     }
+ 
+     pub(crate) fn begin_single_oc(&mut self, ocg_id: ObjectIdentifier) {
+-        let is_active = !self.inactive_ocgs.contains(&ocg_id);
++        let is_active = self.is_ocg_active(ocg_id);
+         let visible = self.is_visible() && is_active;
+         self.visibility_stack.push(visible);
+     }
+ 
+     pub(crate) fn begin_ocmd(&mut self, ocmd: &Dict<'_>) {
+-        let policy = ocmd
+-            .get::<Name<'_>>(P)
+-            .and_then(|n| OcmdPolicy::from_name(n.as_ref()))
+-            .unwrap_or(OcmdPolicy::AnyOn);
+-
+-        let mut ocg_ids: Vec<ObjectIdentifier> = Vec::new();
+-
+-        if let Some(arr) = ocmd.get::<Array<'_>>(OCGS) {
+-            for item in arr.raw_iter() {
+-                if let Some(ref_) = item.as_obj_ref() {
+-                    ocg_ids.push(ref_.into());
+-                }
+-            }
+-        } else if let Some(ref_) = ocmd.get_ref(OCGS) {
+-            ocg_ids.push(ref_.into());
+-        }
+-
+-        let is_active = if ocg_ids.is_empty() {
+-            true
+-        } else {
+-            match policy {
+-                OcmdPolicy::AllOn => ocg_ids.iter().all(|id| !self.inactive_ocgs.contains(id)),
+-                OcmdPolicy::AnyOn => ocg_ids.iter().any(|id| !self.inactive_ocgs.contains(id)),
+-                OcmdPolicy::AnyOff => ocg_ids.iter().any(|id| self.inactive_ocgs.contains(id)),
+-                OcmdPolicy::AllOff => ocg_ids.iter().all(|id| self.inactive_ocgs.contains(id)),
+-            }
+-        };
+-
+-        let visible = self.is_visible() && is_active;
++        let visible = self.is_visible() && eval_ocmd(ocmd, &|id| self.is_ocg_active(id));
+         self.visibility_stack.push(visible);
+     }
+ 
+-    pub(crate) fn begin_ocg(&mut self, props: &Dict<'_>, ref_id: ObjectIdentifier) {
+-        match props.get::<Name<'_>>(TYPE).as_deref() {
+-            Some(OCMD) => self.begin_ocmd(props),
+-            _ => self.begin_single_oc(ref_id),
+-        }
++    /// Whether an annotation's `/OC` is visible without entering it: the same test as marked
++    /// content's `BDC`, for content that isn't drawn through a marked-content operator.
++    pub(crate) fn oc_visible(&self, props: &Dict<'_>, ref_id: Option<ObjectIdentifier>) -> bool {
++        self.is_visible() && evaluate_oc_dict_with(&|id| self.is_ocg_active(id), props, ref_id)
+     }
+ 
+     pub(crate) fn begin_marked_content(&mut self) {
+@@ -117,7 +230,26 @@
+     }
+ 
+     pub(crate) fn end_marked_content(&mut self) {
+-        self.visibility_stack.pop();
++        // A stray `EMC` can't pop a frame that belongs to the caller: a form XObject's `/OC`
++        // frame, or an outer stream's.
++        if self.visibility_stack.len() > self.base_depth {
++            self.visibility_stack.pop();
++        }
++    }
++
++    /// Start a scope whose marked-content frames can't be popped from inside it.
++    ///
++    /// Returns the previous base depth, to be passed to [`Self::pop_scope`].
++    pub(crate) fn push_scope(&mut self) -> usize {
++        let previous = self.base_depth;
++        self.base_depth = self.visibility_stack.len();
++        previous
++    }
++
++    /// End a scope: drop the frames it left open and restore the enclosing base depth.
++    pub(crate) fn pop_scope(&mut self, previous_base: usize) {
++        self.visibility_stack.truncate(self.base_depth);
++        self.base_depth = previous_base;
+     }
+ 
+     pub(crate) fn is_visible(&self) -> bool {
+@@ -131,6 +263,229 @@
+     }
+ }
+ 
++/// The visibility test shared by [`OcgVisibility`] and [`OcgState`].
++fn evaluate_oc_dict_with(
++    is_ocg_active: &dyn Fn(ObjectIdentifier) -> bool,
++    props: &Dict<'_>,
++    ref_id: Option<ObjectIdentifier>,
++) -> bool {
++    if is_ocmd_dict(props) {
++        eval_ocmd(props, is_ocg_active)
++    } else {
++        ref_id.is_none_or(is_ocg_active)
++    }
++}
++
++/// Apply the `/D /AS` usage applications for the `/View` event and category.
++fn apply_view_usage(config: &Dict<'_>, inactive: &mut FxHashSet<ObjectIdentifier>) {
++    let Some(applications) = config.get::<Array<'_>>(AS) else {
++        return;
++    };
++
++    for application in applications.iter::<Dict<'_>>() {
++        let is_view_event = application
++            .get::<Name<'_>>(b"Event")
++            .is_some_and(|event| event.as_ref() == b"View");
++        if !is_view_event {
++            continue;
++        }
++
++        let mentions_view = application
++            .get::<Array<'_>>(b"Category")
++            .is_some_and(|categories| {
++                categories
++                    .iter::<Name<'_>>()
++                    .any(|category| category.as_ref() == b"View")
++            });
++        if !mentions_view {
++            continue;
++        }
++
++        let Some(ocgs) = application.get::<Array<'_>>(OCGS) else {
++            continue;
++        };
++
++        let mut resolved = ocgs.flex_iter();
++        for item in ocgs.raw_iter() {
++            // Read as `Object` so non-dictionary entries still advance `resolved` in lockstep
++            // with `raw_iter`.
++            let ocg = resolved.next::<Object<'_>>();
++            let Some(ref_) = item.as_obj_ref() else {
++                continue;
++            };
++            let Some(Object::Dict(ocg)) = ocg else {
++                continue;
++            };
++
++            let view_state = ocg
++                .get::<Dict<'_>>(b"Usage")
++                .and_then(|usage| usage.get::<Dict<'_>>(b"View"))
++                .and_then(|view| view.get::<Name<'_>>(b"ViewState"));
++
++            match view_state.as_deref() {
++                Some(b"ON") => {
++                    inactive.remove(&ref_.into());
++                }
++                Some(b"OFF") => {
++                    inactive.insert(ref_.into());
++                }
++                _ => {}
++            }
++        }
++    }
++}
++
++/// Whether an optional content membership dictionary is active.
++fn eval_ocmd(ocmd: &Dict<'_>, is_ocg_active: &dyn Fn(ObjectIdentifier) -> bool) -> bool {
++    // A visibility expression decides on its own; `/OCGs` and `/P` are then ignored.
++    if let Some(ve) = ocmd.get::<Array<'_>>(b"VE") {
++        let mut budget = 256u32;
++        return eval_ve(&ve, 0, &mut budget, is_ocg_active);
++    }
++
++    let policy = ocmd
++        .get::<Name<'_>>(P)
++        .and_then(|n| OcmdPolicy::from_name(n.as_ref()))
++        .unwrap_or(OcmdPolicy::AnyOn);
++
++    if let Some(ocgs) = ocmd.get::<Array<'_>>(OCGS) {
++        return match policy {
++            OcmdPolicy::AllOn => {
++                for item in ocgs.raw_iter() {
++                    if let Some(ref_) = item.as_obj_ref()
++                        && !is_ocg_active(ref_.into())
++                    {
++                        return false;
++                    }
++                }
++                true
++            }
++            OcmdPolicy::AnyOn => {
++                let mut any = false;
++                for item in ocgs.raw_iter() {
++                    if let Some(ref_) = item.as_obj_ref() {
++                        any = true;
++                        if is_ocg_active(ref_.into()) {
++                            return true;
++                        }
++                    }
++                }
++                !any
++            }
++            OcmdPolicy::AnyOff => {
++                let mut any = false;
++                for item in ocgs.raw_iter() {
++                    if let Some(ref_) = item.as_obj_ref() {
++                        any = true;
++                        if !is_ocg_active(ref_.into()) {
++                            return true;
++                        }
++                    }
++                }
++                !any
++            }
++            OcmdPolicy::AllOff => {
++                for item in ocgs.raw_iter() {
++                    if let Some(ref_) = item.as_obj_ref()
++                        && is_ocg_active(ref_.into())
++                    {
++                        return false;
++                    }
++                }
++                true
++            }
++        };
++    }
++
++    if let Some(single) = ocmd.get_ref(OCGS) {
++        let is_active = is_ocg_active(single.into());
++        match policy {
++            OcmdPolicy::AllOn | OcmdPolicy::AnyOn => is_active,
++            OcmdPolicy::AnyOff | OcmdPolicy::AllOff => !is_active,
++        }
++    } else {
++        true
++    }
++}
++
++/// Evaluate a visibility expression by ISO 32000-2 8.11.2.2.2.
++///
++/// Malformed input and runaway nesting fail open: content is shown rather than hidden.
++fn eval_ve<'a>(
++    ve: &Array<'a>,
++    depth: u32,
++    budget: &mut u32,
++    is_ocg_active: &dyn Fn(ObjectIdentifier) -> bool,
++) -> bool {
++    if depth > 32 || *budget == 0 {
++        return true;
++    }
++    *budget -= 1;
++
++    let mut operands = ve.raw_iter();
++    // Resolves references in lockstep with `operands` so an indirect operator name or nested
++    // array can be told from an OCG reference.
++    let mut resolved = ve.flex_iter();
++    if operands.next().is_none() {
++        return true;
++    }
++    let Some(Object::Name(operator)) = resolved.next::<Object<'a>>() else {
++        return true;
++    };
++
++    match operator.as_ref() {
++        b"And" => {
++            for operand in operands {
++                let resolved = resolved.next::<Object<'a>>();
++                if eval_ve_operand(operand, resolved, depth, budget, is_ocg_active) == Some(false) {
++                    return false;
++                }
++            }
++            true
++        }
++        b"Or" => {
++            for operand in operands {
++                let resolved = resolved.next::<Object<'a>>();
++                if eval_ve_operand(operand, resolved, depth, budget, is_ocg_active) == Some(true) {
++                    return true;
++                }
++            }
++            false
++        }
++        b"Not" => {
++            for operand in operands {
++                let resolved = resolved.next::<Object<'a>>();
++                if let Some(value) =
++                    eval_ve_operand(operand, resolved, depth, budget, is_ocg_active)
++                {
++                    return !value;
++                }
++            }
++            true
++        }
++        _ => true,
++    }
++}
++
++fn eval_ve_operand<'a>(
++    operand: MaybeRef<Object<'a>>,
++    resolved: Option<Object<'a>>,
++    depth: u32,
++    budget: &mut u32,
++    is_ocg_active: &dyn Fn(ObjectIdentifier) -> bool,
++) -> Option<bool> {
++    match operand {
++        MaybeRef::NotRef(Object::Array(nested)) => {
++            Some(eval_ve(&nested, depth + 1, budget, is_ocg_active))
++        }
++        MaybeRef::Ref(ref_) => match resolved {
++            Some(Object::Array(nested)) => Some(eval_ve(&nested, depth + 1, budget, is_ocg_active)),
++            _ => Some(is_ocg_active(ref_.into())),
++        },
++        _ => None,
++    }
++}
++
+ #[derive(Debug, PartialEq, Eq, Copy, Clone)]
+ enum BaseState {
+     On,
+diff -ruN a/src/pattern.rs b/src/pattern.rs
+--- a/src/pattern.rs
++++ b/src/pattern.rs
+@@ -2,7 +2,7 @@
+ 
+ use crate::cache::Cache;
+ use crate::color::{Color, ColorSpace};
+-use crate::context::{Context, InterpreterCache};
++use crate::context::{Context, InterpreterCache, MAX_NESTED_INTERPRETATION_DEPTH};
+ use crate::device::Device;
+ use crate::font::GlyphRun;
+ use crate::interpret::state::{ActiveTransferFunction, State};
+@@ -221,6 +221,14 @@
+         initial_transform: Affine,
+         is_stroke: bool,
+     ) -> Option<()> {
++        // A pattern cell is a content stream that can paint with this same tiling pattern, so it
++        // recurses the way a form does. Past the cap the cell is painted flat (skipped), as a
++        // too-deep form is; the recursion's depth is the document's to choose, and its stack
++        // overflow aborts the process, which `catch_unwind` cannot catch.
++        if self.nesting_depth >= MAX_NESTED_INTERPRETATION_DEPTH {
++            return None;
++        }
++
+         let state = State::new(initial_transform);
+ 
+         let mut context = Context::new_with(
+@@ -272,10 +280,20 @@
+             )
+         });
+ 
++        // A tiling pattern's cells can carry marked content, so the layer state is part of the
++        // key.
++        let ocg_fingerprint = self
++            .settings
++            .ocg_visibility
++            .as_ref()
++            .map(|visibility| visibility.fingerprint())
++            .unwrap_or(0);
++
+         hash128(&(
+             self.cache_key,
+             self.matrix.cache_key(),
+             self.opacity.to_bits(),
++            ocg_fingerprint,
+             colors,
+         ))
+     }
+diff -ruN a/src/types.rs b/src/types.rs
+--- a/src/types.rs
++++ b/src/types.rs
+@@ -42,11 +42,27 @@
+         func: impl FnOnce(LumaData, &Paint<'a>),
+         target_dimension: Option<(u32, u32)>,
+     ) {
+-        if let Some(decoded) = self.image_xobject.decoded_mask(target_dimension) {
+-            func(decoded.luma, &self.paint);
++        self.with_stencil_window(|luma, paint, _| func(luma, paint), target_dimension, None);
++    }
++
++    /// `with_stencil` for part of the image: `window` (`[x0, y0, x1, y1]` in image pixels) is
++    /// decoded alone where the mask allows it, and `func` gets where its data starts in the image.
++    pub fn with_stencil_window(
++        &self,
++        func: impl FnOnce(LumaData, &Paint<'a>, (u32, u32)),
++        target_dimension: Option<(u32, u32)>,
++        window: Option<[u32; 4]>,
++    ) {
++        if let Some(decoded) = self.image_xobject.decoded_mask(target_dimension, window) {
++            func(decoded.luma, &self.paint, decoded.origin);
+         }
+     }
+ 
++    /// What the stencil paints with.
++    pub fn paint(&self) -> &Paint<'a> {
++        &self.paint
++    }
++
+     /// Return the underlying stream object.
+     ///
+     /// This allows you to get access to the raw encoded image data, without doing any decoding.
+diff -ruN a/src/x_object/decode/image.rs b/src/x_object/decode/image.rs
+--- a/src/x_object/decode/image.rs
++++ b/src/x_object/decode/image.rs
+@@ -164,7 +164,10 @@
+             .convert_in_place(&mut decoded)
+             .is_none()
+         {
+-            let mut output = vec![0; self.ctx.width as usize * self.ctx.height as usize * 3];
++            let out_len = (self.ctx.width as usize)
++                .checked_mul(self.ctx.height as usize)?
++                .checked_mul(3)?;
++            let mut output = vec![0; out_len];
+             self.ctx.color_space.convert(&decoded, &mut output)?;
+             decoded = output;
+         }
+@@ -198,7 +201,11 @@
+         // still be returned (see PDFJS-19611).
+         let dict = self.obj.stream.dict();
+ 
+-        if let Some(1) = dict.get::<u8>(SMASK_IN_DATA) {
++        // Patched: 2 as well, the colour preblended with the image's `/Matte` (black without
++        // one) over its opacity channel, unblended as an SMask's Matte is (pdf.js reads it so);
++        // it was drawn opaque, matte and all.
++        let in_data = dict.get::<u8>(SMASK_IN_DATA);
++        if let Some(1 | 2) = in_data {
+             let mut data = self
+                 .ctx
+                 .decoded
+@@ -206,6 +213,15 @@
+                 .as_mut()
+                 .and_then(|image| image.alpha.take())?;
+             fix_image_length(&mut data, self.ctx.width, &mut self.ctx.height, 0, 1)?;
++            if in_data == Some(2) {
++                let mut matte_rgb = [0_u8; 3];
++                if let Some(matte) = dict.get::<ColorComponents>(MATTE)
++                    && matte.len() == self.ctx.color_space.num_components() as usize
++                {
++                    self.ctx.color_space.convert_values(&matte, &mut matte_rgb);
++                }
++                unpremultiply(image, &data, &matte_rgb);
++            }
+ 
+             Some(LumaData {
+                 data,
+@@ -221,7 +237,7 @@
+         {
+             let obj = ImageXObject::new_mask(&s_mask, &self.obj.warning_sink, &self.obj.cache)?;
+ 
+-            decode_mask(&obj, self.target_dimension).map(|decoded| decoded.luma)
++            decode_mask(&obj, self.target_dimension, None).map(|decoded| decoded.luma)
+         } else if self.color_key_mask.is_some() {
+             self.decoded_color_key_mask
+                 .take()
+@@ -245,7 +261,7 @@
+         self.ctx.color_space.convert_values(&matte, &mut matte_rgb);
+ 
+         let mask_obj = ImageXObject::new_mask(&s_mask, &self.obj.warning_sink, &self.obj.cache)?;
+-        let alpha = decode_mask(&mask_obj, self.target_dimension)?.luma;
++        let alpha = decode_mask(&mask_obj, self.target_dimension, None)?.luma;
+ 
+         Some((alpha, matte_rgb))
+     }
+@@ -260,7 +276,7 @@
+             num_components,
+             self.ctx.bits_per_component,
+         )?;
+-        let mut data = Vec::with_capacity(self.ctx.width as usize * self.ctx.height as usize);
++        let mut data = Vec::with_capacity(components.len() / num_components.max(1));
+ 
+         for pixel in components.chunks_exact(num_components) {
+             let mut value = 0;
+diff -ruN a/src/x_object/decode/mask.rs b/src/x_object/decode/mask.rs
+--- a/src/x_object/decode/mask.rs
++++ b/src/x_object/decode/mask.rs
+@@ -16,17 +16,43 @@
+     lut
+ });
+ 
++/// A byte's bits as eight 0-or-1 bytes, most significant first.
++static BILEVEL_ONE_LUT: LazyLock<Box<[u64; 256]>> = LazyLock::new(|| {
++    let mut lut = Box::new([0; 256]);
++    for (byte, expanded) in lut.iter_mut().enumerate() {
++        let mut pixels = [0; 8];
++        for (bit, pixel) in pixels.iter_mut().enumerate() {
++            *pixel = u8::from(byte & (0x80 >> bit) != 0);
++        }
++        *expanded = u64::from_ne_bytes(pixels);
++    }
++    lut
++});
++
+ pub(crate) struct DecodedMask {
+     pub(crate) luma: LumaData,
++    /// Where `luma` starts in the image (a window's top left; else 0, 0), in image pixels.
++    pub(crate) origin: (u32, u32),
+ }
+ 
++/// `window`: the part of the image wanted (`[x0, y0, x1, y1]`, image pixels), decoded alone where
++/// the mask allows it (1 bit per pixel, its data the declared size); else the whole image.
+ pub(crate) fn decode_mask(
+     obj: &ImageXObject<'_>,
+     target_dimension: Option<(u32, u32)>,
++    window: Option<[u32; 4]>,
+ ) -> Option<DecodedMask> {
+     let ctx = decode_context(obj, target_dimension)?;
+     let width = ctx.width;
+     let scale_factors = ctx.scale_factors;
++    // Patched: a mask more than 2^26 columns wide (real ones are under 30 K) is reduced by
++    // `wide_bilevel_mask`: `reduced_bilevel_mask`'s row buffers, a byte and a `u32` a column, were
++    // 40 times the data of one a row high, and drawn whole the resampler plans for every column.
++    if width > 1 << 26 {
++        let invert = obj.kind == ImageKind::StencilMask;
++        let luma = wide_bilevel_mask(&ctx, invert, target_dimension, obj.interpolate)?;
++        return Some(DecodedMask { luma, origin: (0, 0) });
++    }
+ 
+     // Note: The semantics between "normal" soft masks (i.e. masks defined in
+     // the graphics state or via `Mask`/`SMask` are inverted compared to
+@@ -35,6 +61,9 @@
+     // fully opaque. For stencil masks, it's the other way around: 1 means the
+     // paint is visible, while 0 means it's invisible.
+     let invert = obj.kind == ImageKind::StencilMask;
++    if let Some((luma, origin)) = bilevel_mask(&ctx, invert, target_dimension, window, obj.interpolate) {
++        return Some(DecodedMask { luma, origin });
++    }
+     let (data, height) = decode_mask_data(ctx, invert)?;
+ 
+     Some(DecodedMask {
+@@ -45,9 +74,94 @@
+             interpolate: obj.interpolate,
+             scale_factors,
+         },
++        origin: (0, 0),
+     })
+ }
+ 
++/// A 1-bit mask decoded from its packed bits straight to what's drawn: only `window`'s rows and
++/// columns (a tile of a zoomed-in map), box-filtered to about the drawn size where that's at most
++/// half the image's (each pixel the share of its source pixels that are set). Expanding the whole
++/// image to a byte per pixel took width x height bytes (a 24765x29060 map stencil: 720 MB) and
++/// resampling it most of a tile's time. `None` keeps the full decode; else the data and where it
++/// starts in the image.
++fn bilevel_mask(
++    ctx: &DecodeContext<'_>,
++    invert: bool,
++    target: Option<(u32, u32)>,
++    window: Option<[u32; 4]>,
++    interpolate: bool,
++) -> Option<(LumaData, (u32, u32))> {
++    let (width, height) = (ctx.width as usize, ctx.height as usize);
++    let (tw, th) = target.unwrap_or((ctx.width, ctx.height));
++    let (fx, fy) = (width / (tw.max(1) as usize), height / (th.max(1) as usize));
++    let (fx, fy) = (fx.max(1), fy.max(1));
++    // A window only where the data is the image's declared size (its pixels are the window's).
++    let window = window.filter(|_| ctx.scale_factors == (1.0, 1.0));
++    if (window.is_none() && fx * fy < 4) || ctx.bits_per_component != 1 || ctx.color_space.num_components() != 1 {
++        return None;
++    }
++    let default_decode = ctx.color_space.default_decode_arr(1.0);
++    let inverted_default = ctx.color_space.inverted_default_decode_arr(1.0);
++    let flipped = if ctx.decode_arr.as_slice() == default_decode.as_slice() {
++        false
++    } else if ctx.decode_arr.as_slice() == inverted_default.as_slice() {
++        true
++    } else {
++        return None;
++    };
++    // A set bit is 255 in the expanded mask unless inverted.
++    let set_is_on = !(invert ^ flipped);
++    let row_bytes = width.div_ceil(8);
++    let data = ctx.decoded.data.as_ref();
++    let rows = (data.len() / row_bytes).min(height);
++    let [x0, y0, x1, y1] = window.map_or([0, 0, width, rows], |w| w.map(|v| v as usize));
++    let (x1, y1) = (x1.min(width), y1.min(rows));
++    if x0 >= x1 || y0 >= y1 {
++        return None;
++    }
++    let (ww, wh) = (x1 - x0, y1 - y0);
++    // The packed bytes holding the window's columns, and where its first column is in them.
++    let (b0, b1) = (x0 / 8, x1.div_ceil(8));
++    let skip = x0 - b0 * 8;
++    let (ow, oh) = (ww.div_ceil(fx), wh.div_ceil(fy));
++    let mut out = Vec::with_capacity(ow * oh);
++    // One source row expanded to a 0 or 1 per pixel (the expansion's lookup table, into a
++    // buffer reused for every row), added into per-column sums; each `fy` rows the sums go to
++    // the output row in groups of `fx`. Plain slice loops, which vectorise: the same speed at any
++    // reduction, where splitting bytes across output pixels wasn't.
++    let lut = &**BILEVEL_ONE_LUT;
++    let mut expanded = vec![0u8; (b1 - b0) * 8];
++    let mut sums = vec![0u32; ww];
++    for oy in 0..oh {
++        sums.fill(0);
++        let (r0, r1) = (y0 + oy * fy, (y0 + (oy + 1) * fy).min(y1));
++        for row in data.chunks(row_bytes).skip(r0).take(r1 - r0) {
++            for (dst, &byte) in expanded.chunks_exact_mut(8).zip(&row[b0..b1]) {
++                dst.copy_from_slice(&lut[byte as usize].to_ne_bytes());
++            }
++            for (sum, &bit) in sums.iter_mut().zip(&expanded[skip..skip + ww]) {
++                *sum += bit as u32;
++            }
++        }
++        // In u64: a cell of more than 16843009 pixels overflowed u32.
++        let cell_h = (r1 - r0) as u64;
++        for group in sums.chunks(fx) {
++            let set: u64 = group.iter().map(|&s| u64::from(s)).sum();
++            let cell = group.len() as u64 * cell_h;
++            let on = if set_is_on { set } else { cell - set };
++            out.push(((on * 255 + cell / 2) / cell) as u8);
++        }
++    }
++    let luma = LumaData {
++        data: out,
++        width: ow as u32,
++        height: oh as u32,
++        interpolate,
++        scale_factors: (ctx.scale_factors.0 * ww as f32 / ow as f32, ctx.scale_factors.1 * wh as f32 / oh as f32),
++    };
++    Some((luma, (x0 as u32, y0 as u32)))
++}
++
+ fn decode_mask_data(mut ctx: DecodeContext<'_>, invert: bool) -> Option<(Vec<u8>, u32)> {
+     let default_decode = ctx
+         .color_space
+@@ -68,7 +182,7 @@
+         decode_bilevel_mask_data(
+             &ctx,
+             invert ^ (ctx.decode_arr.as_slice() == inverted_default.as_slice()),
+-        )
++        )?
+     } else if fast_path {
+         let mut decoded = ctx.decoded.data;
+         let should_invert = invert ^ (ctx.decode_arr.as_slice() == inverted_default.as_slice());
+@@ -115,17 +229,29 @@
+     Some((data, ctx.height))
+ }
+ 
+-fn decode_bilevel_mask_data(ctx: &DecodeContext<'_>, should_invert: bool) -> Vec<u8> {
++fn decode_bilevel_mask_data(ctx: &DecodeContext<'_>, should_invert: bool) -> Option<Vec<u8>> {
+     let width = ctx.width as usize;
+     let height = ctx.height as usize;
+     let row_bytes = width.div_ceil(8);
+     let data = ctx.decoded.data.as_ref();
+ 
++    // Patched: bound the expanded mask buffer by both the available rows and the decode limit so
++    // a tiny 1-bit mask declaring huge dimensions doesn't reserve `width * height`.
++    let rows = if row_bytes == 0 || data.is_empty() {
++        0
++    } else {
++        data.len().div_ceil(row_bytes).min(height)
++    };
++    let capacity = width.checked_mul(rows)?;
++    if capacity > hayro_syntax::max_decoded_len() {
++        return None;
++    }
++
+     let xor_mask = if should_invert { u64::MAX } else { 0 };
+     let full_bytes = width / 8;
+     let tail_bits = width % 8;
+     let lut = &**BILEVEL_MASK_LUT;
+-    let mut out = Vec::with_capacity(width * height);
++    let mut out = Vec::with_capacity(capacity);
+     // To avoid repeatedly calling `extend`, which turns out to be very
+     // expensive.
+     let mut buffer = [[0; 8]; 32];
+@@ -143,5 +269,80 @@
+             out.extend_from_slice(&expanded[..tail_bits]);
+         }
+     }
+-    out
++    Some(out)
++}
++
++/// A 1-bit mask too wide for `reduced_bilevel_mask`'s row buffers, reduced to (about) `target`
++/// (2^16 columns without one): each output pixel the share of its source pixels that are set,
++/// counted from the packed bits a byte at a time, so it takes a sum per output column.
++fn wide_bilevel_mask(
++    ctx: &DecodeContext<'_>,
++    invert: bool,
++    target: Option<(u32, u32)>,
++    interpolate: bool,
++) -> Option<LumaData> {
++    if ctx.bits_per_component != 1 || ctx.color_space.num_components() != 1 {
++        return None;
++    }
++    let default_decode = ctx.color_space.default_decode_arr(1.0);
++    let inverted_default = ctx.color_space.inverted_default_decode_arr(1.0);
++    let flipped = if ctx.decode_arr.as_slice() == default_decode.as_slice() {
++        false
++    } else if ctx.decode_arr.as_slice() == inverted_default.as_slice() {
++        true
++    } else {
++        return None;
++    };
++    let set_is_on = !(invert ^ flipped);
++    let (width, height) = (ctx.width as usize, ctx.height as usize);
++    let (tw, th) = target.unwrap_or((1 << 16, ctx.height));
++    let fx = width.div_ceil(tw.max(1) as usize).max(1);
++    let fy = (height / th.max(1) as usize).max(1);
++    let row_bytes = width.div_ceil(8);
++    let data = ctx.decoded.data.as_ref();
++    let rows = (data.len() / row_bytes).min(height);
++    if rows == 0 {
++        return None;
++    }
++    let (ow, oh) = (width.div_ceil(fx), rows.div_ceil(fy));
++    let mut sums = vec![0_u64; ow];
++    let mut out = Vec::with_capacity(ow * oh);
++    for oy in 0..oh {
++        sums.fill(0);
++        let (y0, y1) = (oy * fy, ((oy + 1) * fy).min(rows));
++        for row in data.chunks(row_bytes).skip(y0).take(y1 - y0) {
++            for (j, sum) in sums.iter_mut().enumerate() {
++                *sum += set_bits(row, j * fx, ((j + 1) * fx).min(width));
++            }
++        }
++        for (j, &set) in sums.iter().enumerate() {
++            let cell = (((j + 1) * fx).min(width) - j * fx) as u64 * (y1 - y0) as u64;
++            let on = if set_is_on { set } else { cell - set };
++            out.push(((on * 255 + cell / 2) / cell) as u8);
++        }
++    }
++    Some(LumaData {
++        data: out,
++        width: ow as u32,
++        height: oh as u32,
++        interpolate,
++        scale_factors: (
++            ctx.scale_factors.0 * width as f32 / ow as f32,
++            ctx.scale_factors.1 * rows as f32 / oh as f32,
++        ),
++    })
++}
++
++/// The set bits of `row` (most significant first) from bit `start` up to `end`.
++fn set_bits(row: &[u8], start: usize, end: usize) -> u64 {
++    let mut count = 0;
++    let mut bit = start;
++    while bit < end {
++        let (byte, offset) = (bit / 8, bit % 8);
++        let take = (8 - offset).min(end - bit);
++        let mask = (0xFF_u8 >> offset) & (0xFF_u8 << (8 - offset - take));
++        count += u64::from((row[byte] & mask).count_ones());
++        bit += take;
++    }
++    count
+ }
+diff -ruN a/src/x_object/decode/mod.rs b/src/x_object/decode/mod.rs
+--- a/src/x_object/decode/mod.rs
++++ b/src/x_object/decode/mod.rs
+@@ -111,6 +111,34 @@
+     })
+ }
+ 
++/// Patched: bound a packed/sub-byte sample grid by both the decoded stream data and
++/// `hayro_syntax::max_decoded_len()` before allocating or iterating. Without this, a 1-byte
++/// stream declaring huge `/Width` x `/Height` allocates and fills the full declared grid, and a
++/// stream at the decode limit expands up to 8x (`u8`) or 16x (`u16`) past it.
++fn bounded_packed_grid(
++    data_len: usize,
++    width: u32,
++    height: u32,
++    num_components: usize,
++    bits_per_component: u8,
++    elem_size: usize,
++) -> Option<(u32, usize)> {
++    let row_samples = (width as usize).checked_mul(num_components)?;
++    let row_bytes = row_samples
++        .checked_mul(bits_per_component as usize)?
++        .div_ceil(8);
++    if row_samples == 0 || row_bytes == 0 || data_len == 0 {
++        return Some((0, 0));
++    }
++    let rows = data_len.div_ceil(row_bytes).min(height as usize);
++    let elems = row_samples.checked_mul(rows)?;
++    let bytes = elems.checked_mul(elem_size)?;
++    if bytes > hayro_syntax::max_decoded_len() {
++        return None;
++    }
++    Some((u32::try_from(rows).ok()?, elems))
++}
++
+ #[must_use]
+ fn fix_image_length<T: Copy>(
+     image: &mut Vec<T>,
+@@ -119,17 +147,32 @@
+     filler: T,
+     num_components: usize,
+ ) -> Option<()> {
+-    let row_len = width as usize * num_components;
++    let row_len = (width as usize).checked_mul(num_components)?;
++    if row_len == 0 {
++        return None;
++    }
+ 
+-    if (row_len * *height as usize) <= image.len() {
++    if row_len
++        .checked_mul(*height as usize)
++        .is_some_and(|n| n <= image.len())
++    {
+         // Too much data (or just the right amount), truncate it.
+         image.truncate(row_len * *height as usize);
+     } else {
+         // Too little data, adapt the height and pad.
++        // Patched: refuse to zero-extend a partial row past the decode limit.
++        let max_elems = hayro_syntax::max_decoded_len() / size_of::<T>().max(1);
++        if row_len > max_elems {
++            return None;
++        }
+         *height = image.len().div_ceil(row_len) as u32;
+ 
+         if !image.len().is_multiple_of(row_len) {
+-            image.extend(iter::repeat_n(filler, row_len - (image.len() % row_len)));
++            let pad = row_len - (image.len() % row_len);
++            if image.len().checked_add(pad)? > max_elems {
++                return None;
++            }
++            image.extend(iter::repeat_n(filler, pad));
+         }
+     }
+ 
+@@ -150,7 +193,6 @@
+ ) -> Option<Vec<u8>> {
+     let source_max = 2.0_f32.powi(bits_per_component as i32) - 1.0;
+     let num_components = color_space.num_components() as usize;
+-    let capacity = width as usize * height as usize * num_components;
+     let ranges = color_space.component_ranges();
+     let indexed_hival = color_space.indexed_hival();
+ 
+@@ -187,10 +229,18 @@
+             Some(if bits_per_component == 8 {
+                 decode_8bit_samples(data, num_components, &lut)
+             } else {
++                let (rows, _) = bounded_packed_grid(
++                    data.len(),
++                    width,
++                    height,
++                    num_components,
++                    bits_per_component,
++                    1,
++                )?;
+                 decode_packed_samples(
+                     data,
+                     width,
+-                    height,
++                    rows,
+                     num_components,
+                     bits_per_component,
+                     &lut,
+@@ -198,11 +248,19 @@
+             })
+         }
+         1..16 => {
++            let (rows, capacity) = bounded_packed_grid(
++                data.len(),
++                width,
++                height,
++                num_components,
++                bits_per_component,
++                1,
++            )?;
+             let mut buf = Vec::with_capacity(capacity);
+             for_each_sample(
+                 data,
+                 width,
+-                height,
++                rows,
+                 num_components,
+                 bits_per_component,
+                 |value, index| {
+@@ -330,15 +388,21 @@
+     num_components: usize,
+     bits_per_component: u8,
+ ) -> Option<Vec<u16>> {
+-    let capacity = width as usize * height as usize * num_components;
+-
+     match bits_per_component {
+         1..8 | 9..16 => {
++            let (rows, capacity) = bounded_packed_grid(
++                data.len(),
++                width,
++                height,
++                num_components,
++                bits_per_component,
++                size_of::<u16>(),
++            )?;
+             let mut buf = Vec::with_capacity(capacity);
+             for_each_sample(
+                 data,
+                 width,
+-                height,
++                rows,
+                 num_components,
+                 bits_per_component,
+                 |value, _| {
+diff -ruN a/src/x_object/form.rs b/src/x_object/form.rs
+--- a/src/x_object/form.rs
++++ b/src/x_object/form.rs
+@@ -57,11 +57,13 @@
+             return;
+         }
+ 
++        // The form's own `/OC` frame and anything its stream leaves open end with it, so a
++        // stray `EMC` can't pop the caller's frame.
++        let ocg_scope = context.ocg_state.push_scope();
++
+         let has_oc = xobject_oc(&self.dict, context);
+-        if !context.ocg_state.is_visible() {
+-            if has_oc {
+-                context.ocg_state.end_marked_content();
+-            }
++        if has_oc && !context.ocg_state.is_visible() {
++            context.ocg_state.pop_scope(ocg_scope);
+             context.end_nested_interpretation();
+             return;
+         }
+@@ -112,10 +114,7 @@
+         context.pop_root_transform();
+         context.restore_state(device);
+ 
+-        if has_oc {
+-            context.ocg_state.end_marked_content();
+-        }
+-
++        context.ocg_state.pop_scope(ocg_scope);
+         context.end_nested_interpretation();
+     }
+ }
+diff -ruN a/src/x_object/image.rs b/src/x_object/image.rs
+--- a/src/x_object/image.rs
++++ b/src/x_object/image.rs
+@@ -133,11 +133,13 @@
+             return;
+         }
+ 
++        // The image's own `/OC` frame ends with it, so a stray `EMC` inside it can't pop the
++        // caller's frame.
++        let ocg_scope = context.ocg_state.push_scope();
++
+         let has_oc = xobject_oc(self.stream.dict(), context);
+-        if !context.ocg_state.is_visible() {
+-            if has_oc {
+-                context.ocg_state.end_marked_content();
+-            }
++        if has_oc && !context.ocg_state.is_visible() {
++            context.ocg_state.pop_scope(ocg_scope);
+             return;
+         }
+ 
+@@ -196,17 +198,19 @@
+ 
+         context.restore_state(device);
+ 
+-        if has_oc {
+-            context.ocg_state.end_marked_content();
+-        }
++        context.ocg_state.pop_scope(ocg_scope);
+     }
+ 
+-    pub(crate) fn decoded_mask(&self, target_dimension: Option<(u32, u32)>) -> Option<DecodedMask> {
++    pub(crate) fn decoded_mask(
++        &self,
++        target_dimension: Option<(u32, u32)>,
++        window: Option<[u32; 4]>,
++    ) -> Option<DecodedMask> {
+         if !self.kind.is_mask() {
+             return None;
+         }
+ 
+-        decode_mask(self, target_dimension)
++        decode_mask(self, target_dimension, window)
+     }
+ 
+     pub(crate) fn decoded_image(
+diff -ruN a/src/x_object/mod.rs b/src/x_object/mod.rs
+--- a/src/x_object/mod.rs
++++ b/src/x_object/mod.rs
+@@ -12,6 +12,7 @@
+ use crate::context::Context;
+ use crate::device::Device;
+ use crate::interpret::state::ActiveTransferFunction;
++use crate::ocg::is_ocmd_dict;
+ use hayro_syntax::object::Dict;
+ use hayro_syntax::object::Name;
+ use hayro_syntax::object::Stream;
+@@ -64,10 +65,12 @@
+         return false;
+     };
+ 
+-    if let Some(oc_ref) = dict.get_ref(OC) {
+-        context.ocg_state.begin_ocg(&oc_dict, oc_ref.into());
+-    } else {
+-        context.ocg_state.begin_ocmd(&oc_dict);
++    // An inline dictionary may leave out `/Type /OCMD`; `/OCGs` or `/VE` still make it one.
++    match dict.get_ref(OC) {
++        Some(oc_ref) if !is_ocmd_dict(&oc_dict) => {
++            context.ocg_state.begin_single_oc(oc_ref.into());
++        }
++        _ => context.ocg_state.begin_ocmd(&oc_dict),
+     }
+ 
+     true
+diff -ruN a/src/x_object/soft_mask.rs b/src/x_object/soft_mask.rs
+--- a/src/x_object/soft_mask.rs
++++ b/src/x_object/soft_mask.rs
+@@ -50,6 +50,13 @@
+         self.parent_resources_key.hash(state);
+         self.root_transform.cache_key().hash(state);
+         self.bbox.cache_key().hash(state);
++        // The mask's contents are drawn with the layer state, so two states mustn't share one.
++        self.settings
++            .ocg_visibility
++            .as_ref()
++            .map(|visibility| visibility.fingerprint())
++            .unwrap_or(0)
++            .hash(state);
+     }
+ }
+ 

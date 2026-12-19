@@ -105,20 +105,41 @@ stays off, and Ardia never installs it for you.
 | Module | What it does |
 | --- | --- |
 | `ardia/process` | `spawn(command, args, { cwd, env, pty, cols, rows })`, `write`, `closeStdin`, `kill`, `resize`, `list`; events `output`, `exit`. Login `PATH`. Process groups + watchdog (macOS, Linux; plus `PR_SET_PDEATHSIG` on Linux), `KILL_ON_JOB_CLOSE` job objects (Windows). PTY on macOS and Linux. |
-| `ardia/fs` | `paths`, `readText`, `readBase64`, `writeText`, `writeBase64`, `stat`, `exists`, `readDir`, `mkdir`, `remove`, `rename`, `watch`/`unwatch` (event `changed`). Relative paths resolve inside the plugin's storage folder; absolute and `~` paths run with the user's account access directly. |
-| `ardia/net` | Streaming `fetch` (events `chunk`, `end`), `websocket` (events `message`, `closed`), `connect` to TCP or Unix sockets (events `data`, `closed`), `send`, `close`. |
+| `ardia/fs` | `pickFile`, `saveFile`, `printFile`, `paths`, `readText`, `readBase64`, `writeText`, `writeBase64`, `stat`, `exists`, `readDir`, `mkdir`, `remove`, `rename`, `watch`/`unwatch` (event `changed`). Relative paths resolve inside the plugin's storage folder; absolute and `~` paths run with the user's account access directly. |
+| `ardia/net` | `fetchToFile`, streaming `fetch` (events `chunk`, `end`), `websocket` (events `message`, `closed`), `connect` to TCP or Unix sockets (events `data`, `closed`), `send`, `close`. |
 | `ardia/storage` | Per-profile (validated against existing browser profiles) or global KV (`get`, `set`, `remove`, `keys`, `clear`, up to 64 MB per store) plus private file and append-log APIs (`readFile`, `writeFile`, `append`, `listFiles`, `removeFile`, `path`, up to 256 MB per scope, 512 MB total per plugin) under `<data>/PluginStorage/<id>/` with private permissions. When a profile is deleted, Ardia automatically wipes `<data>/PluginStorage/<id>/profiles/<profile>/` for every plugin. Local-only and excluded from Ardia Sync by default. |
 | `ardia/secrets` | `get`, `set`, `remove`, `keys` in the system keychain under `v3.<id>`, a name no manifest 2 plugin can take; in memory for hidden and scratch instances. |
 | `ardia/clipboard` | `readText`, `writeText`; a private clipboard for hidden and scratch instances. |
 | `ardia/worker` | `start(module)`, `post`, `terminate`; event `message`. Workers run with a 512 MB heap, 10 s turn budget, and 16 MB messages, and can import `ardia/worker/self`, `ardia/storage`, `ardia/process`, `ardia/fs`, `ardia/net`, `ardia/secrets`, `ardia/clipboard`, `ardia/tabs`, `ardia/browser`, `ardia/state`, and `ardia/engine` (each gated by the plugin's declared capabilities; `ardia/cdp`, `ardia/theme`, `ardia/shortcuts`, and `ardia/chrome` run on the main plugin VM). |
 | `ardia/state` | `snapshot({ include })`, `windowLayout(windowId?)`, `eventsSince(cursor?, { limit, types })`, `latestCursor()`, `apiVersion()`; events `changed`, `historyDeleted`, `profileDeleted`. Exposes full browser state (windows, tabs, groups, folders, splits, profiles, settings, bookmarks, history, downloads, closed tabs) filtered by the Private Windows grant, plus a durable host-maintained event journal (`<data>/PluginsV3/event-journal.jsonl`, non-private windows only) for catch-up across plugin restarts, crashes, hot reloads, and Safe Mode. Clearing a profile's history or deleting a profile purges prior `navigation` entries for that profile from the journal. |
 | `ardia/engine` | `call(service, args, { profile })`, `profiles()`. Calls allow-listed Chromium and WebKit engine services when the Engine Services grant is on (`ac_extension*` services also require `extensions`, private profiles require `privateWindows`, and `ac_cli_*` page/DevTools services, download-folder overrides, password, autofill, cookie, local-storage, site-permission, and file services are refused — use `ardia/cdp` and `ardia/browser` for page access). |
-| `ardia/tabs` | `active`, `list`, `layout`, `open`, `activate`, `close`, `navigate`, `restoreLayout` (see › Saving and restoring a tab layout); events `activeChanged`, `opened`, `updated`, `closed`, with full tab metadata (pin kind, home URL, group, split, order, favicon, audio, mute, discard, back/forward, unread count). |
+| `ardia/tabs` | `contentType`, `saveDocument`, `active`, `list`, `layout`, `open`, `activate`, `close`, `navigate`, `restoreLayout` (see › Saving and restoring a tab layout); events `activeChanged`, `opened`, `updated`, `closed`, with full tab metadata (pin kind, home URL, group, split, order, favicon, audio, mute, discard, back/forward, unread count). |
 | `ardia/browser` | `call(method, params)` across Ardia's control catalog, `methods()`, `windows()`. Page-reading/driving methods (`tabs.snapshot`, `tabs.pageDelta`, `tabs.networkDelta`, `tabs.act`, `tabs.waitSettled`, `tabs.hitTest`, `tabs.click`, `tabs.screenshot`, `tabs.diagnostics`, `tabs.input`, `tabs.setInterceptors`, `tabs.getInterceptors`, `tabs.answerDialog`, `offscreen`) require `cdp`, `extensions.*` requires `extensions`, `downloads.open`/`downloads.reveal` require `process`, and `files.*`, `passwords.*`, `autofill.*`, `permissions.*`, `sites.set`/`sites.reset`, `downloads.setSettings`/`downloads.keep`, `devtools.*` (use `ardia/cdp`), and `test.*` are excluded. |
 | `ardia/cdp` | `attach(tabId)`, `send`, `detach`; events `event`, `detached`. |
 | `ardia/theme` | `current`, `isDark`; event `changed`. |
 | `ardia/shortcuts` | `register(command, keys, { when })`, `unregister`; event `fired`. Chords must start with Cmd, Ctrl, Alt or a function key. |
 | `ardia/chrome` | `slots`, `registerSlot`, `registerDock`, `unregister`, `commands`, `notify`; event `command`. |
+
+## Document files
+
+- `net.fetch(url, { encoding: "base64" })` returns the response body as base64 (32 MiB of input
+  for buffered responses). With `stream: true`, decode each chunk separately.
+- `net.fetchToFile(url, path, { method?, headers?, timeoutMs?, maxBytes? }?)` streams HTTP(S)
+  bytes to a temporary sibling and renames it on success. The result is
+  `{ status, contentType, bytes, path, finalUrl }`. Non-2xx responses report zero bytes and
+  preserve the destination. The default and maximum size is 256 MiB. Paths follow `ardia/fs`.
+- `fs.pickFile({ title?, extensions?, multiple? }?)` returns an array of paths.
+  `fs.saveFile({ title?, defaultName?, extensions? }?)` returns a destination without writing it.
+  Use bare extensions such as `["pdf"]`. Cancellation and isolated instances return `[]` and
+  `null` respectively for open and save. `fs.printFile(path)` submits a readable regular file to
+  the system printer and returns `{ ok }`. Isolated instances never print and return `{ ok: false }`.
+- `tabs.contentType(tabId)` returns `{ url, mimeType }` using filename and query hints, then
+  an HTTP(S) HEAD probe with a two-second timeout. Unknown types are `null`.
+  `tabs.saveDocument(tabId, destPath)` returns `{ path, source, mimeType, bytes }`. Local files
+  (`source: "file"`) reuse the original for an empty or matching destination, otherwise they
+  are copied atomically. HTTP(S) tabs (`source: "network"`) require a destination and use
+  a fresh request without Chromium cookies. Copies and downloads are capped at 256 MiB.
+  Both methods require the private windows grant to access private tabs.
 
 ## Saving and restoring a tab layout
 
@@ -306,8 +327,9 @@ sidebar drops. OS menus and system gestures remain under platform control.
   by `capabilities.net` and any declared host allow-list, bounded to 16 MiB with same-host
   redirects only and a 30 s deadline), and `file://` / local paths (gated by `capabilities.fs` or
   `ardiaData` and the protected-path guard, opened once and read with a 16 MiB cap). All plugin
-  images are checked to at most 8192×8192 / 16 MP decoded and share a 128 MiB per-plugin decoded
-  raster budget.
+  images are checked to at most 8192×8192 / 16 MP decoded and share a 256 MiB per-plugin decoded
+  raster budget. The cache retains up to 512 entries and evicts least recently used images
+  under byte pressure.
 - Standard native widgets in `ardia/widgets`: `TextInput`, `LiquidGlass`, `VirtualList`, `Markdown`,
   `TabViewport`, `NativeSlot`, `DockArea`, `WebView`, `Canvas`, `Favicon`, `Modal`, `Animated`,
   `PinnedTile`, `TabRow`, `StripTab`, `PinnedFolder`, `TabGroup`, and `TabHoverCard`.

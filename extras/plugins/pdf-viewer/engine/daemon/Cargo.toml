@@ -1,0 +1,21 @@
+[package]
+name = "ardia-darkline"
+version = "1.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "ardia-darkline"
+path = "src/main.rs"
+
+[dependencies]
+reader-core = { path = "../darkline/crates/core", features = ["threads", "serde", "ocr", "system-fonts"] }
+reader-ops = { path = "../darkline/crates/ops", default-features = false, features = ["threads", "system-fonts"] }
+reader-export = { path = "../darkline/crates/export", features = ["threads", "docx", "xlsx", "images"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+serde_json = "1"

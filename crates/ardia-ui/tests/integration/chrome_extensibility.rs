@@ -995,6 +995,153 @@ fn two_shell_runtimes_keep_separate_list_memory_and_closing_a_shell_forgets_its_
     assert!(second_runtime.shutdown(SHELL_TIMEOUT));
 }
 
+const DOCUMENT_SHELL: &str = r##"
+import { ScrollView, Icon, Canvas } from "ardia/widgets";
+const log = (name: string) => (event: any) => console.log({name, event});
+export default function Document() {
+  return <div class="size-full" onKeyDown={log("key")} onScroll={log("scroll")} onPinch={log("outerPinch")}>
+    <ScrollView direction="both" scrollNonce={1} scrollLeft={12} scrollTop={20}
+      onViewport={log("viewport")} onWheel={log("wheel")} onPinch={log("pinch")}>
+      <div class="w-[3000px] h-[4000px]">
+        <Canvas class="w-[200px] h-[200px]" onClick={log("click")} onPointerDown={log("down")}
+          onPointerMove={log("move")} onPointerUp={log("up")} />
+        <Icon name="Search" size={100} color="accent" />
+      </div>
+    </ScrollView>
+  </div>;
+}
+"##;
+
+#[gpui::test]
+fn document_shell_routes_viewport_gestures_drag_and_keyboard_input(cx: &mut TestAppContext) {
+    let opened = Opened::open(cx, |_| {});
+    let page = opened.drawn(cx, "page");
+    let source = MemorySource::new();
+    source.insert("document.tsx", DOCUMENT_SHELL);
+    let runtime =
+        ShellRuntime::spawn(RuntimeConfig::memory(source).widgets(Arc::new(ardia_widgets())))
+            .unwrap();
+    let shell = cx.update(|cx| {
+        cx.new(|cx| ShellView::manual(runtime.clone(), MountSpec::new("document.tsx"), cx))
+    });
+    let root = cx.update(|cx| {
+        chrome_slots::register(
+            view_contribution(
+                "document",
+                SlotId::ContentRoot,
+                Composition::Replace,
+                shell.clone().into(),
+            ),
+            cx,
+        )
+    });
+    cx.update(|cx| {
+        shell.update(cx, |view, cx| {
+            assert!(view.flush(SHELL_TIMEOUT, cx));
+            assert!(view.snapshot().is_some(), "{:?}", view.failure());
+        })
+    });
+    opened.settle(cx);
+    let events = |name: &str| {
+        assert!(runtime.barrier(SHELL_TIMEOUT));
+        runtime
+            .diagnostics()
+            .console()
+            .into_iter()
+            .map(|line| serde_json::from_str::<serde_json::Value>(&line.message).unwrap())
+            .filter(|line| line["name"] == name)
+            .map(|mut line| line["event"].take())
+            .collect::<Vec<_>>()
+    };
+    let last = |name: &str| {
+        events(name)
+            .pop()
+            .unwrap_or_else(|| panic!("missing {name}: {:?}", runtime.diagnostics().console()))
+    };
+    let viewport = opened.drawn(cx, "shell-scroll-view");
+    assert_eq!(viewport, page);
+    assert_eq!(opened.drawn(cx, "shell-icon").size.height, px(64.0));
+    assert_eq!(events("viewport").len(), 1);
+    let initial = last("viewport");
+    assert_eq!(initial["scrollLeft"], 12.0);
+    assert_eq!(initial["scrollTop"], 20.0);
+    assert_eq!(initial["contentHeight"], 4000.0);
+    assert_eq!(initial["contentWidth"], 3000.0);
+    assert_eq!(initial["viewportWidth"], f32::from(page.size.width));
+    assert_eq!(initial["viewportHeight"], f32::from(page.size.height));
+    assert!(initial["scaleFactor"].as_f64().unwrap() > 0.0);
+
+    let position = viewport.origin + point(px(60.0), px(70.0));
+    let shift = Modifiers {
+        shift: true,
+        ..Default::default()
+    };
+    let mut visual = opened.visual(cx);
+    visual.simulate_click(position, shift);
+    visual.simulate_keystrokes("j");
+    assert_eq!(last("key")["key"], "j");
+    assert_eq!(last("click")["x"], 72.0);
+    assert_eq!(last("click")["y"], 90.0);
+    assert_eq!(last("click")["pressed"], false);
+    assert_eq!(last("click")["modifiers"]["shift"], true);
+    visual.simulate_mouse_down(position, gpui::MouseButton::Left, shift);
+    opened.redraw(cx);
+    let outside = position + point(px(220.0), px(0.0));
+    visual.simulate_mouse_move(outside, gpui::MouseButton::Left, shift);
+    visual.simulate_mouse_up(outside, gpui::MouseButton::Left, shift);
+    for name in ["down", "move", "up"] {
+        let event = last(name);
+        assert_eq!(event["modifiers"]["shift"], true);
+        assert_eq!(event["button"], "left");
+        assert_eq!(event["clickCount"], 1);
+        assert_eq!(event["pressed"], name != "up");
+        assert_eq!(event["x"], if name == "down" { 72.0 } else { 292.0 });
+    }
+    visual.simulate_event(gpui::PinchEvent {
+        position,
+        delta: 0.25,
+        modifiers: shift,
+        phase: gpui::TouchPhase::Started,
+        ..Default::default()
+    });
+    for name in ["pinch", "outerPinch"] {
+        let event = last(name);
+        assert_eq!(event["phase"], "started");
+        assert_eq!(event["delta"], 0.25);
+        assert_eq!(event["modifiers"]["shift"], true);
+    }
+    assert_eq!(last("pinch")["localX"], 60.0);
+    let wheel = |modifiers| gpui::ScrollEvent {
+        position,
+        modifiers,
+        delta: gpui::ScrollDelta::Pixels(point(px(-4.0), px(-8.0))),
+        ..Default::default()
+    };
+    for modifiers in [
+        Modifiers {
+            control: true,
+            ..Default::default()
+        },
+        Modifiers {
+            platform: true,
+            ..Default::default()
+        },
+    ] {
+        visual.simulate_event(wheel(modifiers));
+        opened.redraw(cx);
+        assert_eq!(last("wheel")["localY"], 70.0);
+        assert_eq!(events("viewport").len(), 1);
+        assert!(events("scroll").is_empty());
+    }
+    visual.simulate_event(wheel(shift));
+    opened.redraw(cx);
+    assert_eq!(last("scroll")["modifiers"]["shift"], true);
+    assert_eq!(last("viewport")["scrollTop"], 28.0);
+    assert_eq!(last("viewport")["scrollLeft"], 16.0);
+    cx.update(|cx| assert!(root.dispose(cx)));
+    assert!(runtime.shutdown(SHELL_TIMEOUT));
+}
+
 #[test]
 fn generated_types_declare_every_ardia_widget() {
     let dts = ardia_shell::generate_dts(&[], &ardia_widgets(), &ThemePalette::default());
@@ -1004,6 +1151,11 @@ fn generated_types_declare_every_ardia_widget() {
             "{widget} is missing from ardia-shell.d.ts"
         );
     }
+    assert!(dts.contains("scrollNonce?: number"));
+    assert!(dts.contains("onViewport?: Handler<{ scrollTop: number;"));
+    assert!(dts.contains("onPinch?: Handler<PinchPayload>"));
+    assert!(dts.contains("onWheel?: Handler<ScrollPayload &"));
+    assert!(dts.contains("onClick?: Handler<CanvasPointerPayload>"));
     assert!(dts.contains("tabId: string"));
     assert!(dts.contains("onChange?: Handler<string>"));
     assert!(dts.contains("edge: \"left\" | \"right\" | \"top\" | \"bottom\""));

@@ -11,6 +11,7 @@ use base64::Engine as _;
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
+use super::super::ui::{FileDialog, UiOp};
 use super::{PluginCtx, STOPPED, number_arg, options_arg, text_arg};
 use crate::folder_watch::FolderWatcher;
 
@@ -276,6 +277,120 @@ fn watch(ctx: &Arc<PluginCtx>, watches: &Arc<Watches>, path: PathBuf) -> Result<
     Ok(json!(id))
 }
 
+pub(super) fn regular_file(path: &Path) -> Result<(std::fs::File, u64), String> {
+    use crate::fs_modes::OpenFlags as _;
+    let file = std::fs::File::options()
+        .read(true)
+        .open_flags(crate::fs_modes::NO_WAIT)
+        .open(path)
+        .map_err(|e| io_error(path, e))?;
+    let meta = file.metadata().map_err(|e| io_error(path, e))?;
+    if !meta.is_file() {
+        return Err("expected a regular file".into());
+    }
+    Ok((file, meta.len()))
+}
+
+fn interactive(ctx: &PluginCtx) -> bool {
+    !cfg!(test) && !ctx.isolated && std::env::var_os("ARDIA_BACKGROUND").is_none()
+}
+
+fn dialog(ctx: &Arc<PluginCtx>, save: bool, args: &[Value], reply: ardia_shell::Responder) {
+    if !ctx.alive() {
+        return reply.reject(STOPPED);
+    }
+    ardia_telemetry::counts::count(if save {
+        "plugin_v3_save_file"
+    } else {
+        "plugin_v3_pick_file"
+    });
+    let request = match FileDialog::parse(save, args) {
+        Ok(request) => request,
+        Err(error) => {
+            ardia_telemetry::counts::count("plugin_v3_file_dialog_refused");
+            return reply.reject(error);
+        }
+    };
+    if !interactive(ctx) {
+        return reply.resolve(request.cancel());
+    }
+    ctx.audit
+        .record("fs", if save { "saveFile" } else { "pickFile" });
+    ctx.ui
+        .send(UiOp::FileDialog(request, Some(Arc::downgrade(ctx)), reply));
+}
+
+fn print_file(ctx: &PluginCtx, args: &[Value]) -> Result<Value, String> {
+    let path = resolve(ctx, &text_arg(args, 0, "path")?)?;
+    let (file, _) = regular_file(&path)?;
+    if !interactive(ctx) || !ctx.alive() {
+        return Ok(json!({"ok": false}));
+    }
+    ctx.audit.record("fs", &format!("print {}", path.display()));
+    #[cfg(unix)]
+    let ok = {
+        use std::process::{Command, Stdio};
+        let mut child = None;
+        let mut last_error = None;
+        for program in ["/usr/bin/lpr", "/usr/bin/lp", "lpr", "lp"] {
+            let input = file.try_clone().map_err(|e| e.to_string())?;
+            let mut command = Command::new(program);
+            command
+                .stdin(input)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            match crate::spawn::spawn(&mut command) {
+                Ok(spawned) => {
+                    child = Some(spawned);
+                    break;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    last_error = Some(error);
+                }
+                Err(error) => return Err(error.to_string()),
+            }
+        }
+        drop(file);
+        let Some(mut child) = child else {
+            return Err(last_error
+                .map(|e| e.to_string())
+                .unwrap_or_else(|| "no print command found".into()));
+        };
+        let until = std::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+                break status.success();
+            }
+            if !ctx.alive() || std::time::Instant::now() >= until {
+                let _ = child.kill();
+                let _ = child.wait();
+                break false;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    #[cfg(windows)]
+    let ok = {
+        use std::os::windows::ffi::OsStrExt as _;
+        use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+        drop(file);
+        let verb: Vec<u16> = "print".encode_utf16().chain([0]).collect();
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+        let result = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                verb.as_ptr(),
+                wide.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        result as isize > 32
+    };
+    Ok(json!({"ok":ok}))
+}
+
 pub fn module(ctx: &Arc<PluginCtx>) -> HostModule {
     let watches = Arc::new(Watches::default());
     {
@@ -297,6 +412,9 @@ pub fn module(ctx: &Arc<PluginCtx>) -> HostModule {
                 });
             }
         };
+    let print_ctx = Arc::clone(ctx);
+    let pick_ctx = Arc::clone(ctx);
+    let save_ctx = Arc::clone(ctx);
     let watch_ctx = Arc::clone(ctx);
     let paths_ctx = Arc::clone(ctx);
     let watch_set = Arc::clone(&watches);
@@ -326,6 +444,21 @@ pub fn module(ctx: &Arc<PluginCtx>) -> HostModule {
                     "configDir": config_dir,
                 }))
             },
+        )
+        .async_fn(
+            "pickFile",
+            Signature::new().opt_param("options", "{ title?: string; extensions?: string[]; multiple?: boolean }").returns("string[]"),
+            move |args, reply| dialog(&pick_ctx, false, &args, reply),
+        )
+        .async_fn(
+            "saveFile",
+            Signature::new().opt_param("options", "{ title?: string; defaultName?: string; extensions?: string[] }").returns("string | null"),
+            move |args, reply| dialog(&save_ctx, true, &args, reply),
+        )
+        .async_fn(
+            "printFile",
+            Signature::new().param("path", "string").returns("{ ok: boolean }"),
+            move |args, reply| print_ctx.document_io("plugin_v3_print_file", reply, move |ctx| print_file(ctx, &args)),
         )
         .async_fn(
             "readText",

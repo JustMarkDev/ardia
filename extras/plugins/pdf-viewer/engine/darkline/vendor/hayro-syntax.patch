@@ -1,0 +1,3514 @@
+diff -ruN a/Cargo.lock b/Cargo.lock
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -136,8 +136,6 @@
+ [[package]]
+ name = "hayro-jbig2"
+ version = "0.4.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "eb5c7f3a4eb551c2bb7fa16e268f728d4bc2a5c9b090554b8dc0ee2503fb5840"
+ dependencies = [
+  "fearless_simd",
+  "hayro-ccitt",
+@@ -146,8 +144,6 @@
+ [[package]]
+ name = "hayro-jpeg2000"
+ version = "0.5.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "6e5e5f2b3de970707fc22fd956d8f44211602939d5e4588603afa919cb7b3740"
+ dependencies = [
+  "fearless_simd",
+ ]
+@@ -264,8 +260,6 @@
+ [[package]]
+ name = "zune-jpeg"
+ version = "0.5.15"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "27bc9d5b815bc103f142aa054f561d9187d191692ec7c2d1e2b4737f8dbd7296"
+ dependencies = [
+  "zune-core",
+ ]
+diff -ruN a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -58,6 +58,11 @@
+ name = "hayro_syntax"
+ path = "src/lib.rs"
+ 
++[[test]]
++name = "limits"
++path = "tests/limits.rs"
++required-features = ["images"]
++
+ [[example]]
+ name = "iterate"
+ path = "examples/iterate.rs"
+@@ -74,11 +79,14 @@
+ 
+ [dependencies.hayro-jbig2]
+ version = "0.4.0"
++# Patched: the vendored decoders, as upstream's workspace has them, built on their own too.
++path = "../hayro-jbig2"
+ optional = true
+ default-features = false
+ 
+ [dependencies.hayro-jpeg2000]
+ version = "0.5.0"
++path = "../hayro-jpeg2000"
+ optional = true
+ default-features = false
+ 
+@@ -97,6 +105,7 @@
+ 
+ [dependencies.zune-jpeg]
+ version = "0.5"
++path = "../zune-jpeg"
+ optional = true
+ default-features = false
+ 
+diff -ruN a/src/crypto/mod.rs b/src/crypto/mod.rs
+--- a/src/crypto/mod.rs
++++ b/src/crypto/mod.rs
+@@ -10,7 +10,8 @@
+ use crate::crypto::rc4::Rc4;
+ use crate::object;
+ use crate::object::dict::keys::{
+-    CF, CFM, ENCRYPT_META_DATA, FILTER, IDENTITY, LENGTH, O, OE, P, R, STM_F, STR_F, U, UE, V,
++    AUTH_EVENT, CF, CFM, EF_OPEN, EFF, ENCRYPT_META_DATA, FILTER, IDENTITY, LENGTH, O, OE, P, R,
++    STM_F, STR_F, U, UE, V,
+ };
+ use crate::object::{Dict, Name, ObjectIdentifier};
+ use crate::sync::HashMap;
+@@ -69,7 +70,9 @@
+     None,
+     Rc4 { key: Vec<u8> },
+     Aes128 { key: Vec<u8>, dict: DecryptorData },
+-    Aes256 { key: Vec<u8>, dict: DecryptorData },
++    /// Patched: `owner`, opened with the owner password (told for revisions 5 and 6 only: older
++    /// ones are opened with the user password).
++    Aes256 { key: Vec<u8>, dict: DecryptorData, owner: bool },
+ }
+ 
+ #[derive(Debug, Copy, Clone)]
+@@ -80,6 +83,20 @@
+ }
+ 
+ impl Decryptor {
++    /// Patched: whether the password given was the owner password.
++    pub(crate) fn owner(&self) -> bool {
++        matches!(self, Self::Aes256 { owner: true, .. })
++    }
++
++    /// Patched (ours): the file encryption key, which the user and the owner password both give.
++    /// None without encryption, or opened without a key (only embedded files need the password).
++    pub(crate) fn file_key(&self) -> Option<&[u8]> {
++        match self {
++            Self::None => None,
++            Self::Rc4 { key } | Self::Aes128 { key, .. } | Self::Aes256 { key, .. } => Some(key).filter(|k| !k.is_empty()).map(Vec::as_slice),
++        }
++    }
++
+     pub(crate) fn decrypt(
+         &self,
+         id: ObjectIdentifier,
+@@ -96,7 +113,7 @@
+                 DecryptionTarget::Named(_) => None,
+                 _ => decrypt_rc4(key, data, id),
+             },
+-            Self::Aes128 { key, dict } | Self::Aes256 { key, dict } => {
++            Self::Aes128 { key, dict } | Self::Aes256 { key, dict, .. } => {
+                 let crypt_dict = match target {
+                     DecryptionTarget::String => dict.string_filter,
+                     DecryptionTarget::Stream => dict.stream_filter,
+@@ -105,6 +122,8 @@
+ 
+                 match crypt_dict.cfm {
+                     DecryptorTag::None => Some(data.to_vec()),
++                    // Opened without the password (see `DecryptorData::embedded_files_only`).
++                    _ if key.is_empty() => None,
+                     DecryptorTag::Rc4 => decrypt_rc4(key, data, id),
+                     DecryptorTag::Aes128 => decrypt_aes128(key, data, id),
+                     DecryptorTag::Aes256 => decrypt_aes256(key, data),
+@@ -114,6 +133,19 @@
+     }
+ }
+ 
++/// Patched (ours): the permissions integer (`/P`) of a standard security handler, as the
++/// unsigned 32-bit value the permission bits are read from. `None` without an encryption
++/// dictionary. Read whether or not the document was opened (a wrong password's bits don't
++/// matter: the file couldn't be read with them).
++pub(crate) fn permissions(dict: &Dict<'_>) -> Option<u32> {
++    let raw = dict.get::<i64>(P)?;
++    Some(if raw < 0 {
++        u32::from_be_bytes((raw as i32).to_be_bytes())
++    } else {
++        raw as u32
++    })
++}
++
+ pub(crate) fn get(
+     dict: &Dict<'_>,
+     id: &[u8],
+@@ -169,8 +201,9 @@
+         }
+     };
+ 
+-    let mut decryption_key = if revision <= 4 {
+-        let key = decryption_key_rev1234(
++    let mut owner = false;
++    let authenticated = if revision <= 4 {
++        decryption_key_rev1234(
+             password,
+             encrypt_metadata,
+             revision,
+@@ -178,16 +211,30 @@
+             &owner_string,
+             permissions,
+             id,
+-        )?;
+-        authenticate_user_password_rev234(revision, &key, id, &user_string)?;
+-
+-        key
++        )
++        .and_then(|key| {
++            authenticate_user_password_rev234(revision, &key, id, &user_string).map(|_| key)
++        })
+     } else {
+-        decryption_key_rev56(dict, revision, password, &owner_string, &user_string)?
++        decryption_key_rev56(dict, revision, password, &owner_string, &user_string).map(|(key, o)| {
++            owner = o;
++            key
++        })
++    };
++    let mut decryption_key = match authenticated {
++        Ok(key) => key,
++        // Only embedded files need the password: open without a key, so that what isn't
++        // encrypted reads and what is (an attachment) doesn't decrypt.
++        Err(DecryptionError::PasswordProtected)
++            if data.as_ref().is_some_and(|d| d.embedded_files_only) =>
++        {
++            Vec::new()
++        }
++        Err(e) => return Err(e),
+     };
+ 
+     // See pdf.js issue 19484.
+-    if encryption_v == 4 && decryption_key.len() < 16 {
++    if encryption_v == 4 && !decryption_key.is_empty() && decryption_key.len() < 16 {
+         decryption_key.resize(16, 0);
+     }
+ 
+@@ -203,6 +250,7 @@
+         DecryptorTag::Aes256 => Ok(Decryptor::Aes256 {
+             key: decryption_key,
+             dict: data.unwrap(),
++            owner,
+         }),
+     }
+ }
+@@ -287,6 +335,10 @@
+     stream_filter: CryptDictionary,
+     string_filter: CryptDictionary,
+     crypt_filters: HashMap<Vec<u8>, CryptDictionary>,
++    /// Only embedded files are encrypted (streams and strings use the Identity filter), and
++    /// their password is asked for when one is opened (`/EFF` names a crypt filter with
++    /// `/AuthEvent /EFOpen`): the document opens without it.
++    embedded_files_only: bool,
+ }
+ 
+ impl DecryptorData {
+@@ -309,11 +361,19 @@
+         let str_f = *mappings
+             .get(dict.get::<Name<'_>>(STR_F)?.deref())
+             .unwrap_or(&CryptDictionary::identity(default_length));
++        let embedded_files_only = stm_f.cfm == DecryptorTag::None
++            && str_f.cfm == DecryptorTag::None
++            && dict
++                .get::<Name<'_>>(EFF)
++                .and_then(|eff| dict.get::<Dict<'_>>(CF)?.get::<Dict<'_>>(eff.deref()))
++                .and_then(|cf| cf.get::<Name<'_>>(AUTH_EVENT))
++                .is_some_and(|event| event.deref() == EF_OPEN);
+ 
+         Some(Self {
+             stream_filter: stm_f,
+             string_filter: str_f,
+             crypt_filters: mappings,
++            embedded_files_only,
+         })
+     }
+ }
+@@ -604,13 +664,15 @@
+ }
+ 
+ /// Algorithm 2.A: Retrieving the file encryption key from an encrypted document in order to decrypt it (revision 6 and later)
++///
++/// Patched: with whether `password` is the owner password.
+ fn decryption_key_rev56(
+     dict: &Dict<'_>,
+     revision: u8,
+     password: &[u8],
+     owner_string: &object::String<'_>,
+     user_string: &object::String<'_>,
+-) -> Result<Vec<u8>, DecryptionError> {
++) -> Result<(Vec<u8>, bool), DecryptionError> {
+     // a) The UTF-8 password string shall be generated from Unicode input by processing the input string with
+     // the SASLprep (Internet RFC 4013) profile of stringprep (Internet RFC 3454) using the Normalize and BiDi
+     // options, and then converting to a UTF-8 representation.
+@@ -656,7 +718,7 @@
+         let cipher = AES256Cipher::new(&intermediate_owner_key).ok_or(InvalidEncryption)?;
+         let zero_iv = [0_u8; 16];
+ 
+-        Ok(cipher.decrypt_cbc(&oe_string, &zero_iv, false))
++        Ok((cipher.decrypt_cbc(&oe_string, &zero_iv, false), true))
+     } else if compute_hash_rev56(password, user_validation_salt, None, revision)? == user_hash {
+         // e) Compute an intermediate user key by computing a hash using algorithm 2.B with an input string
+         // consisting of the UTF-8 user password concatenated with the 8 bytes of user Key Salt. The 32-byte result
+@@ -675,7 +737,7 @@
+         let cipher = AES256Cipher::new(&intermediate_key).ok_or(InvalidEncryption)?;
+         let zero_iv = [0_u8; 16];
+ 
+-        Ok(cipher.decrypt_cbc(&ue_string, &zero_iv, false))
++        Ok((cipher.decrypt_cbc(&ue_string, &zero_iv, false), false))
+     } else {
+         Err(DecryptionError::PasswordProtected)
+     }
+@@ -686,3 +748,70 @@
+     // "b". Bytes 0-3 of the decrypted Perms entry, treated as a little-endian integer, are the user
+     // permissions. They shall match the value in the P key.
+ }
++
++#[cfg(test)]
++mod tests {
++    use crate::crypto::DecryptionError;
++    use crate::pdf::{LoadPdfError, Pdf};
++    use alloc::format;
++    use alloc::string::String;
++    use alloc::vec::Vec;
++
++    const CONTENT: &str = "BT /F1 12 Tf 72 700 Td (Hello) Tj ET";
++
++    /// An AES-256 (revision 6) document with Identity stream and string filters, whose password
++    /// is unknown (`/U` and `/O` don't authenticate an empty one); `/StdCF` gets `cf`.
++    fn encrypted(cf: &str) -> Vec<u8> {
++        let hex = |b: u8, n: usize| -> String { (0..n).map(|_| format!("{b:02x}")).collect() };
++        let objs = [
++            String::from("<< /Type /Catalog /Pages 2 0 R >>"),
++            String::from("<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
++            String::from("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R >>"),
++            format!("<< /Length {} >>\nstream\n{CONTENT}\nendstream", CONTENT.len()),
++            format!(
++                "<< /Filter /Standard /V 5 /R 6 /Length 256 /P -4 /O <{}> /U <{}> /OE <{}> /UE <{}> \
++                 /Perms <{}> /CF << /StdCF << /CFM /AESV3 /Length 32 {cf} >> >> /StmF /Identity \
++                 /StrF /Identity /EFF /StdCF >>",
++                hex(0x11, 48),
++                hex(0x22, 48),
++                hex(0x33, 32),
++                hex(0x44, 32),
++                hex(0x55, 16)
++            ),
++        ];
++        let mut out = b"%PDF-1.7\n".to_vec();
++        let mut offsets = Vec::new();
++        for (i, o) in objs.iter().enumerate() {
++            offsets.push(out.len());
++            out.extend_from_slice(format!("{} 0 obj\n{o}\nendobj\n", i + 1).as_bytes());
++        }
++        let xref = out.len();
++        out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f\r\n", objs.len() + 1).as_bytes());
++        for o in offsets {
++            out.extend_from_slice(format!("{o:010} 00000 n\r\n").as_bytes());
++        }
++        out.extend_from_slice(
++            format!(
++                "trailer\n<< /Size {} /Root 1 0 R /Encrypt 5 0 R /ID [<{id}> <{id}>] >>\nstartxref\n{xref}\n%%EOF",
++                objs.len() + 1,
++                id = hex(0x66, 16)
++            )
++            .as_bytes(),
++        );
++        out
++    }
++
++    #[test]
++    fn embedded_files_only_open_without_the_password() {
++        let pdf = Pdf::new(encrypted("/AuthEvent /EFOpen")).unwrap();
++        assert_eq!(pdf.pages().len(), 1);
++        assert_eq!(pdf.pages()[0].page_stream(), Some(CONTENT.as_bytes()));
++    }
++
++    #[test]
++    fn opening_the_document_still_needs_the_password() {
++        // Without `/AuthEvent`, the event is `/DocOpen`: the password is needed to open it.
++        let r = Pdf::new(encrypted(""));
++        assert!(matches!(r, Err(LoadPdfError::Decryption(DecryptionError::PasswordProtected))));
++    }
++}
+diff -ruN a/src/filter/ascii_85.rs b/src/filter/ascii_85.rs
+--- a/src/filter/ascii_85.rs
++++ b/src/filter/ascii_85.rs
+@@ -57,8 +57,15 @@
+ 
+     let mut decoded = Vec::with_capacity(data.len() * 4 / 5);
+     let mut group = Vec::with_capacity(5);
++    // Patched: cut off at the limit, as Flate, LZW and RunLength are (`z` is four bytes).
++    let max = crate::max_decoded_len();
+ 
+     loop {
++        if decoded.len() >= max {
++            decoded.truncate(max);
++            return Some(decoded);
++        }
++
+         let Some(b) = read_byte() else {
+             // Be lenient and accept what we have (see PDFBOX-5910).
+             flush_group(&mut group, &mut decoded)?;
+diff -ruN a/src/filter/ccitt.rs b/src/filter/ccitt.rs
+--- a/src/filter/ccitt.rs
++++ b/src/filter/ccitt.rs
+@@ -24,10 +24,27 @@
+         params.get::<u32>(ROWS).unwrap_or(0)
+     };
+     let output_len = (columns as usize).checked_mul(rows as usize)?;
++    // Patched: an image that would decode to more than the limit is refused, and one of unknown
++    // height grows to the limit and no further (16 bytes declared 57825 x 57825: 3.3 GB).
++    let max = crate::max_decoded_len();
++    // Without `/Rows` hayro-ccitt decodes until the data ends, each 1 bit of Group 4 another row:
++    // it's asked for as many rows as fit in the limit, so it stops there too.
++    let row_len = if image_params.is_indexed {
++        (columns as usize).div_ceil(8)
++    } else {
++        columns as usize
++    };
++    let rows_to_decode = if rows > 0 {
++        rows
++    } else {
++        u32::try_from(max / row_len.max(1))
++            .unwrap_or(u32::MAX)
++            .max(1)
++    };
+ 
+     let settings = DecodeSettings {
+         columns,
+-        rows,
++        rows: rows_to_decode,
+         end_of_block: params.get::<bool>(END_OF_BLOCK).unwrap_or(true),
+         end_of_line: params.get::<bool>(END_OF_LINE).unwrap_or(false),
+         rows_are_byte_aligned: params.get::<bool>(ENCODED_BYTE_ALIGN).unwrap_or(false),
+@@ -47,6 +64,27 @@
+         0xFF
+     };
+ 
++    // Patched: an image past the limit is decoded smaller, not refused: up to 16 times the rows
++    // that fit unreduced (1 << 20 at most), so its work stays a multiple of the limit's.
++    let rows_cap = u32::try_from((max / row_len.max(1)).saturating_mul(16))
++        .unwrap_or(u32::MAX)
++        .clamp(1, 1 << 20);
++    let fits = rows == 0
++        || row_len
++            .checked_mul(rows as usize)
++            .is_some_and(|len| len <= max);
++    if !fits {
++        return reduced(
++            data,
++            settings,
++            white,
++            image_params.is_indexed,
++            rows,
++            max,
++            rows_cap,
++        );
++    }
++
+     // Whenever possible (if we don't have an indexed color space), we convert
+     // the data as 8-bit instead of 1-bit, so that it can be easier converted
+     // into an RGBA8 image.
+@@ -60,6 +98,7 @@
+             /// The bits of the last byte in a row that belong to the image.
+             last_byte_mask: u8,
+             decoded_rows: u32,
++            max: usize,
+         }
+ 
+         impl Decoder for BitPackDecoder {
+@@ -69,6 +108,9 @@
+ 
+                 // If the number of rows is unknown, the output grows on demand.
+                 if self.output.len() < end {
++                    if end > self.max {
++                        return;
++                    }
+                     self.output.resize(end, self.white);
+                 }
+ 
+@@ -106,6 +148,7 @@
+             white,
+             last_byte_mask: 0xFF_u8 << ((8 - columns % 8) % 8),
+             decoded_rows: 0,
++            max,
+         };
+         let mut context = DecoderContext::new(settings);
+         let result = hayro_ccitt::decode(data, &mut decoder, &mut context);
+@@ -127,6 +170,7 @@
+             columns: u32,
+             white: u8,
+             decoded_rows: u32,
++            max: usize,
+         }
+ 
+         impl Decoder for Luma8Decoder {
+@@ -136,6 +180,9 @@
+ 
+                 // If the number of rows is unknown, the output grows on demand.
+                 if self.output.len() < end {
++                    if end > self.max {
++                        return;
++                    }
+                     self.output.resize(end, self.white);
+                 }
+ 
+@@ -154,6 +201,7 @@
+             columns,
+             white,
+             decoded_rows: 0,
++            max,
+         };
+         let mut context = DecoderContext::new(settings);
+         let result = hayro_ccitt::decode(data, &mut decoder, &mut context);
+@@ -171,6 +219,20 @@
+         (decoder.output, 8, decoder.decoded_rows)
+     };
+ 
++    // Patched: an image of unknown height that filled the limit without ending is decoded
++    // smaller, not cut off.
++    if rows == 0 && decoded_rows == rows_to_decode {
++        return reduced(
++            data,
++            settings,
++            white,
++            image_params.is_indexed,
++            0,
++            max,
++            rows_cap,
++        );
++    }
++
+     Some(FilterResult {
+         data: Cow::Owned(decoded),
+         image_data: Some(ImageData {
+@@ -183,6 +245,156 @@
+     })
+ }
+ 
++/// Patched: `data` decoded `f` times smaller each way, for the smallest power of two `f` that
++/// fits in `max` (`rows` 0 for an unknown height: decoded as far as fits, and smaller again if
++/// that fills it). Each pixel is the share of its block that is white; an indexed image's, whose
++/// values are palette indices, its block's first pixel. At most `rows_cap` rows are decoded: every
++/// 1 bit of Group 4 can be another row, so a reduction that went on making room would decode
++/// all of them.
++fn reduced(
++    data: &[u8],
++    mut settings: DecodeSettings,
++    white: u8,
++    indexed: bool,
++    rows: u32,
++    max: usize,
++    rows_cap: u32,
++) -> Option<FilterResult<'static>> {
++    let columns = settings.columns as usize;
++    let mut f = 2_usize;
++    loop {
++        let width = columns.div_ceil(f);
++        let stride = if indexed { width.div_ceil(8) } else { width };
++        // Patched: the band's sums, a `u64` an output column, count against the limit with the
++        // output (one row of 2 billion columns was 1 GB of output and 8 GB of sums).
++        let sums = if indexed { 0 } else { width.checked_mul(8)? };
++        if sums >= max {
++            f = f.checked_mul(2)?;
++            continue;
++        }
++        let max_rows = (max - sums) / stride.max(1);
++        if rows > 0 {
++            if (rows as usize).div_ceil(f) > max_rows {
++                f = f.checked_mul(2)?;
++                continue;
++            }
++            settings.rows = rows.min(rows_cap);
++        } else {
++            settings.rows = u32::try_from(max_rows.checked_mul(f)?)
++                .unwrap_or(u32::MAX)
++                .clamp(1, rows_cap);
++        }
++        let mut sink = Reducer {
++            columns,
++            f,
++            white,
++            indexed,
++            width,
++            stride,
++            black: vec![0; if indexed { 0 } else { width }],
++            rows: 0,
++            output: Vec::new(),
++        };
++        let mut context = DecoderContext::new(settings);
++        let result = hayro_ccitt::decode(data, &mut sink, &mut context);
++        if result.is_err() && sink.rows == 0 {
++            return None;
++        }
++        if rows == 0 && sink.rows == settings.rows && settings.rows < rows_cap {
++            f = f.checked_mul(2)?;
++            continue;
++        }
++        sink.flush();
++        let height = if rows > 0 { rows } else { sink.rows }.div_ceil(f as u32);
++        sink.output.resize(height as usize * stride, white);
++        return Some(FilterResult {
++            data: Cow::Owned(sink.output),
++            image_data: Some(ImageData {
++                alpha: None,
++                color_space: Some(ImageColorSpace::Gray),
++                bits_per_component: if indexed { 1 } else { 8 },
++                width: width as u32,
++                height,
++            }),
++        });
++    }
++}
++
++/// The rows of a fax image reduced `f` times each way (`reduced`).
++struct Reducer {
++    columns: usize,
++    f: usize,
++    white: u8,
++    indexed: bool,
++    width: usize,
++    stride: usize,
++    /// Per output column, the black pixels of the rows of the band so far.
++    black: Vec<u64>,
++    rows: u32,
++    output: Vec<u8>,
++}
++
++impl Reducer {
++    /// The band so far as an output row (a byte a pixel).
++    fn flush(&mut self) {
++        let band = self.rows as usize % self.f;
++        let band = if band == 0 { self.f } else { band };
++        if self.indexed
++            || self.rows == 0
++            || self.output.len() / self.stride == (self.rows as usize).div_ceil(self.f)
++        {
++            return;
++        }
++        let (white, black) = (u64::from(self.white), u64::from(!self.white));
++        for (j, b) in self.black.iter_mut().enumerate() {
++            let cell = ((j + 1) * self.f).min(self.columns) - j * self.f;
++            let n = (cell * band) as u64;
++            let b64 = *b;
++            self.output
++                .push(((b64 * black + (n - b64) * white + n / 2) / n) as u8);
++            *b = 0;
++        }
++    }
++}
++
++impl Decoder for Reducer {
++    fn push_row(&mut self, changes: &[u32]) {
++        let f = self.f;
++        if self.indexed {
++            // A block's first row, sampled at each block's first column.
++            if (self.rows as usize).is_multiple_of(f) {
++                let start = self.output.len();
++                self.output.resize(start + self.stride, self.white);
++                let row = &mut self.output[start..];
++                for (s, e) in black_spans(changes, self.columns as u32) {
++                    for j in s.div_ceil(f)..e.div_ceil(f) {
++                        row[j / 8] ^= 0x80 >> (j % 8);
++                    }
++                }
++                if let Some(last) = row.last_mut() {
++                    *last &= 0xFF_u8 << ((8 - self.width % 8) % 8);
++                }
++            }
++        } else {
++            for (s, e) in black_spans(changes, self.columns as u32) {
++                let mut x = s;
++                while x < e {
++                    let j = x / f;
++                    let end = ((j + 1) * f).min(e);
++                    self.black[j] += (end - x) as u64;
++                    x = end;
++                }
++            }
++            if self.rows as usize % f == f - 1 {
++                self.rows += 1;
++                self.flush();
++                return;
++            }
++        }
++        self.rows += 1;
++    }
++}
++
+ fn black_spans(changes: &[u32], columns: u32) -> impl Iterator<Item = (usize, usize)> + '_ {
+     changes.chunks(2).map(move |span| {
+         let end = span.get(1).copied().unwrap_or(columns);
+diff -ruN a/src/filter/dct.rs b/src/filter/dct.rs
+--- a/src/filter/dct.rs
++++ b/src/filter/dct.rs
+@@ -60,7 +60,30 @@
+         out_colorspace = ColorSpace::RGB;
+     }
+ 
++    // Patched: a JPEG that would decode to more than the limit (65535 x 65535 in CMYK is 17 GB) is
++    // decoded at 1/2, 1/4 or 1/8 of its size, the largest that fits, and drawn less sharp; what it
++    // keeps besides (a progressive one keeps its coefficients until the last scan) within what a
++    // decode within the limit keeps, two bytes a sample, at full size too: with more components
++    // than it's drawn with that's more (4 of them drawn as 2 kept 3.7 GB under 1 GiB). Refused
++    // only if 1/8 doesn't fit.
++    let (width, height) = decoder.dimensions()?;
++    let max = crate::max_decoded_len();
++    let channels = out_colorspace.num_components();
++    let len = |denom: usize| {
++        width
++            .div_ceil(denom)
++            .checked_mul(height.div_ceil(denom))?
++            .checked_mul(channels)
++    };
++    let denom = [1, 2, 4, 8].into_iter().find(|&denom| {
++        len(denom).is_some_and(|len| len <= max)
++            && decoder
++                .scaled_coefficients_len(denom)
++                .is_some_and(|kept| kept <= max.saturating_mul(2))
++    })?;
++
+     decoder.set_options(DecoderOptions::default().jpeg_set_out_colorspace(out_colorspace));
++    decoder.set_scale_denom(denom);
+     let mut decoded = decoder.decode().ok()?;
+ 
+     if out_colorspace == ColorSpace::YCCK {
+@@ -75,8 +98,8 @@
+         }
+     }
+ 
+-    let width = decoder.dimensions().unwrap().0 as u32;
+-    let height = decoder.dimensions().unwrap().1 as u32;
++    let width = decoder.output_dimensions().unwrap().0 as u32;
++    let height = decoder.output_dimensions().unwrap().1 as u32;
+ 
+     let image_data = ImageData {
+         alpha: None,
+diff -ruN a/src/filter/jbig2.rs b/src/filter/jbig2.rs
+--- a/src/filter/jbig2.rs
++++ b/src/filter/jbig2.rs
+@@ -26,6 +26,22 @@
+         .transpose()
+         .ok()?;
+     let page = hayro_jbig2::Page::new_embedded(data, globals.as_ref(), &settings).ok()?;
++    // Patched: a page that would decode to more than the limit (65535 x 65535 is 4.3 GB as bytes)
++    // is decoded smaller, not refused, as long as hayro-jbig2's own page, a bit a pixel, fits.
++    let (width, height) = (page.width() as usize, page.height() as usize);
++    let row_len = if image_params.is_indexed {
++        width.div_ceil(8)
++    } else {
++        width
++    };
++    let len = row_len.checked_mul(height)?;
++    let max = crate::max_decoded_len();
++    if len > max {
++        if width.div_ceil(8).checked_mul(height)? > max {
++            return None;
++        }
++        return reduced(&page, image_params.is_indexed, max);
++    }
+ 
+     // Whenever possible (if we don't have an indexed color space), we convert
+     // the data as 8-bit instead of 1-bit, so that it can be easier converted
+@@ -34,8 +50,7 @@
+     // We need to invert the color because JBIG2 uses black = 1 and
+     // white = 0, but PDF uses the opposite.
+     let (decoded, bpc) = if image_params.is_indexed {
+-        let row_bytes = (page.width() as usize).div_ceil(8);
+-        let mut packed = vec![0_u8; row_bytes * page.height() as usize];
++        let mut packed = vec![0_u8; len];
+ 
+         struct BitWriterDecoder<'a> {
+             writer: BitWriter<'a>,
+@@ -91,7 +106,7 @@
+         }
+ 
+         let mut decoder = Luma8Decoder {
+-            output: vec![0xFF; page.width() as usize * page.height() as usize],
++            output: vec![0xFF; len],
+             pos: 0,
+         };
+         page.decode(&mut decoder).ok()?;
+@@ -110,3 +125,125 @@
+         }),
+     })
+ }
++
++/// Patched: `page` decoded `f` times smaller each way, for the smallest power of two `f` that
++/// fits in `max`: each pixel the share of its block that's white; an indexed image's, whose
++/// values are palette indices, its block's first pixel.
++fn reduced(
++    page: &hayro_jbig2::Page<'_>,
++    indexed: bool,
++    max: usize,
++) -> Option<FilterResult<'static>> {
++    let (columns, rows) = (page.width() as usize, page.height() as usize);
++    let mut f = 2_usize;
++    let (width, height, stride) = loop {
++        let (width, height) = (columns.div_ceil(f), rows.div_ceil(f));
++        let stride = if indexed { width.div_ceil(8) } else { width };
++        if stride.checked_mul(height)? <= max {
++            break (width, height, stride);
++        }
++        f = f.checked_mul(2)?;
++    };
++    let mut sink = Reducer {
++        f,
++        columns,
++        indexed,
++        width,
++        x: 0,
++        y: 0,
++        black: vec![0; if indexed { 0 } else { width }],
++        row: vec![0xFF; if indexed { stride } else { 0 }],
++        output: Vec::with_capacity(stride * height),
++    };
++    page.decode(&mut sink).ok()?;
++    if !sink.y.is_multiple_of(f) {
++        sink.flush(sink.y % f);
++    }
++    sink.output.resize(stride * height, 0xFF);
++
++    Some(FilterResult {
++        data: Cow::Owned(sink.output),
++        image_data: Some(ImageData {
++            alpha: None,
++            color_space: Some(ImageColorSpace::Gray),
++            bits_per_component: if indexed { 1 } else { 8 },
++            width: width as u32,
++            height: height as u32,
++        }),
++    })
++}
++
++/// The pixels of a JBIG2 page reduced `f` times each way (`reduced`).
++struct Reducer {
++    f: usize,
++    columns: usize,
++    indexed: bool,
++    width: usize,
++    x: usize,
++    y: usize,
++    /// Per output column, the black pixels of the rows of the band so far.
++    black: Vec<u64>,
++    /// An indexed image's sampled row, a bit a pixel (1 white).
++    row: Vec<u8>,
++    output: Vec<u8>,
++}
++
++impl Reducer {
++    fn pixels(&mut self, black: bool, count: usize) {
++        let end = (self.x + count).min(self.columns);
++        if black && self.x < end {
++            let f = self.f;
++            if self.indexed {
++                if self.y.is_multiple_of(f) {
++                    for j in self.x.div_ceil(f)..end.div_ceil(f) {
++                        self.row[j / 8] &= !(0x80 >> (j % 8));
++                    }
++                }
++            } else {
++                let mut x = self.x;
++                while x < end {
++                    let j = x / f;
++                    let next = ((j + 1) * f).min(end);
++                    self.black[j] += (next - x) as u64;
++                    x = next;
++                }
++            }
++        }
++        self.x += count;
++    }
++
++    /// The band so far as an output row.
++    fn flush(&mut self, band: usize) {
++        if self.indexed {
++            if let Some(last) = self.row.last_mut() {
++                *last &= 0xFF_u8 << ((8 - self.width % 8) % 8);
++            }
++            self.output.extend_from_slice(&self.row);
++            self.row.fill(0xFF);
++            return;
++        }
++        for (j, b) in self.black.iter_mut().enumerate() {
++            let n = ((((j + 1) * self.f).min(self.columns) - j * self.f) * band) as u64;
++            self.output.push((((n - *b) * 255 + n / 2) / n) as u8);
++            *b = 0;
++        }
++    }
++}
++
++impl hayro_jbig2::Decoder for Reducer {
++    fn push_pixel(&mut self, black: bool) {
++        self.pixels(black, 1);
++    }
++
++    fn push_pixel_chunk(&mut self, black: bool, chunk_count: u32) {
++        self.pixels(black, chunk_count as usize * 8);
++    }
++
++    fn next_line(&mut self) {
++        self.x = 0;
++        self.y += 1;
++        if self.y.is_multiple_of(self.f) {
++            self.flush(self.f);
++        }
++    }
++}
+diff -ruN a/src/filter/jpx.rs b/src/filter/jpx.rs
+--- a/src/filter/jpx.rs
++++ b/src/filter/jpx.rs
+@@ -20,16 +20,14 @@
+ pub(crate) fn decode(data: &[u8], params: &ImageDecodeParams) -> Option<FilterResult<'static>> {
+     use crate::object::stream::ImageColorSpace;
+ 
+-    let settings = DecodeSettings {
++    let mut settings = DecodeSettings {
+         resolve_palette_indices: false,
+         strict: false,
+         target_resolution: params.target_dimension,
+     };
+ 
+-    let image = hayro_jpeg2000::Image::new(data, &settings).ok()?;
++    let mut image = hayro_jpeg2000::Image::new(data, &settings).ok()?;
+ 
+-    let width = image.width();
+-    let height = image.height();
+     let bpc = if params.is_indexed {
+         params.bpc.unwrap_or(image.original_bit_depth())
+     } else {
+@@ -51,6 +49,26 @@
+         },
+     };
+     let has_alpha = image.has_alpha();
++    // Patched: an image whose samples (four bytes each while decoding, at the resolution asked
++    // for) would come to more than the limit (30000 x 30000 in one tile: 3.6 GB) is decoded at
++    // the highest resolution level that fits instead, drawn less sharp; refused only without one.
++    let channels = usize::from(cs.num_components()) + usize::from(has_alpha);
++    loop {
++        let (width, height) = (image.width(), image.height());
++        let samples = (width as usize)
++            .checked_mul(height as usize)?
++            .checked_mul(channels)?;
++        if samples.checked_mul(4)? <= crate::max_decoded_len() {
++            break;
++        }
++        settings.target_resolution = Some((width.div_ceil(2), height.div_ceil(2)));
++        let lower = hayro_jpeg2000::Image::new(data, &settings).ok()?;
++        if lower.width() >= width && lower.height() >= height {
++            return None;
++        }
++        image = lower;
++    }
++    let (width, height) = (image.width(), image.height());
+     let mut decoder_context = hayro_jpeg2000::DecoderContext::default();
+     let bitmap = image.decode(&mut decoder_context).ok()?.data_u8();
+ 
+@@ -99,7 +117,8 @@
+     width: u32,
+     height: u32,
+ ) -> Option<Vec<u8>> {
+-    if bit_per_component == 0 || bit_per_component > 32 {
++    // Patched: past 16 bits (PDF's most) `1 << bit_per_component` overflowed at 32.
++    if bit_per_component == 0 || bit_per_component > 16 {
+         return None;
+     }
+ 
+diff -ruN a/src/filter/lzw_flate.rs b/src/filter/lzw_flate.rs
+--- a/src/filter/lzw_flate.rs
++++ b/src/filter/lzw_flate.rs
+@@ -15,14 +15,15 @@
+         use flate2::read::{DeflateDecoder, ZlibDecoder};
+         use std::io::Read;
+ 
++        // Patched: stop at the decode limit.
+         fn zlib_stream(data: &[u8]) -> Option<Vec<u8>> {
+-            let mut decoder = ZlibDecoder::new(data);
++            let mut decoder = ZlibDecoder::new(data).take(crate::max_decoded_len() as u64);
+             let mut result = Vec::new();
+             decoder.read_to_end(&mut result).ok().map(|_| result)
+         }
+ 
+         fn deflate_stream(data: &[u8]) -> Option<Vec<u8>> {
+-            let mut decoder = DeflateDecoder::new(data);
++            let mut decoder = DeflateDecoder::new(data).take(crate::max_decoded_len() as u64);
+             let mut result = Vec::new();
+             decoder.read_to_end(&mut result).ok().map(|_| result)
+         }
+@@ -91,9 +92,12 @@
+             }
+ 
+             fn decode(&mut self) -> Option<Vec<u8>> {
+-                while !self.eof && self.pos < self.data.len() {
++                let max = crate::max_decoded_len();
++                // Patched: stop at the decode limit.
++                while !self.eof && self.pos < self.data.len() && self.output.len() < max {
+                     self.read_block();
+                 }
++                self.output.truncate(max);
+ 
+                 Some(core::mem::take(&mut self.output))
+             }
+@@ -576,8 +580,14 @@
+         let mut reader = BitReader::new(data);
+         let mut decoded = vec![];
+         let mut prev = None;
++        let max = crate::max_decoded_len();
+ 
+         loop {
++            // Patched: stop at the decode limit.
++            if decoded.len() >= max {
++                decoded.truncate(max);
++                return Some(decoded);
++            }
+             let next = match reader.read(bit_size) {
+                 Some(code) => code as usize,
+                 None => {
+@@ -701,12 +711,16 @@
+ }
+ 
+ impl PredictorParams {
+-    fn bits_per_pixel(&self) -> u8 {
+-        self.bits_per_component * self.colors
++    // Patched: in `usize`, as `/Colors` times the bits per component overflowed a `u8`.
++    fn bits_per_pixel(&self) -> usize {
++        usize::from(self.bits_per_component) * usize::from(self.colors)
+     }
+ 
+-    fn row_length_in_bytes(&self) -> usize {
+-        (self.columns * self.bits_per_pixel() as usize).div_ceil(8)
++    /// Patched: `None` for a row of no bytes (no columns or no colours), which rows were divided
++    /// by, or one too long to count.
++    fn row_length_in_bytes(&self) -> Option<usize> {
++        let bits = self.columns.checked_mul(self.bits_per_pixel())?;
++        Some(bits.div_ceil(8)).filter(|&len| len > 0)
+     }
+ }
+ 
+@@ -740,26 +754,37 @@
+         i => {
+             let is_png_predictor = i >= 10;
+ 
+-            let row_len = params.row_length_in_bytes();
++            let row_len = params.row_length_in_bytes()?;
+ 
+             let total_row_len = if is_png_predictor {
+                 // + 1 Because each row must start with the predictor that is used for PNG predictors.
+-                row_len + 1
++                row_len.checked_add(1)?
+             } else {
+                 row_len
+             };
+ 
++            // Patched: bound predictor row and output allocations by the stream decode limit, and
++            // skip allocating `zero_row` when the decoded data cannot fill a single row. Without
++            // this, a 1-byte stream with huge `/Columns` (using e.g. `/BitsPerComponent 16` or
++            // `/Colors 5` to miss the 8-bit fast path) allocates `vec![0; row_len]` straight from
++            // the dictionary and aborts.
++            let max = crate::max_decoded_len();
++            if row_len > max {
++                return None;
++            }
++
+             let num_rows = data.len() / total_row_len;
++            let out_len = num_rows.checked_mul(row_len)?;
++            if out_len > max {
++                return None;
++            }
+ 
+             if !matches!(params.bits_per_component, 1 | 2 | 4 | 8 | 16) {
+                 return None;
+             }
+ 
+             let (bit_size, chunk_len) = if is_png_predictor {
+-                (
+-                    8,
+-                    (params.colors * params.bits_per_component).div_ceil(8) as usize,
+-                )
++                (8, params.bits_per_pixel().div_ceil(8))
+             } else {
+                 (params.bits_per_component, params.colors as usize)
+             };
+@@ -778,10 +803,14 @@
+                 );
+             }
+ 
++            if num_rows == 0 {
++                return Some(Vec::new());
++            }
++
+             let zero_row = vec![0; row_len];
+             let mut prev_row = BitChunks::new(&zero_row, bit_size, chunk_len)?;
+             let zero_col = BitChunk::new(0, chunk_len);
+-            let mut out = vec![0; num_rows * row_len];
++            let mut out = vec![0; out_len];
+             let mut writer = BitWriter::new(&mut out, bit_size)?;
+ 
+             for in_row in data.chunks_exact(total_row_len) {
+diff -ruN a/src/filter/run_length.rs b/src/filter/run_length.rs
+--- a/src/filter/run_length.rs
++++ b/src/filter/run_length.rs
+@@ -5,8 +5,14 @@
+ pub(crate) fn decode(data: &[u8]) -> Option<Vec<u8>> {
+     let mut reader = Reader::new(data);
+     let mut decoded = vec![];
++    let max = crate::max_decoded_len();
+ 
+     loop {
++        // Patched: stop at the decode limit.
++        if decoded.len() >= max {
++            decoded.truncate(max);
++            break;
++        }
+         let length = reader.read_byte()?;
+ 
+         match length {
+diff -ruN a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -17,8 +17,8 @@
+ 
+ # Example
+ This short example shows you how to load a PDF file and iterate over the content streams of all
+-pages.
+-```rust
++pages (it reads a file from hayro's repository, which isn't vendored: compiled, not run).
++```rust,no_run
+ use hayro_syntax::Pdf;
+ use std::path::PathBuf;
+ 
+@@ -90,6 +90,8 @@
+ 
+ pub mod content;
+ mod crypto;
++#[cfg(test)]
++mod repair_tests;
+ pub mod metadata;
+ pub mod object;
+ pub mod page;
+@@ -106,5 +108,47 @@
+ pub mod reader;
+ 
+ pub use data::PdfData;
++
++/// Patched (ours): the most bytes one stream may decode to. Decoders stop there, or refuse an image
++/// that would be larger, so a small compressed "bomb" can't allocate gigabytes. Real images
++/// reach 808 MiB decoded (a 12608 x 16806 JPEG 2000 at four bytes a pixel; fax and JBIG2 scans
++/// at a byte a pixel 530-560 MiB), hence 1 GiB.
++static MAX_DECODED_LEN: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(1 << 30);
++
++/// Set the most bytes one stream may decode to (default 1 GiB). A stream that decodes to
++/// more is cut off there, an image that would is refused.
++pub fn set_max_decoded_len(bytes: usize) {
++    MAX_DECODED_LEN.store(bytes.max(1), core::sync::atomic::Ordering::Relaxed);
++}
++
++#[cfg(feature = "std")]
++std::thread_local! {
++    /// Patched (ours): this thread's limit within the global one ([`with_max_decoded_len`]).
++    static THREAD_MAX_DECODED_LEN: core::cell::Cell<usize> = const { core::cell::Cell::new(usize::MAX) };
++}
++
++/// The current limit (see [`set_max_decoded_len`], and [`with_max_decoded_len`] for this thread).
++pub fn max_decoded_len() -> usize {
++    let limit = MAX_DECODED_LEN.load(core::sync::atomic::Ordering::Relaxed);
++    #[cfg(feature = "std")]
++    let limit = limit.min(THREAD_MAX_DECODED_LEN.with(|l| l.get()));
++    limit
++}
++
++/// Patched (ours): runs `f` with this thread's decodes limited to `bytes` as well (never past
++/// the limit already in force), as a renderer giving one image what's left of its budget does:
++/// an image past it decodes smaller, as one past the global limit does, or is refused. The
++/// limit before is restored after, `f` unwinding too.
++#[cfg(feature = "std")]
++pub fn with_max_decoded_len<R>(bytes: usize, f: impl FnOnce() -> R) -> R {
++    struct Restore(usize);
++    impl Drop for Restore {
++        fn drop(&mut self) {
++            THREAD_MAX_DECODED_LEN.with(|l| l.set(self.0));
++        }
++    }
++    let _restore = Restore(THREAD_MAX_DECODED_LEN.with(|l| l.replace(bytes.max(1).min(l.get()))));
++    f()
++}
+ pub use filter::*;
+ pub use pdf::*;
+diff -ruN a/src/object/dict.rs b/src/object/dict.rs
+--- a/src/object/dict.rs
++++ b/src/object/dict.rs
+@@ -414,6 +414,7 @@
+     key!(ASCII85_DECODE, b"ASCII85Decode");
+     key!(ASCII85_DECODE_ABBREVIATION, b"A85");
+     key!(ATTACHED, b"Attached");
++    key!(AUTH_EVENT, b"AuthEvent");
+     key!(AUTHOR, b"Author");
+     key!(AVG_WIDTH, b"AvgWidth");
+ 
+@@ -573,6 +574,8 @@
+     key!(E, b"E");
+     key!(EARLY_CHANGE, b"EarlyChange");
+     key!(EF, b"EF");
++    key!(EF_OPEN, b"EFOpen");
++    key!(EFF, b"EFF");
+     key!(EMBEDDED_FDFS, b"EmbeddedFDFs");
+     key!(EMBEDDED_FILE, b"EmbeddedFile");
+     key!(EMBEDDED_FILES, b"EmbeddedFiles");
+diff -ruN a/src/object/indirect.rs b/src/object/indirect.rs
+--- a/src/object/indirect.rs
++++ b/src/object/indirect.rs
+@@ -23,10 +23,18 @@
+     T: ObjectLike<'a>,
+ {
+     fn read(r: &mut Reader<'a>, ctx: &ReaderContext<'a>) -> Option<Self> {
++        // An offset may point at white space before the object: Microsoft Print to PDF's all
++        // point at the line feed ending the line before it. qpdf and PDFium read them as sound;
++        // this read failed, and the file was rebuilt by a scan (reported as repaired).
++        r.skip_white_spaces();
+         let mut ctx = ctx.clone();
+         let id = r.read_without_context::<ObjectIdentifier>()?;
+ 
+-        if ctx.parent_chain_contains(&id) {
++        // Patched: cap indirect-object resolution depth as well as cycles so distinct object chains
++        // cannot recurse past the stack.
++        if ctx.parent_chain_contains(&id)
++            || ctx.parent_chain_len() >= crate::reader::MAX_OBJECT_RESOLUTION_DEPTH
++        {
+             return None;
+         }
+ 
+@@ -47,6 +55,7 @@
+     T: Skippable,
+ {
+     fn skip(r: &mut Reader<'_>, _: bool) -> Option<()> {
++        r.skip_white_spaces();
+         r.skip::<ObjectIdentifier>(false)?;
+         r.skip_white_spaces_and_comments();
+         r.skip::<T>(false)?;
+diff -ruN a/src/object/stream.rs b/src/object/stream.rs
+--- a/src/object/stream.rs
++++ b/src/object/stream.rs
+@@ -207,6 +207,11 @@
+ 
+         let data = self.raw_data();
+         let filters_and_params = self.filters_and_params();
++        // Patched: each filter may decode to the limit, so a long chain multiplies the work; no
++        // document seen has more than three.
++        if filters_and_params.filters.len() > 8 {
++            return Err(DecodeFailure::StreamDecode);
++        }
+ 
+         let mut current: Option<FilterResult<'a>> = None;
+ 
+@@ -272,7 +277,11 @@
+         let offset = r.offset();
+         parse_proper(r, &dict).or_else(|| {
+             r.jump(offset);
+-            parse_fallback(r, &dict)
++            let stream = parse_fallback(r, &dict);
++            if stream.is_some() {
++                ctx.xref().note_stream_length(dict.data().as_ptr() as usize);
++            }
++            stream
+         })
+     }
+ }
+diff -ruN a/src/page.rs b/src/page.rs
+--- a/src/page.rs
++++ b/src/page.rs
+@@ -10,13 +10,13 @@
+ use crate::object::dict::keys::*;
+ use crate::object::{MaybeRef, Object};
+ use crate::reader::ReaderContext;
+-use crate::sync::{FxHashSet, OnceLock};
++use crate::object::ObjRef;
++use crate::sync::{Arc, FxHashMap, FxHashSet, Mutex, MutexExt, OnceLock, Weak};
+ use crate::transform::Transform;
+ use crate::util::FloatExt;
+ use crate::xref::XRef;
+ use alloc::vec;
+ use alloc::vec::Vec;
+-use core::ops::Deref;
+ 
+ /// Attributes that can be inherited.
+ #[derive(Debug, Clone)]
+@@ -40,22 +40,78 @@
+ 
+ /// A structure holding the pages of a PDF document.
+ pub struct Pages<'a> {
+-    pages: Vec<Page<'a>>,
+     xref: &'a XRef,
+-}
++    ctx: ReaderContext<'a>,
++    /// The root of a page tree whose `/Count` is trusted: pages are resolved on demand, by
++    /// descending the tree along the kids' counts. `None` when the tree was walked up front.
++    root: Option<Dict<'a>>,
++    /// One slot per page (`/Count` of them), filled on first use.
++    slots: Vec<OnceLock<Option<Page<'a>>>>,
++    /// Every page, from walking the whole tree: up front for a tree whose counts can't be
++    /// trusted, or later when a lookup found them contradicted.
++    walked: OnceLock<Vec<Page<'a>>>,
++    /// Page-tree nodes already read during lookups, by where their dictionary sits in the
++    /// file's bytes (stable, and unique per object; direct and indirect alike).
++    nodes: Mutex<FxHashMap<usize, Arc<Node<'a>>>>,
++    /// Set by `settle`: from then on the pages keep their places.
++    settled: OnceLock<()>,
++}
++
++/// A kid in a page-tree node: an indirect object, or an index into `Node::direct`.
++#[derive(Clone, Copy)]
++enum Kid {
++    Ref(ObjRef),
++    Direct(u32),
++}
++
++/// A page-tree node's kids, read once, so finding a page is a binary search per level.
++struct Node<'a> {
++    kids: Vec<Kid>,
++    direct: Vec<Dict<'a>>,
++    /// Pages up to and including each kid; empty when every kid is a page.
++    ends: Vec<u32>,
++}
++
++/// More pages than this in `/Count` is not believed.
++const MAX_LAZY_PAGES: usize = 1 << 24;
++/// A deeper tree than this is treated as malformed.
++const MAX_TREE_DEPTH: usize = 64;
+ 
+ impl<'a> Pages<'a> {
+-    /// Create a new `Pages` object.
++    /// Create a new `Pages` object. When the root's `/Count` agrees with its kids, no page is
++    /// read until it is asked for (as PDFium and Poppler do); otherwise the whole tree is walked.
+     pub(crate) fn new(
+         pages_dict: &Dict<'a>,
+         ctx: &ReaderContext<'a>,
+         xref: &'a XRef,
+     ) -> Option<Self> {
++        if let Some(count) = trusted_count(pages_dict, ctx, xref) {
++            return Some(Self {
++                xref,
++                ctx: ctx.clone(),
++                root: Some(pages_dict.clone()),
++                slots: (0..count).map(|_| OnceLock::new()).collect(),
++                walked: OnceLock::new(),
++                nodes: Mutex::new(FxHashMap::default()),
++                settled: OnceLock::new(),
++            });
++        }
++
+         let mut pages = vec![];
+         let pages_ctx = PagesContext::new();
+         resolve_pages(pages_dict, &mut pages, pages_ctx, ctx)?;
++        // Walked because the counts couldn't be trusted (not merely a very large tree).
++        if node_count(pages_dict) != Some(pages.len()) {
++            xref.note_page_tree(false);
++        }
++
++        Some(Self::from_walk(pages, ctx, xref))
++    }
+ 
+-        Some(Self { pages, xref })
++    fn from_walk(pages: Vec<Page<'a>>, ctx: &ReaderContext<'a>, xref: &'a XRef) -> Self {
++        let walked = OnceLock::new();
++        let _ = walked.set(pages);
++        Self { xref, ctx: ctx.clone(), root: None, slots: Vec::new(), walked, nodes: Mutex::new(FxHashMap::default()), settled: OnceLock::new() }
+     }
+ 
+     /// Create a new `Pages` object by bruteforce-searching.
+@@ -76,22 +132,273 @@
+         if pages.is_empty() {
+             return None;
+         }
++        xref.note_page_tree(true);
+ 
+-        Some(Self { pages, xref })
++        Some(Self::from_walk(pages, ctx, xref))
+     }
+ 
+     /// Return the xref table (of the document the pages belong to).   
+     pub fn xref(&self) -> &'a XRef {
+         self.xref
+     }
++
++    /// The number of pages. For a lazily read tree this is its `/Count`; it changes only if a
++    /// later lookup finds the tree contradicting its counts (then the whole tree is walked).
++    pub fn len(&self) -> usize {
++        self.walked.get().map_or(self.slots.len(), Vec::len)
++    }
++
++    /// Whether the document has no pages.
++    pub fn is_empty(&self) -> bool {
++        self.len() == 0
++    }
++
++    /// The page at `index`, read on first use.
++    pub fn get(&self, index: usize) -> Option<&Page<'a>> {
++        if let Some(walked) = self.walked.get() {
++            return walked.get(index);
++        }
++        let root = self.root.as_ref()?;
++        let slot = self.slots.get(index)?;
++        match slot.get_or_init(|| self.lookup(root, index)) {
++            Some(page) => Some(page),
++            // The tree contradicts its counts: walk it, as for an untrusted tree.
++            None => self.walk().get(index),
++        }
++    }
++
++    /// Patched: the pages keep their places from now on. Until then (while the document is
++    /// opened, on one thread) a lookup that finds the tree contradicting its counts walks it, and
++    /// the pages are the ones the walk finds; after, a page the counts lead nowhere for is a blank
++    /// page in its place (as PDFium and MuPDF show it), the others where the counts put them. Read
++    /// in parallel, whichever page found the contradiction first renumbered the pages the other
++    /// threads had yet to read: issue22011.pdf's unreadable page 40 dropped out, the pages after
++    /// it read as their neighbours, a different set each run.
++    pub fn settle(&self) {
++        let _ = self.settled.set(());
++    }
++
++    /// Page `index` by the kids' counts; once settled, a blank page where they lead nowhere.
++    fn lookup(&self, root: &Dict<'a>, index: usize) -> Option<Page<'a>> {
++        match self.descend(root, index) {
++            Ok(page) => Some(page),
++            Err(ctx) if self.settled.get().is_some() => Page::new(&Dict::empty(), &ctx, &self.ctx, false),
++            Err(_) => None,
++        }
++    }
++
++    /// Whether every page has been read (`iter` and `resolve_all` then cost nothing).
++    pub fn is_resolved(&self) -> bool {
++        self.walked.get().is_some() || self.slots.iter().all(|s| s.get().is_some())
++    }
++
++    /// Read every page by walking the tree once (cheaper than looking each page up).
++    pub fn resolve_all(&self) {
++        if self.is_resolved() {
++            return;
++        }
++        let Some(root) = &self.root else { return };
++        // The counts followed through the whole tree: the pages a lookup each would find. The
++        // walk below may find others (it reads a page listed twice once: bug_1506.pdf's 4 pages
++        // are 2), so it is no substitute for lookups made already, or to come once settled.
++        let mut pages = vec![];
++        if self.counted(root, PagesContext::new(), 0, &mut pages).is_some() && pages.len() == self.slots.len() {
++            for (slot, page) in self.slots.iter().zip(pages) {
++                let _ = slot.set(Some(page));
++            }
++            return;
++        }
++        if self.settled.get().is_some() {
++            for i in 0..self.slots.len() {
++                let _ = self.get(i);
++            }
++            return;
++        }
++        let mut pages = vec![];
++        let _ = resolve_pages(root, &mut pages, PagesContext::new(), &self.ctx);
++        if pages.len() == self.slots.len() {
++            for (slot, page) in self.slots.iter().zip(pages) {
++                let _ = slot.set(Some(page));
++            }
++        } else {
++            self.xref.note_page_tree(false);
++            let _ = self.walked.set(pages);
++        }
++    }
++
++    /// Every page, in order (reads them all first).
++    pub fn iter(&self) -> impl Iterator<Item = &Page<'a>> + '_ {
++        self.resolve_all();
++        (0..self.len()).filter_map(move |i| self.get(i))
++    }
++
++    fn walk(&self) -> &Vec<Page<'a>> {
++        self.walked.get_or_init(|| {
++            // Only a tree that contradicts its counts is walked here.
++            self.xref.note_page_tree(false);
++            let mut pages = vec![];
++            if let Some(root) = &self.root {
++                let _ = resolve_pages(root, &mut pages, PagesContext::new(), &self.ctx);
++            }
++            pages
++        })
++    }
++
++    fn load_kid(&self, node: &Node<'a>, kid: Kid) -> Option<Dict<'a>> {
++        match kid {
++            Kid::Ref(id) => self.xref.get_with::<Dict<'a>>(id.into(), &self.ctx),
++            Kid::Direct(i) => node.direct.get(i as usize).cloned(),
++        }
++    }
++
++    /// A node's kids and their page counts, read on its first lookup. `None` when a kid's count
++    /// is missing or the kids add up to more than the node's `/Count` allows.
++    fn node(&self, dict: &Dict<'a>) -> Option<Arc<Node<'a>>> {
++        let id = dict.data().as_ptr() as usize;
++        if let Some(n) = self.nodes.get().get(&id) {
++            return Some(n.clone());
++        }
++        let count = node_count(dict)?;
++        let mut node = Node { kids: Vec::new(), direct: Vec::new(), ends: Vec::new() };
++        for kid in dict.get::<Array<'a>>(KIDS)?.raw_iter() {
++            let kid = match kid {
++                MaybeRef::Ref(r) => Kid::Ref(r),
++                MaybeRef::NotRef(o) => {
++                    node.direct.push(o.into_dict().unwrap_or_default());
++                    Kid::Direct(node.direct.len() as u32 - 1)
++                }
++            };
++            node.kids.push(kid);
++        }
++        // As many kids as pages: every kid is a page (checked as each is read).
++        if node.kids.len() != count {
++            let mut end = 0u32;
++            for &kid in &node.kids {
++                // An unreadable kid holds no pages, as in the full walk.
++                end += match self.load_kid(&node, kid) {
++                    Some(d) if is_pages_node(&d) => u32::try_from(node_count(&d)?).ok()?,
++                    Some(_) => 1,
++                    None => 0,
++                };
++                node.ends.push(end);
++            }
++            if end as usize != count {
++                return None;
++            }
++        }
++        let node = Arc::new(node);
++        self.nodes.get().insert(id, node.clone());
++        Some(node)
++    }
++
++    /// Find page `index` by its kids' counts. When the tree contradicts them, the attributes
++    /// inherited down to where it did.
++    fn descend(&self, root: &Dict<'a>, mut index: usize) -> Result<Page<'a>, PagesContext<'a>> {
++        let mut dict = root.clone();
++        let mut ctx = PagesContext::new();
++        for _ in 0..MAX_TREE_DEPTH {
++            // Not `PageTreeFrame::new`: reading `/Kids` scans the whole array, which made each
++            // lookup in a flat 50k-page tree cost 0.3 ms. The node holds the kids already.
++            ctx = inherit(&dict, ctx);
++            let Some(node) = self.node(&dict) else { return Err(ctx) };
++            let (kid, before) = if node.ends.is_empty() {
++                (node.kids.get(index).copied(), 0)
++            } else {
++                let j = node.ends.partition_point(|&e| e as usize <= index);
++                (node.kids.get(j).copied(), if j == 0 { 0 } else { node.ends[j - 1] as usize })
++            };
++            let Some(kid) = kid.and_then(|k| self.load_kid(&node, k)) else { return Err(ctx) };
++            index -= before;
++            if !is_pages_node(&kid) {
++                // A flat node's kid must be a page; any node's leaf is the page asked for.
++                return Page::new(&kid, &ctx, &self.ctx, false).ok_or(ctx);
++            }
++            if node.ends.is_empty() {
++                return Err(ctx);
++            }
++            dict = kid;
++        }
++        Err(ctx)
++    }
++
++    /// Every page under `dict`, in order, as `descend` finds each. `None` where the tree
++    /// contradicts the counts (then each page is looked up on its own).
++    fn counted(&self, dict: &Dict<'a>, ctx: PagesContext<'a>, depth: usize, out: &mut Vec<Page<'a>>) -> Option<()> {
++        if depth == MAX_TREE_DEPTH {
++            return None;
++        }
++        let ctx = inherit(dict, ctx);
++        let node = self.node(dict)?;
++        for &kid in &node.kids {
++            match self.load_kid(&node, kid) {
++                Some(kid) if !is_pages_node(&kid) => out.push(Page::new(&kid, &ctx, &self.ctx, false)?),
++                // In a flat node every kid is a page.
++                _ if node.ends.is_empty() => return None,
++                Some(kid) => self.counted(&kid, ctx.clone(), depth + 1, out)?,
++                // An unreadable kid holds no pages, as `node` counts it.
++                None => {}
++            }
++        }
++        Some(())
++    }
++}
++
++impl<'a> core::ops::Index<usize> for Pages<'a> {
++    type Output = Page<'a>;
++
++    fn index(&self, index: usize) -> &Self::Output {
++        self.get(index).expect("page index out of range")
++    }
++}
++
++/// The attributes a page-tree node passes down to its pages.
++fn inherit<'a>(dict: &Dict<'a>, mut ctx: PagesContext<'a>) -> PagesContext<'a> {
++    ctx.media_box = dict.get::<Rect>(MEDIA_BOX).or(ctx.media_box);
++    ctx.crop_box = dict.get::<Rect>(CROP_BOX).or(ctx.crop_box);
++    ctx.rotate = dict.get::<i32>(ROTATE).or(ctx.rotate);
++    if let Some(resources) = dict.get::<Dict<'a>>(RESOURCES) {
++        ctx.resources = resources;
++    }
++    ctx
++}
++
++fn is_pages_node(dict: &Dict<'_>) -> bool {
++    dict.get::<Name<'_>>(TYPE).as_deref() == Some(PAGES)
+ }
+ 
+-impl<'a> Deref for Pages<'a> {
+-    type Target = [Page<'a>];
++fn node_count(dict: &Dict<'_>) -> Option<usize> {
++    usize::try_from(dict.get::<i64>(COUNT)?).ok()
++}
+ 
+-    fn deref(&self) -> &Self::Target {
+-        &self.pages
++/// The root's `/Count`, when it is believable and its kids' counts add up to it.
++fn trusted_count<'a>(root: &Dict<'a>, ctx: &ReaderContext<'a>, xref: &'a XRef) -> Option<usize> {
++    let count = node_count(root)?;
++    if count == 0 || count > MAX_LAZY_PAGES || count > xref.len() {
++        return None;
+     }
++    let kids = root.get::<Array<'a>>(KIDS)?;
++    // A flat tree (every kid a page) is checked page by page as it is read.
++    if kids.raw_iter().count() == count {
++        return Some(count);
++    }
++    let mut n_kids = 0;
++    let mut sum = 0usize;
++    for kid in kids.raw_iter() {
++        n_kids += 1;
++        if n_kids > count {
++            return None;
++        }
++        let dict = match kid {
++            MaybeRef::Ref(id) => xref.get_with::<Dict<'a>>(id.into(), ctx),
++            MaybeRef::NotRef(object) => object.into_dict(),
++        };
++        sum += match &dict {
++            Some(d) if is_pages_node(d) => node_count(d)?,
++            Some(_) => 1,
++            None => 0,
++        };
++    }
++    (sum == count).then_some(count)
+ }
+ 
+ struct PageTreeFrame<'a> {
+@@ -191,7 +498,10 @@
+     media_box: Rect,
+     crop_box: Rect,
+     rotation: Rotation,
+-    page_streams: OnceLock<Option<Vec<u8>>>,
++    page_streams: OnceLock<Option<Arc<Vec<u8>>>>,
++    /// Patched: the decoded content stream, shared by the page and its detached copies while
++    /// one of them holds it.
++    shared: Arc<Mutex<Weak<Vec<u8>>>>,
+     resources: Resources<'a>,
+     ctx: ReaderContext<'a>,
+ }
+@@ -209,7 +519,7 @@
+             return None;
+         }
+ 
+-        let media_box = dict.get::<Rect>(MEDIA_BOX).or(ctx.media_box).unwrap_or(A4);
++        let media_box = dict.get::<Rect>(MEDIA_BOX).or(ctx.media_box).unwrap_or(LETTER);
+ 
+         let crop_box = dict
+             .get::<Rect>(CROP_BOX)
+@@ -240,11 +550,28 @@
+             crop_box,
+             rotation,
+             page_streams: OnceLock::new(),
++            shared: Arc::new(Mutex::new(Weak::new())),
+             resources,
+             ctx: reader_ctx.clone(),
+         })
+     }
+ 
++    /// Patched: a copy of the page that doesn't keep the page's cached content stream, so
++    /// whole-document passes don't hold every page's decoded content. Copies alive at the same
++    /// time (one per rendering thread) share one decoded stream.
++    pub fn detached(&self) -> Page<'a> {
++        Page {
++            inner: self.inner.clone(),
++            media_box: self.media_box,
++            crop_box: self.crop_box,
++            rotation: self.rotation,
++            page_streams: OnceLock::new(),
++            shared: self.shared.clone(),
++            resources: self.resources.clone(),
++            ctx: self.ctx.clone(),
++        }
++    }
++
+     fn operations_impl(&self) -> Option<UntypedIter<'_>> {
+         let stream = self.page_stream()?;
+         let iter = UntypedIter::new(stream);
+@@ -254,36 +581,49 @@
+ 
+     /// Return the decoded content stream of the page.
+     pub fn page_stream(&self) -> Option<&[u8]> {
++        self.page_streams
++            .get_or_init(|| {
++                // Patched: decoded once while a copy holds it (the others wait for it).
++                let mut shared = self.shared.get();
++                if let Some(data) = shared.upgrade() {
++                    return Some(data);
++                }
++                let data = Arc::new(self.decode_contents()?);
++                *shared = Arc::downgrade(&data);
++                Some(data)
++            })
++            .as_deref()
++            .map(|d| d.as_slice())
++    }
++
++    fn decode_contents(&self) -> Option<Vec<u8>> {
+         let convert_single = |s: Stream<'_>| {
+             let data = s.decoded_data().ok()?;
+             Some(data.into_owned())
+         };
+ 
+-        self.page_streams
+-            .get_or_init(|| {
+-                if let Some(stream) = self.inner.get::<Stream<'_>>(CONTENTS) {
+-                    convert_single(stream)
+-                } else if let Some(array) = self.inner.get::<Array<'_>>(CONTENTS) {
+-                    let streams = array
+-                        .raw_iter()
+-                        .filter_map(|item| item.resolve(&self.ctx)?.into_stream())
+-                        .flat_map(convert_single);
+-
+-                    let mut collected = vec![];
+-
+-                    for stream in streams {
+-                        collected.extend(stream);
+-                        // Streams must have at least one whitespace in-between.
+-                        collected.push(b' ');
+-                    }
++        if let Some(stream) = self.inner.get::<Stream<'_>>(CONTENTS) {
++            convert_single(stream)
++        } else if let Some(array) = self.inner.get::<Array<'_>>(CONTENTS) {
++            let streams: Vec<_> = array
++                .raw_iter()
++                .filter_map(|item| item.resolve(&self.ctx)?.into_stream())
++                .filter_map(convert_single)
++                .collect();
++
++            // Patched: one buffer of the final size (growing one left a copy per doubling).
++            let mut collected = Vec::with_capacity(streams.iter().map(|s| s.len() + 1).sum());
++
++            for stream in streams {
++                collected.extend_from_slice(&stream);
++                // Streams must have at least one whitespace in-between.
++                collected.push(b' ');
++            }
+ 
+-                    Some(collected)
+-                } else {
+-                    None
+-                }
+-            })
+-            .as_ref()
+-            .map(|d| d.as_slice())
++            Some(collected)
++        } else {
++            None
++        }
+     }
+ 
+     /// Get the resources of the page.
+@@ -312,13 +652,13 @@
+     }
+ 
+     /// Return the base dimensions of the page (same as `intersected_crop_box`, but with special
+-    /// handling applied for zero-area pages).
++    /// handling applied for zero-area pages: US Letter, as for a missing media box).
+     pub fn base_dimensions(&self) -> (f32, f32) {
+         let crop_box = self.intersected_crop_box();
+ 
+         if (crop_box.width() as f32).is_nearly_zero() || (crop_box.height() as f32).is_nearly_zero()
+         {
+-            (A4.width() as f32, A4.height() as f32)
++            (LETTER.width() as f32, LETTER.height() as f32)
+         } else {
+             (
+                 crop_box.width().max(1.0) as f32,
+@@ -495,6 +835,15 @@
+     y1: 297.0 * POINTS_PER_MM,
+ };
+ 
++/// The dimension of a US Letter page: what a page without a usable media box gets, as in
++/// PDFium, pdf.js and Poppler.
++pub const LETTER: Rect = Rect {
++    x0: 0.0,
++    y0: 0.0,
++    x1: 8.5 * POINTS_PER_INCH,
++    y1: 11.0 * POINTS_PER_INCH,
++};
++
+ pub(crate) mod cached {
+     use crate::page::Pages;
+     use crate::reader::ReaderContext;
+@@ -537,7 +886,51 @@
+         }
+ 
+         pub(crate) fn get(&self) -> &Pages<'_> {
+-            &self.pages
++            // SAFETY: as in `new`: the 'static stands for the borrow of `_xref`, which lives
++            // as long as `self`. `Pages` is invariant in its lifetime (its pages sit in
++            // `OnceLock`s), so shortening it needs this cast rather than plain subtyping.
++            unsafe { core::mem::transmute::<&Pages<'static>, &Pages<'_>>(&self.pages) }
+         }
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use crate::pdf::Pdf;
++
++    /// A one-page PDF (Catalog 1, Pages 2, Page 3) whose page dictionary has `page` added.
++    pub(crate) fn one_page(page: &str) -> Vec<u8> {
++        let objs = [
++            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
++            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
++            format!("<< /Type /Page /Parent 2 0 R {page} >>"),
++        ];
++        let mut out = b"%PDF-1.7\n".to_vec();
++        let mut offsets = vec![];
++        for (i, o) in objs.iter().enumerate() {
++            offsets.push(out.len());
++            out.extend_from_slice(format!("{} 0 obj\n{o}\nendobj\n", i + 1).as_bytes());
++        }
++        let xref = out.len();
++        out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f\r\n", objs.len() + 1).as_bytes());
++        for o in offsets {
++            out.extend_from_slice(format!("{o:010} 00000 n\r\n").as_bytes());
++        }
++        out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF", objs.len() + 1).as_bytes());
++        out
++    }
++
++    #[test]
++    fn missing_media_box_is_letter() {
++        let pdf = Pdf::new(one_page("")).unwrap();
++        assert_eq!(pdf.pages()[0].render_dimensions(), (612.0, 792.0));
++    }
++
++    #[test]
++    fn zero_area_media_box_is_letter() {
++        let pdf = Pdf::new(one_page("/MediaBox [0 0 0 0]")).unwrap();
++        assert_eq!(pdf.pages()[0].render_dimensions(), (612.0, 792.0));
++        let pdf = Pdf::new(one_page("/MediaBox [0 0 200 300]")).unwrap();
++        assert_eq!(pdf.pages()[0].render_dimensions(), (200.0, 300.0));
++    }
++}
+diff -ruN a/src/pdf.rs b/src/pdf.rs
+--- a/src/pdf.rs
++++ b/src/pdf.rs
+@@ -6,6 +6,7 @@
+ use crate::page::cached::CachedPages;
+ use crate::reader::Reader;
+ use crate::sync::Arc;
++pub use crate::xref::Repair;
+ use crate::xref::{XRef, XRefError, fallback, root_xref};
+ 
+ pub use crate::crypto::DecryptionError;
+@@ -68,6 +69,49 @@
+         })
+     }
+ 
++    /// This document with `overlay`'s objects in place of (or beside) the file's: an edit,
++    /// shown without writing the file. The bytes and parsed cross-reference data are shared.
++    pub fn with_overlay(&self, overlay: crate::xref::Overlay) -> Result<Self, LoadPdfError> {
++        let xref = Arc::new(self.xref.with_overlay(overlay).ok_or(LoadPdfError::Invalid)?);
++        let pages = CachedPages::new(xref.clone()).ok_or(LoadPdfError::Invalid)?;
++        Ok(Self { xref, header_version: self.header_version, pages, data: self.data.clone() })
++    }
++
++    /// What reading the file has needed repairing so far, in memory ([`Repair`]): none for a
++    /// sound file. Repairs found by reading an object are listed once it has been read.
++    pub fn repairs(&self) -> Vec<Repair> {
++        self.xref.repairs()
++    }
++
++    /// Whether the document is encrypted: its strings and streams are decrypted as they're read
++    /// (with the password given, or the empty one). True also when the file was read repaired.
++    pub fn is_encrypted(&self) -> bool {
++        self.xref.is_encrypted()
++    }
++
++    /// Patched (ours): the standard security handler's permissions integer (`/P`), `None`
++    /// without encryption. Its low 16 bits are the permissions (ISO 32000-2 Table 22).
++    pub fn permissions(&self) -> Option<u32> {
++        self.xref.permissions()
++    }
++
++    /// Patched: whether it was opened with the owner password, which lifts its restrictions.
++    /// Told for AES-256 (revisions 5 and 6); older revisions open with the user password only.
++    pub fn opened_with_owner_password(&self) -> bool {
++        self.xref.opened_with_owner_password()
++    }
++
++    /// Patched (ours): the file encryption key, the same whichever password opened it: what the
++    /// recovery journal of an encrypted document is sealed with. None without encryption.
++    pub fn file_key(&self) -> Option<&[u8]> {
++        self.xref.file_key()
++    }
++
++    /// Patched (ours): `opened_with_owner_password`, under the name the media policy reads.
++    pub fn is_owner_authenticated(&self) -> bool {
++        self.opened_with_owner_password()
++    }
++
+     /// Return the number of objects present in the PDF file.
+     pub fn len(&self) -> usize {
+         self.xref.len()
+@@ -169,7 +213,11 @@
+ 
+     #[test]
+     fn pdf_version_header() {
+-        let data = std::fs::read("../tests/pdfs/other/version_header.pdf").unwrap();
++        // hayro's own test files, which aren't vendored: skipped without them.
++        let Ok(data) = std::fs::read("../tests/pdfs/other/version_header.pdf") else {
++            eprintln!("skipped: ../tests/pdfs/other/version_header.pdf isn't here");
++            return;
++        };
+         let pdf = Pdf::new(data).unwrap();
+ 
+         assert_eq!(pdf.version(), PdfVersion::Pdf17);
+@@ -177,7 +225,11 @@
+ 
+     #[test]
+     fn pdf_version_catalog() {
+-        let data = std::fs::read("../tests/pdfs/other/version_catalog.pdf").unwrap();
++        // hayro's own test files, which aren't vendored: skipped without them.
++        let Ok(data) = std::fs::read("../tests/pdfs/other/version_catalog.pdf") else {
++            eprintln!("skipped: ../tests/pdfs/other/version_catalog.pdf isn't here");
++            return;
++        };
+         let pdf = Pdf::new(data).unwrap();
+ 
+         assert_eq!(pdf.version(), PdfVersion::Pdf17);
+diff -ruN a/src/reader.rs b/src/reader.rs
+--- a/src/reader.rs
++++ b/src/reader.rs
+@@ -130,6 +130,11 @@
+     }
+ }
+ 
++/// Patched: cap the indirect-object resolution chain depth. The cycle check stops repeats, but a
++/// chain of distinct indirect objects (e.g. Type 3 `/Functions`) otherwise recurses until the
++/// stack overflows and copies an ever-growing `parent_chain` on every hop.
++pub(crate) const MAX_OBJECT_RESOLUTION_DEPTH: usize = 256;
++
+ #[derive(Clone, Debug)]
+ struct ReaderContextData<'a> {
+     xref: &'a XRef,
+@@ -166,6 +171,11 @@
+         })
+     }
+ 
++    /// Whether this is a dummy context (no xref, no decryption).
++    pub(crate) fn is_dummy(&self) -> bool {
++        matches!(self.0, ReaderContextInner::Dummy { .. })
++    }
++
+     pub(crate) fn dummy_ref() -> &'static Self {
+         &Self(ReaderContextInner::Dummy {
+             in_content_stream: true,
+@@ -236,6 +246,14 @@
+         }
+     }
+ 
++    #[inline]
++    pub(crate) fn parent_chain_len(&self) -> usize {
++        match &self.0 {
++            ReaderContextInner::Shared(inner) => inner.parent_chain.len(),
++            ReaderContextInner::Dummy { .. } => 0,
++        }
++    }
++
+     #[inline]
+     pub(crate) fn parent_chain_push(&mut self, id: ObjectIdentifier) {
+         match &mut self.0 {
+diff -ruN a/src/repair_tests.rs b/src/repair_tests.rs
+--- a/src/repair_tests.rs
++++ b/src/repair_tests.rs
+@@ -0,0 +1,95 @@
++//! `Pdf::repairs`: what reading a damaged file needed, and nothing for a sound one.
++
++use crate::object::{ObjectIdentifier, Stream};
++use crate::{Pdf, Repair};
++
++/// A two-page file; `length` is the content stream's `/Length`, `count` the tree's `/Count`.
++fn file(length: usize, count: usize, good_startxref: bool) -> Vec<u8> {
++    let objs = [
++        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
++        format!("<< /Type /Pages /Kids [3 0 R 4 0 R] /Count {count} >>"),
++        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 5 0 R >>".to_string(),
++        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>".to_string(),
++        format!("<< /Length {length} >>\nstream\n0 0 m 10 10 l S\nendstream"),
++    ];
++    let mut out = b"%PDF-1.7\n".to_vec();
++    let mut offsets = Vec::new();
++    for (i, o) in objs.iter().enumerate() {
++        offsets.push(out.len());
++        out.extend_from_slice(format!("{} 0 obj\n{o}\nendobj\n", i + 1).as_bytes());
++    }
++    let xref = out.len();
++    out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f\r\n", objs.len() + 1).as_bytes());
++    for o in offsets {
++        out.extend_from_slice(format!("{o:010} 00000 n\r\n").as_bytes());
++    }
++    let start = if good_startxref { xref } else { xref / 2 };
++    out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n", objs.len() + 1).as_bytes());
++    out
++}
++
++fn content(pdf: &Pdf) -> Option<Stream<'_>> {
++    pdf.xref().get::<Stream<'_>>(ObjectIdentifier::new(5, 0))
++}
++
++#[test]
++fn a_sound_file_needs_none() {
++    let pdf = Pdf::new(file(15, 2, true)).unwrap();
++    assert!(content(&pdf).is_some());
++    assert_eq!(pdf.pages().len(), 2);
++    assert_eq!(pdf.repairs(), vec![]);
++}
++
++#[test]
++fn a_broken_xref_is_rebuilt() {
++    let pdf = Pdf::new(file(15, 2, false)).unwrap();
++    assert_eq!(pdf.pages().len(), 2);
++    assert!(matches!(pdf.repairs().as_slice(), [Repair::XrefRebuilt { objects }] if *objects >= 5), "{:?}", pdf.repairs());
++}
++
++#[test]
++fn a_wrong_stream_length_is_noted_once_read() {
++    let pdf = Pdf::new(file(9, 2, true)).unwrap();
++    assert_eq!(pdf.repairs(), vec![], "nothing is read at open");
++    assert_eq!(content(&pdf).unwrap().raw_data().as_ref(), b"0 0 m 10 10 l S");
++    let _ = content(&pdf);
++    assert_eq!(pdf.repairs(), vec![Repair::StreamLength { count: 1 }]);
++}
++
++#[test]
++fn a_lost_end_is_noted() {
++    // The file's end is gone; an earlier section (with its own startxref) remains.
++    let mut data = file(15, 2, true);
++    data.extend_from_slice(b"% the next update was here, and its trailer\n");
++    data.extend(std::iter::repeat_n(b'%', 2048));
++    data.push(b'\n');
++    let pdf = Pdf::new(data).unwrap();
++    assert_eq!(pdf.pages().len(), 2);
++    assert_eq!(pdf.repairs(), vec![Repair::Truncated]);
++}
++
++#[test]
++fn a_page_tree_with_wrong_counts_is_walked() {
++    let pdf = Pdf::new(file(15, 5, true)).unwrap();
++    assert_eq!(pdf.pages().len(), 2);
++    assert_eq!(pdf.repairs(), vec![Repair::PageTree { searched: false }]);
++}
++
++/// One page, encrypted (RC4, no password needed to open it).
++const ENCRYPTED: &[u8] = b"%PDF-1.7\n%\xc3\xa2\xc3\xa3\xc3\x8f\xc3\x93\n1 0 obj\n<</Pages 2 0 R/Type/Catalog>>\nendobj\n2 0 obj\n<</Count 1/Kids[3 0 R]/Type/Pages>>\nendobj\n3 0 obj\n<</MediaBox[0 0 200 200]/Parent 2 0 R/Type/Page>>\nendobj\n4 0 obj\n<</Filter/Standard/P -4/O<77B8FB098022D3AB34237EA5643C08710EA5123FC5F88BF993A68CCA5F12B40F>/U<DFFC8B03B014C66ABF1A8DBEC4A1D87E00000000000000000000000000000000>/Length 128/V 2/R 3>>\nendobj\nxref\n0 5\n0000000000 65535 f\r\n0000000019 00000 n\r\n0000000064 00000 n\r\n0000000115 00000 n\r\n0000000180 00000 n\r\ntrailer\n<</Root 1 0 R/Encrypt 4 0 R/ID[<896E97EE51DE64A210CE39BE73848DB1> <6D84CC4B802603D6F12D40B996066E6E>]/Size 5>>\nstartxref\n376\n%%EOF\n";
++
++#[test]
++fn encryption_is_known_also_when_repaired() {
++    assert!(!Pdf::new(file(15, 2, true)).unwrap().is_encrypted());
++    let pdf = Pdf::new(ENCRYPTED.to_vec()).unwrap();
++    assert!(pdf.is_encrypted());
++    assert_eq!(pdf.repairs(), vec![]);
++    // startxref pointing at the start of the file: the table is rebuilt by scanning.
++    let at = ENCRYPTED.windows(9).rposition(|w| w == b"startxref").unwrap();
++    let mut broken = ENCRYPTED[..at].to_vec();
++    broken.extend_from_slice(b"startxref\n9\n%%EOF\n");
++    let pdf = Pdf::new(broken).unwrap();
++    assert!(matches!(pdf.repairs().as_slice(), [Repair::XrefRebuilt { .. }]));
++    assert!(pdf.is_encrypted());
++    assert_eq!(pdf.pages().len(), 1);
++}
+diff -ruN a/src/sync.rs b/src/sync.rs
+--- a/src/sync.rs
++++ b/src/sync.rs
+@@ -21,6 +21,12 @@
+ pub(crate) use alloc::rc::Rc as Arc;
+ 
+ #[cfg(feature = "std")]
++pub(crate) use std::sync::Weak;
++
++#[cfg(not(feature = "std"))]
++pub(crate) use alloc::rc::Weak;
++
++#[cfg(feature = "std")]
+ pub(crate) use std::sync::OnceLock;
+ 
+ #[cfg(not(feature = "std"))]
+diff -ruN a/src/xref.rs b/src/xref.rs
+--- a/src/xref.rs
++++ b/src/xref.rs
+@@ -18,7 +18,7 @@
+ use crate::pdf::PdfVersion;
+ use crate::reader::Reader;
+ use crate::reader::{Readable, ReaderContext, ReaderExt};
+-use crate::sync::{Arc, FxHashMap, RwLock, RwLockExt};
++use crate::sync::{Arc, FxHashMap, FxHashSet, Mutex, MutexExt, RwLock, RwLockExt};
+ use crate::trivia::is_white_space_character;
+ use crate::util::findr_needle;
+ use crate::{PdfData, object};
+@@ -45,13 +45,22 @@
+     let trailer =
+         populate_xref_impl(data.as_ref(), xref_pos, &mut xref_map).ok_or(XRefError::Unknown)?;
+ 
+-    XRef::new(
++    let xref = XRef::new(
+         data.clone(),
+         xref_map,
+         XRefInput::TrailerDictData(trailer),
+         false,
+         password,
+-    )
++    )?;
++    // The last `startxref` belongs in the file's last 1024 bytes; one further back means the
++    // end is missing, and the file was read from an earlier section.
++    let bytes = data.as_ref();
++    if findr_needle(bytes, b"startxref").is_some_and(|p| p + 1024 < bytes.len()) {
++        if let Inner::Some(r) = &xref.0 {
++            *r.noted.truncated.get() = true;
++        }
++    }
++    Ok(xref)
+ }
+ 
+ /// Try to manually parse the PDF to build an xref table and trailer dictionary.
+@@ -71,7 +80,7 @@
+ 
+ fn fallback_xref_map_inner<'a>(
+     data: &'a PdfData,
+-    mut dummy_ctx: ReaderContext<'a>,
++    dummy_ctx: ReaderContext<'a>,
+     recurse: bool,
+     password: &[u8],
+ ) -> (XrefMap, Option<XRefInput<'a>>) {
+@@ -79,101 +88,58 @@
+     let mut trailer_dicts = vec![];
+     let mut root_ref = None;
+ 
+-    let mut r = Reader::new(data.as_ref());
+-
++    // Scan the file (in parallel chunks when it is big and nothing needs decrypting), then
++    // replay what was found in file order: the same map the single scan builds.
++    let bytes: &'a [u8] = data.as_ref();
++    let chunks = scan_chunks(bytes, &dummy_ctx);
++    // Size the map once: growing it to 334k entries was a third of a rebuild.
++    let found: usize = chunks
++        .iter()
++        .flat_map(|(events, _)| events)
++        .map(|(_, e)| match e {
++            ScanEvent::Object(_) => 1,
++            ScanEvent::ObjStm(entries) => entries.len(),
++            _ => 0,
++        })
++        .sum();
++    xref_map.reserve(found.min(MAX_RESERVE));
+     let mut last_obj_num = None;
+-
+-    loop {
+-        let cur_pos = r.offset();
+-
+-        let mut old_r = r.clone();
+-
+-        // First try to check if we have an object identifier.
+-        if r.peek_byte().is_some_and(|b: u8| b.is_ascii_digit()) {
+-            if let Some(obj_id) = r.read::<ObjectIdentifier>(&dummy_ctx) {
+-                let mut cloned = r.clone();
+-                // Check that the object following it is actually valid before inserting it.
+-                cloned.skip_white_spaces_and_comments();
+-                if cloned.skip::<Object<'_>>(false).is_some() {
+-                    xref_map.insert(obj_id, EntryType::Normal(cur_pos));
++    let mut covered = 0;
++    for (events, stop) in chunks {
++        for (pos, event) in events {
++            // The previous chunk's scan ran past this chunk's start: it already saw these.
++            if pos < covered {
++                continue;
++            }
++            match event {
++                ScanEvent::Object(obj_id) => {
++                    xref_map.insert(obj_id, EntryType::Normal(pos));
+                     last_obj_num = Some(obj_id);
+-                    dummy_ctx.set_obj_number(obj_id);
+                 }
+-            } else {
+-                // There must be a white space before the next object number.
+-                r.forward_while(|b| !is_white_space_character(b));
+-            }
+-        } else {
+-            // Then, try to check whether we have a dictionary, in particular a trailer
+-            // dictionary.
+-            let mut probe_reader = r.clone();
+-            if r.peek_bytes(2).is_some_and(|b| b == b"<<")
+-                && let Some(probe) =
+-                    { probe_dict(&mut probe_reader, &dummy_ctx, Some(b"<<"), b">>") }
+-            {
+-                r = probe_reader;
+-                if probe.has_root || probe.has_type {
+-                    let mut dict_reader = Reader::new(probe.data);
+-                    if let Some(dict) = dict_reader.read_with_context::<Dict<'_>>(&dummy_ctx) {
+-                        if probe.has_root && dict.contains_key(ROOT) {
+-                            trailer_dicts.push(dict.clone());
+-                        }
+-
+-                        if dict
+-                            .get::<Name<'_>>(TYPE)
+-                            .is_some_and(|n| n.as_str() == "Catalog")
+-                        {
+-                            root_ref = last_obj_num;
+-                        }
+-
+-                        if dict.get::<Name<'_>>(TYPE).as_deref() == Some(b"ObjStm")
+-                            && {
+-                                let mut after_dict = r.clone();
+-                                after_dict.skip_white_spaces_and_comments();
+-                                after_dict.forward_tag(b"stream").is_some()
+-                            }
+-                            && let Some(stream) = old_r.read::<Stream<'_>>(&dummy_ctx)
+-                            && let Some(last_obj_num) = last_obj_num
+-                            && let Some(obj_stream) = ObjectStream::new(&stream)
+-                        {
+-                            for (idx, (obj_num, offset)) in obj_stream.offsets.iter().enumerate() {
+-                                if offset.is_none() {
+-                                    continue;
+-                                }
+-
+-                                let id = ObjectIdentifier::new(*obj_num, 0);
+-                                // If we already found an entry for that object number that was not
+-                                // inside an object stream. Somewhat arbitrary and maybe
+-                                // we can do better, but that seems to work for the current
+-                                // set of tests.
+-                                if xref_map
+-                                    .get(&id)
+-                                    .is_none_or(|e| !matches!(e, &EntryType::Normal(_)))
+-                                {
+-                                    xref_map.insert(
+-                                        id,
+-                                        EntryType::ObjStream(last_obj_num.obj_number, idx as u32),
+-                                    );
++                ScanEvent::Trailer(dict) => trailer_dicts.push(dict),
++                ScanEvent::Catalog => root_ref = last_obj_num,
++                ScanEvent::ObjStm(entries) => {
++                    let Some(last_obj_num) = last_obj_num else { continue };
++                    for (obj_num, idx) in entries {
++                        let id = ObjectIdentifier::new(obj_num, 0);
++                        // If we already found an entry for that object number that was not
++                        // inside an object stream. Somewhat arbitrary and maybe
++                        // we can do better, but that seems to work for the current
++                        // set of tests.
++                        let entry = EntryType::ObjStream(last_obj_num.obj_number, idx);
++                        xref_map
++                            .entry(id)
++                            .and_modify(|e| {
++                                if !matches!(e, EntryType::Normal(_)) {
++                                    *e = entry;
+                                 }
+-                            }
+-                        }
++                            })
++                            .or_insert(entry);
+                     }
+                 }
+-            } else {
+-                // We can skip everything until the next white space character,
+-                // as there cannot possibly be any new dictionary/object identifier
+-                // until then.
+-                let old_pos = r.offset;
+-                r.forward_while(|b| !is_white_space_character(b));
+-                if r.offset == old_pos {
+-                    r.read_byte();
+-                }
+             }
+         }
+-
+-        if r.at_end() {
+-            break;
+-        }
++        covered = covered.max(stop);
+     }
+ 
+     // Try to choose the right trailer dict by doing basic validation.
+@@ -268,6 +234,66 @@
+ 
+ const DUMMY_XREF: XRef = XRef(Inner::Dummy);
+ 
++/// Objects that replace or add to a file's (an edit shown without writing the file): their
++/// bytes, `N G obj ... endobj` one after another, unencrypted, and where each one starts.
++#[derive(Debug, Default, Clone)]
++pub struct Overlay {
++    /// The objects' bytes.
++    pub data: Vec<u8>,
++    /// Each object and the offset in `data` where it starts.
++    pub objects: Vec<(ObjectIdentifier, usize)>,
++}
++
++#[derive(Debug)]
++struct OverlayRepr {
++    data: Vec<u8>,
++    map: FxHashMap<ObjectIdentifier, usize>,
++}
++
++/// Something a damaged file needed for it to be read ([`crate::Pdf::repairs`]). The file itself
++/// is untouched: the repair is in memory. A repair that comes from reading an object (a stream,
++/// an object stream) is noted when that object is first read, so the list can grow as more of
++/// the file is read.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++#[non_exhaustive]
++pub enum Repair {
++    /// The cross-reference data didn't lead to the objects: `objects` were found by scanning the
++    /// file.
++    XrefRebuilt {
++        /// How many objects the scan found.
++        objects: usize,
++    },
++    /// Streams whose `/Length` was wrong: their data was taken up to `endstream`.
++    StreamLength {
++        /// How many such streams have been read.
++        count: usize,
++    },
++    /// The page tree's counts didn't match its pages, which were found by walking it, or, when
++    /// `searched`, by searching the file for page objects (there was no usable tree).
++    PageTree {
++        /// Whether the pages were found by searching rather than walking.
++        searched: bool,
++    },
++    /// Object streams that couldn't be read: the objects stored in them are missing.
++    ObjectStream {
++        /// How many such object streams have been met.
++        count: usize,
++    },
++    /// The file doesn't end with its last cross-reference section (no `startxref` in its last
++    /// 1024 bytes): it was read from an earlier one, so later updates may be missing.
++    Truncated,
++}
++
++/// Repairs noted while reading (`Repair`): each stream or object stream once.
++#[derive(Debug, Default)]
++struct Noted {
++    streams: Mutex<FxHashSet<usize>>,
++    object_streams: Mutex<FxHashSet<u32>>,
++    /// 0: no repair, 1: walked, 2: searched.
++    page_tree: Mutex<u8>,
++    truncated: Mutex<bool>,
++}
++
+ /// An xref table.
+ #[derive(Debug, Clone)]
+ pub struct XRef(Inner);
+@@ -288,18 +314,21 @@
+         let mut xref = Self(Inner::Some(Arc::new(SomeRepr {
+             data: Arc::new(Data::new(data)),
+             map: Arc::new(RwLock::new(MapRepr { xref_map, repaired })),
++            noted: Arc::new(Noted::default()),
+             decryptor: Arc::new(Decryptor::None),
++            permissions: None,
+             has_ocgs: false,
+             metadata: Arc::new(Metadata::default()),
+             trailer_data,
+             password: password.to_vec(),
++            overlay: None,
+         })));
+ 
+         // We read the trailer twice, once to determine the encryption used and then a second
+         // time to resolve the catalog dictionary, etc. This allows us to support catalog dictionaries
+         // that are stored in an encrypted object stream.
+ 
+-        let decryptor = {
++        let (decryptor, permissions) = {
+             match input {
+                 XRefInput::TrailerDictData(trailer_dict_data) => {
+                     let mut r = Reader::new(trailer_dict_data);
+@@ -310,7 +339,7 @@
+ 
+                     get_decryptor(&trailer_dict, password)?
+                 }
+-                XRefInput::RootRef(_) => Decryptor::None,
++                XRefInput::RootRef(_) => (Decryptor::None, None),
+             }
+         };
+ 
+@@ -319,6 +348,7 @@
+             Inner::Some(r) => {
+                 let mutable = Arc::make_mut(r);
+                 mutable.decryptor = Arc::new(decryptor.clone());
++                mutable.permissions = permissions;
+             }
+         }
+ 
+@@ -372,6 +402,7 @@
+                 let mutable = Arc::make_mut(r);
+                 mutable.trailer_data = trailer_data;
+                 mutable.decryptor = Arc::new(decryptor);
++                mutable.permissions = permissions;
+                 mutable.has_ocgs = has_ocgs;
+                 mutable.metadata = Arc::new(metadata);
+             }
+@@ -384,6 +415,29 @@
+         &DUMMY_XREF
+     }
+ 
++    /// This table with `overlay`'s objects in place of (or beside) the file's. The file's
++    /// bytes, entries and decoded object streams are shared, not copied. The catalog may be one
++    /// of the objects, so the page tree and layers are looked up again.
++    pub(crate) fn with_overlay(&self, overlay: Overlay) -> Option<XRef> {
++        let Inner::Some(r) = &self.0 else { return None };
++        let mut repr = SomeRepr::clone(r);
++        repr.overlay = Some(Arc::new(OverlayRepr { data: overlay.data, map: overlay.objects.into_iter().collect() }));
++        let mut xref = XRef(Inner::Some(Arc::new(repr)));
++        let (pages_ref, has_ocgs, version) = {
++            let root = xref.get::<Dict<'_>>(xref.root_id())?;
++            let pages: ObjectIdentifier = root.get_ref(PAGES)?.into();
++            let version = root.get::<Name<'_>>(VERSION).and_then(|v| PdfVersion::from_bytes(v.deref()));
++            (pages, root.get::<Dict<'_>>(OCPROPERTIES).is_some(), version)
++        };
++        if let Inner::Some(r) = &mut xref.0 {
++            let m = Arc::make_mut(r);
++            m.trailer_data.pages_ref = pages_ref;
++            m.trailer_data.version = version.or(m.trailer_data.version);
++            m.has_ocgs = has_ocgs;
++        }
++        Some(xref)
++    }
++
+     pub(crate) fn len(&self) -> usize {
+         match &self.0 {
+             Inner::Dummy => 0,
+@@ -391,6 +445,82 @@
+         }
+     }
+ 
++    /// Whether the file's strings and streams are decrypted as they're read (the trailer names a
++    /// security handler that's in use), also when the cross-reference data was rebuilt.
++    pub fn is_encrypted(&self) -> bool {
++        match &self.0 {
++            Inner::Dummy => false,
++            Inner::Some(r) => !matches!(r.decryptor.as_ref(), Decryptor::None),
++        }
++    }
++
++    /// Patched (ours): the standard security handler's permissions integer (`/P`), `None`
++    /// without encryption. Its low 16 bits are the permissions (ISO 32000-2 Table 22).
++    pub fn permissions(&self) -> Option<u32> {
++        match &self.0 {
++            Inner::Dummy => None,
++            Inner::Some(r) => r.permissions,
++        }
++    }
++
++    /// Patched: whether it was opened with the owner password (AES-256 only; see `Decryptor`).
++    pub fn opened_with_owner_password(&self) -> bool {
++        match &self.0 {
++            Inner::Dummy => false,
++            Inner::Some(r) => r.decryptor.owner(),
++        }
++    }
++
++    /// Patched (ours): the file encryption key (`Decryptor::file_key`).
++    pub fn file_key(&self) -> Option<&[u8]> {
++        match &self.0 {
++            Inner::Dummy => None,
++            Inner::Some(r) => r.decryptor.file_key(),
++        }
++    }
++
++    /// What reading the file has needed repairing so far (`Repair`).
++    pub fn repairs(&self) -> Vec<Repair> {
++        let Inner::Some(r) = &self.0 else { return Vec::new() };
++        let mut out = Vec::new();
++        {
++            let map = r.map.get();
++            if map.repaired {
++                out.push(Repair::XrefRebuilt { objects: map.xref_map.len() });
++            } else if *r.noted.truncated.get() {
++                out.push(Repair::Truncated);
++            }
++        }
++        let count = r.noted.streams.get().len();
++        if count > 0 {
++            out.push(Repair::StreamLength { count });
++        }
++        match *r.noted.page_tree.get() {
++            0 => {}
++            n => out.push(Repair::PageTree { searched: n == 2 }),
++        }
++        let count = r.noted.object_streams.get().len();
++        if count > 0 {
++            out.push(Repair::ObjectStream { count });
++        }
++        out
++    }
++
++    /// A stream (`key`: where its dictionary starts) had a wrong `/Length`.
++    pub(crate) fn note_stream_length(&self, key: usize) {
++        if let Inner::Some(r) = &self.0 {
++            r.noted.streams.get().insert(key);
++        }
++    }
++
++    /// The page tree's counts were wrong (`searched`: there was no usable tree).
++    pub(crate) fn note_page_tree(&self, searched: bool) {
++        if let Inner::Some(r) = &self.0 {
++            let mut n = r.noted.page_tree.get();
++            *n = (*n).max(if searched { 2 } else { 1 });
++        }
++    }
++
+     pub(crate) fn trailer_data(&self) -> &TrailerData {
+         match &self.0 {
+             Inner::Dummy => unreachable!(),
+@@ -532,6 +662,26 @@
+             return None;
+         };
+ 
++        // Patched: refuse indirect resolution past MAX_OBJECT_RESOLUTION_DEPTH across overlay,
++        // normal, and object-stream entries before touching the xref or triggering repair.
++        if ctx.parent_chain_len() >= crate::reader::MAX_OBJECT_RESOLUTION_DEPTH {
++            return None;
++        }
++
++        if let Some(o) = &repr.overlay
++            && let Some(&offset) = o.map.get(&id)
++        {
++            let mut r = Reader::new(&o.data);
++            let mut ctx = ctx.clone();
++            ctx.set_obj_number(id);
++            ctx.set_in_content_stream(false);
++            // Overlay objects are written in the clear: read them as objects of an object
++            // stream are, which aren't decrypted one by one.
++            ctx.set_in_object_stream(true);
++            r.jump(offset);
++            return r.read_with_context::<IndirectObject<T>>(&ctx).filter(|obj| obj.id() == &id).map(|obj| obj.get());
++        }
++
+         // The flag must describe the map this entry came from.
+         let (entry, was_repaired) = {
+             let locked = repr.map.get();
+@@ -568,7 +718,10 @@
+                 // Generation number is implicitly 0.
+                 let obj_stream_id = ObjectIdentifier::new(obj_stram_gen_num, 0);
+ 
+-                if obj_stream_id == id || ctx.parent_chain_contains(&id) {
++                if obj_stream_id == id
++                    || ctx.parent_chain_contains(&id)
++                    || ctx.parent_chain_len() >= crate::reader::MAX_OBJECT_RESOLUTION_DEPTH
++                {
+                     return None;
+                 }
+ 
+@@ -583,7 +736,10 @@
+ 
+                 ctx.parent_chain_push(id);
+ 
+-                let object_stream = repr.data.object_stream(obj_stream_id, &ctx)?;
++                let Some(object_stream) = repr.data.object_stream(obj_stream_id, &ctx) else {
++                    repr.noted.object_streams.get().insert(obj_stream_id.obj_number);
++                    return None;
++                };
+ 
+                 if object_stream.obj_number(index) == Some(id.obj_number) {
+                     return object_stream.get(index, &ctx);
+@@ -683,11 +839,15 @@
+ struct SomeRepr {
+     data: Arc<Data>,
+     map: Arc<RwLock<MapRepr>>,
++    noted: Arc<Noted>,
+     metadata: Arc<Metadata>,
+     decryptor: Arc<Decryptor>,
++    /// The encryption dictionary's `/P`, once read.
++    permissions: Option<u32>,
+     has_ocgs: bool,
+     password: Vec<u8>,
+     trailer_data: TrailerData,
++    overlay: Option<Arc<OverlayRepr>>,
+ }
+ 
+ #[derive(Debug, Clone)]
+@@ -741,6 +901,159 @@
+     populate_xref_impl_inner(data, pos, xref_map, &mut visited)
+ }
+ 
++/// What scanning a broken file finds, in file order.
++enum ScanEvent<'a> {
++    /// `N G obj` followed by a valid object.
++    Object(ObjectIdentifier),
++    /// A dictionary with `/Root` (a trailer candidate).
++    Trailer(Dict<'a>),
++    /// The catalog: the last object found is the root.
++    Catalog,
++    /// An object stream (the last object found) holding these (object number, index) pairs.
++    ObjStm(Vec<(u32, u32)>),
++}
++
++/// Files smaller than this are scanned on one thread.
++const PARALLEL_SCAN_MIN: usize = 4 << 20;
++/// The smallest piece of a file one thread scans at a time.
++const SCAN_CHUNK_MIN: usize = 256 << 10;
++
++/// Scan `data` for objects in chunks, one per core for a big file: each chunk's events and
++/// where its scan stopped (past the chunk's end when its last token ran over).
++fn scan_chunks<'a>(data: &'a [u8], ctx: &ReaderContext<'a>) -> Vec<(Vec<(usize, ScanEvent<'a>)>, usize)> {
++    #[cfg(feature = "std")]
++    {
++        // `HAYRO_SCAN_THREADS` overrides the thread count (tests compare 1 against many).
++        let threads = std::env::var("HAYRO_SCAN_THREADS")
++            .ok()
++            .and_then(|v| v.parse().ok())
++            .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()).min(8));
++        // A real context can decrypt, and carries the object number along: keep one scan.
++        if threads > 1 && data.len() >= PARALLEL_SCAN_MIN && ctx.is_dummy() {
++            // Many more chunks than threads, taken in turn: object streams (decoded during the
++            // scan) cluster in parts of a file, and one thread per eighth left the others idle.
++            let n = (threads * 8).min(data.len() / SCAN_CHUNK_MIN).max(threads);
++            let step = data.len().div_ceil(n);
++            let next = core::sync::atomic::AtomicUsize::new(0);
++            let mut done: Vec<(usize, (Vec<(usize, ScanEvent<'a>)>, usize))> = std::thread::scope(|scope| {
++                let handles: Vec<_> = (0..threads)
++                    .map(|_| {
++                        let next = &next;
++                        scope.spawn(move || {
++                            let mut out = vec![];
++                            loop {
++                                let i = next.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
++                                if i >= n {
++                                    break out;
++                                }
++                                let end = ((i + 1) * step).min(data.len());
++                                out.push((i, scan_chunk(data, i * step, end, ReaderContext::dummy())));
++                            }
++                        })
++                    })
++                    .collect();
++                handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
++            });
++            done.sort_by_key(|(i, _)| *i);
++            return done.into_iter().map(|(_, c)| c).collect();
++        }
++    }
++    vec![scan_chunk(data, 0, data.len(), ctx.clone())]
++}
++
++/// Scan `data[start..end]` (reading past `end` to finish the last token) for objects, trailer
++/// dictionaries, the catalog and object streams.
++fn scan_chunk<'a>(data: &'a [u8], start: usize, end: usize, mut dummy_ctx: ReaderContext<'a>) -> (Vec<(usize, ScanEvent<'a>)>, usize) {
++    let mut events = vec![];
++    let mut r = Reader::new(data);
++    r.jump(start);
++    // Mid-token: the previous chunk reads this token.
++    if start > 0 && !is_white_space_character(data[start - 1]) {
++        r.forward_while(|b| !is_white_space_character(b));
++    }
++    while !r.at_end() && r.offset() < end {
++        let cur_pos = r.offset();
++
++        let mut old_r = r.clone();
++
++        // First try to check if we have an object identifier.
++        if r.peek_byte().is_some_and(|b: u8| b.is_ascii_digit()) {
++            if let Some(obj_id) = r.read::<ObjectIdentifier>(&dummy_ctx) {
++                let mut cloned = r.clone();
++                // Check that the object following it is actually valid before inserting it.
++                cloned.skip_white_spaces_and_comments();
++                if cloned.skip::<Object<'_>>(false).is_some() {
++                    events.push((cur_pos, ScanEvent::Object(obj_id)));
++                    dummy_ctx.set_obj_number(obj_id);
++                }
++            } else {
++                // There must be a white space before the next object number.
++                r.forward_while(|b| !is_white_space_character(b));
++            }
++        } else {
++            // Then, try to check whether we have a dictionary, in particular a trailer
++            // dictionary.
++            let mut probe_reader = r.clone();
++            if r.peek_bytes(2).is_some_and(|b| b == b"<<")
++                && let Some(probe) =
++                    { probe_dict(&mut probe_reader, &dummy_ctx, Some(b"<<"), b">>") }
++            {
++                r = probe_reader;
++                if probe.has_root || probe.has_type {
++                    let mut dict_reader = Reader::new(probe.data);
++                    if let Some(dict) = dict_reader.read_with_context::<Dict<'_>>(&dummy_ctx) {
++                        if probe.has_root && dict.contains_key(ROOT) {
++                            events.push((cur_pos, ScanEvent::Trailer(dict.clone())));
++                        }
++
++                        if dict
++                            .get::<Name<'_>>(TYPE)
++                            .is_some_and(|n| n.as_str() == "Catalog")
++                        {
++                            events.push((cur_pos, ScanEvent::Catalog));
++                        }
++
++                        // The object stream's own number may sit in the previous chunk: the
++                        // merge pairs these with the last object found.
++                        if dict.get::<Name<'_>>(TYPE).as_deref() == Some(b"ObjStm")
++                            && {
++                                let mut after_dict = r.clone();
++                                after_dict.skip_white_spaces_and_comments();
++                                after_dict.forward_tag(b"stream").is_some()
++                            }
++                            && let Some(stream) = old_r.read::<Stream<'_>>(&dummy_ctx)
++                            && let Some(obj_stream) = ObjectStream::new(&stream)
++                        {
++                            let entries = obj_stream
++                                .offsets
++                                .iter()
++                                .enumerate()
++                                .filter(|(_, (_, offset))| offset.is_some())
++                                .map(|(idx, (obj_num, _))| (*obj_num, idx as u32))
++                                .collect();
++                            events.push((cur_pos, ScanEvent::ObjStm(entries)));
++                        }
++                    }
++                }
++            } else {
++                // We can skip everything until the next white space character,
++                // as there cannot possibly be any new dictionary/object identifier
++                // until then.
++                let old_pos = r.offset;
++                r.forward_while(|b| !is_white_space_character(b));
++                if r.offset == old_pos {
++                    r.read_byte();
++                }
++            }
++        }
++    }
++
++    (events, r.offset())
++}
++
++/// The most xref entries reserved up front from a `/Size` (a lie there can't allocate much).
++const MAX_RESERVE: usize = 1 << 22;
++
+ /// Maximum number of allowed xref `Prev` pointers before we abort.
+ const MAX_XREF_CHAIN_DEPTH: usize = 256;
+ 
+@@ -821,6 +1134,11 @@
+         populate_xref_impl_inner(data, xref_stm as usize, insert_map, visited)?;
+     }
+ 
++    // Size the map once for the whole table instead of growing it (-30% on 334k objects).
++    if let Some(size) = trailer.get::<u32>(SIZE) {
++        insert_map.reserve((size as usize).saturating_sub(insert_map.len()).min(MAX_RESERVE));
++    }
++
+     while let Some(header) = reader.read_without_context::<SubsectionHeader>() {
+         reader.skip_white_spaces();
+ 
+@@ -862,6 +1180,7 @@
+     }
+ 
+     let size = stream.dict().get::<u32>(SIZE)?;
++    insert_map.reserve((size as usize).saturating_sub(insert_map.len()).min(MAX_RESERVE));
+ 
+     let [f1_len, f2_len, f3_len] = stream.dict().get::<[u8; 3]>(W)?;
+ 
+@@ -1012,7 +1331,10 @@
+     reader.read_with_context::<Dict<'_>>(ctx)
+ }
+ 
+-fn get_decryptor(trailer_dict: &Dict<'_>, password: &[u8]) -> Result<Decryptor, XRefError> {
++fn get_decryptor(
++    trailer_dict: &Dict<'_>,
++    password: &[u8],
++) -> Result<(Decryptor, Option<u32>), XRefError> {
+     if let Some(encryption_dict) = trailer_dict.get::<Dict<'_>>(ENCRYPT) {
+         let id = if let Some(id) = trailer_dict
+             .get::<Array<'_>>(ID)
+@@ -1024,9 +1346,11 @@
+             vec![]
+         };
+ 
+-        get(&encryption_dict, &id, password).map_err(XRefError::Encryption)
++        get(&encryption_dict, &id, password)
++            .map(|d| (d, crate::crypto::permissions(&encryption_dict)))
++            .map_err(XRefError::Encryption)
+     } else {
+-        Ok(Decryptor::None)
++        Ok((Decryptor::None, None))
+     }
+ }
+ 
+diff -ruN a/tests/limits.rs b/tests/limits.rs
+--- a/tests/limits.rs
++++ b/tests/limits.rs
+@@ -0,0 +1,755 @@
++//! A crafted stream can't make a decoder allocate or work much beyond `max_decoded_len()`
++//! (patched). The streams come from fuzzing and a security review. Single
++//! allocations over 256 MiB are refused here, so a decoder that sizes its output from a stream's
++//! own numbers stops the run ("memory allocation of N bytes failed") instead of taking the memory.
++
++use hayro_syntax::Pdf;
++use hayro_syntax::object::stream::{DecodeFailure, ImageDecodeParams};
++use hayro_syntax::object::{ObjectIdentifier, Stream};
++use std::alloc::{GlobalAlloc, Layout, System};
++use std::sync::Arc;
++use std::sync::mpsc::RecvTimeoutError;
++use std::time::Duration;
++
++/// A JP2 file found by fuzzing: a 4 x 16777216 image in 4 x 4 tiles, its header saying 4 x 4.
++const JPX_4M_TILES: [u8; 211] = [
++    0x00, 0x00, 0x00, 0x0c, 0x6a, 0x50, 0x20, 0x20, 0x0d, 0x0a, 0x87, 0x0a, 0x00, 0x00, 0x00, 0x14,
++    0x66, 0x74, 0x79, 0x70, 0x6a, 0x70, 0x32, 0x20, 0x00, 0x00, 0x00, 0x00, 0x6a, 0x70, 0x32, 0x20,
++    0x00, 0x00, 0x00, 0x2d, 0x6a, 0x70, 0x32, 0x68, 0x00, 0x00, 0x00, 0x16, 0x69, 0x68, 0x64, 0x72,
++    0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x04, 0x00, 0x01, 0x07, 0x07, 0x00, 0x00, 0x00, 0x00,
++    0x00, 0x0f, 0x63, 0x6f, 0x6c, 0x72, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x11, 0x00, 0x00, 0x00,
++    0x86, 0x6a, 0x70, 0x32, 0x63, 0xff, 0x4f, 0xff, 0x51, 0x00, 0x29, 0x00, 0x00, 0x00, 0x00, 0x00,
++    0x04, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++    0x04, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x07,
++    0x01, 0x01, 0xff, 0x52, 0x00, 0x0c, 0x00, 0x00, 0x00, 0x01, 0x00, 0x02, 0x04, 0x04, 0x00, 0x01,
++    0xff, 0x5c, 0x00, 0x0a, 0x40, 0x40, 0x48, 0x48, 0x50, 0x48, 0x48, 0x50, 0xff, 0x90, 0x00, 0x0a,
++    0x00, 0x00, 0x00, 0x00, 0x00, 0x35, 0x00, 0x01, 0xff, 0x93, 0xc3, 0xe7, 0x04, 0x07, 0x2f, 0xc7,
++    0xda, 0x05, 0x1f, 0x68, 0x15, 0xfb, 0x01, 0x00, 0x01, 0x8f, 0x01, 0x8f, 0x05, 0x81, 0xcf, 0xc0,
++    0x12, 0x7e, 0x00, 0x90, 0xfb, 0x40, 0x80, 0x07, 0x73, 0xea, 0xef, 0x07, 0x9b, 0x4a, 0x6f, 0x07,
++    0xad, 0xff, 0xd9,
++];
++
++/// An 8 x 8 CMYK JPEG.
++const JPEG_CMYK_8X8: [u8; 350] = [
++    0xff, 0xd8, 0xff, 0xee, 0x00, 0x0e, 0x41, 0x64, 0x6f, 0x62, 0x65, 0x00, 0x64, 0x00, 0x00, 0x00,
++    0x00, 0x00, 0xff, 0xdb, 0x00, 0x43, 0x00, 0x10, 0x0b, 0x0c, 0x0e, 0x0c, 0x0a, 0x10, 0x0e, 0x0d,
++    0x0e, 0x12, 0x11, 0x10, 0x13, 0x18, 0x28, 0x1a, 0x18, 0x16, 0x16, 0x18, 0x31, 0x23, 0x25, 0x1d,
++    0x28, 0x3a, 0x33, 0x3d, 0x3c, 0x39, 0x33, 0x38, 0x37, 0x40, 0x48, 0x5c, 0x4e, 0x40, 0x44, 0x57,
++    0x45, 0x37, 0x38, 0x50, 0x6d, 0x51, 0x57, 0x5f, 0x62, 0x67, 0x68, 0x67, 0x3e, 0x4d, 0x71, 0x79,
++    0x70, 0x64, 0x78, 0x5c, 0x65, 0x67, 0x63, 0xff, 0xc0, 0x00, 0x14, 0x08, 0x00, 0x08, 0x00, 0x08,
++    0x04, 0x43, 0x11, 0x00, 0x4d, 0x11, 0x00, 0x59, 0x11, 0x00, 0x4b, 0x11, 0x00, 0xff, 0xc4, 0x00,
++    0x1f, 0x00, 0x00, 0x01, 0x05, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00,
++    0x00, 0x00, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0xff, 0xc4,
++    0x00, 0xb5, 0x10, 0x00, 0x02, 0x01, 0x03, 0x03, 0x02, 0x04, 0x03, 0x05, 0x05, 0x04, 0x04, 0x00,
++    0x00, 0x01, 0x7d, 0x01, 0x02, 0x03, 0x00, 0x04, 0x11, 0x05, 0x12, 0x21, 0x31, 0x41, 0x06, 0x13,
++    0x51, 0x61, 0x07, 0x22, 0x71, 0x14, 0x32, 0x81, 0x91, 0xa1, 0x08, 0x23, 0x42, 0xb1, 0xc1, 0x15,
++    0x52, 0xd1, 0xf0, 0x24, 0x33, 0x62, 0x72, 0x82, 0x09, 0x0a, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x25,
++    0x26, 0x27, 0x28, 0x29, 0x2a, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x43, 0x44, 0x45, 0x46,
++    0x47, 0x48, 0x49, 0x4a, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5a, 0x63, 0x64, 0x65, 0x66,
++    0x67, 0x68, 0x69, 0x6a, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7a, 0x83, 0x84, 0x85, 0x86,
++    0x87, 0x88, 0x89, 0x8a, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9a, 0xa2, 0xa3, 0xa4,
++    0xa5, 0xa6, 0xa7, 0xa8, 0xa9, 0xaa, 0xb2, 0xb3, 0xb4, 0xb5, 0xb6, 0xb7, 0xb8, 0xb9, 0xba, 0xc2,
++    0xc3, 0xc4, 0xc5, 0xc6, 0xc7, 0xc8, 0xc9, 0xca, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6, 0xd7, 0xd8, 0xd9,
++    0xda, 0xe1, 0xe2, 0xe3, 0xe4, 0xe5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xf1, 0xf2, 0xf3, 0xf4, 0xf5,
++    0xf6, 0xf7, 0xf8, 0xf9, 0xfa, 0xff, 0xda, 0x00, 0x0e, 0x04, 0x43, 0x00, 0x4d, 0x00, 0x59, 0x00,
++    0x4b, 0x00, 0x00, 0x3f, 0x00, 0xee, 0xeb, 0xb6, 0xae, 0xc6, 0xba, 0xca, 0xff, 0xd9,
++];
++
++/// A 4 x 4 gray JPEG 2000 codestream.
++const J2K_GRAY_4X4: [u8; 133] = [
++    0xff, 0x4f, 0xff, 0x51, 0x00, 0x29, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x04,
++    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x04,
++    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x07, 0x01, 0x01, 0xff, 0x52, 0x00,
++    0x0c, 0x00, 0x00, 0x00, 0x01, 0x00, 0x02, 0x04, 0x04, 0x00, 0x01, 0xff, 0x5c, 0x00, 0x0a, 0x40,
++    0x40, 0x48, 0x48, 0x50, 0x48, 0x48, 0x50, 0xff, 0x64, 0x00, 0x25, 0x00, 0x01, 0x43, 0x72, 0x65,
++    0x61, 0x74, 0x65, 0x64, 0x20, 0x62, 0x79, 0x20, 0x4f, 0x70, 0x65, 0x6e, 0x4a, 0x50, 0x45, 0x47,
++    0x20, 0x76, 0x65, 0x72, 0x73, 0x69, 0x6f, 0x6e, 0x20, 0x32, 0x2e, 0x35, 0x2e, 0x34, 0xff, 0x90,
++    0x00, 0x0a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x15, 0x00, 0x01, 0xff, 0x93, 0xc7, 0xd4, 0x04, 0x08,
++    0x7b, 0x80, 0x80, 0xff, 0xd9,
++];
++
++/// A 2100 x 2100 gray JPEG 2000 codestream in 6 resolution levels: white, a black square from 525 to 1049.
++const JPX_2100: &[u8] = b"\
++    \xff\x4f\xff\x51\x00\x29\x00\x00\x00\x00\x08\x34\x00\x00\x08\x34\x00\x00\x00\x00\x00\x00\x00\x00\
++    \x00\x00\x08\x34\x00\x00\x08\x34\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x07\x01\x01\xff\x52\x00\
++    \x0c\x00\x00\x00\x01\x00\x05\x04\x04\x00\x01\xff\x5c\x00\x13\x40\x40\x48\x48\x50\x48\x48\x50\x48\
++    \x48\x50\x48\x48\x50\x48\x48\x50\xff\x64\x00\x25\x00\x01\x43\x72\x65\x61\x74\x65\x64\x20\x62\x79\
++    \x20\x4f\x70\x65\x6e\x4a\x50\x45\x47\x20\x76\x65\x72\x73\x69\x6f\x6e\x20\x32\x2e\x35\x2e\x34\xff\
++    \x90\x00\x0a\x00\x00\x00\x00\x08\x35\x00\x01\xff\x93\xef\xe1\xb7\x97\xda\x0d\x7d\xa0\xd7\xda\x06\
++    \xe0\x83\xaf\x00\x27\xe3\xc8\x7b\x20\xef\x7d\x9b\xa4\x35\x60\xa3\x7e\x32\x0f\xa1\xb1\x7b\xe5\x8c\
++    \x27\x67\x5b\x23\xb4\x1b\x76\x43\x93\xfb\xa1\xb1\xd9\xcf\x75\x80\x2c\xc7\xa0\x00\x18\x48\x4b\xff\
++    \x68\x0e\xe1\x27\x80\x80\x27\xd6\xcf\x80\x00\x02\x28\x30\xb6\x00\x00\x02\xb0\x3b\x4d\xf0\x00\x02\
++    \xae\xc6\x26\x24\xd4\x2c\xc1\xd0\x1d\x9b\xdc\x9d\x54\x27\xff\x7f\xff\x79\x28\x5c\xb2\x00\x01\x3f\
++    \x98\xe3\x3d\x01\xea\x36\xfe\xba\xa9\x09\x7d\x87\x50\x2f\x02\x8c\x24\x23\x10\x24\x61\x21\x2f\xae\
++    \x49\x05\xe0\x51\x84\x84\x62\x04\x8c\x24\x25\xf5\xc9\x20\xbc\x0a\x30\x90\x8c\x40\x91\x84\x84\xbe\
++    \xb9\x24\x58\x74\xde\x06\x6b\x33\x33\x6a\x23\xf9\xdb\x68\x3a\x80\x00\x00\xf2\xa1\x46\x7a\x03\xd4\
++    \x6d\xfd\x75\x52\x12\xfb\x0e\xa0\x5e\x05\x18\x48\x46\x20\x48\xc2\x42\x5f\x5c\x92\x0b\xc0\xa3\x09\
++    \x08\xc4\x09\x18\x48\x4b\xeb\x92\x41\x78\x14\x61\x21\x18\x81\x23\x09\x09\x7d\x72\x48\xb0\xe9\xbc\
++    \x0c\xd6\x66\x66\x6d\x44\x7f\x3b\x13\x1b\x94\x01\x59\xa1\xab\x84\x6f\x03\x51\x11\x0e\xef\x07\xd1\
++    \x88\xcf\x40\x7a\x8d\xb6\x4e\x3d\x33\x7d\x87\x50\x2f\x02\x8c\x24\x23\x10\x24\x61\x21\x2f\xae\x49\
++    \x05\xe0\x51\x84\x84\x62\x04\x8c\x24\x25\xf5\xc9\x20\xbc\x0a\x30\x90\x8c\x40\x91\x84\x84\xbe\xb9\
++    \xc8\xbc\xcc\x87\x14\xf7\x64\x1d\x40\x00\x00\x08\xa4\xa7\x19\xe8\x0f\x51\xb7\x16\x1e\x4d\x69\x7d\
++    \x67\xc4\x2f\x02\x8c\x24\x21\xb4\x10\x71\xc4\x02\x5f\x54\xaf\x0b\xc0\xa3\x09\x08\x6d\x04\x1c\x71\
++    \x00\x97\xd5\x2b\xc2\xf0\x28\xc2\x42\x1b\x41\x07\x1c\x40\x25\xf5\x4a\xf5\x24\xe1\x1b\xc0\xcd\x66\
++    \x66\x15\x3b\x04\x5f\xfc\xe6\xd0\x6e\x50\x05\x66\x86\xae\x11\xbc\x0d\x44\x44\x3b\xbc\x09\x38\x8e\
++    \x24\x23\x54\x52\x47\x32\x12\xfa\x7b\x68\x00\x01\x84\x84\x86\xb7\xba\x37\x90\x97\xd3\xdb\x40\x00\
++    \x0c\x24\x24\x35\xbd\xd1\xbc\x84\xbe\x9e\xda\x00\x00\x61\x21\x21\xad\xee\x8d\xe4\x25\xf4\xf7\x1e\
++    \xb6\x9e\x1b\xc0\xcd\x66\x66\x65\x2c\x39\xff\x7f\x14\x00\x5c\xaf\xdd\x7f\x01\xd9\x05\x7f\xdc\xdf\
++    \x01\xca\xbf\xe7\xf0\x3e\x19\xfc\x0f\xc6\x1f\xb4\x5c\x00\xe4\xa0\xb7\xfb\xb6\xc0\xdf\x8c\xb7\xa8\
++    \xe9\xb6\x26\x21\xc0\x4c\x82\x1b\xa6\xbf\x58\x9e\x53\x9b\xb6\xb4\x5b\x1e\xa8\xd4\xc4\xb8\xda\x86\
++    \x01\xc8\xd6\x92\xec\x41\x36\x38\x33\xd5\xb1\x17\x00\x9c\x5b\xba\x3a\xea\xe3\xa5\x7a\x1e\x73\x79\
++    \x0e\x33\x11\x68\xe4\xb6\xb0\x34\xf9\xcd\x51\xc0\xb4\x76\x05\x5d\x4f\xe6\x40\x18\x03\x52\xdd\xd9\
++    \x14\x48\x42\xb0\xae\x55\x56\x27\x93\xe8\x2d\xab\x4e\xea\x9c\x26\x7c\xa6\x3d\xa6\x26\x3a\x2a\x05\
++    \xa8\x6a\xe3\x80\xf0\x97\xe4\xcb\xb9\x73\xca\xa0\xf8\x2a\xe3\xae\xfc\xed\x3f\xe5\xb0\xd1\xbe\x96\
++    \x23\xcc\x23\xbc\xee\xe0\xf8\x8b\x99\xb4\xe5\x89\x52\x04\xea\x3d\x9c\x7b\xf3\xfc\x08\xaf\xb4\x8d\
++    \xfc\x02\xef\xb4\x2c\xe7\xf8\x10\xff\x00\x5a\xfb\x48\xef\xb4\x30\xe1\xfd\xa1\x5f\xb4\x21\xfb\x42\
++    \x2f\xa8\x24\xf1\xc3\xe2\x02\xe1\xba\xe4\xa9\x15\x12\x70\x0c\x23\xb5\xb0\xda\x9f\xfe\xaf\x19\x1a\
++    \xfe\x82\x10\x96\x18\xb5\xba\xf9\xbe\x6f\xb6\xeb\x4c\xf1\x35\xc6\x00\xe1\xe0\x0d\x00\x4a\x99\x53\
++    \xe7\x34\x39\x31\xa6\x00\x00\x00\x05\x73\xe1\x37\xad\x01\x29\x8c\x84\x9c\xbe\x00\x03\x89\x09\x4b\
++    \x8c\x6b\x01\x5d\xd6\x8b\x5c\x4f\x06\xdc\xc1\x17\x12\x04\xa6\x6c\x64\x34\x77\x98\x86\x80\xf1\xca\
++    \x0f\xa8\x85\xcc\xfa\xcc\x96\x58\x40\x30\x8f\x3f\xe4\x97\xed\x41\x80\x50\x6d\xf2\xb3\x9f\x7e\x4a\
++    \x80\x00\x00\x01\x07\x30\x6f\xf1\x33\x74\x86\x19\xb0\xef\x52\xe2\x4c\x73\x8d\x08\x04\x6f\xed\xed\
++    \x63\x37\xf7\x61\x8b\xbb\xfb\x85\xf5\x80\x00\x00\x03\x20\xe9\xcf\xbe\x60\x52\xa4\x24\xe5\x3e\x02\
++    \x30\x90\x94\x01\x75\x0c\x68\x0b\x1c\x5c\x14\xda\xb7\xb9\xbb\x9a\xd7\xf1\xc4\xe3\x27\x83\x1d\x9c\
++    \x54\xff\x7f\xf1\x38\x20\x02\x39\x68\xdc\xc6\x8c\x27\xe3\xa6\x86\x3d\x83\xa9\x16\x05\x91\x9f\xcb\
++    \xb6\x5f\x6b\x3f\xf2\x13\x7e\xd3\x5f\xf0\x22\x57\xed\x11\xff\x40\x38\x07\x21\x37\xed\x33\xbf\x68\
++    \x8a\xff\x01\x2f\xfc\x03\x80\x72\x10\xcf\xce\x22\xfd\x41\x0a\xfd\x40\xff\x76\x83\x80\x19\x1f\xd2\
++    \xff\x7f\x28\x94\x65\x2f\xb7\xd6\x68\x97\xf1\x11\x17\xab\x16\x36\x2c\x85\xe8\xe6\x59\x85\xcb\x67\
++    \x3b\x42\xb3\x13\xd6\x08\xb5\xba\xf9\xbe\x6f\x9b\xe6\xf9\xbe\x6f\x9b\xe6\xf9\xbe\x6e\x2c\x8c\xd5\
++    \x7e\x7f\x23\x61\xd2\xff\x7f\x28\x4a\x66\x68\xe8\xee\xff\x18\x00\xc2\x42\x3a\xde\xcf\x36\x92\xd7\
++    \x65\xc7\x2a\x7d\xb7\x30\x94\xc9\xb8\xb7\x39\x6f\x17\xd8\xa5\x23\x9a\x9e\x41\x0f\xbf\x57\xdd\x2c\
++    \xf7\x48\xb9\x0d\x4b\x22\x1a\xa5\x23\x9b\x2f\xce\xd6\x03\xcd\x4c\x62\x43\x7f\x1b\xbd\x13\xbf\xff\
++    \x56\x4e\xa9\x55\xcd\x52\xf2\x0e\xf2\xbf\x28\x06\xa5\x02\x6c\xd2\x5a\x6f\xbc\x44\x9d\xd6\x80\x0a\
++    \xbf\x64\x61\x92\xa0\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x11\x13\x96\x84\x1d\xff\x7f\x0f\x26\
++    \xaa\x09\xa4\x27\xbc\x5e\x36\x2d\x63\x8b\x02\x6a\x9f\xdf\xdf\x1e\xe0\x4e\x75\xc0\x88\xe1\xb3\x09\
++    \x5f\xa3\xe5\xb8\x00\x61\x21\x21\xd3\x40\x1e\x54\xa6\x0b\x9b\x0a\x50\x01\xba\xf6\x93\xfa\x73\x03\
++    \x03\xe5\xff\x7f\x03\x7b\x5f\xdf\xc6\xb8\x77\x1d\x4c\x1f\x1e\x25\xc8\x9f\x16\x05\x91\xea\xf6\x0d\
++    \x05\xf1\x20\x47\x91\xea\xe5\xea\xc1\x9f\x1a\xa2\x5b\x6d\xa3\x0d\x63\x24\xe4\x5b\x85\x84\x0c\x85\
++    \xf2\x19\xff\x41\x3d\xff\x40\x7c\xfe\x09\xcb\xed\x19\x5f\xf8\x0a\x3b\xfb\x44\x00\x03\x90\xcf\xfc\
++    \x11\xff\x41\x13\xff\x00\x98\x17\xfe\x04\x57\xda\x33\xdf\xda\x20\x00\x1c\x86\x1f\xf6\x84\xb7\xf5\
++    \x04\x01\x6f\xea\x08\x77\xf5\x03\x80\x00\xb1\x88\x31\x4f\xfb\x83\xfe\x6b\x1e\x71\xd1\x86\xc0\xa5\
++    \x89\x90\xd4\x42\x95\x25\x27\xef\x0e\x10\x7a\x15\xb7\x5f\x37\xcd\xf3\x7c\xdf\x37\xcd\xf3\x7c\xdf\
++    \x37\xcd\xf8\xf8\x0c\x99\x9b\xe6\xf9\xbe\x6f\x9b\xe6\xf9\xbe\x6f\x9b\xe6\xf9\xbe\x6f\x9b\xe6\xae\
++    \x00\x94\x64\x2c\xbc\xbc\xbc\xbc\xbc\xbc\xbc\xbc\xbc\xbc\xbc\xbc\xbf\xb4\xf1\x88\x64\xf1\xef\xcf\
++    \x11\xf9\x23\xec\x5e\x38\x33\x35\xf0\x00\x00\x00\x00\x00\x53\xc3\xe8\xaf\xff\x66\x4b\x41\x08\x4e\
++    \x21\x6e\xb3\xb7\xff\x5a\x67\x27\x3e\x05\x43\xa4\x00\x88\x44\x5e\xac\x59\x92\x82\x58\x62\xd6\xeb\
++    \xe6\xf9\xbe\x6f\x9b\xe6\xf9\xbe\x6f\x9b\xe6\xf9\xbe\x6f\xce\x06\xf9\xbe\x6f\x9b\xe6\xf9\xbe\x6f\
++    \x9b\xe6\xf9\xbe\x6f\x9b\xe6\xf9\xbe\x6f\xce\x06\xf9\xbe\x6f\x9b\xe6\xf9\xbe\x6f\x9b\xe6\xf9\xbe\
++    \x6f\x9b\xe6\xf9\xbe\x6f\x31\x7d\xb5\xb7\xff\x2d\xd1\x2f\xfa\x3e\x15\xe0\x00\x00\x00\x00\x00\x51\
++    \xbf\xc6\x55\xff\x7f\xff\x7f\x21\x6e\xab\xfc\x35\xce\x58\xf2\xd3\xea\x08\x71\x23\xe9\x55\xb7\x64\
++    \x8c\x8b\x1f\x31\x7d\xad\xfc\x44\x8a\x4a\x4d\x78\x3d\x70\xd9\xa2\xf7\x54\x53\x29\xde\xaf\xbf\xff\
++    \x7d\x12\xc3\x76\x7b\xc8\xfd\x04\x23\x51\xb3\x3c\x2b\xf9\x40\x35\x23\x2f\xd7\xbe\x19\x2a\x00\x00\
++    \x00\x00\x00\x00\x00\x00\x00\x00\x00\xf7\x16\xa2\x48\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\
++    \x00\x02\xfc\xe5\x50\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\xd5\x09\xd1\x7e\xf8\
++    \x07\xc1\x62\xc2\x2a\xf4\x14\xe6\x57\xf2\x80\x6a\x66\x8e\xb9\x23\x0c\x95\x00\x00\x00\x00\x00\x00\
++    \x00\x00\x00\x00\x00\x05\x3e\xe0\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x43\x5c\
++    \x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\xd3\x45\x0d\x75\x8d\x40\xb3\xc6\xbc\
++    \xcf\x65\xa5\x70\x8d\x53\xdb\xbb\x8d\xb3\x25\xe6\x07\x2f\xaf\xff\x78\x80\x18\xba\x8c\xad\x02\xf0\
++    \x27\xf8\x10\xc1\x00\x00\x00\x00\x19\x07\x4e\x7f\xff\x2b\x19\x7f\x6b\xb7\x0d\xae\xde\x86\xef\xff\
++    \x7f\xa2\x6f\x15\x26\x6a\x70\x00\x00\x00\x00\x00\x01\x90\x74\xe7\xff\x7f\xff\x7f\xae\xde\x80\x2f\
++    \x7b\xb0\x11\xe8\x83\x6d\xda\x72\xc4\x8a\x72\xd7\x24\xe4\x5b\x84\xc7\x4e\xf4\xf3\x9b\x33\x8f\x4e\
++    \xad\x5f\xee\x92\xd5\xb2\x15\x65\x4a\x4d\x5b\x27\xbf\xb5\x36\x74\x02\xf7\x96\x88\xf2\x1c\xff\x70\
++    \x10\x3f\xfc\x04\x05\xf6\x84\x2f\xb4\x1d\xbf\x68\x41\xbf\x68\x39\xfb\x42\x1f\xb4\x1d\x7f\xf8\x07\
++    \x9f\xff\x00\x78\x00\x03\x90\xe7\xff\x00\x9d\xf6\x84\x6f\xda\x11\xfb\x42\x3f\xfc\x03\xc0\x01\x7f\
++    \xf8\x09\x5f\x68\x46\xfd\xa1\x1f\xb4\x23\xff\x70\x0f\x00\x00\x1c\x87\x07\xfe\xa0\x53\xff\x54\x08\
++    \x00\x2f\xfe\xa0\x53\xff\x6a\x05\x00\x00\x00\xb5\x07\x09\x5a\xc6\xa4\xac\xba\x9c\x1e\x70\x4e\x6b\
++    \xd2\x11\x16\xbb\x6a\x09\x53\xee\xa4\xac\x92\x9c\x1e\x72\x02\x8b\xd2\x11\x16\x30\xd1\xb3\xb7\xff\
++    \x2f\x84\x7f\x4f\x97\xb3\xb7\xff\x2f\x74\x30\xd1\xb3\xb7\xff\x2f\x84\x7f\x4f\x97\xb3\xb7\xff\x2f\
++    \x74\x30\xd1\xb3\xb7\xff\x2f\x84\x7f\x4f\x97\xb3\xb7\xff\x2f\x74\xdf\x53\x98\x3d\x42\x99\x1b\xd1\
++    \xce\x3f\x96\xd5\x74\xa4\x6f\xe0\x3b\xd4\xf7\x58\x0c\x8d\xe7\x2b\x1f\xcb\x6a\xba\x52\x9f\xb6\x46\
++    \xf4\x40\x2b\xd7\xff\x63\x6d\x12\xee\x75\x01\x22\x54\x17\xe3\x6c\x6e\xae\xd0\xc4\xb7\xff\x7f\xef\
++    \x6f\xae\xd0\xc4\xb7\xff\x7f\xef\x6f\xae\xd0\xc4\xb7\xff\x7f\xef\x6f\xbb\x99\x73\x40\xa3\x5f\x1e\
++    \x09\x6d\x89\x4a\x55\xa8\x4a\xdf\xdf\x97\xdf\xc9\xe0\xff\x7f\xfb\x38\x27\x18\x45\xb0\xdb\xa1\x10\
++    \x24\xdf\xdd\xbb\x7a\x6b\xff\x7b\xa2\x3f\xdd\xbb\x7a\x6b\xff\x7b\xa2\x3f\xdd\xbb\x7a\x6b\xff\x7b\
++    \xa2\x3f\xe0\x3b\xd6\x34\x65\xb1\x43\x55\x60\x10\x3a\xf1\x3b\xbc\xee\xb5\x36\x73\xfa\x7f\xbb\x99\
++    \x73\xec\xdf\x55\xf3\xf9\x7f\xe0\x3c\x6a\xe4\xbf\xff\xd9";
++
++/// Group 4 fax data, 4200 x 4200: a square from 1050 to 2099 the other colour.
++const G4_4200: &[u8] = b"\
++    \x26\xa0\x3e\x05\xb0\x6c\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xe4\x0e\x81\x94\xd5\x27\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xf8\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\x00\x10\x01";
++
++/// Group 4 fax data, 12000 x 12000: a square from 3000 to 5999 the other colour.
++const G4_12000: &[u8] = b"\
++    \x26\xa0\x3e\x03\xe0\x3e\x03\xe0\x65\x06\xaf\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xe4\x07\xc0\xd0\x0a\x00\x7c\xdd\
++    \x67\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xf1\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\
++    \xfe\x00\x20\x02";
++
++const LIMIT: usize = 16 << 20;
++const REFUSED: usize = 256 << 20;
++
++struct Capped;
++
++unsafe impl GlobalAlloc for Capped {
++    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
++        if layout.size() > REFUSED {
++            return std::ptr::null_mut();
++        }
++        unsafe { System.alloc(layout) }
++    }
++
++    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
++        if layout.size() > REFUSED {
++            return std::ptr::null_mut();
++        }
++        unsafe { System.alloc_zeroed(layout) }
++    }
++
++    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
++        unsafe { System.dealloc(ptr, layout) }
++    }
++
++    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
++        if new_size > REFUSED {
++            return std::ptr::null_mut();
++        }
++        unsafe { System.realloc(ptr, layout, new_size) }
++    }
++}
++
++#[global_allocator]
++static ALLOC: Capped = Capped;
++
++/// Decodes `data` as a stream with `dict` (its `/Length` added): the decoded length and the
++/// image's size.
++fn decode(
++    dict: &str,
++    data: &[u8],
++    params: ImageDecodeParams,
++) -> Result<(usize, u32, u32), DecodeFailure> {
++    hayro_syntax::set_max_decoded_len(LIMIT);
++    let mut pdf = format!(
++        "%PDF-1.7\n1 0 obj\n<<{dict} /Length {}>>\nstream\n",
++        data.len()
++    )
++    .into_bytes();
++    pdf.extend_from_slice(data);
++    pdf.extend_from_slice(
++        b"\nendstream\nendobj\n2 0 obj\n<</Type /Catalog /Pages 3 0 R>>\nendobj\n\
++          3 0 obj\n<</Type /Pages /Kids [] /Count 0>>\nendobj\ntrailer\n<</Root 2 0 R>>\n%%EOF\n",
++    );
++    let pdf = Pdf::new(Arc::new(pdf)).unwrap();
++    let stream = pdf
++        .xref()
++        .get::<Stream<'_>>(ObjectIdentifier::new(1, 0))
++        .unwrap();
++    let decoded = stream.decoded_image(&params)?;
++    let (width, height) = decoded.image_data.map_or((0, 0), |i| (i.width, i.height));
++    Ok((decoded.data.len(), width, height))
++}
++
++/// Decodes as `decode` does, keeping the data.
++fn decoded(
++    dict: &str,
++    data: &[u8],
++    params: ImageDecodeParams,
++) -> Result<(Vec<u8>, u32, u32), DecodeFailure> {
++    hayro_syntax::set_max_decoded_len(LIMIT);
++    let mut pdf = format!(
++        "%PDF-1.7\n1 0 obj\n<<{dict} /Length {}>>\nstream\n",
++        data.len()
++    )
++    .into_bytes();
++    pdf.extend_from_slice(data);
++    pdf.extend_from_slice(
++        b"\nendstream\nendobj\n2 0 obj\n<</Type /Catalog /Pages 3 0 R>>\nendobj\n\
++          3 0 obj\n<</Type /Pages /Kids [] /Count 0>>\nendobj\ntrailer\n<</Root 2 0 R>>\n%%EOF\n",
++    );
++    let pdf = Pdf::new(Arc::new(pdf)).unwrap();
++    let stream = pdf
++        .xref()
++        .get::<Stream<'_>>(ObjectIdentifier::new(1, 0))
++        .unwrap();
++    let decoded = stream.decoded_image(&params)?;
++    let (width, height) = decoded.image_data.map_or((0, 0), |i| (i.width, i.height));
++    Ok((decoded.data.into_owned(), width, height))
++}
++
++/// A byte-a-pixel image's pixel at `(x, y)`.
++fn luma(data: &[u8], width: u32, x: u32, y: u32) -> u8 {
++    data[(y * width + x) as usize]
++}
++
++fn image(width: u32, height: u32) -> ImageDecodeParams {
++    ImageDecodeParams {
++        width,
++        height,
++        ..Default::default()
++    }
++}
++
++/// Runs `f`, failing if it takes more than `secs` (its thread is left behind).
++fn within<T: Send + 'static>(secs: u64, f: impl FnOnce() -> T + Send + 'static) -> T {
++    let (tx, rx) = std::sync::mpsc::channel();
++    std::thread::spawn(move || tx.send(f()));
++    match rx.recv_timeout(Duration::from_secs(secs)) {
++        Ok(v) => v,
++        Err(RecvTimeoutError::Timeout) => panic!("still decoding after {secs} s"),
++        Err(RecvTimeoutError::Disconnected) => panic!("the decode panicked"),
++    }
++}
++
++/// `data` in one zlib stream of stored blocks.
++fn zlib_stored(data: &[u8]) -> Vec<u8> {
++    let mut out = vec![0x78, 0x01];
++    let chunks: Vec<&[u8]> = if data.is_empty() {
++        vec![&[]]
++    } else {
++        data.chunks(65535).collect()
++    };
++    for (i, chunk) in chunks.iter().enumerate() {
++        let len = chunk.len() as u16;
++        out.push(u8::from(i + 1 == chunks.len()));
++        out.extend_from_slice(&len.to_le_bytes());
++        out.extend_from_slice(&(!len).to_le_bytes());
++        out.extend_from_slice(chunk);
++    }
++    let (mut a, mut b) = (1_u32, 0_u32);
++    for &byte in data {
++        a = (a + u32::from(byte)) % 65521;
++        b = (b + a) % 65521;
++    }
++    out.extend_from_slice(&((b << 16) | a).to_be_bytes());
++    out
++}
++
++// FUZZ-02: 16 bytes declaring a 57825 x 57825 fax image (3.3 GB as bytes, 418 MB as bits).
++#[test]
++fn ccitt_output_is_within_the_limit() {
++    let dict =
++        "/Filter /CCITTFaxDecode /DecodeParms <</K 54 /Columns 57825 /Rows 57825 /BlackIs1 true>>";
++    // Decoded smaller (or not at all: there's next to no data), never past the limit.
++    let fits =
++        |r: Result<(usize, u32, u32), DecodeFailure>| r.map_or(true, |(len, _, _)| len <= LIMIT);
++    assert!(fits(decode(dict, &[0x4d, 0x7a], image(57825, 57825))));
++    let bits = ImageDecodeParams {
++        is_indexed: true,
++        ..image(57825, 57825)
++    };
++    assert!(fits(decode(dict, &[0x4d, 0x7a], bits)));
++}
++
++// Without `/Rows` the image grows by a row per row decoded, and in Group 4 each 1 bit is another
++// white row: 8 KB here is 4 GiB of rows.
++#[test]
++fn ccitt_rows_stop_at_the_limit() {
++    let dict = "/Filter /CCITTFaxDecode /DecodeParms <</K -1 /Columns 65536>>";
++    let (len, _, height) = decode(dict, &[0xFF; 8192], image(0, 0)).unwrap();
++    assert!(len <= LIMIT && height > 0, "{len} bytes, {height} rows");
++}
++
++// FUZZ-03: run-length data for a 19789 x 19789 Group 4 image (391 MB as bytes), its rows
++// decoded past the data's end into it (13 s under the fuzzer).
++#[test]
++fn ccitt_work_is_within_the_limit() {
++    let dict = "/Filter [/RunLengthDecode /CCITTFaxDecode] /DecodeParms [null <</K -78 /Columns 19789 /Rows 19789>>]";
++    let data = [0xb2, 0x00, 0x00, 0x01, 0x4d];
++    let decoded = within(10, move || decode(dict, &data, image(19789, 19789)));
++    assert!(decoded.map_or(true, |(len, _, _)| len <= LIMIT));
++}
++
++// Fuzzed on this branch: three Group 4 filters of unknown height in a chain (29 bytes), each
++// decoding the rows its data has after its output was full: 16 MiB of 1 bits is 134 million
++// rows for the next (41 s under the fuzzer).
++#[test]
++fn ccitt_rows_past_the_limit_are_not_decoded() {
++    let parms = "<</K -1 /Columns 11520 /Rows 0 /BlackIs1 false>>";
++    let dict = format!(
++        "/Filter [/CCITTFaxDecode /CCITTFaxDecode /CCITTFaxDecode] /DecodeParms [{parms} {parms} {parms}]"
++    );
++    let data = [
++        0x16, 0x23, 0x00, 0x23, 0x00, 0x00, 0x39, 0x00, 0x92, 0x32, 0x00, 0xff, 0x0c, 0x85, 0x01,
++    ];
++    let params = ImageDecodeParams {
++        bpc: Some(17),
++        num_components: Some(4),
++        ..image(11520, 0)
++    };
++    within(10, move || {
++        let _ = decode(&dict, &data, params);
++    });
++}
++
++// A 65535 x 65535 JBIG2 page (4.3 GB as bytes; the review's 100000 x 100000 one is refused by
++// hayro-jbig2): a page information segment alone.
++#[test]
++fn jbig2_page_is_within_the_limit() {
++    let mut data = vec![0, 0, 0, 0, 48, 0, 1, 0, 0, 0, 19];
++    data.extend_from_slice(&65535_u32.to_be_bytes());
++    data.extend_from_slice(&65535_u32.to_be_bytes());
++    data.extend_from_slice(&[0; 11]);
++    data.extend_from_slice(&[0, 0, 0, 1, 49, 0, 1, 0, 0, 0, 0]);
++    assert!(decode("/Filter /JBIG2Decode", &data, image(65535, 65535)).is_err());
++}
++
++// FUZZ-04: a 4 x 16777216 JPEG 2000 image in 4 x 4 tiles, 4 million of them (a codestream can
++// number 65535); the fuzzer stopped it after 121 s.
++#[test]
++fn jpx_tiles_are_bounded() {
++    let decoded = within(10, || {
++        decode("/Filter /JPXDecode", &JPX_4M_TILES, image(4, 4))
++    });
++    assert!(decoded.is_err());
++}
++
++// FUZZ-01: 4 x 100663300 in 25 million tiles (4.5 GB when fuzzed).
++#[test]
++fn jpx_tile_memory_is_bounded() {
++    let mut data = JPX_4M_TILES;
++    data[97..101].copy_from_slice(&100_663_300_u32.to_be_bytes());
++    let decoded = within(10, move || decode("/Filter /JPXDecode", &data, image(4, 4)));
++    assert!(decoded.is_err());
++}
++
++// A 4 x 4 image made 30000 x 30000 in one tile: 900 MB of samples, decoded at 4 bytes each.
++#[test]
++fn jpx_pixels_are_within_the_limit() {
++    let mut data = J2K_GRAY_4X4;
++    for at in [8, 12, 24, 28] {
++        data[at..at + 4].copy_from_slice(&30_000_u32.to_be_bytes());
++    }
++    assert!(decode("/Filter /JPXDecode", &data, image(4, 4)).is_err());
++}
++
++// The review's 65535 x 65535 CMYK JPEG (17 GB decoded): an 8 x 8 one with its frame header
++// changed.
++#[test]
++fn dct_output_is_within_the_limit() {
++    let mut data = JPEG_CMYK_8X8;
++    data[87 + 5..87 + 9].copy_from_slice(&[0xFF; 4]);
++    assert!(decode("/Filter /DCTDecode", &data, image(65535, 65535)).is_err());
++}
++
++// `z` is four zero bytes: run-length data of `z`s at the limit decodes to four times it.
++#[test]
++fn ascii85_output_is_within_the_limit() {
++    let mut data = [129, b'z'].repeat(LIMIT / 128);
++    data.push(128);
++    let (len, _, _) = decode(
++        "/Filter [/RunLengthDecode /ASCII85Decode]",
++        &data,
++        image(0, 0),
++    )
++    .unwrap();
++    assert!(len <= LIMIT, "{len} bytes");
++}
++
++// Each filter may decode to the limit, so a long chain of them (nested stored deflate keeps the
++// size) multiplies the work; no document needs more than a few.
++#[test]
++fn filter_chains_are_capped() {
++    let mut data = b"chained".to_vec();
++    for _ in 0..8 {
++        data = zlib_stored(&data);
++    }
++    let eight = format!("/Filter [{}]", "/FlateDecode ".repeat(8));
++    assert_eq!(decode(&eight, &data, image(0, 0)).unwrap().0, 7);
++    let nine = format!("/Filter [{}]", "/FlateDecode ".repeat(9));
++    assert!(decode(&nine, &zlib_stored(&data), image(0, 0)).is_err());
++}
++
++// FUZZ-09: a TIFF predictor over rows of no columns divided by zero.
++#[test]
++fn predictor_rows_without_bytes() {
++    let data = zlib_stored(b"abc");
++    for params in ["/Predictor 2 /Columns 0", "/Predictor 2 /Colors 0"] {
++        let dict = format!("/Filter /FlateDecode /DecodeParms <<{params}>>");
++        assert!(decode(&dict, &data, image(0, 0)).is_err(), "{params}");
++    }
++}
++
++// FUZZ-08: `/Colors 100` at 8 bits is 800 bits a pixel, which overflowed a `u8` (allowed: PDF 1.3
++// takes any number of colors); a row too long for `usize` is refused.
++#[test]
++fn predictor_pixel_and_row_sizes() {
++    let rows = [[2_u8; 101], [0_u8; 101]].concat();
++    let dict = "/Filter /FlateDecode /DecodeParms <</Predictor 12 /Colors 100 /BitsPerComponent 8 /Columns 1>>";
++    let (len, _, _) = decode(dict, &zlib_stored(&rows), image(0, 0)).unwrap();
++    assert_eq!(len, 200);
++    let dict = "/Filter /FlateDecode /DecodeParms <</Predictor 12 /Colors 255 /BitsPerComponent 16 /Columns 9223372036854775807>>";
++    assert!(decode(dict, &zlib_stored(&rows), image(0, 0)).is_err());
++}
++
++// The review's 32-bit JPEG 2000 samples in an indexed image: `1 << 32` overflowed.
++#[test]
++fn jpx_scaled_to_32_bits() {
++    let params = ImageDecodeParams {
++        is_indexed: true,
++        bpc: Some(32),
++        ..image(4, 4)
++    };
++    let _ = decode("/Filter /JPXDecode", &J2K_GRAY_4X4, params);
++}
++
++// An image past the limit is drawn less sharp, never not at all: a JPEG 2000 of 2100 x 2100
++// (17.6 MB of samples) is decoded at its next resolution level down.
++#[test]
++fn jpx_past_the_limit_decodes_a_lower_resolution() {
++    let (data, width, height) = decoded("/Filter /JPXDecode", JPX_2100, image(2100, 2100)).unwrap();
++    assert_eq!((width, height), (1050, 1050));
++    assert!(data.len() <= LIMIT);
++    assert!(luma(&data, width, 393, 393) < 64 && luma(&data, width, 100, 100) > 192);
++}
++
++// A fax image of 4200 x 4200 (17.6 MB as bytes) is decoded at half the size, each pixel the
++// share of its four that are white; with `/Rows` missing too.
++#[test]
++fn ccitt_past_the_limit_decodes_reduced() {
++    for parms in ["/Columns 4200 /Rows 4200", "/Columns 4200"] {
++        let dict = format!("/Filter /CCITTFaxDecode /DecodeParms <</K -1 {parms}>>");
++        let height = if parms.contains("Rows") { 4200 } else { 0 };
++        let (data, width, height) = decoded(&dict, G4_4200, image(4200, height)).unwrap();
++        assert_eq!((width, height), (2100, 2100), "{parms}");
++        assert_eq!(data.len(), 2100 * 2100);
++        assert!(
++            luma(&data, width, 787, 787).abs_diff(luma(&data, width, 100, 100)) > 192,
++            "{parms}"
++        );
++    }
++}
++
++// The same for one decoded a bit a pixel (an indexed image, 18 MB): sampled, as its values are
++// indices.
++#[test]
++fn ccitt_indexed_past_the_limit_decodes_reduced() {
++    let dict = "/Filter /CCITTFaxDecode /DecodeParms <</K -1 /Columns 12000 /Rows 12000>>";
++    let bits = ImageDecodeParams {
++        is_indexed: true,
++        ..image(12000, 12000)
++    };
++    let (data, width, height) = decoded(dict, G4_12000, bits).unwrap();
++    assert_eq!((width, height), (6000, 6000));
++    let stride = 6000_usize.div_ceil(8);
++    assert_eq!(data.len(), stride * 6000);
++    let bit = |x: usize, y: usize| data[y * stride + x / 8] >> (7 - x % 8) & 1;
++    assert_ne!(bit(2250, 2250), bit(100, 100));
++}
++
++// A JBIG2 page of 4200 x 4200 (the fax data above as its MMR region) is decoded at half the size.
++#[test]
++fn jbig2_past_the_limit_decodes_reduced() {
++    let mut data = vec![0, 0, 0, 0, 48, 0, 1, 0, 0, 0, 19];
++    data.extend_from_slice(&4200_u32.to_be_bytes());
++    data.extend_from_slice(&4200_u32.to_be_bytes());
++    data.extend_from_slice(&[0; 11]);
++    data.extend_from_slice(&[0, 0, 0, 1, 38, 0, 1]);
++    data.extend_from_slice(&(18 + G4_4200.len() as u32).to_be_bytes());
++    data.extend_from_slice(&4200_u32.to_be_bytes());
++    data.extend_from_slice(&4200_u32.to_be_bytes());
++    data.extend_from_slice(&[0; 9]);
++    data.push(1);
++    data.extend_from_slice(G4_4200);
++    data.extend_from_slice(&[0, 0, 0, 2, 49, 0, 1, 0, 0, 0, 0]);
++    let (data, width, height) = decoded("/Filter /JBIG2Decode", &data, image(4200, 4200)).unwrap();
++    assert_eq!((width, height), (2100, 2100));
++    assert!(luma(&data, width, 787, 787).abs_diff(luma(&data, width, 100, 100)) > 192);
++}

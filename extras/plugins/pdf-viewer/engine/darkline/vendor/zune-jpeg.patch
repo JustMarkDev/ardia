@@ -1,0 +1,701 @@
+diff -ruN a/src/decoder.rs b/src/decoder.rs
+--- a/src/decoder.rs
++++ b/src/decoder.rs
+@@ -157,6 +157,8 @@
+     pub(crate) coeff:    usize, // Solves some weird bug :)
+     /// Extended XMP segments
+     pub(crate) extended_xmp_segments: Vec<ExtendedXmpSegment>,
++    /// Patched: the image is decoded at 1/2^this of its size (`set_scale_denom`).
++    pub(crate) scale_shift: usize,
+ }
+ 
+ impl<T> JpegDecoder<T>
+@@ -203,6 +205,7 @@
+             is_mjpeg:          false,
+             coeff:             1,
+             extended_xmp_segments: vec![],
++            scale_shift:       0,
+         }
+     }
+     /// Decode a buffer already in memory
+@@ -263,10 +266,11 @@
+     ///
+     #[must_use]
+     pub fn output_buffer_size(&self) -> Option<usize> {
+-        return if self.headers_decoded {
++        // Patched: the size decoded to (`output_dimensions`), the image's unless scaled.
++        return if let Some((width, height)) = self.output_dimensions() {
+             Some(
+-                usize::from(self.width())
+-                    .checked_mul(usize::from(self.height()))?
++                width
++                    .checked_mul(height)?
+                     .checked_mul(self.options.jpeg_get_out_colorspace().num_components())?
+             )
+         } else {
+diff -ruN a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -163,7 +163,8 @@
+ #![cfg_attr(not(any(feature = "x86", feature = "neon")), forbid(unsafe_code))]
+ #![cfg_attr(not(feature = "std"), no_std)]
+ #![cfg_attr(feature = "portable_simd", feature(portable_simd))]
+-#![macro_use]
++// Patched: no crate-level `#![macro_use]`, which does nothing there (the macros are imported
++// where used) and which rustc warns will become an error.
+ extern crate alloc;
+ extern crate core;
+ 
+@@ -186,6 +187,7 @@
+ mod marker;
+ mod mcu;
+ mod mcu_prog;
++mod scaled;
+ mod misc;
+ mod unsafe_utils;
+ mod unsafe_utils_avx2;
+diff -ruN a/src/mcu_prog.rs b/src/mcu_prog.rs
+--- a/src/mcu_prog.rs
++++ b/src/mcu_prog.rs
+@@ -57,7 +57,7 @@
+ 
+         // memory location for decoded pixels for components
+         let mut block: [Vec<i16>; MAX_COMPONENTS] = [vec![], vec![], vec![], vec![]];
+-        let mut mcu_width;
++        let mcu_width;
+ 
+         let mut seen_scans = 1;
+ 
+@@ -95,12 +95,18 @@
+             mcu_height /= self.h_max;
+             self.coeff = 2;
+         }
++        crate::scaled::check_scalable(self)?;
+ 
+-        mcu_width *= 64;
++        // Patched: scaled, a block keeps only the coefficients it's drawn from (`scaled`).
++        let shifts = self.component_shifts();
+ 
+         for i in 0..self.input_colorspace.num_components() {
+             let comp = &self.components[i];
+-            let len = mcu_width * comp.vertical_sample * comp.horizontal_sample * mcu_height;
++            let len = mcu_width
++                * shifts[i].block_len()
++                * comp.vertical_sample
++                * comp.horizontal_sample
++                * mcu_height;
+ 
+             block[i] = vec![0; len];
+         }
+@@ -222,6 +228,9 @@
+         &mut self, stream: &mut BitStream, buffer: &mut [Vec<i16>; MAX_COMPONENTS]
+     ) -> Result<(), DecodeErrors> {
+         self.reset_prog_params(stream);
++        // Patched: scaled, a block is stored compact and decoded in `expanded` (`scaled`).
++        let shifts = self.component_shifts();
++        let mut expanded = [0_i16; 64];
+ 
+         if usize::from(self.num_scans) > self.input_colorspace.num_components() {
+             return Err(DecodeErrors::Format(format!(
+@@ -258,15 +267,21 @@
+                         // handle EOB runs here.
+                         stream.eob_run -= 1;
+                     } else {
+-                        let start = 64 * (j + i * (self.components[k].width_stride / 8));
++                        let (shift, block_len) = (shifts[k], shifts[k].block_len());
++                        let start =
++                            block_len * (j + i * (self.components[k].width_stride / 8));
+ 
+-                        let data: &mut [i16; 64] = buffer
++                        let stored = buffer
+                             .get_mut(k)
+                             .unwrap()
+-                            .get_mut(start..start + 64)
+-                            .ok_or(DecodeErrors::FormatStatic("Slice to Small"))?
+-                            .try_into()
+-                            .unwrap();
++                            .get_mut(start..start + block_len)
++                            .ok_or(DecodeErrors::FormatStatic("Slice to Small"))?;
++                        let data: &mut [i16; 64] = if shift.is_full() {
++                            (&mut *stored).try_into().unwrap()
++                        } else {
++                            crate::scaled::expand(stored, shift, &mut expanded);
++                            &mut expanded
++                        };
+ 
+                         if self.spec_start == 0 {
+                             let pos = self.components[k].dc_huff_table & (MAX_COMPONENTS - 1);
+@@ -326,6 +341,9 @@
+                             //     self.parse_marker_inner(marker)?;
+                             // }
+                         }
++                        if !shift.is_full() {
++                            crate::scaled::compact(&expanded, shift, stored);
++                        }
+                     }
+ 
+                     // + EOB and investigate effect.
+@@ -394,7 +412,8 @@
+                             for h_samp in 0..component.horizontal_sample {
+                                 let x2 = j * component.horizontal_sample + h_samp;
+                                 let y2 = i * component.vertical_sample + v_samp;
+-                                let position = 64 * (x2 + y2 * component.width_stride / 8);
++                                let position = shifts[n].block_len()
++                                    * (x2 + y2 * component.width_stride / 8);
+                                 let buf_n = &mut buffer[n];
+ 
+                                 let Some(data) = &mut buf_n.get_mut(position) else {
+@@ -473,6 +492,9 @@
+     fn finish_progressive_decoding(
+         &mut self, block: &[Vec<i16>; MAX_COMPONENTS], pixels: &mut [u8]
+     ) -> Result<(), DecodeErrors> {
++        if self.scale_shift > 0 {
++            return self.finish_progressive_scaled(block, pixels);
++        }
+         // This function is complicated because we need to replicate
+         // the function in mcu.rs
+         //
+diff -ruN a/src/mcu.rs b/src/mcu.rs
+--- a/src/mcu.rs
++++ b/src/mcu.rs
+@@ -134,6 +134,7 @@
+             mcu_width = ((self.info.width + 7) / 8) as usize;
+             mcu_height = ((self.info.height + 7) / 8) as usize;
+         }
++        crate::scaled::check_scalable(self)?;
+         let width = usize::from(self.info.width);
+ 
+         let padded_width = calculate_padded_width(width, self.info.sample_ratio);
+@@ -142,6 +143,7 @@
+         let mut tmp = [0_i32; DCT_BLOCK];
+ 
+         let comp_len = self.components.len();
++        let shifts = self.component_shifts();
+ 
+         for (pos, comp) in self.components.iter_mut().enumerate() {
+             // Allocate only needed components.
+@@ -158,7 +160,10 @@
+                 // allocate enough space to hold a whole MCU width
+                 // this means we should take into account sampling ratios
+                 // `*8` is because each MCU spans 8 widths.
+-                let len = comp.width_stride * comp.vertical_sample * 8;
++                // Patched: scaled, a block row is fewer rows of fewer pixels a block (`scaled`).
++                let len = (comp.width_stride >> shifts[pos].h)
++                    * comp.vertical_sample
++                    * shifts[pos].size().1;
+ 
+                 comp.needed = true;
+                 comp.raw_coeff = vec![0; len];
+@@ -174,12 +179,14 @@
+         let mut progressive_mcus: [Vec<i16>; 4] = core::array::from_fn(|_| vec![]);
+ 
+         if !all_components_in_first_scan {
+-            for (component, mcu) in self.components.iter().zip(&mut progressive_mcus) {
++            let components = self.components.iter().zip(&mut progressive_mcus).zip(shifts);
++            for ((component, mcu), shift) in components {
+                 let len = mcu_width
+                     * component.vertical_sample
+                     * component.horizontal_sample
+                     * mcu_height
+-                    * 64;
++                    * shift.size().0
++                    * shift.size().1;
+                 *mcu = vec![0; len];
+             }
+         }
+@@ -248,7 +255,9 @@
+ 
+                 // process that width up until it's impossible. This is faster than allocation the
+                 // full components, which we skipped earlier.
+-                if all_components_in_first_scan {
++                if all_components_in_first_scan && self.scale_shift > 0 {
++                    self.post_process_scaled(pixels, i, &mut pixels_written)?;
++                } else if all_components_in_first_scan {
+                     self.post_process(
+                         pixels,
+                         i,
+@@ -379,6 +388,10 @@
+                 temp_channel[..step].copy_from_slice(slice);
+             }
+ 
++            if self.scale_shift > 0 {
++                self.post_process_scaled(pixels, i, &mut pixels_written)?;
++                continue;
++            }
+             // process that whole stripe of MCUs
+             self.post_process(
+                 pixels,
+@@ -439,6 +452,8 @@
+     ) -> Result<McuContinuation, DecodeErrors> {
+         let z_order = self.z_order;
+         let z_scans = &z_order[..usize::from(self.num_scans)];
++        // Patched: scaled, each block's IDCT gives fewer pixels (`scaled`).
++        let shifts = self.component_shifts();
+ 
+         // How much of the head of `tmp` was written by the last MCU decoding? We only check for
+         // two different cases and not all possible outcomes as this is only used to optimize the
+@@ -470,6 +485,20 @@
+             scan_du_width = scan_du_width.min(min_du);
+         }
+ 
++        // Patched: a non-interleaved scan of a component sampled more than once a row of MCUs (the
++        // luma of a 4:2:0 image, its scan alone: jpeg-encoder writes one with optimised Huffman
++        // tables) holds that many rows of blocks for each: all of them, up to the component's own.
++        let (rows, first_row, comp_rows) = if PROGRESSIVE {
++            let c = &self.components[z_scans[0]];
++            let v = c.vertical_sample.max(1);
++            (v, mcu_height * v, (self.info.height as usize * v).div_ceil(self.v_max.max(1) * 8))
++        } else {
++            (1, 0, usize::MAX)
++        };
++        'rows: for row in 0..rows {
++        if PROGRESSIVE && first_row + row >= comp_rows {
++            break;
++        }
+         for j in 0..scan_du_width {
+             // iterate over components
+             for &k in z_scans {
+@@ -489,9 +518,10 @@
+                     .ok_or(DecodeErrors::FormatStatic("AC table not found"))?;
+ 
+                 let qt_table = &component.quantization_table;
++                let (shift, (block_w, block_h)) = (shifts[k], shifts[k].size());
++                let stride = component.width_stride >> shift.h;
+                 let channel = if PROGRESSIVE {
+-                    let offset =
+-                        mcu_height * component.width_stride * 8 * component.vertical_sample;
++                    let offset = (first_row + row) * stride * block_h;
+                     // Small stopgap for https://github.com/etemesi254/zune-image/issues/362
+                     if offset >= progressive[k].len(){
+                         return Err(DecodeErrors::FormatStatic("Would panic on slice iteration"))
+@@ -571,18 +601,20 @@
+ 
+                             let idct_position = if PROGRESSIVE {
+                                 // For non-interleaved, j indexes data units directly
+-                                j * 8
++                                j * block_w
+                             } else {
+                                 // derived from stb and rewritten for my tastes
+-                                let c2 = v_samp * 8;
+-                                let c3 = ((j * component.horizontal_sample) + h_samp) * 8;
++                                let c2 = v_samp * block_h;
++                                let c3 = ((j * component.horizontal_sample) + h_samp) * block_w;
+ 
+-                                component.width_stride * c2 + c3
++                                stride * c2 + c3
+                             };
+ 
+                             let idct_pos = channel.get_mut(idct_position..).unwrap();
+ 
+-                            if len <= 1 {
++                            if !shift.is_full() {
++                                crate::scaled::idct_scaled(tmp, shift.size(), idct_pos, stride);
++                            } else if len <= 1 {
+                                 (self.idct_1x1_func)(tmp, idct_pos, component.width_stride);
+                             } else if len <= 10 {
+                                 (self.idct_4x4_func)(tmp, idct_pos, component.width_stride);
+@@ -603,10 +635,17 @@
+             }
+ 
+             if stream.marker.is_some() && stream.bits_left == 0 {
+-                break;
++                break 'rows;
+             }
+         }
++        }
+ 
++        // Patched: the reader reads ahead to the marker after a scan while the scan's last rows are
++        // still in the bits it holds; a non-interleaved scan with rows left goes on with them, the
++        // marker waiting (it switched scans there, and those rows were lost).
++        if PROGRESSIVE && first_row + rows < comp_rows && stream.marker.is_some() && stream.bits_left > 0 {
++            return Ok(McuContinuation::Ok);
++        }
+         self.check_stream_marker_after_mcu_width(stream)
+     }
+ 
+diff -ruN a/src/scaled.rs b/src/scaled.rs
+--- a/src/scaled.rs
++++ b/src/scaled.rs
+@@ -0,0 +1,382 @@
++/*
++ * Patched: decoding at 1/2, 1/4 or 1/8 of the image's size, as libjpeg's `scale_denom` does, for
++ * an image too large to decode whole.
++ */
++
++//! Scaled decoding ([`JpegDecoder::set_scale_denom`]).
++//!
++//! A block's inverse DCT is taken from its lowest coefficients, giving fewer pixels: k of them a
++//! side from k x k coefficients is the full inverse DCT sampled at the centre of each 8/k x 8/k
++//! group (cos((2x + 1)u pi / 16) there is cos((2x' + 1)u pi / 2k)). As in libjpeg (its
++//! `DCT_h_scaled_size` and `DCT_v_scaled_size`), a subsampled component's blocks, which cover
++//! more of the image, decode larger, each way (4:2:0's chroma at 1/2 whole, 4:2:2's at 1/2 8 x 4),
++//! so every component comes out as dense as the output. Baseline images decode a block row at a
++//! time as at full size, so only the output is smaller. A progressive image keeps every block
++//! until its last scan; scaled, a block keeps only the coefficients it's drawn from and a mask of
++//! which others are nonzero: what refinement scans need of them (a correction bit is read for
++//! each nonzero coefficient), so the kept ones decode exactly. A 1/8 block is then 5 `i16`s
++//! rather than 64.
++
++use alloc::vec;
++use alloc::vec::Vec;
++use core::cmp::min;
++
++use zune_core::bytestream::ZByteReaderTrait;
++use zune_core::colorspace::ColorSpace;
++
++use crate::decoder::{JpegDecoder, MAX_COMPONENTS};
++use crate::errors::DecodeErrors;
++use crate::worker::color_convert;
++
++const INVALID: DecodeErrors =
++    DecodeErrors::FormatStatic("Invalid slice , would panic, invalid image");
++
++/// A component's scale: its blocks decode to `8 >> h` x `8 >> v` pixels.
++#[derive(Clone, Copy, Default, PartialEq, Eq)]
++pub(crate) struct Shift {
++    pub h: usize,
++    pub v: usize
++}
++
++impl Shift {
++    /// The scale's shift less the most of a power of two the component's subsampling divides
++    /// that way.
++    fn of(shift: usize, max: (usize, usize), samples: (usize, usize)) -> Shift {
++        let reduce = |max: usize, samples: usize| {
++            let mut s = shift;
++            while s > 0 && max % (samples << (shift - s + 1)) == 0 {
++                s -= 1;
++            }
++            s
++        };
++        Shift { h: reduce(max.0, samples.0), v: reduce(max.1, samples.1) }
++    }
++
++    pub(crate) const fn is_full(self) -> bool {
++        self.h == 0 && self.v == 0
++    }
++
++    /// The pixels a block decodes to, across and down.
++    pub(crate) const fn size(self) -> (usize, usize) {
++        (8 >> self.h, 8 >> self.v)
++    }
++
++    /// The `i16`s a progressive image keeps a block: all 64, or the coefficients it's drawn
++    /// from and the 64-bit mask.
++    pub(crate) const fn block_len(self) -> usize {
++        if self.is_full() {
++            64
++        } else {
++            (8 >> self.h) * (8 >> self.v) + 4
++        }
++    }
++}
++
++/// A stored block as the decoder reads it: its kept coefficients in place, each other one the
++/// mask says is nonzero 1 (only its being nonzero matters to the bitstream).
++#[allow(clippy::cast_sign_loss)]
++pub(crate) fn expand(stored: &[i16], shift: Shift, block: &mut [i16; 64]) {
++    let (w, h) = shift.size();
++    block.fill(0);
++    let mut mask = stored[w * h..w * h + 4]
++        .iter()
++        .enumerate()
++        .fold(0_u64, |m, (i, &word)| m | (u64::from(word as u16) << (16 * i)));
++    while mask != 0 {
++        block[mask.trailing_zeros() as usize] = 1;
++        mask &= mask - 1;
++    }
++    for v in 0..h {
++        block[v * 8..v * 8 + w].copy_from_slice(&stored[v * w..v * w + w]);
++    }
++}
++
++/// The reverse of [`expand`].
++#[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
++pub(crate) fn compact(block: &[i16; 64], shift: Shift, stored: &mut [i16]) {
++    let (w, h) = shift.size();
++    let mut mask = 0_u64;
++    for (p, &c) in block.iter().enumerate() {
++        if c != 0 && (p % 8 >= w || p / 8 >= h) {
++            mask |= 1 << p;
++        }
++    }
++    for v in 0..h {
++        stored[v * w..v * w + w].copy_from_slice(&block[v * 8..v * 8 + w]);
++    }
++    for (i, s) in stored[w * h..w * h + 4].iter_mut().enumerate() {
++        *s = (mask >> (16 * i)) as u16 as i16;
++    }
++}
++
++/// 2^14 C(u)/2 cos((2x + 1)u pi / 2k), C(0) = 1/sqrt(2), for k = 2, 4 and 8: the k-point inverse
++/// DCT at the 8-point one's scale, so a block's DC alone gives its mean, as at full size.
++const IDCT_2: [[i64; 2]; 2] = [[5793, 5793], [5793, -5793]];
++const IDCT_4: [[i64; 4]; 4] = [
++    [5793, 7568, 5793, 3135],
++    [5793, 3135, -5793, -7568],
++    [5793, -3135, -5793, 7568],
++    [5793, -7568, 5793, -3135]
++];
++const IDCT_8: [[i64; 8]; 8] = [
++    [5793, 8035, 7568, 6811, 5793, 4551, 3135, 1598],
++    [5793, 6811, 3135, -1598, -5793, -8035, -7568, -4551],
++    [5793, 4551, -3135, -8035, -5793, 1598, 7568, 6811],
++    [5793, 1598, -7568, -4551, 5793, 6811, -3135, -8035],
++    [5793, -1598, -7568, 4551, 5793, -6811, -3135, 8035],
++    [5793, -4551, -3135, 8035, -5793, -1598, 7568, -6811],
++    [5793, -6811, 3135, 1598, -5793, 8035, -7568, 4551],
++    [5793, -8035, 7568, -6811, 5793, -4551, 3135, -1598]
++];
++
++fn basis(k: usize, x: usize, u: usize) -> i64 {
++    match k {
++        1 => 5793,
++        2 => IDCT_2[x][u],
++        4 => IDCT_4[x][u],
++        _ => IDCT_8[x][u]
++    }
++}
++
++/// The `w` x `h` pixels of a block of dequantized coefficients (natural order), written at
++/// `out` with `stride`; `coeffs` isn't changed.
++pub(crate) fn idct_scaled(
++    coeffs: &[i32; 64], (w, h): (usize, usize), out: &mut [i16], stride: usize
++) {
++    if (w, h) == (1, 1) {
++        // As idct_int_1x1.
++        if let Some(o) = out.first_mut() {
++            *o = (coeffs[0].wrapping_add(4).wrapping_add(1024) >> 3).clamp(0, 255) as i16;
++        }
++        return;
++    }
++    let mut rows = [[0_i64; 8]; 8];
++    for (v, row) in rows.iter_mut().enumerate().take(h) {
++        for (x, r) in row.iter_mut().enumerate().take(w) {
++            *r = (0..w).map(|u| basis(w, x, u) * i64::from(coeffs[v * 8 + u])).sum();
++        }
++    }
++    for y in 0..h {
++        let Some(line) = out.get_mut(y * stride..y * stride + w) else {
++            return;
++        };
++        for (x, px) in line.iter_mut().enumerate() {
++            let s: i64 = (0..h).map(|v| basis(h, y, v) * rows[v][x]).sum();
++            *px = ((s + (128 << 28) + (1 << 27)) >> 28).clamp(0, 255) as i16;
++        }
++    }
++}
++
++/// Scaled decoding doesn't take an interleaved, vertically subsampled image to grayscale (its
++/// rows are counted twice over, `coeff`); no PDF asks for that.
++pub(crate) fn check_scalable<T: ZByteReaderTrait>(
++    decoder: &JpegDecoder<T>
++) -> Result<(), DecodeErrors> {
++    if decoder.scale_shift > 0 && decoder.coeff != 1 {
++        return Err(DecodeErrors::FormatStatic(
++            "Scaled decoding of a subsampled image to grayscale is not supported"
++        ));
++    }
++    Ok(())
++}
++
++impl<T: ZByteReaderTrait> JpegDecoder<T> {
++    /// Decode at 1/`denom` of the image's size (1, 2, 4 or 8; libjpeg's `scale_denom`), each
++    /// side rounded up ([`Self::output_dimensions`]). False, changing nothing, for another
++    /// `denom`.
++    pub fn set_scale_denom(&mut self, denom: usize) -> bool {
++        if !matches!(denom, 1 | 2 | 4 | 8) {
++            return false;
++        }
++        self.scale_shift = denom.trailing_zeros() as usize;
++        true
++    }
++
++    /// The size the image decodes to: its own, or scaled ([`Self::set_scale_denom`]).
++    #[must_use]
++    pub fn output_dimensions(&self) -> Option<(usize, usize)> {
++        let (width, height) = self.dimensions()?;
++        let denom = 1 << self.scale_shift;
++        Some((width.div_ceil(denom), height.div_ceil(denom)))
++    }
++
++    /// What a decode at 1/`denom` keeps of the image besides its output, in bytes: a
++    /// progressive image's coefficients (128 bytes a block whole, 10 to 40 scaled), a baseline
++    /// image's samples if its components come in separate scans, otherwise nothing.
++    #[must_use]
++    pub fn scaled_coefficients_len(&self, denom: usize) -> Option<usize> {
++        if !self.headers_decoded || !matches!(denom, 1 | 2 | 4 | 8) {
++            return None;
++        }
++        let shift = denom.trailing_zeros() as usize;
++        if !self.is_progressive && usize::from(self.num_scans) >= self.components.len() {
++            return Some(0);
++        }
++        let mut h_max = self.components.iter().map(|c| c.horizontal_sample).max()?;
++        let mut v_max = self.components.iter().map(|c| c.vertical_sample).max()?;
++        if self.input_colorspace == ColorSpace::Luma {
++            (h_max, v_max) = (1, 1);
++        }
++        let (w, h) = (usize::from(self.info.width), usize::from(self.info.height));
++        let n = if self.is_progressive {
++            min(self.input_colorspace.num_components(), self.components.len())
++        } else {
++            self.components.len()
++        };
++        let mut len = 0_usize;
++        for c in self.components.iter().take(n) {
++            let (hs, vs) = if (h_max, v_max) == (1, 1) {
++                (1, 1)
++            } else {
++                (c.horizontal_sample, c.vertical_sample)
++            };
++            let blocks = (w.div_ceil(8 * h_max) * hs).checked_mul(h.div_ceil(8 * v_max) * vs)?;
++            let s = Shift::of(shift, (h_max, v_max), (hs, vs));
++            let block = if self.is_progressive { s.block_len() } else { s.size().0 * s.size().1 };
++            len = len.checked_add(blocks.checked_mul(block)?)?;
++        }
++        len.checked_mul(2)
++    }
++
++    /// Each component's [`Shift`] (once the components are set up).
++    pub(crate) fn component_shifts(&self) -> [Shift; MAX_COMPONENTS] {
++        let mut shifts = [Shift { h: self.scale_shift, v: self.scale_shift }; MAX_COMPONENTS];
++        for (s, c) in shifts.iter_mut().zip(&self.components) {
++            *s = Shift::of(
++                self.scale_shift,
++                (self.h_max, self.v_max),
++                (c.horizontal_sample, c.vertical_sample)
++            );
++        }
++        shifts
++    }
++
++    /// Writes MCU row `i` of a scaled decode: each output pixel takes its components' samples
++    /// from their rows (a subsampled one's nearest, where it's still less dense), colour
++    /// converted as at full size.
++    pub(crate) fn post_process_scaled(
++        &mut self, pixels: &mut [u8], i: usize, pixels_written: &mut usize
++    ) -> Result<(), DecodeErrors> {
++        let (out_w, out_h) = self
++            .output_dimensions()
++            .ok_or(DecodeErrors::FormatStatic("Headers not decoded"))?;
++        let out_colorspace = self.options.jpeg_get_out_colorspace();
++        let nc = out_colorspace.num_components();
++        let (h_max, v_max) = if self.is_interleaved { (self.h_max, self.v_max) } else { (1, 1) };
++        // An MCU's output pixels across and down.
++        let (across, down) = (h_max * (8 >> self.scale_shift), v_max * (8 >> self.scale_shift));
++        let shifts = self.component_shifts();
++        let padded = out_w.next_multiple_of(16);
++        let mut lines: [Vec<i16>; MAX_COMPONENTS] = core::array::from_fn(|_| vec![]);
++        for (line, comp) in lines.iter_mut().zip(&self.components) {
++            if comp.needed && !comp.raw_coeff.is_empty() {
++                *line = vec![128; padded];
++            }
++        }
++        for r in 0..down {
++            let y = i * down + r;
++            if y >= out_h {
++                break;
++            }
++            for ((line, comp), s) in lines.iter_mut().zip(&self.components).zip(shifts) {
++                if line.is_empty() {
++                    continue;
++                }
++                let stride = comp.width_stride >> s.h;
++                // The component's samples an MCU across and down.
++                let (w, h) = s.size();
++                let (c_across, c_down) = if self.is_interleaved {
++                    (comp.horizontal_sample * w, comp.vertical_sample * h)
++                } else {
++                    (w, h)
++                };
++                let row = r * c_down / down;
++                let src = comp
++                    .raw_coeff
++                    .get(row * stride..(row + 1) * stride)
++                    .ok_or(DecodeErrors::FormatStatic("Invalid component dimensions"))?;
++                for (x, d) in line[..out_w].iter_mut().enumerate() {
++                    *d = src.get(x * c_across / across).copied().unwrap_or(128);
++                }
++            }
++            let start = y * out_w * nc;
++            let Some(out) = pixels.get_mut(start..start + out_w * nc) else {
++                break;
++            };
++            let samples: [&[i16]; MAX_COMPONENTS] = [&lines[0], &lines[1], &lines[2], &lines[3]];
++            color_convert(
++                &samples,
++                self.color_convert_16,
++                self.input_colorspace,
++                out_colorspace,
++                out,
++                out_w,
++                padded
++            )?;
++            *pixels_written = start + out_w * nc;
++        }
++        Ok(())
++    }
++
++    /// `finish_progressive_decoding` for a scaled decode: each stored block's kept
++    /// coefficients dequantized and taken through [`idct_scaled`] (or the full IDCT, for a
++    /// component decoded whole), a block row at a time.
++    pub(crate) fn finish_progressive_scaled(
++        &mut self, block: &[Vec<i16>; MAX_COMPONENTS], pixels: &mut [u8]
++    ) -> Result<(), DecodeErrors> {
++        let shifts = self.component_shifts();
++        let idct_full = self.idct_func;
++        let mcu_height = if self.is_interleaved {
++            self.mcu_y
++        } else {
++            usize::from(self.info.height).div_ceil(8)
++        };
++        let out_components = self.options.jpeg_get_out_colorspace().num_components();
++        let all = matches!(self.input_colorspace, ColorSpace::YCCK | ColorSpace::CMYK);
++        for ((pos, comp), s) in self.components.iter_mut().enumerate().zip(shifts) {
++            comp.needed = min(out_components - 1, pos) == pos || all;
++            comp.raw_coeff = if comp.needed {
++                vec![0; (comp.width_stride >> s.h) * comp.vertical_sample * s.size().1]
++            } else {
++                vec![]
++            };
++        }
++        let mut tmp = [0_i32; 64];
++        let mut pixels_written = 0;
++        for i in 0..mcu_height {
++            for ((blocks, comp), s) in block.iter().zip(self.components.iter_mut()).zip(shifts) {
++                if !comp.needed {
++                    continue;
++                }
++                let ((w, h), len) = (s.size(), s.block_len());
++                let step = blocks.len() / mcu_height;
++                let row = blocks.get(i * step..(i + 1) * step).ok_or(INVALID)?;
++                let (blocks_across, stride) = (comp.width_stride / 8, comp.width_stride >> s.h);
++                for v in 0..comp.vertical_sample {
++                    for j in 0..blocks_across {
++                        let at = (v * blocks_across + j) * len;
++                        let stored = row.get(at..at + len).ok_or(INVALID)?;
++                        tmp.fill(0);
++                        for y in 0..h {
++                            for x in 0..w {
++                                tmp[y * 8 + x] = i32::from(stored[y * w + x])
++                                    * comp.quantization_table[y * 8 + x];
++                            }
++                        }
++                        let out = comp
++                            .raw_coeff
++                            .get_mut(v * h * stride + j * w..)
++                            .ok_or(INVALID)?;
++                        if s.is_full() {
++                            idct_full(&mut tmp, out, stride);
++                        } else {
++                            idct_scaled(&tmp, (w, h), out, stride);
++                        }
++                    }
++                }
++            }
++            self.post_process_scaled(pixels, i, &mut pixels_written)?;
++        }
++        Ok(())
++    }
++}

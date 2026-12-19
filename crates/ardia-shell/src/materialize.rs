@@ -281,18 +281,18 @@ impl Materializer<'_> {
         if let Some(handler) = handlers.scroll {
             let sink = self.sink.clone();
             element = element.on_scroll(move |event: &ScrollEvent, _, _| {
-                let (dx, dy, unit) = match event.delta {
-                    ScrollDelta::Pixels(delta) => {
-                        (f32::from(delta.x), f32::from(delta.y), "pixels")
-                    }
-                    ScrollDelta::Lines(delta) => (delta.x, delta.y, "lines"),
-                };
                 sink.send_coalesced(
                     generation,
                     handler,
-                    &json!({ "dx": finite(dx), "dy": finite(dy), "unit": unit }),
+                    &scroll_payload(event),
                     Coalesce::SumScroll,
                 );
+            });
+        }
+        if let Some(handler) = handlers.pinch {
+            let sink = self.sink.clone();
+            element = element.on_pinch(move |event, _, _| {
+                sink.send(generation, handler, &pinch_payload(event));
             });
         }
         let needs_id = handlers.any_stateful()
@@ -538,6 +538,35 @@ fn refined(mut base: StyleRefinement, extra: &StyleRefinement) -> StyleRefinemen
 
 fn finite(value: f32) -> f32 {
     sanitize_px(value).unwrap_or(0.0)
+}
+
+pub fn gesture_phase(phase: gpui::TouchPhase) -> &'static str {
+    match phase {
+        gpui::TouchPhase::Started => "started",
+        gpui::TouchPhase::Moved => "moved",
+        gpui::TouchPhase::Ended | gpui::TouchPhase::Cancelled => "ended",
+    }
+}
+
+pub fn pinch_payload(event: &gpui::PinchEvent) -> JsonValue {
+    json!({
+        "delta": finite(event.delta),
+        "x": finite(event.position.x.into()),
+        "y": finite(event.position.y.into()),
+        "phase": gesture_phase(event.phase),
+        "modifiers": modifiers_payload(event.modifiers),
+    })
+}
+
+pub fn scroll_payload(event: &ScrollEvent) -> JsonValue {
+    let (dx, dy, unit) = match event.delta {
+        ScrollDelta::Pixels(delta) => (f32::from(delta.x), f32::from(delta.y), "pixels"),
+        ScrollDelta::Lines(delta) => (delta.x, delta.y, "lines"),
+    };
+    json!({
+        "dx": finite(dx), "dy": finite(dy), "unit": unit,
+        "modifiers": modifiers_payload(event.modifiers),
+    })
 }
 
 pub fn modifiers_payload(modifiers: Modifiers) -> JsonValue {

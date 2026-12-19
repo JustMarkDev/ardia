@@ -856,6 +856,23 @@ mod macos {
         )
     }
 
+    fn draw_page(window: &dyn PlatformWindow, id: u64) -> Result<(), String> {
+        let mut scene = Scene::default();
+        scene.insert_primitive(page_view(id, scaled(0., 0., 1200., 1000.)));
+        scene.finish();
+        if !pump_until(5, || window.draw(&scene))
+            || !pump_until(5, || {
+                window.debug_state()["renderer"]["deferred_presents_pending"] == 0
+            })
+        {
+            return Err(format!(
+                "page {id} was never presented: {}",
+                window.debug_state()
+            ));
+        }
+        Ok(())
+    }
+
     fn hooks_install_once_and_track_windows() -> Result<(), String> {
         let (hooks, _) = install()?;
         ensure(hosted_hooks_installed(), "the bridge reports the hooks")?;
@@ -945,10 +962,8 @@ mod macos {
             }
         }));
         window.on_hit_test_native_view(Box::new(move |_| Some(page_id)));
-        let mut scene = Scene::default();
-        scene.insert_primitive(page_view(7, scaled(0., 0., 1200., 1000.)));
-        scene.finish();
-        window.draw(&scene);
+        draw_page(window.as_ref(), 7)?;
+        inputs.borrow_mut().clear();
         let first_responder = || -> *mut AnyObject { unsafe { msg_send![&*host, firstResponder] } };
         let accepted: Bool = unsafe { msg_send![&*host, makeFirstResponder: &*page] };
         ensure(
@@ -1100,13 +1115,7 @@ mod macos {
         .ok_or("native views attach to hosted windows")?;
         window.on_key_down_before_native_view(Box::new(|_| false));
         window.on_hit_test_native_view(Box::new(move |_| Some(page_id)));
-        let draw = |window: &dyn PlatformWindow| {
-            let mut scene = Scene::default();
-            scene.insert_primitive(page_view(9, scaled(0., 0., 1200., 1000.)));
-            scene.finish();
-            window.draw(&scene);
-        };
-        draw(window.as_ref());
+        draw_page(window.as_ref(), 9)?;
         let first_responder = || -> *mut AnyObject { unsafe { msg_send![&*host, firstResponder] } };
         window.set_focused_native_view(Some(page_id));
         let took: Bool = unsafe { msg_send![&*host, makeFirstResponder: &*old_renderer] };
@@ -1119,7 +1128,7 @@ mod macos {
             let _: () = msg_send![&*old_renderer, removeFromSuperview];
             let _: () = msg_send![&*contents, addSubview: &*new_renderer];
         }
-        draw(window.as_ref());
+        draw_page(window.as_ref(), 9)?;
         drain_main_queue();
         ensure(
             !ptr::eq(first_responder(), &*new_renderer),
@@ -1130,7 +1139,7 @@ mod macos {
             took.as_bool() && ptr::eq(first_responder(), &*new_renderer),
             "the explicit focus request gives the new renderer view the keyboard",
         )?;
-        draw(window.as_ref());
+        draw_page(window.as_ref(), 9)?;
         window.set_focused_native_view(Some(page_id));
         drain_main_queue();
         ensure(
@@ -1447,10 +1456,7 @@ mod macos {
                 true
             }
         }));
-        let mut scene = Scene::default();
-        scene.insert_primitive(page_view(10, scaled(0., 0., 1200., 1000.)));
-        scene.finish();
-        window.draw(&scene);
+        draw_page(window.as_ref(), 10)?;
         window.set_focused_native_view(Some(id));
         let responder: *mut AnyObject = unsafe { msg_send![&*host, firstResponder] };
         ensure(ptr::eq(responder, &*page), "the page owns the keyboard")?;

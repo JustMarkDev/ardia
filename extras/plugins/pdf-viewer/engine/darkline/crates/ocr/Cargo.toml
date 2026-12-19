@@ -1,0 +1,47 @@
+[package]
+name = "reader-ocr"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Text recognition for image content in PDFs: words with quads, confidences and reading order."
+
+[lib]
+# No doctests (rustdoc costs a second a crate in cargo test); the one unit test is the Windows
+# models folder's precedence (src/lib.rs).
+doctest = false
+
+[features]
+default = ["paddle", "vision", "windows"]
+# PP-OCR (PaddleOCR v5/v6) models run with the pure-Rust rten runtime. All platforms.
+paddle = ["dep:rten", "dep:rten-tensor"]
+# Apple Vision (VNRecognizeTextRequest). Only has an effect on macOS and iOS.
+vision = []
+# Windows.Media.Ocr, the recognizer in Windows 10 and 11. Only has an effect on Windows.
+windows = ["dep:windows"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# "pure": no C toolchain needed when cross-compiling (Android, iOS).
+blake3 = { version = "1", default-features = false, features = ["std", "pure"] }
+rayon = "1"
+rten = { version = "0.28", default-features = false, features = ["onnx_format"], optional = true }
+rten-tensor = { version = "0.28", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+# The version Rune uses.
+windows = { version = "0.62", optional = true, features = ["Foundation_Collections", "Globalization", "Graphics_Imaging", "Media_Ocr", "Storage_Streams", "System_Profile"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-time = "1"
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSString", "NSError", "NSDictionary", "NSValue", "NSRange", "NSAutoreleasePool", "NSObject", "NSGeometry", "NSEnumerator", "NSProcessInfo"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFData", "CFCGTypes"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGImage", "CGColorSpace", "CGDataProvider", "CGGeometry"] }
+objc2-vision = { version = "0.3", default-features = false, features = ["std", "VNRequest", "VNRecognizeTextRequest", "VNObservation", "VNRequestHandler", "VNTypes", "objc2-core-graphics", "objc2-core-foundation"] }
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

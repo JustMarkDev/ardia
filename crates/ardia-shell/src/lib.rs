@@ -1,3 +1,4 @@
+pub mod canvas_input;
 pub mod diagnostics;
 pub mod dts;
 pub mod engine;
@@ -6,6 +7,7 @@ pub mod loader;
 pub mod materialize;
 pub mod quickjs;
 pub mod runtime;
+pub mod scroll_view;
 pub mod snapshot;
 pub mod style;
 pub mod transpile;

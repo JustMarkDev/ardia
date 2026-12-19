@@ -235,6 +235,7 @@ pub const ELEMENT_METHODS: &[(&str, &str)] = &[
     ("onMouseUp", "(handler: Handler<MousePayload>): this"),
     ("onMouseMove", "(handler: Handler<MousePayload>): this"),
     ("onHover", "(handler: Handler<HoverPayload>): this"),
+    ("onPinch", "(handler: Handler<PinchPayload>): this"),
     ("onScroll", "(handler: Handler<ScrollPayload>): this"),
     ("onKeyDown", "(handler: Handler<KeyPayload>): this"),
     ("key", "(key: string | number): this"),
@@ -332,15 +333,12 @@ class El {
   child(node) { pushChild(this.$c, node); return this; }
   children(...nodes) { pushChild(this.$c, nodes); return this; }
   on(name, handler) { if (typeof handler === "function") { if (!this.$h) this.$h = {}; this.$h[String(name)] = handler; } return this; }
-  onClick(handler) { return this.on("click", handler); }
-  onMouseDown(handler) { return this.on("mouseDown", handler); }
-  onMouseUp(handler) { return this.on("mouseUp", handler); }
-  onMouseMove(handler) { return this.on("mouseMove", handler); }
-  onHover(handler) { return this.on("hover", handler); }
-  onScroll(handler) { return this.on("scroll", handler); }
-  onKeyDown(handler) { return this.on("keyDown", handler); }
   key(value) { this.$kv = value == null ? null : String(value); return this; }
   id(value) { return this.key(value); }
+}
+for (const event of ["click", "mouseDown", "mouseUp", "mouseMove", "hover", "pinch", "scroll", "keyDown"]) {
+  const method = "on" + event[0].toUpperCase() + event.slice(1);
+  Object.defineProperty(El.prototype, method, { value(handler) { return this.on(event, handler); }, writable: true, configurable: true });
 }
 for (const [name, template, kind] of FLUENT) {
   El.prototype[name] = kind === 0

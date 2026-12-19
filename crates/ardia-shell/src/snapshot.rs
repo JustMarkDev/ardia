@@ -25,6 +25,7 @@ pub struct Handlers {
     pub mouse_move: Option<HandlerId>,
     pub hover: Option<HandlerId>,
     pub scroll: Option<HandlerId>,
+    pub pinch: Option<HandlerId>,
     pub key_down: Option<HandlerId>,
 }
 
@@ -40,6 +41,7 @@ impl Handlers {
             || self.mouse_move.is_some()
             || self.hover.is_some()
             || self.scroll.is_some()
+            || self.pinch.is_some()
     }
 }
 
@@ -231,6 +233,7 @@ impl Snapshot {
                     "mouseMove" => node_handlers.mouse_move = Some(id),
                     "hover" => node_handlers.hover = Some(id),
                     "scroll" => node_handlers.scroll = Some(id),
+                    "pinch" => node_handlers.pinch = Some(id),
                     "keyDown" => {
                         node_handlers.key_down = Some(id);
                         key_handlers.push(id);

@@ -1,0 +1,1164 @@
+diff -ruN a/Cargo.lock b/Cargo.lock
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -79,8 +79,6 @@
+ [[package]]
+ name = "hayro-cmap"
+ version = "0.1.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "a14afde3344be69225fec4f6f44f6a219a3a492f9d8301eb25ef608fe4b7014c"
+ dependencies = [
+  "hayro-postscript",
+ ]
+diff -ruN a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -30,6 +30,9 @@
+ [features]
+ default = ["embed-fonts"]
+ embed-fonts = []
++# Patched: the browser build fetches the fourteen standard fonts beside the app instead
++# (install_standard_fonts), so app_bg.wasm doesn't carry their ~265 KB.
++external-fonts = []
+ 
+ [lib]
+ name = "hayro_font"
+@@ -40,6 +43,9 @@
+ 
+ [dependencies.hayro-cmap]
+ version = "0.1.1"
++# Patched: the vendored hayro-cmap, whose codespace ranges cid.rs reads (upstream's workspace has
++# it by path too), so the crate builds and tests on its own.
++path = "../hayro-cmap"
+ default-features = false
+ 
+ [dependencies.hayro-syntax]
+diff -ruN a/src/cid.rs b/src/cid.rs
+--- a/src/cid.rs
++++ b/src/cid.rs
+@@ -14,9 +14,12 @@
+ use hayro_syntax::object::Stream;
+ use hayro_syntax::object::dict::keys::*;
+ use hayro_syntax::object::{Array, Object};
+-use kurbo::Vec2;
++use kurbo::{Affine, Vec2};
+ use rustc_hash::FxHashMap;
++use std::cell::OnceCell;
++use std::collections::BTreeMap;
+ use std::ops::Deref;
++use std::sync::Arc;
+ 
+ #[derive(Debug)]
+ pub(crate) struct Type0Font {
+@@ -24,10 +27,10 @@
+     horizontal: bool,
+     dw: f32,
+     dw2: (f32, f32),
+-    widths: FxHashMap<u32, f32>,
++    widths: CidValues<f32>,
+     encoding: CMap,
+     to_unicode: Option<CMap>,
+-    widths2: FxHashMap<u32, [f32; 3]>,
++    widths2: CidValues<[f32; 3]>,
+     cid_to_gid_map: CidToGIdMap,
+     /// PostScript name from the PDF.
+     postscript_name: Option<String>,
+@@ -38,6 +41,15 @@
+     /// Whether the `to_unicode` map is a UCS2 `CMap` (CID-indexed) rather than
+     /// a `ToUnicode` `CMap` (code-indexed).
+     to_unicode_is_cid_indexed: bool,
++    /// An embedded font's glyphs' characters, from its own Unicode `cmap`, read the first time
++    /// one is asked for without a ToUnicode map.
++    glyph_chars: OnceCell<FxHashMap<GlyphId, char>>,
++    /// A substitute's vertical forms (`FontProgram::vertical_substitutes`), read the first time
++    /// a vertical CMap's code asks for one.
++    vertical_substitutes: OnceCell<FxHashMap<GlyphId, GlyphId>>,
++    /// The encoding is a Unicode CMap (`UniJIS-UCS2-H`, `UniGB-UTF16-H`, ...): each code is its
++    /// character, in UCS-2 or UTF-16.
++    unicode_encoding: bool,
+ }
+ 
+ impl Type0Font {
+@@ -46,6 +58,9 @@
+         let cmap = read_encoding(&dict.get::<Object<'_>>(ENCODING)?, cmap_resolver)?;
+ 
+         let horizontal = cmap.metadata().writing_mode != Some(WritingMode::Vertical);
++        let unicode_encoding = cmap.metadata().name.as_deref().is_some_and(|n| {
++            n.starts_with(b"Uni") && (n.windows(4).any(|w| w == b"UCS2") || n.windows(5).any(|w| w == b"UTF16"))
++        });
+ 
+         let descendant_font = dict
+             .get::<Array<'_>>(DESCENDANT_FONTS)?
+@@ -100,8 +115,10 @@
+         let mut to_unicode_is_cid_indexed = false;
+ 
+         // If there is no ToUnicode map, try to get the UCS2 CMap.
+-        if fallback
+-            && to_unicode.is_none()
++        // Patched: for an embedded font too, whose text is otherwise lost (an Adobe-Japan1
++        // TrueType subset without a `cmap` table, Identity-V: pdf.js's vertical.pdf); a
++        // substitute's glyphs are still the only ones found through it (`map_code`).
++        if to_unicode.is_none()
+             && let Some(cc) = character_collection.as_ref()
+             && let Some(ucs2_name) = cc.family.ucs2_cmap()
+             && let Some(data) = (cmap_resolver)(ucs2_name)
+@@ -136,10 +153,22 @@
+             font_flags,
+             fallback,
+             to_unicode_is_cid_indexed,
++            unicode_encoding,
++            glyph_chars: OnceCell::new(),
++            vertical_substitutes: OnceCell::new(),
+         })
++
+     }
+ 
+     pub(crate) fn map_code(&self, code: u32) -> GlyphId {
++        // A Unicode encoding's code is its character: the substitute's glyph for it, even for a
++        // character the collection has no CID for.
++        if self.fallback
++            && let Some(glyph) = self.code_char(code).and_then(|c| self.char_glyph(c))
++        {
++            return glyph;
++        }
++
+         let Some(cid) = self.code_to_cid(code) else {
+             return GlyphId::NOTDEF;
+         };
+@@ -208,14 +237,117 @@
+                 BfString::String(_) => None,
+             })?;
+ 
++        self.char_glyph(character)
++    }
++
++    /// The glyph for a character: through the font's cmap, or its glyph names via the AGL.
++    /// Patched: in a vertical CMap, its vertical form, as other readers set a substitute (a
++    /// Japanese column's ー and 〜 were drawn across it): the font's `vert`/`vrt2` glyph, else
++    /// its Unicode vertical presentation form's; else the character's own (`turn`).
++    fn char_glyph(&self, character: char) -> Option<GlyphId> {
++        let glyph = self.horizontal_glyph(character)?;
++        if self.horizontal || !self.fallback {
++            return Some(glyph);
++        }
++        let substitutes = self
++            .vertical_substitutes
++            .get_or_init(|| self.program.vertical_substitutes());
++        if let Some(vertical) = substitutes.get(&glyph) {
++            return Some(*vertical);
++        }
++        Some(
++            vertical_form(character)
++                .and_then(|form| self.horizontal_glyph(form))
++                .unwrap_or(glyph),
++        )
++    }
++
++    /// Patched: how to draw `glyph`, set for `code` in a vertical CMap, turned a quarter
++    /// clockwise about the middle of its em box: a character vertical text turns (UAX #50's
++    /// `Tr`: ー, 〜, brackets) drawn in its horizontal form, for want of a vertical one in the
++    /// substitute, as Poppler and pdf.js do.
++    pub(crate) fn turn(&self, glyph: GlyphId, code: u32) -> Option<Affine> {
++        if self.horizontal || !self.fallback || glyph == GlyphId::NOTDEF {
++            return None;
++        }
++        let Some(BfString::Char(c)) = self.char_code_to_unicode(code) else {
++            return None;
++        };
++        if !turned(c) || self.horizontal_glyph(c) != Some(glyph) {
++            return None;
++        }
++        // The em box vertical text sets the glyph in (`origin_displacement`): its width wide,
++        // from DW2's origin (880 above the baseline) down its advance (1000).
++        let cid = self.code_to_cid(code).unwrap_or(0);
++        let width = f64::from(self.program.advance_width(glyph).unwrap_or(1000.0));
++        let (top, advance) = match self.widths2.get(cid) {
++            Some([w1, _, v]) => (f64::from(v), f64::from(w1)),
++            None => (f64::from(self.dw2.0), f64::from(self.dw2.1)),
++        };
++        let centre = Vec2::new(width / 2.0, top + advance / 2.0);
++        Some(
++            Affine::translate(centre)
++                * Affine::rotate(-std::f64::consts::FRAC_PI_2)
++                * Affine::translate(-centre),
++        )
++    }
++
++    /// A character's glyph through the font's cmap or glyph names, as set horizontally.
++    fn horizontal_glyph(&self, character: char) -> Option<GlyphId> {
+         match self.program.kind() {
+             ProgramKind::Sfnt => self.program.cmap_glyph(character),
+-            // Map the character to a glyph name via the AGL, and then look it up.
+             ProgramKind::Cff | ProgramKind::Type1 => glyph_names::get_reverse(character)
+                 .and_then(|name| self.program.glyph_by_name(name)),
+         }
+     }
+ 
++    /// The character an embedded font's own Unicode `cmap` maps to `glyph`: of a glyph
++    /// several map to, the first not in a compatibility block (Kangxi radicals, compatibility
++    /// ideographs, which a CJK font maps to its unified ideographs' glyphs); never a
++    /// private-use one, which says nothing.
++    fn glyph_char(&self, glyph: GlyphId) -> Option<char> {
++        if glyph == GlyphId::NOTDEF {
++            return None;
++        }
++        let chars = self.glyph_chars.get_or_init(|| {
++            let compatibility = |c: char| {
++                matches!(c as u32, 0x2E80..=0x2FDF | 0xF900..=0xFAFF | 0x2F800..=0x2FA1F)
++            };
++            let mut chars = FxHashMap::default();
++            for (c, glyph) in self.program.unicode_mappings() {
++                if matches!(c as u32, 0xE000..=0xF8FF | 0xF0000..) {
++                    continue;
++                }
++                chars
++                    .entry(glyph)
++                    .and_modify(|had: &mut char| {
++                        if compatibility(*had) && !compatibility(c) {
++                            *had = c;
++                        }
++                    })
++                    .or_insert(c);
++            }
++            chars
++        });
++        chars.get(&glyph).copied()
++    }
++
++    /// The character a code stands for in a Unicode encoding: UCS-2, or UTF-16 with a
++    /// surrogate pair in a four-byte code.
++    fn code_char(&self, code: u32) -> Option<char> {
++        if !self.unicode_encoding {
++            return None;
++        }
++        if code > 0xFFFF {
++            let (high, low) = (code >> 16, code & 0xFFFF);
++            if !(0xD800..0xDC00).contains(&high) || !(0xDC00..0xE000).contains(&low) {
++                return None;
++            }
++            return char::from_u32(0x10000 + ((high - 0xD800) << 10) + (low - 0xDC00));
++        }
++        char::from_u32(code)
++    }
++
+     fn code_to_cid(&self, code: u32) -> Option<u32> {
+         for byte_len in 1..=4_u8 {
+             if let Some(cid) = self.encoding.lookup_cid_code(code, byte_len) {
+@@ -236,7 +368,7 @@
+             && let Some(actual_width) = self.program.advance_width(glyph)
+             // Only use an expected width if there is an explicit /W array,
+             // not the default width, as it leads to weird results from my testing.
+-            && let Some(expected_width) = self.widths.get(&cid).copied()
++            && let Some(expected_width) = self.widths.get(cid)
+         {
+             return stretch_factor(expected_width, actual_width);
+         }
+@@ -294,15 +426,15 @@
+         let cid = self.code_to_cid(code).unwrap_or(0);
+         if self.horizontal {
+             Vec2::new(self.horizontal_width(cid) as f64, 0.0)
+-        } else if let Some([w, _, _]) = self.widths2.get(&cid) {
+-            Vec2::new(0.0, *w as f64)
++        } else if let Some([w, _, _]) = self.widths2.get(cid) {
++            Vec2::new(0.0, w as f64)
+         } else {
+             Vec2::new(0.0, self.dw2.1 as f64)
+         }
+     }
+ 
+     fn horizontal_width(&self, cid: u32) -> f32 {
+-        self.widths.get(&cid).copied().unwrap_or(self.dw)
++        self.widths.get(cid).unwrap_or(self.dw)
+     }
+ 
+     pub(crate) fn is_horizontal(&self) -> bool {
+@@ -321,6 +453,13 @@
+             }
+         }
+ 
++        // No CID for any length: the code is as long as the codespace range it falls in (PDF
++        // 9.7.6.2), so the codes after it stay in step.
++        if let Some(n) = codespace_len(&self.encoding, &bytes[offset..]) {
++            let code = bytes[offset..offset + n].iter().fold(0, |c, b| (c << 8) | u32::from(*b));
++            return (code, n);
++        }
++
+         (0, 1)
+     }
+ 
+@@ -329,14 +468,33 @@
+ 
+         if self.is_horizontal() {
+             Vec2::default()
+-        } else if let Some([_, v1, v2]) = self.widths2.get(&cid) {
+-            Vec2::new(-*v1 as f64, -*v2 as f64)
++        } else if let Some([_, v1, v2]) = self.widths2.get(cid) {
++            Vec2::new(-v1 as f64, -v2 as f64)
+         } else {
+             Vec2::new(-self.horizontal_width(cid) as f64 / 2.0, -self.dw2.0 as f64)
+         }
+     }
+ 
+     pub(crate) fn char_code_to_unicode(&self, code: u32) -> Option<BfString> {
++        // The document's own ToUnicode map comes first; without it, a Unicode encoding's code
++        // is its character.
++        if !self.to_unicode_is_cid_indexed
++            && let Some(to_unicode) = &self.to_unicode
++        {
++            return to_unicode.lookup_bf_string(code);
++        }
++        if let Some(c) = self.code_char(code) {
++            return Some(BfString::Char(c));
++        }
++        // Patched: an embedded font's glyph read back through its own `cmap`, which names the
++        // glyph the code draws even where the font's CIDs aren't its collection's (Poppler and
++        // pdf.js read it too); the collection's UCS2 CMap only for a glyph it doesn't map.
++        if !self.fallback
++            && self.program.kind() == ProgramKind::Sfnt
++            && let Some(c) = self.glyph_char(self.map_code(code))
++        {
++            return Some(BfString::Char(c));
++        }
+         if let Some(to_unicode) = &self.to_unicode {
+             let key = if self.to_unicode_is_cid_indexed {
+                 self.code_to_cid(code).unwrap_or(0)
+@@ -425,52 +583,162 @@
+     loader.programs.load(&stream)
+ }
+ 
+-fn read_widths(arr: &Array<'_>) -> Option<FxHashMap<u32, f32>> {
+-    let mut map = FxHashMap::default();
++/// Patched: a CID font's widths (/W, /W2) by CID. Read as runs (each one value or a list of them,
++/// a later run overriding an earlier one where they overlap, as inserting each CID into a map
++/// did), then a map of the CIDs if they're at most 65536 (every real font's; a lookup a glyph, as
++/// upstream), else left as runs: a range over 45 million CIDs (a damaged file, found by fuzzing)
++/// was 896 MB and 1.5 s as a map.
++#[derive(Debug)]
++enum CidValues<T> {
++    Map(FxHashMap<u32, T>),
++    Runs(Runs<T>),
++}
++
++impl<T> Default for CidValues<T> {
++    fn default() -> Self {
++        Self::Map(FxHashMap::default())
++    }
++}
++
++impl<T: Copy> CidValues<T> {
++    fn get(&self, cid: u32) -> Option<T> {
++        match self {
++            Self::Map(map) => map.get(&cid).copied(),
++            Self::Runs(runs) => runs.get(cid),
++        }
++    }
++}
++
++#[derive(Debug, Default)]
++struct Runs<T> {
++    /// Each run by its first CID: its last, and its values.
++    runs: BTreeMap<u32, (u32, RunValues<T>)>,
++}
++
++#[derive(Debug, Clone)]
++enum RunValues<T> {
++    One(T),
++    /// The values from the index on, the first the run's first CID's.
++    List(Arc<[T]>, usize),
++}
++
++impl<T: Copy> Runs<T> {
++    fn get(&self, cid: u32) -> Option<T> {
++        let (&first, (last, values)) = self.runs.range(..=cid).next_back()?;
++        if cid > *last {
++            return None;
++        }
++        match values {
++            RunValues::One(v) => Some(*v),
++            RunValues::List(list, at) => list.get(at + (cid - first) as usize).copied(),
++        }
++    }
++
++    /// `values` for `first` to `last`, cutting what overlaps it out of the runs there.
++    fn set(&mut self, first: u32, last: u32, values: RunValues<T>) {
++        let overlapping: Vec<u32> = self
++            .runs
++            .range(..=last)
++            .rev()
++            .take_while(|(_, (end, _))| *end >= first)
++            .map(|(&start, _)| start)
++            .collect();
++        for start in overlapping {
++            let (end, old) = self.runs.remove(&start).unwrap();
++            if start < first {
++                self.runs.insert(start, (first - 1, old.clone()));
++            }
++            if end > last {
++                let rest = match old {
++                    RunValues::One(v) => RunValues::One(v),
++                    RunValues::List(list, at) => {
++                        RunValues::List(list, at + (last + 1 - start) as usize)
++                    }
++                };
++                self.runs.insert(last + 1, (end, rest));
++            }
++        }
++        self.runs.insert(first, (last, values));
++    }
++
++    fn into_values(self) -> CidValues<T> {
++        let cids: u64 = self
++            .runs
++            .iter()
++            .map(|(&first, &(last, _))| u64::from(last - first) + 1)
++            .sum();
++        if cids > 1 << 16 {
++            return CidValues::Runs(self);
++        }
++        let mut map = FxHashMap::default();
++        for (first, (last, values)) in self.runs {
++            for cid in first..=last {
++                let value = match &values {
++                    RunValues::One(v) => *v,
++                    RunValues::List(list, at) => list[at + (cid - first) as usize],
++                };
++                map.insert(cid, value);
++            }
++        }
++        CidValues::Map(map)
++    }
++
++    /// A list's values from `first` on. As inserting each CID did, a list past `u32::MAX`
++    /// spoils the whole array (`None`).
++    fn set_list(&mut self, first: u32, list: Vec<T>) -> Option<()> {
++        first.checked_add(u32::try_from(list.len()).ok()?)?;
++        if !list.is_empty() {
++            let last = first + (list.len() - 1) as u32;
++            self.set(first, last, RunValues::List(list.into(), 0));
++        }
++        Some(())
++    }
++}
++
++fn read_widths(arr: &Array<'_>) -> Option<CidValues<f32>> {
++    let mut runs = Runs::default();
+     let mut iter = arr.flex_iter();
+ 
+     loop {
+-        if let Some((mut first, range)) = iter.next::<(u32, Array<'_>)>() {
+-            for width in range.iter::<f32>() {
+-                map.insert(first, width);
+-                first = first.checked_add(1)?;
+-            }
++        if let Some((first, range)) = iter.next::<(u32, Array<'_>)>() {
++            runs.set_list(first, range.iter::<f32>().collect())?;
+         } else if let Some((first, second, width)) = iter.next::<(u32, u32, f32)>() {
+-            for i in first..=second {
+-                map.insert(i, width);
++            if first <= second {
++                runs.set(first, second, RunValues::One(width));
+             }
+         } else {
+             break;
+         }
+     }
+ 
+-    Some(map)
++    Some(runs.into_values())
+ }
+ 
+-fn read_widths2(arr: &Array<'_>) -> Option<FxHashMap<u32, [f32; 3]>> {
+-    let mut map = FxHashMap::default();
++fn read_widths2(arr: &Array<'_>) -> Option<CidValues<[f32; 3]>> {
++    let mut runs = Runs::default();
+     let mut iter = arr.flex_iter();
+ 
+     loop {
+-        if let Some((mut first, range)) = iter.next::<(u32, Array<'_>)>() {
++        if let Some((first, range)) = iter.next::<(u32, Array<'_>)>() {
+             let mut iter = range.iter::<f32>();
++            let mut list = Vec::new();
+ 
+             while let Some(w) = iter.next() {
+                 let v1 = iter.next()?;
+                 let v2 = iter.next()?;
+-                map.insert(first, [w, v1, v2]);
+-                first = first.checked_add(1)?;
++                list.push([w, v1, v2]);
+             }
++            runs.set_list(first, list)?;
+         } else if let Some((first, second, w, v1, v2)) = iter.next::<(u32, u32, f32, f32, f32)>() {
+-            for i in first..=second {
+-                map.insert(i, [w, v1, v2]);
++            if first <= second {
++                runs.set(first, second, RunValues::One([w, v1, v2]));
+             }
+         } else {
+             break;
+         }
+     }
+ 
+-    Some(map)
++    Some(runs.into_values())
+ }
+ 
+ fn read_cid_system_info(descendant_font: &Dict<'_>) -> Option<CharacterCollection> {
+@@ -506,3 +774,84 @@
+         _ => None,
+     }
+ }
++
++/// The length of the code at the start of `bytes` by the CMap's codespace ranges (its own, else
++/// those of the CMap it uses).
++fn codespace_len(cmap: &CMap, bytes: &[u8]) -> Option<usize> {
++    let mut cur = Some(cmap);
++    while let Some(m) = cur {
++        let ranges = m.codespace_ranges();
++        if !ranges.is_empty() {
++            let mut code = 0_u32;
++            for (n, b) in bytes.iter().take(4).enumerate() {
++                code = (code << 8) | u32::from(*b);
++                if ranges.iter().any(|r| {
++                    usize::from(r.byte_len()) == n + 1 && (r.low()..=r.high()).contains(&code)
++                }) {
++                    return Some(n + 1);
++                }
++            }
++            return None;
++        }
++        cur = m.base();
++    }
++    None
++}
++
++/// Patched: the Unicode vertical presentation form of a CJK punctuation mark (their
++/// compatibility decompositions read backwards, a fullwidth mark for its ASCII one), for a
++/// substitute with no `vert` feature.
++fn vertical_form(c: char) -> Option<char> {
++    Some(match c {
++        '\u{FF0C}' => '\u{FE10}',
++        '\u{3001}' => '\u{FE11}',
++        '\u{3002}' => '\u{FE12}',
++        '\u{FF1A}' => '\u{FE13}',
++        '\u{FF1B}' => '\u{FE14}',
++        '\u{FF01}' => '\u{FE15}',
++        '\u{FF1F}' => '\u{FE16}',
++        '\u{3016}' => '\u{FE17}',
++        '\u{3017}' => '\u{FE18}',
++        '\u{2026}' => '\u{FE19}',
++        '\u{2025}' => '\u{FE30}',
++        '\u{2014}' => '\u{FE31}',
++        '\u{2013}' => '\u{FE32}',
++        '\u{FF3F}' => '\u{FE33}',
++        '\u{FF08}' => '\u{FE35}',
++        '\u{FF09}' => '\u{FE36}',
++        '\u{FF5B}' => '\u{FE37}',
++        '\u{FF5D}' => '\u{FE38}',
++        '\u{3014}' => '\u{FE39}',
++        '\u{3015}' => '\u{FE3A}',
++        '\u{3010}' => '\u{FE3B}',
++        '\u{3011}' => '\u{FE3C}',
++        '\u{300A}' => '\u{FE3D}',
++        '\u{300B}' => '\u{FE3E}',
++        '\u{3008}' => '\u{FE3F}',
++        '\u{3009}' => '\u{FE40}',
++        '\u{300C}' => '\u{FE41}',
++        '\u{300D}' => '\u{FE42}',
++        '\u{300E}' => '\u{FE43}',
++        '\u{300F}' => '\u{FE44}',
++        '\u{FF3B}' => '\u{FE47}',
++        '\u{FF3D}' => '\u{FE48}',
++        _ => return None,
++    })
++}
++
++/// Patched: CJK characters vertical text turns a quarter clockwise (UAX #50's `Tr`), when the
++/// font has no vertical form of them: the long vowel mark, wave dashes, brackets.
++fn turned(c: char) -> bool {
++    matches!(
++        c,
++        '\u{3008}'..='\u{3011}'
++            | '\u{3014}'..='\u{301C}'
++            | '\u{30A0}'
++            | '\u{30FC}'
++            | '\u{FF08}'
++            | '\u{FF09}'
++            | '\u{FF3B}'
++            | '\u{FF3D}'
++            | '\u{FF5B}'..='\u{FF60}'
++    )
++}
+diff -ruN a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -56,6 +56,8 @@
+ pub use kurbo;
+ pub use outline::OutlineFontData;
+ pub use standard_font::StandardFont;
++#[cfg(all(feature = "external-fonts", not(feature = "embed-fonts")))]
++pub use standard_font::install_standard_fonts;
+ pub use type3::{Type3Font, Type3Glyph};
+ 
+ /// A callback function for resolving font queries.
+@@ -320,6 +322,8 @@
+     hidden: bool,
+     font: OutlineFont,
+     char_code: u32,
++    /// Patched: the glyph turned in vertical text (`Type0Font::turn`).
++    turn: Option<kurbo::Affine>,
+ }
+ 
+ impl OutlineGlyph {
+@@ -327,6 +331,8 @@
+     pub fn outline(&self) -> BezPath {
+         if self.hidden {
+             BezPath::new()
++        } else if let Some(turn) = self.turn {
++            turn * self.program.outline(self.id)
+         } else {
+             self.program.outline(self.id)
+         }
+@@ -337,6 +343,10 @@
+         if self.hidden {
+             return Some(BezPath::new());
+         }
++        // A turned glyph's hints are for the other axis: it's drawn unhinted.
++        if self.turn.is_some() {
++            return None;
++        }
+ 
+         self.program.hinted_outline(self.id, ppem, cache)
+     }
+@@ -347,6 +357,7 @@
+         GlyphIdentifier {
+             program: self.program.clone(),
+             glyph: (!self.hidden).then_some(self.id),
++            turn: self.turn.map(|t| t.as_coeffs().map(f64::to_bits)),
+         }
+     }
+ 
+@@ -385,6 +396,7 @@
+             id,
+             program: font.program(),
+             hidden: id == GlyphId::NOTDEF && font.hides_notdef(),
++            turn: font.turn(id, char_code),
+             font,
+             char_code,
+         }
+@@ -396,6 +408,8 @@
+ pub struct GlyphIdentifier {
+     program: FontProgram,
+     glyph: Option<GlyphId>,
++    /// Patched: a turned glyph's outline is another one (`OutlineGlyph::turn`).
++    turn: Option<[u64; 6]>,
+ }
+ 
+ impl GlyphIdentifier {
+@@ -849,3 +863,180 @@
+         assert_eq!(map("u110000"), None);
+     }
+ }
++
++#[cfg(test)]
++mod cid_tests {
++    use crate::{CMapResolverFn, FontCache, FontQuery, FontResolverFn, StandardFont};
++    use hayro_syntax::Pdf;
++    use hayro_syntax::object::{Dict, ObjectIdentifier};
++    use std::sync::Arc;
++
++    /// A PDF whose object 1 is a non-embedded Adobe-Japan1 font encoded with a CMap named `name`
++    /// (in the file: two-byte codes, of which only U+3092 has a CID; vertical for a `-V` name).
++    fn japan1(name: &str) -> Vec<u8> {
++        let wmode = u8::from(name.ends_with("-V"));
++        let cmap = format!(
++            "/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CIDSystemInfo << /Registry (Adobe) /Ordering (Japan1) /Supplement 6 >> def /CMapName /{name} def /CMapType 1 def /WMode {wmode} def 1 begincodespacerange <0000> <FFFF> endcodespacerange 1 begincidrange <3092> <3092> 923 endcidrange endcmap CMapName currentdict /CMap defineresource pop end end"
++        );
++        let objs = [
++            "<< /Type /Font /Subtype /Type0 /BaseFont /KozMinPr6N-Regular /Encoding 4 0 R /DescendantFonts [2 0 R] >>".to_string(),
++            "<< /Type /Font /Subtype /CIDFontType0 /BaseFont /KozMinPr6N-Regular /CIDSystemInfo << /Registry (Adobe) /Ordering (Japan1) /Supplement 6 >> /FontDescriptor 3 0 R >>".to_string(),
++            "<< /Type /FontDescriptor /FontName /KozMinPr6N-Regular /Flags 4 /FontBBox [0 0 1000 1000] /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 700 /StemV 80 >>".to_string(),
++            format!("<< /Type /CMap /CMapName /{name} /CIDSystemInfo << /Registry (Adobe) /Ordering (Japan1) /Supplement 6 >> /Length {} >>\nstream\n{cmap}\nendstream", cmap.len()),
++            "<< /Type /Catalog /Pages 6 0 R >>".to_string(),
++            "<< /Type /Pages /Kids [7 0 R] /Count 1 >>".to_string(),
++            "<< /Type /Page /Parent 6 0 R >>".to_string(),
++        ];
++        let mut out = b"%PDF-1.7\n".to_vec();
++        let mut offsets = vec![];
++        for (i, o) in objs.iter().enumerate() {
++            offsets.push(out.len());
++            out.extend_from_slice(format!("{} 0 obj\n{o}\nendobj\n", i + 1).as_bytes());
++        }
++        let xref = out.len();
++        out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f\r\n", objs.len() + 1).as_bytes());
++        for o in offsets {
++            out.extend_from_slice(format!("{o:010} 00000 n\r\n").as_bytes());
++        }
++        out.extend_from_slice(format!("trailer\n<< /Size {} /Root 5 0 R >>\nstartxref\n{xref}\n%%EOF", objs.len() + 1).as_bytes());
++        out
++    }
++
++    fn resolvers() -> (FontResolverFn, CMapResolverFn) {
++        // A substitute without CJK glyphs is enough for reading codes and their text.
++        let fonts: FontResolverFn = Arc::new(|q| match q {
++            FontQuery::Standard(s) => s.try_get_font_data(),
++            FontQuery::Fallback(_) => StandardFont::Helvetica.try_get_font_data(),
++        });
++        (fonts, Arc::new(|_| None))
++    }
++
++    #[test]
++    fn a_code_without_a_cid_is_read_at_its_codespace_length() {
++        let pdf = Pdf::new(japan1("UniJIS-UCS2-H")).unwrap();
++        let dict: Dict<'_> = pdf.xref().get(ObjectIdentifier::new(1, 0)).unwrap();
++        let (fonts, cmaps) = resolvers();
++        let font = FontCache::new().font(&dict, &fonts, &cmaps).unwrap();
++        // U+505E has no Adobe-Japan1 CID; U+3092 (を) has one.
++        let bytes = [0x50, 0x5e, 0x30, 0x92];
++        assert_eq!(font.read_code(&bytes, 0), (0x505e, 2));
++        assert_eq!(font.read_code(&bytes, 2), (0x3092, 2));
++    }
++
++    #[test]
++    fn a_unicode_encodings_codes_are_their_characters() {
++        for (name, unicode) in [("UniJIS-UCS2-H", true), ("Custom-H", false)] {
++            let pdf = Pdf::new(japan1(name)).unwrap();
++            let dict: Dict<'_> = pdf.xref().get(ObjectIdentifier::new(1, 0)).unwrap();
++            let (fonts, cmaps) = resolvers();
++            let font = FontCache::new().font(&dict, &fonts, &cmaps).unwrap();
++            let text = |code: u32| match font.glyph(font.map_code(code), code) {
++                crate::FontGlyph::Outline(g) => g.as_unicode(),
++                _ => None,
++            };
++            // U+505E has no CID (no UCS2 entry either), U+3092 has one.
++            let expected = unicode.then_some(hayro_cmap::BfString::Char('偞'));
++            assert_eq!(text(0x505e), expected, "{name}");
++            if unicode {
++                assert_eq!(text(0x3092), Some(hayro_cmap::BfString::Char('を')));
++            }
++        }
++    }
++    /// Big-endian fields, each in as many bytes as `widths` says.
++    fn fields(out: &mut Vec<u8>, values: &[i32], widths: &[usize]) {
++        for (v, w) in values.iter().zip(widths) {
++            out.extend_from_slice(&v.to_be_bytes()[4 - w..]);
++        }
++    }
++
++    /// A substitute TrueType font of four glyphs: ー (U+30FC) a bar across, 〜 (U+301C) a bar
++    /// across too, and a bar down that its GSUB `vert` feature puts in place of 〜's.
++    fn substitute() -> Vec<u8> {
++        let bar = |x0: i32, y0: i32, x1: i32, y1: i32| {
++            let mut g = Vec::new();
++            fields(&mut g, &[1, x0, y0, x1, y1, 3, 0], &[2; 7]);
++            g.extend_from_slice(&[1; 4]);
++            fields(&mut g, &[x0, x1 - x0, 0, x0 - x1, y0, 0, y1 - y0, 0], &[2; 8]);
++            g
++        };
++        let across = bar(100, 330, 900, 430);
++        let down = bar(450, -20, 550, 780);
++        let glyf = [across.clone(), across, down].concat();
++        let mut tables: Vec<(&[u8; 4], Vec<u8>)> = Vec::new();
++        let mut head = Vec::new();
++        fields(
++            &mut head,
++            &[0x10000, 0x10000, 0, 0x5F0F_3CF5, 0, 1000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0],
++            &[4, 4, 4, 4, 2, 2, 4, 4, 4, 4, 2, 2, 2, 2, 2, 2, 2, 2, 2],
++        );
++        tables.push((b"head", head));
++        let mut hhea = Vec::new();
++        fields(
++            &mut hhea,
++            &[0x10000, 880, -120, 0, 1000, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 4],
++            &[4, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2],
++        );
++        tables.push((b"hhea", hhea));
++        let mut maxp = Vec::new();
++        fields(&mut maxp, &[0x10000, 4], &[4, 2]);
++        maxp.resize(32, 0);
++        tables.push((b"maxp", maxp));
++        tables.push((b"hmtx", [0x03, 0xE8, 0, 0].repeat(4)));
++        let mut loca = Vec::new();
++        fields(&mut loca, &[0, 0, 17, 34, 51], &[2; 5]);
++        tables.push((b"loca", loca));
++        tables.push((b"glyf", glyf));
++        let mut cmap = Vec::new();
++        fields(&mut cmap, &[0, 1, 3, 10, 12, 12, 0, 40, 0, 2], &[2, 2, 2, 2, 4, 2, 2, 4, 4, 4]);
++        fields(&mut cmap, &[0x301C, 0x301C, 2, 0x30FC, 0x30FC, 1], &[4; 6]);
++        tables.push((b"cmap", cmap));
++        // One feature, `vert`, of one lookup: a single substitution (format 2), glyph 2 by 3.
++        let mut gsub = Vec::new();
++        fields(&mut gsub, &[1, 0, 10, 12, 26, 0, 1], &[2; 7]);
++        gsub.extend_from_slice(b"vert");
++        fields(&mut gsub, &[8, 0, 1, 0, 1, 4, 1, 0, 1, 8, 2, 8, 1, 3, 1, 1, 2], &[2; 17]);
++        tables.push((b"GSUB", gsub));
++        tables.sort_by_key(|t| *t.0);
++        let mut out = Vec::new();
++        fields(&mut out, &[0x10000, tables.len() as i32, 0, 0, 0], &[4, 2, 2, 2, 2]);
++        let mut offset = 12 + 16 * tables.len();
++        for (tag, data) in &tables {
++            out.extend_from_slice(*tag);
++            fields(&mut out, &[0, offset as i32, data.len() as i32], &[4; 3]);
++            offset += data.len().next_multiple_of(4);
++        }
++        for (_, data) in &tables {
++            out.extend_from_slice(data);
++            out.resize(out.len().next_multiple_of(4), 0);
++        }
++        out
++    }
++
++    #[test]
++    fn a_vertical_cmaps_substitute_draws_vertical_forms() {
++        let bytes: crate::FontData = Arc::new(substitute());
++        let fonts: FontResolverFn = Arc::new(move |q| match q {
++            FontQuery::Standard(s) => s.try_get_font_data(),
++            FontQuery::Fallback(_) => Some((bytes.clone(), 0)),
++        });
++        let cmaps: CMapResolverFn = Arc::new(|_| None);
++        // The glyph and its outline's box (width, height).
++        let drawn = |name: &str, code: u32| {
++            let pdf = Pdf::new(japan1(name)).unwrap();
++            let dict: Dict<'_> = pdf.xref().get(ObjectIdentifier::new(1, 0)).unwrap();
++            let font = FontCache::new().font(&dict, &fonts, &cmaps).unwrap();
++            let glyph = font.map_code(code);
++            let crate::FontGlyph::Outline(g) = font.glyph(glyph, code) else {
++                panic!("an outline font")
++            };
++            let b = kurbo::Shape::bounding_box(&g.outline());
++            (glyph.to_u32(), b.width().round(), b.height().round())
++        };
++        // Across in horizontal writing.
++        assert_eq!(drawn("UniJIS-UTF16-H", 0x30FC), (1, 800.0, 100.0));
++        assert_eq!(drawn("UniJIS-UTF16-H", 0x301C), (2, 800.0, 100.0));
++        // Down a column: 〜 by its `vert` glyph, ー (which has none) turned.
++        assert_eq!(drawn("UniJIS-UTF16-V", 0x301C), (3, 100.0, 800.0));
++        assert_eq!(drawn("UniJIS-UTF16-V", 0x30FC), (1, 100.0, 800.0));
++    }
++}
+diff -ruN a/src/outline.rs b/src/outline.rs
+--- a/src/outline.rs
++++ b/src/outline.rs
+@@ -50,6 +50,14 @@
+         }
+     }
+ 
++    /// Patched: how a glyph is turned in vertical text (`Type0Font::turn`).
++    pub(crate) fn turn(&self, glyph: crate::GlyphId, char_code: u32) -> Option<kurbo::Affine> {
++        match self {
++            Self::Type0(t) => t.turn(glyph, char_code),
++            Self::Type1(_) | Self::TrueType(_) => None,
++        }
++    }
++
+     pub(crate) fn char_code_to_unicode(&self, char_code: u32) -> Option<BfString> {
+         match self {
+             Self::Type1(t) => t.char_code_to_unicode(char_code),
+diff -ruN a/src/program/mod.rs b/src/program/mod.rs
+--- a/src/program/mod.rs
++++ b/src/program/mod.rs
+@@ -20,6 +20,8 @@
+ mod pen;
+ 
+ use pen::OutlinePath;
++use rustc_hash::FxHashMap;
++use skrifa::raw::tables::gsub::{SingleSubst, SubstitutionSubtables};
+ 
+ #[derive(Clone)]
+ pub(crate) struct FontProgram(Arc<Inner>);
+@@ -123,6 +125,48 @@
+             .map(GlyphId::from_skrifa)
+     }
+ 
++    /// Patched: the characters the font's Unicode `cmap` maps, with their glyphs, for reading
++    /// an embedded font's text back without a ToUnicode map.
++    pub(crate) fn unicode_mappings(&self) -> impl Iterator<Item = (char, GlyphId)> + '_ {
++        self.font()
++            .charmap()
++            .unicodes()
++            .filter_map(|(c, glyph)| Some((char::from_u32(c)?, GlyphId::from_skrifa(glyph))))
++    }
++
++    /// Patched: the glyphs the font's GSUB `vert` and `vrt2` features put in place of others in
++    /// vertical writing (their single substitutions: what a CJK font's vertical forms are), for
++    /// a substitute set in a vertical CMap. At most 65536 of them.
++    pub(crate) fn vertical_substitutes(&self) -> FxHashMap<GlyphId, GlyphId> {
++        let mut out = FxHashMap::default();
++        let Some(gsub) = self.sfnt().and_then(|font| font.tables().gsub().ok()) else {
++            return out;
++        };
++        let (Ok(features), Ok(lookups)) = (gsub.feature_list(), gsub.lookup_list()) else {
++            return out;
++        };
++        let lookups = lookups.lookups();
++        for tag in [Tag::new(b"vert"), Tag::new(b"vrt2")] {
++            for record in features.feature_records().iter().filter(|r| r.feature_tag() == tag) {
++                let Ok(feature) = record.feature(features.offset_data()) else {
++                    continue;
++                };
++                for index in feature.lookup_list_indices() {
++                    let Ok(lookup) = lookups.get(usize::from(index.get())) else {
++                        continue;
++                    };
++                    let Ok(SubstitutionSubtables::Single(subtables)) = lookup.subtables() else {
++                        continue;
++                    };
++                    for subtable in subtables.iter().flatten() {
++                        single_substitutes(&subtable, &mut out);
++                    }
++                }
++            }
++        }
++        out
++    }
++
+     pub(crate) fn cmap_subtables(&self) -> Vec<CmapSubtable<'_>> {
+         let charmap = self.font().charmap();
+         charmap
+@@ -322,6 +366,35 @@
+     }
+ }
+ 
++/// A single substitution's pairs, the first a glyph is given kept (`vert` before `vrt2`).
++/// Formats 1 and 2: the 24-bit ones are for fonts past 65535 glyphs, which no CJK font is.
++fn single_substitutes(subtable: &SingleSubst<'_>, out: &mut FxHashMap<GlyphId, GlyphId>) {
++    const MAX: usize = 1 << 16;
++    let mut put = |from: u32, to: u32| {
++        if out.len() < MAX {
++            out.entry(GlyphId::new(from)).or_insert(GlyphId::new(to));
++        }
++    };
++    match subtable {
++        SingleSubst::Format1(t) => {
++            let Ok(coverage) = t.coverage() else { return };
++            let delta = i32::from(t.delta_glyph_id());
++            for glyph in coverage.iter().take(MAX) {
++                let glyph = glyph.to_u32();
++                // The delta is added modulo 65536.
++                put(glyph, (glyph as i32 + delta).rem_euclid(1 << 16) as u32);
++            }
++        }
++        SingleSubst::Format2(t) => {
++            let Ok(coverage) = t.coverage() else { return };
++            for (glyph, to) in coverage.iter().zip(t.substitute_glyph_ids()).take(MAX) {
++                put(glyph.to_u32(), to.get().to_u32());
++            }
++        }
++        _ => {}
++    }
++}
++
+ fn cff_glyph_name<'a>(cff: &CffFontRef<'a>, glyph: skrifa::GlyphId) -> Option<&'a str> {
+     if cff.is_cid() {
+         return None;
+diff -ruN a/src/standard_font.rs b/src/standard_font.rs
+--- a/src/standard_font.rs
++++ b/src/standard_font.rs
+@@ -1,6 +1,6 @@
+ use crate::GlyphId;
+ use crate::ProgramLoader;
+-use crate::generated::{glyph_names, metrics, standard, symbol, zapf_dings};
++use crate::generated::{glyph_names, metrics, standard, symbol, win_ansi, zapf_dings};
+ use crate::program::FontProgram;
+ use crate::true_type::{Width, read_encoding, read_widths};
+ use crate::{
+@@ -46,7 +46,95 @@
+     Symbol,
+ }
+ 
++/// The standard fonts' bytes, installed from the page's fetch (`external-fonts`), once, in
++/// [`StandardFont`]'s order.
++#[cfg(all(feature = "external-fonts", not(feature = "embed-fonts")))]
++static EXTERNAL: std::sync::OnceLock<[crate::FontData; 14]> = std::sync::OnceLock::new();
++
+ impl StandardFont {
++    /// Its place in `assets/`'s packed order (`install_standard_fonts`).
++    #[cfg(all(feature = "external-fonts", not(feature = "embed-fonts")))]
++    fn index(&self) -> usize {
++        match self {
++            Self::Helvetica => 0,
++            Self::HelveticaBold => 1,
++            Self::HelveticaOblique => 2,
++            Self::HelveticaBoldOblique => 3,
++            Self::Courier => 4,
++            Self::CourierBold => 5,
++            Self::CourierOblique => 6,
++            Self::CourierBoldOblique => 7,
++            Self::TimesRoman => 8,
++            Self::TimesBold => 9,
++            Self::TimesItalic => 10,
++            Self::TimesBoldItalic => 11,
++            Self::ZapfDingBats => 12,
++            Self::Symbol => 13,
++        }
++    }
++
++    /// Its bytes and TTC index, when the build has them: compiled in with `embed-fonts`, or
++    /// installed by [`install_standard_fonts`] with `external-fonts` once the page fetched them.
++    #[cfg(any(feature = "embed-fonts", feature = "external-fonts"))]
++    pub fn try_get_font_data(&self) -> Option<(crate::FontData, u32)> {
++        #[cfg(feature = "embed-fonts")]
++        {
++            Some(self.get_font_data())
++        }
++        #[cfg(all(feature = "external-fonts", not(feature = "embed-fonts")))]
++        {
++            Some((EXTERNAL.get()?.get(self.index())?.clone(), 0))
++        }
++    }
++
++    /// Install the standard fonts from their packed bytes (`assets/standard-fonts.bin`).
++    ///
++    /// The format is `b"DLF1"`, the fourteen lengths as little-endian `u32`, then the fourteen
++    /// font files in [`StandardFont`]'s order. Returns `false` for anything corrupt or empty, and
++    /// never panics; a second call keeps what is installed.
++    #[cfg(all(feature = "external-fonts", not(feature = "embed-fonts")))]
++    pub fn install_standard_fonts(packed: &[u8]) -> bool {
++        if EXTERNAL.get().is_some() {
++            return true;
++        }
++        const COUNT: usize = 14;
++        const HEADER: usize = 4 + 4 * COUNT;
++        if packed.get(..4) != Some(&b"DLF1"[..]) {
++            return false;
++        }
++        let mut lengths = [0usize; COUNT];
++        let mut total = HEADER;
++        for (i, length) in lengths.iter_mut().enumerate() {
++            let at = 4 + 4 * i;
++            let Some(word) = packed.get(at..at + 4).and_then(|b| <[u8; 4]>::try_from(b).ok()) else {
++                return false;
++            };
++            let n = u32::from_le_bytes(word) as usize;
++            if n == 0 {
++                return false;
++            }
++            *length = n;
++            let Some(sum) = total.checked_add(n) else {
++                return false;
++            };
++            total = sum;
++        }
++        if packed.len() != total {
++            return false;
++        }
++        let mut fonts = Vec::with_capacity(COUNT);
++        let mut offset = HEADER;
++        for &length in &lengths {
++            let data: crate::FontData = std::sync::Arc::new(packed[offset..offset + length].to_vec());
++            fonts.push(data);
++            offset += length;
++        }
++        let Ok(fonts) = <[crate::FontData; COUNT]>::try_from(fonts) else {
++            return false;
++        };
++        EXTERNAL.set(fonts).is_ok()
++    }
++
+     /// Return the postscrit name of the font.
+     pub fn postscript_name(&self) -> &'static str {
+         match self {
+@@ -101,6 +189,17 @@
+         (Arc::new(data), 0)
+     }
+ 
++    /// Patched: the advance of a WinAnsi code from the font's metrics, Symbol's and ZapfDingbats'
++    /// codes by their own encodings (as a non-embedded one is drawn), for a font dictionary that
++    /// leaves its widths out.
++    pub fn win_ansi_width(&self, code: u8) -> Option<f32> {
++        let name = match self {
++            Self::Symbol | Self::ZapfDingBats => self.code_to_name(code),
++            _ => win_ansi::get(code),
++        }?;
++        self.get_width(name)
++    }
++
+     pub(crate) fn code_to_name(&self, code: u8) -> Option<&'static str> {
+         match self {
+             Self::Symbol => symbol::get(code),
+@@ -402,3 +501,50 @@
+     Courier,
+     Times,
+ }
++
++/// Install the standard fonts from their packed bytes (`assets/standard-fonts.bin`); see
++/// [`StandardFont::install_standard_fonts`].
++#[cfg(all(feature = "external-fonts", not(feature = "embed-fonts")))]
++pub fn install_standard_fonts(packed: &[u8]) -> bool {
++    StandardFont::install_standard_fonts(packed)
++}
++
++#[cfg(all(test, feature = "external-fonts", not(feature = "embed-fonts")))]
++mod external_tests {
++    use super::*;
++
++    /// The fourteen files, in `StandardFont`'s order.
++    const FONTS: [&[u8]; 14] = [
++        include_bytes!("../assets/FoxitSans.pfb"),
++        include_bytes!("../assets/FoxitSansBold.pfb"),
++        include_bytes!("../assets/FoxitSansItalic.pfb"),
++        include_bytes!("../assets/FoxitSansBoldItalic.pfb"),
++        include_bytes!("../assets/FoxitFixed.pfb"),
++        include_bytes!("../assets/FoxitFixedBold.pfb"),
++        include_bytes!("../assets/FoxitFixedItalic.pfb"),
++        include_bytes!("../assets/FoxitFixedBoldItalic.pfb"),
++        include_bytes!("../assets/FoxitSerif.pfb"),
++        include_bytes!("../assets/FoxitSerifBold.pfb"),
++        include_bytes!("../assets/FoxitSerifItalic.pfb"),
++        include_bytes!("../assets/FoxitSerifBoldItalic.pfb"),
++        include_bytes!("../assets/FoxitDingbats.pfb"),
++        include_bytes!("../assets/FoxitSymbol.pfb"),
++    ];
++
++    #[test]
++    fn the_fonts_install_from_their_packed_asset() {
++        assert!(!install_standard_fonts(b"DLF1"));
++        let mut packed = b"DLF1".to_vec();
++        for font in FONTS {
++            packed.extend_from_slice(&(font.len() as u32).to_le_bytes());
++        }
++        for font in FONTS {
++            packed.extend_from_slice(font);
++        }
++        assert!(install_standard_fonts(&packed));
++        let (data, index) = StandardFont::Helvetica.try_get_font_data().expect("Helvetica after install");
++        assert_eq!(index, 0);
++        assert_eq!(data.as_ref().as_ref(), FONTS[0]);
++        assert!(StandardFont::Symbol.try_get_font_data().is_some());
++    }
++}
+diff -ruN a/src/true_type.rs b/src/true_type.rs
+--- a/src/true_type.rs
++++ b/src/true_type.rs
+@@ -403,7 +403,8 @@
+                         if let Ok(code) = code.try_into() {
+                             map.insert(code, name.as_str().to_string());
+                         }
+-                        code += 1;
++                        // Patched: counting on from `i64::MAX` overflowed.
++                        code = code.saturating_add(1);
+                     }
+                     _ => {}
+                 }
+@@ -429,3 +430,22 @@
+ 
+     s[1..].parse::<u32>().ok()
+ }
++
++#[cfg(test)]
++mod differences_tests {
++    use super::read_encoding;
++    use hayro_syntax::object::{Dict, FromBytes};
++
++    // Each name after a code takes the next one: counting on from `i64::MAX` overflowed (found by
++    // fuzzing).
++    #[test]
++    fn differences_from_the_largest_code() {
++        let dict = Dict::from_bytes(
++            b"<< /Encoding << /Differences [9223372036854775807 /A /B 65 /C] >> >>",
++        )
++        .unwrap();
++        let (_, map) = read_encoding(&dict);
++        assert_eq!(map.get(&65).map(String::as_str), Some("C"));
++        assert_eq!(map.len(), 1);
++    }
++}

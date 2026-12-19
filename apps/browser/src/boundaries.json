@@ -3309,10 +3309,14 @@
     {
       "id": "shell-assets:image-source",
       "source": "plugin",
-      "guard": "A plugin's svg() path and img() source reach GPUI only as a plain relative asset path for the host's embedded asset source (is_asset_path: 1 to 1,024 bytes, no leading '/' or '~', no ':', '\\', NUL, '?', '#' or '%', no empty, '.' or '..' segment). URLs of any scheme (http, https, data, file), absolute and drive paths are never passed on, so a plugin cannot reach the network or the file system through an image; a refused img renders as an empty box that keeps its style and handlers",
+      "guard": "Embedded svg() and img() assets require plain relative paths of at most 1024 bytes. img() also accepts bounded inline data (4 MiB) and, with the plugin image loader, HTTP(S) and local files. File reads require a regular file opened with NO_WAIT and stop at 16 MiB. Network responses are capped at MAX_GPUI_IMAGE_BYTES. Decoded images share a 256 MiB budget per plugin and the owner cache evicts old tiles under pressure. A refused source keeps the node's style and handlers on an empty box",
       "checks": [
         "crates/ardia-shell/src/materialize.rs#pub fn is_asset_path",
         "crates/ardia-shell/src/materialize.rs#only_plain_relative_asset_paths_reach_gpui",
+        "crates/ardia-shell/src/materialize.rs#image_sources_accept_assets_http_file_and_data_uris",
+        "crates/ardia-app/src/plugins/v3/image_loader/file.rs#fn load_bounded_file_bytes(",
+        "crates/ardia-app/src/plugins/v3/image_loader.rs#fn decode_bounded_image(",
+        "crates/ardia-app/src/plugins/v3/image_loader.rs#decoded_tiles_evict_the_least_recently_used_render_and_refund_bytes",
         "crates/ardia-shell/tests/integration/lifecycle.rs#svg_and_image_nodes_take_clicks_and_styles"
       ],
       "detected": false
@@ -3419,7 +3423,7 @@
     {
       "id": "programmable-plugin:host-calls",
       "source": "plugin",
-      "guard": "Every ardia/* host call from a plugin's QuickJS VM arrives as JSON already capped at MAX_HOST_ARGS_BYTES (16 MiB + 64 KiB) and is type-checked by text_arg/number_arg/options_arg before use. Enabled plugins run trusted with full local access across ardia/fs, ardia/net, ardia/process, ardia/browser and ardia/engine while keeping host stability bounds: ardia/process caps 32 live processes, 1024 args of 128 KiB total, 256 env entries with no = or NUL, and holds every process in its own process group (watchdog plus PR_SET_PDEATHSIG on Linux) or a KILL_ON_JOB_CLOSE job object on Windows, all killed on disable, reload and app exit. ardia/net caps 64 open connections and 32 MB bodies, refuses header values with line breaks and only takes http(s) or ws(s) URLs. ardia/storage caps keys at 256 bytes and each store at 64 MB with private file permissions and automatic per-profile wipe on profile deletion, ardia/secrets keeps secrets under a v3- namespace (an in-memory store in hidden and scratch instances), ardia/worker caps 8 workers and 16 MB messages, ardia/fs caps reads at 64 MB and opens with NO_WAIT, and blocking work runs on at most 16 I/O threads per plugin",
+      "guard": "Every ardia/* host call from a plugin's QuickJS VM arrives as JSON already capped at MAX_HOST_ARGS_BYTES (16 MiB + 64 KiB) and is type-checked by text_arg/number_arg/options_arg before use. Enabled plugins run trusted with full local access across ardia/fs, ardia/net, ardia/process, ardia/browser and ardia/engine while keeping host stability bounds: ardia/process caps 32 live processes, 1024 args of 128 KiB total, 256 env entries with no = or NUL, and holds every process in its own process group (watchdog plus PR_SET_PDEATHSIG on Linux) or a KILL_ON_JOB_CLOSE job object on Windows, all killed on disable, reload and app exit. ardia/net caps 64 open connections per runtime and 32 MB in-memory bodies, refuses header values with line breaks and only takes http(s) or ws(s) URLs. ardia/storage caps keys at 256 bytes and each store at 64 MB with private file permissions and automatic per-profile wipe on profile deletion, ardia/secrets keeps secrets under a v3- namespace (an in-memory store in hidden and scratch instances), ardia/worker caps 8 workers and 16 MB messages, ardia/fs caps reads at 64 MB and opens with NO_WAIT, and blocking work runs on at most 16 I/O threads per plugin",
       "checks": [
         "crates/ardia-shell/src/host_module.rs#MAX_HOST_ARGS_BYTES",
         "crates/ardia-app/src/plugins/v3/host/mod.rs#pub fn text_arg(",
@@ -3428,6 +3432,23 @@
         "crates/ardia-app/src/plugins/v3/host/net/mod.rs#fn header_list(",
         "crates/ardia-app/src/plugins/v3/host/storage.rs#MAX_STORE_BYTES",
         "crates/ardia-app/src/plugins/v3/host/worker.rs#MAX_MESSAGE_BYTES"
+      ],
+      "detected": false
+    },
+    {
+      "id": "programmable-plugin:documents",
+      "source": "plugin",
+      "guard": "contentType and saveDocument resolve the tab against the current state and private window grant. MIME hints are advisory and an HTTP(S) probe uses HEAD with a two-second timeout. fetchToFile and network saves validate HTTP(S) URLs, share the runtime connection limit and cancel on teardown. Copies and downloads enforce a 256 MiB streaming limit and rename a temporary file only after success. Local reads and printFile require regular files. pickFile and saveFile validate the title, extensions, name and returned paths. Only one dialog can open at a time. Hidden and isolated instances cancel dialogs and suppress printing. Telemetry uses fixed counters and elapsed times without paths, URLs or document content",
+      "checks": [
+        "crates/ardia-app/src/plugins/v3/host/browser/documents.rs#fn visible_document_url(",
+        "crates/ardia-app/src/plugins/v3/host/net/document.rs#fn fetch_to_file(",
+        "crates/ardia-app/src/plugins/v3/host/net/document.rs#fn commit(",
+        "crates/ardia-app/src/plugins/v3/host/net/mod.rs#fn connections(",
+        "crates/ardia-app/src/plugins/v3/host/fs.rs#fn regular_file(",
+        "crates/ardia-app/src/plugins/v3/host/fs.rs#fn interactive(",
+        "crates/ardia-app/src/plugins/v3/ui/file_dialog.rs#fn selected(",
+        "crates/ardia-app/src/plugins/v3/tests.rs#document_files_and_dialogs_validate_inputs_and_respect_private_windows",
+        "crates/ardia-app/src/plugins/v3/tests.rs#document_downloads_preserve_binary_data_probe_head_and_replace_atomically"
       ],
       "detected": false
     },

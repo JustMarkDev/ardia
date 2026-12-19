@@ -97,7 +97,7 @@ pub(crate) fn pane(c: &Chrome, tab: &TabId, stock: AnyElement) -> AnyElement {
         window,
         key,
         || stock,
-        Some(&page_hole_cover),
+        Some(&|element| page_hole_cover(div().size_full().child(element).into_any_element())),
     );
     let bar = || div().absolute().left_0().right_0();
     let empty = || div().into_any_element();

@@ -192,6 +192,14 @@ impl ShellView {
         div()
             .size_full()
             .track_focus(&self.focus)
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    if !this.focus.contains_focused(window, cx) {
+                        window.focus(&this.focus, cx);
+                    }
+                }),
+            )
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, _| this.dispatch_key(event)))
             .child(element)
             .into_any_element()

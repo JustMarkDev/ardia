@@ -39,7 +39,10 @@ const PAYLOADS: &str = r#"  export interface Modifiers { shift: boolean; control
   export interface ClickPayload { x: number; y: number; clickCount: number; modifiers: Modifiers }
   export interface MousePayload { x: number; y: number; clickCount: number; modifiers: Modifiers }
   export interface HoverPayload { hovered: boolean }
-  export interface ScrollPayload { dx: number; dy: number; unit: "pixels" | "lines" }
+  export interface ScrollPayload { dx: number; dy: number; unit: "pixels" | "lines"; modifiers: Modifiers }
+  export type GesturePhase = "started" | "moved" | "ended";
+  export interface PinchPayload { delta: number; x: number; y: number; modifiers: Modifiers; phase: GesturePhase }
+  export interface CanvasPointerPayload extends MousePayload { width: number; height: number; button: "left" | "right" | "middle"; pressed: boolean }
   export interface KeyPayload { key: string; keyChar: string | null; held: boolean; modifiers: Modifiers }
   export type Child = Element | string | number | boolean | null | undefined | Child[];
   export type Handler<P> = (payload: P, cx: ViewContext<any>) => void | Promise<void>;
@@ -60,6 +63,7 @@ const PAYLOADS: &str = r#"  export interface Modifiers { shift: boolean; control
     onMouseUp?: Handler<MousePayload>;
     onMouseMove?: Handler<MousePayload>;
     onHover?: Handler<HoverPayload>;
+    onPinch?: Handler<PinchPayload>;
     onScroll?: Handler<ScrollPayload>;
     onKeyDown?: Handler<KeyPayload>;
   }
@@ -188,7 +192,7 @@ pub fn generate_dts(
     out.push_str("  export { jsx, jsxs, Fragment, JSX } from \"ardia/ui\";\n");
     out.push_str("}\n\n");
     out.push_str("declare module \"ardia/widgets\" {\n");
-    out.push_str("  import type { Element, EventProps, Handler } from \"ardia/ui\";\n");
+    out.push_str("  import type { Element, EventProps, Handler, CanvasPointerPayload, GesturePhase, PinchPayload, ScrollPayload } from \"ardia/ui\";\n");
     for (name, widget) in widgets.iter() {
         doc(&mut out, "  ", widget.doc());
         let mut omitted = Vec::new();

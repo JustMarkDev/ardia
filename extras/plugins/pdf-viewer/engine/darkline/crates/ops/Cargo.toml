@@ -1,0 +1,91 @@
+[package]
+name = "reader-ops"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "PDF structure and editing: inspect fonts, images, annotations, forms, attachments and layers; split, merge, rearrange, crop, compress, encrypt and stamp."
+
+[lib]
+# No doctests: rustdoc costs a second a crate in cargo test.
+doctest = false
+
+[features]
+default = ["threads", "system-fonts", "svg"]
+# Saves, compression and inspection on all cores (reader-core's threads).
+threads = ["reader-core/threads", "dep:rayon"]
+# Text the standard fonts can't set, from the system's fonts (edit/scripts.rs; reader-core's).
+system-fonts = ["reader-core/system-fonts"]
+# SVG artwork placed as PDF vectors (edit/artwork.rs). Off in the browser, where its parser is
+# ~400 KB of app_bg.wasm: placing an SVG there says it isn't enabled rather than failing oddly.
+svg = ["dep:usvg"]
+submit = ["dep:ureq"]
+
+[dependencies]
+# The system's fonts: text the standard fonts can't set (edit/scripts.rs).
+reader-core = { path = "../core", default-features = false, features = ["store", "serde"] }
+# Inspection reads through the same lazy parser and interpreter as reader-core (versions match
+# reader-core's; hayro-syntax is the patched copy in vendor/).
+# The browser fetches the cmaps and standard fonts beside app_bg.wasm instead of carrying them
+# (the target sections below); native builds embed them as before.
+hayro-interpret = { version = "0.9", default-features = false }
+# Editing text: fonts read as the renderer reads them (the version hayro-interpret uses).
+hayro-font = { version = "0.5", default-features = false }
+kurbo = "0.13"
+# Writing is our own streaming writer over hayro (lopdf held whole documents, ~30x the file); AES, SHA-2 and MD5 for encryption.
+memmap2 = "0.9"
+png = "0.18"
+# Typed signatures: glyph outlines (the version hayro-font uses).
+skrifa = "0.49"
+# Text the standard fonts can't set (edit/scripts.rs): shaped (the version whose read-fonts
+# fontique uses), in reading order, and embedded as a subset.
+harfrust = "0.12"
+unicode-bidi = "0.3"
+# Paragraph edits break lines where Unicode allows (UAX #14; edit/text/block.rs).
+unicode-linebreak = "0.1"
+# A page text editing session keeps the fonts it loaded from its copy of the document, for each
+# keystroke's preview (edit/text/editing.rs).
+self_cell = "1"
+# SVG artwork placed as PDF vectors (edit/artwork.rs), without its text engine (no fontdb).
+usvg = { version = "0.50", default-features = false, optional = true }
+subsetter = { version = "0.2", default-features = false }
+flate2 = { version = "1", features = ["zlib-rs"] }
+jpeg-encoder = "0.6"
+# Bi-level images losslessly re-encoded on a compressing save (pdf/bilevel.rs): CCITT G4, and
+# JBIG2 as the crates.io release publishes it, without "symboldict" so the lossy symbol mode is
+# not compiled at all. Both are pure Rust (the versions reader-scan uses).
+fax = "0.3"
+jbig2enc-rust = { version = "=0.6.2", default-features = false, features = ["encode"] }
+aes = "0.9"
+sha2 = "0.11"
+rustc-hash = "2"
+getrandom = "0.4"
+# Passwords and keys wiped from memory when dropped (pdf/crypt.rs).
+zeroize = "1"
+serde_json = "1"
+serde = { version = "1", features = ["derive"] }
+schemars = "1"
+rayon = { version = "1", optional = true }
+
+[target.'cfg(unix)'.dependencies]
+# Extended attributes carried across a save (pdf/durable.rs).
+libc = "0.2"
+
+# Native: the interpreter's standard fonts and cmaps stay compiled in, and the HTTPS client a
+# form submit uses (action/submit.rs), using ureq's default rustls provider (aws-lc-rs +
+# webpki-roots; wasm uses browser fetch).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+ureq = { version = "3", default-features = false, features = ["rustls"], optional = true }
+hayro-interpret = { version = "0.9", default-features = false, features = ["embed-fonts", "embed-cmaps"] }
+hayro-font = { version = "0.5", default-features = false, features = ["embed-fonts"] }
+
+[target.'cfg(windows)'.dependencies]
+# Saves replace files with ReplaceFileW and MoveFileExW (pdf/durable.rs); the version Rune uses.
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
+
+# The browser (wasm32-unknown-unknown): random bytes from crypto.getRandomValues.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.4", features = ["wasm_js"] }
+# The browser fetches the standard fonts and cmaps beside app_bg.wasm.
+hayro-interpret = { version = "0.9", default-features = false, features = ["external-fonts", "external-cmaps"] }
+hayro-font = { version = "0.5", default-features = false, features = ["external-fonts"] }

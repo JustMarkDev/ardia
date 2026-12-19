@@ -1,0 +1,86 @@
+[package]
+name = "reader-core"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Everything PDF behind a small, UI-free API: open, render, text, selection, search, outline."
+
+[lib]
+# No unit tests or doctests (rustdoc costs a second a crate in cargo test).
+test = false
+doctest = false
+
+[features]
+default = ["threads"]
+# Work on threads: tiles drawn by a pool of workers, the text index built in the background, pages
+# read in parallel, rasteriser threads within one render. Without it (the browser build, which has
+# no threads) the same work runs on the calling thread, and PageRenderer hands each tile to the
+# spawner it's given (src/par.rs, src/tiles.rs).
+threads = ["vello_cpu/multithreading"]
+# Serialize the public data types (the CLI's JSON output uses this).
+serde = ["dep:serde"]
+# OcrEngine: text recognition through reader-ocr (Apple Vision, PP-OCR).
+# The on-disk OCR cache (OcrCache) comes with it.
+# Small results kept on disk across sessions (src/store.rs): the OCR cache's and the text
+# editor's font index.
+store = ["dep:blake3", "dep:serde_json"]
+ocr = ["dep:reader-ocr", "store", "serde"]
+# Non-embedded Chinese, Japanese and Korean fonts drawn with the system's fonts (src/hayro/system_fonts.rs).
+system-fonts = ["dep:fontique"]
+
+[dependencies]
+# The PDF engine: hayro's interpreter, and its renderer vendored in src/hayro/render
+# (drawing through our own canvas, so a page is recorded once and replayed per tile). Same versions hayro 0.9.0 uses.
+# The PDF engine. The browser fetches the cmaps and standard fonts beside app_bg.wasm instead of
+# carrying them (below); native builds embed them as before.
+hayro-interpret = { version = "0.9", default-features = false }
+vello_cpu = { version = "0.3", default-features = false, features = ["std", "png", "u8_pipeline"] }
+kurbo = "0.13"
+ab_glyph_rasterizer = { version = "0.1.10", default-features = false, features = ["std"] }
+bytemuck = { version = "1", features = ["derive"] }
+fearless_simd = "1.0"
+pic-scale = { version = "0.7.12", default-features = false, features = ["neon", "sse", "avx"] }
+rustc-hash = "2"
+memmap2 = "0.9"
+# Random names for this user's private files (src/private.rs).
+getrandom = "0.4"
+self_cell = "1"
+unicode-normalization = "0.1"
+# Search: SIMD substring search and regular expressions (src/search.rs).
+memchr = "2"
+regex = "1"
+# Compare: the patience diff of lines and words (src/compare).
+similar = "2"
+serde = { version = "1", features = ["derive"], optional = true }
+# 3D annotations: U3D/PRC scene decoding, the viewer state machine and the
+# software poster rasteriser (crates/pdf3d).
+reader-3d = { path = "../pdf3d" }
+reader-ocr = { path = "../ocr", optional = true, default-features = false, features = ["vision", "windows"] }
+blake3 = { version = "1", default-features = false, features = ["std", "pure"], optional = true }
+serde_json = { version = "1", optional = true }
+# The system's fonts (CoreText, DirectWrite, fontconfig loaded at run time, Android), as Rune's text uses.
+fontique = { version = "0.12", optional = true, default-features = false, features = ["system", "fontconfig-dlopen"] }
+
+[target.'cfg(unix)'.dependencies]
+# Background thread priority for the text index build.
+libc = "0.2"
+
+# Native: the interpreter's standard fonts and cmaps stay compiled in.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+hayro-interpret = { version = "0.9", default-features = false, features = ["embed-fonts", "embed-cmaps"] }
+
+[dev-dependencies]
+# A JPEG with a scan per component, as the scanner's colour pages are (tests/it/jpeg.rs).
+jpeg-encoder = "0.6"
+# The OCR cache's guard encrypts a document with our own writer (tests/it/ocr_cache.rs).
+reader-ops = { path = "../ops" }
+
+# The browser (wasm32-unknown-unknown): random bytes from crypto.getRandomValues, and a clock,
+# which std lacks there (src/par.rs).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.4", features = ["wasm_js"] }
+web-time = "1"
+# The browser fetches the standard fonts and cmaps beside app_bg.wasm (src/lib.rs,
+# install_web_cmaps / install_web_standard_fonts).
+hayro-interpret = { version = "0.9", default-features = false, features = ["external-fonts", "external-cmaps"] }

@@ -1,4 +1,5 @@
 mod dial;
+pub(super) mod document;
 mod fetch;
 mod stream;
 mod websocket;
@@ -87,7 +88,7 @@ enum Handle {
 }
 
 #[derive(Default)]
-struct Open {
+pub(super) struct Open {
     next: AtomicU64,
     live: Mutex<HashMap<u64, Handle>>,
     dials: Arc<AtomicUsize>,
@@ -292,14 +293,20 @@ fn send_on(open: &Open, args: &[Value]) -> Result<Value, String> {
     }
 }
 
-pub fn module(ctx: &Arc<PluginCtx>) -> HostModule {
-    let open = Arc::new(Open::default());
-    {
-        let open = Arc::clone(&open);
+fn connections(ctx: &PluginCtx) -> Arc<Open> {
+    Arc::clone(ctx.connections.get_or_init(|| {
+        let open = Arc::new(Open::default());
+        let closing = Arc::clone(&open);
         ctx.teardown.on_close(Box::new(move || {
-            open.close_all();
+            closing.close_all();
         }));
-    }
+        open
+    }))
+}
+
+pub fn module(ctx: &Arc<PluginCtx>) -> HostModule {
+    let open = connections(ctx);
+    let download_ctx = Arc::clone(ctx);
     let fetch_ctx = Arc::clone(ctx);
     let fetch_open = Arc::clone(&open);
     let socket_ctx = Arc::clone(ctx);
@@ -315,9 +322,9 @@ pub fn module(ctx: &Arc<PluginCtx>) -> HostModule {
             "fetch",
             Signature::new()
                 .param("url", "string")
-                .param(
+                .opt_param(
                     "init",
-                    "{ method?: string; headers?: Record<string, string>; body?: string; bodyBase64?: string; timeoutMs?: number; stream?: boolean }",
+                    "{ method?: string; headers?: Record<string, string>; body?: string; bodyBase64?: string; timeoutMs?: number; stream?: boolean; encoding?: \"utf8\" | \"base64\" }",
                 )
                 .returns("{ id?: number; status: number; headers: Record<string, string>; body?: string }"),
             move |args, responder| {
@@ -331,6 +338,17 @@ pub fn module(ctx: &Arc<PluginCtx>) -> HostModule {
                     Ok((url, init)) => run_fetch(&fetch_ctx, &fetch_open, url, init, responder),
                     Err(problem) => responder.reject(problem),
                 }
+            },
+        )
+        .async_fn(
+            "fetchToFile",
+            Signature::new()
+                .param("url", "string")
+                .param("path", "string")
+                .opt_param("options", "{ method?: string; headers?: Record<string, string>; timeoutMs?: number; maxBytes?: number }")
+                .returns("{ status: number; contentType: string | null; bytes: number; path: string; finalUrl: string }"),
+            move |args, responder| {
+                download_ctx.document_io("plugin_v3_fetch_to_file", responder, move |ctx| document::fetch_to_file(ctx, &args));
             },
         )
         .async_fn(

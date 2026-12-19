@@ -10,6 +10,14 @@ pub(crate) fn carry_consent_with_updates(store: &ardia_state::BrowserStore) {
     });
 }
 
+pub(crate) fn spawn_in_app(
+    cx: &gpui::App,
+    task: impl AsyncFnOnce(&mut gpui::AsyncApp) + 'static,
+) -> gpui::Task<()> {
+    let consent = token();
+    cx.spawn(async move |cx| counting_in(consent, task(cx)).await)
+}
+
 impl AppCoordinator {
     pub(crate) fn report_in_background<T: Send + 'static>(
         &self,

@@ -109,6 +109,7 @@ pub struct PluginCtx {
     pub theme: Arc<RwLock<ThemeInfo>>,
     pub teardown: Teardown,
     pub cdp: cdp::Sessions,
+    connections: std::sync::OnceLock<Arc<net::Open>>,
     pub cdp_routes: Arc<cdp::Routes>,
     pub processes: Arc<super::inspector::ProcessLedger>,
     pub next_process_id: Arc<AtomicU64>,
@@ -157,6 +158,7 @@ impl PluginCtx {
             theme: parts.theme,
             teardown: Teardown::default(),
             cdp: cdp::Sessions::default(),
+            connections: Default::default(),
             cdp_routes: parts.cdp_routes,
             processes: Arc::default(),
             next_process_id: Arc::new(AtomicU64::new(0)),
@@ -185,6 +187,7 @@ impl PluginCtx {
             theme: Arc::clone(&self.theme),
             teardown: Teardown::default(),
             cdp: cdp::Sessions::default(),
+            connections: Default::default(),
             cdp_routes: Arc::clone(&self.cdp_routes),
             processes: Arc::clone(&self.processes),
             next_process_id: Arc::clone(&self.next_process_id),
@@ -271,6 +274,27 @@ impl PluginCtx {
                 }
             }
         }
+    }
+
+    fn document_io(
+        self: &Arc<Self>,
+        field: &'static str,
+        responder: Responder,
+        job: impl FnOnce(&Arc<PluginCtx>) -> Result<Value, String> + Send + 'static,
+    ) {
+        self.io(responder, move |ctx| {
+            let started = Instant::now();
+            let result = job(ctx);
+            ardia_telemetry::counts::count(field);
+            ardia_telemetry::counts::add(
+                "plugin_v3_document_io_ms",
+                started.elapsed().as_millis() as u64,
+            );
+            if result.is_err() {
+                ardia_telemetry::counts::count("plugin_v3_document_io_errors");
+            }
+            result
+        });
     }
 
     pub fn io(

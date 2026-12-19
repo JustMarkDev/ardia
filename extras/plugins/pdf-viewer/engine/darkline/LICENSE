@@ -1,0 +1,9 @@
+Darkline is dual-licensed under either of
+
+  * MIT license (LICENSE-MIT)
+  * Apache License, Version 2.0 (LICENSE-APACHE)
+
+at your option. SPDX-License-Identifier: MIT OR Apache-2.0
+
+This directory is a fork of Darkline (crates core, pdf3d, ops, export, ocr and the patched
+hayro and zune-jpeg crates under vendor/), carried by Ardia for the PDF Viewer plugin.
