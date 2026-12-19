@@ -54,7 +54,7 @@ pub fn is_live_state(state: &[u8]) -> bool {
     !matches!(state, b"Z" | b"X" | b"x")
 }
 
-pub(crate) use crate::platform::publish_staged;
+pub(crate) use crate::platform::{discard_staged, publish_staged};
 
 #[test]
 fn a_linux_lease_holds_for_any_live_process_whatever_the_clock_did() {

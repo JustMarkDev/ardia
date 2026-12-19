@@ -1,0 +1,7 @@
+id: rename-exchange-outside-link-adapter
+valid:
+  - "fn f(d: i32, a: *const i8, b: *const i8) -> i32 { unsafe { libc::renameat(d, a, d, b) } }"
+  - "fn f(d: i32, a: *const i8, b: *const i8) -> i32 { unsafe { libc::renameat2(d, a, d, b, libc::RENAME_NOREPLACE) } }"
+invalid:
+  - "fn f(d: i32, a: *const i8, b: *const i8) -> i32 { unsafe { libc::renameat2(d, a, d, b, libc::RENAME_EXCHANGE) } }"
+  - "fn f(d: i32, a: *const i8, b: *const i8) -> i32 { unsafe { ::libc::renameat2(d, a, d, b, ::libc::RENAME_EXCHANGE) } }"

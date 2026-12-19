@@ -112,7 +112,7 @@ pub(crate) mod launch {
 pub(crate) const DESKTOP_OS: Option<ardia_platform::OsKind> = Some(ardia_platform::OsKind::Linux);
 
 pub(crate) use contrast_portal::follow as observe_contrast;
-pub(crate) use plugin_exchange::publish_staged;
+pub(crate) use plugin_exchange::{discard_staged, publish_staged};
 
 pub(crate) use crate::linux_update_kind::take_relaunch as take_update;
 

@@ -24,6 +24,10 @@ pub fn start_token(pid: u32) -> Option<String> {
     running(pid).map(|info| format!("{}.{:06}", info.pbi_start_tvsec, info.pbi_start_tvusec))
 }
 
+pub(crate) fn discard_staged(dir: std::os::fd::BorrowedFd<'_>, staged: &str) {
+    let _ = ardia_fs::atomic::unlink_at(dir, staged);
+}
+
 pub(crate) fn publish_staged(
     dir: std::os::fd::RawFd,
     staged: &std::ffi::CStr,

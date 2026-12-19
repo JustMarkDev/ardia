@@ -1,0 +1,14 @@
+id: rename-exchange-outside-link-adapter
+language: rust
+severity: error
+message: "RENAME_EXCHANGE leaves the displaced entry under the staged name, and unlinking a displaced symlink right away lets ext4 erase its inline target while lock-free path walks still read it, so readers resolving the live name get ENOENT"
+note: "Publish a live symlink through crate::plugins::os_fs::pointer::replace_at, whose Linux adapter exchanges in plugins/os_fs/linux.rs and releases the displaced link only through discard_staged after in-flight path walks finish."
+files:
+  - crates/**/*.rs
+ignores:
+  - third_party/**
+  - crates/ardia-app/src/plugins/os_fs/linux.rs
+rule:
+  any:
+    - pattern: libc::RENAME_EXCHANGE
+    - pattern: ::libc::RENAME_EXCHANGE

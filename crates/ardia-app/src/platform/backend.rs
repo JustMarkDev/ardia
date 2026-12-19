@@ -86,6 +86,11 @@ pub(crate) const DESKTOP_OS: Option<ardia_platform::OsKind> = None;
 pub(crate) fn observe_contrast(_: std::sync::Weak<crate::coordinator::AppCoordinator>) {}
 
 #[cfg(unix)]
+pub(crate) fn discard_staged(dir: std::os::fd::BorrowedFd<'_>, staged: &str) {
+    let _ = ardia_fs::atomic::unlink_at(dir, staged);
+}
+
+#[cfg(unix)]
 pub(crate) fn publish_staged(
     _dir: std::os::fd::RawFd,
     _staged: &std::ffi::CStr,

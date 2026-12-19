@@ -3912,6 +3912,31 @@ test("macOS publishes a live plugin pointer with one rename over it, never RENAM
   assert.doesNotMatch(publish, /RENAME_SWAP|Published::Exchanged/);
 });
 
+test("Linux exchanges a live link only in its adapter and frees the displaced link after in-flight path walks", () => {
+  const linux = maskLiterals(production(read(`${app}/plugins/os_fs/linux.rs`)));
+  assert.match(
+    functionBody(linux, "discard_staged"),
+    /open_at\([^;]*libc::O_PATH\s*\|\s*libc::O_NOFOLLOW[^;]*;\s*let _ = ardia_fs::atomic::unlink_at\([^;]*;[\s\S]*PATH_WALK_GRACES_STARTED\.load\([\s\S]*schedule_under\([\s\S]*release_after_path_walks\(needed,\s*displaced\)/,
+  );
+  const release = functionBody(linux, "release_after_path_walks");
+  assert.match(release, /PATH_WALK_GRACES_PASSED\.load\([^)]*\)\s*<\s*needed/);
+  assert.match(release, /PATH_WALK_GRACES_STARTED\.fetch_add\([\s\S]*wait_out_path_walks\(\)[\s\S]*PATH_WALK_GRACES_PASSED\.fetch_max\(started/);
+  assert.match(release, /\}\s*drop\(link\);\s*\}$/);
+  assert.match(functionBody(linux, "wait_out_path_walks"), /libc::SYS_membarrier,\s*MEMBARRIER_CMD_GLOBAL\b/);
+  assert.match(linux, /const MEMBARRIER_CMD_GLOBAL: libc::c_int = 1;/);
+  const swap = functionBody(maskLiterals(production(read(`${app}/plugins/os_fs/unix.rs`))), "replace_at");
+  assert.match(swap, /\bdiscard_staged\(dir\.as_fd\(\),\s*&staged\)/);
+  assert.doesNotMatch(swap, /\b(?:unlink_at|unlinkat|remove_file)\s*\(/);
+  const exchangers = execFileSync(
+    "git",
+    ["grep", "-l", "RENAME_EXCHANGE", "--", "*.rs", "*.c", "*.cc", "*.h", "*.m", "*.mm", "*.swift", "*.kt"],
+    { cwd: root, encoding: "utf8" },
+  )
+    .split("\n")
+    .filter(Boolean);
+  assert.deepEqual(exchangers, [`${app}/plugins/os_fs/linux.rs`]);
+});
+
 test("a confirmed download replacement renames over the live name and never leaves it missing", () => {
   const place = functionBody(maskLiterals(production(read(`${webkit}/downloads/macos/destination.rs`))), "place_result");
   assert.match(place, /\bstd::fs::rename\(file,\s*final_path\)/);

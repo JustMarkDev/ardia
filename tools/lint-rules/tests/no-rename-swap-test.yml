@@ -2,7 +2,6 @@ id: no-rename-swap
 valid:
   - "fn f(d: i32, a: *const i8, b: *const i8) -> i32 { unsafe { libc::renameat(d, a, d, b) } }"
   - "fn f(d: i32, a: *const i8, b: *const i8) -> i32 { unsafe { libc::renameatx_np(d, a, d, b, libc::RENAME_EXCL) } }"
-  - "fn f(d: i32, a: *const i8, b: *const i8) -> i32 { unsafe { libc::renameat2(d, a, d, b, libc::RENAME_EXCHANGE) } }"
 invalid:
   - "fn f(d: i32, a: *const i8, b: *const i8) -> i32 { unsafe { libc::renameatx_np(d, a, d, b, libc::RENAME_SWAP) } }"
   - "fn f(a: *const i8, b: *const i8) -> i32 { unsafe { libc::renamex_np(a, b, libc::RENAME_SWAP) } }"

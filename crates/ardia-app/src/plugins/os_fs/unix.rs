@@ -15,7 +15,7 @@ pub(crate) mod pointer {
     use std::os::unix::ffi::OsStrExt;
     use std::path::Path;
 
-    use super::super::platform::publish_staged;
+    use super::super::platform::{discard_staged, publish_staged};
     use super::super::{Published, Swapped, unique_tag};
     use ardia_fs::atomic;
 
@@ -113,7 +113,7 @@ pub(crate) mod pointer {
             }
             Swapped::Failed
         };
-        let _ = atomic::unlink_at(dir, &staged);
+        discard_staged(dir.as_fd(), &staged);
         outcome
     }
 
