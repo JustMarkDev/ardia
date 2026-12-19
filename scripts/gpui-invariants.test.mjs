@@ -880,6 +880,37 @@ test("the gesture clock rule rejects the wall-clock wrappers it targets", () => 
   assert.doesNotMatch(production(wrapper.replace("Instant::now()", "now")), wallClock);
 });
 
+const ownedElementState = /(?:\.|\bWindow::)with_(?:optional_)?element_state\s*(?:::<[\s\S]*?>)?\s*\(/;
+const rustLiteral = /\bb?r(#*)"[\s\S]*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\\n])'/g;
+const ownedElementStateCalls = (text) => ownedElementState.test(production(text).replace(rustLiteral, (token) => token.replace(/[^\n]/g, " ")));
+
+test("GPUI draws borrow element state in place instead of moving it out and back", () => {
+  const offenders = rust("third_party/gpui/gpui/src").filter((path) => ownedElementStateCalls(read(path)));
+  assert.deepEqual(offenders, [], "use Window::with_element_state_mut or with_optional_state_mut so drawing keeps the state in its box");
+});
+
+test("the element state rule rejects owned calls and allows borrowed ones", () => {
+  const owned = "fn a(w: &mut Window) {\n    w.with_element_state::<Entity<Cache>, _>(id, |s, _| ((), s.unwrap()));\n    w.with_optional_element_state(id, |s, _| ((), s));\n}\n";
+  assert.ok(ownedElementStateCalls(owned));
+  assert.ok(ownedElementStateCalls(owned.replace("with_element_state::<Entity<Cache>, _>", "with_element_state_mut")));
+  for (const qualified of [
+    "fn a(w: &mut Window) { Window::with_element_state(w, id, |s: Option<u8>, _| ((), s.unwrap())); }\n",
+    "fn a(w: &mut Window) { crate::Window::with_optional_element_state::<u8, _>(w, None, |s, _| ((), None)); }\n",
+    "fn a(w: &mut Window) { Window::with_element_state::<Entity<Cache>, _>(w, id, |s, _| ((), s.unwrap())); }\n",
+  ]) {
+    assert.ok(ownedElementStateCalls(qualified), qualified);
+  }
+  const borrowed = "fn a(w: &mut Window) {\n    w.with_element_state_mut::<Entity<Cache>, _>(id, |s, _| ());\n    Window::with_element_state_mut(w, id, |s: &mut Option<u8>, _| ());\n    w.with_optional_state_mut(id, |s, _| ());\n}\n#[cfg(test)]\nmod tests {\n    fn t(w: &mut Window) { w.with_element_state(id, |s, _| ((), s.unwrap())); }\n}\n";
+  assert.ok(!ownedElementStateCalls(borrowed));
+  for (const literal of [
+    'fn a() { let hint = "call window.with_element_state(id, f) instead"; }\n',
+    'fn a() { let hint = r#"Window::with_optional_element_state(w, None, f)"#; }\n',
+    'fn a() { panic!("reentrant call to .with_element_state::<S, _>(id)"); }\n',
+  ]) {
+    assert.ok(!ownedElementStateCalls(literal), literal);
+  }
+});
+
 const toastTimersHome = `${ui}/popovers/toast.rs`;
 const holdsToastStack = /\btoast_stack\s*:\s*(?:crate::popovers::toast::)?ToastStack\b/;
 const usesToastTimers = /\btoast_timers\s*:\s*(?:crate::popovers::toast::)?ToastTimers\b/;

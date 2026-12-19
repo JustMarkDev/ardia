@@ -302,10 +302,10 @@ impl<E: IntoElement + 'static> Element for SpringAnimationElement<E> {
         window: &mut Window,
         cx: &mut App,
     ) -> (crate::LayoutId, Self::RequestLayoutState) {
-        window.with_element_state(global_id.unwrap(), |state, window| {
+        window.with_element_state_mut(global_id.unwrap(), |state, window| {
             let now = cx.background_executor().now();
             let initial = self.initial.unwrap_or(self.target);
-            let mut state = state.unwrap_or_else(|| SpringElementState {
+            let state = state.get_or_insert_with(|| SpringElementState {
                 spring: SpringState {
                     position: initial,
                     velocity: 0.0,
@@ -384,7 +384,7 @@ impl<E: IntoElement + 'static> Element for SpringAnimationElement<E> {
                 window.request_animation_frame();
             }
 
-            ((element.request_layout(window, cx), element), state)
+            (element.request_layout(window, cx), element)
         })
     }
 
@@ -433,20 +433,24 @@ impl<E: IntoElement + 'static> Element for AnimationElement<E> {
         window: &mut Window,
         cx: &mut App,
     ) -> (crate::LayoutId, Self::RequestLayoutState) {
-        window.with_element_state(global_id.unwrap(), |state, window| {
+        window.with_element_state_mut(global_id.unwrap(), |slot, window| {
             let (now, stepped_epoch) = match STEPPED_ANIMATION_CLOCK.get() {
                 Some((epoch, ahead)) => (epoch + ahead, Some(epoch)),
                 None => (cx.background_executor().now(), None),
             };
-            let mut state = state
-                .filter(|state: &AnimationState| state.stepped_epoch == stepped_epoch)
-                .unwrap_or(AnimationState {
-                    start: now,
-                    stepped_epoch,
-                    animation_ix: 0,
-                    wake: None,
-                    settled_oneshot: false,
-                });
+            if slot
+                .as_ref()
+                .is_some_and(|state: &AnimationState| state.stepped_epoch != stepped_epoch)
+            {
+                *slot = None;
+            }
+            let state = slot.get_or_insert_with(|| AnimationState {
+                start: now,
+                stepped_epoch,
+                animation_ix: 0,
+                wake: None,
+                settled_oneshot: false,
+            });
             let (animation_ix, delta, done, next_step) = if cx.reduce_motion() {
                 let animation_ix = self.animations.len() - 1;
                 let delta = if self.animations[animation_ix].oneshot {
@@ -533,7 +537,7 @@ impl<E: IntoElement + 'static> Element for AnimationElement<E> {
                 }
             }
 
-            ((element.request_layout(window, cx), element), state)
+            (element.request_layout(window, cx), element)
         })
     }
 
