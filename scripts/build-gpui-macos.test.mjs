@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, dirname } from "node:path";
+import { join, dirname, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
@@ -78,7 +79,7 @@ function realPackage(t, extra, opts = {}) {
   const target = join(work, "target");
   const debugDir = join(target, "debug");
   const binDir = join(work, "bin");
-  const out = join(work, "out");
+  const out = swapOut(t, join(work, "out"));
   mkdirSync(debugDir, { recursive: true });
   mkdirSync(binDir, { recursive: true });
   writeFileSync(join(debugDir, "ardia"), "stub-ardia");
@@ -105,6 +106,166 @@ test("Cargo sees all three resource builds and failed downloads still warn and p
   assert.match(stderr, /the HSTS preload list could not be built; WebKit tabs upgrade only known hosts/);
   assert.match(stderr, /uBlock Origin could not be prepared; the app has no content blocker/);
   assert.ok(existsSync(join(app, "Contents/MacOS/ardia")));
+});
+
+function swapLockOf(out) {
+  return `/tmp/ardia-app-swap-${createHash("sha256").update(realpathSync(out)).digest("hex").slice(0, 16)}.lockf`;
+}
+
+function swapOut(t, out) {
+  mkdirSync(out, { recursive: true });
+  const lock = swapLockOf(out);
+  t.after(() => rmSync(lock, { force: true }));
+  return out;
+}
+
+function swapRig(t) {
+  const work = mkdtempSync(join(tmpdir(), "gpui-swap-"));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const out = swapOut(t, join(work, "out"));
+  const lock = swapLockOf(out);
+  const log = join(work, "swap.log");
+  const binDir = join(work, "bin");
+  mkdirSync(binDir, { recursive: true });
+  makeFakeTools(binDir);
+  writeFileSync(
+    join(binDir, "mv"),
+    `#!/usr/bin/env bash
+if [[ "\${2:-}" == "$SWAP_APP" ]]; then
+  printf 'start %s\\n' "$BUILD_NAME" >> "$SWAP_LOG"
+  sleep "$SWAP_HOLD"
+  /bin/mv "$@" || exit
+  printf 'end %s\\n' "$BUILD_NAME" >> "$SWAP_LOG"
+  exit 0
+fi
+exec /bin/mv "$@"
+`,
+  );
+  chmodSync(join(binDir, "mv"), 0o755);
+  const build = (name, hold) => {
+    const target = join(work, `target-${name}`);
+    mkdirSync(join(target, "debug"), { recursive: true });
+    writeFileSync(join(target, "debug/ardia"), `stub-${name}`);
+    chmodSync(join(target, "debug/ardia"), 0o755);
+    return {
+      args: [bundler, "--no-framework", "--skip-build", "--out", out],
+      options: {
+        cwd: root,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          CI: "1",
+          CARGO_TARGET_DIR: target,
+          PATH: `${binDir}:${process.env.PATH}`,
+          SWAP_APP: join(out, "Ardia.app"),
+          SWAP_LOG: log,
+          SWAP_HOLD: String(hold),
+          BUILD_NAME: name,
+        },
+      },
+    };
+  };
+  const swaps = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []);
+  const runToEnd = (name, hold) => {
+    const { args, options } = build(name, hold);
+    const started = Date.now();
+    const result = spawnSync("bash", args, { ...options, timeout: 40_000 });
+    return { ...result, seconds: (Date.now() - started) / 1000 };
+  };
+  const start = (name, hold) => {
+    const { args, options } = build(name, hold);
+    const child = spawn("bash", args, { ...options, detached: true, stdio: ["ignore", "ignore", "pipe"] });
+    let stderr = "";
+    child.stderr.setEncoding("utf8").on("data", (chunk) => (stderr += chunk));
+    const exited = new Promise((resolve) => child.on("exit", (status, signal) => resolve({ status, signal, stderr })));
+    t.after(() => {
+      try {
+        process.kill(-child.pid, "SIGKILL");
+      } catch {}
+    });
+    return { child, exited };
+  };
+  const appBinary = () => readFileSync(join(out, "Ardia.app/Contents/MacOS/ardia"), "utf8");
+  const outEntries = () => readdirSync(out).sort();
+  return { out, lock, swaps, runToEnd, start, appBinary, outEntries };
+}
+
+async function until(check, what, seconds = 40) {
+  const deadline = Date.now() + seconds * 1000;
+  while (!check() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.ok(check(), `timed out waiting for ${what}`);
+}
+
+test("a build SIGKILLed while it swaps the app in leaves no lock behind, so the next build into that folder swaps at once (#12194)", onMac, async (t) => {
+  const rig = swapRig(t);
+  const killed = rig.start("killed", 60);
+  await until(() => rig.swaps().includes("start killed"), "the first build to start its swap");
+  process.kill(-killed.child.pid, "SIGKILL");
+  assert.equal((await killed.exited).signal, "SIGKILL");
+  const next = rig.runToEnd("next", 0);
+  assert.equal(next.status, 0, next.stderr);
+  assert.ok(next.seconds < 30, `the next build waited ${next.seconds}s on a dead build's lock`);
+  assert.deepEqual(rig.swaps(), ["start killed", "start next", "end next"]);
+  assert.equal(rig.appBinary(), "stub-next");
+  assert.ok(existsSync(rig.lock), `the swap ran under ${rig.lock}`);
+});
+
+test("a stale .ardia-app-swap folder an older killed build left behind does not block the next build (#12194)", onMac, (t) => {
+  const rig = swapRig(t);
+  mkdirSync(join(rig.out, ".ardia-app-swap"), { recursive: true });
+  const next = rig.runToEnd("next", 0);
+  assert.equal(next.status, 0, next.stderr);
+  assert.ok(next.seconds < 30, `the build waited ${next.seconds}s on a stale swap folder`);
+  assert.equal(rig.appBinary(), "stub-next");
+});
+
+test("concurrent builds into one folder swap the app in one at a time, and all of them finish", onMac, async (t) => {
+  const rig = swapRig(t);
+  const builds = ["a", "b", "c"].map((name) => rig.start(name, 1.5));
+  const results = await Promise.all(builds.map((build) => build.exited));
+  for (const result of results) assert.equal(result.status, 0, result.stderr);
+  const swaps = rig.swaps();
+  assert.equal(swaps.length, 6, swaps.join(", "));
+  for (let i = 0; i < swaps.length; i += 2) {
+    const name = swaps[i].replace(/^start /, "");
+    assert.deepEqual(swaps.slice(i, i + 2), [`start ${name}`, `end ${name}`], `swaps overlapped: ${swaps.join(", ")}`);
+  }
+  assert.equal(rig.appBinary(), `stub-${swaps.at(-1).replace(/^end /, "")}`);
+  assert.deepEqual(rig.outEntries(), ["Ardia.app"]);
+});
+
+test("the swap lock lives outside the output folder, keyed by the folder's real path, so a symlinked or relative --out shares it (#12194)", onMac, (t) => {
+  const work = mkdtempSync(join(tmpdir(), "gpui-swap-key-"));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const out = join(work, "real-out");
+  mkdirSync(out);
+  symlinkSync(out, join(work, "linked-out"));
+  const lockIn = (outArg, cwd) => {
+    const result = spawnSync("bash", [bundler, "--dry-run", "--no-framework", "--skip-build", "--out", outArg], {
+      cwd,
+      encoding: "utf8",
+      env: { ...process.env, CARGO_TARGET_DIR: join(work, "target") },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const swap = result.stdout.match(/\n\+ lockf -s -k -t 60 (\S+) \/bin\/sh -c .+ swap-in-app \S+\/Ardia\.app \S+\/\.ardia-app-partial\.\w+\/Ardia\.app\n/);
+    assert.ok(swap, result.stdout);
+    assert.doesNotMatch(result.stdout, /\+ (mkdir|rmdir) \S*\.ardia-app-swap\b/);
+    return swap[1];
+  };
+  const direct = lockIn(out, root);
+  assert.match(direct, /^\/tmp\/ardia-app-swap-[0-9a-f]{16}\.lockf$/);
+  assert.equal(direct, swapLockOf(out));
+  assert.equal(lockIn(join(work, "linked-out"), root), direct);
+  assert.equal(lockIn(relative(root, out), root), direct);
+  assert.equal(lockIn(`${out}/`, root), direct);
+  assert.notEqual(lockIn(join(work, "other-out"), root), direct);
+});
+
+test("a real build leaves nothing but Ardia.app in its output folder", onMac, (t) => {
+  const rig = swapRig(t);
+  const built = rig.runToEnd("only", 0);
+  assert.equal(built.status, 0, built.stderr);
+  assert.deepEqual(rig.outEntries(), ["Ardia.app"]);
 });
 
 function plistValue(app, key) {
@@ -437,7 +598,7 @@ test("real Intel packaging bundles x86_64 binaries and refuses arm64 ones", onMa
     const built = join(target, "x86_64-apple-darwin/debug");
     mkdirSync(built, { recursive: true });
     if (!compileFor(arch, built, "ardia")) return null;
-    return spawnSync("bash", [bundler, "--no-framework", "--skip-build", "--arch", "x86_64", "--out", join(work, `out-${arch}`)], {
+    return spawnSync("bash", [bundler, "--no-framework", "--skip-build", "--arch", "x86_64", "--out", swapOut(t, join(work, `out-${arch}`))], {
       cwd: root,
       encoding: "utf8",
       env: { ...process.env, CARGO_TARGET_DIR: target, PATH: `${binDir}:${process.env.PATH}` },
@@ -466,7 +627,7 @@ test("a binary that loads a library from the bundle before main() is refused bef
   const otool = (loads) =>
     writeFileSync(join(binDir, "otool"), `#!/usr/bin/env bash\ncat <<'EOF'\n${loads}          cmd LC_RPATH\n         path @executable_path/../Frameworks (offset 12)\nEOF\n`);
   const pack = () =>
-    spawnSync("bash", [bundler, "--no-framework", "--skip-build", "--out", join(work, "out")], {
+    spawnSync("bash", [bundler, "--no-framework", "--skip-build", "--out", swapOut(t, join(work, "out"))], {
       cwd: root,
       encoding: "utf8",
       env: { ...process.env, CARGO_TARGET_DIR: join(work, "target"), PATH: `${binDir}:${process.env.PATH}` },

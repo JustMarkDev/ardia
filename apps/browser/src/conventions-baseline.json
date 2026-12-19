@@ -38,5 +38,9 @@
     "scripts/release/cli-bootstrap-smoke.sh": 5
   },
   "bash-rc": {},
+  "mkdir-lock": {
+    "scripts/agent/locked": 1,
+    "scripts/dev-hot": 1
+  },
   "expiring-skip": {}
 }

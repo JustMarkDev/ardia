@@ -17,12 +17,13 @@ import {
   pythonSkipMarkers,
   pythonSleeps,
   resolveMarker,
+  shellMkdirLocks,
   shellSleeps,
   swiftSkipMarkers,
 } from "../scripts/conventions/houseRules.mjs";
 import { embeddedToSource, scanHashSimple, scanMarkup, scanPowerShell, scanPython, scanShell, scanYaml } from "../scripts/conventions/scanners.mjs";
 
-const RULES = ["native-loops", "size", "env", "naming", "comments", "file-names", "bare-sleep", "bash-rc", "expiring-skip"];
+const RULES = ["native-loops", "size", "env", "naming", "comments", "file-names", "bare-sleep", "bash-rc", "mkdir-lock", "expiring-skip"];
 const SIZE_CAP = { js: 400, native: 600 };
 const GENERATED = new Set([
   "packages/phone/ios/ArdiaKit/Sources/ArdiaShared/Scripts/ardia-core.js",
@@ -471,6 +472,7 @@ function houseRules(path, src, lang, parts, add, markers) {
   if (TEST_FILE.test(path)) {
     for (const part of parts) if (part.lang === "js") add("bash-rc", path, jsRcShells(part.code, part.codeAndStrings));
   }
+  for (const part of parts) if (part.lang === "shell") add("mkdir-lock", path, shellMkdirLocks(part.code));
   const found = skipMarkers(path, src, lang, parts);
   add("expiring-skip", path, found.filter((marker) => !marker.date).length);
   markers?.push(...found.filter((marker) => marker.date || marker.never || marker.invalid).map((marker) => ({ ...marker, path })));
@@ -827,6 +829,16 @@ if (ARGS.includes("--expired")) {
     assert.equal(rc('spawnSync("bash", ["-c", s], { env, encoding: "utf8" });\n'), 0);
     assert.equal(rc('spawnSync("sh", ["-c", s], { env: { A: "1" } });\n'), 0);
     assert.equal(rc('spawnSync("bash", ["-c", s], { env: { A: "1" } });\n', "scripts/ci/hello.mjs"), 0);
+  });
+  test("a shell lock taken with a bare mkdir counts, since a SIGKILLed holder leaves it behind (#12194)", () => {
+    const locks = (src) => violationsOf("scripts/hello.sh", `#!/bin/bash\n${src}`)["mkdir-lock"] ?? 0;
+    assert.equal(locks('until mkdir "$lock" 2>/dev/null; do\n  sleep 0.1\ndone\n'), 1);
+    assert.equal(locks('while ! mkdir "$lock"; do (( SECONDS < 9 )) || exit 1; done\n'), 1);
+    assert.equal(locks('if ! mkdir "$lock" 2>/dev/null; then\n  exit 1\nfi\n'), 1);
+    assert.equal(locks('if [[ -n "$a" ]]; then :; elif mkdir "$lock"; then :; fi\n'), 1);
+    assert.equal(locks('if ! mkdir -p "$out"; then exit 1; fi\n'), 0);
+    assert.equal(locks('mkdir "$dir"\nmkdir -p "$out" || exit 1\n'), 0);
+    assert.equal(locks('lockf -s -k -t 60 "$out/.swap.lockf" mv "$a" "$b"\n'), 0);
   });
   test("bash spawned over a socket stdin with no SHLVL sources ~/.bashrc unless --norc", (t) => {
     const home = mkdtempSync(`${tmpdir()}/bash-rc-`);

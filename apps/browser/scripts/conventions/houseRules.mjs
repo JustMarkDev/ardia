@@ -211,6 +211,18 @@ export function shellSleeps(code) {
   return found;
 }
 
+export function shellMkdirLocks(code) {
+  let found = 0;
+  for (const { word, at } of commandWords(code)) {
+    if (word !== "mkdir") continue;
+    const segmentStart = Math.max(...[";", "&", "|", "(", ")", "\n", "{", "}", "`"].map((stop) => code.lastIndexOf(stop, at - 1))) + 1;
+    const segmentEnd = code.slice(at).search(/[;&|()\n{}`]/);
+    const args = code.slice(at + word.length, segmentEnd < 0 ? code.length : at + segmentEnd);
+    if (/(?:^|\s)(?:if|elif|while|until)(?:\s+!)?\s+$/.test(code.slice(segmentStart, at)) && !/(?:^|\s)-\w*p/.test(args)) found++;
+  }
+  return found;
+}
+
 export function powershellSleeps(code) {
   const loops = braceLoops(code, /\b(foreach|for|while|do|until)\b(?=\s*[({])/gi);
   let found = 0;
