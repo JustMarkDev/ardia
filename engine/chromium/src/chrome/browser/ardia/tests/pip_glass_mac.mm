@@ -90,6 +90,14 @@ NSUInteger Marked(NSWindow* window, NSString* key) {
   return marked;
 }
 
+NSInteger AdaptiveAppearance(NSView* view) {
+  SEL reader = NSSelectorFromString(@"_adaptiveAppearance");
+  if (![view respondsToSelector:reader]) {
+    return 1;
+  }
+  return reinterpret_cast<NSInteger (*)(id, SEL)>(objc_msgSend)(view, reader);
+}
+
 NSUInteger AnsweringPresses(NSArray<NSView*>* glass) {
   NSUInteger answering = 0;
   for (NSView* view in glass) {
@@ -137,6 +145,7 @@ int main() {
     for (NSView* view in views) {
       Expect([[view valueForKey:@"style"] integerValue] == style, "controls use Clear Liquid Glass");
       Expect([view valueForKey:@"tintColor"] == nil, "the glass is not washed with a tint");
+      Expect(AdaptiveAppearance(view) == 1, "glass is built with adaptive appearance off so a re-pinned overlay does not re-dirty layout inside the window's layout pass");
     }
     const NSPoint play = NSMakePoint(218, 122);
     const NSPoint close = NSMakePoint(414, 222);

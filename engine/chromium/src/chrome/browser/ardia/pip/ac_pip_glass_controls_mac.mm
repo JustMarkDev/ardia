@@ -3,6 +3,7 @@
 #include "chrome/browser/ardia/pip/ac_pip_glass_controls_mac.h"
 
 #import <QuartzCore/QuartzCore.h>
+#import <objc/message.h>
 
 #include <algorithm>
 #include <cmath>
@@ -37,13 +38,28 @@ constexpr CGFloat kPlayedAlpha = 0.95;
 constexpr CGFloat kUnplayedAlpha = 0.3;
 constexpr CGFloat kHairlineAlpha = 0.16;
 constexpr CGFloat kContrastHairlineAlpha = 0.5;
+constexpr NSInteger kAdaptiveAppearanceOff = 1;
+
+void DisableAdaptiveAppearance(NSView* view) {
+  SEL setter = NSSelectorFromString(@"set_adaptiveAppearance:");
+  if ([view respondsToSelector:setter]) {
+    reinterpret_cast<void (*)(id, SEL, NSInteger)>(objc_msgSend)(
+        view, setter, kAdaptiveAppearanceOff);
+  }
+}
+
+NSView* NewGlassView(NSRect frame) {
+  NSView* view =
+      [[NSClassFromString(@"NSGlassEffectView") alloc] initWithFrame:frame];
+  DisableAdaptiveAppearance(view);
+  return view;
+}
 
 NSView* MakeMaterial(Material material,
                      const ardia_pip_glass::GlassLook& look,
                      CGFloat radius) {
   if (material == Material::kGlass) {
-    NSView* glass = [[NSClassFromString(@"NSGlassEffectView") alloc]
-        initWithFrame:NSZeroRect];
+    NSView* glass = NewGlassView(NSZeroRect);
     if ([glass respondsToSelector:@selector(setStyle:)]) {
       [glass setValue:@(static_cast<NSInteger>(look.style)) forKey:@"style"];
     }
