@@ -1,3 +1,7 @@
+#[cfg(test)]
+#[path = "launch.rs"]
+mod launch;
+
 use ardia_engine::engine_api::ArdiaEngineApi;
 
 pub(crate) fn remember_wide_failure(_: &str) {}

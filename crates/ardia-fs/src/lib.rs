@@ -12,6 +12,8 @@ pub mod beneath;
 pub mod file_coordination;
 pub mod fs_modes;
 pub mod opened_file;
+#[cfg_attr(target_os = "macos", path = "platform/macos.rs")]
+mod platform;
 #[cfg(unix)]
 pub mod posix;
 #[cfg(any(test, feature = "test-hooks"))]

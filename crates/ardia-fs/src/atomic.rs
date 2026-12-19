@@ -5,10 +5,8 @@ use std::os::fd::{AsFd, AsRawFd, FromRawFd, IntoRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 
+use crate::platform::atomic as platform;
 use crate::posix;
-
-#[cfg_attr(target_os = "macos", path = "atomic/macos.rs")]
-mod platform;
 
 pub use platform::{clone_file_at, copy_fd, directory_path};
 
@@ -18,7 +16,7 @@ pub enum CopyMode {
     PreserveMetadata,
 }
 
-fn c_os_str(text: &OsStr) -> io::Result<CString> {
+pub(crate) fn c_os_str(text: &OsStr) -> io::Result<CString> {
     CString::new(text.as_bytes()).map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))
 }
 
@@ -30,7 +28,7 @@ fn owned_fd(fd: libc::c_int) -> io::Result<OwnedFd> {
     }
 }
 
-fn check_zero(result: libc::c_int) -> io::Result<()> {
+pub(crate) fn check_zero(result: libc::c_int) -> io::Result<()> {
     if result == 0 {
         Ok(())
     } else {

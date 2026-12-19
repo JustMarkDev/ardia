@@ -8,10 +8,7 @@ use std::path::Path;
 use crate::fs_modes::{EntryKind, EntryStamp};
 use crate::posix::clear_errno;
 
-#[cfg_attr(target_os = "linux", path = "beneath/linux.rs")]
-mod platform;
-
-use platform::open_relative;
+use crate::platform::beneath::open_relative;
 
 pub struct Folder {
     fd: OwnedFd,
@@ -24,7 +21,7 @@ fn c_name(name: &str) -> Result<CString> {
     CString::new(name).map_err(|_| Error::new(ErrorKind::InvalidInput, "a name with a NUL"))
 }
 
-fn checked(fd: libc::c_int) -> Result<OwnedFd> {
+pub(crate) fn checked(fd: libc::c_int) -> Result<OwnedFd> {
     if fd < 0 {
         return Err(Error::last_os_error());
     }

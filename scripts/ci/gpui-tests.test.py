@@ -586,6 +586,8 @@ class DiscoveryTest(unittest.TestCase):
         selectors = gpui.discover_selectors("ardia-app", platform="linux")
         for test in (
             "platform::backend::plugin_socket::tests::unix_connect_times_out_and_cancels_when_listen_backlog_is_full",
+            "platform::backend::spawn_tests::retries_a_real_executable_that_is_open_for_writing",
+            "platform::backend::os_secrets::secret_service::tests::a_secret_round_trips_through_the_running_secret_service",
             "platform::backend::relaunch::tests::linux_uses_the_running_package_and_rejects_unsafe_images",
             "platform::backend::sync_keys::the_linux_key_store_keeps_the_web_ui_item_in_the_secret_service",
             "platform::backend::plugin_fs::a_linux_lease_holds_for_any_live_process_whatever_the_clock_did",
@@ -593,6 +595,9 @@ class DiscoveryTest(unittest.TestCase):
             "platform::backend::sync_reauth::tests::polkit_result_signature_and_authorization_rules_match_spec",
             "platform::backend::sync_reauth::tests::the_engine_answers_for_the_owner_and_polkit_runs_only_when_it_cannot",
             "platform::recovery_kit::tests::the_portable_pdf_is_a_well_formed_letter_page",
+            "platform::path_picker_tests::a_picker_asks_the_shell_and_hands_back_what_was_chosen",
+            "platform::folder_watch::test_backend::a_change_handler_can_rewatch_and_flush_without_waiting_on_itself",
+            "coordinator::platform::tests::booting_applies_the_app_icon_only_when_a_saved_pick_changes_it",
         ):
             self.assertTrue(gpui.is_selected(selectors, "ardia_app", test), test)
 
@@ -611,6 +616,9 @@ class DiscoveryTest(unittest.TestCase):
             "platform::backend::lease_tests::a_lease_written_before_this_process_started_belongs_to_a_reused_pid",
             "platform::backend::proc_stats_tests::the_current_process_reports_memory_and_growing_cpu_time",
             "platform::recovery_kit::tests::the_portable_pdf_is_a_well_formed_letter_page",
+            "platform::path_picker_tests::a_picker_asks_the_shell_and_hands_back_what_was_chosen",
+            "platform::folder_watch::test_backend::a_change_handler_can_rewatch_and_flush_without_waiting_on_itself",
+            "coordinator::platform::tests::booting_applies_the_app_icon_only_when_a_saved_pick_changes_it",
             "platform::backend::system_state::this_windows_pc_reports_its_memory",
             "platform::doorbell_prompt::tests::the_desktop_prompt_offers_the_mac_choices_with_the_last_one_as_cancel",
             "platform::native_shell::tests::windows::a_failed_com_start_never_leaves_an_apartment_it_never_entered",
@@ -664,6 +672,13 @@ class DiscoveryTest(unittest.TestCase):
         ))
         for target, test in (
             ("integration", "coordinator::macos::the_control_socket_speaks_json_lines"),
+            ("integration", "macos_integration::menu_find::the_built_find_menu_keeps_settings_search_available_over_internal_pages"),
+            ("integration", "macos_integration::menu_marks::the_built_bar_carries_checks_disabled_items_and_titles"),
+            ("ardia_app", "platform::config_settings_tests::config_settings_apply_at_start_win_when_the_file_changes_and_report_problems"),
+            ("ardia_app", "platform::folder_watch::test_backend::a_watch_queued_before_the_last_handle_drops_on_its_queue_starts_no_stream"),
+            ("ardia_app", "platform::forward_tests::mac_launch_preserves_link_order_and_window_type_across_the_socket_limit"),
+            ("ardia_app", "platform::link_activation::order::tests::only_a_missing_key_window_needs_candidate_queries"),
+            ("ardia_app", "platform::telemetry_snapshot_tests::changed_settings_are_reported_against_their_defaults"),
             ("ardia_app", "boot::platform::hosted_input::tests::window_cycle_uses_the_physical_key_across_keyboard_layouts"),
             ("ardia_app", "platform::bundle_icon::tests::a_bare_flag_repair_clears_only_the_flag_and_never_while_an_icon_file_exists"),
             ("ardia_app", "platform::update_prewarm::tests::spawning_after_stop_starts_nothing"),
@@ -686,8 +701,8 @@ class DiscoveryTest(unittest.TestCase):
             ("ardia_app", "platform::symbols::tests::renders_system_symbols_as_png"),
             ("ardia_app", "platform::system_state::this_mac_reports_its_memory"),
             ("ardia_app", "platform::text_services::mac::word_tests::double_click_takes_appkit_s_word"),
-            ("ardia_app", "menu_bridge::native::tests::a_focused_page_never_takes_the_old_apps_reserved_shortcuts"),
-            ("ardia_app", "menu_bridge::native::the_menu_does_not_queue_work_for_an_unloaded_extension_list"),
+            ("ardia_app", "platform::native_menu::tests::a_focused_page_never_takes_the_old_apps_reserved_shortcuts"),
+            ("ardia_app", "platform::native_menu::the_menu_does_not_queue_work_for_an_unloaded_extension_list"),
             ("ardia_app", "native_messaging::tests::macos::mac_sync_repairs_an_owned_group_writable_hosts_directory"),
             ("ardia_app", "sync_engine::folder_watch::tests::macos::failed_switch_to_a_new_folder_drops_the_old_stream_and_retries"),
             ("ardia_app", "telemetry_events::platform::native::freeze_and_suggest_mappings_match_the_old_tables"),
@@ -716,7 +731,7 @@ class DiscoveryTest(unittest.TestCase):
     def test_discovers_webkit_macos_adapter_tests(self):
         selectors = gpui.discover_selectors("ardia-webkit")
         for test in (
-            "file_panel::mac::raw_accept_strings_are_bounded_before_copying",
+            "platform::file_panel::mac::raw_accept_strings_are_bounded_before_copying",
             "platform::content_rules::tests::native_classes_match_their_protocols",
             "platform::downloads::tests::download_errors_use_only_known_domains_and_codes",
             "platform::dropdown::macos::native_classes_match_their_protocols",

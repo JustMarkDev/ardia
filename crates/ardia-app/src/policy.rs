@@ -10,6 +10,7 @@ use ardia_state::windows::WindowKind;
 use crate::coordinator::AppCoordinator;
 use crate::maps::ProfileOwner;
 
+#[path = "policy/new_browser.rs"]
 mod new_browser;
 
 pub use ardia_ui::keybindings::MENU_RESERVED as RESERVED_COMMANDS;
@@ -738,22 +739,6 @@ impl AppCoordinator {
             _ => true,
         }
     }
-}
-
-#[cfg(target_os = "macos")]
-pub fn reserved_chords(bar: &ardia_engine::macos::menu::MenuBar) -> Vec<KeyChord> {
-    bar.commands()
-        .into_iter()
-        .filter(|item| RESERVED_COMMANDS.contains(&item.command.as_str()))
-        .filter_map(|item| {
-            let shortcut = item.shortcut.as_ref()?;
-            Some(KeyChord::new(
-                shortcut.key.clone(),
-                ardia_engine::Modifiers(shortcut.modifiers),
-            ))
-        })
-        .chain(std::iter::once(mac_safe_mode_chord()))
-        .collect()
 }
 
 #[cfg(test)]

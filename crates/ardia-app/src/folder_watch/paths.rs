@@ -1,3 +1,5 @@
+pub type OnChange = Box<dyn Fn(Vec<String>) + Send + Sync>;
+
 use std::path::{Path, PathBuf};
 
 pub fn resolved(path: &str) -> String {

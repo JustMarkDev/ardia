@@ -23,6 +23,8 @@ mod lease_tests;
 pub(crate) mod linux_login;
 #[path = "../notifications/windows.rs"]
 pub(crate) mod notifications;
+#[path = "../os_secrets/mod.rs"]
+pub mod os_secrets;
 #[path = "../plugins/os_fs/windows.rs"]
 pub(crate) mod plugin_fs;
 #[path = "../plugins/secrets/windows.rs"]

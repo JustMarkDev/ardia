@@ -1,9 +1,9 @@
 use std::io::Result;
 use std::os::fd::{AsRawFd, OwnedFd};
 
-use super::checked;
+use crate::beneath::checked;
 
-pub(super) fn open_relative(
+pub(crate) fn open_relative(
     dir: &OwnedFd,
     name: &std::ffi::CStr,
     flags: libc::c_int,

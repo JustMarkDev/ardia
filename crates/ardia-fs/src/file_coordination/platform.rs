@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use super::{CoordinationError, Writing};
+use crate::file_coordination::{CoordinationError, Writing};
 
 pub fn read<T>(_path: &Path, body: impl FnOnce() -> T) -> Result<T, CoordinationError> {
     Ok(body())

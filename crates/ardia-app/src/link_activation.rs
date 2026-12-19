@@ -1,9 +1,6 @@
 use std::collections::HashSet;
 
-#[cfg_attr(target_os = "macos", path = "link_activation/mac/mod.rs")]
-mod platform;
-
-pub use platform::{install, link_arrived, little_opened, reopened};
+pub use crate::platform::link_activation::{install, link_arrived, little_opened, reopened};
 
 pub const OVERLAY_LAYER: i64 = 500;
 pub const PAIRING_SECONDS: f64 = 3.0;

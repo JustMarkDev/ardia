@@ -80,7 +80,7 @@ process-wide-mutable-static crates/ardia-app/src/webkit/site_sync.rs WebKit site
 process-wide-mutable-static crates/ardia-app/src/webkit/swap.rs WebKit engine swaps in flight; per-tab state, candidate for Bridge
 process-wide-mutable-static crates/ardia-webkit/src/telemetry.rs WebKit telemetry tallies by consent period
 process-wide-mutable-static crates/ardia-app/src/webui_pages.rs the ardia:// page sampler; per-coordinator, candidate for Bridge
-process-wide-mutable-static crates/ardia-app/src/window_roles.rs ObjC accessibilitySubrole IMP swizzle table for NSWindow classes in the process; process-wide by nature
+process-wide-mutable-static crates/ardia-app/src/window_roles/macos.rs ObjC accessibilitySubrole IMP swizzle table for NSWindow classes in the process; process-wide by nature
 smol-timer crates/ardia-app/src/os_secrets/secret_service.rs bounds Secret Service calls on their blocking D-Bus executor, outside GPUI
 process-wide-mutable-static crates/ardia-app/src/system_setup/background.rs caches the operating system default browser state for all onboarding windows
 smol-timer crates/ardia-app/src/notifications_freedesktop.rs bounds D-Bus request time on the notification worker, outside GPUI

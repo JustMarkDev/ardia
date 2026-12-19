@@ -28,6 +28,8 @@ pub(crate) mod linux_login;
 pub(crate) mod native_messaging;
 #[path = "../notifications/linux.rs"]
 pub(crate) mod notifications;
+#[path = "../os_secrets/linux.rs"]
+pub mod os_secrets;
 #[path = "../plugins/os_fs/linux.rs"]
 mod plugin_exchange;
 #[path = "../plugins/os_fs/platform.rs"]
@@ -55,6 +57,9 @@ pub(crate) mod relaunch;
 pub(crate) mod safe_mode;
 #[path = "../system_setup/linux.rs"]
 pub(crate) mod setup_driver;
+#[cfg(test)]
+#[path = "../spawn/linux_tests.rs"]
+mod spawn_tests;
 #[path = "../sync_engine/keys/adopting.rs"]
 pub(crate) mod sync_key_adoption;
 #[path = "../sync_engine/keys/linux.rs"]

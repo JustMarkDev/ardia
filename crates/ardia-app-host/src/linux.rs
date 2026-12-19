@@ -41,7 +41,7 @@ mod tests {
 
     use ardia_app::cli::{CliOutcome, parse};
 
-    use crate::launch::{check_profile_folder, launch_args};
+    use crate::platform::launch::{check_profile_folder, launch_args};
 
     fn retitled_by_chromium(typed: &[String]) -> Vec<OsString> {
         let title = typed.join(" ");

@@ -4,9 +4,9 @@ use std::os::fd::{AsFd, AsRawFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 
-use super::{CopyMode, c_os_str, check_zero};
+use crate::atomic::{CopyMode, c_os_str, check_zero};
 
-pub(super) fn rename_excl_cstr(
+pub(crate) fn rename_excl_cstr(
     from_dir: RawFd,
     from: &CStr,
     to_dir: RawFd,

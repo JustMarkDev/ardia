@@ -1,5 +1,6 @@
 use crate::menu_bridge::tests::{routed_app, unrouted};
 use crate::menu_bridge::*;
+use ardia_state::commands::Command;
 
 #[test]
 fn untitled_bookmarks_and_folders_keep_a_name_in_the_bookmarks_menu() {

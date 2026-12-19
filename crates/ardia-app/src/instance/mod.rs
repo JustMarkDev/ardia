@@ -21,6 +21,8 @@ use windows as platform;
 pub use platform::{claim_queued, discard_queued, enqueue, take_queued};
 #[cfg(unix)]
 pub use unix::SYSTEM_ALIASES;
+#[cfg(unix)]
+pub(crate) use unix::window as forward_window;
 #[cfg(all(test, windows))]
 pub(crate) use windows::forward_pipe_links;
 
@@ -176,7 +178,7 @@ pub fn hand_off_with(
         if OsKind::current().is_mac()
             && let Some(window) = crate::launch_open::launch_window_switch(&config.switches)
         {
-            return platform::window(config, window, wait, queue, &who).unwrap_or_else(|message| {
+            return forward_window(config, window, wait, queue, &who).unwrap_or_else(|message| {
                 eprintln!("{message}");
                 1
             });

@@ -24,10 +24,7 @@ impl std::fmt::Display for CoordinationError {
     }
 }
 
-#[cfg_attr(target_os = "macos", path = "macos.rs")]
-mod platform;
-
-pub use platform::{moving, read, write};
+pub use crate::platform::file_coordination::{moving, read, write};
 
 #[cfg(test)]
 mod tests {

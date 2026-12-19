@@ -1,9 +1,9 @@
 use std::io::Result;
 use std::os::fd::{AsRawFd, OwnedFd};
 
-use super::checked;
+use crate::beneath::checked;
 
-pub(super) fn open_relative(
+pub(crate) fn open_relative(
     dir: &OwnedFd,
     name: &std::ffi::CStr,
     flags: libc::c_int,
@@ -34,7 +34,7 @@ fn desktop_folder_handles_refuse_linked_and_malformed_entries() {
     std::fs::write(outside.join("data"), b"private").unwrap();
     std::os::unix::fs::symlink(&outside, root.join("linked")).unwrap();
     std::os::unix::fs::symlink(outside.join("data"), root.join("file")).unwrap();
-    let folder = super::Folder::open(&root).unwrap();
+    let folder = crate::beneath::Folder::open(&root).unwrap();
     for path in [
         "linked/data",
         "../outside/data",

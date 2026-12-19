@@ -111,7 +111,7 @@ fn owner_window(window: *mut AnyObject) -> Option<usize> {
 type SightChanged = std::rc::Rc<dyn Fn(bool)>;
 
 thread_local! {
-    static SIGHTS: RefCell<super::WindowSights> = RefCell::new(super::WindowSights::default());
+    static SIGHTS: RefCell<crate::media::WindowSights> = RefCell::new(crate::media::WindowSights::default());
     static CHANGED: RefCell<Option<SightChanged>> = const { RefCell::new(None) };
 }
 
@@ -164,7 +164,7 @@ fn note_every_window() {
 }
 
 pub fn window_seen(handle: ardia_engine::NativeWindowHandle) -> Option<bool> {
-    if !super::plausible_object(handle) {
+    if !crate::media::plausible_object(handle) {
         return None;
     }
     if background() {

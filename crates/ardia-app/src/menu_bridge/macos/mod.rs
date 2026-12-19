@@ -4,9 +4,10 @@ use std::hash::{Hash, Hasher};
 use ardia_engine::macos::menu::{
     MenuBar, MenuBookmark, MenuBookmarks, MenuContext, MenuEntry, ProfileEntry, dia_menu_bar,
 };
-use ardia_state::BrowserState;
+use ardia_state::{BrowserState, TabId};
 
-use super::{AppCoordinator, TabId, focused_window};
+use crate::coordinator::AppCoordinator;
+use crate::menu_bridge::{focused_window, recently_closed_groups_in};
 
 mod keys;
 #[cfg(test)]
@@ -16,7 +17,7 @@ pub use keys::{
     shift_alias, standard_command, standard_items,
 };
 
-pub(super) fn share_url(app: &AppCoordinator, tab: &TabId, url: &str) -> bool {
+pub(crate) fn share_url(app: &AppCoordinator, tab: &TabId, url: &str) -> bool {
     use ardia_engine::macos::dialogs::{ShareItem, share};
     let anchor = app
         .window_of(tab)
@@ -173,7 +174,7 @@ pub fn menu_context(
                 current: false,
             })
             .collect(),
-        recently_closed_groups: super::recently_closed_groups_in(state, focused.as_ref())
+        recently_closed_groups: recently_closed_groups_in(state, focused.as_ref())
             .into_iter()
             .map(|(id, title)| MenuEntry {
                 id: id.to_string(),

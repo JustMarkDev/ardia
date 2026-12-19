@@ -18,7 +18,7 @@ use super::{
 };
 
 mod forward;
-pub(super) use forward::window;
+pub(crate) use forward::window;
 
 const QUEUE_VERSION: u64 = 1;
 pub const SYSTEM_ALIASES: &[&str] = &["var", "tmp", "etc"];

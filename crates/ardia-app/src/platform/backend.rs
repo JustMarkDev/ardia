@@ -29,6 +29,8 @@ pub(crate) mod linux_login;
 pub(crate) mod native_messaging;
 #[path = "../notifications/platform.rs"]
 pub(crate) mod notifications;
+#[path = "../os_secrets/mod.rs"]
+pub mod os_secrets;
 #[cfg_attr(unix, path = "../plugins/os_fs/platform.rs")]
 #[cfg_attr(not(unix), path = "../plugins/os_fs/unsupported.rs")]
 pub(crate) mod plugin_fs;

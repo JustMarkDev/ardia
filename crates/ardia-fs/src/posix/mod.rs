@@ -1,7 +1,4 @@
-#[cfg_attr(target_os = "macos", path = "macos.rs")]
-mod platform;
-
-pub use platform::{clear_errno, random_u32};
+pub use crate::platform::posix::*;
 
 pub fn listing_copy(dir: std::os::fd::RawFd) -> std::os::fd::RawFd {
     unsafe {
@@ -15,12 +12,6 @@ pub fn listing_copy(dir: std::os::fd::RawFd) -> std::os::fd::RawFd {
 
 pub fn close_on_exec_copy(fd: std::os::fd::RawFd) -> std::os::fd::RawFd {
     unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 0) }
-}
-
-#[cfg(any(target_os = "linux", test))]
-pub fn read_lossy(path: impl AsRef<std::path::Path>) -> Option<String> {
-    let bytes = std::fs::read(path).ok()?;
-    Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 #[cfg(test)]

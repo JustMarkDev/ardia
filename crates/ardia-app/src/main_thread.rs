@@ -48,25 +48,6 @@ impl<T> std::fmt::Debug for MainThread<T> {
     }
 }
 
-#[cfg(target_os = "macos")]
-pub mod mac {
-    use objc2::runtime::AnyObject;
-    use objc2::{class, msg_send};
-
-    pub fn on_main_thread() -> bool {
-        objc2::MainThreadMarker::new().is_some()
-    }
-
-    pub fn app() -> *mut AnyObject {
-        unsafe { msg_send![class!(NSApplication), sharedApplication] }
-    }
-
-    pub fn app_active() -> bool {
-        let app = app();
-        !app.is_null() && unsafe { msg_send![app, isActive] }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

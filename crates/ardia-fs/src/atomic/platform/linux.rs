@@ -4,7 +4,7 @@ use std::os::fd::RawFd;
 
 use crate::atomic::check_zero;
 
-pub(in crate::atomic) fn rename_excl_cstr(
+pub(crate) fn rename_excl_cstr(
     from_dir: RawFd,
     from: &CStr,
     to_dir: RawFd,

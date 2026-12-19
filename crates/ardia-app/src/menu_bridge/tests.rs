@@ -217,7 +217,7 @@ fn history_lists_the_tab_whose_close_switched_the_window_to_another_profile() {
     );
 }
 
-pub(super) fn routed_app() -> std::sync::Arc<crate::AppCoordinator> {
+pub(crate) fn routed_app() -> std::sync::Arc<crate::AppCoordinator> {
     let store = std::sync::Arc::new(crate::test_fixtures::fresh_store(
         ardia_state::ids::IdGen::with_launch("menu-routes"),
     ));
@@ -247,7 +247,7 @@ pub(super) fn routed_app() -> std::sync::Arc<crate::AppCoordinator> {
     app
 }
 
-pub(super) fn unrouted(result: &Result<CommandOutcome, String>) -> bool {
+pub(crate) fn unrouted(result: &Result<CommandOutcome, String>) -> bool {
     matches!(result, Err(problem) if problem.ends_with("isn't a command") || problem.ends_with("has no handler here"))
 }
 

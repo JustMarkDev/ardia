@@ -9,7 +9,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2_foundation::{NSError, NSString, NSURL};
 
-use super::{CoordinationError, TIMEOUT, Writing};
+use crate::file_coordination::{CoordinationError, TIMEOUT, Writing};
 
 impl Writing {
     fn option(self) -> usize {

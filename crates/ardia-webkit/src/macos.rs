@@ -1,7 +1,20 @@
+pub mod media {
+    mod focus;
+    #[path = "macos.rs"]
+    pub mod sight;
+    pub use focus::back_on_tab;
+}
+
 #[path = "content_rules/macos.rs"]
 pub(crate) mod content_rules;
 #[path = "downloads/macos.rs"]
 pub(crate) mod downloads;
+#[path = "file_panel/macos.rs"]
+pub mod file_panel;
+#[path = "link_menu/macos.rs"]
+pub mod link_menu;
+#[path = "site_settings/macos.rs"]
+pub mod site_settings;
 pub mod dropdown {
     mod macos;
     #[path = "../dropdown.rs"]
@@ -49,5 +62,7 @@ pub(crate) fn schedule_orphan_sweep(has_drained: bool) {
 }
 
 pub(crate) mod exports {
-    pub use super::{dropdown, notification_hub, plugin_scripts};
+    pub use super::{
+        dropdown, file_panel, link_menu, notification_hub, plugin_scripts, site_settings,
+    };
 }

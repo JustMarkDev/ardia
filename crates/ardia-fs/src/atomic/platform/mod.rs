@@ -3,12 +3,9 @@ use std::io;
 use std::os::fd::{AsFd, AsRawFd};
 use std::path::PathBuf;
 
-use super::{CopyMode, fstat};
+use crate::atomic::{CopyMode, fstat};
 
-#[cfg_attr(target_os = "linux", path = "linux.rs")]
-mod rename;
-
-pub(super) use rename::rename_excl_cstr;
+pub(crate) use crate::platform::rename::rename_excl_cstr;
 
 pub fn directory_path(fd: impl AsFd) -> Option<PathBuf> {
     std::fs::read_link(format!("/proc/self/fd/{}", fd.as_fd().as_raw_fd())).ok()

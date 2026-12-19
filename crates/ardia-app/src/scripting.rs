@@ -10,9 +10,6 @@ use serde_json::Value;
 
 use crate::coordinator::AppCoordinator;
 
-#[cfg(target_os = "macos")]
-pub mod mac;
-
 pub const JAVASCRIPT_OFF: &str = "Executing JavaScript through AppleScript is turned off. To turn it on, from the menu bar, go to View > Developer > Allow JavaScript from Apple Events.";
 pub const JAVASCRIPT_OFF_NUMBER: isize = 12;
 pub const FAILED_NUMBER: isize = -10000;

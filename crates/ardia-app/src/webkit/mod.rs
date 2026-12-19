@@ -1,4 +1,4 @@
-mod host;
+pub(crate) mod host;
 pub use crate::platform::webkit::*;
 pub use ardia_webkit::{
     WebKitEvent, WebKitNavigation, WebKitSink, ZOOM_LEVELS, answer, certs, content_rules,

@@ -320,7 +320,10 @@ const REVIEWED: &[(&str, &str)] = &[
     ),
     ("window_frames/macos/mod.rs watch block", "per-event"),
     ("window_frames/macos/mod.rs watch block", "per-event"),
-    ("window_roles.rs answer_for_class block", "no-telemetry"),
+    (
+        "window_roles/macos.rs answer_for_class block",
+        "no-telemetry",
+    ),
     ("meadow/macos.rs cover_later dispatch", "no-telemetry"),
 ];
 

@@ -10,10 +10,10 @@ use objc2::runtime::AnyObject;
 use objc2::{class, msg_send};
 use objc2_foundation::NSPoint;
 
-use super::*;
 use crate::coordinator::AppCoordinator;
 use crate::counted::main_queue::{later_on_main, soon_on_main};
 use crate::counted::token;
+use crate::link_activation::*;
 use crate::main_thread::mac::{app, app_active, on_main_thread};
 
 mod order;
@@ -104,7 +104,7 @@ fn links_open_in_little_ardia() -> bool {
 fn little_links_possible() -> bool {
     coordinator().is_some_and(|c| {
         let state = c.store().snapshot();
-        super::little_links_possible(
+        crate::link_activation::little_links_possible(
             state.settings.open_links_in_little_ardia,
             &state.air_traffic,
         )

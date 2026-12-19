@@ -3,21 +3,7 @@ use ardia_state::TabId;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
-cfg_select! {
-    target_os = "macos" => {
-        #[path = "media/macos.rs"]
-        pub mod sight;
-        mod focus;
-        pub use focus::back_on_tab;
-    }
-    _ => {
-        pub mod sight;
-        #[cfg(test)]
-        mod focus;
-        #[cfg(test)]
-        pub use focus::back_on_tab;
-    }
-}
+pub use crate::platform::media::*;
 
 pub fn plausible_object(handle: ardia_engine::NativeWindowHandle) -> bool {
     let address = handle.0 as usize;

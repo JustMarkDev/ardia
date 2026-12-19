@@ -2,8 +2,6 @@
 pub mod dpapi;
 #[cfg(any(windows, test))]
 pub mod sealed_folder;
-#[cfg(target_os = "linux")]
-pub mod secret_service;
 
 #[cfg(windows)]
 pub fn real_data_dir() -> std::path::PathBuf {

@@ -1,15 +1,14 @@
+use super::FolderWatcher;
 use super::paths::{Root, hits};
 use super::streams::{self, StreamWatch, WatchMode};
-use super::{FolderWatcher, touches};
+use super::test_backend as platform;
+use super::touches;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, mpsc};
+use std::sync::mpsc;
 use std::time::Duration;
 
-#[cfg_attr(target_os = "macos", path = "tests/macos.rs")]
-mod platform;
-
-const EVENT_CEILING: Duration = Duration::from_secs(90);
+pub(super) const EVENT_CEILING: Duration = Duration::from_secs(90);
 
 pub(crate) fn write_until_seen(
     mut write: impl FnMut(u64),
@@ -49,7 +48,9 @@ fn drain(rx: &mpsc::Receiver<Vec<String>>) {
     while rx.try_recv().is_ok() {}
 }
 
-fn channel_watcher(watched: &Path) -> (FolderWatcher, mpsc::Receiver<Vec<String>>, String) {
+pub(super) fn channel_watcher(
+    watched: &Path,
+) -> (FolderWatcher, mpsc::Receiver<Vec<String>>, String) {
     let (tx, rx) = mpsc::channel();
     let tx = parking_lot::Mutex::new(tx);
     let watcher = FolderWatcher::new(Box::new(move |paths| {
@@ -58,14 +59,14 @@ fn channel_watcher(watched: &Path) -> (FolderWatcher, mpsc::Receiver<Vec<String>
     (watcher, rx, watched.to_str().unwrap().to_owned())
 }
 
-fn watch_single(watched: &Path) -> (FolderWatcher, mpsc::Receiver<Vec<String>>, String) {
+pub(super) fn watch_single(watched: &Path) -> (FolderWatcher, mpsc::Receiver<Vec<String>>, String) {
     let (watcher, rx, path) = channel_watcher(watched);
     watcher.watch(vec![path.clone()]);
     assert!(watcher.watching());
     (watcher, rx, path)
 }
 
-fn expect_watched(rx: &mpsc::Receiver<Vec<String>>, watched: &str, what: &str) {
+pub(super) fn expect_watched(rx: &mpsc::Receiver<Vec<String>>, watched: &str, what: &str) {
     assert_eq!(
         rx.recv_timeout(EVENT_CEILING).expect(what),
         vec![watched.to_owned()]

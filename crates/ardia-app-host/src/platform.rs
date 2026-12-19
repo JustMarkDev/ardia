@@ -1,9 +1,12 @@
+#[path = "launch.rs"]
+mod launch;
+
 use std::cell::RefCell;
 use std::sync::Arc;
 
 use ardia_engine::engine_api::ArdiaEngineApi;
 
-use crate::launch::{check_profile_folder, launch_args};
+use launch::{check_profile_folder, launch_args};
 
 #[cfg_attr(unix, path = "linux.rs")]
 #[cfg_attr(windows, path = "windows.rs")]

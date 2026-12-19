@@ -1,4 +1,9 @@
-use super::*;
+use super::FolderWatcher;
+use super::tests::{mkdir, tmp_sub, write_until_seen};
+use std::fs;
+use std::path::Path;
+use std::sync::{Arc, mpsc};
+use std::time::Duration;
 
 pub(super) fn watch_and_write(
     watcher: &FolderWatcher,

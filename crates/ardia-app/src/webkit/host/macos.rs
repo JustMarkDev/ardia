@@ -5,8 +5,8 @@ use ardia_webkit::host::{Host, PageHost};
 use ardia_webkit::plugin_bridge::WebKitPlan;
 use serde_json::Value;
 
-use super::{Adapter, capture};
 use crate::coordinator::AppCoordinator;
+use crate::webkit::host::{Adapter, capture};
 use crate::webkit::{context_menu::OpenMode, media, notifications, telemetry};
 
 impl Host for Adapter {
@@ -144,13 +144,13 @@ pub(crate) fn post_plugin_frame(coordinator: &Weak<AppCoordinator>, owner: &str,
     }
 }
 
-pub(in crate::webkit) fn install_notification_responder(
+pub(crate) fn install_notification_responder(
     make: impl FnOnce() -> crate::notifications::Responder,
 ) {
     crate::notifications::install_responder(make());
 }
 
-pub(in crate::webkit) fn activate_on_click(action: &str) {
+pub(crate) fn activate_on_click(action: &str) {
     ardia_webkit::notification_hub::activate_on_click(action);
 }
 

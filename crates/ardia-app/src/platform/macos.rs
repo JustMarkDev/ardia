@@ -33,6 +33,9 @@ pub(crate) mod chromium_secrets;
 pub(crate) mod cli;
 #[path = "../close_warnings/macos.rs"]
 pub(crate) mod close_warnings;
+#[cfg(test)]
+#[path = "../config_settings/watch_tests.rs"]
+mod config_settings_tests;
 #[path = "../context_menu_share/macos.rs"]
 pub(crate) mod context_menu_share;
 #[path = "../control_peer/macos.rs"]
@@ -52,6 +55,11 @@ pub(crate) mod dialogs;
 pub(crate) mod doorbell_prompt;
 #[path = "../library_actions/unix/macos.rs"]
 pub(crate) mod file_rename;
+#[path = "../folder_watch/apple.rs"]
+pub mod folder_watch;
+#[cfg(test)]
+#[path = "../instance/unix/forward_tests.rs"]
+mod forward_tests;
 #[path = "../full_screen_menu_bar/macos.rs"]
 pub(crate) mod full_screen_menu_bar;
 #[path = "../mouse_gestures/dispatch.rs"]
@@ -85,6 +93,8 @@ pub(crate) mod layout_write_counts_fields;
 #[cfg(test)]
 #[path = "../plugins/os_fs/lease_tests.rs"]
 mod lease_tests;
+#[path = "../link_activation/mac/mod.rs"]
+pub(crate) mod link_activation;
 #[path = "../link_sources/macos.rs"]
 pub(crate) mod link_sources;
 #[cfg(test)]
@@ -95,6 +105,8 @@ pub(crate) mod linux_hosts;
 pub(crate) mod linux_login;
 #[path = "../little_handoff/macos.rs"]
 pub(crate) mod little_handoff;
+#[path = "../main_thread/macos.rs"]
+pub mod main_thread;
 #[path = "../meadow/macos.rs"]
 pub mod meadow_mac;
 #[path = "../meadow/mod.rs"]
@@ -103,8 +115,12 @@ mod meadow_shared;
 pub mod menu_catalog;
 #[path = "../content_blocker/menu_pick/macos.rs"]
 pub(crate) mod menu_pick;
+#[path = "../menu_swatch/macos.rs"]
+pub mod menu_swatch;
 #[path = "../mouse_shortcuts/macos.rs"]
 pub(crate) mod mouse_shortcuts;
+#[path = "../menu_bridge/macos/mod.rs"]
+pub mod native_menu;
 #[path = "../native_messaging/macos.rs"]
 pub(crate) mod native_messaging;
 #[path = "../native_ui/shell/macos.rs"]
@@ -115,6 +131,8 @@ pub(crate) mod native_ui;
 pub(crate) mod notifications;
 #[path = "../control_ops/offscreen/macos.rs"]
 pub(crate) mod offscreen;
+#[path = "../os_secrets/mod.rs"]
+pub mod os_secrets;
 #[path = "../page_swipe/macos.rs"]
 pub(crate) mod page_swipe;
 #[path = "../page_window_drag/macos.rs"]
@@ -131,6 +149,8 @@ pub(crate) mod plugin_process;
 pub(crate) mod plugin_secrets;
 #[path = "../plugins/v3/host/net/stream/unix/socket.rs"]
 pub(crate) mod plugin_socket;
+#[path = "../policy/macos.rs"]
+pub mod policy;
 #[path = "../popup_host/macos.rs"]
 mod popup_host;
 #[path = "../premain/macos.rs"]
@@ -156,6 +176,8 @@ pub(crate) mod relaunch;
 pub(crate) mod safe_mode;
 #[path = "../screen_capture/macos.rs"]
 pub(crate) mod screen_capture;
+#[path = "../scripting/macos.rs"]
+pub mod scripting;
 #[path = "../scroll_bars/macos.rs"]
 pub(crate) mod scroll_bars;
 #[path = "../scroll_phase/macos/mod.rs"]
@@ -193,6 +215,9 @@ pub(crate) mod system_state;
 mod tab_pictures;
 #[path = "../telemetry/macos.rs"]
 pub(crate) mod telemetry;
+#[cfg(test)]
+#[path = "../telemetry_snapshot/macos_tests.rs"]
+mod telemetry_snapshot_tests;
 #[path = "../text_services/macos.rs"]
 pub(crate) mod text_services;
 #[path = "../dev_hot_tokens/macos.rs"]
@@ -206,11 +231,15 @@ pub(crate) mod update_worker;
 #[cfg(test)]
 #[path = "../premain/uptime.rs"]
 pub(crate) mod uptime;
+#[path = "../webkit/host/macos.rs"]
+pub(crate) mod webkit_host;
 #[cfg(test)]
 #[path = "../host_window/corners.rs"]
 pub(crate) mod window_corners;
 #[path = "../window_present/macos.rs"]
 pub(crate) mod window_present;
+#[path = "../window_roles/macos.rs"]
+pub mod window_roles;
 
 #[path = "../webkit/suggestions/macos.rs"]
 pub(crate) mod suggestions;

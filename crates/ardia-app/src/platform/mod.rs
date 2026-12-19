@@ -36,6 +36,8 @@ pub mod dia_tabs;
 pub(crate) mod dialogs;
 #[path = "../control_doorbell/prompt.rs"]
 pub(crate) mod doorbell_prompt;
+#[path = "../folder_watch/mod.rs"]
+pub mod folder_watch;
 #[path = "../full_screen_menu_bar/platform.rs"]
 pub(crate) mod full_screen_menu_bar;
 #[cfg(test)]
@@ -62,16 +64,24 @@ pub(crate) mod layout_write_counts;
 #[cfg(test)]
 #[path = "../layout_write_counts/fields.rs"]
 pub(crate) mod layout_write_counts_fields;
+#[path = "../link_activation/platform.rs"]
+pub(crate) mod link_activation;
 #[path = "../link_sources/platform.rs"]
 pub(crate) mod link_sources;
+#[path = "../main_thread.rs"]
+pub mod main_thread;
 #[path = "../meadow/mod.rs"]
 pub mod meadow;
 #[path = "../control_ops/menus/catalog.rs"]
 pub mod menu_catalog;
 #[path = "../content_blocker/menu_pick/platform.rs"]
 pub(crate) mod menu_pick;
+#[path = "../menu_swatch.rs"]
+pub mod menu_swatch;
 #[path = "../mouse_shortcuts/platform.rs"]
 pub(crate) mod mouse_shortcuts;
+#[path = "../menu_bridge/native.rs"]
+pub mod native_menu;
 #[path = "../native_ui/shell/platform.rs"]
 pub(crate) mod native_shell;
 #[path = "../native_ui/platform.rs"]
@@ -82,6 +92,9 @@ pub(crate) mod offscreen;
 pub(crate) mod page_swipe;
 #[path = "../page_window_drag/platform.rs"]
 pub(crate) mod page_window_drag;
+#[cfg(test)]
+#[path = "../path_picker/desktop_tests.rs"]
+mod path_picker_tests;
 #[path = "../peek_links/platform.rs"]
 pub(crate) mod peek_links;
 #[path = "../pip_activation/platform.rs"]
@@ -89,6 +102,8 @@ pub(crate) mod pip_activation;
 #[cfg(unix)]
 #[path = "../plugins/v3/host/process/posix.rs"]
 pub(crate) mod plugin_process;
+#[path = "../policy.rs"]
+pub mod policy;
 #[path = "../private_pasteboard/platform.rs"]
 pub(crate) mod private_pasteboard;
 #[cfg(unix)]
@@ -100,6 +115,8 @@ pub(crate) mod profiling;
 pub(crate) mod recovery_kit;
 #[path = "../screen_capture/platform.rs"]
 pub(crate) mod screen_capture;
+#[path = "../scripting.rs"]
+pub mod scripting;
 #[path = "../scroll_bars/platform.rs"]
 pub(crate) mod scroll_bars;
 #[path = "../scroll_phase/platform.rs"]
@@ -135,11 +152,15 @@ pub(crate) mod text_services;
 pub(crate) mod token_watcher;
 #[path = "../undo_reopen/platform.rs"]
 pub(crate) mod undo_reopen;
+#[path = "../webkit/host/platform.rs"]
+pub(crate) mod webkit_host;
 #[cfg(any(not(windows), test))]
 #[path = "../host_window/corners.rs"]
 pub(crate) mod window_corners;
 #[path = "../window_present/platform.rs"]
 pub(crate) mod window_present;
+#[path = "../window_roles.rs"]
+pub mod window_roles;
 
 #[path = "../webkit/suggestions.rs"]
 pub(crate) mod suggestions;
@@ -149,6 +170,7 @@ pub(crate) mod webkit {
     pub use ardia_webkit::dropdown;
 }
 
+pub use backend::os_secrets;
 pub(crate) use backend::*;
 
 pub(crate) fn gpui_window_handle(window: &gpui::Window) -> ardia_platform::HostWindowHandle {
