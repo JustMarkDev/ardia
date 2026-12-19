@@ -13,3 +13,4 @@ no-restyle-shell crates/ardia-ui/src/pages/components/glass.rs 2 the glass galle
 no-local-control crates/ardia-ui/src/onboarding/parts.rs 2 option_radio and role_tile build radio and tile choices from option_panel; they move onto ChoiceCard::ink(ChoiceInk) (file under active edit elsewhere)
 no-local-control crates/ardia-ui/src/sidebar/pinned_grid.rs 1 folder_face is a drag-surface face helper the pinned grid paints itself; the rule stays clean only with this hold (file under active edit elsewhere)
 no-local-control crates/ardia-ui/src/pages/components/sidebar.rs 1 the gallery shows pinned_grid::tile_face, a drag-surface face helper; the rule stays clean only with this hold
+hand-rolled-file-url crates/ardia-omnibox/src/url.rs 1 the omnibox's typed /path input keeps a typed # or ? as the URL's fragment or query, so only its spaces are encoded

@@ -407,7 +407,7 @@ Each area is its own file: `socketPins.ts`, `socketFavicons.ts`, `socketSharedFo
   icon database (`faviconsFor`), with `{found, mime, data}` (base64). It never fetches from the network, so reading
   icons can't tell a site the page is open.
 - **Shared folders** (`state/sharedFolders`). `sharedFolders.list` reads the sidebar's folders backed by a folder on
-  disk, with each one's path, file URL, groups, link count and sync state; nothing over the socket writes to a shared
+  disk, with each one's path, file URL (null when the path has none), groups, link count and sync state; nothing over the socket writes to a shared
   folder yet (see Next). The sidebar's own sync goes through the native layer (`SharedFolderDirectory.swift`), which
   opens the root once with `O_NOFOLLOW`, checks its device and inode, and does every scan, read, write, rename, mkdir
   and unlink relative to folder descriptors it holds while descending (`openat`, `fstatat`, `renameatx_np`,

@@ -67,21 +67,8 @@ pub fn shared_group_of(
         .map(|f| (g.profile_id.clone(), key, f))
 }
 
-pub fn file_url_of(path: &str) -> String {
-    let encoded: Vec<String> = path.split('/').map(percent_encode).collect();
-    format!("file://{}/", encoded.join("/"))
-}
-
-fn percent_encode(part: &str) -> String {
-    let mut out = String::new();
-    for b in part.bytes() {
-        if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
+pub fn file_url_of(path: &str) -> Option<String> {
+    ardia_state::omnibox::local_file::directory_file_url_of_path(path)
 }
 
 pub fn with_shared_group(

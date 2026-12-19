@@ -20,7 +20,9 @@ pub(super) fn parent(
 }
 
 pub(super) fn share(engine: &ActionContext, window: &WindowId, path: &str) -> SyncAnswer {
-    let url = file_url_of(path);
+    let Some(url) = file_url_of(path) else {
+        return SyncAnswer::Flag(false);
+    };
     let window_id = window.clone();
     let shown = engine
         .on_main(move |c| c.share_folder_url(&window_id, &url))

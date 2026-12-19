@@ -75,13 +75,7 @@ fn list(c: &AppCoordinator, _: u64, _: &Value) -> Result<Value, ControlError> {
             let groups = groups_for(&s, &st.profile_id, &st.group_key);
             let bound = folders.bound(&st.profile_id, &st.group_key);
             let name = groups.first().map_or_else(
-                || {
-                    st.path
-                        .split('/')
-                        .rfind(|p| !p.is_empty())
-                        .unwrap_or_default()
-                        .to_owned()
-                },
+                || ardia_state::omnibox::local_file::last_path_component(&st.path).to_owned(),
                 |g| label(&s, g),
             );
             let (state, waiting, error) = state_of(&st.state);

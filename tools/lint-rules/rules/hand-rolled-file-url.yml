@@ -1,0 +1,59 @@
+id: hand-rolled-file-url
+language: rust
+severity: error
+message: "Building a file:// URL by hand; use ardia_state::omnibox::local_file::{file_url_of_path, directory_file_url_of_path, local_file_url_of_path} so Windows drive, \\\\?\\ and UNC paths and reserved characters come out right"
+note: "Hand-rolled builders split on '/' only, so C:\\Users\\me became file://C%3A%5CUsers%5Cme/ (#12069). Allowed: crates/ardia-omnibox/src/local_file.rs (the shared builder itself), crates/ardia-app/src/native_ui/shell/freedesktop.rs (freedesktop URIs from raw POSIX path bytes that may not be UTF-8), and the omnibox's typed-address path in crates/ardia-omnibox/src/url.rs (ratchet.txt), where a typed # or ? keeps its URL meaning."
+files:
+  - crates/**/src/**/*.rs
+ignores:
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - crates/**/test_support.rs
+  - third_party/**
+  - crates/ardia-omnibox/src/local_file.rs
+  - crates/ardia-app/src/native_ui/shell/freedesktop.rs
+rule:
+  all:
+    - any:
+        - kind: string_literal
+          regex: '^"file://'
+        - kind: raw_string_literal
+          regex: '^r#*"file://'
+    - any:
+        - inside:
+            kind: token_tree
+            inside:
+              kind: macro_invocation
+              has:
+                field: macro
+                regex: (^|::)(format|format_args|write|writeln|concat)$
+        - inside:
+            kind: arguments
+            inside:
+              kind: call_expression
+              has:
+                field: function
+                regex: (^|::)from$
+        - inside:
+            kind: arguments
+            inside:
+              kind: call_expression
+              has:
+                field: function
+                kind: field_expression
+                has:
+                  field: field
+                  regex: ^(push_str|insert_str)$
+        - inside:
+            kind: field_expression
+            has:
+              field: field
+              regex: ^(to_owned|to_string|into)$
+        - inside:
+            kind: binary_expression
+            has:
+              field: operator
+              regex: ^\+$
+    - not:
+        matches: in-test-code

@@ -27,15 +27,19 @@ fn canonical(url: &str) -> Option<String> {
     ::url::Url::parse(url).ok().map(String::from)
 }
 
-fn windows_drive_file_url(raw: &str) -> Option<String> {
+fn has_drive_prefix(raw: &str) -> bool {
     let bytes = raw.as_bytes();
-    if bytes.len() < 3
-        || !bytes[0].is_ascii_alphabetic()
-        || bytes[1] != b':'
-        || !matches!(bytes[2], b'\\' | b'/')
-    {
+    bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/')
+}
+
+fn windows_drive_file_url(raw: &str) -> Option<String> {
+    if !has_drive_prefix(raw) {
         return None;
     }
+    let bytes = raw.as_bytes();
     let drive = char::from(bytes[0]).to_ascii_uppercase();
     let rest = &raw[3..];
     let trailing = rest.ends_with(['\\', '/']);
@@ -92,6 +96,21 @@ pub fn file_url_of_path(raw: &str) -> Option<String> {
     windows_drive_file_url(raw)
         .or_else(|| windows_unc_file_url(raw))
         .or_else(|| posix_file_url(raw))
+}
+
+pub fn directory_file_url_of_path(raw: &str) -> Option<String> {
+    file_url_of_path(raw).map(|url| if url.ends_with('/') { url } else { url + "/" })
+}
+
+pub fn last_path_component(raw: &str) -> &str {
+    let separators: &[char] = if has_drive_prefix(raw) || raw.starts_with(r"\\") {
+        &['\\', '/']
+    } else {
+        &['/']
+    };
+    raw.split(separators)
+        .rfind(|part| !part.is_empty())
+        .unwrap_or_default()
 }
 
 pub fn is_local_file_url(url: &str) -> bool {
@@ -179,6 +198,50 @@ mod tests {
             file_url_of_path(r"\\?\UNC\fileserver\share\index.html").as_deref(),
             Some("file://fileserver/share/index.html")
         );
+    }
+
+    #[test]
+    fn directory_paths_become_file_urls_ending_in_one_slash() {
+        for (raw, url) in [
+            ("/Users/me/My Projects", "file:///Users/me/My%20Projects/"),
+            ("/", "file:///"),
+            ("/tmp/folder/", "file:///tmp/folder/"),
+            ("/tmp/a#b?c%20d", "file:///tmp/a%23b%3Fc%2520d/"),
+            (r"C:\Users\me\Projects", "file:///C:/Users/me/Projects/"),
+            (r"C:\", "file:///C:/"),
+            (r"C:\Users\me\Projects\", "file:///C:/Users/me/Projects/"),
+            (r"\\?\C:\Users\me\Projects", "file:///C:/Users/me/Projects/"),
+            (r"\\server\share", "file://server/share/"),
+            (r"\\server\share\dir", "file://server/share/dir/"),
+            (r"\\server\share\dir\", "file://server/share/dir/"),
+            (r"\\?\UNC\server\share\dir", "file://server/share/dir/"),
+        ] {
+            assert_eq!(
+                directory_file_url_of_path(raw).as_deref(),
+                Some(url),
+                "{raw:?}"
+            );
+        }
+        for raw in ["", "relative/dir", "C:", r"\\server", "//double/slash"] {
+            assert_eq!(directory_file_url_of_path(raw), None, "{raw:?}");
+        }
+    }
+
+    #[test]
+    fn last_path_component_splits_on_backslashes_only_for_windows_paths() {
+        for (raw, name) in [
+            (r"/tmp/Team\Links", r"Team\Links"),
+            ("/Users/me/Projects/", "Projects"),
+            (r"C:\Users\me\Projects", "Projects"),
+            (r"C:\Users\me\Projects\", "Projects"),
+            ("D:/notes/Projects", "Projects"),
+            (r"\\server\share\Projects", "Projects"),
+            (r"\\?\C:\Users\me\Projects", "Projects"),
+            (r"\\?\UNC\server\share\Projects", "Projects"),
+            ("/", ""),
+        ] {
+            assert_eq!(last_path_component(raw), name, "{raw:?}");
+        }
     }
 
     #[test]
