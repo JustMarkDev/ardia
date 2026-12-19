@@ -6,7 +6,7 @@ use ardia_state::WindowId;
 use ardia_telemetry::consent::Consent;
 
 pub const NEW_SCROLL_GAP: Duration = Duration::from_millis(250);
-pub const STALL_GAP: Duration = Duration::from_millis(34);
+pub const SCROLL_STALL: Duration = Duration::from_millis(34);
 pub const PICK_AFTER_SCROLL: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,7 +18,7 @@ pub enum ScrollStep {
 
 pub fn scroll_step(gap: Option<Duration>) -> ScrollStep {
     match gap {
-        Some(gap) if gap <= STALL_GAP => ScrollStep::Continued,
+        Some(gap) if gap <= SCROLL_STALL => ScrollStep::Continued,
         Some(gap) if gap <= NEW_SCROLL_GAP => ScrollStep::Stalled,
         _ => ScrollStep::Began,
     }
@@ -157,7 +157,7 @@ mod tests {
             scroll_step(Some(Duration::from_millis(16))),
             ScrollStep::Continued
         );
-        assert_eq!(scroll_step(Some(STALL_GAP)), ScrollStep::Continued);
+        assert_eq!(scroll_step(Some(SCROLL_STALL)), ScrollStep::Continued);
         assert_eq!(
             scroll_step(Some(Duration::from_millis(80))),
             ScrollStep::Stalled

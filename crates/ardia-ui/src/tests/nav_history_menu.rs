@@ -184,6 +184,41 @@ fn a_history_click_paints_then_retires_the_handoff_in_both_layouts(cx: &mut Test
 }
 
 #[gpui::test]
+fn stop_uses_a_larger_centered_glyph_without_resizing_reload(cx: &mut TestAppContext) {
+    for reduced in [false, true] {
+        cx.update(|cx| cx.set_reduce_motion(reduced));
+        for (name, layout, back) in LAYOUTS {
+            let browser = with_history(cx, layout);
+            let button = if *back == "arc-back" {
+                "arc-reload"
+            } else {
+                "toolbar-reload"
+            };
+            let before = browser.drawn(cx, button);
+            browser.update_page(
+                cx,
+                &browser.active(),
+                PageUpdate {
+                    loading: Some(true),
+                    ..PageUpdate::default()
+                },
+            );
+            browser.redraw(cx);
+            cx.executor().advance_clock(STATE_IN);
+            browser.redraw(cx);
+            let stop = browser.drawn(cx, "nav-stop-glyph");
+            assert_eq!(browser.drawn(cx, button), before, "{name}");
+            assert_eq!(stop.center(), before.center(), "{name}");
+            assert_eq!(
+                stop.size,
+                gpui::size(gpui::px(20.), gpui::px(20.)),
+                "{name}"
+            );
+        }
+    }
+}
+
+#[gpui::test]
 fn reload_and_stop_cross_fade_in_both_layouts(cx: &mut TestAppContext) {
     for (name, layout, _) in LAYOUTS {
         let browser = with_history(cx, layout);
@@ -324,6 +359,69 @@ const NAV_BUTTON_SETS: &[NavButtonSet] = &[
         "arc-reload",
     ),
 ];
+
+#[gpui::test]
+fn navigation_focus_skips_disabled_forward_and_tracks_reload_to_stop(cx: &mut TestAppContext) {
+    use crate::mock::HostCall;
+
+    cx.update(|cx| crate::platform::set(ardia_state::platform::Platform::Linux, cx));
+    for &(name, layout, back, forward, reload) in NAV_BUTTON_SETS {
+        let browser = with_history(cx, layout);
+        let tab = browser.active();
+        browser.update_page(
+            cx,
+            &tab,
+            PageUpdate {
+                url: Some("https://c.example/".into()),
+                can_go_back: Some(true),
+                can_go_forward: Some(false),
+                ..PageUpdate::default()
+            },
+        );
+        browser.update(cx, |view, window, cx| window.focus(&view.focus, cx));
+        browser.redraw(cx);
+        let focused = |cx: &mut TestAppContext, selector| {
+            let button = browser.drawn(cx, selector);
+            browser
+                .bounds(cx, "focus-ring")
+                .is_some_and(|ring| button.contains(&ring.center()))
+        };
+        assert!(
+            (0..40).any(|_| {
+                browser.keys(cx, "tab");
+                browser.redraw(cx);
+                focused(cx, back)
+            }),
+            "{name}: Focus reaches Back"
+        );
+        browser.keys(cx, "tab");
+        browser.redraw(cx);
+        assert!(!focused(cx, forward), "{name}: disabled Forward");
+        assert!(focused(cx, reload), "{name}: Focus reaches Reload");
+        browser.update_page(
+            cx,
+            &tab,
+            PageUpdate {
+                loading: Some(true),
+                ..PageUpdate::default()
+            },
+        );
+        browser.redraw(cx);
+        assert!(focused(cx, reload), "{name}: Stop retains focus");
+        browser.host.take_calls();
+        browser.press_and_release(cx, "space");
+        assert_eq!(
+            browser
+                .host
+                .take_calls()
+                .iter()
+                .filter(|call| matches!(call, HostCall::Stop(id) if id == &tab))
+                .count(),
+            1,
+            "{name}: Space stops loading once"
+        );
+    }
+}
 
 #[gpui::test]
 fn double_clicking_disabled_nav_buttons_zooms_once_without_dragging(cx: &mut TestAppContext) {

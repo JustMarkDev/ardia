@@ -74,7 +74,17 @@ fn colour_spaces(browser: &Browser, cx: &mut TestAppContext) -> Spaces {
                     && near(region.bounds.size.width, panel.size.width)
                     && near(region.bounds.size.height, panel.size.height)
             })
-            .inspect(|region| assert!(region.continuous, "the hover sidebar has squircle corners"))
+            .inspect(|region| {
+                assert!(region.continuous, "the hover sidebar has squircle corners");
+                assert!(
+                    window.rendered_scene().quads.iter().any(|quad| {
+                        quad.bounds == region.bounds
+                            && quad.background.as_solid().is_none()
+                            && !quad.background.is_transparent()
+                    }),
+                    "the pixels around the native cutout need the sidebar gradient"
+                );
+            })
             .and_then(|region| region.layers.as_deref().map(|layers| layers.display_p3))
             .expect("the hover sidebar's material carries the theme layers")
     });

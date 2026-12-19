@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use ardia_state::ProfileId;
-use ardia_theme::layout::sidebar;
+
 use gpui::SharedString;
 
 use crate::sidebar::drag_motion::{self, ROOM_OMEGA, SETTLE_TIMEOUT_MS, Slide};
@@ -16,14 +16,9 @@ pub struct Place {
 }
 
 impl Place {
-    pub fn slot(index: usize, columns: usize, width: f32) -> Self {
-        let columns = columns.max(1);
-        Place {
-            x: (index % columns) as f32 * (width + sidebar::PINNED_TILE_GAP),
-            y: (index / columns) as f32
-                * (sidebar::pinned_tile_height() + sidebar::PINNED_TILE_GAP),
-            w: width,
-        }
+    pub fn slot(index: usize, fit: super::GridFit) -> Self {
+        let [x, y] = fit.origin(index);
+        Place { x, y, w: fit.width }
     }
 }
 

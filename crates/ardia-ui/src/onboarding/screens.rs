@@ -286,6 +286,7 @@ impl OnboardingWindowView {
         &mut self,
         id: QuestionId,
         fcx: &flow::Context,
+        active_window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let ink = self.ink();
@@ -641,7 +642,7 @@ impl OnboardingWindowView {
                 section_layout("Toolbar and bookmarks", None, body, &ink)
             }
             QuestionId::Engine => self.engine_section(fcx, cx),
-            QuestionId::Pins => self.pins_section(cx),
+            QuestionId::Pins => self.pins_section(active_window, cx),
             QuestionId::Default => self.default_section(cx),
             QuestionId::Links => {
                 let current = value_text(&flow.resolve("openLinksInLittleArdia", fcx));
@@ -663,7 +664,7 @@ impl OnboardingWindowView {
         to_patch: impl Fn(f32) -> Map<String, Value> + 'static,
     ) -> AnyElement {
         let ink = self.ink();
-        let p = self.look.p;
+        let p = ink.p;
         let weak = cx.weak_entity();
         div()
             .flex()
@@ -921,11 +922,20 @@ impl OnboardingWindowView {
         preselected_sites(&visits, &pinned)
     }
 
-    fn pins_section(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn pins_section(
+        &mut self,
+        mut active_window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        use crate::primitives::controls::{focus_ring, keyboard_focus, keyboard_only};
         let ink = self.ink();
         let selected = self.chosen_pins();
         let dark = self.look.dark;
         let grid = parts::tile_grid()
+            .id("onboarding-pins")
+            .when(active_window.is_some(), |grid| {
+                grid.track_focus(&self.pins_focus)
+            })
             .children(copy::PINNABLE_SITES.iter().map(|site| {
                 let on = selected.iter().any(|s| s == site.id);
                 let id = site.id;
@@ -954,15 +964,20 @@ impl OnboardingWindowView {
                     })
                     .child(site_logo(site.url, 22., dark, &ink))
                     .into_any_element();
-                parts::check_tile(
-                    SharedString::from(format!("onboarding-pin-{}", site.id)),
-                    site.title,
-                    70.,
-                    on,
-                    logo,
-                    &ink,
-                    click,
-                )
+                let tile_id = SharedString::from(format!("onboarding-pin-{}", site.id));
+                let tile =
+                    parts::check_tile(tile_id.clone(), site.title, 70., on, logo, &ink, click);
+                let Some(window) = active_window.as_deref_mut() else {
+                    return tile;
+                };
+                let focus = keyboard_focus(&tile_id.into(), true, window, cx);
+                keyboard_only(tile, &focus).when(focus.is_focused(window), |tile| {
+                    tile.child(focus_ring(
+                        ink.ring_on,
+                        ardia_theme::tokens::radius::card(),
+                        false,
+                    ))
+                })
             }))
             .into_any_element();
         section_layout(

@@ -5,10 +5,10 @@ use std::time::Instant;
 use ardia_state::TabId;
 
 use crate::sidebar::drag_motion::{ROOM_OMEGA, Slide};
-use crate::sidebar::strip_layout::{PINNED_CELL, PINNED_SPACING, STRIP_HEIGHT};
+use crate::sidebar::strip_layout::{PINNED_CELL, STRIP_HEIGHT};
 
 pub const DOCK_LIFT_SLOP: f32 = 12.0;
-pub const DOCK_PITCH: f32 = PINNED_CELL + PINNED_SPACING;
+pub use crate::sidebar::strip_layout::DOCK_PITCH;
 
 #[derive(Clone, Debug)]
 pub struct DockDrag {

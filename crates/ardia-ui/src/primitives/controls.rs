@@ -13,10 +13,14 @@ mod notice;
 #[cfg(test)]
 mod notice_tests;
 mod page_variants;
+mod pinned;
+pub(crate) use pinned::{PinnedApp, PinnedLayers, PinnedTile};
+pub use pinned::{SplitSeat, TileInk};
 mod pointed;
 mod popup_width;
 pub use pointed::*;
 mod surfaces;
+mod switcher;
 mod tabs;
 pub(crate) use tabs::TabControl;
 
@@ -30,7 +34,7 @@ pub use menu::*;
 pub use native_tooltip::*;
 pub(crate) use navigation::NavigationCapsule;
 pub use notice::*;
-pub use page_variants::{LinkTone, SWATCH_PRESS_OPACITY, choice_fill, group_choice_fill};
+pub use page_variants::{LinkTone, SWATCH_PRESS_OPACITY, choice_fill};
 pub use surfaces::*;
 
 pub type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;

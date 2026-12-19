@@ -27,6 +27,42 @@ fn parsed(text: &str) -> Value {
     serde_json::from_str(text).expect("snapshot is JSON")
 }
 
+#[test]
+fn toolbar_corners_respect_the_live_roles_and_the_available_space() {
+    let _clean = clean();
+    apply_json(r#"{"radius.toolbar":12,"radius.control":10}"#).expect("valid corners");
+    for (compact, button, field, inner) in [(false, 12., 10., 7.), (true, 6., 5., 3.)] {
+        let row = toolbar::live_row(compact);
+        assert_eq!(
+            (row.button_radius, row.field_radius, row.field_button_radius),
+            (button, field, inner)
+        );
+    }
+    apply_json(r#"{"radius.toolbar":0,"radius.control":0}"#).expect("square corners");
+    for compact in [false, true] {
+        let row = toolbar::live_row(compact);
+        assert_eq!(
+            (row.button_radius, row.field_radius, row.field_button_radius),
+            (0., 0., 0.)
+        );
+    }
+}
+
+#[test]
+fn group_header_tracks_the_card_without_crossing_the_border_or_row_midpoint() {
+    use crate::layout::sidebar;
+    let _clean = clean();
+    for value in [0.0_f32, 0.25, 0.5, 1., 8., 12., 24., 256.] {
+        apply_json(&json!({"radius.card":value}).to_string()).unwrap();
+        let outer = value.min(sidebar::row_height() / 2.);
+        assert_eq!(sidebar::group_radius(), outer);
+        assert_eq!(
+            sidebar::group_inner_radius(),
+            (outer - sidebar::GROUP_BORDER).max(0.)
+        );
+    }
+}
+
 fn full_payload() -> Value {
     json!({
         "space": {"m": 11, "huge": 40},

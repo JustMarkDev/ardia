@@ -13,6 +13,7 @@ private struct Header: Decodable {
 }
 
 private struct Envelope<Body: Decodable>: Decodable {
+  let style: PopoverStyle?
   let body: Body
 }
 
@@ -99,7 +100,9 @@ final class PopoverHost: NSObject {
       reposition()
       guard self.popover === popover else { return }
     }
-    if kind == "downloads", glass == PopoverContent.usesGlass(header.glass), let next = try? JSONDecoder().decode(Envelope<DownloadsBody>.self, from: data),
+    if kind == "downloads", glass == PopoverContent.usesGlass(header.glass),
+      let next = try? JSONDecoder().decode(Envelope<DownloadsBody>.self, from: data),
+      downloads?.style == (next.style ?? .fallback(site: false)),
       downloads?.refresh(with: next.body) == true
     {
       return
@@ -141,13 +144,14 @@ final class PopoverHost: NSObject {
       }
       downloads = nil
       return SitePanel(
-        body: envelope.body, press: press, secondary: secondary
+        body: envelope.body, press: press, secondary: secondary, style: envelope.style ?? .fallback(site: true)
       ).makeController(glass: header.glass)
     case "downloads":
       guard let envelope = try? JSONDecoder().decode(Envelope<DownloadsBody>.self, from: data) else {
         return nil
       }
-      let panel = DownloadsPanel(body: envelope.body, press: press, secondary: secondary)
+      let panel = DownloadsPanel(
+        body: envelope.body, press: press, secondary: secondary, style: envelope.style ?? .fallback(site: false))
       if let verifyDownload {
         panel.verify = { item, reply in
           guard !item.path.utf8.contains(0) else { return reply(false) }
@@ -307,7 +311,8 @@ public func ardiaPopoverDownloadsSize(
   guard let data = text.data(using: .utf8),
     let envelope = try? JSONDecoder().decode(Envelope<DownloadsBody>.self, from: data)
   else { return }
-  let size = DownloadsPanel(body: envelope.body, press: { _ in }, secondary: { _ in })
+  let size = DownloadsPanel(
+    body: envelope.body, press: { _ in }, secondary: { _ in }, style: envelope.style ?? .fallback(site: false))
     .makeController(glass: false).preferredContentSize
   width?.pointee = Double(size.width)
   height?.pointee = Double(size.height)

@@ -23,6 +23,13 @@ pub struct IconButtonSize {
 
 pub mod icon_button {
     use super::{IconButtonSize, icon_size};
+    use crate::tokens::{capsule, concentric, radius};
+
+    pub fn nested_radius(outer: f32, inset: f32, side: f32) -> f32 {
+        let minimum = outer.min(radius::control()) / 2.0;
+        concentric(outer, inset).max(minimum).min(capsule(side))
+    }
+
     pub const XS: IconButtonSize = IconButtonSize {
         box_size: 20.0,
         glyph: icon_size::XS,

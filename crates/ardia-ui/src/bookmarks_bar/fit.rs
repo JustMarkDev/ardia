@@ -11,11 +11,11 @@ use crate::sidebar::motion_clock;
 use crate::window::layout::ChromeLayout;
 use ardia_theme::motion::duration;
 
-pub const HEIGHT: f32 = 30.0;
 pub const ITEM: f32 = 24.0;
 pub const ITEM_MAX_WIDTH: f32 = 190.0;
 pub const ITEM_GAP: f32 = ardia_theme::layout::toolbar::BUTTON_GAP;
 pub const PADDING: f32 = ardia_theme::tokens::space::M;
+pub const HEIGHT: f32 = ITEM + 2.0 * PADDING;
 pub const CHIP_PADDING: f32 = crate::primitives::controls::TOOLBAR_CHIP_PADDING;
 pub const TITLE_GAP: f32 = crate::primitives::controls::TOOLBAR_CHIP_GAP;
 pub const FAVICON: f32 = 14.0;
@@ -150,7 +150,7 @@ pub fn bar_fit(widths: &[f32], total: usize, room: f32, chevron: f32, gap: f32) 
             starts,
         );
     }
-    let limit = room - chevron;
+    let limit = room - chevron - gap;
     let mut shown = 0;
     while shown < mounted && ends[shown] <= limit {
         shown += 1;
@@ -447,6 +447,34 @@ mod tests {
                 shown: 1
             }
         );
+    }
+
+    #[test]
+    fn overflow_keeps_a_chip_gap_without_hiding_an_exact_fit() {
+        for mask in 0..8 {
+            let widths = [1, 2, 4].map(|bit| {
+                if mask & bit == 0 {
+                    chip_width(None, FAVICON)
+                } else {
+                    chip_width(Some(ITEM_MAX_WIDTH), ICON_BOX)
+                }
+            });
+            let [first, second, third] = widths;
+            let required = [
+                first + ITEM_GAP + OVERFLOW_WIDTH,
+                first + second + 2.0 * ITEM_GAP + OVERFLOW_WIDTH,
+                first + second + third + 2.0 * ITEM_GAP,
+            ];
+            for room in 0..=required[2] as usize {
+                let room = room as f32;
+                let (fit, _) = bar_fit(&widths, widths.len(), room, OVERFLOW_WIDTH, ITEM_GAP);
+                let expected = required
+                    .iter()
+                    .rposition(|&width| width <= room)
+                    .map_or(0, |i| i + 1);
+                assert_eq!(fit.shown, expected, "{widths:?} in {room}");
+            }
+        }
     }
 
     #[test]

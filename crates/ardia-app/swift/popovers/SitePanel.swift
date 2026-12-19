@@ -41,11 +41,11 @@ struct SiteBody: Decodable {
 
 struct SitePanel {
   static let columns = 4
-  static let gap: CGFloat = 8
 
   let body: SiteBody
   let press: (String) -> Void
   let secondary: (String) -> Void
+  var style = PopoverStyle.fallback(site: true)
 
   func makeController(glass: Bool) -> NSViewController {
     let top = actionRow()
@@ -58,7 +58,7 @@ struct SitePanel {
       let header = PopoverContent.heading("Settings")
       let list = verticalStack(rows.map(settingRow), spacing: 2)
       list.arrangedSubviews.forEach { fillWidth($0, of: list) }
-      let bled = bleeding(list, by: 6)
+      let bled = bleeding(list, by: style.rowPadding)
       views += [header, bled]
       settingsHeader = header
       settingsView = bled
@@ -69,25 +69,25 @@ struct SitePanel {
       if view === grid { return }
       fillWidth(view, of: stack)
     }
-    stack.setCustomSpacing(8, after: extensionsHeader)
+    stack.setCustomSpacing(style.tileGap, after: extensionsHeader)
     stack.setCustomSpacing(12, after: grid)
     if let settingsHeader, let settingsView {
       stack.setCustomSpacing(4, after: settingsHeader)
       stack.setCustomSpacing(10, after: settingsView)
     }
-    return PopoverContent.controller(body: stack, glass: glass)
+    return PopoverContent.controller(body: stack, glass: glass, style: style)
   }
 
   private func actionRow() -> NSView {
     let tiles = body.actions.map { action in
       pinned(
         makeActionTile(
-          symbolName: action.symbol, tip: action.title, on: action.on
+          symbolName: action.symbol, tip: action.title, on: action.on, style: style
         ) {
           press(action.id)
-        }, height: 34)
+        }, height: style.actionHeight)
     }
-    let row = horizontalStack(tiles, spacing: Self.gap)
+    let row = horizontalStack(tiles, spacing: style.tileGap)
     row.distribution = .fillEqually
     return row
   }
@@ -99,21 +99,20 @@ struct SitePanel {
     let header = RevealHeader(views: [title, spacerView(), manage])
     header.orientation = .horizontal
     header.alignment = .centerY
-    header.spacing = 8
+    header.spacing = style.tileGap
     header.translatesAutoresizingMaskIntoConstraints = false
     header.revealed = manage
     return header
   }
 
   private func extensionGrid() -> NSView {
-    let available = PopoverContent.width - PopoverContent.inset * 2
-    let column = (available - Self.gap * CGFloat(Self.columns - 1)) / CGFloat(Self.columns)
+    let available = style.width - style.inset * 2
+    let column = (available - style.tileGap * CGFloat(Self.columns - 1)) / CGFloat(Self.columns)
     let tiles = body.extensions.map { item -> NSView in
       let icon = decodedImage(item.icon)
       icon?.size = NSSize(width: 18, height: 18)
       let tile = FlatButton(
-        symbolName: item.symbol, image: icon, tip: item.name, fill: Tint.tonal,
-        hoverFill: Tint.tonalHover, radius: 9)
+        symbolName: item.symbol, image: icon, tip: item.name, style: style)
       tile.onPress = { press(item.id) }
       tile.onSecondary = { secondary(item.id) }
       return tile
@@ -127,17 +126,17 @@ struct SitePanel {
       }
       cells.forEach {
         $0.widthAnchor.constraint(equalToConstant: column).isActive = true
-        $0.heightAnchor.constraint(equalToConstant: 32).isActive = true
+        $0.heightAnchor.constraint(equalToConstant: style.compactHeight).isActive = true
       }
-      let line = horizontalStack(cells, spacing: Self.gap)
+      let line = horizontalStack(cells, spacing: style.tileGap)
       line.alignment = .top
       return line
     }
-    return verticalStack(rows, spacing: Self.gap)
+    return verticalStack(rows, spacing: style.tileGap)
   }
 
   private func disc(_ name: String, on: Bool) -> NSView {
-    let size: CGFloat = 30
+    let size = style.settingBadge
     let fill: NSColor = on ? .controlAccentColor : NSColor.controlAccentColor.withAlphaComponent(0.4)
     let view = FilledView(fill: fill, radius: size / 2)
     let glyph = NSImageView(image: symbolImage(name, 13, .semibold) ?? NSImage())
@@ -159,10 +158,12 @@ struct SitePanel {
         makeLabel(row.title, size: 13, weight: .semibold),
         makeLabel(row.value, size: 12, color: .secondaryLabelColor),
       ], spacing: 0)
-    let content = horizontalStack([disc(row.symbol, on: row.on), text], spacing: 10)
+    let content = horizontalStack([disc(row.symbol, on: row.on), text], spacing: style.iconGap)
     let hover = HoverRow(
-      content: content, insets: NSEdgeInsets(top: 4, left: 6, bottom: 4, right: 6), radius: PopoverContent.rowRadius,
+      content: content,
+      insets: NSEdgeInsets(top: 0, left: style.rowPadding, bottom: 0, right: style.rowPadding), style: style,
       highlights: row.clickable)
+    hover.heightAnchor.constraint(greaterThanOrEqualToConstant: style.settingHeight).isActive = true
     if row.clickable { hover.onClick = { press(row.id) } }
     hover.setAccessibilityElement(true)
     hover.setAccessibilityLabel("\(row.title): \(row.value)")
@@ -174,7 +175,7 @@ struct SitePanel {
     let chip = body.chip
     let secure = FlatButton(
       symbolName: chip.symbol, title: " \(chip.title)", tip: "Connection Details", symbolSize: 12,
-      fill: Tint.tonal, hoverFill: Tint.tonalHover, radius: 10, pad: 30)
+      style: style, pad: 30)
     secure.font = .systemFont(ofSize: 13, weight: .semibold)
     switch chip.tone {
     case "caution": secure.contentTintColor = .systemOrange
@@ -182,13 +183,12 @@ struct SitePanel {
     default: break
     }
     secure.onPress = { press(chip.id) }
-    secure.heightAnchor.constraint(equalToConstant: 32).isActive = true
+    secure.heightAnchor.constraint(equalToConstant: style.compactHeight).isActive = true
     let more = FlatButton(
-      symbolName: "ellipsis", tip: "More Site Controls", symbolSize: 13, fill: Tint.tonal,
-      hoverFill: Tint.tonalHover, radius: 16)
+      symbolName: "ellipsis", tip: "More Site Controls", symbolSize: 12, style: style, role: .more)
     more.onPress = { press(self.body.more) }
-    more.widthAnchor.constraint(equalToConstant: 32).isActive = true
-    more.heightAnchor.constraint(equalToConstant: 32).isActive = true
+    more.widthAnchor.constraint(equalToConstant: style.compactHeight).isActive = true
+    more.heightAnchor.constraint(equalToConstant: style.compactHeight).isActive = true
     return horizontalStack([secure, spacerView(), more])
   }
 }

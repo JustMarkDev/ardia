@@ -27,7 +27,9 @@ impl Gallery {
                 TextRole::Display => "Settings",
                 TextRole::Heading => "Privacy and security",
                 TextRole::Title => "Site permissions",
+                TextRole::TitleEmphasis => "Profile settings",
                 TextRole::Label => "Location",
+                TextRole::BodyStrong => "Delete profile?",
                 TextRole::BodyEmphasis => "Open links in new tabs",
                 TextRole::Body => "Ask before sharing your location",
                 TextRole::SupportingStrong => "Recently closed",
@@ -38,6 +40,7 @@ impl Gallery {
                 TextRole::Caption => "Updated 2 minutes ago",
                 TextRole::Tiny => "⌘ K",
                 TextRole::Badge => "12",
+                TextRole::BadgeStrong => "VISA",
             };
             let (size, line, weight) = role.metrics();
             row()

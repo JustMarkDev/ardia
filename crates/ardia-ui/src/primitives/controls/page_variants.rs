@@ -135,15 +135,3 @@ pub fn choice_fill<E: Styled + InteractiveElement + gpui::prelude::FluentBuilder
     el.bg(if selected { lit } else { rest })
         .when(interactive, |el| el.hover(move |style| style.bg(lit)))
 }
-
-pub fn group_choice_fill<E: Styled + InteractiveElement + gpui::prelude::FluentBuilder>(
-    el: E,
-    group: SharedString,
-    lit: gpui::Hsla,
-    selected: bool,
-    interactive: bool,
-) -> E {
-    el.when(selected, |el| el.bg(lit)).when(interactive, |el| {
-        el.group_hover(group, move |style| style.bg(lit))
-    })
-}

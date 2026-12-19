@@ -183,6 +183,20 @@ fn empty_bar_import_insets(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn first_bookmark_has_matching_outer_insets(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    seed(&browser);
+    show_bar(&browser, cx);
+    for address in ["toolbar", "sidebar"] {
+        browser.patch(cx, SettingsPatch::new().set("addressBar", address));
+        let bar = browser.drawn(cx, "bookmarks-bar");
+        let first = browser.drawn(cx, "bookmarks-bar-item:Alpha");
+        assert_eq!(first.left() - bar.left(), first.top() - bar.top());
+        assert_eq!(first.top() - bar.top(), bar.bottom() - first.bottom());
+    }
+}
+
+#[gpui::test]
 fn the_bar_shows_items_and_other_bookmarks_under_the_toolbar(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     assert!(browser.bounds(cx, "bookmarks-bar").is_none());

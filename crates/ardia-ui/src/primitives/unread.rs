@@ -89,31 +89,32 @@ fn pill(label: &str, size: PillSize, fill: Hsla, ink: Hsla) -> gpui::Div {
         .child(SharedString::from(label.to_owned()))
 }
 
-fn dot(color: Hsla) -> gpui::Div {
-    div()
-        .flex_none()
-        .size(px(UNREAD_DOT))
-        .rounded_full()
-        .bg(color)
+pub fn unread_dot(row_ink: Option<Hsla>, dark: bool) -> gpui::Div {
+    let ink = unread_ink(ink_is_dark(row_ink, dark));
+    crate::primitives::shapes::dot(UNREAD_DOT, ink.row_dot)
 }
 
 pub fn unread_count(unread: &Unread, row_ink: Option<Hsla>, dark: bool) -> AnyElement {
-    let ink = unread_ink(ink_is_dark(row_ink, dark));
     let badge = match unread {
-        Unread::Dot => dot(ink.row_dot),
-        Unread::Count(label) => pill(label, ROW_PILL, ink.row_fill, ink.row_ink),
+        Unread::Dot => unread_dot(row_ink, dark),
+        Unread::Count(label) => {
+            let ink = unread_ink(ink_is_dark(row_ink, dark));
+            pill(label, ROW_PILL, ink.row_fill, ink.row_ink)
+        }
     };
     div().flex_none().child(badge).into_any_element()
 }
 
 pub fn tile_unread(unread: &Unread, dark: bool) -> gpui::Div {
-    let ink = unread_ink(dark);
     let (inset, badge) = match unread {
-        Unread::Dot => (TILE_DOT_INSET, dot(ink.row_dot)),
-        Unread::Count(label) => (
-            TILE_INSET,
-            pill(label, TILE_PILL, ink.tile_fill, ink.row_ink),
-        ),
+        Unread::Dot => (TILE_DOT_INSET, unread_dot(None, dark)),
+        Unread::Count(label) => {
+            let ink = unread_ink(dark);
+            (
+                TILE_INSET,
+                pill(label, TILE_PILL, ink.tile_fill, ink.row_ink),
+            )
+        }
     };
     div()
         .absolute()

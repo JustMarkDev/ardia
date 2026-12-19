@@ -2,7 +2,7 @@ use crate::primitives::tokens::typography::TextRole;
 mod programs;
 
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use ardia_state::model::TabPin;
 use ardia_state::omnibox::url::host_of;
@@ -38,7 +38,7 @@ pub const CONTROL_PLUGIN: &str = "cli";
 pub const NO_ACCESS_SYMBOL: &str = "checkmark.shield";
 pub const NO_ACCESS_LINE: &str = "No special access: it only keeps its own data";
 pub const UNSAVED: &str = "plugins.json couldn't be saved. Try again.";
-pub const COPIED_FOR: Duration = Duration::from_millis(2000);
+pub use ardia_theme::motion::COPY_FEEDBACK as COPIED_FOR;
 pub const SETUP_FIELD_WIDTH: f32 = 170.0;
 pub const MANAGER_POPUP_WIDTH: f32 = 210.0;
 pub const PLUGIN_ICON: f32 = 14.0;

@@ -1,0 +1,13 @@
+id: shared-control-radius
+valid:
+  - 'surface.rounded(px(radius::card()))'
+  - 'focus_ring(accent, capsule(height), false)'
+  - 'hover_fill(shown, hover, radius::control())'
+  - 'hover_swap(shown, rest, pressed, corner)'
+  - 'button.square(size, icon_button::nested_radius(outer, inset, size))'
+invalid:
+  - 'surface.rounded(px(radius::CARD))'
+  - 'focus_ring(accent, 10., false)'
+  - 'hover_fill(shown, hover, radius::CONTROL)'
+  - 'hover_swap(shown, rest, pressed, 4.0)'
+  - 'button.square(size, ardia_theme::tokens::radius::TOOLBAR)'

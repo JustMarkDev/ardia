@@ -38,9 +38,8 @@ no-raw-radius-const crates/ardia-ui/src/sidebar/group_list/folder_art.rs::REAR_C
 no-raw-radius-const crates/ardia-ui/src/sidebar/group_list/folder_art.rs::FRONT_CORNER_RADIUS the folder illustration's front sheet
 no-raw-spacing-const crates/ardia-ui/src/onboarding/parts.rs::SECTION_GAP an onboarding page distance, beyond the spacing scale
 no-raw-spacing-const crates/ardia-ui/src/onboarding/parts.rs::PANE_PAD an onboarding page distance, beyond the spacing scale
-no-raw-spacing-const crates/ardia-ui/src/omnibox/view.rs::DROPDOWN_GAP the command panel's Dia-measured geometry (spec/dia-spec.md)
 no-raw-spacing-const crates/ardia-ui/src/omnibox/view.rs::COMPACT_PAD the command panel's Dia-measured geometry (spec/dia-spec.md)
-no-raw-spacing-const crates/ardia-ui/src/omnibox/view.rs::ROW_GAP the command panel's Dia-measured geometry (spec/dia-spec.md)
+no-raw-spacing-const crates/ardia-ui/src/primitives/suggestion.rs::ROW_GAP the command panel's Dia-measured geometry (spec/dia-spec.md)
 no-raw-spacing-const crates/ardia-ui/src/omnibox/view.rs::HERO_INSET a hairline offset below the spacing scale
 no-raw-spacing-const crates/ardia-ui/src/onboarding/preview/desktop.rs::DOCK_PAD a scaled drawing of the Dock in the onboarding illustration
 no-raw-spacing-const crates/ardia-ui/src/theme_editor.rs::PAD the theme editor preview layout distance, beyond the spacing scale

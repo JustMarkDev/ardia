@@ -236,6 +236,14 @@ impl Shell {
         self.coordinator.follow_key_utility(kind);
     }
 
+    fn browser_or_little_search(&self, window: &WindowId) -> Option<AnyWindowHandle> {
+        if window.as_str() == ardia_ui::little_search::WINDOW_ID {
+            self.little_search
+        } else {
+            self.coordinator.gpui_window(window)
+        }
+    }
+
     pub fn run_pump(&mut self, cx: &mut App) -> bool {
         follow_platform_focus(&self.coordinator, cx);
         self.follow_key_utility(cx);
@@ -249,7 +257,7 @@ impl Shell {
         let hidden =
             crate::hidden_frames::nudges_hidden_windows(self.coordinator.config().background);
         for window in report.refresh {
-            if let Some(handle) = self.coordinator.gpui_window(&window) {
+            if let Some(handle) = self.browser_or_little_search(&window) {
                 let repaint = report.repaint.contains(&window);
                 if let Some(browser) = handle.downcast::<ardia_ui::BrowserWindowView>() {
                     let _ = browser.update(cx, |view, window, cx| {

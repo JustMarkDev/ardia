@@ -4,8 +4,8 @@ use std::sync::Arc;
 use ardia_theme::layout::panel;
 use ardia_theme::tokens::{card_brand, popover_width, radius, space};
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, FontWeight, Hsla, Image, IntoElement, ParentElement,
-    SharedString, Styled, Window, div, img, prelude::*,
+    AnyElement, App, ClickEvent, ElementId, Hsla, Image, IntoElement, ParentElement, SharedString,
+    Styled, Window, div, img, prelude::*,
 };
 
 use crate::icon_picker::symbols::{SymbolWeight, symbol};
@@ -108,10 +108,8 @@ pub fn network_badge(host: &dyn crate::host::UiHost, network: &str) -> AnyElemen
     if !badge.label.is_empty() {
         return frame
             .child(
-                div()
-                    .text_size(px(type_size::badge()))
-                    .line_height(px(line_height::badge()))
-                    .font_weight(FontWeight::EXTRA_BOLD)
+                TextRole::BadgeStrong
+                    .apply(div())
                     .when(network == "visa", |this| this.italic())
                     .text_color(white)
                     .child(badge.label),
@@ -731,8 +729,7 @@ pub fn setting_row(
     row.debug_selector(move || selector)
         .height(SETTING_HEIGHT)
         .mx(px(panel::ROW_INSET))
-        .padding(panel::ROW_PADDING, 0.)
-        .gap(px(panel::ICON_GAP))
+        .density(crate::primitives::list::ListRowDensity::Panel)
         .child(
             IconTile::holding(
                 sym_weight(

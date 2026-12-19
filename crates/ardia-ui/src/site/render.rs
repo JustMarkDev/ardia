@@ -26,8 +26,9 @@ pub fn page_anchor(c: &Chrome, sidebar_toggle: bool) -> PageAnchor {
     let page = c.layout.page();
     PageAnchor {
         url_left: has_toolbar.then(|| {
-            c.layout.card.x + crate::content::toolbar::breadcrumb_x(sidebar_toggle)
-                - crate::content::toolbar::FIELD_TEXT_LEFT
+            c.layout.card.x
+                + ardia_theme::layout::toolbar::row(c.state.settings.compact_toolbar)
+                    .field_left(sidebar_toggle)
                 - page.x
         }),
         sidebar_right: c.layout.trailing,

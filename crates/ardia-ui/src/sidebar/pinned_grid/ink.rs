@@ -1,17 +1,5 @@
-use ardia_theme::layout::sidebar;
-use gpui::{Hsla, Styled, prelude::*};
-
-use crate::primitives::controls::TabControl;
-use crate::scale::px;
+pub use crate::primitives::controls::TileInk;
 use crate::sidebar::row_look;
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct TileInk {
-    pub rest: Hsla,
-    pub hover: Hsla,
-    pub pressed: Hsla,
-    pub stroke: Option<Hsla>,
-}
 
 pub fn tile_ink_of(
     p: &crate::look::Palette,
@@ -33,19 +21,4 @@ pub fn tile_ink_of(
             stroke: Some(p.pinned_resting_stroke),
         }
     }
-}
-
-pub(crate) fn tile_ink_fill(
-    tile: gpui::Stateful<gpui::Div>,
-    ink: TileInk,
-    lit: bool,
-    hoverable: bool,
-) -> gpui::Stateful<gpui::Div> {
-    tile.bg(if lit { ink.hover } else { ink.rest })
-        .when_some(ink.stroke, |this, stroke| {
-            this.border(px(sidebar::PINNED_RESTING_HAIRLINE))
-                .border_color(stroke)
-        })
-        .map(|this| TabControl::press_wash(this, ink.pressed))
-        .when(hoverable, |this| TabControl::hover_wash(this, ink.hover))
 }

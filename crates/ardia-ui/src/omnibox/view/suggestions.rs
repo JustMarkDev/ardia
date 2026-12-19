@@ -1,9 +1,10 @@
 use super::{
-    Chrome, CommandPanel, DROPDOWN_LIST_X, LIST_X, ROW_PITCH, Variant, list_below, list_height,
-    list_room, suggestion_row,
+    Chrome, CommandPanel, DROPDOWN_LIST_X, LIST_X, Variant, list_below, list_height, list_room,
+    suggestion_row,
 };
 use crate::chrome_slots::{self, SlotId};
 use crate::primitives::a11y::Role;
+use crate::primitives::suggestion::row_slot;
 use crate::scale::px;
 use gpui::{AnyElement, div, prelude::*};
 
@@ -35,7 +36,6 @@ pub(super) fn suggestion_list(
     if live && (panel.scroll.bounds().size.height - px(height)).abs() > gpui::px(0.01) {
         panel.scroll.scroll_to_item(selected);
     }
-    let slot = |row: AnyElement| div().flex_none().h(px(ROW_PITCH)).child(row);
     let list = div()
         .id("command-suggestions")
         .debug_selector(|| "command-suggestions-viewport".into())
@@ -73,13 +73,14 @@ pub(super) fn suggestion_list(
                 row
             };
             match rows_in {
-                Some((from, alpha)) if index >= from => slot(row).opacity(alpha),
-                _ => slot(row),
+                Some((from, alpha)) if index >= from => row_slot(row).opacity(alpha),
+                _ => row_slot(row),
             }
         }))
         .when_some(look.as_ref(), |this, look| {
             this.children(look.rows_out.iter().enumerate().map(|(at, s)| {
-                slot(suggestion_row(c, shown + at, s, false, None, false)).opacity(look.out_alpha)
+                row_slot(suggestion_row(c, shown + at, s, false, None, false))
+                    .opacity(look.out_alpha)
             }))
         });
     Some(list.into_any_element())

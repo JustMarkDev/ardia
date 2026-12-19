@@ -22,9 +22,19 @@ pub(super) fn panel_inset(c: &Chrome, hero: bool) -> f32 {
     }
 }
 
-pub fn field_height(c: &Chrome, variant: Variant) -> f32 {
+pub(super) fn fitted_field_row(c: &Chrome, variant: Variant) -> f32 {
     let field = field_row_height(variant, c.state.settings.compact_toolbar);
-    2.0 * panel_inset(c, variant.hero()) + snap(c, field)
+    if !variant.hero() {
+        return field;
+    }
+    let room = snap(c, c.layout.height) - snap(c, c.layout.page().y);
+    let reserved =
+        2.0 * panel_inset(c, true) + snap(c, footer_height(true)) + list_height(c, variant, 1);
+    (room - reserved).clamp(DROPDOWN_ROW, field)
+}
+
+pub fn field_height(c: &Chrome, variant: Variant) -> f32 {
+    2.0 * panel_inset(c, variant.hero()) + snap(c, fitted_field_row(c, variant))
 }
 
 pub fn list_room(c: &Chrome, variant: Variant) -> f32 {

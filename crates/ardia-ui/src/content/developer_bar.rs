@@ -16,8 +16,7 @@ use crate::window::chrome::Chrome;
 pub const HEIGHT: f32 = 34.0;
 pub const BUTTON: f32 = 24.0;
 pub const DIVIDER_LENGTH: f32 = 14.0;
-pub const LEADING_EDGE: f32 = 7.0;
-pub const TRAILING_EDGE: f32 = 5.0;
+pub const BUTTON_INSET: f32 = ardia_theme::tokens::centered_inset(HEIGHT, BUTTON);
 pub const URL_GAP: f32 = ardia_theme::tokens::space::S;
 pub const GROUP_GAP: f32 = ardia_theme::tokens::space::M;
 pub const GLYPH: f32 = 15.0;
@@ -368,12 +367,12 @@ pub fn developer_bar(c: &Chrome, tab: &Tab, width: f32) -> AnyElement {
             div()
                 .absolute()
                 .inset_0()
-                .pl(px(LEADING_EDGE + c.layout.toolbar_lights_inset()))
+                .pl(px(BUTTON_INSET + c.layout.toolbar_lights_inset()))
                 .pr(px(crate::window::caption_buttons::bar_trailing_edge(
                     c.layout,
                     crate::window::caption_buttons::platform(),
                     width,
-                    TRAILING_EDGE,
+                    BUTTON_INSET,
                 )))
                 .flex()
                 .items_center()

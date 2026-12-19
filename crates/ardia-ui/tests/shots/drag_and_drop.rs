@@ -78,7 +78,7 @@ pub(super) fn film_a_pinned_folder_opening() {
     drive(&mut shot, "pinned-folder-open", steps, 260, 420);
 }
 
-fn stacked_pr(
+pub(super) fn stacked_pr(
     number: u64,
     title: &str,
     section: ardia_state::live::PullRequestSection,

@@ -165,7 +165,7 @@ pub fn settled(
                 div()
                     .absolute()
                     .inset(px(0.5))
-                    .rounded(px(radius - 0.5))
+                    .rounded(px(ardia_theme::tokens::concentric(radius, 0.5)))
                     .continuous_corners()
                     .border(px(width))
                     .border_color(color),
@@ -200,7 +200,7 @@ pub fn sidebar_frame(width: f32) -> Frame {
     Frame {
         width,
         height: sidebar::pinned_tile_height(),
-        radius: sidebar::PINNED_TILE_RADIUS,
+        radius: ardia_theme::tokens::radius::pinned(),
     }
 }
 

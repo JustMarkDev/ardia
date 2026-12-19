@@ -369,3 +369,59 @@ fn a_sleeping_top_app_letter_face_fades_in_the_horizontal_dock(cx: &mut TestAppC
         );
     }
 }
+
+#[gpui::test]
+fn horizontal_folder_members_stay_in_two_rows_at_fractional_scale(cx: &mut TestAppContext) {
+    let (browser, members) = folder_with_quiet_members(cx, "light", TabLayout::Top);
+    browser.visual(cx).simulate_scale_factor_change(2.0);
+    browser.patch(
+        cx,
+        SettingsPatch::new().set("interfaceScale", serde_json::json!(1.2)),
+    );
+    browser.redraw(cx);
+    let mut cells = [&members.live, &members.asleep, &members.closed]
+        .map(|tab| browser.drawn(cx, super::support::tab_selector("strip-mosaic-icon", tab)));
+    cells.sort_by_key(|cell| cell.top());
+    assert_eq!(cells[0].top(), cells[1].top());
+    assert_ne!(cells[0].left(), cells[1].left());
+    assert!(cells[1].bottom() <= cells[2].top());
+}
+
+#[gpui::test]
+fn horizontal_dock_uses_drag_pitch_through_the_last_tile(cx: &mut TestAppContext) {
+    use crate::sidebar::strip_layout::DOCK_PITCH;
+
+    let browser = Browser::open(cx);
+    let tiles: Vec<_> = (0..5)
+        .map(|i| browser.new_tab(cx, &format!("https://dock-{i}.example/")))
+        .collect();
+    browser.pin_tabs(cx, tiles.clone(), Some(TabPin::TILE));
+    browser.set_tab_layout(cx, TabLayout::Top);
+    browser.settle_rows(cx);
+    for style in ["classic", "glass"] {
+        for scale in [1.0_f32, 1.25, 1.5] {
+            browser.patch(
+                cx,
+                SettingsPatch::new()
+                    .set("interfaceScale", scale as f64)
+                    .set("interfaceStyle", style),
+            );
+            browser.redraw(cx);
+            let left = |tab| {
+                browser
+                    .drawn(cx, super::support::tab_selector("strip-pin", tab))
+                    .left()
+            };
+            let mut positions = tiles.iter().map(left);
+            let first = positions.next().unwrap();
+            for (i, at) in positions.enumerate() {
+                let actual = f32::from(at - first);
+                let expected = (i + 1) as f32 * scale * DOCK_PITCH;
+                assert!(
+                    (actual - expected).abs() <= 1.,
+                    "{style} at {scale}: {actual} vs {expected}"
+                );
+            }
+        }
+    }
+}

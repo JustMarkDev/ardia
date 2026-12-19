@@ -19,7 +19,7 @@ pub use ring::pulse_ring;
 use sprung::Sprung;
 
 use crate::msg::{Emit, Msg};
-use crate::primitives::controls::PillButton;
+use crate::primitives::controls::{ButtonKind, PushButton};
 use crate::scale::px;
 use crate::sidebar::motion_clock;
 use crate::window::chrome::Chrome;
@@ -493,7 +493,7 @@ pub fn overlay(c: &Chrome, emit: &Emit, window: &mut Window, cx: &mut App) -> Op
     let index = state.index;
     let last = index + 1 == count;
     let p = *c.p;
-    let scrim = super::parts::shade(if c.look.dark { 0.5 } else { 0.3 });
+    let scrim = p.scrim;
     let ring = super::parts::highlight(0.7);
     let height_probe = {
         canvas(
@@ -536,7 +536,7 @@ pub fn overlay(c: &Chrome, emit: &Emit, window: &mut Window, cx: &mut App) -> Op
             .child(div().flex_1())
             .when(video_tour, |this| {
                 this.child(div().debug_selector(|| "tour-video".into()).child(
-                    PillButton::new("tour-video", "Watch Video Tour", &p).on_click(
+                    PushButton::new("tour-video", "Watch Video Tour", &p).on_click(
                         move |_, window, cx| {
                             video.send(Msg::command("tour:close"), window, cx);
                             video.send(Msg::command("videoTour"), window, cx);
@@ -545,14 +545,14 @@ pub fn overlay(c: &Chrome, emit: &Emit, window: &mut Window, cx: &mut App) -> Op
                 ))
             })
             .when(index > 0 && !last, |this| {
-                this.child(PillButton::new("tour-back", "Back", &p).on_click(
+                this.child(PushButton::new("tour-back", "Back", &p).on_click(
                     move |_, window, cx| back.send(Msg::command("tour:back"), window, cx),
                 ))
             })
             .child(
                 div().debug_selector(|| "tour-next".into()).child(
-                    PillButton::new("tour-next", if last { "Done" } else { "Next" }, &p)
-                        .primary(true)
+                    PushButton::new("tour-next", if last { "Done" } else { "Next" }, &p)
+                        .kind(ButtonKind::Primary)
                         .on_click(move |_, window, cx| {
                             next.send(Msg::command("tour:next"), window, cx)
                         }),

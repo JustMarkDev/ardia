@@ -24,7 +24,7 @@ impl ArtworkTile {
         ArtworkTile {
             id: id.into(),
             side,
-            corner,
+            corner: corner.min(capsule(side)),
             fill: p.control,
             image: None,
             fallback: None,
@@ -184,7 +184,14 @@ impl ArtworkButton {
         corner: f32,
         p: &Palette,
     ) -> Self {
-        Self::with_frame(id, label, ArtworkFrame::Tile, side, corner, p)
+        Self::with_frame(
+            id,
+            label,
+            ArtworkFrame::Tile,
+            side,
+            corner.min(capsule(side)),
+            p,
+        )
     }
 
     pub fn corner(&self) -> f32 {
@@ -234,6 +241,10 @@ impl ArtworkButton {
         self
     }
 
+    fn press_group(&self) -> Option<&'static str> {
+        (self.enabled && self.on_click.is_some()).then_some(ARTWORK_PRESS_GROUP)
+    }
+
     fn hover_layer(&self) -> Div {
         let group = SharedString::from(ARTWORK_PRESS_GROUP);
         let layer = div()
@@ -257,7 +268,8 @@ impl ArtworkButton {
 
 impl RenderOnce for ArtworkButton {
     fn render(mut self, window: &mut Window, _: &mut App) -> impl IntoElement {
-        let enabled = self.enabled && self.on_click.is_some();
+        let group = self.press_group();
+        let enabled = group.is_some();
         let base = if enabled {
             clicks(
                 div().id(self.id.clone()),
@@ -276,9 +288,9 @@ impl RenderOnce for ArtworkButton {
             .is_some_and(|focus| enabled && focus.is_focused(window));
         let (frame, side, corner, p) = (self.frame, self.side, self.corner, self.p);
         let scrim = frame == ArtworkFrame::Tile;
-        let wash = (!scrim).then(|| self.hover_layer());
+        let wash = (enabled && !scrim).then(|| self.hover_layer());
         let reveal = self.reveal.take();
-        let scrim = scrim.then(|| self.hover_layer().children(reveal));
+        let scrim = (enabled && scrim).then(|| self.hover_layer().children(reveal));
         base.when_some(self.selector.take(), |this, name| {
             this.debug_selector(move || name.to_string())
         })
@@ -286,7 +298,7 @@ impl RenderOnce for ArtworkButton {
             keyboard_only(this, &focus)
         })
         .relative()
-        .group(ARTWORK_PRESS_GROUP)
+        .when_some(group, |this, name| this.group(name))
         .map(|this| match frame {
             ArtworkFrame::Disc => this
                 .flex_none()
@@ -300,7 +312,9 @@ impl RenderOnce for ArtworkButton {
                 .flex_none()
                 .size(px(side))
                 .rounded(px(corner))
-                .active(|s| pressed_scale(s, CONTROL_PRESS_SCALE)),
+                .when(enabled, |this| {
+                    this.active(|s| pressed_scale(s, CONTROL_PRESS_SCALE))
+                }),
         })
         .when(enabled, |this| this.cursor_pointer())
         .when_some(self.tip.take(), |this, text| {
@@ -313,5 +327,40 @@ impl RenderOnce for ArtworkButton {
         .when(focused, |this| {
             this.child(focus_ring(p.form_accent, corner, false))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn artwork_only_drives_press_feedback_when_actionable() {
+        let p = super::super::tests::palettes()[0];
+        for enabled in [false, true] {
+            for button in [
+                ArtworkButton::disc("disc", "Play", 32., &p),
+                ArtworkButton::plate("plate", "Play", 8., &p),
+                ArtworkButton::tile("tile", "Play", 32., 8., &p),
+            ] {
+                let button = button.enabled(enabled);
+                assert_eq!(button.press_group(), None);
+                let button = button.on_click(|_, _, _| {});
+                assert_eq!(button.press_group(), enabled.then_some(ARTWORK_PRESS_GROUP));
+            }
+        }
+    }
+
+    #[test]
+    fn artwork_and_button_fit_the_same_square_under_radius_overrides() {
+        let p = super::super::tests::palettes()[0];
+        for side in [16., 24., 32., 56.] {
+            for corner in [0., 4., 12., 24., 256.] {
+                let tile = ArtworkTile::new("face", side, corner, &p);
+                let button = ArtworkButton::tile("button", "Play", side, corner, &p);
+                assert_eq!(tile.corner, corner.min(side / 2.));
+                assert_eq!(button.corner(), tile.corner);
+            }
+        }
     }
 }

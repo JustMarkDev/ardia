@@ -6,12 +6,16 @@ use std::time::{Duration, Instant};
 
 use ardia_state::settings::SelectedTopApp;
 use ardia_theme::motion::CubicBezier;
+use ardia_theme::motion::tile_transition::{
+    FADE_IN_MS, FADE_OUT_MS, LONGEST_EXTRA_MS, MEMBER_SWAP_MS, PER_CELL_MS, SHORTEST_MS,
+    SHORTEST_RETARGET_DRAIN_MS, SHORTEST_REVERSE_FILL_MS,
+};
 
 use crate::sidebar::folders::TileCell;
 use crate::sidebar::motion_clock;
 use crate::sidebar::pinned_grid::{GridFit, TileLook, TileStyle, icon_theme};
 use crate::sidebar::strip_layout::{
-    ITEM_HEIGHT, PINNED_CELL, PINNED_FACE_INSET, PINNED_SPACING, pinned_face_radius,
+    DOCK_PITCH, ITEM_HEIGHT, PINNED_CELL, PINNED_FACE_INSET, pinned_face_radius,
 };
 use crate::window::chrome::Chrome;
 use ardia_state::TabId;
@@ -22,16 +26,8 @@ pub use paint::{
 };
 pub use perimeter::{Outline, RING_FEATHER, arc_distance, lit};
 
-const SHORTEST_MS: f32 = 200.0;
-const PER_CELL_MS: f32 = 10.0;
-const LONGEST_EXTRA_MS: f32 = 20.0;
 const DRAIN_SHARE: f32 = 0.7;
 const FILL_DELAY_SHARE: f32 = 0.12;
-const FADE_OUT_MS: f32 = 110.0;
-const FADE_IN_MS: f32 = 120.0;
-const MEMBER_SWAP_MS: f32 = 150.0;
-const SHORTEST_RETARGET_DRAIN_MS: f32 = 35.0;
-const SHORTEST_REVERSE_FILL_MS: f32 = 40.0;
 const MAX_DRAINING: usize = 3;
 const VISIBLE_FILL: f32 = 0.02;
 
@@ -458,10 +454,8 @@ pub fn grid_step(
     let columns = fit.columns.max(1);
     let pitch = [fit.width + fit.gap, fit.height + fit.gap];
     let center = |index: usize| {
-        [
-            (index % columns) as f32 * pitch[0] + fit.width * 0.5,
-            (index / columns) as f32 * pitch[1] + fit.height * 0.5,
-        ]
+        let [x, y] = fit.origin(index);
+        [x + fit.width * 0.5, y + fit.height * 0.5]
     };
     let splits: Vec<Option<ardia_state::SplitId>> = cells
         .iter()
@@ -539,7 +533,7 @@ fn strip_swatch(c: &Chrome, tab: &ardia_state::tabs::Tab, ring: f32) -> TileSwat
 
 pub fn strip_step(c: &Chrome, ids: &[TabId], cells: &[Vec<TabId>], ring: f32) -> bool {
     let window = c.window.id.as_str();
-    let pitch = PINNED_CELL + PINNED_SPACING;
+    let pitch = DOCK_PITCH;
     let center = |index: usize| [index as f32 * pitch + PINNED_CELL * 0.5, 0.0];
     let next = c.active.and_then(|active| {
         let index = cells

@@ -22,27 +22,7 @@ use crate::window::chrome::Chrome;
 pub const SPLIT_DIVIDER_WIDTH: f32 = 1.0;
 pub const SPLIT_DIVIDER_SHARE: f32 = 0.5;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SplitSeat {
-    pub first: bool,
-    pub last: bool,
-    pub open: bool,
-}
-
-pub fn seat_rounded<E: Styled>(element: E, seat: Option<SplitSeat>, radius: f32) -> E {
-    match seat {
-        None => element.rounded(px(radius)),
-        Some(seat) => {
-            let left = if seat.first { radius } else { 0.0 };
-            let right = if seat.last { radius } else { 0.0 };
-            element
-                .rounded_tl(px(left))
-                .rounded_bl(px(left))
-                .rounded_tr(px(right))
-                .rounded_br(px(right))
-        }
-    }
-}
+pub use crate::primitives::controls::SplitSeat;
 
 pub fn split_runs<T: PartialEq>(splits: &[Option<T>], columns: usize) -> Vec<Range<usize>> {
     let columns = columns.max(1);

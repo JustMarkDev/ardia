@@ -858,14 +858,15 @@ fn site_controls_stay_reachable_as_a_translated_pane_expands_and_folds(cx: &mut 
     focus_first_page(&b, cx, &tabs);
     for (compact, tab, folded, full, middle, wide) in [
         (false, &tabs[1], 961., 964., 985., 1036.),
-        (true, &tabs[0], 943., 946., 970., 1000.),
+        (true, &tabs[0], 835., 838., 862., 892.),
     ] {
         setting(&b, cx, "compactToolbar", compact);
         b.host.set_site_panel(tab.clone(), translation(true));
         let menu = selector("toolbar-pane-split", tab);
         let widths = [folded, full, middle, wide - 3.];
         let sweep = widths.into_iter();
-        for width in sweep.clone().chain([wide]).chain(sweep.rev()) {
+        let expanded = [Some(wide), compact.then_some(943.)].into_iter().flatten();
+        for width in sweep.clone().chain(expanded).chain(sweep.rev()) {
             select_pane(&b, cx, &tabs[0]);
             move_to(&b, cx, point(px(400.), px(300.)), None);
             resize(&b, cx, width, 500.);
@@ -873,12 +874,16 @@ fn site_controls_stay_reachable_as_a_translated_pane_expands_and_folds(cx: &mut 
             move_to(&b, cx, original.center(), None);
             assert!(b.view(cx, |view| view.ui().url_hover));
             assert_eq!(pane_button(&b, cx, tab, "Show Original"), Some(original));
-            assert_eq!(on_screen(&b, cx, "toolbar-pane-close", tab), width >= full);
+            assert_eq!(
+                on_screen(&b, cx, "toolbar-pane-close", tab),
+                width >= full,
+                "compact={compact} width={width}"
+            );
             check_toolbar(&b, cx);
             let site = pane_button(&b, cx, tab, "Site Controls");
-            assert_eq!(site.is_some(), width == folded || width == wide, "{width}");
+            assert_eq!(site.is_some(), width == folded || width >= wide, "{width}");
             b.host.take_calls();
-            if width == wide {
+            if width >= wide {
                 b.click_at(cx, site.unwrap().center());
             } else {
                 b.click(cx, menu);

@@ -657,6 +657,14 @@ fn field_load(c: &Chrome, tab: &ardia_state::tabs::Tab) -> AnyElement {
         .into_any_element()
 }
 
+pub fn field_control_radius() -> f32 {
+    ardia_theme::tokens::icon_button::nested_radius(
+        row_look::chrome_radius(),
+        FIELD_CONTROL_INSET,
+        FIELD_CONTROL_BOX,
+    )
+}
+
 fn field_control_button(
     c: &Chrome,
     id: &'static str,
@@ -667,10 +675,7 @@ fn field_control_button(
     let p = c.p;
     crate::primitives::controls::IconButton::new(id, glyph, p)
         .selector(id)
-        .square(
-            FIELD_CONTROL_BOX,
-            row_look::concentric(row_look::chrome_radius(), FIELD_CONTROL_INSET),
-        )
+        .square(FIELD_CONTROL_BOX, field_control_radius())
         .toggled(active.then_some(p.toolbar_pressed))
         .tooltip(tip, p)
 }

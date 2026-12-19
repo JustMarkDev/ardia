@@ -654,13 +654,12 @@ pub fn tile_part(
         return (None, TilePart::Gap);
     };
     let index = if slot < gap { slot } else { slot - 1 };
-    let columns = fit.columns.max(1);
     let scale = f32::from(px(1.0));
     let (width, tile_gap, height) = (fit.width, fit.gap, fit.height);
     let x = (f32::from(pointer.x) - f32::from(grid.origin.x)) / scale;
     let y = (f32::from(pointer.y) - f32::from(grid.origin.y)) / scale;
-    let mid = (slot % columns) as f32 * (width + tile_gap) + width / 2.0;
-    let top = (slot / columns) as f32 * (height + tile_gap);
+    let [left, top] = fit.origin(slot);
+    let mid = left + width / 2.0;
     let reach = if held {
         FOLDER_REACH_HELD
     } else {
@@ -3649,7 +3648,7 @@ pub fn tile_slot(
     let columns = fit.columns.max(1);
     let rows = total.div_ceil(columns).max(1);
     let y = pointer.y - grid.origin.y + gap / 2.0;
-    let x = pointer.x - grid.origin.x + gap / 2.0;
+    let x = pointer.x - grid.origin.x - px(fit.leading) + gap / 2.0;
     let row = ((y / (height + gap)).floor().max(0.0) as usize).min(rows - 1);
     let column = ((x / (px(width) + gap)).floor().max(0.0) as usize).min(columns - 1);
     (row * columns + column).min(total.saturating_sub(1))
@@ -5257,6 +5256,7 @@ pub(super) mod tests {
         let grid = Bounds::new(pt(0.0, 0.0), size(px(178.0), px(100.0)));
         let width = 55.0;
         let fit = GridFit {
+            leading: 0.0,
             columns: 3,
             width,
             gap: sidebar::PINNED_TILE_GAP,
@@ -5280,6 +5280,7 @@ pub(super) mod tests {
         }
         let slot_grid = row_at(0., 88.);
         let slot_fit = GridFit {
+            leading: 0.0,
             columns: 3,
             width: 62.,
             gap: sidebar::PINNED_TILE_GAP,
@@ -5287,6 +5288,30 @@ pub(super) mod tests {
         };
         assert_eq!(tile_slot(slot_grid, 6, slot_fit, pt(5., 5.)), 0);
         assert_eq!(tile_slot(slot_grid, 6, slot_fit, pt(140., 60.)), 5);
+    }
+
+    #[test]
+    fn centered_grid_drag_targets_follow_the_drawn_columns() {
+        let fit = fitted_grid(
+            6,
+            377.0,
+            false,
+            DeviceScale {
+                interface: 1.0,
+                backing: 1.0,
+            },
+        );
+        let grid = Bounds::new(pt(0., 0.), size(px(377.), px(41.)));
+        assert_eq!((fit.columns, fit.width, fit.leading), (6, 57., 2.));
+        for column in 0..6 {
+            let left = 2.0 + column as f32 * 63.0;
+            let before = pt(left + 28., 20.);
+            assert_eq!(
+                tile_part(grid, column, Some(6), fit, before, false, false).1,
+                TilePart::Before
+            );
+            assert_eq!(tile_slot(grid, 6, fit, pt(left + 59., 20.)), column);
+        }
     }
 
     #[test]

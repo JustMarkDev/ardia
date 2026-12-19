@@ -563,7 +563,14 @@ impl StripMotion {
     }
 }
 
-pub fn edge_strength(scroll: f32, viewport: f32, content: f32) -> (f32, f32) {
+pub fn edge_strength(
+    scroll: f32,
+    viewport: f32,
+    tabs_end: f32,
+    inline_buttons: Option<f32>,
+) -> (f32, f32) {
+    let content =
+        tabs_end + inline_buttons.map_or(0.0, |room| crate::sidebar::strip_layout::GAP + room);
     let last = (content - viewport).max(0.0);
     (
         (scroll / EDGE_FADE_ONSET).clamp(0.0, 1.0),
@@ -901,8 +908,9 @@ mod tests {
 
     #[test]
     fn edges_fade_to_the_floor_only_where_more_tabs_hide() {
-        assert_eq!(edge_strength(0.0, 500.0, 500.0), (0.0, 0.0));
-        let s = edge_strength(100.0, 500.0, 1000.0);
+        assert_eq!(edge_strength(0.0, 500.0, 500.0, None), (0.0, 0.0));
+        assert!(edge_strength(0.0, 500.0, 500.0, Some(32.0)).1 > 0.0);
+        let s = edge_strength(100.0, 500.0, 1000.0, None);
         assert_eq!(s, (1.0, 1.0));
     }
 

@@ -6,9 +6,9 @@ use crate::primitives::tokens::duration;
 use crate::sidebar::motion_clock;
 
 use crate::scale::px;
+use ardia_state::WindowId;
 use ardia_state::actions::{Action, NewTab};
 use ardia_state::tabs::Tab;
-use ardia_state::{BrowserState, WindowId};
 use ardia_theme::layout::toolbar;
 use gpui::{
     App, ClickEvent, ElementId, Hsla, IntoElement, MouseButton, ParentElement, RenderOnce,
@@ -38,72 +38,8 @@ pub const HANDOFF_INCOMING_DELAY: f32 = 35.0;
 pub const HANDOFF_TRAVEL: f32 = 4.0;
 pub const LONG_PRESS_TIMEOUT: Duration = Duration::from_millis(450);
 
-pub fn back_closes_tab(state: &BrowserState, tab: &Tab) -> bool {
-    let Some(opener) = tab.opener_id.as_ref() else {
-        return false;
-    };
-    if !tab.live.peek && tab.link_opener_id.as_ref() != Some(opener) {
-        return false;
-    }
-    let Some(source) = state.tab(opener.as_str()) else {
-        return false;
-    };
-    if source.window_id != tab.window_id || source.profile_id != tab.profile_id {
-        return false;
-    }
-    !state.in_pinned_container(tab.id.as_str())
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct History {
-    pub back: bool,
-    pub forward: bool,
-    pub back_closes: bool,
-}
-
-pub fn history_of(state: &BrowserState, tab: &Tab, host: &dyn UiHost) -> History {
-    history_with(
-        state,
-        tab,
-        host.back_to_new_tab(&tab.id),
-        host.new_tab_shown(&tab.id),
-    )
-}
-
-pub fn history_with(
-    state: &BrowserState,
-    tab: &Tab,
-    back_to_new_tab: bool,
-    new_tab_shown: bool,
-) -> History {
-    let closes = back_closes_tab(state, tab);
-    let behind = back_to_new_tab && !tab.url.is_empty();
-    History {
-        back: !new_tab_shown && (tab.live.can_go_back || behind || closes),
-        forward: new_tab_shown || tab.live.can_go_forward,
-        back_closes: !new_tab_shown && !tab.live.can_go_back && !behind && closes,
-    }
-}
-
-pub fn back_msgs(state: &BrowserState, tab: &Tab, back_to_new_tab: bool) -> Vec<Msg> {
-    if tab.live.can_go_back || back_to_new_tab || !back_closes_tab(state, tab) {
-        return vec![Msg::Back(tab.id.clone())];
-    }
-    if tab.live.peek {
-        return vec![Msg::Store(Action::ClosePeek {
-            window: tab.window_id.clone(),
-        })];
-    }
-    let shown = state.active_tab(tab.window_id.as_str()).map(|t| &t.id) == Some(&tab.id);
-    let mut msgs = vec![
-        Msg::Count("back_closes_to_opener"),
-        Msg::CloseTab(tab.id.clone()),
-    ];
-    if let (true, Some(opener)) = (shown, tab.opener_id.clone()) {
-        msgs.push(Msg::Store(Action::ActivateTab { tab: opener }));
-    }
-    msgs
-}
+mod history;
+pub use history::{History, back_closes_tab, back_msgs, history_of, history_with};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pose {
@@ -167,15 +103,6 @@ pub fn handoff_poses(direction: i32, elapsed: Duration) -> (Pose, Pose) {
     (outgoing, incoming)
 }
 
-pub fn navigation_weight(icon: Icon) -> crate::icon_picker::symbols::SymbolWeight {
-    use crate::icon_picker::symbols::SymbolWeight;
-    if icon == Icon::XMark {
-        SymbolWeight::Medium
-    } else {
-        SymbolWeight::Semibold
-    }
-}
-
 fn glyph(icon: Icon, side: f32, color: Hsla, pose: Pose) -> gpui::Div {
     div()
         .absolute()
@@ -189,44 +116,39 @@ fn glyph(icon: Icon, side: f32, color: Hsla, pose: Pose) -> gpui::Div {
         .scale(pose.scale)
         .rotate(radians(pose.rotation.to_radians()))
         .opacity(pose.opacity)
-        .child(crate::primitives::icons::icon(icon, side, color).weight(navigation_weight(icon)))
+        .child(
+            crate::primitives::icons::icon(icon, side, color)
+                .weight(crate::icon_picker::symbols::SymbolWeight::Semibold),
+        )
 }
 
-fn breathing_stop(side: f32, color: Hsla, morph: Pose) -> impl IntoElement {
-    let (low_scale, high_scale) = BREATHE_SCALE;
-    let (low_alpha, high_alpha) = BREATHE_OPACITY;
-    let ink = color.opacity(morph.opacity);
-    div()
+fn stop_glyph(color: Hsla, morph: Pose, reduce_motion: bool) -> impl IntoElement {
+    let mark = svg()
         .debug_selector(|| "nav-stop-glyph".into())
+        .data(Icon::XMark.svg().as_bytes())
+        .size(px(toolbar::STOP_GLYPH))
+        .flex_none()
+        .text_color(color.opacity(morph.opacity))
+        .when(!reduce_motion, |mark| {
+            let pose = |scale: f32, alpha| {
+                let side = morph.scale * scale;
+                Transformation::scale(size(side, side)).with_alpha(alpha)
+            };
+            mark.with_timed_transformation(
+                gpui::TimedTransformation::new(BREATHE_PERIOD)
+                    .from(pose(BREATHE_SCALE.0, BREATHE_OPACITY.0))
+                    .to(pose(BREATHE_SCALE.1, BREATHE_OPACITY.1))
+                    .with_easing(gpui::Easing::EaseInOut)
+                    .alternate(),
+            )
+        });
+    div()
         .absolute()
         .inset_0()
         .flex()
         .items_center()
         .justify_center()
-        .child(
-            svg()
-                .data(Icon::XMark.svg().as_bytes())
-                .size(px(side))
-                .flex_none()
-                .text_color(ink)
-                .with_timed_transformation(
-                    gpui::TimedTransformation::new(BREATHE_PERIOD)
-                        .from(
-                            Transformation::scale(size(
-                                morph.scale * low_scale,
-                                morph.scale * low_scale,
-                            ))
-                            .with_alpha(low_alpha),
-                        )
-                        .to(Transformation::scale(size(
-                            morph.scale * high_scale,
-                            morph.scale * high_scale,
-                        ))
-                        .with_alpha(high_alpha))
-                        .with_easing(gpui::Easing::EaseInOut)
-                        .alternate(),
-                ),
-        )
+        .child(mark)
 }
 
 #[derive(Clone)]
@@ -253,20 +175,24 @@ impl NavPlace {
 fn frame(
     id: impl Into<ElementId>,
     place: &NavPlace,
-    ink: &ToolbarInk,
-    enabled: bool,
+    ink: Option<&ToolbarInk>,
     label: SharedString,
+    p: &Palette,
+    window: &mut Window,
+    cx: &mut App,
 ) -> gpui::Stateful<gpui::Div> {
-    let fills = if enabled {
-        (ink.hover, ink.pressed)
-    } else {
-        (gpui::transparent_black(), gpui::transparent_black())
-    };
-    IconButton::toolbar_surface_on(div(), id, label, place.button, place.radius, false, fills)
-        .aria_disabled(!enabled)
-        .absolute()
-        .left(px(place.left))
-        .top(px(place.top))
+    IconButton::navigation_surface(
+        id,
+        label,
+        (place.button, place.radius),
+        ink.map(|ink| (ink.hover, ink.pressed)),
+        p.form_accent,
+        window,
+        cx,
+    )
+    .absolute()
+    .left(px(place.left))
+    .top(px(place.top))
 }
 
 fn inert_press(this: gpui::Stateful<gpui::Div>, target: &'static str) -> gpui::Stateful<gpui::Div> {
@@ -412,7 +338,16 @@ impl RenderOnce for HistoryButton {
             back: self.back.clone(),
             focus: self.focus.clone(),
         };
-        frame(self.id, &self.place, &self.ink, enabled, tip.clone())
+        let button = frame(
+            self.id,
+            &self.place,
+            enabled.then_some(&self.ink),
+            tip.clone(),
+            &self.p,
+            window,
+            cx,
+        );
+        button
             .debug_selector(move || self.id.into())
             .when(enabled, |this| gesture.attach(this, state.clone(), reduce))
             .when(!enabled, |this| inert_press(this, self.id))
@@ -676,7 +611,16 @@ impl RenderOnce for ReloadButton {
             self.ink.icon_disabled
         };
         let tip = reload_tip(loading, self.hint.clone());
-        frame(self.id, &self.place, &self.ink, enabled, tip.clone())
+        let button = frame(
+            self.id,
+            &self.place,
+            enabled.then_some(&self.ink),
+            tip.clone(),
+            &self.p,
+            window,
+            cx,
+        );
+        button
             .debug_selector(move || self.id.into())
             .when(enabled, |this| {
                 this.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -744,14 +688,7 @@ impl RenderOnce for ReloadButton {
                 )
             })
             .when(stop.opacity > 0.0, |this| {
-                if reduce {
-                    this.child(
-                        glyph(Icon::XMark, self.place.glyph, color, stop)
-                            .debug_selector(|| "nav-stop-glyph".into()),
-                    )
-                } else {
-                    this.child(breathing_stop(self.place.glyph, color, stop))
-                }
+                this.child(stop_glyph(color, stop, reduce))
             })
     }
 }
@@ -772,12 +709,22 @@ mod tests {
     }
 
     #[test]
-    fn mac_navigation_is_semibold_and_stop_stays_medium() {
-        use crate::icon_picker::symbols::SymbolWeight;
-        for glyph in [Icon::ChevronLeft, Icon::ChevronRight, Icon::Reload] {
-            assert_eq!(navigation_weight(glyph), SymbolWeight::Semibold);
-        }
-        assert_eq!(navigation_weight(Icon::XMark), SymbolWeight::Medium);
+    fn stop_mark_fills_twelve_points_at_rest() {
+        let tree = usvg::Tree::from_str(Icon::XMark.svg(), &usvg::Options::default()).unwrap();
+        let side = (toolbar::STOP_GLYPH * 2.) as u32;
+        let mut image = resvg::tiny_skia::Pixmap::new(side, side).unwrap();
+        let scale = side as f32 / tree.size().width();
+        resvg::render(
+            &tree,
+            resvg::tiny_skia::Transform::from_scale(scale, scale),
+            &mut image.as_mut(),
+        );
+        let rows = image
+            .pixels()
+            .chunks_exact(side as usize)
+            .filter(|row| row.iter().any(|pixel| pixel.alpha() >= 128))
+            .count();
+        assert_eq!(rows, 24);
     }
 
     #[test]
@@ -809,7 +756,7 @@ mod tests {
 
     #[test]
     fn leaving_the_new_tab_page_lets_back_return_to_it() {
-        let state = BrowserState::default();
+        let state = ardia_state::BrowserState::default();
         let tab = tab("a");
         let plain = history_with(&state, &tab, false, false);
         assert!(!plain.back && !plain.forward);

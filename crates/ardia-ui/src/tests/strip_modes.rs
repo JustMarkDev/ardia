@@ -208,3 +208,53 @@ fn closing_a_window_forgets_its_strip_state(cx: &mut TestAppContext) {
         "a later window with this id would start from the closed one's strip"
     );
 }
+
+#[gpui::test]
+fn renaming_an_audible_strip_tab_keeps_the_editor_clear_of_controls(cx: &mut TestAppContext) {
+    use crate::msg::{Msg, RenameTarget};
+    let _clock = SteppedClock::start();
+    for (mode, index) in [("simple", 0), ("classic", 0), ("classic", 1)] {
+        let (browser, tabs) = strip(cx, mode, 40);
+        let tab = &tabs[index];
+        browser.update_page(
+            cx,
+            tab,
+            PageUpdate {
+                audible: Some(true),
+                favicon: Some(Some("https://unique.example/favicon.ico".into())),
+                ..Default::default()
+            },
+        );
+        browser.settle_strip(cx);
+        crate::sidebar::motion_clock::advance(std::time::Duration::from_secs(1));
+        browser.redraw(cx);
+        let chip = browser.drawn(cx, selector("strip-tab", tab));
+        if index == 1 {
+            assert_eq!(width(&chip), crate::sidebar::strip_layout::COMPACT_CHIP);
+        }
+        browser
+            .visual(cx)
+            .simulate_mouse_move(chip.center(), None, gpui::Modifiers::none());
+        super::support::send_and_park(
+            &browser,
+            cx,
+            Msg::Rename(Some(RenameTarget::Tab(tab.clone()))),
+        );
+        browser.settle_strip(cx);
+        let chip = browser.drawn(cx, selector("strip-tab", tab));
+        let editor = browser.drawn(cx, "rename-input");
+        assert!(editor.left() >= chip.left() && editor.right() <= chip.right());
+        assert!(width(&editor) >= 60.0);
+        assert!(browser.bounds(cx, selector("strip-close", tab)).is_none());
+        if index == 0 {
+            assert!(browser.bounds(cx, selector("strip-mute", tab)).is_some());
+        }
+        for name in ["strip-icon", "strip-mute", "strip-badge-mute"] {
+            if let Some(control) = browser.bounds(cx, selector(name, tab)) {
+                assert!(control.right() <= editor.left(), "{mode} {name}");
+            }
+        }
+        assert_eq!(browser.active(), tabs[0]);
+        browser.remove_window(cx);
+    }
+}

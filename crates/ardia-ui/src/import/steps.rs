@@ -5,7 +5,7 @@ use gpui::{IntoElement, ParentElement, SharedString, Styled, div, prelude::*};
 use crate::host_data::{ExtensionListing, source_notes};
 use crate::icon_picker::symbols::{SymbolWeight, symbol};
 use crate::msg::Msg;
-use crate::primitives::controls::{ButtonKind, PushButton};
+use crate::primitives::controls::{Badge, BadgeSize, BadgeTone, ButtonKind, PushButton};
 use crate::scale::px;
 
 use super::{ImportWindowView, title_block};
@@ -13,7 +13,6 @@ use super::{ImportWindowView, title_block};
 pub const APP: &str = "Ardia";
 pub const SAFARI_ICON: f32 = 40.0;
 pub const APP_ICON: f32 = 56.0;
-pub const STEP_BADGE: f32 = 20.0;
 pub const DROP_HEIGHT: f32 = 130.0;
 pub const TEXT_MAX: f32 = 420.0;
 pub const ENCRYPTED_KINDS: [&str; 2] = ["passwords", "cookies"];
@@ -80,17 +79,12 @@ fn section(text: &str, p: &crate::look::Palette) -> gpui::AnyElement {
 }
 
 fn step_badge(n: usize, p: &crate::look::Palette) -> gpui::AnyElement {
-    TextRole::CaptionStrong
-        .apply(div())
-        .flex_none()
-        .size(px(STEP_BADGE))
-        .rounded_full()
-        .bg(p.row_hover)
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_color(p.text_secondary)
-        .child(SharedString::from(n.to_string()))
+    Badge::new(n.to_string(), p)
+        .size(BadgeSize::M)
+        .tone(BadgeTone::Custom {
+            fill: p.row_hover,
+            ink: p.text_secondary,
+        })
         .into_any_element()
 }
 

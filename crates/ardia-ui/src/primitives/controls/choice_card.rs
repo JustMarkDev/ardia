@@ -1,5 +1,7 @@
 use crate::look::Palette;
+use crate::primitives::a11y::{Accessible, Role};
 use crate::primitives::tokens::typography::TextRole;
+use crate::primitives::tokens::{DISABLED_OPACITY, THICK_HAIRLINE, shadows};
 use crate::scale::px;
 use ardia_theme::tokens::{radius, space};
 use gpui::{
@@ -7,6 +9,7 @@ use gpui::{
     RenderOnce, SharedString, Stateful, StyleRefinement, Styled, Window, div, prelude::*,
 };
 
+use super::flow_buttons::ChoiceMaterial;
 use super::{PushButton, RadioInk, RadioLook, inked_radio, radio_ink};
 
 pub const CHOICE_CARD_GAP: f32 = space::ML;
@@ -62,7 +65,98 @@ pub struct ChoiceCard {
     ink: ChoiceInk,
 }
 
+impl super::Checkbox {
+    pub fn round_mark(on: bool, small: bool, p: &Palette) -> Div {
+        let (side, glyph) = if small {
+            (super::CHECK_BOX, super::CHECK_GLYPH)
+        } else {
+            (18., 10.)
+        };
+        div()
+            .flex_none()
+            .size(px(side))
+            .rounded_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .when(on, |this| {
+                this.bg(p.form_accent).child(super::mark(
+                    super::Mark::Check,
+                    glyph,
+                    side,
+                    p.on_accent,
+                ))
+            })
+            .when(!on, |this| {
+                this.bg(p.control)
+                    .border(px(THICK_HAIRLINE))
+                    .border_color(p.control_border)
+            })
+    }
+}
+
 impl ChoiceCard {
+    pub(crate) fn large_shadows(raised: bool, dark: bool) -> Vec<gpui::BoxShadow> {
+        use ardia_theme::tokens::onboarding;
+        shadows(
+            if raised {
+                &onboarding::TILE_RAISED_SHADOW
+            } else {
+                &onboarding::TILE_SHADOW
+            },
+            dark,
+        )
+    }
+
+    pub(crate) fn large_face(
+        root: Stateful<Div>,
+        material: &ChoiceMaterial,
+        selected: bool,
+        raised: bool,
+    ) -> Stateful<Div> {
+        if let Some(tints) = material.glass {
+            return crate::primitives::glass::glass_surface_styled(
+                root,
+                gpui::GlassSurfaceStyle {
+                    tint: Some(tints[usize::from(raised)]),
+                    style: gpui::LiquidGlassStyle::Clear,
+                },
+            )
+            .when(selected, |el| el.bg(material.ink.selected));
+        }
+        root.bg(material.ink.fill(selected))
+            .shadow(Self::large_shadows(raised, material.dark))
+    }
+
+    pub(crate) fn large(
+        root: Div,
+        id: SharedString,
+        role: Role,
+        title: String,
+        selected: bool,
+        on_click: Option<super::flow_buttons::Click>,
+        material: &ChoiceMaterial,
+    ) -> Stateful<Div> {
+        let ink = material.ink;
+        let selector = id.to_string();
+        let disabled = on_click.is_none();
+        let root = root
+            .id(id)
+            .a11y(role, title)
+            .a11y_toggled(selected)
+            .aria_disabled(disabled)
+            .debug_selector(move || selector)
+            .rounded(px(radius::card()))
+            .border_color(ink.edge(selected))
+            .when(disabled, |this| this.opacity(DISABLED_OPACITY))
+            .when_some(on_click, |this, action| {
+                this.cursor_pointer().on_click(action)
+            });
+        Self::large_face(root, material, selected, selected).when(!disabled && !selected, |this| {
+            this.hover(move |style| style.bg(ink.hover))
+        })
+    }
+
     pub fn new(
         id: impl Into<ElementId>,
         title: impl Into<SharedString>,

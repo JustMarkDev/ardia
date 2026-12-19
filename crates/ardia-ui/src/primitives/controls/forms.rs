@@ -403,6 +403,7 @@ pub struct Slider {
 }
 
 pub const SLIDER_KNOB: f32 = 16.;
+const SLIDER_HEIGHT: f32 = SLIDER_KNOB + 2.0 * space::XXS;
 
 impl Slider {
     pub fn new(id: impl Into<SharedString>, value: f32, p: &Palette) -> Self {
@@ -503,7 +504,7 @@ impl RenderOnce for Slider {
                 )
             })
             .relative()
-            .h(px(20.))
+            .h(px(SLIDER_HEIGHT))
             .w_full()
             .flex()
             .items_center()
@@ -550,7 +551,9 @@ impl RenderOnce for Slider {
                             .shadow(vec![shadow(self.p.shadow.opacity(0.6), 1., 2.5)]),
                     ),
             )
-            .when(ring, |this| this.child(focus_ring(accent, 10., false)))
+            .when(ring, |this| {
+                this.child(focus_ring(accent, radius::capsule(SLIDER_HEIGHT), false))
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 move |event: &MouseDownEvent, window, cx| {
@@ -747,10 +750,11 @@ impl RenderOnce for Checkbox {
             cx,
         );
         let row = keyboard_only(row, &focus);
+        let corner = badge_corner(CHECK_BOX);
         let face = div()
             .flex_none()
             .size(px(CHECK_BOX))
-            .rounded(px(radius::badge()))
+            .rounded(px(corner))
             .flex()
             .items_center()
             .justify_center()
@@ -766,7 +770,7 @@ impl RenderOnce for Checkbox {
         let label = self.label;
         let face = press_scaled(
             div().flex_none().relative().child(face).when(ring, |this| {
-                this.child(focus_ring(p.form_accent, radius::badge(), false))
+                this.child(focus_ring(p.form_accent, corner, false))
             }),
             pressed.scale,
         );

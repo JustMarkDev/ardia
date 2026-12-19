@@ -15,7 +15,7 @@ use crate::sidebar::motion_clock;
 
 pub const FADE: f32 = 12.0;
 pub const FADE_STEPS: usize = 6;
-pub const PAUSE_MS: f64 = 1500.0;
+pub const PAUSE_MS: f64 = ardia_theme::motion::MARQUEE_PAUSE.as_millis() as f64;
 pub const SPEED: f64 = 30.0;
 pub const FADE_EDGE: f32 = 0.03;
 

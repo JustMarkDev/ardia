@@ -11,7 +11,7 @@ use ardia_state::ntp_extras::{
 };
 use ardia_theme::RgbaColor;
 use ardia_theme::motion::{duration, ease};
-use ardia_theme::tokens::{opacity, postcard, radius, shadow};
+use ardia_theme::tokens::{opacity, postcard, radius};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, ElementId, Entity, FontWeight, Hsla, IntoElement,
     ParentElement, RenderOnce, SharedString, Styled, Window, div, img, linear_color_stop,
@@ -23,16 +23,16 @@ use crate::look::Palette;
 use crate::msg::{Emit, Msg};
 use crate::ntp::motion::{Curve, SMOOTH, Tween};
 use crate::primitives::controls::{
-    ACTION_TILE_GROUP, ActionTile, CARD_LIFT, CloseButton, HoverCardLayout, PillButton, PushButton,
-    animated_hover_card,
+    ACTION_TILE_GROUP, ActionTile, ArtworkButton, ButtonKind, CARD_LIFT, CardTone, CloseButton,
+    HoverCardLayout, PushButton, animated_hover_card, card_surface, inline_action,
 };
 use crate::primitives::icons::{Icon, icon};
-use crate::primitives::sheets::Dialog;
+use crate::primitives::sheets::{Dialog, SheetFocus};
 use crate::primitives::theme_bridge::hsla;
-use crate::primitives::tokens::shadows;
 use crate::primitives::tokens::space;
 use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
+use crate::window::overlay_layers::MODAL_PRIORITY;
 use crate::winter_icon::themed_app_icon_svg;
 
 pub const SLOT_PAD: f32 = ardia_theme::tokens::space::M;
@@ -42,7 +42,6 @@ pub const CHECK_IN_ICON: f32 = 36.0;
 pub const ASK_WIDTH: f32 = 300.0;
 pub const ASK_ESTIMATED_HEIGHT: f32 = 118.0;
 pub const ASK_CLEAR_OF_BAR: f32 = 24.0;
-pub const CARD_RADIUS: f32 = radius::CARD;
 const CLOSE_INSET: f32 = ardia_theme::tokens::space::S;
 const NOTES_CLOSE_BOX: f32 = ardia_theme::tokens::icon_button::M.box_size;
 pub const CHECK_IN_DELAY: Duration = duration::SLOWER;
@@ -428,7 +427,7 @@ fn telemetry_ask(
                 .justify_end()
                 .gap(px(space::M))
                 .child(
-                    PillButton::new("ntp-telemetry-not-now", ASK_NOT_NOW, &layer.p).on_click(
+                    PushButton::new("ntp-telemetry-not-now", ASK_NOT_NOW, &layer.p).on_click(
                         move |_, window, cx| {
                             start_leaving(
                                 &not_now_ui,
@@ -440,8 +439,8 @@ fn telemetry_ask(
                     ),
                 )
                 .child(
-                    PillButton::new("ntp-telemetry-share", ASK_SHARE, &layer.p)
-                        .primary(true)
+                    PushButton::new("ntp-telemetry-share", ASK_SHARE, &layer.p)
+                        .kind(ButtonKind::Primary)
                         .on_click(move |_, window, cx| {
                             let mut leaving = leave(Card::Ask, NtpExtrasChange::TelemetryShare);
                             leaving.share = true;
@@ -521,6 +520,7 @@ fn postcard(
     }
     let card = postcard_frame(layer.size.0);
     let group = "ntp-postcard";
+    let corner = radius::card();
     let open_tip = open.clone();
     let dropped = state.postcard_drop.unwrap_or(now);
     let drop_seconds = now.saturating_duration_since(dropped).as_secs_f32();
@@ -560,85 +560,92 @@ fn postcard(
             .w(px(card.w))
             .h(px(card.h + TOOLTIP_GAP + TOOLTIP_HEIGHT))
             .child(
-                PushButton::surface(
-                    "ntp-postcard-card",
-                    "What's new in Ardia",
-                    move |_, window, cx| open(window, cx),
-                )
-                .w(px(card.w))
-                .h(px(card.h))
-                .scale(state.postcard_scale.value(now) * leave_scale)
-                .rotate(gpui::radians(POSTCARD_TILT.to_radians()))
-                .cursor_pointer()
-                .child(postcard_face(layer.dark).child(artwork(
-                    layer.accent,
-                    CARD_RADIUS,
-                    40.,
-                    (POSTCARD_OVERHANG_TOP, POSTCARD_OVERHANG_RIGHT),
-                ))),
-            )
-            .child(
-                div()
-                    .mt(px(TOOLTIP_GAP))
-                    .flex()
-                    .justify_center()
-                    .opacity(0.)
-                    .focus_visible(|style| style.opacity(1.))
-                    .group_hover(group, |style| style.opacity(1.))
+                card_surface(div(), CardTone::Artwork, &layer.p)
+                    .w(px(card.w))
+                    .h(px(card.h))
+                    .scale(state.postcard_scale.value(now) * leave_scale)
+                    .rotate(gpui::radians(POSTCARD_TILT.to_radians()))
                     .child(
-                        PushButton::surface(
-                            "ntp-postcard-tooltip",
-                            "Latest Release Notes",
-                            move |_, window, cx| open_tip(window, cx),
+                        ArtworkButton::plate(
+                            "ntp-postcard-card",
+                            "What's new in Ardia",
+                            corner,
+                            &layer.p,
                         )
-                        .h(px(TOOLTIP_HEIGHT))
-                        .flex()
-                        .cursor_pointer()
-                        .child(
-                            postcard_tip_face(&layer.p)
-                                .child(
-                                    TextRole::SupportingEmphasis
-                                        .apply(div())
-                                        .text_color(layer.p.tooltip_text)
-                                        .child(crate::i18n::t("Latest Release Notes")),
-                                )
-                                .child(
-                                    CloseButton::new("ntp-postcard-dismiss", &layer.p)
-                                        .color(layer.p.tooltip_text)
-                                        .tooltip("Dismiss release notes")
-                                        .on_click(move |_, window, cx| {
-                                            retire_ui.update(cx, |ui, cx| {
-                                                ui.postcard_leaving
-                                                    .get_or_insert(motion_clock::now());
-                                                cx.notify();
-                                            });
-                                            window.refresh();
-                                        }),
-                                ),
-                        ),
+                        .selector("ntp-postcard-card")
+                        .backing(artwork(
+                            layer.accent,
+                            corner,
+                            40.,
+                            (POSTCARD_OVERHANG_TOP, POSTCARD_OVERHANG_RIGHT),
+                        ))
+                        .on_click(move |_, window, cx| open(window, cx)),
                     ),
             )
+            .child(PostcardTip(
+                postcard_tip_face(&layer.p)
+                    .child(
+                        inline_action(
+                            "ntp-postcard-tooltip",
+                            "Latest Release Notes",
+                            layer.p.tooltip_text,
+                            move |_, window, cx| open_tip(window, cx),
+                        )
+                        .h_full()
+                        .px(px(space::M))
+                        .child(
+                            TextRole::SupportingEmphasis
+                                .apply(div())
+                                .child(crate::i18n::t("Latest Release Notes")),
+                        ),
+                    )
+                    .child(
+                        CloseButton::new("ntp-postcard-dismiss", &layer.p)
+                            .color(layer.p.tooltip_text)
+                            .tooltip("Dismiss release notes")
+                            .on_click(move |_, window, cx| {
+                                retire_ui.update(cx, |ui, cx| {
+                                    ui.postcard_leaving.get_or_insert(motion_clock::now());
+                                    cx.notify();
+                                });
+                                window.refresh();
+                            }),
+                    ),
+            ))
             .into_any_element(),
     )
 }
 
-fn postcard_face(dark: bool) -> gpui::Div {
-    div()
-        .size_full()
-        .rounded(px(CARD_RADIUS))
-        .shadow(shadows(&shadow::POPOVER, dark))
+#[derive(IntoElement)]
+struct PostcardTip(gpui::Div);
+
+impl RenderOnce for PostcardTip {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let scope = window.use_keyed_state("postcard-tip-focus", cx, |_, cx| cx.focus_handle());
+        let focus = scope.read(cx);
+        div()
+            .track_focus(focus)
+            .mt(px(TOOLTIP_GAP))
+            .flex()
+            .justify_center()
+            .opacity(if focus.contains_focused(window, cx) {
+                1.
+            } else {
+                0.
+            })
+            .group_hover("ntp-postcard", |style| style.opacity(1.))
+            .child(self.0)
+    }
 }
 
 fn postcard_tip_face(p: &Palette) -> gpui::Div {
     div()
-        .h_full()
+        .h(px(TOOLTIP_HEIGHT))
         .rounded(px(postcard::DETAIL_RADIUS))
         .bg(p.tooltip_fill)
-        .pl(px(space::M))
         .pr(px(space::XS))
         .flex()
         .items_center()
-        .gap(px(space::M))
 }
 
 fn postage_stamp(accent: RgbaColor) -> AnyElement {
@@ -707,18 +714,23 @@ fn notes_page(
             (0., 0.),
         ));
     let column = div()
+        .id("ntp-notes-column")
+        .when(!split, |this| this.overflow_y_scroll())
         .relative()
         .flex_1()
+        .min_w_0()
+        .min_h_0()
+        .whitespace_normal()
         .pt(px(space::ML))
         .pr(px(space::M))
         .flex()
         .flex_col()
         .child(div().absolute().right_0().top_0().child(stamp))
         .child(
-            div()
+            TextRole::Hero
+                .apply(div())
+                .flex_none()
                 .mr(px(PAGE_GUTTER))
-                .text_size(px(crate::primitives::tokens::type_size::hero()))
-                .font_weight(FontWeight::LIGHT)
                 .text_color(paper_ink)
                 .child(notes.title),
         )
@@ -726,6 +738,7 @@ fn notes_page(
             TextRole::Body
                 .apply(div())
                 .mt(px(space::M))
+                .flex_none()
                 .mr(px(PAGE_GUTTER))
                 .line_height(px(crate::primitives::tokens::line_height::PROSE_BODY))
                 .text_color(hsla(postcard::SUMMARY))
@@ -735,14 +748,15 @@ fn notes_page(
             div()
                 .id("ntp-notes-items")
                 .mt(px(space::XL))
-                .flex_1()
-                .overflow_y_scroll()
+                .when(split, |this| this.flex_1().overflow_y_scroll())
+                .when(!split, |this| this.flex_none())
                 .flex()
                 .flex_col()
                 .gap(px(space::L))
                 .pb(px(space::M))
                 .children(notes.items.iter().map(|item| {
                     div()
+                        .flex_none()
                         .pb(px(space::ML))
                         .border_b(px(1.))
                         .border_color(hsla(postcard::RULE))
@@ -766,7 +780,8 @@ fn notes_page(
                         )
                 })),
         );
-    div()
+    let dismiss = close.clone();
+    let surface = div()
         .absolute()
         .inset_0()
         .child(
@@ -785,7 +800,7 @@ fn notes_page(
                 .items_center()
                 .justify_center()
                 .child(
-                    div()
+                    card_surface(div(), CardTone::Paper, &layer.p)
                         .id("ntp-notes-page")
                         .debug_selector(|| "ntp-notes-page".into())
                         .relative()
@@ -797,11 +812,6 @@ fn notes_page(
                         .occlude()
                         .w(px(width))
                         .h(px(height))
-                        .rounded(px(radius::control()))
-                        .bg(hsla(postcard::PAPER))
-                        .border(px(0.5))
-                        .border_color(hsla(postcard::EDGE))
-                        .shadow(shadows(&shadow::DIALOG, layer.dark))
                         .p(px(space::XL))
                         .flex()
                         .when(split, |this| this.flex_row())
@@ -821,7 +831,9 @@ fn notes_page(
                                 ),
                         ),
                 ),
-        )
+        );
+    SheetFocus::new("ntp-release-notes", surface)
+        .on_dismiss(dismiss)
         .into_any_element()
 }
 
@@ -972,7 +984,9 @@ impl RenderOnce for NtpExtrasLayer {
                     .child(self.corner)
                     .children(card),
             )
-            .children(page)
+            .when_some(page, |this, page| {
+                this.child(gpui::deferred(page).with_priority(MODAL_PRIORITY))
+            })
     }
 }
 
@@ -1072,6 +1086,127 @@ mod tests {
         assert!(ask_has_room((1400., 900.), bar, 118.));
         let tight = Rect::new(100., 700., 652., 112.);
         assert!(!ask_has_room((800., 900.), tight, 118.));
+    }
+
+    #[gpui::test]
+    fn postcard_dismiss_paints_its_glyph_and_ring_when_focused_without_hover(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        struct Probe(Palette);
+        impl Render for Probe {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().p(px(space::XL)).child(
+                    div().group("ntp-postcard").child(PostcardTip(
+                        postcard_tip_face(&self.0).child(
+                            CloseButton::new("ntp-postcard-dismiss", &self.0)
+                                .color(self.0.tooltip_text)
+                                .on_click(|_, _, _| {}),
+                        ),
+                    )),
+                )
+            }
+        }
+        let p = crate::look::Look::new(
+            &ardia_state::BrowserState::default(),
+            "missing",
+            gpui::WindowAppearance::Light,
+        )
+        .p;
+        let handle = cx.add_window(move |_, _| Probe(p));
+        let mut visual = gpui::VisualTestContext::from_window(handle.into(), cx);
+        visual.run_until_parked();
+        visual.update(|window, cx| window.focus_next(cx));
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("focus-ring").is_some());
+        visual.update(|window, _| {
+            let scene = window.rendered_scene().flatten_groups();
+            assert!(
+                scene
+                    .monochrome_sprites
+                    .iter()
+                    .any(|sprite| (sprite.color.a - p.tooltip_text.a).abs() < 0.01)
+            );
+            let alpha = p.form_accent.a * crate::primitives::controls::FOCUS_RING_ALPHA;
+            assert!(
+                scene
+                    .quads
+                    .iter()
+                    .any(|quad| (quad.border_color.a - alpha).abs() < 0.01)
+            );
+        });
+    }
+
+    fn postcard_browser(cx: &mut gpui::TestAppContext) -> crate::tests::support::Browser {
+        let browser = crate::tests::support::Browser::open_with(cx, |host| {
+            host.stage(|staged| {
+                staged.ntp_extras = Some(NtpExtras {
+                    existing_user: true,
+                    release_notes: ardia_state::ntp_extras::RELEASE_NOTES.first(),
+                    ..Default::default()
+                });
+            });
+        });
+        browser.keys(cx, "cmd-t");
+        settle_postcard(&browser, cx);
+        browser
+    }
+
+    fn settle_postcard(browser: &crate::tests::support::Browser, cx: &mut gpui::TestAppContext) {
+        let elapsed = Duration::from_secs(2);
+        motion_clock::advance(elapsed);
+        cx.executor().advance_clock(elapsed);
+        browser.redraw(cx);
+    }
+
+    #[gpui::test]
+    fn notes_own_keyboard_input_until_escape_returns_focus_to_search(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let _clock = crate::tests::support::SteppedClock::start();
+        let browser = postcard_browser(cx);
+        let focused = |cx: &mut gpui::TestAppContext| {
+            browser.update(cx, |view, window, cx| {
+                view.panel.input.read(cx).is_focused(window)
+            })
+        };
+        assert!(focused(cx));
+        browser.click(cx, "ntp-postcard-card");
+        settle_postcard(&browser, cx);
+        browser.keys(cx, "x");
+        assert!(
+            browser.view(cx, |view| view.panel.typed().is_empty()),
+            "search received a hidden keystroke"
+        );
+        assert!(!focused(cx), "release notes left search focused");
+        browser.keys(cx, "escape");
+        settle_postcard(&browser, cx);
+        assert!(browser.bounds(cx, "ntp-notes-page").is_none());
+        assert!(focused(cx));
+        browser.typed(cx, "visible");
+        assert_eq!(
+            browser.view(cx, |view| view.panel.typed().to_owned()),
+            "visible"
+        );
+    }
+
+    #[gpui::test]
+    fn the_postcard_opens_the_paper_page_on_click(cx: &mut gpui::TestAppContext) {
+        let _clock = crate::tests::support::SteppedClock::start();
+        let browser = postcard_browser(cx);
+        browser.click(cx, "ntp-postcard-card");
+        settle_postcard(&browser, cx);
+        assert!(browser.bounds(cx, "ntp-postcard-card").is_none());
+        let page = browser.drawn(cx, "ntp-notes-page");
+        let add = browser.drawn(cx, "command-add").center();
+        assert!(page.contains(&add));
+        browser.click_at(cx, add);
+        assert!(browser.view(cx, |view| view.panel.add_menu.is_none()));
+        let outside = gpui::point(page.left() - px(space::XL), page.center().y);
+        browser.click_at(cx, outside);
+        settle_postcard(&browser, cx);
+        assert!(browser.bounds(cx, "ntp-notes-page").is_none());
+        browser.click_at(cx, add);
+        assert!(browser.view(cx, |view| view.panel.add_menu.is_some()));
     }
 
     #[test]

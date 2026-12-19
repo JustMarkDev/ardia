@@ -1,0 +1,16 @@
+id: icon-button-radius
+language: rust
+severity: error
+message: "An icon button uses a square, static badge or unbounded nested corner"
+note: "Use the control's size role or icon_button::nested_radius(outer, inset, side) for a nested action."
+files:
+  - crates/ardia-ui/src/**
+rule:
+  all:
+    - pattern: $BUTTON.square($SIDE, $RADIUS)
+    - matches: spine-icon-button-new
+    - not:
+        matches: in-test-code
+constraints:
+  RADIUS:
+    regex: '^(?:0(?:\.0*)?(?:f32)?$|(?:\w+::)*(?:radius::(?:NONE|BADGE|badge\(\))$|concentric\())'

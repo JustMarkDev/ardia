@@ -714,7 +714,7 @@ pub fn traffic_light(
                 .data(mark.as_bytes())
                 .flex_none()
                 .size(px(LIGHT_MARK))
-                .text_color(hsla(ardia_theme::RgbaColor::BLACK).opacity(0.65))
+                .text_color(hsla(ardia_theme::tokens::caption_glyph()))
                 .opacity(0.0)
                 .group_hover(selector, |style| style.opacity(1.0)),
         )
@@ -2741,7 +2741,7 @@ mod tests {
         let corner = layout.caption_corner.expect("a corner");
         let count = captions(Platform::Windows, false, WindowFrame::OWN).len();
         let minimize_left = corner_first(corner, count)[0] - BUTTON / 2.0;
-        let edge = crate::content::developer_bar::TRAILING_EDGE;
+        let edge = crate::content::developer_bar::BUTTON_INSET;
         let padded = bar_trailing_edge(&layout, Platform::Windows, layout.card.w, edge);
         assert!(
             layout.card.right() - padded <= minimize_left - CORNER_GAP + 0.01,

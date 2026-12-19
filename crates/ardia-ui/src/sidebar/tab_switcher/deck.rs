@@ -1,25 +1,24 @@
 use crate::primitives::theme_bridge::hsla;
-use ardia_theme::tokens::{SHADE, SPECULAR, shadow, switcher_roles};
+use ardia_theme::tokens::{SPECULAR, switcher_roles};
 use std::sync::Arc;
 
 use ardia_state::TabId;
 use ardia_state::tabs::Tab;
 use gpui::{
-    AnyElement, BoxShadow, IntoElement, ParentElement, RenderImage, Rgba, SharedString, Styled,
-    div, linear_color_stop, linear_gradient, prelude::*,
+    AnyElement, IntoElement, ParentElement, RenderImage, SharedString, Styled, div,
+    linear_color_stop, linear_gradient, prelude::*,
 };
 
-use crate::primitives::controls::level_shadow;
-use crate::primitives::glass::{self, GlassState};
+use crate::primitives::glass;
 use crate::primitives::glass_glow::gradient_rim;
 use crate::primitives::tokens::typography::TextRole;
 use crate::primitives::tokens::{line_height, space};
 use crate::scale::px;
-use crate::sidebar::tab_switcher::motion::{self, FrameSample, focus_proximity};
+use crate::sidebar::tab_switcher::motion::{FrameSample, focus_proximity};
 use crate::sidebar::tab_switcher::profiles;
 use crate::sidebar::tab_switcher::{
-    self, LABEL_INSET, PAD, PANE_GAP, PANE_LABEL_GAP, PANE_RADIUS, RING_FOCUSED, RING_REST,
-    SwitcherColors, WINDOW_MARGIN,
+    self, LABEL_INSET, PAD, PANE_GAP, PANE_LABEL_GAP, RING_FOCUSED, RING_REST, SwitcherColors,
+    WINDOW_MARGIN,
 };
 use crate::window::chrome::Chrome;
 use ardia_theme::motion::ease::lerp;
@@ -27,8 +26,6 @@ use ardia_theme::motion::ease::lerp;
 pub const CARD_WIDTH: f32 = 224.0;
 pub const CARD_HEIGHT: f32 = 144.0;
 pub const CARD_INSET: f32 = ardia_theme::tokens::space::S;
-pub const CARD_RADIUS: f32 = ardia_theme::tokens::radius::CARD;
-pub const CARD_PREVIEW_RADIUS: f32 = ardia_theme::tokens::concentric(CARD_RADIUS, CARD_INSET);
 pub const CARD_LABEL_HEIGHT: f32 = 22.0;
 pub const STAGE_TOP_PAD: f32 = ardia_theme::tokens::space::ML;
 pub const STAGE_BOTTOM_PAD: f32 = ardia_theme::tokens::space::XXL;
@@ -232,26 +229,17 @@ pub fn layout_for(count: usize, focus_pos: f32, window_width: f32) -> DeckLayout
     }
 }
 
-fn active_shadows(dark: bool) -> Vec<BoxShadow> {
-    let roles = switcher_roles(dark);
-    vec![
-        level_shadow(
-            hsla(SHADE).opacity(roles.active_shadow_alpha),
-            &shadow::DIALOG,
-        ),
-        level_shadow(
-            hsla(SHADE).opacity(roles.contact_shadow_alpha),
-            &shadow::CONTACT,
-        ),
-    ]
+fn card_corner(requested: f32, count: usize, height: f32) -> f32 {
+    let width = (CARD_WIDTH - 2.0 * CARD_INSET - (count - 1) as f32 * PANE_GAP) / count as f32;
+    requested.min(CARD_INSET + width.min(height) / 2.0)
 }
 
-fn receded_shadows(dark: bool, weight: f32) -> Vec<BoxShadow> {
-    let alpha = switcher_roles(dark).receded_shadow_alpha * lerp(0.65, 1.0, weight);
-    vec![level_shadow(
-        hsla(SHADE).opacity(alpha),
-        &shadow::FLOATING_SIDEBAR,
-    )]
+fn pane_corners(index: usize, count: usize, preview: f32, badge: f32) -> [f32; 2] {
+    let inner = badge.min(preview);
+    [
+        if index == 0 { preview } else { inner },
+        if index + 1 == count { preview } else { inner },
+    ]
 }
 
 fn render_deck_card(
@@ -280,21 +268,20 @@ fn render_deck_card(
             c.p.accent
         }
     } else if c.p.glass {
-        hsla(roles.card_edge_glass)
+        hsla(args.colors.deck.card_edge_glass)
     } else {
         args.colors.rest_ring
     };
 
-    let shots = panes.iter().map(|pane| {
+    let card_radius = card_corner(ardia_theme::tokens::radius::card(), panes.len(), preview_h);
+    let preview_radius = ardia_theme::tokens::concentric(card_radius, CARD_INSET);
+    let badge = ardia_theme::tokens::radius::badge();
+    let shots = panes.iter().enumerate().map(|(index, pane)| {
         let picture = args
             .pictures
             .iter()
             .find_map(|(id, image)| (id == &pane.id).then(|| Arc::clone(image)));
-        let radius = if split {
-            PANE_RADIUS
-        } else {
-            CARD_PREVIEW_RADIUS
-        };
+        let radius = pane_corners(index, panes.len(), preview_radius, badge);
         let pane_id = pane.id.clone();
         tab_switcher::pane_shot(c, pane, args.colors, picture, radius)
             .when(split, |this| {
@@ -312,12 +299,12 @@ fn render_deck_card(
             .when(d >= 0.0, |this| this.right(px(SHOULDER_BADGE_INSET)))
             .size(px(SHOULDER_BADGE_SIDE))
             .rounded(px(ardia_theme::tokens::concentric(
-                CARD_RADIUS,
+                card_radius,
                 SHOULDER_BADGE_INSET + 1.0,
             )))
-            .bg(hsla(roles.shoulder_badge_fill))
+            .bg(hsla(args.colors.deck.shoulder_badge_fill))
             .border(px(1.0))
-            .border_color(hsla(roles.shoulder_badge_edge))
+            .border_color(hsla(args.colors.deck.shoulder_badge_edge))
             .flex()
             .items_center()
             .justify_center()
@@ -330,9 +317,15 @@ fn render_deck_card(
     });
 
     let profile = profiles::profile_to_name(c, panes[0], args.names_profiles);
-    let profile_badge = profile
-        .filter(|_| !is_center)
-        .map(|profile| profiles::card_badge(c, entry, profile, dark, d < 0.0));
+    let profile_badge = profile.filter(|_| !is_center).map(|profile| {
+        profiles::card_badge(
+            c,
+            entry,
+            profile,
+            hsla(args.colors.deck.card_receded),
+            d < 0.0,
+        )
+    });
     let veil_color = hsla(roles.veil).opacity(1.0 - pose.focus_weight);
 
     let card_id = SharedString::from(format!("switcher-card:{entry}"));
@@ -341,10 +334,19 @@ fn render_deck_card(
     let key = Arc::clone(args.window_key);
     let emit = c.emit.clone();
 
-    let mut card = crate::primitives::controls::PushButton::on_press(
+    let card = crate::primitives::controls::PushButton::preview_on_press(
         card_id,
         card_label,
         tab_switcher::pick_on_press(Arc::clone(&key), entry.clone(), args.overflows, emit),
+        &args.colors.deck,
+        dark,
+        card_radius,
+        (!is_center).then(|| {
+            (
+                pose.focus_weight,
+                hsla(args.colors.deck.card_edge(c.p.glass)),
+            )
+        }),
     )
     .debug_selector(move || debug_id.to_string())
     .absolute()
@@ -352,7 +354,6 @@ fn render_deck_card(
     .top(px(pose.y))
     .w(px(pose.width))
     .h(px(pose.height))
-    .rounded(px(CARD_RADIUS))
     .when(pose.opacity < 0.999, |this| {
         this.opacity(pose.opacity).opacity_group()
     })
@@ -373,40 +374,6 @@ fn render_deck_card(
         entry.clone(),
     ));
 
-    if is_center {
-        card = card
-            .bg(hsla(roles.card_active))
-            .shadow(active_shadows(dark))
-            .shadow_outside_only()
-            .child(motion::liquid_lens(
-                format!("deck-active-lens:{}", args.window_key),
-                CARD_RADIUS,
-                c.p.accent,
-                args.frame.pulse_t,
-                dark,
-                c.p.glass,
-                c.look,
-            ));
-    } else {
-        card = card
-            .bg(hsla(roles.card_receded))
-            .border(px(1.0))
-            .border_color(hsla(roles.card_edge(c.p.glass)))
-            .shadow(receded_shadows(dark, pose.focus_weight))
-            .shadow_outside_only()
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .rounded(px(CARD_RADIUS))
-                    .bg(linear_gradient(
-                        180.0,
-                        linear_color_stop(hsla(SPECULAR).opacity(roles.card_sheen_alpha), 0.0),
-                        linear_color_stop(hsla(SPECULAR).opacity(0.0), 0.45),
-                    )),
-            );
-    }
-
     card.child(
         div()
             .relative()
@@ -419,34 +386,30 @@ fn render_deck_card(
                     .relative()
                     .w(px(preview_w))
                     .h(px(preview_h))
-                    .rounded(px(CARD_PREVIEW_RADIUS))
+                    .rounded(px(preview_radius))
                     .overflow_hidden()
                     .flex()
                     .flex_row()
                     .gap(px(PANE_GAP))
                     .children(shots)
                     .when(is_center && glint > 0.01, |this| {
-                        this.child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .rounded(px(CARD_PREVIEW_RADIUS))
-                                .bg(linear_gradient(
-                                    135.0,
-                                    linear_color_stop(
-                                        hsla(SPECULAR).opacity(roles.card_glint_alpha * glint),
-                                        0.0,
-                                    ),
-                                    linear_color_stop(hsla(SPECULAR).opacity(0.0), 0.56),
-                                )),
-                        )
+                        this.child(div().absolute().inset_0().rounded(px(preview_radius)).bg(
+                            linear_gradient(
+                                135.0,
+                                linear_color_stop(
+                                    hsla(SPECULAR).opacity(roles.card_glint_alpha * glint),
+                                    0.0,
+                                ),
+                                linear_color_stop(hsla(SPECULAR).opacity(0.0), 0.56),
+                            ),
+                        ))
                     })
                     .when(!is_center && pose.focus_weight < 0.999, |this| {
                         this.child(
                             div()
                                 .absolute()
                                 .inset_0()
-                                .rounded(px(CARD_PREVIEW_RADIUS))
+                                .rounded(px(preview_radius))
                                 .bg(veil_color),
                         )
                     })
@@ -456,7 +419,7 @@ fn render_deck_card(
                         div()
                             .absolute()
                             .inset_0()
-                            .rounded(px(CARD_PREVIEW_RADIUS))
+                            .rounded(px(preview_radius))
                             .border(px(if is_center {
                                 if c.p.glass { 1.5 } else { RING_FOCUSED }
                             } else {
@@ -552,7 +515,7 @@ fn render_capsule_pill(args: &DeckRenderArgs<'_>, viewport_width: f32) -> Option
                 .bg(if is_active {
                     c.p.accent
                 } else {
-                    hsla(roles.page_dot)
+                    hsla(args.colors.deck.page_dot)
                 })
         });
         div()
@@ -568,7 +531,7 @@ fn render_capsule_pill(args: &DeckRenderArgs<'_>, viewport_width: f32) -> Option
     let rim_stroke = if c.p.glass { 0.75 } else { 1.0 };
     let counter_text = format!("{} / {}", active_idx + 1, count);
 
-    let mut shell = div()
+    let shell = div()
         .debug_selector(|| "switcher-pill".into())
         .absolute()
         .left(px(pill_x))
@@ -576,28 +539,9 @@ fn render_capsule_pill(args: &DeckRenderArgs<'_>, viewport_width: f32) -> Option
         .w(px(pill_w))
         .h(px(PILL_HEIGHT))
         .rounded(px(PILL_RADIUS))
+        .bg(hsla(pill_fill))
         .shadow(glass::glass_shadow(glass::GlassShadowSize::Control))
         .shadow_outside_only();
-
-    if c.p.glass {
-        let tint = glass::control_glass_tint(&c.look.theme, GlassState::Rest, c.look.glass_tint);
-        shell = shell.child(glass::clear_glass_plate(
-            Some(SharedString::from(format!(
-                "deck-pill-glass:{}",
-                args.window_key
-            ))),
-            PILL_RADIUS,
-            roles.glass_plate_alpha,
-            Rgba {
-                r: tint.r,
-                g: tint.g,
-                b: tint.b,
-                a: glass::GlassRole::Control.opacity(),
-            },
-        ));
-    } else {
-        shell = shell.child(glass::surface_glass(pill_fill, dark, PILL_RADIUS));
-    }
 
     Some(
         shell
@@ -703,6 +647,49 @@ pub fn render_body(args: &DeckRenderArgs<'_>, layout: &DeckLayout) -> AnyElement
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exposed_pane_corners_match_the_preview_without_parent_clipping() {
+        for count in 1..=ardia_state::splits::MAX_SPLIT_PANES {
+            for requested in 0..=256 {
+                let height = CARD_HEIGHT
+                    - 2.0 * CARD_INSET
+                    - if count > 1 { CARD_LABEL_HEIGHT } else { 0.0 };
+                let card = card_corner(requested as f32, count, height);
+                let preview = ardia_theme::tokens::concentric(card, CARD_INSET);
+                assert!(2.0 * preview <= height);
+                assert!(
+                    2.0 * preview * count as f32 + (count - 1) as f32 * PANE_GAP
+                        <= CARD_WIDTH - 2.0 * CARD_INSET
+                );
+                let corners = |index| pane_corners(index, count, preview, 4.0);
+                assert_eq!(corners(0)[0], preview);
+                assert_eq!(corners(count - 1)[1], preview);
+                for index in 1..count {
+                    assert_eq!(corners(index - 1)[1], preview.min(4.0));
+                    assert_eq!(corners(index)[0], preview.min(4.0));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn receding_does_not_add_a_layout_border_to_the_preview() {
+        let colors = tab_switcher::switcher_colors(false).deck;
+        for receded in [None, Some((0.0, hsla(colors.card_edge(false))))] {
+            let mut card = crate::primitives::controls::PushButton::preview_on_press(
+                "card",
+                "Preview",
+                |_, _| {},
+                &colors,
+                false,
+                ardia_theme::tokens::radius::card(),
+                receded,
+            );
+            assert_eq!(card.style().border_widths.left, None);
+            assert_eq!(card.style().border_widths.right, None);
+        }
+    }
 
     #[test]
     fn deck_handles_1_2_5_8_and_16_tabs_compactly_with_active_on_top() {

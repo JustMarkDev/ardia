@@ -231,6 +231,52 @@ fn quick_setup_creates_a_main_window_only_for_confirmed_apps(cx: &mut TestAppCon
 }
 
 #[gpui::test]
+fn keyboard_reaches_each_pin_once_in_both_directions(cx: &mut TestAppContext) {
+    let host = MockUiHost::fresh();
+    host.open_window(WindowKind::Main, None).unwrap();
+    let setup = Setup::at_pins(cx, host, SetupMode::Quick);
+    let mut visual = VisualTestContext::from_window(setup.handle.into(), cx);
+    let sites = &super::copy::PINNABLE_SITES;
+    let mut expected = Vec::new();
+    for back in [false, true] {
+        for step in 0..sites.len() {
+            let index = if back { sites.len() - 1 - step } else { step };
+            let site = &sites[index];
+            if !back || step != 0 {
+                visual.simulate_keystrokes(if back { "shift-tab" } else { "tab" });
+                visual.run_until_parked();
+            }
+            let ring = visual.debug_bounds("focus-ring").expect("pin focus ring");
+            let tile = visual.update(|window, _| {
+                window
+                    .debug_bounds(&format!("onboarding-pin-{}", site.id))
+                    .unwrap()
+            });
+            assert!(tile.contains(&ring.center()), "{}", site.id);
+            visual.simulate_keystrokes("space");
+            visual.simulate_event(gpui::KeyUpEvent {
+                keystroke: gpui::Keystroke::parse("space").unwrap(),
+            });
+            visual.run_until_parked();
+            if back {
+                expected.pop();
+            } else {
+                expected.push(site.id.to_owned());
+            }
+            assert_eq!(
+                setup
+                    .handle
+                    .read_with(&visual, |v, _| v.chosen_pins())
+                    .unwrap(),
+                expected,
+                "{}",
+                site.id
+            );
+        }
+    }
+}
+
+#[gpui::test]
 fn advancing_with_the_keyboard_keeps_explicit_picks(cx: &mut TestAppContext) {
     let host = MockUiHost::fresh();
     host.open_window(WindowKind::Main, None).unwrap();

@@ -50,7 +50,6 @@ use crate::window::chrome::{Chrome, TabDrag};
 use motion::group_ui;
 
 pub const GROUP_HEADER: &str = "group-header";
-pub const GROUP_INNER_RADIUS: f32 = sidebar::GROUP_RADIUS - sidebar::GROUP_BORDER;
 pub const TITLE_GAP: f32 = sidebar::DIA_ROW_TITLE_GAP;
 pub const TITLE_TRAILING: f32 = ardia_theme::tokens::space::M;
 pub const TITLE_FADE_GAP: f32 = ardia_theme::tokens::space::XS;
@@ -67,7 +66,7 @@ pub(crate) fn group_frame(id: gpui::ElementId, padding: f32) -> gpui::Stateful<g
         .flex()
         .flex_col()
         .py(px(padding))
-        .rounded(px(sidebar::GROUP_RADIUS))
+        .rounded(px(sidebar::group_radius()))
 }
 
 pub(crate) fn member_column(sides: (f32, f32), top: f32, bottom: f32) -> gpui::Div {
@@ -85,7 +84,7 @@ pub(crate) fn group_box(fill: Hsla, stroke: Hsla, opacity: f32) -> gpui::Div {
     div()
         .absolute()
         .inset_0()
-        .rounded(px(sidebar::GROUP_RADIUS))
+        .rounded(px(sidebar::group_radius()))
         .bg(fill)
         .border(px(sidebar::GROUP_BORDER))
         .border_color(stroke)
@@ -304,11 +303,12 @@ fn hover_slot(c: &Chrome, group: &TabGroup, renaming: bool) -> AnyElement {
                     )),
                 ),
             };
-            crate::sidebar::row_look::close_button(
+            crate::sidebar::row_look::close_button_with_radius(
                 row_id("group-close", group.id.as_str()),
                 glyph,
                 tip,
                 c.p,
+                crate::sidebar::row_look::group_action_radius(),
             )
             .selector("group-close")
             .on_click({
@@ -457,9 +457,9 @@ impl RenderOnce for MeetingLabel {
 
 pub(crate) fn group_header(id: gpui::ElementId) -> gpui::Stateful<gpui::Div> {
     TabControl::content_inset(
-        TabControl::frame(id, sidebar::row_height(), GROUP_INNER_RADIUS),
+        TabControl::frame(id, sidebar::row_height(), sidebar::group_inner_radius()),
         sidebar::ROW_CONTENT_LEFT,
-        sidebar::ROW_TRAILING,
+        crate::sidebar::row_look::close_inset(),
     )
     .group(GROUP_HEADER)
     .relative()

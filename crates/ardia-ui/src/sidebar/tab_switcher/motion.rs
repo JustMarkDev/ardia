@@ -1,18 +1,8 @@
-use crate::primitives::theme_bridge::hsla;
 use ardia_theme::motion::duration;
 use ardia_theme::motion::ease::{lerp, smoothstep_between};
-use ardia_theme::tokens::{SPECULAR, switcher_roles};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use gpui::{
-    Div, Hsla, ParentElement, Rgba, SharedString, Styled, div, linear_color_stop, linear_gradient,
-    prelude::*,
-};
-
-use crate::primitives::glass::{self, GlassState};
-use crate::primitives::glass_glow::gradient_rim;
-use crate::scale::px;
 use crate::sidebar::motion_clock;
 
 pub const OPEN_RESPONSE: f32 = 0.18;
@@ -331,70 +321,6 @@ pub fn entrance_offset_y(open_t: f32, reduced_motion: bool) -> f32 {
     } else {
         OPEN_LIFT_PX * (1.0 - open_t)
     }
-}
-
-pub fn liquid_lens(
-    id: impl Into<SharedString>,
-    radius: f32,
-    accent: Hsla,
-    pulse_t: f32,
-    dark: bool,
-    glass_enabled: bool,
-    look: &crate::look::Look,
-) -> Div {
-    let glint = (1.0 - pulse_t).clamp(0.0, 1.0);
-    let roles = switcher_roles(dark);
-    let rim = roles.lens_rim_glass;
-    let fill = SPECULAR.with_alpha(roles.lens_fill.at(glint));
-    let id_str = id.into();
-    let mut layer = div().absolute().inset_0().rounded(px(radius));
-    if glass_enabled {
-        let tint = glass::control_glass_tint(&look.theme, GlassState::Lit, look.glass_tint);
-        layer = layer
-            .child(glass::clear_glass_plate(
-                Some(id_str),
-                radius,
-                roles.glass_plate_alpha,
-                Rgba {
-                    r: tint.r,
-                    g: tint.g,
-                    b: tint.b,
-                    a: glass::GlassRole::Control.opacity(),
-                },
-            ))
-            .child(gradient_rim(
-                px(radius),
-                gpui::px(0.75),
-                linear_gradient(
-                    180.0,
-                    linear_color_stop(hsla(SPECULAR).opacity(rim.top.at(glint)), 0.0),
-                    linear_color_stop(hsla(SPECULAR).opacity(rim.bottom.at(glint)), 1.0),
-                ),
-            ));
-    } else {
-        let accent_rim = accent.opacity(roles.lens_accent_rim_alpha);
-        layer = layer.child(glass::surface_glass(fill, dark, radius)).child(
-            div()
-                .absolute()
-                .inset_0()
-                .rounded(px(radius))
-                .border(px(1.0))
-                .border_color(accent_rim),
-        );
-    }
-    layer.when(glint > 0.01, |this| {
-        this.child(
-            div()
-                .absolute()
-                .inset_0()
-                .rounded(px(radius))
-                .bg(linear_gradient(
-                    180.0,
-                    linear_color_stop(hsla(SPECULAR).opacity(roles.lens_glint_alpha * glint), 0.0),
-                    linear_color_stop(hsla(SPECULAR).opacity(0.0), 0.56),
-                )),
-        )
-    })
 }
 
 #[cfg(test)]

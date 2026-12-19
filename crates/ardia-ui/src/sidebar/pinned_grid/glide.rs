@@ -5,7 +5,6 @@ use crate::sidebar::folders::TileCell;
 use crate::sidebar::list_motion::{SLIDE_MS, slide_progress};
 use crate::sidebar::motion_clock;
 use crate::sidebar::tile_transition::cell_key;
-use ardia_theme::layout::sidebar;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Place {
@@ -178,26 +177,19 @@ pub(super) fn lay(
     window: &str,
     profile: &str,
     laid: &[Option<&TileCell>],
-    columns: usize,
-    width: f32,
+    fit: super::GridFit,
     glide: bool,
 ) -> Frame {
-    let columns = columns.max(1);
-    let (tile, gap) = (sidebar::pinned_tile_height(), sidebar::PINNED_TILE_GAP);
     let places = laid
         .iter()
         .enumerate()
         .filter_map(|(index, cell)| {
-            let place = Place {
-                x: (index % columns) as f32 * (width + gap),
-                y: (index / columns) as f32 * (tile + gap),
-                w: width,
-            };
+            let [x, y] = fit.origin(index);
+            let place = Place { x, y, w: fit.width };
             cell.map(|cell| (cell_key(cell), place))
         })
         .collect();
-    let rows = laid.len().div_ceil(columns) as f32;
-    let height = (rows * tile + (rows - 1.0) * gap).max(0.0);
+    let height = fit.span(laid.len());
     let frame = step(window, profile, places, height, glide);
     if frame.moving() {
         crate::window::parts::note_building_activity();

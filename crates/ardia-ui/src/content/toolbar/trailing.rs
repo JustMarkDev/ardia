@@ -45,7 +45,7 @@ impl ToolbarPlan {
         }
         let window = c.window.id.as_str();
         let key = tab.map(|t| t.id.as_str());
-        let row = toolbar::row(c.state.settings.compact_toolbar);
+        let row = &toolbar::themed_row(c.state.settings.compact_toolbar);
         let minimum = tab
             .map(|tab| PaneBadges::new(tab, pane_owns_incognito(c, Some(tab), true)))
             .unwrap_or_default()

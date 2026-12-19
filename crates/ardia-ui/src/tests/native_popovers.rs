@@ -47,6 +47,14 @@ fn site_controls_open_as_a_native_popover(cx: &mut TestAppContext) {
     assert_eq!(all.len(), 1);
     let panel = &all[0];
     assert_eq!(panel["kind"], "site");
+    let style = &panel["style"];
+    assert_eq!(style["width"], crate::site::parts::SITE_PANEL_WIDTH);
+    assert_eq!(
+        style["controlRadius"],
+        ardia_theme::tokens::radius::control()
+    );
+    assert_eq!(style["rowRadius"], ardia_theme::layout::panel::row_radius());
+    assert_ne!(style["tileFill"], style["tileHover"]);
     assert!(
         panel["body"]["actions"]
             .as_array()
@@ -119,6 +127,17 @@ fn downloads_open_as_a_native_popover(cx: &mut TestAppContext) {
     let all = shown(&browser);
     assert_eq!(all.len(), 1);
     assert_eq!(all[0]["kind"], "downloads");
+    let style = &all[0]["style"];
+    assert_eq!(style["buttonSide"], crate::popovers::downloads::ROW_BUTTON);
+    assert_eq!(
+        style["buttonRadius"],
+        crate::popovers::downloads::action_radius()
+    );
+    assert_eq!(style["downloadHeight"], crate::popovers::downloads::ROW);
+    assert_eq!(
+        style["footerRadius"],
+        ardia_theme::layout::panel::footer_radius()
+    );
     assert_eq!(all[0]["body"]["all"], "downloads-all");
     assert_eq!(browser.bounds(cx, "downloads-popover"), None);
     browser
@@ -127,6 +146,48 @@ fn downloads_open_as_a_native_popover(cx: &mut TestAppContext) {
     cx.run_until_parked();
     browser.redraw(cx);
     assert_eq!(popover(&browser), None);
+}
+
+#[gpui::test]
+fn each_open_popover_has_one_renderer_across_every_host_transition(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    for (kind, selector) in [
+        (Popover::Downloads, "downloads-popover"),
+        (Popover::SiteControls, "site-controls"),
+    ] {
+        let browser = Browser::open(cx);
+        browser.new_tab(cx, "https://example.com/");
+        browser.set_popover(cx, Some(kind.clone()));
+        browser.redraw(cx);
+        for (before, after) in [(false, false), (false, true), (true, true), (true, false)] {
+            crate::sidebar::motion_clock::advance(super::support::CLICK_REACH);
+            browser.redraw(cx);
+            let opened = shown(&browser).len();
+            let closed = closes(&browser);
+            browser.host.set_native_popovers(after);
+            browser.redraw(cx);
+            assert_eq!(popover(&browser).as_ref(), Some(&kind));
+            assert_eq!(
+                shown(&browser).len() - opened,
+                usize::from(!before && after)
+            );
+            assert_eq!(closes(&browser) - closed, usize::from(before && !after));
+            assert_eq!(browser.bounds(cx, selector).is_some(), !after, "{kind:?}");
+            if kind == Popover::Downloads {
+                let opacity = browser.update(cx, |view, _, _| {
+                    view.downloads_motion
+                        .appear(crate::sidebar::motion_clock::now())
+                });
+                assert_eq!(opacity, if after { 0.0 } else { 1.0 });
+            }
+        }
+        browser.set_popover(cx, None);
+        browser.redraw(cx);
+        assert!(browser.bounds(cx, selector).is_some());
+        crate::sidebar::motion_clock::advance(super::support::CLICK_REACH);
+        browser.redraw(cx);
+        assert!(browser.bounds(cx, selector).is_none());
+    }
 }
 
 #[gpui::test]

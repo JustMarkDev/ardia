@@ -115,6 +115,25 @@ pub mod duration {
     }
 }
 
+pub const DRAG_PILL_SETTLE: Duration = millis(30);
+pub const DRAG_CARD_MORPH: Duration = millis(60);
+pub const MARQUEE_PAUSE: Duration = millis(1500);
+pub const COPY_FEEDBACK: Duration = Duration::from_secs(2);
+pub const SETTINGS_PREVIEW_DELAY_MS: u64 = 140;
+pub const TAB_SWITCHER_DELAY: Duration = millis(140);
+
+pub mod tile_transition {
+    use super::duration;
+    pub const SHORTEST_MS: f32 = duration::ms(duration::MEDIUM);
+    pub const PER_CELL_MS: f32 = 10.0;
+    pub const LONGEST_EXTRA_MS: f32 = 20.0;
+    pub const FADE_OUT_MS: f32 = 110.0;
+    pub const FADE_IN_MS: f32 = 120.0;
+    pub const MEMBER_SWAP_MS: f32 = duration::ms(duration::BASE);
+    pub const SHORTEST_RETARGET_DRAIN_MS: f32 = 35.0;
+    pub const SHORTEST_REVERSE_FILL_MS: f32 = 40.0;
+}
+
 pub mod ease {
     pub fn linear(t: f32) -> f32 {
         t.clamp(0.0, 1.0)

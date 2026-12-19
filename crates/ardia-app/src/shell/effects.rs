@@ -195,9 +195,7 @@ impl Shell {
             ShellEffect::InstallMenu => self.menus.invalidate(),
             ShellEffect::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
             ShellEffect::SyntheticInput { window, steps } => {
-                let found = if window.as_str() == ardia_ui::little_search::WINDOW_ID {
-                    self.little_search
-                } else if window.as_str() == crate::synthetic_input::IMPORT_WINDOW {
+                let found = if window.as_str() == crate::synthetic_input::IMPORT_WINDOW {
                     cx.windows().into_iter().find(|handle| {
                         handle
                             .downcast::<ardia_ui::import::ImportWindowView>()
@@ -222,7 +220,7 @@ impl Shell {
                             .is_some()
                     })
                 } else {
-                    self.coordinator.gpui_window(&window)
+                    self.browser_or_little_search(&window)
                 };
                 let Some(handle) = found else {
                     log::debug!("synthetic input for {window} has no GPUI window");

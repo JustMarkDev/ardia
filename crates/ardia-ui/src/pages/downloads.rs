@@ -459,13 +459,13 @@ impl RenderOnce for DownloadsPage {
             div()
                 .debug_selector(|| "downloads-clear-all".into())
                 .child(
-                    PushButton::new("downloads-clear-all", "Clear All", &p).on_click(
-                        move |_, _, _| {
+                    PushButton::new("downloads-clear-all", "Clear All", &p)
+                        .kind(ButtonKind::Destructive)
+                        .on_click(move |_, _, _| {
                             for download in all.iter().filter(|download| !download.is_active()) {
                                 clear.remove(download.id.as_str());
                             }
-                        },
-                    ),
+                        }),
                 )
                 .into_any_element()
         });
@@ -658,6 +658,7 @@ fn download_card(ctx: &Ctx, download: &Download) -> AnyElement {
         p.text_secondary
     };
     let row = ListRow::new(SharedString::from(format!("download-card:{id}")), &p)
+        .interactive(false)
         .padding(CARD_PAD, CARD_PAD)
         .corner(ardia_theme::tokens::radius::card())
         .a11y(crate::primitives::a11y::Role::Group, name)

@@ -3,7 +3,7 @@ use super::*;
 use crate::primitives::controls::{POPOVER_BORDER, field_box, focus_ring, tinted_shadows};
 use crate::primitives::tokens::{border, shadow, shadows, sheet_width};
 use ardia_theme::layout::{panel, sidebar};
-use ardia_theme::tokens::popover_width;
+use ardia_theme::tokens::{opacity, popover_width};
 
 fn line(
     p: &Palette,
@@ -39,7 +39,7 @@ impl Gallery {
             div()
                 .w(px(width))
                 .h(px(panel::ROW_HEIGHT))
-                .bg(p.accent.opacity(0.32))
+                .bg(p.accent.opacity(opacity::TINT_HOVER))
         };
         let examples = [
             (
@@ -72,7 +72,7 @@ impl Gallery {
                         div()
                             .w(px(96.))
                             .h(px(space::XXXL))
-                            .bg(p.accent.opacity(0.32)),
+                            .bg(p.accent.opacity(opacity::TINT_HOVER)),
                     )
                     .child("Privacy"),
             ),

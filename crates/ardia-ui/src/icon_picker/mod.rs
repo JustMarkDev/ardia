@@ -42,6 +42,10 @@ pub mod tokens {
     pub const GAP: f32 = ardia_theme::tokens::space::M;
     pub const APPEAR: std::time::Duration = ardia_theme::motion::duration::BASE;
 
+    pub const fn panel_padding(glass: bool) -> f32 {
+        if glass { PAD + HAIRLINE } else { PAD }
+    }
+
     pub const fn height(with_actions: bool) -> f32 {
         let actions = if with_actions {
             GAP + ACTION_HEIGHT
@@ -657,7 +661,7 @@ impl Render for IconPickerView {
             .top(px(place.top))
             .left(px(place.left))
             .w(px(tokens::WIDTH))
-            .p(px(tokens::PAD))
+            .p(px(tokens::panel_padding(p.glass)))
             .flex()
             .flex_col()
             .gap(px(tokens::GAP))
@@ -721,6 +725,19 @@ mod tests {
         assert_eq!(tokens::WIDTH, 305.0);
         assert_eq!(tokens::height(true), 343.0);
         assert_eq!(tokens::height(false), 311.0);
+    }
+
+    #[test]
+    fn grid_is_centred_with_or_without_a_panel_border() {
+        for glass in [false, true] {
+            let border = if glass {
+                0.0
+            } else {
+                crate::primitives::controls::POPOVER_BORDER
+            };
+            let inset = tokens::panel_padding(glass) + border;
+            assert_eq!(tokens::GRID_WIDTH + 2.0 * inset, tokens::WIDTH);
+        }
     }
 
     #[test]

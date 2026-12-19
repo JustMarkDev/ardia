@@ -5,6 +5,7 @@ use gpui::{Modifiers, TestAppContext};
 
 use super::support::Browser;
 use super::usage_sharing::sharing_on;
+use crate::host::UiHost;
 use crate::host_data::ExtensionItem;
 use crate::sidebar::{row_look, scroll_hold};
 
@@ -75,6 +76,34 @@ fn a_still_list_hovers_at_once(cx: &mut TestAppContext) {
     point_at(&browser, cx, row);
     assert!(row_look::is_hovered(browser.window.as_str(), tab.as_str()));
     assert_eq!(sharing.take_one("sidebar_scroll_held_hovers"), 0);
+}
+
+#[gpui::test]
+fn sidebar_row_actions_follow_the_live_row_height(cx: &mut TestAppContext) {
+    for (minimal, size) in [(true, "default"), (false, "larger"), (false, "default")] {
+        let browser = Browser::open_with(cx, |host| {
+            host.dispatch(Action::UpdateSettings {
+                patch: ardia_state::settings::SettingsPatch::new()
+                    .set("minimalismMode", minimal)
+                    .set("sidebarTextSize", size)
+                    .set("showTabMenuButton", true),
+                from_sync: false,
+            });
+        });
+        let row = super::support::id_selector("tab-row", browser.active().as_str());
+        browser.settle_rows(cx);
+        point_at(&browser, cx, row);
+        for (container, action) in [(row, "row-close"), ("new-tab-row", "new-tab-overflow")] {
+            let outer = browser.drawn(cx, container);
+            let button = browser.drawn(cx, action);
+            let inset = (outer.size.height - button.size.height) / 2.;
+            assert_eq!(
+                outer.right() - button.right(),
+                inset,
+                "{action} {minimal} {size}"
+            );
+        }
+    }
 }
 
 fn pinned(id: &str) -> ExtensionItem {
@@ -220,6 +249,21 @@ fn narrow_toolbar_keeps_page_controls_inside_the_field_beside_a_pin(cx: &mut Tes
             "{field:?} {first:?}"
         );
         assert!(trailing.right() <= field.right() && field.right() <= pin.left());
+    }
+}
+
+#[gpui::test]
+fn toolbar_field_action_insets_follow_the_button_size(cx: &mut TestAppContext) {
+    let browser = pinned_toolbar(cx, 1100.);
+    for compact in [true, false] {
+        browser.patch(
+            cx,
+            ardia_state::settings::SettingsPatch::new().set("compactToolbar", compact),
+        );
+        browser.redraw(cx);
+        let field = browser.drawn(cx, "url-field");
+        let button = browser.drawn(cx, "url-site-controls");
+        assert_eq!(field.right() - button.right(), button.top() - field.top());
     }
 }
 

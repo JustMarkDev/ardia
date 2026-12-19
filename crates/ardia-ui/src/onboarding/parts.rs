@@ -1,16 +1,19 @@
 use crate::primitives::tokens::typography::TextRole;
 use ardia_theme::tokens::{SHADE, SPECULAR};
-use ardia_theme::tokens::{ShadowLevel, concentric, onboarding, radius, space};
+use ardia_theme::tokens::{ShadowLevel, concentric, radius, space};
 use gpui::{
     AnyElement, FontWeight, Hsla, IntoElement, ParentElement, SharedString, Styled, div, prelude::*,
 };
 
 use crate::look::Look;
-use crate::primitives::a11y::{Accessible, Role};
-use crate::primitives::controls::{Badge, BadgeTone, level_shadow};
-use crate::primitives::icons::{Icon, icon};
+use crate::primitives::a11y::Role;
+use crate::primitives::controls::flow_buttons::{ChoiceMaterial, Colors};
+use crate::primitives::controls::{
+    Badge, BadgeTone, Checkbox, ChoiceCard, RadioLook, level_shadow, radio,
+};
+use crate::primitives::icons::Icon;
 use crate::primitives::theme_bridge::hsla;
-use crate::primitives::tokens::{shadow_color, shadows};
+use crate::primitives::tokens::shadow_color;
 use crate::scale::px;
 
 pub const COLUMN: f32 = 432.0;
@@ -29,33 +32,27 @@ pub const CONTENT_WIDTH: f32 = 368.0;
 pub const TILE_GAP: f32 = space::M;
 pub const TILE_COLUMNS: f32 = 4.0;
 pub const TILE_WIDTH: f32 = (CONTENT_WIDTH - TILE_GAP * (TILE_COLUMNS - 1.0)) / TILE_COLUMNS;
-use crate::primitives::tokens::DISABLED_OPACITY;
+
 pub const SECTION_SCROLL_SETTLE_MS: u64 = 600;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Ink {
     pub p: crate::look::Palette,
+    choice: ChoiceMaterial,
     pub dark: bool,
-    pub glass: bool,
     pub title: Hsla,
     pub subtitle: Hsla,
     pub row: Hsla,
     pub row_border: Hsla,
     pub row_subtitle: Hsla,
-    pub actions: crate::primitives::controls::flow_buttons::Colors,
+    pub actions: Colors,
     pub icon_container: Hsla,
     pub tile: Hsla,
-    pub tile_lit: Hsla,
     pub tile_border: Hsla,
-    pub tile_border_selected: Hsla,
     pub progress_track: Hsla,
     pub separator: Hsla,
-    pub ring_fill: Hsla,
-    pub ring_border: Hsla,
     pub ring_on: Hsla,
     pub stage: Hsla,
-    pub glass_rest: Hsla,
-    pub glass_active: Hsla,
     pub card: Hsla,
     pub steps: Hsla,
     pub flow_glyph: Hsla,
@@ -73,48 +70,26 @@ impl Ink {
     pub fn of(look: &Look) -> Ink {
         let roles = &look.theme.roles;
         let dark = look.dark;
-        let p = &look.p;
-        let wash = |alpha| crate::primitives::controls::flow_buttons::backdrop_wash(dark, alpha);
-        let tile_glass = |state| {
-            hsla(crate::primitives::glass::control_glass_tint(
-                &look.theme,
-                state,
-                crate::primitives::glass::GlassLook::of_look(look).tint,
-            ))
-        };
+        let actions = Colors::over_backdrop(dark, look.glass);
+        let p = actions.control_palette(&look.p);
+        let choice = ChoiceMaterial::over_backdrop(look, &p);
         Ink {
-            p: *p,
+            p,
+            choice,
             dark,
-            glass: look.glass,
-            actions: crate::primitives::controls::flow_buttons::Colors::over_backdrop(
-                dark, look.glass,
-            ),
+            actions,
             title: p.text,
             subtitle: p.text_secondary,
-            row: wash(if dark { 0.08 } else { 0.015 }),
-            row_border: wash(if dark { 0.16 } else { 0.08 }),
+            row: p.group_fill,
+            row_border: p.group_stroke,
             row_subtitle: p.text_secondary,
-            icon_container: wash(if dark { 0.15 } else { 0.03 }),
-            tile: if dark {
-                highlight(0.06)
-            } else {
-                highlight(0.9)
-            },
-            tile_lit: wash(if dark { 0.1 } else { 0.035 }),
-            tile_border: wash(if dark { 0.07 } else { 0.06 }),
-            tile_border_selected: p.text.opacity(if look.high_contrast {
-                1.
-            } else {
-                ardia_theme::tokens::opacity::TINT_HOVER
-            }),
-            progress_track: wash(if dark { 0.12 } else { 0.08 }),
-            separator: hsla(roles.divider),
-            ring_fill: hsla(roles.ring_radio_fill),
-            ring_border: hsla(roles.ring_radio_border),
-            ring_on: hsla(roles.ring_radio_on),
+            icon_container: look.p.control,
+            tile: choice.ink.rest,
+            tile_border: choice.ink.edge,
+            progress_track: p.progress_track,
+            separator: p.divider,
+            ring_on: choice.ink.radio.on,
             stage: hsla(roles.card),
-            glass_rest: tile_glass(crate::primitives::glass::GlassState::Rest),
-            glass_active: tile_glass(crate::primitives::glass::GlassState::Active),
             card: if dark {
                 hsla(ardia_theme::tokens::ONBOARDING_CARD_DARK)
             } else {
@@ -168,46 +143,11 @@ pub fn card_symbol(name: &str, ink: &Ink) -> crate::primitives::icons::IconEleme
 }
 
 pub fn radio_ring(on: bool, ink: &Ink) -> AnyElement {
-    div()
-        .flex_none()
-        .size(px(16.))
-        .rounded_full()
-        .bg(ink.ring_fill)
-        .border(px(if on { 5. } else { 1.5 }))
-        .border_color(if on { ink.ring_on } else { ink.ring_border })
-        .into_any_element()
+    radio(on, RadioLook::Form, &ink.p).into_any_element()
 }
 
 pub fn check_ring(on: bool, small: bool, ink: &Ink) -> AnyElement {
-    let (side, glyph) = if small { (14., 8.) } else { (18., 10.) };
-    div()
-        .flex_none()
-        .size(px(side))
-        .rounded_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .when(on, |this| {
-            this.bg(ink.ring_on)
-                .child(icon(Icon::Check, glyph, ink.actions.primary_text))
-        })
-        .when(!on, |this| {
-            this.bg(ink.ring_fill)
-                .border(px(1.5))
-                .border_color(ink.ring_border)
-        })
-        .into_any_element()
-}
-
-fn card_shadows(selected: bool, ink: &Ink) -> Vec<gpui::BoxShadow> {
-    shadows(
-        if selected {
-            &onboarding::TILE_RAISED_SHADOW
-        } else {
-            &onboarding::TILE_SHADOW
-        },
-        ink.dark,
-    )
+    Checkbox::round_mark(on, small, &ink.p).into_any_element()
 }
 
 pub fn drawn_shadows(level: &ShadowLevel, dark: bool, scale: f32) -> Vec<gpui::BoxShadow> {
@@ -266,17 +206,15 @@ pub fn option_radio(
     on_click: Click,
 ) -> AnyElement {
     let ink = *ink;
-    let id: SharedString = id.into();
-    let face = id.to_string();
-    let card = option_panel(&ink)
-        .id(id)
-        .a11y(Role::RadioButton, title.to_owned())
-        .a11y_toggled(selected)
-        .debug_selector(move || face)
-        .items_center()
-        .cursor_pointer()
-        .on_click(on_click);
-    let card = card_face(card, CardState::choice(selected), &ink);
+    let card = ChoiceCard::large(
+        option_panel(&ink).items_center(),
+        id.into(),
+        Role::RadioButton,
+        title.to_owned(),
+        selected,
+        Some(on_click),
+        &ink.choice,
+    );
     card.child(radio_ring(selected, &ink))
         .child(option_title(title, &ink))
         .into_any_element()
@@ -301,29 +239,15 @@ pub fn option_check(
     on_click: Click,
 ) -> AnyElement {
     let ink = *ink;
-    let id: SharedString = id.into();
-    let face = id.to_string();
-    let card = option_panel(&ink)
-        .id(id)
-        .a11y(
-            Role::CheckBox,
-            crate::settings::rows::shown_keys(title).to_string(),
-        )
-        .a11y_toggled(selected)
-        .aria_disabled(disabled)
-        .debug_selector(move || face)
-        .items_center();
-    card_face(
-        card,
-        if disabled {
-            CardState::Disabled
-        } else {
-            CardState::choice(selected)
-        },
-        &ink,
+    ChoiceCard::large(
+        option_panel(&ink).items_center(),
+        id.into(),
+        Role::CheckBox,
+        crate::settings::rows::shown_keys(title).to_string(),
+        selected,
+        (!disabled).then_some(on_click),
+        &ink.choice,
     )
-    .when(disabled, |this| this.opacity(DISABLED_OPACITY))
-    .when(!disabled, |this| this.cursor_pointer().on_click(on_click))
     .when_some(glyph, |this, glyph| {
         this.child(icon_box(28., &ink).child(glyph))
     })
@@ -364,7 +288,7 @@ pub fn check_tile(
     content: AnyElement,
     ink: &Ink,
     on_click: Click,
-) -> AnyElement {
+) -> gpui::Stateful<gpui::Div> {
     role_tile(
         Role::CheckBox,
         id,
@@ -400,6 +324,7 @@ pub fn ringed_tile(
         ink,
         on_click,
     )
+    .into_any_element()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -413,36 +338,31 @@ fn role_tile(
     content: AnyElement,
     ink: &Ink,
     on_click: Click,
-) -> AnyElement {
+) -> gpui::Stateful<gpui::Div> {
     let ring = ring.filter(|_| selected);
     let ink = *ink;
-    let id: SharedString = id.into();
-    let face = id.to_string();
-    let tile = panel(&ink)
-        .id(id)
-        .a11y(role, title.to_owned())
-        .a11y_toggled(selected)
-        .debug_selector(move || face)
-        .relative()
-        .flex_none()
-        .w(px(TILE_WIDTH))
-        .h(px(height))
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .gap(px(space::S))
-        .border_color(if ring.is_some() {
-            gpui::transparent_black()
-        } else if selected {
-            ink.tile_border_selected
-        } else {
-            ink.tile_border
-        })
-        .cursor_pointer()
-        .on_click(on_click);
-    let tile = card_face(tile, CardState::choice(selected), &ink)
-        .when_some(ring.filter(|_| !ink.glass), |this, r| this.bg(r.fill));
+    let tile = ChoiceCard::large(
+        panel(&ink),
+        id.into(),
+        role,
+        title.to_owned(),
+        selected,
+        Some(on_click),
+        &ink.choice,
+    )
+    .relative()
+    .flex_none()
+    .w(px(TILE_WIDTH))
+    .h(px(height))
+    .flex()
+    .flex_col()
+    .items_center()
+    .justify_center()
+    .gap(px(space::S))
+    .when_some(ring, |this, r| {
+        this.border_color(gpui::transparent_black())
+            .when(ink.choice.glass.is_none(), |this| this.bg(r.fill))
+    });
     tile.when_some(ring.and_then(|r| r.ring), |this, (color, width)| {
         this.child(panel_overlay().border(px(width)).border_color(color))
     })
@@ -476,7 +396,6 @@ fn role_tile(
                 .child(check_ring(true, true, &ink)),
         )
     })
-    .into_any_element()
 }
 
 pub type Pick = std::rc::Rc<dyn Fn(&mut gpui::Window, &mut gpui::App)>;
@@ -539,7 +458,7 @@ pub fn option_row(
             }
         })
         .bg(ink.tile)
-        .shadow(card_shadows(false, &ink))
+        .shadow(ChoiceCard::large_shadows(false, ink.dark))
         .child(
             TextRole::BodyEmphasis
                 .apply(div())
@@ -556,55 +475,45 @@ pub fn round_badge(ink: &Ink) -> gpui::Div {
     panel(ink)
         .rounded_full()
         .bg(ink.card.blend(ink.tile))
-        .shadow(card_shadows(false, ink))
+        .shadow(ChoiceCard::large_shadows(false, ink.dark))
 }
 
-#[derive(Clone, Copy, PartialEq)]
-pub enum CardState {
-    Rest,
-    Selected,
-    Disabled,
-    Editor,
+pub fn editor_face(el: gpui::Stateful<gpui::Div>, ink: &Ink) -> gpui::Stateful<gpui::Div> {
+    ChoiceCard::large_face(el, &ink.choice, false, true)
 }
 
-impl CardState {
-    fn choice(selected: bool) -> Self {
-        if selected { Self::Selected } else { Self::Rest }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backdrop_choices_and_sliders_use_the_neutral_ring_in_both_appearances() {
+        let state = crate::mock::fresh_state();
+        for appearance in [gpui::WindowAppearance::Dark, gpui::WindowAppearance::Light] {
+            let mut look = Look::new(&state, "missing", appearance);
+            let neutral = look.p.ring_radio_on;
+            assert_ne!(neutral, look.p.form_accent);
+            for glass in [false, true] {
+                look.glass = glass;
+                for contrast in [false, true] {
+                    look.high_contrast = contrast;
+                    let ink = Ink::of(&look);
+                    assert_eq!(ink.p.form_accent, neutral);
+                    assert_eq!(ink.p.on_accent, ink.actions.primary_text);
+                    assert_eq!(ink.choice.ink.radio.on, neutral);
+                    assert_eq!(ink.choice.ink.radio.dot, ink.actions.primary_text);
+                    let edge = if contrast {
+                        neutral
+                    } else {
+                        neutral.opacity(ardia_theme::tokens::opacity::TINT_HOVER)
+                    };
+                    assert_eq!(ink.choice.ink.edge_selected, edge);
+                    assert_eq!(
+                        ink.choice.ink.selected,
+                        crate::primitives::controls::PushButton::card_fill(true, &ink.p)
+                    );
+                }
+            }
+        }
     }
-}
-
-pub fn card_face(
-    el: gpui::Stateful<gpui::Div>,
-    state: CardState,
-    ink: &Ink,
-) -> gpui::Stateful<gpui::Div> {
-    let ink = *ink;
-    let lit = state == CardState::Selected;
-    let interactive = matches!(state, CardState::Rest | CardState::Selected);
-    if ink.glass {
-        let raised = lit || state == CardState::Editor;
-        let group = SharedString::new_static("onboarding-card");
-        let overlay = crate::primitives::controls::group_choice_fill(
-            panel_overlay(),
-            group.clone(),
-            ink.actions.outlined_hover,
-            lit,
-            interactive,
-        );
-        return crate::primitives::glass::glass_surface_styled(
-            el.relative().group(group),
-            gpui::GlassSurfaceStyle {
-                tint: Some(if raised {
-                    ink.glass_active
-                } else {
-                    ink.glass_rest
-                }),
-                style: gpui::LiquidGlassStyle::Clear,
-            },
-        )
-        .child(overlay);
-    }
-    let raised = lit || state == CardState::Editor;
-    crate::primitives::controls::choice_fill(el, ink.tile, ink.tile_lit, lit, interactive)
-        .shadow(card_shadows(raised, &ink))
 }

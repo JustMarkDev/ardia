@@ -1,13 +1,12 @@
 use super::*;
 use crate::primitives::a11y::Accessible;
+use crate::primitives::controls::{ActionTile, ActionTileSize};
 use crate::primitives::tokens::typography::TextRole;
+use ardia_theme::tokens::opacity;
 
 use crate::primitives::glass::{self, GlassState};
-use crate::primitives::glass_states::{
-    GLASS_CONTROL_GROUP, GlassBacking, GlassStates, stateful_glass,
-};
+use crate::primitives::glass_states::{GlassBacking, GlassStates, stateful_glass};
 use crate::sidebar::hover_card;
-use ardia_theme::layout::sidebar::PINNED_TILE_RADIUS;
 use gpui::{
     AnimationExt, BackdropAppearance, BackdropGradient, BackdropGradients, SpringAnimation,
     SpringConfig, SpringPlayback, VisualEffectLayers, VisualEffectMaterial,
@@ -148,9 +147,12 @@ impl Gallery {
             gradients: BackdropGradients {
                 base: Some(BackdropGradient::new(
                     [
-                        (p.panel.blend(primary.opacity(0.92)).into(), 0.),
-                        (p.panel.blend(warm.opacity(0.78)).into(), 0.48),
-                        (p.panel.blend(cool.opacity(0.88)).into(), 1.),
+                        (
+                            p.panel.blend(primary.opacity(opacity::NEAR_OPAQUE)).into(),
+                            0.,
+                        ),
+                        (p.panel.blend(warm.opacity(opacity::STRONG)).into(), 0.48),
+                        (p.panel.blend(cool.opacity(opacity::NEAR_OPAQUE)).into(), 1.),
                     ],
                     [0., 0.],
                     [1., 1.],
@@ -171,7 +173,7 @@ impl Gallery {
                     .top(px(space::M))
                     .size(px(space::HUGE * 2.))
                     .rounded_full()
-                    .bg(warm.opacity(0.75)),
+                    .bg(warm.opacity(opacity::STRONG)),
             )
             .child(
                 div()
@@ -181,7 +183,7 @@ impl Gallery {
                     .w(px(space::HUGE * 3.))
                     .h(px(space::HUGE * 1.4))
                     .rounded(px(radius::card()))
-                    .bg(cool.opacity(0.75)),
+                    .bg(cool.opacity(opacity::STRONG)),
             )
             .child(
                 TextRole::Hero
@@ -191,7 +193,7 @@ impl Gallery {
                     .flex()
                     .items_center()
                     .justify_around()
-                    .text_color(p.on_accent.opacity(0.35))
+                    .text_color(p.on_accent.opacity(opacity::TINT_HOVER))
                     .child("Aa")
                     .child("01"),
             );
@@ -291,7 +293,7 @@ impl Gallery {
 
     pub(super) fn glass_comparison(&self, look: &Look, cx: &Context<Self>) -> Div {
         let p = &look.p;
-        let radius = PINNED_TILE_RADIUS;
+        let radius = ActionTileSize::Stacked.corner();
         let tint = glass::control_glass_tint(&look.theme, GlassState::Rest, look.glass_tint);
         let backdrop = self.comparison_background(p);
         let (label, glyph) = if self.sidebar.pinned(0) {
@@ -322,30 +324,16 @@ impl Gallery {
             row()
                 .items_start()
                 .children(examples.into_iter().map(|(name, detail, layer)| {
-                    let button = crate::primitives::controls::PushButton::surface(
-                        name,
-                        format!("{label} · {name}"),
-                        cx.listener(move |this, _, _, cx| {
+                    let button = ActionTile::new(name, label, p)
+                        .inline()
+                        .accessible_name(format!("{label} · {name}"))
+                        .icon(glyph)
+                        .material_sample(hover_card::WIDTH / 2., radius, layer)
+                        .on_click(cx.listener(move |this, _, _, cx| {
                             this.sidebar.toggle_pin(0);
                             this.last = Some(name);
                             cx.notify();
-                        }),
-                    )
-                    .group(GLASS_CONTROL_GROUP)
-                    .relative()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(space::M))
-                    .h(px(hover_card::ACTION_HEIGHT))
-                    .w(px(hover_card::WIDTH / 2.))
-                    .rounded(px(radius))
-                    .continuous_corners()
-                    .cursor_pointer()
-                    .text_color(p.text)
-                    .child(layer)
-                    .child(icon(glyph, type_size::body(), p.text))
-                    .child(label);
+                        }));
 
                     stack()
                         .flex_1()
@@ -402,24 +390,23 @@ impl Gallery {
             .flex_nowrap()
             .children(
                 [("Pin", Icon::Pin), ("Bookmark", Icon::Bookmark)].map(|(name, glyph)| {
-                    crate::primitives::controls::PushButton::surface(
+                    ActionTile::new(
                         SharedString::from(format!("glass-pair-{name}")),
-                        format!("{name} in glass group"),
-                        Self::activate(cx, name),
+                        name,
+                        &look.p,
                     )
-                    .relative()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size(px(diameter))
-                    .cursor_pointer()
-                    .rounded_full()
-                    .child(glass::merging_glass(
+                    .accessible_name(format!("{name} in glass group"))
+                    .icon(glyph)
+                    .material_sample(
+                        diameter,
                         radius,
-                        glass::GlassRole::Control.tint(look.p.glass_panel_tint),
-                        0x676c617373,
-                    ))
-                    .child(icon(glyph, type_size::large(), look.p.text))
+                        glass::merging_glass(
+                            radius,
+                            glass::GlassRole::Control.tint(look.p.glass_panel_tint),
+                            0x676c617373,
+                        ),
+                    )
+                    .on_click(Self::activate(cx, name))
                 }),
             )
             .with_spring("glass-spacing", motion, |pair, distance| pair.gap(distance));

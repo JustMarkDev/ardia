@@ -3,28 +3,9 @@
   "badge-radius-on-control": {},
   "hand-state-fill": {},
   "raw-spacing": {},
-  "literal-wash": {
-    "crates/ardia-ui/src/look.rs": 1,
-    "crates/ardia-ui/src/pages/components/geometry.rs": 2,
-    "crates/ardia-ui/src/pages/components/glass.rs": 6,
-    "crates/ardia-ui/src/shell_widgets.rs": 7,
-    "crates/ardia-ui/src/window/caption_buttons.rs": 1,
-    "crates/ardia-ui/src/window/page_overlays.rs": 2
-  },
-  "restyled-primitive": {
-    "crates/ardia-ui/src/sidebar/tab_switcher.rs": 1,
-    "crates/ardia-ui/src/sidebar/tab_switcher/deck.rs": 8
-  },
+  "literal-wash": {},
+  "restyled-primitive": {},
   "hand-text-style": {},
-  "hand-text-pair": {
-    "crates/ardia-ui/src/alert.rs": 1,
-    "crates/ardia-ui/src/import/mod.rs": 1,
-    "crates/ardia-ui/src/ntp/extras.rs": 1,
-    "crates/ardia-ui/src/settings/mod.rs": 1,
-    "crates/ardia-ui/src/site/parts.rs": 1
-  },
-  "hand-built-card-or-pill": {
-    "crates/ardia-ui/src/import/steps.rs": 1,
-    "crates/ardia-ui/src/pages/components/colors.rs": 1
-  }
+  "hand-text-pair": {},
+  "hand-built-card-or-pill": {}
 }

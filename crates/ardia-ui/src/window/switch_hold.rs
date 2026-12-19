@@ -4,8 +4,10 @@ use ardia_engine::PageFrame;
 use ardia_state::TabId;
 use gpui::{AnyElement, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, div};
 
-pub const SWITCH_HOLD_MAX: Duration = Duration::from_millis(500);
-pub const SWITCH_ACTIVATE_AFTER: Duration = Duration::from_millis(40);
+pub const SWITCH_HOLD_TIMEOUT: Duration = Duration::from_millis(500);
+pub const SWITCH_ACTIVATE_TIMEOUT: Duration = Duration::from_millis(40);
+pub use SWITCH_ACTIVATE_TIMEOUT as SWITCH_ACTIVATE_AFTER;
+pub use SWITCH_HOLD_TIMEOUT as SWITCH_HOLD_MAX;
 pub const HELD_SUFFIX: &str = "#held";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -121,7 +123,7 @@ impl SwitchHold {
         match shown {
             None => Settled::Gone,
             Some(true) => Settled::Drawn,
-            Some(false) if self.held_for(now) >= SWITCH_HOLD_MAX => Settled::TimedOut,
+            Some(false) if self.held_for(now) >= SWITCH_HOLD_TIMEOUT => Settled::TimedOut,
             Some(false) => Settled::Holding,
         }
     }
@@ -147,7 +149,7 @@ impl SwitchHold {
     }
 
     pub fn due_for_release(&self, now: Instant) -> bool {
-        !self.released && self.held_for(now) >= SWITCH_ACTIVATE_AFTER
+        !self.released && self.held_for(now) >= SWITCH_ACTIVATE_TIMEOUT
     }
 }
 
@@ -220,7 +222,7 @@ mod tests {
         assert_eq!(hold.settle(drawn(8), now), Settled::Drawn);
         assert_eq!(hold.settle(None, now), Settled::Gone);
         assert_eq!(
-            hold.settle(drawn(7), now + SWITCH_HOLD_MAX),
+            hold.settle(drawn(7), now + SWITCH_HOLD_TIMEOUT),
             Settled::TimedOut
         );
     }

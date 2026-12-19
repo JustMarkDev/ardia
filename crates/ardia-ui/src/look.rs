@@ -344,7 +344,7 @@ impl Palette {
             ntp_bar: c(roles.ntp_bar_solid),
             ntp_bar_border: c(roles.ntp_bar_border),
             mark: c(roles.mark),
-            shadow: c(RgbaColor::black(if roles.dark { 0.35 } else { 0.12 })),
+            shadow: c(RgbaColor::black(tokens::opacity::shadow(roles.dark))),
             profile_name: c(profile_name),
             popover_shadow: c(RgbaColor::black(
                 ardia_theme::tokens::shadow::POPOVER.opacity(roles.dark),

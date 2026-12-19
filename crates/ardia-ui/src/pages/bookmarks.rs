@@ -28,7 +28,7 @@ use crate::bookmarks_bar::{BarCtx, popup};
 use crate::host::{UiHost, UtilityWindowKind};
 use crate::look::Palette;
 use crate::msg::Emit;
-use crate::primitives::controls::{ButtonKind, IconButton, PushButton};
+use crate::primitives::controls::{IconButton, PushButton};
 use crate::primitives::cover_probe::CoverProbe;
 use crate::primitives::favicon::render_favicon;
 use crate::primitives::icons::Icon;
@@ -835,25 +835,23 @@ fn header(
     } else {
         let listed = Rc::clone(listed);
         let remove = ctx.clone();
-        div()
-            .flex()
-            .items_center()
-            .gap(px(space::M))
-            .child(
-                div()
-                    .text_size(px(crate::primitives::tokens::type_size::small()))
-                    .text_color(p.text_secondary)
-                    .child(format!("{selected_count} selected")),
-            )
-            .child(
-                PushButton::new("bookmarks-delete", "Delete", &p)
-                    .kind(ButtonKind::Primary)
-                    .on_click(move |_, _, cx| {
-                        let doomed = remove.ui.read(cx).selection.in_order(&listed);
-                        remove.remove(doomed, cx)
-                    }),
-            )
-            .into_any_element()
+        let clear = ctx.ui.clone();
+        super::shell::selection_actions(
+            selected_count,
+            "bookmarks-cancel-selection",
+            "bookmarks-delete",
+            &p,
+            move |cx| {
+                clear.update(cx, |ui, cx| {
+                    ui.selection.clear();
+                    cx.notify();
+                })
+            },
+            move |cx| {
+                let doomed = remove.ui.read(cx).selection.in_order(&listed);
+                remove.remove(doomed, cx)
+            },
+        )
     };
     super::shell::page_header(
         "Bookmarks",
@@ -1301,7 +1299,8 @@ fn bookmark_row(
     width: f32,
 ) -> AnyElement {
     let p = ctx.p;
-    let group: SharedString = format!("bookmark-row-{}", row.index).into();
+    let index = row.index;
+    let more_size = ardia_theme::tokens::icon_button::L;
     let favicon = row.url.as_ref().map(|url| {
         crate::bookmarks_bar::bookmark_favicon(
             ctx.host.as_ref(),
@@ -1366,14 +1365,12 @@ fn bookmark_row(
         .selected(selected)
         .drop_target(row.highlighted)
         .density(list::ListRowDensity::Option)
-        .padding(space::ML, list::option_row::PAD_Y)
-        .height(model::ROW)
+        .trailing_icon_layout(model::ROW, space::ML, more_size)
         .flex_none()
         .debug_selector({
             let title = row.title.clone();
             move || format!("bookmark-row:{title}")
         })
-        .group(group.clone())
         .on_click(move |event, window, cx| {
             let target = format!("bookmark-row:{}", id.as_str());
             if crate::click_chain::click(&target, event, window) >= 2 {
@@ -1423,23 +1420,25 @@ fn bookmark_row(
                 .text_color(p.text_tertiary)
                 .child(row.detail.clone()),
         )
-        .child(
+        .with_state(move |state| {
             div()
                 .flex_none()
-                .opacity(0.)
-                .when(row.selected, |style| style.opacity(1.))
-                .group_hover(group, |style| style.opacity(1.))
-                .child(
-                    IconButton::new(("bookmark-more", row.index), Icon::Ellipsis, &p)
-                        .size(ardia_theme::tokens::icon_button::L)
-                        .glyph(crate::primitives::controls::ROW_GLYPH)
-                        .tooltip("More actions", &p)
-                        .on_click(move |_, window, cx| {
-                            let at = window.mouse_position();
-                            more.open_row_menu(&more_id, selected, &more_list, at, window, cx);
-                        }),
-                ),
-        )
+                .size(px(more_size.box_size))
+                .when(state.selected || state.hovered, |slot| {
+                    slot.child(
+                        IconButton::new(("bookmark-more", index), Icon::Ellipsis, &p)
+                            .selector(format!("bookmark-more-{index}"))
+                            .size(more_size)
+                            .glyph(crate::primitives::controls::ROW_GLYPH)
+                            .tooltip("More actions", &p)
+                            .on_click(move |_, window, cx| {
+                                let at = window.mouse_position();
+                                more.open_row_menu(&more_id, selected, &more_list, at, window, cx);
+                            }),
+                    )
+                })
+                .into_any_element()
+        })
         .when(row.line_above, |this| this.child(line(true)))
         .when(row.line_below, |this| this.child(line(false)))
         .child(probe.marker())

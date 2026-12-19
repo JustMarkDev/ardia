@@ -6,6 +6,7 @@ use gpui::{
 };
 
 use crate::look::Palette;
+use crate::primitives::controls::{ButtonKind, PushButton};
 use crate::primitives::text_input::{InputStyle, TextInput};
 use crate::primitives::tokens::space;
 
@@ -39,6 +40,40 @@ pub const PAGE_TOOLBAR_GAP: f32 = ardia_theme::tokens::space::XL;
 pub const PAGE_SIDE_WIDTH: f32 = 200.0;
 pub const PAGE_TITLE_NUDGE: f32 = -2.0;
 
+pub(super) fn selection_actions(
+    count: usize,
+    cancel_id: &'static str,
+    delete_id: &'static str,
+    p: &Palette,
+    cancel: impl Fn(&mut App) + 'static,
+    delete: impl Fn(&mut App) + 'static,
+) -> AnyElement {
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(space::M))
+        .child(
+            div()
+                .whitespace_nowrap()
+                .text_size(px(crate::primitives::tokens::type_size::small()))
+                .text_color(p.text_secondary)
+                .child(format!("{count} selected")),
+        )
+        .child(
+            PushButton::new(cancel_id, "Cancel", p)
+                .selector(cancel_id)
+                .on_click(move |_, _, cx| cancel(cx)),
+        )
+        .child(
+            PushButton::new(delete_id, "Delete", p)
+                .selector(delete_id)
+                .kind(ButtonKind::Destructive)
+                .on_click(move |_, _, cx| delete(cx)),
+        )
+        .into_any_element()
+}
+
 pub fn page_header(
     title: &'static str,
     search: Option<gpui::Div>,
@@ -47,7 +82,10 @@ pub fn page_header(
 ) -> AnyElement {
     div()
         .flex_none()
-        .h(px(PAGE_TOOLBAR_HEIGHT))
+        .min_h(px(PAGE_TOOLBAR_HEIGHT))
+        .py(px(space::M))
+        .flex_wrap()
+        .content_center()
         .px(px(PAGE_TOOLBAR_PAD_X))
         .flex()
         .items_center()
@@ -55,7 +93,8 @@ pub fn page_header(
         .child(
             TextRole::Display
                 .apply(div())
-                .w(px(PAGE_SIDE_WIDTH))
+                .flex_auto()
+                .max_w(px(PAGE_SIDE_WIDTH))
                 .whitespace_nowrap()
                 .relative()
                 .top(px(PAGE_TITLE_NUDGE))
@@ -79,7 +118,9 @@ pub fn page_header(
         )
         .child(
             div()
-                .w(px(PAGE_SIDE_WIDTH))
+                .ml_auto()
+                .min_w(px(PAGE_SIDE_WIDTH))
+                .flex_none()
                 .flex()
                 .justify_end()
                 .items_center()

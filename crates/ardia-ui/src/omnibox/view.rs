@@ -35,31 +35,23 @@ use crate::omnibox::pulse::{
 };
 use crate::omnibox::{CommandPanel, PanelKey, PanelMsg, other_open_tabs};
 use crate::popovers::context_menu::{MenuEntry, MenuItem, entries_menu, sections};
-use crate::primitives::controls::{CommandOptionLook, IconButton, PillButton, level_shadow};
+use crate::primitives::controls::{IconButton, PillButton, level_shadow};
 use crate::primitives::favicon::{favicon_of, render_favicon};
 use crate::primitives::icons::{Icon, icon};
-use crate::primitives::list::ListRow;
 use crate::primitives::text_input::{
     AcceptCompletion, Backspace, Copy, InputStyle, NextLine, PreviousLine,
 };
 use crate::primitives::theme_bridge::hsla;
-use crate::primitives::tokens::{ease, space};
+use crate::primitives::tokens::ease;
 use crate::window::chrome::Chrome;
 use crate::window::layout::{ARC_FIELD_GAP, ARC_FIELD_ROW, Rect};
 
-pub const ICON_SLOT: f32 = 18.0;
 pub const LEADING_ICON: f32 = 18.0;
 pub const PANEL_ROW: f32 = 55.0;
 pub const HERO_ROW: f32 = 60.0;
-pub const ROW_ICON_CENTER: f32 = LIST_X + ROW_PAD_X + ROW_ICON_BOX / 2.0;
-pub const ROW_TEXT_LEFT: f32 = LIST_X + ROW_PAD_X + ROW_ICON_BOX + ROW_GAP;
-pub const PANEL_ICON_LEFT: f32 = ROW_ICON_CENTER - ICON_SLOT / 2.0;
 pub const FIELD_RIGHT: f32 = 18.0;
-pub const PANEL_GAP: f32 = ROW_TEXT_LEFT - PANEL_ICON_LEFT - ICON_SLOT;
 pub const DROPDOWN_ROW: f32 = 44.0;
-pub const DROPDOWN_LEFT: f32 = 13.0;
 pub const DROPDOWN_RIGHT: f32 = 9.0;
-pub const DROPDOWN_GAP: f32 = 9.0;
 pub const SITE_CONTROLS_GLYPH: f32 = icon_button::TOOLBAR.glyph;
 pub const SITE_CONTROLS_BOX: f32 = icon_button::L.box_size;
 pub const FOOTER_EDGE: f32 = ardia_theme::layout::command_bar::FOOTER_EDGE;
@@ -72,14 +64,10 @@ pub const LIST_X: f32 = 8.0;
 pub const DROPDOWN_LIST_X: f32 = 6.0;
 pub const LIST_BELOW: f32 = 2.0;
 pub const DROPDOWN_LIST_BELOW: f32 = 6.0;
-pub const ROW_HEIGHT: f32 = 36.0;
-pub const ROW_GAP_Y: f32 = space::XXS;
-const ROW_PITCH: f32 = ROW_HEIGHT + 2.0 * ROW_GAP_Y;
-pub const ROW_PAD_X: f32 = 13.0;
-pub const ROW_GAP: f32 = 11.0;
-pub const ROW_ICON: f32 = 13.0;
-pub const ROW_CALC_ICON: f32 = 14.0;
-pub const ROW_ICON_BOX: f32 = 16.0;
+use crate::primitives::suggestion::{self, ROW_PITCH};
+pub use crate::primitives::suggestion::{
+    ROW_CALC_ICON, ROW_GAP, ROW_GAP_Y, ROW_HEIGHT, ROW_ICON, ROW_ICON_BOX, ROW_PAD_X,
+};
 pub const SCOPE_HEIGHT: f32 = 26.0;
 pub const SCOPE_HERO_HEIGHT: f32 = 28.0;
 pub const SCOPE_LEFT: f32 = 7.0;
@@ -100,9 +88,6 @@ pub fn font_title() -> f32 {
 }
 pub fn font_hero() -> f32 {
     crate::primitives::tokens::type_size::large()
-}
-pub fn font_small() -> f32 {
-    crate::primitives::tokens::type_size::small()
 }
 pub fn footer_edge(hero: bool) -> f32 {
     if hero {
@@ -158,7 +143,7 @@ fn incognito(c: &Chrome) -> bool {
 
 pub fn url_anchor(c: &Chrome) -> UrlAnchor {
     let card = c.layout.card;
-    let row = toolbar::row(c.state.settings.compact_toolbar);
+    let row = &toolbar::themed_row(c.state.settings.compact_toolbar);
     let sidebar_toggle =
         c.layout.layout != EffectiveLayout::TopStrip && c.window.kind.shows_sidebar();
     let active = c.active.map(|t| &t.id);
@@ -190,7 +175,7 @@ pub fn url_anchor(c: &Chrome) -> UrlAnchor {
 
 pub fn url_field_shape(c: &Chrome) -> Option<(Rect, f32)> {
     let anchor = url_anchor(c);
-    let row = toolbar::row(c.state.settings.compact_toolbar);
+    let row = &toolbar::themed_row(c.state.settings.compact_toolbar);
     (anchor.width > 0.0).then(|| {
         (
             Rect::new(
@@ -286,69 +271,14 @@ pub fn panel_frame(c: &Chrome, variant: Variant, has_results: bool) -> Frame {
 }
 
 pub fn suggestion_icon(c: &Chrome, s: &Suggestion, tint: Hsla) -> AnyElement {
-    let glyph = |name: Icon, size: f32| {
-        div()
-            .flex_none()
-            .size(px(ROW_ICON_BOX))
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(icon(name, size, tint))
-            .into_any_element()
-    };
-    match s {
-        Suggestion::Page {
-            url,
-            title,
-            favicon,
-            ..
-        } => {
-            let shown = favicon_of(url, favicon.as_deref(), None, title);
-            render_favicon(
-                &c.resolve_page_favicon(shown, url, &c.window.profile_id),
-                ROW_ICON_BOX,
-                c.p,
-            )
-        }
-        Suggestion::Search { .. } => glyph(Icon::Search, ROW_ICON),
-        Suggestion::Calc { .. } => glyph(Icon::EqualCircle, ROW_CALC_ICON),
-        Suggestion::Action { icon: name, .. } => div()
-            .flex_none()
-            .size(px(ROW_ICON_BOX))
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(crate::primitives::icons::symbol_icon(
-                SharedString::from(
-                    name.clone()
-                        .unwrap_or_else(|| Icon::Command.symbol_name().to_owned()),
-                ),
-                Icon::Command,
-                ROW_ICON,
-                tint,
-            ))
-            .into_any_element(),
-        Suggestion::Provider {
-            url, icon, title, ..
-        } => {
-            let shown = favicon_of(url, icon.as_deref(), None, title);
-            render_favicon(
-                &c.resolve_page_favicon(shown, url, &c.window.profile_id),
-                ROW_ICON_BOX,
-                c.p,
-            )
-        }
-        Suggestion::Extension { id, .. } => {
-            let list = c.host.extensions(&c.window.id);
-            match list.find(id).and_then(|x| x.icon.clone()) {
-                Some(image) => gpui::img(image)
-                    .flex_none()
-                    .size(px(ROW_ICON_BOX))
-                    .into_any_element(),
-                None => glyph(Icon::PuzzleExtension, ROW_ICON),
-            }
-        }
-    }
+    suggestion::leading(
+        c.host.as_ref(),
+        &c.window.id,
+        &c.window.profile_id,
+        c.p,
+        s,
+        tint,
+    )
 }
 
 fn leading_icon(c: &Chrome, variant: Variant, panel: Option<&CommandPanel>) -> AnyElement {
@@ -357,7 +287,7 @@ fn leading_icon(c: &Chrome, variant: Variant, panel: Option<&CommandPanel>) -> A
     let slot = div()
         .debug_selector(|| "command-leading-icon".into())
         .flex_none()
-        .w(px(ICON_SLOT))
+        .w(px(ROW_ICON_BOX))
         .flex()
         .items_center()
         .justify_center();
@@ -384,7 +314,7 @@ fn leading_icon(c: &Chrome, variant: Variant, panel: Option<&CommandPanel>) -> A
             } else {
                 c.p.text
             };
-            slot.h(px(ICON_SLOT))
+            slot.h(px(ROW_ICON_BOX))
                 .child(icon(glyph, LEADING_ICON, tint))
                 .into_any_element()
         }
@@ -493,38 +423,6 @@ fn static_field(c: &Chrome, variant: Variant) -> AnyElement {
         .into_any_element()
 }
 
-fn row_title(c: &Chrome, index: usize, s: &Suggestion) -> AnyElement {
-    let (title, accessory) = suggestion_labels(s);
-    div()
-        .debug_selector(move || format!("suggestion-title-{index}"))
-        .flex_shrink(1.)
-        .min_w_0()
-        .overflow_hidden()
-        .flex()
-        .items_center()
-        .whitespace_nowrap()
-        .text_size(px(font_title()))
-        .child(
-            div()
-                .flex_shrink(0.)
-                .max_w_full()
-                .truncate()
-                .text_color(c.p.text)
-                .child(SharedString::from(title)),
-        )
-        .when_some(accessory, |this, accessory| {
-            this.child(
-                div()
-                    .flex_shrink(1.)
-                    .min_w_0()
-                    .truncate()
-                    .text_color(c.p.text_secondary)
-                    .child(SharedString::from(format!(" — {accessory}"))),
-            )
-        })
-        .into_any_element()
-}
-
 fn suggestion_row(
     c: &Chrome,
     index: usize,
@@ -536,14 +434,11 @@ fn suggestion_row(
     let hint = trailing.or_else(|| row_hint(s));
     let removable = live && removable_url(Some(s)).is_some();
     let group = SharedString::from(format!("suggestion-row-{index}"));
-    let selected_fill = hsla(c.look.theme.command_bar_selected());
     let pick = c.emit.clone();
     let remove = c.emit.clone();
     let remove_shown = removable;
-    let spoken = match suggestion_labels(s) {
-        (title, Some(accessory)) => format!("{title} \u{2014} {accessory}"),
-        (title, None) => title,
-    };
+    let (title, detail) = suggestion_labels(s);
+    let spoken = suggestion::spoken(&title, detail.as_deref());
     let parsed_hint = hint.map(|hint| {
         match hint
             .strip_suffix("  \u{21e5}")
@@ -558,21 +453,14 @@ fn suggestion_row(
         Some((label, false)) => format!("{spoken} \u{2014} {label}"),
         None => spoken,
     };
-    ListRow::command_option_with(
+    suggestion::option(
         ("suggestion", index),
         crate::i18n::shared(spoken.into()),
         selected,
-        CommandOptionLook {
-            fill: selected_fill,
-            hover: c.p.command_hover,
-            inset: ROW_PAD_X,
-            gap: ROW_GAP,
-        },
+        c.look,
     )
     .debug_selector(move || format!("suggestion-{index}"))
     .group(group.clone())
-    .h(px(ROW_HEIGHT))
-    .my(px(ROW_GAP_Y))
     .when(live, |this| {
         this.on_click(move |_, window, cx| pick.send(Msg::Panel(PanelMsg::Pick(index)), window, cx))
     })
@@ -582,35 +470,15 @@ fn suggestion_row(
             .debug_selector(move || format!("suggestion-icon-{index}"))
             .child(suggestion_icon(c, s, c.p.text_secondary)),
     )
-    .child(row_title(c, index, s))
+    .child(
+        suggestion::title(c.p, title, detail, None)
+            .debug_selector(move || format!("suggestion-title-{index}")),
+    )
     .child(div().flex_1())
     .when_some(parsed_hint, |this, (label, has_tab)| {
         this.child(
-            div()
-                .debug_selector(move || format!("suggestion-hint-{index}"))
-                .flex()
-                .items_center()
-                .gap(px(space::XS))
-                .flex_shrink(1.0)
-                .min_w_0()
-                .max_w(px(180.))
-                .text_size(px(font_small()))
-                .text_color(c.p.text_tertiary)
-                .child(
-                    crate::primitives::fade_label::fade_label(
-                        label,
-                        c.p.text_tertiary,
-                        font_small(),
-                    )
-                    .hug(),
-                )
-                .when(has_tab, |this| {
-                    this.child(
-                        div()
-                            .flex_none()
-                            .child(SharedString::new_static("\u{21e5}")),
-                    )
-                }),
+            suggestion::hint(c.p, label, has_tab)
+                .debug_selector(move || format!("suggestion-hint-{index}")),
         )
     })
     .when(remove_shown, |this| {
@@ -745,7 +613,6 @@ fn body(
     width: f32,
 ) -> gpui::Div {
     let panel = command.as_ref().map(|(panel, _)| *panel);
-    let compact = c.state.settings.compact_toolbar;
     let hero = variant.hero();
     let dropdown = variant == Variant::Dropdown;
     let field = match command {
@@ -759,18 +626,19 @@ fn body(
         None => static_field(c, variant),
     };
     let scope = panel.and_then(|p| p.scope.as_ref());
-    let (left, right, gap) = match variant {
-        Variant::Dropdown => (DROPDOWN_LEFT, DROPDOWN_RIGHT, DROPDOWN_GAP),
-        _ => (PANEL_ICON_LEFT, FIELD_RIGHT, PANEL_GAP),
+    let (list_inset, right) = match variant {
+        Variant::Dropdown => (DROPDOWN_LIST_X, DROPDOWN_RIGHT),
+        _ => (LIST_X, FIELD_RIGHT),
     };
     let field_row = div()
         .flex_none()
         .flex()
         .items_center()
-        .h(px(field_row_height(variant, compact)))
-        .pl(px(left))
+        .h(px(layout::fitted_field_row(c, variant)))
+        .ml(px(list_inset))
+        .pl(px(ROW_PAD_X))
         .pr(px(right))
-        .gap(px(gap))
+        .gap(px(ROW_GAP))
         .child(leading_icon(c, variant, panel))
         .when_some(scope, |this, scope| this.child(scope_chip(c, scope, hero)))
         .child(field)
@@ -1096,8 +964,8 @@ mod tests {
         assert_eq!(field_font(Variant::Panel), 13.0);
         assert_eq!(field_font(Variant::Floating), 15.0);
         assert_eq!(field_font(Variant::Hero), 17.0);
-        assert!((PANEL_ICON_LEFT + ICON_SLOT + PANEL_GAP - ROW_TEXT_LEFT).abs() < 1e-4);
-        assert_eq!((ROW_ICON_CENTER, ROW_TEXT_LEFT), (29.0, 48.0));
+        assert_eq!(LIST_X + ROW_PAD_X + ROW_ICON_BOX / 2.0, 29.0);
+        assert_eq!(LIST_X + ROW_PAD_X + ROW_ICON_BOX + ROW_GAP, 48.0);
         assert!((HERO_INSET * 2.0 + HERO_ROW + footer_height(true) - 112.0).abs() < 1e-4);
     }
 }

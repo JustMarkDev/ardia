@@ -60,6 +60,38 @@ impl PushTint {
 }
 
 impl PushButton {
+    pub(crate) fn target(
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+    ) -> Stateful<Div> {
+        div().id(id).a11y_button(label)
+    }
+
+    pub fn on_press(
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        action: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Stateful<Div> {
+        let action = Rc::new(action);
+        let accessible = action.clone();
+        Self::target(id, label)
+            .on_a11y_action(gpui::accesskit::Action::Click, move |_, window, cx| {
+                accessible(window, cx)
+            })
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                cx.stop_propagation();
+                action(window, cx);
+            })
+    }
+
+    pub fn surface(
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Stateful<Div> {
+        clicks(div().id(id), Some(Rc::new(handler)), Some(label.into()))
+    }
+
     pub fn quiet_link(
         id: &'static str,
         label: impl Into<SharedString>,

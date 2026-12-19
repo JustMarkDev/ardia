@@ -138,7 +138,18 @@ ARDIA_RUNTIME_BENCH=1 scripts/agent/run --local -- cargo test --release -p ardia
 z3 crates/ardia-state/tests/previously_active.smt2
 z3 crates/ardia-ui/tests/store_link.smt2
 z3 crates/ardia-app/tests/renderer_sleep.smt2
+z3 crates/ardia-theme/tests/control_corners.smt2
+z3 crates/ardia-ui/tests/suggestion_layout.smt2
+z3 crates/ardia-ui/tests/chrome_layout.smt2
 ```
+
+The three desktop geometry models should print one, two and five `unsat` results respectively.
+They check bounded control corners, Split View row capacity for integral label heights from 0 to
+255 points, query and result columns after snapping, Downloads pointer clearance, the bookmark
+overflow gap, horizontal dock placement, sidebar and page corner alignment, and Page Unresponsive action placement in panes at least
+22 logical points tall before pixel rounding. Keep the model dimensions in sync with the Rust helpers.
+Run the corresponding GPUI tests when changing rendering, focus or input behavior. These models
+do not verify the renderer.
 
 The Rust suite checks five-step history traces against an ordered map and bounded tab-close sequences
 against the list-based selection rule. Z3 should return `unsat` for the separate model of candidate ranking.

@@ -52,6 +52,37 @@ fn add(browser: &Browser, cx: &mut TestAppContext, download: Download) {
     browser.redraw(cx);
 }
 
+#[gpui::test]
+fn download_actions_have_equal_top_bottom_and_trailing_insets(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let dir = scratch("popover-action-insets");
+    let path = dir.join("report.pdf");
+    std::fs::write(&path, b"report").expect("demo download");
+    add(
+        &browser,
+        cx,
+        download("ready", &path, DownloadState::Finished, 1.0),
+    );
+    add(
+        &browser,
+        cx,
+        download("busy", &path, DownloadState::Downloading, 2.0),
+    );
+    browser.set_popover(cx, Some(Popover::Downloads));
+    browser.redraw(cx);
+    for (row, button) in [
+        ("download-row-ready", "download-reveal:ready"),
+        ("download-row-busy", "download-cancel:busy"),
+    ] {
+        let outer = browser.drawn(cx, row);
+        let action = browser.drawn(cx, button);
+        let gap = outer.right() - action.right();
+        assert_eq!(gap, action.top() - outer.top(), "{button}");
+        assert_eq!(gap, outer.bottom() - action.bottom(), "{button}");
+    }
+    std::fs::remove_dir_all(dir).expect("remove demo download");
+}
+
 fn button(browser: &Browser, cx: &mut TestAppContext) -> Point<Pixels> {
     browser.drawn(cx, "downloads-button").center()
 }

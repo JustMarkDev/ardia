@@ -52,7 +52,7 @@ pub fn dock_move(open: bool, animated: bool, strip: bool, peek_out: bool) -> Doc
 
 pub const SETTLED_OFFSET: f32 = 0.002;
 pub const SETTLED_SPEED: f32 = 0.05;
-const SETTLE_SEARCH_LIMIT_MS: u32 = 1000;
+const SETTLE_SEARCH_WINDOW_MS: u32 = 1000;
 
 impl Curve {
     pub fn apply(self, t: f32) -> f32 {
@@ -102,14 +102,14 @@ impl SpringFlight {
     }
 
     fn settles_after(self) -> Duration {
-        (0..=SETTLE_SEARCH_LIMIT_MS)
+        (0..=SETTLE_SEARCH_WINDOW_MS)
             .map(|ms| ms as f32 / 1000.0)
             .find(|&t| {
                 self.offset_at(t).abs() < SETTLED_OFFSET
                     && self.velocity_at(t).abs() < SETTLED_SPEED
             })
             .map_or(
-                Duration::from_millis(u64::from(SETTLE_SEARCH_LIMIT_MS)),
+                Duration::from_millis(u64::from(SETTLE_SEARCH_WINDOW_MS)),
                 Duration::from_secs_f32,
             )
     }

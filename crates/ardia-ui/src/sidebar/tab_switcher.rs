@@ -33,7 +33,7 @@ use crate::window::chrome::Chrome;
 pub const COMMIT_ID: &str = "tabSwitcherCommit";
 pub const CLOSE_ROW_ID: &str = "tabSwitcherCloseRow";
 pub const KEY_ID: &str = "tabSwitcherKey";
-pub const SHOW_AFTER: Duration = Duration::from_millis(140);
+pub use ardia_theme::motion::TAB_SWITCHER_DELAY as SHOW_AFTER;
 pub const DECK_HOVER_SLOP: f32 = 24.0;
 pub const CARD: f32 = 168.0;
 pub const SHOT_ASPECT: f32 = 1.6;
@@ -45,23 +45,18 @@ pub const LABEL_INSET: f32 = ardia_theme::tokens::space::XXS;
 pub const CARD_INSET: f32 = ardia_theme::tokens::space::XS;
 pub const WINDOW_MARGIN: f32 = 80.0;
 pub const MAX_CARDS: usize = 7;
-pub const PANEL_RADIUS: f32 = ardia_theme::tokens::radius::PANEL;
-pub const CARD_RADIUS: f32 = ardia_theme::tokens::radius::CARD;
-pub const PREVIEW_RADIUS: f32 = ardia_theme::tokens::radius::CONTROL;
 pub const RING_FOCUSED: f32 = 2.0;
 pub const RING_REST: f32 = 1.0;
 pub const ICON_PREVIEW: f32 = 30.0;
 pub const ICON_LABEL: f32 = 13.0;
 pub const ICON_GLOBE: f32 = 12.0;
 pub const PANE_GAP: f32 = ardia_theme::tokens::space::XXS;
-pub const PANE_RADIUS: f32 = ardia_theme::tokens::radius::BADGE;
 pub const PANE_LABEL_GAP: f32 = ardia_theme::tokens::space::ML;
 pub const LIST_WIDTH: f32 = 380.0;
 pub const LIST_ROW: f32 = 40.0;
 pub const LIST_MAX_ROWS: usize = 8;
 pub const LIST_ICON: f32 = 16.0;
 pub const LIST_GAP: f32 = ardia_theme::tokens::space::ML;
-pub const LIST_INSET: f32 = ardia_theme::tokens::space::ML;
 pub const LIST_LINE_GAP: f32 = 1.0;
 pub const STALE_AFTER_MS: Millis = 12 * 60 * 60 * 1000;
 pub const PICTURE_LOOK_AHEAD: usize = 2;
@@ -148,6 +143,7 @@ pub fn is_light(color: [f32; 3]) -> bool {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SwitcherColors {
+    deck: ardia_theme::tokens::switcher::DeckColors,
     pub focus_fill: Hsla,
     pub rest_ring: Hsla,
     pub blank_fill: Hsla,
@@ -162,9 +158,15 @@ pub const FOCUS_FILL_ALPHA_LIGHT: f32 = 0.18;
 pub const ON_PAGE_INK: f32 = 0.65;
 pub const ON_DARK_PAGE_INK: f32 = 0.7;
 
+#[cfg(test)]
 pub fn switcher_colors(dark: bool) -> SwitcherColors {
-    let roles = ardia_theme::tokens::roles(dark);
+    colors_for(ardia_theme::tokens::roles(dark))
+}
+
+fn colors_for(roles: &ardia_theme::tokens::ColorRoles) -> SwitcherColors {
+    let dark = roles.dark;
     SwitcherColors {
+        deck: ardia_theme::tokens::switcher::DeckColors::from_roles(roles),
         focus_fill: hsla(roles.text_primary.with_alpha(if dark {
             FOCUS_FILL_ALPHA_DARK
         } else {
@@ -1478,7 +1480,7 @@ pub(crate) fn pane_shot(
     tab: &Tab,
     colors: &SwitcherColors,
     picture: Option<std::sync::Arc<gpui::RenderImage>>,
-    radius: f32,
+    [left, right]: [f32; 2],
 ) -> gpui::Div {
     let (fill, glyph_color) = backdrop(c, tab, colors);
     div()
@@ -1486,7 +1488,8 @@ pub(crate) fn pane_shot(
         .flex_1()
         .min_w_0()
         .h_full()
-        .rounded(px(radius))
+        .rounded_l(px(left))
+        .rounded_r(px(right))
         .overflow_hidden()
         .bg(fill)
         .flex()
@@ -1498,7 +1501,8 @@ pub(crate) fn pane_shot(
                     .absolute()
                     .inset_0()
                     .size_full()
-                    .rounded(px(radius))
+                    .rounded_l(px(left))
+                    .rounded_r(px(right))
                     .object_fit(gpui::ObjectFit::Cover),
             ),
             None => this.child(tab_glyph(c, tab, ICON_PREVIEW, glyph_color)),
@@ -1614,19 +1618,14 @@ fn list_row(
     let profile = profile_to_name(c, tab, names_profiles);
     let emit = c.emit.clone();
     let debug_id = entry.clone();
-    crate::primitives::controls::PushButton::on_press(
+    crate::primitives::controls::PushButton::option_on_press(
         SharedString::from(format!("switcher-row:{entry}")),
         entry_label(tab, profile),
         pick_on_press(Arc::clone(window_key), entry.clone(), overflows, emit),
+        LIST_ROW,
+        focused.then_some(colors.focus_fill),
     )
     .debug_selector(move || format!("switcher-row:{debug_id}"))
-    .h(px(LIST_ROW))
-    .px(px(LIST_INSET))
-    .rounded(px(CARD_RADIUS))
-    .flex()
-    .items_center()
-    .gap(px(LIST_GAP))
-    .when(focused, |this| this.bg(colors.focus_fill))
     .on_mouse_move(highlight_on_move(Arc::clone(window_key), entry.clone()))
     .children(
         panes
@@ -1785,23 +1784,28 @@ impl Element for SwitcherThemeBackdrop {
     }
 }
 
+fn list_panel_radius(radius: f32) -> f32 {
+    radius.min(PAD * (2.0 + std::f32::consts::SQRT_2))
+}
+
 fn switcher_panel(
     c: &Chrome,
     panel_width: f32,
     panel_height: f32,
+    panel_radius: f32,
     window_active: bool,
     painted_backdrop: Option<crate::window::backdrop_fallback::PanelFallback>,
 ) -> crate::primitives::controls::PagePanel {
     if c.p.glass {
         let shell = crate::primitives::glass::liquid_glass_shell(
-            PANEL_RADIUS,
+            panel_radius,
             crate::primitives::glass::GlassRole::Command.tint(c.p.glass_panel_tint),
         )
         .id("tab-switcher")
         .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation());
-        return crate::content::web_slot::page_hole_shell(shell, PANEL_RADIUS);
+        return crate::content::web_slot::page_hole_shell(shell, panel_radius);
     }
     let grain = painted_backdrop.and_then(|painted| painted.grain);
     let include_mean_grain = grain.is_none();
@@ -1856,13 +1860,13 @@ fn switcher_panel(
         .id("tab-switcher")
         .relative()
         .occlude()
-        .rounded(px(PANEL_RADIUS))
+        .rounded(px(panel_radius))
         .shadow(crate::primitives::controls::panel_shadows(c.p))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
         .child(SwitcherThemeBackdrop {
             id: ElementId::Name(SharedString::new_static("tab-switcher-backdrop")),
-            radius: px(PANEL_RADIUS),
+            radius: px(panel_radius),
             backdrop,
             vibrancy,
             tint,
@@ -1870,7 +1874,7 @@ fn switcher_panel(
             grain,
             border_color: c.p.panel_border,
         });
-    crate::content::web_slot::page_hole_shell(shell, PANEL_RADIUS)
+    crate::content::web_slot::page_hole_shell(shell, panel_radius)
 }
 
 #[derive(Clone, Copy)]
@@ -1964,12 +1968,9 @@ pub fn overlay_with_backdrop(
             ardia_telemetry::counts::count("tab_switcher_overflow_opens");
         }
     }
-    let panel_dark = if c.p.glass {
-        c.look.dark
-    } else {
-        c.look.ink().dark
-    };
-    let colors = switcher_colors(panel_dark);
+    let panel = if c.p.glass { c.look } else { c.look.ink() };
+    let panel_dark = panel.dark;
+    let colors = colors_for(&panel.theme.roles);
     let reduced_motion = crate::sidebar::motion_clock::still();
     let start = if open.offset.is_nan() {
         0.0
@@ -2055,8 +2056,17 @@ pub fn overlay_with_backdrop(
             .children(items);
         let scale = motion::entrance_scale(frame.open_t, reduced_motion);
         let lift = motion::entrance_offset_y(frame.open_t, reduced_motion);
+        let radius = list_panel_radius(ardia_theme::tokens::radius::panel());
+        let panel = switcher_panel(
+            c,
+            size.width,
+            size.height,
+            radius,
+            window_active,
+            painted_backdrop,
+        );
         return Some(
-            switcher_panel(c, size.width, size.height, window_active, painted_backdrop)
+            panel
                 .debug_selector(|| "tab-switcher".into())
                 .absolute()
                 .left(px((width - size.width) / 2.0))
@@ -2173,6 +2183,7 @@ pub fn overlay_with_backdrop(
             c,
             layout.panel_width,
             layout.panel_height,
+            ardia_theme::tokens::radius::panel(),
             window_active,
             painted_backdrop,
         )
@@ -2217,6 +2228,15 @@ pub fn overlay_with_backdrop(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_list_viewport_fits_the_panel_even_mid_scroll() {
+        for requested in 0..=256 {
+            let radius = list_panel_radius(requested as f32);
+            let distance = (radius - PAD).max(0.0);
+            assert!(distance.hypot(distance) <= radius + 0.0001);
+        }
+    }
+
     #[test]
     fn a_sync_stamp_goes_stale_when_any_input_of_the_tab_filter_changes() {
         let state = BrowserState::default();

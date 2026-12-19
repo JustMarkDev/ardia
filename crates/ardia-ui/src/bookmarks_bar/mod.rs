@@ -1005,12 +1005,7 @@ impl RenderOnce for BarView {
         };
         let children: Vec<BookmarkId> = tree.children(bar_root.as_str()).to_vec();
         let show_import = children.is_empty() && !self.import_dismissed;
-        let leading = if show_import {
-            (fit::HEIGHT - fit::ITEM) / 2.0
-        } else {
-            fit::PADDING
-        };
-        let room = (self.width - leading - fit::PADDING - other_width).max(0.0);
+        let room = (self.width - 2.0 * fit::PADDING - other_width).max(0.0);
         let mut items: Vec<Item> = Vec::new();
         let mut used = 0.0;
         for id in &children {
@@ -1097,7 +1092,7 @@ impl RenderOnce for BarView {
             .iter()
             .map(|id| {
                 let rect = ctx.ui.read(cx).rect(&format!("bar:{id}"))?;
-                Some((rect.x - bar_x? - leading, rect.w))
+                Some((rect.x - bar_x? - fit::PADDING, rect.w))
             })
             .collect();
         let target_line = line_slot.and_then(|slot| {
@@ -1303,8 +1298,7 @@ impl RenderOnce for BarView {
             .when_some(ink.fill, |this, fill| this.bg(fill))
             .flex()
             .items_center()
-            .pl(px(leading))
-            .pr(px(fit::PADDING))
+            .px(px(fit::PADDING))
             .child(measure(&ctx.ui, "bar".into()))
             .on_mouse_down(MouseButton::Right, move |event, _, cx| {
                 cx.stop_propagation();

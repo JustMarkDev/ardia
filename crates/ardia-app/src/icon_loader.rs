@@ -286,6 +286,13 @@ impl AppCoordinator {
         {
             self.refresh_icon(&profile, url);
         }
+        self.refresh_favicon_windows();
+    }
+
+    pub(crate) fn refresh_favicon_windows(&self) {
+        self.touch(ardia_state::WindowId::new(
+            ardia_ui::little_search::WINDOW_ID,
+        ));
         for window in self.store.snapshot().window_order.iter() {
             self.touch(window.clone());
         }
@@ -356,6 +363,25 @@ mod tests {
                 },
             })
             .unwrap();
+    }
+
+    #[test]
+    fn downloaded_icons_repaint_both_browser_and_little_search_once_per_batch() {
+        let (app, _) = coordinator_with_tab("https://mail.example/");
+        let little = ardia_state::WindowId::new(ardia_ui::little_search::WINDOW_ID);
+        let state = app.store.snapshot();
+        assert!(!state.window_order.contains(&little));
+        for name in ["a", "b"] {
+            app.icon_settled(
+                &format!("https://{name}.example/icon.png"),
+                Some(entry(colourful)),
+            );
+        }
+        let repaint = app.pump().repaint;
+        assert_eq!(repaint.len(), state.window_order.len() + 1);
+        assert!(repaint.contains(&little));
+        assert!(state.window_order.iter().all(|id| repaint.contains(id)));
+        assert!(app.pump().repaint.is_empty());
     }
 
     #[test]

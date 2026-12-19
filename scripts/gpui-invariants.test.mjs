@@ -597,7 +597,7 @@ test("shared control functions require a rendered gallery example", () => {
     ["pill_surface", "pill_face("],
     ["multiline_field_box", "multiline_text_field("], ["keyboard_only", "Segmented::new("],
     ["keycap", "KeyCap::new("], ["badge", "Badge::new("],
-    ["surface", "popover_panel("], ["hover_card", "hover_card_surface("],
+    ["surface", "popover_panel("],
     ["popover", "pointed_popover("],
   ]);
   for (const [name, parent] of via) {
@@ -3785,6 +3785,24 @@ function designRegressions(current, changes) {
   }
   return problems;
 }
+
+test("native popovers receive the shared style fields and use role-based corners", () => {
+  const swift = "crates/ardia-app/swift/popovers";
+  const payload = read(ui + "/native_popover/style.rs").split("struct PopoverStyle {")[1].split("}")[0];
+  const style = read(swift + "/PopoverStyle.swift").split("struct PopoverStyle:")[1].split("static func fallback")[0];
+  const rustFields = matches(payload, /^\s+(\w+):/gm).map((key) => key.replace(/_(\w)/g, (_, letter) => letter.toUpperCase()));
+  const swiftFields = matches(style, /^\s+let ([\w, ]+):/gm).flatMap((names) => names.split(/,\s*/));
+  assert.ok(rustFields.length > 0);
+  assert.deepEqual(swiftFields.sort(), rustFields.sort(), "the Swift decoder and Rust popover style must agree");
+  const fixedCorner = /(?:\b(?:radius|cornerRadius)\s*[:=]\s*)(?:[1-9]\d*|0\.\d*[1-9])\b/;
+  assert.match("FlatButton(radius: 9)", fixedCorner);
+  assert.match("layer?.cornerRadius = 12", fixedCorner);
+  assert.doesNotMatch("FilledView(fill: rule, radius: 0)", fixedCorner);
+  for (const path of files(swift, (path) => path.endsWith(".swift"))) {
+    const code = withoutComments(read(path));
+    assert.doesNotMatch(code, fixedCorner, path + " must resolve positive corners through PopoverStyle");
+  }
+});
 
 test("badge corners count conditional activation on the same element only", () => {
   const found = designFindings([

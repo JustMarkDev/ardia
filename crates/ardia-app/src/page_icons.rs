@@ -339,10 +339,7 @@ impl AppCoordinator {
     }
 
     pub(crate) fn page_icons_profile_opened(&self) {
-        for window in self.store.snapshot().window_order.iter() {
-            self.touch(window.clone());
-        }
-        self.wake();
+        self.refresh_favicon_windows();
     }
 
     fn apply_prepared_page_icons(
@@ -365,10 +362,7 @@ impl AppCoordinator {
                 }
             }
         }
-        for window in self.store.snapshot().window_order.iter() {
-            self.touch(window.clone());
-        }
-        self.wake();
+        self.refresh_favicon_windows();
     }
 
     fn look_up_page_icons(&self) {
@@ -594,14 +588,19 @@ mod tests {
             Arc::new(ardia_engine::MockBrowserEngine::started()),
             crate::coordinator::CoordinatorConfig::default(),
         );
-        let key = page_icon_key(&ProfileId::default_profile(), "https://a.example/");
+        let profile = ProfileId::default_profile();
+        let key = page_icon_key(&profile, "https://a.example/");
+        let generation = {
+            let mut bridge = coordinator.bridge.lock();
+            bridge.cache_page_icon(key.clone(), None);
+            bridge.profile_generation(&profile)
+        };
         let before = coordinator.favicon_revision();
         let remote = coordinator.bridge.lock().icons.revision();
         let colorful = page_icon_fixture([255, 0, 0, 255], [0, 0, 255, 255]);
-        coordinator
-            .bridge
-            .lock()
-            .remember_page_icon(key, Some(colorful));
+        coordinator.apply_prepared_page_icons(&profile, generation, vec![(key, Some(colorful))]);
+        let little = ardia_state::WindowId::new(ardia_ui::little_search::WINDOW_ID);
+        assert!(coordinator.pump().repaint.contains(&little));
         assert_eq!(coordinator.bridge.lock().icons.revision(), remote);
         assert_ne!(coordinator.favicon_revision(), before);
     }

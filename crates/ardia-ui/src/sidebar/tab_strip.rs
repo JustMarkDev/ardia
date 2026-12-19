@@ -1439,12 +1439,19 @@ fn favicon_speaker_badge(
     }
 }
 
+const RENAME_MIN_WIDTH: f32 = 60.0;
+
 fn native_tab_chip(c: &Chrome, tab: &Tab, width: f32, tuck: Option<TabId>) -> AnyElement {
     let active = c.is_active(&tab.id);
     let surface = c.surface();
     let c = if active { &surface } else { c };
     let p = *c.p;
-    let compact = tuck.is_none() && chip_compact(active, width);
+    let renaming = c.renaming_tab(&tab.id);
+    let compact = !renaming && tuck.is_none() && chip_compact(active, width);
+    let editor_room = width - CHIP_PAD_LEFT - CHIP_PAD_RIGHT - RENAME_MIN_WIDTH;
+    let show_icon = !renaming || editor_room >= FAVICON + CHIP_LABEL_GAP;
+    let show_speaker =
+        !compact && (!renaming || editor_room >= FAVICON + SPEAKER_BOX + 2.0 * CHIP_LABEL_GAP);
     let closable = active || tuck.is_some() || width >= CLOSE_MIN_CHIP;
     let band = if active && !floating() {
         site_band(c, tab)
@@ -1464,7 +1471,7 @@ fn native_tab_chip(c: &Chrome, tab: &Tab, width: f32, tuck: Option<TabId>) -> An
     let marks = crate::sidebar::row_look::shown_marks(c.state, tab, active, hovered);
     let favicon = c.favicon(tab);
     let ink = marks.title_ink(ink);
-    let closing = closable && !compact && hovered;
+    let closing = closable && !compact && !renaming && hovered;
     let inset = compact.then(|| (width - FAVICON) / 2.0);
     let mute = ardia_state::mute::mute_state(c.state, tab);
     let sound = tab.live.audible || mute.is_some();
@@ -1480,7 +1487,6 @@ fn native_tab_chip(c: &Chrome, tab: &Tab, width: f32, tuck: Option<TabId>) -> An
             .then(|| crate::keybindings::hint(c.state, "closeTab"))
             .flatten(),
     );
-    let renaming = c.renaming_tab(&tab.id);
     let container = row_look::container_mark(c.state, tab);
     let surface_wash =
         container.filter(|_| active && !floating() && c.state.split_of(tab.id.as_str()).is_none());
@@ -1508,6 +1514,7 @@ fn native_tab_chip(c: &Chrome, tab: &Tab, width: f32, tuck: Option<TabId>) -> An
                 let id = tab.id.clone();
                 move || format!("strip-icon:{id}")
             })
+            .when(!show_icon, |icon| icon.hidden())
             .flex_none()
             .relative()
             .when(marks.icon_dimmed(), |this| {
@@ -1533,7 +1540,7 @@ fn native_tab_chip(c: &Chrome, tab: &Tab, width: f32, tuck: Option<TabId>) -> An
                 },
             ),
     )
-    .when(!compact && speaker_frame.visible(), |this| {
+    .when(show_speaker && speaker_frame.visible(), |this| {
         let glyph = crate::sidebar::tab_row::animated_speaker_glyph(
             speaker_frame,
             11.,
@@ -1568,11 +1575,16 @@ fn native_tab_chip(c: &Chrome, tab: &Tab, width: f32, tuck: Option<TabId>) -> An
                 .child(glyph)
                 .into_any_element()
         };
+        let reserved = if renaming {
+            1.0
+        } else {
+            speaker_frame.presence
+        };
         this.child(
             div()
                 .flex_none()
-                .ml(px(CHIP_LABEL_GAP * speaker_frame.presence))
-                .w(px(SPEAKER_BOX * speaker_frame.presence))
+                .ml(px(CHIP_LABEL_GAP * reserved))
+                .w(px(SPEAKER_BOX * reserved))
                 .h(px(SPEAKER_BOX))
                 .when(!sound, |d| d.overflow_hidden())
                 .flex()
@@ -1588,8 +1600,8 @@ fn native_tab_chip(c: &Chrome, tab: &Tab, width: f32, tuck: Option<TabId>) -> An
         this.child(
             div()
                 .flex_1()
-                .min_w(px(60.))
-                .ml(px(CHIP_LABEL_GAP))
+                .min_w_0()
+                .when(show_icon, |editor| editor.ml(px(CHIP_LABEL_GAP)))
                 .debug_selector(|| "rename-input".into())
                 .child(c.rename_input.clone()),
         )
@@ -2216,7 +2228,7 @@ fn strip_group(c: &Chrome, g: GroupView, ctx: &StripCtx, measures: &Measures) ->
     };
     let revealed = expanded || open > 1e-3;
     let start = chip + MEMBERS_INSET;
-    let tail = width - (TAIL_EXPANDED - 2.25);
+    let tail = width - GROUP_TAIL_WIDTH;
     let shown_offset = shown.map_or(0.0, |i| place_of(i, &members[i]).1);
     let shown_edge = width + shown_offset - TAIL_COLLAPSED;
     let shown_members: Vec<AnyElement> = members
@@ -2310,14 +2322,16 @@ fn strip_group(c: &Chrome, g: GroupView, ctx: &StripCtx, measures: &Measures) ->
                 div()
                     .absolute()
                     .opacity(open)
-                    .left(px(width - TAIL_EXPANDED + 2.25))
+                    .left(px(tail))
+                    .right(px(ardia_theme::tokens::centered_inset(
+                        ITEM_HEIGHT,
+                        CLOSE_BOX,
+                    )))
                     .top(px(ITEM_TOP))
                     .h(px(ITEM_HEIGHT))
                     .flex()
                     .items_center()
-                    .gap(px(GROUP_CLOSE_CENTRE
-                        - GROUP_DIVIDER_WIDTH
-                        - CLOSE_BOX / 2.0))
+                    .justify_between()
                     .child(
                         div()
                             .w(px(GROUP_DIVIDER_WIDTH))
@@ -2624,14 +2638,16 @@ fn pinned_dock(c: &Chrome, ids: &[TabId]) -> AnyElement {
                 this.relative()
                     .child(control_glass(c.look, tab_radius(), GlassState::Rest))
             } else {
-                this.bg(p.pinned_resting)
-                    .border(px(CHIP_HAIRLINE))
-                    .border_color(p.pinned_resting_stroke)
+                this.relative().bg(p.pinned_resting).child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(px(tab_radius()))
+                        .border(px(CHIP_HAIRLINE))
+                        .border_color(p.pinned_resting_stroke),
+                )
             }
         })
-        .flex()
-        .items_center()
-        .gap(px(PINNED_SPACING))
         .on_drag_move(dock_moved::<TabDrag>(c))
         .on_drag_move(dock_moved::<FolderCellDrag>(c))
         .on_drop({
@@ -2672,6 +2688,7 @@ fn pinned_dock(c: &Chrome, ids: &[TabId]) -> AnyElement {
             }) = &tab.pin
             {
                 return Some(dock_slot(
+                    index,
                     dock_folder_cell(c, folder, index, cells),
                     offset,
                     lifted,
@@ -2762,6 +2779,7 @@ fn pinned_dock(c: &Chrome, ids: &[TabId]) -> AnyElement {
             let face = press_handlers_in(c, tab, face, Some((index, cells)), drag_payload(c, tab))
                 .on_drop(folder_cell_drop(c));
             Some(dock_slot(
+                index,
                 div()
                     .flex_none()
                     .relative()
@@ -2793,11 +2811,11 @@ fn dock_cells(c: &Chrome, ids: &[TabId]) -> Vec<Vec<TabId>> {
         .collect()
 }
 
-fn dock_slot(cell: AnyElement, offset: f32, lifted: bool) -> AnyElement {
+fn dock_slot(index: usize, cell: AnyElement, offset: f32, lifted: bool) -> AnyElement {
     div()
-        .flex_none()
-        .relative()
-        .left(px(offset))
+        .absolute()
+        .top(px(CHIP_HAIRLINE))
+        .left(px(index as f32 * DOCK_PITCH + offset))
         .when(lifted, |this| this.opacity(0.))
         .child(cell)
         .into_any_element()
@@ -2890,33 +2908,42 @@ pub fn folder_members(c: &Chrome, folder: &str) -> Vec<Arc<Tab>> {
         .collect()
 }
 
-fn strip_mosaic(c: &Chrome, members: &[Arc<Tab>]) -> AnyElement {
+fn mosaic_rows<T>(items: &[T], cell: impl Fn(&T) -> gpui::Div) -> AnyElement {
     let side = STRIP_MOSAIC_PAD * 2.0 + STRIP_MOSAIC_CELL * 2.0 + STRIP_MOSAIC_GAP;
     div()
-        .w(px(side))
-        .h(px(side))
-        .p(px(STRIP_MOSAIC_PAD))
+        .size(px(side))
+        .flex_none()
         .flex()
-        .flex_wrap()
-        .content_center()
+        .flex_col()
+        .items_center()
         .justify_center()
         .gap(px(STRIP_MOSAIC_GAP))
-        .children(members.iter().take(4).map(|tab| {
+        .children(items.chunks(2).take(2).map(|row| {
             div()
                 .flex_none()
-                .size(px(STRIP_MOSAIC_CELL))
-                .debug_selector({
-                    let id = tab.id.clone();
-                    move || format!("strip-mosaic-icon:{}", id.as_str())
-                })
-                .child(crate::sidebar::member_icon::member_icon(
-                    c,
-                    tab,
-                    row_look::row_marks(c.state, tab),
-                    STRIP_MOSAIC_CELL,
-                ))
+                .flex()
+                .gap(px(STRIP_MOSAIC_GAP))
+                .children(row.iter().map(&cell))
         }))
         .into_any_element()
+}
+
+fn strip_mosaic(c: &Chrome, members: &[Arc<Tab>]) -> AnyElement {
+    mosaic_rows(members, |tab| {
+        div()
+            .flex_none()
+            .size(px(STRIP_MOSAIC_CELL))
+            .debug_selector({
+                let id = tab.id.clone();
+                move || format!("strip-mosaic-icon:{}", id.as_str())
+            })
+            .child(crate::sidebar::member_icon::member_icon(
+                c,
+                tab,
+                row_look::row_marks(c.state, tab),
+                STRIP_MOSAIC_CELL,
+            ))
+    })
 }
 
 #[derive(Clone)]
@@ -2971,23 +2998,12 @@ fn mosaic_of(
     favicons: &[crate::primitives::favicon::Favicon],
     p: &crate::look::Palette,
 ) -> AnyElement {
-    let side = STRIP_MOSAIC_PAD * 2.0 + STRIP_MOSAIC_CELL * 2.0 + STRIP_MOSAIC_GAP;
-    div()
-        .w(px(side))
-        .h(px(side))
-        .p(px(STRIP_MOSAIC_PAD))
-        .flex()
-        .flex_wrap()
-        .content_center()
-        .justify_center()
-        .gap(px(STRIP_MOSAIC_GAP))
-        .children(favicons.iter().take(4).map(|favicon| {
-            div()
-                .flex_none()
-                .size(px(STRIP_MOSAIC_CELL))
-                .child(render_favicon(favicon, STRIP_MOSAIC_CELL, p))
-        }))
-        .into_any_element()
+    mosaic_rows(favicons, |favicon| {
+        div()
+            .flex_none()
+            .size(px(STRIP_MOSAIC_CELL))
+            .child(render_favicon(favicon, STRIP_MOSAIC_CELL, p))
+    })
 }
 
 fn dock_folder_cell(
@@ -3416,7 +3432,9 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
         })
     };
     let needs = |t: &TabId| {
-        if even {
+        if c.renaming_tab(t) {
+            true
+        } else if even {
             !folded.contains(t)
         } else {
             needs_set.contains(t)
@@ -3706,8 +3724,6 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
     }
     let local_hidden = crate::sidebar::strip_drag::local_hidden_slot(&c.window.id);
     let local_moving = crate::sidebar::strip_drag::local_moving(&c.window.id, now);
-    let content = end + GAP + room_for_new_tab;
-    let strength = crate::sidebar::strip_motion::edge_strength(scrolled, page_width, content);
     let clip_shown = if scrolled < 0.5 { 0.0 } else { flare };
     let items_right = if pinned {
         flare + room_for_new_tab + count_room
@@ -3803,7 +3819,7 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
             .map(|(e, slot)| match e {
                 Entry::Member(Member::Tab(id)) => {
                     let reflow = reflows.get(id.as_str());
-                    let glide = glide_widths && reflow.is_none();
+                    let glide = glide_widths && reflow.is_none() && !c.renaming_tab(id);
                     let glided = m.chip_width(id.as_str(), ctx.width_of(id), now, glide);
                     reflow.map_or(glided, |reflow| reflow.1.max(0.0))
                 }
@@ -3873,6 +3889,15 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
             })
             .collect()
     };
+    let drawn_end = drawn_bounds
+        .last()
+        .map_or(end, |(left, width)| left + width);
+    let strength = crate::sidebar::strip_motion::edge_strength(
+        scrolled,
+        viewport,
+        drawn_end,
+        (!pinned).then_some(room_for_new_tab),
+    );
     let allow_strip_glide = c.state.settings.sliding_tab_highlight
         && !still
         && local_hidden.is_none()
@@ -4443,6 +4468,35 @@ pub fn forget_window(window: &WindowId) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pinned_buttons_leave_a_fade_until_the_last_tab_is_visible() {
+        use crate::sidebar::strip_modes::{EVEN_CHIP_MIN, STRIP_COUNT_BOX};
+        use crate::sidebar::strip_motion::edge_strength;
+        for menu in [false, true] {
+            for count in [0.0, STRIP_COUNT_BOX + GAP] {
+                let buttons = new_tab_room(menu) + count;
+                for page in (320..=1600).step_by(8) {
+                    let viewport = reveal_viewport(page as f32, true, buttons);
+                    for tabs in 1..=32 {
+                        let end = tabs as f32 * (EVEN_CHIP_MIN + GAP) - GAP;
+                        let last = (end - viewport).max(0.0);
+                        for offset in [
+                            0.0,
+                            (last - STRIP_COUNT_BOX).max(0.0),
+                            (last - 0.5).max(0.0),
+                            last,
+                        ] {
+                            assert_eq!(
+                                edge_strength(offset, viewport, end, None).1 > 0.0,
+                                end > offset + page as f32 - buttons
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn measured_strip_widths_stay_bounded_however_many_names_were_shown() {

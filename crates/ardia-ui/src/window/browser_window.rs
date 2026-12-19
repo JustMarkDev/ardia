@@ -5498,7 +5498,7 @@ impl BrowserWindowView {
         self.overlays.close_history_of(active_id.as_ref());
         self.overlays
             .place_history(crate::window::page_overlays::HistoryPlacement::of(&layout));
-        let pane_overlay = active_id
+        let mut pane_overlay = active_id
             .as_ref()
             .map(|tab| self.host.page_overlay(tab))
             .unwrap_or_default();
@@ -5713,11 +5713,12 @@ impl BrowserWindowView {
             });
         }
         self.overlay_state.sidebar_editor_open = sidebar_editor_open;
-        let modal_occludes = self.confirm_close
-            || self.host.extension_install(&self.window_id).is_some()
-            || self.host.pin_dialog_open(&self.window_id)
-            || crate::sidebar::tab_switcher::is_open(key)
-            || sidebar_editor_open;
+        let install = self.host.extension_install(&self.window_id);
+        let pin_open = self.host.pin_dialog_open(&self.window_id);
+        let window_dialog = self.confirm_close || install.is_some() || pin_open;
+        pane_overlay.unresponsive &= !window_dialog;
+        let modal_occludes =
+            window_dialog || crate::sidebar::tab_switcher::is_open(key) || sidebar_editor_open;
         let overlay_occludes = catcher_occludes
             || command_bar_open
             || modal_occludes
@@ -5859,26 +5860,28 @@ impl BrowserWindowView {
             .filter(|_| !page_full)
             .and_then(|peek| state.tab(peek.tab_id.as_str()).cloned());
         let peek_shown = peek_tab.as_ref().and_then(|_| self.peek_shown(cx));
-        let wants_native = matches!(
+        let presentation = crate::native_popover::present(
+            &mut self.native_popovers,
+            &chrome,
             popover.as_ref(),
-            Some(Popover::SiteControls | Popover::Downloads)
+            crate::native_popover::Surface {
+                site: &self.site,
+                tab: active.as_ref().map(|tab| -> &Tab { tab }),
+                page,
+                sidebar_toggle,
+            },
+            window,
+            cx,
         );
-        let native_host =
-            self.host.native_popovers() && (!wants_native || self.host.prepare_native_popovers());
-        let native_popover = native_host
-            .then(|| popover.clone())
-            .flatten()
-            .filter(|popover| matches!(popover, Popover::SiteControls | Popover::Downloads));
         let site_panels = crate::popovers::closing::site_panels(
             self.window_id.as_str(),
-            popover
-                .as_ref()
-                .filter(|popover| native_popover.as_ref() != Some(*popover)),
+            presentation.gpui,
+            matches!(presentation.immediate, Some(Popover::SiteControls)),
             crate::sidebar::motion_clock::now_in(cx),
             window,
         );
         let downloads_now = crate::sidebar::motion_clock::now();
-        let downloads_open = matches!(popover, Some(Popover::Downloads)) && !native_host;
+        let downloads_open = matches!(presentation.gpui, Some(Popover::Downloads));
         self.downloads_motion.update(
             downloads_open,
             &state,
@@ -5886,24 +5889,12 @@ impl BrowserWindowView {
             window.is_window_active(),
             downloads_now,
         );
+        if matches!(presentation.immediate, Some(Popover::Downloads)) {
+            self.downloads_motion.settle_panel();
+        }
         let downloads_appear = self.downloads_motion.appear(downloads_now);
         if self.downloads_motion.running(downloads_now) {
             window.request_animation_frame();
-        }
-        if native_host {
-            crate::native_popover::present(
-                &mut self.native_popovers,
-                &chrome,
-                native_popover,
-                crate::native_popover::Surface {
-                    site: &self.site,
-                    tab: active.as_ref().map(|tab| -> &Tab { tab }),
-                    page,
-                    sidebar_toggle,
-                },
-                window,
-                cx,
-            );
         }
         let find_target = self.find_target().map(|tab| tab.id.clone());
         let find_plate = crate::window::caption_buttons::page_corner_plate(&layout);
@@ -5975,7 +5966,8 @@ impl BrowserWindowView {
                 crate::site::render::closes_on_outside_press(popover, self.site.zoom_bubble)
             });
         let history_buttons = {
-            let centers = crate::content::toolbar::icon_centers(sidebar_toggle);
+            let centers = ardia_theme::layout::toolbar::row(state.settings.compact_toolbar)
+                .icon_centers(sidebar_toggle);
             [centers[1], centers[2]]
         };
         let menu = self.ui.menu.clone();
@@ -6409,7 +6401,7 @@ impl BrowserWindowView {
                 },
             )
             .when_some(
-                self.host.extension_install(&self.window_id),
+                install.filter(|_| !self.confirm_close && !pin_open),
                 |this, install| {
                     this.child(
                         deferred(gpui::hot_call!(
@@ -6421,7 +6413,7 @@ impl BrowserWindowView {
                     )
                 },
             )
-            .when(self.host.pin_dialog_open(&self.window_id), |this| {
+            .when(pin_open && !self.confirm_close, |this| {
                 let list = self.host.extensions(&self.window_id);
                 this.child(
                     deferred(gpui::hot_call!(

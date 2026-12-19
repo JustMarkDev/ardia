@@ -70,18 +70,21 @@ pub enum GhostArt {
         side: f32,
         palette: crate::sidebar::group_list::FolderPalette,
     },
-    Mosaic(Vec<Vec<Favicon>>),
+    Mosaic {
+        rows: Vec<Vec<Favicon>>,
+        scale: DeviceScale,
+    },
     Panes(crate::sidebar::split_rules::GhostPanes),
 }
 
-pub(super) fn ghost_icon(ghost: &Ghost, tile: bool) -> AnyElement {
+pub(super) fn ghost_icon(ghost: &Ghost, tile: bool, height: f32) -> AnyElement {
     match &ghost.art {
         Some(GhostArt::Folder { id, side, palette }) => {
             crate::sidebar::group_list::folder_art(id.clone(), false, *side, *palette)
                 .into_any_element()
         }
-        Some(GhostArt::Mosaic(rows)) if tile => {
-            let cell = crate::sidebar::folders::MOSAIC_CELL;
+        Some(GhostArt::Mosaic { rows, scale }) if tile => {
+            let cell = crate::sidebar::folders::mosaic_cell(height, *scale);
             div()
                 .size_full()
                 .flex()
@@ -254,7 +257,7 @@ pub fn ghost_face(
                 .when(tile, |d| d.justify_center())
                 .when(labelled, |d| {
                     d.pl(px(sidebar::ROW_CONTENT_LEFT))
-                        .pr(px(sidebar::ROW_TRAILING))
+                        .pr(px(row_look::close_inset()))
                         .gap(px(row_look::SPACE_M))
                 })
                 .when_some(panes, |d, panes| {
@@ -269,7 +272,7 @@ pub fn ghost_face(
                         DRAG_GHOST_BORDER,
                     ))
                 })
-                .when(tile || labelled, |d| d.child(ghost_icon(ghost, tile)))
+                .when(tile || labelled, |d| d.child(ghost_icon(ghost, tile, h)))
                 .when(labelled, |d| {
                     d.child(
                         fade_label(ghost.title.clone(), ink, ghost.title_size)

@@ -1,6 +1,7 @@
 mod command_bar;
 mod containers;
 mod copy_url;
+mod design_review;
 mod drag_and_drop;
 mod edge_reveal;
 mod favicons;
@@ -280,6 +281,7 @@ pub fn main() {
         return;
     }
     let films: &[(&str, fn())] = &[
+        ("design-review", design_review::shoot),
         (
             "favicon-contrast",
             favicons::shoot_favicon_contrast_on_dark_and_tinted_sidebars,

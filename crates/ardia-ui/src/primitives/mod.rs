@@ -31,6 +31,7 @@ pub mod shapes;
 pub mod sheets;
 pub mod site_icons;
 pub mod steady_weight;
+pub(crate) mod suggestion;
 pub mod symbol_glyphs;
 pub mod text_editing;
 pub mod text_input;

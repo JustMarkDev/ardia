@@ -214,8 +214,9 @@ fn icon_picker_searches_and_sets_the_profile_icon(cx: &mut TestAppContext) {
         people(&browser, cx, |layer| layer.picking_for().cloned()),
         Some(id.clone())
     );
-    assert!(browser.bounds(cx, "icon-picker").is_some());
-    assert!(browser.bounds(cx, "icon-grid").is_some());
+    let panel = browser.drawn(cx, "icon-picker");
+    let grid = browser.drawn(cx, "icon-grid");
+    assert_eq!(grid.left() - panel.left(), panel.right() - grid.right());
     browser.typed(cx, "rocket");
     browser.keys(cx, "enter");
     assert_eq!(

@@ -11,7 +11,7 @@ impl BadgeShape {
     pub fn corner(self, height: f32) -> f32 {
         match self {
             BadgeShape::Capsule => capsule(height),
-            BadgeShape::Tag => radius::badge(),
+            BadgeShape::Tag => badge_corner(height),
         }
     }
 }

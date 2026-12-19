@@ -569,12 +569,6 @@ impl CommandPanel {
         }
     }
 
-    pub fn selected_index(&self) -> usize {
-        self.selected
-            .unwrap_or(0)
-            .min(self.result.items.len().saturating_sub(1))
-    }
-
     pub fn previewing(&self) -> bool {
         self.selected_index() > 0 && !self.idle()
     }
@@ -1140,16 +1134,21 @@ impl CommandPanel {
                 scope_from: &self.scope_from,
             },
         );
-        match key {
-            Some(SiteSearchKey::Enter { scope, from }) => {
+        match (key, self.chosen()) {
+            (Some(SiteSearchKey::Enter { scope, from }), _) => {
                 self.enter_scope(state, window, scope, from, now, cx)
             }
-            Some(SiteSearchKey::Accept { text }) => {
+            (Some(SiteSearchKey::Accept { text }), _) => {
                 self.typed = text;
                 self.completion.clear();
                 self.rebuild(state, window, true, now, cx);
             }
-            Some(SiteSearchKey::Leave { .. }) | None => self.move_by(1, cx),
+            (None, Some(Suggestion::Page { url, .. }))
+                if url != &self.typed && !is_bookmarklet(url) =>
+            {
+                self.leave_scope(state, window, Some(url.clone()), now, cx);
+            }
+            _ => self.move_by(1, cx),
         }
     }
 

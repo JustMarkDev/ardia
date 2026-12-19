@@ -219,10 +219,12 @@ impl ChromeLayout {
     }
 
     pub fn sidebar_peek_radius(&self) -> f32 {
-        self.frame
-            .peek
-            .radius
-            .max(ardia_theme::tokens::radius::CONTROL)
+        let gap = self.frame.peek;
+        if gap.left == self.frame.inset {
+            self.frame.radius
+        } else {
+            gap.radius.max(ardia_theme::tokens::radius::CONTROL)
+        }
     }
 
     pub fn resting_peek(&self) -> Rect {

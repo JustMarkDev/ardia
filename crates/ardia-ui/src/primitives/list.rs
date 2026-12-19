@@ -277,6 +277,31 @@ impl ListRow {
         self
     }
 
+    pub(crate) fn panel_footer(self, tucked: bool) -> Self {
+        self.height(panel::ROW_HEIGHT)
+            .density(ListRowDensity::Panel)
+            .when(tucked, |row| row.corner(panel::footer_radius()))
+            .gap(px(0.))
+    }
+
+    pub(crate) fn trailing_icon_layout(
+        self,
+        height: f32,
+        leading: f32,
+        button: ardia_theme::tokens::IconButtonSize,
+    ) -> Self {
+        let inset = ardia_theme::tokens::centered_inset(height, button.box_size);
+        let vertical = if self.density == ListRowDensity::Panel {
+            0.0
+        } else {
+            inset
+        };
+        self.height(height)
+            .pl(px(leading))
+            .pr(px(inset))
+            .py(px(vertical))
+    }
+
     pub fn expanded(mut self, expanded: bool) -> Self {
         self.expanded = Some(expanded);
         self

@@ -127,6 +127,24 @@ fn tab_reaches_every_shared_button_and_enter_or_space_presses_it(cx: &mut TestAp
             1,
             "the focused {name} draws exactly one focus ring"
         );
+        if matches!(name, "close" | "stepper") {
+            let ring = visual.debug_bounds("focus-ring").expect("focus ring");
+            visual.update(|window, _| {
+                let scale = window.scale_factor();
+                let near = |a: f32, b: gpui::Pixels| (a / scale - f32::from(b)).abs() < 0.75;
+                assert!(
+                    window.rendered_scene().quads.iter().any(|quad| {
+                        near(quad.bounds.origin.x.0, ring.origin.x)
+                            && near(quad.bounds.origin.y.0, ring.origin.y)
+                            && near(quad.bounds.size.width.0, ring.size.width)
+                            && near(quad.bounds.size.height.0, ring.size.height)
+                            && quad.corner_radii.top_left.0 / scale
+                                == radius::control() + FOCUS_RING_WIDTH
+                    }),
+                    "{name} focus follows the control corner"
+                );
+            });
+        }
         press(&mut visual, if step % 2 == 0 { "enter" } else { "space" });
         assert_eq!(
             presses.borrow().last().copied(),

@@ -68,7 +68,7 @@ fn a_dev_token_edit_lands_on_the_next_frame(cx: &mut TestAppContext) {
     );
 
     ardia_theme::dev_tokens::apply_json(&format!(
-        r##"{{"metrics.row_height": {ROW_HEIGHT}, "colors": {{"accent": "#FF0000"}}}}"##
+        r##"{{"metrics.row_height": {ROW_HEIGHT}, "radius.chrome": 6, "radius.pinned": 15, "colors": {{"accent": "#FF0000"}}}}"##
     ))
     .expect("the dev tokens apply");
     cx.update(|cx| cx.hot_reload_windows());
@@ -76,6 +76,13 @@ fn a_dev_token_edit_lands_on_the_next_frame(cx: &mut TestAppContext) {
     let after = VisualTestContext::from_window(b.handle.into(), cx)
         .debug_bounds(row)
         .expect("the row is drawn on the reloaded frame");
+    assert_eq!(crate::sidebar::row_look::chrome_radius(), 6.0);
+    assert_eq!(crate::sidebar::row_look::close_radius(), 3.0);
+    assert_eq!(crate::sidebar::strip_layout::tab_radius(), 6.0);
+    assert_eq!(
+        crate::sidebar::tile_transition::sidebar_frame(52.0).radius,
+        15.0
+    );
     ardia_theme::dev_tokens::reset();
 
     assert_eq!(f32::from(after.size.height), ROW_HEIGHT);

@@ -159,19 +159,25 @@ pub fn liquid_glass_shell(corner: f32, tint: gpui::Hsla) -> Div {
 }
 
 fn panel_layer(corner: f32, tint: Rgba) -> Div {
-    div()
-        .rounded(px(corner))
+    panel_underlay(div().rounded(px(corner)), corner, tint)
+}
+
+pub(super) fn panel_shadow<E: Styled>(element: E) -> E {
+    element
         .shadow(glass_shadow(GlassShadowSize::Panel))
         .shadow_outside_only()
-        .child(
-            liquid_glass()
-                .id(PANEL_GLASS_ID)
-                .absolute()
-                .inset_0()
-                .rounded(px(corner))
-                .style(LiquidGlassStyle::Regular)
-                .tint(tint),
-        )
+}
+
+pub(super) fn panel_underlay<E: Styled + ParentElement>(element: E, corner: f32, tint: Rgba) -> E {
+    panel_shadow(element).child(
+        liquid_glass()
+            .id(PANEL_GLASS_ID)
+            .absolute()
+            .inset_0()
+            .rounded(px(corner))
+            .style(LiquidGlassStyle::Regular)
+            .tint(tint),
+    )
 }
 
 pub fn glass_surface_styled(

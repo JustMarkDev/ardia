@@ -1,3 +1,8 @@
+mod mosaic;
+pub use mosaic::folder_mosaic;
+pub(crate) use mosaic::mosaic;
+pub(super) use mosaic::mosaic_cell;
+
 use crate::primitives::controls::TabControl;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -20,6 +25,7 @@ use crate::primitives::tokens::{radius, space, type_size};
 use crate::scale::{points, px};
 use crate::sidebar::drag_motion::{ROOM_OMEGA, Slide};
 use crate::sidebar::motion_clock;
+use crate::sidebar::pinned_grid::DeviceScale;
 use crate::sidebar::tab_row::row_id;
 use crate::sidebar::{member_icon, row_look};
 use crate::window::chrome::Chrome;
@@ -66,12 +72,13 @@ pub(super) fn folder_ghost(
     members: &[Arc<Tab>],
 ) -> Vec<TabId> {
     ghost.title = SharedString::from(folder_label(folder));
-    ghost.art = Some(crate::sidebar::drag::GhostArt::Mosaic(
-        mosaic_rows(members)
+    ghost.art = Some(crate::sidebar::drag::GhostArt::Mosaic {
+        scale: DeviceScale::of(c),
+        rows: mosaic_rows(members)
             .into_iter()
             .map(|row| row.iter().map(|t| c.tile_favicon(t)).collect())
             .collect(),
-    ));
+    });
     members.iter().map(|tab| tab.id.clone()).collect()
 }
 
@@ -153,51 +160,6 @@ pub fn mosaic_rows<T>(members: &[T]) -> Vec<&[T]> {
 pub fn shown_folder_tab(c: &Chrome, members: &[Arc<Tab>]) -> Option<Arc<Tab>> {
     let active = c.active?;
     members.iter().find(|t| t.id == active.id).cloned()
-}
-
-pub fn folder_mosaic(c: &Chrome, members: &[Arc<Tab>], width: f32) -> AnyElement {
-    mosaic(members, width, |tab| {
-        div()
-            .debug_selector({
-                let id = tab.id.clone();
-                move || format!("folder-mosaic-icon:{}", id.as_str())
-            })
-            .child(member_icon::member_icon(
-                c,
-                tab,
-                row_look::row_marks(c.state, tab),
-                MOSAIC_CELL,
-            ))
-    })
-}
-
-pub(crate) fn mosaic<T, G: IntoElement>(
-    members: &[T],
-    width: f32,
-    glyph: impl Fn(&T) -> G,
-) -> AnyElement {
-    div()
-        .w(px(width))
-        .h(px(sidebar::pinned_tile_height()))
-        .flex()
-        .flex_col()
-        .justify_around()
-        .children(mosaic_rows(members).into_iter().map(|row| {
-            div()
-                .flex()
-                .items_center()
-                .justify_around()
-                .children(row.iter().map(|member| {
-                    div()
-                        .flex_none()
-                        .size(px(MOSAIC_CELL))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(glyph(member))
-                }))
-        }))
-        .into_any_element()
 }
 
 pub fn folder_badge(color: gpui::Hsla) -> AnyElement {
@@ -690,6 +652,38 @@ mod tests {
                 assert_eq!(folder_label(folder), "Folder");
             }
             TileCell::Tab(_) => panic!("expected a folder"),
+        }
+    }
+
+    #[test]
+    fn two_mosaic_rows_fit_inside_the_open_folder_border() {
+        for pinned_height in 28..=72 {
+            for size in ardia_theme::SidebarTextSize::all() {
+                let metrics = ardia_theme::theme_look::LookMetrics {
+                    row_height: sidebar::ROW_HEIGHT,
+                    row_gap: sidebar::ROW_GAP,
+                    pinned_height: pinned_height as f32,
+                };
+                let height = sidebar::RowMetrics::of_with(Some(metrics), false, size).pinned_height;
+                for backing in [1.0, 2.0, 3.0] {
+                    for percent in (80..=150).step_by(5) {
+                        let scale = DeviceScale {
+                            interface: percent as f32 / 100.0,
+                            backing,
+                        };
+                        let cell = scale.drawn_pixels(mosaic_cell(height, scale));
+                        let border = scale.drawn_pixels(1.0).max(1.0);
+                        let available = scale.drawn_pixels(height) - 2.0 * border;
+                        assert_eq!(
+                            cell,
+                            scale
+                                .drawn_pixels(MOSAIC_CELL)
+                                .min((available / 2.0).floor()),
+                            "{height} {scale:?}"
+                        );
+                    }
+                }
+            }
         }
     }
 

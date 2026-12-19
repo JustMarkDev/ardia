@@ -2,7 +2,7 @@ use ardia_state::windows::Popover;
 use ardia_theme::tokens::opacity::TINT_BLEND;
 use gpui::{AnyElement, MouseButton, ParentElement, div, prelude::*};
 
-use super::{DOWNLOADS_GLYPH, DOWNLOADS_RADIUS, DOWNLOADS_SIZE, toggle_downloads_panel};
+use super::{DOWNLOADS_GLYPH, DOWNLOADS_SIZE, toggle_downloads_panel};
 use crate::content::find_bar::with_shortcut;
 use crate::keybindings::hint;
 use crate::msg::{MenuTarget, Msg};
@@ -22,7 +22,7 @@ pub fn downloads_button(c: &Chrome, spot: ButtonSpot) -> AnyElement {
         "downloads-button",
         "Downloads",
         DOWNLOADS_SIZE,
-        DOWNLOADS_RADIUS,
+        ardia_theme::tokens::radius::toolbar(),
         open,
         &p,
     )

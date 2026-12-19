@@ -40,7 +40,9 @@ fn the_sidebar_address_field_takes_the_tab_corner_setting(cx: &mut TestAppContex
     for (chosen, field, button) in [
         (Value::Null, 10.0, 5.0),
         (json!(0), 0.0, 0.0),
+        (json!(4), 4.0, 2.0),
         (json!(16), 16.0, 11.0),
+        (json!(20), 17.0, 12.0),
         (Value::Null, 10.0, 5.0),
     ] {
         set(cx, "tabCornerRadius", chosen.clone());

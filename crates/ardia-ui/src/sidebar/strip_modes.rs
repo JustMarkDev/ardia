@@ -11,7 +11,6 @@ use crate::primitives::controls::{IconButton, TabControl, tooltip};
 use crate::primitives::icons::Icon;
 use crate::primitives::theme_bridge::hsla;
 use crate::scale::px;
-use crate::sidebar::row_look::concentric;
 use crate::sidebar::strip_layout::*;
 use crate::window::chrome::{Chrome, tab_title};
 
@@ -601,7 +600,7 @@ pub fn strip_count(c: &Chrome, left: usize, right: usize) -> AnyElement {
         hint,
     );
     let emit = c.emit.clone();
-    let radius = concentric(tab_radius(), (ITEM_HEIGHT - COUNT_HEIGHT) / 2.0);
+    let radius = strip_control_radius(COUNT_HEIGHT);
     let label = format!("{hidden} tabs out of view");
     TabControl::action("strip-tab-count", label, ITEM_HEIGHT, 0.)
         .debug_selector(|| "strip-tab-count".into())
@@ -639,7 +638,7 @@ pub fn edge_playing(c: &Chrome, tab: &TabId, side: Side) -> AnyElement {
         .unwrap_or_default();
     let emit = c.emit.clone();
     let target = tab.clone();
-    let radius = concentric(tab_radius(), (ITEM_HEIGHT - EDGE_PLAYING_BOX) / 2.0);
+    let radius = strip_control_radius(EDGE_PLAYING_BOX);
     let base = div()
         .id("strip-edge-playing")
         .debug_selector(|| "strip-edge-playing".into())

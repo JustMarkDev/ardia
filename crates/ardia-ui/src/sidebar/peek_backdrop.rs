@@ -77,6 +77,15 @@ impl RenderOnce for SidebarBackdrop {
             backdrop.layers,
             fallback.under,
         )
+        .when(window.composites_visual_effects(), |panel| {
+            let x = self.panel.x + self.panel.w / 2.0;
+            let colour = |y| fallback.color_at(self.window, [x, y]);
+            panel.bg(gpui::linear_gradient(
+                180.0,
+                gpui::linear_color_stop(colour(self.panel.y), 0.0),
+                gpui::linear_color_stop(colour(self.panel.bottom()), 1.0),
+            ))
+        })
         .children(self.painted.map(|painted| panel_element(painted, radius)))
     }
 }

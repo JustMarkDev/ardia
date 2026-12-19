@@ -488,7 +488,9 @@ fn the_downloads_arrow_shows_the_panel_glass_inside_its_triangle(cx: &mut TestAp
 
 const ARROW_TIP_INSET: f32 = 6.0;
 
-fn arrow_triangle(browser: &Browser, cx: &mut TestAppContext) -> ([f32; 4], [[f32; 2]; 3]) {
+type ArrowTriangle = ([f32; 4], [[f32; 2]; 3]);
+
+fn arrow_triangle(browser: &Browser, cx: &mut TestAppContext) -> Option<ArrowTriangle> {
     cx.in_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
@@ -513,7 +515,6 @@ fn arrow_triangle(browser: &Browser, cx: &mut TestAppContext) -> ([f32; 4], [[f3
                     .filter_map(|region| Some((frame(region.bounds), region.triangle?))),
             )
             .next()
-            .expect("the open Downloads panel draws its arrow")
     })
 }
 
@@ -523,7 +524,8 @@ fn assert_the_arrow_points_at_the_button_clear_of_the_corners(
 ) {
     let button = browser.drawn(cx, "downloads-button");
     let panel = browser.drawn(cx, "downloads-popover");
-    let ([frame_x, _, frame_w, _], corners) = arrow_triangle(browser, cx);
+    let ([frame_x, _, frame_w, _], corners) =
+        arrow_triangle(browser, cx).expect("centered pointer");
     let xs = corners.map(|[u, _]| frame_x + frame_w * u);
     let tip = xs[1];
     let (x, w) = (xs[0], xs[2] - xs[0]);
@@ -552,21 +554,81 @@ fn assert_the_arrow_points_at_the_button_clear_of_the_corners(
 }
 
 #[gpui::test]
-fn the_footer_downloads_arrow_points_at_its_button_clear_of_the_corner(cx: &mut TestAppContext) {
-    let browser = Browser::open(cx);
-    browser.patch(
-        cx,
-        ardia_state::settings::SettingsPatch::new().set("addressBar", "sidebar"),
-    );
-    browser.redraw(cx);
-    let mut visual = browser.visual(cx);
-    visual.set_composites_visual_effects(true);
-    crate::look::note_liquid_glass_available(false);
-    let _clock = SteppedClock::start();
-    open_downloads_as_a_download_does(&browser, cx);
-    crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(150));
-    browser.redraw(cx);
-    assert_the_arrow_points_at_the_button_clear_of_the_corners(&browser, cx);
+fn downloads_at_the_window_corner_keep_their_rounded_edge(cx: &mut TestAppContext) {
+    use crate::host::UiHost;
+    for native in [false, true] {
+        let browser = Browser::open_with(cx, |host| {
+            let window = host
+                .store()
+                .snapshot()
+                .windows
+                .keys()
+                .next()
+                .unwrap()
+                .clone();
+            host.dispatch(ardia_state::Action::SetWindowFrame {
+                window,
+                frame: Some(ardia_state::model::Frame::new(0.0, 0.0, 1280.0, 800.0)),
+                maximized: false,
+                fitted: false,
+            });
+        });
+        browser.host.set_native_popovers(native);
+        browser.patch(
+            cx,
+            ardia_state::settings::SettingsPatch::new().set("addressBar", "sidebar"),
+        );
+        browser.redraw(cx);
+        let mut visual = browser.visual(cx);
+        visual.set_composites_visual_effects(true);
+        crate::look::note_liquid_glass_available(false);
+        let _clock = SteppedClock::start();
+        open_downloads_as_a_download_does(&browser, cx);
+        crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(150));
+        browser.redraw(cx);
+        let button = browser.drawn(cx, "downloads-button");
+        let panel = browser.drawn(cx, "downloads-popover");
+        let footer = browser.drawn(cx, "downloads-view-all");
+        for inset in [
+            footer.left() - panel.left(),
+            panel.right() - footer.right(),
+            panel.bottom() - footer.bottom(),
+        ] {
+            assert!(
+                (f32::from(inset) - ardia_theme::layout::panel::ROW_INSET).abs() <= 0.5,
+                "unexpected footer inset {inset:?}"
+            );
+        }
+        assert!(arrow_triangle(&browser, cx).is_none());
+        assert!(panel.left() <= button.center().x && panel.right() >= button.center().x);
+        assert!(
+            (f32::from(button.top() - panel.bottom()) - ardia_theme::layout::panel::ROW_INSET)
+                .abs()
+                <= 0.5
+        );
+        assert!(
+            !browser
+                .host
+                .calls()
+                .iter()
+                .any(|call| matches!(call, HostCall::ShowPopover(_)))
+        );
+        if native {
+            for (address_bar, fallback) in [("toolbar", false), ("sidebar", true)] {
+                browser.patch(
+                    cx,
+                    ardia_state::settings::SettingsPatch::new().set("addressBar", address_bar),
+                );
+                browser.redraw(cx);
+                assert_eq!(popover(&browser), Some(Popover::Downloads));
+                assert_eq!(browser.bounds(cx, "downloads-popover").is_some(), fallback);
+                assert_eq!(
+                    browser.view(cx, |view| view.native_popovers.is_open()),
+                    !fallback
+                );
+            }
+        }
+    }
 }
 
 #[gpui::test]
@@ -583,9 +645,7 @@ fn the_header_downloads_arrow_points_at_its_button_clear_of_the_corner(cx: &mut 
 }
 
 #[gpui::test]
-fn the_right_sidebar_downloads_arrow_points_at_its_button_clear_of_the_corner(
-    cx: &mut TestAppContext,
-) {
+fn the_right_sidebar_downloads_panel_preserves_the_corner_near_the_button(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     browser.patch(
         cx,
@@ -599,7 +659,14 @@ fn the_right_sidebar_downloads_arrow_points_at_its_button_clear_of_the_corner(
     open_downloads_as_a_download_does(&browser, cx);
     crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(150));
     browser.redraw(cx);
-    assert_the_arrow_points_at_the_button_clear_of_the_corners(&browser, cx);
+    let button = browser.drawn(cx, "downloads-button");
+    let panel = browser.drawn(cx, "downloads-popover");
+    assert!(arrow_triangle(&browser, cx).is_none());
+    assert!(panel.left() <= button.center().x && panel.right() >= button.center().x);
+    assert!(
+        (f32::from(panel.top() - button.bottom()) - ardia_theme::layout::panel::ROW_INSET).abs()
+            <= 0.5
+    );
 }
 
 struct DrawnAsLinux;
@@ -619,7 +686,8 @@ impl Drop for DrawnAsLinux {
 
 fn assert_the_arrow_touches_the_button(browser: &Browser, cx: &mut TestAppContext, case: &str) {
     let button = browser.drawn(cx, "downloads-button");
-    let ([frame_x, frame_y, frame_w, frame_h], corners) = arrow_triangle(browser, cx);
+    let ([frame_x, frame_y, frame_w, frame_h], corners) =
+        arrow_triangle(browser, cx).expect("centered pointer");
     let [u, v] = corners[1];
     let (tip_x, tip_y) = (frame_x + frame_w * u, frame_y + frame_h * v);
     let centre = f32::from(button.center().x);

@@ -339,8 +339,10 @@ fn find_steps_only_on_enter_and_reopens_from_find_next(cx: &mut TestAppContext) 
     assert_eq!(h.find_of(&tab).active, 1);
     h.keys("enter");
     assert_eq!(h.find_of(&tab).active, 2);
-    let w = h.bounds("find-bar").expect("bar").size.width;
-    assert_eq!(w, px(crate::content::find_bar::FIND_WIDTH));
+    let bar = h.bounds("find-bar").expect("bar");
+    assert_eq!(bar.size.width, px(crate::content::find_bar::FIND_WIDTH));
+    let close = h.bounds("find-close").expect("close");
+    assert_eq!(bar.right() - close.right(), close.top() - bar.top());
 }
 
 fn check_find_controls(h: &mut Harness<'_>) {

@@ -47,7 +47,6 @@ pub use pane::{
 };
 
 pub const FIELD_TEXT_LEFT: f32 = space::M;
-pub const FIELD_TRAILING_INSET: f32 = ardia_theme::tokens::space::XS;
 pub const FIELD_GLYPH: f32 = 13.0;
 pub const LOCK_LEFT: f32 = 7.0;
 pub const LOCK_WIDTH: f32 = 18.0;
@@ -944,7 +943,7 @@ fn address(
             radius: row.field_radius,
         })
         .children(edge_motion::collapsing_badges(
-            badges.elements(c, tab, *ink, row.field, LOCK_LEFT),
+            badges.elements(c, tab, *ink, row.field, LOCK_LEFT, row.field_button_radius),
             incognito,
             shown.lock,
         ))
@@ -962,7 +961,7 @@ fn address(
             div()
                 .id("url-field-buttons")
                 .flex_none()
-                .mr(px(FIELD_TRAILING_INSET))
+                .mr(px(row.field_button_inset()))
                 .flex()
                 .items_center()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -1222,10 +1221,7 @@ fn action_button(
 }
 
 pub fn sidebar_field_row() -> toolbar::ToolbarRow {
-    let radius = crate::sidebar::row_look::concentric(
-        crate::sidebar::row_look::chrome_radius(),
-        crate::sidebar::FIELD_CONTROL_INSET,
-    );
+    let radius = crate::sidebar::field_control_radius();
     toolbar::ToolbarRow {
         button_radius: radius,
         field_button: crate::sidebar::FIELD_CONTROL_BOX,
@@ -1330,7 +1326,7 @@ pub fn plan(
     casting: bool,
     actions: usize,
 ) -> ToolbarPlan {
-    let field_left = breadcrumb_x(sidebar_toggle) - FIELD_TEXT_LEFT;
+    let field_left = row.field_left(sidebar_toggle);
     let alone = trailing_layout(row, 0, card_radius);
     let room = card_width - field_left - FIELD_MIN_WIDTH - alone.items_right - alone.field_right;
     let needed = minimum_slots(casting, actions);
@@ -1373,25 +1369,6 @@ pub fn toolbar_update_fit(
         Some(crate::sidebar::update_button::Fit::Icon)
     } else {
         None
-    }
-}
-
-pub fn icon_centers(sidebar_toggle: bool) -> [f32; 4] {
-    let centers = toolbar::ICON_CENTERS;
-    if sidebar_toggle {
-        centers
-    } else {
-        let shift = centers[1] - centers[0];
-        centers.map(|center| center - shift)
-    }
-}
-
-pub fn breadcrumb_x(sidebar_toggle: bool) -> f32 {
-    let centers = toolbar::ICON_CENTERS;
-    if sidebar_toggle {
-        toolbar::BREADCRUMB_X
-    } else {
-        toolbar::BREADCRUMB_X - (centers[1] - centers[0])
     }
 }
 
@@ -1619,7 +1596,7 @@ fn stock_pane_bar(
     offset: f32,
     right: Option<window_menu::ToolbarRight>,
 ) -> AnyElement {
-    let row = toolbar::row(c.state.settings.compact_toolbar);
+    let row = &toolbar::themed_row(c.state.settings.compact_toolbar);
     let ink = ink_for(c, pane.tab.map(|t| t.as_ref()));
     let bar = Bar {
         c,
@@ -1660,7 +1637,7 @@ fn stock_pane_bar(
         shown_actions,
     );
     if sidebar_toggle {
-        plan.slide_toggle(drift);
+        plan.slide_toggle(row, drift);
     }
     let window_id = c.window.id.as_str();
     if !pane.in_split {
@@ -1694,11 +1671,13 @@ fn stock_pane_bar(
         }
     }
     let shift = if sidebar_toggle {
-        drift.min(pane::toggle_pitch())
+        drift.min(row.button_pitch())
     } else {
         0.0
     };
-    let centers = icon_centers(sidebar_toggle).map(|center| center - shift);
+    let centers = row
+        .icon_centers(sidebar_toggle)
+        .map(|center| center - shift);
     let toggle_center = toolbar::ICON_CENTERS[0] - drift;
     let extension_new_tab = c.shows_extension_new_tab_page(tab);
     let tabs_shown = c.layout.sidebar.is_some() || c.layout.strip.is_some();
@@ -2484,9 +2463,45 @@ mod tests {
     }
 
     #[test]
+    fn unfolded_toolbar_uses_one_gap_across_navigation_field_and_extensions() {
+        for row in [&toolbar::REGULAR, &toolbar::COMPACT] {
+            for toggle in [false, true] {
+                let centers = row.icon_centers(toggle);
+                let visible = &centers[usize::from(!toggle)..];
+                assert_eq!(visible[0], 21.);
+                for pair in visible.windows(2) {
+                    assert_eq!(pair[1] - pair[0] - row.button, row.item_gap);
+                }
+                for count in 1..=4 {
+                    let mut bar = plan(row, 800., 10., toggle, false, count);
+                    assert!(bar.navigation_left.is_none());
+                    assert_eq!(bar.items.actions, count);
+                    assert_eq!(bar.field_left - centers[3] - row.button / 2., row.item_gap);
+                    let trailing = bar.trailing;
+                    let gap = 800.
+                        - trailing.items_right
+                        - trailing.items_width
+                        - (bar.field_left + bar.field_width);
+                    assert_eq!(gap, row.item_gap);
+                    if toggle {
+                        bar.slide_toggle(row, 800.);
+                        assert_eq!(bar.field_left, row.field_left(false));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn hiding_the_sidebar_button_shifts_the_nav_left_by_one_pitch() {
-        assert_eq!(icon_centers(true), toolbar::ICON_CENTERS);
-        assert_eq!(icon_centers(false), [-13.0, 21.0, 55.0, 89.0]);
-        assert_eq!(breadcrumb_x(false), toolbar::BREADCRUMB_X - 34.0);
+        assert_eq!(toolbar::REGULAR.icon_centers(true), toolbar::ICON_CENTERS);
+        assert_eq!(
+            toolbar::REGULAR.icon_centers(false),
+            [-13.0, 21.0, 55.0, 89.0]
+        );
+        assert_eq!(
+            toolbar::REGULAR.field_left(false) + space::M,
+            toolbar::BREADCRUMB_X - 34.0
+        );
     }
 }

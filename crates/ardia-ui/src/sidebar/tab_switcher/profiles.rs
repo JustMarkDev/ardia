@@ -92,11 +92,10 @@ pub(super) fn card_badge(
     c: &Chrome,
     entry: &TabId,
     profile: &Profile,
-    dark: bool,
+    ring: gpui::Hsla,
     leading: bool,
 ) -> impl IntoElement {
     let badge_id = entry.clone();
-    let ring = hsla(ardia_theme::tokens::switcher_roles(dark).card_receded);
     div()
         .debug_selector(move || format!("switcher-profile-badge:{badge_id}"))
         .absolute()

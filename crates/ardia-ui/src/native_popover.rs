@@ -1,3 +1,5 @@
+mod style;
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -43,6 +45,14 @@ impl PopoverEvent {
             "menu" => Some(Self::Menu(id.to_owned())),
             _ => None,
         }
+    }
+}
+
+fn fits(kind: &Popover, chrome: &Chrome, window: &Window, cx: &App) -> bool {
+    match kind {
+        Popover::SiteControls => true,
+        Popover::Downloads => crate::popovers::downloads::native_pointer_fits(chrome, window, cx),
+        _ => false,
     }
 }
 
@@ -101,6 +111,7 @@ struct Envelope<'a, T: Serialize> {
     kind: &'a str,
     dark: bool,
     glass: bool,
+    style: style::PopoverStyle,
     anchor: [f32; 4],
     edge: Edge,
     body: &'a T,
@@ -118,6 +129,7 @@ pub fn envelope<T: Serialize>(
         kind,
         dark: c.p.dark,
         glass: c.look.glass,
+        style: style::PopoverStyle::new(c.p, kind),
         anchor: [
             scaled(anchor.x),
             scaled(anchor.y),
@@ -284,15 +296,29 @@ pub struct Surface<'a> {
     pub sidebar_toggle: bool,
 }
 
-pub fn present(
+pub(crate) struct Presentation<'a> {
+    pub gpui: Option<&'a Popover>,
+    pub immediate: Option<&'a Popover>,
+}
+
+pub(crate) fn present<'a>(
     state: &mut NativePopovers,
     c: &Chrome,
-    popover: Option<Popover>,
+    popover: Option<&'a Popover>,
     surface: Surface,
     window: &mut Window,
     cx: &mut App,
-) {
-    let wanted = match popover {
+) -> Presentation<'a> {
+    let was_native = state
+        .shown
+        .as_ref()
+        .is_some_and(|shown| Some(&shown.popover) == popover);
+    let native = popover.filter(|kind| {
+        c.host.native_popovers() && fits(kind, c, window, cx) && c.host.prepare_native_popovers()
+    });
+    let wait_for_owner =
+        matches!(native, Some(Popover::Downloads)) && !was_native && !window.is_window_active();
+    let wanted = match native.filter(|_| !wait_for_owner) {
         Some(Popover::SiteControls) => surface.tab.map(|tab| {
             crate::site::render::native_site_wanted(
                 c,
@@ -303,14 +329,7 @@ pub fn present(
             )
         }),
         Some(Popover::Downloads) => {
-            if !state
-                .shown
-                .as_ref()
-                .is_some_and(|shown| shown.popover == Popover::Downloads)
-            {
-                if !window.is_window_active() {
-                    return sync(state, c, None, window, cx);
-                }
+            if !was_native {
                 crate::pages::downloads::recheck_files();
             }
             Some(crate::popovers::native_downloads_wanted(c))
@@ -318,6 +337,11 @@ pub fn present(
         _ => None,
     };
     sync(state, c, wanted, window, cx);
+    let native = state.is_open() || wait_for_owner;
+    Presentation {
+        gpui: popover.filter(|_| !native),
+        immediate: popover.filter(|_| native || was_native),
+    }
 }
 
 impl BrowserWindowView {

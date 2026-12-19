@@ -45,16 +45,18 @@ final class DownloadRow: HoverRow {
 
   init(
     content: NSView, status: NSTextField, bar: NSProgressIndicator?, icon: NSImageView,
-    item: DownloadItem, verify: @escaping Verify
+    item: DownloadItem, style: PopoverStyle, rowHeight: CGFloat, verify: @escaping Verify
   ) {
     self.status = status
     self.bar = bar
     self.icon = icon
     self.item = item
     self.verify = verify
+    let trailing = item.blocked ? style.rowPadding : (rowHeight - style.buttonSide) / 2
     super.init(
-      content: content, insets: NSEdgeInsets(top: 6, left: 8, bottom: 6, right: 8),
-      radius: PopoverContent.rowRadius, highlights: true)
+      content: content, insets: NSEdgeInsets(top: 0, left: style.rowPadding, bottom: 0, right: trailing),
+      style: style, highlights: true)
+    heightAnchor.constraint(equalToConstant: rowHeight).isActive = true
   }
   required init?(coder: NSCoder) { fatalError() }
 
@@ -145,6 +147,7 @@ final class DownloadsPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
   static let rowSpacing: CGFloat = 2
   private(set) static var rowsBuiltBeforeShowing = 0
 
+  let style: PopoverStyle
   private(set) var body: DownloadsBody
   private var rows: [String: DownloadRow] = [:]
   private var structure: String
@@ -154,7 +157,11 @@ final class DownloadsPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
   let secondary: (String) -> Void
   var verify: DownloadRow.Verify = { _, reply in reply(false) }
 
-  init(body: DownloadsBody, press: @escaping (String) -> Void, secondary: @escaping (String) -> Void) {
+  init(
+    body: DownloadsBody, press: @escaping (String) -> Void, secondary: @escaping (String) -> Void,
+    style: PopoverStyle = .fallback(site: false)
+  ) {
+    self.style = style
     self.body = body
     self.press = press
     self.secondary = secondary
@@ -189,20 +196,30 @@ final class DownloadsPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
     Self.rowsBuiltBeforeShowing = 0
     let header = makeHeader()
     let list = makeList()
-    let all = ClosureButton(title: "Show All Downloads")
-    all.bezelStyle = .rounded
-    all.controlSize = .large
+    let all = FlatButton(
+      symbolName: nil, tip: "View all downloads", style: style, role: .footer)
     all.onPress = { [body = self.body, press = self.press] in press(body.all) }
-    let views: [NSView] = [header, bleeding(list, by: 8), all]
-    let stack = verticalStack(views, spacing: 12)
+    let label = makeLabel("View all downloads", color: .secondaryLabelColor)
+    let arrow = NSImageView(image: symbolImage("chevron.right", 11) ?? NSImage())
+    arrow.contentTintColor = .secondaryLabelColor
+    let content = horizontalStack([label, spacerView(), arrow])
+    all.addSubview(content)
+    NSLayoutConstraint.activate([
+      all.heightAnchor.constraint(equalToConstant: style.footerHeight),
+      content.leadingAnchor.constraint(equalTo: all.leadingAnchor, constant: style.rowPadding),
+      content.trailingAnchor.constraint(equalTo: all.trailingAnchor, constant: -style.rowPadding),
+      content.centerYAnchor.constraint(equalTo: all.centerYAnchor),
+    ])
+    let views = [header, bleeding(list, by: style.rowPadding), ruleView(), bleeding(all, by: style.rowPadding)]
+    let stack = verticalStack(views, spacing: 5)
     views.forEach { fillWidth($0, of: stack) }
     stack.setCustomSpacing(6, after: header)
-    return PopoverContent.controller(body: stack, glass: glass)
+    return PopoverContent.controller(body: stack, glass: glass, style: style, bottom: style.inset - style.rowPadding)
   }
 
   private func makeHeader() -> NSView {
     var views: [NSView] = [
-      PopoverContent.heading("Downloads"),
+      makeLabel("RECENT DOWNLOADS", size: 11, weight: .semibold, color: .secondaryLabelColor),
       spacerView(),
     ]
     if body.clearable { views.append(linkButton("Clear") { [body = self.body, press = self.press] in press(body.clear) }) }
@@ -214,7 +231,7 @@ final class DownloadsPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
     if body.items.isEmpty {
       let empty = makeLabel("No downloads yet", size: 13, color: .secondaryLabelColor)
       let host = horizontalStack([empty])
-      host.edgeInsets = NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
+      host.edgeInsets = NSEdgeInsets(top: 8, left: style.rowPadding, bottom: 8, right: style.rowPadding)
       return host
     }
     var height = -Self.rowSpacing
@@ -286,13 +303,13 @@ final class DownloadsPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
     return view
   }
 
-  private func rowButton(symbol: String, tip: String, id: String) -> ClosureButton {
-    let button = ClosureButton(image: symbolImage(symbol, 15), tip: tip)
-    button.isBordered = false
+  private func rowButton(symbol: String, tip: String, id: String) -> FlatButton {
+    let button = FlatButton(
+      symbolName: symbol, tip: tip, symbolSize: style.glyph, style: style, role: .download)
     button.contentTintColor = .secondaryLabelColor
     button.onPress = { [press = self.press] in press(id) }
-    button.translatesAutoresizingMaskIntoConstraints = false
-    button.widthAnchor.constraint(equalToConstant: 22).isActive = true
+    button.widthAnchor.constraint(equalToConstant: style.buttonSide).isActive = true
+    button.heightAnchor.constraint(equalToConstant: style.buttonSide).isActive = true
     return button
   }
 
@@ -306,8 +323,8 @@ final class DownloadsPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
     icon.translatesAutoresizingMaskIntoConstraints = false
     icon.alphaValue = item.exists ? 1 : 0.45
     NSLayoutConstraint.activate([
-      icon.widthAnchor.constraint(equalToConstant: 28),
-      icon.heightAnchor.constraint(equalToConstant: 28),
+      icon.widthAnchor.constraint(equalToConstant: style.fileIcon),
+      icon.heightAnchor.constraint(equalToConstant: style.fileIcon),
     ])
     let name = makeLabel(
       item.name, size: 13, weight: .medium, color: item.exists ? .labelColor : .secondaryLabelColor)
@@ -352,18 +369,18 @@ final class DownloadsPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
     } else if item.downloading {
       trailing = [
         rowButton(
-          symbol: item.paused ? "play.circle.fill" : "pause.circle.fill",
+          symbol: item.paused ? "play.fill" : "pause.fill",
           tip: item.paused ? "Resume" : "Pause", id: "toggle:\(item.id)"),
-        rowButton(symbol: "xmark.circle.fill", tip: "Cancel", id: "cancel:\(item.id)"),
+        rowButton(symbol: "xmark", tip: "Cancel", id: "cancel:\(item.id)"),
       ]
     } else if item.done {
       let button = rowButton(
-        symbol: "magnifyingglass.circle.fill", tip: "Show in Finder", id: "reveal:\(item.id)")
+        symbol: "magnifyingglass", tip: "Show in Finder", id: "reveal:\(item.id)")
       button.alphaValue = 0
       reveal = button
       trailing = [button]
     }
-    let controls = horizontalStack(trailing, spacing: 2)
+    let controls = horizontalStack(trailing, spacing: item.blocked ? style.tileGap : 0)
     controls.widthAnchor.constraint(equalToConstant: controls.fittingSize.width).isActive = true
     let content = NSView()
     content.translatesAutoresizingMaskIntoConstraints = false
@@ -376,20 +393,21 @@ final class DownloadsPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
       icon.centerYAnchor.constraint(equalTo: content.centerYAnchor),
       controls.trailingAnchor.constraint(equalTo: content.trailingAnchor),
       controls.centerYAnchor.constraint(equalTo: content.centerYAnchor),
-      text.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 10),
+      text.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: style.iconGap),
       text.trailingAnchor.constraint(
         lessThanOrEqualTo: trailing.isEmpty ? content.trailingAnchor : controls.leadingAnchor,
-        constant: trailing.isEmpty ? 0 : -8),
-      text.topAnchor.constraint(equalTo: content.topAnchor),
-      text.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+        constant: trailing.isEmpty ? 0 : -style.tileGap),
+      text.centerYAnchor.constraint(equalTo: content.centerYAnchor),
     ])
     let reach = text.trailingAnchor.constraint(
       equalTo: trailing.isEmpty ? content.trailingAnchor : controls.leadingAnchor,
-      constant: trailing.isEmpty ? 0 : -8)
+      constant: trailing.isEmpty ? 0 : -style.tileGap)
     reach.priority = .defaultHigh
     reach.isActive = true
+    let rowHeight = max(style.downloadHeight, ceil(text.fittingSize.height) + style.tileGap)
     let row = DownloadRow(
-      content: content, status: status, bar: bar, icon: icon, item: item, verify: verify)
+      content: content, status: status, bar: bar, icon: icon, item: item,
+      style: style, rowHeight: rowHeight, verify: verify)
     row.onHover = { hovering in reveal?.animator().alphaValue = hovering ? 1 : 0 }
     if item.done { row.onClick = { [press = self.press] in press("open:\(item.id)") } }
     row.onSecondary = { [secondary = self.secondary] in secondary("row:\(item.id)") }

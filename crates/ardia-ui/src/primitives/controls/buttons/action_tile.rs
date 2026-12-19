@@ -90,6 +90,7 @@ impl ActionTileSize {
             ActionTileSize::Stacked => radius::pinned(),
             ActionTileSize::Action | ActionTileSize::Compact => radius::control(),
         }
+        .min(radius::capsule(self.height()))
     }
 }
 
@@ -174,9 +175,16 @@ pub struct ActionTile {
     selector: Option<SharedString>,
     card: Option<TileCard>,
     glass: Option<Look>,
+    sample: Option<MaterialSample>,
     p: Palette,
     on_click: Option<ClickHandler>,
     on_context_menu: Option<ClickHandler>,
+}
+
+struct MaterialSample {
+    width: f32,
+    corner: f32,
+    layer: AnyElement,
 }
 
 struct TileCard {
@@ -204,6 +212,7 @@ impl ActionTile {
             selector: None,
             card: None,
             glass: None,
+            sample: None,
             p: *p,
             on_click: None,
             on_context_menu: None,
@@ -310,6 +319,17 @@ impl ActionTile {
 
     pub fn glass(mut self, look: &Look) -> Self {
         self.glass = look.glass.then(|| look.clone());
+        self
+    }
+
+    #[cfg(any(debug_assertions, feature = "preview"))]
+    pub(crate) fn material_sample(mut self, width: f32, corner: f32, layer: AnyElement) -> Self {
+        self.size = ActionTileSize::Stacked;
+        self.sample = Some(MaterialSample {
+            width,
+            corner,
+            layer,
+        });
         self
     }
 
@@ -464,7 +484,11 @@ impl RenderOnce for ActionTile {
         }
         let look = self.look();
         let p = self.p;
-        let corner = self.size.corner();
+        let sample = self.sample.take();
+        let corner = sample
+            .as_ref()
+            .map_or_else(|| self.size.corner(), |s| s.corner);
+        let sample_width = sample.as_ref().map(|s| s.width);
         let form = self.form;
         let handler = self.on_click.take();
         let Pressable {
@@ -492,7 +516,9 @@ impl RenderOnce for ActionTile {
             .filter(|surface| !surface.dark)
             .map(|surface| (surface.p.pinned_resting_stroke, BORDER_WIDTH))
             .or_else(|| look.outline.map(|color| (color, hairline::PANEL)));
-        let layers = if let Some(look) = glass.as_ref() {
+        let layers = if sample.is_some() {
+            Vec::new()
+        } else if let Some(look) = glass.as_ref() {
             vec![crate::primitives::glass_states::stateful_glass(
                 look,
                 corner,
@@ -525,9 +551,16 @@ impl RenderOnce for ActionTile {
             })
             .relative()
             .h(px(self.size.height()))
-            .when(form != ActionTileLabel::Inline, |this| {
-                this.w_full().min_w_0()
+            .when_some(sample_width, |this, width| {
+                this.flex_none()
+                    .w(px(width))
+                    .rounded(px(corner))
+                    .continuous_corners()
             })
+            .when(
+                sample_width.is_none() && form != ActionTileLabel::Inline,
+                |this| this.w_full().min_w_0(),
+            )
             .when(form == ActionTileLabel::Inline, |this| {
                 this.flex_none().px(px(space::M))
             })
@@ -541,7 +574,10 @@ impl RenderOnce for ActionTile {
                 this.gap(px(space::XS))
             })
             .when(interactive_tile, |this| this.cursor_pointer())
-            .when(glass.is_some(), |this| this.group(GLASS_CONTROL_GROUP))
+            .when(glass.is_some() || sample.is_some(), |this| {
+                this.group(GLASS_CONTROL_GROUP)
+            })
+            .when_some(sample, |this, material| this.child(material.layer))
             .children(layers)
             .when_some(outline, |this, (color, width)| {
                 this.child(border_layer(color, width, corner))

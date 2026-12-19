@@ -43,7 +43,7 @@ impl OnboardingWindowView {
                     text: ink.title,
                     placeholder: ink.steps,
                     caret: ink.title,
-                    selection: ink.tile_border_selected,
+                    selection: ink.p.selection,
                     ..InputStyle::default()
                 },
                 cx,

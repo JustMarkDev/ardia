@@ -6,9 +6,8 @@ use ardia_state::windows::CommandBarPlacementState;
 use ardia_state::{Action, BrowserState, WindowId};
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext, ClipboardItem, Context, Entity, FontWeight,
-    IntoElement, MouseButton, ParentElement, Render, SharedString, Styled, Subscription,
-    TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions,
-    div, prelude::*,
+    IntoElement, MouseButton, ParentElement, Render, Styled, Subscription, TitlebarOptions, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, prelude::*,
 };
 
 use crate::host::UiHost;
@@ -20,7 +19,8 @@ use crate::omnibox::{
     Variant,
 };
 
-use crate::primitives::icons::{Icon, icon};
+use crate::primitives::icons::Icon;
+use crate::primitives::suggestion;
 use crate::primitives::text_input::{AcceptCompletion, Backspace, InputEvent, TextInput};
 use crate::scale::px;
 
@@ -28,18 +28,21 @@ pub const WINDOW_ID: &str = "little-ardia-search";
 pub const WINDOW_TITLE: &str = "Search with Little Ardia";
 pub const BAR_WIDTH: f32 = 640.0;
 pub const FIELD_HEIGHT: f32 = 52.0;
-pub const ROW_HEIGHT: f32 = 40.0;
+pub use suggestion::ROW_HEIGHT;
 pub const LIST_PADDING: f32 = ardia_theme::tokens::space::S;
-pub const FIELD_INSET: f32 = LIST_PADDING + ardia_theme::tokens::space::L;
-pub const RADIUS: f32 = ardia_theme::tokens::radius::PANEL;
 pub const SHADOW_ROOM: f32 = 28.0;
 pub const FROM_TOP: f32 = 0.22;
 
 pub fn window_size(scale: f32) -> [f32; 2] {
-    let rows = ROW_HEIGHT * SUGGESTION_LIMIT as f32;
+    let height = |device| {
+        let snap = |points: f32| crate::scale::snap_to_device(points * scale, device);
+        let border = snap(crate::primitives::tokens::HAIRLINE).max(1.0 / device);
+        let rows = snap(suggestion::ROW_PITCH) * SUGGESTION_LIMIT as f32;
+        snap(FIELD_HEIGHT) + rows + 1.0 + 2.0 * (snap(LIST_PADDING) + snap(SHADOW_ROOM) + border)
+    };
     [
         (BAR_WIDTH + SHADOW_ROOM * 2.0) * scale,
-        (FIELD_HEIGHT + LIST_PADDING * 2.0 + rows + SHADOW_ROOM * 2.0) * scale,
+        height(1.).max(height(2.)).max(height(3.)).ceil(),
     ]
 }
 
@@ -466,66 +469,40 @@ impl LittleSearchView {
         );
     }
 
-    fn row(&self, index: usize, s: &Suggestion, selected: bool, cx: &Context<Self>) -> AnyElement {
+    fn row(
+        &self,
+        index: usize,
+        s: &Suggestion,
+        selected: bool,
+        profile: &ardia_state::ProfileId,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let p = self.look.p;
         let (title, subtitle) = row_labels(s);
-        let glyph = match s {
-            Suggestion::Search { .. } | Suggestion::Provider { .. } => Icon::Search,
-            _ => Icon::Globe,
-        };
-        let spoken = subtitle.iter().fold(title.clone(), |a, b| a + " — " + b);
-        crate::primitives::list::ListRow::command_option(
+        let spoken = suggestion::spoken(&title, subtitle.as_deref());
+        suggestion::option(
             ("little-search-row", index),
             crate::i18n::shared(spoken.into()),
             selected,
-            &p,
+            &self.look,
         )
-        .h(px(ROW_HEIGHT))
+        .debug_selector(move || format!("little-search-row-{index}"))
         .mx(px(LIST_PADDING))
         .on_click(cx.listener(move |this, _, window, cx| this.pick(index, window, cx)))
+        .child(suggestion::leading(
+            self.host.as_ref(),
+            &self.window_id,
+            profile,
+            &p,
+            s,
+            p.text_secondary,
+        ))
         .child(
-            div()
-                .flex_none()
-                .size(px(18.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(icon(glyph, 14.0, p.text_secondary)),
+            suggestion::title(&p, title, subtitle, Some(BAR_WIDTH * 0.6))
+                .debug_selector(move || format!("little-search-title-{index}")),
         )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .items_center()
-                .gap(px(ardia_theme::tokens::space::M))
-                .overflow_hidden()
-                .child(
-                    div()
-                        .flex_none()
-                        .max_w(px(BAR_WIDTH * 0.6))
-                        .truncate()
-                        .text_size(px(crate::omnibox::view::font_panel()))
-                        .text_color(p.command_text)
-                        .child(SharedString::from(title)),
-                )
-                .children(subtitle.map(|subtitle| {
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(crate::omnibox::view::font_small()))
-                        .text_color(p.text_tertiary)
-                        .child(SharedString::from(subtitle))
-                })),
-        )
-        .children(crate::omnibox::labels::row_hint(s).map(|hint| {
-            div()
-                .flex_none()
-                .text_size(px(crate::omnibox::view::font_small()))
-                .text_color(p.text_tertiary)
-                .child(SharedString::from(hint))
-        }))
+        .child(div().flex_1())
+        .children(crate::omnibox::labels::row_hint(s).map(|hint| suggestion::hint(&p, hint, false)))
         .into_any_element()
     }
 }
@@ -534,6 +511,7 @@ impl Render for LittleSearchView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.look.p;
         let selected = self.panel.selected_index();
+        let profile = window_profile(&self.state, &self.window_id);
         let rows: Vec<AnyElement> = self
             .panel
             .result
@@ -541,7 +519,7 @@ impl Render for LittleSearchView {
             .iter()
             .take(SUGGESTION_LIMIT)
             .enumerate()
-            .map(|(index, s)| self.row(index, s, index == selected, cx))
+            .map(|(index, s)| self.row(index, s, index == selected, &profile, cx))
             .collect();
         let list = (!rows.is_empty()).then(|| {
             div()
@@ -550,7 +528,7 @@ impl Render for LittleSearchView {
                 .py(px(LIST_PADDING))
                 .border_t_1()
                 .border_color(p.divider)
-                .children(rows)
+                .children(rows.into_iter().map(suggestion::row_slot))
         });
         div()
             .id("little-search")
@@ -581,7 +559,7 @@ impl Render for LittleSearchView {
                 cx.listener(|this, _, window, cx| this.dismiss(window, cx)),
             )
             .child(
-                p.command_panel("little-search-card", RADIUS)
+                p.command_panel("little-search-card", ardia_theme::tokens::radius::panel())
                     .w(px(BAR_WIDTH))
                     .flex()
                     .flex_col()
@@ -589,21 +567,15 @@ impl Render for LittleSearchView {
                     .child(
                         div()
                             .h(px(FIELD_HEIGHT))
-                            .px(px(FIELD_INSET))
+                            .mx(px(LIST_PADDING))
+                            .px(px(suggestion::ROW_PAD_X))
                             .flex()
                             .items_center()
-                            .gap(px(ardia_theme::tokens::space::L))
+                            .gap(px(suggestion::ROW_GAP))
+                            .child(suggestion::glyph_box(Icon::Search, 16.0, p.text_secondary))
                             .child(
                                 div()
-                                    .flex_none()
-                                    .size(px(20.0))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(icon(Icon::Search, 16.0, p.text_secondary)),
-                            )
-                            .child(
-                                div()
+                                    .debug_selector(|| "little-search-input".into())
                                     .flex_1()
                                     .min_w_0()
                                     .font_weight(FontWeight::NORMAL)

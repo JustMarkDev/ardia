@@ -175,6 +175,36 @@ fn finished(id: &str, name: &str) -> Download {
 }
 
 #[gpui::test]
+fn hovering_a_download_does_not_paint_a_card_wide_action(cx: &mut TestAppContext) {
+    let _clock = super::support::SteppedClock::start();
+    let browser = Browser::open(cx);
+    browser.upsert_download(cx, finished("d1", "report.pdf"));
+    browser.new_tab(cx, "ardia://downloads");
+    let card = browser.drawn(cx, "download-card");
+    let fills = |cx: &mut TestAppContext| {
+        browser.update(cx, |_, window, _| {
+            let scale = window.scale_factor();
+            window
+                .painted_quads()
+                .iter()
+                .filter(|quad| {
+                    let bounds = quad.bounds;
+                    (bounds.size.width.0 / scale - f32::from(card.size.width)).abs() < 1.
+                        && (bounds.size.height.0 / scale - f32::from(card.size.height)).abs() < 1.
+                        && (bounds.origin.y.0 / scale - f32::from(card.origin.y)).abs() < 1.
+                })
+                .count()
+        })
+    };
+    let resting = fills(cx);
+    hover(&browser, cx, "download-card");
+    browser.redraw(cx);
+    crate::sidebar::motion_clock::advance(crate::primitives::tokens::hover_fade::show());
+    browser.redraw(cx);
+    assert_eq!(fills(cx), resting);
+}
+
+#[gpui::test]
 fn the_downloads_page_lists_and_clears_downloads(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     browser.upsert_download(cx, finished("d1", "report.pdf"));
@@ -194,6 +224,12 @@ fn view_all_downloads_opens_the_page(cx: &mut TestAppContext) {
     browser.upsert_download(cx, finished("d2", "notes.txt"));
     browser.redraw(cx);
     browser.click(cx, "downloads-button");
+    let panel = browser.drawn(cx, "downloads-popover");
+    let footer = browser.drawn(cx, "downloads-view-all");
+    assert_eq!(
+        panel.bottom() - footer.bottom(),
+        panel.right() - footer.right()
+    );
     browser.click(cx, "downloads-view-all");
     browser.redraw(cx);
     assert_eq!(
@@ -210,7 +246,11 @@ fn row_controls_wait_for_hover(cx: &mut TestAppContext) {
     open_history(&browser, cx);
     assert!(browser.bounds(cx, "history-more-0").is_none());
     hover(&browser, cx, "history-link-0");
-    assert!(browser.bounds(cx, "history-more-0").is_some());
+    let row = browser.drawn(cx, "history-row-0");
+    let button = browser.drawn(cx, "history-more-0");
+    let inset = button.top() - row.top();
+    assert_eq!(row.bottom() - button.bottom(), inset);
+    assert_eq!(row.right() - button.right(), inset);
 }
 
 #[gpui::test]

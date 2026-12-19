@@ -9,7 +9,9 @@ pub enum TextRole {
     Display,
     Heading,
     Title,
+    TitleEmphasis,
     Label,
+    BodyStrong,
     BodyEmphasis,
     Body,
     SupportingStrong,
@@ -20,15 +22,18 @@ pub enum TextRole {
     Caption,
     Tiny,
     Badge,
+    BadgeStrong,
 }
 
 impl TextRole {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 18] = [
         Self::Hero,
         Self::Display,
         Self::Heading,
         Self::Title,
+        Self::TitleEmphasis,
         Self::Label,
+        Self::BodyStrong,
         Self::BodyEmphasis,
         Self::Body,
         Self::SupportingStrong,
@@ -39,6 +44,7 @@ impl TextRole {
         Self::Caption,
         Self::Tiny,
         Self::Badge,
+        Self::BadgeStrong,
     ];
 
     pub fn metrics(self) -> (f32, f32, FontWeight) {
@@ -48,7 +54,9 @@ impl TextRole {
             Self::Display => return (type_size::display(), DISPLAY_LINE_HEIGHT, W::SEMIBOLD),
             Self::Heading => (TypeSize::Large, W::SEMIBOLD),
             Self::Title => (TypeSize::Title, W::SEMIBOLD),
+            Self::TitleEmphasis => (TypeSize::Title, W::MEDIUM),
             Self::Label => (TypeSize::Body, W::SEMIBOLD),
+            Self::BodyStrong => (TypeSize::Body, W::BOLD),
             Self::BodyEmphasis => (TypeSize::Body, W::MEDIUM),
             Self::Body => (TypeSize::Body, W::NORMAL),
             Self::SupportingStrong => (TypeSize::Small, W::SEMIBOLD),
@@ -59,6 +67,7 @@ impl TextRole {
             Self::Caption => (TypeSize::Caption, W::NORMAL),
             Self::Tiny => (TypeSize::Tiny, W::MEDIUM),
             Self::Badge => (TypeSize::Badge, W::SEMIBOLD),
+            Self::BadgeStrong => (TypeSize::Badge, W::EXTRA_BOLD),
         };
         (size.points(), size.line_height(), weight)
     }
@@ -194,6 +203,9 @@ mod tests {
     fn emphasis_roles_cover_the_common_size_and_weight_pairs() {
         use gpui::FontWeight as W;
         for (role, size, weight) in [
+            (TextRole::TitleEmphasis, TypeSize::Title, W::MEDIUM),
+            (TextRole::BodyStrong, TypeSize::Body, W::BOLD),
+            (TextRole::BadgeStrong, TypeSize::Badge, W::EXTRA_BOLD),
             (TextRole::BodyEmphasis, TypeSize::Body, W::MEDIUM),
             (TextRole::SupportingStrong, TypeSize::Small, W::SEMIBOLD),
             (TextRole::SupportingEmphasis, TypeSize::Small, W::MEDIUM),

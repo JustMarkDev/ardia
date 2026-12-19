@@ -84,13 +84,24 @@ fn sidebar_roles_keep_the_measured_washes() {
 fn switcher_roles_follow_the_appearance() {
     let dark = switcher_roles(true);
     let light = switcher_roles(false);
-    assert_eq!(dark.card_receded, RgbaColor::hexa(0x1A1B_20F2));
-    assert_eq!(light.card_active, RgbaColor::hexa(0xF7F8_FCF2));
-    assert_eq!(dark.card_edge(true), RgbaColor::hexa(0xFFFF_FF12));
-    assert_eq!(dark.card_edge(false), RgbaColor::hexa(0xFFFF_FF22));
-    assert_eq!(light.card_edge(true), RgbaColor::hexa(0x0000_0010));
-    assert_eq!(light.page_dot, RgbaColor::hexa(0x0000_0038));
     assert_eq!(dark.veil, SHADE.with_alpha(0.2));
     assert_eq!(light.veil, PREVIEW_HAZE_LIGHT.with_alpha(0.14));
     assert!(dark.active_shadow_alpha > light.active_shadow_alpha);
+}
+
+#[test]
+fn deck_follows_panel_accent_and_contrast_roles() {
+    for dark in [false, true] {
+        let mut colors = *roles(dark);
+        let original = switcher::DeckColors::from_roles(&colors);
+        colors.accent = colors.text_primary;
+        colors.panel_border = colors.text_primary.with_alpha(0.4);
+        colors.popover_border = colors.text_primary.with_alpha(0.5);
+        let deck = switcher::DeckColors::from_roles(&colors);
+        assert_ne!(deck.card_active, original.card_active);
+        assert_eq!(deck.card_receded, original.card_receded);
+        assert_eq!(deck.card_edge(true), colors.popover_border);
+        assert_eq!(deck.card_edge(false), colors.panel_border);
+        assert_eq!(deck.shoulder_badge_edge, colors.panel_border);
+    }
 }

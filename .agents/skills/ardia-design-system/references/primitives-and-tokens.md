@@ -36,7 +36,8 @@ Values live in `crates/ardia-theme/src/tokens/radius.rs`. Call the function form
 | `radius::PANEL` | `16` | none | Large floating panels: tab search, tab switcher, Little Search, alerts |
 | `radius::sheet()` / `SHEET` | `16` | `sheet` | Dialogs, modal sheets |
 | `capsule(h)` | `h / 2` | none | Pills, toasts, circular icon buttons |
-| `concentric(outer, inset)` | `max(0, outer - inset)` | none | **Mandatory** for any nested card, row, or button inside a rounded container |
+| `concentric(outer, inset)` | `max(0, outer - inset)` | none | Nested cards, rows and surfaces |
+| `icon_button::nested_radius(outer, inset, side)` | Concentric, at least half the smaller of the control and outer radii, capped at half the side | `tile` | Nested tab and sidebar actions. Use the same corner for hover, press and focus. A square parent keeps square actions. |
 
 `TOOLBAR` and `SHEET` equal `CONTROL` and `PANEL` today but stay separate tokens because themes override them through their own keys. The theme key defaults in `theme_look.rs` read these constants, so a change here reaches theme files too.
 
@@ -82,6 +83,7 @@ Prefer `TextRole` (`primitives/tokens/typography.rs`), which pairs each size wit
 ### Surfaces (Consolidate To These Three — Do Not Add New Shells)
 1. **`glass_panel(id, p.glass, radius, p)`** / **`popover(id, p.glass, width, p)`** (`primitives/controls/surfaces.rs`)
    - Use for: anchored popovers, dropdown panels, floating toolbars, find bar, command overlays.
+   - For a Downloads button at the edge of the screen, `inset_popover` wraps the same glass panel. Pair it with `ListRow::panel_footer(true)` and `panel::ROW_INSET` on both sides and below. The outer radius includes that inset so the hover follows the panel curve.
    - Handles: `occlude()`, click propagation stop, `page_hole(radius)`, `LiquidGlassStyle::Regular` when glass is on, `popover_material` + border + shadow when glass is off.
 2. **`panel_surface(p, corner, shadow_level)`** + **`Dialog::new` / `Dialog::sheet`** (`primitives/sheets.rs`)
    - Use for: modal dialogs, sheets, confirmation overlays.

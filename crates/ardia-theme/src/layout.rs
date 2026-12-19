@@ -293,7 +293,6 @@ pub mod sidebar {
     pub const ROW_SELECTED_HAIRLINE: f32 = 0.5;
     pub const GROUP_INDENT: f32 = 16.0;
     pub const GROUP_BORDER: f32 = 0.5;
-    pub const GROUP_RADIUS: f32 = crate::tokens::radius::CARD;
     pub const GROUP_INSET: f32 = 3.0;
     pub const SCROLL_EDGE_LINE: f32 = 1.0;
     pub const FOOTER_HEIGHT: f32 = 41.0;
@@ -392,6 +391,14 @@ pub mod sidebar {
         row_metrics().pinned_height
     }
 
+    pub fn group_radius() -> f32 {
+        crate::tokens::radius::card().min(crate::tokens::capsule(row_height()))
+    }
+
+    pub fn group_inner_radius() -> f32 {
+        crate::tokens::concentric(group_radius(), GROUP_BORDER)
+    }
+
     pub fn row_radius(height: f32) -> f32 {
         (height / 3.0).min(ROW_RADIUS)
     }
@@ -438,7 +445,7 @@ pub mod lights {
 
 pub mod toolbar {
     pub const BUTTON_GAP: f32 = crate::tokens::space::XS;
-    pub const BUTTON_PITCH: f32 = crate::tokens::icon_button::TOOLBAR.box_size + BUTTON_GAP;
+    pub const BUTTON_PITCH: f32 = REGULAR.button_pitch();
 
     #[derive(Clone, Copy, Debug, PartialEq)]
     pub struct ToolbarRow {
@@ -452,6 +459,31 @@ pub mod toolbar {
         pub field_button_radius: f32,
         pub extension_button: f32,
         pub item_gap: f32,
+    }
+
+    impl ToolbarRow {
+        pub const fn button_pitch(&self) -> f32 {
+            self.button + self.item_gap
+        }
+
+        pub const fn icon_centers(&self, sidebar_toggle: bool) -> [f32; 4] {
+            let pitch = self.button_pitch();
+            let first = if sidebar_toggle { 21.0 } else { 21.0 - pitch };
+            [
+                first,
+                first + pitch,
+                first + 2.0 * pitch,
+                first + 3.0 * pitch,
+            ]
+        }
+
+        pub const fn field_left(&self, sidebar_toggle: bool) -> f32 {
+            self.icon_centers(sidebar_toggle)[3] + self.button / 2.0 + self.item_gap
+        }
+
+        pub const fn field_button_inset(&self) -> f32 {
+            crate::tokens::centered_inset(self.field, self.field_button)
+        }
     }
 
     pub const REGULAR: ToolbarRow = ToolbarRow {
@@ -480,20 +512,36 @@ pub mod toolbar {
         item_gap: crate::tokens::space::XXS,
     };
 
-    const PITCH: f32 = BUTTON_PITCH;
-    pub const ICON_CENTERS: [f32; 4] = [21.0, 21.0 + PITCH, 21.0 + 2.0 * PITCH, 21.0 + 3.0 * PITCH];
+    pub const ICON_CENTERS: [f32; 4] = REGULAR.icon_centers(true);
     pub const GLYPH: f32 = crate::tokens::icon_button::TOOLBAR.glyph;
-    pub const BREADCRUMB_X: f32 =
-        ICON_CENTERS[3] + crate::tokens::icon_button::TOOLBAR.box_size / 2.0 + BUTTON_GAP + 8.0;
+    pub const STOP_GLYPH: f32 = 20.0;
+    pub const BREADCRUMB_X: f32 = REGULAR.field_left(true) + crate::tokens::space::M;
     pub const EXTENSION_ICON: f32 = 16.0;
 
     pub const fn row(compact: bool) -> &'static ToolbarRow {
         if compact { &COMPACT } else { &REGULAR }
     }
 
+    pub fn themed_row(compact: bool) -> ToolbarRow {
+        use crate::tokens::{capsule, icon_button, radius};
+        let stock = *row(compact);
+        let scale = if compact { 0.5 } else { 1.0 };
+        let field_radius = (radius::field() * scale).min(capsule(stock.field));
+        ToolbarRow {
+            button_radius: (radius::toolbar() * scale).min(capsule(stock.button)),
+            field_radius,
+            field_button_radius: icon_button::nested_radius(
+                field_radius,
+                stock.field_button_inset(),
+                stock.field_button,
+            ),
+            ..stock
+        }
+    }
+
     pub fn live_row(compact: bool) -> ToolbarRow {
         use crate::dev_tokens::{TokenSlot, f32_or};
-        let stock = *row(compact);
+        let stock = themed_row(compact);
         let slot = if compact {
             TokenSlot::ToolbarCompactHeight
         } else {
@@ -530,6 +578,9 @@ pub mod panel {
     pub fn row_radius() -> f32 {
         crate::tokens::concentric(crate::tokens::radius::card(), ROW_INSET)
     }
+    pub fn footer_radius() -> f32 {
+        crate::tokens::radius::card().min(crate::tokens::capsule(ROW_HEIGHT))
+    }
     pub const ROW_HEIGHT: f32 = 32.0;
     pub const ICON_SLOT: f32 = 20.0;
     pub const ICON_SIZE: f32 = 13.0;
@@ -539,6 +590,7 @@ pub mod panel {
     pub const HEADER_GAP: f32 = 8.0;
     pub const SEPARATOR_GAP: f32 = 5.0;
     pub const POPOVER_MARGIN: f32 = 8.0;
+    pub const NATIVE_POINTER_CLEARANCE: f32 = 48.0;
 
     pub fn inset() -> f32 {
         crate::dev_tokens::f32_or(crate::dev_tokens::TokenSlot::PanelInset, INSET)

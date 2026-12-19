@@ -991,7 +991,13 @@ pub mod sheet_width {
     pub const XL: f32 = 560.0;
 }
 
+pub const fn caption_glyph() -> RgbaColor {
+    RgbaColor::BLACK.with_alpha(opacity::CAPTION_GLYPH)
+}
+
 pub mod popover_width {
+    pub const COMPACT: f32 = 180.;
+    pub const COMPACT_TRIGGER: f32 = 130.;
     pub const S: f32 = 300.0;
     pub const M: f32 = 340.0;
     pub const L: f32 = 360.0;
@@ -1006,6 +1012,14 @@ pub mod toast_layout {
     pub const STACK_GAP: f32 = super::space::S;
     pub const MAX_WIDTH: f32 = 420.0;
     pub const TWO_ACTION_MAX_WIDTH: f32 = 600.0;
+}
+
+pub const fn centered_inset(outer: f32, inner: f32) -> f32 {
+    if outer > inner {
+        (outer - inner) / 2.0
+    } else {
+        0.0
+    }
 }
 
 pub const fn concentric(outer: f32, inset: f32) -> f32 {

@@ -5,9 +5,8 @@ use ardia_theme::layout::toolbar;
 use gpui::{AnyElement, MouseButton, SharedString, div, prelude::*};
 
 use super::{
-    Bar, FIELD_TEXT_LEFT, FIELD_TRAILING_INSET, FieldButtons, LOCK_GAP, LOCK_LEFT, LOCK_WIDTH,
-    ToolbarInk, ToolbarPlan, capture_icon, capture_tooltip, insecure, pane_owns_incognito,
-    send_all,
+    Bar, FIELD_TEXT_LEFT, FieldButtons, LOCK_GAP, LOCK_LEFT, LOCK_WIDTH, ToolbarInk, ToolbarPlan,
+    capture_icon, capture_tooltip, insecure, pane_owns_incognito, send_all,
 };
 use crate::content::toolbar_menus::PaneMenu;
 use crate::host_data::MediaCapture;
@@ -48,7 +47,7 @@ impl PaneBadges {
         } else {
             FIELD_TEXT_LEFT
         };
-        leading + row.field_button + FIELD_TRAILING_INSET
+        leading + row.field_button + ardia_theme::tokens::space::XS
     }
 
     pub fn bar_height(self, state: &BrowserState, layout: &ChromeLayout, rect: Rect) -> f32 {
@@ -67,6 +66,7 @@ impl PaneBadges {
         ink: ToolbarInk,
         height: f32,
         left: f32,
+        button_radius: f32,
     ) -> impl Iterator<Item = AnyElement> {
         let badge = |id: &'static str, margin: f32, title: &'static str| {
             div()
@@ -111,10 +111,7 @@ impl PaneBadges {
                 .child(
                     IconButton::new("url-lock", Icon::LockWarning, c.p)
                         .selector("url-lock")
-                        .square(
-                            LOCK_WIDTH.min(height),
-                            crate::primitives::tokens::radius::badge(),
-                        )
+                        .square(LOCK_WIDTH.min(height), button_radius)
                         .glyph(height.min(crate::primitives::tokens::icon_size::L))
                         .color(color)
                         .fills(ink.hover, ink.pressed)
@@ -200,8 +197,8 @@ impl ToolbarPlan {
         self.fold_navigation(row, minimum, self.field_left + self.field_width);
     }
 
-    pub(super) fn slide_toggle(&mut self, drift: f32) {
-        let shift = drift.min(toggle_pitch());
+    pub(super) fn slide_toggle(&mut self, row: &toolbar::ToolbarRow, drift: f32) {
+        let shift = drift.min(row.button_pitch());
         self.field_left -= shift;
         self.field_width += shift;
         self.toggle_end = (self.toggle_end - drift).max(0.0);
@@ -224,10 +221,6 @@ pub struct PaneOverflow {
     pub folded: Option<MediaCapture>,
     pub buttons: Option<FieldButtons>,
     pub tools: bool,
-}
-
-pub(super) fn toggle_pitch() -> f32 {
-    toolbar::ICON_CENTERS[1] - toolbar::ICON_CENTERS[0]
 }
 
 pub(super) fn pane_buttons(
@@ -445,7 +438,7 @@ pub fn pane_controls(
             .into_any_element()
     });
     look.badges
-        .elements(c, tab, ink, look.square.min(LOCK_WIDTH), 0.0)
+        .elements(c, tab, ink, look.square.min(LOCK_WIDTH), 0.0, look.radius)
         .chain([split])
         .chain(close)
 }

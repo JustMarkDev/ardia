@@ -1,0 +1,10 @@
+id: icon-button-radius
+valid:
+  - 'IconButton::new(id, glyph, p).square(side, icon_button::nested_radius(outer, inset, side))'
+  - 'IconButton::new(id, glyph, p).square(side, row.button_radius)'
+  - 'IconButton::new(id, glyph, p).square(side, capsule(side))'
+  - 'preview.square(side, radius::badge())'
+invalid:
+  - 'IconButton::new(id, glyph, p).square(side, 0.0)'
+  - 'IconButton::new(id, glyph, p).selector("close").square(side, crate::primitives::tokens::radius::badge())'
+  - 'IconButton::new(id, glyph, p).square(side, row_look::concentric(outer, inset))'

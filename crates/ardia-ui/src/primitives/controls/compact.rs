@@ -95,7 +95,7 @@ pub(crate) fn compact_action(
         .min_w(px(icon_button::L.box_size))
         .h(px(icon_button::M.box_size))
         .px(px(padding))
-        .rounded(px(radius::badge()))
+        .rounded(px(super::buttons::badge_corner(icon_button::M.box_size)))
         .flex()
         .items_center()
         .justify_center()
@@ -186,15 +186,6 @@ impl crate::primitives::list::ListRow {
             )))
             .text_size(px(TypeSize::Small.points()))
             .cursor_pointer()
-    }
-
-    pub fn command_option(
-        id: impl Into<gpui::ElementId>,
-        label: impl Into<gpui::SharedString>,
-        selected: bool,
-        p: &Palette,
-    ) -> Stateful<Div> {
-        Self::command_option_with(id, label, selected, CommandOptionLook::of(p))
     }
 
     pub fn command_option_with(

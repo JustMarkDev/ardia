@@ -748,11 +748,16 @@ pub fn card_width(item: &LiveItem) -> f32 {
 }
 
 pub fn live_item_card(ctx: &CardContext, folder: &str, item: &LiveItem) -> AnyElement {
-    if item.pr.is_some() {
+    let preview = if item.pr.is_some() {
         pr_preview(ctx, folder, item)
     } else {
         doc_preview(ctx, item)
-    }
+    };
+    ctx.p
+        .hover_panel("live-item-preview", radius::card())
+        .w(px(card_width(item)))
+        .child(div().p(px(space::L)).child(preview))
+        .into_any_element()
 }
 
 #[cfg(test)]

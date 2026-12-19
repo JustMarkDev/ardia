@@ -20,11 +20,10 @@ use crate::plugins::markdown::{Block, Span, parse_markdown};
 use crate::primitives::controls::{ButtonKind, PushButton, field_metrics};
 use crate::primitives::icons::{Icon, icon, symbol_icon};
 use crate::primitives::text_input::{InputEvent, InputStyle, TextInput};
-use crate::primitives::theme_bridge::hsla;
 use crate::primitives::tokens::{SheetSize, space};
 use crate::primitives::virtual_list::{self, VirtualItem};
 use crate::sidebar::motion_clock;
-use ardia_theme::tokens::{DARK, concentric, radius};
+use ardia_theme::tokens::{concentric, radius};
 pub use thumbnail::TabViewportWidget;
 
 mod card_faces;
@@ -175,8 +174,8 @@ pub struct WidgetPolicy {
     pub webview_origins: Vec<String>,
 }
 
-fn color(cx: &WidgetContext<'_>, name: &str, fallback: Hsla) -> Hsla {
-    cx.palette.get(name).unwrap_or(fallback)
+fn color(cx: &WidgetContext<'_>, name: &str) -> Hsla {
+    cx.palette.get(name).unwrap_or_else(gpui::transparent_black)
 }
 
 fn styled<E: Styled>(mut element: E, style: Option<&CompiledStyle>) -> E {
@@ -278,7 +277,7 @@ impl NativeWidget for LiquidGlassWidget {
             1.0,
             crate::primitives::glass::GlassRole::Popover.opacity(),
         );
-        let surface = color(&cx, "surface", hsla(DARK.panel));
+        let surface = color(&cx, "surface");
         let channels = gpui::Rgba::from(surface);
         let permitted = crate::look::glass_permitted();
         let fill = ardia_theme::RgbaColor::new(
@@ -403,10 +402,6 @@ impl NativeWidget for TextInputWidget {
         let value = cx
             .prop_str("value")
             .map(|value| clip(value, MAX_INPUT_BYTES).to_owned());
-        let text = color(&cx, "foreground", hsla(DARK.text_primary));
-        let muted = color(&cx, "muted", text.opacity(0.55));
-        let accent = color(&cx, "accent", hsla(DARK.accent));
-        let border = color(&cx, "border", text.opacity(0.2));
         let state = {
             let placeholder = placeholder.clone();
             window.use_keyed_state(cx.id.clone(), app, move |_, cx| {
@@ -433,10 +428,13 @@ impl NativeWidget for TextInputWidget {
             }
             input.set_style(
                 InputStyle {
-                    text,
-                    placeholder: muted,
-                    caret: accent,
-                    selection: accent.opacity(0.35),
+                    text: color(&cx, "foreground"),
+                    placeholder: color(&cx, "muted"),
+                    caret: color(&cx, "accent"),
+                    selection: cx
+                        .palette
+                        .get("selection")
+                        .unwrap_or_else(|| color(&cx, "surface-hover")),
                     ..InputStyle::default()
                 },
                 icx,
@@ -454,7 +452,7 @@ impl NativeWidget for TextInputWidget {
                 .px(px(space::M))
                 .rounded(px(concentric(radius::field(), space::XXS)))
                 .border_1()
-                .border_color(border),
+                .border_color(color(&cx, "border")),
             cx.style,
         )
         .child(input)
@@ -511,9 +509,9 @@ impl NativeWidget for VirtualListWidget {
             .prop_f64("selected")
             .filter(|value| *value >= 0.0)
             .map(|value| value as usize);
-        let text = color(&cx, "foreground", hsla(DARK.text_primary));
-        let hover = color(&cx, "surface-hover", text.opacity(0.08));
-        let chosen = color(&cx, "accent", hsla(DARK.accent)).opacity(0.25);
+        let text = color(&cx, "foreground");
+        let hover = color(&cx, "surface-hover");
+        let chosen = cx.palette.get("selected").unwrap_or(hover);
         let emitter = cx.emitter.clone();
         let revision = {
             use std::hash::{Hash, Hasher};
@@ -654,9 +652,9 @@ impl NativeWidget for MarkdownWidget {
 
     fn render(&self, cx: WidgetContext<'_>, _: &mut Window, _: &mut App) -> AnyElement {
         let source = clip(cx.prop_str("source").unwrap_or(""), MAX_MARKDOWN_BYTES);
-        let text = color(&cx, "foreground", hsla(DARK.text_primary));
-        let muted = color(&cx, "muted", text.opacity(0.55));
-        let code = color(&cx, "surface-hover", text.opacity(0.08));
+        let text = color(&cx, "foreground");
+        let muted = color(&cx, "muted");
+        let code = color(&cx, "surface-hover");
         let blocks = parse_markdown(source);
         styled(
             div()
@@ -736,8 +734,8 @@ impl NativeWidget for IconWidget {
     fn render(&self, cx: WidgetContext<'_>, _: &mut Window, _: &mut App) -> AnyElement {
         let name = cx.prop_str("name").unwrap_or_default().trim();
         let side = finite(cx.prop_f64("size"), 8.0, 64.0, 14.0);
-        let ink = color_field(cx.props, "color", cx.palette)
-            .unwrap_or_else(|| color(&cx, "foreground", hsla(DARK.text_primary)));
+        let ink =
+            color_field(cx.props, "color", cx.palette).unwrap_or_else(|| color(&cx, "foreground"));
         let glyph = if let Some(variant) = named_icon(name) {
             icon(variant, side, ink)
         } else if !name.is_empty()
@@ -1659,6 +1657,8 @@ pub fn shell_palette(p: &crate::look::Palette) -> ardia_shell::ThemePalette {
         ("background", p.card),
         ("surface", p.panel),
         ("surface-hover", p.row_hover),
+        ("selected", p.row_selected),
+        ("selection", p.selection),
         ("elevated", p.popover_fill),
         ("foreground", p.text),
         ("muted", p.text_secondary),
@@ -1721,6 +1721,20 @@ pub fn ardia_widgets() -> NativeWidgetRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn widget_selections_follow_the_host_palette() {
+        let state = crate::mock::fresh_state();
+        for appearance in [gpui::WindowAppearance::Dark, gpui::WindowAppearance::Light] {
+            let p = crate::look::Look::new(&state, "missing", appearance).p;
+            let palette = shell_palette(&p);
+            assert_eq!(palette.get("selection"), Some(p.selection));
+            assert_eq!(palette.get("selected"), Some(p.row_selected));
+            for name in ardia_shell::ThemePalette::TOKENS {
+                assert!(palette.get(name).is_some(), "{name}");
+            }
+        }
+    }
 
     #[test]
     fn a_spring_holds_still_while_the_clock_does_not_move() {
