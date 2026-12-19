@@ -1035,6 +1035,26 @@ impl MockBrowserEngine {
         Ok(())
     }
 
+    pub fn simulate_page_mute(&self, tab: EngineTabId, muted: bool) -> EngineResult<()> {
+        let audible = {
+            let mut state = self.state.lock();
+            let entry = state.tab(tab)?;
+            entry.info.muted = muted;
+            entry.info.audible
+        };
+        self.bus.publish(EngineEvent::AudioChanged {
+            tab,
+            audible,
+            muted,
+        });
+        Ok(())
+    }
+
+    pub fn lose_page_mute_report(&self, tab: EngineTabId, muted: bool) -> EngineResult<()> {
+        self.state.lock().tab(tab)?.info.muted = muted;
+        Ok(())
+    }
+
     pub fn simulate_capture(&self, tab: EngineTabId, capturing: bool) -> EngineResult<()> {
         self.state.lock().tab(tab)?.capture = capturing;
         self.bus.publish(EngineEvent::MediaAccessChanged {

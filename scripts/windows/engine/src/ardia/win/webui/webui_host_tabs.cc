@@ -28,6 +28,7 @@
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
+#include "chrome/browser/ui/tabs/tab_muted_utils.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/common/chrome_isolated_world_ids.h"
 #include "components/zoom/page_zoom.h"
@@ -468,7 +469,8 @@ void ShellHostView::TabCommand(const base::DictValue& args, Done done) {
     if (!values || values->empty() || !(*values)[0].is_bool()) {
       return std::move(done).Run(false, base::Value("A boolean is required"));
     }
-    contents->SetAudioMuted((*values)[0].GetBool());
+    SetTabAudioMuted(contents, (*values)[0].GetBool(), TabMutedReason::kAudioIndicator,
+                     std::string());
     return std::move(done).Run(true, base::Value());
   }
   if (command == "close") {

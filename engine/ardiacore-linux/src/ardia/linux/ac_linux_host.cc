@@ -193,6 +193,7 @@
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
+#include "chrome/browser/ui/tabs/tab_muted_utils.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
 #include "chrome/browser/ui/unload_controller.h"
@@ -6568,7 +6569,8 @@ void ShellHostView::TabCommand(
     if (values.empty() || !values[0].is_bool()) {
       return std::move(done).Run(false, base::Value("setMuted requires a boolean"));
     }
-    contents->SetAudioMuted(values[0].GetBool());
+    SetTabAudioMuted(contents, values[0].GetBool(), TabMutedReason::kAudioIndicator,
+                     std::string());
   } else if (command == "zoomStep") {
     if (!binding->page() || !binding->page()->ZoomStep(values)) {
       return std::move(done).Run(false, base::Value("zoomStep requires -1, 0 or 1 on a live page"));

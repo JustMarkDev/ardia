@@ -196,6 +196,7 @@ source_set("core") {
     "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/tab_contents",
     "//chrome/browser/ui/tabs:tab_strip",
+    "//chrome/browser/ui/tabs:utils",
     "//chrome/browser/ui/startup:startup_tab",
     "//chrome/browser/ui/views/exclusive_access",
     "//chrome/browser/ui/views/eye_dropper",

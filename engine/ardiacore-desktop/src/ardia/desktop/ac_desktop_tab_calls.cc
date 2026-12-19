@@ -35,6 +35,7 @@
 #include "chrome/browser/resource_coordinator/tab_lifecycle_unit_external.h"
 #include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/exclusive_access/exclusive_access_manager.h"
+#include "chrome/browser/ui/tabs/tab_muted_utils.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/views/overlay/video_overlay_window_views.h"
 #include "chrome/common/chrome_isolated_world_ids.h"
@@ -400,7 +401,8 @@ bool DispatchDesktopTabCall(content::WebContents* contents,
     return true;
   }
   if (method == "setMuted") {
-    contents->SetAudioMuted(args.FindBool("muted").value_or(false));
+    SetTabAudioMuted(contents, args.FindBool("muted").value_or(false),
+                     TabMutedReason::kAudioIndicator, std::string());
     ReplyOk(reply);
     return true;
   }

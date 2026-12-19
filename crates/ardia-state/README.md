@@ -8,7 +8,7 @@ RUSTC_WRAPPER='' cargo kani -p ardia-state -Z stubbing --target-dir "$CARGO_TARG
 RUSTFLAGS='--edition=2024 -Copt-level=1' kani --target-dir "$CARGO_TARGET_DIR" --output-format terse crates/ardia-state/proofs/unload.rs
 ```
 
-The Cargo command runs 20 harnesses. Append `--harness pair_shares` to select one. Keep unwinding assertions enabled. For a failing assertion, append `-Z concrete-playback --concrete-playback print` and check the input against native Rust.
+The Cargo command runs 21 harnesses. Append `--harness pair_shares` to select one. Keep unwinding assertions enabled. For a failing assertion, append `-Z concrete-playback --concrete-playback print` and check the input against native Rust.
 
 - Sidebar checks vary all surviving subsets of three selected rows. Window adoption checks all three-position orders of unsuitable, fallback and matching windows.
 - Split proofs cover arbitrary pairs, invalid three-pane sizes, extreme values, three-pane combinations of 1 and 2, and resizing a pane or stack.
@@ -18,6 +18,7 @@ The Cargo command runs 20 harnesses. Append `--harness pair_shares` to select on
 - Map fixtures replace OS entropy with symbolic hash state and use a deterministic hasher for parent lookups. The proofs check sequential operations and omit teardown of large fixtures.
 - Deselection times live in sorted shards of a copy-on-write map. The shard proof puts two arbitrary entries over three keys. Each key then reads like a plain table, the shard stays sorted with no repeated key, and its length matches the table. CBMC passes 1 GB once it reads through `Arc::make_mut`, so the sharing itself is covered by `cargo test -p ardia-state --lib times`. That test runs every four-step mix of inserts and retains and checks that each earlier copy still reads as before.
 - The session save skips a write whose bytes match the last write. Its proof runs three saves of arbitrary two-byte documents against a modelled disk that a failed write may leave in any state. A skipped save always matches what the disk holds.
+- `engine_mute_settles` runs five arbitrary steps over a tab's mute: asking to mute or unmute (always resent), a reconcile, a reload that drops an untagged engine mute, a delivered or lost engine report, and a resync that reads the engine. An engine that tags Ardia's mute never plays a muted tab aloud, and once no report is lost the engine settles on Ardia's mute without ping-pong. `cargo test -p ardia-state --lib mute` walks every six-step mix of the same model and shows the untagged engine does play aloud.
 - The family index that answers a deselection without walking every tab is checked against the original whole-tab scan by `cargo test -p ardia-state --lib deselected`. The test runs every four-step mix of deselections, closes, reopens with the same id, new tabs, pin key and profile changes (including encoded profile ids) and title edits.
 
 The standalone command runs the twenty-first proof. It includes the production group unload decision with a model of one window, one visible pane and two group members. It varies tab availability, collapsed state and both minus-button modes. The single-element set checks that only one tab is visible.

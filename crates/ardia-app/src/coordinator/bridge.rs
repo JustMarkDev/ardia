@@ -13,7 +13,7 @@ use crate::prompts::PromptBook;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Applied {
-    pub muted: bool,
+    pub muted: ardia_state::mute::EngineMute,
     pub zoom: f64,
     pub pinned: bool,
     pub asleep: bool,
@@ -23,7 +23,7 @@ pub struct Applied {
 impl Default for Applied {
     fn default() -> Self {
         Self {
-            muted: false,
+            muted: ardia_state::mute::EngineMute::FRESH_PAGE,
             zoom: 1.0,
             pinned: false,
             asleep: false,

@@ -213,3 +213,82 @@ fn tab_and_site_mutes_survive_a_restart_and_reach_the_new_pages() {
     let page = app.engine_tab(&opened).expect("the new tab has its page");
     assert_eq!(muted_calls(&engine, page), [true]);
 }
+
+fn engine_muted(engine: &MockBrowserEngine, page: EngineTabId) -> bool {
+    engine.tab_info(page).expect("the page").muted
+}
+
+fn muted_world() -> (World, TabId, EngineTabId) {
+    let world = World::new(1);
+    let tab = world.hidden[0].clone();
+    let page = world.engine_tab(&tab);
+    act(
+        &world.app,
+        Action::SetMuted {
+            tab: tab.clone(),
+            muted: true,
+        },
+    );
+    world.pump();
+    assert_eq!(muted_calls(&world.engine, page), [true]);
+    assert!(engine_muted(&world.engine, page));
+    (world, tab, page)
+}
+
+#[test]
+fn a_muted_tab_whose_page_unmutes_itself_while_asleep_is_muted_again() {
+    let (world, tab, page) = muted_world();
+    act(
+        &world.app,
+        Action::SleepTabs {
+            tabs: vec![tab.clone()],
+        },
+    );
+    world.pump();
+    assert_eq!(world.app.engine_tab(&tab), Some(page));
+    assert_eq!(world.app.engine_media_tab(page), None);
+    world
+        .engine
+        .simulate_page_mute(page, false)
+        .expect("the page drops its mute");
+    world.pump();
+    assert_eq!(muted_calls(&world.engine, page), [true, true]);
+    assert!(engine_muted(&world.engine, page));
+    assert!(world.app.store().snapshot().tabs[&tab].muted);
+}
+
+#[test]
+fn muting_an_already_muted_tab_again_mutes_a_page_that_lost_its_mute_unreported() {
+    let (world, tab, page) = muted_world();
+    world
+        .engine
+        .lose_page_mute_report(page, false)
+        .expect("the page drops its mute");
+    let applied = world
+        .app
+        .control_apply(&json!({ "ops": [{ "op": "tab.mute", "tabs": [tab.as_str()] }] }))
+        .expect("the mute applies");
+    assert_eq!(applied["ok"], json!(true), "{applied}");
+    world.pump();
+    assert_eq!(muted_calls(&world.engine, page), [true, true]);
+    assert!(engine_muted(&world.engine, page));
+    act(&world.app, Action::SetMuted { tab, muted: true });
+    world.pump();
+    assert_eq!(muted_calls(&world.engine, page), [true, true, true]);
+}
+
+#[test]
+fn a_resync_after_dropped_engine_events_mutes_a_page_that_lost_its_mute_unreported() {
+    let (world, _tab, page) = muted_world();
+    world
+        .engine
+        .lose_page_mute_report(page, false)
+        .expect("the page drops its mute");
+    world.engine.emit(EngineEvent::EventsDropped {
+        count: 8,
+        resync: true,
+    });
+    world.pump();
+    assert_eq!(muted_calls(&world.engine, page), [true, true]);
+    assert!(engine_muted(&world.engine, page));
+}

@@ -131,6 +131,42 @@ pub fn toggle(state: &BrowserState, tab: &TabId, site: bool) -> Vec<Action> {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EngineMute(Option<bool>);
+
+impl Default for EngineMute {
+    fn default() -> Self {
+        Self::FRESH_PAGE
+    }
+}
+
+impl EngineMute {
+    pub const FRESH_PAGE: Self = Self(Some(false));
+
+    pub fn to_send(self, silenced: bool) -> Option<bool> {
+        (self.0 != Some(silenced)).then_some(silenced)
+    }
+
+    pub fn sent(&mut self, muted: bool) {
+        self.0 = Some(muted);
+    }
+
+    pub fn reported(&mut self, engine_muted: bool) -> bool {
+        let known = *self;
+        if !engine_muted {
+            self.0 = Some(false);
+        }
+        *self != known
+    }
+
+    pub fn forget(&mut self) {
+        self.0 = None;
+    }
+}
+
+#[cfg(any(test, kani))]
+pub(crate) mod engine_mute_model;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -374,5 +410,58 @@ mod tests {
         run(&store, store.read(|s| toggle(s, &tab, true)));
         assert_eq!(state_of(&store, &tab), (Some(MuteState::Site), true, false));
         assert!(store.read(|s| s.settings.muted_sites.is_empty()));
+    }
+
+    fn walk(world: engine_mute_model::World, depth: usize, aloud: &mut bool) {
+        world.check_settles();
+        *aloud |= world.plays_aloud_while_held();
+        if depth == 0 {
+            return;
+        }
+        for step in engine_mute_model::STEPS {
+            let mut next = world;
+            next.step(step);
+            walk(next, depth - 1, aloud);
+        }
+    }
+
+    #[test]
+    fn every_six_step_mix_of_mutes_wakes_lost_reports_and_resyncs_settles_on_ardias_mute() {
+        for wanted in [false, true] {
+            let mut aloud = false;
+            walk(engine_mute_model::World::fresh(wanted, true), 6, &mut aloud);
+            assert!(
+                !aloud,
+                "a page that keeps Ardia's mute never plays a held tab aloud"
+            );
+            let mut aloud = false;
+            walk(
+                engine_mute_model::World::fresh(wanted, false),
+                6,
+                &mut aloud,
+            );
+            assert!(
+                aloud,
+                "a page that drops an untagged mute on reload plays aloud until its report lands"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unmute_report_or_a_repeated_ask_makes_the_next_reconcile_send_again() {
+        let mut mirror = EngineMute::FRESH_PAGE;
+        assert_eq!(mirror.to_send(false), None);
+        assert_eq!(mirror.to_send(true), Some(true));
+        mirror.sent(true);
+        assert_eq!(mirror.to_send(true), None);
+        assert!(!mirror.reported(true));
+        assert!(mirror.reported(false));
+        assert_eq!(mirror.to_send(true), Some(true));
+        mirror.sent(true);
+        mirror.forget();
+        assert_eq!(mirror.to_send(true), Some(true));
+        assert_eq!(mirror.to_send(false), Some(false));
+        assert!(!mirror.reported(true));
+        assert_eq!(mirror.to_send(true), Some(true));
     }
 }

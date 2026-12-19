@@ -151,6 +151,39 @@ test("Linux and Windows tab PiP can reach a player without a media session", () 
   assert.match(player, /ArdiaLinuxPictureInPictureCandidates\(contents\)[\s\S]*?ArdiaLinuxRequestPictureInPicture\(contents,/);
 });
 
+test("every engine mute names Ardia as its reason, so Chromium keeps it across reloads and wakes", () => {
+  const roots = ["engine/ardiacore/src", "engine/ardiacore-desktop/src", "engine/ardiacore-linux/src", "engine/chromium/src/chrome/browser/ardia", "scripts/windows/engine/src"];
+  const sources = roots.flatMap((dir) => files(dir, (path) => /\.(?:cc|mm|h)$/.test(path)));
+  assert.ok(sources.length > 100, "cannot read the engine sources");
+  const muting = [];
+  for (const path of sources) {
+    const code = withoutComments(read(path));
+    assert.doesNotMatch(code, /(?:->|\.)SetAudioMuted\(/, `${path}: an untagged mute is undone by the next reload; call SetTabAudioMuted with TabMutedReason::kAudioIndicator`);
+    for (const call of code.matchAll(/\bSetTabAudioMuted\(([^;]*)\);/g)) {
+      assert.match(call[1], /TabMutedReason::kAudioIndicator/, path);
+      muting.push(path);
+    }
+  }
+  assert.deepEqual([...new Set(muting)].sort(), [
+    "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_tab_calls.cc",
+    "engine/ardiacore-linux/src/ardia/linux/ac_linux_host.cc",
+    "engine/ardiacore/src/ardia/core/ardiacore_tab.mm",
+    "scripts/windows/engine/src/ardia/win/webui/webui_host_tabs.cc",
+  ]);
+});
+
+test("every engine mute report reaches the tab's mute mirror, asleep or not, and an explicit mute is always resent", () => {
+  const pump = production(read(`${app}/events_pump.rs`));
+  const onAudio = block(pump, /fn on_audio\([^{]+\{([\s\S]*?)\n    \}/, "on_audio");
+  const noted = onAudio.indexOf("self.note_engine_mute(tab, muted);");
+  assert.ok(noted >= 0 && noted < onAudio.indexOf("engine_media_tab("), "a media gate must not drop the engine's mute report");
+  const resync = block(pump, /pub\(crate\) fn resync\(&self\) \{([\s\S]*?)\n    \}/, "resync");
+  assert.match(resync, /let Ok\(info\) = engine\.tab_info\(engine_tab\)[\s\S]*?self\.note_engine_mute\(engine_tab, info\.muted\);/);
+  assert.match(production(read(`${app}/coordinator/dispatch.rs`)), /Action::SetMuted \{ tab, \.\. \} => self\.send_mute_again\(tab\),/);
+  const mute = block(production(read(`${app}/control_apply.rs`)), /fn mute\(&self, op: &Op, muted: bool\)[^{]+\{([\s\S]*?)\n    \}/, "tab.mute");
+  assert.doesNotMatch(mute, /t\.muted != muted\)\s*\{\s*self\.act\(Action::SetMuted/, "repeating a mute must reach the engine");
+});
+
 test("the pinned tab PiP badge raises its own window without activating the tab", () => {
   const grid = production(read(`${ui}/sidebar/pinned_grid.rs`));
   const badge = block(grid, /"tile-pip"([\s\S]*?)Icon::PictureInPicture/, "pinned PiP action");

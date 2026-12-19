@@ -188,6 +188,7 @@ source_set("win") {
     "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/tab_contents",
     "//chrome/browser/ui/tabs:tab_strip",
+    "//chrome/browser/ui/tabs:utils",
     "//chrome/browser/profiles:profile",
     "//chrome/common",
     "//chrome/chrome_elf:chrome_elf_main_include",

@@ -1597,7 +1597,8 @@ class WebContents {
   void ClosePage() {}
   void ExitFullscreen(bool) {}
   void Stop() {}
-  void SetAudioMuted(bool) {}
+  void SetAudioMuted(bool muted) { audio_muted_ = muted; }
+  bool IsAudioMuted() const { return audio_muted_; }
   void Focus() {}
   void SetPageFrozen(bool) {}
   std::unique_ptr<WebContents> Clone() {
@@ -1621,6 +1622,7 @@ class WebContents {
   std::u16string title_;
   std::string container_;
   bool allow_clone_ = true;
+  bool audio_muted_ = false;
   WebContents* cloned_from_ = nullptr;
   NavigationController controller_;
   RenderFrameHost main_frame_;
@@ -1684,7 +1686,35 @@ class WebContentsUserData {
 }
 #endif
 ''',
-    'chrome/browser/ui/tabs/tab_enums.h': '#pragma once\nstruct AddTabTypes { static constexpr int ADD_NONE = 0; static constexpr int ADD_ACTIVE = 1; };\n',
+    'chrome/browser/ui/tabs/tab_enums.h': r'''
+#pragma once
+struct AddTabTypes { static constexpr int ADD_NONE = 0; static constexpr int ADD_ACTIVE = 1; };
+enum class TabMutedReason { kNone, kExtension, kAudioIndicator, kContentSetting, kContentSettingChrome };
+''',
+    'chrome/browser/ui/tabs/tab_muted_utils.h': r'''
+#ifndef CHROME_BROWSER_UI_TABS_TAB_MUTED_UTILS_H_
+#define CHROME_BROWSER_UI_TABS_TAB_MUTED_UTILS_H_
+#include <memory>
+#include <string>
+#include "chrome/browser/ui/tabs/tab_enums.h"
+#include "content/public/browser/web_contents.h"
+struct LastMuteMetadata {
+  static const void* Key() { static const int key = 0; return &key; }
+  TabMutedReason reason = TabMutedReason::kNone;
+};
+inline TabMutedReason GetTabAudioMutedReason(content::WebContents* contents) {
+  auto* metadata = static_cast<LastMuteMetadata*>(contents->GetUserData(LastMuteMetadata::Key()));
+  return metadata ? metadata->reason : TabMutedReason::kNone;
+}
+inline bool SetTabAudioMuted(content::WebContents* contents, bool mute, TabMutedReason reason, const std::string&) {
+  auto metadata = std::make_shared<LastMuteMetadata>();
+  metadata->reason = reason;
+  contents->SetUserData(LastMuteMetadata::Key(), metadata);
+  contents->SetAudioMuted(mute);
+  return true;
+}
+#endif
+''',
     'chrome/browser/ui/tabs/tab_strip_model.h': r'''
 #ifndef TAB_STRIP_MODEL_H_
 #define TAB_STRIP_MODEL_H_
@@ -2292,6 +2322,7 @@ TEST_MAIN = r'''
 #include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
 #include "chrome/browser/ui/browser_tabrestore.h"
 #include "chrome/browser/ui/exclusive_access/exclusive_access_manager.h"
+#include "chrome/browser/ui/tabs/tab_muted_utils.h"
 #include "components/autofill/content/browser/content_autofill_client.h"
 #include "components/autofill/content/browser/content_autofill_driver.h"
 #include "content/public/browser/media_session.h"
@@ -2515,6 +2546,18 @@ void TestTabOps() {
   DesktopHostCore::Browsers()[tab1] = &browser;
 
   DesktopTabCallHooks hooks;
+
+  for (const bool muted : {true, false, true}) {
+    base::DictValue args;
+    args.Set("muted", muted);
+    base::Value reply_val;
+    DesktopTabCallReply reply = base::BindOnce([&](base::Value v) { reply_val = std::move(v); });
+    assert(DispatchDesktopTabCall(tab0, "setMuted", args, reply, hooks));
+    assert(reply_val.is_dict() && reply_val.GetDict().FindBool("ok") == true);
+    assert(tab0->IsAudioMuted() == muted);
+    assert(GetTabAudioMutedReason(tab0) == TabMutedReason::kAudioIndicator);
+  }
+  assert(GetTabAudioMutedReason(tab1) == TabMutedReason::kNone);
 
   {
     DevToolsWindow active, background;

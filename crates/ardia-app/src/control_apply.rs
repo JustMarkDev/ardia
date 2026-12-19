@@ -2069,7 +2069,7 @@ impl<'a> Runner<'a> {
                     muted: false,
                 });
             }
-            if self.s().tab(id.as_str()).is_some_and(|t| t.muted != muted) {
+            if self.s().tab(id.as_str()).is_some() {
                 self.act(Action::SetMuted {
                     tab: id.clone(),
                     muted,

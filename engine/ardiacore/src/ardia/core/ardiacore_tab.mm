@@ -20,6 +20,7 @@
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/recently_audible_helper.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
+#include "chrome/browser/ui/tabs/tab_muted_utils.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/unload_controller.h"
 #include "components/favicon/content/content_favicon_driver.h"
@@ -156,7 +157,8 @@ static BOOL OnlySoftDiscardKeeps(NSArray<NSNumber*>* kept) {
 
 - (void)setMuted:(BOOL)muted {
   if (_contents) {
-    _contents->SetAudioMuted(muted);
+    SetTabAudioMuted(_contents, muted, TabMutedReason::kAudioIndicator,
+                     std::string());
   }
 }
 

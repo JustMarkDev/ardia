@@ -111,6 +111,7 @@ source_set("host") {
     "//chrome/browser/ui/exclusive_access",
     "//chrome/browser/ui/extensions:extension_popup_types",
     "//chrome/browser/ui/tabs:tab_strip",
+    "//chrome/browser/ui/tabs:utils",
     "//chrome/browser/ui/views/overlay",
     "//chrome/common",
     "//components/autofill/content/browser",

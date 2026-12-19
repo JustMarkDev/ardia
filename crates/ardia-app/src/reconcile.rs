@@ -2713,7 +2713,7 @@ impl AppCoordinator {
             let applied = page.applied.get_or_insert_default();
             if fresh {
                 applied.zoom = state.settings.page_zoom();
-                applied.muted = false;
+                applied.muted = ardia_state::mute::EngineMute::FRESH_PAGE;
             }
             if woke {
                 applied.asleep = false;
@@ -2980,9 +2980,12 @@ impl AppCoordinator {
                     next.contents_background = Some(color);
                 }
             }
-            let silenced = ardia_state::mute::silenced(state, listed);
-            if silenced != applied.muted && engine.set_muted(engine_tab, silenced).is_ok() {
-                next.muted = silenced;
+            if let Some(muted) = applied
+                .muted
+                .to_send(ardia_state::mute::silenced(state, listed))
+                && engine.set_muted(engine_tab, muted).is_ok()
+            {
+                next.muted.sent(muted);
             }
             if (listed.zoom - applied.zoom).abs() > 1e-6
                 && engine.set_zoom(engine_tab, listed.zoom).is_ok()

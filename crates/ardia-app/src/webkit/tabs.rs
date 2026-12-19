@@ -175,7 +175,7 @@ pub struct WebKitBook {
     confirms: HashMap<u64, oneshot::Sender<bool>>,
     next_confirm: u64,
     pub(crate) applied_zoom: HashMap<TabId, f64>,
-    applied_muted: HashMap<TabId, bool>,
+    pub(crate) applied_muted: HashMap<TabId, bool>,
     stores: HashMap<TabId, (String, bool)>,
     finding: HashMap<TabId, String>,
     pub engine_back: HashMap<TabId, (PageEngine, String)>,

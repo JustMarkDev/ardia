@@ -101,3 +101,15 @@ fn counter_digits() {
     assert_eq!(parsed, Some(expected));
     assert!(expected < 36u64.pow(4));
 }
+
+#[kani::proof]
+#[kani::unwind(10)]
+fn engine_mute_settles() {
+    use crate::mute::engine_mute_model::{STEPS, World};
+    let mut world = World::fresh(kani::any(), kani::any());
+    for _ in 0..5 {
+        let pick: usize = kani::any_where(|pick: &usize| *pick < STEPS.len());
+        world.step(STEPS[pick]);
+    }
+    world.check_settles();
+}

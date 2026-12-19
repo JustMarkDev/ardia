@@ -447,6 +447,7 @@ source_set("linux") {
     "//chrome/browser/ui/select_file_policy",
     "//chrome/browser/ui/tab_contents",
     "//chrome/browser/ui/tabs:tab_strip",
+    "//chrome/browser/ui/tabs:utils",
     "//chrome/browser/ui/views:window_sizer_linux",
     "//chrome/browser/ui/views/frame:browser_frame_view",
     "//chrome/common",
