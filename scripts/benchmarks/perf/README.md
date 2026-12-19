@@ -191,7 +191,7 @@ era's `gate.sh` ran the same gate; it, `smoke.sh` and `ratchet.mjs` now live on 
    - Templates are cached in `dist/<v>/bench/templates/` (`<out>/.templates/` for an app outside `dist`), keyed by
      the app's version, build and code signature hash, its bundled uBO, the bench bundle and the page port
      (`--page-port`, default 9476; a busy port falls back to any port and caches nothing). Runs with `--env` or
-     `--control-env`, `--seed` or `profiles` never use it. Each store is a new generation that is never changed; a
+     `--control-env`, `--seed`, `profiles` or `coldprofiles` never use it. Each store is a new generation that is never changed; a
      run copies the generation it checked and checks the copy again: the same key, uBO's store and blobs within
      limits and unchanged since it was stored, the installed startup components the same versions it recorded, and
      under `--template-max-age` hours old (default 12; 0 turns the cache off). The age limit is there because the
@@ -754,6 +754,28 @@ Going back to an unloaded profile is a load, not a switch, which is why the sett
 build the same return took 0.93 to 1.14 s in three rounds, 0.8 to 1.0 s of it the navigation hold until that profile's
 uBlock Origin rulesets are ready; the page came back at its URL, scroll position and back/forward list, with its
 cookies (session cookies too) and local storage.
+
+## Cold and warm profile swipes
+
+`native-bench.mjs --only coldprofiles` (GPUI app) times the sidebar's profile swipe onto a profile nothing has opened
+yet against a swipe back onto one already open, so an engine or startup change that moves the first switch shows in
+one command. It seeds one window with `--profile-count` profiles (default 5) of `--profile-tabs` local tabs each
+(default 5; `cold-profiles.mjs`), launches a hidden instance on a copy of that seed, and waits `--launch-settle`
+seconds after Personal paints. The cold lap then swipes forward through every profile, each swipe landing on one no
+window has shown; the warm lap swipes back to Personal. A swipe is a native phased scroll over the sidebar sent through
+the control socket, and it is timed from just before that input to the landed profile's active page: its first
+contentful paint when the page loaded (its first frame in a hidden instance, which reports no paint), its
+`visibilitychange` and two frames when it was kept (two frames asked of the page once the swipe lands, in a hidden
+instance, which sends no `visibilitychange`). A swipe that doesn't land on the next profile is counted, not timed, and ends
+its lap; the warm lap starts from the profile the window is really on, so a miss never shifts later swipes onto the
+wrong profiles. Each side's swipes are pooled over its runs into p50, p90 and the
+slowest per lap. `--setting K=V` and `--control-setting K=V` work here as in `profiles`, so one app can be measured
+against itself with, say, `loadProfilesWhenOpened` changed.
+
+```sh
+node scripts/benchmarks/desktop/native-bench.mjs --app $AFTER --control $BEFORE \
+  --only coldprofiles --runs 3 --launch-settle 10 --out $OUT/coldprofiles
+```
 
 ## GPUI app profiler (`crates/ardia-profile`)
 

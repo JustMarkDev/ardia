@@ -244,7 +244,7 @@ case "$cmd" in
         find "$dest/publish" -maxdepth 1 -type f -exec mv {} "$dest/" \;
         rm -rf "$dest/publish" ;;
       win) PACKAGE_DIR=$dest/publish locked "$repo/scripts/windows/engine/06-package.sh" --apply </dev/null
-        find "$dest/publish" -maxdepth 1 -type f -name '*.zip' -exec mv {} "$dest/" \;
+        find "$dest/publish" -maxdepth 1 -type f \( -name '*.zip' -o -name SHA256SUMS \) -exec mv {} "$dest/" \;
         rm -rf "$dest/publish" ;;
     esac
     ;;

@@ -134,10 +134,12 @@ release isn't its table row. The full design, including the weekly clean-rebuild
 gh auth login                                        # once; accept the invitation to ardia-browser/engines
 scripts/engine/fetch-ci-engine.sh --pr 1234          # this machine's platform, into ~/.cache/ardia/ci-engines
 scripts/engine/fetch-ci-engine.sh --pr 1234 --install   # macOS, with the PR checked out: the next app build uses it
+scripts/engine/fetch-ci-engine.sh --run 50472769997  # a branch dispatch's engine-dev-<platform> artifact (3 days)
 ```
 
 No token goes anywhere but GitHub. `--install` calls `packages/ardiacore/scripts/fetch-engine.sh --adopt`, which
-records the engine as `match=exact` with `version=ci-pr-<n>-<run>` under this checkout's macOS engine key.
+records the engine as `match=exact` with `version=ci-pr-<n>-<run>` (`ci-run-<run>-<attempt>` for `--run`) under this
+checkout's macOS engine key.
 
 ## Maintainers
 

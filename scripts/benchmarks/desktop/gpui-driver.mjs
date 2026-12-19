@@ -52,7 +52,7 @@ export function writeGpuiAccess(dataDir, client = benchClientKey()) {
   writeFileSync(join(dataDir, "air-traffic.json"), JSON.stringify({ rules: [rule], fallback: null, fallbackChosen: true }));
 }
 
-export const GPUI_PHASES = ["energy", "quick", "launch", "session", "idle", "memory", "switch", "newtab", "newwindow", "windows", "throttle", "churn", "sample", "prepare"];
+export const GPUI_PHASES = ["energy", "quick", "launch", "session", "idle", "memory", "switch", "newtab", "newwindow", "windows", "coldprofiles", "throttle", "churn", "sample", "prepare"];
 
 export function gpuiPhaseProblems(phases) {
   const missing = [...phases].filter((p) => !GPUI_PHASES.includes(p));

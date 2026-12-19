@@ -1,6 +1,7 @@
 import { checkedClose } from "./vitals/invariants.mjs";
 import { frameRows } from "./frames-phase.mjs";
 import { median } from "./median.mjs";
+import { coldProfileRows } from "./cold-profiles.mjs";
 import { PREMAIN_ROW_NAMES } from "./premain.mjs";
 
 
@@ -47,6 +48,7 @@ export function summary(res) {
     add("back to a profile → its page shown", P.map((r) => r.back), "ms");
     add("back to a profile: runs where it had to load again", [P.filter((r) => r.reloaded).length], "");
   }
+  coldProfileRows(res.coldprofiles, add);
   const S = res.session;
   const closed = (r) => checkedClose(r)?.valid === false ? null : r.memory.closed;
   const invalid = S.filter((r) => r.memory.closed && !closed(r));
