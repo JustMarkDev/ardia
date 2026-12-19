@@ -12,11 +12,24 @@ use std::cell::Cell;
 
 use gpui_util::ResultExt;
 use windows::Win32::{
-    Foundation::{HWND, POINT},
+    Foundation::{ERROR_INVALID_WINDOW_HANDLE, HWND, POINT},
     Graphics::Gdi::ScreenToClient,
     System::Ole::RevokeDragDrop,
     UI::WindowsAndMessaging::{DestroyWindow, SW_HIDE, ShowWindowAsync},
 };
+
+pub(crate) fn ignore_closed_window(error: windows::core::Error) -> windows::core::Result<()> {
+    if error.code() == ERROR_INVALID_WINDOW_HANDLE.to_hresult() {
+        Ok(())
+    } else {
+        Err(error)
+    }
+}
+
+pub(crate) fn clear_bounds_callbacks(callbacks: &crate::window::Callbacks) {
+    callbacks.resize.take();
+    callbacks.moved.take();
+}
 
 /// Whether `WM_DESTROY` has been handled for a window.
 #[derive(Default)]
@@ -56,5 +69,27 @@ pub(crate) fn hide_window(teardown: &Teardown, hwnd: HWND) {
 pub(crate) fn to_client(teardown: &Teardown, hwnd: HWND, point: &mut POINT) {
     if !teardown.destroyed() {
         unsafe { ScreenToClient(hwnd, point).ok().log_err() };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use windows::Win32::Foundation::ERROR_ACCESS_DENIED;
+
+    #[test]
+    fn vsync_dispatch_preserves_unrelated_errors() {
+        let code = ERROR_ACCESS_DENIED.to_hresult();
+        let result = super::ignore_closed_window(windows::core::Error::from(code));
+        assert_eq!(result.unwrap_err().code(), code);
+    }
+
+    #[test]
+    fn deferred_destruction_drops_both_bounds_callbacks() {
+        let callbacks = crate::window::Callbacks::default();
+        callbacks.resize.set(Some(Box::new(|_, _| {})));
+        callbacks.moved.set(Some(Box::new(|| {})));
+        super::clear_bounds_callbacks(&callbacks);
+        assert!(callbacks.resize.take().is_none());
+        assert!(callbacks.moved.take().is_none());
     }
 }

@@ -44,8 +44,9 @@ use gpui_wgpu::{WgpuRenderer, WgpuSurfaceConfig, wgpu};
 use raw_window_handle as rwh;
 use x11rb::{
     connection::{Connection as _, RequestConnection as _},
+    errors::ReplyError,
     protocol::{
-        Event,
+        ErrorKind, Event,
         shape::{self, ConnectionExt as _},
         xinput::{self, ConnectionExt as _},
         xproto::{self, ConnectionExt as _},
@@ -247,12 +248,55 @@ impl X11NativeSurfaceState {
         if std::mem::replace(&mut self.destroyed, true) {
             return;
         }
+        self.release_foreign_children().log_err();
         check_reply(
             || "X11 DestroyWindow for a native surface failed.",
             self.xcb.destroy_window(self.x_window),
         )
         .log_err();
         xcb_flush(&self.xcb);
+    }
+
+    fn release_foreign_children(&self) -> anyhow::Result<()> {
+        let tree = get_reply(
+            || "X11 QueryTree for a native surface failed.",
+            self.xcb.query_tree(self.x_window),
+        )?;
+        let setup = self.xcb.setup();
+        for child in tree.children {
+            if child & !setup.resource_id_mask == setup.resource_id_base {
+                continue;
+            }
+            check_reply(
+                || "X11 UnmapWindow for a native view failed.",
+                self.xcb.unmap_window(child),
+            )
+            .log_err();
+            self.reparent_to_root(child, tree.root)
+                .context("X11 ReparentWindow for a native view failed.")
+                .log_err();
+        }
+        Ok(())
+    }
+
+    fn reparent_to_root(
+        &self,
+        child: xproto::Window,
+        root: xproto::Window,
+    ) -> Result<(), ReplyError> {
+        let reparent = || self.xcb.reparent_window(child, root, 0, 0)?.check();
+        match reparent() {
+            Err(ReplyError::X11Error(error)) if error.error_kind == ErrorKind::Match => {
+                self.xcb
+                    .change_window_attributes(
+                        child,
+                        &xproto::ChangeWindowAttributesAux::new().background_pixmap(x11rb::NONE),
+                    )?
+                    .check()?;
+                reparent()
+            }
+            result => result,
+        }
     }
 }
 
@@ -1513,5 +1557,104 @@ pub(crate) fn set_composition_order(
             composition.input_windows.push(id);
         }
     });
+    Ok(())
+}
+
+#[test]
+fn native_surface_teardown_preserves_only_foreign_children() -> anyhow::Result<()> {
+    use std::{
+        ffi::CString,
+        io::{BufRead, BufReader},
+        process::{Command, Stdio},
+    };
+
+    let mut xvfb = Command::new("Xvfb")
+        .args(["-displayfd", "1", "-nolisten", "tcp"])
+        .args(["-screen", "0", "640x480x24"])
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let output = xvfb.stdout.take().unwrap();
+    let _cleanup = gpui_util::defer(move || {
+        let _ = xvfb.kill();
+        let _ = xvfb.wait();
+    });
+    let number = BufReader::new(output)
+        .lines()
+        .next()
+        .context("Xvfb display")??;
+    let display = CString::new(format!(":{number}"))?;
+    let (host, index) = XCBConnection::connect(Some(&display))?;
+    let (guest, _) = XCBConnection::connect(Some(&display))?;
+    let host = Rc::new(host);
+    host.xinput_xi_query_version(2, 0)?.reply()?;
+    let screen = &host.setup().roots[index];
+    let visual = screen
+        .allowed_depths
+        .iter()
+        .find(|depth| depth.depth == 32)
+        .and_then(|depth| depth.visuals.first())
+        .context("Xvfb depth-32 visual")?
+        .visual_id;
+    let colormap = host.generate_id()?;
+    host.create_colormap(xproto::ColormapAlloc::NONE, colormap, screen.root, visual)?
+        .check()?;
+    let window = host.generate_id()?;
+    host.create_window(
+        32,
+        window,
+        screen.root,
+        0,
+        0,
+        1,
+        1,
+        0,
+        xproto::WindowClass::INPUT_OUTPUT,
+        visual,
+        &xproto::CreateWindowAux::new()
+            .border_pixel(0)
+            .colormap(colormap),
+    )?
+    .check()?;
+    for (parent, depth, visual) in [
+        (screen.root, screen.root_depth, screen.root_visual),
+        (window, 32, visual),
+    ] {
+        let composition = Composition::new(&host, parent, depth, visual);
+        let surface = composition.0.borrow_mut().create_native_surface()?;
+        let parent = surface.borrow().x_window;
+        let child = |client: &XCBConnection| -> anyhow::Result<xproto::Window> {
+            let id = client.generate_id()?;
+            client
+                .create_window(
+                    depth,
+                    id,
+                    parent,
+                    0,
+                    0,
+                    1,
+                    1,
+                    0,
+                    xproto::WindowClass::INPUT_OUTPUT,
+                    visual,
+                    &xproto::CreateWindowAux::new()
+                        .background_pixmap(xproto::BackPixmap::PARENT_RELATIVE),
+                )?
+                .check()?;
+            client.map_window(id)?.check()?;
+            Ok(id)
+        };
+        let owned = child(&host)?;
+        let foreign = child(&guest)?;
+
+        composition.destroy();
+        assert!(host.query_tree(parent)?.reply().is_err());
+        assert!(host.query_tree(owned)?.reply().is_err());
+        assert_eq!(guest.query_tree(foreign)?.reply()?.parent, screen.root);
+        assert_eq!(
+            guest.get_window_attributes(foreign)?.reply()?.map_state,
+            xproto::MapState::UNMAPPED
+        );
+        guest.destroy_window(foreign)?.check()?;
+    }
     Ok(())
 }

@@ -409,6 +409,7 @@ pub(crate) struct WaylandClientState {
     pub mouse_location: Option<Point<Pixels>>,
     continuous_scroll_delta: Option<Point<Pixels>>,
     discrete_scroll_delta: Option<Point<f32>>,
+    fast_wheel: crate::fast::wayland_wheel::WheelScroll,
     vertical_modifier: f32,
     horizontal_modifier: f32,
     scroll_event_received: bool,
@@ -954,6 +955,22 @@ pub(crate) enum PendingActivation {
 }
 
 impl WaylandClientState {
+    fn reset_pointer_scroll(&mut self) {
+        self.axis_source = AxisSource::Wheel;
+        self.fast_wheel = Default::default();
+        self.discrete_scroll_delta = None;
+        self.continuous_scroll_delta = None;
+        self.scroll_event_received = false;
+    }
+
+    fn scroll_axis(&self, axis: wl_pointer::Axis) -> wl_pointer::Axis {
+        if self.modifiers.shift {
+            wl_pointer::Axis::HorizontalScroll
+        } else {
+            axis
+        }
+    }
+
     fn floating_parent(&self) -> Option<WaylandWindowStatePtr> {
         crate::linux::toplevel_role::floating_parent(
             self.keyboard_focused_window.clone(),
@@ -1888,6 +1905,7 @@ impl WaylandConnection {
             mouse_location: None,
             continuous_scroll_delta: None,
             discrete_scroll_delta: None,
+            fast_wheel: Default::default(),
             vertical_modifier: -1.0,
             horizontal_modifier: -1.0,
             button_pressed: None,
@@ -2897,6 +2915,7 @@ impl Dispatch<wl_seat::WlSeat, ()> for WaylandClientStatePtr {
                     wl_pointer.release();
                 }
 
+                state.reset_pointer_scroll();
                 state.wl_pointer = Some(pointer);
             }
         }
@@ -3404,6 +3423,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                 }
             }
             wl_pointer::Event::Leave { .. } => {
+                state.reset_pointer_scroll();
                 state.pointer_native_view = None;
                 state.pointer_native_location = None;
                 if let Some(focused_window) = state.mouse_focused_window.clone() {
@@ -3604,28 +3624,36 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
             // Axis Events
             wl_pointer::Event::AxisSource {
                 axis_source: WEnum::Value(axis_source),
-            } => {
+            } if state.axis_source != axis_source => {
+                state.fast_wheel.stop();
                 state.axis_source = axis_source;
+            }
+            wl_pointer::Event::AxisStop {
+                axis: WEnum::Value(axis),
+                ..
+            } => {
+                let axis = state.scroll_axis(axis);
+                state.fast_wheel.axis(axis).stop();
             }
             wl_pointer::Event::Axis {
                 axis: WEnum::Value(axis),
                 value,
                 ..
             } => {
-                if state.axis_source == AxisSource::Wheel {
-                    return;
-                }
-                let axis = if state.modifiers.shift {
-                    wl_pointer::Axis::HorizontalScroll
-                } else {
-                    axis
-                };
+                let axis = state.scroll_axis(axis);
                 let axis_modifier = match axis {
                     wl_pointer::Axis::VerticalScroll => state.vertical_modifier,
                     wl_pointer::Axis::HorizontalScroll => state.horizontal_modifier,
                     _ => 1.0,
                 };
                 state.scroll_event_received = true;
+                if state.axis_source == AxisSource::Wheel {
+                    state
+                        .fast_wheel
+                        .axis(axis)
+                        .add_motion(value as f32 * axis_modifier);
+                    return;
+                }
                 let scroll_delta = state
                     .continuous_scroll_delta
                     .get_or_insert(point(px(0.0), px(0.0)));
@@ -3645,11 +3673,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                 discrete,
             } => {
                 state.scroll_event_received = true;
-                let axis = if state.modifiers.shift {
-                    wl_pointer::Axis::HorizontalScroll
-                } else {
-                    axis
-                };
+                let axis = state.scroll_axis(axis);
                 let axis_modifier = match axis {
                     wl_pointer::Axis::VerticalScroll => state.vertical_modifier,
                     wl_pointer::Axis::HorizontalScroll => state.horizontal_modifier,
@@ -3672,11 +3696,8 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                 value120,
             } => {
                 state.scroll_event_received = true;
-                let axis = if state.modifiers.shift {
-                    wl_pointer::Axis::HorizontalScroll
-                } else {
-                    axis
-                };
+                let axis = state.scroll_axis(axis);
+                state.fast_wheel.axis(axis).mark_value120();
                 let axis_modifier = match axis {
                     wl_pointer::Axis::VerticalScroll => state.vertical_modifier,
                     wl_pointer::Axis::HorizontalScroll => state.horizontal_modifier,
@@ -3700,6 +3721,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                     state.scroll_event_received = false;
                     let continuous = state.continuous_scroll_delta.take();
                     let discrete = state.discrete_scroll_delta.take();
+                    let discrete = state.fast_wheel.frame(discrete);
                     if let Some(continuous) = continuous {
                         if let Some(window) = state.mouse_focused_window.clone() {
                             let input = PlatformInput::Scroll(ScrollEvent {
