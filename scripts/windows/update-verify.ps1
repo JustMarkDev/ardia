@@ -15,19 +15,35 @@ $targets = @{
 }
 $target = $targets[$Cpu]
 
-if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
-  $cargoBin = Join-Path $env:USERPROFILE ".cargo\bin"
-  if (Test-Path -LiteralPath $cargoBin) { $env:PATH = "$cargoBin;$env:PATH" }
-}
-foreach ($tool in @("cargo", "rustup")) {
-  if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {
-    throw "update-verify.ps1: $tool is required (https://rustup.rs)"
+$separator = [System.IO.Path]::PathSeparator
+$previousPath = $env:PATH
+
+function Use-RustupToolchain([string]$Dir) {
+  $named = @(& rustup which cargo)
+  $code = $LASTEXITCODE
+  $cargoBin = if ($named.Count) { "$($named[-1])".Trim() } else { "" }
+  if ($code -ne 0) { throw "update-verify.ps1: rustup couldn't name the cargo of the toolchain pinned for $Dir (rustup which cargo exited $code)" }
+  if (-not $cargoBin -or -not [System.IO.Path]::IsPathRooted($cargoBin) -or -not (Test-Path -LiteralPath $cargoBin -PathType Leaf)) {
+    throw "update-verify.ps1: rustup which cargo gave '$cargoBin', not an executable"
   }
+  $env:PATH = (Split-Path -Parent $cargoBin) + $separator + $env:PATH
 }
 
 Push-Location $core
 try {
+  if (-not (Get-Command rustup -ErrorAction SilentlyContinue)) {
+    $rustupDirs = @($(if ($env:CARGO_HOME) { Join-Path $env:CARGO_HOME "bin" }), $(if ($env:USERPROFILE) { Join-Path $env:USERPROFILE ".cargo\bin" })) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Container) }
+    foreach ($dir in $rustupDirs) {
+      if (Get-Command rustup -ErrorAction SilentlyContinue) { break }
+      $env:PATH = if ($env:PATH) { $env:PATH + $separator + $dir } else { $dir }
+    }
+  }
+  if (-not (Get-Command rustup -ErrorAction SilentlyContinue)) {
+    throw "update-verify.ps1: rustup isn't on PATH, in `$env:CARGO_HOME\bin or ~\.cargo\bin; install Rust with rustup (https://rustup.rs)"
+  }
+  Use-RustupToolchain $core
   & rustup target add $target | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "update-verify.ps1: rustup target add $target failed with $LASTEXITCODE" }
   $previousFlags = $env:RUSTFLAGS
   $env:RUSTFLAGS = if ($previousFlags) { "$previousFlags -C target-feature=+crt-static" } else { "-C target-feature=+crt-static" }
   try {
@@ -48,5 +64,6 @@ try {
   }
   Write-Output $binary
 } finally {
+  $env:PATH = $previousPath
   Pop-Location
 }

@@ -148,10 +148,11 @@ for (const rustIn of ["brew", "cargo-home"]) {
 
 function homeOnlyCargoLookups(name, text) {
   if (name === "scripts/lib/cargo-path.sh") return [];
+  const powershell = /\.ps1$/i.test(name);
   return text
     .split("\n")
     .map((line) => line.trim())
-    .filter((line) => !/^(?:#|\/\/)/.test(line) && /\.cargo\}?\/bin/.test(line) && !/opt\/rustup\/bin|command -v sccache/.test(line))
+    .filter((line) => !/^(?:#|\/\/)/.test(line) && /\.cargo\}?[\\/]bin/.test(line) && !/opt\/rustup\/bin|command -v sccache/.test(line) && !(powershell && /\$env:CARGO_HOME\b/.test(line)))
     .map((line) => `${name}: ${line}`);
 }
 
@@ -163,6 +164,13 @@ test("the lookup checker flags every way a script reached for ~/.cargo/bin alone
     '[ -d "$HOME/.cargo/bin" ] && PATH="$HOME/.cargo/bin:$PATH"',
   ];
   for (const shape of shapes) assert.equal(homeOnlyCargoLookups("scripts/x.sh", shape).length, 1, shape);
+  const powershellShapes = [
+    '$cargoBin = Join-Path $env:USERPROFILE ".cargo\\bin"',
+    'if (Test-Path "$env:USERPROFILE\\.cargo\\bin") { $env:PATH = "$env:USERPROFILE\\.cargo\\bin;$env:PATH" }',
+    'if ($env:CARGO_HOME) { $x = 1 }\n$env:PATH = "$HOME/.cargo/bin;$env:PATH"',
+  ];
+  for (const shape of powershellShapes) assert.equal(homeOnlyCargoLookups("scripts/x.ps1", shape).length, 1, shape);
+  assert.equal(homeOnlyCargoLookups("scripts/x.sh", '$dirs = @((Join-Path $env:CARGO_HOME "bin"), (Join-Path $env:USERPROFILE ".cargo\\bin"))').length, 1, "CARGO_HOME alone doesn't excuse a bash lookup");
   const fine = [
     '. "$root/scripts/lib/cargo-path.sh"',
     'export PATH="/opt/homebrew/opt/rustup/bin:$HOME/.cargo/bin:$PATH"',
@@ -170,6 +178,7 @@ test("the lookup checker flags every way a script reached for ~/.cargo/bin alone
     "# cargo is found in ~/.cargo/bin or Homebrew's rustup",
   ];
   for (const shape of fine) assert.deepEqual(homeOnlyCargoLookups("scripts/x.sh", shape), [], shape);
+  assert.deepEqual(homeOnlyCargoLookups("scripts/x.ps1", '$rustupDirs = @($(if ($env:CARGO_HOME) { Join-Path $env:CARGO_HOME "bin" }), $(if ($env:USERPROFILE) { Join-Path $env:USERPROFILE ".cargo\\bin" }))'), []);
 });
 
 test("scripts find cargo and rustup through scripts/lib/cargo-path.sh, never in ~/.cargo/bin alone", () => {
@@ -179,7 +188,7 @@ test("scripts find cargo and rustup through scripts/lib/cargo-path.sh, never in 
   for (const dir of dirs) {
     for (const entry of fs.readdirSync(path.join(repo, dir), { recursive: true }).map(String)) {
       const name = `${dir}/${entry}`;
-      if (/(?:^|\/)node_modules\//.test(name) || /\.test\.[cm]?[jt]s$/.test(name) || known.has(name)) continue;
+      if (/(?:^|\/)node_modules\//.test(name) || /\.test\.(?:[cm]?[jt]s|ps1)$/.test(name) || known.has(name)) continue;
       const file = path.join(repo, name);
       if (!fs.statSync(file).isFile()) continue;
       offenders.push(...homeOnlyCargoLookups(name, fs.readFileSync(file, "utf8")));
@@ -449,7 +458,7 @@ function unpinnedTargetAdds(name, text) {
   const code = (line) => !/^(?:#|\/\/)/.test(line);
   const adds = lines.findIndex((line) => code(line) && RUSTUP_TARGET_ADD.test(line));
   if (adds < 0) return [];
-  const pin = lines.findIndex((line) => code(line) && /\bardia_use_rustup_toolchain\b/.test(line));
+  const pin = lines.findIndex((line) => code(line) && !/^function\s|\(\)\s*\{/.test(line) && /\b(?:ardia_use_rustup_toolchain|Use-RustupToolchain)\b/.test(line));
   const cargo = lines.findIndex((line) => code(line) && !/\bardia_cargo_on_path\b/.test(line) && CARGO_INVOCATION.test(line));
   if (cargo < 0 || (pin >= 0 && pin < cargo)) return [];
   return [`${name}:${adds + 1}: ${lines[adds]}`];
@@ -465,6 +474,8 @@ test("the pin checker flags a script that adds a rustup target and runs a cargo 
     'ardia_cargo_on_path cargo rustc rustup\nrustup target add "$t"\ncargo build',
     '& rustup target add $target | Out-Null\n& cargo build --release',
     '# ardia_use_rustup_toolchain\nrustup target add "$t"\ncargo build',
+    'function Use-RustupToolchain([string]$Dir) {\n}\n& rustup target add $target | Out-Null\n& cargo build --release',
+    'ardia_use_rustup_toolchain() {\n}\nrustup target add "$t"\ncargo build',
   ];
   for (const shape of unpinned) assert.equal(unpinnedTargetAdds("scripts/x.sh", shape).length, 1, shape);
   const pinned = [
@@ -472,6 +483,7 @@ test("the pin checker flags a script that adds a rustup target and runs a cargo 
     'rustup target add "$t"\nardia_use_rustup_toolchain || exit 1\ncargo build',
     '"$repo/scripts/ci/rustup.sh" target add "${missing[@]}"',
     "# scripts/ci/rustup.sh target add x86_64-apple-darwin\ncargo build",
+    'function Use-RustupToolchain([string]$Dir) {\n}\nUse-RustupToolchain $core\n& rustup target add $target | Out-Null\n& cargo build --release',
   ];
   for (const shape of pinned) assert.deepEqual(unpinnedTargetAdds("scripts/x.sh", shape), [], shape);
 });
@@ -480,7 +492,6 @@ test("scripts that run rustup target add build with the pinned rustup cargo thro
   const known = new Map([
     ["scripts/build-gpui-macos.sh", 12081],
     ["scripts/linux/build-gpui.sh", 12081],
-    ["scripts/windows/update-verify.ps1", 12082],
   ]);
   const dirs = ["scripts", ...["apps", "packages"].flatMap((top) => fs.readdirSync(path.join(repo, top)).map((name) => `${top}/${name}/scripts`))].filter((dir) => fs.existsSync(path.join(repo, dir)));
   const offenders = [];
@@ -488,7 +499,7 @@ test("scripts that run rustup target add build with the pinned rustup cargo thro
   for (const dir of dirs) {
     for (const entry of fs.readdirSync(path.join(repo, dir), { recursive: true }).map(String)) {
       const name = `${dir}/${entry}`;
-      if (/(?:^|\/)node_modules\//.test(name) || /\.test\.[cm]?[jt]s$/.test(name)) continue;
+      if (/(?:^|\/)node_modules\//.test(name) || /\.test\.(?:[cm]?[jt]s|ps1)$/.test(name)) continue;
       const file = path.join(repo, name);
       if (!fs.statSync(file).isFile()) continue;
       const found = unpinnedTargetAdds(name, fs.readFileSync(file, "utf8"));
