@@ -20,6 +20,9 @@ import time
 import urllib.request
 import xml.etree.ElementTree as ElementTree
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import runtime_files
+
 HERE = pathlib.Path(__file__).resolve().parent
 APPIMAGE_TOOLS = {
     'url': 'https://github.com/electron-userland/electron-builder-binaries/releases/download/appimage@1.0.3/appimage-tools-runtime-20251108.tar.gz',
@@ -1030,6 +1033,7 @@ def mksquashfs_command(mksquashfs, app, destination, offset, fast=False):
 
 def build_appimage(root, destination, tools=None, fast=False, cpu='x64'):
     tools = tools or appimage_tools(cpu=cpu)
+    runtime_files.check_page_sizes([pathlib.Path(tools['runtime'])], cpu)
     with tempfile.TemporaryDirectory(prefix='ardia-appimage-') as scratch:
         app = pathlib.Path(scratch) / 'AppDir'
         shutil.copytree(root, app, symlinks=True, ignore=shutil.ignore_patterns('install.sh', 'apparmor.d', 'polkit-1'))

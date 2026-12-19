@@ -165,6 +165,10 @@ def check_machines(engine, cpu):
     wrong = [str(path.relative_to(engine)) for path in runtime_files.elf_files(engine) if runtime_files.elf_machine(path) != wanted]
     if wrong:
         raise PublishError(f'{", ".join(wrong)} not built for {cpu}: refusing to pack them as a {cpu} engine')
+    try:
+        runtime_files.check_page_sizes(runtime_files.elf_files(engine), cpu)
+    except ValueError as error:
+        raise PublishError(str(error)) from error
 
 
 def stage_from_out(out, source, stage, cpu):

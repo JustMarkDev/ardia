@@ -29,6 +29,18 @@ TARGET_OS = 'linux'
 TARGET_CPU = 'x64'
 ELF_MACHINES = {'x64': 62, 'arm64': 183}
 VALID_CPUS = tuple(ELF_MACHINES)
+LARGEST_PAGE_SIZES = {'x64': 0x1000, 'arm64': 0x10000}
+PT_LOAD = 1
+LoadSegment = collections.namedtuple('LoadSegment', 'kind offset vaddr align')
+ELF_LAYOUTS = {
+    1: ('HHIIIIIHHH', 'IIIIIIII', (4, 8, 9)),
+    2: ('HHIQQQIHHH', 'IIQQQQQQ', (4, 8, 9)),
+}
+ELF_SEGMENT_FIELDS = {
+    1: lambda kind, offset, vaddr, _paddr, _filesz, _memsz, _flags, align: LoadSegment(kind, offset, vaddr, align),
+    2: lambda kind, _flags, offset, vaddr, _paddr, _filesz, _memsz, align: LoadSegment(kind, offset, vaddr, align),
+}
+ELF_BYTE_ORDERS = {1: '<', 2: '>'}
 HEX40 = re.compile(r'^[0-9a-f]{40}$')
 HEX64 = re.compile(r'^[0-9a-f]{64}$')
 HERE = pathlib.Path(__file__).resolve().parent
@@ -373,6 +385,59 @@ def strippable(directory):
 
 def elf_files(directory):
     return sorted(path for path in directory.rglob('*') if is_elf(path))
+
+
+def load_segments(path):
+    with path.open('rb') as handle:
+        return read_load_segments(handle)
+
+
+def read_load_segments(handle):
+    ident = handle.read(16)
+    if len(ident) < 16 or ident[:4] != b'\x7fELF' or ident[4] not in ELF_LAYOUTS or ident[5] not in ELF_BYTE_ORDERS:
+        return None
+    header_format, segment_format, fields = ELF_LAYOUTS[ident[4]]
+    order = ELF_BYTE_ORDERS[ident[5]]
+    header = handle.read(struct.calcsize(order + header_format))
+    if len(header) < struct.calcsize(order + header_format):
+        return None
+    phoff, phentsize, phnum = (struct.unpack(order + header_format, header)[index] for index in fields)
+    size = struct.calcsize(order + segment_format)
+    if phnum and phentsize != size:
+        return None
+    handle.seek(phoff)
+    table = handle.read(phnum * size)
+    if len(table) < phnum * size:
+        return None
+    segments = (ELF_SEGMENT_FIELDS[ident[4]](*struct.unpack_from(order + segment_format, table, index * size)) for index in range(phnum))
+    return [segment for segment in segments if segment.kind == PT_LOAD]
+
+
+def segments_problem(segments, cpu=TARGET_CPU):
+    page = LARGEST_PAGE_SIZES[check_cpu(cpu)]
+    if segments is None:
+        return 'has no readable program headers'
+    for segment in segments:
+        if segment.align < page:
+            return f'aligns a loadable segment to {segment.align:#x} bytes'
+        if (segment.vaddr - segment.offset) % page:
+            return f'maps a loadable segment at {segment.vaddr:#x} from offset {segment.offset:#x}, which differ modulo {page:#x}'
+    return None
+
+
+def page_size_problem(path, cpu=TARGET_CPU):
+    return segments_problem(load_segments(path), cpu)
+
+
+def refuse_page_size_problems(problems, cpu=TARGET_CPU):
+    page = LARGEST_PAGE_SIZES[check_cpu(cpu)]
+    if problems:
+        raise ValueError(f'these would not load on {cpu} kernels with {page // 1024}K pages; link them with -z max-page-size={page:#x}: '
+                         + '; '.join(problems))
+
+
+def check_page_sizes(paths, cpu=TARGET_CPU):
+    refuse_page_size_problems([f'{path} {problem}' for path in paths if (problem := page_size_problem(path, cpu))], cpu)
 
 
 def check_manifest(directory, key, cpu=TARGET_CPU):

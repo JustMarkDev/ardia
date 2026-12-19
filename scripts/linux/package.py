@@ -111,14 +111,26 @@ def check_cli(tarball, version, installer=CLI_INSTALLER, cpu=runtime_files.TARGE
     try:
         with tarfile.open(tarball, 'r:gz') as packed:
             names = packed.getnames()
+            page_problems = [f'{tarball.name}:{member.name} {problem}' for member in packed.getmembers() if (problem := packed_elf_page_problem(packed, member, cpu))]
     except (tarfile.TarError, OSError, EOFError) as error:
         raise ValueError(f'{tarball.name} is not a gzipped tarball: {error}') from None
+    runtime_files.refuse_page_size_problems(page_problems, cpu)
     stray = [name for name in names if name.rstrip('/') != top and not name.startswith(top + '/')]
     if stray:
         raise ValueError(f'{tarball.name} has entries outside {top}/: ' + ', '.join(stray[:3]))
     if f'{top}/bin/ardia' not in names:
         raise ValueError(f'{tarball.name} has no {top}/bin/ardia')
     return digest
+
+
+def packed_elf_page_problem(packed, member, cpu):
+    if not member.isfile():
+        return None
+    handle = packed.extractfile(member)
+    if handle.read(4) != b'\x7fELF':
+        return None
+    handle.seek(0)
+    return runtime_files.segments_problem(runtime_files.read_load_segments(handle), cpu)
 
 
 def add_cli(runtime, tarball, digest, installer=CLI_INSTALLER):
@@ -301,6 +313,7 @@ def pack_staged(root, destination=None, version=None, deb=None, appimage=None, r
             machine = runtime_files.elf_machine(binary)
             if machine is not None and machine != runtime_files.ELF_MACHINES[cpu]:
                 raise ValueError(f'{binary} is not an ELF for {cpu}')
+    runtime_files.check_page_sizes(runtime_files.elf_files(root), cpu)
     staged_version_file = root / 'lib/ardia/VERSION'
     if version is not None:
         check_version(version)

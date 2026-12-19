@@ -99,3 +99,26 @@ def elf_linking(needed=(), soname=None, runpath=None, rpath=None, exports=(), hi
     body[:64] = (b'\x7fELF' + bytes([2, 1, 1]) + bytes(9)
                  + struct.pack('<HHIQQQIHHHHHH', 3, 62, 1, 0, 0, sections_at, 0, 64, 0, 0, 64, len(sections), 0))
     return bytes(body)
+
+
+PT_LOAD = 1
+PT_NOTE = 4
+EM_AARCH64 = 183
+EM_X86_64 = 62
+ELF_LAYOUT = {
+    64: ('HHIQQQIHHHHHH', 'IIQQQQQQ', lambda kind, offset, vaddr, size, align: (kind, 5, offset, vaddr, vaddr, size, size, align)),
+    32: ('HHIIIIIHHHHHH', 'IIIIIIII', lambda kind, offset, vaddr, size, align: (kind, offset, vaddr, vaddr, size, size, 5, align)),
+}
+
+
+def elf_loading(align=0x10000, machine=EM_AARCH64, segments=None, bits=64, order='<', extra=(), phentsize=None, phnum=None):
+    header_format, segment_format, fields = ELF_LAYOUT[bits]
+    header_size = 16 + struct.calcsize(order + header_format)
+    segment_size = struct.calcsize(order + segment_format)
+    segments = [(0, 0), (align, align)] if segments is None else segments
+    headers = [(PT_LOAD, offset, vaddr) for offset, vaddr in segments] + [(kind, offset, vaddr) for kind, offset, vaddr in extra]
+    table = b''.join(struct.pack(order + segment_format, *fields(kind, offset, vaddr, 0x10, align)) for kind, offset, vaddr in headers)
+    ident = b'\x7fELF' + bytes([1 if bits == 32 else 2, 1 if order == '<' else 2, 1]) + bytes(9)
+    header = struct.pack(order + header_format, 3, machine, 1, 0, header_size, 0, 0, header_size,
+                         segment_size if phentsize is None else phentsize, len(headers) if phnum is None else phnum, 0, 0, 0)
+    return ident + header + table
