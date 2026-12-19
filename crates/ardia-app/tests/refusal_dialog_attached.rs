@@ -1,36 +1,22 @@
-#[cfg(all(
-    any(target_os = "linux", target_os = "windows"),
-    feature = "attached-harness"
-))]
+#[cfg(all(any(target_os = "linux", windows), feature = "attached-harness"))]
 mod common;
 
-#[cfg(not(all(
-    any(target_os = "linux", target_os = "windows"),
-    feature = "attached-harness"
-)))]
 fn main() {
-    eprintln!(
-        "refusal_dialog_attached: skipped, it runs on Linux and Windows with --features attached-harness"
-    );
-}
-
-#[cfg(all(
-    any(target_os = "linux", target_os = "windows"),
-    feature = "attached-harness"
-))]
-fn main() {
-    #[cfg(target_os = "linux")]
-    os::check_capture_waits_for_a_drawn_frame();
-    if !harness::run() {
-        return;
+    cfg_select! {
+        all(any(target_os = "linux", windows), feature = "attached-harness") => {
+            if harness::run() {
+                eprintln!("refusal_dialog_attached: all checks passed");
+            }
+        }
+        _ => {
+            eprintln!(
+                "refusal_dialog_attached: skipped, it runs on Linux and Windows with --features attached-harness"
+            );
+        }
     }
-    eprintln!("refusal_dialog_attached: all checks passed");
 }
 
-#[cfg(all(
-    any(target_os = "linux", target_os = "windows"),
-    feature = "attached-harness"
-))]
+#[cfg(all(any(target_os = "linux", windows), feature = "attached-harness"))]
 mod harness {
     use std::cell::RefCell;
     use std::path::PathBuf;
@@ -120,14 +106,7 @@ mod harness {
                     assert_eq!(paragraphs[2].as_ref(), SKIP_WARNING);
                     let labels: Vec<&str> = spec.buttons.iter().map(|b| b.label.as_ref()).collect();
                     assert_eq!(labels, [QUIT_BUTTON, CONTINUE_BUTTON, COPY_BUTTON]);
-                    assert_eq!(
-                        QUIT_BUTTON,
-                        if cfg!(target_os = "windows") {
-                            "Exit"
-                        } else {
-                            "Quit"
-                        }
-                    );
+                    assert_eq!(QUIT_BUTTON, os::QUIT_LABEL);
                     let native = window.window_handle().ok()?.as_raw();
                     Some(Shown {
                         native,
@@ -208,17 +187,7 @@ mod harness {
 
         let (answered, shown) = open_dialog(&host, &app);
         host.click(&shown, shown.buttons[2]);
-        #[cfg(target_os = "linux")]
-        assert_eq!(host.clipboard_text(), refusal_details(&refusal()));
-        #[cfg(target_os = "windows")]
-        host.pump_until(
-            || {
-                app.update(|cx| cx.read_from_clipboard())
-                    .and_then(|item| item.text())
-                    .is_some_and(|text| text == refusal_details(&refusal()))
-            },
-            "Copy Details to put the details on the clipboard",
-        );
+        host.assert_copied(&app, &refusal_details(&refusal()));
         assert!(answered.borrow().is_none(), "Copy Details doesn't answer");
         assert_eq!(dialogs_open(&app), 1, "Copy Details keeps the dialog open");
         host.click(&shown, shown.buttons[1]);
@@ -384,6 +353,7 @@ mod os {
     }
 
     const SETTLE: Duration = Duration::from_millis(300);
+    pub const QUIT_LABEL: &str = "Quit";
     pub const SHOT_ENV: &str = "REFUSAL_DIALOG_SHOT";
     const RETURN: u32 = 0xff0d;
     const ESCAPE: u32 = 0xff1b;
@@ -407,7 +377,7 @@ mod os {
         frame
     }
 
-    pub fn check_capture_waits_for_a_drawn_frame() {
+    fn check_capture_waits_for_a_drawn_frame() {
         let blank = vec![40, 40, 40, 40, 40, 40];
         let tinted = vec![200, 30, 90, 200, 30, 90];
         let drawn = vec![40, 40, 40, 250, 250, 250];
@@ -442,6 +412,7 @@ mod os {
 
     impl Host {
         pub fn new() -> Option<Host> {
+            check_capture_waits_for_a_drawn_frame();
             let required = std::env::var_os("GPUI_ATTACHED_REQUIRE_DISPLAY").is_some();
             if std::env::var_os("DISPLAY").is_none_or(|display| display.is_empty()) {
                 assert!(
@@ -579,7 +550,11 @@ mod os {
             self.input.sync().unwrap();
         }
 
-        pub fn clipboard_text(&self) -> String {
+        pub fn assert_copied(&self, _app: &gpui::ApplicationHandle, expected: &str) {
+            assert_eq!(self.clipboard_text(), expected);
+        }
+
+        fn clipboard_text(&self) -> String {
             let atom = |name: &[u8]| {
                 self.input
                     .intern_atom(false, name)
@@ -728,7 +703,7 @@ mod os {
     }
 }
 
-#[cfg(all(target_os = "windows", feature = "attached-harness"))]
+#[cfg(all(windows, feature = "attached-harness"))]
 mod os {
     use std::cell::Cell;
     use std::rc::Rc;
@@ -747,6 +722,7 @@ mod os {
 
     use super::harness::{Key, Shown};
 
+    pub const QUIT_LABEL: &str = "Exit";
     const LEFT_BUTTON_HELD: usize = 1;
 
     pub struct Host {
@@ -788,6 +764,17 @@ mod os {
                 },
             );
             assert!(ready, "timed out waiting for {what}");
+        }
+
+        pub fn assert_copied(&self, app: &gpui::ApplicationHandle, expected: &str) {
+            self.pump_until(
+                || {
+                    app.update(|cx| cx.read_from_clipboard())
+                        .and_then(|item| item.text())
+                        .is_some_and(|text| text == expected)
+                },
+                "Copy Details to put the details on the clipboard",
+            );
         }
 
         fn dispatch_pending() {
