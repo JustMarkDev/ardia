@@ -45,6 +45,7 @@ done
 
 cd "$core"
 rustup target add "$target" >/dev/null 2>&1 || rustup target add "$target" >&2
+ardia_use_rustup_toolchain || exit 1
 env "$linker_env=rust-lld" CARGO_PROFILE_RELEASE_STRIP=symbols \
   cargo build --locked --release --quiet -p ardia-update-verify --target "$target" >&2
 target_dir=${CARGO_TARGET_DIR:-target}

@@ -77,7 +77,9 @@ reuse || true
 
 [ "$(uname)" = Linux ] || die "the library builds on Linux (corex's bots container or CI), not on $(uname)"
 cargoPath="$here/../lib/cargo-path.sh"
-[ ! -f "$cargoPath" ] || { . "$cargoPath"; ardia_cargo_on_path rustup; }
+[ -f "$cargoPath" ] || die "scripts/lib/cargo-path.sh is missing next to this script"
+. "$cargoPath"
+ardia_cargo_on_path rustup
 command -v rustup >/dev/null || die "rustup is missing from PATH and from every folder scripts/lib/cargo-path.sh searches"
 command -v python3 >/dev/null || die "python3 is missing"
 ndk="${ANDROID_NDK_HOME:-}"
@@ -105,6 +107,7 @@ retriedRustup="$here/../ci/rustup.sh"
 targets=()
 for abi in arm64-v8a x86_64; do targets+=("$(triple "$abi")"); done
 "$retriedRustup" target add --toolchain "$rust" "${targets[@]}" >/dev/null 2>&1 || die "could not add the Android targets to Rust $rust"
+ardia_use_rustup_toolchain || die "rustup couldn't name the cargo of Rust $rust"
 
 src="$cache/src/xn-ptts"
 mkdir -p "$cache/src"

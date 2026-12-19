@@ -80,6 +80,13 @@ for abi in ${abis[@]+"${abis[@]}"}; do triple_for "$abi" >/dev/null; done
 . "$root/scripts/lib/cargo-path.sh"
 ardia_cargo_on_path cargo rustc rustup
 
+use_pinned_toolchain() {
+  command -v rustup >/dev/null 2>&1 || return 0
+  (cd "$root" && "$root/scripts/ci/rustup.sh" toolchain install --profile minimal --no-self-update) >&2 \
+    || { echo "error: rustup couldn't install the toolchain in rust-toolchain.toml" >&2; exit 1; }
+  ardia_use_rustup_toolchain "$root" || exit 1
+}
+
 if [[ -z "$ndk" ]]; then
   sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
   if [[ -z "$sdk" ]]; then
@@ -215,6 +222,7 @@ stamp_ok() {
 
 kotlin_file="$out/kotlin/com/ardia/mobile/ardia_mobile.kt"
 if [[ $print_hash -eq 1 ]]; then
+  use_pinned_toolchain
   source_hash
   exit 0
 fi
@@ -234,6 +242,7 @@ if [[ $check -eq 1 && "${ARDIA_MOBILE_PREBUILT:-0}" == "1" ]]; then
   echo "android core is prebuilt"
   exit 0
 fi
+use_pinned_toolchain
 if [[ $check -eq 0 ]]; then
   acquire_lock
 fi
