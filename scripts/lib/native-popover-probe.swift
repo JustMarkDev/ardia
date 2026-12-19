@@ -193,9 +193,9 @@ struct NativePopoverProbe {
     precondition(!PopoverHost.isFiniteRect(NSRect(x: 0, y: 0, width: 0, height: 10)))
     precondition(!PopoverHost.isFiniteRect(NSRect(x: 0, y: 0, width: 10, height: 0)))
     precondition(!PopoverHost.isFiniteRect(NSRect(x: 0, y: 0, width: -10, height: 10)))
-    precondition(!PopoverHost.isFiniteRect(NSRect(x: .nan, y: 0, width: 10, height: 10)))
-    precondition(!PopoverHost.isFiniteRect(NSRect(x: 0, y: .infinity, width: 10, height: 10)))
-    precondition(!PopoverHost.isFiniteRect(NSRect(x: 0, y: 0, width: .infinity, height: 10)))
+    precondition(!PopoverHost.isFiniteRect(NSRect(x: CGFloat.nan, y: 0, width: 10, height: 10)))
+    precondition(!PopoverHost.isFiniteRect(NSRect(x: 0, y: CGFloat.infinity, width: 10, height: 10)))
+    precondition(!PopoverHost.isFiniteRect(NSRect(x: 0, y: 0, width: CGFloat.infinity, height: 10)))
 
     let validAnchor = [10.0, 20.0, 30.0, 30.0]
     precondition(PopoverHost.canReposition(
@@ -218,7 +218,7 @@ struct NativePopoverProbe {
       viewBounds: .zero, anchor: validAnchor))
     precondition(!PopoverHost.canReposition(
       isShown: true, hasPopoverWindow: true, anchorWindowVisible: true, hasViewWindow: true,
-      viewBounds: NSRect(x: 0, y: 0, width: .nan, height: 600), anchor: validAnchor))
+      viewBounds: NSRect(x: 0, y: 0, width: CGFloat.nan, height: 600), anchor: validAnchor))
     precondition(!PopoverHost.canReposition(
       isShown: true, hasPopoverWindow: true, anchorWindowVisible: true, hasViewWindow: true,
       viewBounds: validBounds, anchor: [10, .nan, 30, 30]))
@@ -228,8 +228,8 @@ struct NativePopoverProbe {
     precondition(PopoverHost.adjustedAnchor(
       sampleRect, visibleFrame: NSRect(x: 0, y: 0, width: -100, height: 900)) == sampleRect)
     precondition(PopoverHost.adjustedAnchor(
-      sampleRect, visibleFrame: NSRect(x: 0, y: 0, width: .infinity, height: 900)) == sampleRect)
-    let nanRect = NSRect(x: .nan, y: 100, width: 30, height: 30)
+      sampleRect, visibleFrame: NSRect(x: 0, y: 0, width: CGFloat.infinity, height: 900)) == sampleRect)
+    let nanRect = NSRect(x: CGFloat.nan, y: 100, width: 30, height: 30)
     precondition(PopoverHost.adjustedAnchor(
       nanRect, visibleFrame: NSRect(x: 0, y: 0, width: 1440, height: 900)).origin.x.isNaN)
 
