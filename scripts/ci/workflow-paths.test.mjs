@@ -636,6 +636,10 @@ test("GPUI macOS and Windows prune every Cargo cache save, including focused tes
     assert.equal(tests.env.PRUNE_STALE, "${{ steps.env.outputs.save == 'true' && '--prune-stale-executables' || '' }}");
     assert.match(tests.run, /(?:args|extra)\+=\("\$PRUNE_STALE"\)/);
     assert.equal(save.with.save, "${{ steps.env.outputs.save }}");
+    if (name === "windows-build") {
+      assert.equal(tests.env.FULL_WINDOWS, "${{ needs.plan.outputs.full }}");
+      assert.match(tests.run, /\[ "\$FULL_WINDOWS" = true \] && extra\+=\(--full-windows\)/);
+    }
     assert.ok(steps.indexOf(tests) < steps.indexOf(save));
   }
   const prefix = jobs["windows-build"].steps.find((step) => step.id === "env").with.cache_prefix;
@@ -1376,7 +1380,7 @@ test("macOS and Windows check out the build tree alongside cache restore and joi
     if (job === gpui) {
       const fast = steps.find((step) => step.name === "Fast Git checkout");
       assert.doesNotMatch(fast.run, /git config/);
-      assert.match(fast.run, /GIT_CONFIG_COUNT=4/);
+      assert.match(fast.run, /GIT_CONFIG_COUNT=6/);
       assert.ok(steps.slice(restore + 1, finish).some((step) => step.uses?.startsWith("actions/setup-python@")));
     }
     const dir = mkdtempSync(join(tmpdir(), "sparse checkout "));
@@ -1492,6 +1496,37 @@ test("Windows cache saves report the debug tree and preserve Cargo and generated
   for (const folder of ["deps", "build", ".fingerprint"]) assert.ok(result.stdout.includes("target/debug/" + folder));
 });
 
+test("GPUI checkouts allow time for retries and pass Git low-speed limits to promisor fetches", (t) => {
+  const { env, jobs } = YAML.parse(workflow("gpui.yml"));
+  const dir = mkdtempSync(join(tmpdir(), "gpui-git-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const [id, job] of Object.entries(jobs)) {
+    const checkout = job.steps.find((step) => step.uses?.startsWith("actions/checkout@"));
+    if (!checkout) continue;
+    assert.equal(checkout["timeout-minutes"], 6, id);
+    assert.ok(job["timeout-minutes"] > checkout["timeout-minutes"], id);
+    const settings = { ...env, ...job.env };
+    if (id === "windows-build" || id === "windows") {
+      const setup = job.steps.find((step) => step.name === "Fast Git checkout");
+      assert.ok(job.steps.indexOf(setup) < job.steps.indexOf(checkout));
+      const file = join(dir, id);
+      const result = spawnSync("bash", ["-ec", setup.run], { env: { ...process.env, GITHUB_ENV: file } });
+      assert.equal(result.status, 0);
+      Object.assign(settings, Object.fromEntries(readFileSync(file, "utf8").trim().split("\n").map((line) => line.split("="))));
+    }
+    const git = spawnSync("git", ["config", "--list", "--show-scope"], {
+      cwd: dir, encoding: "utf8", env: { ...process.env, ...settings },
+    });
+    assert.equal(git.status, 0, git.stderr);
+    assert.match(git.stdout, /^command\s+http\.lowspeedlimit=1000$/m, id);
+    assert.match(git.stdout, /^command\s+http\.lowspeedtime=30$/m, id);
+    if (id === "windows-build" || id === "windows") assert.match(git.stdout, /^command\s+checkout\.workers=0$/m);
+    for (const step of job.steps.filter((step) => step.run?.includes("source checkout timed out"))) {
+      assert.match(step.run, /\$SECONDS -ge 300/, id);
+    }
+  }
+});
+
 test("GPUI Windows overlaps bounded Defender setup with checkout and the shard download", () => {
   const { jobs } = YAML.parse(workflow("gpui.yml"));
   const { steps } = jobs["windows-build"];
@@ -1505,7 +1540,7 @@ test("GPUI Windows overlaps bounded Defender setup with checkout and the shard d
   assert.equal(steps[start].if, "runner.environment == 'github-hosted'");
   assert.equal(steps[wait].if, steps[start].if);
   assert.equal(jobs.windows["runs-on"], "windows-latest");
-  assert.match(steps[start].run, /Get-Service WinDefend/);
+  assert.match(steps[start].run, /Get-Service WinDefend.*Status -ne "Running".*\s+"Windows Defender is not running"\s+return/);
   assert.match(steps[start].run, /Add-MpPreference -ExclusionPath \$paths -ExclusionProcess \$processes/);
   assert.match(steps[start].run, /"cargo.exe", "rustc.exe"/);
   const worker = (step) => step.run.slice(step.run.indexOf("cat > defender-worker.sh"));

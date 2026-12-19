@@ -69,6 +69,13 @@ on:
 permissions:
   contents: read
 
+env:
+  GIT_CONFIG_COUNT: "2"
+  GIT_CONFIG_KEY_0: http.lowSpeedLimit
+  GIT_CONFIG_VALUE_0: "1000"
+  GIT_CONFIG_KEY_1: http.lowSpeedTime
+  GIT_CONFIG_VALUE_1: "30"
+
 concurrency:
   group: gpui-${{ github.ref_type == 'tag' && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -77,7 +84,7 @@ jobs:
   gate:
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: read
@@ -85,6 +92,7 @@ jobs:
       run: ${{ steps.vouch.outputs.run }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 6
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
@@ -103,7 +111,7 @@ jobs:
     needs: gate
     if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: read
@@ -140,6 +148,7 @@ jobs:
       - name: Parallel checkout
         run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 6
         with:
           persist-credentials: false
           fetch-depth: 2
@@ -204,11 +213,12 @@ jobs:
     needs: plan
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_planner_tests == 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Parallel checkout
         run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 6
         with:
           persist-credentials: false
           filter: blob:none
@@ -249,6 +259,7 @@ jobs:
       - name: Parallel checkout
         run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 6
         with:
           persist-credentials: false
           fetch-depth: 2
@@ -377,6 +388,7 @@ jobs:
       - name: Parallel checkout
         run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 6
         with:
           persist-credentials: false
           filter: blob:none
@@ -465,6 +477,7 @@ jobs:
       - name: Parallel checkout
         run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 6
         with:
           persist-credentials: false
           filter: blob:none
@@ -618,7 +631,7 @@ jobs:
     needs: [plan, linux, linux-test]
     if: ${{ always() && !cancelled() && needs.plan.result == 'success' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Every shard succeeded
         env:
@@ -633,6 +646,7 @@ jobs:
           [ "$BUILD_RESULT" = success ] || { echo "::error::GPUI Linux (x64) build ended $BUILD_RESULT"; exit 1; }
           [ "$LINUX_RESULT" = success ] || { echo "::error::GPUI Linux shards ended $LINUX_RESULT"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 6
         if: needs.plan.outputs.run_linux_portable == 'true'
         with:
           persist-credentials: false
@@ -669,6 +683,7 @@ jobs:
         run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - &macos-checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 6
         with:
           persist-credentials: false
           filter: blob:none
@@ -865,6 +880,7 @@ jobs:
       - name: Parallel checkout
         run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 6
         with:
           persist-credentials: false
           filter: blob:none
@@ -962,6 +978,7 @@ jobs:
       - name: Parallel checkout
         run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 6
         with:
           persist-credentials: false
           filter: blob:none
@@ -1163,20 +1180,22 @@ jobs:
           powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File defender-exclusions.ps1
           BASH
           nohup bash defender-worker.sh >/dev/null 2>&1 </dev/null &
-      - name: Fast Git checkout
+      - &windows-git
+        name: Fast Git checkout
         run: |
           {
-            echo "GIT_CONFIG_COUNT=4"
-            echo "GIT_CONFIG_KEY_0=core.autocrlf"
-            echo "GIT_CONFIG_VALUE_0=false"
-            echo "GIT_CONFIG_KEY_1=core.fscache"
-            echo "GIT_CONFIG_VALUE_1=true"
-            echo "GIT_CONFIG_KEY_2=core.preloadindex"
-            echo "GIT_CONFIG_VALUE_2=true"
-            echo "GIT_CONFIG_KEY_3=checkout.workers"
-            echo "GIT_CONFIG_VALUE_3=0"
+            echo "GIT_CONFIG_COUNT=6"
+            echo "GIT_CONFIG_KEY_2=core.autocrlf"
+            echo "GIT_CONFIG_VALUE_2=false"
+            echo "GIT_CONFIG_KEY_3=core.fscache"
+            echo "GIT_CONFIG_VALUE_3=true"
+            echo "GIT_CONFIG_KEY_4=core.preloadindex"
+            echo "GIT_CONFIG_VALUE_4=true"
+            echo "GIT_CONFIG_KEY_5=checkout.workers"
+            echo "GIT_CONFIG_VALUE_5=0"
           } >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 6
         with:
           persist-credentials: false
           fetch-depth: 1
@@ -1268,7 +1287,7 @@ jobs:
         uses: ./.github/actions/rust-env
         with:
           cache_prefix: gpui-windows-v4
-          windows_toolchain_archive: "true"
+          cache_toolchain: "false"
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
           use_lld: "true"
           restore_times: "false"
@@ -1287,11 +1306,13 @@ jobs:
       - name: Build the tests once, pack them and run the doctests
         env:
           UNIFY_CRATES: ${{ steps.env.outputs.main_lock_hit == 'true' && needs.plan.outputs.full != 'true' && needs.plan.outputs.windows_unify_crates_csv || '' }}
+          FULL_WINDOWS: ${{ needs.plan.outputs.full }}
           PRUNE_STALE: ${{ steps.env.outputs.save == 'true' && '--prune-stale-executables' || '' }}
         run: |
           extra=()
           [ -n "$UNIFY_CRATES" ] && extra+=(--unify-crates "$UNIFY_CRATES")
           [ -n "$PRUNE_STALE" ] && extra+=("$PRUNE_STALE")
+          [ "$FULL_WINDOWS" = true ] && extra+=(--full-windows)
           python -I scripts/ci/gpui-tests.py windows-build "$RUNNER_TEMP/gpui-windows-tests" --crates "$GPUI_CRATES" --harnesses "$HARNESSES" --portable-crates "$PORTABLE_CRATES" ${extra[@]+"${extra[@]}"}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -1328,20 +1349,9 @@ jobs:
         shell: bash
     steps:
       - *start-defender
-      - name: Fast Git checkout
-        run: |
-          {
-            echo "GIT_CONFIG_COUNT=4"
-            echo "GIT_CONFIG_KEY_0=core.autocrlf"
-            echo "GIT_CONFIG_VALUE_0=false"
-            echo "GIT_CONFIG_KEY_1=core.fscache"
-            echo "GIT_CONFIG_VALUE_1=true"
-            echo "GIT_CONFIG_KEY_2=core.preloadindex"
-            echo "GIT_CONFIG_VALUE_2=true"
-            echo "GIT_CONFIG_KEY_3=checkout.workers"
-            echo "GIT_CONFIG_VALUE_3=0"
-          } >> "$GITHUB_ENV"
+      - *windows-git
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 6
         with:
           persist-credentials: false
           fetch-depth: 1
@@ -1443,7 +1453,7 @@ jobs:
     needs: [plan, windows-build, windows]
     if: ${{ always() && !cancelled() && needs.plan.result == 'success' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Every shard succeeded
         env:
@@ -1458,6 +1468,7 @@ jobs:
           [ "$BUILD_RESULT" = success ] || { echo "::error::GPUI Windows (x64) build ended $BUILD_RESULT"; exit 1; }
           [ "$WINDOWS_RESULT" = success ] || { echo "::error::GPUI Windows shards ended $WINDOWS_RESULT"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 6
         if: needs.plan.outputs.windows_tests != 'none'
         with:
           persist-credentials: false
@@ -1478,7 +1489,7 @@ jobs:
     needs: [plan, planner-tests, lint, linux, linux-shards, macos, macos-lint, bundle, windows-lint, windows-shards]
     if: ${{ always() && !cancelled() && needs.plan.result == 'success' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Upstream GPUI jobs succeeded
         env:
@@ -1523,6 +1534,7 @@ jobs:
           check_job "GPUI Windows shards" true "$WINDOWS_SHARDS_RESULT"
           exit "$failed"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 6
         if: needs.plan.outputs.run_macos == 'true'
         with:
           persist-credentials: false

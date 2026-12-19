@@ -310,12 +310,17 @@ def prune_stale_executables(active_executables):
 LEGACY_ARTIFACT = re.compile(r"-([0-9a-f]{16})(?:\.(?:rlib|rmeta|d|dylib|so|a|exe|dll|(?:dll\.)?lib|(?:.+\.)?rcgu\.o))?$")
 
 
-def cargo_units(directory, active):
+def cargo_units(directory, active, *, full_windows=False):
     outputs = {path if path.name == "out" else path.parent for path in active}
     promoted = {
         "lib-" + path.stem.removeprefix("lib"): path for path in active
         if path.parent == directory and path.suffix == ".rlib"
     }
+    if full_windows:
+        promoted.update({
+            "bin-" + path.stem: path for path in active
+            if path.parent == directory and path.suffix == ".exe"
+        })
     deps = {
         match[1] for path in active
         if path.parent == directory / "deps" and (match := LEGACY_ARTIFACT.search(path.name))
@@ -327,9 +332,11 @@ def cargo_units(directory, active):
                 unit = folder.parent
                 package, digest = unit.parent.name, unit.name
                 selected = unit / "out" in outputs
-                if library := promoted.get(path.stem):
-                    copy = unit / "out" / library.name
-                    selected = selected or (copy.is_file() and filecmp.cmp(copy, library, shallow=False))
+                if artifact := promoted.get(path.stem):
+                    copy = unit / "out" / artifact.name
+                    selected = selected or (copy.is_file() and (
+                        copy.samefile(artifact) or filecmp.cmp(copy, artifact, shallow=False)
+                    ))
             else:
                 unit = folder
                 package, _, digest = folder.name.rpartition("-")
@@ -352,13 +359,13 @@ def cargo_units(directory, active):
             yield unit, key, fingerprint, dependencies, selected, path
 
 
-def stale_cargo_units(directories, active, focused_packages=(), *, cutoff=None):
+def stale_cargo_units(directories, active, focused_packages=(), *, cutoff=None, full_windows=False):
     units = {}
     current = set()
     replaced = set()
     newest = {}
     for directory in directories:
-        for unit, key, fingerprint, dependencies, selected, path in cargo_units(directory, active):
+        for unit, key, fingerprint, dependencies, selected, path in cargo_units(directory, active, full_windows=full_windows):
             if unit in units:
                 raise ValueError(f"ambiguous Cargo fingerprint {unit}")
             units[unit] = (key, fingerprint, dependencies)
@@ -373,12 +380,14 @@ def stale_cargo_units(directories, active, focused_packages=(), *, cutoff=None):
     current.update(unit for _, unit in newest.values())
     replaced.update(newest)
 
+    if full_windows and not current:
+        raise ValueError("no active Windows Cargo units found")
     candidates = {}
     needed = []
     for unit, (key, fingerprint, dependencies) in units.items():
         _, package, target, _, _ = key
         unused = package in focused_packages and target.startswith(("test-lib-", "test-bin-", "test-integration-test-"))
-        if (key in replaced or unused) and unit not in current:
+        if (full_windows or key in replaced or unused) and unit not in current:
             candidates.setdefault(fingerprint, []).append(unit)
         else:
             needed.extend(dependencies)
@@ -388,12 +397,14 @@ def stale_cargo_units(directories, active, focused_packages=(), *, cutoff=None):
     return {unit for group in candidates.values() for unit in group}
 
 
-def prune_stale_artifacts(active, directories=None, *, focused_packages=(), cutoff=None):
+def prune_stale_artifacts(active, directories=None, *, focused_packages=(), cutoff=None, full_windows=False):
     if not active and cutoff is None:
         return
     debug = target_root() / "debug"
     try:
-        stale = stale_cargo_units(directories or [debug], active, focused_packages, cutoff=cutoff)
+        stale = stale_cargo_units(
+            directories or [debug], active, focused_packages, cutoff=cutoff, full_windows=full_windows,
+        )
         legacy = {}
         for unit in stale:
             if unit.parent.name == ".fingerprint":
@@ -2183,6 +2194,14 @@ def windows_test_scope(packages, run_harnesses, portable_packages, root=REPO):
     return False, set(packages)
 
 
+def portable_windows_tests(standard, packages, root):
+    selectors = focused_selectors(packages, (), "windows", {"gpui_windows"}, root=root)
+    return {
+        exe for pkg, target, _, exe, _ in standard
+        if pkg in selectors and not focused_target(selectors[pkg], target)
+    }
+
+
 def build_windows_tests(
     packages,
     out_dir,
@@ -2191,6 +2210,7 @@ def build_windows_tests(
     root=REPO,
     unify_packages=None,
     prune_stale=False,
+    full_windows=False,
     portable_packages=(),
 ):
     focused, doc_packages = windows_test_scope(packages, run_harnesses, portable_packages, root)
@@ -2232,9 +2252,21 @@ def build_windows_tests(
     print(pack_windows_tests(files, archive, root), end="", flush=True)
     doctests = run_doctests(pkg_flags, doc_packages, root=root) if doc_packages else (0, 0)
     if prune_stale:
-        focused_packages = runtime_pkgs | extra_packages if run_harnesses == "focused" else set()
         active.update(path for path in files if path.suffix == ".exe")
-        prune_stale_artifacts(active, focused_packages=focused_packages)
+        focused_packages = runtime_pkgs | extra_packages if focused else set()
+        if run_harnesses in ("all", "mixed"):
+            portable = allowed if run_harnesses == "all" else set(portable_packages)
+            retired = portable_windows_tests(standard, portable, root)
+            active = {
+                path for path in active if path not in retired and not (
+                    path.suffix in {".pdb", ".exp", ".ilk"} and path.with_suffix(".exe") in retired
+                )
+            }
+            focused_packages.update(portable)
+        prune_stale_artifacts(
+            active, [target_root(root) / "debug"], focused_packages=focused_packages,
+            full_windows=full_windows and run_harnesses == "focused",
+        )
         try:
             prune_windows_compiler_outputs(target_root(root) / "debug", test_artifacts=active)
         except OSError as error:
@@ -2743,6 +2775,7 @@ def main():
     windows_build_cmd.add_argument("--portable-crates", default="")
     windows_build_cmd.add_argument("--unify-crates", default="")
     windows_build_cmd.add_argument("--prune-stale-executables", action="store_true")
+    windows_build_cmd.add_argument("--full-windows", action="store_true")
 
     macos_cmd = subparsers.add_parser("macos")
     macos_cmd.add_argument("report", type=Path)
@@ -2806,6 +2839,7 @@ def main():
             run_harnesses=args.harnesses,
             unify_packages=[c for c in args.unify_crates.split(",") if c] or None,
             prune_stale=args.prune_stale_executables,
+            full_windows=args.full_windows,
         )
     elif args.command == "macos":
         run_macos(

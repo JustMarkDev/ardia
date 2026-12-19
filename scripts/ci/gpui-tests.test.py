@@ -3484,7 +3484,8 @@ class WindowsArchiveTest(unittest.TestCase):
                 patch.object(gpui, "run_doctests", return_value=(3, 1)) as docs, contextlib.redirect_stdout(io.StringIO()):
             gpui.build_windows_tests(packages, out, run_harnesses="mixed", portable_packages=["uncovered"], root=self.root,
                                      prune_stale=True)
-            self.assertFalse(prune.call_args.kwargs["focused_packages"])
+            self.assertEqual(prune.call_args.kwargs["focused_packages"], set(packages))
+            self.assertFalse(prune.call_args.kwargs["full_windows"])
             docs.assert_called_once_with(gpui.package_flags(packages), {"uncovered"}, root=self.root)
             _, standard, counted = gpui.load_windows_tests(out, packages, [], self.root, portable_packages=["uncovered"])
             with self.assertRaisesRegex(ValueError, "disagree on portable crates"):
@@ -3556,7 +3557,7 @@ class WindowsArchiveTest(unittest.TestCase):
                     patch.object(gpui, "prune_stale_artifacts") as prune, \
                     patch.object(gpui, "windows_harnesses", return_value=[]), contextlib.redirect_stdout(io.StringIO()):
                 gpui.build_windows_tests(["ardia-theme"], self.root / mode, root=self.root, run_harnesses=mode, prune_stale=True)
-                self.assertFalse(prune.call_args.kwargs["focused_packages"])
+                self.assertEqual(prune.call_args.kwargs["focused_packages"], {"ardia-theme"} if mode == "all" else set())
                 cargo.assert_called_once()
                 self.assertEqual(cargo.call_args.args[0][-3:], ["--lib", "--bins", "--tests"])
                 docs.assert_called_once_with(gpui.package_flags(["ardia-theme"]), {"ardia-theme"}, root=self.root)
@@ -4257,6 +4258,65 @@ class WindowsArchiveTest(unittest.TestCase):
                     self.assertFalse(path.exists(), path)
                 for path in retained + [untouched]:
                     self.assertTrue(path.exists(), path)
+
+    def test_full_windows_cache_keeps_promoted_binaries_and_transitive_inputs_only(self):
+        script = self.cargo_unit("helper", 1, "build-script-build")
+        lib = self.cargo_unit("core", 2, dependencies=[1])
+        live = self.cargo_unit("ardia-app", 3, "bin-ardia", dependencies=[2]).parent / "ardia.exe"
+        old = self.cargo_unit("ardia-app", 4, "bin-ardia").parent / "ardia.exe"
+        inactive = self.cargo_unit("portable", 5, "lib-portable")
+        test = self.cargo_unit("demo", 6, "test-lib-demo")
+        self.put(live, b"active")
+        self.put(old, b"unused")
+        promoted = self.put(self.target / "ardia.exe", b"active")
+        with patch.object(gpui, "target_root", return_value=self.target.parent):
+            gpui.prune_stale_artifacts({promoted, test})
+            self.assertTrue(inactive.exists())
+            self.put(promoted, b"active")
+            gpui.prune_stale_artifacts({promoted, test}, full_windows=True)
+        for path in (test, live, script, lib):
+            self.assertTrue(path.exists(), path)
+        for path in (inactive, old, promoted):
+            self.assertFalse(path.exists(), path)
+
+    def test_windows_cache_retires_portable_tests_only_after_packing_and_reuses_focused_targets(self):
+        self.put("Cargo.toml", b'[workspace]\nresolver="2"\nmembers=["crates/*"]\n')
+        packages = ["covered", "portable", "gpui_windows"]
+        for pkg in packages:
+            self.put(f"crates/{pkg}/Cargo.toml", f'[package]\nname="{pkg}"\nversion="0.1.0"\nedition="2021"'.encode())
+            self.put(f"crates/{pkg}/src/lib.rs", b"#[cfg(windows)]\n#[test]\nfn native() {}")
+        self.put("crates/portable/tests/shared.rs", b"#[test] fn portable() {}")
+        self.put("crates/gpui_windows/tests/backend.rs", b"#[test] fn backend() {}")
+        commands = []
+        cargo = self.scratch_cargo(commands)
+        for mode in ("all", "mixed"):
+            portable = ["portable"] if mode == "mixed" else []
+            packed = set()
+
+            def pack(files, archive, root):
+                for path in files:
+                    self.assertTrue(path.exists())
+                    packed.add(path)
+                return ""
+
+            with self.subTest(mode=mode), patch.object(gpui, "capture", side_effect=cargo), \
+                    patch.object(gpui, "windows_harnesses", return_value=[]), \
+                    patch.object(gpui, "pack_windows_tests", side_effect=pack), \
+                    patch.object(gpui, "run_doctests", return_value=(2, 0)), contextlib.redirect_stdout(io.StringIO()):
+                gpui.build_windows_tests(packages, self.root / mode, run_harnesses=mode, portable_packages=portable,
+                                         root=self.root, prune_stale=True)
+                manifest = json.loads((self.root / mode / "manifest.json").read_text())
+                self.assertEqual(manifest["doctests"], 2)
+                paths = {row[1]: self.root / row[3] for row in manifest["standard"]}
+                self.assertIn("shared", paths)
+                self.assertIn("backend", paths)
+                self.assertTrue(set(paths.values()) <= packed)
+                self.assertFalse(paths.pop("shared").exists())
+                self.assertTrue(all(path.exists() for path in paths.values()))
+                gpui.build_windows_tests(packages, self.root / "focused", run_harnesses="focused",
+                                         root=self.root, prune_stale=True, full_windows=True)
+                warm = [json.loads(line) for line in cargo(commands[-1]).splitlines()]
+                self.assertTrue(all(msg["fresh"] for msg in warm if msg["reason"] == "compiler-artifact"))
 
     def test_retiring_unselected_windows_tests_keeps_the_focused_build_fresh(self):
         self.put("Cargo.toml", b'[package]\nname="demo"\nversion="0.1.0"\nedition="2021"\n')

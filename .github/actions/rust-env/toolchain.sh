@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-if [[ ${1:-} != --check && ${1:-} != --pack ]]; then
+if [[ ${1:-} != --check ]]; then
   exec >"$RUST_TOOLCHAIN_LOG" 2>&1 </dev/null
   trap 'printf "%s\n" "$?" >"$RUST_TOOLCHAIN_STATUS.part" && mv "$RUST_TOOLCHAIN_STATUS.part" "$RUST_TOOLCHAIN_STATUS"' EXIT
 fi
@@ -42,29 +42,6 @@ if [[ ${1:-} == --check ]]; then
   exit 0
 fi
 
-if [ -n "${RUST_ARCHIVE_NAME:-}" ]; then
-  home=${RUSTUP_HOME:-$HOME/.rustup}
-  toolchains="${home//\\//}/toolchains"
-  archive="${RUNNER_TEMP//\\//}/rust-toolchain.tar"
-  tar_bin="${SYSTEMROOT:-}/System32/tar.exe"
-  if [ ! -x "$tar_bin" ]; then tar_bin=tar; fi
-  if [[ ${1:-} == --pack ]]; then
-    "$tar_bin" -cf "$archive.part" -C "$toolchains" "$RUST_ARCHIVE_NAME" && mv "$archive.part" "$archive" ||
-      echo "::warning::Could not cache the Windows Rust toolchain"
-    exit 0
-  fi
-  if [ -f "$archive" ] && [ ! -e "$toolchains/$RUST_ARCHIVE_NAME" ]; then
-    mkdir -p "$toolchains"
-    staging=$(mktemp -d "$toolchains/restore.XXXXXXXX")
-    if "$tar_bin" -xf "$archive" -C "$staging" && mv "$staging/$RUST_ARCHIVE_NAME" "$toolchains/"; then
-      echo "Extracted $RUST_ARCHIVE_NAME in ${SECONDS}s during Cargo cache restore"
-    else
-      echo "::warning::Could not unpack the Windows Rust toolchain, falling back to rustup"
-    fi
-    rm -rf "$staging"
-  fi
-fi
-
 GITHUB_PATH="" ensure_rustup
 if toolchain_ready; then
   echo "Rust $channel with every requested component and target is already installed, so nothing is downloaded from static.rust-lang.org"
@@ -84,3 +61,4 @@ fi
 if [ -n "$TARGET" ]; then
   with_retries rustup target add "$TARGET"
 fi
+echo "Rust toolchain installation completed in ${SECONDS}s"
