@@ -378,17 +378,15 @@ impl UiHost for AppCoordinator {
     }
 
     fn awaits_first_page(&self, tab: &TabId) -> bool {
-        let shown = self
+        let loading = self
             .store
             .snapshot()
             .tab(tab.as_str())
-            .is_some_and(|t| !t.url.is_empty() && t.url != "about:blank");
-        shown
-            && self
-                .engine_tab(tab)
-                .zip(self.engine())
-                .and_then(|(engine_tab, engine)| engine.tab_info(engine_tab).ok())
-                .is_some_and(|info| info.loading && info.committed_initial)
+            .is_some_and(|t| t.live.loading && !t.url.is_empty() && t.url != "about:blank");
+        let bridge = self.bridge.lock();
+        loading
+            && bridge.tabs.by_left(tab).is_some()
+            && bridge.runtime(tab).engine.first_page == super::FirstPage::Pending
     }
 
     fn extension_command(&self, command: ardia_ui::host::ExtensionCommand) {

@@ -8368,6 +8368,7 @@ mod tests {
                     }),
                     over_new_tab: Some(crate::coordinator::HomeOverNewTab::Committed(1)),
                 },
+                first_page: crate::coordinator::FirstPage::Committed,
             };
             runtime.media_access = Some(ardia_engine::MediaAccess {
                 camera: true,

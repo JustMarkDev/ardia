@@ -184,6 +184,24 @@ test("every engine mute report reaches the tab's mute mirror, asleep or not, and
   assert.doesNotMatch(mute, /t\.muted != muted\)\s*\{\s*self\.act\(Action::SetMuted/, "repeating a mute must reach the engine");
 });
 
+test("Copy Link shows its toast before asking the page anything and never waits on the engine (#12225)", () => {
+  const quote = production(read(`${app}/quote_link.rs`));
+  const toasting = block(quote, /pub\(crate\) fn toast_copied_url_of\([^{]+\{([\s\S]*?)\n    \}/, "toast_copied_url_of");
+  const pushed = toasting.indexOf("Action::PushToast");
+  assert.ok(pushed >= 0, "the copy toast is pushed by toast_copied_url_of itself");
+  assert.ok(pushed < toasting.indexOf("evaluate_page("), "push the Copied toast before asking the page for its selection");
+  assert.ok(pushed < toasting.indexOf("self.spawn("), "push the Copied toast before any async work");
+  const answered = toasting.slice(toasting.indexOf("self.spawn("));
+  assert.doesNotMatch(answered, /copied_url_toast\(/, "a late page answer may only upgrade the shown toast in place");
+  assert.match(answered, /offered_in_place\(/, "a late page answer checks the toast, tab and URL are still the copied ones");
+  const host = production(read(`${app}/coordinator/ui_host.rs`));
+  const pending = block(host, /fn awaits_first_page\(&self, tab: &TabId\) -> bool \{([\s\S]*?)\n    \}/, "awaits_first_page");
+  assert.doesNotMatch(pending, /tab_info\(|\.engine\(\)/, "Copy Link must not make a synchronous engine call on the main thread");
+  const commands = production(read(`${ui}/window/commands.rs`));
+  const copy = block(commands, /fn copy_url\([^{]+\{([\s\S]*?)\n    \}/, "copy_url");
+  assert.doesNotMatch(copy, /tab_info\(|evaluate_page\(/, "Copy Link must not wait on the engine or the page before its toast");
+});
+
 test("the overflow resync names every TabInfo field and re-reads each engine value Ardia mirrors", () => {
   const types = read("crates/ardia-engine/src/types.rs");
   const struct = block(types, /pub struct TabInfo \{([\s\S]*?)\n\}/, "TabInfo");

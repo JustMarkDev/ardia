@@ -1964,6 +1964,14 @@ mod tests {
             assert_eq!(taken(), 0);
             mock.set_awaiting_first_document(app.engine_tab(&tab).expect("a live tab"), true);
             menu(&app, cx, "copyUrl");
+            assert_eq!(
+                taken(),
+                0,
+                "Copy Link answers from what the app already knows, never asking the engine"
+            );
+            app.resync();
+            settle(&app, cx);
+            menu(&app, cx, "copyUrl");
             assert_eq!(taken(), 1);
         }
 
