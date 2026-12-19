@@ -4833,3 +4833,32 @@ test("ardia-webkit does not depend on ardia-import-readers", () => {
   const offenders = rust("crates/ardia-webkit/src").filter((path) => /\bardia_import_readers\b/.test(withoutComments(read(path))));
   assert.deepEqual(offenders, [], "crates/ardia-webkit must import filesystem helpers from ardia_fs directly");
 });
+
+test("the browser window root is spliced around nested views and every nested write it reads wakes it", () => {
+  const strict = rust(ui).filter((path) => /\.splice_only_around_isolated_views\(/.test(production(read(path))));
+  assert.deepEqual(strict, [`${ui}/window/browser_window.rs`], "only the browser window may splice strictly");
+  const root = production(read(`${ui}/window/browser_window.rs`));
+  assert.equal(root.match(/\.splice_only_around_isolated_views\(/g).length, 1, "the browser window splices strictly in one place");
+  const viewportsOnly = functionBody(root, "splice_unless_viewports_mounted");
+  assert.match(viewportsOnly ?? "", /if crate::window::viewports::idle\(self\.gpui_window\) \{\s*window\.splice_around_every_view\(cx\.entity_id\(\)\);\s*\} else \{\s*window\.splice_only_around_isolated_views\(cx\.entity_id\(\)\);/, "the root is strict only while tab viewports are mounted");
+  const constructor = functionBody(root, "new");
+  assert.match(constructor ?? "", /crate::window::root_wake::register\(\s*view\.window_id\.as_str\(\),\s*view\.gpui_window,\s*&view\.root_draw,?\s*\);/, "the root registers the marker nested writers wake");
+  assert.match(constructor ?? "", /window\.splice_unless\(cx\.entity_id\(\), move \|\| \{\s*crate::window::root_wake::touched\(&touched_key\)/, "the root is rebuilt when a nested writer touched what it reads");
+  assert.match(root, /fn render\(&mut self, window: &mut Window, cx: &mut Context<Self>\) -> impl IntoElement \{\s*self\.root_draw\.read\(cx\);\s*crate::window::root_wake::settle\(self\.window_id\.as_str\(\)\);/, "a root render reads its marker and settles its touches first");
+  const panes = production(read(`${ui}/window/panes.rs`));
+  for (const name of ["redraw_keeping_parts", "invalidate"]) {
+    assert.match(functionBody(panes, name) ?? "", /self\.replace\(cx\);/, `PaneSlot::${name} re-places the pane from the root's state`);
+  }
+  assert.match(functionBody(panes, "place_inner") ?? "", /^\{\s*self\.placement\.read\(cx\);/, "the root reads each pane's placement while placing it");
+  const nestedWriters = [
+    [`${ui}/sidebar/hover_card.rs`, "interrupt_deferred", /PENDING_LEAVES\.with\([^;]*\);\s*crate::window::root_wake::touch\(window_key\);/],
+    [`${ui}/window/viewports.rs`, "build", /if fresh \{\s*window\.request_animation_frame\(\);\s*crate::window::root_wake::wake_next_frame\(window\);/],
+  ];
+  for (const [path, name, wakes] of nestedWriters) {
+    assert.match(functionBody(production(read(path)), name) ?? "", wakes, `${path} ${name} wakes the root it changes`);
+  }
+  const sidebar = production(read(`${ui}/sidebar/mod.rs`));
+  const pagerRedraws = [...sidebar.matchAll(/with_pager\([^)]*\)[\s\S]{0,900}?redraw\.run\(window, cx\);\s*(crate::window::root_wake::wake\([^;]*\);)?/g)];
+  assert.ok(pagerRedraws.length >= 2, "the sidebar pager redraws are found");
+  assert.deepEqual(pagerRedraws.filter((found) => !found[1]).map((found) => found[0].slice(0, 80)), [], "every pager move redrawn in the sidebar wakes the root, which tints the backdrop from it");
+});

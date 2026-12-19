@@ -477,7 +477,6 @@ impl BrowserWindowView {
         ];
         subscriptions.push(recovery_interceptor(window, cx));
         subscriptions.push(Self::watch_hot_reload(window, cx));
-        window.splice_only_around_isolated_views(cx.entity_id());
         let extension_paste = crate::window::extension_new_tab_keys::ExtensionPaste::default();
         subscriptions.push(
             crate::window::extension_new_tab_keys::pending_paste_interceptor(
@@ -642,6 +641,15 @@ impl BrowserWindowView {
             _host: host_link,
             _subscriptions: subscriptions,
         };
+        crate::window::root_wake::register(
+            view.window_id.as_str(),
+            view.gpui_window,
+            &view.root_draw,
+        );
+        let touched_key = view.window_id.as_str().to_owned();
+        window.splice_unless(cx.entity_id(), move || {
+            crate::window::root_wake::touched(&touched_key)
+        });
         view.ntp_reveal.prime(
             view.state
                 .active_tab(view.window_id.as_str())
@@ -1270,6 +1278,7 @@ impl BrowserWindowView {
         self.menu_overlay_active = false;
         crate::window::forget::forget_window(&self.window_id, cx);
         crate::window::viewports::forget(self.gpui_window);
+        crate::window::root_wake::forget(self.window_id.as_str());
         crate::chrome_slots::note_private_window(self.window_id.as_str(), false);
         crate::chrome_slots::note_recoverable_window(self.gpui_window, false);
         crate::window::chrome_look::forget(self.gpui_window);
@@ -4592,6 +4601,14 @@ impl BrowserWindowView {
         }
     }
 
+    fn splice_unless_viewports_mounted(&self, window: &mut Window, cx: &Context<Self>) {
+        if crate::window::viewports::idle(self.gpui_window) {
+            window.splice_around_every_view(cx.entity_id());
+        } else {
+            window.splice_only_around_isolated_views(cx.entity_id());
+        }
+    }
+
     fn attach_viewports(
         &mut self,
         browser: &ardia_state::windows::BrowserWindow,
@@ -5324,6 +5341,7 @@ pub use super::preview_hooks::{PreviewAlert, PreviewPill};
 impl Render for BrowserWindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.root_draw.read(cx);
+        crate::window::root_wake::settle(self.window_id.as_str());
         #[cfg(test)]
         self.count_root_render();
         self.thumbnail_visible.set(false);
@@ -5621,6 +5639,7 @@ impl BrowserWindowView {
         );
         self.stock_attached = natives.keys().cloned().collect();
         self.attach_viewports(&browser, &natives, root_replaced, private, window, cx);
+        self.splice_unless_viewports_mounted(window, cx);
         let recoverable =
             !private && (crate::chrome_slots::recoverable() || crate::plugins::hooks::active(cx));
         if recoverable != self.chrome_recoverable {

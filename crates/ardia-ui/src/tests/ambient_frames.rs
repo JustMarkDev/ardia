@@ -260,33 +260,6 @@ fn a_steady_window_render_leaves_full_screen_restore_alone(cx: &mut TestAppConte
     );
 }
 
-#[gpui::test]
-fn a_pane_redrawn_on_its_own_still_renders_the_browser_window(cx: &mut TestAppContext) {
-    let _clock = SteppedClock::start();
-    let browser = Browser::open(cx);
-    for _ in 0..SETTLE_FRAMES {
-        step(&browser, cx, FRAME);
-    }
-    let shown = browser.update(cx, |view, _, cx| {
-        view.pane_ids()
-            .into_iter()
-            .zip(view.pane_render_counts(cx))
-            .filter(|(_, (renders, _))| *renders > 0)
-            .map(|(pane, _)| pane)
-            .collect::<Vec<_>>()
-    });
-    assert!(shown.len() >= 2, "the sidebar and card panes are shown");
-    for pane in shown {
-        let roots = root_renders(&browser, cx);
-        cx.update(|cx| cx.notify(pane));
-        step(&browser, cx, FRAME);
-        assert!(
-            root_renders(&browser, cx) > roots,
-            "the window reads state its panes change without notifying it, so only an isolated view is spliced around"
-        );
-    }
-}
-
 type Draw = Box<dyn Fn(&mut gpui::Window, &mut gpui::App) -> gpui::AnyElement>;
 
 struct Host {

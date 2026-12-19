@@ -2003,6 +2003,7 @@ pub(crate) fn swipe_handler(
                 }
                 if (moving && shifted) || matches!(phase, Phase::Ended | Phase::Cancelled) {
                     redraw.run(window, cx);
+                    crate::window::root_wake::wake(window_id.as_str(), cx);
                 }
                 outcome.target
             }
@@ -2074,6 +2075,7 @@ pub(crate) fn stray_gestures(window_key: String, swipe: SwipeHandler) -> AnyElem
                         let now = crate::sidebar::motion_clock::now();
                         if phase.capture() && with_pager(&press_key, |pager| pager.release(now)) {
                             redraw.run(window, cx);
+                            crate::window::root_wake::wake(&press_key, cx);
                         }
                     });
                     let window_key = window_key.clone();

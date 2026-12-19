@@ -123,6 +123,7 @@ mod profile_switch_reports;
 mod profile_wheel;
 mod reduced_motion;
 mod report_sheet;
+mod root_frames;
 mod row_double_click_targets;
 mod selected_glow;
 mod settings_app_icon_preview;

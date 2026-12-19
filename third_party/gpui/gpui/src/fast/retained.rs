@@ -295,6 +295,7 @@ pub(crate) struct RetainedState {
     pub(crate) notified_entities: FxHashSet<EntityId>,
     pub(crate) isolated_views: FxHashMap<EntityId, AnyWeakEntity>,
     pub(crate) strict_views: FxHashSet<EntityId>,
+    pub(crate) stale_probes: FxHashMap<EntityId, Rc<dyn Fn() -> bool>>,
     /// Whether a view that was not notified since the last frame, and read
     /// nothing that was, is drawn again from what it drew then. See
     /// [`Window::set_view_retention`].
@@ -342,6 +343,7 @@ impl RetainedState {
             notified_entities: FxHashSet::default(),
             isolated_views: FxHashMap::default(),
             strict_views: FxHashSet::default(),
+            stale_probes: FxHashMap::default(),
             view_retention: std::env::var("GPUI_VIEW_RETENTION").map_or(true, |value| value != "0"),
             splice_keys: FxHashSet::default(),
             retryable_splice: false,
@@ -365,11 +367,12 @@ impl RetainedState {
     }
 
     pub(crate) fn strict_view_stale(&self, view: EntityId) -> bool {
-        self.strict_views.contains(&view)
+        let strict = self.strict_views.contains(&view)
             && self
                 .notified_entities
                 .iter()
-                .any(|notified| !self.isolated_views.contains_key(notified))
+                .any(|notified| !self.isolated_views.contains_key(notified));
+        strict || self.stale_probes.get(&view).is_some_and(|stale| stale())
     }
 }
 
@@ -727,6 +730,18 @@ impl Window {
     #[allow(missing_docs)]
     pub fn splice_only_around_isolated_views(&mut self, view: EntityId) {
         self.retained_state.strict_views.insert(view);
+    }
+
+    #[allow(missing_docs)]
+    pub fn splice_around_every_view(&mut self, view: EntityId) {
+        self.retained_state.strict_views.remove(&view);
+    }
+
+    #[allow(missing_docs)]
+    pub fn splice_unless(&mut self, view: EntityId, stale: impl Fn() -> bool + 'static) {
+        self.retained_state
+            .stale_probes
+            .insert(view, Rc::new(stale));
     }
 
     /// Sets whether a view is drawn again from what it drew on the last frame

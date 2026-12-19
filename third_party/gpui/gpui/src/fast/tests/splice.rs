@@ -1740,5 +1740,28 @@ mod isolated_views {
         assert_eq!(root_renders(cx, &renders, &isolated), 0);
         assert_eq!(root_renders(cx, &renders, &plain), 1);
         assert_eq!(root_renders(cx, &renders, &isolated), 0);
+        cx.update(|window, _| window.splice_around_every_view(root.entity_id()));
+        assert_eq!(root_renders(cx, &renders, &plain), 0);
+        assert_eq!(root_renders(cx, &renders, &isolated), 0);
+    }
+
+    #[crate::test]
+    fn a_probed_view_is_rebuilt_only_while_its_probe_says_stale(cx: &mut TestAppContext) {
+        let renders = Rc::new(Cell::new(0));
+        let (root, cx) = cx.add_window_view(|_, cx| Root {
+            plain: cx.new(|_| Plain),
+            isolated: cx.new(|_| Isolated),
+            renders: renders.clone(),
+        });
+        let plain = root.read_with(cx, |root, _| root.plain.clone());
+        let stale = Rc::new(Cell::new(false));
+        let probe = stale.clone();
+        cx.update(|window, _| window.splice_unless(root.entity_id(), move || probe.get()));
+        draw(cx);
+        assert_eq!(root_renders(cx, &renders, &plain), 0);
+        stale.set(true);
+        assert_eq!(root_renders(cx, &renders, &plain), 1);
+        stale.set(false);
+        assert_eq!(root_renders(cx, &renders, &plain), 0);
     }
 }

@@ -293,6 +293,7 @@ pub(crate) fn interrupt_deferred(window_key: &str) -> bool {
     let (had, hook) = interrupt_state(window_key);
     if let Some(hook) = hook {
         PENDING_LEAVES.with(|hooks| hooks.borrow_mut().insert(window_key.to_owned(), hook));
+        crate::window::root_wake::touch(window_key);
     }
     had
 }
