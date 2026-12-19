@@ -690,7 +690,7 @@ test("the LaunchAgent PATH keeps the installing shell's cargo and Homebrew's keg
   const bare = { ...env, PATH: "/usr/bin:/bin" };
   assert.deepEqual(cargoDirs(bare).slice(0, 1), [rustup]);
   const repaired = withCargoPath(bare);
-  assert.equal(repaired.PATH, `${rustup}:/usr/bin:/bin`);
+  assert.equal(repaired.PATH, `/usr/bin:/bin:${rustup}`);
   assert.equal(spawnSync("cargo", [], { env: repaired, encoding: "utf8" }).stdout.trim(), "rustup-cargo");
   assert.equal(withCargoPath(env), env, "a PATH that already finds cargo is left alone");
 });
@@ -756,22 +756,6 @@ test("on a Mac without the Metal compiler, sync builds every snapshot with runti
   assert.ok(xcode.commands.every((command) => !/runtime.shaders/.test(command.line) && command.shaders === "0"), xcode.commands.map((command) => command.line).join("\n"));
   for (const profile of ["test", "release", "kani"]) assert.equal(readMeta(path.join(env.ARDIA_WARM_ROOT, profile)).sha, sha);
   assert.equal(readMeta(path.join(env.ARDIA_WARM_ROOT, "test")).runtimeShaders, false);
-});
-
-test("scripts that put ~/.cargo/bin on PATH also look in Homebrew's keg-only rustup", () => {
-  const scripts = path.join(here, "..");
-  const known = new Set(["ci/rustup.sh", "linux/update-verify.sh", "phonon/build-phonon-android"]);
-  const offenders = [];
-  for (const name of fs.readdirSync(scripts, { recursive: true }).map(String)) {
-    const file = path.join(scripts, name);
-    if (/\.test\.mjs$/.test(name) || !fs.statSync(file).isFile()) continue;
-    const text = fs.readFileSync(file, "utf8");
-    for (const line of text.split("\n")) {
-      if (/PATH="?[^"\n]*\.cargo\/bin/.test(line) && !/opt\/rustup\/bin|command -v sccache/.test(line) && !known.has(name)) offenders.push(`${name}: ${line.trim()}`);
-    }
-  }
-  assert.deepEqual(offenders, [], "use scripts/lib/cargo-path.sh (ardia_cargo_on_path) or add /opt/homebrew/opt/rustup/bin and /usr/local/opt/rustup/bin");
-  for (const name of known) assert.ok(fs.existsSync(path.join(scripts, name)), `${name} is gone; drop it from the baseline`);
 });
 
 const GIB = 1024 ** 3;

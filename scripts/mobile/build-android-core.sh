@@ -75,10 +75,8 @@ clang_for() {
 
 for abi in ${abis[@]+"${abis[@]}"}; do triple_for "$abi" >/dev/null; done
 
-for bin in "${CARGO_HOME:-$HOME/.cargo}/bin" "$HOME/.cargo/bin"; do
-  [[ -d "$bin" ]] && PATH="$bin:$PATH"
-done
-export PATH
+. "$root/scripts/lib/cargo-path.sh"
+ardia_cargo_on_path cargo rustc rustup
 
 if [[ -z "$ndk" ]]; then
   sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"

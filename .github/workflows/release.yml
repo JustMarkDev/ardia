@@ -474,7 +474,7 @@ jobs:
             smoke) set -- scripts/release/{appcast,gpui-smoke,preflight,publish}.test.mjs ;;
             release) set -- scripts/release/!(appcast|gpui-smoke|preflight|publish).test.mjs ;;
             tools)
-              set -- scripts/{agent/{locked,run,warm-main},lib/{app-copy,pid},symbols/symbols,test-lab/test-lab}.test.mjs \
+              set -- scripts/{agent/{locked,run,warm-main},lib/{app-copy,cargo-path,pid},symbols/symbols,test-lab/test-lab}.test.mjs \
                 scripts/benchmarks/desktop/{pgo-train,quick-gate,speedometer,stable-gate}.test.mjs ;;
             desktop)
               set -- scripts/ci/{select-root-tests,workflow-paths,promises}.test.mjs \
@@ -1641,7 +1641,9 @@ jobs:
         with:
           persist-credentials: false
           filter: blob:none
-          sparse-checkout: scripts/linux
+          sparse-checkout: |
+            scripts/lib
+            scripts/linux
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
@@ -1705,7 +1707,9 @@ jobs:
         with:
           persist-credentials: false
           filter: blob:none
-          sparse-checkout: scripts/linux
+          sparse-checkout: |
+            scripts/lib
+            scripts/linux
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
@@ -1759,7 +1763,9 @@ jobs:
         with:
           persist-credentials: false
           filter: blob:none
-          sparse-checkout: scripts/linux
+          sparse-checkout: |
+            scripts/lib
+            scripts/linux
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: linux-rpm-unsigned

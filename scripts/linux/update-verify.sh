@@ -37,7 +37,8 @@ esac
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd -P)
 core="$root/packages/core-rs"
-PATH="$PATH:$HOME/.cargo/bin"
+. "$root/scripts/lib/cargo-path.sh"
+ardia_cargo_on_path cargo rustup
 for tool in cargo rustup; do
   command -v "$tool" >/dev/null || { echo "update-verify.sh: $tool is required (https://rustup.rs)" >&2; exit 1; }
 done

@@ -76,8 +76,9 @@ reuse() {
 reuse || true
 
 [ "$(uname)" = Linux ] || die "the library builds on Linux (corex's bots container or CI), not on $(uname)"
-command -v rustup >/dev/null || [ ! -x "$HOME/.cargo/bin/rustup" ] || PATH="$HOME/.cargo/bin:$PATH"
-command -v rustup >/dev/null || die "rustup is missing from PATH and from ~/.cargo/bin"
+cargoPath="$here/../lib/cargo-path.sh"
+[ ! -f "$cargoPath" ] || { . "$cargoPath"; ardia_cargo_on_path rustup; }
+command -v rustup >/dev/null || die "rustup is missing from PATH and from every folder scripts/lib/cargo-path.sh searches"
 command -v python3 >/dev/null || die "python3 is missing"
 ndk="${ANDROID_NDK_HOME:-}"
 [ "$(basename "${ndk:-none}")" = "$ndkVersion" ] || ndk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}/ndk/$ndkVersion"

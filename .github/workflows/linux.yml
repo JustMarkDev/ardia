@@ -33,6 +33,7 @@ on:
       - "scripts/verify-packaged-features.test.mjs"
       - "scripts/verify-packaged-features-client.c"
       - "scripts/lib/instance.mjs"
+      - "scripts/lib/cargo-path.sh"
       - "scripts/ci/gpui-linux-*"
       - "scripts/ci/linux-*"
       - "scripts/release/official-plugins.py"
@@ -990,6 +991,7 @@ jobs:
             /scripts/verify-packaged-features.mjs
             /scripts/verify-packaged-features-client.c
             /version.env
+            /scripts/lib/cargo-path.sh
       - *prepare_binary_runner
       - id: apt-meta
         run: |
@@ -1715,7 +1717,9 @@ jobs:
         with:
           persist-credentials: false
           filter: blob:none
-          sparse-checkout: scripts/linux
+          sparse-checkout: |
+            scripts/lib
+            scripts/linux
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         continue-on-error: true
         with:

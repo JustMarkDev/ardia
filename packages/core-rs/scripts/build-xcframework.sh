@@ -67,7 +67,8 @@ if [ "$check" = 1 ]; then
   exit 1
 fi
 
-[ -d "$HOME/.cargo/bin" ] && PATH="$HOME/.cargo/bin:$PATH"
+. "$repo/scripts/lib/cargo-path.sh"
+ardia_cargo_on_path cargo rustup
 command -v rustup >/dev/null || { echo "build-xcframework: rustup isn't installed (https://rustup.rs)" >&2; exit 1; }
 unset SDKROOT RUSTC_WRAPPER CARGO_BUILD_TARGET RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
 cd "$core"

@@ -16,6 +16,7 @@ on:
       - "packages/phone/android/**"
       - "packages/phone/src/materialSchemes.ts"
       - "scripts/mobile/build-android-core.sh"
+      - "scripts/lib/cargo-path.sh"
       - "packages/core/src/tlds.ts"
       - "packages/core/src/bangList.json"
       - "packages/core/src/androidRelease.ts"
@@ -181,6 +182,7 @@ jobs:
               - "crates/ardia-mobile/**"
               - "crates/ardia-uniffi-bindgen/**"
               - "scripts/mobile/build-core.sh"
+              - "scripts/lib/cargo-path.sh"
               - ".github/workflows/mobile-core.yml"
             android_native:
               - "apps/android/**"
@@ -192,6 +194,7 @@ jobs:
               - "crates/ardia-mobile/**"
               - "crates/ardia-uniffi-bindgen/**"
               - "scripts/mobile/build-android-core.sh"
+              - "scripts/lib/cargo-path.sh"
               - ".github/workflows/mobile-core.yml"
 
   rust:
@@ -221,6 +224,7 @@ jobs:
             packages/core
             packages/core-rs
             scripts/ci
+            scripts/lib
             scripts/security
             third_party
       - uses: ./.github/actions/tune-runner
@@ -306,6 +310,7 @@ jobs:
             third_party
             scripts/mobile
             scripts/ci
+            scripts/lib
       - uses: ./.github/actions/tune-runner
       - name: Pre-boot iOS Simulator
         run: |
@@ -479,6 +484,7 @@ jobs:
             packages/mobile-core
             packages/phone
             scripts/ci
+            scripts/lib
             scripts/mobile
             scripts/phonon
             third_party

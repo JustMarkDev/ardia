@@ -17,6 +17,7 @@ on:
       - "scripts/linux/ardia-update"
       - "scripts/linux/linux-update.pem"
       - "scripts/linux/update-verify.sh"
+      - "scripts/lib/cargo-path.sh"
       - "scripts/linux/update-helper-test.sh"
       - "scripts/linux/package.py"
       - "scripts/linux/linux_formats.py"
@@ -139,6 +140,7 @@ jobs:
               - "scripts/ci/rustup.sh"
               - "scripts/ci/tune-runner.sh"
               - ".config/nextest.toml"
+              - "scripts/lib/cargo-path.sh"
             core_macos:
               - "packages/core-rs/**"
               - "packages/import/ios/Core/**"
@@ -175,6 +177,7 @@ jobs:
               - ".github/actions/tune-runner/**"
               - "scripts/ci/rustup.sh"
               - "scripts/ci/tune-runner.sh"
+              - "scripts/lib/cargo-path.sh"
 
   core-linux:
     name: core-rs (ubuntu-latest)
@@ -222,6 +225,7 @@ jobs:
             /scripts/windows/sign-update.mjs
             /scripts/windows/sign-update.test.mjs
             /scripts/windows/windows-update.pem
+            /scripts/lib/cargo-path.sh
       - uses: ./.github/actions/tune-runner
         with:
           eatmydata: "true"
@@ -395,6 +399,7 @@ jobs:
             /scripts/ci/gpui-cache-times.py
             /scripts/ci/rustup.sh
             /scripts/ci/tune-runner.sh
+            /scripts/lib/cargo-path.sh
             /scripts/linux/apt-install.sh
             /scripts/linux/linux-update.pem
             /scripts/windows/windows-update.pem
@@ -528,6 +533,7 @@ jobs:
             /packages/core-rs/
             /scripts/ci/rustup.sh
             /scripts/ci/tune-runner.sh
+            /scripts/lib/cargo-path.sh
             /scripts/linux/apt-install.sh
       - uses: ./.github/actions/tune-runner
         with:
@@ -640,6 +646,7 @@ jobs:
             /scripts/ci/gpui-cache-times.py
             /scripts/ci/rustup.sh
             /scripts/ci/tune-runner.sh
+            /scripts/lib/cargo-path.sh
             /scripts/security/hostile-inputs.mjs
       - uses: ./.github/actions/tune-runner
       - id: rustup-key
@@ -761,6 +768,7 @@ jobs:
             /scripts/ci/gpui-cache-times.py
             /scripts/ci/rustup.sh
             /scripts/ci/tune-runner.sh
+            /scripts/lib/cargo-path.sh
             /scripts/linux/linux-update.pem
             /scripts/security/hostile-inputs.mjs
             /scripts/windows/windows-update.pem
@@ -865,6 +873,7 @@ jobs:
             /scripts/linux/
             /packages/core-rs/
             /engine/chromium/src/chrome/app/theme/chromium/product_logo_256.png
+            /scripts/lib/cargo-path.sh
       - uses: ./.github/actions/tune-runner
         with:
           eatmydata: "true"

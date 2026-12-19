@@ -37,8 +37,9 @@ def unavailable(why):
 
 
 def core_library():
-    cargo = shutil.which('cargo') or next((str(path) for path in [pathlib.Path.home() / '.cargo/bin/cargo']
-                                           if path.exists()), None)
+    found = subprocess.run(['bash', '-c', '. "$1" && rust_tool_dirs cargo', 'bash', str(REPO / 'scripts/lib/cargo-path.sh')],
+                           capture_output=True, text=True).stdout.splitlines()
+    cargo = str(pathlib.Path(found[0]) / 'cargo') if found else None
     if cargo is None:
         unavailable('cargo is unavailable')
     target = pathlib.Path(os.environ.get('CARGO_TARGET_DIR') or CORE_RS / 'target')

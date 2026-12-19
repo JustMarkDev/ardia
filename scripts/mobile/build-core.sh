@@ -36,6 +36,9 @@ case "$profile" in
   *) profile_dir="$profile" ;;
 esac
 
+. "$root/scripts/lib/cargo-path.sh"
+ardia_cargo_on_path cargo rustc
+
 target_dir="${CARGO_TARGET_DIR:-$root/target}"
 work=""
 cleanup() {
@@ -78,9 +81,6 @@ if [[ $check -eq 1 ]]; then
     echo "mobile core is prebuilt"
     exit 0
   fi
-  for bin in "${CARGO_HOME:-$HOME/.cargo}/bin" "$HOME/.cargo/bin"; do
-    [[ -d "$bin" ]] && PATH="$bin:$PATH"
-  done
   if ! command -v rustc >/dev/null 2>&1 || ! command -v git >/dev/null 2>&1; then
     echo "warning: can't check the mobile core without rustc and git; build it with scripts/mobile/build-core.sh"
     exit 0
