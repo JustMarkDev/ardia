@@ -61,7 +61,7 @@ const GPUI_CORE_PATTERN = /^(?:crates|third_party\/gpui)\//;
 const GPUI_MANIFEST_FILES = new Set(["Cargo.toml", "Cargo.lock", "clippy.toml", "version.env"]);
 const UBO_SOURCE_PATTERN = /^crates\/(?:ardia-app\/resources\/ubo\.sh|ardia-app\/src\/content_blocker\/|ardia-ui\/src\/settings\/data\.rs)/;
 const MOBILE_OR_CLI_PATTERN = /^apps\/(?:phone|android|iphone|cli)\//;
-const DOT_CONFIG_PATTERN = /^\.(?:github|agents|claude)\//;
+const DOT_CONFIG_PATTERN = /^\.(?:github|agents|claude|config)\//;
 
 export function readRootTestGlobs(pkgPath = "package.json") {
   const script = JSON.parse(readFileSync(pkgPath, "utf8")).scripts["test:root"];

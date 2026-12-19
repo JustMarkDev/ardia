@@ -40,6 +40,7 @@ on:
       - "scripts/ci/rustup.sh"
       - "scripts/ci/tune-runner.sh"
       - "scripts/linux/apt-install.sh"
+      - ".config/nextest.toml"
   push:
     branches: [main]
     paths: *rust
@@ -137,6 +138,7 @@ jobs:
               - "scripts/ci/gpui-cache-times.py"
               - "scripts/ci/rustup.sh"
               - "scripts/ci/tune-runner.sh"
+              - ".config/nextest.toml"
             core_macos:
               - "packages/core-rs/**"
               - "packages/import/ios/Core/**"
@@ -160,6 +162,7 @@ jobs:
               - "scripts/ci/gpui-cache-times.py"
               - "scripts/ci/rustup.sh"
               - "scripts/ci/tune-runner.sh"
+              - ".config/nextest.toml"
             update_helper:
               - "packages/core-rs/Cargo.*"
               - "packages/core-rs/rust-toolchain.toml"
@@ -194,6 +197,7 @@ jobs:
           filter: blob:none
           sparse-checkout-cone-mode: false
           sparse-checkout: |
+            /.config/nextest.toml
             /.github/actions/tune-runner/
             /.github/workflows/release.yml
             /engine/ardiacore-linux/copies.tsv
@@ -342,7 +346,7 @@ jobs:
           node-version: 24
       - name: Test, vectors and header drift
         run: |
-          cargo nextest run --locked --all-features
+          cargo nextest run --locked --all-features --config-file ../../.config/nextest.toml --profile ci
           cargo test --locked --all-features --doc
       - name: Release static libraries
         run: |
@@ -751,6 +755,7 @@ jobs:
           filter: blob:none
           sparse-checkout-cone-mode: false
           sparse-checkout: |
+            /.config/nextest.toml
             /.github/actions/tune-runner/
             /packages/core-rs/
             /scripts/ci/gpui-cache-times.py
@@ -822,8 +827,8 @@ jobs:
           TMP: ${{ runner.temp }}
           TEMP: ${{ runner.temp }}
         run: |
-          cargo nextest run --locked --all-features --no-run
-          cargo nextest run --locked -p ardia-shell-migration -p ardia-update-verify
+          cargo nextest run --locked --all-features --no-run --config-file ../../.config/nextest.toml --profile ci
+          cargo nextest run --locked -p ardia-shell-migration -p ardia-update-verify --config-file ../../.config/nextest.toml --profile ci
           cargo build --locked --release -p ardia-ffi -p ardia-update-ffi -p ardia-import-ffi -p ardia-apple-ffi
       - name: Record cached source timestamps
         if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' && github.event_name == 'push' }}

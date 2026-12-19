@@ -30,6 +30,7 @@ on:
       - "infra/hexclave-cli/**"
       - ".agents/**"
       - ".claude/**"
+      - ".config/**"
       - ".github/**"
       - "package.json"
       - "pnpm-lock.yaml"
@@ -172,6 +173,7 @@ jobs:
                 "infra/hexclave-cli/**",
                 ".agents/**",
                 ".claude/**",
+                ".config/**",
                 ".github/**",
                 "package.json",
                 ".nvmrc",

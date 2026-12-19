@@ -233,6 +233,13 @@ High-value regression tests guard data loss, privacy, security boundaries and st
 | `packages/core/src/url.test.ts`, `packages/core/src/suggest.test.ts` | URL fixup, IDN homograph protection, tracking-parameter stripping and omnibox suggestion ranking |
 | `extras/raycast-ardia` | AppleScript quoting and profile matching |
 
+Every `cargo nextest run` in a workflow passes `--profile ci` from the root `.config/nextest.toml` (jobs in
+`packages/core-rs` add `--config-file ../../.config/nextest.toml`). That profile reports a test after each 60 s,
+kills it after five periods, and stops the whole run at `global-timeout`, so a hang fails the step with the test's
+name instead of cancelling the job at `timeout-minutes`, where GitHub drops the log. `scripts/ci/nextest-timeouts.test.mjs`
+checks every workflow nextest run for the profile, the config in its sparse checkout and path filters, and a run
+deadline at least 15 minutes under the job limit. GPUI shards write their own config in `scripts/ci/gpui-tests.py`.
+
 ## Promises: the tests that guard closed bugs
 
 `scripts/ci/promises.lock` holds each regression test that guards a closed bug to what it was when the bug closed.
