@@ -3,7 +3,7 @@ mod host;
 
 use std::time::{Duration, Instant};
 
-use ardia_engine::{Adoption, EngineTabId, EngineWindowId, Rect, WindowCommand};
+use ardia_engine::{Adoption, EngineTabId, EngineWindowId, Rect};
 use ardia_state::TabId;
 use ardia_state::actions::Action;
 use serde_json::{Value, json};
@@ -129,16 +129,6 @@ async fn within<T>(
         futures::future::Either::Left((answer, _)) => Some(answer),
         futures::future::Either::Right(_) => None,
     }
-}
-
-fn configure_window(
-    engine: &std::sync::Arc<dyn ardia_engine::BrowserEngine>,
-    window: EngineWindowId,
-) -> bool {
-    engine
-        .window_command(window, WindowCommand::SetInternal { on: true })
-        .and_then(|()| engine.window_command(window, WindowCommand::SetAutomation { on: true }))
-        .is_ok()
 }
 
 async fn adoption(
@@ -267,16 +257,22 @@ fn offscreen(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
         let Some(profile) = info.profile else {
             return done(Err(refused(NO_PAGE)));
         };
-        let Some(reservation) = coordinator.reserve_hidden(
-            profile,
-            Purpose::Offscreen,
-            || {
-                engine
-                    .create_window(Rect::new(0.0, 0.0, WINDOW_WIDTH, WINDOW_HEIGHT))
-                    .ok()
-            },
-            |window| configure_window(&engine, window),
-        ) else {
+        let Ok(reservation) = coordinator
+            .reserve_hidden(
+                profile,
+                Purpose::Offscreen,
+                Rect::new(0.0, 0.0, WINDOW_WIDTH, WINDOW_HEIGHT),
+                deadline,
+                || {
+                    (serving.serving()
+                        && coordinator.engine_tab(&tab) == Some(engine_tab)
+                        && !shown(&coordinator, &tab))
+                    .then_some(())
+                    .ok_or_else(|| COULDNT.to_owned())
+                },
+            )
+            .await
+        else {
             return done(Err(refused(COULDNT)));
         };
         let window = reservation.window;

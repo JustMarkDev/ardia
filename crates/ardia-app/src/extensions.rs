@@ -12,6 +12,9 @@ use crate::coordinator::AppCoordinator;
 
 mod actions;
 mod changes;
+mod icons;
+
+pub(crate) use icons::TabActions;
 mod staging;
 
 pub(crate) use actions::PendingExtension;
@@ -218,20 +221,24 @@ fn image_of(url: &str) -> Option<Arc<gpui::Image>> {
 }
 
 pub fn parse_list(reply: &Value, private: bool) -> Vec<ExtensionItem> {
-    let rows = reply
-        .get("extensions")
-        .or(Some(reply))
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    rows.iter()
+    parse_rows(reply, private, |row| {
+        image_of(&text(row, "actionIcon")).or_else(|| image_of(&text(row, "icon")))
+    })
+}
+
+fn parse_rows(
+    reply: &Value,
+    private: bool,
+    icon: impl Fn(&Value) -> Option<Arc<gpui::Image>>,
+) -> Vec<ExtensionItem> {
+    icons::rows(reply)
+        .iter()
         .filter_map(|row| {
             let id = text(row, "id");
             if id.is_empty() || (private && !flag(row, "incognito")) {
                 return None;
             }
-            let action_icon = text(row, "actionIcon");
-            let icon = image_of(&action_icon).or_else(|| image_of(&text(row, "icon")));
+            let icon = icon(row);
             Some(ExtensionItem {
                 name: Some(text(row, "name"))
                     .filter(|name| !name.is_empty())
@@ -267,6 +274,14 @@ pub fn with_action_states(
     items: &[ExtensionItem],
     states: &ExtensionActionStates,
 ) -> Vec<ExtensionItem> {
+    merge_actions(items, states, |_, uri| image_of(uri))
+}
+
+fn merge_actions(
+    items: &[ExtensionItem],
+    states: &ExtensionActionStates,
+    icon: impl Fn(&str, &str) -> Option<Arc<gpui::Image>>,
+) -> Vec<ExtensionItem> {
     items
         .iter()
         .map(|item| {
@@ -279,7 +294,7 @@ pub fn with_action_states(
                 item.badge_color = state.badge_color.clone();
                 item.badge_text_color = state.badge_text_color.clone();
                 item.action_enabled = state.enabled;
-                if let Some(icon) = state.icon.as_deref().and_then(image_of) {
+                if let Some(icon) = state.icon.as_deref().and_then(|uri| icon(&item.id, uri)) {
                     item.icon = Some(icon);
                 }
             }
@@ -519,35 +534,8 @@ impl AppCoordinator {
         ExtensionList {
             profile: Some(profile),
             loaded: true,
-            items: Arc::new(with_action_states(&visible, &states)),
+            items: Arc::new(states.merge(&visible)),
         }
-    }
-
-    fn tab_action_states(&self, tab: &TabId, items: &[ExtensionItem]) -> ExtensionActionStates {
-        if let Some(known) = self.bridge.lock().runtime(tab).action_states.as_ref() {
-            return known.clone();
-        }
-        let ids: Vec<String> = items
-            .iter()
-            .filter(|item| item.enabled && item.has_action)
-            .map(|item| item.id.clone())
-            .collect();
-        let (Some(engine_tab), Some(engine)) = (self.engine_tab(tab), self.engine()) else {
-            return ExtensionActionStates::new();
-        };
-        if ids.is_empty() {
-            return ExtensionActionStates::new();
-        }
-        ardia_telemetry::counts::count("extension_action_state_requests");
-        let states = engine
-            .extension_action_states(engine_tab, &ids)
-            .unwrap_or_else(|problem| {
-                ardia_telemetry::counts::count("extension_action_state_failures");
-                log::debug!("{tab} has no extension action states: {problem}");
-                ExtensionActionStates::new()
-            });
-        self.bridge.lock().runtime_mut(tab).action_states = Some(states.clone());
-        states
     }
 
     pub(crate) fn fetch_extensions(&self, profile: &ProfileId) {
@@ -610,8 +598,13 @@ impl AppCoordinator {
         let me = self.weak();
         let profile = profile.clone();
         let profile_dir = dir;
+        let executor = self.background_executor.get().cloned();
         self.spawn(async move {
             let listed = reply.await;
+            let parsed = match &listed {
+                Ok(value) => icons::parse(executor.as_ref(), value).await,
+                Err(_) => Vec::new(),
+            };
             let Some(me) = me.upgrade() else {
                 return;
             };
@@ -629,13 +622,10 @@ impl AppCoordinator {
             }
             let items = match &listed {
                 Ok(value) => {
-                    let all = parse_list(value, false);
-                    note_extensions_installed(&profile, &all);
-                    let private: Vec<String> = parse_list(value, true)
+                    note_extensions_installed(&profile, &parsed);
+                    let private = icons::ids_with_flag(value, "incognito");
+                    parsed
                         .into_iter()
-                        .map(|item| item.id)
-                        .collect();
-                    all.into_iter()
                         .map(|item| {
                             let incognito = private.contains(&item.id);
                             (item, incognito)
@@ -803,11 +793,7 @@ impl AppCoordinator {
                     return;
                 };
                 if let Ok(value) = result {
-                    let enabled = parse_list(&value, false)
-                        .into_iter()
-                        .filter(|item| item.enabled)
-                        .map(|item| item.id)
-                        .collect();
+                    let enabled = icons::ids_with_flag(&value, "enabled");
                     me.post(move |me| {
                         me.finish_extension_install_notices(&folder, &lookup, Some(enabled));
                     });

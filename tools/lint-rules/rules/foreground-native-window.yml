@@ -1,0 +1,27 @@
+id: foreground-native-window
+language: rust
+severity: error
+message: "A native window can take several swipe frames to construct. Reserve hidden windows through the swipe-aware allocator."
+ignores:
+  - third_party/**
+  - "**/tests/**"
+  - "**/tests.rs"
+rule:
+  all:
+    - any:
+        - pattern: $ENGINE.create_window($$$ARGS)
+        - kind: call_expression
+          has:
+            field: function
+            regex: '(^|::)(MakeWindow|NSWindow::initWithContentRect_\w+)$'
+        - kind: macro_invocation
+          regex: 'msg_send!\[class!\(NSWindow\),\s*alloc\]'
+    - not:
+        inside:
+          stopBy: end
+          kind: function_item
+          has:
+            field: name
+            regex: ^(open_new_windows|create_hidden_window)$
+    - not:
+        matches: in-test-code

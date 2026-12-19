@@ -51,6 +51,30 @@ fn install_finder_icon(bundle: &Path) -> crate::bundle_icon::IconProbe {
 }
 
 #[test]
+fn dock_pixels_are_cached_as_premultiplied_rgba() {
+    use super::{CGDataProvider, CGImage, WinterIconThemeKey, tinted_pixels};
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let key = WinterIconThemeKey {
+        r: 61,
+        g: 132,
+        b: 220,
+        dark: true,
+    };
+    let image = tinted_pixels(key).unwrap();
+    let cached = tinted_pixels(key).unwrap();
+    assert!(std::ptr::eq(&*image, &*cached));
+    let side = super::DOCK_ICON_PIXELS as usize;
+    let provider = CGImage::data_provider(Some(&image)).unwrap();
+    let data = CGDataProvider::data(Some(&provider)).unwrap().to_vec();
+    assert_eq!(data.len(), side * side * 4);
+    let (rgba, tail) = data.as_chunks::<4>();
+    assert!(tail.is_empty());
+    assert!(rgba.iter().all(|p| p[..3].iter().all(|c| *c <= p[3])));
+    assert!(rgba.iter().any(|p| p[3] == 255));
+    assert!(super::dock_pixels(b"invalid").is_none());
+}
+
+#[test]
 fn the_decoder_keeps_a_real_icns_and_rejects_a_bare_header() {
     let real = generic_application_icon();
     assert!(bundle::icns_decodes(&real));

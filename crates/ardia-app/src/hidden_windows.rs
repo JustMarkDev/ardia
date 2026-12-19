@@ -1,3 +1,7 @@
+pub(crate) mod admission;
+
+mod reservation;
+pub use admission::Purpose;
 use std::collections::{HashMap, HashSet};
 use std::sync::Weak;
 use std::time::{Duration, Instant};
@@ -8,12 +12,6 @@ use crate::coordinator::AppCoordinator;
 
 pub const FIRST_RETRY: Duration = Duration::from_secs(1);
 pub const LONGEST_RETRY: Duration = Duration::from_secs(30);
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Purpose {
-    Offscreen,
-    Blocker,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
@@ -69,6 +67,7 @@ pub enum Due {
 
 #[derive(Default)]
 pub struct HiddenWindows {
+    creating: Option<EngineProfileId>,
     windows: HashMap<EngineWindowId, Hidden>,
     asked: HashSet<(EngineWindowId, EngineTabId)>,
     will_close: HashSet<(EngineWindowId, EngineTabId)>,
@@ -94,9 +93,11 @@ impl HiddenWindows {
         self.windows
             .iter()
             .filter(|(_, hidden)| {
-                hidden.profile == profile
-                    && hidden.purpose == purpose
-                    && hidden.state != State::Closing
+                admission::usable(
+                    (hidden.profile, hidden.purpose),
+                    (profile, purpose),
+                    hidden.state == State::Closing,
+                )
             })
             .map(|(window, _)| *window)
             .min_by_key(|window| window.get())
@@ -318,9 +319,11 @@ impl HiddenWindows {
     }
 
     pub fn profile_busy(&self, profile: EngineProfileId) -> bool {
-        self.windows
-            .values()
-            .any(|hidden| hidden.profile == profile)
+        self.creating == Some(profile)
+            || self
+                .windows
+                .values()
+                .any(|hidden| hidden.profile == profile)
     }
 
     fn windows_in(&self, state: State) -> Vec<EngineWindowId> {
@@ -458,38 +461,6 @@ impl AppCoordinator {
             return None;
         }
         Some(window)
-    }
-
-    pub(crate) fn reserve_hidden(
-        &self,
-        profile: EngineProfileId,
-        purpose: Purpose,
-        create: impl FnOnce() -> Option<EngineWindowId>,
-        configure: impl FnOnce(EngineWindowId) -> bool,
-    ) -> Option<HiddenReservation> {
-        if let Some(window) = self.hidden(|book| {
-            let window = book.usable(profile, purpose)?;
-            book.reserve(window).then_some(window)
-        }) {
-            return Some(HiddenReservation {
-                coordinator: self.weak(),
-                window,
-            });
-        }
-        let window = create()?;
-        self.hidden(|book| {
-            book.add(window, profile, purpose);
-            book.reserve(window)
-        });
-        let reservation = HiddenReservation {
-            coordinator: self.weak(),
-            window,
-        };
-        if !configure(window) {
-            drop(reservation);
-            return None;
-        }
-        Some(reservation)
     }
 
     fn hidden_reservation_ended(&self, window: EngineWindowId) {

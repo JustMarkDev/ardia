@@ -1115,9 +1115,14 @@ mod tests {
         }
 
         fn reserve(&self, ep: EngineProfileId) -> HiddenReservation {
-            self.app()
-                .reserve_hidden(ep, Purpose::Offscreen, || None, |_| true)
-                .unwrap()
+            futures::executor::block_on(self.app().reserve_hidden(
+                ep,
+                Purpose::Offscreen,
+                Rect::default(),
+                self.app().clock_now() + LONGEST_RETRY,
+                || Ok(()),
+            ))
+            .unwrap()
         }
 
         fn tick_hidden(&self) {

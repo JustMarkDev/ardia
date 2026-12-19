@@ -211,7 +211,9 @@ impl IconDisk for BundleDisk {
             let workspace: Retained<AnyObject> =
                 unsafe { msg_send![class!(NSWorkspace), sharedWorkspace] };
             let path = NSString::from_str(&self.path.to_string_lossy());
-            let shown: *const AnyObject = image.as_deref().map_or(std::ptr::null(), |image| image);
+            let shown: *const AnyObject = image
+                .as_ref()
+                .map_or(std::ptr::null(), |image| Retained::as_ptr(image).cast());
             let done: Bool =
                 unsafe { msg_send![&*workspace, setIcon: shown, forFile: &*path, options: 0usize] };
             if self.kind == BundleKind::AlertHelper {

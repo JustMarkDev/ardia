@@ -1,0 +1,16 @@
+id: foreground-image-decode
+valid:
+  - 'fn work() { cx.spawn(async move { cx.background_spawn(async move { image::load_from_memory(&png) }).await; }); }'
+  - 'fn dock() { std::thread::spawn(move || { let pixels = image::load_from_memory(&png); }); }'
+  - 'fn show() { draw_dock(draw, fallback, move || dock_pixels(bytes)); }'
+  - 'async fn fetch() { prepare_in_background(pool, name, move || parse_list(&value, false)).await; }'
+invalid:
+  - 'fn build_extension_list() { with_action_states(&visible, &states); }'
+  - 'fn prepare_action_icons() { state.icon.as_deref().and_then(image_of); }'
+  - 'async fn fetch() { parse_list(&value, false); }'
+  - 'fn dock() { DispatchQueue::main().exec_async(move || { image_from_png(bytes); }); }'
+  - 'fn image_from_png() { unsafe { msg_send![alloc, initWithData: &*data] } }'
+  - 'fn switch_profile() { image::load_from_memory_with_format(bytes, image::ImageFormat::Png); }'
+  - 'async fn follow() { image::load_from_memory(bytes); }'
+  - 'fn dock() { std::thread::spawn(move || { DispatchQueue::main().exec_async(move || { png.and_then(image_from_png); }); }); }'
+  - 'fn switch_tab() { NSImage::initWithData(NSImage::alloc(), &data); }'

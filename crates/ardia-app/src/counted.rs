@@ -18,6 +18,34 @@ pub(crate) fn spawn_in_app(
     cx.spawn(async move |cx| counting_in(consent, task(cx)).await)
 }
 
+pub(crate) fn prepare_in_background<T: Send + 'static>(
+    executor: Option<&gpui::BackgroundExecutor>,
+    name: &str,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> futures::channel::oneshot::Receiver<T> {
+    let (send, receive) = futures::channel::oneshot::channel();
+    let job = move || {
+        if !send.is_canceled() {
+            let _ = send.send(work());
+        }
+    };
+    if let Some(executor) = executor {
+        let scope = ardia_telemetry::scope::Carried::here();
+        let carried = carried();
+        executor
+            .spawn(async move {
+                scope.run(|| {
+                    let _counting = carried.enter();
+                    job();
+                });
+            })
+            .detach();
+    } else if let Err(error) = thread_under(name, token(), job) {
+        log::debug!("{name} worker unavailable: {error}");
+    }
+    receive
+}
+
 impl AppCoordinator {
     pub(crate) fn report_in_background<T: Send + 'static>(
         &self,

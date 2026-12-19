@@ -119,7 +119,7 @@ pub(crate) struct TabRuntime {
     pub scrolled_down: bool,
     pub back_to_new_tab: bool,
     pub new_tab_shown: Option<(String, String, Option<String>)>,
-    pub action_states: Option<ardia_engine::ExtensionActionStates>,
+    pub action_states: Option<Arc<crate::extensions::TabActions>>,
     pub media_access: Option<ardia_engine::MediaAccess>,
     pub replace_note: Option<ardia_ui::host::ReplaceNote>,
     link_peek: Option<std::time::Instant>,

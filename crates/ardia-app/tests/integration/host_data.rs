@@ -165,6 +165,7 @@ impl Harness {
         let deadline = Instant::now() + Duration::from_secs(10);
         while !done(&self.app) {
             assert!(Instant::now() < deadline, "timed out waiting");
+            self.app.poll_parked();
             self.app.pump();
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -188,8 +189,17 @@ impl Harness {
     }
 
     fn loaded_extensions(&self, window: &WindowId) -> ExtensionList {
-        self.app.extensions(window);
-        self.pump_until(|app| app.extensions(window).loaded);
+        let state = self.app.store().snapshot();
+        let profile = &state.window(window.as_str()).unwrap().profile_id;
+        let owner = if profile.is_incognito() {
+            profile.incognito_original()
+        } else {
+            profile.clone()
+        };
+        self.pump_until(|app| {
+            let list = app.extensions(window);
+            list.loaded && list.profile.as_ref() == Some(&owner)
+        });
         self.app.extensions(window)
     }
 
@@ -361,13 +371,20 @@ fn extensions_list_icons_pin_settings_and_snapshot_caching() {
         h.service_calls("ac_extensions_configure").last().unwrap()["id"],
         "bravo"
     );
+    h.pump_until(|app| {
+        app.extensions(&window)
+            .find("bravo")
+            .is_some_and(|item| item.pinned)
+    });
     assert!(h.app.extensions(&window).find("bravo").unwrap().pinned);
     assert_eq!(h.app.extensions(&window).toolbar().len(), 2);
 
     let listings = h.service_calls("ac_extensions_list").len();
+    let pinned = h.app.extensions(&window).items;
     h.emit_service("extensions.changed", json!({}));
     assert!(h.service_calls("ac_extensions_list").len() > listings);
     assert!(h.app.extensions(&window).loaded);
+    h.pump_until(|app| !Arc::ptr_eq(&pinned, &app.extensions(&window).items));
 
     let other = h.new_tab(NewTab {
         url: Some("https://other.example/".into()),
@@ -455,8 +472,7 @@ fn incognito_popup_reorder_and_side_panel_extensions() {
     });
     let window = h.window();
     let tab = h.active();
-    h.app.extensions(&window);
-    h.app.pump();
+    h.loaded_extensions(&window);
     let tabs_before = h
         .app
         .store()
@@ -755,8 +771,7 @@ fn a_toolbar_click_whose_popup_the_engine_cannot_host_leaves_the_clicked_page_ac
     });
     let window = h.window();
     let tab = h.active();
-    h.app.extensions(&window);
-    h.app.pump();
+    h.loaded_extensions(&window);
     let tabs_before = h
         .app
         .store()

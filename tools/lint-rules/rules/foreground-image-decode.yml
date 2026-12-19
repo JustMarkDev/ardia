@@ -1,0 +1,51 @@
+id: foreground-image-decode
+language: rust
+severity: error
+message: "Decode images on a worker before dispatching pixels to the foreground or setting the Dock icon."
+ignores:
+  - third_party/**
+  - "**/tests/**"
+  - "**/tests.rs"
+rule:
+  all:
+    - any:
+        - kind: identifier
+          not:
+            inside:
+              kind: function_item
+          regex: '^(dock_pixels|image_of|image_from_png|decode_png|picture_fitted)$'
+        - kind: call_expression
+          has:
+            field: function
+            regex: '(^|::)(image::(open|load_from_memory(_with_format)?)|image_from_png|decode_png|picture_fitted|encoded_data_uri|parse_list|with_action_states|NSImage::initWithData)$'
+        - kind: macro_invocation
+          regex: 'msg_send!\[[^]]*initWithData:'
+    - inside:
+        stopBy: end
+        any:
+          - kind: async_block
+          - kind: function_item
+            any:
+              - has:
+                  field: name
+                  regex: '^(show|draw_tinted|set_app_icon|image_from_png|sync_app_icon_theme|switch_(profile|tab)|profile_switched|tab_switched|on_swipe|rebuild_snapshot|build_extension_list|tab_action_states|prepare_action_icons)$'
+              - has:
+                  kind: function_modifiers
+                  regex: '\basync\b'
+          - kind: call_expression
+            has:
+              field: function
+              regex: '(DispatchQueue::main\(\)\.exec_async|^(cx|app|window|self)\.spawn(_in)?)$'
+    - not:
+        inside:
+          stopBy:
+            kind: call_expression
+            has:
+              field: function
+              regex: 'DispatchQueue::main\(\)\.exec_async$'
+          kind: call_expression
+          has:
+            field: function
+            regex: '(draw_dock|prepare_in_background|background_spawn|background_executor\(\)\.spawn|thread::spawn|thread_under|thread::Builder::new\(\)[\s\S]*\.spawn)$'
+    - not:
+        matches: in-test-code

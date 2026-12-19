@@ -1,0 +1,9 @@
+id: foreground-native-window
+valid:
+  - 'fn open_new_windows() { engine.create_window(frame); }'
+  - 'fn create_hidden_window() { engine.create_window(frame); }'
+  - 'async fn follow() { app.reserve_hidden(profile, purpose, frame, deadline, valid).await; }'
+invalid:
+  - 'fn reserve_blocker_window() { app.reserve_hidden(profile, purpose, || engine.create_window(frame), configure); }'
+  - 'fn run() { cx.spawn(async move { engine.create_window(frame); }); }'
+  - 'async fn session() { self.engine.create_window(Rect::default()); }'
