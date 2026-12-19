@@ -20,6 +20,8 @@ pub(crate) mod file_rename;
 pub(crate) mod hosted_desktop;
 #[path = "../ipc/platform/linux.rs"]
 pub(crate) mod ipc_launch;
+#[path = "../native_messaging/linux.rs"]
+pub(crate) mod linux_hosts;
 #[path = "../system_probe/linux_login.rs"]
 pub(crate) mod linux_login;
 #[path = "../native_messaging/linux/platform.rs"]
@@ -32,6 +34,8 @@ mod plugin_exchange;
 pub(crate) mod plugin_fs;
 #[path = "../plugins/secrets/linux.rs"]
 pub(crate) mod plugin_secrets;
+#[path = "../plugins/v3/host/net/stream/unix/linux.rs"]
+pub(crate) mod plugin_socket;
 #[path = "../popup_host/platform.rs"]
 mod popup_host;
 #[path = "../premain/linux.rs"]
@@ -45,6 +49,8 @@ mod proc_stats_tests;
 pub(crate) mod process_parent;
 #[path = "../plugins/programs/os/layout.rs"]
 pub(crate) mod program_layout;
+#[path = "../relaunch/linux.rs"]
+pub(crate) mod relaunch;
 #[path = "../plugins/v3/safe_mode/platform.rs"]
 pub(crate) mod safe_mode;
 #[path = "../system_setup/linux.rs"]
@@ -59,6 +65,8 @@ pub(crate) mod sync_reauth;
 pub(crate) mod system_probe;
 #[path = "../system_state/linux.rs"]
 pub(crate) mod system_state;
+#[path = "../desktop_update_worker/linux.rs"]
+pub(crate) mod update_worker;
 #[path = "../premain/uptime.rs"]
 pub(crate) mod uptime;
 
@@ -76,3 +84,5 @@ pub(crate) const DESKTOP_OS: Option<ardia_platform::OsKind> = Some(ardia_platfor
 
 pub(crate) use contrast_portal::follow as observe_contrast;
 pub(crate) use plugin_exchange::exchange;
+
+pub(crate) use crate::linux_update_kind::take_relaunch as take_update;

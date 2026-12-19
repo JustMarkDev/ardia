@@ -22,3 +22,7 @@ pub(crate) mod services;
 pub(crate) mod site_sync;
 
 pub(crate) fn schedule_orphan_sweep(_has_drained: bool) {}
+
+pub(crate) mod exports {
+    pub use super::{dropdown, notification_hub};
+}

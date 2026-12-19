@@ -1,6 +1,6 @@
 use zeroize::Zeroizing;
 
-use super::{PlatformRefreshTokenStore, RefreshTokenStore};
+use crate::drive::oauth::{PlatformRefreshTokenStore, RefreshTokenStore};
 
 impl RefreshTokenStore for PlatformRefreshTokenStore {
     fn load(&self, _: &str, _: &str) -> Option<Zeroizing<Vec<u8>>> {

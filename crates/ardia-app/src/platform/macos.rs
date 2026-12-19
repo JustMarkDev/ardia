@@ -3,6 +3,8 @@ pub(crate) mod account_secrets;
 #[cfg(not(kani))]
 #[path = "../acted_full_screen/macos.rs"]
 pub(crate) mod acted_full_screen;
+#[path = "../app_icon_theme/active.rs"]
+pub(crate) mod active_icon_theme;
 #[path = "../adopt/platform/macos.rs"]
 pub(crate) mod adopt;
 #[path = "../app_commands/macos.rs"]
@@ -40,10 +42,10 @@ pub(crate) mod control_signals;
 #[cfg(test)]
 #[path = "../system_contrast/desktop.rs"]
 mod desktop_contrast;
-#[path = "../dev_hot_tokens/macos.rs"]
-pub(crate) mod dev_hot_tokens;
 #[path = "../import_readers/dia_tabs/macos.rs"]
-pub(crate) mod dia_tabs;
+mod dia_tabs_mac;
+#[path = "../import_readers/dia_tabs.rs"]
+mod dia_tabs_shared;
 #[path = "../library_actions/dialogs/macos.rs"]
 pub(crate) mod dialogs;
 #[path = "../control_doorbell/macos.rs"]
@@ -63,10 +65,15 @@ pub(crate) mod gpu_access;
 #[cfg(test)]
 #[path = "../host_window/gpui.rs"]
 pub(crate) mod gpui_window;
+#[path = "../hidden_pages/macos.rs"]
+pub mod hidden_pages_mac;
 #[path = "../host_window/macos.rs"]
 pub(crate) mod host_window;
 #[path = "../hosted_desktop/platform.rs"]
 pub(crate) mod hosted_desktop;
+#[cfg(test)]
+#[path = "../installed_apps/launch_tests.rs"]
+mod installed_app_launch_tests;
 #[path = "../intro_music/macos.rs"]
 pub(crate) mod intro_music;
 #[path = "../ipc/platform/launch.rs"]
@@ -81,12 +88,17 @@ mod lease_tests;
 #[path = "../link_sources/macos.rs"]
 pub(crate) mod link_sources;
 #[cfg(test)]
+#[path = "../native_messaging/linux.rs"]
+pub(crate) mod linux_hosts;
+#[cfg(test)]
 #[path = "../system_probe/linux_login.rs"]
 pub(crate) mod linux_login;
 #[path = "../little_handoff/macos.rs"]
 pub(crate) mod little_handoff;
 #[path = "../meadow/macos.rs"]
-pub mod meadow;
+pub mod meadow_mac;
+#[path = "../meadow/mod.rs"]
+mod meadow_shared;
 #[path = "../control_ops/menus/macos.rs"]
 pub mod menu_catalog;
 #[path = "../content_blocker/menu_pick/macos.rs"]
@@ -117,6 +129,8 @@ pub(crate) mod plugin_fs;
 pub(crate) mod plugin_process;
 #[path = "../plugins/secrets/macos.rs"]
 pub(crate) mod plugin_secrets;
+#[path = "../plugins/v3/host/net/stream/unix/socket.rs"]
+pub(crate) mod plugin_socket;
 #[path = "../popup_host/macos.rs"]
 mod popup_host;
 #[path = "../premain/macos.rs"]
@@ -136,6 +150,8 @@ pub(crate) mod profiling;
 pub(crate) mod program_layout;
 #[path = "../sync_engine/recovery_kit/macos.rs"]
 pub(crate) mod recovery_kit;
+#[path = "../relaunch/macos.rs"]
+pub(crate) mod relaunch;
 #[path = "../plugins/v3/safe_mode/macos.rs"]
 pub(crate) mod safe_mode;
 #[path = "../screen_capture/macos.rs"]
@@ -154,6 +170,8 @@ pub(crate) mod socket_access;
 pub(crate) mod staged_copies;
 #[path = "../symbols/macos.rs"]
 pub(crate) mod symbols;
+#[path = "../sync_engine/actions/macos.rs"]
+pub mod sync_actions;
 #[cfg(test)]
 #[path = "../sync_engine/keys/adopting.rs"]
 pub(crate) mod sync_key_adoption;
@@ -177,8 +195,14 @@ mod tab_pictures;
 pub(crate) mod telemetry;
 #[path = "../text_services/macos.rs"]
 pub(crate) mod text_services;
+#[path = "../dev_hot_tokens/macos.rs"]
+pub(crate) mod token_watcher;
 #[path = "../undo_reopen/macos.rs"]
 pub(crate) mod undo_reopen;
+#[path = "../relaunch/no_update.rs"]
+mod update_relaunch;
+#[path = "../desktop_update_worker/platform.rs"]
+pub(crate) mod update_worker;
 #[cfg(test)]
 #[path = "../premain/uptime.rs"]
 pub(crate) mod uptime;
@@ -231,3 +255,28 @@ pub(crate) fn question_poll(after: std::time::Duration) -> futures::channel::one
 }
 
 pub(crate) use tab_pictures::decode_thumbnail_bgra;
+
+pub(crate) use update_relaunch::take_update;
+
+pub mod meadow {
+    pub use super::meadow_mac::{self as mac, Shown, shown};
+    pub use super::meadow_shared::*;
+}
+
+pub mod hidden_pages {
+    pub use super::hidden_pages_mac as mac;
+}
+
+pub mod dia_tabs {
+    pub use super::dia_tabs_mac::{SystemDia, read_from_dia};
+    pub use super::dia_tabs_shared::*;
+}
+
+pub mod dev_hot_tokens {
+    pub use super::token_watcher::Watcher;
+    pub use crate::dev_hot_tokens_shared::*;
+}
+
+pub mod shell {
+    pub use crate::native_ui::shell_shared::*;
+}

@@ -333,10 +333,12 @@ pub fn show(id: &str) {
     LAUNCH_ICON.note_shown(id);
     match (id, LAUNCH_ICON.for_default()) {
         ("default", DefaultDock::LeaveUsersIcon) => {}
-        ("default", default_dock) => match crate::app_icon_theme::active_theme_override() {
-            Some(key) => draw_dock(draw, default_dock, move || tinted_pixels(key)),
-            None => show_untinted(default_dock),
-        },
+        ("default", default_dock) => {
+            match crate::platform::active_icon_theme::active_theme_override() {
+                Some(key) => draw_dock(draw, default_dock, move || tinted_pixels(key)),
+                None => show_untinted(default_dock),
+            }
+        }
         _ => {
             let bytes = artwork(id);
             draw_dock(draw, DefaultDock::Reset, move || dock_pixels(bytes?));

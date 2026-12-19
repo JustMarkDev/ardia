@@ -608,7 +608,7 @@ pub fn relaunch_program(
             .find(|(name, _)| *name == "APPIMAGE")
             .map(|(_, path)| PathBuf::from(path));
     }
-    crate::relaunch::package_launcher(lib_dir?)
+    crate::platform::relaunch::package_launcher(lib_dir?)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

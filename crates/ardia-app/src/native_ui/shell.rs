@@ -4,9 +4,6 @@ use super::Trashed;
 
 use crate::platform::native_shell as platform;
 
-#[cfg(not(target_os = "macos"))]
-pub use platform::open_link;
-
 pub fn move_to_trash(path: &str) -> Trashed {
     let path = Path::new(path);
     if !path.is_absolute() {
@@ -31,4 +28,5 @@ pub fn reveal_path(path: &str) -> bool {
 }
 
 #[cfg(test)]
+#[path = "shell/tests.rs"]
 mod tests;

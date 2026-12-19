@@ -1,6 +1,9 @@
 #[cfg(not(kani))]
 #[path = "../acted_full_screen/platform.rs"]
 pub(crate) mod acted_full_screen;
+#[cfg(test)]
+#[path = "../app_icon_theme/active.rs"]
+pub(crate) mod active_icon_theme;
 #[path = "../adopt/platform/desktop.rs"]
 pub(crate) mod adopt;
 #[path = "../app_commands/platform.rs"]
@@ -27,8 +30,8 @@ pub(crate) mod close_warnings;
 pub(crate) mod context_menu_share;
 #[path = "../control_signals/platform.rs"]
 pub(crate) mod control_signals;
-#[path = "../dev_hot_tokens/platform.rs"]
-pub(crate) mod dev_hot_tokens;
+#[path = "../import_readers/dia_tabs.rs"]
+pub mod dia_tabs;
 #[path = "../library_actions/dialogs/platform.rs"]
 pub(crate) mod dialogs;
 #[path = "../control_doorbell/prompt.rs"]
@@ -48,7 +51,7 @@ pub(crate) mod gpu_access;
 #[path = "../host_window/gpui.rs"]
 pub(crate) mod gpui_window;
 #[path = "../hidden_pages/stub.rs"]
-mod hidden_pages;
+pub mod hidden_pages;
 #[cfg_attr(windows, path = "../host_window/windows.rs")]
 #[cfg_attr(not(windows), path = "../host_window/backend.rs")]
 pub(crate) mod host_window;
@@ -61,6 +64,8 @@ pub(crate) mod layout_write_counts;
 pub(crate) mod layout_write_counts_fields;
 #[path = "../link_sources/platform.rs"]
 pub(crate) mod link_sources;
+#[path = "../meadow/mod.rs"]
+pub mod meadow;
 #[path = "../control_ops/menus/catalog.rs"]
 pub mod menu_catalog;
 #[path = "../content_blocker/menu_pick/platform.rs"]
@@ -111,6 +116,8 @@ pub(crate) mod socket_access;
 pub(crate) mod staged_copies;
 #[path = "../symbols/platform.rs"]
 pub(crate) mod symbols;
+#[path = "../sync_engine/actions/platform/mod.rs"]
+pub mod sync_actions;
 #[cfg(test)]
 #[path = "../synthetic_input/characters.rs"]
 pub(crate) mod synthetic_input_characters;
@@ -124,6 +131,8 @@ pub(crate) mod system_setup;
 pub(crate) mod telemetry;
 #[path = "../text_services/platform.rs"]
 pub(crate) mod text_services;
+#[path = "../dev_hot_tokens/platform.rs"]
+pub(crate) mod token_watcher;
 #[path = "../undo_reopen/platform.rs"]
 pub(crate) mod undo_reopen;
 #[cfg(any(not(windows), test))]
@@ -158,4 +167,13 @@ pub(crate) fn decode_thumbnail_bgra(
     _: crate::tab_pictures::PictureFit,
 ) -> Option<image::RgbaImage> {
     None
+}
+
+pub mod dev_hot_tokens {
+    pub use crate::dev_hot_tokens_shared::*;
+}
+
+pub mod shell {
+    pub use super::native_shell::open_link;
+    pub use crate::native_ui::shell_shared::*;
 }

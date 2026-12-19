@@ -9,8 +9,7 @@ use parking_lot::Mutex;
 use crate::net::Transport;
 use crate::windows_updates::{Failure, fetch_signed_file};
 
-#[cfg_attr(target_os = "linux", path = "desktop_update_worker/linux.rs")]
-mod platform;
+use crate::platform::update_worker as platform;
 
 pub(crate) use platform::WorkerActivity;
 
@@ -121,7 +120,7 @@ impl<R, I> Default for WorkerState<R, I> {
     }
 }
 
-pub(crate) struct UpdateWorker<R, I = ()>(Arc<Mutex<WorkerState<R, I>>>);
+pub(crate) struct UpdateWorker<R, I = ()>(pub(crate) Arc<Mutex<WorkerState<R, I>>>);
 
 impl<R, I> Clone for UpdateWorker<R, I> {
     fn clone(&self) -> Self {

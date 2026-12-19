@@ -1,7 +1,7 @@
 use std::path::Path;
 
-use super::ImportedSearchEngine;
+use crate::chromium_search_engine::ImportedSearchEngine;
 
-pub(super) fn keyword(_guid: &str, _web_data: &Path) -> Option<ImportedSearchEngine> {
+pub(crate) fn keyword(_guid: &str, _web_data: &Path) -> Option<ImportedSearchEngine> {
     None
 }

@@ -580,6 +580,9 @@ class DiscoveryTest(unittest.TestCase):
     def test_linux_adapters_keep_their_focused_tests(self):
         selectors = gpui.discover_selectors("ardia-app", platform="linux")
         for test in (
+            "platform::backend::plugin_socket::tests::unix_connect_times_out_and_cancels_when_listen_backlog_is_full",
+            "platform::backend::relaunch::tests::linux_uses_the_running_package_and_rejects_unsafe_images",
+            "platform::backend::sync_keys::the_linux_key_store_keeps_the_web_ui_item_in_the_secret_service",
             "platform::backend::plugin_fs::a_linux_lease_holds_for_any_live_process_whatever_the_clock_did",
             "platform::backend::proc_stats_tests::the_current_process_reports_memory_and_growing_cpu_time",
             "platform::backend::sync_reauth::tests::polkit_result_signature_and_authorization_rules_match_spec",
@@ -587,6 +590,9 @@ class DiscoveryTest(unittest.TestCase):
             "platform::recovery_kit::tests::the_portable_pdf_is_a_well_formed_letter_page",
         ):
             self.assertTrue(gpui.is_selected(selectors, "ardia_app", test), test)
+
+        sync = gpui.discover_selectors("ardia-sync", platform="linux")
+        self.assertTrue(gpui.is_selected(sync, "ardia_sync", "platform::host::device_name_uses_the_linux_hostname"))
 
     def test_focused_windows_includes_tests_that_read_windows_release_inputs(self):
         selectors = gpui.discover_selectors("ardia-app", platform="windows")
@@ -658,6 +664,11 @@ class DiscoveryTest(unittest.TestCase):
             ("ardia_app", "platform::update_prewarm::tests::spawning_after_stop_starts_nothing"),
             ("ardia_app", "platform::avif_tests::an_avif_icon_decodes_like_the_engine_accepts_it"),
             ("ardia_app", "platform::avif_tests::avif_artwork_like_youtubes_thumbnails_decodes"),
+            ("ardia_app", "platform::dia_tabs_mac::tests::a_script_answer_bigger_than_the_pipe_is_read_while_it_runs"),
+            ("ardia_app", "platform::installed_app_launch_tests::a_failed_app_launch_runs_the_fallback_instead_of_losing_the_link"),
+            ("ardia_app", "platform::meadow_mac::tests::the_intro_covers_the_browser_windows_screen_first"),
+            ("ardia_app", "platform::sync_keys::the_keychain_store_round_trips_under_a_test_service"),
+            ("ardia_app", "telemetry_events::platform::native::hardware_props_include_graphics_and_display_scale"),
             ("ardia_app", "platform::cli::prewarm_env_is_read_once_from_the_launch_environment"),
             ("ardia_app", "platform::gpu_access::helper_exit_wakes_the_gpu_check"),
             ("ardia_app", "platform::global_hotkey::tests::wanted_keys_stay_until_settings_profiles_or_activation_change"),
@@ -687,6 +698,15 @@ class DiscoveryTest(unittest.TestCase):
         self.assertFalse(gpui.is_selected(
             app_selectors, "ardia_app", "race_lab::wakes::wakes_once",
         ))
+
+    def test_discovers_import_readers_macos_adapter_tests(self):
+        selectors = gpui.discover_selectors("ardia-import-readers")
+        for test in (
+            "platform::search_engine::profiles_bring_the_engine_they_search_with",
+            "platform::tests::icon_files_are_named_by_the_md5_of_the_item_id_and_must_sit_inside_arc",
+            "platform::tests::encrypted_sessions_decrypt_with_the_safe_storage_key",
+        ):
+            self.assertTrue(gpui.is_selected(selectors, "ardia_import_readers", test), test)
 
     def test_discovers_webkit_macos_adapter_tests(self):
         selectors = gpui.discover_selectors("ardia-webkit")

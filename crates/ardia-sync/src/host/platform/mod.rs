@@ -1,8 +1,4 @@
-#[cfg_attr(target_os = "linux", path = "linux.rs")]
-#[cfg_attr(target_os = "macos", path = "macos.rs")]
-#[cfg_attr(windows, path = "windows.rs")]
-mod native;
-
+use crate::platform::host as native;
 pub(super) use native::computer_name;
 #[cfg(windows)]
 pub(crate) use native::ordinary_default_folder;
@@ -31,5 +27,5 @@ pub(crate) fn format_windows_os_version(build: u32, display_version: Option<&str
     }
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(test)]
 pub(crate) mod os_release;

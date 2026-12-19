@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
-use super::{ImportedTab, is_web_url};
+use crate::import_readers::{ImportedTab, is_web_url};
 
 pub const BUNDLE_ID: &str = "company.thebrowser.dia";
 pub const LOCKED: &str = "macOS didn't allow Ardia to read Dia's tabs";
@@ -313,9 +313,6 @@ pub fn script_error(stderr: &str) -> DiaError {
         None => DiaError::Unreadable("Dia couldn't list its tabs".into()),
     }
 }
-
-#[cfg(target_os = "macos")]
-pub use crate::platform::dia_tabs::{SystemDia, read_from_dia};
 
 #[cfg(test)]
 mod tests {

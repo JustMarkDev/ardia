@@ -1,7 +1,7 @@
 mod dial;
 pub(super) mod document;
 mod fetch;
-mod stream;
+pub(crate) mod stream;
 mod websocket;
 
 use std::collections::HashMap;

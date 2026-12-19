@@ -1,6 +1,3 @@
-#[cfg_attr(target_os = "macos", path = "oauth/macos.rs")]
-mod token_store;
-
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::Path;
@@ -40,7 +37,7 @@ pub(crate) trait RefreshTokenStore: Send + Sync {
     fn delete(&self, service: &str, account: &str) -> bool;
 }
 
-struct PlatformRefreshTokenStore;
+pub(crate) struct PlatformRefreshTokenStore;
 
 pub(super) fn service_for_directory(directory: &Path) -> String {
     let hash = Sha256::digest(directory.as_os_str().as_encoded_bytes());

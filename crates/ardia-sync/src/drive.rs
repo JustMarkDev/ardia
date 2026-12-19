@@ -1,4 +1,4 @@
-mod oauth;
+pub(crate) mod oauth;
 #[cfg(test)]
 mod tests;
 

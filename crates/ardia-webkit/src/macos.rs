@@ -31,6 +31,8 @@ pub(crate) mod notification_workers;
 pub(crate) mod page_file;
 #[path = "macos/passkeys.rs"]
 pub(crate) mod passkeys;
+#[path = "plugin_scripts.rs"]
+pub mod plugin_scripts;
 #[path = "services/macos.rs"]
 pub(crate) mod services;
 #[path = "site_sync/macos.rs"]
@@ -44,4 +46,8 @@ pub(crate) fn schedule_orphan_sweep(has_drained: bool) {
             crate::retiring::release_orphans_here,
         );
     }
+}
+
+pub(crate) mod exports {
+    pub use super::{dropdown, notification_hub, plugin_scripts};
 }

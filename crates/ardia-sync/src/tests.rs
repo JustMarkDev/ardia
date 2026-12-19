@@ -23,18 +23,6 @@ use super::store::{Durable, RealFs};
 use super::vault::{PlainFolders, Ubiquity, Vault};
 use super::{SYNC_FOLDERS_UNSUPPORTED, SyncEngine, SyncPlatformPolicy, TurnOnError};
 
-#[cfg(target_os = "linux")]
-#[test]
-fn device_name_uses_the_linux_hostname() {
-    let hostname = fs::read("/proc/sys/kernel/hostname").unwrap();
-    let expected = std::str::from_utf8(&hostname)
-        .ok()
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-        .unwrap_or("This Computer");
-    assert_eq!(super::device_name(), expected);
-}
-
 pub(super) struct Mac {
     pub(super) engine: Arc<SyncEngine>,
     pub(super) store: Arc<BrowserStore>,

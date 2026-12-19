@@ -1,4 +1,6 @@
-pub mod shell;
+#[path = "shell.rs"]
+pub(crate) mod shell_shared;
+pub use crate::platform::shell;
 
 pub use shell::{Opening, move_to_trash, open_file_path, reveal_path};
 

@@ -18,6 +18,9 @@ mod desktop_contrast;
 pub(crate) mod hosted_desktop;
 #[path = "../ipc/platform/launch.rs"]
 pub(crate) mod ipc_launch;
+#[cfg(all(test, unix))]
+#[path = "../native_messaging/linux.rs"]
+pub(crate) mod linux_hosts;
 #[cfg(test)]
 #[path = "../system_probe/linux_login.rs"]
 pub(crate) mod linux_login;
@@ -31,6 +34,9 @@ pub(crate) mod notifications;
 pub(crate) mod plugin_fs;
 #[path = "../plugins/secrets/keychain.rs"]
 pub(crate) mod plugin_secrets;
+#[cfg(unix)]
+#[path = "../plugins/v3/host/net/stream/unix/socket.rs"]
+pub(crate) mod plugin_socket;
 #[path = "../popup_host/platform.rs"]
 mod popup_host;
 #[path = "../premain/platform.rs"]
@@ -55,6 +61,10 @@ pub(crate) mod sync_reauth;
 pub(crate) mod system_probe;
 #[path = "../system_state/platform.rs"]
 pub(crate) mod system_state;
+#[path = "../relaunch/no_update.rs"]
+mod update_relaunch;
+#[path = "../desktop_update_worker/platform.rs"]
+pub(crate) mod update_worker;
 #[cfg(test)]
 #[path = "../premain/uptime.rs"]
 pub(crate) mod uptime;
@@ -69,3 +79,5 @@ pub(crate) fn observe_contrast(_: std::sync::Weak<crate::coordinator::AppCoordin
 pub(crate) fn exchange(_dir: std::os::fd::RawFd, _staged: &std::ffi::CStr, _name: &str) -> bool {
     false
 }
+
+pub(crate) use update_relaunch::take_update;

@@ -1,4 +1,6 @@
-use super::{HOSTS_DIR, Probe, host_name_is_valid, is_usable, read_capped_with, sync_manifests};
+use crate::native_messaging::{
+    HOSTS_DIR, Probe, host_name_is_valid, is_usable, read_capped_with, sync_manifests,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 

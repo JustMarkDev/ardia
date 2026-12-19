@@ -555,11 +555,7 @@ impl<'a> Pickle<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fixture;
-
-    fn support(path: &str) -> PathBuf {
-        fixture(&format!("home/Library/Application Support/{path}"))
-    }
+    use crate::support;
 
     #[test]
     fn a_prune_reaching_past_the_last_index_is_ignored() {
@@ -607,32 +603,5 @@ mod tests {
         let encrypted_only = support("BraveSoftware/Brave-Browser-Beta/Profile 1");
         assert!(needs_key(&encrypted_only));
         assert!(load(&encrypted_only, None).is_err());
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn encrypted_sessions_decrypt_with_the_safe_storage_key() {
-        let key = crate::chromium_secrets::derive_key(b"ardia-fixture-secret");
-        let data = std::fs::read(fixture("misc/Session_v5_encrypted")).unwrap();
-        assert_eq!(parse(&data, Some(&key)).unwrap().tabs.len(), 5);
-        assert!(parse(&data, None).is_err());
-        let profile = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(profile.path().join("Sessions")).unwrap();
-        std::fs::create_dir_all(profile.path().join("Sessions_Encrypted")).unwrap();
-        std::fs::write(
-            profile.path().join("Sessions/Session_13432694400000000"),
-            [0x53, 0x4E, 0x53, 0x53, 3, 0, 0, 0],
-        )
-        .unwrap();
-        std::fs::copy(
-            support("BraveSoftware/Brave-Browser-Beta/Profile 1/Sessions_Encrypted/Session_13432694400000000"),
-            profile
-                .path()
-                .join("Sessions_Encrypted/Session_13432694401000000"),
-        )
-        .unwrap();
-        assert!(needs_key(profile.path()));
-        assert!(load(profile.path(), None).is_err());
-        assert_eq!(load(profile.path(), Some(&key)).unwrap().tabs.len(), 2);
     }
 }

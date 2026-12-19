@@ -418,12 +418,6 @@ fn small_mappings_match_the_old_tables() {
 fn hardware_props_omits_videotoolbox_decode_probes() {
     let props = hardware_props();
     assert!(props.contains_key("chip"));
-    #[cfg(target_os = "macos")]
-    {
-        assert!(props.contains_key("gpu"));
-        assert!(props.contains_key("displays"));
-        assert!(props.contains_key("max_scale"));
-    }
     for removed in [
         "hw_decode_av1",
         "hw_decode_vp9",

@@ -4,9 +4,7 @@ use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 
-#[cfg_attr(target_os = "macos", path = "owner_check/macos.rs")]
-#[cfg_attr(windows, path = "owner_check/windows.rs")]
-mod platform;
+use crate::platform::owner_check as platform;
 
 pub const VALIDITY: Duration = Duration::from_secs(60);
 pub const REASON: &str = "show your sync recovery phrase";

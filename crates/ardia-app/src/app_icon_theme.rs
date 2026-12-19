@@ -65,7 +65,7 @@ fn pack_theme(key: Option<WinterIconThemeKey>) -> u64 {
     }
 }
 
-fn unpack_theme(bits: u64) -> Option<WinterIconThemeKey> {
+pub(crate) fn unpack_theme(bits: u64) -> Option<WinterIconThemeKey> {
     if bits & THEME_PRESENT_BIT == 0 {
         return None;
     }
@@ -135,16 +135,6 @@ pub(crate) fn theme_override_for(
     } else {
         active_theme
     }
-}
-
-#[cfg(any(target_os = "macos", test))]
-pub(crate) fn active_theme_override() -> Option<WinterIconThemeKey> {
-    theme_override_for(
-        crate::app_icon_choice::current(),
-        platform_icon_theme().as_deref(),
-        platform_bundle_icon_name().as_deref(),
-        unpack_theme(active_theme_bits()),
-    )
 }
 
 pub(crate) fn theme_preview_png(theme_bits: u64, side: u32) -> Option<Vec<u8>> {
@@ -584,7 +574,7 @@ mod tests {
             && !restyles_icons(platform_icon_theme().as_deref())
             && platform_bundle_icon_name().as_deref() != Some(DEV_BUNDLE_ICON)
         {
-            let key = active_theme_override();
+            let key = crate::platform::active_icon_theme::active_theme_override();
             assert_eq!(key, Some(WinterIconThemeKey::from_rgba(plum, true)));
             let dock_png = key
                 .and_then(|key| themed_icon_png(key, 128))

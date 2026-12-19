@@ -1,4 +1,4 @@
-use super::format_windows_os_version;
+use crate::host::format_windows_os_version;
 
 pub(crate) fn os_label() -> Option<String> {
     let key = windows_registry::LOCAL_MACHINE
@@ -19,7 +19,7 @@ pub(crate) fn ordinary_default_folder() -> Option<std::path::PathBuf> {
     crate::cloud_folders::default_windows_sync_folder()
 }
 
-pub(in crate::host) fn computer_name() -> Option<String> {
+pub(crate) fn computer_name() -> Option<String> {
     use windows_sys::Win32::System::SystemInformation::{
         COMPUTER_NAME_FORMAT, ComputerNameDnsHostname, ComputerNamePhysicalNetBIOS,
         GetComputerNameExW,

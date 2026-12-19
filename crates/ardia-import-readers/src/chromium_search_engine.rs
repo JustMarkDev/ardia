@@ -4,8 +4,7 @@ use ardia_state::omnibox::engines::{SearchEngine, built_in_engines, validate_eng
 use ardia_state::omnibox::url::host_of;
 use serde_json::Value;
 
-#[cfg_attr(target_os = "macos", path = "chromium_search_engine/macos.rs")]
-mod platform;
+use crate::platform::search_engine as platform;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ImportedSearchEngine {
@@ -31,7 +30,7 @@ fn non_empty(text: Option<&str>) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn engine(
+pub(crate) fn engine(
     name: Option<&str>,
     keyword: Option<&str>,
     url: Option<&str>,
@@ -186,7 +185,7 @@ pub fn match_engine(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn google() -> ImportedSearchEngine {
@@ -198,7 +197,7 @@ mod tests {
         }
     }
 
-    pub(super) fn duckduckgo() -> ImportedSearchEngine {
+    pub(crate) fn duckduckgo() -> ImportedSearchEngine {
         ImportedSearchEngine {
             name: "DuckDuckGo".into(),
             keyword: "duckduckgo.com".into(),
@@ -207,7 +206,7 @@ mod tests {
         }
     }
 
-    pub(super) fn docs() -> ImportedSearchEngine {
+    pub(crate) fn docs() -> ImportedSearchEngine {
         ImportedSearchEngine {
             name: "Ardia Docs".into(),
             keyword: "docs".into(),

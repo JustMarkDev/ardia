@@ -240,8 +240,7 @@ pub fn phrase_problem(answer: &SyncAnswer) -> Option<&PhraseProblem> {
     }
 }
 
-#[cfg_attr(target_os = "macos", path = "actions/macos.rs")]
-pub mod platform;
+pub use crate::platform::sync_actions as platform;
 
 #[cfg(all(test, unix))]
 mod tests {

@@ -5,8 +5,6 @@ use std::time::Duration;
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 
-#[cfg(any(target_os = "linux", test))]
-pub(crate) mod linux;
 pub(crate) mod stamp;
 mod system;
 
@@ -120,7 +118,7 @@ fn read_capped_file(file: std::fs::File) -> std::io::Result<Option<Vec<u8>>> {
     Ok((bytes.len() as u64 <= MAX_MANIFEST_BYTES).then_some(bytes))
 }
 
-fn read_capped_with(path: &Path, follow: bool) -> std::io::Result<Option<Vec<u8>>> {
+pub(crate) fn read_capped_with(path: &Path, follow: bool) -> std::io::Result<Option<Vec<u8>>> {
     let Some((file, _)) = open_capped(path, follow)? else {
         return Ok(None);
     };
@@ -298,7 +296,7 @@ fn still_ours(path: &Path, recorded: Option<&BTreeSet<String>>, legacy: bool) ->
     }
 }
 
-fn sync_manifests(
+pub(crate) fn sync_manifests(
     user_data_dir: &Path,
     hosts: BTreeMap<String, Vec<u8>>,
     unusable: usize,

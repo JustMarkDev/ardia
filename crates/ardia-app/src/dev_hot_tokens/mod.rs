@@ -9,9 +9,7 @@ use gpui::App;
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
-#[cfg(target_os = "macos")]
-pub use crate::platform::dev_hot_tokens::Watcher;
-use crate::platform::dev_hot_tokens::watch_file;
+use crate::platform::token_watcher::watch_file;
 
 pub const SWITCH: &str = "ARDIA_HOT_RELOAD";
 pub const FILE_SWITCH: &str = "ARDIA_HOT_TOKENS_FILE";

@@ -42,7 +42,7 @@ pub(super) struct SourceFingerprint {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct TargetFingerprint {
+pub(crate) struct TargetFingerprint {
     hosts_dir: FileStamp,
     managed_list: Option<FileStamp>,
     managed_digests: Option<FileStamp>,

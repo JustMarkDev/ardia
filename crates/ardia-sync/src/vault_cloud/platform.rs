@@ -8,5 +8,5 @@ pub fn ubiquity() -> Arc<dyn Ubiquity> {
 
 #[cfg(unix)]
 pub(crate) fn replacement_folder(_: &std::path::Path) -> Option<std::path::PathBuf> {
-    super::temporary_folder()
+    crate::vault_cloud::temporary_folder()
 }

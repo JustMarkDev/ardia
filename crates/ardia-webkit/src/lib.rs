@@ -9,14 +9,13 @@ pub mod certs;
 pub mod content_rules;
 pub mod context_menu;
 pub mod downloads;
-pub use platform::dropdown;
+pub use platform::exports::*;
 pub mod file_panel;
 pub mod host;
 pub mod link_menu;
 pub mod logins;
 pub mod media;
 pub mod notification;
-pub use platform::notification_hub;
 pub mod notification_workers;
 pub mod page;
 pub mod page_events;
@@ -27,8 +26,6 @@ pub mod permissions;
 #[cfg_attr(target_os = "macos", path = "macos.rs")]
 mod platform;
 pub mod plugin_bridge;
-#[cfg(target_os = "macos")]
-pub mod plugin_scripts;
 pub mod retiring;
 pub mod services;
 pub mod site_answers;

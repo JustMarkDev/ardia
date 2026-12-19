@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::vault::Ubiquity;
 
-use super::hydration::{HydrateFn, HydrationQueue};
+use crate::vault_cloud::hydration::{HydrateFn, HydrationQueue};
 
 struct WindowsCloudFolders {
     queue: Arc<HydrationQueue>,

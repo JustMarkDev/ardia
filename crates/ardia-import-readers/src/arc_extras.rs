@@ -672,7 +672,7 @@ pub fn bounded_theme(value: Option<&Value>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fixture;
+    use crate::{fixture, support};
 
     fn spaces() -> HashMap<String, String> {
         [
@@ -683,10 +683,6 @@ mod tests {
         .iter()
         .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
         .collect()
-    }
-
-    fn support(path: &str) -> std::path::PathBuf {
-        fixture(&format!("home/Library/Application Support/{path}"))
     }
 
     #[test]
@@ -765,34 +761,6 @@ mod tests {
                 .unwrap()
                 .clean_up_after_minutes,
             Some(720)
-        );
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn icon_files_are_named_by_the_md5_of_the_item_id_and_must_sit_inside_arc() {
-        assert_eq!(icon_file_name("T-1"), "b0c453d8de3950e1c5097f75ea6c5502");
-        assert_eq!(icon_file_name(""), "d41d8cd98f00b204e9800998ecf8427e");
-        let arc = support("Arc");
-        let items: HashMap<String, String> =
-            [("https://calendar.example/".to_owned(), "T-1".to_owned())]
-                .into_iter()
-                .collect();
-        let pages = vec!["https://calendar.example/".to_owned()];
-        assert_eq!(
-            cached_favicons(&arc.join(ICON_CACHE_FOLDER), &arc, &items, &pages, &[]).len(),
-            1
-        );
-        let outside = tempfile::tempdir().unwrap();
-        assert!(
-            cached_favicons(
-                &arc.join(ICON_CACHE_FOLDER),
-                outside.path(),
-                &items,
-                &pages,
-                &[]
-            )
-            .is_empty()
         );
     }
 

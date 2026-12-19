@@ -24,10 +24,6 @@ const SQLITE_DESERIALIZE_FREEONCLOSE: u32 = 1;
 const SQLITE_DESERIALIZE_READONLY: u32 = 4;
 const SQLITE_SERIALIZE_NOCOPY: u32 = 1;
 
-#[cfg(not(target_os = "macos"))]
-use libsqlite3_sys as _;
-
-#[cfg_attr(target_os = "macos", link(name = "sqlite3"))]
 unsafe extern "C" {
     fn sqlite3_open_v2(
         filename: *const c_char,

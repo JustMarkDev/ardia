@@ -55,3 +55,13 @@ pub fn store_for(data_dir: &Path, scratch: bool) -> Box<dyn KeyStore> {
     }
     Box::new(FileKeyStore::new(data_dir))
 }
+
+#[test]
+#[ignore = "@mantrakp04 until 2027-02-28: opt-in, it touches the login keychain under a test service name, #4901"]
+fn the_keychain_store_round_trips_under_a_test_service() {
+    let store = KeychainKeyStore::new("Ardia Sync Key Test w9");
+    assert!(store.save(&[3u8; 32], "TESTACCOUNT"));
+    assert_eq!(store.load("TESTACCOUNT").unwrap().as_slice(), &[3u8; 32]);
+    store.delete("TESTACCOUNT");
+    assert!(store.load("TESTACCOUNT").is_none());
+}

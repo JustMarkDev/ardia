@@ -1,4 +1,4 @@
-use super::super::UpdateWorker;
+use crate::desktop_update_worker::UpdateWorker;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum WorkerActivity {
@@ -31,7 +31,7 @@ impl<R, I> UpdateWorker<R, I> {
         })
     }
 
-    pub(in crate::desktop_update_worker) fn start_install_with(
+    pub(crate) fn start_install_with(
         &self,
         failure: &'static str,
         run: impl FnOnce() + Send + 'static,

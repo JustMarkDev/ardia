@@ -52,6 +52,10 @@ pub(crate) mod sync_reauth;
 pub(crate) mod system_probe;
 #[path = "../system_state/windows.rs"]
 pub(crate) mod system_state;
+#[path = "../relaunch/no_update.rs"]
+mod update_relaunch;
+#[path = "../desktop_update_worker/platform.rs"]
+pub(crate) mod update_worker;
 #[cfg(test)]
 #[path = "../premain/uptime.rs"]
 pub(crate) mod uptime;
@@ -61,3 +65,5 @@ pub(crate) use crate::boot::platform as launch;
 pub(crate) const DESKTOP_OS: Option<ardia_platform::OsKind> = Some(ardia_platform::OsKind::Windows);
 
 pub(crate) fn observe_contrast(_: std::sync::Weak<crate::coordinator::AppCoordinator>) {}
+
+pub(crate) use update_relaunch::take_update;

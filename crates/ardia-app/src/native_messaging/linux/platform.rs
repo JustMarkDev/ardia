@@ -1,5 +1,5 @@
-use crate::native_messaging::linux::{linux_config_root, open_private_folder, sync_linux_hosts};
 use crate::native_messaging::{HOSTS_DIR, LAUNCH_PROBE, Probe};
+use crate::platform::linux_hosts::{linux_config_root, open_private_folder, sync_linux_hosts};
 use parking_lot::Mutex;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

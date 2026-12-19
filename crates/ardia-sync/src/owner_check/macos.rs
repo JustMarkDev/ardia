@@ -1,7 +1,7 @@
 use std::sync::mpsc;
 use std::time::Duration;
 
-pub(super) fn evaluate(reason: &str) -> bool {
+pub(crate) fn evaluate(reason: &str) -> bool {
     use block2::RcBlock;
     use objc2::msg_send;
     use objc2::rc::Retained;

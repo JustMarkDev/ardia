@@ -1,4 +1,4 @@
-pub(super) fn open_nonblocking_unix_socket() -> Result<std::os::fd::OwnedFd, String> {
+pub(crate) fn open_nonblocking_unix_socket() -> Result<std::os::fd::OwnedFd, String> {
     use std::os::fd::{FromRawFd as _, OwnedFd};
     let raw_fd = unsafe {
         libc::socket(
@@ -24,9 +24,10 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
 
-    use super::super::super::CONNECT_TIMEOUT;
-    use super::super::{
-        STOPPED, connect_unix_nonblocking, connect_unix_nonblocking_with_wait, unix_sockaddr,
+    use crate::plugins::v3::host::STOPPED;
+    use crate::plugins::v3::host::net::CONNECT_TIMEOUT;
+    use crate::plugins::v3::host::net::stream::unix::{
+        connect_unix_nonblocking, connect_unix_nonblocking_with_wait, unix_sockaddr,
     };
 
     #[test]

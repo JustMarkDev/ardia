@@ -784,10 +784,10 @@
         "crates/ardia-app/src/relaunch/mod.rs#pub(crate) fn from_launch(",
         "crates/ardia-app/src/relaunch/tests.rs#fn restart_uses_the_last_explicit_selector_before_the_engine_separator",
         "crates/ardia-app/src/relaunch/windows.rs#fn windows_forwards_only_effective_restart_flags_as_literal_arguments",
-        "crates/ardia-app/src/relaunch/unix.rs#fn linux_program(",
+        "crates/ardia-app/src/relaunch/linux.rs#fn linux_program(",
         "crates/ardia-app/src/relaunch/unix.rs#fn start(",
         "crates/ardia-app/src/relaunch/windows.rs#fn start(",
-        "crates/ardia-app/src/relaunch/tests.rs#fn linux_uses_the_running_package_and_rejects_unsafe_images",
+        "crates/ardia-app/src/relaunch/linux.rs#fn linux_uses_the_running_package_and_rejects_unsafe_images",
         "crates/ardia-app/src/relaunch/windows.rs#fn windows_requires_an_executable_and_passes_the_folder_literally"
       ],
       "detected": false

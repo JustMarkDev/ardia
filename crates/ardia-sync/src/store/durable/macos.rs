@@ -1,7 +1,7 @@
-use super::full_flush_may_fall_back;
+use crate::store::durable::full_flush_may_fall_back;
 use std::io;
 
-pub(super) fn full_fsync(file: &std::fs::File) -> io::Result<()> {
+pub(crate) fn full_fsync(file: &std::fs::File) -> io::Result<()> {
     use std::os::fd::AsRawFd;
     let done = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_FULLFSYNC) };
     if done != -1 {

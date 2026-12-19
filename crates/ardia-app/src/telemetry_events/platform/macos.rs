@@ -184,3 +184,11 @@ fn freeze_and_suggest_mappings_match_the_old_tables() {
     assert_eq!(suggest_outcome(500, false), 2);
     assert!(running_image_uuid().is_some_and(|id| id.len() == 36));
 }
+
+#[test]
+fn hardware_props_include_graphics_and_display_scale() {
+    let props = crate::telemetry_events::hardware_props();
+    assert!(props.contains_key("gpu"));
+    assert!(props.contains_key("displays"));
+    assert!(props.contains_key("max_scale"));
+}

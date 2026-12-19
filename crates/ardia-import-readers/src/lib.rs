@@ -456,6 +456,11 @@ pub const WINDOWS_ARC_FOLDER: &str =
     "AppData/Local/Packages/TheBrowserCompany.Arc_ttt1ap7aakyb4/LocalCache/Local/Arc";
 
 #[cfg(test)]
+fn support(path: &str) -> std::path::PathBuf {
+    fixture(&format!("home/Library/Application Support/{path}"))
+}
+
+#[cfg(test)]
 mod card_tests {
     use super::*;
 

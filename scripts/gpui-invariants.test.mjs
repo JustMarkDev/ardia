@@ -4307,7 +4307,7 @@ function checkRestartFlags(source) {
   assert.match(functionBody(file("linux_update_kind"), "finish_install"), /RelaunchTarget::new\([^;]*&attached\.relaunch_flags,?\s*\)/);
   const unix = file("relaunch/unix");
   assert.match(functionBody(unix, "open_args"), /args\.extend_from_slice\(&self\.flags\.0\)/);
-  assert.match(unix, /waiter\(lifeline,\s*&self\.program,\s*&self\.flags\.0\)/);
+  assert.match(file("relaunch/linux"), /waiter\(lifeline,\s*&self\.program,\s*&self\.flags\.0\)/);
   const windows = file("relaunch/windows");
   assert.match(functionBody(windows, "reopen_waiter"), /\.env\(\s*REOPEN_ARGS_ENV,\s*target\s*\.flags\s*\.0/);
   assert.match(windows, /\$arguments = \$env:ARDIA_REOPEN_ARGS;[\s\S]*\$start\.Arguments = \$arguments;/);
@@ -4323,7 +4323,7 @@ test("desktop restart preserves launch flags through each target and waiter", ()
     ["updater/desktop/mod", "config.relaunch_flags.clone()"],
     ["linux_update_kind", "&attached.relaunch_flags"],
     ["relaunch/unix", "args.extend_from_slice(&self.flags.0)"],
-    ["relaunch/unix", "waiter(lifeline, &self.program, &self.flags.0)"],
+    ["relaunch/linux", "waiter(lifeline, &self.program, &self.flags.0)"],
     ["relaunch/windows", "REOPEN_ARGS_ENV,"],
     ["relaunch/windows", "$start.Arguments = $arguments;"],
   ]) {

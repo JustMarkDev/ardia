@@ -21,8 +21,8 @@ use collections::{FxHashMap, FxHashSet, HashMap};
 use raw_window_handle as rwh;
 use wayland_backend::client::ObjectId;
 use wayland_client::{
-    Proxy, delegate_noop,
-    protocol::{wl_subcompositor, wl_subsurface, wl_surface},
+    Proxy,
+    protocol::{wl_subsurface, wl_surface},
 };
 use wayland_protocols::wp::viewporter::client::wp_viewport;
 

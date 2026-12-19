@@ -7,10 +7,12 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Bool};
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
-use super::{CHOOSE_MESSAGE, CHOOSE_PROMPT, CONCEALED_TYPE, PANEL_WAIT};
-use crate::sync_engine::{SyncEngine, owner_check};
+use crate::sync_engine::actions::{
+    ActionContext, CHOOSE_MESSAGE, CHOOSE_PROMPT, CONCEALED_TYPE, PANEL_WAIT,
+};
+use crate::sync_engine::{SyncEngine, owner_check, recovery_kit};
 
-pub(super) fn confirm_disclosure(_engine: &super::ActionContext, reason: &str) -> bool {
+pub(crate) fn confirm_disclosure(_engine: &ActionContext, reason: &str) -> bool {
     owner_check::confirm(reason)
 }
 
@@ -171,7 +173,7 @@ pub fn copy_concealed(engine: &SyncEngine, text: &str) -> bool {
         .unwrap_or(false)
 }
 
-pub fn copy_file(engine: &SyncEngine, mut kit: super::recovery_kit::TempKit) -> bool {
+pub fn copy_file(engine: &SyncEngine, mut kit: recovery_kit::TempKit) -> bool {
     engine
         .host()
         .on_main(crate::sync_engine::host::MAIN_TIMEOUT, move |_| {
@@ -196,7 +198,7 @@ pub fn copy_file(engine: &SyncEngine, mut kit: super::recovery_kit::TempKit) -> 
         .unwrap_or(false)
 }
 
-pub fn share_file(engine: &SyncEngine, mut kit: super::recovery_kit::TempKit) -> bool {
+pub fn share_file(engine: &SyncEngine, mut kit: recovery_kit::TempKit) -> bool {
     if owner_check::background() {
         log::info!("[sync] sharing the recovery kit in a hidden instance; not showing the picker");
         return false;

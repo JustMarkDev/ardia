@@ -1,8 +1,8 @@
 use std::path::Path;
 
-use super::{ImportedSearchEngine, engine};
+use crate::chromium_search_engine::{ImportedSearchEngine, engine};
 
-pub(super) fn keyword(guid: &str, web_data: &Path) -> Option<ImportedSearchEngine> {
+pub(crate) fn keyword(guid: &str, web_data: &Path) -> Option<ImportedSearchEngine> {
     if std::fs::symlink_metadata(web_data).is_err() {
         return None;
     }
@@ -32,8 +32,8 @@ pub(super) fn keyword(guid: &str, web_data: &Path) -> Option<ImportedSearchEngin
 #[cfg(test)]
 #[test]
 fn profiles_bring_the_engine_they_search_with() {
-    use super::read;
-    use super::tests::{docs, duckduckgo};
+    use crate::chromium_search_engine::read;
+    use crate::chromium_search_engine::tests::{docs, duckduckgo};
 
     let support = crate::fixture("home/Library/Application Support");
     assert_eq!(

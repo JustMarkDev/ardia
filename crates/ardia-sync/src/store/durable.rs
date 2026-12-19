@@ -15,11 +15,8 @@ mod flush;
 #[path = "durable/flush_folder.rs"]
 mod flush;
 
-#[cfg_attr(target_os = "macos", path = "durable/macos.rs")]
-mod sync;
-
+use crate::platform::sync::full_fsync;
 use flush::{flush_dir, open_to_flush};
-use sync::full_fsync;
 
 pub trait Durable: Send + Sync {
     fn read(&self, path: &Path) -> io::Result<Option<Vec<u8>>>;
