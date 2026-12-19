@@ -1967,6 +1967,101 @@ test("Windows sparse checkouts keep build inputs separate from packaging and smo
   assert.deepEqual(selected("gpui-x64", [...packaging, "crates/ardia-app/src/main.rs", "scripts/ci/gpui-plan.py"]), packaging);
 });
 
+const TARGET_DIRS = { test: "tests", bench: "benches", example: "examples", bin: "src/bin" };
+const tomlString = (body, key) => body.match(new RegExp(`^${key}\\s*=\\s*["']([^"']+)["']`, "m"))?.[1];
+
+function cargoWorkspaces(files) {
+  const manifests = new Set(files.filter((path) => path === "Cargo.toml" || path.endsWith("/Cargo.toml")));
+  return [...manifests].flatMap((manifest) => {
+    const text = repoFile(manifest);
+    if (!/^\[workspace\]/m.test(text)) return [];
+    const root = posix.dirname(manifest);
+    const list = (key) => (text.match(new RegExp(`^${key}\\s*=\\s*\\[([^\\]]*)\\]`, "m"))?.[1].match(/"[^"]+"/g) ?? [])
+      .map((entry) => posix.join(root, entry.slice(1, -1)));
+    const excluded = new Set(list("exclude"));
+    const members = list("members").flatMap((pattern) => pattern.includes("*")
+      ? globSync(pattern, { cwd: REPO }).map((dir) => dir.split("\\").join("/")).sort()
+      : [pattern]).filter((dir) => manifests.has(`${dir}/Cargo.toml`) && !excluded.has(dir));
+    if (/^\[package\]/m.test(text)) members.unshift(root);
+    return [{ manifest, members }];
+  });
+}
+
+function explicitCargoTargets(dir, trackedPaths) {
+  const text = repoFile(posix.join(dir, "Cargo.toml"));
+  const pkg = tomlString(text.match(/^\[package\]\n((?:(?!\[).*\n?)*)/m)?.[1] ?? "", "name");
+  return [...text.matchAll(/^\[\[(test|bench|example|bin)\]\]\n((?:(?!\[).*\n?)*)/gm)].map(([, kind, body]) => {
+    const name = tomlString(body, "name");
+    const path = tomlString(body, "path");
+    const candidates = path ? [path] : [`${TARGET_DIRS[kind]}/${name}.rs`, `${TARGET_DIRS[kind]}/${name}/main.rs`, ...(kind === "bin" && name === pkg ? ["src/main.rs"] : [])];
+    const entry = candidates.map((candidate) => posix.normalize(posix.join(dir, candidate))).find((candidate) => trackedPaths.has(candidate));
+    return { dir, kind, name, entry: entry ?? posix.join(dir, candidates[0]) };
+  });
+}
+
+function sparseSelections(jobId, job) {
+  let rules = null;
+  let cone = true;
+  for (const step of job.steps ?? []) {
+    if (step.uses?.startsWith("actions/checkout@") && step.with?.["sparse-checkout"]) {
+      rules = step.with["sparse-checkout"];
+      cone = step.with["sparse-checkout-cone-mode"] !== false;
+    }
+    if (step.env?.GPUI_SOURCES) {
+      rules = step.env.GPUI_SOURCES;
+      cone = true;
+    } else if (step.env?.WINDOWS_SOURCES) {
+      const appends = /sparse-checkout", "add"|sparse-checkout add/.test(step.run) &&
+        (!/sparse-checkout set/.test(step.run) || step.run.includes(`== ${jobId} ]]`));
+      rules = (appends && rules ? `${rules.trimEnd()}\n` : "") + step.env.WINDOWS_SOURCES;
+      cone = false;
+    }
+  }
+  return rules && { rules, cone };
+}
+
+test("every sparse checkout that loads a Cargo workspace keeps each explicit Cargo target's entry file", (t) => {
+  const files = tracked();
+  const trackedPaths = new Set(files);
+  const workspaces = cargoWorkspaces(files).map((workspace) => ({
+    ...workspace, targets: workspace.members.flatMap((dir) => explicitCargoTargets(dir, trackedPaths)),
+  }));
+  const targets = workspaces.flatMap((workspace) => workspace.targets);
+  assert.ok(targets.some((target) => target.dir === "crates/ardia-ui" && target.name === "shots"));
+  assert.deepEqual(targets.filter((target) => !trackedPaths.has(target.entry)).map((target) => target.entry), []);
+  const dir = mkdtempSync(join(tmpdir(), "cargo-targets-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const probe = [...new Set(workspaces.flatMap((workspace) => [
+    workspace.manifest, ...workspace.members.map((member) => `${member}/Cargo.toml`), ...workspace.targets.map((target) => target.entry),
+  ]))];
+  const loaded = [];
+  const missing = [];
+  for (const file of readdirSync(join(REPO, ".github/workflows")).filter((name) => /\.ya?ml$/.test(name)).sort()) {
+    for (const [id, job] of Object.entries(YAML.parse(workflow(file))?.jobs ?? {})) {
+      const sparse = sparseSelections(id, job);
+      if (!sparse) continue;
+      const rulesFile = join(dir, `${file}-${id}`);
+      writeFileSync(rulesFile, sparse.rules);
+      const result = spawnSync("git", ["sparse-checkout", "check-rules", sparse.cone ? "--cone" : "--no-cone", "--rules-file", rulesFile], {
+        cwd: REPO, input: probe.join("\n") + "\n", encoding: "utf8",
+      });
+      assert.equal(result.status, 0, result.stderr);
+      const selected = new Set(result.stdout.split("\n"));
+      for (const workspace of workspaces) {
+        if (![workspace.manifest, ...workspace.members.map((member) => `${member}/Cargo.toml`)].every((path) => selected.has(path))) continue;
+        loaded.push(`${file} ${id}`);
+        for (const target of workspace.targets) {
+          if (!selected.has(target.entry)) missing.push(`${file} ${id}: ${target.dir} [[${target.kind}]] ${target.name} -> ${target.entry}`);
+        }
+      }
+    }
+  }
+  for (const job of ["windows.yml gpui-x64-build", "windows.yml gpui-arm64-build", "gpui.yml windows-build", "gpui.yml macos", "release.yml build"]) {
+    assert.ok(loaded.includes(job), `${job} loads the Cargo workspace from its sparse checkout`);
+  }
+  assert.deepEqual(missing, []);
+});
+
 test("desktop builds expand sources during setup and join before reusing timestamps", (t) => {
   const { jobs } = YAML.parse(workflow("windows.yml"));
   const desktop = YAML.parse(workflow("gpui.yml")).jobs;

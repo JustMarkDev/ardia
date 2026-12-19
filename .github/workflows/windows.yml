@@ -315,6 +315,7 @@ jobs:
           WINDOWS_SOURCES: |
             /crates/
             !/crates/*/tests/*/
+            /crates/*/tests/*/main.rs
             !/crates/*/src/**/tests/
             !/crates/*/src/**/tests.rs
             !/crates/*/src/**/*_tests.rs
