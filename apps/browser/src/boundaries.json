@@ -778,9 +778,12 @@
     {
       "id": "native:desktop-relaunch",
       "source": "native",
-      "guard": "Only a committed restart or update can start a waiter. The running executable selects an absolute app bundle, Linux executable or package launcher, or Windows executable. APPIMAGE must name an executable and APPDIR must match the running package. The Unix waiter receives separate arguments and waits for pipe closure. Windows waits on an inherited process handle and reads literal paths from its environment. Explicit data folders stay explicit and default profiles keep their native layout.",
+      "guard": "Only a committed restart or update can start a waiter. The running executable selects an absolute app bundle, Linux executable or package launcher, or Windows executable. APPIMAGE must name an executable and APPDIR must match the running package. The Unix waiter receives separate arguments and waits for pipe closure. Windows waits on an inherited process handle and reads literal paths from its environment. Explicit data folders stay explicit and default profiles keep their native layout. Restart forwards only effective IPC suppression, safe mode and the explicit engine selector as literal arguments.",
       "checks": [
         "crates/ardia-app/src/relaunch/mod.rs#pub(crate) fn if_chosen(",
+        "crates/ardia-app/src/relaunch/mod.rs#pub(crate) fn from_launch(",
+        "crates/ardia-app/src/relaunch/tests.rs#fn restart_uses_the_last_explicit_selector_before_the_engine_separator",
+        "crates/ardia-app/src/relaunch/windows.rs#fn windows_forwards_only_effective_restart_flags_as_literal_arguments",
         "crates/ardia-app/src/relaunch/unix.rs#fn linux_program(",
         "crates/ardia-app/src/relaunch/unix.rs#fn start(",
         "crates/ardia-app/src/relaunch/windows.rs#fn start(",

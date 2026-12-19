@@ -80,6 +80,7 @@ pub struct CoordinatorConfig {
     pub release_notes_page: Option<String>,
     pub app_version: Option<String>,
     pub safe_mode: bool,
+    pub relaunch_flags: crate::relaunch::RelaunchFlags,
 }
 
 impl Default for CoordinatorConfig {
@@ -102,6 +103,7 @@ impl Default for CoordinatorConfig {
             release_notes_page: None,
             app_version: None,
             safe_mode: false,
+            relaunch_flags: Default::default(),
         }
     }
 }

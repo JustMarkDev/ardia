@@ -56,6 +56,7 @@ pub(super) mod bundle {
             args.push("--args".to_owned());
             args.push("--data-dir".to_owned());
             args.push(data_dir);
+            args.extend_from_slice(&self.flags.0);
             args
         }
 
@@ -124,7 +125,7 @@ pub(super) mod platform {
 
     impl RelaunchTarget {
         pub(crate) fn waiter(&self, lifeline: PipeReader) -> Command {
-            let mut command = waiter(lifeline, &self.program, &[]);
+            let mut command = waiter(lifeline, &self.program, &self.flags.0);
             self.apply_environment(&mut command);
             command
         }

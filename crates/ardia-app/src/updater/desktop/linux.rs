@@ -419,6 +419,7 @@ mod tests {
                 data_dir: Some(data.path().to_path_buf()),
                 scratch: false,
                 named_data_dir: true,
+                relaunch_flags: Default::default(),
                 background: true,
             })
         });

@@ -43,6 +43,46 @@ fn the_bundle_is_the_nearest_app_folder() {
     assert_eq!(bundle_of(Path::new("/tmp/target/debug/ardia")), None);
 }
 
+const RESTART_ARGS: [&str; 3] = [
+    "--no-ipc",
+    "--safe-mode",
+    "--user-data-dir=/tmp/engine $(name)'s",
+];
+
+#[test]
+fn macos_forwards_only_effective_restart_flags_after_the_profile() {
+    let args = target(&RESTART_ARGS, &[]).open_args();
+    assert_eq!(&args[2..5], ["--args", "--data-dir", &installed()]);
+    assert_eq!(&args[5..], RESTART_ARGS);
+}
+
+#[test]
+fn restart_uses_the_last_explicit_selector_before_the_engine_separator() {
+    let chosen = target(
+        &[
+            "--user-data-dir=/old",
+            "-user-data-dir=relative profile",
+            "https://example.com",
+            "--unrelated",
+            "--",
+            "--user-data-dir=/ignored",
+            "--no-ipc",
+        ],
+        &[("ARDIA_SAFE_MODE", "1")],
+    );
+    let dir = std::env::current_dir().unwrap().join("relative profile");
+    assert_eq!(
+        chosen.flags.0,
+        ["--safe-mode", &format!("--user-data-dir={}", dir.display())]
+    );
+    assert!(
+        target(&["--user-data-dir=", "--", "--safe-mode"], &[])
+            .flags
+            .0
+            .is_empty()
+    );
+}
+
 const CWD: &str = "/Users/me/projects";
 
 fn bundle_target(config: &LaunchConfig, executable: &Path, cwd: &Path) -> Option<RelaunchTarget> {
@@ -51,6 +91,7 @@ fn bundle_target(config: &LaunchConfig, executable: &Path, cwd: &Path) -> Option
         data_dir: cwd.join(&config.data_dir),
         named: config.scratch,
         background: config.background,
+        flags: RelaunchFlags::from_launch(config),
     })
 }
 
@@ -242,7 +283,9 @@ fn the_waiter_runs_only_once_every_copy_of_the_lifeline_is_gone() {
 fn a_missing_relative_or_empty_target_is_not_offered() {
     let dir = tempfile::tempdir().unwrap();
     for program in [PathBuf::from("ardia"), dir.path().join("missing.app")] {
-        assert!(RelaunchTarget::new(program, dir.path(), false, false).is_none());
+        assert!(
+            RelaunchTarget::new(program, dir.path(), false, false, &Default::default()).is_none()
+        );
     }
     assert!(RelaunchTarget::current(&CoordinatorConfig::default()).is_none());
 }
@@ -276,10 +319,14 @@ fn linux_uses_the_running_package_and_rejects_unsafe_images() {
     assert_eq!(mounted(&image), None);
     executable(&image);
     assert_eq!(mounted(&image), Some(image.clone()));
-    let target = RelaunchTarget::new(image.clone(), Path::new("profile two"), true, true).unwrap();
+    let flags = RelaunchFlags::from_launch(&launch(&RESTART_ARGS, &[]));
+    let target =
+        RelaunchTarget::new(image.clone(), Path::new("profile two"), true, true, &flags).unwrap();
     let (reader, _writer) = std::io::pipe().unwrap();
     let command = target.waiter(reader);
-    assert_eq!(command.get_args().last(), Some(image.as_os_str()));
+    let args: Vec<_> = command.get_args().skip(3).collect();
+    assert_eq!(args[0], image.as_os_str());
+    assert_eq!(&args[1..], RESTART_ARGS);
     let env: Vec<_> = command.get_envs().collect();
     let data = std::env::current_dir().unwrap().join("profile two");
     assert!(env.contains(&(crate::cli::DATA_DIR_ENV.as_ref(), Some(data.as_os_str()))));

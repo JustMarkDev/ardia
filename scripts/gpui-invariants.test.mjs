@@ -3915,6 +3915,50 @@ test("GPUI tests look up PushButton bounds only through registered debug selecto
   assert.deepEqual(missing, [], "PushButton IDs are not debug selectors. Use the accessible button label or register a debug selector.");
 });
 
+function checkRestartFlags(source) {
+  const file = (path) => production(source(`${app}/${path}.rs`));
+  const core = file("relaunch/mod");
+  const flags = functionBody(core, "from_launch") ?? "";
+  for (const flag of ["--no-ipc", "--safe-mode", "--user-data-dir="]) {
+    assert.ok(flags.includes(flag), `restart must preserve ${flag}`);
+  }
+  assert.match(flags, /Self\(args\)\s*}$/);
+  assert.match(file("cli/mod"), /named_engine_dir:\s*named_engine,/);
+  for (const name of ["hosted_coordinator", "run_standalone"]) {
+    assert.match(functionBody(file("boot"), name), /relaunch_flags:\s*crate::relaunch::RelaunchFlags::from_launch\(&?config\)/);
+  }
+  assert.match(functionBody(core, "current"), /Self::new\([\s\S]*&config\.relaunch_flags,?\s*\)/);
+  assert.match(functionBody(core, "new"), /flags:\s*flags\.clone\(\)/);
+  assert.match(functionBody(file("updater/desktop/mod"), "attach_desktop"), /relaunch_flags:\s*config\.relaunch_flags\.clone\(\)/);
+  assert.match(functionBody(file("linux_update_kind"), "finish_install"), /RelaunchTarget::new\([^;]*&attached\.relaunch_flags,?\s*\)/);
+  const unix = file("relaunch/unix");
+  assert.match(functionBody(unix, "open_args"), /args\.extend_from_slice\(&self\.flags\.0\)/);
+  assert.match(unix, /waiter\(lifeline,\s*&self\.program,\s*&self\.flags\.0\)/);
+  const windows = file("relaunch/windows");
+  assert.match(functionBody(windows, "reopen_waiter"), /\.env\(\s*REOPEN_ARGS_ENV,\s*target\s*\.flags\s*\.0/);
+  assert.match(windows, /\$arguments = \$env:ARDIA_REOPEN_ARGS;[\s\S]*\$start\.Arguments = \$arguments;/);
+}
+
+test("desktop restart preserves launch flags through each target and waiter", () => {
+  checkRestartFlags(read);
+  for (const [file, dropped] of [
+    ...["--no-ipc", "--safe-mode", "--user-data-dir=", "Self(args)", "&config.relaunch_flags", "flags.clone()"].map((text) => ["relaunch/mod", text]),
+    ["cli/mod", "named_engine_dir: named_engine,"],
+    ["boot", "RelaunchFlags::from_launch(config)"],
+    ["boot", "RelaunchFlags::from_launch(&config)"],
+    ["updater/desktop/mod", "config.relaunch_flags.clone()"],
+    ["linux_update_kind", "&attached.relaunch_flags"],
+    ["relaunch/unix", "args.extend_from_slice(&self.flags.0)"],
+    ["relaunch/unix", "waiter(lifeline, &self.program, &self.flags.0)"],
+    ["relaunch/windows", "REOPEN_ARGS_ENV,"],
+    ["relaunch/windows", "$start.Arguments = $arguments;"],
+  ]) {
+    assert.throws(() => checkRestartFlags((path) => path === `${app}/${file}.rs`
+      ? read(path).replace(dropped, "Default::default()")
+      : read(path)), assert.AssertionError, dropped);
+  }
+});
+
 function checkDesktopRestart(source) {
   const body = (path, name) => {
     const code = functionBody(production(source(path)), name);
@@ -3929,9 +3973,14 @@ function checkDesktopRestart(source) {
     assert.match(body(`${app}/${path}.rs`, name), /relaunch::if_chosen\(/);
   }
   for (const path of rust(app)) {
-    if (path.startsWith(`${app}/relaunch/`)) continue;
     const code = production(source(path));
-    assert.doesNotMatch(code, /"ardia-relaunch"|ARDIA_REOPEN_(?:AFTER_HANDLE|PROGRAM)/, path);
+    if (code.includes("RelaunchTarget")) {
+      const builders = code.match(/\bRelaunchTarget\s*::\s*new\s*\(/g) ?? [];
+      assert.equal(builders.length, Number(path === `${app}/linux_update_kind.rs`), `${path} must use the current restart target`);
+      assert.doesNotMatch(code, /(?<!struct |impl )\bRelaunchTarget\s*\{/, `${path} must use the shared restart constructor`);
+    }
+    if (path.startsWith(`${app}/relaunch/`)) continue;
+    assert.doesNotMatch(code, /"ardia-relaunch"|ARDIA_REOPEN_(?:AFTER_HANDLE|PROGRAM|ARGS)/, path);
     if (!/restart|relaunch|reopen/i.test(code) || !/Command::new|spawn\s*\(/.test(code)) continue;
     for (const fn of rustFns(maskLiterals(code))) {
       if (/restart|relaunch|reopen/i.test(fn.name) || /\bRelaunchTarget\b|\.relaunch\b/.test(fn.body)) {
@@ -3943,6 +3992,9 @@ function checkDesktopRestart(source) {
 
 test("desktop restart follows the shared target and has no private launchers", () => {
   checkDesktopRestart(read);
+  assert.throws(() => checkDesktopRestart((path) => path === `${app}/boot.rs`
+    ? `${read(path)}\nfn restart() { RelaunchTarget::new(program, dir, false, false, &Default::default()); }`
+    : read(path)), /current restart target/);
   const card = `${ui}/window/page_overlays.rs`;
   assert.throws(() => checkDesktopRestart((path) => path === card
     ? read(path).replace("if gone ==", 'if cfg!(target_os = "macos") && gone ==')

@@ -391,6 +391,7 @@ pub fn hosted_coordinator(
             reads_config_at_launch: true,
             force_release_notes: config.overrides.force_release_notes,
             safe_mode: config.startup.safe_mode,
+            relaunch_flags: crate::relaunch::RelaunchFlags::from_launch(config),
             ..CoordinatorConfig::default()
         },
     );
@@ -473,6 +474,7 @@ fn run_standalone(
             reads_config_at_launch: true,
             force_release_notes: config.overrides.force_release_notes,
             safe_mode: config.startup.safe_mode,
+            relaunch_flags: crate::relaunch::RelaunchFlags::from_launch(&config),
             ..CoordinatorConfig::default()
         },
     );
@@ -685,6 +687,7 @@ mod launch_session_counts {
             open_urls: Vec::new(),
             switches: Vec::new(),
             framework: None,
+            named_engine_dir: None,
             kept_engine_dir: None,
         }
     }

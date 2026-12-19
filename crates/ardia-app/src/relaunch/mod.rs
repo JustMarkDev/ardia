@@ -28,12 +28,33 @@ cfg_select! {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RelaunchFlags(Vec<String>);
+
+impl RelaunchFlags {
+    pub(crate) fn from_launch(config: &crate::cli::LaunchConfig) -> Self {
+        let mut args = Vec::new();
+        if !config.startup.ipc {
+            args.push("--no-ipc".to_owned());
+        }
+        if config.startup.safe_mode {
+            args.push("--safe-mode".to_owned());
+        }
+        if let Some(dir) = &config.named_engine_dir {
+            let absolute = std::path::absolute(dir).unwrap_or_else(|_| dir.clone());
+            args.push(format!("--user-data-dir={}", absolute.display()));
+        }
+        Self(args)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RelaunchTarget {
     pub(crate) program: PathBuf,
     data_dir: PathBuf,
     named: bool,
     background: bool,
+    flags: RelaunchFlags,
 }
 
 impl RelaunchTarget {
@@ -49,6 +70,7 @@ impl RelaunchTarget {
                 names_data_dir(config)
             },
             config.background,
+            &config.relaunch_flags,
         )
     }
 
@@ -57,6 +79,7 @@ impl RelaunchTarget {
         data_dir: &Path,
         named: bool,
         background: bool,
+        flags: &RelaunchFlags,
     ) -> Option<Self> {
         if !program.is_absolute()
             || !platform::available(&program)
@@ -69,6 +92,7 @@ impl RelaunchTarget {
             data_dir: std::path::absolute(data_dir).ok()?,
             named,
             background,
+            flags: flags.clone(),
         })
     }
 

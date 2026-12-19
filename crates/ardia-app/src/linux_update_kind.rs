@@ -444,6 +444,7 @@ pub(crate) fn finish_install(
                         attached.data_dir.as_deref()?,
                         attached.named_data_dir,
                         attached.background,
+                        &attached.relaunch_flags,
                     )
                 })
                 .flatten()

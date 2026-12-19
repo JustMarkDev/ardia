@@ -861,6 +861,7 @@ mod tests {
             open_urls: urls.iter().map(|url| (*url).to_owned()).collect(),
             switches: Vec::new(),
             framework: None,
+            named_engine_dir: None,
             kept_engine_dir: None,
         };
         assert_eq!(

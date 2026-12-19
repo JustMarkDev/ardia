@@ -367,7 +367,13 @@ mod tests {
         } else {
             std::env::current_exe().unwrap()
         };
-        let target = crate::relaunch::RelaunchTarget::new(program, folder.path(), true, true);
+        let target = crate::relaunch::RelaunchTarget::new(
+            program,
+            folder.path(),
+            true,
+            true,
+            &Default::default(),
+        );
         app.bridge.lock().relaunch = target;
         assert_eq!(app.page_overlay_of(&tab).gone, overlay(true));
     }

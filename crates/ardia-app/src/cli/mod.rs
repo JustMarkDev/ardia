@@ -91,6 +91,7 @@ pub struct LaunchConfig {
     pub open_urls: Vec<String>,
     pub switches: Vec<String>,
     pub framework: Option<PathBuf>,
+    pub named_engine_dir: Option<PathBuf>,
     pub kept_engine_dir: Option<PathBuf>,
 }
 
@@ -393,6 +394,7 @@ pub fn parse(
         open_urls,
         switches,
         framework,
+        named_engine_dir: named_engine,
         kept_engine_dir,
     }))
 }

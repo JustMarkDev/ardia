@@ -136,6 +136,8 @@ pub(crate) struct Attached {
     pub(crate) named_data_dir: bool,
     #[allow(dead_code)]
     pub(crate) background: bool,
+    #[cfg(target_os = "linux")]
+    pub(crate) relaunch_flags: crate::relaunch::RelaunchFlags,
 }
 
 thread_local! {
@@ -158,6 +160,8 @@ fn attach_desktop(coordinator: &Arc<AppCoordinator>) {
             scratch: config.scratch,
             named_data_dir: crate::relaunch::names_data_dir(config),
             background: config.background,
+            #[cfg(target_os = "linux")]
+            relaunch_flags: config.relaunch_flags.clone(),
         })
     });
 }
@@ -176,6 +180,8 @@ pub(super) fn set_attached_for_test(data_dir: Option<PathBuf>) {
             scratch: false,
             named_data_dir: false,
             background: false,
+            #[cfg(target_os = "linux")]
+            relaunch_flags: Default::default(),
         })
     });
 }
